@@ -237,6 +237,8 @@ pub struct FramePlan {
     /// Its instances follow the others' in [`FramePlan::instances`] and
     /// [`FramePlan::skinned_instances`].
     pub view_model: ViewModelPlan,
+    /// Particle quads (world space), drawn after the blended batches.
+    pub particles: ParticleFrame,
 }
 
 /// The view model's draws (see [`FramePlan::view_model`]).
@@ -250,6 +252,35 @@ pub struct ViewModelPlan {
 impl ViewModelPlan {
     pub fn is_empty(&self) -> bool {
         self.opaque.is_empty() && self.skinned.is_empty() && self.blended.is_empty()
+    }
+}
+
+/// The particles of a frame: quads in world space and the draws over
+/// them, far to near.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct ParticleFrame {
+    pub vertices: Vec<crate::mesh::Vertex>,
+    pub indices: Vec<u32>,
+    pub draws: Vec<ParticleDraw>,
+}
+
+/// One particle system's quads.
+#[derive(Debug, Clone, PartialEq)]
+pub struct ParticleDraw {
+    pub material: MaterialId,
+    pub indices: Range<u32>,
+    /// World-space centre, for sorting.
+    pub center: Vec3,
+}
+
+impl ParticleFrame {
+    /// Sorts the draws far to near from `eye`.
+    pub fn sort(&mut self, eye: Vec3) {
+        self.draws.sort_by(|a, b| {
+            b.center
+                .distance_squared(eye)
+                .total_cmp(&a.center.distance_squared(eye))
+        });
     }
 }
 

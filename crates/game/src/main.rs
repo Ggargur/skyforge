@@ -169,9 +169,10 @@ struct Args {
     /// decoding instead of the original's gamma-space shading.
     #[arg(long)]
     linear_lighting: bool,
-    /// Debug: draw effect shapes (BSEffectShaderProperty, water/sky shaders,
-    /// particle systems) as static geometry. Off by default: without the
-    /// effect shader path they show as white or pink geometry.
+    /// Debug: draw the effect shapes (`BSEffectShaderProperty`) of placed
+    /// references and actors, unanimated, without their particles. Off by
+    /// default: their controllers and particle systems are not played
+    /// there yet (#208). Spell art is drawn either way.
     #[arg(long)]
     draw_effects: bool,
     /// Draw a water plane in interiors with the has-water flag, at the

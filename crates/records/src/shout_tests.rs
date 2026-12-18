@@ -110,6 +110,19 @@ fn an_effect_shader_reads_its_textures_and_colours() {
     put(48, 0.4f32.to_le_bytes());
     put(52, 0.8f32.to_le_bytes());
     put(56, [0x92, 0x41, 0x05, 0]);
+    put(84, 0.9f32.to_le_bytes());
+    put(92, 2u32.to_le_bytes());
+    put(124, 1.0f32.to_le_bytes());
+    put(132, 0.75f32.to_le_bytes());
+    put(196, [1, 2, 3, 0]);
+    put(220, 1.0f32.to_le_bytes());
+    put(244, 0x1234u32.to_le_bytes());
+    put(260, 0.25f32.to_le_bytes());
+    put(280, 4u32.to_le_bytes());
+    put(316, [7, 8, 9, 0]);
+    put(344, 1.5f32.to_le_bytes());
+    put(384, 0x8003u32.to_le_bytes());
+    put(392, 3.0f32.to_le_bytes());
     let b = body(&rec(
         b"EFSH",
         0x1b212,
@@ -131,6 +144,26 @@ fn an_effect_shader_reads_its_textures_and_colours() {
     assert_eq!(data.fill_scroll, [0.0, 0.4]);
     assert_eq!(data.edge_falloff, 0.8);
     assert_eq!(data.edge_color, [0x92, 0x41, 0x05]);
+    assert_eq!(data.fill_alpha.full_ratio, 0.9);
+    assert_eq!(data.fill_alpha.fade_out, 1.5);
+    assert_eq!(data.dest_blend, 2);
+    assert_eq!(data.particle.birth.full_ratio, 1.0);
+    assert_eq!(data.particle.lifetime, 0.75);
+    assert_eq!(data.particle.color_keys[2], [1, 2, 3]);
+    assert_eq!(data.particle.color_times[2], 1.0);
+    assert_eq!(data.addon_models, FormRef(0x1234));
+    assert_eq!(data.holes_values[1], 0.25);
+    assert_eq!(data.particle.texture_count, [0, 4]);
+    assert_eq!(data.fill_colors[2], [7, 8, 9]);
+    assert_eq!(data.color_scale, 1.5);
+    assert_eq!(data.flags, 0x8003);
+    assert_eq!(data.fill_scale, [0.0, 3.0]);
+    // A DATA cut short keeps what it has.
+    let mut cut = d.clone();
+    cut.truncate(96);
+    let b = body(&rec(b"EFSH", 2, &[sub(b"DATA", &cut)]));
+    let e = Efsh::decode(b, false).unwrap().data.unwrap();
+    assert_eq!((e.dest_blend, e.flags), (2, 0));
     // Too short to hold the colours.
     let short = body(&rec(b"EFSH", 1, &[sub(b"DATA", &[0u8; 20])]));
     assert!(Efsh::decode(short, false).is_err());
@@ -178,4 +211,44 @@ fn a_projectile_names_its_light_explosion_and_sound() {
     assert_eq!(p.muzzle_light, FormRef(0x1cbb4));
     assert_eq!(p.explosion, FormRef(0x111));
     assert_eq!(p.sound, FormRef(0x222));
+}
+
+#[test]
+fn an_explosion_reads_its_model_light_and_radius() {
+    let mut d = vec![0u8; 52];
+    d[0..4].copy_from_slice(&0x1234u32.to_le_bytes());
+    d[12..16].copy_from_slice(&0x77u32.to_le_bytes());
+    d[32..36].copy_from_slice(&256.0f32.to_le_bytes());
+    d[44..48].copy_from_slice(&2u32.to_le_bytes());
+    let b = body(&rec(
+        b"EXPL",
+        0x1c,
+        &[
+            sub(b"EDID", b"FireballExplosion\0"),
+            sub(b"MODL", b"Magic\\FireballExplosion.nif\0"),
+            sub(b"DATA", &d),
+        ],
+    ));
+    let e = Expl::decode(b, false).unwrap();
+    assert_eq!(e.model.as_deref(), Some("Magic\\FireballExplosion.nif"));
+    assert_eq!(e.light, FormRef(0x1234));
+    assert_eq!(e.impact_data, FormRef(0x77));
+    assert_eq!(e.radius, 256.0);
+    assert_eq!(e.flags, 2);
+}
+
+#[test]
+fn an_addon_node_reads_its_model_and_index() {
+    let b = body(&rec(
+        b"ADDN",
+        0x1c,
+        &[
+            sub(b"EDID", b"FireballImpactAddon\0"),
+            sub(b"MODL", b"Effects\\FireImpact.nif\0"),
+            sub(b"DATA", &9u32.to_le_bytes()),
+        ],
+    ));
+    let a = Addn::decode(b, false).unwrap();
+    assert_eq!(a.model.as_deref(), Some("Effects\\FireImpact.nif"));
+    assert_eq!(a.node_index, Some(9));
 }

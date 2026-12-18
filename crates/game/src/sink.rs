@@ -81,6 +81,35 @@ pub trait SceneSink {
     /// Stops drawing what [`SceneSink::set_moving`] drew for `key`.
     fn remove_moving(&mut self, _key: u64) {}
 
+    /// Plays `model` at `transform` as the effect `key` (spell art,
+    /// a projectile, an explosion): its sequence `sequence` (the model's
+    /// own choice when None), billboards and particles. Nothing by
+    /// default.
+    fn set_effect(&mut self, _key: u64, _model: &str, _transform: Mat4, _sequence: Option<&str>) {}
+
+    /// Ends the effect `key`; its particles die out first when `linger`.
+    fn remove_effect(&mut self, _key: u64, _linger: bool) {}
+
+    /// The models effect models' addon nodes play (`ADDN` by node index).
+    /// Nothing by default.
+    fn set_addon_models(&mut self, _models: std::collections::HashMap<i32, String>) {}
+
+    /// The node `node` (lowercase) of the actor `key` as last drawn,
+    /// node → world. `None` by default.
+    fn actor_node_world(&self, _key: &str, _node: &str) -> Option<Mat4> {
+        None
+    }
+
+    /// The node an effect model hangs from (its `AttachT`), lowercase,
+    /// once loaded. `None` by default.
+    fn effect_attach_node(&self, _model: &str) -> Option<String> {
+        None
+    }
+
+    /// Draws the membrane `material` over the actor `key` as its
+    /// `slot`, or stops (`None`). Nothing by default.
+    fn set_membrane(&mut self, _key: &str, _slot: u32, _material: Option<sky_render::Material>) {}
+
     /// Poses the actor drawn under `key` by its ragdoll's bones (world
     /// transforms by lowercase name), or (`None`) as before. Nothing by
     /// default.
@@ -367,6 +396,30 @@ impl SceneSink for Scene {
         Scene::remove_moving(self, key);
     }
 
+    fn set_effect(&mut self, key: u64, model: &str, transform: Mat4, sequence: Option<&str>) {
+        Scene::set_effect(self, key, model, transform, sequence);
+    }
+
+    fn remove_effect(&mut self, key: u64, linger: bool) {
+        Scene::remove_effect(self, key, linger);
+    }
+
+    fn set_addon_models(&mut self, models: std::collections::HashMap<i32, String>) {
+        Scene::set_addon_models(self, models);
+    }
+
+    fn actor_node_world(&self, key: &str, node: &str) -> Option<Mat4> {
+        Scene::actor_node_world(self, key, node)
+    }
+
+    fn effect_attach_node(&self, model: &str) -> Option<String> {
+        Scene::effect_attach_node(self, model)
+    }
+
+    fn set_membrane(&mut self, key: &str, slot: u32, material: Option<sky_render::Material>) {
+        Scene::set_membrane(self, key, slot, material);
+    }
+
     fn set_ragdoll(&mut self, key: &str, bones: Option<BonePose>) {
         Scene::set_ragdoll(self, key, bones);
     }
@@ -505,6 +558,14 @@ pub struct RecordingScene {
     pub motions: HashMap<String, (Mat4, Option<ClipMix>)>,
     /// The last [`SceneSink::set_severed_head`] of each actor.
     pub severed_heads: HashMap<String, Option<Mat4>>,
+    /// Effects playing: model, transform and sequence.
+    pub effects: HashMap<u64, (String, Mat4, Option<String>)>,
+    /// Effects ended (and whether they linger).
+    pub effects_removed: Vec<(u64, bool)>,
+    /// Membranes on actors by (actor, slot).
+    pub membranes: HashMap<(String, u32), sky_render::Material>,
+    /// Actor nodes the scene reports (actor, lowercase node).
+    pub nodes: HashMap<(String, String), Mat4>,
     /// The faces set and not cleared ([`SceneSink::set_actor_face`]).
     pub faces: HashMap<String, FaceExpression>,
     /// The heads turned ([`SceneSink::set_actor_look`]).
@@ -615,6 +676,34 @@ impl SceneSink for RecordingScene {
 
     fn remove_moving(&mut self, key: u64) {
         self.moving.remove(&key);
+    }
+
+    fn set_effect(&mut self, key: u64, model: &str, transform: Mat4, sequence: Option<&str>) {
+        self.effects.insert(
+            key,
+            (model.to_owned(), transform, sequence.map(str::to_owned)),
+        );
+    }
+
+    fn remove_effect(&mut self, key: u64, linger: bool) {
+        if self.effects.remove(&key).is_some() {
+            self.effects_removed.push((key, linger));
+        }
+    }
+
+    fn actor_node_world(&self, key: &str, node: &str) -> Option<Mat4> {
+        self.nodes.get(&(key.to_owned(), node.to_owned())).copied()
+    }
+
+    fn set_membrane(&mut self, key: &str, slot: u32, material: Option<sky_render::Material>) {
+        match material {
+            Some(m) => {
+                self.membranes.insert((key.to_owned(), slot), m);
+            }
+            None => {
+                self.membranes.remove(&(key.to_owned(), slot));
+            }
+        }
     }
 
     fn set_collision_enabled(&mut self, key: u64, enabled: bool) {

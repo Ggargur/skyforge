@@ -28,9 +28,12 @@ pub fn is_particle_system(type_name: &str) -> bool {
 /// What a model load includes.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct ModelOptions {
-    /// Debug: also draw effect shapes (`BSEffectShaderProperty`, particle
-    /// systems). Off by default: without the effect shader's controllers
-    /// and billboarding (#9) they show as static white or pink geometry.
+    /// Debug: also draw the effect shapes (`BSEffectShaderProperty`) of
+    /// placed references, still, and the pure distortion shapes. Effect
+    /// shapes are always loaded ([`ModelShape::effect`]); models drawn as
+    /// effects ([`crate::Scene::set_effect`]) show them animated whatever
+    /// this says. Placed references hide them by default: their
+    /// controllers and particles are not played there yet.
     pub draw_effects: bool,
     /// Keep `BSSkyShaderProperty` shapes (atmosphere, clouds, stars) and
     /// describe them in [`ModelShape::sky`]. Only the sky dome sets this;
@@ -148,15 +151,17 @@ fn water_flow_uvs(mesh: &mut sky_nif::Mesh, shader: &BSWaterShaderProperty) {
     }
 }
 
-/// Whether a shape is drawn: never under an `EditorMarker`; effect-shaded
-/// or particle shapes only with [`ModelOptions::draw_effects`].
+/// Whether a shape is loaded: never under an `EditorMarker`; pure
+/// distortion (heat shimmer) or particle shapes only with
+/// [`ModelOptions::draw_effects`]. Effect-shaded shapes are loaded and
+/// marked ([`ModelShape::effect`]).
 pub fn keep_shape(
     under_marker: bool,
     under_particles: bool,
-    effect: bool,
+    distortion: bool,
     opts: ModelOptions,
 ) -> bool {
-    !under_marker && (opts.draw_effects || (!under_particles && !effect))
+    !under_marker && (opts.draw_effects || (!under_particles && !distortion))
 }
 
 /// Whether a sky-shader shape is kept: only for the sky dome, never under an
@@ -255,6 +260,12 @@ pub struct ModelShape {
     /// Under a node named `Scb` (a weapon's scabbard): it stays on the
     /// sheath node when the weapon is drawn.
     pub scabbard: bool,
+    /// Its NIF block (`u32::MAX` for a model made without a NIF).
+    pub block: u32,
+    /// Effect-shaded: drawn on placed references only with
+    /// [`ModelOptions::draw_effects`], always when the model is drawn as
+    /// an effect.
+    pub effect: bool,
 }
 
 /// Per block: whether it is a node named `Scb` or lies under one (a
@@ -290,17 +301,24 @@ pub struct Model {
     /// The root node's name, lowercase: for an unskinned actor part, the
     /// skeleton node it hangs from (a shield's `SHIELD`).
     pub root: Option<String>,
+    /// Its moving parts (sequences, billboards, particles), when it has
+    /// any.
+    pub effects: Option<std::sync::Arc<crate::effect_model::EffectGraph>>,
 }
 
 impl Model {
     /// Packs shapes, dropping ones with no triangles.
     pub fn from_meshes(parts: impl IntoIterator<Item = (Mesh, Material)>) -> Result<Model> {
-        Model::from_parts(parts.into_iter().map(|(m, mat)| (m, mat, None)), None)
+        Model::from_parts(parts.into_iter().map(|(m, mat)| (m, mat, None)), None, true)
     }
 
+    /// Without `draw_effects`, effect shapes stay out of
+    /// [`Model::bounds`]: placed references do not draw them, so they must
+    /// not size or block anything either.
     fn from_parts(
         parts: impl IntoIterator<Item = (Mesh, Material, Option<SkyShape>)>,
         nif: Option<&Nif>,
+        draw_effects: bool,
     ) -> Result<Model> {
         let mut shapes = Vec::new();
         let scabbards = nif.map(scabbard_blocks).unwrap_or_default();
@@ -318,6 +336,8 @@ impl Model {
                 continue;
             }
             let skin = nif.and_then(|n| ShapeSkin::from_nif(n, &mesh, packed.indices.len()));
+            let effect = material.shading == Shading::Effect;
+            let block = if nif.is_some() { mesh.block } else { u32::MAX };
             let scabbard = scabbards.get(mesh.block as usize).copied() == Some(true);
             let nodes = nif
                 .map(|n| node_names(n, &up, mesh.block))
@@ -331,10 +351,13 @@ impl Model {
                 material,
                 sky,
                 skin,
+                block,
+                effect,
             });
         }
         let bounds = shapes
             .iter()
+            .filter(|s| draw_effects || !s.effect)
             .filter_map(|s| Some(s.mesh.bounds?.transformed(&s.mesh.transform)))
             .reduce(|a, b| a.union(&b));
         let root = nif
@@ -343,11 +366,15 @@ impl Model {
                 Some(n.get::<sky_nif::NiNode>(i)?.av.name()?.to_ascii_lowercase())
             })
             .filter(|r| !r.is_empty());
+        let effects = nif
+            .and_then(crate::effect_model::EffectGraph::from_nif)
+            .map(std::sync::Arc::new);
         Ok(Model {
             shapes,
             bounds,
             weight_heavy: None,
             root,
+            effects,
         })
     }
 
@@ -446,13 +473,12 @@ impl Model {
                 continue;
             }
             let material = Material::for_mesh(nif, &mesh);
-            let shader_type = mesh.shader_property.and_then(|i| nif.type_name(i));
-            let effect = is_effect_material(&material, shader_type);
-            if keep_shape(marker, particles, effect, opts) {
+            let distortion = material.is_pure_distortion();
+            if keep_shape(marker, particles, distortion, opts) {
                 parts.push((mesh, material, None));
             }
         }
-        Model::from_parts(parts, Some(nif))
+        Model::from_parts(parts, Some(nif), opts.draw_effects)
     }
 
     /// Whether any shape is skinned.
@@ -726,6 +752,31 @@ mod tests {
         assert_eq!(w.min, Vec3::X);
     }
 
+    fn effect_and_solid() -> Vec<(Mesh, Material, Option<SkyShape>)> {
+        let fx = Material {
+            shading: Shading::Effect,
+            ..mat("fx")
+        };
+        vec![(tri(0.0), mat("a"), None), (tri(50.0), fx, None)]
+    }
+
+    #[test]
+    fn effect_shapes_are_left_out_of_the_bounds_unless_drawn() {
+        let hidden = Model::from_parts(effect_and_solid(), None, false).unwrap();
+        assert_eq!(hidden.shapes.len(), 2);
+        assert_eq!(hidden.bounds.unwrap().max, Vec3::new(1.0, 1.0, 0.0));
+        let drawn = Model::from_parts(effect_and_solid(), None, true).unwrap();
+        assert_eq!(drawn.bounds.unwrap().max, Vec3::new(51.0, 1.0, 0.0));
+        // A model of effect shapes only has no box at all.
+        let only = effect_and_solid().split_off(1);
+        assert!(
+            Model::from_parts(only, None, false)
+                .unwrap()
+                .bounds
+                .is_none()
+        );
+    }
+
     #[test]
     fn texture_paths_are_deduplicated() {
         let m = Model::from_meshes([(tri(0.0), mat("a")), (tri(2.0), mat("b"))]).unwrap();
@@ -802,13 +853,14 @@ mod tests {
     }
 
     #[test]
-    fn effect_and_particle_shapes_are_dropped_unless_opted_in() {
+    fn distortion_and_particle_shapes_are_dropped_unless_opted_in() {
         let def = ModelOptions::default();
         let dbg = ModelOptions {
             draw_effects: true,
             ..ModelOptions::default()
         };
         assert!(keep_shape(false, false, false, def));
+        // Heat shimmer needs a distortion pass: only in debug.
         assert!(!keep_shape(false, false, true, def));
         assert!(!keep_shape(false, true, false, def));
         assert!(keep_shape(false, false, true, dbg));

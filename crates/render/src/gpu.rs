@@ -192,6 +192,74 @@ pub struct Renderer {
     grass: grass_pass::GrassPass,
     /// Rain and snow, drawn last in the main pass.
     precipitation: precipitation_pass::PrecipitationPass,
+    /// Particle quads of the frame, rewritten each frame, and the one
+    /// identity instance they are drawn with.
+    particles: ParticleBuffers,
+}
+
+/// The dynamic buffers of [`crate::batch::ParticleFrame`].
+struct ParticleBuffers {
+    vertices: wgpu::Buffer,
+    vertex_capacity: u64,
+    indices: wgpu::Buffer,
+    index_capacity: u64,
+    identity: wgpu::Buffer,
+}
+
+impl ParticleBuffers {
+    fn new(device: &wgpu::Device) -> ParticleBuffers {
+        let identity = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+            label: Some("particle instance"),
+            contents: bytemuck::bytes_of(&InstanceRaw::new(glam::Mat4::IDENTITY)),
+            usage: wgpu::BufferUsages::VERTEX,
+        });
+        ParticleBuffers {
+            vertices: Self::buffer(
+                device,
+                4096 * size_of::<Vertex>() as u64,
+                wgpu::BufferUsages::VERTEX,
+            ),
+            vertex_capacity: 4096,
+            indices: Self::buffer(device, 6144 * 4, wgpu::BufferUsages::INDEX),
+            index_capacity: 6144,
+            identity,
+        }
+    }
+
+    fn buffer(device: &wgpu::Device, size: u64, usage: wgpu::BufferUsages) -> wgpu::Buffer {
+        device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("particles"),
+            size,
+            usage: usage | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        })
+    }
+
+    /// Uploads `frame`'s quads, growing the buffers as needed.
+    fn write(
+        &mut self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        frame: &crate::batch::ParticleFrame,
+    ) {
+        let (nv, ni) = (frame.vertices.len() as u64, frame.indices.len() as u64);
+        if nv > self.vertex_capacity {
+            self.vertex_capacity = nv.next_power_of_two();
+            self.vertices = Self::buffer(
+                device,
+                self.vertex_capacity * size_of::<Vertex>() as u64,
+                wgpu::BufferUsages::VERTEX,
+            );
+        }
+        if ni > self.index_capacity {
+            self.index_capacity = ni.next_power_of_two();
+            self.indices = Self::buffer(device, self.index_capacity * 4, wgpu::BufferUsages::INDEX);
+        }
+        if nv > 0 && ni > 0 {
+            queue.write_buffer(&self.vertices, 0, bytemuck::cast_slice(&frame.vertices));
+            queue.write_buffer(&self.indices, 0, bytemuck::cast_slice(&frame.indices));
+        }
+    }
 }
 
 fn solid_texture(device: &wgpu::Device, queue: &wgpu::Queue, rgba: [u8; 4]) -> wgpu::TextureView {
@@ -603,6 +671,7 @@ impl Renderer {
         let skinned = SkinnedPass::new(&device, &frame_layout, &material_layout);
         let instance_capacity = 1024;
         let instance_buffer = Self::instance_buffer(&device, instance_capacity);
+        let particles = ParticleBuffers::new(&device);
         Renderer {
             bc_supported: device
                 .features()
@@ -636,6 +705,7 @@ impl Renderer {
             lod,
             grass,
             precipitation,
+            particles,
         }
     }
 
@@ -889,7 +959,11 @@ impl Renderer {
         let diffuse = pick(&m.textures.diffuse, &self.fallbacks.white, true);
         let normal = pick(&m.textures.normal, &self.fallbacks.flat_normal, false);
         let glow = match m.mask_texture() {
-            Some(p) => pick(&Some(p.to_owned()), &self.fallbacks.black, m.glow_map),
+            Some(p) => pick(
+                &Some(p.to_owned()),
+                &self.fallbacks.black,
+                m.glow_map || m.shading == crate::material::Shading::Effect,
+            ),
             None => self.fallbacks.black.clone(),
         };
         let tint = pick(
@@ -988,6 +1062,25 @@ impl Renderer {
             complete,
         }));
         MaterialId(self.materials.len() as u32 - 1)
+    }
+
+    /// Changes material `id`'s parameters (an animated effect, a
+    /// membrane's fade). Its textures are bound again only when they
+    /// changed.
+    pub fn update_material(&mut self, id: MaterialId, m: &Material) {
+        let space = self.space;
+        let Some(Some(gm)) = self.materials.get_mut(id.0 as usize) else {
+            return;
+        };
+        self.queue
+            .write_buffer(&gm.uniform, 0, bytemuck::bytes_of(&m.uniform(space)));
+        let rebind = gm.material.textures != m.textures
+            || gm.material.palette != m.palette
+            || gm.material.clamp != m.clamp;
+        gm.material = m.clone();
+        if rebind {
+            self.rebind([id], true);
+        }
     }
 
     /// Rebinds incomplete materials whose textures have arrived; returns
@@ -1201,6 +1294,27 @@ impl Renderer {
         }
     }
 
+    /// Draws the frame's particle quads (already uploaded).
+    fn draw_particles(&self, pass: &mut wgpu::RenderPass<'_>, frame: &crate::batch::ParticleFrame) {
+        if frame.draws.is_empty() || frame.indices.is_empty() {
+            return;
+        }
+        pass.set_vertex_buffer(0, self.particles.vertices.slice(..));
+        pass.set_vertex_buffer(1, self.particles.identity.slice(..));
+        pass.set_index_buffer(self.particles.indices.slice(..), wgpu::IndexFormat::Uint32);
+        for d in &frame.draws {
+            let Some(mat) = self.material(d.material) else {
+                continue;
+            };
+            let Some(pipe) = self.pipelines.get(&mat.material.pipeline_key()) else {
+                continue;
+            };
+            pass.set_pipeline(pipe);
+            pass.set_bind_group(1, &mat.bind_group, &[]);
+            pass.draw_indexed(d.indices.clone(), 0, 0..1);
+        }
+    }
+
     fn depth_view(&mut self, w: u32, h: u32) -> wgpu::TextureView {
         if let Some((v, dw, dh)) = &self.depth
             && (*dw, *dh) == (w, h)
@@ -1323,6 +1437,14 @@ impl Renderer {
                 self.skinned_pipeline(key);
             }
         }
+        for d in &plan.particles.draws {
+            if let Some(m) = self.material(d.material) {
+                let key = m.material.pipeline_key();
+                self.pipeline(key);
+            }
+        }
+        self.particles
+            .write(&self.device, &self.queue, &plan.particles);
         self.skinned
             .write_instances(&self.device, &self.queue, &plan.skinned_instances);
         if self.lod.live() {
@@ -1412,6 +1534,7 @@ impl Renderer {
             if scene_view.is_none() {
                 pass.set_vertex_buffer(1, self.instance_buffer.slice(..));
                 self.draw_batches(&mut pass, &plan.blended);
+                self.draw_particles(&mut pass, &plan.particles);
                 self.precipitation.draw(&mut pass);
             }
         }
@@ -1474,6 +1597,7 @@ impl Renderer {
             self.draw_water_depth(&mut pass, &water_frame, &self.instance_buffer);
             pass.set_vertex_buffer(1, self.instance_buffer.slice(..));
             self.draw_batches(&mut pass, &plan.blended);
+            self.draw_particles(&mut pass, &plan.particles);
             self.precipitation.draw(&mut pass);
         }
         if !vm.is_empty() {
@@ -1722,6 +1846,12 @@ mod tests {
             ("PARALLAX", f::PARALLAX),
             ("PARALLAX_OCCLUSION", f::PARALLAX_OCCLUSION),
             ("DECAL", f::DECAL),
+            ("PALETTE_COLOR", f::PALETTE_COLOR),
+            ("PALETTE_ALPHA", f::PALETTE_ALPHA),
+            ("FALLOFF", f::FALLOFF),
+            ("MEMBRANE", f::MEMBRANE),
+            ("EDGE_INVERSE", f::EDGE_INVERSE),
+            ("HOLES", f::HOLES),
         ] {
             let decl = format!("const {name}: u32 = {v}u;");
             assert!(SHADER.contains(&decl), "missing `{decl}`");

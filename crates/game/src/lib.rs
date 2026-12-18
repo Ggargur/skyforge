@@ -47,6 +47,7 @@ pub mod sink;
 pub mod sky;
 pub mod speech_face;
 pub mod spell_art;
+pub mod spell_fx;
 pub mod stream;
 pub mod travel;
 pub mod ui;

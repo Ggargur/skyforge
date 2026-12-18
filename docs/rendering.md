@@ -609,12 +609,75 @@ shader already did. Decals (`Decal`, `Dynamic_Decal`) are left
 out: their alpha is a mask whose threshold is the decal's edge, and
 raising it would move that edge outward with distance. Unverified: the factor was set by eye.
 
+## Effects
+
+Effect geometry is `BSEffectShaderProperty` shapes and particle systems.
+Models played as effects (`Scene::set_effect`: spell art, projectiles,
+impacts, explosions; see [Magic](magic.md#spell-effects)) are drawn with all
+of it moving; placed references and actors keep their effect shapes hidden
+unless `--draw-effects` is given, and then unanimated and without particles
+(#208).
+
+**Effect shader.** The shape is unlit: its texture times the emissive colour
+and multiple, alpha from the texture, vertex alpha and the material alpha,
+blended as its `NiAlphaProperty` says. With *greyscale to palette colour*
+(`SLSF1` bit 4) the colour is the palette texture's at (texel green, vertex
+red × emissive red); with *greyscale to palette alpha* (bit 5) the alpha is
+the palette's at (texel alpha, vertex alpha). The palette is read at its top
+mip between its outer texel centres. With *use falloff* (bit 6) the alpha is
+scaled from the start to the stop opacity as the cosine of the view angle
+goes from the start to the stop angle (smoothstep). Unverified: which vertex
+channel picks the palette row.
+
+A heat-warp shape (a refraction shape textured with a normal map, such as
+the `warp` of `healfxhand01.nif`) only distorts the screen behind it and is
+not drawn: there is no distortion pass for shapes (#40).
+
+**Sequences.** An effect model's `NiControllerManager` sequences play by
+name (`mCharge`, `mReady`, `mCastCon`, ...; the model's `mIdle`, `Idle`,
+`Loop`, `mReady` or `Forward` when none is asked for), looping or clamped as
+each says: node transforms (scale included: vanilla hand art starts at
+scale 0.0001), visibility, effect shader floats and colours (alpha,
+emissive, UV offset and scale, falloff) and the emitters' birth rate and
+active flag. Shader controllers outside the sequences play on their own.
+`NiBillboardNode`s turn to the camera (always face, or about their up axis).
+
+**Particles.** `NiParticleSystem`s are simulated on the CPU, at most 512 a
+system and 8192 a frame, and 512 effects playing at most (addon children and
+lingering ones included; a new one is refused when full), a particle living
+at most 120 seconds: box, cylinder, sphere and mesh-less point emitters
+with speed, declination, planar angle, size and life (each with variation),
+birth rate and active flag from their controllers; gravity (planar and
+spherical) and drag forces; the simple colour modifier (fade in and out,
+three colours); the scale and rotation modifiers; atlas cells (subtexture
+offsets, left, width, top, height) and the subtexture animation. Particles
+are camera-facing quads drawn after the blended geometry, sorted back to
+front by system, with the system's effect material. Strip systems
+(`BSStripParticleSystem`) are drawn as plain particles; colliders, soft
+(depth-faded) particles, mesh emitters' meshes and the `EFSH` particle
+shader are not done (#208).
+
+**Addon nodes.** A `BSValueNode` named `AddOnNode##` in an effect model
+plays, as an effect of its own following the node, the model of the `ADDN`
+record whose node index is the node's value (`Scene::set_addon_models`,
+read from the load order once). They are mostly master particle systems
+(`BSMasterParticleSystem`, walked like a node): spell impacts, torch and
+candle flames. Those of placed references are not played yet (#208).
+
+**Membranes.** An `EFSH` membrane over an actor (`Scene::set_membrane`) is
+the actor's skinned shapes drawn again, blended, with a membrane material:
+the fill texture (scrolled) tinted by the fill colour and alpha, plus a rim
+(`(1 − |n·v|)^falloff`) in the edge colour and alpha, inverted by *edge
+effect inverse*; the palette colours the fill with *membrane greyscale
+colour*; the holes texture discards where it is below the holes value.
+
 ## Not done in the renderer
 
 Multilayer parallax and the eye type's reflection centres (#194);
 screen-space refraction of shapes (#40; water refracts, see
-[Water](#water)); effect shaders and particles (hidden by
-default; `--draw-effects` shows them as plain geometry).
+[Water](#water)); the effects of placed references and actors (their
+controllers and particles), soft particles, particle colliders and the
+`EFSH` particle shader (#208).
 
 ## Tests
 

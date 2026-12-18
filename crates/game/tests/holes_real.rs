@@ -225,7 +225,7 @@ fn interior_hole_scan() {
 
 /// Why a shape of a NIF is not drawn (`None`: drawn).
 fn shape_verdict(nif: &sky_nif::Nif, mesh: &sky_nif::Mesh) -> Option<String> {
-    use sky_render::model::{is_effect_material, keep_shape};
+    use sky_render::model::keep_shape;
     let av = nif.block(mesh.block).and_then(|b| b.av_object());
     if av.is_some_and(|a| a.flags & 1 != 0) {
         return Some("hidden flag".into());
@@ -244,8 +244,15 @@ fn shape_verdict(nif: &sky_nif::Nif, mesh: &sky_nif::Mesh) -> Option<String> {
         return Some("water shader (water pass)".into());
     }
     let material = Material::for_mesh(nif, mesh);
-    let effect = is_effect_material(&material, shader_type);
-    if !keep_shape(false, false, effect, sky_render::ModelOptions::default()) {
+    if !keep_shape(
+        false,
+        false,
+        material.is_pure_distortion(),
+        sky_render::ModelOptions::default(),
+    ) {
+        return Some(format!("distortion shape ({shader_type:?})"));
+    }
+    if material.shading == sky_render::material::Shading::Effect {
         return Some(format!("effect shape ({shader_type:?})"));
     }
     if sky_render::pack_mesh(mesh).is_ok_and(|p| p.indices.is_empty()) {

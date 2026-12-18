@@ -122,7 +122,12 @@ pub struct Landed {
 /// (none: the default of spells).
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct LightSource {
+    /// Where it shines; for a hand's light, where the hand's art is not
+    /// known yet.
     pub position: Vec3,
+    /// The player's hand (`HAND_LEFT`, `HAND_RIGHT`) it is cast from: the
+    /// light goes where that hand's art is drawn, once the scene knows.
+    pub hand: Option<usize>,
     pub light: Option<GlobalFormId>,
 }
 
@@ -334,6 +339,7 @@ fn spell_lights(f: &CombatFrame<'_, '_>) -> Vec<LightSource> {
         {
             lights.push(LightSource {
                 position: a.position,
+                hand: None,
                 light: item
                     .projectile()
                     .and_then(|p| f.rt.spell_projectile(p))
@@ -350,6 +356,7 @@ fn spell_lights(f: &CombatFrame<'_, '_>) -> Vec<LightSource> {
         {
             lights.push(LightSource {
                 position: f.eye + f.forward * 120.0,
+                hand: Some(h),
                 light: item.casting_light(),
             });
             break;

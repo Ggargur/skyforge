@@ -142,7 +142,7 @@ the mouse.
 | `--linear-lighting` | Shade in linear space. Not how the original looks |
 | `--no-modded-menus` | Run the base game's menus where mods replace them (mods' menus run by default, under a script budget; see [UI](ui.md#modded-menus)) |
 | `--interior-water-planes` | Draw the flagged interiors' water plane. See [Rendering](rendering.md#water) |
-| `--draw-effects` | Debug: draw effect shapes as static geometry |
+| `--draw-effects` | Debug: draw the effect shapes of placed references and actors, unanimated and without particles (spell art is drawn either way) |
 
 ### Fights
 

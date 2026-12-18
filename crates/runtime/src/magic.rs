@@ -231,6 +231,8 @@ pub struct EffectDef {
     pub casting_art: Option<GlobalFormId>,
     pub hit_art: Option<GlobalFormId>,
     pub hit_shader: Option<GlobalFormId>,
+    /// The `IPDS` of where it lands.
+    pub impact_data: Option<GlobalFormId>,
     pub casting_light: Option<GlobalFormId>,
     /// `SNDD`: its sounds by [`sky_records::magic::sound_type`].
     pub sounds: Vec<(u32, GlobalFormId)>,
@@ -913,6 +915,7 @@ impl State {
                 casting_art: res(d.casting_art),
                 hit_art: res(d.hit_art),
                 hit_shader: res(d.hit_shader),
+                impact_data: res(d.impact_data),
                 casting_light: res(d.casting_light),
                 sounds: m
                     .sounds
