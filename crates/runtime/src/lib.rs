@@ -343,6 +343,7 @@ pub mod anim_events;
 pub mod barter;
 pub mod bleedout;
 pub mod books;
+pub mod cell_resets;
 mod conditions;
 pub mod crafting;
 mod created;

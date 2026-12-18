@@ -771,6 +771,63 @@ fn hostile_progression_is_refused() {
     }
 }
 
+/// A hostile `RSET`: an hour that is not a number or is negative, a cell
+/// twice and more cells than there can be are refused.
+#[test]
+fn hostile_resets_are_refused() {
+    use sky_runtime::cell_resets::ResetSnapshot;
+    use sky_runtime::progression::MAX_LOCKS;
+    let order = world();
+    let with = |resets: ResetSnapshot| {
+        let mut save = SaveGame::default();
+        save.runtime.resets = resets;
+        let bytes = sky_save::write(&save, order.load_order());
+        sky_save::read(&bytes, order.load_order())
+    };
+    let fine = ResetSnapshot {
+        left: vec![(gid(LEVER), 2.5, true), (gid(0x900), 0.0, false)],
+    };
+    // Read back in cell order.
+    let mut sorted = fine.clone();
+    sorted.left.sort_by_key(|c| c.0);
+    assert_eq!(with(fine).expect("fine").0.runtime.resets, sorted);
+    for (what, bad) in [
+        (
+            "an hour that is not a number",
+            ResetSnapshot {
+                left: vec![(gid(LEVER), f64::NAN, false)],
+            },
+        ),
+        (
+            "an infinite hour",
+            ResetSnapshot {
+                left: vec![(gid(LEVER), f64::INFINITY, false)],
+            },
+        ),
+        (
+            "a negative hour",
+            ResetSnapshot {
+                left: vec![(gid(LEVER), -1.0, false)],
+            },
+        ),
+        (
+            "a cell twice",
+            ResetSnapshot {
+                left: vec![(gid(LEVER), 1.0, false), (gid(LEVER), 2.0, true)],
+            },
+        ),
+    ] {
+        assert!(matches!(with(bad), Err(Error::Corrupt(_))), "{what}");
+    }
+    // The count is the check's own: the writer lists them all.
+    let many = ResetSnapshot {
+        left: (0..=MAX_LOCKS as u32)
+            .map(|i| (gid(0x1000 + i), 1.0, false))
+            .collect(),
+    };
+    assert!(many.check().is_err());
+}
+
 /// A hostile `THIF`: a pick past whole or of no number, a day that is
 /// not a number, a lock or a victim twice are refused.
 #[test]

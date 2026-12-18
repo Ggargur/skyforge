@@ -295,6 +295,9 @@ impl Entry {
 struct Table {
     entries: HashMap<GlobalFormId, Entry>,
     cells: HashMap<CellKey, Vec<GlobalFormId>>,
+    /// The `CELL` record of the cells that have one named
+    /// ([`ScriptHost::cell_loaded_in`]).
+    cell_ids: HashMap<CellKey, GlobalFormId>,
     /// Enable parent to the children that follow it.
     children: HashMap<GlobalFormId, Vec<GlobalFormId>>,
     /// Instances to add, under their reference's key.
@@ -778,8 +781,19 @@ impl ScriptHost {
     /// A cell was loaded with these references. Its instances reach the
     /// scene in the next [`ScriptHost::frame`].
     pub fn cell_loaded(&mut self, cell: CellKey, refs: Vec<CellRef>) {
+        self.cell_loaded_in(cell, None, refs);
+    }
+
+    /// [`ScriptHost::cell_loaded`], telling which `CELL` record it is:
+    /// the runtime then counts the cell as shown to the player, and as
+    /// left when it unloads (cells reset after the player has been away,
+    /// [`sky_runtime::cell_resets`]).
+    pub fn cell_loaded_in(&mut self, cell: CellKey, id: Option<GlobalFormId>, refs: Vec<CellRef>) {
         if self.table.cells.contains_key(&cell) {
             self.cell_unloaded(cell);
+        }
+        if let Some(id) = id {
+            self.table.cell_ids.insert(cell, id);
         }
         self.stats.cells_loaded += 1;
         let mut ids = Vec::with_capacity(refs.len());
@@ -1065,6 +1079,11 @@ impl ScriptHost {
         self.jobs
             .retain(|j| !matches!(j, Job::Load { cell: c, .. } if *c == cell));
         let ids = self.table.remove_cell(cell);
+        if let Some(id) = self.table.cell_ids.remove(&cell)
+            && let Some(rt) = self.runtime.as_ref()
+        {
+            rt.cell_hidden(id, &ids);
+        }
         self.stats.cells_unloaded += 1;
         if self.runtime.is_some() {
             self.jobs.push_back(Job::Unload { ids, next: 0 });
@@ -1148,6 +1167,13 @@ impl ScriptHost {
         while let Some(job) = self.jobs.front_mut() {
             match job {
                 Job::Load { cell, next } => {
+                    // The cell starts to load: it is shown to the player.
+                    if *next == 0
+                        && let (Some(&c), Some(rt)) =
+                            (self.table.cell_ids.get(cell), self.runtime.as_ref())
+                    {
+                        rt.cell_shown(c);
+                    }
                     let id = self
                         .table
                         .cells

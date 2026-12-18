@@ -274,3 +274,106 @@ fn belethors_prices_hang_on_the_players_speech_not_his() {
     rt.set_actor_value(me, SPEECH, 100.0);
     assert!((rt.barter_prices(&v).buy - 2.0).abs() < 1e-3);
 }
+
+/// The leveling settings are Skyrim.esm's, every `XLCM` in the masters is
+/// a modifier the world knows, and a cell the player cleared and left
+/// resets once the respawn hours have passed: its actors level anew at
+/// the player's new level, not before.
+#[test]
+#[ignore = "needs SKYRIM_DATA"]
+fn a_cleared_cell_resets_after_the_respawn_hours() {
+    let Some((world, vfs)) = open() else { return };
+    let s = sky_world::leveling::LevelSettings::from_world(&world);
+    assert_eq!(s, sky_world::leveling::LevelSettings::default());
+    assert_eq!((s.respawn_hours, s.respawn_cleared_hours), (240.0, 720.0));
+    assert_eq!(
+        (s.easy, s.medium, s.hard, s.very_hard),
+        (0.33, 0.67, 1.0, 1.25)
+    );
+
+    // XLCM: every actor reference that has one has a known modifier.
+    let (mut with, mut without) = (0, 0);
+    for id in world.ids_with_signature(*b"ACHR") {
+        match world.level_mod(id) {
+            Some(_) => with += 1,
+            None => without += 1,
+        }
+    }
+    eprintln!("{with} actor references with a level modifier, {without} without");
+    assert!(with > 1000);
+
+    // A dungeon with bandits or the like: the first candidate that has
+    // actors placed.
+    let mut rt = new_game(&world, &vfs);
+    let me = rt.player();
+    let (cell, actors) = [
+        "BleakFallsBarrow01",
+        "BleakFallsBarrow02",
+        "RoriksteadBanditCamp",
+        "WhiterunBanditCamp",
+        "HalldirsCairn01",
+        "DustmansCairn01",
+    ]
+    .iter()
+    .filter_map(|n| world.interior_id(n))
+    .map(|c| (c, world.cell_refs(c).unwrap_or_default()))
+    .find(|(_, refs)| refs.iter().any(|&r| is_actor(&world, r)))
+    .expect("a dungeon");
+    eprintln!(
+        "cell {} with {} references",
+        edid(&world, cell),
+        actors.len()
+    );
+
+    world.leveling().set_player_level(8);
+    rt.set_player_level(8);
+    rt.cell_shown(cell);
+    let mut placed = Vec::new();
+    for &r in &actors {
+        if is_actor(&world, r) {
+            rt.reference_loaded(r);
+            world.reference_level(r);
+            rt.kill(r, Some(me));
+            placed.push(r);
+        }
+    }
+    assert!(!placed.is_empty());
+    rt.cell_hidden(cell, &actors);
+    let left = world.leveling().cells()[&cell];
+    eprintln!("left at hour {}, cleared: {}", left.hours, left.cleared);
+    let wait = if left.cleared { 720.0 } else { 240.0 };
+
+    // The player levels up while away; just short of the wait nothing
+    // changes, at it the cell resets as it is assembled.
+    world.leveling().set_player_level(30);
+    let kept: Vec<u16> = placed.iter().map(|&r| world.reference_level(r)).collect();
+    let step = |rt: &mut Runtime, hours: f64| {
+        rt.advance_time(Duration::from_millis(16), false, hours);
+    };
+    step(&mut rt, wait - 1.0);
+    world.cell_assembled(cell);
+    assert_eq!(
+        world.leveling().take_resets().cells,
+        Vec::<GlobalFormId>::new()
+    );
+    step(&mut rt, 1.0);
+    world.cell_assembled(cell);
+    let resets = world.leveling().take_resets();
+    assert_eq!(resets.cells, [cell]);
+    assert!(!resets.references.is_empty());
+    // Re-leveled actors are at the new level (or kept: a zone that
+    // never resets, or a reference whose zone does not).
+    let after: Vec<u16> = placed.iter().map(|&r| world.reference_level(r)).collect();
+    eprintln!("levels before {kept:?}\nlevels after  {after:?}");
+    assert!(
+        after.iter().zip(&kept).any(|(a, k)| a > k),
+        "some actor levels anew"
+    );
+}
+
+fn is_actor(world: &World<'_>, r: GlobalFormId) -> bool {
+    world
+        .with_record(r, |i, _| i.signature.0 == *b"ACHR")
+        .and_then(Result::ok)
+        == Some(true)
+}

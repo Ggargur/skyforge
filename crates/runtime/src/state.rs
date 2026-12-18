@@ -350,6 +350,12 @@ impl State {
         // A new player: level 1, nothing leveled yet.
         world.leveling().set_player_level(1);
         world.leveling().restore(Default::default());
+        // Read once here: never in a frame.
+        world
+            .leveling()
+            .set_settings(sky_world::leveling::LevelSettings::from_world(&world));
+        world.leveling().set_clock(0.0);
+        world.leveling().restore_cells(Default::default());
         State {
             world,
             defs: HashMap::new(),
@@ -998,6 +1004,8 @@ impl State {
             self.clock_real += real;
         }
         self.clock_game += game_hours;
+        self.world.leveling().set_clock(self.clock_game);
+        self.apply_cell_resets();
     }
 
     fn now(&self, game_time: bool) -> f64 {

@@ -869,3 +869,61 @@ fn the_failure_log_is_bounded() {
     }
     assert_eq!(t.failures().len(), sky_game::travel::MAX_FAILURES);
 }
+
+// ------------------------------------------------------- cells resetting
+
+/// The host tells the world which cell is shown and which the player
+/// left, so the respawn timer runs while the player is away.
+#[test]
+fn the_host_tells_the_world_when_a_cell_is_shown_and_left() {
+    let w = world();
+    let mut h = host(&w);
+    let mut s = scene();
+    let data = inn(&w);
+    h.cell_loaded_in(CellKey::Interior, Some(data.cell), data.refs.clone());
+    settle(&mut h, &mut s, Vec3::ZERO);
+    assert_eq!(w.leveling().shown_cells(), [gid(fx::INN)]);
+    assert!(w.leveling().cells().is_empty());
+    h.cell_unloaded(CellKey::Interior);
+    assert!(w.leveling().shown_cells().is_empty());
+    assert!(w.leveling().cells().contains_key(&gid(fx::INN)));
+    // Back: the timer stops. A cell loaded without its id is not counted.
+    h.cell_loaded_in(CellKey::Interior, Some(data.cell), data.refs.clone());
+    settle(&mut h, &mut s, Vec3::ZERO);
+    assert!(w.leveling().cells().is_empty());
+    h.cell_unloaded(CellKey::Interior);
+    h.cell_loaded(CellKey::Interior, data.refs.clone());
+    settle(&mut h, &mut s, Vec3::ZERO);
+    assert!(w.leveling().shown_cells().is_empty());
+}
+
+/// Assembling a cell the player left long enough ago resets it first,
+/// before anything in it is made: interiors and grid cells alike.
+#[test]
+fn assembling_a_due_cell_resets_it() {
+    use sky_world::leveling::CellLeft;
+    use std::collections::BTreeMap;
+    let w = world();
+    let left = |c: u32| {
+        (
+            gid(c),
+            CellLeft {
+                hours: 0.0,
+                cleared: false,
+            },
+        )
+    };
+    w.leveling()
+        .restore_cells(BTreeMap::from([left(fx::INN), left(fx::TOWN_CELL)]));
+    // 239 hours (iHoursToRespawnCell is 240 unless the load order says
+    // otherwise): not due.
+    w.leveling().set_clock(239.0);
+    inn(&w);
+    assert!(w.leveling().take_resets().cells.is_empty());
+    w.leveling().set_clock(240.0);
+    inn(&w);
+    assert_eq!(w.leveling().take_resets().cells, [gid(fx::INN)]);
+    sky_game::exterior::load_cell(&w, gid(fx::TOWN), fx::TOWN_GRID.0, fx::TOWN_GRID.1)
+        .expect("town cell");
+    assert_eq!(w.leveling().take_resets().cells, [gid(fx::TOWN_CELL)]);
+}

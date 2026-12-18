@@ -75,7 +75,9 @@
 //!     falls again from its rest pose);
 //!   - `PROG`: the player's level, its experience towards the next and
 //!     its perk points, and the level each encounter zone and leveled
-//!     reference keeps (without: level 1, nothing leveled yet).
+//!     reference keeps (without: level 1, nothing leveled yet);
+//!   - `RSET`: the game hour each cell the player left was left at, and
+//!     whether it was cleared (without: no cell left, none resets).
 //!
 //!   An actor's perks are part of its entry in `RUNT`, as the changes
 //!   against its records' perks: those added, then (appended, so a save

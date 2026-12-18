@@ -98,9 +98,58 @@ waits) and `--player-level N`, with `--ui-key-at` for the keys.
 - **Leveled lists (`LVLN`, `LVLI`):** the list picks among the entries
   of the highest level not above that level, or among all of them up to
   it when the list has "calculate from all levels".
+- **Leveled spells (`LVSP`):** an `NPC_` spell list entry (`SPLO`), or
+  its race's, may name a leveled spell list. It is picked when the
+  actor's spells are first read, at the actor's own level (a fixed-level
+  NPC's `ACBS` level; for one that scales with the player, the
+  multiplier times the level it was leveled at), by the same rules as
+  the other lists: chance none, "calculate from all levels", "use all",
+  nested lists, and the entries `LeveledSpell.AddForm` added (Creation
+  Kit wiki "Leveled Spell", UESP "Mod File Format/LVSP"). The pick is
+  the reference's own (a hash of its id), so it keeps its spells.
+- **Level modifier (`XLCM`):** a placed reference may carry Easy, Medium,
+  Hard, Very Hard or None (UESP "Mod File Format/REFR"). The level it is
+  made at is its zone's (or the player's) times `fLeveledActorMultEasy`
+  (0.33), `...Medium` (0.67), `...Hard` (1.0) or `...VeryHard` (1.25),
+  at least 1, from `Skyrim.esm`; None, no modifier and a value outside
+  0 to 4 leave it alone. `TODO(unverified)`: the modifier is applied to
+  the zone's locked level, not before the zone's bounds.
+
+### Resets
+
+A cell resets when the player has been away from it for
+`iHoursToRespawnCell` game hours (240), or `iHoursToRespawnCellCleared`
+(720) when it was cleared (UESP "Skyrim:Leveling", the Creation Kit wiki
+"Encounter Zone"; the values are `Skyrim.esm`'s). A cell is cleared here
+when every placed actor that is an enemy of the player, by the factions'
+reactions, was dead as the player left; there is at least one.
+`TODO(unverified)`: the original flags the location as cleared by its own
+rules.
+
+The game tells the world when it assembles, shows and hides a cell. A
+cell assembled when it is due resets then, before its actors are made:
+
+- the levels kept for its references are dropped, so they level anew at
+  the player's level then (and their spells, factions, perks, actor
+  values and effects are worked out again), except the references whose
+  encounter zone has "never resets";
+- a cell whose zone never resets does not reset at all;
+- the zone's locked level is dropped, unless another shown cell is in
+  the zone, so the zone locks again at the player's level then.
+  `TODO(unverified)`: the original resets a zone when all its cells have
+  reset.
+
+A cell the player never left, or is in, does not reset. A cell shown
+when the game is saved counts as left at the save. References in a
+worldspace's persistent cell never reset. Not done yet: dead actors do
+not come back, respawning containers are not refilled and an actor's
+inventory is not rolled again (#200).
 
 The player's level, its experience, the perk points and the kept levels
 are saved in the `PROG` section. Saves made before it load at level 1.
+When the player left each cell (the game hour and whether it was cleared)
+is saved in the `RSET` section; a save without it loads with no cell left,
+so none resets until the player leaves it.
 
 ## Barter
 
@@ -121,9 +170,8 @@ Tracked on #200:
 - Trainers: the training menu, its costs (`fTrainingMultCost`,
   `iTrainingExpertCost`, `iTrainingMasterCost`) and the five trainings
   per level.
-- Leveled spells (`LVSP`), the leveled actor difficulty
-  (`fLeveledActorMult*`, `XLCM`), and cells and zones resetting (a
-  reference keeps its first level for good).
+- What a cell reset leaves out: dead actors coming back, respawning
+  containers refilling and actors' inventories rolling again.
 - Legendary skills, the 3D constellation, the sky's camera, and the
   perk star textures.
 - Experience for Alteration, Illusion and Conjuration spells with no

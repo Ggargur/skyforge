@@ -14,9 +14,9 @@
 //! `LeveledItem.AddForm` take part. An actor's lists roll as its
 //! appearance does (`sky_world::items`). Only playable items move in.
 //!
-//! TODO: containers that respawn (`CONT` flag) do not: cells have no
-//! reset timer yet, so a respawning container is filled once and stays
-//! as the player left it.
+//! TODO: containers that respawn (`CONT` flag) do not refill when their
+//! cell resets ([`crate::cell_resets`]): a respawning container is filled
+//! once and stays as the player left it (#200).
 //!
 //! # Ownership (UESP "Skyrim:Crime", "Skyrim:Stealing")
 //!

@@ -59,6 +59,10 @@ dropped and reported.
   levels kept by encounter zones and leveled references (section `PROG`);
   a save without it loads at level 1 with nothing kept; see
   [Progression](progression.md);
+- cell resets: the game hour each cell the player left was left at and
+  whether it was cleared (section `RSET`); a save without it loads with
+  no cell left, so none resets until the player leaves it; see
+  [Progression](progression.md#resets);
 - crafting: the effects known of each ingredient, the enchantments known,
   the potions, enchantments and items made, the improvements and trapped
   souls of each stack, and the enchantments worn apparel applied (section

@@ -1,0 +1,157 @@
+//! Cells resetting: what the runtime adds to [`sky_world::leveling`]'s
+//! timers.
+//!
+//! The world keeps when the player left each cell and resets a cell that
+//! is assembled after the respawn hours (see its module docs). The
+//! runtime
+//!
+//! * sets the world's clock from the game clock every frame,
+//! * tells the world when the game shows or hides a cell
+//!   ([`Runtime::cell_shown`], [`Runtime::cell_hidden`]); a cell hidden
+//!   is *cleared* when it had hostile actors and all of them were dead
+//!   (an enemy by [`State::actor_reaction`] towards the player: the
+//!   factions' reactions; TODO(unverified): the original flags the
+//!   location as cleared by its own rules),
+//! * drops what it worked out from the old level of a reference that
+//!   levels anew: the actor values, the actor's spells, factions and
+//!   perks (read again from its record at the new level) and the effects
+//!   on it, so it comes back as new, and
+//! * saves the timers ([`ResetSnapshot`], the `RSET` section). Cells
+//!   shown at a save count as left at the save, so a cell the player
+//!   saves in and comes back to resets as if the save was the leaving.
+//!
+//! TODO: a reset does not yet bring dead actors back, refill containers
+//! that respawn or roll an actor's inventory again (#200).
+
+use std::collections::BTreeMap;
+
+use sky_loadorder::GlobalFormId;
+use sky_records::social::REACTION_ENEMY;
+use sky_world::leveling::{CellLeft, MAX_LOCKS};
+
+use crate::natives::lock;
+use crate::runtime::Runtime;
+use crate::state::State;
+
+/// Saved cell timers ([`crate::RuntimeSnapshot::resets`]).
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct ResetSnapshot {
+    /// The cells the player left: the game hour and whether the cell
+    /// was cleared, by cell.
+    pub left: Vec<(GlobalFormId, f64, bool)>,
+}
+
+impl ResetSnapshot {
+    /// Whether the game hour a cell was left at may be saved: a finite,
+    /// non-negative number.
+    pub fn check_hours(hours: f64) -> Result<(), String> {
+        if !hours.is_finite() || hours < 0.0 {
+            return Err(format!("a cell left at hour {hours}"));
+        }
+        Ok(())
+    }
+
+    /// Whether a save may hold this: what a decoder refuses. Hours that
+    /// are not finite non-negative numbers, a cell listed twice (the list
+    /// is by cell, in order) and more cells than [`MAX_LOCKS`].
+    /// [`crate::Runtime::restore`] drops what does not pass instead.
+    pub fn check(&self) -> Result<(), String> {
+        for &(_, hours, _) in &self.left {
+            Self::check_hours(hours)?;
+        }
+        if self.left.len() > MAX_LOCKS {
+            return Err(format!("{} cells left", self.left.len()));
+        }
+        if self.left.windows(2).any(|w| w[0].0 >= w[1].0) {
+            return Err("a cell left twice".into());
+        }
+        Ok(())
+    }
+}
+
+impl State {
+    /// Whether `cell`'s `refs` (the ones the runtime knows) hold hostile
+    /// actors, all dead (see the module docs).
+    pub(crate) fn cell_cleared(&mut self, refs: &[GlobalFormId]) -> bool {
+        let player = self.player;
+        let mut hostile = false;
+        for &r in refs {
+            // Only references the runtime has seen: an actor that was
+            // never loaded cannot have been killed.
+            let alive = match self.refs.get(&r) {
+                Some(Some(s)) if s.signature == *b"ACHR" && r != player && !s.disabled => !s.dead,
+                _ => continue,
+            };
+            if self.actor_reaction(r, player) != REACTION_ENEMY {
+                continue;
+            }
+            if alive {
+                return false;
+            }
+            hostile = true;
+        }
+        hostile
+    }
+
+    /// The cell timers for a save.
+    pub(crate) fn resets_snapshot(&mut self) -> ResetSnapshot {
+        let now = self.clock_game;
+        let mut left: BTreeMap<GlobalFormId, (f64, bool)> = self
+            .world
+            .leveling()
+            .cells()
+            .into_iter()
+            .map(|(c, l)| (c, (l.hours, l.cleared)))
+            .collect();
+        let world = self.world.clone();
+        for cell in world.leveling().shown_cells() {
+            let refs = world.cell_refs(cell).unwrap_or_default();
+            let cleared = self.cell_cleared(&refs);
+            left.insert(cell, (now, cleared));
+        }
+        ResetSnapshot {
+            left: left.into_iter().map(|(c, (h, k))| (c, h, k)).collect(),
+        }
+    }
+
+    /// Takes the timers of a save (what does not pass
+    /// [`ResetSnapshot::check`] is dropped); nothing is shown yet.
+    pub(crate) fn restore_resets(&mut self, s: &ResetSnapshot) {
+        let left = s
+            .left
+            .iter()
+            .filter(|(_, h, _)| ResetSnapshot::check_hours(*h).is_ok())
+            .take(MAX_LOCKS)
+            .map(|&(c, hours, cleared)| (c, CellLeft { hours, cleared }))
+            .collect();
+        self.world.leveling().set_clock(self.clock_game);
+        self.world.leveling().restore_cells(left);
+    }
+
+    /// Drops what was worked out from the old level of the references
+    /// the world levelled anew since the last call.
+    pub(crate) fn apply_cell_resets(&mut self) {
+        let resets = self.world.leveling().take_resets();
+        for id in resets.references {
+            self.actors.states.remove(&id);
+            self.actors.values.remove(&id);
+            self.magic.forget_actor(id);
+        }
+    }
+}
+
+impl Runtime {
+    /// The game shows `cell` to the player (its references load): its
+    /// timer stops.
+    pub fn cell_shown(&self, cell: GlobalFormId) {
+        lock(&self.shared).world.cell_shown(cell);
+    }
+
+    /// The game hides `cell` (the player left it; `refs` are its
+    /// references): its timer starts.
+    pub fn cell_hidden(&self, cell: GlobalFormId, refs: &[GlobalFormId]) {
+        let mut st = lock(&self.shared);
+        let cleared = st.cell_cleared(refs);
+        st.world.cell_hidden(cell, cleared);
+    }
+}
