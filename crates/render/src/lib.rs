@@ -23,6 +23,7 @@ pub mod particles;
 pub mod pick;
 pub mod precipitation;
 pub mod skin;
+pub mod skin_particles;
 pub mod sky;
 pub mod terrain;
 pub mod texture;
@@ -45,6 +46,7 @@ pub use mesh::{Aabb, Indices, PackedMesh, Vertex, pack_mesh, ray_box};
 pub use model::{Model, ModelOptions, SkyKind, SkyShape};
 pub use pick::PickMesh;
 pub use precipitation::PrecipitationFrame;
+pub use skin_particles::SkinParticles;
 pub use sky::{CloudFrame, SkyFrame, SunFrame};
 pub use texture::{TextureUpload, gpu_format};
 pub use water::{

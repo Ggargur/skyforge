@@ -4,7 +4,7 @@
 //! `SKYRIM_DATA=... cargo test -p sky-render --release --test effects_real -- --ignored --nocapture`
 //! PNGs go to `$SKY_RENDER_OUT` (default: `sky-render-out` in the system
 //! temp directory). `SKY_FX_MODELS` (comma-separated `model[:sequence]`)
-//! renders others.
+//! renders others, `SKY_FX_DISTANCE` sets the camera's distance (units).
 
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -135,7 +135,11 @@ fn spell_art_plays() {
                 Some((m, s)) => (m, Some(s)),
                 None => (m, None),
             };
-            play(&gpu, model, seq, 2.0, 120.0);
+            let distance = std::env::var("SKY_FX_DISTANCE")
+                .ok()
+                .and_then(|d| d.parse().ok())
+                .unwrap_or(120.0);
+            play(&gpu, model, seq, 2.0, distance);
         }
         return;
     }

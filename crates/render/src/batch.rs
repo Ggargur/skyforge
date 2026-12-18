@@ -262,6 +262,9 @@ pub struct ParticleFrame {
     pub vertices: Vec<crate::mesh::Vertex>,
     pub indices: Vec<u32>,
     pub draws: Vec<ParticleDraw>,
+    /// Draws over the same quads, made in the view model pass: the first
+    /// person hand art ([`crate::Scene::set_view_model_effect`]).
+    pub view_model_draws: Vec<ParticleDraw>,
 }
 
 /// One particle system's quads.
@@ -276,11 +279,13 @@ pub struct ParticleDraw {
 impl ParticleFrame {
     /// Sorts the draws far to near from `eye`.
     pub fn sort(&mut self, eye: Vec3) {
-        self.draws.sort_by(|a, b| {
-            b.center
-                .distance_squared(eye)
-                .total_cmp(&a.center.distance_squared(eye))
-        });
+        for draws in [&mut self.draws, &mut self.view_model_draws] {
+            draws.sort_by(|a, b| {
+                b.center
+                    .distance_squared(eye)
+                    .total_cmp(&a.center.distance_squared(eye))
+            });
+        }
     }
 }
 

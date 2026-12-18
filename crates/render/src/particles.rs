@@ -55,6 +55,11 @@ pub enum Volume {
     Sphere(f32),
     /// Vertices (model-root space) of the emitter meshes.
     Points(Vec<Vec3>),
+    /// Points on a surface and their outward normals (model-root
+    /// space): a particle is born at one and leaves along its normal, at
+    /// the emitter's speed (an effect shader's particles over an
+    /// actor's skin). The emitter's directions are not used.
+    Surface(Vec<(Vec3, Vec3)>),
 }
 
 /// A track: constant or keyed.
@@ -103,6 +108,13 @@ pub struct EmitterDesc {
     /// Particles per second.
     pub birth_rate: Track<f32>,
     pub active: Track<bool>,
+    /// Added to every particle's velocity at birth (model-root space; the
+    /// effect shader's velocity). Zero for NIF emitters.
+    pub velocity: Vec3,
+    /// Acceleration along the direction a particle was sent, units/s²
+    /// (the effect shader's acceleration along the normal). Zero for NIF
+    /// emitters.
+    pub direction_accel: f32,
 }
 
 /// A force on the particles.
@@ -125,6 +137,8 @@ pub struct SimpleColor {
     pub color2_start: f32,
     pub color2_end: f32,
     pub colors: [[f32; 4]; 3],
+    /// The age (0..=1) colour 3 is reached by; 1 for the NIF modifier.
+    pub color3_at: f32,
 }
 
 impl SimpleColor {
@@ -147,7 +161,7 @@ impl SimpleColor {
         } else if age <= self.color2_end {
             c2
         } else {
-            lerp(c2, c3, span(self.color2_end, 1.0))
+            lerp(c2, c3, span(self.color2_end, self.color3_at))
         };
         let mut fade = 1.0;
         if self.fade_in > 0.0 && age < self.fade_in {
@@ -382,6 +396,8 @@ impl ParticleSystemDesc {
                     life_span_variation: e.life_span_variation,
                     birth_rate,
                     active,
+                    velocity: Vec3::ZERO,
+                    direction_accel: 0.0,
                 });
             }
             PSysKind::Gravity {
@@ -423,6 +439,7 @@ impl ParticleSystemDesc {
                     color2_start: *color2_start,
                     color2_end: *color2_end,
                     colors: *colors,
+                    color3_at: 1.0,
                 });
             }
             PSysKind::Scale { scales } => self.scales = scales.clone(),
@@ -529,7 +546,11 @@ pub fn volume_point(volume: &Volume, r: [f32; 3]) -> Vec3 {
             let i = ((r[0] * p.len() as f32) as usize).min(p.len() - 1);
             p[i]
         }
-        Volume::Points(_) => Vec3::ZERO,
+        Volume::Surface(p) if !p.is_empty() => {
+            let i = ((r[0] * p.len() as f32) as usize).min(p.len() - 1);
+            p[i].0
+        }
+        Volume::Points(_) | Volume::Surface(_) => Vec3::ZERO,
     }
 }
 
@@ -546,6 +567,9 @@ pub struct Particle {
     pub angle: f32,
     pub spin: f32,
     pub frame0: f32,
+    /// Acceleration of this particle alone (along the direction it was
+    /// sent), on top of the system's forces.
+    pub accel: Vec3,
 }
 
 /// A running particle system.
@@ -599,7 +623,7 @@ impl ParticleSim {
                     Force::Drag(share) => p.velocity *= (1.0 - share * dt).max(0.0),
                 }
             }
-            p.velocity += accel * dt;
+            p.velocity += (accel + p.accel) * dt;
             p.position += p.velocity * dt;
             p.angle += p.spin * dt;
         }
@@ -608,6 +632,11 @@ impl ParticleSim {
             return;
         }
         for (i, e) in desc.emitters.iter().enumerate() {
+            // A surface with no points yet (an actor not posed): nothing
+            // is born, and nothing is owed.
+            if matches!(&e.volume, Volume::Surface(s) if s.is_empty()) {
+                continue;
+            }
             if !e.active.at(self.time) {
                 continue;
             }
@@ -628,19 +657,33 @@ impl ParticleSim {
 
     fn emit(&mut self, desc: &ParticleSystemDesc, e: &EmitterDesc, frame: Mat4) -> Particle {
         let r = &mut self.rng;
-        let local = volume_point(&e.volume, [r.unit(), r.unit(), r.unit()]);
-        // Mesh points are already in model-root space.
+        let r3 = [r.unit(), r.unit(), r.unit()];
+        let local = volume_point(&e.volume, r3);
+        // Mesh and surface points are already in model-root space.
         let position = match e.volume {
-            Volume::Points(_) => frame * e.frame.inverse() * local.extend(1.0),
+            Volume::Points(_) | Volume::Surface(_) => frame * e.frame.inverse() * local.extend(1.0),
             _ => frame * local.extend(1.0),
         }
         .truncate();
-        let dir = emit_direction(
-            r.vary(e.declination, e.declination_variation),
-            r.vary(e.planar_angle, e.planar_angle_variation),
-        );
+        let dir = match &e.volume {
+            // Along the surface normal there.
+            Volume::Surface(s) => {
+                let i = ((r3[0] * s.len() as f32) as usize).min(s.len().saturating_sub(1));
+                let n = s.get(i).map_or(Vec3::Z, |p| p.1);
+                (frame * e.frame.inverse())
+                    .transform_vector3(n)
+                    .normalize_or_zero()
+            }
+            _ => {
+                let d = emit_direction(
+                    r.vary(e.declination, e.declination_variation),
+                    r.vary(e.planar_angle, e.planar_angle_variation),
+                );
+                frame.transform_vector3(d).normalize_or_zero()
+            }
+        };
         let speed = r.vary(e.speed, e.speed_variation).max(0.0);
-        let velocity = frame.transform_vector3(dir).normalize_or_zero() * speed;
+        let velocity = dir * speed + e.velocity;
         // `max` first: it turns a NaN into the minimum.
         let life = r
             .vary(e.life_span, e.life_span_variation)
@@ -673,6 +716,7 @@ impl ParticleSim {
             angle,
             spin,
             frame0,
+            accel: dir * e.direction_accel,
         }
     }
 
@@ -817,6 +861,8 @@ mod tests {
                 life_span_variation: 0.0,
                 birth_rate: Track::Const(10.0),
                 active: Track::Const(true),
+                velocity: Vec3::ZERO,
+                direction_accel: 0.0,
             }],
             forces: Vec::new(),
             color: None,
@@ -950,6 +996,7 @@ mod tests {
                 [0.0, 1.0, 0.0, 1.0],
                 [0.0, 0.0, 1.0, 1.0],
             ],
+            color3_at: 1.0,
         };
         assert_eq!(c.at(0.0)[3], 0.0, "fades in from nothing");
         assert_eq!(c.at(0.15), [1.0, 0.0, 0.0, 1.0]);
@@ -1015,9 +1062,56 @@ mod tests {
             angle: 0.0,
             spin: 0.0,
             frame0: 0.0,
+            accel: Vec3::ZERO,
         };
         assert_eq!(sim.cell(&d, &p, 0.0)[0], 0.0);
         assert_eq!(sim.cell(&d, &p, 0.6)[0], 0.5);
         assert_eq!(sim.cell(&d, &p, 0.99)[0], 0.75);
+    }
+
+    #[test]
+    fn surface_particles_leave_along_their_normal_and_pick_up_their_own_pace() {
+        let mut d = desc(Volume::Surface(vec![(Vec3::new(5.0, 0.0, 0.0), Vec3::X)]));
+        d.emitters[0].velocity = Vec3::new(0.0, 0.0, 100.0);
+        d.emitters[0].direction_accel = 30.0;
+        let mut sim = ParticleSim::new(&d, 9);
+        sim.step(&d, Mat4::IDENTITY, 0.5);
+        assert!(!sim.particles.is_empty());
+        for p in &sim.particles {
+            assert_eq!(p.position, Vec3::new(5.0, 0.0, 0.0), "born on the surface");
+            // The speed along the normal, and the shader's velocity on top.
+            assert!((p.velocity - Vec3::new(10.0, 0.0, 100.0)).length() < 1e-4);
+            assert!((p.accel - Vec3::new(30.0, 0.0, 0.0)).length() < 1e-4);
+        }
+        let before = sim.particles[0].velocity;
+        sim.step(&d, Mat4::IDENTITY, 0.1);
+        assert!((sim.particles[0].velocity.x - (before.x + 3.0)).abs() < 1e-3);
+    }
+
+    #[test]
+    fn a_surface_without_points_births_nothing_and_owes_nothing() {
+        let d = desc(Volume::Surface(Vec::new()));
+        let mut sim = ParticleSim::new(&d, 9);
+        sim.step(&d, Mat4::IDENTITY, 2.0);
+        assert!(sim.particles.is_empty());
+        let d = desc(Volume::Surface(vec![(Vec3::ZERO, Vec3::Z)]));
+        sim.step(&d, Mat4::IDENTITY, 0.1);
+        assert!(sim.particles.len() <= 1, "no births saved up for later");
+    }
+
+    #[test]
+    fn simple_colour_can_reach_its_last_key_before_the_end() {
+        let c = SimpleColor {
+            fade_in: 0.0,
+            fade_out: 1.0,
+            color1_end: 0.0,
+            color2_start: 0.2,
+            color2_end: 0.2,
+            colors: [[0.0; 4], [1.0; 4], [0.0, 0.0, 1.0, 0.5]],
+            color3_at: 0.6,
+        };
+        assert_eq!(c.at(0.2), [1.0; 4]);
+        assert_eq!(c.at(0.6), [0.0, 0.0, 1.0, 0.5]);
+        assert_eq!(c.at(0.9), [0.0, 0.0, 1.0, 0.5], "held past its key");
     }
 }

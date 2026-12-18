@@ -28,12 +28,14 @@ pub fn is_particle_system(type_name: &str) -> bool {
 /// What a model load includes.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct ModelOptions {
-    /// Debug: also draw the effect shapes (`BSEffectShaderProperty`) of
-    /// placed references, still, and the pure distortion shapes. Effect
-    /// shapes are always loaded ([`ModelShape::effect`]); models drawn as
-    /// effects ([`crate::Scene::set_effect`]) show them animated whatever
-    /// this says. Placed references hide them by default: their
-    /// controllers and particles are not played there yet.
+    /// Debug: draw the effect shapes (`BSEffectShaderProperty`) of
+    /// placed references still, from the instances, and keep the pure
+    /// distortion shapes. Effect shapes are always loaded
+    /// ([`ModelShape::effect`]). By default the scene plays the effects
+    /// of placed references near the camera like any effect model
+    /// ([`crate::Scene::set_effect`]: sequences, billboards, animated
+    /// shaders, particles) and hides the still shapes; with this set it
+    /// does not play them.
     pub draw_effects: bool,
     /// Keep `BSSkyShaderProperty` shapes (atmosphere, clouds, stars) and
     /// describe them in [`ModelShape::sky`]. Only the sky dome sets this;
@@ -262,9 +264,9 @@ pub struct ModelShape {
     pub scabbard: bool,
     /// Its NIF block (`u32::MAX` for a model made without a NIF).
     pub block: u32,
-    /// Effect-shaded: drawn on placed references only with
-    /// [`ModelOptions::draw_effects`], always when the model is drawn as
-    /// an effect.
+    /// Effect-shaded: on placed references the scene plays it as an effect
+    /// (or, with [`ModelOptions::draw_effects`], draws it still); always
+    /// drawn when the model is itself an effect.
     pub effect: bool,
 }
 

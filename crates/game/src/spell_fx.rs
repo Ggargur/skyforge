@@ -20,7 +20,7 @@ use sky_world::World;
 
 use crate::adapt::actor_key;
 use crate::combat::Combat;
-use crate::player_body::PLAYER_KEY;
+use crate::player_body::{PLAYER_KEY, VIEW_MODEL_KEY};
 use crate::sink::SceneSink;
 use crate::spell_art::{self, SpellArt};
 
@@ -100,6 +100,8 @@ pub struct SpellFx {
     shown: HashMap<(GlobalFormId, GlobalFormId), Shown>,
     /// Membranes drawn: actor key and slot.
     membranes: HashSet<(String, u32)>,
+    /// Skin particles born: actor key and slot.
+    particles: HashSet<(String, u32)>,
     /// Hit art drawn.
     hit_art: HashSet<u64>,
     explosions: Vec<Explosion>,
@@ -141,6 +143,30 @@ pub fn hand_sequence(item: &MagicItem, held: f32) -> &'static str {
 /// The membrane slot of an `MGEF` on an actor.
 fn slot_of(effect: GlobalFormId) -> u32 {
     (effect.0 as u32) ^ ((effect.0 >> 32) as u32).rotate_left(24)
+}
+
+/// Where a caster's hand art hangs and whether it is drawn in the view
+/// model pass: the hand's magic node (else its hand node) of the actor
+/// `key` as drawn; for the player (`first_person_ok`) else the same of
+/// the first person view model, whose hands are drawn with their own
+/// projection; else `fallback`, a spot before the caster.
+/// `node(actor key, node name)` gives a node's world transform.
+fn hand_art_place(
+    node: impl Fn(&str, &str) -> Option<Mat4>,
+    key: &str,
+    first_person_ok: bool,
+    right: bool,
+    fallback: Option<Mat4>,
+) -> Option<(Mat4, bool)> {
+    spell_art::hand_node(|n| node(key, n), right)
+        .map(|m| (m, false))
+        .or_else(|| {
+            first_person_ok
+                .then(|| spell_art::hand_node(|n| node(VIEW_MODEL_KEY, n), right))
+                .flatten()
+                .map(|m| (m, true))
+        })
+        .or(fallback.map(|m| (m, false)))
 }
 
 /// A transform at `at` turning +Y along `dir`.
@@ -260,6 +286,9 @@ impl SpellFx {
         for (key, slot) in self.membranes.drain() {
             scene.set_membrane(&key, slot, None);
         }
+        for (key, slot) in self.particles.drain() {
+            scene.set_skin_particles(&key, slot, None);
+        }
         self.shown.clear();
         self.player_hands = [None; 2];
     }
@@ -307,9 +336,13 @@ impl SpellFx {
         let mut player_hands = [None; 2];
         for (id, key, hand, item, held, fallback, aim) in hands {
             let right = hand == HAND_RIGHT;
-            let Some(m) =
-                spell_art::hand_node(|n| scene.actor_node_world(&key, n), right).or(fallback)
-            else {
+            let Some((m, in_view)) = hand_art_place(
+                |k, n| scene.actor_node_world(k, n),
+                &key,
+                id == me,
+                right,
+                fallback,
+            ) else {
                 continue;
             };
             if id == me {
@@ -319,7 +352,12 @@ impl SpellFx {
                 && let Some(model) = f.art.model(f.world, art)
             {
                 let k = fx_key(TAG_HAND, id.0, hand as u64);
-                scene.set_effect(k, model, m, Some(hand_sequence(item, held)));
+                let seq = Some(hand_sequence(item, held));
+                if in_view {
+                    scene.set_view_model_effect(k, model, m, seq);
+                } else {
+                    scene.set_effect(k, model, m, seq);
+                }
                 drawn.insert(k);
             }
             // A flame or beam held streams from the hand along the aim; a
@@ -408,6 +446,7 @@ impl SpellFx {
         let me = rt.player();
         let clock = f.clock;
         let mut membranes = HashSet::new();
+        let mut particles = HashSet::new();
         let mut arts = HashSet::new();
         let mut gone = Vec::new();
         for (&(target, effect), s) in &mut self.shown {
@@ -445,6 +484,22 @@ impl SpellFx {
                     membranes.insert((key.clone(), slot));
                 }
             }
+            if let Some(def) = s.shader.and_then(|id| f.art.particles(f.world, id)) {
+                let slot = slot_of(effect);
+                let rate = spell_art::birth_rate(&def.birth, t);
+                if rate > 0.0 {
+                    scene.set_skin_particles(
+                        &key,
+                        slot,
+                        Some(sky_render::SkinParticles {
+                            desc: std::sync::Arc::clone(&def.desc),
+                            rate,
+                            offset: def.offset,
+                        }),
+                    );
+                    particles.insert((key.clone(), slot));
+                }
+            }
             if let Some(model) = s.art.and_then(|id| f.art.model(f.world, id)) {
                 let node = scene
                     .effect_attach_node(model)
@@ -471,6 +526,10 @@ impl SpellFx {
             scene.set_membrane(key, *slot, None);
         }
         self.membranes = membranes;
+        for (key, slot) in self.particles.difference(&particles) {
+            scene.set_skin_particles(key, *slot, None);
+        }
+        self.particles = particles;
         for k in self.hit_art.difference(&arts) {
             scene.remove_effect(*k, true);
         }
@@ -591,5 +650,101 @@ mod tests {
             &mut scene,
         );
         assert_eq!(fx.shown_count(), 0, "the rest ends with its time");
+    }
+
+    /// A shader's particles are asked for while its hit shows, with the
+    /// birth rate of the moment, and stop with it (and with a save
+    /// loading).
+    #[test]
+    fn a_hit_shader_births_particles_while_it_shows() {
+        use sky_papyrus::{MemoryLog, MemorySource};
+        let world: std::sync::Arc<World<'static>> =
+            sky_world::item_fixture::items_world().expect("world");
+        let rt = Runtime::new(world.clone(), MemorySource::default(), MemoryLog::default());
+        let mut combat = Combat::new(Default::default());
+        let mut art = SpellArt::default();
+        let shader = GlobalFormId(0x0001_0009);
+        let mut data = sky_records::shout::EffectShaderData::default();
+        data.particle.birth.fade_in = 1.0;
+        data.particle.birth.full_ratio = 40.0;
+        data.particle.birth.persistent_ratio = 40.0;
+        data.particle.lifetime = 1.0;
+        art.with_particles(
+            shader,
+            spell_art::particle_def(Some("textures/effects/a.dds".into()), None, &data)
+                .expect("a particle shader"),
+        );
+        let mut scene = crate::sink::RecordingScene::default();
+        let mut fx = SpellFx::default();
+        let a = GlobalFormId(0x0001_0001);
+        let e = GlobalFormId(0x0001_0002);
+        let mut hit = timed_hit(0.0, false);
+        hit.shader = Some(shader);
+        fx.shown.insert((a, e), hit);
+        let key = actor_key(a);
+        // At the start the ramp is at nothing: no births asked for yet.
+        fx.update(frame(&world, &rt, &mut combat, &mut art, 0.0), &mut scene);
+        assert!(scene.skin_particles.is_empty());
+        fx.update(frame(&world, &rt, &mut combat, &mut art, 0.5), &mut scene);
+        let p = scene.skin_particles[&(key.clone(), slot_of(e))].clone();
+        assert!(
+            (p.rate - 20.0).abs() < 1e-3,
+            "half way up the ramp: {}",
+            p.rate
+        );
+        fx.update(frame(&world, &rt, &mut combat, &mut art, 1.5), &mut scene);
+        let same = &scene.skin_particles[&(key.clone(), slot_of(e))];
+        assert_eq!(same.rate, 40.0);
+        assert!(
+            std::sync::Arc::ptr_eq(&same.desc, &p.desc),
+            "the same system goes on"
+        );
+        // A save loads: the births stop at once.
+        fx.forget();
+        fx.update(frame(&world, &rt, &mut combat, &mut art, 1.6), &mut scene);
+        assert!(scene.skin_particles.is_empty());
+        assert!(fx.particles.is_empty());
+    }
+
+    /// The player's hand art hangs from the first person view model's
+    /// magic node (drawn in its pass) when no body of hers is drawn, and
+    /// from her body's when there is one.
+    #[test]
+    fn hand_art_goes_on_the_view_model_s_hands_in_first_person() {
+        let at = |x: f32| Mat4::from_translation(Vec3::X * x);
+        let spot = at(9.0);
+        let nodes = |keys: &'static [(&'static str, f32)]| {
+            move |k: &str, n: &str| {
+                keys.iter()
+                    .find(|(key, _)| *key == k)
+                    .filter(|_| n == "npc r magicnode [rmag]")
+                    .map(|(_, x)| at(*x))
+            }
+        };
+        let first = nodes(&[(VIEW_MODEL_KEY, 1.0)]);
+        assert_eq!(
+            hand_art_place(first, PLAYER_KEY, true, true, Some(spot)),
+            Some((at(1.0), true))
+        );
+        // Not hers (an NPC never takes the view model's hands).
+        assert_eq!(
+            hand_art_place(first, "actors/x", false, true, Some(spot)),
+            Some((spot, false))
+        );
+        let third = nodes(&[(PLAYER_KEY, 2.0), (VIEW_MODEL_KEY, 1.0)]);
+        assert_eq!(
+            hand_art_place(third, PLAYER_KEY, true, true, None),
+            Some((at(2.0), false)),
+            "her body's hands first"
+        );
+        // Neither drawn: the spot; and nothing at all without one.
+        let none = nodes(&[]);
+        assert_eq!(
+            hand_art_place(none, PLAYER_KEY, true, true, Some(spot)),
+            Some((spot, false))
+        );
+        assert_eq!(hand_art_place(none, PLAYER_KEY, true, true, None), None);
+        // The left hand uses its own node: the right one's is not found.
+        assert_eq!(hand_art_place(first, PLAYER_KEY, true, false, None), None);
     }
 }

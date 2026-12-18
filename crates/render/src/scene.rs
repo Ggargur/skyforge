@@ -66,6 +66,7 @@ mod lod;
 mod terrain;
 #[path = "scene_water.rs"]
 mod water;
+pub use effects::{MAX_EFFECTS, MAX_PLACED_EFFECTS, PLACED_EFFECT_DISTANCE};
 pub use grass::GRASS_UPLOADS_PER_UPDATE;
 pub use lod::LOD_UPLOADS_PER_UPDATE;
 
@@ -540,6 +541,9 @@ struct Placed {
     variant: Option<Arc<str>>,
     /// Water type ([`Instance::water`]).
     water: Option<u64>,
+    /// Never reused in a scene: names the instance's effect
+    /// ([`effects::placed_effect_id`]).
+    uid: u64,
 }
 
 /// Placed instances plus the streaming state of their assets.
@@ -842,6 +846,7 @@ impl Scene {
                 }
                 self.actors.push((key, inst.transform, recipe));
                 self.actors_dirty = true;
+                self.fx.placed.actors_dirty = true;
                 continue;
             }
             self.models.request(&key);
@@ -856,13 +861,16 @@ impl Scene {
             if let Some(w) = inst.water {
                 self.water_type_used(w);
             }
+            let uid = self.fx.placed.next_uid();
             self.instances.push(Placed {
                 key,
                 transform: inst.transform,
                 emittance: inst.emittance,
                 variant,
                 water: inst.water,
+                uid,
             });
+            self.fx.placed.dirty = true;
         }
     }
 
@@ -894,7 +902,10 @@ impl Scene {
     /// actors are matched by their key. Their assets stay resident until
     /// the budget needs the room.
     pub fn retain_instances(&mut self, mut keep: impl FnMut(&str, &Mat4) -> bool) {
+        let before = self.instances.len();
         self.instances.retain(|p| keep(&p.key, &p.transform));
+        // Their effects go with them at the next update.
+        self.fx.placed.dirty |= self.instances.len() != before;
         if !self.instance_variants.is_empty() {
             let used: HashSet<&str> = self
                 .instances
@@ -914,6 +925,7 @@ impl Scene {
         });
         if !gone.is_empty() {
             self.actors_dirty = true;
+            self.fx.placed.actors_dirty = true;
             let live: HashSet<&str> = self.actors.iter().map(|(k, _, _)| k.as_str()).collect();
             self.motion.retain(|k, _| live.contains(k.as_str()));
             self.weapons_drawn.retain(|k, _| live.contains(k.as_str()));
@@ -1042,15 +1054,24 @@ impl Scene {
                         .chain(&membranes),
                     eye,
                 );
-                plan.add_view_model(
-                    &self.actor_static[statics.clone()],
-                    &s[skinned.clone()],
-                    eye,
-                );
+                let held = &self.actor_static[statics.clone()];
+                if self.fx.vm_draws.is_empty() {
+                    plan.add_view_model(held, &s[skinned.clone()], eye);
+                } else {
+                    let mut held = held.to_vec();
+                    held.extend_from_slice(&self.fx.vm_draws);
+                    plan.add_view_model(&held, &s[skinned.clone()], eye);
+                }
             }
             None => plan.add_skinned(self.actor_skinned.iter().chain(&membranes), eye),
         }
         plan.particles = self.fx.particles.clone();
+        if self.view_model.is_none() && !plan.particles.view_model_draws.is_empty() {
+            // No view model to draw them in.
+            let late = std::mem::take(&mut plan.particles.view_model_draws);
+            plan.particles.draws.extend(late);
+            plan.particles.sort(eye);
+        }
         plan
     }
 
@@ -1298,6 +1319,8 @@ impl Scene {
         self.posed = posed;
         self.posed_at = None;
         self.actors_dirty = false;
+        // Its parts may have effects to play (creature glows).
+        self.fx.placed.actors_dirty = true;
     }
 
     /// Where the camera is: animated actors farther than
@@ -2140,6 +2163,10 @@ impl Scene {
         if let Some(b) = model.bounds {
             self.model_bounds.insert(key.to_owned(), b);
         }
+        if effects::has_effect_content(&shapes, model.effects.as_deref()) {
+            self.fx.placed.dirty = true;
+            self.fx.placed.actors_dirty = true;
+        }
         self.resident.insert(key.to_owned(), shapes);
         self.lru
             .insert(Res::Model(key.to_owned()), bytes, self.frame);
@@ -2205,6 +2232,10 @@ impl Scene {
             None => out.extend_from_slice(&self.actor_static),
         }
         out.extend_from_slice(&self.fx.draws);
+        if self.view_model.is_none() {
+            // No view model to draw them in.
+            out.extend_from_slice(&self.fx.vm_draws);
+        }
         out
     }
 

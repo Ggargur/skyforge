@@ -614,9 +614,26 @@ raising it would move that edge outward with distance. Unverified: the factor wa
 Effect geometry is `BSEffectShaderProperty` shapes and particle systems.
 Models played as effects (`Scene::set_effect`: spell art, projectiles,
 impacts, explosions; see [Magic](magic.md#spell-effects)) are drawn with all
-of it moving; placed references and actors keep their effect shapes hidden
-unless `--draw-effects` is given, and then unanimated and without particles
-(#208).
+of it moving. So are those of placed references and actors (below): fires,
+torches, braziers, glowing ore and magic anomalies, and creature glows.
+`--draw-effects` is only a debug switch now: it draws the still effect shapes
+from the instances and turns that playback off.
+
+**Placed effects.** A placed reference whose model has an effect shape or a
+particle system, and an actor's part with one (an unskinned effect shape;
+effect shapes skinned to the bones are not drawn), plays it as an effect of
+its own (`scene_effects.rs`): its sequences, billboards, animated shaders,
+particles and addon nodes, the reference's own shapes still drawn by the
+reference. The cost is bounded: the candidates are found when instances,
+actors or models arrive or go (not per frame), the 96 nearest within 4096
+units of the camera play (kept on 512 units past it; chosen again only after
+the camera moved 256), and they start only while fewer than 256 effects play,
+so spell art always has room. An effect goes with its reference at the next
+update: a cell unloading, a save loading or an actor removed ends it; an
+actor's follows the actor each frame. Each plays at its own point of its
+loop (an offset by the reference, up to 8 s), so a row of torches does not
+flicker in step. TODO(unverified): the original fades by the object's fade
+distance, not a fixed one.
 
 **Effect shader.** The shape is unlit: its texture times the emissive colour
 and multiple, alpha from the texture, vertex alpha and the material alpha,
@@ -654,15 +671,33 @@ offsets, left, width, top, height) and the subtexture animation. Particles
 are camera-facing quads drawn after the blended geometry, sorted back to
 front by system, with the system's effect material. Strip systems
 (`BSStripParticleSystem`) are drawn as plain particles; colliders, soft
-(depth-faded) particles, mesh emitters' meshes and the `EFSH` particle
-shader are not done (#208).
+(depth-faded) particles and mesh emitters' meshes are not done (#208).
+
+**Skin particles.** The `EFSH` particle shader (`Scene::set_skin_particles`,
+`skin_particles.rs`) births particles over an actor's skin for as long as a
+hit shader shows: the shader's texture (and palette), blend, life, speed
+along the normal, velocity and acceleration, size and colour keys over the
+life, rotation and atlas cells, at the birth rate its ramp-up, full,
+ramp-down and persistent counts give (read as births per second over the
+whole body; 15 to 250 in vanilla). The emitter is the actor's skinned
+bones: a particle is born beside a random point of a random bone segment
+(longer ones more often), 24 points chosen a frame, and leaves along the
+direction away from the bone. At most 32 systems play and they go with
+their actor. TODO(unverified): the original births them over the skin's
+triangles, and the units of the ratios, the scale keys (taken as a
+half-size) and the variations (taken as full ranges) are not confirmed.
+
+**First person art.** `Scene::set_view_model_effect` is `set_effect` for art
+hung from the first person view model's hand nodes: its shapes and particles
+are drawn in the view model pass (its projection, over a cleared depth
+buffer), so the art sits on the hands as drawn.
 
 **Addon nodes.** A `BSValueNode` named `AddOnNode##` in an effect model
 plays, as an effect of its own following the node, the model of the `ADDN`
 record whose node index is the node's value (`Scene::set_addon_models`,
 read from the load order once). They are mostly master particle systems
 (`BSMasterParticleSystem`, walked like a node): spell impacts, torch and
-candle flames. Those of placed references are not played yet (#208).
+candle flames. Those of placed references and actors play too.
 
 **Membranes.** An `EFSH` membrane over an actor (`Scene::set_membrane`) is
 the actor's skinned shapes drawn again, blended, with a membrane material:
@@ -675,9 +710,8 @@ colour*; the holes texture discards where it is below the holes value.
 
 Multilayer parallax and the eye type's reflection centres (#194);
 screen-space refraction of shapes (#40; water refracts, see
-[Water](#water)); the effects of placed references and actors (their
-controllers and particles), soft particles, particle colliders and the
-`EFSH` particle shader (#208).
+[Water](#water)); soft particles, particle colliders, effect shapes skinned
+to an actor's bones, and the `EFSH` addon models (#208).
 
 ## Tests
 

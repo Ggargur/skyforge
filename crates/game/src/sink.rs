@@ -87,6 +87,19 @@ pub trait SceneSink {
     /// default.
     fn set_effect(&mut self, _key: u64, _model: &str, _transform: Mat4, _sequence: Option<&str>) {}
 
+    /// [`set_effect`](Self::set_effect) for an effect hung from the first
+    /// person view model's nodes: drawn in the view model pass, with its
+    /// projection. The same as `set_effect` by default.
+    fn set_view_model_effect(
+        &mut self,
+        key: u64,
+        model: &str,
+        transform: Mat4,
+        sequence: Option<&str>,
+    ) {
+        self.set_effect(key, model, transform, sequence);
+    }
+
     /// Ends the effect `key`; its particles die out first when `linger`.
     fn remove_effect(&mut self, _key: u64, _linger: bool) {}
 
@@ -109,6 +122,17 @@ pub trait SceneSink {
     /// Draws the membrane `material` over the actor `key` as its
     /// `slot`, or stops (`None`). Nothing by default.
     fn set_membrane(&mut self, _key: &str, _slot: u32, _material: Option<sky_render::Material>) {}
+
+    /// Births the particles of an effect shader over the actor `key`'s
+    /// skin as its `slot`, or stops them (`None`); asked every frame
+    /// while shown. Nothing by default.
+    fn set_skin_particles(
+        &mut self,
+        _key: &str,
+        _slot: u32,
+        _particles: Option<sky_render::SkinParticles>,
+    ) {
+    }
 
     /// Poses the actor drawn under `key` by its ragdoll's bones (world
     /// transforms by lowercase name), or (`None`) as before. Nothing by
@@ -400,6 +424,16 @@ impl SceneSink for Scene {
         Scene::set_effect(self, key, model, transform, sequence);
     }
 
+    fn set_view_model_effect(
+        &mut self,
+        key: u64,
+        model: &str,
+        transform: Mat4,
+        sequence: Option<&str>,
+    ) {
+        Scene::set_view_model_effect(self, key, model, transform, sequence);
+    }
+
     fn remove_effect(&mut self, key: u64, linger: bool) {
         Scene::remove_effect(self, key, linger);
     }
@@ -418,6 +452,15 @@ impl SceneSink for Scene {
 
     fn set_membrane(&mut self, key: &str, slot: u32, material: Option<sky_render::Material>) {
         Scene::set_membrane(self, key, slot, material);
+    }
+
+    fn set_skin_particles(
+        &mut self,
+        key: &str,
+        slot: u32,
+        particles: Option<sky_render::SkinParticles>,
+    ) {
+        Scene::set_skin_particles(self, key, slot, particles);
     }
 
     fn set_ragdoll(&mut self, key: &str, bones: Option<BonePose>) {
@@ -564,6 +607,8 @@ pub struct RecordingScene {
     pub effects_removed: Vec<(u64, bool)>,
     /// Membranes on actors by (actor, slot).
     pub membranes: HashMap<(String, u32), sky_render::Material>,
+    /// Skin particles on actors by (actor, slot).
+    pub skin_particles: HashMap<(String, u32), sky_render::SkinParticles>,
     /// Actor nodes the scene reports (actor, lowercase node).
     pub nodes: HashMap<(String, String), Mat4>,
     /// The faces set and not cleared ([`SceneSink::set_actor_face`]).
@@ -702,6 +747,22 @@ impl SceneSink for RecordingScene {
             }
             None => {
                 self.membranes.remove(&(key.to_owned(), slot));
+            }
+        }
+    }
+
+    fn set_skin_particles(
+        &mut self,
+        key: &str,
+        slot: u32,
+        particles: Option<sky_render::SkinParticles>,
+    ) {
+        match particles {
+            Some(p) => {
+                self.skin_particles.insert((key.to_owned(), slot), p);
+            }
+            None => {
+                self.skin_particles.remove(&(key.to_owned(), slot));
             }
         }
     }

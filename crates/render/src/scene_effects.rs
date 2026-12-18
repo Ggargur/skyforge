@@ -7,15 +7,18 @@
 //! sequence) and particle simulations; they live as long as the effect
 //! and go with it. The effect's clock is the scene's animation clock.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use glam::{Mat4, Vec3};
 
+use super::ResidentShape;
 use super::Scene;
 use crate::batch::{DrawItem, MaterialId, ParticleDraw, ParticleFrame, SkinnedItem};
+use crate::effect_model::EffectGraph;
 use crate::gpu::Renderer;
 use crate::material::Material;
 use crate::particles::ParticleSim;
+use crate::skin_particles::{Bound, SkinFx, SkinHost, SkinParticles};
 
 /// Particles drawn at most each frame, over every effect.
 pub const MAX_FRAME_PARTICLES: usize = 8192;
@@ -24,6 +27,27 @@ pub const MAX_FRAME_PARTICLES: usize = 8192;
 /// level a frame, and a cast every few frames (an explosion a key) would
 /// add one more each.
 pub const MAX_EFFECTS: usize = 512;
+/// Placed references playing their effects at most at once (the nearest
+/// ones): a town of torches and braziers must not cost a frame each.
+pub const MAX_PLACED_EFFECTS: usize = 96;
+/// Placed effects start only while fewer than this many effects play, so
+/// the player's own art and the missiles always have room under
+/// [`MAX_EFFECTS`].
+const PLACED_EFFECT_ROOM: usize = MAX_EFFECTS / 2;
+/// How far from the camera a placed reference plays its effects (scene
+/// units; a cell is 4096): the animation distance, as actors have.
+/// TODO(unverified): the original fades by the object's fade distance.
+pub const PLACED_EFFECT_DISTANCE: f32 = super::ANIMATION_DISTANCE;
+/// An effect already playing keeps on this much past the distance, and
+/// the selection is made again only after the camera moved this far:
+/// walking along the edge does not make effects blink.
+const PLACED_EFFECT_SLACK: f32 = 512.0;
+const PLACED_REFRESH_MOVE: f32 = 256.0;
+/// Tag of the effect ids of placed references (the top byte; the game's
+/// spell effects use 0xA4..=0xA8). Those of actors' parts also have the
+/// bit below it set; instance uids never reach it.
+const PLACED_TAG: u64 = 0xB1 << 56;
+const ACTOR_BIT: u64 = 1 << 55;
 
 /// One model played as an effect.
 pub(super) struct EffectInst {
@@ -44,6 +68,12 @@ pub(super) struct EffectInst {
     seed: u64,
     /// The effects its addon nodes play.
     children: Vec<u64>,
+    /// An effect of a placed reference: it draws only the model's effect
+    /// shapes (the reference itself draws the rest) and its particles.
+    placed: bool,
+    /// Drawn in the view model pass, with its camera
+    /// ([`Scene::set_view_model_effect`]).
+    view_model: bool,
 }
 
 impl EffectInst {
@@ -59,12 +89,90 @@ pub(super) struct MembraneInst {
     source: Material,
 }
 
+/// A placed reference, or a part of an actor, whose model has effect
+/// content.
+struct PlacedCandidate {
+    /// The effect's id.
+    id: u64,
+    key: String,
+    transform: Mat4,
+    /// The actor whose part it is (the effect follows it).
+    actor: Option<String>,
+}
+
+/// The placed references and actors' parts that play their effects. The
+/// candidates are found when instances or models arrive or go, not per
+/// frame; a frame costs nothing unless the camera moved
+/// [`PLACED_REFRESH_MOVE`], but for moving the effects of actors.
+#[derive(Default)]
+pub(super) struct PlacedFx {
+    next: u64,
+    /// Instances or models changed: the candidates are found again.
+    pub(super) dirty: bool,
+    /// Actors or their models changed: the actors' candidates are.
+    pub(super) actors_dirty: bool,
+    candidates: Vec<PlacedCandidate>,
+    actor_candidates: Vec<PlacedCandidate>,
+    /// The effects playing (by id) and the actor each follows.
+    active: HashMap<u64, Option<String>>,
+    /// The camera when the selection was last made.
+    eye: Option<Vec3>,
+    /// The last selection left wanted effects unstarted for lack of room
+    /// ([`PLACED_EFFECT_ROOM`]): it is made again once room frees up.
+    starved: bool,
+}
+
+impl PlacedFx {
+    /// A uid for a new placed instance; never reused.
+    pub(super) fn next_uid(&mut self) -> u64 {
+        self.next += 1;
+        self.next
+    }
+}
+
+/// The effect id of the placed instance `uid`.
+pub(super) fn placed_effect_id(uid: u64) -> u64 {
+    PLACED_TAG | (uid & (ACTOR_BIT - 1))
+}
+
+/// The effect id of the part `model` of the actor `key`.
+fn actor_effect_id(key: &str, model: &str) -> u64 {
+    let h = key
+        .bytes()
+        .chain([0])
+        .chain(model.bytes())
+        .fold(0xCBF2_9CE4_8422_2325u64, |h, b| {
+            (h ^ u64::from(b)).wrapping_mul(0x100_0000_01B3)
+        });
+    PLACED_TAG | ACTOR_BIT | (h & (ACTOR_BIT - 1))
+}
+
+/// Whether a model has something to play on a placed reference: an
+/// effect-shaded shape drawn whole (not skinned to an actor's bones) or a
+/// particle system.
+pub(super) fn has_effect_content(shapes: &[ResidentShape], graph: Option<&EffectGraph>) -> bool {
+    shapes.iter().any(|s| s.effect && s.skin.is_none())
+        || graph.is_some_and(|g| !g.systems.is_empty())
+}
+
+/// Seconds a placed effect's clock is ahead of the scene's, by instance:
+/// a row of torches does not flicker in step.
+fn placed_phase(uid: u64) -> f64 {
+    let h = uid.wrapping_mul(0x9E37_79B9_7F4A_7C15) >> 40;
+    (h % 4096) as f64 / 4096.0 * 8.0
+}
+
 /// The effect state of a scene.
 #[derive(Default)]
 pub(super) struct EffectState {
+    pub(super) placed: PlacedFx,
+    /// Particles effect shaders birth over actors' skin.
+    pub(super) skin: SkinFx,
     pub(super) effects: HashMap<u64, EffectInst>,
     pub(super) membranes: HashMap<(String, u32), MembraneInst>,
     pub(super) draws: Vec<DrawItem>,
+    /// Draws of the effects made for the view model pass.
+    pub(super) vm_draws: Vec<DrawItem>,
     pub(super) particles: ParticleFrame,
     /// Membrane changes for the next update.
     pending: Vec<(String, u32, Option<Material>)>,
@@ -98,12 +206,41 @@ impl Scene {
     /// its particles and animated shaders. Calling it again moves the
     /// effect; a new sequence starts over.
     pub fn set_effect(&mut self, id: u64, model: &str, transform: Mat4, sequence: Option<&str>) {
+        self.play_effect(id, model, transform, sequence, false);
+    }
+
+    /// [`set_effect`](Self::set_effect) for first person: the effect is
+    /// drawn in the view model pass (its projection, over a cleared depth
+    /// buffer), so art hung from the view model's hand nodes sits on the
+    /// hands where they are drawn, not where the world projection would
+    /// put them. `transform` is in world space, as the view model's
+    /// nodes are ([`Scene::actor_node_world`]). Without a view model drawn
+    /// it is drawn in the world pass.
+    pub fn set_view_model_effect(
+        &mut self,
+        id: u64,
+        model: &str,
+        transform: Mat4,
+        sequence: Option<&str>,
+    ) {
+        self.play_effect(id, model, transform, sequence, true);
+    }
+
+    fn play_effect(
+        &mut self,
+        id: u64,
+        model: &str,
+        transform: Mat4,
+        sequence: Option<&str>,
+        view_model: bool,
+    ) {
         let now = self.anim_time;
         if let Some(e) = self.fx.effects.get_mut(&id)
             && e.model == model
         {
             e.transform = transform;
             e.stopping = false;
+            e.view_model = view_model;
             if e.sequence.as_deref() != sequence {
                 e.sequence = sequence.map(str::to_owned);
                 e.started = now;
@@ -116,11 +253,29 @@ impl Scene {
         {
             e.transform = transform;
             e.stopping = false;
+            e.view_model = view_model;
             return;
         }
         if !may_spawn(self.fx.effects.len(), self.fx.effects.contains_key(&id)) {
             return;
         }
+        self.insert_effect(id, key, transform, sequence, now, false);
+        if let Some(e) = self.fx.effects.get_mut(&id) {
+            e.view_model = view_model;
+        }
+    }
+
+    /// Starts the effect `id` of the (normalised) model `key`, replacing
+    /// what played under the id.
+    fn insert_effect(
+        &mut self,
+        id: u64,
+        key: String,
+        transform: Mat4,
+        sequence: Option<&str>,
+        started: f64,
+        placed: bool,
+    ) {
         self.models.request(&key);
         if let Some(old) = self.fx.effects.remove(&id) {
             // Its addon children go with it.
@@ -136,15 +291,196 @@ impl Scene {
                 model: key,
                 transform,
                 sequence: sequence.map(str::to_owned),
-                started: now,
+                started,
                 stopping: false,
                 materials: Vec::new(),
                 sims: Vec::new(),
                 built: false,
                 seed: id,
                 children: Vec::new(),
+                placed,
+                view_model: false,
             },
         );
+    }
+
+    /// Chooses which placed references and actors' parts play their
+    /// effects: the [`MAX_PLACED_EFFECTS`] nearest within
+    /// [`PLACED_EFFECT_DISTANCE`] of the camera that have effect content.
+    /// Those that left (a cell unloaded, a save loaded) and those too far
+    /// stop at once. Nothing is chosen again unless instances, models or
+    /// the camera changed; each frame the effects of actors follow them.
+    pub(super) fn refresh_placed_effects(&mut self) {
+        // The debug switch draws the shapes still, from the instances.
+        if self.draw_effects {
+            return;
+        }
+        self.follow_actor_effects();
+        let eye = self.anim_eye;
+        let moved = match (self.fx.placed.eye, eye) {
+            (Some(a), Some(b)) => a.distance_squared(b) > PLACED_REFRESH_MOVE * PLACED_REFRESH_MOVE,
+            (None, None) => false,
+            _ => true,
+        };
+        let (dirty, actors_dirty) = (self.fx.placed.dirty, self.fx.placed.actors_dirty);
+        let room_freed = self.fx.placed.starved && self.fx.effects.len() < PLACED_EFFECT_ROOM;
+        if !dirty && !actors_dirty && !moved && !room_freed {
+            return;
+        }
+        self.fx.placed.starved = false;
+        if std::mem::take(&mut self.fx.placed.dirty) {
+            self.fx.placed.candidates = self.find_instance_candidates();
+        }
+        if std::mem::take(&mut self.fx.placed.actors_dirty) {
+            self.fx.placed.actor_candidates = self.find_actor_candidates();
+        }
+        self.fx.placed.eye = eye;
+        let mut near: Vec<(f32, usize)> = Vec::new();
+        for (i, c) in self
+            .fx
+            .placed
+            .candidates
+            .iter()
+            .chain(&self.fx.placed.actor_candidates)
+            .enumerate()
+        {
+            let d = eye.map_or(0.0, |e| e.distance(c.transform.w_axis.truncate()));
+            let reach = PLACED_EFFECT_DISTANCE
+                + if self.fx.placed.active.contains_key(&c.id) {
+                    PLACED_EFFECT_SLACK
+                } else {
+                    0.0
+                };
+            if d <= reach {
+                near.push((d, i));
+            }
+        }
+        near.sort_by(|a, b| a.0.total_cmp(&b.0).then(a.1.cmp(&b.1)));
+        near.truncate(MAX_PLACED_EFFECTS);
+        let wanted: HashSet<u64> = near.iter().map(|&(_, i)| self.candidate(i).id).collect();
+        let gone: Vec<u64> = self
+            .fx
+            .placed
+            .active
+            .keys()
+            .filter(|id| !wanted.contains(id))
+            .copied()
+            .collect();
+        for id in gone {
+            self.fx.placed.active.remove(&id);
+            self.remove_effect(id, false);
+        }
+        let now = self.anim_time;
+        for (_, i) in near {
+            let c = self.candidate(i);
+            let (id, key, transform, actor) = (c.id, c.key.clone(), c.transform, c.actor.clone());
+            if self.fx.placed.active.contains_key(&id) {
+                continue;
+            }
+            if self.fx.effects.len() >= PLACED_EFFECT_ROOM {
+                self.fx.placed.starved = true;
+                break;
+            }
+            self.fx.placed.active.insert(id, actor);
+            self.insert_effect(id, key, transform, None, now - placed_phase(id), true);
+        }
+    }
+
+    /// Moves the effects of actors' parts with their actors; one whose
+    /// actor is no longer drawn is let go at once.
+    fn follow_actor_effects(&mut self) {
+        let mut gone = Vec::new();
+        for (&id, actor) in &self.fx.placed.active {
+            let Some(key) = actor else {
+                continue;
+            };
+            let at = self
+                .posed_index
+                .get(key)
+                .and_then(|&i| self.posed.get(i))
+                .map(|a| a.transform);
+            match (at, self.fx.effects.get_mut(&id)) {
+                (Some(t), Some(e)) => e.transform = t,
+                _ => gone.push(id),
+            }
+        }
+        for id in gone {
+            self.fx.placed.active.remove(&id);
+            self.remove_effect(id, false);
+            self.fx.placed.actors_dirty = true;
+        }
+    }
+
+    /// The `i`th candidate (instances first, then actors' parts).
+    fn candidate(&self, i: usize) -> &PlacedCandidate {
+        let p = &self.fx.placed;
+        match p.candidates.get(i) {
+            Some(c) => c,
+            None => &p.actor_candidates[i - p.candidates.len()],
+        }
+    }
+
+    /// Whether the resident model `key` has effect content.
+    fn has_content(&self, key: &str) -> bool {
+        self.resident.get(key).is_some_and(|shapes| {
+            has_effect_content(
+                shapes,
+                self.effect_graphs.get(key).and_then(|g| g.as_deref()),
+            )
+        })
+    }
+
+    /// The placed instances whose resident models have effect content.
+    fn find_instance_candidates(&self) -> Vec<PlacedCandidate> {
+        // Many instances share a model: ask once of each.
+        let mut content: HashMap<&str, bool> = HashMap::new();
+        self.instances
+            .iter()
+            .filter(|p| {
+                *content
+                    .entry(p.key.as_str())
+                    .or_insert_with(|| self.has_content(&p.key))
+            })
+            .map(|p| PlacedCandidate {
+                id: placed_effect_id(p.uid),
+                key: p.key.clone(),
+                transform: p.transform,
+                actor: None,
+            })
+            .collect()
+    }
+
+    /// The parts of the drawn actors whose resident models have effect
+    /// content, at their actors.
+    fn find_actor_candidates(&self) -> Vec<PlacedCandidate> {
+        let mut found = Vec::new();
+        for (key, _, recipe) in &self.actors {
+            // Not yet drawn: it is looked at again when it is.
+            let Some(at) = self
+                .posed_index
+                .get(key)
+                .and_then(|&i| self.posed.get(i))
+                .map(|a| a.transform)
+            else {
+                continue;
+            };
+            for part in recipe.parts.iter().filter(|p| p.attach.is_none()) {
+                if self.has_content(&part.model) {
+                    found.push(PlacedCandidate {
+                        id: actor_effect_id(key, &part.model),
+                        key: part.model.clone(),
+                        transform: at,
+                        actor: Some(key.clone()),
+                    });
+                }
+            }
+        }
+        found
+    }
+
+    /// Effects of placed references playing.
+    pub fn placed_effect_count(&self) -> usize {
+        self.fx.placed.active.len()
     }
 
     /// Ends the effect `id`: its shapes go now; its particles stop being
@@ -242,6 +578,20 @@ impl Scene {
         }
     }
 
+    /// Births the particles of an effect shader over the actor `key`'s
+    /// skin as its slot `slot` (see [`crate::skin_particles`]), or
+    /// (`None`) stops the births. Called every frame the shader is shown,
+    /// with the birth rate then; the next [`Scene::update`] applies it.
+    /// The system goes with its actor.
+    pub fn set_skin_particles(&mut self, key: &str, slot: u32, p: Option<SkinParticles>) {
+        self.fx.skin.set(key, slot, p);
+    }
+
+    /// The slots of skin particles playing on the actor `key`.
+    pub fn skin_particles_on(&self, key: &str) -> Vec<u32> {
+        self.fx.skin.slots_on(key)
+    }
+
     /// The node an effect model asks to hang from (its `AttachT` extra
     /// data, `NamedNode&MagicEffectsNode`), lowercase, once it is
     /// resident.
@@ -298,6 +648,7 @@ impl Scene {
     /// Steps the effects to the animation clock: materials, draws and
     /// particles for the frame.
     pub(super) fn update_effects(&mut self, r: &mut Renderer) {
+        self.refresh_placed_effects();
         for e in std::mem::take(&mut self.fx_garbage) {
             self.drop_effect(r, e);
         }
@@ -307,6 +658,7 @@ impl Scene {
         self.fx.clock = Some(now);
         let eye = self.anim_eye.unwrap_or(Vec3::ZERO);
         let mut draws = Vec::new();
+        let mut vm_draws = Vec::new();
         let mut frame = ParticleFrame::default();
         let ids: Vec<u64> = self.fx.effects.keys().copied().collect();
         let mut finished = Vec::new();
@@ -336,9 +688,11 @@ impl Scene {
                 e.materials = shapes
                     .iter()
                     .map(|s| {
-                        let anim = graph.as_ref().is_some_and(|g| {
-                            g.node_of(s.block).is_some() && (s.effect || !g.sequences.is_empty())
-                        });
+                        let anim = (s.effect || !e.placed)
+                            && graph.as_ref().is_some_and(|g| {
+                                g.node_of(s.block).is_some()
+                                    && (s.effect || !g.sequences.is_empty())
+                            });
                         anim.then(|| self.bind_material(r, &s.source))
                     })
                     .collect();
@@ -376,6 +730,10 @@ impl Scene {
             }
             if !e.stopping {
                 for (i, s) in shapes.iter().enumerate() {
+                    // The reference draws its own shapes.
+                    if e.placed && (!s.effect || s.skin.is_some()) {
+                        continue;
+                    }
                     let own = e.materials.get(i).and_then(|m| m.as_ref());
                     let node = graph.as_ref().and_then(|g| g.node_of(s.block));
                     let (transform, material) = match (&graph, &pose, node, own) {
@@ -394,7 +752,12 @@ impl Scene {
                     if !draws_in_effect(&s.source) {
                         continue;
                     }
-                    draws.push(DrawItem {
+                    let list = if e.view_model {
+                        &mut vm_draws
+                    } else {
+                        &mut draws
+                    };
+                    list.push(DrawItem {
                         mesh: s.mesh,
                         material,
                         transform,
@@ -446,11 +809,16 @@ impl Scene {
                     );
                     let end = frame.indices.len() as u32;
                     if end > start {
-                        frame.draws.push(ParticleDraw {
+                        let draw = ParticleDraw {
                             material: *mat,
                             indices: start..end,
                             center: p.world[*node].w_axis.truncate(),
-                        });
+                        };
+                        if e.view_model {
+                            frame.view_model_draws.push(draw);
+                        } else {
+                            frame.draws.push(draw);
+                        }
                     }
                 }
             }
@@ -475,9 +843,28 @@ impl Scene {
         for child in stop {
             self.remove_effect(child, true);
         }
+        self.step_skin_particles(r, dt, &mut frame);
         frame.sort(eye);
         self.fx.draws = draws;
+        self.fx.vm_draws = vm_draws;
         self.fx.particles = frame;
+    }
+
+    fn step_skin_particles(&mut self, r: &mut Renderer, dt: f32, frame: &mut ParticleFrame) {
+        if self.fx.skin.is_empty() && !self.fx.skin.has_pending() {
+            return;
+        }
+        let mut skin = std::mem::take(&mut self.fx.skin);
+        let mut host = SceneSkinHost {
+            scene: self,
+            r,
+            frame,
+        };
+        let ended = skin.step(dt, &mut host);
+        self.fx.skin = skin;
+        for (m, t) in ended {
+            self.forget_bound(r, m, &t);
+        }
     }
 
     /// The membrane draws over the actors' skinned shapes.
@@ -504,6 +891,79 @@ impl Scene {
             }
         }
         out
+    }
+}
+
+/// The scene as [`SkinFx`] sees it for one step.
+struct SceneSkinHost<'a> {
+    scene: &'a mut Scene,
+    r: &'a mut Renderer,
+    frame: &'a mut ParticleFrame,
+}
+
+impl SkinHost for SceneSkinHost<'_> {
+    fn has_actor(&self, key: &str) -> bool {
+        self.scene.posed_index.contains_key(key)
+    }
+
+    fn bind(&mut self, material: &Material) -> Bound {
+        self.scene.bind_material(self.r, material)
+    }
+
+    fn samples(
+        &mut self,
+        key: &str,
+        offset: f32,
+        rng: &mut crate::particles::Rng,
+    ) -> Vec<(Vec3, Vec3)> {
+        let Some(a) = self
+            .scene
+            .posed_index
+            .get(key)
+            .and_then(|&i| self.scene.posed.get(i))
+        else {
+            return Vec::new();
+        };
+        crate::skin_particles::skin_samples(
+            &a.skeleton,
+            &a.bones,
+            &a.pose,
+            &a.transform,
+            offset,
+            crate::skin_particles::SAMPLES_PER_FRAME,
+            rng,
+        )
+    }
+
+    fn draw(
+        &mut self,
+        sim: &ParticleSim,
+        desc: &crate::particles::ParticleSystemDesc,
+        material: MaterialId,
+    ) {
+        let eye = self.scene.anim_eye.unwrap_or(Vec3::ZERO);
+        if self.frame.vertices.len() / 4 >= MAX_FRAME_PARTICLES {
+            return;
+        }
+        let start = self.frame.indices.len() as u32;
+        sim.quads(
+            desc,
+            Mat4::IDENTITY,
+            eye,
+            Vec3::Z,
+            &mut self.frame.vertices,
+            &mut self.frame.indices,
+        );
+        let end = self.frame.indices.len() as u32;
+        if end > start {
+            let center = sim.particles.iter().map(|p| p.position).sum::<Vec3>()
+                / sim.particles.len().max(1) as f32;
+            self.frame.draws.push(ParticleDraw {
+                material,
+                indices: start..end,
+                center,
+            });
+        }
     }
 }
 
@@ -577,5 +1037,290 @@ mod tests {
         };
         assert!(draws_in_effect(&plain));
         assert!(draws_in_effect(&Material::default()));
+    }
+
+    /// A resident shape with nothing real behind it.
+    fn shape(effect: bool) -> ResidentShape {
+        ResidentShape {
+            mesh: crate::batch::MeshId(0),
+            material: MaterialId(0),
+            local: Mat4::IDENTITY,
+            blended: effect,
+            no_sort: false,
+            center: Vec3::ZERO,
+            textures: Vec::new(),
+            skin: None,
+            index_count: 3,
+            heavy: None,
+            source: std::sync::Arc::new(Material::default()),
+            name: None,
+            index: 0,
+            nodes: std::sync::Arc::from(Vec::new()),
+            root: None,
+            scabbard: false,
+            block: 0,
+            effect,
+            local_center: Vec3::ZERO,
+        }
+    }
+
+    /// A scene with a resident torch (an effect shape and a plain one)
+    /// and a resident rock (a plain one), the camera at the origin.
+    fn town() -> Scene {
+        let mut s = scene();
+        s.resident
+            .insert("meshes/torch.nif".into(), vec![shape(false), shape(true)]);
+        s.resident
+            .insert("meshes/rock.nif".into(), vec![shape(false)]);
+        s.set_animation_view(Some(Vec3::ZERO));
+        s
+    }
+
+    fn at(model: &str, x: f32) -> crate::Instance {
+        crate::Instance::new(model, Mat4::from_translation(Vec3::new(x, 0.0, 0.0)))
+    }
+
+    #[test]
+    fn a_placed_torch_plays_its_effect_and_a_rock_does_not() {
+        let mut s = town();
+        s.add_instances([at("meshes/torch.nif", 100.0), at("meshes/rock.nif", 50.0)]);
+        s.refresh_placed_effects();
+        assert_eq!(s.placed_effect_count(), 1);
+        assert_eq!(s.effect_count(), 1);
+        let id = s.effect_ids()[0];
+        assert!(s.fx.effects[&id].placed, "it draws only the effect shapes");
+        assert_eq!(id >> 56, 0xB1, "tagged apart from the spell effects");
+    }
+
+    #[test]
+    fn a_particle_system_alone_is_effect_content() {
+        let graph = EffectGraph {
+            systems: vec![(
+                crate::particles::ParticleSystemDesc {
+                    name: None,
+                    frame: Mat4::IDENTITY,
+                    world_space: true,
+                    max: 8,
+                    material: Material::default(),
+                    emitters: Vec::new(),
+                    forces: Vec::new(),
+                    color: None,
+                    scales: Vec::new(),
+                    rotation: None,
+                    cells: Vec::new(),
+                    subtex: None,
+                },
+                0,
+            )],
+            ..Default::default()
+        };
+        assert!(has_effect_content(&[shape(false)], Some(&graph)));
+        assert!(!has_effect_content(
+            &[shape(false)],
+            Some(&Default::default())
+        ));
+        assert!(!has_effect_content(&[shape(false)], None));
+        assert!(has_effect_content(&[shape(true)], None));
+    }
+
+    #[test]
+    fn effects_of_unloaded_cells_go_with_them() {
+        let mut s = town();
+        s.add_instances([at("meshes/torch.nif", 100.0), at("meshes/torch.nif", 300.0)]);
+        s.refresh_placed_effects();
+        assert_eq!(s.effect_count(), 2);
+        // A cell unloads: its torch (by position) is removed.
+        s.retain_instances(|_, m| m.w_axis.x < 200.0);
+        s.refresh_placed_effects();
+        assert_eq!(s.placed_effect_count(), 1);
+        assert_eq!(s.effect_count(), 1);
+        assert_eq!(
+            s.fx_garbage.len(),
+            1,
+            "its materials are dropped next update"
+        );
+    }
+
+    #[test]
+    fn a_save_loading_clears_the_placed_effects_and_ids_are_not_reused() {
+        let mut s = town();
+        s.add_instances([at("meshes/torch.nif", 100.0)]);
+        s.refresh_placed_effects();
+        let first = s.effect_ids();
+        // Loading a save drops every instance, then places the new ones.
+        s.retain_instances(|_, _| false);
+        s.refresh_placed_effects();
+        assert_eq!(s.effect_count(), 0);
+        assert_eq!(s.placed_effect_count(), 0);
+        s.add_instances([at("meshes/torch.nif", 100.0)]);
+        s.refresh_placed_effects();
+        assert_eq!(s.effect_count(), 1);
+        assert_ne!(s.effect_ids(), first, "nothing of the old game is touched");
+    }
+
+    #[test]
+    fn placed_effects_follow_the_camera_and_stop_at_the_cap() {
+        let mut s = town();
+        let n = MAX_PLACED_EFFECTS + 20;
+        // Torches in a row, nearest first, and one beyond reach.
+        let mut inst: Vec<_> = (0..n)
+            .map(|i| at("meshes/torch.nif", 10.0 * (i + 1) as f32))
+            .collect();
+        inst.push(at("meshes/torch.nif", PLACED_EFFECT_DISTANCE + 1000.0));
+        s.add_instances(inst);
+        s.refresh_placed_effects();
+        assert_eq!(s.placed_effect_count(), MAX_PLACED_EFFECTS);
+        assert_eq!(s.effect_count(), MAX_PLACED_EFFECTS);
+        // Nothing changed: nothing is chosen again (the cost is nil).
+        s.fx.placed.candidates.clear();
+        s.refresh_placed_effects();
+        assert_eq!(s.placed_effect_count(), MAX_PLACED_EFFECTS);
+        // The camera walks to the far torch: those it left behind stop,
+        // and the far one plays.
+        s.set_animation_view(Some(Vec3::new(PLACED_EFFECT_DISTANCE + 1000.0, 0.0, 0.0)));
+        s.fx.placed.dirty = true;
+        s.refresh_placed_effects();
+        assert!(s.placed_effect_count() >= 1);
+        let far = s
+            .instances
+            .iter()
+            .find(|p| p.transform.w_axis.x > PLACED_EFFECT_DISTANCE)
+            .unwrap()
+            .uid;
+        assert!(s.fx.effects.contains_key(&placed_effect_id(far)));
+        assert!(s.fx.placed.active.contains_key(&placed_effect_id(far)));
+    }
+
+    #[test]
+    fn the_player_keeps_room_for_the_art_in_her_hands() {
+        let mut s = town();
+        for id in 0..PLACED_EFFECT_ROOM as u64 {
+            s.set_effect(id, "meshes/fx.nif", Mat4::IDENTITY, None);
+        }
+        s.add_instances([at("meshes/torch.nif", 100.0)]);
+        s.refresh_placed_effects();
+        assert_eq!(s.placed_effect_count(), 0, "placed effects wait");
+        s.set_effect(900_000, "meshes/fx.nif", Mat4::IDENTITY, None);
+        assert_eq!(
+            s.effect_count(),
+            PLACED_EFFECT_ROOM + 1,
+            "the art still starts"
+        );
+    }
+
+    #[test]
+    fn placed_effects_that_waited_for_room_start_once_there_is_some() {
+        let mut s = town();
+        for id in 0..PLACED_EFFECT_ROOM as u64 {
+            s.set_effect(id, "meshes/fx.nif", Mat4::IDENTITY, None);
+        }
+        s.add_instances([at("meshes/torch.nif", 100.0)]);
+        s.refresh_placed_effects();
+        assert_eq!(s.placed_effect_count(), 0);
+        // Nothing moved and nothing is dirty, but the art ended.
+        s.remove_effect(0, false);
+        s.refresh_placed_effects();
+        assert_eq!(s.placed_effect_count(), 1, "the torch starts in the room");
+    }
+
+    #[test]
+    fn a_debug_switch_that_draws_effect_shapes_still_leaves_them_to_the_instances() {
+        let mut s = town();
+        s.draw_effects = true;
+        s.add_instances([at("meshes/torch.nif", 100.0)]);
+        s.refresh_placed_effects();
+        assert_eq!(s.effect_count(), 0);
+    }
+
+    #[test]
+    fn placed_clocks_are_spread() {
+        let phases: std::collections::HashSet<u64> =
+            (1..40).map(|u| (placed_phase(u) * 1000.0) as u64).collect();
+        assert!(phases.len() > 30);
+        assert!((1..1000).all(|u| (0.0..8.0).contains(&placed_phase(u))));
+    }
+
+    /// Draws an actor `key` at x = `x` with the part model `model`.
+    fn actor_at(s: &mut Scene, key: &str, model: &str, x: f32) {
+        use crate::actor::{ActorPart, ActorRecipe};
+        let at = Mat4::from_translation(Vec3::new(x, 0.0, 0.0));
+        s.actors.push((
+            key.to_owned(),
+            at,
+            std::sync::Arc::new(ActorRecipe {
+                parts: vec![ActorPart {
+                    model: model.to_owned(),
+                    ..Default::default()
+                }],
+                ..Default::default()
+            }),
+        ));
+        s.posed_index.insert(key.to_owned(), s.posed.len());
+        s.posed.push(super::super::PosedActor {
+            key: key.to_owned(),
+            skinned: 0..0,
+            statics: 0..0,
+            transform: at,
+            skeleton: std::sync::Arc::new(Default::default()),
+            rig: None,
+            project: None,
+            clips: HashMap::new(),
+            bones: Vec::new(),
+            position: Vec3::new(x, 0.0, 0.0),
+            range: 0..0,
+            head_bones: Vec::new(),
+            dead: false,
+            pose: Vec::new(),
+        });
+        s.fx.placed.actors_dirty = true;
+    }
+
+    #[test]
+    fn a_creature_glow_follows_its_actor_and_goes_with_it() {
+        let mut s = town();
+        s.resident
+            .insert("meshes/glow.nif".into(), vec![shape(true)]);
+        actor_at(&mut s, "actors/wisp", "meshes/glow.nif", 100.0);
+        s.refresh_placed_effects();
+        assert_eq!(s.effect_count(), 1);
+        let id = s.effect_ids()[0];
+        assert_eq!(s.fx.effects[&id].transform.w_axis.x, 100.0);
+        // The actor moves: the glow with it, with no new selection.
+        s.posed[0].transform = Mat4::from_translation(Vec3::new(160.0, 0.0, 0.0));
+        s.refresh_placed_effects();
+        assert_eq!(s.fx.effects[&id].transform.w_axis.x, 160.0);
+        assert_eq!(s.effect_count(), 1);
+        // The actor leaves (killed and removed, its cell unloaded).
+        s.retain_instances(|_, _| false);
+        s.posed.clear();
+        s.posed_index.clear();
+        s.refresh_placed_effects();
+        assert_eq!(s.effect_count(), 0);
+        assert_eq!(s.placed_effect_count(), 0);
+    }
+
+    #[test]
+    fn a_glow_skinned_to_the_bones_is_not_effect_content_and_actor_parts_without_one_play_nothing()
+    {
+        let mut skinned = shape(true);
+        skinned.skin = Some(std::sync::Arc::new(Default::default()));
+        assert!(!has_effect_content(&[skinned], None));
+        let mut s = town();
+        actor_at(&mut s, "actors/bandit", "meshes/rock.nif", 100.0);
+        s.refresh_placed_effects();
+        assert_eq!(s.effect_count(), 0);
+        // Two actors with one model get one effect each.
+        s.resident
+            .insert("meshes/glow.nif".into(), vec![shape(true)]);
+        actor_at(&mut s, "actors/a", "meshes/glow.nif", 10.0);
+        actor_at(&mut s, "actors/b", "meshes/glow.nif", 20.0);
+        s.refresh_placed_effects();
+        assert_eq!(s.effect_count(), 2);
+        assert_ne!(
+            actor_effect_id("actors/a", "meshes/glow.nif"),
+            actor_effect_id("actors/b", "meshes/glow.nif")
+        );
+        assert_ne!(actor_effect_id("a", "b") & ACTOR_BIT, 0);
+        assert_eq!(placed_effect_id(u64::MAX) & ACTOR_BIT, 0);
     }
 }

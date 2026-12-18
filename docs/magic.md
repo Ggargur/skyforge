@@ -49,10 +49,10 @@ controller sequences, billboards, animated effect shaders and particles
   concentration spell held, `mCastCon`. It hangs from the hand's magic node
   of the caster's posed skeleton (`NPC R MagicNode [RMag]`, `NPC L MagicNode
   [LMag]`, else `NPC R Hand [RHnd]`, `NPC L Hand [LHnd]`), so it follows the
-  animation, for NPCs and for the player in third person. Without a posed
-  skeleton (the player in first person: the view model is drawn with its own
-  camera, so art on its hands is not done, #208) it falls back to a spot
-  before the camera. NPCs show their art on the
+  animation, for NPCs and for the player in third person. In first person
+  it hangs from the same nodes of the view model's skeleton and is drawn in
+  the view model pass, with the hands' projection. Without either drawn it
+  falls back to a spot before the camera. NPCs show their art on the
   right hand, charged. The hand's light is at the art.
 - **Streams.** A flame, beam or barrier (`PROJ` type flame, beam or
   barrier: a ward's disc) held goes from the hand along the aim as its
@@ -85,8 +85,12 @@ addon model, the holes, the colour keys and the flags. Unverified: that a
 membrane fades over the fill's fade-out time when its effect ends, and that
 the pulse adds to the alpha rather than scaling it.
 
-Not drawn yet (#208): the `EFSH` particle shader (Flames' burning particles on
-a target) and its addon models; the enchantment shader and art of enchanted
+The particle shader (Flames' burning embers, frost mist) is born over the
+target's skin while the hit shader shows, at the birth rate of its ramp
+([`spell_art::particle_def`](../crates/game/src/spell_art.rs)); see
+[Rendering](rendering.md#effects).
+
+Not drawn yet (#208): the `EFSH` addon models; the enchantment shader and art of enchanted
 weapons; dual casting art (`DUAL`); the hand art while a spell is only
 equipped (`mIdle`) and its `mIntro` and `mCast`; impact decals.
 
@@ -349,7 +353,7 @@ skyforge-viewer --data "$SKYRIM_DATA" --cell WhiterunDrunkenHuntsman \
 
 ## Not done
 
-Dual casting; the effect shaders' particles and addons (#208); a ragdoll for a hard
+Dual casting; the effect shaders' addons (#208); a ragdoll for a hard
 push; saving summons; the Twin Souls perk; the casting and shouting events of
 the player's own graph; and the guesses marked `TODO(unverified)` in
 `sky_runtime::magic`, `sky_game::combat::magic`, `shout` and `summon`.
