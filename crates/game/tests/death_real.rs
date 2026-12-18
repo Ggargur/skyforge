@@ -126,14 +126,25 @@ fn a_blade_on_every_race_has_an_impact() {
     let mut fx = sky_game::hit_effects::HitEffects::default();
     let addons = impacts.addons();
     assert!(addons.len() > 50, "{} addon nodes", addons.len());
-    let spray = fx.spray_of(model, &addons, |p| vfs.read(p).ok().map(|b| b.into_owned()));
+    let spray = fx.spray_blocking(model, &addons, |p| vfs.read(p).ok().map(|b| b.into_owned()));
     assert!(!spray.is_empty(), "{model}: no particle system");
     for e in spray.iter() {
         let texture = sky_render::material::texture_path(&e.texture).expect("a texture");
         assert!(vfs.exists(&texture), "{e:?}");
         assert!(e.cells.iter().all(|c| c[2] > c[0] && c[3] > c[1]), "{e:?}");
         assert!(e.life_span > 0.0 && e.count > 0, "{e:?}");
+        // Read from the model: its birth rate, scale and colour
+        // modifiers, and gravity that pulls down.
+        assert!(e.rate > 0.0, "{e:?}");
+        assert!(e.scale.len() > 2, "{e:?}");
+        assert!(e.fade.fade_out > 0.0, "{e:?}");
+        assert!(e.gravity.z <= 0.0, "{e:?}");
     }
+    // A blade's blow plays 0.11 s: some tens of particles in all, not
+    // every system's pool at once.
+    let emitted: f32 = spray.iter().map(|e| e.rate * hit.data.duration).sum();
+    println!("a blade's blow emits {emitted} particles");
+    assert!((20.0..=120.0).contains(&emitted), "{emitted}");
     println!("{model}: {spray:#?}");
     // Blocked by a shield: the shield's material.
     let shield = by_edid(&world, *b"ARMO", "ArmorIronShield");
