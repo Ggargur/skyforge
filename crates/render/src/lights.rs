@@ -226,6 +226,19 @@ pub fn distance_under_water(eye: Vec3, point: Vec3, surface: f32) -> f32 {
 }
 
 impl Lighting {
+    /// The light on an upward face: the ambient cube's +Z face, else the
+    /// flat ambient.
+    pub fn ambient_up(&self) -> Vec3 {
+        self.ambient_cube.map_or(self.ambient, |c| c[4])
+    }
+
+    /// The light the water's body colour is lit with: the ambient on an
+    /// upward face plus half the sun (`fs_water` in `water.wgsl`), at most
+    /// white.
+    pub fn water_light(&self) -> Vec3 {
+        (self.ambient_up() + self.sun_color * 0.5).min(Vec3::ONE)
+    }
+
     /// Builds the uniform; when there are too many point lights the ones
     /// nearest to `eye` win.
     pub fn uniform(&self, view_proj: Mat4, eye: Vec3, space: ShadingSpace) -> FrameUniform {
@@ -324,6 +337,24 @@ mod tests {
             ..f
         };
         assert_eq!((g.at(49.0).1, g.at(50.0).1), (0.0, 1.0));
+    }
+
+    #[test]
+    fn the_water_is_lit_by_the_ambient_from_above_and_half_the_sun() {
+        let mut l = Lighting {
+            ambient: Vec3::splat(0.2),
+            sun_color: Vec3::new(0.8, 0.4, 0.0),
+            ..Lighting::default()
+        };
+        assert!((l.water_light() - Vec3::new(0.6, 0.4, 0.2)).abs().max_element() < 1e-6);
+        // The ambient cube's +Z face wins when there is one.
+        let mut cube = [Vec3::ZERO; 6];
+        cube[4] = Vec3::splat(0.5);
+        l.ambient_cube = Some(cube);
+        assert_eq!(l.ambient_up(), Vec3::splat(0.5));
+        // Never brighter than white.
+        l.sun_color = Vec3::splat(3.0);
+        assert_eq!(l.water_light(), Vec3::ONE);
     }
 
     #[test]

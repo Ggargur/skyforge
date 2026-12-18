@@ -1208,7 +1208,10 @@ impl Renderer {
         let under_lighting;
         let (lighting, clear, surface) = match &under {
             Some((style, surface)) => {
-                let multiplier = self.sky_colors().map_or(Vec3::ONE, |s| s.water_multiplier);
+                // Lit like the water's body seen from above, so the depths
+                // are dark at night and not by day (TODO(unverified)).
+                let multiplier = self.sky_colors().map_or(Vec3::ONE, |s| s.water_multiplier)
+                    * lighting.water_light();
                 let fog = style.under_water_fog(multiplier);
                 let c = self.space.color(fog.clear_color());
                 under_lighting = Lighting {
