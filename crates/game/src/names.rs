@@ -171,6 +171,11 @@ impl Names {
         self.text(world, id, *b"FULL")
     }
 
+    /// The short name (`SHRT`) of the winning record of `id`: an actor's.
+    pub fn short(&self, world: &World<'_>, id: GlobalFormId) -> Option<String> {
+        self.text(world, id, *b"SHRT")
+    }
+
     /// The description (`DESC`, from the long-text table) of the winning
     /// record of `id`: a perk's or a skill's.
     pub fn description(&self, world: &World<'_>, id: GlobalFormId) -> Option<String> {

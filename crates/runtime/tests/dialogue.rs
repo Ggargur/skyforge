@@ -899,3 +899,63 @@ fn global_tags_in_text_are_replaced() {
     assert!(rt.set_global(gid(GLOB), 10.0));
     assert_eq!(rt.expand_text("<Global=testglobal>"), "10");
 }
+
+/// Names for the keeper's base, as a host's string tables would give.
+fn names_of(form: GlobalFormId) -> Option<sky_runtime::ObjectNames> {
+    (form == own(KEEPER_NPC)).then(|| sky_runtime::ObjectNames {
+        full: "the innkeeper".into(),
+        short: Some("Keep".into()),
+    })
+}
+
+#[test]
+fn alias_tags_name_what_fills_the_alias_of_the_quest() {
+    let (mut rt, _) = booted();
+    let q = Some(own(Q_STAFF));
+    let mut expand = |rt: &mut Runtime, t: &str, q| rt.expand_text_in(t, q, &mut names_of);
+    // Nothing fills the alias before the quest starts: the tag stays.
+    assert_eq!(
+        expand(&mut rt, "Ask <Alias=Keeper>.", q),
+        "Ask <Alias=Keeper>."
+    );
+    assert!(rt.start_quest(own(Q_STAFF)));
+    rt.run_ops(1_000_000);
+    assert_eq!(
+        expand(&mut rt, "Ask <Alias=Keeper>.", q),
+        "Ask the innkeeper."
+    );
+    // Names are not case sensitive; the short name, a capital, a pronoun.
+    assert_eq!(
+        expand(&mut rt, "<alias.shortname=keeper>'s inn", q),
+        "Keep's inn"
+    );
+    assert_eq!(
+        expand(&mut rt, "<Alias.Cap=Keeper> is here", q),
+        "The innkeeper is here"
+    );
+    assert_eq!(
+        expand(&mut rt, "Show <Alias.PronounObj=Keeper> this", q),
+        "Show him this"
+    );
+    // An alias the quest does not have, and no quest at all.
+    assert_eq!(expand(&mut rt, "<Alias=Nobody>", q), "<Alias=Nobody>");
+    assert_eq!(expand(&mut rt, "<Alias=Keeper>", None), "<Alias=Keeper>");
+    // Without names (a host without string tables) the tag stays too.
+    assert_eq!(
+        rt.expand_text_in("<Alias=Keeper>", q, &mut |_| None),
+        "<Alias=Keeper>"
+    );
+}
+
+#[test]
+fn the_bribe_cost_and_crime_gold_tags_follow_the_actor_talked_with() {
+    let (mut rt, _) = booted();
+    // Nobody to talk with: nothing to say about it.
+    assert_eq!(rt.expand_text("<BribeCost> gold"), "<BribeCost> gold");
+    rt.dialogue_start(own(KEEPER));
+    let cost = rt.bribe_amount(own(KEEPER));
+    assert_eq!(rt.expand_text("<BribeCost> gold"), format!("{cost} gold"));
+    assert_eq!(rt.expand_text("<bribecost>"), cost.to_string());
+    assert_eq!(rt.expand_text("<CrimeGold> gold"), "0 gold");
+    rt.dialogue_end(own(KEEPER));
+}

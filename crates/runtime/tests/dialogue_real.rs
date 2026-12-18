@@ -515,3 +515,81 @@ fn first_greetings_are_fast() {
         prepare_times.last()
     );
 }
+
+/// Every tag in the text of a response, a prompt or a topic of the
+/// masters, by head (the name before `=`), with how often it occurs.
+fn tags_in_vanilla(g: &Game) -> std::collections::BTreeMap<String, usize> {
+    use sky_records::{Dial, Info, RecordView};
+    let mut found = std::collections::BTreeMap::new();
+    let mut scan = |t: &str| {
+        let mut rest = t;
+        while let Some(at) = rest.find('<') {
+            let Some(len) = rest[at..].find('>') else {
+                break;
+            };
+            let tag = &rest[at + 1..at + len];
+            let head = tag.split('=').next().unwrap_or(tag);
+            *found.entry(head.to_owned()).or_insert(0) += 1;
+            rest = &rest[at + len + 1..];
+        }
+    };
+    let text = |plugin: usize, s: &sky_records::LString<'_>| {
+        g.tables
+            .get(&plugin)
+            .and_then(|t| s.resolve(t))
+            .map(str::to_owned)
+    };
+    for id in g.world.ids_with_signature(*b"INFO") {
+        g.world.with_record(id, |info, body| {
+            let Ok(i) = Info::decode(body, info.localized) else {
+                return;
+            };
+            for t in i.responses.iter().filter_map(|r| r.text.as_ref()) {
+                if let Some(t) = text(info.plugin, t) {
+                    scan(&t);
+                }
+            }
+            if let Some(t) = i.prompt.as_ref().and_then(|t| text(info.plugin, t)) {
+                scan(&t);
+            }
+        });
+    }
+    for id in g.world.ids_with_signature(*b"DIAL") {
+        g.world.with_record(id, |info, body| {
+            if let Ok(d) = Dial::decode(body, info.localized)
+                && let Some(t) = d.full.as_ref().and_then(|t| text(info.plugin, t))
+            {
+                scan(&t);
+            }
+        });
+    }
+    found
+}
+
+/// The tags of the masters are the ones the runtime replaces, plus a few
+/// stage directions that stay in the text.
+#[test]
+#[ignore = "needs SKYRIM_DATA"]
+fn every_text_tag_in_the_masters_is_known() {
+    let Some(g) = new_game() else { return };
+    let found = tags_in_vanilla(&g);
+    eprintln!("tags: {found:?}");
+    const REPLACED: [&str; 7] = [
+        "alias",
+        "alias.shortname",
+        "alias.cap",
+        "alias.pronounobj",
+        "global",
+        "bribecost",
+        "crimegold",
+    ];
+    const DIRECTIONS: [&str; 4] = ["giggling", "laughter", "breathing hard", "humming"];
+    for tag in found.keys() {
+        let t = tag.to_ascii_lowercase();
+        assert!(
+            REPLACED.contains(&t.as_str()) || DIRECTIONS.contains(&t.as_str()),
+            "tag <{tag}> is not known"
+        );
+    }
+    assert!(found.len() >= 10, "the scan found the tags: {found:?}");
+}

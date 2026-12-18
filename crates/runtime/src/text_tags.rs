@@ -1,0 +1,192 @@
+//! Text tags: `<Global=Name>`, `<Alias=Name>` and the others that vanilla's
+//! dialogue, topic prompts and quest texts hold.
+//!
+//! The tags are the ones the masters use (counted over every response,
+//! prompt and topic text of the five masters): `<Global=...>` (127),
+//! `<Alias=...>` (80), `<Alias.ShortName=...>` (99), `<BribeCost>` (55),
+//! `<CrimeGold>` (6), `<Alias.Cap=...>` and `<Alias.PronounObj=...>` (one
+//! each). Tag names are not case sensitive (`<bribecost>`,
+//! `<Alias.Shortname=...>` are in the data). The sources are the CK wiki's
+//! "Text Replacement" page for the alias and global tags and the data
+//! itself for the rest; what the page does not say is marked
+//! TODO(unverified) where it is decided.
+//!
+//! This module only finds the tags and cuts the text; what a tag stands
+//! for is the caller's ([`expand`]): a tag it does not know stays in the
+//! text as written (the masters also have stage directions in angle
+//! brackets, `<Giggling>`, which are not replaced by anything).
+
+/// One tag of a text: its name (the part before `=`, lowercase) and its
+/// argument (the part after, as written).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Tag<'a> {
+    pub name: String,
+    pub arg: Option<&'a str>,
+}
+
+/// Longest tag looked at; a longer `<...>` is text.
+const MAX_TAG: usize = 96;
+/// Tags replaced in one text at most.
+const MAX_TAGS: usize = 64;
+
+/// `text` with every tag `replace` knows (it returns `None` for the
+/// others) replaced by what it returns. At most [`MAX_TAGS`] tags are
+/// looked at in a text and a tag is at most [`MAX_TAG`] bytes: past them
+/// the text is kept as written.
+pub fn expand(text: &str, replace: &mut dyn FnMut(&Tag<'_>) -> Option<String>) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut rest = text;
+    let mut seen = 0;
+    while let Some(at) = rest.find('<') {
+        let tail = &rest[at + 1..];
+        let end = tail
+            .find(['>', '<'])
+            .filter(|&e| tail.as_bytes()[e] == b'>' && e <= MAX_TAG)
+            // A tag starts with its name: `1 < 2 and 3 > 2` is text.
+            .filter(|_| tail.starts_with(|c: char| c.is_ascii_alphabetic()));
+        let Some(end) = end.filter(|_| seen < MAX_TAGS) else {
+            // Not a tag: the bracket is text.
+            out.push_str(&rest[..=at]);
+            rest = tail;
+            continue;
+        };
+        seen += 1;
+        let body = &tail[..end];
+        let (name, arg) = match body.split_once('=') {
+            Some((n, a)) => (n, Some(a.trim())),
+            None => (body, None),
+        };
+        let tag = Tag {
+            name: name.trim().to_ascii_lowercase(),
+            arg,
+        };
+        out.push_str(&rest[..at]);
+        match replace(&tag) {
+            Some(s) => out.push_str(&s),
+            None => out.push_str(&rest[at..at + end + 2]),
+        }
+        rest = &tail[end + 1..];
+    }
+    out.push_str(rest);
+    out
+}
+
+/// A pronoun form of an actor: `<Alias.PronounObj=...>` and its two
+/// siblings. TODO(unverified): only `PronounObj` is in the masters; the
+/// other two are named by analogy (`Sub`, `Pos`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Pronoun {
+    /// he, she, it.
+    Subject,
+    /// him, her, it.
+    Object,
+    /// his, her, its.
+    Possessive,
+}
+
+impl Pronoun {
+    /// The form named by the tag's name after `alias.`, if it is one.
+    pub fn of_tag(part: &str) -> Option<Pronoun> {
+        Some(match part {
+            "pronounsub" => Pronoun::Subject,
+            "pronounobj" => Pronoun::Object,
+            "pronounpos" => Pronoun::Possessive,
+            _ => return None,
+        })
+    }
+
+    /// The word for a male, female or neuter referent (`None`: not a
+    /// person).
+    pub fn word(self, female: Option<bool>) -> &'static str {
+        match (self, female) {
+            (Pronoun::Subject, Some(false)) => "he",
+            (Pronoun::Subject, Some(true)) => "she",
+            (Pronoun::Object, Some(false)) => "him",
+            (Pronoun::Object, Some(true)) | (Pronoun::Possessive, Some(true)) => "her",
+            (Pronoun::Possessive, Some(false)) => "his",
+            (Pronoun::Subject | Pronoun::Object, None) => "it",
+            (Pronoun::Possessive, None) => "its",
+        }
+    }
+}
+
+/// `s` with its first letter in capitals (`<Alias.Cap=...>`).
+/// TODO(unverified): that is what `Cap` stands for; the masters only use
+/// it at the start of a sentence.
+pub fn capitalise(s: &str) -> String {
+    let mut c = s.chars();
+    match c.next() {
+        Some(f) => f.to_uppercase().chain(c).collect(),
+        None => String::new(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn all(text: &str) -> String {
+        expand(text, &mut |t| {
+            Some(format!("[{}|{}]", t.name, t.arg.unwrap_or("-")))
+        })
+    }
+
+    #[test]
+    fn tags_are_found_with_their_names_lowercased_and_their_arguments_kept() {
+        assert_eq!(all("a <Global=X> b"), "a [global|X] b");
+        assert_eq!(all("<Alias.ShortName=Jarl>'s"), "[alias.shortname|Jarl]'s");
+        assert_eq!(all("<BribeCost> gold"), "[bribecost|-] gold");
+        assert_eq!(all("<Alias.Shortname= Jarl >"), "[alias.shortname|Jarl]");
+    }
+
+    #[test]
+    fn a_tag_the_caller_does_not_know_stays_as_written() {
+        let t = expand("<Giggling> hello <Global=Nope>", &mut |t| {
+            (t.name == "global").then(|| "7".to_owned())
+        });
+        assert_eq!(t, "<Giggling> hello 7");
+    }
+
+    #[test]
+    fn brackets_that_are_not_tags_are_text() {
+        assert_eq!(all("1 < 2 and 3 > 2"), "1 < 2 and 3 > 2");
+        assert_eq!(all("a < <Global=X>"), "a < [global|X]");
+        assert_eq!(all("open <Global=X"), "open <Global=X");
+        assert_eq!(all(""), "");
+        // A tag too long to be one is text.
+        let long = format!("<{}>", "a".repeat(MAX_TAG + 5));
+        assert_eq!(all(&long), long);
+    }
+
+    #[test]
+    fn a_text_of_many_tags_is_expanded_up_to_the_limit() {
+        let text = "<Global=X>".repeat(MAX_TAGS + 3);
+        let out = all(&text);
+        assert_eq!(out.matches("[global|X]").count(), MAX_TAGS);
+        assert_eq!(out.matches("<Global=X>").count(), 3);
+    }
+
+    #[test]
+    fn multibyte_text_around_tags_is_kept() {
+        assert_eq!(all("é<Global=X>ü"), "é[global|X]ü");
+    }
+
+    #[test]
+    fn pronouns_follow_the_referent() {
+        use Pronoun::*;
+        assert_eq!(Object.word(Some(false)), "him");
+        assert_eq!(Object.word(Some(true)), "her");
+        assert_eq!(Object.word(None), "it");
+        assert_eq!(Subject.word(Some(true)), "she");
+        assert_eq!(Possessive.word(None), "its");
+        assert_eq!(Pronoun::of_tag("pronounobj"), Some(Object));
+        assert_eq!(Pronoun::of_tag("cap"), None);
+    }
+
+    #[test]
+    fn capitalising_handles_empty_and_unicode() {
+        assert_eq!(capitalise("the hold"), "The hold");
+        assert_eq!(capitalise(""), "");
+        assert_eq!(capitalise("élan"), "Élan");
+    }
+}

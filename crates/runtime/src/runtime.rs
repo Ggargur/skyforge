@@ -920,6 +920,11 @@ impl Runtime {
         lock(&self.shared).set_stage(quest, stage)
     }
 
+    /// The record index the runtime reads.
+    pub fn world(&self) -> Arc<World<'static>> {
+        lock(&self.shared).world.clone()
+    }
+
     /// Engine-side `Start`; scripts run on the next update.
     pub fn start_quest(&mut self, quest: GlobalFormId) -> bool {
         lock(&self.shared).start_quest(quest, true)
