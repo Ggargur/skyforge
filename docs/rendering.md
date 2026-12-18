@@ -297,7 +297,8 @@ buffer bound read-only. Then the water's depth is written and the blended
 surfaces and precipitation are drawn over it, so glass, foliage cards,
 waterfalls and particles in front of the water stay in front (#115). Blended
 surfaces under the water are hidden by it: the refraction reads the opaque
-scene only.
+scene only. With the eye under the water the depth write skips the surface
+seen from below, so what lies above it (fire, rain, glass) shows through.
 
 Whether the water is seen from below is decided per pixel by the surface
 normal (turned to face up): the eye behind the surface's plane there. The
@@ -334,6 +335,59 @@ so the maths (in `sky_render::water`) is a reading of those descriptions.
   (31, 63, 75) at night. A weather without the slot leaves them white.
 - Sun specular; reflections and specular fade in over the first 8 units
   from the shore.
+- **Streams.** A mesh with a water direction (`BSWaterShaderProperty`
+  "Water Direction", 1 or 3 on every vanilla stream, creek and fall pool,
+  0 on the flat sheets) scrolls its noise along its own UVs, scaled to
+  world units so a repeat is as long as on a plane, along V at the layer's
+  speed, instead of along the wind heading over world XY (#209). The loader
+  marks such shapes with vertex colour red 0 (`WATER_FLOW_RED`).
+  Unverified: #209 named bit 8 of the water shader flags ("Vertex_UV"),
+  which no vanilla water shape sets (checked over every
+  `BSWaterShaderProperty` of the five masters), so the gate is the water
+  direction; which way along V is downstream; and the noise slope is not
+  turned to the flow.
+
+**Under water**
+
+When the eye is below a water plane (inside its rectangle and under its
+surface; with several, the lowest one over the eye):
+
+- **Fog.** The frame's fog becomes the water's under-water fog, the `WATR`
+  `DNAM` fields at 140 (amount), 144 (near plane) and 148 (far plane), from
+  xEdit's definition. The colour runs from the shallow colour at the near
+  plane to the deep at the far plane under the weather's water multiplier,
+  lit like the water's body from above (ambient on an upward face plus half
+  the sun), so the depths are dark at night. The distance counts only the
+  part of each view ray below the surface (`Frame::counts.w`,
+  `apply_fog`), so what lies above the water is fogged by its way through
+  the water alone. Vanilla near planes are often negative (-1400 for
+  rivers): the view is already misty at the eye. The frame clears to the far
+  colour.
+- **Image space.** The water's `INAM` (Update.esm's
+  `UnderwaterImageSpace` on the vanilla waters: saturation 0.8, a 10% teal
+  tint) grades the finished frame through a copy pass
+  (`sky_render::ColorGrade`, saturation, tint, contrast, brightness; the
+  HDR and depth of field fields are not modelled). `IMGS` is a typed view
+  (`sky_records::imagespace`; `CNAM` saturation, brightness, contrast and
+  `TNAM` tint amount and colour from xEdit's definition).
+- **The surface from below.** What is above shows through the circle of
+  refraction (Snell's window, index 1.33), the fogged depths are mirrored
+  outside it (total internal reflection past 48.75 degrees), Schlick's
+  approximation between (`sky_render::water::from_below`, a CPU twin of the
+  shader).
+- **Related waters** (`GNAM`: daytime, nighttime, underwater). A style
+  names the styles to draw it with at night (the sky shows no sun), by day
+  and when the eye is under it; the underwater one gives the under-water
+  fog and image space. One step only: a related water's own `GNAM` is
+  ignored. Every `GNAM` of the vanilla masters and of the Creation Club
+  plugins is null, so this is checked by unit and headless GPU tests
+  (`tests/water_gpu.rs`), not against the game's data.
+
+The fog's colour and its use of the lighting, the cinematic order
+(brightness against contrast), the grade's maths, the hour of the related
+waters (no sun up) and which related water applies when are readings, not
+documented: TODO(unverified). Water meshes (ponds, stream pools) do not
+submerge the eye yet: only planes do. Sun light under water is not dimmed.
 
 The `WATR` `DNAM` layout follows xEdit's definition (`sky_records::water`).
 
@@ -350,9 +404,17 @@ by the bridge east of Whiterun shows its bank and bed through clear,
 green-tinted water where the sky colour lay before; Lake Ilinalta turns
 grey under rain and fog and dark blue at night. What still differs from
 the original, as remembered rather than compared: its reflections are
-crisper and reach objects off screen, its rivers are bluer by day, and the
-under-water view, sun sparkle, foam and the related waters (`GNAM`
-daytime, nighttime, underwater) are missing (#204).
+crisper and reach objects off screen, its rivers are bluer by day, and sun
+sparkle and foam are missing (#204).
+
+Screenshots of the under-water view (`--test water
+renders_riverwood_river_from_under_water`, checked by eye): from just under
+Riverwood's river the surface was invisible (the bridge and the sky shown
+as from above); now the view is fogged to the dark teal of the deep colour,
+the river bed fades into it, and looking up the sky shows through a circle
+of refracted light with total internal reflection of the fogged depths
+around it. The stream bend of #111 shows a changed ripple pattern along
+its mesh (a static frame hardly shows the flow).
 
 Unverified for #115: the original's order of water and blended surfaces is
 not documented; the order here is chosen so that neither covers the other

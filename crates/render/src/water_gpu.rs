@@ -8,13 +8,13 @@
 use std::collections::HashMap;
 use std::sync::Arc;
 
-use glam::Mat4;
+use glam::{Mat4, Vec2, Vec3};
 use wgpu::util::DeviceExt;
 
 use super::{DEPTH_FORMAT, Renderer};
 use crate::batch::InstanceRaw;
 use crate::mesh::Vertex;
-use crate::water::{SkyColors, WaterPlane, WaterStyle, WaterUniform};
+use crate::water::{SkyColors, WaterPlane, WaterStyle, WaterUniform, pick_related};
 
 /// WGSL body of the water shader (see [`water_shader_source`]).
 pub const WATER_SHADER_BODY: &str = include_str!("water.wgsl");
@@ -62,6 +62,8 @@ pub struct WaterId(pub u32);
 struct GpuStyle {
     style: Arc<WaterStyle>,
     uniform: wgpu::Buffer,
+    /// Slots of the related waters (daytime, nighttime, underwater).
+    related: [Option<usize>; 3],
 }
 
 /// The copy of the opaque scene the water samples, at the frame's size.
@@ -73,6 +75,27 @@ struct SceneCopy {
 struct GpuPlane {
     style: usize,
     model: InstanceRaw,
+    min: Vec2,
+    max: Vec2,
+    height: f32,
+}
+
+/// What decides which style a water is drawn with this frame: the hour
+/// and the plane the eye is under.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub(super) struct WaterView {
+    pub night: bool,
+    /// Style slot of the plane the eye is under, if any.
+    pub submerged: Option<usize>,
+}
+
+/// The eye under a plane: the surface height and the style slot the
+/// under-water view takes its fog and image space from.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(super) struct Submersion {
+    pub surface: f32,
+    pub view: WaterView,
+    pub under: usize,
 }
 
 pub(super) struct WaterPass {
@@ -100,6 +123,8 @@ pub(super) struct WaterPass {
     mesh_style: Option<usize>,
     /// Seconds, drives the normal-map scroll.
     time: f32,
+    /// Hour and depth of the frame being drawn.
+    view: WaterView,
 }
 
 fn quad_vertex(x: f32, y: f32) -> Vertex {
@@ -213,7 +238,49 @@ impl WaterPass {
             planes: Vec::new(),
             mesh_style: None,
             time: 0.0,
+            view: WaterView::default(),
         }
+    }
+
+    /// The plane the eye at `eye` is under (see [`plane_over`]) and what
+    /// follows from it.
+    fn submersion(&self, eye: Vec3, night: bool) -> Option<Submersion> {
+        let plane = plane_over(
+            self.planes
+                .iter()
+                .flatten()
+                .map(|p| (p.min, p.max, p.height, p)),
+            eye,
+        )?;
+        let view = WaterView {
+            night,
+            submerged: Some(plane.style),
+        };
+        Some(Submersion {
+            surface: plane.height,
+            view,
+            under: self.effective_style(plane.style, view),
+        })
+    }
+
+    /// The planes with the style slot each is drawn with this frame,
+    /// grouped by it.
+    fn sorted_planes(&self) -> Vec<(usize, &GpuPlane)> {
+        let mut planes: Vec<(usize, &GpuPlane)> = self
+            .planes
+            .iter()
+            .flatten()
+            .map(|p| (self.effective_style(p.style, self.view), p))
+            .collect();
+        planes.sort_by_key(|(s, _)| *s);
+        planes
+    }
+
+    /// The style slot to draw style `slot` with this `view` (see
+    /// [`effective_slot`]).
+    fn effective_style(&self, slot: usize, view: WaterView) -> usize {
+        let related = self.styles.get(slot).map(|g| &g.related);
+        effective_slot(related, slot, view)
     }
 
     pub(super) fn live(&self) -> bool {
@@ -363,6 +430,27 @@ impl WaterPass {
     }
 }
 
+/// Of the planes `(min, max, height, payload)` the one the eye is under:
+/// inside its rectangle and below its surface; with several, the
+/// lowest surface (the nearest above the eye).
+fn plane_over<T>(planes: impl Iterator<Item = (Vec2, Vec2, f32, T)>, eye: Vec3) -> Option<T> {
+    planes
+        .filter(|(min, max, height, _)| {
+            eye.z < *height && (min.x..=max.x).contains(&eye.x) && (min.y..=max.y).contains(&eye.y)
+        })
+        .min_by(|a, b| a.2.total_cmp(&b.2))
+        .map(|p| p.3)
+}
+
+/// The style slot to draw style `slot` with: its underwater water when
+/// the eye is under it, else its daytime or nighttime one by the hour,
+/// else itself (the related waters of `GNAM`, one step only).
+fn effective_slot(related: Option<&[Option<usize>; 3]>, slot: usize, view: WaterView) -> usize {
+    related
+        .and_then(|r| pick_related(r, view.night, view.submerged == Some(slot)))
+        .unwrap_or(slot)
+}
+
 /// The style slot a water mesh is drawn with: its water type's (`slot`,
 /// when registered among `styles` slots), else the mesh style; `None`
 /// leaves it undrawn.
@@ -404,8 +492,17 @@ impl Renderer {
     }
 
     fn water_style_slot(&mut self, style: &Arc<WaterStyle>) -> usize {
+        // The related waters first (they name no related waters of their
+        // own that would be followed: one step only).
+        let related = [
+            &style.related.daytime,
+            &style.related.nighttime,
+            &style.related.underwater,
+        ]
+        .map(|r| r.as_ref().map(|r| self.related_slot(r)));
         if let Some(&i) = self.water.style_ids.get(&style.name) {
             self.water.styles[i].style = style.clone();
+            self.water.styles[i].related = related;
             return i;
         }
         let uniform = self.device.create_buffer(&wgpu::BufferDescriptor {
@@ -417,10 +514,25 @@ impl Renderer {
         self.water.styles.push(GpuStyle {
             style: style.clone(),
             uniform,
+            related,
         });
         let i = self.water.styles.len() - 1;
         self.water.style_ids.insert(style.name.clone(), i);
         i
+    }
+
+    /// The slot of a related water: registered without following its own
+    /// related waters.
+    fn related_slot(&mut self, style: &Arc<WaterStyle>) -> usize {
+        let mut plain = (**style).clone();
+        plain.related = Default::default();
+        let plain = Arc::new(plain);
+        if let Some(&i) = self.water.style_ids.get(&plain.name) {
+            // Registered already, maybe as a water of its own with
+            // related waters: keep those.
+            return i;
+        }
+        self.water_style_slot(&plain)
     }
 
     /// Uploads a water plane; its noise texture must be uploaded with
@@ -431,6 +543,9 @@ impl Renderer {
         self.water.planes.push(Some(GpuPlane {
             style,
             model: InstanceRaw::new(plane.model()),
+            min: plane.min,
+            max: plane.max,
+            height: plane.height,
         }));
         WaterId(self.water.planes.len() as u32 - 1)
     }
@@ -450,6 +565,28 @@ impl Renderer {
     pub fn set_mesh_water_style(&mut self, style: &Arc<WaterStyle>) {
         let slot = self.water_style_slot(style);
         self.water.mesh_style = Some(slot);
+    }
+
+    /// Where the eye is relative to the water this frame: the plane it is
+    /// under, if any, and the related waters that follow from it and the
+    /// hour (night when the sky has no sun up). Sets what the frame's
+    /// water is drawn with.
+    pub(super) fn water_submersion(&mut self, eye: Vec3, night: bool) -> Option<Submersion> {
+        let sub = self.water.submersion(eye, night);
+        self.water.view = sub.map_or(
+            WaterView {
+                night,
+                submerged: None,
+            },
+            |s| s.view,
+        );
+        sub
+    }
+
+    /// The style (with its under-water fog and image space) the style
+    /// slot `slot` stands for.
+    pub(super) fn water_style_at(&self, slot: usize) -> Option<&Arc<WaterStyle>> {
+        self.water.styles.get(slot).map(|g| &g.style)
     }
 
     /// Water animation clock, in seconds.
@@ -474,9 +611,8 @@ impl Renderer {
         self.water.ensure_pipeline(&self.device, self.color_format);
         self.water
             .scene_view(&self.device, self.color_format, frame.screen);
-        let mut planes: Vec<&GpuPlane> = self.water.planes.iter().flatten().collect();
-        planes.sort_by_key(|p| p.style);
-        let raw: Vec<InstanceRaw> = planes.iter().map(|p| p.model).collect();
+        let planes = self.water.sorted_planes();
+        let raw: Vec<InstanceRaw> = planes.iter().map(|(_, p)| p.model).collect();
         let need = raw.len() as u64;
         if need > self.water.instance_capacity {
             self.water.instance_capacity = need.next_power_of_two();
@@ -575,10 +711,14 @@ impl Renderer {
             .planes
             .iter()
             .flatten()
-            .map(|p| p.style)
+            .map(|p| self.water.effective_style(p.style, self.water.view))
             .next()
-            .or_else(|| frame.meshes.iter().find_map(|m| m.2.map(|s| s as usize)))
-            .or(self.water.mesh_style)
+            .or_else(|| {
+                frame.meshes.iter().find_map(|m| {
+                    mesh_style_of(m.2, self.water.mesh_style, self.water.styles.len())
+                })
+            })
+            .map(|s| self.water.effective_style(s, self.water.view))
         else {
             return;
         };
@@ -617,17 +757,16 @@ impl Renderer {
         mut bind: impl FnMut(&mut wgpu::RenderPass<'_>, usize),
     ) {
         // Planes, grouped by style (instances were sorted the same way).
-        let mut planes: Vec<&GpuPlane> = self.water.planes.iter().flatten().collect();
-        planes.sort_by_key(|p| p.style);
+        let planes = self.water.sorted_planes();
         if !planes.is_empty() {
             pass.set_vertex_buffer(0, self.water.quad_vertices.slice(..));
             pass.set_vertex_buffer(1, self.water.instances.slice(..));
             pass.set_index_buffer(self.water.quad_indices.slice(..), wgpu::IndexFormat::Uint16);
             let mut i = 0usize;
             while i < planes.len() {
-                let style = planes[i].style;
+                let style = planes[i].0;
                 let mut j = i;
-                while j < planes.len() && planes[j].style == style {
+                while j < planes.len() && planes[j].0 == style {
                     j += 1;
                 }
                 bind(pass, style);
@@ -646,6 +785,7 @@ impl Renderer {
             else {
                 continue;
             };
+            let style = self.water.effective_style(style, self.water.view);
             let Some(m) = self.meshes.get(mesh.0 as usize).and_then(Option::as_ref) else {
                 continue;
             };
@@ -673,6 +813,46 @@ mod tests {
         assert_eq!(mesh_style_of(Some(7), Some(0), 3), Some(0));
         assert_eq!(mesh_style_of(Some(1), None, 3), Some(1));
         assert_eq!(mesh_style_of(None, None, 3), None);
+    }
+
+    #[test]
+    fn related_waters_take_over_by_the_hour_and_when_submerged() {
+        let r = [Some(3), Some(4), Some(5)];
+        let day = WaterView::default();
+        let night = WaterView {
+            night: true,
+            submerged: None,
+        };
+        let under = WaterView {
+            night: false,
+            submerged: Some(0),
+        };
+        assert_eq!(effective_slot(Some(&r), 0, day), 3);
+        assert_eq!(effective_slot(Some(&r), 0, night), 4);
+        assert_eq!(effective_slot(Some(&r), 0, under), 5);
+        // Submerged in another water: this one follows the hour only.
+        assert_eq!(effective_slot(Some(&r), 1, under), 3);
+        // No related waters, or none for the case: itself.
+        assert_eq!(effective_slot(None, 7, night), 7);
+        assert_eq!(effective_slot(Some(&[None, None, None]), 7, under), 7);
+        assert_eq!(effective_slot(Some(&[Some(2), None, None]), 7, night), 7);
+    }
+
+    #[test]
+    fn the_eye_is_under_the_lowest_plane_over_it() {
+        let v = Vec2::new;
+        let planes = [
+            (v(0.0, 0.0), v(100.0, 100.0), 50.0, "high"),
+            (v(0.0, 0.0), v(100.0, 100.0), 20.0, "low"),
+            (v(200.0, 0.0), v(300.0, 100.0), 90.0, "beside"),
+        ];
+        let at = |x, y, z| plane_over(planes.iter().cloned(), Vec3::new(x, y, z));
+        assert_eq!(at(10.0, 10.0, 0.0), Some("low"));
+        // Over the low plane, under the high one.
+        assert_eq!(at(10.0, 10.0, 30.0), Some("high"));
+        assert_eq!(at(10.0, 10.0, 60.0), None);
+        assert_eq!(at(250.0, 50.0, 0.0), Some("beside"));
+        assert_eq!(at(150.0, 50.0, 0.0), None);
     }
 
     #[test]
@@ -713,6 +893,39 @@ mod tests {
         ));
         assert!(src.contains("seen_from_below(in.normal, in.world, frame.eye.xyz)"));
         assert!(!src.contains("frame.eye.z < in.world.z"));
+    }
+
+    /// The shader's optics constants are the CPU model's.
+    #[test]
+    fn under_water_optics_constants_match_the_cpu_model() {
+        let src = water_shader_source();
+        assert!(src.contains(&format!(
+            "const WATER_INDEX: f32 = {:?};",
+            crate::water::WATER_INDEX
+        )));
+        assert!(src.contains("const AIR_WATER_F0: f32 = 0.02;"));
+        assert!(src.contains("fn from_below(cos_water: f32) -> f32"));
+        assert!(src.contains("frame.counts.w != 0u"));
+    }
+
+    /// #209: stream meshes flow along their UVs; the shader reads the
+    /// mark the loader sets.
+    #[test]
+    fn stream_meshes_flow_along_their_uvs() {
+        let src = water_shader_source();
+        assert!(src.contains("@location(3) uv: vec2<f32>"));
+        assert!(src.contains("o.flowing = select(0.0, 1.0, v.color.r < 0.5);"));
+        assert_eq!(crate::model::WATER_FLOW_RED, 0);
+        assert!(src.contains("select(planar, along, flowing > 0.5)"));
+    }
+
+    /// Nit of #210: under the surface the water hides no blended surface.
+    #[test]
+    fn the_depth_write_skips_the_surface_seen_from_below() {
+        let src = water_shader_source();
+        let depth = &src[src.find("fn fs_water_depth").unwrap()..];
+        let depth = &depth[..depth.find("\n}").unwrap()];
+        assert!(depth.contains("seen_from_below(in.normal, in.world, frame.eye.xyz)"));
     }
 
     #[test]

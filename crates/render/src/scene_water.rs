@@ -14,6 +14,13 @@ use crate::cache::AssetState;
 use crate::gpu::{Renderer, WaterId};
 use crate::water::{WaterPlane, WaterStyle};
 
+/// The noise textures of a style and of its related waters.
+fn noise_paths(style: &WaterStyle) -> impl Iterator<Item = &str> {
+    style
+        .with_related()
+        .flat_map(|s| s.noise_textures.iter().flatten().map(String::as_str))
+}
+
 /// Water state of a scene.
 #[derive(Default)]
 pub(super) struct WaterState {
@@ -35,7 +42,7 @@ impl Scene {
     /// and starts loading its noise texture. Uploaded in
     /// [`update`](Self::update); never blocks.
     pub fn add_water(&mut self, key: u64, plane: WaterPlane) {
-        for t in plane.style.noise_textures.iter().flatten() {
+        for t in noise_paths(&plane.style) {
             self.textures.request(t);
         }
         self.water.queued.retain(|(k, _)| *k != key);
@@ -54,7 +61,7 @@ impl Scene {
     /// Draws `BSWaterShaderProperty` meshes (streams, waterfalls) with this
     /// style; without one they stay hidden.
     pub fn set_water_mesh_style(&mut self, style: Arc<WaterStyle>) {
-        for t in style.noise_textures.iter().flatten() {
+        for t in noise_paths(&style) {
             self.textures.request(t);
         }
         self.water.mesh_style = Some(style);
@@ -67,7 +74,7 @@ impl Scene {
     /// it.
     pub fn set_water_type(&mut self, id: u64, style: Arc<WaterStyle>) {
         if self.water.used.contains(&id) {
-            for t in style.noise_textures.iter().flatten() {
+            for t in noise_paths(&style) {
                 self.textures.request(t);
             }
         }
@@ -80,7 +87,7 @@ impl Scene {
         if self.water.used.insert(id)
             && let Some(style) = self.water.types.get(&id)
         {
-            for t in style.noise_textures.iter().flatten() {
+            for t in noise_paths(style) {
                 self.textures.request(t);
             }
         }
@@ -133,7 +140,7 @@ impl Scene {
             .map(|(_, s)| s)
             .chain(self.water.mesh_style.as_ref())
             .chain(used_types)
-            .flat_map(|s| s.noise_textures.iter().flatten().cloned())
+            .flat_map(|s| noise_paths(s).map(str::to_owned))
             .collect();
         for p in paths {
             self.lru.touch(&Res::Texture(p.clone()), self.frame);
@@ -141,5 +148,42 @@ impl Scene {
                 self.textures.request(&p);
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::water::RelatedWaters;
+
+    fn textured(path: &str) -> WaterStyle {
+        WaterStyle {
+            noise_textures: [Some(path.into()), None, None],
+            ..WaterStyle::default()
+        }
+    }
+
+    /// The related waters' noise streams in with the water that names
+    /// them, so a swap at dusk or on diving does not wait for a file.
+    #[test]
+    fn a_water_needs_the_noise_of_its_related_waters() {
+        let style = WaterStyle {
+            related: RelatedWaters {
+                nighttime: Some(Arc::new(textured("textures/water/night.dds"))),
+                underwater: Some(Arc::new(textured("textures/water/under.dds"))),
+                ..RelatedWaters::default()
+            },
+            ..textured("textures/water/day.dds")
+        };
+        let mut paths: Vec<&str> = noise_paths(&style).collect();
+        paths.sort_unstable();
+        assert_eq!(
+            paths,
+            [
+                "textures/water/day.dds",
+                "textures/water/night.dds",
+                "textures/water/under.dds"
+            ]
+        );
     }
 }

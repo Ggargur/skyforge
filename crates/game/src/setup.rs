@@ -91,6 +91,9 @@ pub fn assemble_interior(
     cell: GlobalFormId,
     water: WaterOptions,
 ) -> Result<InteriorData> {
+    // Before the actors are made: a cell the player has been away from
+    // long enough resets now (see `sky_world::leveling`).
+    world.cell_assembled(cell);
     let scene = world
         .interior_cell(cell)
         .with_context(|| format!("assembling cell {cell:?}"))?;

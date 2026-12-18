@@ -12,7 +12,6 @@ use sky_loadorder::GlobalFormId;
 use sky_physics::CollisionWorld;
 use sky_render::{Instance, MoveInput, PointLight};
 use sky_runtime::Runtime;
-use sky_vfs::Vfs;
 
 use super::Session;
 use crate::adapt::EYE_HEIGHT;
@@ -110,7 +109,6 @@ fn blow_effects<A: AudioOut>(
     rt: &Runtime,
     impacts: &mut crate::impacts::Impacts,
     fx: &mut crate::hit_effects::HitEffects,
-    vfs: Option<&Vfs>,
     collision: Option<&CollisionWorld>,
     mut audio: Option<&mut GameAudio<A>>,
 ) {
@@ -142,12 +140,11 @@ fn blow_effects<A: AudioOut>(
         if let (Some(a), Some(sound)) = (audio.as_deref_mut(), impact.sound) {
             a.play_at(sound, at_wound);
         }
-        let spray = match (&impact.model, vfs) {
-            (Some(m), Some(v)) => {
-                let addons = impacts.addons();
-                fx.spray_of(m, &addons, |p| v.read(p).ok().map(|b| b.into_owned()))
-            }
-            _ => Arc::from([]),
+        // Read off the frame (`HitEffects::start_loader`): a model not
+        // read yet shows no spray this once.
+        let spray = match &impact.model {
+            Some(m) => fx.spray_of(m),
+            None => Arc::from([]),
         };
         let decal = impact
             .decal
@@ -189,6 +186,7 @@ fn blow_effects<A: AudioOut>(
             spray,
             decal,
             surfaces,
+            duration: impact.data.duration,
         });
     }
 }
@@ -203,6 +201,12 @@ impl<A: AudioOut> Session<A> {
             capsule: physics.player(),
             ..LiveConfig::default()
         };
+        // Blows' sprays are read off the frame, ahead of the first one.
+        let vfs = Arc::clone(&self.vfs);
+        self.hit_effects.start_loader(
+            Arc::clone(&self.world),
+            Arc::new(move |p: &str| vfs.read(p).ok().map(|b| b.into_owned())),
+        );
         let assets = Some(crate::live::AiAssets::from_vfs(Arc::clone(&self.vfs)));
         match LiveAi::for_world(Arc::clone(&self.world), assets, cfg) {
             Ok(ai) => {
@@ -551,7 +555,6 @@ impl<A: AudioOut> Session<A> {
                 rt,
                 impacts,
                 &mut self.hit_effects,
-                Some(&*self.vfs),
                 Some(&self.rig.world),
                 self.audio.as_mut(),
             );
@@ -579,7 +582,6 @@ impl<A: AudioOut> Session<A> {
                 rt,
                 impacts,
                 &mut self.hit_effects,
-                Some(&*self.vfs),
                 Some(&self.rig.world),
                 self.audio.as_mut(),
             );

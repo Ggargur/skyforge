@@ -121,8 +121,8 @@ use sky_records::actors::{HeadPartType, TriKind, head_part_flags, template_flags
 use sky_records::armature::WEIGHT_SLIDER_ENABLED;
 use sky_records::lists::{LVL_FROM_ALL_LEVELS, LVL_USE_ALL};
 use sky_records::{
-    Arma, Armo, Clas, Clfm, FormRef, Hdpt, Lvli, Lvln, Npc, Otft, Race, RecordBody, RecordView,
-    Txst, Weap,
+    Arma, Armo, Clas, Clfm, FormRef, Hdpt, Lvli, Lvln, Lvsp, Npc, Otft, Race, RecordBody,
+    RecordView, Txst, Weap,
 };
 
 use crate::index::World;
@@ -134,6 +134,9 @@ pub const PICK_LEVEL: u16 = 1;
 
 /// Template chains longer than this are treated as broken (cycles).
 const MAX_CHAIN: usize = 16;
+
+/// Entries one spell list entry visits at most (lists of lists).
+const MAX_SPELLS: usize = 4096;
 
 /// An `NPC_`, reduced to what its appearance needs.
 #[derive(Debug, Clone, PartialEq, Default)]
@@ -304,6 +307,8 @@ pub enum Form {
     Addon(AddonInfo),
     Outfit(Vec<GlobalFormId>),
     LeveledItem(LeveledInfo),
+    /// An `LVSP`: entries are spells (or nested lists).
+    LeveledSpell(LeveledInfo),
     HeadPart(HeadPartInfo),
     TextureSet(TextureSetInfo),
     /// A `CLFM` colour, RGB 0..=1.
@@ -763,6 +768,77 @@ pub(crate) fn items_of(
             }
         }
         _ => {}
+    }
+}
+
+/// The spells a spell list entry stands for, in order: a spell itself;
+/// a leveled spell list (`LVSP`) that passes its chance none (rolled by
+/// `seed`) gives one entry picked by `seed` at `level` (the level of the
+/// actor that has the list), or with "Use All" ([`LVL_USE_ALL`]) every
+/// entry at or below it (else the lowest level's), nested lists alike.
+/// `extra` gives the entries scripts added to a list
+/// (`LeveledSpell.AddForm`). Sources: the Creation Kit wiki "Leveled
+/// Spell" and UESP "Mod File Format/LVSP" (the same flags and entries as
+/// `LVLI`). TODO(unverified): the level filter of "Use All", as for
+/// items.
+pub fn spells_of(
+    db: &impl ActorRecords,
+    id: GlobalFormId,
+    seed: u64,
+    level: &dyn Fn() -> u16,
+    extra: &dyn Fn(GlobalFormId) -> Vec<(u16, GlobalFormId)>,
+    out: &mut Vec<GlobalFormId>,
+) {
+    let mut pick = SpellPick {
+        db,
+        seed,
+        level,
+        extra,
+        budget: MAX_SPELLS,
+    };
+    pick.visit(id, 0, out);
+}
+
+/// What one [`spells_of`] call works with.
+struct SpellPick<'a, D: ActorRecords> {
+    db: &'a D,
+    seed: u64,
+    level: &'a dyn Fn() -> u16,
+    extra: &'a dyn Fn(GlobalFormId) -> Vec<(u16, GlobalFormId)>,
+    /// Entries still to visit: every visit counts, so lists of lists
+    /// that give nothing cannot multiply without end.
+    budget: usize,
+}
+
+impl<D: ActorRecords> SpellPick<'_, D> {
+    fn visit(&mut self, id: GlobalFormId, depth: usize, out: &mut Vec<GlobalFormId>) {
+        if depth >= MAX_CHAIN || self.budget == 0 {
+            return;
+        }
+        self.budget -= 1;
+        let Some(Form::LeveledSpell(mut l)) = self.db.form(id) else {
+            out.push(id);
+            return;
+        };
+        l.entries.extend((self.extra)(id));
+        let roll = mix(self.seed ^ id.0.rotate_left(17));
+        if (roll % 100) < u64::from(l.chance_none) {
+            return;
+        }
+        let level = (self.level)();
+        if l.flags & LVL_USE_ALL != 0 {
+            let Some(lowest) = l.entries.iter().map(|e| e.0).min() else {
+                return;
+            };
+            let cap = level.max(lowest);
+            for &(at, entry) in &l.entries {
+                if at <= cap {
+                    self.visit(entry, depth + 1, out);
+                }
+            }
+        } else if let Some(entry) = pick_leveled(&l, self.seed ^ id.0, level) {
+            self.visit(entry, depth + 1, out);
+        }
     }
 }
 
@@ -1539,6 +1615,10 @@ impl World<'_> {
                 b"LVLI" => {
                     let l = decode::<Lvli>(body)?;
                     Form::LeveledItem(leveled(l.flags, l.chance_none, &l.entries))
+                }
+                b"LVSP" => {
+                    let l = decode::<Lvsp>(body)?;
+                    Form::LeveledSpell(leveled(l.flags, l.chance_none, &l.entries))
                 }
                 b"RACE" => {
                     let r = decode::<Race>(body)?;

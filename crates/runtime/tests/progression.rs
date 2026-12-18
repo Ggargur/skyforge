@@ -145,6 +145,8 @@ fn the_level_reaches_the_world_and_survives_a_save() {
     assert_eq!(back.player_level(), 12);
     assert!(close(back.player_xp(), 42.0));
     assert_eq!(back.perk_points(), 3);
+    assert_eq!(w2.leveling().player_level(), 1, "held until it attaches");
+    back.attach_leveling();
     assert_eq!(w2.leveling().player_level(), 12);
     assert_eq!(w2.reference_level(bid(MERCHANT_REF)), 9);
     assert_eq!(back.snapshot().progression, snap.progression);

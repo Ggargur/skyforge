@@ -2005,6 +2005,10 @@ impl Combat {
                 if let Some(a) = animators.get_mut(&id) {
                     a.send_event("bleedOutStop");
                 }
+                eprintln!(
+                    "bleedout: {id:?} is up with {:.0}% of its health",
+                    100.0 * rt.actor_value_percentage(id, "health").unwrap_or(1.0)
+                );
                 // Up again: back at the foe it fought, if it still can be
                 // fought (and nobody gave it another meanwhile).
                 if let Some(t) = fighter.resume.take()

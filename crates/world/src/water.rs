@@ -85,6 +85,20 @@ pub struct WaterType {
     /// Normalised `textures/...` paths of the three noise layers.
     pub noise_textures: Vec<String>,
     pub visual: WaterVisual,
+    /// `INAM`: the image space seen from under the water.
+    pub image_space: Option<GlobalFormId>,
+    /// `GNAM`: the related waters, resolved: daytime, nighttime and
+    /// underwater (see [`Related`]). Null references are `None`.
+    pub related: [Option<GlobalFormId>; 3],
+}
+
+/// Indices into [`WaterType::related`].
+pub struct Related;
+
+impl Related {
+    pub const DAYTIME: usize = 0;
+    pub const NIGHTTIME: usize = 1;
+    pub const UNDERWATER: usize = 2;
 }
 
 impl World<'_> {
@@ -104,6 +118,12 @@ impl World<'_> {
         }
         let body = RecordBody::new(&rec)?;
         let w = Watr::decode(&body, false)?;
+        let resolve = |f: sky_records::FormRef| {
+            self.order
+                .resolve(loc.plugin as usize, f.raw())
+                .ok()
+                .filter(|g| *g != GlobalFormId::NULL && f.raw() != 0)
+        };
         Ok(WaterType {
             id,
             edid: w.edid.to_string(),
@@ -116,6 +136,8 @@ impl World<'_> {
                 .map(|t| water_texture_path(t))
                 .collect(),
             visual: w.visual.unwrap_or_default(),
+            image_space: w.image_space.and_then(resolve),
+            related: w.related.map_or([None; 3], |r| r.map(resolve)),
         })
     }
 

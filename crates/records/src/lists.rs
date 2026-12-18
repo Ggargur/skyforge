@@ -114,6 +114,39 @@ impl<'a> RecordView<'a> for Lvln<'a> {
     }
 }
 
+/// `LVSP`: a leveled spell list (same entry layout as [`Lvli`]; UESP "Mod
+/// File Format/LVSP"). An `NPC_` spell list entry (`SPLO`) may name one.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct Lvsp<'a> {
+    pub form_id: u32,
+    pub edid: Cow<'a, str>,
+    /// `LVLD`: chance of no spell, percent.
+    pub chance_none: Option<u8>,
+    /// `LVLF` flags.
+    pub flags: Option<u8>,
+    /// `LVLO`: `SPEL` or nested `LVSP` entries, in file order.
+    pub entries: Vec<LeveledEntry>,
+    pub subrecords: Vec<Subrecord<'a>>,
+    pub unknown: Vec<Unknown<'a>>,
+}
+
+impl<'a> RecordView<'a> for Lvsp<'a> {
+    const SIGNATURE: [u8; 4] = *b"LVSP";
+    view_accessors!();
+    fn decode(body: &'a RecordBody<'_>, _: bool) -> Result<Self> {
+        decode_with!(Lvsp, b"LVSP", body, v, |sig, d| {
+            match sig {
+                b"EDID" => v.edid = text(d),
+                b"LVLD" => v.chance_none = Some(parse(d, |c| c.u8())?),
+                b"LVLF" => v.flags = Some(parse(d, |c| c.u8())?),
+                b"LVLO" => v.entries.push(leveled_entry(d)?),
+                _ => return Ok(false),
+            }
+            Ok(true)
+        })
+    }
+}
+
 /// One 12-byte `LVLO`.
 fn leveled_entry(d: &[u8]) -> std::result::Result<LeveledEntry, crate::error::ErrorKind> {
     check_size(d, &[12])?;

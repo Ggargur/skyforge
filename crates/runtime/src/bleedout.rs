@@ -21,6 +21,27 @@
 //!   stops the regeneration until it is cleared (`GetNoBleedoutRecovery`
 //!   reads it). A dead or resurrected actor is not down.
 //!
+//! # Essential actors
+//!
+//! An essential actor (not a protected one) follows three more settings
+//! (vanilla values, unofficial sources: the community's tables of the
+//! `fEssential*` game settings, which the executable supplies, not the
+//! masters):
+//!
+//! - `fEssentialHealthPercentReGain` (0.3): it does not get up before it
+//!   has this share of its health back, whatever its class says.
+//! - `fEssentialNonCombatHealRateBonus` (5): up and out of combat, its
+//!   health regeneration is this many times what its `HealRate` gives
+//!   ([`regen_bonus`]), so that it recovers from a fight in a few
+//!   minutes. In combat it regenerates like anybody (an NPC: not at all).
+//! - `fEssentialDownCombatHealthRegenMult` (0.75), `fEssentialNPCMinimumHealth`
+//!   (-30): not modelled.
+//!
+//! TODO(unverified): the three settings' roles are read from their names
+//! and the mods that change them; an actor whose race gives it a `HealRate`
+//! of 0 (children, most creatures) still regenerates nothing up and out
+//! of combat. Not modelled: that downed actors' combat share.
+//!
 //! TODO(unverified): how `fBleedoutRecover`, `fBleedoutMin` and the
 //! threshold combine is inferred from their names and vanilla values
 //! (0.05, 5, 0.15); `fBleedoutRate` (15) and `fEssentialDeathTime` (20)
@@ -38,6 +59,12 @@ pub struct BleedoutRules {
     pub recover_rate: f32,
     /// `fBleedoutMin`: seconds an actor stays down at least.
     pub min_time: f32,
+    /// `fEssentialHealthPercentReGain`: health share an essential actor
+    /// has back before it gets up.
+    pub essential_share: f32,
+    /// `fEssentialNonCombatHealRateBonus`: multiple of its health
+    /// regeneration for an essential actor up and out of combat.
+    pub essential_bonus: f32,
 }
 
 impl Default for BleedoutRules {
@@ -46,6 +73,8 @@ impl Default for BleedoutRules {
             default_share: 0.15,
             recover_rate: 0.05,
             min_time: 5.0,
+            essential_share: 0.3,
+            essential_bonus: 5.0,
         }
     }
 }
@@ -74,6 +103,28 @@ pub fn get_up_share(rules: &BleedoutRules, own: f32) -> f32 {
         rules.default_share
     };
     s.clamp(0.0, 1.0)
+}
+
+/// The health share a downed actor gets up at: [`get_up_share`], and for
+/// an essential one at least `fEssentialHealthPercentReGain`.
+pub fn get_up_share_of(rules: &BleedoutRules, own: f32, essential: bool) -> f32 {
+    let s = get_up_share(rules, own);
+    if essential {
+        s.max(rules.essential_share.clamp(0.0, 1.0))
+    } else {
+        s
+    }
+}
+
+/// What an actor's health regeneration is multiplied by when it is up:
+/// `fEssentialNonCombatHealRateBonus` for an essential actor out of
+/// combat, else 1.
+pub fn regen_bonus(rules: &BleedoutRules, essential: bool, fighting: bool) -> f32 {
+    if essential && !fighting && rules.essential_bonus.is_finite() {
+        rules.essential_bonus.max(0.0)
+    } else {
+        1.0
+    }
 }
 
 /// Health share a second a downed actor regains: its own rate or the
@@ -106,7 +157,27 @@ mod tests {
         default_share: 0.15,
         recover_rate: 0.05,
         min_time: 5.0,
+        essential_share: 0.3,
+        essential_bonus: 5.0,
     };
+
+    #[test]
+    fn an_essential_actor_gets_up_at_a_third_and_heals_faster_out_of_combat() {
+        // Essential: at least `fEssentialHealthPercentReGain`.
+        assert_eq!(get_up_share_of(&R, 0.0, true), 0.3);
+        assert_eq!(get_up_share_of(&R, 0.5, true), 0.5);
+        // Anybody else: the class's or `fBleedoutDefault`.
+        assert_eq!(get_up_share_of(&R, 0.0, false), 0.15);
+        // The bonus: essential, out of combat.
+        assert_eq!(regen_bonus(&R, true, false), 5.0);
+        assert_eq!(regen_bonus(&R, true, true), 1.0);
+        assert_eq!(regen_bonus(&R, false, false), 1.0);
+        let bad = BleedoutRules {
+            essential_bonus: f32::NAN,
+            ..R
+        };
+        assert_eq!(regen_bonus(&bad, true, false), 1.0);
+    }
 
     #[test]
     fn the_threshold_is_the_override_then_the_class_then_the_setting() {

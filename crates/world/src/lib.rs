@@ -43,11 +43,14 @@ pub mod emittance;
 mod error;
 mod exterior;
 pub mod grass;
+pub mod image_space;
 mod index;
 #[cfg(any(test, feature = "testutil"))]
 pub mod item_fixture;
 pub mod items;
 pub mod leveling;
+#[cfg(any(test, feature = "testutil"))]
+pub mod leveling_fixture;
 #[cfg(any(test, feature = "testutil"))]
 pub mod magic_fixture;
 #[cfg(any(test, feature = "testutil"))]
@@ -73,10 +76,11 @@ pub use exterior::{
     PARENT_USE_SKY_CELL, PARENT_USE_WATER, Quadrant, TextureLayer, Worldspace, grid_of,
     normalize_texture_path,
 };
+pub use image_space::ImageSpace;
 pub use index::{AssetProbe, ChildKind, RecordInfo, World, WorldStats};
 pub use scene::{
     CellLighting, CellScene, DoorLink, EnableParent, Instance, LightInstance, PRIMITIVE_PREFIX,
     RECORD_IS_MARKER, RefFlags, SkipReason, Skipped, Transform, is_primitive_model,
     normalize_model_path, rotation_matrix,
 };
-pub use water::{CellWater, WaterType, water_height};
+pub use water::{CellWater, Related, WaterType, water_height};

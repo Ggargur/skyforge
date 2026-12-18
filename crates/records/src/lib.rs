@@ -17,6 +17,7 @@ pub mod error;
 pub mod field;
 pub mod grass;
 pub mod idle;
+pub mod imagespace;
 pub mod items;
 pub mod land;
 pub mod lists;
@@ -94,12 +95,13 @@ pub use error::{DecodeError, ErrorKind, Result, StringsError};
 pub use field::{Bounds, Cursor, Effect, FormRef, Keywords, RecordBody, Unknown, emit_subrecords};
 pub use grass::Gras;
 pub use idle::{Furn, Idle};
+pub use imagespace::Imgs;
 pub use items::{
     Alch, Armo, Book, BookData, BookTeaches, Cont, Glob, Gmst, Ingr, Keym, Kywd, Ligh, Misc,
     RecordView, Slgm, Stat, Txst, Weap,
 };
 pub use land::{HeightGrid, Land, LandLayer, LayerPoint, Ltex, Wrld};
-pub use lists::{Dobj, Flst, Lvli, Lvln};
+pub use lists::{Dobj, Flst, Lvli, Lvln, Lvsp};
 pub use location::Lctn;
 pub use magic::{CombatStyle, Csty, EffectItem, Ench, Mgef, Scrl, Spel};
 pub use model::{world_model, world_model_alternates};
@@ -188,6 +190,7 @@ typed! {
     Flst(Flst) = b"FLST",
     Lvli(Lvli) = b"LVLI",
     Lvln(Lvln) = b"LVLN",
+    Lvsp(Lvsp) = b"LVSP",
     Arma(Arma) = b"ARMA",
     Otft(Otft) = b"OTFT",
     Lctn(Lctn) = b"LCTN",
@@ -229,4 +232,5 @@ typed! {
     Efsh(Efsh) = b"EFSH",
     Expl(Expl) = b"EXPL",
     Addn(Addn) = b"ADDN",
+    Imgs(Imgs) = b"IMGS",
 }

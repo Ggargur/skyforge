@@ -4,13 +4,13 @@
 use std::path::PathBuf;
 
 use sky_esp::Plugin;
-use sky_records::{Cell, RecordBody, RecordView, Watr, Wrld};
+use sky_records::{Cell, Imgs, RecordBody, RecordView, Watr, Wrld};
 
 #[test]
 #[ignore]
 fn water_records_decode_and_round_trip() {
     let dir = PathBuf::from(std::env::var("SKYRIM_DATA").expect("set SKYRIM_DATA"));
-    let (mut waters, mut cells_with_water, mut worlds) = (0, 0, 0);
+    let (mut waters, mut cells_with_water, mut worlds, mut images) = (0, 0, 0, 0);
     let mut tally = std::collections::BTreeMap::new();
     let mut heights = std::collections::BTreeMap::new();
     for name in [
@@ -48,6 +48,11 @@ fn water_records_decode_and_round_trip() {
                         v.depth_properties(),
                         v.flowmap_scale,
                     );
+                    println!(
+                        "    INAM {:?} GNAM {:?}",
+                        w.image_space.map(|f| f.0),
+                        w.related.map(|r| r.map(|f| f.0))
+                    );
                     assert_eq!(v.unused, [0.1, 90.0, 0.5, 1.0], "{}", w.edid);
                     if w.edid == "DefaultWater" && name == "Update.esm" {
                         assert_eq!(v.shallow_color, [0x26, 0x27, 0x18, 0]);
@@ -78,6 +83,11 @@ fn water_records_decode_and_round_trip() {
                         ))
                         .or_insert(0usize) += 1;
                 }
+                "IMGS" => {
+                    let i = Imgs::decode(&body, false).expect("IMGS");
+                    assert_eq!(i.subrecords_raw(), body.data(), "{}", i.edid);
+                    images += 1;
+                }
                 "WRLD" => {
                     let w = Wrld::decode(&body, false).expect("WRLD");
                     assert_eq!(w.subrecords_raw(), body.data());
@@ -89,6 +99,7 @@ fn water_records_decode_and_round_trip() {
     }
     println!("(interior, has_water flag, has XCLW, XCLW finite) -> cells: {tally:?}");
     println!("interior finite XCLW by (flag, height): {heights:?}");
-    println!("{waters} WATR, {cells_with_water} cells with XCLW, {worlds} WRLD");
+    println!("{waters} WATR, {cells_with_water} cells with XCLW, {worlds} WRLD, {images} IMGS");
+    assert!(images > 100, "IMGS records decode ({images})");
     assert!(waters >= 60 && cells_with_water > 1000);
 }

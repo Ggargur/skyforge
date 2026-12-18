@@ -519,5 +519,7 @@ pub(crate) fn read_runtime(r: &mut Reader<'_>, vm: VmSnapshot) -> Result<Runtime
         books: Default::default(),
         // In `PROG` ([`read_progression`]).
         progression: Default::default(),
+        // In `RSET` ([`read_resets`]).
+        resets: Default::default(),
     })
 }

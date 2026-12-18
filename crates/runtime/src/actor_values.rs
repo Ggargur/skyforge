@@ -38,7 +38,11 @@
 //! magicka × `fCombatStaminaRegenRateMult` and
 //! `fCombatMagickaRegenRateMult` (UESP's 5% → 1.75% and 3% → 0.99%). The
 //! settings are read from the load order ([`AvSettings`]). Dead actors do
-//! not regenerate. Stamina waits after it was spent: TODO(unverified) not
+//! not regenerate. An essential actor that is up and out of combat
+//! regenerates health `fEssentialNonCombatHealRateBonus` (5) times as
+//! fast, and only gets up from bleedout with `fEssentialHealthPercentReGain`
+//! (0.3) of its health back ([`crate::bleedout`]; TODO(unverified): the
+//! settings' roles are read from their names). Stamina waits after it was spent: TODO(unverified) not
 //! modelled.
 
 use std::collections::{BTreeMap, HashMap};
@@ -122,6 +126,10 @@ pub struct AvSettings {
     pub bleedout_recover: f32,
     /// `fBleedoutMin`: seconds an actor stays down at least.
     pub bleedout_min: f32,
+    /// `fEssentialHealthPercentReGain`.
+    pub essential_regain: f32,
+    /// `fEssentialNonCombatHealRateBonus`.
+    pub essential_bonus: f32,
 }
 
 impl Default for AvSettings {
@@ -133,6 +141,8 @@ impl Default for AvSettings {
             bleedout_default: 0.15,
             bleedout_recover: 0.05,
             bleedout_min: 5.0,
+            essential_regain: 0.3,
+            essential_bonus: 5.0,
         }
     }
 }
@@ -149,6 +159,8 @@ impl AvSettings {
                 "fBleedoutDefault",
                 "fBleedoutRecover",
                 "fBleedoutMin",
+                "fEssentialHealthPercentReGain",
+                "fEssentialNonCombatHealRateBonus",
             ],
         );
         let or = |i: usize, x: f32| v[i].filter(|v| v.is_finite() && *v >= 0.0).unwrap_or(x);
@@ -159,6 +171,8 @@ impl AvSettings {
             bleedout_default: or(3, d.bleedout_default),
             bleedout_recover: or(4, d.bleedout_recover),
             bleedout_min: or(5, d.bleedout_min),
+            essential_regain: or(6, d.essential_regain),
+            essential_bonus: or(7, d.essential_bonus),
         }
     }
 
@@ -168,6 +182,8 @@ impl AvSettings {
             default_share: self.bleedout_default,
             recover_rate: self.bleedout_recover,
             min_time: self.bleedout_min,
+            essential_share: self.essential_regain,
+            essential_bonus: self.essential_bonus,
         }
     }
 }
@@ -602,6 +618,7 @@ impl State {
             }
             let fighting = self.actors.combat.targets.contains_key(&id);
             let player = id == self.player;
+            let essential = !player && self.is_essential(id).unwrap_or(false);
             // Magicka just spent waits (`fDamagedMagickaRegenDelay`).
             let magicka_waits = self.magicka_waits(id);
             let Some(v) = self.actors.values.get_mut(&id) else {
@@ -633,6 +650,8 @@ impl State {
                     per_second =
                         crate::bleedout::regen_rate(&rules, per_second, v.no_bleedout_recovery);
                     factor = 1.0;
+                } else if name == HEALTH {
+                    factor *= crate::bleedout::regen_bonus(&rules, essential, fighting);
                 }
                 let Some(s) = v.values.get_mut(name) else {
                     continue;
@@ -647,7 +666,8 @@ impl State {
             }
             if v.bleeding_out {
                 v.bleedout_time += dt;
-                let get_up = crate::bleedout::get_up_share(&rules, v.bleedout_default);
+                let get_up =
+                    crate::bleedout::get_up_share_of(&rules, v.bleedout_default, essential);
                 if crate::bleedout::gets_up(
                     &rules,
                     v.bleedout_time,
