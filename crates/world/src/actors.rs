@@ -536,6 +536,11 @@ pub struct Appearance {
     /// Scale from height: `NAM6` times the race's height.
     pub height: f32,
     pub parts: Vec<AppearancePart>,
+    /// The base morph files (`.tri`, normalised `meshes/...`) of the NPC's
+    /// head parts, face first: the morphs that move its face (lip sync,
+    /// blinks, moods), whether its head is a FaceGen file or built from
+    /// parts.
+    pub face_tris: Vec<String>,
     /// The NPC's skin tone (`QNAM`), RGB 0..=1.
     pub skin_tone: Option<[f32; 3]>,
     /// Hair colour for head-part heads (`None` with a FaceGen head, which
@@ -1034,6 +1039,7 @@ pub fn resolve_appearance(
         weight: (traits.weight / 100.0).clamp(0.0, 1.0),
         height: traits.height * race.height[sex],
         parts,
+        face_tris: face_tri_files(db, &traits, &race, sex),
         skin_tone: traits.skin_tone,
         hair_color,
         face_morphs,
@@ -1045,14 +1051,15 @@ pub fn resolve_appearance(
     })
 }
 
-/// The head of an NPC without a FaceGen file (see the module docs).
-fn head_parts(
+/// The head parts of an NPC: its own, the race's for the types it has
+/// none of, each followed by its extras (a loop, or more than 64 parts, is
+/// cut).
+fn head_part_list(
     db: &impl ActorRecords,
     traits: &NpcInfo,
     race: &RaceInfo,
     sex: usize,
-    hidden: u32,
-) -> Vec<AppearancePart> {
+) -> Vec<HeadPartInfo> {
     let part_of = |id: GlobalFormId| match db.form(id) {
         Some(Form::HeadPart(h)) => Some(h),
         _ => None,
@@ -1085,35 +1092,71 @@ fn head_parts(
             }
             let Some(h) = part_of(id) else { continue };
             stack.extend(h.extra_parts.iter().rev());
-            let Some(model) = h.model.clone() else {
-                continue;
-            };
-            let textures = if h.part_type == HeadPartType::Face {
-                face_textures(
-                    db,
-                    traits
-                        .face_texture
-                        .or(race.face_texture[sex])
-                        .or(h.texture_set),
-                    h.texture_set,
-                )
-            } else {
-                h.texture_set
-                    .map(|s| texture_overrides(db, s))
-                    .unwrap_or_default()
-            };
-            out.push(AppearancePart {
-                model,
-                weighted: false,
-                hidden_slots: hidden,
-                kind: PartKind::Head,
-                addon: None,
-                textures,
-                shape_textures: Vec::new(),
-                morphs: part_morphs(&h, traits, race),
-                name: Some(h.edid.clone()),
-            });
+            out.push(h);
         }
+    }
+    out
+}
+
+/// The base morph files (`.tri`) of an NPC's head parts: what its face
+/// moves with (the phonemes, blinks and moods of a spoken line), whether
+/// its head is a FaceGen file or built from parts.
+fn face_tri_files(
+    db: &impl ActorRecords,
+    traits: &NpcInfo,
+    race: &RaceInfo,
+    sex: usize,
+) -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
+    for t in head_part_list(db, traits, race, sex)
+        .into_iter()
+        .filter_map(|h| h.tri)
+    {
+        if !out.contains(&t) {
+            out.push(t);
+        }
+    }
+    out
+}
+
+/// The head of an NPC without a FaceGen file (see the module docs).
+fn head_parts(
+    db: &impl ActorRecords,
+    traits: &NpcInfo,
+    race: &RaceInfo,
+    sex: usize,
+    hidden: u32,
+) -> Vec<AppearancePart> {
+    let mut out = Vec::new();
+    for h in head_part_list(db, traits, race, sex) {
+        let Some(model) = h.model.clone() else {
+            continue;
+        };
+        let textures = if h.part_type == HeadPartType::Face {
+            face_textures(
+                db,
+                traits
+                    .face_texture
+                    .or(race.face_texture[sex])
+                    .or(h.texture_set),
+                h.texture_set,
+            )
+        } else {
+            h.texture_set
+                .map(|s| texture_overrides(db, s))
+                .unwrap_or_default()
+        };
+        out.push(AppearancePart {
+            model,
+            weighted: false,
+            hidden_slots: hidden,
+            kind: PartKind::Head,
+            addon: None,
+            textures,
+            shape_textures: Vec::new(),
+            morphs: part_morphs(&h, traits, race),
+            name: Some(h.edid.clone()),
+        });
     }
     out
 }

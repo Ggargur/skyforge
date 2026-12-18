@@ -51,9 +51,11 @@ use crate::skin::{
     section_ranges, visible_ranges, weight_sibling,
 };
 use crate::texture::TextureUpload;
+pub use face::{FaceExpression, HeadLook};
 use sky_hkx::AnimationContainer;
 use sky_hkx::graph::MAX_CLIPS;
 
+mod face;
 #[path = "scene_grass.rs"]
 mod grass;
 #[path = "scene_lod.rs"]
@@ -412,6 +414,11 @@ impl TriCache {
         })
     }
 
+    /// Whether the file at `path` is cached.
+    fn has(&self, path: &str) -> bool {
+        self.0.lock().is_ok_and(|c| c.files.contains_key(path))
+    }
+
     /// The cached file at `path`, else `load`'s (cached when `Some`).
     fn get_or_load(
         &self,
@@ -627,6 +634,15 @@ pub struct Scene {
     /// Actors (by key) whose weapon is in hand.
     /// Actors holding a weapon, and which ([`crate::WeaponAttach::slot`]).
     weapons_drawn: HashMap<String, u8>,
+    /// Moving faces by actor key ([`Scene::set_actor_face`]), the files
+    /// they read, and the forked meshes of faces dropped since the last
+    /// update.
+    faces: HashMap<String, face::Face>,
+    face_tris: TriCache,
+    face_vfs: Arc<Vfs>,
+    dead_forks: Vec<MeshId>,
+    /// Heads turned ([`Scene::set_actor_look`]).
+    looks: HashMap<String, HeadLook>,
 }
 
 impl Scene {
@@ -660,6 +676,7 @@ impl Scene {
             RigProject::load(path, &read)
         });
         let grass = grass::GrassState::new(Arc::clone(&vfs));
+        let face_vfs = Arc::clone(&vfs);
         let decode_bc = Arc::new(std::sync::atomic::AtomicBool::new(false));
         let decode = Arc::clone(&decode_bc);
         let textures = AssetCache::new(threads, move |path: &str| {
@@ -730,6 +747,11 @@ impl Scene {
             static_local: Vec::new(),
             motion_dirty: false,
             weapons_drawn: HashMap::new(),
+            faces: HashMap::new(),
+            face_tris: TriCache::default(),
+            face_vfs,
+            dead_forks: Vec::new(),
+            looks: HashMap::new(),
         }
     }
 
@@ -1057,7 +1079,7 @@ impl Scene {
             let mut head_items: Vec<(usize, u32)> = Vec::new();
             let mut any = false;
             let tint = ActorTint::new(recipe.skin_tone, recipe.hair_color);
-            for part in &recipe.parts {
+            for (part_index, part) in recipe.parts.iter().enumerate() {
                 let shapes = match &part.variant {
                     Some(k) => self.variants.get(k).map(|v| &v.shapes),
                     None => self.resident.get(&part.model),
@@ -1066,7 +1088,7 @@ impl Scene {
                     continue;
                 };
                 any = true;
-                for s in shapes {
+                for (shape_index, s) in shapes.iter().enumerate() {
                     let center = xf.transform_point3(s.center);
                     // A weapon is hung whole from its node: a bow's own
                     // bones (its string and limbs) are not the actor's, so
@@ -1119,7 +1141,10 @@ impl Scene {
                         statics.push(item);
                         continue;
                     };
+                    // A moving face is drawn from its own mesh at full morph.
+                    let forked = self.face_mesh(key, part_index, shape_index);
                     let morph = match (s.heavy, part.weighted) {
+                        _ if forked.is_some() => 1.0,
                         (Some(heavy), true) => morph_factor(heavy, recipe.weight),
                         _ => 0.0,
                     };
@@ -1152,7 +1177,7 @@ impl Scene {
                         };
                         skinned_local.push(s.center);
                         skinned.push(SkinnedItem {
-                            mesh: s.mesh,
+                            mesh: forked.unwrap_or(s.mesh),
                             material: s.material,
                             transform: *xf,
                             palette,
@@ -1452,6 +1477,17 @@ impl Scene {
                     (None, _) => a.skeleton.world(&[], &mut self.world),
                 }
             }
+            if let Some(look) = self.looks.get(&a.key) {
+                let parents: Vec<Option<usize>> =
+                    a.skeleton.nodes.iter().map(|n| n.parent).collect();
+                face::apply_look(
+                    &mut self.world,
+                    &parents,
+                    a.skeleton.index.get(face::NECK).copied(),
+                    a.skeleton.index.get(face::HEAD).copied(),
+                    *look,
+                );
+            }
             posed += 1;
             a.pose.clear();
             a.pose.extend_from_slice(&self.world);
@@ -1626,6 +1662,7 @@ impl Scene {
             self.sync_variants(r);
             self.variants_dirty = false;
         }
+        self.update_faces(r);
         if self.actors_dirty {
             self.rebuild_actors();
         }
@@ -1983,6 +2020,10 @@ impl Scene {
     fn make_resident(&mut self, r: &mut Renderer, key: &str, model: &Model) {
         let mut shapes = Vec::with_capacity(model.shapes.len());
         let mut bytes = 0u64;
+        let head = self
+            .actors
+            .iter()
+            .any(|(_, _, r)| r.parts.iter().any(|p| p.head && p.model == key));
         for s in &model.shapes {
             let mesh = match &s.skin {
                 Some(skin) => r.upload_skinned_mesh(&s.mesh, &skin.vertices),
@@ -2004,7 +2045,9 @@ impl Scene {
                 textures,
                 skin: s.skin.as_ref().map(|k| {
                     Arc::new(ShapeSkin {
-                        vertices: Vec::new(),
+                        // A head shape keeps its vertices: its face may
+                        // move (see [`face`]).
+                        vertices: if head { k.vertices.clone() } else { Vec::new() },
                         ..k.clone()
                     })
                 }),

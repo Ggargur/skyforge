@@ -172,6 +172,7 @@ pub fn actor_recipe(a: &Appearance) -> ActorRecipe {
             })
             .chain(weapon_parts(a))
             .collect(),
+        face_tris: a.face_tris.clone(),
         skin_tone: a.skin_tone,
         hair_color: a.hair_color,
         weight: a.weight,
@@ -644,6 +645,7 @@ mod tests {
                     weights: vec![("SkinnyMorph".into(), 0.5)],
                 }],
             }],
+            face_tris: Vec::new(),
             skin_tone: Some([0.4, 0.3, 0.2]),
             hair_color: Some([0.9, 0.8, 0.1]),
             face_morphs: None,

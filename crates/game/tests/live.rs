@@ -1038,6 +1038,7 @@ fn records_dead_innkeeper() -> CellReader {
                     weight: 0.5,
                     height: 1.0,
                     parts: Vec::new(),
+                    face_tris: Vec::new(),
                     skin_tone: None,
                     hair_color: None,
                     face_morphs: None,
