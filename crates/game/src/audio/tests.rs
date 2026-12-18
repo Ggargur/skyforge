@@ -2,6 +2,7 @@
 
 use super::bank::{Answer, Ask};
 use super::bank::{MUSIC_CATEGORY, SingleTrack, TrackKind, sound_path};
+use super::fake::FakeAudio;
 use super::read::{GAIT_RUN, Volume, read_cell_sounds, read_foot_sounds, reading};
 use super::*;
 use sky_esp::testutil::{group, record, sub, tes4, zstr};
@@ -9,70 +10,7 @@ use sky_records::sound::{LOOP, MUST_PALETTE, MUST_SILENT, MUST_SINGLE, SOPM_ATTE
 use sky_world::testutil::world_of;
 use std::sync::mpsc::{Sender, channel};
 
-/// What the game asked of the output.
-#[derive(Default)]
-struct Fake {
-    next: VoiceId,
-    playing: HashMap<VoiceId, (String, PlayParams)>,
-    played: Vec<(VoiceId, String)>,
-    stopped: Vec<VoiceId>,
-    volumes: Vec<(VoiceId, f32)>,
-    categories: HashMap<u32, (f32, bool)>,
-    listener: Option<Listener>,
-    events: Vec<Event>,
-    reverb: Option<sky_audio::ReverbParams>,
-}
-
-impl Fake {
-    /// The voice playing `path`.
-    fn voice(&self, path: &str) -> Option<VoiceId> {
-        self.playing
-            .iter()
-            .find(|(_, (p, _))| p == path)
-            .map(|(id, _)| *id)
-    }
-
-    /// Ends a voice as if its file ran out.
-    fn finish(&mut self, id: VoiceId) {
-        self.playing.remove(&id);
-        self.events.push(Event::Finished(id));
-    }
-}
-
-impl AudioOut for Fake {
-    fn play(&mut self, path: &str, params: PlayParams) -> VoiceId {
-        self.next += 1;
-        self.playing
-            .insert(self.next, (path.to_owned(), params.clone()));
-        self.played.push((self.next, path.to_owned()));
-        self.next
-    }
-    fn stop(&mut self, id: VoiceId, _: f32) {
-        self.stopped.push(id);
-        if self.playing.remove(&id).is_some() {
-            self.events.push(Event::Finished(id));
-        }
-    }
-    fn set_position(&mut self, _: VoiceId, _: [f32; 3]) {}
-    fn set_volume(&mut self, id: VoiceId, volume: f32) {
-        self.volumes.push((id, volume));
-    }
-    fn set_category(&mut self, category: u32, volume: f32, paused: bool) {
-        self.categories.insert(category, (volume, paused));
-    }
-    fn set_listener(&mut self, listener: Listener) {
-        self.listener = Some(listener);
-    }
-    fn is_active(&self, id: VoiceId) -> bool {
-        self.playing.contains_key(&id)
-    }
-    fn update(&mut self) -> Vec<Event> {
-        std::mem::take(&mut self.events)
-    }
-    fn set_reverb(&mut self, reverb: Option<sky_audio::ReverbParams>) {
-        self.reverb = reverb;
-    }
-}
+type Fake = FakeAudio;
 
 const CAT_MASTER: u32 = 0x100;
 const CAT_FX: u32 = 0x101;

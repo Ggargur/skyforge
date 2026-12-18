@@ -140,6 +140,7 @@ pub mod attacks;
 pub mod detection;
 pub mod killmove;
 mod magic;
+pub mod player_turn;
 pub mod shout;
 pub mod style;
 pub mod summon;

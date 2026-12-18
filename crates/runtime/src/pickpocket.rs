@@ -194,6 +194,33 @@ pub(crate) struct PickpocketData {
     pub(crate) caught: BTreeMap<GlobalFormId, f64>,
 }
 
+impl PickpocketSnapshot {
+    /// Whether the game day a victim caught the player on may be saved.
+    pub fn check_day(day: f64) -> Result<(), String> {
+        if !day.is_finite() {
+            return Err(format!("caught on day {day}"));
+        }
+        Ok(())
+    }
+
+    /// Whether a save may hold this: what a decoder refuses. A day that
+    /// is not a finite number, a victim twice (the list is by victim, in
+    /// order) and more than [`MAX_CAUGHT`]. [`crate::Runtime::restore`]
+    /// drops what does not pass instead.
+    pub fn check(&self) -> Result<(), String> {
+        for &(_, day) in &self.caught {
+            Self::check_day(day)?;
+        }
+        if self.caught.len() > MAX_CAUGHT {
+            return Err(format!("{} pickpocket victims", self.caught.len()));
+        }
+        if self.caught.windows(2).any(|w| w[0].0 >= w[1].0) {
+            return Err("a pickpocket victim twice".into());
+        }
+        Ok(())
+    }
+}
+
 impl PickpocketData {
     pub(crate) fn snapshot(&self) -> PickpocketSnapshot {
         PickpocketSnapshot {
@@ -205,7 +232,7 @@ impl PickpocketData {
         self.caught = s
             .caught
             .iter()
-            .filter(|(_, d)| d.is_finite())
+            .filter(|(_, d)| PickpocketSnapshot::check_day(*d).is_ok())
             .take(MAX_CAUGHT)
             .copied()
             .collect();

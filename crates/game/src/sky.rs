@@ -20,11 +20,13 @@ use sky_render::precipitation::{
     DEFAULT_BOX_SIZE, PARTICLE_SIZE_SCALE, RAIN_STREAK_SECONDS, fade_in, fade_out, particle_count,
 };
 use sky_render::{
-    CloudFrame, Fog, Lighting, Model, ModelOptions, PointLight, PrecipitationFrame, Renderer,
-    SkyFrame, SunFrame, TextureUpload,
+    CloudFrame, Fog, Lighting, Model, ModelOptions, PointLight, PrecipitationFrame, SkyFrame,
+    SunFrame, TextureUpload,
 };
 use sky_vfs::Vfs;
 use sky_world::World;
+
+use crate::sink::RenderSink;
 use sky_world::sky::{FogState, Pick, SkyState, Timing, blend_sky, pick_weather, sky_state};
 use sky_world::weather::{Climate, Precipitation, Weather};
 use sky_world::weather_state::WeatherState;
@@ -577,7 +579,7 @@ impl Sky {
     /// textures of those that finished.
     pub fn follow(
         &mut self,
-        renderer: &mut Renderer,
+        renderer: &mut dyn RenderSink,
         world: &Arc<World<'static>>,
         vfs: &Arc<Vfs>,
         state: &WeatherState,
@@ -668,7 +670,7 @@ impl Sky {
     /// Loads the sky NIFs and every texture the weather and climate use
     /// (reads on the calling thread; see [`read_sky_assets`] to read on a
     /// worker and [`Sky::install`] to upload).
-    pub fn load(&self, renderer: &mut Renderer, vfs: &Arc<Vfs>) {
+    pub fn load(&self, renderer: &mut dyn RenderSink, vfs: &Arc<Vfs>) {
         let assets = read_sky_assets(&self.data, vfs);
         for p in &assets.problems {
             eprintln!("{p}");
@@ -679,7 +681,7 @@ impl Sky {
     /// Replaces the renderer's sky models with `assets`' and uploads the
     /// textures not resident yet. Only GPU uploads: cheap enough for the
     /// frame that enters a worldspace.
-    pub fn install(&self, renderer: &mut Renderer, assets: &SkyAssets) {
+    pub fn install(&self, renderer: &mut dyn RenderSink, assets: &SkyAssets) {
         renderer.clear_sky_models();
         for m in &assets.models {
             renderer.add_sky_model(m);
@@ -721,7 +723,7 @@ impl Sky {
     /// renderer and returns the lighting for the new time.
     pub fn update(
         &mut self,
-        renderer: &mut Renderer,
+        renderer: &mut dyn RenderSink,
         dt: f32,
         points: Vec<PointLight>,
     ) -> Lighting {
@@ -855,7 +857,7 @@ impl Sky {
     }
 
     /// [`update`](Self::update) without advancing the clock.
-    pub fn apply(&self, renderer: &mut Renderer, points: Vec<PointLight>) -> Lighting {
+    pub fn apply(&self, renderer: &mut dyn RenderSink, points: Vec<PointLight>) -> Lighting {
         let mut s = self.state();
         lightning_flash(&mut s, self.lightning.color, self.lightning.flash);
         renderer.set_precipitation(self.precipitation());

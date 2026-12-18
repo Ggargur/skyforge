@@ -1,66 +1,14 @@
-//! The game's sections, for state that lives outside the runtime:
-//! `AIPR` (what each actor's AI was doing), `PHYS` (simulated clutter),
-//! `RGDL` (corpses' ragdolls); and `SOND` (the sounds `PlayAndWait`
-//! stacks wait on, which the runtime keeps).
-//!
-//! Every form that is gone drops the entry holding it. A number that is
-//! not finite, a part, node or trail beyond what the game makes, and an
-//! entry listed twice are refused as corrupt.
+//! The `AIPR` section: what each running actor's AI was doing ([`sky_ai::ActorMemory`]).
 
-use glam::{Quat, Vec3};
 use sky_ai::furniture::{MarkerUse, Seat};
 use sky_ai::procedure::{PATROL_TRAIL, Patrol, Phase, Procedure, Then};
 use sky_ai::{ActorMemory, ProcedureKind};
-use sky_loadorder::GlobalFormId;
-use sky_physics::{BodyState, Gait, RagdollBodyState, RagdollState};
-use sky_runtime::{RuntimeSnapshot, SoundPlay};
+use sky_physics::Gait;
 
-use crate::WorldState;
+use super::common::*;
+use crate::SaveGame;
 use crate::codec::{Reader, Writer};
 use crate::error::{Error, Result};
-
-/// Bodies a ragdoll has at most (the human skeleton has 18).
-pub const MAX_RAGDOLL_BODIES: usize = 256;
-
-fn corrupt(what: &str) -> Error {
-    Error::Corrupt(what.into())
-}
-
-fn f32_ok(r: &mut Reader<'_>) -> Result<f32> {
-    let x = r.f32()?;
-    if x.is_finite() {
-        Ok(x)
-    } else {
-        Err(Error::Corrupt(format!("game state number {x}")))
-    }
-}
-
-fn v3(w: &mut Writer<'_>, v: Vec3) {
-    w.f32(v.x);
-    w.f32(v.y);
-    w.f32(v.z);
-}
-
-fn read_v3(r: &mut Reader<'_>) -> Result<Vec3> {
-    Ok(Vec3::new(f32_ok(r)?, f32_ok(r)?, f32_ok(r)?))
-}
-
-fn quat(w: &mut Writer<'_>, q: Quat) {
-    w.f32(q.x);
-    w.f32(q.y);
-    w.f32(q.z);
-    w.f32(q.w);
-}
-
-fn read_quat(r: &mut Reader<'_>) -> Result<Quat> {
-    let q = Quat::from_xyzw(f32_ok(r)?, f32_ok(r)?, f32_ok(r)?, f32_ok(r)?);
-    if q.length_squared() < 1e-6 {
-        return Err(corrupt("a rotation of length 0"));
-    }
-    Ok(q.normalize())
-}
-
-// ----------------------------------------------------------------- AIPR
 
 fn kind(w: &mut Writer<'_>, k: &ProcedureKind) {
     let tag = match k {
@@ -303,7 +251,8 @@ fn read_procedure(r: &mut Reader<'_>) -> Result<Option<Procedure>> {
 
 /// The `AIPR` section: what each running actor was doing
 /// ([`ActorMemory`]).
-pub(crate) fn write_ai(w: &mut Writer<'_>, s: &WorldState) {
+pub(super) fn write(w: &mut Writer<'_>, save: &SaveGame) {
+    let s = &save.world;
     w.records(&s.ai, |w, m| {
         w.form(m.reference);
         w.form(m.package);
@@ -317,7 +266,8 @@ pub(crate) fn write_ai(w: &mut Writer<'_>, s: &WorldState) {
 
 /// Reads `AIPR` into `s` (a save without it has the actors start their
 /// packages afresh).
-pub(crate) fn read_ai(r: &mut Reader<'_>, s: &mut WorldState) -> Result<()> {
+pub(super) fn read(r: &mut Reader<'_>, save: &mut SaveGame) -> Result<()> {
+    let s = &mut save.world;
     let mut ai: Vec<ActorMemory> = r.records_some(|r| {
         let reference = r.form()?;
         let package = r.form()?;
@@ -346,137 +296,5 @@ pub(crate) fn read_ai(r: &mut Reader<'_>, s: &mut WorldState) -> Result<()> {
         return Err(corrupt("an actor's AI saved twice"));
     }
     s.ai = ai;
-    Ok(())
-}
-
-// ----------------------------------------------------------------- PHYS
-
-/// The `PHYS` section: the simulated bodies something moved.
-pub(crate) fn write_bodies(w: &mut Writer<'_>, s: &WorldState) {
-    w.records(&s.bodies, |w, b| {
-        w.form(GlobalFormId(b.key));
-        w.u32(b.part);
-        v3(w, b.position);
-        quat(w, b.rotation);
-        v3(w, b.velocity);
-        v3(w, b.spin);
-        w.bool(b.asleep);
-    });
-}
-
-/// Reads `PHYS` into `s` (a save without it has moved clutter at rest
-/// where the runtime has it).
-pub(crate) fn read_bodies(r: &mut Reader<'_>, s: &mut WorldState) -> Result<()> {
-    let mut bodies: Vec<BodyState> = r.records_some(|r| {
-        let key = r.form()?;
-        let part = r.u32()?;
-        if part > 0x7e {
-            return Err(Error::Corrupt(format!("body part {part}")));
-        }
-        let position = read_v3(r)?;
-        let rotation = read_quat(r)?;
-        let velocity = read_v3(r)?;
-        let spin = read_v3(r)?;
-        let asleep = r.bool()?;
-        Ok(key.map(|k| BodyState {
-            key: k.0,
-            part,
-            position,
-            rotation,
-            velocity,
-            spin,
-            asleep,
-        }))
-    })?;
-    bodies.sort_by_key(|b| (b.key, b.part));
-    if bodies
-        .windows(2)
-        .any(|p| (p[0].key, p[0].part) == (p[1].key, p[1].part))
-    {
-        return Err(corrupt("a body saved twice"));
-    }
-    s.bodies = bodies;
-    Ok(())
-}
-
-// ----------------------------------------------------------------- RGDL
-
-/// The `RGDL` section: the corpses' ragdolls.
-pub(crate) fn write_ragdolls(w: &mut Writer<'_>, s: &WorldState) {
-    w.records(&s.ragdolls, |w, d| {
-        w.form(GlobalFormId(d.key));
-        w.bool(d.asleep);
-        w.list(&d.bodies, |w, b| {
-            w.u32(b.node);
-            v3(w, b.position);
-            quat(w, b.rotation);
-            v3(w, b.velocity);
-            v3(w, b.spin);
-        });
-    });
-}
-
-/// Reads `RGDL` into `s` (a save without it has corpses fall again from
-/// their rest pose).
-pub(crate) fn read_ragdolls(r: &mut Reader<'_>, s: &mut WorldState) -> Result<()> {
-    let mut ragdolls: Vec<RagdollState> = r.records_some(|r| {
-        let key = r.form()?;
-        let asleep = r.bool()?;
-        let bodies = r.list(|r| {
-            Ok(RagdollBodyState {
-                node: r.u32()?,
-                position: read_v3(r)?,
-                rotation: read_quat(r)?,
-                velocity: read_v3(r)?,
-                spin: read_v3(r)?,
-            })
-        })?;
-        if bodies.len() > MAX_RAGDOLL_BODIES {
-            return Err(Error::Corrupt(format!("a ragdoll of {}", bodies.len())));
-        }
-        Ok(key.map(|k| RagdollState {
-            key: k.0,
-            bodies,
-            asleep,
-        }))
-    })?;
-    ragdolls.sort_by_key(|d| d.key);
-    if ragdolls.windows(2).any(|p| p[0].key == p[1].key) {
-        return Err(corrupt("a ragdoll saved twice"));
-    }
-    s.ragdolls = ragdolls;
-    Ok(())
-}
-
-// ----------------------------------------------------------------- SOND
-
-/// The `SOND` section: what each sound a `PlayAndWait` waits on plays.
-pub(crate) fn write_sounds(w: &mut Writer<'_>, s: &RuntimeSnapshot) {
-    w.records(&s.sound_plays, |w, p| {
-        w.i32(p.instance);
-        w.form(p.sound);
-        w.opt_form(p.source);
-    });
-}
-
-/// Reads `SOND` into `s` (a save without it has each wait return at
-/// once). A play whose sound is gone is dropped (its wait returns); one
-/// whose source is gone plays unpositioned.
-pub(crate) fn read_sounds(r: &mut Reader<'_>, s: &mut RuntimeSnapshot) -> Result<()> {
-    let mut plays: Vec<SoundPlay> = r.records_some(|r| {
-        let instance = r.i32()?;
-        let sound = r.form()?;
-        let source = r.opt_form()?;
-        Ok(sound.map(|sound| SoundPlay {
-            instance,
-            sound,
-            source,
-        }))
-    })?;
-    plays.sort_by_key(|p| p.instance);
-    if plays.windows(2).any(|p| p[0].instance == p[1].instance) {
-        return Err(corrupt("a sound instance saved twice"));
-    }
-    s.sound_plays = plays;
     Ok(())
 }

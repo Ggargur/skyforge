@@ -1,0 +1,217 @@
+//! The scripts in the frame: the game clock, cell work, the VM, what
+//! scripts changed in the scene, the activate key and the crosshair's
+//! prompt.
+
+use std::time::{Duration, Instant};
+
+use sky_runtime::DefaultAction;
+
+use super::furniture::SIT_WAIT;
+use super::{ScriptState, Session};
+use crate::audio::AudioOut;
+use crate::boot::spawn_boot;
+use crate::physics::PhysicsSink;
+use crate::pick::CollisionRays;
+use crate::scripts::FrameInput;
+use crate::sink::SceneSink;
+
+/// The crosshair prompt is picked again at least this often while the
+/// view stands still.
+const PROMPT_REFRESH: Duration = Duration::from_millis(250);
+
+impl ScriptState {
+    pub(super) fn start(
+        &mut self,
+        world: std::sync::Arc<sky_world::World<'static>>,
+        vfs: std::sync::Arc<sky_vfs::Vfs>,
+    ) {
+        self.boot = Some(spawn_boot(world, vfs, self.log.clone()));
+    }
+
+    /// Takes the started runtime from the worker, if it is ready.
+    pub(super) fn poll_boot(&mut self) {
+        let Some(rx) = &self.boot else { return };
+        match rx.try_recv() {
+            Ok(Ok(b)) => {
+                eprintln!(
+                    "scripts: new game started in {:.2?} ({:.2?} after launch): {:?}",
+                    b.elapsed,
+                    self.started.elapsed(),
+                    b.report
+                );
+                self.host.set_runtime(b.runtime);
+            }
+            Ok(Err(e)) => eprintln!("scripts disabled: {e}"),
+            Err(std::sync::mpsc::TryRecvError::Empty) => return,
+            Err(_) => eprintln!("scripts disabled: the startup thread died"),
+        }
+        self.boot = None;
+    }
+}
+
+/// What the default processing of an activation did, for the log.
+pub(super) fn describe(action: &DefaultAction) -> String {
+    match action {
+        DefaultAction::None => "nothing".into(),
+        DefaultAction::Blocked => "blocked by script".into(),
+        DefaultAction::Locked { level } => {
+            format!("locked ({})", crate::names::lock_level_name(*level))
+        }
+        DefaultAction::Opened => "opened".into(),
+        DefaultAction::Closed => "closed".into(),
+        DefaultAction::Teleport(t) => format!("load door to {:?}", t.destination),
+        DefaultAction::Container => "container".into(),
+        DefaultAction::Talk => "talk".into(),
+        DefaultAction::PickUp => "pick up".into(),
+        DefaultAction::Read => "read".into(),
+        DefaultAction::UseFurniture => "furniture (not used yet)".into(),
+        DefaultAction::Harvest => "harvest (not yet)".into(),
+    }
+}
+
+impl<A: AudioOut> Session<A> {
+    /// One frame of scripts, within its budget: game clock, cell work, the
+    /// VM, what scripts changed in the scene, and the activate key.
+    pub(super) fn update_scripts(&mut self, dt: f32, scene: &mut dyn SceneSink) {
+        let Some(sc) = self.scripts.as_mut() else {
+            return;
+        };
+        sc.poll_boot();
+        let clock = match &self.sky {
+            Some(sky) => sky.clock,
+            None => {
+                self.clock.advance(dt);
+                self.clock
+            }
+        };
+        let input = FrameInput {
+            dt: Duration::from_secs_f32(dt),
+            clock,
+            player: self.camera.position,
+            yaw: self.camera.yaw,
+        };
+        let reshowing = sc.host.reshow_pending() > 0;
+        let t = Instant::now();
+        sc.host.frame(
+            &mut PhysicsSink {
+                scene: &mut *scene,
+                world: Some(&mut self.rig.world),
+            },
+            &input,
+        );
+        if reshowing {
+            let (frames, longest) = self.saves.reshow.get_or_insert_default();
+            *frames += 1;
+            *longest = (*longest).max(t.elapsed());
+            if sc.host.reshow_pending() == 0
+                && let Some((frames, longest)) = self.saves.reshow.take()
+            {
+                eprintln!(
+                    "load: references shown again over {frames} frames, longest script frame {longest:.2?}"
+                );
+            }
+        }
+        let timeouts = sc.host.stats().held_timeouts;
+        if timeouts > self.held_timeouts {
+            eprintln!(
+                "warning: {} actors held for the AI past the timeout were shown unplaced",
+                timeouts - self.held_timeouts
+            );
+            self.held_timeouts = timeouts;
+        }
+        // Simulated clutter and triggers report to the scene and scripts.
+        let poses = self.rig.sync(scene);
+        sc.host.bodies_moved(&poses);
+        let events = self.rig.take_trigger_events();
+        sc.host.trigger_events(&events);
+        if let Some(points) = sc.host.take_lights() {
+            self.lighting.points = points;
+        }
+        let collision: &dyn CollisionRays = &self.rig.world;
+        let waiting = self.travel.is_waiting();
+        let mut talk_to = None;
+        if let Some(pressed) = self.activate.take()
+            && !waiting
+            && !self.turn.is_dead()
+        {
+            match sc.host.activate_with(
+                self.camera.position,
+                self.camera.forward(),
+                scene,
+                collision,
+            ) {
+                Some(a) => {
+                    eprintln!(
+                        "activate {:08x}: {:.0} units away, {} OnActivate handlers: {}",
+                        a.target.local_id(),
+                        a.distance,
+                        a.handlers,
+                        describe(&a.action)
+                    );
+                    // A body is searched like a container; a living actor
+                    // the player sneaks up on is pickpocketed.
+                    let rt = sc.host.runtime();
+                    let body = rt.is_some_and(|rt| rt.is_dead(a.target));
+                    let pickpocket = rt.is_some_and(|rt| {
+                        let me = rt.player();
+                        rt.is_sneaking(me) && rt.combat_target(a.target) != Some(me)
+                    });
+                    match a.action {
+                        _ if body => self.item_activation = Some((a.target, a.action)),
+                        DefaultAction::Teleport(t) => self.teleport = Some((t, pressed)),
+                        DefaultAction::Talk if pickpocket => {
+                            self.pickpocket_request = Some(a.target);
+                        }
+                        DefaultAction::Talk => talk_to = Some(a.target),
+                        DefaultAction::PickUp | DefaultAction::Read | DefaultAction::Container => {
+                            self.item_activation = Some((a.target, a.action));
+                        }
+                        DefaultAction::Locked { .. } => self.lock_activation = Some(a.target),
+                        // A workbench: its crafting menu (its type and
+                        // keywords pick the recipes).
+                        DefaultAction::UseFurniture => {
+                            self.bench_activation = Some(a.target);
+                            self.furniture.sit_request = Some((a.target, SIT_WAIT));
+                        }
+                        _ => {}
+                    }
+                }
+                None => eprintln!("activate: nothing in reach"),
+            }
+        }
+        // A script activated a load door for the player.
+        if let Some(t) = sc.host.take_player_teleport() {
+            self.teleport = Some((t, Instant::now()));
+        }
+        self.talk_request = self.talk_request.or(talk_to);
+        // The crosshair's prompt: picked again only when the view changed
+        // (or every PROMPT_REFRESH, for state such as a lock changing).
+        let view = (self.camera.position, self.camera.yaw, self.camera.pitch);
+        let stale = self.prompt_view.is_none_or(|(p, y, pi, at)| {
+            p.distance_squared(view.0) > 1.0
+                || (y - view.1).abs() > 1e-3
+                || (pi - view.2).abs() > 1e-3
+                || at.elapsed() >= PROMPT_REFRESH
+        });
+        if stale && let Some(names) = &self.names {
+            self.prompt_view = Some((view.0, view.1, view.2, Instant::now()));
+            let prompt = sc
+                .host
+                .prompt_with(
+                    self.camera.position,
+                    self.camera.forward(),
+                    scene,
+                    collision,
+                    &self.world,
+                    names,
+                )
+                .map(|p| p.1);
+            if prompt != self.prompt {
+                if let Some(p) = &prompt {
+                    eprintln!("crosshair: {p}");
+                }
+                self.prompt = prompt;
+            }
+        }
+    }
+}

@@ -189,6 +189,34 @@ pub struct Move {
     pub stolen: u32,
 }
 
+/// One holder's items ([`crate::inventory`]).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct InventorySnapshot {
+    pub holder: GlobalFormId,
+    /// Item and count, by item.
+    pub items: Vec<(GlobalFormId, u32)>,
+    /// Equipped items, sorted.
+    pub equipped: Vec<GlobalFormId>,
+    /// How many of an item are stolen, by item.
+    pub stolen: Vec<(GlobalFormId, u32)>,
+    /// What each hand holds (left, right).
+    pub hands: [Option<GlobalFormId>; 2],
+}
+
+/// Items in the world ([`crate::items`]).
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct ItemsSnapshot {
+    /// Holders whose records' contents were moved in, sorted.
+    pub filled: Vec<GlobalFormId>,
+    /// What containers roll their leveled lists with.
+    pub seed: u64,
+    /// Picked-up references and their holders, by reference.
+    pub held: Vec<(GlobalFormId, GlobalFormId)>,
+    /// References standing for a stack: count and stolen count, by
+    /// reference.
+    pub stacks: Vec<(GlobalFormId, u32, u32)>,
+}
+
 /// Every inventory, and a number that changes whenever one does.
 #[derive(Debug, Default)]
 pub(crate) struct Inventories {
@@ -225,6 +253,94 @@ pub(crate) struct Inventories {
 pub(crate) fn next_revision() -> u64 {
     static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
     NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+}
+
+impl Inventories {
+    /// What a save keeps of the inventories and of the items in the
+    /// world, the holders sorted ([`InventorySnapshot`],
+    /// [`ItemsSnapshot`]).
+    pub(crate) fn snapshot(&self) -> (Vec<InventorySnapshot>, ItemsSnapshot) {
+        let Inventories {
+            by_holder,
+            // A counter for the host, not game state.
+            revision: _,
+            filled,
+            seed,
+            held,
+            stacks,
+            // Sent at the next update, or for the game to take; a load
+            // starts without them.
+            events: _,
+            notes: _,
+            equip_requests: _,
+            // Read from the records again.
+            cell_owners: _,
+            // The game says it again.
+            gear_hands: _,
+        } = self;
+        let items = ItemsSnapshot {
+            filled: filled.iter().copied().collect(),
+            seed: *seed,
+            held: held.iter().map(|(&r, &h)| (r, h)).collect(),
+            stacks: stacks.iter().map(|(&r, &(n, s))| (r, n, s)).collect(),
+        };
+        let mut inventories: Vec<_> = by_holder
+            .iter()
+            .map(|(&holder, inv)| {
+                let Inventory {
+                    items,
+                    equipped,
+                    stolen,
+                    // Saved with crafting.
+                    tempered: _,
+                    hands,
+                } = inv;
+                InventorySnapshot {
+                    holder,
+                    items: items.iter().map(|(&f, &c)| (f, c)).collect(),
+                    equipped: equipped.iter().copied().collect(),
+                    stolen: stolen.iter().map(|(&f, &c)| (f, c)).collect(),
+                    hands: *hands,
+                }
+            })
+            .collect();
+        inventories.sort_unstable_by_key(|i| i.holder);
+        (inventories, items)
+    }
+
+    /// Puts a save's inventories and items back.
+    pub(crate) fn restore(&mut self, inventories: &[InventorySnapshot], items: &ItemsSnapshot) {
+        // A save is untrusted: counts and stacks within the bounds,
+        // nothing equipped that is not carried.
+        self.by_holder = inventories
+            .iter()
+            .take(MAX_HOLDERS)
+            .map(|i| {
+                (
+                    i.holder,
+                    Inventory::sanitized(
+                        i.items.iter().copied(),
+                        i.equipped.iter().copied(),
+                        i.stolen.iter().copied(),
+                        i.hands,
+                    ),
+                )
+            })
+            .filter(|(_, inv)| !inv.items.is_empty())
+            .collect();
+        self.revision = next_revision();
+        let max = MAX_HELD;
+        self.filled = items.filled.iter().copied().take(MAX_HOLDERS).collect();
+        self.seed = items.seed;
+        self.held = items.held.iter().copied().take(max).collect();
+        self.stacks = items
+            .stacks
+            .iter()
+            .filter(|s| s.1 > 0)
+            .map(|&(r, n, s)| (r, (n.min(MAX_COUNT), s.min(n))))
+            .take(max)
+            .collect();
+    }
 }
 
 fn push_bounded<T>(q: &mut VecDeque<T>, v: T) {

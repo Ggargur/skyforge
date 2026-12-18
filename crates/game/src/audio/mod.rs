@@ -9,6 +9,7 @@
 
 pub mod ambience;
 pub mod bank;
+pub mod fake;
 pub mod music;
 pub mod read;
 pub mod strides;

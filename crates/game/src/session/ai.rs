@@ -1,0 +1,636 @@
+//! The actors' AI and the player's turn in the frame: the shown cells'
+//! actors move in the scene and the runtime follows them; the player's
+//! acts, blows, death and the law ([`crate::combat::player_turn`]); the
+//! player's own body and graph.
+
+use std::sync::Arc;
+use std::sync::mpsc::Receiver;
+use std::time::{Duration, Instant};
+
+use glam::Vec3;
+use sky_loadorder::GlobalFormId;
+use sky_physics::CollisionWorld;
+use sky_render::{Instance, MoveInput, PointLight};
+use sky_runtime::Runtime;
+use sky_vfs::Vfs;
+
+use super::Session;
+use crate::adapt::EYE_HEIGHT;
+use crate::audio::{AudioOut, GameAudio};
+use crate::combat::player_turn::Landed;
+use crate::live::{LiveAi, LiveConfig, LiveFrame, LiveStats};
+use crate::physics::{Mode, PhysicsData};
+use crate::player::Act;
+use crate::scripts::CellKey;
+use crate::sink::SceneSink;
+use crate::travel::SpaceKey;
+use sky_ai::GameTime;
+use sky_runtime::magic::{HAND_LEFT, HAND_RIGHT};
+
+/// The light of a spell in flight or held, and of a light spell.
+const SPELL_LIGHT: (Vec3, f32) = (Vec3::new(1.0, 0.6, 0.3), 350.0);
+const MAGELIGHT: (Vec3, f32) = (Vec3::new(0.8, 0.9, 1.0), 900.0);
+
+/// What the AI cost over the run, for the exit report.
+#[derive(Default)]
+pub(super) struct AiPerf {
+    frames: u64,
+    total: Duration,
+    worst: Duration,
+    actors: usize,
+    most_actors: usize,
+    paths: usize,
+    moved: usize,
+    visits: usize,
+    away: usize,
+}
+
+impl AiPerf {
+    pub(super) fn add(&mut self, s: &LiveStats) {
+        self.frames += 1;
+        self.total += s.time;
+        self.worst = self.worst.max(s.time);
+        self.actors = s.tick.actors;
+        self.most_actors = self.most_actors.max(s.tick.actors);
+        self.paths += s.tick.paths;
+        self.moved += s.moved;
+        self.visits += s.visits;
+        self.away = s.away;
+    }
+
+    pub(super) fn report(&self) -> String {
+        let mean = self.total.as_secs_f64() * 1e3 / self.frames.max(1) as f64;
+        format!(
+            "ai: {} frames, {mean:.3} ms mean, {:.3} ms worst; {} actors at exit ({} most), \
+             {} paths, {} moved to another space, {} visits, {} away",
+            self.frames,
+            self.worst.as_secs_f64() * 1e3,
+            self.actors,
+            self.most_actors,
+            self.paths,
+            self.moved,
+            self.visits,
+            self.away
+        )
+    }
+}
+
+/// The player's actor base (`Player`, `NPC_`).
+pub(super) const PLAYER_BASE: u32 = crate::player_body::PLAYER_BASE;
+
+/// The player's body ([`crate::player_body`]): its graph's project
+/// being read, and the gear the body in the scene was made with.
+#[derive(Default)]
+pub(super) struct PlayerBodyView {
+    pub(super) loading: Option<Receiver<Option<Arc<sky_hkx::graph::Project>>>>,
+    pub(super) tried: bool,
+    pub(super) shown: Option<Option<crate::combat::Gear>>,
+    pub(super) scale: f32,
+    pub(super) last_feet: Option<Vec3>,
+    /// The first person project and skeleton's camera node being read,
+    /// and the gear the view model in the scene was made with.
+    pub(super) view_loading: Option<Receiver<ViewModelAssets>>,
+    pub(super) view_tried: bool,
+    pub(super) view_shown: Option<Option<crate::combat::Gear>>,
+    /// The first person skeleton's camera node at rest (model space).
+    pub(super) view_camera: Vec3,
+}
+
+/// What the view model needs read: the first person project and its
+/// skeleton's camera node at rest.
+type ViewModelAssets = Option<(Arc<sky_hkx::graph::Project>, Vec3)>;
+
+/// The sound, spray and blood of each blow that landed: its impact
+/// (`crate::impacts`) from what struck and what was struck, placed at
+/// the wound (`crate::hit_effects`). Blood lands on the ground past the
+/// target and on a wall behind it; none for a blocked blow or one on an
+/// actor that does not bleed.
+fn blow_effects<A: AudioOut>(
+    blows: &[Landed],
+    rt: &Runtime,
+    impacts: &mut crate::impacts::Impacts,
+    fx: &mut crate::hit_effects::HitEffects,
+    vfs: Option<&Vfs>,
+    collision: Option<&CollisionWorld>,
+    mut audio: Option<&mut GameAudio<A>>,
+) {
+    use crate::combat::BlowKind;
+    use crate::hit_effects::{BLOOD_REACH, HitSpot, WALL_REACH, wound};
+    use crate::impacts::Striker;
+    for &Landed { blow: b, from, to } in blows {
+        if matches!(b.outcome, sky_runtime::actor_values::HitOutcome::Ignored) {
+            continue;
+        }
+        let striker = match (b.kind, b.source) {
+            (BlowKind::Melee | BlowKind::Shot, Some(w)) => Striker::Weapon(w),
+            (BlowKind::Melee, None) => Striker::Unarmed,
+            (BlowKind::Bash, Some(w)) => Striker::Bash(w),
+            _ => continue,
+        };
+        let (Some(from), Some(to)) = (from, to) else {
+            continue;
+        };
+        let Some(impact) = impacts.blow(
+            striker,
+            rt.actor_race(b.attacker),
+            rt.actor_race(b.target),
+            b.blocked_with,
+        ) else {
+            continue;
+        };
+        let (at_wound, out) = wound(from, to);
+        if let (Some(a), Some(sound)) = (audio.as_deref_mut(), impact.sound) {
+            a.play_at(sound, at_wound);
+        }
+        let spray = match (&impact.model, vfs) {
+            (Some(m), Some(v)) => {
+                let addons = impacts.addons();
+                fx.spray_of(m, &addons, |p| v.read(p).ok().map(|b| b.into_owned()))
+            }
+            _ => Arc::from([]),
+        };
+        let decal = impact
+            .decal
+            .as_ref()
+            .filter(|_| !b.blocked && rt.bleeds(b.target))
+            .map(|d| {
+                (
+                    Arc::<str>::from(sky_render::decal::decal_key(
+                        &d.diffuse,
+                        d.normal.as_deref(),
+                    )),
+                    d.data,
+                )
+            });
+        let mut surfaces = Vec::new();
+        if decal.is_some()
+            && let Some(c) = collision
+        {
+            // Through the target, the way the blow went.
+            let past = at_wound - out * (2.0 * crate::hit_effects::WOUND_DEPTH + BLOOD_REACH);
+            if let Some(g) = c.ground_hit_below(past, 2.0 * crate::hit_effects::WOUND_HEIGHT) {
+                surfaces.push((Vec3::new(past.x, past.y, g.z), Vec3::Z));
+            }
+            if let Some(t) = c.world_ray(past, -out, WALL_REACH) {
+                surfaces.push((past - out * t, out));
+            }
+        }
+        if b.attacker == rt.player() || b.target == rt.player() {
+            eprintln!(
+                "impact: {} ({} spray systems, {} blood decals)",
+                impact.edid,
+                spray.len(),
+                if decal.is_some() { surfaces.len() } else { 0 }
+            );
+        }
+        fx.spawn(&HitSpot {
+            at: at_wound,
+            normal: out,
+            spray,
+            decal,
+            surfaces,
+        });
+    }
+}
+
+impl<A: AudioOut> Session<A> {
+    pub(super) fn start_ai(&mut self, physics: PhysicsData) {
+        self.camera_settings = crate::view::CameraSettings::read(&self.world);
+        if !self.ai_on {
+            return;
+        }
+        let cfg = LiveConfig {
+            capsule: physics.player(),
+            ..LiveConfig::default()
+        };
+        let assets = Some(crate::live::AiAssets::from_vfs(Arc::clone(&self.vfs)));
+        match LiveAi::for_world(Arc::clone(&self.world), assets, cfg) {
+            Ok(ai) => {
+                if let Some(sc) = self.scripts.as_mut() {
+                    ai.attach(&mut sc.host);
+                }
+                self.ai = Some(ai);
+            }
+            Err(e) => {
+                eprintln!("ai: worker failed to start ({e}); running without the AI");
+                self.ai_on = false;
+            }
+        }
+    }
+
+    pub(super) fn update_player_body(&mut self, dt: f32, scene: &mut dyn SceneSink) {
+        use crate::player_body::{
+            PLAYER_KEY, PLAYER_REF, VIEW_MODEL_KEY, first_person_appearance, hands,
+            player_appearance,
+        };
+        use crate::player_graph::{PlayerFrame, PlayerGraph};
+        let Some(ai) = self.ai.as_mut() else {
+            return;
+        };
+        let (world, vfs, rig) = (&self.world, &self.vfs, &mut self.rig);
+        let me = GlobalFormId::new(0, PLAYER_REF);
+        let gear = ai.gear_of(me).cloned();
+        if ai.driver.player_graph().is_none() {
+            let body = &mut self.player_body;
+            match body.loading.as_ref().map(Receiver::try_recv) {
+                Some(Ok(Some(project))) => {
+                    eprintln!(
+                        "player: plays {} ({} animations)",
+                        project.character.behavior,
+                        project.character.animations.len()
+                    );
+                    ai.driver.set_player_graph(Some(PlayerGraph::new(project)));
+                    body.loading = None;
+                }
+                Some(Ok(None) | Err(std::sync::mpsc::TryRecvError::Disconnected)) => {
+                    eprintln!("player: its behavior project could not be read");
+                    body.loading = None;
+                }
+                Some(Err(std::sync::mpsc::TryRecvError::Empty)) => {}
+                None if !body.tried => {
+                    body.tried = true;
+                    match player_appearance(world, gear.as_ref()).and_then(|a| a.behavior) {
+                        Some(path) => {
+                            let source = crate::animation::vfs_projects(Arc::clone(vfs));
+                            let (tx, rx) = std::sync::mpsc::channel();
+                            std::thread::spawn(move || {
+                                let _ = tx.send(source(&path));
+                            });
+                            body.loading = Some(rx);
+                        }
+                        None => eprintln!("player: no behavior project in its race"),
+                    }
+                }
+                None => {}
+            }
+        }
+        if ai.driver.view_graph().is_none() {
+            let body = &mut self.player_body;
+            match body.view_loading.as_ref().map(Receiver::try_recv) {
+                Some(Ok(Some((project, camera)))) => {
+                    eprintln!(
+                        "player: first person plays {} ({} animations)",
+                        project.character.behavior,
+                        project.character.animations.len()
+                    );
+                    body.view_camera = camera;
+                    ai.driver
+                        .set_view_graph(Some(PlayerGraph::first_person(project)));
+                    body.view_loading = None;
+                }
+                Some(Ok(None) | Err(std::sync::mpsc::TryRecvError::Disconnected)) => {
+                    eprintln!("player: the first person project could not be read");
+                    body.view_loading = None;
+                }
+                Some(Err(std::sync::mpsc::TryRecvError::Empty)) => {}
+                None if !body.view_tried => {
+                    body.view_tried = true;
+                    let source = crate::animation::vfs_projects(Arc::clone(vfs));
+                    let vfs = Arc::clone(vfs);
+                    let (tx, rx) = std::sync::mpsc::channel();
+                    std::thread::spawn(move || {
+                        let project = source(sky_world::actors::FIRST_PERSON_BEHAVIOR);
+                        let camera = vfs
+                            .read(sky_world::actors::FIRST_PERSON_SKELETON)
+                            .ok()
+                            .and_then(|b| sky_render::skin::Skeleton::from_nif_bytes(&b).ok())
+                            .and_then(|s| s.bones.get(crate::player_body::CAMERA_NODE).copied())
+                            .map_or(Vec3::ZERO, |m| m.w_axis.truncate());
+                        let _ = tx.send(project.map(|p| (p, camera)));
+                    });
+                    body.view_loading = Some(rx);
+                }
+                None => {}
+            }
+        }
+        let walking = rig.mode() == Mode::Walk;
+        // On furniture: on its marker, facing its heading.
+        let (feet, yaw) = match self.furniture.seated {
+            Some(s) => (s.marker.at, s.marker.yaw),
+            None => (self.camera.position - Vec3::Z * EYE_HEIGHT, self.camera.yaw),
+        };
+        let speed = match self.player_body.last_feet.replace(feet) {
+            Some(l) if dt > 0.0 && walking => (feet - l).truncate().length() / dt,
+            _ => 0.0,
+        };
+        let ranged = gear.as_ref().is_some_and(|g| g.ranged.is_some());
+        // A spell in a hand (equipped, or being cast) raises the magic
+        // hands, not the fists.
+        let rt = self.scripts.as_ref().and_then(|s| s.host.runtime());
+        let spells = [HAND_RIGHT, HAND_LEFT].map(|h| {
+            ai.player_casting(h).is_some()
+                || rt.is_some_and(|rt| rt.equipped_spell(me, h).is_some())
+        });
+        let frame = PlayerFrame {
+            feet,
+            yaw,
+            speed,
+            grounded: rig.player().grounded() || !walking,
+            sprinting: self.input.fast,
+            sneaking: self.sneaking,
+            drawn: self
+                .turn
+                .drawn()
+                .then(|| hands(gear.as_ref(), ranged, spells)),
+            pose: self.furniture.seated.map(|s| s.pose),
+        };
+        let step = ai
+            .driver
+            .animate_player(&frame, dt, GlobalFormId::new(0, PLAYER_BASE));
+        if step.at.truncate().length_squared() > 1e-6 {
+            let to_world = glam::Quat::from_rotation_z(yaw - std::f32::consts::FRAC_PI_2);
+            rig.shove(to_world * step.at);
+        }
+        let drawn_hand = self.turn.drawn().then_some(u8::from(ranged));
+        // Third person: the body where the player stands. On furniture
+        // the body is shown whatever the view.
+        let third = self.view.third_person || self.furniture.busy();
+        let show = third && walking && ai.driver.player_graph().is_some();
+        if show {
+            let place = |scale: f32| crate::ai::actor_matrix(feet, yaw, scale);
+            if self.player_body.shown.as_ref() != Some(&gear) || !scene.has_actor(PLAYER_KEY) {
+                scene.retain_instances(&mut |k, _| k != PLAYER_KEY);
+                if let Some(a) = player_appearance(world, gear.as_ref()) {
+                    self.player_body.scale = a.height;
+                    scene.add_instances(vec![Instance {
+                        model: PLAYER_KEY.to_owned(),
+                        transform: place(a.height),
+                        actor: Some(Arc::new(crate::adapt::actor_recipe(&a))),
+                        emittance: None,
+                        alternate: None,
+                        water: None,
+                    }]);
+                }
+                self.player_body.shown = Some(gear.clone());
+            }
+            let mix = ai.driver.player_graph().map(PlayerGraph::mix);
+            scene.set_actor_motion(PLAYER_KEY, place(self.player_body.scale), mix);
+            scene.set_actor_weapon_drawn(PLAYER_KEY, drawn_hand);
+        } else if self.player_body.shown.take().is_some() {
+            scene.retain_instances(&mut |k, _| k != PLAYER_KEY);
+        }
+        // First person: the view model on the eye (not while seated: the
+        // game turns to the third-person body then).
+        let first = !third && walking && ai.driver.view_graph().is_some();
+        if first {
+            // The camera node as the clip playing has it (as at rest
+            // until the view model is posed).
+            let camera = scene
+                .actor_node(VIEW_MODEL_KEY, crate::player_body::CAMERA_NODE)
+                .map_or(self.player_body.view_camera, |m| m.w_axis.truncate());
+            let place = crate::player_body::view_model_matrix(
+                self.camera.position,
+                yaw,
+                self.camera.pitch,
+                camera,
+            );
+            if self.player_body.view_shown.as_ref() != Some(&gear)
+                || !scene.has_actor(VIEW_MODEL_KEY)
+            {
+                scene.retain_instances(&mut |k, _| k != VIEW_MODEL_KEY);
+                if let Some(a) = first_person_appearance(world, gear.as_ref()) {
+                    eprintln!(
+                        "player: first person view model: {}",
+                        a.parts
+                            .iter()
+                            .map(|p| p.model.as_str())
+                            .collect::<Vec<_>>()
+                            .join(", ")
+                    );
+                    scene.add_instances(vec![Instance {
+                        model: VIEW_MODEL_KEY.to_owned(),
+                        transform: place,
+                        actor: Some(Arc::new(sky_render::ActorRecipe {
+                            view_model: true,
+                            ..crate::adapt::actor_recipe(&a)
+                        })),
+                        emittance: None,
+                        alternate: None,
+                        water: None,
+                    }]);
+                }
+                self.player_body.view_shown = Some(gear.clone());
+            }
+            let mix = ai.driver.view_graph().map(PlayerGraph::mix);
+            scene.set_actor_motion(VIEW_MODEL_KEY, place, mix);
+            scene.set_actor_weapon_drawn(VIEW_MODEL_KEY, drawn_hand);
+        } else if self.player_body.view_shown.take().is_some() {
+            scene.retain_instances(&mut |k, _| k != VIEW_MODEL_KEY);
+        }
+    }
+
+    /// One frame of the actors' AI: the shown cells' actors move in the
+    /// scene, the runtime follows them.
+    pub(super) fn update_ai(&mut self, dt: f32, scene: &mut dyn SceneSink) {
+        let (Some(ai), Some(sc)) = (self.ai.as_mut(), self.scripts.as_mut()) else {
+            return;
+        };
+        let (world, travel) = (&self.world, &self.travel);
+        let here = travel.current();
+        let cells: Vec<(GlobalFormId, CellKey)> = match (here, travel.exterior()) {
+            (SpaceKey::Interior(c), _) => vec![(c, CellKey::Interior)],
+            (SpaceKey::Exterior(ws), Some(ext)) => ext
+                .loaded_grids()
+                .into_iter()
+                .filter_map(|(x, y)| Some((world.exterior_id(ws, x, y)?, CellKey::Grid((x, y)))))
+                .collect(),
+            (SpaceKey::Exterior(_), None) => Vec::new(),
+        };
+        let days = sc.host.game_days().unwrap_or_else(|| {
+            (f64::from(self.clock.hour) + self.clock.game_seconds / 3600.0) / 24.0
+        });
+        let ext = travel.exterior();
+        let ready = |p: Vec3| ext.is_none_or(|e| e.ready_around(p, 0));
+        let player = self.camera.position - Vec3::Z * EYE_HEIGHT;
+        let forward = self.camera.forward();
+        crate::combat::player_turn::aim(
+            &mut ai.driver,
+            self.difficulty,
+            self.camera.position,
+            forward,
+            matches!(here, SpaceKey::Exterior(_)),
+            (days.fract() * 24.0) as f32,
+            self.torch,
+        );
+        let stats = ai.update(LiveFrame {
+            world,
+            host: Some(&mut sc.host),
+            scene,
+            collision: Some(&mut self.rig.world),
+            here: Some(here),
+            cells: &cells,
+            player,
+            view: self.camera.forward(),
+            dt,
+            time: GameTime::from_days_since_start(days),
+            ground_ready: &ready,
+        });
+        self.ai_perf.add(&stats);
+        let Some(rt) = sc.host.runtime_mut() else {
+            self.acts.clear();
+            return;
+        };
+        // The player's turn: its acts, the blows that landed, its death
+        // and the law. What came of it is shown below.
+        let o = {
+            let rig = &self.rig;
+            let corpses = |id| rig.corpse_at(id);
+            crate::combat::player_turn::player_turn(
+                std::mem::take(&mut self.acts),
+                &mut crate::combat::player_turn::CombatFrame {
+                    turn: &mut self.turn,
+                    driver: &mut ai.driver,
+                    rt: &mut *rt,
+                    world,
+                    collision: Some(&rig.world),
+                    corpse_at: &corpses,
+                    dt,
+                    feet: player,
+                    eye: self.camera.position,
+                    forward,
+                    cell: match here {
+                        SpaceKey::Interior(c) => Some(c),
+                        SpaceKey::Exterior(_) => None,
+                    },
+                    meet_ref: self.act_target.actor,
+                    meet_distance: self.act_target.distance,
+                },
+            )
+        };
+        let rt = &*rt;
+        if let Some(v) = o.knock {
+            self.rig.knock(v);
+        }
+        // The lights of spells.
+        self.spell_lights.clear();
+        let light = |position: Vec3, (color, radius): (Vec3, f32)| PointLight {
+            position,
+            color,
+            radius,
+            falloff: 1.0,
+        };
+        for l in &o.spell_lights {
+            let lit = l.light.and_then(|id| ai.spell_art.light(world, id));
+            self.spell_lights
+                .push(light(l.position, lit.unwrap_or(SPELL_LIGHT)));
+        }
+        if o.magelight {
+            self.spell_lights
+                .push(light(self.camera.position + Vec3::Z * 40.0, MAGELIGHT));
+        }
+        if o.halts_input() {
+            self.input = MoveInput::default();
+        }
+        if o.died {
+            // A body leaves its chair.
+            self.furniture.forget();
+            ai.driver.player_leave_seat(rt.player());
+        }
+        // The blows: their sprays and blood, and the push a killing one
+        // gives its corpse.
+        {
+            let impacts = self
+                .impacts
+                .get_or_insert_with(|| crate::impacts::Impacts::new(Arc::clone(world)));
+            blow_effects(
+                &o.landed,
+                rt,
+                impacts,
+                &mut self.hit_effects,
+                Some(&*self.vfs),
+                Some(&self.rig.world),
+                self.audio.as_mut(),
+            );
+        }
+        for &(victim, push) in &o.kill_pushes {
+            self.rig.push_corpse(victim, push);
+        }
+        // The sprays fly and fall; the blood stays a while.
+        self.hit_effects.update(dt);
+        for key in self.hit_effects.take_gone() {
+            scene.remove_moving(key);
+        }
+        let right = self.camera.right();
+        let up = right.cross(self.camera.forward());
+        for (key, model, m) in self.hit_effects.draws(right, up) {
+            scene.set_moving(key, &model, m);
+        }
+        // The player's own swings, whose blows landed after those.
+        {
+            let impacts = self
+                .impacts
+                .get_or_insert_with(|| crate::impacts::Impacts::new(Arc::clone(world)));
+            blow_effects(
+                &o.swung,
+                rt,
+                impacts,
+                &mut self.hit_effects,
+                Some(&*self.vfs),
+                Some(&self.rig.world),
+                self.audio.as_mut(),
+            );
+        }
+        self.reload_after_death |= o.reload_after_death;
+        // The acts that are the viewer's own.
+        for act in o.viewer_acts {
+            match act {
+                Act::Torch => self.torch = !self.torch,
+                Act::Walk => {
+                    self.walk_toggle = !self.walk_toggle;
+                    eprintln!("gait: {}", if self.walk_toggle { "walk" } else { "run" });
+                }
+                Act::Forward | Act::Sprint => {
+                    self.input.forward = true;
+                    self.input.fast = act == Act::Sprint;
+                }
+                Act::Stop => {
+                    self.input.forward = false;
+                    self.input.back = false;
+                    self.input.left = false;
+                    self.input.right = false;
+                    self.input.fast = false;
+                }
+                Act::Jump => self.jump = true,
+                Act::View => {
+                    self.view.toggle();
+                    self.log_view();
+                }
+                _ => {}
+            }
+        }
+        // The acts that put the player somewhere.
+        for m in o.camera {
+            if let Some(feet) = m.teleport {
+                self.rig.teleport(feet);
+            }
+            if let Some(eye) = m.eye {
+                self.camera.position = eye;
+            }
+            self.camera.yaw = m.yaw;
+            self.camera.pitch = m.pitch;
+        }
+        self.sneaking = o.sneaking;
+        // The law: a guard asks for the arrest, the jail, the bounty
+        // notices.
+        self.talk_request = self.talk_request.or(o.talk);
+        if let Some(t) = o.jail {
+            self.teleport = Some((t, Instant::now()));
+        }
+        let fresh = o.notices;
+        // "5 bounty added to Whiterun": the faction's name, not its editor
+        // id (#142), so not before the string tables are read (#145).
+        let loading = self.pending_names.is_some();
+        let mut ready = Vec::new();
+        for n in fresh.into_iter().map(Some).chain([None]) {
+            ready.extend(self.held_notices.offer(n, loading));
+        }
+        for n in ready {
+            let faction = self.names.as_ref().and_then(|x| x.full(world, n.faction()));
+            let text = self.crime_texts.text(&n, faction.as_deref());
+            match self.ui.as_mut() {
+                Some(ui) => ui.notify(&text),
+                None => eprintln!("notification: {text}"),
+            }
+        }
+    }
+}

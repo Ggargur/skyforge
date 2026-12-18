@@ -129,7 +129,7 @@ pub fn water_types(world: &World<'_>) -> Vec<(u64, Arc<WaterStyle>)> {
 /// Hands the NIF water styles to `scene`: the default for meshes without
 /// a water type, and every water type.
 pub fn set_mesh_water(
-    scene: &mut sky_render::Scene,
+    scene: &mut dyn crate::sink::SceneSink,
     default: Option<Arc<WaterStyle>>,
     types: &[(u64, Arc<WaterStyle>)],
 ) {

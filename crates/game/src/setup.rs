@@ -169,22 +169,36 @@ pub fn load_cell_from(
         .ok_or_else(|| anyhow!("no interior cell {cell}"))
         .with_context(|| format!("assembling cell {cell}"))?;
     let data = assemble_interior(&world, id, water)?;
-    let mut lighting = data.lighting.clone();
-    lighting.points = data.lights.clone();
-    Ok(CellSetup {
-        physics: crate::physics::PhysicsData::read(&world),
-        water: data.water.clone(),
-        mesh_water: crate::water::default_style(&world),
-        water_types: crate::water::water_types(&world),
-        edid: data.edid.clone(),
-        vfs,
-        instances: data.instances.clone(),
-        refs: data.refs.clone(),
-        world,
-        lighting,
-        spawn: data.spawn,
-        problems: data.problems,
-        interior: data,
-        elapsed: t0.elapsed(),
-    })
+    Ok(CellSetup::from_interior(world, vfs, data, t0.elapsed()))
+}
+
+impl CellSetup {
+    /// The setup of the assembled interior `data` over `world` and `vfs`:
+    /// its lights, water and spawn, and the physics and water styles the
+    /// load order gives.
+    pub fn from_interior(
+        world: Arc<World<'static>>,
+        vfs: Arc<Vfs>,
+        data: InteriorData,
+        elapsed: Duration,
+    ) -> CellSetup {
+        let mut lighting = data.lighting.clone();
+        lighting.points = data.lights.clone();
+        CellSetup {
+            physics: crate::physics::PhysicsData::read(&world),
+            water: data.water.clone(),
+            mesh_water: crate::water::default_style(&world),
+            water_types: crate::water::water_types(&world),
+            edid: data.edid.clone(),
+            vfs,
+            instances: data.instances.clone(),
+            refs: data.refs.clone(),
+            world,
+            lighting,
+            spawn: data.spawn,
+            problems: data.problems,
+            interior: data,
+            elapsed,
+        }
+    }
 }

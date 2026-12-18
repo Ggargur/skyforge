@@ -1,0 +1,282 @@
+//! Moving through the world: load doors and the trips they start, the
+//! exterior cells streaming around the camera, and the distant LOD.
+
+use std::sync::Arc;
+use std::time::Instant;
+
+use glam::Vec3;
+use sky_loadorder::GlobalFormId;
+
+use super::{CLEAR, EXTERIOR_CLEAR, Session, TripLog};
+use crate::adapt::EYE_HEIGHT;
+use crate::audio::AudioOut;
+use crate::exterior::ExteriorStream;
+use crate::lod::{LodConfig, LodStream};
+use crate::physics::{Mode, PhysicsSink};
+use crate::saves;
+use crate::sink::{LodVia, SceneSink};
+use crate::travel::{Arrival, SpaceKey, Trip};
+
+/// The viewer's distant LOD: the stream of the worldspace the camera is
+/// in (kept across worldspaces drawing the same LOD, e.g. `Tamriel` and
+/// `WhiterunWorld`), none in interiors.
+pub(super) struct LodView {
+    pub(super) on: bool,
+    pub(super) stream: Option<LodStream>,
+    /// The worldspace the stream was picked for.
+    pub(super) space: Option<GlobalFormId>,
+    /// When the stream was opened or last moved, until it settled.
+    pub(super) since: Option<Instant>,
+    pub(super) failures_logged: usize,
+}
+
+impl<A: AudioOut> Session<A> {
+    /// The camera arrived through a load door: lighting, sky and clear
+    /// colour switch to the destination's (a door within the space only
+    /// moves the camera).
+    pub(super) fn arrive(&mut self, a: Arrival) {
+        let autosave = self.saves.flow.arrived();
+        self.forget_furniture();
+        self.camera.position = a.spawn.position;
+        self.camera.yaw = a.spawn.yaw;
+        if self.rig.mode() == Mode::Walk {
+            self.rig.teleport(a.spawn.position - Vec3::Z * EYE_HEIGHT);
+        }
+        // The blood and sprays stay with the space left behind.
+        self.hit_effects.arrived(a.switched);
+        if !a.switched {
+            eprintln!("door: moved within {:?}", a.space);
+            self.trip = None;
+            return;
+        }
+        self.leave_sky();
+        match a.space {
+            SpaceKey::Interior(_) => {
+                self.lighting = a.lighting.unwrap_or_default();
+                self.lighting.points = a.lights;
+                self.clear = CLEAR;
+                self.camera.speed = 400.0;
+            }
+            SpaceKey::Exterior(ws) => {
+                self.lighting = ExteriorStream::default_lighting();
+                self.clear = EXTERIOR_CLEAR;
+                self.camera.speed = 800.0;
+                self.enter_sky(ws);
+            }
+        }
+        self.grid_logged = false;
+        self.failures_logged_cells = 0;
+        eprintln!(
+            "door: arrived in {:?} {:.2?} after E ({})",
+            a.space,
+            a.elapsed,
+            if a.prefetched { "prefetched" } else { "cold" }
+        );
+        if let Some(t) = &mut self.trip {
+            t.swapped = Some((Instant::now(), a.prefetched));
+        }
+        if autosave && self.saves.autosave {
+            let path = saves::autosave_path(&self.saves.dir);
+            self.save(path, "autosave");
+        }
+    }
+
+    /// The player goes through the load door nearest to it, as if it had
+    /// activated it: the trip starts in this frame's `go`.
+    pub fn use_nearest_door(&mut self) {
+        let Some(sc) = self.scripts.as_ref() else {
+            eprintln!("door: scripts are off; no doors known");
+            return;
+        };
+        let at = self.camera.position;
+        let Some((id, pos, link)) = sc
+            .host
+            .load_doors()
+            .into_iter()
+            .min_by(|a, b| a.1.distance(at).total_cmp(&b.1.distance(at)))
+        else {
+            eprintln!("door: no load door shown");
+            return;
+        };
+        eprintln!(
+            "door: going through {:08x}, {:.0} units away",
+            id.0,
+            pos.distance(at)
+        );
+        let t = sky_runtime::Teleport {
+            door: id,
+            destination: link.door,
+            position: link.position,
+            rotation: link.rotation,
+        };
+        self.teleport = Some((t, Instant::now()));
+    }
+
+    /// Goes through the load door in `self.teleport`, if any.
+    pub(super) fn go(&mut self, scene: &mut dyn SceneSink) {
+        let Some((t, pressed)) = self.teleport.take() else {
+            return;
+        };
+        let travel = &mut self.travel;
+        if travel.is_waiting() {
+            eprintln!("door: still going through another door");
+            return;
+        }
+        let now = Instant::now();
+        // Whether the cell it leads to is a trespass: the door's lock.
+        self.turn.law.entered_by(t.door);
+        self.trip = Some(TripLog {
+            pressed,
+            swapped: None,
+            first_frame: false,
+        });
+        let host = self.scripts.as_mut().map(|s| &mut s.host);
+        let mut sink = PhysicsSink {
+            scene,
+            world: Some(&mut self.rig.world),
+        };
+        match travel.teleport(t, &mut sink, host, now) {
+            Trip::Arrived(a) => self.arrive(*a),
+            Trip::Waiting => eprintln!("door: destination not resident, fading out"),
+            Trip::Nowhere => eprintln!("door: the linked door is in no cell"),
+            Trip::Busy => eprintln!("door: still going through another door"),
+        }
+    }
+
+    /// Streams exterior cells around the camera and logs when the grid
+    /// around the start point is fully resident.
+    pub(super) fn update_travel(&mut self, dt: f32, scene: &mut dyn SceneSink) {
+        let travel = &mut self.travel;
+        let host = self.scripts.as_mut().map(|s| &mut s.host);
+        let mut sink = PhysicsSink {
+            scene: &mut *scene,
+            world: Some(&mut self.rig.world),
+        };
+        let arrival = travel.update(
+            &mut sink,
+            host,
+            self.camera.position,
+            self.camera.forward(),
+            dt,
+            Instant::now(),
+        );
+        let staged: Vec<GlobalFormId> = travel
+            .staged()
+            .into_iter()
+            .filter_map(|(k, _)| match k {
+                SpaceKey::Exterior(ws) => Some(ws),
+                SpaceKey::Interior(_) => None,
+            })
+            .collect();
+        if let Some(a) = arrival {
+            self.arrive(a);
+        }
+        // A worldspace behind a nearby door gets its sky read too.
+        for ws in staged {
+            self.want_sky(ws, None);
+        }
+        let travel = &mut self.travel;
+        // Spaces that failed to assemble and trips given up.
+        let count = travel.failure_count();
+        if count > self.travel_failures_logged {
+            let failures = travel.failures();
+            let new = (count - self.travel_failures_logged).min(failures.len());
+            for f in &failures[failures.len() - new..] {
+                eprintln!("door: {f}");
+            }
+            self.travel_failures_logged = count;
+        }
+        let Some(ext) = travel.exterior_mut() else {
+            return;
+        };
+        for (g, e) in ext.failures().iter().skip(self.failures_logged_cells) {
+            eprintln!("failed to load cell {g:?}: {e}");
+        }
+        self.failures_logged_cells = ext.failures().len();
+        if let Some(points) = ext.take_lights() {
+            self.lighting.points = points;
+        }
+        let s = scene.load_stats();
+        if !self.grid_logged
+            && ext.grid_resident(self.camera.position)
+            && s.terrain_pending == 0
+            && s.drawn_pending == 0
+        {
+            self.grid_logged = true;
+            let k = self.stream_config.radius * 2 + 1;
+            eprintln!(
+                "time to {k}x{k} grid resident: {:.2?} ({} cells, {} models, {} textures, {} failed)",
+                self.started.elapsed(),
+                ext.cells_loaded(),
+                s.models_resident,
+                s.textures_resident,
+                s.failed
+            );
+        }
+    }
+
+    /// Streams the distant LOD of the worldspace the camera is in (blocks
+    /// load on workers and swap in whole groups, so nothing pops open),
+    /// hidden under the cells drawn at full detail.
+    pub(super) fn update_lod(&mut self, scene: &mut dyn SceneSink) {
+        let (travel, world, vfs) = (&self.travel, &self.world, &self.vfs);
+        let lod = &mut self.lod;
+        let here = match travel.current() {
+            SpaceKey::Exterior(ws) if lod.on => Some(ws),
+            _ => None,
+        };
+        if here != lod.space {
+            lod.space = here;
+            // The same LOD (a child worldspace inheriting its parent's)
+            // keeps the stream and its blocks.
+            let source = here.and_then(|ws| crate::lod::source(world, vfs, ws));
+            let same = matches!((&source, &lod.stream), (Some(s), Some(l)) if s.world.eq_ignore_ascii_case(l.world()));
+            if !same {
+                if let Some(mut old) = lod.stream.take() {
+                    old.clear(&mut LodVia(&mut *scene));
+                }
+                if let Some(s) = source {
+                    let cfg = LodConfig {
+                        distances: LodConfig::default()
+                            .distances
+                            .covering(self.stream_config.unload_distance),
+                        ..LodConfig::default()
+                    };
+                    eprintln!("lod: drawing {}'s distant LOD", s.world);
+                    lod.stream = Some(LodStream::new(
+                        Arc::clone(vfs),
+                        &s.world,
+                        s.settings,
+                        s.water,
+                        cfg,
+                        self.threads.clamp(1, 2),
+                    ));
+                    lod.failures_logged = 0;
+                }
+            }
+        }
+        let Some(stream) = lod.stream.as_mut() else {
+            return;
+        };
+        let hidden = travel
+            .exterior()
+            .map(|e| e.lod_hidden_cells())
+            .unwrap_or_default();
+        let before = Instant::now();
+        stream.update(&mut LodVia(&mut *scene), self.camera.position, &hidden);
+        if !stream.settled() {
+            lod.since.get_or_insert(before);
+        } else if let Some(t) = lod.since {
+            lod.since = None;
+            eprintln!(
+                "lod: {} blocks shown, settled in {:.2?}",
+                stream.shown().len(),
+                t.elapsed()
+            );
+        }
+        for (b, e) in stream.failures().iter().skip(lod.failures_logged) {
+            eprintln!("lod: block {b:?}: {e}");
+        }
+        lod.failures_logged = stream.failures().len();
+    }
+}

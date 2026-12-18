@@ -3809,6 +3809,9 @@ mod tests {
         floor(&mut w);
         w.add_reference(3, "meshes/clutter.nif", at(0.0, 0.0, 300.0));
         assert!(w.settle(Duration::from_secs(5)));
+        // A world with bodies puts its colliders in the broad phase on
+        // its next step.
+        steps(&mut w, 1);
         let from = Vec3::new(0.0, 0.0, 600.0);
         let world = w.world_ray(from, -Vec3::Z, 1000.0).expect("the cube");
         assert!(world < 600.0 - 250.0, "the cube's top stops it: {world}");
