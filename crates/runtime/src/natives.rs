@@ -854,7 +854,6 @@ fn function(class: &str, name: &str) -> Option<Native> {
     Some(match (class, name) {
         ("Topic", "Add") => crate::dialogue::topic_add,
         ("TopicInfo", "GetOwningQuest") => crate::dialogue::info_owning_quest,
-        ("ObjectReference", "Say") => crate::dialogue::say,
         ("Actor", "IsInDialogueWithPlayer") => crate::dialogue::is_in_dialogue_with_player,
         ("Form", "GetFormID") => get_form_id,
         ("Form", "HasKeyword") => has_keyword,
@@ -935,5 +934,6 @@ pub(crate) fn register(vm: &mut Vm, shared: &Shared) {
         }
     }
     crate::sound::register_latent(vm, shared);
+    crate::dialogue::register_latent(vm, shared);
     crate::anim_events::register_latent(vm, shared);
 }

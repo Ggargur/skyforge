@@ -388,7 +388,7 @@ fn the_full_save_reads_back_whole() {
 }
 
 /// (header length, header fingerprint, body length, body fingerprint)
-const GOLDEN: (usize, u64, usize, u64) = (76, 0x8df3_55d0_7578_60a8, 959, 0xbb01_596e_530c_52f7);
+const GOLDEN: (usize, u64, usize, u64) = (76, 0x8df3_55d0_7578_60a8, 960, 0xf272_bc1f_ee99_52ae);
 
 // --------------------------------------------------- the table itself
 

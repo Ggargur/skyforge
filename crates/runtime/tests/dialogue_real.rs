@@ -60,11 +60,18 @@ fn vfs(dir: &Path) -> Vfs {
 }
 
 fn new_game() -> Option<Game> {
+    new_game_with(|_| MASTERS.iter().map(|m| (*m).to_owned()).collect())
+}
+
+/// A new game over the plugins `plugins` names (given the data folder).
+fn new_game_with(plugins: impl Fn(&Path) -> Vec<String>) -> Option<Game> {
     let Some(dir) = std::env::var_os("SKYRIM_DATA").map(PathBuf::from) else {
         eprintln!("SKYRIM_DATA not set; skipping");
         return None;
     };
-    let world = Arc::new(World::open(&dir, &MASTERS).expect("world"));
+    let names = plugins(&dir);
+    let refs: Vec<&str> = names.iter().map(String::as_str).collect();
+    let world = Arc::new(World::open(&dir, &refs).expect("world"));
     let vfs = Arc::new(vfs(&dir));
     let mut tables = HashMap::new();
     for (i, name) in MASTERS.iter().enumerate() {
@@ -348,4 +355,114 @@ fn a_vanilla_end_fragment_sets_its_quests_stage() {
         g.edid(topic)
     );
     assert!(after > before, "the end fragment set no stage");
+}
+
+/// The first greeting of every kind of speaker is cheap: the index and
+/// every response a greeting walks were read before the conversation.
+#[test]
+#[ignore = "needs SKYRIM_DATA"]
+fn first_greetings_are_fast() {
+    // The masters and every Creation Club plugin: what a player's load
+    // order is like.
+    let Some(mut g) = new_game_with(|dir| {
+        let mut all: Vec<String> = MASTERS.iter().map(|m| (*m).to_owned()).collect();
+        let mut cc: Vec<String> = std::fs::read_dir(dir)
+            .expect("data")
+            .filter_map(|e| e.ok()?.file_name().into_string().ok())
+            .filter(|n| n.to_ascii_lowercase().starts_with("cc"))
+            .filter(|n| n.ends_with(".esm") || n.ends_with(".esl"))
+            .collect();
+        cc.sort_by_key(|n| (n.ends_with(".esl"), n.to_ascii_lowercase()));
+        all.extend(cc);
+        all
+    }) else {
+        return;
+    };
+    let mut seen = std::collections::HashSet::new();
+    let mut times = Vec::new();
+    let mut cold_times = Vec::new();
+    let mut prepare_times = Vec::new();
+    for r in g.world.ids_with_signature(*b"ACHR") {
+        if times.len() >= 60 {
+            break;
+        }
+        let base = g
+            .world
+            .with_record(r, |info, body| {
+                Subrecords::new(body.data())
+                    .filter_map(Result::ok)
+                    .find(|s| s.signature.0 == *b"NAME")
+                    .and_then(|s| <[u8; 4]>::try_from(s.data).ok())
+                    .and_then(|b| {
+                        sky_records::FormRef(u32::from_le_bytes(b))
+                            .resolve(g.world.load_order(), info.plugin)
+                            .ok()
+                    })
+            })
+            .and_then(Result::ok)
+            .flatten();
+        let Some(base) = base else { continue };
+        if !seen.insert(base) {
+            continue;
+        }
+        // Cold: the speaker was never looked at.
+        let t = Instant::now();
+        let lines = g.rt.dialogue_start(r);
+        let topics = g.rt.dialogue_topics(r);
+        let cold = t.elapsed();
+        g.rt.dialogue_close(r);
+        // Prepared, as when the crosshair rests on the actor.
+        let t = Instant::now();
+        g.rt.dialogue_prepare(r);
+        let prepare = t.elapsed();
+        let t = Instant::now();
+        let lines_p = g.rt.dialogue_start(r);
+        let topics_p = g.rt.dialogue_topics(r);
+        let warm = t.elapsed();
+        g.rt.dialogue_close(r);
+        eprintln!(
+            "{:08x}: cold {cold:?}, prepare {prepare:?}, prepared {warm:?} ({} lines, {} topics)",
+            r.local_id(),
+            lines.len(),
+            topics.len()
+        );
+        // The cache only skips what could not have been said.
+        assert_eq!(lines.is_empty(), lines_p.is_empty(), "{r:?} greeting");
+        assert_eq!(topics.len(), topics_p.len(), "{r:?} topics");
+        cold_times.push(cold);
+        prepare_times.push(prepare);
+        times.push(warm);
+    }
+    assert!(times.len() >= 20, "only {} speakers found", times.len());
+    cold_times.sort();
+    prepare_times.sort();
+    times.sort();
+    let (cold, warm, prep) = (
+        cold_times[cold_times.len() / 2],
+        times[times.len() / 2],
+        prepare_times[prepare_times.len() / 2],
+    );
+    eprintln!(
+        "median: cold {cold:?}, prepared {warm:?}, prepare {prep:?}; worst: cold {:?}, prepared {:?}, prepare {:?}",
+        cold_times.last(),
+        times.last(),
+        prepare_times.last()
+    );
+    // Generous bounds for a release build on a busy machine: the first
+    // greeting on the frame must stay well under a frame's worth of work,
+    // and preparing (off the frame, while the crosshair rests) is bounded.
+    assert!(
+        warm <= cold,
+        "prepared median {warm:?} is not under the cold median {cold:?}"
+    );
+    assert!(
+        *times.last().unwrap() < Duration::from_millis(40),
+        "worst prepared greeting {:?}",
+        times.last()
+    );
+    assert!(
+        *prepare_times.last().unwrap() < Duration::from_millis(250),
+        "worst prepare {:?}",
+        prepare_times.last()
+    );
 }

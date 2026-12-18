@@ -1371,3 +1371,31 @@ fn a_play_animation_and_wait_returns_false_after_a_load() {
         Some(Value::Bool(false))
     ));
 }
+
+#[test]
+fn a_say_waiting_for_its_line_goes_on_after_a_load() {
+    let world = world_of(vec![("Test.esm", plugin())]);
+    let (mut rt, _) = runtime_over(world.clone());
+    rt.start_new_game().expect("startup");
+    rt.run_ops(1_000_000);
+    // Any form stands in for the topic: the host was never asked for the
+    // line, so the call is still waiting when the game is saved.
+    let id = rt.vm_mut().call_method(
+        ObjRef::new(form_handle(gid(BOSS)), "Actor"),
+        "Say",
+        vec![
+            Value::Object(ObjRef::new(form_handle(gid(BOSS)), "Topic")),
+            Value::None,
+            Value::Bool(false),
+        ],
+    );
+    rt.run_ops(1000);
+    assert_eq!(rt.vm().stack_status(id), Some(StackStatus::Suspended));
+    let bytes = sky_save::write(&save_of(&mut rt), world.load_order());
+    let (back, _) = sky_save::read(&bytes, world.load_order()).expect("read");
+    assert_eq!(back.runtime.say_waiting, [id.0]);
+    let (mut copy, _) = runtime_over(world);
+    copy.restore(&back.runtime);
+    copy.run_ops(1000);
+    assert!(matches!(copy.vm_mut().take_result(id), Some(Value::None)));
+}

@@ -560,6 +560,67 @@ fn an_alias_puts_its_reference_in_the_alias_factions_while_the_quest_runs() {
     assert_eq!(texts(&rt.dialogue_start(own(GUARD))), ["Move along."]);
 }
 
+/// What the two speakers say and list, in a fixed order.
+fn answers(rt: &mut Runtime) -> Vec<Vec<String>> {
+    let mut out = Vec::new();
+    for speaker in [KEEPER, GUARD] {
+        out.push(texts(&rt.dialogue_start(own(speaker))));
+        out.push(list(rt, speaker));
+        rt.dialogue_close(own(speaker));
+    }
+    out
+}
+
+#[test]
+fn a_prepared_speaker_answers_as_one_that_is_not_and_the_state_still_counts() {
+    let (mut plain, _) = booted();
+    let (mut ready, _) = booted();
+    ready.dialogue_prepare(own(KEEPER));
+    ready.dialogue_prepare(own(GUARD));
+    // Preparing twice, or an actor that is no speaker, changes nothing.
+    ready.dialogue_prepare(own(KEEPER));
+    ready.dialogue_prepare(own(Q_TOWN));
+    assert_eq!(answers(&mut ready), answers(&mut plain));
+    assert_eq!(
+        texts(&ready.dialogue_start(own(KEEPER))),
+        ["Welcome to the inn."]
+    );
+    // What the speaker's fixed traits cannot rule out is read from the
+    // game as it is now: the staff quest's faction makes the keeper say
+    // another hello after it was prepared.
+    assert!(ready.start_quest(own(Q_STAFF)));
+    ready.run_ops(1_000_000);
+    assert_eq!(texts(&ready.dialogue_start(own(KEEPER))), ["Staff only."]);
+    assert_eq!(texts(&ready.dialogue_start(own(GUARD))), ["Move along."]);
+}
+
+/// A script waiting for a line it asked for when the game is saved goes on
+/// when the save loads (the line is not said again).
+#[test]
+fn a_say_waiting_when_the_game_is_saved_goes_on_after_the_load() {
+    let (mut rt, _) = booted();
+    let hidden = ObjRef::new(form_handle(own(T_HIDDEN)), "Topic");
+    let id = rt.vm_mut().call_method(
+        ObjRef::new(form_handle(own(GUARD)), "Actor"),
+        "Say",
+        vec![Value::Object(hidden), Value::None, Value::Bool(false)],
+    );
+    rt.run_ops(1_000_000);
+    assert_eq!(
+        rt.vm().stack_status(id),
+        Some(sky_papyrus::StackStatus::Suspended)
+    );
+    let snap = rt.snapshot();
+    assert_eq!(snap.say_waiting, [id.0]);
+    let (mut copy, _) = fresh();
+    copy.restore(&snap);
+    copy.run_ops(1_000_000);
+    assert!(matches!(copy.vm_mut().take_result(id), Some(Value::None)));
+    assert!(copy.snapshot().say_waiting.is_empty());
+    // The request nobody took is not replayed.
+    assert!(copy.take_say_requests().is_empty());
+}
+
 #[test]
 fn the_list_holds_top_level_topics_with_a_valid_response_by_priority() {
     let (mut rt, _) = booted();
@@ -736,22 +797,54 @@ fn topic_add_say_and_is_in_dialogue_with_player() {
     call(&mut rt, hidden.clone(), "Add", vec![]);
     assert_eq!(list(&mut rt, KEEPER), ["Rumours?", "A room?", "A secret."]);
 
-    // Say: the host gets the response the actor gives for the topic.
-    call(
-        &mut rt,
+    // Say: the host gets the response the actor gives for the topic, and
+    // the script waits until the line is over.
+    let id = rt.vm_mut().call_method(
         actor(GUARD),
         "Say",
         vec![Value::Object(hidden), Value::None, Value::Bool(false)],
     );
+    rt.run_ops(1_000_000);
+    assert_eq!(
+        rt.vm().stack_status(id),
+        Some(sky_papyrus::StackStatus::Suspended),
+        "Say waits for the line"
+    );
     let said = rt.take_say_requests();
-    assert_eq!(texts(&said), ["Shh."]);
-    assert_eq!(said[0].speaker, own(GUARD));
+    assert_eq!(said.len(), 1);
+    assert_eq!(texts(&said[0].lines), ["Shh."]);
+    assert_eq!(said[0].lines[0].speaker, own(GUARD));
     assert!(rt.take_say_requests().is_empty());
+    assert_eq!(
+        rt.vm().stack_status(id),
+        Some(sky_papyrus::StackStatus::Suspended)
+    );
+    assert!(rt.say_finished(said[0].id));
+    rt.run_ops(1_000_000);
+    assert!(matches!(rt.vm_mut().take_result(id), Some(Value::None)));
+    assert!(!rt.say_finished(said[0].id), "a request finishes once");
     // A scripted line leaves the player's list alone.
     assert_eq!(list(&mut rt, KEEPER), ["Rumours?", "A room?", "A secret."]);
     rt.dialogue_end(own(KEEPER));
     assert!(!talking(&mut rt, KEEPER));
     assert_eq!(sky_runtime::summarize_log(&log.entries()).errors, 0);
+}
+
+/// A `Say` for a topic the speaker has no response to returns at once: the
+/// host has nothing to report.
+#[test]
+fn saying_a_topic_without_a_response_does_not_wait() {
+    let (mut rt, _) = booted();
+    let id = rt.vm_mut().call_method(
+        ObjRef::new(form_handle(own(GUARD)), "Actor"),
+        "Say",
+        // The goodbye topic of the keeper's quest is not one the guard has
+        // a response to (and a missing topic is none at all).
+        vec![Value::None, Value::None, Value::Bool(false)],
+    );
+    rt.run_ops(1_000_000);
+    assert!(matches!(rt.vm_mut().take_result(id), Some(Value::None)));
+    assert!(rt.take_say_requests().is_empty());
 }
 
 #[test]
