@@ -9,7 +9,7 @@
 //! * tells the world when the game shows or hides a cell
 //!   ([`Runtime::cell_shown`], [`Runtime::cell_hidden`]); a cell hidden
 //!   is *cleared* when it had hostile actors and all of them were dead
-//!   (an enemy by [`State::actor_reaction`] towards the player: the
+//!   (an enemy of the player by the actors' factions: the
 //!   factions' reactions; TODO(unverified): the original flags the
 //!   location as cleared by its own rules),
 //! * drops what it worked out from the old level of a reference that
