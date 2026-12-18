@@ -88,7 +88,9 @@ use sky_render::{
 use sky_ui::UiGpu;
 use sky_vfs::Vfs;
 use winit::application::ApplicationHandler;
-use winit::event::{DeviceEvent, DeviceId, ElementState, MouseButton, WindowEvent};
+use winit::event::{
+    DeviceEvent, DeviceId, ElementState, MouseButton, MouseScrollDelta, WindowEvent,
+};
 use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoop};
 use winit::keyboard::{KeyCode, PhysicalKey};
 use winit::window::{Window, WindowId};
@@ -219,10 +221,15 @@ struct Args {
     /// through one fades out while the destination loads.
     #[arg(long)]
     no_prefetch: bool,
-    /// Start in third person (F switches): the player's body is drawn,
-    /// played by its own behavior graph.
+    /// Start in third person (F switches, as does the mouse wheel): the
+    /// player's body is drawn, played by its own behavior graph. First
+    /// person is the default, as in the game.
     #[arg(long)]
     third_person: bool,
+    /// The third-person camera's zoom at the start: 0 nearest, 1
+    /// farthest.
+    #[arg(long, default_value_t = 0.5)]
+    camera_zoom: f32,
     /// Start flying instead of walking (N toggles).
     #[arg(long)]
     fly: bool,
@@ -397,6 +404,12 @@ struct Args {
     /// screenshots of the crafting menu).
     #[arg(long, value_parser = parse_hex)]
     craft: Option<u32>,
+    /// Take a marker of this furniture reference (a chair, a bed, a
+    /// woodchopping block) once its cell's furniture is known: its form
+    /// id in hex, 0 for the nearest chair (for smoke runs and
+    /// screenshots of the player's furniture).
+    #[arg(long, value_parser = parse_hex)]
+    sit: Option<u32>,
     /// Read this book (a `BOOK`, given when the player has none) from
     /// the inventory once the scripts and menus are up: its form id in
     /// hex, as `--talk-to` (for smoke runs and screenshots).
@@ -901,6 +914,7 @@ impl App {
             wind: view.grass_wind,
             ..Default::default()
         });
+        gfx.renderer.set_view_model_fov(Some(view.view_model_fov));
         // Never blocks: uploads whatever finished loading since last frame.
         scene.set_animation_view(Some(view.eye));
         scene.set_animation_time(view.anim_time);
@@ -1073,6 +1087,14 @@ impl ApplicationHandler for App {
                         _ => PointerButton::Other,
                     },
                     pressed: state == ElementState::Pressed,
+                });
+            }
+            WindowEvent::MouseWheel { delta, .. } => {
+                self.input.pointer.push(Pointer::Wheel {
+                    notches: match delta {
+                        MouseScrollDelta::LineDelta(_, y) => y,
+                        MouseScrollDelta::PixelDelta(p) => p.y as f32 / 40.0,
+                    },
                 });
             }
             WindowEvent::RedrawRequested => {
@@ -1264,6 +1286,7 @@ fn main() -> Result<()> {
             .and_then(|p| Some(Vec3::new(*p.first()?, *p.get(1)?, *p.get(2)?))),
         fly: args.fly,
         third_person: args.third_person,
+        camera_zoom: args.camera_zoom,
         lod: !args.no_lod,
         audio: Some(Box::new(move |vfs: &Arc<Vfs>| {
             let engine = Engine::new(
@@ -1338,6 +1361,7 @@ fn main() -> Result<()> {
         lockpick: args.lockpick.map(form_id),
         craft: args.craft.map(form_id),
         read: args.read.map(form_id),
+        sit: args.sit.map(form_id),
     };
     let game = match vfs {
         Some(vfs) => Game::Meshes(MeshView {

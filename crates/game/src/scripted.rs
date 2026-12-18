@@ -64,6 +64,9 @@ pub struct Script {
     pub lockpick: Option<GlobalFormId>,
     pub craft: Option<GlobalFormId>,
     pub read: Option<GlobalFormId>,
+    /// `--sit`: the player takes a marker of this furniture reference
+    /// (0: the nearest chair).
+    pub sit: Option<GlobalFormId>,
 }
 
 /// A script being played into a [`Session`].
@@ -122,6 +125,9 @@ impl ScriptedInput {
         }
         if let Some((edid, _)) = s.weather_to.take_if(|(_, at)| frame >= *at) {
             session.set_weather(&edid);
+        }
+        if let Some(furniture) = s.sit.take() {
+            session.sit(furniture);
         }
         // The rest needs the menus, the scripts or both.
         let menus = session.has_menus();

@@ -978,6 +978,9 @@ pub struct AiDriver {
     sleepers: HashSet<GlobalFormId>,
     /// The player's own graph, when it has one ([`crate::player_graph`]).
     player: Option<PlayerGraph>,
+    /// The player's first person graph (the view model's), told what the
+    /// third-person one is; its events and root motion are not used.
+    view_graph: Option<PlayerGraph>,
     /// The graphs the runtime was told of (actors, and the player under
     /// its reference), by the project they play.
     graphs_told: HashMap<GlobalFormId, usize>,
@@ -1019,6 +1022,7 @@ impl AiDriver {
             door_use: DoorUse::default(),
             sleepers: HashSet::new(),
             player: None,
+            view_graph: None,
             graphs_told: HashMap::new(),
             graph_events: HashMap::new(),
             anim_events: Vec::new(),
@@ -1035,20 +1039,114 @@ impl AiDriver {
         self.player.as_ref()
     }
 
+    /// Plays the first person view model through `graph`, or not.
+    pub fn set_view_graph(&mut self, graph: Option<PlayerGraph>) {
+        self.view_graph = graph;
+    }
+
+    /// The player's first person graph, when it has one.
+    pub fn view_graph(&self) -> Option<&PlayerGraph> {
+        self.view_graph.as_ref()
+    }
+
+    /// The player's graphs: its own, then the view model's.
+    fn player_graphs(&mut self) -> impl Iterator<Item = &mut PlayerGraph> {
+        self.player.iter_mut().chain(self.view_graph.iter_mut())
+    }
+
     /// Sends the graph events the fights owe ([`crate::combat::Combat::send_pending`]):
     /// the player's (`shoutStart`, `shoutRelease`) to its own graph.
     fn send_pending(&mut self, player: GlobalFormId) {
         for event in self.combat.take_owed_events(player) {
-            if let Some(g) = self.player.as_mut() {
+            for g in self.player_graphs() {
                 g.send_event(event);
             }
         }
         self.combat.send_pending(&mut self.animators);
     }
 
+    /// The player (`player`, its reference) at `from` takes a marker of
+    /// the furniture `furniture` ([`crate::player_furniture`]): the
+    /// nearest free one, reserved for it; its graph is told the idles
+    /// the idle tree picks for it. `None`: no marker to take, or the one
+    /// to take is out of [`crate::player_furniture::SEAT_REACH`].
+    pub fn player_take_seat(
+        &mut self,
+        player: GlobalFormId,
+        furniture: GlobalFormId,
+        from: Vec3,
+    ) -> Option<crate::player_furniture::PlayerSeat> {
+        use crate::player_furniture::{PlayerSeat, choose_marker};
+        let set = &self.ai.furniture;
+        let f = set.get(furniture)?;
+        let index = choose_marker(f, from, |i| {
+            set.user(sky_ai::furniture::Seat {
+                furniture,
+                marker: i,
+            })
+            .is_none_or(|u| u == player)
+        })?;
+        let seat = PlayerSeat::of(f, index)?;
+        if !crate::player_furniture::within_reach(seat.marker.at, from) {
+            return None;
+        }
+        let ask = FurnitureAsk {
+            actor: player,
+            furniture,
+            keywords: f.keywords.clone(),
+            anim_type: seat.pose.0.animation_type(),
+            entry: seat.pose.1.bit(),
+            child: false,
+        };
+        if !self.ai.furniture.reserve(seat.seat, player) {
+            return None;
+        }
+        if let (Some(tree), Some(g)) = (self.idles.as_deref(), self.player.as_mut()) {
+            let behavior = project_behavior(g.project());
+            let events = tree
+                .furniture_events(&behavior, &ask)
+                .and_then(|(enter, exit)| {
+                    let p = g.project();
+                    let instant = tree
+                        .instant_event(&behavior, &ask)
+                        .filter(|e| p.event(e).is_some());
+                    (p.event(&enter).is_some() && p.event(&exit).is_some()).then_some(
+                        crate::animation::PoseEvents {
+                            enter,
+                            exit,
+                            instant,
+                        },
+                    )
+                });
+            g.set_pose_events(events);
+        }
+        Some(seat)
+    }
+
+    /// The furniture with a free chair marker nearest `from` (within
+    /// 2048 units), for `--sit 0`.
+    pub fn nearest_chair(&self, player: GlobalFormId, from: Vec3) -> Option<GlobalFormId> {
+        self.ai
+            .furniture
+            .nearest_free(
+                player,
+                from,
+                crate::player_furniture::SEAT_REACH,
+                from,
+                None,
+                |_, m| m.kind == MarkerUse::Sit,
+            )
+            .map(|s| s.furniture)
+    }
+
+    /// The player lets go of the marker it holds.
+    pub fn player_leave_seat(&mut self, player: GlobalFormId) {
+        self.ai.furniture.release(player);
+    }
+
     /// Something the player did, for its graph.
     pub fn player_act(&mut self, act: PlayerAct) {
-        if let Some(g) = self.player.as_mut() {
+        for g in self.player_graphs() {
             g.act(act);
         }
     }
@@ -1064,6 +1162,10 @@ impl AiDriver {
         dt: f32,
         footstep_actor: GlobalFormId,
     ) -> Offset {
+        if let Some(v) = self.view_graph.as_mut() {
+            v.update(frame, dt);
+            v.take_root_motion();
+        }
         let Some(g) = self.player.as_mut() else {
             return Offset::ZERO;
         };
@@ -1142,7 +1244,7 @@ impl AiDriver {
         for req in rt.take_animation_requests() {
             let sky_runtime::AnimationRequest::Event { reference, event } = req;
             if reference == player {
-                if let Some(g) = self.player.as_mut() {
+                for g in self.player_graphs() {
                     g.send_event(&event);
                 }
             } else if let Some(a) = self.animators.get_mut(&reference) {

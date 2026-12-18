@@ -6,6 +6,7 @@ use std::time::{Duration, Instant};
 
 use sky_runtime::DefaultAction;
 
+use super::furniture::SIT_WAIT;
 use super::{ScriptState, Session};
 use crate::audio::AudioOut;
 use crate::boot::spawn_boot;
@@ -168,7 +169,10 @@ impl<A: AudioOut> Session<A> {
                         DefaultAction::Locked { .. } => self.lock_activation = Some(a.target),
                         // A workbench: its crafting menu (its type and
                         // keywords pick the recipes).
-                        DefaultAction::UseFurniture => self.bench_activation = Some(a.target),
+                        DefaultAction::UseFurniture => {
+                            self.bench_activation = Some(a.target);
+                            self.furniture.sit_request = Some((a.target, SIT_WAIT));
+                        }
                         _ => {}
                     }
                 }

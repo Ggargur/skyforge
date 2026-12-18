@@ -36,6 +36,7 @@ impl<A: AudioOut> Session<A> {
     /// moves the camera).
     pub(super) fn arrive(&mut self, a: Arrival) {
         let autosave = self.saves.flow.arrived();
+        self.forget_furniture();
         self.camera.position = a.spawn.position;
         self.camera.yaw = a.spawn.yaw;
         if self.rig.mode() == Mode::Walk {

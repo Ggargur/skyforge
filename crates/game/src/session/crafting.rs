@@ -122,6 +122,9 @@ impl<A: AudioOut> Session<A> {
         if closed {
             eprintln!("crafting: closed");
             self.crafting = None;
+            // Leaving the menu leaves the bench: the exit plays.
+            self.furniture.sit_request = None;
+            self.stand_up();
         }
     }
 

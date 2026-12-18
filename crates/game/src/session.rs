@@ -8,7 +8,7 @@
 //! Systems that arrive later or that a flag turns off (the scripts, the
 //! AI, audio, the menus, the names, the sky) are optional inside it.
 //!
-//! The viewer binary keeps the window, the GPU, the [`Scene`] and drawing.
+//! The viewer binary keeps the window, the GPU, the `Scene` and drawing.
 //! It lends the scene to the session each frame as a [`SceneSink`], with
 //! the renderer as a [`RenderSink`], and draws what [`Session::step`]
 //! returns as a [`FrameView`]. A test drives the same step with a
@@ -33,6 +33,7 @@ mod ai;
 mod audio;
 mod books;
 mod crafting;
+mod furniture;
 mod input;
 mod items;
 mod saving;
@@ -187,6 +188,9 @@ pub struct SessionConfig<A: AudioOut> {
     /// Start flying instead of walking.
     pub fly: bool,
     pub third_person: bool,
+    /// The third-person camera's zoom at the start: 0 nearest, 1
+    /// farthest ([`crate::view::View::zoom`]).
+    pub camera_zoom: f32,
     /// Distant LOD (off with `--no-lod`).
     pub lod: bool,
     /// The sound output; `None` runs without sound.
@@ -225,6 +229,7 @@ impl<A: AudioOut> Default for SessionConfig<A> {
             start_pos: None,
             fly: false,
             third_person: false,
+            camera_zoom: crate::view::View::default().zoom,
             lod: true,
             audio: None,
             ui: UiConfig::default(),
@@ -285,6 +290,9 @@ pub struct FrameView {
     pub grass_wind: f32,
     /// The player asked to quit.
     pub quit: bool,
+    /// The view model's vertical field of view, in radians (the first
+    /// person arms are drawn with their own).
+    pub view_model_fov: f32,
 }
 
 impl FrameView {
@@ -301,6 +309,7 @@ impl FrameView {
             prompt: None,
             grass_wind: 1.0,
             quit: false,
+            view_model_fov: crate::view::vertical_fov(crate::view::DEFAULT_VIEW_MODEL_FOV),
         }
     }
 }
@@ -375,8 +384,14 @@ pub struct Session<A: AudioOut> {
     torch: bool,
     /// The player sneaks (as the fight has it).
     sneaking: bool,
-    /// Third person (F): the camera looks at the player's body.
-    third_person: bool,
+    /// First or third person (F, the mouse wheel), and the zoom
+    /// ([`crate::view`]).
+    view: crate::view::View,
+    /// The third-person camera's and the view model's settings.
+    camera_settings: crate::view::CameraSettings,
+    /// The furniture the player asked for, is on or gets up from
+    /// ([`crate::player_furniture`]).
+    furniture: crate::player_furniture::PlayerFurniture,
     /// Walking instead of running (Caps Lock).
     walk_toggle: bool,
     /// The collision world and the walking player.
@@ -711,7 +726,12 @@ impl<A: AudioOut> Session<A> {
             jump: false,
             torch: false,
             sneaking: false,
-            third_person: config.third_person,
+            view: crate::view::View {
+                third_person: config.third_person,
+                zoom: crate::view::clamp_zoom(config.camera_zoom),
+            },
+            camera_settings: crate::view::CameraSettings::default(),
+            furniture: Default::default(),
             walk_toggle: false,
             rig,
             travel,

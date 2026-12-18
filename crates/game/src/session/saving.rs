@@ -215,6 +215,8 @@ impl<A: AudioOut> Session<A> {
         self.close_book(scene);
         self.lock_activation = None;
         self.bench_activation = None;
+        // The furniture too: the player is not on the old game's chair.
+        self.forget_furniture();
         if self.crafting.take().is_some()
             && let Some(menu) = self.ui.as_mut().and_then(|u| u.crafting())
         {

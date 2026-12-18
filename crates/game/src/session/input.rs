@@ -47,6 +47,9 @@ pub enum Pointer {
     },
     /// The mouse moved (raw, for looking around).
     Motion { dx: f32, dy: f32 },
+    /// The wheel turned by this many notches (positive: away from the
+    /// user, toward the player).
+    Wheel { notches: f32 },
 }
 
 /// What the player did since the last frame, in the order a frame takes
@@ -159,6 +162,16 @@ impl<A: AudioOut> Session<A> {
                     self.looking = pressed;
                 }
             }
+            Pointer::Wheel { notches } => {
+                // A menu keeps the wheel.
+                if !self.ui.as_ref().is_some_and(UiLayer::wants_input) {
+                    let was = self.view.third_person;
+                    self.view.wheel(notches, self.camera_settings.zoom_step);
+                    if was != self.view.third_person {
+                        self.log_view();
+                    }
+                }
+            }
             Pointer::Motion { dx, dy } => {
                 // The lockpicking menu turns the pick with the mouse.
                 if let Some(menu) = self
@@ -239,13 +252,12 @@ impl<A: AudioOut> Session<A> {
     /// Moves the camera: the walking player through the collision world,
     /// or the free camera while flying (the world still steps).
     pub(super) fn move_player(&mut self, dt: f32) {
-        let rig = &mut self.rig;
-        if rig.mode() == Mode::Fly {
+        if self.rig.mode() == Mode::Fly {
             self.camera.update(&self.input, dt);
-            rig.frame(&sky_physics::MoveInput::default(), dt, true);
+            self.rig.frame(&sky_physics::MoveInput::default(), dt, true);
             return;
         }
-        let feet = rig.player().feet();
+        let feet = self.rig.player().feet();
         let waiting = self.travel.is_waiting();
         let ready = !waiting
             && self
@@ -258,7 +270,7 @@ impl<A: AudioOut> Session<A> {
             input.gait = sky_physics::Gait::Walk;
         }
         if jump
-            && rig.player().grounded()
+            && self.rig.player().grounded()
             && let Some(ai) = self.ai.as_mut()
         {
             ai.driver.player_act(crate::player_graph::PlayerAct::Jump);
@@ -276,17 +288,18 @@ impl<A: AudioOut> Session<A> {
             // A body does not walk.
             input = sky_physics::MoveInput::default();
         }
+        self.furniture_step(feet, &mut input, jump);
         // A killmove's victim stands where the pair puts it, facing its
         // killer, and does not move.
         let held = self.ai.as_ref().and_then(|a| a.player_held());
         if let Some((feet, yaw)) = held {
             input = sky_physics::MoveInput::default();
-            if rig.player().feet().distance(feet) > 1.0 {
-                rig.hold_at(feet);
+            if self.rig.player().feet().distance(feet) > 1.0 {
+                self.rig.hold_at(feet);
             }
             self.camera.yaw = yaw;
         }
-        let at = rig.frame(&input, dt, ready);
+        let at = self.rig.frame(&input, dt, ready);
         self.camera.position = at + Vec3::Z * EYE_HEIGHT;
     }
 
