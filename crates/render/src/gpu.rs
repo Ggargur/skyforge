@@ -155,6 +155,12 @@ pub struct Renderer {
     material_layout: wgpu::BindGroupLayout,
     frame_buffer: wgpu::Buffer,
     frame_group: wgpu::BindGroup,
+    /// The view model's frame uniform (its own projection).
+    view_model_buffer: wgpu::Buffer,
+    view_model_group: wgpu::BindGroup,
+    /// The view model's vertical field of view (radians); `None`: the
+    /// camera's.
+    view_model_fov: Option<f32>,
     pipelines: HashMap<PipelineKey, wgpu::RenderPipeline>,
     /// GPU skinning: pipelines, layout, bone palette and instances.
     skinned: SkinnedPass,
@@ -560,6 +566,20 @@ impl Renderer {
                 resource: frame_buffer.as_entire_binding(),
             }],
         });
+        let view_model_buffer = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("view model frame"),
+            size: size_of::<FrameUniform>() as u64,
+            usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+        let view_model_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("view model frame"),
+            layout: &frame_layout,
+            entries: &[wgpu::BindGroupEntry {
+                binding: 0,
+                resource: view_model_buffer.as_entire_binding(),
+            }],
+        });
         let fallbacks = Fallbacks {
             white: solid_texture(&device, &queue, [255; 4]),
             grey: solid_texture(&device, &queue, [128, 128, 128, 255]),
@@ -590,6 +610,9 @@ impl Renderer {
             material_layout,
             frame_buffer,
             frame_group,
+            view_model_buffer,
+            view_model_group,
+            view_model_fov: None,
             pipelines: HashMap::new(),
             skinned,
             samplers: HashMap::new(),
@@ -616,6 +639,12 @@ impl Renderer {
             usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
             mapped_at_creation: false,
         })
+    }
+
+    /// The vertical field of view (radians) the view model
+    /// ([`FramePlan::view_model`]) is drawn with; `None`: the camera's.
+    pub fn set_view_model_fov(&mut self, fov_y: Option<f32>) {
+        self.view_model_fov = fov_y;
     }
 
     /// Format render targets must have.
@@ -1128,6 +1157,43 @@ impl Renderer {
         }
     }
 
+    /// Draws skinned batches (the skinned pipelines' instances and
+    /// palette are bound here).
+    fn draw_skinned(
+        &self,
+        pass: &mut wgpu::RenderPass<'_>,
+        batches: &[crate::batch::SkinnedBatch],
+    ) {
+        if batches.is_empty() {
+            return;
+        }
+        pass.set_bind_group(2, &self.skinned.palette_group, &[]);
+        pass.set_vertex_buffer(1, self.skinned.instances.slice(..));
+        for b in batches {
+            let (Some(mesh), Some(mat)) = (
+                self.meshes.get(b.mesh.0 as usize).and_then(Option::as_ref),
+                self.material(b.material),
+            ) else {
+                continue;
+            };
+            let (Some(skin), Some(pipe)) = (
+                mesh.skin.as_ref(),
+                self.skinned.pipelines.get(&mat.material.pipeline_key()),
+            ) else {
+                continue;
+            };
+            pass.set_pipeline(pipe);
+            pass.set_bind_group(1, &mat.bind_group, &[]);
+            pass.set_vertex_buffer(0, mesh.vertices.slice(..));
+            pass.set_vertex_buffer(2, skin.slice(..));
+            pass.set_index_buffer(mesh.indices.slice(..), mesh.format);
+            for r in &b.ranges {
+                let r = r.start.min(mesh.index_count)..r.end.min(mesh.index_count);
+                pass.draw_indexed(r, 0, b.instance..b.instance + 1);
+            }
+        }
+    }
+
     fn depth_view(&mut self, w: u32, h: u32) -> wgpu::TextureView {
         if let Some((v, dw, dh)) = &self.depth
             && (*dw, *dh) == (w, h)
@@ -1196,7 +1262,14 @@ impl Renderer {
             .map(|b| (b.mesh, b.instances.clone(), b.water))
             .collect();
         // Make sure every pipeline exists before the pass borrows `self`.
-        for b in plan.opaque.iter().chain(&plan.blended) {
+        let vm = &plan.view_model;
+        for b in plan
+            .opaque
+            .iter()
+            .chain(&plan.blended)
+            .chain(&vm.opaque)
+            .chain(&vm.blended)
+        {
             if let Some(m) = self.material(b.material)
                 && m.material.shading != crate::material::Shading::Water
             {
@@ -1204,7 +1277,7 @@ impl Renderer {
                 self.pipeline(key);
             }
         }
-        for b in &plan.skinned {
+        for b in plan.skinned.iter().chain(&vm.skinned) {
             if let Some(m) = self.material(b.material) {
                 let key = m.material.pipeline_key();
                 self.skinned_pipeline(key);
@@ -1277,33 +1350,7 @@ impl Renderer {
             // Opaque and alpha-tested first, then skinned actors, then
             // blended far to near (after the water when it shows).
             self.draw_batches(&mut pass, &plan.opaque);
-            if !plan.skinned.is_empty() {
-                pass.set_bind_group(2, &self.skinned.palette_group, &[]);
-                pass.set_vertex_buffer(1, self.skinned.instances.slice(..));
-                for b in &plan.skinned {
-                    let (Some(mesh), Some(mat)) = (
-                        self.meshes.get(b.mesh.0 as usize).and_then(Option::as_ref),
-                        self.material(b.material),
-                    ) else {
-                        continue;
-                    };
-                    let (Some(skin), Some(pipe)) = (
-                        mesh.skin.as_ref(),
-                        self.skinned.pipelines.get(&mat.material.pipeline_key()),
-                    ) else {
-                        continue;
-                    };
-                    pass.set_pipeline(pipe);
-                    pass.set_bind_group(1, &mat.bind_group, &[]);
-                    pass.set_vertex_buffer(0, mesh.vertices.slice(..));
-                    pass.set_vertex_buffer(2, skin.slice(..));
-                    pass.set_index_buffer(mesh.indices.slice(..), mesh.format);
-                    for r in &b.ranges {
-                        let r = r.start.min(mesh.index_count)..r.end.min(mesh.index_count);
-                        pass.draw_indexed(r, 0, b.instance..b.instance + 1);
-                    }
-                }
-            }
+            self.draw_skinned(&mut pass, &plan.skinned);
             self.grass.draw(&mut pass);
             if scene_view.is_none() {
                 pass.set_vertex_buffer(1, self.instance_buffer.slice(..));
@@ -1371,6 +1418,50 @@ impl Renderer {
             pass.set_vertex_buffer(1, self.instance_buffer.slice(..));
             self.draw_batches(&mut pass, &plan.blended);
             self.precipitation.draw(&mut pass);
+        }
+        if !vm.is_empty() {
+            // The view model: its own projection, over a cleared depth
+            // buffer, so the world never covers it.
+            let vm_camera = FlyCamera {
+                fov_y: self.view_model_fov.unwrap_or(camera.fov_y),
+                ..*camera
+            };
+            let frame = lighting.uniform(
+                vm_camera.view_projection(aspect),
+                camera.position,
+                self.space,
+            );
+            self.queue
+                .write_buffer(&self.view_model_buffer, 0, bytemuck::bytes_of(&frame));
+            let mut pass = enc.begin_render_pass(&wgpu::RenderPassDescriptor {
+                label: Some("view model"),
+                color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                    view: target,
+                    depth_slice: None,
+                    resolve_target: None,
+                    ops: wgpu::Operations {
+                        load: wgpu::LoadOp::Load,
+                        store: wgpu::StoreOp::Store,
+                    },
+                })],
+                depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
+                    view: &depth,
+                    depth_ops: Some(wgpu::Operations {
+                        load: wgpu::LoadOp::Clear(0.0),
+                        store: wgpu::StoreOp::Store,
+                    }),
+                    stencil_ops: None,
+                }),
+                timestamp_writes: None,
+                occlusion_query_set: None,
+                multiview_mask: None,
+            });
+            pass.set_bind_group(0, &self.view_model_group, &[]);
+            pass.set_vertex_buffer(1, self.instance_buffer.slice(..));
+            self.draw_batches(&mut pass, &vm.opaque);
+            self.draw_skinned(&mut pass, &vm.skinned);
+            pass.set_vertex_buffer(1, self.instance_buffer.slice(..));
+            self.draw_batches(&mut pass, &vm.blended);
         }
         self.queue.submit([enc.finish()]);
     }

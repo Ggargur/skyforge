@@ -403,6 +403,17 @@ skirt at (16771, -11943) disappears into the tundra grass; the road at
 in cell (3, -2) the pale `RiverbedEdge` decals along the banks end in
 cut edges.
 
+## The view model
+
+The first person view model (an actor whose recipe has `view_model`; see
+[Actors](actors.md#first-and-third-person)) is planned apart from the
+world (`FramePlan::view_model`) and drawn last, in its own pass: the
+depth buffer is cleared, and a second frame uniform carries the same eye
+with the view model's field of view (`Renderer::set_view_model_fov`). Its
+weapon and skinned shapes are drawn there only, so the world never covers
+the arms and they never go into a wall. One actor at a time is the view
+model.
+
 ## Distant LOD
 
 Beyond the loaded cells, exteriors draw the game's own LOD files. `--no-lod`

@@ -41,6 +41,7 @@ fn addon(slots: u32, race: GlobalFormId, model: &str) -> Form {
         race: Some(race),
         additional_races: Vec::new(),
         models: [Some(format!("meshes/{model}_1.nif")), None],
+        first_person: [Some(format!("meshes/1st{model}_1.nif")), None],
         weight_slider: [true, false],
         priority: [0; 2],
         alternate: Default::default(),
@@ -271,6 +272,7 @@ fn addons_match_the_race_then_the_armor_race() {
         race: Some(IMPERIAL),
         additional_races: vec![NORD],
         models: [Some("meshes/boots_nord.nif".into()), None],
+        first_person: [None, None],
         weight_slider: [false; 2],
         priority: [0; 2],
         alternate: Default::default(),
@@ -1104,6 +1106,7 @@ fn overlapping_addons_of_one_armor_keep_the_higher_priority() {
             race: Some(NORD),
             additional_races: Vec::new(),
             models: [Some(format!("meshes/{model}.nif")), None],
+            first_person: [None, None],
             weight_slider: [false; 2],
             priority,
             alternate: Default::default(),
@@ -1515,4 +1518,83 @@ fn a_style_that_allows_dual_wielding_takes_a_second_one_handed_weapon() {
             .left
             .is_none()
     );
+}
+
+/// The player's own equipment stands in for its outfit and inventory:
+/// what it wears is drawn, and hides the slots it covers.
+#[test]
+fn a_worn_list_replaces_the_outfit_and_hides_its_slots() {
+    let mut db = world();
+    armor(&mut db, 0x200, slot(32), "cuirass", 2500, 100);
+    armor(&mut db, 0x210, slot(31), "helmet", 1500, 60);
+    db.0.insert(id(0x300), Form::Outfit(vec![id(0x200)]));
+    set_npc(&mut db, |n| n.outfit = Some(id(0x300)));
+    let opts = AppearanceOptions {
+        worn: Some(vec![id(0x210)]),
+        ..AppearanceOptions::default()
+    };
+    let a = resolve_appearance_with(&db, id(0x100), 0, &opts).unwrap();
+    assert_eq!(
+        models(&a),
+        [
+            "meshes/helmet_1.nif",
+            "meshes/body_1.nif",
+            "meshes/hands_1.nif",
+            "meshes/feet_1.nif",
+            "meshes/head100.nif"
+        ],
+        "the outfit's cuirass is not worn: the naked body shows"
+    );
+    assert_eq!(a.parts[1].hidden_slots, slot(31));
+    assert_eq!(a.parts[4].hidden_slots, slot(31), "hair under the helmet");
+    assert_eq!(a.armor.len(), 1);
+    // Nothing worn: naked.
+    let naked = AppearanceOptions {
+        worn: Some(Vec::new()),
+        ..AppearanceOptions::default()
+    };
+    let a = resolve_appearance_with(&db, id(0x100), 0, &naked).unwrap();
+    assert!(models(&a).contains(&"meshes/body_1.nif"));
+    assert!(a.armor.is_empty());
+}
+
+/// First person: the `_1stperson` skeleton and behavior, every addon's
+/// first-person model (`MOD4`/`MOD5`), no head; an addon without a
+/// first-person model is not drawn.
+#[test]
+fn first_person_draws_the_addons_first_person_models_without_a_head() {
+    let mut db = world();
+    armor(&mut db, 0x200, slot(33), "gauntlets", 500, 10);
+    armor(&mut db, 0x210, slot(31), "helmet", 500, 10);
+    armor(&mut db, 0x220, slot(36), "ring", 500, 10);
+    for aa in [FEET_AA, id(0x211), id(0x221)] {
+        if let Some(Form::Addon(a)) = db.0.get_mut(&aa) {
+            a.first_person = [None, None];
+        }
+    }
+    let opts = AppearanceOptions {
+        worn: Some(vec![id(0x200), id(0x210), id(0x220)]),
+        first_person: true,
+    };
+    let a = resolve_appearance_with(&db, id(0x100), 0, &opts).unwrap();
+    assert_eq!(a.skeleton, FIRST_PERSON_SKELETON);
+    assert_eq!(a.behavior.as_deref(), Some(FIRST_PERSON_BEHAVIOR));
+    assert_eq!(
+        models(&a),
+        [
+            "meshes/1stgauntlets_1.nif",
+            "meshes/ring_1.nif",
+            "meshes/1stbody_1.nif"
+        ],
+        "the gauntlets cover the hands; a ring without a first-person model \
+         wears its third-person one, the helmet and the skin's feet are not \
+         drawn"
+    );
+    assert!(a.parts.iter().all(|p| p.kind != PartKind::Head));
+    assert_eq!(a.parts[2].hidden_slots, slot(31) | slot(33) | slot(36));
+    // A female with no first-person model of her own wears the male one.
+    set_npc(&mut db, |n| n.female = true);
+    let a = resolve_appearance_with(&db, id(0x100), 0, &opts).unwrap();
+    assert_eq!(a.skeleton, FIRST_PERSON_SKELETON);
+    assert_eq!(a.parts[0].model, "meshes/1stgauntlets_1.nif");
 }

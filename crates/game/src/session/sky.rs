@@ -294,16 +294,24 @@ impl<A: AudioOut> Session<A> {
             prompt: self.prompt.clone(),
             grass_wind: self.sky.as_ref().map_or(1.0, Sky::grass_wind),
             quit: self.quit,
+            view_model_fov: crate::view::vertical_fov(self.camera_settings.view_model_fov),
         }
     }
 
-    /// Third person: the view from behind the body; the player's eye
-    /// (what it aims, hears and activates from) stays where it is.
+    /// Third person: the view from behind the body, stopped by walls; the
+    /// player's eye (what it aims, hears and activates from) stays where
+    /// it is. On furniture the view is third person whatever the key.
     fn view_camera(&self) -> FlyCamera {
-        if self.third_person && self.rig.mode() == Mode::Walk {
-            crate::player_body::third_person_camera(
+        if (self.view.third_person || self.furniture.busy()) && self.rig.mode() == Mode::Walk {
+            let rig = &self.rig;
+            let wall = |from: Vec3, dir: Vec3, max: f32| rig.world.camera_ray(from, dir, max);
+            crate::view::third_person_camera(
                 &self.camera,
                 self.camera.position - Vec3::Z * EYE_HEIGHT,
+                &self.camera_settings,
+                self.view.zoom,
+                self.turn.drawn(),
+                &wall,
             )
         } else {
             self.camera

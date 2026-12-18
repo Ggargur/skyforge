@@ -127,6 +127,12 @@ pub trait SceneSink {
     /// Nothing by default.
     fn set_actor_weapon_drawn(&mut self, _key: &str, _hand: Option<u8>) {}
 
+    /// The model-space transform of the node `name` of the actor `key`
+    /// as its clip has it now. `None` by default.
+    fn actor_node(&self, _key: &str, _name: &str) -> Option<Mat4> {
+        None
+    }
+
     /// Whether an actor is drawn under `key` (added and not removed).
     /// `false` by default.
     fn has_actor(&self, _key: &str) -> bool {
@@ -395,6 +401,10 @@ impl SceneSink for Scene {
 
     fn set_actor_weapon_drawn(&mut self, key: &str, hand: Option<u8>) {
         Scene::set_actor_weapon_drawn(self, key, hand);
+    }
+
+    fn actor_node(&self, key: &str, name: &str) -> Option<Mat4> {
+        Scene::actor_node(self, key, name)
     }
 
     fn has_actor(&self, key: &str) -> bool {

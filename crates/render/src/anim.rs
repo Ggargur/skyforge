@@ -85,10 +85,13 @@ impl RigProject {
     }
 }
 
-/// The heaviest clip of a project's graph at rest, third person.
+/// The heaviest clip of a project's graph at rest: third person, or
+/// first person for the first person project (its rig under
+/// `_1stperson`).
 pub fn rest_clip(p: &Project) -> Option<u32> {
     let mut a = Instance::new(p);
-    a.set_named(p, "i1stPerson", 0.0);
+    let first = p.rig_path().to_ascii_lowercase().contains("_1stperson");
+    a.set_named(p, "i1stPerson", f32::from(u8::from(first)));
     a.update(p, 0.0).first().map(|c| c.animation)
 }
 

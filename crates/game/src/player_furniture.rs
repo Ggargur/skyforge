@@ -1,0 +1,209 @@
+//! The player's furniture: activating a chair, a bed, a crafting station
+//! or a woodchopping block takes one of its markers, and the player's
+//! graph plays the enter, the idle and, when the player gets up, the exit
+//! (the same clips the NPCs play: the idle tree's `ActionActivate` picks,
+//! [`crate::idles`], else the table of [`crate::animation`]).
+//!
+//! The marker taken is the free one whose entry point is nearest the
+//! player ([`choose_marker`]); it is reserved for the player so no NPC
+//! takes it. The player's feet go onto the marker and it faces the
+//! marker's heading; moving, jumping or activating again gets it up
+//! ([`wants_up`]). The scripts hear what the graph raises while it is
+//! seated (a woodchopping block's `ResourceFurnitureScript` registers for
+//! the player's `AddToInventory`, which the chopping clip raises).
+//!
+//! Unverified: the game walks the player to the entry point first and
+//! plays the enter from there; here it goes onto the marker at once and
+//! the enter clip plays in place. The game also turns to third person on
+//! some furniture only; here the body is shown on all of it.
+
+use glam::Vec3;
+use sky_ai::furniture::{Furniture, Marker, Seat};
+use sky_loadorder::GlobalFormId;
+
+use crate::animation::Pose;
+
+/// The marker the player is on.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct PlayerSeat {
+    pub seat: Seat,
+    pub marker: Marker,
+    /// What the graph is told (the use, the side, a bedroll).
+    pub pose: Pose,
+}
+
+impl PlayerSeat {
+    /// The seat of `f`'s marker `index` (when it has one).
+    pub fn of(f: &Furniture, index: u8) -> Option<PlayerSeat> {
+        let marker = *f.markers.get(usize::from(index))?;
+        Some(PlayerSeat {
+            seat: Seat {
+                furniture: f.reference,
+                marker: index,
+            },
+            marker,
+            pose: (marker.kind, marker.side, f.bedroll),
+        })
+    }
+}
+
+/// The free marker of `f` (`free` says which are) whose entry point is
+/// nearest `from`; idle markers (standing) are not furniture to use.
+pub fn choose_marker(f: &Furniture, from: Vec3, free: impl Fn(u8) -> bool) -> Option<u8> {
+    f.markers
+        .iter()
+        .enumerate()
+        .filter(|(_, m)| m.kind != sky_ai::furniture::MarkerUse::Stand)
+        .filter_map(|(i, m)| Some((u8::try_from(i).ok()?, m)))
+        .filter(|(i, _)| free(*i))
+        .min_by(|a, b| {
+            a.1.entry
+                .distance_squared(from)
+                .total_cmp(&b.1.entry.distance_squared(from))
+        })
+        .map(|(i, _)| i)
+}
+
+/// How far from the player's feet a marker may be to be taken: the
+/// radius `--sit 0` looks for a chair in, and far past any activation's
+/// reach, so a request left over from elsewhere (another cell, another
+/// game) never puts the player on a marker it cannot see.
+///
+/// Unverified: the game has no such limit; it walks the player to the
+/// furniture it activated.
+pub const SEAT_REACH: f32 = 2048.0;
+
+/// Whether a marker at `at` is within [`SEAT_REACH`] of the player's feet.
+pub fn within_reach(at: Vec3, feet: Vec3) -> bool {
+    at.distance_squared(feet) <= SEAT_REACH * SEAT_REACH
+}
+
+/// The player's furniture state: a marker asked for, the marker it is on,
+/// and whether it is getting up.
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+pub struct PlayerFurniture {
+    /// Furniture the player activated, to take a marker of, and the
+    /// frames left to wait for its cell's furniture to be read.
+    pub sit_request: Option<(GlobalFormId, u32)>,
+    /// The marker the player is on.
+    pub seated: Option<PlayerSeat>,
+    /// Getting up: the player is held until the exit clip ends.
+    pub getting_up: bool,
+}
+
+impl PlayerFurniture {
+    /// Whether the body is on (or getting off) a marker.
+    pub fn busy(&self) -> bool {
+        self.seated.is_some() || self.getting_up
+    }
+
+    /// Forgets the furniture: the player was moved away from it (a load,
+    /// a door, a scripted move) or died. Returns the seat it was on, to
+    /// release.
+    pub fn forget(&mut self) -> Option<Seat> {
+        let seat = self.seated.map(|s| s.seat);
+        *self = PlayerFurniture::default();
+        seat
+    }
+}
+
+/// Whether the player gets up: it moves, jumps or activates again.
+/// `settled`: it was already seated when the frame began; the frame that
+/// seats it (a key still held from the walk to the chair) does not get
+/// it up.
+pub fn wants_up(settled: bool, moving: bool, jump: bool, activate: bool) -> bool {
+    settled && (moving || jump || activate)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use sky_ai::furniture::{MarkerUse, Side};
+
+    fn bench() -> Furniture {
+        Furniture {
+            reference: GlobalFormId(0x500),
+            markers: vec![
+                Marker::new(Vec3::new(0.0, 0.0, 0.0), 0.0, MarkerUse::Sit, Side::Front),
+                Marker::new(Vec3::new(100.0, 0.0, 0.0), 0.0, MarkerUse::Sit, Side::Front),
+                Marker::new(
+                    Vec3::new(50.0, 0.0, 0.0),
+                    0.0,
+                    MarkerUse::Stand,
+                    Side::Front,
+                ),
+            ],
+            bedroll: false,
+            keywords: Vec::new(),
+            wait: 0.0,
+        }
+    }
+
+    #[test]
+    fn the_nearest_free_marker_is_taken() {
+        let f = bench();
+        let near_second = Vec3::new(160.0, 0.0, 0.0);
+        assert_eq!(choose_marker(&f, near_second, |_| true), Some(1));
+        assert_eq!(
+            choose_marker(&f, near_second, |i| i != 1),
+            Some(0),
+            "the other one when taken"
+        );
+        assert_eq!(choose_marker(&f, Vec3::ZERO, |_| false), None);
+        // An idle marker is never chosen, however near.
+        let mut idle = bench();
+        idle.markers.clear();
+        idle.markers
+            .push(Marker::new(Vec3::ZERO, 0.0, MarkerUse::Stand, Side::Front));
+        assert_eq!(choose_marker(&idle, Vec3::ZERO, |_| true), None);
+    }
+
+    #[test]
+    fn a_seat_tells_the_graph_its_use_side_and_bedroll() {
+        let mut f = bench();
+        f.bedroll = true;
+        f.markers[1] = Marker::new(Vec3::X, 1.0, MarkerUse::Sleep, Side::Left);
+        let s = PlayerSeat::of(&f, 1).expect("seat");
+        assert_eq!(s.pose, (MarkerUse::Sleep, Side::Left, true));
+        assert_eq!(s.seat.furniture, GlobalFormId(0x500));
+        assert_eq!(s.marker.at, Vec3::X);
+        assert!(PlayerSeat::of(&f, 9).is_none());
+        assert!(wants_up(true, true, false, false) && !wants_up(true, false, false, false));
+        assert!(
+            !wants_up(false, true, true, true),
+            "the frame that seats it does not get it up"
+        );
+    }
+
+    #[test]
+    fn moving_away_or_dying_forgets_the_furniture() {
+        let f = bench();
+        let seat = PlayerSeat::of(&f, 0).expect("seat");
+        let mut state = PlayerFurniture {
+            sit_request: Some((GlobalFormId(0x600), 30)),
+            seated: Some(seat),
+            getting_up: false,
+        };
+        assert!(state.busy());
+        assert_eq!(state.forget(), Some(seat.seat));
+        assert_eq!(state, PlayerFurniture::default());
+        assert!(!state.busy());
+        // Getting up holds no seat (it was released) but is forgotten too.
+        let mut up = PlayerFurniture {
+            getting_up: true,
+            ..PlayerFurniture::default()
+        };
+        assert!(up.busy());
+        assert_eq!(up.forget(), None);
+        assert!(!up.getting_up);
+    }
+
+    #[test]
+    fn a_marker_out_of_reach_is_not_taken() {
+        let feet = Vec3::new(10.0, 20.0, 0.0);
+        assert!(within_reach(feet + Vec3::X * 100.0, feet));
+        assert!(within_reach(feet + Vec3::Y * SEAT_REACH, feet));
+        assert!(!within_reach(feet + Vec3::Z * (SEAT_REACH + 1.0), feet));
+        assert!(!within_reach(Vec3::new(40_000.0, -9_000.0, 0.0), feet));
+    }
+}

@@ -358,3 +358,84 @@ fn a_woodchopping_block_gives_firewood_on_the_player_s_chop_events() {
         "still registered after getting up"
     );
 }
+
+/// The player on a woodchopping block: the idle tree's enter idle for the
+/// block's keywords plays through the player's own graph, whose chopping
+/// clip raises `AddToInventory` (what `ResourceFurnitureScript` gives
+/// firewood for), and the exit takes it out again.
+#[test]
+#[ignore = "needs SKYRIM_DATA"]
+fn the_player_s_graph_chops_wood_on_a_woodchopping_block() {
+    use sky_ai::furniture::{MarkerUse, Side};
+    use sky_game::animation::PoseEvents;
+    use sky_game::idles::{FurnitureAsk, IdleTree, project_behavior};
+    let Some((project, _)) = male() else { return };
+    let dir = data().expect("data");
+    let world = World::open(&dir, &["Skyrim.esm", "Update.esm"]).expect("world");
+    let tree = IdleTree::read(&world);
+    let block = world
+        .ids_with_signature(*b"FURN")
+        .into_iter()
+        .find(|&f| edid(&world, f).eq_ignore_ascii_case("WoodChoppingBlock"))
+        .expect("WoodChoppingBlock");
+    let keywords = sky_game::furniture::FurnitureRecord::read(&world, block)
+        .expect("a FURN")
+        .keywords;
+    let behavior = project_behavior(&project);
+    let mut picked = None;
+    'find: for anim_type in [1u16, 4, 2] {
+        for side in [Side::Front, Side::Left, Side::Right, Side::Behind] {
+            let ask = FurnitureAsk {
+                actor: GlobalFormId::new(0, 0x14),
+                furniture: block,
+                keywords: keywords.clone(),
+                anim_type,
+                entry: side.bit(),
+                child: false,
+            };
+            if let Some(e) = tree.furniture_events(&behavior, &ask) {
+                picked = Some((anim_type, side, e));
+                break 'find;
+            }
+        }
+    }
+    let (anim_type, side, (enter, exit)) = picked.expect("the idle tree's woodchopping idles");
+    println!("type {anim_type} {side:?}: {enter} / {exit}");
+    let mut g = PlayerGraph::new(Arc::clone(&project));
+    let pose = (
+        MarkerUse::from_animation_type(anim_type).expect("use"),
+        side,
+        false,
+    );
+    let mut f = PlayerFrame {
+        grounded: true,
+        ..PlayerFrame::default()
+    };
+    for _ in 0..10 {
+        g.update(&f, DT);
+    }
+    g.set_pose_events(Some(PoseEvents {
+        enter,
+        exit,
+        instant: None,
+    }));
+    f.pose = Some(pose);
+    let mut raised = Vec::new();
+    for _ in 0..(20.0 / DT) as usize {
+        g.update(&f, DT);
+        raised.extend(g.raised_events().map(str::to_owned));
+    }
+    println!("states: {:?}", g.states());
+    println!("raised: {raised:?}");
+    let chops = raised.iter().filter(|e| *e == "AddToInventory").count();
+    assert!(chops > 0, "no AddToInventory in 20 s: {raised:?}");
+    // Getting up.
+    f.pose = None;
+    let mut up = Vec::new();
+    for _ in 0..(8.0 / DT) as usize {
+        g.update(&f, DT);
+        up.extend(g.raised_events().map(str::to_owned));
+    }
+    println!("getting up: {up:?}");
+    assert!(!g.busy(), "still getting up after 8 s");
+}

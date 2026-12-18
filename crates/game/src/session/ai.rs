@@ -87,7 +87,18 @@ pub(super) struct PlayerBodyView {
     pub(super) shown: Option<Option<crate::combat::Gear>>,
     pub(super) scale: f32,
     pub(super) last_feet: Option<Vec3>,
+    /// The first person project and skeleton's camera node being read,
+    /// and the gear the view model in the scene was made with.
+    pub(super) view_loading: Option<Receiver<ViewModelAssets>>,
+    pub(super) view_tried: bool,
+    pub(super) view_shown: Option<Option<crate::combat::Gear>>,
+    /// The first person skeleton's camera node at rest (model space).
+    pub(super) view_camera: Vec3,
 }
+
+/// What the view model needs read: the first person project and its
+/// skeleton's camera node at rest.
+type ViewModelAssets = Option<(Arc<sky_hkx::graph::Project>, Vec3)>;
 
 /// The sound, spray and blood of each blow that landed: its impact
 /// (`crate::impacts`) from what struck and what was struck, placed at
@@ -184,6 +195,7 @@ fn blow_effects<A: AudioOut>(
 
 impl<A: AudioOut> Session<A> {
     pub(super) fn start_ai(&mut self, physics: PhysicsData) {
+        self.camera_settings = crate::view::CameraSettings::read(&self.world);
         if !self.ai_on {
             return;
         }
@@ -207,7 +219,10 @@ impl<A: AudioOut> Session<A> {
     }
 
     pub(super) fn update_player_body(&mut self, dt: f32, scene: &mut dyn SceneSink) {
-        use crate::player_body::{PLAYER_KEY, PLAYER_REF, hands, player_appearance};
+        use crate::player_body::{
+            PLAYER_KEY, PLAYER_REF, VIEW_MODEL_KEY, first_person_appearance, hands,
+            player_appearance,
+        };
         use crate::player_graph::{PlayerFrame, PlayerGraph};
         let Some(ai) = self.ai.as_mut() else {
             return;
@@ -249,15 +264,63 @@ impl<A: AudioOut> Session<A> {
                 None => {}
             }
         }
+        if ai.driver.view_graph().is_none() {
+            let body = &mut self.player_body;
+            match body.view_loading.as_ref().map(Receiver::try_recv) {
+                Some(Ok(Some((project, camera)))) => {
+                    eprintln!(
+                        "player: first person plays {} ({} animations)",
+                        project.character.behavior,
+                        project.character.animations.len()
+                    );
+                    body.view_camera = camera;
+                    ai.driver
+                        .set_view_graph(Some(PlayerGraph::first_person(project)));
+                    body.view_loading = None;
+                }
+                Some(Ok(None) | Err(std::sync::mpsc::TryRecvError::Disconnected)) => {
+                    eprintln!("player: the first person project could not be read");
+                    body.view_loading = None;
+                }
+                Some(Err(std::sync::mpsc::TryRecvError::Empty)) => {}
+                None if !body.view_tried => {
+                    body.view_tried = true;
+                    let source = crate::animation::vfs_projects(Arc::clone(vfs));
+                    let vfs = Arc::clone(vfs);
+                    let (tx, rx) = std::sync::mpsc::channel();
+                    std::thread::spawn(move || {
+                        let project = source(sky_world::actors::FIRST_PERSON_BEHAVIOR);
+                        let camera = vfs
+                            .read(sky_world::actors::FIRST_PERSON_SKELETON)
+                            .ok()
+                            .and_then(|b| sky_render::skin::Skeleton::from_nif_bytes(&b).ok())
+                            .and_then(|s| s.bones.get(crate::player_body::CAMERA_NODE).copied())
+                            .map_or(Vec3::ZERO, |m| m.w_axis.truncate());
+                        let _ = tx.send(project.map(|p| (p, camera)));
+                    });
+                    body.view_loading = Some(rx);
+                }
+                None => {}
+            }
+        }
         let walking = rig.mode() == Mode::Walk;
-        let feet = self.camera.position - Vec3::Z * EYE_HEIGHT;
-        let yaw = self.camera.yaw;
+        // On furniture: on its marker, facing its heading.
+        let (feet, yaw) = match self.furniture.seated {
+            Some(s) => (s.marker.at, s.marker.yaw),
+            None => (self.camera.position - Vec3::Z * EYE_HEIGHT, self.camera.yaw),
+        };
         let speed = match self.player_body.last_feet.replace(feet) {
             Some(l) if dt > 0.0 && walking => (feet - l).truncate().length() / dt,
             _ => 0.0,
         };
         let ranged = gear.as_ref().is_some_and(|g| g.ranged.is_some());
-        let spells = [HAND_RIGHT, HAND_LEFT].map(|h| ai.player_casting(h).is_some());
+        // A spell in a hand (equipped, or being cast) raises the magic
+        // hands, not the fists.
+        let rt = self.scripts.as_ref().and_then(|s| s.host.runtime());
+        let spells = [HAND_RIGHT, HAND_LEFT].map(|h| {
+            ai.player_casting(h).is_some()
+                || rt.is_some_and(|rt| rt.equipped_spell(me, h).is_some())
+        });
         let frame = PlayerFrame {
             feet,
             yaw,
@@ -269,7 +332,7 @@ impl<A: AudioOut> Session<A> {
                 .turn
                 .drawn()
                 .then(|| hands(gear.as_ref(), ranged, spells)),
-            pose: None,
+            pose: self.furniture.seated.map(|s| s.pose),
         };
         let step = ai
             .driver
@@ -278,32 +341,82 @@ impl<A: AudioOut> Session<A> {
             let to_world = glam::Quat::from_rotation_z(yaw - std::f32::consts::FRAC_PI_2);
             rig.shove(to_world * step.at);
         }
-        let show = self.third_person && walking && ai.driver.player_graph().is_some();
-        if !show {
-            if self.player_body.shown.take().is_some() {
+        let drawn_hand = self.turn.drawn().then_some(u8::from(ranged));
+        // Third person: the body where the player stands. On furniture
+        // the body is shown whatever the view.
+        let third = self.view.third_person || self.furniture.busy();
+        let show = third && walking && ai.driver.player_graph().is_some();
+        if show {
+            let place = |scale: f32| crate::ai::actor_matrix(feet, yaw, scale);
+            if self.player_body.shown.as_ref() != Some(&gear) || !scene.has_actor(PLAYER_KEY) {
                 scene.retain_instances(&mut |k, _| k != PLAYER_KEY);
+                if let Some(a) = player_appearance(world, gear.as_ref()) {
+                    self.player_body.scale = a.height;
+                    scene.add_instances(vec![Instance {
+                        model: PLAYER_KEY.to_owned(),
+                        transform: place(a.height),
+                        actor: Some(Arc::new(crate::adapt::actor_recipe(&a))),
+                        emittance: None,
+                        alternate: None,
+                        water: None,
+                    }]);
+                }
+                self.player_body.shown = Some(gear.clone());
             }
-            return;
-        }
-        let place = |scale: f32| crate::ai::actor_matrix(feet, yaw, scale);
-        if self.player_body.shown.as_ref() != Some(&gear) || !scene.has_actor(PLAYER_KEY) {
+            let mix = ai.driver.player_graph().map(PlayerGraph::mix);
+            scene.set_actor_motion(PLAYER_KEY, place(self.player_body.scale), mix);
+            scene.set_actor_weapon_drawn(PLAYER_KEY, drawn_hand);
+        } else if self.player_body.shown.take().is_some() {
             scene.retain_instances(&mut |k, _| k != PLAYER_KEY);
-            if let Some(a) = player_appearance(world, gear.as_ref()) {
-                self.player_body.scale = a.height;
-                scene.add_instances(vec![Instance {
-                    model: PLAYER_KEY.to_owned(),
-                    transform: place(a.height),
-                    actor: Some(Arc::new(crate::adapt::actor_recipe(&a))),
-                    emittance: None,
-                    alternate: None,
-                    water: None,
-                }]);
-            }
-            self.player_body.shown = Some(gear.clone());
         }
-        let mix = ai.driver.player_graph().map(PlayerGraph::mix);
-        scene.set_actor_motion(PLAYER_KEY, place(self.player_body.scale), mix);
-        scene.set_actor_weapon_drawn(PLAYER_KEY, self.turn.drawn().then_some(u8::from(ranged)));
+        // First person: the view model on the eye (not while seated: the
+        // game turns to the third-person body then).
+        let first = !third && walking && ai.driver.view_graph().is_some();
+        if first {
+            // The camera node as the clip playing has it (as at rest
+            // until the view model is posed).
+            let camera = scene
+                .actor_node(VIEW_MODEL_KEY, crate::player_body::CAMERA_NODE)
+                .map_or(self.player_body.view_camera, |m| m.w_axis.truncate());
+            let place = crate::player_body::view_model_matrix(
+                self.camera.position,
+                yaw,
+                self.camera.pitch,
+                camera,
+            );
+            if self.player_body.view_shown.as_ref() != Some(&gear)
+                || !scene.has_actor(VIEW_MODEL_KEY)
+            {
+                scene.retain_instances(&mut |k, _| k != VIEW_MODEL_KEY);
+                if let Some(a) = first_person_appearance(world, gear.as_ref()) {
+                    eprintln!(
+                        "player: first person view model: {}",
+                        a.parts
+                            .iter()
+                            .map(|p| p.model.as_str())
+                            .collect::<Vec<_>>()
+                            .join(", ")
+                    );
+                    scene.add_instances(vec![Instance {
+                        model: VIEW_MODEL_KEY.to_owned(),
+                        transform: place,
+                        actor: Some(Arc::new(sky_render::ActorRecipe {
+                            view_model: true,
+                            ..crate::adapt::actor_recipe(&a)
+                        })),
+                        emittance: None,
+                        alternate: None,
+                        water: None,
+                    }]);
+                }
+                self.player_body.view_shown = Some(gear.clone());
+            }
+            let mix = ai.driver.view_graph().map(PlayerGraph::mix);
+            scene.set_actor_motion(VIEW_MODEL_KEY, place, mix);
+            scene.set_actor_weapon_drawn(VIEW_MODEL_KEY, drawn_hand);
+        } else if self.player_body.view_shown.take().is_some() {
+            scene.retain_instances(&mut |k, _| k != VIEW_MODEL_KEY);
+        }
     }
 
     /// One frame of the actors' AI: the shown cells' actors move in the
@@ -408,6 +521,11 @@ impl<A: AudioOut> Session<A> {
         if o.halts_input() {
             self.input = MoveInput::default();
         }
+        if o.died {
+            // A body leaves its chair.
+            self.furniture.forget();
+            ai.driver.player_leave_seat(rt.player());
+        }
         // The blows: their sprays and blood, and the push a killing one
         // gives its corpse.
         {
@@ -474,11 +592,8 @@ impl<A: AudioOut> Session<A> {
                 }
                 Act::Jump => self.jump = true,
                 Act::View => {
-                    self.third_person = !self.third_person;
-                    eprintln!(
-                        "view: {} person",
-                        if self.third_person { "third" } else { "first" }
-                    );
+                    self.view.toggle();
+                    self.log_view();
                 }
                 _ => {}
             }
