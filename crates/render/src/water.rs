@@ -97,7 +97,7 @@ pub const WATER_INDEX: f32 = 1.33;
 
 /// Reflectance at normal incidence between air and water,
 /// ((n - 1) / (n + 1))^2.
-const AIR_WATER_F0: f32 = 0.02;
+pub const AIR_WATER_F0: f32 = 0.02;
 
 /// The under-water fog (`WATR` `DNAM` 140, 144, 148).
 #[derive(Debug, Clone, Copy, PartialEq)]

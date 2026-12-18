@@ -1,5 +1,6 @@
 //! GPU side: device setup, pipelines, resource uploads and frame drawing.
 
+use glam::Vec3;
 use std::collections::HashMap;
 use std::sync::Arc;
 
@@ -183,6 +184,8 @@ pub struct Renderer {
     sky: sky_pass::SkyPass,
     /// Water planes and meshes, drawn after everything opaque.
     water: water_pass::WaterPass,
+    /// The colour grade of an image space (under water).
+    grade: grade_pass::GradePass,
     /// Distant LOD shapes, drawn after the landscape.
     lod: lod_pass::LodPass,
     /// Landscape grass, drawn after the opaque meshes.
@@ -593,6 +596,7 @@ impl Renderer {
         let terrain = terrain::TerrainPass::new(&device, &frame_layout);
         let sky = sky_pass::SkyPass::new(&device, &frame_layout, color_format);
         let water = water_pass::WaterPass::new(&device, &frame_layout);
+        let grade = grade_pass::GradePass::new(&device);
         let lod = lod_pass::LodPass::new(&device, &frame_layout, &fallbacks.grey);
         let grass = grass_pass::GrassPass::new(&device, &frame_layout);
         let precipitation = precipitation_pass::PrecipitationPass::new(&device, &frame_layout);
@@ -628,6 +632,7 @@ impl Renderer {
             terrain,
             sky,
             water,
+            grade,
             lod,
             grass,
             precipitation,
@@ -1194,7 +1199,37 @@ impl Renderer {
         clear: wgpu::Color,
     ) {
         let aspect = w as f32 / h.max(1) as f32;
-        let frame = lighting.uniform(camera.view_projection(aspect), camera.position, self.space);
+        // The eye under water: the water's under-water fog replaces the
+        // frame's, the frame clears to its far colour, the water's image
+        // space grades the result, and the related waters follow.
+        let night = self.sky_is_night();
+        let sub = self.water_submersion(camera.position, night);
+        let under = sub.and_then(|s| Some((Arc::clone(self.water_style_at(s.under)?), s.surface)));
+        let under_lighting;
+        let (lighting, clear, surface) = match &under {
+            Some((style, surface)) => {
+                let multiplier = self.sky_colors().map_or(Vec3::ONE, |s| s.water_multiplier);
+                let fog = style.under_water_fog(multiplier);
+                let c = self.space.color(fog.clear_color());
+                under_lighting = Lighting {
+                    fog: Some(fog),
+                    ..lighting.clone()
+                };
+                let clear = wgpu::Color {
+                    r: f64::from(c.x),
+                    g: f64::from(c.y),
+                    b: f64::from(c.z),
+                    a: 1.0,
+                };
+                (&under_lighting, clear, Some(*surface))
+            }
+            None => (lighting, clear, None),
+        };
+        let mut frame =
+            lighting.uniform(camera.view_projection(aspect), camera.position, self.space);
+        if let Some(z) = surface {
+            frame = frame.under_water(z);
+        }
         self.queue
             .write_buffer(&self.frame_buffer, 0, bytemuck::bytes_of(&frame));
         let need = plan.instances.len() as u64;
@@ -1275,6 +1310,18 @@ impl Renderer {
         // With water the opaque scene goes to a texture the water pass
         // samples (refraction, reflections) and copies into the target.
         let scene_view = water_on.then(|| self.water_scene_view()).flatten();
+        // A grade: the frame goes to a texture and is copied to `target`
+        // graded at the end.
+        let grade = under
+            .as_ref()
+            .and_then(|(style, _)| style.image_space)
+            .filter(|g| !g.is_identity());
+        let grade_view = grade.map(|_| {
+            self.grade
+                .frame_view(&self.device, self.color_format, (w, h))
+        });
+        let final_target = target;
+        let target = grade_view.as_ref().unwrap_or(final_target);
         let main_target = scene_view.as_ref().unwrap_or(target);
         let depth = self.depth_view(w, h);
         let mut enc = self
@@ -1390,11 +1437,14 @@ impl Renderer {
                 fov_y: self.view_model_fov.unwrap_or(camera.fov_y),
                 ..*camera
             };
-            let frame = lighting.uniform(
+            let mut frame = lighting.uniform(
                 vm_camera.view_projection(aspect),
                 camera.position,
                 self.space,
             );
+            if let Some(z) = surface {
+                frame = frame.under_water(z);
+            }
             self.queue
                 .write_buffer(&self.view_model_buffer, 0, bytemuck::bytes_of(&frame));
             let mut pass = enc.begin_render_pass(&wgpu::RenderPassDescriptor {
@@ -1426,6 +1476,17 @@ impl Renderer {
             self.draw_skinned(&mut pass, &vm.skinned);
             pass.set_vertex_buffer(1, self.instance_buffer.slice(..));
             self.draw_batches(&mut pass, &vm.blended);
+        }
+        if let Some(g) = &grade {
+            self.grade.draw(
+                &self.device,
+                &self.queue,
+                &mut enc,
+                final_target,
+                self.color_format,
+                self.space,
+                g,
+            );
         }
         self.queue.submit([enc.finish()]);
     }
