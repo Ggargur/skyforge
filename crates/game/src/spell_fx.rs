@@ -1,0 +1,595 @@
+//! The spell effects drawn in play: the casting art on the hands of
+//! those charging or holding a spell (and the stream of a flame or beam
+//! held), the missiles of spells in flight, the explosions where they go
+//! off, and on whom a spell reaches its hit art and the membrane of its
+//! hit shader ([`crate::spell_art`]). The scene plays the models
+//! ([`SceneSink::set_effect`]): their sequences, billboards and
+//! particles.
+//!
+//! The casting art is drawn while a spell is charged (its `mCharge`
+//! sequence), charged (`mReady`) or kept up (`mCastCon`), not while it
+//! is only equipped (vanilla's `mIdle`).
+
+use std::collections::{HashMap, HashSet};
+
+use glam::{Mat4, Quat, Vec3};
+use sky_loadorder::GlobalFormId;
+use sky_runtime::Runtime;
+use sky_runtime::magic::{HAND_LEFT, HAND_RIGHT, MagicItem};
+use sky_world::World;
+
+use crate::adapt::actor_key;
+use crate::combat::Combat;
+use crate::player_body::PLAYER_KEY;
+use crate::sink::SceneSink;
+use crate::spell_art::{self, SpellArt};
+
+/// Effect keys: a tag in the top byte, the rest hashed from what it is.
+const TAG_HAND: u64 = 0xA4;
+const TAG_STREAM: u64 = 0xA6;
+const TAG_HIT: u64 = 0xA7;
+const TAG_EXPLOSION: u64 = 0xA8;
+
+/// The effect key of `tag` for `a` and `b`.
+fn fx_key(tag: u64, a: u64, b: u64) -> u64 {
+    let h = a.wrapping_mul(0x9E37_79B9_7F4A_7C15).rotate_left(29)
+        ^ b.wrapping_mul(0xC2B2_AE3D_27D4_EB4F);
+    (tag << 56) | (h & ((1 << 56) - 1))
+}
+
+/// Seconds an explosion's model plays before it is let go (its
+/// particles die out after). TODO(unverified): the original ends an
+/// explosion when its model's sequence does.
+pub const EXPLOSION_SECONDS: f32 = 3.0;
+/// Seconds a hit shown keeps on after its spell last reached: a stream
+/// reaches every frame.
+pub const STREAM_HIT_LINGER: f32 = 0.5;
+/// Seconds at least a hit of a spell without a duration shows.
+pub const HIT_SECONDS: f32 = 2.0;
+/// Hits shown at most at once.
+const MAX_SHOWN: usize = 64;
+/// Explosions at most at once.
+const MAX_EXPLOSIONS: usize = 32;
+
+/// `PROJ` types drawn from the hand while held: beam, flame, barrier
+/// (a ward's disc).
+const PROJ_STREAM: u16 = 0x04 | 0x08 | 0x20;
+
+/// A hit art and shader shown on an actor.
+#[derive(Debug, Clone, Copy, PartialEq)]
+struct Shown {
+    started: f32,
+    until: f32,
+    shader: Option<GlobalFormId>,
+    art: Option<GlobalFormId>,
+    /// The effect has a duration: it shows while the runtime keeps it on
+    /// the target, and ends with it (dispelled, expired, dead).
+    timed: bool,
+    /// The runtime has had it on the target.
+    seen: bool,
+}
+
+/// An explosion going off.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Explosion {
+    key: u64,
+    pub at: Vec3,
+    pub light: Option<GlobalFormId>,
+    pub until: f32,
+}
+
+/// What [`SpellFx::update`] reads.
+pub struct FxFrame<'a, 'w> {
+    pub world: &'a World<'w>,
+    pub rt: Option<&'a Runtime>,
+    pub combat: &'a mut Combat,
+    pub art: &'a mut SpellArt,
+    /// An actor's feet, yaw and height, for those whose skeleton is not
+    /// posed.
+    pub place: &'a dyn Fn(GlobalFormId) -> Option<(Vec3, f32, f32)>,
+    /// Seconds of play.
+    pub clock: f32,
+}
+
+/// The spell effects drawn.
+#[derive(Debug, Default)]
+pub struct SpellFx {
+    /// Hand art and streams drawn last frame.
+    hands: HashSet<u64>,
+    /// Hits shown, by target and `MGEF`.
+    shown: HashMap<(GlobalFormId, GlobalFormId), Shown>,
+    /// Membranes drawn: actor key and slot.
+    membranes: HashSet<(String, u32)>,
+    /// Hit art drawn.
+    hit_art: HashSet<u64>,
+    explosions: Vec<Explosion>,
+    /// Spell missiles drawn as effects.
+    missiles: HashSet<u64>,
+    count: u64,
+    /// The addon models were handed to the scene.
+    addons_sent: bool,
+    /// Where the player's hand art was last put, per hand.
+    pub player_hands: [Option<Vec3>; 2],
+    /// Everything shown belongs to a game or a space left behind: the next
+    /// update stops it.
+    forgotten: bool,
+}
+
+/// A hand casting: the caster, its draw key, the hand, the item, seconds
+/// held, the hand's transform when not posed, the aim.
+type Hand<'a> = (
+    GlobalFormId,
+    String,
+    usize,
+    &'a MagicItem,
+    f32,
+    Option<Mat4>,
+    Vec3,
+);
+
+/// The sequence of a hand's casting art: charging, charged, kept up.
+pub fn hand_sequence(item: &MagicItem, held: f32) -> &'static str {
+    if held < item.charge_time {
+        "mCharge"
+    } else if item.concentration() {
+        "mCastCon"
+    } else {
+        "mReady"
+    }
+}
+
+/// The membrane slot of an `MGEF` on an actor.
+fn slot_of(effect: GlobalFormId) -> u32 {
+    (effect.0 as u32) ^ ((effect.0 >> 32) as u32).rotate_left(24)
+}
+
+/// A transform at `at` turning +Y along `dir`.
+fn along(at: Vec3, dir: Vec3) -> Mat4 {
+    Mat4::from_rotation_translation(
+        Quat::from_rotation_arc(Vec3::Y, dir.normalize_or(Vec3::Y)),
+        at,
+    )
+}
+
+impl SpellFx {
+    /// The explosions going off.
+    pub fn explosions(&self) -> &[Explosion] {
+        &self.explosions
+    }
+
+    /// Hits shown now.
+    pub fn shown_count(&self) -> usize {
+        self.shown.len()
+    }
+
+    /// A save was loaded or the player changed space: what is shown
+    /// belongs to the game or space left behind, and goes on the next
+    /// [`SpellFx::update`].
+    pub fn forget(&mut self) {
+        self.forgotten = true;
+    }
+
+    /// Ends the drawing of the spell missile `id` when it was one
+    /// (its particles die out); false for an arrow.
+    pub fn missile_gone(&mut self, id: u64, scene: &mut dyn SceneSink) -> bool {
+        if self.missiles.remove(&id) {
+            scene.remove_effect(id, true);
+            true
+        } else {
+            false
+        }
+    }
+
+    /// Draws the frame's spell effects.
+    pub fn update(&mut self, mut f: FxFrame<'_, '_>, scene: &mut dyn SceneSink) {
+        let Some(rt) = f.rt else {
+            self.clear(scene);
+            return;
+        };
+        if std::mem::take(&mut self.forgotten) {
+            self.clear(scene);
+        }
+        if !self.addons_sent {
+            scene.set_addon_models(spell_art::addon_models(f.world));
+            self.addons_sent = true;
+        }
+        self.draw_hands(&mut f, rt, scene);
+        self.draw_missiles(&f, scene);
+        let impacts = f.combat.take_impacts();
+        let hits = f.combat.take_spell_hits();
+        for imp in impacts {
+            self.explode(&mut f, rt, imp.at, &imp.item, scene);
+        }
+        let clock = f.clock;
+        self.explosions.retain(|e| {
+            let keep = e.until > clock;
+            if !keep {
+                scene.remove_effect(e.key, true);
+            }
+            keep
+        });
+        for h in hits {
+            for e in &h.item.effects {
+                let (shader, art) = (e.def.hit_shader, e.def.hit_art);
+                if shader.is_none() && art.is_none() {
+                    continue;
+                }
+                // A timed effect shows while the runtime keeps it on the
+                // target (see `draw_hits`); the rest for a fixed time.
+                let timed = !h.concentration && e.duration > 0;
+                let last = if h.concentration {
+                    STREAM_HIT_LINGER
+                } else {
+                    HIT_SECONDS
+                };
+                let k = (h.target, e.def.id);
+                let room = self.shown.len() < MAX_SHOWN;
+                match self.shown.get_mut(&k) {
+                    Some(s) => s.until = s.until.max(clock + last),
+                    None if room => {
+                        self.shown.insert(
+                            k,
+                            Shown {
+                                started: clock,
+                                until: clock + last,
+                                shader,
+                                art,
+                                timed,
+                                seen: false,
+                            },
+                        );
+                    }
+                    None => {}
+                }
+            }
+        }
+        self.draw_hits(&mut f, rt, scene);
+    }
+
+    /// Stops drawing everything.
+    pub fn clear(&mut self, scene: &mut dyn SceneSink) {
+        for k in self.hands.drain().chain(self.hit_art.drain()) {
+            scene.remove_effect(k, false);
+        }
+        for k in self.missiles.drain() {
+            scene.remove_effect(k, false);
+        }
+        for e in self.explosions.drain(..) {
+            scene.remove_effect(e.key, false);
+        }
+        for (key, slot) in self.membranes.drain() {
+            scene.set_membrane(&key, slot, None);
+        }
+        self.shown.clear();
+        self.player_hands = [None; 2];
+    }
+
+    /// The casting art on the hands, and the streams held.
+    fn draw_hands(&mut self, f: &mut FxFrame<'_, '_>, rt: &Runtime, scene: &mut dyn SceneSink) {
+        let mut hands: Vec<Hand<'_>> = Vec::new();
+        for (id, item) in f.combat.npc_casts() {
+            let placed = (f.place)(id);
+            let fallback =
+                placed.map(|(feet, yaw, h)| spell_art::hand_transform(feet, yaw, h, true));
+            let aim = placed.map_or(Vec3::Y, |(_, yaw, _)| Vec3::new(yaw.cos(), yaw.sin(), 0.0));
+            // An NPC's cast is shown charged.
+            hands.push((
+                id,
+                actor_key(id),
+                HAND_RIGHT,
+                item,
+                item.charge_time,
+                fallback,
+                aim,
+            ));
+        }
+        let p = &f.combat.player;
+        let me = rt.player();
+        for hand in [HAND_LEFT, HAND_RIGHT] {
+            if let Some((item, held)) = f.combat.player_charge(hand) {
+                let fallback = p
+                    .eye
+                    .zip(p.aim)
+                    .map(|(eye, aim)| spell_art::first_person_hand(eye, aim, hand == HAND_RIGHT));
+                let aim = p.aim.unwrap_or(Vec3::Y);
+                hands.push((
+                    me,
+                    PLAYER_KEY.to_owned(),
+                    hand,
+                    &**item,
+                    held,
+                    fallback,
+                    aim,
+                ));
+            }
+        }
+        let mut drawn = HashSet::new();
+        let mut player_hands = [None; 2];
+        for (id, key, hand, item, held, fallback, aim) in hands {
+            let right = hand == HAND_RIGHT;
+            let Some(m) =
+                spell_art::hand_node(|n| scene.actor_node_world(&key, n), right).or(fallback)
+            else {
+                continue;
+            };
+            if id == me {
+                player_hands[hand.min(1)] = Some(m.w_axis.truncate());
+            }
+            if let Some(art) = item.casting_art()
+                && let Some(model) = f.art.model(f.world, art)
+            {
+                let k = fx_key(TAG_HAND, id.0, hand as u64);
+                scene.set_effect(k, model, m, Some(hand_sequence(item, held)));
+                drawn.insert(k);
+            }
+            // A flame or beam held streams from the hand along the aim; a
+            // ward's barrier stands before it.
+            if item.concentration()
+                && held >= item.charge_time
+                && let Some(proj) = item.projectile().and_then(|p| rt.spell_projectile(p))
+                && proj.kind & PROJ_STREAM != 0
+                && let Some(model) = proj.model.as_deref()
+            {
+                let k = fx_key(TAG_STREAM, id.0, hand as u64);
+                scene.set_effect(k, model, along(m.w_axis.truncate(), aim), None);
+                drawn.insert(k);
+            }
+        }
+        for k in self.hands.difference(&drawn) {
+            scene.remove_effect(*k, true);
+        }
+        self.hands = drawn;
+        self.player_hands = player_hands;
+    }
+
+    /// The spells in flight, as their projectiles' models.
+    fn draw_missiles(&mut self, f: &FxFrame<'_, '_>, scene: &mut dyn SceneSink) {
+        for a in f.combat.arrows() {
+            if a.spell.is_some() && a.stuck.is_none() && !a.model.is_empty() {
+                scene.set_effect(a.id, &a.model, crate::live::arrow_transform(a), None);
+                self.missiles.insert(a.id);
+            }
+        }
+    }
+
+    /// `item` went off at `at`: its explosion (its effects' own, else
+    /// its projectile's).
+    fn explode(
+        &mut self,
+        f: &mut FxFrame<'_, '_>,
+        rt: &Runtime,
+        at: Vec3,
+        item: &MagicItem,
+        scene: &mut dyn SceneSink,
+    ) {
+        let id = item
+            .effects
+            .iter()
+            .find_map(|e| e.def.explosion)
+            .or_else(|| {
+                item.projectile()
+                    .and_then(|p| rt.spell_projectile(p))
+                    .and_then(|p| p.explosion)
+            });
+        let def = id.and_then(|id| f.art.explosion(f.world, id));
+        // Without an explosion, the impact data set's model.
+        let (model, light) = match def {
+            Some(d) => (d.model, d.light),
+            None => (
+                item.effects
+                    .iter()
+                    .find_map(|e| e.def.impact_data)
+                    .and_then(|i| f.art.impact(f.world, i)),
+                None,
+            ),
+        };
+        if model.is_none() && light.is_none() {
+            return;
+        }
+        if self.explosions.len() >= MAX_EXPLOSIONS {
+            let old = self.explosions.remove(0);
+            scene.remove_effect(old.key, false);
+        }
+        self.count += 1;
+        let key = fx_key(TAG_EXPLOSION, self.count, 0);
+        if let Some(model) = &model {
+            scene.set_effect(key, model, Mat4::from_translation(at), None);
+        }
+        self.explosions.push(Explosion {
+            key,
+            at,
+            light,
+            until: f.clock + EXPLOSION_SECONDS,
+        });
+    }
+
+    /// The hit art and membranes on those spells reached.
+    fn draw_hits(&mut self, f: &mut FxFrame<'_, '_>, rt: &Runtime, scene: &mut dyn SceneSink) {
+        let me = rt.player();
+        let clock = f.clock;
+        let mut membranes = HashSet::new();
+        let mut arts = HashSet::new();
+        let mut gone = Vec::new();
+        for (&(target, effect), s) in &mut self.shown {
+            // An effect kept on its target keeps showing, and one the
+            // runtime took off it (dispelled, ended, dead) stops.
+            let active = rt
+                .active_effects(target)
+                .iter()
+                .find(|a| a.effect == effect)
+                .map(|a| {
+                    a.duration
+                        .map_or(STREAM_HIT_LINGER, |d| (d - a.elapsed).max(0.0))
+                });
+            if let Some(left) = active {
+                s.until = s.until.max(clock + left);
+                s.seen = true;
+            }
+            let left = s.until - clock;
+            if left <= 0.0 || (s.timed && s.seen && active.is_none()) {
+                gone.push((target, effect));
+                continue;
+            }
+            let key = if target == me {
+                PLAYER_KEY.to_owned()
+            } else {
+                actor_key(target)
+            };
+            let t = clock - s.started;
+            if let Some(def) = s.shader.and_then(|id| f.art.membrane(f.world, id)) {
+                let slot = slot_of(effect);
+                let m = spell_art::membrane_material(&def, t, Some(left));
+                let shows = m.is_some();
+                scene.set_membrane(&key, slot, m);
+                if shows {
+                    membranes.insert((key.clone(), slot));
+                }
+            }
+            if let Some(model) = s.art.and_then(|id| f.art.model(f.world, id)) {
+                let node = scene
+                    .effect_attach_node(model)
+                    .unwrap_or_else(|| spell_art::HIT_ART_NODE.to_owned());
+                let m = scene.actor_node_world(&key, &node).or_else(|| {
+                    (f.place)(target).map(|(feet, yaw, h)| {
+                        Mat4::from_rotation_translation(
+                            Quat::from_rotation_z(yaw),
+                            feet + Vec3::Z * h * 0.6,
+                        )
+                    })
+                });
+                if let Some(m) = m {
+                    let k = fx_key(TAG_HIT, target.0, effect.0);
+                    scene.set_effect(k, model, m, None);
+                    arts.insert(k);
+                }
+            }
+        }
+        for k in gone {
+            self.shown.remove(&k);
+        }
+        for (key, slot) in self.membranes.difference(&membranes) {
+            scene.set_membrane(key, *slot, None);
+        }
+        self.membranes = membranes;
+        for k in self.hit_art.difference(&arts) {
+            scene.remove_effect(*k, true);
+        }
+        self.hit_art = arts;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn effect_keys_keep_their_tag_and_differ() {
+        let a = fx_key(TAG_HAND, 0x0000_0001_0001_2EB7, 0);
+        let b = fx_key(TAG_HAND, 0x0000_0001_0001_2EB7, 1);
+        let c = fx_key(TAG_HIT, 0x0000_0001_0001_2EB7, 0);
+        assert_eq!(a >> 56, TAG_HAND);
+        assert_eq!(c >> 56, TAG_HIT);
+        assert_ne!(a, b);
+        assert_ne!(a & ((1 << 56) - 1), 0);
+        // Never an arrow's key (bit 62 alone).
+        assert_ne!(a >> 62, 1);
+    }
+
+    #[test]
+    fn a_stream_points_its_y_axis_along_the_aim() {
+        let m = along(Vec3::new(1.0, 2.0, 3.0), Vec3::X * 5.0);
+        assert!((m.transform_vector3(Vec3::Y) - Vec3::X).length() < 1e-5);
+        assert_eq!(m.w_axis.truncate(), Vec3::new(1.0, 2.0, 3.0));
+    }
+
+    #[test]
+    fn membrane_slots_differ_by_effect() {
+        assert_ne!(
+            slot_of(GlobalFormId(0x0001_2FCC)),
+            slot_of(GlobalFormId(0x0001_2FCD))
+        );
+        assert_ne!(
+            slot_of(GlobalFormId(0x0001_2FCC)),
+            slot_of(GlobalFormId((1 << 32) | 0x0001_2FCC))
+        );
+    }
+    fn frame<'a, 'w>(
+        world: &'a World<'w>,
+        rt: &'a Runtime,
+        combat: &'a mut Combat,
+        art: &'a mut SpellArt,
+        clock: f32,
+    ) -> FxFrame<'a, 'w> {
+        FxFrame {
+            world,
+            rt: Some(rt),
+            combat,
+            art,
+            place: &|_| None,
+            clock,
+        }
+    }
+
+    fn timed_hit(clock: f32, timed: bool) -> Shown {
+        Shown {
+            started: clock,
+            until: clock + HIT_SECONDS,
+            shader: None,
+            art: None,
+            timed,
+            seen: false,
+        }
+    }
+
+    /// A hit shown belongs to the game or space left behind once a save
+    /// loads or the player changes space: it goes, whatever time is left.
+    #[test]
+    fn forgetting_stops_what_is_shown() {
+        use sky_papyrus::{MemoryLog, MemorySource};
+        let world: std::sync::Arc<World<'static>> =
+            sky_world::item_fixture::items_world().expect("world");
+        let rt = Runtime::new(world.clone(), MemorySource::default(), MemoryLog::default());
+        let mut combat = Combat::new(Default::default());
+        let mut art = SpellArt::default();
+        let mut scene = crate::sink::RecordingScene::default();
+        let mut fx = SpellFx::default();
+        let a = GlobalFormId(0x0001_0001);
+        let e = GlobalFormId(0x0001_0002);
+        fx.shown.insert((a, e), timed_hit(0.0, false));
+        fx.hit_art.insert(7);
+        fx.update(frame(&world, &rt, &mut combat, &mut art, 0.1), &mut scene);
+        assert_eq!(fx.shown_count(), 1, "kept while its time lasts");
+        fx.forget();
+        fx.update(frame(&world, &rt, &mut combat, &mut art, 0.2), &mut scene);
+        assert_eq!(fx.shown_count(), 0);
+        assert!(fx.hit_art.is_empty() && fx.membranes.is_empty());
+    }
+
+    /// A hit shown for a timed effect the runtime no longer holds (it was
+    /// dispelled or the target died) stops; an untimed one lasts its time.
+    #[test]
+    fn a_hit_ends_with_its_effect() {
+        use sky_papyrus::{MemoryLog, MemorySource};
+        let world: std::sync::Arc<World<'static>> =
+            sky_world::item_fixture::items_world().expect("world");
+        let rt = Runtime::new(world.clone(), MemorySource::default(), MemoryLog::default());
+        let mut combat = Combat::new(Default::default());
+        let mut art = SpellArt::default();
+        let mut scene = crate::sink::RecordingScene::default();
+        let mut fx = SpellFx::default();
+        let a = GlobalFormId(0x0001_0001);
+        let (timed, instant) = (GlobalFormId(0x0001_0002), GlobalFormId(0x0001_0003));
+        fx.shown.insert((a, timed), timed_hit(0.0, true));
+        fx.shown.insert((a, instant), timed_hit(0.0, false));
+        // The runtime held the timed effect once, and no longer does.
+        fx.shown.get_mut(&(a, timed)).unwrap().seen = true;
+        fx.update(frame(&world, &rt, &mut combat, &mut art, 0.5), &mut scene);
+        assert_eq!(fx.shown_count(), 1);
+        assert!(fx.shown.contains_key(&(a, instant)));
+        fx.update(
+            frame(&world, &rt, &mut combat, &mut art, HIT_SECONDS + 0.1),
+            &mut scene,
+        );
+        assert_eq!(fx.shown_count(), 0, "the rest ends with its time");
+    }
+}

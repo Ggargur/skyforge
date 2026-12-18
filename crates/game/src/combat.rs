@@ -895,6 +895,26 @@ pub struct Blow {
     pub blocked_with: Option<GlobalFormId>,
 }
 
+/// A spell that reached an actor (shown with its effects' hit shaders
+/// and art).
+#[derive(Debug, Clone)]
+pub struct SpellHit {
+    pub target: GlobalFormId,
+    pub item: std::sync::Arc<sky_runtime::magic::MagicItem>,
+    /// Kept up by a concentration spell (it reaches again every frame).
+    pub concentration: bool,
+}
+
+/// Where a fire-and-forget spell went off (its explosion).
+#[derive(Debug, Clone)]
+pub struct SpellImpact {
+    pub at: Vec3,
+    pub item: std::sync::Arc<sky_runtime::magic::MagicItem>,
+}
+
+/// Spell hits and impacts kept at most until taken.
+const MAX_SPELL_EVENTS: usize = 64;
+
 /// A shot the player loosed.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Shot {
@@ -1304,6 +1324,10 @@ pub struct Combat {
     summoned: Vec<summon::Summoned>,
     /// Summoned creatures that went, for the host.
     dismissed: Vec<GlobalFormId>,
+    /// Spells that reached an actor, and those that went off somewhere,
+    /// for the host to show.
+    spell_hits: Vec<SpellHit>,
+    impacts: Vec<SpellImpact>,
     /// Time the last think and resolve took.
     pub last_time: std::time::Duration,
 }
@@ -1328,6 +1352,8 @@ impl Combat {
             fighters: HashMap::new(),
             weapon_changes: Vec::new(),
             blows: Vec::new(),
+            spell_hits: Vec::new(),
+            impacts: Vec::new(),
             arrows: Arrows::default(),
             spells: Default::default(),
             player: PlayerFight::default(),
@@ -1397,6 +1423,16 @@ impl Combat {
     /// The paired events the player's graph is to play (its killmoves).
     pub fn take_player_paired(&mut self) -> Vec<String> {
         std::mem::take(&mut self.player_paired)
+    }
+
+    /// The spells that reached an actor since the last take.
+    pub fn take_spell_hits(&mut self) -> Vec<SpellHit> {
+        std::mem::take(&mut self.spell_hits)
+    }
+
+    /// Where spells went off since the last take.
+    pub fn take_impacts(&mut self) -> Vec<SpellImpact> {
+        std::mem::take(&mut self.impacts)
     }
 
     /// Those a killmove beheaded since the last take.

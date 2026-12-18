@@ -511,8 +511,22 @@ impl<A: AudioOut> Session<A> {
         };
         for l in &o.spell_lights {
             let lit = l.light.and_then(|id| ai.spell_art.light(world, id));
+            // At the hand its art is on, else before the camera.
+            let at = l
+                .hand
+                .and_then(|h| ai.spell_fx.player_hands[h.min(1)])
+                .unwrap_or(l.position);
             self.spell_lights
-                .push(light(l.position, lit.unwrap_or(SPELL_LIGHT)));
+                .push(light(at, lit.unwrap_or(SPELL_LIGHT)));
+        }
+        // Explosions light where they go off.
+        for e in ai.spell_fx.explosions() {
+            if self.spell_lights.len() >= 12 {
+                break;
+            }
+            if let Some(lit) = e.light.and_then(|l| ai.spell_art.light(world, l)) {
+                self.spell_lights.push(light(e.at, lit));
+            }
         }
         if o.magelight {
             self.spell_lights

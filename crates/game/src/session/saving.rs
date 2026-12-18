@@ -239,6 +239,8 @@ impl<A: AudioOut> Session<A> {
             // Out of the old runtime, before the new one comes.
             ai.drop_summons(self.scripts.as_mut().map(|s| &mut s.host));
             ai.forget_fights();
+            // The spell art and hit shaders of the game left behind.
+            ai.spell_fx.forget();
         }
         // The AI reads its cells again over the new runtime, each actor
         // resuming what it did; moved clutter and corpses take their

@@ -32,10 +32,63 @@ right hand and is read like a spell; each read uses one up.
 
 A spell in flight is drawn with its projectile's model and lit with the
 colour of the projectile's `LIGH`; a spell held in a hand shows its effect's
-casting art (`ARTO`) at the hand and is lit with its casting light. A light
+casting art (`ARTO`) on the hand and is lit with its casting light. A light
 spell (Candlelight) is a point light. Spells play their `MGEF` sounds
 (`SNDD`): the release sound when they go and the hit sound on whom they
-reach. Effect shaders (`EFSH`), hit art and particles are not drawn.
+reach. How the art is drawn is under [Spell effects](#spell-effects).
+
+## Spell effects
+
+What a spell shows is played by the scene as an effect
+(`sky_render::Scene::set_effect`, in `sky_game::spell_fx`): the model's
+controller sequences, billboards, animated effect shaders and particles
+(see [Rendering](rendering.md#effects)).
+
+- **Casting art.** While a spell is charged the `ARTO` of its first effect
+  with one plays its `mCharge` sequence on the hand; charged, `mReady`; a
+  concentration spell held, `mCastCon`. It hangs from the hand's magic node
+  of the caster's posed skeleton (`NPC R MagicNode [RMag]`, `NPC L MagicNode
+  [LMag]`, else `NPC R Hand [RHnd]`, `NPC L Hand [LHnd]`), so it follows the
+  animation, for NPCs and for the player in third person. Without a posed
+  skeleton (the player in first person: the view model is drawn with its own
+  camera, so art on its hands is not done, #208) it falls back to a spot
+  before the camera. NPCs show their art on the
+  right hand, charged. The hand's light is at the art.
+- **Streams.** A flame, beam or barrier (`PROJ` type flame, beam or
+  barrier: a ward's disc) held goes from the hand along the aim as its
+  projectile's model.
+- **Missiles.** A spell in flight is its projectile's model played as an
+  effect; when it lands its particles die out where they are.
+- **Impacts.** Where a fire-and-forget spell lands (a target or a wall), its
+  effect's explosion (`MGEF` explosion, else the projectile's, `EXPL`) plays
+  for 3 s and lights the spot with the explosion's `LIGH`. Without one, the
+  impact data set (`IPDS`) of the effect plays its impact's (`IPCT`) model:
+  Firebolt's `FireballImpact01.nif`, whose addon node 9 plays the `ADDN`
+  model `MPS\MPSFireBoltImpact01.nif` (a master particle system). The
+  material hit is not known, so the impact with a model named for the most
+  materials is used.
+- **Hit shaders and hit art.** On whom a spell reaches, each effect's hit
+  shader (`EFSH`) is drawn over the actor's skinned shapes as a membrane, and
+  its hit art (`ARTO`) hangs from the node its model names (`AttachT`,
+  `MagicEffectsNode`). They last as long as the effect is on the actor (the
+  runtime's active effects); an effect without a duration shows for 2 s, a
+  concentration spell 0.5 s past its last reach. The membrane's fill and edge
+  alpha follow the shader's curves (fade in, full, fade out to the persistent
+  ratio, pulse), the fill colour its three keys, the fill texture scrolls,
+  the edge is a rim by the edge falloff, and the holes texture cuts the skin
+  away between the holes times. Blending is the record's source and
+  destination modes.
+
+`EFSH` `DATA` is read whole (400 bytes, the xEdit layout): fill and edge
+colours and alpha curves, blend modes, the particle shader's settings, the
+addon model, the holes, the colour keys and the flags. Unverified: that a
+membrane fades over the fill's fade-out time when its effect ends, and that
+the pulse adds to the alpha rather than scaling it.
+
+Not drawn yet (#208): the `EFSH` particle shader (Flames' burning particles on
+a target) and its addon models; the enchantment shader and art of enchanted
+weapons; dual casting art (`DUAL`); the hand art while a spell is only
+equipped (`mIdle`) and its `mIntro` and `mCast`; impact decals.
 
 ## Records
 
@@ -284,14 +337,19 @@ skyforge-viewer --data "$SKYRIM_DATA" --cell WhiterunDrunkenHuntsman \
   --act 200:cast --act 250:release --screenshot atronach.png --screenshot-at 420
 ```
 
-The casting art of Flames or Healing is in the hand while it is held, but it
-is effect-shader geometry, drawn only with `--draw-effects` (as untextured
-debug shapes) until effect shaders are rendered (#197).
+Firebolt cast at Jenassa: the fire in the hand, the bolt in flight, its
+impact and the fire shader on her:
+
+```sh
+skyforge-viewer --data "$SKYRIM_DATA" --cell WhiterunDrunkenHuntsman \
+  --meet-ref e1ba9 --meet-distance 400 --spell Firebolt --act 200:meet \
+  --act 240:cast --act 300:release --screenshot fb.png \
+  --screenshot-at 280 303 309 318
+```
 
 ## Not done
 
-Dual casting; effect shaders, hit art and particles; the art on the hand
-nodes of the skeleton (it is placed near the hands); a ragdoll for a hard
+Dual casting; the effect shaders' particles and addons (#208); a ragdoll for a hard
 push; saving summons; the Twin Souls perk; the casting and shouting events of
 the player's own graph; and the guesses marked `TODO(unverified)` in
 `sky_runtime::magic`, `sky_game::combat::magic`, `shout` and `summon`.

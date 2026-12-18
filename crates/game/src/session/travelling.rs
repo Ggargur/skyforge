@@ -44,6 +44,12 @@ impl<A: AudioOut> Session<A> {
         }
         // The blood and sprays stay with the space left behind.
         self.hit_effects.arrived(a.switched);
+        // So do the spell art and hit shaders.
+        if a.switched
+            && let Some(ai) = self.ai.as_mut()
+        {
+            ai.spell_fx.forget();
+        }
         if !a.switched {
             eprintln!("door: moved within {:?}", a.space);
             self.trip = None;

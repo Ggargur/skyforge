@@ -526,6 +526,16 @@ impl Combat {
             .map(|c| c.item.id)
     }
 
+    /// How far along the player's spell in `hand` is: seconds held and
+    /// the item, while it is charged or kept up.
+    pub fn player_charge(&self, hand: usize) -> Option<(&Arc<MagicItem>, f32)> {
+        self.spells
+            .player
+            .get(hand)
+            .and_then(|c| c.as_ref())
+            .map(|c| (&c.item, c.held))
+    }
+
     /// The player stops charging or keeping up its spells (a killmove
     /// holds it): nothing is cast or shouted.
     pub(crate) fn drop_player_casts(&mut self) {
@@ -1020,7 +1030,7 @@ impl Combat {
                 for (id, feet, _, height) in Self::bodies(ai, rt, player) {
                     if id != wearer && distance_to_body(at.chest(), feet, height) <= reach {
                         let seconds = item.concentration().then_some(CLOAK_EVERY);
-                        self.touch(rt, wearer, id, &item, seconds, false);
+                        self.touch_shown(rt, wearer, id, &item, seconds, false);
                     }
                 }
             }
@@ -1259,7 +1269,7 @@ impl Combat {
                         }
                         let off = (to - dir * along).length();
                         if off <= along * half.tan() + radius {
-                            self.touch(rt, d.caster, id, item, d.seconds, false);
+                            self.touch_shown(rt, d.caster, id, item, d.seconds, false);
                         }
                     }
                     return;
@@ -1285,7 +1295,13 @@ impl Combat {
         at: Vec3,
     ) {
         if let Some(t) = direct {
-            self.touch(rt, d.caster, t, d.item, d.seconds, false);
+            self.touch_shown(rt, d.caster, t, d.item, d.seconds, false);
+        }
+        if d.seconds.is_none() && self.impacts.len() < super::MAX_SPELL_EVENTS {
+            self.impacts.push(super::SpellImpact {
+                at,
+                item: Arc::clone(d.item),
+            });
         }
         let area = d.item.area();
         if area == 0 {
@@ -1297,7 +1313,7 @@ impl Combat {
                 continue;
             }
             if distance_to_body(at, feet, height) <= reach + radius {
-                self.touch(rt, d.caster, id, d.item, d.seconds, true);
+                self.touch_shown(rt, d.caster, id, d.item, d.seconds, true);
             }
         }
     }
@@ -1323,6 +1339,32 @@ impl Combat {
             seconds: None,
         };
         self.land(ai, rt, player, &d, target, at);
+    }
+
+    /// [`touch`](Self::touch), shown: the hit is reported for its
+    /// hit shaders and art.
+    pub(super) fn touch_shown(
+        &mut self,
+        rt: &mut Runtime,
+        caster: GlobalFormId,
+        target: GlobalFormId,
+        item: &Arc<MagicItem>,
+        seconds: Option<f32>,
+        splash: bool,
+    ) -> Applied {
+        let a = self.touch(rt, caster, target, item, seconds, splash);
+        let shown = item
+            .effects
+            .iter()
+            .any(|e| e.def.hit_shader.is_some() || e.def.hit_art.is_some());
+        if shown && self.spell_hits.len() < super::MAX_SPELL_EVENTS {
+            self.spell_hits.push(super::SpellHit {
+                target,
+                item: Arc::clone(item),
+                concentration: seconds.is_some(),
+            });
+        }
+        a
     }
 
     /// `item`'s effects go on `target` by `caster`: a hostile one starts

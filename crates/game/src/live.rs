@@ -306,8 +306,6 @@ const HEAD_NODE: &str = "npc head [head]";
 /// How fast a severed head leaves: away from the killer, and up (game
 /// units a second). TODO(unverified): a guess, not the game's.
 const HEAD_THROW: (f32, f32) = (120.0, 80.0);
-/// The scene keys of hand art: the actor's form and the hand below.
-const HAND_ART_KEY: u64 = 0xA470_0000_0000_0000;
 
 /// Units in front of its caster a summoned creature appears when its
 /// spell landed nowhere near.
@@ -401,9 +399,9 @@ pub struct LiveAi {
     heads_restored: Vec<(GlobalFormId, u32)>,
     /// The behavior projects, for creatures summoned at run time.
     projects: Option<ProjectSource>,
-    /// What spells show, and the hand art drawn last frame.
+    /// What spells show, and the spell effects drawn.
     pub spell_art: crate::spell_art::SpellArt,
-    hand_art: HashSet<u64>,
+    pub spell_fx: crate::spell_fx::SpellFx,
 }
 
 /// Frames a corpse whose head a save made again is waited for to be
@@ -687,7 +685,7 @@ impl LiveAi {
             heads_restored: Vec::new(),
             projects: None,
             spell_art: Default::default(),
-            hand_art: HashSet::new(),
+            spell_fx: Default::default(),
         })
     }
 
@@ -914,7 +912,9 @@ impl LiveAi {
             scene.set_actor_weapon_drawn(key, hand);
         }
         for id in self.driver.combat.take_arrows_gone() {
-            scene.remove_moving(id);
+            if !self.spell_fx.missile_gone(id, scene) {
+                scene.remove_moving(id);
+            }
         }
         for id in self.driver.combat.take_decapitated() {
             self.behead(id, host.as_deref_mut(), scene, collision.as_deref_mut());
@@ -922,11 +922,26 @@ impl LiveAi {
         self.restore_heads(host.as_deref_mut(), scene, collision);
         // Arrows in flight move; one that stuck was placed when it did.
         for a in self.driver.combat.arrows() {
-            if a.stuck.is_none_or(|t| t <= 0.0) && !a.model.is_empty() {
+            if a.spell.is_none() && a.stuck.is_none_or(|t| t <= 0.0) && !a.model.is_empty() {
                 scene.set_moving(a.id, &a.model, arrow_transform(a));
             }
         }
-        self.draw_hand_art(world, host.as_deref().and_then(ScriptHost::runtime), scene);
+        {
+            let ai = &self.driver.ai;
+            let place = |id: GlobalFormId| {
+                ai.actor(id)
+                    .map(|a| (a.feet(), a.yaw(), a.capsule().height))
+            };
+            let frame = crate::spell_fx::FxFrame {
+                world,
+                rt: host.as_deref().and_then(ScriptHost::runtime),
+                combat: &mut self.driver.combat,
+                art: &mut self.spell_art,
+                place: &place,
+                clock: self.clock,
+            };
+            self.spell_fx.update(frame, scene);
+        }
         stats.away = self.away.values().filter(|w| w.out).count();
         stats.held = host.as_deref().map_or(0, ScriptHost::held_count);
         stats.time = t0.elapsed();
@@ -1577,57 +1592,6 @@ impl LiveAi {
             started += 1;
         }
         started
-    }
-
-    /// The casting art of the spells being charged or held, on the hands
-    /// of those casting ([`crate::spell_art`]).
-    fn draw_hand_art(
-        &mut self,
-        world: &World<'_>,
-        rt: Option<&Runtime>,
-        scene: &mut dyn SceneSink,
-    ) {
-        let mut drawn = HashSet::new();
-        if let Some(rt) = rt {
-            let mut hands: Vec<(u64, GlobalFormId, glam::Mat4)> = Vec::new();
-            let key = |id: GlobalFormId, hand: usize| HAND_ART_KEY | (id.0 << 1) | hand as u64;
-            for (id, item) in self.driver.combat.npc_casts() {
-                let (Some(art), Some(a)) = (item.casting_art(), self.driver.ai.actor(id)) else {
-                    continue;
-                };
-                let m =
-                    crate::spell_art::hand_transform(a.feet(), a.yaw(), a.capsule().height, true);
-                hands.push((key(id, 1), art, m));
-            }
-            let p = &self.driver.combat.player;
-            if let (Some(eye), Some(aim)) = (p.eye, p.aim) {
-                for hand in [
-                    sky_runtime::magic::HAND_LEFT,
-                    sky_runtime::magic::HAND_RIGHT,
-                ] {
-                    let art = self
-                        .driver
-                        .combat
-                        .player_casting(hand)
-                        .and_then(|s| rt.magic_item(s))
-                        .and_then(|i| i.casting_art());
-                    if let Some(art) = art {
-                        let m = crate::spell_art::first_person_hand(eye, aim, hand == 1);
-                        hands.push((key(rt.player(), hand), art, m));
-                    }
-                }
-            }
-            for (k, art, m) in hands {
-                if let Some(model) = self.spell_art.model(world, art) {
-                    scene.set_moving(k, model, m);
-                    drawn.insert(k);
-                }
-            }
-        }
-        for k in self.hand_art.difference(&drawn) {
-            scene.remove_moving(*k);
-        }
-        self.hand_art = drawn;
     }
 
     /// Places the creatures summon effects brought (where the spell
