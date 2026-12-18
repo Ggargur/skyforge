@@ -17,6 +17,7 @@ use crate::gpu::Renderer;
 use crate::material::Material;
 use crate::effect_model::EffectGraph;
 use crate::particles::ParticleSim;
+use crate::skin_particles::{Bound, SkinFx, SkinHost, SkinParticles};
 use super::ResidentShape;
 
 /// Particles drawn at most each frame, over every effect.
@@ -135,6 +136,8 @@ fn placed_phase(uid: u64) -> f64 {
 #[derive(Default)]
 pub(super) struct EffectState {
     pub(super) placed: PlacedFx,
+    /// Particles effect shaders birth over actors' skin.
+    pub(super) skin: SkinFx,
     pub(super) effects: HashMap<u64, EffectInst>,
     pub(super) membranes: HashMap<(String, u32), MembraneInst>,
     pub(super) draws: Vec<DrawItem>,
@@ -433,6 +436,20 @@ impl Scene {
         }
     }
 
+    /// Births the particles of an effect shader over the actor `key`'s
+    /// skin as its slot `slot` (see [`crate::skin_particles`]), or
+    /// (`None`) stops the births. Called every frame the shader is shown,
+    /// with the birth rate then; the next [`Scene::update`] applies it.
+    /// The system goes with its actor.
+    pub fn set_skin_particles(&mut self, key: &str, slot: u32, p: Option<SkinParticles>) {
+        self.fx.skin.set(key, slot, p);
+    }
+
+    /// The slots of skin particles playing on the actor `key`.
+    pub fn skin_particles_on(&self, key: &str) -> Vec<u32> {
+        self.fx.skin.slots_on(key)
+    }
+
     /// The node an effect model asks to hang from (its `AttachT` extra
     /// data, `NamedNode&MagicEffectsNode`), lowercase, once it is
     /// resident.
@@ -673,9 +690,27 @@ impl Scene {
         for child in stop {
             self.remove_effect(child, true);
         }
+        self.step_skin_particles(r, dt, &mut frame);
         frame.sort(eye);
         self.fx.draws = draws;
         self.fx.particles = frame;
+    }
+
+    fn step_skin_particles(&mut self, r: &mut Renderer, dt: f32, frame: &mut ParticleFrame) {
+        if self.fx.skin.is_empty() && !self.fx.skin.has_pending() {
+            return;
+        }
+        let mut skin = std::mem::take(&mut self.fx.skin);
+        let mut host = SceneSkinHost {
+            scene: self,
+            r,
+            frame,
+        };
+        let ended = skin.step(dt, &mut host);
+        self.fx.skin = skin;
+        for (m, t) in ended {
+            self.forget_bound(r, m, &t);
+        }
     }
 
     /// The membrane draws over the actors' skinned shapes.
@@ -702,6 +737,78 @@ impl Scene {
             }
         }
         out
+    }
+}
+
+/// The scene as [`SkinFx`] sees it for one step.
+struct SceneSkinHost<'a> {
+    scene: &'a mut Scene,
+    r: &'a mut Renderer,
+    frame: &'a mut ParticleFrame,
+}
+
+impl SkinHost for SceneSkinHost<'_> {
+    fn has_actor(&self, key: &str) -> bool {
+        self.scene.posed_index.contains_key(key)
+    }
+
+    fn bind(&mut self, material: &Material) -> Bound {
+        self.scene.bind_material(self.r, material)
+    }
+
+    fn samples(&mut self, key: &str, offset: f32, rng: &mut crate::particles::Rng) -> Vec<(Vec3, Vec3)> {
+        let Some(a) = self
+            .scene
+            .posed_index
+            .get(key)
+            .and_then(|&i| self.scene.posed.get(i))
+        else {
+            return Vec::new();
+        };
+        crate::skin_particles::skin_samples(
+            &a.skeleton,
+            &a.bones,
+            &a.pose,
+            &a.transform,
+            offset,
+            crate::skin_particles::SAMPLES_PER_FRAME,
+            rng,
+        )
+    }
+
+    fn draw(
+        &mut self,
+        sim: &ParticleSim,
+        desc: &crate::particles::ParticleSystemDesc,
+        material: MaterialId,
+    ) {
+        let eye = self.scene.anim_eye.unwrap_or(Vec3::ZERO);
+        if self.frame.vertices.len() / 4 >= MAX_FRAME_PARTICLES {
+            return;
+        }
+        let start = self.frame.indices.len() as u32;
+        sim.quads(
+            desc,
+            Mat4::IDENTITY,
+            eye,
+            Vec3::Z,
+            &mut self.frame.vertices,
+            &mut self.frame.indices,
+        );
+        let end = self.frame.indices.len() as u32;
+        if end > start {
+            let center = sim
+                .particles
+                .iter()
+                .map(|p| p.position)
+                .sum::<Vec3>()
+                / sim.particles.len().max(1) as f32;
+            self.frame.draws.push(ParticleDraw {
+                material,
+                indices: start..end,
+                center,
+            });
+        }
     }
 }
 
