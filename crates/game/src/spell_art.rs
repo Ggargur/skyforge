@@ -473,7 +473,7 @@ pub fn particle_def(
     let times = p.color_times.map(|t| t.clamp(0.0, 1.0));
     let t1 = times[1].max(times[0]);
     let t2 = times[2].max(t1);
-    let cells = if p.texture_count[0] * p.texture_count[1] > 1 {
+    let cells = if p.texture_count[0].saturating_mul(p.texture_count[1]) > 1 {
         atlas_cells(p.texture_count[0], p.texture_count[1])
     } else {
         Vec::new()
@@ -973,6 +973,23 @@ mod tests {
             ..c
         };
         assert_eq!(birth_rate(&neg, 100.0), 0.0);
+    }
+
+    #[test]
+    fn hostile_atlas_counts_neither_overflow_nor_drop_the_atlas() {
+        let tex = || Some("textures/effects/fxfireatlas02.dds".to_owned());
+        let mut d = flames();
+        for (counts, cells) in [
+            ([0x10000, 0x10000], 64),
+            ([u32::MAX, u32::MAX], 64),
+            ([u32::MAX, 1], 8),
+            ([0, u32::MAX], 0),
+            ([1, 1], 0),
+        ] {
+            d.particle.texture_count = counts;
+            let def = particle_def(tex(), None, &d).unwrap();
+            assert_eq!(def.desc.cells.len(), cells, "{counts:?}");
+        }
     }
 
     #[test]

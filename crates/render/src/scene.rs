@@ -1054,9 +1054,14 @@ impl Scene {
                         .chain(&membranes),
                     eye,
                 );
-                let mut held = self.actor_static[statics.clone()].to_vec();
-                held.extend_from_slice(&self.fx.vm_draws);
-                plan.add_view_model(&held, &s[skinned.clone()], eye);
+                let held = &self.actor_static[statics.clone()];
+                if self.fx.vm_draws.is_empty() {
+                    plan.add_view_model(held, &s[skinned.clone()], eye);
+                } else {
+                    let mut held = held.to_vec();
+                    held.extend_from_slice(&self.fx.vm_draws);
+                    plan.add_view_model(&held, &s[skinned.clone()], eye);
+                }
             }
             None => plan.add_skinned(self.actor_skinned.iter().chain(&membranes), eye),
         }

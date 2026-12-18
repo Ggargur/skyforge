@@ -117,6 +117,9 @@ pub(super) struct PlacedFx {
     active: HashMap<u64, Option<String>>,
     /// The camera when the selection was last made.
     eye: Option<Vec3>,
+    /// The last selection left wanted effects unstarted for lack of room
+    /// ([`PLACED_EFFECT_ROOM`]): it is made again once room frees up.
+    starved: bool,
 }
 
 impl PlacedFx {
@@ -320,9 +323,11 @@ impl Scene {
             _ => true,
         };
         let (dirty, actors_dirty) = (self.fx.placed.dirty, self.fx.placed.actors_dirty);
-        if !dirty && !actors_dirty && !moved {
+        let room_freed = self.fx.placed.starved && self.fx.effects.len() < PLACED_EFFECT_ROOM;
+        if !dirty && !actors_dirty && !moved && !room_freed {
             return;
         }
+        self.fx.placed.starved = false;
         if std::mem::take(&mut self.fx.placed.dirty) {
             self.fx.placed.candidates = self.find_instance_candidates();
         }
@@ -373,6 +378,7 @@ impl Scene {
                 continue;
             }
             if self.fx.effects.len() >= PLACED_EFFECT_ROOM {
+                self.fx.placed.starved = true;
                 break;
             }
             self.fx.placed.active.insert(id, actor);
@@ -1200,6 +1206,21 @@ mod tests {
             PLACED_EFFECT_ROOM + 1,
             "the art still starts"
         );
+    }
+
+    #[test]
+    fn placed_effects_that_waited_for_room_start_once_there_is_some() {
+        let mut s = town();
+        for id in 0..PLACED_EFFECT_ROOM as u64 {
+            s.set_effect(id, "meshes/fx.nif", Mat4::IDENTITY, None);
+        }
+        s.add_instances([at("meshes/torch.nif", 100.0)]);
+        s.refresh_placed_effects();
+        assert_eq!(s.placed_effect_count(), 0);
+        // Nothing moved and nothing is dirty, but the art ended.
+        s.remove_effect(0, false);
+        s.refresh_placed_effects();
+        assert_eq!(s.placed_effect_count(), 1, "the torch starts in the room");
     }
 
     #[test]
