@@ -17,6 +17,7 @@ pub mod error;
 pub mod field;
 pub mod grass;
 pub mod idle;
+pub mod imagespace;
 pub mod items;
 pub mod land;
 pub mod lists;
@@ -115,6 +116,7 @@ pub use sound::{
 };
 pub use strings::{LString, StringTable, StringTables, StringsFile, StringsKind};
 pub use vmad::{FragmentKind, Vmad};
+pub use imagespace::Imgs;
 pub use water::Watr;
 pub use weather::{Clmt, Spgd, Wthr};
 pub use world::{Achr, Cell, LockData, Refr};
@@ -227,4 +229,5 @@ typed! {
     Woop(Woop) = b"WOOP",
     Arto(Arto) = b"ARTO",
     Efsh(Efsh) = b"EFSH",
+    Imgs(Imgs) = b"IMGS",
 }
