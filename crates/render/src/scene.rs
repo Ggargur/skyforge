@@ -540,6 +540,9 @@ struct Placed {
     variant: Option<Arc<str>>,
     /// Water type ([`Instance::water`]).
     water: Option<u64>,
+    /// Never reused in a scene: names the instance's effect
+    /// ([`effects::placed_effect_id`]).
+    uid: u64,
 }
 
 /// Placed instances plus the streaming state of their assets.
@@ -856,13 +859,16 @@ impl Scene {
             if let Some(w) = inst.water {
                 self.water_type_used(w);
             }
+            let uid = self.fx.placed.next_uid();
             self.instances.push(Placed {
                 key,
                 transform: inst.transform,
                 emittance: inst.emittance,
                 variant,
                 water: inst.water,
+                uid,
             });
+            self.fx.placed.dirty = true;
         }
     }
 
@@ -894,7 +900,10 @@ impl Scene {
     /// actors are matched by their key. Their assets stay resident until
     /// the budget needs the room.
     pub fn retain_instances(&mut self, mut keep: impl FnMut(&str, &Mat4) -> bool) {
+        let before = self.instances.len();
         self.instances.retain(|p| keep(&p.key, &p.transform));
+        // Their effects go with them at the next update.
+        self.fx.placed.dirty |= self.instances.len() != before;
         if !self.instance_variants.is_empty() {
             let used: HashSet<&str> = self
                 .instances
@@ -2140,6 +2149,7 @@ impl Scene {
         if let Some(b) = model.bounds {
             self.model_bounds.insert(key.to_owned(), b);
         }
+        self.fx.placed.dirty |= effects::has_effect_content(&shapes, model.effects.as_deref());
         self.resident.insert(key.to_owned(), shapes);
         self.lru
             .insert(Res::Model(key.to_owned()), bytes, self.frame);
