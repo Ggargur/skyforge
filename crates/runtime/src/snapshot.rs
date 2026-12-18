@@ -363,6 +363,10 @@ impl Runtime {
         // Effects that started or ended since the scripts last ran: their
         // events go to the VM now, so that the save has them.
         self.sync_effects();
+        // A reset the world queued and the runtime has not followed yet
+        // (up to a frame): its timer is gone, so the save must have what
+        // it brought back.
+        lock(&self.shared).apply_cell_resets();
         let Runtime {
             vm,
             shared,
