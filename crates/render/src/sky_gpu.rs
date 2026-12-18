@@ -288,6 +288,12 @@ impl Renderer {
         v
     }
 
+    /// Whether the sky shows no sun (the related waters' night; `false`
+    /// without a sky, which is indoors).
+    pub(super) fn sky_is_night(&self) -> bool {
+        self.sky.frame.as_ref().is_some_and(|f| f.sun.is_none())
+    }
+
     /// The current sky colours (what water reflects); `None` without a sky.
     pub(super) fn sky_colors(&self) -> Option<crate::water::SkyColors> {
         self.sky.frame.as_ref().map(|f| crate::water::SkyColors {

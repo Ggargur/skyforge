@@ -398,6 +398,7 @@ fn runtime_diff(a: &RuntimeSnapshot, b: &RuntimeSnapshot) -> Vec<String> {
         pickpocket,
         crafting,
         books,
+        resets,
     } = a;
     let sky_papyrus::VmSnapshot {
         arrays,
@@ -491,6 +492,7 @@ fn runtime_diff(a: &RuntimeSnapshot, b: &RuntimeSnapshot) -> Vec<String> {
     one("pickpocket", pickpocket, &b.pickpocket, &mut o);
     one("crafting", crafting, &b.crafting, &mut o);
     one("books", books, &b.books, &mut o);
+    one("resets", resets, &b.resets, &mut o);
     o
 }
 

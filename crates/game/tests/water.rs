@@ -47,6 +47,9 @@ struct View {
     eye: Vec3,
     heading: f32,
     pitch: f32,
+    /// Place the eye this far under the surface of the water plane at its
+    /// x and y instead of at `eye.z`.
+    under: Option<f32>,
 }
 
 fn camera(v: &View) -> FlyCamera {
@@ -84,9 +87,26 @@ fn render_exterior(gpu: &Gpu, at: (i32, i32), views: &[View], hour: f32) {
     render_exterior_in(gpu, at, views, hour, None);
 }
 
+/// The surface of the water at world `x`, `y`, if its cell has some.
+fn surface_at(setup: &sky_game::exterior::ExteriorSetup, x: f32, y: f32) -> Option<f32> {
+    let cell = |v: f32| (v / 4096.0).floor() as i32;
+    let c = setup
+        .world
+        .exterior(setup.worldspace, cell(x), cell(y))
+        .ok()??;
+    c.scene.water.map(|w| w.height)
+}
+
 /// [`render_exterior`] under weather `weather` (EditorID; the climate's
 /// first by default). File names get the weather as a suffix.
-fn render_exterior_in(gpu: &Gpu, at: (i32, i32), views: &[View], hour: f32, weather: Option<&str>) {
+fn render_exterior_in(
+    gpu: &Gpu,
+    at: (i32, i32),
+    views: &[View],
+    hour: f32,
+    weather: Option<&str>,
+) -> Vec<Vec<u8>> {
+    let mut shots = Vec::new();
     let setup = open_worldspace(&data_dir(), None, None, "Tamriel", at).expect("open Tamriel");
     let mut renderer = Renderer::new(gpu, Offscreen::FORMAT, ShadingSpace::Gamma);
     let mut scene = Scene::new(setup.vfs.clone(), 4);
@@ -107,7 +127,11 @@ fn render_exterior_in(gpu: &Gpu, at: (i32, i32), views: &[View], hour: f32, weat
     sky.load(&mut renderer, &setup.vfs);
     let mut points = Vec::new();
     for v in views {
-        let cam = camera(v);
+        let mut cam = camera(v);
+        if let Some(depth) = v.under {
+            let surface = surface_at(&setup, v.eye.x, v.eye.y).expect("water under the view");
+            cam.position.z = surface - depth;
+        }
         let deadline = Instant::now() + Duration::from_secs(300);
         loop {
             stream.update(&mut scene, cam.position, 0.016);
@@ -142,6 +166,7 @@ fn render_exterior_in(gpu: &Gpu, at: (i32, i32), views: &[View], hour: f32, weat
             None => out_dir().join(format!("{}.png", v.name)),
         };
         save_png(&path, &px);
+        shots.push(px.clone());
         println!(
             "{}: {} water planes, {} cells, bluish {:.1}%, {}",
             v.name,
@@ -159,6 +184,7 @@ fn render_exterior_in(gpu: &Gpu, at: (i32, i32), views: &[View], hour: f32, weat
             v.name
         );
     }
+    shots
 }
 
 #[test]
@@ -174,6 +200,7 @@ fn renders_riverwood_river_at_noon() {
                 eye: Vec3::new(20480.0, -42000.0, 3500.0),
                 heading: 0.0,
                 pitch: -75.0,
+                under: None,
             },
             // Low over the water by the bridge, looking along the river.
             View {
@@ -181,6 +208,7 @@ fn renders_riverwood_river_at_noon() {
                 eye: Vec3::new(22000.0, -39000.0, 300.0),
                 heading: 90.0,
                 pitch: -15.0,
+                under: None,
             },
         ],
         12.0,
@@ -200,6 +228,7 @@ fn renders_whiterun_creek_at_noon() {
                 eye: Vec3::new(22500.0, -14300.0, -2800.0),
                 heading: 0.0,
                 pitch: -80.0,
+                under: None,
             },
             // Low along the stream.
             View {
@@ -207,6 +236,7 @@ fn renders_whiterun_creek_at_noon() {
                 eye: Vec3::new(22500.0, -16800.0, -4000.0),
                 heading: 0.0,
                 pitch: -20.0,
+                under: None,
             },
         ],
         12.0,
@@ -227,36 +257,42 @@ fn renders_water_and_terrain_views() {
             eye: Vec3::new(33300.0, -15500.0, -4560.0),
             heading: 43.0,
             pitch: -6.0,
+            under: None,
         },
         View {
             name: "riverwood-river-bridge",
             eye: Vec3::new(23200.0, -40700.0, -150.0),
             heading: 42.0,
             pitch: -6.0,
+            under: None,
         },
         View {
             name: "lake-ilinalta",
             eye: Vec3::new(-22500.0, -55300.0, 700.0),
             heading: 0.0,
             pitch: -8.0,
+            under: None,
         },
         View {
             name: "tundra-road",
             eye: Vec3::new(15400.0, -13700.0, -4600.0),
             heading: 306.0,
             pitch: -25.0,
+            under: None,
         },
         View {
             name: "tundra-rock-skirt",
             eye: Vec3::new(16371.0, -12343.0, -4500.0),
             heading: 45.0,
             pitch: -25.0,
+            under: None,
         },
         View {
             name: "tundra-stream-bend",
             eye: Vec3::new(13053.0, -7164.0, -4500.0),
             heading: 45.0,
             pitch: -25.0,
+            under: None,
         },
     ];
     let pick = std::env::var("VIEWS").ok();
@@ -623,4 +659,125 @@ fn water_activators_name_their_water_type() {
         }
     }
     assert!(named >= 4, "{named} water activators");
+}
+
+/// Mean colour of the frame (0..255 per channel).
+fn mean_color(px: &[u8]) -> [f32; 3] {
+    let n = (px.len() / 4) as f32;
+    let mut sum = [0.0f32; 3];
+    for p in px.as_chunks::<4>().0 {
+        for k in 0..3 {
+            sum[k] += f32::from(p[k]);
+        }
+    }
+    sum.map(|s| s / n)
+}
+
+/// #204, the under-water view: Riverwood's river from just under its
+/// surface (the water's fog and image space, the surface seen from below)
+/// against the same place from above it. Screenshots in `$SKY_RENDER_OUT`.
+#[test]
+#[ignore = "needs a GPU and SKYRIM_DATA"]
+fn renders_riverwood_river_from_under_water() {
+    let eye = Vec3::new(23200.0, -40700.0, -150.0);
+    let view = |name, under, heading, pitch| View {
+        name,
+        eye,
+        heading,
+        pitch,
+        under,
+    };
+    let views = [
+        // Above the river: the reference.
+        view("water-above-river", None, 42.0, -6.0),
+        // Just under the surface, level, looking along the river.
+        view("water-under-river-level", Some(60.0), 42.0, 0.0),
+        // Deeper, looking up at the surface and the sky through it.
+        view("water-under-river-up", Some(150.0), 42.0, 55.0),
+        // Looking up at a shallow angle: past the circle of refraction.
+        view("water-under-river-grazing", Some(80.0), 42.0, 20.0),
+        // Looking down at the river bed.
+        view("water-under-river-down", Some(120.0), 42.0, -35.0),
+    ];
+    let gpu = gpu();
+    let shots = render_exterior_in(&gpu, (5, -10), &views, 12.0, Some("SkyrimClear"));
+    let [above, level, up, grazing, down] = &shots[..] else {
+        panic!("five shots");
+    };
+    let (a, l, u) = (mean_color(above), mean_color(level), mean_color(up));
+    println!("mean above {a:?}, level {l:?}, up {u:?}");
+    // Under water everything is fogged toward the water's colours: green
+    // and blue over red, and unlike the view from above.
+    for (name, px) in [("level", level), ("up", up), ("down", down)] {
+        let m = mean_color(px);
+        assert!(
+            m[1] > m[0] && m[2] > m[0] * 0.8,
+            "{name}: {m:?} is not water coloured"
+        );
+        assert!(
+            (0..3).map(|k| (m[k] - a[k]).abs()).sum::<f32>() > 20.0,
+            "{name}: {m:?} looks like the view from above {a:?}"
+        );
+    }
+    // Looking level the far end of the view is fully fogged: the frame is
+    // a (nearly) flat colour toward the horizon.
+    let top = &level.as_chunks::<4>().0[..8 * SIZE.0 as usize];
+    assert!(
+        top.iter()
+            .all(|p| (0..3).all(|k| p[k].abs_diff(top[0][k]) < 40)),
+        "the far end of a level view is not fog coloured"
+    );
+    // From below at a grazing angle the surface mirrors the fogged depths
+    // (no sky blue): grazing is no brighter than the view up through the
+    // circle of refraction.
+    assert!(mean_color(grazing).iter().sum::<f32>() <= u.iter().sum::<f32>() + 30.0);
+}
+
+/// #204: the water types of the load order carry the under-water fog
+/// (`DNAM` 140..148) and the water's image space (`INAM`, Update.esm's
+/// `UnderwaterImageSpace`: saturation 0.8, a 10% teal tint). No vanilla or
+/// Creation Club plugin names related waters (`GNAM` is all null).
+#[test]
+#[ignore = "needs SKYRIM_DATA"]
+fn water_types_carry_the_under_water_fog_and_image_space() {
+    let setup = open_worldspace(&data_dir(), None, None, "Tamriel", (5, -4)).expect("Tamriel");
+    let find = |name: &str| {
+        setup
+            .water_types
+            .iter()
+            .find(|(_, s)| s.name == name)
+            .map(|(_, s)| s.clone())
+            .unwrap_or_else(|| panic!("no water type {name}"))
+    };
+    let default = find("DefaultWater");
+    let f = default.under_fog;
+    assert_eq!((f.amount, f.near, f.far), (0.9, -500.0, 1600.0));
+    let g = default
+        .image_space
+        .expect("DefaultWater has an image space");
+    assert_eq!((g.saturation, g.brightness, g.contrast), (0.8, 1.0, 1.0));
+    assert!((g.tint_amount - 0.1).abs() < 1e-6);
+    assert!((g.tint.y - 0.53333336).abs() < 1e-6);
+    // Rivers fog less sharply: the near plane lies 1400 units behind
+    // the eye.
+    let river = find("RiverWaterFlow");
+    assert_eq!(
+        (river.under_fog.near, river.under_fog.far),
+        (-1400.0, 2000.0)
+    );
+    // Skyrim.esm's records without `INAM` have none.
+    assert!(
+        setup
+            .water_types
+            .iter()
+            .any(|(_, s)| s.image_space.is_none()),
+        "some water types have no image space"
+    );
+    assert!(
+        setup
+            .water_types
+            .iter()
+            .all(|(_, s)| s.related == sky_render::RelatedWaters::default()),
+        "no installed plugin names related waters"
+    );
 }

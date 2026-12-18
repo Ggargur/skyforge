@@ -35,7 +35,7 @@ Open: tighter checks for skinned shapes (#16), animation leftovers (#70).
 | Alternate textures (`MODS`) on placed models | Placed decals (`TXST` references, #187) |
 | Terrain, landscape skirts and decals drawn as the original | In-game check of skirts and decals (#204) |
 | Sky, weather changes and transitions, rain and snow | Moons, lightning, aurora (#32); weather checks (#123) |
-| Water: screen-space reflections, refraction, weather water multiplier | Under-water view, related waters, sun sparkle, off-screen reflections (#204) |
+| Water: screen-space reflections, refraction, weather water multiplier, the under-water view (fog, image space, surface from below), related waters, stream flow along the mesh UVs | Sun sparkle, off-screen reflections, water meshes as under-water volumes, swimming (#204) |
 | Distant LOD (terrain, objects, water, trees, noise, fades) | Large references, fades at the loaded grid, generated-LOD run (#160) |
 | Fog | Edge cases (#23) |
 | Skinned actors, faces | Tint layers on built heads (#92) |
@@ -53,7 +53,7 @@ Open: tighter checks for skinned shapes (#16), animation leftovers (#70).
 | Combat | Melee, actor values, blocking, shields and bashes, bows and arrows, dual wielding, combat styles, killmoves, the player's gear and death, difficulty, perks, detection and sneak attacks, crime and arrests, bleedout, kill stats, hit sounds, blood sprays and decals, corpses in their placed pose | Jail time, the victim's own graph in a killmove, beheadings saved, blood on actors and the screen (#156) |
 | Items | Pickups, containers and bodies, leveled lists, drops, theft, carry weight, the item natives and events, barter, lockpicking, pickpocketing, crafting (smithing, improving, alchemy, enchanting, soul trap) with the vanilla crafting menu at each bench, and its saves, books (skill books, spell tomes, notes, the book menu and model) | Crafting menu follow-ups (naming, 3D preview, enchant slider, confirmations; #173), book pictures and mouse page turns (#164), respawning containers, barter follow-ups (#137) |
 | Magic | Spells, enchantments, staves and poisons, effects on actors, resistances, effect scripts, NPCs that cast, shouts (the player's and NPCs'), Unrelenting Force's push, wards, summons, scrolls and potions for the player, casting art, spell lights and sounds | Dual casting, effect shaders and hit art, art on the hand nodes, ragdoll pushes, saved summons (#197) |
-| Progression | Skill experience from use, character levels and the level-up menu, perk trees in the skills menu, encounter zones and leveled lists at the player's level, saved | Trainers, leveled spells, leveled actor difficulty, zone resets, the 3D constellation (#200) |
+| Progression | Skill experience from use, character levels and the level-up menu, perk trees in the skills menu, encounter zones, leveled lists and spells at the player's level, level modifiers, cells and zones resetting after the respawn hours, saved | Trainers, dead actors and containers on reset, the 3D constellation (#200) |
 | Dialogue | Topics, responses, voice lines, the dialogue menu, lip sync and emotion, the speaker turning to the player, latent `Say`, HUD subtitles | Ambient lines, service topics, persuade and bribe (#219) |
 
 ## 5. Audio, UI, saves — first parts done

@@ -572,6 +572,7 @@ impl<A: AudioOut> Session<A> {
         if let Some(p) = config.start_pos {
             spawn.position = p;
         }
+        let cell_id = interior.cell;
         let travel = Travel::in_interior(Arc::clone(&world), travel_config(&config), interior);
         let mut s = Session::base(
             Arc::clone(&world),
@@ -597,7 +598,8 @@ impl<A: AudioOut> Session<A> {
                 // The host shows the references and the lights.
                 s.lighting.points.clear();
                 sc.start(world, vfs);
-                sc.host.cell_loaded(CellKey::Interior, refs);
+                sc.host
+                    .cell_loaded_in(CellKey::Interior, Some(cell_id), refs);
             }
             None => first.instances = instances,
         }

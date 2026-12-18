@@ -1174,6 +1174,7 @@ fn progression_round_trips() {
     assert_eq!(copy.player_level(), 1);
     copy.restore(&back.runtime);
     assert_eq!((copy.player_level(), copy.perk_points()), (8, 4));
+    copy.attach_leveling();
     assert_eq!(world.leveling().kept(bid(MERCHANT_REF)), Some(8));
 
     let names = ["Barter.esm"];

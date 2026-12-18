@@ -250,6 +250,9 @@ pub struct RuntimeSnapshot {
     /// The player's level, experience and perk points, and the levels
     /// leveled things keep.
     pub progression: crate::progression::ProgressionSnapshot,
+    /// When the player left each cell (they reset after the respawn
+    /// hours).
+    pub resets: crate::cell_resets::ResetSnapshot,
 }
 
 /// What [`Runtime::restore`] could not bring back.
@@ -383,6 +386,7 @@ impl Runtime {
         let mut guard = lock(shared);
         let refs = changed_refs(&mut guard);
         let guard_progression = guard.progression_snapshot();
+        let guard_resets = guard.resets_snapshot();
         let State {
             // Caches of records, rebuilt on demand.
             world: _,
@@ -452,6 +456,7 @@ impl Runtime {
             crafting,
             books,
             progression: _,
+            level_hold: _,
         } = &mut *guard;
         let crafting = crafting.snapshot();
         let barter = barter.snapshot();
@@ -459,6 +464,7 @@ impl Runtime {
         let pickpocket = pickpocket.snapshot();
         let books = books.snapshot();
         let progression = guard_progression;
+        let resets = guard_resets;
         let magic = magic.snapshot();
         let shouts = shouts.snapshot();
         let crime = crime.snapshot();
@@ -738,6 +744,7 @@ impl Runtime {
             crafting,
             books,
             progression,
+            resets,
         };
         snap.leave_out(&temporary);
         snap
@@ -1017,6 +1024,7 @@ impl Runtime {
         st.restore_crafting(&snap.crafting);
         st.books.restore(&snap.books);
         st.restore_progression(&snap.progression);
+        st.restore_resets(&snap.resets);
         st.perks.clear_index();
         // Off the frame, as on a new game.
         st.warm_magic();

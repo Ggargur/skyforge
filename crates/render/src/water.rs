@@ -42,10 +42,23 @@
 //!
 //! The original renders its reflections from a mirrored camera; the
 //! renderer traces them in screen space instead (what is off screen or
-//! hidden falls back to the sky). Seen from below (the eye behind the
-//! surface's plane at the pixel, [`seen_from_below`]) fog and shore are
-//! 0, so the surface is clear: the under-water fog
-//! (`DNAM` 140..148) is not modelled.
+//! hidden falls back to the sky).
+//!
+//! Under water. When the eye is below a plane ([`WaterPlane::submerges`])
+//! the frame's fog becomes the water's under-water fog (`DNAM` 140, 144,
+//! 148: amount, near and far plane, see [`WaterStyle::under_water_fog`]),
+//! counted along the part of each view ray below the surface
+//! (`Frame::counts.w`, `apply_fog`), the frame clears to its far colour,
+//! and the water's image space (`INAM`) grades the finished frame
+//! ([`crate::ColorGrade`]). The surface seen from below
+//! ([`seen_from_below`]) shows what is above it through the circle of
+//! refraction (Snell's window, [`WATER_INDEX`]) and mirrors the fogged
+//! depths outside it (total internal reflection), with Schlick's
+//! approximation between ([`from_below`]). The related waters (`GNAM`,
+//! [`pick_related`]) swap the style by the hour and when submerged.
+//! The fog colour (shallow at the near plane to deep at the far plane,
+//! like the above-water fog) and the share of the fog at the eye are
+//! readings of the CK wiki's description: TODO(unverified).
 //!
 //! The pass reads a copy of the opaque scene (for refraction and
 //! reflections) and writes the final colour, premultiplied by the vertex
@@ -58,7 +71,10 @@
 use bytemuck::{Pod, Zeroable};
 use glam::{Mat4, Vec2, Vec3};
 
-use crate::lights::ShadingSpace;
+use std::sync::Arc;
+
+use crate::grade::ColorGrade;
+use crate::lights::{Fog, ShadingSpace};
 
 /// Vertical depth (world units) over which reflections and specular fade in
 /// from the shore line, so the bank shows no bright rim.
@@ -75,6 +91,55 @@ pub const REFRACTION_SCALE: f32 = 0.0006;
 /// Distance (world units) beyond which the refraction offset shrinks with
 /// distance, as a fixed displacement under the surface would.
 pub const REFRACTION_REFERENCE_DISTANCE: f32 = 600.0;
+
+/// Index of refraction of water (public optics, not a game value).
+pub const WATER_INDEX: f32 = 1.33;
+
+/// Reflectance at normal incidence between air and water,
+/// ((n - 1) / (n + 1))^2.
+pub const AIR_WATER_F0: f32 = 0.02;
+
+/// The under-water fog (`WATR` `DNAM` 140, 144, 148).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct UnderFog {
+    /// 0..1 strongest fog.
+    pub amount: f32,
+    /// Distance where it starts and where it is strongest (world units;
+    /// the near plane is often negative in vanilla: -1400 for rivers).
+    pub near: f32,
+    pub far: f32,
+}
+
+impl Default for UnderFog {
+    /// xEdit's defaults.
+    fn default() -> Self {
+        UnderFog {
+            amount: 1.0,
+            near: 0.0,
+            far: 1000.0,
+        }
+    }
+}
+
+/// The waters a water type names for other situations (`WATR` `GNAM`),
+/// each one level deep (their own `related` is empty).
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct RelatedWaters {
+    pub daytime: Option<Arc<WaterStyle>>,
+    pub nighttime: Option<Arc<WaterStyle>>,
+    pub underwater: Option<Arc<WaterStyle>>,
+}
+
+/// Which of the related waters (daytime, nighttime, underwater) to use:
+/// the underwater one when `submerged` and it is set, else the
+/// nighttime one at night, else the daytime one. `None` keeps the water
+/// type itself.
+pub fn pick_related<T: Clone>(related: &[Option<T>; 3], night: bool, submerged: bool) -> Option<T> {
+    submerged
+        .then(|| related[2].clone())
+        .flatten()
+        .or_else(|| related[usize::from(night)].clone())
+}
 
 /// One scrolling normal-map layer.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -140,6 +205,13 @@ pub struct WaterStyle {
     pub layers: [WaterLayer; 3],
     /// Normalised paths of the noise (normal map) textures, one per layer.
     pub noise_textures: [Option<String>; 3],
+    /// Fog while the eye is under this water (`DNAM` 140..148).
+    pub under_fog: UnderFog,
+    /// The image space seen from under the water (`INAM`), reduced to its
+    /// colour grade.
+    pub image_space: Option<ColorGrade>,
+    /// `GNAM`.
+    pub related: RelatedWaters,
 }
 
 impl Default for WaterStyle {
@@ -166,6 +238,9 @@ impl Default for WaterStyle {
                 amplitude: 0.5,
             }; 3],
             noise_textures: [None, None, None],
+            under_fog: UnderFog::default(),
+            image_space: None,
+            related: RelatedWaters::default(),
         }
     }
 }
@@ -182,6 +257,16 @@ pub struct WaterPlane {
 }
 
 impl WaterPlane {
+    /// Whether `eye` is under the water: inside the rectangle and below
+    /// the surface.
+    pub fn submerges(&self, eye: Vec3) -> bool {
+        eye.z < self.height
+            && eye.x >= self.min.x
+            && eye.x <= self.max.x
+            && eye.y >= self.min.y
+            && eye.y <= self.max.y
+    }
+
     /// The model matrix that maps the unit quad (0..1 in x and y, z 0) onto
     /// the plane.
     pub fn model(&self) -> Mat4 {
@@ -241,6 +326,37 @@ pub struct WaterColors {
 }
 
 impl WaterStyle {
+    /// The related waters, then this style: every style whose noise
+    /// textures the water needs.
+    pub fn with_related(&self) -> impl Iterator<Item = &WaterStyle> {
+        [
+            self.related.daytime.as_deref(),
+            self.related.nighttime.as_deref(),
+            self.related.underwater.as_deref(),
+        ]
+        .into_iter()
+        .flatten()
+        .chain(std::iter::once(self))
+    }
+
+    /// The distance fog of the view from under this water: from the
+    /// shallow colour at the near plane to the deep colour at the far
+    /// plane (both under the weather's water multiplier), at most
+    /// the fog amount. TODO(unverified): the CK wiki describes the fog
+    /// only above water.
+    pub fn under_water_fog(&self, multiplier: Vec3) -> Fog {
+        let c = self.colors(multiplier);
+        Fog {
+            near: self.under_fog.near,
+            far: self.under_fog.far,
+            near_color: c.shallow,
+            far_color: c.deep,
+            power: 1.0,
+            // 0 would mean "unset" (no limit) to the fog.
+            max: self.under_fog.amount.clamp(1e-4, 1.0),
+        }
+    }
+
     /// Fog over a view-ray path of `path` world units under the surface.
     pub fn fog(&self, path: f32) -> f32 {
         let span = (self.fog_far - self.fog_near).max(1.0);
@@ -363,6 +479,23 @@ pub fn seen_from_below(normal: Vec3, at: Vec3, eye: Vec3) -> bool {
         normal
     };
     n.dot(eye - at) < 0.0
+}
+
+/// The share of the surface seen from below that mirrors the water's own
+/// depths rather than showing what is above it, for a view ray making
+/// angle `acos(cos_water)` with the normal inside the water: 1 beyond the
+/// critical angle (total internal reflection, about 48.75 degrees),
+/// Schlick's approximation of Fresnel's reflectance before it, taken with
+/// the cosine of the refracted angle as for a ray leaving the denser
+/// medium. CPU twin of `from_below` in `water.wgsl`.
+pub fn from_below(cos_water: f32) -> f32 {
+    let c = cos_water.clamp(0.0, 1.0);
+    let sin2_air = (1.0 - c * c) * WATER_INDEX * WATER_INDEX;
+    if sin2_air >= 1.0 {
+        return 1.0;
+    }
+    let cos_air = (1.0 - sin2_air).sqrt();
+    AIR_WATER_F0 + (1.0 - AIR_WATER_F0) * (1.0 - cos_air).powi(5)
 }
 
 #[cfg(test)]
@@ -622,5 +755,111 @@ mod tests {
         assert!(seen_from_below(-Vec3::Z, at, Vec3::new(0.0, 0.0, 0.0)));
         // A degenerate normal falls back to up.
         assert!(!seen_from_below(Vec3::ZERO, at, above));
+    }
+
+    fn plane(min: (f32, f32), max: (f32, f32), height: f32) -> WaterPlane {
+        WaterPlane {
+            min: Vec2::new(min.0, min.1),
+            max: Vec2::new(max.0, max.1),
+            height,
+            style: Arc::default(),
+        }
+    }
+
+    #[test]
+    fn the_eye_is_submerged_below_the_surface_inside_the_rectangle() {
+        let p = plane((0.0, 0.0), (4096.0, 4096.0), 100.0);
+        assert!(p.submerges(Vec3::new(10.0, 10.0, 99.0)));
+        assert!(!p.submerges(Vec3::new(10.0, 10.0, 100.0)));
+        assert!(!p.submerges(Vec3::new(10.0, 10.0, 101.0)));
+        // Under the surface's height but outside the rectangle: dry.
+        assert!(!p.submerges(Vec3::new(-1.0, 10.0, 0.0)));
+        assert!(!p.submerges(Vec3::new(10.0, 4097.0, 0.0)));
+        // Far below still counts: the water has no floor.
+        assert!(p.submerges(Vec3::new(4096.0, 0.0, -9000.0)));
+    }
+
+    #[test]
+    fn related_waters_follow_the_hour_and_the_depth() {
+        let r = [Some("day"), Some("night"), Some("under")];
+        assert_eq!(pick_related(&r, false, false), Some("day"));
+        assert_eq!(pick_related(&r, true, false), Some("night"));
+        // Submerged wins over the hour.
+        assert_eq!(pick_related(&r, false, true), Some("under"));
+        assert_eq!(pick_related(&r, true, true), Some("under"));
+        // Without an underwater water the hour still picks.
+        let r = [Some("day"), Some("night"), None];
+        assert_eq!(pick_related(&r, true, true), Some("night"));
+        // A missing one keeps the water type itself.
+        let r = [None, Some("night"), None];
+        assert_eq!(pick_related(&r, false, false), None);
+        assert_eq!(pick_related(&[None::<u8>; 3], true, true), None);
+    }
+
+    #[test]
+    fn under_water_fog_runs_from_shallow_to_deep_colour_up_to_the_amount() {
+        let style = WaterStyle {
+            shallow: Vec3::new(0.2, 0.4, 0.4),
+            deep: Vec3::new(0.0, 0.1, 0.1),
+            under_fog: UnderFog {
+                amount: 0.9,
+                near: -1400.0,
+                far: 2000.0,
+            },
+            ..WaterStyle::default()
+        };
+        let fog = style.under_water_fog(Vec3::ONE);
+        let (c, a) = fog.at(-1400.0);
+        assert_eq!((c, a), (style.shallow, 0.0));
+        let (c, a) = fog.at(5000.0);
+        assert_eq!(c, style.deep);
+        assert!((a - 0.9).abs() < 1e-6);
+        // Already misty at the eye: the near plane is behind it.
+        assert!(fog.at(0.0).1 > 0.3);
+        // The weather's water multiplier tints it like the surface.
+        let tinted = style.under_water_fog(Vec3::new(1.0, 0.5, 0.0));
+        assert_eq!(tinted.far_color, Vec3::new(0.0, 0.05, 0.0));
+        // No fog amount: no fog at all (0 must not read as "no limit").
+        let none = WaterStyle {
+            under_fog: UnderFog {
+                amount: 0.0,
+                ..style.under_fog
+            },
+            ..style
+        };
+        assert!(none.under_water_fog(Vec3::ONE).at(1.0e5).1 < 1e-3);
+    }
+
+    #[test]
+    fn the_surface_seen_from_below_shows_the_sky_in_a_cone_and_mirrors_outside() {
+        // Straight up: nearly all transmitted.
+        assert!(from_below(1.0) < 0.03);
+        // The critical angle is asin(1 / 1.33) = 48.75 degrees.
+        let critical = (1.0 / WATER_INDEX).asin();
+        assert!(from_below(critical.cos() + 0.01) < 1.0);
+        assert!(from_below(critical.cos() + 0.01) > 0.2);
+        assert_eq!(from_below(critical.cos() - 0.01), 1.0);
+        // Grazing: total internal reflection.
+        assert_eq!(from_below(0.0), 1.0);
+        // Monotonic toward the critical angle.
+        assert!(from_below(0.9) < from_below(0.7));
+    }
+
+    #[test]
+    fn related_styles_are_listed_with_the_style() {
+        let night = Arc::new(WaterStyle {
+            name: "Night".into(),
+            ..WaterStyle::default()
+        });
+        let s = WaterStyle {
+            name: "Day".into(),
+            related: RelatedWaters {
+                nighttime: Some(night),
+                ..RelatedWaters::default()
+            },
+            ..WaterStyle::default()
+        };
+        let names: Vec<&str> = s.with_related().map(|w| w.name.as_str()).collect();
+        assert_eq!(names, ["Night", "Day"]);
     }
 }

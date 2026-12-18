@@ -3,6 +3,8 @@
 use std::collections::HashMap;
 
 use super::*;
+use crate::actor_stats::{base_stats, base_stats_with};
+use sky_records::actors::ActorBase;
 
 const NORD: GlobalFormId = GlobalFormId(0x13746);
 const IMPERIAL: GlobalFormId = GlobalFormId(0x13744);
@@ -18,7 +20,7 @@ const fn slot(n: u32) -> u32 {
 }
 
 #[derive(Default)]
-struct Db(HashMap<GlobalFormId, Form>, HashSet<String>);
+struct Db(HashMap<GlobalFormId, Form>, HashSet<String>, u16);
 
 impl ActorRecords for Db {
     fn form(&self, id: GlobalFormId) -> Option<Form> {
@@ -28,6 +30,10 @@ impl ActorRecords for Db {
     /// probe); with one, only the listed paths do.
     fn exists(&self, path: &str) -> bool {
         self.1.is_empty() || self.1.contains(path)
+    }
+    /// The level the test sets (1 when it sets none).
+    fn pick_level(&self, _seed: u64) -> u16 {
+        if self.2 == 0 { PICK_LEVEL } else { self.2 }
     }
 }
 
@@ -1597,4 +1603,176 @@ fn first_person_draws_the_addons_first_person_models_without_a_head() {
     let a = resolve_appearance_with(&db, id(0x100), 0, &opts).unwrap();
     assert_eq!(a.skeleton, FIRST_PERSON_SKELETON);
     assert_eq!(a.parts[0].model, "meshes/1stgauntlets_1.nif");
+}
+
+// ------------------------------------------------------------ leveled spells
+
+const SPELL_LOW: GlobalFormId = GlobalFormId(0xA01);
+const SPELL_MID: GlobalFormId = GlobalFormId(0xA02);
+const SPELL_HIGH: GlobalFormId = GlobalFormId(0xA03);
+const PLAIN_SPELL: GlobalFormId = GlobalFormId(0xA10);
+const SPELL_LIST: GlobalFormId = GlobalFormId(0xA20);
+
+fn leveled_spells(db: &mut Db, list: GlobalFormId, flags: u8, chance_none: u8) {
+    db.0.insert(
+        list,
+        Form::LeveledSpell(LeveledInfo {
+            flags,
+            chance_none,
+            entries: vec![(1, SPELL_LOW), (10, SPELL_MID), (20, SPELL_HIGH)],
+        }),
+    );
+}
+
+fn spells_at(db: &Db) -> Vec<GlobalFormId> {
+    base_stats(db, id(0x100), 7, 1).unwrap().spells
+}
+
+#[test]
+fn a_leveled_spell_in_an_npcs_list_is_picked_at_the_actors_level() {
+    let mut db = world();
+    leveled_spells(&mut db, SPELL_LIST, 0, 0);
+    set_npc(&mut db, |n| n.spells = vec![PLAIN_SPELL, SPELL_LIST]);
+    for (level, spell) in [
+        (1, SPELL_LOW),
+        (9, SPELL_LOW),
+        (10, SPELL_MID),
+        (25, SPELL_HIGH),
+    ] {
+        db.2 = level;
+        set_npc(&mut db, |n| {
+            n.acbs = Some(ActorBase {
+                level: 1,
+                ..ActorBase::default()
+            })
+        });
+        // A fixed-level actor ignores the level it was leveled at: its
+        // own level (1) picks.
+        assert_eq!(spells_at(&db), [PLAIN_SPELL, SPELL_LOW], "fixed at {level}");
+        // One that scales with the player takes the level it stands for.
+        set_npc(&mut db, |n| {
+            n.acbs = Some(ActorBase {
+                flags: crate::actor_stats::ACBS_PC_LEVEL_MULT,
+                level: 1000,
+                ..ActorBase::default()
+            })
+        });
+        assert_eq!(spells_at(&db), [PLAIN_SPELL, spell], "scaled at {level}");
+    }
+}
+
+#[test]
+fn an_actors_scale_sets_the_level_a_leveled_spell_is_picked_at() {
+    let mut db = world();
+    leveled_spells(&mut db, SPELL_LIST, 0, 0);
+    set_npc(&mut db, |n| {
+        n.spells = vec![SPELL_LIST];
+        // Half the player's level: 40 stands for 20 here.
+        n.acbs = Some(ActorBase {
+            flags: crate::actor_stats::ACBS_PC_LEVEL_MULT,
+            level: 500,
+            ..ActorBase::default()
+        });
+    });
+    db.2 = 25;
+    assert_eq!(spells_at(&db), [SPELL_MID]);
+    db.2 = 40;
+    assert_eq!(spells_at(&db), [SPELL_HIGH]);
+}
+
+#[test]
+fn leveled_spell_flags_chance_none_all_levels_and_use_all() {
+    use sky_records::lists::{LVL_FROM_ALL_LEVELS, LVL_USE_ALL};
+    let mut db = world();
+    set_npc(&mut db, |n| {
+        n.spells = vec![SPELL_LIST];
+        n.acbs = Some(ActorBase {
+            flags: crate::actor_stats::ACBS_PC_LEVEL_MULT,
+            level: 1000,
+            ..ActorBase::default()
+        });
+    });
+    db.2 = 12;
+    // Chance none 100: nothing, and the plain list is untouched.
+    leveled_spells(&mut db, SPELL_LIST, 0, 100);
+    assert!(spells_at(&db).is_empty());
+    // "All levels up to": any entry at or below the level.
+    leveled_spells(&mut db, SPELL_LIST, LVL_FROM_ALL_LEVELS, 0);
+    let seen: HashSet<_> = (0..64)
+        .map(|seed| base_stats(&db, id(0x100), seed, 1).unwrap().spells[0])
+        .collect();
+    assert_eq!(seen, HashSet::from([SPELL_LOW, SPELL_MID]));
+    // "Use all": every entry up to the level.
+    leveled_spells(&mut db, SPELL_LIST, LVL_USE_ALL, 0);
+    assert_eq!(spells_at(&db), [SPELL_LOW, SPELL_MID]);
+    db.2 = 30;
+    assert_eq!(spells_at(&db), [SPELL_LOW, SPELL_MID, SPELL_HIGH]);
+}
+
+#[test]
+fn leveled_spells_nest_and_come_from_the_race_and_additions() {
+    let mut db = world();
+    leveled_spells(&mut db, SPELL_LIST, 0, 0);
+    // A list holding itself and a nested list.
+    db.0.insert(
+        id(0xA21),
+        Form::LeveledSpell(LeveledInfo {
+            flags: 0,
+            chance_none: 0,
+            entries: vec![(1, id(0xA21)), (1, SPELL_LIST)],
+        }),
+    );
+    set_npc(&mut db, |n| {
+        n.spells = vec![id(0xA21)];
+        n.acbs = Some(ActorBase {
+            flags: crate::actor_stats::ACBS_PC_LEVEL_MULT,
+            level: 1000,
+            ..ActorBase::default()
+        });
+    });
+    db.2 = 15;
+    for seed in 0..16 {
+        // Nothing loops; whatever is picked is a spell or nothing.
+        let s = base_stats(&db, id(0x100), seed, 1).unwrap().spells;
+        assert!(s.is_empty() || s == [SPELL_MID], "{s:?}");
+    }
+    // The race's list is leveled alike, without repeating a spell.
+    if let Some(Form::Race(r)) = db.0.get_mut(&NORD) {
+        r.spells = vec![SPELL_LIST, PLAIN_SPELL];
+    }
+    set_npc(&mut db, |n| n.spells = vec![SPELL_LIST]);
+    assert_eq!(spells_at(&db), [SPELL_MID, PLAIN_SPELL]);
+    // `LeveledSpell.AddForm`: an entry added to the list takes part.
+    let added = |list: GlobalFormId| {
+        if list == SPELL_LIST {
+            vec![(14, id(0xA04))]
+        } else {
+            Vec::new()
+        }
+    };
+    let s = base_stats_with(&db, id(0x100), 7, 1, &added)
+        .unwrap()
+        .spells;
+    assert_eq!(s, [id(0xA04), PLAIN_SPELL]);
+}
+
+#[test]
+fn a_hostile_spell_list_of_lists_is_cut_short() {
+    use sky_records::lists::LVL_USE_ALL;
+    let mut db = world();
+    // 64 lists each holding the next 64 times, all "use all", empty at
+    // the bottom: 64^n visits unless cut.
+    for n in 0..64u64 {
+        db.0.insert(
+            id(0xB00 + n),
+            Form::LeveledSpell(LeveledInfo {
+                flags: LVL_USE_ALL,
+                chance_none: 0,
+                entries: vec![(1, id(0xB00 + n + 1)); 64],
+            }),
+        );
+    }
+    set_npc(&mut db, |n| n.spells = vec![id(0xB00)]);
+    let s = base_stats(&db, id(0x100), 0, 1).unwrap().spells;
+    assert!(s.len() <= MAX_SPELLS);
 }

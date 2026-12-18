@@ -1085,6 +1085,49 @@ fn kill_downs_the_essential_and_scripts_can_hold_it_down() {
     assert_eq!(errors(&log), 0, "{}", log.text());
 }
 
+/// An essential actor gets up with a third of its health back, and out
+/// of combat it then heals five times as fast as its `HealRate` says
+/// (`fEssentialHealthPercentReGain`, `fEssentialNonCombatHealRateBonus`);
+/// in combat it does not heal (an NPC), and a protected actor never gets
+/// the bonus. It used to stay at the quarter it got up with.
+#[test]
+fn an_essential_actor_up_from_bleedout_heals_fast_out_of_combat() {
+    let (mut rt, log) = booted();
+    let hero = gid(HERO);
+    let player = rt.player();
+    av_call(&mut rt, HERO, "SetActorValue", "HealRate", 1.0);
+    av_call(&mut rt, GUARD, "SetActorValue", "HealRate", 1.0);
+    call(&mut rt, obj(HERO, "Actor"), "Kill", vec![Value::None]);
+    assert!(rt.is_bleeding_out(hero));
+    let max = rt.actor_value_max(hero, "Health").expect("max");
+    let mut seconds = 0;
+    while rt.is_bleeding_out(hero) {
+        rt.regenerate(0.5);
+        seconds += 1;
+        assert!(seconds < 60, "never got up");
+    }
+    // Not at the 15% of a class's default: a third, down at least 5 s.
+    let up = rt.actor_value(hero, "Health").expect("health");
+    assert!(up >= 0.3 * max - 1e-3, "{up} of {max}");
+    // In combat it does not heal.
+    rt.set_combat_target(hero, Some(player));
+    rt.regenerate(1.0);
+    assert_eq!(rt.actor_value(hero, "Health"), Some(up));
+    // Out of it: 1% of the maximum a second, five times over.
+    rt.set_combat_target(hero, None);
+    rt.regenerate(1.0);
+    let gained = rt.actor_value(hero, "Health").expect("health") - up;
+    assert!((gained - max * 0.01 * 5.0).abs() < 1e-3, "{gained}");
+    // A protected actor heals at its own rate.
+    rt.damage_actor_value(gid(GUARD), "Health", 50.0);
+    let hurt = rt.actor_value(gid(GUARD), "Health").expect("health");
+    let guard_max = rt.actor_value_max(gid(GUARD), "Health").expect("max");
+    rt.regenerate(1.0);
+    let gained = rt.actor_value(gid(GUARD), "Health").expect("health") - hurt;
+    assert!((gained - guard_max * 0.01).abs() < 1e-3, "{gained}");
+    assert_eq!(errors(&log), 0, "{}", log.text());
+}
+
 /// `ActorBase.SetEssential` and `SetProtected` exclude each other, and
 /// `IsEssential`/`IsProtected` read what scripts set.
 #[test]
