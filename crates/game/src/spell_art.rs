@@ -11,17 +11,23 @@
 //!
 //! A hit art hangs from the node its model names (`AttachT`, vanilla's
 //! `MagicEffectsNode`). An effect shader (`EFSH`) is drawn over the
-//! target's skin as a membrane ([`membrane_at`]); its particle shader
-//! and addon models are not drawn.
+//! target's skin as a membrane ([`membrane_at`]) and its particle shader
+//! is born over the skin ([`particle_def`], [`birth_rate`]); its addon
+//! models are not drawn.
 
 use std::collections::HashMap;
 use std::sync::Arc;
 
 use glam::{Mat4, Quat, Vec3};
 use sky_loadorder::GlobalFormId;
-use sky_records::shout::{AlphaCurve, EffectShaderData, efsh_blend, efsh_flags};
+use sky_records::shout::{
+    AlphaCurve, EffectShaderData, ParticleShaderData, efsh_blend, efsh_flags,
+};
 use sky_records::{Arto, Efsh, Expl, RecordView};
-use sky_render::material::{AlphaBlend, BlendFactor, Membrane};
+use sky_render::material::{AlphaBlend, AlphaState, BlendFactor, Membrane, Shading, TextureSlots};
+use sky_render::particles::{
+    EmitterDesc, Force, ParticleSystemDesc, SimpleColor, SubTex, Track, Volume,
+};
 use sky_world::World;
 
 /// A light's colour (0..=1) and radius (units).
@@ -33,6 +39,7 @@ pub struct SpellArt {
     models: HashMap<GlobalFormId, Option<String>>,
     lights: HashMap<GlobalFormId, Option<SpellLight>>,
     shaders: HashMap<GlobalFormId, Option<Arc<MembraneDef>>>,
+    particles: HashMap<GlobalFormId, Option<Arc<ParticleDef>>>,
     explosions: HashMap<GlobalFormId, Option<ExplosionDef>>,
     impacts: HashMap<GlobalFormId, Option<String>>,
 }
@@ -45,6 +52,16 @@ pub struct MembraneDef {
     pub palette: Option<String>,
     pub holes: Option<String>,
     pub data: EffectShaderData,
+}
+
+/// An `EFSH` reduced to its particle shader: the system born over the
+/// skin and the birth rate's curve.
+#[derive(Debug, Clone, PartialEq)]
+pub struct ParticleDef {
+    pub desc: Arc<ParticleSystemDesc>,
+    pub birth: AlphaCurve,
+    /// How far from the body particles are born.
+    pub offset: f32,
 }
 
 /// An `EXPL`: its model and light.
@@ -113,6 +130,42 @@ impl SpellArt {
             self.shaders.insert(id, m.clone());
         }
         m
+    }
+
+    /// Test: has the particle shader of `id` read already.
+    #[cfg(test)]
+    pub fn with_particles(&mut self, id: GlobalFormId, def: ParticleDef) {
+        self.particles.insert(id, Some(Arc::new(def)));
+    }
+
+    /// The particle shader of the `EFSH` `id`; None for a shader without
+    /// one.
+    pub fn particles(&mut self, world: &World<'_>, id: GlobalFormId) -> Option<Arc<ParticleDef>> {
+        if let Some(p) = self.particles.get(&id) {
+            return p.clone();
+        }
+        // A full cache does not draw more: each ask would make a new
+        // system.
+        if self.particles.len() >= MAX_ENTRIES {
+            return None;
+        }
+        let p = world
+            .with_record(id, |info, body| {
+                if info.signature.0 != *b"EFSH" {
+                    return None;
+                }
+                let e = Efsh::decode(body, info.localized).ok()?;
+                particle_def(
+                    texture_key(e.particle_texture.as_deref()),
+                    texture_key(e.particle_palette.as_deref()),
+                    &e.data?,
+                )
+                .map(Arc::new)
+            })
+            .and_then(Result::ok)
+            .flatten();
+        self.particles.insert(id, p.clone());
+        p
     }
 
     /// The `EXPL` `id`.
@@ -300,6 +353,205 @@ pub fn curve_alpha(c: &AlphaCurve, t: f32) -> f32 {
 /// Seconds an `EFSH` curve takes to reach its persistent ratio.
 pub fn curve_length(c: &AlphaCurve) -> f32 {
     (c.fade_in + c.full + c.fade_out).max(0.0)
+}
+
+/// The births per second of a particle shader `t` seconds into the
+/// effect: ramping up to the full birth ratio over the ramp-up time,
+/// held for the full birth time, falling to the persistent count over
+/// the ramp-down and held there. TODO(unverified): that the ratios are
+/// births per second over the whole body (vanilla: 15 to 250).
+pub fn birth_rate(c: &AlphaCurve, t: f32) -> f32 {
+    let t = t.max(0.0);
+    let full = c.full_ratio;
+    let r = if t < c.fade_in {
+        full * t / c.fade_in
+    } else if t < c.fade_in + c.full {
+        full
+    } else if t < c.fade_in + c.full + c.fade_out {
+        let u = (t - c.fade_in - c.full) / c.fade_out;
+        full + (c.persistent_ratio - full) * u
+    } else {
+        c.persistent_ratio
+    };
+    if r.is_finite() { r.max(0.0) } else { 0.0 }
+}
+
+/// A scale over the life (0..=1) from the two keys of a shader: the
+/// first key's size until its time, the second's from its time, linear
+/// between. TODO(unverified): the original's start (it may grow from
+/// nothing).
+fn scale_over_life(keys: [f32; 2], times: [f32; 2], age: f32) -> f32 {
+    let (t0, t1) = (times[0], times[1].max(times[0]));
+    if age <= t0 {
+        keys[0]
+    } else if age >= t1 {
+        keys[1]
+    } else {
+        keys[0] + (keys[1] - keys[0]) * (age - t0) / (t1 - t0)
+    }
+}
+
+/// Atlas cells (left, top, right, bottom), row by row; at most 64.
+fn atlas_cells(across: u32, down: u32) -> Vec<[f32; 4]> {
+    let (across, down) = (across.clamp(1, 8), down.clamp(1, 8));
+    (0..down)
+        .flat_map(|j| {
+            (0..across).map(move |i| {
+                [
+                    i as f32 / across as f32,
+                    j as f32 / down as f32,
+                    (i + 1) as f32 / across as f32,
+                    (j + 1) as f32 / down as f32,
+                ]
+            })
+        })
+        .collect()
+}
+
+/// The particle system an effect shader births over the skin: its
+/// texture (and palette, when its flags say the texture is greyscale),
+/// blend, life, speed along the normal, velocity and acceleration, size
+/// and colour over the life, rotation and atlas. `None` without a
+/// particle texture or with the "no particle shader" flag. Variations are
+/// full ranges centred on the value (as for NIF emitters).
+pub fn particle_def(
+    texture: Option<String>,
+    palette: Option<String>,
+    d: &EffectShaderData,
+) -> Option<ParticleDef> {
+    if d.flags & efsh_flags::NO_PARTICLE_SHADER != 0 {
+        return None;
+    }
+    let texture = texture?;
+    let p: &ParticleShaderData = &d.particle;
+    let to_palette_color = d.flags & efsh_flags::PARTICLE_GREYSCALE_COLOR != 0;
+    let to_palette_alpha = d.flags & efsh_flags::PARTICLE_GREYSCALE_ALPHA != 0;
+    let palette = palette.filter(|_| to_palette_color || to_palette_alpha);
+    let blend = AlphaBlend {
+        src: blend_factor(p.source_blend).unwrap_or(BlendFactor::SrcAlpha),
+        dst: blend_factor(p.dest_blend).unwrap_or(BlendFactor::One),
+    };
+    let material = sky_render::Material {
+        shading: Shading::Effect,
+        textures: TextureSlots {
+            diffuse: Some(texture),
+            ..TextureSlots::default()
+        },
+        alpha: AlphaState {
+            blend: Some(blend),
+            test: None,
+            no_sort: false,
+        },
+        two_sided: true,
+        z_write: false,
+        vertex_colors: true,
+        vertex_alpha: true,
+        palette_color: palette.is_some() && to_palette_color,
+        palette_alpha: palette.is_some() && to_palette_alpha,
+        palette,
+        ..sky_render::Material::default()
+    };
+    let key = |i: usize| {
+        let [r, g, b] = p.color_keys[i].map(|c| f32::from(c) / 255.0);
+        [r, g, b, p.color_alphas[i].clamp(0.0, 1.0)]
+    };
+    let times = p.color_times.map(|t| t.clamp(0.0, 1.0));
+    let t1 = times[1].max(times[0]);
+    let t2 = times[2].max(t1);
+    let cells = if p.texture_count[0] * p.texture_count[1] > 1 {
+        atlas_cells(p.texture_count[0], p.texture_count[1])
+    } else {
+        Vec::new()
+    };
+    let subtex = if d.flags & efsh_flags::PARTICLE_ANIMATED != 0 && !cells.is_empty() {
+        let a = p.animation.map(|f| f as f32);
+        Some(SubTex {
+            start: a[0],
+            start_fudge: a[1],
+            end: a[2],
+            loop_start: a[3],
+            frame_count: a[5],
+        })
+    } else if cells.len() > 1 {
+        // Not animated: each particle shows one cell, chosen at random.
+        Some(SubTex {
+            start: 0.0,
+            start_fudge: cells.len() as f32,
+            end: (cells.len() - 1) as f32,
+            loop_start: 0.0,
+            frame_count: 0.5,
+        })
+    } else {
+        None
+    };
+    let acceleration = Vec3::from(p.acceleration);
+    let mut forces = Vec::new();
+    if acceleration.length() > 0.0 {
+        forces.push(Force::Planar {
+            axis: acceleration,
+            strength: acceleration.length(),
+        });
+    }
+    let rotates = p.rotation != 0.0
+        || p.rotation_variation != 0.0
+        || p.rotation_speed != 0.0
+        || p.rotation_speed_variation != 0.0;
+    let desc = ParticleSystemDesc {
+        name: None,
+        frame: Mat4::IDENTITY,
+        world_space: true,
+        max: 256,
+        material,
+        emitters: vec![EmitterDesc {
+            name: None,
+            volume: Volume::Surface(Vec::new()),
+            frame: Mat4::IDENTITY,
+            speed: p.speed_along_normal,
+            speed_variation: p.speed_along_normal_variation,
+            declination: 0.0,
+            declination_variation: 0.0,
+            planar_angle: 0.0,
+            planar_angle_variation: 0.0,
+            color: [1.0; 4],
+            radius: 1.0,
+            radius_variation: 0.0,
+            life_span: p.lifetime,
+            life_span_variation: p.lifetime_variation,
+            birth_rate: Track::Const(0.0),
+            active: Track::Const(true),
+            velocity: Vec3::from(p.velocity),
+            direction_accel: p.acceleration_along_normal,
+        }],
+        forces,
+        color: Some(SimpleColor {
+            fade_in: 0.0,
+            fade_out: 1.0,
+            color1_end: times[0],
+            color2_start: t1,
+            color2_end: t1,
+            colors: [key(0), key(1), key(2)],
+            color3_at: t2,
+        }),
+        scales: (0..=8)
+            .map(|i| scale_over_life(p.scale_keys, p.scale_times, i as f32 / 8.0))
+            .collect(),
+        rotation: rotates.then_some((
+            [
+                p.rotation.to_radians(),
+                p.rotation_variation.to_radians(),
+                p.rotation_speed.to_radians(),
+                p.rotation_speed_variation.to_radians(),
+            ],
+            true,
+        )),
+        cells,
+        subtex,
+    };
+    Some(ParticleDef {
+        desc: Arc::new(desc),
+        birth: p.birth,
+        offset: p.birth_offset,
+    })
 }
 
 /// The fill colour `t` seconds in: the keys at their times (seconds),
@@ -578,5 +830,125 @@ mod tests {
         assert!(left.y > 0.0);
         let fp = first_person_hand(Vec3::new(0.0, 0.0, 120.0), Vec3::X, false).w_axis;
         assert!(fp.x > 0.0 && fp.y > 0.0 && fp.z < 120.0, "{fp}");
+    }
+
+    /// Flames' shader as the masters have it (`FireFXShader`).
+    fn flames() -> EffectShaderData {
+        let mut d = EffectShaderData::default();
+        d.flags = efsh_flags::PARTICLE_GREYSCALE_COLOR | efsh_flags::PARTICLE_GREYSCALE_ALPHA | 6;
+        let p = &mut d.particle;
+        p.source_blend = efsh_blend::SOURCE_ALPHA;
+        p.dest_blend = efsh_blend::DEST_INVERTED_ALPHA;
+        p.birth = AlphaCurve {
+            fade_in: 0.25,
+            full: 0.1,
+            fade_out: 0.5,
+            persistent_ratio: 70.0,
+            full_ratio: 90.0,
+            ..AlphaCurve::default()
+        };
+        p.lifetime = 0.4;
+        p.lifetime_variation = 0.1;
+        p.speed_along_normal = 10.0;
+        p.acceleration_along_normal = -10.0;
+        p.velocity = [0.0, 0.0, 122.0];
+        p.acceleration = [0.0, 0.0, 200.0];
+        p.scale_keys = [12.0, 26.0];
+        p.scale_times = [0.1, 1.0];
+        p.color_keys = [[0, 0, 0], [40, 40, 40], [0, 0, 0]];
+        p.color_alphas = [0.0, 1.0, 0.8];
+        p.color_times = [0.0, 0.15, 0.5];
+        p.rotation_variation = 5.0;
+        p.rotation_speed = 80.0;
+        p.texture_count = [4, 2];
+        d
+    }
+
+    #[test]
+    fn a_particle_shader_becomes_a_system_born_over_the_skin() {
+        let tex = || Some("textures/effects/fxfireatlas02.dds".to_owned());
+        let pal = || Some("textures/effects/gradients/gradfireexplosion.dds".to_owned());
+        let def = particle_def(tex(), pal(), &flames()).unwrap();
+        let d = &def.desc;
+        assert!(d.world_space && d.material.palette_color && d.material.palette_alpha);
+        assert!(d.material.palette.is_some());
+        assert!(!d.material.z_write && d.material.two_sided);
+        let b = d.material.alpha.blend.unwrap();
+        assert_eq!(
+            (b.src, b.dst),
+            (BlendFactor::SrcAlpha, BlendFactor::OneMinusDstAlpha)
+        );
+        let e = &d.emitters[0];
+        assert!(matches!(&e.volume, Volume::Surface(_)));
+        assert_eq!((e.speed, e.direction_accel, e.life_span), (10.0, -10.0, 0.4));
+        assert_eq!(e.velocity, Vec3::new(0.0, 0.0, 122.0));
+        assert_eq!(
+            d.forces,
+            [Force::Planar {
+                axis: Vec3::new(0.0, 0.0, 200.0),
+                strength: 200.0
+            }]
+        );
+        // 4 x 2 atlas, each particle on one cell.
+        assert_eq!(d.cells.len(), 8);
+        assert_eq!(d.cells[5], [0.25, 0.5, 0.5, 1.0]);
+        assert_eq!(d.subtex.map(|s| s.start_fudge), Some(8.0));
+        // Size: the first key to its time, then up to the second.
+        assert_eq!(d.scale_at(0.0), 12.0);
+        assert_eq!(d.scale_at(1.0), 26.0);
+        assert!(d.scale_at(0.55) > 18.0 && d.scale_at(0.55) < 20.0);
+        // Colour: black and clear, then grey and full by 0.15, held at
+        // black 0.8 from 0.5 on.
+        let c = d.color.unwrap();
+        assert_eq!(c.at(0.0)[3], 0.0);
+        assert!((c.at(0.15)[3] - 1.0).abs() < 1e-5);
+        assert!((c.at(0.5)[3] - 0.8).abs() < 1e-5);
+        assert!((c.at(0.9)[3] - 0.8).abs() < 1e-5);
+        assert_eq!(def.birth.full_ratio, 90.0);
+    }
+
+    #[test]
+    fn a_shader_without_a_particle_texture_or_with_the_flag_births_none() {
+        let d = flames();
+        assert!(particle_def(None, None, &d).is_none());
+        let off = EffectShaderData {
+            flags: efsh_flags::NO_PARTICLE_SHADER,
+            ..d
+        };
+        assert!(particle_def(Some("textures/a.dds".into()), None, &off).is_none());
+        // A palette only counts when a greyscale flag asks for it.
+        let plain = EffectShaderData { flags: 0, ..d };
+        let def = particle_def(Some("textures/a.dds".into()), Some("textures/p.dds".into()), &plain)
+            .unwrap();
+        assert!(def.desc.material.palette.is_none());
+    }
+
+    #[test]
+    fn the_birth_rate_ramps_holds_and_settles() {
+        let c = flames().particle.birth;
+        assert_eq!(birth_rate(&c, 0.0), 0.0);
+        assert!((birth_rate(&c, 0.125) - 45.0).abs() < 1e-4);
+        assert_eq!(birth_rate(&c, 0.3), 90.0);
+        assert!((birth_rate(&c, 0.6) - 80.0).abs() < 1e-3);
+        assert_eq!(birth_rate(&c, 10.0), 70.0);
+        // Hostile values are no births.
+        let bad = AlphaCurve {
+            full_ratio: f32::NAN,
+            fade_in: 0.0,
+            ..c
+        };
+        assert_eq!(birth_rate(&bad, 0.0), 0.0);
+        let neg = AlphaCurve {
+            persistent_ratio: -5.0,
+            ..c
+        };
+        assert_eq!(birth_rate(&neg, 100.0), 0.0);
+    }
+
+    #[test]
+    fn the_atlas_is_cut_row_by_row_and_capped() {
+        assert_eq!(atlas_cells(2, 2)[1], [0.5, 0.0, 1.0, 0.5]);
+        assert_eq!(atlas_cells(2, 2)[2], [0.0, 0.5, 0.5, 1.0]);
+        assert_eq!(atlas_cells(u32::MAX, u32::MAX).len(), 64);
     }
 }

@@ -110,6 +110,17 @@ pub trait SceneSink {
     /// `slot`, or stops (`None`). Nothing by default.
     fn set_membrane(&mut self, _key: &str, _slot: u32, _material: Option<sky_render::Material>) {}
 
+    /// Births the particles of an effect shader over the actor `key`'s
+    /// skin as its `slot`, or stops them (`None`); asked every frame
+    /// while shown. Nothing by default.
+    fn set_skin_particles(
+        &mut self,
+        _key: &str,
+        _slot: u32,
+        _particles: Option<sky_render::SkinParticles>,
+    ) {
+    }
+
     /// Poses the actor drawn under `key` by its ragdoll's bones (world
     /// transforms by lowercase name), or (`None`) as before. Nothing by
     /// default.
@@ -420,6 +431,15 @@ impl SceneSink for Scene {
         Scene::set_membrane(self, key, slot, material);
     }
 
+    fn set_skin_particles(
+        &mut self,
+        key: &str,
+        slot: u32,
+        particles: Option<sky_render::SkinParticles>,
+    ) {
+        Scene::set_skin_particles(self, key, slot, particles);
+    }
+
     fn set_ragdoll(&mut self, key: &str, bones: Option<BonePose>) {
         Scene::set_ragdoll(self, key, bones);
     }
@@ -564,6 +584,8 @@ pub struct RecordingScene {
     pub effects_removed: Vec<(u64, bool)>,
     /// Membranes on actors by (actor, slot).
     pub membranes: HashMap<(String, u32), sky_render::Material>,
+    /// Skin particles on actors by (actor, slot).
+    pub skin_particles: HashMap<(String, u32), sky_render::SkinParticles>,
     /// Actor nodes the scene reports (actor, lowercase node).
     pub nodes: HashMap<(String, String), Mat4>,
     /// The faces set and not cleared ([`SceneSink::set_actor_face`]).
@@ -702,6 +724,22 @@ impl SceneSink for RecordingScene {
             }
             None => {
                 self.membranes.remove(&(key.to_owned(), slot));
+            }
+        }
+    }
+
+    fn set_skin_particles(
+        &mut self,
+        key: &str,
+        slot: u32,
+        particles: Option<sky_render::SkinParticles>,
+    ) {
+        match particles {
+            Some(p) => {
+                self.skin_particles.insert((key.to_owned(), slot), p);
+            }
+            None => {
+                self.skin_particles.remove(&(key.to_owned(), slot));
             }
         }
     }

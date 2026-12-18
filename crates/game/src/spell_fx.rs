@@ -100,6 +100,8 @@ pub struct SpellFx {
     shown: HashMap<(GlobalFormId, GlobalFormId), Shown>,
     /// Membranes drawn: actor key and slot.
     membranes: HashSet<(String, u32)>,
+    /// Skin particles born: actor key and slot.
+    particles: HashSet<(String, u32)>,
     /// Hit art drawn.
     hit_art: HashSet<u64>,
     explosions: Vec<Explosion>,
@@ -260,6 +262,9 @@ impl SpellFx {
         for (key, slot) in self.membranes.drain() {
             scene.set_membrane(&key, slot, None);
         }
+        for (key, slot) in self.particles.drain() {
+            scene.set_skin_particles(&key, slot, None);
+        }
         self.shown.clear();
         self.player_hands = [None; 2];
     }
@@ -408,6 +413,7 @@ impl SpellFx {
         let me = rt.player();
         let clock = f.clock;
         let mut membranes = HashSet::new();
+        let mut particles = HashSet::new();
         let mut arts = HashSet::new();
         let mut gone = Vec::new();
         for (&(target, effect), s) in &mut self.shown {
@@ -445,6 +451,22 @@ impl SpellFx {
                     membranes.insert((key.clone(), slot));
                 }
             }
+            if let Some(def) = s.shader.and_then(|id| f.art.particles(f.world, id)) {
+                let slot = slot_of(effect);
+                let rate = spell_art::birth_rate(&def.birth, t);
+                if rate > 0.0 {
+                    scene.set_skin_particles(
+                        &key,
+                        slot,
+                        Some(sky_render::SkinParticles {
+                            desc: std::sync::Arc::clone(&def.desc),
+                            rate,
+                            offset: def.offset,
+                        }),
+                    );
+                    particles.insert((key.clone(), slot));
+                }
+            }
             if let Some(model) = s.art.and_then(|id| f.art.model(f.world, id)) {
                 let node = scene
                     .effect_attach_node(model)
@@ -471,6 +493,10 @@ impl SpellFx {
             scene.set_membrane(key, *slot, None);
         }
         self.membranes = membranes;
+        for (key, slot) in self.particles.difference(&particles) {
+            scene.set_skin_particles(key, *slot, None);
+        }
+        self.particles = particles;
         for k in self.hit_art.difference(&arts) {
             scene.remove_effect(*k, true);
         }
@@ -591,5 +617,52 @@ mod tests {
             &mut scene,
         );
         assert_eq!(fx.shown_count(), 0, "the rest ends with its time");
+    }
+
+    /// A shader's particles are asked for while its hit shows, with the
+    /// birth rate of the moment, and stop with it (and with a save
+    /// loading).
+    #[test]
+    fn a_hit_shader_births_particles_while_it_shows() {
+        use sky_papyrus::{MemoryLog, MemorySource};
+        let world: std::sync::Arc<World<'static>> =
+            sky_world::item_fixture::items_world().expect("world");
+        let rt = Runtime::new(world.clone(), MemorySource::default(), MemoryLog::default());
+        let mut combat = Combat::new(Default::default());
+        let mut art = SpellArt::default();
+        let shader = GlobalFormId(0x0001_0009);
+        let mut data = sky_records::shout::EffectShaderData::default();
+        data.particle.birth.fade_in = 1.0;
+        data.particle.birth.full_ratio = 40.0;
+        data.particle.birth.persistent_ratio = 40.0;
+        data.particle.lifetime = 1.0;
+        art.with_particles(
+            shader,
+            spell_art::particle_def(Some("textures/effects/a.dds".into()), None, &data)
+                .expect("a particle shader"),
+        );
+        let mut scene = crate::sink::RecordingScene::default();
+        let mut fx = SpellFx::default();
+        let a = GlobalFormId(0x0001_0001);
+        let e = GlobalFormId(0x0001_0002);
+        let mut hit = timed_hit(0.0, false);
+        hit.shader = Some(shader);
+        fx.shown.insert((a, e), hit);
+        let key = actor_key(a);
+        // At the start the ramp is at nothing: no births asked for yet.
+        fx.update(frame(&world, &rt, &mut combat, &mut art, 0.0), &mut scene);
+        assert!(scene.skin_particles.is_empty());
+        fx.update(frame(&world, &rt, &mut combat, &mut art, 0.5), &mut scene);
+        let p = scene.skin_particles[&(key.clone(), slot_of(e))].clone();
+        assert!((p.rate - 20.0).abs() < 1e-3, "half way up the ramp: {}", p.rate);
+        fx.update(frame(&world, &rt, &mut combat, &mut art, 1.5), &mut scene);
+        let same = &scene.skin_particles[&(key.clone(), slot_of(e))];
+        assert_eq!(same.rate, 40.0);
+        assert!(std::sync::Arc::ptr_eq(&same.desc, &p.desc), "the same system goes on");
+        // A save loads: the births stop at once.
+        fx.forget();
+        fx.update(frame(&world, &rt, &mut combat, &mut art, 1.6), &mut scene);
+        assert!(scene.skin_particles.is_empty());
+        assert!(fx.particles.is_empty());
     }
 }
