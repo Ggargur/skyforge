@@ -335,6 +335,34 @@ pub struct Material {
     /// Hair tint (`BSLightingShaderProperty` type 6 colour) multiplying
     /// the diffuse colour; unverified beyond a plain multiply.
     pub tint: Option<[f32; 3]>,
+    /// Effect shaders: the view-angle falloff of the opacity
+    /// (`Use_Falloff`).
+    pub falloff: Option<crate::effect::Falloff>,
+    /// Effect shaders: the greyscale palette (`greyscale texture`) and
+    /// whether it gives the colour and the alpha.
+    pub palette: Option<String>,
+    pub palette_color: bool,
+    pub palette_alpha: bool,
+    /// An effect shader drawn over an actor (`EFSH` membrane).
+    pub membrane: Option<Membrane>,
+}
+
+/// The per-frame state of a membrane shader drawn over an actor: the
+/// fill texture's colour and alpha, the edge (rim) colour, alpha and
+/// falloff, and the holes threshold. The textures are the material's
+/// diffuse (fill), palette and height (holes) slots.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Membrane {
+    pub fill_color: [f32; 3],
+    pub fill_alpha: f32,
+    pub edge_color: [f32; 3],
+    pub edge_alpha: f32,
+    /// Exponent of `1 - |n·v|` for the rim.
+    pub edge_falloff: f32,
+    /// Texels of the holes texture under this are cut (0: none).
+    pub holes: f32,
+    /// The rim is brightest face on instead of edge on.
+    pub edge_inverse: bool,
 }
 
 impl Default for Material {
@@ -371,6 +399,11 @@ impl Default for Material {
             parallax_occlusion: None,
             shader_flags: [0, 0],
             tint: None,
+            falloff: None,
+            palette: None,
+            palette_color: false,
+            palette_alpha: false,
+            membrane: None,
         }
     }
 }
@@ -463,10 +496,58 @@ impl Material {
             opacity: a,
             emissive_color: [r, g, b],
             emissive_multiple: shader.emissive_multiple,
+            palette: texture_path(&shader.greyscale_texture),
             ..Material::default()
         };
         m.apply_flags(shader.shader_flags1, shader.shader_flags2);
+        use crate::effect::effect_flags as ef;
+        let f1 = shader.shader_flags1;
+        m.palette_color = m.palette.is_some() && f1 & ef::GREYSCALE_TO_PALETTE_COLOR != 0;
+        m.palette_alpha = m.palette.is_some() && f1 & ef::GREYSCALE_TO_PALETTE_ALPHA != 0;
+        if !m.palette_color && !m.palette_alpha {
+            m.palette = None;
+        }
+        m.falloff =
+            (f1 & ef::USE_FALLOFF != 0).then(|| crate::effect::Falloff::from_effect(shader));
+        // Effect shaders have no specular or glow: the flags' bits mean
+        // other things there.
+        m.specular = false;
+        m.glow_map = false;
+        m.own_emit = false;
+        m.model_space_normals = false;
         m
+    }
+
+    /// A membrane shader drawn over an actor's skin (an `EFSH`): the fill
+    /// texture (`fill`, normalised path) and `palette`, `holes`, blended
+    /// as `blend`, not writing depth. The caller moves its
+    /// [`Membrane`] values and `uv_offset` (the fill's scroll) each frame.
+    pub fn membrane(
+        fill: Option<String>,
+        palette: Option<String>,
+        holes: Option<String>,
+        blend: AlphaBlend,
+        params: Membrane,
+    ) -> Material {
+        let palette_color = palette.is_some();
+        Material {
+            shading: Shading::Effect,
+            textures: TextureSlots {
+                diffuse: fill,
+                height: holes,
+                ..TextureSlots::default()
+            },
+            alpha: AlphaState {
+                blend: Some(blend),
+                test: None,
+                no_sort: false,
+            },
+            z_write: false,
+            palette,
+            palette_color,
+            membrane: Some(params),
+            ..Material::default()
+        }
     }
 
     /// A water-shader surface: the water pass supplies all shading.
@@ -552,7 +633,9 @@ impl Material {
     /// such shapes; a full mask there drew the bright golden specks on
     /// fingertips and hands (#66, #70).
     pub fn mask_texture(&self) -> Option<&str> {
-        if self.glow_map {
+        if self.shading == Shading::Effect {
+            self.palette.as_deref()
+        } else if self.glow_map {
             self.textures.glow.as_deref()
         } else if self.spec_map() {
             self.textures.backlight.as_deref()
@@ -616,6 +699,9 @@ impl Material {
 
     /// The height map bound for [`parallax`](Self::parallax).
     pub fn height_texture(&self) -> Option<&str> {
+        if self.membrane.is_some() {
+            return self.textures.height.as_deref();
+        }
         self.parallax().and(self.textures.height.as_deref())
     }
 
@@ -667,6 +753,18 @@ impl Material {
         );
         set(self.is_blended(), material_flags::BLENDED);
         set(self.decal, material_flags::DECAL);
+        set(self.palette_color, material_flags::PALETTE_COLOR);
+        set(self.palette_alpha, material_flags::PALETTE_ALPHA);
+        set(self.falloff.is_some(), material_flags::FALLOFF);
+        set(self.membrane.is_some(), material_flags::MEMBRANE);
+        set(
+            self.membrane.is_some_and(|m| m.edge_inverse),
+            material_flags::EDGE_INVERSE,
+        );
+        set(
+            self.membrane.is_some() && self.textures.height.is_some(),
+            material_flags::HOLES,
+        );
         let env = self.env_map();
         set(env.is_some(), material_flags::ENV_MAP);
         set(
@@ -690,6 +788,18 @@ impl Material {
         let lin = |c: [f32; 3]| space.color(glam::Vec3::from(c)).to_array();
         let [er, eg, eb] = lin(self.emissive_color);
         let [sr, sg, sb] = lin(self.specular_color);
+        let falloff = self.falloff.map_or([1.0, 1.0, 1.0, 1.0], |f| f.as_array());
+        let (fill, edge) = match self.membrane {
+            Some(m) => {
+                let [r, g, b] = lin(m.fill_color);
+                let [er, eg, eb] = lin(m.edge_color);
+                ([r, g, b, m.fill_alpha], [er, eg, eb, m.edge_alpha])
+            }
+            None => ([0.0; 4], [0.0; 4]),
+        };
+        let membrane = self
+            .membrane
+            .map_or([0.0; 4], |m| [m.edge_falloff, m.holes, 0.0, 0.0]);
         let tint = self.tint.map_or(0, |c| {
             let b = lin(c).map(|x| (x.clamp(0.0, 1.0) * 255.0).round() as u8);
             u32::from_le_bytes([b[0], b[1], b[2], 255])
@@ -706,6 +816,10 @@ impl Material {
             params: [self.glossiness, self.opacity, threshold, self.envmap_scale],
             flags: [flags, func, tint, 0],
             parallax: [height_scale, passes, 0.0, 0.0],
+            falloff,
+            fill,
+            edge,
+            membrane,
         }
     }
 }
@@ -755,6 +869,23 @@ pub mod material_flags {
     /// the surface under it, tested as the file has it at every distance
     /// (no [`ALPHA_MIP_SCALE`](super::ALPHA_MIP_SCALE) raise).
     pub const DECAL: u32 = 2097152;
+    /// Effect shading: the palette (binding 3) gives the colour, read
+    /// at the texture's green.
+    pub const PALETTE_COLOR: u32 = 4194304;
+    /// Effect shading: the palette gives the alpha, read at the
+    /// texture's alpha.
+    pub const PALETTE_ALPHA: u32 = 8388608;
+    /// Effect shading: the opacity falls off with the view angle
+    /// (`MaterialUniform::falloff`).
+    pub const FALLOFF: u32 = 16777216;
+    /// A membrane shader over an actor: fill and rim colours
+    /// (`MaterialUniform::fill`, `edge`, `membrane`).
+    pub const MEMBRANE: u32 = 33554432;
+    /// The membrane's rim is brightest face on.
+    pub const EDGE_INVERSE: u32 = 67108864;
+    /// The membrane's holes texture (binding 9) cuts texels under the
+    /// threshold.
+    pub const HOLES: u32 = 134217728;
 }
 
 /// How a surface's height map moves its texture coordinates.
@@ -854,6 +985,13 @@ pub struct MaterialUniform {
     pub flags: [u32; 4],
     /// Parallax height scale, parallax occlusion passes, unused, unused.
     pub parallax: [f32; 4],
+    /// Effect falloff: start and stop (cosines), start and stop opacity.
+    pub falloff: [f32; 4],
+    /// Membrane fill colour and alpha, edge colour and alpha.
+    pub fill: [f32; 4],
+    pub edge: [f32; 4],
+    /// Membrane edge falloff exponent, holes threshold, unused, unused.
+    pub membrane: [f32; 4],
 }
 
 /// Fixed-function state of a draw.
@@ -1536,7 +1674,7 @@ mod tests {
         assert_eq!(u.flags[1], AlphaCompare::Greater as u32);
         assert!((u.params[2] - 0.2).abs() < 1e-6);
         assert_eq!(u.uv, [0.25, 0.5, 2.0, 3.0]);
-        assert_eq!(size_of::<MaterialUniform>(), 96);
+        assert_eq!(size_of::<MaterialUniform>(), 160);
     }
 
     #[test]

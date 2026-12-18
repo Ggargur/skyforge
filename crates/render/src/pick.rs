@@ -206,10 +206,13 @@ mod tests {
                 material: Material::water(),
                 sky: None,
                 skin: None,
+                block: u32::MAX,
+                effect: false,
             }],
             bounds: None,
             weight_heavy: None,
             root: None,
+            effects: None,
         };
         let p = PickMesh::from_model(&model);
         assert_eq!(p.triangle_count(), 1);

@@ -38,6 +38,13 @@ struct Material {
     flags: vec4<u32>,
     // parallax height scale, parallax occlusion passes
     parallax: vec4<f32>,
+    // effect falloff: start, stop (cosines), start and stop opacity
+    falloff: vec4<f32>,
+    // membrane fill and edge colour and alpha
+    fill: vec4<f32>,
+    edge: vec4<f32>,
+    // membrane edge falloff exponent, holes threshold
+    membrane: vec4<f32>,
 };
 
 const VERTEX_COLORS: u32 = 1u;
@@ -62,6 +69,12 @@ const ENV_MASK: u32 = 262144u;
 const PARALLAX: u32 = 524288u;
 const PARALLAX_OCCLUSION: u32 = 1048576u;
 const DECAL: u32 = 2097152u;
+const PALETTE_COLOR: u32 = 4194304u;
+const PALETTE_ALPHA: u32 = 8388608u;
+const FALLOFF: u32 = 16777216u;
+const MEMBRANE: u32 = 33554432u;
+const EDGE_INVERSE: u32 = 67108864u;
+const HOLES: u32 = 134217728u;
 
 @group(0) @binding(0) var<uniform> frame: Frame;
 
@@ -287,6 +300,21 @@ fn has(bit: u32) -> bool {
     return (mat.flags.x & bit) != 0u;
 }
 
+// The view-angle falloff of an effect's opacity; twin of
+// `Falloff::opacity` in effect.rs.
+fn falloff(n_dot_v: f32) -> f32 {
+    let x = abs(n_dot_v);
+    let span = mat.falloff.y - mat.falloff.x;
+    var t = select(0.0, 1.0, (x - mat.falloff.x) * sign(span) >= 0.0);
+    if abs(span) >= 1e-6 {
+        t = clamp((x - mat.falloff.x) / span, 0.0, 1.0);
+    }
+    let s = t * t * (3.0 - 2.0 * t);
+    let a = max(mat.falloff.z, 0.0);
+    let b = min(mat.falloff.w, 1.0);
+    return a + (b - a) * s;
+}
+
 // Distance fog; twin of `Fog::at` in lights.rs (formula documented there).
 // Additive layers fade to black instead of the fog colour.
 fn apply_fog(color: vec3<f32>, world: vec3<f32>) -> vec3<f32> {
@@ -394,6 +422,14 @@ fn fs_main(in: VsOut, @builtin(front_facing) front: bool) -> @location(0) vec4<f
     let nmap = textureSample(t_normal, s_tex, uv);
     let glow = textureSample(t_glow, s_tex, uv);
     let env_mask = textureSample(t_env_mask, s_tex, uv).r;
+    // Effect palettes: the colour at (texel green, vertex red x emissive
+    // red), the alpha at (texel alpha, vertex alpha); see `palette_uv`.
+    // Sampled at the top mip between the outer texel centres: the
+    // sampler repeats, and the palette's first and last columns differ.
+    let vc = select(vec4<f32>(1.0), in.color, has(VERTEX_COLORS));
+    let pal_half = vec2<f32>(0.5) / vec2<f32>(textureDimensions(t_glow, 0));
+    let pal_color = textureSampleLevel(t_glow, s_tex, clamp(vec2<f32>(diffuse.g, vc.r * mat.emissive.r), pal_half, vec2<f32>(1.0) - pal_half), 0.0);
+    let pal_alpha = textureSampleLevel(t_glow, s_tex, clamp(vec2<f32>(diffuse.a, in.color.a), pal_half, vec2<f32>(1.0) - pal_half), 0.0).a;
 
     // The shading normal; the normal map's alpha (or the slot-7 map of
     // model-space normals) masks specular.
@@ -480,8 +516,22 @@ fn fs_main(in: VsOut, @builtin(front_facing) front: bool) -> @location(0) vec4<f
         emissive = emissive * in.emittance.rgb;
     }
 
+    if has(MEMBRANE) {
+        return membrane(in, diffuse, height, pal_color.rgb);
+    }
     if has(UNLIT) {
-        return vec4<f32>(apply_fog(base.rgb * emissive * mat.emissive.w, in.world), out_alpha);
+        var rgb = base.rgb * emissive * mat.emissive.w;
+        if has(PALETTE_COLOR) {
+            rgb = pal_color.rgb * mat.emissive.w;
+        }
+        var a = out_alpha;
+        if has(PALETTE_ALPHA) {
+            a = pal_alpha * mat.params.y;
+        }
+        if has(FALLOFF) {
+            a = a * falloff(dot(normalize(in.normal), normalize(frame.eye.xyz - in.world)));
+        }
+        return vec4<f32>(apply_fog(rgb, in.world), a);
     }
 
     let view = normalize(frame.eye.xyz - in.world);
@@ -540,4 +590,30 @@ fn fs_main(in: VsOut, @builtin(front_facing) front: bool) -> @location(0) vec4<f
         + emit
         + reflection;
     return vec4<f32>(apply_fog(color, in.world), out_alpha);
+}
+
+// An EFSH membrane over an actor: the fill texture (scrolled by the
+// material's UV offset) tinted by the fill colour, plus a rim where the
+// surface turns away from the view; holes cut by the holes texture
+// (binding 9, sampled by the caller). Colours carry their alpha for
+// additive blends.
+fn membrane(in: VsOut, fill_tex: vec4<f32>, holes: f32, palette: vec3<f32>) -> vec4<f32> {
+    if has(HOLES) && holes < mat.membrane.y {
+        discard;
+    }
+    let n = normalize(in.normal);
+    let v = normalize(frame.eye.xyz - in.world);
+    var edge = 1.0 - abs(dot(n, v));
+    if has(EDGE_INVERSE) {
+        edge = 1.0 - edge;
+    }
+    let rim = pow(clamp(edge, 0.0, 1.0), max(mat.membrane.x, 0.01)) * mat.edge.a;
+    var fill_rgb = fill_tex.rgb * mat.fill.rgb;
+    var fill_a = fill_tex.a * mat.fill.a;
+    if has(PALETTE_COLOR) {
+        fill_rgb = palette * mat.fill.rgb;
+    }
+    let rgb = fill_rgb * fill_a + mat.edge.rgb * rim;
+    let a = clamp(max(fill_a, rim), 0.0, 1.0);
+    return vec4<f32>(apply_fog(rgb, in.world), a);
 }

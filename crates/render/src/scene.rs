@@ -54,6 +54,8 @@ use crate::texture::TextureUpload;
 use sky_hkx::AnimationContainer;
 use sky_hkx::graph::MAX_CLIPS;
 
+#[path = "scene_effects.rs"]
+mod effects;
 #[path = "scene_grass.rs"]
 mod grass;
 #[path = "scene_lod.rs"]
@@ -107,6 +109,12 @@ struct ResidentShape {
     root: Option<Arc<str>>,
     /// A weapon's scabbard ([`crate::model::ModelShape::scabbard`]).
     scabbard: bool,
+    /// Its NIF block and whether it is effect-shaded
+    /// ([`crate::model::ModelShape::effect`]).
+    block: u32,
+    effect: bool,
+    /// The centre in its own space (before `local`).
+    local_center: Vec3,
 }
 
 /// Whether any of `actors` wears the model `key` (normalised path).
@@ -630,6 +638,18 @@ pub struct Scene {
     /// The view model's draws in `actor_skinned` and `actor_static`
     /// ([`ActorRecipe::view_model`]).
     view_model: Option<(std::ops::Range<usize>, std::ops::Range<usize>)>,
+    /// Effects and membranes ([`Scene::set_effect`],
+    /// [`Scene::set_membrane`]), and effects removed whose materials are
+    /// still to be dropped.
+    fx: effects::EffectState,
+    fx_garbage: Vec<effects::EffectInst>,
+    /// The moving parts of the resident models that have any.
+    effect_graphs: HashMap<String, Option<Arc<crate::effect_model::EffectGraph>>>,
+    /// Effect shapes of placed references and actors are drawn
+    /// ([`ModelOptions::draw_effects`]).
+    draw_effects: bool,
+    /// The models of the addon nodes (`ADDN` records by node index).
+    addon_models: HashMap<i32, String>,
 }
 
 impl Scene {
@@ -734,6 +754,11 @@ impl Scene {
             motion_dirty: false,
             weapons_drawn: HashMap::new(),
             view_model: None,
+            fx: Default::default(),
+            fx_garbage: Vec::new(),
+            effect_graphs: HashMap::new(),
+            draw_effects: opts.draw_effects,
+            addon_models: HashMap::new(),
         }
     }
 
@@ -983,18 +1008,26 @@ impl Scene {
     /// batches of [`Scene::draw_items`] plus the skinned actor draws.
     pub fn frame_plan(&self, eye: Vec3) -> FramePlan {
         let mut plan = plan_frame(&self.draw_items(), eye);
+        let membranes = self.membrane_items();
         match &self.view_model {
             Some((skinned, statics)) => {
                 let s = &self.actor_skinned;
-                plan.add_skinned(s[..skinned.start].iter().chain(&s[skinned.end..]), eye);
+                plan.add_skinned(
+                    s[..skinned.start]
+                        .iter()
+                        .chain(&s[skinned.end..])
+                        .chain(&membranes),
+                    eye,
+                );
                 plan.add_view_model(
                     &self.actor_static[statics.clone()],
                     &s[skinned.clone()],
                     eye,
                 );
             }
-            None => plan.add_skinned(&self.actor_skinned, eye),
+            None => plan.add_skinned(self.actor_skinned.iter().chain(&membranes), eye),
         }
+        plan.particles = self.fx.particles.clone();
         plan
     }
 
@@ -1083,6 +1116,9 @@ impl Scene {
                 };
                 any = true;
                 for s in shapes {
+                    if s.effect && !self.draw_effects {
+                        continue;
+                    }
                     let center = xf.transform_point3(s.center);
                     // A weapon is hung whole from its node: a bow's own
                     // bones (its string and limbs) are not the actor's, so
@@ -1671,6 +1707,7 @@ impl Scene {
             }
             Some(_) => {}
         }
+        self.update_effects(r);
         self.stats.models_pending = self.models.pending() + self.ready_models.len();
         self.stats.textures_pending = self.textures.pending() + self.ready_textures.len();
         self.stats.gpu_bytes = self.lru.total();
@@ -1735,6 +1772,7 @@ impl Scene {
             .filter(|p| p.variant.is_none())
             .map(|p| (&p.key, true))
             .chain(self.moving.values().map(|(k, _)| (k, true)))
+            .chain(self.fx.effects.values().map(|e| (e.model(), true)))
             .chain(
                 self.actors
                     .iter()
@@ -1879,6 +1917,7 @@ impl Scene {
                         }
                     }
                     self.model_bounds.remove(&key);
+                    self.effect_graphs.remove(&key);
                     self.actors_dirty |= self.is_actor_part(&key);
                     self.picks.remove(&key);
                     self.models.forget(&key);
@@ -2047,8 +2086,13 @@ impl Scene {
                 nodes: s.nodes.clone().into(),
                 root: model.root.as_deref().map(Arc::from),
                 scabbard: s.scabbard,
+                block: s.block,
+                effect: s.effect,
+                local_center: s.mesh.bounds.map_or(Vec3::ZERO, |b| b.center()),
             });
         }
+        self.effect_graphs
+            .insert(key.to_owned(), model.effects.clone());
         if let Some(b) = model.bounds {
             self.model_bounds.insert(key.to_owned(), b);
         }
@@ -2093,6 +2137,9 @@ impl Scene {
             let emittance = source.and_then(|s| self.emittance.get(&s).copied());
             let water = water.and_then(|w| self.water_slot(w));
             for s in shapes {
+                if s.effect && !self.draw_effects {
+                    continue;
+                }
                 out.push(DrawItem {
                     mesh: s.mesh,
                     material: s.material,
@@ -2113,6 +2160,7 @@ impl Scene {
             }
             None => out.extend_from_slice(&self.actor_static),
         }
+        out.extend_from_slice(&self.fx.draws);
         out
     }
 
@@ -2208,6 +2256,8 @@ mod tests {
                 name: None,
                 sky: None,
                 scabbard: false,
+                block: u32::MAX,
+                effect: false,
                 skin: Some(ShapeSkin {
                     vertices: vec![bytemuck::Zeroable::zeroed()],
                     ..ShapeSkin::default()
