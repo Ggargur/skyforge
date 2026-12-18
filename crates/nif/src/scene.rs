@@ -79,10 +79,13 @@ impl<'a> Iterator for Walk<'a> {
             if let Some(flag) = self.on_path.get_mut(index as usize) {
                 *flag = true;
             }
-            if let Block::Node(n) = block {
-                for c in n.children.iter().rev().flatten() {
-                    self.stack.push((*c, Some(index), depth + 1, transform));
-                }
+            let children = match block {
+                Block::Node(n) => n.children.as_slice(),
+                Block::MasterParticleSystem(m) => m.node.children.as_slice(),
+                _ => &[],
+            };
+            for c in children.iter().rev().flatten() {
+                self.stack.push((*c, Some(index), depth + 1, transform));
             }
             return Some(Visit {
                 index,
@@ -143,6 +146,7 @@ impl Nif {
     pub fn children(&self, i: u32) -> &[Ref] {
         match self.block(i) {
             Some(Block::Node(n)) => &n.children,
+            Some(Block::MasterParticleSystem(m)) => &m.node.children,
             _ => &[],
         }
     }

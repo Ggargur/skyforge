@@ -416,6 +416,8 @@ pub struct ProjectileInfo {
     pub cone_spread: f32,
     /// The `LIGH` it carries.
     pub light: Option<GlobalFormId>,
+    /// The `EXPL` it sets off where it lands.
+    pub explosion: Option<GlobalFormId>,
 }
 
 /// An `HDPT`, reduced.
@@ -1671,6 +1673,7 @@ impl World<'_> {
                         lifetime: d.lifetime,
                         cone_spread: d.cone_spread,
                         light: resolve(d.light),
+                        explosion: resolve(d.explosion),
                     })
                 }
                 b"CSTY" => Form::CombatStyle(decode::<sky_records::Csty>(body)?.style()),

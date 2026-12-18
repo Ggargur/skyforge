@@ -136,19 +136,84 @@ impl<'a> RecordView<'a> for Arto<'a> {
     }
 }
 
-/// The leading fields of an `EFSH` `DATA` (400 bytes in Skyrim; older
-/// files are shorter and stop where they end). The particle fields after
-/// them stay in the raw payload.
+/// An alpha (or particle birth) curve of an effect shader: it ramps up
+/// from 0 to `full_ratio` in `fade_in` seconds, stays there `full`
+/// seconds, falls to `persistent_ratio` in `fade_out` seconds and stays
+/// there while the effect lasts; a pulse of `pulse_amplitude` at
+/// `pulse_frequency` Hz rides on it.
 #[derive(Debug, Clone, Copy, PartialEq, Default)]
-pub struct EffectShaderData {
-    /// Membrane shader blend: source mode, operation, z test (D3D
-    /// enumerations).
+pub struct AlphaCurve {
+    pub fade_in: f32,
+    pub full: f32,
+    pub fade_out: f32,
+    pub persistent_ratio: f32,
+    pub pulse_amplitude: f32,
+    pub pulse_frequency: f32,
+    pub full_ratio: f32,
+}
+
+/// The particle shader of an `EFSH`: particles born over the target's
+/// surface.
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+pub struct ParticleShaderData {
     pub source_blend: u32,
     pub blend_operation: u32,
     pub z_test: u32,
-    /// Fill colour key 1, RGB.
+    pub dest_blend: u32,
+    /// The birth rate's curve: `fade_in` is the ramp up, `full` the full
+    /// birth time, `fade_out` the ramp down, `full_ratio` the full birth
+    /// ratio and `persistent_ratio` the persistent particle count (the
+    /// pulse fields are unused).
+    pub birth: AlphaCurve,
+    pub lifetime: f32,
+    pub lifetime_variation: f32,
+    pub speed_along_normal: f32,
+    pub speed_along_normal_variation: f32,
+    pub acceleration_along_normal: f32,
+    pub velocity: [f32; 3],
+    pub acceleration: [f32; 3],
+    /// Scale keys 1 and 2, and the times (0..=1 of the life) they hold.
+    pub scale_keys: [f32; 2],
+    pub scale_times: [f32; 2],
+    /// Colour keys: RGB, alpha and time (0..=1 of the life).
+    pub color_keys: [[u8; 3]; 3],
+    pub color_alphas: [f32; 3],
+    pub color_times: [f32; 3],
+    /// Initial rotation and rotation speed, degrees, with variations.
+    pub rotation: f32,
+    pub rotation_variation: f32,
+    pub rotation_speed: f32,
+    pub rotation_speed_variation: f32,
+    /// Sub-texture cells across and down of the particle texture.
+    pub texture_count: [u32; 2],
+    pub birth_offset: f32,
+    pub birth_offset_variation: f32,
+    /// Start frame, its variation, end frame, loop start frame, its
+    /// variation, frame count, its variation (the "Particle Animated"
+    /// flag).
+    pub animation: [u32; 7],
+}
+
+/// `EFSH` `DATA` (400 bytes in Skyrim; a shorter one stops where it ends
+/// and the rest stays at zero). Blend modes, operations and z tests are
+/// the D3D enumerations ([`efsh_blend`]).
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+pub struct EffectShaderData {
+    /// Membrane shader blend: source mode, operation, z test, dest mode.
+    pub source_blend: u32,
+    pub blend_operation: u32,
+    pub z_test: u32,
+    pub dest_blend: u32,
+    /// Fill colour keys 1 to 3, RGB.
     pub fill_color: [u8; 3],
-    /// Seconds the fill fades in, stays full and fades out.
+    pub fill_colors: [[u8; 3]; 3],
+    /// Fill colour key scales and times (seconds into the effect).
+    pub fill_color_scales: [f32; 3],
+    pub fill_color_times: [f32; 3],
+    /// The fill's alpha over time.
+    pub fill_alpha: AlphaCurve,
+    /// Seconds the fill fades in, stays full and fades out (copies of
+    /// `fill_alpha`'s).
     pub fill_fade_in: f32,
     pub fill_full: f32,
     pub fill_fade_out: f32,
@@ -158,9 +223,82 @@ pub struct EffectShaderData {
     pub fill_pulse_frequency: f32,
     /// Texture scroll of the fill, per second.
     pub fill_scroll: [f32; 2],
+    /// Texture scale of the fill (U, V).
+    pub fill_scale: [f32; 2],
     /// The edge (rim) effect's falloff and colour, RGB.
     pub edge_falloff: f32,
     pub edge_color: [u8; 3],
+    /// The edge's alpha over time.
+    pub edge_alpha: AlphaCurve,
+    pub particle: ParticleShaderData,
+    /// `DEBR` addon models, and their fade and scale times.
+    pub addon_models: FormRef,
+    pub addon_fade_in: f32,
+    pub addon_fade_out: f32,
+    pub addon_scale_start: f32,
+    pub addon_scale_end: f32,
+    pub addon_scale_in: f32,
+    pub addon_scale_out: f32,
+    /// Holes: the holes texture's threshold goes from `holes_values[0]`
+    /// to `[1]` between `holes_times[0]` and `[1]` seconds.
+    pub holes_times: [f32; 2],
+    pub holes_values: [f32; 2],
+    pub edge_width: f32,
+    /// The colour of the holes' edge.
+    pub holes_edge_color: [u8; 3],
+    pub explosion_wind_speed: f32,
+    pub ambient_sound: FormRef,
+    /// Multiplies every colour key.
+    pub color_scale: f32,
+    /// [`efsh_flags`].
+    pub flags: u32,
+}
+
+/// `EFSH` `DATA` flags (xEdit `wbDefinitionsTES5`).
+pub mod efsh_flags {
+    pub const NO_MEMBRANE_SHADER: u32 = 1 << 0;
+    pub const MEMBRANE_GREYSCALE_COLOR: u32 = 1 << 1;
+    pub const MEMBRANE_GREYSCALE_ALPHA: u32 = 1 << 2;
+    pub const NO_PARTICLE_SHADER: u32 = 1 << 3;
+    pub const EDGE_EFFECT_INVERSE: u32 = 1 << 4;
+    pub const AFFECT_SKIN_ONLY: u32 = 1 << 5;
+    pub const IGNORE_ALPHA: u32 = 1 << 6;
+    pub const PROJECT_UVS: u32 = 1 << 7;
+    pub const IGNORE_BASE_GEOMETRY_ALPHA: u32 = 1 << 8;
+    pub const LIGHTING: u32 = 1 << 9;
+    pub const NO_WEAPONS: u32 = 1 << 10;
+    pub const PARTICLE_ANIMATED: u32 = 1 << 15;
+    pub const PARTICLE_GREYSCALE_COLOR: u32 = 1 << 16;
+    pub const PARTICLE_GREYSCALE_ALPHA: u32 = 1 << 17;
+    pub const USE_BLOOD_GEOMETRY: u32 = 1 << 24;
+}
+
+/// The D3D enumerations of `EFSH` blends (xEdit `wbBlendModeEnum`,
+/// `wbBlendOpEnum`, `wbZTestFuncEnum`).
+pub mod efsh_blend {
+    pub const ZERO: u32 = 1;
+    pub const ONE: u32 = 2;
+    pub const SOURCE_COLOR: u32 = 3;
+    pub const SOURCE_INVERSE_COLOR: u32 = 4;
+    pub const SOURCE_ALPHA: u32 = 5;
+    pub const SOURCE_INVERTED_ALPHA: u32 = 6;
+    pub const DEST_ALPHA: u32 = 7;
+    pub const DEST_INVERTED_ALPHA: u32 = 8;
+    pub const DEST_COLOR: u32 = 9;
+    pub const DEST_INVERSE_COLOR: u32 = 10;
+    pub const SOURCE_ALPHA_SAT: u32 = 11;
+    /// Blend operations.
+    pub const OP_ADD: u32 = 1;
+    pub const OP_SUBTRACT: u32 = 2;
+    pub const OP_REVERSE_SUBTRACT: u32 = 3;
+    pub const OP_MINIMUM: u32 = 4;
+    pub const OP_MAXIMUM: u32 = 5;
+    /// Z tests.
+    pub const Z_EQUAL: u32 = 3;
+    pub const Z_NORMAL: u32 = 4;
+    pub const Z_GREATER: u32 = 5;
+    pub const Z_GREATER_EQUAL: u32 = 7;
+    pub const Z_ALWAYS: u32 = 8;
 }
 
 /// An effect shader.
@@ -193,6 +331,35 @@ fn rgb(c: &mut Cursor<'_>) -> std::result::Result<[u8; 3], ErrorKind> {
     Ok([b[0], b[1], b[2]])
 }
 
+/// Reads `DATA` field by field; past its end every field reads 0.
+struct Fields<'a>(Cursor<'a>);
+
+impl Fields<'_> {
+    fn f32(&mut self) -> f32 {
+        self.0.f32().unwrap_or(0.0)
+    }
+    fn u32(&mut self) -> u32 {
+        self.0.u32().unwrap_or(0)
+    }
+    fn rgb(&mut self) -> [u8; 3] {
+        rgb(&mut self.0).unwrap_or([0; 3])
+    }
+    fn form(&mut self) -> FormRef {
+        self.0.form().unwrap_or(FormRef(0))
+    }
+    fn curve(&mut self) -> AlphaCurve {
+        AlphaCurve {
+            fade_in: self.f32(),
+            full: self.f32(),
+            fade_out: self.f32(),
+            persistent_ratio: self.f32(),
+            pulse_amplitude: self.f32(),
+            pulse_frequency: self.f32(),
+            full_ratio: 0.0,
+        }
+    }
+}
+
 impl EffectShaderData {
     fn decode(d: &[u8]) -> std::result::Result<EffectShaderData, ErrorKind> {
         if d.len() < 60 {
@@ -201,30 +368,108 @@ impl EffectShaderData {
                 actual: d.len(),
             });
         }
-        let mut c = Cursor::new(d);
-        c.skip(4)?;
-        let (source_blend, blend_operation, z_test) = (c.u32()?, c.u32()?, c.u32()?);
-        let fill_color = rgb(&mut c)?;
-        let (fill_fade_in, fill_full, fill_fade_out) = (c.f32()?, c.f32()?, c.f32()?);
-        let fill_persistent = c.f32()?;
-        let (fill_pulse_amplitude, fill_pulse_frequency) = (c.f32()?, c.f32()?);
-        let fill_scroll = [c.f32()?, c.f32()?];
-        let edge_falloff = c.f32()?;
-        let edge_color = rgb(&mut c)?;
+        let mut c = Fields(Cursor::new(d));
+        c.u32();
+        let (source_blend, blend_operation, z_test) = (c.u32(), c.u32(), c.u32());
+        let fill_color = c.rgb();
+        let mut fill_alpha = c.curve();
+        let fill_scroll = [c.f32(), c.f32()];
+        let edge_falloff = c.f32();
+        let edge_color = c.rgb();
+        let mut edge_alpha = c.curve();
+        fill_alpha.full_ratio = c.f32();
+        edge_alpha.full_ratio = c.f32();
+        let dest_blend = c.u32();
+        let mut p = ParticleShaderData {
+            source_blend: c.u32(),
+            blend_operation: c.u32(),
+            z_test: c.u32(),
+            dest_blend: c.u32(),
+            ..ParticleShaderData::default()
+        };
+        p.birth = AlphaCurve {
+            fade_in: c.f32(),
+            full: c.f32(),
+            fade_out: c.f32(),
+            full_ratio: c.f32(),
+            persistent_ratio: c.f32(),
+            ..AlphaCurve::default()
+        };
+        p.lifetime = c.f32();
+        p.lifetime_variation = c.f32();
+        p.speed_along_normal = c.f32();
+        p.acceleration_along_normal = c.f32();
+        p.velocity = [c.f32(), c.f32(), c.f32()];
+        p.acceleration = [c.f32(), c.f32(), c.f32()];
+        p.scale_keys = [c.f32(), c.f32()];
+        p.scale_times = [c.f32(), c.f32()];
+        p.color_keys = [c.rgb(), c.rgb(), c.rgb()];
+        p.color_alphas = [c.f32(), c.f32(), c.f32()];
+        p.color_times = [c.f32(), c.f32(), c.f32()];
+        p.speed_along_normal_variation = c.f32();
+        p.rotation = c.f32();
+        p.rotation_variation = c.f32();
+        p.rotation_speed = c.f32();
+        p.rotation_speed_variation = c.f32();
+        let addon_models = c.form();
+        let holes_times = [c.f32(), c.f32()];
+        let holes_values = [c.f32(), c.f32()];
+        let edge_width = c.f32();
+        let holes_edge_color = c.rgb();
+        let explosion_wind_speed = c.f32();
+        p.texture_count = [c.u32(), c.u32()];
+        let (addon_fade_in, addon_fade_out) = (c.f32(), c.f32());
+        let (addon_scale_start, addon_scale_end) = (c.f32(), c.f32());
+        let (addon_scale_in, addon_scale_out) = (c.f32(), c.f32());
+        let ambient_sound = c.form();
+        let fill_colors = [fill_color, c.rgb(), c.rgb()];
+        let fill_color_scales = [c.f32(), c.f32(), c.f32()];
+        let fill_color_times = [c.f32(), c.f32(), c.f32()];
+        let color_scale = c.f32();
+        p.birth_offset = c.f32();
+        p.birth_offset_variation = c.f32();
+        for f in &mut p.animation {
+            *f = c.u32();
+        }
+        let flags = c.u32();
+        let fill_scale = [c.f32(), c.f32()];
         Ok(EffectShaderData {
             source_blend,
             blend_operation,
             z_test,
+            dest_blend,
             fill_color,
-            fill_fade_in,
-            fill_full,
-            fill_fade_out,
-            fill_persistent,
-            fill_pulse_amplitude,
-            fill_pulse_frequency,
+            fill_colors,
+            fill_color_scales,
+            fill_color_times,
+            fill_alpha,
+            fill_fade_in: fill_alpha.fade_in,
+            fill_full: fill_alpha.full,
+            fill_fade_out: fill_alpha.fade_out,
+            fill_persistent: fill_alpha.persistent_ratio,
+            fill_pulse_amplitude: fill_alpha.pulse_amplitude,
+            fill_pulse_frequency: fill_alpha.pulse_frequency,
             fill_scroll,
+            fill_scale,
             edge_falloff,
             edge_color,
+            edge_alpha,
+            particle: p,
+            addon_models,
+            addon_fade_in,
+            addon_fade_out,
+            addon_scale_start,
+            addon_scale_end,
+            addon_scale_in,
+            addon_scale_out,
+            holes_times,
+            holes_values,
+            edge_width,
+            holes_edge_color,
+            explosion_wind_speed,
+            ambient_sound,
+            color_scale,
+            flags,
         })
     }
 }
@@ -242,6 +487,86 @@ impl<'a> RecordView<'a> for Efsh<'a> {
                 b"NAM8" => v.membrane_palette = texture(d),
                 b"NAM9" => v.particle_palette = texture(d),
                 b"DATA" => v.data = Some(EffectShaderData::decode(d)?),
+                _ => return Ok(false),
+            }
+            Ok(true)
+        })
+    }
+}
+
+/// An explosion (`EXPL`): the model shown where a spell or projectile
+/// goes off, its light and reach.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct Expl<'a> {
+    pub form_id: u32,
+    pub edid: Cow<'a, str>,
+    pub model: Option<Cow<'a, str>>,
+    /// `DATA`: the `LIGH`, the impact data set (`IPDS`), the radius
+    /// (units) and the flags.
+    pub light: FormRef,
+    pub impact_data: FormRef,
+    pub radius: f32,
+    pub flags: u32,
+    pub subrecords: Vec<Subrecord<'a>>,
+    pub unknown: Vec<Unknown<'a>>,
+}
+
+impl<'a> RecordView<'a> for Expl<'a> {
+    const SIGNATURE: [u8; 4] = *b"EXPL";
+    view_accessors!();
+    fn decode(body: &'a RecordBody<'_>, _loc: bool) -> Result<Self> {
+        decode_with!(Expl, b"EXPL", body, v, |sig, d| {
+            match sig {
+                b"EDID" => v.edid = text(d),
+                b"MODL" => v.model = Some(text(d)).filter(|m| !m.is_empty()),
+                b"DATA" => {
+                    // Light, two sounds, impact data set, placed object,
+                    // spawn projectile, force, damage, radius, ...,
+                    // flags at 44 (xEdit `wbDefinitionsTES5`).
+                    let mut c = Fields(Cursor::new(d));
+                    v.light = c.form();
+                    c.form();
+                    c.form();
+                    v.impact_data = c.form();
+                    c.form();
+                    c.form();
+                    c.f32();
+                    c.f32();
+                    v.radius = c.f32();
+                    c.f32();
+                    c.f32();
+                    v.flags = c.u32();
+                }
+                _ => return Ok(false),
+            }
+            Ok(true)
+        })
+    }
+}
+
+/// An addon node (`ADDN`): the model played at the `BSValueNode`s
+/// (`AddOnNode##`) of other models whose value is its node index
+/// (torch and candle flames, spell impacts).
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct Addn<'a> {
+    pub form_id: u32,
+    pub edid: Cow<'a, str>,
+    pub model: Option<Cow<'a, str>>,
+    /// `DATA`: the node index.
+    pub node_index: Option<i32>,
+    pub subrecords: Vec<Subrecord<'a>>,
+    pub unknown: Vec<Unknown<'a>>,
+}
+
+impl<'a> RecordView<'a> for Addn<'a> {
+    const SIGNATURE: [u8; 4] = *b"ADDN";
+    view_accessors!();
+    fn decode(body: &'a RecordBody<'_>, _loc: bool) -> Result<Self> {
+        decode_with!(Addn, b"ADDN", body, v, |sig, d| {
+            match sig {
+                b"EDID" => v.edid = text(d),
+                b"MODL" => v.model = Some(text(d)).filter(|m| !m.is_empty()),
+                b"DATA" => v.node_index = Some(Fields(Cursor::new(d)).u32() as i32),
                 _ => return Ok(false),
             }
             Ok(true)
