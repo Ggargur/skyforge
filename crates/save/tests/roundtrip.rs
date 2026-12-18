@@ -1160,6 +1160,14 @@ fn progression_round_trips() {
     rt.set_player_level(8);
     rt.add_player_xp(30.0);
     rt.set_perk_points(4);
+    // Two trainings this level and a skill made legendary.
+    let me = rt.player();
+    rt.set_actor_value(me, "marksman", 15.0);
+    rt.add_item(me, bid(GOLD), 10_000);
+    rt.train(bid(ARCHERY_TRAINER_REF)).expect("trains");
+    rt.train(bid(ARCHERY_TRAINER_REF)).expect("trains");
+    rt.set_actor_value(me, "speechcraft", 100.0);
+    rt.make_legendary("speechcraft").expect("legendary");
     assert_eq!(world.reference_level(bid(MERCHANT_REF)), 8);
     let save = SaveGame {
         info: SaveInfo::default(),
@@ -1170,10 +1178,14 @@ fn progression_round_trips() {
     let bytes = sky_save::write(&save, world.load_order());
     let (back, _) = sky_save::read(&bytes, world.load_order()).expect("reads");
     assert_eq!(back.runtime.progression, save.runtime.progression);
+    assert_eq!(back.runtime.progression.trained, 2);
+    assert_eq!(back.runtime.progression.legendary[11], 1);
     let mut copy = fresh();
     assert_eq!(copy.player_level(), 1);
     copy.restore(&back.runtime);
     assert_eq!((copy.player_level(), copy.perk_points()), (8, 4));
+    assert_eq!(copy.trained_this_level(), 2);
+    assert_eq!(copy.legendary_count("speechcraft"), 1);
     copy.attach_leveling();
     assert_eq!(world.leveling().kept(bid(MERCHANT_REF)), Some(8));
 

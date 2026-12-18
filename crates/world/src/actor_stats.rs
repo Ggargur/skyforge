@@ -77,6 +77,10 @@ pub struct BaseStats {
     pub unarmed_reach: f32,
     /// The class's `Bleedout Default` (0: none).
     pub bleedout_default: f32,
+    /// What the class trains: the skill (an index in [`SKILL_COUNT`]
+    /// order) and the highest level it takes the player to. None for a
+    /// class that trains nothing (a maximum of 0).
+    pub trains: Option<(u8, u8)>,
     pub ai: AiData,
     pub race: Option<GlobalFormId>,
     pub class: Option<GlobalFormId>,
@@ -251,6 +255,9 @@ pub fn base_stats_with(
         unarmed_damage: rd.unarmed_damage,
         unarmed_reach: rd.unarmed_reach,
         bleedout_default: class.map_or(0.0, |c| c.bleedout_default),
+        trains: class
+            .filter(|c| c.max_training_level > 0 && (0..SKILL_COUNT as i8).contains(&c.teaches))
+            .map(|c| (c.teaches as u8, c.max_training_level)),
         ai: ai_npc.ai.unwrap_or_default(),
         race: traits.race,
         class: stats_npc.class,

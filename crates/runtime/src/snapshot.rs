@@ -463,6 +463,8 @@ impl Runtime {
             crafting,
             books,
             progression: _,
+            // Saved with the progression.
+            training: _,
             level_hold: _,
         } = &mut *guard;
         let crafting = crafting.snapshot();

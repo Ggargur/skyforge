@@ -56,6 +56,15 @@ pub const ROAMING_FACTION: u32 = 0x946;
 pub const INTIMIDATOR: u32 = 0x962;
 /// Halves what a bribe costs ("Mod Bribe Amount").
 pub const BRIBER: u32 = 0x963;
+/// A trainer of Archery up to 50 (a Journeyman: its `CLAS` teaches skill
+/// 2 with a maximum of 50).
+pub const ARCHERY_TRAINER: u32 = 0x980;
+/// A trainer of Smithing up to 90 (a Master: skill 4, maximum 90).
+pub const SMITHING_TRAINER: u32 = 0x981;
+/// A class that trains nothing (a maximum of 0).
+pub const PLAIN_CLASS: u32 = 0x972;
+/// An actor of the plain class.
+pub const PLAIN_ACTOR: u32 = 0x982;
 /// The game hour global's id in the player's plugin, 0 to 24.
 pub const GAME_HOUR: u32 = 0x38;
 pub const ROOM: u32 = 0xB00;
@@ -67,6 +76,11 @@ pub const FENCE_REF: u32 = 0xA21;
 pub const NEARBY_REF: u32 = 0xA22;
 /// 500 units from [`FENCE_REF`].
 pub const FAR_REF: u32 = 0xA23;
+/// The placed [`ARCHERY_TRAINER`], [`SMITHING_TRAINER`] and
+/// [`PLAIN_ACTOR`].
+pub const ARCHERY_TRAINER_REF: u32 = 0xA24;
+pub const SMITHING_TRAINER_REF: u32 = 0xA25;
+pub const PLAIN_ACTOR_REF: u32 = 0xA26;
 
 /// Entry points (xEdit's enumeration) and the multiply function.
 const EP_MOD_BUY_PRICES: u8 = 8;
@@ -123,6 +137,17 @@ fn vendor_faction(id: u32, edid: &str, chest: u32, stolen: bool, invert: bool) -
             sub(b"VENV", &venv),
         ],
     )
+}
+
+/// One node of the Speech tree: `perk` (0: the root) and the node it
+/// leads to.
+fn speech_node(index: u32, perk: u32, child: Option<u32>) -> Vec<u8> {
+    let mut b = sub(b"PNAM", &perk.to_le_bytes());
+    b.extend(sub(b"INAM", &index.to_le_bytes()));
+    if let Some(c) = child {
+        b.extend(sub(b"CNAM", &c.to_le_bytes()));
+    }
+    b
 }
 
 fn placed(id: u32, base: u32, actor: bool) -> Vec<u8> {
@@ -202,6 +227,11 @@ pub fn barter_plugin() -> Vec<u8> {
                 "fIntimidateConfidenceMultFoolhardy",
                 5.0f32.to_le_bytes(),
             ),
+            // Training: the cost of a level is 10 gold per skill level,
+            // three times that from 50 and five times from 75.
+            setting(0x710, "fTrainingMultCost", 10.0f32.to_le_bytes()),
+            setting(0x711, "iTrainingExpertCost", 3i32.to_le_bytes()),
+            setting(0x712, "iTrainingMasterCost", 5i32.to_le_bytes()),
         ]
         .concat(),
     ));
@@ -230,7 +260,16 @@ pub fn barter_plugin() -> Vec<u8> {
             b"AVIF",
             0,
             0x461,
-            &[sub(b"EDID", &zstr("AVSpeechcraft")), sub(b"AVSK", &avsk)].concat(),
+            &[
+                sub(b"EDID", &zstr("AVSpeechcraft")),
+                sub(b"AVSK", &avsk),
+                // The perk tree: node 0 the root, 1 Haggling under it, 2
+                // Charmer under Haggling.
+                speech_node(0, 0, Some(1)),
+                speech_node(1, HAGGLING, Some(2)),
+                speech_node(2, CHARMER, None),
+            ]
+            .concat(),
         ),
     ));
     let mut weap_data = vw(100, 9.0);
@@ -346,12 +385,35 @@ pub fn barter_plugin() -> Vec<u8> {
         ]
         .concat(),
     ));
+    let class = |id: u32, edid: &str, teaches: i8, max: u8| {
+        let mut d = vec![0u8; 36];
+        d[4] = teaches as u8;
+        d[5] = max;
+        rec(b"CLAS", id, edid, &[sub(b"DATA", &d)])
+    };
+    f.extend(group(
+        *b"CLAS",
+        0,
+        &[
+            class(0x970, "TrainerArcheryJourneyman", 2, 50),
+            class(0x971, "TrainerSmithingMaster", 4, 90),
+            // What every other class has: skill 0 and no maximum.
+            class(PLAIN_CLASS, "Citizen", 0, 0),
+        ]
+        .concat(),
+    ));
+    let classed = |id: u32, edid: &str, class: u32| {
+        rec(b"NPC_", id, edid, &[sub(b"CNAM", &class.to_le_bytes())])
+    };
     f.extend(group(
         *b"NPC_",
         0,
         &[
             rec(b"NPC_", MERCHANT, "Merchant", &[]),
             rec(b"NPC_", FENCE, "Fence", &[]),
+            classed(ARCHERY_TRAINER, "ArcheryTrainer", 0x970),
+            classed(SMITHING_TRAINER, "SmithingTrainer", 0x971),
+            classed(PLAIN_ACTOR, "PlainActor", PLAIN_CLASS),
         ]
         .concat(),
     ));
@@ -402,6 +464,9 @@ pub fn barter_plugin() -> Vec<u8> {
         placed(FENCE_REF, FENCE, true),
         placed_at(NEARBY_REF, MERCHANT, true, 50.0),
         placed_at(FAR_REF, MERCHANT, true, 500.0),
+        placed(ARCHERY_TRAINER_REF, ARCHERY_TRAINER, true),
+        placed(SMITHING_TRAINER_REF, SMITHING_TRAINER, true),
+        placed(PLAIN_ACTOR_REF, PLAIN_ACTOR, true),
     ]
     .concat();
     let body = [

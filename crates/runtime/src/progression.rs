@@ -309,6 +309,11 @@ pub struct ProgressionSnapshot {
     pub perk_points: u32,
     /// The levels leveled things keep ([`sky_world::leveling`]).
     pub locks: LevelLocks,
+    /// Trainings taken at this level ([`crate::training`]).
+    pub trained: u8,
+    /// How many times each skill was made legendary, in [`SKILLS`]
+    /// order.
+    pub legendary: [u8; 18],
 }
 
 impl Default for ProgressionSnapshot {
@@ -318,6 +323,8 @@ impl Default for ProgressionSnapshot {
             xp: 0.0,
             perk_points: 0,
             locks: LevelLocks::default(),
+            trained: 0,
+            legendary: [0; 18],
         }
     }
 }
@@ -354,6 +361,16 @@ impl ProgressionSnapshot {
         }
         if self.perk_points > MAX_PERK_POINTS {
             return Err(format!("{} perk points", self.perk_points));
+        }
+        if self.trained > crate::training::TRAININGS_PER_LEVEL {
+            return Err(format!("{} trainings", self.trained));
+        }
+        if let Some(n) = self
+            .legendary
+            .iter()
+            .find(|&&n| n > crate::training::MAX_LEGENDARY)
+        {
+            return Err(format!("a skill made legendary {n} times"));
         }
         Self::check_counts(self.locks.zones.len(), self.locks.references.len())?;
         for &l in self
@@ -496,6 +513,8 @@ impl State {
             self.av_set_base(player, "carryweight", carry + s.carry_weight_gain);
         }
         self.set_perk_points(self.progression.perk_points.saturating_add(1));
+        // Each level has trainings of its own.
+        self.training.trained = 0;
         self.increment_stat(crate::stats::LEVEL_INCREASES, 1);
         true
     }
@@ -634,6 +653,8 @@ impl State {
             xp: self.progression.xp,
             perk_points: self.progression.perk_points,
             locks: self.level_locks(),
+            trained: self.training.trained,
+            legendary: self.training.legendary,
         }
     }
 
@@ -641,6 +662,9 @@ impl State {
         self.set_level(s.level.clamp(1, MAX_LEVEL));
         self.progression.xp = if s.xp.is_finite() { s.xp.max(0.0) } else { 0.0 };
         self.progression.perk_points = s.perk_points.min(MAX_PERK_POINTS);
+        self.training.trained = s.trained.min(crate::training::TRAININGS_PER_LEVEL);
+        self.training.legendary = s.legendary.map(|n| n.min(crate::training::MAX_LEGENDARY));
+        self.training.clear_requests();
         self.hold_level_locks(s.locks.clone());
     }
 }
