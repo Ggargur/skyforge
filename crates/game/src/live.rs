@@ -1244,6 +1244,11 @@ impl LiveAi {
             }
             return;
         };
+        // The cell was assembled before this: when it reset, who is alive
+        // in it is as the reset left them.
+        if let Some(rt) = host.as_deref().and_then(ScriptHost::runtime) {
+            rt.follow_cell_resets();
+        }
         let mut run = Vec::new();
         let mut ids = Vec::new();
         for a in c.actors {

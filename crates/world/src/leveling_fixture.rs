@@ -1,7 +1,9 @@
 //! A synthetic plugin for leveling tests here and downstream (feature
 //! `testutil`): encounter zones, interior cells in them with leveled
-//! actors (some with level modifiers), and the game settings leveling
-//! follows (respawn hours, level multipliers).
+//! actors (some with level modifiers), a lair where the respawn rules
+//! show (actors that do and do not respawn, containers that do and do
+//! not), and the game settings leveling follows (respawn hours, level
+//! multipliers).
 //!
 //! Every id is in `Leveling.esm`, plugin 0 of [`leveling_world`].
 
@@ -65,6 +67,41 @@ pub const FIELD_NONE: u32 = 0xA32;
 /// [`FIELD`]: a modifier value that means nothing.
 pub const FIELD_ODD: u32 = 0xA33;
 
+/// What a leveled loot list gives: [`LOOT_LOW`] from level 1,
+/// [`LOOT_HIGH`] from level 20.
+pub const LOOT_LIST: u32 = 0x850;
+pub const LOOT_LOW: u32 = 0x851;
+pub const LOOT_HIGH: u32 = 0x852;
+/// Carries [`LOOT_LIST`]; respawns.
+pub const BANDIT_LOOTED: u32 = 0x860;
+/// Respawn flag and unique flag: never respawns.
+pub const BANDIT_BOSS: u32 = 0x861;
+/// No respawn flag.
+pub const HERMIT: u32 = 0x862;
+/// Respawn and essential flags: never respawns.
+pub const WARDEN: u32 = 0x863;
+/// A chest of [`LOOT_LIST`] that respawns.
+pub const CHEST_RESPAWNING: u32 = 0x870;
+/// The same without the respawn flag.
+pub const CHEST_KEPT: u32 = 0x871;
+
+/// In [`ZONE_OPEN`]: the respawn rules (see the constants below).
+pub const LAIR: u32 = 0x904;
+/// [`LAIR`]: a [`BANDIT_LOOTED`].
+pub const LAIR_BANDIT: u32 = 0xA40;
+pub const LAIR_BOSS: u32 = 0xA41;
+pub const LAIR_HERMIT: u32 = 0xA42;
+pub const LAIR_WARDEN: u32 = 0xA43;
+pub const LAIR_CHEST: u32 = 0xA44;
+pub const LAIR_BOX: u32 = 0xA45;
+/// Where the lair's actors are placed.
+pub const LAIR_AT: [f32; 3] = [10.0, 20.0, 30.0];
+
+/// `ACBS` flags: respawn, essential, unique.
+pub const ACBS_RESPAWN: u32 = 0x08;
+pub const ACBS_ESSENTIAL: u32 = 0x02;
+pub const ACBS_UNIQUE: u32 = 0x20;
+
 /// The global id of a `Leveling.esm` local id.
 pub fn lid(local: u32) -> GlobalFormId {
     GlobalFormId::new(0, local)
@@ -84,12 +121,30 @@ fn zone(id: u32, edid: &str, min: u8, flags: u8, max: u8) -> Vec<u8> {
 }
 
 fn actor(id: u32, extra: &[Vec<u8>]) -> Vec<u8> {
-    let mut b = sub(b"NAME", &BANDIT.to_le_bytes());
+    actor_of(id, BANDIT, 0, extra)
+}
+
+/// A placed actor of `base` at [`LAIR_AT`], with record `flags`.
+fn actor_of(id: u32, base: u32, flags: u32, extra: &[Vec<u8>]) -> Vec<u8> {
+    let mut b = sub(b"NAME", &base.to_le_bytes());
     for e in extra {
         b.extend(e);
     }
-    b.extend(sub(b"DATA", &[0u8; 24]));
-    record(b"ACHR", 0, id, &b)
+    b.extend(sub(b"DATA", &at(LAIR_AT)));
+    record(b"ACHR", flags, id, &b)
+}
+
+fn at(p: [f32; 3]) -> Vec<u8> {
+    p.iter()
+        .chain(&[0.0; 3])
+        .flat_map(|x: &f32| x.to_le_bytes())
+        .collect()
+}
+
+fn placed_container(id: u32, base: u32) -> Vec<u8> {
+    let mut b = sub(b"NAME", &base.to_le_bytes());
+    b.extend(sub(b"DATA", &at(LAIR_AT)));
+    record(b"REFR", 0, id, &b)
 }
 
 fn xezn(zone: u32) -> Vec<u8> {
@@ -132,10 +187,14 @@ pub fn leveling_plugin() -> Vec<u8> {
         .concat(),
     ));
     // Bandits scale with the player (`ACBS` flag 0x80, 1000 = once).
-    let mut acbs = 0x80u32.to_le_bytes().to_vec();
-    acbs.extend([0u8; 4]);
-    acbs.extend(1000u16.to_le_bytes());
-    acbs.extend([0u8; 14]);
+    let acbs_with = |flags: u32| {
+        let mut acbs = (0x80 | flags).to_le_bytes().to_vec();
+        acbs.extend([0u8; 4]);
+        acbs.extend(1000u16.to_le_bytes());
+        acbs.extend([0u8; 14]);
+        acbs
+    };
+    let acbs = acbs_with(0);
     let lvlo = |level: u16, form: u32| {
         let mut d = level.to_le_bytes().to_vec();
         d.extend([0, 0]);
@@ -162,10 +221,84 @@ pub fn leveling_plugin() -> Vec<u8> {
             .concat(),
         ),
     ));
+    // Loot: two coins-like items, picked by level.
+    let misc = |id: u32, edid: &str| {
+        record(
+            b"MISC",
+            0,
+            id,
+            &[
+                sub(b"EDID", &zstr(edid)),
+                sub(b"FULL", &zstr(edid)),
+                sub(b"DATA", &[1u32.to_le_bytes(), 0f32.to_le_bytes()].concat()),
+            ]
+            .concat(),
+        )
+    };
+    f.extend(group(
+        *b"MISC",
+        0,
+        &[misc(LOOT_LOW, "LootLow"), misc(LOOT_HIGH, "LootHigh")].concat(),
+    ));
+    f.extend(group(
+        *b"LVLI",
+        0,
+        &record(
+            b"LVLI",
+            0,
+            LOOT_LIST,
+            &[
+                sub(b"EDID", &zstr("LootList")),
+                sub(b"LVLD", &[0]),
+                sub(b"LVLF", &[0]),
+                lvlo(1, LOOT_LOW),
+                lvlo(20, LOOT_HIGH),
+            ]
+            .concat(),
+        ),
+    ));
+    let chest = |id: u32, edid: &str, flags: u8| {
+        let mut data = vec![flags];
+        data.extend(0f32.to_le_bytes());
+        record(
+            b"CONT",
+            0,
+            id,
+            &[
+                sub(b"EDID", &zstr(edid)),
+                sub(b"CNTO", &[LOOT_LIST.to_le_bytes(), 1i32.to_le_bytes()].concat()),
+                sub(b"DATA", &data),
+            ]
+            .concat(),
+        )
+    };
+    f.extend(group(
+        *b"CONT",
+        0,
+        &[
+            chest(CHEST_RESPAWNING, "RespawningChest", 0x02),
+            chest(CHEST_KEPT, "KeptChest", 0),
+        ]
+        .concat(),
+    ));
     let snam = |faction: u32| {
         let mut d = faction.to_le_bytes().to_vec();
         d.extend([0, 0, 0, 0]);
         sub(b"SNAM", &d)
+    };
+    // An aggressive bandit-faction NPC; `loot` gives it [`LOOT_LIST`].
+    let npc = |id: u32, edid: &str, acbs: &[u8], loot: bool| {
+        let mut b = [
+            sub(b"EDID", &zstr(edid)),
+            sub(b"ACBS", acbs),
+            sub(b"AIDT", &[1u8; 20]),
+            snam(BANDIT_FACTION),
+        ]
+        .concat();
+        if loot {
+            b.extend(sub(b"CNTO", &[LOOT_LIST.to_le_bytes(), 1i32.to_le_bytes()].concat()));
+        }
+        record(b"NPC_", 0, id, &b)
     };
     f.extend(group(
         *b"NPC_",
@@ -184,6 +317,20 @@ pub fn leveling_plugin() -> Vec<u8> {
                     sub(b"SPLO", &SPELL_LIST.to_le_bytes()),
                 ]
                 .concat(),
+            ),
+            npc(BANDIT_LOOTED, "LootedBandit", &acbs_with(ACBS_RESPAWN), true),
+            npc(
+                BANDIT_BOSS,
+                "BanditBoss",
+                &acbs_with(ACBS_RESPAWN | ACBS_UNIQUE),
+                false,
+            ),
+            npc(HERMIT, "Hermit", &acbs, false),
+            npc(
+                WARDEN,
+                "Warden",
+                &acbs_with(ACBS_RESPAWN | ACBS_ESSENTIAL),
+                false,
             ),
             record(
                 b"NPC_",
@@ -239,6 +386,20 @@ pub fn leveling_plugin() -> Vec<u8> {
         cell(CAVE, "Cave", Some(ZONE_OPEN), &cave),
         cell(CRYPT, "Crypt", Some(ZONE_OPEN), &actor(CRYPT_GHOUL, &[])),
         cell(SHRINE, "Shrine", Some(ZONE_NEVER), &actor(SHRINE_MONK, &[])),
+        cell(
+            LAIR,
+            "Lair",
+            Some(ZONE_OPEN),
+            &[
+                actor_of(LAIR_BANDIT, BANDIT_LOOTED, 0, &[]),
+                actor_of(LAIR_BOSS, BANDIT_BOSS, 0, &[]),
+                actor_of(LAIR_HERMIT, HERMIT, 0, &[]),
+                actor_of(LAIR_WARDEN, WARDEN, 0, &[]),
+                placed_container(LAIR_CHEST, CHEST_RESPAWNING),
+                placed_container(LAIR_BOX, CHEST_KEPT),
+            ]
+            .concat(),
+        ),
         cell(
             FIELD,
             "Field",

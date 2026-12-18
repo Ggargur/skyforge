@@ -21,10 +21,33 @@
 //!   shown at a save count as left at the save, so a cell the player
 //!   saves in and comes back to resets as if the save was the leaving.
 //!
-//! TODO: a reset does not yet bring dead actors back, refill containers
-//! that respawn or roll an actor's inventory again (#200).
+//!
+//! # What comes back
+//!
+//! A reset brings back, for the references of the cell the runtime has
+//! seen (what it never loaded was never changed):
+//!
+//! * a dead actor whose base has the Respawn flag and is neither unique
+//!   nor essential ([`State::respawns`]; CK "Actor Data", UESP "Mod File
+//!   Format/NPC_"): it stands alive again where its record placed it,
+//!   with its values, effects and inventory as new. One that starts dead,
+//!   is disabled or whose own encounter zone never resets stays;
+//! * a living actor that levels anew (its kept level dropped): its
+//!   inventory is rolled again at the new level (TODO(unverified): that
+//!   the original rolls the carried items of the living again too);
+//! * a container with the respawn flag (`CONT` `DATA`, UESP "Respawn")
+//!   that was filled: it empties and rolls its contents anew at the
+//!   player's level, with a new seed. A container without the flag keeps
+//!   what the player left in it.
+//!
+//! Nothing here is saved on its own: the actors and containers are the
+//! saved state they are changed in (`RUNT`, `INVT`), and the timer that
+//! decides when a cell resets is [`ResetSnapshot`].
+//!
+//! TODO(unverified): the original resets only the actors of the cell that
+//! are not in the player's loaded area; a cell resets here as a whole.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use sky_loadorder::GlobalFormId;
 use sky_records::social::{REACTION_ALLY, REACTION_ENEMY, REACTION_FRIEND, REACTION_NEUTRAL};
@@ -157,15 +180,118 @@ impl State {
             return;
         }
         let resets = self.world.leveling().take_resets();
-        for id in resets.references {
-            self.actors.states.remove(&id);
-            self.actors.values.remove(&id);
-            self.magic.forget_actor(id);
+        for &id in &resets.references {
+            self.forget_derived(id);
+        }
+        if resets.contents.is_empty() {
+            return;
+        }
+        let releveled: BTreeSet<GlobalFormId> = resets.references.into_iter().collect();
+        for id in resets.contents {
+            self.reset_reference(id, releveled.contains(&id));
+        }
+    }
+
+    /// Drops what was worked out from the old level of `id`.
+    fn forget_derived(&mut self, id: GlobalFormId) {
+        self.actors.states.remove(&id);
+        self.actors.values.remove(&id);
+        self.magic.forget_actor(id);
+    }
+
+    /// `id` is in a cell that reset: what comes back (see the module
+    /// docs). `releveled`: its kept level was dropped.
+    fn reset_reference(&mut self, id: GlobalFormId, releveled: bool) {
+        // Only what the runtime has seen can have changed: a dead actor,
+        // or one that levels anew; and what holds an inventory (a loaded
+        // save holds that without the reference). The rest, most of a
+        // cell, is not looked at.
+        let actor_to_reset = match self.refs.get(&id) {
+            Some(Some(s)) => s.signature == *b"ACHR" && (s.dead || releveled),
+            _ => false,
+        };
+        if id == self.player
+            || !(actor_to_reset || self.holds_inventory(id))
+            || !self.world.reference_resets(id)
+        {
+            return;
+        }
+        let Some((signature, base, dead, starts_dead, disabled)) = self
+            .reference(id)
+            .map(|s| (s.signature, s.base, s.dead, s.starts_dead, s.disabled))
+        else {
+            return;
+        };
+        if signature == *b"ACHR" {
+            if disabled {
+                return;
+            }
+            if dead {
+                if !starts_dead && self.respawns(id) {
+                    self.respawn(id);
+                }
+            } else if releveled {
+                self.forget_inventory(id);
+            }
+        } else if let Some(base) = base
+            && self.holds_inventory(id)
+            && self.world.container_info(base).is_some_and(|c| c.respawns)
+        {
+            self.refill(id);
+        }
+    }
+
+    /// Whether `holder` has an inventory to reset.
+    fn holds_inventory(&self, holder: GlobalFormId) -> bool {
+        self.inventories.filled.contains(&holder) || self.inventories.by_holder.contains_key(&holder)
+    }
+
+    /// Empties `holder`'s inventory; it is filled from its record again
+    /// the next time anything asks what it holds.
+    fn forget_inventory(&mut self, holder: GlobalFormId) {
+        self.inventories.by_holder.remove(&holder);
+        self.inventories.filled.remove(&holder);
+        self.inventories.revision = crate::inventory::next_revision();
+    }
+
+    /// A dead actor comes back: alive, where its record placed it, with
+    /// nothing of what it went through.
+    fn respawn(&mut self, id: GlobalFormId) {
+        self.set_dead(id, false);
+        self.forget_derived(id);
+        self.forget_inventory(id);
+        self.set_combat_target(id, None);
+        let home = self.ref_baseline.get(&id).map(|b| (b.position, b.angle));
+        if let (Some((position, angle)), Some(Some(s))) = (home, self.refs.get_mut(&id)) {
+            s.position = position;
+            s.angle = angle;
+            s.cell = None;
+        }
+        self.note_changed(id);
+    }
+
+    /// A container that respawns empties and rolls its contents anew (a
+    /// new seed from the game clock; a roll at the player's level, as the
+    /// reference levels anew).
+    fn refill(&mut self, id: GlobalFormId) {
+        let was_filled = self.inventories.filled.contains(&id);
+        self.forget_inventory(id);
+        if was_filled {
+            // Never 0: the seed of the first fill.
+            let salt = crate::items::hash(self.clock_game.to_bits()) | 1;
+            self.fill_inventory_salted(id, salt);
         }
     }
 }
 
 impl Runtime {
+    /// Follows the cell resets the world has queued (what comes back, see
+    /// the module docs) now rather than at the next frame: the host calls
+    /// it before it reads who is alive in a cell it just assembled.
+    pub fn follow_cell_resets(&self) {
+        lock(&self.shared).apply_cell_resets();
+    }
+
     /// The game shows `cell` to the player (its references load): its
     /// timer stops.
     pub fn cell_shown(&self, cell: GlobalFormId) {
@@ -175,6 +301,9 @@ impl Runtime {
         if st.level_hold_attached() {
             st.world.cell_shown(cell);
         }
+        // The cell was assembled (and so reset, when it was due) before
+        // it is shown: what came back is back before its references load.
+        st.apply_cell_resets();
     }
 
     /// The game hides `cell` (the player left it; `refs` are its

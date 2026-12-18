@@ -279,3 +279,201 @@ fn a_detached_game_does_not_reattach() {
     never.cell_shown(lid(CRYPT));
     assert!(w.leveling().shown_cells().is_empty());
 }
+
+// ---------------------------------------------------------------- respawn
+
+const LAIR_ACTORS: [u32; 4] = [LAIR_BANDIT, LAIR_BOSS, LAIR_HERMIT, LAIR_WARDEN];
+
+fn lair_refs() -> Vec<sky_loadorder::GlobalFormId> {
+    [LAIR_BANDIT, LAIR_BOSS, LAIR_HERMIT, LAIR_WARDEN, LAIR_CHEST, LAIR_BOX]
+        .iter()
+        .map(|&r| lid(r))
+        .collect()
+}
+
+/// The lair's references seen by the runtime, the player there; then the
+/// four actors die (the essential warden by force) and the player leaves.
+fn lair_cleared(rt: &mut Runtime) {
+    rt.cell_shown(lid(LAIR));
+    for r in lair_refs() {
+        rt.reference_loaded(r);
+    }
+    for r in LAIR_ACTORS {
+        assert!(rt.kill_outright(lid(r), None));
+    }
+    rt.cell_hidden(lid(LAIR), &lair_refs());
+}
+
+/// The player comes back after `hours`: the cell is assembled, the
+/// runtime follows on its next frame.
+fn come_back(rt: &mut Runtime, w: &World<'_>, hours: f64) {
+    pass(rt, hours);
+    w.cell_assembled(lid(LAIR));
+    pass(rt, 0.0);
+}
+
+#[test]
+fn a_dead_actor_respawns_by_its_bases_flags() {
+    let w = world();
+    let mut rt = runtime_on(w.clone());
+    rt.set_player_level(15);
+    lair_cleared(&mut rt);
+    // A body the physics moved.
+    rt.set_reference_placement(lid(LAIR_BANDIT), [500.0, 0.0, 0.0], [0.0, 0.0, 1.0]);
+    // The lair is cleared (all four dead): 300 hours, not 100.
+    come_back(&mut rt, &w, 299.0);
+    assert!(LAIR_ACTORS.iter().all(|&a| rt.is_dead(lid(a))), "too soon");
+    come_back(&mut rt, &w, 1.0);
+    // The Respawn flag alone: back, where it was placed, whole again.
+    assert!(!rt.is_dead(lid(LAIR_BANDIT)));
+    assert_eq!(rt.placement(lid(LAIR_BANDIT)).unwrap().position, LAIR_AT);
+    assert_eq!(rt.placement(lid(LAIR_BANDIT)).unwrap().angle, [0.0; 3]);
+    let health = rt.actor_value(lid(LAIR_BANDIT), "health").unwrap();
+    assert!(health > 0.0, "alive again with health: {health}");
+    // Unique, essential and without the flag stay dead.
+    assert!(rt.is_dead(lid(LAIR_BOSS)), "unique");
+    assert!(rt.is_dead(lid(LAIR_WARDEN)), "essential");
+    assert!(rt.is_dead(lid(LAIR_HERMIT)), "no respawn flag");
+    // The game is told to draw it alive again.
+    assert!(rt.take_changed_references().contains(&lid(LAIR_BANDIT)));
+}
+
+#[test]
+fn nothing_comes_back_while_the_cell_is_shown() {
+    let w = world();
+    let mut rt = runtime_on(w.clone());
+    lair_cleared(&mut rt);
+    // Back in the cell: shown, its timer stopped, so no reset.
+    rt.cell_shown(lid(LAIR));
+    come_back(&mut rt, &w, 1000.0);
+    assert!(rt.is_dead(lid(LAIR_BANDIT)));
+}
+
+#[test]
+fn a_disabled_actor_is_not_brought_back() {
+    let w = world();
+    let mut rt = runtime_on(w.clone());
+    lair_cleared(&mut rt);
+    rt.set_disabled(lid(LAIR_BANDIT), true);
+    come_back(&mut rt, &w, 300.0);
+    assert!(rt.is_dead(lid(LAIR_BANDIT)));
+}
+
+#[test]
+fn a_container_with_the_respawn_flag_refills_and_one_without_keeps_its_contents() {
+    let w = world();
+    let mut rt = runtime_on(w.clone());
+    rt.set_player_level(10);
+    rt.cell_shown(lid(LAIR));
+    // Filled at level 10: the low loot. The player empties the chest and
+    // leaves a coin of its own in the box.
+    for c in [LAIR_CHEST, LAIR_BOX] {
+        rt.fill_inventory(lid(c));
+        assert_eq!(rt.item_count(lid(c), lid(LOOT_LOW)), 1);
+        assert_eq!(rt.remove_item(lid(c), lid(LOOT_LOW), 1), 1);
+    }
+    rt.add_item(lid(LAIR_BOX), lid(LOOT_HIGH), 3);
+    rt.set_player_level(25);
+    rt.cell_hidden(lid(LAIR), &lair_refs());
+    // Not due: as the player left them.
+    come_back(&mut rt, &w, 99.0);
+    assert_eq!(rt.item_count(lid(LAIR_CHEST), lid(LOOT_LOW)), 0);
+    come_back(&mut rt, &w, 1.0);
+    // The chest rolled anew at level 25; the box is as it was left.
+    assert_eq!(rt.item_count(lid(LAIR_CHEST), lid(LOOT_LOW)), 0);
+    assert_eq!(rt.item_count(lid(LAIR_CHEST), lid(LOOT_HIGH)), 1);
+    assert_eq!(rt.item_count(lid(LAIR_BOX), lid(LOOT_LOW)), 0);
+    assert_eq!(rt.item_count(lid(LAIR_BOX), lid(LOOT_HIGH)), 3);
+    // Asking again does not fill it twice.
+    rt.fill_inventory(lid(LAIR_CHEST));
+    assert_eq!(rt.item_count(lid(LAIR_CHEST), lid(LOOT_HIGH)), 1);
+}
+
+#[test]
+fn a_leveled_actor_that_levels_anew_rolls_its_inventory_again() {
+    let w = world();
+    let mut rt = runtime_on(w.clone());
+    rt.set_player_level(10);
+    rt.cell_shown(lid(LAIR));
+    rt.reference_loaded(lid(LAIR_BANDIT));
+    rt.reference_loaded(lid(LAIR_HERMIT));
+    rt.fill_inventory(lid(LAIR_BANDIT));
+    assert_eq!(rt.item_count(lid(LAIR_BANDIT), lid(LOOT_LOW)), 1);
+    // What it was given since goes with the old roll.
+    rt.add_item(lid(LAIR_BANDIT), lid(LOOT_HIGH), 2);
+    rt.set_player_level(25);
+    rt.cell_hidden(lid(LAIR), &lair_refs());
+    come_back(&mut rt, &w, 100.0);
+    rt.fill_inventory(lid(LAIR_BANDIT));
+    assert_eq!(rt.item_count(lid(LAIR_BANDIT), lid(LOOT_LOW)), 0);
+    assert_eq!(rt.item_count(lid(LAIR_BANDIT), lid(LOOT_HIGH)), 1);
+}
+
+#[test]
+fn a_respawned_actor_carries_its_loot_anew() {
+    let w = world();
+    let mut rt = runtime_on(w.clone());
+    rt.set_player_level(10);
+    rt.cell_shown(lid(LAIR));
+    for r in lair_refs() {
+        rt.reference_loaded(r);
+    }
+    rt.fill_inventory(lid(LAIR_BANDIT));
+    // The player loots the corpse.
+    assert!(rt.kill(lid(LAIR_BANDIT), None));
+    assert_eq!(rt.remove_item(lid(LAIR_BANDIT), lid(LOOT_LOW), 1), 1);
+    rt.set_player_level(25);
+    rt.cell_hidden(lid(LAIR), &lair_refs());
+    // Only the bandit died, so the lair is not cleared: 100 hours.
+    come_back(&mut rt, &w, 100.0);
+    assert!(!rt.is_dead(lid(LAIR_BANDIT)));
+    rt.fill_inventory(lid(LAIR_BANDIT));
+    assert_eq!(rt.item_count(lid(LAIR_BANDIT), lid(LOOT_HIGH)), 1);
+    assert_eq!(rt.item_count(lid(LAIR_BANDIT), lid(LOOT_LOW)), 0);
+}
+
+#[test]
+fn the_dead_and_the_emptied_stay_that_way_through_a_save_and_come_back_after_the_load() {
+    let src = world();
+    let mut a = runtime_on(src.clone());
+    a.set_player_level(10);
+    pass(&mut a, 20.0);
+    a.cell_shown(lid(LAIR));
+    for r in lair_refs() {
+        a.reference_loaded(r);
+    }
+    a.fill_inventory(lid(LAIR_CHEST));
+    a.remove_item(lid(LAIR_CHEST), lid(LOOT_LOW), 1);
+    assert!(a.kill(lid(LAIR_BANDIT), None));
+    a.cell_hidden(lid(LAIR), &lair_refs());
+    pass(&mut a, 30.0);
+    let snap = a.snapshot();
+
+    // The loaded game: still dead and empty, with the timer running.
+    let w = world();
+    let mut b = runtime_on(w.clone());
+    b.restore(&snap);
+    b.attach_leveling();
+    assert!(b.is_dead(lid(LAIR_BANDIT)));
+    assert_eq!(b.item_count(lid(LAIR_CHEST), lid(LOOT_LOW)), 0);
+    assert_eq!(b.snapshot().resets, snap.resets);
+    w.leveling().set_player_level(25);
+    // Left at hour 20; due at 120 (not cleared: the others live).
+    pass(&mut b, 69.0);
+    w.cell_assembled(lid(LAIR));
+    pass(&mut b, 0.0);
+    assert!(b.is_dead(lid(LAIR_BANDIT)), "too soon");
+    pass(&mut b, 1.0);
+    w.cell_assembled(lid(LAIR));
+    pass(&mut b, 0.0);
+    assert!(!b.is_dead(lid(LAIR_BANDIT)));
+    assert_eq!(b.item_count(lid(LAIR_CHEST), lid(LOOT_HIGH)), 1);
+
+    // And a save after that holds them alive and filled, for a game
+    // from before the change as for one after it.
+    let after = b.snapshot();
+    let mut c = runtime_on(world());
+    c.restore(&after);
+    assert!(!c.is_dead(lid(LAIR_BANDIT)));
+    assert_eq!(c.item_count(lid(LAIR_CHEST), lid(LOOT_HIGH)), 1);
+}

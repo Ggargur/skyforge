@@ -28,6 +28,9 @@ const ACBS_ESSENTIAL: u32 = 0x2;
 const ACBS_PROTECTED: u32 = 0x800;
 /// `ACBS` flag: unique.
 const ACBS_UNIQUE: u32 = 0x20;
+/// `ACBS` flag: the actor respawns when its cell resets (CK "Actor
+/// Data", UESP "Mod File Format/NPC_").
+const ACBS_RESPAWN: u32 = 0x8;
 /// `ACBS` flag: female.
 const ACBS_FEMALE: u32 = 0x1;
 /// `RACE` `DATA` flag: child (xEdit).
@@ -604,6 +607,18 @@ impl State {
         self.npc_info(base)
             .acbs
             .is_some_and(|a| a.flags & flag != 0)
+    }
+
+    /// Whether `actor` comes back from the dead when its cell resets: its
+    /// base has the Respawn flag, and is neither unique nor essential (by
+    /// its flag, as scripts last set it, or by an alias).
+    pub fn respawns(&mut self, actor: GlobalFormId) -> bool {
+        let Some(base) = self.actor_base(actor) else {
+            return false;
+        };
+        self.base_flag(base, ACBS_RESPAWN)
+            && !self.is_unique_base(base)
+            && !self.is_essential(actor).unwrap_or(true)
     }
 
     /// Whether an `NPC_` base has the unique flag.
