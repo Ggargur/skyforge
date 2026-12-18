@@ -144,8 +144,7 @@ impl SkinFx {
     /// Asks for the slot `slot` of actor `key` to birth particles as
     /// `p` says (`None`: stop births; the live particles finish).
     pub fn set(&mut self, key: &str, slot: u32, p: Option<SkinParticles>) {
-        self.pending
-            .retain(|(k, s, _)| !(k == key && *s == slot));
+        self.pending.retain(|(k, s, _)| !(k == key && *s == slot));
         self.pending.push((key.to_owned(), slot, p));
     }
 
@@ -192,10 +191,9 @@ impl SkinFx {
                             continue;
                         }
                         let (material, textures) = host.bind(&p.desc.material);
-                        let seed = k
-                            .0
-                            .bytes()
-                            .fold(u64::from(k.1), |h, b| h.wrapping_mul(31).wrapping_add(u64::from(b)));
+                        let seed = k.0.bytes().fold(u64::from(k.1), |h, b| {
+                            h.wrapping_mul(31).wrapping_add(u64::from(b))
+                        });
                         let inst = SkinInst {
                             sim: ParticleSim::new(&p.desc, seed),
                             desc: (*p.desc).clone(),
@@ -319,14 +317,19 @@ mod tests {
         }
         // The offset moves them out.
         let far = skin_samples(&skel, &bones, &pose, &at, 25.0, 10, &mut rng);
-        assert!(far.iter().all(|(p, _)| Vec3::new(p.x - 1000.0, p.y, 0.0).length() > 30.0));
+        assert!(
+            far.iter()
+                .all(|(p, _)| Vec3::new(p.x - 1000.0, p.y, 0.0).length() > 30.0)
+        );
     }
 
     #[test]
     fn a_body_without_usable_bones_has_no_samples() {
         let (skel, bones, pose) = spine();
         let mut rng = Rng::new(1);
-        assert!(skin_samples(&skel, &bones[..1], &pose, &Mat4::IDENTITY, 0.0, 8, &mut rng).is_empty());
+        assert!(
+            skin_samples(&skel, &bones[..1], &pose, &Mat4::IDENTITY, 0.0, 8, &mut rng).is_empty()
+        );
         assert!(skin_samples(&skel, &bones, &[], &Mat4::IDENTITY, 0.0, 8, &mut rng).is_empty());
         let tiny: Vec<Mat4> = vec![Mat4::IDENTITY; 4];
         assert!(skin_samples(&skel, &bones, &tiny, &Mat4::IDENTITY, 0.0, 8, &mut rng).is_empty());

@@ -1296,13 +1296,23 @@ impl Renderer {
 
     /// Draws the frame's particle quads (already uploaded).
     fn draw_particles(&self, pass: &mut wgpu::RenderPass<'_>, frame: &crate::batch::ParticleFrame) {
-        if frame.draws.is_empty() || frame.indices.is_empty() {
+        self.draw_particle_list(pass, frame, &frame.draws);
+    }
+
+    /// Draws `draws` over the frame's quads (already uploaded).
+    fn draw_particle_list(
+        &self,
+        pass: &mut wgpu::RenderPass<'_>,
+        frame: &crate::batch::ParticleFrame,
+        draws: &[crate::batch::ParticleDraw],
+    ) {
+        if draws.is_empty() || frame.indices.is_empty() {
             return;
         }
         pass.set_vertex_buffer(0, self.particles.vertices.slice(..));
         pass.set_vertex_buffer(1, self.particles.identity.slice(..));
         pass.set_index_buffer(self.particles.indices.slice(..), wgpu::IndexFormat::Uint32);
-        for d in &frame.draws {
+        for d in draws {
             let Some(mat) = self.material(d.material) else {
                 continue;
             };
@@ -1437,7 +1447,12 @@ impl Renderer {
                 self.skinned_pipeline(key);
             }
         }
-        for d in &plan.particles.draws {
+        for d in plan
+            .particles
+            .draws
+            .iter()
+            .chain(&plan.particles.view_model_draws)
+        {
             if let Some(m) = self.material(d.material) {
                 let key = m.material.pipeline_key();
                 self.pipeline(key);
@@ -1600,7 +1615,7 @@ impl Renderer {
             self.draw_particles(&mut pass, &plan.particles);
             self.precipitation.draw(&mut pass);
         }
-        if !vm.is_empty() {
+        if !vm.is_empty() || !plan.particles.view_model_draws.is_empty() {
             // The view model: its own projection, over a cleared depth
             // buffer, so the world never covers it.
             let vm_camera = FlyCamera {
@@ -1646,6 +1661,7 @@ impl Renderer {
             self.draw_skinned(&mut pass, &vm.skinned);
             pass.set_vertex_buffer(1, self.instance_buffer.slice(..));
             self.draw_batches(&mut pass, &vm.blended);
+            self.draw_particle_list(&mut pass, &plan.particles, &plan.particles.view_model_draws);
         }
         if let Some(g) = &grade {
             self.grade.draw(

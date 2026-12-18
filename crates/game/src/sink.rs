@@ -87,6 +87,19 @@ pub trait SceneSink {
     /// default.
     fn set_effect(&mut self, _key: u64, _model: &str, _transform: Mat4, _sequence: Option<&str>) {}
 
+    /// [`set_effect`](Self::set_effect) for an effect hung from the first
+    /// person view model's nodes: drawn in the view model pass, with its
+    /// projection. The same as `set_effect` by default.
+    fn set_view_model_effect(
+        &mut self,
+        key: u64,
+        model: &str,
+        transform: Mat4,
+        sequence: Option<&str>,
+    ) {
+        self.set_effect(key, model, transform, sequence);
+    }
+
     /// Ends the effect `key`; its particles die out first when `linger`.
     fn remove_effect(&mut self, _key: u64, _linger: bool) {}
 
@@ -409,6 +422,16 @@ impl SceneSink for Scene {
 
     fn set_effect(&mut self, key: u64, model: &str, transform: Mat4, sequence: Option<&str>) {
         Scene::set_effect(self, key, model, transform, sequence);
+    }
+
+    fn set_view_model_effect(
+        &mut self,
+        key: u64,
+        model: &str,
+        transform: Mat4,
+        sequence: Option<&str>,
+    ) {
+        Scene::set_view_model_effect(self, key, model, transform, sequence);
     }
 
     fn remove_effect(&mut self, key: u64, linger: bool) {

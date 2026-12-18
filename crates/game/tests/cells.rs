@@ -144,6 +144,38 @@ fn renders_riverwood_sleeping_giant_inn() {
     render_cell(&gpu(), "RiverwoodSleepingGiantInn");
 }
 
+/// The fires, candles and glows of an interior play as effects without
+/// `--draw-effects`: the nearest ones play, with particles in the frame,
+/// within the cap, and unloading the cell ends them all.
+#[test]
+#[ignore = "needs a GPU and SKYRIM_DATA"]
+fn placed_fires_and_candles_play_their_effects() {
+    let gpu = gpu();
+    let data = PathBuf::from(std::env::var("SKYRIM_DATA").expect("SKYRIM_DATA not set"));
+    let setup = load_cell(&data, None, None, "WhiterunBanneredMare").expect("load cell");
+    let mut renderer = Renderer::new(&gpu, Offscreen::FORMAT, ShadingSpace::Gamma);
+    let mut scene = Scene::new(setup.vfs.clone(), 4);
+    scene.add_instances(setup.instances.clone());
+    scene.set_animation_view(Some(setup.spawn.position));
+    assert!(scene.wait_idle(&mut renderer, Duration::from_secs(300)));
+    let mut particles = 0;
+    for f in 0..90 {
+        scene.set_animation_time(f64::from(f) / 30.0);
+        scene.update(&mut renderer, 64 << 20);
+        let plan = scene.frame_plan(setup.spawn.position);
+        particles = particles.max(plan.particles.draws.len());
+    }
+    let n = scene.placed_effect_count();
+    println!("WhiterunBanneredMare: {n} placed effects, {particles} particle draws");
+    assert!(n > 0, "the hearth and the candles play");
+    assert!(n <= sky_render::scene::MAX_PLACED_EFFECTS);
+    assert!(particles > 0, "their particles are drawn");
+    scene.retain_instances(|_, _| false);
+    scene.update(&mut renderer, 64 << 20);
+    assert_eq!(scene.placed_effect_count(), 0);
+    assert_eq!(scene.effect_count(), 0, "they go with the cell");
+}
+
 /// Markers are hidden by the base record flag only; BSX-0x20 meshes that are
 /// not flagged (traps, effects) must still be drawn.
 #[test]

@@ -66,6 +66,7 @@ mod lod;
 mod terrain;
 #[path = "scene_water.rs"]
 mod water;
+pub use effects::{MAX_EFFECTS, MAX_PLACED_EFFECTS, PLACED_EFFECT_DISTANCE};
 pub use grass::GRASS_UPLOADS_PER_UPDATE;
 pub use lod::LOD_UPLOADS_PER_UPDATE;
 
@@ -845,6 +846,7 @@ impl Scene {
                 }
                 self.actors.push((key, inst.transform, recipe));
                 self.actors_dirty = true;
+                self.fx.placed.actors_dirty = true;
                 continue;
             }
             self.models.request(&key);
@@ -923,6 +925,7 @@ impl Scene {
         });
         if !gone.is_empty() {
             self.actors_dirty = true;
+            self.fx.placed.actors_dirty = true;
             let live: HashSet<&str> = self.actors.iter().map(|(k, _, _)| k.as_str()).collect();
             self.motion.retain(|k, _| live.contains(k.as_str()));
             self.weapons_drawn.retain(|k, _| live.contains(k.as_str()));
@@ -1051,15 +1054,19 @@ impl Scene {
                         .chain(&membranes),
                     eye,
                 );
-                plan.add_view_model(
-                    &self.actor_static[statics.clone()],
-                    &s[skinned.clone()],
-                    eye,
-                );
+                let mut held = self.actor_static[statics.clone()].to_vec();
+                held.extend_from_slice(&self.fx.vm_draws);
+                plan.add_view_model(&held, &s[skinned.clone()], eye);
             }
             None => plan.add_skinned(self.actor_skinned.iter().chain(&membranes), eye),
         }
         plan.particles = self.fx.particles.clone();
+        if self.view_model.is_none() && !plan.particles.view_model_draws.is_empty() {
+            // No view model to draw them in.
+            let late = std::mem::take(&mut plan.particles.view_model_draws);
+            plan.particles.draws.extend(late);
+            plan.particles.sort(eye);
+        }
         plan
     }
 
@@ -1307,6 +1314,8 @@ impl Scene {
         self.posed = posed;
         self.posed_at = None;
         self.actors_dirty = false;
+        // Its parts may have effects to play (creature glows).
+        self.fx.placed.actors_dirty = true;
     }
 
     /// Where the camera is: animated actors farther than
@@ -2149,7 +2158,10 @@ impl Scene {
         if let Some(b) = model.bounds {
             self.model_bounds.insert(key.to_owned(), b);
         }
-        self.fx.placed.dirty |= effects::has_effect_content(&shapes, model.effects.as_deref());
+        if effects::has_effect_content(&shapes, model.effects.as_deref()) {
+            self.fx.placed.dirty = true;
+            self.fx.placed.actors_dirty = true;
+        }
         self.resident.insert(key.to_owned(), shapes);
         self.lru
             .insert(Res::Model(key.to_owned()), bytes, self.frame);
@@ -2215,6 +2227,10 @@ impl Scene {
             None => out.extend_from_slice(&self.actor_static),
         }
         out.extend_from_slice(&self.fx.draws);
+        if self.view_model.is_none() {
+            // No view model to draw them in.
+            out.extend_from_slice(&self.fx.vm_draws);
+        }
         out
     }
 

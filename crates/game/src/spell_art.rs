@@ -880,7 +880,10 @@ mod tests {
         );
         let e = &d.emitters[0];
         assert!(matches!(&e.volume, Volume::Surface(_)));
-        assert_eq!((e.speed, e.direction_accel, e.life_span), (10.0, -10.0, 0.4));
+        assert_eq!(
+            (e.speed, e.direction_accel, e.life_span),
+            (10.0, -10.0, 0.4)
+        );
         assert_eq!(e.velocity, Vec3::new(0.0, 0.0, 122.0));
         assert_eq!(
             d.forces,
@@ -918,8 +921,12 @@ mod tests {
         assert!(particle_def(Some("textures/a.dds".into()), None, &off).is_none());
         // A palette only counts when a greyscale flag asks for it.
         let plain = EffectShaderData { flags: 0, ..d };
-        let def = particle_def(Some("textures/a.dds".into()), Some("textures/p.dds".into()), &plain)
-            .unwrap();
+        let def = particle_def(
+            Some("textures/a.dds".into()),
+            Some("textures/p.dds".into()),
+            &plain,
+        )
+        .unwrap();
         assert!(def.desc.material.palette.is_none());
     }
 

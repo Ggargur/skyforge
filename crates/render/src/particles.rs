@@ -1071,10 +1071,7 @@ mod tests {
 
     #[test]
     fn surface_particles_leave_along_their_normal_and_pick_up_their_own_pace() {
-        let mut d = desc(Volume::Surface(vec![(
-            Vec3::new(5.0, 0.0, 0.0),
-            Vec3::X,
-        )]));
+        let mut d = desc(Volume::Surface(vec![(Vec3::new(5.0, 0.0, 0.0), Vec3::X)]));
         d.emitters[0].velocity = Vec3::new(0.0, 0.0, 100.0);
         d.emitters[0].direction_accel = 30.0;
         let mut sim = ParticleSim::new(&d, 9);
