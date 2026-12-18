@@ -324,6 +324,8 @@ pub(crate) struct State {
     pub(crate) lockpicking: crate::lockpicking::LockpickData,
     /// Who caught the player pickpocketing (`pickpocket.rs`).
     pub(crate) pickpocket: crate::pickpocket::PickpocketData,
+    /// Who the player bribed or intimidated (`speech.rs`).
+    pub(crate) speech: crate::speech::SpeechData,
     /// What the player made and learned crafting (`crafting.rs`).
     pub(crate) crafting: crate::crafting::CraftingData,
     /// The books the player has read (`books.rs`).
@@ -406,6 +408,7 @@ impl State {
             barter: Default::default(),
             lockpicking: Default::default(),
             pickpocket: Default::default(),
+            speech: Default::default(),
             crafting: Default::default(),
             books: Default::default(),
             progression: Default::default(),

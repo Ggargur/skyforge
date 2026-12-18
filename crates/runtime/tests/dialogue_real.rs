@@ -216,6 +216,8 @@ fn hulda_greets_and_offers_her_topics_on_a_new_game() {
         [
             "Where can I learn more about magic?",
             "Give me the latest gossip.",
+            // Her faction serves all day: the barter topic is in the list.
+            "What have you got for sale?",
             "I'd like to rent a room. (10 gold)",
         ]
     );
@@ -224,7 +226,7 @@ fn hulda_greets_and_offers_her_topics_on_a_new_game() {
     // priority, not by the innkeeper's own.
     assert_eq!(g.edid(topics[1].topic), "DA01IntroRumorsTopic");
 
-    let room = g.rt.dialogue_choose(hulda, topics[2].topic);
+    let room = g.rt.dialogue_choose(hulda, topics[3].topic);
     eprintln!("room: {:?}", g.lines(&room));
     assert_eq!(g.edid(room[0].topic), "RentRoomTopic");
     assert!(!room[0].goodbye && !g.lines(&room)[0].is_empty());
@@ -355,6 +357,53 @@ fn a_vanilla_end_fragment_sets_its_quests_stage() {
         g.edid(topic)
     );
     assert!(after > before, "the end fragment set no stage");
+}
+
+/// Lucan Valerius runs the Riverwood Trader: his faction serves from 7 to
+/// 20 in the shop's cell. In those hours his barter topic is in the list
+/// and its fragment opens the barter menu with his merchant chest;
+/// outside them it is not offered.
+#[test]
+#[ignore = "needs SKYRIM_DATA"]
+fn a_riverwood_merchant_offers_barter_during_his_hours() {
+    let Some(mut g) = new_game() else { return };
+    let lucan = g.actor("LucanValerius");
+    let hour = |g: &mut Game, h: f32| assert!(g.rt.set_global(GlobalFormId::new(0, 0x38), h));
+    let barter = |g: &mut Game| -> Option<GlobalFormId> {
+        g.rt.dialogue_topics(lucan)
+            .into_iter()
+            .map(|c| c.topic)
+            .find(|t| g.edid(*t) == "OfferServicesTopic")
+    };
+    hour(&mut g, 12.0);
+    assert_eq!(g.rt.offers_services_now(lucan), Some(true));
+    let topic = barter(&mut g).expect("a barter topic during the hours");
+    let vendor = g.rt.vendor_of(lucan).expect("a vendor");
+    assert!(vendor.chest().is_some(), "his merchant chest");
+    // His line ends and its fragment runs `ShowBarterMenu` on him.
+    let lines = g.rt.dialogue_choose(lucan, topic);
+    assert!(!lines.is_empty());
+    for line in &lines {
+        g.rt.dialogue_line_ended(line);
+    }
+    g.rt.run_ops(1_000_000);
+    assert_eq!(g.rt.take_barter_requests(), [lucan]);
+    // The hours are 7 to 20.
+    for (h, open) in [
+        (6.5, false),
+        (7.0, true),
+        (19.5, true),
+        (20.0, false),
+        (23.0, false),
+    ] {
+        hour(&mut g, h);
+        assert_eq!(g.rt.offers_services_now(lucan), Some(open), "at {h}");
+        assert_eq!(barter(&mut g).is_some(), open, "the topic at {h}");
+    }
+    // A merchant elsewhere serves where and when its faction says too.
+    hour(&mut g, 12.0);
+    let hulda = g.actor("Hulda");
+    assert_eq!(g.rt.offers_services_now(hulda), Some(true));
 }
 
 /// The first greeting of every kind of speaker is cheap: the index and

@@ -4,7 +4,7 @@
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
-use sky_conditions::{Cond, Queries, Subjects};
+use sky_conditions::{Cond, Persuasion, Queries, Subjects};
 use sky_loadorder::GlobalFormId;
 use sky_papyrus::{Value, Vm};
 use sky_records::quest::{
@@ -19,7 +19,7 @@ use crate::quest::{AliasDef, AliasFill, QuestDef};
 use crate::state::{RefState, State};
 
 /// Local id of `GameHour` in `Skyrim.esm`.
-const GAME_HOUR: u32 = 0x38;
+pub(crate) const GAME_HOUR: u32 = 0x38;
 
 /// Plugin index of references created at runtime (created reference
 /// aliases): never a load-order position, and below the alias handle tag.
@@ -289,8 +289,7 @@ impl Queries for StateQueries<'_> {
     fn game_hour(&mut self) -> Option<f32> {
         // `GameHour` of the player's plugin (Skyrim.esm), which the host
         // keeps up to date.
-        let hour = GlobalFormId::new(self.st.player.plugin_index(), GAME_HOUR);
-        self.st.global(hour)
+        self.st.game_hour()
     }
     fn current_weather(&mut self) -> Option<GlobalFormId> {
         self.st.weather.state.current
@@ -562,6 +561,54 @@ impl Queries for StateQueries<'_> {
         self.st
             .magic_item(form)
             .is_some_and(|i| i.kind == crate::magic::MagicKind::Poison)
+    }
+    fn item_count(&mut self, reference: GlobalFormId, item: GlobalFormId) -> i32 {
+        self.st.item_count(reference, item).min(i32::MAX as u32) as i32
+    }
+    fn gold(&mut self, actor: GlobalFormId) -> Option<f32> {
+        let gold = self.st.gold_form();
+        Some(self.st.item_count(actor, gold) as f32)
+    }
+    fn is_equipped(&mut self, actor: GlobalFormId, item: GlobalFormId) -> Option<bool> {
+        Some(self.st.is_item_equipped(actor, item))
+    }
+    fn shout_equipped(&mut self, actor: GlobalFormId, shout: GlobalFormId) -> Option<bool> {
+        Some(self.st.equipped_shout(actor) == Some(shout))
+    }
+    fn offers_services_now(&mut self, actor: GlobalFormId) -> Option<bool> {
+        self.st.offers_services_now(actor)
+    }
+    // TODO(unverified): the Creation Kit wiki page could not be read; an
+    // actor the player attacked first is the one crime model has.
+    fn is_victim(&mut self, actor: GlobalFormId) -> Option<bool> {
+        Some(self.st.was_assaulted(actor))
+    }
+    // Nothing follows the player or befriends it yet (as
+    // `GetPlayerTeammate`).
+    fn in_friend_state_with_player(&mut self, _: GlobalFormId) -> Option<bool> {
+        Some(false)
+    }
+    fn script_variable(&mut self, reference: GlobalFormId, name: &str) -> Option<f32> {
+        let v = self.vm?.get_variable_on(form_handle(reference), name)?;
+        Some(match v {
+            Value::Int(i) => i as f32,
+            Value::Float(f) => f,
+            Value::Bool(b) => f32::from(u8::from(b)),
+            Value::Object(_) => 1.0,
+            _ => 0.0,
+        })
+    }
+    fn speech_would_succeed(&mut self, actor: GlobalFormId, how: Persuasion) -> Option<bool> {
+        Some(match how {
+            Persuasion::Bribe => self.st.will_bribe_succeed(actor),
+            Persuasion::Intimidate => self.st.will_intimidate_succeed(actor),
+        })
+    }
+    fn speech_done(&mut self, actor: GlobalFormId, how: Persuasion) -> Option<bool> {
+        Some(match how {
+            Persuasion::Bribe => self.st.is_bribed(actor),
+            Persuasion::Intimidate => self.st.is_intimidated(actor),
+        })
     }
 }
 

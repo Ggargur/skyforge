@@ -243,6 +243,8 @@ pub struct RuntimeSnapshot {
     pub lockpicking: crate::lockpicking::LockpickSnapshot,
     /// Who caught the player pickpocketing, and when.
     pub pickpocket: crate::pickpocket::PickpocketSnapshot,
+    /// Who the player bribed or intimidated.
+    pub speech: crate::speech::SpeechSnapshot,
     /// What the player made and learned crafting.
     pub crafting: crate::crafting::CraftingSnapshot,
     /// The books the player has read.
@@ -453,6 +455,7 @@ impl Runtime {
             barter,
             lockpicking,
             pickpocket,
+            speech,
             crafting,
             books,
             progression: _,
@@ -462,6 +465,7 @@ impl Runtime {
         let barter = barter.snapshot();
         let lockpicking = lockpicking.snapshot();
         let pickpocket = pickpocket.snapshot();
+        let speech = speech.snapshot();
         let books = books.snapshot();
         let progression = guard_progression;
         let resets = guard_resets;
@@ -741,6 +745,7 @@ impl Runtime {
             barter,
             lockpicking,
             pickpocket,
+            speech,
             crafting,
             books,
             progression,
@@ -1021,6 +1026,7 @@ impl Runtime {
         st.restore_barter(&snap.barter);
         st.lockpicking.restore(&snap.lockpicking);
         st.pickpocket.restore(&snap.pickpocket);
+        st.speech.restore(&snap.speech);
         st.restore_crafting(&snap.crafting);
         st.books.restore(&snap.books);
         st.restore_progression(&snap.progression);
