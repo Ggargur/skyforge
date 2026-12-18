@@ -46,7 +46,9 @@ dropped and reported.
   and who holds them, and dropped stacks; see [Items](items.md#saves);
 - magic: the effects on actors and their time left, abilities applied, the
   spells in hands, weapon charge used and poisons on weapons (section
-  `MAGI`); shouts: the words of power learned and unlocked, the shout in
+  `MAGI`); the summoned creatures, their casters and their time left
+  (section `SUMN`, the creatures themselves are references made at play; a
+  save without it has no summons); shouts: the words of power learned and unlocked, the shout in
   each voice slot and the time each voice still needs (section `SHOU`);
 - crime: the player's bounty with each faction, the crimes and their
   witnesses, the arrests it resists (section `CRIM`);
