@@ -1432,6 +1432,43 @@ fn speech_marks_round_trip() {
     ));
 }
 
+/// Summons round trip with the game's state; a save from before the
+/// section loads with none, one with two copies of it is refused.
+#[test]
+fn summons_round_trip_and_an_older_save_has_none() {
+    use sky_world::item_fixture::*;
+    let world = world_of(vec![("Items.esm", items_plugin())]);
+    let mut save = SaveGame::default();
+    let made = |n: u32| sky_loadorder::GlobalFormId::new(sky_runtime::CREATED_PLUGIN, n);
+    save.world.summons = vec![
+        sky_save::SummonState {
+            creature: made(3),
+            caster: iid(ROOM_NPC),
+            left: 42.25,
+        },
+        sky_save::SummonState {
+            creature: made(9),
+            caster: iid(ROOM_NPC),
+            left: 0.5,
+        },
+    ];
+    let bytes = sky_save::write(&save, world.load_order());
+    let (back, report) = sky_save::read(&bytes, world.load_order()).expect("reads");
+    assert_eq!(back.world.summons, save.world.summons);
+    assert_eq!(report.dropped_forms, 0);
+
+    let names = ["Items.esm"];
+    let old = sky_save::write_without(&save, &names, &[*b"SUMN"]);
+    let (back, report) = sky_save::read(&old, world.load_order()).expect("an older save");
+    assert!(back.world.summons.is_empty());
+    assert!(report.unknown_sections.is_empty());
+    let twice = sky_save::write_with_section_copies(&save, &names, &[(*b"SUMN", 2)]);
+    assert!(matches!(
+        sky_save::read(&twice, world.load_order()),
+        Err(sky_save::Error::Corrupt(_))
+    ));
+}
+
 /// A cleared lair saved dead and emptied, with its timer, comes back
 /// after the load when the timer runs out: the dead actor that respawns
 /// stands again and the respawning chest rolls its loot anew. The same

@@ -362,7 +362,22 @@ impl Game {
     }
 
     fn build(hour: f64, reader: CellReader, doors: bool, patience: f32) -> Game {
-        let world = doors_world().expect("door fixture");
+        Game::build_in(
+            doors_world().expect("door fixture"),
+            hour,
+            reader,
+            doors,
+            patience,
+        )
+    }
+
+    fn build_in(
+        world: Arc<World<'static>>,
+        hour: f64,
+        reader: CellReader,
+        doors: bool,
+        patience: f32,
+    ) -> Game {
         world.prepare_lookups();
         let mut host = host(&world);
         let ai = live(reader, patience);
@@ -1198,4 +1213,219 @@ fn no_game_settings_are_read_in_a_frame() {
         g.frame();
     }
     assert_eq!(g.world.settings_reads(), reads);
+}
+
+// ------------------------------------------------------------ summons
+
+/// A creature with a race, in a second plugin (the doors fixture's
+/// actors have none, so cannot be drawn).
+const SUMMONED: u32 = 0x800;
+const SUMMONED_RACE: u32 = 0x801;
+
+fn summoned_plugin() -> Vec<u8> {
+    use sky_esp::testutil::{group, record, sub, tes4, zstr};
+    let mut f = tes4(0, 0, &[], None);
+    f.extend(group(
+        *b"RACE",
+        0,
+        &record(
+            b"RACE",
+            0,
+            SUMMONED_RACE,
+            &[
+                sub(b"EDID", &zstr("SummonRace")),
+                sub(b"MNAM", &[]),
+                sub(b"ANAM", &zstr("Actors/Character/skeleton.nif")),
+            ]
+            .concat(),
+        ),
+    ));
+    f.extend(group(
+        *b"NPC_",
+        0,
+        &record(
+            b"NPC_",
+            0,
+            SUMMONED,
+            &[
+                sub(b"EDID", &zstr("Atronach")),
+                sub(b"RNAM", &SUMMONED_RACE.to_le_bytes()),
+            ]
+            .concat(),
+        ),
+    ));
+    f
+}
+
+/// The inn with a creature to summon.
+fn summoning_game() -> Game {
+    let world = sky_world::testutil::world_of(vec![
+        ("Doors.esm", sky_world::testutil::doors_plugin()),
+        ("Summons.esp", summoned_plugin()),
+    ])
+    .expect("fixture");
+    Game::build_in(world, 10.0, records(), true, 60.0)
+}
+
+fn summon_state(id: GlobalFormId, caster: GlobalFormId, left: f32) -> sky_save::SummonState {
+    sky_save::SummonState {
+        creature: id,
+        caster,
+        left,
+    }
+}
+
+impl Game {
+    /// A creature made at play beside the inn's door, as a summon spell
+    /// makes one, with the AI told it is a save's summon to bring back.
+    fn made_summon(&mut self, left: f32) -> GlobalFormId {
+        let rt = self.host.runtime_mut().expect("runtime");
+        let player = rt.player();
+        let id = rt
+            .place_at(GlobalFormId::new(1, SUMMONED), player, 1)
+            .expect("placed");
+        rt.set_reference_location(id, [100.0, 0.0, 0.0], [0.0; 3], gid(fx::INN));
+        self.ai
+            .restore_summons(vec![summon_state(id, player, left)]);
+        id
+    }
+
+    fn summoner(&self, id: GlobalFormId) -> Option<GlobalFormId> {
+        self.ai.driver.combat.summoner(id)
+    }
+
+    /// Saves as the viewer does: the runtime and the game's state, then
+    /// reads it back over `world`'s load order.
+    fn saved(&mut self) -> sky_save::SaveGame {
+        let world = sky_game::saves::world_state(Some(&self.ai), None);
+        let mut save = sky_save::SaveGame {
+            runtime: self.host.runtime_mut().expect("runtime").snapshot(),
+            world,
+            ..Default::default()
+        };
+        save.runtime.vm = Default::default();
+        let bytes = sky_save::write(&save, self.world.load_order());
+        sky_save::read(&bytes, self.world.load_order())
+            .expect("reads")
+            .0
+    }
+
+    /// Loads `save` as the session does.
+    fn load(&mut self, save: sky_save::SaveGame) {
+        self.ai.drop_summons(Some(&mut self.host));
+        self.ai.forget_fights();
+        sky_game::saves::apply_world(save.world, Some(&mut self.ai), None);
+        let mut rt = Runtime::new(
+            Arc::clone(&self.world),
+            scripts(),
+            GameLog::new(None).expect("log"),
+        );
+        rt.restore(&save.runtime);
+        self.host.load_runtime(rt, None, true);
+    }
+}
+
+#[test]
+fn a_summon_of_a_save_comes_back_at_its_casters_side_with_its_time_left() {
+    let mut a = summoning_game();
+    a.until(|g| g.running());
+    let id = a.made_summon(20.0);
+    let player = a.host.runtime().expect("runtime").player();
+    a.until(|g| g.summoner(id) == Some(player));
+    assert!(a.host.is_shown(id), "drawn again");
+    assert!(a.ai.driver.ai.actor(id).is_some(), "its AI runs");
+    assert_eq!(a.ai.summons_restoring(), 0);
+    // A second goes by; the save keeps what is left, and the reference
+    // as any made at play.
+    for _ in 0..20 {
+        a.frame();
+    }
+    let save = a.saved();
+    let [s] = save.world.summons[..] else {
+        panic!("{:?}", save.world.summons);
+    };
+    assert_eq!((s.creature, s.caster), (id, player));
+    assert!((17.5..19.5).contains(&s.left), "{}", s.left);
+    assert!(save.runtime.refs.iter().any(|r| r.id == id));
+
+    // A new game loads it: the creature is a summon again, with the time
+    // the save had left, the summon list was not lost on the way.
+    let mut b = summoning_game();
+    b.until(|g| g.running());
+    b.load(save);
+    assert!(b.host.runtime().expect("runtime").base_of(id).is_some());
+    b.until(|g| g.summoner(id) == Some(player));
+    assert!(b.host.is_shown(id));
+    let [now] = b.ai.summon_states()[..] else {
+        panic!("{:?}", b.ai.summon_states());
+    };
+    assert!((s.left - 1.0..=s.left).contains(&now.left), "{}", now.left);
+    // A save right after the load loses none either.
+    let again = b.saved();
+    assert_eq!(again.world.summons.len(), 1);
+    // Its time up, it goes and its reference with it.
+    b.until(|g| g.summoner(id).is_none());
+    b.frame();
+    b.frame();
+    assert!(b.host.runtime().expect("runtime").base_of(id).is_none());
+    assert!(b.ai.driver.ai.actor(id).is_none());
+}
+
+#[test]
+fn a_summon_that_died_before_the_save_is_not_brought_back() {
+    let mut a = summoning_game();
+    a.until(|g| g.running());
+    let id = a.made_summon(20.0);
+    let player = a.host.runtime().expect("runtime").player();
+    a.until(|g| g.summoner(id) == Some(player));
+    a.host.runtime_mut().expect("runtime").kill(id, None);
+    let save = a.saved();
+    // It was listed (so that its reference leaves with it), fading.
+    assert_eq!(save.world.summons.len(), 1);
+    let mut b = summoning_game();
+    b.until(|g| g.running());
+    b.load(save);
+    for _ in 0..10 {
+        b.frame();
+    }
+    assert_eq!(b.summoner(id), None);
+    assert!(b.host.runtime().expect("runtime").base_of(id).is_none());
+    assert_eq!(b.ai.summons_restoring(), 0);
+}
+
+#[test]
+fn a_summon_whose_cell_never_shows_is_taken_out_of_the_game() {
+    let mut a = summoning_game();
+    a.until(|g| g.running());
+    let id = a.made_summon(20.0);
+    // Its reference is in a cell the AI never shows.
+    a.host
+        .runtime_mut()
+        .expect("runtime")
+        .set_reference_location(id, [0.0; 3], [0.0; 3], gid(fx::CELLAR));
+    a.frame();
+    assert_eq!(a.ai.summons_restoring(), 1);
+    assert_eq!(a.ai.summon_states().len(), 1, "a save keeps it meanwhile");
+    // Waiting costs nothing but time; a load that comes first drops it.
+    for _ in 0..(11.0 / 0.05) as usize {
+        a.frame();
+    }
+    assert_eq!(a.ai.summons_restoring(), 0);
+    assert!(a.host.runtime().expect("runtime").base_of(id).is_none());
+}
+
+#[test]
+fn a_load_drops_the_summons_still_waiting_for_their_cell() {
+    let mut a = summoning_game();
+    a.until(|g| g.running());
+    let id = a.made_summon(20.0);
+    a.host
+        .runtime_mut()
+        .expect("runtime")
+        .set_reference_location(id, [0.0; 3], [0.0; 3], gid(fx::CELLAR));
+    a.frame();
+    assert_eq!(a.ai.summons_restoring(), 1);
+    a.ai.drop_summons(Some(&mut a.host));
+    assert_eq!(a.ai.summons_restoring(), 0);
+    assert!(a.host.runtime().expect("runtime").base_of(id).is_none());
 }

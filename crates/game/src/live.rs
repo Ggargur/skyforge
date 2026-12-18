@@ -312,6 +312,9 @@ const HEAD_THROW: (f32, f32) = (120.0, 80.0);
 const SUMMON_AHEAD: f32 = 150.0;
 /// The farthest from its caster a summoned creature appears.
 const SUMMON_REACH: f32 = 4096.0;
+/// Seconds a summon of a loaded save waits for its cell to be shown
+/// before it is taken out of the game.
+const SUMMON_RESTORE_WAIT: f32 = 10.0;
 
 /// Away actors kept at most: past it, those of other spaces whose own
 /// cell is not shown are forgotten (the runtime still knows where they
@@ -397,6 +400,9 @@ pub struct LiveAi {
     /// Corpses whose severed head a save made again, to be drawn
     /// beheaded, and the frames left to wait for them to be drawn.
     heads_restored: Vec<(GlobalFormId, u32)>,
+    /// Summons a loaded save has and the world does not show yet, with
+    /// the seconds each has waited for its cell ([`LiveAi::restore_summons`]).
+    restoring: Vec<(sky_save::SummonState, f32)>,
     /// The behavior projects, for creatures summoned at run time.
     projects: Option<ProjectSource>,
     /// What spells show, and the spell effects drawn.
@@ -683,6 +689,7 @@ impl LiveAi {
             detours: HashMap::new(),
             rng: sky_ai::Rng::new(0x5eed_1ea5),
             heads_restored: Vec::new(),
+            restoring: Vec::new(),
             projects: None,
             spell_art: Default::default(),
             spell_fx: Default::default(),
@@ -693,17 +700,56 @@ impl LiveAi {
     /// [`sky_ai::ActorMemory`]).
     pub fn memories(&self) -> Vec<sky_ai::ActorMemory> {
         let mut m = self.driver.ai.memories();
-        // Summons are not saved.
+        // A summon has no package to resume: the summon list says it
+        // is one ([`LiveAi::summon_states`]).
         m.retain(|a| self.driver.combat.summoner(a.reference).is_none());
         m
     }
 
-    /// Before a load: the summoned creatures, which are not saved, leave
-    /// the game left behind (the world and its runtime), so that nothing
-    /// of them reaches the loaded one, whose references made at play may
-    /// have the same ids.
+    /// The creatures summoned and at their casters' side, with the time
+    /// they have left, for a save (`SUMN`). A summon a load has not
+    /// brought back yet is listed too, so that a save right after a load
+    /// loses none.
+    pub fn summon_states(&self) -> Vec<sky_save::SummonState> {
+        let mut out: Vec<sky_save::SummonState> = self
+            .driver
+            .combat
+            .summons()
+            .iter()
+            .map(|s| sky_save::SummonState {
+                creature: s.creature,
+                caster: s.caster,
+                left: s.left,
+            })
+            .collect();
+        out.extend(self.restoring.iter().map(|(s, _)| *s));
+        out.truncate(sky_save::MAX_SUMMONS);
+        out
+    }
+
+    /// A save was loaded with these summons: each comes back at its
+    /// caster's side (see [`LiveAi::restore_summons_step`]) once its cell
+    /// is shown. Call after [`LiveAi::loaded`].
+    pub fn restore_summons(&mut self, summons: Vec<sky_save::SummonState>) {
+        self.restoring = summons
+            .into_iter()
+            .take(sky_save::MAX_SUMMONS)
+            .map(|s| (s, 0.0))
+            .collect();
+    }
+
+    /// The summons a load is bringing back and has not yet.
+    pub fn summons_restoring(&self) -> usize {
+        self.restoring.len()
+    }
+
+    /// Before a load: the summoned creatures leave the game left behind
+    /// (the world and its runtime), so that nothing of them reaches the
+    /// loaded one, whose references made at play may have the same ids;
+    /// the save's own come back through [`LiveAi::restore_summons`].
     pub fn drop_summons(&mut self, host: Option<&mut ScriptHost>) {
-        let gone = self.driver.combat.drop_summons();
+        let mut gone = self.driver.combat.drop_summons();
+        gone.extend(self.restoring.drain(..).map(|(s, _)| s.creature));
         let Some(h) = host else {
             return;
         };
@@ -741,6 +787,9 @@ impl LiveAi {
         // Corpses of the game left behind waiting to be drawn beheaded:
         // the save's own are told again ([`CollisionWorld::take_restored_heads`]).
         self.heads_restored.clear();
+        // The summons the game left behind was bringing back are gone
+        // ([`LiveAi::drop_summons`]); the save's come after.
+        self.restoring.clear();
     }
 
     /// Has `host` hold back the actors of the cells that load until the
@@ -898,7 +947,7 @@ impl LiveAi {
                 ways: Some(&self.ways),
             });
             stats.tick = tick;
-            self.bring_summons(world, host.as_deref_mut(), here);
+            self.bring_summons(world, host.as_deref_mut(), here, dt);
             self.write_back(world, host.as_deref_mut());
             stats.moved += self.leave_for_elsewhere(world, host.as_deref_mut(), player);
             stats.moved += self.offscreen(world, host.as_deref_mut(), &time, player);
@@ -1608,6 +1657,7 @@ impl LiveAi {
         world: &World<'_>,
         host: Option<&mut ScriptHost>,
         here: Option<SpaceKey>,
+        dt: f32,
     ) {
         let summons = self.driver.combat.take_summons();
         let dismissed = self.driver.combat.take_dismissed();
@@ -1658,64 +1708,152 @@ impl LiveAi {
             let Some(rt) = h.runtime_mut() else {
                 return;
             };
-            // Not saved: a summon belongs to the moment
-            // ([`LiveAi::drop_summons`]).
-            let Some(id) = rt.place_temporary(s.creature, s.caster) else {
+            // Saved with the game like any reference made at play; the
+            // summon list ([`LiveAi::summon_states`]) says it is one.
+            let Some(id) = rt.place_at(s.creature, s.caster, 1) else {
                 continue;
             };
             rt.set_reference_location(id, at.to_array(), angle_of_yaw(yaw), cell);
-            let Ok(app) = world.actor_appearance(s.creature, id) else {
-                rt.delete_reference(id);
+            self.show_summon(
+                world,
+                h,
+                id,
+                (s.creature, s.caster),
+                (cell, key),
+                at,
+                yaw,
+                s.seconds,
+            );
+        }
+        self.restore_summons_step(world, h, dt);
+    }
+
+    /// Brings the summons of a loaded save back: each one's reference
+    /// came with the runtime (where it stood, its health and what it
+    /// carried); it is drawn again and put back at its caster's side for
+    /// the time it had left. One that was dead, whose reference or caster
+    /// is gone, or whose cell is not shown within
+    /// [`SUMMON_RESTORE_WAIT`] seconds is taken out of the game.
+    fn restore_summons_step(&mut self, world: &World<'_>, h: &mut ScriptHost, dt: f32) {
+        if self.restoring.is_empty() {
+            return;
+        }
+        for (s, waited) in std::mem::take(&mut self.restoring) {
+            let Some(rt) = h.runtime() else {
+                return;
+            };
+            let spot = rt.placement(s.creature).zip(rt.parent_cell(s.creature));
+            let alive = rt.base_of(s.creature).is_some()
+                && (s.caster == rt.player() || rt.base_of(s.caster).is_some())
+                && !rt.is_dead(s.creature)
+                && !rt.is_disabled(s.creature)
+                && s.left > 0.0;
+            let (Some((p, cell)), true) = (spot, alive) else {
+                self.discard_summon(h, s.creature);
                 continue;
             };
-            let scale = app.height;
-            let recipe = Arc::new(crate::adapt::actor_recipe(&app));
-            let project = recipe
-                .animation
-                .as_ref()
-                .zip(self.projects.as_ref())
-                .and_then(|(anim, source)| (source.as_ref())(&anim.project));
-            let gear = crate::combat::Gear::of(&app);
-            let r = CellRef {
-                id,
-                draw: Some(Draw {
-                    model: actor_key(id),
-                    transform: Transform {
-                        position: at.to_array(),
-                        rotation: angle_of_yaw(yaw),
-                        scale,
-                    },
-                    actor: Some(Arc::clone(&recipe)),
-                    emittance: None,
-                    alternate: None,
-                    water: None,
-                }),
-                light: None,
-                enable_parent: None,
-                initially_disabled: false,
-                pick: crate::pick::PickRole::Activate,
-                base: None,
-                teleport: None,
-                door: false,
-            };
-            if !h.visit(key, r) {
-                if let Some(rt) = h.runtime_mut() {
-                    rt.delete_reference(id);
+            let Some(&key) = self.active.get(&cell) else {
+                if waited + dt <= SUMMON_RESTORE_WAIT {
+                    self.restoring.push((s, waited + dt));
+                } else {
+                    self.discard_summon(h, s.creature);
                 }
                 continue;
-            }
-            let spec = sky_ai::ActorSpec {
-                reference: id,
-                packages: Vec::new(),
-                feet: at,
-                yaw,
-                editor_cell: Some(cell),
-                cell: Some(cell),
-                capsule: crate::ai::scaled_capsule(self.cfg.capsule, scale),
             };
-            self.driver.add_actor(spec, scale, project, gear);
-            self.driver.combat.summoned(id, s.caster, s.seconds);
+            let Some(base) = rt.base_of(s.creature) else {
+                continue;
+            };
+            let (at, yaw) = (Vec3::from(p.position), yaw_of(p.angle));
+            // (A summon that cannot be shown goes out of the game.)
+            self.show_summon(
+                world,
+                h,
+                s.creature,
+                (base, s.caster),
+                (cell, key),
+                at,
+                yaw,
+                s.left,
+            );
         }
+    }
+
+    /// Takes the summon `id` that is not shown out of the game.
+    fn discard_summon(&mut self, h: &mut ScriptHost, id: GlobalFormId) {
+        if let Some(rt) = h.runtime_mut() {
+            rt.delete_reference(id);
+        }
+    }
+
+    /// Draws the summoned `id` (a reference to the `NPC_` `creature`, of
+    /// `caster`) at `at` in `cell`, with the AI and for `seconds`; the
+    /// reference goes when it cannot be shown.
+    #[allow(clippy::too_many_arguments)]
+    fn show_summon(
+        &mut self,
+        world: &World<'_>,
+        h: &mut ScriptHost,
+        id: GlobalFormId,
+        (creature, caster): (GlobalFormId, GlobalFormId),
+        (cell, key): (GlobalFormId, CellKey),
+        at: Vec3,
+        yaw: f32,
+        seconds: f32,
+    ) -> bool {
+        let Ok(app) = world.actor_appearance(creature, id) else {
+            if let Some(rt) = h.runtime_mut() {
+                rt.delete_reference(id);
+            }
+            return false;
+        };
+        let scale = app.height;
+        let recipe = Arc::new(crate::adapt::actor_recipe(&app));
+        let project = recipe
+            .animation
+            .as_ref()
+            .zip(self.projects.as_ref())
+            .and_then(|(anim, source)| (source.as_ref())(&anim.project));
+        let gear = crate::combat::Gear::of(&app);
+        let r = CellRef {
+            id,
+            draw: Some(Draw {
+                model: actor_key(id),
+                transform: Transform {
+                    position: at.to_array(),
+                    rotation: angle_of_yaw(yaw),
+                    scale,
+                },
+                actor: Some(Arc::clone(&recipe)),
+                emittance: None,
+                alternate: None,
+                water: None,
+            }),
+            light: None,
+            enable_parent: None,
+            initially_disabled: false,
+            pick: crate::pick::PickRole::Activate,
+            base: None,
+            teleport: None,
+            door: false,
+        };
+        if !h.visit(key, r) {
+            if let Some(rt) = h.runtime_mut() {
+                rt.delete_reference(id);
+            }
+            return false;
+        }
+        let spec = sky_ai::ActorSpec {
+            reference: id,
+            packages: Vec::new(),
+            feet: at,
+            yaw,
+            editor_cell: Some(cell),
+            cell: Some(cell),
+            capsule: crate::ai::scaled_capsule(self.cfg.capsule, scale),
+        };
+        self.driver.add_actor(spec, scale, project, gear);
+        self.driver.combat.summoned(id, caster, seconds);
+        true
     }
 
     /// Scripts moved, disabled or enabled actors the AI knows: the AI

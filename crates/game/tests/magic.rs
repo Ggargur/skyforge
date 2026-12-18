@@ -1112,22 +1112,21 @@ fn a_summon_comes_for_its_time_follows_and_goes() {
 }
 
 #[test]
-fn summons_are_not_saved_and_a_load_dismisses_nothing_of_the_loaded_game() {
+fn a_load_takes_the_summons_of_the_game_left_behind_and_dismisses_nothing_of_the_loaded_one() {
     let mut a = arena(bare, Vec3::new(400.0, 0.0, 0.0));
     let player = a.rt.player();
     a.tick();
-    let gone =
-        a.rt.place_temporary(id(mx::ATRONACH), player)
-            .expect("placed");
-    let here =
-        a.rt.place_temporary(id(mx::ATRONACH), player)
-            .expect("placed");
+    let gone = a.rt.place_at(id(mx::ATRONACH), player, 1).expect("placed");
+    let here = a.rt.place_at(id(mx::ATRONACH), player, 1).expect("placed");
     a.driver.combat.summoned(gone, player, 60.0);
     a.driver.combat.summoned(here, player, 60.0);
     // The first went and the host has not taken it yet; the second is
-    // at its caster's side: neither is in a save.
+    // at its caster's side: both are in the save (with the references
+    // made at play), listed as summons.
     let snap = a.rt.snapshot();
-    assert!(snap.refs.iter().all(|r| r.id != gone && r.id != here));
+    assert!(snap.refs.iter().any(|r| r.id == gone));
+    assert!(snap.refs.iter().any(|r| r.id == here));
+    assert_eq!(a.driver.combat.summons().len(), 1);
     // Before a load both leave the game left behind; the load itself
     // dismisses nothing (an id of theirs may name a loaded reference).
     let mut dropped = a.driver.combat.drop_summons();

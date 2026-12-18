@@ -91,10 +91,16 @@ pub fn world_state(
     ai: Option<&LiveAi>,
     collision: Option<&sky_physics::CollisionWorld>,
 ) -> WorldState {
+    let summons = ai.map(LiveAi::summon_states).unwrap_or_default();
+    let mut ragdolls = collision.map(|c| c.ragdoll_states()).unwrap_or_default();
+    // A summon that died is taken out of the game when the save loads:
+    // its ragdoll would be kept for nothing.
+    ragdolls.retain(|r| summons.iter().all(|s| s.creature.0 != r.key));
     WorldState {
         ai: ai.map(LiveAi::memories).unwrap_or_default(),
         bodies: collision.map(|c| c.body_states()).unwrap_or_default(),
-        ragdolls: collision.map(|c| c.ragdoll_states()).unwrap_or_default(),
+        ragdolls,
+        summons,
     }
 }
 
@@ -109,6 +115,7 @@ pub fn apply_world(
 ) {
     if let Some(ai) = ai {
         ai.loaded(world.ai);
+        ai.restore_summons(world.summons);
     }
     if let Some(c) = collision {
         c.restore_bodies(world.bodies);

@@ -32,7 +32,7 @@ pub const FADE_OUT: f32 = 1.5;
 /// Summons a caster keeps at once.
 pub const SUMMONS_PER_CASTER: usize = 1;
 /// Summons kept at most in all.
-const MAX_SUMMONED: usize = 256;
+const MAX_SUMMONED: usize = sky_save::MAX_SUMMONS;
 
 /// A creature at its caster's side.
 #[derive(Debug, Clone, Copy, PartialEq)]
