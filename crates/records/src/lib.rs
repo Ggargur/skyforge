@@ -29,6 +29,7 @@ pub mod package;
 pub mod perk;
 pub mod quest;
 pub mod ranged;
+pub mod scene;
 pub mod shout;
 pub mod social;
 pub mod sound;
@@ -71,6 +72,8 @@ mod quest_tests;
 #[cfg(test)]
 mod ranged_tests;
 #[cfg(test)]
+mod scene_tests;
+#[cfg(test)]
 mod shout_tests;
 #[cfg(test)]
 mod social_tests;
@@ -108,6 +111,7 @@ pub use model::{world_model, world_model_alternates};
 pub use navmesh::{Navi, Navm};
 pub use package::Pack;
 pub use perk::Perk;
+pub use scene::Scen;
 pub use quest::Qust;
 pub use ranged::{Ammo, Proj};
 pub use shout::{Addn, Arto, Efsh, Expl, Shou, Woop};
