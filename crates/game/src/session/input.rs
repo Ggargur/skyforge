@@ -237,6 +237,7 @@ impl<A: AudioOut> Session<A> {
             KeyAction::Sneak => self.acts.push(Act::Sneak),
             KeyAction::Inventory => self.inventory_request = true,
             KeyAction::Skills => self.skills_request = true,
+            KeyAction::Tween => self.tween_request = true,
             KeyAction::Ready => self.acts.push(Act::Ready),
             KeyAction::ToggleWalk => self.acts.push(Act::Walk),
             KeyAction::TogglePov => self.acts.push(Act::View),

@@ -1,18 +1,31 @@
 //! The skills menu and the level-up menu, run against the runtime's
 //! progression ([`sky_runtime::progression`], [`sky_runtime::perk_tree`]).
 //!
-//! The game reaches the skills menu from its tween menu ("Skills"); there
-//! is no tween menu here, so a key opens it. With a level-up waiting, the
-//! level-up menu comes up over it first, as in the game: the player picks
-//! Health, Magicka or Stamina (+10, and +5 carry weight with Stamina) and
-//! gets a perk point, once per level waiting. In a skill's tree, the
-//! selected perk is taken with a perk point when it is open.
+//! The game reaches the skills menu from its tween menu ("Skills", Tab) or
+//! from K ("Quick Stats"). With a level-up waiting, the level-up menu
+//! comes up over it first, as in the game: the player picks Health,
+//! Magicka or Stamina (+10, and +5 carry weight with Stamina) and gets a
+//! perk point, once per level waiting. In a skill's tree, the selected
+//! perk is taken with a perk point when it is open. A skill at 100 may be
+//! made legendary (Space on the ring): two confirmations, then the
+//! runtime's reset ([`Runtime::make_legendary`]).
+//!
+//! The training menu opens on a trainer's topic (`Game.ShowTrainingMenu`,
+//! [`Runtime::take_training_requests`]); Train spends gold and raises the
+//! skill by one ([`Runtime::train`]).
+//!
+//! The tween menu lists the entries that exist here: Skills and Items
+//! (Magic and Map are not done, so choosing them leaves the menu up).
 
 use sky_loadorder::GlobalFormId;
 use sky_runtime::Runtime;
 use sky_runtime::perk_tree::{PerkTree, skill_requirement};
 use sky_runtime::progression::Attribute;
-use sky_ui::{LevelUpChoice, StatsEvent, StatsPerk, StatsPlayer, StatsSkill, UiLayer};
+use sky_runtime::training::{LegendaryRefusal, TrainingRefusal};
+use sky_ui::{
+    LevelUpChoice, MessageAnswer, StatsEvent, StatsPerk, StatsPlayer, StatsSkill, TrainingEvent,
+    TrainingInfo, TweenEvent, TweenInfo, TweenSection, UiLayer,
+};
 use sky_world::World;
 
 use crate::names::Names;
@@ -25,6 +38,8 @@ pub struct ProgressionContext<'a, 'w> {
     pub rt: &'a mut Runtime,
     pub world: &'a World<'w>,
     pub names: Option<&'a Names>,
+    /// Game days passed (the tween menu's date); 0 before the clock runs.
+    pub days: f64,
 }
 
 /// Texts the menus show, from the game settings (English without them).
@@ -35,6 +50,48 @@ pub struct ProgressionTexts {
     /// The skills' names and descriptions, in [`sky_ui::stats_menu::RING`]
     /// order.
     pub skills: Vec<(String, String)>,
+    /// The messages of training and of making a skill legendary.
+    pub messages: Messages,
+}
+
+/// The game settings' messages (English without them).
+#[derive(Debug, Clone, PartialEq)]
+pub struct Messages {
+    /// `sCanNotTrainHigher`: the trainer cannot take the skill higher.
+    pub too_high: String,
+    /// `sCanNotTrainAnymore`: five trainings taken at this level.
+    pub none_left: String,
+    /// `sInsufficientGoldToTrain`.
+    pub no_gold: String,
+    /// `sLegendaryResetConfirm` and `sLegendaryResetSecondConfirm`.
+    pub legendary: String,
+    pub legendary_again: String,
+}
+
+impl Messages {
+    fn read(world: &World<'_>, names: Option<&Names>) -> Messages {
+        let keys = [
+            "sCanNotTrainHigher",
+            "sCanNotTrainAnymore",
+            "sInsufficientGoldToTrain",
+            "sLegendaryResetConfirm",
+            "sLegendaryResetSecondConfirm",
+        ];
+        let mut got = names
+            .map(|n| n.setting_texts(world, &keys))
+            .unwrap_or_else(|| vec![None; keys.len()])
+            .into_iter();
+        let mut next = |english: &str| got.next().flatten().unwrap_or_else(|| english.into());
+        Messages {
+            too_high: next("This trainer cannot teach you any more in this skill."),
+            none_left: next("You cannot train any more at this level."),
+            no_gold: next("You do not have enough gold to train."),
+            legendary: next(
+                "Make this skill legendary? Its level goes back to 15 and its perks are refunded.",
+            ),
+            legendary_again: next("Are you sure? This cannot be undone."),
+        }
+    }
 }
 
 impl ProgressionTexts {
@@ -70,6 +127,7 @@ impl ProgressionTexts {
         ProgressionTexts {
             requirements,
             skills,
+            messages: Messages::read(world, names),
         }
     }
 }
@@ -80,6 +138,42 @@ pub struct ProgressionMenus {
     texts: Option<ProgressionTexts>,
     /// The tree shown in the skills menu.
     tree: Option<std::sync::Arc<PerkTree>>,
+    /// The trainer whose menu is open.
+    trainer: Option<GlobalFormId>,
+    /// The confirmation waiting for an answer.
+    prompt: Option<Prompt>,
+    /// The tween menu stands hidden behind a menu it opened: whether that
+    /// menu was seen up, and the frames waited for it.
+    tween_wait: Option<(bool, u8)>,
+}
+
+/// Frames the tween menu waits for the menu it opened to come up.
+const TWEEN_WAIT_FRAMES: u8 = 4;
+
+/// A confirmation the player was asked.
+#[derive(Debug, Clone, PartialEq)]
+struct Prompt {
+    text: String,
+    skill: &'static str,
+    /// The first question or the second.
+    second: bool,
+}
+
+/// What a tween entry asks the game to open besides the skills menu.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TweenOpen {
+    Items,
+}
+
+/// The name of a trainer's rank, from the most it teaches.
+/// `TODO(unverified)`: the game's own names for the ranges.
+pub fn rank_name(max_level: u8) -> &'static str {
+    match max_level {
+        0..=25 => "Apprentice",
+        26..=50 => "Journeyman",
+        51..=75 => "Expert",
+        _ => "Master",
+    }
 }
 
 impl ProgressionMenus {
@@ -98,6 +192,7 @@ impl ProgressionMenus {
         };
         menu.open(player, skills);
         self.tree = None;
+        self.prompt = None;
         if cx.rt.level_up_ready()
             && let Some(l) = ui.level_up()
         {
@@ -146,9 +241,22 @@ impl ProgressionMenus {
                     }
                     Err(why) => eprintln!("progression: perk at node {node} of {skill}: {why:?}"),
                 },
-                StatsEvent::Closed => self.tree = None,
+                StatsEvent::MakeLegendary(skill) => {
+                    let text = self.texts(cx).messages.legendary.clone();
+                    ui.message(&text, &["Yes", "No"]);
+                    self.prompt = Some(Prompt {
+                        text,
+                        skill,
+                        second: false,
+                    });
+                }
+                StatsEvent::Closed => {
+                    self.tree = None;
+                    self.prompt = None;
+                }
             }
         }
+        changed |= self.update_training(cx, ui);
         if changed && ui.stats_open() {
             let player = player_info(cx);
             let skills = self.skills(cx);
@@ -159,6 +267,249 @@ impl ProgressionMenus {
                 if let Some(p) = perks {
                     m.set_perks(p);
                 }
+            }
+        }
+    }
+
+    /// The training menu: requests to open it and its buttons. True when
+    /// the player's gold or skills changed.
+    fn update_training(&mut self, cx: &mut ProgressionContext<'_, '_>, ui: &mut UiLayer) -> bool {
+        for actor in cx.rt.take_training_requests() {
+            if ui.training_open() || self.open_training(cx, ui, actor) {
+                continue;
+            }
+            eprintln!("progression: no training menu with {:08x}", actor.0);
+        }
+        let mut changed = false;
+        for e in ui.take_training_events() {
+            match e {
+                TrainingEvent::Train => {
+                    let Some(trainer) = self.trainer else {
+                        continue;
+                    };
+                    match cx.rt.train(trainer) {
+                        Ok(o) => {
+                            eprintln!(
+                                "training: {:08x} taught the player (cost {}, {} of {} this level)",
+                                trainer.0,
+                                o.cost,
+                                o.trained + 1,
+                                o.allowed
+                            );
+                            changed = true;
+                            if let Some(info) = self.training_info(cx, trainer)
+                                && let Some(m) = ui.training()
+                            {
+                                m.set_info(info);
+                            }
+                        }
+                        Err(why) => {
+                            let m = &self.texts(cx).messages;
+                            let text = match why {
+                                TrainingRefusal::TooHigh => &m.too_high,
+                                TrainingRefusal::NoneLeft => &m.none_left,
+                                TrainingRefusal::NoGold => &m.no_gold,
+                            };
+                            ui.message(text, &["Ok"]);
+                        }
+                    }
+                }
+                TrainingEvent::Closed => self.trainer = None,
+            }
+        }
+        changed
+    }
+
+    /// Opens the training menu with `actor`. False for an actor that
+    /// teaches nothing, or without the menu.
+    pub fn open_training(
+        &mut self,
+        cx: &mut ProgressionContext<'_, '_>,
+        ui: &mut UiLayer,
+        actor: GlobalFormId,
+    ) -> bool {
+        let Some(info) = self.training_info(cx, actor) else {
+            return false;
+        };
+        let Some(menu) = ui.training() else {
+            return false;
+        };
+        menu.open(info);
+        self.trainer = Some(actor);
+        true
+    }
+
+    /// What the training card shows for `actor`.
+    fn training_info(
+        &mut self,
+        cx: &mut ProgressionContext<'_, '_>,
+        actor: GlobalFormId,
+    ) -> Option<TrainingInfo> {
+        let offer = cx.rt.training_offer(actor)?;
+        let skill = sky_ui::stats_menu::RING
+            .iter()
+            .position(|av| av.eq_ignore_ascii_case(offer.trainer.skill))
+            .and_then(|i| self.texts(cx).skills.get(i))
+            .map_or_else(|| offer.trainer.skill.to_string(), |s| s.0.clone());
+        Some(TrainingInfo {
+            skill,
+            rank: rank_name(offer.trainer.max_level).to_string(),
+            progress: offer.progress,
+            trained: offer.trained,
+            allowed: offer.allowed,
+            cost: offer.cost,
+            gold: offer.gold,
+        })
+    }
+
+    /// A message box answer: the confirmations of making a skill
+    /// legendary. Answers to other messages are not this menu's.
+    pub fn answer(
+        &mut self,
+        cx: &mut ProgressionContext<'_, '_>,
+        ui: &mut UiLayer,
+        a: &MessageAnswer,
+    ) {
+        let Some(prompt) = self.prompt.take_if(|p| p.text == a.request.text) else {
+            return;
+        };
+        if a.button != 0 || !ui.stats_open() {
+            return;
+        }
+        if !prompt.second {
+            let text = self.texts(cx).messages.legendary_again.clone();
+            ui.message(&text, &["Yes", "No"]);
+            self.prompt = Some(Prompt {
+                text,
+                skill: prompt.skill,
+                second: true,
+            });
+            return;
+        }
+        match cx.rt.make_legendary(prompt.skill) {
+            Ok(l) => {
+                eprintln!(
+                    "progression: {} made legendary ({} times), {} perk points refunded",
+                    prompt.skill, l.count, l.refunded
+                );
+                let player = player_info(cx);
+                let skills = self.skills(cx);
+                let perks = self.tree.is_some().then(|| self.perks(cx));
+                if let Some(m) = ui.stats() {
+                    m.set_player(player);
+                    m.set_skills(skills);
+                    if let Some(p) = perks {
+                        m.set_perks(p);
+                    }
+                }
+            }
+            Err(why) => {
+                let why = match why {
+                    LegendaryRefusal::NotASkill => "not a skill",
+                    LegendaryRefusal::NotMaxed => "below 100",
+                    LegendaryRefusal::TooMany => "made legendary too many times",
+                };
+                eprintln!("progression: {} not made legendary: {why}", prompt.skill);
+            }
+        }
+    }
+
+    /// Opens the tween menu (Tab). False while another menu is up, or
+    /// without the menu.
+    pub fn open_tween(&mut self, cx: &mut ProgressionContext<'_, '_>, ui: &mut UiLayer) -> bool {
+        if ui.wants_input() {
+            return false;
+        }
+        let info = TweenInfo {
+            date: crate::calendar::date_text(cx.days),
+            level: cx.rt.player_level(),
+            progress: cx.rt.level_meter().min(1.0),
+            level_up: cx.rt.level_up_ready(),
+        };
+        let Some(menu) = ui.tween() else {
+            return false;
+        };
+        menu.open(info);
+        self.tween_wait = None;
+        true
+    }
+
+    /// The tween menu's entries; what to open besides the skills menu. The
+    /// menu stands hidden while the menu it opened is up.
+    pub fn update_tween(
+        &mut self,
+        cx: &mut ProgressionContext<'_, '_>,
+        ui: &mut UiLayer,
+    ) -> Vec<TweenOpen> {
+        let mut open = Vec::new();
+        for e in ui.take_tween_events() {
+            match e {
+                TweenEvent::Open(section) => {
+                    let hide = match section {
+                        TweenSection::Skills => {
+                            self.open(cx, ui);
+                            true
+                        }
+                        TweenSection::Items => {
+                            open.push(TweenOpen::Items);
+                            true
+                        }
+                        // TODO: the magic and map menus are not here; the
+                        // tween menu stays up.
+                        TweenSection::Magic | TweenSection::Map => {
+                            eprintln!("tween: {section:?} is not done");
+                            false
+                        }
+                    };
+                    if hide {
+                        if let Some(t) = ui.tween() {
+                            t.hide();
+                        }
+                        self.tween_wait = Some((false, 0));
+                    }
+                }
+                TweenEvent::Closed => self.tween_wait = None,
+            }
+        }
+        if let Some((seen, frames)) = self.tween_wait {
+            let up = ui.wants_input_over_tween();
+            if up {
+                self.tween_wait = Some((true, frames));
+            } else if seen || frames >= TWEEN_WAIT_FRAMES {
+                self.tween_wait = None;
+                if let Some(t) = ui.tween() {
+                    t.show();
+                }
+            } else {
+                self.tween_wait = Some((false, frames + 1));
+            }
+        }
+        open
+    }
+
+    /// A load or a new world: nothing stays open that points at the old
+    /// one.
+    pub fn reset(&mut self, ui: Option<&mut UiLayer>) {
+        self.tree = None;
+        self.trainer = None;
+        self.prompt = None;
+        self.tween_wait = None;
+        if let Some(ui) = ui {
+            if ui.stats_open()
+                && let Some(m) = ui.stats()
+            {
+                m.close();
+            }
+            if ui.level_up_open()
+                && let Some(m) = ui.level_up()
+            {
+                m.close();
+            }
+            if let Some(t) = ui.training() {
+                t.close();
+            }
+            if let Some(t) = ui.tween() {
+                t.close();
             }
         }
     }
@@ -174,6 +525,7 @@ impl ProgressionMenus {
                 name,
                 level: cx.rt.actor_value(player, av).unwrap_or(15.0),
                 progress: cx.rt.skill_progress(av),
+                legendary: cx.rt.legendary_count(av),
                 description,
             })
             .collect()
@@ -259,5 +611,19 @@ fn player_info(cx: &mut ProgressionContext<'_, '_>) -> StatsPlayer {
         health: meter(cx, "health"),
         magicka: meter(cx, "magicka"),
         stamina: meter(cx, "stamina"),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_trainers_rank_follows_the_most_it_teaches() {
+        assert_eq!(rank_name(25), "Apprentice");
+        assert_eq!(rank_name(50), "Journeyman");
+        assert_eq!(rank_name(75), "Expert");
+        assert_eq!(rank_name(90), "Master");
+        assert_eq!(rank_name(100), "Master");
     }
 }

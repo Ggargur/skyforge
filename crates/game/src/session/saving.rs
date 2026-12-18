@@ -216,6 +216,13 @@ impl<A: AudioOut> Session<A> {
         self.close_book(scene);
         self.lock_activation = None;
         self.bench_activation = None;
+        // The skills, training and tween menus show the old game's
+        // numbers; a confirmation waiting is for its skills.
+        self.progression.reset(self.ui.as_mut());
+        self.answers.clear();
+        self.train_request = None;
+        self.tween_request = false;
+        self.skills_request = false;
         // The furniture too: the player is not on the old game's chair.
         self.forget_furniture();
         if self.crafting.take().is_some()
