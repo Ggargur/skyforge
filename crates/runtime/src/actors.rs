@@ -609,15 +609,30 @@ impl State {
             .is_some_and(|a| a.flags & flag != 0)
     }
 
-    /// Whether `actor` comes back from the dead when its cell resets: its
-    /// base has the Respawn flag, and is neither unique nor essential (by
-    /// its flag, as scripts last set it, or by an alias).
+    /// Whether `actor` comes back from the dead when its cell resets: the
+    /// `NPC_` it is (a placed leveled actor stands for the one its list
+    /// gives, as it is made) has the Respawn flag, and is neither unique
+    /// nor essential (by its flag, as scripts last set it, or by an
+    /// alias). The flags are the base data's: an NPC that uses a
+    /// template's base data has the template's (TODO(unverified): that
+    /// "Use Base Data" covers the Respawn flag; the vanilla bandits
+    /// only respawn read so).
     pub fn respawns(&mut self, actor: GlobalFormId) -> bool {
         let Some(base) = self.actor_base(actor) else {
             return false;
         };
-        self.base_flag(base, ACBS_RESPAWN)
-            && !self.is_unique_base(base)
+        let world = self.world.clone();
+        let Ok((npc, _)) = sky_world::actors::template_source(
+            &*world,
+            base,
+            sky_records::actors::template_flags::BASE_DATA,
+            actor.0,
+        ) else {
+            return false;
+        };
+        self.base_flag(npc, ACBS_RESPAWN)
+            && !self.is_unique_base(npc)
+            && !self.base_essential(npc)
             && !self.is_essential(actor).unwrap_or(true)
     }
 

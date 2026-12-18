@@ -266,7 +266,10 @@ pub fn leveling_plugin() -> Vec<u8> {
             id,
             &[
                 sub(b"EDID", &zstr(edid)),
-                sub(b"CNTO", &[LOOT_LIST.to_le_bytes(), 1i32.to_le_bytes()].concat()),
+                sub(
+                    b"CNTO",
+                    &[LOOT_LIST.to_le_bytes(), 1i32.to_le_bytes()].concat(),
+                ),
                 sub(b"DATA", &data),
             ]
             .concat(),
@@ -296,7 +299,10 @@ pub fn leveling_plugin() -> Vec<u8> {
         ]
         .concat();
         if loot {
-            b.extend(sub(b"CNTO", &[LOOT_LIST.to_le_bytes(), 1i32.to_le_bytes()].concat()));
+            b.extend(sub(
+                b"CNTO",
+                &[LOOT_LIST.to_le_bytes(), 1i32.to_le_bytes()].concat(),
+            ));
         }
         record(b"NPC_", 0, id, &b)
     };
@@ -318,7 +324,12 @@ pub fn leveling_plugin() -> Vec<u8> {
                 ]
                 .concat(),
             ),
-            npc(BANDIT_LOOTED, "LootedBandit", &acbs_with(ACBS_RESPAWN), true),
+            npc(
+                BANDIT_LOOTED,
+                "LootedBandit",
+                &acbs_with(ACBS_RESPAWN),
+                true,
+            ),
             npc(
                 BANDIT_BOSS,
                 "BanditBoss",

@@ -191,8 +191,8 @@ across spaces if needed.
 - A sound is played again from its start, not from where it was.
 - Sounds started without `PlayAndWait`, debug messages, and the requests
   the host had not taken yet in the frame of the save.
-- Containers do not respawn (not modelled), except vendor chests, whose
-  restock clock is saved.
+- Containers refill only when their cell resets (a respawning vendor
+  chest also restocks on its own clock, which is saved).
 - The menus, the conversation, an arrest under way and the favourites: a
   load closes them.
 - How old an AI memory is. A memory not taken yet (an actor of the save the

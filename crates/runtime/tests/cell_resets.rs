@@ -285,10 +285,17 @@ fn a_detached_game_does_not_reattach() {
 const LAIR_ACTORS: [u32; 4] = [LAIR_BANDIT, LAIR_BOSS, LAIR_HERMIT, LAIR_WARDEN];
 
 fn lair_refs() -> Vec<sky_loadorder::GlobalFormId> {
-    [LAIR_BANDIT, LAIR_BOSS, LAIR_HERMIT, LAIR_WARDEN, LAIR_CHEST, LAIR_BOX]
-        .iter()
-        .map(|&r| lid(r))
-        .collect()
+    [
+        LAIR_BANDIT,
+        LAIR_BOSS,
+        LAIR_HERMIT,
+        LAIR_WARDEN,
+        LAIR_CHEST,
+        LAIR_BOX,
+    ]
+    .iter()
+    .map(|&r| lid(r))
+    .collect()
 }
 
 /// The lair's references seen by the runtime, the player there; then the

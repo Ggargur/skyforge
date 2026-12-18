@@ -374,8 +374,9 @@ Section `BOOK` (version 1) holds the books the player has read.
   item is dropped. When its items leave another way (moved to a container,
   removed by a script, eaten, dropped as part of a stack) the reference
   stays with its old holder, hidden, and scripts are not told it moved.
-- Respawning containers: cells have no reset timer yet, so a container is
-  filled once and stays as the player left it.
+- Respawning containers refill when their cell resets, not by a clock
+  of their own (vendor chests have one); see
+  [Progression](progression.md#resets).
 - Dropped references show where they fell, but not again after their cell
   unloads and loads.
 

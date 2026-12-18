@@ -28,7 +28,7 @@
 //! seen (what it never loaded was never changed):
 //!
 //! * a dead actor whose base has the Respawn flag and is neither unique
-//!   nor essential ([`State::respawns`]; CK "Actor Data", UESP "Mod File
+//!   nor essential (`State::respawns`; CK "Actor Data", UESP "Mod File
 //!   Format/NPC_"): it stands alive again where its record placed it,
 //!   with its values, effects and inventory as new. One that starts dead,
 //!   is disabled or whose own encounter zone never resets stays;
@@ -44,8 +44,10 @@
 //! saved state they are changed in (`RUNT`, `INVT`), and the timer that
 //! decides when a cell resets is [`ResetSnapshot`].
 //!
-//! TODO(unverified): the original resets only the actors of the cell that
-//! are not in the player's loaded area; a cell resets here as a whole.
+//! The host asks the runtime to follow a reset as it shows the cell
+//! ([`Runtime::cell_shown`]) and as the AI reads who is alive in it
+//! ([`Runtime::follow_cell_resets`]), so a revived actor is never first
+//! seen dead.
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -243,7 +245,8 @@ impl State {
 
     /// Whether `holder` has an inventory to reset.
     fn holds_inventory(&self, holder: GlobalFormId) -> bool {
-        self.inventories.filled.contains(&holder) || self.inventories.by_holder.contains_key(&holder)
+        self.inventories.filled.contains(&holder)
+            || self.inventories.by_holder.contains_key(&holder)
     }
 
     /// Empties `holder`'s inventory; it is filled from its record again
