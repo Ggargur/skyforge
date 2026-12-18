@@ -20,7 +20,7 @@
 //! # A training
 //!
 //! One training raises the player's skill by one level, as a skill book
-//! does ([`State::raise_skill_to`]: the skill's level counts towards the
+//! does (`State::raise_skill_to`: the skill's level counts towards the
 //! player's level, the experience towards the next skill level is kept).
 //! It is refused when:
 //!
