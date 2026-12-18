@@ -735,3 +735,50 @@ fn renders_riverwood_river_from_under_water() {
     // circle of refraction.
     assert!(mean_color(grazing).iter().sum::<f32>() <= u.iter().sum::<f32>() + 30.0);
 }
+
+/// #204: the water types of the load order carry the under-water fog
+/// (`DNAM` 140..148) and the water's image space (`INAM`, Update.esm's
+/// `UnderwaterImageSpace`: saturation 0.8, a 10% teal tint). No vanilla or
+/// Creation Club plugin names related waters (`GNAM` is all null).
+#[test]
+#[ignore = "needs SKYRIM_DATA"]
+fn water_types_carry_the_under_water_fog_and_image_space() {
+    let setup = open_worldspace(&data_dir(), None, None, "Tamriel", (5, -4)).expect("Tamriel");
+    let find = |name: &str| {
+        setup
+            .water_types
+            .iter()
+            .find(|(_, s)| s.name == name)
+            .map(|(_, s)| s.clone())
+            .unwrap_or_else(|| panic!("no water type {name}"))
+    };
+    let default = find("DefaultWater");
+    let f = default.under_fog;
+    assert_eq!((f.amount, f.near, f.far), (0.9, -500.0, 1600.0));
+    let g = default.image_space.expect("DefaultWater has an image space");
+    assert_eq!((g.saturation, g.brightness, g.contrast), (0.8, 1.0, 1.0));
+    assert!((g.tint_amount - 0.1).abs() < 1e-6);
+    assert!((g.tint.y - 0.53333336).abs() < 1e-6);
+    // Rivers fog less sharply: the near plane lies 1400 units behind
+    // the eye.
+    let river = find("RiverWaterFlow");
+    assert_eq!(
+        (river.under_fog.near, river.under_fog.far),
+        (-1400.0, 2000.0)
+    );
+    // Skyrim.esm's records without `INAM` have none.
+    assert!(
+        setup
+            .water_types
+            .iter()
+            .any(|(_, s)| s.image_space.is_none()),
+        "some water types have no image space"
+    );
+    assert!(
+        setup
+            .water_types
+            .iter()
+            .all(|(_, s)| s.related == sky_render::RelatedWaters::default()),
+        "no installed plugin names related waters"
+    );
+}
