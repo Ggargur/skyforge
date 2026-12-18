@@ -138,7 +138,8 @@ enum Done {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum State {
     Loading,
-    Playing,
+    /// Handed to the mixer at this moment.
+    Playing(std::time::Instant),
 }
 
 struct Pending {
@@ -304,7 +305,8 @@ impl Engine {
             *used = self.tick;
             let source = Source::Clip(clip.clone());
             self.stats.cache_hits += 1;
-            self.voices.insert(id, State::Playing);
+            self.voices
+                .insert(id, State::Playing(std::time::Instant::now()));
             let _ = self.tx.send(Command::Play { id, source, params });
             return id;
         }
@@ -323,7 +325,7 @@ impl Engine {
     /// Stops a voice, fading out over `fade` seconds.
     pub fn stop(&mut self, id: VoiceId, fade: f32) {
         match self.voices.get(&id) {
-            Some(State::Playing) => {
+            Some(State::Playing(_)) => {
                 let _ = self.tx.send(Command::Stop { id, fade });
             }
             Some(State::Loading) => {
@@ -387,6 +389,16 @@ impl Engine {
     /// Whether the voice is loading or playing.
     pub fn is_active(&self, id: VoiceId) -> bool {
         self.voices.contains_key(&id)
+    }
+
+    /// Seconds since the voice was handed to the mixer: where its file is
+    /// playing, give or take an output buffer (what a face keeps time
+    /// with). `None` while it loads, or when it is gone.
+    pub fn played_seconds(&self, id: VoiceId) -> Option<f32> {
+        match self.voices.get(&id)? {
+            State::Playing(at) => Some(at.elapsed().as_secs_f32()),
+            State::Loading => None,
+        }
     }
 
     pub fn active_voices(&self) -> usize {
@@ -474,7 +486,8 @@ impl Engine {
         if self.voices.get(&p.id) != Some(&State::Loading) {
             return;
         }
-        self.voices.insert(p.id, State::Playing);
+        self.voices
+            .insert(p.id, State::Playing(std::time::Instant::now()));
         let _ = self.tx.send(Command::Play {
             id: p.id,
             source,

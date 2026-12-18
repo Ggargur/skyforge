@@ -308,6 +308,9 @@ pub struct AiActor {
     pending: f32,
     /// Held by the game ([`Ai::hold`]): not ticked.
     held: bool,
+    /// Talking with the player ([`Ai::talk`]): its package waits, it
+    /// stands and turns to this heading (radians, `atan2(y, x)`).
+    talking: Option<f32>,
     /// Root motion still to apply ([`Ai::shove`]).
     shove: Vec3,
     pub stats: ActorStats,
@@ -563,6 +566,7 @@ impl Ai {
             evaluate_in: -evaluate_in,
             pending: 0.0,
             held: false,
+            talking: None,
             shove: Vec3::ZERO,
             stats: ActorStats::default(),
         });
@@ -663,6 +667,30 @@ impl Ai {
         if let Some(a) = self.actors.iter_mut().find(|a| a.reference == reference) {
             a.held = held;
         }
+    }
+
+    /// The actor `reference` talks with the player (`Some(heading)`: its
+    /// package and walk wait, it stands and turns to face `heading`, the
+    /// direction of the player, radians as `atan2(y, x)`) or goes back to
+    /// what it was doing (`None`: its package is looked at again at the
+    /// next tick). One on furniture keeps its pose and does not turn.
+    pub fn talk(&mut self, reference: GlobalFormId, heading: Option<f32>) {
+        if let Some(a) = self.actors.iter_mut().find(|a| a.reference == reference) {
+            if heading.is_none() && a.talking.is_some() {
+                a.evaluate_in = 0.0;
+            }
+            if heading.is_some() && a.talking.is_none() {
+                a.mover = None;
+                a.search = None;
+                a.status = MoveStatus::Idle;
+            }
+            a.talking = heading;
+        }
+    }
+
+    /// Whether `reference` is talking with the player ([`Ai::talk`]).
+    pub fn is_talking(&self, reference: GlobalFormId) -> bool {
+        self.actor(reference).is_some_and(|a| a.talking.is_some())
     }
 
     /// Whether the game holds `reference` ([`Ai::hold`]).
@@ -771,6 +799,16 @@ impl Ai {
             };
             if a.held {
                 a.pending = 0.0;
+                continue;
+            }
+            if let Some(heading) = a.talking {
+                // Stands (the walk clips wind down) and turns to the
+                // player; the package waits.
+                a.pending = 0.0;
+                a.blend.update(0.0, f.dt);
+                if a.using.is_none() {
+                    a.yaw = turn_toward(a.yaw, heading, f.dt);
+                }
                 continue;
             }
             a.pending += f.dt;

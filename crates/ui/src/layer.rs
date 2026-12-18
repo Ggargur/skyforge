@@ -627,6 +627,14 @@ impl UiLayer {
         }
     }
 
+    /// The subtitle of a line said in the world ([`Hud::subtitle`]; none
+    /// without a HUD).
+    pub fn subtitle(&mut self, text: Option<&str>) {
+        if let Some(h) = self.hud() {
+            h.subtitle(text);
+        }
+    }
+
     /// The "Skill increased" notification with the player's level meter
     /// going from `start` to `end` ([`Hud::skill_increased`]; logged
     /// without a HUD).
