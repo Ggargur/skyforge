@@ -10,12 +10,20 @@
 //! constants are not documented anywhere public and were tuned by eye: the
 //! scroll speed per wind speed unit and the normal strength per amplitude
 //! unit.
+//!
+//! Seen from under the water (#204): the under-water fog (`DNAM` 140,
+//! 144, 148), the water's image space (`INAM`, reduced to the colour
+//! grade of its `CNAM` and `TNAM`, see [`grade`]) and the related waters
+//! (`GNAM`: daytime, nighttime, underwater; each one step deep) come with
+//! the style ([`style_of`]).
 
 use std::sync::Arc;
 
 use glam::{Vec2, Vec3};
-use sky_render::{DepthProperties, WaterLayer, WaterPlane, WaterStyle};
-use sky_world::{CELL_SIZE, WaterType, World};
+use sky_render::{
+    ColorGrade, DepthProperties, RelatedWaters, UnderFog, WaterLayer, WaterPlane, WaterStyle,
+};
+use sky_world::{CELL_SIZE, ImageSpace, Related, WaterType, World};
 
 /// Water features and their defaults: NIF water meshes are drawn, interior
 /// planes are opt-in. Every vanilla interior with the has-water flag has
@@ -91,9 +99,19 @@ pub fn style(w: &WaterType) -> WaterStyle {
                 specular,
             }
         },
+        under_fog: {
+            let [amount, near, far] = v.under_fog();
+            UnderFog {
+                amount: amount.clamp(0.0, 1.0),
+                near,
+                far: far.max(near + 1.0),
+            }
+        },
         sun_specular_power: v.sun_specular_power.max(1.0),
         sun_specular_magnitude: v.sun_specular_magnitude().max(0.0),
         layers,
+        image_space: None,
+        related: RelatedWaters::default(),
         // One texture per layer; a record with fewer repeats its first.
         noise_textures: std::array::from_fn(|i| {
             w.noise_textures
@@ -104,9 +122,56 @@ pub fn style(w: &WaterType) -> WaterStyle {
     }
 }
 
-/// Resolves and converts water type `id`; `None` when it cannot be read.
+/// The colour grade of an image space: saturation, brightness and
+/// contrast of its `CNAM`, the tint of its `TNAM`.
+pub fn grade(i: &ImageSpace) -> ColorGrade {
+    ColorGrade {
+        saturation: i.cinematic.saturation,
+        brightness: i.cinematic.brightness,
+        contrast: i.cinematic.contrast,
+        tint: Vec3::from(i.tint.color),
+        tint_amount: i.tint.amount.clamp(0.0, 1.0),
+    }
+}
+
+/// The style of water type `id` with its image space but without its
+/// related waters; `None` when it cannot be read.
+fn plain_style_of(
+    world: &World<'_>,
+    id: sky_loadorder::GlobalFormId,
+) -> Option<(WaterStyle, WaterType)> {
+    let w = world.water_type(id).ok()?;
+    let mut st = style(&w);
+    st.image_space = w
+        .image_space
+        .and_then(|i| world.image_space(i).ok())
+        .map(|i| grade(&i));
+    Some((st, w))
+}
+
+/// Names the related waters of `w` (`GNAM`) on `style`, each looked up
+/// by `lookup` as a style without related waters of its own.
+pub fn with_related(
+    mut style: WaterStyle,
+    w: &WaterType,
+    lookup: impl Fn(sky_loadorder::GlobalFormId) -> Option<WaterStyle>,
+) -> WaterStyle {
+    let get = |i: usize| w.related[i].and_then(&lookup).map(Arc::new);
+    style.related = RelatedWaters {
+        daytime: get(Related::DAYTIME),
+        nighttime: get(Related::NIGHTTIME),
+        underwater: get(Related::UNDERWATER),
+    };
+    style
+}
+
+/// Resolves and converts water type `id`, with its image space and
+/// related waters; `None` when it cannot be read.
 pub fn style_of(world: &World<'_>, id: sky_loadorder::GlobalFormId) -> Option<Arc<WaterStyle>> {
-    world.water_type(id).ok().map(|w| Arc::new(style(&w)))
+    let (st, w) = plain_style_of(world, id)?;
+    Some(Arc::new(with_related(st, &w, |r| {
+        plain_style_of(world, r).map(|p| p.0)
+    })))
 }
 
 /// The style of `DefaultWater`, used for NIF water meshes whose
@@ -213,6 +278,8 @@ mod tests {
 
     fn water() -> WaterType {
         WaterType {
+            image_space: None,
+            related: [None; 3],
             id: GlobalFormId::new(0, 0x18),
             edid: "DefaultWater".into(),
             opacity: 255,
@@ -348,5 +415,65 @@ mod tests {
         assert!(p.max.x - p.min.x >= 12048.0);
         let small = interior_plane(0.0, Arc::default(), None);
         assert_eq!(small.max - small.min, Vec2::splat(4096.0));
+    }
+
+    #[test]
+    fn style_carries_the_under_water_fog() {
+        let mut w = water();
+        // DNAM 140, 144, 148: amount, near plane, far plane.
+        w.visual.tail[(140 - 124) / 4] = 0.9;
+        w.visual.tail[(144 - 124) / 4] = -1400.0;
+        w.visual.tail[(148 - 124) / 4] = 2000.0;
+        let f = style(&w).under_fog;
+        assert_eq!((f.amount, f.near, f.far), (0.9, -1400.0, 2000.0));
+        // A far plane at or before the near one is widened, an amount
+        // past 1 is a share.
+        w.visual.tail[(148 - 124) / 4] = -2000.0;
+        w.visual.tail[(140 - 124) / 4] = 7.0;
+        let f = style(&w).under_fog;
+        assert_eq!((f.amount, f.far), (1.0, -1399.0));
+    }
+
+    #[test]
+    fn an_image_space_is_a_colour_grade() {
+        let i = ImageSpace {
+            id: GlobalFormId::new(0, 0x946),
+            edid: "UnderwaterImageSpace".into(),
+            cinematic: sky_records::imagespace::Cinematic {
+                saturation: 0.8,
+                brightness: 1.0,
+                contrast: 1.0,
+            },
+            tint: sky_records::imagespace::Tint {
+                amount: 0.1,
+                color: [0.48, 0.53, 0.52],
+            },
+        };
+        let g = grade(&i);
+        assert_eq!((g.saturation, g.brightness, g.contrast), (0.8, 1.0, 1.0));
+        assert_eq!(g.tint, Vec3::new(0.48, 0.53, 0.52));
+        assert_eq!(g.tint_amount, 0.1);
+        assert!(!g.is_identity());
+    }
+
+    #[test]
+    fn the_related_waters_are_looked_up_by_their_slot_in_gnam() {
+        let id = |n| GlobalFormId::new(0, n);
+        let mut w = water();
+        // Daytime unset (null), nighttime 0x20, underwater 0x30 (which
+        // cannot be read).
+        w.related = [None, Some(id(0x20)), Some(id(0x30))];
+        let lookup = |r: GlobalFormId| {
+            (r == id(0x20)).then(|| WaterStyle {
+                name: "Night".into(),
+                ..WaterStyle::default()
+            })
+        };
+        let st = with_related(style(&w), &w, lookup);
+        assert!(st.related.daytime.is_none());
+        assert_eq!(st.related.nighttime.as_ref().unwrap().name, "Night");
+        assert!(st.related.underwater.is_none());
+        // Each related water is one step: it names none of its own.
+        assert!(st.related.nighttime.unwrap().related == RelatedWaters::default());
     }
 }
