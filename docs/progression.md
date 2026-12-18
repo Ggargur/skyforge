@@ -143,9 +143,32 @@ cell assembled when it is due resets then, before its actors are made:
 
 A cell the player never left, or is in, does not reset. A cell shown
 when the game is saved counts as left at the save. References in a
-worldspace's persistent cell never reset. Not done yet: dead actors do
-not come back, respawning containers are not refilled and an actor's
-inventory is not rolled again (#200).
+worldspace's persistent cell never reset (#224).
+
+What else comes back, for the references of the cell the runtime has
+seen (`sky_runtime::cell_resets`; the world lists the cell's references
+with the reset, and a reference whose own encounter zone never resets is
+left alone):
+
+- A dead actor whose `NPC_` has the Respawn flag (`ACBS` 0x08) and is
+  neither unique (0x20) nor essential (0x02, or an alias with the
+  Essential flag, or a script that made it so) stands alive again where
+  its record placed it, with its actor values, effects and inventory as
+  new (CK "Actor Data", UESP "Mod File Format/NPC_"). An actor of a
+  leveled list is the `NPC_` the list gives. One that starts dead, or is
+  disabled, stays as it is. The flags are the base data's: an NPC that
+  uses a template's base data has the template's (`TODO(unverified)`
+  that "Use Base Data" covers them; the vanilla bandits, draugr and
+  skeevers respawn read so).
+- A living actor that levels anew rolls its inventory again at the new
+  level (`TODO(unverified)`: that the original does it for the living).
+- A container with the Respawn flag (`CONT` `DATA` 0x02) that was filled
+  empties and rolls its contents again, at the player's level and with a
+  new seed; one without the flag keeps what the player left in it.
+
+None of this has a save section of its own: the dead flag, the actor's
+place and the inventories are in the sections they are saved in, and when
+a cell resets follows from `RSET`. Saves from before load as they did.
 
 The player's level, its experience, the perk points and the kept levels
 are saved in the `PROG` section. Saves made before it load at level 1.
@@ -172,8 +195,9 @@ Tracked on #200:
 - Trainers: the training menu, its costs (`fTrainingMultCost`,
   `iTrainingExpertCost`, `iTrainingMasterCost`) and the five trainings
   per level.
-- What a cell reset leaves out: dead actors coming back, respawning
-  containers refilling and actors' inventories rolling again.
+- What a cell reset leaves out (#224): references in a worldspace's
+  persistent cell, and the open rules for resetting a zone, for a cleared
+  location and for where the level modifier applies.
 - Legendary skills, the 3D constellation, the sky's camera, and the
   perk star textures.
 - Experience for Alteration, Illusion and Conjuration spells with no

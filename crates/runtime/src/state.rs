@@ -1006,9 +1006,12 @@ impl State {
             self.clock_real += real;
         }
         self.clock_game += game_hours;
-        // A running game: it owns the world's leveling from now on.
+        // A running game: it owns the world's leveling from now on (one
+        // that gave it back leaves it alone).
         self.attach_leveling();
-        self.world.leveling().set_clock(self.clock_game);
+        if self.level_hold_attached() {
+            self.world.leveling().set_clock(self.clock_game);
+        }
         self.apply_cell_resets();
     }
 

@@ -26,6 +26,10 @@ use crate::state::State;
 #[derive(Debug, Default)]
 pub(crate) struct LevelHold {
     attached: bool,
+    /// Gave the world back to a game that replaced it: it never attaches
+    /// again, so a frame or a cell event of a game on its way out cannot
+    /// clobber the one swapped in.
+    detached: bool,
     locks: LevelLocks,
     left: BTreeMap<GlobalFormId, CellLeft>,
 }
@@ -34,7 +38,7 @@ impl State {
     /// Puts this game's leveling state into the world (once; see the
     /// module docs). The clock and the player's level are the state's own.
     pub(crate) fn attach_leveling(&mut self) {
-        if self.level_hold.attached {
+        if self.level_hold.attached || self.level_hold.detached {
             return;
         }
         let held = std::mem::take(&mut self.level_hold);
@@ -53,11 +57,14 @@ impl State {
     /// Takes back what the world holds, so that another game may attach.
     pub(crate) fn detach_leveling(&mut self) {
         if !self.level_hold.attached {
+            // Never attached: it keeps what it holds, and never attaches.
+            self.level_hold.detached = true;
             return;
         }
         let lv = self.world.leveling();
         self.level_hold = LevelHold {
             attached: false,
+            detached: true,
             locks: lv.locks(),
             left: lv.cells(),
         };
@@ -100,7 +107,12 @@ impl State {
 
     pub(crate) fn hold_cells_left(&mut self, left: BTreeMap<GlobalFormId, CellLeft>) {
         if self.level_hold.attached {
-            self.world.leveling().restore_cells(left);
+            let lv = self.world.leveling();
+            lv.restore_cells(left);
+            // The cells' timers count on the clock the world holds: a
+            // cell assembled before the next frame must not read a stale
+            // one.
+            lv.set_clock(self.clock_game);
         } else {
             self.level_hold.left = left;
         }
@@ -127,7 +139,9 @@ impl Runtime {
     }
 
     /// This game stops being the one the world's leveling follows (a
-    /// runtime is replacing it): it takes back what the world holds.
+    /// runtime is replacing it): it takes back what the world holds, and
+    /// attaches no more (its frames and cell events leave the world's
+    /// state alone).
     pub fn detach_leveling(&self) {
         lock(&self.shared).detach_leveling();
     }

@@ -51,7 +51,11 @@
 //! level is dropped too, unless another shown cell is in the zone, so
 //! the zone locks again at the player's level then. The references
 //! levelled anew are listed for the runtime ([`Leveling::take_resets`]),
-//! which drops what it derived from the old level.
+//! which drops what it derived from the old level, with every reference
+//! of the cell: the runtime brings back the dead actors that respawn and
+//! refills the containers that do (`sky_runtime::cell_resets`; a
+//! reference whose own zone never resets, [`World::reference_resets`],
+//! stays as it is).
 //! TODO(unverified): the original resets a zone when all of its cells
 //! have reset; here, when a cell of it resets and no other shown cell
 //! uses it. "Cleared" is every placed actor that is an enemy of the
@@ -213,6 +217,9 @@ pub struct Resets {
     pub cells: Vec<GlobalFormId>,
     /// The references whose level was dropped (they level anew).
     pub references: Vec<GlobalFormId>,
+    /// Every reference of the cells that reset, for the runtime to bring
+    /// back what respawns (see the module docs); at most [`MAX_LOCKS`].
+    pub contents: Vec<GlobalFormId>,
 }
 
 /// The cell timers: shown cells (this session) and those left.
@@ -517,6 +524,14 @@ impl World<'_> {
 }
 
 impl World<'_> {
+    /// Whether `reference` resets with its cell: not when its own
+    /// encounter zone (`XEZN`) never resets.
+    pub fn reference_resets(&self, reference: GlobalFormId) -> bool {
+        !self
+            .reference_zone(reference)
+            .is_some_and(|z| self.zone_never_resets(z))
+    }
+
     /// Whether `zone` has the "never resets" flag.
     fn zone_never_resets(&self, zone: GlobalFormId) -> bool {
         self.zone(zone)
@@ -584,11 +599,11 @@ impl World<'_> {
         if zone.is_some_and(|z| self.zone_never_resets(z)) {
             return;
         }
+        let refs = self.cell_refs(cell).unwrap_or_default();
         let kept: Vec<GlobalFormId> = {
             let locks = self.leveling.lock();
-            self.cell_refs(cell)
-                .unwrap_or_default()
-                .into_iter()
+            refs.iter()
+                .copied()
                 .filter(|r| locks.references.contains_key(r))
                 .collect()
         };
@@ -633,6 +648,8 @@ impl World<'_> {
             .resets
             .references
             .extend(dropped.into_iter().take(room));
+        let room = MAX_LOCKS.saturating_sub(cells.resets.contents.len());
+        cells.resets.contents.extend(refs.into_iter().take(room));
     }
 }
 
@@ -645,6 +662,20 @@ mod tests {
         let w = leveling_world().expect("world");
         w.leveling().set_settings(LevelSettings::from_world(&w));
         w
+    }
+
+    #[test]
+    fn a_reference_in_a_zone_that_never_resets_does_not_reset() {
+        let w = world();
+        assert!(w.reference_resets(lid(CAVE_PLAIN)));
+        assert!(!w.reference_resets(lid(CAVE_PINNED)));
+        // A reset lists every reference of the cell for the runtime.
+        w.cell_hidden(lid(CRYPT), false);
+        w.leveling().set_clock(HOURS as f64);
+        w.cell_assembled(lid(CRYPT));
+        let r = w.leveling().take_resets();
+        assert_eq!(r.cells, [lid(CRYPT)]);
+        assert_eq!(r.contents, [lid(CRYPT_GHOUL)]);
     }
 
     #[test]
