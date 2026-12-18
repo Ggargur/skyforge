@@ -100,7 +100,11 @@ pub fn style(w: &WaterType) -> WaterStyle {
             }
         },
         under_fog: {
+            // Not a number (a hostile record): the defaults.
+            let d = UnderFog::default();
+            let fin = |v: f32, default: f32| if v.is_finite() { v } else { default };
             let [amount, near, far] = v.under_fog();
+            let (amount, near, far) = (fin(amount, d.amount), fin(near, d.near), fin(far, d.far));
             UnderFog {
                 amount: amount.clamp(0.0, 1.0),
                 near,
@@ -124,13 +128,24 @@ pub fn style(w: &WaterType) -> WaterStyle {
 
 /// The colour grade of an image space: saturation, brightness and
 /// contrast of its `CNAM`, the tint of its `TNAM`.
+///
+/// Modded records can hold anything: a value that is not a number is the
+/// identity's, and the others stay in a range the frame survives.
 pub fn grade(i: &ImageSpace) -> ColorGrade {
+    let finite = |v: f32, identity: f32, max: f32| {
+        if v.is_finite() {
+            v.clamp(0.0, max)
+        } else {
+            identity
+        }
+    };
+    let [r, g, b] = i.tint.color.map(|c| finite(c, 0.0, 1.0));
     ColorGrade {
-        saturation: i.cinematic.saturation,
-        brightness: i.cinematic.brightness,
-        contrast: i.cinematic.contrast,
-        tint: Vec3::from(i.tint.color),
-        tint_amount: i.tint.amount.clamp(0.0, 1.0),
+        saturation: finite(i.cinematic.saturation, 1.0, 8.0),
+        brightness: finite(i.cinematic.brightness, 1.0, 16.0),
+        contrast: finite(i.cinematic.contrast, 1.0, 16.0),
+        tint: Vec3::new(r, g, b),
+        tint_amount: finite(i.tint.amount, 0.0, 1.0),
     }
 }
 
@@ -432,6 +447,36 @@ mod tests {
         w.visual.tail[(140 - 124) / 4] = 7.0;
         let f = style(&w).under_fog;
         assert_eq!((f.amount, f.far), (1.0, -1399.0));
+    }
+
+    #[test]
+    fn hostile_under_water_values_stay_numbers() {
+        let mut w = water();
+        for off in [140, 144, 148] {
+            w.visual.tail[(off - 124) / 4] = f32::NAN;
+        }
+        let f = style(&w).under_fog;
+        assert_eq!((f.amount, f.near, f.far), (1.0, 0.0, 1000.0));
+        let mut i = ImageSpace {
+            id: GlobalFormId::new(0, 1),
+            edid: String::new(),
+            cinematic: sky_records::imagespace::Cinematic {
+                saturation: f32::NAN,
+                brightness: f32::INFINITY,
+                contrast: -3.0,
+            },
+            tint: sky_records::imagespace::Tint {
+                amount: f32::NAN,
+                color: [f32::NAN, 7.0, -1.0],
+            },
+        };
+        let g = grade(&i);
+        assert_eq!(g.saturation, 1.0);
+        assert_eq!(g.brightness, 1.0);
+        assert_eq!(g.contrast, 0.0);
+        assert_eq!((g.tint, g.tint_amount), (Vec3::new(0.0, 1.0, 0.0), 0.0));
+        i.cinematic.brightness = 1.0e9;
+        assert_eq!(grade(&i).brightness, 16.0);
     }
 
     #[test]
