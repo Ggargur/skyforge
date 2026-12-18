@@ -178,6 +178,8 @@ pub fn leveling_plugin() -> Vec<u8> {
                 &[
                     sub(b"EDID", &zstr("Bandit")),
                     sub(b"ACBS", &acbs),
+                    // Aggressive: it attacks the player, its faction's enemy.
+                    sub(b"AIDT", &[1u8; 20]),
                     snam(BANDIT_FACTION),
                     sub(b"SPLO", &SPELL_LIST.to_le_bytes()),
                 ]

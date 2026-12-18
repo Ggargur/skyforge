@@ -341,7 +341,9 @@ fn a_cleared_cell_resets_after_the_respawn_hours() {
     rt.cell_hidden(cell, &actors);
     let left = world.leveling().cells()[&cell];
     eprintln!("left at hour {}, cleared: {}", left.hours, left.cleared);
-    let wait = if left.cleared { 720.0 } else { 240.0 };
+    // The barrow's draugr are aggressive and all dead: cleared.
+    assert!(left.cleared);
+    let wait = 720.0;
 
     // The player levels up while away; just short of the wait nothing
     // changes, at it the cell resets as it is assembled.

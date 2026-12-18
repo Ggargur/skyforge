@@ -121,8 +121,10 @@ A cell resets when the player has been away from it for
 `iHoursToRespawnCell` game hours (240), or `iHoursToRespawnCellCleared`
 (720) when it was cleared (UESP "Skyrim:Leveling", the Creation Kit wiki
 "Encounter Zone"; the values are `Skyrim.esm`'s). A cell is cleared here
-when every placed actor that is an enemy of the player, by the factions'
-reactions, was dead as the player left; there is at least one.
+when every placed actor that would attack the player on sight (its
+aggression and its factions' reaction, as combat has it; in the vanilla
+data the draugr and the bandits do so by aggression, not by an enemy
+faction) was dead as the player left; there is at least one.
 `TODO(unverified)`: the original flags the location as cleared by its own
 rules.
 

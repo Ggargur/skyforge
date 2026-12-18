@@ -9,9 +9,10 @@
 //! * tells the world when the game shows or hides a cell
 //!   ([`Runtime::cell_shown`], [`Runtime::cell_hidden`]); a cell hidden
 //!   is *cleared* when it had hostile actors and all of them were dead
-//!   (an enemy of the player by the actors' factions: the
-//!   factions' reactions; TODO(unverified): the original flags the
-//!   location as cleared by its own rules),
+//!   (hostile: it would attack the player on sight, by its aggression and
+//!   its factions' reaction as the game's combat has it;
+//!   TODO(unverified): the original flags the location as cleared by its
+//!   own rules),
 //! * drops what it worked out from the old level of a reference that
 //!   levels anew: the actor values, the actor's spells, factions and
 //!   perks (read again from its record at the new level) and the effects
@@ -26,7 +27,7 @@
 use std::collections::BTreeMap;
 
 use sky_loadorder::GlobalFormId;
-use sky_records::social::REACTION_ENEMY;
+use sky_records::social::{REACTION_ALLY, REACTION_ENEMY, REACTION_FRIEND, REACTION_NEUTRAL};
 use sky_world::leveling::{CellLeft, MAX_LOCKS};
 
 use crate::natives::lock;
@@ -69,8 +70,21 @@ impl ResetSnapshot {
     }
 }
 
+/// Whether an actor of `aggression` attacks on sight one it regards with
+/// `reaction` (CK: 1 aggressive, enemies; 2 very aggressive, enemies and
+/// neutrals; 3 frenzied, anyone but allies and friends): the rule the
+/// game's combat follows.
+fn attacks_on_sight(aggression: f32, reaction: u32) -> bool {
+    match aggression as i32 {
+        i32::MIN..=0 => false,
+        1 => reaction == REACTION_ENEMY,
+        2 => matches!(reaction, REACTION_ENEMY | REACTION_NEUTRAL),
+        _ => !matches!(reaction, REACTION_ALLY | REACTION_FRIEND),
+    }
+}
+
 impl State {
-    /// Whether `cell`'s `refs` (the ones the runtime knows) hold hostile
+    /// Whether the cell's `refs` (the ones the runtime knows) hold hostile
     /// actors, all dead (see the module docs).
     pub(crate) fn cell_cleared(&mut self, refs: &[GlobalFormId]) -> bool {
         let player = self.player;
@@ -82,7 +96,8 @@ impl State {
                 Some(Some(s)) if s.signature == *b"ACHR" && r != player && !s.disabled => !s.dead,
                 _ => continue,
             };
-            if self.actor_reaction(r, player) != REACTION_ENEMY {
+            let aggression = self.av_base(r, "aggression").unwrap_or(0.0);
+            if !attacks_on_sight(aggression, self.actor_reaction(r, player)) {
                 continue;
             }
             if alive {
@@ -153,5 +168,44 @@ impl Runtime {
         let mut st = lock(&self.shared);
         let cleared = st.cell_cleared(refs);
         st.world.cell_hidden(cell, cleared);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn hostile_is_what_attacks_the_player_on_sight() {
+        // Unaggressive: never. Aggressive: enemies. Very aggressive:
+        // enemies and neutrals. Frenzied: anyone but allies and friends.
+        assert!(!attacks_on_sight(0.0, REACTION_ENEMY));
+        assert!(attacks_on_sight(1.0, REACTION_ENEMY));
+        assert!(!attacks_on_sight(1.0, REACTION_NEUTRAL));
+        assert!(attacks_on_sight(2.0, REACTION_NEUTRAL));
+        assert!(!attacks_on_sight(2.0, REACTION_FRIEND));
+        assert!(attacks_on_sight(3.0, REACTION_NEUTRAL));
+        assert!(!attacks_on_sight(3.0, REACTION_ALLY));
+    }
+
+    #[test]
+    fn a_save_holds_each_cell_once_with_a_real_hour() {
+        let ok = ResetSnapshot {
+            left: vec![
+                (GlobalFormId(1), 0.0, false),
+                (GlobalFormId(2), 1.0e6, true),
+            ],
+        };
+        assert_eq!(ok.check(), Ok(()));
+        let twice = ResetSnapshot {
+            left: vec![(GlobalFormId(1), 0.0, false), (GlobalFormId(1), 1.0, true)],
+        };
+        assert!(twice.check().is_err());
+        for hours in [f64::NAN, f64::INFINITY, -0.5] {
+            let bad = ResetSnapshot {
+                left: vec![(GlobalFormId(1), hours, false)],
+            };
+            assert!(bad.check().is_err(), "{hours}");
+        }
     }
 }
