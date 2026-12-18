@@ -119,7 +119,8 @@ impl Scen<'_> {
 /// action (`DMAX`, `DMIN`, `DEMO`, `DEVA`), the editor's counts (`VNAM`)
 /// and the old script parts a phase carries.
 const IGNORED: [&[u8; 4]; 11] = [
-    b"NEXT", b"SCHR", b"SCDA", b"SCTX", b"SCRO", b"QNAM", b"VNAM", b"DMAX", b"DMIN", b"DEMO", b"DEVA",
+    b"NEXT", b"SCHR", b"SCDA", b"SCTX", b"SCRO", b"QNAM", b"VNAM", b"DMAX", b"DMIN", b"DEMO",
+    b"DEVA",
 ];
 
 /// Where in the record the decoder is.

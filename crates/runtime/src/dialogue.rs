@@ -1058,7 +1058,9 @@ impl State {
         }
         self.dialogue.next_say = self.dialogue.next_say.wrapping_add(1);
         let id = self.dialogue.next_say;
-        self.dialogue.say_requests.push(SayRequest { id, speaker, topic });
+        self.dialogue
+            .say_requests
+            .push(SayRequest { id, speaker, topic });
         self.dialogue.say_for.insert(id, who);
         Some(id)
     }
@@ -1082,10 +1084,7 @@ impl State {
                 })
             }
             ("crimegold", None) => {
-                let faction = self
-                    .dialogue
-                    .with
-                    .and_then(|s| self.actor_crime_faction(s));
+                let faction = self.dialogue.with.and_then(|s| self.actor_crime_faction(s));
                 let gold = faction.map_or(0, |f| self.crime_gold(f).total());
                 Some(gold.to_string())
             }
@@ -1096,12 +1095,13 @@ impl State {
             (alias, Some(name)) if alias.starts_with("alias") => {
                 let form = self.alias_by_name(quest?, name)?;
                 // A reference is named by its base; a location by itself.
-                let named = |st: &mut State, names: &mut dyn FnMut(GlobalFormId) -> Option<ObjectNames>| {
-                    st.reference(form)
-                        .and_then(|r| r.base)
-                        .and_then(&mut *names)
-                        .or_else(|| names(form))
-                };
+                let named =
+                    |st: &mut State, names: &mut dyn FnMut(GlobalFormId) -> Option<ObjectNames>| {
+                        st.reference(form)
+                            .and_then(|r| r.base)
+                            .and_then(&mut *names)
+                            .or_else(|| names(form))
+                    };
                 match alias.strip_prefix("alias.") {
                     None => Some(named(self, names)?.full),
                     Some("shortname") => {

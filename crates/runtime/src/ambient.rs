@@ -238,7 +238,7 @@ fn tick(
 }
 
 impl State {
-    fn ambient_timers(&mut self) -> Timers {
+    pub(crate) fn ambient_timers(&mut self) -> Timers {
         if let Some(t) = self.ambient.timers {
             return t;
         }
@@ -256,7 +256,11 @@ impl State {
     /// first), and asks for the lines whose timers ran out. An actor
     /// that is not listed forgets its timers.
     pub(crate) fn ambient_update(&mut self, dt: f32, nearby: &[Nearby]) {
-        let dt = if dt.is_finite() { dt.clamp(0.0, 5.0) } else { 0.0 };
+        let dt = if dt.is_finite() {
+            dt.clamp(0.0, 5.0)
+        } else {
+            0.0
+        };
         let timers = self.ambient_timers();
         let listed: BTreeSet<_> = nearby.iter().take(MAX_ACTORS).map(|n| n.actor).collect();
         self.ambient.actors.retain(|a, _| listed.contains(a));
@@ -349,15 +353,29 @@ mod tests {
         let mut o = own(Mood::Calm);
         let t = Timers::default();
         // Too far, or not seeing the player: nothing.
-        assert_eq!(run(&mut o, &near(HELLO_RANGE + 1.0, true, Mood::Calm), 0.25, true), None);
-        assert_eq!(run(&mut o, &near(100.0, false, Mood::Calm), 0.25, true), None);
+        assert_eq!(
+            run(
+                &mut o,
+                &near(HELLO_RANGE + 1.0, true, Mood::Calm),
+                0.25,
+                true
+            ),
+            None
+        );
+        assert_eq!(
+            run(&mut o, &near(100.0, false, Mood::Calm), 0.25, true),
+            None
+        );
         assert_eq!(
             run(&mut o, &near(100.0, true, Mood::Calm), 0.25, true),
             Some(SUBTYPE_HELLO)
         );
         // Staying near does not repeat it.
         for _ in 0..8 {
-            assert_eq!(run(&mut o, &near(100.0, true, Mood::Calm), 0.25, true), None);
+            assert_eq!(
+                run(&mut o, &near(100.0, true, Mood::Calm), 0.25, true),
+                None
+            );
         }
         // Gone for fAIGreetingTimer seconds, it greets again on return.
         run(&mut o, &near(900.0, true, Mood::Calm), t.greeting, true);
@@ -375,13 +393,19 @@ mod tests {
             Some(SUBTYPE_HELLO)
         );
         run(&mut o, &near(900.0, true, Mood::Calm), 1.0, true);
-        assert_eq!(run(&mut o, &near(100.0, true, Mood::Calm), 0.25, true), None);
+        assert_eq!(
+            run(&mut o, &near(100.0, true, Mood::Calm), 0.25, true),
+            None
+        );
     }
 
     #[test]
     fn without_room_the_hello_waits() {
         let mut o = own(Mood::Calm);
-        assert_eq!(run(&mut o, &near(100.0, true, Mood::Calm), 0.25, false), None);
+        assert_eq!(
+            run(&mut o, &near(100.0, true, Mood::Calm), 0.25, false),
+            None
+        );
         assert!(!o.greeted);
         assert_eq!(
             run(&mut o, &near(100.0, true, Mood::Calm), 0.25, true),

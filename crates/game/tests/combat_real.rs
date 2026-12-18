@@ -1769,7 +1769,10 @@ fn a_guard_arrests_the_player_for_its_bounty() {
     let (names, _) = sky_game::names::Names::load(&f.setup.world, &f.setup.vfs, "english");
     let said = |f: &mut Fight, lines: &[sky_runtime::DialogueLine]| -> String {
         let mut out = String::new();
-        for (l, r) in lines.iter().flat_map(|l| l.responses.iter().map(move |r| (l, r))) {
+        for (l, r) in lines
+            .iter()
+            .flat_map(|l| l.responses.iter().map(move |r| (l, r)))
+        {
             out += &sky_game::dialogue::resolve_text(
                 &mut f.rt,
                 Some(&names),

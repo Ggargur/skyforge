@@ -263,7 +263,10 @@ pub(crate) enum Act {
     Timer(f32),
     /// A package is the actor's; seconds waited, and whether the actor
     /// arrived (or the wait ran out).
-    Package { held: f32, ready: bool },
+    Package {
+        held: f32,
+        ready: bool,
+    },
     Done,
 }
 
@@ -297,12 +300,7 @@ impl Playing {
 
     /// A scene saved at `phase` with `done` actions and `timers` left:
     /// its phase is not begun again, and what is not done goes on.
-    pub fn restored(
-        def: &SceneDef,
-        phase: u32,
-        done: &[u32],
-        timers: &[(u32, f32)],
-    ) -> Playing {
+    pub fn restored(def: &SceneDef, phase: u32, done: &[u32], timers: &[(u32, f32)]) -> Playing {
         let mut p = Playing::new(def);
         p.began = true;
         p.phase = phase;
@@ -373,12 +371,7 @@ pub(crate) enum Effect {
 
 /// Lets the scene go on by `dt` seconds. At most one pass over every
 /// phase: a scene whose phases all pass at once is over in one step.
-pub(crate) fn step(
-    def: &SceneDef,
-    p: &mut Playing,
-    dt: f32,
-    stage: &mut dyn Stage,
-) -> Vec<Effect> {
+pub(crate) fn step(def: &SceneDef, p: &mut Playing, dt: f32, stage: &mut dyn Stage) -> Vec<Effect> {
     let mut out = Vec::new();
     if !p.began {
         p.began = true;
@@ -556,8 +549,7 @@ impl Stage for Here<'_> {
         let slot = self.st.alias_slot(self.quest, alias)?;
         let actor = self.st.aliases[slot].filled?;
         // Something to act: a placed actor that is not dead.
-        (self.st.npc_base(actor).is_some() && self.st.is_dead(actor) != Some(true))
-            .then_some(actor)
+        (self.st.npc_base(actor).is_some() && self.st.is_dead(actor) != Some(true)).then_some(actor)
     }
 
     fn arrived(&mut self, actor: GlobalFormId) -> bool {
@@ -1024,6 +1016,11 @@ impl crate::Runtime {
         crate::natives::lock(&self.shared).ambient_update(dt, nearby);
     }
 
+    /// The ambient-line timers the masters set (`GMST`).
+    pub fn ambient_timers(&self) -> crate::ambient::Timers {
+        crate::natives::lock(&self.shared).ambient_timers()
+    }
+
     /// How many actors have ambient timers (at most
     /// [`crate::ambient::MAX_ACTORS`]).
     pub fn ambient_tracked(&self) -> usize {
@@ -1145,7 +1142,10 @@ mod tests {
             actor: gid(1),
             topic
         }));
-        assert!(!out.iter().any(|e| matches!(e, Effect::Say { action: 1, .. })));
+        assert!(
+            !out.iter()
+                .any(|e| matches!(e, Effect::Say { action: 1, .. }))
+        );
         // Time passing does not end it.
         assert!(run(&def, &mut p, 30.0, &mut f).is_empty());
         assert_eq!(p.phase, 0);
@@ -1341,23 +1341,52 @@ mod tests {
         let snap = |p: PlayingSnapshot| SceneSnapshot { playing: vec![p] };
         assert!(snap(ok.clone()).check().is_ok());
         let bad = [
-            PlayingSnapshot { phase: MAX_PHASES as u32, ..ok.clone() },
-            PlayingSnapshot { done: vec![2, 0], ..ok.clone() },
-            PlayingSnapshot { done: vec![1, 1], ..ok.clone() },
-            PlayingSnapshot { done: vec![MAX_ACTIONS as u32], ..ok.clone() },
-            PlayingSnapshot { timers: vec![(1, f32::NAN)], ..ok.clone() },
-            PlayingSnapshot { timers: vec![(1, -1.0)], ..ok.clone() },
-            PlayingSnapshot { timers: vec![(1, 1e9)], ..ok.clone() },
-            PlayingSnapshot { timers: vec![(2, 1.0)], ..ok.clone() },
+            PlayingSnapshot {
+                phase: MAX_PHASES as u32,
+                ..ok.clone()
+            },
+            PlayingSnapshot {
+                done: vec![2, 0],
+                ..ok.clone()
+            },
+            PlayingSnapshot {
+                done: vec![1, 1],
+                ..ok.clone()
+            },
+            PlayingSnapshot {
+                done: vec![MAX_ACTIONS as u32],
+                ..ok.clone()
+            },
+            PlayingSnapshot {
+                timers: vec![(1, f32::NAN)],
+                ..ok.clone()
+            },
+            PlayingSnapshot {
+                timers: vec![(1, -1.0)],
+                ..ok.clone()
+            },
+            PlayingSnapshot {
+                timers: vec![(1, 1e9)],
+                ..ok.clone()
+            },
+            PlayingSnapshot {
+                timers: vec![(2, 1.0)],
+                ..ok.clone()
+            },
         ];
         for b in bad {
             assert!(snap(b.clone()).check().is_err(), "{b:?}");
         }
-        let twice = SceneSnapshot { playing: vec![ok.clone(), ok.clone()] };
+        let twice = SceneSnapshot {
+            playing: vec![ok.clone(), ok.clone()],
+        };
         assert!(twice.check().is_err());
         let many = SceneSnapshot {
             playing: (0..=MAX_PLAYING as u32)
-                .map(|i| PlayingSnapshot { scene: gid(i + 1), ..ok.clone() })
+                .map(|i| PlayingSnapshot {
+                    scene: gid(i + 1),
+                    ..ok.clone()
+                })
                 .collect(),
         };
         assert!(many.check().is_err());

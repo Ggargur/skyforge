@@ -250,14 +250,20 @@ fn only_a_few_lines_are_said_at_once_and_the_rest_wait_for_room() {
 #[test]
 fn an_actor_that_is_no_longer_listed_loses_its_timers() {
     let mut rt = fresh();
-    rt.ambient_update(0.25, &[near(0, 100.0, Mood::Calm), near(1, 100.0, Mood::Calm)]);
+    rt.ambient_update(
+        0.25,
+        &[near(0, 100.0, Mood::Calm), near(1, 100.0, Mood::Calm)],
+    );
     assert_eq!(rt.ambient_tracked(), 2);
     heard(&mut rt);
     // The player moved away: only one is around.
     rt.ambient_update(0.25, &[near(1, 100.0, Mood::Calm)]);
     assert_eq!(rt.ambient_tracked(), 1);
     // Back, it greets again.
-    rt.ambient_update(0.25, &[near(0, 100.0, Mood::Calm), near(1, 100.0, Mood::Calm)]);
+    rt.ambient_update(
+        0.25,
+        &[near(0, 100.0, Mood::Calm), near(1, 100.0, Mood::Calm)],
+    );
     assert_eq!(heard(&mut rt), [(actor(0), "Well met.".to_owned())]);
     rt.ambient_update(0.0, &[]);
     assert_eq!(rt.ambient_tracked(), 0);

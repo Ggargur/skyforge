@@ -63,10 +63,17 @@ fn scene() -> Vec<Vec<u8>> {
     };
     let mut s = vec![
         sub(b"EDID", &zs("TestScene")),
-        sub(b"FNAM", &u(SCENE_BEGIN_ON_QUEST_START | SCENE_STOP_QUEST_ON_END)),
+        sub(
+            b"FNAM",
+            &u(SCENE_BEGIN_ON_QUEST_START | SCENE_STOP_QUEST_ON_END),
+        ),
     ];
     s.extend(phase("", &[], &[]));
-    s.extend(phase("Second", &[ctda(59, 1.0)], &[ctda(58, 2.0), ctda(59, 3.0)]));
+    s.extend(phase(
+        "Second",
+        &[ctda(59, 1.0)],
+        &[ctda(58, 2.0), ctda(59, 3.0)],
+    ));
     for (alias, flags) in [(6u32, 1u32), (9, 0)] {
         s.push(sub(b"ALID", &u(alias)));
         s.push(sub(b"LNAM", &u(flags)));
@@ -149,8 +156,16 @@ fn a_scene_reads_its_phases_actors_actions_and_conditions() {
     assert_eq!(
         s.actors,
         [
-            SceneActor { alias: 6, flags: 1, behaviour: 0x1a },
-            SceneActor { alias: 9, flags: 0, behaviour: 0x1a },
+            SceneActor {
+                alias: 6,
+                flags: 1,
+                behaviour: 0x1a
+            },
+            SceneActor {
+                alias: 9,
+                flags: 0,
+                behaviour: 0x1a
+            },
         ]
     );
     assert_eq!(s.actions.len(), 3);
@@ -158,10 +173,16 @@ fn a_scene_reads_its_phases_actors_actions_and_conditions() {
     assert_eq!((d.kind, d.alias, d.index), (ACTION_DIALOGUE, 6, 1));
     assert_eq!(d.topic, Some(FormRef(0x0200_6DD6)));
     assert_eq!((d.start_phase, d.end_phase, d.target_alias), (0, 0, -1));
-    assert_eq!((p.kind, p.alias, p.start_phase, p.end_phase), (ACTION_PACKAGE, 9, 0, 1));
+    assert_eq!(
+        (p.kind, p.alias, p.start_phase, p.end_phase),
+        (ACTION_PACKAGE, 9, 0, 1)
+    );
     assert_eq!(p.name, "Wait");
     assert_eq!(p.packages, [FormRef(0x0200_C30B), FormRef(0x0200_C30C)]);
-    assert_eq!((t.kind, t.alias, t.start_phase, t.end_phase), (ACTION_TIMER, 0, 1, 1));
+    assert_eq!(
+        (t.kind, t.alias, t.start_phase, t.end_phase),
+        (ACTION_TIMER, 0, 1, 1)
+    );
     assert_eq!(t.seconds, Some(2.5));
     assert_eq!(d.seconds, None);
     // The scene's own condition is after the actions.
@@ -172,7 +193,11 @@ fn a_scene_reads_its_phases_actors_actions_and_conditions() {
 
 #[test]
 fn a_scene_without_phases_actors_or_actions_is_empty() {
-    let b = body(&rec(b"SCEN", 1, &[sub(b"EDID", &zs("Bare")), sub(b"FNAM", &u(0))]));
+    let b = body(&rec(
+        b"SCEN",
+        1,
+        &[sub(b"EDID", &zs("Bare")), sub(b"FNAM", &u(0))],
+    ));
     let s = Scen::decode(b, false).expect("scene");
     assert!(s.phases.is_empty() && s.actors.is_empty() && s.actions.is_empty());
     assert_eq!(s.quest, None);
@@ -182,10 +207,18 @@ fn a_scene_without_phases_actors_or_actions_is_empty() {
 fn a_scene_cut_short_or_with_stray_markers_decodes_without_panicking() {
     // An action never ended, a phase marker out of place, a field in the
     // wrong size: each is an error or a quiet skip, never a panic.
-    let a = rec(b"SCEN", 2, &[sub(b"ANAM", &1u16.to_le_bytes()), sub(b"PNAM", &u(5))]);
+    let a = rec(
+        b"SCEN",
+        2,
+        &[sub(b"ANAM", &1u16.to_le_bytes()), sub(b"PNAM", &u(5))],
+    );
     let s = Scen::decode(body(&a), false).expect("scene");
     assert_eq!(s.actions.len(), 1);
-    let stray = rec(b"SCEN", 3, &[sub(b"HNAM", &[]), sub(b"CTDA", &[0; 32]), sub(b"HNAM", &[])]);
+    let stray = rec(
+        b"SCEN",
+        3,
+        &[sub(b"HNAM", &[]), sub(b"CTDA", &[0; 32]), sub(b"HNAM", &[])],
+    );
     assert!(Scen::decode(body(&stray), false).is_ok());
     let bad = rec(b"SCEN", 4, &[sub(b"ANAM", &[1])]);
     assert!(Scen::decode(body(&bad), false).is_err());

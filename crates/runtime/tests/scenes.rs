@@ -218,11 +218,7 @@ fn scene_plugin() -> Vec<u8> {
             alias(1, "Second", b"ALFR", B),
         ],
     );
-    quests.extend(quest(
-        Q_GATE,
-        "GateQuest",
-        &[alias(0, "First", b"ALFR", A)],
-    ));
+    quests.extend(quest(Q_GATE, "GateQuest", &[alias(0, "First", b"ALFR", A)]));
     f.extend(group(*b"QUST", 0, &quests));
 
     let mut topics = topic(T_A, "SceneTopicA", Q_SCENES, I_A, "Did you see that?");
@@ -298,7 +294,11 @@ fn fresh() -> Runtime {
         .func("", "ForceStart", Func::new("None").native())
         .func("", "Stop", Func::new("None").native())
         .func("", "IsPlaying", Func::new("Bool").native())
-        .func("", "IsActionComplete", Func::new("Bool").params(&[("i", "Int")]).native());
+        .func(
+            "",
+            "IsActionComplete",
+            Func::new("Bool").params(&[("i", "Int")]).native(),
+        );
     for s in library()
         .iter()
         .chain(game_scripts().iter())
@@ -337,11 +337,9 @@ fn secs(rt: &mut Runtime, s: f64) {
 }
 
 fn call(rt: &mut Runtime, scene: u32, f: &str, args: Vec<Value>) -> sky_papyrus::StackId {
-    let id = rt.vm_mut().call_method(
-        ObjRef::new(form_handle(own(scene)), "Scene"),
-        f,
-        args,
-    );
+    let id = rt
+        .vm_mut()
+        .call_method(ObjRef::new(form_handle(own(scene)), "Scene"), f, args);
     rt.run_ops(1_000_000);
     id
 }
@@ -455,7 +453,10 @@ fn natives_start_stop_and_ask_a_scene() {
     assert!(playing(&mut rt));
     // Its only action (a hundred seconds) is not complete yet.
     let id = call(&mut rt, S_LATER, "IsActionComplete", vec![Value::Int(1)]);
-    assert!(matches!(rt.vm_mut().take_result(id), Some(Value::Bool(false))));
+    assert!(matches!(
+        rt.vm_mut().take_result(id),
+        Some(Value::Bool(false))
+    ));
 }
 
 #[test]
@@ -490,7 +491,10 @@ fn a_scene_in_the_middle_is_saved_and_goes_on_after_a_load() {
     let snap = rt.snapshot();
     assert_eq!(snap.scenes.playing.len(), 1);
     let p = &snap.scenes.playing[0];
-    assert_eq!((p.scene, p.phase, p.begun, p.began), (own(S_TALK), 1, true, true));
+    assert_eq!(
+        (p.scene, p.phase, p.begun, p.began),
+        (own(S_TALK), 1, true, true)
+    );
     assert_eq!(p.done, [0]);
     assert_eq!(p.timers.len(), 1);
     assert!((p.timers[0].1 - 2.0).abs() < 0.2, "{:?}", p.timers);

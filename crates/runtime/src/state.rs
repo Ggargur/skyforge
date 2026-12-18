@@ -1020,7 +1020,11 @@ impl State {
         }
         self.apply_cell_resets();
         if !menu_mode {
-            self.update_scenes(if real.is_finite() { real.clamp(0.0, 60.0) as f32 } else { 0.0 });
+            self.update_scenes(if real.is_finite() {
+                real.clamp(0.0, 60.0) as f32
+            } else {
+                0.0
+            });
         }
     }
 
