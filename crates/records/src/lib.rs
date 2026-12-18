@@ -99,7 +99,7 @@ pub use items::{
     RecordView, Slgm, Stat, Txst, Weap,
 };
 pub use land::{HeightGrid, Land, LandLayer, LayerPoint, Ltex, Wrld};
-pub use lists::{Dobj, Flst, Lvli, Lvln};
+pub use lists::{Dobj, Flst, Lvli, Lvln, Lvsp};
 pub use location::Lctn;
 pub use magic::{CombatStyle, Csty, EffectItem, Ench, Mgef, Scrl, Spel};
 pub use model::{world_model, world_model_alternates};
@@ -188,6 +188,7 @@ typed! {
     Flst(Flst) = b"FLST",
     Lvli(Lvli) = b"LVLI",
     Lvln(Lvln) = b"LVLN",
+    Lvsp(Lvsp) = b"LVSP",
     Arma(Arma) = b"ARMA",
     Otft(Otft) = b"OTFT",
     Lctn(Lctn) = b"LCTN",

@@ -372,6 +372,44 @@ fn lvln_entries_keep_their_padding() {
     assert!(Lvln::decode(body(&bad), false).is_err());
 }
 
+#[test]
+fn lvsp_entries_decode_like_the_other_leveled_lists() {
+    let lvlo = |level: u16, form: u32| {
+        [
+            level.to_le_bytes().to_vec(),
+            vec![0, 0],
+            id(form).to_vec(),
+            1u16.to_le_bytes().to_vec(),
+            vec![0, 0],
+        ]
+        .concat()
+    };
+    let l = rec(
+        b"LVSP",
+        2,
+        &[
+            sub(b"LVLD", &[10]),
+            sub(b"LVLF", &[1]),
+            sub(b"LVLO", &lvlo(1, 0x100)),
+            sub(b"LVLO", &lvlo(20, 0x200)),
+        ],
+    );
+    let l = Lvsp::decode(body(&l), false).unwrap();
+    assert_eq!((l.chance_none, l.flags), (Some(10), Some(1)));
+    assert_eq!(
+        l.entries
+            .iter()
+            .map(|e| (e.level, e.form))
+            .collect::<Vec<_>>(),
+        [(1, FormRef(0x100)), (20, FormRef(0x200))]
+    );
+    // A short entry is refused, and an LVLN is not an LVSP.
+    let bad = rec(b"LVSP", 3, &[sub(b"LVLO", &[0; 8])]);
+    assert!(Lvsp::decode(body(&bad), false).is_err());
+    let other = rec(b"LVLN", 4, &[]);
+    assert!(Lvsp::decode(body(&other), false).is_err());
+}
+
 /// Truncated, oversized and out-of-order fields of the actor views fail
 /// or are kept raw instead of panicking or being misread.
 #[test]
