@@ -9,11 +9,20 @@
 //!   41: `MPSBloodSplatImpact02.nif`) that holds them. Each is read
 //!   once ([`read_spray`]): its texture (the `BSEffectShaderProperty`
 //!   source texture) and atlas cells, its emitter's speed, declination,
-//!   radius and life span (each with its variation), and its gravity
-//!   modifier. A blow emits each system's particles once, the emitter's
-//!   `Z` turned to the wound's outward normal; they fly, fall and die at
-//!   the end of their life, drawn as camera-facing sprites
-//!   (`sky_render::decal::sprite_key`).
+//!   radius and life span (each with its variation), its birth rate (the
+//!   emitter controller's), its gravity (the axis turned by the gravity
+//!   object's rotation), and its scale and colour modifiers. A blow
+//!   emits each system's particles at the birth rate for the impact's
+//!   duration, the emitter's `Z` turned to the wound's outward normal;
+//!   they fly and fall, grow and fade as the modifiers say (the colour in
+//!   [`FADE_STEPS`] steps, each a sprite model), and die at the end of
+//!   their life, drawn as camera-facing sprites
+//!   (`sky_render::decal::sprite_key`). A system without a birth rate
+//!   emits its pool's size at once.
+//! - **Off the frame.** The effect models, their addon models and the
+//!   palette textures are read by a thread ([`HitEffects::start_loader`]),
+//!   every impact's ahead of its first blow; the frame only looks the
+//!   result up ([`HitEffects::spray_of`]).
 //! - **Decals.** An impact with decal data (`DODT`, from its texture set
 //!   or its own) leaves its decal where the blood lands: on the ground
 //!   under the wound and on a wall behind it, when one is near. The size
@@ -21,15 +30,15 @@
 //!   Decals stay [`DECAL_LIFE`] seconds; at most [`MAX_DECALS`] at once,
 //!   the oldest giving way.
 //!
-//! TODO(unverified): the number of particles a blow emits (here the
-//! system's pool size, capped at [`MAX_PER_SYSTEM`]; the game drives the
-//! emitter's birth rate by its controller), the fade of particles and
-//! decals (here none: a particle shrinks away, a decal goes at once), the
-//! decal lifetime, and the blood decal on the struck actor's own skin
-//! (not drawn).
+//! TODO(unverified): the fade's `fade_in` and `fade_out` as shares of the
+//! life (see [`Fade`]), the decal lifetime and its fade (it goes at
+//! once), the blood decal on the struck actor's own skin (not drawn), the
+//! modifiers not read (rotation, drag, the LOD modifier, the emitter
+//! volume), and the unit of a particle's radius (its size is twice it).
 
-use std::collections::HashMap;
-use std::sync::Arc;
+use std::collections::{HashMap, HashSet};
+use std::sync::mpsc::{self, Receiver, Sender};
+use std::sync::{Arc, Mutex};
 
 use glam::{Mat4, Quat, Vec3};
 use sky_nif::{Block, Nif, PSysKind};
@@ -50,6 +59,17 @@ pub const MAX_PER_SYSTEM: u32 = 24;
 pub const DECAL_LIFE: f32 = 120.0;
 /// Units a decal floats over its surface (against fighting it).
 const DECAL_LIFT: f32 = 0.25;
+/// Steps a particle's colour is quantized to over its life: each step
+/// is a sprite model of its own (`sky_render::decal::sprite_key`).
+pub const FADE_STEPS: usize = 8;
+/// Seconds a blow's effect plays when its impact says none.
+pub const DEFAULT_DURATION: f32 = 0.1;
+/// Longest a blow's effect plays.
+pub const MAX_DURATION: f32 = 2.0;
+/// Most particles a second one system is taken to emit.
+pub const MAX_RATE: f32 = 1000.0;
+/// Most emissions playing at once.
+pub const MAX_EMISSIONS: usize = 64;
 
 /// One particle system of an effect model.
 #[derive(Debug, Clone, PartialEq)]
@@ -71,8 +91,18 @@ pub struct SprayEmitter {
     /// Units a second, a second (the gravity modifier's axis times its
     /// strength); zero without one.
     pub gravity: Vec3,
-    /// Particles a blow emits.
+    /// Particles a second while the blow's effect plays (the emitter
+    /// controller's birth rate); 0 when the model gives none.
+    pub rate: f32,
+    /// Particles a blow emits at once when there is no [`rate`](Self::rate)
+    /// (the pool's size, capped at [`MAX_PER_SYSTEM`]).
     pub count: u32,
+    /// Scale over a particle's life (`BSPSysScaleModifier`, evenly spaced
+    /// over it); empty is 1 throughout.
+    pub scale: Vec<f32>,
+    /// Colour and opacity over a particle's life
+    /// (`BSPSysSimpleColorModifier`).
+    pub fade: Fade,
     /// RGBA tint: the shader's emissive colour times its multiple times
     /// the emitter's initial colour (alpha: the shader's times the
     /// emitter's), times the palette's colour once read.
@@ -80,6 +110,70 @@ pub struct SprayEmitter {
     /// The shader's greyscale palette (`greyscale_texture`, as stored):
     /// the texture's grey picks a colour from it.
     pub palette: Option<String>,
+}
+
+/// A particle's colour over its life (`BSPSysSimpleColorModifier`): from
+/// `colors[0]` to `colors[1]` over the first `fade_in` of it, `colors[1]`
+/// then, and on to `colors[2]` over the last `fade_out`.
+///
+/// TODO(unverified): the fractions are read as shares of the life (the
+/// modifier's `color1`/`color2` start and end fields are not used); the
+/// vanilla values (0.01 to 0.6) fit either that or seconds.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Fade {
+    pub fade_in: f32,
+    pub fade_out: f32,
+    pub colors: [[f32; 4]; 3],
+}
+
+impl Default for Fade {
+    /// No modifier: full colour, gone at the end of the life (the last
+    /// quarter fades).
+    fn default() -> Self {
+        Fade {
+            fade_in: 0.0,
+            fade_out: 0.25,
+            colors: [[1.0; 4], [1.0; 4], [1.0, 1.0, 1.0, 0.0]],
+        }
+    }
+}
+
+/// A system's colour times a point of its fade.
+fn tinted(color: [f32; 4], fade: [f32; 4]) -> [f32; 4] {
+    [0, 1, 2, 3].map(|i| color[i] * fade[i])
+}
+
+/// The scale a particle `t` (0 to 1) through its life has, from the
+/// scale modifier's `scales` (linear between them); 1 without any.
+pub fn scale_at(scales: &[f32], t: f32) -> f32 {
+    match scales {
+        [] => 1.0,
+        [one] => *one,
+        _ => {
+            let x = t.clamp(0.0, 1.0) * (scales.len() - 1) as f32;
+            let i = (x as usize).min(scales.len() - 2);
+            let f = x - i as f32;
+            scales[i] + (scales[i + 1] - scales[i]) * f
+        }
+    }
+}
+
+/// The colour (RGBA multiplier) a particle `t` (0 to 1) through its life
+/// has.
+pub fn fade_at(f: &Fade, t: f32) -> [f32; 4] {
+    let t = t.clamp(0.0, 1.0);
+    let lerp = |a: [f32; 4], b: [f32; 4], x: f32| {
+        let x = x.clamp(0.0, 1.0);
+        [0, 1, 2, 3].map(|i| a[i] + (b[i] - a[i]) * x)
+    };
+    let (fin, fout) = (f.fade_in.clamp(0.0, 1.0), f.fade_out.clamp(0.0, 1.0));
+    if fin > 0.0 && t < fin {
+        lerp(f.colors[0], f.colors[1], t / fin)
+    } else if fout > 0.0 && t > 1.0 - fout {
+        lerp(f.colors[1], f.colors[2], (t - (1.0 - fout)) / fout)
+    } else {
+        f.colors[1]
+    }
 }
 
 /// The colour a greyscale texture shown through `palette` (RGBA8 rows,
@@ -120,7 +214,7 @@ pub fn atlas_cell(c: [f32; 4]) -> [f32; 4] {
 /// an emitter and an effect texture.
 pub fn read_spray(nif: &Nif) -> Vec<SprayEmitter> {
     let mut out = Vec::new();
-    for b in nif.blocks() {
+    for (index, b) in nif.blocks().iter().enumerate() {
         let Block::ParticleSystem(p) = b else {
             continue;
         };
@@ -142,6 +236,8 @@ pub fn read_spray(nif: &Nif) -> Vec<SprayEmitter> {
         };
         let mut emitter = None;
         let mut gravity = Vec3::ZERO;
+        let mut scale = Vec::new();
+        let mut fade = Fade::default();
         for m in &p.modifiers {
             let Some(Block::PSysModifier(m)) = nif.resolve(*m) else {
                 continue;
@@ -153,11 +249,45 @@ pub fn read_spray(nif: &Nif) -> Vec<SprayEmitter> {
                 PSysKind::Emitter { emitter: e, .. } if emitter.is_none() => {
                     emitter = Some(e.clone());
                 }
-                PSysKind::Gravity { axis, strength, .. } => {
+                PSysKind::Gravity {
+                    gravity_object,
+                    axis,
+                    strength,
+                    ..
+                } => {
+                    // The axis turned by the gravity object's own
+                    // rotation (the vanilla sprays turn it over: down).
                     let a = Vec3::from_array(*axis);
                     if a.length_squared() > 0.0 && strength.is_finite() {
-                        gravity += a.normalize() * *strength;
+                        gravity += object_turn(nif, *gravity_object) * a.normalize() * *strength;
                     }
+                }
+                PSysKind::Scale { scales } => {
+                    scale = scales
+                        .iter()
+                        .take(MAX_SCALES)
+                        .map(|&v| if v.is_finite() { v.max(0.0) } else { 1.0 })
+                        .collect();
+                }
+                PSysKind::SimpleColor {
+                    fade_in,
+                    fade_out,
+                    colors,
+                    ..
+                } => {
+                    let ok = |v: f32| {
+                        if v.is_finite() {
+                            v.clamp(0.0, 1.0)
+                        } else {
+                            0.0
+                        }
+                    };
+                    fade = Fade {
+                        fade_in: ok(*fade_in),
+                        fade_out: ok(*fade_out),
+                        colors: colors
+                            .map(|c| c.map(|v| if v.is_finite() { v.max(0.0) } else { 0.0 })),
+                    };
                 }
                 _ => {}
             }
@@ -178,7 +308,10 @@ pub fn read_spray(nif: &Nif) -> Vec<SprayEmitter> {
             life_span: fin(e.life_span).max(0.0),
             life_span_variation: fin(e.life_span_variation).abs(),
             gravity,
+            rate: birth_rate(nif, index),
             count: pool.clamp(1, MAX_PER_SYSTEM),
+            scale,
+            fade,
             color: {
                 let s = shader.emissive_color;
                 let m = fin(shader.emissive_multiple);
@@ -195,6 +328,49 @@ pub fn read_spray(nif: &Nif) -> Vec<SprayEmitter> {
         });
     }
     out
+}
+
+/// Longest scale curve kept.
+const MAX_SCALES: usize = 256;
+
+/// The rotation a node (the gravity object) has of its own, identity for
+/// anything else.
+fn object_turn(nif: &Nif, object: sky_nif::Ref) -> glam::Mat3 {
+    let Some(Block::Node(n)) = nif.resolve(object) else {
+        return glam::Mat3::IDENTITY;
+    };
+    let r = n.av.transform.rotation;
+    let m = glam::Mat3::from_cols_array_2d(&r).transpose();
+    if m.is_finite() {
+        m
+    } else {
+        glam::Mat3::IDENTITY
+    }
+}
+
+/// Particles a second the emitter controller of the particle system at
+/// block `system` gives (`BSPSysMultiTargetEmitterCtlr`'s float
+/// interpolator); 0 if it has none.
+fn birth_rate(nif: &Nif, system: usize) -> f32 {
+    for b in nif.blocks() {
+        let Block::Controller(c) = b else {
+            continue;
+        };
+        if c.base.target != Some(system as u32)
+            || !matches!(c.kind, sky_nif::ControllerKind::PSysEmitter { .. })
+        {
+            continue;
+        }
+        if let Some(Block::Interpolator(i)) = nif.resolve(c.interpolator)
+            && let sky_nif::Interpolator::Float { value, .. } = &**i
+            && value.is_finite()
+            && *value > 0.0
+            && *value < 1.0e6
+        {
+            return value.min(MAX_RATE);
+        }
+    }
+    0.0
 }
 
 /// The addon node indices of an effect model: the values of its
@@ -294,6 +470,9 @@ pub struct HitSpot {
     /// Where the blood lands: points on the ground and the walls, with
     /// their normals.
     pub surfaces: Vec<(Vec3, Vec3)>,
+    /// Seconds the effect plays (the impact's `DATA` duration): its
+    /// systems emit that long.
+    pub duration: f32,
 }
 
 #[derive(Debug, Clone)]
@@ -303,9 +482,30 @@ struct Particle {
     at: Vec3,
     velocity: Vec3,
     gravity: Vec3,
+    /// Full size (twice the radius); the scale modifier's factor is in
+    /// `grown`.
     size: f32,
+    grown: f32,
     age: f32,
     life: f32,
+    /// Which of the system's colour steps `model` shows.
+    step: usize,
+    spray: Arc<[SprayEmitter]>,
+    system: usize,
+    cell: [f32; 4],
+}
+
+/// A system of a blow's effect still emitting.
+#[derive(Debug, Clone)]
+struct Emission {
+    at: Vec3,
+    normal: Vec3,
+    spray: Arc<[SprayEmitter]>,
+    system: usize,
+    /// Seconds of the effect left.
+    left: f32,
+    /// The fraction of a particle owed.
+    carry: f32,
 }
 
 #[derive(Debug, Clone)]
@@ -320,6 +520,7 @@ struct PlacedDecal {
 #[derive(Debug)]
 pub struct HitEffects {
     particles: Vec<Particle>,
+    emissions: Vec<Emission>,
     decals: Vec<PlacedDecal>,
     /// Draw keys to take out of the scene.
     gone: Vec<u64>,
@@ -329,18 +530,78 @@ pub struct HitEffects {
     sprays: HashMap<String, Arc<[SprayEmitter]>>,
     /// Sprite keys by texture, cell and colour.
     sprites: HashMap<(String, [u32; 4], [u32; 4]), Arc<str>>,
+    /// The thread reading effect models, once started.
+    loader: Option<Loader>,
+}
+
+/// Reads a file by its normalized path (`meshes\...`, `textures\...`).
+pub type ReadFn = Arc<dyn Fn(&str) -> Option<Vec<u8>> + Send + Sync>;
+
+/// Most effect models the loader reads ahead (a modded load order may
+/// hold many impacts).
+const MAX_PREFETCH: usize = 4096;
+
+/// The thread's request channel and its answers.
+#[derive(Debug)]
+struct Loader {
+    ask: Sender<String>,
+    results: Mutex<Receiver<(String, Arc<[SprayEmitter]>)>>,
+    /// Models asked for and not yet answered.
+    asked: HashSet<String>,
+}
+
+/// The key of an effect model: its normalized path under `meshes\`.
+fn spray_path(model: &str) -> String {
+    sky_vfs::normalize_path(&format!("meshes\\{model}"))
+}
+
+/// Parses the effect model at `path` (normalized, under `meshes\`), the
+/// addon models its addon nodes stand for, and their palette textures,
+/// through `read`.
+pub fn read_spray_model(
+    path: &str,
+    addons: &HashMap<i32, String>,
+    read: &dyn Fn(&str) -> Option<Vec<u8>>,
+) -> Arc<[SprayEmitter]> {
+    let parse = |p: &str| read(p).and_then(|b| Nif::parse(&b).ok());
+    let mut got: Vec<SprayEmitter> = Vec::new();
+    if let Some(nif) = parse(path) {
+        got.extend(read_spray(&nif));
+        for i in addon_nodes(&nif) {
+            if let Some(m) = addons.get(&i)
+                && let Some(n) = parse(&sky_vfs::normalize_path(&format!("meshes\\{m}")))
+            {
+                got.extend(read_spray(&n));
+            }
+        }
+    }
+    for e in &mut got {
+        let tint = e.palette.as_deref().and_then(|p| {
+            let bytes = read(&sky_render::material::texture_path(p)?)?;
+            let dds = sky_dds::Dds::parse(&bytes).ok()?;
+            palette_tint(dds.width(), dds.height(), &dds.decode_rgba8(0, 0).ok()?)
+        });
+        if let Some(t) = tint {
+            for (c, t) in e.color.iter_mut().zip(t) {
+                *c *= t;
+            }
+        }
+    }
+    got.into()
 }
 
 impl Default for HitEffects {
     fn default() -> Self {
         HitEffects {
             particles: Vec::new(),
+            emissions: Vec::new(),
             decals: Vec::new(),
             gone: Vec::new(),
             next: 0,
             rng: 0x9E37_79B9_7F4A_7C15,
             sprays: HashMap::new(),
             sprites: HashMap::new(),
+            loader: None,
         }
     }
 }
@@ -364,45 +625,109 @@ impl HitEffects {
         DRAW_KEY_BASE | (self.next & DRAW_KEY_MASK)
     }
 
+    /// Starts the thread that reads effect models: every impact's model
+    /// (`IPCT` `MODL`, with the addon models its addon nodes stand for)
+    /// is parsed there, with its palette texture, so that the first blow
+    /// of each kind finds its spray read ([`HitEffects::spray_of`]).
+    /// Models asked for before their turn go first.
+    pub fn start_loader(&mut self, world: Arc<sky_world::World<'static>>, read: ReadFn) {
+        let (ask, requests) = mpsc::channel();
+        let (answer, results) = mpsc::channel();
+        std::thread::spawn(move || {
+            let mut impacts = crate::impacts::Impacts::new(Arc::clone(&world));
+            let addons = impacts.addons();
+            let mut queue: Vec<String> = world
+                .ids_with_signature(*b"IPCT")
+                .into_iter()
+                .filter_map(|id| impacts.impact(id)?.model.clone())
+                .take(MAX_PREFETCH)
+                .map(|m| spray_path(&m))
+                .collect();
+            queue.reverse();
+            let mut done = HashSet::new();
+            loop {
+                // What the frame asked for, before the rest.
+                let next = match requests.try_recv() {
+                    Ok(p) => p,
+                    Err(mpsc::TryRecvError::Empty) => match queue.pop() {
+                        Some(p) => p,
+                        None => match requests.recv() {
+                            Ok(p) => p,
+                            Err(_) => return,
+                        },
+                    },
+                    Err(mpsc::TryRecvError::Disconnected) => return,
+                };
+                if !done.insert(next.clone()) {
+                    continue;
+                }
+                let got = read_spray_model(&next, &addons, &*read);
+                if answer.send((next, got)).is_err() {
+                    return;
+                }
+            }
+        });
+        self.loader = Some(Loader {
+            ask,
+            results: Mutex::new(results),
+            asked: HashSet::new(),
+        });
+    }
+
+    /// Takes in the models the loader has read.
+    fn collect(&mut self) {
+        let Some(l) = &mut self.loader else {
+            return;
+        };
+        let Ok(results) = l.results.get_mut() else {
+            return;
+        };
+        while let Ok((path, got)) = results.try_recv() {
+            l.asked.remove(&path);
+            self.sprays.insert(path, got);
+        }
+    }
+
     /// The particle systems of the effect model `model` (as stored,
-    /// relative to `meshes\`) and of the addon models its addon nodes
-    /// stand for ([`addon_nodes`]; `addons` maps an index to its model),
-    /// read through `read` on first use.
-    pub fn spray_of(
+    /// relative to `meshes\`) if they are read; never reads a file or
+    /// parses a model itself. An unread model is asked of the loader
+    /// ([`HitEffects::start_loader`]) and gives none for now: that blow
+    /// shows no spray (the frame does not wait for the file).
+    pub fn spray_of(&mut self, model: &str) -> Arc<[SprayEmitter]> {
+        self.collect();
+        let path = spray_path(model);
+        if let Some(s) = self.sprays.get(&path) {
+            return Arc::clone(s);
+        }
+        if let Some(l) = &mut self.loader
+            && l.asked.insert(path.clone())
+            && l.ask.send(path).is_err()
+        {
+            self.loader = None;
+        }
+        Arc::from([])
+    }
+
+    /// Whether the model's systems are read (an empty model counts).
+    pub fn is_read(&mut self, model: &str) -> bool {
+        self.collect();
+        self.sprays.contains_key(&spray_path(model))
+    }
+
+    /// Like [`HitEffects::spray_of`] but reads and parses the model now,
+    /// on this thread, through `read` (tools and tests; the game uses
+    /// the loader).
+    pub fn spray_blocking(
         &mut self,
         model: &str,
         addons: &HashMap<i32, String>,
         read: impl Fn(&str) -> Option<Vec<u8>>,
     ) -> Arc<[SprayEmitter]> {
-        let path = sky_vfs::normalize_path(&format!("meshes\\{model}"));
+        let path = spray_path(model);
         if let Some(s) = self.sprays.get(&path) {
             return Arc::clone(s);
         }
-        let parse = |p: &str| read(p).and_then(|b| Nif::parse(&b).ok());
-        let mut got: Vec<SprayEmitter> = Vec::new();
-        if let Some(nif) = parse(&path) {
-            got.extend(read_spray(&nif));
-            for i in addon_nodes(&nif) {
-                if let Some(m) = addons.get(&i)
-                    && let Some(n) = parse(&sky_vfs::normalize_path(&format!("meshes\\{m}")))
-                {
-                    got.extend(read_spray(&n));
-                }
-            }
-        }
-        for e in &mut got {
-            let tint = e.palette.as_deref().and_then(|p| {
-                let bytes = read(&sky_render::material::texture_path(p)?)?;
-                let dds = sky_dds::Dds::parse(&bytes).ok()?;
-                palette_tint(dds.width(), dds.height(), &dds.decode_rgba8(0, 0).ok()?)
-            });
-            if let Some(t) = tint {
-                for (c, t) in e.color.iter_mut().zip(t) {
-                    *c *= t;
-                }
-            }
-        }
-        let got: Arc<[SprayEmitter]> = got.into();
+        let got = read_spray_model(&path, addons, &read);
         self.sprays.insert(path, Arc::clone(&got));
         got
     }
@@ -420,36 +745,76 @@ impl HitEffects {
         )
     }
 
+    /// One particle of system `system` of `spray`, leaving `at` along
+    /// `normal`, already `age` seconds old.
+    fn emit(
+        &mut self,
+        spray: &Arc<[SprayEmitter]>,
+        system: usize,
+        at: Vec3,
+        normal: Vec3,
+        age: f32,
+    ) {
+        let e = &spray[system];
+        let cell = if e.cells.is_empty() {
+            [0.0, 0.0, 1.0, 1.0]
+        } else {
+            e.cells[(self.unit() * e.cells.len() as f32) as usize % e.cells.len()]
+        };
+        let decl = self.vary(e.declination, e.declination_variation);
+        let planar = self.unit() * std::f32::consts::TAU;
+        let dir = emit_direction(normal, decl, planar);
+        let speed = self.vary(e.speed, e.speed_variation).max(0.0);
+        let size = 2.0 * self.vary(e.radius, e.radius_variation).max(0.0);
+        let life = self.vary(e.life_span, e.life_span_variation).max(0.05);
+        let color = fade_at(&e.fade, 0.5 / FADE_STEPS as f32);
+        let model = self.sprite(&e.texture, cell, tinted(e.color, color));
+        let key = self.key();
+        self.particles.push(Particle {
+            key,
+            model,
+            at,
+            velocity: dir * speed,
+            gravity: e.gravity,
+            size,
+            grown: scale_at(&e.scale, 0.0),
+            age,
+            life,
+            step: 0,
+            spray: Arc::clone(spray),
+            system,
+            cell,
+        });
+    }
+
     /// The effects of one blow.
     pub fn spawn(&mut self, hit: &HitSpot) {
-        for e in hit.spray.iter() {
+        let duration = if hit.duration > 0.0 {
+            hit.duration.min(MAX_DURATION)
+        } else {
+            DEFAULT_DURATION
+        };
+        for (i, e) in hit.spray.iter().enumerate() {
+            if e.rate > 0.0 {
+                // Emits over the effect's duration, as its birth rate says.
+                if self.emissions.len() >= MAX_EMISSIONS {
+                    self.emissions.remove(0);
+                }
+                self.emissions.push(Emission {
+                    at: hit.at,
+                    normal: hit.normal,
+                    spray: Arc::clone(&hit.spray),
+                    system: i,
+                    left: duration,
+                    carry: 0.0,
+                });
+                continue;
+            }
             for _ in 0..e.count {
                 if self.particles.len() >= MAX_PARTICLES {
                     break;
                 }
-                let cell = if e.cells.is_empty() {
-                    [0.0, 0.0, 1.0, 1.0]
-                } else {
-                    e.cells[(self.unit() * e.cells.len() as f32) as usize % e.cells.len()]
-                };
-                let decl = self.vary(e.declination, e.declination_variation);
-                let planar = self.unit() * std::f32::consts::TAU;
-                let dir = emit_direction(hit.normal, decl, planar);
-                let speed = self.vary(e.speed, e.speed_variation).max(0.0);
-                let size = 2.0 * self.vary(e.radius, e.radius_variation).max(0.0);
-                let life = self.vary(e.life_span, e.life_span_variation).max(0.05);
-                let model = self.sprite(&e.texture, cell, e.color);
-                let key = self.key();
-                self.particles.push(Particle {
-                    key,
-                    model,
-                    at: hit.at,
-                    velocity: dir * speed,
-                    gravity: e.gravity,
-                    size,
-                    age: 0.0,
-                    life,
-                });
+                self.emit(&hit.spray, i, hit.at, hit.normal, 0.0);
             }
         }
         if let Some((model, data)) = &hit.decal {
@@ -474,17 +839,50 @@ impl HitEffects {
     /// Moves the particles on and ages everything by `dt` seconds.
     pub fn update(&mut self, dt: f32) {
         let dt = dt.max(0.0);
-        let gone = &mut self.gone;
-        self.particles.retain_mut(|p| {
+        self.collect();
+        // The systems still emitting: their birth rate over the step.
+        for mut em in std::mem::take(&mut self.emissions) {
+            let step = dt.min(em.left);
+            let rate = em.spray[em.system].rate;
+            let owed = rate * step + em.carry;
+            let n = owed.floor();
+            em.carry = owed - n;
+            for _ in 0..(n as usize) {
+                if self.particles.len() >= MAX_PARTICLES {
+                    break;
+                }
+                let born = self.unit() * step;
+                self.emit(&em.spray, em.system, em.at, em.normal, born);
+            }
+            em.left -= step;
+            if em.left > 1e-6 {
+                self.emissions.push(em);
+            }
+        }
+        let mut particles = std::mem::take(&mut self.particles);
+        particles.retain_mut(|p| {
             p.age += dt;
             p.velocity += p.gravity * dt;
             p.at += p.velocity * dt;
             let keep = p.age < p.life && p.at.is_finite();
             if !keep {
-                gone.push(p.key);
+                self.gone.push(p.key);
+                return false;
             }
-            keep
+            let t = p.age / p.life;
+            let e = &p.spray[p.system];
+            p.grown = scale_at(&e.scale, t);
+            // The colour steps (a sprite model each).
+            let step = ((t * FADE_STEPS as f32) as usize).min(FADE_STEPS - 1);
+            if step != p.step {
+                p.step = step;
+                let at = (step as f32 + 0.5) / FADE_STEPS as f32;
+                p.model = self.sprite(&e.texture, p.cell, tinted(e.color, fade_at(&e.fade, at)));
+            }
+            true
         });
+        self.particles = particles;
+        let gone = &mut self.gone;
         self.decals.retain_mut(|d| {
             d.age += dt;
             let keep = d.age < DECAL_LIFE;
@@ -511,9 +909,7 @@ impl HitEffects {
             .map(|d| (d.key, Arc::clone(&d.model), d.transform))
             .collect();
         out.extend(self.particles.iter().map(|p| {
-            // Shrinks away over the last quarter of its life.
-            let left = ((p.life - p.age) / (0.25 * p.life)).clamp(0.0, 1.0);
-            let s = p.size * left;
+            let s = p.size * p.grown;
             (
                 p.key,
                 Arc::clone(&p.model),
@@ -531,6 +927,7 @@ impl HitEffects {
     /// Ends every effect (a load, a trip to another space): all draw
     /// keys go.
     pub fn clear(&mut self) {
+        self.emissions.clear();
         self.gone.extend(self.particles.drain(..).map(|p| p.key));
         self.gone.extend(self.decals.drain(..).map(|d| d.key));
     }
@@ -636,6 +1033,54 @@ mod tests {
         assert!((back + z).length() < 1e-5);
     }
 
+    /// The first blow of a kind finds its model read already: the frame
+    /// never reads or parses a model, the loader's thread does (what
+    /// the first-hit hitch was).
+    #[test]
+    fn a_models_files_are_read_off_the_frame() {
+        use std::sync::Mutex;
+        use std::time::{Duration, Instant};
+        let world =
+            sky_world::testutil::world_of(vec![("Doors.esm", sky_world::testutil::doors_plugin())])
+                .expect("world");
+        let reads = Arc::new(Mutex::new(Vec::new()));
+        let log = Arc::clone(&reads);
+        let mut fx = HitEffects::default();
+        fx.start_loader(
+            world,
+            Arc::new(move |p: &str| {
+                log.lock()
+                    .expect("log")
+                    .push((p.to_owned(), std::thread::current().id()));
+                None
+            }),
+        );
+        // Not read yet: no spray for this blow, and no file read here.
+        assert!(!fx.is_read("Effects\\Blood.nif"));
+        assert!(fx.spray_of("Effects\\Blood.nif").is_empty());
+        assert!(
+            reads
+                .lock()
+                .expect("log")
+                .iter()
+                .all(|(_, t)| *t != std::thread::current().id()),
+            "the frame read a file"
+        );
+        // Asked twice, read once, by the loader's thread.
+        assert!(fx.spray_of("effects\\blood.nif").is_empty());
+        let start = Instant::now();
+        while !fx.is_read("Effects\\Blood.nif") {
+            assert!(start.elapsed() < Duration::from_secs(10), "never read");
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        let got = reads.lock().expect("log").clone();
+        assert_eq!(got, vec![("meshes/effects/blood.nif".to_owned(), got[0].1)]);
+        assert_ne!(got[0].1, std::thread::current().id());
+        // From now on the model is there for the frame (here no systems).
+        assert!(fx.spray_of("Effects\\Blood.nif").is_empty());
+        assert_eq!(reads.lock().expect("log").len(), 1);
+    }
+
     fn spray() -> Arc<[SprayEmitter]> {
         Arc::from(vec![SprayEmitter {
             texture: "Effects\\Blood.dds".into(),
@@ -649,7 +1094,10 @@ mod tests {
             life_span: 1.0,
             life_span_variation: 0.0,
             gravity: Vec3::new(0.0, 0.0, -500.0),
+            rate: 0.0,
             count: 8,
+            scale: Vec::new(),
+            fade: Fade::default(),
             color: [0.4, 0.0, 0.0, 1.0],
             palette: None,
         }])
@@ -667,6 +1115,7 @@ mod tests {
                 (Vec3::ZERO, Vec3::Z),
                 (Vec3::new(-50.0, 0.0, 80.0), Vec3::X),
             ],
+            duration: 0.1,
         };
         fx.spawn(&hit);
         assert_eq!(fx.counts(), (8, 2));
@@ -691,6 +1140,144 @@ mod tests {
         assert_eq!(fx.take_gone().len(), 2);
     }
 
+    /// What the thick red cloud was: every particle of a system left in
+    /// the first frame (its pool's size), at full size. They leave at the
+    /// emitter controller's birth rate over the effect's duration.
+    #[test]
+    fn a_spray_emits_at_its_birth_rate_over_the_effects_duration() {
+        let mut one = spray()[0].clone();
+        one.rate = 100.0;
+        one.count = 24;
+        let mut fx = HitEffects::default();
+        fx.spawn(&HitSpot {
+            at: Vec3::ZERO,
+            normal: Vec3::X,
+            spray: Arc::from(vec![one]),
+            decal: None,
+            surfaces: Vec::new(),
+            duration: 0.11,
+        });
+        // Nothing yet: the effect has not played a moment.
+        assert_eq!(fx.counts(), (0, 0));
+        for _ in 0..4 {
+            fx.update(0.01);
+        }
+        let early = fx.counts().0;
+        assert!((3..=5).contains(&early), "{early} after 0.04 s");
+        // 100 a second for 0.11 s: eleven, not the pool's 24, and no more
+        // once it ends.
+        for _ in 0..30 {
+            fx.update(0.01);
+        }
+        assert_eq!(fx.counts().0, 11);
+        assert!(fx.emissions.is_empty());
+        // A step longer than the effect emits only what is left of it.
+        let mut one = spray()[0].clone();
+        one.rate = 100.0;
+        one.life_span = 100.0;
+        fx.clear();
+        fx.spawn(&HitSpot {
+            at: Vec3::ZERO,
+            normal: Vec3::X,
+            spray: Arc::from(vec![one]),
+            decal: None,
+            surfaces: Vec::new(),
+            duration: 0.1,
+        });
+        fx.update(5.0);
+        assert_eq!(fx.counts().0, 10);
+        // The caps hold for a hostile rate and duration.
+        let mut huge = spray()[0].clone();
+        huge.rate = MAX_RATE;
+        huge.life_span = 100.0;
+        for _ in 0..(MAX_EMISSIONS + 8) {
+            fx.spawn(&HitSpot {
+                at: Vec3::ZERO,
+                normal: Vec3::X,
+                spray: Arc::from(vec![huge.clone()]),
+                decal: None,
+                surfaces: Vec::new(),
+                duration: 1.0e9,
+            });
+        }
+        assert_eq!(fx.emissions.len(), MAX_EMISSIONS);
+        assert!(fx.emissions.iter().all(|e| e.left <= MAX_DURATION));
+        fx.update(MAX_DURATION);
+        assert_eq!(fx.counts().0, MAX_PARTICLES);
+        // A load or a trip to another space ends what was still emitting.
+        fx.clear();
+        fx.spawn(&HitSpot {
+            at: Vec3::ZERO,
+            normal: Vec3::X,
+            spray: Arc::from(vec![huge.clone()]),
+            decal: None,
+            surfaces: Vec::new(),
+            duration: 1.0,
+        });
+        assert_eq!(fx.emissions.len(), 1);
+        fx.arrived(true);
+        assert!(fx.emissions.is_empty());
+        fx.update(1.0);
+        assert_eq!(fx.counts().0, 0, "no particle of the old space");
+    }
+
+    #[test]
+    fn particles_grow_and_fade_with_their_modifiers() {
+        let scales = [0.0, 0.5, 1.0];
+        assert!(scale_at(&scales, 0.0).abs() < 1e-6);
+        assert_eq!(scale_at(&scales, 0.25), 0.25);
+        assert_eq!(scale_at(&scales, 1.0), 1.0);
+        assert_eq!(scale_at(&scales, 7.0), 1.0);
+        assert_eq!(scale_at(&[], 0.3), 1.0);
+        assert_eq!(scale_at(&[2.0], 0.3), 2.0);
+        let f = Fade {
+            fade_in: 0.2,
+            fade_out: 0.4,
+            colors: [[0.0; 4], [1.0; 4], [0.0; 4]],
+        };
+        assert!(fade_at(&f, 0.0)[3].abs() < 1e-5);
+        assert!((fade_at(&f, 0.1)[3] - 0.5).abs() < 1e-6);
+        assert_eq!(fade_at(&f, 0.5), [1.0; 4]);
+        assert!((fade_at(&f, 0.8)[3] - 0.5).abs() < 1e-6);
+        assert!(fade_at(&f, 1.0)[3].abs() < 1e-5);
+        // In a particle: small and see-through at birth, bigger and
+        // visible mid-life, gone by its end; each colour its own sprite.
+        let mut sys = spray()[0].clone();
+        sys.scale = vec![0.1, 1.0];
+        sys.fade = f;
+        sys.speed = 0.0;
+        sys.speed_variation = 0.0;
+        sys.radius_variation = 0.0;
+        sys.life_span_variation = 0.0;
+        sys.gravity = Vec3::ZERO;
+        sys.count = 1;
+        let mut fx = HitEffects::default();
+        fx.spawn(&HitSpot {
+            at: Vec3::ZERO,
+            normal: Vec3::Z,
+            spray: Arc::from(vec![sys]),
+            decal: None,
+            surfaces: Vec::new(),
+            duration: 0.1,
+        });
+        let at = |fx: &HitEffects| {
+            let d = fx.draws(Vec3::X, Vec3::Y);
+            assert_eq!(d.len(), 1);
+            let size = d[0].2.transform_vector3(Vec3::X).length();
+            (d[0].1.to_string(), size)
+        };
+        let (born, small) = at(&fx);
+        fx.update(0.5);
+        let (mid, big) = at(&fx);
+        assert!(big > small * 4.0, "{small} -> {big}");
+        assert_ne!(born, mid, "its colour changed");
+        fx.update(0.45);
+        let (late, _) = at(&fx);
+        assert_ne!(late, mid);
+        fx.update(0.1);
+        assert_eq!(fx.counts().0, 0);
+    }
+
     #[test]
     fn a_trip_to_another_space_leaves_the_blood_behind() {
         let mut fx = HitEffects::default();
@@ -700,6 +1287,7 @@ mod tests {
             spray: spray(),
             decal: Some(("decal|a|".into(), data())),
             surfaces: vec![(Vec3::ZERO, Vec3::Z)],
+            duration: 0.1,
         };
         fx.spawn(&hit);
         let alive = fx.counts();
@@ -724,6 +1312,7 @@ mod tests {
             spray: spray(),
             decal: Some(("decal|a|".into(), data())),
             surfaces: vec![(Vec3::ZERO, Vec3::Z)],
+            duration: 0.1,
         };
         for _ in 0..(MAX_DECALS + 10) {
             fx.spawn(&hit);

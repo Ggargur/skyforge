@@ -351,6 +351,14 @@ player) does not die at 0 health: it goes down.
   `fBleedoutMin` (5 s) and has its threshold back: the base's `ACBS`
   bleedout override when its flag (0x40000) is set, as a percentage; else
   its class's; else `fBleedoutDefault` (0.15). A vanilla NPC is down 5 s.
+  An essential actor needs at least `fEssentialHealthPercentReGain` (0.3)
+  back, so it is down 6 s.
+- **Up again.** An essential actor up and out of combat regenerates health
+  `fEssentialNonCombatHealRateBonus` (5) times as fast as its `HealRate`
+  says; in combat it regenerates like any NPC (`fCombatHealthRegenRateMult`,
+  0 in vanilla: not at all). Before this it stayed at the quarter of health it
+  got up with, through the fight and after it. A race's `HealRate` of 0
+  (children, most creatures) still regenerates nothing.
 - **Held down.** `SetNoBleedoutRecovery(true)` keeps it down until cleared;
   it is saved.
 - **Essential and protected.** `SetEssential` and `SetProtected` (both
@@ -360,7 +368,11 @@ player) does not die at 0 health: it goes down.
 
 TODO(unverified): how `fBleedoutRecover`, `fBleedoutMin` and the threshold
 combine is inferred from their names and vanilla values; `fBleedoutRate` and
-`fEssentialDeathTime` are not used.
+`fEssentialDeathTime` are not used. The `fEssential*` settings (0.3, 5, and
+`fEssentialDownCombatHealthRegenMult` 0.75 and `fEssentialNPCMinimumHealth`
+-30, both unused) are not in the masters (the executable supplies them): their
+values and roles come from the community's tables and the mods that change
+them, not from an official source.
 
 In the viewer, two power attacks of a Daedric battleaxe put Irileth (essential)
 down in Dragonsreach: she kneels in the bleedout idle, leaves the fight, and
@@ -402,7 +414,21 @@ systems. Each system is read from its model: texture and atlas cells,
 emitter speed, declination, size, life span, gravity and colour. The
 colour is the effect shader's emissive colour times the emitter's, times
 the mean colour of the bright half of the shader's greyscale palette
-(`sky_game::hit_effects`). Its decal
+(`sky_game::hit_effects`).
+
+The effect plays for the impact's duration (`IPCT` `DATA`: 0.11 s for a
+blade) and each system emits at the birth rate of its emitter controller
+(`BSPSysMultiTargetEmitterCtlr`: 60, 30, 300 and 180 a second in the blade's
+spray, about 60 particles a blow). A particle grows as the scale modifier
+says (the big spray's from 5% to its full size over its life) and fades as
+the colour modifier says (in over the first part of its life, out over the
+last); the gravity object's rotation turns the gravity down. All the
+spray's files (every impact's model, its addon models, the palette
+textures) are read by a thread started with the AI and the first blow of a
+kind finds them read; one asked for before its turn shows no spray that
+once. Before this every system's pool left at once at full size (a dense
+cloud), rose instead of falling, and the first blow parsed the files on the
+frame. Its decal
 (`DODT` size, the texture set's blood texture) lands on the ground past the
 target and on a wall behind it; none for a blocked blow or an actor that
 does not bleed (`ACBS` 0x10000). The decals and sprites are quads the
@@ -412,8 +438,11 @@ TODO(unverified): a sprite takes one colour from its palette rather than
 mapping each texel's grey through it; the wound is the chest on the side
 facing the striker,
 not where the weapon met the body; blood on the struck actor's own skin and
-on the screen is not drawn; particles do not fade, they shrink; decals last
-two minutes.
+on the screen is not drawn; decals last two minutes; the colour modifier's
+`fade_in` and `fade_out` are read as shares of a particle's life (the
+vanilla values fit that or seconds), its colour start and end fields and the
+LOD modifier are unused, and the particles' rotation, drag and the
+emitter shape's volume are not modelled.
 
 In Embershard Mine the player's iron sword on the bandit logs
 `impact: WPNBlade1HandVsFleshImpact (4 spray systems, 2 blood decals)`; the
