@@ -581,7 +581,9 @@ active flag. Shader controllers outside the sequences play on their own.
 `NiBillboardNode`s turn to the camera (always face, or about their up axis).
 
 **Particles.** `NiParticleSystem`s are simulated on the CPU, at most 512 a
-system and 8192 a frame, and 512 effects playing: box, cylinder, sphere and mesh-less point emitters
+system and 8192 a frame, and 512 effects playing at most (addon children and
+lingering ones included; a new one is refused when full), a particle living
+at most 120 seconds: box, cylinder, sphere and mesh-less point emitters
 with speed, declination, planar angle, size and life (each with variation),
 birth rate and active flag from their controllers; gravity (planar and
 spherical) and drag forces; the simple colour modifier (fade in and out,

@@ -662,9 +662,10 @@ impl Scene {
     /// `draw_effects` debug switch).
     pub fn with_options(vfs: Arc<Vfs>, threads: usize, opts: ModelOptions) -> Scene {
         let loader = ModelLoader::new(Arc::clone(&vfs), opts);
+        let draw_effects = opts.draw_effects;
         let models = AssetCache::new(threads, move |path: &str| {
             let model = loader.load(path)?;
-            let pick = Arc::new(PickMesh::from_model(&model));
+            let pick = Arc::new(PickMesh::from_model(&model, draw_effects));
             Ok(LoadedModel { model, pick })
         });
         let s = Arc::clone(&vfs);

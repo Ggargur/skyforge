@@ -19,8 +19,10 @@ use crate::particles::ParticleSim;
 
 /// Particles drawn at most each frame, over every effect.
 pub const MAX_FRAME_PARTICLES: usize = 8192;
-/// Effects playing at most, addon children included: a model whose addon
-/// node names a model with the same node would spawn one level a frame.
+/// Effects playing at most, addon children and lingering ones included: a
+/// model whose addon node names a model with the same node would spawn one
+/// level a frame, and a cast every few frames (an explosion a key) would
+/// add one more each.
 pub const MAX_EFFECTS: usize = 512;
 
 /// One model played as an effect.
@@ -116,9 +118,17 @@ impl Scene {
             e.stopping = false;
             return;
         }
+        if !may_spawn(self.fx.effects.len(), self.fx.effects.contains_key(&id)) {
+            return;
+        }
         self.models.request(&key);
         if let Some(old) = self.fx.effects.remove(&id) {
+            // Its addon children go with it.
+            let children = old.children.clone();
             self.fx_garbage.push(old);
+            for c in children {
+                self.remove_effect(c, false);
+            }
         }
         self.fx.effects.insert(
             id,
@@ -507,6 +517,45 @@ mod tests {
         assert!(may_spawn(MAX_EFFECTS - 1, false));
         assert!(!may_spawn(MAX_EFFECTS, false), "no room for a new one");
         assert!(may_spawn(MAX_EFFECTS, true), "one playing keeps moving");
+    }
+
+    fn scene() -> Scene {
+        Scene::new(
+            std::sync::Arc::new(sky_vfs::Vfs::builder().build().unwrap()),
+            1,
+        )
+    }
+
+    #[test]
+    fn effects_of_any_kind_stop_at_the_cap() {
+        let mut s = scene();
+        for id in 0..MAX_EFFECTS as u64 + 50 {
+            s.set_effect(id, "meshes/fx.nif", Mat4::IDENTITY, None);
+        }
+        assert_eq!(s.effect_count(), MAX_EFFECTS);
+        // One playing still moves and may change its model.
+        s.set_effect(3, "meshes/fx.nif", Mat4::from_translation(Vec3::X), None);
+        s.set_effect(4, "meshes/other.nif", Mat4::IDENTITY, None);
+        assert_eq!(s.effect_count(), MAX_EFFECTS);
+        // A lingering one still counts; a removed one makes room.
+        s.remove_effect(5, true);
+        s.set_effect(10_000, "meshes/fx.nif", Mat4::IDENTITY, None);
+        assert_eq!(s.effect_count(), MAX_EFFECTS);
+        s.remove_effect(5, false);
+        s.set_effect(10_000, "meshes/fx.nif", Mat4::IDENTITY, None);
+        assert_eq!(s.effect_count(), MAX_EFFECTS);
+        assert!(s.fx.effects.contains_key(&10_000));
+    }
+
+    #[test]
+    fn a_new_model_under_a_live_id_takes_its_addon_children_with_it() {
+        let mut s = scene();
+        s.set_effect(1, "meshes/a.nif", Mat4::IDENTITY, None);
+        s.set_effect(2, "meshes/child.nif", Mat4::IDENTITY, None);
+        s.fx.effects.get_mut(&1).unwrap().children.push(2);
+        s.set_effect(1, "meshes/b.nif", Mat4::IDENTITY, None);
+        assert_eq!(s.effect_ids(), [1]);
+        assert_eq!(s.fx.effects[&1].model(), "meshes/b.nif");
     }
 
     #[test]

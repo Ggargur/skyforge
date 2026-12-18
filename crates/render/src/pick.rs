@@ -28,10 +28,12 @@ fn index_list(i: &Indices) -> Vec<u32> {
 }
 
 impl PickMesh {
-    /// Every triangle of every shape of `model`.
-    pub fn from_model(model: &Model) -> PickMesh {
+    /// Every triangle of every shape of `model`; effect shapes only with
+    /// `draw_effects` (placed references do not draw them, so a ray must
+    /// not stop on them either).
+    pub fn from_model(model: &Model, draw_effects: bool) -> PickMesh {
         let mut out = PickMesh::default();
-        for s in &model.shapes {
+        for s in model.shapes.iter().filter(|s| draw_effects || !s.effect) {
             let base = out.positions.len() as u32;
             let m = s.mesh.transform;
             out.positions.extend(
@@ -214,9 +216,33 @@ mod tests {
             root: None,
             effects: None,
         };
-        let p = PickMesh::from_model(&model);
+        let p = PickMesh::from_model(&model, false);
         assert_eq!(p.triangle_count(), 1);
         let t = p.ray(Vec3::ZERO, Vec3::X).expect("hit");
         assert!((t - 7.0).abs() < 1e-5);
+    }
+
+    #[test]
+    fn effect_shapes_block_rays_only_when_drawn() {
+        let model = |effect: bool| {
+            let mesh = sky_nif::Mesh {
+                positions: vec![[0.0, -1.0, -1.0], [0.0, 1.0, -1.0], [0.0, 0.0, 1.0]],
+                indices: vec![0, 1, 2],
+                ..sky_nif::Mesh::default()
+            };
+            let mut m = Model::from_meshes([(mesh, crate::Material::water())]).unwrap();
+            m.shapes[0].effect = effect;
+            m
+        };
+        let solid = model(false);
+        assert_eq!(PickMesh::from_model(&solid, false).triangle_count(), 1);
+        let fx = model(true);
+        assert_eq!(PickMesh::from_model(&fx, false).triangle_count(), 0);
+        assert!(
+            PickMesh::from_model(&fx, false)
+                .ray(Vec3::NEG_X, Vec3::X)
+                .is_none()
+        );
+        assert_eq!(PickMesh::from_model(&fx, true).triangle_count(), 1);
     }
 }

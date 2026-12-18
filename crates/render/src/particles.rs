@@ -38,6 +38,11 @@ use crate::mesh::transform_to_mat4;
 
 /// Particles one system keeps at most (whatever its data asks).
 pub const MAX_PARTICLES: usize = 512;
+/// Shortest and longest life of a particle, in seconds: a modded emitter
+/// with an enormous or infinite life span must not keep a stopping effect
+/// (and its simulation) playing for ever.
+pub const MIN_LIFE: f32 = 0.05;
+pub const MAX_LIFE: f32 = 120.0;
 
 /// The volume an emitter fills.
 #[derive(Debug, Clone, PartialEq)]
@@ -636,7 +641,11 @@ impl ParticleSim {
         );
         let speed = r.vary(e.speed, e.speed_variation).max(0.0);
         let velocity = frame.transform_vector3(dir).normalize_or_zero() * speed;
-        let life = r.vary(e.life_span, e.life_span_variation).max(0.05);
+        // `max` first: it turns a NaN into the minimum.
+        let life = r
+            .vary(e.life_span, e.life_span_variation)
+            .max(MIN_LIFE)
+            .clamp(MIN_LIFE, MAX_LIFE);
         let scale = frame.x_axis.truncate().length();
         let radius = r.vary(e.radius, e.radius_variation).max(0.0) * scale;
         let (angle, spin) = match desc.rotation {
@@ -872,6 +881,30 @@ mod tests {
             sim.step(&d, Mat4::IDENTITY, 0.01);
         }
         assert!(sim.finished());
+    }
+
+    #[test]
+    fn a_life_span_without_bound_is_clamped() {
+        for span in [f32::INFINITY, 1.0e9, f32::NAN, -5.0] {
+            let mut d = desc(Volume::Sphere(0.0));
+            d.emitters[0].life_span = span;
+            let mut sim = ParticleSim::new(&d, 3);
+            sim.step(&d, Mat4::IDENTITY, 0.5);
+            assert!(!sim.particles.is_empty());
+            assert!(
+                sim.particles
+                    .iter()
+                    .all(|p| (MIN_LIFE..=MAX_LIFE).contains(&p.life)),
+                "{span}"
+            );
+            // Stopped, the system empties within the longest life.
+            sim.stopping = true;
+            // A step is at most a quarter second.
+            for _ in 0..(MAX_LIFE as usize * 4 + 8) {
+                sim.step(&d, Mat4::IDENTITY, 0.25);
+            }
+            assert!(sim.finished(), "{span}");
+        }
     }
 
     #[test]

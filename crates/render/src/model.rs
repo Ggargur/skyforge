@@ -227,12 +227,16 @@ pub struct Model {
 impl Model {
     /// Packs shapes, dropping ones with no triangles.
     pub fn from_meshes(parts: impl IntoIterator<Item = (Mesh, Material)>) -> Result<Model> {
-        Model::from_parts(parts.into_iter().map(|(m, mat)| (m, mat, None)), None)
+        Model::from_parts(parts.into_iter().map(|(m, mat)| (m, mat, None)), None, true)
     }
 
+    /// Without `draw_effects`, effect shapes stay out of
+    /// [`Model::bounds`]: placed references do not draw them, so they must
+    /// not size or block anything either.
     fn from_parts(
         parts: impl IntoIterator<Item = (Mesh, Material, Option<SkyShape>)>,
         nif: Option<&Nif>,
+        draw_effects: bool,
     ) -> Result<Model> {
         let mut shapes = Vec::new();
         let scabbards = nif.map(scabbard_blocks).unwrap_or_default();
@@ -271,6 +275,7 @@ impl Model {
         }
         let bounds = shapes
             .iter()
+            .filter(|s| draw_effects || !s.effect)
             .filter_map(|s| Some(s.mesh.bounds?.transformed(&s.mesh.transform)))
             .reduce(|a, b| a.union(&b));
         let root = nif
@@ -390,7 +395,7 @@ impl Model {
                 parts.push((mesh, material, None));
             }
         }
-        Model::from_parts(parts, Some(nif))
+        Model::from_parts(parts, Some(nif), opts.draw_effects)
     }
 
     /// Whether any shape is skinned.
@@ -662,6 +667,31 @@ mod tests {
         assert_eq!(b.max, Vec3::new(1.0, 1.0, 10.0));
         let w = m.world_bounds(&Mat4::from_translation(Vec3::X)).unwrap();
         assert_eq!(w.min, Vec3::X);
+    }
+
+    fn effect_and_solid() -> Vec<(Mesh, Material, Option<SkyShape>)> {
+        let fx = Material {
+            shading: Shading::Effect,
+            ..mat("fx")
+        };
+        vec![(tri(0.0), mat("a"), None), (tri(50.0), fx, None)]
+    }
+
+    #[test]
+    fn effect_shapes_are_left_out_of_the_bounds_unless_drawn() {
+        let hidden = Model::from_parts(effect_and_solid(), None, false).unwrap();
+        assert_eq!(hidden.shapes.len(), 2);
+        assert_eq!(hidden.bounds.unwrap().max, Vec3::new(1.0, 1.0, 0.0));
+        let drawn = Model::from_parts(effect_and_solid(), None, true).unwrap();
+        assert_eq!(drawn.bounds.unwrap().max, Vec3::new(51.0, 1.0, 0.0));
+        // A model of effect shapes only has no box at all.
+        let only = effect_and_solid().split_off(1);
+        assert!(
+            Model::from_parts(only, None, false)
+                .unwrap()
+                .bounds
+                .is_none()
+        );
     }
 
     #[test]
