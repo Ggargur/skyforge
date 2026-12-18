@@ -330,6 +330,9 @@ pub(crate) struct State {
     pub(crate) books: crate::books::BooksData,
     /// The player's level, experience and perk points (`progression.rs`).
     pub(crate) progression: crate::progression::ProgressionData,
+    /// The leveling state the world holds for this game (see
+    /// [`crate::level_hold`]).
+    pub(crate) level_hold: crate::level_hold::LevelHold,
 }
 
 /// An update registration (`RegisterForUpdate` and friends), owned by one
@@ -347,15 +350,10 @@ impl State {
     pub fn new(world: Arc<World<'static>>) -> State {
         let player = player_ref(world.load_order());
         let player_base = player_base(world.load_order());
-        // A new player: level 1, nothing leveled yet.
-        world.leveling().set_player_level(1);
-        world.leveling().restore(Default::default());
         // Read once here: never in a frame.
         world
             .leveling()
             .set_settings(sky_world::leveling::LevelSettings::from_world(&world));
-        world.leveling().set_clock(0.0);
-        world.leveling().restore_cells(Default::default());
         State {
             world,
             defs: HashMap::new(),
@@ -411,6 +409,7 @@ impl State {
             crafting: Default::default(),
             books: Default::default(),
             progression: Default::default(),
+            level_hold: Default::default(),
             weather: Default::default(),
         }
     }
@@ -1004,6 +1003,8 @@ impl State {
             self.clock_real += real;
         }
         self.clock_game += game_hours;
+        // A running game: it owns the world's leveling from now on.
+        self.attach_leveling();
         self.world.leveling().set_clock(self.clock_game);
         self.apply_cell_resets();
     }

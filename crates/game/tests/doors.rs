@@ -897,6 +897,58 @@ fn the_host_tells_the_world_when_a_cell_is_shown_and_left() {
     assert!(w.leveling().shown_cells().is_empty());
 }
 
+/// Swapping in a loaded game on the one world: the old game's timers go
+/// out, the loaded one's come in, and a cell shown from the old game is
+/// not counted as left by the loaded one when the arrival unloads it.
+#[test]
+fn a_loaded_game_takes_the_worlds_timers_and_not_the_old_games_cells() {
+    use sky_world::leveling::CellLeft;
+    use std::collections::BTreeMap;
+    let w = world();
+    let mut h = host(&w);
+    let mut s = scene();
+    let data = inn(&w);
+    h.cell_loaded_in(CellKey::Interior, Some(data.cell), data.refs.clone());
+    settle(&mut h, &mut s, Vec3::ZERO);
+    assert_eq!(w.leveling().shown_cells(), [gid(fx::INN)]);
+
+    // The loaded game, restored while the old one runs: it left the town.
+    let mut loaded = Runtime::new(
+        Arc::clone(&w),
+        MemorySource::default(),
+        GameLog::new(None).expect("log"),
+    );
+    loaded.start_new_game().expect("startup");
+    let mut snap = loaded.snapshot();
+    snap.resets.left = vec![(gid(fx::TOWN_CELL), 5.0, false)];
+    loaded.restore(&snap);
+    assert_eq!(
+        w.leveling().shown_cells(),
+        [gid(fx::INN)],
+        "still the old game"
+    );
+    assert!(w.leveling().cells().is_empty());
+
+    // Another space: the cells on screen stay until the arrival.
+    assert!(h.load_runtime(loaded, None, false).is_some());
+    assert!(w.leveling().shown_cells().is_empty());
+    assert_eq!(
+        w.leveling().cells(),
+        BTreeMap::from([(
+            gid(fx::TOWN_CELL),
+            CellLeft {
+                hours: 5.0,
+                cleared: false
+            }
+        )])
+    );
+    h.cell_unloaded(CellKey::Interior);
+    assert!(
+        !w.leveling().cells().contains_key(&gid(fx::INN)),
+        "the loaded game never visited it"
+    );
+}
+
 /// Assembling a cell the player left long enough ago resets it first,
 /// before anything in it is made: interiors and grid cells alike.
 #[test]

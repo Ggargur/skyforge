@@ -453,6 +453,7 @@ impl Runtime {
             crafting,
             books,
             progression: _,
+            level_hold: _,
         } = &mut *guard;
         let crafting = crafting.snapshot();
         let barter = barter.snapshot();

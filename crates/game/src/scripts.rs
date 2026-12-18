@@ -582,7 +582,13 @@ impl ScriptHost {
     /// Hands over the started runtime. Cells loaded so far are reconciled
     /// with it a few references per frame.
     pub fn set_runtime(&mut self, runtime: Runtime) {
-        self.runtime = Some(runtime);
+        // The world's leveling follows the new game from now on.
+        if let Some(old) = self.runtime.replace(runtime) {
+            old.detach_leveling();
+        }
+        if let Some(rt) = &self.runtime {
+            rt.attach_leveling();
+        }
         let mut cells: Vec<CellKey> = self.table.cells.keys().copied().collect();
         cells.sort_unstable();
         for cell in cells {
@@ -610,7 +616,22 @@ impl ScriptHost {
         game_days: Option<f64>,
         reload_cells: bool,
     ) -> Option<Runtime> {
+        // The old game gives the world's leveling back (its timers, clock
+        // and kept levels) before the loaded one's go in: nothing the old
+        // one did while this load ran is in them.
         let old = self.runtime.replace(runtime);
+        if let Some(o) = &old {
+            o.detach_leveling();
+        }
+        if let Some(n) = &self.runtime {
+            n.attach_leveling();
+        }
+        if !reload_cells {
+            // The cells shown now belong to the game that was left: the
+            // loaded one never visited them, so it never counts them as
+            // left when the arrival unloads them.
+            self.table.cell_ids.clear();
+        }
         // Work queued for the old runtime: loads are redone below (or not
         // at all), unloads concern references the new one never loaded.
         self.jobs.clear();

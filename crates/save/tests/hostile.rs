@@ -826,6 +826,7 @@ fn hostile_resets_are_refused() {
             .collect(),
     };
     assert!(many.check().is_err());
+    assert!(matches!(with(many), Err(Error::Corrupt(_))), "the decoder");
 }
 
 /// A hostile `THIF`: a pick past whole or of no number, a day that is

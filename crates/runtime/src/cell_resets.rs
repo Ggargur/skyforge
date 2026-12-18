@@ -108,29 +108,35 @@ impl State {
         hostile
     }
 
-    /// The cell timers for a save.
+    /// The cell timers for a save: at most [`MAX_LOCKS`] cells, the most
+    /// recently left first kept (the shown cells count as left now).
     pub(crate) fn resets_snapshot(&mut self) -> ResetSnapshot {
         let now = self.clock_game;
         let mut left: BTreeMap<GlobalFormId, (f64, bool)> = self
-            .world
-            .leveling()
-            .cells()
+            .cells_left()
             .into_iter()
             .map(|(c, l)| (c, (l.hours, l.cleared)))
             .collect();
         let world = self.world.clone();
-        for cell in world.leveling().shown_cells() {
+        for cell in self.cells_shown() {
             let refs = world.cell_refs(cell).unwrap_or_default();
             let cleared = self.cell_cleared(&refs);
             left.insert(cell, (now, cleared));
         }
-        ResetSnapshot {
-            left: left.into_iter().map(|(c, (h, k))| (c, h, k)).collect(),
+        let mut left: Vec<(GlobalFormId, f64, bool)> =
+            left.into_iter().map(|(c, (h, k))| (c, h, k)).collect();
+        if left.len() > MAX_LOCKS {
+            // The ones left longest ago are the first to be due.
+            left.sort_by(|a, b| b.1.total_cmp(&a.1).then(a.0.cmp(&b.0)));
+            left.truncate(MAX_LOCKS);
+            left.sort_by_key(|c| c.0);
         }
+        ResetSnapshot { left }
     }
 
     /// Takes the timers of a save (what does not pass
-    /// [`ResetSnapshot::check`] is dropped); nothing is shown yet.
+    /// [`ResetSnapshot::check`] is dropped). They are held until this game
+    /// attaches to the world ([`crate::level_hold`]); nothing is shown yet.
     pub(crate) fn restore_resets(&mut self, s: &ResetSnapshot) {
         let left = s
             .left
@@ -139,13 +145,15 @@ impl State {
             .take(MAX_LOCKS)
             .map(|&(c, hours, cleared)| (c, CellLeft { hours, cleared }))
             .collect();
-        self.world.leveling().set_clock(self.clock_game);
-        self.world.leveling().restore_cells(left);
+        self.hold_cells_left(left);
     }
 
     /// Drops what was worked out from the old level of the references
     /// the world levelled anew since the last call.
     pub(crate) fn apply_cell_resets(&mut self) {
+        if !self.level_hold_attached() {
+            return;
+        }
         let resets = self.world.leveling().take_resets();
         for id in resets.references {
             self.actors.states.remove(&id);
@@ -159,13 +167,16 @@ impl Runtime {
     /// The game shows `cell` to the player (its references load): its
     /// timer stops.
     pub fn cell_shown(&self, cell: GlobalFormId) {
-        lock(&self.shared).world.cell_shown(cell);
+        let mut st = lock(&self.shared);
+        st.attach_leveling();
+        st.world.cell_shown(cell);
     }
 
     /// The game hides `cell` (the player left it; `refs` are its
     /// references): its timer starts.
     pub fn cell_hidden(&self, cell: GlobalFormId, refs: &[GlobalFormId]) {
         let mut st = lock(&self.shared);
+        st.attach_leveling();
         let cleared = st.cell_cleared(refs);
         st.world.cell_hidden(cell, cleared);
     }

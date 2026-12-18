@@ -144,6 +144,10 @@ fn the_timers_and_the_zones_levels_survive_a_save() {
     let mut back = runtime_on(w2.clone());
     back.restore(&snap);
     assert_eq!(back.snapshot().resets, snap.resets);
+    // Held until the game takes the world over.
+    assert_eq!(w2.leveling().clock(), 0.0);
+    assert!(w2.leveling().cells().is_empty());
+    back.attach_leveling();
     assert_eq!(w2.leveling().clock(), 50.0);
     assert!(w2.leveling().shown_cells().is_empty(), "nothing shown yet");
     // 100 hours after the cave was left, in the loaded game: it resets.
@@ -163,6 +167,67 @@ fn a_new_game_forgets_the_timers() {
     w.cell_hidden(lid(CAVE), false);
     assert_eq!(w.leveling().cells().len(), 1);
     drop(rt);
-    let _fresh = runtime_on(w.clone());
+    let fresh = runtime_on(w.clone());
+    fresh.attach_leveling();
     assert!(w.leveling().cells().is_empty());
+}
+
+/// A game restored in the background shares the world with the game still
+/// running: the restore leaves the running game's timers, clock and kept
+/// levels alone, and the swap puts the loaded game's in whole.
+#[test]
+fn a_background_load_leaves_the_running_games_timers_alone() {
+    // The save: the cave's actors leveled at 10, left at hour 40, the
+    // crypt shown at hour 50.
+    let src = world();
+    let mut a = runtime_on(src.clone());
+    a.set_player_level(10);
+    pass(&mut a, 40.0);
+    a.cell_shown(lid(CRYPT));
+    a.cell_shown(lid(CAVE));
+    src.reference_level(lid(CAVE_PLAIN));
+    a.cell_hidden(lid(CAVE), &cave_refs());
+    pass(&mut a, 10.0);
+    let snap = a.snapshot();
+
+    // One world: the game running and the one loading from the save.
+    let w = world();
+    let mut old = runtime_on(w.clone());
+    old.set_player_level(3);
+    pass(&mut old, 7.0);
+    w.reference_level(lid(CAVE_PLAIN));
+    old.cell_shown(lid(SHRINE));
+    let loaded = {
+        let mut l = runtime_on(w.clone());
+        l.restore(&snap);
+        l
+    };
+    // The old game goes on while the load waits to be swapped in.
+    pass(&mut old, 1.0);
+    w.cell_assembled(lid(CAVE));
+    assert_eq!(w.leveling().clock(), 8.0, "the old clock");
+    assert_eq!(w.leveling().kept(lid(CAVE_PLAIN)), Some(3));
+    assert_eq!(w.leveling().shown_cells(), [lid(SHRINE)]);
+    assert!(w.leveling().cells().is_empty());
+
+    // The swap: the old one gives the world back, the loaded one's go in.
+    old.detach_leveling();
+    loaded.attach_leveling();
+    assert_eq!(w.leveling().clock(), 50.0);
+    assert_eq!(w.leveling().kept(lid(CAVE_PLAIN)), Some(10));
+    assert_eq!(w.leveling().player_level(), 10);
+    assert_eq!(
+        w.leveling().cells().keys().copied().collect::<Vec<_>>(),
+        [lid(CAVE), lid(CRYPT)]
+    );
+    assert!(w.leveling().shown_cells().is_empty());
+    // The old one, replaced, still saves its own game.
+    assert_eq!(old.snapshot().progression.level, 3);
+    assert_eq!(old.snapshot().progression.locks.references.len(), 1);
+    // Nothing the old game does afterwards reaches the new one's timers.
+    let mut loaded = loaded;
+    pass(&mut loaded, 1.0);
+    w.cell_assembled(lid(CAVE));
+    assert_eq!(w.leveling().kept(lid(CAVE_PLAIN)), Some(10));
+    assert_eq!(loaded.snapshot().resets.left.len(), 2);
 }
