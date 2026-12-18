@@ -723,28 +723,28 @@ mod tests {
         };
         let first = nodes(&[(VIEW_MODEL_KEY, 1.0)]);
         assert_eq!(
-            hand_art_place(&first, PLAYER_KEY, true, true, Some(spot)),
+            hand_art_place(first, PLAYER_KEY, true, true, Some(spot)),
             Some((at(1.0), true))
         );
         // Not hers (an NPC never takes the view model's hands).
         assert_eq!(
-            hand_art_place(&first, "actors/x", false, true, Some(spot)),
+            hand_art_place(first, "actors/x", false, true, Some(spot)),
             Some((spot, false))
         );
         let third = nodes(&[(PLAYER_KEY, 2.0), (VIEW_MODEL_KEY, 1.0)]);
         assert_eq!(
-            hand_art_place(&third, PLAYER_KEY, true, true, None),
+            hand_art_place(third, PLAYER_KEY, true, true, None),
             Some((at(2.0), false)),
             "her body's hands first"
         );
         // Neither drawn: the spot; and nothing at all without one.
         let none = nodes(&[]);
         assert_eq!(
-            hand_art_place(&none, PLAYER_KEY, true, true, Some(spot)),
+            hand_art_place(none, PLAYER_KEY, true, true, Some(spot)),
             Some((spot, false))
         );
-        assert_eq!(hand_art_place(&none, PLAYER_KEY, true, true, None), None);
+        assert_eq!(hand_art_place(none, PLAYER_KEY, true, true, None), None);
         // The left hand uses its own node: the right one's is not found.
-        assert_eq!(hand_art_place(&first, PLAYER_KEY, true, false, None), None);
+        assert_eq!(hand_art_place(first, PLAYER_KEY, true, false, None), None);
     }
 }

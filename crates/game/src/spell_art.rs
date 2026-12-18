@@ -834,8 +834,10 @@ mod tests {
 
     /// Flames' shader as the masters have it (`FireFXShader`).
     fn flames() -> EffectShaderData {
-        let mut d = EffectShaderData::default();
-        d.flags = efsh_flags::PARTICLE_GREYSCALE_COLOR | efsh_flags::PARTICLE_GREYSCALE_ALPHA | 6;
+        let mut d = EffectShaderData {
+            flags: efsh_flags::PARTICLE_GREYSCALE_COLOR | efsh_flags::PARTICLE_GREYSCALE_ALPHA | 6,
+            ..EffectShaderData::default()
+        };
         let p = &mut d.particle;
         p.source_blend = efsh_blend::SOURCE_ALPHA;
         p.dest_blend = efsh_blend::DEST_INVERTED_ALPHA;
