@@ -76,6 +76,24 @@ pub struct VendorValues {
     pub not_in_list: bool,
 }
 
+/// `FACT` `PLVD` (12 bytes): where the faction's vendors trade, in the
+/// package location layout of the xEdit definitions: a type, its
+/// value (a form or a number by type) and a radius.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct VendorLocation {
+    /// 0 near a reference, 1 in a cell, 2 near the package start, 3 near
+    /// the editor location, 12 near self; others as the package
+    /// locations.
+    pub kind: u32,
+    pub value: FormRef,
+    pub radius: u32,
+}
+
+/// [`VendorLocation::kind`]: near a reference.
+pub const VENDOR_NEAR_REFERENCE: u32 = 0;
+/// [`VendorLocation::kind`]: in a cell.
+pub const VENDOR_IN_CELL: u32 = 1;
+
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct Fact<'a> {
     pub form_id: u32,
@@ -104,6 +122,8 @@ pub struct Fact<'a> {
     pub vendor_chest: Option<FormRef>,
     /// `VENV`.
     pub vendor: Option<VendorValues>,
+    /// `PLVD`: where the vendors trade.
+    pub vendor_location: Option<VendorLocation>,
     pub subrecords: Vec<Subrecord<'a>>,
     pub unknown: Vec<Unknown<'a>>,
 }
@@ -154,6 +174,16 @@ impl<'a> RecordView<'a> for Fact<'a> {
                 b"JOUT" => v.jail_outfit = Some(parse(d, |c| c.form())?),
                 b"VEND" => v.vendor_list = Some(parse(d, |c| c.form())?),
                 b"VENC" => v.vendor_chest = Some(parse(d, |c| c.form())?),
+                b"PLVD" => {
+                    check_size(d, &[12])?;
+                    v.vendor_location = Some(parse(d, |c| {
+                        Ok(VendorLocation {
+                            kind: c.u32()?,
+                            value: c.form()?,
+                            radius: c.u32()?,
+                        })
+                    })?);
+                }
                 b"VENV" => {
                     check_size(d, &[12])?;
                     v.vendor = Some(parse(d, |c| {

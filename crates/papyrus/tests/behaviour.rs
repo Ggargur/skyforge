@@ -814,3 +814,21 @@ fn property_access_after_detach_does_not_panic() {
     vm.advance_time(Duration::from_secs(2), false, 0.0);
     vm.run_ops(1000);
 }
+
+/// `get_variable_on` finds a variable on whichever script of the handle
+/// has it, and nothing on a handle without it.
+#[test]
+fn get_variable_on_searches_the_scripts_of_a_handle() {
+    let a = Script::new("A").var("x", "Int", "1");
+    let b = Script::new("B").var("y", "Int", "2");
+    let (mut vm, _log) = vm_with(&[a, b]);
+    vm.attach(Handle(1), "A").expect("attach");
+    vm.attach(Handle(1), "B").expect("attach");
+    vm.attach(Handle(2), "A").expect("attach");
+    let int = |h: u64, v: &str| vm.get_variable_on(Handle(h), v).map(|v| v.to_int());
+    assert_eq!(int(1, "x"), Some(1));
+    assert_eq!(int(1, "Y"), Some(2));
+    assert_eq!(int(2, "x"), Some(1));
+    assert_eq!(int(2, "y"), None);
+    assert_eq!(int(3, "x"), None);
+}

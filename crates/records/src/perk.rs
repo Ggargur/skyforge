@@ -61,6 +61,8 @@ pub mod entry_point {
     pub const MOD_SHIELD_DEFLECT_ARROW_CHANCE: u8 = 40;
     pub const MOD_INCOMING_SPELL_MAGNITUDE: u8 = 41;
     pub const MOD_INCOMING_SPELL_DURATION: u8 = 42;
+    pub const MOD_PLAYER_INTIMIDATION: u8 = 43;
+    pub const MOD_BRIBE_AMOUNT: u8 = 46;
     pub const MOD_DETECTION_LIGHT: u8 = 47;
     pub const MOD_DETECTION_MOVEMENT: u8 = 48;
     pub const APPLY_COMBAT_HIT_SPELL: u8 = 51;

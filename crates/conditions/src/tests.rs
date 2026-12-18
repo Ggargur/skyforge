@@ -181,6 +181,19 @@ struct Mock {
     poisons: HashSet<GlobalFormId>,
     furniture: HashMap<GlobalFormId, FurnitureUse>,
     crafting: Option<Crafting>,
+    gold: HashMap<GlobalFormId, f32>,
+    equipped: HashSet<(GlobalFormId, GlobalFormId)>,
+    shouts: HashSet<(GlobalFormId, GlobalFormId)>,
+    serving: HashSet<GlobalFormId>,
+    victims: HashSet<GlobalFormId>,
+    friends: HashSet<GlobalFormId>,
+    script_vars: HashMap<(GlobalFormId, String), f32>,
+    bribable: HashSet<GlobalFormId>,
+    scared: HashSet<GlobalFormId>,
+    bribed: HashSet<GlobalFormId>,
+    intimidated: HashSet<GlobalFormId>,
+    /// The hosts that answer none of the new queries.
+    mute: bool,
 }
 
 impl Queries for Mock {
@@ -394,6 +407,41 @@ impl Queries for Mock {
     }
     fn form_has_keyword(&mut self, f: GlobalFormId, k: GlobalFormId) -> bool {
         self.keywords.contains(&(f, k))
+    }
+    fn gold(&mut self, a: GlobalFormId) -> Option<f32> {
+        (!self.mute).then(|| self.gold.get(&a).copied().unwrap_or(0.0))
+    }
+    fn is_equipped(&mut self, a: GlobalFormId, i: GlobalFormId) -> Option<bool> {
+        (!self.mute).then(|| self.equipped.contains(&(a, i)))
+    }
+    fn shout_equipped(&mut self, a: GlobalFormId, s: GlobalFormId) -> Option<bool> {
+        (!self.mute).then(|| self.shouts.contains(&(a, s)))
+    }
+    fn offers_services_now(&mut self, a: GlobalFormId) -> Option<bool> {
+        (!self.mute).then(|| self.serving.contains(&a))
+    }
+    fn is_victim(&mut self, a: GlobalFormId) -> Option<bool> {
+        (!self.mute).then(|| self.victims.contains(&a))
+    }
+    fn in_friend_state_with_player(&mut self, a: GlobalFormId) -> Option<bool> {
+        (!self.mute).then(|| self.friends.contains(&a))
+    }
+    fn script_variable(&mut self, r: GlobalFormId, name: &str) -> Option<f32> {
+        self.script_vars.get(&(r, name.to_owned())).copied()
+    }
+    fn speech_would_succeed(&mut self, a: GlobalFormId, how: Persuasion) -> Option<bool> {
+        let set = match how {
+            Persuasion::Bribe => &self.bribable,
+            Persuasion::Intimidate => &self.scared,
+        };
+        (!self.mute).then(|| set.contains(&a))
+    }
+    fn speech_done(&mut self, a: GlobalFormId, how: Persuasion) -> Option<bool> {
+        let set = match how {
+            Persuasion::Bribe => &self.bribed,
+            Persuasion::Intimidate => &self.intimidated,
+        };
+        (!self.mute).then(|| set.contains(&a))
     }
 }
 
@@ -1205,4 +1253,102 @@ fn music_track_functions() {
     let conds: Vec<Cond> = day.iter().map(C::build).collect();
     assert!(e.evaluate(&conds, Subjects::default(), &mut blind));
     assert_eq!(e.unknown_functions().get("GetCurrentTime"), Some(&2));
+}
+
+/// The service and speech functions dialogue was hiding responses for:
+/// `GetGold`, `GetEquipped`, `GetEquippedShout`, `GetOffersServicesNow`,
+/// `IsActorAVictim`, `IsInFriendStateWithPlayer`, `GetVMScriptVariable`,
+/// `GetBribeSuccess`, `GetIntimidateSuccess`, `IsBribedbyPlayer` and
+/// `IsIntimidatedbyPlayer`.
+#[test]
+fn service_and_speech_functions() {
+    let (amulet, list, shout, other) = (g(0x70), g(0x71), g(0x72), g(0x73));
+    let mut m = Mock::default();
+    // GetGold compares the carried gold.
+    m.gold.insert(g(ACTOR), 120.0);
+    assert!(eval(&mut m, Some(ACTOR), &[c(48, GE, 100.0)]));
+    assert!(!eval(&mut m, Some(ACTOR), &[c(48, GT, 120.0)]));
+    // GetEquipped: the item or an item of the list.
+    m.lists.insert(list, vec![other, amulet]);
+    assert!(eval(&mut m, Some(ACTOR), &[c(182, EQ, 0.0).p1(0x70)]));
+    m.equipped.insert((g(ACTOR), amulet));
+    assert!(eval(&mut m, Some(ACTOR), &[c(182, EQ, 1.0).p1(0x70)]));
+    assert!(eval(&mut m, Some(ACTOR), &[c(182, EQ, 1.0).p1(0x71)]));
+    assert!(eval(&mut m, Some(ACTOR), &[c(182, EQ, 0.0).p1(0x73)]));
+    // GetEquippedShout.
+    assert!(eval(&mut m, Some(ACTOR), &[c(579, EQ, 0.0).p1(0x72)]));
+    m.shouts.insert((g(ACTOR), shout));
+    assert!(eval(&mut m, Some(ACTOR), &[c(579, EQ, 1.0).p1(0x72)]));
+    // The services, the victim and the friend.
+    assert!(eval(&mut m, Some(ACTOR), &[c(255, EQ, 0.0)]));
+    m.serving.insert(g(ACTOR));
+    assert!(eval(&mut m, Some(ACTOR), &[c(255, EQ, 1.0)]));
+    assert!(eval(
+        &mut m,
+        Some(ACTOR),
+        &[c(314, EQ, 0.0), c(638, EQ, 0.0)]
+    ));
+    m.victims.insert(g(ACTOR));
+    m.friends.insert(g(ACTOR));
+    assert!(eval(
+        &mut m,
+        Some(ACTOR),
+        &[c(314, EQ, 1.0), c(638, EQ, 1.0)]
+    ));
+    // GetVMScriptVariable reads the reference named, else the subject.
+    m.script_vars.insert((g(0x80), "::Done_var".into()), 3.0);
+    m.script_vars.insert((g(ACTOR), "::Done_var".into()), 7.0);
+    let named = c(630, EQ, 3.0).p1(0x80).cis2("::Done_var");
+    assert!(eval(&mut m, Some(ACTOR), &[named]));
+    let own = c(630, EQ, 7.0).cis2("::Done_var");
+    assert!(eval(&mut m, Some(ACTOR), &[own]));
+    // The speech attempts, and what the player already did.
+    assert!(eval(
+        &mut m,
+        Some(ACTOR),
+        &[
+            c(654, EQ, 0.0),
+            c(655, EQ, 0.0),
+            c(402, EQ, 0.0),
+            c(116, EQ, 0.0)
+        ]
+    ));
+    m.bribable.insert(g(ACTOR));
+    m.bribed.insert(g(ACTOR));
+    assert!(eval(
+        &mut m,
+        Some(ACTOR),
+        &[c(654, EQ, 1.0), c(655, EQ, 0.0)]
+    ));
+    assert!(eval(
+        &mut m,
+        Some(ACTOR),
+        &[c(402, EQ, 1.0), c(116, EQ, 0.0)]
+    ));
+    m.scared.insert(g(ACTOR));
+    m.intimidated.insert(g(ACTOR));
+    assert!(eval(
+        &mut m,
+        Some(ACTOR),
+        &[c(655, EQ, 1.0), c(116, EQ, 1.0)]
+    ));
+    // No subject: 0.
+    assert!(eval(&mut m, None, &[c(255, EQ, 0.0), c(654, EQ, 0.0)]));
+    // They are known to the strict evaluation; a host that cannot tell
+    // leaves them unknown (and the strict evaluation fails them).
+    let functions = [48, 182, 255, 314, 579, 638, 654, 655, 402, 116];
+    let conds: Vec<Cond> = functions
+        .iter()
+        .map(|&f| c(f, GE, 0.0).p1(0x70).build())
+        .collect();
+    let who = Subjects::subject(Some(g(ACTOR)));
+    let mut e = Evaluator::new();
+    e.set_strict(true);
+    assert!(e.evaluate(&conds, who, &mut m));
+    assert!(e.unknown_functions().is_empty());
+    m.mute = true;
+    let mut e = Evaluator::new();
+    e.set_strict(true);
+    assert!(!e.evaluate(&conds[..1], who, &mut m));
+    assert_eq!(e.unknown_functions().get("GetGold"), Some(&1));
 }
