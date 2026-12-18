@@ -32,9 +32,13 @@
 //!   Format/NPC_"): it stands alive again where its record placed it,
 //!   with its values, effects and inventory as new. One that starts dead,
 //!   is disabled or whose own encounter zone never resets stays;
-//! * a living actor that levels anew (its kept level dropped): its
-//!   inventory is rolled again at the new level (TODO(unverified): that
-//!   the original rolls the carried items of the living again too);
+//! * a living actor that levels anew (its kept level dropped) and that
+//!   would respawn were it dead (the same flags) and is still in its
+//!   record's cell: its inventory is rolled again at the new level
+//!   (TODO(unverified): that the original rolls the carried items of the
+//!   living again too). A unique or essential actor, one without the
+//!   flag and one moved to another cell (a follower away from home)
+//!   keeps what it carries, with what it was given;
 //! * a container with the respawn flag (`CONT` `DATA`, UESP "Respawn")
 //!   that was filled: it empties and rolls its contents anew at the
 //!   player's level, with a new seed. A container without the flag keeps
@@ -218,9 +222,17 @@ impl State {
         {
             return;
         }
-        let Some((signature, base, dead, starts_dead, disabled)) = self
-            .reference(id)
-            .map(|s| (s.signature, s.base, s.dead, s.starts_dead, s.disabled))
+        let Some((signature, base, dead, starts_dead, disabled, moved)) =
+            self.reference(id).map(|s| {
+                (
+                    s.signature,
+                    s.base,
+                    s.dead,
+                    s.starts_dead,
+                    s.disabled,
+                    s.cell.is_some(),
+                )
+            })
         else {
             return;
         };
@@ -232,7 +244,10 @@ impl State {
                 if !starts_dead && self.respawns(id) {
                     self.respawn(id);
                 }
-            } else if releveled {
+            } else if releveled && !moved && self.respawns(id) {
+                // The rule of the dead: an actor that stays (unique,
+                // essential, one a script or the AI moved out of its
+                // cell) keeps what it carries, with what it was given.
                 self.forget_inventory(id);
             }
         } else if let Some(base) = base

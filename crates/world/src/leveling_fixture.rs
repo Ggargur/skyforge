@@ -94,6 +94,11 @@ pub const LAIR_HERMIT: u32 = 0xA42;
 pub const LAIR_WARDEN: u32 = 0xA43;
 pub const LAIR_CHEST: u32 = 0xA44;
 pub const LAIR_BOX: u32 = 0xA45;
+/// [`LAIR`]: a [`BANDIT_LOOTED`] with an encounter zone of its own,
+/// [`ZONE_NEVER`].
+pub const LAIR_PINNED: u32 = 0xA46;
+/// [`LAIR`]: a [`BANDIT_LOOTED`] placed dead.
+pub const LAIR_CORPSE: u32 = 0xA47;
 /// Where the lair's actors are placed.
 pub const LAIR_AT: [f32; 3] = [10.0, 20.0, 30.0];
 
@@ -408,6 +413,8 @@ pub fn leveling_plugin() -> Vec<u8> {
                 actor_of(LAIR_WARDEN, WARDEN, 0, &[]),
                 placed_container(LAIR_CHEST, CHEST_RESPAWNING),
                 placed_container(LAIR_BOX, CHEST_KEPT),
+                actor_of(LAIR_PINNED, BANDIT_LOOTED, 0, &[xezn(ZONE_NEVER)]),
+                actor_of(LAIR_CORPSE, BANDIT_LOOTED, 0x200, &[]),
             ]
             .concat(),
         ),

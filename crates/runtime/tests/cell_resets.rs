@@ -8,9 +8,9 @@ mod common;
 use std::sync::Arc;
 use std::time::Duration;
 
-use common::{game_scripts, library, world_of};
-use sky_papyrus::{MemoryLog, MemorySource};
-use sky_runtime::Runtime;
+use common::{call, game_scripts, library, world_of};
+use sky_papyrus::{MemoryLog, MemorySource, ObjRef};
+use sky_runtime::{Runtime, form_handle};
 use sky_world::World;
 use sky_world::leveling_fixture::*;
 
@@ -483,4 +483,87 @@ fn the_dead_and_the_emptied_stay_that_way_through_a_save_and_come_back_after_the
     c.restore(&after);
     assert!(!c.is_dead(lid(LAIR_BANDIT)));
     assert_eq!(c.item_count(lid(LAIR_CHEST), lid(LOOT_HIGH)), 1);
+}
+
+#[test]
+fn a_living_actor_that_stays_keeps_what_it_carries_through_a_reset() {
+    let w = world();
+    let mut rt = runtime_on(w.clone());
+    rt.set_player_level(10);
+    rt.cell_shown(lid(LAIR));
+    for r in lair_refs() {
+        rt.reference_loaded(r);
+    }
+    // The unique boss (a quest gave it gear), the hermit (no respawn
+    // flag) and a bandit a follower script sent to another cell.
+    for a in [LAIR_BOSS, LAIR_HERMIT, LAIR_BANDIT] {
+        rt.fill_inventory(lid(a));
+        rt.add_item(lid(a), lid(LOOT_HIGH), 5);
+    }
+    rt.set_reference_location(lid(LAIR_BANDIT), [0.0; 3], [0.0; 3], lid(CAVE));
+    rt.set_player_level(25);
+    rt.cell_hidden(lid(LAIR), &lair_refs());
+    come_back(&mut rt, &w, 100.0);
+    for a in [LAIR_BOSS, LAIR_HERMIT, LAIR_BANDIT] {
+        assert_eq!(rt.item_count(lid(a), lid(LOOT_HIGH)), 5, "{a:#x}");
+    }
+}
+
+#[test]
+fn a_dead_actor_whose_own_zone_never_resets_stays_dead() {
+    let w = world();
+    let mut rt = runtime_on(w.clone());
+    rt.cell_shown(lid(LAIR));
+    let refs = [lair_refs(), vec![lid(LAIR_PINNED)]].concat();
+    for &r in &refs {
+        rt.reference_loaded(r);
+    }
+    assert!(rt.kill(lid(LAIR_BANDIT), None));
+    assert!(rt.kill(lid(LAIR_PINNED), None));
+    rt.cell_hidden(lid(LAIR), &refs);
+    come_back(&mut rt, &w, 1000.0);
+    // The cell reset, as the plain bandit shows; the pinned one's own
+    // zone holds it.
+    assert!(!rt.is_dead(lid(LAIR_BANDIT)));
+    assert!(rt.is_dead(lid(LAIR_PINNED)));
+}
+
+#[test]
+fn an_actor_placed_dead_that_a_script_raised_and_killed_again_stays_dead() {
+    let w = world();
+    let mut rt = runtime_on(w.clone());
+    rt.cell_shown(lid(LAIR));
+    let refs = [lair_refs(), vec![lid(LAIR_CORPSE)]].concat();
+    for &r in &refs {
+        rt.reference_loaded(r);
+    }
+    assert!(rt.is_dead(lid(LAIR_CORPSE)), "placed dead");
+    let corpse = ObjRef::new(form_handle(lid(LAIR_CORPSE)), "Actor");
+    call(&mut rt, corpse, "Resurrect", vec![]);
+    assert!(!rt.is_dead(lid(LAIR_CORPSE)));
+    assert!(rt.kill(lid(LAIR_CORPSE), None));
+    assert!(rt.kill(lid(LAIR_BANDIT), None));
+    rt.cell_hidden(lid(LAIR), &refs);
+    come_back(&mut rt, &w, 1000.0);
+    assert!(!rt.is_dead(lid(LAIR_BANDIT)));
+    assert!(rt.is_dead(lid(LAIR_CORPSE)), "it starts dead");
+}
+
+#[test]
+fn a_save_taken_before_the_runtime_followed_a_reset_holds_what_it_brought_back() {
+    let w = world();
+    let mut rt = runtime_on(w.clone());
+    rt.cell_shown(lid(LAIR));
+    for r in lair_refs() {
+        rt.reference_loaded(r);
+    }
+    assert!(rt.kill(lid(LAIR_BANDIT), None));
+    rt.cell_hidden(lid(LAIR), &lair_refs());
+    pass(&mut rt, 100.0);
+    // The world resets the cell; the runtime has not had its frame.
+    w.cell_assembled(lid(LAIR));
+    let snap = rt.snapshot();
+    let mut copy = runtime_on(world());
+    copy.restore(&snap);
+    assert!(!copy.is_dead(lid(LAIR_BANDIT)));
 }
