@@ -1183,6 +1183,44 @@ impl Renderer {
         id
     }
 
+    /// A second mesh over the vertices and indices of the skinned mesh
+    /// `id` with a skin stream of its own, `skin` (written again by
+    /// [`Self::write_skin`]): what a face that moves needs while the
+    /// shared mesh stays as it was. `None` when `id` is gone or not
+    /// skinned.
+    pub fn fork_skinned_mesh(&mut self, id: MeshId, skin: &[SkinVertex]) -> Option<MeshId> {
+        let m = self.meshes.get(id.0 as usize)?.as_ref()?;
+        m.skin.as_ref()?;
+        let (vertices, indices) = (m.vertices.clone(), m.indices.clone());
+        let (index_count, format) = (m.index_count, m.format);
+        let buffer = self
+            .device
+            .create_buffer_init(&wgpu::util::BufferInitDescriptor {
+                label: Some("forked skin vertices"),
+                contents: bytemuck::cast_slice(skin),
+                usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
+            });
+        self.meshes.push(Some(GpuMesh {
+            vertices,
+            skin: Some(buffer),
+            indices,
+            index_count,
+            format,
+        }));
+        Some(MeshId(self.meshes.len() as u32 - 1))
+    }
+
+    /// Rewrites the skin stream of a mesh made by
+    /// [`Self::fork_skinned_mesh`] (as many vertices as it was made with).
+    pub fn write_skin(&mut self, id: MeshId, skin: &[SkinVertex]) {
+        if let Some(Some(m)) = self.meshes.get(id.0 as usize)
+            && let Some(b) = &m.skin
+            && b.size() == std::mem::size_of_val(skin) as u64
+        {
+            self.queue.write_buffer(b, 0, bytemuck::cast_slice(skin));
+        }
+    }
+
     /// Replaces the bone palette skinned draws index into
     /// ([`crate::batch::SkinnedItem::palette`]).
     pub fn set_palette(&mut self, bones: &[glam::Mat4]) {

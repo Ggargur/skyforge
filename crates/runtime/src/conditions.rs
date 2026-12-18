@@ -113,6 +113,11 @@ pub(crate) struct Lookups {
     pub(crate) created: u32,
 }
 
+/// The condition functions that read a speaker's own fixed traits: `GetIsSex`
+/// (70), `GetIsID` (72) and `GetIsVoiceType` (426). A script can change a
+/// form list a voice type is looked up in, which is not allowed for.
+pub(crate) const SPEAKER_FIXED: [u16; 3] = [70, 72, 426];
+
 /// Condition queries answered from the state, for conditions of `quest`.
 /// With a VM, `GetVMQuestVariable` reads the quest's script variables.
 pub(crate) struct StateQueries<'a> {
@@ -785,6 +790,58 @@ impl State {
         ev.set_strict(false);
         self.evaluator = ev;
         ok
+    }
+
+    /// Whether `conditions` fail for `speaker` whatever else the game is
+    /// like: the conditions that read the speaker's own fixed traits
+    /// ([`SPEAKER_FIXED`]: `GetIsID`, `GetIsSex`, `GetIsVoiceType`, run on
+    /// the speaker and compared with a number) are evaluated, any other
+    /// stands for "either", and the list fails when a group of OR-ed
+    /// conditions has no member that may pass. Never true for a list that
+    /// can pass.
+    pub(crate) fn fails_for_speaker(
+        &mut self,
+        quest: GlobalFormId,
+        conditions: &[Cond],
+        speaker: GlobalFormId,
+    ) -> bool {
+        use sky_conditions::Against;
+        use sky_records::condition::RunOn;
+        let who = Subjects {
+            subject: Some(speaker),
+            target: Some(self.player),
+        };
+        let mut ev = std::mem::take(&mut self.evaluator);
+        ev.set_strict(true);
+        let (mut may_pass, mut failed) = (false, false);
+        for (i, c) in conditions.iter().enumerate() {
+            let fixed = SPEAKER_FIXED.contains(&c.function)
+                && matches!(c.run_on, RunOn::Subject)
+                && !c.swap_subject_target
+                && matches!(c.against, Against::Float(_));
+            if !may_pass {
+                may_pass = !fixed
+                    || ev.evaluate_one(
+                        c,
+                        who,
+                        &mut StateQueries {
+                            st: self,
+                            quest,
+                            vm: None,
+                        },
+                    );
+            }
+            if !c.or || i + 1 == conditions.len() {
+                if !may_pass {
+                    failed = true;
+                    break;
+                }
+                may_pass = false;
+            }
+        }
+        ev.set_strict(false);
+        self.evaluator = ev;
+        failed
     }
 
     /// The log entry of `stage` to use: the first whose conditions pass,

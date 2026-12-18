@@ -54,13 +54,13 @@ Open: tighter checks for skinned shapes (#16), animation leftovers (#70).
 | Items | Pickups, containers and bodies, leveled lists, drops, theft, carry weight, the item natives and events, barter, lockpicking, pickpocketing, crafting (smithing, improving, alchemy, enchanting, soul trap) with the vanilla crafting menu at each bench, and its saves, books (skill books, spell tomes, notes, the book menu and model) | Crafting menu follow-ups (naming, 3D preview, enchant slider, confirmations; #173), book pictures and mouse page turns (#164), respawning containers, barter follow-ups (#137) |
 | Magic | Spells, enchantments, staves and poisons, effects on actors, resistances, effect scripts, NPCs that cast, shouts (the player's and NPCs'), Unrelenting Force's push, wards, summons, scrolls and potions for the player, casting art on the hand nodes, projectiles, impacts and explosions, hit art and effect shader membranes, particles, spell lights and sounds | Dual casting, ragdoll pushes, saved summons (#197); EFSH particles and addons, world effects (#208) |
 | Progression | Skill experience from use, character levels and the level-up menu, perk trees in the skills menu, encounter zones, leveled lists and spells at the player's level, level modifiers, cells and zones resetting after the respawn hours, saved | Trainers, dead actors and containers on reset, the 3D constellation (#200) |
-| Dialogue | Topics, responses, voice lines, the dialogue menu | Lip sync, ambient lines, service topics (#120) |
+| Dialogue | Topics, responses, voice lines, the dialogue menu, lip sync and emotion, the speaker turning to the player, latent `Say`, HUD subtitles | Ambient lines, service topics, persuade and bribe (#219) |
 
 ## 5. Audio, UI, saves — first parts done
 
 | System | Done | Open |
 |---|---|---|
-| Audio | Decoders, mixer, reverb, ambience, weather, music with combat and conditions, footsteps by ground material | Speaker matrices, HRTF, lip sync (#163) |
+| Audio | Decoders, mixer, reverb, ambience, weather, music with combat and conditions, footsteps by ground material | Speaker matrices, HRTF (#163) |
 | UI | HUD, notifications (skill increases with the level meter), message boxes, dialogue, inventory, container, barter, skills and level-up menus, interface translations, mods' menus by default under a script budget | Every other menu; CLIK keys and `Message.Show` answers (#177) |
 | Saves | Own format, quicksave, autosave; AI procedures, physics, ragdolls and waiting sounds restored; 1 ms load swap | Reading the original's `.ess` (#183), VM snapshot cost and other gaps (#184) |
 

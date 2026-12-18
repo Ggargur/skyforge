@@ -484,6 +484,12 @@ pub struct Session<A: AudioOut> {
     ui_config: UiConfig,
     /// The conversation the player is in.
     talk: Option<Talk>,
+    /// The lines scripts have actors say, until they end.
+    scripted: Vec<talk::Scripted>,
+    /// The actors whose face or head the dialogue moves now.
+    face_keys: std::collections::HashSet<String>,
+    /// The actor the crosshair was on last, whose dialogue was prepared.
+    prepared_talk: Option<GlobalFormId>,
     /// The actor the player activated this frame, to talk to.
     talk_request: Option<GlobalFormId>,
     /// The player's items: pickups, the item menus, carry weight.
@@ -804,6 +810,9 @@ impl<A: AudioOut> Session<A> {
             ui_config: config.ui,
             talk: None,
             talk_request: None,
+            scripted: Vec::new(),
+            face_keys: Default::default(),
+            prepared_talk: None,
             items: Default::default(),
             item_activation: None,
             inventory_request: false,
@@ -960,7 +969,7 @@ impl<A: AudioOut> Session<A> {
         self.update_lod(scene);
         self.update_scripts(dt, scene);
         self.update_ui_messages();
-        self.update_dialogue(dt);
+        self.update_dialogue(dt, scene);
         self.update_items();
         self.update_progression();
         self.update_lockpicking(dt, scene);
@@ -969,8 +978,10 @@ impl<A: AudioOut> Session<A> {
         self.update_ai(dt, scene);
         self.update_player_body(dt, scene);
         if self.turn.is_dead() {
-            // The dead neither talk nor start to.
-            self.end_talk();
+            // The dead neither talk nor start to; the scripts waiting for
+            // a line go on.
+            self.finish_scripted();
+            self.end_talk(scene);
             self.talk_request = None;
             self.activate = None;
         }

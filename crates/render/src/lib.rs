@@ -56,5 +56,5 @@ pub use gpu::{
     Gpu, GrassId, GrassStats, LodId, LodStats, Offscreen, Renderer, TerrainId, TreeLodId, WaterId,
 };
 pub mod scene;
-pub use scene::{ModelLoader, Scene};
+pub use scene::{FaceExpression, HeadLook, ModelLoader, Scene};
 pub mod residency;

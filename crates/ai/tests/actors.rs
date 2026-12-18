@@ -853,6 +853,94 @@ fn a_held_actor_stands_still_until_let_go() {
     );
 }
 
+#[test]
+fn an_actor_talking_with_the_player_stands_turns_and_then_goes_on() {
+    use sky_ai::furniture::{Furniture, Marker, MarkerUse, Side};
+    let nav = floor_nav();
+    let ready = |_: Vec3| true;
+    let mut ai = Ai::new(AiConfig::default());
+    let chair = Vec3::new(2400.0, 2400.0, 0.0);
+    ai.furniture.set_cell(
+        gid(0x10),
+        vec![Furniture {
+            reference: gid(0x300),
+            markers: vec![Marker::new(chair, 0.0, MarkerUse::Sit, Side::Front)],
+            bedroll: false,
+            keywords: Vec::new(),
+            wait: 0.0,
+        }],
+    );
+    let mut s = spec(Vec3::new(1500.0, 1500.0, 0.0));
+    s.packages = vec![Package {
+        id: gid(0x203),
+        edid: "SitAtTheBar".into(),
+        procedure: ProcedureKind::Sit,
+        schedule: schedule(-1, 0),
+        conditions: Vec::new(),
+        location: Some(PackageLocation {
+            place: Location::NearReference(gid(BAR)),
+            radius: 300.0,
+        }),
+        target: None,
+        gait: Gait::Walk,
+        allow: Default::default(),
+        tree: None,
+    }];
+    ai.add(s);
+    let mut host = Host {
+        refs: HashMap::from([(gid(BAR), chair)]),
+    };
+    let noon = GameTime::from_days_since_start(0.5);
+    let mut tick = |ai: &mut Ai| {
+        ai.tick(
+            Frame {
+                dt: 1.0 / 60.0,
+                time: noon,
+                nav: &nav,
+                collision: None,
+                player: Vec3::new(1500.0, 1500.0, 0.0),
+                ground_ready: &ready,
+            },
+            &mut host,
+        );
+    };
+    let walking = |ai: &Ai| ai.actors()[0].speed() > 20.0;
+    let mut ticks = 0;
+    while !walking(&ai) {
+        tick(&mut ai);
+        ticks += 1;
+        assert!(ticks < 60 * 10, "never set off");
+    }
+    // Talking: the walk stops, the actor turns to the player's heading
+    // (south, -y) and its walk clips wind down.
+    let south = -std::f32::consts::FRAC_PI_2;
+    ai.talk(gid(0x50), Some(south));
+    assert!(ai.is_talking(gid(0x50)));
+    for _ in 0..30 {
+        tick(&mut ai);
+    }
+    let at = ai.actors()[0].feet();
+    for _ in 0..120 {
+        tick(&mut ai);
+    }
+    assert_eq!(ai.actors()[0].feet(), at, "moved while talking");
+    let turned = (ai.actors()[0].yaw() - south.rem_euclid(std::f32::consts::TAU)).abs();
+    assert!(turned < 1e-3, "faces {}", ai.actors()[0].yaw());
+    assert!(ai.actors()[0].speed() < 1.0, "still walking in place");
+    // The package does not run meanwhile (no events), and goes on after.
+    ai.talk(gid(0x50), None);
+    assert!(!ai.is_talking(gid(0x50)));
+    for _ in 0..60 * 60 {
+        tick(&mut ai);
+    }
+    let a = &ai.actors()[0];
+    assert!(
+        a.using().is_some(),
+        "never reached the chair: {:?}",
+        a.feet()
+    );
+}
+
 fn travel_to(place: u32) -> Vec<Package> {
     vec![Package {
         id: gid(0x204),

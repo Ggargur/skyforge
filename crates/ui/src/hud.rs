@@ -95,6 +95,8 @@ pub struct Hud {
     sent: Option<HudState>,
     /// The mode pushed over "All", if any.
     mode: Option<&'static str>,
+    /// The subtitle up now ([`Hud::subtitle`]).
+    subtitle: Option<String>,
 }
 
 impl Hud {
@@ -107,6 +109,9 @@ impl Hud {
             &[Value::String("All".into()), true.into()],
         );
         menu.invoke(&format!("{ROOT}.SetCrosshairEnabled"), &[true.into()]);
+        // TODO(unverified): the game's `bGeneralSubtitles` setting; the
+        // lines actors say in the world are always subtitled here.
+        menu.invoke(&format!("{ROOT}.SetSubtitlesEnabled"), &[true.into()]);
         // The movie opens with a short animation by the compass (a gold
         // emblem for about two seconds). The game loads the HUD behind
         // its main menu, so the player never sees it: run it out here.
@@ -119,6 +124,7 @@ impl Hud {
             menu,
             sent: None,
             mode: None,
+            subtitle: None,
         }
     }
 
@@ -222,6 +228,20 @@ impl Hud {
     /// The mode set with [`Hud::set_mode`].
     pub fn mode(&self) -> Option<&'static str> {
         self.mode
+    }
+
+    /// The subtitle of a line said in the world (`ShowSubtitle` of the
+    /// movie, at the bottom of the screen); `None` hides it. Only a change
+    /// is sent.
+    pub fn subtitle(&mut self, text: Option<&str>) {
+        if self.subtitle.as_deref() == text {
+            return;
+        }
+        match text {
+            Some(t) => self.call("ShowSubtitle", &[Value::String(t.to_string())]),
+            None => self.call("HideSubtitle", &[]),
+        };
+        self.subtitle = text.map(str::to_owned);
     }
 
     /// A `Debug.Notification` line (top left, fades out on its own).

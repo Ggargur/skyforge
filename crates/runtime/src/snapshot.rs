@@ -43,7 +43,8 @@
 //! `PlayAndWait` plays its sound again from the start and returns when it
 //! ends; one whose play the snapshot lacks (a save from before plays were
 //! kept) returns true at the next [`Runtime::take_sound_requests`]. A
-//! `PlayAnimationAndWait` returns false (the graphs start over).
+//! `PlayAnimationAndWait` returns false (the graphs start over). A `Say` goes
+//! on at once: the line is not said again.
 
 use std::collections::{BTreeSet, HashMap, HashSet};
 
@@ -185,6 +186,8 @@ pub struct RuntimeSnapshot {
     pub sound_plays: Vec<crate::sound::SoundPlay>,
     /// `PlayAnimationAndWait` stacks: a load ends them with false.
     pub anim_waiting: Vec<u64>,
+    /// `Say` stacks: a load ends them (the lines were being said).
+    pub say_waiting: Vec<u64>,
     pub timers: Vec<TimerSnapshot>,
     /// Unpaused real seconds and game hours update registrations count on.
     pub clock_real: f64,
@@ -489,6 +492,8 @@ impl Runtime {
             dropped: _,
         } = sounds;
         let (dialogue_said, dialogue_added, dialogue_talked) = dialogue.snapshot();
+        let mut say_waiting = dialogue.say_waiting_stacks();
+        say_waiting.sort_unstable();
         let crate::actors::ActorData {
             npcs: _,
             states,
@@ -704,6 +709,7 @@ impl Runtime {
             sound_waiting,
             sound_plays,
             anim_waiting: anim.waiting_stacks(),
+            say_waiting,
             timers,
             clock_real: *clock_real,
             clock_game: *clock_game,
@@ -757,6 +763,11 @@ impl Runtime {
         for &s in &snap.anim_waiting {
             self.vm_mut()
                 .resume(StackId(s), sky_papyrus::Value::Bool(false));
+        }
+        // The lines being said when the game was saved are not said again:
+        // the scripts that waited for them go on.
+        for &s in &snap.say_waiting {
+            self.vm_mut().resume(StackId(s), sky_papyrus::Value::None);
         }
         self.attached = snap.attached.iter().cloned().collect();
         self.fragments = snap
