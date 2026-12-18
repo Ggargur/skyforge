@@ -408,6 +408,19 @@ skyforge-viewer --data "$SKYRIM_DATA" --cell WhiterunDrunkenHuntsman \
   --screenshot-at 280 303 309 318
 ```
 
+Sparks in both hands, with the Destruction Dual Casting perk, held together
+streams as one: the lightning is dearer (2.8 times) and the stream stronger.
+The player's magicka does not reach a dual Firebolt (36 times 2.8) at the
+start, nor Ice Storm (127 times 2.8):
+
+```sh
+skyforge-viewer --data "$SKYRIM_DATA" --cell WhiterunDrunkenHuntsman \
+  --meet-ref e1ba9 --meet-distance 400 --perk DestructionDualCasting \
+  --spell Sparks --spell-left Sparks --act 200:meet --act 240:cast \
+  --act 240:castleft --act 300:release --screenshot dual.png \
+  --screenshot-at 285 303
+```
+
 ## Not done
 
 The effect shaders' addons (#208); a ragdoll for a hard push (it needs a
