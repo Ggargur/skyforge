@@ -346,7 +346,12 @@ mod tests {
             sun_color: Vec3::new(0.8, 0.4, 0.0),
             ..Lighting::default()
         };
-        assert!((l.water_light() - Vec3::new(0.6, 0.4, 0.2)).abs().max_element() < 1e-6);
+        assert!(
+            (l.water_light() - Vec3::new(0.6, 0.4, 0.2))
+                .abs()
+                .max_element()
+                < 1e-6
+        );
         // The ambient cube's +Z face wins when there is one.
         let mut cube = [Vec3::ZERO; 6];
         cube[4] = Vec3::splat(0.5);
@@ -373,9 +378,10 @@ mod tests {
     fn fog_counts_only_the_way_through_the_water() {
         let eye = Vec3::new(0.0, 0.0, -100.0);
         // A point under the surface: the whole way.
-        assert_eq!(distance_under_water(eye, Vec3::new(300.0, 0.0, -500.0), 0.0), {
-            eye.distance(Vec3::new(300.0, 0.0, -500.0))
-        });
+        assert_eq!(
+            distance_under_water(eye, Vec3::new(300.0, 0.0, -500.0), 0.0),
+            { eye.distance(Vec3::new(300.0, 0.0, -500.0)) }
+        );
         // Straight up through the surface 100 above the eye: only that.
         let up = distance_under_water(eye, Vec3::new(0.0, 0.0, 5000.0), 0.0);
         assert!((up - 100.0).abs() < 1e-3);

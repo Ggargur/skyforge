@@ -4,7 +4,7 @@
 
 use wgpu::util::DeviceExt;
 
-use crate::grade::ColorGrade;
+use crate::grade::{ColorGrade, GradeUniform};
 use crate::lights::ShadingSpace;
 
 /// WGSL of the grade pass.
@@ -93,8 +93,7 @@ impl GradePass {
         enc: &mut wgpu::CommandEncoder,
         target: &wgpu::TextureView,
         format: wgpu::TextureFormat,
-        space: ShadingSpace,
-        grade: &ColorGrade,
+        uniform: &GradeUniform,
     ) {
         let Some((frame, _, _)) = &self.frame else {
             return;
@@ -130,7 +129,7 @@ impl GradePass {
         let Some((pipeline, _)) = &self.pipeline else {
             return;
         };
-        queue.write_buffer(&self.uniform, 0, bytemuck::bytes_of(&grade.uniform(space)));
+        queue.write_buffer(&self.uniform, 0, bytemuck::bytes_of(uniform));
         let group = device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: Some("grade"),
             layout: &self.layout,
@@ -170,7 +169,6 @@ impl GradePass {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::grade::GradeUniform;
 
     #[test]
     fn grade_shader_parses_and_its_uniform_matches_the_rust_block() {

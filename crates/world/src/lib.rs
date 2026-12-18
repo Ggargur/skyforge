@@ -74,11 +74,11 @@ pub use exterior::{
     PARENT_USE_SKY_CELL, PARENT_USE_WATER, Quadrant, TextureLayer, Worldspace, grid_of,
     normalize_texture_path,
 };
+pub use image_space::ImageSpace;
 pub use index::{AssetProbe, ChildKind, RecordInfo, World, WorldStats};
 pub use scene::{
     CellLighting, CellScene, DoorLink, EnableParent, Instance, LightInstance, PRIMITIVE_PREFIX,
     RECORD_IS_MARKER, RefFlags, SkipReason, Skipped, Transform, is_primitive_model,
     normalize_model_path, rotation_matrix,
 };
-pub use image_space::ImageSpace;
 pub use water::{CellWater, Related, WaterType, water_height};

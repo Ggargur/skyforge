@@ -1487,8 +1487,7 @@ impl Renderer {
                 &mut enc,
                 final_target,
                 self.color_format,
-                self.space,
-                g,
+                &g.uniform(self.space),
             );
         }
         self.queue.submit([enc.finish()]);

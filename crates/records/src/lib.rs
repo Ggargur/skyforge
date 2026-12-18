@@ -95,6 +95,7 @@ pub use error::{DecodeError, ErrorKind, Result, StringsError};
 pub use field::{Bounds, Cursor, Effect, FormRef, Keywords, RecordBody, Unknown, emit_subrecords};
 pub use grass::Gras;
 pub use idle::{Furn, Idle};
+pub use imagespace::Imgs;
 pub use items::{
     Alch, Armo, Book, BookData, BookTeaches, Cont, Glob, Gmst, Ingr, Keym, Kywd, Ligh, Misc,
     RecordView, Slgm, Stat, Txst, Weap,
@@ -116,7 +117,6 @@ pub use sound::{
 };
 pub use strings::{LString, StringTable, StringTables, StringsFile, StringsKind};
 pub use vmad::{FragmentKind, Vmad};
-pub use imagespace::Imgs;
 pub use water::Watr;
 pub use weather::{Clmt, Spgd, Wthr};
 pub use world::{Achr, Cell, LockData, Refr};

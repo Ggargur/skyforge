@@ -151,7 +151,10 @@ mod tests {
     fn the_underwater_image_space_decodes() {
         let b = body(&[
             sub(b"EDID", b"UnderwaterImageSpace\0"),
-            sub(b"HNAM", &floats(&[35.0, 7.0, 0.6, 0.5, 1.0, 0.85, 0.45, 0.2, 7.0])),
+            sub(
+                b"HNAM",
+                &floats(&[35.0, 7.0, 0.6, 0.5, 1.0, 0.85, 0.45, 0.2, 7.0]),
+            ),
             sub(b"CNAM", &floats(&[0.8, 1.0, 1.0])),
             sub(b"TNAM", &floats(&[0.1, 0.482, 0.533, 0.518])),
             sub(b"DNAM", &floats(&[1.0, -50.0, 500.0, 18.0])),
@@ -162,7 +165,10 @@ mod tests {
         assert_eq!(i.cinematic.unwrap().saturation, 0.8);
         let t = i.tint.unwrap();
         assert_eq!((t.amount, t.color), (0.1, [0.482, 0.533, 0.518]));
-        assert_eq!(i.depth_of_field.unwrap(), [1.0, -50.0, 500.0, 18.0]);
+        assert_eq!(
+            i.depth_of_field.as_deref(),
+            Some(&[1.0, -50.0, 500.0, 18.0][..])
+        );
         assert_eq!(i.subrecords_raw(), b.data());
     }
 

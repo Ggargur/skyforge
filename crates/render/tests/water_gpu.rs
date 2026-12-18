@@ -267,7 +267,9 @@ fn under_water_the_frame_clears_to_the_fog_colour() {
         &FramePlan::default(),
         wgpu::Color::RED,
     );
-    let px = target.read_rgba8(&gpu.device, &gpu.queue).expect("readback");
+    let px = target
+        .read_rgba8(&gpu.device, &gpu.queue)
+        .expect("readback");
     let p = middle(px.as_chunks::<4>().0);
     eprintln!("cleared under water: {p:?}");
     assert!(p[2] > 200 && p[0] < 30, "not the fog colour: {p:?}");

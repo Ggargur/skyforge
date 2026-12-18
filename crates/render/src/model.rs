@@ -97,7 +97,7 @@ pub fn world_units_per_uv(
         return None;
     }
     let (mut world, mut uv_len) = (0.0f64, 0.0f64);
-    for t in indices.chunks_exact(3) {
+    for t in indices.as_chunks::<3>().0 {
         for (a, b) in [(t[0], t[1]), (t[1], t[2]), (t[2], t[0])] {
             let (a, b) = (usize::from(a), usize::from(b));
             let (Some(pa), Some(pb)) = (positions.get(a), positions.get(b)) else {
@@ -880,7 +880,10 @@ mod tests {
         water_flow_uvs(&mut m, &stream_shader(1));
         // 250 units per UV unit on both axes: the UVs are now in units.
         for (uv, want) in m.uvs.iter().zip([[0.0, 0.0], [250.0, 0.0], [0.0, 500.0]]) {
-            assert!((uv[0] - want[0]).abs() < 1.0 && (uv[1] - want[1]).abs() < 1.0, "{uv:?}");
+            assert!(
+                (uv[0] - want[0]).abs() < 1.0 && (uv[1] - want[1]).abs() < 1.0,
+                "{uv:?}"
+            );
         }
         assert!(m.colors.iter().all(|c| c[0] == WATER_FLOW_RED));
         // The vertex alpha (the bank fade) is untouched.
@@ -922,9 +925,15 @@ mod tests {
             Some(250.0)
         );
         let nan = vec![[f32::NAN, 0.0, 0.0]; 4];
-        assert_eq!(world_units_per_uv(&nan, &strip().uvs, &strip().indices), None);
+        assert_eq!(
+            world_units_per_uv(&nan, &strip().uvs, &strip().indices),
+            None
+        );
         let flat = vec![[0.5, 0.5]; 4];
-        assert_eq!(world_units_per_uv(&strip().positions, &flat, &strip().indices), None);
+        assert_eq!(
+            world_units_per_uv(&strip().positions, &flat, &strip().indices),
+            None
+        );
         let mut m = strip();
         m.uvs = flat;
         water_flow_uvs(&mut m, &stream_shader(1));

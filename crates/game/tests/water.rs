@@ -257,42 +257,42 @@ fn renders_water_and_terrain_views() {
             eye: Vec3::new(33300.0, -15500.0, -4560.0),
             heading: 43.0,
             pitch: -6.0,
-                under: None,
+            under: None,
         },
         View {
             name: "riverwood-river-bridge",
             eye: Vec3::new(23200.0, -40700.0, -150.0),
             heading: 42.0,
             pitch: -6.0,
-                under: None,
+            under: None,
         },
         View {
             name: "lake-ilinalta",
             eye: Vec3::new(-22500.0, -55300.0, 700.0),
             heading: 0.0,
             pitch: -8.0,
-                under: None,
+            under: None,
         },
         View {
             name: "tundra-road",
             eye: Vec3::new(15400.0, -13700.0, -4600.0),
             heading: 306.0,
             pitch: -25.0,
-                under: None,
+            under: None,
         },
         View {
             name: "tundra-rock-skirt",
             eye: Vec3::new(16371.0, -12343.0, -4500.0),
             heading: 45.0,
             pitch: -25.0,
-                under: None,
+            under: None,
         },
         View {
             name: "tundra-stream-bend",
             eye: Vec3::new(13053.0, -7164.0, -4500.0),
             heading: 45.0,
             pitch: -25.0,
-                under: None,
+            under: None,
         },
     ];
     let pick = std::env::var("VIEWS").ok();
@@ -710,7 +710,10 @@ fn renders_riverwood_river_from_under_water() {
     // and blue over red, and unlike the view from above.
     for (name, px) in [("level", level), ("up", up), ("down", down)] {
         let m = mean_color(px);
-        assert!(m[1] > m[0] && m[2] > m[0] * 0.8, "{name}: {m:?} is not water coloured");
+        assert!(
+            m[1] > m[0] && m[2] > m[0] * 0.8,
+            "{name}: {m:?} is not water coloured"
+        );
         assert!(
             (0..3).map(|k| (m[k] - a[k]).abs()).sum::<f32>() > 20.0,
             "{name}: {m:?} looks like the view from above {a:?}"
@@ -718,16 +721,10 @@ fn renders_riverwood_river_from_under_water() {
     }
     // Looking level the far end of the view is fully fogged: the frame is
     // a (nearly) flat colour toward the horizon.
-    let top_row: Vec<&[u8]> = level
-        .chunks_exact(SIZE.0 as usize * 4)
-        .take(8)
-        .collect();
-    let first = [top_row[0][0], top_row[0][1], top_row[0][2]];
+    let top = &level.as_chunks::<4>().0[..8 * SIZE.0 as usize];
     assert!(
-        top_row
-            .iter()
-            .all(|r| r.as_chunks::<4>().0.iter().all(|p| (0..3)
-                .all(|k| p[k].abs_diff(first[k]) < 40))),
+        top.iter()
+            .all(|p| (0..3).all(|k| p[k].abs_diff(top[0][k]) < 40)),
         "the far end of a level view is not fog coloured"
     );
     // From below at a grazing angle the surface mirrors the fogged depths
@@ -755,7 +752,9 @@ fn water_types_carry_the_under_water_fog_and_image_space() {
     let default = find("DefaultWater");
     let f = default.under_fog;
     assert_eq!((f.amount, f.near, f.far), (0.9, -500.0, 1600.0));
-    let g = default.image_space.expect("DefaultWater has an image space");
+    let g = default
+        .image_space
+        .expect("DefaultWater has an image space");
     assert_eq!((g.saturation, g.brightness, g.contrast), (0.8, 1.0, 1.0));
     assert!((g.tint_amount - 0.1).abs() < 1e-6);
     assert!((g.tint.y - 0.53333336).abs() < 1e-6);

@@ -436,9 +436,7 @@ impl WaterPass {
 fn plane_over<T>(planes: impl Iterator<Item = (Vec2, Vec2, f32, T)>, eye: Vec3) -> Option<T> {
     planes
         .filter(|(min, max, height, _)| {
-            eye.z < *height
-                && (min.x..=max.x).contains(&eye.x)
-                && (min.y..=max.y).contains(&eye.y)
+            eye.z < *height && (min.x..=max.x).contains(&eye.x) && (min.y..=max.y).contains(&eye.y)
         })
         .min_by(|a, b| a.2.total_cmp(&b.2))
         .map(|p| p.3)
@@ -843,7 +841,7 @@ mod tests {
     #[test]
     fn the_eye_is_under_the_lowest_plane_over_it() {
         let v = Vec2::new;
-        let planes = vec![
+        let planes = [
             (v(0.0, 0.0), v(100.0, 100.0), 50.0, "high"),
             (v(0.0, 0.0), v(100.0, 100.0), 20.0, "low"),
             (v(200.0, 0.0), v(300.0, 100.0), 90.0, "beside"),

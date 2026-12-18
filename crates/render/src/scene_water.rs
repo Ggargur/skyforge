@@ -87,7 +87,7 @@ impl Scene {
         if self.water.used.insert(id)
             && let Some(style) = self.water.types.get(&id)
         {
-            for t in noise_paths(&style) {
+            for t in noise_paths(style) {
                 self.textures.request(t);
             }
         }
