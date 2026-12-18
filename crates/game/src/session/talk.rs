@@ -114,6 +114,12 @@ pub fn out_of_range(player: Vec3, speaker: Vec3) -> bool {
     player.distance(speaker) > TALK_RANGE
 }
 
+/// Whether a speaker's line is cut: the actor is dead, or the runtime no
+/// longer places it (its cell went).
+pub fn speaker_gone(position: Option<[f32; 3]>, dead: bool) -> bool {
+    position.is_none() || dead
+}
+
 /// The subtitle of a scripted line: the speaker's name, then the text.
 /// TODO(unverified): the original's format.
 pub fn subtitle_text(name: &str, text: &str) -> String {
@@ -195,6 +201,28 @@ impl<A: AudioOut> Session<A> {
         for k in std::mem::take(&mut self.face_keys) {
             scene.set_actor_face(&k, None);
             scene.set_actor_look(&k, None);
+        }
+    }
+
+    /// Ends every line scripts have actors say, for good: the voices cut,
+    /// the end fragment of the line being said run and the scripts that
+    /// waited for them woken (the player died; a load leaves them to its
+    /// snapshot instead, see `end_talk`).
+    pub(super) fn finish_scripted(&mut self) {
+        let Some(rt) = self.scripts.as_mut().and_then(|s| s.host.runtime_mut()) else {
+            return;
+        };
+        for mut s in std::mem::take(&mut self.scripted) {
+            if let (Some(audio), Some(v)) = (self.audio.as_mut(), s.voice.take()) {
+                audio.stop_speech(v);
+            }
+            s.conversation.abort();
+            for step in s.conversation.update(0.0) {
+                if let Step::Ended(line) = step {
+                    rt.dialogue_line_ended(&line);
+                }
+            }
+            rt.say_finished(s.id);
         }
     }
 
@@ -282,9 +310,9 @@ impl<A: AudioOut> Session<A> {
                     s.conversation.voice_failed();
                 }
             }
-            // A speaker the runtime no longer places (its cell went) says
-            // no more.
-            if mouth.is_none() {
+            // A speaker the runtime no longer places (its cell went) or
+            // that died says no more.
+            if speaker_gone(rt.position(s.speaker), rt.is_dead(s.speaker)) {
                 s.conversation.abort();
             }
             for step in s.conversation.update(dt) {
@@ -398,13 +426,21 @@ impl<A: AudioOut> Session<A> {
         };
         // Walking away (or out of the space) ends it without a goodbye.
         let feet = self.camera.position - Vec3::Z * EYE_HEIGHT;
+        let died = rt.is_dead(speaker);
         let away = self.travel.current() != talk.space
             || rt
                 .position(speaker)
                 .is_some_and(|at| out_of_range(feet, Vec3::from(at)));
-        if away {
+        if away || died {
             if !talk.conversation.is_leaving() {
-                eprintln!("dialogue: the player walked away");
+                eprintln!(
+                    "dialogue: {}",
+                    if died {
+                        "the speaker died"
+                    } else {
+                        "the player walked away"
+                    }
+                );
             }
             talk.choices.clear();
             menu.set_topics(&[]);
@@ -573,6 +609,13 @@ mod tests {
             Vec3::new(100.0, 0.0, TALK_RANGE + 1.0),
             speaker
         ));
+    }
+
+    #[test]
+    fn a_dead_or_unplaced_speaker_is_gone() {
+        assert!(!speaker_gone(Some([0.0; 3]), false));
+        assert!(speaker_gone(Some([0.0; 3]), true));
+        assert!(speaker_gone(None, false));
     }
 
     #[test]

@@ -976,7 +976,9 @@ impl<A: AudioOut> Session<A> {
         self.update_ai(dt, scene);
         self.update_player_body(dt, scene);
         if self.turn.is_dead() {
-            // The dead neither talk nor start to.
+            // The dead neither talk nor start to; the scripts waiting for
+            // a line go on.
+            self.finish_scripted();
             self.end_talk(scene);
             self.talk_request = None;
             self.activate = None;

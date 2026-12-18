@@ -92,7 +92,8 @@ impl LipFrame {
 
 /// Expands the zero-run compression of `body` to `size` bytes.
 fn expand(body: &[u8], size: usize) -> Result<Vec<u8>> {
-    let mut out = Vec::with_capacity(size);
+    // A body byte stands for at most 21845 bytes (a 3-byte run of 65535).
+    let mut out = Vec::with_capacity(size.min(body.len().saturating_mul(21845)));
     let mut i = 0;
     while i < body.len() {
         if body[i] == 0 {
@@ -135,7 +136,11 @@ impl Lip {
             .checked_sub(16)
             .filter(|s| (12..(64 << 20)).contains(s))
             .ok_or(AudioError::Format("lip size out of range"))?;
-        let body = expand(&b[12..], size)?;
+        let body = expand(
+            b.get(12..)
+                .ok_or(AudioError::Format("lip header cut off"))?,
+            size,
+        )?;
         let at = |i: usize| u32::from_le_bytes([body[i], body[i + 1], body[i + 2], body[i + 3]]);
         let frames = at(0) as usize;
         let first_frame = at(4) as i32;
@@ -162,7 +167,8 @@ impl Lip {
 
     /// Seconds the animation covers.
     pub fn duration(&self) -> f32 {
-        (self.first_frame + self.frames as i32).max(0) as f32 / FPS
+        let end = i64::from(self.first_frame) + self.frames as i64;
+        end.max(0) as f32 / FPS
     }
 
     fn row(&self, i: usize) -> &[f32] {
@@ -307,5 +313,34 @@ mod tests {
         let mut h = file(0, &[row(&[])]);
         h[4..8].copy_from_slice(&u32::MAX.to_le_bytes());
         assert!(Lip::parse(&h).is_err());
+    }
+
+    #[test]
+    fn a_header_of_eight_to_eleven_bytes_is_an_error_not_a_panic() {
+        let full = file(0, &[row(&[(0, 1.0)])]);
+        for len in 0..=12 {
+            assert!(Lip::parse(&full[..len]).is_err(), "{len} bytes");
+        }
+        // The size word is valid but the body is missing.
+        let mut h = Vec::new();
+        h.extend(1u32.to_le_bytes());
+        h.extend(100u32.to_le_bytes());
+        for extra in 0..=3 {
+            let mut b = h.clone();
+            b.extend(vec![0u8; extra]);
+            assert!(Lip::parse(&b).is_err(), "{} bytes", 8 + extra);
+        }
+    }
+
+    #[test]
+    fn a_hostile_first_frame_does_not_overflow_the_duration() {
+        let mut body = Vec::new();
+        body.extend(1u32.to_le_bytes());
+        body.extend(i32::MAX.to_le_bytes());
+        body.extend(16u32.to_le_bytes());
+        body.extend([0x3fu8; SLOTS * 4]);
+        let lip = Lip::parse(&compress(&body, 13)).unwrap();
+        assert!(lip.duration() > 0.0);
+        let _ = lip.sample(0.0);
     }
 }

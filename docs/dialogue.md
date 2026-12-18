@@ -35,7 +35,10 @@ runs. A vendor's barter line (`ShowBarterMenu` in its fragment) opens the barter
   (`Ai::talk`), turns to the player, and its head follows the player's eyes (limited in
   yaw and pitch, plus the lip file's head angles).
 - **Leaving.** Walking more than `TALK_RANGE` away, or into another space, cuts the line
-  and ends the conversation without a goodbye. Death and loading end it too.
+  and ends the conversation without a goodbye. The speaker's death does the same (its
+  line is cut, its end fragment runs, the menu closes and its face and head are let go);
+  a scripted line of a dead speaker ends the same way. The player's death ends both kinds,
+  and the scripts waiting for a line go on; a load drops them for its snapshot to wake.
 - **`ObjectReference.Say`** is latent: the script waits until the line has been played
   (its end fragment runs, then the call returns). A topic without a valid response
   returns at once. Waiting scripts are saved in the `RUNT` section and go on after a load.
@@ -49,10 +52,10 @@ runs. A vendor's barter line (`ShowBarterMenu` in its fragment) opens the barter
   the speaker (`GetIsSex`, `GetIsID`, `GetIsVoiceType`). Those responses are skipped
   afterwards; everything else is still evaluated live, so a stage change still changes
   the answer. 64 speakers are kept; a load clears them. A greeting only looks at
-the blocking branches (not all 1400 top-level topics of a full load order). Measured
-in a release build over the masters and every Creation Club plugin, 60 speakers:
-greeting and topic list take a median 4.6 ms cold and 2.3 ms after the first
-change, preparing a median 0.4 ms (worst 1.5 ms).
+  the blocking branches (not all 1400 top-level topics of a full load order). Measured
+  in a release build over the masters and every Creation Club plugin, 60 speakers:
+  greeting and topic list take a median 4.6 ms cold and 2.3 ms once the speaker is
+  prepared, preparing a median 0.4 ms (worst 1.5 ms).
 
 Choices not confirmed by a public source (`TODO(unverified)` in the code): the talk range
 (400 units), the subtitle range, the "Name: text" format, `bGeneralSubtitles` always on,
