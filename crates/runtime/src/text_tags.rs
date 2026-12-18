@@ -30,8 +30,8 @@ const MAX_TAG: usize = 96;
 const MAX_TAGS: usize = 64;
 
 /// `text` with every tag `replace` knows (it returns `None` for the
-/// others) replaced by what it returns. At most [`MAX_TAGS`] tags are
-/// looked at in a text and a tag is at most [`MAX_TAG`] bytes: past them
+/// others) replaced by what it returns. At most `MAX_TAGS` tags are
+/// looked at in a text and a tag is at most `MAX_TAG` bytes: past them
 /// the text is kept as written.
 pub fn expand(text: &str, replace: &mut dyn FnMut(&Tag<'_>) -> Option<String>) -> String {
     let mut out = String::with_capacity(text.len());

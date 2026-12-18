@@ -402,12 +402,12 @@ pub(crate) fn step(def: &SceneDef, p: &mut Playing, dt: f32, stage: &mut dyn Sta
         if held || !stage.passes(&ph.done) {
             return out;
         }
-        for i in 0..def.actions.len() {
-            if ends_here(i) {
-                if matches!(p.acts[i], Act::Package { .. }) {
+        for (i, act) in p.acts.iter_mut().enumerate() {
+            if def.actions.get(i).is_some_and(|a| a.end == p.phase) {
+                if matches!(act, Act::Package { .. }) {
                     out.push(Effect::LetGo { action: i });
                 }
-                p.acts[i] = Act::Done;
+                *act = Act::Done;
             }
         }
         out.extend(ph.on_done.iter().cloned().map(Effect::Fragment));
@@ -970,7 +970,7 @@ pub(crate) fn scene_is_action_complete(
 
 impl crate::Runtime {
     /// Starts scene `scene` (`force`: without looking at its conditions).
-    /// False when it does not play (see [`State::start_scene`]).
+    /// False when it does not play (see `State::start_scene`).
     pub fn start_scene(&mut self, scene: GlobalFormId, force: bool) -> bool {
         crate::natives::lock(&self.shared).start_scene(scene, force)
     }

@@ -118,11 +118,15 @@ fn timer(phase: u32, seconds: f32) -> Act {
 }
 
 /// A scene of `phases` (each with its start and completion conditions).
+/// The start and completion conditions of a phase.
+type Phase = (Vec<Vec<u8>>, Vec<Vec<u8>>);
+
+#[allow(clippy::too_many_arguments)]
 fn scene(
     id: u32,
     quest: u32,
     flags: u32,
-    phases: &[(Vec<Vec<u8>>, Vec<Vec<u8>>)],
+    phases: &[Phase],
     actors: &[u32],
     actions: &[Act],
     vmad_fragments: bool,
