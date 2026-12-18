@@ -238,6 +238,26 @@ fn an_explosion_reads_its_model_light_and_radius() {
 }
 
 #[test]
+fn dual_cast_data_reads_what_it_replaces_and_what_inherits_the_scale() {
+    // Frost Storm's (`FrostStormDualCastData`): only its projectile.
+    let mut d = vec![0u8; 24];
+    d[0..4].copy_from_slice(&0x2_01f2u32.to_le_bytes());
+    d[20..24].copy_from_slice(&dual_inherit::PROJECTILE.to_le_bytes());
+    let b = body(&rec(
+        b"DUAL",
+        0x1c,
+        &[sub(b"EDID", b"FrostStormDualCastData\0"), sub(b"DATA", &d)],
+    ));
+    let r = Dual::decode(b, false).unwrap();
+    assert_eq!(r.projectile, FormRef(0x2_01f2));
+    assert_eq!(r.explosion, FormRef(0));
+    assert_eq!(r.inherit_scale, 2);
+    // A `DATA` of another size is refused.
+    let bad = body(&rec(b"DUAL", 0x1c, &[sub(b"DATA", &d[..20])]));
+    assert!(Dual::decode(bad, false).is_err());
+}
+
+#[test]
 fn an_addon_node_reads_its_model_and_index() {
     let b = body(&rec(
         b"ADDN",

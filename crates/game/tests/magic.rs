@@ -20,6 +20,7 @@ use sky_runtime::magic::{Cast, FEET, HAND_LEFT, HAND_RIGHT};
 use sky_world::World;
 use sky_world::actors::{ActorRecords, EquippedWeapon, Form};
 use sky_world::magic_fixture as mx;
+use sky_world::perk_fixture as px;
 use sky_world::testutil::{self as fx, doors_plugin, world_of};
 
 const DT: f32 = 1.0 / 60.0;
@@ -95,6 +96,7 @@ fn plugin() -> Vec<u8> {
             &[mx::effect(mx::FIRE_EFFECT, 30.0, 10, 0, &[])],
         ),
     ));
+    f.extend(sky_world::perk_fixture::dual_casting_group());
     f
 }
 
@@ -1216,4 +1218,151 @@ fn a_scroll_in_the_hand_is_read_like_a_spell_and_used_up() {
     assert_eq!(a.rt.equipped_spell(player, HAND_RIGHT), None);
     blows.extend(a.run(3.0, |_, _| false));
     assert_eq!(spells(&blows).len(), 2, "both flew to the innkeeper");
+}
+
+// ------------------------------------------------------------ dual casting
+
+impl Arena {
+    /// Both hands charge `spell`; `perk` the player has the school's dual
+    /// casting perk.
+    fn both_hands(&mut self, spell: u32, perk: bool) {
+        let player = self.rt.player();
+        if perk {
+            self.rt
+                .add_perk(player, GlobalFormId::new(1, px::DESTRUCTION_DUAL_CASTING));
+        }
+        self.spell(HAND_LEFT, spell);
+        self.spell(HAND_RIGHT, spell);
+        for h in [HAND_LEFT, HAND_RIGHT] {
+            self.driver.combat.player_cast(&self.rt, h).expect("cast");
+        }
+    }
+}
+
+#[test]
+fn two_hands_with_the_same_spell_and_the_perk_cast_it_once_for_more() {
+    let mut a = arena(bare, Vec3::new(1200.0, 0.0, 0.0));
+    let player = a.rt.player();
+    a.tick();
+    let item = a.rt.magic_item(id(mx::FIREBOLT)).expect("firebolt");
+    let single = a.rt.spell_cost(player, &item);
+    a.both_hands(mx::FIREBOLT, true);
+    let dual = a.driver.combat.player_dual(&a.rt).expect("a dual cast");
+    assert!(dual.dual_cast);
+    a.run(0.55, |_, _| false);
+    let report = a.release(HAND_LEFT).expect("goes");
+    assert!(report.dual);
+    close(report.cost, single * 2.8);
+    close(a.av(player, "Magicka"), 200.0 - single * 2.8);
+    // One bolt, not two, and the other hand's cast went with it.
+    assert_eq!(a.driver.combat.arrows().len(), 1);
+    assert_eq!(a.driver.combat.player_casting(HAND_RIGHT), None);
+    assert_eq!(a.release(HAND_RIGHT), Err(NoCast::NotCasting));
+    // It flies as the dual data says, and hits 2.2 times as hard.
+    close(
+        a.driver.combat.arrows()[0].velocity.length(),
+        mx::DUAL_BOLT_SPEED,
+    );
+    let blows = a.run(2.0, |_, b| !b.is_empty());
+    close(spells(&blows)[0].damage, 25.0 * 2.2);
+}
+
+#[test]
+fn without_the_perk_two_hands_cast_twice() {
+    let mut a = arena(bare, Vec3::new(1200.0, 0.0, 0.0));
+    let player = a.rt.player();
+    a.tick();
+    let item = a.rt.magic_item(id(mx::FIREBOLT)).expect("firebolt");
+    let single = a.rt.spell_cost(player, &item);
+    a.both_hands(mx::FIREBOLT, false);
+    assert!(a.driver.combat.player_dual(&a.rt).is_none());
+    a.run(0.55, |_, _| false);
+    for h in [HAND_RIGHT, HAND_LEFT] {
+        let r = a.release(h).expect("goes");
+        assert!(!r.dual);
+        close(r.cost, single);
+    }
+    assert_eq!(a.driver.combat.arrows().len(), 2);
+    close(a.av(player, "Magicka"), 200.0 - single * 2.0);
+}
+
+#[test]
+fn a_dual_cast_is_for_two_hands_of_one_spell_not_a_marked_one() {
+    let mut a = arena(bare, Vec3::new(1200.0, 0.0, 0.0));
+    a.tick();
+    // Two different spells.
+    let player = a.rt.player();
+    a.rt.add_perk(player, GlobalFormId::new(1, px::DESTRUCTION_DUAL_CASTING));
+    a.spell(HAND_LEFT, mx::FIREBALL);
+    a.spell(HAND_RIGHT, mx::FIREBOLT);
+    for h in [HAND_LEFT, HAND_RIGHT] {
+        a.driver.combat.player_cast(&a.rt, h).expect("cast");
+    }
+    assert!(a.driver.combat.player_dual(&a.rt).is_none());
+    let _ = (a.release(HAND_LEFT), a.release(HAND_RIGHT));
+    // One hand only.
+    a.spell(HAND_LEFT, mx::FIREBOLT);
+    a.driver
+        .combat
+        .player_cast(&a.rt, HAND_RIGHT)
+        .expect("cast");
+    assert!(a.driver.combat.player_dual(&a.rt).is_none());
+    let _ = (a.release(HAND_LEFT), a.release(HAND_RIGHT));
+    // A spell marked "no dual cast".
+    a.spell(HAND_LEFT, mx::FIREBOLT_NO_DUAL);
+    a.spell(HAND_RIGHT, mx::FIREBOLT_NO_DUAL);
+    for h in [HAND_LEFT, HAND_RIGHT] {
+        a.driver.combat.player_cast(&a.rt, h).expect("cast");
+    }
+    assert!(a.driver.combat.player_dual(&a.rt).is_none());
+}
+
+#[test]
+fn a_dual_cast_needs_the_magicka_of_its_dearer_cost() {
+    let mut a = arena(bare, Vec3::new(1200.0, 0.0, 0.0));
+    let player = a.rt.player();
+    a.tick();
+    a.both_hands(mx::FIREBOLT, true);
+    a.rt.set_actor_value(player, "MagickaRate", 0.0);
+    // Enough for one cast (41), not for two hands (2.8 times that).
+    a.have(player, "Magicka", 100.0);
+    a.run(0.55, |_, _| false);
+    assert_eq!(a.release(HAND_RIGHT), Err(NoCast::NoMagicka));
+    assert!(a.driver.combat.arrows().is_empty());
+    assert_eq!(
+        a.driver.combat.player_casting(HAND_LEFT),
+        None,
+        "both let go"
+    );
+}
+
+#[test]
+fn a_dual_stream_is_one_stronger_stream_paid_dearer() {
+    // Flames: 8 a second at 300 units.
+    let burn = |dual: bool| {
+        let mut a = arena(bare, Vec3::new(300.0, 0.0, 0.0));
+        let player = a.rt.player();
+        a.tick();
+        a.rt.set_actor_value(player, "MagickaRate", 0.0);
+        if dual {
+            a.both_hands(mx::FLAMES, true);
+        } else {
+            a.spell(HAND_LEFT, mx::FLAMES);
+            a.driver.combat.player_cast(&a.rt, HAND_LEFT).expect("cast");
+        }
+        a.run(1.0, |_, _| false);
+        let report = a.release(HAND_LEFT).expect("ends");
+        assert_eq!(report.dual, dual);
+        (
+            500.0 - a.av(a.npc, "Health"),
+            200.0 - a.av(player, "Magicka"),
+        )
+    };
+    let ((one, paid_one), (two, paid_two)) = (burn(false), burn(true));
+    assert!(one > 0.0 && paid_one > 0.0);
+    assert!((two / one - 2.2).abs() < 0.05, "{one} {two}");
+    assert!(
+        (paid_two / paid_one - 2.8).abs() < 0.05,
+        "{paid_one} {paid_two}"
+    );
 }

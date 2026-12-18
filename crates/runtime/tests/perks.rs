@@ -185,6 +185,81 @@ fn the_novice_perk_halves_its_spells_cost() {
 }
 
 #[test]
+fn dual_casting_is_for_the_spells_of_the_perks_school() {
+    let (mut rt, _) = booted();
+    let player = rt.player();
+    let bolt = rt.magic_item(pk(mx::FIREBOLT)).expect("spell");
+    let heal = rt.magic_item(pk(mx::HEALING)).expect("spell");
+    let no_dual = rt.magic_item(pk(mx::FIREBOLT_NO_DUAL)).expect("spell");
+    // Without the perk nothing is dual cast.
+    assert!(!rt.dual_cast_item(player, &bolt).is_some());
+    rt.add_perk(player, pk(px::DESTRUCTION_DUAL_CASTING));
+    let dual = rt.dual_cast_item(player, &bolt).expect("a dual cast");
+    assert!(dual.dual_cast && !bolt.dual_cast);
+    assert_eq!(dual.id, bolt.id, "the same spell: its effects replace");
+    // Not another school's spell, a spell marked "no dual cast", nor a
+    // dual cast again; and not for someone without the perk.
+    assert!(rt.dual_cast_item(player, &heal).is_none());
+    assert!(rt.dual_cast_item(player, &no_dual).is_none());
+    assert!(rt.dual_cast_item(player, &dual).is_none());
+    assert!(rt.dual_cast_item(gid(GUARD), &bolt).is_none());
+    // Taking the perk away takes it away.
+    rt.remove_perk(player, pk(px::DESTRUCTION_DUAL_CASTING));
+    assert!(rt.dual_cast_item(player, &bolt).is_none());
+}
+
+/// The settings' values (`fMagicDualCastingEffectivenessBase` 2.2, cost
+/// 2.8, time 1): magnitude, cost, what the dual cast data replaces and
+/// the scale.
+#[test]
+fn a_dual_cast_is_stronger_costs_more_and_flies_as_its_dual_data_says() {
+    let (mut rt, _) = booted();
+    let player = rt.player();
+    rt.add_perk(player, pk(px::DESTRUCTION_DUAL_CASTING));
+    let bolt = rt.magic_item(pk(mx::FIREBOLT)).expect("spell");
+    let dual = rt.dual_cast_item(player, &bolt).expect("a dual cast");
+    assert!(near(
+        dual.effects[0].magnitude,
+        bolt.effects[0].magnitude * 2.2
+    ));
+    assert!(near(dual.charge_time, bolt.charge_time));
+    let (one, two) = (rt.spell_cost(player, &bolt), rt.spell_cost(player, &dual));
+    assert!(one > 0.0 && near(two, one * 2.8), "{one} {two}");
+    // The effect's own projectile, and the dual data's.
+    assert_eq!(bolt.projectile(), Some(pk(mx::BOLT_PROJECTILE)));
+    assert_eq!(dual.projectile(), Some(pk(mx::DUAL_BOLT_PROJECTILE)));
+    assert_eq!(bolt.effects[0].def.projectile_scale, 1.0);
+    // The scale is the effect's, for what the data says inherits it (the
+    // projectile, not the explosion).
+    assert_eq!(dual.effects[0].def.projectile_scale, mx::DUAL_SCALE);
+    assert_eq!(dual.effects[0].def.explosion_scale, 1.0);
+    // The variant is kept: asking again gives the same one.
+    let again = rt.dual_cast_item(player, &bolt).expect("a dual cast");
+    assert!(Arc::ptr_eq(&dual, &again));
+}
+
+#[test]
+fn a_dual_cast_deals_the_stronger_magnitude() {
+    let (mut rt, _) = booted();
+    let (player, npc) = (rt.player(), gid(GUARD));
+    rt.add_perk(player, pk(px::DESTRUCTION_DUAL_CASTING));
+    let bolt = rt.magic_item(pk(mx::FIREBOLT)).expect("spell");
+    let dual = rt.dual_cast_item(player, &bolt).expect("a dual cast");
+    let hit = |rt: &mut Runtime, item: &Arc<sky_runtime::magic::MagicItem>| {
+        rt.apply_magic(sky_runtime::magic::Cast {
+            item,
+            target: npc,
+            caster: Some(player),
+            seconds: None,
+            splash: false,
+        })
+        .raw
+    };
+    let (one, two) = (hit(&mut rt, &bolt), hit(&mut rt, &dual));
+    assert!(one > 0.0 && near(two, one * 2.2), "{one} {two}");
+}
+
+#[test]
 fn an_ability_perk_gives_and_takes_its_spell() {
     let (mut rt, _) = booted();
     let npc = gid(GUARD);

@@ -137,6 +137,9 @@ pub struct CastReport {
     pub cost: f32,
     /// A concentration spell let go: the seconds it was held.
     pub stream: Option<f32>,
+    /// Both hands cast it at once ([`Combat::player_dual`]): the other
+    /// hand's cast went with this one.
+    pub dual: bool,
 }
 
 /// Where a cast is paid from.
@@ -669,6 +672,20 @@ impl Combat {
         Ok(id)
     }
 
+    /// The dual cast the player's hands are making: both hold the same
+    /// spell (not a scroll or a staff) and the player's perks allow it to
+    /// be cast with both at once ([`Runtime::dual_cast_item`]). Without
+    /// the perk, two hands holding one spell cast it twice.
+    pub fn player_dual(&self, rt: &Runtime) -> Option<Arc<MagicItem>> {
+        let [Some(l), Some(r)] = &self.spells.player else {
+            return None;
+        };
+        if l.item.id != r.item.id || l.purse != Purse::Magicka || r.purse != Purse::Magicka {
+            return None;
+        }
+        rt.dual_cast_item(rt.player(), &r.item)
+    }
+
     /// The player lets go of what it casts with `hand`: a fire-and-forget
     /// spell charged long enough goes now, from `from` along `dir`; a
     /// concentration spell ends.
@@ -685,12 +702,23 @@ impl Combat {
         hand: usize,
     ) -> Result<CastReport, NoCast> {
         let player = rt.player();
-        let c = self
+        // Both hands holding one spell let go of it together: one dual
+        // cast, the other hand's cast is this one's.
+        let dual = self.player_dual(rt);
+        let mut c = self
             .spells
             .player
             .get_mut(hand)
             .and_then(Option::take)
             .ok_or(NoCast::NotCasting)?;
+        if let Some(d) = &dual {
+            if let Some(other) = self.spells.player[1 - hand].take() {
+                c.held = c.held.min(other.held);
+                c.spent += other.spent;
+            }
+            c.item = Arc::clone(d);
+        }
+        let dual = dual.is_some();
         if rt.is_dead(player) {
             return Err(NoCast::Dead);
         }
@@ -699,6 +727,7 @@ impl Combat {
                 item: c.item.id,
                 cost: c.spent,
                 stream: Some(c.held),
+                dual,
             });
         }
         if c.held < c.item.charge_time {
@@ -744,6 +773,7 @@ impl Combat {
             item: c.item.id,
             cost,
             stream: None,
+            dual,
         })
     }
 
@@ -768,6 +798,9 @@ impl Combat {
         }
         let from = self.player_eye(feet);
         let dir = self.player_aim();
+        // Two hands on one stream make one dual stream, from the right
+        // hand, paid once.
+        let dual = self.player_dual(rt);
         for hand in [HAND_LEFT, HAND_RIGHT] {
             let Some(c) = &mut self.spells.player[hand] else {
                 continue;
@@ -776,13 +809,21 @@ impl Combat {
             if !c.item.concentration() || c.held < c.item.charge_time {
                 continue;
             }
-            let cost = cost_of(rt, player, &c.item, c.purse) * dt;
+            if dual.is_some() && hand == HAND_LEFT {
+                continue;
+            }
+            let item = dual.clone().unwrap_or_else(|| Arc::clone(&c.item));
+            let cost = cost_of(rt, player, &item, c.purse) * dt;
             if !pay(rt, player, c.purse, cost) {
+                // A dual stream that cannot be paid ends in both hands.
+                if dual.is_some() {
+                    self.spells.player = [None, None];
+                    return;
+                }
                 self.spells.player[hand] = None;
                 continue;
             }
             c.spent += cost;
-            let item = Arc::clone(&c.item);
             self.deliver(
                 ai,
                 scales,

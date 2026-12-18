@@ -16,6 +16,7 @@ pub const EP_MOD_SPELL_COST: u8 = 38;
 pub const EP_MOD_PERCENT_BLOCKED: u8 = 39;
 pub const EP_MOD_DETECTION_SNEAK_SKILL: u8 = 57;
 pub const EP_MOD_ARMOR_RATING: u8 = 85;
+pub const EP_CAN_DUAL_CAST_SPELL: u8 = 75;
 pub const FN_SET: u8 = 1;
 pub const FN_ADD: u8 = 2;
 pub const FN_MULTIPLY: u8 = 3;
@@ -25,6 +26,7 @@ pub const F_IS_WEAPON_SKILL_TYPE: u16 = 109;
 pub const F_HAS_PERK: u16 = 448;
 pub const F_HAS_KEYWORD: u16 = 560;
 pub const F_SPELL_HAS_CASTING_PERK: u16 = 713;
+pub const F_SPELL_HAS_SKILL: u16 = 696;
 
 pub const AV_ONE_HANDED: u32 = 6;
 pub const AV_ARCHERY: u32 = 8;
@@ -62,6 +64,10 @@ pub const FROSTY: u32 = 0x1A1A;
 /// adds 1 (by priority).
 pub const ODD: u32 = 0x1A1B;
 
+/// Destruction dual casting, as `DestructionDualCasting` has it: "can
+/// dual cast" for the spells of the school.
+pub const DESTRUCTION_DUAL_CASTING: u32 = 0x1A1C;
+
 /// [`mx::FLAMES`]' effect, with [`NOVICE`] as its casting perk.
 pub const NOVICE_FLAMES: u32 = 0x1A20;
 
@@ -74,6 +80,29 @@ pub const GUARD_FACTION: u32 = 0x1A31;
 /// Tracks crime with its own values, but ignores assault and murder
 /// (flags 0x80 and 0x100).
 pub const LAWLESS_FACTION: u32 = 0x1A32;
+
+/// The `PERK` group of [`DESTRUCTION_DUAL_CASTING`] alone.
+pub fn dual_casting_group() -> Vec<u8> {
+    group(*b"PERK", 0, &destruction_dual_casting())
+}
+
+fn destruction_dual_casting() -> Vec<u8> {
+    perk(
+        DESTRUCTION_DUAL_CASTING,
+        "DestructionDualCasting",
+        true,
+        &[entry(
+            EP_CAN_DUAL_CAST_SPELL,
+            FN_SET,
+            0,
+            1.0,
+            &[(
+                1,
+                ctda(false, 1.0, F_SPELL_HAS_SKILL, mx::AV_DESTRUCTION as u32),
+            )],
+        )],
+    )
+}
 
 /// A `CTDA` on the subject, joined to the next by OR when `or`.
 pub fn ctda(or: bool, value: f32, function: u16, p1: u32) -> Vec<u8> {
@@ -303,6 +332,7 @@ pub fn perk_groups(jail: Option<u32>) -> Vec<u8> {
                 &[entry(EP_MOD_DETECTION_SNEAK_SKILL, FN_ADD, 0, 20.0, &[])],
             ),
             perk(FROSTY, "Frosty", true, &[ability(mx::FROST_ABILITY)]),
+            destruction_dual_casting(),
             perk(
                 ODD,
                 "Odd",

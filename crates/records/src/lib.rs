@@ -110,7 +110,7 @@ pub use package::Pack;
 pub use perk::Perk;
 pub use quest::Qust;
 pub use ranged::{Ammo, Proj};
-pub use shout::{Addn, Arto, Efsh, Expl, Shou, Woop};
+pub use shout::{Addn, Arto, Dual, Efsh, Expl, Shou, Woop};
 pub use social::{Fact, Rela};
 pub use sound::{
     Aspc, Fstp, Fsts, Ipct, Ipds, Matt, Musc, Must, Regn, Revb, Snct, Sndr, Sopm, Soun,
@@ -231,6 +231,7 @@ typed! {
     Arto(Arto) = b"ARTO",
     Efsh(Efsh) = b"EFSH",
     Expl(Expl) = b"EXPL",
+    Dual(Dual) = b"DUAL",
     Addn(Addn) = b"ADDN",
     Imgs(Imgs) = b"IMGS",
 }

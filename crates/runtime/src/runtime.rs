@@ -1255,6 +1255,16 @@ impl Runtime {
         lock(&self.shared).magic_item(id)
     }
 
+    /// `item` as a dual cast by `caster` (both hands at once), when its
+    /// perks allow it ([`crate::magic::State::dual_cast_item`]).
+    pub fn dual_cast_item(
+        &self,
+        caster: GlobalFormId,
+        item: &Arc<crate::magic::MagicItem>,
+    ) -> Option<Arc<crate::magic::MagicItem>> {
+        lock(&self.shared).dual_cast_item(caster, item)
+    }
+
     /// A magic effect (`MGEF`).
     pub fn magic_effect(&self, id: GlobalFormId) -> Option<Arc<crate::magic::EffectDef>> {
         lock(&self.shared).magic_effect(id)

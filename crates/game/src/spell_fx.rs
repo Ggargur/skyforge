@@ -384,7 +384,15 @@ impl SpellFx {
     fn draw_missiles(&mut self, f: &FxFrame<'_, '_>, scene: &mut dyn SceneSink) {
         for a in f.combat.arrows() {
             if a.spell.is_some() && a.stuck.is_none() && !a.model.is_empty() {
-                scene.set_effect(a.id, &a.model, crate::live::arrow_transform(a), None);
+                // A dual cast's projectile is drawn at the dual casting
+                // scale where its data says so.
+                let scale = a
+                    .spell
+                    .as_ref()
+                    .and_then(|i| i.main_effect())
+                    .map_or(1.0, |e| e.def.projectile_scale);
+                let m = crate::live::arrow_transform(a) * Mat4::from_scale(Vec3::splat(scale));
+                scene.set_effect(a.id, &a.model, m, None);
                 self.missiles.insert(a.id);
             }
         }
@@ -431,7 +439,9 @@ impl SpellFx {
         self.count += 1;
         let key = fx_key(TAG_EXPLOSION, self.count, 0);
         if let Some(model) = &model {
-            scene.set_effect(key, model, Mat4::from_translation(at), None);
+            let scale = item.main_effect().map_or(1.0, |e| e.def.explosion_scale);
+            let m = Mat4::from_scale_rotation_translation(Vec3::splat(scale), Quat::IDENTITY, at);
+            scene.set_effect(key, model, m, None);
         }
         self.explosions.push(Explosion {
             key,

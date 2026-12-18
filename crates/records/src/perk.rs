@@ -80,6 +80,7 @@ pub mod entry_point {
     pub const APPLY_SNEAKING_SPELL: u8 = 69;
     pub const MOD_ARMOR_RATING: u8 = 85;
     pub const MOD_SOUL_GEM_RECHARGE: u8 = 49;
+    pub const CAN_DUAL_CAST_SPELL: u8 = 75;
     pub const MOD_ALCHEMY_EFFECTIVENESS: u8 = 66;
     pub const MOD_INITIAL_INGREDIENT_EFFECTS_LEARNED: u8 = 72;
     pub const PURIFY_ALCHEMY_INGREDIENTS: u8 = 73;
