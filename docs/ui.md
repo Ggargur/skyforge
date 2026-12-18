@@ -6,8 +6,10 @@ with Scaleform. Skyforge plays the same files with
 
 So far these menus run: the HUD, the message box, the dialogue menu (see
 [Dialogue](dialogue.md)), the inventory, container and barter menus (see
-[Items](items.md)), the book and lockpicking menus, and the crafting menu
-(see [Crafting](crafting.md)). The map, the magic menu and the rest are not done.
+[Items](items.md)), the book and lockpicking menus, the crafting menu
+(see [Crafting](crafting.md)), and the skills, level-up, training and tween
+menus (see [Progression](progression.md)). The map, the magic menu and the
+rest are not done.
 
 No Scaleform or Bethesda code is used. The menus' ActionScript interface names
 come from public sources: SkyUI's open-source AS2, the SKSE Scaleform docs,
@@ -174,6 +176,13 @@ call `addHealth`, `addMagicka` or `addStamina`; the arrows move the focus
 and Enter presses the focused button. The rules are in
 [Progression](progression.md).
 
+`trainingmenu.swf` (`sky_ui::training_menu`) is filled through the text fields of its
+card and `SkillMeter.SetPercent`; its buttons call `Train` and `Exit`. The movie reads no
+keys, so the game presses its buttons for E and Escape. `tweenmenu.swf`
+(`sky_ui::tween_menu`) takes the arrow keys itself; the game starts it with
+`StartOpenMenuAnim`, hides and shows it (`HideMenu`, `ShowMenu`) around the menu an entry
+opens and reads `HighlightMenu`, `OpenHighlightedMenu` and `CloseMenu`.
+
 The HUD's skill-increase notification goes through
 `QuestUpdateBaseInstance.ShowNotification` with the skill type and the
 level meter's start and end, as the game sends it.
@@ -181,9 +190,9 @@ level meter's start and end, as the game sends it.
 ## Input routing
 
 An open message box takes the keys it knows and the mouse, then the
-level-up menu, the skills menu, an open book
+level-up menu, the skills menu, the training menu, an open book
 (the keys only), the lockpicking menu, the crafting menu, an open item menu,
-then the dialogue menu. Other keys are dropped, and movement and look
+the tween menu, then the dialogue menu. Other keys are dropped, and movement and look
 input are reset.
 
 A key a menu took stays out of the game until it is released, so holding

@@ -69,8 +69,9 @@ A vendor's barter line, a trainer's, a smith's: each is a topic whose response i
 (its hours and its place; [Items](items.md#barter)). The barter line's fragment runs
 `ShowBarterMenu`, which opens the barter menu with the vendor's merchant chest. Outside the
 hours, or away from the shop, the topic is not in the list. The training, repair and recharge
-topics are the same condition; the menus they open are not done (a trainer's topic is listed
-and its fragment runs, nothing opens).
+topics are the same condition. A trainer's fragment runs `Game.ShowTrainingMenu`, which opens
+the training menu ([Progression](progression.md#trainers)); the repair and recharge menus are
+not done (the topic is listed and its fragment runs, nothing opens).
 
 ## Speech attempts
 
@@ -117,4 +118,4 @@ them is not said): `GetMapMarkerVisible` (no map markers are modelled), `IsWeapo
 `IsSneaking` as the draw and the sneak state of an actor, `GetTrespassWarningLevel` and the
 others the real-data test prints.
 
-Not done: ambient hellos and idle chatter, scenes, the training menu, text tags (#219).
+Not done: ambient hellos and idle chatter, scenes, text tags (#219).

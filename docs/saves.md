@@ -56,7 +56,9 @@ dropped and reported.
   holds (section `INVT`) but restarts every restock clock, and has no
   experience; see [Items](items.md#barter);
 - progression: the player's level, experience and perk points, and the
-  levels kept by encounter zones and leveled references (section `PROG`);
+  levels kept by encounter zones and leveled references, the trainings
+  taken at this level and the times each skill was made legendary
+  (section `PROG`; a save from before the last two loads with 0 and none);
   a save without it loads at level 1 with nothing kept; see
   [Progression](progression.md);
 - cell resets: the game hour each cell the player left was left at and
