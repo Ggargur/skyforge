@@ -191,17 +191,28 @@ impl<A: AudioOut> Session<A> {
         });
         if stale && let Some(names) = &self.names {
             self.prompt_view = Some((view.0, view.1, view.2, Instant::now()));
-            let prompt = sc
-                .host
-                .prompt_with(
-                    self.camera.position,
-                    self.camera.forward(),
-                    scene,
-                    collision,
-                    &self.world,
-                    names,
-                )
-                .map(|p| p.1);
+            let target = sc.host.prompt_with(
+                self.camera.position,
+                self.camera.forward(),
+                scene,
+                collision,
+                &self.world,
+                names,
+            );
+            let target_id = target.as_ref().map(|p| p.0);
+            let prompt = target.map(|p| p.1);
+            // An actor the crosshair lands on has what its conversation
+            // reads built now (its dialogue, its face's morph files), not
+            // in the frame it is activated.
+            if target_id != self.prepared_talk {
+                self.prepared_talk = target_id;
+                if let Some(id) = target_id
+                    && let Some(rt) = sc.host.runtime_mut()
+                {
+                    rt.dialogue_prepare(id);
+                    scene.warm_actor_face(&crate::adapt::actor_key(id));
+                }
+            }
             if prompt != self.prompt {
                 if let Some(p) = &prompt {
                     eprintln!("crosshair: {p}");

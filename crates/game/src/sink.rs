@@ -10,8 +10,8 @@ use std::sync::Arc;
 use glam::{Mat4, Vec3};
 use sky_render::terrain::TerrainMesh;
 use sky_render::{
-    Aabb, BonePose, ClipMix, GrassMesh, Instance, Model, PickMesh, PrecipitationFrame, Renderer,
-    Scene, SkyFrame, TextureUpload, WaterPlane, WaterStyle,
+    Aabb, BonePose, ClipMix, FaceExpression, GrassMesh, HeadLook, Instance, Model, PickMesh,
+    PrecipitationFrame, Renderer, Scene, SkyFrame, TextureUpload, WaterPlane, WaterStyle,
 };
 
 use sky_render::lod::{Grid, LodMesh};
@@ -101,6 +101,18 @@ pub trait SceneSink {
     /// Moves the actor `key`'s severed head (its node to world), or
     /// (`None`) stops drawing it. Nothing by default.
     fn set_severed_head(&mut self, _key: &str, _world: Option<Mat4>) {}
+
+    /// Moves the face of the actor `key` (`None`: back to rest), see
+    /// [`sky_render::Scene::set_actor_face`]. Nothing by default.
+    fn set_actor_face(&mut self, _key: &str, _face: Option<FaceExpression>) {}
+
+    /// Turns the head of the actor `key` (`None`: lets it go), see
+    /// [`sky_render::Scene::set_actor_look`]. Nothing by default.
+    fn set_actor_look(&mut self, _key: &str, _look: Option<HeadLook>) {}
+
+    /// Reads the morph files of the actor `key`'s face ahead of its first
+    /// [`SceneSink::set_actor_face`]. Nothing by default.
+    fn warm_actor_face(&mut self, _key: &str) {}
 
     /// Turns the collision of the reference `key` on or off (a door's
     /// follows its open state). Nothing by default.
@@ -365,6 +377,18 @@ impl SceneSink for Scene {
         Scene::set_severed_head(self, key, world);
     }
 
+    fn set_actor_face(&mut self, key: &str, face: Option<FaceExpression>) {
+        Scene::set_actor_face(self, key, face);
+    }
+
+    fn set_actor_look(&mut self, key: &str, look: Option<HeadLook>) {
+        Scene::set_actor_look(self, key, look);
+    }
+
+    fn warm_actor_face(&mut self, key: &str) {
+        Scene::warm_actor_face(self, key);
+    }
+
     fn set_actor_motion(&mut self, key: &str, transform: Mat4, pose: Option<ClipMix>) {
         Scene::set_actor_motion(self, key, transform, pose);
     }
@@ -471,6 +495,10 @@ pub struct RecordingScene {
     pub motions: HashMap<String, (Mat4, Option<ClipMix>)>,
     /// The last [`SceneSink::set_severed_head`] of each actor.
     pub severed_heads: HashMap<String, Option<Mat4>>,
+    /// The faces set and not cleared ([`SceneSink::set_actor_face`]).
+    pub faces: HashMap<String, FaceExpression>,
+    /// The heads turned ([`SceneSink::set_actor_look`]).
+    pub looks: HashMap<String, HeadLook>,
 }
 
 impl RecordingScene {
@@ -483,6 +511,20 @@ impl RecordingScene {
 impl SceneSink for RecordingScene {
     fn set_severed_head(&mut self, key: &str, world: Option<Mat4>) {
         self.severed_heads.insert(key.to_owned(), world);
+    }
+
+    fn set_actor_face(&mut self, key: &str, face: Option<FaceExpression>) {
+        match face {
+            Some(f) => self.faces.insert(key.to_owned(), f),
+            None => self.faces.remove(key),
+        };
+    }
+
+    fn set_actor_look(&mut self, key: &str, look: Option<HeadLook>) {
+        match look {
+            Some(l) => self.looks.insert(key.to_owned(), l),
+            None => self.looks.remove(key),
+        };
     }
 
     fn add_instances(&mut self, instances: Vec<Instance>) {

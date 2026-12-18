@@ -44,6 +44,7 @@ pub mod session;
 pub mod setup;
 pub mod sink;
 pub mod sky;
+pub mod speech_face;
 pub mod spell_art;
 pub mod stream;
 pub mod travel;

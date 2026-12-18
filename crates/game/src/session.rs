@@ -8,7 +8,7 @@
 //! Systems that arrive later or that a flag turns off (the scripts, the
 //! AI, audio, the menus, the names, the sky) are optional inside it.
 //!
-//! The viewer binary keeps the window, the GPU, the [`Scene`] and drawing.
+//! The viewer binary keeps the window, the GPU, the `Scene` and drawing.
 //! It lends the scene to the session each frame as a [`SceneSink`], with
 //! the renderer as a [`RenderSink`], and draws what [`Session::step`]
 //! returns as a [`FrameView`]. A test drives the same step with a
@@ -469,6 +469,12 @@ pub struct Session<A: AudioOut> {
     ui_config: UiConfig,
     /// The conversation the player is in.
     talk: Option<Talk>,
+    /// The lines scripts have actors say, until they end.
+    scripted: Vec<talk::Scripted>,
+    /// The actors whose face or head the dialogue moves now.
+    face_keys: std::collections::HashSet<String>,
+    /// The actor the crosshair was on last, whose dialogue was prepared.
+    prepared_talk: Option<GlobalFormId>,
     /// The actor the player activated this frame, to talk to.
     talk_request: Option<GlobalFormId>,
     /// The player's items: pickups, the item menus, carry weight.
@@ -782,6 +788,9 @@ impl<A: AudioOut> Session<A> {
             ui_config: config.ui,
             talk: None,
             talk_request: None,
+            scripted: Vec::new(),
+            face_keys: Default::default(),
+            prepared_talk: None,
             items: Default::default(),
             item_activation: None,
             inventory_request: false,
@@ -938,7 +947,7 @@ impl<A: AudioOut> Session<A> {
         self.update_lod(scene);
         self.update_scripts(dt, scene);
         self.update_ui_messages();
-        self.update_dialogue(dt);
+        self.update_dialogue(dt, scene);
         self.update_items();
         self.update_progression();
         self.update_lockpicking(dt, scene);
@@ -948,7 +957,7 @@ impl<A: AudioOut> Session<A> {
         self.update_player_body(dt, scene);
         if self.turn.is_dead() {
             // The dead neither talk nor start to.
-            self.end_talk();
+            self.end_talk(scene);
             self.talk_request = None;
             self.activate = None;
         }

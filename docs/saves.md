@@ -79,7 +79,9 @@ dropped and reported.
   plays each again from the start and the script waits for its end. A save
   without them lets the call return at once;
 - scripts waiting in `PlayAnimationAndWait` (end of section `RUNT`): the
-  behavior graphs start over on a load, so each call returns false.
+  behavior graphs start over on a load, so each call returns false;
+- scripts waiting in `ObjectReference.Say` (end of section `RUNT`, after the
+  animation ones): a load resumes each, the line is not played again.
 
 **What the game keeps itself** (`WorldState`, saved by the viewer):
 

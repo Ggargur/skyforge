@@ -1,14 +1,65 @@
 //! Dialogue: the conversation the player is in, the speaker's lines shown
 //! and voiced, the player's choices answered, and the lines scripts make
 //! actors say.
+//!
+//! # The speaker
+//!
+//! While the player talks to an actor it stands, turns to the player and
+//! its package waits ([`sky_ai::Ai::talk`]); its head turns to the
+//! player ([`crate::speech_face::head_look`]) and its face moves with the
+//! voice file's lip data and the response's emotion
+//! ([`crate::speech_face::expression`]). Walking away, or leaving the space
+//! the conversation began in, ends it without a goodbye ([`TALK_RANGE`]).
+//!
+//! # Lines scripts make actors say
+//!
+//! `ObjectReference.Say` lines are voiced where the speaker stands, move its
+//! lips, and show their subtitle at the bottom of the HUD for the nearest
+//! speaker in range ([`SUBTITLE_RANGE`]). The script that called `Say` waits
+//! until the line ends ([`sky_runtime::Runtime::say_finished`]); when it
+//! ends, is cut off (a load, the speaker leaving) or the host is over its
+//! limit ([`MAX_SCRIPTED`]), the script goes on at once.
 
+use std::collections::HashSet;
+
+use glam::Vec3;
+use sky_audio::{Lip, VoiceId};
 use sky_loadorder::GlobalFormId;
-use sky_runtime::Runtime;
+use sky_render::FaceExpression;
+use sky_runtime::{Runtime, ScriptedSay};
 use sky_ui::{DialogueEvent, UiLayer};
+use sky_vfs::Vfs;
 
 use super::Session;
-use crate::audio::AudioOut;
+use crate::adapt::{EYE_HEIGHT, actor_key};
+use crate::audio::{AudioOut, GameAudio};
 use crate::dialogue::{self, Conversation, Step};
+use crate::sink::SceneSink;
+use crate::speech_face;
+use crate::travel::SpaceKey;
+
+/// How far the player may walk from the speaker before the conversation
+/// ends (game units, between feet).
+/// TODO(unverified): the original's distance is not documented.
+pub const TALK_RANGE: f32 = 400.0;
+/// Subtitles of scripted lines show for speakers within this distance of
+/// the player. TODO(unverified): the original's distance.
+pub const SUBTITLE_RANGE: f32 = 1500.0;
+/// Scripted lines said at once at most; a request past it is not said and
+/// its script goes on.
+pub const MAX_SCRIPTED: usize = 16;
+
+/// Height of a speaker's mouth over its feet, for where its voice comes
+/// from (the head node's own position is not used yet).
+pub(super) const SPEAKER_MOUTH_HEIGHT: f32 = 110.0;
+
+/// What a speaker's face is driven by while a line is said.
+pub(super) struct Speech {
+    /// The voice playing the line (the clock of its lips).
+    voice: VoiceId,
+    lip: Option<Lip>,
+    emotion: Option<(u32, u32)>,
+}
 
 /// A conversation and what the menu shows of it.
 pub(super) struct Talk {
@@ -16,12 +67,62 @@ pub(super) struct Talk {
     /// The topics listed, in the menu's order.
     pub(super) choices: Vec<sky_runtime::TopicChoice>,
     /// The voice of the line being said.
-    pub(super) voice: Option<sky_audio::VoiceId>,
+    pub(super) voice: Option<VoiceId>,
+    /// The face of the line being said.
+    speech: Option<Speech>,
+    /// Where the conversation began: leaving it ends the conversation.
+    space: SpaceKey,
+    /// The speaker's face files were asked for.
+    warmed: bool,
 }
 
-/// Height of a speaker's mouth over its feet, for where its voice comes
-/// from (the head node's own position is not used yet).
-pub(super) const SPEAKER_MOUTH_HEIGHT: f32 = 110.0;
+/// A line a script asked an actor to say ([`ScriptedSay`]).
+pub(super) struct Scripted {
+    id: u32,
+    speaker: GlobalFormId,
+    name: String,
+    conversation: Conversation,
+    voice: Option<VoiceId>,
+    speech: Option<Speech>,
+    /// The text being said, for the HUD's subtitle.
+    subtitle: Option<String>,
+}
+
+/// The lip data of the voice file `path`, when it has some (creature
+/// files and files without lips have none).
+pub(super) fn lip_of(vfs: &Vfs, path: &str) -> Option<Lip> {
+    let bytes = vfs.read(path).ok()?;
+    let fuz = sky_audio::fuz::Fuz::parse(&bytes).ok()?;
+    Lip::parse(fuz.lip).ok()
+}
+
+/// What the lips do `seconds` into the line (`None`: before it plays).
+fn face_of(speech: &Speech, seconds: Option<f32>) -> FaceExpression {
+    let frame = speech
+        .lip
+        .as_ref()
+        .zip(seconds)
+        .map(|(lip, t)| lip.sample(t));
+    // The emotion shows while the line plays.
+    let emotion = seconds.and(speech.emotion);
+    speech_face::expression(frame.as_ref(), emotion).unwrap_or_default()
+}
+
+/// Whether the player at `player` (feet) is out of the range of a
+/// conversation with a speaker at `speaker`.
+pub fn out_of_range(player: Vec3, speaker: Vec3) -> bool {
+    player.distance(speaker) > TALK_RANGE
+}
+
+/// The subtitle of a scripted line: the speaker's name, then the text.
+/// TODO(unverified): the original's format.
+pub fn subtitle_text(name: &str, text: &str) -> String {
+    if name.is_empty() {
+        text.to_owned()
+    } else {
+        format!("{name}: {text}")
+    }
+}
 
 impl<A: AudioOut> Session<A> {
     /// The player starts talking to `speaker`: its greeting, then the
@@ -54,59 +155,233 @@ impl<A: AudioOut> Session<A> {
             conversation: Conversation::new(speaker, lines),
             choices: Vec::new(),
             voice: None,
+            speech: None,
+            space: self.travel.current(),
+            warmed: false,
         });
     }
 
-    /// Ends the conversation the player is in, if any: closed in the
-    /// runtime and in the menu (the player died, or a save loads).
-    pub(super) fn end_talk(&mut self) {
-        let Some(talk) = self.talk.take() else {
-            return;
-        };
-        let speaker = talk.conversation.speaker();
-        if let Some(rt) = self.scripts.as_mut().and_then(|s| s.host.runtime_mut()) {
-            rt.dialogue_close(speaker);
+    /// Ends the conversation the player is in, if any, and every line
+    /// scripts have actors say: closed in the runtime and in the menu, the
+    /// voices cut, the faces and heads let go (the player died, or a save
+    /// loads).
+    pub(super) fn end_talk(&mut self, scene: &mut dyn SceneSink) {
+        if let Some(talk) = self.talk.take() {
+            let speaker = talk.conversation.speaker();
+            if let (Some(audio), Some(v)) = (self.audio.as_mut(), talk.voice) {
+                audio.stop_speech(v);
+            }
+            if let Some(rt) = self.scripts.as_mut().and_then(|s| s.host.runtime_mut()) {
+                rt.dialogue_close(speaker);
+            }
+            if let Some(menu) = self.ui.as_mut().and_then(UiLayer::dialogue) {
+                menu.close();
+            }
+            if let Some(ai) = self.ai.as_mut() {
+                ai.driver.ai.talk(speaker, None);
+            }
+            eprintln!("dialogue: over");
         }
-        if let Some(menu) = self.ui.as_mut().and_then(UiLayer::dialogue) {
-            menu.close();
+        // The lines of the game left behind: the scripts that waited for
+        // them are the snapshot's to wake.
+        for s in std::mem::take(&mut self.scripted) {
+            if let (Some(audio), Some(v)) = (self.audio.as_mut(), s.voice) {
+                audio.stop_speech(v);
+            }
         }
-        eprintln!("dialogue: over");
+        if let Some(ui) = self.ui.as_mut() {
+            ui.subtitle(None);
+        }
+        for k in std::mem::take(&mut self.face_keys) {
+            scene.set_actor_face(&k, None);
+            scene.set_actor_look(&k, None);
+        }
     }
 
     /// The conversation goes on: the speaker's lines are shown and
     /// voiced, the player's choices answered. Lines scripts make actors
-    /// say (`Say`) are voiced where they stand.
-    pub(super) fn update_dialogue(&mut self, dt: f32) {
+    /// say (`Say`) are voiced where they stand, and their scripts wait for
+    /// them.
+    pub(super) fn update_dialogue(&mut self, dt: f32, scene: &mut dyn SceneSink) {
         if let Some(speaker) = self.talk_request.take() {
             self.start_dialogue(speaker);
         }
+        if let Some(t) = self.talk.as_mut()
+            && !std::mem::replace(&mut t.warmed, true)
+        {
+            // Its face's morph files are read before they are needed.
+            scene.warm_actor_face(&actor_key(t.conversation.speaker()));
+        }
+        let mut active: HashSet<String> = HashSet::new();
+        let ended = self
+            .audio
+            .as_mut()
+            .map(GameAudio::take_speech_ended)
+            .unwrap_or_default();
+        self.update_scripted(dt, &ended, scene, &mut active);
+        self.update_conversation(dt, &ended, scene, &mut active);
+        // What had a face or a turned head and has none now is let go.
+        for k in self.face_keys.difference(&active) {
+            scene.set_actor_face(k, None);
+            scene.set_actor_look(k, None);
+        }
+        self.face_keys = active;
+    }
+
+    /// Takes the lines scripts asked for and moves the ones being said.
+    fn update_scripted(
+        &mut self,
+        dt: f32,
+        ended: &[(VoiceId, bool)],
+        scene: &mut dyn SceneSink,
+        active: &mut HashSet<String>,
+    ) {
         let Some(rt) = self.scripts.as_mut().and_then(|s| s.host.runtime_mut()) else {
             return;
         };
         let names = self.names.as_ref();
-        let mouth = |rt: &Runtime, speaker| {
-            rt.position(speaker)
-                .map(|p| [p[0], p[1], p[2] + SPEAKER_MOUTH_HEIGHT])
-        };
-        // Lines said outside a conversation: voiced, their fragments run
-        // at once (nothing waits on them yet), subtitles to the log.
-        for line in rt.take_say_requests() {
-            let said = dialogue::spoken(rt, names, vec![line]);
-            for s in said {
-                for l in &s.said {
-                    eprintln!("say {:08x}: {:?}", s.line.speaker.local_id(), l.text);
+        for ScriptedSay { id, lines } in rt.take_say_requests() {
+            let speaker = lines[0].speaker;
+            let lines = dialogue::spoken(rt, names, lines);
+            if self.scripted.len() >= MAX_SCRIPTED {
+                for l in &lines {
+                    rt.dialogue_line_ended(&l.line);
                 }
-                if let (Some(audio), Some(at), Some(l)) = (
-                    self.audio.as_mut(),
-                    mouth(rt, s.line.speaker),
-                    s.said.first(),
-                ) && let Some(v) = &l.voice
-                {
-                    audio.speak(v, at);
-                }
-                rt.dialogue_line_ended(&s.line);
+                rt.say_finished(id);
+                continue;
             }
+            let name = match (names, rt.base_of(speaker)) {
+                (Some(n), Some(base)) => n.full(&self.world, base),
+                _ => None,
+            }
+            .unwrap_or_default();
+            scene.warm_actor_face(&actor_key(speaker));
+            self.scripted.push(Scripted {
+                id,
+                speaker,
+                name,
+                conversation: Conversation::lines(speaker, lines),
+                voice: None,
+                speech: None,
+                subtitle: None,
+            });
         }
+        let player = self.camera.position;
+        let mut finished = Vec::new();
+        for s in &mut self.scripted {
+            let mouth = rt
+                .position(s.speaker)
+                .map(|p| [p[0], p[1], p[2] + SPEAKER_MOUTH_HEIGHT]);
+            if let Some(v) = s.voice
+                && let Some(&(_, played)) = ended.iter().find(|(id, _)| *id == v)
+            {
+                s.voice = None;
+                if played {
+                    s.conversation.voice_ended();
+                } else {
+                    s.conversation.voice_failed();
+                }
+            }
+            // A speaker the runtime no longer places (its cell went) says
+            // no more.
+            if mouth.is_none() {
+                s.conversation.abort();
+            }
+            for step in s.conversation.update(dt) {
+                match step {
+                    Step::Say {
+                        text,
+                        voice,
+                        emotion,
+                        ..
+                    } => {
+                        eprintln!("say {:08x}: {text:?}", s.speaker.local_id());
+                        s.subtitle = (!text.is_empty()).then(|| subtitle_text(&s.name, &text));
+                        s.voice = match (self.audio.as_mut(), &voice, mouth) {
+                            (Some(audio), Some(v), Some(at)) => Some(audio.speak(v, at)),
+                            _ => None,
+                        };
+                        match s.voice {
+                            Some(id) => {
+                                let lip = voice.as_deref().and_then(|v| lip_of(&self.vfs, v));
+                                s.speech = Some(Speech {
+                                    voice: id,
+                                    lip,
+                                    emotion,
+                                });
+                            }
+                            None => {
+                                s.speech = None;
+                                s.conversation.voice_failed();
+                            }
+                        }
+                    }
+                    Step::Silence => {
+                        s.subtitle = None;
+                        s.speech = None;
+                        if let (Some(audio), Some(v)) = (self.audio.as_mut(), s.voice.take()) {
+                            audio.stop_speech(v);
+                        }
+                    }
+                    Step::Ended(line) => rt.dialogue_line_ended(&line),
+                    Step::Topics | Step::Close => {}
+                }
+            }
+            if s.conversation.is_closed() {
+                finished.push(s.id);
+                continue;
+            }
+            // The lips of the line being said (the face stays up between
+            // its lines).
+            let face = match &s.speech {
+                Some(speech) => {
+                    let seconds = self
+                        .audio
+                        .as_ref()
+                        .and_then(|a| a.speech_seconds(speech.voice));
+                    face_of(speech, seconds)
+                }
+                None => FaceExpression::default(),
+            };
+            let key = actor_key(s.speaker);
+            scene.set_actor_face(&key, Some(face));
+            active.insert(key);
+        }
+        for id in finished {
+            self.scripted.retain(|s| s.id != id);
+            rt.say_finished(id);
+        }
+        // The subtitle of the nearest speaker in range (the dialogue menu
+        // has its own while the player talks).
+        let nearest = self
+            .scripted
+            .iter()
+            .filter_map(|s| {
+                let text = s.subtitle.as_ref()?;
+                let at = rt.position(s.speaker)?;
+                let d = Vec3::from(at).distance(player);
+                (d <= SUBTITLE_RANGE).then_some((d, text))
+            })
+            .min_by(|a, b| a.0.total_cmp(&b.0))
+            .map(|(_, t)| t.as_str())
+            .filter(|_| self.talk.is_none());
+        if let Some(ui) = self.ui.as_mut() {
+            ui.subtitle(nearest);
+        }
+    }
+
+    /// The conversation the player is in.
+    fn update_conversation(
+        &mut self,
+        dt: f32,
+        ended: &[(VoiceId, bool)],
+        scene: &mut dyn SceneSink,
+        active: &mut HashSet<String>,
+    ) {
+        let Some(rt) = self.scripts.as_mut().and_then(|s| s.host.runtime_mut()) else {
+            return;
+        };
+        let names = self.names.as_ref();
         let Some(talk) = self.talk.as_mut() else {
             return;
         };
@@ -117,6 +392,24 @@ impl<A: AudioOut> Session<A> {
             self.talk = None;
             return;
         };
+        let mouth = |rt: &Runtime, speaker| {
+            rt.position(speaker)
+                .map(|p| [p[0], p[1], p[2] + SPEAKER_MOUTH_HEIGHT])
+        };
+        // Walking away (or out of the space) ends it without a goodbye.
+        let feet = self.camera.position - Vec3::Z * EYE_HEIGHT;
+        let away = self.travel.current() != talk.space
+            || rt
+                .position(speaker)
+                .is_some_and(|at| out_of_range(feet, Vec3::from(at)));
+        if away {
+            if !talk.conversation.is_leaving() {
+                eprintln!("dialogue: the player walked away");
+            }
+            talk.choices.clear();
+            menu.set_topics(&[]);
+            talk.conversation.abort();
+        }
         for e in menu.take_events() {
             match e {
                 DialogueEvent::Topic(_) if talk.conversation.is_leaving() => {}
@@ -145,16 +438,14 @@ impl<A: AudioOut> Session<A> {
                 DialogueEvent::Skip => talk.conversation.skip(),
             }
         }
-        if let Some(audio) = self.audio.as_mut() {
-            for (id, played) in audio.take_speech_ended() {
-                if talk.voice == Some(id) {
-                    talk.voice = None;
-                    if played {
-                        talk.conversation.voice_ended();
-                    } else {
-                        talk.conversation.voice_failed();
-                    }
-                }
+        if let Some(v) = talk.voice
+            && let Some(&(_, played)) = ended.iter().find(|(id, _)| *id == v)
+        {
+            talk.voice = None;
+            if played {
+                talk.conversation.voice_ended();
+            } else {
+                talk.conversation.voice_failed();
             }
         }
         for step in talk.conversation.update(dt) {
@@ -163,22 +454,35 @@ impl<A: AudioOut> Session<A> {
                     speaker,
                     text,
                     voice,
+                    emotion,
                 } => {
                     eprintln!(
                         "dialogue: {text:?} ({})",
                         voice.as_deref().unwrap_or("no voice")
                     );
                     menu.subtitle(&text);
-                    talk.voice = match (self.audio.as_mut(), voice, mouth(rt, speaker)) {
-                        (Some(audio), Some(v), Some(at)) => Some(audio.speak(&v, at)),
+                    talk.voice = match (self.audio.as_mut(), &voice, mouth(rt, speaker)) {
+                        (Some(audio), Some(v), Some(at)) => Some(audio.speak(v, at)),
                         _ => None,
                     };
-                    if talk.voice.is_none() {
-                        talk.conversation.voice_failed();
+                    match talk.voice {
+                        Some(id) => {
+                            let lip = voice.as_deref().and_then(|v| lip_of(&self.vfs, v));
+                            talk.speech = Some(Speech {
+                                voice: id,
+                                lip,
+                                emotion,
+                            });
+                        }
+                        None => {
+                            talk.speech = None;
+                            talk.conversation.voice_failed();
+                        }
                     }
                 }
                 Step::Silence => {
                     menu.subtitle("");
+                    talk.speech = None;
                     if let (Some(audio), Some(v)) = (self.audio.as_mut(), talk.voice.take()) {
                         audio.stop_speech(v);
                     }
@@ -208,8 +512,90 @@ impl<A: AudioOut> Session<A> {
                 }
             }
         }
+        // The speaker: stands, turns to the player, its head follows and
+        // its face moves with the line.
         if talk.conversation.is_closed() {
+            if let Some(ai) = self.ai.as_mut() {
+                ai.driver.ai.talk(speaker, None);
+            }
             self.talk = None;
+            return;
         }
+        let key = actor_key(speaker);
+        let body = self.ai.as_ref().and_then(|a| {
+            let b = a.driver.ai.actor(speaker)?;
+            Some((b.feet(), b.yaw(), a.driver.scale(speaker).unwrap_or(1.0)))
+        });
+        if let Some((at, yaw, scale)) = body {
+            if let Some(ai) = self.ai.as_mut() {
+                ai.driver
+                    .ai
+                    .talk(speaker, Some(speech_face::heading(at, feet)));
+            }
+            let head = at + Vec3::Z * (EYE_HEIGHT * scale);
+            let lip_head = talk.speech.as_ref().and_then(|sp| {
+                let seconds = self.audio.as_ref()?.speech_seconds(sp.voice)?;
+                Some(sp.lip.as_ref()?.sample(seconds).head)
+            });
+            let look = speech_face::head_look(head, yaw, self.camera.position, lip_head);
+            scene.set_actor_look(&key, Some(look));
+        }
+        let face = match &talk.speech {
+            Some(sp) => {
+                let seconds = self.audio.as_ref().and_then(|a| a.speech_seconds(sp.voice));
+                face_of(sp, seconds)
+            }
+            None => FaceExpression::default(),
+        };
+        scene.set_actor_face(&key, Some(face));
+        active.insert(key);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn walking_beyond_the_range_ends_a_conversation() {
+        let speaker = Vec3::new(100.0, 0.0, 0.0);
+        assert!(!out_of_range(Vec3::new(100.0, 100.0, 0.0), speaker));
+        assert!(!out_of_range(
+            Vec3::new(100.0 + TALK_RANGE, 0.0, 0.0),
+            speaker
+        ));
+        assert!(out_of_range(
+            Vec3::new(100.0 + TALK_RANGE + 1.0, 0.0, 0.0),
+            speaker
+        ));
+        // Up a floor is far too.
+        assert!(out_of_range(
+            Vec3::new(100.0, 0.0, TALK_RANGE + 1.0),
+            speaker
+        ));
+    }
+
+    #[test]
+    fn a_subtitle_names_its_speaker() {
+        assert_eq!(subtitle_text("Lydia", "Hello."), "Lydia: Hello.");
+        assert_eq!(subtitle_text("", "Hello."), "Hello.");
+    }
+
+    #[test]
+    fn a_line_has_no_lips_before_it_plays_and_its_emotion_waits_too() {
+        let speech = Speech {
+            voice: 1,
+            lip: None,
+            emotion: Some((5, 100)),
+        };
+        assert!(face_of(&speech, None).morphs.is_empty());
+        let f = face_of(&speech, Some(0.5));
+        assert_eq!(f.morphs, [("DialogueHappy".to_owned(), 1.0)]);
+    }
+
+    #[test]
+    fn a_file_without_lips_has_none() {
+        let vfs = Vfs::builder().build().unwrap();
+        assert!(lip_of(&vfs, "sound/voice/nothing.fuz").is_none());
     }
 }
