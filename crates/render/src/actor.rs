@@ -364,6 +364,9 @@ pub struct ActorRecipe {
     /// Skeleton NIF path.
     pub skeleton: String,
     pub parts: Vec<ActorPart>,
+    /// The base morph files (`meshes/...` `.tri`) of its head parts: what
+    /// its face moves with ([`crate::Scene::set_actor_face`]).
+    pub face_tris: Vec<String>,
     /// Body weight, 0..=1.
     pub weight: f32,
     /// `None`: the rest pose.
@@ -460,6 +463,7 @@ impl ActorRecipe {
                     part
                 })
                 .collect(),
+            face_tris: self.face_tris.iter().map(|t| normalize_path(t)).collect(),
             weight: self.weight,
             animation: self.animation.as_ref().map(|a| ActorAnimation {
                 project: normalize_path(&a.project),
@@ -518,6 +522,7 @@ mod tests {
                 shape_textures: vec![("Cloak".into(), vec![(0, "Armor\\W.dds".into())])],
                 ..ActorPart::default()
             }],
+            face_tris: vec!["Meshes\\Actors\\Head.TRI".into()],
             weight: 0.5,
             animation: Some(ActorAnimation {
                 project: "Meshes\\Actors\\Character\\DefaultMale.HKX".into(),
@@ -534,6 +539,7 @@ mod tests {
         let a = n.animation.as_ref().unwrap();
         assert_eq!(a.project, "meshes/actors/character/defaultmale.hkx");
         assert_eq!(n.skeleton, "meshes/actors/skeleton.nif");
+        assert_eq!(n.face_tris, ["meshes/actors/head.tri"]);
         assert!(n.view_model, "kept");
         assert_eq!(n.parts[0].model, "meshes/a_1.nif");
         assert_eq!(n.parts[0].hidden_slots, 4);
@@ -572,6 +578,7 @@ mod tests {
         ActorRecipe {
             skeleton: "meshes/skeleton.nif".into(),
             parts,
+            face_tris: Vec::new(),
             weight: 0.0,
             animation: None,
             skin_tone: None,

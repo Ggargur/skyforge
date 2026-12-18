@@ -19,6 +19,8 @@ pub struct FakeAudio {
     pub listener: Option<Listener>,
     pub events: Vec<Event>,
     pub reverb: Option<sky_audio::ReverbParams>,
+    /// How far every voice has played ([`AudioOut::played_seconds`]).
+    pub seconds: f32,
 }
 
 impl FakeAudio {
@@ -63,6 +65,9 @@ impl AudioOut for FakeAudio {
     }
     fn is_active(&self, id: VoiceId) -> bool {
         self.playing.contains_key(&id)
+    }
+    fn played_seconds(&self, id: VoiceId) -> Option<f32> {
+        self.playing.contains_key(&id).then_some(self.seconds)
     }
     fn update(&mut self) -> Vec<Event> {
         std::mem::take(&mut self.events)

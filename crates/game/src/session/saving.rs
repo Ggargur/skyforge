@@ -201,8 +201,9 @@ impl<A: AudioOut> Session<A> {
         let same_space = l.player.is_none_or(|p| p.space == here);
         // The conversation, the arrows in the air and the player's block
         // and draw belong to the game left behind.
-        self.end_talk();
+        self.end_talk(scene);
         self.talk_request = None;
+        self.prepared_talk = None;
         self.acts.clear();
         self.turn.save_loading();
         // The blood and sprays of the game left behind go.

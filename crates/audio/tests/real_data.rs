@@ -192,3 +192,67 @@ fn xwm_matches_ffmpeg() {
     println!("{compared} files match FFmpeg");
     assert!(compared > 50);
 }
+
+/// Every FUZ of the vanilla voice archives (the base game's and the
+/// DLC's) has lip data that parses (humanoid grids); the creature ones
+/// (8 slots) and the empty ones are the only others, and a humanoid
+/// animation ends near its audio.
+#[test]
+#[ignore]
+fn every_vanilla_lip_parses() {
+    let dir = data_dir();
+    let (mut humanoid, mut creature, mut empty) = (0usize, 0usize, 0usize);
+    let mut failures = Vec::new();
+    let mut longest_gap = (0.0f32, String::new());
+    let mut archives = 0;
+    for name in [
+        "Skyrim - Voices_en0.bsa",
+        "Update.bsa",
+        "Dawnguard.bsa",
+        "HearthFires.bsa",
+        "Dragonborn.bsa",
+    ] {
+        let Ok(archive) = Archive::open(dir.join(name)) else {
+            continue;
+        };
+        archives += 1;
+        for (n, e) in archive.files().enumerate() {
+            if !e.path().ends_with(".fuz") {
+                continue;
+            }
+            let bytes = archive.read(e).expect("read");
+            let fuz = sky_audio::fuz::Fuz::parse(&bytes).expect("fuz");
+            if fuz.lip.is_empty() {
+                empty += 1;
+                continue;
+            }
+            match sky_audio::Lip::parse(fuz.lip) {
+                Ok(lip) => {
+                    humanoid += 1;
+                    // Every 40th: the audio's own length against the lip's.
+                    if n % 40 == 0
+                        && let Ok(clip) = sky_audio::decode(&bytes)
+                    {
+                        let gap = (clip.seconds() as f32 - lip.duration()).abs();
+                        if gap > longest_gap.0 {
+                            longest_gap = (gap, e.path().to_owned());
+                        }
+                    }
+                }
+                Err(sky_audio::AudioError::Unsupported(_)) => creature += 1,
+                Err(err) => failures.push(format!("{}: {err}", e.path())),
+            }
+        }
+    }
+    println!("{archives} archives: {humanoid} humanoid, {creature} creature, {empty} empty lips");
+    println!(
+        "largest audio/lip length gap {:.2} s ({})",
+        longest_gap.0, longest_gap.1
+    );
+    for f in failures.iter().take(20) {
+        println!("FAIL {f}");
+    }
+    assert!(failures.is_empty(), "{} failures", failures.len());
+    assert!(archives >= 1 && humanoid > 60_000);
+    assert!(longest_gap.0 < 5.0);
+}

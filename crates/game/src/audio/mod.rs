@@ -42,6 +42,10 @@ pub trait AudioOut {
     fn set_category(&mut self, category: u32, volume: f32, paused: bool);
     fn set_listener(&mut self, listener: Listener);
     fn is_active(&self, id: VoiceId) -> bool;
+    /// Seconds a voice has played (`None` while it loads or when gone).
+    fn played_seconds(&self, _id: VoiceId) -> Option<f32> {
+        None
+    }
     /// The reverb sends go to; `None` fades it out.
     fn set_reverb(&mut self, reverb: Option<ReverbParams>);
     /// Voices that ended since the last call.
@@ -69,6 +73,9 @@ impl AudioOut for Engine {
     }
     fn is_active(&self, id: VoiceId) -> bool {
         Engine::is_active(self, id)
+    }
+    fn played_seconds(&self, id: VoiceId) -> Option<f32> {
+        Engine::played_seconds(self, id)
     }
     fn set_reverb(&mut self, reverb: Option<ReverbParams>) {
         Engine::set_reverb(self, reverb);
@@ -500,6 +507,15 @@ impl<O: AudioOut> GameAudio<O> {
         );
         self.speech.insert(id);
         id
+    }
+
+    /// Seconds into the line of the spoken voice `id` (`None` while it
+    /// loads, or once it ended).
+    pub fn speech_seconds(&self, id: VoiceId) -> Option<f32> {
+        self.speech
+            .contains(&id)
+            .then(|| self.out.played_seconds(id))
+            .flatten()
     }
 
     /// Cuts a spoken line off; its end is not reported.

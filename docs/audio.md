@@ -9,7 +9,7 @@ Decoding and mixing never run on the main thread.
 |---|---|---|
 | WAV | Effects | PCM 8/16/24/32, float, extensible, IMA and MS ADPCM |
 | xWMA (`.xwm`) | Music, ambience | Through `karbon-audio-lgpl`, a pure Rust port of FFmpeg's WMA decoder (LGPL-2.1+) |
-| FUZ | Voice | The audio is decoded; the lip data is skipped |
+| FUZ | Voice | The audio is decoded; the lip data is parsed (`Lip`) for [dialogue](dialogue.md) |
 
 Every vanilla sound file decodes: 81 606 files. xWMA output matches FFmpeg to
 under 1e-9 relative error on the sampled files.
@@ -122,7 +122,7 @@ main thread spends about 0.01 ms a frame on audio.
 
 ## Not done
 
-See #163: speaker matrices and HRTF, lip sync, `SNDR` conditions and
+See #163: speaker matrices and HRTF, `SNDR` conditions and
 alternates, one-shots on sound markers, the boss music type
 (`MUSCombatBoss`), checking the attenuation curve against the game.
 

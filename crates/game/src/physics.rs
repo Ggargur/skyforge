@@ -497,6 +497,18 @@ impl SceneSink for PhysicsSink<'_> {
         self.scene.set_severed_head(key, world);
     }
 
+    fn set_actor_face(&mut self, key: &str, face: Option<sky_render::FaceExpression>) {
+        self.scene.set_actor_face(key, face);
+    }
+
+    fn set_actor_look(&mut self, key: &str, look: Option<sky_render::HeadLook>) {
+        self.scene.set_actor_look(key, look);
+    }
+
+    fn warm_actor_face(&mut self, key: &str) {
+        self.scene.warm_actor_face(key);
+    }
+
     fn set_collision_enabled(&mut self, key: u64, enabled: bool) {
         if let Some(w) = self.world.as_deref_mut() {
             w.set_collision_enabled(key, enabled);

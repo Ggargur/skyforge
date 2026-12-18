@@ -14,9 +14,12 @@
 //! a response its end fragment runs; when nothing is left to say the
 //! topic list shows, or the conversation closes after a goodbye.
 //!
-//! Not modelled: the speaker turning to the player, the camera closing
-//! in, walking away ending the conversation, and the player's own lines
-//! being voiced (they are silent in the game too).
+//! The speaker's face (lips, emotion, the head toward the player), the
+//! speaker standing and turning to the player, and walking away ending the
+//! conversation are the session's ([`crate::session`], `talk`).
+//!
+//! Not modelled: the camera closing in, and the player's own lines being
+//! voiced (they are silent in the game too).
 
 use std::collections::VecDeque;
 
@@ -44,6 +47,9 @@ pub struct Said {
     pub text: String,
     /// The voice file, when the speaker has a voice.
     pub voice: Option<String>,
+    /// The response's emotion: its kind and value (see
+    /// [`crate::speech_face`]).
+    pub emotion: Option<(u32, u32)>,
 }
 
 /// A response with its lines resolved.
@@ -61,6 +67,7 @@ pub enum Step {
         speaker: GlobalFormId,
         text: String,
         voice: Option<String>,
+        emotion: Option<(u32, u32)>,
     },
     /// Stop the voice playing and hide the subtitle.
     Silence,
@@ -118,6 +125,14 @@ impl Conversation {
         c
     }
 
+    /// `speaker` says `lines` and nothing else (a line a script asked
+    /// for): the conversation closes after the last, without topics.
+    pub fn lines(speaker: GlobalFormId, lines: Vec<Spoken>) -> Conversation {
+        let mut c = Conversation::new(speaker, lines);
+        c.leaving = true;
+        c
+    }
+
     pub fn speaker(&self) -> GlobalFormId {
         self.speaker
     }
@@ -158,6 +173,14 @@ impl Conversation {
             return;
         }
         self.say(lines);
+        self.leaving = true;
+    }
+
+    /// Nothing more is said and the conversation closes (the player walked
+    /// away, or the speaker is gone): the line being said is cut, its end
+    /// fragment runs, no goodbye is said. Doing it again changes nothing.
+    pub fn abort(&mut self) {
+        self.say(Vec::new());
         self.leaving = true;
     }
 
@@ -215,6 +238,7 @@ impl Conversation {
                         speaker: c.line.speaker,
                         text: s.text,
                         voice: s.voice,
+                        emotion: s.emotion,
                     });
                     self.current = Some(c);
                     return steps;
@@ -283,6 +307,7 @@ pub fn spoken(rt: &mut Runtime, names: Option<&Names>, lines: Vec<DialogueLine>)
                 .map(|r| Said {
                     text: resolve_text(rt, names, r.text.as_ref()),
                     voice: r.voice.clone(),
+                    emotion: Some((r.emotion_type, r.emotion_value)),
                 })
                 .collect();
             Spoken { line, said }
@@ -332,6 +357,7 @@ mod tests {
                 .map(|(t, v)| Said {
                     text: (*t).to_owned(),
                     voice: v.map(str::to_owned),
+                    emotion: None,
                 })
                 .collect(),
         }
@@ -342,6 +368,7 @@ mod tests {
             speaker: gid(0x14),
             text: text.to_owned(),
             voice: voice.map(str::to_owned),
+            emotion: None,
         }
     }
 
@@ -506,5 +533,45 @@ mod tests {
             c.update(3.0),
             vec![Step::Silence, Step::Ended(line(4, true)), Step::Close]
         );
+    }
+
+    #[test]
+    fn lines_a_script_asked_for_close_after_the_last_without_topics() {
+        let mut c = Conversation::lines(
+            gid(0x14),
+            vec![spoken(
+                1,
+                false,
+                &[("Shh.", Some("a.fuz")), ("Hush.", None)],
+            )],
+        );
+        assert_eq!(c.update(0.0), vec![say("Shh.", Some("a.fuz"))]);
+        c.voice_ended();
+        assert_eq!(
+            c.update(LINE_PAUSE + 0.01),
+            vec![Step::Silence, say("Hush.", None)]
+        );
+        let steps = c.update(text_seconds("Hush.") + 0.1);
+        assert_eq!(
+            steps,
+            vec![Step::Silence, Step::Ended(line(1, false)), Step::Close]
+        );
+        assert!(c.is_closed() && !c.is_listening());
+    }
+
+    #[test]
+    fn the_player_walking_away_cuts_the_line_and_ends_it_without_a_goodbye() {
+        let mut c = Conversation::new(
+            gid(0x14),
+            vec![spoken(1, false, &[("Hello.", Some("a.fuz"))])],
+        );
+        c.update(0.0);
+        c.abort();
+        c.abort();
+        assert_eq!(
+            c.update(0.0),
+            vec![Step::Silence, Step::Ended(line(1, false)), Step::Close]
+        );
+        assert!(c.is_closed());
     }
 }

@@ -63,7 +63,7 @@ use std::sync::Arc;
 use sky_conditions::{Cond, Subjects};
 use sky_esp::Subrecords;
 use sky_loadorder::GlobalFormId;
-use sky_papyrus::{NativeCall, ObjRef, Value, Vm};
+use sky_papyrus::{NativeCall, NativeResult, ObjRef, StackId, Value, Vm};
 use sky_records::dialogue::{
     BRANCH_BLOCKING, BRANCH_EXCLUSIVE, BRANCH_TOP_LEVEL, CATEGORY_PLAYER, INFO_GOODBYE,
     INFO_INVISIBLE_CONTINUE, INFO_RANDOM, INFO_RANDOM_END, INFO_SAY_ONCE, SUBTYPE_FORCE_GREET,
@@ -73,7 +73,8 @@ use sky_records::vmad::Fragments;
 use sky_records::{Dial, Dlbr, Info, LString, RecordView, StringTable};
 
 use crate::handle::form_handle;
-use crate::natives::{form_arg, lock, this_form};
+use crate::natives::{Shared, form_arg, lock, this_form};
+use crate::quest::QuestDef;
 use crate::state::State;
 
 /// Follow-ups (invisible continue) chained after one response, at most.
@@ -189,9 +190,43 @@ pub(crate) struct Dialogue {
     pub with: Option<GlobalFormId>,
     /// The topics the last response linked to.
     links: Vec<GlobalFormId>,
-    /// `Say` calls the host has not taken yet.
-    pub say_requests: Vec<(GlobalFormId, GlobalFormId)>,
+    /// `Say` calls the host has not taken yet, by request number.
+    pub say_requests: Vec<SayRequest>,
+    /// The stack of each `Say` call that waits for its line to end, by
+    /// request number.
+    pub say_waiting: BTreeMap<u32, StackId>,
+    next_say: u32,
+    /// What is known of the speakers without the game's state, by
+    /// reference (the cache is per speaker, `SpeakerCache`).
+    speakers: HashMap<GlobalFormId, SpeakerCache>,
 }
+
+/// A `ObjectReference.Say` call.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct SayRequest {
+    pub id: u32,
+    pub speaker: GlobalFormId,
+    pub topic: GlobalFormId,
+}
+
+/// What is known of one speaker before a conversation starts, built when
+/// the player looks at it ([`crate::Runtime::dialogue_prepare`]) and read
+/// by the greeting and the topic list: the answers that do not depend on
+/// quest stages, factions or time. The speaker's own fixed traits (its ID,
+/// sex and voice type; see [`State::fails_for_speaker`]) rule most of the
+/// responses of the game out, and those conditions are evaluated once
+/// here instead of on every greeting and every list.
+#[derive(Debug, Default)]
+struct SpeakerCache {
+    /// The responses of a topic in order, each flagged when its conditions
+    /// fail for this speaker whatever else is true.
+    topics: HashMap<GlobalFormId, Arc<[(GlobalFormId, bool)]>>,
+    /// The quests whose dialogue conditions fail for this speaker.
+    quests: HashMap<GlobalFormId, bool>,
+}
+
+/// Speakers kept in [`Dialogue::speakers`]; past it the cache starts over.
+const MAX_SPEAKERS: usize = 64;
 
 impl Dialogue {
     /// What a save keeps: the responses said (sorted) and added topics.
@@ -215,6 +250,10 @@ impl Dialogue {
             with: _,
             links: _,
             say_requests: _,
+            say_waiting: _,
+            next_say: _,
+            // Read from the records again.
+            speakers: _,
         } = self;
         (
             said.iter().map(|(&i, &t)| (i, t)).collect(),
@@ -235,6 +274,15 @@ impl Dialogue {
         self.with = None;
         self.links.clear();
         self.say_requests.clear();
+        // The stacks of a load are the snapshot's ([`crate::snapshot`]
+        // ends the waits).
+        self.say_waiting.clear();
+        self.speakers.clear();
+    }
+
+    /// The stacks of the `Say` calls waiting for their lines to end.
+    pub(crate) fn say_waiting_stacks(&self) -> Vec<u64> {
+        self.say_waiting.values().map(|s| s.0).collect()
     }
 }
 
@@ -537,7 +585,92 @@ impl State {
         let Some(def) = self.quest_def(quest) else {
             return false;
         };
+        if self.quest_fails_for(quest, &def, speaker) {
+            return false;
+        }
         self.evaluate_dialogue(quest, &def.dialogue_conditions, speaker, vm)
+    }
+
+    /// The cache of `speaker`, started when it has none.
+    fn speaker_cache(&mut self, speaker: GlobalFormId) -> &mut SpeakerCache {
+        let speakers = &mut self.dialogue.speakers;
+        if !speakers.contains_key(&speaker) && speakers.len() >= MAX_SPEAKERS {
+            speakers.clear();
+        }
+        speakers.entry(speaker).or_default()
+    }
+
+    /// Whether the dialogue conditions of `quest` fail for `speaker` on
+    /// its fixed traits alone (cached).
+    fn quest_fails_for(
+        &mut self,
+        quest: GlobalFormId,
+        def: &QuestDef,
+        speaker: GlobalFormId,
+    ) -> bool {
+        if let Some(&f) = self.speaker_cache(speaker).quests.get(&quest) {
+            return f;
+        }
+        let f = self.fails_for_speaker(quest, &def.dialogue_conditions, speaker);
+        self.speaker_cache(speaker).quests.insert(quest, f);
+        f
+    }
+
+    /// The responses of `topic` (of `quest`) in order, each flagged when
+    /// it fails for `speaker` on its fixed traits alone (cached).
+    fn candidates(
+        &mut self,
+        topic: GlobalFormId,
+        quest: GlobalFormId,
+        speaker: GlobalFormId,
+    ) -> Arc<[(GlobalFormId, bool)]> {
+        if let Some(c) = self.speaker_cache(speaker).topics.get(&topic) {
+            return Arc::clone(c);
+        }
+        let world = self.world.clone();
+        let list: Arc<[(GlobalFormId, bool)]> = world
+            .topic_infos(topic)
+            .iter()
+            .map(|&id| {
+                let fails = match self.info_def(id) {
+                    Some(d) => self.fails_for_speaker(quest, &d.conditions, speaker),
+                    None => true,
+                };
+                (id, fails)
+            })
+            .collect();
+        self.speaker_cache(speaker)
+            .topics
+            .insert(topic, Arc::clone(&list));
+        list
+    }
+
+    /// Builds what a conversation with `speaker` reads from its cache: its
+    /// responses to every greeting, farewell, forced greeting and
+    /// top-level topic (of the quests that run now). Cheap once built.
+    pub(crate) fn prepare_speaker(&mut self, speaker: GlobalFormId) {
+        let index = self.dialogue_index();
+        let mut topics: Vec<GlobalFormId> = [SUBTYPE_HELLO, SUBTYPE_GOODBYE, SUBTYPE_FORCE_GREET]
+            .iter()
+            .filter_map(|s| index.by_subtype.get(s))
+            .flatten()
+            .copied()
+            .collect();
+        topics.extend(index.top_level.iter().map(|b| b.start));
+        for t in topics {
+            let Some(quest) = index.topics.get(&t).and_then(|t| t.quest) else {
+                continue;
+            };
+            if !self.quests.get(&quest).is_some_and(|q| q.running) {
+                continue;
+            }
+            let Some(def) = self.quest_def(quest) else {
+                continue;
+            };
+            if !self.quest_fails_for(quest, &def, speaker) {
+                self.candidates(t, quest, speaker);
+            }
+        }
     }
 
     fn evaluate_dialogue(
@@ -579,17 +712,17 @@ impl State {
             return None;
         }
         let quest = t.quest?;
-        let world = self.world.clone();
-        let infos = world.topic_infos(topic);
+        let infos = self.candidates(topic, quest, speaker);
         let mut i = 0;
         while i < infos.len() {
-            let id = infos[i];
+            let (id, fails) = infos[i];
             let Some(def) = self.info_def(id) else {
                 i += 1;
                 continue;
             };
             if !def.has(INFO_RANDOM) {
-                if !self.spent(id, &def)
+                if !fails
+                    && !self.spent(id, &def)
                     && self.evaluate_dialogue(quest, &def.conditions, speaker, vm)
                 {
                     return Some(id);
@@ -601,7 +734,7 @@ impl State {
             // the last Random one.
             let mut group = Vec::new();
             while i < infos.len() {
-                let id = infos[i];
+                let (id, fails) = infos[i];
                 let Some(def) = self.info_def(id) else {
                     i += 1;
                     continue;
@@ -610,7 +743,8 @@ impl State {
                     break;
                 }
                 i += 1;
-                if !self.spent(id, &def)
+                if !fails
+                    && !self.spent(id, &def)
                     && self.evaluate_dialogue(quest, &def.conditions, speaker, vm)
                 {
                     group.push(id);
@@ -681,14 +815,22 @@ impl State {
 
     /// The top-level branches with a valid response for `speaker`, as
     /// (flags, topic, response), by priority.
+    ///
+    /// `blocking_only` keeps just the blocking branches: a greeting needs
+    /// no others, and answering for the 1400 of a full load order costs
+    /// a few milliseconds on the frame.
     fn top_level(
         &mut self,
         speaker: GlobalFormId,
+        blocking_only: bool,
         vm: Option<&Vm>,
     ) -> Vec<(u32, GlobalFormId, GlobalFormId)> {
         let index = self.dialogue_index();
         let mut flags: HashMap<GlobalFormId, u32> = HashMap::new();
         for b in &index.top_level {
+            if blocking_only && b.flags & BRANCH_BLOCKING == 0 {
+                continue;
+            }
             if index.topics.get(&b.start).is_some_and(|t| {
                 t.category == CATEGORY_PLAYER
                     && t.quest
@@ -697,8 +839,10 @@ impl State {
                 flags.insert(b.start, b.flags);
             }
         }
-        for t in &self.dialogue.added {
-            flags.entry(*t).or_insert(BRANCH_TOP_LEVEL);
+        if !blocking_only {
+            for t in &self.dialogue.added {
+                flags.entry(*t).or_insert(BRANCH_TOP_LEVEL);
+            }
         }
         let mut topics: Vec<_> = flags.keys().copied().collect();
         self.by_priority(&mut topics);
@@ -737,7 +881,7 @@ impl State {
         if !linked.is_empty() {
             return linked.into_iter().map(|(t, i)| self.choice(t, i)).collect();
         }
-        let mut top = self.top_level(speaker, vm);
+        let mut top = self.top_level(speaker, false, vm);
         top.retain(|(f, ..)| f & BRANCH_BLOCKING == 0);
         if top.iter().any(|(f, ..)| f & BRANCH_EXCLUSIVE != 0) {
             top.retain(|(f, ..)| f & BRANCH_EXCLUSIVE != 0);
@@ -854,7 +998,7 @@ impl State {
             return Some(found);
         }
         let blocking = self
-            .top_level(speaker, vm)
+            .top_level(speaker, true, vm)
             .into_iter()
             .find(|(f, ..)| f & BRANCH_BLOCKING != 0)
             .map(|(_, t, i)| (t, i));
@@ -1123,24 +1267,56 @@ impl crate::Runtime {
     }
 
     /// What scripts asked actors to say (`ObjectReference.Say`) since the
-    /// last call, as the responses chosen (their begin fragments run).
-    pub fn take_say_requests(&mut self) -> Vec<DialogueLine> {
-        let lines: Vec<DialogueLine> = {
+    /// last call, as the responses chosen (their begin fragments run). The
+    /// script that called `Say` waits until the host reports the request
+    /// done ([`crate::Runtime::say_finished`]); a request that has no
+    /// response to give is not listed, and its caller goes on at once.
+    pub fn take_say_requests(&mut self) -> Vec<ScriptedSay> {
+        let (said, empty): (Vec<ScriptedSay>, Vec<u32>) = {
             let mut st = lock(&self.shared);
             let requests = std::mem::take(&mut st.dialogue.say_requests);
             let links = std::mem::take(&mut st.dialogue.links);
-            let mut out = Vec::new();
-            for (speaker, topic) in requests {
-                if let Some(i) = st.valid_info(topic, speaker, Some(&self.vm)) {
-                    out.extend(st.say_info(topic, i, speaker, Some(&self.vm)));
+            let (mut said, mut empty) = (Vec::new(), Vec::new());
+            for r in requests {
+                let lines = match st.valid_info(r.topic, r.speaker, Some(&self.vm)) {
+                    Some(i) => st.say_info(r.topic, i, r.speaker, Some(&self.vm)),
+                    None => Vec::new(),
+                };
+                if lines.is_empty() {
+                    empty.push(r.id);
+                } else {
+                    said.push(ScriptedSay { id: r.id, lines });
                 }
             }
             // A scripted line does not change the player's list.
             st.dialogue.links = links;
-            out
+            (said, empty)
         };
-        self.begin_fragments(&lines);
-        lines
+        for s in &said {
+            self.begin_fragments(&s.lines);
+        }
+        for id in empty {
+            self.say_finished(id);
+        }
+        said
+    }
+
+    /// The host finished (or gave up on) the scripted line `id` of
+    /// `Runtime::take_say_requests`: the `Say` call waiting on it
+    /// returns. False when nothing waited.
+    pub fn say_finished(&mut self, id: u32) -> bool {
+        let stack = lock(&self.shared).dialogue.say_waiting.remove(&id);
+        stack.is_some_and(|s| self.vm.resume(s, Value::None))
+    }
+
+    /// Builds what a conversation with `speaker` would read from its
+    /// cache, so the greeting is not what builds it: the host calls this
+    /// when the player's crosshair is on an actor (the cache is per speaker, `SpeakerCache`).
+    pub fn dialogue_prepare(&mut self, speaker: GlobalFormId) {
+        let mut st = lock(&self.shared);
+        if st.npc_base(speaker).is_some() {
+            st.prepare_speaker(speaker);
+        }
     }
 
     fn begin_fragments(&mut self, lines: &[DialogueLine]) {
@@ -1197,17 +1373,44 @@ pub(crate) fn info_owning_quest(st: &mut State, c: &NativeCall<'_>) -> Result<Va
     })
 }
 
-/// `ObjectReference.Say(topic, speakAs, inPlayersHead)`: queued for the
-/// host ([`crate::Runtime::take_say_requests`]).
-pub(crate) fn say(st: &mut State, c: &NativeCall<'_>) -> Result<Value, String> {
-    let id = this_form(c)?;
-    let speaker = form_arg(c, 1).unwrap_or(id);
-    if let Some(topic) = form_arg(c, 0)
-        && st.dialogue.say_requests.len() < MAX_SAY_REQUESTS
-    {
-        st.dialogue.say_requests.push((speaker, topic));
-    }
-    Ok(Value::None)
+/// What a script made an actor say: the responses, in order (see
+/// [`crate::Runtime::take_say_requests`]).
+#[derive(Debug, Clone, PartialEq)]
+pub struct ScriptedSay {
+    /// The request, for [`crate::Runtime::say_finished`].
+    pub id: u32,
+    pub lines: Vec<DialogueLine>,
+}
+
+/// Binds `ObjectReference.Say(topic, speakAs, inPlayersHead)`: queued for
+/// the host ([`crate::Runtime::take_say_requests`]), and the calling stack
+/// waits until the host says the line is over
+/// ([`crate::Runtime::say_finished`]).
+pub(crate) fn register_latent(vm: &mut Vm, shared: &Shared) {
+    let s = Arc::clone(shared);
+    vm.register_native("ObjectReference", "Say", move |c| {
+        let mut st = lock(&s);
+        let id = match this_form(c) {
+            Ok(id) => id,
+            Err(e) => return NativeResult::Error(e),
+        };
+        let speaker = form_arg(c, 1).unwrap_or(id);
+        let Some(topic) = form_arg(c, 0) else {
+            return NativeResult::Return(Value::None);
+        };
+        if st.dialogue.say_requests.len() >= MAX_SAY_REQUESTS {
+            return NativeResult::Return(Value::None);
+        }
+        st.dialogue.next_say = st.dialogue.next_say.wrapping_add(1);
+        let request = st.dialogue.next_say;
+        st.dialogue.say_requests.push(SayRequest {
+            id: request,
+            speaker,
+            topic,
+        });
+        st.dialogue.say_waiting.insert(request, c.stack);
+        NativeResult::Suspend
+    });
 }
 
 /// `Actor.IsInDialogueWithPlayer()`.

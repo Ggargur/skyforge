@@ -121,6 +121,32 @@ fn notifications_reach_the_hud_message_queue() {
     assert!(!log.iter().any(|l| l.contains("Error")), "{log:?}");
 }
 
+#[test]
+#[ignore = "needs SKYRIM_DATA"]
+fn a_subtitle_reaches_the_hud_text_and_goes_again() {
+    let a = assets();
+    let mut h = sky_ui::Hud::new(hud(&a));
+    h.update(&sky_ui::HudState::default());
+    h.subtitle(Some("Lydia: I am sworn to carry your burdens."));
+    let m = h.menu_mut();
+    m.advance(Duration::from_millis(33));
+    let text = m.get("_root.HUDMovieBaseInstance.SubtitleTextHolder.textField.text");
+    assert_eq!(
+        text,
+        Value::String("Lydia: I am sworn to carry your burdens.".into())
+    );
+    assert!(!m.take_log().iter().any(|l| l.contains("Error")));
+    // The same text again is not sent twice; hiding clears the line.
+    h.subtitle(Some("Lydia: I am sworn to carry your burdens."));
+    h.subtitle(None);
+    let m = h.menu_mut();
+    m.advance(Duration::from_millis(33));
+    assert_ne!(
+        m.get("_root.HUDMovieBaseInstance.SubtitleTextHolder.textField.text"),
+        Value::String("Lydia: I am sworn to carry your burdens.".into())
+    );
+}
+
 /// Draws the HUD (1280×720) after going through `states` (each sent
 /// every frame for `frames` 60 Hz frames, as the game sends them) and
 /// returns its RGBA pixels; also writes them over gray to `png`.

@@ -383,7 +383,7 @@ pub use activation::{DefaultAction, Teleport};
 pub use actors::MAX_ENTRIES;
 pub use anim_events::{AnimationGraph, AnimationRequest, MAX_ANIMATION_REQUESTS};
 pub use conditions::{CREATED_PLUGIN, LocationEnablePoint, LocationLists, UniqueActor};
-pub use dialogue::{DialogueLine, DialogueText, SpokenResponse, TopicChoice};
+pub use dialogue::{DialogueLine, DialogueText, ScriptedSay, SpokenResponse, TopicChoice};
 pub use error::{Error, Result};
 pub use forms::{EventKind, LeveledAddition};
 pub use handle::{
