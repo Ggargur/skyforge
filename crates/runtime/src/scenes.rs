@@ -1,0 +1,1365 @@
+//! Scenes (`SCEN`): phases and the actions that run in them, started by
+//! quests and scripts, with actors talking to each other.
+//!
+//! Sources: the CK wiki's "Scene" pages (phases, actions, the scene
+//! flags), the `Scene` script of the Papyrus library, and what the 2141
+//! scenes of the masters hold (`sky-records`' `scene_data` test). What the
+//! pages leave open is marked TODO(unverified).
+//!
+//! # Model
+//!
+//! A scene belongs to a quest and has phases, run in order. A phase begins
+//! when its start conditions pass (none: at once) and ends when every
+//! action that has to end in it is done and its completion conditions pass
+//! (TODO(unverified): the pages say the conditions let the phase end;
+//! reading them as "and" is the only way a phase waits for them). Actions
+//! begin in their start phase and are done at the latest when their end
+//! phase ends. Actions of one phase run side by side.
+//!
+//! - **Dialogue** (an actor says a topic): the response the actor would
+//!   give is said through [`crate::Runtime::take_say_requests`] like a
+//!   script's `Say`; the action is done when the host reports the line
+//!   over. A speaker nothing fills (an alias that is empty), that is dead
+//!   or has no response to give skips it.
+//! - **Package** (an actor runs packages): the first package becomes the
+//!   actor's package until the end of the action's end phase
+//!   ([`crate::Runtime::scene_packages`]; the host puts it first in the
+//!   actor's list). It holds the end phase back until the actor has
+//!   arrived ([`crate::Runtime::scene_package_arrived`]), at most
+//!   [`PACKAGE_WAIT`] seconds. TODO(unverified): the original's rule for a
+//!   package being done.
+//! - **Timer**: done after its seconds.
+//! - Player dialogue and combat actions are not played yet (done at once).
+//!
+//! The scene's script fragments run at its beginning and end and at the
+//! start and completion of the phases that have one; `OnBegin` and
+//! `OnEnd` go to the scene's scripts.
+//!
+//! # Starting
+//!
+//! `Scene.Start` (the scene's conditions must pass), `Scene.ForceStart`,
+//! and a scene flagged "begin on quest start" when its quest starts (once:
+//! TODO(unverified) whether the original starts it later when its
+//! conditions become true). A scene already playing is not started again.
+//! A scene ends when its last phase does, on `Scene.Stop`, and when its
+//! quest stops. "Stop quest on end" stops the quest then.
+//!
+//! # Saves
+//!
+//! A playing scene is saved (section `SCNE`) with its phase, the actions
+//! that are done and the seconds its timers have left; lines in flight and
+//! packages are not: after a load the actions of the phase that are not
+//! done begin again.
+
+use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::sync::Arc;
+
+use sky_conditions::Cond;
+use sky_loadorder::GlobalFormId;
+use sky_papyrus::{NativeCall, Value};
+use sky_records::scene::{ACTION_DIALOGUE, ACTION_PACKAGE, ACTION_TIMER};
+use sky_records::vmad::Fragments;
+use sky_records::{RecordView, Scen};
+
+use crate::natives::this_form;
+use crate::state::State;
+
+/// Scenes playing at once, at most; another is not started.
+pub const MAX_PLAYING: usize = 64;
+/// Phases of a scene kept: more are cut off.
+pub const MAX_PHASES: usize = 256;
+/// Actions of a scene kept.
+pub const MAX_ACTIONS: usize = 1024;
+/// The longest a timer can last, seconds.
+const MAX_TIMER: f32 = 3600.0;
+/// Seconds a package action holds its end phase for an actor that has not
+/// arrived.
+pub const PACKAGE_WAIT: f32 = 60.0;
+/// Seconds a dialogue action waits for its line before it gives up (the
+/// host reports lines over; this is for one it lost).
+pub const SAY_WAIT: f32 = 120.0;
+
+// ----------------------------------------------------------- definitions
+
+/// A scene's script fragment: script and function.
+type Fragment = (String, String);
+
+/// A scene phase, conditions resolved.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub(crate) struct PhaseDef {
+    pub start: Vec<Cond>,
+    pub done: Vec<Cond>,
+    /// Fragments run when the phase begins and when it ends.
+    pub on_start: Vec<Fragment>,
+    pub on_done: Vec<Fragment>,
+}
+
+/// What an action does.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) enum ActionKind {
+    Say(GlobalFormId),
+    Package(GlobalFormId),
+    Timer(f32),
+    /// Player dialogue and combat: not played.
+    Skipped,
+}
+
+/// A scene action, with its phases inside the scene's.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct ActionDef {
+    pub kind: ActionKind,
+    /// The alias of the actor that acts.
+    pub alias: i32,
+    pub start: u32,
+    pub end: u32,
+}
+
+/// A scene as the runtime plays it.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub(crate) struct SceneDef {
+    pub quest: Option<GlobalFormId>,
+    pub begins_on_quest_start: bool,
+    pub stops_quest_on_end: bool,
+    pub conditions: Vec<Cond>,
+    pub phases: Vec<PhaseDef>,
+    pub actions: Vec<ActionDef>,
+    pub begin: Option<Fragment>,
+    pub end: Option<Fragment>,
+}
+
+impl SceneDef {
+    /// Reads the scene `id`.
+    fn load(st: &mut State, id: GlobalFormId) -> Option<SceneDef> {
+        let world = st.world.clone();
+        let order = world.load_order();
+        let def = world.with_record(id, |info, body| {
+            if info.signature.0 != *b"SCEN" {
+                return Ok(None);
+            }
+            let s = Scen::decode(body, info.localized)?;
+            let res = |f: sky_records::FormRef| {
+                f.resolve(order, info.plugin)
+                    .ok()
+                    .filter(|g| *g != GlobalFormId::NULL)
+            };
+            let conds = |list: &[sky_records::Condition<'_>]| -> Vec<Cond> {
+                list.iter().map(|c| Cond::resolve(c, res)).collect()
+            };
+            let mut phases: Vec<PhaseDef> = s
+                .phases
+                .iter()
+                .take(MAX_PHASES)
+                .map(|p| PhaseDef {
+                    start: conds(&p.start_conditions),
+                    done: conds(&p.completion_conditions),
+                    ..Default::default()
+                })
+                .collect();
+            // Scenes without phases still have actions in phase 0.
+            let wanted = s
+                .actions
+                .iter()
+                .map(|a| a.end_phase.max(a.start_phase) as usize + 1)
+                .max()
+                .unwrap_or(1)
+                .clamp(1, MAX_PHASES);
+            if phases.len() < wanted {
+                phases.resize(wanted, PhaseDef::default());
+            }
+            let last = phases.len() as u32 - 1;
+            let (mut begin, mut end) = (None, None);
+            if let Some(Fragments::Scene(f)) = s.vmad.as_ref().and_then(|v| v.fragments.as_ref()) {
+                let pair = |g: &sky_records::vmad::ScriptFragment<'_>| {
+                    (
+                        g.script.as_str().into_owned(),
+                        g.fragment.as_str().into_owned(),
+                    )
+                };
+                let mut list = f.fragments.iter().map(pair);
+                if f.flags & 1 != 0 {
+                    begin = list.next();
+                }
+                if f.flags & 2 != 0 {
+                    end = list.next();
+                }
+                for pf in &f.phases {
+                    let Some(p) = phases.get_mut(usize::from(pf.index)) else {
+                        continue;
+                    };
+                    if pf.flags & 1 != 0 {
+                        p.on_start.push(pair(&pf.fragment));
+                    }
+                    if pf.flags & 2 != 0 {
+                        p.on_done.push(pair(&pf.fragment));
+                    }
+                }
+            }
+            let actions = s
+                .actions
+                .iter()
+                .take(MAX_ACTIONS)
+                .map(|a| {
+                    let kind = match (a.kind, a.topic.and_then(res)) {
+                        (ACTION_DIALOGUE, Some(t)) => ActionKind::Say(t),
+                        (ACTION_PACKAGE, _) => match a.packages.iter().find_map(|p| res(*p)) {
+                            Some(p) => ActionKind::Package(p),
+                            None => ActionKind::Skipped,
+                        },
+                        (ACTION_TIMER, _) => {
+                            let t = a.seconds.unwrap_or(0.0);
+                            ActionKind::Timer(if t.is_finite() {
+                                t.clamp(0.0, MAX_TIMER)
+                            } else {
+                                0.0
+                            })
+                        }
+                        _ => ActionKind::Skipped,
+                    };
+                    let start = a.start_phase.min(last);
+                    ActionDef {
+                        kind,
+                        alias: a.alias,
+                        start,
+                        end: a.end_phase.clamp(start, last),
+                    }
+                })
+                .collect();
+            Ok::<_, sky_records::DecodeError>(Some(SceneDef {
+                quest: s.quest.and_then(res),
+                begins_on_quest_start: s.begins_on_quest_start(),
+                stops_quest_on_end: s.stops_quest_on_end(),
+                conditions: conds(&s.conditions),
+                phases,
+                actions,
+                begin,
+                end,
+            }))
+        });
+        match def {
+            Some(Ok(Ok(d))) => d,
+            Some(Ok(Err(e))) => {
+                st.data_errors.push(format!("{id:?}: {e}"));
+                None
+            }
+            Some(Err(e)) => {
+                st.data_errors.push(format!("{id:?}: {e}"));
+                None
+            }
+            None => None,
+        }
+    }
+}
+
+// ------------------------------------------------------------ the player
+
+/// Where an action is.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(crate) enum Act {
+    /// Not begun.
+    Idle,
+    /// A line is being said; seconds waited.
+    Say(f32),
+    /// A timer: seconds left.
+    Timer(f32),
+    /// A package is the actor's; seconds waited, and whether the actor
+    /// arrived (or the wait ran out).
+    Package { held: f32, ready: bool },
+    Done,
+}
+
+impl Act {
+    /// Whether it lets its end phase end.
+    fn lets_end(self) -> bool {
+        matches!(self, Act::Done | Act::Package { ready: true, .. })
+    }
+}
+
+/// A scene that plays.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct Playing {
+    /// The scene started: its begin fragment ran.
+    began: bool,
+    /// The phase running, or waiting to begin when not `begun`.
+    pub phase: u32,
+    begun: bool,
+    pub acts: Vec<Act>,
+}
+
+impl Playing {
+    pub fn new(def: &SceneDef) -> Playing {
+        Playing {
+            began: false,
+            phase: 0,
+            begun: false,
+            acts: vec![Act::Idle; def.actions.len()],
+        }
+    }
+
+    /// A scene saved at `phase` with `done` actions and `timers` left:
+    /// its phase is not begun again, and what is not done goes on.
+    pub fn restored(
+        def: &SceneDef,
+        phase: u32,
+        done: &[u32],
+        timers: &[(u32, f32)],
+    ) -> Playing {
+        let mut p = Playing::new(def);
+        p.began = true;
+        p.phase = phase;
+        p.begun = true;
+        for &i in done {
+            if let Some(a) = p.acts.get_mut(i as usize) {
+                *a = Act::Done;
+            }
+        }
+        for &(i, t) in timers {
+            if let Some(a @ Act::Idle) = p.acts.get_mut(i as usize) {
+                *a = Act::Timer(t);
+            }
+        }
+        p
+    }
+
+    /// The line of action `i` is over.
+    pub fn said(&mut self, i: usize) {
+        if let Some(a @ Act::Say(_)) = self.acts.get_mut(i) {
+            *a = Act::Done;
+        }
+    }
+
+    /// The package of the actor of action `i` is reached.
+    pub fn arrived(&mut self, i: usize) {
+        if let Some(Act::Package { ready, .. }) = self.acts.get_mut(i) {
+            *ready = true;
+        }
+    }
+}
+
+/// What the scene needs of the game to go on.
+pub(crate) trait Stage {
+    /// Whether `conditions` pass.
+    fn passes(&mut self, conditions: &[Cond]) -> bool;
+    /// The actor that fills `alias` of the scene's quest, if it is there
+    /// to act.
+    fn actor(&mut self, alias: i32) -> Option<GlobalFormId>;
+    /// Whether `actor` is where its package sends it.
+    fn arrived(&mut self, actor: GlobalFormId) -> bool;
+}
+
+/// What a step asks the game to do.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) enum Effect {
+    /// `actor` says `topic` for action `action`.
+    Say {
+        action: usize,
+        actor: GlobalFormId,
+        topic: GlobalFormId,
+    },
+    /// `actor` runs `package` for action `action`.
+    Package {
+        action: usize,
+        actor: GlobalFormId,
+        package: GlobalFormId,
+    },
+    /// The package of action `action` is no more the actor's.
+    LetGo { action: usize },
+    /// A fragment of the scene's scripts runs.
+    Fragment(Fragment),
+    /// An event goes to the scene's scripts.
+    Event(&'static str),
+    /// The scene is over.
+    Ended,
+}
+
+/// Lets the scene go on by `dt` seconds. At most one pass over every
+/// phase: a scene whose phases all pass at once is over in one step.
+pub(crate) fn step(
+    def: &SceneDef,
+    p: &mut Playing,
+    dt: f32,
+    stage: &mut dyn Stage,
+) -> Vec<Effect> {
+    let mut out = Vec::new();
+    if !p.began {
+        p.began = true;
+        out.push(Effect::Event("OnBegin"));
+        out.extend(def.begin.clone().map(Effect::Fragment));
+    }
+    let mut dt = dt;
+    for _ in 0..=def.phases.len() {
+        let phase = p.phase as usize;
+        let Some(ph) = def.phases.get(phase) else {
+            finish(def, p, &mut out);
+            return out;
+        };
+        if !p.begun {
+            if !stage.passes(&ph.start) {
+                return out;
+            }
+            p.begun = true;
+            out.extend(ph.on_start.iter().cloned().map(Effect::Fragment));
+        }
+        begin_actions(def, p, stage, &mut out);
+        run_actions(def, p, dt, stage);
+        // The time passed once: a phase that begins in the same step
+        // gets none of it.
+        dt = 0.0;
+        let ends_here = |i: usize| def.actions[i].end == p.phase;
+        let held = (0..def.actions.len()).any(|i| ends_here(i) && !p.acts[i].lets_end());
+        if held || !stage.passes(&ph.done) {
+            return out;
+        }
+        for i in 0..def.actions.len() {
+            if ends_here(i) {
+                if matches!(p.acts[i], Act::Package { .. }) {
+                    out.push(Effect::LetGo { action: i });
+                }
+                p.acts[i] = Act::Done;
+            }
+        }
+        out.extend(ph.on_done.iter().cloned().map(Effect::Fragment));
+        p.phase += 1;
+        p.begun = false;
+    }
+    out
+}
+
+fn finish(def: &SceneDef, p: &mut Playing, out: &mut Vec<Effect>) {
+    stop(p, out);
+    out.push(Effect::Event("OnEnd"));
+    out.extend(def.end.clone().map(Effect::Fragment));
+    out.push(Effect::Ended);
+}
+
+/// Lets go of what the scene holds: its packages.
+pub(crate) fn stop(p: &mut Playing, out: &mut Vec<Effect>) {
+    for (i, a) in p.acts.iter_mut().enumerate() {
+        if matches!(a, Act::Package { .. }) {
+            out.push(Effect::LetGo { action: i });
+        }
+        *a = Act::Done;
+    }
+}
+
+/// The actions that begin in the running phase begin (those a save left
+/// not done begin again).
+fn begin_actions(def: &SceneDef, p: &mut Playing, stage: &mut dyn Stage, out: &mut Vec<Effect>) {
+    for (i, a) in def.actions.iter().enumerate() {
+        if p.acts[i] != Act::Idle || a.start > p.phase || a.end < p.phase {
+            continue;
+        }
+        let who = stage.actor(a.alias);
+        p.acts[i] = match (&a.kind, who) {
+            (ActionKind::Say(topic), Some(actor)) => {
+                out.push(Effect::Say {
+                    action: i,
+                    actor,
+                    topic: *topic,
+                });
+                Act::Say(0.0)
+            }
+            (ActionKind::Package(package), Some(actor)) => {
+                out.push(Effect::Package {
+                    action: i,
+                    actor,
+                    package: *package,
+                });
+                Act::Package {
+                    held: 0.0,
+                    ready: false,
+                }
+            }
+            (ActionKind::Timer(t), _) => Act::Timer(*t),
+            _ => Act::Done,
+        };
+    }
+}
+
+/// Time passes for the timers, and for the lines and packages waited for.
+fn run_actions(def: &SceneDef, p: &mut Playing, dt: f32, stage: &mut dyn Stage) {
+    for (i, a) in p.acts.iter_mut().enumerate() {
+        match a {
+            Act::Timer(left) => {
+                *left -= dt;
+                if *left <= 0.0 {
+                    *a = Act::Done;
+                }
+            }
+            Act::Say(held) => {
+                *held += dt;
+                if *held >= SAY_WAIT {
+                    *a = Act::Done;
+                }
+            }
+            Act::Package { held, ready } if !*ready => {
+                *held += dt;
+                let arrived = stage
+                    .actor(def.actions[i].alias)
+                    .is_some_and(|actor| stage.arrived(actor));
+                *ready = arrived || *held >= PACKAGE_WAIT;
+            }
+            _ => {}
+        }
+    }
+}
+
+// ----------------------------------------------------------------- state
+
+/// What the runtime keeps of scenes.
+#[derive(Default)]
+pub(crate) struct Scenes {
+    defs: HashMap<GlobalFormId, Option<Arc<SceneDef>>>,
+    /// The scenes of each quest (the scene records read once).
+    by_quest: Option<HashMap<GlobalFormId, Vec<GlobalFormId>>>,
+    pub playing: BTreeMap<GlobalFormId, Playing>,
+    /// Lines being said for scenes: request number to scene and action.
+    pub lines: BTreeMap<u32, (GlobalFormId, usize)>,
+    /// The package each actor in a scene runs, and the scene and action
+    /// that gave it.
+    pub packages: BTreeMap<GlobalFormId, (GlobalFormId, usize, GlobalFormId)>,
+    /// Actors the host says reached their package.
+    pub arrived: BTreeSet<GlobalFormId>,
+    /// Fragments and events waiting for the VM.
+    pub work: Vec<SceneWork>,
+}
+
+/// Scripts of a scene to run.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) enum SceneWork {
+    Fragment(GlobalFormId, Fragment),
+    Event(GlobalFormId, &'static str),
+}
+
+impl Scenes {
+    /// What a load starts over from: nothing plays.
+    pub fn clear(&mut self) {
+        self.playing.clear();
+        self.lines.clear();
+        self.packages.clear();
+        self.arrived.clear();
+        self.work.clear();
+    }
+}
+
+struct Here<'a> {
+    st: &'a mut State,
+    quest: GlobalFormId,
+}
+
+impl Stage for Here<'_> {
+    fn passes(&mut self, conditions: &[Cond]) -> bool {
+        self.st.evaluate(self.quest, conditions, None, None)
+    }
+
+    fn actor(&mut self, alias: i32) -> Option<GlobalFormId> {
+        let alias = u32::try_from(alias).ok()?;
+        let slot = self.st.alias_slot(self.quest, alias)?;
+        let actor = self.st.aliases[slot].filled?;
+        // Something to act: a placed actor that is not dead.
+        (self.st.npc_base(actor).is_some() && self.st.is_dead(actor) != Some(true))
+            .then_some(actor)
+    }
+
+    fn arrived(&mut self, actor: GlobalFormId) -> bool {
+        self.st.scenes.arrived.contains(&actor)
+    }
+}
+
+impl State {
+    /// The scene `id`, read once.
+    pub(crate) fn scene_def(&mut self, id: GlobalFormId) -> Option<Arc<SceneDef>> {
+        if let Some(d) = self.scenes.defs.get(&id) {
+            return d.clone();
+        }
+        let d = SceneDef::load(self, id).map(Arc::new);
+        // Past the limit the definition is read again next time.
+        if self.scenes.defs.len() < 8192 {
+            self.scenes.defs.insert(id, d.clone());
+        }
+        d
+    }
+
+    /// Reads which scenes belong to which quest (about 2000 records in the
+    /// masters), so a quest starting does not.
+    pub(crate) fn warm_scenes(&mut self) {
+        self.scenes_of(GlobalFormId::NULL);
+    }
+
+    fn scenes_of(&mut self, quest: GlobalFormId) -> Vec<GlobalFormId> {
+        if self.scenes.by_quest.is_none() {
+            let world = self.world.clone();
+            let order = world.load_order();
+            let mut map: HashMap<GlobalFormId, Vec<GlobalFormId>> = HashMap::new();
+            for id in world.ids_with_signature(*b"SCEN") {
+                let q = world.with_record(id, |info, body| {
+                    Scen::decode(body, info.localized)
+                        .ok()
+                        .and_then(|s| s.quest)
+                        .and_then(|q| q.resolve(order, info.plugin).ok())
+                });
+                if let Some(Ok(Some(q))) = q {
+                    map.entry(q).or_default().push(id);
+                }
+            }
+            self.scenes.by_quest = Some(map);
+        }
+        self.scenes
+            .by_quest
+            .as_ref()
+            .and_then(|m| m.get(&quest))
+            .cloned()
+            .unwrap_or_default()
+    }
+
+    /// A quest started: its scenes flagged to begin with it do.
+    pub(crate) fn quest_scenes_start(&mut self, quest: GlobalFormId) {
+        for id in self.scenes_of(quest) {
+            if self.scene_def(id).is_some_and(|d| d.begins_on_quest_start) {
+                self.start_scene(id, false);
+            }
+        }
+    }
+
+    /// A quest stopped: its scenes end.
+    pub(crate) fn quest_scenes_stop(&mut self, quest: GlobalFormId) {
+        let ids: Vec<_> = self
+            .scenes
+            .playing
+            .keys()
+            .copied()
+            .filter(|s| {
+                self.scenes
+                    .defs
+                    .get(s)
+                    .and_then(|d| d.as_ref())
+                    .is_some_and(|d| d.quest == Some(quest))
+            })
+            .collect();
+        for id in ids {
+            self.stop_scene(id, true);
+        }
+    }
+
+    /// `Scene.Start` (`force`: `ForceStart`, which does not look at the
+    /// scene's conditions). False when it does not play: it is not a
+    /// scene, its quest is not running, it plays already, too many play,
+    /// or its conditions fail.
+    pub fn start_scene(&mut self, id: GlobalFormId, force: bool) -> bool {
+        let Some(def) = self.scene_def(id) else {
+            return false;
+        };
+        let Some(quest) = def.quest else {
+            return false;
+        };
+        if !self.quests.get(&quest).is_some_and(|q| q.running)
+            || self.scenes.playing.contains_key(&id)
+            || self.scenes.playing.len() >= MAX_PLAYING
+        {
+            return false;
+        }
+        if !force && !self.evaluate(quest, &def.conditions, None, None) {
+            return false;
+        }
+        self.scenes.playing.insert(id, Playing::new(&def));
+        true
+    }
+
+    /// `Scene.Stop`: the scene ends. False when it was not playing.
+    pub fn stop_scene(&mut self, id: GlobalFormId, quiet: bool) -> bool {
+        let Some(mut p) = self.scenes.playing.remove(&id) else {
+            return false;
+        };
+        let Some(def) = self.scene_def(id) else {
+            return true;
+        };
+        let mut out = Vec::new();
+        stop(&mut p, &mut out);
+        if !quiet {
+            out.push(Effect::Event("OnEnd"));
+            out.extend(def.end.clone().map(Effect::Fragment));
+        }
+        self.apply_scene_effects(id, &def, out);
+        self.drop_scene_lines(id);
+        true
+    }
+
+    /// The lines said for scene `id` are no more waited for.
+    fn drop_scene_lines(&mut self, id: GlobalFormId) {
+        self.scenes.lines.retain(|_, (s, _)| *s != id);
+    }
+
+    /// Lets every playing scene go on by `dt` seconds.
+    pub(crate) fn update_scenes(&mut self, dt: f32) {
+        if self.scenes.playing.is_empty() {
+            return;
+        }
+        let ids: Vec<_> = self.scenes.playing.keys().copied().collect();
+        for id in ids {
+            let Some(def) = self.scene_def(id) else {
+                self.scenes.playing.remove(&id);
+                continue;
+            };
+            let quest = def.quest.unwrap_or(GlobalFormId::NULL);
+            // A scene whose quest stopped is over.
+            if !self.quests.get(&quest).is_some_and(|q| q.running) {
+                self.stop_scene(id, true);
+                continue;
+            }
+            let Some(mut p) = self.scenes.playing.remove(&id) else {
+                continue;
+            };
+            let out = step(&def, &mut p, dt, &mut Here { st: self, quest });
+            self.scenes.playing.insert(id, p);
+            self.apply_scene_effects(id, &def, out);
+        }
+    }
+
+    fn apply_scene_effects(&mut self, id: GlobalFormId, def: &SceneDef, out: Vec<Effect>) {
+        for e in out {
+            match e {
+                Effect::Say {
+                    action,
+                    actor,
+                    topic,
+                } => {
+                    let request = self.queue_say(actor, topic, crate::dialogue::SayFor::Scene);
+                    match request {
+                        Some(r) => {
+                            self.scenes.lines.insert(r, (id, action));
+                        }
+                        // The queue is full: the action is skipped.
+                        None => {
+                            if let Some(p) = self.scenes.playing.get_mut(&id) {
+                                p.said(action);
+                            }
+                        }
+                    }
+                }
+                Effect::Package {
+                    action,
+                    actor,
+                    package,
+                } => {
+                    if self.scenes.packages.len() < MAX_PLAYING * 8 {
+                        self.scenes.packages.insert(actor, (id, action, package));
+                    }
+                }
+                Effect::LetGo { action } => {
+                    self.scenes
+                        .packages
+                        .retain(|_, (s, a, _)| !(*s == id && *a == action));
+                }
+                Effect::Fragment(f) => self.scenes.work.push(SceneWork::Fragment(id, f)),
+                Effect::Event(name) => self.scenes.work.push(SceneWork::Event(id, name)),
+                Effect::Ended => {
+                    self.scenes.playing.remove(&id);
+                    self.drop_scene_lines(id);
+                    if def.stops_quest_on_end
+                        && let Some(q) = def.quest
+                    {
+                        self.stop_quest(q);
+                    }
+                }
+            }
+        }
+    }
+
+    /// The line of request `request` is over: the scene action it was for
+    /// is done.
+    pub(crate) fn scene_line_over(&mut self, request: u32) {
+        if let Some((scene, action)) = self.scenes.lines.remove(&request)
+            && let Some(p) = self.scenes.playing.get_mut(&scene)
+        {
+            p.said(action);
+        }
+    }
+
+    /// The actors that were asked to run a scene package, and which.
+    pub(crate) fn scene_package_list(&self) -> Vec<(GlobalFormId, GlobalFormId)> {
+        self.scenes
+            .packages
+            .iter()
+            .map(|(a, (_, _, p))| (*a, *p))
+            .collect()
+    }
+
+    /// The host says `actor` reached its scene package.
+    pub(crate) fn scene_arrived(&mut self, actor: GlobalFormId) {
+        let Some(&(scene, action, _)) = self.scenes.packages.get(&actor) else {
+            return;
+        };
+        if let Some(p) = self.scenes.playing.get_mut(&scene) {
+            p.arrived(action);
+        }
+    }
+}
+
+// ----------------------------------------------------------------- saves
+
+/// What a save keeps of a playing scene.
+#[derive(Debug, Clone, PartialEq)]
+pub struct PlayingSnapshot {
+    pub scene: GlobalFormId,
+    /// Its begin fragment ran.
+    pub began: bool,
+    /// The phase it is at.
+    pub phase: u32,
+    /// The phase began (else it waits for its start conditions).
+    pub begun: bool,
+    /// The actions that are done, by their place in the scene, ascending.
+    pub done: Vec<u32>,
+    /// The timers running: action and seconds left, ascending by action.
+    pub timers: Vec<(u32, f32)>,
+}
+
+/// What a save keeps of scenes ([`crate::RuntimeSnapshot::scenes`]).
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct SceneSnapshot {
+    /// The scenes playing, ascending by scene.
+    pub playing: Vec<PlayingSnapshot>,
+}
+
+/// Whether `v` is strictly ascending and below [`MAX_ACTIONS`].
+fn ascending(v: impl Iterator<Item = u32>) -> bool {
+    let mut last = None;
+    for i in v {
+        if i as usize >= MAX_ACTIONS || last.is_some_and(|l| l >= i) {
+            return false;
+        }
+        last = Some(i);
+    }
+    true
+}
+
+impl SceneSnapshot {
+    /// Whether a save may hold this: what a decoder refuses. A scene
+    /// listed twice or out of order, more scenes than [`MAX_PLAYING`], a
+    /// phase or an action past the limits, an action both done and on a
+    /// timer, a timer that is not a finite number of seconds in range.
+    /// [`crate::Runtime::restore`] drops what does not fit its scenes
+    /// instead.
+    pub fn check(&self) -> Result<(), String> {
+        if self.playing.len() > MAX_PLAYING {
+            return Err(format!("{} scenes playing", self.playing.len()));
+        }
+        if self.playing.windows(2).any(|w| w[0].scene >= w[1].scene) {
+            return Err("a scene twice or out of order".into());
+        }
+        for p in &self.playing {
+            if p.phase as usize >= MAX_PHASES {
+                return Err(format!("phase {}", p.phase));
+            }
+            if !ascending(p.done.iter().copied()) {
+                return Err("done actions out of order or out of range".into());
+            }
+            if !ascending(p.timers.iter().map(|t| t.0)) {
+                return Err("timers out of order or out of range".into());
+            }
+            if p.timers.iter().any(|t| !(0.0..=MAX_TIMER).contains(&t.1)) {
+                return Err("a timer out of range".into());
+            }
+            if p.timers.iter().any(|t| p.done.binary_search(&t.0).is_ok()) {
+                return Err("an action done and on a timer".into());
+            }
+        }
+        Ok(())
+    }
+}
+
+impl Scenes {
+    pub(crate) fn snapshot(&self) -> SceneSnapshot {
+        SceneSnapshot {
+            playing: self
+                .playing
+                .iter()
+                .map(|(&scene, p)| PlayingSnapshot {
+                    scene,
+                    began: p.began,
+                    phase: p.phase,
+                    begun: p.begun,
+                    done: (0..p.acts.len() as u32)
+                        .filter(|&i| p.acts[i as usize] == Act::Done)
+                        .collect(),
+                    timers: p
+                        .acts
+                        .iter()
+                        .enumerate()
+                        .filter_map(|(i, a)| match a {
+                            Act::Timer(t) => Some((i as u32, t.max(0.0))),
+                            _ => None,
+                        })
+                        .collect(),
+                })
+                .collect(),
+        }
+    }
+}
+
+impl State {
+    /// Puts back the scenes of a save: those the load order still has, at
+    /// a phase it still has, of a quest that runs.
+    pub(crate) fn restore_scenes(&mut self, snap: &SceneSnapshot) {
+        self.scenes.clear();
+        for s in snap.playing.iter().take(MAX_PLAYING) {
+            let Some(def) = self.scene_def(s.scene) else {
+                continue;
+            };
+            let running = def
+                .quest
+                .is_some_and(|q| self.quests.get(&q).is_some_and(|q| q.running));
+            if !running || s.phase as usize >= def.phases.len() {
+                continue;
+            }
+            let mut p = Playing::restored(&def, s.phase, &s.done, &s.timers);
+            p.began = s.began;
+            p.begun = s.begun;
+            self.scenes.playing.insert(s.scene, p);
+        }
+    }
+}
+
+// --------------------------------------------------------------- natives
+
+/// `Scene.Start()`.
+pub(crate) fn scene_start(st: &mut State, c: &NativeCall<'_>) -> Result<Value, String> {
+    let id = this_form(c)?;
+    st.start_scene(id, false);
+    Ok(Value::None)
+}
+
+/// `Scene.ForceStart()`.
+pub(crate) fn scene_force_start(st: &mut State, c: &NativeCall<'_>) -> Result<Value, String> {
+    let id = this_form(c)?;
+    st.start_scene(id, true);
+    Ok(Value::None)
+}
+
+/// `Scene.Stop()`.
+pub(crate) fn scene_stop(st: &mut State, c: &NativeCall<'_>) -> Result<Value, String> {
+    let id = this_form(c)?;
+    st.stop_scene(id, false);
+    Ok(Value::None)
+}
+
+/// `Scene.IsPlaying()`.
+pub(crate) fn scene_is_playing(st: &mut State, c: &NativeCall<'_>) -> Result<Value, String> {
+    let id = this_form(c)?;
+    Ok(Value::Bool(st.scenes.playing.contains_key(&id)))
+}
+
+/// `Scene.GetOwningQuest()`.
+pub(crate) fn scene_owning_quest(st: &mut State, c: &NativeCall<'_>) -> Result<Value, String> {
+    let id = this_form(c)?;
+    Ok(match st.scene_def(id).and_then(|d| d.quest) {
+        Some(q) => st.form_value(q),
+        None => Value::None,
+    })
+}
+
+/// `Scene.IsActionComplete(int)`: whether the action (1-based, as the
+/// editor numbers them) is done; false for one the scene does not have.
+pub(crate) fn scene_is_action_complete(
+    st: &mut State,
+    c: &NativeCall<'_>,
+) -> Result<Value, String> {
+    let id = this_form(c)?;
+    let n = match c.args.first() {
+        Some(Value::Int(n)) => *n,
+        _ => return Ok(Value::Bool(false)),
+    };
+    let done = usize::try_from(n - 1)
+        .ok()
+        .and_then(|i| st.scenes.playing.get(&id)?.acts.get(i).copied())
+        .is_some_and(|a| a == Act::Done);
+    Ok(Value::Bool(done))
+}
+
+// --------------------------------------------------------------- runtime
+
+impl crate::Runtime {
+    /// Starts scene `scene` (`force`: without looking at its conditions).
+    /// False when it does not play (see [`State::start_scene`]).
+    pub fn start_scene(&mut self, scene: GlobalFormId, force: bool) -> bool {
+        crate::natives::lock(&self.shared).start_scene(scene, force)
+    }
+
+    /// Stops scene `scene`; false when it was not playing.
+    pub fn stop_scene(&mut self, scene: GlobalFormId) -> bool {
+        crate::natives::lock(&self.shared).stop_scene(scene, false)
+    }
+
+    /// Whether scene `scene` is playing.
+    pub fn scene_playing(&self, scene: GlobalFormId) -> bool {
+        crate::natives::lock(&self.shared)
+            .scenes
+            .playing
+            .contains_key(&scene)
+    }
+
+    /// The phase scene `scene` is at, when it plays.
+    pub fn scene_phase(&self, scene: GlobalFormId) -> Option<u32> {
+        crate::natives::lock(&self.shared)
+            .scenes
+            .playing
+            .get(&scene)
+            .map(|p| p.phase)
+    }
+
+    /// The actors that run a package a scene gave them, and which: the
+    /// host puts it first in the actor's packages while it is listed
+    /// and takes it away when it is not.
+    pub fn scene_packages(&self) -> Vec<(GlobalFormId, GlobalFormId)> {
+        crate::natives::lock(&self.shared).scene_package_list()
+    }
+
+    /// The host says `actor` reached its scene package (it is where the
+    /// package sends it).
+    pub fn scene_package_arrived(&mut self, actor: GlobalFormId) {
+        crate::natives::lock(&self.shared).scene_arrived(actor);
+    }
+
+    /// Lets `dt` seconds pass for the actors around the player and asks
+    /// for the lines whose timers ran out ([`crate::ambient`]).
+    pub fn ambient_update(&mut self, dt: f32, nearby: &[crate::ambient::Nearby]) {
+        crate::natives::lock(&self.shared).ambient_update(dt, nearby);
+    }
+
+    /// How many actors have ambient timers (at most
+    /// [`crate::ambient::MAX_ACTORS`]).
+    pub fn ambient_tracked(&self) -> usize {
+        crate::natives::lock(&self.shared).ambient.tracked()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use sky_conditions::{Against, Param};
+    use sky_records::condition::{Operator, RunOn};
+
+    use super::*;
+
+    fn gid(n: u32) -> GlobalFormId {
+        GlobalFormId::new(0, n)
+    }
+
+    /// A condition the fake stage lets pass or not.
+    fn gate() -> Vec<Cond> {
+        vec![Cond {
+            function: 1,
+            operator: Some(Operator::Equal),
+            or: false,
+            swap_subject_target: false,
+            against: Against::Float(1.0),
+            params: [Param::None, Param::None],
+            run_on: RunOn::Subject,
+            reference: None,
+            param3: 0,
+            link_keyword: None,
+        }]
+    }
+
+    #[derive(Default)]
+    struct Fake {
+        gates_open: bool,
+        /// Actors by alias.
+        actors: Vec<(i32, GlobalFormId)>,
+        arrived: bool,
+    }
+
+    impl Stage for Fake {
+        fn passes(&mut self, c: &[Cond]) -> bool {
+            c.is_empty() || self.gates_open
+        }
+        fn actor(&mut self, alias: i32) -> Option<GlobalFormId> {
+            self.actors.iter().find(|a| a.0 == alias).map(|a| a.1)
+        }
+        fn arrived(&mut self, _: GlobalFormId) -> bool {
+            self.arrived
+        }
+    }
+
+    fn action(kind: ActionKind, alias: i32, start: u32, end: u32) -> ActionDef {
+        ActionDef {
+            kind,
+            alias,
+            start,
+            end,
+        }
+    }
+
+    fn scene(phases: usize, actions: Vec<ActionDef>) -> SceneDef {
+        SceneDef {
+            phases: vec![PhaseDef::default(); phases],
+            actions,
+            ..Default::default()
+        }
+    }
+
+    fn run(def: &SceneDef, p: &mut Playing, dt: f32, f: &mut Fake) -> Vec<Effect> {
+        step(def, p, dt, f)
+    }
+
+    #[test]
+    fn timers_carry_the_scene_through_its_phases_in_order_and_it_ends() {
+        let def = scene(
+            2,
+            vec![
+                action(ActionKind::Timer(2.0), 0, 0, 0),
+                action(ActionKind::Timer(1.0), 0, 1, 1),
+            ],
+        );
+        let (mut p, mut f) = (Playing::new(&def), Fake::default());
+        let first = run(&def, &mut p, 0.0, &mut f);
+        assert_eq!(first, [Effect::Event("OnBegin")]);
+        assert_eq!(p.phase, 0);
+        assert!(run(&def, &mut p, 1.9, &mut f).is_empty());
+        assert_eq!(p.phase, 0);
+        // The timer runs out: phase 1 begins in the same step, with none
+        // of the time left over counted twice.
+        assert!(run(&def, &mut p, 0.2, &mut f).is_empty());
+        assert_eq!(p.phase, 1);
+        assert_eq!(p.acts[1], Act::Timer(1.0));
+        assert!(run(&def, &mut p, 0.9, &mut f).is_empty());
+        let end = run(&def, &mut p, 0.2, &mut f);
+        assert_eq!(end, [Effect::Event("OnEnd"), Effect::Ended]);
+    }
+
+    #[test]
+    fn a_dialogue_holds_its_phase_until_the_line_is_over() {
+        let topic = gid(0x77);
+        let def = scene(
+            2,
+            vec![
+                action(ActionKind::Say(topic), 6, 0, 0),
+                action(ActionKind::Say(topic), 9, 1, 1),
+            ],
+        );
+        let mut f = Fake {
+            actors: vec![(6, gid(1)), (9, gid(2))],
+            ..Default::default()
+        };
+        let mut p = Playing::new(&def);
+        let out = run(&def, &mut p, 0.0, &mut f);
+        assert!(out.contains(&Effect::Say {
+            action: 0,
+            actor: gid(1),
+            topic
+        }));
+        assert!(!out.iter().any(|e| matches!(e, Effect::Say { action: 1, .. })));
+        // Time passing does not end it.
+        assert!(run(&def, &mut p, 30.0, &mut f).is_empty());
+        assert_eq!(p.phase, 0);
+        p.said(0);
+        let out = run(&def, &mut p, 0.0, &mut f);
+        assert_eq!(p.phase, 1);
+        assert!(out.contains(&Effect::Say {
+            action: 1,
+            actor: gid(2),
+            topic
+        }));
+        p.said(1);
+        assert_eq!(
+            run(&def, &mut p, 0.0, &mut f),
+            [Effect::Event("OnEnd"), Effect::Ended]
+        );
+    }
+
+    #[test]
+    fn a_speaker_nothing_fills_is_skipped_and_the_scene_goes_on() {
+        let def = scene(1, vec![action(ActionKind::Say(gid(5)), 6, 0, 0)]);
+        let (mut p, mut f) = (Playing::new(&def), Fake::default());
+        let out = run(&def, &mut p, 0.0, &mut f);
+        assert_eq!(out.last(), Some(&Effect::Ended));
+        assert!(!out.iter().any(|e| matches!(e, Effect::Say { .. })));
+    }
+
+    #[test]
+    fn start_and_completion_conditions_hold_a_phase() {
+        let mut def = scene(2, vec![action(ActionKind::Timer(0.0), 0, 0, 0)]);
+        def.phases[0].done = gate();
+        def.phases[1].start = gate();
+        let (mut p, mut f) = (Playing::new(&def), Fake::default());
+        // The timer is done, but the completion conditions fail.
+        run(&def, &mut p, 1.0, &mut f);
+        assert_eq!(p.phase, 0);
+        f.gates_open = true;
+        // Phase 0 ends, phase 1's start passes, and it has nothing to wait
+        // for: the scene is over.
+        let out = run(&def, &mut p, 0.0, &mut f);
+        assert_eq!(out.last(), Some(&Effect::Ended));
+        // A phase with a failing start waits, not begun.
+        def.phases[0].done = Vec::new();
+        let (mut p, mut f) = (Playing::new(&def), Fake::default());
+        run(&def, &mut p, 0.0, &mut f);
+        assert_eq!((p.phase, p.begun), (1, false));
+        f.gates_open = true;
+        let out = run(&def, &mut p, 0.0, &mut f);
+        assert_eq!(out.last(), Some(&Effect::Ended));
+    }
+
+    #[test]
+    fn a_package_spans_phases_and_holds_its_end_phase_until_the_actor_arrives() {
+        let pack = gid(0x99);
+        let def = scene(
+            2,
+            vec![
+                action(ActionKind::Package(pack), 3, 0, 1),
+                action(ActionKind::Timer(1.0), 0, 0, 0),
+            ],
+        );
+        let mut f = Fake {
+            actors: vec![(3, gid(4))],
+            ..Default::default()
+        };
+        let mut p = Playing::new(&def);
+        let out = run(&def, &mut p, 0.0, &mut f);
+        assert!(out.contains(&Effect::Package {
+            action: 0,
+            actor: gid(4),
+            package: pack
+        }));
+        // It does not hold phase 0: the timer alone ends it.
+        run(&def, &mut p, 1.5, &mut f);
+        assert_eq!(p.phase, 1);
+        // Phase 1 waits for the actor.
+        run(&def, &mut p, 5.0, &mut f);
+        assert_eq!(p.phase, 1);
+        f.arrived = true;
+        let out = run(&def, &mut p, 0.0, &mut f);
+        assert!(out.contains(&Effect::LetGo { action: 0 }));
+        assert_eq!(out.last(), Some(&Effect::Ended));
+    }
+
+    #[test]
+    fn a_package_that_is_never_reached_gives_up_after_the_wait() {
+        let def = scene(1, vec![action(ActionKind::Package(gid(9)), 3, 0, 0)]);
+        let mut f = Fake {
+            actors: vec![(3, gid(4))],
+            ..Default::default()
+        };
+        let mut p = Playing::new(&def);
+        run(&def, &mut p, 0.0, &mut f);
+        run(&def, &mut p, PACKAGE_WAIT - 1.0, &mut f);
+        assert_eq!(p.phase, 0);
+        let out = run(&def, &mut p, 2.0, &mut f);
+        assert_eq!(out.last(), Some(&Effect::Ended));
+    }
+
+    #[test]
+    fn a_line_nobody_reports_over_gives_up_after_the_wait() {
+        let def = scene(1, vec![action(ActionKind::Say(gid(5)), 6, 0, 0)]);
+        let mut f = Fake {
+            actors: vec![(6, gid(1))],
+            ..Default::default()
+        };
+        let mut p = Playing::new(&def);
+        run(&def, &mut p, 0.0, &mut f);
+        let out = run(&def, &mut p, SAY_WAIT + 1.0, &mut f);
+        assert_eq!(out.last(), Some(&Effect::Ended));
+    }
+
+    #[test]
+    fn stopping_lets_go_of_the_packages_and_ends_every_action() {
+        let def = scene(1, vec![action(ActionKind::Package(gid(9)), 3, 0, 0)]);
+        let mut f = Fake {
+            actors: vec![(3, gid(4))],
+            ..Default::default()
+        };
+        let mut p = Playing::new(&def);
+        run(&def, &mut p, 0.0, &mut f);
+        let mut out = Vec::new();
+        stop(&mut p, &mut out);
+        assert_eq!(out, [Effect::LetGo { action: 0 }]);
+        assert!(p.acts.iter().all(|a| *a == Act::Done));
+    }
+
+    #[test]
+    fn fragments_run_at_the_begin_the_phase_edges_and_the_end() {
+        let frag = |n: &str| (n.to_owned(), format!("Fragment_{n}"));
+        let mut def = scene(1, vec![action(ActionKind::Timer(0.0), 0, 0, 0)]);
+        def.begin = Some(frag("b"));
+        def.end = Some(frag("e"));
+        def.phases[0].on_start = vec![frag("s")];
+        def.phases[0].on_done = vec![frag("d")];
+        let (mut p, mut f) = (Playing::new(&def), Fake::default());
+        let out = run(&def, &mut p, 0.0, &mut f);
+        let frags: Vec<_> = out
+            .iter()
+            .filter_map(|e| match e {
+                Effect::Fragment(f) => Some(f.0.as_str()),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(frags, ["b", "s", "d", "e"]);
+    }
+
+    #[test]
+    fn a_restored_scene_goes_on_from_its_phase_with_what_was_done() {
+        let topic = gid(7);
+        let def = scene(
+            2,
+            vec![
+                action(ActionKind::Say(topic), 6, 0, 0),
+                action(ActionKind::Timer(10.0), 0, 1, 1),
+                action(ActionKind::Say(topic), 6, 1, 1),
+            ],
+        );
+        let mut f = Fake {
+            actors: vec![(6, gid(1))],
+            ..Default::default()
+        };
+        // In phase 1 with its first line done and its timer at 3 s: the
+        // timer goes on, and the line that was not done is said again.
+        let mut p = Playing::restored(&def, 1, &[0], &[(1, 3.0)]);
+        let out = run(&def, &mut p, 1.0, &mut f);
+        assert_eq!(out.len(), 1);
+        assert!(matches!(out[0], Effect::Say { action: 2, .. }));
+        assert_eq!(p.acts[1], Act::Timer(2.0));
+        // No second begin.
+        assert!(!out.contains(&Effect::Event("OnBegin")));
+    }
+
+    #[test]
+    fn a_scene_with_actions_past_its_phases_is_clamped_by_the_loader() {
+        // The decoder's phases can be fewer than the actions need.
+        let def = scene(3, vec![action(ActionKind::Timer(0.0), 0, 2, 2)]);
+        let (mut p, mut f) = (Playing::new(&def), Fake::default());
+        let out = run(&def, &mut p, 0.0, &mut f);
+        assert_eq!(out.last(), Some(&Effect::Ended));
+    }
+
+    #[test]
+    fn the_snapshot_check_refuses_hostile_values() {
+        let ok = PlayingSnapshot {
+            scene: gid(1),
+            began: true,
+            phase: 2,
+            begun: true,
+            done: vec![0, 2],
+            timers: vec![(1, 4.0)],
+        };
+        let snap = |p: PlayingSnapshot| SceneSnapshot { playing: vec![p] };
+        assert!(snap(ok.clone()).check().is_ok());
+        let bad = [
+            PlayingSnapshot { phase: MAX_PHASES as u32, ..ok.clone() },
+            PlayingSnapshot { done: vec![2, 0], ..ok.clone() },
+            PlayingSnapshot { done: vec![1, 1], ..ok.clone() },
+            PlayingSnapshot { done: vec![MAX_ACTIONS as u32], ..ok.clone() },
+            PlayingSnapshot { timers: vec![(1, f32::NAN)], ..ok.clone() },
+            PlayingSnapshot { timers: vec![(1, -1.0)], ..ok.clone() },
+            PlayingSnapshot { timers: vec![(1, 1e9)], ..ok.clone() },
+            PlayingSnapshot { timers: vec![(2, 1.0)], ..ok.clone() },
+        ];
+        for b in bad {
+            assert!(snap(b.clone()).check().is_err(), "{b:?}");
+        }
+        let twice = SceneSnapshot { playing: vec![ok.clone(), ok.clone()] };
+        assert!(twice.check().is_err());
+        let many = SceneSnapshot {
+            playing: (0..=MAX_PLAYING as u32)
+                .map(|i| PlayingSnapshot { scene: gid(i + 1), ..ok.clone() })
+                .collect(),
+        };
+        assert!(many.check().is_err());
+    }
+}

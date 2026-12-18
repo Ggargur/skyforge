@@ -912,7 +912,7 @@ fn names_of(form: GlobalFormId) -> Option<sky_runtime::ObjectNames> {
 fn alias_tags_name_what_fills_the_alias_of_the_quest() {
     let (mut rt, _) = booted();
     let q = Some(own(Q_STAFF));
-    let mut expand = |rt: &mut Runtime, t: &str, q| rt.expand_text_in(t, q, &mut names_of);
+    let expand = |rt: &mut Runtime, t: &str, q| rt.expand_text_in(t, q, &mut names_of);
     // Nothing fills the alias before the quest starts: the tag stays.
     assert_eq!(
         expand(&mut rt, "Ask <Alias=Keeper>.", q),

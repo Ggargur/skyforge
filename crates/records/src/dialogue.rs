@@ -45,6 +45,12 @@ pub const SUBTYPE_SCENE: [u8; 4] = *b"SCEN";
 pub const SUBTYPE_GOODBYE: [u8; 4] = *b"GBYE";
 pub const SUBTYPE_HELLO: [u8; 4] = *b"HELO";
 pub const SUBTYPE_IDLE: [u8; 4] = *b"IDLE";
+/// Combat: the actor attacks (`ATCK`), taunts (`TAUT`), goes from normal
+/// to combat (`NOTC`) and back (`COTN`).
+pub const SUBTYPE_ATTACK: [u8; 4] = *b"ATCK";
+pub const SUBTYPE_TAUNT: [u8; 4] = *b"TAUT";
+pub const SUBTYPE_TO_COMBAT: [u8; 4] = *b"NOTC";
+pub const SUBTYPE_BACK_TO_NORMAL: [u8; 4] = *b"COTN";
 /// Shared infos: responses other topics reuse through `INFO` `DNAM`.
 pub const SUBTYPE_SHARED_INFO: [u8; 4] = *b"IDAT";
 

@@ -196,9 +196,20 @@ pub(crate) struct Dialogue {
     /// request number.
     pub say_waiting: BTreeMap<u32, StackId>,
     next_say: u32,
+    /// Who asked for the lines that are not scripts': by request number.
+    pub(crate) say_for: BTreeMap<u32, SayFor>,
     /// What is known of the speakers without the game's state, by
     /// reference (the cache is per speaker, `SpeakerCache`).
     speakers: HashMap<GlobalFormId, SpeakerCache>,
+}
+
+/// Who asked for a line the game says that no script's `Say` waits for.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum SayFor {
+    /// A scene's dialogue action.
+    Scene,
+    /// An actor's own line (hello, idle chatter, a bark).
+    Ambient(GlobalFormId),
 }
 
 /// A `ObjectReference.Say` call.
@@ -252,6 +263,7 @@ impl Dialogue {
             say_requests: _,
             say_waiting: _,
             next_say: _,
+            say_for: _,
             // Read from the records again.
             speakers: _,
         } = self;
@@ -277,6 +289,7 @@ impl Dialogue {
         // The stacks of a load are the snapshot's ([`crate::snapshot`]
         // ends the waits).
         self.say_waiting.clear();
+        self.say_for.clear();
         self.speakers.clear();
     }
 
@@ -1029,6 +1042,27 @@ pub struct ObjectNames {
 }
 
 impl State {
+    /// Asks the host to have `speaker` say `topic` (see
+    /// [`crate::Runtime::take_say_requests`]): the request number, or
+    /// None when too many wait.
+    pub(crate) fn queue_say(
+        &mut self,
+        speaker: GlobalFormId,
+        topic: GlobalFormId,
+        who: SayFor,
+    ) -> Option<u32> {
+        if self.dialogue.say_requests.len() >= MAX_SAY_REQUESTS
+            || self.dialogue.say_for.len() >= MAX_SAY_REQUESTS
+        {
+            return None;
+        }
+        self.dialogue.next_say = self.dialogue.next_say.wrapping_add(1);
+        let id = self.dialogue.next_say;
+        self.dialogue.say_requests.push(SayRequest { id, speaker, topic });
+        self.dialogue.say_for.insert(id, who);
+        Some(id)
+    }
+
     /// What a text tag stands for, or None when it stands for nothing
     /// here (see [`crate::Runtime::expand_text_in`]).
     fn tag_text(
@@ -1379,7 +1413,15 @@ impl crate::Runtime {
     /// `Runtime::take_say_requests`: the `Say` call waiting on it
     /// returns. False when nothing waited.
     pub fn say_finished(&mut self, id: u32) -> bool {
-        let stack = lock(&self.shared).dialogue.say_waiting.remove(&id);
+        let stack = {
+            let mut st = lock(&self.shared);
+            match st.dialogue.say_for.remove(&id) {
+                Some(SayFor::Scene) => st.scene_line_over(id),
+                Some(SayFor::Ambient(a)) => st.ambient_line_over(a),
+                None => {}
+            }
+            st.dialogue.say_waiting.remove(&id)
+        };
         stack.is_some_and(|s| self.vm.resume(s, Value::None))
     }
 

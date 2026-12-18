@@ -270,6 +270,8 @@ impl Runtime {
         // frame of the game loop pays for them.
         st.ensure_relationships();
         st.warm_dialogue();
+        st.warm_scenes();
+        st.warm_ambient();
         st.warm_magic();
         report.unfilled_aliases = st.unfilled_aliases;
         report.data_errors = st.data_errors.len();
@@ -560,6 +562,27 @@ impl Runtime {
     }
 
     // ----------------------------------------------------------- commands
+
+    /// Runs the fragments of the scenes' scripts and sends their events.
+    fn run_scene_work(&mut self) {
+        use crate::scenes::SceneWork;
+        let work = std::mem::take(&mut lock(&self.shared).scenes.work);
+        for w in work {
+            match w {
+                SceneWork::Event(scene, name) => {
+                    self.attach_form(scene);
+                    self.send_event(scene, name, vec![]);
+                }
+                SceneWork::Fragment(scene, (script, function)) => {
+                    self.attach_form(scene);
+                    let obj = ObjRef::new(form_handle(scene), &script);
+                    let id = self.vm.call_method(obj, &function, vec![]);
+                    self.stats.fragments_run += 1;
+                    self.fragments.push((id, None));
+                }
+            }
+        }
+    }
 
     fn apply_commands(&mut self) {
         loop {
@@ -870,6 +893,7 @@ impl Runtime {
         let mut first = true;
         loop {
             self.apply_commands();
+            self.run_scene_work();
             let mut queued = self.sync_flipped() + self.sync_effects() + self.sync_inventory();
             self.reap_fragments();
             if total.ops >= max_ops || deadline.is_some_and(|(t, b)| t.elapsed() >= b) {
