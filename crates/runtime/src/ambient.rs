@@ -275,8 +275,9 @@ impl State {
                 Some(o) => o,
                 None => {
                     let r = self.next_random();
+                    // Seen first in a fight, it is going into it.
                     Own {
-                        mood: n.mood,
+                        mood: Mood::Calm,
                         greeted: false,
                         away: 0.0,
                         idle: between(timers.idle, r),
