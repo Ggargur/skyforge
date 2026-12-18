@@ -160,6 +160,8 @@ pub struct LoadedCell {
     /// With scripts on: every reference of the cell, for the script host.
     /// Then `instances` and `lights` are empty: the host shows them.
     pub refs: Vec<CellRef>,
+    /// The `CELL` record (None for an empty cell the worldspace lacks).
+    pub cell: Option<GlobalFormId>,
 }
 
 /// Assembles grid cell `(x, y)` of `world` (an empty cell when the
@@ -190,6 +192,12 @@ pub fn load_cell_full(
     with_refs: bool,
     grass: Option<&GrassSettings>,
 ) -> Result<LoadedCell> {
+    // Before the actors are made: a cell the player has been away from
+    // long enough resets now (see `sky_world::leveling`).
+    let id = world.exterior_id(ws, x, y);
+    if let Some(id) = id {
+        world.cell_assembled(id);
+    }
     let Some(cell) = world.exterior(ws, x, y)? else {
         return Ok(LoadedCell::default());
     };
@@ -240,6 +248,7 @@ pub fn load_cell_full(
         grass,
         max_height,
         refs,
+        cell: id,
     })
 }
 
@@ -580,7 +589,7 @@ impl ExteriorStream {
             scene.add_grass(terrain_key(g), grass.clone());
         }
         match host {
-            Some(h) => h.cell_loaded(CellKey::Grid(g), c.refs.clone()),
+            Some(h) => h.cell_loaded_in(CellKey::Grid(g), c.cell, c.refs.clone()),
             None => scene.add_instances(c.instances.clone()),
         }
     }

@@ -1,0 +1,233 @@
+//! Cells resetting over `sky_world::leveling_fixture`: leveled spells
+//! are picked at the actor's level, the level modifier scales it, a cell
+//! the player left resets after the respawn hours (what the runtime
+//! worked out from the old level goes with it), and the timers survive a
+//! save.
+mod common;
+
+use std::sync::Arc;
+use std::time::Duration;
+
+use common::{game_scripts, library, world_of};
+use sky_papyrus::{MemoryLog, MemorySource};
+use sky_runtime::Runtime;
+use sky_world::World;
+use sky_world::leveling_fixture::*;
+
+fn world() -> Arc<World<'static>> {
+    world_of(vec![("Leveling.esm", leveling_plugin())])
+}
+
+fn runtime_on(world: Arc<World<'static>>) -> Runtime {
+    let mut src = MemorySource::default();
+    for s in library().iter().chain(game_scripts().iter()) {
+        src.insert(s.name(), s.build());
+    }
+    let mut rt = Runtime::new(world, src, MemoryLog::default());
+    rt.start_new_game().expect("startup");
+    rt.run_ops(1_000_000);
+    rt.take_messages();
+    rt
+}
+
+/// Lets `hours` of game time pass (the runtime sets the world's clock
+/// and follows its resets).
+fn pass(rt: &mut Runtime, hours: f64) {
+    rt.advance_time(Duration::from_millis(16), false, hours);
+}
+
+const CAVE_ACTORS: [u32; 4] = [CAVE_PLAIN, CAVE_EASY, CAVE_HARD, CAVE_PINNED];
+
+fn cave_refs() -> Vec<sky_loadorder::GlobalFormId> {
+    CAVE_ACTORS.iter().map(|&r| lid(r)).collect()
+}
+
+#[test]
+fn leveled_spells_follow_the_actors_level_and_its_modifier() {
+    let w = world();
+    let mut rt = runtime_on(w.clone());
+    rt.set_player_level(15);
+    // 15: the plain bandit is level 15, the easy one 7, the hard one 22.
+    assert_eq!(rt.actor_level(lid(CAVE_PLAIN)), Some(15));
+    assert_eq!(rt.actor_level(lid(CAVE_EASY)), Some(7));
+    assert_eq!(rt.actor_level(lid(CAVE_HARD)), Some(22));
+    assert_eq!(rt.actor_spells(lid(CAVE_PLAIN)), [lid(SPELL_MID)]);
+    assert_eq!(rt.actor_spells(lid(CAVE_EASY)), [lid(SPELL_LOW)]);
+    assert_eq!(rt.actor_spells(lid(CAVE_HARD)), [lid(SPELL_HIGH)]);
+}
+
+#[test]
+fn a_reset_levels_the_actors_anew_and_drops_what_came_of_the_old_level() {
+    let w = world();
+    let mut rt = runtime_on(w.clone());
+    rt.set_player_level(15);
+    rt.cell_shown(lid(CAVE));
+    assert_eq!(rt.actor_spells(lid(CAVE_PLAIN)), [lid(SPELL_MID)]);
+    assert_eq!(rt.actor_spells(lid(CAVE_PINNED)), [lid(SPELL_MID)]);
+    // The player levels up and leaves; the cave is hostile-free, so it
+    // is no cleared cell: it resets after 100 hours here.
+    rt.set_player_level(25);
+    rt.cell_hidden(lid(CAVE), &cave_refs());
+    pass(&mut rt, 99.0);
+    w.cell_assembled(lid(CAVE));
+    pass(&mut rt, 0.0);
+    assert_eq!(
+        rt.actor_spells(lid(CAVE_PLAIN)),
+        [lid(SPELL_MID)],
+        "too soon"
+    );
+    pass(&mut rt, 1.0);
+    w.cell_assembled(lid(CAVE));
+    // The next frame follows the reset.
+    pass(&mut rt, 0.0);
+    assert_eq!(rt.actor_level(lid(CAVE_PLAIN)), Some(25));
+    assert_eq!(rt.actor_spells(lid(CAVE_PLAIN)), [lid(SPELL_HIGH)]);
+    assert_eq!(rt.actor_level(lid(CAVE_HARD)), Some(37));
+    // Its own zone never resets: that actor is as it was.
+    assert_eq!(rt.actor_level(lid(CAVE_PINNED)), Some(15));
+    assert_eq!(rt.actor_spells(lid(CAVE_PINNED)), [lid(SPELL_MID)]);
+}
+
+#[test]
+fn a_cell_with_hostile_actors_all_dead_is_cleared_and_waits_longer() {
+    let w = world();
+    let mut rt = runtime_on(w.clone());
+    rt.set_player_level(10);
+    rt.cell_shown(lid(CAVE));
+    for r in CAVE_ACTORS {
+        // The runtime has seen them (the host loads them).
+        rt.reference_loaded(lid(r));
+        w.reference_level(lid(r));
+    }
+    // One alive: not cleared.
+    for r in [CAVE_PLAIN, CAVE_EASY, CAVE_HARD] {
+        assert!(rt.kill(lid(r), None));
+    }
+    rt.cell_hidden(lid(CAVE), &cave_refs());
+    assert!(!w.leveling().cells()[&lid(CAVE)].cleared);
+    // All dead: cleared, 300 hours instead of 100.
+    rt.cell_shown(lid(CAVE));
+    assert!(rt.kill(lid(CAVE_PINNED), None));
+    rt.cell_hidden(lid(CAVE), &cave_refs());
+    assert!(w.leveling().cells()[&lid(CAVE)].cleared);
+    rt.set_player_level(20);
+    pass(&mut rt, 299.0);
+    w.cell_assembled(lid(CAVE));
+    assert_eq!(w.reference_level(lid(CAVE_PLAIN)), 10);
+    pass(&mut rt, 1.0);
+    w.cell_assembled(lid(CAVE));
+    assert_eq!(w.reference_level(lid(CAVE_PLAIN)), 20);
+}
+
+#[test]
+fn the_timers_and_the_zones_levels_survive_a_save() {
+    let w = world();
+    let mut rt = runtime_on(w.clone());
+    rt.set_player_level(10);
+    pass(&mut rt, 40.0);
+    rt.cell_shown(lid(CRYPT));
+    rt.cell_shown(lid(CAVE));
+    w.reference_level(lid(CAVE_PLAIN));
+    rt.cell_hidden(lid(CAVE), &cave_refs());
+    pass(&mut rt, 10.0);
+    // The crypt is shown at the save: it counts as left then.
+    let snap = rt.snapshot();
+    let left: Vec<_> = snap.resets.left.iter().map(|&(c, h, _)| (c, h)).collect();
+    assert_eq!(left, [(lid(CAVE), 40.0), (lid(CRYPT), 50.0)]);
+    assert_eq!(snap.progression.locks.zones.get(&lid(ZONE_OPEN)), Some(&10));
+    assert_eq!(
+        snap.progression.locks.references.get(&lid(CAVE_PLAIN)),
+        Some(&10)
+    );
+
+    let w2 = world();
+    let mut back = runtime_on(w2.clone());
+    back.restore(&snap);
+    assert_eq!(back.snapshot().resets, snap.resets);
+    // Held until the game takes the world over.
+    assert_eq!(w2.leveling().clock(), 0.0);
+    assert!(w2.leveling().cells().is_empty());
+    back.attach_leveling();
+    assert_eq!(w2.leveling().clock(), 50.0);
+    assert!(w2.leveling().shown_cells().is_empty(), "nothing shown yet");
+    // 100 hours after the cave was left, in the loaded game: it resets.
+    w2.leveling().set_player_level(30);
+    pass(&mut back, 89.0);
+    w2.cell_assembled(lid(CAVE));
+    assert_eq!(w2.reference_level(lid(CAVE_PLAIN)), 10);
+    pass(&mut back, 1.0);
+    w2.cell_assembled(lid(CAVE));
+    assert_eq!(w2.reference_level(lid(CAVE_PLAIN)), 30);
+}
+
+#[test]
+fn a_new_game_forgets_the_timers() {
+    let w = world();
+    let rt = runtime_on(w.clone());
+    w.cell_hidden(lid(CAVE), false);
+    assert_eq!(w.leveling().cells().len(), 1);
+    drop(rt);
+    let fresh = runtime_on(w.clone());
+    fresh.attach_leveling();
+    assert!(w.leveling().cells().is_empty());
+}
+
+/// A game restored in the background shares the world with the game still
+/// running: the restore leaves the running game's timers, clock and kept
+/// levels alone, and the swap puts the loaded game's in whole.
+#[test]
+fn a_background_load_leaves_the_running_games_timers_alone() {
+    // The save: the cave's actors leveled at 10, left at hour 40, the
+    // crypt shown at hour 50.
+    let src = world();
+    let mut a = runtime_on(src.clone());
+    a.set_player_level(10);
+    pass(&mut a, 40.0);
+    a.cell_shown(lid(CRYPT));
+    a.cell_shown(lid(CAVE));
+    src.reference_level(lid(CAVE_PLAIN));
+    a.cell_hidden(lid(CAVE), &cave_refs());
+    pass(&mut a, 10.0);
+    let snap = a.snapshot();
+
+    // One world: the game running and the one loading from the save.
+    let w = world();
+    let mut old = runtime_on(w.clone());
+    old.set_player_level(3);
+    pass(&mut old, 7.0);
+    w.reference_level(lid(CAVE_PLAIN));
+    old.cell_shown(lid(SHRINE));
+    let loaded = {
+        let mut l = runtime_on(w.clone());
+        l.restore(&snap);
+        l
+    };
+    // The old game goes on while the load waits to be swapped in.
+    pass(&mut old, 1.0);
+    w.cell_assembled(lid(CAVE));
+    assert_eq!(w.leveling().clock(), 8.0, "the old clock");
+    assert_eq!(w.leveling().kept(lid(CAVE_PLAIN)), Some(3));
+    assert_eq!(w.leveling().shown_cells(), [lid(SHRINE)]);
+    assert!(w.leveling().cells().is_empty());
+
+    // The swap: the old one gives the world back, the loaded one's go in.
+    old.detach_leveling();
+    loaded.attach_leveling();
+    assert_eq!(w.leveling().clock(), 50.0);
+    assert_eq!(w.leveling().kept(lid(CAVE_PLAIN)), Some(10));
+    assert_eq!(w.leveling().player_level(), 10);
+    assert_eq!(
+        w.leveling().cells().keys().copied().collect::<Vec<_>>(),
+        [lid(CAVE), lid(CRYPT)]
+    );
+    assert!(w.leveling().shown_cells().is_empty());
+    // The old one, replaced, still saves its own game.
+    assert_eq!(old.snapshot().progression.level, 3);
+    assert_eq!(old.snapshot().progression.locks.references.len(), 1);
+    // Nothing the old game does afterwards reaches the new one's timers.
+    let mut loaded = loaded;
+    pass(&mut loaded, 1.0);
+    w.cell_assembled(lid(CAVE));
+    assert_eq!(w.leveling().kept(lid(CAVE_PLAIN)), Some(10));
+    assert_eq!(loaded.snapshot().resets.left.len(), 2);
+}

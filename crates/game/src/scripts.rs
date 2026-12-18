@@ -295,6 +295,9 @@ impl Entry {
 struct Table {
     entries: HashMap<GlobalFormId, Entry>,
     cells: HashMap<CellKey, Vec<GlobalFormId>>,
+    /// The `CELL` record of the cells that have one named
+    /// ([`ScriptHost::cell_loaded_in`]).
+    cell_ids: HashMap<CellKey, GlobalFormId>,
     /// Enable parent to the children that follow it.
     children: HashMap<GlobalFormId, Vec<GlobalFormId>>,
     /// Instances to add, under their reference's key.
@@ -579,7 +582,13 @@ impl ScriptHost {
     /// Hands over the started runtime. Cells loaded so far are reconciled
     /// with it a few references per frame.
     pub fn set_runtime(&mut self, runtime: Runtime) {
-        self.runtime = Some(runtime);
+        // The world's leveling follows the new game from now on.
+        if let Some(old) = self.runtime.replace(runtime) {
+            old.detach_leveling();
+        }
+        if let Some(rt) = &self.runtime {
+            rt.attach_leveling();
+        }
         let mut cells: Vec<CellKey> = self.table.cells.keys().copied().collect();
         cells.sort_unstable();
         for cell in cells {
@@ -607,7 +616,22 @@ impl ScriptHost {
         game_days: Option<f64>,
         reload_cells: bool,
     ) -> Option<Runtime> {
+        // The old game gives the world's leveling back (its timers, clock
+        // and kept levels) before the loaded one's go in: nothing the old
+        // one did while this load ran is in them.
         let old = self.runtime.replace(runtime);
+        if let Some(o) = &old {
+            o.detach_leveling();
+        }
+        if let Some(n) = &self.runtime {
+            n.attach_leveling();
+        }
+        if !reload_cells {
+            // The cells shown now belong to the game that was left: the
+            // loaded one never visited them, so it never counts them as
+            // left when the arrival unloads them.
+            self.table.cell_ids.clear();
+        }
         // Work queued for the old runtime: loads are redone below (or not
         // at all), unloads concern references the new one never loaded.
         self.jobs.clear();
@@ -778,8 +802,19 @@ impl ScriptHost {
     /// A cell was loaded with these references. Its instances reach the
     /// scene in the next [`ScriptHost::frame`].
     pub fn cell_loaded(&mut self, cell: CellKey, refs: Vec<CellRef>) {
+        self.cell_loaded_in(cell, None, refs);
+    }
+
+    /// [`ScriptHost::cell_loaded`], telling which `CELL` record it is:
+    /// the runtime then counts the cell as shown to the player, and as
+    /// left when it unloads (cells reset after the player has been away,
+    /// [`sky_runtime::cell_resets`]).
+    pub fn cell_loaded_in(&mut self, cell: CellKey, id: Option<GlobalFormId>, refs: Vec<CellRef>) {
         if self.table.cells.contains_key(&cell) {
             self.cell_unloaded(cell);
+        }
+        if let Some(id) = id {
+            self.table.cell_ids.insert(cell, id);
         }
         self.stats.cells_loaded += 1;
         let mut ids = Vec::with_capacity(refs.len());
@@ -1065,6 +1100,11 @@ impl ScriptHost {
         self.jobs
             .retain(|j| !matches!(j, Job::Load { cell: c, .. } if *c == cell));
         let ids = self.table.remove_cell(cell);
+        if let Some(id) = self.table.cell_ids.remove(&cell)
+            && let Some(rt) = self.runtime.as_ref()
+        {
+            rt.cell_hidden(id, &ids);
+        }
         self.stats.cells_unloaded += 1;
         if self.runtime.is_some() {
             self.jobs.push_back(Job::Unload { ids, next: 0 });
@@ -1148,6 +1188,13 @@ impl ScriptHost {
         while let Some(job) = self.jobs.front_mut() {
             match job {
                 Job::Load { cell, next } => {
+                    // The cell starts to load: it is shown to the player.
+                    if *next == 0
+                        && let (Some(&c), Some(rt)) =
+                            (self.table.cell_ids.get(cell), self.runtime.as_ref())
+                    {
+                        rt.cell_shown(c);
+                    }
                     let id = self
                         .table
                         .cells

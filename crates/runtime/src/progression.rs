@@ -432,8 +432,16 @@ impl State {
     /// leveled things are made at from now on.
     pub fn set_player_level(&mut self, level: u16) {
         let level = level.clamp(1, MAX_LEVEL);
+        self.attach_leveling();
+        self.set_level(level);
+    }
+
+    /// The level, in the world too when this game owns its leveling.
+    fn set_level(&mut self, level: u16) {
         self.progression.level = level;
-        self.world.leveling().set_player_level(level);
+        if self.level_hold_attached() {
+            self.world.leveling().set_player_level(level);
+        }
     }
 
     /// The player's experience towards its next level.
@@ -625,15 +633,15 @@ impl State {
             level: self.progression.level,
             xp: self.progression.xp,
             perk_points: self.progression.perk_points,
-            locks: self.world.leveling().locks(),
+            locks: self.level_locks(),
         }
     }
 
     pub(crate) fn restore_progression(&mut self, s: &ProgressionSnapshot) {
-        self.set_player_level(s.level);
+        self.set_level(s.level.clamp(1, MAX_LEVEL));
         self.progression.xp = if s.xp.is_finite() { s.xp.max(0.0) } else { 0.0 };
         self.progression.perk_points = s.perk_points.min(MAX_PERK_POINTS);
-        self.world.leveling().restore(s.locks.clone());
+        self.hold_level_locks(s.locks.clone());
     }
 }
 

@@ -183,8 +183,18 @@ impl State {
             let world = self.world.clone();
             // Spells likewise ("Use Spell List"), with the race's.
             // Perks likewise: the Creation Kit lists them with the spells.
+            // Leveled spell lists are picked at the actor's level, with
+            // what scripts added to them (`LeveledSpell.AddForm`).
+            let leveled = &self.forms.leveled;
+            let added = |list: GlobalFormId| -> Vec<(u16, GlobalFormId)> {
+                leveled.get(&list).map_or_else(Vec::new, |v| {
+                    v.iter()
+                        .map(|a| (a.level.clamp(0, i32::from(u16::MAX)) as u16, a.form))
+                        .collect()
+                })
+            };
             let (factions, spells, perks) =
-                match sky_world::actor_stats::base_stats(&*world, base, id.0, 1) {
+                match sky_world::actor_stats::base_stats_with(&*world, base, id.0, 1, &added) {
                     Ok(s) => (s.factions, s.spells, s.perks),
                     Err(_) => (npc.factions.clone(), npc.spells.clone(), Vec::new()),
                 };

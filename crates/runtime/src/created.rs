@@ -104,7 +104,7 @@ impl State {
         self.shouts.recovery.remove(&id);
         self.crime.resisting.remove(&id);
         self.crime.assaulted.remove(&id);
-        self.world.leveling().forget(id);
+        self.forget_level(id);
     }
 }
 

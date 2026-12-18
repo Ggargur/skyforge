@@ -222,7 +222,7 @@ impl Space {
         match self {
             Space::Interior(d) => {
                 match host {
-                    Some(h) => h.cell_loaded(CellKey::Interior, d.refs.clone()),
+                    Some(h) => h.cell_loaded_in(CellKey::Interior, Some(d.cell), d.refs.clone()),
                     None => scene.add_instances(d.instances.clone()),
                 }
                 if let Some(w) = &d.water {

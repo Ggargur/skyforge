@@ -14,7 +14,7 @@ const PLUGINS: [&str; 1] = ["Test.esm"];
 
 /// The optional sections as they were listed, in order, before the table
 /// existed, with the versions they were written at.
-const EXPECTED: [([u8; 4], u32); 17] = [
+const EXPECTED: [([u8; 4], u32); 18] = [
     (*b"AVAL", 2),
     (*b"DLOG", 1),
     (*b"SKY_", 1),
@@ -32,6 +32,7 @@ const EXPECTED: [([u8; 4], u32); 17] = [
     (*b"RGDL", 1),
     (*b"STAT", 1),
     (*b"PROG", 1),
+    (*b"RSET", 1),
 ];
 
 fn f(n: u32) -> GlobalFormId {
@@ -302,6 +303,10 @@ fn full_save() -> SaveGame {
         perk_points: 2,
         locks,
     };
+    // `RSET`
+    rt.resets = sky_runtime::cell_resets::ResetSnapshot {
+        left: vec![(f(60), 100.5, true), (f(61), 7.0, false)],
+    };
     SaveGame {
         info: SaveInfo {
             description: "every section".into(),
@@ -388,7 +393,7 @@ fn the_full_save_reads_back_whole() {
 }
 
 /// (header length, header fingerprint, body length, body fingerprint)
-const GOLDEN: (usize, u64, usize, u64) = (76, 0x8df3_55d0_7578_60a8, 959, 0xbb01_596e_530c_52f7);
+const GOLDEN: (usize, u64, usize, u64) = (76, 0x8df3_55d0_7578_60a8, 992, 0x7739_9acc_2e8f_4fe6);
 
 // --------------------------------------------------- the table itself
 

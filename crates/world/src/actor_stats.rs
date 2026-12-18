@@ -34,7 +34,7 @@ use sky_records::actors::{ActorBase, AiData, SKILL_COUNT};
 
 use crate::actors::{
     ActorRecords, AmmoInfo, AppearanceError, EquippedAmmo, EquippedWeapon, Form, NpcInfo,
-    WeaponInfo, items_of, template_source,
+    WeaponInfo, items_of, spells_of, template_source,
 };
 
 /// A skill's value at level 1 before racial boosts (UESP "Skyrim:Classes").
@@ -163,15 +163,39 @@ pub fn base_stats(
     seed: u64,
     player_level: u16,
 ) -> Result<BaseStats, AppearanceError> {
+    base_stats_with(db, base, seed, player_level, &|_| Vec::new())
+}
+
+/// [`base_stats`] with the entries scripts added to leveled spell lists
+/// (`extra`: `(level, spell)` of a list).
+pub fn base_stats_with(
+    db: &impl ActorRecords,
+    base: GlobalFormId,
+    seed: u64,
+    player_level: u16,
+    extra: &dyn Fn(GlobalFormId) -> Vec<(u16, GlobalFormId)>,
+) -> Result<BaseStats, AppearanceError> {
     let (_, stats_npc) = template_source(db, base, template_flags::STATS, seed)?;
     let (_, traits) = template_source(db, base, template_flags::TRAITS, seed)?;
     let (_, ai_npc) = template_source(db, base, template_flags::AI_DATA, seed)?;
     let (_, faction_npc) = template_source(db, base, template_flags::FACTIONS, seed)?;
     let (_, spell_npc) = template_source(db, base, template_flags::SPELL_LIST, seed)?;
     let perks = spell_npc.perks.iter().map(|&(p, _)| p).collect();
-    let mut spells = spell_npc.spells;
+    let acbs = stats_npc.acbs.unwrap_or_default();
+    // Leveled spells are picked at the level the actor has where it
+    // stands, asked for only when a list is leveled.
+    let at = std::cell::OnceCell::new();
+    let actor_level = || *at.get_or_init(|| level_of(&acbs, db.pick_level(seed)));
+    let mut spells = Vec::new();
+    for &s in &spell_npc.spells {
+        spells_of(db, s, seed, &actor_level, extra, &mut spells);
+    }
     if let Some(Form::Race(r)) = traits.race.and_then(|r| db.form(r)) {
-        for s in r.spells {
+        let mut raced = Vec::new();
+        for &s in &r.spells {
+            spells_of(db, s, seed, &actor_level, extra, &mut raced);
+        }
+        for s in raced {
             if !spells.contains(&s) {
                 spells.push(s);
             }
@@ -185,7 +209,6 @@ pub fn base_stats(
         Some(Form::Class(c)) => Some(c),
         _ => None,
     });
-    let acbs = stats_npc.acbs.unwrap_or_default();
     let level = level_of(&acbs, player_level);
     let rd = race_data.unwrap_or_default();
     let dnam = stats_npc.stats.unwrap_or_default();

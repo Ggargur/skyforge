@@ -50,6 +50,8 @@ pub mod item_fixture;
 pub mod items;
 pub mod leveling;
 #[cfg(any(test, feature = "testutil"))]
+pub mod leveling_fixture;
+#[cfg(any(test, feature = "testutil"))]
 pub mod magic_fixture;
 #[cfg(any(test, feature = "testutil"))]
 pub mod perk_fixture;

@@ -1,0 +1,134 @@
+//! Whose leveling state the world holds.
+//!
+//! [`sky_world::leveling::Leveling`] (the player's level, the kept
+//! levels, the cell timers and the clock) lives in the [`sky_world::World`],
+//! which a game being loaded shares with the game still running. So a
+//! runtime keeps its own copy of what it restored and puts it into the
+//! world only when it *attaches*: when the host hands it over
+//! ([`Runtime::attach_leveling`]), or at the first thing a running game
+//! does (a frame, a cell shown or hidden). The runtime it replaces
+//! detaches first ([`Runtime::detach_leveling`]) and takes back what the
+//! world holds, so nothing the old game does after the swap touches the
+//! new one's timers, and its own save is still whole.
+//!
+//! While attached the world is the store; a restore then writes through.
+
+use std::collections::BTreeMap;
+
+use sky_loadorder::GlobalFormId;
+use sky_world::leveling::{CellLeft, LevelLocks};
+
+use crate::natives::lock;
+use crate::runtime::Runtime;
+use crate::state::State;
+
+/// What a runtime holds of the world's leveling while it is not attached.
+#[derive(Debug, Default)]
+pub(crate) struct LevelHold {
+    attached: bool,
+    locks: LevelLocks,
+    left: BTreeMap<GlobalFormId, CellLeft>,
+}
+
+impl State {
+    /// Puts this game's leveling state into the world (once; see the
+    /// module docs). The clock and the player's level are the state's own.
+    pub(crate) fn attach_leveling(&mut self) {
+        if self.level_hold.attached {
+            return;
+        }
+        let held = std::mem::take(&mut self.level_hold);
+        self.level_hold.attached = true;
+        let lv = self.world.leveling();
+        lv.set_player_level(self.progression.level);
+        lv.restore(held.locks);
+        lv.restore_cells(held.left);
+        lv.set_clock(self.clock_game);
+    }
+
+    pub(crate) fn level_hold_attached(&self) -> bool {
+        self.level_hold.attached
+    }
+
+    /// Takes back what the world holds, so that another game may attach.
+    pub(crate) fn detach_leveling(&mut self) {
+        if !self.level_hold.attached {
+            return;
+        }
+        let lv = self.world.leveling();
+        self.level_hold = LevelHold {
+            attached: false,
+            locks: lv.locks(),
+            left: lv.cells(),
+        };
+    }
+
+    /// The kept levels, for a save.
+    pub(crate) fn level_locks(&self) -> LevelLocks {
+        if self.level_hold.attached {
+            self.world.leveling().locks()
+        } else {
+            self.level_hold.locks.clone()
+        }
+    }
+
+    /// The cells left, for a save.
+    pub(crate) fn cells_left(&self) -> BTreeMap<GlobalFormId, CellLeft> {
+        if self.level_hold.attached {
+            self.world.leveling().cells()
+        } else {
+            self.level_hold.left.clone()
+        }
+    }
+
+    /// The cells shown now: none before this game attaches.
+    pub(crate) fn cells_shown(&self) -> Vec<GlobalFormId> {
+        if self.level_hold.attached {
+            self.world.leveling().shown_cells()
+        } else {
+            Vec::new()
+        }
+    }
+
+    pub(crate) fn hold_level_locks(&mut self, locks: LevelLocks) {
+        if self.level_hold.attached {
+            self.world.leveling().restore(locks);
+        } else {
+            self.level_hold.locks = locks;
+        }
+    }
+
+    pub(crate) fn hold_cells_left(&mut self, left: BTreeMap<GlobalFormId, CellLeft>) {
+        if self.level_hold.attached {
+            self.world.leveling().restore_cells(left);
+        } else {
+            self.level_hold.left = left;
+        }
+    }
+
+    /// The level kept for `reference` is no more (see
+    /// [`sky_world::leveling::Leveling::forget`]).
+    pub(crate) fn forget_level(&mut self, reference: GlobalFormId) {
+        if self.level_hold.attached {
+            self.world.leveling().forget(reference);
+        } else {
+            self.level_hold.locks.references.remove(&reference);
+        }
+    }
+}
+
+impl Runtime {
+    /// This game becomes the one the world's leveling follows: its kept
+    /// levels, cell timers, clock and the player's level go into the
+    /// world. The host calls it when it takes the runtime over; a runtime
+    /// used without a host attaches at its first frame.
+    pub fn attach_leveling(&self) {
+        lock(&self.shared).attach_leveling();
+    }
+
+    /// This game stops being the one the world's leveling follows (a
+    /// runtime is replacing it): it takes back what the world holds.
+    pub fn detach_leveling(&self) {
+        lock(&self.shared).detach_leveling();
+    }
+}
