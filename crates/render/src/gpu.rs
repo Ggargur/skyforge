@@ -1357,7 +1357,12 @@ impl Renderer {
                 multiview_mask: None,
             });
             pass.set_bind_group(0, &self.frame_group, &[]);
-            self.sky.draw(&mut pass, self);
+            // Under water the sky is not seen (and sky.wgsl has no fog):
+            // the frame's clear colour, the fog's far colour, shows where
+            // no geometry covers the view.
+            if under.is_none() {
+                self.sky.draw(&mut pass, self);
+            }
             self.terrain.draw(&mut pass);
             self.lod.draw(&mut pass);
             pass.set_vertex_buffer(1, self.instance_buffer.slice(..));

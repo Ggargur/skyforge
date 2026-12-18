@@ -120,6 +120,12 @@ pub fn world_units_per_uv(
 /// [`WATER_FLOW_RED`]. Shapes without usable UVs keep flowing along
 /// world XY.
 fn water_flow_uvs(mesh: &mut sky_nif::Mesh, shader: &BSWaterShaderProperty) {
+    // Authored red means nothing to the water pass (two vanilla shapes,
+    // `apocontrolring01water` and `apofakewater`, author it below half):
+    // only the mark below may set it low.
+    for c in &mut mesh.colors {
+        c[0] = 255;
+    }
     if !water_flows_along_uvs(shader) {
         return;
     }
@@ -896,6 +902,24 @@ mod tests {
         water_flow_uvs(&mut m, &stream_shader(0));
         assert_eq!(m.uvs, strip().uvs);
         assert!(m.colors.iter().all(|c| c[0] == 255));
+    }
+
+    /// Vanilla `apocontrolring01water` and `apofakewater` have no water
+    /// direction and authored vertex red below 128: they must not read as
+    /// flowing.
+    #[test]
+    fn authored_vertex_red_never_marks_a_shape_as_flowing() {
+        for direction in [0, 1] {
+            // Direction 1 with no UVs cannot flow either.
+            let mut m = strip();
+            if direction == 1 {
+                m.uvs.clear();
+            }
+            m.colors = vec![[10, 255, 255, 255]; 4];
+            water_flow_uvs(&mut m, &stream_shader(direction));
+            assert!(m.colors.iter().all(|c| c[0] == 255), "{direction}");
+            assert_eq!(m.colors[0][1..], [255, 255, 255]);
+        }
     }
 
     #[test]

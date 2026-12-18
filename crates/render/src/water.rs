@@ -484,7 +484,7 @@ pub fn seen_from_below(normal: Vec3, at: Vec3, eye: Vec3) -> bool {
 /// The share of the surface seen from below that mirrors the water's own
 /// depths rather than showing what is above it, for a view ray making
 /// angle `acos(cos_water)` with the normal inside the water: 1 beyond the
-/// critical angle (total internal reflection, about 48.6 degrees),
+/// critical angle (total internal reflection, about 48.75 degrees),
 /// Schlick's approximation of Fresnel's reflectance before it, taken with
 /// the cosine of the refracted angle as for a ray leaving the denser
 /// medium. CPU twin of `from_below` in `water.wgsl`.

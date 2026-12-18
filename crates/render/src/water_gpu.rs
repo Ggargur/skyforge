@@ -924,7 +924,7 @@ mod tests {
     fn the_depth_write_skips_the_surface_seen_from_below() {
         let src = water_shader_source();
         let depth = &src[src.find("fn fs_water_depth").unwrap()..];
-        let depth = &depth[..depth.find("\n}\n").unwrap()];
+        let depth = &depth[..depth.find("\n}").unwrap()];
         assert!(depth.contains("seen_from_below(in.normal, in.world, frame.eye.xyz)"));
     }
 

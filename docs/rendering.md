@@ -372,7 +372,7 @@ surface; with several, the lowest one over the eye):
   `TNAM` tint amount and colour from xEdit's definition).
 - **The surface from below.** What is above shows through the circle of
   refraction (Snell's window, index 1.33), the fogged depths are mirrored
-  outside it (total internal reflection past 48.6 degrees), Schlick's
+  outside it (total internal reflection past 48.75 degrees), Schlick's
   approximation between (`sky_render::water::from_below`, a CPU twin of the
   shader).
 - **Related waters** (`GNAM`: daytime, nighttime, underwater). A style
