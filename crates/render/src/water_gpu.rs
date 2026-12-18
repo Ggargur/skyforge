@@ -715,8 +715,11 @@ impl Renderer {
             .flatten()
             .map(|p| self.water.effective_style(p.style, self.water.view))
             .next()
-            .or_else(|| frame.meshes.iter().find_map(|m| m.2.map(|s| s as usize)))
-            .or(self.water.mesh_style)
+            .or_else(|| {
+                frame.meshes.iter().find_map(|m| {
+                    mesh_style_of(m.2, self.water.mesh_style, self.water.styles.len())
+                })
+            })
             .map(|s| self.water.effective_style(s, self.water.view))
         else {
             return;
@@ -905,6 +908,26 @@ mod tests {
         assert!(src.contains("const AIR_WATER_F0: f32 = 0.02;"));
         assert!(src.contains("fn from_below(cos_water: f32) -> f32"));
         assert!(src.contains("frame.counts.w != 0u"));
+    }
+
+    /// #209: stream meshes flow along their UVs; the shader reads the
+    /// mark the loader sets.
+    #[test]
+    fn stream_meshes_flow_along_their_uvs() {
+        let src = water_shader_source();
+        assert!(src.contains("@location(3) uv: vec2<f32>"));
+        assert!(src.contains("o.flowing = select(0.0, 1.0, v.color.r < 0.5);"));
+        assert_eq!(crate::model::WATER_FLOW_RED, 0);
+        assert!(src.contains("select(planar, along, flowing > 0.5)"));
+    }
+
+    /// Nit of #210: under the surface the water hides no blended surface.
+    #[test]
+    fn the_depth_write_skips_the_surface_seen_from_below() {
+        let src = water_shader_source();
+        let depth = &src[src.find("fn fs_water_depth").unwrap()..];
+        let depth = &depth[..depth.find("\n}\n").unwrap()];
+        assert!(depth.contains("seen_from_below(in.normal, in.world, frame.eye.xyz)"));
     }
 
     #[test]

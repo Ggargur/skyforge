@@ -46,6 +46,10 @@ const SSR_REFINE: i32 = 5;
 struct WaterIn {
     @location(0) position: vec3<f32>,
     @location(1) normal: vec3<f32>,
+    @location(3) uv: vec2<f32>,
+    // Alpha fades a water mesh out toward its edges; red 0 marks a shape
+    // whose noise flows along its UVs (`WATER_FLOW_RED` in model.rs, 255
+    // otherwise and on planes).
     @location(4) color: vec4<f32>,
     @location(5) m0: vec4<f32>,
     @location(6) m1: vec4<f32>,
@@ -61,6 +65,10 @@ struct WaterOut {
     @location(1) fade: f32,
     // World-space surface normal (+z on planes).
     @location(2) normal: vec3<f32>,
+    // Mesh UV in world units (a stream's flow) and 1 when the noise
+    // follows it instead of world XY.
+    @location(3) flow_uv: vec2<f32>,
+    @location(4) flowing: f32,
 };
 
 @vertex
@@ -71,6 +79,8 @@ fn vs_water(v: WaterIn) -> WaterOut {
     o.clip = frame.view_proj * world;
     o.world = world.xyz;
     o.fade = v.color.a;
+    o.flow_uv = v.uv;
+    o.flowing = select(0.0, 1.0, v.color.r < 0.5);
     o.normal = mat3x3<f32>(model[0].xyz, model[1].xyz, model[2].xyz) * v.normal;
     return o;
 }
@@ -136,15 +146,27 @@ fn to_pixel(p: vec3<f32>) -> vec3<f32> {
     );
 }
 
-fn layer_normal(t: texture_2d<f32>, l: vec4<f32>, xy: vec2<f32>) -> vec2<f32> {
-    let uv = xy * l.z + l.xy * water.params.w;
+// One noise layer. Over world XY it scrolls along the layer's wind
+// heading; on a stream mesh (`flowing`) it follows the mesh's UVs, in
+// world units, and scrolls along V at the layer's speed (TODO(unverified):
+// the direction along V; the noise slope is not turned to the flow).
+fn layer_normal(
+    t: texture_2d<f32>,
+    l: vec4<f32>,
+    xy: vec2<f32>,
+    flow_uv: vec2<f32>,
+    flowing: f32,
+) -> vec2<f32> {
+    let planar = xy * l.z + l.xy * water.params.w;
+    let along = flow_uv * l.z + vec2<f32>(0.0, length(l.xy)) * water.params.w;
+    let uv = select(planar, along, flowing > 0.5);
     return (textureSample(t, s_noise, uv).xy * 2.0 - 1.0) * l.w;
 }
 
-fn noise_slope(world: vec3<f32>) -> vec2<f32> {
-    return layer_normal(t_noise0, water.layers[0], world.xy)
-        + layer_normal(t_noise1, water.layers[1], world.xy)
-        + layer_normal(t_noise2, water.layers[2], world.xy);
+fn noise_slope(world: vec3<f32>, flow_uv: vec2<f32>, flowing: f32) -> vec2<f32> {
+    return layer_normal(t_noise0, water.layers[0], world.xy, flow_uv, flowing)
+        + layer_normal(t_noise1, water.layers[1], world.xy, flow_uv, flowing)
+        + layer_normal(t_noise2, water.layers[2], world.xy, flow_uv, flowing);
 }
 
 // Share of an effect at vertical depth `depth` (`WaterStyle::at_depth`).
@@ -221,7 +243,7 @@ fn trace_reflection(origin: vec3<f32>, dir: vec3<f32>) -> vec4<f32> {
 @fragment
 fn fs_water(in: WaterOut) -> @location(0) vec4<f32> {
     // Sample the noise first (uniform control flow).
-    let slope = noise_slope(in.world);
+    let slope = noise_slope(in.world, in.flow_uv, in.flowing);
 
     let to_eye = frame.eye.xyz - in.world;
     let dist = length(to_eye);
@@ -350,6 +372,11 @@ fn fs_water(in: WaterOut) -> @location(0) vec4<f32> {
 @fragment
 fn fs_water_depth(in: WaterOut) -> @location(0) vec4<f32> {
     if in.fade < 0.5 {
+        discard;
+    }
+    // Seen from below the surface hides nothing: what lies above it
+    // (fire, rain, glass) stays visible through the circle of refraction.
+    if seen_from_below(in.normal, in.world, frame.eye.xyz) {
         discard;
     }
     return vec4<f32>(0.0);
