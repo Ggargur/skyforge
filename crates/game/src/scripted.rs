@@ -175,9 +175,6 @@ impl ScriptedInput {
         {
             s.barter_with = None;
         }
-        if let Some(t) = s.train_with.take() {
-            session.train_with(t);
-        }
         if due(s.tween_at) {
             s.tween_at = None;
             input.actions.push(KeyAction::Tween);
@@ -197,6 +194,10 @@ impl ScriptedInput {
             self.gifted = session.give(&s.gifts);
         }
         if self.gifted {
+            // The card shows the gold given above.
+            if let Some(t) = s.train_with.take() {
+                session.train_with(t);
+            }
             if let Some(t) = s.lockpick.take() {
                 session.lockpick(t);
             }
