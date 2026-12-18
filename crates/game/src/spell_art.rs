@@ -355,6 +355,21 @@ pub fn curve_length(c: &AlphaCurve) -> f32 {
     (c.fade_in + c.full + c.fade_out).max(0.0)
 }
 
+/// [`blend_factor`] for a particle shader's blend. The destination's
+/// alpha is taken as 0, as the original's particle pass has it: the
+/// frame here is opaque (alpha 1), where the vanilla fire shaders'
+/// source alpha / destination inverted alpha would blank what is behind
+/// each quad (black squares over the burning actor) instead of adding the
+/// flames to it. TODO(unverified): that the original's destination alpha
+/// is 0 there.
+pub fn particle_blend_factor(mode: u32) -> Option<BlendFactor> {
+    match mode {
+        efsh_blend::DEST_ALPHA => Some(BlendFactor::Zero),
+        efsh_blend::DEST_INVERTED_ALPHA => Some(BlendFactor::One),
+        m => blend_factor(m),
+    }
+}
+
 /// The births per second of a particle shader `t` seconds into the
 /// effect: ramping up to the full birth ratio over the ramp-up time,
 /// held for the full birth time, falling to the persistent count over
@@ -428,8 +443,8 @@ pub fn particle_def(
     let to_palette_alpha = d.flags & efsh_flags::PARTICLE_GREYSCALE_ALPHA != 0;
     let palette = palette.filter(|_| to_palette_color || to_palette_alpha);
     let blend = AlphaBlend {
-        src: blend_factor(p.source_blend).unwrap_or(BlendFactor::SrcAlpha),
-        dst: blend_factor(p.dest_blend).unwrap_or(BlendFactor::One),
+        src: particle_blend_factor(p.source_blend).unwrap_or(BlendFactor::SrcAlpha),
+        dst: particle_blend_factor(p.dest_blend).unwrap_or(BlendFactor::One),
     };
     let material = sky_render::Material {
         shading: Shading::Effect,
@@ -876,9 +891,15 @@ mod tests {
         assert!(d.material.palette.is_some());
         assert!(!d.material.z_write && d.material.two_sided);
         let b = d.material.alpha.blend.unwrap();
+        // Over an opaque frame, destination inverted alpha is "add".
+        assert_eq!((b.src, b.dst), (BlendFactor::SrcAlpha, BlendFactor::One));
         assert_eq!(
-            (b.src, b.dst),
-            (BlendFactor::SrcAlpha, BlendFactor::OneMinusDstAlpha)
+            particle_blend_factor(efsh_blend::DEST_ALPHA),
+            Some(BlendFactor::Zero)
+        );
+        assert_eq!(
+            particle_blend_factor(efsh_blend::DEST_COLOR),
+            Some(BlendFactor::DstColor)
         );
         let e = &d.emitters[0];
         assert!(matches!(&e.volume, Volume::Surface(_)));
