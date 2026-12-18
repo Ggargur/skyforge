@@ -109,7 +109,7 @@ impl State {
     }
 
     /// The cell timers for a save: at most [`MAX_LOCKS`] cells, the most
-    /// recently left first kept (the shown cells count as left now).
+    /// recently left kept (the shown cells count as left now).
     pub(crate) fn resets_snapshot(&mut self) -> ResetSnapshot {
         let now = self.clock_game;
         let mut left: BTreeMap<GlobalFormId, (f64, bool)> = self
@@ -126,7 +126,9 @@ impl State {
         let mut left: Vec<(GlobalFormId, f64, bool)> =
             left.into_iter().map(|(c, (h, k))| (c, h, k)).collect();
         if left.len() > MAX_LOCKS {
-            // The ones left longest ago are the first to be due.
+            // Over the cap the cells left most recently are kept; the ones
+            // dropped have no timer after the load, so they never reset
+            // (a cap a game does not reach: MAX_LOCKS cells).
             left.sort_by(|a, b| b.1.total_cmp(&a.1).then(a.0.cmp(&b.0)));
             left.truncate(MAX_LOCKS);
             left.sort_by_key(|c| c.0);
@@ -169,7 +171,10 @@ impl Runtime {
     pub fn cell_shown(&self, cell: GlobalFormId) {
         let mut st = lock(&self.shared);
         st.attach_leveling();
-        st.world.cell_shown(cell);
+        // A game that gave the world back tells it nothing.
+        if st.level_hold_attached() {
+            st.world.cell_shown(cell);
+        }
     }
 
     /// The game hides `cell` (the player left it; `refs` are its
@@ -177,8 +182,10 @@ impl Runtime {
     pub fn cell_hidden(&self, cell: GlobalFormId, refs: &[GlobalFormId]) {
         let mut st = lock(&self.shared);
         st.attach_leveling();
-        let cleared = st.cell_cleared(refs);
-        st.world.cell_hidden(cell, cleared);
+        if st.level_hold_attached() {
+            let cleared = st.cell_cleared(refs);
+            st.world.cell_hidden(cell, cleared);
+        }
     }
 }
 

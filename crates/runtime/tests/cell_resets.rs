@@ -231,3 +231,51 @@ fn a_background_load_leaves_the_running_games_timers_alone() {
     assert_eq!(w.leveling().kept(lid(CAVE_PLAIN)), Some(10));
     assert_eq!(loaded.snapshot().resets.left.len(), 2);
 }
+
+/// A save restored into a game already attached to the world puts its
+/// clock in with its timers: a cell assembled before the next frame is
+/// not read against the old clock.
+#[test]
+fn restoring_into_an_attached_game_sets_the_worlds_clock_too() {
+    let src = world();
+    let mut a = runtime_on(src.clone());
+    pass(&mut a, 40.0);
+    a.cell_shown(lid(CAVE));
+    a.cell_hidden(lid(CAVE), &cave_refs());
+    pass(&mut a, 70.0);
+    let snap = a.snapshot();
+
+    let w = world();
+    let mut b = runtime_on(w.clone());
+    pass(&mut b, 5.0);
+    assert_eq!(w.leveling().clock(), 5.0, "attached by its frame");
+    b.restore(&snap);
+    assert_eq!(w.leveling().clock(), 110.0);
+    assert_eq!(w.leveling().cells().len(), 1);
+}
+
+/// A game that gave the world back never attaches again: its frames and
+/// cell events leave the game swapped in alone.
+#[test]
+fn a_detached_game_does_not_reattach() {
+    let w = world();
+    let mut old = runtime_on(w.clone());
+    pass(&mut old, 3.0);
+    old.detach_leveling();
+    let new = runtime_on(w.clone());
+    new.attach_leveling();
+    w.leveling().set_clock(50.0);
+    pass(&mut old, 1.0);
+    old.cell_shown(lid(SHRINE));
+    old.cell_hidden(lid(CAVE), &cave_refs());
+    old.set_player_level(40);
+    assert_eq!(w.leveling().clock(), 50.0);
+    assert!(w.leveling().shown_cells().is_empty());
+    assert!(w.leveling().cells().is_empty());
+    assert_ne!(w.leveling().player_level(), 40);
+    // A runtime that never attached and was replaced stays out as well.
+    let never = runtime_on(w.clone());
+    never.detach_leveling();
+    never.cell_shown(lid(CRYPT));
+    assert!(w.leveling().shown_cells().is_empty());
+}
