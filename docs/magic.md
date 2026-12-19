@@ -187,10 +187,34 @@ hand, paid at the dual cost; when it cannot be paid both hands let go.
 The spell's variant is kept per spell
 ([`State::dual_cast_item`](../crates/runtime/src/magic.rs)).
 
-Not done: NPCs dual cast (they have one hand here), the dual casting
-conditions `IsDualCasting` and `EffectWasDualCast` (the Impact perk's
-stagger, `PerkImpactStaggerPushFFAimed`, and the animation tree's dual
-cast idles use them), and the unverified rules below. The rule that
+### NPCs, the conditions and the hand art
+
+An NPC that knows a spell and has the Dual Casting perk of its school
+casts it as a dual cast whenever it can pay the dual cost
+(`TODO(unverified)`: that it always does when it can; the original's
+choice is not public). It is the same item the player's two hands make
+([`State::dual_cast_item`](../crates/runtime/src/magic.rs)); the graph
+gets the casting events of both hands (`MRh_` and `MLh_`), and the
+spell's art shows in both hands until it is let go. A healing spell is
+never dual cast, and an NPC without the perk or the magicka casts one
+handed.
+
+`EffectWasDualCast` (724, true inside the effect of a dual cast: the
+Impact perk's stagger, `PerkImpactStaggerPushFFAimed`, uses it) and
+`IsDualCasting` (627, on the caster, true while it holds a dual cast)
+are kept by the runtime: the first per effect (and saved with the
+effects, in an appended tail of the magic section), the second per
+caster, for the cast that is held. A load or the caster's death ends the
+second.
+
+The dual hand art: `DUAL` has no casting art of its own (it names the
+projectile, explosion, shader, hit art and impact data; only two vanilla
+`DUAL` records exist, Frost Storm's and the Doom Serpent's), so a dual
+cast draws the spell's casting art in both hands, and its hit art takes
+the dual casting scale when the data's "inherit scale" flag for hit art
+(`1`) is set (the projectile and explosion already do with `2` and `4`).
+
+Not done: the unverified rules below. The rule that
 the effectiveness scales the magnitude, the duration of an effect without
 one and the time mult the charge time is a guess from the setting
 names (`TODO(unverified)` in `State::dual_cast_item`): the original's
@@ -255,13 +279,52 @@ The spell goes from the shouter's mouth along its aim like any other and costs
 nothing. A cone `PROJ` (Unrelenting Force) reaches everyone within its range
 and spread. Unrelenting Force's words stagger with magnitudes 0.75, 1.25 and
 1.5; the last word's effect script calls `PushActorAway` with a force of 15:
-the actor slides away from the shouter and is staggered until it stops. The
-player is pushed the same way.
+the actor is thrown to the ground (see [Ragdoll pushes](#ragdoll-pushes)),
+staggered if it cannot be. The player is pushed the same way (it slides).
 
 An NPC with a shout in its spell list (dragons, Draugr) and a recovered voice
 shouts all its words at a foe within the spell's reach, half the times it
 would cast: it aims for `fAIShoutMinAimSeconds` (2 s), its graph gets
 `shoutStart`, then `shoutRelease` as the shout goes.
+
+## Ragdoll pushes
+
+A push of force 5 or more (`PushActorAway`: Unrelenting Force's last word
+pushes with 15) and a stagger effect of magnitude 1 or more (its second
+and third words, 1.25 and 1.5) throw a living actor to the ground, the way
+a dead one falls. Both thresholds, the stagger's push per unit of
+magnitude (4) and how long the actor lies are `TODO(unverified)`: the
+original's are not public. A weaker push still slides the actor and a
+weaker stagger still staggers it.
+
+How it runs:
+
+- The combat asks for a `Knockdown` (the actor, the push's velocity away
+  from the pusher and the foe it fought). The player, the dead, the
+  disabled, those bleeding out, killmove victims, an actor already down
+  and any beyond 128 down at once are never thrown down.
+- The runtime keeps who is down (`sky_runtime::ragdoll`, with the foe and
+  the seconds). `Runtime::is_fallen` (down or dead) makes the script host
+  draw it as the dead are drawn, so the physics makes its ragdoll (the
+  push waits for it as a killing blow does), and the AI stops running it
+  ([`LiveAi`](../crates/game/src/live.rs): the fight is forgotten, the
+  foe is kept by the runtime).
+- Once its ragdoll has come to rest for two seconds (twelve at most: one
+  that never settles gets up anyway; two when it has no ragdoll) it gets
+  up where its feet are: the runtime has it standing there, the AI runs it
+  again, its graph gets `RagdollInstant` then `GetUpStart` (state
+  `GetUpFromRagdoll`) with `iGetUpType` 1, holds it still until the
+  graph's `GetUpExit` (or eight seconds), and it fights its foe again if
+  that is alive. A graph without those events (some creatures') stands
+  the actor up at once. Death while down leaves a corpse; a disabled
+  or deleted actor, or one whose cell resets, is no longer down.
+- A save is made with the fallen standing where their ragdoll lies: who is
+  down is not saved, and their ragdoll is left out (it would be applied to
+  a living actor). They get up from where they lay.
+
+`TODO(unverified)`: the original picks the get-up clip by the pose it lies
+in (the pose matcher); the front clip (`MT_GetUpFromFront`) and the back
+clip blend here.
 
 ## Wards
 
@@ -370,6 +433,8 @@ cargo test -p sky-game --test magic
 cargo test -p sky-game --test live summon
 cargo test -p sky-runtime --test shouts
 cargo test -p sky-runtime --test perks dual
+cargo test -p sky-runtime --test ragdoll
+cargo test -p sky-game --test live thrown_down
 cargo test -p sky-records --release --test magic_data -- --ignored --nocapture
 cargo test -p sky-records --release --test shout_data -- --ignored --nocapture
 cargo test -p sky-runtime --release --test magic_real -- --ignored --nocapture
@@ -423,10 +488,8 @@ skyforge-viewer --data "$SKYRIM_DATA" --cell WhiterunDrunkenHuntsman \
 
 ## Not done
 
-The effect shaders' addons (#208); a ragdoll for a hard push (it needs a
-ragdolled-but-alive state through the script host's draw table, the AI's
-"not running" test and the fight, and a get-up); the dual casting
-conditions; the casting and shouting events of
-the player's own graph; and the guesses marked `TODO(unverified)` in
-`sky_runtime::magic`, `sky_game::combat::magic`, `shout` and `summon`.
-They are tracked in #197.
+The effect shaders' addons (#208); the casting and shouting events of
+the player's own graph; the pose matcher for the get-up and the get-up of
+creatures whose graph has no ragdoll events; and the guesses marked
+`TODO(unverified)` in `sky_runtime::magic`, `sky_game::combat::magic`,
+`shout` and `summon`. They are tracked in #197 and #236.

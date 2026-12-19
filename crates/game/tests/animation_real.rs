@@ -161,3 +161,38 @@ fn walking_raises_foot_events() {
     // About two steps a second at a walk.
     assert!((6..=40).contains(&steps.len()), "{}", steps.len());
 }
+
+/// Getting up from a ragdoll on the vanilla human graph: its own events
+/// (`RagdollInstant`, `GetUpStart`) play the get-up clips and `GetUpExit`
+/// ends them by itself, and the actor is busy until then.
+#[test]
+#[ignore = "needs SKYRIM_DATA"]
+fn the_human_graph_gets_up_from_a_ragdoll_and_lets_go_by_itself() {
+    let Some(mut a) = animator() else { return };
+    for _ in 0..(1.0 / DT) as usize {
+        a.update(Vec3::ZERO, 0.0, 0.0, None, DT);
+    }
+    assert!(!a.busy());
+    assert!(a.get_up(), "the human graph has the events");
+    assert!(a.busy());
+    let mut seen = Vec::new();
+    let mut busy = 0.0;
+    for _ in 0..(12.0 / DT) as usize {
+        a.update(Vec3::ZERO, 0.0, 0.0, None, DT);
+        if !a.busy() {
+            break;
+        }
+        busy += DT;
+        let t = top(&a);
+        if !seen.contains(&t) {
+            seen.push(t);
+        }
+    }
+    eprintln!("get-up clips {seen:?} for {busy:.1} s");
+    assert!(!a.busy(), "the graph exits by itself");
+    assert!(
+        seen.iter().any(|c| c.contains("getup")),
+        "a get-up clip plays: {seen:?}"
+    );
+    assert!(busy > 1.0 && busy < 8.0, "{busy}");
+}

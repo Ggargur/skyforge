@@ -1117,11 +1117,14 @@ impl LiveAi {
             return;
         };
         for k in downs {
-            if !rt.ragdoll_actor(k.actor, k.foe) {
-                continue;
+            // Down already: one more shove of its ragdoll.
+            if !rt.is_ragdolled(k.actor) {
+                if !rt.ragdoll_actor(k.actor, k.foe) {
+                    continue;
+                }
+                self.driver.remove_actor(k.actor);
+                self.written.remove(&k.actor);
             }
-            self.driver.remove_actor(k.actor);
-            self.written.remove(&k.actor);
             if let Some(w) = collision.as_deref_mut() {
                 w.push_ragdoll(k.actor.0, k.velocity);
             }

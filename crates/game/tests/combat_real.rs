@@ -1564,6 +1564,18 @@ fn the_player_shouts_unrelenting_force_and_conjures_a_flame_atronach() {
     assert_eq!(f.driver.combat.player_shout(&f.rt), Ok(uf.id));
     let mut shouted = None;
     for _ in 0..(2.0 / DT) as usize {
+        // The player keeps the bandit in sight while the key is held.
+        let eye = f.player + Vec3::Z * 96.0;
+        let at = feet(&f) + Vec3::Z * 90.0;
+        sky_game::combat::player_turn::aim(
+            &mut f.driver,
+            sky_game::combat::Difficulty::Adept,
+            eye,
+            (at - eye).normalize(),
+            true,
+            12.0,
+            false,
+        );
         f.tick();
         if f.driver.combat.player_shouting().is_none() {
             shouted = Some(());
@@ -1572,13 +1584,23 @@ fn the_player_shouts_unrelenting_force_and_conjures_a_flame_atronach() {
     }
     assert!(shouted.is_some(), "the held key shouts all three words");
     assert_eq!(f.rt.voice_recovery(me).round(), 45.0);
-    let mut far: f32 = 0.0;
+    // Ro and Dah's staggers (1.25 and 1.5) and Dah's push of 15 throw the
+    // bandit to the ground: the live AI makes the ragdoll of the request.
+    let mut thrown = Vec::new();
     for _ in 0..(2.0 / DT) as usize {
         f.tick();
-        far = far.max(feet(&f).truncate().distance(start.truncate()));
+        thrown.extend(f.driver.combat.take_knockdowns());
     }
-    eprintln!("Fus Ro Dah pushed the bandit {far:.0} units");
-    assert!(far > 100.0, "Dah pushes: {far}");
+    let down = thrown.first().expect("Fus Ro Dah throws the bandit down");
+    eprintln!(
+        "Fus Ro Dah threw the bandit at {:.0} units a second",
+        down.velocity.truncate().length()
+    );
+    assert_eq!(down.actor, bandit);
+    assert_eq!(down.foe, Some(me));
+    // Away from the player, along X.
+    assert!(down.velocity.x > 100.0, "{}", down.velocity);
+    assert!(down.velocity.z > 0.0, "{}", down.velocity);
 
     let conjure =
         f.rt.find_magic_item("ConjureFlameAtronach")

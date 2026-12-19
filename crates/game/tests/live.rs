@@ -1604,7 +1604,9 @@ fn saved_while_down_she_comes_back_standing_where_she_lay() {
     assert!(save.world.ragdolls.is_empty(), "no ragdoll for the living");
     save.runtime.vm = Default::default();
     let bytes = sky_save::write(&save, g.world.load_order());
-    let save = sky_save::read(&bytes, g.world.load_order()).expect("reads").0;
+    let save = sky_save::read(&bytes, g.world.load_order())
+        .expect("reads")
+        .0;
     assert!(save.world.ragdolls.is_empty());
     g.load(save);
     assert!(!g.fallen(), "nobody is down after a load");

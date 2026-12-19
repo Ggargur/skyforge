@@ -1624,6 +1624,45 @@ fn unrelenting_force_throws_down_by_its_second_and_third_words_only() {
 }
 
 #[test]
+fn the_harder_of_a_stagger_and_a_push_of_one_spell_throws_the_target() {
+    let mut a = arena(bare, Vec3::new(200.0, 0.0, 0.0));
+    let player = a.rt.player();
+    a.tick();
+    a.driver.combat.start(a.npc, player);
+    a.tick();
+    let item = a.rt.magic_item(id(mx::PUSH_3)).expect("push spell");
+    a.rt.apply_magic(Cast {
+        item: &item,
+        target: a.npc,
+        caster: Some(player),
+        seconds: None,
+        splash: false,
+    });
+    a.rt.push_actor_away(player, a.npc, 15.0);
+    a.run(0.2, |_, _| false);
+    let thrown = a.driver.combat.take_knockdowns();
+    assert_eq!(thrown.len(), 1, "thrown once: {thrown:?}");
+    close(thrown[0].velocity.x, 15.0 * sky_game::combat::PUSH_SPEED);
+}
+
+#[test]
+fn a_push_that_lands_on_one_already_down_shoves_its_ragdoll() {
+    let mut a = arena(bare, Vec3::new(200.0, 0.0, 0.0));
+    let player = a.rt.player();
+    a.tick();
+    a.driver.combat.start(a.npc, player);
+    a.tick();
+    assert!(a.rt.ragdoll_actor(a.npc, Some(player)));
+    a.rt.push_actor_away(player, a.npc, 15.0);
+    a.run(0.2, |_, _| false);
+    let thrown = a.driver.combat.take_knockdowns();
+    assert_eq!(thrown.len(), 1, "{thrown:?}");
+    assert_eq!(thrown[0].actor, a.npc);
+    assert_eq!(thrown[0].foe, None, "it is down already: a shove only");
+    close(thrown[0].velocity.x, 15.0 * sky_game::combat::PUSH_SPEED);
+}
+
+#[test]
 fn nobody_is_thrown_down_who_is_dead_down_or_the_player() {
     let mut a = arena(bare, Vec3::new(200.0, 0.0, 0.0));
     let player = a.rt.player();

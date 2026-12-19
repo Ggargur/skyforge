@@ -33,8 +33,11 @@
 //!
 //! A ward that breaks ([`MagicEvent::WardBroken`]) ends the cast of the
 //! hand that held it. A stagger effect staggers by its magnitude; a push
-//! (`PushActorAway`) slides its target away ([`PUSH_SPEED`]). Summons
-//! are [`super::summon`]'s, shouts [`super::shout`]'s.
+//! (`PushActorAway`) slides its target away ([`PUSH_SPEED`]), or, a hard
+//! one ([`RAGDOLL_PUSH`], or a stagger from [`RAGDOLL_STAGGER`]), throws
+//! it to the ground as a ragdoll ([`Knockdown`]: the live AI makes it,
+//! [`crate::live`]). Summons are [`super::summon`]'s, shouts
+//! [`super::shout`]'s.
 //!
 //! The spells play their `MGEF` sounds: the release sound as a spell
 //! goes and the hit sound on whom it reaches. An NPC's graph is started
@@ -54,8 +57,8 @@
 //! TODO(unverified): [`TOUCH_REACH`], the width of a stream
 //! ([`STREAM_RADIUS`]), the default ranges, how long an NPC keeps a
 //! concentration spell up, when it prefers a spell to its weapon, and how
-//! far a push of a given force slides (the original ragdolls one pushed
-//! hard). Areas and cones do not check for walls between. A cloak
+//! far a push of a given force slides, the forces that throw an actor
+//! down and how long it lies. Areas and cones do not check for walls between. A cloak
 //! reaches those near once a second. A cone's `PROJ` spread (degrees,
 //! 8 to 20 in the masters) is taken as half its angle.
 
@@ -121,7 +124,7 @@ pub fn push_throws_down(force: f32) -> bool {
 /// Whether a stagger of `magnitude` throws its target to the ground, and
 /// the push it gives it then.
 pub fn stagger_throws_down(magnitude: f32) -> Option<f32> {
-    (magnitude.is_finite() && magnitude >= RAGDOLL_STAGGER).then(|| magnitude * STAGGER_PUSH)
+    (magnitude.is_finite() && magnitude >= RAGDOLL_STAGGER).then_some(magnitude * STAGGER_PUSH)
 }
 
 /// The velocity (game units a second) a push of `force` from `from` gives
@@ -318,7 +321,8 @@ const MAX_PENDING: usize = 256;
 
 /// An actor a spell or a shout throws to the ground: the host makes it
 /// a ragdoll pushed at `velocity` (game units a second) and has it get up
-/// later.
+/// later. For an actor that already lies thrown down it is one more shove
+/// of its ragdoll.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Knockdown {
     pub actor: GlobalFormId,
@@ -1272,8 +1276,34 @@ impl Combat {
             self.spells.player_shout = None;
             return;
         }
-        if push_throws_down(force) && self.throw_down(ai, rt, player, Some(source), target, force) {
-            return;
+        if push_throws_down(force) {
+            // Already thrown (the stagger of the same spell came first):
+            // the harder of the two throws it.
+            if let Some(k) = self
+                .spells
+                .knockdowns
+                .iter_mut()
+                .find(|k| k.actor == target)
+            {
+                if v.length_squared() > k.velocity.length_squared() {
+                    k.velocity = v;
+                }
+                return;
+            }
+            // Thrown a moment ago: the push shoves its ragdoll.
+            if rt.is_ragdolled(target) {
+                if self.spells.knockdowns.len() < MAX_PENDING {
+                    self.spells.knockdowns.push(Knockdown {
+                        actor: target,
+                        velocity: v,
+                        foe: None,
+                    });
+                }
+                return;
+            }
+            if self.throw_down(ai, rt, player, Some(source), target, force) {
+                return;
+            }
         }
         self.spells.knocks.push((target, v));
         if let Some(f) = self.fighters.get_mut(&target)

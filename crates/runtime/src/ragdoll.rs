@@ -129,7 +129,7 @@ impl State {
 }
 
 impl Runtime {
-    /// Throws `actor` to the ground (see [`State::ragdoll_actor`]):
+    /// Throws `actor` to the ground (see `State::ragdoll_actor`):
     /// `target` is whom it goes back at once up.
     pub fn ragdoll_actor(&mut self, actor: GlobalFormId, target: Option<GlobalFormId>) -> bool {
         lock(&self.shared).ragdoll_actor(actor, target)
@@ -147,12 +147,12 @@ impl Runtime {
         st.is_ragdolled(actor) || st.is_dead(actor).unwrap_or(false)
     }
 
-    /// `actor` gets up (see [`State::end_ragdoll`]).
+    /// `actor` gets up (see `State::end_ragdoll`).
     pub fn end_ragdoll(&mut self, actor: GlobalFormId) -> Option<Option<GlobalFormId>> {
         lock(&self.shared).end_ragdoll(actor)
     }
 
-    /// Time passes for those thrown down (see [`State::tick_ragdolls`]).
+    /// Time passes for those thrown down (see `State::tick_ragdolls`).
     pub fn tick_ragdolls(&mut self, dt: f32) -> Vec<(GlobalFormId, f32)> {
         lock(&self.shared).tick_ragdolls(dt)
     }
