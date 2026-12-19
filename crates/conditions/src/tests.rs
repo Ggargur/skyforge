@@ -1404,7 +1404,9 @@ fn get_event_data_tests_the_member_by_its_function() {
     // The member is in the high half of parameter 1, the function in the
     // low half.
     let get = |function: u32, member: u32, p2: GlobalFormId, v: f32| {
-        c(576, EQ, v).p1(function | (member << 16)).p2(p2.local_id())
+        c(576, EQ, v)
+            .p1(function | (member << 16))
+            .p2(p2.local_id())
     };
     // GetIsID: the reference itself or its base, and a location.
     assert!(eval(&mut m, None, &[get(0, R1, a1, 1.0)]));
@@ -1419,5 +1421,9 @@ fn get_event_data_tests_the_member_by_its_function() {
     assert!(!eval(&mut m, None, &[get(3, L1, list, 1.0)]));
     // No event at all: every one of them is false or zero.
     let mut none = Mock::default();
-    assert!(eval(&mut none, None, &[get(0, R1, a1, 0.0), get(2, V1, g(0), 0.0)]));
+    assert!(eval(
+        &mut none,
+        None,
+        &[get(0, R1, a1, 0.0), get(2, V1, g(0), 0.0)]
+    ));
 }

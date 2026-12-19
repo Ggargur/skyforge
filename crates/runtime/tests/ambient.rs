@@ -130,6 +130,7 @@ fn near(i: u32, distance: f32, mood: Mood) -> Nearby {
         distance,
         sees_player: true,
         mood,
+        at: [distance, 0.0, 0.0],
     }
 }
 
@@ -278,6 +279,7 @@ fn the_number_of_tracked_actors_is_bounded() {
             distance: 900.0,
             sees_player: false,
             mood: Mood::Calm,
+            at: [900.0, 0.0, 0.0],
         })
         .collect();
     rt.ambient_update(0.25, &many);

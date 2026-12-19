@@ -49,8 +49,13 @@ pub enum AliasFill {
     /// Find matching reference or location by the match conditions; with
     /// `near_alias`, only linked-ref children of that alias's reference.
     FindMatching { near_alias: Option<i32> },
-    /// `ALFE`/`ALFD`: filled from a story manager event.
-    FromEvent,
+    /// `ALFE`/`ALFD`: filled from a story manager event: the event's
+    /// code and the member of its data (`R1`, `L1`, ...). `None` when the
+    /// record names no member.
+    FromEvent {
+        event: [u8; 4],
+        member: Option<[u8; 2]>,
+    },
 }
 
 impl AliasFill {
@@ -65,7 +70,7 @@ impl AliasFill {
             AliasFill::External { .. } => "external alias",
             AliasFill::Create { .. } => "created reference",
             AliasFill::FindMatching { .. } => "find matching",
-            AliasFill::FromEvent => "from event",
+            AliasFill::FromEvent { .. } => "from event",
         }
     }
 }
@@ -193,7 +198,10 @@ impl QuestDef {
                         AliasFillType::NearAlias { alias, .. } => AliasFill::FindMatching {
                             near_alias: Some(alias),
                         },
-                        AliasFillType::FromEvent { .. } => AliasFill::FromEvent,
+                        AliasFillType::FromEvent { event, data } => AliasFill::FromEvent {
+                            event: event.to_le_bytes(),
+                            member: data.map(|d| [(d & 0xFF) as u8, ((d >> 8) & 0xFF) as u8]),
+                        },
                         AliasFillType::FindMatching => AliasFill::FindMatching { near_alias: None },
                     },
                     force_into: a.force_into,

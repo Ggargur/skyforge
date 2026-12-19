@@ -105,7 +105,11 @@ fn without_the_num_quests_flag_a_quest_node_runs_one_quest() {
     let b = body(&rec(
         b"SMQN",
         1,
-        &[sub(b"DNAM", &u(0)), sub(b"MNAM", &u(5)), sub(b"QNAM", &u(0))],
+        &[
+            sub(b"DNAM", &u(0)),
+            sub(b"MNAM", &u(5)),
+            sub(b"QNAM", &u(0)),
+        ],
     ));
     let n = StoryNode::decode_node(b, *b"SMQN").unwrap();
     assert_eq!(n.quests_to_run(), 1);

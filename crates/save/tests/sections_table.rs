@@ -14,7 +14,7 @@ const PLUGINS: [&str; 1] = ["Test.esm"];
 
 /// The optional sections as they were listed, in order, before the table
 /// existed, with the versions they were written at.
-const EXPECTED: [([u8; 4], u32); 20] = [
+const EXPECTED: [([u8; 4], u32); 21] = [
     (*b"AVAL", 2),
     (*b"DLOG", 1),
     (*b"SKY_", 1),
@@ -35,6 +35,7 @@ const EXPECTED: [([u8; 4], u32); 20] = [
     (*b"RSET", 1),
     (*b"SPCH", 1),
     (*b"SCNE", 1),
+    (*b"STMG", 1),
 ];
 
 fn f(n: u32) -> GlobalFormId {
@@ -278,6 +279,22 @@ fn full_save() -> SaveGame {
             timers: vec![(1, 2.5)],
         }],
     };
+    // `STMG`
+    rt.story = sky_runtime::story::StorySnapshot {
+        started: vec![(f(60), 12.5)],
+        rounds: vec![(f(61), vec![f(60), f(62)])],
+        events: vec![(
+            f(60),
+            sky_runtime::story::StoryEvent {
+                kind: *b"ADIA",
+                refs: [Some(f(70)), Some(f(71))],
+                locations: [Some(f(72)), None],
+                keyword: None,
+                form: None,
+                values: [1, 2],
+            },
+        )],
+    };
     // `CRFT`
     rt.crafting = CraftingSnapshot {
         known_effects: vec![(f(40), 0b0101)],
@@ -418,7 +435,7 @@ fn the_full_save_reads_back_whole() {
 }
 
 /// (header length, header fingerprint, body length, body fingerprint)
-const GOLDEN: (usize, u64, usize, u64) = (76, 0x8df3_55d0_7578_60a8, 1042, 0x44dd_5f52_83fa_ea23);
+const GOLDEN: (usize, u64, usize, u64) = (76, 0x8df3_55d0_7578_60a8, 1099, 0xc09f_5cac_36a3_3e33);
 
 // --------------------------------------------------- the table itself
 

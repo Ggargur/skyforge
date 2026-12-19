@@ -82,14 +82,23 @@ fn quest_update_instance_global(st: &mut State, c: &NativeCall<'_>) -> Res {
 
 fn send_story_event(st: &mut State, c: &NativeCall<'_>) -> Res {
     let keyword = this_form(c)?;
+    let (location, ref1, ref2) = (form_arg(c, 0), form_arg(c, 1), form_arg(c, 2));
+    // A negative value is received as 0 (the CK wiki's note).
+    let (value1, value2) = (int(c, 3, 0), int(c, 4, 0));
     st.push_message(Message::StoryEvent {
         keyword,
-        location: form_arg(c, 0),
-        ref1: form_arg(c, 1),
-        ref2: form_arg(c, 2),
-        value1: int(c, 3, 0),
-        value2: int(c, 4, 0),
+        location,
+        ref1,
+        ref2,
+        value1,
+        value2,
     });
+    let mut event = crate::story::StoryEvent::new(crate::story::EVENT_SCRIPT);
+    event.keyword = Some(keyword);
+    event.locations[0] = location;
+    event.refs = [ref1, ref2];
+    event.values = [value1.max(0), value2.max(0)];
+    st.send_story_event(event);
     Ok(Value::Bool(false))
 }
 

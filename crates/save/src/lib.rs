@@ -62,6 +62,9 @@
 //!   - `SPCH`: the actors the player bribed and the ones it intimidated;
 //!   - `SCNE`: the scenes that play, with their phase, the actions done
 //!     and the timers' seconds left (without: none plays);
+//!   - `STMG`: what the story manager remembers: when it started each
+//!     quest, the quests each node ran in its round and the event of each
+//!     running quest it started (without: nothing);
 //!   - `BOOK`: the books the player has read;
 //!   - `STAT`: the misc stats (`QueryStat`: the kill counters);
 //!   - `CRFT`: the ingredient effects and enchantments the player

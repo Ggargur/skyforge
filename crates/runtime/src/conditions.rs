@@ -332,6 +332,12 @@ impl Queries for StateQueries<'_> {
     fn alias_location(&mut self, alias: i32) -> Option<GlobalFormId> {
         self.alias(alias, AliasKind::Location)
     }
+    fn event_form(&mut self, member: [u8; 2]) -> Option<GlobalFormId> {
+        self.st.event_data(self.quest)?.member(member)
+    }
+    fn event_value(&mut self, member: [u8; 2]) -> Option<f32> {
+        self.st.event_data(self.quest)?.value(member)
+    }
     fn base_object(&mut self, reference: GlobalFormId) -> Option<GlobalFormId> {
         self.st.reference(reference)?.base
     }
@@ -1052,7 +1058,23 @@ impl State {
                 };
                 self.pick(quest, a, &candidates)
             }
-            AliasFill::FromEvent => None,
+            AliasFill::FromEvent { event, member } => {
+                // Only the story manager fills these: the event it is
+                // processing must be the quest's own kind.
+                let ev = self.story.current.as_ref()?;
+                if ev.kind != event {
+                    return None;
+                }
+                // A reference alias takes a reference member, a location
+                // alias a location one.
+                let member = member?;
+                let fits = matches!(
+                    (a.kind, member[0]),
+                    (AliasKind::Reference, b'R') | (AliasKind::Location, b'L')
+                );
+                let m = ev.member(member).filter(|_| fits)?;
+                self.pick(quest, a, &[m])
+            }
         }
     }
 

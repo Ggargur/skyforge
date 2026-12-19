@@ -528,6 +528,8 @@ pub(crate) fn read_runtime(r: &mut Reader<'_>, vm: VmSnapshot) -> Result<Runtime
         speech: Default::default(),
         // In `SCNE` ([`read_scenes`]).
         scenes: Default::default(),
+        // In `STMG` ([`read_story`]).
+        story: Default::default(),
         // In `BOOK` ([`read_books`]).
         books: Default::default(),
         // In `PROG` ([`read_progression`]).
