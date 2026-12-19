@@ -30,9 +30,19 @@
 //!   Decals stay [`DECAL_LIFE`] seconds; at most [`MAX_DECALS`] at once,
 //!   the oldest giving way.
 //!
+//! - **Blood on actors.** A blow that bleeds an actor also leaves the
+//!   impact's decal on the body ([`HitEffects::bloody`]): a quad at the
+//!   wound, facing out of it, that keeps its place against the actor's
+//!   feet and heading ([`HitEffects::on_actors`]), so it walks with the
+//!   actor. It stays [`DECAL_LIFE`] seconds, at most [`MAX_BODY_DECALS`]
+//!   on one actor and [`MAX_ACTOR_DECALS`] in all; it goes when the actor
+//!   dies, is gone or the player leaves the space.
+//!
 //! TODO(unverified): the fade's `fade_in` and `fade_out` as shares of the
 //! life (see [`Fade`]), the decal lifetime and its fade (it goes at
-//! once), the blood decal on the struck actor's own skin (not drawn), the
+//! once), the blood on an actor being a flat quad that does not follow
+//! the body's bones (the original paints the skin, and a corpse keeps it;
+//! here it goes when the actor dies), the
 //! modifiers not read (rotation, drag, the LOD modifier, the emitter
 //! volume), and the unit of a particle's radius (its size is twice it).
 
@@ -41,6 +51,7 @@ use std::sync::mpsc::{self, Receiver, Sender};
 use std::sync::{Arc, Mutex};
 
 use glam::{Mat4, Quat, Vec3};
+use sky_loadorder::GlobalFormId;
 use sky_nif::{Block, Nif, PSysKind};
 use sky_records::sound::DecalData;
 
@@ -51,6 +62,9 @@ pub const DRAW_KEY_BASE: u64 = 0xFFFF_FFF1_0000_0000;
 const DRAW_KEY_MASK: u64 = 0x00FF_FFFF;
 /// Most decals at once.
 pub const MAX_DECALS: usize = 64;
+/// Most blood decals on one actor, and on all of them.
+pub const MAX_BODY_DECALS: usize = 6;
+pub const MAX_ACTOR_DECALS: usize = 48;
 /// Most particles at once.
 pub const MAX_PARTICLES: usize = 512;
 /// Most particles one system emits on a blow.
@@ -508,6 +522,23 @@ struct Emission {
     carry: f32,
 }
 
+/// Blood on an actor: where it lies against the actor's root.
+#[derive(Debug, Clone)]
+struct BodyDecal {
+    actor: GlobalFormId,
+    key: u64,
+    model: Arc<str>,
+    /// Against the actor's feet and heading.
+    local: Mat4,
+    age: f32,
+}
+
+/// Where an actor stands: its feet and its heading (radians about `Z`,
+/// 0 facing `+X`).
+pub fn root(feet: Vec3, yaw: f32) -> Mat4 {
+    Mat4::from_translation(feet) * Mat4::from_rotation_z(yaw)
+}
+
 #[derive(Debug, Clone)]
 struct PlacedDecal {
     key: u64,
@@ -522,6 +553,8 @@ pub struct HitEffects {
     particles: Vec<Particle>,
     emissions: Vec<Emission>,
     decals: Vec<PlacedDecal>,
+    /// Blood on actors, drawn where they stand.
+    body: Vec<BodyDecal>,
     /// Draw keys to take out of the scene.
     gone: Vec<u64>,
     next: u64,
@@ -596,6 +629,7 @@ impl Default for HitEffects {
             particles: Vec::new(),
             emissions: Vec::new(),
             decals: Vec::new(),
+            body: Vec::new(),
             gone: Vec::new(),
             next: 0,
             rng: 0x9E37_79B9_7F4A_7C15,
@@ -836,6 +870,66 @@ impl HitEffects {
         }
     }
 
+    /// A blow bloodied `actor` (standing at `feet`, heading `yaw`) at
+    /// `at`, out of the wound along `normal`: the impact's decal stays on
+    /// its body.
+    pub fn bloody(
+        &mut self,
+        actor: GlobalFormId,
+        (feet, yaw): (Vec3, f32),
+        at: Vec3,
+        normal: Vec3,
+        (model, data): &(Arc<str>, DecalData),
+    ) {
+        if !(feet.is_finite() && at.is_finite() && yaw.is_finite()) {
+            return;
+        }
+        // The actor's oldest, then the oldest of all, give way.
+        let mine: Vec<usize> = (0..self.body.len())
+            .filter(|&i| self.body[i].actor == actor)
+            .collect();
+        if mine.len() >= MAX_BODY_DECALS {
+            let old = self.body.remove(mine[0]);
+            self.gone.push(old.key);
+        }
+        if self.body.len() >= MAX_ACTOR_DECALS {
+            let old = self.body.remove(0);
+            self.gone.push(old.key);
+        }
+        let size = decal_size(data, (self.unit(), self.unit()));
+        let spin = self.unit() * std::f32::consts::TAU;
+        let key = self.key();
+        self.body.push(BodyDecal {
+            actor,
+            key,
+            model: Arc::clone(model),
+            local: root(feet, yaw).inverse() * decal_transform(at, normal, size, spin),
+            age: 0.0,
+        });
+    }
+
+    /// The blood on actors, where they stand now: draw key, model key
+    /// and transform. `stands` gives an actor's feet and heading, none
+    /// for one that is dead or gone: the blood on it is taken off.
+    pub fn on_actors(
+        &mut self,
+        stands: &dyn Fn(GlobalFormId) -> Option<(Vec3, f32)>,
+    ) -> Vec<(u64, Arc<str>, Mat4)> {
+        let mut out = Vec::with_capacity(self.body.len());
+        let gone = &mut self.gone;
+        self.body.retain(|d| match stands(d.actor) {
+            Some((feet, yaw)) => {
+                out.push((d.key, Arc::clone(&d.model), root(feet, yaw) * d.local));
+                true
+            }
+            None => {
+                gone.push(d.key);
+                false
+            }
+        });
+        out
+    }
+
     /// Moves the particles on and ages everything by `dt` seconds.
     pub fn update(&mut self, dt: f32) {
         let dt = dt.max(0.0);
@@ -891,6 +985,14 @@ impl HitEffects {
             }
             keep
         });
+        self.body.retain_mut(|d| {
+            d.age += dt;
+            let keep = d.age < DECAL_LIFE;
+            if !keep {
+                gone.push(d.key);
+            }
+            keep
+        });
     }
 
     /// Everything to draw: draw key, model key and transform; sprites
@@ -930,6 +1032,7 @@ impl HitEffects {
         self.emissions.clear();
         self.gone.extend(self.particles.drain(..).map(|p| p.key));
         self.gone.extend(self.decals.drain(..).map(|d| d.key));
+        self.gone.extend(self.body.drain(..).map(|d| d.key));
     }
 
     /// The player arrived through a load door: in another space
@@ -944,6 +1047,11 @@ impl HitEffects {
     /// Particles and decals alive.
     pub fn counts(&self) -> (usize, usize) {
         (self.particles.len(), self.decals.len())
+    }
+
+    /// Blood decals on actors alive.
+    pub fn body_decals(&self) -> usize {
+        self.body.len()
     }
 }
 
@@ -1301,6 +1409,80 @@ mod tests {
         fx.arrived(true);
         assert_eq!(fx.counts(), (0, 0));
         assert_eq!(fx.take_gone().len(), alive.0 + alive.1);
+    }
+
+    fn actor(n: u32) -> GlobalFormId {
+        GlobalFormId::new(0, n)
+    }
+
+    #[test]
+    fn blood_on_an_actor_walks_with_it_and_goes_when_it_dies() {
+        let mut fx = HitEffects::default();
+        let decal = ("decal|a|".into(), data());
+        let (feet, yaw) = (Vec3::new(100.0, 50.0, 0.0), 0.5);
+        // The wound is a hand in front of the chest, facing along +X.
+        let at = feet + Vec3::new(10.0, 0.0, 100.0);
+        fx.bloody(actor(7), (feet, yaw), at, Vec3::X, &decal);
+        assert_eq!(fx.body_decals(), 1);
+        // Where it stands: the decal is where it was put.
+        let drawn = fx.on_actors(&|_| Some((feet, yaw)));
+        assert_eq!(drawn.len(), 1);
+        let here = drawn[0].2.transform_point3(Vec3::ZERO);
+        assert!(
+            (here - (at + Vec3::X * DECAL_LIFT)).length() < 1e-3,
+            "{here}"
+        );
+        // The actor walks off and turns: the blood is on it still, at the
+        // same place on its body and facing the same way out of it.
+        let (feet2, yaw2) = (Vec3::new(-30.0, 20.0, 5.0), 2.0);
+        let moved = fx.on_actors(&|_| Some((feet2, yaw2)));
+        let want =
+            root(feet2, yaw2).transform_point3(root(feet, yaw).inverse().transform_point3(at));
+        let got = moved[0].2.transform_point3(Vec3::ZERO);
+        assert!((got - want).length() < 0.5, "{got} vs {want}");
+        let out = moved[0].2.transform_vector3(Vec3::Z).normalize();
+        let want_out = root(feet2, yaw2)
+            .transform_vector3(root(feet, yaw).inverse().transform_vector3(Vec3::X));
+        assert!((out - want_out).length() < 1e-3, "{out} vs {want_out}");
+        // Dead (or gone): taken off, and the scene is told once.
+        fx.take_gone();
+        assert!(fx.on_actors(&|_| None).is_empty());
+        assert_eq!(fx.body_decals(), 0);
+        assert_eq!(fx.take_gone().len(), 1);
+    }
+
+    #[test]
+    fn blood_on_actors_is_capped_ages_out_and_goes_with_the_space() {
+        let mut fx = HitEffects::default();
+        let decal = ("decal|a|".into(), data());
+        let stand = (Vec3::ZERO, 0.0);
+        for _ in 0..MAX_BODY_DECALS + 4 {
+            fx.bloody(actor(1), stand, Vec3::Z, Vec3::X, &decal);
+        }
+        assert_eq!(fx.body_decals(), MAX_BODY_DECALS);
+        assert_eq!(fx.take_gone().len(), 4);
+        for n in 0..(MAX_ACTOR_DECALS as u32 + 5) {
+            fx.bloody(actor(100 + n), stand, Vec3::Z, Vec3::X, &decal);
+        }
+        assert_eq!(fx.body_decals(), MAX_ACTOR_DECALS);
+        // A hostile position is no decal.
+        let before = fx.body_decals();
+        fx.bloody(actor(9), (Vec3::NAN, 0.0), Vec3::Z, Vec3::X, &decal);
+        fx.bloody(actor(9), stand, Vec3::NAN, Vec3::X, &decal);
+        assert_eq!(fx.body_decals(), before);
+        // They age out with the others.
+        fx.take_gone();
+        fx.update(DECAL_LIFE + 1.0);
+        assert_eq!(fx.body_decals(), 0);
+        assert_eq!(fx.take_gone().len(), before);
+        // And another space takes them.
+        fx.bloody(actor(1), stand, Vec3::Z, Vec3::X, &decal);
+        fx.take_gone();
+        fx.arrived(false);
+        assert_eq!(fx.body_decals(), 1);
+        fx.arrived(true);
+        assert_eq!(fx.body_decals(), 0);
+        assert_eq!(fx.take_gone().len(), 1);
     }
 
     #[test]

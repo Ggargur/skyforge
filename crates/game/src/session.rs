@@ -39,6 +39,7 @@ mod items;
 mod jail;
 mod saving;
 mod scene_host;
+mod screen_blood;
 mod scripting;
 mod setup;
 mod sky;
@@ -454,6 +455,8 @@ pub struct Session<A: AudioOut> {
     impacts: Option<crate::impacts::Impacts>,
     /// The sprays and blood the blows left.
     hit_effects: crate::hit_effects::HitEffects,
+    /// The blood on the player's screen.
+    screen_blood: screen_blood::BloodView,
     /// The player's body and its graph.
     player_body: PlayerBodyView,
 
@@ -792,6 +795,7 @@ impl<A: AudioOut> Session<A> {
             held_notices: Default::default(),
             impacts: None,
             hit_effects: Default::default(),
+            screen_blood: Default::default(),
             player_body: PlayerBodyView::default(),
             names: None,
             pending_names: None,
@@ -888,6 +892,7 @@ impl<A: AudioOut> Session<A> {
         let fade = self.tick(dt, input, scene, render);
         self.update_ui(dt);
         self.update_sky(dt, fade, render);
+        self.update_screen_blood(dt, render);
         self.update_emittance(scene);
         self.frame_view(dt, fade)
     }

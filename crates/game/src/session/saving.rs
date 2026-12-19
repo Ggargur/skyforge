@@ -208,6 +208,7 @@ impl<A: AudioOut> Session<A> {
         self.turn.save_loading();
         // The blood and sprays of the game left behind go.
         self.hit_effects.clear();
+        self.screen_blood.blood.clear();
         // So do the item menus and the favourites (not saved yet).
         self.items = Default::default();
         self.item_activation = None;
