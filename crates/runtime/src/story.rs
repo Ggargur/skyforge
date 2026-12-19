@@ -721,7 +721,7 @@ impl crate::Runtime {
     }
 
     /// Starts `quest` with `event`, as the story manager would, without
-    /// looking at its nodes ([`State::start_quest_with_event`]).
+    /// looking at its nodes.
     pub fn start_quest_with_event(&mut self, quest: GlobalFormId, event: &StoryEvent) -> bool {
         crate::natives::lock(&self.shared).start_quest_with_event(quest, event)
     }
