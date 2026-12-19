@@ -271,6 +271,7 @@ impl Runtime {
         st.ensure_relationships();
         st.warm_dialogue();
         st.warm_scenes();
+        st.warm_story();
         st.warm_ambient();
         st.warm_magic();
         report.unfilled_aliases = st.unfilled_aliases;

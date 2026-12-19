@@ -249,6 +249,8 @@ pub struct RuntimeSnapshot {
     pub speech: crate::speech::SpeechSnapshot,
     /// The scenes that play.
     pub scenes: crate::scenes::SceneSnapshot,
+    /// What the story manager remembers.
+    pub story: crate::story::StorySnapshot,
     /// What the player made and learned crafting.
     pub crafting: crate::crafting::CraftingSnapshot,
     /// The books the player has read.
@@ -480,10 +482,12 @@ impl Runtime {
             training: _,
             level_hold: _,
             scenes,
+            story,
             // Timers and who greeted are per session ([`crate::ambient`]).
             ambient: _,
         } = &mut *guard;
         let scenes = scenes.snapshot();
+        let story = story.snapshot();
         let crafting = crafting.snapshot();
         let barter = barter.snapshot();
         let lockpicking = lockpicking.snapshot();
@@ -770,6 +774,7 @@ impl Runtime {
             pickpocket,
             speech,
             scenes,
+            story,
             crafting,
             books,
             progression,
@@ -1061,6 +1066,7 @@ impl Runtime {
         st.restore_resets(&snap.resets);
         // The quests run again by now: the scenes of those that do play on.
         st.restore_scenes(&snap.scenes);
+        st.restore_story(&snap.story);
         st.perks.clear_index();
         // Off the frame, as on a new game.
         st.warm_magic();

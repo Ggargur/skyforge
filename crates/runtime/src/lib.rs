@@ -88,8 +88,9 @@
 //!   location or one of its descendants), reference alias location (the
 //!   reference's editor location, walked up `PNAM` to the first one with
 //!   the keyword), linked-ref child of another alias, and find matching.
-//!   Fill from event always fails (there is no story manager). An alias
-//!   with `ALFI` also forces its reference into the named alias.
+//!   Fill from event takes the member (`R1`, `L1`, ...) of the story
+//!   manager event being processed ([`story`]) and fails without one or
+//!   when the event is of another kind. An alias with `ALFI` also forces its reference into the named alias.
 //! - Find matching reference searches the player and every persistent,
 //!   non-deleted reference in FormID order ("in loaded area": the player
 //!   only, as nothing is loaded); find matching location searches every
@@ -316,8 +317,10 @@
 //!   are not forwarded: `OnUpdate` goes to the script instance that
 //!   registered, so an alias script's registration fires on that alias
 //!   script only and a reference script's on that reference script only.
-//! - `Keyword.SendStoryEvent` is logged as [`Message::StoryEvent`] and
-//!   returns false: there is no story manager.
+//! - `Keyword.SendStoryEvent` is logged as [`Message::StoryEvent`], sent to
+//!   the story manager ([`story`]) and returns false;
+//!   `SendStoryEventAndWait` does the same and returns whether a quest
+//!   started.
 //! - `RegisterForSleep`, `RegisterForTrackedStatsEvent` and
 //!   `AddInventoryEventFilter` are only stored per script instance (the
 //!   script that made the call, like update registrations); the events
@@ -380,6 +383,7 @@ mod sound;
 pub mod speech;
 mod state;
 pub mod stats;
+pub mod story;
 mod summary;
 pub mod text_tags;
 pub mod training;
