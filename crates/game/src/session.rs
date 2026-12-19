@@ -296,6 +296,9 @@ pub struct FrameView {
     /// The view model's vertical field of view, in radians (the first
     /// person arms are drawn with their own).
     pub view_model_fov: f32,
+    /// The skills menu is up with a 3D sky of its own: the world is left
+    /// out and this is drawn in its place ([`crate::constellation`]).
+    pub constellation: Option<crate::constellation::Frame>,
 }
 
 impl FrameView {
@@ -313,6 +316,7 @@ impl FrameView {
             grass_wind: 1.0,
             quit: false,
             view_model_fov: crate::view::vertical_fov(crate::view::DEFAULT_VIEW_MODEL_FOV),
+            constellation: None,
         }
     }
 }
@@ -514,6 +518,14 @@ pub struct Session<A: AudioOut> {
     inventory_request: bool,
     /// The skills and level-up menus.
     progression: crate::progression_menus::ProgressionMenus,
+    /// The skills menu's camera ([`crate::constellation`]) and the frame
+    /// of its sky; the menu was up last frame.
+    constellation: crate::constellation::Constellation,
+    sky_menu: Option<crate::constellation::Frame>,
+    sky_menu_was_open: bool,
+    /// The sky's models are in the data (the movie then draws no flat
+    /// stars); read once.
+    sky_models: Option<bool>,
     /// K was pressed: the skills menu opens.
     skills_request: bool,
     /// Tab: the tween menu is asked for.
@@ -840,6 +852,10 @@ impl<A: AudioOut> Session<A> {
             item_activation: None,
             inventory_request: false,
             progression: Default::default(),
+            constellation: Default::default(),
+            sky_menu: None,
+            sky_menu_was_open: false,
+            sky_models: None,
             skills_request: false,
             tween_request: false,
             answers: Vec::new(),

@@ -595,6 +595,88 @@ enum Game {
     Meshes(MeshView),
 }
 
+/// The skills menu's scenes: the dome, and the tree's stars and beams
+/// over it ([`sky_game::constellation::Frame`]).
+struct SkyScenes {
+    dome: Scene,
+    tree: Scene,
+}
+
+impl SkyScenes {
+    /// Both scenes, their models loading ahead of the first time the
+    /// menu opens.
+    fn new(vfs: Arc<Vfs>, options: ModelOptions) -> SkyScenes {
+        let mut dome = Scene::with_options(Arc::clone(&vfs), 1, options);
+        dome.set_prefetch([sky_game::constellation::SKY_MODEL.to_string()], Vec::new());
+        let mut tree = Scene::with_options(vfs, 1, options);
+        tree.set_prefetch(
+            [
+                sky_game::constellation::STAR_MODEL.to_string(),
+                sky_game::constellation::LINE_MODEL.to_string(),
+            ],
+            Vec::new(),
+        );
+        SkyScenes { dome, tree }
+    }
+}
+
+/// Puts `models` into `scene` as effects and takes out the ones it has
+/// that are not among them.
+fn follow(scene: &mut Scene, models: &[sky_game::constellation::Placed]) {
+    let keep: std::collections::HashSet<u64> = models.iter().map(|p| p.id).collect();
+    for id in scene.effect_ids() {
+        if !keep.contains(&id) {
+            scene.remove_effect(id, false);
+        }
+    }
+    for p in models {
+        scene.set_effect(p.id, p.model, p.transform, None);
+    }
+}
+
+/// Draws the skills menu's sky when the frame has one: the sky's scenes
+/// follow the frame's models, the renderer leaves the world out, and
+/// the frame's camera, light and clear colour become the sky's. Returns
+/// the plan to draw; `None` for a frame of the world (the sky's models
+/// are then stopped, so that they cost nothing while the menu is shut).
+fn draw_sky_menu(
+    sky: Option<&mut SkyScenes>,
+    renderer: &mut Renderer,
+    view: &mut FrameView,
+) -> Option<sky_render::batch::FramePlan> {
+    let Some(sky) = sky else {
+        renderer.set_world_hidden(false);
+        return None;
+    };
+    let Some(frame) = view.constellation.take() else {
+        renderer.set_world_hidden(false);
+        for scene in [&mut sky.dome, &mut sky.tree] {
+            // The effects taken out hold their GPU resources until the
+            // scene's next update: the frame the menu shuts is the last
+            // one to run it, so it drops them now.
+            if scene.effect_count() > 0 {
+                follow(scene, &[]);
+                scene.update(renderer, UPLOAD_BUDGET);
+            }
+        }
+        return None;
+    };
+    renderer.set_world_hidden(true);
+    follow(&mut sky.dome, &frame.dome);
+    follow(&mut sky.tree, &frame.tree);
+    for scene in [&mut sky.dome, &mut sky.tree] {
+        scene.set_animation_view(Some(frame.camera.position));
+        scene.set_animation_time(view.anim_time);
+        scene.update(renderer, UPLOAD_BUDGET);
+    }
+    view.camera = frame.camera;
+    view.lighting = Lighting::default();
+    view.clear = wgpu::Color::BLACK;
+    let mut plan = sky.dome.frame_plan(frame.camera.position);
+    plan.append_over(sky.tree.frame_plan(frame.camera.position));
+    Some(plan)
+}
+
 struct App {
     game: Game,
     threads: usize,
@@ -604,6 +686,9 @@ struct App {
     gfx: Option<Gfx>,
     scene: Option<Scene>,
     placeholder: Scene,
+    /// The skills menu's sky ([`sky_game::constellation`]), a scene of its
+    /// own drawn with the world left out; made with the scene.
+    sky_scene: Option<SkyScenes>,
     /// What the player did since the last frame.
     input: Input,
     /// The test flags, playing the player into the session.
@@ -820,6 +905,12 @@ impl App {
             }
             self.scene = Some(scene);
         }
+        if self.sky_scene.is_none()
+            && matches!(self.game, Game::Playing(_))
+            && let Some(vfs) = self.vfs()
+        {
+            self.sky_scene = Some(SkyScenes::new(vfs, self.model_options));
+        }
     }
 
     /// The window's side of a frame: the session starts, the scene exists,
@@ -925,6 +1016,8 @@ impl App {
             ..Default::default()
         });
         gfx.renderer.set_view_model_fov(Some(view.view_model_fov));
+        // The skills menu's sky replaces the world while the menu is up.
+        let sky_plan = draw_sky_menu(self.sky_scene.as_mut(), &mut gfx.renderer, &mut view);
         // Never blocks: uploads whatever finished loading since last frame.
         scene.set_animation_view(Some(view.eye));
         scene.set_animation_time(view.anim_time);
@@ -942,7 +1035,9 @@ impl App {
             view.camera = m.camera;
         }
         let fade = view.fade;
-        let plan = if fade >= 1.0 {
+        let plan = if let Some(sky) = sky_plan {
+            sky
+        } else if fade >= 1.0 {
             plan_frame(&[], view.camera.position)
         } else {
             scene.frame_plan(view.camera.position)
@@ -1407,6 +1502,7 @@ fn main() -> Result<()> {
         gfx: None,
         scene: None,
         placeholder: Scene::new(Arc::new(Vfs::builder().build()?), 1),
+        sky_scene: None,
         input: Input::default(),
         scripted: ScriptedInput::new(script),
         window_frames: 0,

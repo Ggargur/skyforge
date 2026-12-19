@@ -241,6 +241,26 @@ pub struct FramePlan {
     pub particles: ParticleFrame,
 }
 
+impl FramePlan {
+    /// Adds the instanced draws of `over` after this plan's own, in the
+    /// same pass: what a second scene draws comes over the first's
+    /// without being sorted among its blended shapes (a menu's stars over
+    /// its sky, whose domes would otherwise sort nearer). Only the
+    /// instanced batches are taken (not skinned actors, the view model or
+    /// particles).
+    pub fn append_over(&mut self, over: FramePlan) {
+        let shift = u32::try_from(self.instances.len()).unwrap_or(u32::MAX);
+        let moved = |b: Batch| Batch {
+            instances: b.instances.start.saturating_add(shift)
+                ..b.instances.end.saturating_add(shift),
+            ..b
+        };
+        self.instances.extend(over.instances);
+        self.opaque.extend(over.opaque.into_iter().map(moved));
+        self.blended.extend(over.blended.into_iter().map(moved));
+    }
+}
+
 /// The view model's draws (see [`FramePlan::view_model`]).
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct ViewModelPlan {
@@ -514,6 +534,28 @@ mod tests {
         let p = plan_frame(&items, Vec3::ZERO);
         let order: Vec<u32> = p.blended.iter().map(|b| b.mesh.0).collect();
         assert_eq!(order, [2, 1, 7, 8]);
+    }
+
+    #[test]
+    fn a_plan_appended_over_another_draws_after_it_with_its_own_instances() {
+        let mut under = plan_frame(
+            &[item(1, 0, 90.0, true), item(2, 0, 0.0, false)],
+            Vec3::ZERO,
+        );
+        let over = plan_frame(&[item(7, 0, 1.0, true), item(8, 0, 2.0, true)], Vec3::ZERO);
+        let (n, m) = (under.instances.len(), over.instances.len());
+        let first = under.blended[0].clone();
+        under.append_over(over.clone());
+        // Drawn after, though nearer than the first plan's shapes.
+        let order: Vec<u32> = under.blended.iter().map(|b| b.mesh.0).collect();
+        assert_eq!(order, [1, 8, 7]);
+        assert_eq!(under.blended[0], first);
+        assert_eq!(under.instances.len(), n + m);
+        // Each batch still reads its own instance's matrix.
+        for (b, from) in under.blended[1..].iter().zip(&over.blended) {
+            let (i, j) = (b.instances.start as usize, from.instances.start as usize);
+            assert_eq!(under.instances[i], over.instances[j]);
+        }
     }
 
     fn skinned(mesh: u32, material: u32, x: f32, blended: bool) -> SkinnedItem {

@@ -14,8 +14,11 @@
 //! [`Runtime::take_training_requests`]); Train spends gold and raises the
 //! skill by one ([`Runtime::train`]).
 //!
-//! The tween menu lists the entries that exist here: Skills and Items
-//! (Magic and Map are not done, so choosing them leaves the menu up).
+//! The tween menu's four entries ([`tween_target`]): Skills opens the skills
+//! menu and Items the inventory. The magic menu (`magicmenu.swf`) and the
+//! map (`map.swf`) are not done: Magic opens the inventory, the closest
+//! menu there is (the magic menu is an `ItemMenu` too, with the player's
+//! spells for its items), and Map says so and leaves the tween menu up.
 
 use sky_loadorder::GlobalFormId;
 use sky_runtime::Runtime;
@@ -177,6 +180,29 @@ struct Prompt {
 pub enum TweenOpen {
     Items,
 }
+
+/// What a tween entry opens here.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TweenTarget {
+    Skills,
+    Items,
+    /// Nothing: the entry's menu does not exist yet.
+    Unavailable,
+}
+
+/// What `section` opens: the skills menu and the inventory as they are,
+/// Magic as the inventory too (`TODO`: the magic menu, #200) and the Map
+/// as nothing (`TODO`: the world map, #200).
+pub fn tween_target(section: TweenSection) -> TweenTarget {
+    match section {
+        TweenSection::Skills => TweenTarget::Skills,
+        TweenSection::Items | TweenSection::Magic => TweenTarget::Items,
+        TweenSection::Map => TweenTarget::Unavailable,
+    }
+}
+
+/// What the Map entry tells the player.
+pub const MAP_UNAVAILABLE: &str = "The map is not available.";
 
 /// The name of a trainer's rank, from the most it teaches.
 /// `TODO(unverified)`: the game's own names for the ranges.
@@ -464,19 +490,19 @@ impl ProgressionMenus {
         for e in ui.take_tween_events() {
             match e {
                 TweenEvent::Open(section) => {
-                    let hide = match section {
-                        TweenSection::Skills => {
+                    let hide = match tween_target(section) {
+                        TweenTarget::Skills => {
                             self.open(cx, ui);
                             true
                         }
-                        TweenSection::Items => {
+                        TweenTarget::Items => {
                             open.push(TweenOpen::Items);
                             true
                         }
-                        // TODO: the magic and map menus are not here; the
-                        // tween menu stays up.
-                        TweenSection::Magic | TweenSection::Map => {
+                        // The menu stays up.
+                        TweenTarget::Unavailable => {
                             eprintln!("tween: {section:?} is not done");
+                            ui.notify(MAP_UNAVAILABLE);
                             false
                         }
                     };
@@ -636,6 +662,15 @@ fn player_info(cx: &mut ProgressionContext<'_, '_>) -> StatsPlayer {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_tween_entries_open_what_exists_and_the_map_says_it_does_not() {
+        assert_eq!(tween_target(TweenSection::Skills), TweenTarget::Skills);
+        assert_eq!(tween_target(TweenSection::Items), TweenTarget::Items);
+        // The inventory stands in for the magic menu.
+        assert_eq!(tween_target(TweenSection::Magic), TweenTarget::Items);
+        assert_eq!(tween_target(TweenSection::Map), TweenTarget::Unavailable);
+    }
 
     #[test]
     fn a_trainers_rank_follows_the_most_it_teaches() {
