@@ -1141,12 +1141,12 @@ fn hostile_game_state_is_refused() {
         let b = w.ragdolls[0].bodies[0];
         w.ragdolls[0].bodies = vec![b; sky_save::MAX_RAGDOLL_BODIES + 1];
     });
-    // A summon: not finite, negative or endless time, a creature of the
+    // A summon: not finite or negative time (one too long is written as
+    // the longest, see the round trip test), a creature of the
     // load order (a record, not made at play), one that summoned itself,
     // one listed twice, too many.
     corrupt(&|w| w.summons[0].left = f32::NAN);
     corrupt(&|w| w.summons[0].left = -1.0);
-    corrupt(&|w| w.summons[0].left = sky_save::MAX_SUMMON_SECONDS + 1.0);
     corrupt(&|w| w.summons[0].creature = gid(LEVER));
     corrupt(&|w| w.summons[0].caster = w.summons[0].creature);
     corrupt(&|w| {

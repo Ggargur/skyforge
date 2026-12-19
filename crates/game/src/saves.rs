@@ -123,6 +123,15 @@ pub fn apply_world(
     }
 }
 
+/// A save loaded where no AI runs: the summons it lists cannot come
+/// back, and their references (made at play, kept with the runtime's)
+/// would stay in every later save, so they are taken out of `runtime`.
+pub fn drop_summons_without_ai(world: &WorldState, runtime: &mut Runtime) {
+    for s in &world.summons {
+        runtime.delete_reference(s.creature);
+    }
+}
+
 /// Snapshots the host's runtime into a save (main thread), with the
 /// game's own state (`world`, [`world_state`]). None while the runtime
 /// is still starting.

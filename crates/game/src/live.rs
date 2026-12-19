@@ -723,6 +723,7 @@ impl LiveAi {
             })
             .collect();
         out.extend(self.restoring.iter().map(|(s, _)| *s));
+        // (No more are made than fit, [`LiveAi::bring_summons`].)
         out.truncate(sky_save::MAX_SUMMONS);
         out
     }
@@ -1705,6 +1706,11 @@ impl LiveAi {
             } else {
                 yaw
             };
+            // No room for another (the ones a load is bringing back
+            // count): none is made, rather than one nobody tracks.
+            if self.driver.combat.summons().len() + self.restoring.len() >= sky_save::MAX_SUMMONS {
+                continue;
+            }
             let Some(rt) = h.runtime_mut() else {
                 return;
             };
@@ -1744,7 +1750,10 @@ impl LiveAi {
                 continue;
             };
             let spot = rt.placement(s.creature).zip(rt.parent_cell(s.creature));
+            // (A caster of a plugin that is gone was saved as the null
+            // form, which is no reference.)
             let alive = rt.base_of(s.creature).is_some()
+                && s.caster != GlobalFormId::NULL
                 && (s.caster == rt.player() || rt.base_of(s.caster).is_some())
                 && !rt.is_dead(s.creature)
                 && !rt.is_disabled(s.creature)

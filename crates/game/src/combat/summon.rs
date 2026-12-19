@@ -75,6 +75,9 @@ impl Combat {
             self.dismiss(old);
         }
         if self.summoned.len() >= MAX_SUMMONED {
+            // No room to keep track of it: it goes, so that the host
+            // takes its reference out of the game.
+            self.dismissed.push(creature);
             return;
         }
         let left = if seconds.is_finite() && seconds > 0.0 {

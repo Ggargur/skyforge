@@ -1431,6 +1431,40 @@ fn a_load_drops_the_summons_still_waiting_for_their_cell() {
 }
 
 #[test]
+fn a_summon_whose_caster_is_gone_is_taken_out_of_the_game() {
+    let mut a = summoning_game();
+    a.until(|g| g.running());
+    let id = a.made_summon(20.0);
+    // Its caster's plugin was gone when the save loaded: the null form.
+    a.ai.restore_summons(vec![summon_state(id, GlobalFormId::NULL, 20.0)]);
+    for _ in 0..5 {
+        a.frame();
+    }
+    assert_eq!(a.ai.summons_restoring(), 0);
+    assert_eq!(a.summoner(id), None);
+    assert!(a.host.runtime().expect("runtime").base_of(id).is_none());
+}
+
+#[test]
+fn a_load_without_an_ai_takes_the_saved_summons_out_of_the_game() {
+    let mut a = summoning_game();
+    a.until(|g| g.running());
+    let id = a.made_summon(20.0);
+    let world = sky_save::WorldState {
+        summons: vec![summon_state(
+            id,
+            a.host.runtime().expect("rt").player(),
+            20.0,
+        )],
+        ..Default::default()
+    };
+    let rt = a.host.runtime_mut().expect("runtime");
+    assert!(rt.base_of(id).is_some());
+    sky_game::saves::drop_summons_without_ai(&world, rt);
+    assert!(rt.base_of(id).is_none());
+}
+
+#[test]
 fn a_save_with_two_summons_of_a_caster_brings_back_both() {
     // (Twin Souls: the save kept what the limit allowed.)
     let mut a = summoning_game();

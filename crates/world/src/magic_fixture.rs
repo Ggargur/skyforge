@@ -52,6 +52,8 @@ pub const AV_CONJURATION: i32 = 19;
 // Spells.
 /// Concentration, aimed: 8 fire damage a second, 14 magicka a second.
 pub const FLAMES: u32 = 0x1840;
+/// [`FLAMES`] with half a second to charge.
+pub const FLAMES_SLOW: u32 = 0x1872;
 /// Fire and forget, aimed: 25 fire damage, 41 magicka, half a second to
 /// charge.
 pub const FIREBOLT: u32 = 0x1841;
@@ -566,6 +568,16 @@ pub fn magic_groups(script: Option<&[u8]>) -> Vec<u8> {
             "Flames",
             Spit {
                 cost: 14,
+                ..spit(2, 2)
+            },
+            &[effect(FIRE_EFFECT, 8.0, 0, 1, &[])],
+        ),
+        spel(
+            FLAMES_SLOW,
+            "FlamesSlow",
+            Spit {
+                cost: 14,
+                charge_time: 0.5,
                 ..spit(2, 2)
             },
             &[effect(FIRE_EFFECT, 8.0, 0, 1, &[])],

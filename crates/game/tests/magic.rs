@@ -1149,6 +1149,28 @@ fn twin_souls_lets_a_caster_keep_two_summons_and_a_third_sends_the_oldest_away()
 }
 
 #[test]
+fn a_summon_with_no_room_to_track_it_is_dismissed_for_the_host_to_delete() {
+    let mut a = arena(bare, Vec3::new(400.0, 0.0, 0.0));
+    a.tick();
+    let made = |n: u32| GlobalFormId::new(sky_runtime::CREATED_PLUGIN, n);
+    for n in 0..sky_save::MAX_SUMMONS as u32 {
+        // One caster each: none sends another away.
+        a.driver
+            .combat
+            .summoned(made(n), GlobalFormId::new(1, 0x9000 + n), 60.0);
+    }
+    assert_eq!(a.driver.combat.summons().len(), sky_save::MAX_SUMMONS);
+    assert!(a.driver.combat.take_dismissed().is_empty());
+    let extra = made(10_000);
+    a.driver
+        .combat
+        .summoned(extra, GlobalFormId::new(1, 0xA000), 60.0);
+    assert_eq!(a.driver.combat.summons().len(), sky_save::MAX_SUMMONS);
+    assert_eq!(a.driver.combat.summoner(extra), None);
+    assert_eq!(a.driver.combat.take_dismissed(), vec![extra]);
+}
+
+#[test]
 fn a_load_takes_the_summons_of_the_game_left_behind_and_dismisses_nothing_of_the_loaded_one() {
     let mut a = arena(bare, Vec3::new(400.0, 0.0, 0.0));
     let player = a.rt.player();
@@ -1400,4 +1422,32 @@ fn a_dual_stream_is_one_stronger_stream_paid_dearer() {
         (paid_two / paid_one - 2.8).abs() < 0.05,
         "{paid_one} {paid_two}"
     );
+}
+
+#[test]
+fn a_dual_stream_waits_for_the_hand_that_came_later() {
+    // Flames that take half a second to charge: the right hand has held
+    // for 0.3 s when the left joins it, so the dual stream starts at 0.8 s
+    // (the left hand's half second), not at the right hand's.
+    let mut a = arena(bare, Vec3::new(300.0, 0.0, 0.0));
+    let player = a.rt.player();
+    a.tick();
+    a.rt.set_actor_value(player, "MagickaRate", 0.0);
+    a.rt.add_perk(player, GlobalFormId::new(1, px::DESTRUCTION_DUAL_CASTING));
+    a.spell(HAND_LEFT, mx::FLAMES_SLOW);
+    a.spell(HAND_RIGHT, mx::FLAMES_SLOW);
+    a.driver
+        .combat
+        .player_cast(&a.rt, HAND_RIGHT)
+        .expect("cast");
+    a.run(0.3, |_, _| false);
+    a.driver.combat.player_cast(&a.rt, HAND_LEFT).expect("cast");
+    assert!(a.driver.combat.player_dual(&a.rt).is_some());
+    // The right hand alone has charged long enough by now; the left has not.
+    a.run(0.4, |_, _| false);
+    close(a.av(player, "Magicka"), 200.0);
+    assert_eq!(a.av(a.npc, "Health"), 500.0);
+    a.run(0.5, |_, _| false);
+    assert!(a.av(player, "Magicka") < 200.0);
+    assert!(a.av(a.npc, "Health") < 500.0);
 }

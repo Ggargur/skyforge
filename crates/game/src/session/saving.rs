@@ -246,6 +246,10 @@ impl<A: AudioOut> Session<A> {
         // The AI reads its cells again over the new runtime, each actor
         // resuming what it did; moved clutter and corpses take their
         // saved state as they come into the world.
+        if self.ai.is_none() {
+            // Nothing brings the summons back: their references go.
+            saves::drop_summons_without_ai(&l.world, &mut l.runtime);
+        }
         saves::apply_world(
             std::mem::take(&mut l.world),
             self.ai.as_mut(),

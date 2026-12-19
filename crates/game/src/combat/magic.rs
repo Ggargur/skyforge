@@ -803,15 +803,30 @@ impl Combat {
         // Two hands on one stream make one dual stream, from the right
         // hand, paid once.
         let dual = self.player_dual(rt);
+        for c in self.spells.player.iter_mut().flatten() {
+            c.held += dt;
+        }
+        // The dual stream starts when both hands have charged for the
+        // dual spell's time (the hand that came later holds it back).
+        let both_held = self
+            .spells
+            .player
+            .iter()
+            .flatten()
+            .map(|c| c.held)
+            .fold(f32::INFINITY, f32::min);
         for hand in [HAND_LEFT, HAND_RIGHT] {
             let Some(c) = &mut self.spells.player[hand] else {
                 continue;
             };
-            c.held += dt;
-            if !c.item.concentration() || c.held < c.item.charge_time {
+            if !c.item.concentration() {
                 continue;
             }
-            if dual.is_some() && hand == HAND_LEFT {
+            let charged = match &dual {
+                Some(d) => both_held >= d.charge_time,
+                None => c.held >= c.item.charge_time,
+            };
+            if !charged || (dual.is_some() && hand == HAND_LEFT) {
                 continue;
             }
             let item = dual.clone().unwrap_or_else(|| Arc::clone(&c.item));
