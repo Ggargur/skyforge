@@ -704,8 +704,10 @@ impl State {
             return false;
         }
         self.soul_trap(actor);
-        // The dead cast nothing.
+        // The dead cast nothing and get up no more: one thrown down lies
+        // there as the corpse.
         self.magic.dual_casting.remove(&actor);
+        self.ragdoll.forget_actor(actor);
         if killer == Some(self.player) && actor != self.player {
             self.count_kill(actor);
         }

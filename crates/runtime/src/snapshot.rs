@@ -453,6 +453,9 @@ impl Runtime {
             weather,
             inventories,
             magic,
+            // Who lies thrown down is not saved: a save stands them up
+            // where they lie ([`crate::ragdoll`]).
+            ragdoll: _,
             shouts,
             // Records, and what is worked out from the actors' perks
             // (the perks themselves are saved with the actors).
@@ -1034,6 +1037,9 @@ impl Runtime {
         st.inventories.restore(&snap.inventories, &snap.items);
 
         st.restore_magic(&snap.magic);
+        // Nobody is down in a loaded game: whoever lay on the ground
+        // when it was saved stands where it lay.
+        st.ragdoll.clear();
         st.restore_shouts(&snap.shouts);
         st.restore_crime(&snap.crime);
         st.restore_barter(&snap.barter);

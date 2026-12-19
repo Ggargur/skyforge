@@ -368,6 +368,7 @@ pub mod perks;
 pub mod pickpocket;
 pub mod progression;
 pub mod quest;
+pub mod ragdoll;
 mod runtime;
 mod runtime_items;
 pub mod scenes;
