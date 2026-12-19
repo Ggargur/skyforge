@@ -66,7 +66,10 @@ mod lod;
 mod terrain;
 #[path = "scene_water.rs"]
 mod water;
-pub use effects::{MAX_EFFECTS, MAX_PLACED_EFFECTS, PLACED_EFFECT_DISTANCE};
+pub use effects::{
+    MAX_ADDON_MODELS, MAX_ADDON_SETS, MAX_EFFECTS, MAX_MODEL_MEMBRANES, MAX_PLACED_EFFECTS,
+    PLACED_EFFECT_DISTANCE, SkinAddons,
+};
 pub use grass::GRASS_UPLOADS_PER_UPDATE;
 pub use lod::LOD_UPLOADS_PER_UPDATE;
 

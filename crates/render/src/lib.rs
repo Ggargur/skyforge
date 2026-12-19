@@ -48,6 +48,7 @@ pub use model::{Model, ModelOptions, SkyKind, SkyShape};
 pub use pick::PickMesh;
 pub use precipitation::PrecipitationFrame;
 pub use screen_blood::{MAX_SCREEN_SPLATS, ScreenBloodFrame, ScreenSplat};
+pub use scene::SkinAddons;
 pub use skin_particles::SkinParticles;
 pub use sky::{CloudFrame, SkyFrame, SunFrame};
 pub use texture::{TextureUpload, gpu_format};

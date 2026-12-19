@@ -13,6 +13,12 @@ use glam::{Mat4, Vec3};
 
 use super::ResidentShape;
 use super::Scene;
+
+#[path = "scene_shaded.rs"]
+mod shaded;
+pub use shaded::{
+    MAX_ADDON_MODELS, MAX_ADDON_SETS, MAX_MODEL_MEMBRANES, SkinAddons,
+};
 use crate::batch::{DrawItem, MaterialId, ParticleDraw, ParticleFrame, SkinnedItem};
 use crate::effect_model::EffectGraph;
 use crate::gpu::Renderer;
@@ -74,6 +80,13 @@ pub(super) struct EffectInst {
     /// Drawn in the view model pass, with its camera
     /// ([`Scene::set_view_model_effect`]).
     view_model: bool,
+    /// An addon model of an effect shader ([`Scene::set_skin_addons`]):
+    /// its shapes each have a material of their own that [`fade`] moves.
+    ///
+    /// [`fade`]: Self::fade
+    faded: bool,
+    /// Its opacity, 0 to 1 (when `faded`).
+    fade: f32,
 }
 
 impl EffectInst {
@@ -84,9 +97,9 @@ impl EffectInst {
 
 /// A membrane over an actor.
 pub(super) struct MembraneInst {
-    material: MaterialId,
-    textures: Vec<String>,
-    source: Material,
+    pub(super) material: MaterialId,
+    pub(super) textures: Vec<String>,
+    pub(super) source: Material,
 }
 
 /// A placed reference, or a part of an actor, whose model has effect
@@ -170,6 +183,10 @@ pub(super) struct EffectState {
     pub(super) skin: SkinFx,
     pub(super) effects: HashMap<u64, EffectInst>,
     pub(super) membranes: HashMap<(String, u32), MembraneInst>,
+    /// Models drawn with a membrane (weapon glows) by id.
+    model_membranes: HashMap<u64, shaded::ModelMembrane>,
+    /// Addon models over actors by actor key and slot.
+    skin_addons: HashMap<(String, u32), shaded::AddonSet>,
     pub(super) draws: Vec<DrawItem>,
     /// Draws of the effects made for the view model pass.
     pub(super) vm_draws: Vec<DrawItem>,
@@ -300,6 +317,8 @@ impl Scene {
                 children: Vec::new(),
                 placed,
                 view_model: false,
+                faded: false,
+                fade: 1.0,
             },
         );
     }
@@ -653,6 +672,7 @@ impl Scene {
             self.drop_effect(r, e);
         }
         self.apply_membranes(r);
+        self.place_skin_addons();
         let now = self.anim_time;
         let dt = self.fx.clock.map_or(0.0, |c| (now - c).max(0.0)) as f32;
         self.fx.clock = Some(now);
@@ -688,11 +708,13 @@ impl Scene {
                 e.materials = shapes
                     .iter()
                     .map(|s| {
-                        let anim = (s.effect || !e.placed)
-                            && graph.as_ref().is_some_and(|g| {
-                                g.node_of(s.block).is_some()
-                                    && (s.effect || !g.sequences.is_empty())
-                            });
+                        // An addon model's shapes all take their own, to fade.
+                        let anim = e.faded
+                            || ((s.effect || !e.placed)
+                                && graph.as_ref().is_some_and(|g| {
+                                    g.node_of(s.block).is_some()
+                                        && (s.effect || !g.sequences.is_empty())
+                                }));
                         anim.then(|| self.bind_material(r, &s.source))
                     })
                     .collect();
@@ -736,13 +758,20 @@ impl Scene {
                     }
                     let own = e.materials.get(i).and_then(|m| m.as_ref());
                     let node = graph.as_ref().and_then(|g| g.node_of(s.block));
+                    let fade = e.fade_of();
                     let (transform, material) = match (&graph, &pose, node, own) {
                         (Some(g), Some(p), Some(n), Some((mat, _))) => {
                             let m = g.material(p, n, &s.source, t);
-                            r.update_material(*mat, &m);
+                            r.update_material(*mat, &shaded::faded(m, fade));
                             (p.world[n], *mat)
                         }
                         (_, Some(p), Some(n), None) => (p.world[n], s.material),
+                        // A faded model without animation: its own material
+                        // at the model's transform.
+                        (_, _, _, Some((mat, _))) => {
+                            r.update_material(*mat, &shaded::faded((*s.source).clone(), fade));
+                            (e.transform * s.local, *mat)
+                        }
                         _ => (e.transform * s.local, s.material),
                     };
                     // A node scaled to nothing is not there.
@@ -761,7 +790,7 @@ impl Scene {
                         mesh: s.mesh,
                         material,
                         transform,
-                        blended: s.blended,
+                        blended: s.blended || fade < 0.999,
                         center: transform.transform_point3(s.local_center),
                         no_sort: s.no_sort,
                         emittance: None,
@@ -844,6 +873,7 @@ impl Scene {
             self.remove_effect(child, true);
         }
         self.step_skin_particles(r, dt, &mut frame);
+        self.step_model_membranes(r, &mut draws, &mut vm_draws);
         frame.sort(eye);
         self.fx.draws = draws;
         self.fx.vm_draws = vm_draws;
