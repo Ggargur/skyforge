@@ -115,8 +115,13 @@ person view model shows them in its pass. Those near the player
 (3000 units, the 32 nearest) show; staves do not. A weapon lying on the
 ground plays the art where it lies (the placed instance carries it,
 `AlternateTextures::attach`); its glow is not drawn there yet. Weapons
-dropped at play do not yet play the art. TODO(unverified): which effect gives the look when an
-enchantment has several.
+dropped at play do not yet play the art. The shader goes on for as long
+as the weapon is enchanted; where its curves fade to nothing (a persistent
+ratio of 0, as on the fire enchantment: what lasts in the original is its
+particles, not yet born over a weapon) the glow starts over each cycle
+(TODO(unverified)). On the iron sword it is a faint tint (frost bluish,
+shock whiter), not flames. TODO(unverified): which effect gives the look
+when an enchantment has several.
 
 Not drawn yet (#208): the hand art while a spell is only
 equipped (`mIdle`) and its `mIntro` and `mCast`; impact decals; the
