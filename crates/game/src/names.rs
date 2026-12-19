@@ -163,7 +163,6 @@ impl Names {
                 pickpocket: Default::default(),
                 steal: Default::default(),
                 steal_from: Default::default(),
-                steal_from: Default::default(),
             },
             problems,
         )
