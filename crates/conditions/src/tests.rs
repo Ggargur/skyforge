@@ -194,6 +194,9 @@ struct Mock {
     intimidated: HashSet<GlobalFormId>,
     /// The hosts that answer none of the new queries.
     mute: bool,
+    /// The story manager event in force: member code and form, value.
+    event: HashMap<[u8; 2], GlobalFormId>,
+    event_values: HashMap<[u8; 2], f32>,
 }
 
 impl Queries for Mock {
@@ -229,6 +232,12 @@ impl Queries for Mock {
     }
     fn alias_location(&mut self, alias: i32) -> Option<GlobalFormId> {
         self.location_aliases.get(&alias).copied()
+    }
+    fn event_form(&mut self, member: [u8; 2]) -> Option<GlobalFormId> {
+        self.event.get(&member).copied()
+    }
+    fn event_value(&mut self, member: [u8; 2]) -> Option<f32> {
+        self.event_values.get(&member).copied()
     }
     fn base_object(&mut self, r: GlobalFormId) -> Option<GlobalFormId> {
         self.bases.get(&r).copied()
@@ -1351,4 +1360,64 @@ fn service_and_speech_functions() {
     e.set_strict(true);
     assert!(!e.evaluate(&conds[..1], who, &mut m));
     assert_eq!(e.unknown_functions().get("GetGold"), Some(&1));
+}
+
+/// A story manager condition member: `R1` is 0x3152 as the game stores it.
+const R1: u32 = 0x3152;
+const R2: u32 = 0x3252;
+const L1: u32 = 0x314C;
+const V1: u32 = 0x3156;
+const F1: u32 = 0x3146;
+
+#[test]
+fn conditions_run_on_the_event_data_member_they_name() {
+    let (a1, a2, loc, kw) = (g(0x100), g(0x200), g(0x300), g(0x400));
+    let mut m = Mock::default();
+    m.event.insert(*b"R1", a1);
+    m.event.insert(*b"R2", a2);
+    m.event.insert(*b"L1", loc);
+    m.keywords.insert((a2, kw));
+    // Run on Event Data (7), the member in parameter 3: `HasKeyword` on
+    // the second actor, but not on the first.
+    let on = |f: u16, member: u32| c(f, EQ, 1.0).p1(kw.local_id()).run_on(7, 0, member as i32);
+    assert!(eval(&mut m, None, &[on(560, R2)]));
+    assert!(!eval(&mut m, None, &[on(560, R1)]));
+    // A member the event does not have: the function has no subject.
+    assert!(!eval(&mut m, None, &[on(560, 0x3156)]));
+    // The player is the subject of the story manager's conditions and is
+    // not what the condition asks about.
+    m.keywords.insert((g(0x14), kw));
+    assert!(!eval(&mut m, Some(0x14), &[on(560, R1)]));
+}
+
+#[test]
+fn get_event_data_tests_the_member_by_its_function() {
+    let (a1, loc, kw, list, base) = (g(0x100), g(0x300), g(0x400), g(0x500), g(0x600));
+    let mut m = Mock::default();
+    m.event.insert(*b"R1", a1);
+    m.event.insert(*b"L1", loc);
+    m.event.insert(*b"F1", g(0x700));
+    m.bases.insert(a1, base);
+    m.keywords.insert((g(0x700), kw));
+    m.lists.insert(list, vec![base]);
+    m.event_values.insert(*b"V1", 7.0);
+    // The member is in the high half of parameter 1, the function in the
+    // low half.
+    let get = |function: u32, member: u32, p2: GlobalFormId, v: f32| {
+        c(576, EQ, v).p1(function | (member << 16)).p2(p2.local_id())
+    };
+    // GetIsID: the reference itself or its base, and a location.
+    assert!(eval(&mut m, None, &[get(0, R1, a1, 1.0)]));
+    assert!(eval(&mut m, None, &[get(0, R1, base, 1.0)]));
+    assert!(!eval(&mut m, None, &[get(0, R1, g(0x999), 1.0)]));
+    assert!(eval(&mut m, None, &[get(0, L1, loc, 1.0)]));
+    assert!(eval(&mut m, None, &[get(0, R2, a1, 0.0)]), "no such member");
+    // HasKeyword on a form, GetValue on a number, IsInList.
+    assert!(eval(&mut m, None, &[get(1, F1, kw, 1.0)]));
+    assert!(eval(&mut m, None, &[get(2, V1, g(0), 7.0)]));
+    assert!(eval(&mut m, None, &[get(3, R1, list, 1.0)]));
+    assert!(!eval(&mut m, None, &[get(3, L1, list, 1.0)]));
+    // No event at all: every one of them is false or zero.
+    let mut none = Mock::default();
+    assert!(eval(&mut none, None, &[get(0, R1, a1, 0.0), get(2, V1, g(0), 0.0)]));
 }

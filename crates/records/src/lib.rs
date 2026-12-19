@@ -32,6 +32,7 @@ pub mod ranged;
 pub mod scene;
 pub mod shout;
 pub mod social;
+pub mod story;
 pub mod sound;
 pub mod strings;
 pub mod vmad;
@@ -78,6 +79,8 @@ mod shout_tests;
 #[cfg(test)]
 mod social_tests;
 #[cfg(test)]
+mod story_tests;
+#[cfg(test)]
 mod sound_tests;
 #[cfg(test)]
 mod tests;
@@ -116,6 +119,7 @@ pub use ranged::{Ammo, Proj};
 pub use scene::Scen;
 pub use shout::{Addn, Arto, Efsh, Expl, Shou, Woop};
 pub use social::{Fact, Rela};
+pub use story::{StoryNode, StoryNodeKind};
 pub use sound::{
     Aspc, Fstp, Fsts, Ipct, Ipds, Matt, Musc, Must, Regn, Revb, Snct, Sndr, Sopm, Soun,
 };
