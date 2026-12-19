@@ -279,6 +279,8 @@ pub trait RenderSink {
     fn add_sky_model(&mut self, _model: &Model) {}
     fn set_sky(&mut self, _frame: Option<SkyFrame>) {}
     fn set_precipitation(&mut self, _frames: Vec<PrecipitationFrame>) {}
+    /// The blood on the screen (none clears it).
+    fn set_screen_blood(&mut self, _frame: Option<sky_render::ScreenBloodFrame>) {}
     /// Puts a `width` by `height` RGBA8 image under `path` (a book's
     /// pages).
     fn write_rgba_texture(
@@ -317,6 +319,9 @@ impl RenderSink for Renderer {
     }
     fn set_precipitation(&mut self, frames: Vec<PrecipitationFrame>) {
         Renderer::set_precipitation(self, frames);
+    }
+    fn set_screen_blood(&mut self, frame: Option<sky_render::ScreenBloodFrame>) {
+        Renderer::set_screen_blood(self, frame);
     }
     fn write_rgba_texture(
         &mut self,

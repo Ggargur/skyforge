@@ -227,6 +227,16 @@ pub trait Queries {
     fn is_blocking(&mut self, actor: GlobalFormId) -> bool {
         false
     }
+    /// `IsDualCasting`: whether the actor is casting a spell with both
+    /// hands at once.
+    fn is_dual_casting(&mut self, actor: GlobalFormId) -> bool {
+        false
+    }
+    /// `EffectWasDualCast`: whether the magic effect the condition is
+    /// checked for came from a dual cast.
+    fn effect_was_dual_cast(&mut self) -> bool {
+        false
+    }
     /// Whether `detector` has detected `target`.
     fn detects(&mut self, detector: GlobalFormId, target: GlobalFormId) -> bool {
         false
@@ -474,8 +484,8 @@ pub const IMPLEMENTED: &[u16] = &[
     80, 84, 101, 109, 116, 125, 130, 131, 136, 145, 149, 152, 159, 161, 182, 214, 249, 255, 263,
     264, 277, 286, 289, 300, 310, 313, 314, 354, 359, 360, 365, 372, 375, 376, 402, 403, 426, 448,
     453, 459, 497, 500, 501, 543, 560, 561, 562, 563, 565, 566, 567, 569, 574, 579, 580, 584, 590,
-    597, 605, 606, 610, 613, 614, 629, 630, 631, 638, 640, 641, 654, 655, 659, 660, 674, 675, 678,
-    682, 693, 696, 697, 700, 701, 703, 707, 713, 720, 721,
+    597, 605, 606, 610, 613, 614, 627, 629, 630, 631, 638, 640, 641, 654, 655, 659, 660, 674, 675,
+    678, 682, 693, 696, 697, 700, 701, 703, 707, 713, 720, 721, 724,
 ];
 
 /// Evaluates condition lists and counts the functions it does not know.
@@ -772,6 +782,10 @@ fn function(
         263 => on_ref(q, &|q, s| b(q.in_combat(s))),
         286 => on_ref(q, &|q, s| b(q.is_sneaking(s))),
         569 => on_ref(q, &|q, s| b(q.is_blocking(s))),
+        // IsDualCasting (the subject) and EffectWasDualCast (the effect
+        // the condition is part of: its `MGEF`'s or its spell's).
+        627 => on_ref(q, &|q, s| b(q.is_dual_casting(s))),
+        724 => b(q.effect_was_dual_cast()),
         // GetDetected: the subject has detected the actor named.
         // TODO(unverified): the direction, taken from the function's
         // description for the older games.

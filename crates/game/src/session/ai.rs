@@ -102,13 +102,19 @@ type ViewModelAssets = Option<(Arc<sky_hkx::graph::Project>, Vec3)>;
 /// The sound, spray and blood of each blow that landed: its impact
 /// (`crate::impacts`) from what struck and what was struck, placed at
 /// the wound (`crate::hit_effects`). Blood lands on the ground past the
-/// target and on a wall behind it; none for a blocked blow or one on an
-/// actor that does not bleed.
+/// target and on a wall behind it, and stays on the body of an actor it
+/// struck (`stands` says where an actor stands: its feet and heading); a
+/// blow that bloodies the player splashes its screen
+/// (`crate::screen_blood`). None for a blocked blow or one on an actor
+/// that does not bleed.
+#[allow(clippy::too_many_arguments)]
 fn blow_effects<A: AudioOut>(
     blows: &[Landed],
     rt: &Runtime,
     impacts: &mut crate::impacts::Impacts,
     fx: &mut crate::hit_effects::HitEffects,
+    screen: &mut crate::screen_blood::ScreenBlood,
+    stands: &dyn Fn(GlobalFormId) -> Option<(Vec3, f32)>,
     collision: Option<&CollisionWorld>,
     mut audio: Option<&mut GameAudio<A>>,
 ) {
@@ -180,6 +186,13 @@ fn blow_effects<A: AudioOut>(
                 if decal.is_some() { surfaces.len() } else { 0 }
             );
         }
+        if let Some(d) = &decal {
+            if b.target == rt.player() {
+                screen.hit();
+            } else if let Some(stand) = stands(b.target) {
+                fx.bloody(b.target, stand, at_wound, out, d);
+            }
+        }
         fx.spawn(&HitSpot {
             at: at_wound,
             normal: out,
@@ -207,6 +220,7 @@ impl<A: AudioOut> Session<A> {
             Arc::clone(&self.world),
             Arc::new(move |p: &str| vfs.read(p).ok().map(|b| b.into_owned())),
         );
+        self.start_screen_blood();
         let assets = Some(crate::live::AiAssets::from_vfs(Arc::clone(&self.vfs)));
         match LiveAi::for_world(Arc::clone(&self.world), assets, cfg) {
             Ok(ai) => {
@@ -496,6 +510,10 @@ impl<A: AudioOut> Session<A> {
                         SpaceKey::Interior(c) => Some(c),
                         SpaceKey::Exterior(_) => None,
                     },
+                    asleep: self
+                        .furniture
+                        .seated
+                        .is_some_and(|s| s.pose.0 == sky_ai::furniture::MarkerUse::Sleep),
                     meet_ref: self.act_target.actor,
                     meet_distance: self.act_target.distance,
                 },
@@ -544,6 +562,11 @@ impl<A: AudioOut> Session<A> {
             self.furniture.forget();
             ai.driver.player_leave_seat(rt.player());
         }
+        // Where actors stand, for the blood on their bodies: not the dead.
+        let stands = |id: GlobalFormId| {
+            let a = ai.driver.ai.actor(id)?;
+            (!rt.is_dead(id)).then(|| (a.feet(), a.yaw()))
+        };
         // The blows: their sprays and blood, and the push a killing one
         // gives its corpse.
         {
@@ -555,6 +578,8 @@ impl<A: AudioOut> Session<A> {
                 rt,
                 impacts,
                 &mut self.hit_effects,
+                &mut self.screen_blood.blood,
+                &stands,
                 Some(&self.rig.world),
                 self.audio.as_mut(),
             );
@@ -564,12 +589,16 @@ impl<A: AudioOut> Session<A> {
         }
         // The sprays fly and fall; the blood stays a while.
         self.hit_effects.update(dt);
+        let on_bodies = self.hit_effects.on_actors(&stands);
         for key in self.hit_effects.take_gone() {
             scene.remove_moving(key);
         }
         let right = self.camera.right();
         let up = right.cross(self.camera.forward());
         for (key, model, m) in self.hit_effects.draws(right, up) {
+            scene.set_moving(key, &model, m);
+        }
+        for (key, model, m) in on_bodies {
             scene.set_moving(key, &model, m);
         }
         // The player's own swings, whose blows landed after those.
@@ -582,6 +611,8 @@ impl<A: AudioOut> Session<A> {
                 rt,
                 impacts,
                 &mut self.hit_effects,
+                &mut self.screen_blood.blood,
+                &stands,
                 Some(&self.rig.world),
                 self.audio.as_mut(),
             );
@@ -631,6 +662,9 @@ impl<A: AudioOut> Session<A> {
         self.talk_request = self.talk_request.or(o.talk);
         if let Some(t) = o.jail {
             self.teleport = Some((t, Instant::now()));
+        }
+        if let Some(r) = o.released {
+            self.released = Some(r);
         }
         let fresh = o.notices;
         // "5 bounty added to Whiterun": the faction's name, not its editor

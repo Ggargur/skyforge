@@ -12,8 +12,9 @@ const TURN: u32 = 2;
 const SIT: u32 = 3;
 const EXIT: u32 = 4;
 const ENTER: u32 = 5;
+const GET_UP: u32 = 6;
 
-const EVENTS: [&str; 14] = [
+const EVENTS: [&str; 17] = [
     "moveStart",
     "moveStop",
     "turnLeft",
@@ -28,6 +29,9 @@ const EVENTS: [&str; 14] = [
     "IdleChairEnterInstant",
     "SitDown",
     "attackStart",
+    "RagdollInstant",
+    "GetUpStart",
+    "GetUpExit",
 ];
 
 fn event(name: &str) -> i32 {
@@ -128,8 +132,20 @@ fn project_where(seated_takes_exit: bool) -> Arc<Project> {
             ),
             // Sitting down: a one-second clip, then seated.
             state(6, 7, vec![on("SitDown", 3)]),
+            // The ragdoll (drawn with the idle) and the get-up, a clip that
+            // raises `GetUpExit` as it ends.
+            state(7, 2, vec![on("GetUpStart", 8)]),
+            state(
+                8,
+                8,
+                vec![Transition {
+                    blend: Some(0.2),
+                    ..on("GetUpExit", 0)
+                }],
+            ),
         ],
         vec![
+            on("RagdollInstant", 7),
             on("IdleChairFrontEnter", 6),
             on("IdleCounterStart", 5),
             on("IdleChairEnterInstant", 3),
@@ -164,6 +180,7 @@ fn project_where(seated_takes_exit: bool) -> Arc<Project> {
             real("Direction", 0.0),
             real("TurnDelta", 0.0),
             real("i1stPerson", 1.0),
+            real("iGetUpType", 0.0),
         ],
         events: EVENTS.map(String::from).to_vec(),
         nodes: vec![
@@ -191,19 +208,28 @@ fn project_where(seated_takes_exit: bool) -> Arc<Project> {
                     relative_to_end: true,
                 }],
             ),
+            clip(
+                "Animations\\male\\GetUp.hkx",
+                ClipMode::SinglePlay,
+                vec![ClipTrigger {
+                    local_time: 0.0,
+                    event: event("GetUpExit"),
+                    relative_to_end: true,
+                }],
+            ),
         ],
     };
     let character = CharacterData {
         name: "Man".into(),
         rig: "Rig\\skeleton.hkx".into(),
         behavior: "Behaviors\\Root.hkx".into(),
-        animations: ["Idle", "Walk", "Turn", "Sit", "Exit", "Enter"]
+        animations: ["Idle", "Walk", "Turn", "Sit", "Exit", "Enter", "GetUp"]
             .map(|n| format!("Animations\\male\\{n}.hkx"))
             .to_vec(),
         scale: 1.0,
     };
     let mut p = Project::new(character, vec![("Behaviors\\Root.hkx".into(), graph)]);
-    for i in 0..6 {
+    for i in 0..7 {
         p.set_length(i, 1.0);
     }
     Arc::new(p)
@@ -812,4 +838,91 @@ fn an_attack_s_clips_move_the_actor_by_their_root_motion() {
     assert!(!is_attack_event("attackRelease") && !is_attack_event("bowAttackStart"));
     assert!(is_attack_event("attackPowerStartForward") && is_attack_event("bashStart"));
     assert!(is_attack_event("attackStart_Bite") && !is_attack_event("attackStop"));
+}
+
+#[test]
+fn getting_up_from_a_ragdoll_plays_the_clip_and_holds_the_actor_until_it_ends() {
+    let p = project();
+    let mut a = Animator::new(Arc::clone(&p), 0.0);
+    a.update(Vec3::ZERO, 0.0, 0.0, None, DT);
+    assert!(!a.busy());
+    assert!(a.get_up());
+    // Held from the moment it begins; the normal get-up type is set.
+    assert!(a.busy());
+    assert_eq!(a.instance.get(p.variable("iGetUpType").unwrap()), 1.0);
+    // The ragdoll state first, then (an update later) the clip.
+    a.update(Vec3::ZERO, 0.0, 0.0, None, DT);
+    assert!(a.busy());
+    let mut t = 0.0;
+    while top(&a) != GET_UP {
+        a.update(Vec3::ZERO, 0.0, 0.0, None, DT);
+        t += DT;
+        assert!(t < 1.0, "never got up: {:?}", a.states());
+    }
+    // A walking speed asked for meanwhile moves nothing: it is held.
+    a.update(Vec3::X * 8.0, 0.0, 80.0, None, DT);
+    assert!(a.busy());
+    assert_ne!(top(&a), WALK);
+    // The clip ends, raising GetUpExit, and the actor is free to walk.
+    while a.busy() {
+        a.update(Vec3::ZERO, 0.0, 0.0, None, DT);
+        t += DT;
+        assert!(t < 3.0, "held for ever: {:?}", a.states());
+    }
+    assert!(t >= 0.9, "the clip is a second long: {t}");
+    for _ in 0..5 {
+        a.update(Vec3::ZERO, 0.0, 0.0, None, DT);
+    }
+    assert_eq!(top(&a), IDLE);
+}
+
+#[test]
+fn a_graph_without_the_ragdoll_events_just_stands_the_actor_up() {
+    let mut p = (*project()).clone();
+    // A creature's graph: nothing named for a ragdoll.
+    let graph = p.graphs[0].clone();
+    let events = graph
+        .events
+        .iter()
+        .map(|e| {
+            if e == "RagdollInstant" {
+                "NotARagdoll".to_owned()
+            } else {
+                e.clone()
+            }
+        })
+        .collect();
+    p = Project::new(
+        p.character.clone(),
+        vec![(
+            "Behaviors\\Root.hkx".into(),
+            BehaviorGraph { events, ..graph },
+        )],
+    );
+    let mut a = Animator::new(Arc::new(p), 0.0);
+    assert!(!a.get_up());
+    assert!(!a.busy());
+}
+
+#[test]
+fn a_get_up_that_never_ends_lets_go_after_its_timeout() {
+    // The clip loops: it never raises the exit event.
+    let mut p = (*project()).clone();
+    let mut graph = p.graphs[0].clone();
+    if let NodeKind::Clip(c) = &mut graph.nodes[8].kind {
+        c.triggers.clear();
+    }
+    p = Project::new(
+        p.character.clone(),
+        vec![("Behaviors\\Root.hkx".into(), graph)],
+    );
+    let mut a = Animator::new(Arc::new(p), 0.0);
+    assert!(a.get_up());
+    let mut t = 0.0;
+    while a.busy() {
+        a.update(Vec3::ZERO, 0.0, 0.0, None, DT);
+        t += DT;
+        assert!(t < GET_UP_TIMEOUT + 1.0, "never let go");
+    }
+    assert!(t >= GET_UP_TIMEOUT - DT, "{t}");
 }

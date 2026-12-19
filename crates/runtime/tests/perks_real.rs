@@ -213,7 +213,7 @@ fn whiterun_jail_is_the_dragonsreach_dungeon() {
         MemoryLog::default(),
     );
     let whiterun = rt.find_faction("CrimeFactionWhiterun").expect("faction");
-    rt.send_player_to_jail(whiterun);
+    rt.send_player_to_jail(whiterun, true, true);
     let events = rt.take_crime_events();
     let Some(CrimeEvent::Jailed {
         marker: Some(marker),

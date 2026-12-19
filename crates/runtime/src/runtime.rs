@@ -997,6 +997,19 @@ impl Runtime {
         lock(&self.shared).is_dead(id).unwrap_or(false)
     }
 
+    /// A killmove cut the head off the actor `id` (it dies a moment
+    /// later): it is drawn beheaded in any cell, and a save keeps it
+    /// (for a corpse). Brought back to life, it has its head again.
+    /// Whether that changed anything.
+    pub fn note_beheaded(&mut self, id: GlobalFormId) -> bool {
+        lock(&self.shared).note_beheaded(id)
+    }
+
+    /// Whether the actor `id`'s head was cut off.
+    pub fn is_beheaded(&self, id: GlobalFormId) -> bool {
+        lock(&self.shared).is_beheaded(id)
+    }
+
     /// A reference's current position and angles; None when `id` is not a
     /// reference.
     pub fn placement(&self, id: GlobalFormId) -> Option<Placement> {
@@ -1293,6 +1306,17 @@ impl Runtime {
         item: &Arc<crate::magic::MagicItem>,
     ) -> Option<Arc<crate::magic::MagicItem>> {
         lock(&self.shared).dual_cast_item(caster, item)
+    }
+
+    /// The game says `actor` casts with both hands at once, or no longer
+    /// (`IsDualCasting`).
+    pub fn set_dual_casting(&mut self, actor: GlobalFormId, on: bool) {
+        lock(&self.shared).set_dual_casting(actor, on);
+    }
+
+    /// Whether `actor` casts with both hands at once now.
+    pub fn is_dual_casting(&self, actor: GlobalFormId) -> bool {
+        lock(&self.shared).is_dual_casting(actor)
     }
 
     /// How many creatures `caster` keeps summoned with `spell` at once
@@ -1751,8 +1775,38 @@ impl Runtime {
         lock(&self.shared).pay_crime_gold(faction)
     }
 
-    pub fn send_player_to_jail(&mut self, faction: GlobalFormId) {
-        lock(&self.shared).send_player_to_jail(faction)
+    /// The player goes to jail (`SendPlayerToJail`): its things go to the
+    /// faction's chests (`all`: the rest but gold too), and with `real`
+    /// it serves the sentence in the cell its marker links to.
+    pub fn send_player_to_jail(&mut self, faction: GlobalFormId, all: bool, real: bool) {
+        lock(&self.shared).send_player_to_jail(faction, all, real)
+    }
+
+    /// The player slept its sentence away: false when it serves none.
+    pub fn serve_sentence(&mut self) -> bool {
+        lock(&self.shared).serve_sentence()
+    }
+
+    /// The player left the jail without serving: false when it serves
+    /// none.
+    pub fn escape_jail(&mut self) -> bool {
+        lock(&self.shared).escape_jail()
+    }
+
+    /// The sentence the player serves.
+    pub fn sentence(&self) -> Option<crate::crime::Sentence> {
+        lock(&self.shared).sentence().cloned()
+    }
+
+    /// The interior the player's cell is in (set once it has arrived).
+    pub fn set_jail_cell(&mut self, cell: Option<GlobalFormId>) {
+        lock(&self.shared).set_jail_cell(cell)
+    }
+
+    /// The interior the jail marker leads to, while the sentence has no
+    /// cell yet: the one the player is going to.
+    pub fn jail_destination(&self) -> Option<GlobalFormId> {
+        lock(&self.shared).jail_destination()
     }
 
     /// The player refuses arrest by `guard`'s faction.

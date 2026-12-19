@@ -213,6 +213,20 @@ pub fn keywords(list: &[u32]) -> Vec<u8> {
 
 /// A crime faction with the holds' `CRVA`.
 pub fn crime_faction(id: u32, edid: &str, flags: u32, jail: Option<u32>) -> Vec<u8> {
+    crime_faction_with(id, edid, flags, jail, None, None)
+}
+
+/// [`crime_faction`] with the containers of its jail: `stolen` for the
+/// stolen goods (`STOL`) and `chest` for the player's things (`PLCN`),
+/// references of the same plugin.
+pub fn crime_faction_with(
+    id: u32,
+    edid: &str,
+    flags: u32,
+    jail: Option<u32>,
+    stolen: Option<u32>,
+    chest: Option<u32>,
+) -> Vec<u8> {
     let mut crva = vec![1u8, 1];
     for v in [1000u16, 40, 5, 25, 0] {
         crva.extend(v.to_le_bytes());
@@ -227,6 +241,12 @@ pub fn crime_faction(id: u32, edid: &str, flags: u32, jail: Option<u32>) -> Vec<
     .concat();
     if let Some(j) = jail {
         body.extend(sub(b"JAIL", &j.to_le_bytes()));
+    }
+    if let Some(c) = stolen {
+        body.extend(sub(b"STOL", &c.to_le_bytes()));
+    }
+    if let Some(c) = chest {
+        body.extend(sub(b"PLCN", &c.to_le_bytes()));
     }
     body.extend(sub(b"CRVA", &crva));
     record(b"FACT", 0, id, &body)

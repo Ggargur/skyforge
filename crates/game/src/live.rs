@@ -133,9 +133,30 @@ use crate::sink::SceneSink;
 use crate::stream::grid_of;
 use crate::travel::SpaceKey;
 
-/// An actor the AI does not run: disabled or dead.
+/// An actor the AI does not run: disabled, dead, or thrown down (its
+/// ragdoll is all there is of it until it gets up).
 fn still(rt: &Runtime, id: GlobalFormId) -> bool {
-    rt.is_disabled(id) || rt.is_dead(id)
+    rt.is_disabled(id) || rt.is_dead(id) || rt.is_ragdolled(id)
+}
+
+/// Seconds a fallen actor waits for its ragdoll to be made before it gets
+/// up anyway (no collision to make one, or its cell is gone).
+/// TODO(unverified): the original's timings are not published; these are
+/// chosen to look right.
+const RAGDOLL_WAIT: f32 = 2.0;
+/// Seconds a fallen actor lies at least, once its ragdoll is at rest.
+const GET_UP_REST: f32 = 2.0;
+/// Seconds after which a fallen actor gets up even if its ragdoll still
+/// moves (stuck on a slope, shoved by something).
+const GET_UP_LIMIT: f32 = 12.0;
+
+/// Whether an actor that has lain `age` seconds gets up: `ragdoll` says
+/// whether it has a ragdoll and if that is at rest.
+fn gets_up(age: f32, ragdoll: Option<bool>) -> bool {
+    match ragdoll {
+        Some(at_rest) => age >= GET_UP_LIMIT || (at_rest && age >= GET_UP_REST),
+        None => age >= RAGDOLL_WAIT,
+    }
 }
 
 /// Tuning of [`LiveAi`].
@@ -527,6 +548,19 @@ pub fn read_cell(
         a.fill(world, &scene, &mut c);
     }
     Some(c)
+}
+
+/// Where the feet of the ragdoll of `id` stand: under its pelvis (its
+/// first body), on the lowest of its bodies.
+fn ragdoll_feet(world: &CollisionWorld, id: GlobalFormId) -> Option<Vec3> {
+    let bones = world.ragdoll(id.0)?;
+    let pelvis = bones.first()?.transform.w_axis.truncate();
+    let low = bones
+        .iter()
+        .map(|b| b.transform.w_axis.z)
+        .fold(f32::INFINITY, f32::min);
+    let feet = pelvis.with_z(low);
+    feet.is_finite().then_some(feet)
 }
 
 /// The angles stored for an actor facing `yaw`.
@@ -948,6 +982,7 @@ impl LiveAi {
                 ways: Some(&self.ways),
             });
             stats.tick = tick;
+            self.ragdolls(host.as_deref_mut(), collision.as_deref_mut(), dt);
             self.bring_summons(world, host.as_deref_mut(), here, dt);
             self.write_back(world, host.as_deref_mut());
             stats.moved += self.leave_for_elsewhere(world, host.as_deref_mut(), player);
@@ -1066,6 +1101,75 @@ impl LiveAi {
             let key = crate::adapt::actor_key(*id);
             scene.sever_head(&key, HEAD_NODE).is_none() && *left > 0
         });
+    }
+
+    /// The living thrown to the ground: those the combat threw down this
+    /// frame leave the AI and fall as ragdolls (pushed as they were), and
+    /// those that have lain long enough get up ([`LiveAi::get_up`]).
+    fn ragdolls(
+        &mut self,
+        host: Option<&mut ScriptHost>,
+        mut collision: Option<&mut CollisionWorld>,
+        dt: f32,
+    ) {
+        let downs = self.driver.combat.take_knockdowns();
+        let Some(rt) = host.and_then(ScriptHost::runtime_mut) else {
+            return;
+        };
+        for k in downs {
+            // Down already: one more shove of its ragdoll.
+            if !rt.is_ragdolled(k.actor) {
+                if !rt.ragdoll_actor(k.actor, k.foe) {
+                    continue;
+                }
+                self.driver.remove_actor(k.actor);
+                self.written.remove(&k.actor);
+            }
+            if let Some(w) = collision.as_deref_mut() {
+                w.push_ragdoll(k.actor.0, k.velocity);
+            }
+        }
+        for (id, age) in rt.tick_ragdolls(dt) {
+            let ragdoll = collision
+                .as_deref()
+                .and_then(|w| w.ragdoll(id.0).map(|_| w.ragdoll_asleep(id.0)));
+            if !gets_up(age, ragdoll) {
+                continue;
+            }
+            let lying = collision.as_deref().and_then(|w| ragdoll_feet(w, id));
+            self.get_up(rt, id, lying);
+        }
+    }
+
+    /// `id` gets up where it lies (`lying`: where its ragdoll's feet
+    /// are): the runtime has it standing there, the AI runs it again with
+    /// its graph playing the get-up, and it fights the foe it fell
+    /// fighting.
+    fn get_up(&mut self, rt: &mut Runtime, id: GlobalFormId, lying: Option<Vec3>) {
+        let angle = rt.placement(id).map(|p| p.angle);
+        if let (Some(feet), Some(angle)) = (lying, angle) {
+            rt.set_reference_placement(id, feet.to_array(), angle);
+        }
+        let Some(foe) = rt.end_ragdoll(id) else {
+            return;
+        };
+        if self.driver.ai.actor(id).is_some() || self.away.contains_key(&id) {
+            return;
+        }
+        let Some(k) = self.known.get(&id) else {
+            return;
+        };
+        let mut spec = k.spec.clone();
+        if let Some(p) = rt.placement(id) {
+            spec.feet = Vec3::from(p.position);
+            spec.yaw = yaw_of(p.angle);
+        }
+        let (scale, project, gear) = (k.scale, k.project.clone(), k.gear.clone());
+        self.driver.add_actor(spec, scale, project, gear);
+        self.driver.get_up(id);
+        if let Some(foe) = foe.filter(|&f| !rt.is_dead(f) && !rt.is_disabled(f)) {
+            rt.set_combat_target(id, Some(foe));
+        }
     }
 
     /// Releases actors the host holds in cells whose read was applied
@@ -2413,5 +2517,21 @@ mod tests {
                 assert!(a.distance(*b) > 30.0, "{a} {b}");
             }
         }
+    }
+
+    /// A fallen actor gets up once its ragdoll rests (after a moment), or
+    /// after a limit, or when it never had a ragdoll.
+    #[test]
+    fn a_fallen_actor_gets_up_when_it_rests_or_after_the_limit() {
+        // The ragdoll still moves.
+        assert!(!gets_up(0.5, Some(false)));
+        assert!(!gets_up(GET_UP_LIMIT - 0.1, Some(false)));
+        assert!(gets_up(GET_UP_LIMIT, Some(false)));
+        // At rest, but it has barely landed.
+        assert!(!gets_up(GET_UP_REST - 0.1, Some(true)));
+        assert!(gets_up(GET_UP_REST, Some(true)));
+        // No ragdoll: wait for it to be made, then give up.
+        assert!(!gets_up(RAGDOLL_WAIT - 0.1, None));
+        assert!(gets_up(RAGDOLL_WAIT, None));
     }
 }

@@ -98,6 +98,7 @@ impl State {
         inv.stacks.remove(&id);
         inv.gear_hands.remove(&id);
         self.magic.forget_actor(id);
+        self.ragdoll.forget_actor(id);
         self.shouts.equipped.remove(&id);
         self.shouts.recovery.remove(&id);
         self.crime.resisting.remove(&id);

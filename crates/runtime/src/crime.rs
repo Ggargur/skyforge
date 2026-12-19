@@ -29,6 +29,23 @@
 //! guards' dialogue calls through `Faction.PlayerPayCrimeGold` and
 //! `Faction.SendPlayerToJail`.
 //!
+//! # Jail (UESP "Skyrim:Crime", the Creation Kit wiki's game settings)
+//!
+//! The sentence is the bounty over `iCrimeDaysInPrisonMod` (100) days, at
+//! most `iCrimeMaxNumberofDaysinJail` (7): a bounty of 700 or more gets
+//! the longest. The stolen goods go to the faction's stolen goods
+//! container (`STOL`) and, when the guards' script asks for it, the rest
+//! of what the player carries (gold stays) to its inventory container
+//! (`PLCN`), the evidence chest. A faction without the container takes
+//! nothing. The player serves the sentence by sleeping in the cell's bed
+//! ([`Runtime::serve_sentence`](crate::Runtime::serve_sentence)): the
+//! days pass, the progress towards the next level is lost in some of the
+//! skills (all of them after seven days; levels already gained stay), what
+//! was put in the evidence chest comes back and the player is put at the
+//! faction's jail marker outside. A player who leaves the cell instead
+//! ([`Runtime::escape_jail`](crate::Runtime::escape_jail)) has its bounty
+//! back, with the escape gold on top, and its things stay in the chest.
+//!
 //! # Guards
 //!
 //! TODO(unverified): what makes an actor a guard. The Creation Kit wiki's
@@ -42,8 +59,16 @@
 //! murder, 5 trespass, 25 pickpocket, 100 escape, half an item's value
 //! for theft) are the engine's defaults as UESP lists them; the masters
 //! set only `iCrimeGoldWerewolf`. Which witnesses report (here: whoever
-//! the game names), jail time, the loss of skill progress and the taking
-//! of the player's things in jail are not modelled.
+//! the game names) is not modelled.
+//!
+//! TODO(unverified): the sentence is rounded up and is at least a day;
+//! how many skills lose their progress for each day (here the share of
+//! the days over the longest sentence; UESP gives only the two ends,
+//! some for a short sentence and all after seven days) and which ones
+//! (here a pick seeded by the day and the faction); that the escape gold
+//! is added when the player leaves the cell; that a jail whose marker
+//! does not link into a cell (or the script's `abRealJail = false`) is
+//! served at once; that all but the gold goes to the evidence chest.
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::sync::Arc;
@@ -56,6 +81,7 @@ use sky_records::social::{
 };
 use sky_records::{Fact, RecordView};
 
+use crate::inventory::MAX_COUNT;
 use crate::state::State;
 
 /// Factions with a bounty, and crimes remembered, at most.
@@ -71,6 +97,11 @@ pub const MAX_CRIME_EVENTS: usize = 256;
 pub const MAX_DETECTIONS: usize = 65_536;
 /// The gold form (`Gold001`), in `Skyrim.esm`.
 pub const GOLD: u32 = 0xF;
+/// A sentence is never longer than this many days (a plugin's setting is
+/// held to it, and so is a save's).
+pub const MAX_JAIL_DAYS: u32 = 365;
+/// Kinds of items the evidence chest holds for one sentence at most.
+pub const MAX_TAKEN: usize = 4096;
 
 /// What a crime is.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -121,6 +152,10 @@ pub struct CrimeGold {
     pub werewolf: u32,
     /// Share of a stolen item's value.
     pub steal: f32,
+    /// `iCrimeDaysInPrisonMod`: the bounty that makes a day of jail.
+    pub jail_gold_per_day: u32,
+    /// `iCrimeMaxNumberofDaysinJail`: the longest sentence, in days.
+    pub jail_max_days: u32,
 }
 
 impl Default for CrimeGold {
@@ -133,6 +168,8 @@ impl Default for CrimeGold {
             escape: 100,
             werewolf: 1000,
             steal: 0.5,
+            jail_gold_per_day: 100,
+            jail_max_days: 7,
         }
     }
 }
@@ -152,6 +189,8 @@ impl CrimeGold {
                 "iCrimeGoldEscape",
                 "iCrimeGoldWerewolf",
                 "fCrimeGoldSteal",
+                "iCrimeDaysInPrisonMod",
+                "iCrimeMaxNumberofDaysinJail",
             ],
         );
         let int = |i: usize, x: u32| {
@@ -171,7 +210,17 @@ impl CrimeGold {
                 .map(f32::from_le_bytes)
                 .filter(|v| v.is_finite() && *v >= 0.0)
                 .unwrap_or(d.steal),
+            jail_gold_per_day: int(7, d.jail_gold_per_day).max(1),
+            jail_max_days: int(8, d.jail_max_days).clamp(1, MAX_JAIL_DAYS),
         }
+    }
+
+    /// The days of jail a bounty of `gold` comes to: the bounty over
+    /// `iCrimeDaysInPrisonMod`, at least a day and at most
+    /// `iCrimeMaxNumberofDaysinJail`.
+    pub fn jail_days(&self, gold: u32) -> u32 {
+        gold.div_ceil(self.jail_gold_per_day.max(1))
+            .clamp(1, self.jail_max_days.clamp(1, MAX_JAIL_DAYS))
     }
 
     /// What `kind` costs.
@@ -193,6 +242,31 @@ impl CrimeGold {
             }
         }
     }
+}
+
+/// The skills whose progress towards the next level a sentence of `days`
+/// (of `longest` at most) clears: the share of them that the days are of
+/// the longest sentence, rounded up, so a week clears all of them and a
+/// day some. Which ones comes from `seed`. UESP says only that the
+/// longer the sentence the more skills lose, and that seven days clear
+/// them all (TODO(unverified): the rule between).
+pub fn jail_skill_loss(days: u32, longest: u32, seed: u64) -> Vec<&'static str> {
+    let all = crate::progression::SKILLS;
+    let n = (all.len() as u64 * u64::from(days.min(longest.max(1))))
+        .div_ceil(u64::from(longest.max(1))) as usize;
+    let mut order: Vec<&'static str> = all.iter().map(|s| s.av).collect();
+    // A shuffle from a splitmix64 stream.
+    let mut x = seed;
+    for i in (1..order.len()).rev() {
+        x = x.wrapping_add(0x9E37_79B9_7F4A_7C15);
+        let mut z = x;
+        z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
+        z = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
+        z ^= z >> 31;
+        order.swap(i, (z % (i as u64 + 1)) as usize);
+    }
+    order.truncate(n.min(all.len()));
+    order
 }
 
 /// A `FACT`'s crime data.
@@ -268,6 +342,19 @@ pub enum CrimeEvent {
         marker: Option<GlobalFormId>,
         arrival: Option<crate::Teleport>,
     },
+    /// The player served its sentence (slept it away, or it was served at
+    /// once): `days` passed, the progress of the skills in `lost` was
+    /// cleared, its things came back, and it goes to `release` (the
+    /// faction's jail marker, outside).
+    Served {
+        faction: GlobalFormId,
+        days: u32,
+        lost: Vec<&'static str>,
+        release: Option<crate::Teleport>,
+    },
+    /// The player left the jail without serving: its bounty is back,
+    /// `gold` of it for the escape.
+    Escaped { faction: GlobalFormId, gold: u32 },
     /// The player refused arrest (`SetPlayerResistingArrest`): the
     /// faction's guards attack.
     Resisted { faction: GlobalFormId },
@@ -279,9 +366,61 @@ pub enum CrimeEvent {
     },
 }
 
+/// The sentence the player is serving, from its arrest to its release or
+/// escape.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Sentence {
+    pub faction: GlobalFormId,
+    /// The bounty it was for: given back, with the escape gold, when the
+    /// player leaves the cell.
+    pub bounty: Bounty,
+    /// Days to serve.
+    pub days: u32,
+    /// The interior the cell is in, once the player has arrived there
+    /// (the game tells, [`Runtime::set_jail_cell`](crate::Runtime::set_jail_cell)).
+    pub cell: Option<GlobalFormId>,
+    /// The faction's jail marker: where the release puts the player.
+    pub release: Option<GlobalFormId>,
+    /// The evidence chest and what was put in it for the player to have
+    /// back, by item (the stolen goods stay in their own container).
+    pub chest: Option<GlobalFormId>,
+    pub taken: Vec<(GlobalFormId, u32)>,
+}
+
+impl Sentence {
+    /// What a decoder refuses: no days or more than a sentence can be,
+    /// a bounty or count past the bounds, more kinds of items than there
+    /// can be, an item twice, things taken to a chest that is not named.
+    pub fn check(&self) -> Result<(), String> {
+        if self.days == 0 || self.days > MAX_JAIL_DAYS {
+            return Err(format!("a sentence of {} days", self.days));
+        }
+        if self.bounty.violent > MAX_BOUNTY || self.bounty.nonviolent > MAX_BOUNTY {
+            return Err("a bounty past the most there can be".into());
+        }
+        if self.taken.len() > MAX_TAKEN {
+            return Err(format!("{} items in the evidence chest", self.taken.len()));
+        }
+        if self.taken.iter().any(|&(_, n)| n == 0 || n > MAX_COUNT) {
+            return Err("an empty or huge stack in the evidence chest".into());
+        }
+        let mut forms: Vec<_> = self.taken.iter().map(|t| t.0).collect();
+        forms.sort_unstable();
+        if forms.windows(2).any(|w| w[0] == w[1]) {
+            return Err("an item taken twice".into());
+        }
+        if !self.taken.is_empty() && self.chest.is_none() {
+            return Err("items taken to no chest".into());
+        }
+        Ok(())
+    }
+}
+
 /// What a save keeps of crime.
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct CrimeSnapshot {
+    /// The sentence being served.
+    pub sentence: Option<Sentence>,
     /// Bounty by faction, sorted: violent, non-violent.
     pub bounties: Vec<(GlobalFormId, u32, u32)>,
     /// Every bounty ever had, by faction: violent, non-violent.
@@ -309,8 +448,12 @@ pub(crate) struct CrimeData {
     /// `IsGuardFaction`, looked up on first use.
     guard_faction: Option<Option<GlobalFormId>>,
     events: Vec<CrimeEvent>,
-    /// The jail marker a jailed player is to be put at.
-    pub(crate) jail_marker: Option<GlobalFormId>,
+    /// The sentence the player serves.
+    pub(crate) sentence: Option<Sentence>,
+    /// The interior the jail's marker leads to while the player has not
+    /// arrived there yet (not saved: a loaded game finds the cell by
+    /// where the player is).
+    jail_destination: Option<GlobalFormId>,
     /// Who sneaks and who blocks, as the game last said.
     sneaking: HashSet<GlobalFormId>,
     blocking: HashSet<GlobalFormId>,
@@ -351,9 +494,12 @@ impl CrimeData {
             crimes,
             resisting,
             assaulted,
+            sentence,
+            // The jail's interior: a loaded game finds the cell by where
+            // the player is.
+            jail_destination: _,
             // Dealt with within the frame.
             events: _,
-            jail_marker: _,
             // The game says them again every frame.
             sneaking: _,
             blocking: _,
@@ -372,6 +518,7 @@ impl CrimeData {
                 .collect()
         };
         CrimeSnapshot {
+            sentence: sentence.clone(),
             bounties: rows(bounties),
             infamy: rows(infamy),
             crimes: crimes.clone(),
@@ -392,7 +539,8 @@ impl State {
         c.resisting.clear();
         c.assaulted.clear();
         c.events.clear();
-        c.jail_marker = None;
+        c.sentence = None;
+        c.jail_destination = None;
         c.sneaking.clear();
         c.blocking.clear();
         c.attacks.clear();
@@ -445,6 +593,13 @@ impl State {
                 self.crime.assaulted.insert(a);
             }
         }
+        // A sentence of a faction that is gone is not served; what it
+        // names of the world is read again when it is.
+        self.crime.sentence = snap
+            .sentence
+            .as_ref()
+            .filter(|s| s.check().is_ok() && self.form_type(s.faction) == "Faction")
+            .cloned();
     }
 
     // ---------------------------------------------------------- records
@@ -484,6 +639,7 @@ impl State {
                                 .steal_multiplier
                                 .filter(|v| v.is_finite() && *v >= 0.0)
                                 .unwrap_or(d.steal),
+                            ..d
                         }
                     });
                 Some(CrimeFaction {
@@ -829,37 +985,224 @@ impl State {
         owed
     }
 
-    /// `SendPlayerToJail`: the bounty is cleared and the player is to be
-    /// put in the faction's jail (see [`CrimeEvent::Jailed`]).
-    pub fn send_player_to_jail(&mut self, faction: GlobalFormId) {
+    /// `SendPlayerToJail(abRemoveInventory, abRealJail)`: the bounty is
+    /// cleared and the player's stolen goods (and, with `all`, the rest
+    /// but the gold) go to the faction's containers. A real jail (the
+    /// marker links into a cell) puts the player there to serve the
+    /// sentence ([`CrimeEvent::Jailed`], then [`State::serve_sentence`]);
+    /// any other is served at once ([`CrimeEvent::Served`]).
+    pub fn send_player_to_jail(&mut self, faction: GlobalFormId, all: bool, real: bool) {
+        let def = self.crime_faction_def(faction);
+        let marker = def.as_ref().and_then(|f| f.jail_marker);
+        let bounty = self.crime_gold(faction);
         self.clear_bounty(faction);
-        let marker = self.crime_faction_def(faction).and_then(|f| f.jail_marker);
-        self.crime.jail_marker = marker;
+        // One sentence at a time: arrested again in the cell, the new
+        // one is served at once.
+        if self.crime.sentence.is_some() {
+            self.serve_sentence();
+        }
+        let (chest, taken) = self.confiscate(def.as_deref(), all);
         let arrival = marker.and_then(|m| self.jail_arrival(m));
-        self.push_crime_event(CrimeEvent::Jailed {
+        let sentence = Sentence {
             faction,
-            marker,
-            arrival,
+            bounty,
+            days: self.crime.settings.jail_days(bounty.total()),
+            cell: None,
+            release: marker,
+            chest,
+            taken,
+        };
+        self.crime.jail_destination = None;
+        // The cell the marker leads to; one outdoors (a modded jail) is
+        // never the interior the player is found in, so the sentence
+        // could not be served nor escaped: it is served at once, as at a
+        // jail that leads nowhere.
+        let destination = arrival.and_then(|a| self.parent_cell(a.destination));
+        let outdoors = destination.is_some_and(|c| {
+            matches!(
+                self.world.cell_space(c),
+                Some(sky_world::CellSpace::Exterior { .. })
+            )
+        });
+        if real && arrival.is_some() && !outdoors {
+            self.crime.jail_destination = destination;
+            self.crime.sentence = Some(sentence);
+            self.push_crime_event(CrimeEvent::Jailed {
+                faction,
+                marker,
+                arrival,
+            });
+        } else {
+            self.end_sentence(sentence);
+        }
+    }
+
+    /// The player's things go to the jail's containers: the stolen ones
+    /// to the stolen goods container and, with `all`, the rest but gold
+    /// to the evidence chest. Returns the chest and what is in it of the
+    /// player's.
+    fn confiscate(
+        &mut self,
+        def: Option<&CrimeFaction>,
+        all: bool,
+    ) -> (Option<GlobalFormId>, Vec<(GlobalFormId, u32)>) {
+        let me = self.player;
+        let gold = self.gold_form();
+        let chest = def.and_then(|f| f.player_inventory);
+        let stolen_to = def.and_then(|f| f.stolen_goods);
+        let held = self.inventory(me);
+        let mut taken = Vec::new();
+        for (&form, &count) in &held.items {
+            let stolen = held.stolen_count(form);
+            let clean = count - stolen;
+            let was_worn = held.equipped.contains(&form);
+            // The ones that are not stolen first (what a transfer takes).
+            if let Some(c) =
+                chest.filter(|_| all && form != gold && clean > 0 && taken.len() < MAX_TAKEN)
+            {
+                let moved = self.transfer(me, c, form, clean);
+                if moved > 0 {
+                    taken.push((form, moved));
+                }
+            }
+            if let Some(to) = stolen_to.filter(|_| stolen > 0) {
+                let have = self.item_count(me, form);
+                let left_stolen = self.inventory(me).stolen_count(form).min(have);
+                if left_stolen == 0 {
+                    continue;
+                }
+                // Everything goes, then what is not stolen comes back.
+                let moved = self.transfer(me, to, form, have);
+                let back = moved.saturating_sub(left_stolen);
+                if back > 0 {
+                    self.transfer(to, me, form, back);
+                    if was_worn {
+                        self.set_equipped(me, form, true);
+                    }
+                }
+            }
+        }
+        (chest.filter(|_| !taken.is_empty()), taken)
+    }
+
+    /// What the faction put in the evidence chest comes back.
+    fn return_items(&mut self, s: &Sentence) -> u32 {
+        let (Some(chest), me) = (s.chest, self.player) else {
+            return 0;
+        };
+        let mut back = 0;
+        for &(form, n) in &s.taken {
+            let have = self.item_count(chest, form);
+            back += self.transfer(chest, me, form, n.min(have));
+        }
+        back
+    }
+
+    /// The sentence is over, served or not: its things back, the skills'
+    /// progress lost, the player let out at the jail marker.
+    fn end_sentence(&mut self, s: Sentence) {
+        self.return_items(&s);
+        let lost = jail_skill_loss(
+            s.days,
+            self.crime.settings.jail_max_days,
+            self.game_days().to_bits() ^ u64::from(s.faction.local_id()),
+        );
+        for av in &lost {
+            self.barter.skill_xp.remove(*av);
+        }
+        let release = s.release.and_then(|m| self.jail_release(m));
+        self.push_crime_event(CrimeEvent::Served {
+            faction: s.faction,
+            days: s.days,
+            lost,
+            release,
         });
     }
 
+    /// The player serves its sentence (sleeps it away): see
+    /// [`CrimeEvent::Served`]. False when it serves none.
+    pub fn serve_sentence(&mut self) -> bool {
+        match self.crime.sentence.take() {
+            Some(s) => {
+                self.end_sentence(s);
+                true
+            }
+            None => false,
+        }
+    }
+
+    /// The player left the jail without serving: its bounty is back with
+    /// the escape gold on top (see [`CrimeEvent::Escaped`]); what it
+    /// left in the evidence chest stays there. False when it serves no
+    /// sentence.
+    pub fn escape_jail(&mut self) -> bool {
+        let Some(s) = self.crime.sentence.take() else {
+            return false;
+        };
+        let gold = self
+            .crime_faction_def(s.faction)
+            .and_then(|f| f.gold)
+            .unwrap_or(self.crime.settings)
+            .of(CrimeKind::Escape);
+        self.mod_crime_gold(s.faction, s.bounty.violent as i32, true);
+        self.mod_crime_gold(
+            s.faction,
+            s.bounty.nonviolent.saturating_add(gold) as i32,
+            false,
+        );
+        self.push_crime_event(CrimeEvent::Escaped {
+            faction: s.faction,
+            gold,
+        });
+        true
+    }
+
+    /// The sentence being served.
+    pub fn sentence(&self) -> Option<&Sentence> {
+        self.crime.sentence.as_ref()
+    }
+
+    /// The player is in the cell of its sentence, in interior `cell`.
+    pub fn set_jail_cell(&mut self, cell: Option<GlobalFormId>) {
+        if let Some(s) = &mut self.crime.sentence {
+            s.cell = cell;
+            self.crime.jail_destination = None;
+        }
+    }
+
+    /// The interior the jail marker leads to, while the sentence has no
+    /// cell yet: the one the player is going to. None for a sentence
+    /// that has its cell, one loaded from a save, or none.
+    pub fn jail_destination(&self) -> Option<GlobalFormId> {
+        let s = self.crime.sentence.as_ref()?;
+        if s.cell.is_some() {
+            return None;
+        }
+        self.crime.jail_destination
+    }
+
     /// Where jail puts the player for the jail marker `marker`: through
-    /// its `XTEL`, else at the marker. None for a marker not placed.
+    /// its `XTEL` into the cell. None for a marker that is not linked
+    /// (or not placed).
     fn jail_arrival(&mut self, marker: GlobalFormId) -> Option<crate::Teleport> {
         let r = self.reference(marker)?;
-        Some(match r.teleport {
-            Some((destination, position, rotation)) => crate::Teleport {
-                door: marker,
-                destination,
-                position,
-                rotation,
-            },
-            None => crate::Teleport {
-                door: marker,
-                destination: marker,
-                position: r.position,
-                rotation: r.angle,
-            },
+        let (destination, position, rotation) = r.teleport?;
+        Some(crate::Teleport {
+            door: marker,
+            destination,
+            position,
+            rotation,
+        })
+    }
+
+    /// Where the release puts the player: at the jail marker itself.
+    fn jail_release(&mut self, marker: GlobalFormId) -> Option<crate::Teleport> {
+        let r = self.reference(marker)?;
+        Some(crate::Teleport {
+            door: marker,
+            destination: marker,
+            position: r.position,
+            rotation: r.angle,
         })
     }
 
@@ -1019,5 +1362,56 @@ impl State {
         let worn = self.inventory(actor).equipped;
         worn.into_iter()
             .any(|item| self.keywords(item).contains(&keyword))
+    }
+}
+
+#[cfg(test)]
+mod jail_tests {
+    use super::*;
+
+    #[test]
+    fn the_sentence_is_the_bounty_over_a_hundred_days_at_most_a_week() {
+        let g = CrimeGold::default();
+        // At least a day, rounded up, never past the week.
+        assert_eq!(g.jail_days(0), 1);
+        assert_eq!(g.jail_days(40), 1);
+        assert_eq!(g.jail_days(100), 1);
+        assert_eq!(g.jail_days(101), 2);
+        assert_eq!(g.jail_days(280), 3);
+        assert_eq!(g.jail_days(700), 7);
+        assert_eq!(g.jail_days(3500), 7);
+        assert_eq!(g.jail_days(u32::MAX), 7);
+        // A load order's settings, and hostile ones.
+        let long = CrimeGold {
+            jail_gold_per_day: 25,
+            jail_max_days: 100,
+            ..g
+        };
+        assert_eq!(long.jail_days(1000), 40);
+        let zero = CrimeGold {
+            jail_gold_per_day: 0,
+            jail_max_days: 0,
+            ..g
+        };
+        assert_eq!(zero.jail_days(500), 1);
+    }
+
+    #[test]
+    fn a_longer_sentence_clears_the_progress_of_more_skills() {
+        let count = |days| jail_skill_loss(days, 7, 5).len();
+        let counts: Vec<usize> = (1..=7).map(count).collect();
+        assert_eq!(counts, [3, 6, 8, 11, 13, 16, 18]);
+        // The week clears every skill, each once.
+        let mut all = jail_skill_loss(7, 7, 99);
+        all.sort_unstable();
+        all.dedup();
+        assert_eq!(all.len(), 18);
+        // Past the week is the week; no sentence clears nothing.
+        assert_eq!(jail_skill_loss(30, 7, 1).len(), 18);
+        assert_eq!(jail_skill_loss(0, 7, 1).len(), 0);
+        assert_eq!(jail_skill_loss(3, 0, 1).len(), 18);
+        // The pick follows the seed and is the same for the same one.
+        assert_eq!(jail_skill_loss(2, 7, 7), jail_skill_loss(2, 7, 7));
+        assert_ne!(jail_skill_loss(2, 7, 7), jail_skill_loss(2, 7, 8));
     }
 }

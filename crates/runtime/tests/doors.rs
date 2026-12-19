@@ -46,18 +46,40 @@ fn watch_plugin() -> Vec<u8> {
     f.extend(group(
         *b"FACT",
         0,
-        &sky_world::perk_fixture::crime_faction(
+        &sky_world::perk_fixture::crime_faction_with(
             WATCH_FACTION,
             "CrimeFactionWatch",
             0,
             Some(doors::TOWN_INN_DOOR),
+            Some(STOLEN_CHEST),
+            Some(EVIDENCE_CHEST),
+        ),
+    ));
+    // A modded one whose jail marker is the inn's front door: its `XTEL`
+    // leads outdoors, into the town.
+    f.extend(group(
+        *b"FACT",
+        0,
+        &sky_world::perk_fixture::crime_faction_with(
+            OUTDOOR_FACTION,
+            "CrimeFactionOutdoors",
+            0,
+            Some(doors::INN_FRONT_DOOR),
+            Some(STOLEN_CHEST),
+            Some(EVIDENCE_CHEST),
         ),
     ));
     f
 }
 
+/// The crime faction whose jail leads outdoors.
+const OUTDOOR_FACTION: u32 = 0x0100_0B01;
+
 /// `Watch.esp`'s crime faction.
 const WATCH_FACTION: u32 = 0x0100_0B00;
+/// Its stolen goods container and the evidence chest.
+const STOLEN_CHEST: u32 = 0x0100_0C00;
+const EVIDENCE_CHEST: u32 = 0x0100_0C01;
 
 fn watched() -> GlobalFormId {
     GlobalFormId::new(1, 0xA00)
@@ -149,11 +171,19 @@ fn a_door_swings_open_and_shut_and_tells_its_scripts() {
     assert!(log.entries().is_empty(), "{}", log.text());
 }
 
+fn watch_faction() -> GlobalFormId {
+    GlobalFormId::new(1, WATCH_FACTION & 0xFF_FFFF)
+}
+
+fn chest(local: u32) -> GlobalFormId {
+    GlobalFormId::new(1, local & 0xFF_FFFF)
+}
+
 #[test]
 fn jail_goes_through_the_jail_markers_link_into_the_jail() {
     let (mut rt, _) = runtime();
-    let faction = GlobalFormId::new(1, WATCH_FACTION & 0xFF_FFFF);
-    rt.send_player_to_jail(faction);
+    let faction = watch_faction();
+    rt.send_player_to_jail(faction, true, true);
     let (position, rotation) = doors::INN_ARRIVAL;
     assert_eq!(
         rt.take_crime_events(),
@@ -168,6 +198,218 @@ fn jail_goes_through_the_jail_markers_link_into_the_jail() {
             }),
         }]
     );
+    assert_eq!(rt.sentence().map(|s| s.days), Some(1));
+}
+
+/// A player with a bounty of 280, a sword it stole, a potion and gold.
+fn arrested() -> (Runtime, GlobalFormId, [GlobalFormId; 3]) {
+    let (mut rt, _) = runtime();
+    let faction = watch_faction();
+    let player = rt.player();
+    let [sword, potion, gold] = [
+        GlobalFormId::new(0, 0x12EB7),
+        GlobalFormId::new(0, 0x3EADD),
+        GlobalFormId::new(0, sky_runtime::crime::GOLD),
+    ];
+    rt.add_item(player, potion, 3);
+    rt.add_item(player, gold, 50);
+    // The sword was someone else's.
+    let owner = GlobalFormId::new(1, 0xDDD);
+    rt.add_item(owner, sword, 1);
+    rt.transfer_stolen(owner, player, sword, 1);
+    rt.mod_crime_gold(faction, 250, true);
+    rt.mod_crime_gold(faction, 30, false);
+    (rt, faction, [sword, potion, gold])
+}
+
+#[test]
+fn jail_takes_the_players_things_to_the_chests_and_sentences_by_the_bounty() {
+    let (mut rt, faction, [sword, potion, gold]) = arrested();
+    let player = rt.player();
+    rt.send_player_to_jail(faction, true, true);
+    // 280 of bounty is three days.
+    let s = rt.sentence().expect("a sentence");
+    assert_eq!((s.days, s.chest), (3, Some(chest(EVIDENCE_CHEST))));
+    assert_eq!(s.bounty.total(), 280);
+    assert_eq!(
+        rt.crime_gold(faction).total(),
+        0,
+        "the bounty is held, not owed"
+    );
+    // The stolen sword is with the stolen goods; the potions in the
+    // evidence chest; the gold stays.
+    assert_eq!(rt.item_count(chest(STOLEN_CHEST), sword), 1);
+    assert_eq!(rt.item_count(chest(EVIDENCE_CHEST), potion), 3);
+    assert_eq!(rt.item_count(player, gold), 50);
+    assert_eq!(
+        rt.item_count(player, sword) + rt.item_count(player, potion),
+        0
+    );
+    assert_eq!(s.taken, vec![(potion, 3)]);
+}
+
+#[test]
+fn a_script_that_asks_for_no_inventory_loses_only_the_stolen_goods() {
+    let (mut rt, faction, [sword, potion, _]) = arrested();
+    let player = rt.player();
+    rt.send_player_to_jail(faction, false, true);
+    assert_eq!(rt.item_count(player, sword), 0);
+    assert_eq!(rt.item_count(player, potion), 3);
+    assert!(rt.sentence().expect("a sentence").taken.is_empty());
+}
+
+#[test]
+fn sleeping_the_sentence_away_gives_things_back_and_costs_skill_progress() {
+    let (mut rt, faction, [sword, potion, _]) = arrested();
+    let player = rt.player();
+    rt.advance_skill(player, "onehanded", 10.0);
+    rt.advance_skill(player, "sneak", 10.0);
+    let (xp_one, xp_sneak) = (rt.skill_xp("onehanded"), rt.skill_xp("sneak"));
+    assert!(xp_one > 0.0 && xp_sneak > 0.0);
+    rt.send_player_to_jail(faction, true, true);
+    rt.take_crime_events();
+    assert!(rt.serve_sentence());
+    assert!(!rt.serve_sentence(), "served once");
+    assert!(rt.sentence().is_none());
+    let events = rt.take_crime_events();
+    let [
+        CrimeEvent::Served {
+            days,
+            lost,
+            release,
+            ..
+        },
+    ] = events.as_slice()
+    else {
+        panic!("one release");
+    };
+    assert_eq!(*days, 3);
+    // Three days of seven clear eight of the eighteen skills.
+    assert_eq!(lost.len(), 8);
+    let released = release.expect("the marker is placed");
+    assert_eq!(released.door, d(doors::TOWN_INN_DOOR));
+    assert_eq!(released.destination, d(doors::TOWN_INN_DOOR));
+    for skill in ["onehanded", "sneak"] {
+        let was = if skill == "sneak" { xp_sneak } else { xp_one };
+        assert_eq!(
+            rt.skill_xp(skill) == 0.0,
+            lost.contains(&skill),
+            "{skill} {was}"
+        );
+    }
+    // The potions are back; the stolen sword stays with the stolen goods;
+    // the bounty is gone.
+    assert_eq!(rt.item_count(player, potion), 3);
+    assert_eq!(rt.item_count(player, sword), 0);
+    assert_eq!(rt.item_count(chest(STOLEN_CHEST), sword), 1);
+    assert_eq!(rt.crime_gold(faction).total(), 0);
+}
+
+#[test]
+fn a_bounty_of_seven_hundred_or_more_gets_a_week_and_clears_every_skill() {
+    let (mut rt, faction, _) = arrested();
+    let player = rt.player();
+    rt.mod_crime_gold(faction, 3500, true);
+    for skill in ["onehanded", "alchemy", "enchanting"] {
+        rt.advance_skill(player, skill, 20.0);
+    }
+    rt.send_player_to_jail(faction, true, true);
+    assert_eq!(rt.sentence().map(|s| s.days), Some(7));
+    rt.serve_sentence();
+    for skill in ["onehanded", "alchemy", "enchanting"] {
+        assert_eq!(rt.skill_xp(skill), 0.0, "{skill}");
+    }
+}
+
+#[test]
+fn leaving_the_jail_gives_the_bounty_back_with_the_escape_gold() {
+    let (mut rt, faction, [sword, potion, _]) = arrested();
+    let player = rt.player();
+    rt.send_player_to_jail(faction, true, true);
+    rt.take_crime_events();
+    assert!(rt.escape_jail());
+    assert!(!rt.escape_jail() && rt.sentence().is_none());
+    // 250 violent, 30 and the escape's 100 not.
+    assert_eq!(
+        rt.crime_gold(faction),
+        sky_runtime::crime::Bounty {
+            violent: 250,
+            nonviolent: 130
+        }
+    );
+    assert_eq!(
+        rt.take_crime_events(),
+        vec![CrimeEvent::Escaped { faction, gold: 100 }]
+    );
+    // Its things stay where the guards put them.
+    assert_eq!(rt.item_count(player, potion), 0);
+    assert_eq!(rt.item_count(chest(EVIDENCE_CHEST), potion), 3);
+    assert_eq!(rt.item_count(chest(STOLEN_CHEST), sword), 1);
+}
+
+/// A jail marker whose `XTEL` leads outdoors (modded): the player is
+/// never found in an interior it could be held in, so the sentence is
+/// served at once instead of waiting for a cell it never gets.
+#[test]
+fn a_jail_that_leads_outdoors_is_served_at_once() {
+    let (mut rt, _) = runtime();
+    let faction = GlobalFormId::new(1, OUTDOOR_FACTION & 0xFF_FFFF);
+    rt.mod_crime_gold(faction, 100, true);
+    rt.send_player_to_jail(faction, true, true);
+    assert!(rt.sentence().is_none(), "no sentence left waiting");
+    assert!(rt.jail_destination().is_none());
+    let events = rt.take_crime_events();
+    assert!(
+        matches!(events.as_slice(), [CrimeEvent::Served { .. }]),
+        "{events:?}"
+    );
+}
+
+#[test]
+fn a_jail_that_is_not_real_is_served_at_once() {
+    let (mut rt, faction, [_, potion, _]) = arrested();
+    let player = rt.player();
+    rt.send_player_to_jail(faction, true, false);
+    assert!(rt.sentence().is_none());
+    let events = rt.take_crime_events();
+    assert!(matches!(
+        events.as_slice(),
+        [CrimeEvent::Served { days: 3, .. }]
+    ));
+    assert_eq!(rt.item_count(player, potion), 3);
+}
+
+#[test]
+fn a_sentence_survives_a_save_and_a_hostile_one_is_refused() {
+    let (mut rt, faction, [_, potion, _]) = arrested();
+    rt.send_player_to_jail(faction, true, true);
+    rt.set_jail_cell(Some(d(doors::INN_FRONT_DOOR)));
+    let snap = rt.snapshot();
+    let want = snap.crime.sentence.clone().expect("saved");
+    assert_eq!(want.cell, Some(d(doors::INN_FRONT_DOOR)));
+    assert_eq!(want.check(), Ok(()));
+    let (mut fresh, _) = runtime();
+    fresh.restore(&snap);
+    assert_eq!(fresh.sentence(), Some(want.clone()));
+    // What it took is in the chest of the loaded game, and comes back.
+    assert!(fresh.serve_sentence());
+    assert_eq!(fresh.item_count(fresh.player(), potion), 3);
+    // A sentence a decoder would not accept is not served.
+    let mut hostile = want.clone();
+    hostile.days = 0;
+    assert!(hostile.check().is_err());
+    let mut snap2 = snap.clone();
+    snap2.crime.sentence = Some(hostile);
+    fresh.restore(&snap2);
+    assert!(fresh.sentence().is_none());
+    let mut twice = want;
+    twice.taken.push(twice.taken[0]);
+    assert!(twice.check().is_err());
+    // An older save has none.
+    let mut old = snap;
+    old.crime.sentence = None;
+    fresh.restore(&old);
+    assert!(fresh.sentence().is_none());
 }
 
 #[test]

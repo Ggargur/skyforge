@@ -109,6 +109,9 @@ pub const FLAMES_PROJECTILE: u32 = 0x1891;
 pub const PUSH_1: u32 = 0x1859;
 pub const PUSH_2: u32 = 0x185A;
 pub const PUSH_3: u32 = 0x185B;
+/// A stagger of magnitude 100 and nothing else (like Turn Undead's, the
+/// Stagger enchantment's): it staggers, it never throws down.
+pub const STAGGER_100: u32 = 0x1862;
 /// A lesser ward: 40 points, concentration on self.
 pub const LESSER_WARD: u32 = 0x185C;
 pub const WARD_STRENGTH: f32 = 40.0;
@@ -153,6 +156,12 @@ pub const FIREBOLT_DUAL: u32 = 0x18C0;
 pub const DUAL_SCALE: f32 = 1.5;
 /// [`FIREBOLT`] marked "no dual cast".
 pub const FIREBOLT_NO_DUAL: u32 = 0x1869;
+/// [`FIREBOLT`] whose effect is conditioned on `EffectWasDualCast == 1`
+/// (what the Impact perk's stagger asks).
+pub const FIREBOLT_IF_DUAL: u32 = 0x18C1;
+/// [`FIREBOLT`] whose effect is conditioned on its target
+/// `IsDualCasting == 1`.
+pub const FIREBOLT_AT_DUAL_CASTER: u32 = 0x18C2;
 pub const FLAME_RANGE: f32 = 600.0;
 
 pub const HOSTILE: u32 = 0x1;
@@ -604,6 +613,26 @@ pub fn magic_groups(script: Option<&[u8]>) -> Vec<u8> {
             &[effect(FIREBOLT_EFFECT, 25.0, 0, 0, &[])],
         ),
         spel(
+            FIREBOLT_IF_DUAL,
+            "FireboltIfDual",
+            Spit {
+                cost: 41,
+                charge_time: 0.5,
+                ..spit(1, 2)
+            },
+            &[effect(FIREBOLT_EFFECT, 5.0, 0, 60, &ctda(0, 1.0, 724, 0))],
+        ),
+        spel(
+            FIREBOLT_AT_DUAL_CASTER,
+            "FireboltAtDualCaster",
+            Spit {
+                cost: 41,
+                charge_time: 0.5,
+                ..spit(1, 2)
+            },
+            &[effect(FIREBOLT_EFFECT, 25.0, 0, 0, &ctda(0, 1.0, 627, 0))],
+        ),
+        spel(
             FIREBALL,
             "Fireball",
             Spit {
@@ -806,6 +835,15 @@ pub fn magic_groups(script: Option<&[u8]>) -> Vec<u8> {
             &[effect(PUSH_EFFECT, 1.5, 0, 0, &[])],
         ),
         spel(
+            STAGGER_100,
+            "StaggerOnly",
+            Spit {
+                kind: 11,
+                ..spit(1, 2)
+            },
+            &[effect(PUSH_EFFECT, 100.0, 0, 0, &[])],
+        ),
+        spel(
             LESSER_WARD,
             "WardLesser",
             spit(2, 0),
@@ -918,7 +956,8 @@ pub fn magic_groups(script: Option<&[u8]>) -> Vec<u8> {
     let dual = {
         let mut d = vec![0u8; 24];
         d[0..4].copy_from_slice(&DUAL_BOLT_PROJECTILE.to_le_bytes());
-        d[20..24].copy_from_slice(&2u32.to_le_bytes());
+        // Inherit the scale: the projectile and the hit art.
+        d[20..24].copy_from_slice(&3u32.to_le_bytes());
         record(
             b"DUAL",
             0,

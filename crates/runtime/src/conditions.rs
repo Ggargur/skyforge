@@ -446,6 +446,12 @@ impl Queries for StateQueries<'_> {
     fn is_blocking(&mut self, actor: GlobalFormId) -> bool {
         self.st.is_blocking(actor)
     }
+    fn is_dual_casting(&mut self, actor: GlobalFormId) -> bool {
+        self.st.is_dual_casting(actor)
+    }
+    fn effect_was_dual_cast(&mut self) -> bool {
+        self.st.effect_was_dual_cast()
+    }
     fn is_attack_type(&mut self, actor: GlobalFormId, keyword: GlobalFormId) -> Option<bool> {
         Some(self.st.attack_type(actor) == Some(keyword))
     }

@@ -494,6 +494,15 @@ fn hostile_magic_is_refused() {
     };
     let ok = with(on(vec![effect(1), effect(2)])).expect("fine");
     assert_eq!(ok.0.runtime.magic, on(vec![effect(1), effect(2)]));
+    // The effects that came from a dual cast come back, those that are not
+    // listed do not, and one named twice is refused.
+    let dual = |ids: Vec<u32>| MagicSnapshot {
+        dual_effects: ids,
+        ..on(vec![effect(1), effect(2)])
+    };
+    let ok = with(dual(vec![2, 77])).expect("fine");
+    assert_eq!(ok.0.runtime.magic.dual_effects, vec![2]);
+    assert!(matches!(with(dual(vec![2, 2])), Err(Error::Corrupt(_))));
     let change = |f: &dyn Fn(&mut ActiveEffect)| {
         let mut e = effect(1);
         f(&mut e);
@@ -588,6 +597,18 @@ fn hostile_crime_is_refused() {
         crimes: vec![crime(vec![gid(LEVER)])],
         resisting: vec![gid(0x900)],
         assaulted: vec![gid(LEVER)],
+        sentence: Some(sky_runtime::crime::Sentence {
+            faction: gid(0x900),
+            bounty: sky_runtime::crime::Bounty {
+                violent: 40,
+                nonviolent: 5,
+            },
+            days: 1,
+            cell: Some(gid(0x901)),
+            release: None,
+            chest: Some(gid(0x902)),
+            taken: vec![(gid(0x903), 2)],
+        }),
     };
     let ok = with(fine.clone()).expect("fine");
     assert_eq!(ok.0.runtime.crime, fine);
@@ -642,6 +663,23 @@ fn hostile_crime_is_refused() {
             },
         ),
     ] {
+        assert!(matches!(with(bad), Err(Error::Corrupt(_))), "{what}");
+    }
+    // A sentence of no days, of years, or with an item twice.
+    for (what, change) in [
+        ("no days", 0),
+        ("years", 1),
+        ("an item twice", 2),
+        ("a bounty too large", 3),
+    ] {
+        let mut bad = fine.clone();
+        let s = bad.sentence.as_mut().expect("a sentence");
+        match change {
+            0 => s.days = 0,
+            1 => s.days = 100_000,
+            2 => s.taken.push(s.taken[0]),
+            _ => s.bounty.violent = MAX_BOUNTY + 1,
+        }
         assert!(matches!(with(bad), Err(Error::Corrupt(_))), "{what}");
     }
 }

@@ -128,7 +128,8 @@ pub(crate) fn write_runtime(w: &mut Writer<'_>, s: &RuntimeSnapshot) {
             | u8::from(r.destroyed) << 2
             | u8::from(r.no_favor_allowed) << 3
             | u8::from(r.ignores_friendly_hits) << 4
-            | u8::from(r.dead) << 5);
+            | u8::from(r.dead) << 5
+            | u8::from(r.beheaded) << 6);
         w.u8(r.lock_level);
         w.i32(r.open_state);
         w.opt_form(r.crime_faction);
@@ -314,6 +315,7 @@ pub(crate) fn read_runtime(r: &mut Reader<'_>, vm: VmSnapshot) -> Result<Runtime
             ignores_friendly_hits: flags & 16 != 0,
             crime_faction,
             dead: flags & 32 != 0,
+            beheaded: flags & 64 != 0,
         }))
     })?;
     let created_refs = r.u32()?;

@@ -409,3 +409,43 @@ fn temporary_references_are_left_out_of_saves_and_deleted_ones_go() {
         .expect("placed");
     assert!(next.local_id() > kept.local_id().max(summon.local_id()));
 }
+
+/// A head cut off a corpse stays off: the flag is in the snapshot, the
+/// living are never beheaded, and a revived actor has its head back.
+#[test]
+fn a_beheaded_corpse_stays_beheaded() {
+    use common::social::*;
+    let world = common::social::world();
+    let (mut a, _) = runtime_over(world.clone());
+    a.start_new_game().expect("startup");
+    a.run_ops(1_000_000);
+    assert!(!a.is_beheaded(gid(GUARD)));
+    assert!(a.note_beheaded(gid(GUARD)));
+    assert!(!a.note_beheaded(gid(GUARD)), "once");
+    assert!(a.is_beheaded(gid(GUARD)));
+    assert!(!a.note_beheaded(gid(STATIC_REF)), "not an actor");
+    // Still alive: the save has nothing of it.
+    let snap = a.snapshot();
+    assert!(snap.refs.iter().all(|r| !r.beheaded));
+    let (mut b, _) = runtime_over(world.clone());
+    b.restore(&snap);
+    assert!(!b.is_beheaded(gid(GUARD)));
+    // Dead: the save keeps it.
+    assert!(a.kill_outright(gid(GUARD), None));
+    let (b, _, snap) = reload(&mut a, world);
+    assert!(b.is_dead(gid(GUARD)) && b.is_beheaded(gid(GUARD)));
+    assert_eq!(snap.refs.iter().filter(|r| r.beheaded).count(), 1);
+    assert!(!b.is_beheaded(gid(PAL)));
+    // Resurrected: its head is back.
+    call(&mut a, obj(GUARD, "Actor"), "Resurrect", vec![]);
+    assert!(!a.is_dead(gid(GUARD)) && !a.is_beheaded(gid(GUARD)));
+    // A hostile snapshot cannot behead the living.
+    let mut hostile = snap.clone();
+    for r in &mut hostile.refs {
+        r.dead = false;
+        r.beheaded = true;
+    }
+    let (mut c, _) = runtime_over(common::social::world());
+    c.restore(&hostile);
+    assert!(!c.is_beheaded(gid(GUARD)));
+}

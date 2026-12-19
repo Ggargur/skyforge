@@ -101,6 +101,10 @@ pub(crate) struct RefState {
     /// Dead now: it started dead, or a script killed it (`Kill`), and no
     /// script brought it back (`Resurrect`).
     pub dead: bool,
+    /// Dead, and its head was cut off (a killmove): the body is drawn
+    /// beheaded from then on, in whatever cell it is shown again, and in
+    /// a save. Cleared when it comes back to life.
+    pub beheaded: bool,
     /// `XLCN` else `XLRL`, each only when it is a location.
     pub editor_location: Option<GlobalFormId>,
     /// `XLRT`: location ref types.
@@ -148,6 +152,7 @@ impl RefState {
             crime_faction: None,
             starts_dead: false,
             dead: false,
+            beheaded: false,
             editor_location: None,
             ref_types: Vec::new(),
             linked: Vec::new(),
@@ -315,6 +320,8 @@ pub(crate) struct State {
     pub(crate) inventories: crate::inventory::Inventories,
     /// Spells and the effects on actors (`magic.rs`).
     pub(crate) magic: crate::magic::MagicData,
+    /// Living actors thrown to the ground ([`crate::ragdoll`]); not saved.
+    pub(crate) ragdoll: crate::ragdoll::RagdollData,
     /// Words of power, voice slots and recovery (`shouts.rs`).
     pub(crate) shouts: crate::shouts::ShoutData,
     /// Perk records and what the actors' perks come to (`perks.rs`).
@@ -411,6 +418,7 @@ impl State {
             flipped: Vec::new(),
             inventories: Default::default(),
             magic: Default::default(),
+            ragdoll: Default::default(),
             shouts: Default::default(),
             perks: Default::default(),
             crime: Default::default(),
@@ -790,6 +798,7 @@ impl State {
                 crime_faction: None,
                 starts_dead: info.signature.0 == *b"ACHR" && info.flags & FLAG_STARTS_DEAD != 0,
                 dead: info.signature.0 == *b"ACHR" && info.flags & FLAG_STARTS_DEAD != 0,
+                beheaded: false,
                 editor_location: None,
                 ref_types: p
                     .location_ref_types
@@ -853,6 +862,7 @@ impl State {
                 crime_faction: None,
                 starts_dead: false,
                 dead: false,
+                beheaded: false,
                 editor_location: None,
                 ref_types: Vec::new(),
                 linked: Vec::new(),

@@ -391,7 +391,9 @@ impl Table {
     }
 
     /// Draws the actor `id` dead or alive (its recipe's
-    /// [`ActorRecipe::dead`](sky_render::ActorRecipe::dead)): when that
+    /// [`ActorRecipe::dead`](sky_render::ActorRecipe::dead)); a living
+    /// actor thrown to the ground is drawn dead too, as the ragdoll it
+    /// falls as ([`Runtime::is_fallen`]): when that
     /// changes, a shown actor is taken out and the next
     /// [`Table::apply`] adds it again.
     fn set_dead(&mut self, id: GlobalFormId, dead: bool) {
@@ -431,6 +433,15 @@ impl Table {
             self.redrawn.insert(id.0);
         }
         true
+    }
+
+    /// Draws the actor `id` as the runtime has it: lying down (dead, or a
+    /// living actor thrown down as a ragdoll, [`Runtime::is_fallen`]) or
+    /// standing, and a corpse whose head was cut off (a killmove, in this
+    /// or an earlier session) beheaded ([`Runtime::note_beheaded`]).
+    fn set_body(&mut self, id: GlobalFormId, rt: &Runtime) {
+        self.set_dead(id, rt.is_fallen(id));
+        self.set_decapitated(id, rt.is_beheaded(id));
     }
 
     /// Forgets the cell's references, queueing the removal of what is
@@ -699,7 +710,7 @@ impl ScriptHost {
             }
         }
         if e.visual() {
-            self.table.set_dead(id, rt.is_dead(id));
+            self.table.set_body(id, rt);
             self.table.apply(id, !rt.is_disabled(id), rt.placement(id));
         }
     }
@@ -737,14 +748,17 @@ impl ScriptHost {
     /// Draws the actor `id` beheaded from now on (its head cut by a
     /// killmove): it is drawn again at the next frame. Whether it was
     /// shown whole until now.
-    /// TODO(unverified): not kept when its cell unloads (a save keeps
-    /// it with its corpse's ragdoll, [`sky_physics::HEAD_NODE`]).
+    /// The runtime keeps it ([`Runtime::note_beheaded`]): a cell shown
+    /// again, and a save, draw the corpse headless.
     pub fn behead(&mut self, id: GlobalFormId) -> bool {
+        if let Some(rt) = self.runtime.as_mut() {
+            rt.note_beheaded(id);
+        }
         if !self.table.set_decapitated(id, true) {
             return false;
         }
         if let Some(rt) = self.runtime.as_ref() {
-            self.table.set_dead(id, rt.is_dead(id));
+            self.table.set_body(id, rt);
             self.table.apply(id, !rt.is_disabled(id), rt.placement(id));
         }
         true
@@ -849,7 +863,7 @@ impl ScriptHost {
             for &id in &ids {
                 if self.table.entries.get(&id).is_some_and(Entry::visual) {
                     let visible = !rt.is_disabled(id);
-                    self.table.set_dead(id, rt.is_dead(id));
+                    self.table.set_body(id, rt);
                     self.table.apply(id, visible, rt.placement(id));
                 }
             }
@@ -1292,7 +1306,7 @@ impl ScriptHost {
             (Some(p), Some((pos, rot))) if p.position != pos || p.angle != rot
         );
         self.stats.load_corrections += usize::from(visible != static_visible || moved);
-        self.table.set_dead(id, rt.is_dead(id));
+        self.table.set_body(id, rt);
         self.table.apply(id, visible, placement);
     }
 
@@ -1347,7 +1361,7 @@ impl ScriptHost {
             {
                 let visible = !rt.is_disabled(id);
                 let placement = rt.placement(id);
-                self.table.set_dead(id, rt.is_dead(id));
+                self.table.set_body(id, rt);
                 if self.table.apply(id, visible, placement) {
                     self.stats.script_changes += 1;
                 }
