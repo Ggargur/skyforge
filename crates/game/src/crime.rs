@@ -21,9 +21,19 @@
 //!   ([`Law::loaded`]). The guard asks again later. Paid or served, the faction's actors
 //!   stop fighting the player; jail takes it through the faction's jail
 //!   marker into the jail cell, as a load door would ([`LawEvent::Jail`]).
-//!   TODO(unverified): jail takes no time, no skill progress and no
-//!   items; stolen goods are tracked ([`crate::items`]) but not taken
-//!   away.
+//! - Jail time ([`Law::serve`]): the runtime holds the sentence
+//!   ([`sky_runtime::crime::Sentence`]: days by the bounty, the things in
+//!   the evidence chest). Once the player has arrived in the cell the law
+//!   remembers it ([`Runtime::set_jail_cell`]); the player serves the
+//!   sentence by sleeping in a bed there ([`LawEvent::Released`]: the host
+//!   lets the days pass and puts the player at the jail marker), and
+//!   leaving the cell any other way for [`ESCAPE_AFTER`] seconds is an
+//!   escape: the bounty is back with the escape gold ([`LawEvent::Escaped`]).
+//!   A load starts the cell over: the first interior the loaded player is
+//!   in is the cell, unless the save knew it.
+//!   TODO(unverified): the original's guards open the cell door for the
+//!   player who has served; here the release is by the marker, and the
+//!   jail outfit (`JOUT`) is not worn.
 
 use sky_loadorder::GlobalFormId;
 use sky_runtime::Runtime;
@@ -40,6 +50,11 @@ pub const TRESPASS_WARNING: f32 = 10.0;
 /// Seconds an arrest waits for its dialogue to begin.
 pub const ARREST_WAIT: f32 = 5.0;
 
+/// Seconds out of the cell that make an escape (not a frame of a space
+/// still being entered).
+/// TODO(unverified): a stand-in for the original's rule.
+pub const ESCAPE_AFTER: f32 = 1.0;
+
 /// What the host is to do or say.
 #[derive(Debug, Clone, PartialEq)]
 pub enum LawEvent {
@@ -55,6 +70,15 @@ pub enum LawEvent {
         faction: GlobalFormId,
         marker: Option<GlobalFormId>,
         arrival: Option<sky_runtime::Teleport>,
+    },
+    /// The player served its sentence: `days` pass, the progress of the
+    /// skills in `lost` is gone, and it goes to `release` (the jail
+    /// marker, outside; none when the marker is not placed).
+    Released {
+        faction: GlobalFormId,
+        days: u32,
+        lost: Vec<&'static str>,
+        release: Option<sky_runtime::Teleport>,
     },
     /// For the HUD ([`CrimeTexts::text`]).
     Notice(Notice),
@@ -171,6 +195,11 @@ pub struct Law {
     door: Option<GlobalFormId>,
     /// The arrest that is on.
     arrest: Option<Arrest>,
+    /// The interior the player was in when it was jailed: the cell it is
+    /// held in is the first other one.
+    jailed_from: Option<Option<GlobalFormId>>,
+    /// Seconds out of the cell it is held in.
+    away: f32,
 }
 
 /// An arrest under way.
@@ -201,11 +230,44 @@ impl Law {
     }
 
     /// A save was loaded: the arrest and the trespass of the game left
-    /// behind are over, here and in the runtime.
+    /// behind are over, here and in the runtime (the sentence is the
+    /// save's).
     pub fn loaded(&mut self, rt: &mut Runtime) {
         *self = Law::default();
         rt.set_arresting(None);
         rt.set_trespassing(false);
+    }
+
+    /// One frame of the sentence the player serves: the cell it is held
+    /// in is known once it arrives, `asleep` (it lies on a bed) serves
+    /// it, and being out of the cell for [`ESCAPE_AFTER`] seconds is an
+    /// escape. The runtime's events come out of the next
+    /// [`Law::update`].
+    pub fn serve(&mut self, rt: &mut Runtime, cell: Option<GlobalFormId>, asleep: bool, dt: f32) {
+        let Some(s) = rt.sentence() else {
+            self.jailed_from = None;
+            self.away = 0.0;
+            return;
+        };
+        let Some(held) = s.cell else {
+            // Arrived: the first interior that is not the one it left.
+            if let Some(c) = cell.filter(|c| self.jailed_from != Some(Some(*c))) {
+                rt.set_jail_cell(Some(c));
+                self.away = 0.0;
+            }
+            return;
+        };
+        if cell == Some(held) {
+            self.away = 0.0;
+            if asleep {
+                rt.serve_sentence();
+            }
+        } else {
+            self.away += dt;
+            if self.away >= ESCAPE_AFTER {
+                rt.escape_jail();
+            }
+        }
     }
 
     /// One frame: `cell` is the interior the player is in (none
@@ -298,11 +360,44 @@ impl Law {
                     arrival,
                 } => {
                     combat.crime_settled(rt, faction);
+                    self.jailed_from = Some(self.cell);
+                    self.away = 0.0;
                     out.push(LawEvent::Jail {
                         faction,
                         marker,
                         arrival,
                     });
+                }
+                CrimeEvent::Served {
+                    faction,
+                    days,
+                    lost,
+                    release,
+                } => {
+                    combat.crime_settled(rt, faction);
+                    self.jailed_from = None;
+                    self.away = 0.0;
+                    out.push(LawEvent::Note(format!(
+                        "served {days} days for {:08x}; the progress of {} skills is lost",
+                        faction.local_id(),
+                        lost.len()
+                    )));
+                    out.push(LawEvent::Released {
+                        faction,
+                        days,
+                        lost,
+                        release,
+                    });
+                }
+                CrimeEvent::Escaped { faction, gold } => {
+                    self.jailed_from = None;
+                    self.away = 0.0;
+                    out.push(LawEvent::Notice(Notice::BountyAdded { faction, gold }));
+                    out.push(LawEvent::Note(format!(
+                        "escaped from the jail of {:08x}: {gold} more bounty (now {})",
+                        faction.local_id(),
+                        rt.crime_gold(faction).total()
+                    )));
                 }
                 CrimeEvent::Resisted { faction } => out.push(LawEvent::Note(format!(
                     "resisting arrest by {:08x}",

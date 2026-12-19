@@ -36,6 +36,7 @@ mod crafting;
 mod furniture;
 mod input;
 mod items;
+mod jail;
 mod saving;
 mod scene_host;
 mod scripting;
@@ -401,6 +402,9 @@ pub struct Session<A: AudioOut> {
     travel: Travel,
     /// A load door to go through this frame.
     teleport: Option<(Teleport, Instant)>,
+    /// A sentence served, to be carried out at the start of the next frame
+    /// ([`Session::release_from_jail`]).
+    released: Option<crate::combat::player_turn::Released>,
     trip: Option<TripLog>,
     grid_logged: bool,
     failures_logged_cells: usize,
@@ -756,6 +760,7 @@ impl<A: AudioOut> Session<A> {
             rig,
             travel,
             teleport: None,
+            released: None,
             trip: None,
             grid_logged: false,
             failures_logged_cells: 0,

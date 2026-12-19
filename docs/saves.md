@@ -49,7 +49,9 @@ dropped and reported.
   `MAGI`); shouts: the words of power learned and unlocked, the shout in
   each voice slot and the time each voice still needs (section `SHOU`);
 - crime: the player's bounty with each faction, the crimes and their
-  witnesses, the arrests it resists (section `CRIM`);
+  witnesses, the arrests it resists and the sentence it serves, with what
+  the guards put in the evidence chest for it (section `CRIM`, the sentence
+  appended at its end: a save from before it serves none);
 - barter: the game day each vendor chest was last filled (its restock
   counts from it) and the player's experience towards each skill's next
   level (section `BRTR`); a save without it keeps what each vendor chest

@@ -496,6 +496,10 @@ impl<A: AudioOut> Session<A> {
                         SpaceKey::Interior(c) => Some(c),
                         SpaceKey::Exterior(_) => None,
                     },
+                    asleep: self
+                        .furniture
+                        .seated
+                        .is_some_and(|s| s.pose.0 == sky_ai::furniture::MarkerUse::Sleep),
                     meet_ref: self.act_target.actor,
                     meet_distance: self.act_target.distance,
                 },
@@ -631,6 +635,9 @@ impl<A: AudioOut> Session<A> {
         self.talk_request = self.talk_request.or(o.talk);
         if let Some(t) = o.jail {
             self.teleport = Some((t, Instant::now()));
+        }
+        if let Some(r) = o.released {
+            self.released = Some(r);
         }
         let fresh = o.notices;
         // "5 bounty added to Whiterun": the faction's name, not its editor

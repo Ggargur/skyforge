@@ -102,6 +102,8 @@ pub struct CombatFrame<'a, 'w> {
     pub forward: Vec3,
     /// The interior the player is in (none outdoors), for the law.
     pub cell: Option<GlobalFormId>,
+    /// The player lies on a bed (it serves its sentence there).
+    pub asleep: bool,
     /// `--meet-ref`: the one actor the smoke-run acts are about.
     pub meet_ref: Option<GlobalFormId>,
     /// How far from an actor [`Act::Meet`] puts the player.
@@ -143,6 +145,15 @@ pub struct CameraMove {
     pub pitch: f32,
 }
 
+/// A sentence served: the host lets the days pass, shows the skills that
+/// lost their progress and puts the player at the jail marker.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Released {
+    pub days: u32,
+    pub lost: Vec<&'static str>,
+    pub to: Option<Teleport>,
+}
+
 /// What a turn did, for the caller to show and to do.
 #[derive(Debug, Default, Clone, PartialEq)]
 pub struct PlayerTurnOutcome {
@@ -174,6 +185,8 @@ pub struct PlayerTurnOutcome {
     pub talk: Option<GlobalFormId>,
     /// The player goes to jail through this.
     pub jail: Option<Teleport>,
+    /// The player served its sentence.
+    pub released: Option<Released>,
     /// Bounty changes the HUD announces, in order.
     pub notices: Vec<Notice>,
     /// The death is over: load the last save.
@@ -760,10 +773,23 @@ fn meet(f: &mut CombatFrame<'_, '_>, eye: &mut Vec3, out: &mut PlayerTurnOutcome
 
 /// The law: trespass, alarms, arrests.
 fn law(f: &mut CombatFrame<'_, '_>, out: &mut PlayerTurnOutcome) {
+    f.turn.law.serve(f.rt, f.cell, f.asleep, f.dt);
     for e in f.turn.law.update(f.rt, &mut f.driver.combat, f.cell, f.dt) {
         match e {
             LawEvent::Note(text) => eprintln!("crime: {text}"),
             LawEvent::Notice(n) => out.notices.push(n),
+            LawEvent::Released {
+                faction: _,
+                days,
+                lost,
+                release,
+            } => {
+                out.released = Some(Released {
+                    days,
+                    lost,
+                    to: release,
+                });
+            }
             LawEvent::Arrest { guard, faction } => {
                 eprintln!(
                     "crime: guard {:08x} of {:08x} asks for the arrest (bounty {})",
