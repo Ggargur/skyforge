@@ -211,6 +211,9 @@ across spaces if needed.
 - The ambient lines' timers, who said hello and the lines being said
   (they start again from the actors around after a load), and the line a
   scene waits on (it is said again).
+- Who is thrown down by a push ([Magic](magic.md#ragdoll-pushes)):
+  a save is made with them standing where their ragdoll lies (their
+  ragdoll is left out), and they are up after a load.
 - The menus, the conversation, an arrest under way and the favourites: a
   load closes them.
 - How old an AI memory is. A memory not taken yet (an actor of the save the

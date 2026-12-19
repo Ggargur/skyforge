@@ -233,9 +233,97 @@ fn a_dual_cast_is_stronger_costs_more_and_flies_as_its_dual_data_says() {
     // projectile, not the explosion).
     assert_eq!(dual.effects[0].def.projectile_scale, mx::DUAL_SCALE);
     assert_eq!(dual.effects[0].def.explosion_scale, 1.0);
+    // The hit art too (the data names it), the plain cast's stays at 1.
+    assert_eq!(dual.effects[0].def.hit_art_scale, mx::DUAL_SCALE);
+    assert_eq!(bolt.effects[0].def.hit_art_scale, 1.0);
     // The variant is kept: asking again gives the same one.
     let again = rt.dual_cast_item(player, &bolt).expect("a dual cast");
     assert!(Arc::ptr_eq(&dual, &again));
+}
+
+/// `EffectWasDualCast` holds for the effects of a dual cast, at once and
+/// as the conditions are checked again, and across a save; `IsDualCasting`
+/// holds for the subject while the game says it dual casts.
+#[test]
+fn the_dual_cast_conditions_follow_the_cast() {
+    let (mut rt, _) = booted();
+    let (player, npc) = (rt.player(), gid(GUARD));
+    rt.add_perk(player, pk(px::DESTRUCTION_DUAL_CASTING));
+    let plain = rt.magic_item(pk(mx::FIREBOLT_IF_DUAL)).expect("spell");
+    let dual = rt.dual_cast_item(player, &plain).expect("a dual cast");
+    let cast = |rt: &mut Runtime, item: &Arc<sky_runtime::magic::MagicItem>| {
+        rt.apply_magic(sky_runtime::magic::Cast {
+            item,
+            target: npc,
+            caster: Some(player),
+            seconds: None,
+            splash: false,
+        })
+    };
+    // The one-handed cast is kept off; the dual cast lands.
+    assert_eq!(cast(&mut rt, &plain).kept_off, 1);
+    assert!(rt.active_effects(npc).is_empty());
+    assert_eq!(cast(&mut rt, &dual).kept_off, 0);
+    assert_eq!(rt.active_effects(npc).len(), 1);
+    // Its conditions are checked again as time passes: the effect stays
+    // (it remembers where it came from) ...
+    for _ in 0..3 {
+        rt.tick_magic(sky_runtime::magic::CONDITION_RECHECK + 0.01);
+    }
+    assert_eq!(rt.active_effects(npc).len(), 1, "still there");
+    // ... and so after a save: the copy checks it again and keeps it.
+    let snap = rt.snapshot();
+    assert_eq!(snap.magic.dual_effects.len(), 1);
+    let (mut fresh, _) = booted();
+    fresh.restore(&snap);
+    assert_eq!(fresh.active_effects(npc).len(), 1);
+    for _ in 0..3 {
+        fresh.tick_magic(sky_runtime::magic::CONDITION_RECHECK + 0.01);
+    }
+    assert_eq!(fresh.active_effects(npc).len(), 1, "kept after the load");
+    // A save without the list (an older build's) loses the cast: the
+    // checks end the effect, as for any effect whose conditions fail.
+    let mut old = snap.clone();
+    old.magic.dual_effects.clear();
+    let (mut older, _) = booted();
+    older.restore(&old);
+    for _ in 0..3 {
+        older.tick_magic(sky_runtime::magic::CONDITION_RECHECK + 0.01);
+    }
+    assert!(older.active_effects(npc).is_empty());
+    // Dispelled, it is forgotten.
+    assert!(rt.dispel_spell(npc, pk(mx::FIREBOLT_IF_DUAL)));
+    assert!(rt.snapshot().magic.dual_effects.is_empty());
+    // IsDualCasting is the subject's while the game says so, and no one
+    // is held as casting once dead.
+    let at = rt
+        .magic_item(pk(mx::FIREBOLT_AT_DUAL_CASTER))
+        .expect("spell");
+    let at_npc = |rt: &mut Runtime| {
+        rt.apply_magic(sky_runtime::magic::Cast {
+            item: &at,
+            target: npc,
+            caster: Some(player),
+            seconds: None,
+            splash: false,
+        })
+        .kept_off
+    };
+    assert_eq!(at_npc(&mut rt), 1, "not casting");
+    rt.set_dual_casting(npc, true);
+    assert!(rt.is_dual_casting(npc));
+    assert_eq!(at_npc(&mut rt), 0, "casting with both hands");
+    rt.set_dual_casting(npc, false);
+    assert_eq!(at_npc(&mut rt), 1);
+    rt.set_dual_casting(npc, true);
+    call(
+        &mut rt,
+        obj(npc, "Actor"),
+        "Kill",
+        vec![form_value(player, "Actor")],
+    );
+    rt.set_dual_casting(npc, true);
+    assert!(!rt.is_dual_casting(npc), "the dead cast nothing");
 }
 
 #[test]

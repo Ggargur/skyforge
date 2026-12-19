@@ -1494,3 +1494,154 @@ fn a_save_with_two_summons_of_a_caster_brings_back_both() {
     assert_eq!(a.ai.driver.combat.summons().len(), 2);
     assert!(a.ai.driver.combat.take_dismissed().is_empty());
 }
+
+// ------------------------------------------------------------- ragdolls
+
+/// She fights the player, and a strong push lands.
+fn thrown_down() -> Game {
+    let mut g = Game::with(10.0, records_armed());
+    g.until(|g| g.running());
+    let rt = g.host.runtime_mut().expect("runtime");
+    let player = rt.player();
+    rt.set_combat_target(gid(ACTOR), Some(player));
+    g.frame();
+    g.frame();
+    let rt = g.host.runtime_mut().expect("runtime");
+    rt.push_actor_away(player, gid(ACTOR), 15.0);
+    for _ in 0..10 {
+        g.frame();
+        if g.fallen() {
+            break;
+        }
+    }
+    g
+}
+
+impl Game {
+    fn fallen(&self) -> bool {
+        self.host
+            .runtime()
+            .is_some_and(|rt| rt.is_ragdolled(gid(ACTOR)))
+    }
+}
+
+#[test]
+fn thrown_down_she_stops_lies_as_a_ragdoll_and_gets_up_to_fight_again() {
+    let mut g = thrown_down();
+    assert!(g.fallen(), "a strong push throws her down");
+    g.frame();
+    assert!(!g.running(), "the AI does not run her while she lies");
+    assert_eq!(drawn_dead(&g.scene), Some(true), "drawn as a ragdoll");
+    let player = g.host.runtime().expect("runtime").player();
+    assert_eq!(
+        g.host.runtime().expect("runtime").combat_target(gid(ACTOR)),
+        None,
+        "she fights nobody while she lies"
+    );
+    // No collision here to make her ragdoll: she gets up after waiting.
+    let at = g.position().expect("placed");
+    g.until(|g| g.running());
+    assert!(!g.fallen());
+    assert_eq!(g.position(), Some(at), "she gets up where she lay");
+    g.frame();
+    assert_eq!(drawn_dead(&g.scene), Some(false), "drawn standing again");
+    let fighter = g.ai.driver.combat.fighter(gid(ACTOR)).expect("fighter");
+    assert_eq!(fighter.target, Some(player), "back at her foe");
+}
+
+#[test]
+fn killed_while_down_she_stays_a_corpse() {
+    let mut g = thrown_down();
+    assert!(g.fallen());
+    g.script("Kill", vec![Value::None]);
+    for _ in 0..80 {
+        g.frame();
+    }
+    assert!(!g.fallen(), "the dead are not down, they are dead");
+    assert!(!g.running(), "she does not get up");
+    assert_eq!(drawn_dead(&g.scene), Some(true));
+}
+
+#[test]
+fn a_cell_that_goes_while_she_lies_lets_the_runtime_forget_her_fall() {
+    let mut g = thrown_down();
+    assert!(g.fallen());
+    g.go_to_town();
+    for _ in 0..80 {
+        g.frame();
+    }
+    assert!(!g.fallen());
+}
+
+fn lying_body(node: u32, at: Vec3) -> sky_physics::RagdollBodyState {
+    sky_physics::RagdollBodyState {
+        node,
+        position: at,
+        rotation: glam::Quat::IDENTITY,
+        velocity: Vec3::ZERO,
+        spin: Vec3::ZERO,
+    }
+}
+
+/// A ragdoll left for an actor that got up on the frame of the save is not
+/// kept (it would be applied to a standing one); a dead one's is.
+#[test]
+fn a_living_actors_ragdoll_is_left_out_of_a_save_a_dead_ones_is_kept() {
+    let mut g = Game::with(10.0, records_armed());
+    g.until(|g| g.running());
+    let lying = || {
+        vec![sky_physics::RagdollState {
+            key: gid(ACTOR).0,
+            bodies: vec![lying_body(1, Vec3::new(400.0, 200.0, 6.0))],
+            asleep: true,
+        }]
+    };
+    let mut world = sky_game::saves::world_state(Some(&g.ai), None);
+    world.ragdolls = lying();
+    let (save, _) = sky_game::saves::capture(&mut g.host, None, world, "test").expect("running");
+    assert!(save.world.ragdolls.is_empty(), "she is up");
+    g.script("Kill", vec![Value::None]);
+    for _ in 0..10 {
+        g.frame();
+    }
+    let mut world = sky_game::saves::world_state(Some(&g.ai), None);
+    world.ragdolls = lying();
+    let (save, _) = sky_game::saves::capture(&mut g.host, None, world, "test").expect("running");
+    assert_eq!(save.world.ragdolls.len(), 1, "her corpse keeps its ragdoll");
+}
+
+/// Who is down is not saved: she is saved standing where her ragdoll
+/// lies, with no ragdoll kept for a living actor, and comes back running
+/// there.
+#[test]
+fn saved_while_down_she_comes_back_standing_where_she_lay() {
+    let mut g = thrown_down();
+    assert!(g.fallen());
+    let mut world = sky_game::saves::world_state(Some(&g.ai), None);
+    world.ragdolls = vec![sky_physics::RagdollState {
+        key: gid(ACTOR).0,
+        bodies: vec![
+            lying_body(1, Vec3::new(400.0, 200.0, 40.0)),
+            lying_body(2, Vec3::new(430.0, 200.0, 6.0)),
+        ],
+        asleep: true,
+    }];
+    let lay = g.position();
+    let (mut save, _) =
+        sky_game::saves::capture(&mut g.host, None, world, "test").expect("running");
+    assert!(save.world.ragdolls.is_empty(), "no ragdoll for the living");
+    assert_eq!(g.position(), lay, "the live runtime is not moved");
+    assert!(g.fallen(), "and she is still down");
+    save.runtime.vm = Default::default();
+    let bytes = sky_save::write(&save, g.world.load_order());
+    let save = sky_save::read(&bytes, g.world.load_order())
+        .expect("reads")
+        .0;
+    assert!(save.world.ragdolls.is_empty());
+    g.load(save);
+    assert!(!g.fallen(), "nobody is down after a load");
+    assert_eq!(g.position(), Some(Vec3::new(400.0, 200.0, 6.0)));
+    g.until(|g| g.running());
+    assert_eq!(drawn_dead(&g.scene), Some(false));
+    assert!(!g.fallen());
+}

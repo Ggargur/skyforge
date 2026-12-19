@@ -234,6 +234,7 @@ fn full_save() -> SaveGame {
         hands: vec![(f(1), [Some(f(16)), None])],
         charges: vec![(f(1), f(17), 20.0)],
         poisons: vec![(f(1), f(18))],
+        dual_effects: vec![1],
     };
     // `SHOU`
     rt.shouts = sky_runtime::shouts::ShoutSnapshot {
@@ -436,7 +437,7 @@ fn the_full_save_reads_back_whole() {
 }
 
 /// (header length, header fingerprint, body length, body fingerprint)
-const GOLDEN: (usize, u64, usize, u64) = (76, 0x8df3_55d0_7578_60a8, 1084, 0x6521_ff0d_b5d9_f369);
+const GOLDEN: (usize, u64, usize, u64) = (76, 0x8df3_55d0_7578_60a8, 1086, 0xfc81_960c_568b_9199);
 
 // --------------------------------------------------- the table itself
 

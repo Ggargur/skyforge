@@ -1013,8 +1013,19 @@ impl State {
             taken,
         };
         self.crime.jail_destination = None;
-        if real && arrival.is_some() {
-            self.crime.jail_destination = arrival.and_then(|a| self.parent_cell(a.destination));
+        // The cell the marker leads to; one outdoors (a modded jail) is
+        // never the interior the player is found in, so the sentence
+        // could not be served nor escaped: it is served at once, as at a
+        // jail that leads nowhere.
+        let destination = arrival.and_then(|a| self.parent_cell(a.destination));
+        let outdoors = destination.is_some_and(|c| {
+            matches!(
+                self.world.cell_space(c),
+                Some(sky_world::CellSpace::Exterior { .. })
+            )
+        });
+        if real && arrival.is_some() && !outdoors {
+            self.crime.jail_destination = destination;
             self.crime.sentence = Some(sentence);
             self.push_crime_event(CrimeEvent::Jailed {
                 faction,

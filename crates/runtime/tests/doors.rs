@@ -55,8 +55,25 @@ fn watch_plugin() -> Vec<u8> {
             Some(EVIDENCE_CHEST),
         ),
     ));
+    // A modded one whose jail marker is the inn's front door: its `XTEL`
+    // leads outdoors, into the town.
+    f.extend(group(
+        *b"FACT",
+        0,
+        &sky_world::perk_fixture::crime_faction_with(
+            OUTDOOR_FACTION,
+            "CrimeFactionOutdoors",
+            0,
+            Some(doors::INN_FRONT_DOOR),
+            Some(STOLEN_CHEST),
+            Some(EVIDENCE_CHEST),
+        ),
+    ));
     f
 }
+
+/// The crime faction whose jail leads outdoors.
+const OUTDOOR_FACTION: u32 = 0x0100_0B01;
 
 /// `Watch.esp`'s crime faction.
 const WATCH_FACTION: u32 = 0x0100_0B00;
@@ -328,6 +345,24 @@ fn leaving_the_jail_gives_the_bounty_back_with_the_escape_gold() {
     assert_eq!(rt.item_count(player, potion), 0);
     assert_eq!(rt.item_count(chest(EVIDENCE_CHEST), potion), 3);
     assert_eq!(rt.item_count(chest(STOLEN_CHEST), sword), 1);
+}
+
+/// A jail marker whose `XTEL` leads outdoors (modded): the player is
+/// never found in an interior it could be held in, so the sentence is
+/// served at once instead of waiting for a cell it never gets.
+#[test]
+fn a_jail_that_leads_outdoors_is_served_at_once() {
+    let (mut rt, _) = runtime();
+    let faction = GlobalFormId::new(1, OUTDOOR_FACTION & 0xFF_FFFF);
+    rt.mod_crime_gold(faction, 100, true);
+    rt.send_player_to_jail(faction, true, true);
+    assert!(rt.sentence().is_none(), "no sentence left waiting");
+    assert!(rt.jail_destination().is_none());
+    let events = rt.take_crime_events();
+    assert!(
+        matches!(events.as_slice(), [CrimeEvent::Served { .. }]),
+        "{events:?}"
+    );
 }
 
 #[test]

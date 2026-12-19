@@ -206,6 +206,9 @@ impl<A: AudioOut> Session<A> {
         self.prepared_talk = None;
         self.acts.clear();
         self.turn.save_loading();
+        // A release decided on the frame of the load is of the game left
+        // behind: it must not pass days over, nor move, the loaded one.
+        self.released = None;
         // The blood and sprays of the game left behind go.
         self.hit_effects.clear();
         self.screen_blood.blood.clear();

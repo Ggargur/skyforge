@@ -391,7 +391,9 @@ impl Table {
     }
 
     /// Draws the actor `id` dead or alive (its recipe's
-    /// [`ActorRecipe::dead`](sky_render::ActorRecipe::dead)): when that
+    /// [`ActorRecipe::dead`](sky_render::ActorRecipe::dead)); a living
+    /// actor thrown to the ground is drawn dead too, as the ragdoll it
+    /// falls as ([`Runtime::is_fallen`]): when that
     /// changes, a shown actor is taken out and the next
     /// [`Table::apply`] adds it again.
     fn set_dead(&mut self, id: GlobalFormId, dead: bool) {
@@ -433,12 +435,12 @@ impl Table {
         true
     }
 
-    /// Draws the actor `id` as the runtime has it: dead or alive, and a
-    /// corpse whose head was cut off (a killmove, in this or an earlier
-    /// session) beheaded ([`Runtime::note_beheaded`]).
+    /// Draws the actor `id` as the runtime has it: lying down (dead, or a
+    /// living actor thrown down as a ragdoll, [`Runtime::is_fallen`]) or
+    /// standing, and a corpse whose head was cut off (a killmove, in this
+    /// or an earlier session) beheaded ([`Runtime::note_beheaded`]).
     fn set_body(&mut self, id: GlobalFormId, rt: &Runtime) {
-        let dead = rt.is_dead(id);
-        self.set_dead(id, dead);
+        self.set_dead(id, rt.is_fallen(id));
         self.set_decapitated(id, rt.is_beheaded(id));
     }
 

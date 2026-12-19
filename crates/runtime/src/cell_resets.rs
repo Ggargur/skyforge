@@ -203,6 +203,7 @@ impl State {
         self.actors.states.remove(&id);
         self.actors.values.remove(&id);
         self.magic.forget_actor(id);
+        self.ragdoll.forget_actor(id);
     }
 
     /// `id` is in a cell that reset: what comes back (see the module

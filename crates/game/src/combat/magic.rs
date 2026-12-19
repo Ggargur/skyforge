@@ -32,9 +32,13 @@
 //! out, like their arrows), and so does a poison put on it, once.
 //!
 //! A ward that breaks ([`MagicEvent::WardBroken`]) ends the cast of the
-//! hand that held it. A stagger effect staggers by its magnitude; a push
-//! (`PushActorAway`) slides its target away ([`PUSH_SPEED`]). Summons
-//! are [`super::summon`]'s, shouts [`super::shout`]'s.
+//! hand that held it. A stagger effect staggers by its magnitude, however
+//! large (the masters give magnitudes of 1 to 100 to effects that only
+//! stagger); a push (`PushActorAway`) slides its target away
+//! ([`PUSH_SPEED`]), or, a hard one ([`RAGDOLL_PUSH`]), throws it to the
+//! ground as a ragdoll ([`Knockdown`]: the live AI makes it,
+//! [`crate::live`]). Summons are [`super::summon`]'s, shouts
+//! [`super::shout`]'s.
 //!
 //! The spells play their `MGEF` sounds: the release sound as a spell
 //! goes and the hit sound on whom it reaches. An NPC's graph is started
@@ -54,11 +58,12 @@
 //! TODO(unverified): [`TOUCH_REACH`], the width of a stream
 //! ([`STREAM_RADIUS`]), the default ranges, how long an NPC keeps a
 //! concentration spell up, when it prefers a spell to its weapon, and how
-//! far a push of a given force slides (the original ragdolls one pushed
-//! hard). Areas and cones do not check for walls between. A cloak
+//! far a push of a given force slides, the forces that throw an actor
+//! down and how long it lies. Areas and cones do not check for walls between. A cloak
 //! reaches those near once a second. A cone's `PROJ` spread (degrees,
 //! 8 to 20 in the masters) is taken as half its angle.
 
+use std::collections::HashSet;
 use std::sync::Arc;
 
 use sky_records::magic::{casting, delivery, sound_type, spell_type};
@@ -93,11 +98,28 @@ pub const SUMMON_BACK_OFF: f32 = 40.0;
 pub const PUSH_SPEED: f32 = 60.0;
 /// Units a second upward a push of force 1 gives.
 pub const PUSH_LIFT: f32 = 15.0;
+/// The force of a push (`PushActorAway`) from which its target is thrown
+/// to the ground as a ragdoll instead of sliding: Unrelenting Force's
+/// last word pushes with 15. TODO(unverified): the original's threshold
+/// (and how an actor's size and weight count) is not public.
+pub const RAGDOLL_PUSH: f32 = 5.0;
 /// A cone `PROJ`.
 const PROJ_CONE: u16 = 0x10;
 /// The spread (degrees) of a cone whose `PROJ` names none: the vanilla
 /// shouts' cones spread 8 to 20, Unrelenting Force's 15 and 10.
 pub const DEFAULT_CONE: f32 = 15.0;
+
+/// Whether a push of `force` throws its target to the ground.
+pub fn push_throws_down(force: f32) -> bool {
+    force.is_finite() && force >= RAGDOLL_PUSH
+}
+
+/// The velocity (game units a second) a push of `force` from `from` gives
+/// whoever is at `to`: away along the ground, and up.
+pub fn push_velocity(from: Vec3, to: Vec3, force: f32) -> Vec3 {
+    let away = (to - from).truncate().normalize_or(Vec2::X);
+    (away * force * PUSH_SPEED).extend(force * PUSH_LIFT)
+}
 
 /// Half the angle (radians) of a cone of `spread` degrees.
 pub fn cone_half_angle(spread: f32) -> f32 {
@@ -175,6 +197,9 @@ struct NpcCast {
     time: f32,
     /// A shout: the shout and the words it shouts.
     shout: Option<(GlobalFormId, usize)>,
+    /// Cast with both hands ([`Runtime::dual_cast_item`]): `item` is the
+    /// dual cast.
+    dual: bool,
 }
 
 /// What an NPC can cast in a fight.
@@ -266,8 +291,12 @@ pub(super) struct Spells {
     pub(super) shout_events: Vec<(GlobalFormId, &'static str)>,
     /// Pushes to give the actors at the next think (it moves them).
     pub(super) knocks: Vec<(GlobalFormId, Vec3)>,
+    /// Who the runtime holds as dual casting ([`Runtime::set_dual_casting`]).
+    dual_on: HashSet<GlobalFormId>,
     /// A push on the player, for the host.
     pub(super) player_knock: Option<Vec3>,
+    /// Actors thrown to the ground, for the host ([`Combat::take_knockdowns`]).
+    pub(super) knockdowns: Vec<Knockdown>,
     /// Summons for the host to bring ([`Combat::take_summons`]).
     pub(super) summons: Vec<Summon>,
     /// Where each caster's target-location spell landed this frame.
@@ -276,6 +305,18 @@ pub(super) struct Spells {
 
 /// Events and pushes kept at most until taken.
 const MAX_PENDING: usize = 256;
+
+/// An actor a spell or a shout throws to the ground: the host makes it
+/// a ragdoll pushed at `velocity` (game units a second) and has it get up
+/// later. For an actor that already lies thrown down it is one more shove
+/// of its ragdoll.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Knockdown {
+    pub actor: GlobalFormId,
+    pub velocity: Vec3,
+    /// Whom it fought: it goes back at them once up.
+    pub foe: Option<GlobalFormId>,
+}
 
 /// A creature a summon effect brings for its caster.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -301,8 +342,11 @@ impl Spells {
         self.books.clear();
         self.shout_events.clear();
         self.knocks.clear();
+        self.knockdowns.clear();
         self.player_knock = None;
         self.summons.clear();
+        // `dual_on` stays: the next frame tells the runtime that nobody
+        // casts now ([`Combat::sync_dual`]).
     }
 
     /// `actor` owes its graph `event`.
@@ -317,6 +361,7 @@ impl Spells {
     pub(super) fn forget(&mut self, actor: GlobalFormId) {
         self.books.remove(&actor);
         self.npc.remove(&actor);
+        // The runtime is told at the next frame ([`Combat::sync_dual`]).
     }
 
     /// `actor` stops casting (paralysed, staggered).
@@ -413,6 +458,7 @@ impl Spells {
                     heal: false,
                     time: super::shout::NPC_SHOUT_AIM,
                     shout: Some((s.shout, s.words)),
+                    dual: false,
                 },
             );
             self.owe(id, "shoutStart");
@@ -442,9 +488,24 @@ impl Spells {
                 })
                 .map(|(item, purse)| (Arc::clone(item), *purse, false))
         };
-        let Some((item, purse, heal)) = choice else {
+        let Some((mut item, purse, heal)) = choice else {
             return false;
         };
+        // An NPC whose perks allow it casts a spell with both hands, for
+        // what that costs, when it can pay (a staff, a scroll and its own
+        // healing are not).
+        // TODO(unverified): that it always does when it can; the
+        // original's rule for when an NPC dual casts is not public.
+        let mut dual = false;
+        if !heal
+            && purse == Purse::Magicka
+            && let Some(d) = rt
+                .dual_cast_item(id, &item)
+                .filter(|d| affordable(d, Purse::Magicka))
+        {
+            item = d;
+            dual = true;
+        }
         let time = if item.concentration() {
             rng.range(NPC_STREAM.0, NPC_STREAM.1)
         } else if item.charge_time > 0.0 {
@@ -460,12 +521,22 @@ impl Spells {
                 heal,
                 time,
                 shout: None,
+                dual,
             },
         );
-        // NPCs cast with the right hand.
-        self.owe(id, cast_start_event(&self.npc[&id].item, false));
+        // NPCs cast with the right hand, and a dual cast with the left
+        // too.
+        for &left in cast_hands(dual) {
+            self.owe(id, cast_start_event(&self.npc[&id].item, left));
+        }
         true
     }
+}
+
+/// The hands an NPC casts with, as `left`: the right, and for a dual cast
+/// the left too.
+fn cast_hands(dual: bool) -> &'static [bool] {
+    if dual { &[false, true] } else { &[false] }
 }
 
 /// The event that starts casting `item` in a human graph's hand (the
@@ -518,8 +589,12 @@ impl Combat {
     }
 
     /// The NPCs casting and what (shouts included).
-    pub fn npc_casts(&self) -> impl Iterator<Item = (GlobalFormId, &MagicItem)> + '_ {
-        self.spells.npc.iter().map(|(&id, c)| (id, &*c.item))
+    /// With whether each casts with both hands.
+    pub fn npc_casts(&self) -> impl Iterator<Item = (GlobalFormId, &MagicItem, bool)> + '_ {
+        self.spells
+            .npc
+            .iter()
+            .map(|(&id, c)| (id, &*c.item, c.dual))
     }
 
     /// The spell the player charges or keeps up in a hand.
@@ -975,6 +1050,9 @@ impl Combat {
                     "MRh_SpellRelease_Event"
                 },
             );
+            if c.dual {
+                self.spells.owe(id, "MLh_SpellRelease_Event");
+            }
         }
         let pause = self.rng.range(ATTACK_PAUSE.0, ATTACK_PAUSE.1);
         if let Some(f) = self.fighters.get_mut(&id)
@@ -1098,10 +1176,59 @@ impl Combat {
         self.player_spells(ai, scales, rt, player.1, collision, dt);
         self.player_shout_tick(ai, scales, rt, player.1, collision, dt);
         self.npc_spells(ai, scales, rt, player, collision, dt);
+        self.sync_dual(rt);
+    }
+
+    /// Tells the runtime who casts with both hands now (`IsDualCasting`):
+    /// an NPC with a dual cast under way and the player charging or
+    /// holding one; those it held before and no longer do are told
+    /// they do not.
+    fn sync_dual(&mut self, rt: &mut Runtime) {
+        if self.spells.dual_on.is_empty()
+            && self.spells.npc.is_empty()
+            && self.spells.player.iter().all(Option::is_none)
+        {
+            return;
+        }
+        let mut now: HashSet<GlobalFormId> = self
+            .spells
+            .npc
+            .iter()
+            .filter(|(_, c)| c.dual)
+            .map(|(&id, _)| id)
+            .collect();
+        if self.player_dual(rt).is_some() {
+            now.insert(rt.player());
+        }
+        for &gone in self.spells.dual_on.difference(&now) {
+            rt.set_dual_casting(gone, false);
+        }
+        for &id in &now {
+            rt.set_dual_casting(id, true);
+        }
+        self.spells.dual_on = now;
+    }
+
+    /// The place of `id`: the player's, a running actor's, or where the
+    /// runtime has it.
+    fn place_of(
+        ai: &Ai,
+        rt: &Runtime,
+        player: (GlobalFormId, Vec3),
+        id: GlobalFormId,
+    ) -> Option<Vec3> {
+        if id == player.0 {
+            Some(player.1)
+        } else {
+            ai.actor(id)
+                .map(|a| a.feet())
+                .or_else(|| rt.position(id).map(Vec3::from))
+        }
     }
 
     /// `source` pushes `target` away with `force` (`PushActorAway`): it
-    /// slides off, staggered (see [`PUSH_SPEED`]).
+    /// slides off, staggered (see [`PUSH_SPEED`]); a strong push throws it
+    /// to the ground ([`RAGDOLL_PUSH`]).
     fn push(
         &mut self,
         ai: &Ai,
@@ -1114,20 +1241,13 @@ impl Combat {
         if rt.is_dead(target) || self.spells.knocks.len() >= MAX_PENDING {
             return;
         }
-        let at = |id: GlobalFormId| {
-            if id == player.0 {
-                Some(player.1)
-            } else {
-                ai.actor(id)
-                    .map(|a| a.feet())
-                    .or_else(|| rt.position(id).map(Vec3::from))
-            }
-        };
-        let (Some(from), Some(to)) = (at(source), at(target)) else {
+        let (Some(from), Some(to)) = (
+            Self::place_of(ai, rt, player, source),
+            Self::place_of(ai, rt, player, target),
+        ) else {
             return;
         };
-        let away = (to - from).truncate().normalize_or(Vec2::X);
-        let v = (away * force * PUSH_SPEED).extend(force * PUSH_LIFT);
+        let v = push_velocity(from, to, force);
         if target == player.0 {
             *self.spells.player_knock.get_or_insert(Vec3::ZERO) += v;
             self.player.blocking = false;
@@ -1136,6 +1256,35 @@ impl Combat {
             self.spells.player_shout = None;
             return;
         }
+        if push_throws_down(force) {
+            // Already thrown (by another push of the same spell): the
+            // harder of the two throws it.
+            if let Some(k) = self
+                .spells
+                .knockdowns
+                .iter_mut()
+                .find(|k| k.actor == target)
+            {
+                if v.length_squared() > k.velocity.length_squared() {
+                    k.velocity = v;
+                }
+                return;
+            }
+            // Thrown a moment ago: the push shoves its ragdoll.
+            if rt.is_ragdolled(target) {
+                if self.spells.knockdowns.len() < MAX_PENDING {
+                    self.spells.knockdowns.push(Knockdown {
+                        actor: target,
+                        velocity: v,
+                        foe: None,
+                    });
+                }
+                return;
+            }
+            if self.throw_down(ai, rt, player, Some(source), target, force) {
+                return;
+            }
+        }
         self.spells.knocks.push((target, v));
         if let Some(f) = self.fighters.get_mut(&target)
             && !matches!(f.phase, Phase::Down | Phase::Paired)
@@ -1143,6 +1292,58 @@ impl Combat {
             self.spells.cancel(target);
             f.stagger_by(1.0);
         }
+    }
+
+    /// Throws `target` to the ground, pushed by `force` from `source`
+    /// (the host makes it a ragdoll, [`Combat::take_knockdowns`]). False
+    /// when it cannot be: not running, down already (bleeding out), in a
+    /// killmove, or too many are waiting; it is then staggered as usual.
+    fn throw_down(
+        &mut self,
+        ai: &Ai,
+        rt: &Runtime,
+        player: (GlobalFormId, Vec3),
+        source: Option<GlobalFormId>,
+        target: GlobalFormId,
+        force: f32,
+    ) -> bool {
+        if target == player.0
+            || rt.is_dead(target)
+            || rt.is_disabled(target)
+            || rt.is_bleeding_out(target)
+            || self.spells.knockdowns.len() >= MAX_PENDING
+            || ai.actor(target).is_none()
+            || self
+                .fighters
+                .get(&target)
+                .is_some_and(|f| matches!(f.phase, Phase::Down | Phase::Paired))
+        {
+            return false;
+        }
+        let from = source
+            .and_then(|s| Self::place_of(ai, rt, player, s))
+            .or_else(|| Self::place_of(ai, rt, player, target).map(|t| t - Vec3::X));
+        let Some((from, to)) = from.zip(Self::place_of(ai, rt, player, target)) else {
+            return false;
+        };
+        let foe = self
+            .fighters
+            .get(&target)
+            .and_then(|f| f.target)
+            .or_else(|| rt.combat_target(target));
+        self.spells.cancel(target);
+        self.spells.knockdowns.push(Knockdown {
+            actor: target,
+            velocity: push_velocity(from, to, force),
+            foe,
+        });
+        true
+    }
+
+    /// The actors thrown to the ground since the last take, for the host
+    /// to make ragdolls of ([`Knockdown`]).
+    pub fn take_knockdowns(&mut self) -> Vec<Knockdown> {
+        std::mem::take(&mut self.spells.knockdowns)
     }
 
     /// Gives the pushed their pushes (the think, which moves them).
@@ -1243,6 +1444,13 @@ impl Combat {
         d: Delivery<'_>,
     ) {
         let item = d.item;
+        // `IsDualCasting` holds while a dual cast goes out; the frame's
+        // end ([`Combat::sync_dual`]) ends it for a caster not still
+        // holding one.
+        if item.dual_cast && self.spells.dual_on.len() < sky_runtime::magic::MAX_DUAL_CASTERS {
+            rt.set_dual_casting(d.caster, true);
+            self.spells.dual_on.insert(d.caster);
+        }
         let range = reach_of_spell(rt, item);
         match item.delivery {
             delivery::SELF => {
@@ -1621,5 +1829,38 @@ impl Arrows {
             stuck: None,
             spell: Some(Arc::clone(item)),
         });
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_dual_cast_starts_both_hands_of_an_npc() {
+        assert_eq!(cast_hands(false), &[false]);
+        assert_eq!(cast_hands(true), &[false, true]);
+    }
+
+    #[test]
+    fn only_a_strong_push_throws_down() {
+        assert!(!push_throws_down(1.0));
+        assert!(!push_throws_down(RAGDOLL_PUSH - 0.1));
+        assert!(push_throws_down(RAGDOLL_PUSH));
+        assert!(push_throws_down(15.0));
+        assert!(!push_throws_down(f32::NAN));
+        assert!(!push_throws_down(f32::INFINITY));
+    }
+
+    #[test]
+    fn a_push_goes_away_from_its_source_and_up() {
+        let v = push_velocity(Vec3::ZERO, Vec3::new(100.0, 0.0, 50.0), 2.0);
+        assert!((v.x - 2.0 * PUSH_SPEED).abs() < 1e-3 && v.y.abs() < 1e-3);
+        assert!(
+            (v.z - 2.0 * PUSH_LIFT).abs() < 1e-3,
+            "up, whatever the heights"
+        );
+        // From the same spot: along +x, not a NaN.
+        assert!(push_velocity(Vec3::ONE, Vec3::ONE, 1.0).is_finite());
     }
 }

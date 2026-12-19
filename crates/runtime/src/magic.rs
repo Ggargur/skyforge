@@ -101,7 +101,7 @@
 //! after. The target's own scripts get `OnMagicEffectApply` and, for a
 //! hostile item, `OnHit` with the item as the source.
 
-use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet, VecDeque};
 use std::sync::Arc;
 
 use sky_conditions::Cond;
@@ -133,6 +133,8 @@ pub const MAX_CHARGES: usize = 65_536;
 pub const MAX_SUMMONS_PER_CASTER: usize = 16;
 /// Dual cast variants kept at most.
 const MAX_DUAL_ITEMS: usize = 4096;
+/// Actors held as dual casting at most.
+pub const MAX_DUAL_CASTERS: usize = 1024;
 /// Events and cast requests kept until the game takes them.
 pub const MAX_MAGIC_EVENTS: usize = 256;
 /// Seconds an ended effect's script object stays before it is dropped.
@@ -260,6 +262,8 @@ pub struct EffectDef {
     /// dual cast's, [`DualCast::scale`]).
     pub projectile_scale: f32,
     pub explosion_scale: f32,
+    /// The scale its hit art is drawn at (1, or a dual cast's).
+    pub hit_art_scale: f32,
     pub casting_light: Option<GlobalFormId>,
     /// `SNDD`: its sounds by [`sky_records::magic::sound_type`].
     pub sounds: Vec<(u32, GlobalFormId)>,
@@ -287,6 +291,18 @@ pub struct DualCast {
     pub inherit: u32,
 }
 
+/// The scale a dual cast draws what `flag` names at: the effect's dual
+/// casting scale when the dual cast data says it inherits it
+/// ([`sky_records::shout::dual_inherit`]) and the scale is a usable
+/// number, else 1.
+fn inherited_scale(inherit: u32, flag: u32, scale: f32) -> f32 {
+    if inherit & flag != 0 && scale.is_finite() && scale > 0.0 {
+        scale
+    } else {
+        1.0
+    }
+}
+
 impl EffectDef {
     /// This effect as a dual cast shows it: the dual cast data's
     /// projectile, explosion, hit shader, hit art and impact data where it
@@ -302,15 +318,10 @@ impl EffectDef {
         e.hit_shader = d.hit_shader.or(e.hit_shader);
         e.hit_art = d.hit_art.or(e.hit_art);
         e.impact_data = d.impact_data.or(e.impact_data);
-        let scaled = |flag: u32| {
-            if d.inherit & flag != 0 && d.scale.is_finite() && d.scale > 0.0 {
-                d.scale
-            } else {
-                1.0
-            }
-        };
+        let scaled = |flag: u32| inherited_scale(d.inherit, flag, d.scale);
         e.projectile_scale = scaled(sky_records::shout::dual_inherit::PROJECTILE);
         e.explosion_scale = scaled(sky_records::shout::dual_inherit::EXPLOSION);
+        e.hit_art_scale = scaled(sky_records::shout::dual_inherit::HIT_ART);
         e
     }
 
@@ -715,6 +726,16 @@ pub(crate) struct MagicData {
     /// effect id: it builds once, to its magnitude, and what it takes
     /// is not built again.
     built: HashMap<u32, f32>,
+    /// The effects that came from a dual cast, by effect id
+    /// (`EffectWasDualCast`); an effect leaves it as it ends
+    /// ([`State::effect_ended`]).
+    pub(crate) dual_effects: HashSet<u32>,
+    /// Actors casting with both hands now (`IsDualCasting`, set by the
+    /// game with [`State::set_dual_casting`]).
+    pub(crate) dual_casting: BTreeSet<GlobalFormId>,
+    /// Whether the effect whose conditions are being checked came from a
+    /// dual cast.
+    effect_dual: bool,
     /// Seconds until the conditions are checked again.
     recheck_in: f32,
     /// Kept between frames so that a tick allocates nothing.
@@ -733,7 +754,10 @@ impl MagicData {
     /// Drops what is kept for the actor `id` (deleted; its effects have
     /// ended).
     pub(crate) fn forget_actor(&mut self, id: GlobalFormId) {
-        self.active.remove(&id);
+        for e in self.active.remove(&id).unwrap_or_default() {
+            self.dual_effects.remove(&e.id);
+        }
+        self.dual_casting.remove(&id);
         self.abilities.remove(&id);
         self.hands.remove(&id);
         self.charges.retain(|&(h, _), _| h != id);
@@ -773,6 +797,9 @@ pub struct MagicSnapshot {
     pub charges: Vec<(GlobalFormId, GlobalFormId, f32)>,
     /// Poisoned weapons: holder, poison.
     pub poisons: Vec<(GlobalFormId, GlobalFormId)>,
+    /// The effects (by id) that came from a dual cast, sorted: what
+    /// `EffectWasDualCast` tells of them.
+    pub dual_effects: Vec<u32>,
 }
 
 impl MagicSnapshot {
@@ -783,6 +810,12 @@ impl MagicSnapshot {
         self.hands.retain(|(a, _)| !gone.contains(a));
         self.charges.retain(|(h, _, _)| !gone.contains(h));
         self.poisons.retain(|(h, _)| !gone.contains(h));
+        let kept: HashSet<u32> = self
+            .effects
+            .iter()
+            .flat_map(|(_, l)| l.iter().map(|e| e.id))
+            .collect();
+        self.dual_effects.retain(|id| kept.contains(id));
     }
 }
 
@@ -802,6 +835,7 @@ impl MagicData {
             hands,
             charges,
             poisons,
+            dual_effects,
             // Made again from the effects.
             objects: _,
             // Dealt with within the frame.
@@ -812,6 +846,9 @@ impl MagicData {
             regen_wait: _,
             // A ward restored counts as built up.
             built: _,
+            // Casting is not saved: nobody holds a cast across a load.
+            dual_casting: _,
+            effect_dual: _,
             recheck_in: _,
             scratch: _,
             // Read from the load order; set by the game.
@@ -835,6 +872,11 @@ impl MagicData {
             hands,
             charges: charges.iter().map(|(&(h, w), &c)| (h, w, c)).collect(),
             poisons: poisons.iter().map(|(&h, &p)| (h, p)).collect(),
+            dual_effects: {
+                let mut d: Vec<u32> = dual_effects.iter().copied().collect();
+                d.sort_unstable();
+                d
+            },
         }
     }
 }
@@ -857,6 +899,9 @@ impl State {
         m.ended.clear();
         m.regen_wait.clear();
         m.built.clear();
+        m.dual_effects.clear();
+        m.dual_casting.clear();
+        m.effect_dual = false;
         m.events.clear();
         m.requests.clear();
         // Temporary modifiers come from the effects only.
@@ -907,6 +952,13 @@ impl State {
             }
         }
         self.magic.next_id = last;
+        // What a save says came from a dual cast, of the effects kept.
+        self.magic.dual_effects = snap
+            .dual_effects
+            .iter()
+            .copied()
+            .filter(|id| seen.contains(id))
+            .collect();
         self.magic.abilities = snap.abilities.iter().copied().take(MAX_AFFECTED).collect();
         for &(actor, hands) in snap.hands.iter().take(MAX_AFFECTED) {
             for (hand, spell) in hands.into_iter().enumerate() {
@@ -1024,6 +1076,7 @@ impl State {
                 }),
                 projectile_scale: 1.0,
                 explosion_scale: 1.0,
+                hit_art_scale: 1.0,
                 casting_light: res(d.casting_light),
                 sounds: m
                     .sounds
@@ -1757,10 +1810,13 @@ impl State {
         target: GlobalFormId,
         caster: Option<GlobalFormId>,
         conds: &[Cond],
+        dual: bool,
     ) -> bool {
         if conds.is_empty() {
             return true;
         }
+        // `EffectWasDualCast` reads the effect these belong to.
+        self.magic.effect_dual = dual;
         let who = sky_conditions::Subjects {
             subject: Some(target),
             target: caster,
@@ -1776,7 +1832,33 @@ impl State {
             },
         );
         self.evaluator = ev;
+        self.magic.effect_dual = false;
         ok
+    }
+
+    /// Whether the effect whose conditions are being checked came from a
+    /// dual cast (`EffectWasDualCast`).
+    pub(crate) fn effect_was_dual_cast(&self) -> bool {
+        self.magic.effect_dual
+    }
+
+    /// Whether `actor` is casting with both hands at once now
+    /// (`IsDualCasting`).
+    pub fn is_dual_casting(&self, actor: GlobalFormId) -> bool {
+        self.magic.dual_casting.contains(&actor)
+    }
+
+    /// The game says `actor` casts with both hands at once (or no
+    /// longer): while it does, `IsDualCasting` holds for it. A dead
+    /// actor does not cast, and at most [`MAX_DUAL_CASTERS`] are kept.
+    pub fn set_dual_casting(&mut self, actor: GlobalFormId, on: bool) {
+        if !on {
+            self.magic.dual_casting.remove(&actor);
+        } else if self.magic.dual_casting.len() < MAX_DUAL_CASTERS
+            && self.reference(actor).is_some_and(|r| !r.dead)
+        {
+            self.magic.dual_casting.insert(actor);
+        }
     }
 
     /// Checks the conditions of the effects on everyone again: those that
@@ -1809,8 +1891,9 @@ impl State {
                 let Some(ie) = item.effects.get(usize::from(index)) else {
                     continue;
                 };
-                if !self.conditions_pass(actor, caster, &ie.conditions)
-                    || !self.conditions_pass(actor, caster, &ie.def.conditions)
+                let dual = self.magic.dual_effects.contains(&id);
+                if !self.conditions_pass(actor, caster, &ie.conditions, dual)
+                    || !self.conditions_pass(actor, caster, &ie.def.conditions, dual)
                 {
                     failed.push(id);
                 }
@@ -1861,8 +1944,9 @@ impl State {
             {
                 continue;
             }
-            if !self.conditions_pass(c.target, c.caster, &e.conditions)
-                || !self.conditions_pass(c.target, c.caster, &def.conditions)
+            let dual = c.item.dual_cast;
+            if !self.conditions_pass(c.target, c.caster, &e.conditions, dual)
+                || !self.conditions_pass(c.target, c.caster, &def.conditions, dual)
             {
                 out.kept_off += 1;
                 continue;
@@ -1938,6 +2022,9 @@ impl State {
             );
             changed |=
                 (fresh && def.recovers()) || def.archetype == archetype::ACCUMULATE_MAGNITUDE;
+            if fresh && c.item.dual_cast {
+                self.magic.dual_effects.insert(self.magic.next_id);
+            }
             if fresh && def.archetype == archetype::ACCUMULATE_MAGNITUDE {
                 // A new ward: what it built is what it has.
                 self.magic.built.insert(self.magic.next_id, magnitude);
@@ -2209,8 +2296,10 @@ impl State {
 
     /// An effect left its actor: its script object is told.
     fn effect_ended(&mut self, e: &ActiveEffect) {
-        // A ward's build-up goes with it.
+        // A ward's build-up goes with it, and so does what it kept of
+        // its cast.
         self.magic.built.remove(&e.id);
+        self.magic.dual_effects.remove(&e.id);
         let now = self.clock_real;
         if let Some(o) = self.magic.objects.get_mut(&e.id) {
             o.ended = Some(now);
@@ -2531,6 +2620,25 @@ impl State {
                 caster,
                 target,
             });
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::inherited_scale;
+    use sky_records::shout::dual_inherit as inherit;
+
+    #[test]
+    fn a_dual_cast_scales_only_what_its_data_says() {
+        let both = inherit::PROJECTILE | inherit::HIT_ART;
+        assert_eq!(inherited_scale(both, inherit::PROJECTILE, 1.5), 1.5);
+        assert_eq!(inherited_scale(both, inherit::HIT_ART, 1.5), 1.5);
+        assert_eq!(inherited_scale(both, inherit::EXPLOSION, 1.5), 1.0);
+        assert_eq!(inherited_scale(0, inherit::HIT_ART, 1.5), 1.0);
+        // A scale that is no number, zero or negative leaves the size.
+        for bad in [f32::NAN, f32::INFINITY, 0.0, -2.0] {
+            assert_eq!(inherited_scale(both, inherit::HIT_ART, bad), 1.0, "{bad}");
         }
     }
 }
