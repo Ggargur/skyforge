@@ -114,7 +114,7 @@ pub use perk::Perk;
 pub use quest::Qust;
 pub use ranged::{Ammo, Proj};
 pub use scene::Scen;
-pub use shout::{Addn, Arto, Dual, Efsh, Expl, Shou, Woop};
+pub use shout::{Addn, Arto, Debr, Dual, Efsh, Expl, Shou, Woop};
 pub use social::{Fact, Rela};
 pub use sound::{
     Aspc, Fstp, Fsts, Ipct, Ipds, Matt, Musc, Must, Regn, Revb, Snct, Sndr, Sopm, Soun,
@@ -237,5 +237,6 @@ typed! {
     Expl(Expl) = b"EXPL",
     Dual(Dual) = b"DUAL",
     Addn(Addn) = b"ADDN",
+    Debr(Debr) = b"DEBR",
     Imgs(Imgs) = b"IMGS",
 }

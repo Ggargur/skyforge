@@ -11,7 +11,7 @@ use sky_esp::Plugin;
 use sky_records::magic::spell_type;
 use sky_records::shout::{art_type, dual_inherit};
 use sky_records::{
-    Arto, Dual, Efsh, FormRef, Mgef, Proj, RecordBody, RecordView, Shou, Spel, Woop,
+    Arto, Debr, Dual, Efsh, FormRef, Mgef, Proj, RecordBody, RecordView, Shou, Spel, Woop,
 };
 
 const MASTERS: [&str; 5] = [
@@ -305,4 +305,87 @@ fn unrelenting_force_has_three_words_with_their_recovery() {
             (0x13e24, 0x13f3a, 45.0)
         ]
     );
+}
+
+/// Every effect shader's addon models name a `DEBR` that decodes with
+/// models; every enchant art is an `ARTO` of the enchantment type.
+#[test]
+#[ignore = "needs SKYRIM_DATA"]
+fn effect_shader_addons_are_debris_with_models_and_enchant_art_is_typed() {
+    let Some(dir) = std::env::var_os("SKYRIM_DATA").map(PathBuf::from) else {
+        return;
+    };
+    let all = Records::read(&dir);
+    let (mut shaders, mut with_addon, mut models) = (0, 0, 0);
+    let (mut enchant_arts, mut enchant_shaders) = (0, 0);
+    let mut bad: Vec<String> = Vec::new();
+    for ((_, id), (sig, data, masters)) in &all.forms {
+        let body = body_of(*sig, *id, data);
+        match sig {
+            b"EFSH" => {
+                let e = Efsh::decode(&body, false).expect("EFSH");
+                let d = e.data.expect("DATA");
+                shaders += 1;
+                if d.addon_models.is_null() {
+                    continue;
+                }
+                with_addon += 1;
+                match all.get(d.addon_models, masters) {
+                    Some((s, dd, _)) if s == b"DEBR" => {
+                        let dbody = body_of(*b"DEBR", 0, dd);
+                        let debr = Debr::decode(&dbody, false).expect("DEBR");
+                        assert!(!debr.models.is_empty(), "{}", debr.edid);
+                        for m in &debr.models {
+                            assert!(m.model.to_lowercase().ends_with(".nif"), "{}", m.model);
+                            assert!(m.percentage <= 100, "{}", debr.edid);
+                        }
+                        models += debr.models.len();
+                        eprintln!(
+                            "{}: fade {}/{} scale {}->{} in {} out {}: {:?}",
+                            e.edid,
+                            d.addon_fade_in,
+                            d.addon_fade_out,
+                            d.addon_scale_start,
+                            d.addon_scale_end,
+                            d.addon_scale_in,
+                            d.addon_scale_out,
+                            debr.models.iter().map(|m| (m.percentage, &*m.model)).take(3).collect::<Vec<_>>()
+                        );
+                        for f in [d.addon_fade_in, d.addon_fade_out, d.addon_scale_start] {
+                            assert!(f.is_finite(), "{}", e.edid);
+                        }
+                    }
+                    other => bad.push(format!("{} addon {other:?}", e.edid).chars().take(80).collect()),
+                }
+            }
+            b"MGEF" => {
+                let m = Mgef::decode(&body, false).expect("MGEF");
+                let d = m.data.expect("DATA");
+                if !d.enchant_art.is_null() {
+                    enchant_arts += 1;
+                    let (s, ad, _) = all.get(d.enchant_art, masters).expect("enchant art");
+                    assert_eq!(s, b"ARTO", "{}", m.edid);
+                    let abody = body_of(*b"ARTO", 0, ad);
+                    let a = Arto::decode(&abody, false).expect("ARTO");
+                    if a.art_type != Some(art_type::ENCHANTMENT_EFFECT) {
+                        bad.push(format!("{} art type {:?}", m.edid, a.art_type));
+                    }
+                }
+                if !d.enchant_shader.is_null() {
+                    enchant_shaders += 1;
+                }
+            }
+            _ => {}
+        }
+    }
+    eprintln!(
+        "{shaders} shaders, {with_addon} with an addon, {models} addon models; \
+         {enchant_arts} enchant arts, {enchant_shaders} enchant shaders"
+    );
+    for b in &bad {
+        eprintln!("odd: {b}");
+    }
+    assert!(with_addon >= 3, "{with_addon}");
+    assert!(enchant_arts >= 15, "{enchant_arts}");
+    assert!(enchant_shaders > 20, "{enchant_shaders}");
 }
