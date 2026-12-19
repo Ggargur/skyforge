@@ -2606,7 +2606,8 @@ mod tests {
                     index: 1,
                     textures,
                     no_specular: false,
-                }], ..Default::default()
+                }],
+                ..Default::default()
             })
         };
         let at = |x: f32, a: Option<Arc<AlternateTextures>>| Instance {

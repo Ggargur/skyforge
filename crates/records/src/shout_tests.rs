@@ -318,5 +318,8 @@ fn a_debris_refuses_empty_data_and_caps_hostile_model_lists() {
     // Thousands of models keep the first few.
     let many: Vec<Vec<u8>> = (0..500).map(|_| sub(b"DATA", b"\x01x.nif\0\0")).collect();
     let b = body(&rec(b"DEBR", 1, &many));
-    assert_eq!(Debr::decode(b, false).unwrap().models.len(), MAX_DEBRIS_MODELS);
+    assert_eq!(
+        Debr::decode(b, false).unwrap().models.len(),
+        MAX_DEBRIS_MODELS
+    );
 }

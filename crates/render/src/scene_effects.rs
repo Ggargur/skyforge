@@ -16,15 +16,13 @@ use super::Scene;
 
 #[path = "scene_shaded.rs"]
 mod shaded;
-pub use shaded::{
-    MAX_ADDON_MODELS, MAX_ADDON_SETS, MAX_MODEL_MEMBRANES, SkinAddons,
-};
 use crate::batch::{DrawItem, MaterialId, ParticleDraw, ParticleFrame, SkinnedItem};
 use crate::effect_model::EffectGraph;
 use crate::gpu::Renderer;
 use crate::material::Material;
 use crate::particles::ParticleSim;
 use crate::skin_particles::{Bound, SkinFx, SkinHost, SkinParticles};
+pub use shaded::{MAX_ADDON_MODELS, MAX_ADDON_SETS, MAX_MODEL_MEMBRANES, SkinAddons};
 
 /// Particles drawn at most each frame, over every effect.
 pub const MAX_FRAME_PARTICLES: usize = 8192;
@@ -478,9 +476,7 @@ impl Scene {
             // What is attached to an instance (enchantment art on a weapon
             // on the ground) plays at it.
             if let Some(key) = p.attach.as_deref()
-                && *content
-                    .entry(key)
-                    .or_insert_with(|| self.has_content(key))
+                && *content.entry(key).or_insert_with(|| self.has_content(key))
             {
                 found.push(PlacedCandidate {
                     id: attached_effect_id(p.uid),

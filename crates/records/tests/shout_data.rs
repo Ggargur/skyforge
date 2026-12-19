@@ -349,13 +349,22 @@ fn effect_shader_addons_are_debris_with_models_and_enchant_art_is_typed() {
                             d.addon_scale_end,
                             d.addon_scale_in,
                             d.addon_scale_out,
-                            debr.models.iter().map(|m| (m.percentage, &*m.model)).take(3).collect::<Vec<_>>()
+                            debr.models
+                                .iter()
+                                .map(|m| (m.percentage, &*m.model))
+                                .take(3)
+                                .collect::<Vec<_>>()
                         );
                         for f in [d.addon_fade_in, d.addon_fade_out, d.addon_scale_start] {
                             assert!(f.is_finite(), "{}", e.edid);
                         }
                     }
-                    other => bad.push(format!("{} addon {other:?}", e.edid).chars().take(80).collect()),
+                    other => bad.push(
+                        format!("{} addon {other:?}", e.edid)
+                            .chars()
+                            .take(80)
+                            .collect(),
+                    ),
                 }
             }
             b"MGEF" => {

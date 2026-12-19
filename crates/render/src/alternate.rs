@@ -180,7 +180,8 @@ mod tests {
                     2,
                     "textures/landscape/riverbededge01.dds",
                 ),
-            ], ..Default::default()
+            ],
+            ..Default::default()
         };
         let got: Vec<Option<&str>> = alt
             .assign(&trim())
@@ -204,7 +205,8 @@ mod tests {
             (Some("RockPileM03:9"), 2),
         ]);
         let alt = AlternateTextures {
-            sets: vec![set("rockpilem03:8", 1, "textures/a.dds")], ..Default::default()
+            sets: vec![set("rockpilem03:8", 1, "textures/a.dds")],
+            ..Default::default()
         };
         let got = alt.assign(&shapes);
         assert!(got[0].is_none() && got[2].is_none());
@@ -218,16 +220,19 @@ mod tests {
     fn the_3d_index_picks_among_shapes_of_one_name() {
         let shapes = keys(&[(Some("Rock"), 0), (Some("Rock"), 1), (None, 2)]);
         let one = AlternateTextures {
-            sets: vec![set("Rock", 1, "textures/a.dds")], ..Default::default()
+            sets: vec![set("Rock", 1, "textures/a.dds")],
+            ..Default::default()
         };
         let got = one.assign(&shapes);
         assert!(got[0].is_none() && got[1].is_some() && got[2].is_none());
         let stray = AlternateTextures {
-            sets: vec![set("Rock", 7, "textures/a.dds")], ..Default::default()
+            sets: vec![set("Rock", 7, "textures/a.dds")],
+            ..Default::default()
         };
         assert!(stray.assign(&shapes)[..2].iter().all(Option::is_some));
         let unknown = AlternateTextures {
-            sets: vec![set("Skirt", 2, "textures/a.dds")], ..Default::default()
+            sets: vec![set("Skirt", 2, "textures/a.dds")],
+            ..Default::default()
         };
         assert!(unknown.assign(&shapes).iter().all(Option::is_none));
     }
@@ -252,7 +257,8 @@ mod tests {
             },
         ];
         let alt = AlternateTextures {
-            sets: vec![set("PORTAL", 0, "textures/blue.dds")], ..Default::default()
+            sets: vec![set("PORTAL", 0, "textures/blue.dds")],
+            ..Default::default()
         };
         let got = alt.assign(&shapes);
         assert!(got[0].is_some() && got[1].is_none());
@@ -275,7 +281,8 @@ mod tests {
             sets: vec![
                 set("RockSkirt", 1, "textures/a.dds"),
                 set("RockSkirt", 1, "textures/b.dds"),
-            ], ..Default::default()
+            ],
+            ..Default::default()
         };
         let got = alt.assign(&trim());
         assert_eq!(
@@ -360,7 +367,8 @@ mod tests {
     #[test]
     fn variant_keys_name_model_and_sets() {
         let a = AlternateTextures {
-            sets: vec![set("RockSkirt", 1, "textures/a.dds")], ..Default::default()
+            sets: vec![set("RockSkirt", 1, "textures/a.dds")],
+            ..Default::default()
         };
         let k = a.variant_key("meshes/landscape/mountains/mountaintrim01.nif");
         assert!(

@@ -10,9 +10,9 @@
 use std::collections::HashMap;
 
 use super::{create_pipeline, uniform_entry};
+use crate::batch::InstanceRaw;
 use crate::material::PipelineKey;
 use crate::mesh::Vertex;
-use crate::batch::InstanceRaw;
 
 pub(super) struct SoftPass {
     group_layout: wgpu::BindGroupLayout,
@@ -110,8 +110,16 @@ impl SoftPass {
         (w, h): (u32, u32),
         near: f32,
     ) {
-        queue.write_buffer(&self.uniform, 0, bytemuck::cast_slice(&[near, 0.0, 0.0, 0.0]));
-        if self.group.as_ref().is_some_and(|(_, gw, gh)| (*gw, *gh) == (w, h)) {
+        queue.write_buffer(
+            &self.uniform,
+            0,
+            bytemuck::cast_slice(&[near, 0.0, 0.0, 0.0]),
+        );
+        if self
+            .group
+            .as_ref()
+            .is_some_and(|(_, gw, gh)| (*gw, *gh) == (w, h))
+        {
             return;
         }
         let group = device.create_bind_group(&wgpu::BindGroupDescriptor {
@@ -135,4 +143,3 @@ impl SoftPass {
         self.group.as_ref().map(|(g, _, _)| g)
     }
 }
-

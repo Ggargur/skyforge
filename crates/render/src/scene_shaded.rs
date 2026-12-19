@@ -283,7 +283,10 @@ impl Scene {
         });
         for m in all.values_mut() {
             match &mut m.bound {
-                Some(b) if b.source.textures == m.source.textures && b.source.palette == m.source.palette => {
+                Some(b)
+                    if b.source.textures == m.source.textures
+                        && b.source.palette == m.source.palette =>
+                {
                     r.update_material(b.material, &m.source);
                     b.source = m.source.clone();
                 }
@@ -302,7 +305,11 @@ impl Scene {
             let (Some(b), Some(shapes)) = (&m.bound, self.resident.get(&m.model)) else {
                 continue;
             };
-            let list = if m.view_model { &mut *vm_draws } else { &mut *draws };
+            let list = if m.view_model {
+                &mut *vm_draws
+            } else {
+                &mut *draws
+            };
             list.extend(membrane_draws(shapes, m.transform, b.material));
         }
         self.fx.model_membranes = all;
@@ -387,14 +394,23 @@ mod tests {
     fn model_membranes_stop_at_the_cap_and_an_asked_one_keeps_moving() {
         let mut s = scene();
         for id in 0..(MAX_MODEL_MEMBRANES as u64 + 10) {
-            s.set_model_membrane(id, "meshes/a.nif", Mat4::IDENTITY, false, Material::default());
+            s.set_model_membrane(
+                id,
+                "meshes/a.nif",
+                Mat4::IDENTITY,
+                false,
+                Material::default(),
+            );
         }
         assert_eq!(s.model_membrane_count(), MAX_MODEL_MEMBRANES);
         // One already there is still updated at the cap.
         let at = Mat4::from_translation(Vec3::X);
         s.set_model_membrane(3, "Meshes\\B.nif", at, true, Material::default());
         let m = &s.fx.model_membranes[&3];
-        assert_eq!((m.model.as_str(), m.transform, m.view_model), ("meshes/b.nif", at, true));
+        assert_eq!(
+            (m.model.as_str(), m.transform, m.view_model),
+            ("meshes/b.nif", at, true)
+        );
     }
 
     #[test]
@@ -412,7 +428,10 @@ mod tests {
         // Only so many are played, whatever is asked.
         let first = &s.fx.skin_addons[&("actors/0".to_owned(), 0)];
         assert_eq!(first.wanted.models.len(), 100);
-        assert_eq!(first.wanted.models.iter().take(MAX_ADDON_MODELS).count(), MAX_ADDON_MODELS);
+        assert_eq!(
+            first.wanted.models.iter().take(MAX_ADDON_MODELS).count(),
+            MAX_ADDON_MODELS
+        );
     }
 
     #[test]
