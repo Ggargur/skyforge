@@ -120,6 +120,9 @@ impl<A: AudioOut> Session<A> {
 
     /// Goes through the load door in `self.teleport`, if any.
     pub(super) fn go(&mut self, scene: &mut dyn SceneSink) {
+        if let Some(r) = self.released.take() {
+            self.release_from_jail(r);
+        }
         let Some((t, pressed)) = self.teleport.take() else {
             return;
         };

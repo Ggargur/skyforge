@@ -124,7 +124,12 @@ fn plugin() -> Vec<u8> {
     )]);
     let refs = [
         placed(LEVER, 0, ACTIVATOR, [100.0, 0.0, 0.0], None, Some(lever)),
-        placed(TARGET, 0, STATIC, [1000.0, 0.0, 0.0], None, None),
+        // An actor (the base is no NPC_, which nothing here reads).
+        {
+            let mut r = placed(TARGET, 0, STATIC, [1000.0, 0.0, 0.0], None, None);
+            r[..4].copy_from_slice(b"ACHR");
+            r
+        },
         placed(HIDDEN, DISABLED, STATIC, [1100.0, 0.0, 0.0], None, None),
         placed(PARENT, 0, STATIC, [1200.0, 0.0, 0.0], None, None),
         placed(
@@ -788,6 +793,104 @@ fn loading_a_save_draws_a_beheaded_actor_whole_again() {
             .any(|i| i.actor.as_ref().is_some_and(|a| !a.decapitated)),
         "drawn with its head"
     );
+}
+
+/// A head cut off a corpse is cut again wherever the actor is shown:
+/// in the cell shown again after it was left, and after a save and a
+/// load.
+#[test]
+fn a_beheaded_corpse_is_drawn_beheaded_again() {
+    let log = GameLog::new(None).expect("log");
+    let mut host = ScriptHost::new(HostConfig::default());
+    host.set_runtime(runtime(log.clone()));
+    let mut scene = scene();
+    let with_actor = || {
+        let mut refs = cell();
+        let target = refs
+            .iter_mut()
+            .find(|r| r.id == gid(TARGET))
+            .and_then(|r| r.draw.as_mut())
+            .expect("target");
+        target.actor = Some(std::sync::Arc::new(sky_render::ActorRecipe::default()));
+        refs
+    };
+    let headless = |scene: &RecordingScene| {
+        scene
+            .instances
+            .iter()
+            .filter_map(|i| i.actor.as_ref())
+            .any(|a| a.decapitated)
+    };
+    host.cell_loaded(CellKey::Interior, with_actor());
+    settle(&mut host, &mut scene);
+    assert!(host.behead(gid(TARGET)));
+    settle(&mut host, &mut scene);
+    assert!(headless(&scene), "drawn headless");
+    host.runtime_mut()
+        .expect("runtime")
+        .kill_outright(gid(TARGET), None);
+    // The cell is left and shown again: the corpse is headless.
+    host.cell_unloaded(CellKey::Interior);
+    settle(&mut host, &mut scene);
+    host.cell_loaded(CellKey::Interior, with_actor());
+    settle(&mut host, &mut scene);
+    assert!(host.is_beheaded(gid(TARGET)), "headless in the new cell");
+    assert!(headless(&scene));
+    // A save and a load.
+    let (save, _) =
+        sky_game::saves::capture(&mut host, None, Default::default(), "test").expect("running");
+    let (rt, days) = through_the_file(&save, &log);
+    host.load_runtime(rt, Some(days), false);
+    settle(&mut host, &mut scene);
+    assert!(host.is_beheaded(gid(TARGET)), "headless after the load");
+    assert!(headless(&scene));
+    assert_eq!(log.summary().errors, 0, "{:?}", log.summary());
+}
+
+/// A living actor thrown down is drawn fallen, as the ragdoll it falls
+/// as, wherever the body is drawn: when it is thrown, when its cell is
+/// shown again, after a load; and standing again when it gets up.
+#[test]
+fn a_living_ragdolled_actor_is_drawn_fallen() {
+    let log = GameLog::new(None).expect("log");
+    let mut host = ScriptHost::new(HostConfig::default());
+    host.set_runtime(runtime(log.clone()));
+    let mut scene = scene();
+    let with_actor = || {
+        let mut refs = cell();
+        let target = refs
+            .iter_mut()
+            .find(|r| r.id == gid(TARGET))
+            .and_then(|r| r.draw.as_mut())
+            .expect("target");
+        target.actor = Some(std::sync::Arc::new(sky_render::ActorRecipe::default()));
+        refs
+    };
+    let drawn_fallen = |scene: &RecordingScene| {
+        let mut all = scene.instances.iter().filter_map(|i| i.actor.as_ref());
+        all.next().map(|a| a.dead)
+    };
+    host.cell_loaded(CellKey::Interior, with_actor());
+    settle(&mut host, &mut scene);
+    assert_eq!(drawn_fallen(&scene), Some(false), "standing");
+    // Thrown down while shown.
+    let rt = host.runtime_mut().expect("runtime");
+    assert!(rt.ragdoll_actor(gid(TARGET), None));
+    assert!(!rt.is_dead(gid(TARGET)), "alive, only down");
+    settle(&mut host, &mut scene);
+    assert_eq!(drawn_fallen(&scene), Some(true), "drawn fallen when thrown");
+    // The cell is left and shown again while she lies.
+    host.cell_unloaded(CellKey::Interior);
+    settle(&mut host, &mut scene);
+    host.cell_loaded(CellKey::Interior, with_actor());
+    settle(&mut host, &mut scene);
+    assert_eq!(drawn_fallen(&scene), Some(true), "fallen in the new cell");
+    // She gets up.
+    let rt = host.runtime_mut().expect("runtime");
+    assert!(rt.end_ragdoll(gid(TARGET)).is_some());
+    settle(&mut host, &mut scene);
+    assert_eq!(drawn_fallen(&scene), Some(false), "standing again");
+    assert_eq!(log.summary().errors, 0, "{:?}", log.summary());
 }
 
 #[test]

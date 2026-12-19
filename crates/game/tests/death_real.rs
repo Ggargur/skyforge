@@ -5,6 +5,8 @@
 //!   decal textures, effect models and sounds exist;
 //! - every race's struck material (`NAM4`) resolves to an impact for a
 //!   blade;
+//! - the settings of the blood on the screen are the masters', and its
+//!   two pictures are there and decode;
 //! - corpses placed "starts dead" with a ragdoll pose (`XRGD`) start
 //!   lying in it.
 
@@ -250,4 +252,33 @@ fn starts_dead_corpses_lie_in_their_ragdoll_pose() {
         assert!(median < 0.7, "{:?} stands: {ups:?}", a.reference);
     }
     assert!(humans >= 3, "{humans} human corpses");
+}
+
+/// The blood on the screen over the vanilla data: the settings read from
+/// the masters, and the colour and alpha atlases exist and decode.
+#[test]
+#[ignore = "needs SKYRIM_DATA"]
+fn the_screen_blood_settings_and_pictures_are_there() {
+    use sky_game::screen_blood::{ALPHA_TEXTURE, COLOR_TEXTURE, ScreenBlood, ScreenBloodSettings};
+    let Some(data) = data() else { return };
+    let setup = load_cell(&data, None, None, "WhiterunBanneredMare").expect("cell");
+    let s = ScreenBloodSettings::read(&setup.world);
+    assert_eq!(s, ScreenBloodSettings::default(), "the masters' values");
+    assert_eq!(s.max_count, 25);
+    for path in [COLOR_TEXTURE, ALPHA_TEXTURE] {
+        let bytes = setup
+            .vfs
+            .read(path)
+            .unwrap_or_else(|e| panic!("{path}: {e}"));
+        let dds = sky_dds::Dds::parse(&bytes).unwrap_or_else(|e| panic!("{path}: {e}"));
+        assert!(dds.width() >= 256 && dds.height() >= 256, "{path}");
+        sky_render::TextureUpload::from_dds(&dds).unwrap_or_else(|e| panic!("{path}: {e}"));
+    }
+    // A hit puts a splat on the screen; it fades away in the duration.
+    let mut blood = ScreenBlood::new(s);
+    blood.hit();
+    assert_eq!(blood.count(), 1);
+    assert!(blood.frame().is_some());
+    blood.update(s.duration + 1.0);
+    assert_eq!(blood.count(), 0);
 }

@@ -326,15 +326,22 @@ ball, thrown away from the attacker).
 A save keeps the head with its corpse: the head's ball is saved as one more
 body of the corpse's ragdoll, and when the corpse's ragdoll is made again
 after a load, the head is made where it lay and the corpse is drawn beheaded.
-A load ends the killmoves playing, with no blow and no death: the save keeps
-none. Every actor is drawn whole again and the heads severed since the save
-go, so a save from before a beheading brings the victim back with its head;
-the heads the save keeps are made and cut again with their corpses.
+The runtime marks the actor beheaded when its head is cut (a flag on the
+reference, saved with the corpse: bit 6 of the reference flags in `RUNT`),
+so the corpse is drawn headless whenever its cell is shown again, with or
+without a ragdoll, and after a load. An actor that is brought back to life
+has its head again, and a victim still alive when the game is saved (the head
+comes off a moment before it dies) is saved whole. A load ends the killmoves
+playing, with no blow and no death: the save keeps none. Every actor is
+drawn as the save has it, so a save from before a beheading brings the
+victim back with its head; the heads the save keeps are made and cut again
+with their corpses.
 
 TODO(unverified): both graphs are sent the attacker's event, the victim is
 placed once from the clip's first frame, the head's ball and throw are
-guesses, and a beheading is lost when its cell is unloaded and loaded again
-(the corpse's ragdoll is too). Whether a helmet goes with the head is not
+guesses, and the severed head's ball is lost when its cell is unloaded and
+loaded again (the corpse's ragdoll is too; the corpse stays headless).
+Whether a helmet goes with the head is not
 checked: partitions on its biped slots (30 to 43) stay with the body (#190).
 
 ## Bleedout
@@ -437,8 +444,7 @@ renderer builds from model keys (`sky_render::decal`).
 TODO(unverified): a sprite takes one colour from its palette rather than
 mapping each texel's grey through it; the wound is the chest on the side
 facing the striker,
-not where the weapon met the body; blood on the struck actor's own skin and
-on the screen is not drawn; decals last two minutes; the colour modifier's
+not where the weapon met the body; decals last two minutes; the colour modifier's
 `fade_in` and `fade_out` are read as shares of a particle's life (the
 vanilla values fit that or seconds), its colour start and end fields and the
 LOD modifier are unused, and the particles' rotation, drag and the
@@ -454,6 +460,36 @@ skyforge-viewer --data "$SKYRIM_DATA" --cell EmbershardMine01 \
   --difficulty novice --equip IronSword --meet-distance 130 \
   --act 200:meet --act 202:provoke --act 210:draw --act 255:face --act 258:attack ...
 ```
+
+### Blood on the player's screen and on actors
+
+A blow that bloodies the player (its impact has a blood decal, it is not
+blocked, the player bleeds) leaves a splat of blood on the screen
+(`sky_game::screen_blood`, drawn by `sky_render::screen_blood`). The masters'
+settings shape it: a size between `fBloodSplatterMinSize` and `MaxSize`
+(0.12 to 0.18), an opacity between `MinOpacity` and `MaxOpacity` (0.5 to 1;
+with the chance `OpacityChance`, 0.3, the dimmer range of `MinOpacity2` and
+`MaxOpacity2`, 0.3 to 0.6), a life of `fBloodSplatterDuration` (20 s) that
+starts to fade at `FadeStart` (0.4) of it, and at most `iBloodSplatterMaxCount`
+(25) at once. A splat is a quad over the frame (the view model under it, the
+grade over it) cut from the 2 by 2 atlas `Textures\Blood\ScreenBloodColor01OPT.dds`
+(the red) with the shape in the alpha channel of `ScreenBloodAlpha01OPT.dds`,
+at a random place, turn and picture. They go on a load and when the player
+dies and is reloaded; they are not saved.
+
+A blow that bloodies another actor leaves the impact's blood decal on its
+body: a flat quad on the chest where the blow landed (at most six on one actor), which follows the actor's
+root (not the bones) and goes after the decal's two minutes (48 at most in
+all) or when the actor dies or leaves. Blood on actors is
+not saved.
+
+TODO(unverified): no public page read here gives these settings' meanings
+beyond their names (a splat per bleeding blow, `OpacityChance` choosing the
+dimmer range, the size as a share of the screen's width, a random place); the
+flare (`fBloodSplatterFlare*`, `FXBloodFlare.dds`) is not drawn; the pictures'
+paths are the masters' (they are string settings). The actor's decal is a quad
+fixed to its root, not to the bone that was struck, and it does not stay on the
+corpse.
 
 ## Ragdolls
 
