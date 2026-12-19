@@ -10,7 +10,7 @@ use std::time::{Duration, Instant};
 use sky_esp::Subrecords;
 use sky_loadorder::GlobalFormId;
 use sky_papyrus::{MemoryLog, ObjRef, ScriptSource, Value};
-use sky_records::StringTables;
+use sky_records::{RecordView, StringTables};
 use sky_runtime::{DialogueLine, DialogueText, Runtime, form_handle};
 use sky_vfs::Vfs;
 use sky_world::World;
@@ -553,4 +553,162 @@ fn first_greetings_are_fast() {
         "worst prepare {:?}",
         prepare_times.last()
     );
+}
+
+/// Every tag in the text of a response, a prompt or a topic of the
+/// masters, by head (the name before `=`), with how often it occurs.
+fn tags_in_vanilla(g: &Game) -> std::collections::BTreeMap<String, usize> {
+    use sky_records::{Dial, Info, RecordView};
+    let mut found = std::collections::BTreeMap::new();
+    let mut scan = |t: &str| {
+        let mut rest = t;
+        while let Some(at) = rest.find('<') {
+            let Some(len) = rest[at..].find('>') else {
+                break;
+            };
+            let tag = &rest[at + 1..at + len];
+            let head = tag.split('=').next().unwrap_or(tag);
+            *found.entry(head.to_owned()).or_insert(0) += 1;
+            rest = &rest[at + len + 1..];
+        }
+    };
+    let text = |plugin: usize, s: &sky_records::LString<'_>| {
+        g.tables
+            .get(&plugin)
+            .and_then(|t| s.resolve(t))
+            .map(str::to_owned)
+    };
+    for id in g.world.ids_with_signature(*b"INFO") {
+        g.world.with_record(id, |info, body| {
+            let Ok(i) = Info::decode(body, info.localized) else {
+                return;
+            };
+            for t in i.responses.iter().filter_map(|r| r.text.as_ref()) {
+                if let Some(t) = text(info.plugin, t) {
+                    scan(&t);
+                }
+            }
+            if let Some(t) = i.prompt.as_ref().and_then(|t| text(info.plugin, t)) {
+                scan(&t);
+            }
+        });
+    }
+    for id in g.world.ids_with_signature(*b"DIAL") {
+        g.world.with_record(id, |info, body| {
+            if let Ok(d) = Dial::decode(body, info.localized)
+                && let Some(t) = d.full.as_ref().and_then(|t| text(info.plugin, t))
+            {
+                scan(&t);
+            }
+        });
+    }
+    found
+}
+
+/// The tags of the masters are the ones the runtime replaces, plus a few
+/// stage directions that stay in the text.
+#[test]
+#[ignore = "needs SKYRIM_DATA"]
+fn every_text_tag_in_the_masters_is_known() {
+    let Some(g) = new_game() else { return };
+    let found = tags_in_vanilla(&g);
+    eprintln!("tags: {found:?}");
+    const REPLACED: [&str; 7] = [
+        "alias",
+        "alias.shortname",
+        "alias.cap",
+        "alias.pronounobj",
+        "global",
+        "bribecost",
+        "crimegold",
+    ];
+    const DIRECTIONS: [&str; 4] = ["giggling", "laughter", "breathing hard", "humming"];
+    for tag in found.keys() {
+        let t = tag.to_ascii_lowercase();
+        assert!(
+            REPLACED.contains(&t.as_str()) || DIRECTIONS.contains(&t.as_str()),
+            "tag <{tag}> is not known"
+        );
+    }
+    assert!(found.len() >= 10, "the scan found the tags: {found:?}");
+}
+
+/// The scene with EditorID `edid`.
+fn scene_named(g: &Game, edid: &str) -> GlobalFormId {
+    g.world
+        .ids_with_signature(*b"SCEN")
+        .into_iter()
+        .find(|id| g.edid(*id) == edid)
+        .unwrap_or_else(|| panic!("no scene {edid}"))
+}
+
+/// A Riverwood scene runs its phases: the actors say their lines one
+/// after the other, each phase waits for its lines, and the scene ends
+/// after the last. Run with `--ignored`.
+#[test]
+#[ignore = "needs SKYRIM_DATA"]
+fn a_riverwood_scene_runs_its_phases() {
+    let Some(mut g) = new_game() else { return };
+    let scene = scene_named(&g, "RiverwoodDortheFrodnarPlayScene");
+    // Its quest (the scene's `PNAM`) runs for it to play.
+    let quest = g
+        .world
+        .with_record(scene, |info, body| {
+            sky_records::Scen::decode(body, info.localized)
+                .ok()
+                .and_then(|s| s.quest)
+                .and_then(|q| q.resolve(g.world.load_order(), info.plugin).ok())
+        })
+        .and_then(Result::ok)
+        .flatten()
+        .expect("its quest");
+    // The scene begins with its quest.
+    assert!(g.rt.start_quest(quest), "{} starts", g.edid(quest));
+    assert!(g.rt.scene_playing(scene), "it begins with its quest");
+    assert_eq!(g.rt.scene_phase(scene), Some(0));
+    let mut said: Vec<(GlobalFormId, String)> = Vec::new();
+    let mut phases = vec![0u32];
+    // Plays at a pace: each line takes two seconds.
+    for _ in 0..600 {
+        g.rt.advance_time(Duration::from_millis(250), false, 0.0);
+        g.rt.run_ops(200_000);
+        for s in g.rt.take_say_requests() {
+            for l in &s.lines {
+                for r in &l.responses {
+                    said.push((l.speaker, g.text(&r.text)));
+                }
+            }
+            g.rt.say_finished(s.id);
+        }
+        if let Some(p) = g.rt.scene_phase(scene)
+            && phases.last() != Some(&p)
+        {
+            phases.push(p);
+        }
+        if !g.rt.scene_playing(scene) {
+            break;
+        }
+    }
+    assert!(!g.rt.scene_playing(scene), "the scene ended: {phases:?}");
+    assert!(said.len() >= 2, "lines were said: {said:?}");
+    let speakers: std::collections::BTreeSet<_> = said.iter().map(|(a, _)| *a).collect();
+    assert!(speakers.len() >= 2, "two actors talked: {said:?}");
+    assert!(
+        said.iter().all(|(_, t)| !t.is_empty() && t != "<missing>"),
+        "{said:?}"
+    );
+    assert!(phases.windows(2).all(|w| w[0] < w[1]), "{phases:?}");
+    eprintln!("{phases:?}: {said:?}");
+}
+
+/// The masters' timers are the ones the code reads.
+#[test]
+#[ignore = "needs SKYRIM_DATA"]
+fn the_ambient_timers_are_the_masters() {
+    let Some(g) = new_game() else { return };
+    let t = g.rt.ambient_timers();
+    assert_eq!(t.greeting, 5.0);
+    assert_eq!(t.idle, (10.0, 20.0));
+    assert_eq!(t.attack, (5.0, 10.0));
+    assert_eq!(t.taunt, (10.0, 30.0));
 }

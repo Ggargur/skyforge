@@ -60,6 +60,8 @@
 //!   - `THIF`: the strain on the lockpick in hand, the locks the player
 //!     picked and who caught it pickpocketing;
 //!   - `SPCH`: the actors the player bribed and the ones it intimidated;
+//!   - `SCNE`: the scenes that play, with their phase, the actions done
+//!     and the timers' seconds left (without: none plays);
 //!   - `BOOK`: the books the player has read;
 //!   - `STAT`: the misc stats (`QueryStat`: the kill counters);
 //!   - `CRFT`: the ingredient effects and enchantments the player

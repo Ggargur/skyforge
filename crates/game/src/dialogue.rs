@@ -24,7 +24,7 @@
 use std::collections::VecDeque;
 
 use sky_loadorder::GlobalFormId;
-use sky_runtime::{DialogueLine, DialogueText, Runtime, TopicChoice};
+use sky_runtime::{DialogueLine, DialogueText, ObjectNames, Runtime, TopicChoice};
 use sky_ui::DialogueTopic;
 
 use crate::names::Names;
@@ -283,9 +283,15 @@ fn wait_for(s: &Said) -> Wait {
     }
 }
 
-/// The text of `t` from the string tables, with its `<Global=...>` tags
-/// expanded (empty when there is none).
-pub fn resolve_text(rt: &mut Runtime, names: Option<&Names>, t: Option<&DialogueText>) -> String {
+/// The text of `t` from the string tables, with its tags expanded
+/// ([`Runtime::expand_text_in`]; `topic` names the quest whose aliases the
+/// alias tags mean). Empty when there is none.
+pub fn resolve_text(
+    rt: &mut Runtime,
+    names: Option<&Names>,
+    topic: GlobalFormId,
+    t: Option<&DialogueText>,
+) -> String {
     let raw = match t {
         None => return String::new(),
         Some(DialogueText::Inline(s)) => s.clone(),
@@ -293,7 +299,15 @@ pub fn resolve_text(rt: &mut Runtime, names: Option<&Names>, t: Option<&Dialogue
             .and_then(|n| n.table_text(*plugin, *id, *table))
             .unwrap_or_default(),
     };
-    rt.expand_text(raw.trim())
+    let quest = rt.dialogue_topic_quest(topic);
+    let world = rt.world();
+    rt.expand_text_in(raw.trim(), quest, &mut |form| {
+        let n = names?;
+        Some(ObjectNames {
+            full: n.full(&world, form)?,
+            short: n.short(&world, form),
+        })
+    })
 }
 
 /// `lines` with their texts resolved.
@@ -305,7 +319,7 @@ pub fn spoken(rt: &mut Runtime, names: Option<&Names>, lines: Vec<DialogueLine>)
                 .responses
                 .iter()
                 .map(|r| Said {
-                    text: resolve_text(rt, names, r.text.as_ref()),
+                    text: resolve_text(rt, names, line.topic, r.text.as_ref()),
                     voice: r.voice.clone(),
                     emotion: Some((r.emotion_type, r.emotion_value)),
                 })
@@ -324,7 +338,7 @@ pub fn menu_topics(
     choices
         .iter()
         .map(|c| DialogueTopic {
-            text: resolve_text(rt, names, c.text.as_ref()),
+            text: resolve_text(rt, names, c.topic, c.text.as_ref()),
             new: !c.said,
         })
         .collect()
