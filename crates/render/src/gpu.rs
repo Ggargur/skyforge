@@ -27,6 +27,8 @@ mod precipitation_pass;
 mod screen_blood_pass;
 #[path = "sky_gpu.rs"]
 mod sky_pass;
+#[path = "soft_gpu.rs"]
+mod soft_pass;
 #[path = "terrain_gpu.rs"]
 mod terrain;
 #[path = "water_gpu.rs"]
@@ -199,6 +201,9 @@ pub struct Renderer {
     /// Particle quads of the frame, rewritten each frame, and the one
     /// identity instance they are drawn with.
     particles: ParticleBuffers,
+    /// The pass the world's particles are drawn in, over the scene's
+    /// depth (soft particles).
+    soft: soft_pass::SoftPass,
 }
 
 /// The dynamic buffers of [`crate::batch::ParticleFrame`].
@@ -365,6 +370,7 @@ fn create_pipeline(
     color_format: wgpu::TextureFormat,
     key: PipelineKey,
     entry: &str,
+    fragment: &str,
     buffers: &[Option<wgpu::VertexBufferLayout<'_>>],
 ) -> wgpu::RenderPipeline {
     let blend = key.blend.map(|b| {
@@ -419,7 +425,7 @@ fn create_pipeline(
         multisample: wgpu::MultisampleState::default(),
         fragment: Some(wgpu::FragmentState {
             module: shader,
-            entry_point: Some("fs_main"),
+            entry_point: Some(fragment),
             compilation_options: wgpu::PipelineCompilationOptions::default(),
             targets: &[Some(wgpu::ColorTargetState {
                 format: color_format,
@@ -677,6 +683,7 @@ impl Renderer {
         let instance_capacity = 1024;
         let instance_buffer = Self::instance_buffer(&device, instance_capacity);
         let particles = ParticleBuffers::new(&device);
+        let soft = soft_pass::SoftPass::new(&device, &frame_layout, &material_layout);
         Renderer {
             bc_supported: device
                 .features()
@@ -712,6 +719,7 @@ impl Renderer {
             precipitation,
             screen_blood,
             particles,
+            soft,
         }
     }
 
@@ -1142,6 +1150,7 @@ impl Renderer {
                 color_format,
                 key,
                 "vs_main",
+                "fs_main",
                 &buffers,
             )
         })
@@ -1167,6 +1176,7 @@ impl Renderer {
                 color_format,
                 key,
                 "vs_skinned",
+                "fs_main",
                 &buffers,
             )
         })
@@ -1300,9 +1310,31 @@ impl Renderer {
         }
     }
 
-    /// Draws the frame's particle quads (already uploaded).
-    fn draw_particles(&self, pass: &mut wgpu::RenderPass<'_>, frame: &crate::batch::ParticleFrame) {
-        self.draw_particle_list(pass, frame, &frame.draws);
+    /// Draws the frame's world particle quads (already uploaded) with the
+    /// soft pipelines, in the pass over the scene's depth.
+    fn draw_soft_particles(
+        &self,
+        pass: &mut wgpu::RenderPass<'_>,
+        frame: &crate::batch::ParticleFrame,
+    ) {
+        let Some(group) = self.soft.group() else {
+            return;
+        };
+        pass.set_bind_group(2, group, &[]);
+        pass.set_vertex_buffer(0, self.particles.vertices.slice(..));
+        pass.set_vertex_buffer(1, self.particles.identity.slice(..));
+        pass.set_index_buffer(self.particles.indices.slice(..), wgpu::IndexFormat::Uint32);
+        for d in &frame.draws {
+            let Some(mat) = self.material(d.material) else {
+                continue;
+            };
+            let Some(pipe) = self.soft.pipeline(mat.material.pipeline_key()) else {
+                continue;
+            };
+            pass.set_pipeline(pipe);
+            pass.set_bind_group(1, &mat.bind_group, &[]);
+            pass.draw_indexed(d.indices.clone(), 0, 0..1);
+        }
     }
 
     /// Draws `draws` over the frame's quads (already uploaded).
@@ -1464,6 +1496,13 @@ impl Renderer {
                 self.pipeline(key);
             }
         }
+        for d in &plan.particles.draws {
+            if let Some(m) = self.material(d.material) {
+                let key = m.material.pipeline_key();
+                self.soft
+                    .ensure_pipeline(&self.device, &self.shader, self.color_format, key);
+            }
+        }
         self.particles
             .write(&self.device, &self.queue, &plan.particles);
         self.skinned
@@ -1556,7 +1595,6 @@ impl Renderer {
             if scene_view.is_none() {
                 pass.set_vertex_buffer(1, self.instance_buffer.slice(..));
                 self.draw_batches(&mut pass, &plan.blended);
-                self.draw_particles(&mut pass, &plan.particles);
                 self.precipitation.draw(&mut pass);
             }
         }
@@ -1619,8 +1657,35 @@ impl Renderer {
             self.draw_water_depth(&mut pass, &water_frame, &self.instance_buffer);
             pass.set_vertex_buffer(1, self.instance_buffer.slice(..));
             self.draw_batches(&mut pass, &plan.blended);
-            self.draw_particles(&mut pass, &plan.particles);
             self.precipitation.draw(&mut pass);
+        }
+        if !plan.particles.draws.is_empty() && !plan.particles.indices.is_empty() {
+            // The world's particles, over the scene's depth buffer (read
+            // only): soft effects fade where they meet the geometry.
+            self.soft
+                .prepare(&self.device, &self.queue, &depth, (w, h), camera.near);
+            let mut pass = enc.begin_render_pass(&wgpu::RenderPassDescriptor {
+                label: Some("particles"),
+                color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                    view: target,
+                    depth_slice: None,
+                    resolve_target: None,
+                    ops: wgpu::Operations {
+                        load: wgpu::LoadOp::Load,
+                        store: wgpu::StoreOp::Store,
+                    },
+                })],
+                depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
+                    view: &depth,
+                    depth_ops: None,
+                    stencil_ops: None,
+                }),
+                timestamp_writes: None,
+                occlusion_query_set: None,
+                multiview_mask: None,
+            });
+            pass.set_bind_group(0, &self.frame_group, &[]);
+            self.draw_soft_particles(&mut pass, &plan.particles);
         }
         if !vm.is_empty() || !plan.particles.view_model_draws.is_empty() {
             // The view model: its own projection, over a cleared depth

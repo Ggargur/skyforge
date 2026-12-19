@@ -423,6 +423,40 @@ fn alpha_mip_scale(uv: vec2<f32>) -> f32 {
 
 @fragment
 fn fs_main(in: VsOut, @builtin(front_facing) front: bool) -> @location(0) vec4<f32> {
+    return shade_fragment(in, front);
+}
+
+// The soft particle pass (`Renderer`'s particle pass): the scene's depth,
+// read-only, and the camera's near plane (reverse infinite Z: the view
+// distance of a depth value d is near / d, and 0 is infinitely far).
+struct Soft {
+    near: f32,
+};
+@group(2) @binding(1) var t_scene_depth: texture_depth_2d;
+@group(2) @binding(2) var<uniform> soft: Soft;
+
+// A soft effect (mat.parallax.z, the falloff depth in units, > 0) fades
+// out over that distance as it nears the geometry behind it; the colour
+// goes with the alpha when the blend does not read the alpha
+// (mat.parallax.w = 1: additive One/One blends).
+@fragment
+fn fs_soft(in: VsOut, @builtin(front_facing) front: bool) -> @location(0) vec4<f32> {
+    var c = shade_fragment(in, front);
+    let depth = mat.parallax.z;
+    if depth > 0.0 {
+        let behind = textureLoad(t_scene_depth, vec2<i32>(in.clip.xy), 0);
+        let here = soft.near / max(in.clip.z, 1e-9);
+        let there = select(soft.near / behind, 1.0e9, behind <= 1e-9);
+        let fade = clamp((there - here) / depth, 0.0, 1.0);
+        c.a = c.a * fade;
+        if mat.parallax.w > 0.5 {
+            c = vec4<f32>(c.rgb * fade, c.a);
+        }
+    }
+    return c;
+}
+
+fn shade_fragment(in: VsOut, front: bool) -> vec4<f32> {
     // Sample everything up front (uniform control flow).
     let height = textureSample(t_height, s_tex, in.uv).r;
     let uv = parallax_uv(in, front, height, dpdx(in.uv), dpdy(in.uv));

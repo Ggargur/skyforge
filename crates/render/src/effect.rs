@@ -25,6 +25,10 @@ pub mod effect_flags {
     pub const GREYSCALE_TO_PALETTE_ALPHA: u32 = 1 << 5;
     /// The opacity falls off with the view angle.
     pub const USE_FALLOFF: u32 = 1 << 6;
+    /// Soft effect: fades out where it meets the geometry behind it, over
+    /// the shader's "Soft Falloff Depth" (nif.xml `SkyrimShaderPropertyFlags1`
+    /// `Soft_Effect`, bit 30).
+    pub const SOFT_EFFECT: u32 = 1 << 30;
 }
 
 /// The view-angle falloff of an effect surface: at `|n·v| = start` (a
