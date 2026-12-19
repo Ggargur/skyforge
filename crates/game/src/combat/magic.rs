@@ -94,11 +94,42 @@ pub const SUMMON_BACK_OFF: f32 = 40.0;
 pub const PUSH_SPEED: f32 = 60.0;
 /// Units a second upward a push of force 1 gives.
 pub const PUSH_LIFT: f32 = 15.0;
+/// The force of a push (`PushActorAway`) from which its target is thrown
+/// to the ground as a ragdoll instead of sliding: Unrelenting Force's
+/// last word pushes with 15. TODO(unverified): the original's threshold
+/// (and how an actor's size and weight count) is not public.
+pub const RAGDOLL_PUSH: f32 = 5.0;
+/// The magnitude of a stagger effect from which its target is thrown to
+/// the ground: a stagger's magnitude is a share of the full one, and
+/// Unrelenting Force's second and third words (1.25, 1.5) are over it.
+/// TODO(unverified): as above.
+pub const RAGDOLL_STAGGER: f32 = 1.0;
+/// The push force a stagger that throws its target gives it, per unit of
+/// magnitude. TODO(unverified): a guess.
+pub const STAGGER_PUSH: f32 = 4.0;
 /// A cone `PROJ`.
 const PROJ_CONE: u16 = 0x10;
 /// The spread (degrees) of a cone whose `PROJ` names none: the vanilla
 /// shouts' cones spread 8 to 20, Unrelenting Force's 15 and 10.
 pub const DEFAULT_CONE: f32 = 15.0;
+
+/// Whether a push of `force` throws its target to the ground.
+pub fn push_throws_down(force: f32) -> bool {
+    force.is_finite() && force >= RAGDOLL_PUSH
+}
+
+/// Whether a stagger of `magnitude` throws its target to the ground, and
+/// the push it gives it then.
+pub fn stagger_throws_down(magnitude: f32) -> Option<f32> {
+    (magnitude.is_finite() && magnitude >= RAGDOLL_STAGGER).then(|| magnitude * STAGGER_PUSH)
+}
+
+/// The velocity (game units a second) a push of `force` from `from` gives
+/// whoever is at `to`: away along the ground, and up.
+pub fn push_velocity(from: Vec3, to: Vec3, force: f32) -> Vec3 {
+    let away = (to - from).truncate().normalize_or(Vec2::X);
+    (away * force * PUSH_SPEED).extend(force * PUSH_LIFT)
+}
 
 /// Half the angle (radians) of a cone of `spread` degrees.
 pub fn cone_half_angle(spread: f32) -> f32 {
@@ -274,6 +305,8 @@ pub(super) struct Spells {
     dual_on: HashSet<GlobalFormId>,
     /// A push on the player, for the host.
     pub(super) player_knock: Option<Vec3>,
+    /// Actors thrown to the ground, for the host ([`Combat::take_knockdowns`]).
+    pub(super) knockdowns: Vec<Knockdown>,
     /// Summons for the host to bring ([`Combat::take_summons`]).
     pub(super) summons: Vec<Summon>,
     /// Where each caster's target-location spell landed this frame.
@@ -282,6 +315,17 @@ pub(super) struct Spells {
 
 /// Events and pushes kept at most until taken.
 const MAX_PENDING: usize = 256;
+
+/// An actor a spell or a shout throws to the ground: the host makes it
+/// a ragdoll pushed at `velocity` (game units a second) and has it get up
+/// later.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Knockdown {
+    pub actor: GlobalFormId,
+    pub velocity: Vec3,
+    /// Whom it fought: it goes back at them once up.
+    pub foe: Option<GlobalFormId>,
+}
 
 /// A creature a summon effect brings for its caster.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -307,6 +351,7 @@ impl Spells {
         self.books.clear();
         self.shout_events.clear();
         self.knocks.clear();
+        self.knockdowns.clear();
         self.player_knock = None;
         self.summons.clear();
         // `dual_on` stays: the next frame tells the runtime that nobody
@@ -1048,8 +1093,15 @@ impl Combat {
         for e in rt.take_magic_events() {
             match e {
                 MagicEvent::Stagger {
-                    target, magnitude, ..
+                    target,
+                    caster,
+                    magnitude,
                 } => {
+                    if let Some(force) = stagger_throws_down(magnitude)
+                        && self.throw_down(ai, rt, player, caster, target, force)
+                    {
+                        continue;
+                    }
                     if let Some(f) = self.fighters.get_mut(&target)
                         && !matches!(f.phase, Phase::Fleeing | Phase::Drawing | Phase::Down)
                     {
@@ -1173,8 +1225,26 @@ impl Combat {
         self.spells.dual_on = now;
     }
 
+    /// The place of `id`: the player's, a running actor's, or where the
+    /// runtime has it.
+    fn place_of(
+        ai: &Ai,
+        rt: &Runtime,
+        player: (GlobalFormId, Vec3),
+        id: GlobalFormId,
+    ) -> Option<Vec3> {
+        if id == player.0 {
+            Some(player.1)
+        } else {
+            ai.actor(id)
+                .map(|a| a.feet())
+                .or_else(|| rt.position(id).map(Vec3::from))
+        }
+    }
+
     /// `source` pushes `target` away with `force` (`PushActorAway`): it
-    /// slides off, staggered (see [`PUSH_SPEED`]).
+    /// slides off, staggered (see [`PUSH_SPEED`]); a strong push throws it
+    /// to the ground ([`RAGDOLL_PUSH`]).
     fn push(
         &mut self,
         ai: &Ai,
@@ -1187,26 +1257,22 @@ impl Combat {
         if rt.is_dead(target) || self.spells.knocks.len() >= MAX_PENDING {
             return;
         }
-        let at = |id: GlobalFormId| {
-            if id == player.0 {
-                Some(player.1)
-            } else {
-                ai.actor(id)
-                    .map(|a| a.feet())
-                    .or_else(|| rt.position(id).map(Vec3::from))
-            }
-        };
-        let (Some(from), Some(to)) = (at(source), at(target)) else {
+        let (Some(from), Some(to)) = (
+            Self::place_of(ai, rt, player, source),
+            Self::place_of(ai, rt, player, target),
+        ) else {
             return;
         };
-        let away = (to - from).truncate().normalize_or(Vec2::X);
-        let v = (away * force * PUSH_SPEED).extend(force * PUSH_LIFT);
+        let v = push_velocity(from, to, force);
         if target == player.0 {
             *self.spells.player_knock.get_or_insert(Vec3::ZERO) += v;
             self.player.blocking = false;
             self.player.draw = None;
             self.spells.player = [None, None];
             self.spells.player_shout = None;
+            return;
+        }
+        if push_throws_down(force) && self.throw_down(ai, rt, player, Some(source), target, force) {
             return;
         }
         self.spells.knocks.push((target, v));
@@ -1216,6 +1282,58 @@ impl Combat {
             self.spells.cancel(target);
             f.stagger_by(1.0);
         }
+    }
+
+    /// Throws `target` to the ground, pushed by `force` from `source`
+    /// (the host makes it a ragdoll, [`Combat::take_knockdowns`]). False
+    /// when it cannot be: not running, down already (bleeding out), in a
+    /// killmove, or too many are waiting; it is then staggered as usual.
+    fn throw_down(
+        &mut self,
+        ai: &Ai,
+        rt: &Runtime,
+        player: (GlobalFormId, Vec3),
+        source: Option<GlobalFormId>,
+        target: GlobalFormId,
+        force: f32,
+    ) -> bool {
+        if target == player.0
+            || rt.is_dead(target)
+            || rt.is_disabled(target)
+            || rt.is_bleeding_out(target)
+            || self.spells.knockdowns.len() >= MAX_PENDING
+            || ai.actor(target).is_none()
+            || self
+                .fighters
+                .get(&target)
+                .is_some_and(|f| matches!(f.phase, Phase::Down | Phase::Paired))
+        {
+            return false;
+        }
+        let from = source
+            .and_then(|s| Self::place_of(ai, rt, player, s))
+            .or_else(|| Self::place_of(ai, rt, player, target).map(|t| t - Vec3::X));
+        let Some((from, to)) = from.zip(Self::place_of(ai, rt, player, target)) else {
+            return false;
+        };
+        let foe = self
+            .fighters
+            .get(&target)
+            .and_then(|f| f.target)
+            .or_else(|| rt.combat_target(target));
+        self.spells.cancel(target);
+        self.spells.knockdowns.push(Knockdown {
+            actor: target,
+            velocity: push_velocity(from, to, force),
+            foe,
+        });
+        true
+    }
+
+    /// The actors thrown to the ground since the last take, for the host
+    /// to make ragdolls of ([`Knockdown`]).
+    pub fn take_knockdowns(&mut self) -> Vec<Knockdown> {
+        std::mem::take(&mut self.spells.knockdowns)
     }
 
     /// Gives the pushed their pushes (the think, which moves them).
@@ -1712,5 +1830,32 @@ mod tests {
     fn a_dual_cast_starts_both_hands_of_an_npc() {
         assert_eq!(cast_hands(false), &[false]);
         assert_eq!(cast_hands(true), &[false, true]);
+    }
+
+    #[test]
+    fn only_a_strong_push_or_stagger_throws_down() {
+        // Unrelenting Force: staggers of 0.75, 1.25 and 1.5 and a push of 15.
+        assert_eq!(stagger_throws_down(0.75), None);
+        assert_eq!(stagger_throws_down(1.0), Some(STAGGER_PUSH));
+        assert_eq!(stagger_throws_down(1.5), Some(1.5 * STAGGER_PUSH));
+        assert_eq!(stagger_throws_down(f32::NAN), None);
+        assert!(!push_throws_down(1.0));
+        assert!(!push_throws_down(RAGDOLL_PUSH - 0.1));
+        assert!(push_throws_down(RAGDOLL_PUSH));
+        assert!(push_throws_down(15.0));
+        assert!(!push_throws_down(f32::NAN));
+        assert!(!push_throws_down(f32::INFINITY));
+    }
+
+    #[test]
+    fn a_push_goes_away_from_its_source_and_up() {
+        let v = push_velocity(Vec3::ZERO, Vec3::new(100.0, 0.0, 50.0), 2.0);
+        assert!((v.x - 2.0 * PUSH_SPEED).abs() < 1e-3 && v.y.abs() < 1e-3);
+        assert!(
+            (v.z - 2.0 * PUSH_LIFT).abs() < 1e-3,
+            "up, whatever the heights"
+        );
+        // From the same spot: along +x, not a NaN.
+        assert!(push_velocity(Vec3::ONE, Vec3::ONE, 1.0).is_finite());
     }
 }

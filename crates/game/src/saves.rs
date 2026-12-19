@@ -138,12 +138,14 @@ pub fn drop_summons_without_ai(world: &WorldState, runtime: &mut Runtime) {
 pub fn capture(
     host: &mut ScriptHost,
     player: Option<PlayerState>,
-    world: WorldState,
+    mut world: WorldState,
     description: &str,
 ) -> Option<(SaveGame, Duration)> {
     let t = Instant::now();
     let game_days = host.game_days().unwrap_or(0.0);
-    let runtime = host.runtime_mut()?.snapshot();
+    let rt = host.runtime_mut()?;
+    stand_fallen(rt, &mut world.ragdolls);
+    let runtime = rt.snapshot();
     let saved_at = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map_or(0, |d| d.as_secs());
@@ -161,6 +163,35 @@ pub fn capture(
         },
         t.elapsed(),
     ))
+}
+
+/// Actors thrown down (see [`Runtime::ragdoll_actor`]) are saved standing
+/// where they lie, not as ragdolls: who is down is not part of a save, so
+/// a ragdoll kept for a living actor would be applied to a standing one.
+/// Each one's place becomes where its ragdoll's feet are and its entry is
+/// taken out of `ragdolls`.
+fn stand_fallen(rt: &mut Runtime, ragdolls: &mut Vec<sky_physics::RagdollState>) {
+    for id in rt.ragdolled() {
+        let Some(at) = ragdolls.iter().position(|r| r.key == id.0) else {
+            continue;
+        };
+        let lying = ragdolls.remove(at);
+        let Some(angle) = rt.placement(id).map(|p| p.angle) else {
+            continue;
+        };
+        let Some(first) = lying.bodies.first() else {
+            continue;
+        };
+        let low = lying
+            .bodies
+            .iter()
+            .map(|b| b.position.z)
+            .fold(f32::INFINITY, f32::min);
+        let feet = first.position.with_z(low);
+        if feet.is_finite() {
+            rt.set_reference_placement(id, feet.to_array(), angle);
+        }
+    }
 }
 
 /// Encodes `save` for `world`'s load order and writes it to `path` on a

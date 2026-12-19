@@ -983,10 +983,12 @@ fn a_push_slides_its_target_away_staggered() {
     a.driver.combat.start(a.npc, player);
     a.tick();
     let before = a.driver.ai.actor(a.npc).expect("actor").feet();
-    a.rt.push_actor_away(player, a.npc, 15.0);
+    // A push under the force that throws down (RAGDOLL_PUSH).
+    a.rt.push_actor_away(player, a.npc, 4.5);
     a.run(0.5, |_, _| false);
+    assert!(a.driver.combat.take_knockdowns().is_empty());
     let after = a.driver.ai.actor(a.npc).expect("actor").feet();
-    assert!(after.x - before.x > 100.0, "{before} -> {after}");
+    assert!(after.x - before.x > 20.0, "{before} -> {after}");
     assert!((after.y - before.y).abs() < 1.0);
     assert_eq!(
         a.driver.combat.fighter(a.npc).expect("fighter").phase,
@@ -1567,4 +1569,85 @@ fn the_player_dual_casts_while_both_hands_hold_the_spell() {
         .expect("cast");
     a.run(0.55, |_, _| false);
     assert!(!a.rt.is_dual_casting(player));
+}
+
+// --------------------------------------------------------- ragdoll pushes
+
+#[test]
+fn a_strong_push_throws_its_target_down_instead_of_sliding_it() {
+    let mut a = arena(bare, Vec3::new(200.0, 0.0, 0.0));
+    let player = a.rt.player();
+    a.tick();
+    a.driver.combat.start(a.npc, player);
+    a.tick();
+    let before = a.driver.ai.actor(a.npc).expect("actor").feet();
+    a.rt.push_actor_away(player, a.npc, 15.0);
+    a.run(0.2, |_, _| false);
+    // The host is asked for a ragdoll pushed away from the pusher, at the
+    // speed of its force; the AI does not slide it.
+    let down = a.driver.combat.take_knockdowns();
+    assert_eq!(down.len(), 1);
+    assert_eq!(down[0].actor, a.npc);
+    assert_eq!(down[0].foe, Some(player), "it goes back at its foe");
+    let v = down[0].velocity;
+    close(v.x, 15.0 * sky_game::combat::PUSH_SPEED);
+    close(v.y, 0.0);
+    assert!(v.z > 0.0, "up too: {v}");
+    let after = a.driver.ai.actor(a.npc).expect("actor").feet();
+    assert!(after.distance(before) < 1.0, "{before} -> {after}");
+    assert!(a.driver.combat.take_knockdowns().is_empty(), "taken once");
+}
+
+#[test]
+fn unrelenting_force_throws_down_by_its_second_and_third_words_only() {
+    for (word, down) in [(0, false), (1, true), (2, true)] {
+        let mut a = arena(bare, Vec3::new(200.0, 0.0, 0.0));
+        let player = a.rt.player();
+        a.tick();
+        a.driver.combat.start(a.npc, player);
+        a.tick();
+        // The stagger the word's spell has, as the runtime tells the game
+        // (the push of the last word comes with it).
+        let push = [mx::PUSH_1, mx::PUSH_2, mx::PUSH_3][word];
+        let item = a.rt.magic_item(id(push)).expect("push spell");
+        a.rt.apply_magic(Cast {
+            item: &item,
+            target: a.npc,
+            caster: Some(player),
+            seconds: None,
+            splash: false,
+        });
+        a.run(0.2, |_, _| false);
+        let thrown = a.driver.combat.take_knockdowns();
+        assert_eq!(!thrown.is_empty(), down, "word {}", word + 1);
+    }
+}
+
+#[test]
+fn nobody_is_thrown_down_who_is_dead_down_or_the_player() {
+    let mut a = arena(bare, Vec3::new(200.0, 0.0, 0.0));
+    let player = a.rt.player();
+    a.tick();
+    a.driver.combat.start(a.npc, player);
+    a.tick();
+    // The player is pushed by its own body.
+    a.rt.push_actor_away(a.npc, player, 15.0);
+    a.tick();
+    assert!(a.driver.combat.take_knockdowns().is_empty());
+    assert!(a.driver.combat.take_player_knock().is_some());
+    // Someone bleeding out lies there already.
+    a.rt.set_essential(a.npc, true);
+    a.rt.damage_actor_value(a.npc, "Health", 10_000.0);
+    a.run(0.5, |_, _| false);
+    a.rt.push_actor_away(player, a.npc, 15.0);
+    a.tick();
+    assert!(a.driver.combat.take_knockdowns().is_empty());
+    // A corpse is not.
+    let mut b = arena(bare, Vec3::new(200.0, 0.0, 0.0));
+    let player = b.rt.player();
+    b.tick();
+    assert!(b.rt.kill(b.npc, Some(player)));
+    b.rt.push_actor_away(player, b.npc, 15.0);
+    b.tick();
+    assert!(b.driver.combat.take_knockdowns().is_empty());
 }
