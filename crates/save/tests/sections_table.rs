@@ -14,7 +14,7 @@ const PLUGINS: [&str; 1] = ["Test.esm"];
 
 /// The optional sections as they were listed, in order, before the table
 /// existed, with the versions they were written at.
-const EXPECTED: [([u8; 4], u32); 20] = [
+const EXPECTED: [([u8; 4], u32); 21] = [
     (*b"AVAL", 2),
     (*b"DLOG", 1),
     (*b"SKY_", 1),
@@ -35,6 +35,7 @@ const EXPECTED: [([u8; 4], u32); 20] = [
     (*b"RSET", 1),
     (*b"SPCH", 1),
     (*b"SCNE", 1),
+    (*b"SUMN", 1),
 ];
 
 fn f(n: u32) -> GlobalFormId {
@@ -115,6 +116,11 @@ fn world_state() -> sky_save::WorldState {
                 spin: Vec3::ZERO,
             }],
             asleep: true,
+        }],
+        summons: vec![sky_save::SummonState {
+            creature: GlobalFormId::new(sky_runtime::CREATED_PLUGIN, 0x42),
+            caster: gid(BOSS),
+            left: 31.5,
         }],
     }
 }
@@ -418,7 +424,7 @@ fn the_full_save_reads_back_whole() {
 }
 
 /// (header length, header fingerprint, body length, body fingerprint)
-const GOLDEN: (usize, u64, usize, u64) = (76, 0x8df3_55d0_7578_60a8, 1042, 0x44dd_5f52_83fa_ea23);
+const GOLDEN: (usize, u64, usize, u64) = (76, 0x8df3_55d0_7578_60a8, 1059, 0xf71b_3b95_62d8_814e);
 
 // --------------------------------------------------- the table itself
 
