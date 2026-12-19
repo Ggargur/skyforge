@@ -1654,6 +1654,57 @@ fn a_respawn_follows_a_save_and_a_load() {
     assert_eq!(copy.item_count(lid(LAIR_CHEST), lid(LOOT_HIGH)), 1);
 }
 
+/// A persistent actor of a worldspace's persistent cell, killed, is dead
+/// in the save and the load; it comes back when the grid cell it stands in
+/// resets. Nothing new is saved for it.
+#[test]
+fn a_persistent_actor_respawns_after_a_save_and_a_load() {
+    use sky_runtime::Runtime;
+    use sky_world::leveling_fixture::*;
+    let world = world_of(vec![("Leveling.esm", leveling_plugin())]);
+    let fresh = || {
+        let (mut rt, _) = runtime_over(Arc::clone(&world));
+        rt.start_new_game().expect("startup");
+        rt
+    };
+    let refs = [lid(WILDS_CAMPER), lid(WILDS_WOLF)];
+    let mut rt = fresh();
+    rt.set_player_level(10);
+    rt.advance_time(Duration::from_millis(16), false, 20.0);
+    rt.cell_shown(lid(WILDS_HOME));
+    for r in refs {
+        rt.reference_loaded(r);
+        assert!(rt.kill(r, None));
+    }
+    rt.cell_hidden(lid(WILDS_HOME), &refs);
+    let save = SaveGame {
+        info: SaveInfo::default(),
+        player: None,
+        runtime: rt.snapshot(),
+        world: Default::default(),
+    };
+    let bytes = sky_save::write(&save, world.load_order());
+    let (back, report) = sky_save::read(&bytes, world.load_order()).expect("reads");
+    assert_eq!(report.dropped_forms, 0);
+    assert!(back.runtime == save.runtime, "the runtime differs");
+    assert_eq!(back.runtime.resets.left, [(lid(WILDS_HOME), 20.0, true)]);
+
+    let mut copy: Runtime = fresh();
+    copy.restore(&back.runtime);
+    copy.attach_leveling();
+    assert!(copy.is_dead(lid(WILDS_WOLF)) && copy.is_dead(lid(WILDS_CAMPER)));
+    // Cleared at the save: 300 hours.
+    copy.advance_time(Duration::from_millis(16), false, 299.0);
+    world.cell_assembled(lid(WILDS_HOME));
+    copy.advance_time(Duration::from_millis(16), false, 0.0);
+    assert!(copy.is_dead(lid(WILDS_WOLF)), "too soon");
+    copy.advance_time(Duration::from_millis(16), false, 1.0);
+    world.cell_assembled(lid(WILDS_HOME));
+    copy.advance_time(Duration::from_millis(16), false, 0.0);
+    assert!(!copy.is_dead(lid(WILDS_WOLF)));
+    assert!(!copy.is_dead(lid(WILDS_CAMPER)));
+}
+
 /// A beheading is in the save: the corpse is beheaded after the load, a
 /// corpse that kept its head still has it, and a save written before the
 /// flag existed (its ref flags have no such bit) loads every body whole.

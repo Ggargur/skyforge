@@ -186,3 +186,167 @@ fn a_respawning_merchant_chest_refills_when_the_cell_resets() {
     eprintln!("{} kinds of item after the refill", again.items.len());
     assert!(!again.items.is_empty(), "refilled");
 }
+
+/// Record header flags: persistent reference, initially disabled.
+const PERSISTENT: u32 = 0x400;
+const DISABLED: u32 = 0x800;
+
+fn record_flags(world: &World<'_>, r: GlobalFormId) -> u32 {
+    world
+        .with_record(r, |i, _| i.flags)
+        .and_then(Result::ok)
+        .unwrap_or(0)
+}
+
+/// The actors a dungeon starts with: `(reference, persistent)`.
+fn live_actors(world: &World<'_>, cell: GlobalFormId) -> Vec<(GlobalFormId, bool)> {
+    world
+        .cell_residents(cell)
+        .into_iter()
+        .filter(|&r| is_actor(world, r))
+        .map(|r| (r, record_flags(world, r)))
+        .filter(|&(_, f)| f & DISABLED == 0)
+        .map(|(r, f)| (r, f & PERSISTENT != 0))
+        .collect()
+}
+
+/// A vanilla dungeon with persistent actors that respawn, cleared by the
+/// player, resets after the cleared wait: its persistent actors are
+/// listed with the cell's own, stay in it and come back with the rest.
+#[test]
+#[ignore = "needs SKYRIM_DATA"]
+fn the_persistent_actors_of_a_cleared_dungeon_come_back_with_it() {
+    let Some((world, vfs)) = open() else { return };
+    let mut rt = new_game(&world, &vfs);
+    let me = rt.player();
+    world.leveling().set_player_level(12);
+    rt.set_player_level(12);
+    // The interiors with persistent actors, most first.
+    let mut found: Vec<(usize, GlobalFormId)> = world
+        .ids_with_signature(*b"CELL")
+        .into_iter()
+        .filter(|&c| world.cell_space(c) == Some(sky_world::CellSpace::Interior))
+        .filter_map(|c| {
+            let actors = live_actors(&world, c);
+            let kept = actors.iter().filter(|a| a.1).count();
+            (kept > 0 && actors.len() >= 3).then_some((kept, c))
+        })
+        .collect();
+    found.sort_by(|a, b| b.0.cmp(&a.0).then(a.1.cmp(&b.1)));
+    assert!(!found.is_empty(), "no dungeon with persistent actors");
+    let mut tried = 0;
+    for (_, cell) in found {
+        let actors = live_actors(&world, cell);
+        rt.cell_shown(cell);
+        for &(a, _) in &actors {
+            rt.reference_loaded(a);
+        }
+        let back: Vec<GlobalFormId> = actors
+            .iter()
+            .filter(|&&(a, p)| {
+                p && rt.actor_respawns(a) && !rt.is_dead(a) && world.reference_resets(a)
+            })
+            .map(|&(a, _)| a)
+            .collect();
+        // Those whose own encounter zone never resets are left as they are.
+        let held: Vec<GlobalFormId> = actors
+            .iter()
+            .filter(|&&(a, p)| {
+                p && rt.actor_respawns(a) && !rt.is_dead(a) && !world.reference_resets(a)
+            })
+            .map(|&(a, _)| a)
+            .collect();
+        tried += 1;
+        if back.is_empty() {
+            rt.cell_hidden(cell, &[]);
+            continue;
+        }
+        let refs = world.cell_residents(cell);
+        for &(a, _) in &actors {
+            if !rt.is_dead(a) {
+                rt.kill_outright(a, Some(me));
+            }
+        }
+        rt.cell_hidden(cell, &refs);
+        let wait = world.leveling().cells()[&cell];
+        let hours = world.leveling().settings().respawn_after(wait.cleared);
+        eprintln!(
+            "{}: {} actors, {} persistent that respawn, cleared {}, {hours} hours",
+            edid(&world, cell),
+            actors.len(),
+            back.len(),
+            wait.cleared
+        );
+        step(&mut rt, hours - 1.0);
+        world.cell_assembled(cell);
+        step(&mut rt, 0.0);
+        assert!(back.iter().all(|&b| rt.is_dead(b)), "too soon");
+        step(&mut rt, 1.0);
+        world.cell_assembled(cell);
+        step(&mut rt, 0.0);
+        for &b in &back {
+            assert!(!rt.is_dead(b), "{b:?} is back");
+            assert!(rt.actor_value(b, "health").unwrap() > 0.0);
+            // Still the cell's own, as before.
+            assert_eq!(world.reference_home_cell(b), Some(cell));
+            assert!(world.cell_refs(cell).unwrap().contains(&b));
+        }
+        assert!(held.iter().all(|&h| rt.is_dead(h)), "a held one stays dead");
+        eprintln!(
+            "{} persistent actors came back, {} held by their own zone (tried {tried})",
+            back.len(),
+            held.len()
+        );
+        return;
+    }
+    panic!("none of {tried} dungeons had a persistent actor that respawns");
+}
+
+/// A persistent actor of Tamriel's persistent cell stands in the grid
+/// cell its record places it in: that cell lists it, and its reset brings
+/// it back.
+#[test]
+#[ignore = "needs SKYRIM_DATA"]
+fn a_persistent_actor_of_the_open_world_respawns_with_its_grid_cell() {
+    let Some((world, vfs)) = open() else { return };
+    let mut rt = new_game(&world, &vfs);
+    let me = rt.player();
+    let tamriel = world.worldspace_id("Tamriel").expect("Tamriel");
+    let mut tried = 0;
+    for pc in world.persistent_cells(tamriel) {
+        for r in world.cell_refs(pc).expect("refs") {
+            if !is_actor(&world, r) || record_flags(&world, r) & DISABLED != 0 {
+                continue;
+            }
+            let Some(home) = world.reference_home_cell(r).filter(|&c| c != pc) else {
+                continue;
+            };
+            tried += 1;
+            rt.reference_loaded(r);
+            if !rt.actor_respawns(r) || rt.is_dead(r) || !world.reference_resets(r) {
+                continue;
+            }
+            assert!(world.cell_residents(home).contains(&r), "{r:?} in {home:?}");
+            assert!(!world.cell_refs(home).unwrap().contains(&r));
+            let others = world.cell_residents(home);
+            rt.cell_shown(home);
+            assert!(rt.kill_outright(r, Some(me)));
+            rt.cell_hidden(home, &others);
+            let wait = world.leveling().cells()[&home];
+            let hours = world.leveling().settings().respawn_after(wait.cleared);
+            step(&mut rt, hours - 1.0);
+            world.cell_assembled(home);
+            step(&mut rt, 0.0);
+            assert!(rt.is_dead(r), "too soon");
+            step(&mut rt, 1.0);
+            world.cell_assembled(home);
+            step(&mut rt, 0.0);
+            assert!(!rt.is_dead(r), "{r:?} is back");
+            eprintln!(
+                "{r:?} of the persistent cell respawned with grid cell {home:?} (tried {tried})"
+            );
+            return;
+        }
+    }
+    panic!("no persistent actor of Tamriel respawns ({tried} tried)");
+}
