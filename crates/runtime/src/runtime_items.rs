@@ -207,7 +207,7 @@ impl Runtime {
 
     /// The player slept in the bed `r`: the trespass crime when it is
     /// someone else's and `witnesses` saw it
-    /// ([`State::trespass_on`](crate::State)).
+    /// (`State::trespass_on`).
     pub fn trespass_on(
         &mut self,
         r: GlobalFormId,
