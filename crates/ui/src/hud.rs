@@ -306,6 +306,23 @@ mod tests {
     use super::*;
 
     #[test]
+    fn an_owned_prompt_is_red_markup_and_a_free_one_is_the_plain_text() {
+        let free = CrosshairTarget {
+            text: "Take Sword & <Shield>".into(),
+            owned: false,
+        };
+        assert_eq!(free.markup(), "Take Sword & <Shield>");
+        let owned = CrosshairTarget {
+            text: "Steal Sword & <Shield>".into(),
+            owned: true,
+        };
+        assert_eq!(
+            owned.markup(),
+            "<font color='#FF0000'>Steal Sword &amp; &lt;Shield&gt;</font>"
+        );
+    }
+
+    #[test]
     fn heading_is_clockwise_from_north() {
         use std::f32::consts::FRAC_PI_2;
         assert!((heading_from_yaw(FRAC_PI_2) - 0.0).abs() < 1e-3); // +Y

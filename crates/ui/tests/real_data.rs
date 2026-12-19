@@ -233,6 +233,38 @@ fn meters_at(f: f32) -> sky_ui::HudState {
     }
 }
 
+/// Strongly red opaque pixels: the owned prompt's text.
+fn red_pixels(px: &[u8]) -> usize {
+    px.as_chunks::<4>()
+        .0
+        .iter()
+        .filter(|p| p[3] > 128 && p[0] > 150 && p[1] < 90 && p[2] < 90)
+        .count()
+}
+
+#[test]
+#[ignore = "needs SKYRIM_DATA and a GPU"]
+fn the_prompt_of_what_is_someone_elses_is_red() {
+    let a = assets();
+    let on = |text: &str, owned: bool| sky_ui::HudState {
+        crosshair: Some(sky_ui::CrosshairTarget {
+            text: text.into(),
+            owned,
+        }),
+        ..Default::default()
+    };
+    let free = draw_hud(&a, &[on("Take Iron Sword", false)], 30, None, "hud_free.png");
+    let owned = draw_hud(&a, &[on("Steal Iron Sword", true)], 30, None, "hud_owned.png");
+    let (f, o) = (red_pixels(&free), red_pixels(&owned));
+    eprintln!("red pixels: free {f}, owned {o}");
+    assert!(f < 50, "a free prompt is red: {f}");
+    assert!(o > 200, "an owned prompt is not red: {o}");
+    // The text is markup in the movie: a name with an ampersand and an
+    // angle bracket still shows (escaped), and is red.
+    let odd = draw_hud(&a, &[on("Steal <Ash & Bone>", true)], 30, None, "hud_owned_odd.png");
+    assert!(red_pixels(&odd) > 200, "the escaped name is not drawn red");
+}
+
 #[test]
 #[ignore = "needs SKYRIM_DATA and a GPU"]
 fn the_hud_draws_and_its_meters_follow_the_state() {
