@@ -27,7 +27,7 @@ use sky_loadorder::GlobalFormId;
 use sky_records::shout::{
     AlphaCurve, EffectShaderData, ParticleShaderData, efsh_blend, efsh_flags,
 };
-use sky_records::{Arto, Debr, Efsh, Expl, RecordView};
+use sky_records::{Arto, Debr, Efsh, Ench, Expl, Mgef, RecordView};
 use sky_render::material::{AlphaBlend, AlphaState, BlendFactor, Membrane, Shading, TextureSlots};
 use sky_render::particles::{
     EmitterDesc, Force, ParticleSystemDesc, SimpleColor, SubTex, Track, Volume,
@@ -47,6 +47,10 @@ pub struct SpellArt {
     explosions: HashMap<GlobalFormId, Option<ExplosionDef>>,
     impacts: HashMap<GlobalFormId, Option<String>>,
     addons: HashMap<GlobalFormId, Option<Arc<AddonDef>>>,
+    /// What the `ENCH` records show, by enchantment.
+    enchants: HashMap<GlobalFormId, (Option<GlobalFormId>, Option<GlobalFormId>)>,
+    /// The art model of each weapon base on the ground.
+    ground: HashMap<GlobalFormId, Option<Arc<str>>>,
 }
 
 /// An `EFSH` reduced to its membrane: textures (normalised) and data.
@@ -161,6 +165,12 @@ impl SpellArt {
         m
     }
 
+    /// Test: has the addon models of `id` read already.
+    #[cfg(test)]
+    pub fn with_addons(&mut self, id: GlobalFormId, def: AddonDef) {
+        self.addons.insert(id, Some(Arc::new(def)));
+    }
+
     /// Test: has the particle shader of `id` read already.
     #[cfg(test)]
     pub fn with_particles(&mut self, id: GlobalFormId, def: ParticleDef) {
@@ -208,7 +218,10 @@ impl SpellArt {
                     return None;
                 }
                 let d = Efsh::decode(body, info.localized).ok()?.data?;
-                let debris = world.load_order().resolve(info.plugin, d.addon_models.raw()).ok();
+                let debris = world
+                    .load_order()
+                    .resolve(info.plugin, d.addon_models.raw())
+                    .ok();
                 (!d.addon_models.is_null()).then_some(())?;
                 Some((debris.filter(|g| *g != GlobalFormId::NULL)?, d))
             })
@@ -224,9 +237,7 @@ impl SpellArt {
                         .map(|r| {
                             r.models
                                 .iter()
-                                .map(|m| {
-                                    (sky_world::normalize_model_path(&m.model), m.percentage)
-                                })
+                                .map(|m| (sky_world::normalize_model_path(&m.model), m.percentage))
                                 .collect()
                         })
                         .unwrap_or_default()
@@ -249,6 +260,97 @@ impl SpellArt {
             self.addons.insert(id, def.clone());
         }
         def
+    }
+
+    /// What the items carrying the enchantment `shader` and `art` (the
+    /// forms its effects name, see [`sky_runtime::magic::MagicItem::enchant_look`])
+    /// show: the shader's membrane and the art's model.
+    pub fn enchant_look(
+        &mut self,
+        world: &World<'_>,
+        shader: Option<GlobalFormId>,
+        art: Option<GlobalFormId>,
+    ) -> EnchantLook {
+        EnchantLook {
+            shader: shader.and_then(|id| self.membrane(world, id)),
+            art: art.and_then(|id| self.model(world, id).map(str::to_owned)),
+        }
+    }
+
+    /// The shader and art forms the `ENCH` record `ench` names through
+    /// its effects' `MGEF`s ("Enchant Shader", "Enchant Art"): those of
+    /// its first effects that have one. TODO(unverified): which effect
+    /// when an enchantment has several.
+    pub fn enchant_forms(
+        &mut self,
+        world: &World<'_>,
+        ench: GlobalFormId,
+    ) -> (Option<GlobalFormId>, Option<GlobalFormId>) {
+        if let Some(f) = self.enchants.get(&ench) {
+            return *f;
+        }
+        let effects: Vec<GlobalFormId> = world
+            .with_record(ench, |info, body| {
+                if info.signature.0 != *b"ENCH" {
+                    return Vec::new();
+                }
+                Ench::decode(body, info.localized)
+                    .map(|e| {
+                        e.effects
+                            .iter()
+                            .filter_map(|f| {
+                                world.load_order().resolve(info.plugin, f.effect.raw()).ok()
+                            })
+                            .collect()
+                    })
+                    .unwrap_or_default()
+            })
+            .and_then(Result::ok)
+            .unwrap_or_default();
+        let (mut shader, mut art) = (None, None);
+        for mgef in effects {
+            let found = world
+                .with_record(mgef, |info, body| {
+                    if info.signature.0 != *b"MGEF" {
+                        return (None, None);
+                    }
+                    let Some(d) = Mgef::decode(body, info.localized).ok().and_then(|m| m.data)
+                    else {
+                        return (None, None);
+                    };
+                    let res = |f: sky_records::FormRef| {
+                        f.resolve(world.load_order(), info.plugin)
+                            .ok()
+                            .filter(|g| *g != GlobalFormId::NULL && !f.is_null())
+                    };
+                    (res(d.enchant_shader), res(d.enchant_art))
+                })
+                .and_then(Result::ok)
+                .unwrap_or((None, None));
+            shader = shader.or(found.0);
+            art = art.or(found.1);
+        }
+        if self.enchants.len() < MAX_ENTRIES {
+            self.enchants.insert(ench, (shader, art));
+        }
+        (shader, art)
+    }
+
+    /// The model of the art an enchanted weapon (a `WEAP` base) on the
+    /// ground plays: its `EITM` enchantment's art, normalised.
+    pub fn ground_art(&mut self, world: &World<'_>, weapon: GlobalFormId) -> Option<Arc<str>> {
+        if let Some(a) = self.ground.get(&weapon) {
+            return a.clone();
+        }
+        let art = world
+            .item_info(weapon)
+            .and_then(|i| i.enchantment)
+            .and_then(|ench| self.enchant_forms(world, ench).1)
+            .and_then(|art| self.model(world, art).map(Arc::from));
+        if self.ground.len() < MAX_ENTRIES {
+            self.ground.insert(weapon, art.clone());
+        }
+        art
     }
 
     /// The `EXPL` `id`.
@@ -367,6 +469,22 @@ pub fn addon_models(world: &World<'_>) -> HashMap<i32, String> {
     out
 }
 
+/// What a placed enchanted weapon plays where it lies: its enchantment's
+/// art model, for [`crate::adapt::instances_with`]. `art` keeps what was
+/// read.
+pub fn ground_art_of<'a>(
+    world: &'a World<'_>,
+    art: &'a mut SpellArt,
+) -> impl Fn(&sky_world::Instance) -> Option<Arc<str>> + 'a {
+    let art = std::cell::RefCell::new(art);
+    move |i| {
+        if i.base_type.0 != *b"WEAP" {
+            return None;
+        }
+        art.borrow_mut().ground_art(world, i.base)
+    }
+}
+
 /// The scale an addon model has `t` seconds into its shader, `left`
 /// seconds before it ends (None: it lasts): from `scale_start` up to its
 /// own size over `scale_in`, and, in the last `scale_out`, down to
@@ -374,7 +492,13 @@ pub fn addon_models(world: &World<'_>) -> HashMap<i32, String> {
 /// scale fields (vanilla's ice chunks start at 0.5 and end at 0.25 over
 /// the 1.55 s the shader fades out in).
 pub fn addon_scale(d: &AddonDef, t: f32, left: Option<f32>) -> f32 {
-    let num = |x: f32, or: f32| if x.is_finite() { x.clamp(0.0, 10.0) } else { or };
+    let num = |x: f32, or: f32| {
+        if x.is_finite() {
+            x.clamp(0.0, 10.0)
+        } else {
+            or
+        }
+    };
     let (start, end) = (num(d.scale_start, 1.0), num(d.scale_end, 1.0));
     let rise = if d.scale_in > 0.0 {
         (t / d.scale_in).clamp(0.0, 1.0)
@@ -859,6 +983,93 @@ pub fn first_person_hand(eye: Vec3, forward: Vec3, right: bool) -> Mat4 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn ice() -> AddonDef {
+        // Vanilla's FrostIceFormFXShader02: 0.5 to 0.25 over 0.15 s in and
+        // 1.55 s out, fading out over 1.55 s.
+        AddonDef {
+            models: vec![("meshes/a.nif".into(), 100), ("meshes/b.nif".into(), 25)],
+            fade_in: 0.0,
+            fade_out: 1.55,
+            scale_start: 0.5,
+            scale_end: 0.25,
+            scale_in: 0.15,
+            scale_out: 1.55,
+        }
+    }
+
+    #[test]
+    fn an_addon_grows_to_its_size_then_shrinks_to_its_end_scale_as_the_shader_ends() {
+        let d = ice();
+        assert_eq!(addon_scale(&d, 0.0, None), 0.5);
+        assert!((addon_scale(&d, 0.075, None) - 0.75).abs() < 1e-6);
+        assert_eq!(addon_scale(&d, 0.15, None), 1.0);
+        assert_eq!(addon_scale(&d, 9.0, None), 1.0, "it lasts");
+        // More time left than the scale out: still whole.
+        assert_eq!(addon_scale(&d, 5.0, Some(3.0)), 1.0);
+        // Half way through the scale out: half way to the end scale.
+        assert!((addon_scale(&d, 5.0, Some(0.775)) - 0.625).abs() < 1e-6);
+        assert!((addon_scale(&d, 5.0, Some(0.0)) - 0.25).abs() < 1e-6);
+        // No scale in: whole at once; nonsense: whole.
+        let flat = AddonDef {
+            scale_in: 0.0,
+            scale_out: 0.0,
+            ..ice()
+        };
+        assert_eq!(addon_scale(&flat, 0.0, Some(0.0)), 1.0);
+        let bad = AddonDef {
+            scale_start: f32::NAN,
+            scale_end: f32::INFINITY,
+            ..ice()
+        };
+        assert!(addon_scale(&bad, 0.0, Some(0.0)).is_finite());
+    }
+
+    #[test]
+    fn an_addon_fades_in_and_out_with_its_shader() {
+        let d = AddonDef {
+            fade_in: 0.2,
+            fade_out: 0.5,
+            ..ice()
+        };
+        assert_eq!(addon_fade(&d, 0.0, None), 0.0);
+        assert!((addon_fade(&d, 0.1, None) - 0.5).abs() < 1e-6);
+        assert_eq!(addon_fade(&d, 3.0, None), 1.0);
+        assert!((addon_fade(&d, 3.0, Some(0.25)) - 0.5).abs() < 1e-6);
+        assert_eq!(addon_fade(&d, 3.0, Some(0.0)), 0.0);
+        // A shader without a fade out ends at once; without a fade in
+        // starts whole.
+        let hard = AddonDef {
+            fade_in: 0.0,
+            fade_out: 0.0,
+            ..ice()
+        };
+        assert_eq!(addon_fade(&hard, 0.0, Some(0.1)), 1.0);
+        assert_eq!(addon_fade(&hard, 0.0, Some(0.0)), 0.0);
+    }
+
+    #[test]
+    fn addon_pieces_follow_their_chances_and_the_same_actor_gets_the_same() {
+        let d = AddonDef {
+            models: (0..200)
+                .map(|i| (format!("m{i}.nif"), if i < 100 { 100 } else { 10 }))
+                .collect(),
+            ..ice()
+        };
+        let p = addon_pieces(&d, 0x1234);
+        assert_eq!(p, addon_pieces(&d, 0x1234), "stable per actor");
+        // Every sure one, and about a tenth of the rest.
+        assert!((0..100).all(|i| p.contains(&format!("m{i}.nif"))));
+        let extra = p.len() - 100;
+        assert!((2..=40).contains(&extra), "{extra} of 100 at 10 %");
+        assert_ne!(p, addon_pieces(&d, 0x9999), "another actor, another draw");
+        // None at 0 %.
+        let none = AddonDef {
+            models: vec![("a.nif".into(), 0)],
+            ..ice()
+        };
+        assert!(addon_pieces(&none, 1).is_empty());
+    }
 
     #[test]
     fn impacts_are_tried_most_named_first() {

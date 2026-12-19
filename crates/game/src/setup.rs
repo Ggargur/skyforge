@@ -99,8 +99,14 @@ pub fn assemble_interior(
         .with_context(|| format!("assembling cell {cell:?}"))?;
     let lighting = adapt::cell_lighting(scene.lighting.as_ref());
     let lights = adapt::point_lights(&scene);
-    let instances = adapt::instances(&scene);
-    let mut refs = adapt::cell_refs(&scene, &world.cell_refs(scene.id).unwrap_or_default());
+    let mut art = crate::spell_art::SpellArt::default();
+    let attach = crate::spell_art::ground_art_of(world, &mut art);
+    let instances = adapt::instances_with(&scene, &attach);
+    let mut refs = adapt::cell_refs_with(
+        &scene,
+        &world.cell_refs(scene.id).unwrap_or_default(),
+        &attach,
+    );
     crate::names::set_pick_roles(world, &mut refs);
     let water_plane = scene.water.filter(|_| water.interior_planes).and_then(|w| {
         let style = crate::water::style_of(world, w.water_type?)?;
