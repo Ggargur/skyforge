@@ -1522,6 +1522,43 @@ fn speech_marks_round_trip() {
     ));
 }
 
+/// Summons round trip with the game's state; a save from before the
+/// section loads with none, one with two copies of it is refused.
+#[test]
+fn summons_round_trip_and_an_older_save_has_none() {
+    use sky_world::item_fixture::*;
+    let world = world_of(vec![("Items.esm", items_plugin())]);
+    let mut save = SaveGame::default();
+    let made = |n: u32| sky_loadorder::GlobalFormId::new(sky_runtime::CREATED_PLUGIN, n);
+    save.world.summons = vec![
+        sky_save::SummonState {
+            creature: made(3),
+            caster: iid(ROOM_NPC),
+            left: 42.25,
+        },
+        sky_save::SummonState {
+            creature: made(9),
+            caster: iid(ROOM_NPC),
+            left: 0.5,
+        },
+    ];
+    let bytes = sky_save::write(&save, world.load_order());
+    let (back, report) = sky_save::read(&bytes, world.load_order()).expect("reads");
+    assert_eq!(back.world.summons, save.world.summons);
+    assert_eq!(report.dropped_forms, 0);
+
+    let names = ["Items.esm"];
+    let old = sky_save::write_without(&save, &names, &[*b"SUMN"]);
+    let (back, report) = sky_save::read(&old, world.load_order()).expect("an older save");
+    assert!(back.world.summons.is_empty());
+    assert!(report.unknown_sections.is_empty());
+    let twice = sky_save::write_with_section_copies(&save, &names, &[(*b"SUMN", 2)]);
+    assert!(matches!(
+        sky_save::read(&twice, world.load_order()),
+        Err(sky_save::Error::Corrupt(_))
+    ));
+}
+
 /// A cleared lair saved dead and emptied, with its timer, comes back
 /// after the load when the timer runs out: the dead actor that respawns
 /// stands again and the respawning chest rolls its loot anew. The same
@@ -1621,4 +1658,66 @@ fn a_beheaded_corpse_is_beheaded_after_a_save_and_a_load() {
     let mut copy: Runtime = fresh();
     copy.restore(&back.runtime);
     assert!(copy.is_dead(lid(LAIR_BANDIT)) && !copy.is_beheaded(lid(LAIR_BANDIT)));
+}
+
+/// A summon whose time left is beyond what the reader takes (a mod's
+/// endless summon, a dual cast's longer one) is written as the longest
+/// one: the save loads.
+#[test]
+fn a_summon_with_too_long_left_is_saved_as_the_longest() {
+    use sky_world::item_fixture::*;
+    let world = world_of(vec![("Items.esm", items_plugin())]);
+    let made = |n: u32| sky_loadorder::GlobalFormId::new(sky_runtime::CREATED_PLUGIN, n);
+    let mut save = SaveGame::default();
+    let long = |n: u32, left: f32| sky_save::SummonState {
+        creature: made(n),
+        caster: iid(ROOM_NPC),
+        left,
+    };
+    save.world.summons = vec![
+        long(1, 1.0e6),
+        long(2, f32::INFINITY),
+        long(3, sky_save::MAX_SUMMON_SECONDS),
+        long(4, 12.5),
+    ];
+    let bytes = sky_save::write(&save, world.load_order());
+    let (back, _) = sky_save::read(&bytes, world.load_order()).expect("a save it can load");
+    let left: Vec<f32> = back.world.summons.iter().map(|s| s.left).collect();
+    let max = sky_save::MAX_SUMMON_SECONDS;
+    assert_eq!(left, vec![max, max, max, 12.5]);
+}
+
+/// A summon whose caster's plugin is gone is kept, with the null form
+/// as its caster, so that the game can take its creature (a reference
+/// made at play, kept in the runtime's) out of the game.
+#[test]
+fn a_summon_of_a_missing_plugins_caster_is_kept_without_a_caster() {
+    use sky_world::item_fixture::*;
+    let world = world_of(vec![("Items.esm", items_plugin())]);
+    let made = |n: u32| sky_loadorder::GlobalFormId::new(sky_runtime::CREATED_PLUGIN, n);
+    let mut save = SaveGame::default();
+    save.world.summons = vec![
+        sky_save::SummonState {
+            creature: made(5),
+            caster: sky_loadorder::GlobalFormId::new(1, 0x800),
+            left: 30.0,
+        },
+        sky_save::SummonState {
+            creature: made(6),
+            caster: iid(ROOM_NPC),
+            left: 9.0,
+        },
+    ];
+    let bytes = sky_save::write_with_plugins(&save, &["Items.esm", "Gone.esp"]);
+    let (back, report) = sky_save::read(&bytes, world.load_order()).expect("reads");
+    assert_eq!(report.dropped_forms, 1);
+    let summons = &back.world.summons;
+    assert_eq!(summons.len(), 2, "{summons:?}");
+    assert_eq!(summons[0].creature, made(5));
+    assert_eq!(summons[0].caster, sky_loadorder::GlobalFormId::NULL);
+    assert_eq!(summons[1].caster, iid(ROOM_NPC));
+    // A save of that is saved again as it is.
+    let again = sky_save::write(&back, world.load_order());
+    let (twice, _) = sky_save::read(&again, world.load_order()).expect("reads");
+    assert_eq!(twice.world.summons, back.world.summons);
 }

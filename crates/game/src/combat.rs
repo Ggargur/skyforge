@@ -1664,10 +1664,10 @@ impl Combat {
         // Hits and impacts not yet taken are the old game's.
         self.spell_hits.clear();
         self.impacts.clear();
-        // Summons belong to the game left behind (they are not saved):
-        // the host took them out of it ([`Combat::drop_summons`]) before
-        // the load, and an id of theirs may name a reference of the
-        // loaded game.
+        // Summons belong to the game left behind: the host took them out
+        // of it ([`Combat::drop_summons`]) before the load, and an id of
+        // theirs may name a reference of the loaded game. The save's own
+        // are brought back by the host ([`Combat::summoned`]).
         self.summoned.clear();
         self.dismissed.clear();
         // Whoever was casting starts over: its cast is not saved. What

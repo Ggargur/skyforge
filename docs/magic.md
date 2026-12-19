@@ -18,7 +18,7 @@ give the shout key's timing, what a ward absorbs and how summons behave.
 |---|---|
 | P | Put the next spell known in the right hand (the weapon goes away) |
 | R | Cast the right hand's spell, or the staff: hold to charge, let go to cast. A concentration spell goes on while held |
-| Q | The same for the left hand's spell, when there is one (otherwise the block) |
+| Q | The same for the left hand's spell, when there is one (otherwise the block). Both hands holding one spell, with the school's Dual Casting perk, cast it once as a dual cast (see [Dual casting](#dual-casting)) |
 | Z | Shout the shout in the voice slot: tap for one word, hold for more |
 
 `--spell EDID` and `--spell-left EDID` put a spell in a hand at the start; the
@@ -91,7 +91,7 @@ target's skin while the hit shader shows, at the birth rate of its ramp
 [Rendering](rendering.md#effects).
 
 Not drawn yet (#208): the `EFSH` addon models; the enchantment shader and art of enchanted
-weapons; dual casting art (`DUAL`); the hand art while a spell is only
+weapons; the hand art while a spell is only
 equipped (`mIdle`) and its `mIntro` and `mCast`; impact decals.
 
 ## Records
@@ -154,6 +154,48 @@ the caster. Areas are in feet (64/3 units).
 A fire-and-forget spell is charged for its charge time and goes when let go;
 the magicka is taken then. A concentration spell is paid by the second and
 ends when the magicka does.
+
+## Dual casting
+
+Both hands holding the same spell (in the viewer, `--spell` and
+`--spell-left` with the same name) and held together cast it once, as
+a dual cast, when either lets go: the other hand's cast is part of it.
+This needs the perk of the spell's school (Destruction Dual Casting and
+the others: the "Can Dual Cast Spell" entry point, which each of them
+sets for the spells of its school); without it, two hands holding one
+spell cast it twice, each paid for. A spell marked "no dual cast" (`SPIT`
+flag), a power, a scroll or a staff is never dual cast.
+
+A dual cast is the spell with:
+
+- its effects' magnitudes times `fMagicDualCastingEffectivenessBase`
+  (2.2 in the masters; the duration instead for an effect without
+  magnitude; a calm, fear or frenzy effect's magnitude is the level it
+  reaches, so it rises too);
+- its cost times `fMagicDualCastingCostMult` (2.8), on the spell's own
+  cost (not the cost of the stronger effects), for a stream per second;
+- its charge time times `fMagicDualCastingTimeMult` (1);
+- what its effects' dual cast data (`DUAL`, named by the `MGEF`'s dual
+  casting art) replaces: the projectile, explosion, hit shader, hit art
+  and impact data set, and the `MGEF`'s dual casting scale on the
+  projectile and the explosion when the data says they inherit it. Frost
+  Storm's flies as its own, larger projectile; no other vanilla spell
+  has dual cast data but the Doom Serpent's.
+
+A concentration spell held in both hands is one stream from the right
+hand, paid at the dual cost; when it cannot be paid both hands let go.
+The spell's variant is kept per spell
+([`State::dual_cast_item`](../crates/runtime/src/magic.rs)).
+
+Not done: NPCs dual cast (they have one hand here), the dual casting
+conditions `IsDualCasting` and `EffectWasDualCast` (the Impact perk's
+stagger, `PerkImpactStaggerPushFFAimed`, and the animation tree's dual
+cast idles use them), and the unverified rules below. The rule that
+the effectiveness scales the magnitude, the duration of an effect without
+one and the time mult the charge time is a guess from the setting
+names (`TODO(unverified)` in `State::dual_cast_item`): the original's
+rule is not public. That one hand's early let go, with the other still
+held, casts both is a guess too.
 
 ## Effects on actors
 
@@ -243,9 +285,21 @@ stays for the effect's duration:
   runs back to within `fSummonedCreatureMinFollowDist` (250);
 - it goes when its time is up, when its caster dies, or
   `fSummonedCreatureFadeOutSeconds` (1.5) after it dies;
-- a caster has one summon at a time: the next sends the first away.
+- a caster has one summon at a time, or as many as its "Mod Commanded
+  Actor Limit" perks make of that (Twin Souls adds one for conjuration
+  spells: two); the next beyond the limit sends the oldest away.
 
-Summons are not saved: a loaded game has none.
+Summons are saved. The creature is a reference made at play, saved with
+the rest of them (where it stands, its health, what it carries), and
+section `SUMN` lists it with its caster and the seconds it has left. A
+load brings each back at its caster's side once its cell is shown,
+drawn again and following and fighting as before, for the time it had
+left. One that was dead (a save in the 1.5 s of its fade), whose
+reference or caster is gone, or whose cell is not shown within 10 s is
+taken out of the game; a save written right after a load, before they are
+back, keeps them. The summons of the game left behind go before a load
+puts the loaded one's in. A save from before the section has no
+summons.
 
 ## Enchanted weapons, staves and poisons
 
@@ -286,7 +340,8 @@ gets no more updates. See
 
 Section `MAGI`: the effects on actors with their time left, the abilities
 applied, the spells in hands, the charge weapons have used and the poisons
-on weapons. Section `SHOU`: the words learned and unlocked, the shout in each
+on weapons. Section `SUMN`: the summoned creatures, their casters and
+their time left (see Summons). Section `SHOU`: the words learned and unlocked, the shout in each
 voice slot and the time each voice still needs; a save without it has no
 words and every voice ready. `ActiveMagicEffect` script objects are saved with the VM and find
 their effect again. See [Saves](saves.md).
@@ -312,7 +367,9 @@ cargo test -p sky-records magic
 cargo test -p sky-runtime --test magic
 cargo test -p sky-save
 cargo test -p sky-game --test magic
+cargo test -p sky-game --test live summon
 cargo test -p sky-runtime --test shouts
+cargo test -p sky-runtime --test perks dual
 cargo test -p sky-records --release --test magic_data -- --ignored --nocapture
 cargo test -p sky-records --release --test shout_data -- --ignored --nocapture
 cargo test -p sky-runtime --release --test magic_real -- --ignored --nocapture
@@ -351,10 +408,25 @@ skyforge-viewer --data "$SKYRIM_DATA" --cell WhiterunDrunkenHuntsman \
   --screenshot-at 280 303 309 318
 ```
 
+Sparks in both hands, with the Destruction Dual Casting perk, held together
+streams as one: the lightning is dearer (2.8 times) and the stream stronger.
+The player's magicka does not reach a dual Firebolt (36 times 2.8) at the
+start, nor Ice Storm (127 times 2.8):
+
+```sh
+skyforge-viewer --data "$SKYRIM_DATA" --cell WhiterunDrunkenHuntsman \
+  --meet-ref e1ba9 --meet-distance 400 --perk DestructionDualCasting \
+  --spell Sparks --spell-left Sparks --act 200:meet --act 240:cast \
+  --act 240:castleft --act 300:release --screenshot dual.png \
+  --screenshot-at 285 303
+```
+
 ## Not done
 
-Dual casting; the effect shaders' addons (#208); a ragdoll for a hard
-push; saving summons; the Twin Souls perk; the casting and shouting events of
+The effect shaders' addons (#208); a ragdoll for a hard push (it needs a
+ragdolled-but-alive state through the script host's draw table, the AI's
+"not running" test and the fight, and a get-up); the dual casting
+conditions; the casting and shouting events of
 the player's own graph; and the guesses marked `TODO(unverified)` in
 `sky_runtime::magic`, `sky_game::combat::magic`, `shout` and `summon`.
 They are tracked in #197.

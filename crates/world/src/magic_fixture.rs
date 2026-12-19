@@ -52,6 +52,8 @@ pub const AV_CONJURATION: i32 = 19;
 // Spells.
 /// Concentration, aimed: 8 fire damage a second, 14 magicka a second.
 pub const FLAMES: u32 = 0x1840;
+/// [`FLAMES`] with half a second to charge.
+pub const FLAMES_SLOW: u32 = 0x1872;
 /// Fire and forget, aimed: 25 fire damage, 41 magicka, half a second to
 /// charge.
 pub const FIREBOLT: u32 = 0x1841;
@@ -141,6 +143,16 @@ pub const BOLT_PROJECTILE: u32 = 0x1890;
 pub const BOLT_SPEED: f32 = 2400.0;
 /// A flame reaching [`FLAME_RANGE`].
 pub const FLAME_PROJECTILE: u32 = 0x1892;
+/// What [`FIREBOLT_EFFECT`]'s dual cast data ([`FIREBOLT_DUAL`]) flies
+/// as: slower, at [`DUAL_BOLT_SPEED`].
+pub const DUAL_BOLT_PROJECTILE: u32 = 0x1894;
+pub const DUAL_BOLT_SPEED: f32 = 1800.0;
+/// The `DUAL` of [`FIREBOLT_EFFECT`]: [`DUAL_BOLT_PROJECTILE`], scaled
+/// by the effect's [`DUAL_SCALE`].
+pub const FIREBOLT_DUAL: u32 = 0x18C0;
+pub const DUAL_SCALE: f32 = 1.5;
+/// [`FIREBOLT`] marked "no dual cast".
+pub const FIREBOLT_NO_DUAL: u32 = 0x1869;
 pub const FLAME_RANGE: f32 = 600.0;
 
 pub const HOSTILE: u32 = 0x1;
@@ -163,6 +175,8 @@ pub struct Effect<'a> {
     pub skill: i32,
     pub associated: u32,
     pub projectile: u32,
+    /// The `DUAL` and the dual casting scale.
+    pub dual: (u32, f32),
     pub casting: u32,
     pub delivery: u32,
     pub second: (i32, f32),
@@ -190,6 +204,8 @@ pub fn mgef(e: &Effect<'_>) -> Vec<u8> {
     put(84, e.delivery.to_le_bytes());
     put(88, e.second.0.to_le_bytes());
     put(104, e.skill_usage.to_le_bytes());
+    put(108, e.dual.0.to_le_bytes());
+    put(112, e.dual.1.to_le_bytes());
     let body = [
         sub(b"EDID", &zstr(e.edid)),
         e.before.clone(),
@@ -379,6 +395,7 @@ pub fn magic_groups(script: Option<&[u8]>) -> Vec<u8> {
             // Nonzero, so that the scroll and the staff (which carry it)
             // teaching nothing is the item kind's doing.
             skill_usage: 1.0,
+            dual: (FIREBOLT_DUAL, DUAL_SCALE),
             ..damage(
                 FIREBOLT_EFFECT,
                 "FireDamageFFAimed",
@@ -556,11 +573,32 @@ pub fn magic_groups(script: Option<&[u8]>) -> Vec<u8> {
             &[effect(FIRE_EFFECT, 8.0, 0, 1, &[])],
         ),
         spel(
+            FLAMES_SLOW,
+            "FlamesSlow",
+            Spit {
+                cost: 14,
+                charge_time: 0.5,
+                ..spit(2, 2)
+            },
+            &[effect(FIRE_EFFECT, 8.0, 0, 1, &[])],
+        ),
+        spel(
             FIREBOLT,
             "Firebolt",
             Spit {
                 cost: 41,
                 charge_time: 0.5,
+                ..spit(1, 2)
+            },
+            &[effect(FIREBOLT_EFFECT, 25.0, 0, 0, &[])],
+        ),
+        spel(
+            FIREBOLT_NO_DUAL,
+            "FireboltNoDual",
+            Spit {
+                cost: 41,
+                charge_time: 0.5,
+                flags: sky_records::magic::SPELL_NO_DUAL_CAST,
                 ..spit(1, 2)
             },
             &[effect(FIREBOLT_EFFECT, 25.0, 0, 0, &[])],
@@ -834,6 +872,13 @@ pub fn magic_groups(script: Option<&[u8]>) -> Vec<u8> {
             12_000.0,
         ),
         proj(
+            DUAL_BOLT_PROJECTILE,
+            "FireboltDualProjectile",
+            0x01,
+            DUAL_BOLT_SPEED,
+            12_000.0,
+        ),
+        proj(
             FLAME_PROJECTILE,
             "FlamesProjectile",
             0x08,
@@ -870,6 +915,21 @@ pub fn magic_groups(script: Option<&[u8]>) -> Vec<u8> {
         }
         record(b"SHOU", 0, UNRELENTING_FORCE, &body)
     };
+    let dual = {
+        let mut d = vec![0u8; 24];
+        d[0..4].copy_from_slice(&DUAL_BOLT_PROJECTILE.to_le_bytes());
+        d[20..24].copy_from_slice(&2u32.to_le_bytes());
+        record(
+            b"DUAL",
+            0,
+            FIREBOLT_DUAL,
+            &[
+                sub(b"EDID", &zstr("FireboltDualCastData")),
+                sub(b"DATA", &d),
+            ]
+            .concat(),
+        )
+    };
     let atronach = record(
         b"NPC_",
         0,
@@ -888,6 +948,7 @@ pub fn magic_groups(script: Option<&[u8]>) -> Vec<u8> {
     f.extend(group(*b"SCRL", 0, &scroll));
     f.extend(group(*b"ALCH", 0, &potions));
     f.extend(group(*b"PROJ", 0, &projectiles));
+    f.extend(group(*b"DUAL", 0, &dual));
     f.extend(group(*b"WOOP", 0, &words));
     f.extend(group(*b"SHOU", 0, &shout));
     f.extend(group(*b"NPC_", 0, &atronach));
