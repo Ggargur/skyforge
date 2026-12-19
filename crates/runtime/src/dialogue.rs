@@ -196,9 +196,20 @@ pub(crate) struct Dialogue {
     /// request number.
     pub say_waiting: BTreeMap<u32, StackId>,
     next_say: u32,
+    /// Who asked for the lines that are not scripts': by request number.
+    pub(crate) say_for: BTreeMap<u32, SayFor>,
     /// What is known of the speakers without the game's state, by
     /// reference (the cache is per speaker, `SpeakerCache`).
     speakers: HashMap<GlobalFormId, SpeakerCache>,
+}
+
+/// Who asked for a line the game says that no script's `Say` waits for.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum SayFor {
+    /// A scene's dialogue action.
+    Scene,
+    /// An actor's own line (hello, idle chatter, a bark).
+    Ambient(GlobalFormId),
 }
 
 /// A `ObjectReference.Say` call.
@@ -252,6 +263,7 @@ impl Dialogue {
             say_requests: _,
             say_waiting: _,
             next_say: _,
+            say_for: _,
             // Read from the records again.
             speakers: _,
         } = self;
@@ -277,6 +289,7 @@ impl Dialogue {
         // The stacks of a load are the snapshot's ([`crate::snapshot`]
         // ends the waits).
         self.say_waiting.clear();
+        self.say_for.clear();
         self.speakers.clear();
     }
 
@@ -1018,6 +1031,107 @@ impl State {
     }
 }
 
+/// A form's names, for the alias tags of a text
+/// ([`crate::Runtime::expand_text_in`]).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ObjectNames {
+    /// `FULL`.
+    pub full: String,
+    /// `SHRT` (an actor's short name), when it has one.
+    pub short: Option<String>,
+}
+
+impl State {
+    /// Asks the host to have `speaker` say `topic` (see
+    /// [`crate::Runtime::take_say_requests`]): the request number, or
+    /// None when too many wait.
+    pub(crate) fn queue_say(
+        &mut self,
+        speaker: GlobalFormId,
+        topic: GlobalFormId,
+        who: SayFor,
+    ) -> Option<u32> {
+        if self.dialogue.say_requests.len() >= MAX_SAY_REQUESTS
+            || self.dialogue.say_for.len() >= MAX_SAY_REQUESTS
+        {
+            return None;
+        }
+        self.dialogue.next_say = self.dialogue.next_say.wrapping_add(1);
+        let id = self.dialogue.next_say;
+        self.dialogue
+            .say_requests
+            .push(SayRequest { id, speaker, topic });
+        self.dialogue.say_for.insert(id, who);
+        Some(id)
+    }
+
+    /// What a text tag stands for, or None when it stands for nothing
+    /// here (see [`crate::Runtime::expand_text_in`]).
+    fn tag_text(
+        &mut self,
+        tag: &crate::text_tags::Tag<'_>,
+        quest: Option<GlobalFormId>,
+        names: &mut dyn FnMut(GlobalFormId) -> Option<ObjectNames>,
+    ) -> Option<String> {
+        use crate::text_tags::{Pronoun, capitalise};
+        match (tag.name.as_str(), tag.arg) {
+            ("global", Some(name)) => {
+                let v = self.global_by_edid(name).and_then(|g| self.global(g))?;
+                Some(if v.fract() == 0.0 {
+                    format!("{}", v as i64)
+                } else {
+                    format!("{v:.2}")
+                })
+            }
+            ("crimegold", None) => {
+                let faction = self.dialogue.with.and_then(|s| self.actor_crime_faction(s));
+                let gold = faction.map_or(0, |f| self.crime_gold(f).total());
+                Some(gold.to_string())
+            }
+            ("bribecost", None) => {
+                let with = self.dialogue.with?;
+                Some(self.bribe_amount(with).to_string())
+            }
+            (alias, Some(name)) if alias == "alias" || alias.starts_with("alias.") => {
+                let form = self.alias_by_name(quest?, name)?;
+                // A reference is named by its base; a location by itself.
+                let named =
+                    |st: &mut State, names: &mut dyn FnMut(GlobalFormId) -> Option<ObjectNames>| {
+                        st.reference(form)
+                            .and_then(|r| r.base)
+                            .and_then(&mut *names)
+                            .or_else(|| names(form))
+                    };
+                match alias.strip_prefix("alias.") {
+                    None => Some(named(self, names)?.full),
+                    Some("shortname") => {
+                        let n = named(self, names)?;
+                        Some(n.short.unwrap_or(n.full))
+                    }
+                    Some("cap") => Some(capitalise(&named(self, names)?.full)),
+                    Some(p) => {
+                        let female = self.actor_is_female(form);
+                        Some(Pronoun::of_tag(p)?.word(female).to_owned())
+                    }
+                }
+            }
+            _ => None,
+        }
+    }
+
+    /// What fills the alias of `quest` named `name` (case-insensitive).
+    fn alias_by_name(&mut self, quest: GlobalFormId, name: &str) -> Option<GlobalFormId> {
+        let def = self.quest_def(quest)?;
+        let id = def
+            .aliases
+            .iter()
+            .find(|a| a.name.eq_ignore_ascii_case(name))?
+            .id;
+        let slot = self.alias_slot(quest, id)?;
+        self.aliases[slot].filled
+    }
+}
+
 // ------------------------------------------------------------- runtime
 
 impl crate::Runtime {
@@ -1198,42 +1312,36 @@ impl crate::Runtime {
         lock(&self.shared).voice_file(info, number, speaker)
     }
 
-    /// `text` with its `<Global=Name>` tags replaced by the value of the
-    /// global with that EditorID (whole numbers without decimals), and
-    /// `<CrimeGold>` by the player's bounty with the crime faction of the
-    /// actor it talks with; other tags and unknown globals stay as they
-    /// are.
+    /// `text` with its tags replaced where no name is needed: see
+    /// [`crate::Runtime::expand_text_in`].
     pub fn expand_text(&mut self, text: &str) -> String {
-        const TAG: &str = "<Global=";
-        let mut out = String::new();
-        let mut rest = text;
-        while let Some(at) = rest.find(TAG) {
-            let Some(len) = rest[at..].find('>') else {
-                break;
-            };
-            let name = &rest[at + TAG.len()..at + len];
-            out += &rest[..at];
-            let mut st = lock(&self.shared);
-            match st.global_by_edid(name).and_then(|g| st.global(g)) {
-                Some(v) if v.fract() == 0.0 => out += &format!("{}", v as i64),
-                Some(v) => out += &format!("{v:.2}"),
-                None => out += &rest[at..=at + len],
-            }
-            rest = &rest[at + len + 1..];
-        }
-        let out = out + rest;
-        // The bounty with the crime faction of the one spoken with.
-        const CRIME_GOLD: &str = "<CrimeGold>";
-        if !out.contains(CRIME_GOLD) {
-            return out;
+        self.expand_text_in(text, None, &mut |_| None)
+    }
+
+    /// `text` with its tags replaced (see [`crate::text_tags`]):
+    /// `<Global=Name>` by the value of the global with that EditorID
+    /// (whole numbers without decimals), `<CrimeGold>` by the player's
+    /// bounty with the crime faction of the actor it talks with,
+    /// `<BribeCost>` by what that actor wants to be bribed
+    /// (`Actor.GetBribeAmount`), and the alias tags (`<Alias=Name>`,
+    /// `<Alias.ShortName=Name>`, `<Alias.Cap=Name>`,
+    /// `<Alias.PronounObj=Name>`) by the name or the pronoun of what fills
+    /// alias `Name` of `quest` (`names` gives a form's full and short
+    /// name: the host reads them from its string tables). A tag that has
+    /// nothing to stand for (an unknown global, an alias nothing fills,
+    /// no actor talked with) stays as written.
+    pub fn expand_text_in(
+        &mut self,
+        text: &str,
+        quest: Option<GlobalFormId>,
+        names: &mut dyn FnMut(GlobalFormId) -> Option<ObjectNames>,
+    ) -> String {
+        if !text.contains('<') {
+            return text.to_owned();
         }
         let mut st = lock(&self.shared);
-        let gold = st
-            .dialogue
-            .with
-            .and_then(|s| st.actor_crime_faction(s))
-            .map_or(0, |f| st.crime_gold(f).total());
-        out.replace(CRIME_GOLD, &gold.to_string())
+        let st = &mut *st;
+        crate::text_tags::expand(text, &mut |tag| st.tag_text(tag, quest, names))
     }
 
     /// The quest `topic` belongs to.
@@ -1305,7 +1413,15 @@ impl crate::Runtime {
     /// `Runtime::take_say_requests`: the `Say` call waiting on it
     /// returns. False when nothing waited.
     pub fn say_finished(&mut self, id: u32) -> bool {
-        let stack = lock(&self.shared).dialogue.say_waiting.remove(&id);
+        let stack = {
+            let mut st = lock(&self.shared);
+            match st.dialogue.say_for.remove(&id) {
+                Some(SayFor::Scene) => st.scene_line_over(id),
+                Some(SayFor::Ambient(a)) => st.ambient_line_over(a),
+                None => {}
+            }
+            st.dialogue.say_waiting.remove(&id)
+        };
         stack.is_some_and(|s| self.vm.resume(s, Value::None))
     }
 

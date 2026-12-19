@@ -66,6 +66,7 @@ use crate::package::{Choice, Location, Package, Target, select};
 use crate::procedure::{Activity, Allow, Links, MoveStatus, Order, ProcInput, Procedure};
 use crate::rng::Rng;
 use crate::time::GameTime;
+use sky_records::package::PackageSchedule;
 
 /// A capsule this far (game units) below the navmesh is put back on it.
 pub const RESCUE_DEPTH: f32 = 128.0;
@@ -311,6 +312,10 @@ pub struct AiActor {
     /// Talking with the player ([`Ai::talk`]): its package waits, it
     /// stands and turns to this heading (radians, `atan2(y, x)`).
     talking: Option<f32>,
+    /// The first package is a scene's ([`Ai::set_scene_package`]).
+    scene_package: bool,
+    /// A scene package that stopped running, its end not yet told.
+    ended_scene: Option<GlobalFormId>,
     /// Root motion still to apply ([`Ai::shove`]).
     shove: Vec3,
     pub stats: ActorStats,
@@ -567,6 +572,8 @@ impl Ai {
             pending: 0.0,
             held: false,
             talking: None,
+            scene_package: false,
+            ended_scene: None,
             shove: Vec3::ZERO,
             stats: ActorStats::default(),
         });
@@ -686,6 +693,61 @@ impl Ai {
             }
             a.talking = heading;
         }
+    }
+
+    /// A scene gives an actor a package (`Some`) or takes it away
+    /// (`None`): while it is given it is the first package of the actor,
+    /// at any time of the day, chosen when its conditions pass. It
+    /// replaces the one given before. Returns false when the actor is
+    /// not run by the AI.
+    pub fn set_scene_package(&mut self, reference: GlobalFormId, package: Option<Package>) -> bool {
+        let Some(a) = self.actors.iter_mut().find(|a| a.reference == reference) else {
+            return false;
+        };
+        if a.scene_package {
+            let gone = a.packages.remove(0);
+            // What ran moves up with the list; the scene's own was first.
+            // When the scene's own ran, its end is told at the next look.
+            if a.current == Some(0) {
+                a.ended_scene = Some(gone.id);
+            }
+            a.current = a.current.and_then(|c| c.checked_sub(1));
+            a.scene_package = false;
+        }
+        if let Some(mut p) = package {
+            p.schedule = PackageSchedule {
+                month: -1,
+                day_of_week: -1,
+                date: 0,
+                hour: -1,
+                minute: -1,
+                unused: [0; 3],
+                duration: 0,
+            };
+            a.packages.insert(0, p);
+            a.current = a.current.map(|c| c + 1);
+            a.scene_package = true;
+        }
+        a.evaluate_in = 0.0;
+        true
+    }
+
+    /// The package a scene gave `reference` ([`Ai::set_scene_package`]).
+    pub fn scene_package(&self, reference: GlobalFormId) -> Option<GlobalFormId> {
+        let a = self.actor(reference)?;
+        a.scene_package.then(|| a.packages[0].id)
+    }
+
+    /// What `reference` does while the package a scene gave it is the one
+    /// it runs: `None` when it has no scene package, when the package was
+    /// given and not looked at yet (what it does is still the old
+    /// package's), or when its conditions fail and another package runs.
+    pub fn scene_package_activity(&self, reference: GlobalFormId) -> Option<Activity> {
+        let a = self.actor(reference)?;
+        if !a.scene_package || a.current != Some(0) {
+            return None;
+        }
+        a.activity()
     }
 
     /// Whether `reference` is talking with the player ([`Ai::talk`]).
@@ -973,6 +1035,10 @@ fn tick_actor(
             a.evaluate_in = cfg.evaluate_every.max(0.05);
         }
         let actor = a.reference;
+        if let Some(package) = a.ended_scene.take() {
+            events.push(AiEvent::End { actor, package });
+            events.push(AiEvent::Change { actor, package });
+        }
         let next = select(&a.packages, &f.time, |p| host.conditions_pass(actor, p));
         // What it was doing in a save goes on when its package is still
         // the one chosen.

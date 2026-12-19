@@ -339,6 +339,7 @@ mod activation;
 pub mod actor_values;
 mod actors;
 pub mod alchemy;
+pub mod ambient;
 pub mod anim_events;
 pub mod barter;
 pub mod bleedout;
@@ -369,6 +370,7 @@ pub mod progression;
 pub mod quest;
 mod runtime;
 mod runtime_items;
+pub mod scenes;
 pub mod scripts;
 pub mod shouts;
 pub mod smithing;
@@ -378,13 +380,16 @@ pub mod speech;
 mod state;
 pub mod stats;
 mod summary;
+pub mod text_tags;
 mod weather;
 
 pub use activation::{DefaultAction, Teleport};
 pub use actors::MAX_ENTRIES;
 pub use anim_events::{AnimationGraph, AnimationRequest, MAX_ANIMATION_REQUESTS};
 pub use conditions::{CREATED_PLUGIN, LocationEnablePoint, LocationLists, UniqueActor};
-pub use dialogue::{DialogueLine, DialogueText, ScriptedSay, SpokenResponse, TopicChoice};
+pub use dialogue::{
+    DialogueLine, DialogueText, ObjectNames, ScriptedSay, SpokenResponse, TopicChoice,
+};
 pub use error::{Error, Result};
 pub use forms::{EventKind, LeveledAddition};
 pub use handle::{

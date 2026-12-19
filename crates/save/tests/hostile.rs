@@ -1285,3 +1285,95 @@ fn hostile_speech_marks_are_refused() {
         assert!(matches!(with(s), Err(Error::Corrupt(_))), "{what}");
     }
 }
+
+/// A hostile `SCNE`: a scene twice, a phase or an action out of range,
+/// actions out of order and timers that are not seconds are refused.
+#[test]
+fn hostile_scenes_are_refused() {
+    use sky_runtime::scenes::{MAX_ACTIONS, MAX_PHASES, PlayingSnapshot, SceneSnapshot};
+    let order = world();
+    let with = |s: SceneSnapshot| {
+        let mut save = SaveGame::default();
+        save.runtime.scenes = s;
+        let bytes = sky_save::write(&save, order.load_order());
+        sky_save::read(&bytes, order.load_order())
+    };
+    let fine = PlayingSnapshot {
+        scene: gid(LEVER),
+        began: true,
+        phase: 1,
+        begun: true,
+        done: vec![0, 4],
+        timers: vec![(2, 3.0)],
+    };
+    let one = |p: PlayingSnapshot| SceneSnapshot { playing: vec![p] };
+    let back = with(one(fine.clone())).expect("fine").0.runtime;
+    assert_eq!(back.scenes, one(fine.clone()));
+    let bad = [
+        (
+            "a phase past the limit",
+            PlayingSnapshot {
+                phase: MAX_PHASES as u32,
+                ..fine.clone()
+            },
+        ),
+        (
+            "actions out of order",
+            PlayingSnapshot {
+                done: vec![4, 0],
+                ..fine.clone()
+            },
+        ),
+        (
+            "an action twice",
+            PlayingSnapshot {
+                done: vec![4, 4],
+                ..fine.clone()
+            },
+        ),
+        (
+            "an action past the limit",
+            PlayingSnapshot {
+                done: vec![MAX_ACTIONS as u32],
+                ..fine.clone()
+            },
+        ),
+        (
+            "a timer that is not a number",
+            PlayingSnapshot {
+                timers: vec![(2, f32::NAN)],
+                ..fine.clone()
+            },
+        ),
+        (
+            "a negative timer",
+            PlayingSnapshot {
+                timers: vec![(2, -1.0)],
+                ..fine.clone()
+            },
+        ),
+        (
+            "a huge timer",
+            PlayingSnapshot {
+                timers: vec![(2, 1e12)],
+                ..fine.clone()
+            },
+        ),
+        (
+            "an action done and on a timer",
+            PlayingSnapshot {
+                timers: vec![(4, 1.0)],
+                ..fine.clone()
+            },
+        ),
+    ];
+    for (what, p) in bad {
+        let s = one(p);
+        assert!(s.check().is_err(), "{what}");
+        assert!(matches!(with(s), Err(Error::Corrupt(_))), "{what}");
+    }
+    let twice = SceneSnapshot {
+        playing: vec![fine.clone(), fine],
+    };
+    assert!(matches!(with(twice), Err(Error::Corrupt(_))));
+}

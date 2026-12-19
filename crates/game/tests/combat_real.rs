@@ -1769,8 +1769,16 @@ fn a_guard_arrests_the_player_for_its_bounty() {
     let (names, _) = sky_game::names::Names::load(&f.setup.world, &f.setup.vfs, "english");
     let said = |f: &mut Fight, lines: &[sky_runtime::DialogueLine]| -> String {
         let mut out = String::new();
-        for r in lines.iter().flat_map(|l| &l.responses) {
-            out += &sky_game::dialogue::resolve_text(&mut f.rt, Some(&names), r.text.as_ref());
+        for (l, r) in lines
+            .iter()
+            .flat_map(|l| l.responses.iter().map(move |r| (l, r)))
+        {
+            out += &sky_game::dialogue::resolve_text(
+                &mut f.rt,
+                Some(&names),
+                l.topic,
+                r.text.as_ref(),
+            );
             out.push(' ');
         }
         out
@@ -1779,8 +1787,12 @@ fn a_guard_arrests_the_player_for_its_bounty() {
         f.rt.dialogue_topics(guard)
             .into_iter()
             .map(|t| {
-                let text =
-                    sky_game::dialogue::resolve_text(&mut f.rt, Some(&names), t.text.as_ref());
+                let text = sky_game::dialogue::resolve_text(
+                    &mut f.rt,
+                    Some(&names),
+                    t.topic,
+                    t.text.as_ref(),
+                );
                 (t.topic, text)
             })
             .collect()
@@ -1871,7 +1883,7 @@ fn a_guard_attacks_the_player_that_resists_arrest() {
         f.rt.dialogue_topics(guard)
             .into_iter()
             .find(|t| {
-                sky_game::dialogue::resolve_text(&mut f.rt, Some(&names), t.text.as_ref())
+                sky_game::dialogue::resolve_text(&mut f.rt, Some(&names), t.topic, t.text.as_ref())
                     .contains("rather die")
             })
             .expect("the way out")

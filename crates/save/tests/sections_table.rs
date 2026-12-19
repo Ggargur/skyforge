@@ -14,7 +14,7 @@ const PLUGINS: [&str; 1] = ["Test.esm"];
 
 /// The optional sections as they were listed, in order, before the table
 /// existed, with the versions they were written at.
-const EXPECTED: [([u8; 4], u32); 19] = [
+const EXPECTED: [([u8; 4], u32); 20] = [
     (*b"AVAL", 2),
     (*b"DLOG", 1),
     (*b"SKY_", 1),
@@ -34,6 +34,7 @@ const EXPECTED: [([u8; 4], u32); 19] = [
     (*b"PROG", 1),
     (*b"RSET", 1),
     (*b"SPCH", 1),
+    (*b"SCNE", 1),
 ];
 
 fn f(n: u32) -> GlobalFormId {
@@ -266,6 +267,17 @@ fn full_save() -> SaveGame {
         bribed: vec![f(2), f(3)],
         intimidated: vec![f(3)],
     };
+    // `SCNE`
+    rt.scenes = sky_runtime::scenes::SceneSnapshot {
+        playing: vec![sky_runtime::scenes::PlayingSnapshot {
+            scene: f(50),
+            began: true,
+            phase: 1,
+            begun: true,
+            done: vec![0, 2],
+            timers: vec![(1, 2.5)],
+        }],
+    };
     // `CRFT`
     rt.crafting = CraftingSnapshot {
         known_effects: vec![(f(40), 0b0101)],
@@ -399,7 +411,7 @@ fn the_full_save_reads_back_whole() {
 }
 
 /// (header length, header fingerprint, body length, body fingerprint)
-const GOLDEN: (usize, u64, usize, u64) = (76, 0x8df3_55d0_7578_60a8, 1013, 0x9824_f6f3_e704_8eba);
+const GOLDEN: (usize, u64, usize, u64) = (76, 0x8df3_55d0_7578_60a8, 1036, 0x5500_6d51_1ac5_6e2c);
 
 // --------------------------------------------------- the table itself
 

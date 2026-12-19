@@ -117,4 +117,61 @@ them is not said): `GetMapMarkerVisible` (no map markers are modelled), `IsWeapo
 `IsSneaking` as the draw and the sneak state of an actor, `GetTrespassWarningLevel` and the
 others the real-data test prints.
 
-Not done: ambient hellos and idle chatter, scenes, the training menu, text tags (#219).
+## Ambient lines
+
+Actors near the player speak unasked ([`ambient.rs`](../crates/runtime/src/ambient.rs)): the
+game looks at who is within 1500 units four times a second (at most 64, nearest first) and the
+runtime keeps timers for each. The lines are the subtypes the masters give actors:
+
+| Subtype | When |
+| --- | --- |
+| `HELO` | once when the player comes near and the actor sees it; again only after the player was away for `fAIGreetingTimer` (5 s) |
+| `IDLE` | every `fIdleChatterCommentTimer` to `fIdleChatterCommentTimerMax` (10 to 20 s) while the player is near |
+| `NOTC`, `COTN` | the actor turns to fighting the player, and back |
+| `ATCK` | `fCombatDialogueAttackMinElapsedTime` to `...Max...` (5 to 10 s) while it fights the player |
+| `TAUT` | `fCombatDialogueTauntMinElapsedTime` to `...Max...` (10 to 30 s) while it fights the player |
+
+The first valid response of the subtype (priority, conditions, say-once) is said through the
+same path as `Say`: voice, lips and a HUD subtitle. An actor says one line at a time, at most
+three lines go on at once, nobody speaks while the player talks to someone, and the dead stay
+silent. The timers are read from the masters' `GMST`s (the older `fAIMinGreetingDistance` and
+friends do not exist in Skyrim); the load order's records win. Sources: the Creation Kit wiki
+and UESP pages on dialogue subtypes and the GMST list. Not verified (`TODO(unverified)` in the
+code): the hello range (300) and the idle range (500), which of the timers count from the last
+line of any kind, and the randomness inside each interval. Not done: the other detection and
+combat barks (`ALIL`, `LOTC`, `HIT_`, `BASH`, `BLOC`, `DETH`, `FLEE`...) and actors talking to
+each other (`fAISocial*`).
+
+## Scenes
+
+A `SCEN` record ([`scene.rs`](../crates/records/src/scene.rs),
+[`scenes.rs`](../crates/runtime/src/scenes.rs)) is phases, each with start and completion
+conditions, and actions inside them: an actor says a topic, an actor runs a package, a timer
+runs. A scene starts with its quest when its flags say so, or with `Scene.Start` and
+`ForceStart` (which skips the scene's conditions), and stops with `Scene.Stop`, with its quest,
+or when its last phase ends (stopping its quest too if its flags say so). A phase ends when
+every action that ends in it is done and its completion conditions pass; a dialogue action is
+done when the line was said (the host's `say_finished`, or after 120 s), a timer when its
+seconds ran out, a package action when the actor arrived (or after 60 s). The packages are put
+first in the actor's list and taken away when the scene lets go of them
+([`scene_host.rs`](../crates/game/src/session/scene_host.rs)). Scripts on the scene get
+`OnBegin` and `OnEnd`, and the begin, phase and end fragments of its `VMAD` run. Scenes in
+progress are saved (`SCNE`). The real-data test runs the Riverwood children's scene
+(`RiverwoodDortheFrodnarPlayScene`, seven phases, two speakers). Not done: the player-dialogue and
+combat actions (skipped), the scene's target alias (`HTID`), actors facing each other, repeating
+conditions, a scene that starts later when its conditions become true, and many Whiterun and
+Riverwood scenes whose quests do not start on a new game because their aliases do not fill.
+
+## Text tags
+
+Text in responses, prompts and topic names has tags replaced as it is shown
+([`text_tags.rs`](../crates/runtime/src/text_tags.rs)): `<Alias=Name>` (the name of what fills the
+alias of the quest), `<Alias.ShortName=Name>`, `<Alias.Cap=Name>`, `<Alias.PronounObj=Name>` and
+the other pronoun forms, `<Global=Name>` (the value of the global), `<BribeCost>` (what the
+actor talked with wants) and `<CrimeGold>` (the bounty with its faction). Text between angle
+brackets that is not a tag (`<giggling>`, `1 < 2`) stays as written, and a text has at most 64
+tags of at most 96 characters. The real-data test lists every tag the masters use and fails on
+an unknown one. Not verified: the capitalisation of `Alias.Cap` and the pronoun forms (the
+masters use each once).
+
+Not done: the training menu and the menu translations (#219).
