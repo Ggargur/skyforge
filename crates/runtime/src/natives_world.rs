@@ -255,6 +255,42 @@ fn set_open(st: &mut State, c: &NativeCall<'_>) -> Res {
     Ok(Value::None)
 }
 
+/// `SetActorOwner(ActorBase)`: the reference now belongs to that actor
+/// (none: to no one; a rented room's bed to the player).
+fn set_actor_owner(st: &mut State, c: &NativeCall<'_>) -> Res {
+    let id = this_ref(st, c)?;
+    st.give_reference(id, form_arg(c, 0));
+    Ok(Value::None)
+}
+
+/// `SetFactionOwner(Faction)`: the reference now belongs to that faction
+/// (any rank may take it).
+fn set_faction_owner(st: &mut State, c: &NativeCall<'_>) -> Res {
+    let id = this_ref(st, c)?;
+    st.give_reference(id, form_arg(c, 0));
+    Ok(Value::None)
+}
+
+/// `GetActorOwner()` and `GetFactionOwner()`: the reference's own owner
+/// when it is of that kind. TODO(unverified): the owner of its cell is
+/// not consulted.
+fn owner_value(st: &mut State, c: &NativeCall<'_>, faction: bool) -> Res {
+    let id = this_ref(st, c)?;
+    let owner = st.reference(id).and_then(|r| r.owner);
+    Ok(match owner {
+        Some(o) if (st.form_type(o) == "Faction") == faction => st.form_value(o),
+        _ => Value::None,
+    })
+}
+
+fn get_actor_owner(st: &mut State, c: &NativeCall<'_>) -> Res {
+    owner_value(st, c, false)
+}
+
+fn get_faction_owner(st: &mut State, c: &NativeCall<'_>) -> Res {
+    owner_value(st, c, true)
+}
+
 fn set_destroyed(st: &mut State, c: &NativeCall<'_>) -> Res {
     let id = this_ref(st, c)?;
     let on = boolean(c, 0, true);
@@ -937,6 +973,10 @@ pub(crate) fn function(class: &str, name: &str) -> Option<Native> {
         ("ObjectReference", "GetLockLevel") => get_lock_level,
         ("ObjectReference", "GetOpenState") => get_open_state,
         ("ObjectReference", "SetOpen") => set_open,
+        ("ObjectReference", "SetActorOwner") => set_actor_owner,
+        ("ObjectReference", "SetFactionOwner") => set_faction_owner,
+        ("ObjectReference", "GetActorOwner") => get_actor_owner,
+        ("ObjectReference", "GetFactionOwner") => get_faction_owner,
         ("ObjectReference", "SetDestroyed") => set_destroyed,
         ("ObjectReference", "ClearDestruction") => clear_destruction,
         ("Faction", "SetAlly") => set_ally,

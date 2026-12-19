@@ -88,6 +88,10 @@ pub struct RefSnapshot {
     pub dead: bool,
     /// Dead with its head off.
     pub beheaded: bool,
+    /// Given to someone else by a script: the owner (none: to no one)
+    /// and the faction rank that may take it. `None` for what its
+    /// record says.
+    pub owner: Option<(Option<GlobalFormId>, Option<i32>)>,
 }
 
 /// One slot of the alias table.
@@ -300,6 +304,7 @@ impl RefSnapshot {
             // A head cut off a victim that is still alive is the
             // killmove's moment: the save has nothing of it.
             beheaded: r.beheaded && r.dead,
+            owner: r.owner_set.then_some((r.owner, r.owner_rank)),
         }
     }
 
@@ -320,6 +325,11 @@ impl RefSnapshot {
         // Only the dead are beheaded: a hostile save cannot behead the
         // living.
         r.beheaded = self.beheaded && self.dead;
+        if let Some((owner, rank)) = self.owner {
+            r.owner = owner;
+            r.owner_rank = rank;
+            r.owner_set = true;
+        }
     }
 }
 

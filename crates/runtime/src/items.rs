@@ -176,6 +176,37 @@ impl State {
         self.cell_owner(cell).map(|o| (o, None))
     }
 
+    /// A script gives the reference `r` to `owner` (an `NPC_` or a
+    /// `FACT`; none: no one) whatever its record says. The rank that
+    /// may take it is the record's no more.
+    pub fn give_reference(&mut self, r: GlobalFormId, owner: Option<GlobalFormId>) {
+        let Some(s) = self.reference(r) else {
+            return;
+        };
+        s.owner = owner.filter(|o| *o != GlobalFormId::NULL);
+        s.owner_rank = None;
+        s.owner_set = true;
+    }
+
+    /// The player slept in, or sat on, what `r` is (a bed): the trespass
+    /// the owner's crime faction adds when `witnesses` saw it. None when
+    /// it is no one else's, nobody saw, or the faction does not mind.
+    /// UESP "Skyrim:Crime": trespassing is 5 gold by default.
+    /// TODO(unverified): the original has the owner ask the player to
+    /// get out of the bed first, as it does for a locked room.
+    pub fn trespass_on(
+        &mut self,
+        r: GlobalFormId,
+        witnesses: &[GlobalFormId],
+    ) -> Option<(GlobalFormId, u32)> {
+        if witnesses.is_empty() {
+            return None;
+        }
+        let player = self.player;
+        let owner = self.stolen_from(r, player)?;
+        self.report_crime_on(owner, crate::crime::CrimeKind::Trespass, witnesses)
+    }
+
     /// `XOWN` of `cell`, read once.
     fn cell_owner(&mut self, cell: GlobalFormId) -> Option<GlobalFormId> {
         if let Some(o) = self.inventories.cell_owners.get(&cell) {

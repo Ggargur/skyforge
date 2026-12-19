@@ -117,6 +117,9 @@ pub(crate) struct RefState {
     pub owner: Option<GlobalFormId>,
     /// `XRNK`: the rank in the owning faction that may take it.
     pub owner_rank: Option<i32>,
+    /// A script gave it to someone else (`SetActorOwner`,
+    /// `SetFactionOwner`): saved, as `owner` is no longer the record's.
+    pub owner_set: bool,
     /// `XCNT`: how many items it stands for, from the record.
     pub item_count: Option<u32>,
 }
@@ -159,6 +162,7 @@ impl RefState {
             location_candidates: None,
             owner: None,
             owner_rank: None,
+            owner_set: false,
             item_count: None,
             lock_key: None,
             lock_leveled: false,
@@ -809,6 +813,7 @@ impl State {
                     .collect(),
                 owner: location(p.owner),
                 owner_rank: p.owner_rank,
+                owner_set: false,
                 item_count: p.item_count.and_then(|n| u32::try_from(n).ok()),
                 lock_key: p
                     .lock
@@ -866,6 +871,7 @@ impl State {
                 location_candidates: None,
                 owner: None,
                 owner_rank: None,
+                owner_set: false,
                 item_count: None,
                 lock_key: None,
                 lock_leveled: false,

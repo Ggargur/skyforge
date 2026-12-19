@@ -1,0 +1,173 @@
+//! Who owns what: references changing hands by script
+//! (`SetActorOwner`, `SetFactionOwner`), faction ranks, the cell's owner,
+//! the prompt's question ([`Runtime::stolen_from`]), sleeping in someone
+//! else's bed, and the save. Over `sky_world::item_fixture` (a room with a
+//! sword owned by an NPC) and the crime faction of `perk_fixture`.
+mod common;
+
+use std::sync::Arc;
+
+use common::{game_scripts, library, world_of};
+use sky_loadorder::GlobalFormId;
+use sky_papyrus::{MemoryLog, MemorySource, ObjRef, Value};
+use sky_runtime::{Runtime, RuntimeSnapshot, form_handle};
+use sky_world::World;
+use sky_world::item_fixture::*;
+use sky_world::perk_fixture as px;
+
+fn world() -> Arc<World<'static>> {
+    world_of(vec![
+        ("Items.esm", items_plugin()),
+        ("Perks.esp", px::perk_plugin()),
+    ])
+}
+
+fn crime_faction() -> GlobalFormId {
+    GlobalFormId::new(1, px::CRIME_FACTION)
+}
+
+fn booted_over(world: Arc<World<'static>>) -> Runtime {
+    let mut src = MemorySource::default();
+    for s in library().iter().chain(game_scripts().iter()) {
+        src.insert(s.name(), s.build());
+    }
+    let mut rt = Runtime::new(world, src, MemoryLog::default());
+    rt.start_new_game().expect("startup");
+    for r in [ROOM_SWORD, ROOM_POTION, ROOM_CHEST, ROOM_NPC] {
+        rt.reference_loaded(iid(r));
+    }
+    rt.run_ops(1_000_000);
+    rt.take_messages();
+    rt.set_crime_faction(iid(ROOM_NPC), Some(crime_faction()));
+    rt
+}
+
+fn booted() -> Runtime {
+    booted_over(world())
+}
+
+fn obj(id: GlobalFormId, class: &str) -> ObjRef {
+    ObjRef::new(form_handle(id), class)
+}
+
+fn val(id: GlobalFormId, class: &str) -> Value {
+    Value::Object(obj(id, class))
+}
+
+fn call(rt: &mut Runtime, id: GlobalFormId, name: &str, args: Vec<Value>) -> Value {
+    common::call(rt, obj(id, "ObjectReference"), name, args)
+}
+
+fn owner_of(v: Value) -> Option<GlobalFormId> {
+    match v {
+        Value::Object(o) => match sky_runtime::handle_target(o.handle) {
+            sky_runtime::Target::Form(f) => Some(f),
+            _ => None,
+        },
+        _ => None,
+    }
+}
+
+#[test]
+fn a_script_gives_a_reference_to_someone_and_takes_it_back() {
+    let mut rt = booted();
+    let me = rt.player();
+    let potion = iid(ROOM_POTION);
+    assert_eq!(rt.stolen_from(potion, me), None, "free to take");
+    assert_eq!(owner_of(call(&mut rt, potion, "GetActorOwner", vec![])), None);
+    call(
+        &mut rt,
+        potion,
+        "SetActorOwner",
+        vec![val(iid(NPC), "ActorBase")],
+    );
+    assert_eq!(rt.stolen_from(potion, me), Some(iid(NPC)));
+    assert_eq!(
+        owner_of(call(&mut rt, potion, "GetActorOwner", vec![])),
+        Some(iid(NPC))
+    );
+    // The player's own base: the owner it is no theft from. This is
+    // what renting a room does to its bed.
+    let sword = iid(ROOM_SWORD);
+    assert_eq!(rt.stolen_from(sword, me), Some(iid(NPC)));
+    let base = sky_runtime::player_base(rt.world().load_order());
+    call(&mut rt, sword, "SetActorOwner", vec![val(base, "ActorBase")]);
+    assert_eq!(rt.stolen_from(sword, me), None);
+}
+
+#[test]
+fn a_faction_owner_lets_its_members_take_by_rank() {
+    let mut rt = booted();
+    let me = rt.player();
+    let potion = iid(ROOM_POTION);
+    let faction = crime_faction();
+    call(
+        &mut rt,
+        potion,
+        "SetFactionOwner",
+        vec![val(faction, "Faction")],
+    );
+    assert_eq!(
+        owner_of(call(&mut rt, potion, "GetFactionOwner", vec![])),
+        Some(faction)
+    );
+    assert_eq!(
+        owner_of(call(&mut rt, potion, "GetActorOwner", vec![])),
+        None,
+        "a faction is no actor"
+    );
+    assert_eq!(rt.stolen_from(potion, me), Some(faction), "not a member");
+    rt.add_to_faction(me, faction);
+    assert_eq!(rt.stolen_from(potion, me), None, "a member");
+}
+
+#[test]
+fn an_owner_set_by_script_survives_a_save() {
+    let mut rt = booted();
+    let me = rt.player();
+    let potion = iid(ROOM_POTION);
+    call(
+        &mut rt,
+        potion,
+        "SetActorOwner",
+        vec![val(iid(NPC), "ActorBase")],
+    );
+    let base = sky_runtime::player_base(rt.world().load_order());
+    call(
+        &mut rt,
+        iid(ROOM_SWORD),
+        "SetActorOwner",
+        vec![val(base, "ActorBase")],
+    );
+    let snap = rt.snapshot();
+    let mut copy = booted();
+    assert_eq!(copy.stolen_from(potion, me), None);
+    assert_eq!(copy.stolen_from(iid(ROOM_SWORD), me), Some(iid(NPC)));
+    copy.restore(&snap);
+    assert_eq!(copy.stolen_from(potion, me), Some(iid(NPC)));
+    assert_eq!(copy.stolen_from(iid(ROOM_SWORD), me), None);
+    // A save of a game nobody changed owners in is the same as before.
+    let plain = booted().snapshot();
+    assert!(plain.refs.iter().all(|r| r.owner.is_none()));
+    let _: &RuntimeSnapshot = &plain;
+}
+
+#[test]
+fn sleeping_in_someone_elses_bed_is_trespassing_when_seen() {
+    let mut rt = booted();
+    let owned = iid(ROOM_SWORD); // stands for a bed the NPC owns
+    let witness = iid(ROOM_NPC);
+    // Unseen: nothing happens.
+    assert_eq!(rt.trespass_on(owned, &[]), None);
+    assert_eq!(rt.crime_gold(crime_faction()).total(), 0);
+    // Seen: the owner's crime faction's trespass bounty.
+    let (faction, gold) = rt.trespass_on(owned, &[witness]).expect("a crime");
+    assert_eq!(faction, crime_faction());
+    assert_eq!(gold, 5, "UESP: trespassing is 5 gold");
+    assert_eq!(rt.crime_gold(faction).total(), 5);
+    // Not someone else's bed (a free one, or the player's own): no crime.
+    assert_eq!(rt.trespass_on(iid(ROOM_POTION), &[witness]), None);
+    let base = sky_runtime::player_base(rt.world().load_order());
+    call(&mut rt, owned, "SetActorOwner", vec![val(base, "ActorBase")]);
+    assert_eq!(rt.trespass_on(owned, &[witness]), None);
+}
