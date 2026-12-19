@@ -1775,6 +1775,12 @@ impl Runtime {
         lock(&self.shared).set_jail_cell(cell)
     }
 
+    /// The interior the jail marker leads to, while the sentence has no
+    /// cell yet: the one the player is going to.
+    pub fn jail_destination(&self) -> Option<GlobalFormId> {
+        lock(&self.shared).jail_destination()
+    }
+
     /// The player refuses arrest by `guard`'s faction.
     pub fn resist_arrest(&mut self, guard: GlobalFormId) {
         lock(&self.shared).resist_arrest(guard)

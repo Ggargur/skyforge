@@ -29,8 +29,12 @@
 //!   lets the days pass and puts the player at the jail marker), and
 //!   leaving the cell any other way for [`ESCAPE_AFTER`] seconds is an
 //!   escape: the bounty is back with the escape gold ([`Notice::BountyAdded`]).
-//!   A load starts the cell over: the first interior the loaded player is
-//!   in is the cell, unless the save knew it.
+//!   The cell is the whole interior the jail marker leads to: leaving
+//!   the barred cell inside it is no escape, and any bed in it serves
+//!   the sentence. A load starts the cell over: the first interior the
+//!   loaded player is in is the cell, unless the save knew it.
+//!   TODO(unverified): the barred cell inside the interior, and the
+//!   bed of it, are not told apart from the rest of the jail.
 //!   TODO(unverified): the original's guards open the cell door for the
 //!   player who has served; here the release is by the marker, and the
 //!   jail outfit (`JOUT`) is not worn.
@@ -195,9 +199,6 @@ pub struct Law {
     door: Option<GlobalFormId>,
     /// The arrest that is on.
     arrest: Option<Arrest>,
-    /// The interior the player was in when it was jailed: the cell it is
-    /// held in is the first other one.
-    jailed_from: Option<Option<GlobalFormId>>,
     /// Seconds out of the cell it is held in.
     away: f32,
 }
@@ -245,13 +246,19 @@ impl Law {
     /// [`Law::update`].
     pub fn serve(&mut self, rt: &mut Runtime, cell: Option<GlobalFormId>, asleep: bool, dt: f32) {
         let Some(s) = rt.sentence() else {
-            self.jailed_from = None;
             self.away = 0.0;
             return;
         };
         let Some(held) = s.cell else {
-            // Arrived: the first interior that is not the one it left.
-            if let Some(c) = cell.filter(|c| self.jailed_from != Some(Some(*c))) {
+            // Arrived: in the interior the jail marker leads to (the one
+            // the player is arrested in is not it, unless the jail is
+            // that very interior); without it (a load in the middle of
+            // the way) the first interior the player is in.
+            let arrived = match rt.jail_destination() {
+                Some(d) => cell.filter(|c| *c == d),
+                None => cell,
+            };
+            if let Some(c) = arrived {
                 rt.set_jail_cell(Some(c));
                 self.away = 0.0;
             }
@@ -360,7 +367,6 @@ impl Law {
                     arrival,
                 } => {
                     combat.crime_settled(rt, faction);
-                    self.jailed_from = Some(self.cell);
                     self.away = 0.0;
                     out.push(LawEvent::Jail {
                         faction,
@@ -375,7 +381,6 @@ impl Law {
                     release,
                 } => {
                     combat.crime_settled(rt, faction);
-                    self.jailed_from = None;
                     self.away = 0.0;
                     out.push(LawEvent::Note(format!(
                         "served {days} days for {:08x}; the progress of {} skills is lost",
@@ -390,7 +395,6 @@ impl Law {
                     });
                 }
                 CrimeEvent::Escaped { faction, gold } => {
-                    self.jailed_from = None;
                     self.away = 0.0;
                     out.push(LawEvent::Notice(Notice::BountyAdded { faction, gold }));
                     out.push(LawEvent::Note(format!(

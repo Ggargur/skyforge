@@ -234,8 +234,8 @@ impl ScreenBlood {
             return None;
         }
         Some(ScreenBloodFrame {
-            color: COLOR_TEXTURE.into(),
-            alpha: ALPHA_TEXTURE.into(),
+            color: COLOR_TEXTURE,
+            alpha: ALPHA_TEXTURE,
             splats: self
                 .splats
                 .iter()

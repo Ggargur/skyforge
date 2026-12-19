@@ -15,7 +15,7 @@ pub(super) struct ScreenBloodPass {
     sampler: wgpu::Sampler,
     uniform: wgpu::Buffer,
     /// The textures the bind group was made for.
-    textures: Option<(String, String)>,
+    textures: Option<(&'static str, &'static str)>,
     group: Option<wgpu::BindGroup>,
     /// What to draw this frame; none for nothing.
     frame: Option<ScreenBloodFrame>,
@@ -149,7 +149,7 @@ impl Renderer {
     /// Splats the next frame draws.
     pub fn screen_blood_splats(&self) -> usize {
         self.screen_blood.frame.as_ref().map_or(0, |f| {
-            if self.textures.contains_key(&f.color) && self.textures.contains_key(&f.alpha) {
+            if self.textures.contains_key(f.color) && self.textures.contains_key(f.alpha) {
                 f.splats.len().min(crate::screen_blood::MAX_SCREEN_SPLATS)
             } else {
                 0
@@ -163,8 +163,8 @@ impl Renderer {
             return;
         };
         let views = (
-            self.textures.get(&f.color).map(|t| t.color.clone()),
-            self.textures.get(&f.alpha).map(|t| t.color.clone()),
+            self.textures.get(f.color).map(|t| t.color.clone()),
+            self.textures.get(f.alpha).map(|t| t.color.clone()),
         );
         let (Some(color), Some(alpha)) = views else {
             return;
@@ -178,7 +178,7 @@ impl Renderer {
             0,
             bytemuck::bytes_of(&ScreenBloodUniform::of(f, aspect)),
         );
-        let key = (f.color.clone(), f.alpha.clone());
+        let key = (f.color, f.alpha);
         if self.screen_blood.textures.as_ref() != Some(&key) {
             self.screen_blood.group =
                 Some(self.device.create_bind_group(&wgpu::BindGroupDescriptor {

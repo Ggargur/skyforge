@@ -450,6 +450,10 @@ pub(crate) struct CrimeData {
     events: Vec<CrimeEvent>,
     /// The sentence the player serves.
     pub(crate) sentence: Option<Sentence>,
+    /// The interior the jail's marker leads to while the player has not
+    /// arrived there yet (not saved: a loaded game finds the cell by
+    /// where the player is).
+    jail_destination: Option<GlobalFormId>,
     /// Who sneaks and who blocks, as the game last said.
     sneaking: HashSet<GlobalFormId>,
     blocking: HashSet<GlobalFormId>,
@@ -491,6 +495,9 @@ impl CrimeData {
             resisting,
             assaulted,
             sentence,
+            // The jail's interior: a loaded game finds the cell by where
+            // the player is.
+            jail_destination: _,
             // Dealt with within the frame.
             events: _,
             // The game says them again every frame.
@@ -533,6 +540,7 @@ impl State {
         c.assaulted.clear();
         c.events.clear();
         c.sentence = None;
+        c.jail_destination = None;
         c.sneaking.clear();
         c.blocking.clear();
         c.attacks.clear();
@@ -1004,7 +1012,9 @@ impl State {
             chest,
             taken,
         };
+        self.crime.jail_destination = None;
         if real && arrival.is_some() {
+            self.crime.jail_destination = arrival.and_then(|a| self.parent_cell(a.destination));
             self.crime.sentence = Some(sentence);
             self.push_crime_event(CrimeEvent::Jailed {
                 faction,
@@ -1145,7 +1155,19 @@ impl State {
     pub fn set_jail_cell(&mut self, cell: Option<GlobalFormId>) {
         if let Some(s) = &mut self.crime.sentence {
             s.cell = cell;
+            self.crime.jail_destination = None;
         }
+    }
+
+    /// The interior the jail marker leads to, while the sentence has no
+    /// cell yet: the one the player is going to. None for a sentence
+    /// that has its cell, one loaded from a save, or none.
+    pub fn jail_destination(&self) -> Option<GlobalFormId> {
+        let s = self.crime.sentence.as_ref()?;
+        if s.cell.is_some() {
+            return None;
+        }
+        self.crime.jail_destination
     }
 
     /// Where jail puts the player for the jail marker `marker`: through

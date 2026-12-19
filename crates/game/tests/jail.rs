@@ -101,6 +101,37 @@ fn the_cell_is_the_first_interior_the_player_arrives_in() {
 }
 
 #[test]
+fn the_interior_it_was_arrested_in_is_not_the_cell() {
+    let mut j = jail();
+    j.jailed();
+    assert_eq!(j.rt.jail_destination(), Some(j.cell));
+    // Arrested in another interior: the frame the sentence begins in and
+    // the fade of the door are spent there, and it is no cell.
+    let arrest = GlobalFormId::new(0, 0x1234);
+    for _ in 0..((ESCAPE_AFTER + 1.0) / DT) as usize {
+        j.frame(Some(arrest), false);
+    }
+    assert_eq!(j.rt.sentence().expect("serving").cell, None);
+    // In the jail, however long, it is served and not escaped.
+    j.frame(Some(j.cell), false);
+    assert_eq!(j.rt.sentence().expect("serving").cell, Some(j.cell));
+    assert_eq!(j.rt.jail_destination(), None);
+    for _ in 0..((ESCAPE_AFTER + 1.0) / DT) as usize {
+        j.frame(Some(j.cell), false);
+    }
+    assert!(j.rt.sentence().is_some());
+    assert_eq!(j.rt.crime_gold(j.faction).total(), 0);
+}
+
+#[test]
+fn arrested_in_the_jails_own_interior_the_cell_is_known_at_once() {
+    let mut j = jail();
+    j.jailed();
+    j.frame(Some(j.cell), false);
+    assert_eq!(j.rt.sentence().expect("serving").cell, Some(j.cell));
+}
+
+#[test]
 fn sleeping_in_the_cell_serves_the_sentence() {
     let mut j = jail();
     let potion = j.jailed();

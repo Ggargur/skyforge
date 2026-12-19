@@ -29,8 +29,8 @@ pub struct ScreenBloodFrame {
     /// Normalised path of the colour atlas (the splats' red) and of the
     /// one whose alpha channel cuts them out; nothing is drawn until both
     /// are uploaded.
-    pub color: String,
-    pub alpha: String,
+    pub color: &'static str,
+    pub alpha: &'static str,
     pub splats: Vec<ScreenSplat>,
 }
 
@@ -78,8 +78,8 @@ mod tests {
             cell,
         };
         let frame = ScreenBloodFrame {
-            color: "c".into(),
-            alpha: "a".into(),
+            color: "c",
+            alpha: "a",
             splats: (0..40)
                 .map(|i| splat(if i == 1 { 2.0 } else { 0.5 }, 9))
                 .collect(),
