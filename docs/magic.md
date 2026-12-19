@@ -90,9 +90,37 @@ target's skin while the hit shader shows, at the birth rate of its ramp
 ([`spell_art::particle_def`](../crates/game/src/spell_art.rs)); see
 [Rendering](rendering.md#effects).
 
-Not drawn yet (#208): the `EFSH` addon models; the enchantment shader and art of enchanted
-weapons; the hand art while a spell is only
-equipped (`mIdle`) and its `mIntro` and `mCast`; impact decals.
+**Addon models.** The `EFSH` addon models name a debris record (`DEBR`, read
+by `sky_records::Debr`): its models (vanilla: Ice Form's ice chunks
+`Magic\ActorMeshesMag\IceFormChunk01.nif`, the Dragonborn tentacle debris)
+are hung over the target's body as pieces, one per entry (an entry with a
+chance under 100 is used by a fixed draw per target), each at a fixed place
+on the skin that follows the pose. They scale from the shader's *scale
+start* to their own size over *scale in*, shrink to *scale end* over the
+last *scale out* seconds, and fade in over *fade in* and out over the last
+*fade out* ([`spell_art::addon_scale`, `addon_fade`]). All of that is
+`TODO(unverified)` (the CK names the fields, it does not say how they act),
+as is the chance reading of the debris percentage. The shader's ambient
+sound is not played.
+
+**Enchanted weapons.** The weapon of an actor that carries an enchantment
+shows what its first effects' magic effects name ("Enchant Shader", an `EFSH`,
+and "Enchant Art", an `ARTO` of the enchantment type): the shader is drawn
+over the weapon's blade as a membrane (`Scene::set_model_membrane`: the
+weapon model's shapes, minus its scabbard, drawn again with the membrane
+material, at the hand's node when the weapon is drawn and its sheath's
+else) and the art hangs from the same node as an effect
+([`enchant_fx`](../crates/game/src/enchant_fx.rs)). The player's first
+person view model shows them in its pass. Those near the player
+(3000 units, the 32 nearest) show; staves do not. A weapon lying on the
+ground plays the art where it lies (the placed instance carries it,
+`AlternateTextures::attach`); its glow is not drawn there yet. Weapons
+dropped at play do not yet play the art. TODO(unverified): which effect gives the look when an
+enchantment has several.
+
+Not drawn yet (#208): the hand art while a spell is only
+equipped (`mIdle`) and its `mIntro` and `mCast`; impact decals; the
+enchantment shader over weapons on the ground.
 
 ## Records
 
@@ -494,7 +522,7 @@ skyforge-viewer --data "$SKYRIM_DATA" --cell WhiterunDrunkenHuntsman \
 
 ## Not done
 
-The effect shaders' addons (#208); the casting and shouting events of
+The casting and shouting events of
 the player's own graph; the pose matcher for the get-up and the get-up of
 creatures whose graph has no ragdoll events; and the guesses marked
 `TODO(unverified)` in `sky_runtime::magic`, `sky_game::combat::magic`,

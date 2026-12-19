@@ -670,8 +670,20 @@ three colours); the scale and rotation modifiers; atlas cells (subtexture
 offsets, left, width, top, height) and the subtexture animation. Particles
 are camera-facing quads drawn after the blended geometry, sorted back to
 front by system, with the system's effect material. Strip systems
-(`BSStripParticleSystem`) are drawn as plain particles; colliders, soft
-(depth-faded) particles and mesh emitters' meshes are not done (#208).
+(`BSStripParticleSystem`) are drawn as plain particles; colliders and mesh
+emitters' meshes are not done (#208).
+
+**Soft particles.** A material with the `Soft_Effect` flag
+(`SkyrimShaderPropertyFlags1` bit 30, nif.xml) fades out where it meets
+the geometry behind it, over its `BSEffectShaderProperty`'s *Soft Falloff
+Depth* (units): the world's particles are drawn in a pass of their own
+(`soft_gpu.rs`) over the scene's depth buffer, bound read-only, and
+`fs_soft` scales the alpha (and the colour of additive blends, which do not
+read it) by `clamp((scene depth − particle depth) / falloff)`, the depths
+being view distances (`near / depth`, reverse infinite Z). Particles without
+the flag draw as before. TODO(unverified): the original's exact fade curve
+(this one is linear); the `EFSH` particle shader has no soft data, so its
+particles are hard.
 
 **Skin particles.** The `EFSH` particle shader (`Scene::set_skin_particles`,
 `skin_particles.rs`) births particles over an actor's skin for as long as a
@@ -706,12 +718,24 @@ the fill texture (scrolled) tinted by the fill colour and alpha, plus a rim
 effect inverse*; the palette colours the fill with *membrane greyscale
 colour*; the holes texture discards where it is below the holes value.
 
+**Model membranes.** `Scene::set_model_membrane` draws a model's shapes
+(not its scabbard or effect shapes) again at a transform with a membrane
+material: an enchanted weapon's glow. **Skin addons.**
+`Scene::set_skin_addons` hangs models over an actor's body, each at a
+fixed anchor of its skin ([`skin_samples`], seeded by the piece) that
+follows the pose, at a scale and an opacity the caller moves (an opaque
+model is blended to fade). Both are asked for every frame and end the
+update after the last ask, and with their actor: nothing outlives its
+caller. A model attached to a placed instance (`AlternateTextures::attach`:
+enchantment art on a weapon on the ground) plays as a placed effect and
+goes with the instance.
+
 ## Not done in the renderer
 
 Multilayer parallax and the eye type's reflection centres (#194);
 screen-space refraction of shapes (#40; water refracts, see
-[Water](#water)); soft particles, particle colliders, effect shapes skinned
-to an actor's bones, and the `EFSH` addon models (#208).
+[Water](#water)); particle colliders and effect shapes skinned to an
+actor's bones (#208).
 
 ## Tests
 
