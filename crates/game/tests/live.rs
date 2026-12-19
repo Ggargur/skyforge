@@ -1583,6 +1583,33 @@ fn lying_body(node: u32, at: Vec3) -> sky_physics::RagdollBodyState {
     }
 }
 
+/// A ragdoll left for an actor that got up on the frame of the save is not
+/// kept (it would be applied to a standing one); a dead one's is.
+#[test]
+fn a_living_actors_ragdoll_is_left_out_of_a_save_a_dead_ones_is_kept() {
+    let mut g = Game::with(10.0, records_armed());
+    g.until(|g| g.running());
+    let lying = || {
+        vec![sky_physics::RagdollState {
+            key: gid(ACTOR).0,
+            bodies: vec![lying_body(1, Vec3::new(400.0, 200.0, 6.0))],
+            asleep: true,
+        }]
+    };
+    let mut world = sky_game::saves::world_state(Some(&g.ai), None);
+    world.ragdolls = lying();
+    let (save, _) = sky_game::saves::capture(&mut g.host, None, world, "test").expect("running");
+    assert!(save.world.ragdolls.is_empty(), "she is up");
+    g.script("Kill", vec![Value::None]);
+    for _ in 0..10 {
+        g.frame();
+    }
+    let mut world = sky_game::saves::world_state(Some(&g.ai), None);
+    world.ragdolls = lying();
+    let (save, _) = sky_game::saves::capture(&mut g.host, None, world, "test").expect("running");
+    assert_eq!(save.world.ragdolls.len(), 1, "her corpse keeps its ragdoll");
+}
+
 /// Who is down is not saved: she is saved standing where her ragdoll
 /// lies, with no ragdoll kept for a living actor, and comes back running
 /// there.
@@ -1599,9 +1626,12 @@ fn saved_while_down_she_comes_back_standing_where_she_lay() {
         ],
         asleep: true,
     }];
+    let lay = g.position();
     let (mut save, _) =
         sky_game::saves::capture(&mut g.host, None, world, "test").expect("running");
     assert!(save.world.ragdolls.is_empty(), "no ragdoll for the living");
+    assert_eq!(g.position(), lay, "the live runtime is not moved");
+    assert!(g.fallen(), "and she is still down");
     save.runtime.vm = Default::default();
     let bytes = sky_save::write(&save, g.world.load_order());
     let save = sky_save::read(&bytes, g.world.load_order())

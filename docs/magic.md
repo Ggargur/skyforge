@@ -214,12 +214,13 @@ cast draws the spell's casting art in both hands, and its hit art takes
 the dual casting scale when the data's "inherit scale" flag for hit art
 (`1`) is set (the projectile and explosion already do with `2` and `4`).
 
-Not done: the unverified rules below. The rule that
+Not done: two rules are guesses (`TODO(unverified)` in
+`State::dual_cast_item`, the original's rules are not public). One is that
 the effectiveness scales the magnitude, the duration of an effect without
-one and the time mult the charge time is a guess from the setting
-names (`TODO(unverified)` in `State::dual_cast_item`): the original's
-rule is not public. That one hand's early let go, with the other still
-held, casts both is a guess too.
+one and the time mult the charge time (a guess from the setting names).
+The other is that one hand's early let go, with the other still held, casts
+both. An NPC dual casts whenever it has the perk and the magicka: that is
+a guess too.
 
 ## Effects on actors
 
@@ -290,12 +291,15 @@ would cast: it aims for `fAIShoutMinAimSeconds` (2 s), its graph gets
 ## Ragdoll pushes
 
 A push of force 5 or more (`PushActorAway`: Unrelenting Force's last word
-pushes with 15) and a stagger effect of magnitude 1 or more (its second
-and third words, 1.25 and 1.5) throw a living actor to the ground, the way
-a dead one falls. Both thresholds, the stagger's push per unit of
-magnitude (4) and how long the actor lies are `TODO(unverified)`: the
-original's are not public. A weaker push still slides the actor and a
-weaker stagger still staggers it.
+pushes with 15) throws a living actor to the ground, the way a dead one
+falls. A stagger effect never does, whatever its magnitude: the masters
+give magnitudes of 1 to 100 to effects that only stagger (Turn and Repel
+Undead, Banish Daedra and the Stagger enchantment are at 100; Fire and
+Frost Breath, Firebolt Storm and the gargoyles' hits at 1; Mora's Agony at
+1.75; an NPC's dual cast Impact over 1), and only
+`VoiceUnrelentingForceEffect03` calls `PushActorAway`. The threshold and
+how long the actor lies are `TODO(unverified)`: the original's are not
+public. A weaker push still slides the actor.
 
 How it runs:
 
@@ -319,8 +323,10 @@ How it runs:
   the actor up at once. Death while down leaves a corpse; a disabled
   or deleted actor, or one whose cell resets, is no longer down.
 - A save is made with the fallen standing where their ragdoll lies: who is
-  down is not saved, and their ragdoll is left out (it would be applied to
-  a living actor). They get up from where they lay.
+  down is not saved, and the ragdoll of any living actor is left out (it
+  would be applied to a standing one, also when it got up on the frame of
+  the save). They get up from where they lay. The live runtime is not
+  moved for it: only the saved places are.
 
 `TODO(unverified)`: the original picks the get-up clip by the pose it lies
 in (the pose matcher); the front clip (`MT_GetUpFromFront`) and the back

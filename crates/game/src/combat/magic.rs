@@ -32,10 +32,11 @@
 //! out, like their arrows), and so does a poison put on it, once.
 //!
 //! A ward that breaks ([`MagicEvent::WardBroken`]) ends the cast of the
-//! hand that held it. A stagger effect staggers by its magnitude; a push
-//! (`PushActorAway`) slides its target away ([`PUSH_SPEED`]), or, a hard
-//! one ([`RAGDOLL_PUSH`], or a stagger from [`RAGDOLL_STAGGER`]), throws
-//! it to the ground as a ragdoll ([`Knockdown`]: the live AI makes it,
+//! hand that held it. A stagger effect staggers by its magnitude, however
+//! large (the masters give magnitudes of 1 to 100 to effects that only
+//! stagger); a push (`PushActorAway`) slides its target away
+//! ([`PUSH_SPEED`]), or, a hard one ([`RAGDOLL_PUSH`]), throws it to the
+//! ground as a ragdoll ([`Knockdown`]: the live AI makes it,
 //! [`crate::live`]). Summons are [`super::summon`]'s, shouts
 //! [`super::shout`]'s.
 //!
@@ -102,14 +103,6 @@ pub const PUSH_LIFT: f32 = 15.0;
 /// last word pushes with 15. TODO(unverified): the original's threshold
 /// (and how an actor's size and weight count) is not public.
 pub const RAGDOLL_PUSH: f32 = 5.0;
-/// The magnitude of a stagger effect from which its target is thrown to
-/// the ground: a stagger's magnitude is a share of the full one, and
-/// Unrelenting Force's second and third words (1.25, 1.5) are over it.
-/// TODO(unverified): as above.
-pub const RAGDOLL_STAGGER: f32 = 1.0;
-/// The push force a stagger that throws its target gives it, per unit of
-/// magnitude. TODO(unverified): a guess.
-pub const STAGGER_PUSH: f32 = 4.0;
 /// A cone `PROJ`.
 const PROJ_CONE: u16 = 0x10;
 /// The spread (degrees) of a cone whose `PROJ` names none: the vanilla
@@ -119,12 +112,6 @@ pub const DEFAULT_CONE: f32 = 15.0;
 /// Whether a push of `force` throws its target to the ground.
 pub fn push_throws_down(force: f32) -> bool {
     force.is_finite() && force >= RAGDOLL_PUSH
-}
-
-/// Whether a stagger of `magnitude` throws its target to the ground, and
-/// the push it gives it then.
-pub fn stagger_throws_down(magnitude: f32) -> Option<f32> {
-    (magnitude.is_finite() && magnitude >= RAGDOLL_STAGGER).then_some(magnitude * STAGGER_PUSH)
 }
 
 /// The velocity (game units a second) a push of `force` from `from` gives
@@ -1097,15 +1084,8 @@ impl Combat {
         for e in rt.take_magic_events() {
             match e {
                 MagicEvent::Stagger {
-                    target,
-                    caster,
-                    magnitude,
+                    target, magnitude, ..
                 } => {
-                    if let Some(force) = stagger_throws_down(magnitude)
-                        && self.throw_down(ai, rt, player, caster, target, force)
-                    {
-                        continue;
-                    }
                     if let Some(f) = self.fighters.get_mut(&target)
                         && !matches!(f.phase, Phase::Fleeing | Phase::Drawing | Phase::Down)
                     {
@@ -1277,8 +1257,8 @@ impl Combat {
             return;
         }
         if push_throws_down(force) {
-            // Already thrown (the stagger of the same spell came first):
-            // the harder of the two throws it.
+            // Already thrown (by another push of the same spell): the
+            // harder of the two throws it.
             if let Some(k) = self
                 .spells
                 .knockdowns
@@ -1863,12 +1843,7 @@ mod tests {
     }
 
     #[test]
-    fn only_a_strong_push_or_stagger_throws_down() {
-        // Unrelenting Force: staggers of 0.75, 1.25 and 1.5 and a push of 15.
-        assert_eq!(stagger_throws_down(0.75), None);
-        assert_eq!(stagger_throws_down(1.0), Some(STAGGER_PUSH));
-        assert_eq!(stagger_throws_down(1.5), Some(1.5 * STAGGER_PUSH));
-        assert_eq!(stagger_throws_down(f32::NAN), None);
+    fn only_a_strong_push_throws_down() {
         assert!(!push_throws_down(1.0));
         assert!(!push_throws_down(RAGDOLL_PUSH - 0.1));
         assert!(push_throws_down(RAGDOLL_PUSH));

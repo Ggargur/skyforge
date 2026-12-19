@@ -1599,17 +1599,21 @@ fn a_strong_push_throws_its_target_down_instead_of_sliding_it() {
 }
 
 #[test]
-fn unrelenting_force_throws_down_by_its_second_and_third_words_only() {
-    for (word, down) in [(0, false), (1, true), (2, true)] {
+fn a_stagger_never_throws_down_whatever_its_magnitude() {
+    // Unrelenting Force's words stagger with 0.75, 1.25 and 1.5; Turn
+    // Undead, Banish Daedra and the Stagger enchantment with 100. Only the
+    // push the last word's script gives throws an actor down.
+    for spell in [mx::PUSH_1, mx::PUSH_2, mx::PUSH_3, mx::STAGGER_100] {
         let mut a = arena(bare, Vec3::new(200.0, 0.0, 0.0));
         let player = a.rt.player();
         a.tick();
         a.driver.combat.start(a.npc, player);
         a.tick();
-        // The stagger the word's spell has, as the runtime tells the game
-        // (the push of the last word comes with it).
-        let push = [mx::PUSH_1, mx::PUSH_2, mx::PUSH_3][word];
-        let item = a.rt.magic_item(id(push)).expect("push spell");
+        // A fighter that is drawing its weapon is not staggered.
+        a.run(3.0, |a, _| {
+            a.driver.combat.fighter(a.npc).expect("fighter").phase != Phase::Drawing
+        });
+        let item = a.rt.magic_item(id(spell)).expect("stagger spell");
         a.rt.apply_magic(Cast {
             item: &item,
             target: a.npc,
@@ -1618,13 +1622,21 @@ fn unrelenting_force_throws_down_by_its_second_and_third_words_only() {
             splash: false,
         });
         a.run(0.2, |_, _| false);
-        let thrown = a.driver.combat.take_knockdowns();
-        assert_eq!(!thrown.is_empty(), down, "word {}", word + 1);
+        assert!(
+            a.driver.combat.take_knockdowns().is_empty(),
+            "{spell:#x} only staggers"
+        );
+        assert!(!a.rt.is_ragdolled(a.npc));
+        assert_eq!(
+            a.driver.combat.fighter(a.npc).expect("fighter").phase,
+            Phase::Staggered,
+            "{spell:#x}"
+        );
     }
 }
 
 #[test]
-fn the_harder_of_a_stagger_and_a_push_of_one_spell_throws_the_target() {
+fn a_push_throws_down_once_even_with_its_spells_stagger() {
     let mut a = arena(bare, Vec3::new(200.0, 0.0, 0.0));
     let player = a.rt.player();
     a.tick();

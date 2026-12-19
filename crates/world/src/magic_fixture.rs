@@ -109,6 +109,9 @@ pub const FLAMES_PROJECTILE: u32 = 0x1891;
 pub const PUSH_1: u32 = 0x1859;
 pub const PUSH_2: u32 = 0x185A;
 pub const PUSH_3: u32 = 0x185B;
+/// A stagger of magnitude 100 and nothing else (like Turn Undead's, the
+/// Stagger enchantment's): it staggers, it never throws down.
+pub const STAGGER_100: u32 = 0x1862;
 /// A lesser ward: 40 points, concentration on self.
 pub const LESSER_WARD: u32 = 0x185C;
 pub const WARD_STRENGTH: f32 = 40.0;
@@ -830,6 +833,15 @@ pub fn magic_groups(script: Option<&[u8]>) -> Vec<u8> {
                 ..spit(1, 2)
             },
             &[effect(PUSH_EFFECT, 1.5, 0, 0, &[])],
+        ),
+        spel(
+            STAGGER_100,
+            "StaggerOnly",
+            Spit {
+                kind: 11,
+                ..spit(1, 2)
+            },
+            &[effect(PUSH_EFFECT, 100.0, 0, 0, &[])],
         ),
         spel(
             LESSER_WARD,

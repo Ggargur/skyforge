@@ -475,7 +475,7 @@ taken as an impulse on an 8 kg body, one body of the ragdoll
 ragdoll exists waits two seconds for it. A corpse drawn again while it
 falls (beheaded at its death) keeps moving as it was.
 
-The living are thrown down the same way by a hard push or stagger (Unrelenting
+The living are thrown down the same way by a hard push (Unrelenting
 Force) and get up once the ragdoll rests: see
 [Ragdoll pushes](magic.md#ragdoll-pushes).
 

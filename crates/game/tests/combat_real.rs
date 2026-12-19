@@ -1584,10 +1584,20 @@ fn the_player_shouts_unrelenting_force_and_conjures_a_flame_atronach() {
     }
     assert!(shouted.is_some(), "the held key shouts all three words");
     assert_eq!(f.rt.voice_recovery(me).round(), 45.0);
-    // Ro and Dah's staggers (1.25 and 1.5) and Dah's push of 15 throw the
-    // bandit to the ground: the live AI makes the ragdoll of the request.
-    let mut thrown = Vec::new();
+    // The words' staggers (0.75, 1.25, 1.5) only stagger: nobody is
+    // thrown down by them.
     for _ in 0..(2.0 / DT) as usize {
+        f.tick();
+    }
+    assert!(
+        f.driver.combat.take_knockdowns().is_empty(),
+        "a stagger never throws down"
+    );
+    // Dah's script then pushes with 15 (`PushActorAway`): that throws the
+    // bandit to the ground, the live AI makes the ragdoll of the request.
+    f.rt.push_actor_away(me, bandit, 15.0);
+    let mut thrown = Vec::new();
+    for _ in 0..(1.0 / DT) as usize {
         f.tick();
         thrown.extend(f.driver.combat.take_knockdowns());
     }
