@@ -141,6 +141,15 @@ pub const EXIT_TIMEOUT: f32 = 12.0;
 /// Longest wait, once up, for the graph to fade out of the furniture
 /// states before a new pose is taken.
 pub const SETTLE_TIMEOUT: f32 = 1.0;
+/// Seconds the get-up from a ragdoll may last before the animator takes
+/// the actor as up (the graph raises [`GET_UP_DONE`] when its clip ends;
+/// the vanilla clips are 3.3 to 5.7 seconds long).
+pub const GET_UP_TIMEOUT: f32 = 8.0;
+/// The event that sends the human graph into its ragdoll state, the one
+/// that starts the get-up clip, and the one its clip raises as it ends.
+pub const GET_UP_RAGDOLL: &str = "RagdollInstant";
+pub const GET_UP_START: &str = "GetUpStart";
+pub const GET_UP_DONE: &str = "GetUpExit";
 /// The graph variables the horizontal speed goes to: the human graphs'
 /// and the creatures' names for it.
 pub const SPEED_VARIABLES: [&str; 4] =
@@ -285,6 +294,17 @@ struct Rooted {
     over: bool,
 }
 
+/// Getting up from a ragdoll: the graph is sent into its ragdoll state,
+/// then (an update later, so that it has taken the first) into the
+/// get-up.
+#[derive(Debug, Clone, Copy)]
+struct GettingUp {
+    /// Updates run since it began: 0 until the ragdoll event is taken,
+    /// 1 once the get-up event goes, 2 after.
+    sent: u8,
+    elapsed: f32,
+}
+
 /// One actor's graph (see the module docs).
 #[derive(Debug, Clone)]
 pub struct Animator {
@@ -336,6 +356,8 @@ pub struct Animator {
     /// is the clips that start after).
     lunge: Option<(f32, Vec<u32>)>,
     follower: Follower,
+    /// Getting up from a ragdoll ([`Animator::get_up`]).
+    getting_up: Option<GettingUp>,
     /// Root motion not yet taken ([`Animator::take_root_motion`]).
     root_step: Offset,
 }
@@ -387,6 +409,7 @@ impl Animator {
             instant: None,
             lunge: None,
             follower: Follower::default(),
+            getting_up: None,
             root_step: Offset::ZERO,
         };
         // Not turning: a standing machine that starts in its turn (the
@@ -427,9 +450,38 @@ impl Animator {
     /// [`EXIT_DONE`], or after [`EXIT_TIMEOUT`]).
     pub fn busy(&self) -> bool {
         self.exit.is_some()
+            || self.getting_up.is_some()
             || self
                 .rooted
                 .is_some_and(|r| r.kind == Rooting::Enter && r.clip.is_some() && !r.over)
+    }
+
+    /// Starts the get-up from a ragdoll: the graph goes into its ragdoll
+    /// state and from there into the clip that stands the actor up
+    /// ([`GET_UP_RAGDOLL`], [`GET_UP_START`]), held (see
+    /// [`Animator::busy`]) until the clip ends ([`GET_UP_DONE`], else
+    /// [`GET_UP_TIMEOUT`]). False, and the actor simply stands, when its
+    /// graph has no such states (a creature's).
+    /// TODO(unverified): the pose matcher that picks the front or the
+    /// back clip by how the body lies is not run: both play, blended.
+    pub fn get_up(&mut self) -> bool {
+        let p = &*self.project;
+        if p.event(GET_UP_RAGDOLL).is_none() || p.event(GET_UP_START).is_none() {
+            return false;
+        }
+        // The normal get-up (the other types are a reanimated corpse's
+        // and the swimmer's).
+        self.instance.set_named(p, "iGetUpType", 1.0);
+        self.instance.send_named(p, GET_UP_RAGDOLL);
+        self.getting_up = Some(GettingUp {
+            sent: 0,
+            elapsed: 0.0,
+        });
+        // Not walking, not turning: it lies, then gets up.
+        self.moving = false;
+        self.turning = 0;
+        self.unsent = None;
+        true
     }
 
     /// Where the actor is drawn while root motion places it (feet and
@@ -596,7 +648,9 @@ impl Animator {
         // Seated, lying, or getting up: the graph is in its furniture
         // states, which take no locomotion events (a `moveStart` sent
         // then would be lost).
-        let posed = self.pose.is_some_and(|(k, ..)| k != MarkerUse::Stand) || self.exit.is_some();
+        let posed = self.pose.is_some_and(|(k, ..)| k != MarkerUse::Stand)
+            || self.exit.is_some()
+            || self.getting_up.is_some();
         if posed {
             self.moving = false;
             self.turning = 0;
@@ -684,7 +738,27 @@ impl Animator {
         if let Some(e) = self.exit.and_then(|e| e.unsent) {
             self.instance.send(e);
         }
+        // The get-up event follows the ragdoll event by an update.
+        if let Some(g) = &mut self.getting_up {
+            match g.sent {
+                0 => g.sent = 1,
+                1 => {
+                    self.instance.send_named(p, GET_UP_START);
+                    g.sent = 2;
+                }
+                _ => {}
+            }
+        }
         self.instance.update(p, dt);
+        if let Some(g) = &mut self.getting_up {
+            g.elapsed += dt;
+            let done = p
+                .event(GET_UP_DONE)
+                .is_some_and(|e| self.instance.raised().contains(&e));
+            if (done && g.sent == 2) || g.elapsed > GET_UP_TIMEOUT {
+                self.getting_up = None;
+            }
+        }
         if let Some((id, enter, anchor)) = self.instant.take()
             && !self.instance.taken().contains(&id)
         {
@@ -826,6 +900,7 @@ impl Animator {
         self.instance = fresh;
         self.exit = None;
         self.settle = None;
+        self.getting_up = None;
         self.rooted = None;
         self.moving = false;
         self.turning = 0;

@@ -162,6 +162,8 @@ struct Mock {
     unique: HashSet<GlobalFormId>,
     sneaking: HashSet<GlobalFormId>,
     blocking: HashSet<GlobalFormId>,
+    dual_casting: HashSet<GlobalFormId>,
+    dual_effect: bool,
     detected: HashSet<(GlobalFormId, GlobalFormId)>,
     weapon_skills: HashMap<GlobalFormId, i32>,
     spell_skills: HashMap<GlobalFormId, i32>,
@@ -309,6 +311,12 @@ impl Queries for Mock {
     }
     fn is_blocking(&mut self, a: GlobalFormId) -> bool {
         self.blocking.contains(&a)
+    }
+    fn is_dual_casting(&mut self, a: GlobalFormId) -> bool {
+        self.dual_casting.contains(&a)
+    }
+    fn effect_was_dual_cast(&mut self) -> bool {
+        self.dual_effect
     }
     fn detects(&mut self, d: GlobalFormId, t: GlobalFormId) -> bool {
         self.detected.contains(&(d, t))
@@ -832,6 +840,13 @@ fn perk_sneak_and_crime_functions() {
     for f in [286, 569, 125, 145] {
         assert!(eval(&mut m, a, &[c(f, EQ, 1.0)]), "{f}");
     }
+    // IsDualCasting is the subject's; EffectWasDualCast is the effect's.
+    assert!(eval(&mut m, a, &[c(627, EQ, 0.0), c(724, EQ, 0.0)]));
+    m.dual_casting.insert(g(ACTOR));
+    assert!(eval(&mut m, a, &[c(627, EQ, 1.0), c(724, EQ, 0.0)]));
+    assert!(eval(&mut m, Some(0x99), &[c(627, EQ, 0.0)]), "someone else");
+    m.dual_effect = true;
+    assert!(eval(&mut m, a, &[c(724, EQ, 1.0)]));
     // GetDetected: the subject has detected the one named.
     assert!(eval(&mut m, a, &[c(45, EQ, 0.0).p1(PLAYER)]));
     m.detected.insert((g(ACTOR), g(PLAYER)));

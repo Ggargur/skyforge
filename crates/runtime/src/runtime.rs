@@ -1294,6 +1294,17 @@ impl Runtime {
         lock(&self.shared).dual_cast_item(caster, item)
     }
 
+    /// The game says `actor` casts with both hands at once, or no longer
+    /// (`IsDualCasting`).
+    pub fn set_dual_casting(&mut self, actor: GlobalFormId, on: bool) {
+        lock(&self.shared).set_dual_casting(actor, on);
+    }
+
+    /// Whether `actor` casts with both hands at once now.
+    pub fn is_dual_casting(&self, actor: GlobalFormId) -> bool {
+        lock(&self.shared).is_dual_casting(actor)
+    }
+
     /// How many creatures `caster` keeps summoned with `spell` at once
     /// (`State::summon_limit`).
     pub fn summon_limit(&self, caster: GlobalFormId, spell: GlobalFormId) -> usize {

@@ -983,10 +983,12 @@ fn a_push_slides_its_target_away_staggered() {
     a.driver.combat.start(a.npc, player);
     a.tick();
     let before = a.driver.ai.actor(a.npc).expect("actor").feet();
-    a.rt.push_actor_away(player, a.npc, 15.0);
+    // A push under the force that throws down (RAGDOLL_PUSH).
+    a.rt.push_actor_away(player, a.npc, 4.5);
     a.run(0.5, |_, _| false);
+    assert!(a.driver.combat.take_knockdowns().is_empty());
     let after = a.driver.ai.actor(a.npc).expect("actor").feet();
-    assert!(after.x - before.x > 100.0, "{before} -> {after}");
+    assert!(after.x - before.x > 20.0, "{before} -> {after}");
     assert!((after.y - before.y).abs() < 1.0);
     assert_eq!(
         a.driver.combat.fighter(a.npc).expect("fighter").phase,
@@ -1450,4 +1452,253 @@ fn a_dual_stream_waits_for_the_hand_that_came_later() {
     a.run(0.5, |_, _| false);
     assert!(a.av(player, "Magicka") < 200.0);
     assert!(a.av(a.npc, "Health") < 500.0);
+}
+
+// ------------------------------------------------------- NPC dual casting
+
+/// An NPC mage at 1200 units that knows the firebolt, with `magicka`, the
+/// dual casting perk when `perk`, set on the player.
+fn npc_mage(perk: bool, magicka: f32) -> Arena {
+    let mut a = arena(bare, Vec3::new(1200.0, 0.0, 0.0));
+    assert!(a.rt.add_spell(a.npc, id(mx::FIREBOLT)));
+    if perk {
+        a.rt.add_perk(a.npc, GlobalFormId::new(1, px::DESTRUCTION_DUAL_CASTING));
+    }
+    a.rt.set_actor_value(a.npc, "Magicka", magicka);
+    a.rt.set_actor_value(a.npc, "MagickaRate", 0.0);
+    let player = a.rt.player();
+    a.driver.combat.start(a.npc, player);
+    a
+}
+
+#[test]
+fn an_npc_with_the_perk_casts_a_dual_cast_with_both_hands() {
+    let mut a = npc_mage(true, 400.0);
+    let item = a.rt.magic_item(id(mx::FIREBOLT)).expect("firebolt");
+    let single = a.rt.spell_cost(a.npc, &item);
+    let mut dual_frames = 0usize;
+    let blows = a.run(20.0, |a, b| {
+        if a.driver
+            .combat
+            .npc_casts()
+            .any(|(id, _, dual)| id == a.npc && dual)
+        {
+            dual_frames += 1;
+            assert!(
+                a.rt.is_dual_casting(a.npc),
+                "IsDualCasting while it holds one"
+            );
+        }
+        !b.is_empty()
+    });
+    assert!(dual_frames > 0, "it cast with both hands");
+    let b = blows.first().expect("its bolt hit");
+    // 2.2 times as hard, for 2.8 times the magicka.
+    close(b.damage, 25.0 * 2.2);
+    close(a.av(a.npc, "Magicka"), 400.0 - single * 2.8);
+    // Once it goes it no longer holds one.
+    a.run(0.2, |_, _| false);
+    assert!(!a.rt.is_dual_casting(a.npc));
+}
+
+#[test]
+fn an_npc_without_the_perk_or_the_magicka_casts_one_handed() {
+    // No perk.
+    let mut a = npc_mage(false, 400.0);
+    let item = a.rt.magic_item(id(mx::FIREBOLT)).expect("firebolt");
+    let single = a.rt.spell_cost(a.npc, &item);
+    let blows = a.run(20.0, |a, b| {
+        assert!(!a.rt.is_dual_casting(a.npc));
+        assert!(a.driver.combat.npc_casts().all(|(_, _, dual)| !dual));
+        !b.is_empty()
+    });
+    close(blows[0].damage, 25.0);
+    close(a.av(a.npc, "Magicka"), 400.0 - single);
+    // The perk, but magicka for one cast and not for the dual cost.
+    let mut a = npc_mage(true, single * 1.5);
+    let blows = a.run(20.0, |a, b| {
+        assert!(a.driver.combat.npc_casts().all(|(_, _, dual)| !dual));
+        !b.is_empty()
+    });
+    close(blows[0].damage, 25.0);
+    close(a.av(a.npc, "Magicka"), single * 0.5);
+}
+
+/// Whoever stops running, or whose game is loaded over, no longer holds
+/// `IsDualCasting`.
+#[test]
+fn a_dual_cast_ends_with_the_caster_running_or_a_load() {
+    let mut a = npc_mage(true, 400.0);
+    a.run(5.0, |a, _| {
+        a.driver.combat.npc_casts().any(|(_, _, dual)| dual)
+    });
+    assert!(a.rt.is_dual_casting(a.npc));
+    // A load: what it cast is gone, and the runtime hears so at once;
+    // if it casts again, that is a cast of the loaded game.
+    a.driver.combat.loaded();
+    a.tick();
+    let again = a.driver.combat.npc_casts().any(|(_, _, dual)| dual);
+    assert_eq!(a.rt.is_dual_casting(a.npc), again);
+    // It leaves (a cell unloads): the flag goes.
+    a.run(5.0, |a, _| {
+        a.driver.combat.npc_casts().any(|(_, _, dual)| dual)
+    });
+    assert!(a.rt.is_dual_casting(a.npc));
+    a.driver.remove_actor(a.npc);
+    a.tick();
+    assert!(!a.rt.is_dual_casting(a.npc));
+}
+
+#[test]
+fn the_player_dual_casts_while_both_hands_hold_the_spell() {
+    let mut a = arena(bare, Vec3::new(1200.0, 0.0, 0.0));
+    let player = a.rt.player();
+    a.tick();
+    assert!(!a.rt.is_dual_casting(player));
+    a.both_hands(mx::FIREBOLT, true);
+    a.run(0.55, |_, _| false);
+    assert!(a.rt.is_dual_casting(player), "both hands charged");
+    a.release(HAND_LEFT).expect("goes");
+    a.tick();
+    assert!(!a.rt.is_dual_casting(player), "let go");
+    // One hand alone is not a dual cast.
+    a.spell(HAND_RIGHT, mx::FIREBOLT);
+    a.driver
+        .combat
+        .player_cast(&a.rt, HAND_RIGHT)
+        .expect("cast");
+    a.run(0.55, |_, _| false);
+    assert!(!a.rt.is_dual_casting(player));
+}
+
+// --------------------------------------------------------- ragdoll pushes
+
+#[test]
+fn a_strong_push_throws_its_target_down_instead_of_sliding_it() {
+    let mut a = arena(bare, Vec3::new(200.0, 0.0, 0.0));
+    let player = a.rt.player();
+    a.tick();
+    a.driver.combat.start(a.npc, player);
+    a.tick();
+    let before = a.driver.ai.actor(a.npc).expect("actor").feet();
+    a.rt.push_actor_away(player, a.npc, 15.0);
+    a.run(0.2, |_, _| false);
+    // The host is asked for a ragdoll pushed away from the pusher, at the
+    // speed of its force; the AI does not slide it.
+    let down = a.driver.combat.take_knockdowns();
+    assert_eq!(down.len(), 1);
+    assert_eq!(down[0].actor, a.npc);
+    assert_eq!(down[0].foe, Some(player), "it goes back at its foe");
+    let v = down[0].velocity;
+    close(v.x, 15.0 * sky_game::combat::PUSH_SPEED);
+    close(v.y, 0.0);
+    assert!(v.z > 0.0, "up too: {v}");
+    let after = a.driver.ai.actor(a.npc).expect("actor").feet();
+    assert!(after.distance(before) < 1.0, "{before} -> {after}");
+    assert!(a.driver.combat.take_knockdowns().is_empty(), "taken once");
+}
+
+#[test]
+fn a_stagger_never_throws_down_whatever_its_magnitude() {
+    // Unrelenting Force's words stagger with 0.75, 1.25 and 1.5; Turn
+    // Undead, Banish Daedra and the Stagger enchantment with 100. Only the
+    // push the last word's script gives throws an actor down.
+    for spell in [mx::PUSH_1, mx::PUSH_2, mx::PUSH_3, mx::STAGGER_100] {
+        let mut a = arena(bare, Vec3::new(200.0, 0.0, 0.0));
+        let player = a.rt.player();
+        a.tick();
+        a.driver.combat.start(a.npc, player);
+        a.tick();
+        // A fighter that is drawing its weapon is not staggered.
+        a.run(3.0, |a, _| {
+            a.driver.combat.fighter(a.npc).expect("fighter").phase != Phase::Drawing
+        });
+        let item = a.rt.magic_item(id(spell)).expect("stagger spell");
+        a.rt.apply_magic(Cast {
+            item: &item,
+            target: a.npc,
+            caster: Some(player),
+            seconds: None,
+            splash: false,
+        });
+        a.run(0.2, |_, _| false);
+        assert!(
+            a.driver.combat.take_knockdowns().is_empty(),
+            "{spell:#x} only staggers"
+        );
+        assert!(!a.rt.is_ragdolled(a.npc));
+        assert_eq!(
+            a.driver.combat.fighter(a.npc).expect("fighter").phase,
+            Phase::Staggered,
+            "{spell:#x}"
+        );
+    }
+}
+
+#[test]
+fn a_push_throws_down_once_even_with_its_spells_stagger() {
+    let mut a = arena(bare, Vec3::new(200.0, 0.0, 0.0));
+    let player = a.rt.player();
+    a.tick();
+    a.driver.combat.start(a.npc, player);
+    a.tick();
+    let item = a.rt.magic_item(id(mx::PUSH_3)).expect("push spell");
+    a.rt.apply_magic(Cast {
+        item: &item,
+        target: a.npc,
+        caster: Some(player),
+        seconds: None,
+        splash: false,
+    });
+    a.rt.push_actor_away(player, a.npc, 15.0);
+    a.run(0.2, |_, _| false);
+    let thrown = a.driver.combat.take_knockdowns();
+    assert_eq!(thrown.len(), 1, "thrown once: {thrown:?}");
+    close(thrown[0].velocity.x, 15.0 * sky_game::combat::PUSH_SPEED);
+}
+
+#[test]
+fn a_push_that_lands_on_one_already_down_shoves_its_ragdoll() {
+    let mut a = arena(bare, Vec3::new(200.0, 0.0, 0.0));
+    let player = a.rt.player();
+    a.tick();
+    a.driver.combat.start(a.npc, player);
+    a.tick();
+    assert!(a.rt.ragdoll_actor(a.npc, Some(player)));
+    a.rt.push_actor_away(player, a.npc, 15.0);
+    a.run(0.2, |_, _| false);
+    let thrown = a.driver.combat.take_knockdowns();
+    assert_eq!(thrown.len(), 1, "{thrown:?}");
+    assert_eq!(thrown[0].actor, a.npc);
+    assert_eq!(thrown[0].foe, None, "it is down already: a shove only");
+    close(thrown[0].velocity.x, 15.0 * sky_game::combat::PUSH_SPEED);
+}
+
+#[test]
+fn nobody_is_thrown_down_who_is_dead_down_or_the_player() {
+    let mut a = arena(bare, Vec3::new(200.0, 0.0, 0.0));
+    let player = a.rt.player();
+    a.tick();
+    a.driver.combat.start(a.npc, player);
+    a.tick();
+    // The player is pushed by its own body.
+    a.rt.push_actor_away(a.npc, player, 15.0);
+    a.tick();
+    assert!(a.driver.combat.take_knockdowns().is_empty());
+    assert!(a.driver.combat.take_player_knock().is_some());
+    // Someone bleeding out lies there already.
+    a.rt.set_essential(a.npc, true);
+    a.rt.damage_actor_value(a.npc, "Health", 10_000.0);
+    a.run(0.5, |_, _| false);
+    a.rt.push_actor_away(player, a.npc, 15.0);
+    a.tick();
+    assert!(a.driver.combat.take_knockdowns().is_empty());
+    // A corpse is not.
+    let mut b = arena(bare, Vec3::new(200.0, 0.0, 0.0));
+    let player = b.rt.player();
+    b.tick();
+    assert!(b.rt.kill(b.npc, Some(player)));
+    b.rt.push_actor_away(player, b.npc, 15.0);
+    b.tick();
+    assert!(b.driver.combat.take_knockdowns().is_empty());
 }

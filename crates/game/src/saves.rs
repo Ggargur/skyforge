@@ -138,12 +138,24 @@ pub fn drop_summons_without_ai(world: &WorldState, runtime: &mut Runtime) {
 pub fn capture(
     host: &mut ScriptHost,
     player: Option<PlayerState>,
-    world: WorldState,
+    mut world: WorldState,
     description: &str,
 ) -> Option<(SaveGame, Duration)> {
     let t = Instant::now();
     let game_days = host.game_days().unwrap_or(0.0);
-    let runtime = host.runtime_mut()?.snapshot();
+    let rt = host.runtime_mut()?;
+    let lying = stand_fallen(rt, &mut world.ragdolls);
+    let before: Vec<_> = lying
+        .iter()
+        .filter_map(|&(id, ..)| rt.placement(id).map(|p| (id, p)))
+        .collect();
+    for &(id, feet, angle) in &lying {
+        rt.set_reference_placement(id, feet, angle);
+    }
+    let runtime = rt.snapshot();
+    for (id, p) in before {
+        rt.set_reference_placement(id, p.position, p.angle);
+    }
     let saved_at = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map_or(0, |d| d.as_secs());
@@ -161,6 +173,44 @@ pub fn capture(
         },
         t.elapsed(),
     ))
+}
+
+/// Actors thrown down (see [`Runtime::ragdoll_actor`]) are saved standing
+/// where they lie, not as ragdolls: who is down is not part of a save, so
+/// a ragdoll kept for a living actor (one thrown down, or one that got up
+/// on the frame of the save) would be applied to a standing one. The
+/// ragdolls of the living are taken out of `ragdolls`, and the places of
+/// those still down become where their ragdoll's feet are: `(actor, feet,
+/// angle)`. The runtime is not moved here (a later apply of the live
+/// ragdolls would rebuild them at the feet): [`capture`] moves them for
+/// the snapshot only.
+fn stand_fallen(
+    rt: &Runtime,
+    ragdolls: &mut Vec<sky_physics::RagdollState>,
+) -> Vec<(GlobalFormId, [f32; 3], [f32; 3])> {
+    let mut lying = Vec::new();
+    for id in rt.ragdolled() {
+        let (Some(at), Some(place)) = (
+            ragdolls.iter().position(|r| r.key == id.0),
+            rt.placement(id),
+        ) else {
+            continue;
+        };
+        let Some(first) = ragdolls[at].bodies.first() else {
+            continue;
+        };
+        let low = ragdolls[at]
+            .bodies
+            .iter()
+            .map(|b| b.position.z)
+            .fold(f32::INFINITY, f32::min);
+        let feet = first.position.with_z(low);
+        if feet.is_finite() {
+            lying.push((id, feet.to_array(), place.angle));
+        }
+    }
+    ragdolls.retain(|r| rt.is_dead(GlobalFormId(r.key)));
+    lying
 }
 
 /// Encodes `save` for `world`'s load order and writes it to `path` on a

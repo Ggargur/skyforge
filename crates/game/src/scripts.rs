@@ -391,7 +391,9 @@ impl Table {
     }
 
     /// Draws the actor `id` dead or alive (its recipe's
-    /// [`ActorRecipe::dead`](sky_render::ActorRecipe::dead)): when that
+    /// [`ActorRecipe::dead`](sky_render::ActorRecipe::dead)); a living
+    /// actor thrown to the ground is drawn dead too, as the ragdoll it
+    /// falls as ([`Runtime::is_fallen`]): when that
     /// changes, a shown actor is taken out and the next
     /// [`Table::apply`] adds it again.
     fn set_dead(&mut self, id: GlobalFormId, dead: bool) {
@@ -699,7 +701,7 @@ impl ScriptHost {
             }
         }
         if e.visual() {
-            self.table.set_dead(id, rt.is_dead(id));
+            self.table.set_dead(id, rt.is_fallen(id));
             self.table.apply(id, !rt.is_disabled(id), rt.placement(id));
         }
     }
@@ -744,7 +746,7 @@ impl ScriptHost {
             return false;
         }
         if let Some(rt) = self.runtime.as_ref() {
-            self.table.set_dead(id, rt.is_dead(id));
+            self.table.set_dead(id, rt.is_fallen(id));
             self.table.apply(id, !rt.is_disabled(id), rt.placement(id));
         }
         true
@@ -849,7 +851,7 @@ impl ScriptHost {
             for &id in &ids {
                 if self.table.entries.get(&id).is_some_and(Entry::visual) {
                     let visible = !rt.is_disabled(id);
-                    self.table.set_dead(id, rt.is_dead(id));
+                    self.table.set_dead(id, rt.is_fallen(id));
                     self.table.apply(id, visible, rt.placement(id));
                 }
             }
@@ -1292,7 +1294,7 @@ impl ScriptHost {
             (Some(p), Some((pos, rot))) if p.position != pos || p.angle != rot
         );
         self.stats.load_corrections += usize::from(visible != static_visible || moved);
-        self.table.set_dead(id, rt.is_dead(id));
+        self.table.set_dead(id, rt.is_fallen(id));
         self.table.apply(id, visible, placement);
     }
 
@@ -1347,7 +1349,7 @@ impl ScriptHost {
             {
                 let visible = !rt.is_disabled(id);
                 let placement = rt.placement(id);
-                self.table.set_dead(id, rt.is_dead(id));
+                self.table.set_dead(id, rt.is_fallen(id));
                 if self.table.apply(id, visible, placement) {
                     self.stats.script_changes += 1;
                 }
