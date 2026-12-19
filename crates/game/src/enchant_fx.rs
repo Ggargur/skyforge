@@ -103,7 +103,7 @@ fn glow_time(def: &spell_art::MembraneDef, t: f32) -> f32 {
     let d = &def.data;
     let lasts = d.fill_alpha.persistent_ratio > 0.0 || d.edge_alpha.persistent_ratio > 0.0;
     let cycle = spell_art::curve_length(&d.fill_alpha).max(spell_art::curve_length(&d.edge_alpha));
-    if lasts || !(cycle > 0.05) || !t.is_finite() {
+    if lasts || !cycle.is_finite() || cycle <= 0.05 || !t.is_finite() {
         t
     } else {
         t % cycle

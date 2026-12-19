@@ -363,6 +363,7 @@ pub(crate) const KEEP_TARGET_ALPHA: wgpu::BlendComponent = wgpu::BlendComponent 
 };
 
 /// A lighting pipeline for `key` with vertex entry `entry` over `buffers`.
+#[allow(clippy::too_many_arguments)]
 fn create_pipeline(
     device: &wgpu::Device,
     layout: &wgpu::PipelineLayout,

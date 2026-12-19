@@ -331,7 +331,7 @@ fn effect_shader_addons_are_debris_with_models_and_enchant_art_is_typed() {
                 }
                 with_addon += 1;
                 match all.get(d.addon_models, masters) {
-                    Some((s, dd, _)) if s == b"DEBR" => {
+                    Some(([b'D', b'E', b'B', b'R'], dd, _)) => {
                         let dbody = body_of(*b"DEBR", 0, dd);
                         let debr = Debr::decode(&dbody, false).expect("DEBR");
                         assert!(!debr.models.is_empty(), "{}", debr.edid);
