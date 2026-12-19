@@ -827,6 +827,11 @@ impl UiLayer {
         self.check_overruns();
     }
 
+    /// The window's size in pixels, as last told.
+    pub fn size(&self) -> (u32, u32) {
+        self.size
+    }
+
     pub fn resize(&mut self, width: u32, height: u32) {
         self.size = (width, height);
         if let Some(h) = self.hud() {

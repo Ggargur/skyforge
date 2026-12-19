@@ -31,6 +31,27 @@
 //! The movie reads no keys: left and right turn the ring or move between
 //! perks, up and Enter open the tree or take the selected perk, Escape
 //! and down step back.
+//!
+//! # The mouse
+//!
+//! The movie answers the mouse with nothing to the game (it was tried
+//! across the ring), so the menu decides, from where the pointer is over
+//! the window (a share of its width and height, as the movie's own
+//! layout is: the ring's names stand on one row at 67% down, the
+//! faced skill at the middle and the others 230 stage pixels of 1280 off,
+//! then 140 apart; the perk names are put the same way):
+//!
+//! - On the ring, a click on another skill's name turns to it; a click on
+//!   the faced skill's name opens its tree.
+//! - In a tree, the pointer over a star selects it (as the arrows do, and
+//!   the card shows it), a click on a star takes its perk (as Enter does
+//!   on the selected one) and a click on the skill's name leaves the tree
+//!   (as Escape does).
+//!
+//! A click is a press and a release on the same place. `TODO(unverified)`:
+//! the original's mouse rules (whether a star is selected by hover or by
+//! a click, and whether it asks again before a perk is taken) are not in
+//! the public sources this was built from.
 
 use crate::menu::{Menu, UiKey, UiMouse, Value};
 
@@ -48,6 +69,22 @@ const SKILL_ANGLE: f64 = 20.0;
 const LEVEL_COLOUR: &str = "#FFFFFF";
 /// Perk names the movie shows at most (`MaxPerkNamesDisplayed`).
 const MAX_PERKS: usize = 64;
+/// The row the ring's skill names stand on (a share of the window's
+/// height: 482 of 720 on the movie's stage) and how far from it a click
+/// still is on them.
+const RING_ROW: f32 = 482.0 / 720.0;
+const RING_ROW_HEIGHT: f32 = 0.05;
+/// The nearest names stand this far off the middle (230 of 1280) and the
+/// rest this far from each other (140), as shares of the window's width.
+const RING_FIRST: f32 = 230.0 / 1280.0;
+const RING_STEP: f32 = 140.0 / 1280.0;
+/// Names to a side that fit the window.
+const RING_REACH: i32 = 4;
+/// How far a star's pointer reach is, as a share of the window's height.
+const STAR_REACH: f32 = 0.04;
+/// How far the pointer may move between press and release and still
+/// click, as a share of the window.
+const CLICK_SLACK: f32 = 0.01;
 
 /// The skills in the movie's ring order (`StatsMenu.SkillStatsA`), as
 /// actor value names.
@@ -151,6 +188,11 @@ pub struct StatsMenu {
     selected: usize,
     events: Vec<StatsEvent>,
     drawn: Option<std::time::Instant>,
+    /// Draw the stars and lines into the movie (without a 3D sky).
+    flat_sky: bool,
+    /// Where the mouse button went down, as a share of the window, until
+    /// it is released.
+    pressed: Option<(f32, f32)>,
 }
 
 impl StatsMenu {
@@ -166,7 +208,19 @@ impl StatsMenu {
             selected: 0,
             events: Vec::new(),
             drawn: None,
+            flat_sky: true,
+            pressed: None,
         }
+    }
+
+    /// Whether the stars and their lines are drawn into the movie (the
+    /// default). The game turns it off when it draws the 3D sky behind
+    /// the menu (`sky_game::constellation`).
+    pub fn set_flat_sky(&mut self, on: bool) {
+        if self.flat_sky && !on {
+            self.clear_sky();
+        }
+        self.flat_sky = on;
     }
 
     pub fn menu(&self) -> &Menu {
@@ -195,6 +249,16 @@ impl StatsMenu {
     /// The skill faced (its actor value name).
     pub fn skill(&self) -> &'static str {
         RING[self.skill.min(RING.len() - 1)]
+    }
+
+    /// The skill faced, as its place in [`RING`].
+    pub fn skill_index(&self) -> usize {
+        self.skill.min(RING.len() - 1)
+    }
+
+    /// The place of the perk selected in [`StatsMenu::tree`].
+    pub fn selected_index(&self) -> Option<usize> {
+        self.tree.as_ref().and(Some(self.selected))
     }
 
     /// The tree shown, if one is.
@@ -375,15 +439,7 @@ impl StatsMenu {
                 self.events.push(StatsEvent::MakeLegendary(self.skill()));
             }
             (true, UiKey::Escape | UiKey::Tab) => self.leave_tree(),
-            (true, UiKey::Enter | UiKey::Letter('e')) => {
-                if let Some(p) = self.selected() {
-                    let node = p.node;
-                    self.events.push(StatsEvent::TakePerk {
-                        skill: self.skill(),
-                        node,
-                    });
-                }
-            }
+            (true, UiKey::Enter | UiKey::Letter('e')) => self.take_selected(),
             (true, UiKey::Left) => {
                 self.step((-1.0, 0.0));
             }
@@ -398,10 +454,99 @@ impl StatsMenu {
         }
     }
 
+    /// The mouse, for the movie and then for the menu's own rules
+    /// ([module](self)).
     pub fn mouse(&mut self, m: UiMouse) {
-        if self.open {
-            self.menu.mouse(m);
-            self.menu.take_calls();
+        if !self.open {
+            return;
+        }
+        self.menu.mouse(m);
+        self.menu.take_calls();
+        let (w, h) = self.menu.size();
+        let share = |x: f64, y: f64| {
+            (
+                (x / f64::from(w.max(1))) as f32,
+                (y / f64::from(h.max(1))) as f32,
+            )
+        };
+        match m {
+            UiMouse::Move { x, y } => {
+                let (x, y) = share(x, y);
+                if let Some(i) = self.star_at((x, y)) {
+                    self.select(i);
+                }
+            }
+            UiMouse::Down { x, y } => self.pressed = Some(share(x, y)),
+            UiMouse::Up { x, y } => {
+                let at = share(x, y);
+                // The same place (a drag is not a click).
+                if let Some(down) = self.pressed.take()
+                    && (down.0 - at.0).abs() < CLICK_SLACK
+                    && (down.1 - at.1).abs() < CLICK_SLACK
+                {
+                    self.click(at);
+                }
+            }
+        }
+    }
+
+    /// A click at `at` (a share of the window).
+    fn click(&mut self, at: (f32, f32)) {
+        let on_names = (at.1 - RING_ROW).abs() < RING_ROW_HEIGHT;
+        if self.tree.is_none() {
+            if !on_names {
+                return;
+            }
+            match ring_offset(at.0) {
+                0 => self.events.push(StatsEvent::ShowTree(self.skill())),
+                d => {
+                    let n = RING.len() as i32;
+                    self.face((self.skill as i32 + d).rem_euclid(n) as usize);
+                }
+            }
+        } else if let Some(i) = self.star_at(at) {
+            self.select(i);
+            self.take_selected();
+        } else if on_names && ring_offset(at.0) == 0 {
+            self.leave_tree();
+        }
+    }
+
+    /// The star the pointer is on: the nearest within [`STAR_REACH`] (a
+    /// share of the window's height).
+    fn star_at(&self, at: (f32, f32)) -> Option<usize> {
+        let perks = self.tree.as_ref()?;
+        let (w, h) = self.menu.size();
+        let aspect = w.max(1) as f32 / h.max(1) as f32;
+        perks
+            .iter()
+            .enumerate()
+            .map(|(i, p)| {
+                let d = ((p.position.0 - at.0) * aspect, p.position.1 - at.1);
+                (i, d.0.hypot(d.1))
+            })
+            .filter(|(_, d)| *d <= STAR_REACH)
+            .min_by(|a, b| a.1.total_cmp(&b.1))
+            .map(|(i, _)| i)
+    }
+
+    /// Selects the perk `i` of the tree shown.
+    fn select(&mut self, i: usize) {
+        if self.tree.as_ref().is_some_and(|t| i < t.len()) && i != self.selected {
+            self.selected = i;
+            self.draw_sky();
+            self.describe_perk();
+        }
+    }
+
+    /// Asks the game to take the perk selected.
+    fn take_selected(&mut self) {
+        if let Some(p) = self.selected() {
+            let node = p.node;
+            self.events.push(StatsEvent::TakePerk {
+                skill: self.skill(),
+                node,
+            });
         }
     }
 
@@ -512,6 +657,9 @@ impl StatsMenu {
 
     /// Draws the stars and the lines between them.
     fn draw_sky(&mut self) {
+        if !self.flat_sky {
+            return;
+        }
         let Some(perks) = self.tree.clone() else {
             return;
         };
@@ -591,6 +739,20 @@ impl StatsMenu {
             call(&mut self.menu, "endFill", &[]);
         }
     }
+}
+
+/// How many places from the faced skill the ring's name at `x` (a share
+/// of the window's width) is: 0 for the faced skill's, positive to the
+/// right.
+fn ring_offset(x: f32) -> i32 {
+    let from_middle = x - 0.5;
+    let side = if from_middle < 0.0 { -1 } else { 1 };
+    let a = from_middle.abs();
+    if a < RING_FIRST / 2.0 {
+        return 0;
+    }
+    let n = 1 + ((a - RING_FIRST) / RING_STEP).round().max(0.0) as i32;
+    side * n.min(RING_REACH)
 }
 
 /// `v` (0 to 1) as the movie's percent.
@@ -741,6 +903,129 @@ mod tests {
         m.set_perks(vec![perk(1, 0.0, 0.0, vec![])]);
         m.key(UiKey::Space, true);
         assert!(m.take_events().is_empty());
+    }
+
+    /// Moves to the share (x, y) of the 640 by 480 window and clicks.
+    fn click(m: &mut StatsMenu, x: f32, y: f32) {
+        let (px, py) = (f64::from(x * 640.0), f64::from(y * 480.0));
+        m.mouse(UiMouse::Move { x: px, y: py });
+        m.mouse(UiMouse::Down { x: px, y: py });
+        m.mouse(UiMouse::Up { x: px, y: py });
+    }
+
+    #[test]
+    fn the_names_on_the_ring_are_counted_from_the_faced_one() {
+        assert_eq!(ring_offset(0.5), 0);
+        assert_eq!(ring_offset(0.5 + 0.05), 0);
+        // The stage's x 870, 1010, 1150 and, left, 410, 270, 130.
+        for (x, d) in [
+            (870.0, 1),
+            (1010.0, 2),
+            (1150.0, 3),
+            (410.0, -1),
+            (270.0, -2),
+            (130.0, -3),
+        ] {
+            assert_eq!(ring_offset(x / 1280.0), d, "x {x}");
+        }
+        assert_eq!(ring_offset(1.0), 4);
+        assert_eq!(ring_offset(0.0), -4);
+    }
+
+    #[test]
+    fn a_click_on_another_skills_name_turns_to_it_and_on_the_faced_ones_opens_its_tree() {
+        let mut m = bare();
+        m.open(StatsPlayer::default(), ring(|_| 15.0));
+        // Clicking the sky or the empty row does nothing.
+        click(&mut m, 0.5, 0.2);
+        click(&mut m, 0.9, 0.9);
+        assert_eq!((m.skill(), m.take_events().len()), ("alteration", 0));
+        // The next name to the right, two along, and the first one back
+        // round the end of the ring.
+        click(&mut m, 870.0 / 1280.0, RING_ROW);
+        assert_eq!(m.skill(), "conjuration");
+        click(&mut m, 1010.0 / 1280.0, RING_ROW);
+        assert_eq!(m.skill(), "illusion");
+        click(&mut m, 0.0, RING_ROW);
+        assert_eq!(m.skill_index(), 17);
+        click(&mut m, 0.5, RING_ROW);
+        assert_eq!(m.take_events(), [StatsEvent::ShowTree("heavyarmor")]);
+    }
+
+    #[test]
+    fn a_drag_is_not_a_click() {
+        let mut m = bare();
+        m.open(StatsPlayer::default(), ring(|_| 15.0));
+        m.mouse(UiMouse::Move { x: 320.0, y: 322.0 });
+        m.mouse(UiMouse::Down { x: 320.0, y: 322.0 });
+        m.mouse(UiMouse::Up { x: 420.0, y: 322.0 });
+        assert!(m.take_events().is_empty());
+        // A release without a press is nothing either.
+        m.mouse(UiMouse::Up { x: 320.0, y: 322.0 });
+        assert!(m.take_events().is_empty());
+        // And a closed menu takes nothing.
+        let mut m = bare();
+        click(&mut m, 0.5, RING_ROW);
+        assert!(m.take_events().is_empty());
+    }
+
+    fn tree_menu() -> StatsMenu {
+        let mut m = bare();
+        m.open(StatsPlayer::default(), ring(|_| 15.0));
+        m.key(UiKey::Up, true);
+        m.take_events();
+        // Root at the bottom, two perks above it.
+        m.set_perks(vec![
+            perk(1, 0.0, 0.0, vec![]),
+            perk(2, -1.0, 2.0, vec![0]),
+            perk(3, 1.0, 2.0, vec![0]),
+        ]);
+        m
+    }
+
+    /// Where perk `i` of `tree_menu` stands, as a share of the window.
+    fn star(m: &StatsMenu, i: usize) -> (f32, f32) {
+        m.tree().unwrap()[i].position
+    }
+
+    #[test]
+    fn the_pointer_over_a_star_selects_it_and_a_click_takes_its_perk() {
+        let mut m = tree_menu();
+        assert_eq!(m.selected().map(|p| p.node), Some(1));
+        let (x, y) = star(&m, 2);
+        m.mouse(UiMouse::Move {
+            x: f64::from(x * 640.0),
+            y: f64::from(y * 480.0),
+        });
+        assert_eq!(m.selected().map(|p| p.node), Some(3));
+        assert!(m.take_events().is_empty(), "hover takes nothing");
+        click(&mut m, x, y);
+        assert_eq!(
+            m.take_events(),
+            [StatsEvent::TakePerk {
+                skill: "alteration",
+                node: 3
+            }]
+        );
+        // Another star, a little off its middle but within reach.
+        let (x, y) = star(&m, 1);
+        click(&mut m, x + 0.01, y - 0.01);
+        assert_eq!(m.selected().map(|p| p.node), Some(2));
+        assert_eq!(m.take_events().len(), 1);
+    }
+
+    #[test]
+    fn a_click_between_stars_does_nothing_and_the_skills_name_leaves_the_tree() {
+        let mut m = tree_menu();
+        let before = m.selected().map(|p| p.node);
+        click(&mut m, 0.05, 0.05);
+        assert_eq!(m.selected().map(|p| p.node), before);
+        assert!(m.take_events().is_empty());
+        click(&mut m, 0.5, RING_ROW + 0.03);
+        assert!(m.tree().is_none());
+        // Back on the ring, the same click opens the tree again.
+        click(&mut m, 0.5, RING_ROW + 0.03);
+        assert_eq!(m.take_events(), [StatsEvent::ShowTree("alteration")]);
     }
 
     #[test]
