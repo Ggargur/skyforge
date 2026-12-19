@@ -425,7 +425,7 @@ fn alternate_textures_retexture_the_shape_they_name() {
                 index: 2,
                 textures,
                 no_specular: false,
-            }],
+            }], ..Default::default()
         })
     };
     let shot = |alternate: Option<Arc<AlternateTextures>>, name: &str| {

@@ -54,6 +54,8 @@ const PLACED_REFRESH_MOVE: f32 = 256.0;
 /// bit below it set; instance uids never reach it.
 const PLACED_TAG: u64 = 0xB1 << 56;
 const ACTOR_BIT: u64 = 1 << 55;
+/// Marks the ids of models attached to placed instances.
+const ATTACH_BIT: u64 = 1 << 54;
 
 /// One model played as an effect.
 pub(super) struct EffectInst {
@@ -146,6 +148,12 @@ impl PlacedFx {
 /// The effect id of the placed instance `uid`.
 pub(super) fn placed_effect_id(uid: u64) -> u64 {
     PLACED_TAG | (uid & (ACTOR_BIT - 1))
+}
+
+/// The effect id of the model attached to the placed instance `uid`
+/// ([`crate::AlternateTextures::attach`]).
+pub(super) fn attached_effect_id(uid: u64) -> u64 {
+    PLACED_TAG | ATTACH_BIT | (uid & (ATTACH_BIT - 1))
 }
 
 /// The effect id of the part `model` of the actor `key`.
@@ -449,24 +457,40 @@ impl Scene {
         })
     }
 
-    /// The placed instances whose resident models have effect content.
+    /// The placed instances whose resident models have effect content, and
+    /// the models attached to instances that have some.
     fn find_instance_candidates(&self) -> Vec<PlacedCandidate> {
         // Many instances share a model: ask once of each.
         let mut content: HashMap<&str, bool> = HashMap::new();
-        self.instances
-            .iter()
-            .filter(|p| {
-                *content
-                    .entry(p.key.as_str())
-                    .or_insert_with(|| self.has_content(&p.key))
-            })
-            .map(|p| PlacedCandidate {
-                id: placed_effect_id(p.uid),
-                key: p.key.clone(),
-                transform: p.transform,
-                actor: None,
-            })
-            .collect()
+        let mut found = Vec::new();
+        for p in &self.instances {
+            if *content
+                .entry(p.key.as_str())
+                .or_insert_with(|| self.has_content(&p.key))
+            {
+                found.push(PlacedCandidate {
+                    id: placed_effect_id(p.uid),
+                    key: p.key.clone(),
+                    transform: p.transform,
+                    actor: None,
+                });
+            }
+            // What is attached to an instance (enchantment art on a weapon
+            // on the ground) plays at it.
+            if let Some(key) = p.attach.as_deref()
+                && *content
+                    .entry(key)
+                    .or_insert_with(|| self.has_content(key))
+            {
+                found.push(PlacedCandidate {
+                    id: attached_effect_id(p.uid),
+                    key: key.to_owned(),
+                    transform: p.transform,
+                    actor: None,
+                });
+            }
+        }
+        found
     }
 
     /// The parts of the drawn actors whose resident models have effect
@@ -1120,6 +1144,51 @@ mod tests {
         let id = s.effect_ids()[0];
         assert!(s.fx.effects[&id].placed, "it draws only the effect shapes");
         assert_eq!(id >> 56, 0xB1, "tagged apart from the spell effects");
+    }
+
+    fn with_art(model: &str, x: f32, art: &str) -> crate::Instance {
+        let mut i = at(model, x);
+        i.alternate = Some(std::sync::Arc::new(crate::AlternateTextures {
+            attach: Some(std::sync::Arc::from(art)),
+            ..Default::default()
+        }));
+        i
+    }
+
+    #[test]
+    fn a_weapon_on_the_ground_plays_the_art_attached_to_it_until_it_goes() {
+        let mut s = town();
+        s.resident
+            .insert("meshes/sword.nif".into(), vec![shape(false)]);
+        // The art object's model is effect content.
+        s.resident
+            .insert("meshes/effects/enchantart.nif".into(), vec![shape(true)]);
+        s.add_instances([
+            with_art("meshes/sword.nif", 100.0, "Meshes\\Effects\\EnchantArt.nif"),
+            at("meshes/sword.nif", 200.0),
+        ]);
+        s.refresh_placed_effects();
+        assert_eq!(s.placed_effect_count(), 1, "only the enchanted sword");
+        let id = s.effect_ids()[0];
+        assert_eq!(s.fx.effects[&id].model, "meshes/effects/enchantart.nif");
+        assert_eq!(s.fx.effects[&id].transform.w_axis.x, 100.0);
+        // The weapon is picked up: its art goes with it.
+        s.retain_instances(|_, m| m.w_axis.x > 150.0);
+        s.refresh_placed_effects();
+        assert_eq!(s.placed_effect_count(), 0);
+        assert_eq!(s.effect_count(), 0);
+    }
+
+    #[test]
+    fn attached_art_without_effect_content_plays_nothing() {
+        let mut s = town();
+        s.resident
+            .insert("meshes/sword.nif".into(), vec![shape(false)]);
+        s.resident
+            .insert("meshes/plain.nif".into(), vec![shape(false)]);
+        s.add_instances([with_art("meshes/sword.nif", 100.0, "meshes/plain.nif")]);
+        s.refresh_placed_effects();
+        assert_eq!(s.effect_count(), 0);
     }
 
     #[test]

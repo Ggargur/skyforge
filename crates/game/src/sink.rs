@@ -123,6 +123,35 @@ pub trait SceneSink {
     /// `slot`, or stops (`None`). Nothing by default.
     fn set_membrane(&mut self, _key: &str, _slot: u32, _material: Option<sky_render::Material>) {}
 
+    /// Draws the membrane `material` over the shapes of `model` (an
+    /// enchanted weapon's glow) at `transform` as the entry `id`; asked
+    /// every frame while shown. `view_model`: in the first person view
+    /// model pass. Nothing by default.
+    fn set_model_membrane(
+        &mut self,
+        _id: u64,
+        _model: &str,
+        _transform: Mat4,
+        _view_model: bool,
+        _material: sky_render::Material,
+    ) {
+    }
+
+    /// Ends the model membrane `id`. Nothing by default.
+    fn remove_model_membrane(&mut self, _id: u64) {}
+
+    /// Hangs the addon models of an effect shader over the actor `key` as
+    /// its `slot`, or takes them off (`None`); asked every frame while
+    /// shown. Nothing by default.
+    fn set_skin_addons(&mut self, _key: &str, _slot: u32, _addons: Option<sky_render::SkinAddons>) {
+    }
+
+    /// The weapon the actor `key` holds drawn (0 melee, 1 ranged), if any
+    /// ([`SceneSink::set_actor_weapon_drawn`]). None by default.
+    fn actor_weapon_drawn(&self, _key: &str) -> Option<u8> {
+        None
+    }
+
     /// Births the particles of an effect shader over the actor `key`'s
     /// skin as its `slot`, or stops them (`None`); asked every frame
     /// while shown. Nothing by default.
@@ -468,6 +497,29 @@ impl SceneSink for Scene {
         Scene::set_skin_particles(self, key, slot, particles);
     }
 
+    fn set_model_membrane(
+        &mut self,
+        id: u64,
+        model: &str,
+        transform: Mat4,
+        view_model: bool,
+        material: sky_render::Material,
+    ) {
+        Scene::set_model_membrane(self, id, model, transform, view_model, material);
+    }
+
+    fn remove_model_membrane(&mut self, id: u64) {
+        Scene::remove_model_membrane(self, id);
+    }
+
+    fn set_skin_addons(&mut self, key: &str, slot: u32, addons: Option<sky_render::SkinAddons>) {
+        Scene::set_skin_addons(self, key, slot, addons);
+    }
+
+    fn actor_weapon_drawn(&self, key: &str) -> Option<u8> {
+        Scene::actor_weapon_drawn(self, key)
+    }
+
     fn set_ragdoll(&mut self, key: &str, bones: Option<BonePose>) {
         Scene::set_ragdoll(self, key, bones);
     }
@@ -614,6 +666,11 @@ pub struct RecordingScene {
     pub membranes: HashMap<(String, u32), sky_render::Material>,
     /// Skin particles on actors by (actor, slot).
     pub skin_particles: HashMap<(String, u32), sky_render::SkinParticles>,
+    /// Models drawn with a membrane by id: model, transform and whether
+    /// in the view model pass.
+    pub model_membranes: HashMap<u64, (String, Mat4, bool)>,
+    /// Addon models over actors by (actor, slot).
+    pub skin_addons: HashMap<(String, u32), sky_render::SkinAddons>,
     /// Actor nodes the scene reports (actor, lowercase node).
     pub nodes: HashMap<(String, String), Mat4>,
     /// The faces set and not cleared ([`SceneSink::set_actor_face`]).
@@ -770,6 +827,37 @@ impl SceneSink for RecordingScene {
                 self.skin_particles.remove(&(key.to_owned(), slot));
             }
         }
+    }
+
+    fn set_model_membrane(
+        &mut self,
+        id: u64,
+        model: &str,
+        transform: Mat4,
+        view_model: bool,
+        _material: sky_render::Material,
+    ) {
+        self.model_membranes
+            .insert(id, (model.to_owned(), transform, view_model));
+    }
+
+    fn remove_model_membrane(&mut self, id: u64) {
+        self.model_membranes.remove(&id);
+    }
+
+    fn set_skin_addons(&mut self, key: &str, slot: u32, addons: Option<sky_render::SkinAddons>) {
+        match addons {
+            Some(a) => {
+                self.skin_addons.insert((key.to_owned(), slot), a);
+            }
+            None => {
+                self.skin_addons.remove(&(key.to_owned(), slot));
+            }
+        }
+    }
+
+    fn actor_weapon_drawn(&self, key: &str) -> Option<u8> {
+        self.weapons_drawn.get(key).copied()
     }
 
     fn set_collision_enabled(&mut self, key: u64, enabled: bool) {

@@ -13,7 +13,11 @@
 //! `MagicEffectsNode`). An effect shader (`EFSH`) is drawn over the
 //! target's skin as a membrane ([`membrane_at`]) and its particle shader
 //! is born over the skin ([`particle_def`], [`birth_rate`]); its addon
-//! models are not drawn.
+//! models (the models of its `DEBR`) hang over the skin as pieces that
+//! scale and fade with it ([`AddonDef`]).
+//!
+//! An enchanted weapon shows its enchantment's shader as a membrane over
+//! its blade and its art object hung from it ([`EnchantLook`]).
 
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -23,7 +27,7 @@ use sky_loadorder::GlobalFormId;
 use sky_records::shout::{
     AlphaCurve, EffectShaderData, ParticleShaderData, efsh_blend, efsh_flags,
 };
-use sky_records::{Arto, Efsh, Expl, RecordView};
+use sky_records::{Arto, Debr, Efsh, Expl, RecordView};
 use sky_render::material::{AlphaBlend, AlphaState, BlendFactor, Membrane, Shading, TextureSlots};
 use sky_render::particles::{
     EmitterDesc, Force, ParticleSystemDesc, SimpleColor, SubTex, Track, Volume,
@@ -42,6 +46,7 @@ pub struct SpellArt {
     particles: HashMap<GlobalFormId, Option<Arc<ParticleDef>>>,
     explosions: HashMap<GlobalFormId, Option<ExplosionDef>>,
     impacts: HashMap<GlobalFormId, Option<String>>,
+    addons: HashMap<GlobalFormId, Option<Arc<AddonDef>>>,
 }
 
 /// An `EFSH` reduced to its membrane: textures (normalised) and data.
@@ -62,6 +67,30 @@ pub struct ParticleDef {
     pub birth: AlphaCurve,
     /// How far from the body particles are born.
     pub offset: f32,
+}
+
+/// The addon models of an `EFSH`: the models of its `DEBR` and how they
+/// come and go. Times are seconds; scales multiply the model's own.
+#[derive(Debug, Clone, PartialEq)]
+pub struct AddonDef {
+    /// Normalised model paths and the chance (0 to 100) of each to be
+    /// used.
+    pub models: Vec<(String, u8)>,
+    pub fade_in: f32,
+    pub fade_out: f32,
+    pub scale_start: f32,
+    pub scale_end: f32,
+    pub scale_in: f32,
+    pub scale_out: f32,
+}
+
+/// What an enchantment shows on an item: its shader over the item and
+/// its art object hung from it.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct EnchantLook {
+    pub shader: Option<Arc<MembraneDef>>,
+    /// The art's model, normalised.
+    pub art: Option<String>,
 }
 
 /// An `EXPL`: its model and light.
@@ -166,6 +195,60 @@ impl SpellArt {
             .flatten();
         self.particles.insert(id, p.clone());
         p
+    }
+
+    /// The addon models of the `EFSH` `id`; None for a shader without.
+    pub fn addons(&mut self, world: &World<'_>, id: GlobalFormId) -> Option<Arc<AddonDef>> {
+        if let Some(a) = self.addons.get(&id) {
+            return a.clone();
+        }
+        let head = world
+            .with_record(id, |info, body| {
+                if info.signature.0 != *b"EFSH" {
+                    return None;
+                }
+                let d = Efsh::decode(body, info.localized).ok()?.data?;
+                let debris = world.load_order().resolve(info.plugin, d.addon_models.raw()).ok();
+                (!d.addon_models.is_null()).then_some(())?;
+                Some((debris.filter(|g| *g != GlobalFormId::NULL)?, d))
+            })
+            .and_then(Result::ok)
+            .flatten();
+        let def = head.and_then(|(debris, d)| {
+            let models: Vec<(String, u8)> = world
+                .with_record(debris, |info, body| {
+                    if info.signature.0 != *b"DEBR" {
+                        return Vec::new();
+                    }
+                    Debr::decode(body, info.localized)
+                        .map(|r| {
+                            r.models
+                                .iter()
+                                .map(|m| {
+                                    (sky_world::normalize_model_path(&m.model), m.percentage)
+                                })
+                                .collect()
+                        })
+                        .unwrap_or_default()
+                })
+                .and_then(Result::ok)
+                .unwrap_or_default();
+            (!models.is_empty()).then(|| {
+                Arc::new(AddonDef {
+                    models,
+                    fade_in: d.addon_fade_in,
+                    fade_out: d.addon_fade_out,
+                    scale_start: d.addon_scale_start,
+                    scale_end: d.addon_scale_end,
+                    scale_in: d.addon_scale_in,
+                    scale_out: d.addon_scale_out,
+                })
+            })
+        });
+        if self.addons.len() < MAX_ENTRIES {
+            self.addons.insert(id, def.clone());
+        }
+        def
     }
 
     /// The `EXPL` `id`.
@@ -282,6 +365,67 @@ pub fn addon_models(world: &World<'_>) -> HashMap<i32, String> {
         }
     }
     out
+}
+
+/// The scale an addon model has `t` seconds into its shader, `left`
+/// seconds before it ends (None: it lasts): from `scale_start` up to its
+/// own size over `scale_in`, and, in the last `scale_out`, down to
+/// `scale_end`. TODO(unverified): the original's reading of the four
+/// scale fields (vanilla's ice chunks start at 0.5 and end at 0.25 over
+/// the 1.55 s the shader fades out in).
+pub fn addon_scale(d: &AddonDef, t: f32, left: Option<f32>) -> f32 {
+    let num = |x: f32, or: f32| if x.is_finite() { x.clamp(0.0, 10.0) } else { or };
+    let (start, end) = (num(d.scale_start, 1.0), num(d.scale_end, 1.0));
+    let rise = if d.scale_in > 0.0 {
+        (t / d.scale_in).clamp(0.0, 1.0)
+    } else {
+        1.0
+    };
+    let mut scale = start + (1.0 - start) * rise;
+    if let Some(left) = left
+        && d.scale_out > 0.0
+        && left < d.scale_out
+    {
+        let u = (1.0 - left / d.scale_out).clamp(0.0, 1.0);
+        scale += (end - scale) * u;
+    }
+    if scale.is_finite() { scale } else { 1.0 }
+}
+
+/// The opacity (0 to 1) of an addon model `t` seconds into its shader,
+/// `left` seconds before it ends (None: it lasts): up over `fade_in`,
+/// down over the last `fade_out`. TODO(unverified): that the fade out
+/// runs at the end of the shader's life.
+pub fn addon_fade(d: &AddonDef, t: f32, left: Option<f32>) -> f32 {
+    let up = if d.fade_in > 0.0 {
+        (t / d.fade_in).clamp(0.0, 1.0)
+    } else {
+        1.0
+    };
+    let down = match left {
+        Some(left) if d.fade_out > 0.0 => (left / d.fade_out).clamp(0.0, 1.0),
+        Some(left) if left <= 0.0 => 0.0,
+        _ => 1.0,
+    };
+    let f = up.min(down);
+    if f.is_finite() { f } else { 0.0 }
+}
+
+/// The models of an addon the actor `seed` carries: every one whose
+/// chance is 100, and the others by a draw of the seed, the same each
+/// time. TODO(unverified): that the debris percentage is a chance of use.
+pub fn addon_pieces(d: &AddonDef, seed: u64) -> Arc<[String]> {
+    d.models
+        .iter()
+        .enumerate()
+        .filter(|(i, (_, pct))| {
+            let h = seed
+                .wrapping_add(*i as u64 + 1)
+                .wrapping_mul(0x9E37_79B9_7F4A_7C15);
+            *pct >= 100 || (h >> 33) % 100 < u64::from(*pct)
+        })
+        .map(|(_, (m, _))| m.clone())
+        .collect()
 }
 
 /// The values given, most often given first (ties in order of first

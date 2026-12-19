@@ -121,7 +121,7 @@ pub fn alternate_textures(list: &[ShapeTextures]) -> Arc<AlternateTextures> {
             })
         })
         .collect();
-    Arc::new(AlternateTextures { sets })
+    Arc::new(AlternateTextures { sets, ..Default::default() })
 }
 
 /// The key an actor is drawn under (its `Instance::model`).

@@ -10,6 +10,7 @@
 //! save loaded or a cell left cannot leave one behind.
 
 use std::collections::HashMap;
+use std::sync::Arc;
 
 use glam::{Mat4, Quat, Vec3};
 
@@ -42,8 +43,9 @@ pub(super) struct ModelMembrane {
 /// What an effect shader hangs over an actor.
 #[derive(Debug, Clone, PartialEq)]
 pub struct SkinAddons {
-    /// One model per piece, normalised paths.
-    pub models: Vec<String>,
+    /// One model per piece, normalised paths (at most
+    /// [`MAX_ADDON_MODELS`] are played).
+    pub models: Arc<[String]>,
     /// The pieces' scale now.
     pub scale: f32,
     /// Their opacity now, 0 to 1.
@@ -136,6 +138,14 @@ impl Scene {
         }
     }
 
+    /// Ends the model membrane `id` at the next update (its material is
+    /// freed then).
+    pub fn remove_model_membrane(&mut self, id: u64) {
+        if let Some(m) = self.fx.model_membranes.get_mut(&id) {
+            m.fresh = false;
+        }
+    }
+
     /// Model membranes shown now (the entries asked for last).
     pub fn model_membrane_count(&self) -> usize {
         self.fx.model_membranes.len()
@@ -147,14 +157,13 @@ impl Scene {
     /// go once an update passes without it, and with the actor.
     pub fn set_skin_addons(&mut self, key: &str, slot: u32, addons: Option<SkinAddons>) {
         let k = (key.to_owned(), slot);
-        let Some(mut a) = addons else {
+        let Some(a) = addons else {
             // Not wanted: gone at the next update.
             if let Some(s) = self.fx.skin_addons.get_mut(&k) {
                 s.fresh = false;
             }
             return;
         };
-        a.models.truncate(MAX_ADDON_MODELS);
         let room = self.fx.skin_addons.len() < MAX_ADDON_SETS;
         match self.fx.skin_addons.get_mut(&k) {
             Some(s) => {
@@ -211,7 +220,7 @@ impl Scene {
                 1.0
             };
             let mut ids = Vec::new();
-            for (i, model) in set.wanted.models.iter().enumerate() {
+            for (i, model) in set.wanted.models.iter().take(MAX_ADDON_MODELS).enumerate() {
                 let id = addon_piece_id(&key, slot, i);
                 let mut rng = Rng::new(id);
                 let at = crate::skin_particles::skin_samples(
@@ -400,8 +409,10 @@ mod tests {
             s.set_skin_addons(&format!("actors/{i}"), 0, Some(many.clone()));
         }
         assert_eq!(s.fx.skin_addons.len(), MAX_ADDON_SETS);
+        // Only so many are played, whatever is asked.
         let first = &s.fx.skin_addons[&("actors/0".to_owned(), 0)];
-        assert_eq!(first.wanted.models.len(), MAX_ADDON_MODELS);
+        assert_eq!(first.wanted.models.len(), 100);
+        assert_eq!(first.wanted.models.iter().take(MAX_ADDON_MODELS).count(), MAX_ADDON_MODELS);
     }
 
     #[test]
@@ -412,7 +423,7 @@ mod tests {
             key,
             1,
             Some(SkinAddons {
-                models: vec!["meshes/chunk.nif".into()],
+                models: vec!["meshes/chunk.nif".to_owned()].into(),
                 scale: 1.0,
                 fade: 1.0,
             }),
@@ -433,7 +444,7 @@ mod tests {
     fn asking_for_no_addons_ends_the_set_at_the_next_update() {
         let mut s = scene();
         let a = SkinAddons {
-            models: vec!["meshes/c.nif".into()],
+            models: vec!["meshes/c.nif".to_owned()].into(),
             scale: 1.0,
             fade: 1.0,
         };
