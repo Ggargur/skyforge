@@ -59,12 +59,14 @@ mod sounds;
 mod speech;
 mod stats;
 mod story;
+mod summons;
 mod thievery;
 mod vm;
 mod weather;
 
 pub use ragdolls::MAX_RAGDOLL_BODIES;
 pub(crate) use runtime::{read_runtime, write_runtime};
+pub use summons::MAX_SUMMON_SECONDS;
 pub(crate) use vm::{read_vm, write_vm};
 
 /// An optional section of the body: a save may lack it (an older
@@ -80,7 +82,7 @@ pub(crate) struct SavedSection {
 
 /// The optional sections, in the order they are written and read (each
 /// after `RUNT`). Older builds skip the ones they do not know.
-pub(crate) const OPTIONAL: [SavedSection; 21] = [
+pub(crate) const OPTIONAL: [SavedSection; 22] = [
     // Version 2 added the actors held down and the protected bases.
     SavedSection {
         tag: *b"AVAL",
@@ -202,6 +204,12 @@ pub(crate) const OPTIONAL: [SavedSection; 21] = [
         version: 1,
         write: scenes::write,
         read: scenes::read,
+    },
+    SavedSection {
+        tag: *b"SUMN",
+        version: 1,
+        write: summons::write,
+        read: summons::read,
     },
     SavedSection {
         tag: *b"STMG",

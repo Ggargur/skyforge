@@ -7,6 +7,7 @@ mod common;
 use std::time::Duration;
 
 use common::*;
+use sky_loadorder::GlobalFormId;
 use sky_papyrus::{ObjRef, Value};
 use sky_runtime::form_handle;
 use sky_save::{Error, SaveGame};
@@ -1091,6 +1092,11 @@ fn world_state() -> sky_save::WorldState {
             }],
             asleep: true,
         }],
+        summons: vec![sky_save::SummonState {
+            creature: GlobalFormId::new(sky_runtime::CREATED_PLUGIN, 0x42),
+            caster: gid(BOSS),
+            left: 31.5,
+        }],
     }
 }
 
@@ -1150,6 +1156,27 @@ fn hostile_game_state_is_refused() {
     corrupt(&|w| {
         let b = w.ragdolls[0].bodies[0];
         w.ragdolls[0].bodies = vec![b; sky_save::MAX_RAGDOLL_BODIES + 1];
+    });
+    // A summon: not finite or negative time (one too long is written as
+    // the longest, see the round trip test), a creature of the
+    // load order (a record, not made at play), one that summoned itself,
+    // one listed twice, too many.
+    corrupt(&|w| w.summons[0].left = f32::NAN);
+    corrupt(&|w| w.summons[0].left = -1.0);
+    corrupt(&|w| w.summons[0].creature = gid(LEVER));
+    corrupt(&|w| w.summons[0].caster = w.summons[0].creature);
+    corrupt(&|w| {
+        let s = w.summons[0];
+        w.summons.push(s);
+    });
+    corrupt(&|w| {
+        let s = w.summons[0];
+        w.summons = (0..=sky_save::MAX_SUMMONS as u32)
+            .map(|n| sky_save::SummonState {
+                creature: GlobalFormId::new(sky_runtime::CREATED_PLUGIN, 0x100 + n),
+                ..s
+            })
+            .collect();
     });
 }
 

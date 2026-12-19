@@ -608,21 +608,31 @@ fn do_act(f: &mut CombatFrame<'_, '_>, act: Act, eye: &mut Vec3, out: &mut Playe
                 .driver
                 .player_cast_release(f.rt, f.collision, player, *eye, forward, hand);
             match r {
-                Ok(c) => match c.stream {
-                    Some(s) => eprintln!(
-                        "cast: {:08x} held {s:.2} s for {:.1} magicka ({:.1} damage \
-                         not logged yet)",
-                        c.item.local_id(),
-                        c.cost,
-                        std::mem::take(&mut f.turn.stream_damage[0])
-                    ),
-                    None => eprintln!(
-                        "cast: {:08x} goes for {:.1} magicka, {:.1} left",
-                        c.item.local_id(),
-                        c.cost,
-                        f.rt.actor_value(me, "magicka").unwrap_or(0.0)
-                    ),
-                },
+                Ok(c) => {
+                    // Both hands cast it: the other's graph is told too.
+                    if c.dual {
+                        f.driver.player_act(PlayerAct::Cast {
+                            right: hand != HAND_RIGHT,
+                            on: false,
+                        });
+                    }
+                    let how = if c.dual { "dual " } else { "" };
+                    match c.stream {
+                        Some(s) => eprintln!(
+                            "cast: {how}{:08x} held {s:.2} s for {:.1} magicka ({:.1} damage \
+                             not logged yet)",
+                            c.item.local_id(),
+                            c.cost,
+                            std::mem::take(&mut f.turn.stream_damage[0])
+                        ),
+                        None => eprintln!(
+                            "cast: {how}{:08x} goes for {:.1} magicka, {:.1} left",
+                            c.item.local_id(),
+                            c.cost,
+                            f.rt.actor_value(me, "magicka").unwrap_or(0.0)
+                        ),
+                    }
+                }
                 Err(e) => eprintln!("cast: {e:?}"),
             }
         }

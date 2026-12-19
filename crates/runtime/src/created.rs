@@ -3,17 +3,15 @@
 //!
 //! A reference made at play (`PlaceAtMe`, a drop) is saved like any
 //! changed one. The game also makes references that belong to the moment
-//! only, such as a summoned creature: it places them with
-//! [`Runtime::place_temporary`], a save leaves them out with everything
-//! kept for them, and [`Runtime::delete_reference`] takes them (or any
-//! other reference made at play) out of the game for good.
+//! only: it places them with [`Runtime::place_temporary`], a save leaves
+//! them out with everything kept for them, and
+//! [`Runtime::delete_reference`] takes them (or any other reference made
+//! at play) out of the game for good. A summoned creature is not one of
+//! these: it is saved with its summon (`SUMN`) and comes back with it.
 //!
 //! Ids are never given again: the counter of made references is saved
 //! as it is, temporary ones counted, so that a deleted or unsaved id never
 //! names a reference of a later game.
-//!
-//! TODO(unverified): the original saves a summoned creature with its
-//! summon effect, and loads it back; here a summon is not saved.
 
 use std::collections::HashSet;
 

@@ -544,6 +544,65 @@ impl<'a> RecordView<'a> for Expl<'a> {
     }
 }
 
+/// `DUAL` `DATA` flags (xEdit "Inherit Scale"): what takes the magic
+/// effect's dual casting scale ([`crate::magic::MagicEffectData::dual_casting_scale`]).
+pub mod dual_inherit {
+    pub const HIT_ART: u32 = 0x1;
+    pub const PROJECTILE: u32 = 0x2;
+    pub const EXPLOSION: u32 = 0x4;
+}
+
+/// Dual cast data (`DUAL`): what a spell shows when it is cast with both
+/// hands at once, instead of what its magic effect names. A null form
+/// leaves the effect's own.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct Dual<'a> {
+    pub form_id: u32,
+    pub edid: Cow<'a, str>,
+    /// `DATA`: the `PROJ`, the `EXPL`, the `EFSH`, the hit `ARTO`, the
+    /// `IPDS` and the [`dual_inherit`] flags (xEdit `wbDefinitionsTES5`;
+    /// the flag of the projectile checked against Frost Storm's).
+    pub projectile: FormRef,
+    pub explosion: FormRef,
+    pub effect_shader: FormRef,
+    pub hit_art: FormRef,
+    pub impact_data: FormRef,
+    pub inherit_scale: u32,
+    pub subrecords: Vec<Subrecord<'a>>,
+    pub unknown: Vec<Unknown<'a>>,
+}
+
+impl<'a> RecordView<'a> for Dual<'a> {
+    const SIGNATURE: [u8; 4] = *b"DUAL";
+    view_accessors!();
+    fn decode(body: &'a RecordBody<'_>, _loc: bool) -> Result<Self> {
+        decode_with!(Dual, b"DUAL", body, v, |sig, d| {
+            match sig {
+                b"EDID" => v.edid = text(d),
+                // The object bounds.
+                b"OBND" => {}
+                b"DATA" => {
+                    if d.len() != 24 {
+                        return Err(ErrorKind::BadSize {
+                            allowed: &[24],
+                            actual: d.len(),
+                        });
+                    }
+                    let mut c = Fields(Cursor::new(d));
+                    v.projectile = c.form();
+                    v.explosion = c.form();
+                    v.effect_shader = c.form();
+                    v.hit_art = c.form();
+                    v.impact_data = c.form();
+                    v.inherit_scale = c.u32();
+                }
+                _ => return Ok(false),
+            }
+            Ok(true)
+        })
+    }
+}
+
 /// An addon node (`ADDN`): the model played at the `BSValueNode`s
 /// (`AddOnNode##`) of other models whose value is its node index
 /// (torch and candle flames, spell impacts).

@@ -62,6 +62,8 @@
 //!   - `SPCH`: the actors the player bribed and the ones it intimidated;
 //!   - `SCNE`: the scenes that play, with their phase, the actions done
 //!     and the timers' seconds left (without: none plays);
+//!   - `SUMN`: the creatures summoned, their casters and their time left
+//!     (without: no summons; their references are in `RUNT`);
 //!   - `STMG`: what the story manager remembers: when it started each
 //!     quest, the quests each node ran in its round and the event of each
 //!     running quest it started (without: nothing);
@@ -148,7 +150,7 @@ use sky_runtime::RuntimeSnapshot;
 pub use codec::MAX_DECODED;
 use codec::{MAX_STRING, Reader, Slot, Strings, Writer};
 pub use error::{Error, Result};
-pub use sections::MAX_RAGDOLL_BODIES;
+pub use sections::{MAX_RAGDOLL_BODIES, MAX_SUMMON_SECONDS};
 
 /// Current file format.
 pub const FORMAT_VERSION: u32 = 1;
@@ -223,6 +225,21 @@ pub struct WorldState {
     pub bodies: Vec<sky_physics::BodyState>,
     /// The corpses' ragdolls, by key (`RGDL`).
     pub ragdolls: Vec<sky_physics::RagdollState>,
+    /// The creatures summoned and at their casters' side (`SUMN`).
+    pub summons: Vec<SummonState>,
+}
+
+/// Summons kept at most (what the game keeps at once).
+pub const MAX_SUMMONS: usize = 256;
+
+/// A summoned creature in a save: the reference the summon made (saved
+/// with the runtime's references), who summoned it and the seconds the
+/// summon has left.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct SummonState {
+    pub creature: GlobalFormId,
+    pub caster: GlobalFormId,
+    pub left: f32,
 }
 
 /// A save game. See the crate docs.

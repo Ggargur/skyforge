@@ -9,8 +9,10 @@ use std::path::PathBuf;
 
 use sky_esp::Plugin;
 use sky_records::magic::spell_type;
-use sky_records::shout::art_type;
-use sky_records::{Arto, Efsh, FormRef, Mgef, Proj, RecordBody, RecordView, Shou, Spel, Woop};
+use sky_records::shout::{art_type, dual_inherit};
+use sky_records::{
+    Arto, Dual, Efsh, FormRef, Mgef, Proj, RecordBody, RecordView, Shou, Spel, Woop,
+};
 
 const MASTERS: [&str; 5] = [
     "Skyrim.esm",
@@ -137,6 +139,29 @@ fn every_shout_and_magic_effect_resolves_what_it_names() {
                         }
                         _ => bad.push(format!("{} spell {:08x}", s.edid, w.spell.raw())),
                     }
+                }
+            }
+            b"DUAL" => {
+                let d = Dual::decode(&body, false).expect("DUAL");
+                assert!(d.unknown.is_empty(), "{}", d.edid);
+                *counts.entry("DUAL").or_default() += 1;
+                for (what, f, want) in [
+                    ("projectile", d.projectile, &b"PROJ"),
+                    ("explosion", d.explosion, &b"EXPL"),
+                    ("effect shader", d.effect_shader, &b"EFSH"),
+                    ("hit art", d.hit_art, &b"ARTO"),
+                    ("impact data", d.impact_data, &b"IPDS"),
+                ] {
+                    if !f.is_null() && all.sig(f, masters) != Some(**want) {
+                        bad.push(format!("{} {what} {:08x}", d.edid, f.raw()));
+                    }
+                }
+                // The only inherit flags set are the three known.
+                assert_eq!(d.inherit_scale & !7, 0, "{}", d.edid);
+                if d.edid.starts_with("FrostStorm") {
+                    // Frost Storm: its own projectile, scaled.
+                    assert!(!d.projectile.is_null());
+                    assert_eq!(d.inherit_scale, dual_inherit::PROJECTILE);
                 }
             }
             b"MGEF" => {

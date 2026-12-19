@@ -91,10 +91,16 @@ pub fn world_state(
     ai: Option<&LiveAi>,
     collision: Option<&sky_physics::CollisionWorld>,
 ) -> WorldState {
+    let summons = ai.map(LiveAi::summon_states).unwrap_or_default();
+    let mut ragdolls = collision.map(|c| c.ragdoll_states()).unwrap_or_default();
+    // A summon that died is taken out of the game when the save loads:
+    // its ragdoll would be kept for nothing.
+    ragdolls.retain(|r| summons.iter().all(|s| s.creature.0 != r.key));
     WorldState {
         ai: ai.map(LiveAi::memories).unwrap_or_default(),
         bodies: collision.map(|c| c.body_states()).unwrap_or_default(),
-        ragdolls: collision.map(|c| c.ragdoll_states()).unwrap_or_default(),
+        ragdolls,
+        summons,
     }
 }
 
@@ -109,10 +115,20 @@ pub fn apply_world(
 ) {
     if let Some(ai) = ai {
         ai.loaded(world.ai);
+        ai.restore_summons(world.summons);
     }
     if let Some(c) = collision {
         c.restore_bodies(world.bodies);
         c.restore_ragdolls(world.ragdolls);
+    }
+}
+
+/// A save loaded where no AI runs: the summons it lists cannot come
+/// back, and their references (made at play, kept with the runtime's)
+/// would stay in every later save, so they are taken out of `runtime`.
+pub fn drop_summons_without_ai(world: &WorldState, runtime: &mut Runtime) {
+    for s in &world.summons {
+        runtime.delete_reference(s.creature);
     }
 }
 

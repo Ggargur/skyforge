@@ -1285,6 +1285,22 @@ impl Runtime {
         lock(&self.shared).magic_item(id)
     }
 
+    /// `item` as a dual cast by `caster` (both hands at once), when its
+    /// perks allow it (`State::dual_cast_item`).
+    pub fn dual_cast_item(
+        &self,
+        caster: GlobalFormId,
+        item: &Arc<crate::magic::MagicItem>,
+    ) -> Option<Arc<crate::magic::MagicItem>> {
+        lock(&self.shared).dual_cast_item(caster, item)
+    }
+
+    /// How many creatures `caster` keeps summoned with `spell` at once
+    /// (`State::summon_limit`).
+    pub fn summon_limit(&self, caster: GlobalFormId, spell: GlobalFormId) -> usize {
+        lock(&self.shared).summon_limit(caster, spell)
+    }
+
     /// A magic effect (`MGEF`).
     pub fn magic_effect(&self, id: GlobalFormId) -> Option<Arc<crate::magic::EffectDef>> {
         lock(&self.shared).magic_effect(id)

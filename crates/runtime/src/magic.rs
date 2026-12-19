@@ -109,7 +109,7 @@ use sky_loadorder::GlobalFormId;
 use sky_records::magic::{
     ALCH_POISON, ENCH_MANUAL_COST, MGEF_DETRIMENTAL, MGEF_HOSTILE, MGEF_NO_DEATH_DISPEL,
     MGEF_NO_DURATION, MGEF_NO_HIT_EVENT, MGEF_NO_MAGNITUDE, MGEF_RECOVER, SPELL_IGNORE_RESISTANCE,
-    SPELL_MANUAL_COST, archetype, casting, effect_items, spell_type,
+    SPELL_MANUAL_COST, SPELL_NO_DUAL_CAST, archetype, casting, effect_items, spell_type,
 };
 use sky_records::{Alch, Ench, Mgef, RecordView, Scrl, Spel};
 
@@ -129,6 +129,10 @@ pub const MAX_EFFECTS: usize = 256;
 pub const MAX_AFFECTED: usize = 65_536;
 /// Weapon charges remembered at most.
 pub const MAX_CHARGES: usize = 65_536;
+/// Summons one caster keeps at once, at most, whatever its perks say.
+pub const MAX_SUMMONS_PER_CASTER: usize = 16;
+/// Dual cast variants kept at most.
+const MAX_DUAL_ITEMS: usize = 4096;
 /// Events and cast requests kept until the game takes them.
 pub const MAX_MAGIC_EVENTS: usize = 256;
 /// Seconds an ended effect's script object stays before it is dropped.
@@ -160,6 +164,14 @@ pub struct MagicSettings {
     /// `fDamagedMagickaRegenDelay`: seconds magicka waits to come back
     /// after some was spent.
     pub magicka_regen_delay: f32,
+    /// `fMagicDualCastingCostMult`: what a dual cast costs against one.
+    pub dual_cost_mult: f32,
+    /// `fMagicDualCastingEffectivenessBase`: what a dual cast multiplies
+    /// the magnitude of its effects by.
+    pub dual_effect_mult: f32,
+    /// `fMagicDualCastingTimeMult`: what a dual cast multiplies the
+    /// charge time by.
+    pub dual_time_mult: f32,
 }
 
 impl Default for MagicSettings {
@@ -171,6 +183,9 @@ impl Default for MagicSettings {
             npc_cost_scale: 0.5,
             max_resistance: 85.0,
             magicka_regen_delay: 0.5,
+            dual_cost_mult: 2.8,
+            dual_effect_mult: 2.2,
+            dual_time_mult: 1.0,
         }
     }
 }
@@ -187,6 +202,9 @@ impl MagicSettings {
                 "fMagicSkillCostScale",
                 "fPlayerMaxResistance",
                 "fDamagedMagickaRegenDelay",
+                "fMagicDualCastingCostMult",
+                "fMagicDualCastingEffectivenessBase",
+                "fMagicDualCastingTimeMult",
             ],
         );
         let or = |i: usize, x: f32| v[i].filter(|v| v.is_finite() && *v >= 0.0).unwrap_or(x);
@@ -197,6 +215,9 @@ impl MagicSettings {
             npc_cost_scale: or(3, d.npc_cost_scale),
             max_resistance: or(4, d.max_resistance).min(100.0),
             magicka_regen_delay: or(5, d.magicka_regen_delay).min(60.0),
+            dual_cost_mult: or(6, d.dual_cost_mult).min(100.0),
+            dual_effect_mult: or(7, d.dual_effect_mult).min(100.0),
+            dual_time_mult: or(8, d.dual_time_mult).min(100.0),
         }
     }
 }
@@ -233,6 +254,12 @@ pub struct EffectDef {
     pub hit_shader: Option<GlobalFormId>,
     /// The `IPDS` of where it lands.
     pub impact_data: Option<GlobalFormId>,
+    /// What a dual cast shows in its place ([`DualCast`]).
+    pub dual: Option<DualCast>,
+    /// The scale its projectile and explosion are drawn at (1 but in a
+    /// dual cast's, [`DualCast::scale`]).
+    pub projectile_scale: f32,
+    pub explosion_scale: f32,
     pub casting_light: Option<GlobalFormId>,
     /// `SNDD`: its sounds by [`sky_records::magic::sound_type`].
     pub sounds: Vec<(u32, GlobalFormId)>,
@@ -245,7 +272,48 @@ pub struct EffectDef {
     pub scripts: Vec<ScriptAttach>,
 }
 
+/// What a magic effect's dual cast data (`DUAL`) replaces when the
+/// spell is cast with both hands, with the effect's dual casting scale.
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+pub struct DualCast {
+    pub projectile: Option<GlobalFormId>,
+    pub explosion: Option<GlobalFormId>,
+    pub hit_shader: Option<GlobalFormId>,
+    pub hit_art: Option<GlobalFormId>,
+    pub impact_data: Option<GlobalFormId>,
+    /// The `MGEF`'s dual casting scale.
+    pub scale: f32,
+    /// What takes the scale ([`sky_records::shout::dual_inherit`]).
+    pub inherit: u32,
+}
+
 impl EffectDef {
+    /// This effect as a dual cast shows it: the dual cast data's
+    /// projectile, explosion, hit shader, hit art and impact data where it
+    /// has them, drawn at the dual casting scale where it says so. The
+    /// effect itself without dual cast data.
+    fn dual_cast(&self) -> EffectDef {
+        let mut e = self.clone();
+        let Some(d) = self.dual else {
+            return e;
+        };
+        e.projectile = d.projectile.or(e.projectile);
+        e.explosion = d.explosion.or(e.explosion);
+        e.hit_shader = d.hit_shader.or(e.hit_shader);
+        e.hit_art = d.hit_art.or(e.hit_art);
+        e.impact_data = d.impact_data.or(e.impact_data);
+        let scaled = |flag: u32| {
+            if d.inherit & flag != 0 && d.scale.is_finite() && d.scale > 0.0 {
+                d.scale
+            } else {
+                1.0
+            }
+        };
+        e.projectile_scale = scaled(sky_records::shout::dual_inherit::PROJECTILE);
+        e.explosion_scale = scaled(sky_records::shout::dual_inherit::EXPLOSION);
+        e
+    }
+
     pub fn hostile(&self) -> bool {
         self.flags & MGEF_HOSTILE != 0
     }
@@ -361,6 +429,9 @@ pub struct MagicItem {
     /// `SPIT`: the perk that halves its cost (Novice Destruction...).
     pub casting_perk: Option<GlobalFormId>,
     pub effects: Vec<ItemEffect>,
+    /// This is the spell as a dual cast (`State::dual_cast_item`): it
+    /// costs [`MagicSettings::dual_cost_mult`] times as much.
+    pub dual_cast: bool,
 }
 
 /// What a potion made at play weighs (UESP "Skyrim:Alchemy").
@@ -385,6 +456,7 @@ impl MagicItem {
             staff: false,
             casting_perk: None,
             effects: Vec::new(),
+            dual_cast: false,
         }
     }
 
@@ -522,11 +594,14 @@ pub enum MagicEvent {
         caster: Option<GlobalFormId>,
         magnitude: f32,
     },
-    /// A summon effect started: `creature` (an `NPC_`) for `seconds`.
+    /// A summon effect started: `creature` (an `NPC_`) for `seconds`;
+    /// the caster keeps `limit` summons at most
+    /// (`State::summon_limit`).
     Summon {
         caster: GlobalFormId,
         creature: GlobalFormId,
         seconds: f32,
+        limit: usize,
     },
     /// `target`'s ward took more than it had left and broke.
     WardBroken { target: GlobalFormId },
@@ -612,6 +687,8 @@ pub(crate) struct EffectObject {
 pub(crate) struct MagicData {
     effects: HashMap<GlobalFormId, Option<Arc<EffectDef>>>,
     items: HashMap<GlobalFormId, Option<Arc<MagicItem>>>,
+    /// Spells as dual casts (`State::dual_cast_item`), by spell.
+    duals: HashMap<GlobalFormId, Option<Arc<MagicItem>>>,
     /// The projectiles spells fly as (`PROJ`).
     projectiles: HashMap<GlobalFormId, Option<Arc<sky_world::actors::ProjectileInfo>>>,
     /// Effects by target.
@@ -717,6 +794,7 @@ impl MagicData {
             // Records, read again on demand.
             effects: _,
             items: _,
+            duals: _,
             projectiles: _,
             active,
             next_id,
@@ -916,6 +994,36 @@ impl State {
                 hit_art: res(d.hit_art),
                 hit_shader: res(d.hit_shader),
                 impact_data: res(d.impact_data),
+                dual: res(d.dual_casting_art).and_then(|dual| {
+                    // The `DUAL` is a record of its own.
+                    let r = world.with_record(dual, |i, b| {
+                        if i.signature.0 != *b"DUAL" {
+                            return None;
+                        }
+                        let r = sky_records::Dual::decode(b, i.localized).ok()?;
+                        let res = |f: sky_records::FormRef| {
+                            f.resolve(order, i.plugin)
+                                .ok()
+                                .filter(|g| *g != GlobalFormId::NULL)
+                        };
+                        Some(DualCast {
+                            projectile: res(r.projectile),
+                            explosion: res(r.explosion),
+                            hit_shader: res(r.effect_shader),
+                            hit_art: res(r.hit_art),
+                            impact_data: res(r.impact_data),
+                            scale: if d.dual_casting_scale.is_finite() {
+                                d.dual_casting_scale.max(0.0)
+                            } else {
+                                1.0
+                            },
+                            inherit: r.inherit_scale,
+                        })
+                    });
+                    r.and_then(Result::ok).flatten()
+                }),
+                projectile_scale: 1.0,
+                explosion_scale: 1.0,
                 casting_light: res(d.casting_light),
                 sounds: m
                     .sounds
@@ -1007,6 +1115,7 @@ impl State {
                 staff: false,
                 casting_perk: None,
                 effects: Vec::new(),
+                dual_cast: false,
             };
             let spit = |item: &mut MagicItem, d: sky_records::magic::SpellData| {
                 item.spell_type = d.spell_type;
@@ -1215,13 +1324,106 @@ impl State {
         // The caster's perks: the school's novice to master perks halve
         // it, and fortify enchantments scale it by an actor value.
         let cost = base * share.clamp(0.0, 1.0);
-        self.perk_value(
+        let cost = self
+            .perk_value(
+                caster,
+                sky_records::perk::entry_point::MOD_SPELL_COST,
+                cost,
+                [Some(item.id), None],
+            )
+            .max(0.0);
+        // Both hands at once cost more than the sum of one's.
+        if item.dual_cast {
+            cost * s.dual_cost_mult
+        } else {
+            cost
+        }
+    }
+
+    /// How many creatures `caster` keeps summoned with the spell `spell`:
+    /// one, and what the "Mod Commanded Actor Limit" entry points of its
+    /// perks make of that (Twin Souls adds one for conjuration spells;
+    /// Durnehviir's perk sets 5). At least one, at most
+    /// [`MAX_SUMMONS_PER_CASTER`].
+    pub fn summon_limit(&mut self, caster: GlobalFormId, spell: GlobalFormId) -> usize {
+        let n = self.perk_value(
             caster,
-            sky_records::perk::entry_point::MOD_SPELL_COST,
-            cost,
-            [Some(item.id), None],
-        )
-        .max(0.0)
+            sky_records::perk::entry_point::MOD_COMMANDED_ACTOR_LIMIT,
+            1.0,
+            [Some(spell), None],
+        );
+        if n.is_finite() {
+            (n.round() as usize).clamp(1, MAX_SUMMONS_PER_CASTER)
+        } else {
+            1
+        }
+    }
+
+    /// Whether `caster` may cast `item` with both hands at once: a spell
+    /// of the player's kind (not a power, a scroll or a staff) that is not
+    /// marked "no dual cast", and the caster has a perk that allows it
+    /// ("Can Dual Cast Spell": each school's Dual Casting perk, for the
+    /// spells of its school).
+    pub fn can_dual_cast(&mut self, caster: GlobalFormId, item: &MagicItem) -> bool {
+        item.kind == MagicKind::Spell
+            && item.spell_type == spell_type::SPELL
+            && !item.staff
+            && item.flags & SPELL_NO_DUAL_CAST == 0
+            && self.perk_value(
+                caster,
+                sky_records::perk::entry_point::CAN_DUAL_CAST_SPELL,
+                0.0,
+                [Some(item.id), None],
+            ) > 0.0
+    }
+
+    /// `item` as a dual cast by `caster`: its effects' magnitudes (their
+    /// durations for those that have no magnitude) times
+    /// `fMagicDualCastingEffectivenessBase`, its charge time times
+    /// `fMagicDualCastingTimeMult`, its cost times
+    /// `fMagicDualCastingCostMult` ([`State::spell_cost`]), what the
+    /// effects' dual cast data replaces, and the dual casting scale. None
+    /// when `caster` cannot dual cast it ([`State::can_dual_cast`]).
+    ///
+    /// TODO(unverified): that the effectiveness scales the magnitude (and
+    /// the duration of an effect without magnitude) and the time mult the
+    /// charge time; the original's rule is not documented publicly, only
+    /// the settings.
+    pub fn dual_cast_item(
+        &mut self,
+        caster: GlobalFormId,
+        item: &Arc<MagicItem>,
+    ) -> Option<Arc<MagicItem>> {
+        if item.dual_cast || !self.can_dual_cast(caster, item) {
+            return None;
+        }
+        if let Some(d) = self.magic.duals.get(&item.id) {
+            return d.clone();
+        }
+        let s = self.magic.settings;
+        let mut d = (**item).clone();
+        // The cost is the spell's own times the setting, not worked out
+        // again from the stronger effects.
+        d.stored_cost = item.base_cost();
+        d.manual_cost = true;
+        d.dual_cast = true;
+        d.charge_time *= s.dual_time_mult;
+        for e in &mut d.effects {
+            let no_magnitude = e.def.flags & MGEF_NO_MAGNITUDE != 0 || !e.def.modifies();
+            // A mind spell's magnitude is the level it reaches.
+            if no_magnitude && !e.def.level_capped() {
+                e.duration = (e.duration as f32 * s.dual_effect_mult).min(u32::MAX as f32) as u32;
+            } else {
+                e.magnitude *= s.dual_effect_mult;
+            }
+            e.def = Arc::new(e.def.dual_cast());
+        }
+        if self.magic.duals.len() >= MAX_DUAL_ITEMS {
+            self.magic.duals.clear();
+        }
+        let d = Some(Arc::new(d));
+        self.magic.duals.insert(item.id, d.clone());
+        d
     }
 
     /// Takes `amount` magicka from `caster` when it has that much;
@@ -1764,10 +1966,12 @@ impl State {
                     }),
                     archetype::SUMMON_CREATURE => {
                         if let (Some(caster), Some(creature)) = (c.caster, def.associated) {
+                            let limit = self.summon_limit(caster, c.item.id);
                             self.magic_event(MagicEvent::Summon {
                                 caster,
                                 creature,
                                 seconds,
+                                limit,
                             });
                         }
                     }
