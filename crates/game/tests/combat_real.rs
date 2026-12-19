@@ -1800,7 +1800,12 @@ fn a_guard_arrests_the_player_for_its_bounty() {
     let lines = f.rt.dialogue_start(guard);
     let text = said(&mut f, &lines);
     eprintln!("guard says: {text}");
-    assert!(text.contains("You have committed crimes"), "{text}");
+    // The force-greet topic has two greetings of equal conditions, one of
+    // them picked at random: either is the arrest greeting.
+    assert!(
+        text.contains("You have committed crimes") || text.contains("By order of the Jarl"),
+        "{text}"
+    );
     let topics = choices(&mut f);
     eprintln!("{topics:?}");
     assert!(topics.iter().any(|(_, t)| t.contains("jail")));
