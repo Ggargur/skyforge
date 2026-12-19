@@ -58,7 +58,9 @@ dropped and reported.
   holds (section `INVT`) but restarts every restock clock, and has no
   experience; see [Items](items.md#barter);
 - progression: the player's level, experience and perk points, and the
-  levels kept by encounter zones and leveled references (section `PROG`);
+  levels kept by encounter zones and leveled references, the trainings
+  taken at this level and the times each skill was made legendary
+  (section `PROG`; a save from before the last two loads with 0 and none);
   a save without it loads at level 1 with nothing kept; see
   [Progression](progression.md);
 - cell resets: the game hour each cell the player left was left at and
@@ -79,6 +81,10 @@ dropped and reported.
   [Dialogue](dialogue.md#speech-attempts);
 - books: the books the player has read (section `BOOK`); a save without
   it has none read; see [Items](items.md#books);
+- scenes: the scenes playing, each with its phase, which phases began,
+  which actions are done and the seconds its timers have left (section
+  `SCNE`); a save without it plays none; see
+  [Dialogue](dialogue.md#scenes);
 - AI packages;
 - registrations for updates and events, and timers;
 - form lists, leveled lists and keyword data;
@@ -198,6 +204,9 @@ across spaces if needed.
   the host had not taken yet in the frame of the save.
 - Containers refill only when their cell resets (a respawning vendor
   chest also restocks on its own clock, which is saved).
+- The ambient lines' timers, who said hello and the lines being said
+  (they start again from the actors around after a load), and the line a
+  scene waits on (it is said again).
 - The menus, the conversation, an arrest under way and the favourites: a
   load closes them.
 - How old an AI memory is. A memory not taken yet (an actor of the save the

@@ -37,6 +37,7 @@ mod furniture;
 mod input;
 mod items;
 mod saving;
+mod scene_host;
 mod scripting;
 mod setup;
 mod sky;
@@ -424,6 +425,11 @@ pub struct Session<A: AudioOut> {
     ai_on: bool,
     ai: Option<LiveAi>,
     ai_perf: AiPerf,
+    /// Actors holding a package a scene gave them.
+    scene_held: std::collections::BTreeSet<GlobalFormId>,
+    /// Seconds since the actors around were last looked at for ambient
+    /// lines.
+    ambient_clock: f32,
     /// The player's fight between frames: trespass, alarms and arrests,
     /// its death, its weapons out ([`crate::combat::player_turn`]).
     turn: PlayerTurn,
@@ -503,6 +509,12 @@ pub struct Session<A: AudioOut> {
     progression: crate::progression_menus::ProgressionMenus,
     /// K was pressed: the skills menu opens.
     skills_request: bool,
+    /// Tab: the tween menu is asked for.
+    tween_request: bool,
+    /// Message box answers the progression menus have not seen yet.
+    answers: Vec<sky_ui::MessageAnswer>,
+    /// `--train-with`: the actor whose training menu is asked for.
+    train_request: Option<GlobalFormId>,
     /// A locked door or container the player activated: its key opens
     /// it, or the lockpicking menu.
     lock_activation: Option<GlobalFormId>,
@@ -764,6 +776,8 @@ impl<A: AudioOut> Session<A> {
             ai_on: scripted && config.ai,
             ai: None,
             ai_perf: AiPerf::default(),
+            scene_held: Default::default(),
+            ambient_clock: 0.0,
             turn: PlayerTurn::default(),
             difficulty: config.difficulty,
             activate: None,
@@ -818,6 +832,9 @@ impl<A: AudioOut> Session<A> {
             inventory_request: false,
             progression: Default::default(),
             skills_request: false,
+            tween_request: false,
+            answers: Vec::new(),
+            train_request: None,
             lock_activation: None,
             lockpicking: None,
             craft_flag: false,
@@ -976,6 +993,7 @@ impl<A: AudioOut> Session<A> {
         self.update_crafting();
         self.update_books(dt, scene, render);
         self.update_ai(dt, scene);
+        self.update_scene_host(dt);
         self.update_player_body(dt, scene);
         if self.turn.is_dead() {
             // The dead neither talk nor start to; the scripts waiting for

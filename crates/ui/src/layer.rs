@@ -29,6 +29,8 @@ use crate::lockpicking_menu::{LockpickingEvent, LockpickingMenu};
 use crate::menu::{Menu, ScriptBudget, ScriptPeaks, ScriptStop, UiKey, UiMouse};
 use crate::message_box::{MessageAnswer, MessageBox};
 use crate::stats_menu::{StatsEvent, StatsMenu};
+use crate::training_menu::{TrainingEvent, TrainingMenu};
+use crate::tween_menu::{TweenEvent, TweenMenu};
 use crate::{UiAssets, UiError};
 
 const HUD: &str = "interface/hudmenu.swf";
@@ -43,6 +45,8 @@ const BOOK_PAGES: &str = "interface/book.swf";
 const CRAFTING: &str = crate::crafting_menu::PATH;
 const STATS: &str = crate::stats_menu::PATH;
 const LEVEL_UP: &str = crate::level_up_menu::PATH;
+const TRAINING: &str = crate::training_menu::PATH;
+const TWEEN: &str = crate::tween_menu::PATH;
 /// The HUD's mode under the crafting menu ([`Hud::set_mode`]).
 pub const HUD_CRAFTING_MODE: &str = "InventoryMode";
 /// The item menus, in the order they are looked at.
@@ -181,6 +185,24 @@ impl Swap for LevelUpMenu {
     }
 }
 
+impl Swap for TrainingMenu {
+    fn menu(&self) -> &Menu {
+        TrainingMenu::menu(self)
+    }
+    fn swap(&mut self, menu: Menu) {
+        self.replace_menu(menu);
+    }
+}
+
+impl Swap for TweenMenu {
+    fn menu(&self) -> &Menu {
+        TweenMenu::menu(self)
+    }
+    fn swap(&mut self, menu: Menu) {
+        self.replace_menu(menu);
+    }
+}
+
 impl Swap for BookMenu {
     fn menu(&self) -> &Menu {
         BookMenu::menu(self)
@@ -224,6 +246,8 @@ pub struct UiLayer {
     crafting: Option<Slot<CraftingMenu>>,
     stats: Option<Slot<StatsMenu>>,
     level_up: Option<Slot<LevelUpMenu>>,
+    training: Option<Slot<TrainingMenu>>,
+    tween: Option<Slot<TweenMenu>>,
     /// The pages of the book being read (a movie per book).
     pages: Option<(BookPages, Option<UiTexture>)>,
     gpu: Option<(UiGpu, UiCompositor)>,
@@ -259,6 +283,8 @@ impl UiLayer {
             crafting: None,
             stats: None,
             level_up: None,
+            training: None,
+            tween: None,
             pages: None,
             gpu,
             times: Default::default(),
@@ -328,7 +354,51 @@ impl UiLayer {
             origin,
             warned: false,
         });
+        layer.training = layer.open(TRAINING).map(|(menu, texture, origin)| Slot {
+            item: TrainingMenu::new(menu),
+            texture,
+            origin,
+            warned: false,
+        });
+        layer.tween = layer.open(TWEEN).map(|(menu, texture, origin)| Slot {
+            item: TweenMenu::new(menu),
+            texture,
+            origin,
+            warned: false,
+        });
         layer
+    }
+
+    /// The training menu, when it loaded.
+    pub fn training(&mut self) -> Option<&mut TrainingMenu> {
+        self.training.as_mut().map(|s| &mut s.item)
+    }
+
+    /// Whether the training menu is up.
+    pub fn training_open(&self) -> bool {
+        self.training.as_ref().is_some_and(|s| s.item.is_open())
+    }
+
+    /// What the player did in the training menu since the last take.
+    pub fn take_training_events(&mut self) -> Vec<TrainingEvent> {
+        self.training()
+            .map(TrainingMenu::take_events)
+            .unwrap_or_default()
+    }
+
+    /// The tween menu, when it loaded.
+    pub fn tween(&mut self) -> Option<&mut TweenMenu> {
+        self.tween.as_mut().map(|s| &mut s.item)
+    }
+
+    /// Whether the tween menu is up.
+    pub fn tween_open(&self) -> bool {
+        self.tween.as_ref().is_some_and(|s| s.item.is_open())
+    }
+
+    /// What the player did in the tween menu since the last take.
+    pub fn take_tween_events(&mut self) -> Vec<TweenEvent> {
+        self.tween().map(TweenMenu::take_events).unwrap_or_default()
     }
 
     /// The crafting menu, when it loaded.
@@ -589,6 +659,8 @@ impl UiLayer {
             status(BOOK_BAR, &self.book),
             status(STATS, &self.stats),
             status(LEVEL_UP, &self.level_up),
+            status(TRAINING, &self.training),
+            status(TWEEN, &self.tween),
         ]
         .into_iter()
         .flatten()
@@ -597,6 +669,13 @@ impl UiLayer {
 
     /// Whether a menu takes the keyboard and mouse from the game.
     pub fn wants_input(&self) -> bool {
+        self.wants_input_over_tween() || self.tween_open()
+    }
+
+    /// Whether a menu other than the tween menu takes the input: the
+    /// tween menu, which stands hidden while a menu it opened is up,
+    /// shows again once this is false.
+    pub fn wants_input_over_tween(&self) -> bool {
         self.message_open()
             || self.dialogue_open()
             || self.open_item_menu().is_some()
@@ -605,6 +684,7 @@ impl UiLayer {
             || self.crafting_open()
             || self.stats_open()
             || self.level_up_open()
+            || self.training_open()
     }
 
     /// Whether [`UiLayer::render`] draws the HUD: not while the
@@ -617,6 +697,8 @@ impl UiLayer {
             && !self.book_open()
             && !self.stats_open()
             && !self.level_up_open()
+            && !self.training_open()
+            && !self.tween_open()
     }
 
     /// `Debug.Notification` (logged without a HUD).
@@ -677,6 +759,10 @@ impl UiLayer {
             if let Some(m) = self.stats() {
                 m.key(key, down);
             }
+        } else if self.training_open() {
+            if let Some(m) = self.training() {
+                m.key(key, down);
+            }
         } else if self.book_open() {
             if let Some(b) = self.book.as_mut() {
                 b.item.key(key, down);
@@ -692,6 +778,10 @@ impl UiLayer {
         } else if let Some(kind) = self.open_item_menu() {
             if let Some(m) = self.item_menu(kind) {
                 m.key(key, down);
+            }
+        } else if self.tween_open() {
+            if let Some(t) = self.tween() {
+                t.key(key, down);
             }
         } else if let Some(d) = self.dialogue() {
             d.key(key, down);
@@ -715,6 +805,10 @@ impl UiLayer {
             if let Some(s) = self.stats() {
                 s.mouse(m);
             }
+        } else if self.training_open() {
+            if let Some(t) = self.training() {
+                t.mouse(m);
+            }
         } else if self.crafting_open() {
             if let Some(c) = self.crafting() {
                 c.mouse(m);
@@ -722,6 +816,10 @@ impl UiLayer {
         } else if let Some(kind) = self.open_item_menu() {
             if let Some(i) = self.item_menu(kind) {
                 i.mouse(m);
+            }
+        } else if self.tween_open() {
+            if let Some(t) = self.tween() {
+                t.mouse(m);
             }
         } else if let Some(d) = self.dialogue() {
             d.mouse(m);
@@ -759,6 +857,12 @@ impl UiLayer {
         }
         if let Some(l) = self.level_up() {
             l.menu_mut().resize(width, height);
+        }
+        if let Some(t) = self.training() {
+            t.menu_mut().resize(width, height);
+        }
+        if let Some(t) = self.tween() {
+            t.menu_mut().resize(width, height);
         }
     }
 
@@ -804,6 +908,12 @@ impl UiLayer {
         if let Some(l) = self.level_up() {
             l.update(dt);
         }
+        if let Some(t) = self.training() {
+            t.update(dt);
+        }
+        if let Some(t) = self.tween() {
+            t.update(dt);
+        }
         self.check_overruns();
         self.record(t.elapsed());
     }
@@ -833,8 +943,16 @@ impl UiLayer {
         }
         let skills = self.stats_open();
         let leveling = self.level_up_open();
+        let training = self.training_open();
+        let tween = self.tween_open();
+        if let Some(t) = self.tween() {
+            t.render();
+        }
         if let Some(s) = self.stats() {
             s.render();
+        }
+        if let Some(t) = self.training() {
+            t.render();
         }
         if let Some(l) = self.level_up() {
             l.render();
@@ -863,6 +981,8 @@ impl UiLayer {
                 talking,
                 skills,
                 leveling,
+                training,
+                tween,
                 message: open,
             };
             let menus: Vec<&UiTexture> = composite_order(shown)
@@ -880,6 +1000,8 @@ impl UiLayer {
                     Drawn::Dialogue => self.dialogue.as_ref().and_then(|s| s.texture.as_ref()),
                     Drawn::Stats => self.stats.as_ref().and_then(|s| s.texture.as_ref()),
                     Drawn::LevelUp => self.level_up.as_ref().and_then(|s| s.texture.as_ref()),
+                    Drawn::Training => self.training.as_ref().and_then(|s| s.texture.as_ref()),
+                    Drawn::Tween => self.tween.as_ref().and_then(|s| s.texture.as_ref()),
                     Drawn::Message => self.message.as_ref().and_then(|s| s.texture.as_ref()),
                 })
                 .collect();
@@ -1034,6 +1156,12 @@ impl UiLayer {
         let mut level_up = self.level_up.take();
         self.swap_if_stopped(&mut level_up, LEVEL_UP);
         self.level_up = level_up;
+        let mut training = self.training.take();
+        self.swap_if_stopped(&mut training, TRAINING);
+        self.training = training;
+        let mut tween = self.tween.take();
+        self.swap_if_stopped(&mut tween, TWEEN);
+        self.tween = tween;
     }
 
     /// [`UiLayer::check_overruns`] for one slot (taken out of the layer):
@@ -1107,6 +1235,8 @@ enum Drawn {
     Dialogue,
     Stats,
     LevelUp,
+    Training,
+    Tween,
     Message,
 }
 
@@ -1125,6 +1255,10 @@ struct Shown {
     skills: bool,
     /// The level-up menu.
     leveling: bool,
+    /// The training menu.
+    training: bool,
+    /// The tween menu.
+    tween: bool,
     message: bool,
 }
 
@@ -1133,9 +1267,10 @@ struct Shown {
 /// (in that priority) over the HUD, except that under the crafting menu
 /// the HUD, in its inventory mode, shows only the notifications and quest
 /// updates and goes over the menu, so what crafting tells the player is
-/// not hidden by it. An item menu hides the dialogue menu; the skills
-/// menu and the level-up menu (over it) come next; the message
-/// box is on top.
+/// not hidden by it. An item menu hides the dialogue menu; the tween menu
+/// comes next, then the skills menu and the training menu (the tween menu
+/// hides while the one it opened is up) and the level-up menu over them;
+/// the message box is on top.
 fn composite_order(s: Shown) -> Vec<Drawn> {
     let mut order = Vec::new();
     let hud_over = s.crafting && !s.picking;
@@ -1158,8 +1293,14 @@ fn composite_order(s: Shown) -> Vec<Drawn> {
     if s.talking && !s.items && !s.reading {
         order.push(Drawn::Dialogue);
     }
+    if s.tween {
+        order.push(Drawn::Tween);
+    }
     if s.skills {
         order.push(Drawn::Stats);
+    }
+    if s.training {
+        order.push(Drawn::Training);
     }
     if s.leveling {
         order.push(Drawn::LevelUp);
@@ -1289,6 +1430,23 @@ mod tests {
             ..Shown::default()
         };
         assert_eq!(composite_order(reading), [Drawn::Book]);
+        // The tween menu is under what it opens, and the HUD under both.
+        let tweening = Shown {
+            hud: true,
+            tween: true,
+            skills: true,
+            ..Shown::default()
+        };
+        assert_eq!(
+            composite_order(tweening),
+            [Drawn::Hud, Drawn::Tween, Drawn::Stats]
+        );
+        let training = Shown {
+            training: true,
+            message: true,
+            ..Shown::default()
+        };
+        assert_eq!(composite_order(training), [Drawn::Training, Drawn::Message]);
     }
 
     #[test]

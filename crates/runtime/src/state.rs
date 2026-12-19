@@ -269,6 +269,8 @@ pub(crate) struct State {
     pub(crate) anim: crate::anim_events::AnimEvents,
     /// Dialogue: what was said, and the definitions read so far.
     pub(crate) dialogue: crate::dialogue::Dialogue,
+    pub(crate) scenes: crate::scenes::Scenes,
+    pub(crate) ambient: crate::ambient::Ambient,
     /// `PlayerRef` and `Player`, in `Skyrim.esm`.
     pub player: GlobalFormId,
     pub player_base: GlobalFormId,
@@ -332,6 +334,9 @@ pub(crate) struct State {
     pub(crate) books: crate::books::BooksData,
     /// The player's level, experience and perk points (`progression.rs`).
     pub(crate) progression: crate::progression::ProgressionData,
+    /// Trainings taken, legendary skills and the training menu's requests
+    /// (`training.rs`).
+    pub(crate) training: crate::training::TrainingData,
     /// The leveling state the world holds for this game (see
     /// [`crate::level_hold`]).
     pub(crate) level_hold: crate::level_hold::LevelHold,
@@ -382,6 +387,8 @@ impl State {
             sounds: Default::default(),
             anim: Default::default(),
             dialogue: Default::default(),
+            scenes: Default::default(),
+            ambient: Default::default(),
             player,
             player_base,
             legacy_prefixes: None,
@@ -412,6 +419,7 @@ impl State {
             crafting: Default::default(),
             books: Default::default(),
             progression: Default::default(),
+            training: Default::default(),
             level_hold: Default::default(),
             weather: Default::default(),
         }
@@ -574,6 +582,7 @@ impl State {
         if let Some(stage) = def.start_up_stage() {
             self.set_stage(id, i32::from(stage));
         }
+        self.quest_scenes_start(id);
         true
     }
 
@@ -585,6 +594,7 @@ impl State {
         for a in self.aliases.iter_mut().filter(|a| a.quest == id) {
             a.filled = None;
         }
+        self.quest_scenes_stop(id);
     }
 
     /// `Quest.Reset`: stage, stages done, objectives and the completed and
@@ -1013,6 +1023,13 @@ impl State {
             self.world.leveling().set_clock(self.clock_game);
         }
         self.apply_cell_resets();
+        if !menu_mode {
+            self.update_scenes(if real.is_finite() {
+                real.clamp(0.0, 60.0) as f32
+            } else {
+                0.0
+            });
+        }
     }
 
     fn now(&self, game_time: bool) -> f64 {

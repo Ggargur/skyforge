@@ -1160,6 +1160,14 @@ fn progression_round_trips() {
     rt.set_player_level(8);
     rt.add_player_xp(30.0);
     rt.set_perk_points(4);
+    // Two trainings this level and a skill made legendary.
+    let me = rt.player();
+    rt.set_actor_value(me, "marksman", 15.0);
+    rt.add_item(me, bid(GOLD), 10_000);
+    rt.train(bid(ARCHERY_TRAINER_REF)).expect("trains");
+    rt.train(bid(ARCHERY_TRAINER_REF)).expect("trains");
+    rt.set_actor_value(me, "speechcraft", 100.0);
+    rt.make_legendary("speechcraft").expect("legendary");
     assert_eq!(world.reference_level(bid(MERCHANT_REF)), 8);
     let save = SaveGame {
         info: SaveInfo::default(),
@@ -1170,10 +1178,14 @@ fn progression_round_trips() {
     let bytes = sky_save::write(&save, world.load_order());
     let (back, _) = sky_save::read(&bytes, world.load_order()).expect("reads");
     assert_eq!(back.runtime.progression, save.runtime.progression);
+    assert_eq!(back.runtime.progression.trained, 2);
+    assert_eq!(back.runtime.progression.legendary[11], 1);
     let mut copy = fresh();
     assert_eq!(copy.player_level(), 1);
     copy.restore(&back.runtime);
     assert_eq!((copy.player_level(), copy.perk_points()), (8, 4));
+    assert_eq!(copy.trained_this_level(), 2);
+    assert_eq!(copy.legendary_count("speechcraft"), 1);
     copy.attach_leveling();
     assert_eq!(world.leveling().kept(bid(MERCHANT_REF)), Some(8));
 
@@ -1399,6 +1411,84 @@ fn a_say_waiting_for_its_line_goes_on_after_a_load() {
     copy.restore(&back.runtime);
     copy.run_ops(1000);
     assert!(matches!(copy.vm_mut().take_result(id), Some(Value::None)));
+}
+
+/// The scenes that play survive a save; a save from before the section
+/// loads with none playing, one with two of it is refused, and a scene of
+/// a plugin that is gone is dropped.
+#[test]
+fn playing_scenes_round_trip() {
+    use sky_runtime::scenes::{PlayingSnapshot, SceneSnapshot};
+    use sky_world::item_fixture::*;
+    let world = world_of(vec![("Items.esm", items_plugin())]);
+    let mut save = SaveGame::default();
+    let (a, b) = (iid(ROOM_NPC), iid(ROOM_CHEST));
+    let playing = |scene| PlayingSnapshot {
+        scene,
+        began: true,
+        phase: 2,
+        begun: false,
+        done: vec![0, 1],
+        timers: vec![(3, 1.5)],
+    };
+    save.runtime.scenes = SceneSnapshot {
+        playing: vec![playing(a.min(b)), playing(a.max(b))],
+    };
+    let bytes = sky_save::write(&save, world.load_order());
+    let (back, report) = sky_save::read(&bytes, world.load_order()).expect("reads");
+    assert_eq!(back.runtime.scenes, save.runtime.scenes);
+    assert_eq!(report.dropped_forms, 0);
+
+    let names = ["Items.esm"];
+    let old = sky_save::write_without(&save, &names, &[*b"SCNE"]);
+    let (back, report) = sky_save::read(&old, world.load_order()).expect("an older save");
+    assert_eq!(back.runtime.scenes, SceneSnapshot::default());
+    assert!(report.unknown_sections.is_empty());
+    let twice = sky_save::write_with_section_copies(&save, &names, &[(*b"SCNE", 2)]);
+    assert!(matches!(
+        sky_save::read(&twice, world.load_order()),
+        Err(sky_save::Error::Corrupt(_))
+    ));
+}
+
+/// Scenes of two plugins load in order when the plugins were reordered
+/// since the save.
+#[test]
+fn playing_scenes_of_reordered_plugins_load_sorted() {
+    use sky_runtime::scenes::{PlayingSnapshot, SceneSnapshot};
+    let playing = |scene| PlayingSnapshot {
+        scene,
+        began: true,
+        phase: 0,
+        begun: true,
+        done: Vec::new(),
+        timers: Vec::new(),
+    };
+    let mut save = SaveGame::default();
+    save.runtime.scenes = SceneSnapshot {
+        playing: vec![
+            playing(GlobalFormId::new(0, 0x800)),
+            playing(GlobalFormId::new(1, 0x800)),
+        ],
+    };
+    let bytes = sky_save::write_with_plugins(&save, &["A.esm", "B.esm"]);
+    let swapped = world_of(vec![
+        ("B.esm", tes4(1, 0, &[], None)),
+        ("A.esm", tes4(1, 0, &[], None)),
+    ]);
+    let (back, report) = sky_save::read(&bytes, swapped.load_order()).expect("reads");
+    let scenes: Vec<_> = back
+        .runtime
+        .scenes
+        .playing
+        .iter()
+        .map(|p| p.scene)
+        .collect();
+    assert_eq!(
+        scenes,
+        vec![GlobalFormId::new(0, 0x800), GlobalFormId::new(1, 0x800)]
+    );
+    assert_eq!(report.dropped_forms, 0);
 }
 
 /// Who the player bribed and intimidated survives a save; a save from

@@ -29,6 +29,7 @@ pub mod package;
 pub mod perk;
 pub mod quest;
 pub mod ranged;
+pub mod scene;
 pub mod shout;
 pub mod social;
 pub mod sound;
@@ -71,6 +72,8 @@ mod quest_tests;
 #[cfg(test)]
 mod ranged_tests;
 #[cfg(test)]
+mod scene_tests;
+#[cfg(test)]
 mod shout_tests;
 #[cfg(test)]
 mod social_tests;
@@ -110,6 +113,7 @@ pub use package::Pack;
 pub use perk::Perk;
 pub use quest::Qust;
 pub use ranged::{Ammo, Proj};
+pub use scene::Scen;
 pub use shout::{Addn, Arto, Dual, Efsh, Expl, Shou, Woop};
 pub use social::{Fact, Rela};
 pub use sound::{

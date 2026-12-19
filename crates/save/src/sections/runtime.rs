@@ -526,6 +526,8 @@ pub(crate) fn read_runtime(r: &mut Reader<'_>, vm: VmSnapshot) -> Result<Runtime
         pickpocket: Default::default(),
         // In `SPCH` ([`read_speech`]).
         speech: Default::default(),
+        // In `SCNE` ([`read_scenes`]).
+        scenes: Default::default(),
         // In `BOOK` ([`read_books`]).
         books: Default::default(),
         // In `PROG` ([`read_progression`]).

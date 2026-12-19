@@ -65,8 +65,8 @@ the description card. The movie draws none of the constellation: the
 game draws it in 3D behind the menu. Here the stars and their lines are
 drawn into the movie with the drawing API, flat. The perk names are the
 movie's own (`PerkNamesA`, `UpdatePerkText`). In the game the menu is
-under the tween menu's "Skills". There is no tween menu here, so
-**K** opens it.
+under the tween menu's "Skills" (**Tab**, [below](#the-tween-menu)) and
+also opens directly with **K** ("Quick Stats").
 
 - Left and right turn the ring. Up or Enter opens the faced skill's tree.
 - In a tree, the arrows move to the nearest star that way and Enter
@@ -79,6 +79,65 @@ under the tween menu's "Skills". There is no tween menu here, so
 
 Smoke runs use `--skills-at FRAME`, `--player-xp XP` (a level-up then
 waits) and `--player-level N`, with `--ui-key-at` for the keys.
+
+### Legendary skills
+
+A skill at 100 shows the movie's "Legendary" button in place of the perk
+count (`ShowLegendaryButtonHint`) and its card shows how many times it
+was made legendary. Space on the faced skill asks twice (the game
+settings `sLegendaryResetConfirm` and `sLegendaryResetSecondConfirm`,
+Yes or No each). On the second Yes the skill goes back to 15, every perk
+the player took in its tree is removed and each rank's perk point comes
+back, the skill's experience towards its next level starts again, and its
+legendary count goes up (at most 100). The player's level and experience
+are untouched. The count is saved (section `PROG`).
+`TODO(unverified)`: the level it goes back to (15): the game settings have
+no value for it.
+
+## Trainers
+
+A trainer is an actor whose class (`CLAS` `DATA`) names a skill it
+teaches and the most it takes the skill to (50, 75 or 90 for the vanilla
+Journeyman, Expert and Master classes). Its training topic's fragment runs
+`Game.ShowTrainingMenu` on it (the topic is already behind
+`GetOffersServicesNow`, [Dialogue](dialogue.md#service-topics)), which
+opens `trainingmenu.swf` (`sky_ui::training_menu`): the skill, the
+trainer's rank, the player's way to the next level, the trainings taken
+this level out of the allowed, the cost and the player's gold. E, Enter
+or Space train and Escape or Tab leave.
+
+A training takes the gold and raises the skill by one level, which counts
+for the player's level like any other skill-up. It is refused (with the
+game settings' texts `sCanNotTrainHigher`, `sCanNotTrainAnymore`,
+`sInsufficientGoldToTrain`) at the trainer's most or at 100, after
+`iTrainingNumAllowedPerLevel` (5 without the setting) at this level, or
+without the gold. Each training adds one to the misc stat "Training
+Sessions". The count goes back to 0 at each
+level-up and is saved (section `PROG`). `--train-with FORM_ID` opens the
+menu with a placed trainer for smoke runs (`--give Gold001:500` gives the
+gold).
+
+The cost is `fTrainingMultCost` (10) times the skill's current level,
+plus 50, times 1 up to level 50, `iTrainingExpertCost` (3) above 50 and
+`iTrainingMasterCost` (5) above 75: 10, 30 or 50 times the level plus 50
+(UESP "Skyrim:Trainers": 20 to 50 costs 250 + 260 + ... + 540, Faendal at
+15 asks 200). `TODO(unverified)`: the 50 added is a constant here (no
+setting names it), that the cost follows the skill and not the trainer,
+and the rank names (Apprentice to 25, Journeyman to 50, Expert to 75,
+Master above).
+Gold goes to no one: the trainer's own gold does not grow (#235).
+
+## The tween menu
+
+**Tab** opens `tweenmenu.swf` (`sky_ui::tween_menu`): Skills above, Magic
+to the left, Items to the right and Map below, with the level and its
+meter and the date over a bar below. The arrows pick an entry and Enter
+opens it; Escape or Tab close the menu. Skills and Items open their menus
+over it (it stands hidden and shows again when they close). Magic and Map
+are not done: choosing them leaves the menu up. The date counts from the
+start the `GameDay`, `GameMonth` and `GameYear` globals name (the 17th
+of Last Seed, 4E 201 in Skyrim.esm; `TODO(unverified)`: its weekday
+Morndas and the text's order).
 
 ## Leveled things
 
@@ -192,14 +251,12 @@ the player's Smithing skill and perks (Fine to Legendary), per hand; see
 
 Tracked on #200:
 
-- Trainers: the training menu, its costs (`fTrainingMultCost`,
-  `iTrainingExpertCost`, `iTrainingMasterCost`) and the five trainings
-  per level.
+- The tween menu's Magic and Map entries (those menus are not done).
 - What a cell reset leaves out (#224): references in a worldspace's
   persistent cell, and the open rules for resetting a zone, for a cleared
   location and for where the level modifier applies.
-- Legendary skills, the 3D constellation, the sky's camera, and the
-  perk star textures.
+- The 3D constellation, the skills menu's mouse, the sky's camera, and
+  the perk star textures.
 - Experience for Alteration, Illusion and Conjuration spells with no
   target is given like any other spell; UESP notes some exceptions
   (`TODO(unverified)` in `sky_runtime::magic`).

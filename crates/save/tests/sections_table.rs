@@ -14,7 +14,7 @@ const PLUGINS: [&str; 1] = ["Test.esm"];
 
 /// The optional sections as they were listed, in order, before the table
 /// existed, with the versions they were written at.
-const EXPECTED: [([u8; 4], u32); 20] = [
+const EXPECTED: [([u8; 4], u32); 21] = [
     (*b"AVAL", 2),
     (*b"DLOG", 1),
     (*b"SKY_", 1),
@@ -34,6 +34,7 @@ const EXPECTED: [([u8; 4], u32); 20] = [
     (*b"PROG", 1),
     (*b"RSET", 1),
     (*b"SPCH", 1),
+    (*b"SCNE", 1),
     (*b"SUMN", 1),
 ];
 
@@ -272,6 +273,17 @@ fn full_save() -> SaveGame {
         bribed: vec![f(2), f(3)],
         intimidated: vec![f(3)],
     };
+    // `SCNE`
+    rt.scenes = sky_runtime::scenes::SceneSnapshot {
+        playing: vec![sky_runtime::scenes::PlayingSnapshot {
+            scene: f(50),
+            began: true,
+            phase: 1,
+            begun: true,
+            done: vec![0, 2],
+            timers: vec![(1, 2.5)],
+        }],
+    };
     // `CRFT`
     rt.crafting = CraftingSnapshot {
         known_effects: vec![(f(40), 0b0101)],
@@ -314,6 +326,13 @@ fn full_save() -> SaveGame {
         xp: 12.5,
         perk_points: 2,
         locks,
+        trained: 3,
+        legendary: {
+            let mut l = [0u8; 18];
+            l[0] = 1;
+            l[17] = 2;
+            l
+        },
     };
     // `RSET`
     rt.resets = sky_runtime::cell_resets::ResetSnapshot {
@@ -405,7 +424,7 @@ fn the_full_save_reads_back_whole() {
 }
 
 /// (header length, header fingerprint, body length, body fingerprint)
-const GOLDEN: (usize, u64, usize, u64) = (76, 0x8df3_55d0_7578_60a8, 1030, 0xe76a_0f0a_4d30_37b1);
+const GOLDEN: (usize, u64, usize, u64) = (76, 0x8df3_55d0_7578_60a8, 1059, 0xf71b_3b95_62d8_814e);
 
 // --------------------------------------------------- the table itself
 

@@ -394,6 +394,15 @@ struct Args {
     /// smoke runs).
     #[arg(long, value_parser = parse_hex)]
     barter_with: Option<u32>,
+    /// Open the training menu with this trainer (a placed actor whose
+    /// class teaches a skill; `--give Gold001:500` gives gold) once the
+    /// scripts and menus are up: its form id in hex, as `--talk-to` (for
+    /// smoke runs and screenshots).
+    #[arg(long, value_parser = parse_hex)]
+    train_with: Option<u32>,
+    /// Open the tween menu (Tab) at this presented frame (for smoke runs).
+    #[arg(long)]
+    tween_at: Option<u64>,
     /// Activate this locked door or container once the scripts and menus
     /// are up (its key, or the lockpicking menu; `--give Lockpick:5`
     /// gives picks): its form id in hex, as `--talk-to` (for smoke runs).
@@ -1358,6 +1367,8 @@ fn main() -> Result<()> {
             .then_some((args.player_level, args.player_xp)),
         open_container: args.open_container.map(form_id),
         barter_with: args.barter_with.map(form_id),
+        train_with: args.train_with.map(form_id),
+        tween_at: args.tween_at,
         pickpocket: args.pickpocket.map(form_id),
         lockpick: args.lockpick.map(form_id),
         craft: args.craft.map(form_id),

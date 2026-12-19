@@ -154,6 +154,7 @@ impl<A: AudioOut> Session<A> {
                 a.request.text,
                 a.request.buttons[a.button.min(a.request.buttons.len() - 1)]
             );
+            self.answers.push(a);
         }
         if ui.wants_input() {
             // Movement keys and a mouse button held when the menu

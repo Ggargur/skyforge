@@ -53,6 +53,7 @@ mod progression;
 mod ragdolls;
 mod resets;
 mod runtime;
+mod scenes;
 mod shouts;
 mod sounds;
 mod speech;
@@ -80,7 +81,7 @@ pub(crate) struct SavedSection {
 
 /// The optional sections, in the order they are written and read (each
 /// after `RUNT`). Older builds skip the ones they do not know.
-pub(crate) const OPTIONAL: [SavedSection; 20] = [
+pub(crate) const OPTIONAL: [SavedSection; 21] = [
     // Version 2 added the actors held down and the protected bases.
     SavedSection {
         tag: *b"AVAL",
@@ -196,6 +197,12 @@ pub(crate) const OPTIONAL: [SavedSection; 20] = [
         version: 1,
         write: speech::write,
         read: speech::read,
+    },
+    SavedSection {
+        tag: *b"SCNE",
+        version: 1,
+        write: scenes::write,
+        read: scenes::read,
     },
     SavedSection {
         tag: *b"SUMN",
