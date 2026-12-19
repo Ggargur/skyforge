@@ -41,12 +41,14 @@
 //! The data of the event stays with the quest while it runs, for
 //! `GetEventData` in its conditions.
 //!
-//! TODO(unverified): the unit of the hours until reset (the CK shows the
-//! stored number divided by 24 and calls it hours; it is taken as game
-//! hours); `XNAM` is the maximum of running quests when it is not 0 (the
-//! flag that turns it on is not known); the numbers of the `GetEventData`
-//! functions beyond what the masters combine ([`sky_conditions`]).
+//! The hours until reset are stored as the Creation Kit's hours times 24
+//! (the masters hold 576 for the town scene quests the CK shows as 24);
+//! they are divided by 24 and compared with the game clock in hours.
 //!
+//! TODO(unverified): the `O1` event member (42 `SCEN` and 5 `QUST`
+//! conditions of the masters read it; it is neither stored nor read);
+//! `XNAM` is the maximum of running quests when it is not 0 (the flag that
+//! turns it on is not known); //!
 //! # Actor dialogue
 //!
 //! The `ADIA` event ("an NPC initiates a random conversation with another
@@ -77,8 +79,11 @@ use sky_records::story::{StoryNode, StoryNodeKind};
 use crate::ambient::{Mood, Nearby};
 use crate::state::State;
 
-/// Nodes processed for one event at most (guards a hostile tree).
+/// Nodes processed and quest starts tried for one event at most (guards a
+/// hostile tree).
 const MAX_NODES: usize = 4096;
+/// The stored reset time of a quest is the Creation Kit's hours times this.
+const RESET_UNITS_PER_HOUR: f32 = 24.0;
 /// Deepest tree followed.
 const MAX_DEPTH: usize = 32;
 /// Quests started by one event at most.
@@ -241,7 +246,7 @@ impl StoryTree {
                                 Some(QuestEntry {
                                     quest: res(q.quest?)?,
                                     reset_hours: if q.reset_hours.is_finite() {
-                                        q.reset_hours.max(0.0)
+                                        q.reset_hours.max(0.0) / RESET_UNITS_PER_HOUR
                                     } else {
                                         0.0
                                     },
@@ -437,7 +442,7 @@ impl State {
             return false;
         }
         if node.kind == StoryNodeKind::Quest {
-            return self.story_quest_node(id, node, started);
+            return self.story_quest_node(id, node, budget, started);
         }
         let mut kids = node.children.clone();
         if node.random() {
@@ -460,6 +465,7 @@ impl State {
         &mut self,
         id: GlobalFormId,
         node: &Node,
+        budget: &mut usize,
         started: &mut Vec<GlobalFormId>,
     ) -> bool {
         let running = |st: &State, q: GlobalFormId| st.quests.get(&q).is_some_and(|s| s.running);
@@ -495,10 +501,20 @@ impl State {
             }
             for &i in &order {
                 let q = &node.quests[i];
-                if count >= want || limit(running_now) || started.len() >= MAX_STARTED {
+                if count >= want
+                    || limit(running_now)
+                    || started.len() >= MAX_STARTED
+                    || *budget == 0
+                {
                     break;
                 }
-                if skip.contains(&q.quest) || !self.story_start(q) {
+                if skip.contains(&q.quest) {
+                    continue;
+                }
+                // Every attempt to start a quest counts against the
+                // event's budget, as a node does.
+                *budget -= 1;
+                if !self.story_start(q) {
                     continue;
                 }
                 started.push(q.quest);
@@ -549,6 +565,10 @@ impl State {
     /// looking at its nodes): its aliases fill from the event and the
     /// quest keeps it while it runs. False when it does not start.
     pub fn start_quest_with_event(&mut self, quest: GlobalFormId, event: &StoryEvent) -> bool {
+        // A quest that already runs keeps the event it started with.
+        if self.quests.get(&quest).is_some_and(|s| s.running) {
+            return true;
+        }
         let outer = self.story.current.replace(event.clone());
         // The scenes of the quest read the event when it starts.
         self.story.events.insert(quest, event.clone());

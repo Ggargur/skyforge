@@ -52,7 +52,8 @@ pub struct StoryQuest<'a> {
     pub quest: Option<FormRef>,
     /// `FNAM`.
     pub flags: u32,
-    /// `RNAM`: hours until the quest may start again (0: no limit).
+    /// `RNAM`: the time until the quest may start again (0: no limit), as
+    /// stored: the Creation Kit's hours times 24.
     pub reset_hours: f32,
     /// The quest's own conditions.
     pub conditions: Vec<Condition<'a>>,

@@ -526,7 +526,8 @@ fn max_concurrent_stops_a_node_that_has_that_many_running() {
 
 #[test]
 fn hours_until_reset_keep_a_quest_from_starting_again_too_soon() {
-    let tree = quests_node(&[(Q_ONE, 24.0)]);
+    // Stored as the Creation Kit's hours times 24: 576 is 24 hours.
+    let tree = quests_node(&[(Q_ONE, 576.0)]);
     let mut rt = fresh(&tree);
     assert_eq!(rt.send_story_event(chat(A, B)), [own(Q_ONE)]);
     rt.stop_quest(own(Q_ONE));
@@ -536,6 +537,30 @@ fn hours_until_reset_keep_a_quest_from_starting_again_too_soon() {
     assert!(rt.send_story_event(chat(A, B)).is_empty());
     rt.advance_time(Duration::from_secs(1), false, 1.5);
     assert_eq!(rt.send_story_event(chat(A, B)), [own(Q_ONE)]);
+}
+
+#[test]
+fn a_node_of_quests_that_never_start_does_not_outlast_the_budget() {
+    // The attempts count like nodes: with 4095 quests that cannot fill
+    // before it, the last of the 4096 read is out of budget.
+    let mut quests = vec![(Q_WRONG_KIND, 0.0); 4095];
+    quests.push((Q_ONE, 0.0));
+    let tree = quests_node(&quests);
+    let mut rt = fresh(&tree);
+    assert!(rt.send_story_event(chat(A, B)).is_empty());
+    // With room to spare it does start.
+    quests.drain(..4000);
+    let mut rt = fresh(&quests_node(&quests));
+    assert_eq!(rt.send_story_event(chat(A, B)), [own(Q_ONE)]);
+}
+
+#[test]
+fn a_quest_that_already_runs_keeps_the_event_it_started_with() {
+    let mut rt = fresh(&[]);
+    assert!(rt.start_quest_with_event(own(Q_ANY), &chat(A, B)));
+    assert!(rt.start_quest_with_event(own(Q_ANY), &chat(B, A)));
+    let e = rt.quest_story_event(own(Q_ANY)).expect("event");
+    assert_eq!(e.refs, [Some(own(A)), Some(own(B))]);
 }
 
 #[test]
@@ -671,6 +696,43 @@ fn send_story_event_from_a_script_reaches_the_script_event_nodes() {
     assert_eq!(rt.alias_ref(own(Q_SCRIPT), 0), Some(own(A)));
     let e = rt.quest_story_event(own(Q_SCRIPT)).expect("event");
     assert_eq!((e.kind, e.keyword), (EVENT_SCRIPT, Some(own(KW))));
+}
+
+#[test]
+fn send_story_event_and_wait_says_whether_a_quest_started() {
+    let kw_cond = ctda(EQ, 1.0, GET_EVENT_DATA, 0x314B << 16, KW);
+    let tree = vec![smqn(
+        N0,
+        SCRIPT_ROOT,
+        0,
+        &[kw_cond],
+        0,
+        0,
+        0,
+        &[(Q_SCRIPT, 0.0)],
+    )];
+    let mut rt = fresh(&tree);
+    let obj = |id: u32, class: &str| ObjRef::new(form_handle(own(id)), class);
+    let args = || {
+        vec![
+            Value::None,
+            Value::Object(obj(A, "ObjectReference")),
+            Value::None,
+            Value::Int(0),
+            Value::Int(0),
+        ]
+    };
+    let other = call(
+        &mut rt,
+        obj(OTHER_KW, "Keyword"),
+        "SendStoryEventAndWait",
+        args(),
+    );
+    assert!(matches!(other, Value::Bool(false)), "{other:?}");
+    assert!(!running(&rt, Q_SCRIPT));
+    let hit = call(&mut rt, obj(KW, "Keyword"), "SendStoryEventAndWait", args());
+    assert!(matches!(hit, Value::Bool(true)), "{hit:?}");
+    assert!(running(&rt, Q_SCRIPT));
 }
 
 // -------------------------------------------------------------- social

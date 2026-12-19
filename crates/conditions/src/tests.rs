@@ -1414,11 +1414,14 @@ fn get_event_data_tests_the_member_by_its_function() {
     assert!(!eval(&mut m, None, &[get(0, R1, g(0x999), 1.0)]));
     assert!(eval(&mut m, None, &[get(0, L1, loc, 1.0)]));
     assert!(eval(&mut m, None, &[get(0, R2, a1, 0.0)]), "no such member");
-    // HasKeyword on a form, GetValue on a number, IsInList.
-    assert!(eval(&mut m, None, &[get(1, F1, kw, 1.0)]));
+    // IsInList (1) on a reference, GetValue (2) on a number, HasKeyword (3)
+    // on a form.
+    assert!(eval(&mut m, None, &[get(3, F1, kw, 1.0)]));
+    assert!(!eval(&mut m, None, &[get(1, F1, kw, 1.0)]));
     assert!(eval(&mut m, None, &[get(2, V1, g(0), 7.0)]));
-    assert!(eval(&mut m, None, &[get(3, R1, list, 1.0)]));
-    assert!(!eval(&mut m, None, &[get(3, L1, list, 1.0)]));
+    assert!(eval(&mut m, None, &[get(1, R1, list, 1.0)]));
+    assert!(!eval(&mut m, None, &[get(1, L1, list, 1.0)]));
+    assert!(!eval(&mut m, None, &[get(3, R1, list, 1.0)]));
     // No event at all: every one of them is false or zero.
     let mut none = Mock::default();
     assert!(eval(

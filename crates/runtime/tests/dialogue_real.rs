@@ -987,7 +987,7 @@ fn two_actors_talking_in_the_bannered_mare_start_a_scene() {
             .all(|q| q.starts_with("Dialogue") || q.contains("Scene")),
         "{ran:?}"
     );
-    // Hulda and a guard of Riverwood's tree do not match any scene quest
+    // Alvor and Hulda (Riverwood and Whiterun) do not match any scene quest
     // of Whiterun; nothing of that node starts.
     let alvor = g.actor("Alvor");
     let mut far = e.clone();

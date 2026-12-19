@@ -194,12 +194,17 @@ see [saves](saves.md)).
 
 Sources: the Creation Kit wiki (Story Manager, SM Event Node, Scenes, Actor Dialogue Event) and
 UESP (`SMEN`, `SMBN`, `SMQN`). Not verified (`TODO(unverified)` in the code): the numbers of
-the functions `GetIsID` .. `IsInList` read by the node conditions, the `XNAM` field, the unit
-of the reset time, other event senders (`CLOC` on moving to a new location), and which
-conditions are checked again after the start.
+the `O1` event member (read by 42 scene and 5 quest conditions), the `XNAM` field, other event
+senders (`CLOC` on moving to a new location), and which conditions are checked again after the
+start. The `GetEventData` function numbers follow the masters (1 is only used with a form list,
+3 only with a keyword) and the editor's order: `GetIsID`, `IsInList`, `GetValue`, `HasKeyword`.
+The reset time is stored as the editor's hours times 24 (576 is the 24 hours of the town scene
+quests).
 
-Measured on the real masters (the ignored test `dialogue_real`): of the 86 Whiterun and
-Riverwood scene quests, 11 started on a new game before; with the manager and the actors their
+Measured on the real masters (the ignored test `dialogue_real`; the pairs of actors are picked by
+hand and the quests started with `start_quest_with_event`, not found by walking the manager's
+tree): of the 86 Whiterun and
+Riverwood scene quests, 11 started on a new game before; with the actors their
 conditions name, 61 start and 28 scenes run to their end. The other 25 are held by the
 reservations of running quests (`MQReserved` holds Alvor, Sigrid, Hod and Gerdur, as in the
 original); with those quests stopped, 79 of 86 start and 44 scenes run to their end. Seven stay

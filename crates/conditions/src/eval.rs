@@ -889,10 +889,10 @@ fn function(
         // GetEventData: parameter 1 is the event function in its low
         // 16 bits and the member in the next two bytes; parameter 2 the
         // form the function needs. The order of the functions is read
-        // off the data: GetIsID, HasKeyword (on `F1`) and GetValue (on
-        // `V1`, `V2`) are the ones the masters use with those members.
-        // TODO(unverified): the numbers of the functions the masters do
-        // not combine that way.
+        // off the data and matches the order of the editor's enum:
+        // GetIsID (0), IsInList (1, only ever used with a form list),
+        // GetValue (2, on `V1`, `V2`) and HasKeyword (3, only ever used
+        // with a keyword).
         576 => {
             let raw = number(p1) as u32;
             let member = event_member((raw >> 16) as i32);
@@ -903,14 +903,14 @@ fn function(
                     _ => false,
                 }),
                 1 => b(match (m, form(p2)) {
-                    (Some(m), Some(k)) => q.has_keyword(m, k),
+                    (Some(m), Some(list)) => q.form_list(list).is_some_and(|l| {
+                        l.contains(&m) || q.base_object(m).is_some_and(|b| l.contains(&b))
+                    }),
                     _ => false,
                 }),
                 2 => q.event_value(member).unwrap_or(0.0),
                 3 => b(match (m, form(p2)) {
-                    (Some(m), Some(list)) => q.form_list(list).is_some_and(|l| {
-                        l.contains(&m) || q.base_object(m).is_some_and(|b| l.contains(&b))
-                    }),
+                    (Some(m), Some(k)) => q.has_keyword(m, k),
                     _ => false,
                 }),
                 _ => return None,

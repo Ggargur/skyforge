@@ -318,7 +318,9 @@
 //!   registered, so an alias script's registration fires on that alias
 //!   script only and a reference script's on that reference script only.
 //! - `Keyword.SendStoryEvent` is logged as [`Message::StoryEvent`], sent to
-//!   the story manager ([`story`]) and returns false.
+//!   the story manager ([`story`]) and returns false;
+//!   `SendStoryEventAndWait` does the same and returns whether a quest
+//!   started.
 //! - `RegisterForSleep`, `RegisterForTrackedStatsEvent` and
 //!   `AddInventoryEventFilter` are only stored per script instance (the
 //!   script that made the call, like update registrations); the events

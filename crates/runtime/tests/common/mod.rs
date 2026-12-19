@@ -454,6 +454,19 @@ fn nat(ret: &str, params: &[(&str, &str)]) -> Func {
     Func::new(ret).params(params).native()
 }
 
+fn story_event_native() -> Func {
+    nat(
+        "Bool",
+        &[
+            ("l", "Location"),
+            ("a", "ObjectReference"),
+            ("c", "ObjectReference"),
+            ("i", "Int"),
+            ("j", "Int"),
+        ],
+    )
+}
+
 pub fn trace(text: &str) -> String {
     format!("CallStatic Debug Trace ::NoneVar \"{text}\" 0")
 }
@@ -491,20 +504,10 @@ pub fn library() -> Vec<Script> {
                 nat("None", &[("r", "ObjectReference"), ("e", "String")]),
             )
             .func("", "RegisterForTrackedStatsEvent", nat("None", &[])),
-        Script::new("Keyword").extends("Form").func(
-            "",
-            "SendStoryEvent",
-            nat(
-                "Bool",
-                &[
-                    ("l", "Location"),
-                    ("a", "ObjectReference"),
-                    ("c", "ObjectReference"),
-                    i,
-                    ("j", "Int"),
-                ],
-            ),
-        ),
+        Script::new("Keyword")
+            .extends("Form")
+            .func("", "SendStoryEvent", story_event_native())
+            .func("", "SendStoryEventAndWait", story_event_native()),
         Script::new("Location")
             .extends("Form")
             .func("", "SetKeywordData", nat("None", &[("k", "Keyword"), f]))
