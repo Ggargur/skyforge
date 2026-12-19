@@ -99,8 +99,30 @@ pub const LAIR_BOX: u32 = 0xA45;
 pub const LAIR_PINNED: u32 = 0xA46;
 /// [`LAIR`]: a [`BANDIT_LOOTED`] placed dead.
 pub const LAIR_CORPSE: u32 = 0xA47;
+/// [`LAIR`]: a [`BANDIT_LOOTED`] in the cell's persistent group (record
+/// flag persistent).
+pub const LAIR_GUARD: u32 = 0xA48;
 /// Where the lair's actors are placed.
 pub const LAIR_AT: [f32; 3] = [10.0, 20.0, 30.0];
+
+/// The wilds: a worldspace, its persistent cell and two grid cells.
+pub const WILDS: u32 = 0x910;
+pub const WILDS_PERSISTENT: u32 = 0x911;
+/// Grid (0, 0), in [`ZONE_OPEN`].
+pub const WILDS_HOME: u32 = 0x912;
+pub const WILDS_HOME_GRID: (i32, i32) = (0, 0);
+/// Grid (1, 0), in [`ZONE_NEVER`].
+pub const WILDS_WARD: u32 = 0x913;
+pub const WILDS_WARD_GRID: (i32, i32) = (1, 0);
+/// A persistent [`BANDIT_LOOTED`] of the persistent cell standing in
+/// [`WILDS_HOME`].
+pub const WILDS_WOLF: u32 = 0xA50;
+/// The same, standing in [`WILDS_WARD`].
+pub const WILDS_STELE: u32 = 0xA51;
+/// The same, in a grid no cell is defined for (grid (9, 9)).
+pub const WILDS_LOST: u32 = 0xA52;
+/// A [`BANDIT_LOOTED`] of [`WILDS_HOME`] itself (not persistent).
+pub const WILDS_CAMPER: u32 = 0xA53;
 
 /// `ACBS` flags: respawn, essential, unique.
 pub const ACBS_RESPAWN: u32 = 0x08;
@@ -146,6 +168,16 @@ fn at(p: [f32; 3]) -> Vec<u8> {
         .collect()
 }
 
+/// Record flag: persistent reference.
+const PERSISTENT: u32 = 0x400;
+
+/// A placed actor of `base` at `position`, with record `flags`.
+fn actor_at(id: u32, base: u32, flags: u32, position: [f32; 3]) -> Vec<u8> {
+    let mut b = sub(b"NAME", &base.to_le_bytes());
+    b.extend(sub(b"DATA", &at(position)));
+    record(b"ACHR", flags, id, &b)
+}
+
 fn placed_container(id: u32, base: u32) -> Vec<u8> {
     let mut b = sub(b"NAME", &base.to_le_bytes());
     b.extend(sub(b"DATA", &at(LAIR_AT)));
@@ -161,14 +193,69 @@ fn xlcm(modifier: u32) -> Vec<u8> {
 }
 
 fn cell(id: u32, edid: &str, zone: Option<u32>, refs: &[u8]) -> Vec<u8> {
+    cell_with(id, edid, zone, &[], refs)
+}
+
+/// An interior cell with `persistent` references in its persistent
+/// group and `refs` in its temporary one.
+fn cell_with(id: u32, edid: &str, zone: Option<u32>, persistent: &[u8], refs: &[u8]) -> Vec<u8> {
     let mut body = [sub(b"EDID", &zstr(edid)), sub(b"DATA", &[1, 0])].concat();
     if let Some(z) = zone {
         body.extend(xezn(z));
     }
     let mut v = record(b"CELL", 0, id, &body);
     let label = id.to_le_bytes();
-    v.extend(group(label, 6, &group(label, 9, refs)));
+    let mut children = Vec::new();
+    if !persistent.is_empty() {
+        children.extend(group(label, 8, persistent));
+    }
+    children.extend(group(label, 9, refs));
+    v.extend(group(label, 6, &children));
     v
+}
+
+/// The wilds: [`WILDS`] with its persistent cell and two grid cells.
+fn wilds() -> Vec<u8> {
+    let wrld = record(b"WRLD", 0, WILDS, &sub(b"EDID", &zstr("Wilds")));
+    let mut children = record(b"CELL", PERSISTENT, WILDS_PERSISTENT, &[]);
+    let label = WILDS_PERSISTENT.to_le_bytes();
+    let standing = [
+        actor_at(WILDS_WOLF, BANDIT_LOOTED, PERSISTENT, LAIR_AT),
+        actor_at(WILDS_STELE, BANDIT_LOOTED, PERSISTENT, [5000.0, 10.0, 0.0]),
+        actor_at(
+            WILDS_LOST,
+            BANDIT_LOOTED,
+            PERSISTENT,
+            [9.5 * 4096.0, 9.5 * 4096.0, 0.0],
+        ),
+    ]
+    .concat();
+    children.extend(group(label, 6, &group(label, 8, &standing)));
+    let grid = |id: u32, (x, y): (i32, i32), zone: u32, refs: &[u8]| {
+        let mut xclc = x.to_le_bytes().to_vec();
+        xclc.extend(y.to_le_bytes());
+        xclc.extend(0u32.to_le_bytes());
+        let mut c = record(b"CELL", 0, id, &[sub(b"XCLC", &xclc), xezn(zone)].concat());
+        if !refs.is_empty() {
+            let label = id.to_le_bytes();
+            c.extend(group(label, 6, &group(label, 9, refs)));
+        }
+        c
+    };
+    let cells = [
+        grid(
+            WILDS_HOME,
+            WILDS_HOME_GRID,
+            ZONE_OPEN,
+            &actor_at(WILDS_CAMPER, BANDIT_LOOTED, 0, [20.0, 20.0, 0.0]),
+        ),
+        grid(WILDS_WARD, WILDS_WARD_GRID, ZONE_NEVER, &[]),
+    ]
+    .concat();
+    children.extend(group([0; 4], 4, &group([0; 4], 5, &cells)));
+    let mut w = wrld;
+    w.extend(group(WILDS.to_le_bytes(), 1, &children));
+    group(*b"WRLD", 0, &w)
 }
 
 /// `Leveling.esm`'s bytes.
@@ -402,10 +489,11 @@ pub fn leveling_plugin() -> Vec<u8> {
         cell(CAVE, "Cave", Some(ZONE_OPEN), &cave),
         cell(CRYPT, "Crypt", Some(ZONE_OPEN), &actor(CRYPT_GHOUL, &[])),
         cell(SHRINE, "Shrine", Some(ZONE_NEVER), &actor(SHRINE_MONK, &[])),
-        cell(
+        cell_with(
             LAIR,
             "Lair",
             Some(ZONE_OPEN),
+            &actor_of(LAIR_GUARD, BANDIT_LOOTED, PERSISTENT, &[]),
             &[
                 actor_of(LAIR_BANDIT, BANDIT_LOOTED, 0, &[]),
                 actor_of(LAIR_BOSS, BANDIT_BOSS, 0, &[]),
@@ -434,6 +522,7 @@ pub fn leveling_plugin() -> Vec<u8> {
     .concat();
     let subblock = group(0i32.to_le_bytes(), 3, &cells);
     f.extend(group(*b"CELL", 0, &group(0i32.to_le_bytes(), 2, &subblock)));
+    f.extend(wilds());
     f
 }
 

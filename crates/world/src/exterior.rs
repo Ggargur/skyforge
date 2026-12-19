@@ -256,7 +256,10 @@ impl World<'_> {
 
     /// Persistent references of `world`, by the grid cell their (winning)
     /// position falls in. Built once per worldspace.
-    fn persistent_by_grid(&self, world: GlobalFormId) -> &HashMap<(i32, i32), Vec<GlobalFormId>> {
+    pub(crate) fn persistent_by_grid(
+        &self,
+        world: GlobalFormId,
+    ) -> &HashMap<(i32, i32), Vec<GlobalFormId>> {
         static EMPTY: std::sync::OnceLock<HashMap<(i32, i32), Vec<GlobalFormId>>> =
             std::sync::OnceLock::new();
         let Some(p) = self.persistent.get(&world) else {
