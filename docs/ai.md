@@ -195,8 +195,10 @@ In the viewer the AI costs 0.1 to 0.3 ms a frame.
 
 ## Not done
 
-Door open and close animation, ownership, and procedure details (#84).
-Furniture and navigation follow-ups (keys for locked doors, the entry side by
+Packages that lock doors at their start or end, hours (shops closing,
+trespass at night), and NPCs that honour who owns a bed or a chair. Door
+swinging is in [Load doors](load-doors.md#door-swing) and the player's side
+of ownership in [Items](items.md#theft). Furniture and navigation follow-ups (keys for locked doors, the entry side by
 approach, enter and exit root motion, the stair controller) are in #147.
 
 ## Tests

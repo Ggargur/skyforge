@@ -112,6 +112,23 @@ containers and saves. A theft goes to the crime system
 The bounty follows the faction's crime gold for theft. Nobody saw it: no
 crime. Taking from a body is never theft.
 
+The crosshair says so before the player takes it: what is someone else's
+shows its prompt in red, and an item, flora or the like says "Steal"
+(the game's `sSteal`) where it said "Take". Over a container, a bed and
+other furniture the prompt is red and keeps its own verb. Unverified: the
+shade of red, and "Steal" as the verb for containers and beds (the game
+may use `sStealFrom`).
+
+Scripts can change a reference's owner: `SetActorOwner` and
+`SetFactionOwner` give it (a rented room's bed goes to the player), and
+`GetActorOwner` and `GetFactionOwner` return the reference's own owner. A
+script's owner outranks the record's and the cell's, and is saved.
+
+Lying down on a bed that is someone else's is trespassing (5 gold with the
+owner's crime faction, UESP "Skyrim:Crime") when a witness sees it, judged
+once as the player lies down. Sitting on a chair is not. Unverified: the
+owner asking the player to get out first, as for a locked room.
+
 ## Lockpicking
 
 A door or container with a lock (`XLOC`: level, key, flags) is locked until
@@ -364,6 +381,10 @@ stolen items and what each hand holds, the containers already filled,
 the roll seed, the held references and the dropped stacks
 ([Saves](saves.md)).
 Section `BOOK` (version 1) holds the books the player has read.
+Section `OWNR` (version 1) holds the owners scripts gave references and the
+faction rank, by reference. A save without it has the owners the records
+give; one with it loads in a build that does not know the section (it is
+skipped).
 
 ## Not done
 

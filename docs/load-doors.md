@@ -61,9 +61,34 @@ resident:
 The viewer logs the time from E to the swap and to the first destination
 frame.
 
+## Door swing
+
+A door that is not a load door swings. Every vanilla door model has a
+`NiControllerManager` with the sequences `Open` and `Close` (clamped, about
+0.8 s and 1.1 s for `wrdoor02.nif`, one `NiTransformController` per moving
+node). When the runtime changes a door's open state (the activate key, a
+script's `SetOpen`), the host asks the scene to play the sequence from its
+start; the scene poses the door's nodes from it in `draw_items`, a frame at
+a time, so it needs no dirty flag. Once the sequence has run to its end the
+leaf stays there (open) or is back in its frame (closed). The collision
+follows the leaf:
+
+- it goes at once when the door opens (a leaf swinging into a player's path
+  never pushes it);
+- it comes back when the `Close` sequence has run out.
+
+A door that is open when its cell loads, or that is shown again after a
+script enabled it, stands open without swinging. The open state is saved
+as before (`RUNT`, the reference's open state).
+
+Not done: the text keys of the sequences (the creak), the swung leaf as a
+shape of its own for picking and collision (the closed shape is used until
+the door is open), and a load door's own swing. These are in #84's
+follow-up.
+
 ## Not done
 
-Door swing animations. A door's open state changes at once (#84).
+- A load door does not swing: the cell changes at once.
 
 ## Tests
 

@@ -70,7 +70,8 @@
 //! activations change it ([`Runtime::take_open_changes`]), and the host
 //! turns the door's collision off while it is open
 //! ([`SceneSink::set_collision_enabled`]; the closed collision is removed,
-//! the swing is not simulated). Simulated clutter moves on its own:
+//! and back once the model's `Close` sequence has run out: see
+//! [`SceneSink::set_door`]). Simulated clutter moves on its own:
 //! [`ScriptHost::bodies_moved`] takes the poses the physics found, tells
 //! the runtime (`GetPosition` follows) and keeps the crosshair on the body.
 //! [`ScriptHost::trigger_events`] sends `OnTriggerEnter` and
