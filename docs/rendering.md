@@ -476,6 +476,16 @@ weapon and skinned shapes are drawn there only, so the world never covers
 the arms and they never go into a wall. One actor at a time is the view
 model.
 
+## A menu's own scene
+
+A menu with a 3D scene of its own (the skills menu's constellations,
+[Progression](progression.md#the-3d-constellation)) has the viewer draw
+that scene's `FramePlan` alone: `Renderer::set_world_hidden(true)` leaves
+out the sky, the landscape and its LOD, the grass, the precipitation and the
+water, and the eye is never under water. A second scene's instanced draws
+come over the first's with `FramePlan::append_over` (in the same pass,
+after the first's blended shapes, which sort by their centre's distance).
+
 ## Distant LOD
 
 Beyond the loaded cells, exteriors draw the game's own LOD files. `--no-lod`
