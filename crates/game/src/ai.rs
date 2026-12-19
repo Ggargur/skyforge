@@ -1362,6 +1362,19 @@ impl AiDriver {
         self.combat.forget(reference);
     }
 
+    /// `reference` gets up from a ragdoll: its graph plays the get-up and
+    /// the AI holds it still until that ends ([`Animator::get_up`]).
+    /// False when it runs no such graph (it stands at once).
+    pub fn get_up(&mut self, reference: GlobalFormId) -> bool {
+        let Some(a) = self.animators.get_mut(&reference) else {
+            return false;
+        };
+        let up = a.get_up();
+        let busy = a.busy();
+        self.ai.hold(reference, busy);
+        up
+    }
+
     /// Draw scale of a running actor.
     pub fn scale(&self, reference: GlobalFormId) -> Option<f32> {
         self.scales.get(&reference).copied()
