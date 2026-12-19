@@ -201,8 +201,18 @@ cell assembled when it is due resets then, before its actors are made:
   reset.
 
 A cell the player never left, or is in, does not reset. A cell shown
-when the game is saved counts as left at the save. References in a
-worldspace's persistent cell never reset (#224).
+when the game is saved counts as left at the save.
+
+A persistent reference resets with the cell it stands in. Those in an
+interior's persistent group are part of that cell's references already.
+A worldspace's persistent cell is never assembled, so its references
+stand in the grid cell their record's position falls in (the one that
+loads them with it): that cell's reset takes them along, their zone is
+that cell's (or their own `XEZN`), and they count when deciding whether
+the cell is cleared. One that stands where no plugin defines a cell has no
+cell to reset it. `TODO(unverified)`: the original's rule for where a
+persistent reference belongs for resets and zones; no public source found
+(the Creation Kit wiki's "Cell Reset" page could not be read).
 
 What else comes back, for the references of the cell the runtime has
 seen (`sky_runtime::cell_resets`; the world lists the cell's references
@@ -220,7 +230,11 @@ left alone):
   that "Use Base Data" covers them; the vanilla bandits, draugr and
   skeevers respawn read so).
 - A living actor that levels anew rolls its inventory again at the new
-  level (`TODO(unverified)`: that the original does it for the living).
+  level (`TODO(unverified)`: that the original does it for the living),
+  unless it is out of the cell its record places it in (a follower away
+  from home). One the AI walked out and back, or moved to the cell it
+  stands in, is not out of it; for a persistent actor of a worldspace
+  the cell it stands in counts as well as the persistent cell.
 - A container with the Respawn flag (`CONT` `DATA` 0x02) that was filled
   empties and rolls its contents again, at the player's level and with a
   new seed; one without the flag keeps what the player left in it.
@@ -252,9 +266,9 @@ the player's Smithing skill and perks (Fine to Legendary), per hand; see
 Tracked on #200:
 
 - The tween menu's Magic and Map entries (those menus are not done).
-- What a cell reset leaves out (#224): references in a worldspace's
-  persistent cell, and the open rules for resetting a zone, for a cleared
-  location and for where the level modifier applies.
+- What a cell reset leaves out (#224, #228): the open rules for
+  resetting a zone, for a cleared location, for where the level modifier
+  applies and for where a persistent reference belongs.
 - The 3D constellation, the skills menu's mouse, the sky's camera, and
   the perk star textures.
 - Experience for Alteration, Illusion and Conjuration spells with no
