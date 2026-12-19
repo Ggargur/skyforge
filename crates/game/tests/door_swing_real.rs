@@ -22,9 +22,8 @@ use sky_game::scripts::{CellKey, FrameInput, HostConfig, ScriptHost};
 use sky_game::setup::load_cell_with;
 use sky_game::sky::SkyClock;
 use sky_game::water::WaterOptions;
-use sky_loadorder::GlobalFormId;
 use sky_papyrus::MemorySource;
-use sky_render::{FlyCamera, Gpu, Lighting, Offscreen, Renderer, Scene, ShadingSpace};
+use sky_render::{FlyCamera, Gpu, Offscreen, Renderer, Scene, ShadingSpace};
 use sky_runtime::Runtime;
 
 const SIZE: (u32, u32) = (960, 540);
