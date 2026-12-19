@@ -646,7 +646,7 @@ fn a_persistent_actor_in_a_cells_persistent_group_respawns_with_the_cell() {
 fn a_cell_is_cleared_only_when_its_persistent_hostiles_are_dead_too() {
     let w = world();
     let mut rt = runtime_on(w.clone());
-    let refs = wilds_cleared(&mut rt);
+    wilds_cleared(&mut rt);
     // The camper is dead; the wolf, a persistent actor standing in the
     // cell, is not: a save made now has the cell shown, not cleared.
     assert!(rt.kill(lid(WILDS_CAMPER), None));
@@ -655,7 +655,6 @@ fn a_cell_is_cleared_only_when_its_persistent_hostiles_are_dead_too() {
     assert!(rt.kill(lid(WILDS_WOLF), None));
     let snap = rt.snapshot();
     assert_eq!(snap.resets.left, [(lid(WILDS_HOME), 0.0, true)]);
-    drop(refs);
 }
 
 #[test]
