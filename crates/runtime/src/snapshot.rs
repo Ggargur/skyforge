@@ -86,6 +86,8 @@ pub struct RefSnapshot {
     pub ignores_friendly_hits: bool,
     pub crime_faction: Option<GlobalFormId>,
     pub dead: bool,
+    /// Dead with its head off.
+    pub beheaded: bool,
 }
 
 /// One slot of the alias table.
@@ -295,6 +297,9 @@ impl RefSnapshot {
             ignores_friendly_hits: r.ignores_friendly_hits,
             crime_faction: r.crime_faction,
             dead: r.dead,
+            // A head cut off a victim that is still alive is the
+            // killmove's moment: the save has nothing of it.
+            beheaded: r.beheaded && r.dead,
         }
     }
 
@@ -312,6 +317,9 @@ impl RefSnapshot {
         r.ignores_friendly_hits = self.ignores_friendly_hits;
         r.crime_faction = self.crime_faction;
         r.dead = self.dead;
+        // Only the dead are beheaded: a hostile save cannot behead the
+        // living.
+        r.beheaded = self.beheaded && self.dead;
     }
 }
 

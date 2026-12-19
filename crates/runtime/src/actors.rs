@@ -741,11 +741,38 @@ impl State {
         if changed {
             self.note_changed(actor);
             if !dead {
-                // Alive again: a soul to trap again.
+                // Alive again: a soul to trap again, and its head back.
                 self.crafting.souls_taken.remove(&actor);
+                if let Some(r) = self.reference(actor) {
+                    r.beheaded = false;
+                }
             }
         }
         changed
+    }
+
+    /// A killmove cut `actor`'s head off: the body is drawn beheaded in
+    /// whatever cell it is shown again, and a save keeps it. The victim
+    /// may still be alive (the head comes off a moment before it dies);
+    /// brought back to life ([`State::set_dead`]) it has its head again.
+    /// Returns whether that changed it.
+    pub fn note_beheaded(&mut self, actor: GlobalFormId) -> bool {
+        if self.actor_base(actor).is_none() {
+            return false;
+        }
+        match self.reference(actor) {
+            Some(r) if !r.beheaded => {
+                r.beheaded = true;
+                true
+            }
+            _ => false,
+        }
+    }
+
+    /// Whether `actor`'s head was cut off (and it has not come back to
+    /// life since).
+    pub fn is_beheaded(&mut self, actor: GlobalFormId) -> bool {
+        self.reference(actor).is_some_and(|r| r.beheaded)
     }
 
     // ---------------------------------------------------- relationships

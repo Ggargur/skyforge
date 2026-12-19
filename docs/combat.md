@@ -326,15 +326,22 @@ ball, thrown away from the attacker).
 A save keeps the head with its corpse: the head's ball is saved as one more
 body of the corpse's ragdoll, and when the corpse's ragdoll is made again
 after a load, the head is made where it lay and the corpse is drawn beheaded.
-A load ends the killmoves playing, with no blow and no death: the save keeps
-none. Every actor is drawn whole again and the heads severed since the save
-go, so a save from before a beheading brings the victim back with its head;
-the heads the save keeps are made and cut again with their corpses.
+The runtime marks the actor beheaded when its head is cut (a flag on the
+reference, saved with the corpse: bit 6 of the reference flags in `RUNT`),
+so the corpse is drawn headless whenever its cell is shown again, with or
+without a ragdoll, and after a load. An actor that is brought back to life
+has its head again, and a victim still alive when the game is saved (the head
+comes off a moment before it dies) is saved whole. A load ends the killmoves
+playing, with no blow and no death: the save keeps none. Every actor is
+drawn as the save has it, so a save from before a beheading brings the
+victim back with its head; the heads the save keeps are made and cut again
+with their corpses.
 
 TODO(unverified): both graphs are sent the attacker's event, the victim is
 placed once from the clip's first frame, the head's ball and throw are
-guesses, and a beheading is lost when its cell is unloaded and loaded again
-(the corpse's ragdoll is too). Whether a helmet goes with the head is not
+guesses, and the severed head's ball is lost when its cell is unloaded and
+loaded again (the corpse's ragdoll is too; the corpse stays headless).
+Whether a helmet goes with the head is not
 checked: partitions on its biped slots (30 to 43) stay with the body (#190).
 
 ## Bleedout

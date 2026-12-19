@@ -113,7 +113,9 @@ dropped and reported.
 - Ragdolls (section `RGDL`): the pose, velocity and sleep of each bone of
   every corpse, so a body lies as it fell instead of falling again. A
   severed head is saved as one more body of its corpse (node `0xffffffff`)
-  and is made again with it, the corpse drawn beheaded.
+  and is made again with it, the corpse drawn beheaded. Whether the corpse
+  is beheaded is a flag of its reference (`RUNT`), so it is drawn headless
+  in any cell, with or without the ragdoll.
 
 A save without these sections (one written before them) loads as before.
 

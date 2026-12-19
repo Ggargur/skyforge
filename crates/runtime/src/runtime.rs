@@ -996,6 +996,19 @@ impl Runtime {
         lock(&self.shared).is_dead(id).unwrap_or(false)
     }
 
+    /// A killmove cut the head off the actor `id` (it dies a moment
+    /// later): it is drawn beheaded in any cell, and a save keeps it
+    /// (for a corpse). Brought back to life, it has its head again.
+    /// Whether that changed anything.
+    pub fn note_beheaded(&mut self, id: GlobalFormId) -> bool {
+        lock(&self.shared).note_beheaded(id)
+    }
+
+    /// Whether the actor `id`'s head was cut off.
+    pub fn is_beheaded(&self, id: GlobalFormId) -> bool {
+        lock(&self.shared).is_beheaded(id)
+    }
+
     /// A reference's current position and angles; None when `id` is not a
     /// reference.
     pub fn placement(&self, id: GlobalFormId) -> Option<Placement> {
