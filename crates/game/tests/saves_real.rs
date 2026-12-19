@@ -399,6 +399,7 @@ fn runtime_diff(a: &RuntimeSnapshot, b: &RuntimeSnapshot) -> Vec<String> {
         crafting,
         books,
         resets,
+        owners,
         speech,
         scenes,
     } = a;
@@ -495,6 +496,7 @@ fn runtime_diff(a: &RuntimeSnapshot, b: &RuntimeSnapshot) -> Vec<String> {
     one("crafting", crafting, &b.crafting, &mut o);
     one("books", books, &b.books, &mut o);
     one("resets", resets, &b.resets, &mut o);
+    one("owners", owners, &b.owners, &mut o);
     one("speech", speech, &b.speech, &mut o);
     one("scenes", scenes, &b.scenes, &mut o);
     o
