@@ -88,10 +88,6 @@ pub struct RefSnapshot {
     pub dead: bool,
     /// Dead with its head off.
     pub beheaded: bool,
-    /// Given to someone else by a script: the owner (none: to no one)
-    /// and the faction rank that may take it. `None` for what its
-    /// record says.
-    pub owner: Option<(Option<GlobalFormId>, Option<i32>)>,
 }
 
 /// One slot of the alias table.
@@ -263,6 +259,8 @@ pub struct RuntimeSnapshot {
     /// When the player left each cell (they reset after the respawn
     /// hours).
     pub resets: crate::cell_resets::ResetSnapshot,
+    /// The owners scripts gave references.
+    pub owners: crate::owners::OwnerSnapshot,
 }
 
 /// What [`Runtime::restore`] could not bring back.
@@ -304,7 +302,6 @@ impl RefSnapshot {
             // A head cut off a victim that is still alive is the
             // killmove's moment: the save has nothing of it.
             beheaded: r.beheaded && r.dead,
-            owner: r.owner_set.then_some((r.owner, r.owner_rank)),
         }
     }
 
@@ -325,11 +322,6 @@ impl RefSnapshot {
         // Only the dead are beheaded: a hostile save cannot behead the
         // living.
         r.beheaded = self.beheaded && self.dead;
-        if let Some((owner, rank)) = self.owner {
-            r.owner = owner;
-            r.owner_rank = rank;
-            r.owner_set = true;
-        }
     }
 }
 
@@ -413,6 +405,7 @@ impl Runtime {
         let refs = changed_refs(&mut guard);
         let guard_progression = guard.progression_snapshot();
         let guard_resets = guard.resets_snapshot();
+        let guard_owners = guard.owners_snapshot();
         let State {
             // Caches of records, rebuilt on demand.
             world: _,
@@ -502,6 +495,7 @@ impl Runtime {
         let books = books.snapshot();
         let progression = guard_progression;
         let resets = guard_resets;
+        let owners = guard_owners;
         let magic = magic.snapshot();
         let shouts = shouts.snapshot();
         let crime = crime.snapshot();
@@ -784,6 +778,7 @@ impl Runtime {
             books,
             progression,
             resets,
+            owners,
         };
         snap.leave_out(&temporary);
         snap
@@ -1069,6 +1064,7 @@ impl Runtime {
         st.books.restore(&snap.books);
         st.restore_progression(&snap.progression);
         st.restore_resets(&snap.resets);
+        st.restore_owners(&snap.owners);
         // The quests run again by now: the scenes of those that do play on.
         st.restore_scenes(&snap.scenes);
         st.perks.clear_index();

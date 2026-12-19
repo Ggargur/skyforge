@@ -129,17 +129,11 @@ pub(crate) fn write_runtime(w: &mut Writer<'_>, s: &RuntimeSnapshot) {
             | u8::from(r.no_favor_allowed) << 3
             | u8::from(r.ignores_friendly_hits) << 4
             | u8::from(r.dead) << 5
-            | u8::from(r.beheaded) << 6
-            | u8::from(r.owner.is_some()) << 7);
+            | u8::from(r.beheaded) << 6);
         w.u8(r.lock_level);
         w.i32(r.open_state);
         w.opt_form(r.crime_faction);
-        // Given by a script (flag 128): who, and the rank. A save from
-        // before has none of it.
-        if let Some((owner, rank)) = r.owner {
-            w.opt_form(owner);
-            w.opt(&rank, |w, &v| w.i32(v));
-        }
+
     });
     w.u32(s.created_refs);
     w.list(&s.globals, |w, &(id, v)| {
@@ -305,12 +299,6 @@ pub(crate) fn read_runtime(r: &mut Reader<'_>, vm: VmSnapshot) -> Result<Runtime
         let lock_level = r.u8()?;
         let open_state = r.i32()?;
         let crime_faction = r.opt_form()?;
-        let owner = if flags & 128 != 0 {
-            let owner = r.opt_form()?;
-            Some((owner, r.opt(|r| r.i32())?))
-        } else {
-            None
-        };
         Ok(id.map(|id| RefSnapshot {
             id,
             signature,
@@ -329,7 +317,6 @@ pub(crate) fn read_runtime(r: &mut Reader<'_>, vm: VmSnapshot) -> Result<Runtime
             crime_faction,
             dead: flags & 32 != 0,
             beheaded: flags & 64 != 0,
-            owner,
         }))
     })?;
     let created_refs = r.u32()?;
@@ -550,5 +537,7 @@ pub(crate) fn read_runtime(r: &mut Reader<'_>, vm: VmSnapshot) -> Result<Runtime
         progression: Default::default(),
         // In `RSET` ([`read_resets`]).
         resets: Default::default(),
+        // In `OWNR` ([`read_owners`]).
+        owners: Default::default(),
     })
 }

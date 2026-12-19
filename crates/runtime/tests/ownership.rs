@@ -148,7 +148,9 @@ fn an_owner_set_by_script_survives_a_save() {
     assert_eq!(copy.stolen_from(iid(ROOM_SWORD), me), None);
     // A save of a game nobody changed owners in is the same as before.
     let plain = booted().snapshot();
-    assert!(plain.refs.iter().all(|r| r.owner.is_none()));
+    assert!(plain.owners.refs.is_empty());
+    assert_eq!(snap.owners.refs.len(), 2);
+    assert!(snap.owners.check().is_ok());
     let _: &RuntimeSnapshot = &plain;
 }
 
@@ -170,4 +172,39 @@ fn sleeping_in_someone_elses_bed_is_trespassing_when_seen() {
     let base = sky_runtime::player_base(rt.world().load_order());
     call(&mut rt, owned, "SetActorOwner", vec![val(base, "ActorBase")]);
     assert_eq!(rt.trespass_on(owned, &[witness]), None);
+}
+
+#[test]
+fn saved_owners_are_refused_when_repeated_or_too_many() {
+    use sky_runtime::owners::{MAX_OWNERS, OwnerSnapshot, RefOwner};
+    let one = |n: u32| RefOwner {
+        id: iid(n),
+        owner: Some(iid(NPC)),
+        rank: None,
+    };
+    assert!(OwnerSnapshot { refs: vec![one(1), one(2)] }.check().is_ok());
+    assert!(OwnerSnapshot { refs: vec![one(1), one(1)] }.check().is_err());
+    assert!(OwnerSnapshot { refs: vec![one(2), one(1)] }.check().is_err());
+    let many = (0..=MAX_OWNERS as u32).map(|n| one(n + 1)).collect();
+    assert!(OwnerSnapshot { refs: many }.check().is_err());
+}
+
+#[test]
+fn restoring_owners_drops_what_is_not_there_and_repeats() {
+    use sky_runtime::owners::{OwnerSnapshot, RefOwner};
+    let mut rt = booted();
+    let me = rt.player();
+    let potion = iid(ROOM_POTION);
+    let mut snap = rt.snapshot();
+    snap.owners = OwnerSnapshot {
+        refs: vec![
+            RefOwner { id: potion, owner: Some(iid(NPC)), rank: None },
+            // The same reference again, and one that is nothing.
+            RefOwner { id: potion, owner: None, rank: None },
+            RefOwner { id: iid(0x00ff_ff00), owner: Some(iid(NPC)), rank: None },
+        ],
+    };
+    let mut copy = booted();
+    copy.restore(&snap);
+    assert_eq!(copy.stolen_from(potion, me), Some(iid(NPC)));
 }

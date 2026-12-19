@@ -1696,7 +1696,7 @@ fn a_reference_given_by_script_keeps_its_owner_through_a_save() {
         world: Default::default(),
     };
     assert_eq!(
-        save.runtime.refs.iter().filter(|r| r.owner.is_some()).count(),
+        save.runtime.owners.refs.len(),
         2
     );
     let bytes = sky_save::write(&save, world.load_order());
@@ -1716,7 +1716,7 @@ fn a_reference_given_by_script_keeps_its_owner_through_a_save() {
         runtime: fresh().snapshot(),
         ..SaveGame::default()
     };
-    assert!(plain.runtime.refs.iter().all(|r| r.owner.is_none()));
+    assert!(plain.runtime.owners.refs.is_empty());
     let bytes = sky_save::write(&plain, world.load_order());
     let (back, _) = sky_save::read(&bytes, world.load_order()).expect("reads");
     assert!(back.runtime == plain.runtime);

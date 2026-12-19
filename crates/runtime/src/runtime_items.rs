@@ -195,8 +195,14 @@ impl Runtime {
 
     /// Whom taking from `r` steals from, when `taker` is the player and
     /// it is stealing ([`crate::items`]).
-    pub fn stolen_from(&mut self, r: GlobalFormId, taker: GlobalFormId) -> Option<GlobalFormId> {
+    pub fn stolen_from(&self, r: GlobalFormId, taker: GlobalFormId) -> Option<GlobalFormId> {
         lock(&self.shared).stolen_from(r, taker)
+    }
+
+    /// Gives the reference `r` to `owner` (an `NPC_` or a `FACT`; none:
+    /// no one), as `SetActorOwner` and `SetFactionOwner` do.
+    pub fn give_reference(&mut self, r: GlobalFormId, owner: Option<GlobalFormId>) {
+        lock(&self.shared).give_reference(r, owner)
     }
 
     /// The player slept in the bed `r`: the trespass crime when it is

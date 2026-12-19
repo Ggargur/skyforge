@@ -1056,6 +1056,28 @@ fn hostile_books_are_refused() {
     ));
 }
 
+/// A hostile `OWNR`: a reference given two owners is refused, and the
+/// owner of one given by script comes back.
+#[test]
+fn hostile_owners_are_refused() {
+    use sky_runtime::owners::{OwnerSnapshot, RefOwner};
+    let order = world();
+    let with = |refs: Vec<RefOwner>| {
+        let mut save = SaveGame::default();
+        save.runtime.owners = OwnerSnapshot { refs };
+        let bytes = sky_save::write(&save, order.load_order());
+        sky_save::read(&bytes, order.load_order())
+    };
+    let one = RefOwner {
+        id: gid(LEVER),
+        owner: Some(gid(MARKER)),
+        rank: Some(1),
+    };
+    let back = with(vec![one]).expect("fine").0.runtime;
+    assert_eq!(back.owners.refs, vec![one]);
+    assert!(matches!(with(vec![one, one]), Err(Error::Corrupt(_))));
+}
+
 /// What the game keeps outside the runtime, for the tests below: an
 /// actor sitting, a body in flight and a corpse.
 fn world_state() -> sky_save::WorldState {

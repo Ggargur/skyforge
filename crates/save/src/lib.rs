@@ -64,6 +64,8 @@
 //!     and the timers' seconds left (without: none plays);
 //!   - `SUMN`: the creatures summoned, their casters and their time left
 //!     (without: no summons; their references are in `RUNT`);
+//!   - `OWNR`: the owners scripts gave references (a rented bed), with the
+//!     faction rank (without: the owners the records give);
 //!   - `BOOK`: the books the player has read;
 //!   - `STAT`: the misc stats (`QueryStat`: the kill counters);
 //!   - `CRFT`: the ingredient effects and enchantments the player
