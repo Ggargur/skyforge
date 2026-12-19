@@ -326,6 +326,76 @@ fn a_door_that_loads_open_loads_without_collision() {
     assert_eq!(s.collision.get(&gid(fx::INN_FRONT_DOOR).0), None);
 }
 
+#[test]
+fn a_door_that_changes_swings_and_one_that_loads_open_stands_open() {
+    let (_, mut h, mut s, data) = inn_host();
+    let swing = gid(fx::INN_SWING_DOOR);
+    let model = model_of(&data.refs, fx::INN_SWING_DOOR);
+    let from = Vec3::new(50.0, 0.0, 0.0);
+    h.activate(from, Vec3::X, &s).expect("activation");
+    h.frame(&mut s, &input(Vec3::ZERO));
+    let (m, _, open, swings) = s.doors.last().expect("the door was told").clone();
+    assert_eq!((m, open, swings), (model.clone(), true, true));
+    h.activate(from, Vec3::X, &s).expect("activation");
+    h.frame(&mut s, &input(Vec3::ZERO));
+    let (_, _, open, swings) = s.doors.last().expect("told again").clone();
+    assert_eq!((open, swings), (false, true), "shut by a swing too");
+    // A door open as its cell loads is not seen swinging.
+    let w = world();
+    let data = inn(&w);
+    let mut h = host(&w);
+    let mut s = scene();
+    h.runtime_mut().expect("runtime").reference_loaded(swing);
+    h.runtime_mut().expect("runtime").activate(swing, None);
+    h.runtime_mut().expect("runtime").take_open_changes();
+    h.cell_loaded(CellKey::Interior, data.refs.clone());
+    settle(&mut h, &mut s, Vec3::ZERO);
+    assert!(!s.doors.is_empty());
+    assert!(
+        s.doors.iter().all(|d| (d.2, d.3) == (true, false)),
+        "open, no swing: {:?}",
+        s.doors
+    );
+}
+
+#[test]
+fn a_door_swinging_shut_keeps_its_collision_off_until_it_is_shut() {
+    let (_, mut h, mut s, _) = inn_host();
+    s.door_swing = Some(0.5);
+    let swing = gid(fx::INN_SWING_DOOR);
+    let from = Vec3::new(50.0, 0.0, 0.0);
+    h.activate(from, Vec3::X, &s).expect("activation");
+    h.frame(&mut s, &input(Vec3::ZERO));
+    assert_eq!(s.collision.get(&swing.0), Some(&false), "opening: gone");
+    h.activate(from, Vec3::X, &s).expect("activation");
+    h.frame(&mut s, &input(Vec3::ZERO));
+    assert_eq!(
+        s.collision.get(&swing.0),
+        Some(&false),
+        "the leaf is still swinging"
+    );
+    // 0.5 s at 16 ms a frame.
+    for _ in 0..40 {
+        h.frame(&mut s, &input(Vec3::ZERO));
+    }
+    assert_eq!(s.collision.get(&swing.0), Some(&true), "back in its frame");
+    // Opened again half way through: the collision stays off.
+    h.activate(from, Vec3::X, &s).expect("activation");
+    h.frame(&mut s, &input(Vec3::ZERO));
+    h.activate(from, Vec3::X, &s).expect("activation");
+    h.frame(&mut s, &input(Vec3::ZERO));
+    h.activate(from, Vec3::X, &s).expect("activation");
+    h.frame(&mut s, &input(Vec3::ZERO));
+    for _ in 0..60 {
+        h.frame(&mut s, &input(Vec3::ZERO));
+    }
+    assert_eq!(
+        s.collision.get(&swing.0),
+        Some(&false),
+        "a pending close does not outlive the door opening"
+    );
+}
+
 /// Collision by reference: a fixed answer each.
 struct Rays(std::collections::HashMap<u64, Option<f32>>);
 

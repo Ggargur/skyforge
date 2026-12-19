@@ -231,6 +231,15 @@ pub fn percentile(sorted: &[Duration], p: f64) -> Duration {
     sorted[rank.clamp(1, sorted.len()) - 1]
 }
 
+/// A door told it is open or shut.
+struct DoorCall {
+    id: GlobalFormId,
+    open: bool,
+    /// It changed just now: its model swings. Else it is there already (a
+    /// cell or a save loading).
+    swing: bool,
+}
+
 /// One reference of a loaded cell.
 struct Entry {
     cell: CellKey,
@@ -311,8 +320,11 @@ struct Table {
     lights_dirty: bool,
     /// Doors that are open (their collision is off).
     open_doors: HashSet<GlobalFormId>,
-    /// Collision switches waiting for the scene to have the instance.
-    door_calls: Vec<(u64, bool)>,
+    /// Door states waiting for the scene to have the instance.
+    door_calls: Vec<DoorCall>,
+    /// Doors swinging shut: seconds until the leaf is back in its frame
+    /// and the collision with it.
+    closing: HashMap<GlobalFormId, f32>,
     /// References with a door link (`XTEL`).
     doors: HashSet<GlobalFormId>,
     /// References the game took out of the cell their record places them
@@ -461,6 +473,7 @@ impl Table {
             self.lights_dirty |= e.lit.is_some();
             self.doors.remove(&id);
             self.open_doors.remove(&id);
+            self.closing.remove(&id);
             self.held.remove(&id);
             if e.shown.is_some() && e.teleport.is_some() {
                 self.doors_version += 1;
@@ -516,17 +529,60 @@ impl Table {
         if !remove.is_empty() {
             scene.remove_references(&remove);
         }
-        // Doors added open have no collision.
+        // Doors added open have no collision, and stand open.
         for (k, _) in &add {
-            if self.open_doors.contains(&GlobalFormId(*k)) {
-                self.door_calls.push((*k, false));
+            let id = GlobalFormId(*k);
+            if self.open_doors.contains(&id) {
+                self.door_calls.push(DoorCall {
+                    id,
+                    open: true,
+                    swing: false,
+                });
             }
         }
         if !add.is_empty() {
             scene.add_references(add);
         }
-        for (key, enabled) in std::mem::take(&mut self.door_calls) {
-            scene.set_collision_enabled(key, enabled);
+        for call in std::mem::take(&mut self.door_calls) {
+            self.tell_door(scene, call);
+        }
+    }
+
+    /// Gives a door's model its state and its collision its due: gone
+    /// as the door opens, back once the swing shut has run (at once for
+    /// a door that does not swing).
+    fn tell_door(&mut self, scene: &mut dyn SceneSink, call: DoorCall) {
+        let DoorCall { id, open, swing } = call;
+        let lasts = self.entries.get(&id).and_then(|e| {
+            let model = &e.draw.as_ref()?.model;
+            scene.set_door(model, e.shown.as_ref()?, open, swing)
+        });
+        match lasts.filter(|_| !open) {
+            Some(seconds) => {
+                self.closing.insert(id, seconds.max(0.0));
+            }
+            None => {
+                self.closing.remove(&id);
+                scene.set_collision_enabled(id.0, !open);
+            }
+        }
+    }
+
+    /// Puts the collision back on the doors whose swing shut is over.
+    fn step_doors(&mut self, scene: &mut dyn SceneSink, dt: f32) {
+        if self.closing.is_empty() {
+            return;
+        }
+        let mut done = Vec::new();
+        for (id, left) in &mut self.closing {
+            *left -= dt;
+            if *left <= 0.0 {
+                done.push(*id);
+            }
+        }
+        for id in done {
+            self.closing.remove(&id);
+            scene.set_collision_enabled(id.0, true);
         }
     }
 }
@@ -706,7 +762,11 @@ impl ScriptHost {
                 } else {
                     self.table.open_doors.remove(&id);
                 }
-                self.table.door_calls.push((id.0, !open));
+                self.table.door_calls.push(DoorCall {
+                    id,
+                    open,
+                    swing: false,
+                });
             }
         }
         if e.visual() {
@@ -894,6 +954,7 @@ impl ScriptHost {
         self.table.lights_dirty |= e.lit.is_some();
         self.table.doors.remove(&id);
         self.table.open_doors.remove(&id);
+        self.table.closing.remove(&id);
         self.table.held.remove(&id);
         if e.shown.is_some() && e.teleport.is_some() {
             self.table.doors_version += 1;
@@ -1153,6 +1214,7 @@ impl ScriptHost {
             self.age_held(input.dt);
         }
         self.table.flush(scene);
+        self.table.step_doors(scene, input.dt.as_secs_f32());
         report.jobs_pending = self.jobs.len();
         report.elapsed = t0.elapsed();
         self.stats.frames += 1;
@@ -1289,7 +1351,11 @@ impl ScriptHost {
                 .is_some_and(|i| matches!(i.open_state, 1 | 2))
             && self.table.open_doors.insert(id)
         {
-            self.table.door_calls.push((id.0, false));
+            self.table.door_calls.push(DoorCall {
+                id,
+                open: true,
+                swing: false,
+            });
         }
         if !e.visual() {
             return;
@@ -1342,7 +1408,11 @@ impl ScriptHost {
             } else {
                 self.table.open_doors.remove(&id);
             }
-            self.table.door_calls.push((id.0, !open));
+            self.table.door_calls.push(DoorCall {
+                id,
+                open,
+                swing: true,
+            });
         }
         let changed = rt.take_changed_references();
         self.script_changes.clear();
