@@ -249,13 +249,14 @@ impl Constellation {
                 .map(|s| star_position(&camera, aspect, s.at))
                 .collect();
             for (i, s) in stars.iter().enumerate() {
-                for (k, &parent) in s.parents.iter().enumerate() {
+                // At most 8 beams come into a star: one id each.
+                for (k, &parent) in s.parents.iter().take(8).enumerate() {
                     let Some(from) = at.get(parent) else {
                         continue;
                     };
                     let lit = stars[parent].ranks.0 > 0;
                     models.push(Placed {
-                        id: LINE_ID + (i * 8 + k.min(7)) as u64,
+                        id: LINE_ID + (i * 8 + k) as u64,
                         model: LINE_MODEL,
                         transform: beam(*from, at[i], lit),
                     });

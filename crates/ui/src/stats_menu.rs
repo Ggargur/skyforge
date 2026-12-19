@@ -283,6 +283,7 @@ impl StatsMenu {
         self.open = true;
         self.drawn = None;
         self.tree = None;
+        self.pressed = None;
         self.menu.set(&format!("{ROOT}._visible"), true.into());
         // The root timeline starts faded out; its `FadeIn` plays the menu
         // in (and calls `SetFadedIn` at its end).
@@ -299,6 +300,7 @@ impl StatsMenu {
         }
         self.open = false;
         self.tree = None;
+        self.pressed = None;
         self.clear_sky();
         self.menu
             .invoke("_root.gotoAndStop", &[Value::String("FadedOut".into())]);
@@ -966,6 +968,19 @@ mod tests {
         // And a closed menu takes nothing.
         let mut m = bare();
         click(&mut m, 0.5, RING_ROW);
+        assert!(m.take_events().is_empty());
+    }
+
+    #[test]
+    fn a_press_left_over_from_before_a_close_is_not_a_click_after_reopening() {
+        let mut m = bare();
+        m.open(StatsPlayer::default(), ring(|_| 15.0));
+        m.mouse(UiMouse::Down { x: 320.0, y: 322.0 });
+        m.close();
+        m.take_events();
+        m.open(StatsPlayer::default(), ring(|_| 15.0));
+        // The release of a press made in another visit.
+        m.mouse(UiMouse::Up { x: 320.0, y: 322.0 });
         assert!(m.take_events().is_empty());
     }
 

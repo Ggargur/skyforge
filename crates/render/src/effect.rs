@@ -292,14 +292,21 @@ pub enum Billboard {
     /// Turns to face the camera on every axis (modes 0, 2: always and
     /// rigid face camera; 3, 4: face centre, treated alike).
     FaceCamera,
-    /// Turns only about its own long (+Y) axis (modes 1, 5, 9).
+    /// Turns only about its own long (+Y) axis, its face (+Z) to the
+    /// camera: the ribbons of mode 1 (the perk constellation's lines,
+    /// vanilla's beams and streaks).
+    AboutLongAxis,
+    /// Turns only about its own up (+Z) axis, its +Y to the camera: the
+    /// Z-up cards of mode 5, which lie flat with their face along +Y
+    /// (spell hand and cast art).
     AboutUp,
 }
 
 impl Billboard {
     pub fn from_mode(mode: u16) -> Billboard {
         match mode {
-            1 | 5 | 9 => Billboard::AboutUp,
+            1 => Billboard::AboutLongAxis,
+            5 | 9 => Billboard::AboutUp,
             _ => Billboard::FaceCamera,
         }
     }
@@ -333,6 +340,23 @@ impl Billboard {
                 )
             }
             Billboard::AboutUp => {
+                let up = node.z_axis.truncate().normalize_or(Vec3::Z);
+                let mut facing = to_eye - up * to_eye.dot(up);
+                if facing.length_squared() < 1e-8 {
+                    // Looking along the axis: any face will do.
+                    facing = up.any_orthonormal_vector();
+                }
+                let facing = facing.normalize();
+                // Turning about local +Z, local +Y to the camera.
+                let right = facing.cross(up);
+                Mat4::from_cols(
+                    right.extend(0.0),
+                    facing.extend(0.0),
+                    up.extend(0.0),
+                    at.extend(1.0),
+                )
+            }
+            Billboard::AboutLongAxis => {
                 let up = node.y_axis.truncate().normalize_or(Vec3::Y);
                 let mut facing = to_eye - up * to_eye.dot(up);
                 if facing.length_squared() < 1e-8 {
@@ -470,17 +494,58 @@ mod tests {
         let to_eye = (eye - at).normalize();
         assert!(facing.normalize().dot(to_eye) > 0.999);
         assert!(m.determinant() > 0.0, "not mirrored");
-        // About up: keeps its long axis (a ribbon along the node's +Y),
+        // About its long axis: keeps it (a ribbon along the node's +Y),
         // turns its face to the camera.
         let dir = Vec3::new(1.0, 2.0, 3.0).normalize();
         let node = Mat4::from_rotation_translation(glam::Quat::from_rotation_arc(Vec3::Y, dir), at);
-        let m = Billboard::AboutUp.orient(node, eye);
+        let m = Billboard::AboutLongAxis.orient(node, eye);
         assert!(m.y_axis.truncate().dot(dir) > 0.999);
         let face = m.z_axis.truncate().normalize();
         let across = (eye - at) - dir * (eye - at).dot(dir);
         assert!(face.dot(across.normalize()) > 0.999);
         assert!(m.determinant() > 0.0, "not mirrored");
-        assert_eq!(Billboard::from_mode(1), Billboard::AboutUp);
+        assert_eq!(Billboard::from_mode(1), Billboard::AboutLongAxis);
+        assert_eq!(Billboard::from_mode(5), Billboard::AboutUp);
         assert_eq!(Billboard::from_mode(0), Billboard::FaceCamera);
+    }
+
+    /// Mode 5's cards are Z-up and lie flat with their face along +Y: they
+    /// keep their +Z up and turn that face to the camera on the sides.
+    #[test]
+    fn an_up_billboard_keeps_its_z_and_turns_its_y_to_the_camera() {
+        let at = Vec3::new(5.0, 6.0, 7.0);
+        let eye = at + Vec3::new(-30.0, 40.0, 25.0);
+        let node = Mat4::from_scale_rotation_translation(
+            Vec3::splat(3.0),
+            glam::Quat::from_rotation_x(0.0),
+            at,
+        );
+        let m = Billboard::AboutUp.orient(node, eye);
+        assert!((m.w_axis.truncate() - at).length() < 1e-4, "kept");
+        assert!(m.z_axis.truncate().normalize().dot(Vec3::Z) > 0.999, "up");
+        let flat = Vec3::new(eye.x - at.x, eye.y - at.y, 0.0).normalize();
+        assert!(m.y_axis.truncate().normalize().dot(flat) > 0.999, "face");
+        assert!((m.y_axis.truncate().length() - 3.0).abs() < 1e-4, "scale");
+        assert!(m.determinant() > 0.0, "not mirrored");
+        // Straight above: no side to turn to, still a clean rotation.
+        let m = Billboard::AboutUp.orient(node, at + Vec3::Z * 50.0);
+        assert!(m.determinant() > 0.0 && m.determinant().is_finite());
+    }
+
+    /// Mode 1 and mode 5 differ by which of the node's axes is kept.
+    #[test]
+    fn the_two_about_rules_keep_different_axes() {
+        let at = Vec3::ZERO;
+        let eye = Vec3::new(0.0, -50.0, 20.0);
+        let node = Mat4::from_translation(at);
+        let up = Billboard::AboutUp.orient(node, eye);
+        let long = Billboard::AboutLongAxis.orient(node, eye);
+        assert!(up.z_axis.truncate().dot(Vec3::Z) > 0.999);
+        assert!(long.y_axis.truncate().dot(Vec3::Y) > 0.999);
+        // The up-axis card's +Y goes to the camera's side; the long-axis
+        // ribbon's face (+Z) goes to the part of the camera across its
+        // +Y (here, above it).
+        assert!(up.y_axis.truncate().dot(Vec3::new(0.0, -1.0, 0.0)) > 0.999);
+        assert!(long.z_axis.truncate().dot(Vec3::Z) > 0.999);
     }
 }

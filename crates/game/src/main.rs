@@ -650,8 +650,15 @@ fn draw_sky_menu(
     };
     let Some(frame) = view.constellation.take() else {
         renderer.set_world_hidden(false);
-        follow(&mut sky.dome, &[]);
-        follow(&mut sky.tree, &[]);
+        for scene in [&mut sky.dome, &mut sky.tree] {
+            // The effects taken out hold their GPU resources until the
+            // scene's next update: the frame the menu shuts is the last
+            // one to run it, so it drops them now.
+            if scene.effect_count() > 0 {
+                follow(scene, &[]);
+                scene.update(renderer, UPLOAD_BUDGET);
+            }
+        }
         return None;
     };
     renderer.set_world_hidden(true);
