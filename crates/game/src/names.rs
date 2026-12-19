@@ -114,8 +114,9 @@ pub struct Names {
     tables: HashMap<usize, StringTables>,
     /// `sPickpocket`, read once ([`Names::pickpocket_text`]).
     pickpocket: std::sync::OnceLock<String>,
-    /// `sSteal`, read once ([`Names::activate_text_for`]).
+    /// `sSteal` and `sStealFrom`, read once ([`Names::activate_text_for`]).
     steal: std::sync::OnceLock<String>,
+    steal_from: std::sync::OnceLock<String>,
 }
 
 impl Names {
@@ -125,6 +126,7 @@ impl Names {
             tables,
             pickpocket: Default::default(),
             steal: Default::default(),
+            steal_from: Default::default(),
         }
     }
 
@@ -160,6 +162,8 @@ impl Names {
                 tables,
                 pickpocket: Default::default(),
                 steal: Default::default(),
+                steal_from: Default::default(),
+                steal_from: Default::default(),
             },
             problems,
         )
@@ -326,9 +330,11 @@ impl Names {
     }
 
     /// [`Names::activate_text`] for something that is someone else's
-    /// (`owned`): taking an item is stealing it (`sSteal`).
-    /// TODO(unverified): the game's verb for an owned container or bed
-    /// is not known; they keep theirs (and the HUD shows them red).
+    /// (`owned`): taking an item is stealing it (`sSteal`) and searching
+    /// a container is stealing from it (`sStealFrom`). The game's strings
+    /// carry their own red markup. TODO(unverified): that `sStealFrom`
+    /// is what the original shows over an owned container, and what it
+    /// shows over a bed; beds keep their own verb.
     pub fn activate_text_for(
         &self,
         world: &World<'_>,
@@ -339,19 +345,19 @@ impl Names {
         owned: bool,
     ) -> Option<String> {
         let sig = Self::signature(world, base)?;
+        let gmst = |cell: &std::sync::OnceLock<String>, key: &str, fallback: &str| {
+            cell.get_or_init(|| {
+                self.setting_texts(world, &[key])
+                    .pop()
+                    .flatten()
+                    .filter(|t| !t.is_empty())
+                    .unwrap_or_else(|| fallback.to_owned())
+            })
+            .clone()
+        };
         let take = |names: &Names| {
             if owned {
-                names
-                    .steal
-                    .get_or_init(|| {
-                        names
-                            .setting_texts(world, &["sSteal"])
-                            .pop()
-                            .flatten()
-                            .filter(|t| !t.is_empty())
-                            .unwrap_or_else(|| "Steal".to_owned())
-                    })
-                    .clone()
+                gmst(&names.steal, "sSteal", "Steal")
             } else {
                 "Take".to_owned()
             }
@@ -359,6 +365,7 @@ impl Names {
         let verb = match &sig {
             b"DOOR" if open && link.is_none() => "Close".to_owned(),
             b"DOOR" => "Open".to_owned(),
+            b"CONT" if owned => gmst(&self.steal_from, "sStealFrom", "Steal from"),
             b"CONT" => "Search".to_owned(),
             b"NPC_" => "Talk".to_owned(),
             b"BOOK" => "Read".to_owned(),

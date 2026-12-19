@@ -74,7 +74,10 @@ fn a_script_gives_a_reference_to_someone_and_takes_it_back() {
     let me = rt.player();
     let potion = iid(ROOM_POTION);
     assert_eq!(rt.stolen_from(potion, me), None, "free to take");
-    assert_eq!(owner_of(call(&mut rt, potion, "GetActorOwner", vec![])), None);
+    assert_eq!(
+        owner_of(call(&mut rt, potion, "GetActorOwner", vec![])),
+        None
+    );
     call(
         &mut rt,
         potion,
@@ -91,7 +94,12 @@ fn a_script_gives_a_reference_to_someone_and_takes_it_back() {
     let sword = iid(ROOM_SWORD);
     assert_eq!(rt.stolen_from(sword, me), Some(iid(NPC)));
     let base = sky_runtime::player_base(rt.world().load_order());
-    call(&mut rt, sword, "SetActorOwner", vec![val(base, "ActorBase")]);
+    call(
+        &mut rt,
+        sword,
+        "SetActorOwner",
+        vec![val(base, "ActorBase")],
+    );
     assert_eq!(rt.stolen_from(sword, me), None);
 }
 
@@ -170,7 +178,12 @@ fn sleeping_in_someone_elses_bed_is_trespassing_when_seen() {
     // Not someone else's bed (a free one, or the player's own): no crime.
     assert_eq!(rt.trespass_on(iid(ROOM_POTION), &[witness]), None);
     let base = sky_runtime::player_base(rt.world().load_order());
-    call(&mut rt, owned, "SetActorOwner", vec![val(base, "ActorBase")]);
+    call(
+        &mut rt,
+        owned,
+        "SetActorOwner",
+        vec![val(base, "ActorBase")],
+    );
     assert_eq!(rt.trespass_on(owned, &[witness]), None);
 }
 
@@ -182,9 +195,27 @@ fn saved_owners_are_refused_when_repeated_or_too_many() {
         owner: Some(iid(NPC)),
         rank: None,
     };
-    assert!(OwnerSnapshot { refs: vec![one(1), one(2)] }.check().is_ok());
-    assert!(OwnerSnapshot { refs: vec![one(1), one(1)] }.check().is_err());
-    assert!(OwnerSnapshot { refs: vec![one(2), one(1)] }.check().is_err());
+    assert!(
+        OwnerSnapshot {
+            refs: vec![one(1), one(2)]
+        }
+        .check()
+        .is_ok()
+    );
+    assert!(
+        OwnerSnapshot {
+            refs: vec![one(1), one(1)]
+        }
+        .check()
+        .is_err()
+    );
+    assert!(
+        OwnerSnapshot {
+            refs: vec![one(2), one(1)]
+        }
+        .check()
+        .is_err()
+    );
     let many = (0..=MAX_OWNERS as u32).map(|n| one(n + 1)).collect();
     assert!(OwnerSnapshot { refs: many }.check().is_err());
 }
@@ -198,10 +229,22 @@ fn restoring_owners_drops_what_is_not_there_and_repeats() {
     let mut snap = rt.snapshot();
     snap.owners = OwnerSnapshot {
         refs: vec![
-            RefOwner { id: potion, owner: Some(iid(NPC)), rank: None },
+            RefOwner {
+                id: potion,
+                owner: Some(iid(NPC)),
+                rank: None,
+            },
             // The same reference again, and one that is nothing.
-            RefOwner { id: potion, owner: None, rank: None },
-            RefOwner { id: iid(0x00ff_ff00), owner: Some(iid(NPC)), rank: None },
+            RefOwner {
+                id: potion,
+                owner: None,
+                rank: None,
+            },
+            RefOwner {
+                id: iid(0x00ff_ff00),
+                owner: Some(iid(NPC)),
+                rank: None,
+            },
         ],
     };
     let mut copy = booted();

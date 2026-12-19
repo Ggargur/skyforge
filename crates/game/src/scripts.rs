@@ -1568,8 +1568,7 @@ impl ScriptHost {
         // and chairs, and plants (a door's crime is the picking of its
         // lock, a person's the pickpocket's).
         let owned = names.is_ownable(world, base) && rt.stolen_from(id, me).is_some();
-        let text =
-            names.activate_text_for(world, base, lock, open, e.teleport.as_ref(), owned)?;
+        let text = names.activate_text_for(world, base, lock, open, e.teleport.as_ref(), owned)?;
         Some(CrosshairPrompt {
             target: id,
             text,

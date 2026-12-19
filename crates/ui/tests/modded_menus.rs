@@ -159,7 +159,6 @@ fn the_base_games_menus_run_as_mods_are_never_stopped_by_the_budget() {
         state.health = 0.5 + 0.5 * ((i as f32) * 0.05).sin();
         state.crosshair = (i % 60 < 30).then(|| sky_ui::CrosshairTarget {
             text: "Open Breezehome".into(),
-            owned: false,
         });
         if i % 50 == 0 {
             l.notify("Iron Sword added");

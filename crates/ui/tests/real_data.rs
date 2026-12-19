@@ -246,23 +246,24 @@ fn red_pixels(px: &[u8]) -> usize {
 #[ignore = "needs SKYRIM_DATA and a GPU"]
 fn the_prompt_of_what_is_someone_elses_is_red() {
     let a = assets();
-    let on = |text: &str, owned: bool| sky_ui::HudState {
-        crosshair: Some(sky_ui::CrosshairTarget {
-            text: text.into(),
-            owned,
-        }),
+    // The game's own `sSteal` carries the red as markup; the movie takes
+    // the prompt as `htmlText`.
+    let on = |text: &str| sky_ui::HudState {
+        crosshair: Some(sky_ui::CrosshairTarget { text: text.into() }),
         ..Default::default()
     };
-    let free = draw_hud(&a, &[on("Take Iron Sword", false)], 30, None, "hud_free.png");
-    let owned = draw_hud(&a, &[on("Steal Iron Sword", true)], 30, None, "hud_owned.png");
+    let free = draw_hud(&a, &[on("Take Iron Sword")], 30, None, "hud_free.png");
+    let owned = draw_hud(
+        &a,
+        &[on("<font color='#FF0000'>Steal</font> Iron Sword")],
+        30,
+        None,
+        "hud_owned.png",
+    );
     let (f, o) = (red_pixels(&free), red_pixels(&owned));
     eprintln!("red pixels: free {f}, owned {o}");
     assert!(f < 50, "a free prompt is red: {f}");
-    assert!(o > 200, "an owned prompt is not red: {o}");
-    // The text is markup in the movie: a name with an ampersand and an
-    // angle bracket still shows (escaped), and is red.
-    let odd = draw_hud(&a, &[on("Steal <Ash & Bone>", true)], 30, None, "hud_owned_odd.png");
-    assert!(red_pixels(&odd) > 200, "the escaped name is not drawn red");
+    assert!(o > 100, "an owned prompt is not red: {o}");
 }
 
 #[test]
@@ -272,7 +273,6 @@ fn the_hud_draws_and_its_meters_follow_the_state() {
     let full = sky_ui::HudState {
         crosshair: Some(sky_ui::CrosshairTarget {
             text: "Open Breezehome".into(),
-            owned: false,
         }),
         ..Default::default()
     };
@@ -444,7 +444,6 @@ fn ui_layer_frame_time() {
         state.health = 0.5 + 0.5 * ((i as f32) * 0.05).sin();
         state.crosshair = (i % 60 < 30).then(|| sky_ui::CrosshairTarget {
             text: "Open Breezehome".into(),
-            owned: false,
         });
         if i == 120 {
             layer.message("Timing a message box.", &["Ok"]);

@@ -133,7 +133,6 @@ pub(crate) fn write_runtime(w: &mut Writer<'_>, s: &RuntimeSnapshot) {
         w.u8(r.lock_level);
         w.i32(r.open_state);
         w.opt_form(r.crime_faction);
-
     });
     w.u32(s.created_refs);
     w.list(&s.globals, |w, &(id, v)| {

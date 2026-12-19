@@ -1695,10 +1695,7 @@ fn a_reference_given_by_script_keeps_its_owner_through_a_save() {
         runtime: rt.snapshot(),
         world: Default::default(),
     };
-    assert_eq!(
-        save.runtime.owners.refs.len(),
-        2
-    );
+    assert_eq!(save.runtime.owners.refs.len(), 2);
     let bytes = sky_save::write(&save, world.load_order());
     let (back, report) = sky_save::read(&bytes, world.load_order()).expect("reads");
     assert_eq!(report.dropped_forms, 0);

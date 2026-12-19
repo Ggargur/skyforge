@@ -33,33 +33,6 @@ const STARTUP: Duration = Duration::from_millis(2500);
 pub struct CrosshairTarget {
     /// The activate prompt, e.g. `Open Whiterun`.
     pub text: String,
-    /// What it is on belongs to someone else: the prompt is red.
-    pub owned: bool,
-}
-
-/// The red of an owned object's prompt.
-/// TODO(unverified): the game's own shade.
-const OWNED_COLOR: &str = "#FF0000";
-
-impl CrosshairTarget {
-    /// The name as the movie takes it (`htmlText`): the prompt, red when
-    /// owned (and escaped then, since it is markup).
-    fn markup(&self) -> String {
-        if !self.owned {
-            return self.text.clone();
-        }
-        let mut out = format!("<font color='{OWNED_COLOR}'>");
-        for c in self.text.chars() {
-            match c {
-                '&' => out.push_str("&amp;"),
-                '<' => out.push_str("&lt;"),
-                '>' => out.push_str("&gt;"),
-                c => out.push(c),
-            }
-        }
-        out.push_str("</font>");
-        out
-    }
 }
 
 /// The game state the HUD shows.
@@ -208,7 +181,7 @@ impl Hud {
             let args: Vec<Value> = match &s.crosshair {
                 Some(t) => vec![
                     true.into(),
-                    Value::String(t.markup()),
+                    Value::String(t.text.clone()),
                     true.into(),
                     false.into(),
                     false.into(),
@@ -304,23 +277,6 @@ impl Hud {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn an_owned_prompt_is_red_markup_and_a_free_one_is_the_plain_text() {
-        let free = CrosshairTarget {
-            text: "Take Sword & <Shield>".into(),
-            owned: false,
-        };
-        assert_eq!(free.markup(), "Take Sword & <Shield>");
-        let owned = CrosshairTarget {
-            text: "Steal Sword & <Shield>".into(),
-            owned: true,
-        };
-        assert_eq!(
-            owned.markup(),
-            "<font color='#FF0000'>Steal Sword &amp; &lt;Shield&gt;</font>"
-        );
-    }
 
     #[test]
     fn heading_is_clockwise_from_north() {

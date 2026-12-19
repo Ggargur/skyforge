@@ -58,7 +58,11 @@ fn lying_on_someone_elses_bed_in_view_is_trespassing() {
     let mut rt = booted();
     let witness = [iid(ROOM_NPC)];
     let bed = seat(ROOM_SWORD, MarkerUse::Sleep);
-    assert_eq!(bed_crime(&mut rt, iid(ROOM_SWORD), &bed, &[]), None, "unseen");
+    assert_eq!(
+        bed_crime(&mut rt, iid(ROOM_SWORD), &bed, &[]),
+        None,
+        "unseen"
+    );
     let crime = bed_crime(&mut rt, iid(ROOM_SWORD), &bed, &witness);
     assert_eq!(crime, Some((GlobalFormId::new(1, px::CRIME_FACTION), 5)));
     // A free bed, or sitting on the owner's chair: no crime.
@@ -85,7 +89,7 @@ fn taking_what_is_owned_is_stealing_in_the_prompt() {
     let names = Names::default();
     let text = |owned| names.activate_text_for(&w, iid(SWORD), None, false, None, owned);
     assert_eq!(text(false).as_deref(), Some("Take Iron Sword"));
-    // `sSteal` is read from the load order when it has it.
+    // `sSteal` is read from the load order; the fixture has none, so the fallback.
     assert_eq!(text(true).as_deref(), Some("Steal Iron Sword"));
     assert!(names.is_ownable(&w, iid(SWORD)));
     assert!(names.is_ownable(&w, iid(CHEST)));

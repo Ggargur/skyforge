@@ -112,12 +112,11 @@ containers and saves. A theft goes to the crime system
 The bounty follows the faction's crime gold for theft. Nobody saw it: no
 crime. Taking from a body is never theft.
 
-The crosshair says so before the player takes it: what is someone else's
-shows its prompt in red, and an item, flora or the like says "Steal"
-(the game's `sSteal`) where it said "Take". Over a container, a bed and
-other furniture the prompt is red and keeps its own verb. Unverified: the
-shade of red, and "Steal" as the verb for containers and beds (the game
-may use `sStealFrom`).
+The crosshair says so before the player takes it: an item, flora or the
+like says "Steal" (the game's `sSteal`, which carries its own red markup;
+the HUD movie takes the prompt as `htmlText`) where it said "Take". Over a
+container, a bed and other furniture the prompt keeps its own verb.
+Unverified: the verb the original shows for those (`sStealFrom`, say).
 
 Scripts can change a reference's owner: `SetActorOwner` and
 `SetFactionOwner` give it (a rented room's bed goes to the player), and

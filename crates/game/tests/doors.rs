@@ -681,7 +681,7 @@ fn what_is_someone_elses_shows_as_owned_in_the_prompt() {
     rt.give_reference(gid(fx::INN_CHEST), Some(stranger));
     rt.give_reference(gid(fx::INN_SWING_DOOR), Some(stranger));
     let c = chest(&h).expect("chest");
-    assert_eq!((c.text.as_str(), c.owned), ("Search Chest", true));
+    assert_eq!((c.text.as_str(), c.owned), ("Steal from Chest", true));
     // A door is not shown as owned: its crime is the lock's.
     assert!(!swing(&h).expect("door").owned);
     // The player's own is no one else's.

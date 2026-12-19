@@ -57,7 +57,7 @@ fn an_owned_bed_in_whiterun_is_trespass_when_seen() {
             .filter(|&r| {
                 world
                     .with_record(r, |info, _| info.signature.0 == *b"ACHR")
-                    .unwrap_or(false)
+                    .is_some_and(|ok| ok.unwrap_or(false))
             })
             .collect();
         let beds: Vec<GlobalFormId> = setup
@@ -91,7 +91,10 @@ fn an_owned_bed_in_whiterun_is_trespass_when_seen() {
                 println!("  nobody who saw it minds (no crime faction)");
                 continue;
             };
-            println!("  seen by {:08x}: {gold} gold with {:08x}", witness.0, faction.0);
+            println!(
+                "  seen by {:08x}: {gold} gold with {:08x}",
+                witness.0, faction.0
+            );
             assert_eq!(gold, 5, "UESP: trespassing is 5 gold");
             found += 1;
             // A bed the player rents is the player's.
@@ -119,6 +122,28 @@ fn the_game_strings_name_the_steal_prompt() {
     });
     let (take, steal) = pair.expect("a take-type item in the inn");
     println!("{take:?} / {steal:?}");
-    assert!(steal.starts_with("Steal"), "{steal}");
-    assert!(!take.starts_with("Steal"), "{take}");
+    // The game's string: the verb in red markup.
+    assert!(steal.contains("Steal</font>"), "{steal}");
+    assert!(!take.contains("Steal"), "{take}");
+}
+
+/// What the game's own strings say for the owned prompts (printed; the
+/// red of the prompt is in them).
+#[test]
+#[ignore = "needs SKYRIM_DATA"]
+fn print_the_owned_strings() {
+    let Some(data) = data_dir() else { return };
+    let setup = sky_game::setup::load_cell(&data, None, None, CELLS[0]).expect("cell");
+    let (names, _) = Names::load(&setup.world, &setup.vfs, "english");
+    for n in [
+        "sSteal",
+        "sStealFrom",
+        "sStealHorse",
+        "sOwned",
+        "sPickpocket",
+        "sSleep",
+        "sActivate",
+    ] {
+        println!("{n} = {:?}", names.setting_texts(&setup.world, &[n]));
+    }
 }
