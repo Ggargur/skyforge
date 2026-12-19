@@ -290,7 +290,7 @@ pub fn star_size(s: &Star) -> f32 {
     if s.selected { base * 1.5 } else { base }
 }
 
-/// The point [`STAR_DEPTH`] in front of `camera` that shows at `at` (0 to
+/// The point `STAR_DEPTH` in front of `camera` that shows at `at` (0 to
 /// 1 across the window, y down).
 pub fn star_position(camera: &FlyCamera, aspect: f32, at: (f32, f32)) -> Vec3 {
     let half_height = STAR_DEPTH * (camera.fov_y / 2.0).tan();
