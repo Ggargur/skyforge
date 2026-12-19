@@ -103,25 +103,29 @@ Journeyman, Expert and Master classes). Its training topic's fragment runs
 `GetOffersServicesNow`, [Dialogue](dialogue.md#service-topics)), which
 opens `trainingmenu.swf` (`sky_ui::training_menu`): the skill, the
 trainer's rank, the player's way to the next level, the trainings taken
-this level out of five, the cost and the player's gold. E, Enter or Space
-train and Escape or Tab leave.
+this level out of the allowed, the cost and the player's gold. E, Enter
+or Space train and Escape or Tab leave.
 
 A training takes the gold and raises the skill by one level, which counts
 for the player's level like any other skill-up. It is refused (with the
 game settings' texts `sCanNotTrainHigher`, `sCanNotTrainAnymore`,
-`sInsufficientGoldToTrain`) at the trainer's most or at 100, after five at
-this level, or without the gold. The count goes back to 0 at each
+`sInsufficientGoldToTrain`) at the trainer's most or at 100, after
+`iTrainingNumAllowedPerLevel` (5 without the setting) at this level, or
+without the gold. Each training adds one to the misc stat "Training
+Sessions". The count goes back to 0 at each
 level-up and is saved (section `PROG`). `--train-with FORM_ID` opens the
 menu with a placed trainer for smoke runs (`--give Gold001:500` gives the
 gold).
 
 The cost is `fTrainingMultCost` (10) times the skill's current level,
-times `iTrainingExpertCost` (3) from level 50 and `iTrainingMasterCost`
-(5) from level 75; the five per level is fixed here (the load order has
-no setting for it). `TODO(unverified)`: this formula, where the steps
-are, that the cost follows the skill and not the trainer, and the rank
-names (Apprentice to 25, Journeyman to 50, Expert to 75, Master above).
-Gold goes to no one: the trainer's own gold does not grow.
+plus 50, times 1 up to level 50, `iTrainingExpertCost` (3) above 50 and
+`iTrainingMasterCost` (5) above 75: 10, 30 or 50 times the level plus 50
+(UESP "Skyrim:Trainers": 20 to 50 costs 250 + 260 + ... + 540, Faendal at
+15 asks 200). `TODO(unverified)`: the 50 added is a constant here (no
+setting names it), that the cost follows the skill and not the trainer,
+and the rank names (Apprentice to 25, Journeyman to 50, Expert to 75,
+Master above).
+Gold goes to no one: the trainer's own gold does not grow (#235).
 
 ## The tween menu
 
@@ -131,7 +135,8 @@ meter and the date over a bar below. The arrows pick an entry and Enter
 opens it; Escape or Tab close the menu. Skills and Items open their menus
 over it (it stands hidden and shows again when they close). Magic and Map
 are not done: choosing them leaves the menu up. The date counts from the
-17th of Last Seed, 4E 201 (`TODO(unverified)`: the start, its weekday
+start the `GameDay`, `GameMonth` and `GameYear` globals name (the 17th
+of Last Seed, 4E 201 in Skyrim.esm; `TODO(unverified)`: its weekday
 Morndas and the text's order).
 
 ## Leveled things

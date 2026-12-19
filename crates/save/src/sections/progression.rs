@@ -145,7 +145,7 @@ mod tests {
         assert_eq!(p.legendary, want);
     }
 
-    /// More trainings than a level allows, a skill that does not exist,
+    /// More trainings than any level allows, a skill that does not exist,
     /// one listed twice or out of order and a count past the cap are
     /// refused.
     #[test]
@@ -161,9 +161,9 @@ mod tests {
             });
             w.buf
         };
-        assert!(read_body(&tail(5, &[(0, 1)])).is_ok());
+        assert!(read_body(&tail(100, &[(0, 1)])).is_ok());
         for (what, bad) in [
-            ("six trainings", tail(6, &[])),
+            ("101 trainings", tail(101, &[])),
             ("a skill past the eighteenth", tail(0, &[(18, 1)])),
             ("a skill twice", tail(0, &[(3, 1), (3, 2)])),
             ("skills out of order", tail(0, &[(5, 1), (3, 2)])),

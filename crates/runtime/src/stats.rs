@@ -39,6 +39,8 @@ pub const KILL_STATS: [(&str, &str); 6] = [
 
 /// The stat each skill level the player gains adds to.
 pub const SKILL_INCREASES: &str = "Skill Increases";
+/// The stat each training with a trainer adds to.
+pub const TRAINING_SESSIONS: &str = "Training Sessions";
 /// The stat each level-up of the player's adds to.
 pub const LEVEL_INCREASES: &str = "Level Increases";
 

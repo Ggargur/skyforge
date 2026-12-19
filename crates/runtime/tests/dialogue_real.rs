@@ -439,6 +439,10 @@ fn a_riverwood_trainer_teaches_archery_for_gold() {
     assert_eq!(offer.allowed, 5);
     assert_eq!(offer.trained, 0);
     assert_eq!(offer.cost, g.rt.training_settings().cost(offer.level));
+    // UESP: 10 gold a level plus 50, so 200 for a skill at 15.
+    if offer.level == 15.0 {
+        assert_eq!(offer.cost, 200);
+    }
 }
 
 /// The first greeting of every kind of speaker is cheap: the index and

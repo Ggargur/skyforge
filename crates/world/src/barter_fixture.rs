@@ -185,6 +185,19 @@ fn serving_faction(
 }
 
 /// `Barter.esm`'s bytes.
+/// A plugin after [`barter_plugin`] that sets
+/// `iTrainingNumAllowedPerLevel` (an engine setting the base game does
+/// not store) to `allowed`.
+pub fn training_allowed_plugin(allowed: i32) -> Vec<u8> {
+    let mut f = tes4(1, 0, &[], None);
+    f.extend(group(
+        *b"GMST",
+        0,
+        &setting(0x713, "iTrainingNumAllowedPerLevel", allowed.to_le_bytes()),
+    ));
+    f
+}
+
 pub fn barter_plugin() -> Vec<u8> {
     let mut f = tes4(1, 0, &[], None);
     f.extend(group(

@@ -66,6 +66,11 @@ pub struct Messages {
     /// `sLegendaryResetConfirm` and `sLegendaryResetSecondConfirm`.
     pub legendary: String,
     pub legendary_again: String,
+    /// `sYes` and `sNo`: the buttons of a confirmation.
+    pub yes: String,
+    pub no: String,
+    /// `sOk`: the button of a notice.
+    pub ok: String,
 }
 
 impl Messages {
@@ -76,6 +81,9 @@ impl Messages {
             "sInsufficientGoldToTrain",
             "sLegendaryResetConfirm",
             "sLegendaryResetSecondConfirm",
+            "sYes",
+            "sNo",
+            "sOk",
         ];
         let mut got = names
             .map(|n| n.setting_texts(world, &keys))
@@ -90,6 +98,9 @@ impl Messages {
                 "Make this skill legendary? Its level goes back to 15 and its perks are refunded.",
             ),
             legendary_again: next("Are you sure? This cannot be undone."),
+            yes: next("Yes"),
+            no: next("No"),
+            ok: next("Ok"),
         }
     }
 }
@@ -136,6 +147,8 @@ impl ProgressionTexts {
 #[derive(Default)]
 pub struct ProgressionMenus {
     texts: Option<ProgressionTexts>,
+    /// The date the game starts on (read once).
+    start: Option<crate::calendar::StartDate>,
     /// The tree shown in the skills menu.
     tree: Option<std::sync::Arc<PerkTree>>,
     /// The trainer whose menu is open.
@@ -242,8 +255,9 @@ impl ProgressionMenus {
                     Err(why) => eprintln!("progression: perk at node {node} of {skill}: {why:?}"),
                 },
                 StatsEvent::MakeLegendary(skill) => {
-                    let text = self.texts(cx).messages.legendary.clone();
-                    ui.message(&text, &["Yes", "No"]);
+                    let m = &self.texts(cx).messages;
+                    let (text, yes, no) = (m.legendary.clone(), m.yes.clone(), m.no.clone());
+                    ui.message(&text, &[&yes, &no]);
                     self.prompt = Some(Prompt {
                         text,
                         skill,
@@ -310,7 +324,8 @@ impl ProgressionMenus {
                                 TrainingRefusal::NoneLeft => &m.none_left,
                                 TrainingRefusal::NoGold => &m.no_gold,
                             };
-                            ui.message(text, &["Ok"]);
+                            let ok = m.ok.clone();
+                            ui.message(text, &[&ok]);
                         }
                     }
                 }
@@ -377,8 +392,9 @@ impl ProgressionMenus {
             return;
         }
         if !prompt.second {
-            let text = self.texts(cx).messages.legendary_again.clone();
-            ui.message(&text, &["Yes", "No"]);
+            let m = &self.texts(cx).messages;
+            let (text, yes, no) = (m.legendary_again.clone(), m.yes.clone(), m.no.clone());
+            ui.message(&text, &[&yes, &no]);
             self.prompt = Some(Prompt {
                 text,
                 skill: prompt.skill,
@@ -421,7 +437,10 @@ impl ProgressionMenus {
             return false;
         }
         let info = TweenInfo {
-            date: crate::calendar::date_text(cx.days),
+            date: self
+                .start
+                .get_or_insert_with(|| crate::calendar::StartDate::from_world(cx.world))
+                .date_text(cx.days),
             level: cx.rt.player_level(),
             progress: cx.rt.level_meter().min(1.0),
             level_up: cx.rt.level_up_ready(),

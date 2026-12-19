@@ -769,9 +769,9 @@ fn hostile_progression_is_refused() {
             },
         ),
         (
-            "more trainings than a level allows",
+            "more trainings than any level allows",
             ProgressionSnapshot {
-                trained: 6,
+                trained: 101,
                 ..fine.clone()
             },
         ),

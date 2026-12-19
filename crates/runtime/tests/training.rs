@@ -67,22 +67,23 @@ fn a_trainers_class_names_its_skill_and_limit() {
 fn a_training_costs_the_settings_times_the_level_and_takes_the_gold() {
     let mut rt = game(1_000);
     let offer = rt.training_offer(archery()).expect("an offer");
-    // fTrainingMultCost 10 × level 15.
-    assert_eq!((offer.level, offer.cost, offer.gold), (15.0, 150, 1_000));
+    // fTrainingMultCost 10 × level 15, plus 50 (UESP: 200 at 15).
+    assert_eq!((offer.level, offer.cost, offer.gold), (15.0, 200, 1_000));
     assert_eq!((offer.trained, offer.allowed), (0, TRAININGS_PER_LEVEL));
     assert_eq!(offer.refusal, None);
     let paid = rt.train(archery()).expect("trains");
-    assert_eq!(paid.cost, 150);
-    assert_eq!(gold(&rt), 850);
+    assert_eq!(paid.cost, 200);
+    assert_eq!(gold(&rt), 800);
     let me = rt.player();
     assert_eq!(rt.actor_value(me, "marksman"), Some(16.0));
     // The skill's level counts towards the player's level, and the HUD
     // hears of it.
     assert_eq!(rt.query_stat("Skill Increases"), 1);
+    assert_eq!(rt.query_stat("Training Sessions"), 1);
     assert_eq!(rt.take_skill_ups().len(), 1);
     // The next costs more: level 16.
     let offer = rt.training_offer(archery()).expect("an offer");
-    assert_eq!((offer.level, offer.cost, offer.trained), (16.0, 160, 1));
+    assert_eq!((offer.level, offer.cost, offer.trained), (16.0, 210, 1));
 }
 
 #[test]
@@ -120,7 +121,7 @@ fn a_trainer_stops_at_its_maximum_and_a_poor_player_cannot_train() {
     let me = rt.player();
     assert_eq!(rt.train(archery()), Err(TrainingRefusal::NoGold));
     // 1 gold short.
-    rt.add_item(me, bid(GOLD), 149);
+    rt.add_item(me, bid(GOLD), 199);
     assert_eq!(rt.train(archery()), Err(TrainingRefusal::NoGold));
     assert_eq!(rt.actor_value(me, "marksman"), Some(15.0));
     assert_eq!(rt.trained_this_level(), 0);
@@ -128,27 +129,55 @@ fn a_trainer_stops_at_its_maximum_and_a_poor_player_cannot_train() {
     // A journeyman takes the player no higher than 50.
     rt.set_actor_value(me, "marksman", 49.0);
     let offer = rt.train(archery()).expect("49 to 50");
-    assert_eq!(offer.cost, 490);
+    assert_eq!(offer.cost, 540);
     assert_eq!(rt.actor_value(me, "marksman"), Some(50.0));
     assert_eq!(rt.train(archery()), Err(TrainingRefusal::TooHigh));
     assert_eq!(rt.trained_this_level(), 1, "a refusal is not a training");
-    // At 50 the next trainer's range costs three times: Smithing 50 to a
-    // master's 90, 75 and up five times.
+    // Above 50 the next trainer's range costs three times, above 75 five
+    // times; at 50 it is still the journeyman's rate.
     rt.set_actor_value(me, "smithing", 50.0);
     assert_eq!(
         rt.training_offer(bid(SMITHING_TRAINER_REF)).unwrap().cost,
-        1_500
+        550
+    );
+    rt.set_actor_value(me, "smithing", 51.0);
+    assert_eq!(
+        rt.training_offer(bid(SMITHING_TRAINER_REF)).unwrap().cost,
+        1_580
     );
     rt.set_actor_value(me, "smithing", 89.0);
     assert_eq!(
         rt.training_offer(bid(SMITHING_TRAINER_REF)).unwrap().cost,
-        4_450
+        4_500
     );
     rt.train(bid(SMITHING_TRAINER_REF)).expect("89 to 90");
     assert_eq!(
         rt.train(bid(SMITHING_TRAINER_REF)),
         Err(TrainingRefusal::TooHigh)
     );
+}
+
+#[test]
+fn a_refused_training_is_no_session_and_the_allowance_is_the_setting() {
+    // The base game has no setting: five. A plugin may set it.
+    let w = common::world_of(vec![
+        ("Barter.esm", barter_plugin()),
+        ("Allowed.esm", training_allowed_plugin(2)),
+    ]);
+    assert_eq!(
+        runtime_on(w.clone()).training_settings().allowed_per_level,
+        2
+    );
+    let mut rt = runtime_on(w);
+    let me = rt.player();
+    rt.add_item(me, bid(GOLD), 100_000);
+    rt.set_actor_value(me, "marksman", 15.0);
+    assert_eq!(rt.training_offer(archery()).unwrap().allowed, 2);
+    rt.train(archery()).expect("trains");
+    rt.train(archery()).expect("trains");
+    assert_eq!(rt.train(archery()), Err(TrainingRefusal::NoneLeft));
+    assert_eq!(rt.query_stat("Training Sessions"), 2, "a refusal is none");
+    assert_eq!(runtime_on(world()).training_settings().allowed_per_level, 5);
 }
 
 #[test]

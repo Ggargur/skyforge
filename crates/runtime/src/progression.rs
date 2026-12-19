@@ -362,7 +362,7 @@ impl ProgressionSnapshot {
         if self.perk_points > MAX_PERK_POINTS {
             return Err(format!("{} perk points", self.perk_points));
         }
-        if self.trained > crate::training::TRAININGS_PER_LEVEL {
+        if self.trained > crate::training::MAX_TRAININGS_PER_LEVEL {
             return Err(format!("{} trainings", self.trained));
         }
         if let Some(n) = self
@@ -662,7 +662,8 @@ impl State {
         self.set_level(s.level.clamp(1, MAX_LEVEL));
         self.progression.xp = if s.xp.is_finite() { s.xp.max(0.0) } else { 0.0 };
         self.progression.perk_points = s.perk_points.min(MAX_PERK_POINTS);
-        self.training.trained = s.trained.min(crate::training::TRAININGS_PER_LEVEL);
+        let allowed = self.training_settings().allowed_per_level;
+        self.training.trained = s.trained.min(allowed);
         self.training.legendary = s.legendary.map(|n| n.min(crate::training::MAX_LEGENDARY));
         self.training.clear_requests();
         self.hold_level_locks(s.locks.clone());

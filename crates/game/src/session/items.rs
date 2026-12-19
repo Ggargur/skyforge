@@ -140,15 +140,20 @@ impl<A: AudioOut> Session<A> {
 
     /// The skills and level-up menus: K opens them.
     pub(super) fn update_progression(&mut self) {
+        // Without scripts, a runtime or menus nothing is listening for
+        // the answers: they are let go, not kept for later.
         let Some(sc) = self.scripts.as_mut() else {
+            self.answers.clear();
             return;
         };
         let world = self.world.clone();
         let days = sc.host.game_days().unwrap_or(0.0);
         let Some(rt) = sc.host.runtime_mut() else {
+            self.answers.clear();
             return;
         };
         let Some(ui) = self.ui.as_mut() else {
+            self.answers.clear();
             return;
         };
         let mut cx = crate::progression_menus::ProgressionContext {

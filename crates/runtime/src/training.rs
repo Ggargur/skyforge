@@ -3,9 +3,11 @@
 //!
 //! Sources: UESP "Skyrim:Trainers" and "Skyrim:Leveling", the Creation Kit
 //! wiki (`Game.ShowTrainingMenu`), the xEdit `CLAS` definition, the game
-//! settings in `Skyrim.esm` (`fTrainingMultCost`, `iTrainingExpertCost`,
-//! `iTrainingMasterCost`, `sCanNotTrainAnymore`, `sCanNotTrainHigher`,
-//! `sInsufficientGoldToTrain`, `sLegendaryResetConfirm`).
+//! settings (`fTrainingMultCost`, `iTrainingExpertCost`,
+//! `iTrainingMasterCost`, `iTrainingNumAllowedPerLevel`, which the engine
+//! has and a load order may set, `sCanNotTrainAnymore`,
+//! `sCanNotTrainHigher`, `sInsufficientGoldToTrain`,
+//! `sLegendaryResetConfirm`).
 //!
 //! # Trainers
 //!
@@ -26,19 +28,20 @@
 //!
 //! - the skill is already at the trainer's maximum (`sCanNotTrainHigher`),
 //!   or at 100;
-//! - the player has already trained [`TRAININGS_PER_LEVEL`] times at this
-//!   level, whoever trained it (`sCanNotTrainAnymore`); the count starts
-//!   again from 0 at each level-up and is saved;
+//! - the player has already trained `iTrainingNumAllowedPerLevel` times
+//!   ([`TRAININGS_PER_LEVEL`], 5, without the setting) at this level,
+//!   whoever trained it (`sCanNotTrainAnymore`); the count starts again
+//!   from 0 at each level-up and is saved;
 //! - the player has too little gold (`sInsufficientGoldToTrain`).
 //!
 //! The cost is `fTrainingMultCost` (10) times the skill's current level,
-//! times `iTrainingExpertCost` (3) from level 50 and `iTrainingMasterCost`
-//! (5) from level 75, the levels only an expert or a master trainer takes
-//! the player through. The gold leaves the player.
-//! `TODO(unverified)`: the formula is a reading of the three settings (no
-//! public source could be read for it): whether the multiplier steps are
-//! by the skill's level or by the trainer's, and whether the base is the
-//! level before or after the training.
+//! plus 50, times 1 up to level 50, `iTrainingExpertCost` (3) above 50
+//! and `iTrainingMasterCost` (5) above 75: 10, 30 or 50 times the level,
+//! plus 50 (UESP "Skyrim:Trainers": training from 20 to 50 costs
+//! 250 + 260 + ... + 540; Faendal at 15 asks 200). The gold leaves the
+//! player, and each training adds one to the misc stat "Training
+//! Sessions". `TODO(unverified)`: the 50 added is a constant here (no
+//! setting of the load order names it).
 //!
 //! # Legendary skills
 //!
@@ -59,18 +62,24 @@ use crate::progression::{self, MAX_PERK_POINTS, MAX_SKILL};
 use crate::runtime::Runtime;
 use crate::state::State;
 
-/// Trainings the player may take at each level.
+/// Trainings the player may take at each level when the load order does
+/// not set `iTrainingNumAllowedPerLevel`.
 pub const TRAININGS_PER_LEVEL: u8 = 5;
+/// The most trainings a level may allow (and a save may hold): a
+/// setting past it is held to it.
+pub const MAX_TRAININGS_PER_LEVEL: u8 = 100;
+/// Gold added to every training's cost.
+pub const BASE_COST: u32 = 50;
 /// The level a legendary skill goes back to.
 pub const LEGENDARY_LEVEL: f32 = 15.0;
 /// The most times a skill is kept as made legendary.
 pub const MAX_LEGENDARY: u8 = 100;
 /// Training requests waiting for the game, at most.
 pub const MAX_REQUESTS: usize = 8;
-/// From this level on the cost is `iTrainingExpertCost` times more.
-const EXPERT_FROM: f32 = 50.0;
-/// From this level on the cost is `iTrainingMasterCost` times more.
-const MASTER_FROM: f32 = 75.0;
+/// Above this level the cost is `iTrainingExpertCost` times more.
+const EXPERT_ABOVE: f32 = 50.0;
+/// Above this level the cost is `iTrainingMasterCost` times more.
+const MASTER_ABOVE: f32 = 75.0;
 
 /// The settings a training cost comes from.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -81,6 +90,8 @@ pub struct TrainingSettings {
     pub expert_cost: u32,
     /// `iTrainingMasterCost`.
     pub master_cost: u32,
+    /// `iTrainingNumAllowedPerLevel`.
+    pub allowed_per_level: u8,
 }
 
 impl Default for TrainingSettings {
@@ -90,6 +101,7 @@ impl Default for TrainingSettings {
             mult_cost: 10.0,
             expert_cost: 3,
             master_cost: 5,
+            allowed_per_level: TRAININGS_PER_LEVEL,
         }
     }
 }
@@ -103,6 +115,7 @@ impl TrainingSettings {
                 "fTrainingMultCost",
                 "iTrainingExpertCost",
                 "iTrainingMasterCost",
+                "iTrainingNumAllowedPerLevel",
             ],
         );
         let int = |i: usize, d: u32| {
@@ -118,6 +131,11 @@ impl TrainingSettings {
                 .unwrap_or(d.mult_cost),
             expert_cost: int(1, d.expert_cost),
             master_cost: int(2, d.master_cost),
+            allowed_per_level: raw[3]
+                .map(i32::from_le_bytes)
+                .map_or(d.allowed_per_level, |v| {
+                    v.clamp(0, i32::from(MAX_TRAININGS_PER_LEVEL)) as u8
+                }),
         }
     }
 
@@ -129,14 +147,15 @@ impl TrainingSettings {
         } else {
             0.0
         };
-        let tier = if level >= MASTER_FROM {
+        let tier = if level > MASTER_ABOVE {
             self.master_cost
-        } else if level >= EXPERT_FROM {
+        } else if level > EXPERT_ABOVE {
             self.expert_cost
         } else {
             1
         };
-        let gold = f64::from(self.mult_cost) * f64::from(level) * f64::from(tier);
+        let gold =
+            f64::from(self.mult_cost) * f64::from(level) * f64::from(tier) + f64::from(BASE_COST);
         gold.round().min(f64::from(u32::MAX)) as u32
     }
 }
@@ -156,7 +175,7 @@ pub struct Trainer {
 pub enum TrainingRefusal {
     /// The skill is at the trainer's maximum (or at 100).
     TooHigh,
-    /// [`TRAININGS_PER_LEVEL`] trainings were taken at this level.
+    /// `iTrainingNumAllowedPerLevel` trainings were taken at this level.
     NoneLeft,
     /// The player has too little gold.
     NoGold,
@@ -253,13 +272,15 @@ impl State {
         let trainer = self.trainer_of(actor)?;
         let player = self.player;
         let level = self.av_base(player, trainer.skill).unwrap_or(15.0).max(0.0);
-        let cost = self.training_settings().cost(level);
+        let settings = self.training_settings();
+        let cost = settings.cost(level);
+        let allowed = settings.allowed_per_level;
         let gold_form = self.gold_form();
         let gold = self.item_count(player, gold_form);
         let trained = self.training.trained;
         let refusal = if level >= f32::from(trainer.max_level) || level >= MAX_SKILL {
             Some(TrainingRefusal::TooHigh)
-        } else if trained >= TRAININGS_PER_LEVEL {
+        } else if trained >= allowed {
             Some(TrainingRefusal::NoneLeft)
         } else if gold < cost {
             Some(TrainingRefusal::NoGold)
@@ -272,7 +293,7 @@ impl State {
             progress: self.skill_progress(trainer.skill),
             cost,
             trained,
-            allowed: TRAININGS_PER_LEVEL,
+            allowed,
             gold,
             refusal,
         })
@@ -294,6 +315,7 @@ impl State {
             return Err(TrainingRefusal::NoGold);
         }
         self.training.trained = self.training.trained.saturating_add(1);
+        self.increment_stat(crate::stats::TRAINING_SESSIONS, 1);
         let to = offer.level.floor() + 1.0;
         self.raise_skill_to(player, offer.trainer.skill, to);
         Ok(offer)
@@ -403,30 +425,36 @@ mod tests {
     use super::*;
 
     #[test]
-    fn a_training_costs_the_multiplier_times_the_level_in_steps() {
+    fn a_training_costs_the_multiplier_times_the_level_plus_fifty() {
         let s = TrainingSettings::default();
-        assert_eq!(s.cost(15.0), 150);
-        assert_eq!(s.cost(15.9), 150);
-        assert_eq!(s.cost(49.0), 490);
-        // From 50 an expert's range: three times as much.
-        assert_eq!(s.cost(50.0), 1_500);
-        assert_eq!(s.cost(74.0), 2_220);
-        // From 75 a master's: five times.
-        assert_eq!(s.cost(75.0), 3_750);
-        assert_eq!(s.cost(99.0), 4_950);
-        assert_eq!(s.cost(100.0), 5_000);
+        // UESP: Faendal at 15 asks 200.
+        assert_eq!(s.cost(15.0), 200);
+        assert_eq!(s.cost(15.9), 200);
+        assert_eq!(s.cost(49.0), 540);
+        // UESP's worked example: 20 to 50 is 250 + 260 + ... + 540.
+        assert_eq!((20..50).map(|l| s.cost(l as f32)).sum::<u32>(), 11_850);
+        // Level 50 is still the journeyman's rate; the expert's is above.
+        assert_eq!(s.cost(50.0), 550);
+        assert_eq!(s.cost(51.0), 1_580);
+        assert_eq!(s.cost(74.0), 2_270);
+        assert_eq!(s.cost(75.0), 2_300);
+        // Above 75 a master's: five times.
+        assert_eq!(s.cost(76.0), 3_850);
+        assert_eq!(s.cost(99.0), 5_000);
+        assert_eq!(s.cost(100.0), 5_050);
     }
 
     #[test]
     fn a_cost_stays_a_number() {
         let s = TrainingSettings::default();
-        assert_eq!(s.cost(f32::NAN), 0);
-        assert_eq!(s.cost(-4.0), 0);
-        assert_eq!(s.cost(1e9), 5_000);
+        assert_eq!(s.cost(f32::NAN), 50);
+        assert_eq!(s.cost(-4.0), 50);
+        assert_eq!(s.cost(1e9), 5_050);
         let huge = TrainingSettings {
             mult_cost: f32::MAX,
             expert_cost: u32::MAX,
             master_cost: u32::MAX,
+            allowed_per_level: 5,
         };
         assert_eq!(huge.cost(100.0), u32::MAX);
     }
