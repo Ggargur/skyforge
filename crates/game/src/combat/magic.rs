@@ -59,6 +59,7 @@
 //! reaches those near once a second. A cone's `PROJ` spread (degrees,
 //! 8 to 20 in the masters) is taken as half its angle.
 
+use std::collections::HashSet;
 use std::sync::Arc;
 
 use sky_records::magic::{casting, delivery, sound_type, spell_type};
@@ -175,6 +176,9 @@ struct NpcCast {
     time: f32,
     /// A shout: the shout and the words it shouts.
     shout: Option<(GlobalFormId, usize)>,
+    /// Cast with both hands ([`Runtime::dual_cast_item`]): `item` is the
+    /// dual cast.
+    dual: bool,
 }
 
 /// What an NPC can cast in a fight.
@@ -266,6 +270,8 @@ pub(super) struct Spells {
     pub(super) shout_events: Vec<(GlobalFormId, &'static str)>,
     /// Pushes to give the actors at the next think (it moves them).
     pub(super) knocks: Vec<(GlobalFormId, Vec3)>,
+    /// Who the runtime holds as dual casting ([`Runtime::set_dual_casting`]).
+    dual_on: HashSet<GlobalFormId>,
     /// A push on the player, for the host.
     pub(super) player_knock: Option<Vec3>,
     /// Summons for the host to bring ([`Combat::take_summons`]).
@@ -303,6 +309,8 @@ impl Spells {
         self.knocks.clear();
         self.player_knock = None;
         self.summons.clear();
+        // `dual_on` stays: the next frame tells the runtime that nobody
+        // casts now ([`Combat::sync_dual`]).
     }
 
     /// `actor` owes its graph `event`.
@@ -317,6 +325,7 @@ impl Spells {
     pub(super) fn forget(&mut self, actor: GlobalFormId) {
         self.books.remove(&actor);
         self.npc.remove(&actor);
+        // The runtime is told at the next frame ([`Combat::sync_dual`]).
     }
 
     /// `actor` stops casting (paralysed, staggered).
@@ -413,6 +422,7 @@ impl Spells {
                     heal: false,
                     time: super::shout::NPC_SHOUT_AIM,
                     shout: Some((s.shout, s.words)),
+                    dual: false,
                 },
             );
             self.owe(id, "shoutStart");
@@ -442,9 +452,24 @@ impl Spells {
                 })
                 .map(|(item, purse)| (Arc::clone(item), *purse, false))
         };
-        let Some((item, purse, heal)) = choice else {
+        let Some((mut item, purse, heal)) = choice else {
             return false;
         };
+        // An NPC whose perks allow it casts a spell with both hands, for
+        // what that costs, when it can pay (a staff, a scroll and its own
+        // healing are not).
+        // TODO(unverified): that it always does when it can; the
+        // original's rule for when an NPC dual casts is not public.
+        let mut dual = false;
+        if !heal
+            && purse == Purse::Magicka
+            && let Some(d) = rt
+                .dual_cast_item(id, &item)
+                .filter(|d| affordable(d, Purse::Magicka))
+        {
+            item = d;
+            dual = true;
+        }
         let time = if item.concentration() {
             rng.range(NPC_STREAM.0, NPC_STREAM.1)
         } else if item.charge_time > 0.0 {
@@ -460,12 +485,22 @@ impl Spells {
                 heal,
                 time,
                 shout: None,
+                dual,
             },
         );
-        // NPCs cast with the right hand.
-        self.owe(id, cast_start_event(&self.npc[&id].item, false));
+        // NPCs cast with the right hand, and a dual cast with the left
+        // too.
+        for &left in cast_hands(dual) {
+            self.owe(id, cast_start_event(&self.npc[&id].item, left));
+        }
         true
     }
+}
+
+/// The hands an NPC casts with, as `left`: the right, and for a dual cast
+/// the left too.
+fn cast_hands(dual: bool) -> &'static [bool] {
+    if dual { &[false, true] } else { &[false] }
 }
 
 /// The event that starts casting `item` in a human graph's hand (the
@@ -518,8 +553,12 @@ impl Combat {
     }
 
     /// The NPCs casting and what (shouts included).
-    pub fn npc_casts(&self) -> impl Iterator<Item = (GlobalFormId, &MagicItem)> + '_ {
-        self.spells.npc.iter().map(|(&id, c)| (id, &*c.item))
+    /// With whether each casts with both hands.
+    pub fn npc_casts(&self) -> impl Iterator<Item = (GlobalFormId, &MagicItem, bool)> + '_ {
+        self.spells
+            .npc
+            .iter()
+            .map(|(&id, c)| (id, &*c.item, c.dual))
     }
 
     /// The spell the player charges or keeps up in a hand.
@@ -975,6 +1014,9 @@ impl Combat {
                     "MRh_SpellRelease_Event"
                 },
             );
+            if c.dual {
+                self.spells.owe(id, "MLh_SpellRelease_Event");
+            }
         }
         let pause = self.rng.range(ATTACK_PAUSE.0, ATTACK_PAUSE.1);
         if let Some(f) = self.fighters.get_mut(&id)
@@ -1098,6 +1140,37 @@ impl Combat {
         self.player_spells(ai, scales, rt, player.1, collision, dt);
         self.player_shout_tick(ai, scales, rt, player.1, collision, dt);
         self.npc_spells(ai, scales, rt, player, collision, dt);
+        self.sync_dual(rt);
+    }
+
+    /// Tells the runtime who casts with both hands now (`IsDualCasting`):
+    /// an NPC with a dual cast under way and the player charging or
+    /// holding one; those it held before and no longer do are told
+    /// they do not.
+    fn sync_dual(&mut self, rt: &mut Runtime) {
+        if self.spells.dual_on.is_empty()
+            && self.spells.npc.is_empty()
+            && self.spells.player.iter().all(Option::is_none)
+        {
+            return;
+        }
+        let mut now: HashSet<GlobalFormId> = self
+            .spells
+            .npc
+            .iter()
+            .filter(|(_, c)| c.dual)
+            .map(|(&id, _)| id)
+            .collect();
+        if self.player_dual(rt).is_some() {
+            now.insert(rt.player());
+        }
+        for &gone in self.spells.dual_on.difference(&now) {
+            rt.set_dual_casting(gone, false);
+        }
+        for &id in &now {
+            rt.set_dual_casting(id, true);
+        }
+        self.spells.dual_on = now;
     }
 
     /// `source` pushes `target` away with `force` (`PushActorAway`): it
@@ -1243,6 +1316,13 @@ impl Combat {
         d: Delivery<'_>,
     ) {
         let item = d.item;
+        // `IsDualCasting` holds while a dual cast goes out; the frame's
+        // end ([`Combat::sync_dual`]) ends it for a caster not still
+        // holding one.
+        if item.dual_cast && self.spells.dual_on.len() < sky_runtime::magic::MAX_DUAL_CASTERS {
+            rt.set_dual_casting(d.caster, true);
+            self.spells.dual_on.insert(d.caster);
+        }
         let range = reach_of_spell(rt, item);
         match item.delivery {
             delivery::SELF => {
@@ -1621,5 +1701,16 @@ impl Arrows {
             stuck: None,
             spell: Some(Arc::clone(item)),
         });
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_dual_cast_starts_both_hands_of_an_npc() {
+        assert_eq!(cast_hands(false), &[false]);
+        assert_eq!(cast_hands(true), &[false, true]);
     }
 }

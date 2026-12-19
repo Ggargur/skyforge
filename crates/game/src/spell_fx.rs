@@ -62,6 +62,8 @@ struct Shown {
     until: f32,
     shader: Option<GlobalFormId>,
     art: Option<GlobalFormId>,
+    /// The scale the art is drawn at (a dual cast's).
+    art_scale: f32,
     /// The effect has a duration: it shows while the runtime keeps it on
     /// the target, and ends with it (dispelled, expired, dead).
     timed: bool,
@@ -128,6 +130,25 @@ type Hand<'a> = (
     Option<Mat4>,
     Vec3,
 );
+
+/// The hands an NPC's cast shows its casting art in: the right, and for a
+/// dual cast both.
+fn npc_hands(dual: bool) -> &'static [usize] {
+    if dual {
+        &[HAND_RIGHT, HAND_LEFT]
+    } else {
+        &[HAND_RIGHT]
+    }
+}
+
+/// Hit art placed at `m`, drawn at `scale` (a dual cast's, 1 else).
+fn scaled_art(m: Mat4, scale: f32) -> Mat4 {
+    if scale.is_finite() && scale > 0.0 && scale != 1.0 {
+        m * Mat4::from_scale(Vec3::splat(scale))
+    } else {
+        m
+    }
+}
 
 /// The sequence of a hand's casting art: charging, charged, kept up.
 pub fn hand_sequence(item: &MagicItem, held: f32) -> &'static str {
@@ -260,6 +281,7 @@ impl SpellFx {
                                 until: clock + last,
                                 shader,
                                 art,
+                                art_scale: e.def.hit_art_scale,
                                 timed,
                                 seen: false,
                             },
@@ -296,21 +318,25 @@ impl SpellFx {
     /// The casting art on the hands, and the streams held.
     fn draw_hands(&mut self, f: &mut FxFrame<'_, '_>, rt: &Runtime, scene: &mut dyn SceneSink) {
         let mut hands: Vec<Hand<'_>> = Vec::new();
-        for (id, item) in f.combat.npc_casts() {
+        for (id, item, dual) in f.combat.npc_casts() {
             let placed = (f.place)(id);
-            let fallback =
-                placed.map(|(feet, yaw, h)| spell_art::hand_transform(feet, yaw, h, true));
             let aim = placed.map_or(Vec3::Y, |(_, yaw, _)| Vec3::new(yaw.cos(), yaw.sin(), 0.0));
-            // An NPC's cast is shown charged.
-            hands.push((
-                id,
-                actor_key(id),
-                HAND_RIGHT,
-                item,
-                item.charge_time,
-                fallback,
-                aim,
-            ));
+            // An NPC's cast is shown charged, in the right hand and, for a
+            // dual cast, the left too.
+            for &hand in npc_hands(dual) {
+                let fallback = placed.map(|(feet, yaw, h)| {
+                    spell_art::hand_transform(feet, yaw, h, hand == HAND_RIGHT)
+                });
+                hands.push((
+                    id,
+                    actor_key(id),
+                    hand,
+                    item,
+                    item.charge_time,
+                    fallback,
+                    aim,
+                ));
+            }
         }
         let p = &f.combat.player;
         let me = rt.player();
@@ -524,7 +550,7 @@ impl SpellFx {
                 });
                 if let Some(m) = m {
                     let k = fx_key(TAG_HIT, target.0, effect.0);
-                    scene.set_effect(k, model, m, None);
+                    scene.set_effect(k, model, scaled_art(m, s.art_scale), None);
                     arts.insert(k);
                 }
             }
@@ -599,12 +625,30 @@ mod tests {
         }
     }
 
+    #[test]
+    fn a_dual_cast_shows_its_art_in_both_hands() {
+        assert_eq!(npc_hands(false), &[HAND_RIGHT]);
+        assert_eq!(npc_hands(true), &[HAND_RIGHT, HAND_LEFT]);
+    }
+
+    #[test]
+    fn hit_art_is_drawn_at_the_dual_casting_scale() {
+        let at = Mat4::from_translation(Vec3::new(1.0, 2.0, 3.0));
+        assert_eq!(scaled_art(at, 1.0), at);
+        let big = scaled_art(at, 1.5);
+        assert_eq!(big.w_axis, at.w_axis, "scaled where it stands");
+        assert!((big.x_axis.x - 1.5).abs() < 1e-6);
+        assert_eq!(scaled_art(at, f32::NAN), at);
+        assert_eq!(scaled_art(at, 0.0), at);
+    }
+
     fn timed_hit(clock: f32, timed: bool) -> Shown {
         Shown {
             started: clock,
             until: clock + HIT_SECONDS,
             shader: None,
             art: None,
+            art_scale: 1.0,
             timed,
             seen: false,
         }

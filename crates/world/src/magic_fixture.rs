@@ -944,7 +944,8 @@ pub fn magic_groups(script: Option<&[u8]>) -> Vec<u8> {
     let dual = {
         let mut d = vec![0u8; 24];
         d[0..4].copy_from_slice(&DUAL_BOLT_PROJECTILE.to_le_bytes());
-        d[20..24].copy_from_slice(&2u32.to_le_bytes());
+        // Inherit the scale: the projectile and the hit art.
+        d[20..24].copy_from_slice(&3u32.to_le_bytes());
         record(
             b"DUAL",
             0,

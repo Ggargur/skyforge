@@ -262,6 +262,8 @@ pub struct EffectDef {
     /// dual cast's, [`DualCast::scale`]).
     pub projectile_scale: f32,
     pub explosion_scale: f32,
+    /// The scale its hit art is drawn at (1, or a dual cast's).
+    pub hit_art_scale: f32,
     pub casting_light: Option<GlobalFormId>,
     /// `SNDD`: its sounds by [`sky_records::magic::sound_type`].
     pub sounds: Vec<(u32, GlobalFormId)>,
@@ -289,6 +291,18 @@ pub struct DualCast {
     pub inherit: u32,
 }
 
+/// The scale a dual cast draws what `flag` names at: the effect's dual
+/// casting scale when the dual cast data says it inherits it
+/// ([`sky_records::shout::dual_inherit`]) and the scale is a usable
+/// number, else 1.
+fn inherited_scale(inherit: u32, flag: u32, scale: f32) -> f32 {
+    if inherit & flag != 0 && scale.is_finite() && scale > 0.0 {
+        scale
+    } else {
+        1.0
+    }
+}
+
 impl EffectDef {
     /// This effect as a dual cast shows it: the dual cast data's
     /// projectile, explosion, hit shader, hit art and impact data where it
@@ -304,15 +318,10 @@ impl EffectDef {
         e.hit_shader = d.hit_shader.or(e.hit_shader);
         e.hit_art = d.hit_art.or(e.hit_art);
         e.impact_data = d.impact_data.or(e.impact_data);
-        let scaled = |flag: u32| {
-            if d.inherit & flag != 0 && d.scale.is_finite() && d.scale > 0.0 {
-                d.scale
-            } else {
-                1.0
-            }
-        };
+        let scaled = |flag: u32| inherited_scale(d.inherit, flag, d.scale);
         e.projectile_scale = scaled(sky_records::shout::dual_inherit::PROJECTILE);
         e.explosion_scale = scaled(sky_records::shout::dual_inherit::EXPLOSION);
+        e.hit_art_scale = scaled(sky_records::shout::dual_inherit::HIT_ART);
         e
     }
 
@@ -1067,6 +1076,7 @@ impl State {
                 }),
                 projectile_scale: 1.0,
                 explosion_scale: 1.0,
+                hit_art_scale: 1.0,
                 casting_light: res(d.casting_light),
                 sounds: m
                     .sounds
@@ -2610,6 +2620,25 @@ impl State {
                 caster,
                 target,
             });
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::inherited_scale;
+    use sky_records::shout::dual_inherit as inherit;
+
+    #[test]
+    fn a_dual_cast_scales_only_what_its_data_says() {
+        let both = inherit::PROJECTILE | inherit::HIT_ART;
+        assert_eq!(inherited_scale(both, inherit::PROJECTILE, 1.5), 1.5);
+        assert_eq!(inherited_scale(both, inherit::HIT_ART, 1.5), 1.5);
+        assert_eq!(inherited_scale(both, inherit::EXPLOSION, 1.5), 1.0);
+        assert_eq!(inherited_scale(0, inherit::HIT_ART, 1.5), 1.0);
+        // A scale that is no number, zero or negative leaves the size.
+        for bad in [f32::NAN, f32::INFINITY, 0.0, -2.0] {
+            assert_eq!(inherited_scale(both, inherit::HIT_ART, bad), 1.0, "{bad}");
         }
     }
 }

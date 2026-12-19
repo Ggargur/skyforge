@@ -233,6 +233,9 @@ fn a_dual_cast_is_stronger_costs_more_and_flies_as_its_dual_data_says() {
     // projectile, not the explosion).
     assert_eq!(dual.effects[0].def.projectile_scale, mx::DUAL_SCALE);
     assert_eq!(dual.effects[0].def.explosion_scale, 1.0);
+    // The hit art too (the data names it), the plain cast's stays at 1.
+    assert_eq!(dual.effects[0].def.hit_art_scale, mx::DUAL_SCALE);
+    assert_eq!(bolt.effects[0].def.hit_art_scale, 1.0);
     // The variant is kept: asking again gives the same one.
     let again = rt.dual_cast_item(player, &bolt).expect("a dual cast");
     assert!(Arc::ptr_eq(&dual, &again));
@@ -293,7 +296,9 @@ fn the_dual_cast_conditions_follow_the_cast() {
     assert!(rt.snapshot().magic.dual_effects.is_empty());
     // IsDualCasting is the subject's while the game says so, and no one
     // is held as casting once dead.
-    let at = rt.magic_item(pk(mx::FIREBOLT_AT_DUAL_CASTER)).expect("spell");
+    let at = rt
+        .magic_item(pk(mx::FIREBOLT_AT_DUAL_CASTER))
+        .expect("spell");
     let at_npc = |rt: &mut Runtime| {
         rt.apply_magic(sky_runtime::magic::Cast {
             item: &at,

@@ -502,10 +502,7 @@ fn hostile_magic_is_refused() {
     };
     let ok = with(dual(vec![2, 77])).expect("fine");
     assert_eq!(ok.0.runtime.magic.dual_effects, vec![2]);
-    assert!(matches!(
-        with(dual(vec![2, 2])),
-        Err(Error::Corrupt(_))
-    ));
+    assert!(matches!(with(dual(vec![2, 2])), Err(Error::Corrupt(_))));
     let change = |f: &dyn Fn(&mut ActiveEffect)| {
         let mut e = effect(1);
         f(&mut e);

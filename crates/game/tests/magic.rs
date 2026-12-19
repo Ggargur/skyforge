@@ -1451,3 +1451,120 @@ fn a_dual_stream_waits_for_the_hand_that_came_later() {
     assert!(a.av(player, "Magicka") < 200.0);
     assert!(a.av(a.npc, "Health") < 500.0);
 }
+
+// ------------------------------------------------------- NPC dual casting
+
+/// An NPC mage at 1200 units that knows the firebolt, with `magicka`, the
+/// dual casting perk when `perk`, set on the player.
+fn npc_mage(perk: bool, magicka: f32) -> Arena {
+    let mut a = arena(bare, Vec3::new(1200.0, 0.0, 0.0));
+    assert!(a.rt.add_spell(a.npc, id(mx::FIREBOLT)));
+    if perk {
+        a.rt.add_perk(a.npc, GlobalFormId::new(1, px::DESTRUCTION_DUAL_CASTING));
+    }
+    a.rt.set_actor_value(a.npc, "Magicka", magicka);
+    a.rt.set_actor_value(a.npc, "MagickaRate", 0.0);
+    let player = a.rt.player();
+    a.driver.combat.start(a.npc, player);
+    a
+}
+
+#[test]
+fn an_npc_with_the_perk_casts_a_dual_cast_with_both_hands() {
+    let mut a = npc_mage(true, 400.0);
+    let item = a.rt.magic_item(id(mx::FIREBOLT)).expect("firebolt");
+    let single = a.rt.spell_cost(a.npc, &item);
+    let mut dual_frames = 0usize;
+    let blows = a.run(20.0, |a, b| {
+        if a.driver
+            .combat
+            .npc_casts()
+            .any(|(id, _, dual)| id == a.npc && dual)
+        {
+            dual_frames += 1;
+            assert!(
+                a.rt.is_dual_casting(a.npc),
+                "IsDualCasting while it holds one"
+            );
+        }
+        !b.is_empty()
+    });
+    assert!(dual_frames > 0, "it cast with both hands");
+    let b = blows.first().expect("its bolt hit");
+    // 2.2 times as hard, for 2.8 times the magicka.
+    close(b.damage, 25.0 * 2.2);
+    close(a.av(a.npc, "Magicka"), 400.0 - single * 2.8);
+    // Once it goes it no longer holds one.
+    a.run(0.2, |_, _| false);
+    assert!(!a.rt.is_dual_casting(a.npc));
+}
+
+#[test]
+fn an_npc_without_the_perk_or_the_magicka_casts_one_handed() {
+    // No perk.
+    let mut a = npc_mage(false, 400.0);
+    let item = a.rt.magic_item(id(mx::FIREBOLT)).expect("firebolt");
+    let single = a.rt.spell_cost(a.npc, &item);
+    let blows = a.run(20.0, |a, b| {
+        assert!(!a.rt.is_dual_casting(a.npc));
+        assert!(a.driver.combat.npc_casts().all(|(_, _, dual)| !dual));
+        !b.is_empty()
+    });
+    close(blows[0].damage, 25.0);
+    close(a.av(a.npc, "Magicka"), 400.0 - single);
+    // The perk, but magicka for one cast and not for the dual cost.
+    let mut a = npc_mage(true, single * 1.5);
+    let blows = a.run(20.0, |a, b| {
+        assert!(a.driver.combat.npc_casts().all(|(_, _, dual)| !dual));
+        !b.is_empty()
+    });
+    close(blows[0].damage, 25.0);
+    close(a.av(a.npc, "Magicka"), single * 0.5);
+}
+
+/// Whoever stops running, or whose game is loaded over, no longer holds
+/// `IsDualCasting`.
+#[test]
+fn a_dual_cast_ends_with_the_caster_running_or_a_load() {
+    let mut a = npc_mage(true, 400.0);
+    a.run(5.0, |a, _| {
+        a.driver.combat.npc_casts().any(|(_, _, dual)| dual)
+    });
+    assert!(a.rt.is_dual_casting(a.npc));
+    // A load: what it cast is gone, and the runtime hears so at once;
+    // if it casts again, that is a cast of the loaded game.
+    a.driver.combat.loaded();
+    a.tick();
+    let again = a.driver.combat.npc_casts().any(|(_, _, dual)| dual);
+    assert_eq!(a.rt.is_dual_casting(a.npc), again);
+    // It leaves (a cell unloads): the flag goes.
+    a.run(5.0, |a, _| {
+        a.driver.combat.npc_casts().any(|(_, _, dual)| dual)
+    });
+    assert!(a.rt.is_dual_casting(a.npc));
+    a.driver.remove_actor(a.npc);
+    a.tick();
+    assert!(!a.rt.is_dual_casting(a.npc));
+}
+
+#[test]
+fn the_player_dual_casts_while_both_hands_hold_the_spell() {
+    let mut a = arena(bare, Vec3::new(1200.0, 0.0, 0.0));
+    let player = a.rt.player();
+    a.tick();
+    assert!(!a.rt.is_dual_casting(player));
+    a.both_hands(mx::FIREBOLT, true);
+    a.run(0.55, |_, _| false);
+    assert!(a.rt.is_dual_casting(player), "both hands charged");
+    a.release(HAND_LEFT).expect("goes");
+    a.tick();
+    assert!(!a.rt.is_dual_casting(player), "let go");
+    // One hand alone is not a dual cast.
+    a.spell(HAND_RIGHT, mx::FIREBOLT);
+    a.driver
+        .combat
+        .player_cast(&a.rt, HAND_RIGHT)
+        .expect("cast");
+    a.run(0.55, |_, _| false);
+    assert!(!a.rt.is_dual_casting(player));
+}
