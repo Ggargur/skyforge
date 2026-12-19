@@ -240,6 +240,7 @@ fn the_hud_draws_and_its_meters_follow_the_state() {
     let full = sky_ui::HudState {
         crosshair: Some(sky_ui::CrosshairTarget {
             text: "Open Breezehome".into(),
+            owned: false,
         }),
         ..Default::default()
     };
@@ -411,6 +412,7 @@ fn ui_layer_frame_time() {
         state.health = 0.5 + 0.5 * ((i as f32) * 0.05).sin();
         state.crosshair = (i % 60 < 30).then(|| sky_ui::CrosshairTarget {
             text: "Open Breezehome".into(),
+            owned: false,
         });
         if i == 120 {
             layer.message("Timing a message box.", &["Ok"]);

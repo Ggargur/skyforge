@@ -10,8 +10,14 @@ use winit::keyboard::KeyCode;
 
 /// The HUD's state: the player's health, magicka and stamina from the
 /// runtime's actor values (full without scripts), the camera's heading
-/// and the crosshair's activate prompt.
-pub fn hud_state(runtime: Option<&Runtime>, yaw: f32, prompt: Option<&str>) -> HudState {
+/// and the crosshair's activate prompt (`owned`: what it is on is
+/// someone else's, so it shows red).
+pub fn hud_state(
+    runtime: Option<&Runtime>,
+    yaw: f32,
+    prompt: Option<&str>,
+    owned: bool,
+) -> HudState {
     let av = |name: &str| {
         runtime
             .and_then(|rt| rt.actor_value_percentage(rt.player(), name))
@@ -24,6 +30,7 @@ pub fn hud_state(runtime: Option<&Runtime>, yaw: f32, prompt: Option<&str>) -> H
         heading: heading_from_yaw(yaw),
         crosshair: prompt.map(|p| CrosshairTarget {
             text: p.to_string(),
+            owned,
         }),
     }
 }
@@ -207,11 +214,14 @@ mod tests {
 
     #[test]
     fn hud_state_without_scripts_has_full_meters() {
-        let s = hud_state(None, std::f32::consts::FRAC_PI_2, Some("Open Door"));
+        let s = hud_state(None, std::f32::consts::FRAC_PI_2, Some("Open Door"), false);
         assert_eq!((s.health, s.magicka, s.stamina), (1.0, 1.0, 1.0));
         assert!(s.heading.abs() < 1e-3, "facing +Y is north");
-        assert_eq!(s.crosshair.unwrap().text, "Open Door");
-        assert_eq!(hud_state(None, 0.0, None).crosshair, None);
+        let c = s.crosshair.unwrap();
+        assert_eq!((c.text.as_str(), c.owned), ("Open Door", false));
+        assert_eq!(hud_state(None, 0.0, None, true).crosshair, None);
+        let owned = hud_state(None, 0.0, Some("Steal Sword"), true);
+        assert!(owned.crosshair.unwrap().owned);
     }
 
     #[test]

@@ -16,7 +16,7 @@ use sky_game::doors::{
     self, Destination, FADE, Fade, PREFETCH_AIM_REACH, PREFETCH_RADIUS, prefetch_choice,
 };
 use sky_game::exterior::ExteriorStream;
-use sky_game::scripts::{CellKey, FrameInput, HostConfig, ScriptHost};
+use sky_game::scripts::{CellKey, CrosshairPrompt, FrameInput, HostConfig, ScriptHost};
 use sky_game::setup::{InteriorData, assemble_interior};
 use sky_game::sink::RecordingScene;
 use sky_game::sky::SkyClock;
@@ -657,15 +657,39 @@ fn the_crosshair_prompt_names_the_destination_and_the_lock() {
     let cellar = h.prompt(Vec3::new(0.0, 200.0, 0.0), Vec3::Y, &s, &w, &names);
     assert_eq!(
         cellar,
-        Some((
-            gid(fx::INN_CELLAR_DOOR),
-            "Open Cellar (Locked: Adept)".to_owned()
-        ))
+        Some(CrosshairPrompt {
+            target: gid(fx::INN_CELLAR_DOOR),
+            text: "Open Cellar (Locked: Adept)".to_owned(),
+            owned: false,
+        })
     );
     let front = h.prompt(Vec3::new(-100.0, 0.0, 0.0), Vec3::X, &s, &w, &names);
-    assert_eq!(front.map(|p| p.1).as_deref(), Some("Open Town"));
+    assert_eq!(front.map(|p| p.text).as_deref(), Some("Open Town"));
     let chest = h.prompt(Vec3::new(0.0, -100.0, 0.0), -Vec3::Y, &s, &w, &names);
-    assert_eq!(chest.map(|p| p.1).as_deref(), Some("Search Chest"));
+    assert_eq!(chest.map(|p| p.text).as_deref(), Some("Search Chest"));
+}
+
+#[test]
+fn what_is_someone_elses_shows_as_owned_in_the_prompt() {
+    let (w, mut h, s, _) = inn_host();
+    let names = sky_game::names::Names::default();
+    let chest = |h: &ScriptHost| h.prompt(Vec3::new(0.0, -100.0, 0.0), -Vec3::Y, &s, &w, &names);
+    let swing = |h: &ScriptHost| h.prompt(Vec3::new(50.0, 0.0, 0.0), Vec3::X, &s, &w, &names);
+    assert!(!chest(&h).expect("chest").owned, "no one's");
+    let stranger = gid(0x7777);
+    let rt = h.runtime_mut().expect("runtime");
+    rt.give_reference(gid(fx::INN_CHEST), Some(stranger));
+    rt.give_reference(gid(fx::INN_SWING_DOOR), Some(stranger));
+    let c = chest(&h).expect("chest");
+    assert_eq!((c.text.as_str(), c.owned), ("Search Chest", true));
+    // A door is not shown as owned: its crime is the lock's.
+    assert!(!swing(&h).expect("door").owned);
+    // The player's own is no one else's.
+    let base = sky_runtime::player_base(h.runtime_mut().expect("runtime").world().load_order());
+    h.runtime_mut()
+        .expect("runtime")
+        .give_reference(gid(fx::INN_CHEST), Some(base));
+    assert!(!chest(&h).expect("chest").owned);
 }
 
 // ------------------------------------------------- failure and limits

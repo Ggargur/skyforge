@@ -146,7 +146,12 @@ impl<A: AudioOut> Session<A> {
             return;
         };
         let runtime = self.scripts.as_ref().and_then(|s| s.host.runtime());
-        let state = hud_state(runtime, self.camera.yaw, self.prompt.as_deref());
+        let state = hud_state(
+            runtime,
+            self.camera.yaw,
+            self.prompt.as_deref(),
+            self.prompt_owned,
+        );
         ui.update(Duration::from_secs_f32(dt), &state);
         for a in ui.take_answers() {
             eprintln!(

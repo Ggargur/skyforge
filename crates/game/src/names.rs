@@ -114,6 +114,8 @@ pub struct Names {
     tables: HashMap<usize, StringTables>,
     /// `sPickpocket`, read once ([`Names::pickpocket_text`]).
     pickpocket: std::sync::OnceLock<String>,
+    /// `sSteal`, read once ([`Names::activate_text_for`]).
+    steal: std::sync::OnceLock<String>,
 }
 
 impl Names {
@@ -122,6 +124,7 @@ impl Names {
         Names {
             tables,
             pickpocket: Default::default(),
+            steal: Default::default(),
         }
     }
 
@@ -156,6 +159,7 @@ impl Names {
             Names {
                 tables,
                 pickpocket: Default::default(),
+                steal: Default::default(),
             },
             problems,
         )
@@ -294,7 +298,64 @@ impl Names {
         open: bool,
         link: Option<&DoorLink>,
     ) -> Option<String> {
+        self.activate_text_for(world, base, lock, open, link, false)
+    }
+
+    /// Whether a reference of `base` can be someone else's to take or
+    /// use: an item, container, book, piece of furniture or plant.
+    pub fn is_ownable(&self, world: &World<'_>, base: GlobalFormId) -> bool {
+        matches!(
+            Self::signature(world, base).as_ref(),
+            Some(
+                b"MISC"
+                    | b"WEAP"
+                    | b"ARMO"
+                    | b"AMMO"
+                    | b"ALCH"
+                    | b"INGR"
+                    | b"KEYM"
+                    | b"SLGM"
+                    | b"SCRL"
+                    | b"BOOK"
+                    | b"CONT"
+                    | b"FURN"
+                    | b"FLOR"
+                    | b"TREE"
+            )
+        )
+    }
+
+    /// [`Names::activate_text`] for something that is someone else's
+    /// (`owned`): taking an item is stealing it (`sSteal`).
+    /// TODO(unverified): the game's verb for an owned container or bed
+    /// is not known; they keep theirs (and the HUD shows them red).
+    pub fn activate_text_for(
+        &self,
+        world: &World<'_>,
+        base: GlobalFormId,
+        lock: Option<u8>,
+        open: bool,
+        link: Option<&DoorLink>,
+        owned: bool,
+    ) -> Option<String> {
         let sig = Self::signature(world, base)?;
+        let take = |names: &Names| {
+            if owned {
+                names
+                    .steal
+                    .get_or_init(|| {
+                        names
+                            .setting_texts(world, &["sSteal"])
+                            .pop()
+                            .flatten()
+                            .filter(|t| !t.is_empty())
+                            .unwrap_or_else(|| "Steal".to_owned())
+                    })
+                    .clone()
+            } else {
+                "Take".to_owned()
+            }
+        };
         let verb = match &sig {
             b"DOOR" if open && link.is_none() => "Close".to_owned(),
             b"DOOR" => "Open".to_owned(),
@@ -311,7 +372,7 @@ impl Names {
             }),
             b"FURN" => "Activate".to_owned(),
             b"MISC" | b"WEAP" | b"ARMO" | b"AMMO" | b"ALCH" | b"INGR" | b"KEYM" | b"SLGM"
-            | b"SCRL" => "Take".to_owned(),
+            | b"SCRL" => take(self),
             _ => return None,
         };
         // A base without a name is not for the player (module docs); an

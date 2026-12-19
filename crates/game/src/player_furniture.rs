@@ -12,14 +12,18 @@
 //! seated (a woodchopping block's `ResourceFurnitureScript` registers for
 //! the player's `AddToInventory`, which the chopping clip raises).
 //!
+//! Lying down on a bed that is someone else's is trespassing
+//! ([`bed_crime`]); sitting on someone's chair is not.
+//!
 //! Unverified: the game walks the player to the entry point first and
 //! plays the enter from there; here it goes onto the marker at once and
 //! the enter clip plays in place. The game also turns to third person on
 //! some furniture only; here the body is shown on all of it.
 
 use glam::Vec3;
-use sky_ai::furniture::{Furniture, Marker, Seat};
+use sky_ai::furniture::{Furniture, Marker, MarkerUse, Seat};
 use sky_loadorder::GlobalFormId;
+use sky_runtime::Runtime;
 
 use crate::animation::Pose;
 
@@ -105,6 +109,24 @@ impl PlayerFurniture {
         *self = PlayerFurniture::default();
         seat
     }
+}
+
+/// The crime of taking `seat` of the furniture reference `furniture`:
+/// trespass against the owner of a bed that is not the player's (or a
+/// faction it is not in, at the rank), seen by `witnesses` (UESP
+/// "Skyrim:Crime"). The faction and the gold added. A bed rented from an
+/// innkeeper is the player's: the rental script gives it
+/// (`SetActorOwner`).
+pub fn bed_crime(
+    rt: &mut Runtime,
+    furniture: GlobalFormId,
+    seat: &PlayerSeat,
+    witnesses: &[GlobalFormId],
+) -> Option<(GlobalFormId, u32)> {
+    if seat.marker.kind != MarkerUse::Sleep {
+        return None;
+    }
+    rt.trespass_on(furniture, witnesses)
 }
 
 /// Whether the player gets up: it moves, jumps or activates again.

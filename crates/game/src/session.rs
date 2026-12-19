@@ -465,6 +465,8 @@ pub struct Session<A: AudioOut> {
     pending_names: Option<Receiver<(Names, Vec<String>)>>,
     /// The crosshair's activate prompt.
     prompt: Option<String>,
+    /// What it is on is someone else's (the prompt shows red).
+    prompt_owned: bool,
     /// The view the prompt was picked for, and when.
     prompt_view: Option<(Vec3, f32, f32, Instant)>,
     /// The current worldspace's climate and weather.
@@ -800,6 +802,7 @@ impl<A: AudioOut> Session<A> {
             names: None,
             pending_names: None,
             prompt: None,
+            prompt_owned: false,
             prompt_view: None,
             sky: None,
             sky_assets: None,

@@ -64,6 +64,18 @@ impl<A: AudioOut> Session<A> {
                         "furniture {:08x}: the player takes marker {} ({:?})",
                         target.0, seat.seat.marker, seat.pose
                     );
+                    // Someone's bed: trespass when it is seen.
+                    if let Some(rt) = self.scripts.as_mut().and_then(|s| s.host.runtime_mut()) {
+                        let seen = ai.witnesses(rt);
+                        if let Some((faction, gold)) =
+                            crate::player_furniture::bed_crime(rt, target, &seat, &seen)
+                        {
+                            eprintln!(
+                                "furniture {:08x}: trespass in someone's bed, {gold} gold with {:08x}",
+                                target.0, faction.0
+                            );
+                        }
+                    }
                     self.furniture.seated = Some(seat);
                     self.furniture.getting_up = false;
                 }

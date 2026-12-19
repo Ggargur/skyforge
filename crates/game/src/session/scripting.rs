@@ -203,8 +203,9 @@ impl<A: AudioOut> Session<A> {
                 &self.world,
                 names,
             );
-            let target_id = target.as_ref().map(|p| p.0);
-            let prompt = target.map(|p| p.1);
+            let target_id = target.as_ref().map(|p| p.target);
+            let owned = target.as_ref().is_some_and(|p| p.owned);
+            let prompt = target.map(|p| p.text);
             // An actor the crosshair lands on has what its conversation
             // reads built now (its dialogue, its face's morph files), not
             // in the frame it is activated.
@@ -217,11 +218,12 @@ impl<A: AudioOut> Session<A> {
                     scene.warm_actor_face(&crate::adapt::actor_key(id));
                 }
             }
-            if prompt != self.prompt {
+            if prompt != self.prompt || owned != self.prompt_owned {
                 if let Some(p) = &prompt {
-                    eprintln!("crosshair: {p}");
+                    eprintln!("crosshair: {p}{}", if owned { " (owned)" } else { "" });
                 }
                 self.prompt = prompt;
+                self.prompt_owned = owned;
             }
         }
     }

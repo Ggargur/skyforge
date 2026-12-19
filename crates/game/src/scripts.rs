@@ -231,6 +231,15 @@ pub fn percentile(sorted: &[Duration], p: f64) -> Duration {
     sorted[rank.clamp(1, sorted.len()) - 1]
 }
 
+/// What the crosshair is on: the reference, the prompt for it, and
+/// whether it is someone else's.
+#[derive(Debug, Clone, PartialEq)]
+pub struct CrosshairPrompt {
+    pub target: GlobalFormId,
+    pub text: String,
+    pub owned: bool,
+}
+
 /// A door told it is open or shut.
 struct DoorCall {
     id: GlobalFormId,
@@ -1520,7 +1529,9 @@ impl ScriptHost {
     }
 
     /// The activate prompt of the reference the crosshair is on ("Open
-    /// The Inn", "Search Chest (Locked: Adept)"), with its id.
+    /// The Inn", "Search Chest (Locked: Adept)"), with its id and
+    /// whether it is someone else's (shown red; taking an item is
+    /// "Steal").
     pub fn prompt_with(
         &self,
         origin: Vec3,
@@ -1529,7 +1540,7 @@ impl ScriptHost {
         collision: &dyn CollisionRays,
         world: &World<'_>,
         names: &Names,
-    ) -> Option<(GlobalFormId, String)> {
+    ) -> Option<CrosshairPrompt> {
         let (id, _) = self.pick_with(origin, dir, scene, collision)?;
         let e = self.table.entries.get(&id)?;
         let rt = self.runtime.as_ref()?;
@@ -1546,10 +1557,23 @@ impl ScriptHost {
             && rt.combat_target(id) != Some(me)
             && let Some(text) = names.pickpocket_text(world, base)
         {
-            return Some((id, text));
+            return Some(CrosshairPrompt {
+                target: id,
+                text,
+                owned: false,
+            });
         }
-        let text = names.activate_text(world, base, lock, open, e.teleport.as_ref())?;
-        Some((id, text))
+        // What belongs to someone else: items, containers, books, beds
+        // and chairs, and plants (a door's crime is the picking of its
+        // lock, a person's the pickpocket's).
+        let owned = names.is_ownable(world, base) && rt.stolen_from(id, me).is_some();
+        let text =
+            names.activate_text_for(world, base, lock, open, e.teleport.as_ref(), owned)?;
+        Some(CrosshairPrompt {
+            target: id,
+            text,
+            owned,
+        })
     }
 
     /// [`ScriptHost::prompt_with`] against render triangles and boxes
@@ -1561,7 +1585,7 @@ impl ScriptHost {
         scene: &dyn SceneSink,
         world: &World<'_>,
         names: &Names,
-    ) -> Option<(GlobalFormId, String)> {
+    ) -> Option<CrosshairPrompt> {
         self.prompt_with(origin, dir, scene, &NoCollision, world, names)
     }
 

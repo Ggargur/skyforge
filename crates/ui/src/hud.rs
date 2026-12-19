@@ -33,6 +33,33 @@ const STARTUP: Duration = Duration::from_millis(2500);
 pub struct CrosshairTarget {
     /// The activate prompt, e.g. `Open Whiterun`.
     pub text: String,
+    /// What it is on belongs to someone else: the prompt is red.
+    pub owned: bool,
+}
+
+/// The red of an owned object's prompt.
+/// TODO(unverified): the game's own shade.
+const OWNED_COLOR: &str = "#FF0000";
+
+impl CrosshairTarget {
+    /// The name as the movie takes it (`htmlText`): the prompt, red when
+    /// owned (and escaped then, since it is markup).
+    fn markup(&self) -> String {
+        if !self.owned {
+            return self.text.clone();
+        }
+        let mut out = format!("<font color='{OWNED_COLOR}'>");
+        for c in self.text.chars() {
+            match c {
+                '&' => out.push_str("&amp;"),
+                '<' => out.push_str("&lt;"),
+                '>' => out.push_str("&gt;"),
+                c => out.push(c),
+            }
+        }
+        out.push_str("</font>");
+        out
+    }
 }
 
 /// The game state the HUD shows.
@@ -181,7 +208,7 @@ impl Hud {
             let args: Vec<Value> = match &s.crosshair {
                 Some(t) => vec![
                     true.into(),
-                    Value::String(t.text.clone()),
+                    Value::String(t.markup()),
                     true.into(),
                     false.into(),
                     false.into(),
