@@ -13,7 +13,7 @@ pub const MAX_SCREEN_SPLATS: usize = 32;
 pub struct ScreenSplat {
     /// Its centre: from 0 to 1 across the screen and down it.
     pub center: [f32; 2],
-    /// Its side, as a share of the screen's height.
+    /// Its side, as a share of the screen's width.
     pub size: f32,
     /// How far it is turned, in radians.
     pub turn: f32,

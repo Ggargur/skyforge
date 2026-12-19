@@ -28,7 +28,7 @@
 //!   sentence by sleeping in a bed there ([`LawEvent::Released`]: the host
 //!   lets the days pass and puts the player at the jail marker), and
 //!   leaving the cell any other way for [`ESCAPE_AFTER`] seconds is an
-//!   escape: the bounty is back with the escape gold ([`LawEvent::Escaped`]).
+//!   escape: the bounty is back with the escape gold ([`Notice::BountyAdded`]).
 //!   A load starts the cell over: the first interior the loaded player is
 //!   in is the cell, unless the save knew it.
 //!   TODO(unverified): the original's guards open the cell door for the

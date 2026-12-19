@@ -19,7 +19,8 @@
 //! public page read here; the above is how their names read. So are the
 //! splat's place (anywhere on the screen, a margin in from its edges), its
 //! turn (random), that one blow leaves one splat, and that the size is a
-//! share of the screen's height. The flare (`fBloodSplatterFlare*`,
+//! share of the screen's width (the pictures'
+//! soft edges leave a core a quarter of it). The flare (`fBloodSplatterFlare*`,
 //! `FXBloodFlare.dds`) is not drawn. The texture paths are the masters'
 //! (`sBloodSplatterColor01OPTFilename` and `...Alpha01OPTFilename`; they
 //! are string settings, read with the string tables, which are not in

@@ -45,10 +45,10 @@ fn vs_blood(@builtin(vertex_index) vi: u32) -> BloodOut {
     let s = sin(g.w);
     let local = (q - vec2<f32>(0.5)) * g.z;
     let turned = vec2<f32>(local.x * c - local.y * s, local.x * s + local.y * c);
-    // The size is a share of the screen's height; a unit of it is two
-    // across the clip space's height and 2 / aspect across its width.
+    // The size is a share of the screen's width; a unit of it is two
+    // across the clip space's width and 2 * aspect across its height.
     let center = vec2<f32>(g.x * 2.0 - 1.0, 1.0 - g.y * 2.0);
-    o.clip = vec4<f32>(center + vec2<f32>(turned.x * 2.0 / blood.head.x, turned.y * 2.0), 0.0, 1.0);
+    o.clip = vec4<f32>(center + vec2<f32>(turned.x * 2.0, turned.y * 2.0 * blood.head.x), 0.0, 1.0);
 
     let cell = u32(m.y);
     let origin = vec2<f32>(f32(cell % 2u), f32(cell / 2u));
