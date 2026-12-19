@@ -80,6 +80,8 @@ pub struct StatsSkill {
     /// Toward the next level, 0 to 1.
     pub progress: f32,
     pub description: String,
+    /// How many times the skill was made legendary.
+    pub legendary: u8,
 }
 
 /// The player, for the bottom bar.
@@ -128,6 +130,10 @@ pub enum StatsEvent {
         skill: &'static str,
         node: u32,
     },
+    /// Space on a skill at 100: the player asks to make `skill`
+    /// legendary. The game asks for confirmation, then does it and sends
+    /// the ring and the bottom bar again.
+    MakeLegendary(&'static str),
     Closed,
 }
 
@@ -205,6 +211,9 @@ impl StatsMenu {
     pub fn open(&mut self, player: StatsPlayer, skills: Vec<StatsSkill>) {
         if !self.initialized {
             self.menu.invoke("_root.InitExtensions", &[]);
+            // This game makes skills legendary: the movie shows the
+            // button for a skill at 100.
+            self.menu.delegate("ShowLegendaryButtonHint", &[]);
             self.initialized = true;
         }
         self.open = true;
@@ -269,7 +278,7 @@ impl StatsMenu {
                 Value::Number(f64::from(percent(s.progress))),
                 // The level's colour in the label's `<font>`.
                 Value::String(LEVEL_COLOUR.into()),
-                Value::Number(0.0),
+                Value::Number(f64::from(s.legendary)),
             ]);
         }
         self.menu
@@ -356,6 +365,15 @@ impl StatsMenu {
             (false, UiKey::Up | UiKey::Enter | UiKey::Letter('e')) => {
                 self.events.push(StatsEvent::ShowTree(self.skill()));
             }
+            // The movie's button for it reads Space.
+            (false, UiKey::Space)
+                if self
+                    .skills
+                    .get(self.skill)
+                    .is_some_and(|s| s.level.floor() >= 100.0) =>
+            {
+                self.events.push(StatsEvent::MakeLegendary(self.skill()));
+            }
             (true, UiKey::Escape | UiKey::Tab) => self.leave_tree(),
             (true, UiKey::Enter | UiKey::Letter('e')) => {
                 if let Some(p) = self.selected() {
@@ -419,9 +437,29 @@ impl StatsMenu {
             Value::String(String::new()),
             Value::Number(f64::from(s.level.floor())),
             Value::String(s.name.clone()),
-            Value::Number(0.0),
+            Value::Number(f64::from(s.legendary)),
         ];
         self.menu.delegate("SetDescriptionCard", &args);
+        self.show_perk_count();
+    }
+
+    /// The line under the card: the Legendary button for a skill at 100
+    /// on the ring (the movie shows it when told, and leaves it until
+    /// the next perk count), else the perk points.
+    fn show_perk_count(&mut self) {
+        let legendary = self.tree.is_none()
+            && self
+                .skills
+                .get(self.skill)
+                .is_some_and(|s| s.level.floor() >= 100.0);
+        if legendary {
+            self.menu.delegate("ShowLegendaryButtonHint", &[]);
+        } else {
+            self.menu.delegate(
+                "SetPerkCount",
+                &[Value::Number(f64::from(self.player.perk_points))],
+            );
+        }
     }
 
     fn describe_perk(&mut self) {
@@ -444,6 +482,7 @@ impl StatsMenu {
             Value::Number(0.0),
         ];
         self.menu.delegate("SetDescriptionCard", &args);
+        self.show_perk_count();
     }
 
     /// Moves the selection to the nearest perk in direction `dir`; false
@@ -656,6 +695,52 @@ mod tests {
         assert_eq!(nearest(&perks, at, (0.0, 1.0)), Some(3));
         assert_eq!(nearest(&perks, at, (0.0, -1.0)), None);
         assert_eq!(nearest(&perks, perks[3].position, (1.0, 0.0)), Some(2));
+    }
+
+    /// A menu over a movie with nothing in it: what the keys decide does
+    /// not depend on the movie.
+    fn bare() -> StatsMenu {
+        use ruffle_render::backend::ViewportDimensions;
+        let movie = crate::runaway::movie(&crate::bridge::Asm::default());
+        let assets = crate::UiAssets::new(move |p| (p == PATH).then(|| movie.clone()));
+        let renderer = ruffle_render::backend::null::NullRenderer::new(ViewportDimensions {
+            width: 640,
+            height: 480,
+            scale_factor: 1.0,
+        });
+        let menu = Menu::load(assets, PATH, Box::new(renderer), (640, 480)).expect("load");
+        StatsMenu::new(menu)
+    }
+
+    fn ring(level_of: impl Fn(usize) -> f32) -> Vec<StatsSkill> {
+        (0..RING.len())
+            .map(|i| StatsSkill {
+                name: RING[i].into(),
+                level: level_of(i),
+                ..StatsSkill::default()
+            })
+            .collect()
+    }
+
+    #[test]
+    fn space_asks_for_a_legendary_skill_only_on_a_skill_at_100_on_the_ring() {
+        let mut m = bare();
+        m.open(
+            StatsPlayer::default(),
+            ring(|i| if i == 1 { 100.0 } else { 99.0 }),
+        );
+        // The first skill is at 99.
+        m.key(UiKey::Space, true);
+        assert!(m.take_events().is_empty());
+        m.key(UiKey::Right, true);
+        m.key(UiKey::Space, true);
+        assert_eq!(m.take_events(), [StatsEvent::MakeLegendary("conjuration")]);
+        // In its tree the key is the movie's own business: nothing.
+        m.key(UiKey::Up, true);
+        m.take_events();
+        m.set_perks(vec![perk(1, 0.0, 0.0, vec![])]);
+        m.key(UiKey::Space, true);
+        assert!(m.take_events().is_empty());
     }
 
     #[test]

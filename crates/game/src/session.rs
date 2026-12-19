@@ -509,6 +509,12 @@ pub struct Session<A: AudioOut> {
     progression: crate::progression_menus::ProgressionMenus,
     /// K was pressed: the skills menu opens.
     skills_request: bool,
+    /// Tab: the tween menu is asked for.
+    tween_request: bool,
+    /// Message box answers the progression menus have not seen yet.
+    answers: Vec<sky_ui::MessageAnswer>,
+    /// `--train-with`: the actor whose training menu is asked for.
+    train_request: Option<GlobalFormId>,
     /// A locked door or container the player activated: its key opens
     /// it, or the lockpicking menu.
     lock_activation: Option<GlobalFormId>,
@@ -826,6 +832,9 @@ impl<A: AudioOut> Session<A> {
             inventory_request: false,
             progression: Default::default(),
             skills_request: false,
+            tween_request: false,
+            answers: Vec::new(),
+            train_request: None,
             lock_activation: None,
             lockpicking: None,
             craft_flag: false,

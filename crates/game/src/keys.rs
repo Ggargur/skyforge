@@ -48,9 +48,10 @@ pub enum KeyAction {
     Sneak,
     /// I: open the inventory menu.
     Inventory,
-    /// K: open the skills menu (the game's is in its tween menu, which
-    /// is not here).
+    /// K: open the skills menu directly (the game's "Quick Stats").
     Skills,
+    /// Tab: open the tween menu (Skills, Magic, Items, Map).
+    Tween,
     /// H: draw the weapons or put them away.
     Ready,
     /// Caps Lock: walk instead of running, or run again.
@@ -133,6 +134,7 @@ pub fn apply_key(
         KeyCode::KeyB if once => return KeyAction::DualAttack { power: true },
         KeyCode::KeyI if once => return KeyAction::Inventory,
         KeyCode::KeyK if once => return KeyAction::Skills,
+        KeyCode::Tab if once => return KeyAction::Tween,
         KeyCode::KeyH if once => return KeyAction::Ready,
         KeyCode::CapsLock if once => return KeyAction::ToggleWalk,
         KeyCode::KeyF if once => return KeyAction::TogglePov,
@@ -155,6 +157,7 @@ mod tests {
         let mut i = MoveInput::default();
         assert_eq!(press(&mut i, KeyCode::KeyI, true), KeyAction::Inventory);
         assert_eq!(press(&mut i, KeyCode::KeyK, true), KeyAction::Skills);
+        assert_eq!(press(&mut i, KeyCode::Tab, true), KeyAction::Tween);
         assert_eq!(press(&mut i, KeyCode::KeyH, true), KeyAction::Ready);
         assert_eq!(
             press(&mut i, KeyCode::CapsLock, true),

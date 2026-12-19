@@ -73,6 +73,7 @@ fn skills() -> Vec<StatsSkill> {
             level: 15.0 + i as f32,
             progress: 0.25,
             description: format!("About {av}."),
+            legendary: 0,
         })
         .collect()
 }
@@ -168,4 +169,58 @@ fn the_hud_shows_a_skill_increase_with_the_level_meter() {
     }
     eprintln!("level shown: {seen:?}");
     assert!(seen.iter().any(|t| t.trim() == "2"), "{seen:?}");
+}
+
+/// A skill at 100 on the ring shows the movie's Legendary button, Space
+/// asks to make it legendary, and the count the game sends shows on the
+/// card; a skill below 100 shows the perk points and Space does nothing.
+#[test]
+#[ignore = "needs SKYRIM_DATA"]
+fn a_skill_at_100_offers_to_become_legendary() {
+    let mut m = StatsMenu::new(load(sky_ui::stats_menu::PATH));
+    let mut sk = skills();
+    sk[0].level = 100.0;
+    sk[0].legendary = 2;
+    m.open(
+        StatsPlayer {
+            perk_points: 3,
+            ..Default::default()
+        },
+        sk,
+    );
+    for _ in 0..30 {
+        m.update(Duration::from_millis(33));
+    }
+    let hint = |m: &mut StatsMenu| {
+        m.menu_mut()
+            .get("_root.StatsMenuBaseInstance.AddPerkTextInstance._currentframe")
+    };
+    // The first skill is at 100: the second frame is the Legendary one.
+    assert_eq!(hint(&mut m), Value::Number(2.0));
+    m.key(UiKey::Space, true);
+    assert_eq!(m.take_events(), [StatsEvent::MakeLegendary("alteration")]);
+    // The next is not: the perk points, and Space does nothing.
+    m.key(UiKey::Right, true);
+    assert_eq!(hint(&mut m), Value::Number(1.0));
+    let line = text(
+        m.menu_mut(),
+        "_root.StatsMenuBaseInstance.AddPerkTextInstance.AddPerkTextField.text",
+    );
+    assert!(line.contains('3'), "{line:?}");
+    m.key(UiKey::Space, true);
+    assert!(m.take_events().is_empty());
+    // Back on it, with its tree: no button there.
+    m.key(UiKey::Left, true);
+    assert_eq!(hint(&mut m), Value::Number(2.0));
+    m.key(UiKey::Up, true);
+    assert_eq!(m.take_events(), [StatsEvent::ShowTree("alteration")]);
+    m.set_perks(vec![StatsPerk {
+        node: 1,
+        name: "Novice Alteration".into(),
+        ranks: (0, 1),
+        ..StatsPerk::default()
+    }]);
+    assert_eq!(hint(&mut m), Value::Number(1.0));
+    m.key(UiKey::Space, true);
+    assert!(m.take_events().is_empty());
 }

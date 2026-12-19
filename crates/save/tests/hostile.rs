@@ -726,6 +726,8 @@ fn hostile_progression_is_refused() {
     };
     fine.locks.zones.insert(gid(LEVER), 9);
     fine.locks.references.insert(gid(LEVER), 6);
+    fine.trained = 5;
+    fine.legendary[4] = 2;
     assert_eq!(
         with(fine.clone()).expect("fine").0.runtime.progression,
         fine
@@ -763,6 +765,20 @@ fn hostile_progression_is_refused() {
             "too many perk points",
             ProgressionSnapshot {
                 perk_points: MAX_PERK_POINTS + 1,
+                ..fine.clone()
+            },
+        ),
+        (
+            "more trainings than any level allows",
+            ProgressionSnapshot {
+                trained: 101,
+                ..fine.clone()
+            },
+        ),
+        (
+            "a skill made legendary too often",
+            ProgressionSnapshot {
+                legendary: [101; 18],
                 ..fine.clone()
             },
         ),

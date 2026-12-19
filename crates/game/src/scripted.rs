@@ -57,6 +57,10 @@ pub struct Script {
     /// `--open-container` and `--barter-with`.
     pub open_container: Option<GlobalFormId>,
     pub barter_with: Option<GlobalFormId>,
+    /// `--train-with`.
+    pub train_with: Option<GlobalFormId>,
+    /// `--tween-at`: Tab.
+    pub tween_at: Option<u64>,
     /// `--pickpocket`.
     pub pickpocket: Option<GlobalFormId>,
     /// `--lockpick`, `--craft` and `--read`: not before the gifts are
@@ -171,6 +175,10 @@ impl ScriptedInput {
         {
             s.barter_with = None;
         }
+        if due(s.tween_at) {
+            s.tween_at = None;
+            input.actions.push(KeyAction::Tween);
+        }
         if let Some((level, xp)) = s.progression
             && session.set_progression(level, xp)
         {
@@ -186,6 +194,10 @@ impl ScriptedInput {
             self.gifted = session.give(&s.gifts);
         }
         if self.gifted {
+            // The card shows the gold given above.
+            if let Some(t) = s.train_with.take() {
+                session.train_with(t);
+            }
             if let Some(t) = s.lockpick.take() {
                 session.lockpick(t);
             }

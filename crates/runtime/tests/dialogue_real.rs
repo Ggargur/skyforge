@@ -406,6 +406,45 @@ fn a_riverwood_merchant_offers_barter_during_his_hours() {
     assert_eq!(g.rt.offers_services_now(hulda), Some(true));
 }
 
+/// Faendal teaches archery in Riverwood: his training topic's fragment
+/// runs `Game.ShowTrainingMenu` on him, his class names the skill and the
+/// most he teaches, and a training costs what the game settings say.
+#[test]
+#[ignore = "needs SKYRIM_DATA"]
+fn a_riverwood_trainer_teaches_archery_for_gold() {
+    let Some(mut g) = new_game() else { return };
+    let faendal = g.actor("Faendal");
+    let trainer = g.rt.trainer_of(faendal).expect("a trainer");
+    eprintln!("Faendal: {trainer:?}");
+    assert_eq!(trainer.skill, "marksman");
+    assert!(trainer.max_level >= 25 && trainer.max_level <= 100);
+    // The vanilla settings: 10 gold a level, three and five times that
+    // from the expert and master ranges.
+    let s = g.rt.training_settings();
+    assert_eq!((s.mult_cost, s.expert_cost, s.master_cost), (10.0, 3, 5));
+    let topic =
+        g.rt.dialogue_topics(faendal)
+            .into_iter()
+            .map(|c| c.topic)
+            .find(|t| g.edid(*t) == "OffersTrainingTopic")
+            .expect("his training topic");
+    let lines = g.rt.dialogue_choose(faendal, topic);
+    for line in &lines {
+        g.rt.dialogue_line_ended(line);
+    }
+    g.rt.run_ops(1_000_000);
+    assert_eq!(g.rt.take_training_requests(), [faendal]);
+    let offer = g.rt.training_offer(faendal).expect("an offer");
+    eprintln!("offer: {offer:?}");
+    assert_eq!(offer.allowed, 5);
+    assert_eq!(offer.trained, 0);
+    assert_eq!(offer.cost, g.rt.training_settings().cost(offer.level));
+    // UESP: 10 gold a level plus 50, so 200 for a skill at 15.
+    if offer.level == 15.0 {
+        assert_eq!(offer.cost, 200);
+    }
+}
+
 /// The first greeting of every kind of speaker is cheap: the index and
 /// every response a greeting walks were read before the conversation.
 #[test]

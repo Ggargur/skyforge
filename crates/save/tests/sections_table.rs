@@ -320,6 +320,13 @@ fn full_save() -> SaveGame {
         xp: 12.5,
         perk_points: 2,
         locks,
+        trained: 3,
+        legendary: {
+            let mut l = [0u8; 18];
+            l[0] = 1;
+            l[17] = 2;
+            l
+        },
     };
     // `RSET`
     rt.resets = sky_runtime::cell_resets::ResetSnapshot {
@@ -411,7 +418,7 @@ fn the_full_save_reads_back_whole() {
 }
 
 /// (header length, header fingerprint, body length, body fingerprint)
-const GOLDEN: (usize, u64, usize, u64) = (76, 0x8df3_55d0_7578_60a8, 1036, 0x5500_6d51_1ac5_6e2c);
+const GOLDEN: (usize, u64, usize, u64) = (76, 0x8df3_55d0_7578_60a8, 1042, 0x44dd_5f52_83fa_ea23);
 
 // --------------------------------------------------- the table itself
 

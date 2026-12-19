@@ -905,6 +905,11 @@ pub fn library() -> Vec<Script> {
                 nat("Bool", &[("w", "WordOfPower")]).global(),
             )
             .func("", "GetForm", nat("Form", &[i]).global())
+            .func(
+                "",
+                "ShowTrainingMenu",
+                nat("None", &[("a", "Actor")]).global(),
+            )
             .func("", "QueryStat", nat("Int", &[("s", "String")]).global())
             .func(
                 "",

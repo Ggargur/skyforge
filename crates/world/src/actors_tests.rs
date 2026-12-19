@@ -1458,6 +1458,36 @@ fn base_stats_auto_calculate_from_race_class_and_level() {
     assert_eq!(s.skills[0], 40.0);
 }
 
+/// A class that trains a skill reports it with the highest level it
+/// takes the player to; one with a maximum of 0 (every other class: its
+/// `teaches` is then a meaningless 0) or a skill that is none trains
+/// nothing.
+#[test]
+fn a_trainers_class_names_the_skill_and_its_limit() {
+    use crate::actor_stats::base_stats;
+    use sky_records::actors::ClassData;
+    let mut db = world();
+    let class = |teaches: i8, max: u8| {
+        Form::Class(ClassData {
+            teaches,
+            max_training_level: max,
+            ..ClassData::default()
+        })
+    };
+    for (teaches, max, want) in [
+        (2, 50, Some((2, 50))),
+        (17, 90, Some((17, 90))),
+        (0, 0, None),
+        (-1, 75, None),
+        (18, 75, None),
+    ] {
+        db.0.insert(id(0x700), class(teaches, max));
+        set_npc(&mut db, |n| n.class = Some(id(0x700)));
+        let s = base_stats(&db, id(0x100), 0, 1).unwrap();
+        assert_eq!(s.trains, want, "teaches {teaches} up to {max}");
+    }
+}
+
 #[test]
 fn a_style_that_allows_dual_wielding_takes_a_second_one_handed_weapon() {
     use sky_records::magic::{CombatStyle, style_flags};

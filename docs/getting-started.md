@@ -73,7 +73,8 @@ active, as in the game's own file.
 | Caps Lock | Walk instead of running, or run again |
 | E | Activate the reference under the crosshair: pick up an item, open a container or search a body |
 | I | Open or close the inventory menu (see [Items](items.md)) |
-| K | Open the skills menu: the skill ring and the perk trees, and the level-up menu when a level waits (see [Progression](progression.md)) |
+| K | Open the skills menu directly: the skill ring and the perk trees, and the level-up menu when a level waits (see [Progression](progression.md)) |
+| Tab | Open the tween menu: Skills, Magic, Items, Map (Magic and Map are not done) |
 | R | Attack the actor in front. With a bow: hold to draw, let go to shoot |
 | T | Power attack |
 | Q (hold) | Block. R while blocking is a bash |
@@ -182,6 +183,8 @@ sneaks. See [Perks, stealth and crime](perks-and-crime.md). E on a body takes ba
 | `--talk-topic <N>` | With `--talk-to`: choose topic N (from 0) the first time the list shows |
 | `--inventory-at <N>` | Open the inventory menu at frame N, on its item list |
 | `--skills-at <N>` | Open the skills menu at frame N (the level-up menu first when one waits) |
+| `--tween-at <N>` | Open the tween menu (Tab) at frame N |
+| `--train-with <FORM ID>` | Open the training menu with this trainer (an actor reference, e.g. Faendal `0001348c`) once scripts and menus are up |
 | `--player-xp <XP>` | Give the player this much experience at the start |
 | `--player-level <N>` | Start the player at level N |
 | `--open-container <FORM ID>` | Open the container menu on this reference (a chest or a body) once scripts and menus are up |

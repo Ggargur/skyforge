@@ -381,6 +381,7 @@ mod state;
 pub mod stats;
 mod summary;
 pub mod text_tags;
+pub mod training;
 mod weather;
 
 pub use activation::{DefaultAction, Teleport};

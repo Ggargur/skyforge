@@ -190,6 +190,12 @@ impl<A: AudioOut> Session<A> {
         true
     }
 
+    /// The player trains with this actor (`--train-with`): the training
+    /// menu opens when the menus are up and nothing else is.
+    pub fn train_with(&mut self, trainer: GlobalFormId) {
+        self.train_request = Some(trainer);
+    }
+
     /// The player activates this locked door or container: its key
     /// opens it, or the lockpicking menu does (when the menus are up).
     pub fn lockpick(&mut self, target: GlobalFormId) {

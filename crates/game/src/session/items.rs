@@ -140,20 +140,27 @@ impl<A: AudioOut> Session<A> {
 
     /// The skills and level-up menus: K opens them.
     pub(super) fn update_progression(&mut self) {
+        // Without scripts, a runtime or menus nothing is listening for
+        // the answers: they are let go, not kept for later.
         let Some(sc) = self.scripts.as_mut() else {
+            self.answers.clear();
             return;
         };
         let world = self.world.clone();
+        let days = sc.host.game_days().unwrap_or(0.0);
         let Some(rt) = sc.host.runtime_mut() else {
+            self.answers.clear();
             return;
         };
         let Some(ui) = self.ui.as_mut() else {
+            self.answers.clear();
             return;
         };
         let mut cx = crate::progression_menus::ProgressionContext {
             rt,
             world: &world,
             names: self.names.as_ref(),
+            days,
         };
         if std::mem::take(&mut self.skills_request) {
             let opened = !ui.wants_input() && self.progression.open(&mut cx, ui);
@@ -162,6 +169,34 @@ impl<A: AudioOut> Session<A> {
                 if opened { "opened" } else { "not opened" }
             );
         }
+        if std::mem::take(&mut self.tween_request) {
+            let opened = self.progression.open_tween(&mut cx, ui);
+            eprintln!(
+                "progression: tween menu {}",
+                if opened { "opened" } else { "not opened" }
+            );
+        }
+        if let Some(actor) = self.train_request
+            && !ui.wants_input()
+        {
+            self.train_request = None;
+            let opened = self.progression.open_training(&mut cx, ui, actor);
+            eprintln!(
+                "training: menu with {:08x} {}",
+                actor.0,
+                if opened { "opened" } else { "not opened" }
+            );
+        }
+        for a in std::mem::take(&mut self.answers) {
+            self.progression.answer(&mut cx, ui, &a);
+        }
         self.progression.update(&mut cx, ui);
+        if self
+            .progression
+            .update_tween(&mut cx, ui)
+            .contains(&crate::progression_menus::TweenOpen::Items)
+        {
+            self.inventory_request = true;
+        }
     }
 }

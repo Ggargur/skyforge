@@ -334,6 +334,9 @@ pub(crate) struct State {
     pub(crate) books: crate::books::BooksData,
     /// The player's level, experience and perk points (`progression.rs`).
     pub(crate) progression: crate::progression::ProgressionData,
+    /// Trainings taken, legendary skills and the training menu's requests
+    /// (`training.rs`).
+    pub(crate) training: crate::training::TrainingData,
     /// The leveling state the world holds for this game (see
     /// [`crate::level_hold`]).
     pub(crate) level_hold: crate::level_hold::LevelHold,
@@ -416,6 +419,7 @@ impl State {
             crafting: Default::default(),
             books: Default::default(),
             progression: Default::default(),
+            training: Default::default(),
             level_hold: Default::default(),
             weather: Default::default(),
         }

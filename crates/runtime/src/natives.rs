@@ -114,6 +114,16 @@ fn advance_skill(st: &mut State, c: &NativeCall<'_>) -> Result<Value, String> {
     Ok(Value::None)
 }
 
+/// `Game.ShowTrainingMenu(akTrainer)`: the game opens the training menu
+/// on the actor ([`crate::training`]); scripts go on at once. An
+/// argument that is not an actor reference opens nothing.
+fn show_training_menu(st: &mut State, c: &NativeCall<'_>) -> Result<Value, String> {
+    if let Some(actor) = form_arg(c, 0).filter(|a| st.is_actor(*a)) {
+        st.request_training(actor);
+    }
+    Ok(Value::None)
+}
+
 // ----------------------------------------------------------------- Form
 
 fn get_form_id(st: &mut State, c: &NativeCall<'_>) -> Result<Value, String> {
@@ -694,6 +704,7 @@ pub const IMPLEMENTED: &[(&str, &str)] = &[
     ("Game", "IncrementSkill"),
     ("Game", "IncrementSkillBy"),
     ("Game", "AdvanceSkill"),
+    ("Game", "ShowTrainingMenu"),
     ("Game", "QueryStat"),
     ("Game", "IncrementStat"),
     ("Debug", "Trace"),
@@ -928,6 +939,7 @@ fn function(class: &str, name: &str) -> Option<Native> {
         ("Game", "IncrementSkill") => increment_skill,
         ("Game", "IncrementSkillBy") => increment_skill_by,
         ("Game", "AdvanceSkill") => advance_skill,
+        ("Game", "ShowTrainingMenu") => show_training_menu,
         ("Game", "QueryStat") => query_stat,
         ("Game", "IncrementStat") => increment_stat,
         ("Debug", "Trace" | "TraceStack") => trace,
