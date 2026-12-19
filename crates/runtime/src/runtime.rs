@@ -1734,8 +1734,32 @@ impl Runtime {
         lock(&self.shared).pay_crime_gold(faction)
     }
 
-    pub fn send_player_to_jail(&mut self, faction: GlobalFormId) {
-        lock(&self.shared).send_player_to_jail(faction)
+    /// The player goes to jail (`SendPlayerToJail`): its things go to the
+    /// faction's chests (`all`: the rest but gold too), and with `real`
+    /// it serves the sentence in the cell its marker links to.
+    pub fn send_player_to_jail(&mut self, faction: GlobalFormId, all: bool, real: bool) {
+        lock(&self.shared).send_player_to_jail(faction, all, real)
+    }
+
+    /// The player slept its sentence away: false when it serves none.
+    pub fn serve_sentence(&mut self) -> bool {
+        lock(&self.shared).serve_sentence()
+    }
+
+    /// The player left the jail without serving: false when it serves
+    /// none.
+    pub fn escape_jail(&mut self) -> bool {
+        lock(&self.shared).escape_jail()
+    }
+
+    /// The sentence the player serves.
+    pub fn sentence(&self) -> Option<crate::crime::Sentence> {
+        lock(&self.shared).sentence().cloned()
+    }
+
+    /// The interior the player's cell is in (set once it has arrived).
+    pub fn set_jail_cell(&mut self, cell: Option<GlobalFormId>) {
+        lock(&self.shared).set_jail_cell(cell)
     }
 
     /// The player refuses arrest by `guard`'s faction.

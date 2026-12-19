@@ -248,6 +248,18 @@ fn full_save() -> SaveGame {
         }],
         resisting: vec![f(30)],
         assaulted: vec![f(2)],
+        sentence: Some(sky_runtime::crime::Sentence {
+            faction: f(30),
+            bounty: sky_runtime::crime::Bounty {
+                violent: 100,
+                nonviolent: 50,
+            },
+            days: 2,
+            cell: Some(f(31)),
+            release: Some(f(32)),
+            chest: Some(f(33)),
+            taken: vec![(f(34), 3)],
+        }),
     };
     // `BRTR`
     rt.barter = sky_runtime::barter::BarterSnapshot {
@@ -418,7 +430,7 @@ fn the_full_save_reads_back_whole() {
 }
 
 /// (header length, header fingerprint, body length, body fingerprint)
-const GOLDEN: (usize, u64, usize, u64) = (76, 0x8df3_55d0_7578_60a8, 1042, 0x44dd_5f52_83fa_ea23);
+const GOLDEN: (usize, u64, usize, u64) = (76, 0x8df3_55d0_7578_60a8, 1067, 0xb4ad_3780_1ab3_0552);
 
 // --------------------------------------------------- the table itself
 

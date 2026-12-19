@@ -160,10 +160,9 @@ fn player_pay_crime_gold(st: &mut State, c: &NativeCall<'_>) -> Res {
 }
 
 /// `SendPlayerToJail(abRemoveInventory = true, abRealJail = true)`.
-/// The inventory stays with the player.
 fn send_player_to_jail(st: &mut State, c: &NativeCall<'_>) -> Res {
     let f = this_faction(st, c)?;
-    st.send_player_to_jail(f);
+    st.send_player_to_jail(f, boolean(c, 0, true), boolean(c, 1, true));
     Ok(Value::None)
 }
 
