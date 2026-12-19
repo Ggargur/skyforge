@@ -40,6 +40,8 @@ pub(super) fn write(w: &mut Writer<'_>, save: &SaveGame) {
         w.form(holder);
         w.form(poison);
     });
+    // Appended: the effects that came from a dual cast.
+    w.list(&m.dual_effects, |w, &id| w.u32(id));
 }
 
 /// Reads `MAGI` into `s` (a save without it has no effects on anyone).
@@ -183,6 +185,22 @@ pub(super) fn read(r: &mut Reader<'_>, save: &mut SaveGame) -> Result<()> {
     if poisons.windows(2).any(|w| w[0].0 == w[1].0) {
         return Err(Error::Corrupt("a weapon with two poisons".into()));
     }
+    // Appended after the poisons: a save without it has no dual casts.
+    let mut dual_effects = if r.at_end() {
+        Vec::new()
+    } else {
+        r.list(|r| r.u32())?
+    };
+    dual_effects.sort_unstable();
+    if dual_effects.windows(2).any(|w| w[0] == w[1]) {
+        return Err(Error::Corrupt("a dual cast effect twice".into()));
+    }
+    // Only effects that are there can have come from a dual cast.
+    let listed: std::collections::HashSet<u32> = effects
+        .iter()
+        .flat_map(|(_, l)| l.iter().map(|e| e.id))
+        .collect();
+    dual_effects.retain(|id| listed.contains(id));
     s.magic = sky_runtime::magic::MagicSnapshot {
         next_id,
         effects,
@@ -190,6 +208,7 @@ pub(super) fn read(r: &mut Reader<'_>, save: &mut SaveGame) -> Result<()> {
         hands,
         charges,
         poisons,
+        dual_effects,
     };
     Ok(())
 }

@@ -153,6 +153,12 @@ pub const FIREBOLT_DUAL: u32 = 0x18C0;
 pub const DUAL_SCALE: f32 = 1.5;
 /// [`FIREBOLT`] marked "no dual cast".
 pub const FIREBOLT_NO_DUAL: u32 = 0x1869;
+/// [`FIREBOLT`] whose effect is conditioned on `EffectWasDualCast == 1`
+/// (what the Impact perk's stagger asks).
+pub const FIREBOLT_IF_DUAL: u32 = 0x18C1;
+/// [`FIREBOLT`] whose effect is conditioned on its target
+/// `IsDualCasting == 1`.
+pub const FIREBOLT_AT_DUAL_CASTER: u32 = 0x18C2;
 pub const FLAME_RANGE: f32 = 600.0;
 
 pub const HOSTILE: u32 = 0x1;
@@ -602,6 +608,26 @@ pub fn magic_groups(script: Option<&[u8]>) -> Vec<u8> {
                 ..spit(1, 2)
             },
             &[effect(FIREBOLT_EFFECT, 25.0, 0, 0, &[])],
+        ),
+        spel(
+            FIREBOLT_IF_DUAL,
+            "FireboltIfDual",
+            Spit {
+                cost: 41,
+                charge_time: 0.5,
+                ..spit(1, 2)
+            },
+            &[effect(FIREBOLT_EFFECT, 5.0, 0, 60, &ctda(0, 1.0, 724, 0))],
+        ),
+        spel(
+            FIREBOLT_AT_DUAL_CASTER,
+            "FireboltAtDualCaster",
+            Spit {
+                cost: 41,
+                charge_time: 0.5,
+                ..spit(1, 2)
+            },
+            &[effect(FIREBOLT_EFFECT, 25.0, 0, 0, &ctda(0, 1.0, 627, 0))],
         ),
         spel(
             FIREBALL,

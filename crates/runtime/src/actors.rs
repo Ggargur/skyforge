@@ -704,6 +704,8 @@ impl State {
             return false;
         }
         self.soul_trap(actor);
+        // The dead cast nothing.
+        self.magic.dual_casting.remove(&actor);
         if killer == Some(self.player) && actor != self.player {
             self.count_kill(actor);
         }

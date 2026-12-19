@@ -494,6 +494,18 @@ fn hostile_magic_is_refused() {
     };
     let ok = with(on(vec![effect(1), effect(2)])).expect("fine");
     assert_eq!(ok.0.runtime.magic, on(vec![effect(1), effect(2)]));
+    // The effects that came from a dual cast come back, those that are not
+    // listed do not, and one named twice is refused.
+    let dual = |ids: Vec<u32>| MagicSnapshot {
+        dual_effects: ids,
+        ..on(vec![effect(1), effect(2)])
+    };
+    let ok = with(dual(vec![2, 77])).expect("fine");
+    assert_eq!(ok.0.runtime.magic.dual_effects, vec![2]);
+    assert!(matches!(
+        with(dual(vec![2, 2])),
+        Err(Error::Corrupt(_))
+    ));
     let change = |f: &dyn Fn(&mut ActiveEffect)| {
         let mut e = effect(1);
         f(&mut e);
