@@ -138,6 +138,7 @@ impl Arena {
                 eye: self.player + Vec3::Z * EYE_HEIGHT,
                 forward: Vec3::X,
                 cell: None,
+                asleep: false,
                 meet_ref: None,
                 meet_distance: 200.0,
             },

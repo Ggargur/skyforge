@@ -86,6 +86,8 @@ pub struct RefSnapshot {
     pub ignores_friendly_hits: bool,
     pub crime_faction: Option<GlobalFormId>,
     pub dead: bool,
+    /// Dead with its head off.
+    pub beheaded: bool,
 }
 
 /// One slot of the alias table.
@@ -247,6 +249,8 @@ pub struct RuntimeSnapshot {
     pub speech: crate::speech::SpeechSnapshot,
     /// The scenes that play.
     pub scenes: crate::scenes::SceneSnapshot,
+    /// What the story manager remembers.
+    pub story: crate::story::StorySnapshot,
     /// What the player made and learned crafting.
     pub crafting: crate::crafting::CraftingSnapshot,
     /// The books the player has read.
@@ -295,6 +299,9 @@ impl RefSnapshot {
             ignores_friendly_hits: r.ignores_friendly_hits,
             crime_faction: r.crime_faction,
             dead: r.dead,
+            // A head cut off a victim that is still alive is the
+            // killmove's moment: the save has nothing of it.
+            beheaded: r.beheaded && r.dead,
         }
     }
 
@@ -312,6 +319,9 @@ impl RefSnapshot {
         r.ignores_friendly_hits = self.ignores_friendly_hits;
         r.crime_faction = self.crime_faction;
         r.dead = self.dead;
+        // Only the dead are beheaded: a hostile save cannot behead the
+        // living.
+        r.beheaded = self.beheaded && self.dead;
     }
 }
 
@@ -472,10 +482,12 @@ impl Runtime {
             training: _,
             level_hold: _,
             scenes,
+            story,
             // Timers and who greeted are per session ([`crate::ambient`]).
             ambient: _,
         } = &mut *guard;
         let scenes = scenes.snapshot();
+        let story = story.snapshot();
         let crafting = crafting.snapshot();
         let barter = barter.snapshot();
         let lockpicking = lockpicking.snapshot();
@@ -762,6 +774,7 @@ impl Runtime {
             pickpocket,
             speech,
             scenes,
+            story,
             crafting,
             books,
             progression,
@@ -1053,6 +1066,7 @@ impl Runtime {
         st.restore_resets(&snap.resets);
         // The quests run again by now: the scenes of those that do play on.
         st.restore_scenes(&snap.scenes);
+        st.restore_story(&snap.story);
         st.perks.clear_index();
         // Off the frame, as on a new game.
         st.warm_magic();

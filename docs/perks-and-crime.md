@@ -179,18 +179,55 @@ runs up and starts the arrest dialogue. This is the vanilla dialogue of
 have it resist.
 
 - **Pay.** The gold leaves the player and the bounty is cleared.
-- **Jail.** The bounty is cleared and the player goes to jail. The
+- **Jail.** The bounty is put aside and the player goes to jail. The
   faction's jail marker (`JAIL`) is the prison marker outside; like a load
   door, it is linked (`XTEL`) to the prison marker in the jail cell, and the
   player travels through that link. A Whiterun arrest ends in the
-  Dragonsreach dungeon. A marker without a link puts the player at the
-  marker itself.
+  Dragonsreach dungeon. A marker without a link, or a script that asks for no
+  real jail (`abRealJail = false`), serves the sentence at once (see below).
 - **Resist.** The faction's guards attack the player on sight until the
   bounty is settled.
 
 An arrest whose dialogue has not started after 5 seconds is given up, as is
 one whose guard dies or is disabled, or whose player dies. A load ends it.
 The guard asks again later.
+
+### Jail time
+
+Sources: UESP "Skyrim:Crime" (the sentence, the evidence chest, the loss of
+skill progress), the Creation Kit wiki's game settings
+(`iCrimeDaysInPrisonMod` 100 and `iCrimeMaxNumberofDaysinJail` 7, which the
+masters do not set, so the engine's values stand).
+
+- **The sentence.** The bounty over 100, rounded up, from one day to seven:
+  280 gold is 3 days, 700 or more is the week. A load order that sets the two
+  settings changes it.
+- **Things.** The stolen goods go to the faction's stolen goods container
+  (`STOL`). When the guards' script asks for it (`abRemoveInventory`, true
+  by default), everything else but the gold goes to the evidence chest
+  (`PLCN`). A faction without the container takes nothing (Winterhold has
+  none).
+- **Serving.** The first interior the player arrives in is its cell. Lying on
+  a bed there serves the sentence: the days pass on the game clock, what is in
+  the evidence chest comes back, the progress towards the next level is lost
+  in some skills (levels already gained stay: 3 skills for a day, all 18 after
+  seven), and the player is put at the faction's jail marker, outside. The
+  stolen goods stay where they are.
+- **Escaping.** Out of the cell for a second by any other way (a picked door,
+  a script) is an escape: the bounty is owed again with the escape gold (100,
+  `iCrimeGoldEscape`) on top, announced as "100 bounty added to Whiterun". Its
+  things stay in the chest.
+- **Saves.** The sentence (the bounty put aside, the days, the cell, the
+  marker, the chest and what is in it for the player) is saved at the end of
+  `CRIM`; a save without it serves none. A load in the cell goes on serving
+  it; one outside the cell has escaped.
+
+Not verified against a public source: that the sentence rounds up and is at
+least a day, how many skills lose their progress and which (the share of the
+longest sentence, a pick seeded by the day), that all but the gold goes to the
+evidence chest, that the escape gold is added when the cell is left, and
+that a jail not linked into a cell is served at once. Not done: the jail
+outfit (`JOUT`), the guards opening the cell door, `GetDaysInJail`.
 
 ## Scripts and conditions
 
@@ -202,6 +239,7 @@ Natives: the actor's `AddPerk`, `RemovePerk`, `HasPerk`, `IsSneaking`,
 `SetCrimeGold`, `SetCrimeGoldViolent`, `CanPayCrimeGold`,
 `PlayerPayCrimeGold`, `SendPlayerToJail`, `SendAssaultAlarm` and the
 `GetInfamy` functions. `IsArrested` and `IsArrestingTarget` return false.
+`SendPlayerToJail` takes its two arguments.
 
 Conditions: `HasPerk`, `IsSneaking`, `IsBlocking`, `GetDetected`, `IsGuard`
 (#120), `GetCrimeGold` and its violent and non-violent forms, `IsTrespassing`,
@@ -218,7 +256,8 @@ An actor's perks are saved with it, as the changes against the perks of its
 perks are read again on load, so a save made before perks were read from the
 records keeps them. Section `CRIM` holds the bounty
 with each faction, the crimes with their witnesses, the factions whose arrest
-the player resists and the actors it assaulted. See [Saves](saves.md).
+the player resists, the actors it assaulted and the sentence being served.
+See [Saves](saves.md).
 
 ## Checked against real data
 
@@ -262,8 +301,7 @@ The first two run in a synthetic world. The others need `SKYRIM_DATA`.
 
 - The stealth eye on the HUD. The engine has the value
   (`Combat::stealth_meter`).
-- Jail time, the loss of skill progress and the taking of the player's
-  things.
+- The jail outfit, the guards opening the cell door and `GetDaysInJail`.
 - Actors searching for a player they lost, and NPCs that sneak.
 - Reactions of actors that are not guards (fleeing, calling the guards).
 - Killmoves and dual wielding.

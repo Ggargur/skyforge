@@ -339,7 +339,7 @@ impl State {
     }
 
     /// Game days passed (the clock update registrations count on).
-    fn game_days(&self) -> f64 {
+    pub(crate) fn game_days(&self) -> f64 {
         self.clock_game / 24.0
     }
 

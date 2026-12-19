@@ -36,8 +36,10 @@ mod crafting;
 mod furniture;
 mod input;
 mod items;
+mod jail;
 mod saving;
 mod scene_host;
+mod screen_blood;
 mod scripting;
 mod setup;
 mod sky;
@@ -405,6 +407,9 @@ pub struct Session<A: AudioOut> {
     travel: Travel,
     /// A load door to go through this frame.
     teleport: Option<(Teleport, Instant)>,
+    /// A sentence served, to be carried out at the start of the next frame
+    /// ([`Session::release_from_jail`]).
+    released: Option<crate::combat::player_turn::Released>,
     trip: Option<TripLog>,
     grid_logged: bool,
     failures_logged_cells: usize,
@@ -454,6 +459,8 @@ pub struct Session<A: AudioOut> {
     impacts: Option<crate::impacts::Impacts>,
     /// The sprays and blood the blows left.
     hit_effects: crate::hit_effects::HitEffects,
+    /// The blood on the player's screen.
+    screen_blood: screen_blood::BloodView,
     /// The player's body and its graph.
     player_body: PlayerBodyView,
 
@@ -768,6 +775,7 @@ impl<A: AudioOut> Session<A> {
             rig,
             travel,
             teleport: None,
+            released: None,
             trip: None,
             grid_logged: false,
             failures_logged_cells: 0,
@@ -799,6 +807,7 @@ impl<A: AudioOut> Session<A> {
             held_notices: Default::default(),
             impacts: None,
             hit_effects: Default::default(),
+            screen_blood: Default::default(),
             player_body: PlayerBodyView::default(),
             names: None,
             pending_names: None,
@@ -899,6 +908,7 @@ impl<A: AudioOut> Session<A> {
         let fade = self.tick(dt, input, scene, render);
         self.update_ui(dt);
         self.update_sky(dt, fade, render);
+        self.update_screen_blood(dt, render);
         self.update_emittance(scene);
         self.frame_view(dt, fade)
     }

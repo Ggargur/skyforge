@@ -160,8 +160,57 @@ first in the actor's list and taken away when the scene lets go of them
 progress are saved (`SCNE`). The real-data test runs the Riverwood children's scene
 (`RiverwoodDortheFrodnarPlayScene`, seven phases, two speakers). Not done: the player-dialogue and
 combat actions (skipped), the scene's target alias (`HTID`), actors facing each other, repeating
-conditions, a scene that starts later when its conditions become true, and many Whiterun and
-Riverwood scenes whose quests do not start on a new game because their aliases do not fill.
+conditions, a scene that starts later when its conditions become true, and the scenes flagged
+`0x4` that no flag, script or stage of the repo starts (a third of the town scene quests that
+start; see the Story manager section).
+
+## Story manager
+
+Almost every town scene quest (`DialogueWhiterun...`, `DialogueRiverwood...`) is not
+"start game enabled": its `ENAM` is an event code (`ADIA`, the actor dialogue event; `SCPT`,
+`SendStoryEvent`; `CLOC`...) and only the story manager starts it. Its aliases are filled "from
+the event" (`ALFE` the event, `ALFD` the member: `R1`, `R2` the two actors, `L1` the location),
+so before the manager existed those aliases never filled and the quest never started (#234).
+
+The manager ([`story.rs`](../crates/runtime/src/story.rs), records in
+[`story.rs`](../crates/records/src/story.rs)) is a tree of nodes in the masters: `SMEN` event
+nodes (the event code in `ENAM`), `SMBN` branches and `SMQN` quest nodes, each with a parent
+(`PNAM`), the sibling before it (`SNAM`, a linked list), conditions (`CITC`, `CTDA`), flags and
+a list of quests. The conditions can run on the event data (`RunOn` 7, the member code in the
+third parameter, and `GetEventData`). Sending an event walks its tree: a node is entered when
+its conditions pass; its children run top to bottom, or in random order when flagged; a quest
+node starts up to the number of quests it asks for, skipping those whose aliases do not fill;
+a started quest consumes the event unless the node shares it. The event data stays with the
+quest, so its aliases fill from it at start.
+
+Events come from `SendStoryEvent` (script event `SCPT`, with its keyword and two forms), and
+from the actors: when two of them near the player stand within 200 units and the social timer
+(10 to 30 s, from `fAISocialTimerForConversationsMin` and `...Max`) runs out, there is a 10
+percent chance (`fAISocialchanceForConversation`) of an `ADIA` event with the pair and their
+location. What the original does to pick the pair is not documented
+(`TODO(unverified)`). The manager remembers when each quest started (the reset hours of its
+node), how many rounds each node did, and the event of each running quest (saved in `STMG`,
+see [saves](saves.md)).
+
+Sources: the Creation Kit wiki (Story Manager, SM Event Node, Scenes, Actor Dialogue Event) and
+UESP (`SMEN`, `SMBN`, `SMQN`). Not verified (`TODO(unverified)` in the code): the numbers of
+the `O1` event member (read by 42 scene and 5 quest conditions), the `XNAM` field, other event
+senders (`CLOC` on moving to a new location), and which conditions are checked again after the
+start. The `GetEventData` function numbers follow the masters (1 is only used with a form list,
+3 only with a keyword) and the editor's order: `GetIsID`, `IsInList`, `GetValue`, `HasKeyword`.
+The reset time is stored as the editor's hours times 24 (576 is the 24 hours of the town scene
+quests).
+
+Measured on the real masters (the ignored test `dialogue_real`; the pairs of actors are picked by
+hand and the quests started with `start_quest_with_event`, not found by walking the manager's
+tree): of the 86 Whiterun and
+Riverwood scene quests, 11 started on a new game before; with the actors their
+conditions name, 61 start and 28 scenes run to their end. The other 25 are held by the
+reservations of running quests (`MQReserved` holds Alvor, Sigrid, Hod and Gerdur, as in the
+original); with those quests stopped, 79 of 86 start and 44 scenes run to their end. Seven stay
+blocked by aliases that find actors by package or that need actors not yet in the world.
+Scenes with flag `0x4` and no begin-on-quest-start flag (35 of the 79) do not begin: the
+original starter is not known.
 
 ## Text tags
 

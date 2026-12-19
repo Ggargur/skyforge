@@ -72,6 +72,9 @@ pub struct Nearby {
     pub distance: f32,
     pub sees_player: bool,
     pub mood: Mood,
+    /// Where it stands (world units): two actors that stand near each
+    /// other may talk ([`crate::story`]).
+    pub at: [f32; 3],
 }
 
 /// The timers the masters set, seconds (`GMST`).
@@ -152,7 +155,7 @@ pub(crate) struct Ambient {
     timers: Option<Timers>,
     actors: BTreeMap<GlobalFormId, Own>,
     /// Actors with a line being said.
-    speaking: BTreeSet<GlobalFormId>,
+    pub(crate) speaking: BTreeSet<GlobalFormId>,
 }
 
 impl Ambient {
@@ -169,7 +172,7 @@ impl Ambient {
 }
 
 /// A moment in `[lo, hi]` seconds, from a random number.
-fn between((lo, hi): (f32, f32), r: u64) -> f32 {
+pub(crate) fn between((lo, hi): (f32, f32), r: u64) -> f32 {
     let t = (r >> 11) as f32 / (1u64 << 53) as f32;
     lo + (hi - lo) * t
 }
@@ -269,6 +272,7 @@ impl State {
         if self.dialogue.with.is_some() {
             return;
         }
+        self.social_update(dt, nearby);
         for n in nearby.iter().take(MAX_ACTORS) {
             if !n.distance.is_finite() || self.is_dead(n.actor) == Some(true) {
                 continue;
@@ -329,6 +333,7 @@ mod tests {
             distance,
             sees_player: sees,
             mood,
+            at: [distance, 0.0, 0.0],
         }
     }
 

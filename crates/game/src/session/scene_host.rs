@@ -25,17 +25,17 @@ use crate::audio::AudioOut;
 const LOOK_EVERY: f32 = 0.25;
 
 /// The nearest `cap` of `actors` within `radius` of `player`, nearest
-/// first. A NaN position is nobody's neighbour.
+/// first, with where they stand. A NaN position is nobody's neighbour.
 pub fn nearest(
     actors: impl IntoIterator<Item = (GlobalFormId, Vec3)>,
     player: Vec3,
     radius: f32,
     cap: usize,
-) -> Vec<(GlobalFormId, f32)> {
-    let mut near: Vec<(GlobalFormId, f32)> = actors
+) -> Vec<(GlobalFormId, f32, Vec3)> {
+    let mut near: Vec<(GlobalFormId, f32, Vec3)> = actors
         .into_iter()
-        .map(|(id, at)| (id, at.distance(player)))
-        .filter(|(_, d)| *d <= radius)
+        .map(|(id, at)| (id, at.distance(player), at))
+        .filter(|(_, d, _)| *d <= radius)
         .collect();
     near.sort_by(|a, b| a.1.total_cmp(&b.1));
     near.truncate(cap);
@@ -114,9 +114,10 @@ impl<A: AudioOut> Session<A> {
         );
         let list: Vec<Nearby> = near
             .into_iter()
-            .map(|(actor, distance)| Nearby {
+            .map(|(actor, distance, at)| Nearby {
                 actor,
                 distance,
+                at: at.to_array(),
                 sees_player: rt.detects(actor, player),
                 mood: if rt.combat_target(actor) == Some(player) {
                     Mood::Combat
@@ -188,7 +189,10 @@ mod tests {
             1500.0,
             2,
         );
-        assert_eq!(list, vec![(gid(2), 100.0), (gid(4), 500.0)]);
+        assert_eq!(
+            list,
+            vec![(gid(2), 100.0, at(100.0)), (gid(4), 500.0, at(500.0))]
+        );
     }
 
     #[test]

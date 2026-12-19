@@ -33,6 +33,7 @@ pub mod scene;
 pub mod shout;
 pub mod social;
 pub mod sound;
+pub mod story;
 pub mod strings;
 pub mod vmad;
 pub mod water;
@@ -80,6 +81,8 @@ mod social_tests;
 #[cfg(test)]
 mod sound_tests;
 #[cfg(test)]
+mod story_tests;
+#[cfg(test)]
 mod tests;
 #[cfg(test)]
 mod vmad_tests;
@@ -119,6 +122,7 @@ pub use social::{Fact, Rela};
 pub use sound::{
     Aspc, Fstp, Fsts, Ipct, Ipds, Matt, Musc, Must, Regn, Revb, Snct, Sndr, Sopm, Soun,
 };
+pub use story::{StoryNode, StoryNodeKind};
 pub use strings::{LString, StringTable, StringTables, StringsFile, StringsKind};
 pub use vmad::{FragmentKind, Vmad};
 pub use water::Watr;

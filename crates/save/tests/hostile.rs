@@ -597,6 +597,18 @@ fn hostile_crime_is_refused() {
         crimes: vec![crime(vec![gid(LEVER)])],
         resisting: vec![gid(0x900)],
         assaulted: vec![gid(LEVER)],
+        sentence: Some(sky_runtime::crime::Sentence {
+            faction: gid(0x900),
+            bounty: sky_runtime::crime::Bounty {
+                violent: 40,
+                nonviolent: 5,
+            },
+            days: 1,
+            cell: Some(gid(0x901)),
+            release: None,
+            chest: Some(gid(0x902)),
+            taken: vec![(gid(0x903), 2)],
+        }),
     };
     let ok = with(fine.clone()).expect("fine");
     assert_eq!(ok.0.runtime.crime, fine);
@@ -651,6 +663,23 @@ fn hostile_crime_is_refused() {
             },
         ),
     ] {
+        assert!(matches!(with(bad), Err(Error::Corrupt(_))), "{what}");
+    }
+    // A sentence of no days, of years, or with an item twice.
+    for (what, change) in [
+        ("no days", 0),
+        ("years", 1),
+        ("an item twice", 2),
+        ("a bounty too large", 3),
+    ] {
+        let mut bad = fine.clone();
+        let s = bad.sentence.as_mut().expect("a sentence");
+        match change {
+            0 => s.days = 0,
+            1 => s.days = 100_000,
+            2 => s.taken.push(s.taken[0]),
+            _ => s.bounty.violent = MAX_BOUNTY + 1,
+        }
         assert!(matches!(with(bad), Err(Error::Corrupt(_))), "{what}");
     }
 }
@@ -1428,4 +1457,67 @@ fn hostile_scenes_are_refused() {
         playing: vec![fine.clone(), fine],
     };
     assert!(matches!(with(twice), Err(Error::Corrupt(_))));
+}
+
+/// A hostile `STMG`: entries twice or out of order, a start time that is
+/// not a number, a round with a quest twice and too many entries are
+/// refused.
+#[test]
+fn hostile_story_memory_is_refused() {
+    use sky_runtime::story::{MAX_SAVED, StoryEvent, StorySnapshot};
+    let order = world();
+    let with = |s: StorySnapshot| {
+        let mut save = SaveGame::default();
+        save.runtime.story = s;
+        let bytes = sky_save::write(&save, order.load_order());
+        sky_save::read(&bytes, order.load_order())
+    };
+    let (a, b) = (gid(LEVER), gid(CHILD));
+    let (lo, hi) = (a.min(b), a.max(b));
+    let fine = StorySnapshot {
+        started: vec![(lo, 1.0), (hi, 2.0)],
+        rounds: vec![(lo, vec![lo, hi])],
+        events: vec![(lo, StoryEvent::new(*b"ADIA"))],
+    };
+    assert_eq!(with(fine.clone()).expect("fine").0.runtime.story, fine);
+    // Out of order: what a plugin order that changed does; read in order.
+    let mut s = fine.clone();
+    s.started = vec![(hi, 2.0), (lo, 1.0)];
+    s.rounds[0].1 = vec![hi, lo];
+    s.events = vec![
+        (hi, StoryEvent::new(*b"ADIA")),
+        (lo, StoryEvent::new(*b"ADIA")),
+    ];
+    assert!(s.check().is_err());
+    let back = with(s).expect("sorted on a read").0.runtime.story;
+    assert_eq!(back.started, fine.started);
+    assert_eq!(back.rounds, fine.rounds);
+    assert_eq!(
+        back.events.iter().map(|e| e.0).collect::<Vec<_>>(),
+        [lo, hi]
+    );
+    let mut bad = Vec::new();
+    let mut s = fine.clone();
+    s.started = vec![(lo, 1.0), (lo, 2.0)];
+    bad.push(("a start twice", s));
+    let mut s = fine.clone();
+    s.started[0].1 = f64::INFINITY;
+    bad.push(("a start time that is not a number", s));
+    let mut s = fine.clone();
+    s.rounds[0].1 = vec![lo, lo];
+    bad.push(("a quest twice in a round", s));
+    let mut s = fine.clone();
+    s.events = (0..=MAX_SAVED as u32)
+        .map(|i| {
+            (
+                sky_loadorder::GlobalFormId::new(0, i + 1),
+                StoryEvent::new(*b"ADIA"),
+            )
+        })
+        .collect();
+    bad.push(("too many events", s));
+    for (what, s) in bad {
+        assert!(s.check().is_err(), "{what}");
+        assert!(matches!(with(s), Err(Error::Corrupt(_))), "{what}");
+    }
 }

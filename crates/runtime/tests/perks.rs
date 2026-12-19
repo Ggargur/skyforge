@@ -623,16 +623,13 @@ fn paying_jail_and_resisting() {
     // Jail clears the bounty too.
     rt.commit_crime(CrimeKind::Murder, pal, &[guard]);
     rt.take_crime_events();
-    rt.send_player_to_jail(faction);
+    rt.send_player_to_jail(faction, true, true);
     assert_eq!(rt.crime_gold(faction), bounty(0, 0));
-    assert_eq!(
-        rt.take_crime_events(),
-        vec![CrimeEvent::Jailed {
-            faction,
-            marker: None,
-            arrival: None,
-        }]
-    );
+    // A faction with no jail marker serves the sentence at once.
+    assert!(matches!(
+        rt.take_crime_events().as_slice(),
+        [CrimeEvent::Served { days: 7, .. }]
+    ));
     // Resisting marks the faction until the bounty is settled.
     rt.commit_crime(CrimeKind::Assault, pal, &[guard]);
     assert!(!rt.resists_arrest(faction));

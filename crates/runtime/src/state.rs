@@ -52,7 +52,7 @@ pub enum Message {
         text: String,
         severity: i32,
     },
-    /// `Keyword.SendStoryEvent`: logged only, there is no story manager.
+    /// `Keyword.SendStoryEvent`: logged, and sent to the story manager.
     StoryEvent {
         keyword: GlobalFormId,
         location: Option<GlobalFormId>,
@@ -101,6 +101,10 @@ pub(crate) struct RefState {
     /// Dead now: it started dead, or a script killed it (`Kill`), and no
     /// script brought it back (`Resurrect`).
     pub dead: bool,
+    /// Dead, and its head was cut off (a killmove): the body is drawn
+    /// beheaded from then on, in whatever cell it is shown again, and in
+    /// a save. Cleared when it comes back to life.
+    pub beheaded: bool,
     /// `XLCN` else `XLRL`, each only when it is a location.
     pub editor_location: Option<GlobalFormId>,
     /// `XLRT`: location ref types.
@@ -148,6 +152,7 @@ impl RefState {
             crime_faction: None,
             starts_dead: false,
             dead: false,
+            beheaded: false,
             editor_location: None,
             ref_types: Vec::new(),
             linked: Vec::new(),
@@ -270,6 +275,7 @@ pub(crate) struct State {
     /// Dialogue: what was said, and the definitions read so far.
     pub(crate) dialogue: crate::dialogue::Dialogue,
     pub(crate) scenes: crate::scenes::Scenes,
+    pub(crate) story: crate::story::Story,
     pub(crate) ambient: crate::ambient::Ambient,
     /// `PlayerRef` and `Player`, in `Skyrim.esm`.
     pub player: GlobalFormId,
@@ -390,6 +396,7 @@ impl State {
             anim: Default::default(),
             dialogue: Default::default(),
             scenes: Default::default(),
+            story: Default::default(),
             ambient: Default::default(),
             player,
             player_base,
@@ -598,6 +605,7 @@ impl State {
             a.filled = None;
         }
         self.quest_scenes_stop(id);
+        self.story_quest_stopped(id);
     }
 
     /// `Quest.Reset`: stage, stages done, objectives and the completed and
@@ -790,6 +798,7 @@ impl State {
                 crime_faction: None,
                 starts_dead: info.signature.0 == *b"ACHR" && info.flags & FLAG_STARTS_DEAD != 0,
                 dead: info.signature.0 == *b"ACHR" && info.flags & FLAG_STARTS_DEAD != 0,
+                beheaded: false,
                 editor_location: None,
                 ref_types: p
                     .location_ref_types
@@ -853,6 +862,7 @@ impl State {
                 crime_faction: None,
                 starts_dead: false,
                 dead: false,
+                beheaded: false,
                 editor_location: None,
                 ref_types: Vec::new(),
                 linked: Vec::new(),
@@ -1035,7 +1045,7 @@ impl State {
         }
     }
 
-    fn now(&self, game_time: bool) -> f64 {
+    pub(crate) fn now(&self, game_time: bool) -> f64 {
         if game_time {
             self.clock_game
         } else {

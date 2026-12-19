@@ -1451,6 +1451,47 @@ fn playing_scenes_round_trip() {
     ));
 }
 
+/// What the story manager remembers survives a save; a save from before
+/// the section loads with nothing remembered, one with two of it is
+/// refused, and the entries of a plugin that is gone are dropped.
+#[test]
+fn the_story_managers_memory_round_trips() {
+    use sky_runtime::story::{StoryEvent, StorySnapshot};
+    use sky_world::item_fixture::*;
+    let world = world_of(vec![("Items.esm", items_plugin())]);
+    let (a, b) = (iid(ROOM_NPC), iid(ROOM_CHEST));
+    let (lo, hi) = (a.min(b), a.max(b));
+    let event = StoryEvent {
+        kind: *b"ADIA",
+        refs: [Some(a), Some(b)],
+        locations: [None, Some(a)],
+        keyword: Some(b),
+        form: None,
+        values: [3, -4],
+    };
+    let mut save = SaveGame::default();
+    save.runtime.story = StorySnapshot {
+        started: vec![(lo, 10.5), (hi, 99.0)],
+        rounds: vec![(lo, vec![lo, hi])],
+        events: vec![(hi, event)],
+    };
+    let bytes = sky_save::write(&save, world.load_order());
+    let (back, report) = sky_save::read(&bytes, world.load_order()).expect("reads");
+    assert_eq!(back.runtime.story, save.runtime.story);
+    assert_eq!(report.dropped_forms, 0);
+
+    let names = ["Items.esm"];
+    let old = sky_save::write_without(&save, &names, &[*b"STMG"]);
+    let (back, report) = sky_save::read(&old, world.load_order()).expect("an older save");
+    assert_eq!(back.runtime.story, StorySnapshot::default());
+    assert!(report.unknown_sections.is_empty());
+    let twice = sky_save::write_with_section_copies(&save, &names, &[(*b"STMG", 2)]);
+    assert!(matches!(
+        sky_save::read(&twice, world.load_order()),
+        Err(sky_save::Error::Corrupt(_))
+    ));
+}
+
 /// Scenes of two plugins load in order when the plugins were reordered
 /// since the save.
 #[test]
@@ -1611,6 +1652,53 @@ fn a_respawn_follows_a_save_and_a_load() {
     copy.advance_time(Duration::from_millis(16), false, 0.0);
     assert!(!copy.is_dead(lid(LAIR_BANDIT)));
     assert_eq!(copy.item_count(lid(LAIR_CHEST), lid(LOOT_HIGH)), 1);
+}
+
+/// A beheading is in the save: the corpse is beheaded after the load, a
+/// corpse that kept its head still has it, and a save written before the
+/// flag existed (its ref flags have no such bit) loads every body whole.
+#[test]
+fn a_beheaded_corpse_is_beheaded_after_a_save_and_a_load() {
+    use sky_runtime::Runtime;
+    use sky_world::leveling_fixture::*;
+    let world = world_of(vec![("Leveling.esm", leveling_plugin())]);
+    let fresh = || {
+        let (mut rt, _) = runtime_over(Arc::clone(&world));
+        rt.start_new_game().expect("startup");
+        rt
+    };
+    let mut rt = fresh();
+    rt.cell_shown(lid(LAIR));
+    rt.reference_loaded(lid(LAIR_BANDIT));
+    rt.reference_loaded(lid(LAIR_BOSS));
+    assert!(rt.note_beheaded(lid(LAIR_BANDIT)));
+    assert!(rt.kill_outright(lid(LAIR_BANDIT), None));
+    assert!(rt.kill(lid(LAIR_BOSS), None));
+    let save = SaveGame {
+        info: SaveInfo::default(),
+        player: None,
+        runtime: rt.snapshot(),
+        world: Default::default(),
+    };
+    let bytes = sky_save::write(&save, world.load_order());
+    let (back, report) = sky_save::read(&bytes, world.load_order()).expect("reads");
+    assert_eq!(report.dropped_forms, 0);
+    assert!(back.runtime == save.runtime, "the runtime differs");
+    let mut copy: Runtime = fresh();
+    copy.restore(&back.runtime);
+    assert!(copy.is_dead(lid(LAIR_BANDIT)) && copy.is_beheaded(lid(LAIR_BANDIT)));
+    assert!(copy.is_dead(lid(LAIR_BOSS)) && !copy.is_beheaded(lid(LAIR_BOSS)));
+
+    // The same save without the flag: whole.
+    let mut old = save.clone();
+    for r in &mut old.runtime.refs {
+        r.beheaded = false;
+    }
+    let bytes = sky_save::write(&old, world.load_order());
+    let (back, _) = sky_save::read(&bytes, world.load_order()).expect("reads");
+    let mut copy: Runtime = fresh();
+    copy.restore(&back.runtime);
+    assert!(copy.is_dead(lid(LAIR_BANDIT)) && !copy.is_beheaded(lid(LAIR_BANDIT)));
 }
 
 /// A summon whose time left is beyond what the reader takes (a mod's

@@ -23,6 +23,8 @@ mod grass_pass;
 mod lod_pass;
 #[path = "precipitation_gpu.rs"]
 mod precipitation_pass;
+#[path = "screen_blood_gpu.rs"]
+mod screen_blood_pass;
 #[path = "sky_gpu.rs"]
 mod sky_pass;
 #[path = "terrain_gpu.rs"]
@@ -195,6 +197,8 @@ pub struct Renderer {
     grass: grass_pass::GrassPass,
     /// Rain and snow, drawn last in the main pass.
     precipitation: precipitation_pass::PrecipitationPass,
+    /// Blood on the screen, drawn over the finished frame.
+    screen_blood: screen_blood_pass::ScreenBloodPass,
     /// Particle quads of the frame, rewritten each frame, and the one
     /// identity instance they are drawn with.
     particles: ParticleBuffers,
@@ -671,6 +675,7 @@ impl Renderer {
         let lod = lod_pass::LodPass::new(&device, &frame_layout, &fallbacks.grey);
         let grass = grass_pass::GrassPass::new(&device, &frame_layout);
         let precipitation = precipitation_pass::PrecipitationPass::new(&device, &frame_layout);
+        let screen_blood = screen_blood_pass::ScreenBloodPass::new(&device);
         let skinned = SkinnedPass::new(&device, &frame_layout, &material_layout);
         let instance_capacity = 1024;
         let instance_buffer = Self::instance_buffer(&device, instance_capacity);
@@ -709,6 +714,7 @@ impl Renderer {
             lod,
             grass,
             precipitation,
+            screen_blood,
             particles,
         }
     }
@@ -1501,6 +1507,7 @@ impl Renderer {
         );
         self.prepare_sky();
         self.prepare_precipitation();
+        self.prepare_screen_blood(aspect);
         let water_frame = water_pass::WaterFrame {
             view_proj: camera.view_projection(aspect),
             screen: (w, h),
@@ -1692,6 +1699,7 @@ impl Renderer {
             self.draw_batches(&mut pass, &vm.blended);
             self.draw_particle_list(&mut pass, &plan.particles, &plan.particles.view_model_draws);
         }
+        self.screen_blood.draw(&mut enc, target);
         if let Some(g) = &grade {
             self.grade.draw(
                 &self.device,

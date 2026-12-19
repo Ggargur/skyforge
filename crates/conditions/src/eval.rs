@@ -54,6 +54,18 @@ pub trait Queries {
     fn alias_location(&mut self, alias: i32) -> Option<GlobalFormId> {
         None
     }
+    /// A form of the story manager event in force (the event being
+    /// processed, or the one that started the quest being evaluated) by
+    /// its member code: `R1` and `R2` the references, `L1` and `L2` the
+    /// locations, `K1` the keyword, `F1` the form. None when there is no
+    /// event or it has no such member.
+    fn event_form(&mut self, member: [u8; 2]) -> Option<GlobalFormId> {
+        None
+    }
+    /// A number of the event in force: `V1` and `V2`.
+    fn event_value(&mut self, member: [u8; 2]) -> Option<f32> {
+        None
+    }
     /// The base object of a reference; None for anything else.
     fn base_object(&mut self, reference: GlobalFormId) -> Option<GlobalFormId> {
         None
@@ -549,7 +561,8 @@ impl Evaluator {
             RunOn::CombatTarget => subject.and_then(|s| q.combat_target(s)),
             RunOn::LinkedReference => subject.and_then(|s| q.linked_ref(s, c.link_keyword)),
             RunOn::QuestAlias => q.alias_ref(c.param3).or_else(|| q.alias_location(c.param3)),
-            RunOn::PackageData | RunOn::EventData | RunOn::Unknown(_) => None,
+            RunOn::EventData => q.event_form(event_member(c.param3)),
+            RunOn::PackageData | RunOn::Unknown(_) => None,
         };
         // The other one of the two: what a reference parameter left
         // empty stands for (`ShouldAttackKill`, `GetRelativeAngle`,
@@ -571,6 +584,13 @@ impl Evaluator {
         };
         op.compare(value, against)
     }
+}
+
+/// The event member a condition names: two ASCII characters in the low
+/// bytes of a parameter (`R1`, `L2`, ...).
+fn event_member(code: i32) -> [u8; 2] {
+    let c = code as u32;
+    [(c & 0xFF) as u8, ((c >> 8) & 0xFF) as u8]
 }
 
 fn b(v: bool) -> f32 {
@@ -879,6 +899,36 @@ fn function(
         359 => {
             let loc = on.and_then(|s| q.current_location(s));
             b(within(q, loc, form(p1)))
+        }
+        // GetEventData: parameter 1 is the event function in its low
+        // 16 bits and the member in the next two bytes; parameter 2 the
+        // form the function needs. The order of the functions is read
+        // off the data and matches the order of the editor's enum:
+        // GetIsID (0), IsInList (1, only ever used with a form list),
+        // GetValue (2, on `V1`, `V2`) and HasKeyword (3, only ever used
+        // with a keyword).
+        576 => {
+            let raw = number(p1) as u32;
+            let member = event_member((raw >> 16) as i32);
+            let m = q.event_form(member);
+            match raw & 0xFFFF {
+                0 => b(match (m, form(p2)) {
+                    (Some(m), Some(f)) => m == f || q.base_object(m) == Some(f),
+                    _ => false,
+                }),
+                1 => b(match (m, form(p2)) {
+                    (Some(m), Some(list)) => q.form_list(list).is_some_and(|l| {
+                        l.contains(&m) || q.base_object(m).is_some_and(|b| l.contains(&b))
+                    }),
+                    _ => false,
+                }),
+                2 => q.event_value(member).unwrap_or(0.0),
+                3 => b(match (m, form(p2)) {
+                    (Some(m), Some(k)) => q.has_keyword(m, k),
+                    _ => false,
+                }),
+                _ => return None,
+            }
         }
         360 => {
             let loc = on.and_then(|s| q.current_location(s));
