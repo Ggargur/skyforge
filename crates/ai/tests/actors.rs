@@ -1439,3 +1439,92 @@ fn a_scene_package_comes_first_and_goes_when_taken_away() {
     assert_eq!(ai.actors()[0].packages.len(), own);
     assert!(!ai.set_scene_package(gid(0x99), None));
 }
+
+/// The package a scene just gave is not what the actor does yet: it
+/// arrives only once that package runs, and not at all when its
+/// conditions fail and another package runs instead.
+#[test]
+fn a_scene_package_has_no_activity_until_it_runs() {
+    let nav = floor_nav();
+    let (mut ai, s, chair) = chair_ai();
+    ai.add(s);
+    // Sitting down (its own package), well on its way.
+    let mut ticks = 0;
+    while ai.actors()[0].using().is_none() {
+        tick_noon(&mut ai, &nav, chair, 1);
+        ticks += 1;
+        assert!(ticks < 60 * 60, "never sat");
+    }
+    assert!(ai.actors()[0].activity().is_some());
+    assert_eq!(ai.scene_package_activity(gid(0x50)), None);
+
+    let scene = travel_to(BAR).remove(0);
+    assert!(ai.set_scene_package(gid(0x50), Some(scene.clone())));
+    // Still the seat's activity, not the scene's.
+    assert_eq!(ai.scene_package_activity(gid(0x50)), None);
+    tick_noon(&mut ai, &nav, chair, 2);
+    assert_eq!(ai.actors()[0].package().map(|p| p.id), Some(gid(0x204)));
+    assert!(ai.scene_package_activity(gid(0x50)).is_some());
+    assert_eq!(ai.scene_package_activity(gid(0x99)), None);
+
+    // Taken away: no scene package, no activity of it.
+    assert!(ai.set_scene_package(gid(0x50), None));
+    assert_eq!(ai.scene_package_activity(gid(0x50)), None);
+}
+
+#[test]
+fn a_scene_package_whose_conditions_fail_never_counts() {
+    struct Deny(Host);
+    impl AiHost for Deny {
+        fn conditions_pass(&mut self, a: GlobalFormId, p: &Package) -> bool {
+            p.id != gid(0x204) && self.0.conditions_pass(a, p)
+        }
+        fn position_of(&mut self, r: GlobalFormId) -> Option<Vec3> {
+            self.0.position_of(r)
+        }
+        fn linked_reference(
+            &mut self,
+            a: GlobalFormId,
+            b: Option<GlobalFormId>,
+        ) -> Option<GlobalFormId> {
+            self.0.linked_reference(a, b)
+        }
+    }
+    let nav = floor_nav();
+    let (mut ai, s, chair) = chair_ai();
+    ai.add(s);
+    let ready = |_: Vec3| true;
+    let mut host = Deny(Host {
+        refs: HashMap::from([(gid(BAR), chair)]),
+    });
+    let noon = GameTime::from_days_since_start(0.5);
+    let mut scene = travel_to(BAR).remove(0);
+    scene.conditions = vec![sky_conditions::Cond {
+        function: 72,
+        operator: None,
+        or: false,
+        swap_subject_target: false,
+        against: sky_conditions::Against::Float(1.0),
+        params: [sky_conditions::Param::None, sky_conditions::Param::None],
+        run_on: sky_records::condition::RunOn::Subject,
+        reference: None,
+        param3: 0,
+        link_keyword: None,
+    }];
+    assert!(ai.set_scene_package(gid(0x50), Some(scene)));
+    for _ in 0..120 {
+        ai.tick(
+            Frame {
+                dt: 1.0 / 60.0,
+                time: noon,
+                nav: &nav,
+                collision: None,
+                player: Vec3::new(1500.0, 1500.0, 0.0),
+                ground_ready: &ready,
+            },
+            &mut host,
+        );
+        assert_eq!(ai.scene_package_activity(gid(0x50)), None);
+    }
+    assert_eq!(ai.actors()[0].package().map(|p| p.id), Some(gid(0x203)));
+}

@@ -738,6 +738,18 @@ impl Ai {
         a.scene_package.then(|| a.packages[0].id)
     }
 
+    /// What `reference` does while the package a scene gave it is the one
+    /// it runs: `None` when it has no scene package, when the package was
+    /// given and not looked at yet (what it does is still the old
+    /// package's), or when its conditions fail and another package runs.
+    pub fn scene_package_activity(&self, reference: GlobalFormId) -> Option<Activity> {
+        let a = self.actor(reference)?;
+        if !a.scene_package || a.current != Some(0) {
+            return None;
+        }
+        a.activity()
+    }
+
     /// Whether `reference` is talking with the player ([`Ai::talk`]).
     pub fn is_talking(&self, reference: GlobalFormId) -> bool {
         self.actor(reference).is_some_and(|a| a.talking.is_some())

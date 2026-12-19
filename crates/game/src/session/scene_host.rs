@@ -156,7 +156,8 @@ fn give_packages(
         // An actor not loaded has none; the scene waits and gives up.
         if ai.scene_package(actor) == Some(id) {
             now.insert(actor);
-            if arrived(ai.actor(actor).and_then(|a| a.activity())) {
+            // Only what the scene's own package makes it do counts.
+            if arrived(ai.scene_package_activity(actor)) {
                 rt.scene_package_arrived(actor);
             }
         }

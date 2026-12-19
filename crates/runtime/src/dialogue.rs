@@ -1092,7 +1092,7 @@ impl State {
                 let with = self.dialogue.with?;
                 Some(self.bribe_amount(with).to_string())
             }
-            (alias, Some(name)) if alias.starts_with("alias") => {
+            (alias, Some(name)) if alias == "alias" || alias.starts_with("alias.") => {
                 let form = self.alias_by_name(quest?, name)?;
                 // A reference is named by its base; a location by itself.
                 let named =

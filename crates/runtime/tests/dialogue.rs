@@ -937,6 +937,8 @@ fn alias_tags_name_what_fills_the_alias_of_the_quest() {
         expand(&mut rt, "Show <Alias.PronounObj=Keeper> this", q),
         "Show him this"
     );
+    // Only `Alias` and `Alias.` are alias tags.
+    assert_eq!(expand(&mut rt, "<Aliases=Keeper>", q), "<Aliases=Keeper>");
     // An alias the quest does not have, and no quest at all.
     assert_eq!(expand(&mut rt, "<Alias=Nobody>", q), "<Alias=Nobody>");
     assert_eq!(expand(&mut rt, "<Alias=Keeper>", None), "<Alias=Keeper>");

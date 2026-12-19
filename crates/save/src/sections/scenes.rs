@@ -26,7 +26,7 @@ pub(super) fn write(w: &mut Writer<'_>, save: &SaveGame) {
 /// A scene of a plugin that is gone is dropped. What
 /// [`SceneSnapshot::check`] refuses is refused.
 pub(super) fn read(r: &mut Reader<'_>, save: &mut SaveGame) -> Result<()> {
-    let playing = r.records_some(|r| {
+    let mut playing = r.records_some(|r| {
         let scene = r.form()?;
         let began = r.bool()?;
         let phase = r.u32()?;
@@ -42,6 +42,9 @@ pub(super) fn read(r: &mut Reader<'_>, save: &mut SaveGame) -> Result<()> {
             timers,
         }))
     })?;
+    // A plugin order that changed since the save puts the scenes of the
+    // remapped forms out of order.
+    playing.sort_by_key(|p| p.scene);
     let scenes = SceneSnapshot { playing };
     scenes.check().map_err(Error::Corrupt)?;
     save.runtime.scenes = scenes;

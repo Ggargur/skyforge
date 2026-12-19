@@ -1,7 +1,7 @@
 //! Scenes (`SCEN`): phases, the actors' aliases and the actions that run
 //! in the phases.
 //!
-//! Layout from xEdit's TES5 definitions and read off the 1706 scenes of
+//! Layout from xEdit's TES5 definitions and read off the 2141 scenes of
 //! the five masters (the CK wiki's "Scene" pages say what the parts mean,
 //! not how they are stored): a header (`EDID`, `VMAD`, flags `FNAM`), the
 //! phases, each between two empty `HNAM` markers (`NAM0` name, the

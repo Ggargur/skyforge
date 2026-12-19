@@ -51,7 +51,7 @@
 //! packages are not: after a load the actions of the phase that are not
 //! done begin again.
 
-use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::collections::{BTreeMap, HashMap};
 use std::sync::Arc;
 
 use sky_conditions::Cond;
@@ -340,8 +340,6 @@ pub(crate) trait Stage {
     /// The actor that fills `alias` of the scene's quest, if it is there
     /// to act.
     fn actor(&mut self, alias: i32) -> Option<GlobalFormId>;
-    /// Whether `actor` is where its package sends it.
-    fn arrived(&mut self, actor: GlobalFormId) -> bool;
 }
 
 /// What a step asks the game to do.
@@ -393,7 +391,7 @@ pub(crate) fn step(def: &SceneDef, p: &mut Playing, dt: f32, stage: &mut dyn Sta
             out.extend(ph.on_start.iter().cloned().map(Effect::Fragment));
         }
         begin_actions(def, p, stage, &mut out);
-        run_actions(def, p, dt, stage);
+        run_actions(p, dt);
         // The time passed once: a phase that begins in the same step
         // gets none of it.
         dt = 0.0;
@@ -469,8 +467,8 @@ fn begin_actions(def: &SceneDef, p: &mut Playing, stage: &mut dyn Stage, out: &m
 }
 
 /// Time passes for the timers, and for the lines and packages waited for.
-fn run_actions(def: &SceneDef, p: &mut Playing, dt: f32, stage: &mut dyn Stage) {
-    for (i, a) in p.acts.iter_mut().enumerate() {
+fn run_actions(p: &mut Playing, dt: f32) {
+    for a in p.acts.iter_mut() {
         match a {
             Act::Timer(left) => {
                 *left -= dt;
@@ -486,10 +484,8 @@ fn run_actions(def: &SceneDef, p: &mut Playing, dt: f32, stage: &mut dyn Stage) 
             }
             Act::Package { held, ready } if !*ready => {
                 *held += dt;
-                let arrived = stage
-                    .actor(def.actions[i].alias)
-                    .is_some_and(|actor| stage.arrived(actor));
-                *ready = arrived || *held >= PACKAGE_WAIT;
+                // The host tells the arrival ([`Playing::arrived`]).
+                *ready = *held >= PACKAGE_WAIT;
             }
             _ => {}
         }
@@ -510,8 +506,6 @@ pub(crate) struct Scenes {
     /// The package each actor in a scene runs, and the scene and action
     /// that gave it.
     pub packages: BTreeMap<GlobalFormId, (GlobalFormId, usize, GlobalFormId)>,
-    /// Actors the host says reached their package.
-    pub arrived: BTreeSet<GlobalFormId>,
     /// Fragments and events waiting for the VM.
     pub work: Vec<SceneWork>,
 }
@@ -529,7 +523,6 @@ impl Scenes {
         self.playing.clear();
         self.lines.clear();
         self.packages.clear();
-        self.arrived.clear();
         self.work.clear();
     }
 }
@@ -550,10 +543,6 @@ impl Stage for Here<'_> {
         let actor = self.st.aliases[slot].filled?;
         // Something to act: a placed actor that is not dead.
         (self.st.npc_base(actor).is_some() && self.st.is_dead(actor) != Some(true)).then_some(actor)
-    }
-
-    fn arrived(&mut self, actor: GlobalFormId) -> bool {
-        self.st.scenes.arrived.contains(&actor)
     }
 }
 
@@ -627,6 +616,8 @@ impl State {
                     .is_some_and(|d| d.quest == Some(quest))
             })
             .collect();
+        // TODO(unverified): whether a scene stopped with its quest gets
+        // its end fragment and `OnEnd`; here it gets neither (quiet).
         for id in ids {
             self.stop_scene(id, true);
         }
@@ -1060,7 +1051,6 @@ mod tests {
         gates_open: bool,
         /// Actors by alias.
         actors: Vec<(i32, GlobalFormId)>,
-        arrived: bool,
     }
 
     impl Stage for Fake {
@@ -1069,9 +1059,6 @@ mod tests {
         }
         fn actor(&mut self, alias: i32) -> Option<GlobalFormId> {
             self.actors.iter().find(|a| a.0 == alias).map(|a| a.1)
-        }
-        fn arrived(&mut self, _: GlobalFormId) -> bool {
-            self.arrived
         }
     }
 
@@ -1224,7 +1211,7 @@ mod tests {
         // Phase 1 waits for the actor.
         run(&def, &mut p, 5.0, &mut f);
         assert_eq!(p.phase, 1);
-        f.arrived = true;
+        p.arrived(0);
         let out = run(&def, &mut p, 0.0, &mut f);
         assert!(out.contains(&Effect::LetGo { action: 0 }));
         assert_eq!(out.last(), Some(&Effect::Ended));
