@@ -105,7 +105,12 @@ machine would resume in its exit state.
 ## Locomotion
 
 - Within 4096 units of the player an actor walks a `sky-physics` capsule with
-  the speeds from `NPC_Default_MT`.
+  the speeds of its race's default movement type (`NPC_Default_MT` for the
+  people, `Wolf_Default_MT` for a wolf, its combat run for a giant; see
+  [Locomotion pace](actors.md#locomotion-pace)), corrected by the pace of the
+  clips its graph plays when the game tells it one, within a quarter of the
+  gait's speed either way (`Ai::set_pace`). The pace lapses after half a
+  second.
 - Further away it slides along the navmesh and ticks every fourth frame.
 - Walkers near the player step around each other.
 - An actor that sinks 128 units under its navmesh is put back.

@@ -165,12 +165,17 @@ pub struct Player {
     /// A push it slides with (game units per second, on the ground
     /// plane), see [`Player::knock`].
     knock: Vec2,
+    /// Multiplies the movement speeds ([`Player::set_speed_scale`]).
+    speed_scale: f32,
 }
 
 /// How fast a pushed character's slide slows on the ground (game units
 /// per second, each second). TODO(unverified): the original ragdolls a
 /// character pushed hard; this slide stands in for it.
 pub const KNOCK_FRICTION: f32 = 1200.0;
+
+/// Largest [`Player::set_speed_scale`].
+pub const MAX_SPEED_SCALE: f32 = 32.0;
 
 impl Player {
     /// A player standing (or falling) with its feet at `feet`.
@@ -202,7 +207,19 @@ impl Player {
             capsule_key: None,
             squeeze: false,
             knock: Vec2::ZERO,
+            speed_scale: 1.0,
         }
+    }
+
+    /// Scales every movement speed (1: the movement type's): an actor
+    /// whose animation moves it at its own pace. Kept within 0 to
+    /// [`MAX_SPEED_SCALE`]; not a number counts as 1.
+    pub fn set_speed_scale(&mut self, scale: f32) {
+        self.speed_scale = if scale.is_finite() {
+            scale.clamp(0.0, MAX_SPEED_SCALE)
+        } else {
+            1.0
+        };
     }
 
     /// The same character owning the capsule `key` of the collision world
@@ -309,7 +326,7 @@ impl Player {
             .unwrap_or_else(|| wish.try_normalize().unwrap_or(Vec2::X));
         let right = Vec2::new(facing.y, -facing.x);
         let (f, r) = (wish.dot(facing), wish.dot(right));
-        facing * f * speeds.along(f) + right * r * speeds.across(r)
+        (facing * f * speeds.along(f) + right * r * speeds.across(r)) * self.speed_scale
     }
 
     /// Where the player's capsule is, for trigger volumes (game units).
@@ -512,6 +529,34 @@ mod tests {
         let d = p.feet().x - start.x;
         assert!((d - 370.0).abs() < 10.0, "ran {d}");
         assert!(p.feet().z.abs() < 2.0);
+    }
+
+    #[test]
+    fn a_speed_scale_scales_the_run() {
+        let mut w = empty_world();
+        floor(&mut w, 0.0);
+        let mut w = settled(w);
+        let mut p = Player::new(PlayerConfig::default(), Vec3::new(0.0, 0.0, 1.0));
+        run(&mut p, &mut w, MoveInput::default(), 0.5);
+        let input = MoveInput {
+            wish: Vec2::X,
+            gait: Gait::Run,
+            jump: false,
+            ..Default::default()
+        };
+        for (scale, want) in [(0.5, 185.0), (0.0, 0.0), (f32::NAN, 370.0)] {
+            p.set_speed_scale(scale);
+            let start = p.feet();
+            run(&mut p, &mut w, input, 1.0);
+            let d = p.feet().x - start.x;
+            assert!((d - want).abs() < want * 0.1 + 5.0, "scale {scale}: {d}");
+            p.teleport(Vec3::new(0.0, 0.0, 1.0));
+        }
+        // Never beyond the limit, and never negative.
+        p.set_speed_scale(1.0e9);
+        assert_eq!(p.speed_scale, MAX_SPEED_SCALE);
+        p.set_speed_scale(-3.0);
+        assert_eq!(p.speed_scale, 0.0);
     }
 
     #[test]

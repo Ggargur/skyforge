@@ -44,13 +44,34 @@
 //!   weights ([`ClipSample::mask`], [`Project::bone_weights`]); one under
 //!   another such child carries the product of both. Whoever poses the
 //!   rig blends each bone over the clips that weigh it.
+//! * **Modifiers**: a modifier generator runs its modifier while its
+//!   generator is active, after the walk, so the variables a modifier
+//!   writes are read by the next update (the original runs its modifiers
+//!   after its generators too). Run: `hkbModifierList` (in order),
+//!   `hkbEventDrivenModifier` (between its activating and deactivating
+//!   events), `hkbEvaluateExpressionModifier`'s assignments
+//!   (`turnSpeedMult = fabs(TurnDelta/90)`, `iState = ...`;
+//!   [`Assignment`]), `hkbDampingModifier` (`TurnDeltaDamped`,
+//!   `SpeedDamped`), `BSInterpValueModifier` and `BSIsActiveModifier`
+//!   (the `bIsActive0..4` variables while it runs). These are the
+//!   modifiers the vanilla graphs use most (117 behavior files: 663 lists,
+//!   647 `BSIsActiveModifier`, 444 expression evaluators, 154 event-driven
+//!   modifiers, 119 `BSLookAtModifier`, 36 interpolators, 30 dampers; the
+//!   others are foot IK, ragdoll and event modifiers). A clip's
+//!   `playbackSpeed` is its bound variable's when it has one
+//!   (`weaponSpeedMult`, `turnSpeedMult`, `walkBackSpeedMult`).
+//!   `TimeStep` and `TimeDelta` hold the update's seconds.
 //! * **Selectors** play the generator their (bound) index picks;
 //!   **references** play the other graph's root; **wrappers** their
 //!   generator (`BSCyclicBlendTransitionGenerator` passes its bound
 //!   `fBlendParameter` to its blender).
 //!
-//! Not done (unverified simplifications): modifiers (foot IK, look-at,
-//! offsets, event-driven modifiers...), additive blending, transition
+//! Not done (unverified simplifications): the other modifiers (foot IK,
+//! look-at, ragdoll, `BSSpeedSamplerModifier`, offsets, the event
+//! modifiers) and the events of expressions (`event if (condition)`: the
+//! host sends the events it owns, and the variables the game provides
+//! such as `IsAttacking` are not all set), the exact PID step of the
+//! damper and the event modes of the expressions, additive blending, transition
 //! intervals and delays, `isActive` bindings, character properties,
 //! ragdoll and the Bethesda generators' own behaviour beyond handing on
 //! their generator (bone switches play their default generator).
@@ -60,8 +81,8 @@ use std::sync::Arc;
 
 use crate::animdata::Motion;
 use crate::behavior::{
-    BehaviorGraph, Blender, CharacterData, ClipMode, Node, NodeId, NodeKind, ProjectData,
-    StateMachine, Transition, blender_flags, transition_flags,
+    BehaviorGraph, Blender, CharacterData, ClipMode, ModifierKind, Node, NodeId, NodeKind,
+    ProjectData, StateMachine, Transition, VariableType, blender_flags, transition_flags,
 };
 use crate::error::{HkxError, Result};
 
@@ -80,6 +101,22 @@ const MIN_WEIGHT: f32 = 1e-3;
 const UNKNOWN_LENGTH: f32 = 1.0;
 /// Nodes one synchronised blender may look at to measure its cycle.
 const MAX_CYCLE_VISITS: usize = 256;
+/// Expressions of one expression modifier that are read.
+const MAX_EXPRESSIONS: usize = 256;
+/// Modifiers one update runs at most.
+const MAX_MODIFIERS: usize = 1024;
+/// The members `BSIsActiveModifier` sets.
+const IS_ACTIVE_MEMBERS: [&str; 5] = [
+    "bIsActive0",
+    "bIsActive1",
+    "bIsActive2",
+    "bIsActive3",
+    "bIsActive4",
+];
+/// Bound on a damping modifier's integral term.
+const MAX_PID_SUM: f32 = 1.0e6;
+/// Fastest a bound clip plays (times its authored speed).
+const MAX_PLAYBACK_SPEED: f32 = 16.0;
 
 /// A clip to blend: an animation of the character at a time and weight.
 #[derive(Debug, Clone, Copy, PartialEq, Default)]
@@ -99,6 +136,9 @@ pub struct ClipSample {
 pub struct ProjectVariable {
     pub name: String,
     pub initial: f32,
+    /// How an expression's value is stored: integers truncate, booleans
+    /// are 0 or 1.
+    pub kind: VariableType,
 }
 
 /// A parsed condition expression.
@@ -112,6 +152,110 @@ pub enum Expr {
     Not(Box<Expr>),
     Neg(Box<Expr>),
     Bin(Op, Box<Expr>, Box<Expr>),
+    /// A function of the expression language ([`Func`]).
+    Call(Func, Vec<Expr>),
+}
+
+/// The functions expressions call (the ones the vanilla graphs use:
+/// `fabs`, `clamp`, `cond`, `max`, `min`, `sind`, `cos`; the others are
+/// the obvious companions).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Func {
+    Abs,
+    Min,
+    Max,
+    Clamp,
+    /// `cond(c, a, b)`: `a` when `c` is not 0, else `b`.
+    Cond,
+    Sin,
+    Cos,
+    Tan,
+    /// Sine and cosine of degrees.
+    Sind,
+    Cosd,
+    Sqrt,
+    Floor,
+    Ceil,
+}
+
+impl Func {
+    fn named(name: &str) -> Option<(Func, usize)> {
+        Some(match name.to_ascii_lowercase().as_str() {
+            "fabs" | "abs" => (Func::Abs, 1),
+            "min" => (Func::Min, 2),
+            "max" => (Func::Max, 2),
+            "clamp" => (Func::Clamp, 3),
+            "cond" => (Func::Cond, 3),
+            "sin" => (Func::Sin, 1),
+            "cos" => (Func::Cos, 1),
+            "tan" => (Func::Tan, 1),
+            "sind" => (Func::Sind, 1),
+            "cosd" => (Func::Cosd, 1),
+            "sqrt" => (Func::Sqrt, 1),
+            "floor" => (Func::Floor, 1),
+            "ceil" => (Func::Ceil, 1),
+            _ => return None,
+        })
+    }
+
+    fn apply(self, a: &[f32]) -> f32 {
+        let x = a.first().copied().unwrap_or(0.0);
+        let y = a.get(1).copied().unwrap_or(0.0);
+        let z = a.get(2).copied().unwrap_or(0.0);
+        match self {
+            Func::Abs => x.abs(),
+            Func::Min => x.min(y),
+            Func::Max => x.max(y),
+            // A reversed range gives its lower bound (no panic).
+            Func::Clamp => x.max(y).min(z.max(y)),
+            Func::Cond => {
+                if x != 0.0 {
+                    y
+                } else {
+                    z
+                }
+            }
+            Func::Sin => x.sin(),
+            Func::Cos => x.cos(),
+            Func::Tan => x.tan(),
+            Func::Sind => x.to_radians().sin(),
+            Func::Cosd => x.to_radians().cos(),
+            Func::Sqrt => x.max(0.0).sqrt(),
+            Func::Floor => x.floor(),
+            Func::Ceil => x.ceil(),
+        }
+    }
+}
+
+/// `name = expression`: an assignment of an expression modifier.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Assignment {
+    /// The assigned variable.
+    pub var: u16,
+    pub expr: Expr,
+}
+
+impl Assignment {
+    /// Parses `name = expression` (a single `=`; `==` and the other
+    /// comparisons do not count) with `var` resolving names; `None` for
+    /// text that is no assignment to a known variable, such as the event
+    /// form `event if (condition)`.
+    pub fn parse(text: &str, var: &dyn Fn(&str) -> Option<u16>) -> Option<Assignment> {
+        let b = text.as_bytes();
+        let at = (0..b.len()).find(|&i| {
+            b[i] == b'='
+                && b.get(i + 1) != Some(&b'=')
+                && !(i > 0 && matches!(b[i - 1], b'=' | b'<' | b'>' | b'!'))
+        })?;
+        let name = text[..at].trim();
+        // A variable's name may start with a digit (`1stPRot`).
+        if name.is_empty() || !name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_') {
+            return None;
+        }
+        let var_id = var(name)?;
+        let expr = Expr::parse(&text[at + 1..], var)?;
+        Some(Assignment { var: var_id, expr })
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -128,6 +272,7 @@ pub enum Op {
     Sub,
     Mul,
     Div,
+    Mod,
 }
 
 impl Expr {
@@ -153,6 +298,13 @@ impl Expr {
             Expr::Unknown => 0.0,
             Expr::Not(e) => b(e.eval(vars) == 0.0),
             Expr::Neg(e) => -e.eval(vars),
+            Expr::Call(f, args) => {
+                let mut a = [0.0f32; 3];
+                for (slot, e) in a.iter_mut().zip(args) {
+                    *slot = e.eval(vars);
+                }
+                f.apply(&a)
+            }
             Expr::Bin(op, l, r) => {
                 let x = l.eval(vars);
                 match op {
@@ -171,6 +323,7 @@ impl Expr {
                             Op::Sub => x - y,
                             Op::Mul => x * y,
                             Op::Div if y != 0.0 => x / y,
+                            Op::Mod if y != 0.0 => x % y,
                             _ => 0.0,
                         }
                     }
@@ -188,8 +341,9 @@ enum Token {
 }
 
 fn tokenize(text: &str) -> Option<Vec<Token>> {
-    const SYMS: [&str; 16] = [
-        "&&", "||", "==", "!=", "<=", ">=", "<", ">", "!", "(", ")", "+", "-", "*", "/", "=",
+    const SYMS: [&str; 18] = [
+        "&&", "||", "==", "!=", "<=", ">=", "<", ">", "!", "(", ")", "+", "-", "*", "/", "%", ",",
+        "=",
     ];
     let b = text.as_bytes();
     let mut out = Vec::new();
@@ -280,7 +434,10 @@ impl Parser<'_, '_> {
     }
 
     fn product(&mut self) -> Option<Expr> {
-        self.binary(&[("*", Op::Mul), ("/", Op::Div)], Self::unary)
+        self.binary(
+            &[("*", Op::Mul), ("/", Op::Div), ("%", Op::Mod)],
+            Self::unary,
+        )
     }
 
     fn unary(&mut self) -> Option<Expr> {
@@ -300,6 +457,19 @@ impl Parser<'_, '_> {
             Token::Num(n) => Some(Expr::Number(*n)),
             Token::Ident(s) if s.eq_ignore_ascii_case("true") => Some(Expr::Number(1.0)),
             Token::Ident(s) if s.eq_ignore_ascii_case("false") => Some(Expr::Number(0.0)),
+            Token::Ident(s) if matches!(self.tokens.get(self.at), Some(Token::Sym("("))) => {
+                let (f, arity) = Func::named(s)?;
+                self.at += 1;
+                let mut args = Vec::with_capacity(arity);
+                loop {
+                    args.push(self.or()?);
+                    if self.eat(",") {
+                        continue;
+                    }
+                    break;
+                }
+                (self.eat(")") && args.len() == arity).then_some(Expr::Call(f, args))
+            }
             Token::Ident(s) => Some((self.var)(s).map_or(Expr::Unknown, Expr::Var)),
             Token::Sym(_) => None,
         }
@@ -343,6 +513,9 @@ struct GraphData {
     /// Node → the bone weights ([`Project::bone_weights`]) of each child
     /// (blenders only; `None`: every bone).
     masks: Vec<Vec<Option<u32>>>,
+    /// Node → the variable assignments of an expression modifier, in
+    /// order (the others are not run: see [`Instance::update`]).
+    assignments: Vec<Vec<Assignment>>,
 }
 
 /// The paired animation a paired event plays ([`Project::paired`]).
@@ -375,6 +548,8 @@ pub struct Project {
     pub variables: Vec<ProjectVariable>,
     pub events: Vec<String>,
     var_index: HashMap<String, u16>,
+    /// `TimeStep` and `TimeDelta`, which hold the update's seconds.
+    time_vars: [Option<u16>; 2],
     event_index: HashMap<String, u16>,
     data: Vec<GraphData>,
     /// Length (seconds at speed 1) of each animation, 0 when unknown.
@@ -463,6 +638,7 @@ impl Project {
                         p.variables.push(ProjectVariable {
                             name: v.name.clone(),
                             initial: v.initial,
+                            kind: v.kind,
                         });
                         p.var_index.insert(key, id);
                         id
@@ -504,6 +680,20 @@ impl Project {
                     }
                     _ => None,
                 });
+                d.assignments.push(match &n.kind {
+                    NodeKind::Modifier(m) => match &m.kind {
+                        ModifierKind::Expressions { expressions } => {
+                            let var = |s: &str| p.var_index.get(&s.to_ascii_lowercase()).copied();
+                            expressions
+                                .iter()
+                                .take(MAX_EXPRESSIONS)
+                                .filter_map(|(text, _)| Assignment::parse(text, &var))
+                                .collect()
+                        }
+                        _ => Vec::new(),
+                    },
+                    _ => Vec::new(),
+                });
                 d.conditions.push(match &n.kind {
                     NodeKind::StateMachine(sm) => {
                         let mut parse = |ts: &[Transition]| -> Vec<Option<Arc<Expr>>> {
@@ -532,6 +722,7 @@ impl Project {
             }
         }
         p.bad_conditions = exprs.values().filter(|e| e.is_none()).count();
+        p.time_vars = ["timestep", "timedelta"].map(|n| p.var_index.get(n).copied());
         p.data = data;
         p.read_masks();
         p
@@ -640,7 +831,10 @@ impl Project {
                 NodeKind::Selector { generators, .. } => {
                     stack.extend(generators.iter().flatten().map(|&c| (g, c, outer)));
                 }
-                NodeKind::Wrapper { generator: Some(c) } => stack.push((g, *c, outer)),
+                NodeKind::Wrapper { generator: Some(c) }
+                | NodeKind::ModifierGenerator {
+                    generator: Some(c), ..
+                } => stack.push((g, *c, outer)),
                 NodeKind::Reference { .. } => {
                     let target = self.data[usize::from(g)].references[id as usize];
                     if let Some(t) = target
@@ -984,13 +1178,15 @@ impl Project {
             };
             match &n.kind {
                 NodeKind::Clip(_) => out.push((graph, id)),
-                NodeKind::Wrapper { generator } => stack.extend(*generator),
+                NodeKind::Wrapper { generator } | NodeKind::ModifierGenerator { generator, .. } => {
+                    stack.extend(*generator)
+                }
                 NodeKind::Selector { generators, .. } => stack.extend(generators.iter().flatten()),
                 NodeKind::Blender(b) => stack.extend(b.children.iter().filter_map(|c| c.generator)),
                 NodeKind::StateMachine(sm) => {
                     stack.extend(sm.states.iter().filter_map(|s| s.generator))
                 }
-                NodeKind::Reference { .. } | NodeKind::Other => {}
+                NodeKind::Reference { .. } | NodeKind::Modifier(_) | NodeKind::Other => {}
             }
         }
     }
@@ -1020,10 +1216,30 @@ struct Fade {
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 enum Rt {
-    Machine { current: i32, fade: Option<Fade> },
-    Clip { time: f32 },
-    Blend { phase: f32 },
+    Machine {
+        current: i32,
+        fade: Option<Fade>,
+    },
+    Clip {
+        time: f32,
+    },
+    Blend {
+        phase: f32,
+    },
     Plain,
+    /// A running modifier's state (kept while its generator is active).
+    Mod(ModState),
+}
+
+/// What a modifier remembers between updates.
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+struct ModState {
+    /// An event-driven modifier is on.
+    active: bool,
+    /// A damping modifier's output and PID terms.
+    damped: f32,
+    sum: f32,
+    previous: f32,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -1053,6 +1269,11 @@ pub struct Instance {
     tick: u32,
     visits: usize,
     out: Vec<ClipSample>,
+    /// The modifiers to run after the walk, in order.
+    mods: Vec<(u16, NodeId)>,
+    /// The variables `BSIsActiveModifier`s set last update, and what they
+    /// fall back to when no such modifier runs any more.
+    flags: Vec<(u16, f32)>,
 }
 
 /// What a walk hands down to a generator.
@@ -1165,6 +1386,10 @@ impl Instance {
         std::mem::swap(&mut self.events, &mut self.pending);
         self.out.clear();
         self.visits = 0;
+        self.mods.clear();
+        for v in p.time_vars.into_iter().flatten() {
+            self.set(v, dt.max(0.0));
+        }
         if let Some(root) = p.graphs.first().and_then(|g| g.root) {
             let ctx = Ctx {
                 dt: dt.max(0.0),
@@ -1176,6 +1401,7 @@ impl Instance {
             };
             self.walk(p, 0, root, ctx);
         }
+        self.run_modifiers(p);
         let tick = self.tick;
         self.slots.retain(|_, s| s.seen == tick);
         self.nested.clear();
@@ -1295,6 +1521,218 @@ impl Instance {
         })
     }
 
+    /// A clip's playback speed: the bound variable's, when it has one
+    /// (`weaponSpeedMult`, `turnSpeedMult`), within bounds.
+    fn playback_speed(bound: Option<f32>, authored: f32) -> f32 {
+        match bound {
+            Some(v) if v.is_finite() => v.clamp(0.0, MAX_PLAYBACK_SPEED),
+            _ => authored,
+        }
+    }
+
+    /// The project variable a node's binding of `member` reads or
+    /// writes.
+    fn binding_var(p: &Project, graph: u16, node: &Node, member: &str) -> Option<u16> {
+        let b = node.binding(member)?;
+        let var = *p
+            .data
+            .get(usize::from(graph))?
+            .vars
+            .get(usize::try_from(b.variable).ok()?)?;
+        (var != NO_ID).then_some(var)
+    }
+
+    /// Stores an expression's value in a variable: an integer variable
+    /// truncates it, a boolean one holds 0 or 1.
+    fn assign(&mut self, p: &Project, var: u16, value: f32) {
+        let value = if value.is_finite() { value } else { 0.0 };
+        let value = match p.variables.get(usize::from(var)).map(|v| v.kind) {
+            Some(VariableType::Bool) => f32::from(value != 0.0),
+            Some(VariableType::Int8 | VariableType::Int16 | VariableType::Int32) => value.trunc(),
+            _ => value,
+        };
+        self.set(var, value);
+    }
+
+    /// Queues the modifiers at and below `id` that run this update: a
+    /// list's in order, an event-driven one's while it is on. A modifier
+    /// reached twice runs once.
+    fn collect(&mut self, p: &Project, graph: u16, id: NodeId, depth: usize) {
+        let k = key(graph, id);
+        if depth > MAX_DEPTH
+            || self.mods.len() >= MAX_MODIFIERS
+            || self.slots.get(&k).is_some_and(|s| s.seen == self.tick)
+        {
+            return;
+        }
+        let Some(node) = p.node(graph, id) else {
+            return;
+        };
+        let NodeKind::Modifier(m) = &node.kind else {
+            return;
+        };
+        let enable = self
+            .bound(p, graph, node, "enable")
+            .map_or(m.enable, |v| v != 0.0);
+        let local = |e: i32| {
+            usize::try_from(e)
+                .ok()
+                .and_then(|e| p.data.get(usize::from(graph))?.events.get(e))
+                .copied()
+        };
+        let events = &self.events;
+        let sent = |e: i32| local(e).is_some_and(|e| events.contains(&e));
+        let (turned_on, turned_off) = match &m.kind {
+            ModifierKind::EventDriven {
+                activate,
+                deactivate,
+                ..
+            } => (sent(*activate), sent(*deactivate)),
+            _ => (false, false),
+        };
+        let fresh = match &m.kind {
+            ModifierKind::EventDriven {
+                active_by_default, ..
+            } => ModState {
+                active: *active_by_default,
+                ..ModState::default()
+            },
+            ModifierKind::Damping { .. } => ModState {
+                damped: Self::binding_var(p, graph, node, "dampedValue")
+                    .map_or(0.0, |v| self.get(v)),
+                ..ModState::default()
+            },
+            _ => ModState::default(),
+        };
+        let (slot, _) = self.slot(k, Rt::Mod(fresh));
+        let Rt::Mod(state) = &mut slot.rt else {
+            return;
+        };
+        if turned_on {
+            state.active = true;
+        }
+        if turned_off {
+            state.active = false;
+        }
+        let on = state.active;
+        match &m.kind {
+            ModifierKind::List { modifiers } => {
+                if enable {
+                    for c in modifiers.iter().flatten() {
+                        self.collect(p, graph, *c, depth + 1);
+                    }
+                }
+            }
+            ModifierKind::EventDriven { modifier, .. } => {
+                if enable
+                    && on
+                    && let Some(c) = modifier
+                {
+                    self.collect(p, graph, *c, depth + 1);
+                }
+            }
+            _ => {
+                if enable {
+                    self.mods.push((graph, id));
+                }
+            }
+        }
+    }
+
+    /// Runs the modifiers the walk queued, so that their variables are
+    /// read by the next update (as the original's modifiers run after
+    /// its generators): expression assignments, dampers, interpolators
+    /// and the `BSIsActiveModifier` flags. Not run: events of
+    /// expressions (`event if (condition)`; the host sends the events it
+    /// owns), look-at, foot IK, ragdoll, `BSSpeedSamplerModifier` (the
+    /// host sets the sampled speed) and the other modifier classes.
+    fn run_modifiers(&mut self, p: &Project) {
+        let mods = std::mem::take(&mut self.mods);
+        let mut flags: Vec<(u16, f32)> = Vec::new();
+        for &(graph, id) in &mods {
+            let Some(node) = p.node(graph, id) else {
+                continue;
+            };
+            let NodeKind::Modifier(m) = &node.kind else {
+                continue;
+            };
+            match &m.kind {
+                ModifierKind::Expressions { .. } => {
+                    let list = p
+                        .data
+                        .get(usize::from(graph))
+                        .and_then(|d| d.assignments.get(id as usize));
+                    for a in list.into_iter().flatten() {
+                        let v = a.expr.eval(&self.vars);
+                        self.assign(p, a.var, v);
+                    }
+                }
+                ModifierKind::Damping {
+                    kp,
+                    ki,
+                    kd,
+                    scalar: true,
+                } => {
+                    let (Some(raw), Some(out)) = (
+                        self.bound(p, graph, node, "rawValue"),
+                        Self::binding_var(p, graph, node, "dampedValue"),
+                    ) else {
+                        continue;
+                    };
+                    let Some(Slot {
+                        rt: Rt::Mod(state), ..
+                    }) = self.slots.get_mut(&key(graph, id))
+                    else {
+                        continue;
+                    };
+                    let error = raw - state.damped;
+                    state.sum = (state.sum + error).clamp(-MAX_PID_SUM, MAX_PID_SUM);
+                    state.damped += kp * error + ki * state.sum + kd * (error - state.previous);
+                    state.previous = error;
+                    let damped = state.damped;
+                    self.assign(p, out, damped);
+                }
+                ModifierKind::Interp {
+                    source,
+                    target,
+                    gain,
+                } => {
+                    let read = |s: &Self, member: &str, default: f32| {
+                        s.bound(p, graph, node, member).unwrap_or(default)
+                    };
+                    let (source, target, gain) = (
+                        read(self, "source", *source),
+                        read(self, "target", *target),
+                        read(self, "gain", *gain),
+                    );
+                    if let Some(out) = Self::binding_var(p, graph, node, "result") {
+                        self.assign(p, out, source + (target - source) * gain);
+                    }
+                }
+                ModifierKind::IsActive { invert } => {
+                    for (name, invert) in IS_ACTIVE_MEMBERS.iter().zip(invert) {
+                        if let Some(var) = Self::binding_var(p, graph, node, name) {
+                            let on = f32::from(!*invert);
+                            self.set(var, on);
+                            flags.push((var, 1.0 - on));
+                        }
+                    }
+                }
+                ModifierKind::List { .. } | ModifierKind::EventDriven { .. } => {}
+                ModifierKind::Damping { scalar: false, .. } => {}
+            }
+        }
+        // A flag whose modifier no longer runs goes back to rest.
+        for (var, rest) in std::mem::take(&mut self.flags) {
+            if !flags.iter().any(|(v, _)| *v == var) {
+                self.set(var, rest);
+            }
+        }
+        self.flags = flags;
+        self.mods = mods;
+        self.mods.clear();
+    }
+
     fn walk(&mut self, p: &Project, graph: u16, id: NodeId, ctx: Ctx) {
         self.visits += 1;
         if self.visits > MAX_VISITS || ctx.depth > MAX_DEPTH || ctx.weight < MIN_WEIGHT * 0.1 {
@@ -1364,7 +1802,20 @@ impl Instance {
                     self.walk(p, graph, *c, Ctx { param, ..inner });
                 }
             }
-            NodeKind::Other => {}
+            NodeKind::ModifierGenerator {
+                modifier,
+                generator,
+            } => {
+                self.slot(key(graph, id), Rt::Plain);
+                if let Some(m) = modifier {
+                    self.collect(p, graph, *m, 0);
+                }
+                if let Some(c) = generator {
+                    self.walk(p, graph, *c, inner);
+                }
+            }
+            // A modifier is walked through its generator.
+            NodeKind::Modifier(_) | NodeKind::Other => {}
         }
     }
 
@@ -1548,7 +1999,9 @@ impl Instance {
             let node = p.node(graph, id)?;
             match &node.kind {
                 NodeKind::StateMachine(_) => return Some(key(graph, id)),
-                NodeKind::Wrapper { generator } => id = (*generator)?,
+                NodeKind::Wrapper { generator } | NodeKind::ModifierGenerator { generator, .. } => {
+                    id = (*generator)?
+                }
                 NodeKind::Selector {
                     generators,
                     selected,
@@ -1628,6 +2081,10 @@ impl Instance {
             }
             return;
         }
+        let speed = Self::playback_speed(
+            self.bound(p, graph, node, "playbackSpeed"),
+            c.playback_speed,
+        );
         let (slot, active) = self.slot(key(graph, id), Rt::Clip { time: start });
         let Rt::Clip { time: before } = slot.rt else {
             return;
@@ -1638,8 +2095,8 @@ impl Instance {
             Some(phase) if c.mode == ClipMode::SinglePlay && active && phase * len < before => len,
             Some(phase) => phase * len,
             // Activated this update: from its start time.
-            None if !active => start + ctx.dt * c.playback_speed,
-            None => before + ctx.dt * c.playback_speed,
+            None if !active => start + ctx.dt * speed,
+            None => before + ctx.dt * speed,
         };
         let time = match c.mode {
             ClipMode::SinglePlay => raw.clamp(0.0, len),
@@ -1824,7 +2281,11 @@ impl Instance {
         };
         match &node.kind {
             NodeKind::Clip(c) => {
-                Self::clip_length(p, graph, id, node) / c.playback_speed.abs().max(1e-3)
+                let speed = Self::playback_speed(
+                    self.bound(p, graph, node, "playbackSpeed"),
+                    c.playback_speed,
+                );
+                Self::clip_length(p, graph, id, node) / speed.abs().max(1e-3)
             }
             NodeKind::Blender(b) => {
                 let ctx = Ctx {
@@ -1858,6 +2319,9 @@ impl Instance {
                 let param = self.bound(p, graph, node, "fBlendParameter").or(param);
                 self.cycle(p, graph, *g, depth + 1, param, budget)
             }
+            NodeKind::ModifierGenerator {
+                generator: Some(g), ..
+            } => self.cycle(p, graph, *g, depth + 1, param, budget),
             _ => UNKNOWN_LENGTH,
         }
     }
@@ -1889,9 +2353,12 @@ impl Instance {
                 }
                 any
             }
-            Some(NodeKind::Wrapper { generator: Some(g) }) => {
-                self.plays_once(p, graph, *g, depth + 1, budget)
-            }
+            Some(
+                NodeKind::Wrapper { generator: Some(g) }
+                | NodeKind::ModifierGenerator {
+                    generator: Some(g), ..
+                },
+            ) => self.plays_once(p, graph, *g, depth + 1, budget),
             // Whichever state it is in.
             Some(NodeKind::StateMachine(sm)) => {
                 let mut any = false;

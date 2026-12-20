@@ -395,6 +395,8 @@ pub struct LiveAi {
     ways_for: Option<(u64, Option<SpaceKey>)>,
     /// The last away actor whose package was chosen again.
     cursor: Option<GlobalFormId>,
+    /// The creature races' movement types, read at the first summon.
+    race_speeds: Option<crate::physics::RaceSpeeds>,
     /// Visits and starts to look for (cells, away actors or scripts
     /// changed).
     dirty: bool,
@@ -710,6 +712,7 @@ impl LiveAi {
             ways: Ways::default(),
             ways_for: None,
             cursor: None,
+            race_speeds: None,
             dirty: false,
             stats: LiveStats::default(),
             clock: 0.0,
@@ -1958,6 +1961,10 @@ impl LiveAi {
             }
             return false;
         }
+        let movement = self
+            .race_speeds
+            .get_or_insert_with(|| crate::physics::RaceSpeeds::read(world))
+            .of(world, app.race, self.cfg.capsule.movement);
         let spec = sky_ai::ActorSpec {
             reference: id,
             packages: Vec::new(),
@@ -1965,7 +1972,13 @@ impl LiveAi {
             yaw,
             editor_cell: Some(cell),
             cell: Some(cell),
-            capsule: crate::ai::scaled_capsule(self.cfg.capsule, scale),
+            capsule: crate::ai::scaled_capsule(
+                PlayerConfig {
+                    movement,
+                    ..self.cfg.capsule
+                },
+                scale,
+            ),
         };
         self.driver.add_actor(spec, scale, project, gear);
         self.driver

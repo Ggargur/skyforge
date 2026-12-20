@@ -78,10 +78,29 @@
 //! the heaviest of them each update ([`root_motion::Follower`]), until the
 //! graph raises `attackStop` (`bashStop`) or [`LUNGE_TIMEOUT`]: a power
 //! attack's lunge. The host takes it ([`Animator::take_root_motion`]) and
-//! moves the actor through the collision. Walking and turning still
-//! follow the AI's speed and the graph's pace is matched to it.
+//! moves the actor through the collision.
 //!
-//! Unverified choices: the start and stop speeds ([`START_SPEED`],
+//! # Locomotion pace
+//!
+//! The graph is asked for the speed the actor's gait calls for (the
+//! `Speed` variables, [`SPEED_VARIABLES`]), and its clips are the
+//! authority on how fast the feet go: [`Animator::pace`] is the speed
+//! along the facing of the root motion of the clips it plays (each clip's
+//! speed at its time, weighted by its weight on the root bone). While a
+//! walking actor has one, the AI moves it at that pace instead of its
+//! gait's (`sky_ai::Ai::set_pace`), so the feet do not slide: a wolf's
+//! clips move it at 52 and 211 units a second where the movement type
+//! every actor uses asks for 80 and 370. The pace stands aside for
+//! attacks (their lunge), furniture and getting up, for clips without
+//! motion data, and for a graph whose clips do not move a walking actor
+//! within [`PACE_GRACE`] seconds (the storm atronach's idle). Turning in
+//! place and the glide to a stop are not driven by root motion.
+//!
+//! Unverified choices: moving the actor by the pace of its clips (the
+//! original may drive locomotion from the movement type's speeds and
+//! pace the clips to them; the animation data and the movement types
+//! disagree for the creatures, which this follows the clips on),
+//! [`MIN_PACE`] and [`PACE_GRACE`], the start and stop speeds ([`START_SPEED`],
 //! [`STOP_SPEED`]), the turn threshold ([`TURN_RATE`]), sending the
 //! turn rate as `TurnDelta`, [`INSTANT_REACH`], and placing only the
 //! first clip of an enter or exit sequence by its root motion (the
@@ -170,6 +189,14 @@ pub const INSTANT_REACH: f32 = 4.0;
 pub const ROOT_FIND: f32 = 0.5;
 /// Longest an enter clip holds the actor (seconds).
 pub const ENTER_TIMEOUT: f32 = 10.0;
+/// Below this pace (units/s) the clips of an actor that is walking are
+/// taken as not moving it.
+pub const MIN_PACE: f32 = 5.0;
+/// Seconds an actor that is walking may play clips below [`MIN_PACE`]
+/// (its walk fading in) before they are no longer trusted to move it:
+/// a graph without walk clips (the storm atronach's, which glides in its
+/// idle) is then left to the AI's speed.
+pub const PACE_GRACE: f32 = 1.0;
 /// Longest an attack's clips move the actor by their root motion, from
 /// the attack event (seconds; the longest vanilla power attacks last
 /// about two).
@@ -360,6 +387,15 @@ pub struct Animator {
     getting_up: Option<GettingUp>,
     /// Root motion not yet taken ([`Animator::take_root_motion`]).
     root_step: Offset,
+    /// How fast the clips move the actor forward ([`Animator::pace`]).
+    pace: Option<f32>,
+    /// Seconds the clips of a walking actor stayed below [`MIN_PACE`].
+    pace_still: f32,
+    /// The clips' times at the last update, to measure how far each moved
+    /// the root (the graph plays them faster or slower than authored).
+    pace_times: Vec<(u32, f32)>,
+    /// `pace_times` of the update before.
+    pace_last: Vec<(u32, f32)>,
 }
 
 impl Animator {
@@ -411,7 +447,12 @@ impl Animator {
             follower: Follower::default(),
             getting_up: None,
             root_step: Offset::ZERO,
+            pace: None,
+            pace_still: 0.0,
+            pace_times: Vec::new(),
+            pace_last: Vec::new(),
         };
+        a.set_weapon_speeds();
         // Not turning: a standing machine that starts in its turn (the
         // netch's) leaves it.
         a.owe(a.vars.turn_stop);
@@ -557,6 +598,11 @@ impl Animator {
     pub fn set_variable(&mut self, name: &str, value: f32) {
         let p = &*self.project;
         self.instance.set_named(p, name, value);
+    }
+
+    /// The value of a graph variable by name (diagnostics and tests).
+    pub fn variable(&self, name: &str) -> Option<f32> {
+        self.project.variable(name).map(|v| self.instance.get(v))
     }
 
     /// Whether the graph raised `name` in its last update.
@@ -816,6 +862,7 @@ impl Animator {
         }
         self.follow_root(dt);
         self.follow_lunge(dt);
+        self.follow_pace(dt, posed);
         self.playing.clear();
         self.playing
             .extend(self.instance.clips().iter().map(|c| c.animation));
@@ -866,6 +913,82 @@ impl Animator {
         };
     }
 
+    /// The attack clips play at the weapon's speed, which the game sets
+    /// (`weaponSpeedMult`, `leftWeaponSpeedMult`: 1 for a weapon of speed
+    /// 1; some graphs start the left one at 0). TODO(unverified): the
+    /// weapon record's speed is not read.
+    fn set_weapon_speeds(&mut self) {
+        let p = &*self.project;
+        for name in ["weaponSpeedMult", "leftWeaponSpeedMult"] {
+            self.instance.set_named(p, name, 1.0);
+        }
+    }
+
+    /// How fast the root of the clips the graph plays moves the actor
+    /// forward ([`Animator::pace`]): how far each clip's root went over
+    /// this update (the graph plays its clips faster or slower than they
+    /// were authored), weighted by the clip's weight on the root bone; a
+    /// clip that has only just started goes at its authored speed.
+    fn follow_pace(&mut self, dt: f32, posed: bool) {
+        self.pace = None;
+        std::mem::swap(&mut self.pace_last, &mut self.pace_times);
+        self.pace_times.clear();
+        self.pace_times
+            .extend(self.instance.clips().iter().map(|c| (c.animation, c.time)));
+        let drives = self.moving
+            && !posed
+            && self.rooted.is_none()
+            && self.lunge.is_none()
+            && self.exit.is_none()
+            && self.getting_up.is_none();
+        if !drives {
+            self.pace_still = 0.0;
+            return;
+        }
+        let p = &*self.project;
+        let (mut all, mut known, mut sum) = (0.0f32, 0.0f32, 0.0f32);
+        for c in self.instance.clips() {
+            let root = c
+                .mask
+                .map_or(1.0, |m| p.bone_weights(m).first().copied().unwrap_or(0.0));
+            let w = c.weight * root;
+            all += w;
+            if let Some(m) = p.motion(c.animation) {
+                known += w;
+                let before = self.pace_last.iter().find(|(a, _)| *a == c.animation);
+                sum += w * match before {
+                    Some(&(_, t)) if dt > 1e-4 => root_motion::travelled(m, t, c.time).at.y / dt,
+                    _ => root_motion::velocity(m, c.time).y,
+                };
+            }
+        }
+        // Clips without motion data say nothing: the pace is what the
+        // others give, if they are most of the pose.
+        if all <= 0.0 || known < all * 0.5 {
+            self.pace_still = 0.0;
+            return;
+        }
+        let pace = (sum / known).max(0.0);
+        if pace < MIN_PACE {
+            self.pace_still += dt;
+        } else {
+            self.pace_still = 0.0;
+        }
+        if self.pace_still <= PACE_GRACE {
+            self.pace = Some(pace);
+        }
+    }
+
+    /// How fast the clips the graph plays move the actor along its
+    /// facing (units per second): while it walks, the AI moves it at this
+    /// pace in place of its gait's speed, so that its feet do not slide
+    /// (see the module docs). `None` when it does not walk, when the
+    /// pose has no root motion data, or when its clips have not moved it
+    /// for [`PACE_GRACE`] seconds.
+    pub fn pace(&self) -> Option<f32> {
+        self.pace
+    }
+
     /// Adds up the root motion of the clips of an attack under way.
     fn follow_lunge(&mut self, dt: f32) {
         let Some((elapsed, before)) = &mut self.lunge else {
@@ -898,6 +1021,11 @@ impl Animator {
         fresh.set_named(p, "i1stPerson", 0.0);
         fresh.update(p, 0.0);
         self.instance = fresh;
+        self.set_weapon_speeds();
+        self.pace = None;
+        self.pace_still = 0.0;
+        self.pace_times.clear();
+        self.pace_last.clear();
         self.exit = None;
         self.settle = None;
         self.getting_up = None;

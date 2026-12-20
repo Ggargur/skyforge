@@ -614,6 +614,7 @@ impl CellAi {
     ) -> CellAi {
         let mut refs = RefCache::default();
         let home = space_of_cell(world, cell);
+        let speeds = crate::physics::RaceSpeeds::read(world);
         let actors = actors
             .iter()
             // The dead are kept (marked): a resurrection brings them back.
@@ -627,7 +628,13 @@ impl CellAi {
                     yaw: yaw_of(a.transform.rotation),
                     editor_cell: Some(cell),
                     cell: Some(cell),
-                    capsule: scaled_capsule(capsule, scale),
+                    capsule: scaled_capsule(
+                        PlayerConfig {
+                            movement: speeds.of(world, a.appearance.race, capsule.movement),
+                            ..capsule
+                        },
+                        scale,
+                    ),
                 };
                 let places = spec
                     .packages
@@ -1610,6 +1617,7 @@ impl AiDriver {
         let mut held = Vec::new();
         let mut landed = Vec::new();
         let mut shoves = Vec::new();
+        let mut paces = Vec::new();
         for (i, a) in self.ai.actors().iter().enumerate() {
             let Some(anim) = self.animators.get_mut(&a.reference) else {
                 continue;
@@ -1653,7 +1661,13 @@ impl AiDriver {
             let due = near
                 || (self.animate_frame + i as u64).is_multiple_of(FAR_ANIMATE_EVERY)
                 || a.pose().is_some() != anim.posed();
-            anim.advance(a.feet(), a.yaw(), a.speed(), a.pose(), dt, due);
+            // The graph picks its clips by the speed the actor is asked to
+            // move at; the clips' own pace then moves it
+            // ([`Animator::pace`]).
+            anim.advance(a.feet(), a.yaw(), a.drive_speed(), a.pose(), dt, due);
+            if due {
+                paces.push((a.reference, anim.pace()));
+            }
             // An attack's lunge moves the actor (in the frame it faces).
             let step = anim.take_root_motion();
             if step.at.truncate().length_squared() > 1e-6 {
@@ -1695,6 +1709,9 @@ impl AiDriver {
         }
         for (r, delta) in shoves {
             self.ai.shove(r, delta);
+        }
+        for (r, pace) in paces {
+            self.ai.set_pace(r, pace);
         }
         // Up from furniture whose exit clip moved it: it stands where the
         // clip ended.
