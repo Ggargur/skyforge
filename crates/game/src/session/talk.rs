@@ -15,7 +15,10 @@
 //!
 //! `ObjectReference.Say` lines are voiced where the speaker stands, move its
 //! lips, and show their subtitle at the bottom of the HUD for the nearest
-//! speaker in range ([`SUBTITLE_RANGE`]). The script that called `Say` waits
+//! speaker in range ([`SUBTITLE_RANGE`], or any distance for a scene that
+//! shows all text). A scene's line also says who the speaker talks to: its
+//! head turns that way, and with the action's "Face Target" flag its body
+//! too ([`turns_to_target`]). The script that called `Say` waits
 //! until the line ends ([`sky_runtime::Runtime::say_finished`]); when it
 //! ends, is cut off (a load, the speaker leaving) or the host is over its
 //! limit ([`MAX_SCRIPTED`]), the script goes on at once.
@@ -26,7 +29,7 @@ use glam::Vec3;
 use sky_audio::{Lip, VoiceId};
 use sky_loadorder::GlobalFormId;
 use sky_render::FaceExpression;
-use sky_runtime::{Runtime, ScriptedSay};
+use sky_runtime::{Runtime, SayStage, ScriptedSay};
 use sky_ui::{DialogueEvent, UiLayer};
 use sky_vfs::Vfs;
 
@@ -45,6 +48,20 @@ pub const TALK_RANGE: f32 = 400.0;
 /// Subtitles of scripted lines show for speakers within this distance of
 /// the player. TODO(unverified): the original's distance.
 pub const SUBTITLE_RANGE: f32 = 1500.0;
+/// Whether the subtitle of a scripted line shows for a speaker `distance`
+/// away: near enough, or the scene shows all text.
+pub fn subtitle_shows(distance: f32, show_all_text: bool) -> bool {
+    show_all_text || distance <= SUBTITLE_RANGE
+}
+
+/// Whether a scripted line turns its speaker's body to its target: the
+/// line asks for it and has a target, the speaker is not in the player's
+/// conversation (that turns it to the player) and does not run a scene
+/// package (its package says where it stands).
+pub fn turns_to_target(stage: &SayStage, with_player: bool, holds_package: bool) -> bool {
+    stage.face_target && stage.target.is_some() && !with_player && !holds_package
+}
+
 /// Scripted lines said at once at most; a request past it is not said and
 /// its script goes on.
 pub const MAX_SCRIPTED: usize = 16;
@@ -86,6 +103,10 @@ pub(super) struct Scripted {
     speech: Option<Speech>,
     /// The text being said, for the HUD's subtitle.
     subtitle: Option<String>,
+    /// How a scene stages the line.
+    stage: SayStage,
+    /// The speaker's body was turned to the target ([`Ai::talk`]).
+    facing: bool,
 }
 
 /// The lip data of the voice file `path`, when it has some (creature
@@ -194,6 +215,9 @@ impl<A: AudioOut> Session<A> {
             if let (Some(audio), Some(v)) = (self.audio.as_mut(), s.voice) {
                 audio.stop_speech(v);
             }
+            if s.facing && let Some(ai) = self.ai.as_mut() {
+                ai.driver.ai.talk(s.speaker, None);
+            }
         }
         if let Some(ui) = self.ui.as_mut() {
             ui.subtitle(None);
@@ -221,6 +245,9 @@ impl<A: AudioOut> Session<A> {
                 if let Step::Ended(line) = step {
                     rt.dialogue_line_ended(&line);
                 }
+            }
+            if s.facing && let Some(ai) = self.ai.as_mut() {
+                ai.driver.ai.talk(s.speaker, None);
             }
             rt.say_finished(s.id);
         }
@@ -268,7 +295,7 @@ impl<A: AudioOut> Session<A> {
             return;
         };
         let names = self.names.as_ref();
-        for ScriptedSay { id, lines } in rt.take_say_requests() {
+        for ScriptedSay { id, lines, stage } in rt.take_say_requests() {
             let speaker = lines[0].speaker;
             let lines = dialogue::spoken(rt, names, lines);
             if self.scripted.len() >= MAX_SCRIPTED {
@@ -292,6 +319,8 @@ impl<A: AudioOut> Session<A> {
                 voice: None,
                 speech: None,
                 subtitle: None,
+                stage,
+                facing: false,
             });
         }
         let player = self.camera.position;
@@ -356,7 +385,7 @@ impl<A: AudioOut> Session<A> {
                 }
             }
             if s.conversation.is_closed() {
-                finished.push(s.id);
+                finished.push((s.id, s.speaker, s.facing));
                 continue;
             }
             // The lips of the line being said (the face stays up between
@@ -373,9 +402,49 @@ impl<A: AudioOut> Session<A> {
             };
             let key = actor_key(s.speaker);
             scene.set_actor_face(&key, Some(face));
+            // Who it talks to (a scene's line): the head turns that way
+            // and, with "Face Target", the body.
+            let target_at = s.stage.target.and_then(|t| {
+                if t == rt.player() {
+                    Some(player)
+                } else {
+                    rt.position(t)
+                        .map(|p| Vec3::from(p) + Vec3::Z * EYE_HEIGHT)
+                }
+            });
+            if let (Some(eye), Some(ai)) = (target_at, self.ai.as_mut()) {
+                let body = ai.driver.ai.actor(s.speaker).map(|b| {
+                    (
+                        b.feet(),
+                        b.yaw(),
+                        ai.driver.scale(s.speaker).unwrap_or(1.0),
+                    )
+                });
+                if let Some((at, yaw, scale)) = body {
+                    let with_player = self
+                        .talk
+                        .as_ref()
+                        .is_some_and(|t| t.conversation.speaker() == s.speaker);
+                    let holds = ai.driver.ai.scene_package(s.speaker).is_some();
+                    let turn = turns_to_target(&s.stage, with_player, holds);
+                    if turn {
+                        ai.driver
+                            .ai
+                            .talk(s.speaker, Some(speech_face::heading(at, eye)));
+                    } else if s.facing {
+                        ai.driver.ai.talk(s.speaker, None);
+                    }
+                    s.facing = turn;
+                    let head = at + Vec3::Z * (EYE_HEIGHT * scale);
+                    scene.set_actor_look(&key, Some(speech_face::head_look(head, yaw, eye, None)));
+                }
+            }
             active.insert(key);
         }
-        for id in finished {
+        for (id, speaker, facing) in finished {
+            if facing && let Some(ai) = self.ai.as_mut() {
+                ai.driver.ai.talk(speaker, None);
+            }
             self.scripted.retain(|s| s.id != id);
             rt.say_finished(id);
         }
@@ -388,7 +457,7 @@ impl<A: AudioOut> Session<A> {
                 let text = s.subtitle.as_ref()?;
                 let at = rt.position(s.speaker)?;
                 let d = Vec3::from(at).distance(player);
-                (d <= SUBTITLE_RANGE).then_some((d, text))
+                subtitle_shows(d, s.stage.show_all_text).then_some((d, text))
             })
             .min_by(|a, b| a.0.total_cmp(&b.0))
             .map(|(_, t)| t.as_str())
@@ -591,6 +660,38 @@ impl<A: AudioOut> Session<A> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_scene_that_shows_all_text_shows_it_at_any_distance() {
+        assert!(subtitle_shows(SUBTITLE_RANGE, false));
+        assert!(!subtitle_shows(SUBTITLE_RANGE + 1.0, false));
+        assert!(subtitle_shows(SUBTITLE_RANGE * 10.0, true));
+    }
+
+    #[test]
+    fn the_body_turns_only_for_a_flagged_line_with_a_target() {
+        let target = Some(GlobalFormId::new(1, 5));
+        let face = SayStage {
+            target,
+            face_target: true,
+            show_all_text: false,
+        };
+        assert!(turns_to_target(&face, false, false));
+        // Not without the flag, a target, or while the player has it.
+        let no_flag = SayStage {
+            face_target: false,
+            ..face
+        };
+        assert!(!turns_to_target(&no_flag, false, false));
+        let no_target = SayStage {
+            target: None,
+            ..face
+        };
+        assert!(!turns_to_target(&no_target, false, false));
+        assert!(!turns_to_target(&face, true, false));
+        // A scene package decides where the speaker stands.
+        assert!(!turns_to_target(&face, false, true));
+    }
 
     #[test]
     fn walking_beyond_the_range_ends_a_conversation() {
