@@ -261,6 +261,8 @@ pub struct RuntimeSnapshot {
     /// When the player left each cell (they reset after the respawn
     /// hours).
     pub resets: crate::cell_resets::ResetSnapshot,
+    /// The owners scripts gave references.
+    pub owners: crate::owners::OwnerSnapshot,
 }
 
 /// What [`Runtime::restore`] could not bring back.
@@ -405,6 +407,7 @@ impl Runtime {
         let refs = changed_refs(&mut guard);
         let guard_progression = guard.progression_snapshot();
         let guard_resets = guard.resets_snapshot();
+        let guard_owners = guard.owners_snapshot();
         let State {
             // Caches of records, rebuilt on demand.
             world: _,
@@ -496,6 +499,7 @@ impl Runtime {
         let books = books.snapshot();
         let progression = guard_progression;
         let resets = guard_resets;
+        let owners = guard_owners;
         let magic = magic.snapshot();
         let shouts = shouts.snapshot();
         let crime = crime.snapshot();
@@ -779,6 +783,7 @@ impl Runtime {
             books,
             progression,
             resets,
+            owners,
         };
         snap.leave_out(&temporary);
         snap
@@ -1064,6 +1069,7 @@ impl Runtime {
         st.books.restore(&snap.books);
         st.restore_progression(&snap.progression);
         st.restore_resets(&snap.resets);
+        st.restore_owners(&snap.owners);
         // The quests run again by now: the scenes of those that do play on.
         st.restore_scenes(&snap.scenes);
         st.restore_story(&snap.story);

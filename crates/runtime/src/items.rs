@@ -176,6 +176,18 @@ impl State {
         self.cell_owner(cell).map(|o| (o, None))
     }
 
+    /// A script gives the reference `r` to `owner` (an `NPC_` or a
+    /// `FACT`; none: no one) whatever its record says. The rank that
+    /// may take it is the record's no more.
+    pub fn give_reference(&mut self, r: GlobalFormId, owner: Option<GlobalFormId>) {
+        let Some(s) = self.reference(r) else {
+            return;
+        };
+        s.owner = owner.filter(|o| *o != GlobalFormId::NULL);
+        s.owner_rank = None;
+        s.owner_set = true;
+    }
+
     /// `XOWN` of `cell`, read once.
     fn cell_owner(&mut self, cell: GlobalFormId) -> Option<GlobalFormId> {
         if let Some(o) = self.inventories.cell_owners.get(&cell) {

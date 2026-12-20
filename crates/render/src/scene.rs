@@ -55,6 +55,8 @@ pub use face::{FaceExpression, HeadLook};
 use sky_hkx::AnimationContainer;
 use sky_hkx::graph::MAX_CLIPS;
 
+#[path = "scene_doors.rs"]
+mod doors;
 #[path = "scene_effects.rs"]
 mod effects;
 mod face;
@@ -544,6 +546,8 @@ struct Placed {
     /// Never reused in a scene: names the instance's effect
     /// ([`effects::placed_effect_id`]).
     uid: u64,
+    /// A door told its state ([`Scene::set_door`]).
+    door: Option<doors::Door>,
 }
 
 /// Placed instances plus the streaming state of their assets.
@@ -869,6 +873,7 @@ impl Scene {
                 variant,
                 water: inst.water,
                 uid,
+                door: None,
             });
             self.fx.placed.dirty = true;
         }
@@ -2188,14 +2193,15 @@ impl Scene {
                     p.emittance,
                     p.variant.as_deref(),
                     p.water,
+                    p.door.as_ref(),
                 )
             })
             .chain(
                 self.moving
                     .values()
-                    .map(|(k, xf)| (k, xf, None, None, None)),
+                    .map(|(k, xf)| (k, xf, None, None, None, None)),
             );
-        for (key, xf, source, variant, water) in placed {
+        for (key, xf, source, variant, water, door) in placed {
             // An instance with alternate textures waits for its variant:
             // its model's own textures are not what it shows.
             let shapes = match variant {
@@ -2207,14 +2213,23 @@ impl Scene {
             };
             let emittance = source.and_then(|s| self.emittance.get(&s).copied());
             let water = water.and_then(|w| self.water_slot(w));
+            // A door swinging, or standing open, has its leaves moved.
+            let swing = door.and_then(|d| {
+                let graph = self.effect_graphs.get(key)?.as_ref()?;
+                d.pose(graph, self.anim_time)
+            });
             for s in shapes {
                 if s.effect && !self.draw_effects {
                     continue;
                 }
+                let local = match &swing {
+                    Some(p) => p.shape(s.block, s.local),
+                    None => s.local,
+                };
                 out.push(DrawItem {
                     mesh: s.mesh,
                     material: s.material,
-                    transform: *xf * s.local,
+                    transform: *xf * local,
                     blended: s.blended,
                     center: xf.transform_point3(s.center),
                     no_sort: s.no_sort,

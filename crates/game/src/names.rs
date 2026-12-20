@@ -114,6 +114,9 @@ pub struct Names {
     tables: HashMap<usize, StringTables>,
     /// `sPickpocket`, read once ([`Names::pickpocket_text`]).
     pickpocket: std::sync::OnceLock<String>,
+    /// `sSteal` and `sStealFrom`, read once ([`Names::activate_text_for`]).
+    steal: std::sync::OnceLock<String>,
+    steal_from: std::sync::OnceLock<String>,
 }
 
 impl Names {
@@ -122,6 +125,8 @@ impl Names {
         Names {
             tables,
             pickpocket: Default::default(),
+            steal: Default::default(),
+            steal_from: Default::default(),
         }
     }
 
@@ -156,6 +161,8 @@ impl Names {
             Names {
                 tables,
                 pickpocket: Default::default(),
+                steal: Default::default(),
+                steal_from: Default::default(),
             },
             problems,
         )
@@ -294,10 +301,70 @@ impl Names {
         open: bool,
         link: Option<&DoorLink>,
     ) -> Option<String> {
+        self.activate_text_for(world, base, lock, open, link, false)
+    }
+
+    /// Whether a reference of `base` can be someone else's to take or
+    /// use: an item, container, book, piece of furniture or plant.
+    pub fn is_ownable(&self, world: &World<'_>, base: GlobalFormId) -> bool {
+        matches!(
+            Self::signature(world, base).as_ref(),
+            Some(
+                b"MISC"
+                    | b"WEAP"
+                    | b"ARMO"
+                    | b"AMMO"
+                    | b"ALCH"
+                    | b"INGR"
+                    | b"KEYM"
+                    | b"SLGM"
+                    | b"SCRL"
+                    | b"BOOK"
+                    | b"CONT"
+                    | b"FURN"
+                    | b"FLOR"
+                    | b"TREE"
+            )
+        )
+    }
+
+    /// [`Names::activate_text`] for something that is someone else's
+    /// (`owned`): taking an item is stealing it (`sSteal`) and searching
+    /// a container is stealing from it (`sStealFrom`). The game's strings
+    /// carry their own red markup. TODO(unverified): that `sStealFrom`
+    /// is what the original shows over an owned container, and what it
+    /// shows over a bed; beds keep their own verb.
+    pub fn activate_text_for(
+        &self,
+        world: &World<'_>,
+        base: GlobalFormId,
+        lock: Option<u8>,
+        open: bool,
+        link: Option<&DoorLink>,
+        owned: bool,
+    ) -> Option<String> {
         let sig = Self::signature(world, base)?;
+        let gmst = |cell: &std::sync::OnceLock<String>, key: &str, fallback: &str| {
+            cell.get_or_init(|| {
+                self.setting_texts(world, &[key])
+                    .pop()
+                    .flatten()
+                    .filter(|t| !t.is_empty())
+                    .unwrap_or_else(|| fallback.to_owned())
+            })
+            .clone()
+        };
+        let take = |names: &Names| {
+            if owned {
+                gmst(&names.steal, "sSteal", "Steal")
+            } else {
+                "Take".to_owned()
+            }
+        };
         let verb = match &sig {
             b"DOOR" if open && link.is_none() => "Close".to_owned(),
             b"DOOR" => "Open".to_owned(),
+            b"CONT" if owned => gmst(&self.steal_from, "sStealFrom", "Steal from"),
             b"CONT" => "Search".to_owned(),
             b"NPC_" => "Talk".to_owned(),
             b"BOOK" => "Read".to_owned(),
@@ -311,7 +378,7 @@ impl Names {
             }),
             b"FURN" => "Activate".to_owned(),
             b"MISC" | b"WEAP" | b"ARMO" | b"AMMO" | b"ALCH" | b"INGR" | b"KEYM" | b"SLGM"
-            | b"SCRL" => "Take".to_owned(),
+            | b"SCRL" => take(self),
             _ => return None,
         };
         // A base without a name is not for the player (module docs); an

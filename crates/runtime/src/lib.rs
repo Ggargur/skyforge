@@ -277,8 +277,14 @@
 //!   `abAsOwner` flag is ignored. Vanilla has `XLOC` blocks with level 0.
 //! - `GetOpenState` is 3 (closed) for doors and containers, else 0;
 //!   `SetOpen` switches it instantly between 1 and 3 on those only. The
-//!   other values (opening 2, closing 4) are never produced: there is no
-//!   open/close animation yet, so a door is open or shut at once.
+//!   other values (opening 2, closing 4) are never produced: the runtime
+//!   state is open or shut at once; the game host plays the door model's
+//!   swing over it (`ScriptHost`, see `docs/load-doors.md`).
+//! - `SetActorOwner` and `SetFactionOwner` give a reference an owner (the
+//!   rent-a-room scripts do, to a bed) and `GetActorOwner` and
+//!   `GetFactionOwner` return the reference's own owner (a faction owner
+//!   is not an actor owner and vice versa; the owner of its cell is not
+//!   returned, TODO(unverified)). Saved in `OWNR` ([`owners`]).
 //! - `SetDestroyed` and `ClearDestruction` only flip a flag
 //!   ([`RefInfo::destroyed`]).
 //! - `GetEditorLocation` is the reference's `XLCN` (persistent location),
@@ -366,6 +372,7 @@ mod natives;
 mod natives_crime;
 mod natives_items;
 mod natives_world;
+pub mod owners;
 pub mod perk_tree;
 pub mod perks;
 pub mod pickpocket;

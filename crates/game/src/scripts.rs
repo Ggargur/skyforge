@@ -70,7 +70,8 @@
 //! activations change it ([`Runtime::take_open_changes`]), and the host
 //! turns the door's collision off while it is open
 //! ([`SceneSink::set_collision_enabled`]; the closed collision is removed,
-//! the swing is not simulated). Simulated clutter moves on its own:
+//! and back once the model's `Close` sequence has run out: see
+//! [`SceneSink::set_door`]). Simulated clutter moves on its own:
 //! [`ScriptHost::bodies_moved`] takes the poses the physics found, tells
 //! the runtime (`GetPosition` follows) and keeps the crosshair on the body.
 //! [`ScriptHost::trigger_events`] sends `OnTriggerEnter` and
@@ -123,6 +124,10 @@ pub const ATTACH_BUDGET: Duration = Duration::from_micros(1000);
 pub const RESHOW_BUDGET: Duration = Duration::from_micros(4000);
 
 /// Frame times kept for [`ScriptHost::frame_percentiles`].
+/// The longest a door's collision is held off while it swings shut,
+/// seconds (a model's own sequence is a second or two).
+const MAX_DOOR_SWING: f32 = 10.0;
+
 const TIMES_KEPT: usize = 1 << 14;
 
 /// A loaded cell.
@@ -231,6 +236,24 @@ pub fn percentile(sorted: &[Duration], p: f64) -> Duration {
     sorted[rank.clamp(1, sorted.len()) - 1]
 }
 
+/// What the crosshair is on: the reference, the prompt for it, and
+/// whether it is someone else's.
+#[derive(Debug, Clone, PartialEq)]
+pub struct CrosshairPrompt {
+    pub target: GlobalFormId,
+    pub text: String,
+    pub owned: bool,
+}
+
+/// A door told it is open or shut.
+struct DoorCall {
+    id: GlobalFormId,
+    open: bool,
+    /// It changed just now: its model swings. Else it is there already (a
+    /// cell or a save loading).
+    swing: bool,
+}
+
 /// One reference of a loaded cell.
 struct Entry {
     cell: CellKey,
@@ -311,8 +334,11 @@ struct Table {
     lights_dirty: bool,
     /// Doors that are open (their collision is off).
     open_doors: HashSet<GlobalFormId>,
-    /// Collision switches waiting for the scene to have the instance.
-    door_calls: Vec<(u64, bool)>,
+    /// Door states waiting for the scene to have the instance.
+    door_calls: Vec<DoorCall>,
+    /// Doors swinging shut: seconds until the leaf is back in its frame
+    /// and the collision with it.
+    closing: HashMap<GlobalFormId, f32>,
     /// References with a door link (`XTEL`).
     doors: HashSet<GlobalFormId>,
     /// References the game took out of the cell their record places them
@@ -461,6 +487,7 @@ impl Table {
             self.lights_dirty |= e.lit.is_some();
             self.doors.remove(&id);
             self.open_doors.remove(&id);
+            self.closing.remove(&id);
             self.held.remove(&id);
             if e.shown.is_some() && e.teleport.is_some() {
                 self.doors_version += 1;
@@ -516,17 +543,60 @@ impl Table {
         if !remove.is_empty() {
             scene.remove_references(&remove);
         }
-        // Doors added open have no collision.
+        // Doors added open have no collision, and stand open.
         for (k, _) in &add {
-            if self.open_doors.contains(&GlobalFormId(*k)) {
-                self.door_calls.push((*k, false));
+            let id = GlobalFormId(*k);
+            if self.open_doors.contains(&id) {
+                self.door_calls.push(DoorCall {
+                    id,
+                    open: true,
+                    swing: false,
+                });
             }
         }
         if !add.is_empty() {
             scene.add_references(add);
         }
-        for (key, enabled) in std::mem::take(&mut self.door_calls) {
-            scene.set_collision_enabled(key, enabled);
+        for call in std::mem::take(&mut self.door_calls) {
+            self.tell_door(scene, call);
+        }
+    }
+
+    /// Gives a door's model its state and its collision its due: gone
+    /// as the door opens, back once the swing shut has run (at once for
+    /// a door that does not swing).
+    fn tell_door(&mut self, scene: &mut dyn SceneSink, call: DoorCall) {
+        let DoorCall { id, open, swing } = call;
+        let lasts = self.entries.get(&id).and_then(|e| {
+            let model = &e.draw.as_ref()?.model;
+            scene.set_door(model, e.shown.as_ref()?, open, swing)
+        });
+        match lasts.filter(|_| !open) {
+            Some(seconds) => {
+                self.closing.insert(id, seconds.clamp(0.0, MAX_DOOR_SWING));
+            }
+            None => {
+                self.closing.remove(&id);
+                scene.set_collision_enabled(id.0, !open);
+            }
+        }
+    }
+
+    /// Puts the collision back on the doors whose swing shut is over.
+    fn step_doors(&mut self, scene: &mut dyn SceneSink, dt: f32) {
+        if self.closing.is_empty() {
+            return;
+        }
+        let mut done = Vec::new();
+        for (id, left) in &mut self.closing {
+            *left -= dt;
+            if *left <= 0.0 {
+                done.push(*id);
+            }
+        }
+        for id in done {
+            self.closing.remove(&id);
+            scene.set_collision_enabled(id.0, true);
         }
     }
 }
@@ -700,13 +770,20 @@ impl ScriptHost {
             let open = rt
                 .reference_info(id)
                 .is_some_and(|i| matches!(i.open_state, 1 | 2));
-            if open != self.table.open_doors.contains(&id) {
+            // A door still swinging shut when a load comes is told again
+            // (without a swing): its timer and collision are the old game's.
+            let swinging = self.table.closing.contains_key(&id);
+            if open != self.table.open_doors.contains(&id) || swinging {
                 if open {
                     self.table.open_doors.insert(id);
                 } else {
                     self.table.open_doors.remove(&id);
                 }
-                self.table.door_calls.push((id.0, !open));
+                self.table.door_calls.push(DoorCall {
+                    id,
+                    open,
+                    swing: false,
+                });
             }
         }
         if e.visual() {
@@ -894,6 +971,7 @@ impl ScriptHost {
         self.table.lights_dirty |= e.lit.is_some();
         self.table.doors.remove(&id);
         self.table.open_doors.remove(&id);
+        self.table.closing.remove(&id);
         self.table.held.remove(&id);
         if e.shown.is_some() && e.teleport.is_some() {
             self.table.doors_version += 1;
@@ -1153,6 +1231,7 @@ impl ScriptHost {
             self.age_held(input.dt);
         }
         self.table.flush(scene);
+        self.table.step_doors(scene, input.dt.as_secs_f32());
         report.jobs_pending = self.jobs.len();
         report.elapsed = t0.elapsed();
         self.stats.frames += 1;
@@ -1289,7 +1368,11 @@ impl ScriptHost {
                 .is_some_and(|i| matches!(i.open_state, 1 | 2))
             && self.table.open_doors.insert(id)
         {
-            self.table.door_calls.push((id.0, false));
+            self.table.door_calls.push(DoorCall {
+                id,
+                open: true,
+                swing: false,
+            });
         }
         if !e.visual() {
             return;
@@ -1342,7 +1425,11 @@ impl ScriptHost {
             } else {
                 self.table.open_doors.remove(&id);
             }
-            self.table.door_calls.push((id.0, !open));
+            self.table.door_calls.push(DoorCall {
+                id,
+                open,
+                swing: true,
+            });
         }
         let changed = rt.take_changed_references();
         self.script_changes.clear();
@@ -1450,7 +1537,9 @@ impl ScriptHost {
     }
 
     /// The activate prompt of the reference the crosshair is on ("Open
-    /// The Inn", "Search Chest (Locked: Adept)"), with its id.
+    /// The Inn", "Search Chest (Locked: Adept)"), with its id and
+    /// whether it is someone else's (shown red; taking an item is
+    /// "Steal").
     pub fn prompt_with(
         &self,
         origin: Vec3,
@@ -1459,7 +1548,7 @@ impl ScriptHost {
         collision: &dyn CollisionRays,
         world: &World<'_>,
         names: &Names,
-    ) -> Option<(GlobalFormId, String)> {
+    ) -> Option<CrosshairPrompt> {
         let (id, _) = self.pick_with(origin, dir, scene, collision)?;
         let e = self.table.entries.get(&id)?;
         let rt = self.runtime.as_ref()?;
@@ -1476,10 +1565,22 @@ impl ScriptHost {
             && rt.combat_target(id) != Some(me)
             && let Some(text) = names.pickpocket_text(world, base)
         {
-            return Some((id, text));
+            return Some(CrosshairPrompt {
+                target: id,
+                text,
+                owned: false,
+            });
         }
-        let text = names.activate_text(world, base, lock, open, e.teleport.as_ref())?;
-        Some((id, text))
+        // What belongs to someone else: items, containers, books, beds
+        // and chairs, and plants (a door's crime is the picking of its
+        // lock, a person's the pickpocket's).
+        let owned = names.is_ownable(world, base) && rt.stolen_from(id, me).is_some();
+        let text = names.activate_text_for(world, base, lock, open, e.teleport.as_ref(), owned)?;
+        Some(CrosshairPrompt {
+            target: id,
+            text,
+            owned,
+        })
     }
 
     /// [`ScriptHost::prompt_with`] against render triangles and boxes
@@ -1491,7 +1592,7 @@ impl ScriptHost {
         scene: &dyn SceneSink,
         world: &World<'_>,
         names: &Names,
-    ) -> Option<(GlobalFormId, String)> {
+    ) -> Option<CrosshairPrompt> {
         self.prompt_with(origin, dir, scene, &NoCollision, world, names)
     }
 

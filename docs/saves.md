@@ -40,6 +40,8 @@ dropped and reported.
 - actor values (section `AVAL`, version 2: with the actors scripts hold
   down in bleedout and the protected flags scripts set);
 - misc stats, the kill counters among them (section `STAT`);
+- the owners scripts gave references, with the faction rank (section
+  `OWNR`; a save without it has the owners the records give);
 - items (section `INVT`, version 3): every inventory with its equipped and
   stolen items (the player's, containers', bodies'), what each hand holds, the containers already
   filled, the seed their leveled lists roll with, the references picked up

@@ -291,6 +291,8 @@ and cell owners are read once and kept. No game setting is read in a frame.
 ```sh
 cargo test -p sky-runtime --test perks
 cargo test -p sky-game --test stealth
+cargo test -p sky-game --test ownership
+cargo test -p sky-game --release --test ownership_real -- --ignored --nocapture
 cargo test -p sky-runtime --release --test perks_real -- --ignored --nocapture
 cargo test -p sky-game --release --test combat_real -- --ignored --nocapture
 ```

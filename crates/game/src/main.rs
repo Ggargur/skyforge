@@ -1128,7 +1128,7 @@ impl App {
                 "skyforge-viewer | {}{:.0} fps | {} draws | models {}/{} (+{} failed) | textures {} (+{} pending)",
                 view.prompt
                     .as_ref()
-                    .map_or(String::new(), |p| format!("[E] {p} | ")),
+                    .map_or(String::new(), |p| format!("[E] {} | ", plain_text(p))),
                 self.frames as f32 / since.as_secs_f32(),
                 plan.draw_count(),
                 s.models_resident,
@@ -1559,4 +1559,34 @@ fn screenshot(gpu: &Gpu, texture: &wgpu::Texture, path: &std::path::Path) -> Res
     e.set_color(png::ColorType::Rgba);
     e.write_header()?.write_image_data(&rgba)?;
     Ok(())
+}
+
+/// `text` without its `<...>` markup (the game's prompts carry
+/// `<font color=...>`): a window title shows no markup.
+fn plain_text(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut in_tag = false;
+    for c in text.chars() {
+        match c {
+            '<' => in_tag = true,
+            '>' if in_tag => in_tag = false,
+            _ if !in_tag => out.push(c),
+            _ => {}
+        }
+    }
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::plain_text;
+
+    #[test]
+    fn markup_is_dropped_from_a_title() {
+        assert_eq!(
+            plain_text("<font color='#ff0000'>Steal</font> Iron Sword"),
+            "Steal Iron Sword"
+        );
+        assert_eq!(plain_text("Take Iron Sword"), "Take Iron Sword");
+    }
 }
