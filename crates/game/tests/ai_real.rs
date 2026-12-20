@@ -111,6 +111,7 @@ fn simulate(
 ) -> Report {
     let ticks = (hours * 3600.0 / time_scale / f64::from(DT)) as usize;
     let ready = |_: Vec3| true;
+    let trace = std::env::var("TRACE_REF").ok();
     let mut r = Report::default();
     for k in 0..ticks {
         let hour = start + k as f64 * f64::from(DT) * time_scale / 3600.0;
@@ -140,6 +141,28 @@ fn simulate(
         r.paths += s.paths;
         r.path_failures += s.path_failures;
         r.deferred += s.deferred;
+        // TRACE_REF=<raw reference> prints that actor's state every four game
+        // minutes.
+        if k % (60 * 240 / 240) == 0
+            && let Some(want) = trace.as_deref()
+        {
+            for a in driver.ai.actors() {
+                if format!("{:?}", a.reference) == format!("GlobalFormId({want})") {
+                    eprintln!(
+                        "{:05.2}h {:?} {:?} at {:.0?} pose {:?} using {:?} paths {} failed {} pkg {:?}",
+                        hour % 24.0,
+                        a.activity(),
+                        a.procedure_kind(),
+                        a.feet(),
+                        a.pose(),
+                        a.using(),
+                        a.stats.paths,
+                        a.stats.path_failures,
+                        a.package().map(|p| p.edid.clone())
+                    );
+                }
+            }
+        }
         for a in driver.ai.actors() {
             if matches!(
                 a.procedure_kind(),
@@ -444,8 +467,10 @@ fn whiterun_interiors_reach_their_furniture_from_a_side_they_can_walk_to() {
                 Some(&mut runtime),
                 None,
                 at,
-                6.0,
-                18.0,
+                // A whole day from midnight: a sleeper starts where it
+                // is placed and may have a floor to climb to its bed.
+                0.0,
+                24.0,
                 240.0,
             );
             actors[k].0 += r.wanted.len();
