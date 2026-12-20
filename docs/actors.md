@@ -138,15 +138,23 @@ own rate.
 
 An actor's gait speeds are those of its race's default movement type
 (`RaceSpeeds`): a wolf's forward walk and run are `Wolf_Default_MT`'s 74.5
-and 556 units a second, a dog's 500, a bear's 638, a giant's 62, and the
-people's `NPC_Default_MT`'s 80 and 370. Skyrim.esm has a `MOVT` record per
-creature, but the race records do not point at theirs (they name only the
-slots, `WALK`, `RUN1`...), so a race takes the default type whose editor ID
-its own starts with (the longest: `DragonPriestRace` is not a dragon); a
-race with none keeps the people's. This is not verified against the game,
-and the movement types the game switches to (a giant's `GiantCombatRun_MT`
-415, sneaking, swimming, blocking) are not followed: every actor keeps its
-default type (#254).
+and 556 units a second, a dog's 500, a bear's 638, a mudcrab's 146, and the
+people's `NPC_Default_MT`'s 80 and 370. A giant walks at `GiantDefault_MT`'s
+62, but that type has no running gait (its run is its walk), and the run is
+what the actor chases and flees at: it runs at `GiantCombatRun_MT`'s 415, and
+a default type with no run faster than its walk, and slower than the people's
+run, keeps the people's run. The left and right speeds a four-legged type
+does not have (a wolf's, with only forward and back) keep the people's, 80
+and 370. Skyrim.esm has a `MOVT` record per creature, but the race records do
+not point at theirs (they name only the slots, `WALK`, `RUN1`...), so a race
+takes the default type whose editor ID its own starts with, at a word
+boundary (the longest: `DragonPriestRace` is not a dragon, `NordRace` is not
+a type `N_Default`), and the few types named for another stem (`MCrab`,
+`Spider`, `Sphere`, `Steam`, `RaceSpeeds`' aliases); a race with none keeps
+the people's. This is not verified against the game, and the other movement
+types the game switches to (sneaking, swimming, blocking, a combat type other
+than `<Name>CombatRun_MT`) are not followed: every actor keeps its default
+type and its combat run (#254).
 
 The AI asks the graph for the speed of the actor's gait. The human graph
 plays its walk and run clips at the rate that puts the feet at that speed. A

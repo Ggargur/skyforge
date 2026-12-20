@@ -106,7 +106,7 @@ machine would resume in its exit state.
 
 - Within 4096 units of the player an actor walks a `sky-physics` capsule with
   the speeds of its race's default movement type (`NPC_Default_MT` for the
-  people, `Wolf_Default_MT` for a wolf; see
+  people, `Wolf_Default_MT` for a wolf, its combat run for a giant; see
   [Locomotion pace](actors.md#locomotion-pace)), corrected by the pace of the
   clips its graph plays when the game tells it one, within a quarter of the
   gait's speed either way (`Ai::set_pace`). The pace lapses after half a

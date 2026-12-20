@@ -296,6 +296,17 @@ fn a_wolf_runs_no_slower_than_the_player() {
     assert!((dog.run.forward - 500.14).abs() < 0.1, "{dog:?}");
     assert!((bear.run.forward - 638.07).abs() < 0.1, "{bear:?}");
     assert!((giant.walk.forward - 61.84).abs() < 0.1, "{giant:?}");
+    // A giant walks at GiantDefault_MT's 62 and chases at
+    // GiantCombatRun_MT's 415, not at its walk (the default type has no
+    // run of its own).
+    assert!((giant.run.forward - 415.0).abs() < 1.0, "{giant:?}");
+    assert!(giant.run.forward > player.run.forward, "{giant:?}");
+    // Types whose names are not their race's.
+    let run_of = |edid: &str| of(edid).run.forward;
+    assert!((run_of("MudcrabRace") - 146.0).abs() < 0.5);
+    assert!((run_of("FrostbiteSpiderRace") - 300.0).abs() < 0.5);
+    assert!((run_of("DwarvenSphereRace") - 384.0).abs() < 0.5);
+    assert!((run_of("DwarvenCenturionRace") - 192.0).abs() < 0.5);
     assert_eq!(nord, player, "the people keep NPC_Default_MT");
     // The wolf's graph asked its run speed, and the pace the AI follows.
     let p = vfs_projects(vfs)("meshes/actors/canine/wolfproject.hkx").expect("wolf");

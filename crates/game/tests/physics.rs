@@ -187,6 +187,39 @@ fn a_creature_race_takes_its_own_default_movement_type() {
         (70.0, 300.0),
         (60.0, 200.0),
     ));
+    // A giant chases at the run of its combat type.
+    m.extend(named_movt(
+        0x105,
+        "GiantCombatRun_MT",
+        (50.0, 415.0),
+        (50.0, 116.0),
+    ));
+    // A type named for another stem, and one a name only starts with.
+    m.extend(named_movt(
+        0x106,
+        "MCrab_Default_MT",
+        (73.0, 146.0),
+        (73.0, 146.0),
+    ));
+    m.extend(named_movt(
+        0x107,
+        "SpiderDefault_MT",
+        (85.0, 300.0),
+        (90.0, 300.0),
+    ));
+    m.extend(named_movt(
+        0x108,
+        "N_Default_MT",
+        (10.0, 20.0),
+        (10.0, 20.0),
+    ));
+    // No running gait and slower than the people's run: the run stays theirs.
+    m.extend(named_movt(
+        0x109,
+        "Slug_Default_MT",
+        (30.0, 30.0),
+        (30.0, 30.0),
+    ));
     f.extend(group(*b"MOVT", 0, &m));
     let mut r = race(0x200, "WolfRace");
     r.extend(race(0x201, "GiantRace"));
@@ -196,6 +229,9 @@ fn a_creature_race_takes_its_own_default_movement_type() {
     // A variant takes the type its name starts with.
     r.extend(race(0x205, "WolfSpiritRace"));
     r.extend(race(0x206, "DragonPriestRace"));
+    r.extend(race(0x207, "MudcrabRace"));
+    r.extend(race(0x208, "FrostbiteSpiderRace"));
+    r.extend(race(0x209, "SlugRace"));
     f.extend(group(*b"RACE", 0, &r));
     let w = world_of(vec![("Skyrim.esm", f)]).unwrap();
     let base = movement(&w);
@@ -209,9 +245,22 @@ fn a_creature_race_takes_its_own_default_movement_type() {
     // A direction without a speed keeps the player's.
     assert_eq!(wolf.run.left, base.run.left);
     assert_eq!(wolf.jump_height, base.jump_height);
+    // A giant walks slowly and chases at its combat run, not at the
+    // default type's run, which is its walk.
     let giant = of(0x201);
-    assert_eq!((giant.walk.forward, giant.run.forward), (61.8, 61.8));
+    assert_eq!((giant.walk.forward, giant.run.forward), (61.8, 415.0));
+    assert_eq!(giant.run.back, 116.0);
+    // A type without a running gait keeps the people's run.
+    let slug = of(0x209);
+    assert_eq!(
+        (slug.walk.forward, slug.run, slug.sprint),
+        (30.0, base.run, base.sprint)
+    );
+    // A type named for another stem.
+    assert_eq!(of(0x207).run.forward, 146.0);
+    assert_eq!(of(0x208).run.forward, 300.0);
     // No type of its own, or one that does not move: the default type.
+    // (A type `N_Default_MT` is not the Nord's: no word boundary.)
     assert_eq!(of(0x202), base);
     assert_eq!(of(0x203), base);
     assert_eq!(of(0x204), base);
