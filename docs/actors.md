@@ -96,7 +96,13 @@ clips the graph plays. Only first person skeletons are not animated.
   one of their race's attacks (`ATKE`) that their graph has, picked by the
   attack chances. Stagger is `staggerStart` for everyone. See
   [Combat](combat.md).
-- Walk speed is matched to the clip's pace so feet stay on the ground.
+- The graph's own modifiers run: the expression evaluators (`turnSpeedMult =
+  fabs(TurnDelta/90)` paces the turn clips, a creature's `iState = ...`
+  picks its state), the damped variables (`TurnDeltaDamped`,
+  `SpeedDamped`), event-driven modifier lists, interpolators and the
+  `bIsActive` flags (see [Graph modifiers](#graph-modifiers)).
+- Walk speed is matched to the clip's pace so feet stay on the ground
+  (see [Locomotion pace](#locomotion-pace)).
 
 ### Root motion
 
@@ -125,8 +131,62 @@ which may scale or cut it). The lunge is added to the walk: a forward power
 attack made while running moves at run speed plus the clip's root motion,
 where the game lets the attack's animation drive the movement instead
 (#196).
-Walking and turning are not root-motion driven: the AI's speed moves the
-actor and the clip's pace is matched to it.
+Turning in place is not root-motion driven: the AI turns the actor at its
+own rate.
+
+### Locomotion pace
+
+The AI asks the graph for the speed of the actor's gait (the movement type's
+forward walk and run, the same for every actor: 80 and 370 units a second).
+The clips the graph then plays move their root at their own speed: the human
+walk and run at 82 and 350, but a wolf's at 52 and 211, so a wolf moved at
+the gait's speed slid its feet. While an actor walks, the AI now moves it at
+the pace of the clips it plays (`Animator::pace`: the root speed of each clip
+at its time, weighted by its weight on the root bone) instead of the gait's
+speed. The speed asked of the graph does not follow the pace, so the clips
+do not chase their own speed. A wall still slows the walk clips.
+
+| Actor | Gait | Foot slide before | After |
+|---|---|---|---|
+| Human | walk | see the PR | |
+| Human | run | | |
+| Wolf | walk | | |
+| Wolf | run | | |
+
+The pace stands aside, and the AI keeps the gait's speed, for an attack's
+lunge, furniture and getting up, a pose whose clips have no motion data, and
+a graph whose clips do not move a walking actor for a second (the storm
+atronach glides in its idle). A pace the animator stops telling lapses after
+half a second. The player is still moved at the input's speed.
+
+### Graph modifiers
+
+A graph's modifier generators run their modifiers after each update, so the
+variables they write are read by the next one. The vanilla graphs rely most
+on these modifier classes (counted over the 117 behavior files of `Actors`):
+
+| Modifier | Uses | Run |
+|---|---|---|
+| `hkbModifierList` | 663 | yes, in order |
+| `BSIsActiveModifier` | 647 | yes: `bIsActive0..4` while it runs |
+| `hkbEvaluateExpressionModifier` | 444 | assignments only |
+| `hkbEventDrivenModifier` | 154 | yes: between its two events |
+| `BSLookAtModifier` | 119 | no (head tracking) |
+| `hkbPoweredRagdollControlsModifier`, `hkbRigidBodyRagdollControlsModifier`, `hkbKeyframeBonesModifier`, `BSRagdollContactListenerModifier`, `hkbGetUpModifier` | 91, 54, 89, 48, 45 | no (ragdolls are the engine's) |
+| `BSEventEveryNEventsModifier`, `BSEventOnDeactivateModifier`, `BSEventOnFalseToTrueModifier`, `BSModifyOnceModifier`, `hkbTimerModifier` | 82, 50, 23, 26, 58 | no |
+| `BSSpeedSamplerModifier` | 41 | no: the AI sets `SpeedSampled` |
+| `BSInterpValueModifier` | 36 | yes |
+| `hkbDampingModifier` | 30 | yes (scalar) |
+| `hkbFootIkControlsModifier`, `BSDirectAtModifier`, `hkbTwistModifier` | 24, 23, 18 | no |
+
+The assignments are the 261 distinct expressions of the vanilla graphs, in
+the form `name = expression` with `fabs`, `clamp`, `cond`, `max`, `min`,
+`sind`, `cos` and `%`; integer variables truncate. A clip's `playbackSpeed`
+follows its bound variable (`weaponSpeedMult` is 1; `leftWeaponSpeedMult`,
+which some graphs start at 0, is set to 1). The events of expressions
+(`weaponDraw if (iCombatStance == 1)`) are not sent: the game sends the ones it
+owns, and the variables they read (`IsAttacking`, `IsStaggering`...) are the
+engine's and not all provided.
 
 ### The player's graph
 
@@ -276,12 +336,15 @@ partitions: the part that stays on the body, and the part that goes with the
 severed head, which has its own palette entries posed as the head was when
 it came off and moved with the head's body.
 
-Not done (#196): root motion for locomotion and turns, graph modifiers
-(the damped variables such as `TurnDeltaDamped` stay at 0;
-`bAnimationDriven` is not followed), additive layers, and flying (dragons,
-the chaurus hunter). Floaters such as the storm atronach and the seeker
-have no walk clips and move in their idle. The walk/run switch is by
-speed, not by the AI's running state. There is no vanity camera.
+Not done (#196): root motion for turns in place and for the glide to a
+stop, the player's locomotion (input speed), the other modifiers (look-at,
+foot IK, ragdoll controls, the event modifiers), the events of expressions
+and the engine's `Is...` variables, `bAnimationDriven`, additive layers, and
+flying (dragons, the chaurus hunter: their graphs compute their own speed
+with expressions that need the AI to steer in three dimensions). Floaters
+such as the storm atronach and the seeker have no walk clips and move in
+their idle. The walk/run switch is by speed, not by the AI's running state.
+There is no vanity camera.
 
 ## Weapons
 

@@ -318,6 +318,9 @@ pub struct AiActor {
     ended_scene: Option<GlobalFormId>,
     /// Root motion still to apply ([`Ai::shove`]).
     shove: Vec3,
+    /// The speed the animation moves the actor at, and the seconds since
+    /// it was told ([`Ai::set_pace`]).
+    pace: Option<(f32, f32)>,
     pub stats: ActorStats,
 }
 
@@ -373,6 +376,13 @@ impl AiActor {
     /// Horizontal speed (smoothed), game units per second.
     pub fn speed(&self) -> f32 {
         self.blend.speed()
+    }
+
+    /// The speed the actor is asked to move at (smoothed): the speed
+    /// variables of its behavior graph. It follows the gait, and not what
+    /// the animation's pace actually moved the actor at ([`Ai::set_pace`]).
+    pub fn drive_speed(&self) -> f32 {
+        self.blend.command()
     }
 
     /// Where the running package is centred.
@@ -575,6 +585,7 @@ impl Ai {
             scene_package: false,
             ended_scene: None,
             shove: Vec3::ZERO,
+            pace: None,
             stats: ActorStats::default(),
         });
     }
@@ -785,6 +796,21 @@ impl Ai {
     pub fn shove(&mut self, reference: GlobalFormId, delta: Vec3) {
         if let Some(a) = self.actors.iter_mut().find(|a| a.reference == reference) {
             a.shove += Vec3::new(delta.x, delta.y, 0.0);
+        }
+    }
+
+    /// Tells the AI how fast the animation moves an actor along its
+    /// facing (units per second; the root motion of the clips its graph
+    /// plays, [`Animator::pace`] in `sky-game`): while told, the actor
+    /// walks at that speed instead of its gait's, so its feet stay on the
+    /// ground. `None` goes back to the gait. The pace lapses
+    /// [`PACE_TTL`] seconds after it was last told, so an actor whose
+    /// animator is gone is not left at a stale speed.
+    pub fn set_pace(&mut self, reference: GlobalFormId, pace: Option<f32>) {
+        if let Some(a) = self.actors.iter_mut().find(|a| a.reference == reference) {
+            a.pace = pace
+                .filter(|p| p.is_finite())
+                .map(|p| (p.clamp(0.0, MAX_PACE), 0.0));
         }
     }
 
@@ -1278,6 +1304,19 @@ fn tick_actor(
     let use_physics = near && f.collision.is_some() && (f.ground_ready)(feet);
     let before = a.feet();
     let shove = std::mem::take(&mut a.shove);
+    // The gait's speed, or the animation's pace when it moves the actor.
+    let gait_speed = {
+        let m = &a.capsule.movement;
+        match want_gait {
+            sky_physics::Gait::Walk => m.walk.forward,
+            _ => m.run.forward,
+        }
+    };
+    if let Some((_, age)) = &mut a.pace {
+        *age += dt;
+    }
+    let pace = a.pace.filter(|(_, age)| *age <= PACE_TTL).map(|(p, _)| p);
+    let speed = pace.unwrap_or(gait_speed);
     match (&mut a.body, use_physics) {
         (Body::Physics(p), true) => {
             if let Some(w) = f.collision.as_deref_mut() {
@@ -1288,6 +1327,7 @@ fn tick_actor(
                     gait: want_gait,
                     jump: false,
                 };
+                p.set_speed_scale(speed / gait_speed.max(1.0));
                 let steps = ((dt / STEP).ceil() as usize).clamp(1, 4);
                 let sdt = dt / steps as f32;
                 // Stuck on this walk: squeeze past other actors.
@@ -1295,11 +1335,6 @@ fn tick_actor(
                 for _ in 0..steps {
                     p.step(w, &input, sdt);
                 }
-                let m = &a.capsule.movement;
-                let speed = match want_gait {
-                    sky_physics::Gait::Walk => m.walk.forward,
-                    _ => m.run.forward,
-                };
                 stair_assist(p, w, f.nav, before, along * speed * dt, &a.capsule);
             }
         }
@@ -1312,11 +1347,6 @@ fn tick_actor(
             *body = Body::Kinematic(before);
         }
         (Body::Kinematic(at), false) => {
-            let m = &a.capsule.movement;
-            let speed = match want_gait {
-                sky_physics::Gait::Walk => m.walk.forward,
-                _ => m.run.forward,
-            };
             let step = along * speed * dt + shove.truncate();
             let next = *at + step.extend(0.0);
             // Stay on the navmesh: snap to its plane, refuse to leave it
@@ -1374,9 +1404,23 @@ fn tick_actor(
     }
     let moved = (a.feet() - before).truncate().length();
     a.stats.walked += moved;
-    let speed = if dt > 0.0 { moved / dt } else { 0.0 };
-    a.blend.update(speed, dt);
+    let measured = if dt > 0.0 { moved / dt } else { 0.0 };
+    // The share of the asked move the world allowed: a wall slows the
+    // walk clips, the animation's pace does not.
+    let asked = along.length() * speed * dt;
+    let share = if asked > 1e-3 {
+        (moved / asked).clamp(0.0, 1.0)
+    } else {
+        1.0
+    };
+    a.blend
+        .update_driven(measured, along.length() * gait_speed * share, dt);
 }
+
+/// Seconds a pace told by [`Ai::set_pace`] holds without being told again.
+pub const PACE_TTL: f32 = 0.5;
+/// Fastest an animation moves an actor (units per second).
+pub const MAX_PACE: f32 = 2000.0;
 
 /// A capsule that made less than this share of the move it was asked for
 /// counts as blocked (the stair step).

@@ -14,8 +14,11 @@
 //! Generators are read into an arena ([`Node`]) from the graph's root:
 //! state machines, clips, blenders, manual selectors, behavior references
 //! and the wrappers that hand on one generator (modifier generators and
-//! the Bethesda generators below). Modifiers are not read; a wrapper keeps
-//! only the generator it wraps.
+//! the Bethesda generators below). A modifier generator also keeps its
+//! modifier, and the modifiers the runtime runs are read ([`Modifier`]):
+//! lists, expression evaluators, event-driven ones, dampers, interpolators
+//! and the `BSIsActiveModifier`; every other modifier class is a
+//! [`NodeKind::Other`] node.
 //!
 //! # Layouts (64-bit, Havok 2010.2)
 //!
@@ -47,6 +50,13 @@
 //! | `hkbBoneWeightArray` | `boneWeights` 48 (`f32`, one per bone of the rig) |
 //! | `hkbManualSelectorGenerator` | `generators` 72, `selectedGeneratorIndex` 88 |
 //! | `hkbModifierGenerator` | `modifier` 72, `generator` 80 |
+//! | `hkbModifier` (every modifier) | `enable` 72 (then 3 pad bytes) |
+//! | `hkbModifierList` | `modifiers` 80 |
+//! | `hkbEvaluateExpressionModifier` | `expressions` 80 (`hkbExpressionDataArray`: `expressionsData` 16, 24 bytes each: the expression text 0, `eventMode` 16) |
+//! | `hkbEventDrivenModifier` | `modifier` 80, `activateOnEventId` 88, `deactivateOnEventId` 92, `activeByDefault` 96 |
+//! | `hkbDampingModifier` | `kP` 80, `kI` 84, `kD` 88, `enableScalarDamping` 92 |
+//! | `BSIsActiveModifier` | `bIsActive0` 76, `bInvertActive0` 77, `bIsActive1` 78, ... 5 pairs |
+//! | `BSInterpValueModifier` | `source` 76, `target` 80, `result` 84, `gain` 88 |
 //! | `hkbBehaviorReferenceGenerator` | `behaviorName` 72 |
 //! | `BSiStateTaggingGenerator`, `BSCyclicBlendTransitionGenerator`, `BSBoneSwitchGenerator`, `BSSynchronizedClipGenerator`, `BSOffsetAnimationGenerator` | the wrapped generator 80 |
 //! | `hkbStateMachineEventPropertyArray` | `events` 16 (16 bytes: id 0, payload 8) |
@@ -297,13 +307,89 @@ pub enum NodeKind {
     Reference {
         behavior: String,
     },
-    /// A generator that hands on another one (modifier generators and
-    /// the Bethesda wrappers).
+    /// A generator that hands on another one (the Bethesda wrappers).
     Wrapper {
         generator: Option<NodeId>,
     },
+    /// `hkbModifierGenerator`: plays `generator`, running `modifier`
+    /// while it is active.
+    ModifierGenerator {
+        modifier: Option<NodeId>,
+        generator: Option<NodeId>,
+    },
+    /// A modifier the runtime runs.
+    Modifier(Modifier),
     /// A generator class not read here.
     Other,
+}
+
+/// How an `hkbEvaluateExpressionModifier` expression sends its event
+/// (`hkbExpressionData::eventMode`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum EventMode {
+    /// The first time the expression holds.
+    Once,
+    /// Every update it holds.
+    OnTrue,
+    /// When it goes from false to true.
+    OnFalseToTrue,
+    /// Every update from the first time it holds.
+    EveryFrameOnceTrue,
+}
+
+impl EventMode {
+    fn from_raw(v: u8) -> EventMode {
+        match v {
+            1 => EventMode::OnTrue,
+            2 => EventMode::OnFalseToTrue,
+            3 => EventMode::EveryFrameOnceTrue,
+            _ => EventMode::Once,
+        }
+    }
+}
+
+/// A modifier class the runtime runs; every one has an `enable` flag
+/// (and, bound, a variable for it).
+#[derive(Debug, Clone, PartialEq)]
+pub struct Modifier {
+    pub enable: bool,
+    pub kind: ModifierKind,
+}
+
+/// What a [`Modifier`] does.
+#[derive(Debug, Clone, PartialEq)]
+pub enum ModifierKind {
+    /// `hkbModifierList`: its modifiers in order.
+    List { modifiers: Vec<Option<NodeId>> },
+    /// `hkbEvaluateExpressionModifier`: expressions, `name = value`
+    /// assignments to variables or `event if (condition)` events.
+    Expressions { expressions: Vec<(String, EventMode)> },
+    /// `hkbEventDrivenModifier`: `modifier` runs from the activating
+    /// event until the deactivating one.
+    EventDriven {
+        modifier: Option<NodeId>,
+        activate: i32,
+        deactivate: i32,
+        active_by_default: bool,
+    },
+    /// `hkbDampingModifier`: `dampedValue` follows `rawValue` through a
+    /// PID step per update.
+    Damping {
+        kp: f32,
+        ki: f32,
+        kd: f32,
+        scalar: bool,
+    },
+    /// `BSIsActiveModifier`: its bound `bIsActive0..4` variables are set
+    /// while it runs (the inverted ones are cleared).
+    IsActive { invert: [bool; 5] },
+    /// `BSInterpValueModifier`: `result` moves from `source` toward
+    /// `target` by `gain`.
+    Interp {
+        source: f32,
+        target: f32,
+        gain: f32,
+    },
 }
 
 /// One generator of a graph.
@@ -571,9 +657,16 @@ impl GraphReader<'_, '_> {
             "hkbBehaviorReferenceGenerator" => NodeKind::Reference {
                 behavior: pf.string(field(at, 72)?).unwrap_or_default(),
             },
-            "hkbModifierGenerator" => NodeKind::Wrapper {
+            "hkbModifierGenerator" => NodeKind::ModifierGenerator {
+                modifier: self.child(field(at, 72)?)?,
                 generator: self.child(field(at, 80)?)?,
             },
+            "hkbModifierList"
+            | "hkbEvaluateExpressionModifier"
+            | "hkbEventDrivenModifier"
+            | "hkbDampingModifier"
+            | "BSIsActiveModifier"
+            | "BSInterpValueModifier" => NodeKind::Modifier(self.modifier(&class, at)?),
             "BSiStateTaggingGenerator"
             | "BSCyclicBlendTransitionGenerator"
             | "BSBoneSwitchGenerator"
@@ -587,6 +680,62 @@ impl GraphReader<'_, '_> {
             class,
             name,
             bindings,
+            kind,
+        })
+    }
+
+    fn modifier(&mut self, class: &str, at: u32) -> Result<Modifier> {
+        let pf = self.pf;
+        let kind = match class {
+            "hkbModifierList" => {
+                let (start, n) = array(pf, field(at, 80)?, PTR, "modifiers")?;
+                ModifierKind::List {
+                    modifiers: (0..n)
+                        .map(|i| self.child(field(start, i * PTR as u32)?))
+                        .collect::<Result<_>>()?,
+                }
+            }
+            "hkbEvaluateExpressionModifier" => {
+                let mut expressions = Vec::new();
+                if let Some(set) = pf.ptr(field(at, 80)?) {
+                    let (start, n) = array(pf, field(set, 16)?, 24, "expressionsData")?;
+                    for i in 0..n {
+                        let e = field(start, 24 * i)?;
+                        expressions.push((
+                            pf.string(e).unwrap_or_default(),
+                            EventMode::from_raw(pf.u8(field(e, 16)?, "eventMode")?),
+                        ));
+                    }
+                }
+                ModifierKind::Expressions { expressions }
+            }
+            "hkbEventDrivenModifier" => ModifierKind::EventDriven {
+                modifier: self.child(field(at, 80)?)?,
+                activate: pf.i32(field(at, 88)?, "activateOnEventId")?,
+                deactivate: pf.i32(field(at, 92)?, "deactivateOnEventId")?,
+                active_by_default: pf.u8(field(at, 96)?, "activeByDefault")? != 0,
+            },
+            "hkbDampingModifier" => ModifierKind::Damping {
+                kp: pf.f32(field(at, 80)?, "kP")?,
+                ki: pf.f32(field(at, 84)?, "kI")?,
+                kd: pf.f32(field(at, 88)?, "kD")?,
+                scalar: pf.u8(field(at, 92)?, "enableScalarDamping")? != 0,
+            },
+            "BSIsActiveModifier" => {
+                let mut invert = [false; 5];
+                for (i, v) in invert.iter_mut().enumerate() {
+                    *v = pf.u8(field(at, 77 + 2 * i as u32)?, "bInvertActive")? != 0;
+                }
+                ModifierKind::IsActive { invert }
+            }
+            _ => ModifierKind::Interp {
+                source: pf.f32(field(at, 76)?, "source")?,
+                target: pf.f32(field(at, 80)?, "target")?,
+                gain: pf.f32(field(at, 88)?, "gain")?,
+            },
+        };
+        Ok(Modifier {
+            enable: pf.u8(field(at, 72)?, "enable")? != 0,
             kind,
         })
     }

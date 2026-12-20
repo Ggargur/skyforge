@@ -926,3 +926,135 @@ fn a_get_up_that_never_ends_lets_go_after_its_timeout() {
     }
     assert!(t >= GET_UP_TIMEOUT - DT, "{t}");
 }
+
+/// [`project`] whose walk clip moves its root `speed` units forward each
+/// second.
+fn project_with_walk_pace(speed: f32) -> Arc<Project> {
+    let mut p = (*project()).clone();
+    p.set_motion(
+        WALK as usize,
+        sky_hkx::animdata::Motion {
+            duration: 1.0,
+            translations: vec![(1.0, [0.0, speed, 0.0])],
+            rotations: Vec::new(),
+        },
+    );
+    Arc::new(p)
+}
+
+/// Walks `a` at `speed` for `n` updates along +x.
+fn stride(a: &mut Animator, n: usize, speed: f32) {
+    for i in 0..n {
+        a.update(Vec3::new(i as f32, 0.0, 0.0), 0.0, speed, None, DT);
+    }
+}
+
+#[test]
+fn a_walking_actor_has_the_pace_of_its_clip_s_root_motion() {
+    // The walk clip moves 50 units a second, the AI asks for 80: the
+    // feet move at 50.
+    let mut a = Animator::new(project_with_walk_pace(50.0), 0.0);
+    assert_eq!(a.pace(), None, "standing");
+    stride(&mut a, 6, 80.0);
+    assert_eq!(top(&a), WALK);
+    let pace = a.pace().expect("a walking actor has a pace");
+    assert!((pace - 50.0).abs() < 0.5, "{pace}");
+    // The same graph at another pace.
+    let mut b = Animator::new(project_with_walk_pace(130.0), 0.0);
+    stride(&mut b, 6, 80.0);
+    assert!((b.pace().unwrap() - 130.0).abs() < 0.5);
+    // Stopped: none again.
+    stride(&mut a, 2, 0.0);
+    assert_eq!(a.pace(), None);
+}
+
+#[test]
+fn a_graph_without_root_motion_data_leaves_the_actor_to_the_ai() {
+    let mut a = Animator::new(project(), 0.0);
+    stride(&mut a, 6, 80.0);
+    assert_eq!(top(&a), WALK);
+    assert_eq!(a.pace(), None);
+}
+
+#[test]
+fn clips_that_never_move_the_actor_are_trusted_for_a_second_only() {
+    // Walking in a clip whose root stays put (the storm atronach glides
+    // in its idle): the pace is zero while the walk fades in, then the
+    // AI's speed takes over.
+    let mut a = Animator::new(project_with_walk_pace(0.0), 0.0);
+    let mut paces = Vec::new();
+    for i in 0..30 {
+        a.update(Vec3::new(i as f32, 0.0, 0.0), 0.0, 80.0, None, DT);
+        paces.push(a.pace());
+    }
+    assert_eq!(paces[3], Some(0.0));
+    assert_eq!(paces[29], None, "{paces:?}");
+    // It never flickers back.
+    let first_none = paces.iter().position(Option::is_none).unwrap();
+    assert!(paces[first_none..].iter().all(Option::is_none), "{paces:?}");
+    // A clip that does move the root resets the wait.
+    let mut b = Animator::new(project_with_walk_pace(60.0), 0.0);
+    stride(&mut b, 30, 80.0);
+    assert!(b.pace().is_some());
+}
+
+#[test]
+fn a_pace_is_not_given_during_an_attack_or_furniture() {
+    let mut a = Animator::new(project_with_walk_pace(50.0), 0.0);
+    stride(&mut a, 6, 80.0);
+    assert!(a.pace().is_some());
+    // The attack's lunge moves the actor by its own root motion.
+    assert!(a.send_event("attackStart"));
+    a.update(Vec3::new(7.0, 0.0, 0.0), 0.0, 80.0, None, DT);
+    assert_eq!(a.pace(), None);
+    // And seated or getting up, none.
+    let mut b = Animator::new(project_with_walk_pace(50.0), 0.0);
+    stride(&mut b, 6, 80.0);
+    b.update(
+        Vec3::new(9.0, 0.0, 0.0),
+        0.0,
+        80.0,
+        Some((MarkerUse::Sit, Side::Front, false)),
+        DT,
+    );
+    assert_eq!(b.pace(), None);
+}
+
+#[test]
+fn the_weapon_speed_variables_start_at_one() {
+    // `leftWeaponSpeedMult` starts at 0 in some graphs: the clips bound
+    // to it would not move.
+    let graph = BehaviorGraph {
+        name: "Root.hkb".into(),
+        root: Some(0),
+        variables: vec![
+            Variable {
+                name: "leftWeaponSpeedMult".into(),
+                kind: VariableType::Real,
+                initial: 0.0,
+            },
+            Variable {
+                name: "weaponSpeedMult".into(),
+                kind: VariableType::Real,
+                initial: 0.0,
+            },
+        ],
+        events: Vec::new(),
+        nodes: vec![looping("Animations\\male\\Idle.hkx")],
+    };
+    let character = CharacterData {
+        name: "Man".into(),
+        rig: "Rig\\skeleton.hkx".into(),
+        behavior: "Behaviors\\Root.hkx".into(),
+        animations: vec!["Animations\\male\\Idle.hkx".into()],
+        scale: 1.0,
+    };
+    let p = Arc::new(Project::new(
+        character,
+        vec![("Behaviors\\Root.hkx".into(), graph)],
+    ));
+    let a = Animator::new(Arc::clone(&p), 0.0);
+    assert_eq!(a.variable("leftWeaponSpeedMult"), Some(1.0));
+    assert_eq!(a.variable("weaponSpeedMult"), Some(1.0));
+    assert_eq!(a.variable("nothing"), None);
+}
