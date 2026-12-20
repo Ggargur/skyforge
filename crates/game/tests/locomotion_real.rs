@@ -13,6 +13,7 @@ use sky_game::animation::{Animator, vfs_projects};
 use sky_game::root_motion;
 use sky_hkx::behavior::{BehaviorGraph, ModifierKind, NodeKind};
 use sky_hkx::graph::{Assignment, Project};
+use sky_records::RecordView;
 use sky_vfs::Vfs;
 
 const DT: f32 = 1.0 / 30.0;
@@ -70,7 +71,9 @@ fn slide(project: &Arc<Project>, command: f32, seconds: f32, by_pace: bool) -> (
     let (mut total, mut speed_sum, mut n) = (0.0, 0.0, 0);
     for i in 0..(seconds / DT) as usize {
         let speed = if by_pace {
-            pace.unwrap_or(command)
+            // As the AI takes it: a correction of the gait's speed.
+            let (lo, hi) = sky_ai::actor::PACE_SLACK;
+            pace.map_or(command, |p: f32| p.clamp(command * lo, command * hi))
         } else {
             command
         };
@@ -93,24 +96,42 @@ fn slide(project: &Arc<Project>, command: f32, seconds: f32, by_pace: bool) -> (
 fn feet_slide_less_when_the_animation_moves_the_actor() {
     let Some(vfs) = vfs() else { return };
     let load = vfs_projects(Arc::clone(&vfs));
-    for (name, path, must_improve) in [
-        ("human", "meshes/actors/character/defaultmale.hkx", false),
-        ("wolf", "meshes/actors/canine/wolfproject.hkx", true),
+    // The gaits of each (the human's `NPC_Default_MT`, the wolf's
+    // `Wolf_Default_MT`).
+    for (name, path, walk, run, must_improve) in [
+        (
+            "human",
+            "meshes/actors/character/defaultmale.hkx",
+            WALK,
+            RUN,
+            false,
+        ),
+        (
+            "wolf",
+            "meshes/actors/canine/wolfproject.hkx",
+            74.54,
+            555.56,
+            true,
+        ),
     ] {
         let p = load(path).expect(name);
-        for (gait, command) in [("walk", WALK), ("run", RUN)] {
+        for (gait, command) in [("walk", walk), ("run", run)] {
             let (before, v0) = slide(&p, command, 8.0, false);
             let (after, v1) = slide(&p, command, 8.0, true);
             println!(
                 "{name:6} {gait:4} asked {command:6.1}: slide before {before:6.1}, after {after:6.1} u/s (mean speed {v0:.0} -> {v1:.0})"
             );
             assert!(after <= before + 1.0, "{name} {gait}: {after} vs {before}");
+            // The speed stays near the gait's.
+            let (lo, hi) = sky_ai::actor::PACE_SLACK;
+            assert!(
+                v1 >= command * lo - 1.0 && v1 <= command * hi + 1.0,
+                "{name} {gait}: {v1}"
+            );
             if must_improve {
-                // The wolf's clips are not the human's pace.
-                assert!(
-                    after < before * 0.5 && after < 25.0,
-                    "{name} {gait}: {after} vs {before}"
-                );
+                // The wolf's clips are not the human's pace: the
+                // correction brings the feet closer, not onto the ground.
+                assert!(after < before, "{name} {gait}: {after} vs {before}");
             } else {
                 assert!(after < 12.0, "{name} {gait}: {after}");
             }
@@ -224,4 +245,80 @@ fn the_wolf_graph_paces_its_turns_by_the_turn_rate() {
     }
     assert!(seen.iter().all(|v| v.is_finite() && *v > 0.0), "{seen:?}");
     assert!(seen[0] < seen[1] && seen[1] < seen[2], "{seen:?}");
+}
+
+/// A race by editor ID.
+fn race_named(world: &sky_world::World<'_>, edid: &str) -> sky_loadorder::GlobalFormId {
+    world
+        .ids_with_signature(*b"RACE")
+        .into_iter()
+        .find(|&id| {
+            matches!(
+                world.with_record(id, |_, body| {
+                    sky_records::Race::decode(body, false).is_ok_and(|r| r.edid == edid)
+                }),
+                Some(Ok(true))
+            )
+        })
+        .unwrap_or_else(|| panic!("no race {edid}"))
+}
+
+/// Creatures move at their own movement types' speeds, and what the
+/// animation tells the AI is a correction of them: a wolf's run, with
+/// the clips' pace as the AI takes it, is no slower than the player's
+/// (the wolf's own type runs it at 556, the clips' root moves at 211).
+#[test]
+#[ignore = "needs SKYRIM_DATA"]
+fn a_wolf_runs_no_slower_than_the_player() {
+    let Some(dir) = std::env::var_os("SKYRIM_DATA").map(PathBuf::from) else {
+        return;
+    };
+    let sources = sky_game::load::Sources::from_data(&dir, None, None).expect("sources");
+    let world = sources.open_world().expect("world");
+    let vfs = Arc::new(sources.build_vfs().expect("vfs"));
+    let player = sky_game::physics::movement(&world);
+    let speeds = sky_game::physics::RaceSpeeds::read(&world);
+    let of = |edid: &str| speeds.of(&world, race_named(&world, edid), player);
+    // The movement types of the records.
+    let (wolf, dog, bear, giant, nord) = (
+        of("WolfRace"),
+        of("DogRace"),
+        of("BearBrownRace"),
+        of("GiantRace"),
+        of("NordRace"),
+    );
+    println!(
+        "run: player {:.0}, wolf {:.0}, dog {:.0}, bear {:.0}, giant {:.0}",
+        player.run.forward, wolf.run.forward, dog.run.forward, bear.run.forward, giant.run.forward
+    );
+    assert!((wolf.run.forward - 555.56).abs() < 0.1, "{wolf:?}");
+    assert!((wolf.walk.forward - 74.54).abs() < 0.1, "{wolf:?}");
+    assert!((dog.run.forward - 500.14).abs() < 0.1, "{dog:?}");
+    assert!((bear.run.forward - 638.07).abs() < 0.1, "{bear:?}");
+    assert!((giant.walk.forward - 61.84).abs() < 0.1, "{giant:?}");
+    assert_eq!(nord, player, "the people keep NPC_Default_MT");
+    // The wolf's graph asked its run speed, and the pace the AI follows.
+    let p = vfs_projects(vfs)("meshes/actors/canine/wolfproject.hkx").expect("wolf");
+    let mut a = Animator::new(Arc::clone(&p), 0.0);
+    let (lo, hi) = sky_ai::actor::PACE_SLACK;
+    let mut feet = Vec3::ZERO;
+    let mut pace_sum = 0.0;
+    let mut n = 0;
+    let gait = wolf.run.forward;
+    for i in 0..(10.0 / DT) as usize {
+        feet.x += gait * DT;
+        a.update(feet, 0.0, gait, None, DT);
+        if i as f32 * DT > 4.0 {
+            let pace = a.pace().expect("a running wolf has a pace");
+            pace_sum += pace.clamp(gait * lo, gait * hi);
+            n += 1;
+        }
+    }
+    let speed = pace_sum / n as f32;
+    println!(
+        "wolf run: moved at {speed:.0} (the player runs {:.0})",
+        player.run.forward
+    );
+    assert!(speed >= player.run.forward, "{speed}");
+    assert!(speed >= gait * lo - 0.5, "{speed}");
 }

@@ -803,7 +803,8 @@ impl Ai {
     /// facing (units per second; the root motion of the clips its graph
     /// plays, `Animator::pace` in `sky-game`): while told, the actor
     /// walks at that speed instead of its gait's, so its feet stay on the
-    /// ground. `None` goes back to the gait. The pace lapses
+    /// ground, within [`PACE_SLACK`] of the gait's speed. `None` goes
+    /// back to the gait. The pace lapses
     /// [`PACE_TTL`] seconds after it was last told, so an actor whose
     /// animator is gone is not left at a stale speed.
     pub fn set_pace(&mut self, reference: GlobalFormId, pace: Option<f32>) {
@@ -1315,7 +1316,13 @@ fn tick_actor(
     if let Some((_, age)) = &mut a.pace {
         *age += dt;
     }
-    let pace = a.pace.filter(|(_, age)| *age <= PACE_TTL).map(|(p, _)| p);
+    // The animation corrects the gait's speed by a little, to keep the
+    // feet on the ground; it does not set it, for the speeds of
+    // combat and following rely on the movement type's.
+    let pace = a
+        .pace
+        .filter(|(_, age)| *age <= PACE_TTL)
+        .map(|(p, _)| p.clamp(gait_speed * PACE_SLACK.0, gait_speed * PACE_SLACK.1));
     let speed = pace.unwrap_or(gait_speed);
     match (&mut a.body, use_physics) {
         (Body::Physics(p), true) => {
@@ -1419,6 +1426,10 @@ fn tick_actor(
 
 /// Seconds a pace told by [`Ai::set_pace`] holds without being told again.
 pub const PACE_TTL: f32 = 0.5;
+/// How far the animation's pace may move an actor from its gait's speed,
+/// as factors of it: the pace corrects the gait, so the creatures' speeds
+/// stay near their movement types'.
+pub const PACE_SLACK: (f32, f32) = (0.75, 1.25);
 /// Fastest an animation moves an actor (units per second).
 pub const MAX_PACE: f32 = 2000.0;
 

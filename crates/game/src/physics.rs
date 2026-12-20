@@ -242,6 +242,93 @@ pub fn movement(world: &World<'_>) -> Movement {
     m
 }
 
+/// The default movement types of the creature races, for the actors that
+/// are not the player (see [`RaceSpeeds::of`]).
+#[derive(Debug, Clone, Default)]
+pub struct RaceSpeeds {
+    /// Lower-cased name of a default movement type without its ending
+    /// (`wolf` of `Wolf_Default_MT`) → its walk and run speeds.
+    by_name: Vec<(String, (Speeds, Speeds))>,
+}
+
+impl RaceSpeeds {
+    /// Reads the default movement types of the load order: the `MOVT`
+    /// records named `<Name>_Default_MT`, `<Name>Default_MT` or
+    /// `<Name>_Default`, which move forward.
+    pub fn read(world: &World<'_>) -> RaceSpeeds {
+        let mut by_name = Vec::new();
+        for id in world.ids_with_signature(*b"MOVT") {
+            let subs = subrecords(world, id);
+            let (Some(name), Some(sped)) = (
+                subs.iter().find(|(s, _)| s == b"EDID"),
+                subs.iter().find(|(s, _)| s == b"SPED"),
+            ) else {
+                continue;
+            };
+            let name = cstr(&name.1).to_ascii_lowercase();
+            let Some(stem) = ["_default_mt", "default_mt", "_default"]
+                .iter()
+                .find_map(|end| name.strip_suffix(end))
+                .filter(|stem| !stem.is_empty())
+            else {
+                continue;
+            };
+            if let Some((walk, run)) = speeds_from_sped(&sped.1, None)
+                && walk.forward > 0.0
+                && run.forward > 0.0
+            {
+                by_name.push((stem.to_owned(), (walk, run)));
+            }
+        }
+        RaceSpeeds { by_name }
+    }
+
+    /// `base` with the walk and run of the default movement type of
+    /// `race`, so a wolf runs at the wolf's 556 units a second and a giant
+    /// walks at the giant's 62, where an NPC walks at 80 and runs at 370.
+    /// TODO(unverified): the game links a race to its movement types
+    /// through data the records do not carry (the race names only the
+    /// slots, `WALK`, `RUN1`...); this follows the editor IDs: a race
+    /// takes the default type whose name its own starts with (the longest:
+    /// `WolfRace` and `WolfSpiritRace` take `Wolf_Default_MT`,
+    /// `DragonPriestRace` `DragonPriest_Default_MT`, not the dragon's).
+    /// Races with none (the people) keep `base`, `NPC_Default_MT`.
+    pub fn of(&self, world: &World<'_>, race: GlobalFormId, base: Movement) -> Movement {
+        let subs = subrecords(world, race);
+        let Some((_, edid)) = subs.iter().find(|(s, _)| s == b"EDID") else {
+            return base;
+        };
+        let edid = cstr(edid).to_ascii_lowercase();
+        let Some((_, (walk, run))) = self
+            .by_name
+            .iter()
+            .filter(|(stem, _)| edid.starts_with(stem.as_str()))
+            .max_by_key(|(stem, _)| stem.len())
+        else {
+            return base;
+        };
+        // A direction the type has no speed for keeps the base's.
+        let keep = |v: f32, b: f32| if v > 0.0 { v } else { b };
+        let fill = |s: &Speeds, b: Speeds| Speeds {
+            forward: s.forward,
+            back: keep(s.back, b.back),
+            left: keep(s.left, b.left),
+            right: keep(s.right, b.right),
+        };
+        Movement {
+            walk: fill(walk, base.walk),
+            run: fill(run, base.run),
+            sprint: fill(run, base.sprint),
+            ..base
+        }
+    }
+}
+
+/// A zero-terminated string subrecord.
+fn cstr(d: &[u8]) -> String {
+    String::from_utf8_lossy(d.split(|&c| c == 0).next().unwrap_or(&[])).into_owned()
+}
+
 /// What the physics reads from the load order (on the setup worker).
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct PhysicsData {

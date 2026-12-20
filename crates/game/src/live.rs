@@ -1965,7 +1965,17 @@ impl LiveAi {
             yaw,
             editor_cell: Some(cell),
             cell: Some(cell),
-            capsule: crate::ai::scaled_capsule(self.cfg.capsule, scale),
+            capsule: crate::ai::scaled_capsule(
+                PlayerConfig {
+                    movement: crate::physics::RaceSpeeds::read(world).of(
+                        world,
+                        app.race,
+                        self.cfg.capsule.movement,
+                    ),
+                    ..self.cfg.capsule
+                },
+                scale,
+            ),
         };
         self.driver.add_actor(spec, scale, project, gear);
         self.driver

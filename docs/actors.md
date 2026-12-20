@@ -136,28 +136,48 @@ own rate.
 
 ### Locomotion pace
 
-The AI asks the graph for the speed of the actor's gait (the movement type's
-forward walk and run, the same for every actor: 80 and 370 units a second).
-The human graph plays its walk and run clips at the rate that puts the feet
-at that speed. A wolf's graph does not: its clips move the root at 52 and
-211 units a second (a half-blended walk at the walk's speed), so a wolf moved
-at the gait's speed slid its feet. While an actor walks, the AI now moves it
-at the pace of the clips it plays (`Animator::pace`: how far the root of
-each clip went over the update, at the rate the graph played it, weighted by
-the clip's weight on the root bone) instead of the gait's speed. The speed
-asked of the graph does not follow the pace, so the clips do not chase their
-own speed. A wall still slows the walk clips.
+An actor's gait speeds are those of its race's default movement type
+(`RaceSpeeds`): a wolf's forward walk and run are `Wolf_Default_MT`'s 74.5
+and 556 units a second, a dog's 500, a bear's 638, a giant's 62, and the
+people's `NPC_Default_MT`'s 80 and 370. Skyrim.esm has a `MOVT` record per
+creature, but the race records do not point at theirs (they name only the
+slots, `WALK`, `RUN1`...), so a race takes the default type whose editor ID
+its own starts with (the longest: `DragonPriestRace` is not a dragon); a
+race with none keeps the people's. This is not verified against the game,
+and the movement types the game switches to (a giant's `GiantCombatRun_MT`
+415, sneaking, swimming, blocking) are not followed: every actor keeps its
+default type (#254).
+
+The AI asks the graph for the speed of the actor's gait. The human graph
+plays its walk and run clips at the rate that puts the feet at that speed. A
+wolf's graph does not: its clips move the root at 52 and 211 units a second,
+so a wolf moved at its gait's speed slid its feet. While an actor walks, the
+AI now corrects the gait's speed by the pace of the clips it plays
+(`Animator::pace`: how far the root of each clip went over the update, at the
+rate the graph played it, weighted by the clip's weight on the root bone),
+within a quarter of the gait's speed either way (`PACE_SLACK`): the speeds
+that combat and following rely on stay near the movement type's, and a wolf
+still runs faster than the player. The speed asked of the graph does not
+follow the pace, so the clips do not chase their own speed. A wall still
+slows the walk clips. An actor with no animator, or one that has not
+updated, moves at the gait's speed, so the same creature's speed differs by
+at most that quarter with distance and animation state.
 
 Foot slide is the mean gap, over eight seconds from a standstill, between
 the speed the actor moves at and the speed the root of the clips it plays
-moves at (`locomotion_real.rs`, 30 updates a second, units a second):
+moves at (`locomotion_real.rs`, 30 updates a second, units a second; the
+wolf at its own movement type's speeds, with and without the correction):
 
-| Actor | Gait | Foot slide before | After |
-|---|---|---|---|
-| Human | walk (80) | 0.0 | 0.0 |
-| Human | run (370) | 0.1 | 0.1 |
-| Wolf | walk (80) | 27.9 | 0.1 |
-| Wolf | run (370) | 159.9 | 0.7 |
+| Actor | Gait | Foot slide at the gait | With the pace | Speed |
+|---|---|---|---|---|
+| Human | walk (80) | 0.0 | 0.0 | 80 |
+| Human | run (370) | 0.1 | 0.1 | 370 |
+| Wolf | walk (74.5) | 22.4 | 3.7 | 56 |
+| Wolf | run (556) | 278.1 | 139.2 | 417 |
+
+The wolf's clips move the root slower than its movement type does, and the
+correction is held to a quarter, so a wolf's feet still slide when it runs.
+How the game closes that gap is not known here (#254).
 
 The pace stands aside, and the AI keeps the gait's speed, for an attack's
 lunge, furniture and getting up, a pose whose clips have no motion data, and
@@ -193,7 +213,9 @@ expressions, not run), in
 the form `name = expression` with `fabs`, `clamp`, `cond`, `max`, `min`,
 `sind`, `cos` and `%`; integer variables truncate. A clip's `playbackSpeed`
 follows its bound variable (`weaponSpeedMult` is 1; `leftWeaponSpeedMult`,
-which some graphs start at 0, is set to 1). The events of expressions
+which some graphs start at 0, is set to 1); a bound speed is held to 0..16,
+so a negative one stops the clip instead of playing it backward (the root
+motion and the pace do not follow a clip backward yet, #254). The events of expressions
 (`weaponDraw if (iCombatStance == 1)`) are not sent: the game sends the ones it
 owns, and the variables they read (`IsAttacking`, `IsStaggering`...) are the
 engine's and not all provided.

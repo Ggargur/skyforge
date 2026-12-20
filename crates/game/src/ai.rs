@@ -614,6 +614,7 @@ impl CellAi {
     ) -> CellAi {
         let mut refs = RefCache::default();
         let home = space_of_cell(world, cell);
+        let speeds = crate::physics::RaceSpeeds::read(world);
         let actors = actors
             .iter()
             // The dead are kept (marked): a resurrection brings them back.
@@ -627,7 +628,13 @@ impl CellAi {
                     yaw: yaw_of(a.transform.rotation),
                     editor_cell: Some(cell),
                     cell: Some(cell),
-                    capsule: scaled_capsule(capsule, scale),
+                    capsule: scaled_capsule(
+                        PlayerConfig {
+                            movement: speeds.of(world, a.appearance.race, capsule.movement),
+                            ..capsule
+                        },
+                        scale,
+                    ),
                 };
                 let places = spec
                     .packages

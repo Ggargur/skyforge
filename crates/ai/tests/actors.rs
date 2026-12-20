@@ -1577,19 +1577,29 @@ fn an_actor_walks_at_the_pace_its_animation_tells() {
         (speed - 80.1).abs() < 3.0 && (drive - 80.1).abs() < 3.0,
         "{speed} {drive}"
     );
-    // Told 40 units a second every frame: half the distance, and the
-    // speed it is asked for (what the graph picks its clips by) is still
-    // the gait's.
-    let (slow, speed, drive) = walk_told(6.0, |ai, _| ai.set_pace(r, Some(40.0)), None);
+    // Told 70 units a second every frame: it walks at that, and the speed
+    // it is asked for (what the graph picks its clips by) is still the
+    // gait's.
+    let (slow, speed, drive) = walk_told(6.0, |ai, _| ai.set_pace(r, Some(70.0)), None);
     assert!(
-        (slow / free - 0.5).abs() < 0.08,
+        (slow / free - 70.0 / 80.1).abs() < 0.05,
         "walked {slow} against {free}"
     );
-    assert!((speed - 40.0).abs() < 3.0, "measured {speed}");
+    assert!((speed - 70.0).abs() < 3.0, "measured {speed}");
     assert!((drive - 80.1).abs() < 3.0, "asked {drive}");
-    // A faster pace is followed too, and a hostile one is bounded.
-    let (fast, ..) = walk_told(6.0, |ai, _| ai.set_pace(r, Some(160.0)), None);
-    assert!(fast > free * 1.6, "walked {fast} against {free}");
+    // The pace is a correction: one far off is held to a quarter of the
+    // gait's speed either way (a wolf's clips move it at 211 where its
+    // movement type runs it at 556).
+    let (low, ..) = walk_told(6.0, |ai, _| ai.set_pace(r, Some(10.0)), None);
+    assert!(
+        (low / free - 0.75).abs() < 0.05,
+        "walked {low} against {free}"
+    );
+    let (fast, ..) = walk_told(6.0, |ai, _| ai.set_pace(r, Some(400.0)), None);
+    assert!(
+        (fast / free - 1.25).abs() < 0.05,
+        "walked {fast} against {free}"
+    );
     let (silly, ..) = walk_told(2.0, |ai, _| ai.set_pace(r, Some(f32::INFINITY)), None);
     assert!(silly.is_finite() && silly < free, "{silly}");
     let (nan, ..) = walk_told(2.0, |ai, _| ai.set_pace(r, Some(f32::NAN)), None);
@@ -1632,10 +1642,10 @@ fn a_capsule_walks_at_the_pace_too() {
     let (free, ..) = walk_told(6.0, |_, _| {}, Some(&mut w));
     let mut w = CollisionWorld::new(source, 1, LayerMask::CHARACTER_DEFAULT);
     floor(&mut w);
-    let (slow, ..) = walk_told(6.0, |ai, _| ai.set_pace(r, Some(40.0)), Some(&mut w));
+    let (slow, ..) = walk_told(6.0, |ai, _| ai.set_pace(r, Some(10.0)), Some(&mut w));
     assert!(free > 300.0, "{free}");
     assert!(
-        (slow / free - 0.5).abs() < 0.12,
+        (slow / free - 0.75).abs() < 0.12,
         "walked {slow} against {free}"
     );
 }
