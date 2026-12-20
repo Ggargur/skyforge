@@ -19,8 +19,8 @@ pub(super) struct SoftPass {
     layout: wgpu::PipelineLayout,
     pipelines: HashMap<PipelineKey, wgpu::RenderPipeline>,
     uniform: wgpu::Buffer,
-    /// The group over the depth buffer, and the size it was made for.
-    group: Option<(wgpu::BindGroup, u32, u32)>,
+    /// The group over this frame's depth buffer.
+    group: Option<wgpu::BindGroup>,
 }
 
 impl SoftPass {
@@ -100,14 +100,15 @@ impl SoftPass {
         })
     }
 
-    /// Binds the depth buffer `depth` (`w`×`h`) and the camera's `near`
-    /// plane for this frame's draws.
+    /// Binds the depth buffer `depth` and the camera's `near` plane for
+    /// this frame's draws. The group is made every frame: the renderer
+    /// makes a new depth texture whenever the size changes, and a group
+    /// kept from a frame of the same size may hold an older one.
     pub(super) fn prepare(
         &mut self,
         device: &wgpu::Device,
         queue: &wgpu::Queue,
         depth: &wgpu::TextureView,
-        (w, h): (u32, u32),
         near: f32,
     ) {
         queue.write_buffer(
@@ -115,13 +116,6 @@ impl SoftPass {
             0,
             bytemuck::cast_slice(&[near, 0.0, 0.0, 0.0]),
         );
-        if self
-            .group
-            .as_ref()
-            .is_some_and(|(_, gw, gh)| (*gw, *gh) == (w, h))
-        {
-            return;
-        }
         let group = device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: Some("soft particles"),
             layout: &self.group_layout,
@@ -136,10 +130,10 @@ impl SoftPass {
                 },
             ],
         });
-        self.group = Some((group, w, h));
+        self.group = Some(group);
     }
 
     pub(super) fn group(&self) -> Option<&wgpu::BindGroup> {
-        self.group.as_ref().map(|(g, _, _)| g)
+        self.group.as_ref()
     }
 }

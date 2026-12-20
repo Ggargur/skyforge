@@ -187,6 +187,23 @@ fn mod_esp() -> Vec<u8> {
     f
 }
 
+/// Mod2.esp: moves the persistent ref 0xA10 (placed at grid (1, 0) in
+/// Base.esm) into cell (0,0)'s own references, positioned in grid (1, 0).
+fn mod_moves_into_cell_esp() -> Vec<u8> {
+    let mut f = tes4(0, 0, &["Base.esm"], None);
+    let wrld = record(b"WRLD", 0, 0x3C, &sub(b"EDID", &zstr("Tamriel")));
+    let children = block(&ext_cell(
+        0x900,
+        0,
+        0,
+        &[refr(0xA10, 0x800, 0, [5000.0, 100.0, 0.0])],
+    ));
+    let mut wrld_group = wrld;
+    wrld_group.extend(group(0x3Cu32.to_le_bytes(), 1, &children));
+    f.extend(group(*b"WRLD", 0, &wrld_group));
+    f
+}
+
 fn build<'a>(files: &'a [(&str, Vec<u8>)]) -> World<'a> {
     let infos = files
         .iter()
@@ -669,4 +686,22 @@ fn a_lod_parent_loop_ends_at_a_worldspace_of_the_loop() {
     }
     let d = w.worldspace_id("Dangling").expect("dangling");
     assert_eq!(w.lod_worldspace(d).unwrap().edid, "Dangling");
+}
+
+#[test]
+fn a_persistent_ref_moved_into_a_cell_is_resident_of_that_cell_only() {
+    let files = [
+        ("Base.esm", base_esm()),
+        ("Mod2.esp", mod_moves_into_cell_esp()),
+    ];
+    let w = build(&files);
+    let (c00, c10) = (gid(0x900), gid(0x901));
+    // Stands in (0,0) by its winning record, though positioned in (1,0).
+    assert!(w.cell_residents(c00).contains(&gid(0xA10)));
+    assert!(!w.cell_residents(c10).contains(&gid(0xA10)));
+    // Untouched, it stands where its position puts it.
+    let base = [("Base.esm", base_esm())];
+    let w = build(&base);
+    assert!(w.cell_residents(c10).contains(&gid(0xA10)));
+    assert!(!w.cell_residents(c00).contains(&gid(0xA10)));
 }

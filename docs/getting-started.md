@@ -74,7 +74,7 @@ active, as in the game's own file.
 | E | Activate the reference under the crosshair: pick up an item, open a container or search a body |
 | I | Open or close the inventory menu (see [Items](items.md)) |
 | K | Open the skills menu directly: the skill ring and the perk trees, and the level-up menu when a level waits (see [Progression](progression.md)) |
-| Tab | Open the tween menu: Skills, Magic, Items, Map (Magic and Map are not done) |
+| Tab | Open the tween menu: Skills, Magic, Items, Map (Magic opens the inventory and Map is not done) |
 | R | Attack the actor in front. With a bow: hold to draw, let go to shoot |
 | T | Power attack |
 | Q (hold) | Block. R while blocking is a bash |

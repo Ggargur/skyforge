@@ -87,6 +87,11 @@ dropped and reported.
   which actions are done and the seconds its timers have left (section
   `SCNE`); a save without it plays none; see
   [Dialogue](dialogue.md#scenes);
+- the story manager's memory: when it started each quest, the quests
+  each node ran in its round and the event of each running quest it
+  started (section `STMG`); a save without it remembers nothing, so
+  every quest may start again at once; see
+  [Dialogue](dialogue.md#story-manager);
 - AI packages;
 - registrations for updates and events, and timers;
 - form lists, leveled lists and keyword data;

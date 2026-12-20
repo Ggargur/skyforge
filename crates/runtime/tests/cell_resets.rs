@@ -567,3 +567,121 @@ fn a_save_taken_before_the_runtime_followed_a_reset_holds_what_it_brought_back()
     copy.restore(&snap);
     assert!(!copy.is_dead(lid(LAIR_BANDIT)));
 }
+
+fn wilds_cleared(rt: &mut Runtime) -> Vec<sky_loadorder::GlobalFormId> {
+    let refs: Vec<_> = [WILDS_CAMPER, WILDS_WOLF].iter().map(|&r| lid(r)).collect();
+    rt.cell_shown(lid(WILDS_HOME));
+    for &r in &refs {
+        rt.reference_loaded(r);
+    }
+    refs
+}
+
+#[test]
+fn a_persistent_actor_respawns_with_the_cell_it_stands_in() {
+    let w = world();
+    let mut rt = runtime_on(w.clone());
+    rt.set_player_level(15);
+    let refs = wilds_cleared(&mut rt);
+    for &r in &refs {
+        assert!(rt.kill(r, None));
+    }
+    rt.set_reference_placement(lid(WILDS_WOLF), [500.0, 0.0, 0.0], [0.0, 0.0, 1.0]);
+    rt.cell_hidden(lid(WILDS_HOME), &refs);
+    // Both are dead and hostile: cleared, 300 hours, not 100.
+    pass(&mut rt, 299.0);
+    w.cell_assembled(lid(WILDS_HOME));
+    pass(&mut rt, 0.0);
+    assert!(refs.iter().all(|&r| rt.is_dead(r)), "too soon");
+    pass(&mut rt, 1.0);
+    w.cell_assembled(lid(WILDS_HOME));
+    pass(&mut rt, 0.0);
+    // The persistent wolf of the worldspace's persistent cell is back
+    // where it was placed, with the camper of the cell itself.
+    for &r in &refs {
+        assert!(!rt.is_dead(r), "{r:?}");
+    }
+    assert_eq!(rt.placement(lid(WILDS_WOLF)).unwrap().position, LAIR_AT);
+    assert!(rt.actor_value(lid(WILDS_WOLF), "health").unwrap() > 0.0);
+    assert!(rt.take_changed_references().contains(&lid(WILDS_WOLF)));
+}
+
+#[test]
+fn a_persistent_actor_with_no_cell_to_reset_stays_dead() {
+    let w = world();
+    let mut rt = runtime_on(w.clone());
+    // Standing in no cell a plugin defines: nothing resets it. One in a
+    // cell of a zone that never resets stays too.
+    for r in [WILDS_LOST, WILDS_STELE] {
+        rt.reference_loaded(lid(r));
+        assert!(rt.kill(lid(r), None));
+    }
+    rt.cell_shown(lid(WILDS_WARD));
+    rt.cell_hidden(lid(WILDS_WARD), &[lid(WILDS_STELE)]);
+    pass(&mut rt, 1000.0);
+    for cell in [WILDS_WARD, WILDS_HOME, WILDS_PERSISTENT] {
+        w.cell_assembled(lid(cell));
+    }
+    pass(&mut rt, 0.0);
+    assert!(rt.is_dead(lid(WILDS_LOST)));
+    assert!(rt.is_dead(lid(WILDS_STELE)));
+}
+
+#[test]
+fn a_persistent_actor_in_a_cells_persistent_group_respawns_with_the_cell() {
+    let w = world();
+    let mut rt = runtime_on(w.clone());
+    rt.cell_shown(lid(LAIR));
+    let refs = [lair_refs(), vec![lid(LAIR_GUARD)]].concat();
+    for &r in &refs {
+        rt.reference_loaded(r);
+    }
+    assert!(rt.kill(lid(LAIR_GUARD), None));
+    rt.cell_hidden(lid(LAIR), &refs);
+    come_back(&mut rt, &w, 100.0);
+    assert!(!rt.is_dead(lid(LAIR_GUARD)));
+}
+
+#[test]
+fn a_cell_is_cleared_only_when_its_persistent_hostiles_are_dead_too() {
+    let w = world();
+    let mut rt = runtime_on(w.clone());
+    wilds_cleared(&mut rt);
+    // The camper is dead; the wolf, a persistent actor standing in the
+    // cell, is not: a save made now has the cell shown, not cleared.
+    assert!(rt.kill(lid(WILDS_CAMPER), None));
+    let snap = rt.snapshot();
+    assert_eq!(snap.resets.left, [(lid(WILDS_HOME), 0.0, false)]);
+    assert!(rt.kill(lid(WILDS_WOLF), None));
+    let snap = rt.snapshot();
+    assert_eq!(snap.resets.left, [(lid(WILDS_HOME), 0.0, true)]);
+}
+
+#[test]
+fn an_actor_that_stands_in_its_record_cell_levels_anew_with_its_inventory() {
+    let w = world();
+    let mut rt = runtime_on(w.clone());
+    rt.set_player_level(10);
+    rt.cell_shown(lid(WILDS_HOME));
+    let refs = [lid(WILDS_CAMPER), lid(WILDS_WOLF)];
+    for &r in &refs {
+        rt.reference_loaded(r);
+        rt.fill_inventory(r);
+        rt.add_item(r, lid(LOOT_HIGH), 5);
+    }
+    // Moved into the very cell it stands in (the AI walked it out and
+    // back): not away from home. A persistent actor stands in a grid
+    // cell, not its record's persistent cell.
+    rt.set_reference_location(lid(WILDS_CAMPER), [0.0; 3], [0.0; 3], lid(WILDS_HOME));
+    rt.set_reference_location(lid(WILDS_WOLF), [0.0; 3], [0.0; 3], lid(WILDS_HOME));
+    rt.set_player_level(25);
+    rt.cell_hidden(lid(WILDS_HOME), &refs);
+    pass(&mut rt, 100.0);
+    w.cell_assembled(lid(WILDS_HOME));
+    pass(&mut rt, 0.0);
+    for &r in &refs {
+        rt.fill_inventory(r);
+        assert_eq!(rt.item_count(r, lid(LOOT_HIGH)), 1, "{r:?} rolled again");
+        assert_eq!(rt.item_count(r, lid(LOOT_LOW)), 0);
+    }
+}

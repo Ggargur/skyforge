@@ -625,7 +625,7 @@ fn reference_flags_and_event_registrations_are_stored() {
 }
 
 #[test]
-fn story_events_are_logged_and_not_handled() {
+fn story_events_are_logged_and_sent_to_the_story_manager() {
     let (mut rt, log) = booted();
     rt.take_messages();
     let sent = call(
@@ -640,7 +640,7 @@ fn story_events_are_logged_and_not_handled() {
             Value::Int(5),
         ],
     );
-    assert!(!flag(sent), "no story manager yet");
+    assert!(!flag(sent), "the native has no result");
     assert_eq!(
         rt.take_messages(),
         [Message::StoryEvent {

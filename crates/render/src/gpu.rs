@@ -168,6 +168,9 @@ pub struct Renderer {
     /// The view model's vertical field of view (radians); `None`: the
     /// camera's.
     view_model_fov: Option<f32>,
+    /// A menu's own scene is drawn: the world's sky, landscape, grass,
+    /// precipitation and water are left out ([`Renderer::set_world_hidden`]).
+    world_hidden: bool,
     pipelines: HashMap<PipelineKey, wgpu::RenderPipeline>,
     /// GPU skinning: pipelines, layout, bone palette and instances.
     skinned: SkinnedPass,
@@ -701,6 +704,7 @@ impl Renderer {
             view_model_buffer,
             view_model_group,
             view_model_fov: None,
+            world_hidden: false,
             pipelines: HashMap::new(),
             skinned,
             samplers: HashMap::new(),
@@ -737,6 +741,20 @@ impl Renderer {
     /// ([`FramePlan::view_model`]) is drawn with; `None`: the camera's.
     pub fn set_view_model_fov(&mut self, fov_y: Option<f32>) {
         self.view_model_fov = fov_y;
+    }
+
+    /// Leaves the world out of the frames: the sky, the landscape (and its
+    /// distant LOD), the grass, the precipitation and the water are not
+    /// drawn, and the eye is never under water. A menu with a scene of its
+    /// own (the skills menu's constellations) draws that scene's
+    /// [`FramePlan`] alone this way.
+    pub fn set_world_hidden(&mut self, hidden: bool) {
+        self.world_hidden = hidden;
+    }
+
+    /// Whether [`Renderer::set_world_hidden`] is on.
+    pub fn world_hidden(&self) -> bool {
+        self.world_hidden
     }
 
     /// Format render targets must have.
@@ -1404,7 +1422,12 @@ impl Renderer {
         // frame's, the frame clears to its far colour, the water's image
         // space grades the result, and the related waters follow.
         let night = self.sky_is_night();
-        let sub = self.water_submersion(camera.position, night);
+        let world = !self.world_hidden;
+        let sub = if world {
+            self.water_submersion(camera.position, night)
+        } else {
+            None
+        };
         let under = sub.and_then(|s| Some((Arc::clone(self.water_style_at(s.under)?), s.surface)));
         let under_lighting;
         let (lighting, clear, surface) = match &under {
@@ -1531,7 +1554,7 @@ impl Renderer {
             sky: self.sky_colors(),
             meshes: &water_meshes,
         };
-        let water_on = self.prepare_water(&water_frame);
+        let water_on = world && self.prepare_water(&water_frame);
         // With water the opaque scene goes to a texture the water pass
         // samples (refraction, reflections) and copies into the target.
         let scene_view = water_on.then(|| self.water_scene_view()).flatten();
@@ -1582,21 +1605,27 @@ impl Renderer {
             // Under water the sky is not seen (and sky.wgsl has no fog):
             // the frame's clear colour, the fog's far colour, shows where
             // no geometry covers the view.
-            if under.is_none() {
-                self.sky.draw(&mut pass, self);
+            if world {
+                if under.is_none() {
+                    self.sky.draw(&mut pass, self);
+                }
+                self.terrain.draw(&mut pass);
+                self.lod.draw(&mut pass);
             }
-            self.terrain.draw(&mut pass);
-            self.lod.draw(&mut pass);
             pass.set_vertex_buffer(1, self.instance_buffer.slice(..));
             // Opaque and alpha-tested first, then skinned actors, then
             // blended far to near (after the water when it shows).
             self.draw_batches(&mut pass, &plan.opaque);
             self.draw_skinned(&mut pass, &plan.skinned);
-            self.grass.draw(&mut pass);
+            if world {
+                self.grass.draw(&mut pass);
+            }
             if scene_view.is_none() {
                 pass.set_vertex_buffer(1, self.instance_buffer.slice(..));
                 self.draw_batches(&mut pass, &plan.blended);
-                self.precipitation.draw(&mut pass);
+                if world {
+                    self.precipitation.draw(&mut pass);
+                }
             }
         }
         if scene_view.is_some() {
@@ -1662,9 +1691,12 @@ impl Renderer {
         }
         if !plan.particles.draws.is_empty() && !plan.particles.indices.is_empty() {
             // The world's particles, over the scene's depth buffer (read
-            // only): soft effects fade where they meet the geometry.
+            // only): soft effects fade where they meet the geometry. They
+            // come after the blended surfaces and the precipitation (they
+            // used to be drawn between them), and are the plan's own, so
+            // a hidden world leaves them in.
             self.soft
-                .prepare(&self.device, &self.queue, &depth, (w, h), camera.near);
+                .prepare(&self.device, &self.queue, &depth, camera.near);
             let mut pass = enc.begin_render_pass(&wgpu::RenderPassDescriptor {
                 label: Some("particles"),
                 color_attachments: &[Some(wgpu::RenderPassColorAttachment {

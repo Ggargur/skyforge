@@ -25,7 +25,9 @@
 //! # What comes back
 //!
 //! A reset brings back, for the references of the cell the runtime has
-//! seen (what it never loaded was never changed):
+//! seen (what it never loaded was never changed; the persistent
+//! references standing in the cell are among them, see
+//! [`sky_world::World::cell_residents`]):
 //!
 //! * a dead actor whose base has the Respawn flag and is neither unique
 //!   nor essential (`State::respawns`; CK "Actor Data", UESP "Mod File
@@ -38,7 +40,10 @@
 //!   (TODO(unverified): that the original rolls the carried items of the
 //!   living again too). A unique or essential actor, one without the
 //!   flag and one moved to another cell (a follower away from home)
-//!   keeps what it carries, with what it was given;
+//!   keeps what it carries, with what it was given (an actor the AI
+//!   walked out and back, or a persistent one moved to the grid cell it
+//!   stands in, is not moved: only the cell its record places it in
+//!   counts);
 //! * a container with the respawn flag (`CONT` `DATA`, UESP "Respawn")
 //!   that was filled: it empties and rolls its contents anew at the
 //!   player's level, with a new seed. A container without the flag keeps
@@ -148,7 +153,7 @@ impl State {
             .collect();
         let world = self.world.clone();
         for cell in self.cells_shown() {
-            let refs = world.cell_refs(cell).unwrap_or_default();
+            let refs = world.cell_residents(cell);
             let cleared = self.cell_cleared(&refs);
             left.insert(cell, (now, cleared));
         }
@@ -223,7 +228,7 @@ impl State {
         {
             return;
         }
-        let Some((signature, base, dead, starts_dead, disabled, moved)) =
+        let Some((signature, base, dead, starts_dead, disabled, cell)) =
             self.reference(id).map(|s| {
                 (
                     s.signature,
@@ -231,7 +236,7 @@ impl State {
                     s.dead,
                     s.starts_dead,
                     s.disabled,
-                    s.cell.is_some(),
+                    s.cell,
                 )
             })
         else {
@@ -245,7 +250,7 @@ impl State {
                 if !starts_dead && self.respawns(id) {
                     self.respawn(id);
                 }
-            } else if releveled && !moved && self.respawns(id) {
+            } else if releveled && !self.moved_from_record(id, cell) && self.respawns(id) {
                 // The rule of the dead: an actor that stays (unique,
                 // essential, one a script or the AI moved out of its
                 // cell) keeps what it carries, with what it was given.
@@ -257,6 +262,18 @@ impl State {
         {
             self.refill(id);
         }
+    }
+
+    /// Whether an actor now in `cell` (None: where its record placed it)
+    /// is out of the cell its record places it in: a follower away from
+    /// home. One the AI walked out and back, or that was moved to the cell
+    /// it stands in anyway, is not.
+    fn moved_from_record(&self, id: GlobalFormId, cell: Option<GlobalFormId>) -> bool {
+        let Some(cell) = cell else { return false };
+        // A persistent reference's record cell is the worldspace's
+        // persistent cell; it stands in a grid cell of it.
+        self.world.reference_cell(id) != Some(cell)
+            && self.world.reference_home_cell(id) != Some(cell)
     }
 
     /// Whether `holder` has an inventory to reset.

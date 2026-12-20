@@ -9,6 +9,7 @@ pub mod books;
 pub mod boot;
 pub mod calendar;
 pub mod combat;
+pub mod constellation;
 pub mod crafting;
 pub mod crafting_menu;
 pub mod crime;

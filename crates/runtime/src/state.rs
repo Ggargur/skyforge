@@ -52,7 +52,7 @@ pub enum Message {
         text: String,
         severity: i32,
     },
-    /// `Keyword.SendStoryEvent`: logged only, there is no story manager.
+    /// `Keyword.SendStoryEvent`: logged, and sent to the story manager.
     StoryEvent {
         keyword: GlobalFormId,
         location: Option<GlobalFormId>,
@@ -275,6 +275,7 @@ pub(crate) struct State {
     /// Dialogue: what was said, and the definitions read so far.
     pub(crate) dialogue: crate::dialogue::Dialogue,
     pub(crate) scenes: crate::scenes::Scenes,
+    pub(crate) story: crate::story::Story,
     pub(crate) ambient: crate::ambient::Ambient,
     /// `PlayerRef` and `Player`, in `Skyrim.esm`.
     pub player: GlobalFormId,
@@ -395,6 +396,7 @@ impl State {
             anim: Default::default(),
             dialogue: Default::default(),
             scenes: Default::default(),
+            story: Default::default(),
             ambient: Default::default(),
             player,
             player_base,
@@ -603,6 +605,7 @@ impl State {
             a.filled = None;
         }
         self.quest_scenes_stop(id);
+        self.story_quest_stopped(id);
     }
 
     /// `Quest.Reset`: stage, stages done, objectives and the completed and
@@ -1042,7 +1045,7 @@ impl State {
         }
     }
 
-    fn now(&self, game_time: bool) -> f64 {
+    pub(crate) fn now(&self, game_time: bool) -> f64 {
         if game_time {
             self.clock_game
         } else {

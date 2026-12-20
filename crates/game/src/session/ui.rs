@@ -140,6 +140,59 @@ impl<A: AudioOut> Session<A> {
         }
     }
 
+    /// The skills menu's 3D sky: the camera follows the skill faced and
+    /// whether a tree is shown, the tree's stars are where the menu puts
+    /// the perks' names. Without the sky's models in the data the movie
+    /// draws its flat stars instead.
+    fn update_constellation(&mut self, dt: f32) {
+        let have = *self.sky_models.get_or_insert_with(|| {
+            crate::constellation::MODELS
+                .iter()
+                .all(|m| self.vfs.exists(m))
+        });
+        let Some(ui) = self.ui.as_mut() else {
+            self.sky_menu = None;
+            return;
+        };
+        let (w, h) = ui.size();
+        let up = ui.stats_open();
+        let Some(menu) = ui.stats().filter(|_| up) else {
+            self.sky_menu = None;
+            self.sky_menu_was_open = false;
+            return;
+        };
+        menu.set_flat_sky(!have);
+        if !have {
+            self.sky_menu = None;
+            return;
+        }
+        let skill = menu.skill_index();
+        if self.sky_menu_was_open {
+            self.constellation.face(skill);
+        } else {
+            self.constellation.open(skill);
+        }
+        self.sky_menu_was_open = true;
+        self.constellation.set_in_tree(menu.tree().is_some());
+        self.constellation.update(dt);
+        let selected = menu.selected_index();
+        let stars: Option<Vec<crate::constellation::Star>> = menu.tree().map(|perks| {
+            perks
+                .iter()
+                .enumerate()
+                .map(|(i, p)| crate::constellation::Star {
+                    at: p.position,
+                    ranks: p.ranks,
+                    open: p.open,
+                    selected: selected == Some(i),
+                    parents: p.parents.clone(),
+                })
+                .collect()
+        });
+        let aspect = w as f32 / h.max(1) as f32;
+        self.sky_menu = Some(self.constellation.frame(aspect, stars.as_deref()));
+    }
+
     /// The HUD follows the game; the menus run for `dt`.
     pub(super) fn update_ui(&mut self, dt: f32) {
         let Some(ui) = self.ui.as_mut() else {
@@ -169,5 +222,6 @@ impl<A: AudioOut> Session<A> {
                 let _ = apply_key(&mut self.input, code, true, true, walking);
             }
         }
+        self.update_constellation(dt);
     }
 }
