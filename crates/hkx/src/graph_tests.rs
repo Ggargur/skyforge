@@ -2,8 +2,8 @@
 
 use crate::behavior::{
     BehaviorGraph, Blender, BlenderChild, CharacterData, Clip, ClipMode, ClipTrigger, EventMode,
-    Modifier, ModifierKind, Node, NodeKind, ProjectData, State, StateMachine, Transition,
-    Variable, VariableBinding, VariableType, blender_flags, transition_flags,
+    Modifier, ModifierKind, Node, NodeKind, ProjectData, State, StateMachine, Transition, Variable,
+    VariableBinding, VariableType, blender_flags, transition_flags,
 };
 use crate::graph::{Assignment, ClipSample, Expr, Instance, MAX_CLIPS, Project};
 use crate::writer_behavior::{write_behavior, write_character, write_project};
@@ -1444,13 +1444,24 @@ fn expressions_call_functions_and_assign() {
     // A reversed clamp range neither panics nor escapes its bound.
     assert_eq!(eval("clamp(1, 5, 2)"), Some(5.0));
     // Unknown functions, wrong arities and stray commas do not parse.
-    for bad in ["foo(a)", "clamp(a, 1)", "fabs(a, b)", "a, b", "fabs(", "max(,)"] {
+    for bad in [
+        "foo(a)",
+        "clamp(a, 1)",
+        "fabs(a, b)",
+        "a, b",
+        "fabs(",
+        "max(,)",
+    ] {
         assert_eq!(eval(bad), None, "{bad}");
     }
     let assign = |s: &str| Assignment::parse(s, &var);
     let a = assign("b = fabs(a) * 2").unwrap();
     assert_eq!((a.var, a.expr.eval(&vars)), (1, 4.0));
     assert!(assign("  a=1").is_some());
+    // A variable's name may start with a digit (the first person graphs'
+    // `1stPRot`).
+    let digit = |s: &str| (s == "1stPRot").then_some(0);
+    assert!(Assignment::parse("1stPRot = sind( 90 ) * 2", &digit).is_some());
     // Comparisons, events and unknown names are no assignments.
     for no in [
         "a == 1",
@@ -1496,7 +1507,11 @@ fn an_expression_modifier_drives_variables_and_the_clip_bound_to_them() {
     a.set_named(&p, "Speed", 25.0);
     a.update(&p, 0.1);
     a.update(&p, 0.1);
-    assert!(approx(time(a.clips(), WALK), 0.4 + 0.2 + 0.05), "{:?}", a.clips());
+    assert!(
+        approx(time(a.clips(), WALK), 0.4 + 0.2 + 0.05),
+        "{:?}",
+        a.clips()
+    );
     // `TimeStep` is the update's seconds.
     assert!(approx(get(&a, "TimeStep"), 0.1));
 }
@@ -1523,11 +1538,7 @@ fn a_clip_bound_speed_is_bounded() {
 #[test]
 fn a_modifier_list_runs_in_order_and_survives_a_cycle() {
     let list = |modifiers: Vec<Option<u32>>| {
-        modifier(
-            "hkbModifierList",
-            "List",
-            ModifierKind::List { modifiers },
-        )
+        modifier("hkbModifierList", "List", ModifierKind::List { modifiers })
     };
     // Later assignments read what earlier ones wrote; one named twice
     // and the list naming itself still run once per update.
@@ -1544,10 +1555,7 @@ fn a_modifier_list_runs_in_order_and_survives_a_cycle() {
     assert!(approx(a.get(MULT), 6.0));
     assert_eq!(a.get(COUNT), 2.0, "once per update, not per path");
     // A disabled list runs nothing, and neither does a disabled leaf.
-    let mut q = with_modifiers(vec![
-        list(vec![Some(3)]),
-        expressions(&["mult = 5"]),
-    ]);
+    let mut q = with_modifiers(vec![list(vec![Some(3)]), expressions(&["mult = 5"])]);
     let g = &mut q.graphs[0];
     if let NodeKind::Modifier(m) = &mut g.nodes[2].kind {
         m.enable = false;
@@ -1573,7 +1581,10 @@ fn an_event_driven_modifier_runs_between_its_events() {
         )
     };
     let build = |by_default: bool| {
-        let mut p = with_modifiers(vec![driven(by_default), expressions(&["count = count + 1"])]);
+        let mut p = with_modifiers(vec![
+            driven(by_default),
+            expressions(&["count = count + 1"]),
+        ]);
         // Local event ids need events in the graph.
         p.graphs[0].events = vec!["go".into(), "stop".into()];
         Project::new(
@@ -1704,8 +1715,18 @@ fn an_is_active_modifier_sets_its_flag_while_its_state_plays() {
         m.bindings = vec![bind("bIsActive0", 5)];
         m
     };
-    let idle = clip("Idle", "Animations\\male\\Idle.hkx", ClipMode::Looping, vec![]);
-    let walk = clip("Walk", "Animations\\male\\Walk.hkx", ClipMode::Looping, vec![]);
+    let idle = clip(
+        "Idle",
+        "Animations\\male\\Idle.hkx",
+        ClipMode::Looping,
+        vec![],
+    );
+    let walk = clip(
+        "Walk",
+        "Animations\\male\\Walk.hkx",
+        ClipMode::Looping,
+        vec![],
+    );
     let mg = |m: u32, g: u32| {
         node(
             "hkbModifierGenerator",
@@ -1721,12 +1742,23 @@ fn an_is_active_modifier_sets_its_flag_while_its_state_plays() {
         "Root",
         NodeKind::StateMachine(StateMachine {
             start_state: 0,
-            states: vec![state(0, "A", 1, vec![on(0, 1)]), state(1, "B", 2, vec![on(1, 0)])],
+            states: vec![
+                state(0, "A", 1, vec![on(0, 1)]),
+                state(1, "B", 2, vec![on(1, 0)]),
+            ],
             wildcard: vec![],
         }),
     );
     let mut p = bare(
-        vec![root, mg(3, 5), mg(4, 6), flagged(false), flagged(true), idle, walk],
+        vec![
+            root,
+            mg(3, 5),
+            mg(4, 6),
+            flagged(false),
+            flagged(true),
+            idle,
+            walk,
+        ],
         modifier_variables(),
         vec!["toB".into(), "toA".into()],
     );
@@ -1777,12 +1809,25 @@ fn a_modifier_stops_with_its_generator_and_its_state_starts_over() {
         "Root",
         NodeKind::StateMachine(StateMachine {
             start_state: 0,
-            states: vec![state(0, "A", 4, vec![on(0, 1)]), state(1, "B", 2, vec![on(1, 0)])],
+            states: vec![
+                state(0, "A", 4, vec![on(0, 1)]),
+                state(1, "B", 2, vec![on(1, 0)]),
+            ],
             wildcard: vec![],
         }),
     );
-    let idle = clip("Idle", "Animations\\male\\Idle.hkx", ClipMode::Looping, vec![]);
-    let walk = clip("Walk", "Animations\\male\\Walk.hkx", ClipMode::Looping, vec![]);
+    let idle = clip(
+        "Idle",
+        "Animations\\male\\Idle.hkx",
+        ClipMode::Looping,
+        vec![],
+    );
+    let walk = clip(
+        "Walk",
+        "Animations\\male\\Walk.hkx",
+        ClipMode::Looping,
+        vec![],
+    );
     let p = bare(
         vec![root, walk.clone(), mg, damping, idle, walk],
         modifier_variables(),
@@ -1899,11 +1944,19 @@ fn modifier_files_round_trip_and_hostile_ones_fail_cleanly() {
     )));
     assert!(kinds.iter().any(|k| matches!(
         k,
-        ModifierKind::EventDriven { activate: 4, deactivate: 9, active_by_default: true, .. }
+        ModifierKind::EventDriven {
+            activate: 4,
+            deactivate: 9,
+            active_by_default: true,
+            ..
+        }
     )));
     assert!(matches!(
         once.node(0).map(|n| &n.kind),
-        Some(NodeKind::ModifierGenerator { modifier: Some(_), generator: Some(_) })
+        Some(NodeKind::ModifierGenerator {
+            modifier: Some(_),
+            generator: Some(_)
+        })
     ));
     // Hostile bytes never panic, and a project built from what parses
     // runs.
@@ -1933,4 +1986,3 @@ fn a_hostile_expression_does_not_run_away() {
     a.update(&p, 0.1);
     assert_eq!(a.get(MULT), 1.0);
 }
-

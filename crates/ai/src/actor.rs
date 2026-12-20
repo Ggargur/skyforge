@@ -801,7 +801,7 @@ impl Ai {
 
     /// Tells the AI how fast the animation moves an actor along its
     /// facing (units per second; the root motion of the clips its graph
-    /// plays, [`Animator::pace`] in `sky-game`): while told, the actor
+    /// plays, `Animator::pace` in `sky-game`): while told, the actor
     /// walks at that speed instead of its gait's, so its feet stay on the
     /// ground. `None` goes back to the gait. The pace lapses
     /// [`PACE_TTL`] seconds after it was last told, so an actor whose

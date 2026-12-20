@@ -110,6 +110,12 @@ fn project() -> Arc<Project> {
 /// [`project`], with a seated state that takes the exit event or (like a
 /// bed's getting-in states) does not.
 fn project_where(seated_takes_exit: bool) -> Arc<Project> {
+    project_walking_at(seated_takes_exit, 1.0)
+}
+
+/// [`project_where`] whose walk clip plays `rate` times as fast as it
+/// was authored.
+fn project_walking_at(seated_takes_exit: bool, rate: f32) -> Arc<Project> {
     let seated = if seated_takes_exit {
         vec![on("IdleChairFrontExit", 4)]
     } else {
@@ -187,7 +193,13 @@ fn project_where(seated_takes_exit: bool) -> Arc<Project> {
             root,
             locomotion,
             looping("Animations\\male\\Idle.hkx"),
-            looping("Animations\\male\\Walk.hkx"),
+            {
+                let mut walk = looping("Animations\\male\\Walk.hkx");
+                if let NodeKind::Clip(c) = &mut walk.kind {
+                    c.playback_speed = rate;
+                }
+                walk
+            },
             looping("Animations\\male\\Turn.hkx"),
             looping("Animations\\male\\Sit.hkx"),
             clip(
@@ -930,7 +942,14 @@ fn a_get_up_that_never_ends_lets_go_after_its_timeout() {
 /// [`project`] whose walk clip moves its root `speed` units forward each
 /// second.
 fn project_with_walk_pace(speed: f32) -> Arc<Project> {
-    let mut p = (*project()).clone();
+    project_with_walk_pace_at(speed, 1.0)
+}
+
+/// [`project_with_walk_pace`] with the walk clip played at `rate` times
+/// its authored speed (as a graph that paces its clips to the speed it
+/// is asked for).
+fn project_with_walk_pace_at(speed: f32, rate: f32) -> Arc<Project> {
+    let mut p = (*project_walking_at(true, rate)).clone();
     p.set_motion(
         WALK as usize,
         sky_hkx::animdata::Motion {
@@ -966,6 +985,28 @@ fn a_walking_actor_has_the_pace_of_its_clip_s_root_motion() {
     // Stopped: none again.
     stride(&mut a, 2, 0.0);
     assert_eq!(a.pace(), None);
+}
+
+#[test]
+fn the_pace_is_how_far_the_root_went_at_the_rate_the_graph_plays_the_clip() {
+    // The clip moves 50 units a second as authored; the graph plays it at
+    // 1.6 times that, and the feet move at 80 (the wolf's clips are
+    // played faster than authored to match the speed asked of them).
+    for (rate, want) in [(1.0, 50.0), (1.6, 80.0), (0.5, 25.0)] {
+        let mut a = Animator::new(project_with_walk_pace_at(50.0, rate), 0.0);
+        stride(&mut a, 20, 80.0);
+        let pace = a.pace().expect("a walking actor has a pace");
+        assert!((pace - want).abs() < want * 0.03, "rate {rate}: {pace}");
+    }
+    // Across the loop's wrap it does not jump.
+    let mut a = Animator::new(project_with_walk_pace_at(50.0, 1.6), 0.0);
+    for i in 0..90 {
+        a.update(Vec3::new(i as f32, 0.0, 0.0), 0.0, 80.0, None, DT);
+        if i > 10 {
+            let pace = a.pace().unwrap();
+            assert!((pace - 80.0).abs() < 3.0, "frame {i}: {pace}");
+        }
+    }
 }
 
 #[test]

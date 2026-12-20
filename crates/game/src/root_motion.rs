@@ -89,13 +89,7 @@ impl Follower {
                     .iter()
                     .find(|(a, _)| *a == c.animation)
                     .map_or(0.0, |(_, t)| *t);
-                let now = sample(m, c.time);
-                let step = if c.time >= before {
-                    now.relative_to(sample(m, before))
-                } else {
-                    // Looped: to the end, then from the start.
-                    total(m).relative_to(sample(m, before)).then(now)
-                };
+                let step = travelled(m, before, c.time);
                 let w = c.weight.clamp(0.0, 1.0);
                 Offset {
                     at: step.at * w,
@@ -153,6 +147,18 @@ pub fn total(m: &Motion) -> Offset {
         m,
         m.duration.max(m.translations.last().map_or(0.0, |k| k.0)),
     )
+}
+
+/// How far the root moved while the clip's time went from `from` to
+/// `to`, in the frame it stood in at `from`: a time that went back wrapped
+/// over the end of the (looping) clip.
+pub fn travelled(m: &Motion, from: f32, to: f32) -> Offset {
+    if to >= from {
+        sample(m, to).relative_to(sample(m, from))
+    } else {
+        // Looped: to the end, then from the start.
+        total(m).relative_to(sample(m, from)).then(sample(m, to))
+    }
 }
 
 /// Whether a motion moves or turns the root at all (more than a unit or

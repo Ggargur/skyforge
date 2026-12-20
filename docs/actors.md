@@ -138,20 +138,26 @@ own rate.
 
 The AI asks the graph for the speed of the actor's gait (the movement type's
 forward walk and run, the same for every actor: 80 and 370 units a second).
-The clips the graph then plays move their root at their own speed: the human
-walk and run at 82 and 350, but a wolf's at 52 and 211, so a wolf moved at
-the gait's speed slid its feet. While an actor walks, the AI now moves it at
-the pace of the clips it plays (`Animator::pace`: the root speed of each clip
-at its time, weighted by its weight on the root bone) instead of the gait's
-speed. The speed asked of the graph does not follow the pace, so the clips
-do not chase their own speed. A wall still slows the walk clips.
+The human graph plays its walk and run clips at the rate that puts the feet
+at that speed. A wolf's graph does not: its clips move the root at 52 and
+211 units a second (a half-blended walk at the walk's speed), so a wolf moved
+at the gait's speed slid its feet. While an actor walks, the AI now moves it
+at the pace of the clips it plays (`Animator::pace`: how far the root of
+each clip went over the update, at the rate the graph played it, weighted by
+the clip's weight on the root bone) instead of the gait's speed. The speed
+asked of the graph does not follow the pace, so the clips do not chase their
+own speed. A wall still slows the walk clips.
+
+Foot slide is the mean gap, over eight seconds from a standstill, between
+the speed the actor moves at and the speed the root of the clips it plays
+moves at (`locomotion_real.rs`, 30 updates a second, units a second):
 
 | Actor | Gait | Foot slide before | After |
 |---|---|---|---|
-| Human | walk | see the PR | |
-| Human | run | | |
-| Wolf | walk | | |
-| Wolf | run | | |
+| Human | walk (80) | 0.0 | 0.0 |
+| Human | run (370) | 0.1 | 0.1 |
+| Wolf | walk (80) | 27.9 | 0.1 |
+| Wolf | run (370) | 159.9 | 0.7 |
 
 The pace stands aside, and the AI keeps the gait's speed, for an attack's
 lunge, furniture and getting up, a pose whose clips have no motion data, and
@@ -163,7 +169,10 @@ half a second. The player is still moved at the input's speed.
 
 A graph's modifier generators run their modifiers after each update, so the
 variables they write are read by the next one. The vanilla graphs rely most
-on these modifier classes (counted over the 117 behavior files of `Actors`):
+on these modifier classes (objects of each class in the 117 behavior files of
+`Actors`; the loader reaches 661 lists, 647 `BSIsActiveModifier`, 414
+expression evaluators, 154 event-driven modifiers, 36 interpolators and 28
+dampers from the graphs' roots, and runs those):
 
 | Modifier | Uses | Run |
 |---|---|---|
@@ -179,7 +188,8 @@ on these modifier classes (counted over the 117 behavior files of `Actors`):
 | `hkbDampingModifier` | 30 | yes (scalar) |
 | `hkbFootIkControlsModifier`, `BSDirectAtModifier`, `hkbTwistModifier` | 24, 23, 18 | no |
 
-The assignments are the 261 distinct expressions of the vanilla graphs, in
+The reachable expression evaluators hold 406 assignments (and 187 event
+expressions, not run), in
 the form `name = expression` with `fabs`, `clamp`, `cond`, `max`, `min`,
 `sind`, `cos` and `%`; integer variables truncate. A clip's `playbackSpeed`
 follows its bound variable (`weaponSpeedMult` is 1; `leftWeaponSpeedMult`,
@@ -336,7 +346,7 @@ partitions: the part that stays on the body, and the part that goes with the
 severed head, which has its own palette entries posed as the head was when
 it came off and moved with the head's body.
 
-Not done (#196): root motion for turns in place and for the glide to a
+Not done (#196, #254): root motion for turns in place and for the glide to a
 stop, the player's locomotion (input speed), the other modifiers (look-at,
 foot IK, ragdoll controls, the event modifiers), the events of expressions
 and the engine's `Is...` variables, `bAnimationDriven`, additive layers, and

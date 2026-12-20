@@ -363,7 +363,9 @@ pub enum ModifierKind {
     List { modifiers: Vec<Option<NodeId>> },
     /// `hkbEvaluateExpressionModifier`: expressions, `name = value`
     /// assignments to variables or `event if (condition)` events.
-    Expressions { expressions: Vec<(String, EventMode)> },
+    Expressions {
+        expressions: Vec<(String, EventMode)>,
+    },
     /// `hkbEventDrivenModifier`: `modifier` runs from the activating
     /// event until the deactivating one.
     EventDriven {
@@ -385,11 +387,7 @@ pub enum ModifierKind {
     IsActive { invert: [bool; 5] },
     /// `BSInterpValueModifier`: `result` moves from `source` toward
     /// `target` by `gain`.
-    Interp {
-        source: f32,
-        target: f32,
-        gain: f32,
-    },
+    Interp { source: f32, target: f32, gain: f32 },
 }
 
 /// One generator of a graph.

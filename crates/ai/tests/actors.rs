@@ -1573,7 +1573,10 @@ fn an_actor_walks_at_the_pace_its_animation_tells() {
     let r = gid(0x50);
     // Its gait is the movement type's walk, 80 units a second.
     let (free, speed, drive) = walk_told(6.0, |_, _| {}, None);
-    assert!((speed - 80.1).abs() < 3.0 && (drive - 80.1).abs() < 3.0, "{speed} {drive}");
+    assert!(
+        (speed - 80.1).abs() < 3.0 && (drive - 80.1).abs() < 3.0,
+        "{speed} {drive}"
+    );
     // Told 40 units a second every frame: half the distance, and the
     // speed it is asked for (what the graph picks its clips by) is still
     // the gait's.
@@ -1609,11 +1612,7 @@ fn a_pace_lapses_when_nobody_tells_it_again() {
     );
     assert!(once > free * 0.9, "walked {once} against {free}");
     // Taking it back goes to the gait at once.
-    let (taken, ..) = walk_told(
-        6.0,
-        |ai, _| ai.set_pace(r, None),
-        None,
-    );
+    let (taken, ..) = walk_told(6.0, |ai, _| ai.set_pace(r, None), None);
     assert!((taken - free).abs() < free * 0.02, "{taken} {free}");
 }
 

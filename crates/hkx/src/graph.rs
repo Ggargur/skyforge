@@ -248,11 +248,8 @@ impl Assignment {
                 && !(i > 0 && matches!(b[i - 1], b'=' | b'<' | b'>' | b'!'))
         })?;
         let name = text[..at].trim();
-        let mut chars = name.chars();
-        let first = chars.next()?;
-        if !(first.is_ascii_alphabetic() || first == '_')
-            || !chars.all(|c| c.is_ascii_alphanumeric() || c == '_')
-        {
+        // A variable's name may start with a digit (`1stPRot`).
+        if name.is_empty() || !name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_') {
             return None;
         }
         let var_id = var(name)?;
@@ -1219,9 +1216,16 @@ struct Fade {
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 enum Rt {
-    Machine { current: i32, fade: Option<Fade> },
-    Clip { time: f32 },
-    Blend { phase: f32 },
+    Machine {
+        current: i32,
+        fade: Option<Fade>,
+    },
+    Clip {
+        time: f32,
+    },
+    Blend {
+        phase: f32,
+    },
     Plain,
     /// A running modifier's state (kept while its generator is active).
     Mod(ModState),
@@ -2077,7 +2081,10 @@ impl Instance {
             }
             return;
         }
-        let speed = Self::playback_speed(self.bound(p, graph, node, "playbackSpeed"), c.playback_speed);
+        let speed = Self::playback_speed(
+            self.bound(p, graph, node, "playbackSpeed"),
+            c.playback_speed,
+        );
         let (slot, active) = self.slot(key(graph, id), Rt::Clip { time: start });
         let Rt::Clip { time: before } = slot.rt else {
             return;

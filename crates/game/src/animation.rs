@@ -391,6 +391,11 @@ pub struct Animator {
     pace: Option<f32>,
     /// Seconds the clips of a walking actor stayed below [`MIN_PACE`].
     pace_still: f32,
+    /// The clips' times at the last update, to measure how far each moved
+    /// the root (the graph plays them faster or slower than authored).
+    pace_times: Vec<(u32, f32)>,
+    /// `pace_times` of the update before.
+    pace_last: Vec<(u32, f32)>,
 }
 
 impl Animator {
@@ -444,6 +449,8 @@ impl Animator {
             root_step: Offset::ZERO,
             pace: None,
             pace_still: 0.0,
+            pace_times: Vec::new(),
+            pace_last: Vec::new(),
         };
         a.set_weapon_speeds();
         // Not turning: a standing machine that starts in its turn (the
@@ -918,10 +925,16 @@ impl Animator {
     }
 
     /// How fast the root of the clips the graph plays moves the actor
-    /// forward ([`Animator::pace`]): the root speed of each clip at its
-    /// time, weighted by its weight on the root bone.
+    /// forward ([`Animator::pace`]): how far each clip's root went over
+    /// this update (the graph plays its clips faster or slower than they
+    /// were authored), weighted by the clip's weight on the root bone; a
+    /// clip that has only just started goes at its authored speed.
     fn follow_pace(&mut self, dt: f32, posed: bool) {
         self.pace = None;
+        std::mem::swap(&mut self.pace_last, &mut self.pace_times);
+        self.pace_times.clear();
+        self.pace_times
+            .extend(self.instance.clips().iter().map(|c| (c.animation, c.time)));
         let drives = self.moving
             && !posed
             && self.rooted.is_none()
@@ -942,7 +955,11 @@ impl Animator {
             all += w;
             if let Some(m) = p.motion(c.animation) {
                 known += w;
-                sum += w * root_motion::velocity(m, c.time).y;
+                let before = self.pace_last.iter().find(|(a, _)| *a == c.animation);
+                sum += w * match before {
+                    Some(&(_, t)) if dt > 1e-4 => root_motion::travelled(m, t, c.time).at.y / dt,
+                    _ => root_motion::velocity(m, c.time).y,
+                };
             }
         }
         // Clips without motion data say nothing: the pace is what the
@@ -1007,6 +1024,8 @@ impl Animator {
         self.set_weapon_speeds();
         self.pace = None;
         self.pace_still = 0.0;
+        self.pace_times.clear();
+        self.pace_last.clear();
         self.exit = None;
         self.settle = None;
         self.getting_up = None;
