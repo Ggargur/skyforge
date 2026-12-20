@@ -401,7 +401,7 @@ pub use actors::MAX_ENTRIES;
 pub use anim_events::{AnimationGraph, AnimationRequest, MAX_ANIMATION_REQUESTS};
 pub use conditions::{CREATED_PLUGIN, LocationEnablePoint, LocationLists, UniqueActor};
 pub use dialogue::{
-    DialogueLine, DialogueText, ObjectNames, ScriptedSay, SpokenResponse, TopicChoice,
+    DialogueLine, DialogueText, ObjectNames, SayStage, ScriptedSay, SpokenResponse, TopicChoice,
 };
 pub use error::{Error, Result};
 pub use forms::{EventKind, LeveledAddition};

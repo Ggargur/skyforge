@@ -24,6 +24,9 @@ const Q_GATE: u32 = 0x0100_0D21;
 const S_TALK: u32 = 0x0100_0E00;
 const S_GATED: u32 = 0x0100_0E01;
 const S_LATER: u32 = 0x0100_0E02;
+/// Flagged "Show All Text" only; its first speaker talks to the second
+/// and faces it.
+const S_STAGED: u32 = 0x0100_0E03;
 const T_A: u32 = 0x0100_1100;
 const T_B: u32 = 0x0100_1101;
 const I_A: u32 = 0x0100_1200;
@@ -93,7 +96,13 @@ struct Act {
     end: u32,
     topic: u32,
     seconds: f32,
+    /// `HTID`: the alias spoken to.
+    target: u32,
+    /// The action's `FNAM`.
+    flags: u32,
 }
+
+const NO_TARGET: u32 = 0xFFFF_FFFF;
 
 fn say(alias: u32, phase: u32, topic: u32) -> Act {
     Act {
@@ -103,6 +112,17 @@ fn say(alias: u32, phase: u32, topic: u32) -> Act {
         end: phase,
         topic,
         seconds: 0.0,
+        target: NO_TARGET,
+        flags: 0,
+    }
+}
+
+/// A line to the alias `target`, turning to face it when `face`.
+fn say_to(alias: u32, phase: u32, topic: u32, target: u32, face: bool) -> Act {
+    Act {
+        target,
+        flags: if face { 0x8000 } else { 0 },
+        ..say(alias, phase, topic)
     }
 }
 
@@ -114,6 +134,8 @@ fn timer(phase: u32, seconds: f32) -> Act {
         end: phase,
         topic: 0,
         seconds,
+        target: NO_TARGET,
+        flags: 0,
     }
 }
 
@@ -177,10 +199,13 @@ fn scene(
         b.extend(sub(b"INAM", &u32b(n as u32 + 1)));
         b.extend(sub(b"SNAM", &u32b(a.start)));
         b.extend(sub(b"ENAM", &u32b(a.end)));
+        if a.flags != 0 {
+            b.extend(sub(b"FNAM", &u32b(a.flags)));
+        }
         match a.kind {
             0 => {
                 b.extend(sub(b"DATA", &u32b(a.topic)));
-                b.extend(sub(b"HTID", &u32b(0xFFFF_FFFF)));
+                b.extend(sub(b"HTID", &u32b(a.target)));
             }
             2 => b.extend(sub(b"SNAM", &a.seconds.to_le_bytes())),
             _ => {}
@@ -267,7 +292,19 @@ fn scene_plugin() -> Vec<u8> {
         false,
         &[],
     );
-    f.extend(group(*b"SCEN", 0, &[talk, gated, later].concat()));
+    // Flag 4 is "Show All Text", not a start flag: the quest starting
+    // does not begin it. A talks to B facing it; B answers to no one.
+    let staged = scene(
+        S_STAGED,
+        Q_SCENES,
+        4,
+        &[(vec![], vec![]), (vec![], vec![])],
+        &[0, 1],
+        &[say_to(0, 0, T_A, 1, true), say(1, 1, T_B)],
+        false,
+        &[],
+    );
+    f.extend(group(*b"SCEN", 0, &[talk, gated, later, staged].concat()));
 
     let refs = [
         placed(b"ACHR", A, 0x400, NPC_A, [0.0; 3], None, None),
@@ -544,4 +581,56 @@ fn a_load_ends_the_scenes_of_the_session_before_it() {
     assert!(rt.take_say_requests().is_empty());
     // The line of the old session being over does not touch anything.
     assert!(!rt.say_finished(1));
+}
+
+#[test]
+fn flag_four_alone_does_not_begin_with_the_quest() {
+    let mut rt = fresh();
+    assert!(rt.start_quest(own(Q_SCENES)));
+    rt.run_ops(1_000_000);
+    secs(&mut rt, 0.1);
+    assert!(rt.scene_playing(own(S_TALK)));
+    assert!(!rt.scene_playing(own(S_STAGED)));
+    // A script starts it, as for any scene without the begin flag.
+    assert!(rt.start_scene(own(S_STAGED), false));
+    assert!(rt.scene_playing(own(S_STAGED)));
+}
+
+#[test]
+fn a_scene_line_says_who_it_is_for_whether_to_face_and_whether_to_show_the_text() {
+    let mut rt = fresh();
+    assert!(rt.start_quest(own(Q_SCENES)));
+    rt.run_ops(1_000_000);
+    // Only the staged scene is of interest: stop the one that began.
+    assert!(rt.stop_scene(own(S_TALK)));
+    assert!(rt.start_scene(own(S_STAGED), false));
+    secs(&mut rt, 0.1);
+    let lines = rt.take_say_requests();
+    assert_eq!(lines.len(), 1);
+    assert_eq!(lines[0].lines[0].speaker, own(A));
+    let stage = lines[0].stage;
+    assert_eq!(stage.target, Some(own(B)), "A talks to B");
+    assert!(stage.face_target, "the action has the Face Target flag");
+    assert!(stage.show_all_text, "the scene has Show All Text");
+    rt.say_finished(lines[0].id);
+    secs(&mut rt, 0.1);
+    // B's line names no target and has no flag; the scene's flag stays.
+    let lines = rt.take_say_requests();
+    assert_eq!(lines.len(), 1);
+    assert_eq!(lines[0].lines[0].speaker, own(B));
+    assert_eq!(lines[0].stage.target, None);
+    assert!(!lines[0].stage.face_target);
+    assert!(lines[0].stage.show_all_text);
+}
+
+#[test]
+fn a_script_say_has_no_staging() {
+    let mut rt = fresh();
+    assert!(rt.start_quest(own(Q_SCENES)));
+    rt.run_ops(1_000_000);
+    secs(&mut rt, 0.1);
+    // The talk scene (flags 3: no Show All Text) names no targets.
+    let lines = rt.take_say_requests();
+    assert_eq!(lines.len(), 1);
+    assert_eq!(lines[0].stage, sky_runtime::SayStage::default());
 }
