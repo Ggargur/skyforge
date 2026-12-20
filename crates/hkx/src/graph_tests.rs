@@ -1486,6 +1486,7 @@ fn an_expression_modifier_drives_variables_and_the_clip_bound_to_them() {
     assert!(approx(get(&a, "mult"), 2.0));
     // An integer variable truncates, a boolean one is 0 or 1.
     assert_eq!(get(&a, "count"), 30.0);
+    assert_eq!(a.get(OK), 1.0);
     assert_eq!(get(&a, "ok"), 1.0);
     a.update(&p, 0.1);
     assert!(approx(time(a.clips(), WALK), 0.2), "{:?}", a.clips());
