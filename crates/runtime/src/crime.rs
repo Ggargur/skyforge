@@ -892,6 +892,8 @@ impl State {
         if witnesses.is_empty() {
             return None;
         }
+        // What they saw, they say whether or not it costs a bounty.
+        self.crime_barks(kind, witnesses);
         let def = self.crime_faction_def(faction)?;
         if !def.tracks_crime()
             || kind.ignored_by(def.flags)

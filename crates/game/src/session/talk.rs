@@ -215,7 +215,9 @@ impl<A: AudioOut> Session<A> {
             if let (Some(audio), Some(v)) = (self.audio.as_mut(), s.voice) {
                 audio.stop_speech(v);
             }
-            if s.facing && let Some(ai) = self.ai.as_mut() {
+            if s.facing
+                && let Some(ai) = self.ai.as_mut()
+            {
                 ai.driver.ai.talk(s.speaker, None);
             }
         }
@@ -246,7 +248,9 @@ impl<A: AudioOut> Session<A> {
                     rt.dialogue_line_ended(&line);
                 }
             }
-            if s.facing && let Some(ai) = self.ai.as_mut() {
+            if s.facing
+                && let Some(ai) = self.ai.as_mut()
+            {
                 ai.driver.ai.talk(s.speaker, None);
             }
             rt.say_finished(s.id);
@@ -341,7 +345,11 @@ impl<A: AudioOut> Session<A> {
             }
             // A speaker the runtime no longer places (its cell went) or
             // that died says no more.
-            if speaker_gone(rt.position(s.speaker), rt.is_dead(s.speaker)) {
+            // (A speaker that just died says its last line.)
+            if speaker_gone(
+                rt.position(s.speaker),
+                rt.is_dead(s.speaker) && !s.stage.dying,
+            ) {
                 s.conversation.abort();
             }
             for step in s.conversation.update(dt) {
@@ -408,18 +416,15 @@ impl<A: AudioOut> Session<A> {
                 if t == rt.player() {
                     Some(player)
                 } else {
-                    rt.position(t)
-                        .map(|p| Vec3::from(p) + Vec3::Z * EYE_HEIGHT)
+                    rt.position(t).map(|p| Vec3::from(p) + Vec3::Z * EYE_HEIGHT)
                 }
             });
             if let (Some(eye), Some(ai)) = (target_at, self.ai.as_mut()) {
-                let body = ai.driver.ai.actor(s.speaker).map(|b| {
-                    (
-                        b.feet(),
-                        b.yaw(),
-                        ai.driver.scale(s.speaker).unwrap_or(1.0),
-                    )
-                });
+                let body = ai
+                    .driver
+                    .ai
+                    .actor(s.speaker)
+                    .map(|b| (b.feet(), b.yaw(), ai.driver.scale(s.speaker).unwrap_or(1.0)));
                 if let Some((at, yaw, scale)) = body {
                     let with_player = self
                         .talk
@@ -675,6 +680,7 @@ mod tests {
             target,
             face_target: true,
             show_all_text: false,
+            dying: false,
         };
         assert!(turns_to_target(&face, false, false));
         // Not without the flag, a target, or while the player has it.

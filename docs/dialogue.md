@@ -139,9 +139,24 @@ silent. The timers are read from the masters' `GMST`s (the older `fAIMinGreeting
 friends do not exist in Skyrim); the load order's records win. Sources: the Creation Kit wiki
 and UESP pages on dialogue subtypes and the GMST list. Not verified (`TODO(unverified)` in the
 code): the hello range (300) and the idle range (500), which of the timers count from the last
-line of any kind, and the randomness inside each interval. Not done: the other detection and
-combat barks (`ALIL`, `LOTC`, `HIT_`, `BASH`, `BLOC`, `DETH`, `FLEE`...) and actors talking to
-each other (`fAISocial*`).
+line of any kind, and the randomness inside each interval. Not done: the detection barks (`NOTA`,
+`ALIL`, `ALTC`, `ALTN`, `LOIL`, `LOTC`, `LOTN`, `COLO`: the AI has no alert or lost state to say
+them from), `BASH`, `FLEE`, `ALKL` and the `...NC` crime lines.
+
+### Barks of events
+
+Lines said because something happened ([`barks.rs`](../crates/runtime/src/barks.rs)), through the
+same path: `HIT_` (the actor was hurt), `BLOC` (it blocked the blow), `POAT` (the attacker swings
+a power attack), `BLED` (put down bleeding out), `DETH` (killed; the host does not cut the line
+for the speaker being dead), and what each witness (three at most) says of a crime the player
+committed in sight: `STEA`, `ASSA`, `MURD`, `TRES`, `PICC` (the witnesses are the ones the game
+reports to `commit_crime`, so the line comes whether or not the crime costs a bounty). An actor
+barks at most once every `fCombatDialogueAttackMinElapsedTime` (5 s), except for its death; the
+player never barks, nobody barks while the player talks to someone. Sources: the names of the
+subtypes are the game settings' (`sTopicSubtypeTextCombat...`); UESP and the CK wiki say nothing
+of who says what or how often, so who speaks and the pause are `TODO(unverified)`. The pauses are
+per session (a load clears them). The masters have 311 `HIT_`, 140 `DETH`, 76 `BLED`, 69 `POAT`,
+45 `BLOC`, 30 `STEA`, 91 `TRES`, 29 `MURD`, 24 `ASSA` and 20 `PICC` responses.
 
 ## Scenes
 
@@ -158,11 +173,19 @@ first in the actor's list and taken away when the scene lets go of them
 ([`scene_host.rs`](../crates/game/src/session/scene_host.rs)). Scripts on the scene get
 `OnBegin` and `OnEnd`, and the begin, phase and end fragments of its `VMAD` run. Scenes in
 progress are saved (`SCNE`). The real-data test runs the Riverwood children's scene
-(`RiverwoodDortheFrodnarPlayScene`, seven phases, two speakers). Not done: the player-dialogue and
-combat actions (skipped), the scene's target alias (`HTID`), actors facing each other, repeating
-conditions, a scene that starts later when its conditions become true, and the scenes flagged
-`0x4` that no flag, script or stage of the repo starts (a third of the town scene quests that
-start; see the Story manager section).
+(`RiverwoodDortheFrodnarPlayScene`, seven phases, two speakers).
+
+A scene line says who it is for (the action's target alias, `HTID`: 6328 of the 11894 lines of
+the masters have one): the speaker's head turns to it, and with the action flag `0x8000` ("Face
+Target", 2825 lines) its body too, unless the speaker runs a scene package or talks to the
+player. The scene flag `0x4` is "Show All Text" (UESP's `SCEN` page): the subtitles of its lines
+show at any distance instead of within 1500 units. Not verified: that this is what the original
+does with the flag and the distance it otherwise uses.
+
+The player-dialogue and combat action types (3 and 4) are not played, and the masters have none
+(of 16276 actions, 11894 are dialogue, 3496 package and 886 timer). Not done: repeating
+conditions (flag `0x8`), a scene that starts later when its conditions become true, and which
+scene wins when two give one actor a package.
 
 ## Story manager
 
@@ -209,8 +232,18 @@ conditions name, 61 start and 28 scenes run to their end. The other 25 are held 
 reservations of running quests (`MQReserved` holds Alvor, Sigrid, Hod and Gerdur, as in the
 original); with those quests stopped, 79 of 86 start and 44 scenes run to their end. Seven stay
 blocked by aliases that find actors by package or that need actors not yet in the world.
-Scenes with flag `0x4` and no begin-on-quest-start flag (35 of the 79) do not begin: the
-original starter is not known.
+
+The scenes the quest does not begin (35 of the 79, flag `0x4` and no `0x1`) were first taken
+for scenes with a starter nobody knows (#240). The flag is "Show All Text", not a start flag
+(see Scenes), and 670 scenes of the masters carry it as their only flag. A scene without the
+begin flag waits for a script (CK wiki, Scenes: otherwise a script has to call `Start()`;
+the masters have no start-scene field on a response, `TSCE` is Fallout 4). Of the 45 Whiterun
+and Riverwood scenes without the begin flag, 30 sit in quests the story manager lists, and the
+ones no script property names (the ignored test
+`town_scenes_without_the_begin_flag_wait_for_a_script` prints how many) are never started by
+anything in the data: they play in the original no more than here (scenes the designers left
+without the flag). A script that names a scene starts it with `Scene.Start`, which works. Not
+verified: that the engine has no other starter (`TODO(unverified)`).
 
 ## Text tags
 

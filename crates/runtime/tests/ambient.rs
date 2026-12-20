@@ -8,7 +8,9 @@ use common::*;
 use sky_esp::testutil::{group, record, sub, tes4, zstr};
 use sky_loadorder::GlobalFormId;
 use sky_papyrus::{MemoryLog, MemorySource};
+use sky_runtime::actor_values::{Hit, HitOutcome};
 use sky_runtime::ambient::{MAX_ACTORS, MAX_LINES, Mood, Nearby};
+use sky_runtime::crime::CrimeKind;
 use sky_runtime::{DialogueText, Runtime, ScriptedSay};
 
 const VOICE: u32 = 0x0100_0810;
@@ -83,6 +85,13 @@ fn plugin_with_actors() -> Vec<u8> {
     topics.extend(topic(0x0100_1303, b"COTN", "That is over."));
     topics.extend(topic(0x0100_1304, b"ATCK", "Die!"));
     topics.extend(topic(0x0100_1305, b"TAUT", "Coward."));
+    topics.extend(topic(0x0100_1306, b"HIT_", "Ow!"));
+    topics.extend(topic(0x0100_1307, b"BLOC", "Not today."));
+    topics.extend(topic(0x0100_1308, b"POAT", "Take this!"));
+    topics.extend(topic(0x0100_1309, b"BLED", "I yield..."));
+    topics.extend(topic(0x0100_130A, b"DETH", "Argh!"));
+    topics.extend(topic(0x0100_130B, b"STEA", "Thief!"));
+    topics.extend(topic(0x0100_130C, b"ASSA", "Guards!"));
     f.extend(group(*b"DIAL", 0, &topics));
     let refs: Vec<u8> = (0..ACTORS)
         .flat_map(|i| {
@@ -302,4 +311,118 @@ fn a_load_starts_the_timers_over_and_hostile_values_do_nothing() {
     rt.ambient_update(f32::INFINITY, &[near(1, f32::INFINITY, Mood::Calm)]);
     rt.ambient_update(-5.0, &[near(1, -1.0, Mood::Calm)]);
     rt.advance_time(Duration::from_millis(10), false, 0.0);
+}
+
+// ------------------------------------------------------ barks of events
+
+fn blow(rt: &Runtime, target: u32, damage: f32) -> Hit {
+    Hit {
+        target: actor(target),
+        attacker: Some(rt.player()),
+        source: None,
+        damage,
+        power: false,
+        blocked: false,
+    }
+}
+
+#[test]
+fn a_blow_that_hurts_makes_its_victim_say_so_and_not_again_at_once() {
+    let mut rt = fresh();
+    let h = blow(&rt, 0, 0.1);
+    assert!(matches!(rt.hit(h), HitOutcome::Damaged(_)));
+    assert_eq!(heard(&mut rt), [(actor(0), "Ow!".to_owned())]);
+    // The next blow, a moment later, is not commented on...
+    rt.hit(h);
+    assert!(heard(&mut rt).is_empty());
+    // ... but one after the pause (`fCombatDialogueAttackMinElapsedTime`,
+    // five seconds) is.
+    rt.ambient_update(6.0, &[]);
+    rt.hit(h);
+    assert_eq!(heard(&mut rt), [(actor(0), "Ow!".to_owned())]);
+}
+
+#[test]
+fn a_blocked_blow_is_a_block_and_a_power_attack_is_the_attackers_line() {
+    let mut rt = fresh();
+    let h = Hit {
+        blocked: true,
+        power: true,
+        attacker: Some(actor(1)),
+        ..blow(&rt, 0, 0.1)
+    };
+    rt.hit(h);
+    let mut lines = heard(&mut rt);
+    lines.sort();
+    assert_eq!(
+        lines,
+        [
+            (actor(0), "Not today.".to_owned()),
+            (actor(1), "Take this!".to_owned())
+        ]
+    );
+}
+
+#[test]
+fn a_blow_that_kills_is_heard_though_the_speaker_is_dead() {
+    let mut rt = fresh();
+    assert_eq!(rt.hit(blow(&rt, 0, 1.0e6)), HitOutcome::Killed);
+    let said = rt.take_say_requests();
+    assert_eq!(said.len(), 1);
+    assert_eq!(said[0].lines[0].speaker, actor(0));
+    assert_eq!(text(&said[0]), "Argh!");
+    assert!(said[0].stage.dying, "the host must not cut the line");
+    // The dead are not hit again, and say nothing.
+    let h = blow(&rt, 0, 1.0);
+    assert_eq!(rt.hit(h), HitOutcome::Ignored);
+    for s in said {
+        rt.say_finished(s.id);
+    }
+    assert!(heard(&mut rt).is_empty());
+}
+
+#[test]
+fn the_player_and_a_blow_that_does_nothing_make_no_bark() {
+    let mut rt = fresh();
+    let hurt_player = Hit {
+        target: rt.player(),
+        attacker: Some(actor(0)),
+        ..blow(&rt, 0, 0.1)
+    };
+    rt.hit(hurt_player);
+    assert!(heard(&mut rt).is_empty());
+}
+
+#[test]
+fn witnesses_of_a_crime_say_what_they_saw_three_at_most() {
+    let mut rt = fresh();
+    let witnesses: Vec<_> = (0..5).map(actor).collect();
+    let faction = GlobalFormId::new(1, 0x0100_0001 & 0xFF_FFFF);
+    rt.commit_crime_with(CrimeKind::Theft(50.0), faction, None, &witnesses);
+    let lines = heard(&mut rt);
+    assert_eq!(lines.len(), 3, "{lines:?}");
+    assert!(lines.iter().all(|(_, t)| t == "Thief!"));
+    // An assault has its own line; one nobody saw has none.
+    rt.ambient_update(6.0, &[]);
+    rt.commit_crime_with(CrimeKind::Assault, faction, None, &[actor(4)]);
+    assert_eq!(heard(&mut rt), [(actor(4), "Guards!".to_owned())]);
+    rt.ambient_update(6.0, &[]);
+    rt.commit_crime_with(CrimeKind::Assault, faction, None, &[]);
+    assert!(heard(&mut rt).is_empty());
+}
+
+#[test]
+fn a_load_forgets_who_has_barked() {
+    let mut rt = fresh();
+    let h = blow(&rt, 0, 0.1);
+    rt.hit(h);
+    heard(&mut rt);
+    // Within the pause: nothing.
+    rt.hit(h);
+    assert!(heard(&mut rt).is_empty());
+    let snap = rt.snapshot();
+    rt.restore(&snap);
+    // The load started the barks over: the actor has no pause left.
+    rt.hit(h);
+    assert_eq!(heard(&mut rt), [(actor(0), "Ow!".to_owned())]);
 }

@@ -949,9 +949,10 @@ fn whiterun_and_riverwood_scene_quests_start_and_their_scenes_play() {
         "{total} of {}: {still:?}",
         quests.len()
     );
-    // Scenes whose flags say neither "begin on quest start" nor anything
-    // else the repo knows (flag 0x4, a third of them) wait for a starter
-    // that is not yet understood (follow-up of #234); the rest play.
+    // Scenes without the begin flag wait for a script (flag 0x4 is "Show
+    // All Text", not a start flag; see
+    // `town_scenes_without_the_begin_flag_wait_for_a_script`); the rest
+    // play.
     assert!(
         total_began * 10 >= total * 5,
         "{total_began} of {total} began a scene"
@@ -960,6 +961,133 @@ fn whiterun_and_riverwood_scene_quests_start_and_their_scenes_play() {
         total_ended * 10 >= total_began * 9,
         "{total_ended} of {total_began} scenes ended"
     );
+}
+
+/// The scenes some record's script names (a script property of the type
+/// `Scene` filled with it): the scenes a script can start. An upper bound:
+/// a script may only ask whether it plays.
+fn scenes_named_by_scripts(g: &Game) -> std::collections::HashSet<GlobalFormId> {
+    let scenes: std::collections::HashSet<GlobalFormId> =
+        g.world.ids_with_signature(*b"SCEN").into_iter().collect();
+    let mut named = std::collections::HashSet::new();
+    for sig in [
+        *b"QUST", *b"INFO", *b"PACK", *b"SCEN", *b"REFR", *b"ACHR", *b"ACTI", *b"TERM", *b"DOOR",
+        *b"CONT", *b"NPC_", *b"FLOR", *b"TACT",
+    ] {
+        for id in g.world.ids_with_signature(sig) {
+            let _ = g.world.with_record(id, |info, body| {
+                for sub in Subrecords::new(body.data()).filter_map(Result::ok) {
+                    if sub.signature.0 != *b"VMAD" {
+                        continue;
+                    }
+                    for w in sub.data.windows(4) {
+                        let raw = u32::from_le_bytes([w[0], w[1], w[2], w[3]]);
+                        if let Ok(f) =
+                            sky_records::FormRef(raw).resolve(g.world.load_order(), info.plugin)
+                            && f != id
+                            && scenes.contains(&f)
+                        {
+                            named.insert(f);
+                        }
+                    }
+                }
+            });
+        }
+    }
+    named
+}
+
+/// The flags of a scene.
+fn scene_flags(g: &Game, scene: GlobalFormId) -> u32 {
+    g.world
+        .with_record(scene, |info, body| {
+            sky_records::Scen::decode(body, info.localized)
+                .map(|s| s.flags)
+                .unwrap_or(0)
+        })
+        .and_then(Result::ok)
+        .unwrap_or(0)
+}
+
+/// What starts the Whiterun and Riverwood scenes that lack the begin flag
+/// (the 0x4 scenes were read as waiting for an unknown starter, #240; 0x4
+/// is "Show All Text"): only a script, as the CK wiki's scene pages say.
+/// Counts, for the scene quests that start: the scenes the flag begins,
+/// the ones no flag begins that a script names (started here the way
+/// `Scene.Start` does), and the ones nothing in the data names (which the
+/// original plays no more than this does). Run with `--ignored
+/// --nocapture`.
+#[test]
+#[ignore = "needs SKYRIM_DATA"]
+fn town_scenes_without_the_begin_flag_wait_for_a_script() {
+    let Some(mut g) = new_game() else { return };
+    let quests = town_scene_quests(&g);
+    let actors = placed_actors(&g);
+    let named = scenes_named_by_scripts(&g);
+    for q in [
+        "MQReserved",
+        "CWReservations",
+        "MS13",
+        "MQ103",
+        "DA08",
+        "MQ00",
+    ] {
+        if let Some(id) = g
+            .world
+            .ids_with_signature(*b"QUST")
+            .into_iter()
+            .find(|id| g.edid(*id) == q)
+        {
+            g.rt.stop_quest(id);
+        }
+    }
+    let (
+        mut started,
+        mut by_flag,
+        mut flag_four_only,
+        mut scripted,
+        mut scripted_play,
+        mut unnamed,
+    ) = (0, 0, 0, 0, 0, 0);
+    let mut waiting = Vec::new();
+    for (quest, _, scenes) in &quests {
+        if !start_scene_quest(&mut g, *quest, &actors) {
+            continue;
+        }
+        started += 1;
+        g.rt.run_ops(200_000);
+        for &scene in scenes {
+            let flags = scene_flags(&g, scene);
+            if flags & 1 != 0 {
+                by_flag += usize::from(g.rt.scene_playing(scene));
+                continue;
+            }
+            // Nothing began it with the quest.
+            assert!(!g.rt.scene_playing(scene), "{}", g.edid(scene));
+            flag_four_only += usize::from(flags & 0x1f == 4);
+            if named.contains(&scene) {
+                scripted += 1;
+                scripted_play += usize::from(g.rt.start_scene(scene, false));
+            } else {
+                unnamed += 1;
+                waiting.push(g.edid(scene));
+            }
+        }
+        g.rt.stop_quest(*quest);
+    }
+    eprintln!(
+        "{started} of {} scene quests start; their scenes: {by_flag} begin with the quest by flag; \
+         without the flag: {scripted} named by a script ({scripted_play} play when it starts them), \
+         {unnamed} named by nothing; {flag_four_only} of the flagless carry only 0x4\n  idle: {waiting:?}",
+        quests.len()
+    );
+    // Before (#240): the 0x4 scenes were taken for scenes with an unknown
+    // starter, and those no script names never played. After: 0x4 is not
+    // a start flag; the ones a script names play when it starts them.
+    assert!(started >= 60, "{started}");
+    assert!(flag_four_only * 10 >= (scripted + unnamed) * 8);
+    assert!(scripted > 0 && scripted_play * 2 >= scripted);
+    assert!(unnamed > 0);
 }
 
 /// The tree end to end: two actors of the Bannered Mare talking start a

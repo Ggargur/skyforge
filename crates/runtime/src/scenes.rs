@@ -481,6 +481,7 @@ fn begin_actions(def: &SceneDef, p: &mut Playing, stage: &mut dyn Stage, out: &m
                         target,
                         face_target: a.face && target.is_some(),
                         show_all_text: def.show_all_text,
+                        ..SayStage::default()
                     },
                 });
                 Act::Say(0.0)
@@ -1113,12 +1114,17 @@ mod tests {
         fn actor(&mut self, alias: i32) -> Option<GlobalFormId> {
             self.actors.iter().find(|a| a.0 == alias).map(|a| a.1)
         }
+        fn target(&mut self, alias: i32) -> Option<GlobalFormId> {
+            self.actor(alias)
+        }
     }
 
     fn action(kind: ActionKind, alias: i32, start: u32, end: u32) -> ActionDef {
         ActionDef {
             kind,
             alias,
+            target: -1,
+            face: false,
             start,
             end,
         }
@@ -1162,6 +1168,47 @@ mod tests {
     }
 
     #[test]
+    fn a_line_is_staged_by_its_target_flag_and_scene() {
+        let topic = gid(0x77);
+        let mut to_b = action(ActionKind::Say(topic), 6, 0, 0);
+        to_b.target = 9;
+        to_b.face = true;
+        // Talking to itself (the same alias) is facing no one; a target
+        // nothing fills is none either.
+        let mut to_self = action(ActionKind::Say(topic), 6, 0, 0);
+        to_self.target = 6;
+        to_self.face = true;
+        let mut to_nobody = action(ActionKind::Say(topic), 6, 0, 0);
+        to_nobody.target = 3;
+        to_nobody.face = true;
+        let mut def = scene(1, vec![to_b, to_self, to_nobody]);
+        def.show_all_text = true;
+        let mut f = Fake {
+            actors: vec![(6, gid(1)), (9, gid(2))],
+            ..Default::default()
+        };
+        let mut p = Playing::new(&def);
+        let out = run(&def, &mut p, 0.0, &mut f);
+        let stages: Vec<SayStage> = out
+            .iter()
+            .filter_map(|e| match e {
+                Effect::Say { stage, .. } => Some(*stage),
+                _ => None,
+            })
+            .collect();
+        let all = |target, face| SayStage {
+            target,
+            face_target: face,
+            show_all_text: true,
+            dying: false,
+        };
+        assert_eq!(
+            stages,
+            [all(Some(gid(2)), true), all(None, false), all(None, false)]
+        );
+    }
+
+    #[test]
     fn a_dialogue_holds_its_phase_until_the_line_is_over() {
         let topic = gid(0x77);
         let def = scene(
@@ -1180,7 +1227,8 @@ mod tests {
         assert!(out.contains(&Effect::Say {
             action: 0,
             actor: gid(1),
-            topic
+            topic,
+            stage: SayStage::default(),
         }));
         assert!(
             !out.iter()
@@ -1195,7 +1243,8 @@ mod tests {
         assert!(out.contains(&Effect::Say {
             action: 1,
             actor: gid(2),
-            topic
+            topic,
+            stage: SayStage::default(),
         }));
         p.said(1);
         assert_eq!(

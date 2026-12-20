@@ -236,7 +236,10 @@ fn flag_four_is_show_all_text_and_starts_nothing() {
             &[sub(b"EDID", &zs("Flags")), sub(b"FNAM", &u(flags))],
         ));
         let s = Scen::decode(b, false).expect("scene");
-        assert_eq!((s.begins_on_quest_start(), s.shows_all_text()), (begins, text));
+        assert_eq!(
+            (s.begins_on_quest_start(), s.shows_all_text()),
+            (begins, text)
+        );
     }
 }
 

@@ -225,6 +225,9 @@ pub struct SayStage {
     /// The subtitle shows whatever the distance (the scene flag "Show
     /// All Text").
     pub show_all_text: bool,
+    /// The speaker has just died and this is its last line: the host does
+    /// not cut it for the speaker being dead.
+    pub dying: bool,
 }
 
 /// A `ObjectReference.Say` call.
@@ -1085,14 +1088,12 @@ impl State {
         }
         self.dialogue.next_say = self.dialogue.next_say.wrapping_add(1);
         let id = self.dialogue.next_say;
-        self.dialogue
-            .say_requests
-            .push(SayRequest {
-                id,
-                speaker,
-                topic,
-                stage,
-            });
+        self.dialogue.say_requests.push(SayRequest {
+            id,
+            speaker,
+            topic,
+            stage,
+        });
         self.dialogue.say_for.insert(id, who);
         Some(id)
     }
