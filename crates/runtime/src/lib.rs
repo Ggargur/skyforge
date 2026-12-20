@@ -350,7 +350,7 @@ mod actors;
 pub mod alchemy;
 pub mod ambient;
 pub mod anim_events;
-mod barks;
+pub mod barks;
 pub mod barter;
 pub mod bleedout;
 pub mod books;
