@@ -188,25 +188,6 @@ impl State {
         s.owner_set = true;
     }
 
-    /// The player slept in, or sat on, what `r` is (a bed): the trespass
-    /// the owner's crime faction adds when `witnesses` saw it. None when
-    /// it is no one else's, nobody saw, or the faction does not mind.
-    /// UESP "Skyrim:Crime": trespassing is 5 gold by default.
-    /// TODO(unverified): the original has the owner ask the player to
-    /// get out of the bed first, as it does for a locked room.
-    pub fn trespass_on(
-        &mut self,
-        r: GlobalFormId,
-        witnesses: &[GlobalFormId],
-    ) -> Option<(GlobalFormId, u32)> {
-        if witnesses.is_empty() {
-            return None;
-        }
-        let player = self.player;
-        let owner = self.stolen_from(r, player)?;
-        self.report_crime_on(owner, crate::crime::CrimeKind::Trespass, witnesses)
-    }
-
     /// `XOWN` of `cell`, read once.
     fn cell_owner(&mut self, cell: GlobalFormId) -> Option<GlobalFormId> {
         if let Some(o) = self.inventories.cell_owners.get(&cell) {

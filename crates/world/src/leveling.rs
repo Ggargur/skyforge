@@ -60,8 +60,15 @@
 //! have reset; here, when a cell of it resets and no other shown cell
 //! uses it. "Cleared" is every placed actor that is an enemy of the
 //! player being dead (the runtime decides), not the location's flag.
-//! Persistent references (those of a worldspace's persistent cell) never
-//! reset.
+//!
+//! A persistent reference resets with the cell it stands in
+//! ([`World::reference_home_cell`]): an interior's persistent group is
+//! part of its cell, and a reference of a worldspace's persistent cell
+//! (which is never assembled) stands in the grid cell its record's
+//! position falls in, which lists it ([`World::cell_residents`]) and
+//! whose zone it is in. One standing where no cell is defined has no cell
+//! to reset it. TODO(unverified): the original's rule for where a
+//! persistent reference belongs for resets and zones.
 //!
 //! The kept levels and the cell timers are saved by the runtime
 //! ([`Leveling::locks`], [`Leveling::restore`], [`Leveling::cells`],
@@ -462,7 +469,7 @@ impl World<'_> {
         if let Some(z) = self.form_field(reference, b"XEZN") {
             return Some(z);
         }
-        self.cell_zone(self.reference_cell(reference)?)
+        self.cell_zone(self.reference_home_cell(reference)?)
     }
 
     /// The level modifier `reference` carries (`XLCM`); None without one.
@@ -599,7 +606,7 @@ impl World<'_> {
         if zone.is_some_and(|z| self.zone_never_resets(z)) {
             return;
         }
-        let refs = self.cell_refs(cell).unwrap_or_default();
+        let refs = self.cell_residents(cell);
         let kept: Vec<GlobalFormId> = {
             let locks = self.leveling.lock();
             refs.iter()
@@ -806,6 +813,107 @@ mod tests {
         // Assembling it again at once is no second reset.
         w.cell_assembled(lid(CAVE));
         assert_eq!(w.leveling().take_resets(), Resets::default());
+    }
+
+    #[test]
+    fn a_persistent_reference_stands_in_the_cell_its_record_places_it_in() {
+        let w = world();
+        // Its cell is the worldspace's persistent cell, but it stands in
+        // the grid cell its position falls in.
+        assert_eq!(
+            w.reference_cell(lid(WILDS_WOLF)),
+            Some(lid(WILDS_PERSISTENT))
+        );
+        assert_eq!(
+            w.reference_home_cell(lid(WILDS_WOLF)),
+            Some(lid(WILDS_HOME))
+        );
+        assert_eq!(
+            w.reference_home_cell(lid(WILDS_STELE)),
+            Some(lid(WILDS_WARD))
+        );
+        // Where no cell is defined, it stays in the persistent cell.
+        assert_eq!(
+            w.reference_home_cell(lid(WILDS_LOST)),
+            Some(lid(WILDS_PERSISTENT))
+        );
+        // Anything else stands where it is placed.
+        assert_eq!(
+            w.reference_home_cell(lid(WILDS_CAMPER)),
+            Some(lid(WILDS_HOME))
+        );
+        assert_eq!(w.reference_home_cell(lid(LAIR_GUARD)), Some(lid(LAIR)));
+        assert_eq!(w.reference_home_cell(lid(BANDIT)), None);
+        // The cell lists them with its own references.
+        let home = w.cell_residents(lid(WILDS_HOME));
+        assert!(home.contains(&lid(WILDS_CAMPER)) && home.contains(&lid(WILDS_WOLF)));
+        assert!(!home.contains(&lid(WILDS_STELE)));
+        assert_eq!(w.cell_residents(lid(WILDS_WARD)), [lid(WILDS_STELE)]);
+        assert!(
+            w.cell_residents(lid(WILDS_PERSISTENT))
+                .contains(&lid(WILDS_LOST))
+        );
+        assert!(w.cell_residents(lid(LAIR)).contains(&lid(LAIR_GUARD)));
+    }
+
+    #[test]
+    fn a_persistent_reference_is_in_the_zone_of_the_cell_it_stands_in() {
+        let w = world();
+        assert_eq!(w.reference_zone(lid(WILDS_WOLF)), Some(lid(ZONE_OPEN)));
+        assert_eq!(w.reference_zone(lid(WILDS_STELE)), Some(lid(ZONE_NEVER)));
+        assert_eq!(w.reference_zone(lid(WILDS_LOST)), None);
+        assert!(w.reference_resets(lid(WILDS_WOLF)));
+        assert!(!w.reference_resets(lid(WILDS_STELE)));
+        // So it levels at that zone's level.
+        w.leveling().set_player_level(8);
+        assert_eq!(w.reference_level(lid(WILDS_WOLF)), 8);
+        w.leveling().set_player_level(30);
+        assert_eq!(w.reference_level(lid(WILDS_WOLF)), 8, "kept");
+    }
+
+    #[test]
+    fn a_persistent_reference_resets_with_the_cell_it_stands_in() {
+        let w = world();
+        w.leveling().set_player_level(10);
+        for r in [
+            WILDS_WOLF,
+            WILDS_CAMPER,
+            WILDS_LOST,
+            WILDS_STELE,
+            LAIR_GUARD,
+        ] {
+            w.reference_level(lid(r));
+        }
+        w.leveling().set_player_level(30);
+        w.cell_hidden(lid(WILDS_HOME), false);
+        w.cell_hidden(lid(WILDS_WARD), false);
+        w.cell_hidden(lid(LAIR), false);
+        w.leveling().set_clock(HOURS as f64);
+        // The wolf is in the persistent cell; the cell it stands in is
+        // the one that resets, and takes it along.
+        w.cell_assembled(lid(WILDS_HOME));
+        let r = w.leveling().take_resets();
+        assert_eq!(r.cells, [lid(WILDS_HOME)]);
+        let mut refs = r.references;
+        refs.sort();
+        assert_eq!(refs, [lid(WILDS_WOLF), lid(WILDS_CAMPER)]);
+        assert!(r.contents.contains(&lid(WILDS_WOLF)));
+        assert_eq!(w.reference_level(lid(WILDS_WOLF)), 30);
+        // One standing in a cell of a zone that never resets stays.
+        w.cell_assembled(lid(WILDS_WARD));
+        assert_eq!(w.leveling().take_resets(), Resets::default());
+        assert_eq!(w.reference_level(lid(WILDS_STELE)), 10);
+        // The persistent cell itself is never assembled as a cell; the
+        // reference of an interior's persistent group resets with it.
+        w.cell_assembled(lid(LAIR));
+        let r = w.leveling().take_resets();
+        assert!(r.references.contains(&lid(LAIR_GUARD)));
+        assert!(r.contents.contains(&lid(LAIR_GUARD)));
+        assert_eq!(
+            w.reference_level(lid(WILDS_LOST)),
+            10,
+            "no cell to reset it"
+        );
     }
 
     #[test]

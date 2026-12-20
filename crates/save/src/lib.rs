@@ -64,6 +64,9 @@
 //!     and the timers' seconds left (without: none plays);
 //!   - `SUMN`: the creatures summoned, their casters and their time left
 //!     (without: no summons; their references are in `RUNT`);
+//!   - `STMG`: what the story manager remembers: when it started each
+//!     quest, the quests each node ran in its round and the event of each
+//!     running quest it started (without: nothing);
 //!   - `OWNR`: the owners scripts gave references (a rented bed), with the
 //!     faction rank (without: the owners the records give);
 //!   - `BOOK`: the books the player has read;

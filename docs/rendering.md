@@ -476,6 +476,16 @@ weapon and skinned shapes are drawn there only, so the world never covers
 the arms and they never go into a wall. One actor at a time is the view
 model.
 
+## A menu's own scene
+
+A menu with a 3D scene of its own (the skills menu's constellations,
+[Progression](progression.md#the-3d-constellation)) has the viewer draw
+that scene's `FramePlan` alone: `Renderer::set_world_hidden(true)` leaves
+out the sky, the landscape and its LOD, the grass, the precipitation and the
+water, and the eye is never under water. A second scene's instanced draws
+come over the first's with `FramePlan::append_over` (in the same pass,
+after the first's blended shapes, which sort by their centre's distance).
+
 ## Distant LOD
 
 Beyond the loaded cells, exteriors draw the game's own LOD files. `--no-lod`
@@ -657,7 +667,7 @@ each says: node transforms (scale included: vanilla hand art starts at
 scale 0.0001), visibility, effect shader floats and colours (alpha,
 emissive, UV offset and scale, falloff) and the emitters' birth rate and
 active flag. Shader controllers outside the sequences play on their own.
-`NiBillboardNode`s turn to the camera (always face, or about their up axis).
+`NiBillboardNode`s turn to the camera: always face, about their long (+Y) axis (mode 1, the ribbons), or about their up (+Z) axis (mode 5, the Z-up cards lying with their face along +Y); `tests/billboards_real.rs` checks the modes against the vanilla meshes.
 
 **Particles.** `NiParticleSystem`s are simulated on the CPU, at most 512 a
 system and 8192 a frame, and 512 effects playing at most (addon children and

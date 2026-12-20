@@ -12,6 +12,7 @@ use std::sync::Arc;
 
 use sky_game::boot::GameLog;
 use sky_game::names::Names;
+use sky_game::player_furniture::owned_bed_text;
 use sky_loadorder::GlobalFormId;
 use sky_papyrus::MemorySource;
 use sky_runtime::Runtime;
@@ -31,17 +32,18 @@ const CELLS: [&str; 4] = [
     "WhiterunDragonsreach",
 ];
 
-/// A bed that is someone else's in a Whiterun interior: sleeping there
-/// in view of a resident is trespassing (5 gold, UESP "Skyrim:Crime"),
-/// and out of sight, or in a bed the player owns, it is not.
+/// A bed that is someone else's in a Whiterun interior is refused with
+/// the game's own `sNoSleepInOwnedBed`, whoever sees it and with no
+/// bounty; one the player rents is not.
 #[test]
 #[ignore = "needs SKYRIM_DATA"]
-fn an_owned_bed_in_whiterun_is_trespass_when_seen() {
+fn an_owned_bed_in_whiterun_is_refused() {
     let Some(data) = data_dir() else { return };
     let mut found = 0;
     for edid in CELLS {
         let setup = sky_game::setup::load_cell(&data, None, None, edid).expect("cell");
         let world = Arc::clone(&setup.world);
+        let (names, _) = Names::load(&world, &setup.vfs, "english");
         let mut rt = Runtime::new(
             Arc::clone(&world),
             MemorySource::default(),
@@ -49,17 +51,6 @@ fn an_owned_bed_in_whiterun_is_trespass_when_seen() {
         );
         rt.start_new_game().expect("startup");
         let me = rt.player();
-        // Residents of the cell: references that are actors.
-        let residents: Vec<GlobalFormId> = world
-            .cell_refs(setup.interior.cell)
-            .unwrap_or_default()
-            .into_iter()
-            .filter(|&r| {
-                world
-                    .with_record(r, |info, _| info.signature.0 == *b"ACHR")
-                    .is_some_and(|ok| ok.unwrap_or(false))
-            })
-            .collect();
         let beds: Vec<GlobalFormId> = setup
             .refs
             .iter()
@@ -75,35 +66,21 @@ fn an_owned_bed_in_whiterun_is_trespass_when_seen() {
             .filter_map(|&b| Some((b, rt.stolen_from(b, me)?)))
             .collect();
         println!(
-            "{edid}: {} beds, {} owned by someone else, {} residents",
+            "{edid}: {} beds, {} owned by someone else",
             beds.len(),
-            owned.len(),
-            residents.len()
+            owned.len()
         );
+        let text = owned_bed_text(&world, Some(&names));
+        assert_eq!(text, "You cannot sleep in an owned bed.");
         for (bed, owner) in owned.iter().take(1) {
             println!("  bed {:08x} is {:08x}'s", bed.0, owner.0);
-            // Nobody saw it.
-            assert_eq!(rt.trespass_on(*bed, &[]), None);
-            let Some(&witness) = residents.first() else {
-                continue;
-            };
-            let Some((faction, gold)) = rt.trespass_on(*bed, &[witness]) else {
-                println!("  nobody who saw it minds (no crime faction)");
-                continue;
-            };
-            println!(
-                "  seen by {:08x}: {gold} gold with {:08x}",
-                witness.0, faction.0
-            );
-            assert_eq!(gold, 5, "UESP: trespassing is 5 gold");
             found += 1;
             // A bed the player rents is the player's.
             rt.give_reference(*bed, Some(sky_runtime::player_base(world.load_order())));
             assert_eq!(rt.stolen_from(*bed, me), None);
-            assert_eq!(rt.trespass_on(*bed, &[witness]), None);
         }
     }
-    assert!(found > 0, "no owned bed in Whiterun saw a crime");
+    assert!(found > 0, "no owned bed in Whiterun");
 }
 
 /// The prompt over an owned item says "Steal" (the game's `sSteal`) and

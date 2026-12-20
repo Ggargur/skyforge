@@ -396,6 +396,38 @@ fn a_door_swinging_shut_keeps_its_collision_off_until_it_is_shut() {
     );
 }
 
+/// A load while a door swings shut ends the swing: the loaded game's door
+/// is where its runtime has it, collision and all, not a closing timer
+/// of the game left.
+#[test]
+fn a_load_during_a_swing_shut_ends_the_swing() {
+    let (w, mut h, mut s, _) = inn_host();
+    s.door_swing = Some(0.5);
+    let swing = gid(fx::INN_SWING_DOOR);
+    let from = Vec3::new(50.0, 0.0, 0.0);
+    for _ in 0..2 {
+        h.activate(from, Vec3::X, &s).expect("activation");
+        h.frame(&mut s, &input(Vec3::ZERO));
+    }
+    assert_eq!(s.collision.get(&swing.0), Some(&false), "swinging shut");
+    // The loaded game has the door shut (as a new game does).
+    let mut loaded = Runtime::new(
+        Arc::clone(&w),
+        MemorySource::default(),
+        GameLog::new(None).expect("log"),
+    );
+    loaded.start_new_game().expect("startup");
+    assert!(h.load_runtime(loaded, None, false).is_some());
+    for _ in 0..3 {
+        h.frame(&mut s, &input(Vec3::ZERO));
+    }
+    assert_eq!(
+        s.collision.get(&swing.0),
+        Some(&true),
+        "shut at once, well before the old swing would have ended"
+    );
+}
+
 /// Collision by reference: a fixed answer each.
 struct Rays(std::collections::HashMap<u64, Option<f32>>);
 

@@ -4,6 +4,7 @@ use std::sync::OnceLock;
 
 use sky_loadorder::GlobalFormId;
 
+use crate::Result;
 use crate::index::{IdMap, World};
 
 /// Where a cell is.
@@ -84,6 +85,49 @@ impl World<'_> {
         let i = spans.partition_point(|&(s, _, _)| s <= loc.offset);
         let &(start, end, cell) = spans.get(i.checked_sub(1)?)?;
         (start..end).contains(&loc.offset).then_some(cell)
+    }
+
+    /// The cell `id` stands in by its record: [`World::reference_cell`],
+    /// except that a reference of a worldspace's persistent cell stands
+    /// in the grid cell its (winning) position falls in, when a plugin
+    /// defines that cell. Cell resets and encounter zones follow it
+    /// (TODO(unverified): the original's rule for where a persistent
+    /// reference belongs for these).
+    pub fn reference_home_cell(&self, id: GlobalFormId) -> Option<GlobalFormId> {
+        let cell = self.reference_cell(id)?;
+        let Some(CellSpace::Exterior { world, grid: None }) = self.cell_space(cell) else {
+            return Some(cell);
+        };
+        let at = self
+            .with_record(id, |_, body| {
+                crate::scene::decode_placed(body)
+                    .ok()
+                    .and_then(|p| p.placement)
+                    .map(|p| crate::exterior::grid_of(p.position[0], p.position[1]))
+            })
+            .and_then(Result::ok)
+            .flatten();
+        Some(
+            at.and_then(|(x, y)| self.exterior_id(world, x, y))
+                .unwrap_or(cell),
+        )
+    }
+
+    /// The references that stand in `cell`: [`World::cell_refs`], and for
+    /// a grid cell of a worldspace the persistent references of its
+    /// persistent cell that stand in it (they load with it).
+    pub fn cell_residents(&self, cell: GlobalFormId) -> Vec<GlobalFormId> {
+        let mut refs = self.cell_refs(cell).unwrap_or_default();
+        if let Some(CellSpace::Exterior {
+            world,
+            grid: Some(g),
+        }) = self.cell_space(cell)
+            && let Some(standing) = self.persistent_by_grid(world).get(&g)
+        {
+            let own: std::collections::HashSet<GlobalFormId> = refs.iter().copied().collect();
+            refs.extend(standing.iter().copied().filter(|r| !own.contains(r)));
+        }
+        refs
     }
 
     /// The persistent cell(s) of worldspace `world` (its load doors and

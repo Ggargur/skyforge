@@ -1,3 +1,8 @@
+//! Writes one file of the vanilla `Skyrim - *.bsa` archives in `SKYRIM_DATA`
+//! to the standard output.
+//!
+//! `SKYRIM_DATA=<Skyrim>/Data cargo run -p sky-vfs --example vfscat -- meshes/clutter/bucket01.nif > bucket01.nif`
+
 use std::io::Write;
 use std::path::PathBuf;
 fn main() -> Result<(), Box<dyn std::error::Error>> {

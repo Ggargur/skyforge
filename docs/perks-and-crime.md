@@ -154,11 +154,6 @@ A faction with crime data (`FACT`) keeps a bounty on the player
   for the next entry only, and not once its lock changes again (its owner's
   `Lock(false)`, say). Trespass is not saved: after a load it starts again
   only through a locked door.
-- **Sleeping in someone else's bed.** The player lies down on a bed
-  someone else owns (or a faction it is not in, at the rank) and someone of
-  a crime faction sees it: 5 gold, once as it lies down. A bed rented from
-  an innkeeper is the player's (the rental script calls `SetActorOwner`).
-  See [Items](items.md#theft).
 - **Lockpicking.** A witness sees the player pick a lock someone else owns
   (5 gold).
 - **Pickpocketing.** A pickpocket roll fails: the victim catches the
@@ -328,9 +323,8 @@ Not verified against a public source:
   only for the arresting guard;
 - that a guard the player struck asks for the arrest instead of fighting on
   until the player yields;
-- when a trespass is reported, and that only a locked door or a bed makes
-  one (not an off-limits cell, shop hours or being told to leave), and that
-  the owner does not ask the player to get out of the bed first;
+- when a trespass is reported, and that only a locked door makes one (not an
+  off-limits cell, shop hours or being told to leave);
 - that `HasKeyword` on a spell checks all its effects, not only the one being
   applied;
 - how long an arrest waits for its dialogue (5 s);

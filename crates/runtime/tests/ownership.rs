@@ -163,20 +163,14 @@ fn an_owner_set_by_script_survives_a_save() {
 }
 
 #[test]
-fn sleeping_in_someone_elses_bed_is_trespassing_when_seen() {
+fn a_bed_someone_else_owns_is_theirs_until_a_script_gives_it_away() {
     let mut rt = booted();
+    let player = rt.player();
     let owned = iid(ROOM_SWORD); // stands for a bed the NPC owns
-    let witness = iid(ROOM_NPC);
-    // Unseen: nothing happens.
-    assert_eq!(rt.trespass_on(owned, &[]), None);
-    assert_eq!(rt.crime_gold(crime_faction()).total(), 0);
-    // Seen: the owner's crime faction's trespass bounty.
-    let (faction, gold) = rt.trespass_on(owned, &[witness]).expect("a crime");
-    assert_eq!(faction, crime_faction());
-    assert_eq!(gold, 5, "UESP: trespassing is 5 gold");
-    assert_eq!(rt.crime_gold(faction).total(), 5);
-    // Not someone else's bed (a free one, or the player's own): no crime.
-    assert_eq!(rt.trespass_on(iid(ROOM_POTION), &[witness]), None);
+    assert_eq!(rt.stolen_from(owned, player), Some(iid(NPC)));
+    // A free bed is no one's.
+    assert_eq!(rt.stolen_from(iid(ROOM_POTION), player), None);
+    // A rented bed is the player's (the rental script calls SetActorOwner).
     let base = sky_runtime::player_base(rt.world().load_order());
     call(
         &mut rt,
@@ -184,7 +178,9 @@ fn sleeping_in_someone_elses_bed_is_trespassing_when_seen() {
         "SetActorOwner",
         vec![val(base, "ActorBase")],
     );
-    assert_eq!(rt.trespass_on(owned, &[witness]), None);
+    assert_eq!(rt.stolen_from(owned, player), None);
+    // No crime is added either way: the game only refuses the bed.
+    assert_eq!(rt.crime_gold(crime_faction()).total(), 0);
 }
 
 #[test]

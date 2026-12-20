@@ -124,6 +124,10 @@ pub const ATTACH_BUDGET: Duration = Duration::from_micros(1000);
 pub const RESHOW_BUDGET: Duration = Duration::from_micros(4000);
 
 /// Frame times kept for [`ScriptHost::frame_percentiles`].
+/// The longest a door's collision is held off while it swings shut,
+/// seconds (a model's own sequence is a second or two).
+const MAX_DOOR_SWING: f32 = 10.0;
+
 const TIMES_KEPT: usize = 1 << 14;
 
 /// A loaded cell.
@@ -569,7 +573,7 @@ impl Table {
         });
         match lasts.filter(|_| !open) {
             Some(seconds) => {
-                self.closing.insert(id, seconds.max(0.0));
+                self.closing.insert(id, seconds.clamp(0.0, MAX_DOOR_SWING));
             }
             None => {
                 self.closing.remove(&id);
@@ -766,7 +770,10 @@ impl ScriptHost {
             let open = rt
                 .reference_info(id)
                 .is_some_and(|i| matches!(i.open_state, 1 | 2));
-            if open != self.table.open_doors.contains(&id) {
+            // A door still swinging shut when a load comes is told again
+            // (without a swing): its timer and collision are the old game's.
+            let swinging = self.table.closing.contains_key(&id);
+            if open != self.table.open_doors.contains(&id) || swinging {
                 if open {
                     self.table.open_doors.insert(id);
                 } else {

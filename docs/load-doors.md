@@ -83,8 +83,7 @@ as before (`RUNT`, the reference's open state).
 
 Not done: the text keys of the sequences (the creak), the swung leaf as a
 shape of its own for picking and collision (the closed shape is used until
-the door is open), and a load door's own swing. These are in #84's
-follow-up.
+the door is open), and a load door's own swing. These are in #249.
 
 ## Not done
 

@@ -712,3 +712,290 @@ fn the_ambient_timers_are_the_masters() {
     assert_eq!(t.attack, (5.0, 10.0));
     assert_eq!(t.taunt, (10.0, 30.0));
 }
+
+// ------------------------------------------------------------ story manager
+
+/// The placed actors by base NPC (a few of each at most).
+fn placed_actors(g: &Game) -> HashMap<GlobalFormId, Vec<GlobalFormId>> {
+    let mut map: HashMap<GlobalFormId, Vec<GlobalFormId>> = HashMap::new();
+    for id in g.world.ids_with_signature(*b"ACHR") {
+        let base = g
+            .world
+            .with_record(id, |info, body| {
+                Subrecords::new(body.data())
+                    .filter_map(Result::ok)
+                    .find(|s| s.signature.0 == *b"NAME")
+                    .and_then(|s| <[u8; 4]>::try_from(s.data).ok())
+                    .and_then(|b| {
+                        sky_records::FormRef(u32::from_le_bytes(b))
+                            .resolve(g.world.load_order(), info.plugin)
+                            .ok()
+                    })
+            })
+            .and_then(Result::ok)
+            .flatten();
+        if let Some(b) = base {
+            let v = map.entry(b).or_default();
+            if v.len() < 4 {
+                v.push(id);
+            }
+        }
+    }
+    map
+}
+
+/// The scene quests of Whiterun and Riverwood (`Dialogue...` quests with a
+/// scene) and their scenes.
+fn town_scene_quests(g: &Game) -> Vec<(GlobalFormId, String, Vec<GlobalFormId>)> {
+    let mut by_quest: std::collections::BTreeMap<GlobalFormId, Vec<GlobalFormId>> =
+        Default::default();
+    for id in g.world.ids_with_signature(*b"SCEN") {
+        let q = g
+            .world
+            .with_record(id, |info, body| {
+                sky_records::Scen::decode(body, info.localized)
+                    .ok()
+                    .and_then(|s| s.quest)
+                    .and_then(|q| q.resolve(g.world.load_order(), info.plugin).ok())
+            })
+            .and_then(Result::ok)
+            .flatten();
+        if let Some(q) = q {
+            by_quest.entry(q).or_default().push(id);
+        }
+    }
+    by_quest
+        .into_iter()
+        .filter_map(|(q, scenes)| {
+            let e = g.edid(q);
+            (e.starts_with("DialogueWhiterun") || e.starts_with("DialogueRiverwood"))
+                .then_some((q, e, scenes))
+        })
+        .collect()
+}
+
+/// The event a quest's story aliases ask for and the actors that could
+/// fill `R1` and `R2` (the NPCs its `GetIsID` conditions name).
+fn event_actors(
+    g: &Game,
+    quest: GlobalFormId,
+    actors: &HashMap<GlobalFormId, Vec<GlobalFormId>>,
+) -> Option<([u8; 4], Vec<GlobalFormId>, Vec<GlobalFormId>)> {
+    use sky_runtime::quest::{AliasFill, QuestDef};
+    let def = QuestDef::load(&g.world, quest).ok().flatten()?;
+    let mut kind = None;
+    let mut sides: [Vec<GlobalFormId>; 2] = Default::default();
+    for a in &def.aliases {
+        let AliasFill::FromEvent { event, member } = a.fill else {
+            continue;
+        };
+        kind = Some(event);
+        let side = match member {
+            Some([b'R', b'1']) => 0,
+            Some([b'R', b'2']) => 1,
+            _ => continue,
+        };
+        for c in &a.conditions {
+            if c.function == 72
+                && let Some(sky_conditions::Param::Form(Some(npc))) = c.params.first()
+            {
+                sides[side].extend(actors.get(npc).into_iter().flatten().copied());
+            }
+        }
+    }
+    let [r1, r2] = sides;
+    kind.map(|k| (k, r1, r2))
+}
+
+/// Starts the scene quest `quest` the way the game would with its actors
+/// in place: with the story manager event its aliases ask for, the first
+/// pair of the actors its conditions name that works. False when none
+/// does.
+fn start_scene_quest(
+    g: &mut Game,
+    quest: GlobalFormId,
+    actors: &HashMap<GlobalFormId, Vec<GlobalFormId>>,
+) -> bool {
+    match event_actors(g, quest, actors) {
+        None => g.rt.start_quest(quest),
+        Some((kind, r1, r2)) => {
+            for &a in &r1 {
+                for &b in &r2 {
+                    let mut e = sky_runtime::story::StoryEvent::new(kind);
+                    e.refs = [Some(a), Some(b)];
+                    e.locations[0] = g.rt.reference_info(a).and_then(|i| i.editor_location);
+                    if g.rt.start_quest_with_event(quest, &e) {
+                        return true;
+                    }
+                }
+            }
+            false
+        }
+    }
+}
+
+/// Plays the scenes of a started quest: lines take no time, packages
+/// arrive at once. Whether a scene began, and whether every one that
+/// began ended.
+fn play_scenes(g: &mut Game, scenes: &[GlobalFormId]) -> (bool, bool) {
+    let mut began = false;
+    g.rt.run_ops(200_000);
+    for _ in 0..400 {
+        let playing = scenes.iter().any(|s| g.rt.scene_playing(*s));
+        began |= playing;
+        if !playing {
+            break;
+        }
+        g.rt.advance_time(Duration::from_millis(500), false, 0.0);
+        g.rt.run_ops(200_000);
+        for s in g.rt.take_say_requests() {
+            g.rt.say_finished(s.id);
+        }
+        for (actor, _) in g.rt.scene_packages() {
+            g.rt.scene_package_arrived(actor);
+        }
+    }
+    let ended = began && !scenes.iter().any(|s| g.rt.scene_playing(*s));
+    (began, ended)
+}
+
+/// Whiterun and Riverwood scene quests, before and after the story
+/// manager: how many start on a new game and how many of their scenes
+/// play out. Run with `--ignored --nocapture`.
+///
+/// Before: without an event the aliases "from an event" never filled, so
+/// only the quests without one started. After: a quest starts with the
+/// actors its conditions name, unless another running quest has them
+/// reserved (the early main quest reserves the people of Riverwood, as
+/// the original does); with those reservations lifted nearly all start.
+#[test]
+#[ignore = "needs SKYRIM_DATA"]
+fn whiterun_and_riverwood_scene_quests_start_and_their_scenes_play() {
+    let Some(mut g) = new_game() else { return };
+    let quests = town_scene_quests(&g);
+    let actors = placed_actors(&g);
+    assert!(quests.len() >= 80, "{} quests", quests.len());
+
+    // Before: started on their own, with no event.
+    let mut before = 0;
+    for (quest, _, _) in &quests {
+        if g.rt.start_quest(*quest) {
+            before += 1;
+            g.rt.stop_quest(*quest);
+        }
+    }
+
+    let run = |g: &mut Game, which: &[&(GlobalFormId, String, Vec<GlobalFormId>)]| {
+        let (mut started, mut began, mut ended) = (0, 0, 0);
+        let mut failed = Vec::new();
+        for (quest, edid, scenes) in which {
+            if !start_scene_quest(g, *quest, &actors) {
+                failed.push((*quest, edid.clone(), scenes.clone()));
+                continue;
+            }
+            started += 1;
+            let (b, e) = play_scenes(g, scenes);
+            began += usize::from(b);
+            ended += usize::from(e);
+            g.rt.stop_quest(*quest);
+        }
+        (started, began, ended, failed)
+    };
+    let all: Vec<_> = quests.iter().collect();
+    let (started, began, ended, failed) = run(&mut g, &all);
+    eprintln!(
+        "scene quests of Whiterun and Riverwood: {}\n  before: {before} start\n  after: {started} start, {began} of those begin a scene, {ended} of the scenes play to their end\n  blocked: {:?}",
+        quests.len(),
+        failed.iter().map(|f| f.1.as_str()).collect::<Vec<_>>()
+    );
+
+    // The reservations of the early main quest and the others that hold
+    // the actors lifted: the rest start.
+    for q in [
+        "MQReserved",
+        "CWReservations",
+        "MS13",
+        "MQ103",
+        "DA08",
+        "MQ00",
+    ] {
+        if let Some(id) = g
+            .world
+            .ids_with_signature(*b"QUST")
+            .into_iter()
+            .find(|id| g.edid(*id) == q)
+        {
+            g.rt.stop_quest(id);
+        }
+    }
+    let again: Vec<_> = failed.iter().collect();
+    let (more, more_began, more_ended, still) =
+        run(&mut g, &again.iter().map(|f| &**f).collect::<Vec<_>>());
+    eprintln!(
+        "  with the reservations lifted: {more} more start, {more_began} begin a scene, {more_ended} play to their end; still blocked: {:?}",
+        still.iter().map(|f| f.1.as_str()).collect::<Vec<_>>()
+    );
+    let (total, total_began, total_ended) =
+        (started + more, began + more_began, ended + more_ended);
+    eprintln!(
+        "  in all: {total} of {} start, {total_began} begin a scene, {total_ended} play to the end",
+        quests.len()
+    );
+
+    assert!(before <= 12, "{before} started without an event");
+    assert!(started >= 55, "{started} of {} started", quests.len());
+    assert!(
+        total >= quests.len() - 10,
+        "{total} of {}: {still:?}",
+        quests.len()
+    );
+    // Scenes whose flags say neither "begin on quest start" nor anything
+    // else the repo knows (flag 0x4, a third of them) wait for a starter
+    // that is not yet understood (follow-up of #234); the rest play.
+    assert!(
+        total_began * 10 >= total * 5,
+        "{total_began} of {total} began a scene"
+    );
+    assert!(
+        total_ended * 10 >= total_began * 9,
+        "{total_ended} of {total_began} scenes ended"
+    );
+}
+
+/// The tree end to end: two actors of the Bannered Mare talking start a
+/// scene quest of its node, and a pair that nothing wants starts none.
+#[test]
+#[ignore = "needs SKYRIM_DATA"]
+fn two_actors_talking_in_the_bannered_mare_start_a_scene() {
+    let Some(mut g) = new_game() else { return };
+    let (hulda, mikael) = (g.actor("Hulda"), g.actor("Mikael"));
+    let mut e = sky_runtime::story::StoryEvent::new(sky_runtime::story::EVENT_ACTOR_DIALOGUE);
+    e.refs = [Some(hulda), Some(mikael)];
+    e.locations[0] = g.rt.reference_info(hulda).and_then(|i| i.editor_location);
+    assert!(e.locations[0].is_some(), "Hulda has a location");
+    let mut ran = Vec::new();
+    for _ in 0..40 {
+        for q in g.rt.send_story_event(e.clone()) {
+            ran.push(g.edid(q));
+            g.rt.stop_quest(q);
+        }
+    }
+    eprintln!("quests the pair started in 40 events: {ran:?}");
+    assert!(!ran.is_empty(), "the Whiterun node starts a scene quest");
+    assert!(
+        ran.iter()
+            .all(|q| q.starts_with("Dialogue") || q.contains("Scene")),
+        "{ran:?}"
+    );
+    // Alvor and Hulda (Riverwood and Whiterun) do not match any scene quest
+    // of Whiterun; nothing of that node starts.
+    let alvor = g.actor("Alvor");
+    let mut far = e.clone();
+    far.refs = [Some(alvor), Some(hulda)];
+    far.locations[0] = g.rt.reference_info(alvor).and_then(|i| i.editor_location);
+    for q in g.rt.send_story_event(far) {
+        let n = g.edid(q);
+        assert!(!n.contains("BanneredMare"), "{n}");
+        g.rt.stop_quest(q);
+    }
+}

@@ -256,7 +256,10 @@ impl World<'_> {
 
     /// Persistent references of `world`, by the grid cell their (winning)
     /// position falls in. Built once per worldspace.
-    fn persistent_by_grid(&self, world: GlobalFormId) -> &HashMap<(i32, i32), Vec<GlobalFormId>> {
+    pub(crate) fn persistent_by_grid(
+        &self,
+        world: GlobalFormId,
+    ) -> &HashMap<(i32, i32), Vec<GlobalFormId>> {
         static EMPTY: std::sync::OnceLock<HashMap<(i32, i32), Vec<GlobalFormId>>> =
             std::sync::OnceLock::new();
         let Some(p) = self.persistent.get(&world) else {
@@ -264,11 +267,25 @@ impl World<'_> {
         };
         p.by_grid.get_or_init(|| {
             let mut out: HashMap<(i32, i32), Vec<GlobalFormId>> = HashMap::new();
+            // A reference a later plugin moved into a cell of its own stands
+            // there, not here: only those whose winner is in a persistent
+            // group are listed, so no cell lists one twice.
+            let Ok(mut spans) = self.persistent_spans(world) else {
+                return out;
+            };
+            spans.sort_unstable();
             for &cell in &p.cells {
                 let Ok((refs, _)) = self.gather_refs(self.cell_children(cell)) else {
                     continue;
                 };
                 for id in refs {
+                    if !self
+                        .records
+                        .get(&id)
+                        .is_some_and(|&l| crate::scene::in_spans(&spans, l))
+                    {
+                        continue;
+                    }
                     let Some(Ok(rec)) = self.record(id) else {
                         continue;
                     };

@@ -724,6 +724,7 @@ pub const IMPLEMENTED: &[(&str, &str)] = &[
     ("Quest", "FailAllObjectives"),
     ("Quest", "UpdateCurrentInstanceGlobal"),
     ("Keyword", "SendStoryEvent"),
+    ("Keyword", "SendStoryEventAndWait"),
     ("Form", "RegisterForSleep"),
     ("Form", "RegisterForTrackedStatsEvent"),
     ("Alias", "RegisterForSleep"),

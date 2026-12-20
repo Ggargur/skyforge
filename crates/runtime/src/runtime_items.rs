@@ -205,17 +205,6 @@ impl Runtime {
         lock(&self.shared).give_reference(r, owner)
     }
 
-    /// The player slept in the bed `r`: the trespass crime when it is
-    /// someone else's and `witnesses` saw it
-    /// (`State::trespass_on`).
-    pub fn trespass_on(
-        &mut self,
-        r: GlobalFormId,
-        witnesses: &[GlobalFormId],
-    ) -> Option<(GlobalFormId, u32)> {
-        lock(&self.shared).trespass_on(r, witnesses)
-    }
-
     /// The base object of the reference `r`.
     pub fn base_of(&self, r: GlobalFormId) -> Option<GlobalFormId> {
         lock(&self.shared).reference(r).and_then(|s| s.base)

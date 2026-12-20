@@ -62,11 +62,11 @@ movie shows "Level up" and plays the sound itself.
 
 `statsmenu.swf` shows the ring of skills, the player's bottom bar and
 the description card. The movie draws none of the constellation: the
-game draws it in 3D behind the menu. Here the stars and their lines are
-drawn into the movie with the drawing API, flat. The perk names are the
-movie's own (`PerkNamesA`, `UpdatePerkText`). In the game the menu is
-under the tween menu's "Skills" (**Tab**, [below](#the-tween-menu)) and
-also opens directly with **K** ("Quick Stats").
+game draws it in 3D behind the menu, and so does this one
+([below](#the-3d-constellation)). The perk names are the movie's own
+(`PerkNamesA`, `UpdatePerkText`). In the game the menu is under the tween
+menu's "Skills" (**Tab**, [below](#the-tween-menu)) and also opens
+directly with **K** ("Quick Stats").
 
 - Left and right turn the ring. Up or Enter opens the faced skill's tree.
 - In a tree, the arrows move to the nearest star that way and Enter
@@ -77,8 +77,60 @@ also opens directly with **K** ("Quick Stats").
   (`GetBaseActorValue Smithing >= 30`, the rank before it). The card
   shows the skill level needed.
 
+- The mouse: on the ring a click on another skill's name turns to it and
+  a click on the faced one's opens its tree. In a tree the pointer over a
+  star selects it, a click on a star takes its perk and a click on the
+  skill's name leaves the tree. A click is a press and a release in the
+  same place. The movie itself answers the mouse with nothing to the game
+  (tried over the whole ring), so these rules are the menu's own
+  (`sky_ui::stats_menu`; the names' places are the movie's layout, 67%
+  down the window and 230, then 140, of 1280 stage pixels apart).
+  `TODO(unverified)`: whether the original selects by hover or by click
+  and asks before a perk is taken; the wheel is not read.
+
 Smoke runs use `--skills-at FRAME`, `--player-xp XP` (a level-up then
 waits) and `--player-level N`, with `--ui-key-at` for the keys.
+
+### The 3D constellation
+
+`sky_game::constellation` draws what the movie leaves out, from the
+masters' own meshes, in a scene of its own with the world left out
+(`Renderer::set_world_hidden`: no sky, landscape, grass, rain or water; the
+frame's plan is the sky scene's alone):
+
+- `Interface\INTPerkSkydome.nif`: the nested star and nebula domes (the
+  blended effect shapes, with their `INTStarsTile` and `INTfullNebula`
+  textures and `GradNebulas` gradients) and the eighteen constellation
+  images (`cImage00`..`17`, `INTConstellationImages.dds`) on a ring of
+  eighteen slots (`Point00`..`17`, 99.34 units from the middle, 20
+  degrees apart, clockwise from +Y).
+- `Interface\INTPerkStars01.nif` (a perk star: a billboarded flare and
+  two glows) and `Interface\INTPerkLine01.nif` (the beam between two
+  stars) for the tree, drawn in a second scene over the dome: the blended
+  domes would sort nearer than the stars.
+
+The camera stands in the middle of the ring and looks out at the faced
+skill's slot. Turning to another skill swings it round by the shorter way,
+easing out (`1 - exp(-9 dt)` of what is left each frame); opening a tree
+moves it 30 units toward the constellation. The tree's stars hang 40
+units in front of the camera at the places the menu puts the perks'
+names, so that the movie's names sit on their stars for any window shape;
+a taken perk's star is bigger than an open one's and that bigger than a
+locked one's, the selected one half again, and a beam leaving a taken
+perk is wider. Without the models in the data the movie draws its flat
+stars as before.
+
+The slot of each skill's image is read off the image (the axe is
+Two-Handed, the round shield Block, the bow Archery, the hand
+Pickpocket, the two faces Speech, the flames Destruction) and the
+schools' runs of six (`constellation::SLOT_OF`). `TODO(unverified)`: that
+table (the ring's order in the movie, the one the names stand in, is not
+the sky's, so the camera may swing more than one slot between
+neighbouring names), the camera's height, field of view, approach and
+easing, the stars' size and depth, and the colours of a taken or open
+star (the model has none to set). The tree's real coordinates in the
+sky are not in the public sources (the `AVIF` gives a grid cell and an
+offset, here fitted to the window like the names).
 
 ### Legendary skills
 
@@ -133,8 +185,11 @@ Gold goes to no one: the trainer's own gold does not grow (#235).
 to the left, Items to the right and Map below, with the level and its
 meter and the date over a bar below. The arrows pick an entry and Enter
 opens it; Escape or Tab close the menu. Skills and Items open their menus
-over it (it stands hidden and shows again when they close). Magic and Map
-are not done: choosing them leaves the menu up. The date counts from the
+over it (it stands hidden and shows again when they close). The magic
+menu and the map are not done: Magic opens the inventory, the closest
+menu there is (the magic menu is an `ItemMenu` like it, listing the
+player's spells), and Map says "The map is not available." and leaves
+the menu up (#200). The date counts from the
 start the `GameDay`, `GameMonth` and `GameYear` globals name (the 17th
 of Last Seed, 4E 201 in Skyrim.esm; `TODO(unverified)`: its weekday
 Morndas and the text's order).
@@ -201,8 +256,18 @@ cell assembled when it is due resets then, before its actors are made:
   reset.
 
 A cell the player never left, or is in, does not reset. A cell shown
-when the game is saved counts as left at the save. References in a
-worldspace's persistent cell never reset (#224).
+when the game is saved counts as left at the save.
+
+A persistent reference resets with the cell it stands in. Those in an
+interior's persistent group are part of that cell's references already.
+A worldspace's persistent cell is never assembled, so its references
+stand in the grid cell their record's position falls in (the one that
+loads them with it): that cell's reset takes them along, their zone is
+that cell's (or their own `XEZN`), and they count when deciding whether
+the cell is cleared. One that stands where no plugin defines a cell has no
+cell to reset it. `TODO(unverified)`: the original's rule for where a
+persistent reference belongs for resets and zones; no public source found
+(the Creation Kit wiki's "Cell Reset" page could not be read).
 
 What else comes back, for the references of the cell the runtime has
 seen (`sky_runtime::cell_resets`; the world lists the cell's references
@@ -220,7 +285,11 @@ left alone):
   that "Use Base Data" covers them; the vanilla bandits, draugr and
   skeevers respawn read so).
 - A living actor that levels anew rolls its inventory again at the new
-  level (`TODO(unverified)`: that the original does it for the living).
+  level (`TODO(unverified)`: that the original does it for the living),
+  unless it is out of the cell its record places it in (a follower away
+  from home). One the AI walked out and back, or moved to the cell it
+  stands in, is not out of it; for a persistent actor of a worldspace
+  the cell it stands in counts as well as the persistent cell.
 - A container with the Respawn flag (`CONT` `DATA` 0x02) that was filled
   empties and rolls its contents again, at the player's level and with a
   new seed; one without the flag keeps what the player left in it.
@@ -252,11 +321,11 @@ the player's Smithing skill and perks (Fine to Legendary), per hand; see
 Tracked on #200:
 
 - The tween menu's Magic and Map entries (those menus are not done).
-- What a cell reset leaves out (#224): references in a worldspace's
-  persistent cell, and the open rules for resetting a zone, for a cleared
-  location and for where the level modifier applies.
-- The 3D constellation, the skills menu's mouse, the sky's camera, and
-  the perk star textures.
+- What a cell reset leaves out (#224, #228): the open rules for
+  resetting a zone, for a cleared location, for where the level modifier
+  applies and for where a persistent reference belongs.
+- The tree's own coordinates in the sky and the sky's skill order for
+  the constellation's camera (see the 3D constellation above).
 - Experience for Alteration, Illusion and Conjuration spells with no
   target is given like any other spell; UESP notes some exceptions
   (`TODO(unverified)` in `sky_runtime::magic`).

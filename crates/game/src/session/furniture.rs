@@ -60,24 +60,31 @@ impl<A: AudioOut> Session<A> {
             };
             match ai.driver.player_take_seat(me, target, feet) {
                 Some(seat) => {
-                    eprintln!(
-                        "furniture {:08x}: the player takes marker {} ({:?})",
-                        target.0, seat.seat.marker, seat.pose
-                    );
-                    // Someone's bed: trespass when it is seen.
-                    if let Some(rt) = self.scripts.as_mut().and_then(|s| s.host.runtime_mut()) {
-                        let seen = ai.witnesses(rt);
-                        if let Some((faction, gold)) =
-                            crate::player_furniture::bed_crime(rt, target, &seat, &seen)
-                        {
-                            eprintln!(
-                                "furniture {:08x}: trespass in someone's bed, {gold} gold with {:08x}",
-                                target.0, faction.0
-                            );
+                    // Someone's bed: refused, with the game's line.
+                    let refused = self
+                        .scripts
+                        .as_mut()
+                        .and_then(|s| s.host.runtime_mut())
+                        .is_some_and(|rt| crate::player_furniture::bed_refused(rt, target, &seat));
+                    if refused {
+                        ai.driver.player_leave_seat(me);
+                        let text = crate::player_furniture::owned_bed_text(
+                            &self.world,
+                            self.names.as_ref(),
+                        );
+                        eprintln!("furniture {:08x}: refused, {text}", target.0);
+                        match self.ui.as_mut() {
+                            Some(ui) => ui.notify(&text),
+                            None => eprintln!("notification: {text}"),
                         }
+                    } else {
+                        eprintln!(
+                            "furniture {:08x}: the player takes marker {} ({:?})",
+                            target.0, seat.seat.marker, seat.pose
+                        );
+                        self.furniture.seated = Some(seat);
+                        self.furniture.getting_up = false;
                     }
-                    self.furniture.seated = Some(seat);
-                    self.furniture.getting_up = false;
                 }
                 None if wait > 0 => self.furniture.sit_request = Some((target, wait - 1)),
                 None => eprintln!("furniture {:08x}: no free marker", target.0),

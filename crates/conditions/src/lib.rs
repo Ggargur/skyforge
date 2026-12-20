@@ -44,7 +44,7 @@
 //!   `GetRandomPercent` is not rolled for skipped conditions and unknown
 //!   functions in them are not counted.
 //! - A function of the subject run on nothing (no subject, an empty
-//!   alias, package or event data) gives 0; `GetFactionRank` gives -1.
+//!   alias, package or event data member) gives 0; `GetFactionRank` gives -1.
 //! - An unused operator code (6, 7) makes the condition fail.
 //! - `GetIsID` is true when the subject is the form or its base object
 //!   is. `GetFactionRank` is -1 for a non-member.

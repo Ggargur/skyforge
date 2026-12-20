@@ -12,8 +12,9 @@
 //! seated (a woodchopping block's `ResourceFurnitureScript` registers for
 //! the player's `AddToInventory`, which the chopping clip raises).
 //!
-//! Lying down on a bed that is someone else's is trespassing
-//! ([`bed_crime`]); sitting on someone's chair is not.
+//! A bed that is someone else's is refused ([`bed_refused`]): the HUD
+//! says `sNoSleepInOwnedBed` and the player does not lie down. No crime
+//! is added; a chair someone owns is sat on freely.
 //!
 //! Unverified: the game walks the player to the entry point first and
 //! plays the enter from there; here it goes onto the marker at once and
@@ -111,22 +112,33 @@ impl PlayerFurniture {
     }
 }
 
-/// The crime of taking `seat` of the furniture reference `furniture`:
-/// trespass against the owner of a bed that is not the player's (or a
-/// faction it is not in, at the rank), seen by `witnesses` (UESP
-/// "Skyrim:Crime"). The faction and the gold added. A bed rented from an
+/// What the HUD says when the player is refused a bed someone else owns:
+/// the vanilla `sNoSleepInOwnedBed`.
+pub const OWNED_BED_TEXT: &str = "You cannot sleep in an owned bed.";
+
+/// The text of [`OWNED_BED_TEXT`] in the load order (its own
+/// `sNoSleepInOwnedBed`, else the vanilla English).
+pub fn owned_bed_text(world: &sky_world::World<'_>, names: Option<&crate::names::Names>) -> String {
+    names
+        .and_then(|n| n.setting_texts(world, &["sNoSleepInOwnedBed"]).pop())
+        .flatten()
+        .filter(|t| !t.is_empty())
+        .unwrap_or_else(|| OWNED_BED_TEXT.to_owned())
+}
+
+/// Whether the game refuses `seat` of the furniture reference
+/// `furniture`: a bed (a sleep marker) that is someone else's, or a
+/// faction's the player is not in at the rank. A bed rented from an
 /// innkeeper is the player's: the rental script gives it
-/// (`SetActorOwner`).
-pub fn bed_crime(
-    rt: &mut Runtime,
-    furniture: GlobalFormId,
-    seat: &PlayerSeat,
-    witnesses: &[GlobalFormId],
-) -> Option<(GlobalFormId, u32)> {
+/// (`SetActorOwner`). Taking a bed adds no bounty: the player is only
+/// told off (`sNoSleepInOwnedBed`), as in the game (UESP's trespass
+/// crime is for rooms behind a locked door, not for beds).
+pub fn bed_refused(rt: &mut Runtime, furniture: GlobalFormId, seat: &PlayerSeat) -> bool {
     if seat.marker.kind != MarkerUse::Sleep {
-        return None;
+        return false;
     }
-    rt.trespass_on(furniture, witnesses)
+    let me = rt.player();
+    rt.stolen_from(furniture, me).is_some()
 }
 
 /// Whether the player gets up: it moves, jumps or activates again.

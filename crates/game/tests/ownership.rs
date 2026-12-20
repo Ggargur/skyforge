@@ -1,8 +1,7 @@
-//! Owned things in the player's hands: sleeping in someone else's bed is
-//! trespassing when seen (and not in a bed the player rents or owns,
-//! nor sitting on a chair). Over `sky_world::item_fixture` (an NPC owns
-//! the room's sword, which stands for a bed here) and the crime faction
-//! of `perk_fixture`.
+//! Owned things in the player's hands: someone else's bed is refused (not
+//! one the player rents or owns, nor a chair). Over
+//! `sky_world::item_fixture` (an NPC owns the room's sword, which stands
+//! for a bed here) and the crime faction of `perk_fixture`.
 
 use std::sync::Arc;
 
@@ -10,7 +9,7 @@ use glam::Vec3;
 use sky_ai::furniture::{Furniture, Marker, MarkerUse, Side};
 use sky_game::boot::GameLog;
 use sky_game::names::Names;
-use sky_game::player_furniture::{PlayerSeat, bed_crime};
+use sky_game::player_furniture::{PlayerSeat, bed_refused, owned_bed_text};
 use sky_loadorder::GlobalFormId;
 use sky_papyrus::MemorySource;
 use sky_runtime::Runtime;
@@ -54,33 +53,46 @@ fn seat(r: u32, kind: MarkerUse) -> PlayerSeat {
 }
 
 #[test]
-fn lying_on_someone_elses_bed_in_view_is_trespassing() {
+fn someone_elses_bed_is_refused_but_their_chair_is_not() {
     let mut rt = booted();
-    let witness = [iid(ROOM_NPC)];
     let bed = seat(ROOM_SWORD, MarkerUse::Sleep);
+    assert!(bed_refused(&mut rt, iid(ROOM_SWORD), &bed));
+    // No bounty: the game only tells the player off.
     assert_eq!(
-        bed_crime(&mut rt, iid(ROOM_SWORD), &bed, &[]),
-        None,
-        "unseen"
+        rt.crime_gold(GlobalFormId::new(1, px::CRIME_FACTION))
+            .total(),
+        0
     );
-    let crime = bed_crime(&mut rt, iid(ROOM_SWORD), &bed, &witness);
-    assert_eq!(crime, Some((GlobalFormId::new(1, px::CRIME_FACTION), 5)));
-    // A free bed, or sitting on the owner's chair: no crime.
+    // A free bed, or sitting on the owner's chair: no refusal.
     let free = seat(ROOM_POTION, MarkerUse::Sleep);
-    assert_eq!(bed_crime(&mut rt, iid(ROOM_POTION), &free, &witness), None);
+    assert!(!bed_refused(&mut rt, iid(ROOM_POTION), &free));
     let chair = seat(ROOM_SWORD, MarkerUse::Sit);
-    assert_eq!(bed_crime(&mut rt, iid(ROOM_SWORD), &chair, &witness), None);
+    assert!(!bed_refused(&mut rt, iid(ROOM_SWORD), &chair));
 }
 
 #[test]
 fn a_rented_bed_is_the_players() {
     let mut rt = booted();
-    let witness = [iid(ROOM_NPC)];
     let bed = seat(ROOM_SWORD, MarkerUse::Sleep);
     // The rental script gives the bed to the player's base.
     let base = sky_runtime::player_base(rt.world().load_order());
     rt.give_reference(iid(ROOM_SWORD), Some(base));
-    assert_eq!(bed_crime(&mut rt, iid(ROOM_SWORD), &bed, &witness), None);
+    assert!(!bed_refused(&mut rt, iid(ROOM_SWORD), &bed));
+}
+
+#[test]
+fn the_refusal_reads_the_games_setting_else_the_vanilla_text() {
+    let w = world();
+    // The fixture sets no `sNoSleepInOwnedBed`.
+    assert_eq!(
+        owned_bed_text(&w, None),
+        "You cannot sleep in an owned bed."
+    );
+    let names = Names::default();
+    assert_eq!(
+        owned_bed_text(&w, Some(&names)),
+        "You cannot sleep in an owned bed."
+    );
 }
 
 #[test]
