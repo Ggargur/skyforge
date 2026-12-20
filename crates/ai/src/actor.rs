@@ -247,6 +247,9 @@ pub struct ActorMemory {
     pub rng: u64,
     /// Seconds to the next package evaluation.
     pub evaluate_in: f32,
+    /// The side it enters the marker its procedure holds or heads for
+    /// from (None: the marker's default, or no marker).
+    pub side: Option<crate::furniture::Side>,
 }
 
 /// Counters of one actor.
@@ -286,6 +289,8 @@ pub struct AiActor {
     memory: Option<ActorMemory>,
     /// The reference the package names as its place or target.
     place_ref: Option<GlobalFormId>,
+    /// The reference the package names as its target.
+    target_ref: Option<GlobalFormId>,
     /// How far around the centre furniture is looked for.
     area: f32,
     /// A walk the game asked for ([`Ai::detour`]), over the procedure.
@@ -496,6 +501,11 @@ impl Ai {
                     yaw: a.yaw,
                     rng: a.rng.state(),
                     evaluate_in: a.evaluate_in,
+                    side: a
+                        .procedure
+                        .as_ref()
+                        .and_then(Procedure::seat)
+                        .and_then(|s| self.furniture.side(s)),
                 })
             })
             .chain(
@@ -565,6 +575,7 @@ impl Ai {
             seed: 0,
             memory,
             place_ref: None,
+            target_ref: None,
             area: MIN_AREA,
             detour: None,
             combat: None,
@@ -1035,8 +1046,12 @@ fn resume(a: &mut AiActor, m: &ActorMemory, furniture: &mut FurnitureSet) {
     if m.evaluate_in.is_finite() && m.evaluate_in > 0.0 {
         a.evaluate_in = m.evaluate_in;
     }
-    if let Some(seat) = m.procedure.seat() {
-        furniture.reserve(seat, a.reference);
+    if let Some(seat) = m.procedure.seat()
+        && furniture.reserve(seat, a.reference)
+        && let Some(side) = m.side
+    {
+        // A side the marker does not allow (another build's data) is left.
+        furniture.set_side(seat, a.reference, side);
     }
 }
 
@@ -1118,6 +1133,7 @@ fn tick_actor(
                 });
                 a.centre = resolve_location(a, &choice, host);
                 a.place_ref = place_reference(a, &choice, host);
+                a.target_ref = target_reference(a, &choice, host);
                 a.area = match choice.location.map(|l| l.place) {
                     Some(Location::InCell(_)) => IN_CELL_AREA,
                     _ => choice.location.map_or(0.0, |l| l.radius).max(MIN_AREA),
@@ -1145,6 +1161,7 @@ fn tick_actor(
             area: a.area,
             target: a.target,
             place_ref: a.place_ref,
+            target_ref: a.target_ref,
             gait,
             allow,
             // A detour's walk is not the procedure's.
@@ -1175,9 +1192,13 @@ fn tick_actor(
         && order != Order::Use(seat)
     {
         a.using = None;
-        a.pose = None;
+        // Out where it came in: the side it held the pose from.
+        let side = a.pose.take().map(|p| p.1);
         if let Some(m) = furniture.marker(seat) {
-            a.body = Body::Kinematic(m.entry);
+            a.body = Body::Kinematic(
+                side.filter(|s| m.allows(*s))
+                    .map_or(m.entry, |s| m.entry_for(s)),
+            );
         }
     }
     let feet = a.feet();
@@ -1206,7 +1227,8 @@ fn tick_actor(
                 a.yaw = m.yaw;
                 a.using = Some(seat);
                 let bedroll = furniture.get(seat.furniture).is_some_and(|f| f.bedroll);
-                a.pose = Some((m.kind, m.side, bedroll));
+                let side = furniture.side(seat).unwrap_or(m.side);
+                a.pose = Some((m.kind, side, bedroll));
             }
             a.blend.update(0.0, dt);
             return;
@@ -1508,6 +1530,15 @@ fn place_reference(a: &AiActor, c: &Choice, host: &mut dyn AiHost) -> Option<Glo
         Target::LinkedReference(kw) => host.linked_reference(a.reference, kw),
         _ => None,
     })
+}
+
+/// The reference a package's choice names as its target.
+fn target_reference(a: &AiActor, c: &Choice, host: &mut dyn AiHost) -> Option<GlobalFormId> {
+    match c.target? {
+        Target::Reference(r) => Some(r),
+        Target::LinkedReference(kw) => host.linked_reference(a.reference, kw),
+        _ => None,
+    }
 }
 
 fn resolve_location(a: &AiActor, p: &Choice, host: &mut dyn AiHost) -> Option<Vec3> {
