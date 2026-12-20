@@ -96,7 +96,7 @@ every tick (`AiDriver::tell_furniture`): an actor on a marker (and the
 player) has its marker's type and the side it entered from and reads
 `GetSitting` 3 on a chair or lean marker, `GetSleeping` 3 on a bed; one on
 none reads 0. `GetSitting` 2 and 4 (getting in and out) are not told: the
-AI snaps the actor to the marker and the animator plays the clips (#147).
+AI snaps the actor to the marker and the animator plays the clips (#256).
 
 In the Bannered Mare this picks:
 
@@ -221,8 +221,9 @@ Packages that lock doors at their start or end, hours (shops closing,
 trespass at night), and NPCs that honour who owns a bed or a chair. Door
 swinging is in [Load doors](load-doors.md#door-swing) and the player's side
 of ownership in [Items](items.md#theft). Furniture and navigation follow-ups
-(keys for locked doors, saving the doors actors hold open, enter and exit
-root motion, the stair controller) are in #147.
+(keys for locked doors, saving the doors actors hold open, how far a sleeper
+looks for a bed, enter and exit root motion, the stair controller) are in
+#256.
 
 ## Tests
 
