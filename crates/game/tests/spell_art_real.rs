@@ -241,3 +241,84 @@ fn every_addon_node_model_loads_and_firebolt_lands_on_one() {
         "the addon has particles"
     );
 }
+
+/// The addon models of every effect shader and the art and shader of
+/// every enchantment resolve through the records, and their models load
+/// as the scene loads them; enchanted weapons on the ground have art.
+#[test]
+#[ignore = "needs SKYRIM_DATA"]
+fn shader_addons_and_enchantment_art_resolve_and_load() {
+    let (world, vfs) = open();
+    let mut art = sky_game::spell_art::SpellArt::default();
+    // Addon models of the effect shaders.
+    let mut models: BTreeMap<String, String> = BTreeMap::new();
+    let mut with_addons = 0;
+    for id in world.ids_with_signature(*b"EFSH") {
+        let Some(def) = art.addons(&world, id) else {
+            continue;
+        };
+        with_addons += 1;
+        for (m, pct) in &def.models {
+            assert!(*pct <= 100, "{id:?}");
+            models.insert(m.clone(), format!("addon of {id:?}"));
+        }
+        // The curves are numbers over the whole life.
+        for (t, left) in [(0.0, None), (0.5, Some(0.2)), (9.0, Some(0.0))] {
+            let (s, f) = (
+                sky_game::spell_art::addon_scale(&def, t, left),
+                sky_game::spell_art::addon_fade(&def, t, left),
+            );
+            assert!(s.is_finite() && s >= 0.0, "{id:?} scale {s}");
+            assert!((0.0..=1.0).contains(&f), "{id:?} fade {f}");
+        }
+    }
+    let addon_models = models.len();
+    let (loaded, _, _, problems) = load_all(&vfs, &models);
+    println!("{with_addons} shaders with addons, {addon_models} models, {loaded} loaded");
+    for p in &problems {
+        println!("  {p}");
+    }
+    assert!(with_addons >= 3, "Ice Form's shaders and the tentacle's");
+    assert!(problems.is_empty(), "{} addon problems", problems.len());
+
+    // The art and shader of the enchantments.
+    let mut arts: BTreeMap<String, String> = BTreeMap::new();
+    let (mut enchants, mut with_art, mut with_shader) = (0, 0, 0);
+    for id in world.ids_with_signature(*b"ENCH") {
+        enchants += 1;
+        let (shader, art_id) = art.enchant_forms(&world, id);
+        let look = art.enchant_look(&world, shader, art_id);
+        if let Some(model) = look.art {
+            with_art += 1;
+            arts.insert(model, format!("enchant art of {id:?}"));
+        }
+        with_shader += usize::from(look.shader.is_some());
+    }
+    let (loaded, animated, particles, problems) = load_all(&vfs, &arts);
+    println!(
+        "{enchants} enchantments: {with_art} with art ({} models: {loaded} loaded, \
+         {animated} with sequences, {particles} with particles), {with_shader} with a shader",
+        arts.len()
+    );
+    for p in &problems {
+        println!("  {p}");
+    }
+    assert!(enchants > 200, "{enchants}");
+    assert!(with_art > 20, "{with_art}");
+    assert!(with_shader > 100, "{with_shader}");
+    assert!(
+        problems.is_empty(),
+        "{} enchant art problems",
+        problems.len()
+    );
+    assert!(particles >= 1, "enchant art plays particles: {particles}");
+
+    // Weapons on the ground: those with an enchantment that has art.
+    let ground = world
+        .ids_with_signature(*b"WEAP")
+        .into_iter()
+        .filter(|id| art.ground_art(&world, *id).is_some())
+        .count();
+    println!("{ground} weapon bases play enchant art on the ground");
+    assert!(ground > 10, "{ground}");
+}

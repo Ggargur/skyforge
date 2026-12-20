@@ -68,7 +68,10 @@ mod lod;
 mod terrain;
 #[path = "scene_water.rs"]
 mod water;
-pub use effects::{MAX_EFFECTS, MAX_PLACED_EFFECTS, PLACED_EFFECT_DISTANCE};
+pub use effects::{
+    MAX_ADDON_MODELS, MAX_ADDON_SETS, MAX_EFFECTS, MAX_MODEL_MEMBRANES, MAX_PLACED_EFFECTS,
+    PLACED_EFFECT_DISTANCE, SkinAddons,
+};
 pub use grass::GRASS_UPLOADS_PER_UPDATE;
 pub use lod::LOD_UPLOADS_PER_UPDATE;
 
@@ -543,6 +546,9 @@ struct Placed {
     variant: Option<Arc<str>>,
     /// Water type ([`Instance::water`]).
     water: Option<u64>,
+    /// A model played as an effect at the instance
+    /// ([`crate::AlternateTextures::attach`]).
+    attach: Option<Arc<str>>,
     /// Never reused in a scene: names the instance's effect
     /// ([`effects::placed_effect_id`]).
     uid: u64,
@@ -854,6 +860,14 @@ impl Scene {
                 continue;
             }
             self.models.request(&key);
+            let attach = inst
+                .alternate
+                .as_ref()
+                .and_then(|a| a.attach.as_deref())
+                .map(|m| Arc::<str>::from(normalize_path(m)));
+            if let Some(m) = &attach {
+                self.models.request(m);
+            }
             let variant = inst.alternate.filter(|a| !a.sets.is_empty()).map(|a| {
                 let v: Arc<str> = Arc::from(a.variant_key(&key));
                 self.instance_variants
@@ -872,6 +886,7 @@ impl Scene {
                 emittance: inst.emittance,
                 variant,
                 water: inst.water,
+                attach,
                 uid,
                 door: None,
             });
@@ -2607,6 +2622,7 @@ mod tests {
                     textures,
                     no_specular: false,
                 }],
+                ..Default::default()
             })
         };
         let at = |x: f32, a: Option<Arc<AlternateTextures>>| Instance {

@@ -13,12 +13,16 @@ use glam::{Mat4, Vec3};
 
 use super::ResidentShape;
 use super::Scene;
+
+#[path = "scene_shaded.rs"]
+mod shaded;
 use crate::batch::{DrawItem, MaterialId, ParticleDraw, ParticleFrame, SkinnedItem};
 use crate::effect_model::EffectGraph;
 use crate::gpu::Renderer;
 use crate::material::Material;
 use crate::particles::ParticleSim;
 use crate::skin_particles::{Bound, SkinFx, SkinHost, SkinParticles};
+pub use shaded::{MAX_ADDON_MODELS, MAX_ADDON_SETS, MAX_MODEL_MEMBRANES, SkinAddons};
 
 /// Particles drawn at most each frame, over every effect.
 pub const MAX_FRAME_PARTICLES: usize = 8192;
@@ -48,6 +52,8 @@ const PLACED_REFRESH_MOVE: f32 = 256.0;
 /// bit below it set; instance uids never reach it.
 const PLACED_TAG: u64 = 0xB1 << 56;
 const ACTOR_BIT: u64 = 1 << 55;
+/// Marks the ids of models attached to placed instances.
+const ATTACH_BIT: u64 = 1 << 54;
 
 /// One model played as an effect.
 pub(super) struct EffectInst {
@@ -74,6 +80,13 @@ pub(super) struct EffectInst {
     /// Drawn in the view model pass, with its camera
     /// ([`Scene::set_view_model_effect`]).
     view_model: bool,
+    /// An addon model of an effect shader ([`Scene::set_skin_addons`]):
+    /// its shapes each have a material of their own that [`fade`] moves.
+    ///
+    /// [`fade`]: Self::fade
+    faded: bool,
+    /// Its opacity, 0 to 1 (when `faded`).
+    fade: f32,
 }
 
 impl EffectInst {
@@ -84,9 +97,9 @@ impl EffectInst {
 
 /// A membrane over an actor.
 pub(super) struct MembraneInst {
-    material: MaterialId,
-    textures: Vec<String>,
-    source: Material,
+    pub(super) material: MaterialId,
+    pub(super) textures: Vec<String>,
+    pub(super) source: Material,
 }
 
 /// A placed reference, or a part of an actor, whose model has effect
@@ -135,6 +148,12 @@ pub(super) fn placed_effect_id(uid: u64) -> u64 {
     PLACED_TAG | (uid & (ACTOR_BIT - 1))
 }
 
+/// The effect id of the model attached to the placed instance `uid`
+/// ([`crate::AlternateTextures::attach`]).
+pub(super) fn attached_effect_id(uid: u64) -> u64 {
+    PLACED_TAG | ATTACH_BIT | (uid & (ATTACH_BIT - 1))
+}
+
 /// The effect id of the part `model` of the actor `key`.
 fn actor_effect_id(key: &str, model: &str) -> u64 {
     let h = key
@@ -170,6 +189,10 @@ pub(super) struct EffectState {
     pub(super) skin: SkinFx,
     pub(super) effects: HashMap<u64, EffectInst>,
     pub(super) membranes: HashMap<(String, u32), MembraneInst>,
+    /// Models drawn with a membrane (weapon glows) by id.
+    model_membranes: HashMap<u64, shaded::ModelMembrane>,
+    /// Addon models over actors by actor key and slot.
+    skin_addons: HashMap<(String, u32), shaded::AddonSet>,
     pub(super) draws: Vec<DrawItem>,
     /// Draws of the effects made for the view model pass.
     pub(super) vm_draws: Vec<DrawItem>,
@@ -300,6 +323,8 @@ impl Scene {
                 children: Vec::new(),
                 placed,
                 view_model: false,
+                faded: false,
+                fade: 1.0,
             },
         );
     }
@@ -430,24 +455,38 @@ impl Scene {
         })
     }
 
-    /// The placed instances whose resident models have effect content.
+    /// The placed instances whose resident models have effect content, and
+    /// the models attached to instances that have some.
     fn find_instance_candidates(&self) -> Vec<PlacedCandidate> {
         // Many instances share a model: ask once of each.
         let mut content: HashMap<&str, bool> = HashMap::new();
-        self.instances
-            .iter()
-            .filter(|p| {
-                *content
-                    .entry(p.key.as_str())
-                    .or_insert_with(|| self.has_content(&p.key))
-            })
-            .map(|p| PlacedCandidate {
-                id: placed_effect_id(p.uid),
-                key: p.key.clone(),
-                transform: p.transform,
-                actor: None,
-            })
-            .collect()
+        let mut found = Vec::new();
+        for p in &self.instances {
+            if *content
+                .entry(p.key.as_str())
+                .or_insert_with(|| self.has_content(&p.key))
+            {
+                found.push(PlacedCandidate {
+                    id: placed_effect_id(p.uid),
+                    key: p.key.clone(),
+                    transform: p.transform,
+                    actor: None,
+                });
+            }
+            // What is attached to an instance (enchantment art on a weapon
+            // on the ground) plays at it.
+            if let Some(key) = p.attach.as_deref()
+                && *content.entry(key).or_insert_with(|| self.has_content(key))
+            {
+                found.push(PlacedCandidate {
+                    id: attached_effect_id(p.uid),
+                    key: key.to_owned(),
+                    transform: p.transform,
+                    actor: None,
+                });
+            }
+        }
+        found
     }
 
     /// The parts of the drawn actors whose resident models have effect
@@ -653,6 +692,7 @@ impl Scene {
             self.drop_effect(r, e);
         }
         self.apply_membranes(r);
+        self.place_skin_addons();
         let now = self.anim_time;
         let dt = self.fx.clock.map_or(0.0, |c| (now - c).max(0.0)) as f32;
         self.fx.clock = Some(now);
@@ -688,11 +728,13 @@ impl Scene {
                 e.materials = shapes
                     .iter()
                     .map(|s| {
-                        let anim = (s.effect || !e.placed)
-                            && graph.as_ref().is_some_and(|g| {
-                                g.node_of(s.block).is_some()
-                                    && (s.effect || !g.sequences.is_empty())
-                            });
+                        // An addon model's shapes all take their own, to fade.
+                        let anim = e.faded
+                            || ((s.effect || !e.placed)
+                                && graph.as_ref().is_some_and(|g| {
+                                    g.node_of(s.block).is_some()
+                                        && (s.effect || !g.sequences.is_empty())
+                                }));
                         anim.then(|| self.bind_material(r, &s.source))
                     })
                     .collect();
@@ -736,13 +778,20 @@ impl Scene {
                     }
                     let own = e.materials.get(i).and_then(|m| m.as_ref());
                     let node = graph.as_ref().and_then(|g| g.node_of(s.block));
+                    let fade = e.fade_of();
                     let (transform, material) = match (&graph, &pose, node, own) {
                         (Some(g), Some(p), Some(n), Some((mat, _))) => {
                             let m = g.material(p, n, &s.source, t);
-                            r.update_material(*mat, &m);
+                            r.update_material(*mat, &shaded::faded(m, fade));
                             (p.world[n], *mat)
                         }
                         (_, Some(p), Some(n), None) => (p.world[n], s.material),
+                        // A faded model without animation: its own material
+                        // at the model's transform.
+                        (_, _, _, Some((mat, _))) => {
+                            r.update_material(*mat, &shaded::faded((*s.source).clone(), fade));
+                            (e.transform * s.local, *mat)
+                        }
                         _ => (e.transform * s.local, s.material),
                     };
                     // A node scaled to nothing is not there.
@@ -761,7 +810,7 @@ impl Scene {
                         mesh: s.mesh,
                         material,
                         transform,
-                        blended: s.blended,
+                        blended: s.blended || fade < 0.999,
                         center: transform.transform_point3(s.local_center),
                         no_sort: s.no_sort,
                         emittance: None,
@@ -844,6 +893,7 @@ impl Scene {
             self.remove_effect(child, true);
         }
         self.step_skin_particles(r, dt, &mut frame);
+        self.step_model_membranes(r, &mut draws, &mut vm_draws);
         frame.sort(eye);
         self.fx.draws = draws;
         self.fx.vm_draws = vm_draws;
@@ -1090,6 +1140,51 @@ mod tests {
         let id = s.effect_ids()[0];
         assert!(s.fx.effects[&id].placed, "it draws only the effect shapes");
         assert_eq!(id >> 56, 0xB1, "tagged apart from the spell effects");
+    }
+
+    fn with_art(model: &str, x: f32, art: &str) -> crate::Instance {
+        let mut i = at(model, x);
+        i.alternate = Some(std::sync::Arc::new(crate::AlternateTextures {
+            attach: Some(std::sync::Arc::from(art)),
+            ..Default::default()
+        }));
+        i
+    }
+
+    #[test]
+    fn a_weapon_on_the_ground_plays_the_art_attached_to_it_until_it_goes() {
+        let mut s = town();
+        s.resident
+            .insert("meshes/sword.nif".into(), vec![shape(false)]);
+        // The art object's model is effect content.
+        s.resident
+            .insert("meshes/effects/enchantart.nif".into(), vec![shape(true)]);
+        s.add_instances([
+            with_art("meshes/sword.nif", 100.0, "Meshes\\Effects\\EnchantArt.nif"),
+            at("meshes/sword.nif", 200.0),
+        ]);
+        s.refresh_placed_effects();
+        assert_eq!(s.placed_effect_count(), 1, "only the enchanted sword");
+        let id = s.effect_ids()[0];
+        assert_eq!(s.fx.effects[&id].model, "meshes/effects/enchantart.nif");
+        assert_eq!(s.fx.effects[&id].transform.w_axis.x, 100.0);
+        // The weapon is picked up: its art goes with it.
+        s.retain_instances(|_, m| m.w_axis.x > 150.0);
+        s.refresh_placed_effects();
+        assert_eq!(s.placed_effect_count(), 0);
+        assert_eq!(s.effect_count(), 0);
+    }
+
+    #[test]
+    fn attached_art_without_effect_content_plays_nothing() {
+        let mut s = town();
+        s.resident
+            .insert("meshes/sword.nif".into(), vec![shape(false)]);
+        s.resident
+            .insert("meshes/plain.nif".into(), vec![shape(false)]);
+        s.add_instances([with_art("meshes/sword.nif", 100.0, "meshes/plain.nif")]);
+        s.refresh_placed_effects();
+        assert_eq!(s.effect_count(), 0);
     }
 
     #[test]

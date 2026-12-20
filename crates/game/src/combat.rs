@@ -1279,6 +1279,9 @@ struct Strike {
 pub struct Combat {
     pub config: CombatConfig,
     gear: HashMap<GlobalFormId, Gear>,
+    /// Changes with every actor's gear set or forgotten (for what keeps
+    /// an index of it).
+    gear_stamp: u64,
     fighters: HashMap<GlobalFormId, Fighter>,
     /// Weapons drawn or put away since the last take: the actor and the
     /// weapon now in its hand (0 melee, 1 ranged).
@@ -1350,6 +1353,7 @@ impl Combat {
         Combat {
             config,
             gear: HashMap::new(),
+            gear_stamp: 0,
             fighters: HashMap::new(),
             weapon_changes: Vec::new(),
             blows: Vec::new(),
@@ -1444,6 +1448,7 @@ impl Combat {
     /// What `actor` fights with.
     pub fn set_gear(&mut self, actor: GlobalFormId, gear: Gear) {
         self.gear.insert(actor, gear);
+        self.gear_stamp += 1;
         if self.held_owed.len() < MAX_LEFT {
             self.held_owed.push(actor);
         }
@@ -1451,6 +1456,17 @@ impl Combat {
 
     pub fn gear(&self, actor: GlobalFormId) -> Option<&Gear> {
         self.gear.get(&actor)
+    }
+
+    /// Every actor's gear.
+    pub fn gears(&self) -> impl Iterator<Item = (GlobalFormId, &Gear)> {
+        self.gear.iter().map(|(id, g)| (*id, g))
+    }
+
+    /// A number that changes whenever an actor's gear is set or
+    /// forgotten.
+    pub fn gear_stamp(&self) -> u64 {
+        self.gear_stamp
     }
 
     /// What `actor` wears and holds: its weapons, ammunition and armor
@@ -1475,6 +1491,7 @@ impl Combat {
     /// ends on the next [`Combat::think`] unless it runs again by then.
     pub fn forget(&mut self, actor: GlobalFormId) {
         self.gear.remove(&actor);
+        self.gear_stamp += 1;
         self.fighters.remove(&actor);
         self.spells.forget(actor);
         self.tactics.remove(&actor);
@@ -1717,6 +1734,7 @@ impl Combat {
             rt.equip_spell(player, sky_runtime::magic::HAND_RIGHT, None);
         }
         self.gear.insert(player, gear);
+        self.gear_stamp += 1;
     }
 
     fn reach(&self, rt: &Runtime, actor: GlobalFormId, scale: f32) -> f32 {

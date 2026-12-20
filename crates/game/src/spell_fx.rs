@@ -31,7 +31,7 @@ const TAG_HIT: u64 = 0xA7;
 const TAG_EXPLOSION: u64 = 0xA8;
 
 /// The effect key of `tag` for `a` and `b`.
-fn fx_key(tag: u64, a: u64, b: u64) -> u64 {
+pub(crate) fn fx_key(tag: u64, a: u64, b: u64) -> u64 {
     let h = a.wrapping_mul(0x9E37_79B9_7F4A_7C15).rotate_left(29)
         ^ b.wrapping_mul(0xC2B2_AE3D_27D4_EB4F);
     (tag << 56) | (h & ((1 << 56) - 1))
@@ -56,7 +56,7 @@ const MAX_EXPLOSIONS: usize = 32;
 const PROJ_STREAM: u16 = 0x04 | 0x08 | 0x20;
 
 /// A hit art and shader shown on an actor.
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, PartialEq)]
 struct Shown {
     started: f32,
     until: f32,
@@ -69,6 +69,9 @@ struct Shown {
     timed: bool,
     /// The runtime has had it on the target.
     seen: bool,
+    /// The addon models of the shader this target carries, once chosen
+    /// (None before; empty when the shader has none).
+    pieces: Option<std::sync::Arc<[String]>>,
 }
 
 /// An explosion going off.
@@ -104,6 +107,10 @@ pub struct SpellFx {
     membranes: HashSet<(String, u32)>,
     /// Skin particles born: actor key and slot.
     particles: HashSet<(String, u32)>,
+    /// Addon models hung over actors: actor key and slot.
+    addons: HashSet<(String, u32)>,
+    /// The enchanted weapons' glow and art.
+    enchant: crate::enchant_fx::EnchantFx,
     /// Hit art drawn.
     hit_art: HashSet<u64>,
     explosions: Vec<Explosion>,
@@ -284,6 +291,7 @@ impl SpellFx {
                                 art_scale: e.def.hit_art_scale,
                                 timed,
                                 seen: false,
+                                pieces: None,
                             },
                         );
                     }
@@ -292,6 +300,7 @@ impl SpellFx {
             }
         }
         self.draw_hits(&mut f, rt, scene);
+        self.enchant.update(&mut f, rt, scene);
     }
 
     /// Stops drawing everything.
@@ -311,6 +320,10 @@ impl SpellFx {
         for (key, slot) in self.particles.drain() {
             scene.set_skin_particles(&key, slot, None);
         }
+        for (key, slot) in self.addons.drain() {
+            scene.set_skin_addons(&key, slot, None);
+        }
+        self.enchant.clear(scene);
         self.shown.clear();
         self.player_hands = [None; 2];
     }
@@ -483,6 +496,7 @@ impl SpellFx {
         let clock = f.clock;
         let mut membranes = HashSet::new();
         let mut particles = HashSet::new();
+        let mut addons = HashSet::new();
         let mut arts = HashSet::new();
         let mut gone = Vec::new();
         for (&(target, effect), s) in &mut self.shown {
@@ -536,6 +550,25 @@ impl SpellFx {
                     particles.insert((key.clone(), slot));
                 }
             }
+            if let Some(def) = s.shader.and_then(|id| f.art.addons(f.world, id)) {
+                let pieces = s.pieces.get_or_insert_with(|| {
+                    spell_art::addon_pieces(&def, target.0 ^ effect.0.rotate_left(32))
+                });
+                let fade = spell_art::addon_fade(&def, t, Some(left));
+                if !pieces.is_empty() && fade > 0.0 {
+                    let slot = slot_of(effect);
+                    scene.set_skin_addons(
+                        &key,
+                        slot,
+                        Some(sky_render::SkinAddons {
+                            models: std::sync::Arc::clone(pieces),
+                            scale: spell_art::addon_scale(&def, t, Some(left)),
+                            fade,
+                        }),
+                    );
+                    addons.insert((key.clone(), slot));
+                }
+            }
             if let Some(model) = s.art.and_then(|id| f.art.model(f.world, id)) {
                 let node = scene
                     .effect_attach_node(model)
@@ -566,6 +599,10 @@ impl SpellFx {
             scene.set_skin_particles(key, *slot, None);
         }
         self.particles = particles;
+        for (key, slot) in self.addons.difference(&addons) {
+            scene.set_skin_addons(key, *slot, None);
+        }
+        self.addons = addons;
         for k in self.hit_art.difference(&arts) {
             scene.remove_effect(*k, true);
         }
@@ -651,7 +688,77 @@ mod tests {
             art_scale: 1.0,
             timed,
             seen: false,
+            pieces: None,
         }
+    }
+
+    /// A shader's addon models hang over the target while its hit shows,
+    /// scaled and faded by the moment, and come off with it (and with a
+    /// save loading).
+    #[test]
+    fn a_hit_shader_hangs_its_addon_models_over_the_target() {
+        use sky_papyrus::{MemoryLog, MemorySource};
+        let world: std::sync::Arc<World<'static>> =
+            sky_world::item_fixture::items_world().expect("world");
+        let rt = Runtime::new(world.clone(), MemorySource::default(), MemoryLog::default());
+        let mut combat = Combat::new(Default::default());
+        let mut art = SpellArt::default();
+        let shader = GlobalFormId(0x0001_0009);
+        art.with_addons(
+            shader,
+            spell_art::AddonDef {
+                models: vec![
+                    ("meshes/chunk.nif".into(), 100),
+                    ("meshes/b.nif".into(), 100),
+                ],
+                fade_in: 1.0,
+                fade_out: 0.0,
+                scale_start: 0.5,
+                scale_end: 1.0,
+                scale_in: 1.0,
+                scale_out: 0.0,
+            },
+        );
+        let mut scene = crate::sink::RecordingScene::default();
+        let mut fx = SpellFx::default();
+        let a = GlobalFormId(0x0001_0001);
+        let e = GlobalFormId(0x0001_0002);
+        let mut hit = timed_hit(0.0, false);
+        hit.shader = Some(shader);
+        fx.shown.insert((a, e), hit);
+        let k = (actor_key(a), slot_of(e));
+        // Not yet faded in: nothing hangs.
+        fx.update(frame(&world, &rt, &mut combat, &mut art, 0.0), &mut scene);
+        assert!(scene.skin_addons.is_empty());
+        fx.update(frame(&world, &rt, &mut combat, &mut art, 0.5), &mut scene);
+        let on = &scene.skin_addons[&k];
+        assert_eq!(on.models.len(), 2);
+        assert!((on.fade - 0.5).abs() < 1e-6 && (on.scale - 0.75).abs() < 1e-6);
+        let pieces = std::sync::Arc::clone(&on.models);
+        fx.update(frame(&world, &rt, &mut combat, &mut art, 1.5), &mut scene);
+        let on = &scene.skin_addons[&k];
+        assert_eq!((on.fade, on.scale), (1.0, 1.0));
+        assert!(
+            std::sync::Arc::ptr_eq(&on.models, &pieces),
+            "the pieces are chosen once, not each frame"
+        );
+        // The hit's time ends: they come off.
+        fx.update(
+            frame(&world, &rt, &mut combat, &mut art, HIT_SECONDS + 0.1),
+            &mut scene,
+        );
+        assert!(scene.skin_addons.is_empty());
+        assert!(fx.addons.is_empty());
+        // Shown again, then a save loads.
+        let mut hit = timed_hit(10.0, false);
+        hit.shader = Some(shader);
+        fx.shown.insert((a, e), hit);
+        fx.update(frame(&world, &rt, &mut combat, &mut art, 11.5), &mut scene);
+        assert_eq!(scene.skin_addons.len(), 1);
+        fx.forget();
+        fx.update(frame(&world, &rt, &mut combat, &mut art, 11.6), &mut scene);
+        assert!(scene.skin_addons.is_empty());
+        assert!(fx.addons.is_empty());
     }
 
     /// A hit shown belongs to the game or space left behind once a save

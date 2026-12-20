@@ -272,3 +272,54 @@ fn an_addon_node_reads_its_model_and_index() {
     assert_eq!(a.model.as_deref(), Some("Effects\\FireImpact.nif"));
     assert_eq!(a.node_index, Some(9));
 }
+
+#[test]
+fn a_debris_lists_its_models_with_their_share_and_flags() {
+    // As Skyrim.esm stores one: percentage, path, NUL, flags.
+    let mut a = vec![100u8];
+    a.extend(b"Effects\\ShaderAddons\\Flame.nif\0");
+    a.push(0);
+    let mut b2 = vec![25u8];
+    b2.extend(b"Effects\\B.nif\0");
+    b2.push(1);
+    let b = body(&rec(
+        b"DEBR",
+        0x77,
+        &[
+            sub(b"EDID", b"FireAddonDebris\0"),
+            sub(b"DATA", &a),
+            sub(b"MODT", &[1, 2, 3]),
+            sub(b"DATA", &b2),
+        ],
+    ));
+    let d = Debr::decode(b, false).unwrap();
+    assert_eq!(d.edid, "FireAddonDebris");
+    assert_eq!(d.models.len(), 2);
+    assert_eq!(d.models[0].percentage, 100);
+    assert_eq!(d.models[0].model, "Effects\\ShaderAddons\\Flame.nif");
+    assert_eq!((d.models[1].percentage, d.models[1].flags), (25, 1));
+}
+
+#[test]
+fn a_debris_refuses_empty_data_and_caps_hostile_model_lists() {
+    let b = body(&rec(b"DEBR", 1, &[sub(b"DATA", &[7])]));
+    assert!(Debr::decode(b, false).is_err());
+    // A path without its NUL and flags still reads; an empty one is skipped.
+    let mut no_nul = vec![5u8];
+    no_nul.extend(b"a.nif");
+    let b = body(&rec(
+        b"DEBR",
+        1,
+        &[sub(b"DATA", &no_nul), sub(b"DATA", &[9, 0, 0])],
+    ));
+    let d = Debr::decode(b, false).unwrap();
+    assert_eq!(d.models.len(), 1);
+    assert_eq!(d.models[0].model, "a.nif");
+    // Thousands of models keep the first few.
+    let many: Vec<Vec<u8>> = (0..500).map(|_| sub(b"DATA", b"\x01x.nif\0\0")).collect();
+    let b = body(&rec(b"DEBR", 1, &many));
+    assert_eq!(
+        Debr::decode(b, false).unwrap().models.len(),
+        MAX_DEBRIS_MODELS
+    );
+}
