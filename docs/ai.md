@@ -44,7 +44,7 @@ actor's scripts, and `GetCurrentPackage` answers.
 |---|---|
 | Sandbox | Wander to random navmesh points in the radius and idle; sometimes use a free marker it is allowed |
 | Travel | Go there |
-| Sleep, Sit, Eat, UseIdleMarker | Take a free marker (the one the package names, else the nearest), walk to its entry, take the pose |
+| Sleep, Sit, Eat, UseIdleMarker | Take a free marker (the furniture the package names, as its place or its target, wherever it stands and whatever its marker; else the nearest within the radius), walk to its entry, take the pose |
 | Follow | Follow the target |
 | Patrol | Walk linked-ref chains: wait at idle markers, go round loops, walk back from the end when repeatable |
 | Wait and others | Go to the location and stand |
@@ -61,6 +61,20 @@ flags are used, and each marker entry's `NAM0` disables entry points. For
 example, `CommonChair02L` can only be entered from the left, and a bench
 against a wall uses one seat.
 
+**The side it is entered from.** A marker allows every side its entry bits
+name (less those the `FURN` record disables), not only the first. The actor
+takes the allowed side whose entry point is on the navmesh and nearest where
+it comes from, so a bed against a wall is entered from the free side and a
+chair from the side the actor walks up on. The side is kept while the actor
+holds the marker: the enter and exit clips, `IsFurnitureEntryType` and the
+spot it is put back at when it gets up all follow it, and a save keeps it
+(`AIPR` version 2). Which side the original picks is unverified; the rule
+above is the simplest one that never sends an actor into a wall.
+
+A package that names its furniture (a bed as its target, a cot as its place)
+uses it wherever it stands. A `Sit` package naming a cot lies on it: the
+Temple of Kynareth's wounded rest that way.
+
 The actor's root rises only by however far the marker stands above the
 standard height for its use (sit 34, sleep 37.1), so users of bar stools and
 cart benches sit on them and nobody floats. The standard heights come from a
@@ -76,10 +90,13 @@ census of vanilla markers and are unverified against the original.
 - how far the actor is in sitting down (`GetSitting`, or `GetSleeping` for
   beds).
 
-Outside the idle tree (dialogue, perks such as Night Thief) the runtime
-answers `GetSleeping` from the AI: an actor lying on a bed's or bedroll's
-marker sleeps (3), any other is awake (0). The other furniture functions
-are still unknown there (#150).
+Outside the idle tree (dialogue, perks such as Night Thief, package
+conditions) the runtime answers the furniture functions from the AI, told
+every tick (`AiDriver::tell_furniture`): an actor on a marker (and the
+player) has its marker's type and the side it entered from and reads
+`GetSitting` 3 on a chair or lean marker, `GetSleeping` 3 on a bed; one on
+none reads 0. `GetSitting` 2 and 4 (getting in and out) are not told: the
+AI snaps the actor to the marker and the animator plays the clips (#147).
 
 In the Bannered Mare this picks:
 
@@ -204,8 +221,8 @@ Packages that lock doors at their start or end, hours (shops closing,
 trespass at night), and NPCs that honour who owns a bed or a chair. Door
 swinging is in [Load doors](load-doors.md#door-swing) and the player's side
 of ownership in [Items](items.md#theft). Furniture and navigation follow-ups
-(keys for locked doors, the entry side by approach, enter and exit root
-motion, the stair controller) are in #147.
+(keys for locked doors, saving the doors actors hold open, enter and exit
+root motion, the stair controller) are in #147.
 
 ## Tests
 
@@ -215,6 +232,13 @@ cargo test -p sky-game --release --test live_real -- --ignored --nocapture
 cargo test -p sky-game --release --test mare_real -- --ignored --nocapture --test-threads 1
 cargo test -p sky-records --release --test idle_data -- --ignored --nocapture
 ```
+
+`whiterun_interiors_reach_their_furniture_from_a_side_they_can_walk_to`
+(`ai_real`) runs every Whiterun interior's actors for a day, with the entry
+side restricted to the first one (the old rule) and with the nearest
+walkable one, and counts the markers whose entry is on the navmesh and the
+actors with a sleep, sit, eat or idle marker package that hold a furniture
+pose.
 
 `mare_real` checks the furniture idles of every Bannered Mare marker. It also
 checks that a seated actor's pelvis is at seat height inside the chair and
