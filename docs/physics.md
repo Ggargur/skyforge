@@ -98,7 +98,10 @@ interiors have 2388 of them.
 
 Collision is removed while a door is open and restored when it closes. The
 runtime journals the open state, so scripts and activation both move the
-collision.
+collision. A door's collision goes at once as it opens and comes back when
+its model's `Close` sequence has finished swinging the leaf into the frame
+([Load doors](load-doors.md#door-swing)). Unverified: whether the original
+turns the collision off at the start of the swing.
 
 Activation picks use collision where the reference has it (clutter, doors),
 and the render triangles otherwise.

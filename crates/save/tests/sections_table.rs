@@ -14,7 +14,7 @@ const PLUGINS: [&str; 1] = ["Test.esm"];
 
 /// The optional sections as they were listed, in order, before the table
 /// existed, with the versions they were written at.
-const EXPECTED: [([u8; 4], u32); 22] = [
+const EXPECTED: [([u8; 4], u32); 23] = [
     (*b"AVAL", 2),
     (*b"DLOG", 1),
     (*b"SKY_", 1),
@@ -37,6 +37,7 @@ const EXPECTED: [([u8; 4], u32); 22] = [
     (*b"SCNE", 1),
     (*b"SUMN", 1),
     (*b"STMG", 1),
+    (*b"OWNR", 1),
 ];
 
 fn f(n: u32) -> GlobalFormId {
@@ -368,6 +369,21 @@ fn full_save() -> SaveGame {
     rt.resets = sky_runtime::cell_resets::ResetSnapshot {
         left: vec![(f(60), 100.5, true), (f(61), 7.0, false)],
     };
+    // `OWNR`
+    rt.owners = sky_runtime::owners::OwnerSnapshot {
+        refs: vec![
+            sky_runtime::owners::RefOwner {
+                id: f(70),
+                owner: Some(f(71)),
+                rank: Some(2),
+            },
+            sky_runtime::owners::RefOwner {
+                id: f(72),
+                owner: None,
+                rank: None,
+            },
+        ],
+    };
     SaveGame {
         info: SaveInfo {
             description: "every section".into(),
@@ -454,7 +470,7 @@ fn the_full_save_reads_back_whole() {
 }
 
 /// (header length, header fingerprint, body length, body fingerprint)
-const GOLDEN: (usize, u64, usize, u64) = (76, 0x8df3_55d0_7578_60a8, 1143, 0xda2e_63a0_4ddf_77d5);
+const GOLDEN: (usize, u64, usize, u64) = (76, 0x8df3_55d0_7578_60a8, 1166, 0x0ca5_ef40_2d18_1e6a);
 
 // --------------------------------------------------- the table itself
 

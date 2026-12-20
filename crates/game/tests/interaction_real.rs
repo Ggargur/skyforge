@@ -112,7 +112,7 @@ fn the_inn_door_is_reached_at_the_vanilla_pick_length() {
     eprintln!("door {:?} hit at {hit:?} along {dir:?}", door.id);
     let prompt = |d: f32| {
         host.prompt_with(hit - dir * d, dir, &scene, &cw, &world, &names)
-            .map(|p| p.1)
+            .map(|p| p.text)
     };
     assert_eq!(prompt(reach - 2.0).as_deref(), Some("Open Whiterun"));
     assert_eq!(prompt(reach + 2.0), None);

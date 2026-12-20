@@ -516,6 +516,10 @@ impl SceneSink for PhysicsSink<'_> {
         self.scene.set_collision_enabled(key, enabled);
     }
 
+    fn set_door(&mut self, model: &str, transform: &Mat4, open: bool, swing: bool) -> Option<f32> {
+        self.scene.set_door(model, transform, open, swing)
+    }
+
     fn add_terrain(&mut self, key: u64, mesh: TerrainMesh) {
         if let Some(w) = self.world.as_deref_mut()
             && let Some((origin, heights)) = terrain_heights(&mesh)

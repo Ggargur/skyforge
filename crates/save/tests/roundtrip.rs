@@ -1752,6 +1752,65 @@ fn a_beheaded_corpse_is_beheaded_after_a_save_and_a_load() {
     assert!(copy.is_dead(lid(LAIR_BANDIT)) && !copy.is_beheaded(lid(LAIR_BANDIT)));
 }
 
+/// Who a script gave a reference to is in the save (a rented room's bed
+/// is the player's after a load), and a reference nobody gave has no
+/// such bytes.
+#[test]
+fn a_reference_given_by_script_keeps_its_owner_through_a_save() {
+    use sky_world::item_fixture::*;
+    let world = world_of(vec![("Items.esm", items_plugin())]);
+    let fresh = || {
+        let (mut rt, _) = runtime_over(Arc::clone(&world));
+        rt.start_new_game().expect("startup");
+        for r in [ROOM_SWORD, ROOM_POTION] {
+            rt.reference_loaded(iid(r));
+        }
+        rt.run_ops(1_000_000);
+        rt
+    };
+    let mut rt = fresh();
+    let me = rt.player();
+    let given = |rt: &mut Runtime, r: u32, to: GlobalFormId| {
+        call(
+            rt,
+            ObjRef::new(form_handle(iid(r)), "ObjectReference"),
+            "SetActorOwner",
+            vec![Value::Object(ObjRef::new(form_handle(to), "ActorBase"))],
+        );
+    };
+    given(&mut rt, ROOM_POTION, iid(ROOM_NPC));
+    let base = sky_runtime::player_base(world.load_order());
+    given(&mut rt, ROOM_SWORD, base);
+    let save = SaveGame {
+        info: SaveInfo::default(),
+        player: None,
+        runtime: rt.snapshot(),
+        world: Default::default(),
+    };
+    assert_eq!(save.runtime.owners.refs.len(), 2);
+    let bytes = sky_save::write(&save, world.load_order());
+    let (back, report) = sky_save::read(&bytes, world.load_order()).expect("reads");
+    assert_eq!(report.dropped_forms, 0);
+    assert!(back.runtime == save.runtime, "the runtime differs");
+    let mut copy = fresh();
+    assert_eq!(copy.stolen_from(iid(ROOM_POTION), me), None);
+    assert!(copy.stolen_from(iid(ROOM_SWORD), me).is_some());
+    copy.restore(&back.runtime);
+    assert_eq!(copy.stolen_from(iid(ROOM_POTION), me), Some(iid(ROOM_NPC)));
+    assert_eq!(copy.stolen_from(iid(ROOM_SWORD), me), None);
+
+    // Nobody gave anything: no reference carries an owner, and the
+    // save is what a save without the field was.
+    let plain = SaveGame {
+        runtime: fresh().snapshot(),
+        ..SaveGame::default()
+    };
+    assert!(plain.runtime.owners.refs.is_empty());
+    let bytes = sky_save::write(&plain, world.load_order());
+    let (back, _) = sky_save::read(&bytes, world.load_order()).expect("reads");
+    assert!(back.runtime == plain.runtime);
+}
+
 /// A summon whose time left is beyond what the reader takes (a mod's
 /// endless summon, a dual cast's longer one) is written as the longest
 /// one: the save loads.

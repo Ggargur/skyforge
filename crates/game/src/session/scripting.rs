@@ -203,8 +203,8 @@ impl<A: AudioOut> Session<A> {
                 &self.world,
                 names,
             );
-            let target_id = target.as_ref().map(|p| p.0);
-            let prompt = target.map(|p| p.1);
+            let target_id = target.as_ref().map(|p| p.target);
+            let prompt = target.map(|p| p.text);
             // An actor the crosshair lands on has what its conversation
             // reads built now (its dialogue, its face's morph files), not
             // in the frame it is activated.

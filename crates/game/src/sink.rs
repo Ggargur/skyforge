@@ -200,6 +200,21 @@ pub trait SceneSink {
     /// follows its open state). Nothing by default.
     fn set_collision_enabled(&mut self, _key: u64, _enabled: bool) {}
 
+    /// Tells the placed door `model` at `transform` it is `open` (or
+    /// shut): with `swing` its model plays the sequence there, else it
+    /// stands at the end of it. Returns how many seconds the swing lasts;
+    /// `None` when it does not swing (not resident, no sequence, no
+    /// `swing`). Nothing by default.
+    fn set_door(
+        &mut self,
+        _model: &str,
+        _transform: &Mat4,
+        _open: bool,
+        _swing: bool,
+    ) -> Option<f32> {
+        None
+    }
+
     /// Draws the actor `key` ([`crate::adapt::actor_key`]) at `transform`,
     /// posed by `pose` (the AI moving it). Nothing by default.
     fn set_actor_motion(&mut self, _key: &str, _transform: Mat4, _pose: Option<ClipMix>) {}
@@ -396,6 +411,10 @@ pub fn matrix_bits(m: &Mat4) -> [u32; 16] {
 impl SceneSink for Scene {
     fn add_instances(&mut self, instances: Vec<Instance>) {
         Scene::add_instances(self, instances);
+    }
+
+    fn set_door(&mut self, model: &str, transform: &Mat4, open: bool, swing: bool) -> Option<f32> {
+        Scene::set_door(self, model, transform, open, swing)
     }
 
     fn retain_instances(&mut self, keep: &mut dyn FnMut(&str, &Mat4) -> bool) {
@@ -654,6 +673,10 @@ pub struct RecordingScene {
     /// Actors holding a weapon, and which
     /// ([`SceneSink::set_actor_weapon_drawn`]).
     pub weapons_drawn: HashMap<String, u8>,
+    /// Every [`SceneSink::set_door`]: model, transform, open and swing.
+    pub doors: Vec<(String, Mat4, bool, bool)>,
+    /// How long a door swings, as the scene would answer.
+    pub door_swing: Option<f32>,
     /// The last [`SceneSink::set_actor_motion`] of each actor.
     pub motions: HashMap<String, (Mat4, Option<ClipMix>)>,
     /// The last [`SceneSink::set_severed_head`] of each actor.
@@ -862,6 +885,11 @@ impl SceneSink for RecordingScene {
 
     fn set_collision_enabled(&mut self, key: u64, enabled: bool) {
         self.collision.insert(key, enabled);
+    }
+
+    fn set_door(&mut self, model: &str, transform: &Mat4, open: bool, swing: bool) -> Option<f32> {
+        self.doors.push((model.to_owned(), *transform, open, swing));
+        self.door_swing.filter(|_| swing)
     }
 
     fn set_actor_motion(&mut self, key: &str, transform: Mat4, pose: Option<ClipMix>) {
