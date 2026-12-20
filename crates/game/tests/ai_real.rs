@@ -363,6 +363,11 @@ fn whiterun_interiors_reach_their_furniture_from_a_side_they_can_walk_to() {
     let mut names: Vec<&str> = world
         .interior_edids()
         .filter(|n| n.starts_with("Whiterun") && !n.contains("Test"))
+        .filter(|n| {
+            std::env::var("ONLY_CELL")
+                .ok()
+                .is_none_or(|c| n.contains(&c))
+        })
         .collect();
     names.sort_unstable();
     // (markers, default entry walkable, some side walkable)
@@ -377,7 +382,7 @@ fn whiterun_interiors_reach_their_furniture_from_a_side_they_can_walk_to() {
         let Ok(scene) = world.interior_cell(id) else {
             continue;
         };
-        let mut read = || {
+        let read = || {
             let mut c = CellAi::read(&world, id, &scene.actors, capsule);
             c.actors.retain(|a| !a.starts_dead);
             assets.fill(&world, &scene, &mut c);
@@ -484,10 +489,18 @@ fn whiterun_interiors_reach_their_furniture_from_a_side_they_can_walk_to() {
                             .join(" | "))
                         .unwrap_or_default()
                 );
-                if let Some(p) = a.package() {
+                for p in a.packages.iter().filter(|p| {
+                    matches!(
+                        p.procedure,
+                        sky_ai::ProcedureKind::Sleep
+                            | sky_ai::ProcedureKind::Sit
+                            | sky_ai::ProcedureKind::Eat
+                            | sky_ai::ProcedureKind::UseIdleMarker
+                    )
+                }) {
                     eprintln!(
-                        "      package {:?} location {:?} target {:?} allow {:?}",
-                        p.edid, p.location, p.target, p.allow
+                        "      package {:?} {:?} location {:?} target {:?} allow {:?}",
+                        p.edid, p.procedure, p.location, p.target, p.allow
                     );
                 }
                 let d = driver_last.as_ref().expect("driver");
