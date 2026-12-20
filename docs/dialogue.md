@@ -238,12 +238,13 @@ for scenes with a starter nobody knows (#240). The flag is "Show All Text", not 
 (see Scenes), and 670 scenes of the masters carry it as their only flag. A scene without the
 begin flag waits for a script (CK wiki, Scenes: otherwise a script has to call `Start()`;
 the masters have no start-scene field on a response, `TSCE` is Fallout 4). Of the 45 Whiterun
-and Riverwood scenes without the begin flag, 30 sit in quests the story manager lists, and the
-ones no script property names (the ignored test
-`town_scenes_without_the_begin_flag_wait_for_a_script` prints how many) are never started by
-anything in the data: they play in the original no more than here (scenes the designers left
-without the flag). A script that names a scene starts it with `Scene.Start`, which works. Not
-verified: that the engine has no other starter (`TODO(unverified)`).
+and Riverwood scenes without the begin flag in the 82 scene quests that start (of 86; the ignored
+test `town_scenes_without_the_begin_flag_wait_for_a_script`), a script property names 11, and all
+11 play when `Scene.Start` starts them; nothing in the data names the other 34 (the Whiterun
+stables, Anoriath and Elrindir, Braith and Lars, Olfina and Jon, Vignar and Brill, the temple and
+the Sleeping Giant scenes 5 and 6 among them), so they play in the original no more than here
+(`TODO(unverified)`: that the engine has no other starter). Before, the 35 of the 79 quests that
+started were an open question; now 47 scenes begin by flag, 11 by script and 34 wait for nobody.
 
 ## Text tags
 
