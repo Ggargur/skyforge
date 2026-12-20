@@ -58,6 +58,24 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         }
     }
     for (i, b) in nif.blocks().iter().enumerate() {
+        if let Block::Sequence(s) = b {
+            println!(
+                "[{i}] NiControllerSequence {:?}: {} blocks, cycle {}, freq {}, {}..{}, text keys {:?}",
+                s.name,
+                s.blocks.len(),
+                s.cycle_type,
+                s.frequency,
+                s.start_time,
+                s.stop_time,
+                s.text_keys
+            );
+            for c in &s.blocks {
+                println!(
+                    "    node {:?} controller {:?} id {:?}",
+                    c.node_name, c.controller_type, c.controller_id
+                );
+            }
+        }
         if let Block::SkinPartition(p) = b {
             println!(
                 "[{i}] NiSkinPartition: {} vertices (size {}, desc {:#018x})",

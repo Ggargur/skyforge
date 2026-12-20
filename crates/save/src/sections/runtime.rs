@@ -538,5 +538,7 @@ pub(crate) fn read_runtime(r: &mut Reader<'_>, vm: VmSnapshot) -> Result<Runtime
         progression: Default::default(),
         // In `RSET` ([`read_resets`]).
         resets: Default::default(),
+        // In `OWNR` ([`read_owners`]).
+        owners: Default::default(),
     })
 }

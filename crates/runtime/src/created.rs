@@ -118,6 +118,7 @@ impl RuntimeSnapshot {
         let handles: HashSet<_> = gone.iter().map(|&id| form_handle(id)).collect();
         self.attached.retain(|(h, _)| !handles.contains(h));
         self.refs.retain(|r| !out(&r.id));
+        self.owners.refs.retain(|r| !out(&r.id));
         self.timers.retain(|t| !handles.contains(&t.handle));
         self.actors.retain(|a| !out(&a.id));
         self.actor_values.retain(|a| !out(&a.id));

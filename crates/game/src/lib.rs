@@ -17,6 +17,7 @@ pub mod dialogue;
 pub mod door_use;
 pub mod doors;
 pub mod emittance;
+pub mod enchant_fx;
 pub mod exterior;
 pub mod furniture;
 pub mod hit_effects;

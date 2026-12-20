@@ -112,6 +112,26 @@ containers and saves. A theft goes to the crime system
 The bounty follows the faction's crime gold for theft. Nobody saw it: no
 crime. Taking from a body is never theft.
 
+The crosshair says so before the player takes it: an item (a weapon, armor,
+ammo, potion, ingredient, key, soul gem, scroll or misc item) says "Steal"
+(the game's `sSteal`, which carries its own red markup; the HUD movie takes
+the prompt as `htmlText`) where it said "Take". A container says
+`sStealFrom` where it said "Search". Flora and trees keep "Harvest" (or
+their own verb), and a bed and other furniture keep theirs. Unverified:
+that the original shows `sStealFrom` over an owned container.
+
+Scripts can change a reference's owner: `SetActorOwner` and
+`SetFactionOwner` give it (a rented room's bed goes to the player), and
+`GetActorOwner` and `GetFactionOwner` return the reference's own owner. A
+script's owner outranks the record's and the cell's, and is saved.
+
+A bed that is someone else's (or a faction's the player is not in, at the
+rank) is refused: the player does not lie down, the HUD says the game's
+`sNoSleepInOwnedBed` ("You cannot sleep in an owned bed.") and no bounty is
+added, seen or not. A chair someone owns is sat on freely. A bed the player
+rents is the player's, as a script gave it (`SetActorOwner`). Unverified:
+the owner telling the player off by voice.
+
 ## Lockpicking
 
 A door or container with a lock (`XLOC`: level, key, flags) is locked until
@@ -364,6 +384,10 @@ stolen items and what each hand holds, the containers already filled,
 the roll seed, the held references and the dropped stacks
 ([Saves](saves.md)).
 Section `BOOK` (version 1) holds the books the player has read.
+Section `OWNR` (version 1) holds the owners scripts gave references and the
+faction rank, by reference. A save without it has the owners the records
+give; one with it loads in a build that does not know the section (it is
+skipped).
 
 ## Not done
 

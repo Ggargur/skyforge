@@ -55,6 +55,8 @@ pub use face::{FaceExpression, HeadLook};
 use sky_hkx::AnimationContainer;
 use sky_hkx::graph::MAX_CLIPS;
 
+#[path = "scene_doors.rs"]
+mod doors;
 #[path = "scene_effects.rs"]
 mod effects;
 mod face;
@@ -66,7 +68,10 @@ mod lod;
 mod terrain;
 #[path = "scene_water.rs"]
 mod water;
-pub use effects::{MAX_EFFECTS, MAX_PLACED_EFFECTS, PLACED_EFFECT_DISTANCE};
+pub use effects::{
+    MAX_ADDON_MODELS, MAX_ADDON_SETS, MAX_EFFECTS, MAX_MODEL_MEMBRANES, MAX_PLACED_EFFECTS,
+    PLACED_EFFECT_DISTANCE, SkinAddons,
+};
 pub use grass::GRASS_UPLOADS_PER_UPDATE;
 pub use lod::LOD_UPLOADS_PER_UPDATE;
 
@@ -541,9 +546,14 @@ struct Placed {
     variant: Option<Arc<str>>,
     /// Water type ([`Instance::water`]).
     water: Option<u64>,
+    /// A model played as an effect at the instance
+    /// ([`crate::AlternateTextures::attach`]).
+    attach: Option<Arc<str>>,
     /// Never reused in a scene: names the instance's effect
     /// ([`effects::placed_effect_id`]).
     uid: u64,
+    /// A door told its state ([`Scene::set_door`]).
+    door: Option<doors::Door>,
 }
 
 /// Placed instances plus the streaming state of their assets.
@@ -850,6 +860,14 @@ impl Scene {
                 continue;
             }
             self.models.request(&key);
+            let attach = inst
+                .alternate
+                .as_ref()
+                .and_then(|a| a.attach.as_deref())
+                .map(|m| Arc::<str>::from(normalize_path(m)));
+            if let Some(m) = &attach {
+                self.models.request(m);
+            }
             let variant = inst.alternate.filter(|a| !a.sets.is_empty()).map(|a| {
                 let v: Arc<str> = Arc::from(a.variant_key(&key));
                 self.instance_variants
@@ -868,7 +886,9 @@ impl Scene {
                 emittance: inst.emittance,
                 variant,
                 water: inst.water,
+                attach,
                 uid,
+                door: None,
             });
             self.fx.placed.dirty = true;
         }
@@ -2188,14 +2208,15 @@ impl Scene {
                     p.emittance,
                     p.variant.as_deref(),
                     p.water,
+                    p.door.as_ref(),
                 )
             })
             .chain(
                 self.moving
                     .values()
-                    .map(|(k, xf)| (k, xf, None, None, None)),
+                    .map(|(k, xf)| (k, xf, None, None, None, None)),
             );
-        for (key, xf, source, variant, water) in placed {
+        for (key, xf, source, variant, water, door) in placed {
             // An instance with alternate textures waits for its variant:
             // its model's own textures are not what it shows.
             let shapes = match variant {
@@ -2207,14 +2228,23 @@ impl Scene {
             };
             let emittance = source.and_then(|s| self.emittance.get(&s).copied());
             let water = water.and_then(|w| self.water_slot(w));
+            // A door swinging, or standing open, has its leaves moved.
+            let swing = door.and_then(|d| {
+                let graph = self.effect_graphs.get(key)?.as_ref()?;
+                d.pose(graph, self.anim_time)
+            });
             for s in shapes {
                 if s.effect && !self.draw_effects {
                     continue;
                 }
+                let local = match &swing {
+                    Some(p) => p.shape(s.block, s.local),
+                    None => s.local,
+                };
                 out.push(DrawItem {
                     mesh: s.mesh,
                     material: s.material,
-                    transform: *xf * s.local,
+                    transform: *xf * local,
                     blended: s.blended,
                     center: xf.transform_point3(s.center),
                     no_sort: s.no_sort,
@@ -2592,6 +2622,7 @@ mod tests {
                     textures,
                     no_specular: false,
                 }],
+                ..Default::default()
             })
         };
         let at = |x: f32, a: Option<Arc<AlternateTextures>>| Instance {

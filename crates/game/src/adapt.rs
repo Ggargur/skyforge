@@ -76,6 +76,16 @@ pub fn is_visible(flags: &RefFlags) -> bool {
 /// The NIF `BSXFlags` editor bit is not used (it is set on visible traps
 /// and effects too).
 pub fn instances(scene: &CellScene) -> Vec<Instance> {
+    instances_with(scene, &|_| None)
+}
+
+/// [`instances`], each with the model `attach` gives for it played at it
+/// as an effect (an enchanted weapon's art on the ground; see
+/// [`sky_render::AlternateTextures::attach`]).
+pub fn instances_with(
+    scene: &CellScene,
+    attach: &dyn Fn(&sky_world::Instance) -> Option<Arc<str>>,
+) -> Vec<Instance> {
     scene
         .instances
         .iter()
@@ -85,7 +95,7 @@ pub fn instances(scene: &CellScene) -> Vec<Instance> {
             model: i.model.to_string(),
             transform: model_matrix(&i.transform),
             emittance: i.emittance.map(|e| e.0),
-            alternate: i.alternate.as_deref().map(alternate_textures),
+            alternate: alternate_with(i.alternate.as_deref(), attach(i)),
             water: i.water_type.map(|w| w.0),
         })
         .chain(
@@ -96,6 +106,24 @@ pub fn instances(scene: &CellScene) -> Vec<Instance> {
                 .map(actor_instance),
         )
         .collect()
+}
+
+/// The alternate textures of an instance: those of its base (if any)
+/// and the model attached to it (if any); none when it has neither.
+pub fn alternate_with(
+    list: Option<&[ShapeTextures]>,
+    attach: Option<Arc<str>>,
+) -> Option<Arc<AlternateTextures>> {
+    match (list, attach) {
+        (None, None) => None,
+        (list, attach) => {
+            let mut a = list.map_or_else(AlternateTextures::default, |l| {
+                (*alternate_textures(l)).clone()
+            });
+            a.attach = attach;
+            Some(Arc::new(a))
+        }
+    }
 }
 
 /// The renderer's alternate textures for a base's resolved ones
@@ -121,7 +149,10 @@ pub fn alternate_textures(list: &[ShapeTextures]) -> Arc<AlternateTextures> {
             })
         })
         .collect();
-    Arc::new(AlternateTextures { sets })
+    Arc::new(AlternateTextures {
+        sets,
+        ..Default::default()
+    })
 }
 
 /// The key an actor is drawn under (its `Instance::model`).
@@ -472,6 +503,16 @@ impl CellRef {
 /// skipped and `extra` references (e.g. [`sky_world::World::cell_refs`],
 /// which also lists actors), without repeats.
 pub fn cell_refs(scene: &CellScene, extra: &[GlobalFormId]) -> Vec<CellRef> {
+    cell_refs_with(scene, extra, &|_| None)
+}
+
+/// [`cell_refs`] with the models attached to instances
+/// ([`instances_with`]).
+pub fn cell_refs_with(
+    scene: &CellScene,
+    extra: &[GlobalFormId],
+    attach: &dyn Fn(&sky_world::Instance) -> Option<Arc<str>>,
+) -> Vec<CellRef> {
     let mut out: Vec<CellRef> = Vec::new();
     let mut index: std::collections::HashMap<GlobalFormId, usize> =
         std::collections::HashMap::new();
@@ -489,7 +530,7 @@ pub fn cell_refs(scene: &CellScene, extra: &[GlobalFormId]) -> Vec<CellRef> {
             transform: i.transform,
             actor: None,
             emittance: i.emittance,
-            alternate: i.alternate.as_deref().map(alternate_textures),
+            alternate: alternate_with(i.alternate.as_deref(), attach(i)),
             water: i.water_type,
         });
         r.enable_parent = i.flags.enable_parent.map(|p| p.parent);

@@ -472,7 +472,8 @@ impl EffectGraph {
         self.nodes.iter().position(|n| n.block == block)
     }
 
-    /// How long sequence `seq` runs (stop − start) over its frequency.
+    /// How long sequence `seq` runs (stop − start) over its frequency;
+    /// 0 for one whose times are not finite.
     pub fn duration(&self, seq: usize) -> f32 {
         self.sequences.get(seq).map_or(0.0, |s| {
             let f = if s.timing.frequency > 0.0 {
@@ -480,7 +481,9 @@ impl EffectGraph {
             } else {
                 1.0
             };
-            ((s.timing.stop - s.timing.start) / f).max(0.0)
+            let d = (s.timing.stop - s.timing.start) / f;
+            // A hostile file's infinity or NaN is no length at all.
+            if d.is_finite() { d.max(0.0) } else { 0.0 }
         })
     }
 }
@@ -582,6 +585,34 @@ mod tests {
         assert!((m.opacity - 0.5).abs() < 1e-5);
         assert_eq!(g.duration(0), 2.0);
         assert_eq!(g.sequence("A"), Some(0));
+    }
+
+    #[test]
+    fn a_sequence_of_hostile_times_has_no_length() {
+        let seq = |start: f32, stop: f32, frequency: f32| Sequence {
+            name: "a".into(),
+            timing: Timing {
+                cycle: 0,
+                frequency,
+                phase: 0.0,
+                start,
+                stop,
+            },
+            tracks: Vec::new(),
+        };
+        let g = EffectGraph {
+            sequences: vec![
+                seq(0.0, f32::INFINITY, 1.0),
+                seq(f32::NAN, 1.0, 1.0),
+                seq(0.0, f32::MAX, 1e-30),
+                seq(0.0, 1.0, 1.0),
+            ],
+            ..EffectGraph::default()
+        };
+        for i in 0..3 {
+            assert_eq!(g.duration(i), 0.0, "{i}");
+        }
+        assert_eq!(g.duration(3), 1.0);
     }
 
     #[test]

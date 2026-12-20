@@ -123,6 +123,35 @@ pub trait SceneSink {
     /// `slot`, or stops (`None`). Nothing by default.
     fn set_membrane(&mut self, _key: &str, _slot: u32, _material: Option<sky_render::Material>) {}
 
+    /// Draws the membrane `material` over the shapes of `model` (an
+    /// enchanted weapon's glow) at `transform` as the entry `id`; asked
+    /// every frame while shown. `view_model`: in the first person view
+    /// model pass. Nothing by default.
+    fn set_model_membrane(
+        &mut self,
+        _id: u64,
+        _model: &str,
+        _transform: Mat4,
+        _view_model: bool,
+        _material: sky_render::Material,
+    ) {
+    }
+
+    /// Ends the model membrane `id`. Nothing by default.
+    fn remove_model_membrane(&mut self, _id: u64) {}
+
+    /// Hangs the addon models of an effect shader over the actor `key` as
+    /// its `slot`, or takes them off (`None`); asked every frame while
+    /// shown. Nothing by default.
+    fn set_skin_addons(&mut self, _key: &str, _slot: u32, _addons: Option<sky_render::SkinAddons>) {
+    }
+
+    /// The weapon the actor `key` holds drawn (0 melee, 1 ranged), if any
+    /// ([`SceneSink::set_actor_weapon_drawn`]). None by default.
+    fn actor_weapon_drawn(&self, _key: &str) -> Option<u8> {
+        None
+    }
+
     /// Births the particles of an effect shader over the actor `key`'s
     /// skin as its `slot`, or stops them (`None`); asked every frame
     /// while shown. Nothing by default.
@@ -170,6 +199,21 @@ pub trait SceneSink {
     /// Turns the collision of the reference `key` on or off (a door's
     /// follows its open state). Nothing by default.
     fn set_collision_enabled(&mut self, _key: u64, _enabled: bool) {}
+
+    /// Tells the placed door `model` at `transform` it is `open` (or
+    /// shut): with `swing` its model plays the sequence there, else it
+    /// stands at the end of it. Returns how many seconds the swing lasts;
+    /// `None` when it does not swing (not resident, no sequence, no
+    /// `swing`). Nothing by default.
+    fn set_door(
+        &mut self,
+        _model: &str,
+        _transform: &Mat4,
+        _open: bool,
+        _swing: bool,
+    ) -> Option<f32> {
+        None
+    }
 
     /// Draws the actor `key` ([`crate::adapt::actor_key`]) at `transform`,
     /// posed by `pose` (the AI moving it). Nothing by default.
@@ -369,6 +413,10 @@ impl SceneSink for Scene {
         Scene::add_instances(self, instances);
     }
 
+    fn set_door(&mut self, model: &str, transform: &Mat4, open: bool, swing: bool) -> Option<f32> {
+        Scene::set_door(self, model, transform, open, swing)
+    }
+
     fn retain_instances(&mut self, keep: &mut dyn FnMut(&str, &Mat4) -> bool) {
         Scene::retain_instances(self, |model, m| keep(model, m));
     }
@@ -466,6 +514,29 @@ impl SceneSink for Scene {
         particles: Option<sky_render::SkinParticles>,
     ) {
         Scene::set_skin_particles(self, key, slot, particles);
+    }
+
+    fn set_model_membrane(
+        &mut self,
+        id: u64,
+        model: &str,
+        transform: Mat4,
+        view_model: bool,
+        material: sky_render::Material,
+    ) {
+        Scene::set_model_membrane(self, id, model, transform, view_model, material);
+    }
+
+    fn remove_model_membrane(&mut self, id: u64) {
+        Scene::remove_model_membrane(self, id);
+    }
+
+    fn set_skin_addons(&mut self, key: &str, slot: u32, addons: Option<sky_render::SkinAddons>) {
+        Scene::set_skin_addons(self, key, slot, addons);
+    }
+
+    fn actor_weapon_drawn(&self, key: &str) -> Option<u8> {
+        Scene::actor_weapon_drawn(self, key)
     }
 
     fn set_ragdoll(&mut self, key: &str, bones: Option<BonePose>) {
@@ -602,6 +673,10 @@ pub struct RecordingScene {
     /// Actors holding a weapon, and which
     /// ([`SceneSink::set_actor_weapon_drawn`]).
     pub weapons_drawn: HashMap<String, u8>,
+    /// Every [`SceneSink::set_door`]: model, transform, open and swing.
+    pub doors: Vec<(String, Mat4, bool, bool)>,
+    /// How long a door swings, as the scene would answer.
+    pub door_swing: Option<f32>,
     /// The last [`SceneSink::set_actor_motion`] of each actor.
     pub motions: HashMap<String, (Mat4, Option<ClipMix>)>,
     /// The last [`SceneSink::set_severed_head`] of each actor.
@@ -614,6 +689,11 @@ pub struct RecordingScene {
     pub membranes: HashMap<(String, u32), sky_render::Material>,
     /// Skin particles on actors by (actor, slot).
     pub skin_particles: HashMap<(String, u32), sky_render::SkinParticles>,
+    /// Models drawn with a membrane by id: model, transform and whether
+    /// in the view model pass.
+    pub model_membranes: HashMap<u64, (String, Mat4, bool)>,
+    /// Addon models over actors by (actor, slot).
+    pub skin_addons: HashMap<(String, u32), sky_render::SkinAddons>,
     /// Actor nodes the scene reports (actor, lowercase node).
     pub nodes: HashMap<(String, String), Mat4>,
     /// The faces set and not cleared ([`SceneSink::set_actor_face`]).
@@ -772,8 +852,44 @@ impl SceneSink for RecordingScene {
         }
     }
 
+    fn set_model_membrane(
+        &mut self,
+        id: u64,
+        model: &str,
+        transform: Mat4,
+        view_model: bool,
+        _material: sky_render::Material,
+    ) {
+        self.model_membranes
+            .insert(id, (model.to_owned(), transform, view_model));
+    }
+
+    fn remove_model_membrane(&mut self, id: u64) {
+        self.model_membranes.remove(&id);
+    }
+
+    fn set_skin_addons(&mut self, key: &str, slot: u32, addons: Option<sky_render::SkinAddons>) {
+        match addons {
+            Some(a) => {
+                self.skin_addons.insert((key.to_owned(), slot), a);
+            }
+            None => {
+                self.skin_addons.remove(&(key.to_owned(), slot));
+            }
+        }
+    }
+
+    fn actor_weapon_drawn(&self, key: &str) -> Option<u8> {
+        self.weapons_drawn.get(key).copied()
+    }
+
     fn set_collision_enabled(&mut self, key: u64, enabled: bool) {
         self.collision.insert(key, enabled);
+    }
+
+    fn set_door(&mut self, model: &str, transform: &Mat4, open: bool, swing: bool) -> Option<f32> {
+        self.doors.push((model.to_owned(), *transform, open, swing));
+        self.door_swing.filter(|_| swing)
     }
 
     fn set_actor_motion(&mut self, key: &str, transform: Mat4, pose: Option<ClipMix>) {
