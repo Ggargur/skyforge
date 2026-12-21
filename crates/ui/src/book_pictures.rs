@@ -42,7 +42,7 @@ pub const SPACER: char = '\u{a0}';
 /// The most pictures one book has: the tags after them stay as they are
 /// (Ruffle's one space).
 pub const MAX_PICTURES: usize = 128;
-/// The most unique images one book decodes (and, in all, [`MAX_BOOK_PIXELS`]).
+/// The most unique images one book decodes (and, in all, `MAX_BOOK_PIXELS`).
 pub const MAX_IMAGES: usize = 32;
 /// A page's text area: the widest and tallest a spacer is.
 pub const MAX_WIDTH: u32 = 296;
@@ -227,7 +227,7 @@ pub struct Image {
 }
 
 /// A PNG decoded; None when it is not one or is bigger than
-/// [`MAX_SIDE`] / [`MAX_PIXELS`].
+/// `MAX_SIDE` / `MAX_PIXELS`.
 pub fn decode_png(bytes: &[u8]) -> Option<Image> {
     let mut decoder = png::Decoder::new(std::io::Cursor::new(bytes));
     decoder.set_transformations(png::Transformations::normalize_to_color8());
