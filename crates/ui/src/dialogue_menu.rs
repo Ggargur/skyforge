@@ -54,6 +54,8 @@ pub struct DialogueMenu {
     list_shown: bool,
     events: Vec<DialogueEvent>,
     initialized: bool,
+    /// The mouse went down on the exit button.
+    exit_pressed: bool,
     drawn: Option<std::time::Instant>,
 }
 
@@ -68,6 +70,7 @@ impl DialogueMenu {
             list_shown: false,
             events: Vec::new(),
             initialized: false,
+            exit_pressed: false,
             drawn: None,
         }
     }
@@ -99,25 +102,30 @@ impl DialogueMenu {
     pub fn open(&mut self, speaker: &str) {
         if !self.initialized {
             self.call("InitExtensions", &[]);
+            self.call("SetPlatform", &[Value::Number(0.0), false.into()]);
             self.initialized = true;
         }
         self.open = true;
         self.speaker = speaker.to_string();
         self.closing = false;
         self.drawn = None;
+        self.exit_pressed = false;
         self.topics.clear();
         self.list_shown = false;
         self.menu.set(&format!("{ROOT}._visible"), true.into());
         self.menu
             .set(&format!("{ROOT}._alpha"), Value::Number(100.0));
-        // The exit button needs its button art and the translation of
-        // its `$Exit` label, neither of which is there yet: hidden (Tab
-        // and Escape leave).
-        self.menu
-            .set(&format!("{ROOT}.ExitButton._visible"), false.into());
+        // The exit button (key art and its `$Exit` label come with the
+        // movie once the platform is set) shows with the topic list only.
+        self.show_exit(false);
         self.call("SetSpeakerName", &[Value::String(speaker.to_string())]);
         self.call("HideDialogueText", &[]);
         self.call("PopulateDialogueLists", &[Value::Number(-1.0)]);
+    }
+
+    fn show_exit(&mut self, shown: bool) {
+        self.menu
+            .set(&format!("{ROOT}.ExitButton._visible"), shown.into());
     }
 
     /// Shows `text` as the speaker's subtitle (empty: hides it).
@@ -141,8 +149,15 @@ impl DialogueMenu {
         self.call("PopulateDialogueLists", &args);
         self.call("ShowDialogueList", &[false.into(), false.into()]);
         self.call("SetAllowProgress", &[true.into()]);
+        // With the keyboard platform set the list starts with nothing
+        // selected; Enter chooses the first topic until an arrow moves it.
+        let selected = format!("{ROOT}.TopicList.selectedIndex");
+        if !topics.is_empty() && self.menu.get(&selected) != Value::Number(0.0) {
+            self.menu.set(&selected, Value::Number(0.0));
+        }
         self.topics = topics.to_vec();
         self.list_shown = !topics.is_empty();
+        self.show_exit(self.list_shown);
     }
 
     /// Starts the fade-out; the menu is closed when it ends.
@@ -150,6 +165,7 @@ impl DialogueMenu {
         if self.open && !self.closing {
             self.closing = true;
             self.list_shown = false;
+            self.show_exit(false);
             self.call("StartHideMenu", &[]);
         }
     }
@@ -169,6 +185,7 @@ impl DialogueMenu {
                 Some(Call::Topic(i)) if self.list_shown => {
                     // The speaker answers: the list waits.
                     self.list_shown = false;
+                    self.show_exit(false);
                     self.events.push(DialogueEvent::Topic(i));
                 }
                 Some(Call::Skip) => self.events.push(DialogueEvent::Skip),
@@ -197,6 +214,7 @@ impl DialogueMenu {
     pub fn choose(&mut self, index: usize) {
         if self.open && !self.closing && self.list_shown && index < self.topics.len() {
             self.list_shown = false;
+            self.show_exit(false);
             self.events.push(DialogueEvent::Topic(index));
         }
     }
@@ -248,11 +266,37 @@ impl DialogueMenu {
         }
     }
 
+    /// The mouse. The exit button is the game's, not the movie's (it
+    /// has no handler of its own: a press anywhere else chooses the
+    /// selected topic): a click that goes down and up on it, while the
+    /// list is up, asks to leave, and the movie does not see it.
     pub fn mouse(&mut self, m: UiMouse) {
-        if self.open && !self.closing {
-            self.menu.mouse(m);
-            self.handle_calls();
+        if !self.open || self.closing {
+            return;
         }
+        match m {
+            UiMouse::Down { x, y } if self.list_shown && self.on_exit_button(x, y) => {
+                self.exit_pressed = true;
+                return;
+            }
+            UiMouse::Up { x, y } if self.exit_pressed => {
+                self.exit_pressed = false;
+                if self.list_shown && self.on_exit_button(x, y) {
+                    self.events.push(DialogueEvent::Leave);
+                }
+                return;
+            }
+            UiMouse::Move { .. } => {}
+            _ => self.exit_pressed = false,
+        }
+        self.menu.mouse(m);
+        self.handle_calls();
+    }
+
+    fn on_exit_button(&mut self, x: f64, y: f64) -> bool {
+        self.menu
+            .clip_rect(&format!("{ROOT}.ExitButton"))
+            .is_some_and(|(x0, y0, x1, y1)| x >= x0 && x <= x1 && y >= y0 && y <= y1)
     }
 
     /// Runs the menu on another movie (the base game's, when a mod's
