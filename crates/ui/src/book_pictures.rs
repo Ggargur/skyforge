@@ -42,7 +42,7 @@ pub const SPACER: char = '\u{a0}';
 /// The most pictures one book has: the tags after them stay as they are
 /// (Ruffle's one space).
 pub const MAX_PICTURES: usize = 128;
-/// The most unique images one book decodes.
+/// The most unique images one book decodes (and, in all, [`MAX_BOOK_PIXELS`]).
 pub const MAX_IMAGES: usize = 32;
 /// A page's text area: the widest and tallest a spacer is.
 pub const MAX_WIDTH: u32 = 296;
@@ -54,7 +54,9 @@ pub const UNSIZED_SCALE: f64 = 1.0 / 3.0;
 /// The largest an image's side or its area is decoded: more is refused,
 /// so a book cannot make the game allocate without end.
 const MAX_SIDE: u32 = 4096;
-const MAX_PIXELS: u64 = 8 << 20;
+const MAX_PIXELS: u64 = 4 << 20;
+/// The most pixels all of a book's images have: 64 MB decoded.
+const MAX_BOOK_PIXELS: u64 = 16 << 20;
 /// The tallest font size a spacer is made in.
 const MAX_FONT: u32 = 400;
 /// The size of the small spaces that fill out a spacer's width.
@@ -482,6 +484,7 @@ pub fn prepare(
     let mut out = String::with_capacity(html.len());
     let mut pictures = Vec::new();
     let mut images: HashMap<String, Option<Arc<Image>>> = HashMap::new();
+    let mut pixels_used = 0u64;
     let mut last = 0;
     for tag in tags {
         out.push_str(&html[last..tag.range.start]);
@@ -492,7 +495,12 @@ pub fn prepare(
             }
             images
                 .entry(path.clone())
-                .or_insert_with(|| read(&path).and_then(|b| decode_png(&b)).map(Arc::new))
+                .or_insert_with(|| {
+                    let image = read(&path).and_then(|b| decode_png(&b))?;
+                    let pixels = u64::from(image.width) * u64::from(image.height);
+                    pixels_used += pixels;
+                    (pixels_used <= MAX_BOOK_PIXELS).then(|| Arc::new(image))
+                })
                 .clone()
         });
         let native = image.as_ref().map(|i| (i.width, i.height));
@@ -837,6 +845,28 @@ mod tests {
             MAX_IMAGES
         );
         assert_eq!(reads, MAX_IMAGES);
+    }
+
+    #[test]
+    fn all_of_a_books_images_together_are_bounded() {
+        // Eight images of 4M pixels (the most one is) are 32M, twice
+        // what a book may decode.
+        let side = 2048u32;
+        let png = png_of(
+            side,
+            side,
+            png::ColorType::Grayscale,
+            &vec![9; (side * side) as usize],
+        );
+        let mut read = |_: &str| Some(png.clone());
+        let mut measure = font;
+        let mut spacers = Spacers::new(&mut measure);
+        let html: String = (0..8)
+            .map(|i| format!("<img src='img://i{i}.png' width='4' height='4'>"))
+            .collect();
+        let p = prepare(&html, &mut read, &mut spacers);
+        let decoded = p.pictures.iter().filter(|p| p.image.is_some()).count();
+        assert_eq!(decoded, 4);
     }
 
     #[test]
