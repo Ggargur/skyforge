@@ -27,12 +27,16 @@
 //! - Avoid threat chance: the chance it sidesteps a foe that draws a bow
 //!   or charges a spell at it.
 //!
+//! - Flight (dragons): the fields the dragon's brain weighs
+//!   ([`sky_ai::dragon`]); `flying attack chance` is how often it
+//!   breathes or shouts at a foe it faces from the air.
+//!
 //! There is no flee field: an NPC flees by its `Confidence`
 //! ([`super::flee_below`]).
 //!
 //! TODO(unverified): every mapping above.
 
-use sky_records::magic::CombatStyle;
+use sky_records::magic::{CombatStyle, CombatStyleFlight};
 
 use super::{ATTACK_PAUSE, BASH_CHANCE, BLOCK_CHANCE, MELEE_SWITCH, POWER_CHANCE, RANGED_SWITCH};
 
@@ -67,6 +71,8 @@ pub struct Tactics {
     /// never the bow while it has a melee weapon; 0: never the blade.
     pub melee_switch: Option<f32>,
     pub ranged_switch: Option<f32>,
+    /// The "Flight" tab: what a dragon does ([`sky_ai::dragon::Brain`]).
+    pub flight: CombatStyleFlight,
 }
 
 impl Default for Tactics {
@@ -111,6 +117,18 @@ impl Tactics {
             moves: style.is_some(),
             melee_switch,
             ranged_switch,
+            flight: s.flight,
+        }
+    }
+
+    /// How often a dragon in the air breathes or shouts at a foe it faces:
+    /// the style's `flying attack chance`.
+    pub fn flying_attack(&self) -> f32 {
+        let c = self.flight.flying_attack_chance;
+        if c.is_finite() {
+            c.clamp(0.0, 1.0)
+        } else {
+            0.0
         }
     }
 
@@ -212,6 +230,24 @@ mod tests {
         assert_eq!(t.flank, None);
         assert_eq!(t.melee_switch, Some(MELEE_SWITCH));
         assert!(t.shoots(true, true, None, MELEE_SWITCH + 1.0));
+    }
+
+    #[test]
+    fn the_flight_tab_is_kept_and_its_attack_chance_is_a_chance() {
+        // csDragon's: the default style's values for a record without it.
+        assert_eq!(Tactics::of(None).flight, CombatStyleFlight::default());
+        assert_eq!(Tactics::of(None).flying_attack(), 0.75);
+        let mut s = CombatStyle::default();
+        s.flight.flying_attack_chance = 0.4;
+        s.flight.ground_attack_chance = 0.85;
+        let t = Tactics::of(Some(&s));
+        assert_eq!(t.flying_attack(), 0.4);
+        assert_eq!(t.flight.ground_attack_chance, 0.85);
+        // A record's nonsense is a chance all the same.
+        s.flight.flying_attack_chance = f32::NAN;
+        assert_eq!(Tactics::of(Some(&s)).flying_attack(), 0.0);
+        s.flight.flying_attack_chance = 7.0;
+        assert_eq!(Tactics::of(Some(&s)).flying_attack(), 1.0);
     }
 
     #[test]
