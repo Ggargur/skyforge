@@ -25,9 +25,9 @@
 //! counts (seconds are assumed), [`HELLO_RANGE`] and [`IDLE_RANGE`]
 //! (`fAIMinGreetingDistance`, the setting of the older games, is not in
 //! the masters), that a greeting is said once until the player has been
-//! away, the alert and lost states (`ALTC`, `LOIL` and the others of the
-//! detection category), hit, bash, block and death barks, and
-//! conversations between two actors (`fAISocial*`).
+//! away, and the alert and lost states (`ALTC`, `LOIL` and the others of
+//! the detection category). The barks of events (hit, block, death, what a
+//! witness says of a crime) are in [`crate::barks`].
 //!
 //! Timers and who has greeted are per session: they are not saved, a
 //! load starts them over, and an actor that is not listed any more (it
@@ -156,6 +156,8 @@ pub(crate) struct Ambient {
     actors: BTreeMap<GlobalFormId, Own>,
     /// Actors with a line being said.
     pub(crate) speaking: BTreeSet<GlobalFormId>,
+    /// The pauses of the barks of events ([`crate::barks`]).
+    pub(crate) barks: crate::barks::Barks,
 }
 
 impl Ambient {
@@ -163,6 +165,7 @@ impl Ambient {
     pub fn clear(&mut self) {
         self.actors.clear();
         self.speaking.clear();
+        self.barks.clear();
     }
 
     /// Actors with timers.
@@ -265,6 +268,7 @@ impl State {
             0.0
         };
         let timers = self.ambient_timers();
+        self.barks_tick(dt);
         let listed: BTreeSet<_> = nearby.iter().take(MAX_ACTORS).map(|n| n.actor).collect();
         self.ambient.actors.retain(|a, _| listed.contains(a));
         self.ambient.speaking.retain(|a| listed.contains(a));
