@@ -753,6 +753,17 @@ impl LiveAi {
         m
     }
 
+    /// The flights under way, for a save (`FLYR`, [`sky_ai::FlightMemory`]).
+    pub fn flight_memories(&self) -> Vec<sky_ai::FlightMemory> {
+        self.driver.flight_memories()
+    }
+
+    /// A save was loaded with these flights: each is taken up when its
+    /// actor is run. Call after [`LiveAi::loaded`].
+    pub fn restore_flights(&mut self, flights: Vec<sky_ai::FlightMemory>) {
+        self.driver.restore_flights(flights);
+    }
+
     /// The creatures summoned and at their casters' side, with the time
     /// they have left, for a save (`SUMN`). A summon a load has not
     /// brought back yet is listed too, so that a save right after a load
@@ -1140,6 +1151,15 @@ impl LiveAi {
             }
             if let Some(w) = collision.as_deref_mut() {
                 w.push_ragdoll(k.actor.0, k.velocity);
+            }
+        }
+        // A flier that died or was thrown down in the air crashes: its
+        // ragdoll falls with the speed it flew at.
+        for (id, v) in self.driver.take_crashes() {
+            if (rt.is_dead(id) || rt.is_ragdolled(id))
+                && let Some(w) = collision.as_deref_mut()
+            {
+                w.push_ragdoll(id.0, v);
             }
         }
         for (id, age) in rt.tick_ragdolls(dt) {

@@ -54,6 +54,24 @@ skyforge-viewer --data <Data> --cell WhiterunArcadiasCauldron \
 (`C430A` is the forge outside Warmaiden's, `C6E45` the alchemy lab of
 Arcadia's Cauldron.)
 
+The arcane enchanter of Dragonsreach is `C6E44`. With `--ui-key-at` the
+strength slider can be reached in one run: disenchant the sword of embers
+(right, E, Enter on the box), pick the sword, the fire enchantment and the gem
+(left, down, right, E for each), then R:
+
+```sh
+skyforge-viewer --data <Data> --cell WhiterunDragonsreach --craft C6E44 \
+  --give EnchIronSwordFire01 --give IronSword --give SoulGemGrandFilled \
+  --ui-key-at 120:right --ui-key-at 145:e --ui-key-at 170:enter \
+  --ui-key-at 195:left --ui-key-at 220:down --ui-key-at 245:right --ui-key-at 270:e \
+  --ui-key-at 295:left --ui-key-at 320:down --ui-key-at 345:right --ui-key-at 370:e \
+  --ui-key-at 395:left --ui-key-at 420:down --ui-key-at 445:right --ui-key-at 470:e \
+  --ui-key-at 495:r --screenshot-at 530 --screenshot slider.png
+```
+
+(`--ui-key-at 545:e` then keeps the slider and opens the name box. Typed
+text cannot be scripted.)
+
 ## The menu
 
 What each bench lists, in the menu's categories:
@@ -77,7 +95,38 @@ What each bench lists, in the menu's categories:
   `sEnchantment` and `sSoulGem`. E on an item to disenchant destroys it
   and teaches its enchantment; E on an item, a known enchantment (up to
   two with Extra Effect) and a filled gem picks them, and the card shows
-  the item they make; R enchants it at full power.
+  the item they make. R enchants it: a weapon first shows the strength
+  slider, then both kinds ask for the item's name (see below).
+
+### Enchanting at the table
+
+E on an item to disenchant asks first (`sConfirmDisenchant`, in the message
+box: Yes destroys it and teaches its enchantment). Leaving the menu with picks
+made asks too (`sQuitEnchanting` at the enchanter, `sQuitAlchemy` at the lab);
+Yes closes it, and what was picked is dropped (nothing was spent).
+
+R with an item, an enchantment and a soul gem picked:
+
+1. A **weapon** shows the movie's slider on the item card. It runs over the
+   magnitude of the strongest effect, from 1 to what the skill, perks and soul
+   allow (`EnchantPlan::slider`; the other effects scale with it). The card
+   follows it: the effects' text at that magnitude, and **Charges**, how many
+   hits the gem holds. The gem's charge is fixed by its soul (250 to 3000);
+   a hit costs `3 × cost × (magnitude × duration / 10)^1.1 × (1 − √(skill /
+   200))` (UESP, "Skyrim:Enchanting Effects"), so a weaker effect costs less per
+   hit and the gem pays more of them. Left and right move the slider, E (or
+   Enter) keeps the value, Tab or Escape leaves it. Apparel has no slider: its
+   strength comes from the soul and the skill.
+2. The **name box** opens on the card, with the base item's name selected, so
+   typing replaces it. Enter makes the item with that name, Tab or Escape goes
+   back to the picks. The name is cleaned (no control characters, no spaces
+   at the ends, 64 characters at most). Left as the base's own name it is saved
+   as empty, so it stays the base's. The name is saved with the made item
+   (`CRFT`).
+
+A gem too small to pay one hit at the magnitude chosen says so
+(`sSoulGemTooSmall`) when R is pressed; the craft button shows once the three
+are picked.
 
 The titles, descriptions and button labels are the game settings
 (`sCraft`, `sSmithingMenuDescription`, `sCreate`, `sImprovement`, `sCraft`
@@ -311,19 +360,25 @@ is left.
 - The black soul gem is identified by its editor id, not a `DATA` flag. A
   creature's soul goes to a black gem only when no other fits.
 - The value of an enchanted item.
+- In the enchanting flow: the name box's default (the base item's name), the
+  name's limit (64 characters), the slider's range (the strongest effect's
+  magnitude, from 1), the card's charge meter (`usedCharge`: the share of the
+  gem's charge one hit costs), and that the craft button shows with a gem too
+  small for the enchantment. The movie's `ConfirmMessage` frame has no one to
+  answer to, so the confirmations are message boxes.
 - In the crafting menu: the forge's category names and order (the
   materials, then MISC), and the grindstone's E label (`sImprovement`,
   "Improvement").
 
 ## Not done (#173)
 
-- In the crafting menu: naming an enchanted item, the 3D preview, the power
-  slider of weapon enchantments, and the confirmation boxes (disenchanting,
-  leaving with picks).
+- In the crafting menu: the 3D preview (`ShowItem3D`), the notifications
+  `sEnchantMustChooseItems` and `sIngredientFail` (the craft button is hidden
+  when they would apply), and the smithing and constructible confirmations
+  (`sSmithingConfirm`, `sConstructibleMenuConfirm`).
 - The furniture's animation at a bench: the menu opens at once.
 - Recharging from the inventory menu.
 - An NPC's improved gear (only the player's is read).
-- The `sSoulGemTooSmall` notification.
 - Barter does not yet value improved items more.
 
 ## Tests

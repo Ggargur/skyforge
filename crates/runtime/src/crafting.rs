@@ -372,7 +372,12 @@ impl State {
             .items
             .iter()
             .filter(|i| i.base.plugin_index() != crate::conditions::CREATED_PLUGIN)
-            .map(|i| (i.id, i.clone()))
+            .map(|i| {
+                // A name from a save is held to what the menu lets the
+                // player type: no control characters, no length past it.
+                let name = crate::enchanting::clean_name(&i.name);
+                (i.id, CreatedItem { name, ..i.clone() })
+            })
             .collect();
         c.tempered = s
             .tempered

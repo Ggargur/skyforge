@@ -98,6 +98,7 @@ pub fn world_state(
     ragdolls.retain(|r| summons.iter().all(|s| s.creature.0 != r.key));
     WorldState {
         ai: ai.map(LiveAi::memories).unwrap_or_default(),
+        flights: ai.map(LiveAi::flight_memories).unwrap_or_default(),
         bodies: collision.map(|c| c.body_states()).unwrap_or_default(),
         ragdolls,
         summons,
@@ -115,6 +116,7 @@ pub fn apply_world(
 ) {
     if let Some(ai) = ai {
         ai.loaded(world.ai);
+        ai.restore_flights(world.flights);
         ai.restore_summons(world.summons);
     }
     if let Some(c) = collision {

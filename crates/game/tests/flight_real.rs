@@ -263,3 +263,172 @@ fn a_dragon_takes_off_flies_a_circle_and_lands_on_its_graph() {
     assert!(!ai.is_flying(dragon()));
     assert!(!animators[&dragon()].flies());
 }
+
+/// What a fight of the vanilla test cell's dragon did.
+#[derive(Default)]
+struct Fought {
+    /// Seconds into the fight: the flier's phase each time it changed
+    /// (none: on foot), and the brain's mode.
+    phases: Vec<(f32, Option<Phase>)>,
+    modes: Vec<(f32, String)>,
+    /// When it shouted: the second, and whether it was in the air.
+    shouts: Vec<(f32, bool)>,
+}
+
+/// The dragon of `aaaMarkers` (`--fly-actor 10fe97`) fights the player:
+/// it takes off, shouts at the player from the air, lands to fight on
+/// foot (the combat style's ground attack), takes off again and, killed
+/// in the air, falls with the speed it flew at. Runs the game's AI with
+/// its scripts and combat, no collision (the floor is the dragon's own
+/// height).
+#[test]
+#[ignore = "needs SKYRIM_DATA"]
+fn a_dragon_fights_takes_off_attacks_from_the_air_lands_and_dies() {
+    use sky_ai::GameTime;
+    use sky_game::ai::{AiDriver, AiFrame, CellAi};
+    use sky_game::boot::{GameLog, boot};
+    use sky_papyrus::{ObjRef, Value};
+    use sky_runtime::form_handle;
+
+    let Some(dir) = data() else { return };
+    let setup = sky_game::setup::load_cell(&dir, None, None, "aaaMarkers").expect("load");
+    let world = Arc::clone(&setup.world);
+    let log = GameLog::new(None).expect("log");
+    let mut rt = boot(Arc::clone(&world), Arc::clone(&setup.vfs), log)
+        .expect("script startup")
+        .runtime;
+    let cell = setup.interior.cell;
+    let scene = world.interior_cell(cell).expect("cell");
+    let id = GlobalFormId::new(0, 0x10fe97);
+    let placed = scene
+        .actors
+        .iter()
+        .find(|a| a.reference == id)
+        .expect("the dragon of aaaMarkers")
+        .clone();
+    assert!(!rt.is_disabled(id) && !rt.is_dead(id));
+    let mut c = CellAi::read(
+        &world,
+        cell,
+        std::slice::from_ref(&placed),
+        setup.physics.player(),
+    );
+    sky_game::live::AiAssets::from_vfs(Arc::clone(&setup.vfs)).fill(&world, &scene, &mut c);
+    assert!(
+        c.actors.iter().all(|a| a.project.is_some()),
+        "the dragon's behavior graph"
+    );
+    let start = Vec3::from(placed.transform.position);
+    let mut driver = AiDriver::new(AiConfig::default());
+    driver.combat.config = sky_game::combat::CombatConfig::from_world(&world);
+    driver.add_cell(c);
+    assert!(
+        driver.ai.actor(id).unwrap().flight_speeds().is_some(),
+        "its race flies"
+    );
+
+    // The foe: the player, standing 2500 units off, tough enough to last.
+    let player = rt.player();
+    rt.vm_mut().call_method(
+        ObjRef::new(form_handle(player), "Actor"),
+        "ModActorValue",
+        vec![Value::from("Health"), Value::Float(1.0e6)],
+    );
+    rt.run_ops(100_000);
+    let foe = start + Vec3::new(2500.0, 0.0, 0.0);
+    driver.combat.start(id, player);
+    let shouts = rt.actor_shouts(id);
+    println!("the dragon's shouts: {shouts:?}");
+
+    const DT: f32 = 1.0 / 60.0;
+    let ready = |_: Vec3| true;
+    let mut fought = Fought::default();
+    let mut t = 0.0f32;
+    let mut hour = 12.0f64;
+    let mut voice = rt.voice_recovery(id);
+    let mut went_up = false;
+    let mut landed = false;
+    let mut up_again = None;
+    while t < 900.0 && !rt.is_dead(id) {
+        hour += f64::from(DT) / 3600.0;
+        driver.tick(AiFrame {
+            world: &world,
+            runtime: Some(&mut rt),
+            collision: None,
+            player: foe,
+            dt: DT,
+            time: GameTime::from_days_since_start(hour / 24.0),
+            ground_ready: &ready,
+            ways: None,
+        });
+        t += DT;
+        let flier = driver.flights().flier(id);
+        let phase = flier.map(|f| f.phase());
+        if fought.phases.last().map(|(_, p)| *p) != Some(phase) {
+            fought.phases.push((t, phase));
+        }
+        if let Some(b) = driver.flights().brain(id) {
+            let m = format!("{:?}", b.mode())
+                .split([' ', '{'])
+                .next()
+                .unwrap_or("")
+                .to_owned();
+            if fought.modes.last().map(|(_, q)| q) != Some(&m) {
+                fought.modes.push((t, m));
+            }
+        }
+        let v = rt.voice_recovery(id);
+        if v > voice + 0.1 {
+            fought.shouts.push((t, flier.is_some_and(|f| f.airborne())));
+        }
+        voice = v;
+        let up = flier.is_some_and(|f| f.airborne());
+        went_up |= up && flier.is_some_and(|f| f.pos().z > start.z + 800.0);
+        landed |= went_up && flier.is_none() && !driver.ai.is_flying(id);
+        // On foot after being up, and then up again: kill it in the air.
+        if landed && up && up_again.is_none() {
+            up_again = Some(t);
+        }
+        if up_again.is_some_and(|u| t > u + 12.0) {
+            let f = driver.flights().flier(id).expect("still flying");
+            println!(
+                "killed at {t:.1} s, flying at {:.0} u/s, {:?}",
+                f.speed(),
+                f.pos()
+            );
+            assert!(rt.kill(id, Some(player)));
+        }
+    }
+    // The frame after it died: it leaves its flight.
+    driver.tick(AiFrame {
+        world: &world,
+        runtime: Some(&mut rt),
+        collision: None,
+        player: foe,
+        dt: DT,
+        time: GameTime::from_days_since_start(hour / 24.0),
+        ground_ready: &ready,
+        ways: None,
+    });
+    println!("phases: {:?}", fought.phases);
+    println!("modes: {:?}", fought.modes);
+    println!("shouts (s, airborne): {:?}", fought.shouts);
+
+    assert!(went_up, "the dragon never took off");
+    assert!(
+        fought.shouts.iter().any(|(_, air)| *air),
+        "it never shouted from the air: {:?}",
+        fought.shouts
+    );
+    assert!(landed, "it never landed to fight on foot");
+    assert!(up_again.is_some(), "it never took off again");
+    assert!(rt.is_dead(id), "it did not die");
+    // Dead in the air, it left its flight and its corpse gets its speed.
+    assert!(driver.flights().flier(id).is_none());
+    let crashes = driver.take_crashes();
+    println!("crashes: {crashes:?}");
+    let (who, v) = crashes.first().copied().expect("it crashed");
+    assert_eq!(who, id);
+    assert!(v.truncate().length() > 800.0, "{v:?}");
+    assert!(driver.ai.actor(id).is_none(), "the dead are not run");
+}

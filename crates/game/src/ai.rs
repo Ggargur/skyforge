@@ -1004,7 +1004,16 @@ pub struct AiDriver {
     /// whoever uses a seat or bed where its clip puts the body on the
     /// marker ([`crate::pelvis`]); without it the standard heights stand.
     pelvis: Option<crate::pelvis::PelvisHeights>,
+    /// Seconds to the next look at the flights kept for actors not run.
+    flight_prune_in: f32,
+    /// Fliers that left the AI in the air (dead, or thrown down), with
+    /// the velocity they flew at, until the host gives it to their
+    /// corpses ([`AiDriver::take_crashes`]).
+    crashes: Vec<(GlobalFormId, Vec3)>,
 }
+
+/// The most crashes kept for the host.
+const MAX_CRASHES: usize = 64;
 
 /// A project's events for the runtime, made once per project.
 fn graph_events(
@@ -1043,6 +1052,8 @@ impl AiDriver {
             anim_events: Vec::new(),
             flights: crate::flight::Flights::default(),
             pelvis: None,
+            flight_prune_in: 0.0,
+            crashes: Vec::new(),
         }
     }
 
@@ -1341,7 +1352,11 @@ impl AiDriver {
         }
         let reference = spec.reference;
         if self.ai.actor(reference).is_none() {
+            let flies = spec.modes.flight.is_some();
             self.ai.add(spec);
+            if flies {
+                self.flights.added(&mut self.ai, reference);
+            }
         } else if old != Some(scale) {
             self.ai.set_capsule(reference, spec.capsule);
         }
@@ -1371,6 +1386,7 @@ impl AiDriver {
         self.footsteps.clear();
         self.sleepers.clear();
         self.flights.clear(&mut self.ai);
+        self.crashes.clear();
         // A new runtime: it is told of the graphs again.
         self.graphs_told.clear();
         self.anim_events.clear();
@@ -1385,7 +1401,21 @@ impl AiDriver {
         self.keys.remove(&reference);
         self.animators.remove(&reference);
         self.combat.forget(reference);
-        self.flights.forget(reference);
+        // One that leaves in the air falls from it: its corpse gets the
+        // speed it flew at ([`AiDriver::take_crashes`]).
+        if let Some(v) = self.flights.forget(reference)
+            && self.crashes.len() < MAX_CRASHES
+        {
+            self.crashes.push((reference, v));
+        }
+    }
+
+    /// The fliers that left the AI in the air since the last call
+    /// ([`AiDriver::remove_actor`]), with the velocity they flew at: the
+    /// host gives it to those of them that died or were thrown down, so
+    /// that the dragon crashes instead of dropping straight down.
+    pub fn take_crashes(&mut self) -> Vec<(GlobalFormId, Vec3)> {
+        std::mem::take(&mut self.crashes)
     }
 
     /// Orders `reference` to fly (see [`crate::flight`]); false when it
@@ -1397,6 +1427,18 @@ impl AiDriver {
     /// The flights under way.
     pub fn flights(&self) -> &crate::flight::Flights {
         &self.flights
+    }
+
+    /// The flights, for a save (`FLYR`).
+    pub fn flight_memories(&self) -> Vec<sky_ai::FlightMemory> {
+        self.flights.memories()
+    }
+
+    /// Gives the flights of a loaded save: each is taken up when its
+    /// actor is run again ([`crate::flight::Flights::restore`]). Call
+    /// after [`AiDriver::reset`].
+    pub fn restore_flights(&mut self, memories: Vec<sky_ai::FlightMemory>) {
+        self.flights.restore(memories);
     }
 
     /// `reference` gets up from a ragdoll: its graph plays the get-up and
@@ -1452,7 +1494,8 @@ impl AiDriver {
             self.scales.remove(r);
             self.keys.remove(r);
             self.animators.remove(r);
-            self.flights.forget(*r);
+            // Its cell unloaded: the flight is kept for when it is run.
+            self.flights.park(*r);
             self.combat.forget(*r);
             self.refs.forget(*r);
         }
@@ -1519,6 +1562,9 @@ impl AiDriver {
             },
             &mut host,
         );
+        if let Some(rt) = runtime.as_deref() {
+            self.drive_flights(rt, f.player, f.dt);
+        }
         self.flights.step(
             f.dt,
             &mut self.ai,
@@ -1550,6 +1596,44 @@ impl AiDriver {
             self.send_pending(rt.player());
         }
         (events, stats)
+    }
+
+    /// What the fliers do on their own ([`crate::flight::Flights::drive`]):
+    /// the ones that died or were thrown down in the air leave their
+    /// flight (and fall), the others fly their fight or their package.
+    fn drive_flights(&mut self, rt: &Runtime, player: Vec3, dt: f32) {
+        let fallen: Vec<GlobalFormId> = self
+            .flights
+            .flying()
+            .filter(|&r| rt.is_dead(r) || rt.is_ragdolled(r))
+            .collect();
+        for r in fallen {
+            self.remove_actor(r);
+        }
+        // Kept flights of actors that died or were disabled meanwhile
+        // are dropped (once a second or so).
+        if self.flights.waiting() > 0 && self.flight_prune_in <= 0.0 {
+            self.flight_prune_in = 1.0;
+            self.flights.prune(|r| rt.is_dead(r) || rt.is_disabled(r));
+        }
+        self.flight_prune_in -= dt;
+        let me = rt.player();
+        let ai = &self.ai;
+        let combat = &self.combat;
+        let foes: HashMap<GlobalFormId, Vec3> = self
+            .flights
+            .fliers()
+            .filter_map(|r| {
+                let t = combat.fighter(r)?.target?;
+                if rt.is_dead(t) || rt.is_disabled(t) {
+                    return None;
+                }
+                let at = if t == me { player } else { ai.actor(t)?.feet() };
+                Some((r, at))
+            })
+            .collect();
+        self.flights
+            .drive(dt, &mut self.ai, &foes, &|r| combat.flight_style(r));
     }
 
     /// Tells the AI which actors sneak, for the movement type: only those

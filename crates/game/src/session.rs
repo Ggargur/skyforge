@@ -261,6 +261,8 @@ pub struct ActTarget {
     /// `--fly-actor`: this actor takes off and flies a circle over where it
     /// stands, once the AI runs it (cleared when it has been ordered).
     pub fly: Option<GlobalFormId>,
+    /// `--fly-fight`: that actor fights the player instead.
+    pub fight: bool,
 }
 
 impl Default for ActTarget {
@@ -269,6 +271,7 @@ impl Default for ActTarget {
             actor: None,
             distance: 200.0,
             fly: None,
+            fight: false,
         }
     }
 }
@@ -534,7 +537,8 @@ pub struct Session<A: AudioOut> {
     skills_request: bool,
     /// Tab: the tween menu is asked for.
     tween_request: bool,
-    /// Message box answers the progression menus have not seen yet.
+    /// Message box answers the menus have not seen yet (the progression
+    /// menus take theirs first, then the crafting menu).
     answers: Vec<sky_ui::MessageAnswer>,
     /// `--train-with`: the actor whose training menu is asked for.
     train_request: Option<GlobalFormId>,

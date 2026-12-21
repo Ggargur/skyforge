@@ -72,6 +72,9 @@ pub fn ui_key(code: KeyCode) -> Option<UiKey> {
         // The lockpicking menu's: turn the lock.
         KeyCode::KeyA => UiKey::Letter('a'),
         KeyCode::KeyD => UiKey::Letter('d'),
+        // The text field of a menu (an enchanted item's name).
+        KeyCode::Backspace => UiKey::Backspace,
+        KeyCode::Delete => UiKey::Delete,
         _ => return None,
     })
 }
@@ -149,6 +152,13 @@ pub struct KeyRouter {
 }
 
 impl KeyRouter {
+    /// `code` went to a menu as typed text: its release (and any repeat)
+    /// belongs to the menu too, and does not reach the game.
+    pub fn hold(&mut self, code: KeyCode) {
+        self.waiting.remove(&code);
+        self.held.insert(code);
+    }
+
     pub fn route(
         &mut self,
         menu_open: bool,
@@ -252,6 +262,59 @@ mod tests {
                 (u64::MAX, UiKey::Up, true),
                 (u64::MAX, UiKey::Up, false),
             ]
+        );
+    }
+
+    /// A key a menu took as typed text (a name's letters, E among them)
+    /// is held by it: repeats and the release do not reach the game, and a
+    /// key the menu has no use for is not the game's once let go.
+    #[test]
+    fn a_key_typed_into_a_menu_is_the_menus_until_released() {
+        let mut r = KeyRouter::default();
+        // W: typed text, then the repeats of the system, then let go.
+        r.hold(KeyCode::KeyW);
+        assert_eq!(r.route(true, KeyCode::KeyW, true, true), KeyRoute::Dropped);
+        assert_eq!(
+            r.route(true, KeyCode::KeyW, false, false),
+            KeyRoute::Dropped
+        );
+        // The box closed, W held again by the player: the game's.
+        assert_eq!(r.route(false, KeyCode::KeyW, true, false), KeyRoute::Game);
+        // A key down before the menu opened and typed as text after is
+        // not given back to the game when the menu closes.
+        assert_eq!(r.route(true, KeyCode::KeyS, true, true), KeyRoute::Dropped);
+        r.hold(KeyCode::KeyS);
+        assert!(r.resume(false).iter().all(|k| *k != KeyCode::KeyS));
+        // E typed: its release reaches the menu as its own key, once.
+        r.hold(KeyCode::KeyE);
+        assert_eq!(
+            r.route(true, KeyCode::KeyE, false, false),
+            KeyRoute::Menu(UiKey::Letter('e'))
+        );
+        assert_eq!(
+            r.route(true, KeyCode::KeyE, false, false),
+            KeyRoute::Dropped
+        );
+    }
+
+    #[test]
+    fn the_text_fields_editing_keys_are_menu_keys() {
+        assert_eq!(ui_key(KeyCode::Backspace), Some(UiKey::Backspace));
+        assert_eq!(ui_key(KeyCode::Delete), Some(UiKey::Delete));
+        let mut r = KeyRouter::default();
+        assert_eq!(
+            r.route(true, KeyCode::Backspace, true, false),
+            KeyRoute::Menu(UiKey::Backspace)
+        );
+        // Let go after the menu closed: not the game's. A new press
+        // with no menu open is.
+        assert_eq!(
+            r.route(false, KeyCode::Backspace, false, false),
+            KeyRoute::Dropped
+        );
+        assert_eq!(
+            r.route(false, KeyCode::Backspace, true, false),
+            KeyRoute::Game
         );
     }
 

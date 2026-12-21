@@ -367,6 +367,11 @@ struct Args {
     /// screenshots of flight.
     #[arg(long, value_parser = parse_hex)]
     fly_actor: Option<u32>,
+    /// Debug: with `--fly-actor`, the actor fights the player (its fight
+    /// flies it: it circles, hovers, dives and lands by its combat
+    /// style) instead of circling.
+    #[arg(long, requires = "fly_actor")]
+    fly_fight: bool,
     /// Write the presented frames with these numbers to `--screenshot`
     /// (with more than one, the frame number goes into the file name).
     #[arg(long, requires = "screenshot", num_args = 1..)]
@@ -1181,6 +1186,11 @@ impl ApplicationHandler for App {
                         code,
                         pressed: event.state == ElementState::Pressed,
                         repeat: event.repeat,
+                        text: event
+                            .text
+                            .as_ref()
+                            .and_then(|t| t.chars().next())
+                            .filter(|_| event.state == ElementState::Pressed),
                     });
                 }
             }
@@ -1440,6 +1450,7 @@ fn main() -> Result<()> {
             actor: args.meet_ref.map(form_id),
             distance: args.meet_distance,
             fly: args.fly_actor.map(form_id),
+            fight: args.fly_fight,
         },
     };
     let script = Script {

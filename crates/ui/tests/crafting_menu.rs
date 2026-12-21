@@ -8,8 +8,8 @@ use std::time::Duration;
 
 use sky_ui::crafting_menu::{ALL_PARTITIONS, PATH};
 use sky_ui::{
-    CraftingCategory, CraftingEvent, CraftingItem, CraftingKind, CraftingMenu, CraftingView,
-    ItemCard, ItemKind, Menu, Requirement, UiAssets, UiKey, Value,
+    CardExtra, CraftingCategory, CraftingEvent, CraftingItem, CraftingKind, CraftingMenu,
+    CraftingView, ItemCard, ItemKind, Menu, Requirement, UiAssets, UiKey, Value,
 };
 use sky_vfs::Vfs;
 
@@ -444,4 +444,298 @@ fn notifications_show_over_the_crafting_menu() {
     assert_eq!(layer.hud().expect("hud").mode(), None);
     assert!(hud_part_visible(&mut layer, "Health"));
     assert!(hud_part_visible(&mut layer, "CompassShoutMeterHolder"));
+}
+
+/// The enchanter with an iron sword, an enchantment and a gem to pick.
+fn enchanter() -> CraftingView {
+    let sword = ItemCard {
+        value: 25,
+        weight: 9.0,
+        damage: Some(7.0),
+        ..Default::default()
+    };
+    let mut iron = item(1, "Iron Sword", 2, ItemKind::Weapon, sword);
+    iron.chosen = true;
+    let mut fire = item(2, "Fire Damage", 4, ItemKind::Misc, ItemCard::default());
+    fire.chosen = true;
+    fire.extra = CardExtra::Enchanting { soul: None };
+    let mut gem = item(3, "Grand Soul Gem", 8, ItemKind::Misc, ItemCard::default());
+    gem.chosen = true;
+    CraftingView {
+        title: "Enchanting".into(),
+        description: "Select an item, an enchantment and a soul gem".into(),
+        categories: ["Disenchant", "Item", "Enchantment", "Soul Gem"]
+            .iter()
+            .enumerate()
+            .map(|(i, t)| CraftingCategory {
+                text: (*t).into(),
+                flag: 1 << i,
+            })
+            .collect(),
+        partitioned: false,
+        items: vec![iron, fire, gem],
+        buttons: buttons("Select", "Craft"),
+        can_craft: true,
+        requirements_title: String::new(),
+        skill: Some(("Enchanting".into(), 15, 10.0)),
+    }
+}
+
+/// What the preview of the sword enchanted at magnitude `value` shows:
+/// the slider's card.
+fn preview(value: u32) -> CraftingItem {
+    let mut it = item(
+        u64::MAX,
+        "Iron Sword",
+        0,
+        ItemKind::Weapon,
+        ItemCard {
+            value: 40,
+            weight: 9.0,
+            damage: Some(7.0),
+            effects: format!("Burns the target for {value} points."),
+            ..Default::default()
+        },
+    );
+    it.extra = CardExtra::EnchantingSlider {
+        used_percent: value as f32 * 0.08,
+        charges: 1000 / value.max(1),
+    };
+    it
+}
+
+fn values(events: &[CraftingEvent]) -> Vec<u32> {
+    events
+        .iter()
+        .filter_map(|e| match e {
+            CraftingEvent::SliderChanged { value } => Some(*value),
+            _ => None,
+        })
+        .collect()
+}
+
+/// Enchanting a weapon: the movie's slider opens on the card (`ShowSlider`),
+/// tells the game each value (`CalculateCharge`), keeps it on Enter and
+/// leaves it on Tab or Escape (`SliderClose`); the card shows what the game
+/// sends (the effects' text and the hits the gem holds).
+#[test]
+#[ignore = "needs SKYRIM_DATA"]
+fn the_slider_asks_the_game_for_each_value_and_reports_where_it_closed() {
+    let mut m = headless(CraftingKind::Enchanting, enchanter());
+    m.show_result(Some(preview(10)));
+    run(&mut m, 5);
+    assert_eq!(m.sub(), sky_ui::Sub::None);
+    m.take_events();
+    m.show_slider(1, 10, 10);
+    run(&mut m, 10);
+    assert_eq!(m.sub(), sky_ui::Sub::Slider);
+    // It tells the game its starting value once.
+    let events = m.take_events();
+    assert_eq!(values(&events), [10], "{events:?}");
+    let card = "_root.Menu.ItemInfo";
+    assert_eq!(
+        number(&mut m, &format!("{card}.quantitySlider.maximum")),
+        10.0
+    );
+    assert_eq!(
+        number(&mut m, &format!("{card}.quantitySlider.minimum")),
+        1.0
+    );
+    assert_eq!(
+        number(&mut m, &format!("{card}.quantitySlider.value")),
+        10.0
+    );
+    // The game answers each value by showing the card again.
+    m.show_result(Some(preview(10)));
+    run(&mut m, 5);
+    assert_eq!(
+        text(&mut m, &format!("{card}.TotalChargesValue.text")),
+        "100"
+    );
+    assert_eq!(
+        text(&mut m, &format!("{card}.EnchantmentLabel.text")),
+        "Burns the target for 10 points."
+    );
+    // Left: one less, the game is told, the card follows.
+    press(&mut m, UiKey::Left);
+    let events = m.take_events();
+    assert_eq!(values(&events), [9], "{events:?}");
+    m.show_result(Some(preview(9)));
+    run(&mut m, 5);
+    assert_eq!(
+        text(&mut m, &format!("{card}.TotalChargesValue.text")),
+        "111"
+    );
+    assert_eq!(
+        text(&mut m, &format!("{card}.EnchantmentLabel.text")),
+        "Burns the target for 9 points."
+    );
+    // The lists do not move under it: Down is the slider's, not theirs.
+    let before = m.selected();
+    press(&mut m, UiKey::Down);
+    assert_eq!(m.selected(), before);
+    // E keeps the value.
+    press(&mut m, UiKey::Letter('e'));
+    let events = m.take_events();
+    assert!(
+        events.contains(&CraftingEvent::SliderClosed {
+            kept: true,
+            value: 9
+        }),
+        "{events:?}"
+    );
+    assert_eq!(m.sub(), sky_ui::Sub::None);
+    assert!(m.is_open(), "the menu stays");
+    // Escape leaves it where it was, as Tab.
+    m.show_slider(1, 10, 4);
+    run(&mut m, 10);
+    m.take_events();
+    press(&mut m, UiKey::Escape);
+    let events = m.take_events();
+    assert!(
+        events.contains(&CraftingEvent::SliderClosed {
+            kept: false,
+            value: 4
+        }),
+        "{events:?}"
+    );
+    assert!(m.is_open(), "Escape on the slider leaves the slider only");
+    // The slider takes one value: a start past its range is held to it.
+    m.show_slider(1, 10, 99);
+    run(&mut m, 10);
+    assert_eq!(values(&m.take_events()), [10]);
+    // A movie swapped in under it answers as left.
+    assert_eq!(m.sub(), sky_ui::Sub::Slider);
+    assert!(!m.menu().overran(), "a script ran into the time limit");
+}
+
+/// Naming the item: the card's name becomes a field in focus
+/// (`EditItemName`); what is typed reaches it as text, Backspace and Enter
+/// as keys; Enter reports the name (`EndItemRename`), Tab none. Letters
+/// the menu knows as keys (E, R, F) are text there.
+#[test]
+#[ignore = "needs SKYRIM_DATA"]
+fn the_name_box_takes_typed_text_and_reports_the_name() {
+    let mut m = headless(CraftingKind::Enchanting, enchanter());
+    m.show_result(Some(preview(10)));
+    run(&mut m, 5);
+    m.take_events();
+    assert!(!m.wants_text());
+    m.edit_name("Iron Sword", 12);
+    run(&mut m, 5);
+    assert!(m.wants_text());
+    assert_eq!(m.sub(), sky_ui::Sub::Name);
+    let name = "_root.Menu.ItemInfo.ItemName";
+    assert_eq!(text(&mut m, &format!("{name}.text")), "Iron Sword");
+    assert_eq!(text(&mut m, &format!("{name}.type")), "input");
+    // The name starts selected: Backspace takes it all away, and the
+    // limit holds what is typed after.
+    press(&mut m, UiKey::Backspace);
+    assert_eq!(text(&mut m, &format!("{name}.text")), "");
+    for c in "Iron Sword of Fire!".chars() {
+        m.text_input(c);
+    }
+    run(&mut m, 2);
+    assert_eq!(text(&mut m, &format!("{name}.text")), "Iron Sword o");
+    // Enter ends it with the name.
+    press(&mut m, UiKey::Enter);
+    let events = m.take_events();
+    assert!(
+        events.contains(&CraftingEvent::Named {
+            name: Some("Iron Sword o".into())
+        }),
+        "{events:?}"
+    );
+    assert_eq!(m.sub(), sky_ui::Sub::None);
+    assert!(!m.wants_text());
+    assert_eq!(text(&mut m, &format!("{name}.type")), "dynamic");
+    assert!(m.is_open(), "the menu stays");
+
+    // Keys with a meaning in the menu are letters here: as a key E does
+    // nothing (it comes as text), as text it types.
+    m.edit_name("", 20);
+    run(&mut m, 5);
+    press(&mut m, UiKey::Letter('e'));
+    press(&mut m, UiKey::Space);
+    assert_eq!(text(&mut m, &format!("{name}.text")), "");
+    for c in "e r\u{7}".chars() {
+        m.text_input(c);
+    }
+    run(&mut m, 2);
+    assert_eq!(
+        text(&mut m, &format!("{name}.text")),
+        "e r",
+        "a control character is not typed"
+    );
+    // Tab leaves it without a name; so does Escape.
+    press(&mut m, UiKey::Tab);
+    let events = m.take_events();
+    assert!(
+        events.contains(&CraftingEvent::Named { name: None }),
+        "{events:?}"
+    );
+    m.edit_name("Blade", 20);
+    run(&mut m, 5);
+    m.take_events();
+    press(&mut m, UiKey::Escape);
+    assert!(
+        m.take_events()
+            .contains(&CraftingEvent::Named { name: None })
+    );
+    assert!(m.is_open());
+    // Typing with no name box up goes nowhere.
+    m.text_input('x');
+    assert!(!m.menu().overran(), "a script ran into the time limit");
+}
+
+/// Leaving asks first when told to: Tab, Escape and the exit call tell the
+/// game and keep the menu open; it closes when the game closes it.
+#[test]
+#[ignore = "needs SKYRIM_DATA"]
+fn leaving_asks_the_game_first_when_told_to() {
+    let mut m = headless(CraftingKind::Enchanting, enchanter());
+    m.take_events();
+    m.set_confirm_leave(true);
+    press(&mut m, UiKey::Tab);
+    press(&mut m, UiKey::Escape);
+    assert!(m.is_open());
+    assert_eq!(
+        m.take_events(),
+        [CraftingEvent::Leave, CraftingEvent::Leave]
+    );
+    m.set_confirm_leave(false);
+    press(&mut m, UiKey::Tab);
+    assert!(!m.is_open());
+    assert_eq!(m.take_events(), [CraftingEvent::Closed]);
+    // Opened again, it does not ask until told to.
+    m.open(CraftingKind::Enchanting, enchanter());
+    press(&mut m, UiKey::Escape);
+    assert!(!m.is_open());
+}
+
+/// A movie swapped in while the slider or the name box is up (the base
+/// game's replaces a mod's): what was asked of them is answered as left.
+#[test]
+#[ignore = "needs SKYRIM_DATA"]
+fn the_slider_is_answered_as_left_when_the_movie_is_replaced() {
+    use ruffle_render::backend::ViewportDimensions;
+    use ruffle_render::backend::null::NullRenderer;
+    let mut m = headless(CraftingKind::Enchanting, enchanter());
+    m.show_slider(1, 10, 5);
+    run(&mut m, 5);
+    m.take_events();
+    let renderer = Box::new(NullRenderer::new(ViewportDimensions {
+        width: 1280,
+        height: 720,
+        scale_factor: 1.0,
+    }));
+    let menu = Menu::load(assets(), PATH, renderer, (1280, 720)).expect("menu");
+    m.replace_menu(menu);
+    run(&mut m, 5);
+    assert_eq!(m.sub(), sky_ui::Sub::None);
+    assert!(m.take_events().contains(&CraftingEvent::SliderClosed {
+        kept: false,
+        value: 0
+    }));
+    assert!(m.is_open());
 }

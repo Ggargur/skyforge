@@ -14,7 +14,7 @@ const PLUGINS: [&str; 1] = ["Test.esm"];
 
 /// The optional sections as they were listed, in order, before the table
 /// existed, with the versions they were written at.
-const EXPECTED: [([u8; 4], u32); 23] = [
+const EXPECTED: [([u8; 4], u32); 24] = [
     (*b"AVAL", 2),
     (*b"DLOG", 1),
     (*b"SKY_", 1),
@@ -38,6 +38,7 @@ const EXPECTED: [([u8; 4], u32); 23] = [
     (*b"SUMN", 1),
     (*b"STMG", 1),
     (*b"OWNR", 1),
+    (*b"FLYR", 1),
 ];
 
 fn f(n: u32) -> GlobalFormId {
@@ -125,6 +126,23 @@ fn world_state() -> sky_save::WorldState {
             creature: GlobalFormId::new(sky_runtime::CREATED_PLUGIN, 0x42),
             caster: gid(BOSS),
             left: 31.5,
+        }],
+        flights: vec![sky_ai::FlightMemory {
+            reference: gid(BOSS),
+            state: sky_ai::FlierState {
+                yaw: 1.25,
+                pitch: 0.1,
+                speed: 1800.0,
+                phase: sky_ai::Phase::Flying,
+                time: 4.5,
+                turning: -0.25,
+            },
+            order: sky_ai::flight::Order::Circle {
+                centre: Vec3::new(100.0, 200.0, 3000.0),
+                radius: 2200.0,
+                clockwise: true,
+            },
+            source: sky_ai::flight::Source::Combat,
         }],
     }
 }
@@ -478,8 +496,8 @@ fn the_full_save_reads_back_whole() {
 /// (header length, header fingerprint, body length, body fingerprint).
 /// `AIPR` version 2 appended the entry side (3 bytes in this save),
 /// `CRIM` the days served and the sentence's gear (16 bytes, appended
-/// without a version bump).
-const GOLDEN: (usize, u64, usize, u64) = (76, 0x8df3_55d0_7578_60a8, 1185, 0xd3ff_b0a5_7680_3d45);
+/// without a version bump), `FLYR` the flights (51).
+const GOLDEN: (usize, u64, usize, u64) = (76, 0x8df3_55d0_7578_60a8, 1236, 0x44c9_7a72_4b12_4323);
 
 // --------------------------------------------------- the table itself
 

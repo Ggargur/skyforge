@@ -203,6 +203,46 @@ impl Order {
     }
 }
 
+/// What the package of a flying race asks of it
+/// ([`crate::AiActor::flight_wish`]): the procedures a dragon's packages
+/// have (`Orbit`, `Hover`, and `Sit` at a perch).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Wish {
+    /// Circle `centre` (the package's place, on the ground; the flier
+    /// flies above it) within `radius` of it.
+    Orbit { centre: Vec3, radius: f32 },
+    /// Hang over `at`.
+    Hover { at: Vec3 },
+    /// Come down at `at` (a perch, or what the package sits on).
+    Perch { at: Vec3 },
+}
+
+/// Who ordered a flight: what may end or change it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum Source {
+    /// The viewer's `--fly-actor` or a script: the flight goes on until
+    /// whoever ordered it ends it.
+    #[default]
+    Manual,
+    /// The actor's package (`Orbit`, `Hover`, a perch).
+    Package,
+    /// The actor's fight ([`crate::dragon`]).
+    Combat,
+}
+
+/// The most flights a save keeps (the game flies a few at a time).
+pub const MAX_FLIGHTS: usize = 256;
+
+/// A flight in a save: the actor, how its flier moves and what it was
+/// ordered. The place is the actor's own (the reference's placement).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct FlightMemory {
+    pub reference: sky_loadorder::GlobalFormId,
+    pub state: FlierState,
+    pub order: Order,
+    pub source: Source,
+}
+
 /// What to tell the graph.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Cue {
@@ -254,6 +294,23 @@ pub struct Flier {
     speeds: FlightSpeeds,
 }
 
+/// What a [`Flier`] keeps besides where it is and what it can do: its
+/// heading and motion and the phase it is in, for a save
+/// ([`Flier::state`], [`Flier::resume`]).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct FlierState {
+    pub yaw: f32,
+    pub pitch: f32,
+    pub speed: f32,
+    pub phase: Phase,
+    /// Seconds in the phase.
+    pub time: f32,
+    pub turning: f32,
+}
+
+/// The longest a phase is taken to have lasted in a save, seconds.
+pub const MAX_PHASE_TIME: f32 = 3600.0;
+
 fn wrap_pi(a: f32) -> f32 {
     let t = std::f32::consts::TAU;
     (a + std::f32::consts::PI).rem_euclid(t) - std::f32::consts::PI
@@ -278,6 +335,53 @@ impl Flier {
             touch_down: None,
             speeds: speeds.sanitized(),
         }
+    }
+
+    /// A flier standing at `pos` as `state` says (a save's): what is not
+    /// a number a flier can have (a hostile save's `NaN`, a speed beyond
+    /// [`MAX_SPEED`], a pitch beyond [`MAX_PITCH`]) is cut to what it
+    /// can. A landing that was under way is taken up again as a flight:
+    /// the order that sent it down flies the approach again.
+    pub fn resume(pos: Vec3, speeds: FlightSpeeds, state: FlierState) -> Flier {
+        let fin = |v: f32, lo: f32, hi: f32| if v.is_finite() { v.clamp(lo, hi) } else { 0.0 };
+        let mut f = Flier::new(pos, fin(state.yaw, -1e4, 1e4), speeds);
+        f.yaw = wrap_pi(f.yaw);
+        f.pitch = fin(state.pitch, -MAX_PITCH, MAX_PITCH);
+        f.speed = fin(state.speed, 0.0, f.speeds.fast);
+        f.time = fin(state.time, 0.0, MAX_PHASE_TIME);
+        f.turning = fin(state.turning, -MAX_TURN, MAX_TURN);
+        f.phase = match state.phase {
+            // The approach and the touch-down are not kept: the order
+            // that sent it down sends it again.
+            Phase::Landing => Phase::Flying,
+            p => p,
+        };
+        if f.phase == Phase::Grounded {
+            f.speed = 0.0;
+            f.pitch = 0.0;
+        }
+        f
+    }
+
+    /// What it keeps, for a save ([`Flier::resume`]).
+    pub fn state(&self) -> FlierState {
+        FlierState {
+            yaw: self.yaw,
+            pitch: self.pitch,
+            speed: self.speed,
+            phase: self.phase,
+            time: self.time,
+            turning: self.turning,
+        }
+    }
+
+    /// Its velocity, units a second (zero on the ground).
+    pub fn velocity(&self) -> Vec3 {
+        if self.phase == Phase::Grounded {
+            return Vec3::ZERO;
+        }
+        let h = unit(self.yaw) * self.ground_speed();
+        h.extend(self.climb())
     }
 
     pub fn pos(&self) -> Vec3 {
@@ -1067,5 +1171,91 @@ mod tests {
         f.land_at(Vec3::new(5.0, 5.0, 0.0), 1.0);
         assert_eq!((f.phase(), f.speed()), (Phase::Grounded, 0.0));
         assert!(!f.airborne());
+    }
+
+    #[test]
+    fn a_flier_is_resumed_as_it_was_saved() {
+        let mut f = dragon();
+        f.step(DT, &circle(), FLAT, None);
+        for _ in 0..(20.0 / DT) as usize {
+            f.step(DT, &circle(), FLAT, Some(GraphPose::Flight));
+        }
+        assert_eq!(f.phase(), Phase::Flying);
+        let g = Flier::resume(f.pos(), f.speeds(), f.state());
+        assert_eq!(g, f);
+        assert!((g.velocity() - f.velocity()).length() < 1e-3);
+        assert!(g.velocity().length() > 1000.0);
+        // On the ground it has no velocity.
+        assert_eq!(dragon().velocity(), Vec3::ZERO);
+    }
+
+    #[test]
+    fn a_landing_resumes_as_a_flight_and_hostile_numbers_are_cut() {
+        let mut state = dragon().state();
+        state.phase = Phase::Landing;
+        state.speed = f32::NAN;
+        state.pitch = 50.0;
+        state.yaw = f32::INFINITY;
+        state.time = -3.0;
+        state.turning = 1e9;
+        let f = Flier::resume(Vec3::new(0.0, 0.0, 900.0), FlightSpeeds::default(), state);
+        assert_eq!(f.phase(), Phase::Flying);
+        assert!(f.speed().is_finite() && f.speed() >= 0.0);
+        assert!(f.pitch().abs() <= MAX_PITCH);
+        assert!(f.yaw().is_finite());
+        assert!(f.turning().abs() <= MAX_TURN);
+        state.speed = 1e12;
+        state.phase = Phase::Hovering;
+        let f = Flier::resume(Vec3::ZERO, FlightSpeeds::default(), state);
+        assert!(f.speed() <= f.speeds().fast);
+        assert_eq!(f.phase(), Phase::Hovering);
+        // One saved standing is standing.
+        state.phase = Phase::Grounded;
+        state.speed = 800.0;
+        let f = Flier::resume(Vec3::ZERO, FlightSpeeds::default(), state);
+        assert_eq!((f.speed(), f.pitch()), (0.0, 0.0));
+        // Whatever it was, it steps without panic.
+        let mut f = f;
+        for _ in 0..100 {
+            f.step(DT, &circle(), FLAT, None);
+        }
+        assert!(f.pos().is_finite());
+    }
+
+    #[test]
+    fn it_lands_at_the_centre_of_the_circle_it_flies() {
+        // A perch at the middle of the dragon's orbit: it comes down there
+        // whichever way round it is flying, and with or without a known
+        // ground.
+        const UNKNOWN: &dyn Fn(Vec2) -> Option<f32> = &|_| None;
+        for (clockwise, radius, ground) in [
+            (false, 3000.0, FLAT),
+            (true, 3000.0, FLAT),
+            (false, 2500.0, UNKNOWN),
+            (true, 2500.0, UNKNOWN),
+        ] {
+            let place = Vec3::new(3000.0, 0.0, 0.0);
+            let mut f = Flier::new(place, 0.0, FlightSpeeds::default());
+            let orbit = Order::Circle {
+                centre: place + Vec3::Z * 1800.0,
+                radius,
+                clockwise,
+            };
+            for _ in 0..(40.0 / DT) as usize {
+                f.step(DT, &orbit, ground, None);
+            }
+            assert_eq!(f.phase(), Phase::Flying);
+            let land = Order::Land {
+                at: place,
+                heading: f.yaw(),
+            };
+            let mut t = 0.0;
+            while f.phase() != Phase::Grounded && t < 120.0 {
+                f.step(DT, &land, ground, None);
+                t += DT;
+            }
+            assert_eq!(f.phase(), Phase::Grounded, "{clockwise} {radius}: {f:?}");
+            assert!(f.pos().truncate().distance(place.truncate()) < 400.0);
+        }
     }
 }

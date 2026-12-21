@@ -157,6 +157,9 @@ pub use style::Tactics;
 pub const DEFAULT_COMBAT_DISTANCE: f32 = 141.0;
 /// Half the angle in front of an attacker a swing reaches (radians).
 pub const HIT_CONE: f32 = 0.6;
+/// How far off its heading a foe may be for a flying dragon to breathe or
+/// shout at it, radians. TODO(unverified).
+pub const AIR_ATTACK_CONE: f32 = 0.5;
 /// How far an aggressive actor notices other NPCs (the player goes
 /// through [`detection`]).
 pub const DETECT_RADIUS: f32 = 2048.0;
@@ -175,6 +178,8 @@ pub const AIM_CHECK_EVERY: f32 = 0.5;
 pub const EYES: f32 = 0.9;
 /// Past this a target is lost.
 pub const LOSE_RADIUS: f32 = 4096.0;
+/// How many times further a flier keeps its target.
+pub const FLIER_LOSE_FACTOR: f32 = 3.0;
 /// Seconds between an actor's looks for enemies.
 pub const DETECT_EVERY: f32 = 1.0;
 /// Seconds into a swing it hits, without a graph.
@@ -782,6 +787,11 @@ pub struct Fighter {
 }
 
 impl Fighter {
+    /// Seconds before it next picks an attack (or tries to).
+    pub fn pause(&self) -> f32 {
+        self.pause
+    }
+
     fn new(look_in: f32) -> Fighter {
         Fighter {
             target: None,
@@ -1505,6 +1515,15 @@ impl Combat {
         self.fighters.get(&actor)
     }
 
+    /// The "Flight" tab of `actor`'s combat style (the default's before
+    /// it has been looked at in a fight): what a dragon does
+    /// ([`sky_ai::dragon::Brain`]).
+    pub fn flight_style(&self, actor: GlobalFormId) -> sky_records::magic::CombatStyleFlight {
+        self.tactics
+            .get(&actor)
+            .map_or_else(Default::default, |t| t.flight)
+    }
+
     /// The actors fighting `target` now, by form.
     pub fn attackers(&self, target: GlobalFormId) -> Vec<GlobalFormId> {
         let mut out: Vec<GlobalFormId> = self
@@ -2069,11 +2088,19 @@ impl Combat {
             }
             // The target: kept while it can be fought, else looked for.
             if let Some(t) = fighter.target {
+                // One in the air strafes from further than the sight of one
+                // on foot: its circles pass the radius of a walker's.
+                // TODO(unverified): the distance a flier loses its foe at.
+                let lose = if ai.is_flying(id) {
+                    LOSE_RADIUS * FLIER_LOSE_FACTOR
+                } else {
+                    LOSE_RADIUS
+                };
                 let gone = rt.is_dead(t)
                     || rt.is_disabled(t)
                     || rt.is_bleeding_out(t)
                     || Self::spot_of(ai, scales, (player_id, player), t)
-                        .is_none_or(|s| s.feet.distance(me.feet) > LOSE_RADIUS);
+                        .is_none_or(|s| s.feet.distance(me.feet) > lose);
                 // A sneaking player it has lost for long enough.
                 if t == player_id && !fighter.detects_player && self.stealth.sneaker.sneaking {
                     fighter.unseen += dt;
@@ -2365,6 +2392,22 @@ impl Combat {
                 }
                 Phase::Ready | Phase::Down | Phase::Paralyzed | Phase::Paired => {}
             }
+            // In the air (a dragon flying): it breathes or shouts at a foe
+            // it faces, by its style's flying attack chance, and does
+            // nothing else; its flight is the dragon brain's.
+            let airborne = ai.is_flying(id);
+            if airborne {
+                let faces = angle_between(me.yaw, facing).abs() < AIR_ATTACK_CONE;
+                if !faces || fighter.pause > 0.0 {
+                    continue;
+                }
+                // A failed roll waits out a pause before the next one, so
+                // the chance is by attack, not by frame.
+                if self.rng.range(0.0, 1.0) >= tactics.flying_attack() {
+                    fighter.pause = self.rng.range(ATTACK_PAUSE.0, ATTACK_PAUSE.1);
+                    continue;
+                }
+            }
             // A spell, when it knows one that helps now.
             if fighter.pause <= 0.0 {
                 let weapon_reach =
@@ -2382,6 +2425,10 @@ impl Combat {
                     ai.set_combat(id, Some(Order::Face(facing)));
                     continue;
                 }
+            }
+            if airborne {
+                // Nothing to swing, shoot or bash at from the air.
+                continue;
             }
             // The other weapon: this one goes away first.
             if fighter.drawn && fighter.wants_ranged != fighter.ranged {
