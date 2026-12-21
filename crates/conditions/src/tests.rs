@@ -199,6 +199,8 @@ struct Mock {
     /// The story manager event in force: member code and form, value.
     event: HashMap<[u8; 2], GlobalFormId>,
     event_values: HashMap<[u8; 2], f32>,
+    /// The days of the sentence served last.
+    jail_days: f32,
 }
 
 impl Queries for Mock {
@@ -367,6 +369,9 @@ impl Queries for Mock {
     }
     fn is_trespassing(&mut self, a: GlobalFormId) -> bool {
         self.trespassing.contains(&a)
+    }
+    fn days_in_jail(&mut self) -> f32 {
+        self.jail_days
     }
     fn lock_level(&mut self, r: GlobalFormId) -> Option<u8> {
         self.locks.get(&r).copied()
@@ -897,6 +902,12 @@ fn perk_sneak_and_crime_functions() {
     assert!(eval(&mut m, None, &[c(459, EQ, 0.0)]));
     assert!(eval(&mut m, a, &[c(152, EQ, 0.0).p1(0x51)]));
     let _ = other;
+    // GetDaysInJail: none before a sentence was served, then its days.
+    assert!(eval(&mut m, None, &[c(499, EQ, 0.0)]));
+    m.jail_days = 3.0;
+    assert!(eval(&mut m, None, &[c(499, EQ, 3.0)]));
+    assert!(eval(&mut m, None, &[c(499, GT, 2.0)]));
+    assert!(!eval(&mut m, None, &[c(499, GT, 3.0)]));
 }
 
 #[test]

@@ -608,7 +608,11 @@ fn hostile_crime_is_refused() {
             release: None,
             chest: Some(gid(0x902)),
             taken: vec![(gid(0x903), 2)],
+            worn: vec![gid(0x903)],
+            hands: [Some(gid(0x903)), None],
+            outfit: vec![(gid(0x904), 1)],
         }),
+        days_in_jail: 4,
     };
     let ok = with(fine.clone()).expect("fine");
     assert_eq!(ok.0.runtime.crime, fine);
@@ -671,6 +675,10 @@ fn hostile_crime_is_refused() {
         ("years", 1),
         ("an item twice", 2),
         ("a bounty too large", 3),
+        ("a thing worn twice", 4),
+        ("an empty stack of jail clothes", 5),
+        ("more jail clothes than there can be", 6),
+        ("a hoard of worn things", 7),
     ] {
         let mut bad = fine.clone();
         let s = bad.sentence.as_mut().expect("a sentence");
@@ -678,10 +686,26 @@ fn hostile_crime_is_refused() {
             0 => s.days = 0,
             1 => s.days = 100_000,
             2 => s.taken.push(s.taken[0]),
-            _ => s.bounty.violent = MAX_BOUNTY + 1,
+            3 => s.bounty.violent = MAX_BOUNTY + 1,
+            4 => s.worn.push(s.worn[0]),
+            5 => s.outfit[0].1 = 0,
+            6 => {
+                s.outfit = (0..=sky_runtime::crime::MAX_OUTFIT as u32)
+                    .map(|i| (gid(0x2000 + i), 1))
+                    .collect()
+            }
+            _ => {
+                s.worn = (0..=sky_runtime::crime::MAX_TAKEN as u32)
+                    .map(|i| gid(0x3000 + i))
+                    .collect()
+            }
         }
         assert!(matches!(with(bad), Err(Error::Corrupt(_))), "{what}");
     }
+    // Days in jail past a sentence.
+    let mut bad = fine.clone();
+    bad.days_in_jail = 100_000;
+    assert!(matches!(with(bad), Err(Error::Corrupt(_))), "days in jail");
 }
 
 /// A hostile `BRTR`: a day or experience that is not a number, a chest

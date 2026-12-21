@@ -44,6 +44,19 @@ pub(super) fn write(w: &mut Writer<'_>, save: &SaveGame) {
             w.u32(n);
         });
     });
+    // What came after the sentence: the days served last, and what the
+    // sentence needs of the player's gear (empty without a sentence).
+    // A save without them has no days and wears nothing again.
+    w.u32(c.days_in_jail);
+    let s = c.sentence.as_ref();
+    w.list(s.map_or(&[][..], |s| &s.worn[..]), |w, &f| w.form(f));
+    let hands = s.map_or([None; 2], |s| s.hands);
+    w.opt_form(hands[0]);
+    w.opt_form(hands[1]);
+    w.records(s.map_or(&[][..], |s| &s.outfit[..]), |w, &(form, n)| {
+        w.form(form);
+        w.u32(n);
+    });
 }
 
 /// Reads `CRIM` into `s` (a save without it has no bounty). A row of a
@@ -58,7 +71,7 @@ pub(super) fn read(r: &mut Reader<'_>, save: &mut SaveGame) -> Result<()> {
     let s = &mut save.runtime;
     use sky_runtime::crime::{
         CrimeRecord, CrimeSnapshot, MAX_BOUNTIES, MAX_BOUNTY, MAX_CRIMES, MAX_DETECTIONS,
-        MAX_WITNESSES,
+        MAX_JAIL_DAYS, MAX_OUTFIT, MAX_TAKEN, MAX_WITNESSES,
     };
     let gold = |x: u32| {
         if x <= MAX_BOUNTY {
@@ -130,9 +143,35 @@ pub(super) fn read(r: &mut Reader<'_>, save: &mut SaveGame) -> Result<()> {
     }
     assaulted.sort_unstable();
     assaulted.dedup();
-    let sentence = if r.at_end() { None } else { read_sentence(r)? };
+    let mut sentence = if r.at_end() { None } else { read_sentence(r)? };
+    // The tail: absent from a save of before it.
+    let mut days_in_jail = 0;
+    if !r.at_end() {
+        days_in_jail = r.u32()?;
+        if days_in_jail > MAX_JAIL_DAYS {
+            return Err(Error::Corrupt(format!("{days_in_jail} days in jail")));
+        }
+        let worn = r.list_some(|r| r.form())?;
+        let hands = [r.opt_form()?, r.opt_form()?];
+        let outfit = r.records_some(|r| {
+            let form = r.form()?;
+            let n = r.u32()?;
+            Ok(form.map(|f| (f, n)))
+        })?;
+        if worn.len() > MAX_TAKEN || outfit.len() > MAX_OUTFIT {
+            return Err(Error::Corrupt("a sentence past its bounds".into()));
+        }
+        if let Some(s) = &mut sentence {
+            s.worn = worn;
+            s.hands = hands;
+            s.outfit = outfit;
+            s.check()
+                .map_err(|e| Error::Corrupt(format!("a sentence: {e}")))?;
+        }
+    }
     s.crime = CrimeSnapshot {
         sentence,
+        days_in_jail,
         bounties,
         infamy,
         crimes,
@@ -187,6 +226,9 @@ fn read_sentence(r: &mut Reader<'_>) -> Result<Option<sky_runtime::crime::Senten
         release,
         chest,
         taken,
+        worn: Vec::new(),
+        hands: [None; 2],
+        outfit: Vec::new(),
     };
     s.check()
         .map_err(|e| Error::Corrupt(format!("a sentence: {e}")))?;
@@ -289,8 +331,48 @@ mod tests {
                 .taken
                 .is_empty()
         );
+        // A save from before the jail outfit has its sentence and nothing
+        // of the gear: it wears nothing again and takes nothing off.
+        let s = read_bytes(&with_sentence(3, &[(0x900, 2)], Some(0x40)))
+            .expect("ok")
+            .runtime
+            .crime;
+        assert_eq!(s.days_in_jail, 0);
+        let s = s.sentence.expect("a sentence");
+        assert!(s.worn.is_empty() && s.outfit.is_empty());
+        assert_eq!(s.hands, [None, None]);
         // A section cut short in the sentence does not read either.
         let whole = with_sentence(3, &[(0x900, 2)], Some(0x40));
         assert!(read_bytes(&whole[..whole.len() - 3]).is_err());
+    }
+
+    #[test]
+    fn the_days_served_and_the_gear_come_back_and_a_cut_tail_does_not_read() {
+        let mut bytes = with_sentence(3, &[(0x900, 2)], Some(0x40));
+        let mut strings = Strings::default();
+        let mut w = Writer::new(&mut strings);
+        w.u32(5);
+        w.list(&[f(0x900)], |w, &x| w.form(x));
+        w.opt_form(None);
+        w.opt_form(Some(f(0x900)));
+        w.records(&[(f(0x950), 1u32)], |w, &(form, n)| {
+            w.form(form);
+            w.u32(n);
+        });
+        let tail = w.buf;
+        bytes.extend(&tail);
+        let c = read_bytes(&bytes).expect("a tail").runtime.crime;
+        assert_eq!(c.days_in_jail, 5);
+        let s = c.sentence.expect("a sentence");
+        assert_eq!(s.worn, [f(0x900)]);
+        assert_eq!(s.hands, [None, Some(f(0x900))]);
+        assert_eq!(s.outfit, [(f(0x950), 1)]);
+        assert!(read_bytes(&bytes[..bytes.len() - 2]).is_err());
+        // The days served with no sentence: the tail follows a none.
+        let mut none = old_section();
+        none.push(0);
+        none.extend(&tail);
+        let c = read_bytes(&none).expect("no sentence").runtime.crime;
+        assert_eq!((c.days_in_jail, c.sentence), (5, None));
     }
 }

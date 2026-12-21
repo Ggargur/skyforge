@@ -122,9 +122,10 @@ pub(crate) const OPTIONAL: [SavedSection; 23] = [
         write: shouts::write,
         read: shouts::read,
     },
+    // Version 2 appended the days served and the gear of the sentence.
     SavedSection {
         tag: *b"CRIM",
-        version: 1,
+        version: 2,
         write: crime::write,
         read: crime::read,
     },
