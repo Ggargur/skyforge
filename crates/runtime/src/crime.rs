@@ -418,7 +418,8 @@ pub struct Sentence {
 impl Sentence {
     /// What a decoder refuses: no days or more than a sentence can be,
     /// a bounty or count past the bounds, more kinds of items than there
-    /// can be, an item twice, things taken to a chest that is not named.
+    /// can be, an item twice, things taken to a chest that is not named,
+    /// something worn or held that was not taken.
     pub fn check(&self) -> Result<(), String> {
         if self.days == 0 || self.days > MAX_JAIL_DAYS {
             return Err(format!("a sentence of {} days", self.days));
@@ -452,6 +453,19 @@ impl Sentence {
         };
         if dupes(self.worn.clone()) || dupes(self.outfit.iter().map(|o| o.0).collect()) {
             return Err("an item worn or given twice".into());
+        }
+        // Only what was taken can be worn again, and only what was worn
+        // can be in a hand: a save may not make the player equip an item
+        // that was never confiscated.
+        if self
+            .worn
+            .iter()
+            .any(|w| self.taken.iter().all(|t| t.0 != *w))
+        {
+            return Err("an item worn that was not taken".into());
+        }
+        if self.hands.iter().flatten().any(|h| !self.worn.contains(h)) {
+            return Err("a hand holds an item that was not worn".into());
         }
         Ok(())
     }
@@ -1518,6 +1532,34 @@ impl State {
 #[cfg(test)]
 mod jail_tests {
     use super::*;
+
+    #[test]
+    fn a_sentence_wears_again_only_what_it_took() {
+        let f = |n| GlobalFormId::new(0, n);
+        let s = Sentence {
+            faction: f(1),
+            bounty: Bounty::default(),
+            days: 2,
+            cell: None,
+            release: None,
+            chest: Some(f(2)),
+            taken: vec![(f(3), 1), (f(4), 1)],
+            worn: vec![f(3)],
+            hands: [Some(f(3)), None],
+            outfit: Vec::new(),
+        };
+        assert!(s.check().is_ok());
+        let mut never_taken = s.clone();
+        never_taken.worn.push(f(5));
+        assert!(never_taken.check().is_err());
+        // Carried but not worn: not in a hand either.
+        let mut not_worn = s.clone();
+        not_worn.hands[1] = Some(f(4));
+        assert!(not_worn.check().is_err());
+        let mut elsewhere = s;
+        elsewhere.hands[0] = Some(f(5));
+        assert!(elsewhere.check().is_err());
+    }
 
     #[test]
     fn the_sentence_is_the_bounty_over_a_hundred_days_at_most_a_week() {

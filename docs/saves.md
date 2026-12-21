@@ -56,9 +56,10 @@ dropped and reported.
   witnesses, the arrests it resists and the sentence it serves, with what
   the guards put in the evidence chest for it, what of it was worn, the
   jail clothes given and the days of the sentence served last (section
-  `CRIM`, the sentence appended at its end: a save from before it serves
-  none; version 2 appended the gear and the days: a save of version 1 wears
-  nothing again, takes no clothes off and has served no days);
+  `CRIM`, the sentence appended at its end, then the gear and the days
+  after it, with no version bump: a save from before the sentence serves
+  none, one from before the gear wears nothing again, takes no clothes off
+  and has served no days, and an older build skips what it does not know);
 - barter: the game day each vendor chest was last filled (its restock
   counts from it) and the player's experience towards each skill's next
   level (section `BRTR`); a save without it keeps what each vendor chest

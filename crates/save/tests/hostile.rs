@@ -679,6 +679,8 @@ fn hostile_crime_is_refused() {
         ("an empty stack of jail clothes", 5),
         ("more jail clothes than there can be", 6),
         ("a hoard of worn things", 7),
+        ("a thing worn that was never taken", 8),
+        ("a hand holding what was not worn", 9),
     ] {
         let mut bad = fine.clone();
         let s = bad.sentence.as_mut().expect("a sentence");
@@ -694,6 +696,8 @@ fn hostile_crime_is_refused() {
                     .map(|i| (gid(0x2000 + i), 1))
                     .collect()
             }
+            8 => s.worn.push(gid(0x905)),
+            9 => s.hands[1] = Some(gid(0x906)),
             _ => {
                 s.worn = (0..=sky_runtime::crime::MAX_TAKEN as u32)
                     .map(|i| gid(0x3000 + i))

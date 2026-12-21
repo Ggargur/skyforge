@@ -162,8 +162,11 @@ pub(super) fn read(r: &mut Reader<'_>, save: &mut SaveGame) -> Result<()> {
             return Err(Error::Corrupt("a sentence past its bounds".into()));
         }
         if let Some(s) = &mut sentence {
-            s.worn = worn;
-            s.hands = hands;
+            // With no chest nothing was kept, so nothing is worn again.
+            if s.chest.is_some() {
+                s.worn = worn;
+                s.hands = hands;
+            }
             s.outfit = outfit;
             s.check()
                 .map_err(|e| Error::Corrupt(format!("a sentence: {e}")))?;

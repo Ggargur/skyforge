@@ -236,9 +236,9 @@ masters do not set, so the engine's values stand).
   marker, the chest and what is in it for the player, what of it was worn
   and what each hand held, the jail clothes given) and the days served last
   are saved at the end of `CRIM`; a save without them serves none, wears
-  nothing again and has served no days. A load also drops a release or a door
-  the game was about to go through that were decided before it. A load in the cell goes on serving
-  it; one outside the cell has escaped.
+  nothing again and has served no days. A load also drops a release or a
+  door the game was about to go through that were decided before it. A load
+  in the cell goes on serving it; one outside the cell has escaped.
 
 Not verified against a public source: that the sentence rounds up and is at
 least a day, how many skills lose their progress and which (the share of the
