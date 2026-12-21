@@ -71,7 +71,7 @@
 //! modifiers) and the events of expressions (`event if (condition)`: the
 //! host sends the events it owns, and the variables the game provides
 //! such as `IsAttacking` are not all set), the exact PID step of the
-//! damper and the event modes of the expressions, additive blending, transition
+//! damper and the event modes of the expressions, transition
 //! intervals and delays, `isActive` bindings, character properties,
 //! ragdoll and the Bethesda generators' own behaviour beyond handing on
 //! their generator (bone switches play their default generator).
@@ -125,7 +125,14 @@ pub struct ClipSample {
     pub animation: u32,
     /// Local time in the animation (seconds).
     pub time: f32,
+    /// Weight among the samples, summing to 1.
     pub weight: f32,
+    /// The weight before the blenders above scaled their children down
+    /// to a total of 1 (not normalised among the samples): what an
+    /// additive animation (binding blend hint) is applied at, as it takes
+    /// no share of the normal blend. TODO(unverified): that Havok's
+    /// blender leaves the additive children out of the normalisation.
+    pub raw_weight: f32,
     /// The bones it blends ([`Project::bone_weights`]); `None`: all of
     /// them at full weight.
     pub mask: Option<u32>,
@@ -1281,6 +1288,8 @@ pub struct Instance {
 struct Ctx {
     dt: f32,
     weight: f32,
+    /// What the blenders above divided the weights by ([`ClipSample::raw_weight`]).
+    scale: f32,
     /// Phase (0..1) of a synchronising blender above.
     sync: Option<f32>,
     /// Blend parameter set by a wrapper above.
@@ -1394,6 +1403,7 @@ impl Instance {
             let ctx = Ctx {
                 dt: dt.max(0.0),
                 weight: 1.0,
+                scale: 1.0,
                 sync: None,
                 param: None,
                 mask: None,
@@ -1414,6 +1424,7 @@ impl Instance {
                 o.animation == c.animation && o.mask == c.mask && (o.time - c.time).abs() < 1e-4
             }) {
                 self.out[j].weight += c.weight;
+                self.out[j].raw_weight += c.raw_weight;
                 self.out.swap_remove(i);
             } else {
                 i += 1;
@@ -2076,6 +2087,7 @@ impl Instance {
                     animation,
                     time: c.crop_start.max(0.0) + time,
                     weight: ctx.weight,
+                    raw_weight: ctx.weight * ctx.scale,
                     mask: ctx.mask,
                 });
             }
@@ -2163,13 +2175,21 @@ impl Instance {
                 animation,
                 time: c.crop_start.max(0.0) + time,
                 weight: ctx.weight,
+                raw_weight: ctx.weight * ctx.scale,
                 mask: ctx.mask,
             });
         }
     }
 
     /// Weights of a blender's children for parameter `param`.
-    fn child_weights(&self, p: &Project, graph: u16, b: &Blender, param: f32, out: &mut Vec<f32>) {
+    fn child_weights(
+        &self,
+        p: &Project,
+        graph: u16,
+        b: &Blender,
+        param: f32,
+        out: &mut Vec<f32>,
+    ) -> f32 {
         out.clear();
         let weight_of = |c: &crate::behavior::BlenderChild| {
             c.bindings
@@ -2185,7 +2205,7 @@ impl Instance {
         let n = b.children.len();
         out.resize(n, 0.0);
         if n == 0 {
-            return;
+            return 1.0;
         }
         if b.flags & blender_flags::PARAMETRIC_BLEND != 0 {
             let mut order: Vec<(f32, usize)> = b
@@ -2250,8 +2270,10 @@ impl Instance {
                 for o in out.iter_mut() {
                     *o /= total;
                 }
+                return total;
             }
         }
+        1.0
     }
 
     fn param(&self, p: &Project, graph: u16, node: &Node, b: &Blender, ctx: &Ctx) -> f32 {
@@ -2291,6 +2313,7 @@ impl Instance {
                 let ctx = Ctx {
                     dt: 0.0,
                     weight: 1.0,
+                    scale: 1.0,
                     sync: None,
                     param,
                     mask: None,
@@ -2298,7 +2321,7 @@ impl Instance {
                 };
                 let x = self.param(p, graph, node, b, &ctx);
                 let mut w = Vec::new();
-                self.child_weights(p, graph, b, x, &mut w);
+                let _ = self.child_weights(p, graph, b, x, &mut w);
                 // Weighted mean of the rates (1 / length).
                 let (mut rate, mut total) = (0.0, 0.0);
                 for (c, wi) in b.children.iter().zip(&w) {
@@ -2388,7 +2411,7 @@ impl Instance {
     fn blender(&mut self, p: &Project, graph: u16, id: NodeId, node: &Node, b: &Blender, ctx: Ctx) {
         let param = self.param(p, graph, node, b, &ctx);
         let mut weights = Vec::new();
-        self.child_weights(p, graph, b, param, &mut weights);
+        let scale = self.child_weights(p, graph, b, param, &mut weights);
         let sync = b.flags & blender_flags::SYNC != 0;
         // Reached again this update: at the phase it has already.
         let again = self
@@ -2449,6 +2472,7 @@ impl Instance {
                     g,
                     Ctx {
                         weight: ctx.weight * w,
+                        scale: ctx.scale * scale,
                         sync: child_sync,
                         param: None,
                         mask,
