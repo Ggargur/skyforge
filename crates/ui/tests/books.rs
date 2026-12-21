@@ -322,6 +322,38 @@ fn an_illuminated_letter_leaves_its_room_and_the_text_follows_it() {
     assert!(end(&book) < end(&plain), "{} {}", end(&book), end(&plain));
     assert!(book.page_text(1).unwrap().contains("zura"));
     assert!(plain.page_text(1).unwrap().starts_with('A'));
+    // The lines after the letter's are lines of the text's own size
+    // (Ruffle gives a wrapped line the height of the first span of the
+    // line before it, so the letter's room once made every one of them
+    // as tall as the picture, or as short as the small spaces after it).
+    let short = "zura, whose sphere is dusk and dawn, the magic in-between realms of twilight, \
+                 known as Moonshadow, Mother of the Rose, and Queen of the Night Sky.";
+    let (mut with, _) = pictured(
+        &format!("[pagebreak]\r\n<img src='{LETTER}'>{short}"),
+        false,
+    );
+    let (mut without, _) = pictured(&format!("[pagebreak]\r\nA{short}"), false);
+    let (with, without) = (shown_height(&mut with, 1), shown_height(&mut without, 1));
+    let extra = with - without;
+    assert!(extra > 20.0 && extra < 45.0, "{with} vs {without}");
+}
+
+/// The height of the text of page `page` as the movie shows it.
+fn shown_height(book: &mut BookPages, page: usize) -> f64 {
+    let m = book.menu_mut();
+    let count = match m.get("_root.BookMenu_mc.BookPages.length") {
+        Value::Number(n) => n as usize,
+        _ => 0,
+    };
+    for i in 0..count {
+        let clip = format!("_root.BookMenu_mc.BookPages.{i}");
+        if m.get(&format!("{clip}.pageNum")) == Value::Number(page as f64)
+            && let Value::Number(h) = m.get(&format!("{clip}.PageTextField.textHeight"))
+        {
+            return h;
+        }
+    }
+    panic!("page {page} is not made");
 }
 
 #[test]

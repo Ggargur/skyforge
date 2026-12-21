@@ -7,7 +7,12 @@
 //! halves. Before the text goes to the movie, each `<img>` becomes a
 //! *spacer*, a run of no-break spaces ([`SPACER`]) in a font size whose
 //! line is as tall as the picture and as wide as it, so the movie's own
-//! layout and pagination (see [`crate::book_menu`]) leave the room.
+//! layout and pagination (see [`crate::book_menu`]) leave the room. A
+//! plain space goes before it ([`Spacer::html`]): when a line wraps,
+//! Ruffle starts the next with the height of the font its *first* span
+//! had, so a line that began with the spacer would make every line after
+//! it as tall as the picture (or, with a small first span, as short as
+//! it), and the end of a paragraph takes the format of its first span.
 //! Once the pages are laid out the host measures where each spacer fell
 //! and draws the picture there ([`blit`]) over what the movie drew.
 //!
@@ -340,6 +345,8 @@ pub type Measure<'a> = dyn FnMut(&str) -> Option<(f64, f64)> + 'a;
 /// A spacer: the HTML that holds a picture's room in the text.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Spacer {
+    /// A plain space (in the text's own format) and the runs of no-break
+    /// spaces; `chars` counts the latter, which follow the space.
     pub html: String,
     /// Its characters in the text.
     pub chars: usize,
@@ -426,10 +433,6 @@ impl<'a> Spacers<'a> {
         let n = (((w - small) / a).floor() as usize).clamp(1, MAX_SPACER - 1);
         let rest = (w - n as f64 * a).max(0.0);
         let mut m = ((rest / small).round() as usize).clamp(1, MAX_SPACER - n);
-        // The small spaces come first. A paragraph's end takes the
-        // format of its first character, so a tall space first would
-        // make the end of the paragraph a tall line, and its end
-        // is not kept when the HTML is read back and loaded again.
         let build = |m: usize| format!("{}{}", run(FILLER_FONT, m), run(size, n));
         let mut html = build(m);
         let (mut width, mut height) = (self.measure)(&html)?;
@@ -440,6 +443,7 @@ impl<'a> Spacers<'a> {
             html = build(m);
             (width, height) = (self.measure)(&html)?;
         }
+        let html = format!(" {html}");
         Some(Spacer {
             html,
             chars: n + m,

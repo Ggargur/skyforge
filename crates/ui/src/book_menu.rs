@@ -467,12 +467,24 @@ impl BookPages {
             let Some(height) = number(&self.menu.get(&format!("{REFERENCE}.textHeight"))) else {
                 continue;
             };
+            // The picture's line: the spacer with the space before it
+            // (a line is at least as tall as the text's own).
+            let mut line_height = picture.spacer.height;
+            if at > s && text[at - 1] == 0x20 {
+                self.cut(html.clone(), at - 1 - start, end - start);
+                if let Some(h) = number(&self.menu.get(&format!("{REFERENCE}.textHeight"))) {
+                    line_height = h;
+                }
+            }
             let line = text[s..at]
                 .iter()
                 .rposition(|&c| matches!(c, 0x0a | 0x0d))
                 .map_or(s, |i| s + i + 1);
+            // A picture that starts its line sits at the line's start,
+            // the space before its spacer after it; one after text
+            // follows the text.
             let mut x = GUTTER;
-            if line < at {
+            if line + 1 < at {
                 self.cut(html, line - start, at - start);
                 x += number(&self.menu.get(&format!("{REFERENCE}.textWidth"))).unwrap_or(0.0);
             }
@@ -484,7 +496,7 @@ impl BookPages {
             placed.push(Placed {
                 page,
                 x,
-                y: GUTTER + (height - picture.spacer.height).max(0.0),
+                y: GUTTER + (height - line_height).max(0.0),
                 size: picture.size,
                 image: Arc::clone(image),
             });
