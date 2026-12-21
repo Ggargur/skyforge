@@ -264,6 +264,7 @@ mod tests {
             animation,
             time,
             weight,
+            raw_weight: weight,
             mask: None,
         }
     }

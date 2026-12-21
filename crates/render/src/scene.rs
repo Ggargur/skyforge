@@ -1542,6 +1542,7 @@ impl Scene {
                             clip: &self.empty_clip,
                             time: 0.0,
                             weight: 0.0,
+                            raw_weight: 0.0,
                             bones: None,
                         }; MAX_CLIPS];
                         let mut n = 0;
@@ -1552,6 +1553,7 @@ impl Scene {
                                         clip,
                                         time: c.time,
                                         weight: c.weight,
+                                        raw_weight: c.raw_weight,
                                         bones: c.mask.and_then(|k| {
                                             Some(a.project.as_ref()?.project.bone_weights(k))
                                         }),

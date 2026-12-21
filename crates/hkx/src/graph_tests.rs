@@ -1986,3 +1986,37 @@ fn a_hostile_expression_does_not_run_away() {
     a.update(&p, 0.1);
     assert_eq!(a.get(MULT), 1.0);
 }
+
+/// A blender whose children's weights total more than 1 scales them down
+/// to total 1 (`weight`); `raw_weight` keeps what they were, which an
+/// additive clip is applied at.
+#[test]
+fn clips_keep_their_weight_from_before_the_blenders_scaled_them() {
+    let clip_of = |name: &str, path: &str| clip(name, path, ClipMode::Looping, vec![]);
+    let p = bare(
+        vec![
+            plain_blender("Outer", vec![child(1, 1.0), child(2, 1.0)]),
+            clip_of("Idle", "Animations\\male\\Idle.hkx"),
+            // Under a second blender: a child of 0.5 (a total below 1).
+            plain_blender("Inner", vec![child(3, 0.5)]),
+            clip_of("Walk", "Animations\\male\\Walk.hkx"),
+        ],
+        Vec::new(),
+        Vec::new(),
+    );
+    let mut a = Instance::new(&p);
+    let clips = a.update(&p, 0.0).to_vec();
+    // Halved by the outer blender (0.5 and 0.25), then normalised.
+    assert!(approx(weight(&clips, IDLE), 2.0 / 3.0), "{clips:?}");
+    assert!(approx(weight(&clips, WALK), 1.0 / 3.0), "{clips:?}");
+    let raw = |animation| {
+        clips
+            .iter()
+            .find(|c| c.animation == animation)
+            .unwrap()
+            .raw_weight
+    };
+    assert!(approx(raw(IDLE), 1.0), "{clips:?}");
+    // The inner blender's total is below 1: no scaling, its child's 0.5.
+    assert!(approx(raw(WALK), 0.5), "{clips:?}");
+}

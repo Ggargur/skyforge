@@ -376,6 +376,11 @@ impl PlayerGraph {
         &self.animator
     }
 
+    /// Tells the graph the player's body build ([`Animator::set_body_weight`]).
+    pub fn set_body_weight(&mut self, weight: f32) {
+        self.animator.set_body_weight(weight);
+    }
+
     pub fn project(&self) -> &Arc<Project> {
         self.animator.project()
     }
