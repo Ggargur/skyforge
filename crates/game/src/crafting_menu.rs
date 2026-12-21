@@ -162,7 +162,9 @@ impl Default for MenuTexts {
             lack_perk: s("You lack the perk to improve magical items."),
             incompatible: s("That enchantment cannot be applied to this item."),
             known: s("You already know this enchantment."),
-            confirm_disenchant: s("Are you sure you want to destroy this item and learn its effects?"),
+            confirm_disenchant: s(
+                "Are you sure you want to destroy this item and learn its effects?",
+            ),
             quit_alchemy: s("Quit alchemy?"),
             quit_enchanting: s("Quit enchanting?"),
             gem_too_small: s("No soul gem large enough."),
@@ -783,8 +785,7 @@ impl CraftingSession {
         // The button shows once everything is picked; a gem too small is
         // told when it is pressed (`sSoulGemTooSmall`).
         view.can_craft = self.plan(cx).is_some()
-            || (self.picked_all()
-                && self.plan_error(cx) == Some(EnchantBlock::Gem));
+            || (self.picked_all() && self.plan_error(cx) == Some(EnchantBlock::Gem));
         lines
     }
 

@@ -296,12 +296,7 @@ fn leaving_with_picks_asks() {
     let mut s = CraftingSession::new(Bench::Enchanting, Vec::new());
     assert!(!s.has_picks());
     let view = s.view(&mut f.cx());
-    s.handle(
-        CraftingEvent::Choose {
-            id: pick(&view, 2),
-        },
-        &mut f.cx(),
-    );
+    s.handle(CraftingEvent::Choose { id: pick(&view, 2) }, &mut f.cx());
     assert_eq!(s.picked_enchanting().0, Some(sword));
     assert!(s.has_picks());
     s.handle(CraftingEvent::Leave, &mut f.cx());
@@ -390,8 +385,15 @@ fn a_weapon_is_enchanted_through_the_slider_and_the_name() {
         else {
             panic!("{:?}", card.extra);
         };
-        eprintln!("stop {v}: {} / {used_percent:.2}% / {charges}", card.card.effects);
-        assert!(card.card.effects.contains(&v.to_string()), "{}", card.card.effects);
+        eprintln!(
+            "stop {v}: {} / {used_percent:.2}% / {charges}",
+            card.card.effects
+        );
+        assert!(
+            card.card.effects.contains(&v.to_string()),
+            "{}",
+            card.card.effects
+        );
         assert!((0.0..=100.0).contains(&used_percent));
         hits.push(charges);
     }
@@ -456,7 +458,10 @@ fn a_weapon_is_enchanted_through_the_slider_and_the_name() {
     assert_eq!(made[0].name, "FlameEdge");
     let ench = f.rt.item_info(made[0].id).unwrap().enchantment.unwrap();
     let m = f.rt.magic_item(ench).unwrap();
-    assert_eq!(m.effects[0].magnitude, 3.0, "the stop the slider was kept at");
+    assert_eq!(
+        m.effects[0].magnitude, 3.0,
+        "the stop the slider was kept at"
+    );
     assert!(s.picked_enchanting().0.is_none(), "the picks are spent");
     // The name shows in the menu's lists and survives a save.
     let snap = f.rt.snapshot();
@@ -464,7 +469,10 @@ fn a_weapon_is_enchanted_through_the_slider_and_the_name() {
     assert_eq!(f.rt.created_item(made[0].id).unwrap().name, "FlameEdge");
     let texts = sky_game::crafting::CraftTexts::default();
     let names = sky_game::crafting::made_names(&f.rt, &f.world, Some(&f.names), &texts);
-    assert_eq!(names.get(&made[0].id).map(String::as_str), Some("FlameEdge"));
+    assert_eq!(
+        names.get(&made[0].id).map(String::as_str),
+        Some("FlameEdge")
+    );
 }
 
 /// A name left as the base's is kept as the base's (empty), and apparel,

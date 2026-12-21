@@ -405,7 +405,9 @@ impl ProgressionMenus {
 
     /// Whether `a` answers a confirmation this menu asked.
     pub fn owns(&self, a: &MessageAnswer) -> bool {
-        self.prompt.as_ref().is_some_and(|p| p.text == a.request.text)
+        self.prompt
+            .as_ref()
+            .is_some_and(|p| p.text == a.request.text)
     }
 
     /// A message box answer: the confirmations of making a skill

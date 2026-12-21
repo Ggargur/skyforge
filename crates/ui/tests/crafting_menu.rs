@@ -8,8 +8,8 @@ use std::time::Duration;
 
 use sky_ui::crafting_menu::{ALL_PARTITIONS, PATH};
 use sky_ui::{
-    CardExtra, CraftingCategory, CraftingEvent, CraftingItem, CraftingKind, CraftingMenu, CraftingView,
-    ItemCard, ItemKind, Menu, Requirement, UiAssets, UiKey, Value,
+    CardExtra, CraftingCategory, CraftingEvent, CraftingItem, CraftingKind, CraftingMenu,
+    CraftingView, ItemCard, ItemKind, Menu, Requirement, UiAssets, UiKey, Value,
 };
 use sky_vfs::Vfs;
 
@@ -533,13 +533,25 @@ fn the_slider_asks_the_game_for_each_value_and_reports_where_it_closed() {
     let events = m.take_events();
     assert_eq!(values(&events), [10], "{events:?}");
     let card = "_root.Menu.ItemInfo";
-    assert_eq!(number(&mut m, &format!("{card}.quantitySlider.maximum")), 10.0);
-    assert_eq!(number(&mut m, &format!("{card}.quantitySlider.minimum")), 1.0);
-    assert_eq!(number(&mut m, &format!("{card}.quantitySlider.value")), 10.0);
+    assert_eq!(
+        number(&mut m, &format!("{card}.quantitySlider.maximum")),
+        10.0
+    );
+    assert_eq!(
+        number(&mut m, &format!("{card}.quantitySlider.minimum")),
+        1.0
+    );
+    assert_eq!(
+        number(&mut m, &format!("{card}.quantitySlider.value")),
+        10.0
+    );
     // The game answers each value by showing the card again.
     m.show_result(Some(preview(10)));
     run(&mut m, 5);
-    assert_eq!(text(&mut m, &format!("{card}.TotalChargesValue.text")), "100");
+    assert_eq!(
+        text(&mut m, &format!("{card}.TotalChargesValue.text")),
+        "100"
+    );
     assert_eq!(
         text(&mut m, &format!("{card}.EnchantmentLabel.text")),
         "Burns the target for 10 points."
@@ -550,7 +562,10 @@ fn the_slider_asks_the_game_for_each_value_and_reports_where_it_closed() {
     assert_eq!(values(&events), [9], "{events:?}");
     m.show_result(Some(preview(9)));
     run(&mut m, 5);
-    assert_eq!(text(&mut m, &format!("{card}.TotalChargesValue.text")), "111");
+    assert_eq!(
+        text(&mut m, &format!("{card}.TotalChargesValue.text")),
+        "111"
+    );
     assert_eq!(
         text(&mut m, &format!("{card}.EnchantmentLabel.text")),
         "Burns the target for 9 points."
@@ -718,11 +733,9 @@ fn the_slider_is_answered_as_left_when_the_movie_is_replaced() {
     m.replace_menu(menu);
     run(&mut m, 5);
     assert_eq!(m.sub(), sky_ui::Sub::None);
-    assert!(
-        m.take_events().contains(&CraftingEvent::SliderClosed {
-            kept: false,
-            value: 0
-        })
-    );
+    assert!(m.take_events().contains(&CraftingEvent::SliderClosed {
+        kept: false,
+        value: 0
+    }));
     assert!(m.is_open());
 }
