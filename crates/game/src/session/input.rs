@@ -26,6 +26,9 @@ pub struct Key {
     pub pressed: bool,
     /// The system's key repeat.
     pub repeat: bool,
+    /// The character the key types, as the layout gives it (None for a
+    /// key that types none, or let go).
+    pub text: Option<char>,
 }
 
 /// A mouse button.
@@ -71,6 +74,7 @@ impl Input {
                 code,
                 pressed: true,
                 repeat: false,
+                text: None,
             }],
             ..Input::default()
         }
@@ -83,6 +87,7 @@ impl Input {
                 code,
                 pressed: false,
                 repeat: false,
+                text: None,
             }],
             ..Input::default()
         }
@@ -191,6 +196,18 @@ impl<A: AudioOut> Session<A> {
     /// A key: to the menu that has the input, or the game's held keys and
     /// one-shot actions.
     fn key(&mut self, k: Key) {
+        // A menu with a text field in focus (naming an enchanted item)
+        // takes what the keys type, repeats included, before any key's
+        // meaning in the menu (E is a letter there, not Enter).
+        if k.pressed
+            && let Some(c) = k.text.filter(|c| !c.is_control())
+            && let Some(ui) = self.ui.as_mut()
+            && ui.wants_text()
+        {
+            self.keys.hold(k.code);
+            ui.text_input(c);
+            return;
+        }
         let menu_open = self.ui.as_ref().is_some_and(UiLayer::wants_input);
         match self.keys.route(menu_open, k.code, k.pressed, k.repeat) {
             crate::ui::KeyRoute::Game => {}

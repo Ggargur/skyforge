@@ -54,7 +54,7 @@ pub use assets::UiAssets;
 pub use book_menu::{BookEvent, BookMenu, BookPages};
 pub use crafting_menu::{
     CardExtra, CraftingCategory, CraftingEvent, CraftingItem, CraftingKind, CraftingMenu,
-    CraftingView, Requirement,
+    CraftingView, Requirement, Sub,
 };
 pub use dialogue_menu::{DialogueEvent, DialogueMenu, DialogueTopic};
 pub use fonts::{FontConfig, FontLibrary};
