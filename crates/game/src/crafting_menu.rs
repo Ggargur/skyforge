@@ -26,21 +26,29 @@
 //!   enchanted weapons and apparel whose enchantment is not known), items
 //!   to enchant, the known enchantments that fit the picked item, and the
 //!   filled soul gems. E disenchants, or picks (one item, one gem, as
-//!   many enchantments as allowed); R enchants with full power. TODO: the
-//!   vanilla confirmation boxes (`sConfirmDisenchant`), naming the item,
-//!   and the power slider of a weapon's enchantment.
+//!   many enchantments as allowed). R enchants: a weapon first asks for the
+//!   strength of its effects on a slider (the strongest effect's magnitude,
+//!   and what a hit then costs of the gem's charge), then both kinds ask
+//!   for the item's name (it starts as the base's). Disenchanting asks
+//!   `sConfirmDisenchant` first, and leaving with picks made asks
+//!   `sQuitAlchemy` or `sQuitEnchanting`, through the message box (the
+//!   movie's own `ConfirmMessage` frame has no one to answer to).
+//!   TODO(unverified): that the craft button shows once everything is
+//!   picked even when the gem is too small (`sSoulGemTooSmall` then), the
+//!   default name, the name's length, and the meter's scale of the slider's
+//!   card (`usedCharge`: the share of the gem's charge a hit uses).
 
 use std::sync::Arc;
 
 use sky_loadorder::GlobalFormId;
 use sky_runtime::Runtime;
 use sky_runtime::crafting::{ALCHEMY, CreatedEffect, ENCHANTING, Recipe, SMITHING};
-use sky_runtime::enchanting::EnchantBlock;
+use sky_runtime::enchanting::{EnchantBlock, MAX_NAME_CHARS, clean_name, slider_power};
 use sky_runtime::smithing::TemperBlock;
 use sky_ui::crafting_menu::{ALL_PARTITIONS, CardExtra};
 use sky_ui::{
     CraftingCategory, CraftingEvent, CraftingItem, CraftingKind, CraftingView, ItemCard, ItemKind,
-    Requirement,
+    MessageAnswer, Requirement,
 };
 use sky_world::World;
 use sky_world::items::ItemType;
@@ -77,6 +85,16 @@ pub struct MenuTexts {
     /// `sEnchantArmorIncompatible`, `sEnchantmentKnown`.
     pub incompatible: String,
     pub known: String,
+    /// `sConfirmDisenchant`, `sQuitAlchemy`, `sQuitEnchanting`,
+    /// `sSoulGemTooSmall`: the confirmations and what a gem too small
+    /// says.
+    pub confirm_disenchant: String,
+    pub quit_alchemy: String,
+    pub quit_enchanting: String,
+    pub gem_too_small: String,
+    /// `sYes` and `sNo`: the confirmations' buttons.
+    pub yes: String,
+    pub no: String,
     /// The skills' names (`AVSmithing`, `AVAlchemy`, `AVEnchanting`).
     pub skills: [String; 3],
 }
@@ -110,6 +128,16 @@ const SETTINGS: [&str; 23] = [
 /// The setting read after [`SETTINGS`]: the enchantment already known.
 const KNOWN_SETTING: &str = "sEnchantmentKnown";
 
+/// The settings read after [`KNOWN_SETTING`].
+const MORE_SETTINGS: [&str; 6] = [
+    "sConfirmDisenchant",
+    "sQuitAlchemy",
+    "sQuitEnchanting",
+    "sSoulGemTooSmall",
+    "sYes",
+    "sNo",
+];
+
 impl Default for MenuTexts {
     fn default() -> MenuTexts {
         let s = |t: &str| t.to_string();
@@ -134,6 +162,12 @@ impl Default for MenuTexts {
             lack_perk: s("You lack the perk to improve magical items."),
             incompatible: s("That enchantment cannot be applied to this item."),
             known: s("You already know this enchantment."),
+            confirm_disenchant: s("Are you sure you want to destroy this item and learn its effects?"),
+            quit_alchemy: s("Quit alchemy?"),
+            quit_enchanting: s("Quit enchanting?"),
+            gem_too_small: s("No soul gem large enough."),
+            yes: s("Yes"),
+            no: s("No"),
             skills: ["Smithing", "Alchemy", "Enchanting"].map(s),
         }
     }
@@ -141,7 +175,7 @@ impl Default for MenuTexts {
 
 impl MenuTexts {
     /// The texts in the order of [`SETTINGS`], then the known
-    /// enchantment's ([`KNOWN_SETTING`]).
+    /// enchantment's ([`KNOWN_SETTING`]), then [`MORE_SETTINGS`].
     fn slots(&mut self) -> Vec<&mut String> {
         let [a, b, c, d, e] = &mut self.titles;
         let [f, g, h, i] = &mut self.descriptions;
@@ -171,6 +205,12 @@ impl MenuTexts {
             &mut self.lack_perk,
             &mut self.incompatible,
             &mut self.known,
+            &mut self.confirm_disenchant,
+            &mut self.quit_alchemy,
+            &mut self.quit_enchanting,
+            &mut self.gem_too_small,
+            &mut self.yes,
+            &mut self.no,
         ]
     }
 
@@ -183,6 +223,7 @@ impl MenuTexts {
         };
         let mut keys: Vec<&str> = SETTINGS.to_vec();
         keys.push(KNOWN_SETTING);
+        keys.extend(MORE_SETTINGS);
         let found = names.setting_texts(world, &keys);
         let slots = t.slots();
         debug_assert_eq!(slots.len(), keys.len());
@@ -229,6 +270,35 @@ enum Line {
     Gem(GlobalFormId),
 }
 
+/// Where enchanting is between the craft button and the new item.
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum Flow {
+    /// Picking.
+    Picking,
+    /// The strength slider is up, over `min..=max` magnitudes.
+    Slider { max: u32 },
+    /// The name box is up.
+    Naming,
+}
+
+/// What a confirmation the player was asked decides.
+#[derive(Debug, Clone, PartialEq)]
+enum Confirm {
+    Disenchant(GlobalFormId),
+    Leave,
+}
+
+/// What the session asks the menu or the message box for next.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Ask {
+    /// The strength slider, `current` of `min..=max`.
+    Slider { min: u32, max: u32, current: u32 },
+    /// The name box, starting at `text`.
+    Name { text: String, max_chars: u32 },
+    /// A yes or no in the message box.
+    Confirm { text: String },
+}
+
 /// The game's side of an open crafting menu.
 #[derive(Debug, Clone)]
 pub struct CraftingSession {
@@ -243,6 +313,15 @@ pub struct CraftingSession {
     item: Option<GlobalFormId>,
     enchantments: Vec<GlobalFormId>,
     gem: Option<GlobalFormId>,
+    flow: Flow,
+    /// A weapon's strength: the share of the strongest magnitude the
+    /// slider is at (0 to 1).
+    power: f32,
+    /// What the session wants shown next ([`CraftingSession::take_ask`]).
+    ask: Option<Ask>,
+    /// The confirmation shown and what a yes does; its text is the
+    /// message box's request.
+    prompt: Option<(String, Confirm)>,
 }
 
 /// What the session needs of the game.
@@ -392,6 +471,10 @@ impl CraftingSession {
             item: None,
             enchantments: Vec::new(),
             gem: None,
+            flow: Flow::Picking,
+            power: 1.0,
+            ask: None,
+            prompt: None,
         }
     }
 
@@ -697,13 +780,54 @@ impl CraftingSession {
             view.items.push(line);
             lines.push(l);
         }
-        view.can_craft = self.plan(cx).is_some();
+        // The button shows once everything is picked; a gem too small is
+        // told when it is pressed (`sSoulGemTooSmall`).
+        view.can_craft = self.plan(cx).is_some()
+            || (self.picked_all()
+                && self.plan_error(cx) == Some(EnchantBlock::Gem));
         lines
+    }
+
+    fn picked_all(&self) -> bool {
+        self.item.is_some() && self.gem.is_some() && !self.enchantments.is_empty()
     }
 
     fn plan(&self, cx: &mut CraftContext<'_>) -> Option<sky_runtime::enchanting::EnchantPlan> {
         let (item, gem) = (self.item?, self.gem?);
-        cx.rt.enchant_plan(item, &self.enchantments, gem, 1.0).ok()
+        cx.rt
+            .enchant_plan(item, &self.enchantments, gem, self.power)
+            .ok()
+    }
+
+    /// Why the picks make nothing.
+    fn plan_error(&self, cx: &mut CraftContext<'_>) -> Option<EnchantBlock> {
+        let (item, gem) = (self.item?, self.gem?);
+        cx.rt
+            .enchant_plan(item, &self.enchantments, gem, self.power)
+            .err()
+    }
+
+    /// Whether leaving would lose picks (alchemy's ingredients, the
+    /// enchanter's item, enchantments or gem).
+    pub fn has_picks(&self) -> bool {
+        match self.bench {
+            Bench::Alchemy => !self.ingredients.is_empty(),
+            Bench::Enchanting => {
+                self.item.is_some() || self.gem.is_some() || !self.enchantments.is_empty()
+            }
+            _ => false,
+        }
+    }
+
+    /// What the session wants shown next, once.
+    pub fn take_ask(&mut self) -> Option<Ask> {
+        self.ask.take()
+    }
+
+    /// Whether the strength slider or the name box is up: the picks
+    /// stay as they are.
+    pub fn busy(&self) -> bool {
+        self.flow != Flow::Picking
     }
 
     /// What the card shows in place of the highlighted line: the potion
@@ -750,7 +874,17 @@ impl CraftingSession {
                 let mut line = line_of(&item, 1, 0);
                 line.id = u64::MAX;
                 line.card.effects = effects_text(cx.world, cx.names, &plan.effects);
-                line.extra = CardExtra::Enchanting { soul: None };
+                line.extra = match self.flow {
+                    Flow::Slider { .. } => CardExtra::EnchantingSlider {
+                        used_percent: if plan.charge > 0 {
+                            plan.cost / plan.charge as f32 * 100.0
+                        } else {
+                            0.0
+                        },
+                        charges: plan.uses,
+                    },
+                    _ => CardExtra::Enchanting { soul: None },
+                };
                 Some(line)
             }
             _ => None,
@@ -773,26 +907,149 @@ impl CraftingSession {
                         self.ingredients.clear();
                     }
                 }
-                Bench::Enchanting => {
-                    if let (Some(item), Some(gem)) = (self.item, self.gem) {
-                        match cx.rt.enchant(item, &self.enchantments, gem, 1.0, "") {
-                            Ok(_) => {
-                                self.item = None;
-                                self.enchantments.clear();
-                                self.gem = None;
-                            }
-                            Err(EnchantBlock::Incompatible) => {
-                                out.push(cx.texts.incompatible.clone())
-                            }
-                            Err(_) => {}
-                        }
-                    }
-                }
+                Bench::Enchanting => self.begin_enchant(cx, &mut out),
                 _ => {}
             },
+            CraftingEvent::SliderChanged { value } => {
+                if let Flow::Slider { max } = self.flow {
+                    self.power = slider_power(value, max);
+                }
+            }
+            CraftingEvent::SliderClosed { kept, value } => {
+                if let Flow::Slider { max } = self.flow {
+                    if kept {
+                        self.power = slider_power(value, max);
+                        self.begin_naming(cx);
+                    } else {
+                        self.flow = Flow::Picking;
+                        self.power = 1.0;
+                    }
+                }
+            }
+            CraftingEvent::Named { name } => {
+                if self.flow == Flow::Naming {
+                    self.flow = Flow::Picking;
+                    if let Some(name) = name {
+                        self.finish_enchant(&name, cx, &mut out);
+                    }
+                }
+            }
+            CraftingEvent::Leave => {
+                let text = match self.bench {
+                    Bench::Alchemy => cx.texts.quit_alchemy.clone(),
+                    _ => cx.texts.quit_enchanting.clone(),
+                };
+                self.confirm(text, Confirm::Leave);
+            }
             CraftingEvent::Highlight { .. } | CraftingEvent::Aux | CraftingEvent::Closed => {}
         }
         out
+    }
+
+    /// Asks `text` of the player; a yes does `what`.
+    fn confirm(&mut self, text: String, what: Confirm) {
+        self.prompt = Some((text.clone(), what));
+        self.ask = Some(Ask::Confirm { text });
+    }
+
+    /// The craft button at the enchanter: a weapon asks for its strength
+    /// first, then the name; a gem too small is told.
+    fn begin_enchant(&mut self, cx: &mut CraftContext<'_>, out: &mut Vec<String>) {
+        if !self.picked_all() || self.flow != Flow::Picking {
+            return;
+        }
+        self.power = 1.0;
+        match self.plan_error(cx) {
+            None => {}
+            Some(EnchantBlock::Gem) => {
+                out.push(cx.texts.gem_too_small.clone());
+                return;
+            }
+            Some(EnchantBlock::Incompatible) => {
+                out.push(cx.texts.incompatible.clone());
+                return;
+            }
+            Some(_) => return,
+        }
+        let Some(plan) = self.plan(cx) else { return };
+        match plan.slider {
+            Some((min, max)) => {
+                self.flow = Flow::Slider { max };
+                self.ask = Some(Ask::Slider {
+                    min,
+                    max,
+                    current: max,
+                });
+            }
+            None => self.begin_naming(cx),
+        }
+    }
+
+    fn begin_naming(&mut self, cx: &mut CraftContext<'_>) {
+        let Some(item) = self.item else {
+            self.flow = Flow::Picking;
+            return;
+        };
+        self.flow = Flow::Naming;
+        // TODO(unverified): the name starts as the base item's.
+        let text = cx.name(item);
+        self.ask = Some(Ask::Name {
+            text,
+            max_chars: MAX_NAME_CHARS as u32,
+        });
+    }
+
+    /// The name was given: enchants.
+    fn finish_enchant(&mut self, typed: &str, cx: &mut CraftContext<'_>, out: &mut Vec<String>) {
+        let (Some(item), Some(gem)) = (self.item, self.gem) else {
+            return;
+        };
+        // The base's own name stays the base's (an empty name), so that it
+        // follows the item rather than copying its text.
+        let typed = clean_name(typed);
+        let name = if typed == cx.name(item) { "" } else { &typed };
+        match cx
+            .rt
+            .enchant(item, &self.enchantments, gem, self.power, name)
+        {
+            Ok(_) => {
+                self.item = None;
+                self.enchantments.clear();
+                self.gem = None;
+                self.power = 1.0;
+            }
+            Err(EnchantBlock::Incompatible) => out.push(cx.texts.incompatible.clone()),
+            Err(EnchantBlock::Gem) => out.push(cx.texts.gem_too_small.clone()),
+            Err(_) => {}
+        }
+    }
+
+    /// The player's answer to a confirmation the session asked (in the
+    /// message box). Whether the answer was this session's; what the HUD
+    /// should say, and whether the menu should close, go in `done`.
+    pub fn answer(&mut self, a: &MessageAnswer, cx: &mut CraftContext<'_>) -> Answered {
+        let mut done = Answered::default();
+        let Some((_, what)) = self.prompt.take_if(|(t, _)| *t == a.request.text) else {
+            return done;
+        };
+        done.mine = true;
+        if a.button != 0 {
+            return done;
+        }
+        match what {
+            Confirm::Leave => done.close = true,
+            Confirm::Disenchant(f) => {
+                if let Err(EnchantBlock::Known) = cx.rt.disenchant(f) {
+                    done.notes.push(cx.texts.known.clone());
+                }
+            }
+        }
+        done
+    }
+
+    /// Whether a message box text is a confirmation of this session's.
+    pub fn asked(&self, text: &str) -> bool {
+        self.prompt.as_ref().is_some_and(|(t, _)| t == text)
     }
 
     fn choose(&mut self, line: Line, cx: &mut CraftContext<'_>, out: &mut Vec<String>) {
@@ -820,7 +1077,10 @@ impl CraftingSession {
                 }
             }
             Line::Disenchant(f) => {
-                if let Err(EnchantBlock::Known) = cx.rt.disenchant(f) {
+                // Asks first (`sConfirmDisenchant`): a yes disenchants it.
+                if self.prompt.is_none() && cx.rt.can_disenchant(f).is_ok() {
+                    self.confirm(cx.texts.confirm_disenchant.clone(), Confirm::Disenchant(f));
+                } else if let Err(EnchantBlock::Known) = cx.rt.can_disenchant(f) {
                     out.push(cx.texts.known.clone());
                 }
             }
@@ -839,6 +1099,17 @@ impl CraftingSession {
             }
         }
     }
+}
+
+/// What an answer to a confirmation of the session did.
+#[derive(Debug, Default, PartialEq)]
+pub struct Answered {
+    /// It was the session's confirmation.
+    pub mine: bool,
+    /// What the HUD should say.
+    pub notes: Vec<String>,
+    /// The menu should close.
+    pub close: bool,
 }
 
 #[cfg(test)]
@@ -870,6 +1141,6 @@ mod tests {
     #[test]
     fn every_menu_text_has_its_setting() {
         let mut t = MenuTexts::default();
-        assert_eq!(t.slots().len(), SETTINGS.len() + 1);
+        assert_eq!(t.slots().len(), SETTINGS.len() + 1 + MORE_SETTINGS.len());
     }
 }

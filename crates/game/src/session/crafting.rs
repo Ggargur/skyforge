@@ -75,6 +75,7 @@ impl<A: AudioOut> Session<A> {
                     let view = session.view(&mut cx);
                     let lines = view.items.len();
                     menu.open(session.kind(), view);
+                    menu.set_confirm_leave(false);
                     eprintln!(
                         "crafting: {bench:?} at {:08x}: {lines} lines, opened in {:.2?}",
                         target.0,
@@ -87,6 +88,8 @@ impl<A: AudioOut> Session<A> {
             }
         }
         let Some(session) = self.crafting.as_mut() else {
+            // Nothing is listening for the rest of the answers.
+            self.answers.clear();
             return;
         };
         let Some(ui) = self.ui.as_mut() else {
@@ -96,6 +99,20 @@ impl<A: AudioOut> Session<A> {
         let mut changed = false;
         let mut notes = Vec::new();
         let mut closed = false;
+        // The answers of the message box: the confirmations this session
+        // asked (the others were taken by the menus before it).
+        for a in std::mem::take(&mut self.answers) {
+            let done = session.answer(&a, &mut cx);
+            if done.mine {
+                changed = true;
+                notes.extend(done.notes);
+                if done.close
+                    && let Some(menu) = ui.crafting()
+                {
+                    menu.close();
+                }
+            }
+        }
         for e in ui.take_crafting_events() {
             match e {
                 sky_ui::CraftingEvent::Closed => closed = true,
@@ -112,6 +129,27 @@ impl<A: AudioOut> Session<A> {
             if let Some(menu) = ui.crafting() {
                 menu.update_view(view);
                 menu.show_result(result);
+                menu.set_confirm_leave(session.has_picks());
+            }
+        }
+        // What the session asks next: the slider and the name box on the
+        // menu's card (up to date by now), a yes or no in the box.
+        if let Some(ask) = session.take_ask() {
+            match ask {
+                crate::crafting_menu::Ask::Slider { min, max, current } => {
+                    if let Some(menu) = ui.crafting() {
+                        menu.show_slider(min, max, current);
+                    }
+                }
+                crate::crafting_menu::Ask::Name { text, max_chars } => {
+                    if let Some(menu) = ui.crafting() {
+                        menu.edit_name(&text, max_chars);
+                    }
+                }
+                crate::crafting_menu::Ask::Confirm { text } => {
+                    let (yes, no) = (texts.yes.clone(), texts.no.clone());
+                    ui.message(&text, &[&yes, &no]);
+                }
             }
         }
         for n in notes {
