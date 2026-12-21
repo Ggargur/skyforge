@@ -46,11 +46,15 @@ fn data() -> Option<Data> {
         ],
     )
     .expect("world");
-    let vfs = Vfs::builder()
-        .archive(format!("{dir}/Skyrim - Interface.bsa"))
-        .loose_dir(&dir)
-        .build()
-        .expect("vfs");
+    let mut vfs = Vfs::builder().archive(format!("{dir}/Skyrim - Interface.bsa"));
+    // The pictures in books are textures.
+    for n in 0..9 {
+        let archive = format!("{dir}/Skyrim - Textures{n}.bsa");
+        if std::path::Path::new(&archive).exists() {
+            vfs = vfs.archive(archive);
+        }
+    }
+    let vfs = vfs.loose_dir(&dir).build().expect("vfs");
     let (names, _) = Names::load(&world, &vfs, "english");
     Some(Data {
         world: Arc::new(world),
@@ -381,6 +385,73 @@ fn the_pages_are_offsets_into_the_text_the_field_holds() {
         let laid_out = pages.pages().to_vec();
         assert_eq!(laid_out.last().map(|p| p.1), Some(len), "{id:#x}");
         assert_eq!(laid_out, pages.whole_text_pages(), "{id:#x}");
+        ui.close_book();
+    }
+}
+
+/// A picture's box on its page: left, top, width, height.
+type PictureBox = (f64, f64, u32, u32);
+/// A book, how many pictures it has and their size when all alike.
+type Case = (u32, usize, Option<(u32, u32)>);
+
+/// The pictures laid on a book's pages, by the page they are on.
+fn pictures_of(ui: &mut UiLayer) -> Vec<(usize, Vec<PictureBox>)> {
+    let pages = ui.book_pages().expect("pages");
+    (0..pages.page_count())
+        .map(|k| (k, pages.picture_boxes(k)))
+        .filter(|(_, b)| !b.is_empty())
+        .collect()
+}
+
+#[test]
+#[ignore = "needs SKYRIM_DATA"]
+fn the_pictures_of_vanilla_books_are_placed_on_their_pages() {
+    let Some(d) = data() else {
+        return;
+    };
+    // (book, pictures it has, their size when all alike)
+    let cases: [Case; 5] = [
+        // The Book of Daedra: an illuminated letter at the top of each
+        // of its entries' pages.
+        (0x1ACC8, 16, None),
+        // The Oghma Infinium: two full-page pictures.
+        (0x1A332, 2, Some((296, 471))),
+        // A treasure map.
+        (0xF33CD, 1, Some((290, 389))),
+        // The Herbalist's Guide: a picture of each plant on a page.
+        (0x1AFC8, 8, Some((210, 292))),
+        // Shadowmarks: a letter and nine marks, 300 wide (the page cuts
+        // the last 6 pixels).
+        (0xF84A1, 10, None),
+    ];
+    for (id, count, size) in cases {
+        let view = book_view(&d.world, Some(&d.names), GlobalFormId(id.into())).expect("book");
+        let mut ui = layer(&d);
+        let started = std::time::Instant::now();
+        ui.open_book(&view.text, view.note, None)
+            .expect("book menu");
+        eprintln!("{} ({id:#x}): opened in {:?}", view.name, started.elapsed());
+        let placed = pictures_of(&mut ui);
+        let total: usize = placed.iter().map(|(_, b)| b.len()).sum();
+        assert_eq!(total, count, "{id:#x} {}: {placed:?}", view.name);
+        for (page, boxes) in &placed {
+            for &(x, y, w, h) in boxes {
+                if let Some(size) = size {
+                    assert_eq!((w, h), size, "{id:#x} page {page}");
+                }
+                // On the page (a note's is wider), cut at its edge when
+                // the picture is wider than the text area (Shadowmarks).
+                let width = if view.note { 400.0 } else { 300.0 };
+                assert!(
+                    x >= 1.0 && x + f64::from(w.min(296)) <= width,
+                    "{id:#x} {page}: {boxes:?}"
+                );
+                assert!(
+                    y >= 1.0 && y + f64::from(h) <= 477.0,
+                    "{id:#x} {page}: {boxes:?}"
+                );
+            }
+        }
         ui.close_book();
     }
 }

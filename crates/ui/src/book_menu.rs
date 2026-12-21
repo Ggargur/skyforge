@@ -33,8 +33,13 @@
 //! unchanged.
 //!
 //! Ruffle also lays out no `<img>`: the pictures some books show
-//! (`img://Textures/Interface/Books/…`) are missing.
+//! (`img://Textures/Interface/Books/…`) get room in the text as
+//! spacers and are drawn over the page where the layout put them
+//! ([`crate::book_pictures`]).
 
+use std::sync::Arc;
+
+use crate::book_pictures::{self, Image, Picture, Spacers};
 use crate::bridge::LINES;
 use crate::menu::{Menu, UiKey, Value};
 
@@ -47,6 +52,8 @@ const REFERENCE: &str = "_root.BookMenu_mc.ReferenceTextField";
 pub const PAGE_PIXELS: u32 = 475;
 /// The text that ends a page where it starts a line.
 pub const PAGE_BREAK: &str = "[pagebreak]";
+/// A text field's inset from its edges, which text starts inside of.
+const GUTTER: f64 = 2.0;
 
 fn num(n: impl Into<f64>) -> Value {
     Value::Number(n.into())
@@ -209,6 +216,17 @@ pub struct BookPages {
     pages: Vec<(usize, usize)>,
     note: bool,
     loaded: usize,
+    pictures: Vec<Placed>,
+}
+
+/// A picture of the book, where it falls on its page.
+struct Placed {
+    page: usize,
+    /// The top left of its box on the page (stage pixels).
+    x: f64,
+    y: f64,
+    size: (u32, u32),
+    image: Arc<Image>,
 }
 
 /// Windows of the book's HTML for the layout to judge pages in, so that
@@ -285,6 +303,7 @@ impl BookPages {
             pages: Vec::new(),
             note: false,
             loaded: 0,
+            pictures: Vec::new(),
         }
     }
 
@@ -304,12 +323,25 @@ impl BookPages {
     /// Gives the movie the book's text (its `DESC`, HTML) and lays out
     /// the pages; returns how many there are.
     pub fn set_text(&mut self, html: &str, note: bool) -> usize {
+        self.set_text_with(html, note, &mut |_| None)
+    }
+
+    /// [`BookPages::set_text`] with pictures: `read` gives the bytes of
+    /// a texture by its path (`textures/interface/books/….png`), for the
+    /// `<img>` tags in the text.
+    pub fn set_text_with(
+        &mut self,
+        html: &str,
+        note: bool,
+        read: &mut dyn FnMut(&str) -> Option<Vec<u8>>,
+    ) -> usize {
         self.note = note;
         self.loaded = 0;
-        self.menu.delegate(
-            "SetBookText",
-            &[Value::String(one_newline(html)), note.into()],
-        );
+        self.pictures.clear();
+        let html = one_newline(html);
+        let prepared = self.prepare_pictures(&html, read);
+        self.menu
+            .delegate("SetBookText", &[Value::String(prepared.html), note.into()]);
         // The movie's own pagination finds no lines in Ruffle: stop it.
         let interval = self.menu.get(&format!("{PAGES}.iPaginationIndex"));
         self.menu.invoke("_global.clearInterval", &[interval]);
@@ -348,7 +380,127 @@ impl BookPages {
         self.menu
             .set(&format!("{REFERENCE}.{LINES}"), Value::List(lines));
         self.menu.invoke(&format!("{PAGES}.UpdatePages"), &[]);
+        self.pictures = self.place(&prepared.pictures);
         self.pages.len()
+    }
+
+    /// `html` with its pictures made spacers, which the reference field
+    /// measures (on one line, as the layout then sets it again).
+    fn prepare_pictures(
+        &mut self,
+        html: &str,
+        read: &mut dyn FnMut(&str) -> Option<Vec<u8>>,
+    ) -> book_pictures::Prepared {
+        if book_pictures::find_images(html).is_empty() {
+            return book_pictures::Prepared {
+                html: html.to_string(),
+                pictures: Vec::new(),
+            };
+        }
+        let wrap = format!("{REFERENCE}.wordWrap");
+        let was = self.menu.get(&wrap);
+        self.menu.set(&wrap, false.into());
+        let menu = &mut self.menu;
+        let mut measure = |html: &str| {
+            let field = format!("{REFERENCE}.htmlText");
+            menu.set(&field, Value::String(String::new()));
+            menu.set(&field, Value::String(html.to_string()));
+            let width = number(&menu.get(&format!("{REFERENCE}.textWidth")))?;
+            let height = number(&menu.get(&format!("{REFERENCE}.textHeight")))?;
+            Some((width, height))
+        };
+        let prepared = book_pictures::prepare(html, read, &mut Spacers::new(&mut measure));
+        if matches!(was, Value::Bool(_)) {
+            self.menu.set(&wrap, was);
+        }
+        prepared
+    }
+
+    /// Where each of `pictures` falls: its spacer is found in the text
+    /// of the reference field (holding all of it) and the page it is on
+    /// laid out again as far as the spacer, which gives the line it is
+    /// on (the height so far, less its own) and, when text comes before
+    /// it on its line, how far along the line it starts. A picture that
+    /// cannot be placed (no image, no spacer, a page that breaks in the
+    /// middle of it) is not drawn.
+    fn place(&mut self, pictures: &[Picture]) -> Vec<Placed> {
+        if pictures.iter().all(|p| p.image.is_none()) {
+            return Vec::new();
+        }
+        let full = self.html();
+        let text = self.text();
+        let spots = book_pictures::find_spacers(&text, pictures);
+        let mut windows = Windows::new(full.clone(), text.len(), true);
+        let field = number(&self.menu.get(&format!("{REFERENCE}._width"))).unwrap_or(300.0);
+        let mut placed = Vec::new();
+        for (picture, at) in pictures.iter().zip(spots) {
+            let (Some(at), Some(image)) = (at, &picture.image) else {
+                continue;
+            };
+            let end = at + picture.spacer.chars;
+            let Some(page) = self.pages.iter().position(|&(s, e)| s <= at && end <= e) else {
+                continue;
+            };
+            let s = self.pages[page].0;
+            let (html, start) = windows.cover(self, s, end);
+            self.cut(html.clone(), s - start, end - start);
+            let Some(height) = number(&self.menu.get(&format!("{REFERENCE}.textHeight"))) else {
+                continue;
+            };
+            let line = text[s..at]
+                .iter()
+                .rposition(|&c| matches!(c, 0x0a | 0x0d))
+                .map_or(s, |i| s + i + 1);
+            let mut x = GUTTER;
+            if line < at {
+                self.cut(html, line - start, at - start);
+                x += number(&self.menu.get(&format!("{REFERENCE}.textWidth"))).unwrap_or(0.0);
+            }
+            // A picture that would run off the page's right edge (after
+            // the spaces that indent it) is moved in to fit.
+            let x = x
+                .min(field - GUTTER - f64::from(picture.size.0))
+                .max(GUTTER);
+            placed.push(Placed {
+                page,
+                x,
+                y: GUTTER + (height - picture.spacer.height).max(0.0),
+                size: picture.size,
+                image: Arc::clone(image),
+            });
+        }
+        self.load(full);
+        placed
+    }
+
+    /// Draws the pictures of page `page` over `px` (what the movie drew
+    /// of it: premultiplied RGBA8, `size` pixels square, the stage from
+    /// the top left).
+    pub fn draw_pictures(&self, page: usize, px: &mut [u8], size: u32) {
+        for p in self.pictures.iter().filter(|p| p.page == page) {
+            book_pictures::blit(
+                px,
+                size,
+                size,
+                &p.image,
+                (p.x.round() as i64, p.y.round() as i64, p.size.0, p.size.1),
+            );
+        }
+    }
+
+    /// How many pictures are laid on the pages (tests).
+    pub fn picture_count(&self) -> usize {
+        self.pictures.len()
+    }
+
+    /// Where the pictures of page `page` are: left, top, width, height
+    /// on the stage (tests).
+    pub fn picture_boxes(&self, page: usize) -> Vec<(f64, f64, u32, u32)> {
+        self.pictures
+            .iter()
+            .filter(|p| p.page == page)
+            .map(|p| (p.x, p.y, p.size.0, p.size.1))
+            .collect()
     }
 
     /// The reference field's text, UTF-16.
@@ -540,8 +692,10 @@ pub fn one_newline(text: &str) -> String {
     text.replace("\r\n", "\n")
 }
 
+/// Whitespace, where a line or a page may end. A no-break space is not:
+/// it holds a picture's room ([`crate::book_pictures::SPACER`]).
 fn is_space(c: u16) -> bool {
-    matches!(c, 0x20 | 0x09 | 0x0a | 0x0d | 0xa0)
+    matches!(c, 0x20 | 0x09 | 0x0a | 0x0d)
 }
 
 /// Lays `text` (UTF-16) out into pages, as `[start, end)` offsets, with

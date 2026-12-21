@@ -29,6 +29,7 @@
 
 pub mod assets;
 pub mod book_menu;
+pub mod book_pictures;
 pub mod bridge;
 pub mod crafting_menu;
 pub mod dialogue_menu;
