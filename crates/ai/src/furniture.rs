@@ -174,6 +174,10 @@ pub struct Marker {
     /// How high the model puts the marker above the furniture's floor
     /// (scaled); 0 for a marker made without a model.
     pub height: f32,
+    /// The height of [`Marker::at`] before any user's clip moved it
+    /// ([`FurnitureSet::hold_height`]); what it returns to when the user
+    /// lets go.
+    pub standard_z: f32,
 }
 
 impl Marker {
@@ -189,6 +193,7 @@ impl Marker {
             entry: entry_point(at, yaw, kind, side),
             sides: side.bit(),
             height: 0.0,
+            standard_z: at.z,
         }
     }
 
@@ -412,13 +417,29 @@ impl FurnitureSet {
 
     /// Sets the furniture of `cell` (replacing what it had).
     pub fn set_cell(&mut self, cell: GlobalFormId, items: Vec<Furniture>) {
-        // Read again: who sits on furniture still there keeps sitting.
+        // Read again: who sits on furniture still there keeps sitting, at
+        // the height their clip put the root.
+        let held: Vec<(Seat, f32, f32)> = self
+            .users
+            .keys()
+            .filter_map(|s| self.marker(*s).map(|m| (*s, m.standard_z, m.at.z)))
+            .collect();
         for id in self.cells.remove(&cell).unwrap_or_default() {
             self.items.remove(&id);
         }
         let ids = items.iter().map(|f| f.reference).collect();
         for f in items {
             self.items.insert(f.reference, f);
+        }
+        for (seat, standard, z) in held {
+            if let Some(m) = self
+                .items
+                .get_mut(&seat.furniture)
+                .and_then(|f| f.markers.get_mut(usize::from(seat.marker)))
+                && (m.standard_z - standard).abs() < 1e-3
+            {
+                m.at.z = z;
+            }
         }
         self.cells.insert(cell, ids);
         self.release_lost();
@@ -459,18 +480,25 @@ impl FurnitureSet {
     /// The user of `seat` plays a clip that holds the seat `held` above
     /// the root (see [`MarkerUse::held_height`]): the marker's root goes
     /// where that puts the body on the seat ([`Marker::root_z`]), instead
-    /// of at the standard seat height. Kept until the cell is read again.
+    /// of at the standard seat height. Kept while the user holds the seat,
+    /// also through a new reading of its cell; when the user lets go the
+    /// marker is at its standard height again.
     /// False when there is no such marker, it is not a seat or a bed, or
-    /// `held` is not a finite height.
+    /// `held` is not a finite height. A bedroll's marker keeps the height
+    /// it was placed at: its clips (the pelvis 18.6 or 21.1 above the
+    /// root) do not hold the body 16 above the mattress as a bed's do, and
+    /// the root already goes on the ground there.
     pub fn hold_height(&mut self, seat: Seat, held: f32) -> bool {
         if !held.is_finite() {
             return false;
         }
-        let Some(m) = self
-            .items
-            .get_mut(&seat.furniture)
-            .and_then(|f| f.markers.get_mut(usize::from(seat.marker)))
-        else {
+        let Some(f) = self.items.get_mut(&seat.furniture) else {
+            return false;
+        };
+        if f.bedroll {
+            return false;
+        }
+        let Some(m) = f.markers.get_mut(usize::from(seat.marker)) else {
             return false;
         };
         if !matches!(m.kind, MarkerUse::Sit | MarkerUse::Sleep) {
@@ -512,6 +540,14 @@ impl FurnitureSet {
         if let Some(s) = self.seats.remove(&actor) {
             self.users.remove(&s);
             self.entered.remove(&s);
+            // The next user starts at the standard height.
+            if let Some(m) = self
+                .items
+                .get_mut(&s.furniture)
+                .and_then(|f| f.markers.get_mut(usize::from(s.marker)))
+            {
+                m.at.z = m.standard_z;
+            }
         }
     }
 
@@ -883,6 +919,10 @@ mod tests {
             ("bench", 33.84, 1, 38.97, 0.0),
             ("bar stool, its own clip", 49.39, 1, 54.74, 0.0),
             ("bar stool, a chair clip", 49.39, 1, 38.97, 15.42),
+            // At scale 1 the marker stands 3.55 above what the clip holds.
+            // The cart in the game is scaled, which scales the marker's
+            // height and the clip's alike (`held_height * scale`): its
+            // driver is lifted by 0 there (`live_real`).
             ("cart driver, his own clip", 132.35, 1, 133.8, 3.55),
             ("bed", 37.093, 2, 53.17, 0.0),
             ("wall alcove, a bed clip", 114.0, 2, 53.17, 76.83),
@@ -914,7 +954,8 @@ mod tests {
             // The entry stays on the floor.
             assert!((m.entry.z - 100.0).abs() < 1e-3, "{name}");
         }
-        // A reading of the cell sets the standard height again.
+        // A reading of the cell keeps the height while the user holds the
+        // seat, and sets the standard one again for a seat nobody holds.
         let mut set = FurnitureSet::new();
         let driver = |_: ()| {
             Furniture::place(
@@ -934,10 +975,45 @@ mod tests {
             furniture: gid(1),
             marker: 0,
         };
+        let z = |set: &FurnitureSet| set.marker(seat).expect("marker").at.z;
         set.set_cell(gid(0x100), vec![driver(())]);
         assert!(set.hold_height(seat, 128.8));
         set.set_cell(gid(0x100), vec![driver(())]);
-        assert!((set.marker(seat).expect("marker").at.z - 98.35).abs() < 0.01);
+        assert!((z(&set) - 98.35).abs() < 0.01, "nobody holds it");
+        assert!(set.reserve(seat, gid(7)));
+        assert!(set.hold_height(seat, 128.8));
+        assert!((z(&set) - 3.55).abs() < 0.01);
+        set.set_cell(gid(0x100), vec![driver(())]);
+        assert!((z(&set) - 3.55).abs() < 0.01, "the user stays on it");
+        // When the user lets go the next one starts at the standard
+        // height, and so does whoever else looks at the marker.
+        set.release(gid(7));
+        assert!((z(&set) - 98.35).abs() < 0.01);
+        // A bedroll keeps where it was placed.
+        let mut roll = Furniture::place(
+            gid(3),
+            Vec3::ZERO,
+            [0.0; 3],
+            1.0,
+            &[ModelMarker {
+                offset: Vec3::new(0.0, 0.0, 9.48),
+                heading: 0.0,
+                animation_type: 2,
+                entry_bits: 1,
+            }],
+        );
+        roll.bedroll = true;
+        set.set_cell(gid(0x102), vec![roll]);
+        let roll = Seat {
+            furniture: gid(3),
+            marker: 0,
+        };
+        // The bedroll clips hold the pelvis 18.6 and 21.1 above the root.
+        for pelvis in [18.6, 21.1] {
+            assert!(!set.hold_height(roll, MarkerUse::Sleep.held_height(pelvis)));
+            let m = set.marker(roll).expect("marker");
+            assert!(m.at.z.abs() < 1e-3, "on the ground: {}", m.at.z);
+        }
         // Nothing to hold on a marker that is not there, a lean marker,
         // or a height that is no number.
         assert!(!set.hold_height(Seat { marker: 3, ..seat }, 40.0));

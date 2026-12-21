@@ -92,9 +92,13 @@ height put him 98 up, 100 above it. The bar stool's own clip (54.7, marker 49.4)
 likewise needs none (its user stood 15 up), while a chair clip on a higher
 marker (a child's, or an actor whose graph has no stool clip) is lifted by the
 difference. An actor's scale scales the height. The learned height stays with
-the marker until its cell is read again; the player's seat still uses the
-standard height. The 5 and 16 and the rule itself are measured on the vanilla
-clips and unverified against the original (#105).
+the marker while its user holds it, through a new reading of the cell, and
+goes back to the standard one when the user lets go, so the next user (the
+player included) starts at the standard height. A bedroll's marker never
+learns one: its clips hold the pelvis 18.6 or 21.1 above the root, which the
+16 of a bed does not fit, and its root is on the ground already. The 5 and 16
+and the rule itself are measured on the vanilla clips and unverified against
+the original (#105).
 
 **The animation comes from the idle tree** (`IDLE` records under
 `ActionActivate`), not from a table (#140). Its conditions test:
