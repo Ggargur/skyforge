@@ -64,6 +64,9 @@
 //!     and the timers' seconds left (without: none plays);
 //!   - `SUMN`: the creatures summoned, their casters and their time left
 //!     (without: no summons; their references are in `RUNT`);
+//!   - `FLYR`: the actors that fly (dragons in the air), with how their
+//!     flier moves, its order and who gave it (without: an actor in the
+//!     air falls and walks);
 //!   - `STMG`: what the story manager remembers: when it started each
 //!     quest, the quests each node ran in its round and the event of each
 //!     running quest it started (without: nothing);
@@ -229,6 +232,8 @@ pub struct WorldState {
     pub ragdolls: Vec<sky_physics::RagdollState>,
     /// The creatures summoned and at their casters' side (`SUMN`).
     pub summons: Vec<SummonState>,
+    /// The flights under way: dragons in the air (`FLYR`).
+    pub flights: Vec<sky_ai::FlightMemory>,
 }
 
 /// Summons kept at most (what the game keeps at once).

@@ -47,6 +47,7 @@ mod common;
 mod crafting;
 mod crime;
 mod dialogue;
+mod flights;
 mod inventories;
 mod magic;
 mod owners;
@@ -83,7 +84,7 @@ pub(crate) struct SavedSection {
 
 /// The optional sections, in the order they are written and read (each
 /// after `RUNT`). Older builds skip the ones they do not know.
-pub(crate) const OPTIONAL: [SavedSection; 23] = [
+pub(crate) const OPTIONAL: [SavedSection; 24] = [
     // Version 2 added the actors held down and the protected bases.
     SavedSection {
         tag: *b"AVAL",
@@ -224,6 +225,12 @@ pub(crate) const OPTIONAL: [SavedSection; 23] = [
         version: 1,
         write: owners::write,
         read: owners::read,
+    },
+    SavedSection {
+        tag: *b"FLYR",
+        version: 1,
+        write: flights::write,
+        read: flights::read,
     },
 ];
 
