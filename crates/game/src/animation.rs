@@ -156,6 +156,18 @@ pub fn vfs_projects(vfs: Arc<Vfs>) -> ProjectSource {
     })
 }
 
+/// The graph variable the body morph expressions read: the human graphs
+/// set `bodyMorphWeight = clamp(1 - 2 * weapAdj, 0, 1)` (the weight of
+/// the additive `mt_idle_skinny`) and `bodyMorphMuscular =
+/// clamp(2 * weapAdj, 0, 1)` (`mt_idlemuscularoffset`): a cross-fade over
+/// `weapAdj` 0 to 0.5, so the variable is half the body weight (0..=1).
+/// TODO(unverified): the engine's value for it (the name suggests a
+/// weapon adjustment); the half-weight reading is the one that makes the
+/// two expressions a cross-fade across the weight range.
+pub const BODY_WEIGHT_VARIABLE: &str = "weapAdj";
+/// The build of an actor whose weight is not known: half way between
+/// skinny and muscular.
+pub const DEFAULT_BODY_WEIGHT: f32 = 0.5;
 /// Above this speed (units/s) a standing actor starts moving.
 pub const START_SPEED: f32 = 10.0;
 /// Below this speed a moving actor stops.
@@ -436,6 +448,8 @@ pub struct Animator {
     pace_last: Vec<(u32, f32)>,
     /// How it flies, while it does ([`Animator::set_flight`]).
     flight: Option<FlightFeed>,
+    /// The body build the graph is told ([`Animator::set_body_weight`]).
+    body_weight: f32,
 }
 
 impl Animator {
@@ -445,6 +459,7 @@ impl Animator {
         let p = &*project;
         let mut instance = Instance::new(p);
         instance.set_named(p, "i1stPerson", 0.0);
+        instance.set_named(p, BODY_WEIGHT_VARIABLE, DEFAULT_BODY_WEIGHT * 0.5);
         let vars = Vars {
             speed: SPEED_VARIABLES.map(|v| p.variable(v)),
             direction: p.variable("Direction"),
@@ -495,6 +510,7 @@ impl Animator {
             pace_times: Vec::new(),
             pace_last: Vec::new(),
             flight: None,
+            body_weight: DEFAULT_BODY_WEIGHT,
         };
         a.set_weapon_speeds();
         // Not turning: a standing machine that starts in its turn (the
@@ -1019,6 +1035,23 @@ impl Animator {
         };
     }
 
+    /// Tells the graph the actor's body build, `weight` 0..=1 (the NPC's
+    /// weight over 100): the graph's expressions turn it into the weights
+    /// of the additive body clips: `mt_idle_skinny` from full at 0 to
+    /// none at 1, `mt_idlemuscularoffset` the other way (see
+    /// [`BODY_WEIGHT_VARIABLE`]; unverified against the engine).
+    pub fn set_body_weight(&mut self, weight: f32) {
+        let weight = if weight.is_finite() {
+            weight.clamp(0.0, 1.0)
+        } else {
+            DEFAULT_BODY_WEIGHT
+        };
+        self.body_weight = weight;
+        let p = &*self.project;
+        self.instance
+            .set_named(p, BODY_WEIGHT_VARIABLE, weight * 0.5);
+    }
+
     /// The attack clips play at the weapon's speed, which the game sets
     /// (`weaponSpeedMult`, `leftWeaponSpeedMult`: 1 for a weapon of speed
     /// 1; some graphs start the left one at 0). TODO(unverified): the
@@ -1125,6 +1158,7 @@ impl Animator {
         let p = &*self.project;
         let mut fresh = Instance::new(p);
         fresh.set_named(p, "i1stPerson", 0.0);
+        fresh.set_named(p, BODY_WEIGHT_VARIABLE, self.body_weight * 0.5);
         fresh.update(p, 0.0);
         self.instance = fresh;
         self.set_weapon_speeds();

@@ -83,6 +83,8 @@ pub(super) const PLAYER_BASE: u32 = crate::player_body::PLAYER_BASE;
 pub(super) struct PlayerBodyView {
     pub(super) loading: Option<Receiver<Option<Arc<sky_hkx::graph::Project>>>>,
     pub(super) tried: bool,
+    /// Its body weight, 0..=1, as its record says (for its graph).
+    pub(super) weight: Option<f32>,
     pub(super) shown: Option<Option<crate::combat::Gear>>,
     pub(super) scale: f32,
     pub(super) last_feet: Option<Vec3>,
@@ -257,7 +259,11 @@ impl<A: AudioOut> Session<A> {
                         project.character.behavior,
                         project.character.animations.len()
                     );
-                    ai.driver.set_player_graph(Some(PlayerGraph::new(project)));
+                    let mut graph = PlayerGraph::new(project);
+                    if let Some(w) = body.weight {
+                        graph.set_body_weight(w);
+                    }
+                    ai.driver.set_player_graph(Some(graph));
                     body.loading = None;
                 }
                 Some(Ok(None) | Err(std::sync::mpsc::TryRecvError::Disconnected)) => {
@@ -267,7 +273,9 @@ impl<A: AudioOut> Session<A> {
                 Some(Err(std::sync::mpsc::TryRecvError::Empty)) => {}
                 None if !body.tried => {
                     body.tried = true;
-                    match player_appearance(world, gear.as_ref()).and_then(|a| a.behavior) {
+                    let appearance = player_appearance(world, gear.as_ref());
+                    body.weight = appearance.as_ref().map(|a| a.weight);
+                    match appearance.and_then(|a| a.behavior) {
                         Some(path) => {
                             let source = crate::animation::vfs_projects(Arc::clone(vfs));
                             let (tx, rx) = std::sync::mpsc::channel();
