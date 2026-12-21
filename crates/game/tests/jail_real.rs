@@ -1,6 +1,7 @@
 //! Going to Whiterun's jail over the vanilla masters: the sentence by the
 //! bounty, the evidence chest, the Dragonsreach dungeon, the bed that
-//! serves it and the release at the jail marker, and an escape. Run with
+//! serves it and the release at the jail marker (the prisoner's clothes
+//! and the gear worn again), and an escape. Run with
 //! `SKYRIM_DATA="<Skyrim>/Data" cargo test -p sky-game --release --test jail_real -- --ignored --nocapture`.
 
 use std::path::PathBuf;
@@ -61,6 +62,7 @@ fn whiterun_jails_the_player_sentences_it_by_its_bounty_and_lets_it_out() {
     rt.add_item(owner, sword, 1);
     rt.transfer_stolen(owner, me, sword, 1);
     rt.add_item(me, armor, 1);
+    assert!(rt.set_equipped(me, armor, true));
     rt.add_item(me, gold, 75);
     rt.mod_crime_gold(faction, 300, true);
     rt.mod_crime_gold(faction, 40, false);
@@ -78,6 +80,18 @@ fn whiterun_jails_the_player_sentences_it_by_its_bounty_and_lets_it_out() {
     assert_eq!(rt.item_count(me, armor) + rt.item_count(me, sword), 0);
     assert_eq!(rt.item_count(chest, armor), 1);
     assert_eq!(rt.item_count(stolen, sword), 1);
+    // Dressed as Whiterun dresses its prisoners.
+    let outfit = def.jail_outfit.expect("a jail outfit");
+    let clothes = rt.sentence().expect("serving").outfit.clone();
+    eprintln!("jail outfit {outfit:?}: {clothes:?}");
+    assert!(!clothes.is_empty(), "the outfit gave something");
+    let worn = rt.inventory(me).equipped;
+    assert!(!worn.contains(&armor), "{worn:?}");
+    for &(form, n) in &clothes {
+        assert!(worn.contains(&form), "{form:?} is worn");
+        assert_eq!(rt.item_count(me, form), n);
+    }
+    assert_eq!(rt.days_in_jail(), 0);
     let events = law.update(&mut rt, &mut combat, None, DT);
     let arrival = events
         .iter()
@@ -120,6 +134,11 @@ fn whiterun_jails_the_player_sentences_it_by_its_bounty_and_lets_it_out() {
         "the evidence chest gave it back"
     );
     assert_eq!(rt.item_count(me, sword), 0, "the stolen sword did not");
+    assert!(rt.inventory(me).equipped.contains(&armor), "worn again");
+    for &(form, _) in &clothes {
+        assert_eq!(rt.item_count(me, form), 0, "the prisoner's clothes went");
+    }
+    assert_eq!(rt.days_in_jail(), 4);
     assert_eq!(rt.crime_gold(faction).total(), 0);
     assert_eq!(
         rt.skill_xp("onehanded") == 0.0,

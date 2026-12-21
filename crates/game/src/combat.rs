@@ -787,6 +787,11 @@ pub struct Fighter {
 }
 
 impl Fighter {
+    /// Seconds before it next picks an attack (or tries to).
+    pub fn pause(&self) -> f32 {
+        self.pause
+    }
+
     fn new(look_in: f32) -> Fighter {
         Fighter {
             target: None,
@@ -2393,10 +2398,13 @@ impl Combat {
             let airborne = ai.is_flying(id);
             if airborne {
                 let faces = angle_between(me.yaw, facing).abs() < AIR_ATTACK_CONE;
-                if !faces
-                    || fighter.pause > 0.0
-                    || self.rng.range(0.0, 1.0) >= tactics.flying_attack()
-                {
+                if !faces || fighter.pause > 0.0 {
+                    continue;
+                }
+                // A failed roll waits out a pause before the next one, so
+                // the chance is by attack, not by frame.
+                if self.rng.range(0.0, 1.0) >= tactics.flying_attack() {
+                    fighter.pause = self.rng.range(ATTACK_PAUSE.0, ATTACK_PAUSE.1);
                     continue;
                 }
             }

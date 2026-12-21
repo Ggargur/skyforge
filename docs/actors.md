@@ -236,7 +236,7 @@ dragon takes off, flies a circle and lands, through `ST_Ground`,
 `ST_TakeOff`, `ST_Flight`, `ST_Land`, `ST_Ground`.
 
 A flight loaded from a save (`FLYR`) starts with the graph on the ground: the
-flier sends `TakeOff` (and `HoverStart` for a hover) until the graph is in
+flier sends `TakeOff` once, and `HoverStart` for a hover once the graph is in
 `ST_Flight`.
 
 Not done: the graph's other flight states (perches, the crash, forceful and

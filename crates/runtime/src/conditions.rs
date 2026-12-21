@@ -504,6 +504,9 @@ impl Queries for StateQueries<'_> {
     fn is_trespassing(&mut self, actor: GlobalFormId) -> bool {
         self.st.is_trespassing(actor)
     }
+    fn days_in_jail(&mut self) -> f32 {
+        self.st.days_in_jail() as f32
+    }
     fn is_alarmed(&mut self, actor: GlobalFormId) -> bool {
         // TODO(unverified): an alarmed actor is any that knows of a
         // crime; here the guard that is arresting the player.

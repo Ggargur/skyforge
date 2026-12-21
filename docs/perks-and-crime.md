@@ -207,27 +207,48 @@ masters do not set, so the engine's values stand).
   by default), everything else but the gold goes to the evidence chest
   (`PLCN`). A faction without the container takes nothing (Winterhold has
   none).
+- **The jail outfit.** A faction with a jail outfit (`JOUT`, an `OTFT`)
+  dresses the player in it once it has taken its things: the outfit's armors
+  (its leveled items rolled at the player's level) are given and worn. They
+  are taken off, and away, when the sentence ends; the things that were worn
+  are worn again (armor and clothes, and what each hand held), whether the
+  sentence was slept away or served at once. An escape leaves the clothes
+  on, as the gear stays in the chest. A faction with no chest (nothing is
+  taken) gives no clothes.
 - **Serving.** The first interior the player arrives in is its cell. Lying on
   a bed there serves the sentence: the days pass on the game clock, what is in
   the evidence chest comes back, the progress towards the next level is lost
   in some skills (levels already gained stay: 3 skills for a day, all 18 after
   seven), and the player is put at the faction's jail marker, outside. The
   stolen goods stay where they are.
+- **GetDaysInJail.** The condition gives the days of the sentence served
+  last: 0 until one is, whether slept away or served at once; an escape
+  leaves it.
 - **Escaping.** Out of the cell for a second by any other way (a picked door,
   a script) is an escape: the bounty is owed again with the escape gold (100,
   `iCrimeGoldEscape`) on top, announced as "100 bounty added to Whiterun". Its
   things stay in the chest.
+- **A jail that goes nowhere.** A marker whose link leads outdoors (a modded
+  jail) or to a door that is gone has no cell the player could be found in,
+  so it could neither serve nor escape: the sentence is served at once, as at
+  a marker without a link.
 - **Saves.** The sentence (the bounty put aside, the days, the cell, the
-  marker, the chest and what is in it for the player) is saved at the end of
-  `CRIM`; a save without it serves none. A load in the cell goes on serving
-  it; one outside the cell has escaped.
+  marker, the chest and what is in it for the player, what of it was worn
+  and what each hand held, the jail clothes given) and the days served last
+  are saved at the end of `CRIM`; a save without them serves none, wears
+  nothing again and has served no days. A load also drops a release or a
+  door the game was about to go through that were decided before it. A load
+  in the cell goes on serving it; one outside the cell has escaped.
 
 Not verified against a public source: that the sentence rounds up and is at
 least a day, how many skills lose their progress and which (the share of the
 longest sentence, a pick seeded by the day), that all but the gold goes to the
 evidence chest, that the escape gold is added when the cell is left, and
-that a jail not linked into a cell is served at once. Not done: the jail
-outfit (`JOUT`), the guards opening the cell door, `GetDaysInJail`.
+that a jail not linked into a cell is served at once. Also not verified: that
+the jail clothes are taken off at the release (and stay on in an escape),
+that they are given only when the guards took the rest, and what
+`GetDaysInJail` counts exactly (here the days of the sentence served last).
+Not done: the guards opening the cell door (the release is by the marker).
 
 ## Scripts and conditions
 
@@ -303,7 +324,8 @@ The first two run in a synthetic world. The others need `SKYRIM_DATA`.
 
 - The stealth eye on the HUD. The engine has the value
   (`Combat::stealth_meter`).
-- The jail outfit, the guards opening the cell door and `GetDaysInJail`.
+- The guards opening the cell door; the barred cell inside the jail interior
+  is not told apart from the rest of the jail.
 - Actors searching for a player they lost, and NPCs that sneak.
 - Reactions of actors that are not guards (fleeing, calling the guards).
 - Killmoves and dual wielding.

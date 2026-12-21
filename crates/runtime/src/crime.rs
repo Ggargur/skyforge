@@ -46,6 +46,16 @@
 //! ([`Runtime::escape_jail`](crate::Runtime::escape_jail)) has its bounty
 //! back, with the escape gold on top, and its things stay in the chest.
 //!
+//! The faction's jail outfit (`JOUT`, an `OTFT`) is put on the player
+//! once its things are in the chest (UESP: the prisoner is stripped and
+//! given prison clothes; the Creation Kit wiki's faction page: "Jail
+//! Outfit" is what the faction's prisoners wear). The clothes go, and the
+//! armor and weapons worn before are worn again, when the sentence ends
+//! ([`Sentence::worn`]); the days served last are what `GetDaysInJail`
+//! answers. TODO(unverified): that the clothes are given only when the
+//! rest is taken, that they are taken off at the release and stay on in an
+//! escape, and what `GetDaysInJail` counts exactly.
+//!
 //! # Guards
 //!
 //! TODO(unverified): what makes an actor a guard. The Creation Kit wiki's
@@ -81,8 +91,9 @@ use sky_records::social::{
 };
 use sky_records::{Fact, RecordView};
 
-use crate::inventory::MAX_COUNT;
+use crate::inventory::{HAND_LEFT, HAND_RIGHT, MAX_COUNT};
 use crate::state::State;
+use sky_world::actors::{ActorRecords, Form};
 
 /// Factions with a bounty, and crimes remembered, at most.
 pub const MAX_BOUNTIES: usize = 4096;
@@ -102,6 +113,8 @@ pub const GOLD: u32 = 0xF;
 pub const MAX_JAIL_DAYS: u32 = 365;
 /// Kinds of items the evidence chest holds for one sentence at most.
 pub const MAX_TAKEN: usize = 4096;
+/// Kinds of items a jail outfit gives at most.
+pub const MAX_OUTFIT: usize = 64;
 
 /// What a crime is.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -366,6 +379,14 @@ pub enum CrimeEvent {
     },
 }
 
+/// What [`State::confiscate`] took.
+struct Confiscated {
+    chest: Option<GlobalFormId>,
+    taken: Vec<(GlobalFormId, u32)>,
+    worn: Vec<GlobalFormId>,
+    hands: [Option<GlobalFormId>; 2],
+}
+
 /// The sentence the player is serving, from its arrest to its release or
 /// escape.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -385,12 +406,20 @@ pub struct Sentence {
     /// back, by item (the stolen goods stay in their own container).
     pub chest: Option<GlobalFormId>,
     pub taken: Vec<(GlobalFormId, u32)>,
+    /// What of `taken` the player wore, to wear again when it comes
+    /// back: armor and clothes, and what each hand held.
+    pub worn: Vec<GlobalFormId>,
+    pub hands: [Option<GlobalFormId>; 2],
+    /// The faction's jail outfit (`JOUT`) as given to the player, to be
+    /// taken off and away when the sentence ends.
+    pub outfit: Vec<(GlobalFormId, u32)>,
 }
 
 impl Sentence {
     /// What a decoder refuses: no days or more than a sentence can be,
     /// a bounty or count past the bounds, more kinds of items than there
-    /// can be, an item twice, things taken to a chest that is not named.
+    /// can be, an item twice, things taken to a chest that is not named,
+    /// something worn or held that was not taken.
     pub fn check(&self) -> Result<(), String> {
         if self.days == 0 || self.days > MAX_JAIL_DAYS {
             return Err(format!("a sentence of {} days", self.days));
@@ -412,6 +441,32 @@ impl Sentence {
         if !self.taken.is_empty() && self.chest.is_none() {
             return Err("items taken to no chest".into());
         }
+        if self.worn.len() > MAX_TAKEN || self.outfit.len() > MAX_OUTFIT {
+            return Err("more worn things or jail clothes than there can be".into());
+        }
+        if self.outfit.iter().any(|&(_, n)| n == 0 || n > MAX_COUNT) {
+            return Err("an empty or huge stack of jail clothes".into());
+        }
+        let dupes = |mut v: Vec<GlobalFormId>| {
+            v.sort_unstable();
+            v.windows(2).any(|w| w[0] == w[1])
+        };
+        if dupes(self.worn.clone()) || dupes(self.outfit.iter().map(|o| o.0).collect()) {
+            return Err("an item worn or given twice".into());
+        }
+        // Only what was taken can be worn again, and only what was worn
+        // can be in a hand: a save may not make the player equip an item
+        // that was never confiscated.
+        if self
+            .worn
+            .iter()
+            .any(|w| self.taken.iter().all(|t| t.0 != *w))
+        {
+            return Err("an item worn that was not taken".into());
+        }
+        if self.hands.iter().flatten().any(|h| !self.worn.contains(h)) {
+            return Err("a hand holds an item that was not worn".into());
+        }
         Ok(())
     }
 }
@@ -421,6 +476,8 @@ impl Sentence {
 pub struct CrimeSnapshot {
     /// The sentence being served.
     pub sentence: Option<Sentence>,
+    /// The days of the sentence last served (`GetDaysInJail`).
+    pub days_in_jail: u32,
     /// Bounty by faction, sorted: violent, non-violent.
     pub bounties: Vec<(GlobalFormId, u32, u32)>,
     /// Every bounty ever had, by faction: violent, non-violent.
@@ -450,6 +507,8 @@ pub(crate) struct CrimeData {
     events: Vec<CrimeEvent>,
     /// The sentence the player serves.
     pub(crate) sentence: Option<Sentence>,
+    /// The days of the sentence last served, for `GetDaysInJail`.
+    pub(crate) days_in_jail: u32,
     /// The interior the jail's marker leads to while the player has not
     /// arrived there yet (not saved: a loaded game finds the cell by
     /// where the player is).
@@ -498,6 +557,7 @@ impl CrimeData {
             resisting,
             assaulted,
             sentence,
+            days_in_jail,
             // The jail's interior: a loaded game finds the cell by where
             // the player is.
             jail_destination: _,
@@ -523,6 +583,7 @@ impl CrimeData {
         };
         CrimeSnapshot {
             sentence: sentence.clone(),
+            days_in_jail: *days_in_jail,
             bounties: rows(bounties),
             infamy: rows(infamy),
             crimes: crimes.clone(),
@@ -544,6 +605,7 @@ impl State {
         c.assaulted.clear();
         c.events.clear();
         c.sentence = None;
+        c.days_in_jail = snap.days_in_jail.min(MAX_JAIL_DAYS);
         c.jail_destination = None;
         c.sneaking.clear();
         c.blocking.clear();
@@ -1011,7 +1073,7 @@ impl State {
         if self.crime.sentence.is_some() {
             self.serve_sentence();
         }
-        let (chest, taken) = self.confiscate(def.as_deref(), all);
+        let kept = self.confiscate(def.as_deref(), all);
         let arrival = marker.and_then(|m| self.jail_arrival(m));
         let sentence = Sentence {
             faction,
@@ -1019,14 +1081,17 @@ impl State {
             days: self.crime.settings.jail_days(bounty.total()),
             cell: None,
             release: marker,
-            chest,
-            taken,
+            chest: kept.chest,
+            taken: kept.taken,
+            worn: kept.worn,
+            hands: kept.hands,
+            outfit: Vec::new(),
         };
         self.crime.jail_destination = None;
-        // The cell the marker leads to; one outdoors (a modded jail) is
-        // never the interior the player is found in, so the sentence
-        // could not be served nor escaped: it is served at once, as at a
-        // jail that leads nowhere.
+        // The cell the marker leads to; one outdoors (a modded jail), or
+        // one in no cell at all, is never the interior the player is found
+        // in, so the sentence could not be served nor escaped: it is
+        // served at once, as at a jail that leads nowhere.
         let destination = arrival.and_then(|a| self.parent_cell(a.destination));
         let outdoors = destination.is_some_and(|c| {
             matches!(
@@ -1034,7 +1099,13 @@ impl State {
                 Some(sky_world::CellSpace::Exterior { .. })
             )
         });
-        if real && arrival.is_some() && !outdoors {
+        if real && arrival.is_some() && destination.is_some() && !outdoors {
+            let mut sentence = sentence;
+            // Stripped of its gear, the player is dressed as the faction
+            // dresses its prisoners.
+            if all && def.as_ref().is_some_and(|f| f.player_inventory.is_some()) {
+                sentence.outfit = self.dress_prisoner(def.as_deref());
+            }
             self.crime.jail_destination = destination;
             self.crime.sentence = Some(sentence);
             self.push_crime_event(CrimeEvent::Jailed {
@@ -1050,18 +1121,15 @@ impl State {
     /// The player's things go to the jail's containers: the stolen ones
     /// to the stolen goods container and, with `all`, the rest but gold
     /// to the evidence chest. Returns the chest and what is in it of the
-    /// player's.
-    fn confiscate(
-        &mut self,
-        def: Option<&CrimeFaction>,
-        all: bool,
-    ) -> (Option<GlobalFormId>, Vec<(GlobalFormId, u32)>) {
+    /// player's, and what of it was worn.
+    fn confiscate(&mut self, def: Option<&CrimeFaction>, all: bool) -> Confiscated {
         let me = self.player;
         let gold = self.gold_form();
         let chest = def.and_then(|f| f.player_inventory);
         let stolen_to = def.and_then(|f| f.stolen_goods);
         let held = self.inventory(me);
         let mut taken = Vec::new();
+        let mut worn = Vec::new();
         for (&form, &count) in &held.items {
             let stolen = held.stolen_count(form);
             let clean = count - stolen;
@@ -1073,6 +1141,9 @@ impl State {
                 let moved = self.transfer(me, c, form, clean);
                 if moved > 0 {
                     taken.push((form, moved));
+                    if was_worn {
+                        worn.push(form);
+                    }
                 }
             }
             if let Some(to) = stolen_to.filter(|_| stolen > 0) {
@@ -1092,18 +1163,76 @@ impl State {
                 }
             }
         }
-        (chest.filter(|_| !taken.is_empty()), taken)
+        let hands = [HAND_LEFT, HAND_RIGHT].map(|h| held.hands[h].filter(|f| worn.contains(f)));
+        Confiscated {
+            chest: chest.filter(|_| !taken.is_empty()),
+            taken,
+            worn,
+            hands,
+        }
     }
 
-    /// What the faction put in the evidence chest comes back.
+    /// The faction's jail outfit (`JOUT`), what its leveled items roll
+    /// to at the player's level, goes on the player (stripped by
+    /// [`State::confiscate`]). Returns what it was given, to be taken
+    /// away when the sentence ends. Nothing for a faction without one.
+    fn dress_prisoner(&mut self, def: Option<&CrimeFaction>) -> Vec<(GlobalFormId, u32)> {
+        let Some(outfit) = def.and_then(|f| f.jail_outfit) else {
+            return Vec::new();
+        };
+        let me = self.player;
+        let Some(Form::Outfit(list)) = self.world.form(outfit) else {
+            return Vec::new();
+        };
+        let entries: Vec<(GlobalFormId, i32)> = list.into_iter().map(|i| (i, 1)).collect();
+        let level = self.player_level();
+        let seed = self.inventories.seed ^ u64::from(outfit.local_id());
+        let rolled = sky_world::items::resolve_items(
+            &|id| self.leveled_with_additions(id),
+            &entries,
+            level,
+            seed,
+        );
+        let mut given = Vec::new();
+        for (form, count) in rolled.into_iter().take(MAX_OUTFIT) {
+            if self.item_info(form).is_none() {
+                continue;
+            }
+            let added = self.give_quietly(me, form, count, 0);
+            if added > 0 {
+                self.set_equipped(me, form, true);
+                given.push((form, added));
+            }
+        }
+        given
+    }
+
+    /// The jail clothes come off and go, what the faction put in the
+    /// evidence chest comes back and what was worn is worn again.
     fn return_items(&mut self, s: &Sentence) -> u32 {
-        let (Some(chest), me) = (s.chest, self.player) else {
+        let me = self.player;
+        for &(form, n) in &s.outfit {
+            self.remove_item(me, form, n);
+        }
+        let Some(chest) = s.chest else {
             return 0;
         };
         let mut back = 0;
         for &(form, n) in &s.taken {
             let have = self.item_count(chest, form);
             back += self.transfer(chest, me, form, n.min(have));
+        }
+        for &form in &s.worn {
+            let hands: Vec<usize> = [HAND_LEFT, HAND_RIGHT]
+                .into_iter()
+                .filter(|&h| s.hands[h] == Some(form))
+                .collect();
+            if hands.is_empty() {
+                self.set_equipped(me, form, true);
+            }
+            for h in hands {
+                self.set_hand(me, h, Some(form));
+            }
         }
         back
     }
@@ -1112,6 +1241,7 @@ impl State {
     /// progress lost, the player let out at the jail marker.
     fn end_sentence(&mut self, s: Sentence) {
         self.return_items(&s);
+        self.crime.days_in_jail = s.days;
         let lost = jail_skill_loss(
             s.days,
             self.crime.settings.jail_max_days,
@@ -1374,6 +1504,12 @@ impl State {
         self.crime.arresting
     }
 
+    /// The days of the sentence the player served last, `GetDaysInJail`
+    /// (0 before any).
+    pub fn days_in_jail(&self) -> u32 {
+        self.crime.days_in_jail
+    }
+
     /// The game says whether the player is where it may not be.
     pub fn set_trespassing(&mut self, on: bool) {
         self.crime.trespassing = on;
@@ -1396,6 +1532,34 @@ impl State {
 #[cfg(test)]
 mod jail_tests {
     use super::*;
+
+    #[test]
+    fn a_sentence_wears_again_only_what_it_took() {
+        let f = |n| GlobalFormId::new(0, n);
+        let s = Sentence {
+            faction: f(1),
+            bounty: Bounty::default(),
+            days: 2,
+            cell: None,
+            release: None,
+            chest: Some(f(2)),
+            taken: vec![(f(3), 1), (f(4), 1)],
+            worn: vec![f(3)],
+            hands: [Some(f(3)), None],
+            outfit: Vec::new(),
+        };
+        assert!(s.check().is_ok());
+        let mut never_taken = s.clone();
+        never_taken.worn.push(f(5));
+        assert!(never_taken.check().is_err());
+        // Carried but not worn: not in a hand either.
+        let mut not_worn = s.clone();
+        not_worn.hands[1] = Some(f(4));
+        assert!(not_worn.check().is_err());
+        let mut elsewhere = s;
+        elsewhere.hands[0] = Some(f(5));
+        assert!(elsewhere.check().is_err());
+    }
 
     #[test]
     fn the_sentence_is_the_bounty_over_a_hundred_days_at_most_a_week() {

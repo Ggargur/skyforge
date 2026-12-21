@@ -209,6 +209,9 @@ impl<A: AudioOut> Session<A> {
         // A release decided on the frame of the load is of the game left
         // behind: it must not pass days over, nor move, the loaded one.
         self.released = None;
+        // So is the door it was about to go through (the jail's, the
+        // release's): it would take the loaded game through it.
+        self.teleport = None;
         // The blood and sprays of the game left behind go.
         self.hit_effects.clear();
         self.screen_blood.blood.clear();

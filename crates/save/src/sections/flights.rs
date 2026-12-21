@@ -15,6 +15,9 @@ use crate::error::{Error, Result};
 pub const MAX_COORD: f32 = 4.0e6;
 /// The widest circle an order has, game units.
 pub const MAX_RADIUS: f32 = 1.0e6;
+/// The largest heading (radians, either way) a landing order may hold; the
+/// flier itself takes a yaw within the same bounds.
+pub const MAX_HEADING: f32 = 1.0e4;
 
 fn phase(p: Phase) -> u8 {
     match p {
@@ -109,10 +112,14 @@ fn read_order(r: &mut Reader<'_>) -> Result<Order> {
         }
         2 => Order::FlyTo { goal: place(r)? },
         3 => Order::Hover { at: place(r)? },
-        4 => Order::Land {
-            at: place(r)?,
-            heading: f32_ok(r)?,
-        },
+        4 => {
+            let at = place(r)?;
+            let heading = f32_ok(r)?;
+            if heading.abs() > MAX_HEADING {
+                return Err(corrupt("a flight landing's heading"));
+            }
+            Order::Land { at, heading }
+        }
         o => return Err(Error::Corrupt(format!("flight order {o}"))),
     })
 }

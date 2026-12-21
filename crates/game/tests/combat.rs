@@ -859,6 +859,40 @@ fn a_fighter_in_the_air_does_not_swing_and_on_the_ground_it_does() {
 }
 
 #[test]
+fn a_flier_that_misses_its_attack_roll_waits_before_the_next() {
+    let w = world();
+    let gear = Gear {
+        weapon: Some(weapon(&w, SWORD)),
+        ranged: None,
+        ammo: None,
+        armor: Vec::new(),
+        left: None,
+    };
+    let at = Vec3::new(120.0, 0.0, 0.0);
+    let mut a = arena(gear, at);
+    let player = a.rt.player();
+    a.rt.set_actor_value(player, "Health", 10_000.0);
+    a.driver.combat.start(a.npc, player);
+    a.driver.ai.set_flying(a.npc, true);
+    a.driver
+        .ai
+        .fly(a.npc, at + Vec3::Z * 300.0, std::f32::consts::PI);
+    // The arena's style has no flying attack chance: every roll fails, and
+    // each failure leaves a pause (rolled once, not every frame).
+    // The pause starts above zero and runs down; a failed roll must lift it
+    // again.
+    let mut last = f32::INFINITY;
+    let mut paused = false;
+    for _ in 0..(6.0 / DT) as usize {
+        a.tick();
+        let now = a.driver.combat.fighter(a.npc).map_or(0.0, |f| f.pause());
+        paused |= now > last;
+        last = now;
+    }
+    assert!(paused, "a failed flying attack roll set no pause");
+}
+
+#[test]
 fn a_flier_keeps_its_foe_further_than_a_walker_does() {
     let w = world();
     let gear = || Gear {

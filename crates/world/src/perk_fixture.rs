@@ -227,6 +227,19 @@ pub fn crime_faction_with(
     stolen: Option<u32>,
     chest: Option<u32>,
 ) -> Vec<u8> {
+    crime_faction_dressed(id, edid, flags, jail, stolen, chest, None)
+}
+
+/// [`crime_faction_with`] with the jail outfit (`JOUT`) of its prisoners.
+pub fn crime_faction_dressed(
+    id: u32,
+    edid: &str,
+    flags: u32,
+    jail: Option<u32>,
+    stolen: Option<u32>,
+    chest: Option<u32>,
+    outfit: Option<u32>,
+) -> Vec<u8> {
     let mut crva = vec![1u8, 1];
     for v in [1000u16, 40, 5, 25, 0] {
         crva.extend(v.to_le_bytes());
@@ -247,6 +260,9 @@ pub fn crime_faction_with(
     }
     if let Some(c) = chest {
         body.extend(sub(b"PLCN", &c.to_le_bytes()));
+    }
+    if let Some(o) = outfit {
+        body.extend(sub(b"JOUT", &o.to_le_bytes()));
     }
     body.extend(sub(b"CRVA", &crva));
     record(b"FACT", 0, id, &body)
