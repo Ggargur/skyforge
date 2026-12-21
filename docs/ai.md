@@ -184,7 +184,7 @@ long as the graph plays their clips: the flier waits for `ST_Flight` and
 A flight is kept only for the session: nothing is saved, an actor that loads
 in the air falls and walks, and the flights are dropped with their actors
 (unloaded cells, a save loading). No package, combat or script starts a
-flight yet; the viewer's `--fly-actor` does (#254).
+flight yet; the viewer's `--fly-actor` does (#254): `skyforge-viewer --data "$SKYRIM_DATA" --cell aaaMarkers --fly --pos 4003 -300 2300 --look 90 5 --fly-actor 10fe97` shows the dragon that stands in the test cell `aaaMarkers` taking off and circling (most placed dragons start disabled and are not run until a quest enables them).
 
 Unverified: the climb rate, glide angle, approach distance and the choice of
 events beyond the graph's own (the numbers have no public source).

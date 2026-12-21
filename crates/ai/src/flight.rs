@@ -809,8 +809,7 @@ mod tests {
     #[test]
     fn a_circle_is_no_tighter_than_the_turn_rate_allows() {
         // 2000 units a second turning 90 degrees a second: 2000 / (pi / 2).
-        // 2000 units a second turning a quarter turn a second.
-        assert!((f.turn_radius() - 2000.0 / std::f32::consts::FRAC_PI_2).abs() < 1.0);
+        assert!((dragon().turn_radius() - 2000.0 / std::f32::consts::FRAC_PI_2).abs() < 1.0);
         let tight = Order::Circle {
             centre: Vec3::new(0.0, 4000.0, 1800.0),
             radius: 100.0,
