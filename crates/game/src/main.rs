@@ -361,6 +361,12 @@ struct Args {
     /// one.
     #[arg(long, value_parser = parse_hex)]
     meet_ref: Option<u32>,
+    /// Debug: this actor (a placed reference, its form id in hex) takes
+    /// off and flies a circle over where it stands once the AI runs it;
+    /// it must be of a race that flies (a dragon). For smoke runs and
+    /// screenshots of flight.
+    #[arg(long, value_parser = parse_hex)]
+    fly_actor: Option<u32>,
     /// Write the presented frames with these numbers to `--screenshot`
     /// (with more than one, the frame number goes into the file name).
     #[arg(long, requires = "screenshot", num_args = 1..)]
@@ -1438,6 +1444,7 @@ fn main() -> Result<()> {
         act_target: ActTarget {
             actor: args.meet_ref.map(form_id),
             distance: args.meet_distance,
+            fly: args.fly_actor.map(form_id),
         },
     };
     let script = Script {

@@ -258,6 +258,9 @@ pub struct ActTarget {
     pub actor: Option<GlobalFormId>,
     /// `--meet-distance`.
     pub distance: f32,
+    /// `--fly-actor`: this actor takes off and flies a circle over where it
+    /// stands, once the AI runs it (cleared when it has been ordered).
+    pub fly: Option<GlobalFormId>,
 }
 
 impl Default for ActTarget {
@@ -265,6 +268,7 @@ impl Default for ActTarget {
         ActTarget {
             actor: None,
             distance: 200.0,
+            fly: None,
         }
     }
 }

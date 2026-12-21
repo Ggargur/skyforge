@@ -61,6 +61,8 @@
 //!   ([`Queries::gold`] and the like); a host that cannot tell leaves
 //!   them unknown (counted, passing or failing as above).
 //!   `GetEquipped` takes the item or a form list holding it.
+//! - `GetDaysInJail` is the days of the sentence served last (the host
+//!   says, [`Queries::days_in_jail`]).
 //! - `GetPlayerTeammate`, `GetCrimeGold`, `IsInScene` and
 //!   `IsCommandedActor` are 0: nothing follows the player, owes a
 //!   bounty, plays a scene or is summoned yet.

@@ -35,9 +35,13 @@
 //!   loaded player is in is the cell, unless the save knew it.
 //!   TODO(unverified): the barred cell inside the interior, and the
 //!   bed of it, are not told apart from the rest of the jail.
+//!   The faction's jail outfit (`JOUT`) is worn while serving and the
+//!   gear worn before is worn again at the release
+//!   ([`sky_runtime::crime`]). A marker whose link leads outdoors or
+//!   nowhere serves the sentence at once. A load drops a release and a
+//!   door decided before it.
 //!   TODO(unverified): the original's guards open the cell door for the
-//!   player who has served; here the release is by the marker, and the
-//!   jail outfit (`JOUT`) is not worn.
+//!   player who has served; here the release is by the marker.
 
 use sky_loadorder::GlobalFormId;
 use sky_runtime::Runtime;

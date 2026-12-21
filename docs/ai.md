@@ -122,12 +122,18 @@ machine would resume in its exit state.
 ## Locomotion
 
 - Within 4096 units of the player an actor walks a `sky-physics` capsule with
-  the speeds of its race's default movement type (`NPC_Default_MT` for the
-  people, `Wolf_Default_MT` for a wolf, its combat run for a giant; see
+  the speeds of its race's movement type (`NPC_Default_MT` for the people,
+  `Wolf_Default_MT` for a wolf; see
   [Locomotion pace](actors.md#locomotion-pace)), corrected by the pace of the
   clips its graph plays when the game tells it one, within a quarter of the
   gait's speed either way (`Ai::set_pace`). The pace lapses after half a
   second.
+- The movement type changes with what the actor does
+  ([`AiActor::movement`](actors.md#movement-types)): the combat type while
+  the game has it fight (a giant runs at `GiantCombatRun_MT`'s 415 only
+  then, and on a package at its default type's 62), the sneaking or
+  swimming type for the stance `Ai::set_stance` gives, where its race has
+  one.
 - Further away it slides along the navmesh and ticks every fourth frame.
 - Walkers near the player step around each other.
 - An actor that sinks 128 units under its navmesh is put back.
@@ -162,6 +168,44 @@ tick stops starting actors after 2 ms.
 
 Animation follows the actor's motion through its behavior graph. See
 [Actors](actors.md#animation).
+
+## Flying
+
+A creature whose race has a flying movement type (`FLMV` of the race
+record: the dragon, Alduin, the undead dragon) can be ordered to fly
+(`AiDriver::fly`, `sky_game::flight`). The game then owns its body: the AI
+stops ticking it (`Ai::set_flying`), and a `sky_ai::Flier` steers a point in
+three dimensions each frame: it turns toward where the order wants it at the
+turn rate of the type (90 degrees a second flying, 45 hovering: a circle at
+`Dragon_Flying_MT`'s cruise of 2000 units a second is no tighter than 1270
+units across), pitches to the goal's height, and changes speed at the dragon
+graph's `MaxAcc` and `MaxDec`.
+
+| Order | The dragon |
+|---|---|
+| `Circle` | circles a point at its height, either way round |
+| `FlyTo` | flies there, then circles |
+| `Hover` | slows to stop over the place, hovers there |
+| `Land` | flies a line to the place along a heading, glides down onto it |
+| `Stay` | stays on the ground, or hovers where it is |
+
+Its phases go with the vanilla graph's states, and the flier tells the graph
+which event to send when it changes phase: `TakeOff` from `ST_Ground`,
+`HoverStart` and `HoverToCruise` for the hover, `FlyStopDefault` into
+`ST_Land`, `BeginLand` near the ground. The take-off and the landing last as
+long as the graph plays their clips: the flier waits for `ST_Flight` and
+`ST_Ground`. While it flies, the graph gets `Speed`, `TurnDelta`, `Pitch` and
+`MoveDirZ`, and takes no walking events (see
+[Actors](actors.md#flying)).
+
+A flight is kept only for the session: nothing is saved, an actor that loads
+in the air falls and walks (near the player; a far kinematic actor keeps
+its place in the air), and the flights are dropped with their actors
+(unloaded cells, a save loading). No package, combat or script starts a
+flight yet; the viewer's `--fly-actor` does (#254): `skyforge-viewer --data "$SKYRIM_DATA" --cell aaaMarkers --fly --pos 4003 -300 2300 --look 90 5 --fly-actor 10fe97` shows the dragon that stands in the test cell `aaaMarkers` taking off and circling (most placed dragons start disabled and are not run until a quest enables them).
+
+Unverified: the climb rate, glide angle, approach distance and the choice of
+events beyond the graph's own (the numbers have no public source).
 
 ## AI in the viewer
 
@@ -217,7 +261,9 @@ In the viewer the AI costs 0.1 to 0.3 ms a frame.
 
 ## Not done
 
-Packages that lock doors at their start or end, hours (shops closing,
+Dragons that decide to fly (their combat, perches and shouts while hovering,
+`FlyStopPerch` landings, the crash and forceful landings), packages that
+lock doors at their start or end, hours (shops closing,
 trespass at night), and NPCs that honour who owns a bed or a chair. Door
 swinging is in [Load doors](load-doors.md#door-swing) and the player's side
 of ownership in [Items](items.md#theft). Furniture and navigation follow-ups

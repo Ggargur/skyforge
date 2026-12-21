@@ -134,27 +134,51 @@ where the game lets the attack's animation drive the movement instead
 Turning in place is not root-motion driven: the AI turns the actor at its
 own rate.
 
-### Locomotion pace
+### Movement types
 
-An actor's gait speeds are those of its race's default movement type
-(`RaceSpeeds`): a wolf's forward walk and run are `Wolf_Default_MT`'s 74.5
-and 556 units a second, a dog's 500, a bear's 638, a mudcrab's 146, and the
-people's `NPC_Default_MT`'s 80 and 370. A giant walks at `GiantDefault_MT`'s
-62, but that type has no running gait (its run is its walk), and the run is
-what the actor chases and flees at: it runs at `GiantCombatRun_MT`'s 415, and
-a default type with no run faster than its walk, and slower than the people's
-run, keeps the people's run. The left and right speeds a four-legged type
-does not have (a wolf's, with only forward and back) keep the people's, 80
-and 370. Skyrim.esm has a `MOVT` record per creature, but the race records do
-not point at theirs (they name only the slots, `WALK`, `RUN1`...), so a race
-takes the default type whose editor ID its own starts with, at a word
-boundary (the longest: `DragonPriestRace` is not a dragon, `NordRace` is not
-a type `N_Default`), and the few types named for another stem (`MCrab`,
-`Spider`, `Sphere`, `Steam`, `RaceSpeeds`' aliases); a race with none keeps
-the people's. This is not verified against the game, and the other movement
-types the game switches to (sneaking, swimming, blocking, a combat type other
-than `<Name>CombatRun_MT`) are not followed: every actor keeps its default
-type and its combat run (#254).
+An actor's gait speeds are those of its race's movement types
+(`RaceSpeeds`, `sky_game::movement_types`). A race record can name them:
+`WKMV` (walk), `RNMV` (run), `SWMV` (swim), `FLMV` (fly) and `SNMV` (sneak)
+hold the form IDs of `MOVT` records (as xEdit and UESP lay out `RACE`). Most
+creature races of `Skyrim.esm` do (the dragon: `Dragon_Default_MT` for the
+first three and `Dragon_Flying_MT` for flight), the people, the wolf and the
+giant do not. A race without them takes the default type whose editor ID
+(`<Stem>_Default_MT`, `<Stem>Default_MT`, `<Stem>_Default`) has its stem as a
+word of the race's own: a wolf's forward walk and run are
+`Wolf_Default_MT`'s 74.5 and 556 units a second, a dog's 500, a bear's 638,
+a mudcrab's 146, and the people's `NPC_Default_MT`'s 80 and 370. The word
+rule reaches the races an editor-ID prefix did not (`C06WolfSpiritRace` is a
+wolf, `C00GiantOutsideWhiterunRace` a giant, `DLC2MudcrabSolstheimRace` and
+`ccBGSSSE001_MudcrabRace` mudcrabs, `UndeadDragonRace` a dragon); the longest
+stem wins (`DragonPriestRace` is not a dragon), a stem inside a longer word
+is none (`WerewolfRace` is no wolf, `NordRace` is no type `N_Default`), and a
+few types answer to another race's stem (`MCrab`, `Spider`, `Sphere`,
+`Steam`). A race with none keeps the people's. For the races that name no
+types this is not verified against the game.
+
+The giant's default type has no running gait (its run is its walk, 62), and
+a default type with no run faster than its walk and slower than the people's
+run, with no combat type, keeps the people's run.
+
+**Switching.** The AI moves an actor at its default type, and at another one
+when it does something else (`AiActor::movement`, `sky_ai::MovementModes`):
+
+| While | The type | Where it comes from |
+|---|---|---|
+| the game has it fight | its combat type | the type named `<Stem>CombatRun_MT`, `<Stem>CombatWalk_MT`, `<Stem>Combat_MT`, `<Stem>_Combat` or `<Stem>_1HM_Run` for the default type's stem: a giant walks at `GiantCombatWalk_MT`'s 82 and runs at `GiantCombatRun_MT`'s 415, the centurion at `SteamCombat_MT`'s 415, the spriggan at `Spriggan_Combat` |
+| it sneaks (`Ai::set_stance`) | its sneaking type | `SNMV` |
+| it swims | its swimming type | `SWMV` |
+
+A giant on a non-combat package, or one following, asked to run moves at its
+default type's 62, not at 415. The people have no `SNMV` or `SWMV` in their
+race (the game's own link for them is not known), so they keep
+`NPC_Default_MT` when they sneak or swim. The viewer sets the stance only of
+actors whose race has such a type, from the runtime's sneak flag; nothing
+reads whether an NPC swims yet. The left, right and back speeds a type does
+not have keep the people's. Which weapon-specific or blocking types the
+game switches to (`NPC_1HM_MT`, `DraugrBlocking_MT`...) is not followed.
+
+### Locomotion pace
 
 The AI asks the graph for the speed of the actor's gait. The human graph
 plays its walk and run clips at the rate that puts the feet at that speed. A
@@ -192,6 +216,30 @@ lunge, furniture and getting up, a pose whose clips have no motion data, and
 a graph whose clips do not move a walking actor for a second (the storm
 atronach glides in its idle). A pace the animator stops telling lapses after
 half a second. The player is still moved at the input's speed.
+
+### Flying
+
+The dragon's graph (`dragonproject.hkx`) has a top state machine with
+`ST_Ground`, `ST_TakeOff`, `ST_Flight`, `ST_Hover`, `ST_Land` and
+`ST_Perch`. Its events (read from the shipped graph) move between them:
+`TakeOff` (or `TakeOff_Vertical`) from the ground, the take-off clip's own
+`TakeOff_to_WingState` into flight, `HoverStart` into the hover and
+`HoverToCruise` out of it, `FlyStopDefault` into the landing, whose approach
+clip gives way to its touch-down on `BeginLand`, and `LandEnd` back to the
+ground. A flying actor ([AI](ai.md#flying)) is told its flight with
+`Animator::set_flight`: the graph gets `Speed` (units a second along the
+heading), `TurnDelta` (degrees a second, left positive), `Pitch` (degrees)
+and `MoveDirZ`, takes no `moveStart`, turn-in-place events or pace, and
+`Animator::flight_pose` reports the state it is in. The graph's own damping
+and expressions run on those. `flight_real` checks the graph on real data: a
+dragon takes off, flies a circle and lands, through `ST_Ground`,
+`ST_TakeOff`, `ST_Flight`, `ST_Land`, `ST_Ground`.
+
+Not done: the graph's other flight states (perches, the crash, forceful and
+hasty landings, the injured and staggered variants), a vertical take-off,
+the head and neck look-at, and root motion from the take-off and landing
+clips (the flier moves the dragon at its own rates, the clips play in
+place; unverified, the original lets the clips carry it).
 
 ### Graph modifiers
 
@@ -380,8 +428,8 @@ Not done (#196, #254): root motion for turns in place and for the glide to a
 stop, the player's locomotion (input speed), the other modifiers (look-at,
 foot IK, ragdoll controls, the event modifiers), the events of expressions
 and the engine's `Is...` variables, `bAnimationDriven`, additive layers, and
-flying (dragons, the chaurus hunter: their graphs compute their own speed
-with expressions that need the AI to steer in three dimensions). Floaters
+flying for the other creatures (the chaurus hunter and the other fliers
+have no flight order; the dragon's is in [Flying](#flying)). Floaters
 such as the storm atronach and the seeker have no walk clips and move in
 their idle. The walk/run switch is by speed, not by the AI's running state.
 There is no vanity camera.
@@ -459,6 +507,8 @@ cargo test -p sky-game --release --test actors_real -- --ignored --nocapture
 cargo test -p sky-game --release --test faces_real -- --ignored --nocapture
 cargo test -p sky-game --release --test animation_real -- --ignored --nocapture
 cargo test -p sky-game --release --test creatures_real -- --ignored --nocapture
+cargo test -p sky-game --release --test flight_real -- --ignored --nocapture
+cargo test -p sky-game --release --test locomotion_real -- --ignored --nocapture
 cargo test -p sky-hkx --release --test real_data -- --ignored --nocapture
 cargo test -p sky-hkx --release --test behavior_real -- --ignored --nocapture
 ```

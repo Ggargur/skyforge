@@ -53,8 +53,9 @@
 //!   - `SHOU`: the words of power learned and unlocked, the shouts in
 //!     voice slots and the voices recovering;
 //!   - `CRIM`: the player's bounty with each faction, the crimes behind
-//!     it with their witnesses, whose arrest it resists and whom it
-//!     attacked first;
+//!     it with their witnesses, whose arrest it resists, whom it
+//!     attacked first, the sentence it serves (with the gear taken and
+//!     worn, and the jail clothes given) and the days it last served;
 //!   - `BRTR`: when each vendor chest was last filled and the player's
 //!     skill experience (without: every restock clock restarts);
 //!   - `THIF`: the strain on the lockpick in hand, the locks the player
