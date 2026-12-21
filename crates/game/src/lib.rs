@@ -34,6 +34,7 @@ pub mod lockpicking;
 pub mod lod;
 pub mod movement_types;
 pub mod names;
+pub mod pelvis;
 pub mod physics;
 pub mod pick;
 pub mod player;

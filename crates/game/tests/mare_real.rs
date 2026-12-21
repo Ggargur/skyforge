@@ -13,12 +13,13 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use glam::{Mat4, Vec3};
-use sky_ai::furniture::Seat;
+use sky_ai::furniture::{MarkerUse, Seat};
 use sky_ai::procedure::Order;
 use sky_ai::{AiConfig, GameTime};
 use sky_game::adapt::{is_visible, model_matrix};
 use sky_game::ai::{AiDriver, AiFrame, CellAi};
 use sky_game::idles::{FurnitureAsk, IdleTree, project_behavior};
+use sky_game::pelvis::PelvisHeights;
 use sky_game::physics::{PhysicsSink, collision_layers, vfs_source};
 use sky_game::setup::CellSetup;
 use sky_game::sink::{RecordingScene, SceneSink};
@@ -271,6 +272,7 @@ fn actors_sit_on_the_chair_and_lean_on_the_counter() {
     let others: Vec<GlobalFormId> = c.actors.iter().map(|a| a.spec.reference).collect();
     let furniture = c.furniture.clone();
     let mut driver = AiDriver::new(AiConfig::default());
+    driver.set_pelvis_heights(Some(PelvisHeights::from_vfs(Arc::clone(&setup.vfs))));
     driver.add_cell(c);
     for r in others.into_iter().filter(|r| *r != who) {
         driver.ai.hold(r, true);
@@ -317,7 +319,7 @@ fn actors_sit_on_the_chair_and_lean_on_the_counter() {
             at.z - floor
         );
         if sit {
-            let seat_z = floor + 34.0;
+            let seat_z = floor + marker.height;
             assert!(
                 (0.0..16.0).contains(&(at.z - seat_z)),
                 "pelvis {:.1} above the seat",
@@ -513,4 +515,105 @@ fn an_actor_walks_upstairs_to_a_bed() {
     );
     let a = driver.ai.actor(who).expect("actor");
     assert_eq!(a.using(), Some(bed));
+}
+
+/// The root goes where the clip the graph plays puts the body on the
+/// marker (the carriage driver, whose clip holds the pelvis 134 up, sat
+/// 100 units in the air when the root went by the chair clips' 34): on
+/// every chair, bench, stool and bed of the Mare the drawn pelvis lands
+/// within a hand's breadth of the marker (a sitter's pelvis rides 5 above
+/// the seat, a sleeper's 16 above the mattress), the user's root on the
+/// floor wherever the furniture's own clip carries the seat's height (the
+/// bar stool's did not, and its user stood 15 units up, in the air).
+#[test]
+#[ignore = "needs SKYRIM_DATA"]
+fn every_seat_and_bed_puts_the_pelvis_on_its_marker() {
+    let Some((setup, c)) = mare() else { return };
+    let world = Arc::clone(&setup.world);
+    let scene = world.interior_cell(setup.interior.cell).expect("cell");
+    let hulda = c
+        .actors
+        .iter()
+        .find(|a| edid(&world, a_base(&scene, a.spec.reference)) == "Hulda")
+        .expect("Hulda");
+    let who = hulda.spec.reference;
+    let skeleton = hulda.recipe.as_ref().expect("recipe").skeleton.clone();
+    let others: Vec<GlobalFormId> = c.actors.iter().map(|a| a.spec.reference).collect();
+    let furniture = c.furniture.clone();
+    let mut driver = AiDriver::new(AiConfig::default());
+    driver.set_pelvis_heights(Some(PelvisHeights::from_vfs(Arc::clone(&setup.vfs))));
+    driver.add_cell(c);
+    for r in others.into_iter().filter(|r| *r != who) {
+        driver.ai.hold(r, true);
+    }
+    let mut seen = BTreeMap::new();
+    for f in &furniture {
+        let Some(i) = scene.instances.iter().find(|i| i.reference == f.reference) else {
+            continue;
+        };
+        let model = i.model.to_ascii_lowercase();
+        if !["chair", "bench", "bed", "stool"]
+            .iter()
+            .any(|k| model.contains(k))
+        {
+            continue;
+        }
+        for (k, m) in f.markers.iter().enumerate() {
+            if !matches!(m.kind, MarkerUse::Sit | MarkerUse::Sleep) {
+                continue;
+            }
+            // One of each model and use, and the first sides taken.
+            if seen
+                .insert((model.clone(), m.kind.animation_type()), ())
+                .is_some()
+            {
+                continue;
+            }
+            let seat = Seat {
+                furniture: f.reference,
+                marker: k as u8,
+            };
+            driver.ai.teleport(who, m.entry);
+            driver.ai.set_combat(who, Some(Order::Use(seat)));
+            run(
+                &mut driver,
+                &world,
+                None,
+                setup.spawn.position,
+                14.0,
+                |_, _| {},
+            );
+            assert_eq!(driver.ai.actor(who).expect("actor").using(), Some(seat));
+            let (at, states) = pelvis(&driver, &setup, who, &skeleton);
+            let floor = i.transform.position[2];
+            let above = at.z - (floor + m.height);
+            let root = driver.ai.actor(who).expect("actor").feet().z - floor;
+            eprintln!(
+                "{model} {:?}: marker {:.1}, pelvis {above:.1} above it, root {root:.1} above the floor, states {states:?}",
+                m.kind, m.height
+            );
+            let most = if m.kind == MarkerUse::Sleep {
+                24.0
+            } else {
+                12.0
+            };
+            assert!(
+                (-2.0..most).contains(&above),
+                "{model}: pelvis {above:.1} above the marker"
+            );
+            // The clips of every one of these hold the seat at the marker:
+            // nothing lifts the user off the floor.
+            assert!(root.abs() < 2.0, "{model}: root {root:.1} above the floor");
+            driver.ai.set_combat(who, None);
+            run(
+                &mut driver,
+                &world,
+                None,
+                setup.spawn.position,
+                8.0,
+                |_, _| {},
+            );
+        }
+    }
+    assert!(seen.len() >= 4, "{:?}", seen.keys());
 }
