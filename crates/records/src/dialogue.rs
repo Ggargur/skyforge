@@ -51,6 +51,23 @@ pub const SUBTYPE_ATTACK: [u8; 4] = *b"ATCK";
 pub const SUBTYPE_TAUNT: [u8; 4] = *b"TAUT";
 pub const SUBTYPE_TO_COMBAT: [u8; 4] = *b"NOTC";
 pub const SUBTYPE_BACK_TO_NORMAL: [u8; 4] = *b"COTN";
+/// Combat barks of events (the names are the game settings'
+/// `sTopicSubtypeTextCombat...`): the actor is hit (`HIT_`), blocks
+/// (`BLOC`), power attacks (`POAT`), is put down bleeding out (`BLED`) or
+/// dies (`DETH`).
+pub const SUBTYPE_HIT: [u8; 4] = *b"HIT_";
+pub const SUBTYPE_BLOCK: [u8; 4] = *b"BLOC";
+pub const SUBTYPE_POWER_ATTACK: [u8; 4] = *b"POAT";
+pub const SUBTYPE_BLEEDOUT: [u8; 4] = *b"BLED";
+pub const SUBTYPE_DEATH: [u8; 4] = *b"DETH";
+/// What a witness says of a crime of the player: it saw it steal
+/// (`STEA`), assault (`ASSA`), murder (`MURD`), trespass (`TRES`) or be
+/// caught pickpocketing (`PICC`).
+pub const SUBTYPE_STEAL: [u8; 4] = *b"STEA";
+pub const SUBTYPE_ASSAULT: [u8; 4] = *b"ASSA";
+pub const SUBTYPE_MURDER: [u8; 4] = *b"MURD";
+pub const SUBTYPE_TRESPASS: [u8; 4] = *b"TRES";
+pub const SUBTYPE_PICKPOCKET: [u8; 4] = *b"PICC";
 /// Shared infos: responses other topics reuse through `INFO` `DNAM`.
 pub const SUBTYPE_SHARED_INFO: [u8; 4] = *b"IDAT";
 

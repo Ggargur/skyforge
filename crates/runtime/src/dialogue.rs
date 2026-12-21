@@ -198,6 +198,9 @@ pub(crate) struct Dialogue {
     next_say: u32,
     /// Who asked for the lines that are not scripts': by request number.
     pub(crate) say_for: BTreeMap<u32, SayFor>,
+    /// Who says each line the host has not finished (scripted, scene's or
+    /// own), by request number: a bark does not cut one of these off.
+    say_speakers: BTreeMap<u32, GlobalFormId>,
     /// What is known of the speakers without the game's state, by
     /// reference (the cache is per speaker, `SpeakerCache`).
     speakers: HashMap<GlobalFormId, SpeakerCache>,
@@ -212,12 +215,31 @@ pub(crate) enum SayFor {
     Ambient(GlobalFormId),
 }
 
+/// How the host stages a line a scene has an actor say (all off for a
+/// script's `Say` and the actors' own lines).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct SayStage {
+    /// Who the speaker talks to (the action's target alias): its head
+    /// turns that way. Never the speaker itself.
+    pub target: Option<GlobalFormId>,
+    /// The speaker turns its body to the target too (the action flag
+    /// "Face Target"). Only with a target.
+    pub face_target: bool,
+    /// The subtitle shows whatever the distance (the scene flag "Show
+    /// All Text").
+    pub show_all_text: bool,
+    /// The speaker has just died and this is its last line: the host does
+    /// not cut it for the speaker being dead.
+    pub dying: bool,
+}
+
 /// A `ObjectReference.Say` call.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct SayRequest {
     pub id: u32,
     pub speaker: GlobalFormId,
     pub topic: GlobalFormId,
+    pub stage: SayStage,
 }
 
 /// What is known of one speaker before a conversation starts, built when
@@ -264,6 +286,7 @@ impl Dialogue {
             say_waiting: _,
             next_say: _,
             say_for: _,
+            say_speakers: _,
             // Read from the records again.
             speakers: _,
         } = self;
@@ -290,7 +313,13 @@ impl Dialogue {
         // ends the waits).
         self.say_waiting.clear();
         self.say_for.clear();
+        self.say_speakers.clear();
         self.speakers.clear();
+    }
+
+    /// `actor` is saying a line the host has not finished.
+    pub(crate) fn speaks_a_line(&self, actor: GlobalFormId) -> bool {
+        self.say_speakers.values().any(|&s| s == actor)
     }
 
     /// The stacks of the `Say` calls waiting for their lines to end.
@@ -1051,6 +1080,17 @@ impl State {
         topic: GlobalFormId,
         who: SayFor,
     ) -> Option<u32> {
+        self.queue_say_staged(speaker, topic, who, SayStage::default())
+    }
+
+    /// Like [`State::queue_say`], with how the host stages the line.
+    pub(crate) fn queue_say_staged(
+        &mut self,
+        speaker: GlobalFormId,
+        topic: GlobalFormId,
+        who: SayFor,
+        stage: SayStage,
+    ) -> Option<u32> {
         if self.dialogue.say_requests.len() >= MAX_SAY_REQUESTS
             || self.dialogue.say_for.len() >= MAX_SAY_REQUESTS
         {
@@ -1058,10 +1098,14 @@ impl State {
         }
         self.dialogue.next_say = self.dialogue.next_say.wrapping_add(1);
         let id = self.dialogue.next_say;
-        self.dialogue
-            .say_requests
-            .push(SayRequest { id, speaker, topic });
+        self.dialogue.say_requests.push(SayRequest {
+            id,
+            speaker,
+            topic,
+            stage,
+        });
         self.dialogue.say_for.insert(id, who);
+        self.dialogue.say_speakers.insert(id, speaker);
         Some(id)
     }
 
@@ -1393,7 +1437,11 @@ impl crate::Runtime {
                 if lines.is_empty() {
                     empty.push(r.id);
                 } else {
-                    said.push(ScriptedSay { id: r.id, lines });
+                    said.push(ScriptedSay {
+                        id: r.id,
+                        lines,
+                        stage: r.stage,
+                    });
                 }
             }
             // A scripted line does not change the player's list.
@@ -1415,6 +1463,7 @@ impl crate::Runtime {
     pub fn say_finished(&mut self, id: u32) -> bool {
         let stack = {
             let mut st = lock(&self.shared);
+            st.dialogue.say_speakers.remove(&id);
             match st.dialogue.say_for.remove(&id) {
                 Some(SayFor::Scene) => st.scene_line_over(id),
                 Some(SayFor::Ambient(a)) => st.ambient_line_over(a),
@@ -1496,6 +1545,8 @@ pub struct ScriptedSay {
     /// The request, for [`crate::Runtime::say_finished`].
     pub id: u32,
     pub lines: Vec<DialogueLine>,
+    /// How the host stages it (see [`SayStage`]).
+    pub stage: SayStage,
 }
 
 /// Binds `ObjectReference.Say(topic, speakAs, inPlayersHead)`: queued for
@@ -1523,8 +1574,10 @@ pub(crate) fn register_latent(vm: &mut Vm, shared: &Shared) {
             id: request,
             speaker,
             topic,
+            stage: SayStage::default(),
         });
         st.dialogue.say_waiting.insert(request, c.stack);
+        st.dialogue.say_speakers.insert(request, speaker);
         NativeResult::Suspend
     });
 }

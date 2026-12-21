@@ -297,15 +297,25 @@ fn a_wolf_runs_no_slower_than_the_player() {
     assert!((bear.run.forward - 638.07).abs() < 0.1, "{bear:?}");
     assert!((giant.walk.forward - 61.84).abs() < 0.1, "{giant:?}");
     // A giant walks at GiantDefault_MT's 62 and chases at
-    // GiantCombatRun_MT's 415, not at its walk (the default type has no
-    // run of its own).
-    assert!((giant.run.forward - 415.0).abs() < 1.0, "{giant:?}");
-    assert!(giant.run.forward > player.run.forward, "{giant:?}");
+    // GiantCombatRun_MT's 415, but only while it fights.
+    assert!((giant.run.forward - 61.84).abs() < 0.1, "{giant:?}");
+    let chase = speeds
+        .movement(&world, race_named(&world, "GiantRace"), player)
+        .modes
+        .combat
+        .expect("a giant's combat type");
+    assert!((chase.run.forward - 415.0).abs() < 1.0, "{chase:?}");
+    assert!(chase.run.forward > player.run.forward, "{chase:?}");
     // Types whose names are not their race's.
     let run_of = |edid: &str| of(edid).run.forward;
     assert!((run_of("MudcrabRace") - 146.0).abs() < 0.5);
     assert!((run_of("FrostbiteSpiderRace") - 300.0).abs() < 0.5);
-    assert!((run_of("DwarvenSphereRace") - 384.0).abs() < 0.5);
+    // The sphere's own run type is SphereRanged_MT; it rolls at
+    // SphereCombat_MT's 384 only in a fight.
+    assert!((run_of("DwarvenSphereRace") - 192.0).abs() < 0.5);
+    let sphere = speeds.movement(&world, race_named(&world, "DwarvenSphereRace"), player);
+    let roll = sphere.modes.combat.expect("a sphere's combat type");
+    assert!((roll.run.forward - 384.0).abs() < 0.5, "{roll:?}");
     assert!((run_of("DwarvenCenturionRace") - 192.0).abs() < 0.5);
     assert_eq!(nord, player, "the people keep NPC_Default_MT");
     // The wolf's graph asked its run speed, and the pace the AI follows.

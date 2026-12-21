@@ -621,6 +621,7 @@ impl CellAi {
             .filter(|a| is_visible(&a.flags))
             .map(|a| {
                 let scale = a.transform.scale * a.appearance.height;
+                let types = speeds.movement(world, a.appearance.race, capsule.movement);
                 let spec = ActorSpec {
                     reference: a.reference,
                     packages: actor_packages(world, a.base, a.reference),
@@ -630,11 +631,12 @@ impl CellAi {
                     cell: Some(cell),
                     capsule: scaled_capsule(
                         PlayerConfig {
-                            movement: speeds.of(world, a.appearance.race, capsule.movement),
+                            movement: types.default,
                             ..capsule
                         },
                         scale,
                     ),
+                    modes: types.modes,
                 };
                 let places = spec
                     .packages
@@ -996,6 +998,8 @@ pub struct AiDriver {
     /// Animation events raised since the last tick that scripts wait on
     /// (`None`: the player's), in order.
     anim_events: Vec<(Option<GlobalFormId>, String)>,
+    /// The actors that fly ([`crate::flight`]).
+    flights: crate::flight::Flights,
 }
 
 /// A project's events for the runtime, made once per project.
@@ -1033,6 +1037,7 @@ impl AiDriver {
             graphs_told: HashMap::new(),
             graph_events: HashMap::new(),
             anim_events: Vec::new(),
+            flights: crate::flight::Flights::default(),
         }
     }
 
@@ -1353,6 +1358,7 @@ impl AiDriver {
         self.departed.clear();
         self.footsteps.clear();
         self.sleepers.clear();
+        self.flights.clear(&mut self.ai);
         // A new runtime: it is told of the graphs again.
         self.graphs_told.clear();
         self.anim_events.clear();
@@ -1367,6 +1373,18 @@ impl AiDriver {
         self.keys.remove(&reference);
         self.animators.remove(&reference);
         self.combat.forget(reference);
+        self.flights.forget(reference);
+    }
+
+    /// Orders `reference` to fly (see [`crate::flight`]); false when it
+    /// is not run, or its race does not fly.
+    pub fn fly(&mut self, reference: GlobalFormId, order: sky_ai::flight::Order) -> bool {
+        self.flights.fly(&mut self.ai, reference, order)
+    }
+
+    /// The flights under way.
+    pub fn flights(&self) -> &crate::flight::Flights {
+        &self.flights
     }
 
     /// `reference` gets up from a ragdoll: its graph plays the get-up and
@@ -1422,6 +1440,7 @@ impl AiDriver {
             self.scales.remove(r);
             self.keys.remove(r);
             self.animators.remove(r);
+            self.flights.forget(*r);
             self.combat.forget(*r);
             self.refs.forget(*r);
         }
@@ -1458,6 +1477,7 @@ impl AiDriver {
             for a in rt.take_package_evaluations() {
                 self.ai.evaluate_package(a);
             }
+            self.sync_stances(rt);
             self.combat.sync_player(f.world, rt);
             self.combat.think(
                 &mut self.ai,
@@ -1487,6 +1507,12 @@ impl AiDriver {
             },
             &mut host,
         );
+        self.flights.step(
+            f.dt,
+            &mut self.ai,
+            &mut self.animators,
+            collision.as_deref_mut(),
+        );
         self.use_doors(
             f.dt,
             f.player,
@@ -1512,6 +1538,27 @@ impl AiDriver {
             self.send_pending(rt.player());
         }
         (events, stats)
+    }
+
+    /// Tells the AI which actors sneak, for the movement type: only those
+    /// whose race has a sneaking type are asked (the people's has none
+    /// the game's race records name). A swimming actor stays swimming.
+    fn sync_stances(&mut self, rt: &Runtime) {
+        let sneaking: Vec<(GlobalFormId, sky_ai::Stance)> = self
+            .ai
+            .actors()
+            .iter()
+            .filter(|a| a.modes().sneak.is_some())
+            .map(|a| {
+                (
+                    a.reference,
+                    stance_for(a.stance(), rt.is_sneaking(a.reference)),
+                )
+            })
+            .collect();
+        for (r, stance) in sneaking {
+            self.ai.set_stance(r, stance);
+        }
     }
 
     /// Tells the runtime who is on furniture and how: `GetSleeping` in
@@ -1902,9 +1949,30 @@ fn is_child(rt: &Runtime, actor: GlobalFormId) -> bool {
     rt.conditions_pass(actor, &[cond])
 }
 
+/// The stance an actor takes when the game says whether it sneaks: a
+/// swimming one keeps swimming (nothing else sets it, and sneaking does
+/// not take the swimming movement type away).
+fn stance_for(current: sky_ai::Stance, sneaking: bool) -> sky_ai::Stance {
+    use sky_ai::Stance;
+    match (current, sneaking) {
+        (Stance::Swimming, _) => Stance::Swimming,
+        (_, true) => Stance::Sneaking,
+        (_, false) => Stance::Standing,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_swimming_actor_keeps_its_stance_when_the_game_syncs_sneaking() {
+        use sky_ai::Stance;
+        assert_eq!(stance_for(Stance::Standing, true), Stance::Sneaking);
+        assert_eq!(stance_for(Stance::Sneaking, false), Stance::Standing);
+        assert_eq!(stance_for(Stance::Swimming, false), Stance::Swimming);
+        assert_eq!(stance_for(Stance::Swimming, true), Stance::Swimming);
+    }
 
     #[test]
     fn foot_events_are_the_footstep_tags() {
@@ -1964,6 +2032,7 @@ mod tests {
             editor_cell: Some(c),
             cell: Some(c),
             capsule: sky_physics::PlayerConfig::default(),
+            modes: Default::default(),
         }
     }
 

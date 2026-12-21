@@ -27,9 +27,22 @@ use crate::vmad::{FragmentKind, Vmad};
 pub const SCENE_BEGIN_ON_QUEST_START: u32 = 0x1;
 /// Scene flag: the quest stops when the scene ends.
 pub const SCENE_STOP_QUEST_ON_END: u32 = 0x2;
+/// Scene flag: "Show All Text": the subtitles of the scene's lines show
+/// whatever the distance to the speaker (UESP, `SCEN` `FNAM`: bit 2 is
+/// "Show All Text"; the earlier reading of this bit as a start flag was
+/// wrong: 670 of the masters' scenes carry it and nothing else).
+pub const SCENE_SHOW_ALL_TEXT: u32 = 0x4;
 /// Scene flag: the scene's conditions are checked while it runs and it
 /// ends when they stop passing.
 pub const SCENE_REPEAT_CONDITIONS: u32 = 0x8;
+
+/// Action flag (`FNAM` of an action, xEdit's TES5 definitions): the
+/// speaker turns to face its target.
+pub const ACTION_FACE_TARGET: u32 = 0x8000;
+/// Action flag: the action repeats until its phase ends.
+pub const ACTION_LOOPING: u32 = 0x1_0000;
+/// Action flag: the speaker's head follows the player.
+pub const ACTION_HEADTRACK_PLAYER: u32 = 0x2_0000;
 
 /// Action type: an actor says a topic.
 pub const ACTION_DIALOGUE: u16 = 0;
@@ -112,6 +125,16 @@ impl Scen<'_> {
     }
     pub fn stops_quest_on_end(&self) -> bool {
         self.flags & SCENE_STOP_QUEST_ON_END != 0
+    }
+    pub fn shows_all_text(&self) -> bool {
+        self.flags & SCENE_SHOW_ALL_TEXT != 0
+    }
+}
+
+impl SceneAction<'_> {
+    /// The speaker turns to face its target alias.
+    pub fn faces_target(&self) -> bool {
+        self.flags & ACTION_FACE_TARGET != 0
     }
 }
 

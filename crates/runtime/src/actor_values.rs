@@ -587,7 +587,9 @@ impl State {
             power: h.power,
             blocked: h.blocked,
         });
-        self.damage_health(h.target, h.attacker, h.damage)
+        let outcome = self.damage_health(h.target, h.attacker, h.damage);
+        self.hit_barks(&h, outcome);
+        outcome
     }
 
     /// Whether `id` is down, bleeding out.

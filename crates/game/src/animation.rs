@@ -53,6 +53,19 @@
 //!   vanilla human graph has these events, but no state takes them from
 //!   standing) the enter event follows on the next update.
 //!
+//! # Flying
+//!
+//! A flying actor (a dragon in the air, [`crate::flight`]) is told how it
+//! flies with [`Animator::set_flight`] instead of walking: its graph is
+//! sent the events of its flight ([`sky_ai::Cue`]: `TakeOff`,
+//! `HoverStart`, `FlyStopDefault`...) through [`Animator::send_event`],
+//! and is given its speed along the heading (`Speed`), the turn under way
+//! in degrees a second (`TurnDelta`), the nose's pitch in degrees
+//! (`Pitch`) and its climb. It takes no walking events, no pace and no
+//! turns in place; [`Animator::flight_pose`] says which phase the graph
+//! is in (`ST_Ground`, `ST_TakeOff`, `ST_Flight`, `ST_Hover`,
+//! `ST_Land`), for the flier to wait for its clips.
+//!
 //! # Root motion
 //!
 //! The furniture enter and exit clips move the actor's root (a chair's
@@ -279,7 +292,32 @@ struct Vars {
     walk_start: Option<u16>,
     run_start: Option<u16>,
     direction_forward: Option<u16>,
+    pitch: Option<u16>,
+    pitch_delta: Option<u16>,
+    move_dir_z: Option<u16>,
 }
+
+/// How a flying actor flies ([`Animator::set_flight`]).
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+pub struct FlightFeed {
+    /// Speed along its heading, units a second.
+    pub speed: f32,
+    /// Radians a second the heading changes at, positive turning left.
+    pub turn: f32,
+    /// Radians the nose is above the horizon.
+    pub pitch: f32,
+    /// Vertical speed, units a second.
+    pub climb: f32,
+}
+
+/// The names of the dragon graph's top states, by the phase they are.
+const FLIGHT_STATES: [(&str, sky_ai::GraphPose); 5] = [
+    ("ST_Ground", sky_ai::GraphPose::Ground),
+    ("ST_TakeOff", sky_ai::GraphPose::TakeOff),
+    ("ST_Flight", sky_ai::GraphPose::Flight),
+    ("ST_Hover", sky_ai::GraphPose::Hover),
+    ("ST_Land", sky_ai::GraphPose::Land),
+];
 
 /// Getting up from furniture: seconds since the exit event, and whether
 /// the graph has raised its exit-done event.
@@ -396,6 +434,8 @@ pub struct Animator {
     pace_times: Vec<(u32, f32)>,
     /// `pace_times` of the update before.
     pace_last: Vec<(u32, f32)>,
+    /// How it flies, while it does ([`Animator::set_flight`]).
+    flight: Option<FlightFeed>,
 }
 
 impl Animator {
@@ -417,6 +457,9 @@ impl Animator {
             walk_start: p.event("walkStart"),
             run_start: p.event("runStart"),
             direction_forward: p.variable("iDirectionForward"),
+            pitch: p.variable("Pitch"),
+            pitch_delta: p.variable("PitchDelta"),
+            move_dir_z: p.variable("MoveDirZ"),
         };
         instance.update(p, 0.0);
         if phase > 0.0 {
@@ -451,6 +494,7 @@ impl Animator {
             pace_still: 0.0,
             pace_times: Vec::new(),
             pace_last: Vec::new(),
+            flight: None,
         };
         a.set_weapon_speeds();
         // Not turning: a standing machine that starts in its turn (the
@@ -594,6 +638,36 @@ impl Animator {
         std::mem::take(&mut self.root_step)
     }
 
+    /// Tells the graph how the actor flies, or (`None`) that it does not:
+    /// a flying actor takes no walking events, no turns in place and no
+    /// pace (see the module docs).
+    pub fn set_flight(&mut self, feed: Option<FlightFeed>) {
+        if feed.is_some() && self.flight.is_none() {
+            // What it was doing on foot is over.
+            self.moving = false;
+            self.turning = 0;
+            self.unsent = None;
+            self.gait.clear();
+        }
+        self.flight = feed;
+    }
+
+    /// Whether it flies ([`Animator::set_flight`]).
+    pub fn flies(&self) -> bool {
+        self.flight.is_some()
+    }
+
+    /// Which top state of a dragon's graph is playing, for the flier to
+    /// wait for the clips of its take-off and landing; `None` for a graph
+    /// without them.
+    pub fn flight_pose(&self) -> Option<sky_ai::GraphPose> {
+        let states = self.states();
+        FLIGHT_STATES
+            .iter()
+            .find(|(name, _)| states.iter().any(|s| s == name))
+            .map(|&(_, pose)| pose)
+    }
+
     /// Sets a graph variable by name (`iRightHandType`, `bAttached`...).
     pub fn set_variable(&mut self, name: &str, value: f32) {
         let p = &*self.project;
@@ -708,10 +782,14 @@ impl Animator {
         }
 
         let speed = if posed { 0.0 } else { speed };
-        for v in self.vars.speed.into_iter().flatten() {
-            self.instance.set(v, speed);
+        if let Some(f) = self.flight {
+            self.feed_flight(f);
+        } else {
+            for v in self.vars.speed.into_iter().flatten() {
+                self.instance.set(v, speed);
+            }
         }
-        if !posed {
+        if !posed && self.flight.is_none() {
             if !self.moving && speed > START_SPEED {
                 self.moving = true;
                 if self.turning != 0 {
@@ -742,7 +820,7 @@ impl Animator {
                 self.instance.send(e);
             }
         }
-        if self.moving && moved.truncate().length_squared() > 1e-6 {
+        if self.moving && self.flight.is_none() && moved.truncate().length_squared() > 1e-6 {
             let heading = moved.y.atan2(moved.x);
             // Clockwise from the facing, in turns.
             let direction = (wrap_pi(yaw - heading) / std::f32::consts::TAU).rem_euclid(1.0);
@@ -757,7 +835,7 @@ impl Animator {
 
         // Turning in place.
         let rate = if dt > 0.0 { turned / dt } else { 0.0 };
-        if !self.moving && !posed {
+        if !self.moving && !posed && self.flight.is_none() {
             let want = if rate > TURN_RATE {
                 1
             } else if rate < -TURN_RATE {
@@ -866,6 +944,34 @@ impl Animator {
         self.playing.clear();
         self.playing
             .extend(self.instance.clips().iter().map(|c| c.animation));
+    }
+
+    /// Writes how the actor flies into the graph's variables.
+    fn feed_flight(&mut self, f: FlightFeed) {
+        for v in self.vars.speed.into_iter().flatten() {
+            self.instance.set(v, f.speed.max(0.0));
+        }
+        let set = |i: &mut Instance, v: Option<u16>, x: f32| {
+            if let Some(v) = v {
+                i.set(v, x);
+            }
+        };
+        // Straight ahead, as flying actors face where they go.
+        set(&mut self.instance, self.vars.direction, 0.0);
+        set(
+            &mut self.instance,
+            self.vars.turn_delta,
+            f.turn.to_degrees().clamp(-180.0, 180.0),
+        );
+        set(&mut self.instance, self.vars.pitch, f.pitch.to_degrees());
+        set(&mut self.instance, self.vars.pitch_delta, 0.0);
+        // Up is positive, from -1 to 1 of the speed.
+        let up = if f.speed.abs() > 1.0 {
+            (f.climb / f.speed).clamp(-1.0, 1.0)
+        } else {
+            0.0
+        };
+        set(&mut self.instance, self.vars.move_dir_z, up);
     }
 
     /// Places the actor by the root motion of its enter or exit clip

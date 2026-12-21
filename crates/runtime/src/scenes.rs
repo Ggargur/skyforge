@@ -20,7 +20,12 @@
 //!   give is said through [`crate::Runtime::take_say_requests`] like a
 //!   script's `Say`; the action is done when the host reports the line
 //!   over. A speaker nothing fills (an alias that is empty), that is dead
-//!   or has no response to give skips it.
+//!   or has no response to give skips it. The request says who the
+//!   speaker talks to (the action's target alias, `HTID`: the host turns
+//!   its head to it), whether it turns its body too (the action flag
+//!   "Face Target", 0x8000) and whether the subtitle shows at any
+//!   distance (the scene flag "Show All Text", 0x4): see
+//!   [`crate::SayStage`].
 //! - **Package** (an actor runs packages): the first package becomes the
 //!   actor's package until the end of the action's end phase
 //!   ([`crate::Runtime::scene_packages`]; the host puts it first in the
@@ -29,7 +34,10 @@
 //!   [`PACKAGE_WAIT`] seconds. TODO(unverified): the original's rule for a
 //!   package being done.
 //! - **Timer**: done after its seconds.
-//! - Player dialogue and combat actions are not played yet (done at once).
+//! - Player dialogue and combat actions (types 3 and 4) are done at once:
+//!   none of the 16276 actions of the masters has either type (only the
+//!   dialogue, package and timer types occur), so there is nothing to
+//!   play; a mod's are skipped.
 //!
 //! The scene's script fragments run at its beginning and end and at the
 //! start and completion of the phases that have one; `OnBegin` and
@@ -40,7 +48,16 @@
 //! `Scene.Start` (the scene's conditions must pass), `Scene.ForceStart`,
 //! and a scene flagged "begin on quest start" when its quest starts (once:
 //! TODO(unverified) whether the original starts it later when its
-//! conditions become true). A scene already playing is not started again.
+//! conditions become true). Nothing else starts a scene here: the CK
+//! wiki's scene pages say a scene without the flag waits for a script,
+//! and the scenes flagged `0x4` that were thought to wait for a fourth
+//! starter are "Show All Text", not a start flag. Of the 45 Whiterun and
+//! Riverwood scenes without the begin flag in the quests that start, a
+//! script names 11 and no record names the other 34, most of them the
+//! only scene of a quest under a story manager node with an event:
+//! TODO(unverified) what starts those in the original (#240, #257).
+//! A scene already playing is not started
+//! again.
 //! A scene ends when its last phase does, on `Scene.Stop`, and when its
 //! quest stops. "Stop quest on end" stops the quest then.
 //!
@@ -61,6 +78,7 @@ use sky_records::scene::{ACTION_DIALOGUE, ACTION_PACKAGE, ACTION_TIMER};
 use sky_records::vmad::Fragments;
 use sky_records::{RecordView, Scen};
 
+use crate::dialogue::SayStage;
 use crate::natives::this_form;
 use crate::state::State;
 
@@ -100,7 +118,7 @@ pub(crate) enum ActionKind {
     Say(GlobalFormId),
     Package(GlobalFormId),
     Timer(f32),
-    /// Player dialogue and combat: not played.
+    /// Player dialogue and combat: not played (the masters have none).
     Skipped,
 }
 
@@ -110,6 +128,10 @@ pub(crate) struct ActionDef {
     pub kind: ActionKind,
     /// The alias of the actor that acts.
     pub alias: i32,
+    /// `HTID`: the alias the actor talks to (-1: none).
+    pub target: i32,
+    /// The actor turns to face its target.
+    pub face: bool,
     pub start: u32,
     pub end: u32,
 }
@@ -120,6 +142,8 @@ pub(crate) struct SceneDef {
     pub quest: Option<GlobalFormId>,
     pub begins_on_quest_start: bool,
     pub stops_quest_on_end: bool,
+    /// "Show All Text": the subtitles show at any distance.
+    pub show_all_text: bool,
     pub conditions: Vec<Cond>,
     pub phases: Vec<PhaseDef>,
     pub actions: Vec<ActionDef>,
@@ -219,6 +243,8 @@ impl SceneDef {
                     ActionDef {
                         kind,
                         alias: a.alias,
+                        target: a.target_alias,
+                        face: a.faces_target(),
                         start,
                         end: a.end_phase.clamp(start, last),
                     }
@@ -228,6 +254,7 @@ impl SceneDef {
                 quest: s.quest.and_then(res),
                 begins_on_quest_start: s.begins_on_quest_start(),
                 stops_quest_on_end: s.stops_quest_on_end(),
+                show_all_text: s.shows_all_text(),
                 conditions: conds(&s.conditions),
                 phases,
                 actions,
@@ -340,6 +367,9 @@ pub(crate) trait Stage {
     /// The actor that fills `alias` of the scene's quest, if it is there
     /// to act.
     fn actor(&mut self, alias: i32) -> Option<GlobalFormId>;
+    /// Who fills `alias` as the one a speaker talks to: any living thing
+    /// the alias holds, the player included.
+    fn target(&mut self, alias: i32) -> Option<GlobalFormId>;
 }
 
 /// What a step asks the game to do.
@@ -350,6 +380,7 @@ pub(crate) enum Effect {
         action: usize,
         actor: GlobalFormId,
         topic: GlobalFormId,
+        stage: SayStage,
     },
     /// `actor` runs `package` for action `action`.
     Package {
@@ -442,10 +473,18 @@ fn begin_actions(def: &SceneDef, p: &mut Playing, stage: &mut dyn Stage, out: &m
         let who = stage.actor(a.alias);
         p.acts[i] = match (&a.kind, who) {
             (ActionKind::Say(topic), Some(actor)) => {
+                // Talking to oneself is not facing anyone.
+                let target = stage.target(a.target).filter(|t| *t != actor);
                 out.push(Effect::Say {
                     action: i,
                     actor,
                     topic: *topic,
+                    stage: SayStage {
+                        target,
+                        face_target: a.face && target.is_some(),
+                        show_all_text: def.show_all_text,
+                        ..SayStage::default()
+                    },
                 });
                 Act::Say(0.0)
             }
@@ -532,17 +571,32 @@ struct Here<'a> {
     quest: GlobalFormId,
 }
 
+impl Here<'_> {
+    /// What fills `alias` of the scene's quest.
+    fn filled(&mut self, alias: i32) -> Option<GlobalFormId> {
+        let alias = u32::try_from(alias).ok()?;
+        let slot = self.st.alias_slot(self.quest, alias)?;
+        self.st.aliases[slot].filled
+    }
+}
+
 impl Stage for Here<'_> {
     fn passes(&mut self, conditions: &[Cond]) -> bool {
         self.st.evaluate(self.quest, conditions, None, None)
     }
 
     fn actor(&mut self, alias: i32) -> Option<GlobalFormId> {
-        let alias = u32::try_from(alias).ok()?;
-        let slot = self.st.alias_slot(self.quest, alias)?;
-        let actor = self.st.aliases[slot].filled?;
+        let actor = self.filled(alias)?;
         // Something to act: a placed actor that is not dead.
         (self.st.npc_base(actor).is_some() && self.st.is_dead(actor) != Some(true)).then_some(actor)
+    }
+
+    fn target(&mut self, alias: i32) -> Option<GlobalFormId> {
+        let t = self.filled(alias)?;
+        // The player is a target too; a dead one is not looked at.
+        (t == self.st.player || self.st.npc_base(t).is_some())
+            .then_some(t)
+            .filter(|t| self.st.is_dead(*t) != Some(true))
     }
 }
 
@@ -704,8 +758,10 @@ impl State {
                     action,
                     actor,
                     topic,
+                    stage,
                 } => {
-                    let request = self.queue_say(actor, topic, crate::dialogue::SayFor::Scene);
+                    let request =
+                        self.queue_say_staged(actor, topic, crate::dialogue::SayFor::Scene, stage);
                     match request {
                         Some(r) => {
                             self.scenes.lines.insert(r, (id, action));
@@ -1060,12 +1116,17 @@ mod tests {
         fn actor(&mut self, alias: i32) -> Option<GlobalFormId> {
             self.actors.iter().find(|a| a.0 == alias).map(|a| a.1)
         }
+        fn target(&mut self, alias: i32) -> Option<GlobalFormId> {
+            self.actor(alias)
+        }
     }
 
     fn action(kind: ActionKind, alias: i32, start: u32, end: u32) -> ActionDef {
         ActionDef {
             kind,
             alias,
+            target: -1,
+            face: false,
             start,
             end,
         }
@@ -1109,6 +1170,47 @@ mod tests {
     }
 
     #[test]
+    fn a_line_is_staged_by_its_target_flag_and_scene() {
+        let topic = gid(0x77);
+        let mut to_b = action(ActionKind::Say(topic), 6, 0, 0);
+        to_b.target = 9;
+        to_b.face = true;
+        // Talking to itself (the same alias) is facing no one; a target
+        // nothing fills is none either.
+        let mut to_self = action(ActionKind::Say(topic), 6, 0, 0);
+        to_self.target = 6;
+        to_self.face = true;
+        let mut to_nobody = action(ActionKind::Say(topic), 6, 0, 0);
+        to_nobody.target = 3;
+        to_nobody.face = true;
+        let mut def = scene(1, vec![to_b, to_self, to_nobody]);
+        def.show_all_text = true;
+        let mut f = Fake {
+            actors: vec![(6, gid(1)), (9, gid(2))],
+            ..Default::default()
+        };
+        let mut p = Playing::new(&def);
+        let out = run(&def, &mut p, 0.0, &mut f);
+        let stages: Vec<SayStage> = out
+            .iter()
+            .filter_map(|e| match e {
+                Effect::Say { stage, .. } => Some(*stage),
+                _ => None,
+            })
+            .collect();
+        let all = |target, face| SayStage {
+            target,
+            face_target: face,
+            show_all_text: true,
+            dying: false,
+        };
+        assert_eq!(
+            stages,
+            [all(Some(gid(2)), true), all(None, false), all(None, false)]
+        );
+    }
+
+    #[test]
     fn a_dialogue_holds_its_phase_until_the_line_is_over() {
         let topic = gid(0x77);
         let def = scene(
@@ -1127,7 +1229,8 @@ mod tests {
         assert!(out.contains(&Effect::Say {
             action: 0,
             actor: gid(1),
-            topic
+            topic,
+            stage: SayStage::default(),
         }));
         assert!(
             !out.iter()
@@ -1142,7 +1245,8 @@ mod tests {
         assert!(out.contains(&Effect::Say {
             action: 1,
             actor: gid(2),
-            topic
+            topic,
+            stage: SayStage::default(),
         }));
         p.said(1);
         assert_eq!(

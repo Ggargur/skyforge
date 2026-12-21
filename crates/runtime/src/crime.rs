@@ -919,8 +919,8 @@ impl State {
     }
 
     /// The player committed `kind` against `victim` and `witnesses` saw
-    /// it. Returns the faction and the gold added to its bounty: nothing
-    /// without a witness, for a victim without a crime faction, or for a
+    /// it (they say their lines whatever the bounty). Returns the faction
+    /// and the gold added to its bounty: nothing without a witness, for a victim without a crime faction, or for a
     /// faction that does not track crime or ignores this one.
     pub fn commit_crime(
         &mut self,
@@ -928,7 +928,11 @@ impl State {
         victim: GlobalFormId,
         witnesses: &[GlobalFormId],
     ) -> Option<(GlobalFormId, u32)> {
-        let faction = self.actor_crime_faction(victim)?;
+        let Some(faction) = self.actor_crime_faction(victim) else {
+            // No bounty to give, but they saw it.
+            self.crime_barks(kind, witnesses);
+            return None;
+        };
         self.commit_crime_with(kind, faction, Some(victim), witnesses)
     }
 
@@ -944,6 +948,8 @@ impl State {
         if witnesses.is_empty() {
             return None;
         }
+        // What they saw, they say whether or not it costs a bounty.
+        self.crime_barks(kind, witnesses);
         let def = self.crime_faction_def(faction)?;
         if !def.tracks_crime()
             || kind.ignored_by(def.flags)

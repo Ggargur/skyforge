@@ -67,6 +67,7 @@ fn arena(at: Vec3, yaw: f32) -> Arena {
             editor_cell: Some(fx::gid(fx::INN)),
             cell: Some(fx::gid(fx::INN)),
             capsule: PlayerConfig::default(),
+            modes: Default::default(),
         },
         1.0,
         None,
