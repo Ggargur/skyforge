@@ -813,6 +813,119 @@ fn an_npc_shoots_from_afar_and_takes_its_sword_up_close() {
 }
 
 #[test]
+fn a_fighter_in_the_air_does_not_swing_and_on_the_ground_it_does() {
+    let w = world();
+    let gear = Gear {
+        weapon: Some(weapon(&w, SWORD)),
+        ranged: None,
+        ammo: None,
+        armor: Vec::new(),
+        left: None,
+    };
+    // Within a sword's reach of the player, in plan view.
+    let at = Vec3::new(120.0, 0.0, 0.0);
+    let mut a = arena(gear, at);
+    let player = a.rt.player();
+    a.rt.set_actor_value(player, "Health", 10_000.0);
+    a.driver.combat.start(a.npc, player);
+    // Up in the air (a flier the game owns): it faces the player, but has
+    // no swing for the air.
+    a.driver.ai.set_flying(a.npc, true);
+    a.driver
+        .ai
+        .fly(a.npc, at + Vec3::Z * 300.0, std::f32::consts::PI);
+    let mut swung = false;
+    for _ in 0..(12.0 / DT) as usize {
+        a.tick();
+        swung |= matches!(
+            a.driver.combat.fighter(a.npc).map(|f| f.phase),
+            Some(Phase::Attacking { .. })
+        );
+    }
+    assert!(!swung, "it swung in the air");
+    assert!(a.driver.combat.take_blows().is_empty());
+    // Handed back to the AI, it fights as a walker does.
+    a.driver.ai.set_flying(a.npc, false);
+    a.driver.ai.fly(a.npc, at, std::f32::consts::PI);
+    let mut swung = false;
+    for _ in 0..(12.0 / DT) as usize {
+        a.tick();
+        swung |= matches!(
+            a.driver.combat.fighter(a.npc).map(|f| f.phase),
+            Some(Phase::Attacking { .. })
+        );
+    }
+    assert!(swung, "it never swung on the ground");
+}
+
+#[test]
+fn a_flier_that_misses_its_attack_roll_waits_before_the_next() {
+    let w = world();
+    let gear = Gear {
+        weapon: Some(weapon(&w, SWORD)),
+        ranged: None,
+        ammo: None,
+        armor: Vec::new(),
+        left: None,
+    };
+    let at = Vec3::new(120.0, 0.0, 0.0);
+    let mut a = arena(gear, at);
+    let player = a.rt.player();
+    a.rt.set_actor_value(player, "Health", 10_000.0);
+    a.driver.combat.start(a.npc, player);
+    a.driver.ai.set_flying(a.npc, true);
+    a.driver
+        .ai
+        .fly(a.npc, at + Vec3::Z * 300.0, std::f32::consts::PI);
+    // The arena's style has no flying attack chance: every roll fails, and
+    // each failure leaves a pause (rolled once, not every frame).
+    // The pause starts above zero and runs down; a failed roll must lift it
+    // again.
+    let mut last = f32::INFINITY;
+    let mut paused = false;
+    for _ in 0..(6.0 / DT) as usize {
+        a.tick();
+        let now = a.driver.combat.fighter(a.npc).map_or(0.0, |f| f.pause());
+        paused |= now > last;
+        last = now;
+    }
+    assert!(paused, "a failed flying attack roll set no pause");
+}
+
+#[test]
+fn a_flier_keeps_its_foe_further_than_a_walker_does() {
+    let w = world();
+    let gear = || Gear {
+        weapon: Some(weapon(&w, SWORD)),
+        ranged: None,
+        ammo: None,
+        armor: Vec::new(),
+        left: None,
+    };
+    // Between the walkers' radius and the fliers'.
+    let far = Vec3::new(sky_game::combat::LOSE_RADIUS * 1.5, 0.0, 0.0);
+    for flies in [false, true] {
+        let mut a = arena(gear(), far);
+        let player = a.rt.player();
+        a.rt.set_actor_value(player, "Health", 10_000.0);
+        a.driver.combat.start(a.npc, player);
+        if flies {
+            a.driver.ai.set_flying(a.npc, true);
+            a.driver.ai.fly(a.npc, far, 0.0);
+        }
+        for _ in 0..(2.0 / DT) as usize {
+            a.tick();
+        }
+        let kept = a
+            .driver
+            .combat
+            .fighter(a.npc)
+            .is_some_and(|f| f.target == Some(player));
+        assert_eq!(kept, flies, "flying: {flies}");
+    }
+}
+
+#[test]
 fn an_npc_without_arrows_or_with_the_wrong_ones_does_not_shoot() {
     let w = world();
     for ammo in [None, Some(arrows(&w, BOLT))] {

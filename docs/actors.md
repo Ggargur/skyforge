@@ -235,6 +235,10 @@ and expressions run on those. `flight_real` checks the graph on real data: a
 dragon takes off, flies a circle and lands, through `ST_Ground`,
 `ST_TakeOff`, `ST_Flight`, `ST_Land`, `ST_Ground`.
 
+A flight loaded from a save (`FLYR`) starts with the graph on the ground: the
+flier sends `TakeOff` once, and `HoverStart` for a hover once the graph is in
+`ST_Flight`.
+
 Not done: the graph's other flight states (perches, the crash, forceful and
 hasty landings, the injured and staggered variants), a vertical take-off,
 the head and neck look-at, and root motion from the take-off and landing

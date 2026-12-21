@@ -261,6 +261,8 @@ pub struct ActTarget {
     /// `--fly-actor`: this actor takes off and flies a circle over where it
     /// stands, once the AI runs it (cleared when it has been ordered).
     pub fly: Option<GlobalFormId>,
+    /// `--fly-fight`: that actor fights the player instead.
+    pub fight: bool,
 }
 
 impl Default for ActTarget {
@@ -269,6 +271,7 @@ impl Default for ActTarget {
             actor: None,
             distance: 200.0,
             fly: None,
+            fight: false,
         }
     }
 }

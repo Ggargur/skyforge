@@ -59,11 +59,11 @@ use glam::{Vec2, Vec3};
 use sky_loadorder::GlobalFormId;
 use sky_physics::{CollisionWorld, MoveInput, Movement, PLAYER, Player, PlayerConfig, STEP};
 
-use crate::flight::FlightSpeeds;
+use crate::flight::{FlightSpeeds, Wish};
 use crate::furniture::{FurnitureSet, MarkerUse, Seat};
 use crate::locomotion::{ClipBlend, GaitBlend, Mover, Steer, turn_toward};
 use crate::navmesh::{NavWorld, Path, PathError, PathLimits, PathSearch, STAND_TOLERANCE};
-use crate::package::{Choice, Location, Package, Target, select};
+use crate::package::{Choice, Location, Package, ProcedureKind, Target, select};
 use crate::procedure::{Activity, Allow, Links, MoveStatus, Order, ProcInput, Procedure};
 use crate::rng::Rng;
 use crate::time::GameTime;
@@ -346,8 +346,11 @@ pub struct AiActor {
     pending: f32,
     /// Held by the game ([`Ai::hold`]): not ticked.
     held: bool,
-    /// Flying under the game's control ([`Ai::set_flying`]): not ticked.
+    /// Flying under the game's control ([`Ai::set_flying`]): its package
+    /// is chosen, but nothing else is ticked.
     flying: bool,
+    /// What its package asks of a flier ([`AiActor::flight_wish`]).
+    wish: Option<Wish>,
     /// Talking with the player ([`Ai::talk`]): its package waits, it
     /// stands and turns to this heading (radians, `atan2(y, x)`).
     talking: Option<f32>,
@@ -385,6 +388,15 @@ impl AiActor {
     /// conditions).
     pub fn procedure_kind(&self) -> Option<&crate::ProcedureKind> {
         self.procedure.as_ref().map(|p| &p.kind)
+    }
+
+    /// What its package asks of a flier: to orbit or hover where the
+    /// package says, to perch at the place it sits, or nothing (a package
+    /// on foot: a flier in the air comes down). Set whenever the package
+    /// is chosen and a flying actor's package is still chosen
+    /// ([`Ai::set_flying`]).
+    pub fn flight_wish(&self) -> Option<Wish> {
+        self.wish
     }
 
     /// The furniture marker whose pose it holds.
@@ -663,6 +675,7 @@ impl Ai {
             pending: 0.0,
             held: false,
             flying: false,
+            wish: None,
             talking: None,
             scene_package: false,
             ended_scene: None,
@@ -778,9 +791,10 @@ impl Ai {
     }
 
     /// Hands an actor's body to the game's flight ([`Ai::fly`]), or takes
-    /// it back: a flying actor is not ticked (its package, its walk and
-    /// its capsule wait), and where it stands is what [`Ai::fly`] puts.
-    /// Taken back, it walks on from where it landed.
+    /// it back: a flying actor is not ticked (its walk and its capsule
+    /// wait; its package is still chosen, and says what it asks of a
+    /// flier, [`AiActor::flight_wish`]), and where it stands is what
+    /// [`Ai::fly`] puts. Taken back, it walks on from where it landed.
     pub fn set_flying(&mut self, reference: GlobalFormId, on: bool) {
         if let Some(a) = self.actors.iter_mut().find(|a| a.reference == reference) {
             if on && !a.flying {
@@ -1011,8 +1025,23 @@ impl Ai {
             let Some(a) = self.actors.get_mut(idx) else {
                 continue;
             };
-            if a.held || a.flying {
+            if a.held {
                 a.pending = 0.0;
+                continue;
+            }
+            if a.flying {
+                // The game steers it; only its package is still chosen,
+                // for what it asks of a flier.
+                a.pending = 0.0;
+                evaluate_package(
+                    a,
+                    &f.time,
+                    f.dt,
+                    &self.config,
+                    host,
+                    &mut events,
+                    &mut self.furniture,
+                );
                 continue;
             }
             if let Some(heading) = a.talking {
@@ -1169,21 +1198,45 @@ fn resume(a: &mut AiActor, m: &ActorMemory, furniture: &mut FurnitureSet) {
     }
 }
 
+/// What the package the actor runs asks of a flier, when its race flies:
+/// `Orbit` circles the package's place, `Hover` hangs over it, and a
+/// package that sits (a dragon's perch) or uses an idle marker lands
+/// there; every other procedure is on foot (`None`).
+fn wish_of(a: &AiActor) -> Option<Wish> {
+    a.modes.flight?;
+    let kind = &a.procedure.as_ref()?.kind;
+    let centre = a.centre.filter(|c| c.is_finite()).unwrap_or(a.feet());
+    let radius = a
+        .choice
+        .as_ref()
+        .and_then(|c| c.location)
+        .map_or(0.0, |l| l.radius);
+    match kind {
+        ProcedureKind::Other(n) if n.eq_ignore_ascii_case("orbit") => {
+            Some(Wish::Orbit { centre, radius })
+        }
+        ProcedureKind::Other(n) if n.eq_ignore_ascii_case("hover") => {
+            Some(Wish::Hover { at: centre })
+        }
+        ProcedureKind::Sit | ProcedureKind::UseIdleMarker => Some(Wish::Perch { at: centre }),
+        _ => None,
+    }
+}
+
+/// Chooses the package (every [`AiConfig::evaluate_every`] seconds): a
+/// change ends the old one and starts the new, and an actor that took a
+/// save's memory goes on with it. Then what the package asks of a flier
+/// is read ([`AiActor::flight_wish`]).
 #[allow(clippy::too_many_arguments)]
-fn tick_actor(
+fn evaluate_package(
     a: &mut AiActor,
-    f: &mut Frame<'_>,
+    time: &GameTime,
     dt: f32,
-    near: bool,
     cfg: &AiConfig,
-    budget: &mut PathBudget,
     host: &mut dyn AiHost,
     events: &mut Vec<AiEvent>,
-    stats: &mut TickStats,
     furniture: &mut FurnitureSet,
-    crowd: &[(GlobalFormId, Vec2, f32)],
 ) {
-    // 1. Package.
     a.evaluate_in -= dt;
     if a.evaluate_in <= 0.0 {
         a.evaluate_in += cfg.evaluate_every.max(0.05);
@@ -1195,7 +1248,7 @@ fn tick_actor(
             events.push(AiEvent::End { actor, package });
             events.push(AiEvent::Change { actor, package });
         }
-        let next = select(&a.packages, &f.time, |p| host.conditions_pass(actor, p));
+        let next = select(&a.packages, time, |p| host.conditions_pass(actor, p));
         // What it was doing in a save goes on when its package is still
         // the one chosen.
         let next_id = next.and_then(|i| a.packages.get(i)).map(|p| p.id);
@@ -1256,6 +1309,25 @@ fn tick_actor(
             }
         }
     }
+    a.wish = wish_of(a);
+}
+
+#[allow(clippy::too_many_arguments)]
+fn tick_actor(
+    a: &mut AiActor,
+    f: &mut Frame<'_>,
+    dt: f32,
+    near: bool,
+    cfg: &AiConfig,
+    budget: &mut PathBudget,
+    host: &mut dyn AiHost,
+    events: &mut Vec<AiEvent>,
+    stats: &mut TickStats,
+    furniture: &mut FurnitureSet,
+    crowd: &[(GlobalFormId, Vec2, f32)],
+) {
+    // 1. Package.
+    evaluate_package(a, &f.time, dt, cfg, host, events, furniture);
     // Follow targets move: keep them current.
     let (radius, gait, allow) = match (a.choice.as_ref(), a.package()) {
         (Some(c), Some(p)) => (c.location.map_or(0.0, |l| l.radius), p.gait, c.allow),

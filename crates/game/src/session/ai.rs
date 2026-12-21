@@ -471,6 +471,16 @@ impl<A: AudioOut> Session<A> {
             self.torch,
         );
         if let Some(r) = self.act_target.fly
+            && self.act_target.fight
+            && ai.driver.ai.actor(r).is_some()
+        {
+            // `--fly-fight`: it fights the player, and its fight flies it.
+            let me = sc.host.runtime().map(|rt| rt.player());
+            if let Some(me) = me {
+                ai.driver.combat.start(r, me);
+                self.act_target.fly = None;
+            }
+        } else if let Some(r) = self.act_target.fly
             && let Some(feet) = ai.driver.ai.actor(r).map(|a| a.feet())
         {
             // `--fly-actor`: a circle over where it stands.
