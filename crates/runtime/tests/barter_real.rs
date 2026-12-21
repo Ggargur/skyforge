@@ -11,7 +11,8 @@ use std::time::Duration;
 use sky_esp::Subrecords;
 use sky_loadorder::GlobalFormId;
 use sky_papyrus::{MemoryLog, ScriptSource};
-use sky_runtime::barter::{SPEECH, Trade};
+use sky_runtime::barter::{BYPASS_KEYWORDS, SPEECH, Trade};
+use sky_runtime::magic::Cast;
 use sky_runtime::{DialogueLine, Runtime};
 use sky_vfs::Vfs;
 use sky_world::World;
@@ -186,6 +187,89 @@ fn trading_with_belethor() {
     assert!(rt.item_count(me, g(GOLD)) > before);
     eprintln!("speech xp {}", rt.skill_xp(SPEECH));
     assert!(rt.skill_xp(SPEECH) > 0.0);
+}
+
+/// #137: the Potion of Haggling (Fortify Barter 10%) improves Belethor's
+/// prices while it lasts (through the game data's own perk), and the Merchant perk's ability makes Arcadia,
+/// who only buys what an alchemist uses, buy a sword.
+#[test]
+#[ignore = "needs SKYRIM_DATA"]
+fn haggling_potions_and_the_merchant_perk() {
+    let Some((world, vfs)) = open() else { return };
+    let mut rt = new_game(&world, &vfs);
+    let me = rt.player();
+    let g = |local: u32| GlobalFormId::new(0, local);
+    let belethor = actor(&world, &rt, "WhiterunBelethorsGeneralGoods", "Belethor");
+    let v = rt.vendor_of(belethor).expect("Belethor trades");
+    let before = rt.barter_prices(&v);
+
+    // The potion's effect is the percent in `speechcraftpowermod`.
+    let potion = rt.find_magic_item("FortifySkillBarter01").expect("potion");
+    assert_eq!(
+        potion.effects.len(),
+        1,
+        "one effect: {:?}",
+        potion.effects.len()
+    );
+    rt.apply_magic(Cast {
+        item: &potion,
+        target: me,
+        caster: Some(me),
+        seconds: None,
+        splash: false,
+    });
+    let boost = rt.actor_value(me, "SpeechcraftPowerMod").expect("value");
+    eprintln!("Fortify Barter {boost}");
+    assert!((boost - 10.0).abs() < 1e-3, "{boost}");
+    let after = rt.barter_prices(&v);
+    eprintln!("{before:?} -> {after:?}");
+    // The player's `AlchemySkillBoosts` perk: buy × (1 - 10%), sell × 1.1.
+    assert!((after.buy - before.buy * 0.9).abs() < 1e-3);
+    assert!((after.sell - before.sell * 1.1).abs() < 1e-3);
+    assert!(rt.dispel_spell(me, potion.id));
+    assert_eq!(rt.barter_prices(&v), before, "it ends with the potion");
+
+    // Arcadia the alchemist does not buy swords; with the Merchant perk
+    // she does.
+    let arcadia = actor(&world, &rt, "WhiterunArcadiasCauldron", "Arcadia");
+    let a = rt.vendor_of(arcadia).expect("Arcadia trades");
+    rt.add_item(me, g(IRON_SWORD), 1);
+    assert!(!rt.vendor_buys(&a, g(IRON_SWORD), false));
+    let merchant = rt.find_perk("Merchant").expect("Merchant");
+    assert!(rt.add_perk(me, merchant));
+    assert!(rt.actor_value(me, BYPASS_KEYWORDS).unwrap_or(0.0) > 0.0);
+    assert!(rt.vendor_buys(&a, g(IRON_SWORD), false));
+    assert!(!rt.vendor_buys(&a, g(GOLD), false));
+    assert!(!rt.vendor_buys(&a, g(IRON_SWORD), true), "not stolen goods");
+    rt.remove_perk(me, merchant);
+    assert!(!rt.vendor_buys(&a, g(IRON_SWORD), false));
+}
+
+/// #137: the Master Trader perk (a quest stage that sets a global) gives
+/// every vendor 1000 gold more when its chest is filled: the vendor gold
+/// leveled list's chance none is that global (`LVLG`).
+#[test]
+#[ignore = "needs SKYRIM_DATA"]
+fn master_trader_adds_a_thousand_gold_to_a_vendors_purse() {
+    let Some((world, vfs)) = open() else { return };
+    let gold_of = |with_perk: bool| {
+        let mut rt = new_game(&world, &vfs);
+        let me = rt.player();
+        if with_perk {
+            let perk = rt.find_perk("MasterTrader").expect("MasterTrader");
+            assert!(rt.add_perk(me, perk));
+            for _ in 0..10 {
+                rt.run_ops(1_000_000);
+            }
+        }
+        let belethor = actor(&world, &rt, "WhiterunBelethorsGeneralGoods", "Belethor");
+        let v = rt.vendor_of(belethor).expect("Belethor trades");
+        rt.stock_vendor(&v).expect("a chest");
+        rt.vendor_gold(&v)
+    };
+    let (plain, master) = (gold_of(false), gold_of(true));
+    eprintln!("Belethor's purse: {plain}, with the perk {master}");
+    assert_eq!(master, plain + 1000);
 }
 
 /// #150: Night Thief's +25 holds on a victim the game says sleeps (the AI

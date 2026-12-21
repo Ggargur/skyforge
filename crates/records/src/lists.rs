@@ -50,6 +50,9 @@ pub struct Lvli<'a> {
     pub edid: Cow<'a, str>,
     /// `LVLD`: chance of no item, percent.
     pub chance_none: Option<u8>,
+    /// `LVLG`: a `GLOB` whose value (a percent) stands for the chance of
+    /// no item (the Master Trader perk's extra vendor gold uses it).
+    pub chance_none_global: Option<FormRef>,
     /// `LVLF` flags.
     pub flags: Option<u8>,
     pub entries: Vec<LeveledEntry>,
@@ -65,6 +68,7 @@ impl<'a> RecordView<'a> for Lvli<'a> {
             match sig {
                 b"EDID" => v.edid = text(d),
                 b"LVLD" => v.chance_none = Some(parse(d, |c| c.u8())?),
+                b"LVLG" => v.chance_none_global = Some(parse(d, |c| c.form())?),
                 b"LVLF" => v.flags = Some(parse(d, |c| c.u8())?),
                 b"LVLO" => v.entries.push(leveled_entry(d)?),
                 _ => return Ok(false),

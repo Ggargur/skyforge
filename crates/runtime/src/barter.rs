@@ -43,8 +43,21 @@
 //! `Mod Buy Prices` and `Mod Sell Prices` are the player's perk entry
 //! points, from 1 (the vendor on the second tab: Allure's sex check). A
 //! line costs `round(value × buy)` each (at least 1) and fetches
-//! `round(value × sell)` each, as the barter menu shows them. TODO: the
-//! Fortify Barter effects are not applied.
+//! `round(value × sell)` each, as the barter menu shows them.
+//!
+//! Fortify Barter (potions, elixirs, enchantments: "You haggle for
+//! `<mag>`% better prices") raises the actor value `SpeechcraftPowerMod`
+//! by `p`. The game data applies it through the entry points, in the
+//! `AlchemySkillBoosts` perk the player has from the start: "Mod Buy
+//! Prices" times `1 + SpeechcraftPowerMod × -0.01` and "Mod Sell Prices"
+//! times `1 + SpeechcraftPowerMod × 0.01`, so nothing more is done here
+//! (a test on the vanilla data pins it).
+//!
+//! The Merchant perk (the ability sets [`BYPASS_KEYWORDS`] on the player,
+//! "Can sell any type of item to any kind of merchant") makes every
+//! vendor buy any playable item, but still no gold and no stolen goods
+//! from a vendor that refuses them. The Fence perk's
+//! `BypassVendorStolenCheck` and the Investor perk's gold are not done.
 //!
 //! Only the player's Speech counts: the vendor's own skills do not
 //! (UESP "Skyrim:Speech": the base rate is "based solely on your Speech
@@ -100,6 +113,9 @@ pub const MAX_SKILLS: usize = 64;
 pub use crate::progression::{MAX_SKILL, MAX_SKILL_UPS, SkillUp};
 /// Speech's actor value name.
 pub const SPEECH: &str = "speechcraft";
+/// The actor value the Merchant perk's ability (`PerkMerchantEffect`) sets
+/// on the player: vendors buy any item, whatever their list says.
+pub const BYPASS_KEYWORDS: &str = "bypassvendorkeywordcheck";
 /// The cheapest a vendor sells: this × the value.
 const MIN_BUY: f32 = 1.05;
 /// The dearest a vendor buys: this × the value.
@@ -507,6 +523,14 @@ impl State {
         if !self.item_info(form).is_some_and(|i| i.playable) {
             return false;
         }
+        let player = self.player;
+        self.ensure_abilities(player);
+        if self
+            .av_get(player, BYPASS_KEYWORDS)
+            .is_some_and(|v| v > 0.0)
+        {
+            return true;
+        }
         let in_list = list.is_some_and(|list| {
             let kws = self.keywords(form);
             kws.iter().any(|k| list.contains(k))
@@ -519,6 +543,8 @@ impl State {
         use sky_records::perk::entry_point as ep;
         let s = self.barter_settings();
         let player = self.player;
+        // What its abilities add counts from the first time it is asked.
+        self.ensure_abilities(player);
         let speech = self
             .av_get(player, SPEECH)
             .unwrap_or(15.0)
