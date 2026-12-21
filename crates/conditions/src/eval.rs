@@ -674,10 +674,10 @@ fn function(
         65 => on_ref(q, &|q, s| q.lock_level(s).map_or(0.0, f32::from)),
         354 => on_ref(q, &|q, s| b(q.is_essential(s))),
         721 => on_ref(q, &|q, s| b(q.is_poison(s))),
-        // The furniture functions: unknown when the game does not say,
-        // except `GetSleeping`. The idle tree's queries know the furniture
-        // use; the runtime's only whether the actor sleeps (lying in a
-        // bed, as the AI tells it), which is enough for `GetSleeping`.
+        // The furniture functions: unknown when the game does not say the
+        // furniture use (the idle tree's queries and the runtime's, as the
+        // AI tells it each tick); `GetSleeping` also has the game's word
+        // on whether the actor sleeps.
         49 | 159 | 613 | 614 | 631 | 703 => {
             let u = match on {
                 // Asleep by the game's word (`GetSleeping` 3); the

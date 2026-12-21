@@ -18,7 +18,8 @@
 //! it stands. A flight ends early when its actor is gone from the AI (its
 //! cell unloaded, a script deleted it), or no longer flies under the AI.
 //! Flights are not saved: a save keeps the actor's position, and an actor
-//! loaded in the air falls to the ground and walks. The AI driver clears
+//! loaded in the air falls to the ground and walks (near the player: a far
+//! kinematic actor stays where it was put). The AI driver clears
 //! them when it drops its actors.
 
 use std::collections::HashMap;

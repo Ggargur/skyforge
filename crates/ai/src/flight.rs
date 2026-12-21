@@ -7,7 +7,8 @@
 //! type it flies with (`Dragon_Flying_MT`, `Dragon_Hovering_MT`), changes
 //! its pitch to climb or dive toward the goal's height, and changes its
 //! speed within the acceleration and deceleration of the dragon's
-//! behavior graph (the defaults of its `MaxAcc` and `MaxDec` variables).
+//! behavior graph (the defaults of its `MaxAcc` and `MaxDec` variables,
+//! 1541 and 3460, as constants: the graph's own are not read).
 //! It moves along its heading, so the path it flies is a curve: a circle
 //! cannot be tighter than `speed / turn rate` (see
 //! [`Flier::turn_radius`]).

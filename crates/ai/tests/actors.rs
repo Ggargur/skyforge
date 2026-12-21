@@ -1275,6 +1275,54 @@ fn a_seated_actor_saved_and_restored_stays_seated_without_a_package_start() {
     assert_eq!(fresh.furniture.seat_of(gid(0x50)), a.using());
 }
 
+/// An actor enters a chair from the side it comes from (the chair allows
+/// front and behind; the actor arrives from the west, the chair faces +x
+/// so the side behind it is nearer); the pose, the memory and a load all
+/// keep that side.
+#[test]
+fn an_actor_enters_a_marker_from_the_side_it_comes_from_and_a_load_keeps_it() {
+    use sky_ai::furniture::Side;
+    let nav = floor_nav();
+    let (mut ai, s, chair) = chair_ai();
+    let both = |ai: &mut Ai| {
+        let mut f = ai.furniture.get(gid(0x300)).expect("chair").clone();
+        f.markers[0] = f.markers[0].with_sides(Side::Front.bit() | Side::Behind.bit());
+        ai.furniture.set_cell(gid(0x10), vec![f]);
+    };
+    both(&mut ai);
+    ai.add(s.clone());
+    let mut ticks = 0;
+    while ai.actors()[0].using().is_none() {
+        tick_noon(&mut ai, &nav, chair, 1);
+        ticks += 1;
+        assert!(ticks < 60 * 60, "never sat");
+    }
+    let pose = ai.actors()[0].pose().expect("pose");
+    assert_eq!(pose.1, Side::Behind);
+    let memories = ai.memories();
+    assert_eq!(memories[0].side, Some(Side::Behind));
+
+    // A load: the same side, not the marker's default (front).
+    let (mut fresh, mut s2, _) = chair_ai();
+    both(&mut fresh);
+    s2.feet = ai.actors()[0].feet();
+    fresh.restore(memories);
+    fresh.add(s2);
+    tick_noon(&mut fresh, &nav, chair, 1);
+    assert_eq!(fresh.actors()[0].pose().map(|p| p.1), Some(Side::Behind));
+
+    // A save naming a side the marker does not allow is not believed.
+    let (mut hostile, mut s3, _) = chair_ai();
+    both(&mut hostile);
+    s3.feet = ai.actors()[0].feet();
+    let mut m = ai.memories();
+    m[0].side = Some(Side::Up);
+    hostile.restore(m);
+    hostile.add(s3);
+    tick_noon(&mut hostile, &nav, chair, 1);
+    assert_eq!(hostile.actors()[0].pose().map(|p| p.1), Some(Side::Front));
+}
+
 #[test]
 fn a_walking_actor_restored_walks_on_to_the_same_goal() {
     let nav = floor_nav();

@@ -225,3 +225,30 @@ fn a_scene_cut_short_or_with_stray_markers_decodes_without_panicking() {
     let orphan = rec(b"SCEN", 5, &[sub(b"CIS2", &zs("x"))]);
     let _ = Scen::decode(body(&orphan), false);
 }
+
+#[test]
+fn flag_four_is_show_all_text_and_starts_nothing() {
+    // The most common flags of the masters: 4 alone is not a start flag.
+    for (flags, begins, text) in [(4u32, false, true), (7, true, true), (1, true, false)] {
+        let b = body(&rec(
+            b"SCEN",
+            1,
+            &[sub(b"EDID", &zs("Flags")), sub(b"FNAM", &u(flags))],
+        ));
+        let s = Scen::decode(b, false).expect("scene");
+        assert_eq!(
+            (s.begins_on_quest_start(), s.shows_all_text()),
+            (begins, text)
+        );
+    }
+}
+
+#[test]
+fn an_action_that_faces_its_target_has_the_flag() {
+    let a = SceneAction {
+        flags: ACTION_FACE_TARGET,
+        ..Default::default()
+    };
+    assert!(a.faces_target());
+    assert!(!SceneAction::default().faces_target());
+}

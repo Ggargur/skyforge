@@ -18,12 +18,18 @@
 //! An actor walks to the marker's entry point ([`Marker::entry`]: in
 //! front of the marker on the side it is entered from), then snaps to the
 //! marker's pose (position and heading) and holds it; leaving, it is put
-//! back at the entry point.
+//! back at the entry point. A marker allows several sides
+//! ([`Marker::sides`], the model's entry bits less those the furniture
+//! record disables); the AI enters from the one the actor comes from
+//! ([`Marker::approach`]) and the set remembers it while the actor holds
+//! the marker ([`FurnitureSet::set_side`]), so the enter and exit clips
+//! and the conditions that read the entry type follow the side taken.
 //!
-//! Unverified (no public source gives the original's numbers): the
-//! entry distance ([`ENTRY_DISTANCE`]), entering from the first entry side
-//! a marker allows, and snapping instead of playing the enter and exit
-//! animations.
+//! Unverified (no public source gives the original's numbers or its
+//! choice among the entry points): the entry distance
+//! ([`ENTRY_DISTANCE`]), taking the allowed side whose entry point is on
+//! the navmesh and nearest the actor, and snapping instead of playing the
+//! enter and exit animations.
 
 use std::collections::HashMap;
 
@@ -133,34 +139,107 @@ pub struct Marker {
     /// The user's heading (radians counter-clockwise from +x).
     pub yaw: f32,
     pub kind: MarkerUse,
+    /// The side it is entered from by default: the first one it allows.
     pub side: Side,
-    /// Where the user walks to before taking the pose.
+    /// Where the user walks to before taking the pose, entering from
+    /// `side`.
     pub entry: Vec3,
+    /// Every entry side it allows (the bits of [`Side::bit`]).
+    pub sides: u16,
 }
 
 impl Marker {
     /// A marker at `at` facing `yaw`, entered from `side`; its entry point
-    /// lies [`ENTRY_DISTANCE`] that way.
+    /// lies [`ENTRY_DISTANCE`] that way. It allows that side only (see
+    /// [`Marker::with_sides`]).
     pub fn new(at: Vec3, yaw: f32, kind: MarkerUse, side: Side) -> Marker {
-        let front = Vec2::new(yaw.cos(), yaw.sin());
-        let dir = match side {
-            Side::Front | Side::Up => front,
-            Side::Behind => -front,
-            // Right of a user facing `front`.
-            Side::Right => Vec2::new(front.y, -front.x),
-            Side::Left => Vec2::new(-front.y, front.x),
-        };
-        let entry = match (kind, side) {
-            (MarkerUse::Stand, _) | (_, Side::Up) => at,
-            _ => at + (dir * ENTRY_DISTANCE).extend(0.0),
-        };
         Marker {
             at,
             yaw,
             kind,
             side,
-            entry,
+            entry: entry_point(at, yaw, kind, side),
+            sides: side.bit(),
         }
+    }
+
+    /// The same marker allowing the sides in `bits` (1 front, 2 behind,
+    /// 4 right, 8 left, 16 up); its default side is the first of them.
+    /// No known side leaves it as it is.
+    pub fn with_sides(mut self, bits: u16) -> Marker {
+        let bits = bits & 0x1f;
+        if bits != 0 {
+            self.side = Side::from_entry_bits(bits);
+            self.sides = bits;
+            let z = self.entry.z;
+            self.entry = entry_point(self.at, self.yaw, self.kind, self.side).with_z(z);
+        }
+        self
+    }
+
+    /// The entry point when entered from `side`, on the floor the default
+    /// one is on.
+    pub fn entry_on(&self, side: Side) -> Vec3 {
+        entry_point(self.at, self.yaw, self.kind, side).with_z(self.entry.z)
+    }
+
+    /// The entry point when entered from `side`: `entry` itself for the
+    /// default side.
+    pub fn entry_for(&self, side: Side) -> Vec3 {
+        if side == self.side {
+            self.entry
+        } else {
+            self.entry_on(side)
+        }
+    }
+
+    /// Whether `side` is one it allows.
+    pub fn allows(&self, side: Side) -> bool {
+        self.sides & side.bit() != 0
+    }
+
+    /// The sides to enter from: those it allows, `Up` only when it allows
+    /// no other.
+    pub fn entries(&self) -> impl Iterator<Item = Side> + '_ {
+        let walkable = self.sides & !Side::Up.bit() != 0;
+        [Side::Front, Side::Left, Side::Right, Side::Behind, Side::Up]
+            .into_iter()
+            .filter(move |s| self.allows(*s) && (*s != Side::Up || !walkable))
+    }
+
+    /// The side to enter from for an actor at `from`: of the allowed
+    /// sides whose entry point `reachable` accepts (the default side when
+    /// none is), the one nearest `from` in plan view. Ties go to the
+    /// earlier side (front, left, right, behind).
+    ///
+    /// TODO(unverified): no public source says how the original picks
+    /// among the entry points a marker allows.
+    pub fn approach(&self, from: Vec3, reachable: impl Fn(Vec3) -> bool) -> (Side, Vec3) {
+        self.entries()
+            .map(|s| (s, self.entry_for(s)))
+            .filter(|(_, e)| reachable(*e))
+            .min_by(|a, b| {
+                a.1.truncate()
+                    .distance_squared(from.truncate())
+                    .total_cmp(&b.1.truncate().distance_squared(from.truncate()))
+            })
+            .unwrap_or((self.side, self.entry))
+    }
+}
+
+/// Where a marker is entered from on `side`.
+fn entry_point(at: Vec3, yaw: f32, kind: MarkerUse, side: Side) -> Vec3 {
+    let front = Vec2::new(yaw.cos(), yaw.sin());
+    let dir = match side {
+        Side::Front | Side::Up => front,
+        Side::Behind => -front,
+        // Right of a user facing `front`.
+        Side::Right => Vec2::new(front.y, -front.x),
+        Side::Left => Vec2::new(-front.y, front.x),
+    };
+    match (kind, side) {
+        (MarkerUse::Stand, _) | (_, Side::Up) => at,
+        _ => at + (dir * ENTRY_DISTANCE).extend(0.0),
     }
 }
 
@@ -220,7 +299,7 @@ impl Furniture {
                 // markers at 0, bedrolls).
                 let mut at = to_world(m.offset);
                 at.z = position.z + (m.offset.z * scale - kind.standard_height()).max(0.0);
-                let mut marker = Marker::new(at, yaw, kind, Side::from_entry_bits(m.entry_bits));
+                let mut marker = Marker::new(at, yaw, kind, Side::Front).with_sides(m.entry_bits);
                 // The user walks up to it on the floor.
                 marker.entry.z = position.z;
                 Some(marker)
@@ -274,6 +353,9 @@ pub struct FurnitureSet {
     cells: HashMap<GlobalFormId, Vec<GlobalFormId>>,
     users: HashMap<Seat, GlobalFormId>,
     seats: HashMap<GlobalFormId, Seat>,
+    /// The side each held marker is entered from, when it is not the
+    /// marker's default (see [`FurnitureSet::set_side`]).
+    entered: HashMap<Seat, Side>,
 }
 
 impl FurnitureSet {
@@ -366,12 +448,46 @@ impl FurnitureSet {
     pub fn release(&mut self, actor: GlobalFormId) {
         if let Some(s) = self.seats.remove(&actor) {
             self.users.remove(&s);
+            self.entered.remove(&s);
         }
+    }
+
+    /// Says which side `actor`, who holds `seat`, enters it from. False
+    /// (and nothing changes) when it does not hold it or the marker does
+    /// not allow that side.
+    pub fn set_side(&mut self, seat: Seat, actor: GlobalFormId, side: Side) -> bool {
+        if self.users.get(&seat) != Some(&actor)
+            || !self.marker(seat).is_some_and(|m| m.allows(side))
+        {
+            return false;
+        }
+        self.entered.insert(seat, side);
+        true
+    }
+
+    /// The side `seat` is entered from: the one its user chose, else the
+    /// marker's default; None when it does not exist.
+    pub fn side(&self, seat: Seat) -> Option<Side> {
+        let m = self.marker(seat)?;
+        Some(
+            self.entered
+                .get(&seat)
+                .copied()
+                .filter(|s| m.allows(*s))
+                .unwrap_or(m.side),
+        )
+    }
+
+    /// The entry point of `seat` on the side it is entered from.
+    pub fn entry(&self, seat: Seat) -> Option<Vec3> {
+        let m = self.marker(seat)?;
+        Some(m.entry_for(self.side(seat)?))
     }
 
     /// The free marker (or the one `actor` holds) whose kind `want`
     /// accepts and whose position is within `radius` of `centre` in plan
-    /// view, nearest `from`. With `only`, just that reference's markers.
+    /// view, nearest `from`. With `only`, just that reference's markers,
+    /// wherever they are.
     pub fn nearest_free(
         &self,
         actor: GlobalFormId,
@@ -410,7 +526,8 @@ impl FurnitureSet {
                 if self.users.get(&seat).is_some_and(|u| *u != actor) || !want(f, m) {
                     continue;
                 }
-                if m.at.truncate().distance(centre.truncate()) > radius {
+                // Furniture the package names is used wherever it stands.
+                if only.is_none() && m.at.truncate().distance(centre.truncate()) > radius {
                     continue;
                 }
                 // The z term keeps a marker on another floor behind ones
@@ -538,6 +655,99 @@ mod tests {
             }],
         );
         assert!(none.markers.is_empty());
+    }
+
+    /// A marker allows the sides its entry bits name; an actor takes the
+    /// allowed side nearest it whose entry point it can walk to.
+    #[test]
+    fn a_marker_is_entered_from_the_nearest_allowed_walkable_side() {
+        // A bed facing +y, entered from its left (-x) or right (+x).
+        let bed = Furniture::place(
+            gid(1),
+            Vec3::ZERO,
+            [0.0; 3],
+            1.0,
+            &[ModelMarker {
+                offset: Vec3::ZERO,
+                heading: 0.0,
+                animation_type: 2,
+                entry_bits: Side::Left.bit() | Side::Right.bit(),
+            }],
+        );
+        let m = bed.markers[0];
+        assert_eq!(m.sides, 12);
+        assert_eq!(m.side, Side::Left, "the default is the first allowed");
+        assert!(
+            m.entry_on(Side::Right)
+                .abs_diff_eq(Vec3::new(ENTRY_DISTANCE, 0.0, 0.0), 1e-3)
+        );
+        assert_eq!(m.entry, m.entry_for(Side::Left));
+        assert!(!m.allows(Side::Front));
+        let any = |_: Vec3| true;
+        // From either side of it, the side nearer.
+        assert_eq!(m.approach(Vec3::new(500.0, 0.0, 0.0), any).0, Side::Right);
+        assert_eq!(m.approach(Vec3::new(-500.0, 0.0, 0.0), any).0, Side::Left);
+        // Against a wall on the right: the left, whichever side it comes from.
+        let wall = |e: Vec3| e.x < 0.0;
+        let (side, at) = m.approach(Vec3::new(500.0, 0.0, 0.0), wall);
+        assert_eq!((side, at), (Side::Left, m.entry));
+        // Nowhere to walk to: the default.
+        assert_eq!(
+            m.approach(Vec3::new(500.0, 0.0, 0.0), |_| false).0,
+            Side::Left
+        );
+        // Equally near: the earlier side (left before right).
+        assert_eq!(m.approach(Vec3::new(0.0, 500.0, 0.0), any).0, Side::Left);
+        // Up is a way in only when there is no other.
+        let up = Marker::new(Vec3::ZERO, 0.0, MarkerUse::Sit, Side::Front)
+            .with_sides(Side::Up.bit() | Side::Behind.bit());
+        assert_eq!(up.entries().collect::<Vec<_>>(), [Side::Behind]);
+        let only_up =
+            Marker::new(Vec3::ZERO, 0.0, MarkerUse::Sit, Side::Front).with_sides(Side::Up.bit());
+        assert_eq!(only_up.entries().collect::<Vec<_>>(), [Side::Up]);
+        // No bits, or bits no side has: unchanged.
+        let none = Marker::new(Vec3::ZERO, 0.0, MarkerUse::Sit, Side::Behind).with_sides(0x40);
+        assert_eq!((none.side, none.sides), (Side::Behind, Side::Behind.bit()));
+    }
+
+    /// The side a user enters from is kept while it holds the marker, only
+    /// for sides the marker allows, and dies with the hold.
+    #[test]
+    fn the_side_taken_lives_as_long_as_the_hold() {
+        let mut set = FurnitureSet::new();
+        let marker = Marker::new(Vec3::ZERO, 0.0, MarkerUse::Sleep, Side::Left)
+            .with_sides(Side::Left.bit() | Side::Right.bit());
+        set.set_cell(
+            gid(0x100),
+            vec![Furniture {
+                reference: gid(1),
+                markers: vec![marker],
+                bedroll: false,
+                keywords: Vec::new(),
+                wait: 0.0,
+            }],
+        );
+        let seat = Seat {
+            furniture: gid(1),
+            marker: 0,
+        };
+        let (a, b) = (gid(0x50), gid(0x51));
+        assert!(!set.set_side(seat, a, Side::Right), "not held yet");
+        assert_eq!(set.side(seat), Some(Side::Left));
+        assert!(set.reserve(seat, a));
+        assert!(!set.set_side(seat, b, Side::Right), "held by another");
+        assert!(!set.set_side(seat, a, Side::Front), "not allowed");
+        assert!(set.set_side(seat, a, Side::Right));
+        assert_eq!(set.side(seat), Some(Side::Right));
+        assert_eq!(set.entry(seat), Some(marker.entry_on(Side::Right)));
+        set.release(a);
+        assert_eq!(set.side(seat), Some(Side::Left), "forgotten");
+        assert_eq!(set.entry(seat), Some(marker.entry));
+        // Holding another seat lets go of the first one's side too.
+        assert!(set.reserve(seat, a));
+        assert!(set.set_side(seat, a, Side::Right));
+        set.remove_cell(gid(0x100));
+        assert_eq!(set.side(seat), None);
     }
 
     /// Uses and sides round-trip their `FurniturePosition` numbers.

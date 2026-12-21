@@ -11,6 +11,8 @@
 //! `Dragon_Default_MT` for the first three and `Dragon_Flying_MT` for
 //! `FLMV`); the people, the wolf and the giant do not. A race without them
 //! takes the default type named for it (see [`RaceSpeeds::movement`]).
+//! `SPMV` (the sprint type, which the netch links) is not followed: the
+//! AI has no sprint movement type.
 //!
 //! # What a type holds
 //!
@@ -204,8 +206,12 @@ impl RaceSpeeds {
 
     /// The types `race` names, by field (`WKMV`, `RNMV`, `SWMV`, `FLMV`,
     /// `SNMV`), in [`LINKS`] order.
-    fn linked(&self, world: &World<'_>, race: GlobalFormId) -> [Option<&MoveType>; 5] {
-        let subs = subrecords(world, race);
+    fn linked(
+        &self,
+        world: &World<'_>,
+        race: GlobalFormId,
+        subs: &[([u8; 4], Vec<u8>)],
+    ) -> [Option<&MoveType>; 5] {
         let plugin = world.winner(race).unwrap_or(0);
         LINKS.map(|field| {
             let raw = subs
@@ -246,7 +252,7 @@ impl RaceSpeeds {
             .find(|(s, _)| s == b"EDID")
             .map(|(_, d)| cstr(d))
             .unwrap_or_default();
-        let [walk_t, run_t, swim_t, fly_t, sneak_t] = self.linked(world, race);
+        let [walk_t, run_t, swim_t, fly_t, sneak_t] = self.linked(world, race, &subs);
         let named;
         let (walk_type, run_type) = match (walk_t, run_t) {
             (None, None) => {
