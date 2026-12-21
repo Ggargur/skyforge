@@ -184,11 +184,11 @@ pub fn plugin() -> Vec<u8> {
         sub(b"DNAM", &dnam(QUEST_START_GAME_ENABLED)),
         sub(b"INDX", &indx(0, STAGE_START_UP)),
         // Entry 0: the script variable is set by its VMAD property, and an
-        // unknown function (IsSnowing) passes.
+        // unknown function (GetIsGhost) passes.
         sub(b"QSDT", &[LOG_COMPLETE_QUEST]),
         ctda(EQ, 1.0, 629, FILL_QUEST, 0),
         sub(b"CIS2", &zstr("::Ready_var")),
-        ctda(EQ, 0.0, 75, 0, 0),
+        ctda(EQ, 0.0, 237, 0, 0),
         sub(b"QSDT", &[LOG_FAIL_QUEST]),
         // Alias 0: the first living guard in the faction, also forced
         // into alias 9.
