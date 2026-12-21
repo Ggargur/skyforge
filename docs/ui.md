@@ -155,6 +155,36 @@ close the menu. After each choice the game sends the lists again; when the
 categories changed (a new effect or enchantment learned) it rebuilds them
 between `PreRebuildList` and `PostRebuildList`.
 
+**The slider, the name and the confirmations.** Enchanting a weapon shows
+the strength slider on the card, then every enchantment asks for the item's
+name (`CraftingMenu::show_slider`, `edit_name`, `Sub`):
+
+- `ShowSlider(max, min, current, snap)` shows the card's slider and gives it
+  the focus. Each change calls `CalculateCharge(value)`. The movie names a
+  callback for the answer, `SetChargeValues`, that the movie does not define,
+  so the game answers by sending the card again (`ICT_CRAFT_ENCHANTING` with
+  `sliderShown`, `usedCharge`, `totalCharges` and `effects`; the card's own
+  `onSliderChange` first writes the slider's value into the charges label,
+  which the game's card then replaces). Enter keeps it and Tab leaves it,
+  with `SliderClose(kept, value)`. The card's event carries no value, so the
+  menu reports the last one the slider sent.
+- `EditItemName(text, maxChars)` turns the card's name into an input field in
+  focus, with the text selected. Typed characters reach it as Ruffle text
+  input events (`Menu::text_input`), not as keys: the viewer passes the text
+  of a key press (`KeyEvent::text`) to the menu that wants it
+  (`UiLayer::wants_text`), before the key's meaning in the menu, so E is a
+  letter there. Backspace, Delete and the arrows are keys, which the menu
+  also sends to the field as text controls. Enter ends it with
+  `EndItemRename(use, name)` and Tab (Escape, as in the slider) without.
+- The movie listens to no `messageConfirm`: its `ConfirmMessage` frame has
+  no one to answer to. The game asks its confirmations through the message
+  box, as the skills menu does. `CraftingMenu::set_confirm_leave` makes Tab,
+  Escape and the exit button send `CraftingEvent::Leave` instead of closing.
+
+While the slider or the name box is up the lists are disabled by the movie and
+every key but E and Escape goes to it; a movie swapped in under it (the base
+game's replacing a mod's) answers both as left.
+
 **Why it "did not start".** The movie runs under Ruffle: its
 `DoInitAction` defines `CraftingMenu`, `_root.Menu` is one and `Initialize`
 runs. What showed only the placeholder layout was the host: nothing went
@@ -381,9 +411,8 @@ script-guard commit, from a fork ([Modded menus](#modded-menus)).
 ## Not done
 
 - The other menus (map, magic, skills, journal).
-- In the crafting menu: the 3D item preview (`ShowItem3D`), naming an
-  enchanted item (`EditItemName`), the power slider of weapon enchantments
-  (`ShowSlider`), and the confirmation boxes.
+- In the crafting menu: the 3D item preview (`ShowItem3D`,
+  `StartMouseRotation`), the smithing and constructible confirmations.
 - In books: pictures (`<img>`), and the mouse buttons the bar shows for
   turning pages (#164).
 - Button art for the activate prompt.

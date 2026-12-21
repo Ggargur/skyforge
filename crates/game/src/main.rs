@@ -1181,6 +1181,11 @@ impl ApplicationHandler for App {
                         code,
                         pressed: event.state == ElementState::Pressed,
                         repeat: event.repeat,
+                        text: event
+                            .text
+                            .as_ref()
+                            .and_then(|t| t.chars().next())
+                            .filter(|_| event.state == ElementState::Pressed),
                     });
                 }
             }

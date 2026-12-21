@@ -789,6 +789,23 @@ impl UiLayer {
         self.check_overruns();
     }
 
+    /// Whether typed characters go to a text field of the open menu (the
+    /// name of an enchanted item): the keys' letters then come through
+    /// [`UiLayer::text_input`], not [`UiLayer::key`].
+    pub fn wants_text(&mut self) -> bool {
+        !self.message_open() && self.crafting().is_some_and(|c| c.wants_text())
+    }
+
+    /// A typed character for the text field of the open menu.
+    pub fn text_input(&mut self, c: char) {
+        if self.wants_text()
+            && let Some(m) = self.crafting()
+        {
+            m.text_input(c);
+        }
+        self.check_overruns();
+    }
+
     pub fn mouse(&mut self, m: UiMouse) {
         if self.book_open() && !self.message_open() {
             return;
