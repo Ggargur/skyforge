@@ -7,7 +7,7 @@ use std::time::Duration;
 
 use ruffle_render::backend::ViewportDimensions;
 use ruffle_render::backend::null::NullRenderer;
-use sky_ui::{BookEvent, BookMenu, BookPages, Menu, UiAssets, UiKey, Value};
+use sky_ui::{BookClick, BookEvent, BookMenu, BookPages, Menu, UiAssets, UiKey, Value};
 use sky_vfs::Vfs;
 
 fn assets() -> Arc<UiAssets> {
@@ -195,6 +195,10 @@ fn the_bar_shows_take_or_steal_and_reads_the_keys() {
         bar.take_events(),
         [BookEvent::Turn(1), BookEvent::Take, BookEvent::Close]
     );
+    // The bar shows M1 and M2 for turning pages: M1 back, M2 forward.
+    bar.click(BookClick::Left);
+    bar.click(BookClick::Right);
+    assert_eq!(bar.take_events(), [BookEvent::Turn(-1), BookEvent::Turn(1)]);
     bar.set_take(None);
     assert_eq!(
         bar.menu_mut().get(&format!("{take}._visible")),
@@ -404,4 +408,23 @@ fn the_layer_draws_the_pictures_of_the_open_book() {
     assert_eq!(alpha(&left, x + w + 4, n, 0, n), 0);
     // The right page (3: none) has no picture.
     layer.close_book();
+}
+
+#[test]
+#[ignore = "needs SKYRIM_DATA"]
+fn the_mouse_buttons_turn_the_pages_of_an_open_book_only() {
+    let mut layer = sky_ui::UiLayer::new(assets(), None, (1280, 720), sky_ui::UiOptions::default());
+    // No book: no turn, and no event later.
+    assert!(!layer.book_click(BookClick::Right));
+    let html = format!("<p>{}</p>", long_text());
+    layer.open_book(&html, false, None).expect("opened");
+    assert!(layer.book_click(BookClick::Right));
+    assert!(layer.book_click(BookClick::Left));
+    assert_eq!(
+        layer.take_book_events(),
+        [BookEvent::Turn(1), BookEvent::Turn(-1)]
+    );
+    layer.close_book();
+    assert!(!layer.book_click(BookClick::Left));
+    assert!(layer.take_book_events().is_empty());
 }

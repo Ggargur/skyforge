@@ -52,7 +52,7 @@ pub mod translations;
 pub mod tween_menu;
 
 pub use assets::UiAssets;
-pub use book_menu::{BookEvent, BookMenu, BookPages};
+pub use book_menu::{BookClick, BookEvent, BookMenu, BookPages};
 pub use crafting_menu::{
     CardExtra, CraftingCategory, CraftingEvent, CraftingItem, CraftingKind, CraftingMenu,
     CraftingView, Requirement, Sub,

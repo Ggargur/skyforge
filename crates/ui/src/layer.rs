@@ -18,7 +18,7 @@ use std::time::{Duration, Instant};
 
 use ruffle_render::backend::RenderBackend;
 
-use crate::book_menu::{BookEvent, BookMenu, BookPages, PAGE_PIXELS};
+use crate::book_menu::{BookClick, BookEvent, BookMenu, BookPages, PAGE_PIXELS};
 use crate::crafting_menu::{CraftingEvent, CraftingMenu};
 use crate::dialogue_menu::{DialogueEvent, DialogueMenu};
 use crate::gpu::{UiCompositor, UiGpu, UiTexture};
@@ -531,6 +531,18 @@ impl UiLayer {
         if let Some(b) = self.book.as_mut() {
             b.item.close();
         }
+    }
+
+    /// A mouse button pressed over the book: M1 and M2 turn its pages
+    /// (the bar shows them). False when no book is open for it.
+    pub fn book_click(&mut self, button: BookClick) -> bool {
+        if !self.book_open() || self.message_open() {
+            return false;
+        }
+        if let Some(b) = self.book.as_mut() {
+            b.item.click(button);
+        }
+        true
     }
 
     /// What the player did in the book menu since the last take.

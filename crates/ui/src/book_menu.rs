@@ -78,6 +78,13 @@ pub enum BookEvent {
     Close,
 }
 
+/// A mouse button that turns the book's pages.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum BookClick {
+    Left,
+    Right,
+}
+
 /// The book menu's bottom bar (`bookmenu.swf`).
 pub struct BookMenu {
     menu: Menu,
@@ -202,6 +209,19 @@ impl BookMenu {
             _ => return,
         };
         self.events.push(event);
+    }
+
+    /// A mouse button while the book is open: the bar shows M1 and M2
+    /// for turning pages, the left button back and the right forward
+    /// (Skyrim's controls, as the players of the PC version give them).
+    /// TODO(unverified): the direction of each, from players' accounts.
+    pub fn click(&mut self, button: BookClick) {
+        if self.open {
+            self.events.push(BookEvent::Turn(match button {
+                BookClick::Left => -1,
+                BookClick::Right => 1,
+            }));
+        }
     }
 
     /// What the player did since the last take.
