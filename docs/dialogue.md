@@ -20,6 +20,15 @@ the mouse) pick a topic, Enter skips a line and Tab leaves with the goodbye. `--
 runs. A vendor's barter line (`ShowBarterMenu` in its fragment) opens the barter menu
 ([Items](items.md#barter)).
 
+The movie's own exit button ("Tab Exit", bottom right) shows with the topic list. Its `$Exit`
+label is translated like every `$` text of the movie ([UI](ui.md)), and the key art comes from
+the movie once the platform is set (`SetPlatform(0, false)`, keyboard and mouse). The movie has
+no click handler for it (any press chooses the selected topic), so the menu hit-tests the
+button itself: a press and release on it leaves, as Tab does. With the keyboard platform set
+the list starts with nothing selected; the menu selects the first topic so Enter keeps
+choosing it. A fade-out the movie never ends (it never calls `CloseMenu`) closes the menu after
+3 seconds (`TODO(unverified)`: the number; the vanilla fade lasts about half a second).
+
 ## Faces, turning, scripted lines
 
 - **Lip sync.** The `.lip` section of the FUZ file is parsed by `sky-audio` (`Lip`): a
@@ -112,11 +121,19 @@ Strict dialogue conditions now know `GetGold`, `GetEquipped`, `GetEquippedShout`
 `GetOffersServicesNow`, `IsActorAVictim` (an actor the player attacked first),
 `IsInFriendStateWithPlayer` (always false: nothing befriends the player yet),
 `GetVMScriptVariable` (a variable of the scripts on the reference), the speech functions above
-and `GetItemCount` (read from the inventories, which it was not). `IsGuard`, `IsTrespassing`
-and `GetCurrentTime` were already evaluated. Still unknown to the evaluator (a response behind
-them is not said): `GetMapMarkerVisible` (no map markers are modelled), `IsWeaponOut` and
-`IsSneaking` as the draw and the sneak state of an actor, `GetTrespassWarningLevel` and the
-others the real-data test prints.
+and `GetItemCount` (read from the inventories, which it was not). `IsGuard`, `IsTrespassing`,
+`IsWeaponOut`, `IsSneaking` and `GetCurrentTime` were already evaluated. Added since: `IsRaining`, `IsSnowing` and
+`IsPleasant` (the classification of the current weather, the flags of its `WTHR` `DATA`, as `Weather.GetClassification` reads them; unknown
+while no weather shows or it has no class flag), `GetHealthPercentage` (health over its maximum),
+`GetPCInFaction` (the player's membership, whoever the subject is) and `GetLocked` (a lock that
+is shut). Not verified: the original may read the weather the player stands under (indoors
+too) instead of the current one. Still unknown to the evaluator (a response behind
+them is not said), by the number of `INFO`s of the masters that use them: `GetTrespassWarningLevel`
+48 (no trespass warnings are modelled), `GetShouldAttack` 44, `GetInContainer` 39,
+`SpellHasKeyword` 37, `GetIsGhost` 33, `HasAssociationType` 31, `IsInFavorState` 26,
+`GetFriendHit` 24, `GetGroupMemberCount` 24, `GetIsFlying` 24, `IsScenePlaying` 23,
+`IsSmallBump` 22, `IsMoving` 18, `GetFactionRelation` 17, `GetMapMarkerVisible` 13 (no map
+markers are modelled), `GetQuestVariable` 12 and about twenty more with a handful each.
 
 ## Ambient lines
 
@@ -264,4 +281,5 @@ tags of at most 96 characters. The real-data test lists every tag the masters us
 an unknown one. Not verified: the capitalisation of `Alias.Cap` and the pronoun forms (the
 masters use each once).
 
-Not done: the menu translations (#219).
+The menu's `$` texts (`$Exit` and the rest of the movie) are translated by the UI's translation
+tables, not here.
