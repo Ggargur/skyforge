@@ -86,6 +86,7 @@ fn mare_door_outside(world: &World<'_>, setup: &sky_game::setup::CellSetup) -> V
 
 struct Town<S> {
     world: Arc<World<'static>>,
+    vfs: Arc<sky_vfs::Vfs>,
     ws: GlobalFormId,
     host: ScriptHost,
     stream: ExteriorStream,
@@ -152,6 +153,7 @@ impl<S: SceneSink> Town<S> {
         ai.attach(&mut host);
         Some(Town {
             world,
+            vfs: Arc::clone(&setup.vfs),
             scene: make(&setup.vfs),
             ws,
             host,
@@ -570,9 +572,68 @@ fn renders_the_market_with_live_npcs() {
 }
 
 /// Issue #105: the Whiterun stables' carriage driver sits on his cart's bench.
+/// Where the pelvis of `who` is drawn (world space, its graph's clips
+/// posed on the human skeleton and placed as the scene has it), and the
+/// names of the states its graph is in.
+fn drawn_pelvis<S>(town: &Town<S>, who: GlobalFormId) -> (Vec3, Vec<String>) {
+    use sky_hkx::AnimationContainer;
+    use sky_render::anim::{Layer, PoseScratch, Rig};
+    use sky_render::skin::Skeleton;
+    let read = |p: &str| town.vfs.read(p).ok().map(|b| b.to_vec());
+    let driver = &town.ai.driver;
+    let anim = driver.animator(who).expect("animator");
+    let project = anim.project();
+    let nif = Skeleton::from_nif_bytes(
+        &read("meshes/actors/character/character assets/skeleton.nif").expect("skeleton nif"),
+    )
+    .expect("nif");
+    let rig = Arc::new(
+        AnimationContainer::parse(&read(&project.rig_path()).expect("rig")).expect("rig hkx"),
+    );
+    let clips: Vec<(Arc<AnimationContainer>, f32, f32)> = anim
+        .clips()
+        .iter()
+        .map(|c| {
+            let path = project.animation_path(c.animation).expect("clip path");
+            let hkx = read(&path).unwrap_or_else(|| panic!("{path}"));
+            (
+                Arc::new(AnimationContainer::parse(&hkx).expect("clip")),
+                c.time,
+                c.weight,
+            )
+        })
+        .collect();
+    let first = Arc::clone(&clips.first().expect("a clip plays").0);
+    let rig = Rig::new(&nif, rig, first, "pelvis").expect("rig binds");
+    let layers: Vec<Layer<'_>> = clips
+        .iter()
+        .map(|(c, t, w)| Layer {
+            clip: c,
+            time: *t,
+            weight: *w,
+            bones: None,
+        })
+        .collect();
+    let mut world = Vec::new();
+    rig.blend(&nif, &layers, &mut PoseScratch::default(), &mut world);
+    let key = sky_game::adapt::actor_key(who);
+    let m = driver
+        .motions()
+        .find(|(k, ..)| *k == key)
+        .map(|(_, m, _)| m)
+        .expect("motion");
+    let at = nif.index["npc pelvis [pelv]"];
+    (
+        m.transform_point3(world[at].transform_point3(Vec3::ZERO)),
+        anim.states(),
+    )
+}
+
 /// The cart stands on the ground with its driver's marker 132 up on the
-/// bench; the sit clips hold the body 34 above the root, so the root goes
-/// 98 above the cart. Renders him from the side and in front, to look at.
+/// bench; his idle (`carttraveldriveridle`) already holds the pelvis 134
+/// above the root, so the root stays on the cart's floor and his drawn
+/// pelvis lands on the marker (issue #108 put the root 98 up, the body
+/// 100 in the air). Renders him from the side and in front, to look at.
 #[test]
 #[ignore = "needs a GPU and SKYRIM_DATA"]
 fn the_carriage_driver_sits_on_his_bench() {
@@ -634,8 +695,22 @@ fn the_carriage_driver_sits_on_his_bench() {
         "{} on the cart at {at:.0?}: feet {feet:.0?}, {rise:.1} above it",
         edid(&town.world, driver)
     );
-    let want = 132.35 * scale - 34.0;
-    assert!((rise - want).abs() < 0.5, "{rise} not {want}");
+    // The root stays on the cart's floor, the pelvis the clip draws lands
+    // on the bench's marker (within the few units a seated pelvis rides
+    // above its seat: a chair's does 5).
+    let marker = at.z + 132.35 * scale;
+    let (pelvis, states) = drawn_pelvis(&town, driver);
+    let above = pelvis.z - marker;
+    eprintln!("pelvis {pelvis:.1}, {above:.1} above the marker, states {states:?}");
+    assert!(
+        states.iter().any(|s| s == "CartTravelDriverIdle"),
+        "{states:?}"
+    );
+    assert!(rise.abs() < 8.0, "root {rise} above the cart's floor");
+    assert!(
+        (-2.0..8.0).contains(&above),
+        "pelvis {above} above the marker"
+    );
 
     let gpu = pollster::block_on(Gpu::new(wgpu::Instance::default(), None)).expect("gpu");
     let mut renderer = Renderer::new(&gpu, Offscreen::FORMAT, ShadingSpace::Gamma);

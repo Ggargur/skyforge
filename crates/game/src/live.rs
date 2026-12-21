@@ -252,6 +252,9 @@ pub struct AiAssets {
     pub projects: ProjectSource,
     /// The killmoves' paired clips ([`crate::combat::Combat::set_pairings`]).
     pub pairings: Option<crate::combat::killmove::Pairings>,
+    /// How high the furniture clips hold the pelvis
+    /// ([`AiDriver::set_pelvis_heights`]).
+    pub pelvis: Option<crate::pelvis::PelvisHeights>,
 }
 
 impl AiAssets {
@@ -265,6 +268,7 @@ impl AiAssets {
                 Arc::clone(&projects),
             )),
             projects,
+            pelvis: Some(crate::pelvis::PelvisHeights::from_vfs(Arc::clone(&vfs))),
         }
     }
 
@@ -279,6 +283,10 @@ impl AiAssets {
                 .as_ref()
                 .and_then(|r| r.animation.as_ref())
                 .and_then(|anim| (self.projects)(&anim.project));
+            // Its skeleton is read here, not on the frame that seats it.
+            if let (Some(heights), Some(p)) = (&self.pelvis, &actor.project) {
+                heights.warm(p);
+            }
         }
     }
 }
@@ -650,6 +658,7 @@ impl LiveAi {
         let graph = std::sync::Mutex::new(SpaceGraph::new());
         let combat = crate::combat::CombatConfig::from_world(&world);
         let pairings = assets.as_ref().and_then(|a| a.pairings.clone());
+        let pelvis = assets.as_ref().and_then(|a| a.pelvis.clone());
         let projects = assets.as_ref().map(|a| a.projects.clone());
         let mut live = LiveAi::new(
             cfg,
@@ -678,6 +687,7 @@ impl LiveAi {
         if let Some(p) = pairings {
             live.driver.combat.set_pairings(p);
         }
+        live.driver.set_pelvis_heights(pelvis);
         live.projects = projects;
         Ok(live)
     }

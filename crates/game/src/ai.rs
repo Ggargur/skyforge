@@ -1000,6 +1000,10 @@ pub struct AiDriver {
     anim_events: Vec<(Option<GlobalFormId>, String)>,
     /// The actors that fly ([`crate::flight`]).
     flights: crate::flight::Flights,
+    /// How high the furniture clips hold the pelvis, to put the root of
+    /// whoever uses a seat or bed where its clip puts the body on the
+    /// marker ([`crate::pelvis`]); without it the standard heights stand.
+    pelvis: Option<crate::pelvis::PelvisHeights>,
 }
 
 /// A project's events for the runtime, made once per project.
@@ -1038,7 +1042,15 @@ impl AiDriver {
             graph_events: HashMap::new(),
             anim_events: Vec::new(),
             flights: crate::flight::Flights::default(),
+            pelvis: None,
         }
+    }
+
+    /// Measures the clips of seated and lying actors with `heights`, so
+    /// that their roots go where the clips put the body on the marker
+    /// ([`sky_ai::furniture::FurnitureSet::hold_height`]).
+    pub fn set_pelvis_heights(&mut self, heights: Option<crate::pelvis::PelvisHeights>) {
+        self.pelvis = heights;
     }
 
     /// Plays the player through `graph` (its third-person body), or not.
@@ -1697,6 +1709,7 @@ impl AiDriver {
         let mut landed = Vec::new();
         let mut shoves = Vec::new();
         let mut paces = Vec::new();
+        let mut holds = Vec::new();
         for (i, a) in self.ai.actors().iter().enumerate() {
             let Some(anim) = self.animators.get_mut(&a.reference) else {
                 continue;
@@ -1744,6 +1757,18 @@ impl AiDriver {
             // move at; the clips' own pace then moves it
             // ([`Animator::pace`]).
             anim.advance(a.feet(), a.yaw(), a.drive_speed(), a.pose(), dt, due);
+            // The clip that holds it on its seat or bed puts the body at
+            // some height above the root: the root goes where that puts
+            // the body on the marker.
+            if due
+                && let (Some(heights), Some(seat), Some((kind, ..))) =
+                    (self.pelvis.as_ref(), a.using(), a.pose())
+                && let Some(clip) = anim.new_hold_clip()
+                && let Some(pelvis) = heights.height(anim.project(), clip)
+            {
+                let scale = self.scales.get(&a.reference).copied().unwrap_or(1.0);
+                holds.push((seat, kind.held_height(pelvis) * scale));
+            }
             if due {
                 paces.push((a.reference, anim.pace()));
             }
@@ -1785,6 +1810,9 @@ impl AiDriver {
         }
         for (r, h) in held {
             self.ai.hold(r, h);
+        }
+        for (seat, height) in holds {
+            self.ai.furniture.hold_height(seat, height);
         }
         for (r, delta) in shoves {
             self.ai.shove(r, delta);

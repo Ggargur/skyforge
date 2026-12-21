@@ -200,6 +200,9 @@ pub const INSTANT_REACH: f32 = 4.0;
 /// How long after an enter or exit event a clip with root motion may
 /// start and still be the one that places the actor (seconds).
 pub const ROOT_FIND: f32 = 0.5;
+/// The weight one clip must have of the pose held to be the one that
+/// holds it ([`Animator::new_hold_clip`]).
+pub const HOLD_WEIGHT: f32 = 0.9;
 /// Longest an enter clip holds the actor (seconds).
 pub const ENTER_TIMEOUT: f32 = 10.0;
 /// Below this pace (units/s) the clips of an actor that is walking are
@@ -389,6 +392,9 @@ pub struct Animator {
     last: Option<(Vec3, f32)>,
     /// Feet and yaw while it last held a pose.
     posed_at: Option<(Vec3, f32)>,
+    /// The animation of the pose clip the AI was last told of
+    /// ([`Animator::new_hold_clip`]); forgotten with the pose.
+    told_clip: Option<u32>,
     /// Getting up from furniture (see [`Animator::busy`]).
     exit: Option<Exit>,
     /// Seconds since the exit ended while the graph still fades out of
@@ -476,6 +482,7 @@ impl Animator {
             next_events: None,
             last: None,
             posed_at: None,
+            told_clip: None,
             exit: None,
             settle: None,
             unsent: None,
@@ -741,6 +748,7 @@ impl Animator {
                 None => None,
             };
             self.pose = pose;
+            self.told_clip = None;
             if let Some((enter, _)) = self.pose_events() {
                 // Already on the marker: into the pose at once.
                 let instant = (first || moved.length() < INSTANT_REACH)
@@ -1174,6 +1182,34 @@ impl Animator {
         };
         self.gait.retain(|(x, _)| Some(*x) != other);
         self.owe(now);
+    }
+
+    /// The animation that holds the actor in its furniture pose (a seat or
+    /// a bed), when it is a new one since the last call: the actor is not
+    /// getting on or off, and one clip plays almost alone. The AI measures
+    /// it to put the root where the clip puts the body on the marker
+    /// ([`sky_ai::furniture::FurnitureSet::hold_height`]).
+    pub fn new_hold_clip(&mut self) -> Option<u32> {
+        if !self
+            .pose
+            .is_some_and(|(k, ..)| matches!(k, MarkerUse::Sit | MarkerUse::Sleep))
+            || self.busy()
+        {
+            return None;
+        }
+        let first = self.instance.clips().first()?.animation;
+        let weight: f32 = self
+            .instance
+            .clips()
+            .iter()
+            .filter(|c| c.animation == first)
+            .map(|c| c.weight)
+            .sum();
+        if weight < HOLD_WEIGHT || self.told_clip == Some(first) {
+            return None;
+        }
+        self.told_clip = Some(first);
+        Some(first)
     }
 
     /// The clips the graph plays, heaviest first.

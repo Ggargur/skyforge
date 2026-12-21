@@ -75,10 +75,26 @@ A package that names its furniture (a bed as its target, a cot as its place)
 uses it wherever it stands. A `Sit` package naming a cot lies on it: the
 Temple of Kynareth's wounded rest that way.
 
-The actor's root rises only by however far the marker stands above the
-standard height for its use (sit 34, sleep 37.1), so users of bar stools and
-cart benches sit on them and nobody floats. The standard heights come from a
-census of vanilla markers and are unverified against the original.
+**Where the root goes.** Each furniture clip holds the body at some height
+above the root, so the root rises only by however far the marker stands above
+the height of the clip the graph plays. Before the clip is known that is the
+standard height for the use (sit 34, sleep 37.1, a census of vanilla markers).
+Once the actor holds the pose the driver measures the clip: the pelvis bone of
+the Havok skeleton, posed by the clip and composed up to the root
+(`sky-game::pelvis`, cached per clip, the skeletons read when the cell's AI is
+read). The clip holds the seat `pelvis - 5` above the root for a seat and
+`pelvis - 16` for a bed (the standard chair and bed clips hold the pelvis 5 and
+16 above their markers); the marker's root is then `max(0, marker height - held)`
+above the floor (`FurnitureSet::hold_height`). The carriage driver's idle
+(`carttraveldriveridle`, pelvis 134 above the root, the cart's bench marker 132
+above the cart) needs no lift, so he sits on his bench; before this the standard
+height put him 98 up, 100 above it. The bar stool's own clip (54.7, marker 49.4)
+likewise needs none (its user stood 15 up), while a chair clip on a higher
+marker (a child's, or an actor whose graph has no stool clip) is lifted by the
+difference. An actor's scale scales the height. The learned height stays with
+the marker until its cell is read again; the player's seat still uses the
+standard height. The 5 and 16 and the rule itself are measured on the vanilla
+clips and unverified against the original (#105).
 
 **The animation comes from the idle tree** (`IDLE` records under
 `ActionActivate`), not from a table (#140). Its conditions test:

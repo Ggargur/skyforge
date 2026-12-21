@@ -366,6 +366,58 @@ fn furniture_poses_send_enter_and_exit() {
     );
 }
 
+/// The clip that holds the pose is told to the AI once, when it is the
+/// one clip playing and the actor is not getting off; a new pose tells it
+/// again, standing or a lean marker never does. (An enter clip that moves
+/// the root keeps the actor busy and is not told either, see
+/// `enter_and_exit_clips_place_the_actor_by_their_root_motion`.)
+#[test]
+fn the_clip_that_holds_the_pose_is_told_once() {
+    let chair = Some((MarkerUse::Sit, Side::Front, false));
+    let mut a = Animator::new(project(), 0.0);
+    assert_eq!(a.new_hold_clip(), None, "standing");
+    a.update(Vec3::X * -40.0, 0.0, 0.0, None, DT);
+    a.update(Vec3::ZERO, 0.0, 0.0, chair, DT);
+    assert_eq!(top(&a), ENTER);
+    sit_through_the_enter(&mut a, chair);
+    assert_eq!(a.new_hold_clip(), Some(SIT));
+    assert_eq!(a.new_hold_clip(), None, "told");
+    a.update(Vec3::ZERO, 0.0, 0.0, chair, DT);
+    assert_eq!(a.new_hold_clip(), None, "told");
+    // Getting up, and sitting down again: told again.
+    a.update(Vec3::ZERO, 0.0, 0.0, None, DT);
+    assert_eq!(a.new_hold_clip(), None, "getting up");
+    while a.busy() {
+        a.update(Vec3::ZERO, 0.0, 0.0, None, DT);
+    }
+    for _ in 0..12 {
+        a.update(Vec3::ZERO, 0.0, 0.0, None, DT);
+    }
+    a.update(Vec3::X * -40.0, 0.0, 0.0, None, DT);
+    a.update(Vec3::ZERO, 0.0, 0.0, chair, DT);
+    sit_through_the_enter(&mut a, chair);
+    assert_eq!(a.new_hold_clip(), Some(SIT));
+    // Its enter clip moves the root: nothing is told until it is over.
+    let mut c = Animator::new(project_with_root_motion(), 0.0);
+    c.update(Vec3::X * -40.0, 0.0, 0.0, None, DT);
+    c.update(Vec3::ZERO, 0.0, 0.0, chair, DT);
+    assert!(c.busy());
+    assert_eq!(c.new_hold_clip(), None, "getting on");
+    sit_through_the_enter(&mut c, chair);
+    c.update(Vec3::ZERO, 0.0, 0.0, chair, DT);
+    assert_eq!(c.new_hold_clip(), Some(SIT));
+    // A lean marker holds no seat.
+    let mut b = Animator::new(project(), 0.0);
+    b.update(
+        Vec3::ZERO,
+        0.0,
+        0.0,
+        Some((MarkerUse::Lean, Side::Front, false)),
+        DT,
+    );
+    assert_eq!(b.new_hold_clip(), None);
+}
+
 /// Issue #140: the idle tree's events for the marker replace the table:
 /// a counter lean marker (a "sit" marker) leans on the counter instead of
 /// sitting down on nothing, and gets up with the counter's exit.
