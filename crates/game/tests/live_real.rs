@@ -590,7 +590,7 @@ fn drawn_pelvis<S>(town: &Town<S>, who: GlobalFormId) -> (Vec3, Vec<String>) {
     let rig = Arc::new(
         AnimationContainer::parse(&read(&project.rig_path()).expect("rig")).expect("rig hkx"),
     );
-    let clips: Vec<(Arc<AnimationContainer>, f32, f32)> = anim
+    let clips: Vec<(Arc<AnimationContainer>, f32, f32, f32)> = anim
         .clips()
         .iter()
         .map(|c| {
@@ -600,6 +600,7 @@ fn drawn_pelvis<S>(town: &Town<S>, who: GlobalFormId) -> (Vec3, Vec<String>) {
                 Arc::new(AnimationContainer::parse(&hkx).expect("clip")),
                 c.time,
                 c.weight,
+                c.raw_weight,
             )
         })
         .collect();
@@ -607,10 +608,11 @@ fn drawn_pelvis<S>(town: &Town<S>, who: GlobalFormId) -> (Vec3, Vec<String>) {
     let rig = Rig::new(&nif, rig, first, "pelvis").expect("rig binds");
     let layers: Vec<Layer<'_>> = clips
         .iter()
-        .map(|(c, t, w)| Layer {
+        .map(|(c, t, w, r)| Layer {
             clip: c,
             time: *t,
             weight: *w,
+            raw_weight: *r,
             bones: None,
         })
         .collect();
