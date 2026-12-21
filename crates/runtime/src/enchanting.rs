@@ -93,6 +93,20 @@ pub const KW_DISALLOW_ENCHANTING: u32 = 0x000C_27BD;
 /// The soul multipliers of apparel, petty to grand.
 pub const SOUL_MULT: [f32; 5] = [1.0 / 12.0, 1.0 / 6.0, 1.0 / 3.0, 2.0 / 3.0, 1.0];
 
+/// The most characters of the name the player gives an enchanted item.
+/// TODO(unverified): vanilla's limit; the name box of the movie takes
+/// what the game sets as `maxChars`.
+pub const MAX_NAME_CHARS: usize = 64;
+
+/// The name the player typed, as it is kept: no control characters
+/// (a new line would break the card and the lists), spaces trimmed at
+/// both ends, at most [`MAX_NAME_CHARS`] characters. Empty means the
+/// base item's name.
+pub fn clean_name(name: &str) -> String {
+    let kept: String = name.chars().filter(|c| !c.is_control()).collect();
+    kept.trim().chars().take(MAX_NAME_CHARS).collect()
+}
+
 /// The skill multiplier of enchantment magnitudes.
 pub fn skill_mult(skill: f32) -> f32 {
     let s = skill / 100.0;
@@ -137,6 +151,19 @@ pub struct EnchantPlan {
     pub charge: u32,
     pub cost: f32,
     pub uses: u32,
+    /// A weapon's slider: the magnitude of its strongest effect at the
+    /// least and at the most (the power asked for), `None` when no effect
+    /// has a magnitude to choose. See [`slider_power`].
+    pub slider: Option<(u32, u32)>,
+}
+
+/// The power (0 to 1, as [`crate::Runtime::enchant_plan`] takes it) for a slider
+/// at `value` of `max`: the strongest effect then has magnitude `value`.
+pub fn slider_power(value: u32, max: u32) -> f32 {
+    if max == 0 {
+        return 1.0;
+    }
+    (value.min(max) as f32 / max as f32).clamp(0.0, 1.0)
 }
 
 impl State {
@@ -340,6 +367,7 @@ impl State {
         };
         let mut effects = Vec::new();
         let mut cost = 0.0;
+        let mut top = 0.0_f32;
         for &e in enchantments {
             let Some(m) = self.magic_item(e) else {
                 return Err(EnchantBlock::Enchantments);
@@ -351,7 +379,11 @@ impl State {
                 } else {
                     (x.magnitude * soul_mult * mult * perk).floor().max(0.0)
                 };
-                let magnitude = if weapon && x.def.flags & MGEF_NO_MAGNITUDE == 0 {
+                let scales = weapon && x.def.flags & MGEF_NO_MAGNITUDE == 0;
+                if scales {
+                    top = top.max(max);
+                }
+                let magnitude = if scales {
                     (max * share).round().clamp(1.0_f32.min(max), max)
                 } else {
                     max
@@ -391,12 +423,15 @@ impl State {
         } else {
             (0, 0)
         };
+        // The slider runs over the strongest effect's magnitude, from 1.
+        let slider = (top >= 1.0).then(|| (1, top.min(u32::MAX as f32) as u32));
         Ok(EnchantPlan {
             weapon,
             effects,
             charge,
             cost,
             uses,
+            slider,
         })
     }
 
@@ -474,7 +509,7 @@ impl State {
                 base: item,
                 enchantment: ench,
                 charge: plan.charge,
-                name: name.chars().take(256).collect(),
+                name: clean_name(name),
                 value: base_value.saturating_add(worth.clamp(0.0, 1e9) as i32),
             },
         );

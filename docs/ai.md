@@ -198,14 +198,50 @@ long as the graph plays their clips: the flier waits for `ST_Flight` and
 `MoveDirZ`, and takes no walking events (see
 [Actors](actors.md#flying)).
 
-A flight is kept only for the session: nothing is saved, an actor that loads
-in the air falls and walks (near the player; a far kinematic actor keeps
-its place in the air), and the flights are dropped with their actors
-(unloaded cells, a save loading). No package, combat or script starts a
-flight yet; the viewer's `--fly-actor` does (#254): `skyforge-viewer --data "$SKYRIM_DATA" --cell aaaMarkers --fly --pos 4003 -300 2300 --look 90 5 --fly-actor 10fe97` shows the dragon that stands in the test cell `aaaMarkers` taking off and circling (most placed dragons start disabled and are not run until a quest enables them).
+### Who flies
+
+A flight has a source (`sky_ai::flight::Source`): the viewer's `--fly-actor`
+(manual: nothing else changes it), the actor's package, or its fight.
+
+**Packages.** A flying actor's package is still chosen every evaluation
+(`AiActor::flight_wish`); its body is not ticked. The dragon packages of
+`Skyrim.esm` are `Orbit`, `Hover` and a `Sit` at a perch (the
+`DefaultDragonOrbitAndPerchTemplate` cycles orbit, wait, sit). An `Orbit`
+circles the package's place (at 1800 units above it, in its radius), a
+`Hover` hangs 900 above it, and a package on foot (travel, wait, sandbox)
+brings a dragon in the air down where it is. A `Sit` (or an idle marker)
+lands it at the place the package names; on the ground the AI walks it to
+the marker. The graph's perch events (`FlyStopPerch`) are not used.
+
+**Fights.** An actor that flies and has a foe flies a fight
+(`sky_ai::dragon::Brain`), by its combat style's flight data (`CSFL`: hover
+chance, dive bomb chance, ground attack chance, hover time, ground attack
+time, perch attack chance and time, flying attack chance). It circles its
+foe 1100 units above it; every 5 to 10 seconds it picks, weighted by the
+three chances, to hover 1500 from it (for `hover time` of 2 to 12 s), to dive
+at it, or to land 1200 from it and fight on foot (the combat then has it: it
+walks up and bites) for `ground attack time` of 8 to 40 s, then takes off
+again. A dragon that meets its foe on the ground fights on foot with the
+chance of `ground attack chance`, else takes off. From the air it breathes
+or shouts at a foe within 0.5 radians of its heading, by `flying attack
+chance`, and does nothing else (no melee). A foe gone (dead, out of reach),
+it comes down where it is. A flier keeps its target to three times the
+distance a walker does (its circles pass the walker's 4096).
+
+**Death and falls.** A flier that dies or is thrown down in the air leaves its
+flight; its corpse's ragdoll gets the velocity it flew at, so the dragon
+crashes forward instead of dropping straight down.
+
+**Saves.** A flight is saved (`FLYR`, [Saves](saves.md)): a load flies the
+actor on from where it is. The fight's brain is not: it picks again.
+
+The viewer's `--fly-actor` still starts a manual circle: `skyforge-viewer --data "$SKYRIM_DATA" --cell aaaMarkers --fly --pos 4003 -300 2300 --look 90 5 --fly-actor 10fe97` shows the dragon that stands in the test cell `aaaMarkers` taking off and circling (most placed dragons start disabled and are not run until a quest enables them).
 
 Unverified: the climb rate, glide angle, approach distance and the choice of
-events beyond the graph's own (the numbers have no public source).
+events beyond the graph's own (the numbers have no public source); and of the
+fight, every distance and time above, that the three chances are weights of one
+pick, and the 0 to 1 `CSFL` times as shares of a range of seconds. The fields'
+names and meanings are the CK wiki's.
 
 ## AI in the viewer
 
@@ -261,9 +297,11 @@ In the viewer the AI costs 0.1 to 0.3 ms a frame.
 
 ## Not done
 
-Dragons that decide to fly (their combat, perches and shouts while hovering,
-`FlyStopPerch` landings, the crash and forceful landings), packages that
-lock doors at their start or end, hours (shops closing,
+Dragons: perch attacks (`perch attack chance` lands it on a perch to
+fight; no perch is looked for), `FlyStopPerch` landings, the crash and
+forceful landings (the dead dragon falls as a ragdoll, it does not play the
+crash clip), the `FlightGrab` and `Patrol` procedures in the air, a vertical
+take-off; packages that lock doors at their start or end, hours (shops closing,
 trespass at night), and NPCs that honour who owns a bed or a chair. Door
 swinging is in [Load doors](load-doors.md#door-swing) and the player's side
 of ownership in [Items](items.md#theft). Furniture and navigation follow-ups

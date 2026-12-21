@@ -101,8 +101,8 @@ fn the_start_up_stage_uses_the_first_passing_log_entry() {
     assert!(!t.contains(&"fills entry 1".to_owned()), "{t:?}");
     let s = rt.quest(gid(FILL_QUEST)).expect("quest");
     assert!(s.completed && !s.failed);
-    // IsSnowing is not evaluated: it passed and was counted.
-    assert_eq!(rt.unknown_condition_functions().get("IsSnowing"), Some(&1));
+    // GetIsGhost is not evaluated: it passed and was counted.
+    assert_eq!(rt.unknown_condition_functions().get("GetIsGhost"), Some(&1));
 }
 
 #[test]

@@ -16,7 +16,7 @@ use ruffle_core::backend::navigator::{
 use ruffle_core::config::Letterbox;
 use ruffle_core::context::UpdateContext;
 use ruffle_core::events::{
-    KeyDescriptor, KeyLocation, LogicalKey, MouseButton, NamedKey, PhysicalKey,
+    KeyDescriptor, KeyLocation, LogicalKey, MouseButton, NamedKey, PhysicalKey, TextControlCode,
 };
 use ruffle_core::external::{ExternalInterfaceProvider, FsCommandProvider};
 use ruffle_core::indexmap::IndexMap;
@@ -198,6 +198,10 @@ pub enum UiKey {
     Down,
     Left,
     Right,
+    /// Edits the text field in focus (naming an item); nothing else uses
+    /// them.
+    Backspace,
+    Delete,
     /// A letter key, `'a'..='z'`.
     Letter(char),
 }
@@ -222,6 +226,11 @@ impl UiKey {
                 PhysicalKey::ArrowRight,
                 LogicalKey::Named(NamedKey::ArrowRight),
             ),
+            UiKey::Backspace => (
+                PhysicalKey::Backspace,
+                LogicalKey::Named(NamedKey::Backspace),
+            ),
+            UiKey::Delete => (PhysicalKey::Delete, LogicalKey::Named(NamedKey::Delete)),
             UiKey::Letter(c) => (letter_key(c), LogicalKey::Character(c)),
         };
         KeyDescriptor {
@@ -713,6 +722,12 @@ impl Menu {
     /// Window position of the centre of the clip at `path` (its bounds
     /// in `_root` space, mapped through the visible rectangle).
     pub fn clip_center(&mut self, path: &str) -> Option<(f64, f64)> {
+        let (x0, y0, x1, y1) = self.clip_rect(path)?;
+        Some(((x0 + x1) / 2.0, (y0 + y1) / 2.0))
+    }
+
+    /// Window rectangle (left, top, right, bottom) of the clip at `path`.
+    pub fn clip_rect(&mut self, path: &str) -> Option<(f64, f64, f64, f64)> {
         let Value::Object(b) = self
             .run(|p| p.call_internal_interface(bridge::BOUNDS, [Value::String(path.to_string())]))
         else {
@@ -722,12 +737,13 @@ impl Menu {
             Some(Value::Number(n)) if n.is_finite() => Some(*n),
             _ => None,
         };
-        let x = (get("xMin")? + get("xMax")?) / 2.0;
-        let y = (get("yMin")? + get("yMax")?) / 2.0;
         let (vx, vy, vw, vh) = self.visible;
+        let (sx, sy) = (f64::from(self.size.0) / vw, f64::from(self.size.1) / vh);
         Some((
-            (x - vx) * f64::from(self.size.0) / vw,
-            (y - vy) * f64::from(self.size.1) / vh,
+            (get("xMin")? - vx) * sx,
+            (get("yMin")? - vy) * sy,
+            (get("xMax")? - vx) * sx,
+            (get("yMax")? - vy) * sy,
         ))
     }
 
@@ -973,6 +989,16 @@ impl Menu {
     }
 
     pub fn key(&mut self, key: UiKey, down: bool) {
+        // The keys that move or cut in a text field in focus go to it as
+        // text controls, as a desktop player sends them (none is in focus
+        // outside a text entry: they do nothing).
+        let control = match key {
+            UiKey::Backspace => Some(TextControlCode::Backspace),
+            UiKey::Delete => Some(TextControlCode::Delete),
+            UiKey::Left => Some(TextControlCode::MoveLeft),
+            UiKey::Right => Some(TextControlCode::MoveRight),
+            _ => None,
+        };
         let key = key.descriptor();
         let event = if down {
             PlayerEvent::KeyDown { key }
@@ -980,6 +1006,17 @@ impl Menu {
             PlayerEvent::KeyUp { key }
         };
         self.run(|p| p.handle_event(event));
+        if let (true, Some(code)) = (down, control) {
+            self.run(|p| p.handle_event(PlayerEvent::TextControl { code }));
+        }
+    }
+
+    /// A typed character, for the text field in focus (a key's letter as
+    /// the keyboard layout gives it, not [`UiKey`]).
+    pub fn text_input(&mut self, c: char) {
+        if !c.is_control() {
+            self.run(|p| p.handle_event(PlayerEvent::TextInput { codepoint: c }));
+        }
     }
 
     pub fn mouse(&mut self, m: UiMouse) {

@@ -1187,6 +1187,23 @@ fn world_state() -> sky_save::WorldState {
             caster: gid(BOSS),
             left: 31.5,
         }],
+        flights: vec![sky_ai::FlightMemory {
+            reference: gid(BOSS),
+            state: sky_ai::FlierState {
+                yaw: 1.25,
+                pitch: 0.1,
+                speed: 1800.0,
+                phase: sky_ai::Phase::Flying,
+                time: 4.5,
+                turning: -0.25,
+            },
+            order: sky_ai::flight::Order::Circle {
+                centre: Vec3::new(100.0, 200.0, 3000.0),
+                radius: 2200.0,
+                clockwise: true,
+            },
+            source: sky_ai::flight::Source::Combat,
+        }],
     }
 }
 
@@ -1265,6 +1282,73 @@ fn hostile_game_state_is_refused() {
             .map(|n| sky_save::SummonState {
                 creature: GlobalFormId::new(sky_runtime::CREATED_PLUGIN, 0x100 + n),
                 ..s
+            })
+            .collect();
+    });
+}
+
+/// Flights: a phase, speed or time that is not one a flier has, a place
+/// that is not finite, an actor flying twice, too many flights.
+#[test]
+fn a_hostile_flight_is_refused() {
+    let order = world();
+    let corrupt = |f: &dyn Fn(&mut sky_save::WorldState)| {
+        let mut w = world_state();
+        f(&mut w);
+        let save = SaveGame {
+            world: w,
+            ..Default::default()
+        };
+        let bytes = sky_save::write(&save, order.load_order());
+        assert!(
+            sky_save::read(&bytes, order.load_order()).is_err(),
+            "a hostile flight was taken"
+        );
+    };
+    corrupt(&|w| w.flights[0].state.speed = f32::NAN);
+    corrupt(&|w| w.flights[0].state.speed = -1.0);
+    corrupt(&|w| w.flights[0].state.speed = 1.0e9);
+    corrupt(&|w| w.flights[0].state.time = 1.0e9);
+    corrupt(&|w| w.flights[0].state.yaw = f32::INFINITY);
+    corrupt(&|w| {
+        w.flights[0].order = sky_ai::flight::Order::Hover {
+            at: glam::Vec3::new(f32::NAN, 0.0, 0.0),
+        }
+    });
+    corrupt(&|w| {
+        w.flights[0].order = sky_ai::flight::Order::FlyTo {
+            goal: glam::Vec3::new(1.0e12, 0.0, 0.0),
+        }
+    });
+    corrupt(&|w| {
+        w.flights[0].order = sky_ai::flight::Order::Circle {
+            centre: glam::Vec3::ZERO,
+            radius: -5.0,
+            clockwise: false,
+        }
+    });
+    corrupt(&|w| {
+        w.flights[0].order = sky_ai::flight::Order::Land {
+            at: glam::Vec3::ZERO,
+            heading: 1.0e9,
+        }
+    });
+    corrupt(&|w| {
+        w.flights[0].order = sky_ai::flight::Order::Land {
+            at: glam::Vec3::ZERO,
+            heading: f32::NAN,
+        }
+    });
+    corrupt(&|w| {
+        let f = w.flights[0];
+        w.flights.push(f);
+    });
+    corrupt(&|w| {
+        let f = w.flights[0];
+        w.flights = (0..=sky_ai::flight::MAX_FLIGHTS as u32)
+            .map(|n| sky_ai::FlightMemory {
+                reference: gid(0x1000 + n),
+                ..f
             })
             .collect();
     });

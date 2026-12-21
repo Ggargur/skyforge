@@ -23,6 +23,11 @@ use crate::menu::{Menu, UiCall, UiKey, UiMouse, Value};
 
 const ROOT: &str = "_root.DialogueMenu_mc";
 
+/// The longest the fade-out may take before the menu closes without the
+/// movie's word (its own fade lasts about half a second; a mod's movie
+/// that never calls `CloseMenu` would leave the conversation open).
+const FADE_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(3);
+
 /// One line of the player's topic list.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DialogueTopic {
@@ -48,12 +53,16 @@ pub struct DialogueMenu {
     open: bool,
     /// The fade-out runs; the menu closes when the movie says so.
     closing: bool,
+    /// How long the fade-out has run.
+    closing_for: std::time::Duration,
     speaker: String,
     topics: Vec<DialogueTopic>,
     /// Whether the list is up (hidden while the speaker answers).
     list_shown: bool,
     events: Vec<DialogueEvent>,
     initialized: bool,
+    /// The mouse went down on the exit button.
+    exit_pressed: bool,
     drawn: Option<std::time::Instant>,
 }
 
@@ -63,11 +72,13 @@ impl DialogueMenu {
             menu,
             open: false,
             closing: false,
+            closing_for: std::time::Duration::ZERO,
             speaker: String::new(),
             topics: Vec::new(),
             list_shown: false,
             events: Vec::new(),
             initialized: false,
+            exit_pressed: false,
             drawn: None,
         }
     }
@@ -99,25 +110,31 @@ impl DialogueMenu {
     pub fn open(&mut self, speaker: &str) {
         if !self.initialized {
             self.call("InitExtensions", &[]);
+            self.call("SetPlatform", &[Value::Number(0.0), false.into()]);
             self.initialized = true;
         }
         self.open = true;
         self.speaker = speaker.to_string();
         self.closing = false;
+        self.closing_for = std::time::Duration::ZERO;
         self.drawn = None;
+        self.exit_pressed = false;
         self.topics.clear();
         self.list_shown = false;
         self.menu.set(&format!("{ROOT}._visible"), true.into());
         self.menu
             .set(&format!("{ROOT}._alpha"), Value::Number(100.0));
-        // The exit button needs its button art and the translation of
-        // its `$Exit` label, neither of which is there yet: hidden (Tab
-        // and Escape leave).
-        self.menu
-            .set(&format!("{ROOT}.ExitButton._visible"), false.into());
+        // The exit button (key art and its `$Exit` label come with the
+        // movie once the platform is set) shows with the topic list only.
+        self.show_exit(false);
         self.call("SetSpeakerName", &[Value::String(speaker.to_string())]);
         self.call("HideDialogueText", &[]);
         self.call("PopulateDialogueLists", &[Value::Number(-1.0)]);
+    }
+
+    fn show_exit(&mut self, shown: bool) {
+        self.menu
+            .set(&format!("{ROOT}.ExitButton._visible"), shown.into());
     }
 
     /// Shows `text` as the speaker's subtitle (empty: hides it).
@@ -141,15 +158,24 @@ impl DialogueMenu {
         self.call("PopulateDialogueLists", &args);
         self.call("ShowDialogueList", &[false.into(), false.into()]);
         self.call("SetAllowProgress", &[true.into()]);
+        // With the keyboard platform set the list starts with nothing
+        // selected; Enter chooses the first topic until an arrow moves it.
+        let selected = format!("{ROOT}.TopicList.selectedIndex");
+        if !topics.is_empty() && self.menu.get(&selected) != Value::Number(0.0) {
+            self.menu.set(&selected, Value::Number(0.0));
+        }
         self.topics = topics.to_vec();
         self.list_shown = !topics.is_empty();
+        self.show_exit(self.list_shown);
     }
 
     /// Starts the fade-out; the menu is closed when it ends.
     pub fn close(&mut self) {
         if self.open && !self.closing {
             self.closing = true;
+            self.closing_for = std::time::Duration::ZERO;
             self.list_shown = false;
+            self.show_exit(false);
             self.call("StartHideMenu", &[]);
         }
     }
@@ -161,6 +187,18 @@ impl DialogueMenu {
         }
         self.menu.advance(dt);
         self.handle_calls();
+        if self.closing {
+            self.closing_for += dt;
+            if self.closing_for >= FADE_TIMEOUT {
+                self.finish_close();
+            }
+        }
+    }
+
+    fn finish_close(&mut self) {
+        self.open = false;
+        self.closing = false;
+        self.menu.set(&format!("{ROOT}._visible"), false.into());
     }
 
     fn handle_calls(&mut self) {
@@ -169,14 +207,11 @@ impl DialogueMenu {
                 Some(Call::Topic(i)) if self.list_shown => {
                     // The speaker answers: the list waits.
                     self.list_shown = false;
+                    self.show_exit(false);
                     self.events.push(DialogueEvent::Topic(i));
                 }
                 Some(Call::Skip) => self.events.push(DialogueEvent::Skip),
-                Some(Call::Closed) if self.closing => {
-                    self.open = false;
-                    self.closing = false;
-                    self.menu.set(&format!("{ROOT}._visible"), false.into());
-                }
+                Some(Call::Closed) if self.closing => self.finish_close(),
                 _ => {}
             }
         }
@@ -197,6 +232,7 @@ impl DialogueMenu {
     pub fn choose(&mut self, index: usize) {
         if self.open && !self.closing && self.list_shown && index < self.topics.len() {
             self.list_shown = false;
+            self.show_exit(false);
             self.events.push(DialogueEvent::Topic(index));
         }
     }
@@ -248,11 +284,37 @@ impl DialogueMenu {
         }
     }
 
+    /// The mouse. The exit button is the game's, not the movie's (it
+    /// has no handler of its own: a press anywhere else chooses the
+    /// selected topic): a click that goes down and up on it, while the
+    /// list is up, asks to leave, and the movie does not see it.
     pub fn mouse(&mut self, m: UiMouse) {
-        if self.open && !self.closing {
-            self.menu.mouse(m);
-            self.handle_calls();
+        if !self.open || self.closing {
+            return;
         }
+        match m {
+            UiMouse::Down { x, y } if self.list_shown && self.on_exit_button(x, y) => {
+                self.exit_pressed = true;
+                return;
+            }
+            UiMouse::Up { x, y } if self.exit_pressed => {
+                self.exit_pressed = false;
+                if self.list_shown && self.on_exit_button(x, y) {
+                    self.events.push(DialogueEvent::Leave);
+                }
+                return;
+            }
+            UiMouse::Move { .. } => {}
+            _ => self.exit_pressed = false,
+        }
+        self.menu.mouse(m);
+        self.handle_calls();
+    }
+
+    fn on_exit_button(&mut self, x: f64, y: f64) -> bool {
+        self.menu
+            .clip_rect(&format!("{ROOT}.ExitButton"))
+            .is_some_and(|(x0, y0, x1, y1)| x >= x0 && x <= x1 && y >= y0 && y <= y1)
     }
 
     /// Runs the menu on another movie (the base game's, when a mod's
@@ -298,6 +360,46 @@ fn event(call: &UiCall, count: usize) -> Option<Call> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::assets::UiAssets;
+    use crate::patch::{TAG_DO_ACTION, build_movie, tag};
+    use ruffle_render::backend::ViewportDimensions;
+
+    /// A movie with no script at all: it never calls `CloseMenu`.
+    fn silent_menu() -> DialogueMenu {
+        let movie = build_movie(10, 640, 480, &[tag(TAG_DO_ACTION, &[0])]);
+        let assets = UiAssets::new(move |p| (p == "interface/test.swf").then(|| movie.clone()));
+        let renderer = ruffle_render::backend::null::NullRenderer::new(ViewportDimensions {
+            width: 640,
+            height: 480,
+            scale_factor: 1.0,
+        });
+        let menu =
+            Menu::load(assets, "interface/test.swf", Box::new(renderer), (640, 480)).expect("load");
+        DialogueMenu::new(menu)
+    }
+
+    #[test]
+    fn a_fade_the_movie_never_finishes_closes_after_the_timeout() {
+        use std::time::Duration;
+        let mut d = silent_menu();
+        d.open("Hulda");
+        d.close();
+        assert!(d.is_open());
+        for _ in 0..80 {
+            d.update(Duration::from_millis(33));
+        }
+        assert!(d.is_open(), "2.6 s: still fading");
+        for _ in 0..20 {
+            d.update(Duration::from_millis(33));
+        }
+        assert!(!d.is_open(), "3.3 s: closed without the movie's word");
+        // And it opens again, with a fresh fade.
+        d.open("Saadia");
+        assert!(d.is_open());
+        d.close();
+        d.update(Duration::from_millis(33));
+        assert!(d.is_open());
+    }
 
     fn call(name: &str, args: &[f64]) -> UiCall {
         UiCall {

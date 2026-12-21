@@ -1,14 +1,31 @@
 //! Flying actors: the dragon in the air.
 //!
 //! An actor whose race has a flying movement type
-//! ([`sky_ai::AiActor::flight_speeds`]) can be told to fly
-//! ([`Flights::fly`]). The game then owns its body: the AI stops ticking it
-//! ([`sky_ai::Ai::set_flying`]) and a [`sky_ai::Flier`] steers it each
-//! frame ([`Flights::step`]); the actor's behavior graph is told the events
-//! of the flight ([`sky_ai::Cue`]) and how it flies
+//! ([`sky_ai::AiActor::flight_speeds`]) flies when it is told to
+//! ([`Flights::fly`]), when its package asks it to ([`Flights::drive`]:
+//! `Orbit`, `Hover`, a perch) and when it fights ([`sky_ai::dragon`]: it
+//! takes off, circles, hovers, dives, lands to fight on foot and takes
+//! off again by its combat style's flight data). The game then owns its
+//! body: the AI stops ticking it ([`sky_ai::Ai::set_flying`]; its package
+//! is still chosen) and a [`sky_ai::Flier`] steers it each frame
+//! ([`Flights::step`]); the actor's behavior graph is told the events of
+//! the flight ([`sky_ai::Cue`]) and how it flies
 //! ([`crate::animation::FlightFeed`]), and its top state (`ST_TakeOff`,
 //! `ST_Flight`, `ST_Land`...) tells the flier when its take-off and
 //! landing clips are over.
+//!
+//! # Who flies it
+//!
+//! A flight has a [`Source`]: `Manual` (the viewer's `--fly-actor`, a
+//! caller of [`Flights::fly`]), `Package` or `Combat`. A manual flight is
+//! the caller's: packages and fights leave it alone. Otherwise, each
+//! frame ([`Flights::drive`]):
+//!
+//! - an actor with a foe flies by its brain: [`sky_ai::dragon::Brain`],
+//!   one per fight, gives the order or lets it fight on foot;
+//! - one without a foe whose package asks to orbit or hover flies that;
+//! - one without either, in the air, comes down: at the perch its package
+//!   sits at, or where it is.
 //!
 //! # Life of a flight
 //!
@@ -17,18 +34,32 @@
 //! then the actor is handed back to the AI, which puts its capsule where
 //! it stands. A flight ends early when its actor is gone from the AI (its
 //! cell unloaded, a script deleted it), or no longer flies under the AI.
-//! Flights are not saved: a save keeps the actor's position, and an actor
-//! loaded in the air falls to the ground and walks (near the player: a far
-//! kinematic actor stays where it was put). The AI driver clears
-//! them when it drops its actors.
+//! A flier that dies or is thrown down in the air leaves the flight
+//! ([`Flights::forget`] gives the speed it flew at: the corpse falls
+//! with it, so the dragon crashes). The AI driver clears the flights when
+//! it drops its actors.
+//!
+//! # Saves
+//!
+//! A flight is saved ([`Flights::memories`], the `FLYR` section): how the
+//! flier moves, its order and its source; the place is the actor's own.
+//! The brain of a fight is not (it picks again, circling first). A flight
+//! of an actor whose cell is not loaded when the save is made, or is
+//! unloaded later, is kept to be taken up again when it is
+//! ([`Flights::park`], [`Flights::added`]). A landing under way is flown
+//! again from its approach; a flier restored in the air sends its graph
+//! `TakeOff` (and `HoverStart`) as soon as the graph is on the ground
+//! state, so the wings open again.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use glam::Vec3;
-use sky_ai::flight::Order;
+use sky_ai::dragon::{Brain, View};
+use sky_ai::flight::{FlightMemory, MAX_FLIGHTS, Order, Source, Wish};
 use sky_ai::{Ai, Flier, GraphPose, Phase};
 use sky_loadorder::GlobalFormId;
 use sky_physics::CollisionWorld;
+use sky_records::magic::CombatStyleFlight;
 
 use crate::animation::{Animator, FlightFeed};
 
@@ -37,25 +68,70 @@ const GROUND_REACH: f32 = 60_000.0;
 /// How far above the flier the ray starts, so that a flier that has
 /// sunk into the ground still finds it.
 const PROBE_LIFT: f32 = 256.0;
+/// How high above its package's place an orbit flies. TODO(unverified).
+pub const ORBIT_HEIGHT: f32 = 1800.0;
+/// How high above its package's place a hover hangs. TODO(unverified).
+pub const HOVER_HEIGHT: f32 = 900.0;
+/// The radius a package's orbit gets when it names none, units.
+pub const ORBIT_RADIUS: f32 = 3000.0;
+
+/// What the graph still has to be told of a flier restored from a save
+/// (see the module docs).
+#[derive(Debug, Clone, Copy, Default)]
+struct Owed {
+    take_off: bool,
+    hover: bool,
+}
 
 #[derive(Debug, Clone)]
 struct Flight {
     flier: Flier,
     order: Order,
+    source: Source,
+    /// Land where it is, when the next step knows the ground.
+    land_here: bool,
+    /// The height it took off from: the ground, where none is known.
+    floor: Option<f32>,
+    owed: Owed,
 }
 
 /// The flights under way.
 #[derive(Debug, Clone, Default)]
 pub struct Flights {
     flights: HashMap<GlobalFormId, Flight>,
+    /// The actors the AI runs whose race flies (what [`Flights::drive`]
+    /// looks at).
+    fliers: HashSet<GlobalFormId>,
+    /// The fights of the fliers with a foe.
+    brains: HashMap<GlobalFormId, Brain>,
+    /// Flights of a save (or of actors whose cell unloaded) waiting for
+    /// their actor to be run again ([`Flights::added`]).
+    waiting: HashMap<GlobalFormId, FlightMemory>,
 }
 
 impl Flights {
     /// Orders `reference` to fly (or changes where): false when the AI
-    /// does not have it, or its race does not fly.
+    /// does not have it, or its race does not fly. A flight ordered here
+    /// is [`Source::Manual`]: packages and fights leave it alone.
     pub fn fly(&mut self, ai: &mut Ai, reference: GlobalFormId, order: Order) -> bool {
+        self.brains.remove(&reference);
+        self.fly_as(ai, reference, order, Source::Manual)
+    }
+
+    fn fly_as(
+        &mut self,
+        ai: &mut Ai,
+        reference: GlobalFormId,
+        order: Order,
+        source: Source,
+    ) -> bool {
         if let Some(f) = self.flights.get_mut(&reference) {
-            f.order = order;
+            // A manual flight is not taken over.
+            if f.source != Source::Manual || source == Source::Manual {
+                f.order = order;
+                f.source = source;
+                f.land_here = false;
+            }
             return true;
         }
         let Some(a) = ai.actor(reference) else {
@@ -64,9 +140,20 @@ impl Flights {
         let Some(speeds) = a.flight_speeds() else {
             return false;
         };
+        let floor = Some(a.feet().z);
         let flier = Flier::new(a.feet(), a.yaw(), speeds);
         ai.set_flying(reference, true);
-        self.flights.insert(reference, Flight { flier, order });
+        self.flights.insert(
+            reference,
+            Flight {
+                flier,
+                order,
+                source,
+                land_here: false,
+                floor,
+                owed: Owed::default(),
+            },
+        );
         true
     }
 
@@ -81,6 +168,16 @@ impl Flights {
         self.flights.get(&reference).map(|f| &f.flier)
     }
 
+    /// Who ordered the flight of `reference`.
+    pub fn source(&self, reference: GlobalFormId) -> Option<Source> {
+        self.flights.get(&reference).map(|f| f.source)
+    }
+
+    /// The fight of `reference`, when it has a foe and flies.
+    pub fn brain(&self, reference: GlobalFormId) -> Option<&Brain> {
+        self.brains.get(&reference)
+    }
+
     /// The flights under way.
     pub fn len(&self) -> usize {
         self.flights.len()
@@ -90,16 +187,238 @@ impl Flights {
         self.flights.is_empty()
     }
 
-    /// Drops the flight of an actor the AI no longer has.
-    pub fn forget(&mut self, reference: GlobalFormId) {
-        self.flights.remove(&reference);
+    /// The actors that can fly, for the driver to give foes
+    /// ([`Flights::drive`]).
+    pub fn fliers(&self) -> impl Iterator<Item = GlobalFormId> + '_ {
+        self.fliers.iter().copied()
+    }
+
+    /// The flights under way, by actor.
+    pub fn flying(&self) -> impl Iterator<Item = GlobalFormId> + '_ {
+        self.flights.keys().copied()
+    }
+
+    /// A flier (an actor whose race flies) is run by the AI from now: it
+    /// is looked at for foes and packages, and takes up the flight a save
+    /// kept for it, when there is one.
+    pub fn added(&mut self, ai: &mut Ai, reference: GlobalFormId) {
+        self.fliers.insert(reference);
+        if let Some(m) = self.waiting.remove(&reference) {
+            self.take_up(ai, m);
+        }
+    }
+
+    /// Drops the flight, brain and kept flight of an actor the AI no
+    /// longer has (it died, or was thrown down: nothing of it is kept).
+    /// Returns the velocity it flew at when it was in the air, for its
+    /// corpse.
+    pub fn forget(&mut self, reference: GlobalFormId) -> Option<Vec3> {
+        self.fliers.remove(&reference);
+        self.brains.remove(&reference);
+        self.waiting.remove(&reference);
+        self.flights
+            .remove(&reference)
+            .map(|f| f.flier.velocity())
+            .filter(|v| *v != Vec3::ZERO)
+    }
+
+    /// Takes the actor's flight out of the AI's hands, keeping it for
+    /// when the actor is run again: its cell unloaded.
+    pub fn park(&mut self, reference: GlobalFormId) {
+        let kept = self
+            .flights
+            .remove(&reference)
+            .map(|f| memory(reference, &f));
+        self.fliers.remove(&reference);
+        self.brains.remove(&reference);
+        if let Some(m) = kept
+            && (self.waiting.len() < MAX_FLIGHTS || self.waiting.contains_key(&reference))
+        {
+            self.waiting.insert(reference, m);
+        }
+    }
+
+    /// Drops the flights kept for actors not run (a save's, or of cells
+    /// unloaded) whose actor `gone` says is dead or deleted: nothing of
+    /// them outlives the actor.
+    pub fn prune(&mut self, gone: impl Fn(GlobalFormId) -> bool) {
+        self.waiting.retain(|&r, _| !gone(r));
+    }
+
+    /// How many flights wait for their actor ([`Flights::prune`]).
+    pub fn waiting(&self) -> usize {
+        self.waiting.len()
     }
 
     /// Drops every flight, and hands the actors back to the AI (the AI
-    /// drops its actors, or a save loads).
+    /// drops its actors, or a save loads). The flights kept for actors
+    /// not run yet go too.
     pub fn clear(&mut self, ai: &mut Ai) {
         for r in self.flights.drain().map(|(r, _)| r) {
             ai.set_flying(r, false);
+        }
+        self.fliers.clear();
+        self.brains.clear();
+        self.waiting.clear();
+    }
+
+    /// What a save keeps of the flights: those under way and those kept
+    /// for actors not run, at most [`MAX_FLIGHTS`], by actor.
+    pub fn memories(&self) -> Vec<FlightMemory> {
+        let mut out: Vec<FlightMemory> = self
+            .flights
+            .iter()
+            .map(|(&r, f)| memory(r, f))
+            .chain(
+                self.waiting
+                    .values()
+                    .filter(|m| !self.flights.contains_key(&m.reference))
+                    .copied(),
+            )
+            .collect();
+        out.sort_by_key(|m| m.reference);
+        out.truncate(MAX_FLIGHTS);
+        out
+    }
+
+    /// Gives a loaded save's flights: each is taken up when its actor is
+    /// run ([`Flights::added`]) and is flying by then. Replaces the ones
+    /// kept before (the AI has dropped its actors: [`Flights::clear`]).
+    pub fn restore(&mut self, memories: Vec<FlightMemory>) {
+        self.waiting.clear();
+        for m in memories.into_iter().take(MAX_FLIGHTS) {
+            self.waiting.insert(m.reference, m);
+        }
+    }
+
+    /// The flight of a save, for the actor `m.reference` the AI runs: it
+    /// flies from where the actor is.
+    fn take_up(&mut self, ai: &mut Ai, m: FlightMemory) {
+        let Some(a) = ai.actor(m.reference) else {
+            return;
+        };
+        let Some(speeds) = a.flight_speeds() else {
+            return;
+        };
+        let flier = Flier::resume(a.feet(), speeds, m.state);
+        // One that stood on the ground with nothing to fly to has no
+        // flight to take up.
+        if flier.phase() == Phase::Grounded && !wants_air(&m.order) {
+            return;
+        }
+        let airborne = flier.airborne();
+        ai.set_flying(m.reference, true);
+        self.flights.insert(
+            m.reference,
+            Flight {
+                owed: Owed {
+                    take_off: airborne,
+                    hover: flier.phase() == Phase::Hovering,
+                },
+                flier,
+                order: m.order,
+                source: m.source,
+                land_here: false,
+                floor: None,
+            },
+        );
+    }
+
+    /// What the fliers do on their own, for the actors the AI runs: each
+    /// one with a foe (`foes`: the foe's feet) flies its fight, `style`
+    /// giving its combat style's flight data; one without flies what its
+    /// package asks, and one that has neither comes down. Actors that
+    /// are flying under a manual order are left alone.
+    pub fn drive(
+        &mut self,
+        dt: f32,
+        ai: &mut Ai,
+        foes: &HashMap<GlobalFormId, Vec3>,
+        style: &dyn Fn(GlobalFormId) -> CombatStyleFlight,
+    ) {
+        let ids: Vec<GlobalFormId> = self.fliers.iter().copied().collect();
+        for r in ids {
+            if self.source(r) == Some(Source::Manual) {
+                continue;
+            }
+            let Some(a) = ai.actor(r) else {
+                continue;
+            };
+            let wish = a.flight_wish();
+            let flier = self.flights.get(&r).map(|f| &f.flier);
+            let feet = flier.map_or_else(|| a.feet(), Flier::pos);
+            let airborne = flier.is_some_and(Flier::airborne);
+            if let Some(&foe) = foes.get(&r) {
+                let view = View {
+                    me: feet,
+                    airborne,
+                    hovering: flier.is_some_and(|f| f.phase() == Phase::Hovering),
+                    foe,
+                };
+                let brain = self
+                    .brains
+                    .entry(r)
+                    .or_insert_with(|| Brain::new(style(r), r.0, airborne));
+                match brain.think(dt, &view) {
+                    Some(order) => {
+                        self.fly_as(ai, r, order, Source::Combat);
+                    }
+                    // On foot: the combat has it; a flight still waiting
+                    // on the ground is not one.
+                    None => self.release(ai, r),
+                }
+                continue;
+            }
+            self.brains.remove(&r);
+            match wish {
+                Some(Wish::Orbit { centre, radius }) => {
+                    let order = Order::Circle {
+                        centre: centre + Vec3::Z * ORBIT_HEIGHT,
+                        radius: if radius > 0.0 { radius } else { ORBIT_RADIUS },
+                        clockwise: false,
+                    };
+                    self.fly_as(ai, r, order, Source::Package);
+                }
+                Some(Wish::Hover { at }) => {
+                    let order = Order::Hover {
+                        at: at + Vec3::Z * HOVER_HEIGHT,
+                    };
+                    self.fly_as(ai, r, order, Source::Package);
+                }
+                Some(Wish::Perch { at }) if airborne => {
+                    // The heading is the one it comes in with, kept.
+                    let there = |o: &Order| matches!(o, Order::Land { at: a, .. } if *a == at);
+                    if !self.flights.get(&r).is_some_and(|f| there(&f.order)) {
+                        let heading = ai.actor(r).map_or(0.0, |a| a.yaw());
+                        let order = Order::Land { at, heading };
+                        self.fly_as(ai, r, order, Source::Package);
+                    }
+                }
+                // On foot, or at a perch it is not in the air for.
+                Some(Wish::Perch { .. }) | None => {
+                    if let Some(f) = self.flights.get_mut(&r)
+                        && airborne
+                        && !matches!(f.order, Order::Land { .. })
+                    {
+                        // Comes down where it is.
+                        f.land_here = true;
+                    } else if !airborne {
+                        self.release(ai, r);
+                    }
+                }
+            }
+        }
+    }
+
+    /// Ends a flight that has not left the ground (nothing to fly to).
+    fn release(&mut self, ai: &mut Ai, reference: GlobalFormId) {
+        if self
+            .flights
+            .get(&reference)
+            .is_some_and(|f| f.source != Source::Manual && !f.flier.airborne())
+        {
+            self.flights.remove(&reference);
+            ai.set_flying(reference, false);
         }
     }
 
@@ -130,10 +449,32 @@ impl Flights {
                     .as_deref()
                     .and_then(|w| w.ground_below(Vec3::new(p.x, p.y, probe), probe + GROUND_REACH))
             };
+            if std::mem::take(&mut flight.land_here) {
+                let p = flight.flier.pos();
+                let z = ground(p.truncate()).or(flight.floor).unwrap_or(p.z);
+                flight.order = Order::Land {
+                    at: p.truncate().extend(z),
+                    heading: flight.flier.yaw(),
+                };
+            }
             let cues = flight.flier.step(dt, &flight.order, &ground, pose);
             if let Some(a) = &mut animator {
                 for cue in cues {
                     a.send_event(cue.event());
+                }
+                // A flier taken up from a save: its graph is on the
+                // ground, and has to take off to fly.
+                match pose {
+                    Some(GraphPose::Ground) if flight.owed.take_off => {
+                        flight.owed.take_off = false;
+                        a.send_event(sky_ai::Cue::TakeOff.event());
+                    }
+                    Some(GraphPose::Flight) if flight.owed.hover => {
+                        flight.owed = Owed::default();
+                        a.send_event(sky_ai::Cue::HoverStart.event());
+                    }
+                    Some(_) => flight.owed.take_off = false,
+                    None => flight.owed = Owed::default(),
                 }
             }
             let f = &flight.flier;
@@ -159,6 +500,15 @@ impl Flights {
     }
 }
 
+fn memory(reference: GlobalFormId, f: &Flight) -> FlightMemory {
+    FlightMemory {
+        reference,
+        state: f.flier.state(),
+        order: f.order,
+        source: f.source,
+    }
+}
+
 /// Whether an order keeps the flier in the air or sends it up.
 fn wants_air(order: &Order) -> bool {
     !matches!(order, Order::Stay | Order::Land { .. })
@@ -167,6 +517,7 @@ fn wants_air(order: &Order) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use sky_ai::flight::Source;
     use sky_ai::{ActorSpec, FlightSpeeds, MovementModes};
     use sky_physics::PlayerConfig;
 
@@ -181,21 +532,81 @@ mod tests {
     fn world() -> Ai {
         let mut ai = Ai::new(sky_ai::AiConfig::default());
         for (n, flies) in [(0x50, true), (0x51, false)] {
-            ai.add(ActorSpec {
-                reference: id(n),
-                packages: Vec::new(),
-                feet: Vec3::ZERO,
-                yaw: 0.0,
-                editor_cell: None,
-                cell: None,
-                capsule: PlayerConfig::default(),
-                modes: MovementModes {
-                    flight: flies.then(FlightSpeeds::default),
-                    ..MovementModes::default()
-                },
-            });
+            ai.add(spec(n, Vec3::ZERO, Vec::new(), flies));
         }
         ai
+    }
+
+    fn spec(n: u32, feet: Vec3, packages: Vec<sky_ai::Package>, flies: bool) -> ActorSpec {
+        ActorSpec {
+            reference: id(n),
+            packages,
+            feet,
+            yaw: 0.0,
+            editor_cell: None,
+            cell: None,
+            capsule: PlayerConfig::default(),
+            modes: MovementModes {
+                flight: flies.then(FlightSpeeds::default),
+                ..MovementModes::default()
+            },
+        }
+    }
+
+    /// The world's dragon registered as a flier, as the driver does.
+    fn driven() -> (Ai, Flights) {
+        let mut ai = world();
+        let mut fl = Flights::default();
+        fl.added(&mut ai, id(0x50));
+        (ai, fl)
+    }
+
+    fn style(hover: f32, dive: f32, ground: f32) -> CombatStyleFlight {
+        CombatStyleFlight {
+            hover_chance: hover,
+            dive_bomb_chance: dive,
+            ground_attack_chance: ground,
+            hover_time: 0.0,
+            ground_attack_time: 0.0,
+            ..CombatStyleFlight::default()
+        }
+    }
+
+    /// Runs `seconds`, the dragon fighting a foe at `foe` (none: it has
+    /// none) with `style`.
+    fn fight(
+        fl: &mut Flights,
+        ai: &mut Ai,
+        seconds: f32,
+        foe: Option<Vec3>,
+        style: CombatStyleFlight,
+    ) {
+        let mut animators = HashMap::new();
+        let foes: HashMap<GlobalFormId, Vec3> = foe.map(|f| (id(0x50), f)).into_iter().collect();
+        for _ in 0..(seconds / DT) as usize {
+            fl.drive(DT, ai, &foes, &|_| style);
+            fl.step(DT, ai, &mut animators, None);
+        }
+    }
+
+    /// Runs until `done` holds (at most `limit` seconds); the seconds.
+    fn until(
+        fl: &mut Flights,
+        ai: &mut Ai,
+        foe: Option<Vec3>,
+        style: CombatStyleFlight,
+        limit: f32,
+        done: &dyn Fn(&Flights, &Ai) -> bool,
+    ) -> Option<f32> {
+        let mut t = 0.0;
+        while t < limit {
+            if done(fl, ai) {
+                return Some(t);
+            }
+            fight(fl, ai, DT, foe, style);
+            t += DT;
+        }
+        done(fl, ai).then_some(t)
     }
 
     fn circle() -> Order {
@@ -314,5 +725,399 @@ mod tests {
         assert_eq!(fl.len(), 1);
         // It keeps flying from where it was.
         assert_eq!(fl.flier(id(0x50)).unwrap().pos(), before);
+    }
+
+    // ---- fights ----
+
+    fn foe() -> Vec3 {
+        Vec3::new(0.0, 6000.0, 0.0)
+    }
+
+    #[test]
+    fn a_dragon_with_a_foe_takes_off_and_circles_it() {
+        let (mut ai, mut fl) = driven();
+        // A dragon on the ground by a style that never lands.
+        let s = style(0.0, 0.0, 0.0);
+        fight(&mut fl, &mut ai, 25.0, Some(foe()), s);
+        assert_eq!(fl.source(id(0x50)), Some(Source::Combat));
+        let f = fl.flier(id(0x50)).unwrap();
+        assert!(f.pos().z > 800.0, "{:?}", f.pos());
+        assert!(fl.brain(id(0x50)).is_some());
+        // It stays within the circle's reach of the foe.
+        let near = f.pos().truncate().distance(foe().truncate());
+        assert!(near < 6000.0, "{near}");
+    }
+
+    #[test]
+    fn a_ground_attack_lands_the_dragon_to_fight_on_foot_and_it_takes_off_again() {
+        let (mut ai, mut fl) = driven();
+        // Up, in a fight (a dragon that met its foe in the air).
+        let s = style(0.0, 0.0, 1.0);
+        fl.fly_as(&mut ai, id(0x50), circle(), Source::Combat);
+        fl.step(DT, &mut ai, &mut HashMap::new(), None);
+        let up = until(&mut fl, &mut ai, Some(foe()), s, 30.0, &|fl, _| {
+            fl.flier(id(0x50))
+                .is_some_and(|f| f.phase() == Phase::Flying)
+        });
+        assert!(up.is_some());
+        // It picks the ground attack, comes down by its foe and the AI has
+        // it again.
+        let down = until(&mut fl, &mut ai, Some(foe()), s, 120.0, &|fl, ai| {
+            fl.flier(id(0x50)).is_none() && !ai.is_flying(id(0x50))
+        });
+        assert!(down.is_some(), "{:?}", fl.brain(id(0x50)));
+        assert!(fl.brain(id(0x50)).unwrap().grounded());
+        let at = ai.actor(id(0x50)).unwrap().feet();
+        assert!(at.z.abs() < 5.0, "{at:?}");
+        assert!(
+            (at.truncate().distance(foe().truncate()) - sky_ai::dragon::GROUND_STANDOFF).abs()
+                < 300.0,
+            "{at:?}"
+        );
+        // After the ground time it takes off again.
+        let again = until(&mut fl, &mut ai, Some(foe()), s, 120.0, &|fl, _| {
+            fl.flier(id(0x50)).is_some_and(|f| f.airborne())
+        });
+        let again = again.expect("it took off again");
+        assert!(
+            (sky_ai::dragon::GROUND_TIME.0 - 1.0..sky_ai::dragon::GROUND_TIME.0 + 2.0)
+                .contains(&again),
+            "{again}"
+        );
+    }
+
+    #[test]
+    fn a_dragon_that_loses_its_foe_comes_down_where_it_is() {
+        let (mut ai, mut fl) = driven();
+        let s = style(0.0, 0.0, 0.0);
+        fight(&mut fl, &mut ai, 25.0, Some(foe()), s);
+        assert!(fl.flier(id(0x50)).unwrap().airborne());
+        let above = fl.flier(id(0x50)).unwrap().pos();
+        fight(&mut fl, &mut ai, 120.0, None, s);
+        assert!(fl.is_empty(), "{:?}", fl.flier(id(0x50)));
+        assert!(!ai.is_flying(id(0x50)));
+        assert!(fl.brain(id(0x50)).is_none(), "the fight is over");
+        let down = ai.actor(id(0x50)).unwrap().feet();
+        assert!(down.z.abs() < 5.0, "{down:?}");
+        // Near where it was over, not back where it started.
+        assert!(
+            down.truncate().distance(above.truncate()) < 9000.0,
+            "{down:?} {above:?}"
+        );
+    }
+
+    #[test]
+    fn a_manual_flight_is_left_alone_by_fights_and_packages() {
+        let (mut ai, mut fl) = driven();
+        let hold = Order::Hover {
+            at: Vec3::new(0.0, 0.0, 1500.0),
+        };
+        fl.fly(&mut ai, id(0x50), hold);
+        fight(&mut fl, &mut ai, 30.0, Some(foe()), style(1.0, 1.0, 1.0));
+        assert_eq!(fl.source(id(0x50)), Some(Source::Manual));
+        assert!(fl.brain(id(0x50)).is_none(), "no fight was started");
+        let at = fl.flier(id(0x50)).unwrap().pos();
+        assert!(at.truncate().length() < 200.0, "{at:?}");
+        // Without a foe it does not come down either.
+        fight(&mut fl, &mut ai, 20.0, None, style(1.0, 1.0, 1.0));
+        assert!(fl.flier(id(0x50)).unwrap().airborne());
+    }
+
+    #[test]
+    fn a_goat_with_a_foe_does_not_fly() {
+        let mut ai = world();
+        let mut fl = Flights::default();
+        // (A goat is never registered as a flier.)
+        let foes = HashMap::from([(id(0x51), foe())]);
+        fl.drive(DT, &mut ai, &foes, &|_| CombatStyleFlight::default());
+        assert!(fl.is_empty());
+        assert!(!ai.is_flying(id(0x51)));
+    }
+
+    // ---- packages ----
+
+    struct Host;
+
+    impl sky_ai::AiHost for Host {
+        fn conditions_pass(&mut self, _: GlobalFormId, _: &sky_ai::Package) -> bool {
+            true
+        }
+        fn position_of(&mut self, _: GlobalFormId) -> Option<Vec3> {
+            Some(Vec3::new(3000.0, 0.0, 0.0))
+        }
+        fn linked_reference(
+            &mut self,
+            _: GlobalFormId,
+            _: Option<GlobalFormId>,
+        ) -> Option<GlobalFormId> {
+            None
+        }
+    }
+
+    fn package(
+        id_: u32,
+        procedure: sky_ai::ProcedureKind,
+        hour: i8,
+        hours: i32,
+    ) -> sky_ai::Package {
+        use sky_records::package::PackageSchedule;
+        sky_ai::Package {
+            id: id(id_),
+            edid: format!("P{id_:x}"),
+            procedure,
+            schedule: PackageSchedule {
+                month: -1,
+                day_of_week: -1,
+                date: 0,
+                hour,
+                minute: -1,
+                unused: [0; 3],
+                duration: hours * 60,
+            },
+            conditions: Vec::new(),
+            location: Some(sky_ai::PackageLocation {
+                place: sky_ai::Location::NearReference(id(0x900)),
+                radius: 2500.0,
+            }),
+            target: None,
+            gait: sky_physics::Gait::Walk,
+            allow: Default::default(),
+            tree: None,
+        }
+    }
+
+    /// Ticks the AI at `hour` for `seconds`, driving the flights.
+    fn at_hour(fl: &mut Flights, ai: &mut Ai, hour: f64, seconds: f32) {
+        let nav = sky_ai::NavWorld::new();
+        let ready = |_: Vec3| true;
+        let mut animators = HashMap::new();
+        let time = sky_ai::GameTime::from_days_since_start(hour / 24.0);
+        let foes = HashMap::new();
+        for _ in 0..(seconds / DT) as usize {
+            ai.tick(
+                sky_ai::Frame {
+                    dt: DT,
+                    time,
+                    nav: &nav,
+                    collision: None,
+                    player: Vec3::new(0.0, 0.0, 0.0),
+                    ground_ready: &ready,
+                },
+                &mut Host,
+            );
+            fl.drive(DT, ai, &foes, &|_| CombatStyleFlight::default());
+            fl.step(DT, ai, &mut animators, None);
+        }
+    }
+
+    fn orbiting_dragon() -> (Ai, Flights) {
+        let mut ai = Ai::new(sky_ai::AiConfig::default());
+        let packages = vec![
+            package(0x300, sky_ai::ProcedureKind::Other("Orbit".into()), 6, 6),
+            package(0x301, sky_ai::ProcedureKind::Other("Hover".into()), 12, 1),
+            package(0x302, sky_ai::ProcedureKind::Sit, 13, 3),
+            package(0x303, sky_ai::ProcedureKind::Travel, -1, 0),
+        ];
+        ai.add(spec(0x50, Vec3::ZERO, packages, true));
+        let mut fl = Flights::default();
+        fl.added(&mut ai, id(0x50));
+        (ai, fl)
+    }
+
+    #[test]
+    fn a_dragon_with_an_orbit_package_takes_off_and_circles_its_place() {
+        let (mut ai, mut fl) = orbiting_dragon();
+        at_hour(&mut fl, &mut ai, 8.0, 40.0);
+        assert_eq!(fl.source(id(0x50)), Some(Source::Package));
+        let f = fl.flier(id(0x50)).unwrap();
+        assert_eq!(f.phase(), Phase::Flying);
+        assert!(f.pos().z > ORBIT_HEIGHT * 0.5, "{:?}", f.pos());
+        // Around the package's place (3000, 0), within its radius and the
+        // turn radius.
+        let d = f.pos().truncate().distance(glam::Vec2::new(3000.0, 0.0));
+        assert!(d < 4500.0, "{d}");
+    }
+
+    #[test]
+    fn a_hover_package_hangs_over_its_place_and_a_walking_one_brings_the_dragon_down() {
+        let (mut ai, mut fl) = orbiting_dragon();
+        at_hour(&mut fl, &mut ai, 8.0, 30.0);
+        at_hour(&mut fl, &mut ai, 12.2, 40.0);
+        let f = fl.flier(id(0x50)).unwrap();
+        assert_eq!(f.phase(), Phase::Hovering, "{:?}", f.pos());
+        let over = f.pos().truncate().distance(glam::Vec2::new(3000.0, 0.0));
+        assert!(over < 300.0, "{over}");
+        // Evening: a package on foot. It lands and walks again.
+        at_hour(&mut fl, &mut ai, 20.0, 90.0);
+        assert!(fl.is_empty());
+        assert!(!ai.is_flying(id(0x50)));
+        assert!(ai.actor(id(0x50)).unwrap().feet().z.abs() < 5.0);
+    }
+
+    #[test]
+    fn a_perch_package_lands_a_dragon_in_the_air_at_the_perch() {
+        let (mut ai, mut fl) = orbiting_dragon();
+        at_hour(&mut fl, &mut ai, 8.0, 30.0);
+        // The afternoon: it sits at the place the package names.
+        // It comes down in a spiral over the place, which takes a while.
+        at_hour(&mut fl, &mut ai, 14.0, 150.0);
+        assert!(fl.is_empty(), "{:?}", fl.flier(id(0x50)));
+        let down = ai.actor(id(0x50)).unwrap().feet();
+        assert!(down.z.abs() < 5.0, "{down:?}");
+        assert!(
+            down.truncate().distance(glam::Vec2::new(3000.0, 0.0)) < 600.0,
+            "{down:?}"
+        );
+    }
+
+    // ---- crashes and saves ----
+
+    #[test]
+    fn a_flier_that_leaves_in_the_air_gives_the_speed_it_flew_at() {
+        let (mut ai, mut fl) = driven();
+        assert_eq!(fl.forget(id(0x50)), None, "not flying");
+        fl.fly(&mut ai, id(0x50), circle());
+        assert_eq!(fl.forget(id(0x50)), None, "still on the ground");
+        let (mut ai, mut fl) = driven();
+        fl.fly(&mut ai, id(0x50), circle());
+        run(&mut fl, &mut ai, 20.0);
+        let f = fl.flier(id(0x50)).unwrap();
+        let (speed, pos) = (f.speed(), f.pos());
+        let v = fl.forget(id(0x50)).expect("it was flying");
+        assert!((v.length() - speed).abs() < 1.0, "{v:?} {speed}");
+        assert!(pos.z > 500.0);
+        assert!(fl.is_empty());
+        assert_eq!(fl.fliers().count(), 0);
+    }
+
+    fn flying_memories() -> (Vec<sky_ai::FlightMemory>, Vec3) {
+        let (mut ai, mut fl) = driven();
+        fl.fly(&mut ai, id(0x50), circle());
+        run(&mut fl, &mut ai, 20.0);
+        let at = ai.actor(id(0x50)).unwrap().feet();
+        (fl.memories(), at)
+    }
+
+    #[test]
+    fn a_saved_flight_goes_on_where_the_actor_is() {
+        let (m, at) = flying_memories();
+        assert_eq!(m.len(), 1);
+        // A new game: the actor is run at the placement the save kept.
+        let mut ai = Ai::new(sky_ai::AiConfig::default());
+        let mut fl = Flights::default();
+        fl.restore(m.clone());
+        ai.add(spec(0x50, at, Vec::new(), true));
+        fl.added(&mut ai, id(0x50));
+        assert!(ai.is_flying(id(0x50)));
+        let f = fl.flier(id(0x50)).unwrap();
+        assert_eq!(f.pos(), at);
+        assert_eq!(f.phase(), Phase::Flying);
+        assert!((f.speed() - m[0].state.speed).abs() < 1e-3);
+        assert_eq!(fl.source(id(0x50)), Some(Source::Manual));
+        // It flies on: still up a while later.
+        run(&mut fl, &mut ai, 10.0);
+        assert!(fl.flier(id(0x50)).unwrap().pos().z > 500.0);
+        // And saves the same flight again.
+        assert_eq!(fl.memories()[0].order, m[0].order);
+    }
+
+    #[test]
+    fn a_flight_waits_for_its_actor_and_is_kept_in_the_meantime() {
+        let (m, at) = flying_memories();
+        let mut ai = Ai::new(sky_ai::AiConfig::default());
+        let mut fl = Flights::default();
+        fl.restore(m.clone());
+        // Not run yet: a save right now keeps it.
+        assert_eq!(fl.memories(), m);
+        assert!(fl.is_empty());
+        // A different actor does not take it.
+        ai.add(spec(0x51, at, Vec::new(), true));
+        fl.added(&mut ai, id(0x51));
+        assert!(fl.is_empty());
+        assert_eq!(fl.memories(), m);
+        // Its own cell unloads and loads again: still kept.
+        ai.add(spec(0x50, at, Vec::new(), true));
+        fl.added(&mut ai, id(0x50));
+        assert!(fl.is_flying(id(0x50)));
+        fl.park(id(0x50));
+        ai.remove(id(0x50));
+        assert!(fl.is_empty());
+        assert_eq!(fl.memories(), m);
+        ai.add(spec(0x50, at, Vec::new(), true));
+        fl.added(&mut ai, id(0x50));
+        assert!(fl.is_flying(id(0x50)));
+        // One that died while waiting takes none up.
+        fl.forget(id(0x50));
+        assert!(fl.memories().is_empty());
+        // Nor does one pruned as dead while it waits.
+        fl.restore(m.clone());
+        assert_eq!(fl.waiting(), 1);
+        fl.prune(|r| r == id(0x51));
+        assert_eq!(fl.waiting(), 1);
+        fl.prune(|r| r == id(0x50));
+        assert_eq!(fl.waiting(), 0);
+        assert!(fl.memories().is_empty());
+    }
+
+    #[test]
+    fn a_saved_flight_of_an_actor_that_cannot_fly_or_stands_is_not_taken_up() {
+        let (mut m, at) = flying_memories();
+        let mut ai = Ai::new(sky_ai::AiConfig::default());
+        let mut fl = Flights::default();
+        // The goat has no wings.
+        m[0].reference = id(0x51);
+        fl.restore(m.clone());
+        ai.add(spec(0x51, at, Vec::new(), false));
+        fl.added(&mut ai, id(0x51));
+        assert!(fl.is_empty() && !ai.is_flying(id(0x51)));
+        // One saved standing with nothing to fly to has no flight.
+        m[0].reference = id(0x50);
+        m[0].state.phase = Phase::Grounded;
+        m[0].order = Order::Stay;
+        let mut fl = Flights::default();
+        fl.restore(m);
+        ai.add(spec(0x50, at, Vec::new(), true));
+        fl.added(&mut ai, id(0x50));
+        assert!(fl.is_empty() && !ai.is_flying(id(0x50)));
+    }
+
+    #[test]
+    fn a_restored_landing_is_flown_again_and_a_load_drops_what_was_kept() {
+        let (mut m, at) = flying_memories();
+        m[0].state.phase = Phase::Landing;
+        m[0].order = Order::Land {
+            at: Vec3::new(at.x, at.y + 3000.0, 0.0),
+            heading: 1.0,
+        };
+        let mut ai = Ai::new(sky_ai::AiConfig::default());
+        let mut fl = Flights::default();
+        fl.restore(m);
+        ai.add(spec(0x50, at, Vec::new(), true));
+        fl.added(&mut ai, id(0x50));
+        assert_eq!(fl.flier(id(0x50)).unwrap().phase(), Phase::Flying);
+        run(&mut fl, &mut ai, 120.0);
+        assert!(fl.is_empty(), "it came down");
+        // Loading another save drops what was kept for actors not run.
+        let (m, _) = flying_memories();
+        fl.restore(m);
+        fl.clear(&mut ai);
+        assert!(fl.memories().is_empty());
+    }
+
+    #[test]
+    fn hostile_saved_numbers_do_not_break_a_flier() {
+        let (mut m, at) = flying_memories();
+        m[0].state.speed = f32::NAN;
+        m[0].state.pitch = 99.0;
+        m[0].state.yaw = f32::INFINITY;
+        m[0].state.time = -5.0;
+        let mut ai = Ai::new(sky_ai::AiConfig::default());
+        let mut fl = Flights::default();
+        fl.restore(m);
+        ai.add(spec(0x50, at, Vec::new(), true));
+        fl.added(&mut ai, id(0x50));
+        run(&mut fl, &mut ai, 5.0);
+        let f = fl.flier(id(0x50)).unwrap();
+        assert!(f.pos().is_finite() && f.yaw().is_finite(), "{f:?}");
     }
 }

@@ -41,6 +41,31 @@ pub(crate) struct WeatherData {
     /// What the host last reported: not saved, it reports again.
     pub(crate) sky_mode: i32,
     pub(crate) choices: Vec<GlobalFormId>,
+    /// The classification of the weather last asked about (the record is
+    /// parsed once, not at every condition).
+    pub(crate) class_of: Option<(GlobalFormId, Option<i32>)>,
+}
+
+impl State {
+    /// The classification of the current weather (`Weather.
+    /// GetClassification`: 0 pleasant, 1 cloudy, 2 rainy, 3 snow); None
+    /// without a weather or a class flag.
+    pub(crate) fn current_weather_class(&mut self) -> Option<i32> {
+        let weather = self.weather.state.current?;
+        if let Some((id, class)) = self.weather.class_of
+            && id == weather
+        {
+            return class;
+        }
+        let class = self
+            .world
+            .weather(weather)
+            .ok()
+            .and_then(|w| w.classification())
+            .map(i32::from);
+        self.weather.class_of = Some((weather, class));
+        class
+    }
 }
 
 fn this_weather(st: &mut State, c: &NativeCall<'_>) -> Result<GlobalFormId, String> {

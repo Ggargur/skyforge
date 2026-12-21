@@ -187,9 +187,17 @@ impl<A: AudioOut> Session<A> {
                 if opened { "opened" } else { "not opened" }
             );
         }
+        // The answers of other menus' confirmations (the crafting menu's)
+        // stay for them.
+        let mut rest = Vec::new();
         for a in std::mem::take(&mut self.answers) {
-            self.progression.answer(&mut cx, ui, &a);
+            if self.progression.owns(&a) {
+                self.progression.answer(&mut cx, ui, &a);
+            } else {
+                rest.push(a);
+            }
         }
+        self.answers = rest;
         self.progression.update(&mut cx, ui);
         if self
             .progression

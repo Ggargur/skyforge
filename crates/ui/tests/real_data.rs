@@ -716,3 +716,57 @@ fn the_vanilla_menus_dollar_texts_are_translated() {
     eprintln!("{translated} of {fields} translated; left: {left:?}");
     assert!(translated > 0);
 }
+
+#[test]
+#[ignore = "needs SKYRIM_DATA"]
+fn the_dialogue_menus_exit_button_shows_the_tab_key_and_leaves_when_clicked() {
+    use sky_ui::DialogueEvent;
+    const ROOT: &str = "_root.DialogueMenu_mc";
+    let mut d = dialogue_menu();
+    let run = |d: &mut sky_ui::DialogueMenu, frames: usize| {
+        for _ in 0..frames {
+            d.update(Duration::from_millis(33));
+        }
+    };
+    let get = |d: &mut sky_ui::DialogueMenu, p: &str| d.menu_mut().get(&format!("{ROOT}.{p}"));
+    d.open("Hulda");
+    d.subtitle("If it's work you need, how about chopping up some wood?");
+    run(&mut d, 5);
+    // The speaker is talking: no exit button yet.
+    assert_eq!(get(&mut d, "ExitButton._visible"), Value::Bool(false));
+    d.set_topics(&hulda_topics());
+    run(&mut d, 30);
+    assert_eq!(get(&mut d, "ExitButton._visible"), Value::Bool(true));
+    // The label is translated and the key art is the PC's Tab.
+    assert_eq!(
+        get(&mut d, "ExitButton.textField.text"),
+        Value::String("Exit".into())
+    );
+    // A click on the button leaves; the movie does not take it for a
+    // press on the selected topic.
+    let (x, y) = d
+        .menu_mut()
+        .clip_center(&format!("{ROOT}.ExitButton"))
+        .expect("the button has bounds");
+    let click = |d: &mut sky_ui::DialogueMenu, (x, y): (f64, f64)| {
+        d.mouse(sky_ui::UiMouse::Move { x, y });
+        d.mouse(sky_ui::UiMouse::Down { x, y });
+        d.mouse(sky_ui::UiMouse::Up { x, y });
+        run(d, 3);
+    };
+    click(&mut d, (x, y));
+    assert_eq!(d.take_events(), [DialogueEvent::Leave]);
+    // Pressed on the button but let go elsewhere: nothing.
+    d.mouse(sky_ui::UiMouse::Down { x, y });
+    d.mouse(sky_ui::UiMouse::Up { x: 10.0, y: 10.0 });
+    assert!(d.take_events().is_empty());
+    // While the speaker answers the button is gone and a click on its
+    // place is nobody's.
+    d.choose(1);
+    assert_eq!(d.take_events(), [DialogueEvent::Topic(1)]);
+    assert_eq!(get(&mut d, "ExitButton._visible"), Value::Bool(false));
+    click(&mut d, (x, y));
+    assert!(!d.take_events().contains(&DialogueEvent::Leave));
+    let log = d.menu_mut().take_log();
+    assert!(!log.iter().any(|l| l.contains("Error")), "{log:?}");
+}

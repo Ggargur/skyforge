@@ -1872,3 +1872,63 @@ fn a_summon_of_a_missing_plugins_caster_is_kept_without_a_caster() {
     let (twice, _) = sky_save::read(&again, world.load_order()).expect("reads");
     assert_eq!(twice.world.summons, back.world.summons);
 }
+
+/// Flights round trip with the game's state; a save from before the
+/// section loads with none, one with two copies of it is refused.
+#[test]
+fn flights_round_trip_and_an_older_save_has_none() {
+    use sky_ai::flight::{Order, Source};
+    use sky_ai::{FlierState, FlightMemory, Phase};
+    use sky_world::item_fixture::*;
+    let world = world_of(vec![("Items.esm", items_plugin())]);
+    let mut save = SaveGame::default();
+    let state = |phase| FlierState {
+        yaw: -2.0,
+        pitch: -0.3,
+        speed: 900.0,
+        phase,
+        time: 1.5,
+        turning: 0.5,
+    };
+    save.world.flights = vec![
+        FlightMemory {
+            reference: iid(ROOM_NPC),
+            state: state(Phase::Hovering),
+            order: Order::Hover {
+                at: glam::Vec3::new(1.0, 2.0, 3.0),
+            },
+            source: Source::Package,
+        },
+        FlightMemory {
+            reference: iid(ROOM_NPC + 1),
+            state: state(Phase::Landing),
+            order: Order::Land {
+                at: glam::Vec3::new(-5.0, 6.0, 7.0),
+                heading: 2.5,
+            },
+            source: Source::Combat,
+        },
+        FlightMemory {
+            reference: iid(ROOM_NPC + 2),
+            state: state(Phase::Grounded),
+            order: Order::Stay,
+            source: Source::Manual,
+        },
+    ];
+    save.world.flights.sort_by_key(|m| m.reference);
+    let bytes = sky_save::write(&save, world.load_order());
+    let (back, report) = sky_save::read(&bytes, world.load_order()).expect("reads");
+    assert_eq!(back.world.flights, save.world.flights);
+    assert_eq!(report.dropped_forms, 0);
+
+    let names = ["Items.esm"];
+    let old = sky_save::write_without(&save, &names, &[*b"FLYR"]);
+    let (back, report) = sky_save::read(&old, world.load_order()).expect("an older save");
+    assert!(back.world.flights.is_empty());
+    assert!(report.unknown_sections.is_empty());
+    let twice = sky_save::write_with_section_copies(&save, &names, &[(*b"FLYR", 2)]);
+    assert!(matches!(
+        sky_save::read(&twice, world.load_order()),
+        Err(sky_save::Error::Corrupt(_))
+    ));
+}

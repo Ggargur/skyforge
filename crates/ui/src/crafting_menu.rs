@@ -44,6 +44,35 @@
 //!
 //! Keys go to the movie (its lists and focus), but Tab and Escape leave,
 //! E chooses (Enter), R presses the craft button and F the aux button.
+//!
+//! # The slider and the name
+//!
+//! Enchanting a weapon asks for the strength of its effects, then for the
+//! item's name, both on the item card ([`Sub`]):
+//!
+//! - [`CraftingMenu::show_slider`] calls the movie's `ShowSlider(max, min,
+//!   current, snap)`, which shows the card's slider and gives it the
+//!   focus (left and right move it, Enter keeps the value, Tab leaves it).
+//!   Each change calls the game back with `CalculateCharge(value)`
+//!   ([`CraftingEvent::SliderChanged`]); the movie's own answer callback,
+//!   `SetChargeValues`, is not in the movie, so the game answers by
+//!   showing the card again ([`CraftingMenu::show_result`] with
+//!   [`CardExtra::EnchantingSlider`]: `sliderShown`, `usedCharge`,
+//!   `totalCharges` and the effects' text). `SliderClose(kept, value)`
+//!   ends it ([`CraftingEvent::SliderClosed`]).
+//! - [`CraftingMenu::edit_name`] calls `EditItemName(text, maxChars)`: the
+//!   card's name becomes an input field in focus. Characters reach it as
+//!   text ([`CraftingMenu::text_input`]), Backspace, Delete and the arrows
+//!   as keys; Enter ends it with `EndItemRename(use, name)` and Tab (or
+//!   Escape) without ([`CraftingEvent::Named`]).
+//!
+//! While either is up every key but E (Enter) and Escape (Tab) goes to
+//! the movie, and leaving the menu is its own business.
+//!
+//! The movie listens to no `messageConfirm` (its `ConfirmMessage` frame
+//! has no one to answer to), so the game asks its confirmations through
+//! the message box. [`CraftingMenu::set_confirm_leave`] makes Tab, Escape
+//! and the exit button ask ([`CraftingEvent::Leave`]) instead of leaving.
 
 use crate::item_menu::{ItemCard, ItemKind, card_info, num, obj};
 use crate::menu::{Menu, UiCall, UiKey, UiMouse, Value};
@@ -54,6 +83,9 @@ const ITEMS: &str = "_root.Menu.InventoryLists.ItemsListHolder.List_mc";
 
 /// The movie's path.
 pub const PATH: &str = "interface/craftingmenu.swf";
+
+/// The most characters of a name taken from the movie.
+const MAX_NAME_ARG: usize = 1024;
 
 /// The category flag that shows every item in the partitioned mode.
 pub const ALL_PARTITIONS: u32 = u32::MAX;
@@ -134,6 +166,10 @@ pub enum CardExtra {
     /// damage or armor), a soul gem's (with its soul's name) or an
     /// enchantment's; `effects` is the card's effects text.
     Enchanting { soul: Option<String> },
+    /// The enchanter's card while the strength slider is up: the item's
+    /// effects at the strength chosen, the share of the gem's charge a
+    /// hit uses (a meter, 0 to 100) and how many hits the gem holds.
+    EnchantingSlider { used_percent: f32, charges: u32 },
 }
 
 /// What the menu shows on opening.
@@ -158,8 +194,19 @@ pub struct CraftingView {
     pub skill: Option<(String, u32, f32)>,
 }
 
+/// What the player is doing on the item card, over the lists.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum Sub {
+    #[default]
+    None,
+    /// The strength slider of a weapon's enchantment.
+    Slider,
+    /// Typing the name of the item being made.
+    Name,
+}
+
 /// What the player did in the crafting menu.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum CraftingEvent {
     /// The highlighted item changed (None: none is).
     Highlight { id: Option<u64> },
@@ -171,6 +218,16 @@ pub enum CraftingEvent {
     Aux,
     /// The menu closed.
     Closed,
+    /// The slider moved to `value` (the movie's `CalculateCharge`; also
+    /// once when it opens).
+    SliderChanged { value: u32 },
+    /// The slider closed: `kept` (Enter) or left (Tab) at `value`.
+    SliderClosed { kept: bool, value: u32 },
+    /// The name box closed: with the name typed (Enter), or None (Tab).
+    Named { name: Option<String> },
+    /// The player asked to leave, and the menu was told to ask first
+    /// ([`CraftingMenu::set_confirm_leave`]); it is still open.
+    Leave,
 }
 
 /// The crafting menu.
@@ -186,6 +243,11 @@ pub struct CraftingMenu {
     highlighted: Option<u64>,
     events: Vec<CraftingEvent>,
     drawn: Option<std::time::Instant>,
+    sub: Sub,
+    confirm_leave: bool,
+    /// The slider's value as the movie last said (its own `SliderClose`
+    /// leaves it out).
+    slider_value: u32,
 }
 
 impl CraftingMenu {
@@ -200,6 +262,9 @@ impl CraftingMenu {
             highlighted: None,
             events: Vec::new(),
             drawn: None,
+            sub: Sub::None,
+            confirm_leave: false,
+            slider_value: 0,
         }
     }
 
@@ -209,6 +274,9 @@ impl CraftingMenu {
     pub fn replace_menu(&mut self, menu: Menu) -> Menu {
         let old = std::mem::replace(&mut self.menu, menu);
         self.initialized = false;
+        // The new movie has no slider or name box up: what was asked of
+        // them is answered as left.
+        self.end_sub();
         if self.open {
             let result = self.result.take();
             let view = std::mem::take(&mut self.view);
@@ -260,6 +328,8 @@ impl CraftingMenu {
         self.drawn = None;
         self.result = None;
         self.highlighted = None;
+        self.sub = Sub::None;
+        self.confirm_leave = false;
         // `MenuName` is the lists' `CategoryLabel` clip; its text is in
         // its `textField`.
         self.menu.set(
@@ -420,6 +490,10 @@ impl CraftingMenu {
     }
 
     fn refresh_card(&mut self) {
+        // The name being typed is the card's name field: not written over.
+        if self.sub == Sub::Name {
+            return;
+        }
         let selected = self.selected();
         let shown = self
             .result
@@ -472,8 +546,87 @@ impl CraftingMenu {
         }
         self.open = false;
         self.result = None;
+        self.sub = Sub::None;
         self.menu.set(&format!("{ROOT}._visible"), false.into());
         self.events.push(CraftingEvent::Closed);
+    }
+
+    /// The player asks to leave: the menu closes, or (with
+    /// [`CraftingMenu::set_confirm_leave`]) tells the game and stays.
+    fn leave(&mut self) {
+        if self.confirm_leave {
+            self.events.push(CraftingEvent::Leave);
+        } else {
+            self.close();
+        }
+    }
+
+    /// Whether leaving asks the game first ([`CraftingEvent::Leave`]) (the
+    /// confirmation of leaving with picks made).
+    pub fn set_confirm_leave(&mut self, ask: bool) {
+        self.confirm_leave = ask;
+    }
+
+    /// What the player is doing on the card.
+    pub fn sub(&self) -> Sub {
+        self.sub
+    }
+
+    /// Whether typed characters go to a text field ([`CraftingMenu::text_input`]).
+    pub fn wants_text(&self) -> bool {
+        self.open && self.sub == Sub::Name
+    }
+
+    /// A typed character, for the name box.
+    pub fn text_input(&mut self, c: char) {
+        if self.wants_text() {
+            self.menu.text_input(c);
+            self.handle_calls();
+        }
+    }
+
+    /// Shows the strength slider on the card, from `min` to `max` at
+    /// `current` (whole steps). The item card should be up (the game's
+    /// [`CraftingMenu::show_result`]).
+    pub fn show_slider(&mut self, min: u32, max: u32, current: u32) {
+        if !self.open || self.sub != Sub::None {
+            return;
+        }
+        let max = max.max(min);
+        self.sub = Sub::Slider;
+        self.slider_value = current.clamp(min, max);
+        self.menu.invoke(
+            &format!("{ROOT}.ShowSlider"),
+            &[num(max), num(min), num(current.clamp(min, max)), num(1)],
+        );
+        self.handle_calls();
+    }
+
+    /// Makes the card's name a box to type in, at `text`, up to
+    /// `max_chars` characters.
+    pub fn edit_name(&mut self, text: &str, max_chars: u32) {
+        if !self.open || self.sub != Sub::None {
+            return;
+        }
+        self.sub = Sub::Name;
+        self.menu.invoke(
+            &format!("{ROOT}.EditItemName"),
+            &[Value::String(text.into()), num(max_chars)],
+        );
+        self.handle_calls();
+    }
+
+    /// Whatever the player was doing on the card ends, left (the movie
+    /// went away under it).
+    fn end_sub(&mut self) {
+        match std::mem::take(&mut self.sub) {
+            Sub::None => {}
+            Sub::Slider => self.events.push(CraftingEvent::SliderClosed {
+                kept: false,
+                value: 0,
+            }),
+            Sub::Name => self.events.push(CraftingEvent::Named { name: None }),
+        }
     }
 
     /// Runs the movie and handles its calls; call once per frame.
@@ -504,7 +657,31 @@ impl CraftingMenu {
                 }
                 Some(Call::Craft) => self.events.push(CraftingEvent::Craft),
                 Some(Call::Aux) => self.events.push(CraftingEvent::Aux),
-                Some(Call::Close) => self.close(),
+                Some(Call::Close) => self.leave(),
+                Some(Call::Slider(value)) => {
+                    if self.sub == Sub::Slider {
+                        self.slider_value = value;
+                        self.events.push(CraftingEvent::SliderChanged { value });
+                    }
+                }
+                Some(Call::SliderClose { kept, value }) => {
+                    if self.sub == Sub::Slider {
+                        self.sub = Sub::None;
+                        // The movie's `SliderClose` carries the value of
+                        // the card's event, which has none: the last the
+                        // slider reported is it.
+                        let value = value.unwrap_or(self.slider_value);
+                        self.events
+                            .push(CraftingEvent::SliderClosed { kept, value });
+                    }
+                }
+                Some(Call::Rename { kept, name }) if self.sub == Sub::Name => {
+                    self.sub = Sub::None;
+                    self.events.push(CraftingEvent::Named {
+                        name: kept.then_some(name),
+                    });
+                }
+                Some(Call::Rename { .. }) => {}
                 None => {}
             }
         }
@@ -534,10 +711,26 @@ impl CraftingMenu {
         if !self.open {
             return;
         }
+        match (self.sub, key) {
+            // The slider: E keeps, Escape leaves it as Tab does.
+            (Sub::Slider, UiKey::Escape) => self.menu.key(UiKey::Tab, down),
+            (Sub::Slider, UiKey::Letter('e')) => self.menu.key(UiKey::Enter, down),
+            (Sub::Slider, UiKey::Letter(_)) => {}
+            (Sub::Slider, k) => self.menu.key(k, down),
+            // The name: letters come as text, not as keys.
+            (Sub::Name, UiKey::Escape) => self.menu.key(UiKey::Tab, down),
+            (Sub::Name, UiKey::Letter(_) | UiKey::Space) => {}
+            (Sub::Name, k) => self.menu.key(k, down),
+            (Sub::None, k) => self.plain_key(k, down),
+        }
+        self.handle_calls();
+    }
+
+    fn plain_key(&mut self, key: UiKey, down: bool) {
         match key {
             UiKey::Tab | UiKey::Escape => {
                 if down {
-                    self.close();
+                    self.leave();
                 }
             }
             UiKey::Letter('e') => self.menu.key(UiKey::Enter, down),
@@ -553,7 +746,6 @@ impl CraftingMenu {
             }
             _ => self.menu.key(key, down),
         }
-        self.handle_calls();
     }
 
     pub fn mouse(&mut self, m: UiMouse) {
@@ -581,6 +773,18 @@ fn extra_fields(extra: &CardExtra, fields: &mut std::collections::BTreeMap<Strin
                 fields.insert("soulLVL".into(), Value::String(s.clone()));
             }
         }
+        CardExtra::EnchantingSlider {
+            used_percent,
+            charges,
+        } => {
+            fields.insert("type".into(), num(15));
+            fields.insert("sliderShown".into(), true.into());
+            fields.insert(
+                "usedCharge".into(),
+                Value::Number(f64::from(used_percent.clamp(0.0, 100.0))),
+            );
+            fields.insert("totalCharges".into(), num(*charges));
+        }
     }
 }
 
@@ -591,6 +795,9 @@ enum Call {
     Craft,
     Aux,
     Close,
+    Slider(u32),
+    SliderClose { kept: bool, value: Option<u32> },
+    Rename { kept: bool, name: String },
 }
 
 /// What a `GameDelegate` call means (`GameDelegate.call` sends the name,
@@ -602,7 +809,33 @@ fn parse(call: &UiCall) -> Option<Call> {
         "CraftButtonPress" => Some(Call::Craft),
         "AuxButtonPress" => Some(Call::Aux),
         "CloseMenu" => Some(Call::Close),
+        // (name, request id, value)
+        "CalculateCharge" => Some(Call::Slider(count(call.args.get(1)))),
+        // (name, request id, kept, value)
+        "SliderClose" => Some(Call::SliderClose {
+            kept: matches!(call.args.get(1), Some(Value::Bool(true))),
+            value: match call.args.get(2) {
+                Some(Value::Number(_)) => Some(count(call.args.get(2))),
+                _ => None,
+            },
+        }),
+        // (name, request id, use the new name, the name)
+        "EndItemRename" => Some(Call::Rename {
+            kept: matches!(call.args.get(1), Some(Value::Bool(true))),
+            name: match call.args.get(2) {
+                Some(Value::String(s)) => s.chars().take(MAX_NAME_ARG).collect(),
+                _ => String::new(),
+            },
+        }),
         _ => None,
+    }
+}
+
+/// A whole count from a number the movie sent (0 for anything else).
+fn count(v: Option<&Value>) -> u32 {
+    match v {
+        Some(Value::Number(n)) if n.is_finite() && *n >= 0.0 => *n as u32,
+        _ => 0,
     }
 }
 
@@ -627,6 +860,92 @@ mod tests {
         assert_eq!(parse(&call("AuxButtonPress")), Some(Call::Aux));
         assert_eq!(parse(&call("CloseMenu")), Some(Call::Close));
         assert_eq!(parse(&call("ShowItem3D")), None);
+    }
+
+    fn with(name: &str, args: Vec<Value>) -> UiCall {
+        let mut all = vec![num(7)];
+        all.extend(args);
+        UiCall {
+            name: name.into(),
+            args: all,
+        }
+    }
+
+    /// `GameDelegate.call` sends (name, request id, args...): the slider's
+    /// value, whether it was kept, and the name typed come after the id.
+    #[test]
+    fn the_sliders_and_the_names_calls_carry_their_values() {
+        assert_eq!(
+            parse(&with("CalculateCharge", vec![num(12)])),
+            Some(Call::Slider(12))
+        );
+        // Not a count: nothing, not a panic or a wrap.
+        assert_eq!(
+            parse(&with("CalculateCharge", vec![num(-4)])),
+            Some(Call::Slider(0))
+        );
+        assert_eq!(
+            parse(&with("CalculateCharge", vec![Value::Undefined])),
+            Some(Call::Slider(0))
+        );
+        assert_eq!(
+            parse(&with("SliderClose", vec![true.into(), num(9)])),
+            Some(Call::SliderClose {
+                kept: true,
+                value: Some(9)
+            })
+        );
+        // The card's event has no value: the menu's last is used.
+        assert_eq!(
+            parse(&with("SliderClose", vec![false.into(), Value::Undefined])),
+            Some(Call::SliderClose {
+                kept: false,
+                value: None
+            })
+        );
+        assert_eq!(
+            parse(&with(
+                "EndItemRename",
+                vec![true.into(), Value::String("Flame Blade".into())]
+            )),
+            Some(Call::Rename {
+                kept: true,
+                name: "Flame Blade".into()
+            })
+        );
+        assert_eq!(
+            parse(&with("EndItemRename", vec![false.into(), "".into()])),
+            Some(Call::Rename {
+                kept: false,
+                name: String::new()
+            })
+        );
+        // A name past the limit is cut where it is taken.
+        let long = "x".repeat(MAX_NAME_ARG + 50);
+        let Some(Call::Rename { name, .. }) = parse(&with(
+            "EndItemRename",
+            vec![true.into(), Value::String(long)],
+        )) else {
+            panic!("a rename");
+        };
+        assert_eq!(name.chars().count(), MAX_NAME_ARG);
+    }
+
+    #[test]
+    fn the_slider_card_carries_the_charge_fields() {
+        let mut fields = std::collections::BTreeMap::new();
+        extra_fields(
+            &CardExtra::EnchantingSlider {
+                used_percent: 140.0,
+                charges: 31,
+            },
+            &mut fields,
+        );
+        assert_eq!(fields["type"], num(15));
+        assert_eq!(fields["sliderShown"], Value::Bool(true));
+        assert_eq!(fields["totalCharges"], num(31));
+        // A meter past its end is held to it.
+        assert_eq!(fields["usedCharge"], Value::Number(100.0));
     }
 
     #[test]

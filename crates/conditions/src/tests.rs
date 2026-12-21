@@ -119,6 +119,8 @@ struct Mock {
     globals: HashMap<GlobalFormId, f32>,
     hour: Option<f32>,
     weather: Option<GlobalFormId>,
+    weather_class: Option<i32>,
+    unlocked: HashSet<GlobalFormId>,
     combat: HashMap<GlobalFormId, GlobalFormId>,
     stages: HashMap<GlobalFormId, i32>,
     done: HashSet<(GlobalFormId, i32)>,
@@ -212,6 +214,14 @@ impl Queries for Mock {
     }
     fn current_weather(&mut self) -> Option<GlobalFormId> {
         self.weather
+    }
+    fn weather_classification(&mut self) -> Option<i32> {
+        self.weather_class
+    }
+    fn is_locked(&mut self, r: GlobalFormId) -> Option<bool> {
+        self.locks
+            .contains_key(&r)
+            .then(|| !self.unlocked.contains(&r))
     }
     fn combat_target(&mut self, actor: GlobalFormId) -> Option<GlobalFormId> {
         self.combat.get(&actor).copied()
@@ -1455,4 +1465,83 @@ fn get_event_data_tests_the_member_by_its_function() {
         None,
         &[get(0, R1, a1, 0.0), get(2, V1, g(0), 0.0)]
     ));
+}
+
+/// What the dialogue data asks of the weather, health, the player's
+/// factions and locks: `IsRaining`, `IsSnowing`, `IsPleasant`,
+/// `GetHealthPercentage`, `GetPCInFaction` and `GetLocked`.
+#[test]
+fn weather_health_player_faction_and_lock_functions() {
+    let mut m = Mock {
+        player: Some(g(PLAYER)),
+        ..Default::default()
+    };
+    let (a, door, faction) = (Some(ACTOR), g(0xD0), g(0xF0));
+    // The sky is not known: the three weather functions are unknown, not
+    // false.
+    let mut e = Evaluator::new();
+    let raining = [c(62, EQ, 1.0).build()];
+    assert!(e.evaluate(&raining, Subjects::default(), &mut m));
+    assert_eq!(e.unknown_functions().get("IsRaining"), Some(&1));
+    e.set_strict(true);
+    assert!(!e.evaluate(&raining, Subjects::default(), &mut m));
+    // Classification 0 pleasant, 1 cloudy, 2 rainy, 3 snow (`Weather.
+    // GetClassification`).
+    for (class, rain, snow, pleasant) in [
+        (0, 0.0, 0.0, 1.0),
+        (1, 0.0, 0.0, 0.0),
+        (2, 1.0, 0.0, 0.0),
+        (3, 0.0, 1.0, 0.0),
+    ] {
+        m.weather_class = Some(class);
+        assert!(
+            eval(
+                &mut m,
+                None,
+                &[c(62, EQ, rain), c(75, EQ, snow), c(266, EQ, pleasant)]
+            ),
+            "class {class}"
+        );
+    }
+    // GetHealthPercentage: health over its maximum, 0 to 1.
+    let mut e = Evaluator::new();
+    let health = [c(430, GT, 0.0).build()];
+    assert!(e.evaluate(&health, Subjects::subject(a.map(g)), &mut m));
+    assert_eq!(e.unknown_functions().get("GetHealthPercentage"), Some(&1));
+    m.percents.insert((g(ACTOR), 24), 0.5);
+    assert!(eval(&mut m, a, &[c(430, EQ, 0.5)]));
+    assert!(eval(&mut m, a, &[c(430, LT, 0.75), c(430, GT, 0.25)]));
+    // GetPCInFaction: the player's, whoever the subject is.
+    let in_faction = [c(132, EQ, 1.0).p1(0xF0)];
+    assert!(!eval(&mut m, a, &in_faction));
+    m.ranks.insert((g(ACTOR), faction), 0);
+    assert!(!eval(&mut m, a, &in_faction));
+    m.ranks.insert((g(PLAYER), faction), 0);
+    assert!(eval(&mut m, a, &in_faction));
+    m.ranks.insert((g(PLAYER), faction), -1);
+    assert!(!eval(&mut m, a, &in_faction));
+    // GetLocked: a lock that is shut.
+    m.locks.insert(door, 50);
+    assert!(eval(&mut m, Some(0xD0), &[c(5, EQ, 1.0)]));
+    m.unlocked.insert(door);
+    assert!(eval(&mut m, Some(0xD0), &[c(5, EQ, 0.0)]));
+    assert!(eval(&mut m, Some(0xD1), &[c(5, EQ, 0.0)]));
+    // All of them are known to the strict evaluation.
+    let mut e = Evaluator::new();
+    e.set_strict(true);
+    let conds = [
+        c(62, EQ, 0.0).build(),
+        c(75, EQ, 0.0).build(),
+        c(266, EQ, 0.0).build(),
+        c(430, GT, 0.0).build(),
+        c(132, EQ, 0.0).p1(0xF0).build(),
+        c(5, EQ, 0.0).build(),
+    ];
+    let subjects = Subjects::subject(Some(g(ACTOR)));
+    e.evaluate(&conds, subjects, &mut m);
+    assert!(
+        e.unknown_functions().is_empty(),
+        "{:?}",
+        e.unknown_functions()
+    );
 }
