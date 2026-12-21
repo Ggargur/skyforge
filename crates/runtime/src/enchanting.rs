@@ -157,7 +157,7 @@ pub struct EnchantPlan {
     pub slider: Option<(u32, u32)>,
 }
 
-/// The power (0 to 1, as [`State::enchant_plan`] takes it) for a slider
+/// The power (0 to 1, as [`crate::Runtime::enchant_plan`] takes it) for a slider
 /// at `value` of `max`: the strongest effect then has magnitude `value`.
 pub fn slider_power(value: u32, max: u32) -> f32 {
     if max == 0 {
