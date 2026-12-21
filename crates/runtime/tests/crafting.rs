@@ -1071,6 +1071,38 @@ fn the_name_the_player_gives_is_cleaned_and_saved() {
     assert_eq!(other.created_item(plain).unwrap().name, "");
 }
 
+/// A save written by hand (or by another build) may hold a name no menu
+/// would let the player type: it comes back cleaned.
+#[test]
+fn a_hostile_name_in_a_save_comes_back_cleaned() {
+    use sky_runtime::CREATED_PLUGIN;
+    use sky_runtime::crafting::CreatedItem;
+    use sky_runtime::enchanting::MAX_NAME_CHARS;
+    let mut rt = runtime();
+    let made = |n| GlobalFormId::new(CREATED_PLUGIN, n);
+    let item = |id, name: &str| CreatedItem {
+        id,
+        base: g(SWORD),
+        enchantment: g(ENCH_FIRE),
+        charge: 0,
+        name: name.into(),
+        value: 1,
+    };
+    let mut snap = rt.snapshot();
+    snap.crafting.items = vec![
+        item(made(0x900), "Two\nLines\u{7}"),
+        item(made(0x901), &"y".repeat(250)),
+        item(made(0x902), "Plain"),
+    ];
+    rt.restore(&snap);
+    assert_eq!(rt.created_item(made(0x900)).unwrap().name, "TwoLines");
+    assert_eq!(
+        rt.created_item(made(0x901)).unwrap().name.chars().count(),
+        MAX_NAME_CHARS
+    );
+    assert_eq!(rt.created_item(made(0x902)).unwrap().name, "Plain");
+}
+
 #[test]
 fn an_item_made_from_a_made_form_is_not_restored() {
     use sky_runtime::CREATED_PLUGIN;
