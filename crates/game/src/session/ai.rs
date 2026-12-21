@@ -470,6 +470,25 @@ impl<A: AudioOut> Session<A> {
             (days.fract() * 24.0) as f32,
             self.torch,
         );
+        if let Some(r) = self.act_target.fly {
+            eprintln!("DBGFLY {r:?} known {} fliers {}", ai.driver.ai.actor(r).is_some(), ai.driver.flights().len());
+        }
+        if let Some(r) = self.act_target.fly
+            && let Some(a) = ai.driver.ai.actor(r)
+        {
+            // `--fly-actor`: a circle over where it stands.
+            let centre = a.feet() + Vec3::new(0.0, 0.0, 1600.0);
+            let order = sky_ai::flight::Order::Circle {
+                centre,
+                radius: 3000.0,
+                clockwise: false,
+            };
+            let ok = ai.driver.fly(r, order);
+            eprintln!("DBGFLY order {ok} at {:?}", a.feet());
+            if ok {
+                self.act_target.fly = None;
+            }
+        }
         let stats = ai.update(LiveFrame {
             world,
             host: Some(&mut sc.host),

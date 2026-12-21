@@ -240,6 +240,7 @@ fn spec(feet: Vec3) -> ActorSpec {
         editor_cell: None,
         cell: None,
         capsule: PlayerConfig::default(),
+        modes: Default::default(),
     }
 }
 
@@ -1648,4 +1649,209 @@ fn a_capsule_walks_at_the_pace_too() {
         (slow / free - 0.75).abs() < 0.12,
         "walked {slow} against {free}"
     );
+}
+
+/// A giant's movement types: it walks and runs at 62 on its default type,
+/// and runs at 415 only while it fights.
+fn giant_modes() -> (sky_physics::Movement, sky_ai::MovementModes) {
+    use sky_physics::{Movement, Speeds};
+    let speeds = |forward| Speeds {
+        forward,
+        back: forward,
+        left: forward,
+        right: forward,
+    };
+    let default = Movement {
+        walk: speeds(62.0),
+        run: speeds(62.0),
+        sprint: speeds(62.0),
+        ..Movement::default()
+    };
+    let combat = Movement {
+        walk: speeds(82.0),
+        run: speeds(415.0),
+        sprint: speeds(415.0),
+        ..default
+    };
+    let sneak = Movement {
+        walk: speeds(30.0),
+        run: speeds(30.0),
+        sprint: speeds(30.0),
+        ..default
+    };
+    (
+        default,
+        sky_ai::MovementModes {
+            combat: Some(combat),
+            sneak: Some(sneak),
+            swim: None,
+            flight: None,
+        },
+    )
+}
+
+/// The distance an actor covers in `seconds` going to `goal` under a
+/// combat order at a run.
+fn run_for(ai: &mut Ai, nav: &NavWorld, seconds: usize, goal: Vec3) -> f32 {
+    use sky_ai::Order;
+    let ready = |_: Vec3| true;
+    let mut host = Host {
+        refs: HashMap::new(),
+    };
+    let noon = GameTime::from_days_since_start(0.5);
+    ai.set_combat(
+        gid(0x50),
+        Some(Order::Go {
+            goal,
+            gait: Gait::Run,
+            tolerance: 10.0,
+        }),
+    );
+    let at = ai.actors()[0].feet();
+    for _ in 0..60 * seconds {
+        ai.tick(
+            Frame {
+                dt: 1.0 / 60.0,
+                time: noon,
+                nav,
+                collision: None,
+                player: at,
+                ground_ready: &ready,
+            },
+            &mut host,
+        );
+    }
+    ai.actors()[0].feet().distance(at)
+}
+
+#[test]
+fn an_actor_moves_at_its_combat_type_only_while_it_fights() {
+    let nav = floor_nav();
+    let (default, modes) = giant_modes();
+    let mut ai = Ai::new(AiConfig::default());
+    let mut s = spec(Vec3::new(200.0, 1500.0, 0.0));
+    s.capsule.movement = default;
+    s.modes = modes;
+    ai.add(s);
+    // On a package, or at rest: the default type.
+    let a = &ai.actors()[0];
+    assert_eq!(a.movement(), default);
+    // Fighting: the combat type's 415 a second, over what 1.5 s covers.
+    let moved = run_for(&mut ai, &nav, 1, Vec3::new(2800.0, 1500.0, 0.0));
+    assert_eq!(ai.actors()[0].movement().run.forward, 415.0);
+    assert!((moved - 415.0).abs() < 40.0, "{moved}");
+    // The fight over: back to the default type.
+    ai.set_combat(gid(0x50), None);
+    assert_eq!(ai.actors()[0].movement(), default);
+}
+
+#[test]
+fn an_actor_that_asks_for_a_run_off_a_fight_moves_at_the_default_type() {
+    let nav = floor_nav();
+    let (default, modes) = giant_modes();
+    let mut ai = Ai::new(AiConfig::default());
+    let mut s = spec(Vec3::new(200.0, 1500.0, 0.0));
+    s.capsule.movement = default;
+    s.modes = modes;
+    s.packages = travel_to(0x70)
+        .into_iter()
+        .map(|mut p| {
+            p.gait = Gait::Run;
+            p
+        })
+        .collect();
+    ai.add(s);
+    let mut host = Host {
+        refs: HashMap::from([(gid(0x70), Vec3::new(2800.0, 1500.0, 0.0))]),
+    };
+    let ready = |_: Vec3| true;
+    let noon = GameTime::from_days_since_start(0.5);
+    let at = ai.actors()[0].feet();
+    for _ in 0..60 * 3 {
+        ai.tick(
+            Frame {
+                dt: 1.0 / 60.0,
+                time: noon,
+                nav: &nav,
+                collision: None,
+                player: at,
+                ground_ready: &ready,
+            },
+            &mut host,
+        );
+    }
+    assert!(ai.combat(gid(0x50)).is_none(), "no fight");
+    let a = &ai.actors()[0];
+    // 3 s at 62 units a second, not at 415 (some of it spent turning).
+    let moved = a.feet().distance(at);
+    assert!(moved > 100.0 && moved < 62.0 * 3.0 + 10.0, "{moved}");
+}
+
+#[test]
+fn a_stance_picks_the_sneaking_or_swimming_type_where_the_race_has_one() {
+    use sky_ai::Stance;
+    let (default, modes) = giant_modes();
+    let mut ai = Ai::new(AiConfig::default());
+    let mut s = spec(Vec3::new(200.0, 1500.0, 0.0));
+    s.capsule.movement = default;
+    s.modes = modes;
+    ai.add(s);
+    ai.set_stance(gid(0x50), Stance::Sneaking);
+    assert_eq!(ai.actors()[0].movement().walk.forward, 30.0);
+    // No swimming type: the default stays.
+    ai.set_stance(gid(0x50), Stance::Swimming);
+    assert_eq!(ai.actors()[0].movement(), default);
+    ai.set_stance(gid(0x50), Stance::Standing);
+    assert_eq!(ai.actors()[0].movement(), default);
+}
+
+#[test]
+fn a_flying_actor_is_not_ticked_and_goes_where_the_game_puts_it() {
+    let nav = floor_nav();
+    let mut ai = Ai::new(AiConfig::default());
+    let start = Vec3::new(1500.0, 1500.0, 0.0);
+    ai.add(spec(start));
+    let mut host = Host {
+        refs: HashMap::from([(gid(BAR), Vec3::new(2400.0, 2400.0, 0.0))]),
+    };
+    let ready = |_: Vec3| true;
+    let noon = GameTime::from_days_since_start(0.5);
+    let mut tick = |ai: &mut Ai| {
+        ai.tick(
+            Frame {
+                dt: 1.0 / 60.0,
+                time: noon,
+                nav: &nav,
+                collision: None,
+                player: start,
+                ground_ready: &ready,
+            },
+            &mut host,
+        );
+    };
+    // Put in the air before it has a place: no effect on the ground.
+    ai.fly(gid(0x50), start + Vec3::Z * 900.0, 1.0);
+    assert_eq!(ai.actors()[0].feet(), start);
+    ai.set_flying(gid(0x50), true);
+    assert!(ai.is_flying(gid(0x50)));
+    let up = start + Vec3::new(10.0, 20.0, 900.0);
+    ai.fly(gid(0x50), up, 1.0);
+    for _ in 0..120 {
+        tick(&mut ai);
+    }
+    let a = &ai.actors()[0];
+    assert_eq!(a.feet(), up, "its package did not move it");
+    assert!((a.yaw() - 1.0).abs() < 1e-6);
+    // Handed back, it is the AI's again; it goes on from where it is.
+    ai.set_flying(gid(0x50), false);
+    for _ in 0..60 {
+        tick(&mut ai);
+    }
+    assert!(!ai.is_flying(gid(0x50)));
+    // A non-finite place is refused.
+    ai.set_flying(gid(0x50), true);
+    let at = ai.actors()[0].feet();
+    ai.fly(gid(0x50), Vec3::new(f32::NAN, 0.0, 0.0), 0.0);
+    ai.fly(gid(0x50), at, f32::INFINITY);
+    assert_eq!(ai.actors()[0].feet(), at);
 }

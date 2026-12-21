@@ -15,6 +15,9 @@
 //!   markers in world space, and who uses which.
 //! - [`locomotion`]: following a path (corners, arrival, stuck rule,
 //!   turning) and the idle/walk/run clip blend by speed.
+//! - [`flight`]: flying creatures: a body that steers in three dimensions
+//!   and the phases of a dragon's flight (take-off, flight, hover,
+//!   landing) with the graph events that carry them.
 //! - [`actor`]: the actors and the per-frame tick: capsules through the
 //!   collision world near the player, cheaper navmesh movement far away,
 //!   a time budget and a cap on path searches per frame, package events,
@@ -35,6 +38,7 @@
 //! generator, seeded from its reference.
 
 pub mod actor;
+pub mod flight;
 pub mod furniture;
 pub mod locomotion;
 pub mod navmesh;
@@ -44,8 +48,10 @@ pub mod rng;
 pub mod time;
 
 pub use actor::{
-    ActorMemory, ActorSpec, ActorStats, Ai, AiActor, AiConfig, AiEvent, AiHost, Frame, TickStats,
+    ActorMemory, ActorSpec, ActorStats, Ai, AiActor, AiConfig, AiEvent, AiHost, Frame,
+    MovementModes, Stance, TickStats,
 };
+pub use flight::{Cue, Flier, FlightSpeeds, GraphPose, Phase};
 pub use locomotion::{ClipBlend, GaitBlend, Mover, Steer};
 pub use navmesh::{Edge, NavMeshData, NavTri, NavWorld, Path, PathError, PathLimits, TriRef};
 pub use package::{Location, Package, PackageLocation, ProcedureKind, Target, select};

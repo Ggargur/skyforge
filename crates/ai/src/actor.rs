@@ -59,6 +59,7 @@ use glam::{Vec2, Vec3};
 use sky_loadorder::GlobalFormId;
 use sky_physics::{CollisionWorld, MoveInput, Movement, PLAYER, Player, PlayerConfig, STEP};
 
+use crate::flight::FlightSpeeds;
 use crate::furniture::{FurnitureSet, MarkerUse, Seat};
 use crate::locomotion::{ClipBlend, GaitBlend, Mover, Steer, turn_toward};
 use crate::navmesh::{NavWorld, Path, PathError, PathLimits, PathSearch, STAND_TOLERANCE};
@@ -201,6 +202,35 @@ pub struct ActorSpec {
     pub editor_cell: Option<GlobalFormId>,
     pub cell: Option<GlobalFormId>,
     pub capsule: PlayerConfig,
+    /// The other movement types its race switches to.
+    pub modes: MovementModes,
+}
+
+/// The movement types a race switches to, besides the default type its
+/// capsule moves with ([`PlayerConfig::movement`]): a type left `None`
+/// is not switched to, the default stays.
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+pub struct MovementModes {
+    /// What it moves at in combat (a giant runs at its combat run only
+    /// then).
+    pub combat: Option<Movement>,
+    /// What it moves at sneaking.
+    pub sneak: Option<Movement>,
+    /// What it moves at swimming.
+    pub swim: Option<Movement>,
+    /// How it flies, for a race with a flying type
+    /// ([`crate::flight::Flier`]).
+    pub flight: Option<FlightSpeeds>,
+}
+
+/// How the actor holds its body, for the movement type it moves with
+/// ([`Ai::set_stance`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum Stance {
+    #[default]
+    Standing,
+    Sneaking,
+    Swimming,
 }
 
 /// How an actor's body moves.
@@ -270,6 +300,8 @@ pub struct AiActor {
     pub editor_cell: Option<GlobalFormId>,
     pub cell: Option<GlobalFormId>,
     capsule: PlayerConfig,
+    modes: MovementModes,
+    stance: Stance,
     current: Option<usize>,
     /// What the running package's tree chose.
     choice: Option<Choice>,
@@ -309,6 +341,8 @@ pub struct AiActor {
     pending: f32,
     /// Held by the game ([`Ai::hold`]): not ticked.
     held: bool,
+    /// Flying under the game's control ([`Ai::set_flying`]): not ticked.
+    flying: bool,
     /// Talking with the player ([`Ai::talk`]): its package waits, it
     /// stands and turns to this heading (radians, `atan2(y, x)`).
     talking: Option<f32>,
@@ -362,6 +396,35 @@ impl AiActor {
     /// Its character controller (scaled to its size).
     pub fn capsule(&self) -> &PlayerConfig {
         &self.capsule
+    }
+
+    /// The movement types its race switches to.
+    pub fn modes(&self) -> &MovementModes {
+        &self.modes
+    }
+
+    /// How it flies, if its race flies.
+    pub fn flight_speeds(&self) -> Option<FlightSpeeds> {
+        self.modes.flight
+    }
+
+    /// The movement type it moves with now: swimming, sneaking, the
+    /// combat type while the game has it fight, else the default type
+    /// (the capsule's). A type its race does not switch to is the
+    /// default.
+    pub fn movement(&self) -> Movement {
+        let m = &self.modes;
+        match self.stance {
+            Stance::Swimming => m.swim,
+            Stance::Sneaking => m.sneak,
+            Stance::Standing => None,
+        }
+        .or(if self.combat.is_some() {
+            m.combat
+        } else {
+            None
+        })
+        .unwrap_or(self.capsule.movement)
     }
 
     pub fn has_capsule(&self) -> bool {
@@ -557,6 +620,8 @@ impl Ai {
             editor_cell: spec.editor_cell,
             cell: spec.cell,
             capsule: spec.capsule,
+            modes: spec.modes,
+            stance: Stance::Standing,
             current: None,
             choice: None,
             procedure: None,
@@ -581,6 +646,7 @@ impl Ai {
             evaluate_in: -evaluate_in,
             pending: 0.0,
             held: false,
+            flying: false,
             talking: None,
             scene_package: false,
             ended_scene: None,
@@ -623,6 +689,14 @@ impl Ai {
     pub fn evaluate_package(&mut self, reference: GlobalFormId) {
         if let Some(a) = self.actors.iter_mut().find(|a| a.reference == reference) {
             a.evaluate_in = 0.0;
+        }
+    }
+
+    /// Tells the AI how an actor holds its body: sneaking and swimming
+    /// move at their own movement types, where its race has them.
+    pub fn set_stance(&mut self, reference: GlobalFormId, stance: Stance) {
+        if let Some(a) = self.actors.iter_mut().find(|a| a.reference == reference) {
+            a.stance = stance;
         }
     }
 
@@ -684,6 +758,41 @@ impl Ai {
     pub fn hold(&mut self, reference: GlobalFormId, held: bool) {
         if let Some(a) = self.actors.iter_mut().find(|a| a.reference == reference) {
             a.held = held;
+        }
+    }
+
+    /// Hands an actor's body to the game's flight ([`Ai::fly`]), or takes
+    /// it back: a flying actor is not ticked (its package, its walk and
+    /// its capsule wait), and where it stands is what [`Ai::fly`] puts.
+    /// Taken back, it walks on from where it landed.
+    pub fn set_flying(&mut self, reference: GlobalFormId, on: bool) {
+        if let Some(a) = self.actors.iter_mut().find(|a| a.reference == reference) {
+            if on && !a.flying {
+                // Off its walk, and off the collision's capsule.
+                a.mover = None;
+                a.search = None;
+                a.status = MoveStatus::Idle;
+                a.body = Body::Kinematic(a.body.feet());
+            }
+            a.flying = on;
+        }
+    }
+
+    pub fn is_flying(&self, reference: GlobalFormId) -> bool {
+        self.actor(reference).is_some_and(|a| a.flying)
+    }
+
+    /// Puts a flying actor (see [`Ai::set_flying`]) at `feet` facing
+    /// `yaw`, radians counter-clockwise from +x. Does nothing for one that
+    /// is not flying.
+    pub fn fly(&mut self, reference: GlobalFormId, feet: Vec3, yaw: f32) {
+        if let Some(a) = self.actors.iter_mut().find(|a| a.reference == reference)
+            && a.flying
+            && feet.is_finite()
+            && yaw.is_finite()
+        {
+            a.body = Body::Kinematic(feet);
+            a.yaw = yaw;
         }
     }
 
@@ -886,7 +995,7 @@ impl Ai {
             let Some(a) = self.actors.get_mut(idx) else {
                 continue;
             };
-            if a.held {
+            if a.held || a.flying {
                 a.pending = 0.0;
                 continue;
             }
@@ -1306,13 +1415,13 @@ fn tick_actor(
     let before = a.feet();
     let shove = std::mem::take(&mut a.shove);
     // The gait's speed, or the animation's pace when it moves the actor.
-    let gait_speed = {
-        let m = &a.capsule.movement;
-        match want_gait {
-            sky_physics::Gait::Walk => m.walk.forward,
-            _ => m.run.forward,
-        }
+    let gait_of = |m: &Movement| match want_gait {
+        sky_physics::Gait::Walk => m.walk.forward,
+        _ => m.run.forward,
     };
+    let gait_speed = gait_of(&a.movement());
+    // The capsule's own gait: what its speed scale is relative to.
+    let base_speed = gait_of(&a.capsule.movement);
     if let Some((_, age)) = &mut a.pace {
         *age += dt;
     }
@@ -1334,7 +1443,7 @@ fn tick_actor(
                     gait: want_gait,
                     jump: false,
                 };
-                p.set_speed_scale(speed / gait_speed.max(1.0));
+                p.set_speed_scale(speed / base_speed.max(1.0));
                 let steps = ((dt / STEP).ceil() as usize).clamp(1, 4);
                 let sdt = dt / steps as f32;
                 // Stuck on this walk: squeeze past other actors.

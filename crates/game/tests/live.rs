@@ -98,6 +98,7 @@ fn innkeeper() -> CellActor {
         editor_cell: Some(gid(fx::INN)),
         cell: Some(gid(fx::INN)),
         capsule: PlayerConfig::default(),
+        modes: Default::default(),
     };
     CellActor {
         gear: Default::default(),
