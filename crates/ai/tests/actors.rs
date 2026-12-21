@@ -1903,3 +1903,101 @@ fn a_flying_actor_is_not_ticked_and_goes_where_the_game_puts_it() {
     ai.fly(gid(0x50), at, f32::INFINITY);
     assert_eq!(ai.actors()[0].feet(), at);
 }
+
+/// A dragon's packages: orbit the bar in the morning, hover over the bed
+/// at noon, sit at the chair in the afternoon, then travel to the bar.
+fn dragon_packages() -> Vec<Package> {
+    let pack =
+        |id: u32, edid: &str, procedure, hour: i8, hours: i32, at: u32, radius: f32| Package {
+            id: gid(id),
+            edid: edid.into(),
+            procedure,
+            schedule: schedule(hour, hours * 60),
+            conditions: Vec::new(),
+            location: Some(PackageLocation {
+                place: Location::NearReference(gid(at)),
+                radius,
+            }),
+            target: None,
+            gait: Gait::Walk,
+            allow: Default::default(),
+            tree: None,
+        };
+    vec![
+        pack(
+            0x300,
+            "Orbit",
+            ProcedureKind::Other("Orbit".into()),
+            6,
+            6,
+            BAR,
+            1500.0,
+        ),
+        pack(
+            0x301,
+            "Hover",
+            ProcedureKind::Other("Hover".into()),
+            12,
+            1,
+            BED,
+            0.0,
+        ),
+        pack(0x302, "Perch", ProcedureKind::Sit, 13, 4, BED, 0.0),
+        pack(0x303, "Travel", ProcedureKind::Travel, -1, 0, BAR, 0.0),
+    ]
+}
+
+#[test]
+fn a_flying_actor_s_package_is_still_chosen_and_says_what_it_asks_of_a_flier() {
+    use sky_ai::Wish;
+    let nav = floor_nav();
+    let mut ai = Ai::new(AiConfig::default());
+    let start = Vec3::new(1500.0, 1500.0, 0.0);
+    let mut dragon = spec(start);
+    dragon.packages = dragon_packages();
+    dragon.modes.flight = Some(sky_ai::FlightSpeeds::default());
+    ai.add(dragon);
+    // A goat with the same packages never wishes to fly.
+    let mut goat = spec(start);
+    goat.reference = gid(0x51);
+    goat.packages = dragon_packages();
+    ai.add(goat);
+    ai.set_flying(gid(0x50), true);
+    let bar = Vec3::new(2400.0, 2400.0, 0.0);
+    let bed = Vec3::new(400.0, 600.0, 0.0);
+    let mut host = Host {
+        refs: HashMap::from([(gid(BAR), bar), (gid(BED), bed)]),
+    };
+    let ready = |_: Vec3| true;
+    let mut at_hour = |ai: &mut Ai, hour: f64| {
+        let time = GameTime::from_days_since_start(hour / 24.0);
+        for _ in 0..180 {
+            ai.tick(
+                Frame {
+                    dt: 1.0 / 60.0,
+                    time,
+                    nav: &nav,
+                    collision: None,
+                    player: start,
+                    ground_ready: &ready,
+                },
+                &mut host,
+            );
+        }
+        ai.actor(gid(0x50)).and_then(|a| a.flight_wish())
+    };
+    // The flying actor stays where the game put it, and its package is
+    // chosen all the same.
+    assert_eq!(
+        at_hour(&mut ai, 8.0),
+        Some(Wish::Orbit {
+            centre: bar,
+            radius: 1500.0
+        })
+    );
+    assert_eq!(at_hour(&mut ai, 12.2), Some(Wish::Hover { at: bed }));
+    assert_eq!(at_hour(&mut ai, 14.0), Some(Wish::Perch { at: bed }));
+    assert_eq!(at_hour(&mut ai, 20.0), None, "a package on foot asks none");
+    assert_eq!(ai.actor(gid(0x50)).unwrap().feet(), start, "not ticked");
+    assert_eq!(ai.actor(gid(0x51)).unwrap().flight_wish(), None);
+}

@@ -18,6 +18,8 @@
 //! - [`flight`]: flying creatures: a body that steers in three dimensions
 //!   and the phases of a dragon's flight (take-off, flight, hover,
 //!   landing) with the graph events that carry them.
+//! - [`dragon`]: a dragon's fight in the air and on the ground, by its
+//!   combat style's flight data.
 //! - [`actor`]: the actors and the per-frame tick: capsules through the
 //!   collision world near the player, cheaper navmesh movement far away,
 //!   a time budget and a cap on path searches per frame, package events,
@@ -38,6 +40,7 @@
 //! generator, seeded from its reference.
 
 pub mod actor;
+pub mod dragon;
 pub mod flight;
 pub mod furniture;
 pub mod locomotion;
@@ -51,7 +54,9 @@ pub use actor::{
     ActorMemory, ActorSpec, ActorStats, Ai, AiActor, AiConfig, AiEvent, AiHost, Frame,
     MovementModes, Stance, TickStats,
 };
-pub use flight::{Cue, Flier, FlightSpeeds, GraphPose, Phase};
+pub use flight::{
+    Cue, Flier, FlierState, FlightMemory, FlightSpeeds, GraphPose, Phase, Source, Wish,
+};
 pub use locomotion::{ClipBlend, GaitBlend, Mover, Steer};
 pub use navmesh::{Edge, NavMeshData, NavTri, NavWorld, Path, PathError, PathLimits, TriRef};
 pub use package::{Location, Package, PackageLocation, ProcedureKind, Target, select};
