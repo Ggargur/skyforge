@@ -978,6 +978,99 @@ fn what_was_made_and_learned_is_saved() {
     assert!(next.local_id() > blade.local_id());
 }
 
+/// The slider of a weapon's enchantment runs over the strongest effect's
+/// magnitude from 1 to what the skill allows; a lower strength costs
+/// less charge per hit, so the gem pays more of them. Apparel has none.
+#[test]
+fn the_slider_trades_magnitude_for_charges() {
+    use sky_runtime::enchanting::slider_power;
+    let mut rt = runtime();
+    let me = rt.player();
+    rt.set_actor_value(me, "enchanting", 15.0);
+    rt.add_item(me, g(FIRE_SWORD), 1);
+    rt.add_item(me, g(FORTIFY_RING), 1);
+    rt.disenchant(g(FIRE_SWORD)).unwrap();
+    rt.disenchant(g(FORTIFY_RING)).unwrap();
+    rt.add_item(me, g(SWORD), 1);
+    rt.add_item(me, g(CUIRASS), 1);
+    rt.add_item(me, g(GRAND_FILLED), 2);
+    let fire = [g(ENCH_FIRE)];
+    let full = rt
+        .enchant_plan(g(SWORD), &fire, g(GRAND_FILLED), 1.0)
+        .unwrap();
+    let (min, max) = full.slider.expect("a weapon's slider");
+    assert_eq!(min, 1);
+    assert_eq!(f64::from(max), f64::from(full.effects[0].magnitude));
+    // Apparel's strength comes from the soul: nothing to choose.
+    let ring = rt
+        .enchant_plan(g(CUIRASS), &[g(ENCH_FORTIFY)], g(GRAND_FILLED), 1.0)
+        .unwrap();
+    assert_eq!(ring.slider, None);
+    // Each stop of the slider is the magnitude it says, and the weaker,
+    // the cheaper a hit and the more hits the gem holds.
+    let mut last: Option<(f32, u32)> = None;
+    for v in (min..=max).rev() {
+        let p = rt
+            .enchant_plan(g(SWORD), &fire, g(GRAND_FILLED), slider_power(v, max))
+            .unwrap();
+        assert_eq!(p.effects[0].magnitude, v as f32, "stop {v} of {max}");
+        assert_eq!(p.charge, full.charge, "the gem's charge does not change");
+        if let Some((cost, uses)) = last {
+            assert!(p.cost <= cost && p.uses >= uses, "stop {v}");
+        }
+        last = Some((p.cost, p.uses));
+    }
+    assert!(last.unwrap().1 > full.uses, "the weakest holds more hits");
+    // A made item has the magnitude of the stop chosen.
+    let made = rt
+        .enchant(g(SWORD), &fire, g(GRAND_FILLED), slider_power(3, max), "")
+        .unwrap();
+    let ench = rt.item_info(made).unwrap().enchantment.unwrap();
+    assert_eq!(rt.magic_item(ench).unwrap().effects[0].magnitude, 3.0);
+    // A stop outside the slider is held to it.
+    assert_eq!(slider_power(0, 10), 0.0);
+    assert_eq!(slider_power(99, 10), 1.0);
+    assert_eq!(slider_power(5, 0), 1.0);
+}
+
+/// The name the player types is kept without control characters, spaces
+/// at the ends and what passes the limit; an empty one is the base's.
+#[test]
+fn the_name_the_player_gives_is_cleaned_and_saved() {
+    use sky_runtime::enchanting::{MAX_NAME_CHARS, clean_name};
+    assert_eq!(clean_name("  Flame\nBlade\t "), "FlameBlade");
+    assert_eq!(clean_name("\n\u{7}"), "");
+    assert_eq!(clean_name("Lâmina de Fogo"), "Lâmina de Fogo");
+    let long = "x".repeat(MAX_NAME_CHARS + 30);
+    assert_eq!(clean_name(&long).chars().count(), MAX_NAME_CHARS);
+    // Four-byte characters at the limit stay within what a save takes.
+    let wide = "𝔸".repeat(MAX_NAME_CHARS + 30);
+    assert!(clean_name(&wide).len() <= 1024);
+
+    let world = world_of(vec![("Crafting.esm", plugin())]);
+    let (mut rt, _) = runtime_over(world.clone());
+    let me = rt.player();
+    rt.set_actor_value(me, "enchanting", 15.0);
+    rt.add_item(me, g(FIRE_SWORD), 1);
+    rt.disenchant(g(FIRE_SWORD)).unwrap();
+    rt.add_item(me, g(SWORD), 3);
+    rt.add_item(me, g(PETTY_FILLED), 3);
+    let fire = [g(ENCH_FIRE)];
+    let named = rt
+        .enchant(g(SWORD), &fire, g(PETTY_FILLED), 1.0, " Lâmina\n de Fogo ")
+        .unwrap();
+    let plain = rt
+        .enchant(g(SWORD), &fire, g(PETTY_FILLED), 1.0, "  \n ")
+        .unwrap();
+    assert_eq!(rt.created_item(named).unwrap().name, "Lâmina de Fogo");
+    assert_eq!(rt.created_item(plain).unwrap().name, "");
+    let snap = rt.snapshot();
+    let (mut other, _) = runtime_over(world);
+    other.restore(&snap);
+    assert_eq!(other.created_item(named).unwrap().name, "Lâmina de Fogo");
+    assert_eq!(other.created_item(plain).unwrap().name, "");
+}
+
 #[test]
 fn an_item_made_from_a_made_form_is_not_restored() {
     use sky_runtime::CREATED_PLUGIN;
