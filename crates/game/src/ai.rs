@@ -1312,7 +1312,12 @@ impl AiDriver {
             c.actors.iter().map(|a| a.spec.reference).collect();
         self.drop_actors(|a| a.cell == Some(c.cell) && !keep.contains(&a.reference));
         for a in c.actors {
+            let (reference, weight) = (a.spec.reference, a.recipe.as_ref().map(|r| r.weight));
             self.add_actor(a.spec, a.scale, a.project, a.gear);
+            // Its build, for the graph's body morph clips.
+            if let (Some(w), Some(animator)) = (weight, self.animators.get_mut(&reference)) {
+                animator.set_body_weight(w);
+            }
         }
     }
 

@@ -722,6 +722,12 @@ impl Menu {
     /// Window position of the centre of the clip at `path` (its bounds
     /// in `_root` space, mapped through the visible rectangle).
     pub fn clip_center(&mut self, path: &str) -> Option<(f64, f64)> {
+        let (x0, y0, x1, y1) = self.clip_rect(path)?;
+        Some(((x0 + x1) / 2.0, (y0 + y1) / 2.0))
+    }
+
+    /// Window rectangle (left, top, right, bottom) of the clip at `path`.
+    pub fn clip_rect(&mut self, path: &str) -> Option<(f64, f64, f64, f64)> {
         let Value::Object(b) = self
             .run(|p| p.call_internal_interface(bridge::BOUNDS, [Value::String(path.to_string())]))
         else {
@@ -731,12 +737,13 @@ impl Menu {
             Some(Value::Number(n)) if n.is_finite() => Some(*n),
             _ => None,
         };
-        let x = (get("xMin")? + get("xMax")?) / 2.0;
-        let y = (get("yMin")? + get("yMax")?) / 2.0;
         let (vx, vy, vw, vh) = self.visible;
+        let (sx, sy) = (f64::from(self.size.0) / vw, f64::from(self.size.1) / vh);
         Some((
-            (x - vx) * f64::from(self.size.0) / vw,
-            (y - vy) * f64::from(self.size.1) / vh,
+            (get("xMin")? - vx) * sx,
+            (get("yMin")? - vy) * sy,
+            (get("xMax")? - vx) * sx,
+            (get("yMax")? - vy) * sy,
         ))
     }
 

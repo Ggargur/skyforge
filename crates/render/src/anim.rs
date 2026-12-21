@@ -43,6 +43,13 @@
 //! each bone by its bone weight; a bone no clip weighs keeps its NIF
 //! transform.
 //!
+//! An additive clip (its binding's blend hint is not 0: the body clips of
+//! the human graphs) holds local deltas ([`Skeleton::pose_additive`](sky_hkx::Skeleton::pose_additive)).
+//! The normal clips blend first; each additive one is then composed on
+//! top at its [`Layer::raw_weight`] (translation added, scale multiplied,
+//! rotation `base * slerp(identity, delta, weight)`), on the NIF
+//! transform for a bone no normal clip weighs.
+//!
 //! A paired clip (a killmove, [`sky_hkx::paired`]) animates two
 //! characters: its tracks are bound to the skeleton by name, the `2_`
 //! ones for the second character (the victim: [`ClipMix::support`](crate::actor::ClipMix::support))
@@ -50,7 +57,7 @@
 //!
 //! Unverified (viewer choices): the distance, the phase spread (a hash of the actor's
 //! key over the idle's length; the original starts idles when the actor
-//! loads), the plain weighted blend (additive layers are not done), the
+//! loads), the plain weighted blend and the additive one (base, then delta), the
 //! NIF transform for bones no clip weighs (the original may fill them
 //! from the reference pose), and ignoring float tracks.
 
@@ -131,6 +138,9 @@ pub struct PoseScratch {
     /// Weighted sums of the blended clips per bone: translation, scale,
     /// rotation, weight.
     sum: Vec<(Vec3, Vec3, Quat, f32)>,
+    /// What the additive layers add per bone: translation, scale and
+    /// rotation deltas, composed layer after layer, and whether any did.
+    add: Vec<(Vec3, Vec3, Quat, bool)>,
 }
 
 /// One clip to blend ([`Rig::blend`]).
@@ -141,6 +151,11 @@ pub struct Layer<'a> {
     /// Seconds into it (clamped to the clip).
     pub time: f32,
     pub weight: f32,
+    /// The weight when the clip is additive (binding blend hint): the
+    /// graph's weight before its blenders scaled the children down to a
+    /// total of 1 ([`sky_hkx::graph::ClipSample::raw_weight`]); an
+    /// additive clip takes no share of the normal blend.
+    pub raw_weight: f32,
     /// The weight of each Havok bone (bones past the end weigh 0); `None`:
     /// every bone at full weight.
     pub bones: Option<&'a [f32]>,
@@ -233,6 +248,11 @@ impl Rig {
                 0.0,
             ),
         );
+        scratch.add.clear();
+        scratch.add.resize(
+            hk.bones.len(),
+            (Vec3::ZERO, Vec3::ONE, Quat::IDENTITY, false),
+        );
         let identity = Binding::default();
         // The pose in `scratch.bones`: one clip under several bone weights
         // comes as several layers side by side, decoded once.
@@ -241,7 +261,19 @@ impl Rig {
             let Some(anim) = layer.clip.animations.first() else {
                 continue;
             };
-            let w = layer.weight.max(0.0);
+            // An additive clip (binding blend hint) holds deltas, not a pose.
+            let additive = !paired::is_paired(anim)
+                && layer
+                    .clip
+                    .bindings
+                    .first()
+                    .is_some_and(|b| b.blend_hint != 0);
+            let w = if additive {
+                layer.raw_weight
+            } else {
+                layer.weight
+            }
+            .max(0.0);
             if w <= 1e-4 {
                 continue;
             }
@@ -254,7 +286,17 @@ impl Rig {
                     hk.pose_with(anim, &bone, time, &mut scratch.tracks, &mut scratch.bones);
                 } else {
                     let binding = layer.clip.bindings.first().unwrap_or(&identity);
-                    hk.pose(anim, binding, time, &mut scratch.tracks, &mut scratch.bones);
+                    if additive {
+                        hk.pose_additive(
+                            anim,
+                            binding,
+                            time,
+                            &mut scratch.tracks,
+                            &mut scratch.bones,
+                        );
+                    } else {
+                        hk.pose(anim, binding, time, &mut scratch.tracks, &mut scratch.bones);
+                    }
                 }
                 decoded = Some(key);
             }
@@ -267,6 +309,24 @@ impl Rig {
                     continue;
                 }
                 let r = Quat::from_array(q.rotation);
+                if additive {
+                    // The delta scaled by the weight: a slerp from the
+                    // identity (the shorter way) and a lerp of the
+                    // translation and scale.
+                    let a = &mut scratch.add[bone];
+                    let r = if r.length_squared() > 1e-12 {
+                        r.normalize()
+                    } else {
+                        Quat::IDENTITY
+                    };
+                    let r = if r.w < 0.0 { -r } else { r };
+                    let w = w.min(1.0);
+                    a.0 += Vec3::from(q.translation) * w;
+                    a.1 *= Vec3::ONE.lerp(Vec3::from(q.scale), w);
+                    a.2 = (a.2 * Quat::IDENTITY.slerp(r, w)).normalize();
+                    a.3 = true;
+                    continue;
+                }
                 // Same hemisphere as what is summed so far.
                 let r = if acc.2.dot(r) < 0.0 { -r } else { r };
                 acc.0 += Vec3::from(q.translation) * w;
@@ -278,20 +338,38 @@ impl Rig {
         scratch.local.clear();
         scratch.local.extend(nif.nodes.iter().map(|n| n.local));
         for (bone, (t, s, r, w)) in scratch.sum.iter().enumerate() {
-            if *w <= 0.0 {
+            let add = scratch.add.get(bone).filter(|a| a.3);
+            if *w <= 0.0 && add.is_none() {
                 continue;
             }
-            let inv = 1.0 / w;
-            let r = if r.length_squared() > 1e-12 {
-                r.normalize()
-            } else {
-                Quat::IDENTITY
+            let Some(Some(node)) = self.bone_to_node.get(bone) else {
+                continue;
             };
-            if let Some(Some(node)) = self.bone_to_node.get(bone)
-                && let Some(l) = scratch.local.get_mut(*node)
-            {
-                *l = Mat4::from_scale_rotation_translation(*s * inv, r, *t * inv);
+            let Some(l) = scratch.local.get_mut(*node) else {
+                continue;
+            };
+            // The normal layers' blend; a bone only additive layers touch
+            // starts from its NIF transform.
+            let (mut t, mut s, mut r) = if *w > 0.0 {
+                let inv = 1.0 / w;
+                let r = if r.length_squared() > 1e-12 {
+                    r.normalize()
+                } else {
+                    Quat::IDENTITY
+                };
+                (*t * inv, *s * inv, r)
+            } else {
+                let (s, r, t) = l.to_scale_rotation_translation();
+                (t, s, r)
+            };
+            if let Some(a) = add {
+                // Base then delta (TODO(unverified): the composition order
+                // of Havok's additive blend, base rotation first).
+                t += a.0;
+                s *= a.1;
+                r = (r * a.2).normalize();
             }
+            *l = Mat4::from_scale_rotation_translation(s, r, t);
         }
         nif.world(&scratch.local, world);
     }
@@ -341,6 +419,11 @@ mod tests {
     /// A Havok skeleton "Root" → "Arm" and a one-second animation turning
     /// the arm a quarter turn about z.
     fn files() -> (Arc<AnimationContainer>, Arc<AnimationContainer>) {
+        files_hint(0)
+    }
+
+    /// [`files`] with the animation's binding blend hint set (1: additive).
+    fn files_hint(blend_hint: i8) -> (Arc<AnimationContainer>, Arc<AnimationContainer>) {
         let reference = vec![
             QsTransform::IDENTITY,
             QsTransform {
@@ -385,6 +468,7 @@ mod tests {
             &[enc],
             &[Binding {
                 animation: Some(0),
+                blend_hint,
                 ..Binding::default()
             }],
         );
@@ -474,8 +558,104 @@ mod tests {
             clip,
             time,
             weight,
+            raw_weight: weight,
             bones: None,
         }
+    }
+
+    /// Additive layers (binding blend hint 1) are deltas composed onto the
+    /// normal blend, not poses blended with it.
+    #[test]
+    fn additive_layers_compose_onto_the_normal_blend() {
+        let (skel, idle) = files();
+        let (_, additive) = files_hint(1);
+        let nif = nif();
+        let rig = Rig::new(&nif, skel, Arc::clone(&idle), "actor").unwrap();
+        let (mut scratch, mut world) = (PoseScratch::default(), Vec::new());
+        let hand = |world: &[Mat4]| origin(world[3]);
+        let at = |deg: f32| {
+            let (s, c) = deg.to_radians().sin_cos();
+            Vec3::new(4.0 * c, 4.0 * s, 110.0)
+        };
+        // Base 45 degrees (t = 0.5) plus a 90 degree delta at full weight:
+        // 135 degrees. Blended as a pose it would be ~67.5.
+        rig.blend(
+            &nif,
+            &[layer(&idle, 0.5, 1.0), layer(&additive, 1.0, 1.0)],
+            &mut scratch,
+            &mut world,
+        );
+        assert!(
+            (hand(&world) - at(135.0)).length() < 1e-2,
+            "{}",
+            hand(&world)
+        );
+        // Half the weight, half the delta: 45 + 45.
+        rig.blend(
+            &nif,
+            &[layer(&idle, 0.5, 1.0), layer(&additive, 1.0, 0.5)],
+            &mut scratch,
+            &mut world,
+        );
+        assert!(
+            (hand(&world) - at(90.0)).length() < 1e-2,
+            "{}",
+            hand(&world)
+        );
+        // An additive layer is applied at its raw weight (not the share
+        // it has among the layers): a quarter share, full delta.
+        rig.blend(
+            &nif,
+            &[
+                layer(&idle, 0.5, 0.75),
+                Layer {
+                    raw_weight: 1.0,
+                    ..layer(&additive, 1.0, 0.25)
+                },
+            ],
+            &mut scratch,
+            &mut world,
+        );
+        assert!(
+            (hand(&world) - at(135.0)).length() < 1e-2,
+            "{}",
+            hand(&world)
+        );
+        // The additive layer does not take weight from the normal ones:
+        // a normal layer of any weight keeps its pose.
+        rig.blend(
+            &nif,
+            &[layer(&idle, 0.5, 4.0), layer(&additive, 0.0, 1.0)],
+            &mut scratch,
+            &mut world,
+        );
+        assert!(
+            (hand(&world) - at(45.0)).length() < 1e-2,
+            "{}",
+            hand(&world)
+        );
+        // Only additive: the delta on the NIF transform of the bone.
+        rig.blend(
+            &nif,
+            &[layer(&additive, 1.0, 1.0)],
+            &mut scratch,
+            &mut world,
+        );
+        assert!(
+            (hand(&world) - at(90.0)).length() < 1e-2,
+            "{}",
+            hand(&world)
+        );
+        // A weightless additive layer changes nothing.
+        rig.blend(
+            &nif,
+            &[layer(&additive, 1.0, 0.0)],
+            &mut scratch,
+            &mut world,
+        );
+        let mut want = Vec::new();
+        nif.world(&[], &mut want);
+        assert!((hand(&world) - origin(want[3])).length() < 1e-4);
     }
 
     /// Layers over some bones: each bone blends only the layers that

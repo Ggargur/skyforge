@@ -218,6 +218,7 @@ fn pelvis(
             clip: c,
             time: *t,
             weight: *w,
+            raw_weight: *w,
             bones: None,
         })
         .collect();

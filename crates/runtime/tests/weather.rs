@@ -253,3 +253,24 @@ fn set_active_and_force_active_default_to_no_override_and_hold() {
     assert!(!s.advance_change(0.001, &place, false));
     assert_eq!(s.current, Some(own(SNOW)));
 }
+
+#[test]
+fn conditions_read_the_classification_of_the_current_weather() {
+    let (mut rt, log) = booted();
+    let class = |rt: &Runtime| rt.with_queries(|q| q.weather_classification());
+    // IsRaining, IsSnowing and IsPleasant read it: unknown until a weather
+    // shows, and for one without a class flag.
+    assert_eq!(class(&rt), None);
+    for (w, expected) in [
+        (CLEAR, Some(0)),
+        (RAIN, Some(2)),
+        (SNOW, Some(3)),
+        (PLAIN, None),
+        // Back to one asked before: the cache follows the weather.
+        (RAIN, Some(2)),
+    ] {
+        call(&mut rt, weather(w), "ForceActive", vec![Value::Bool(true)]);
+        assert_eq!(class(&rt), expected, "{w:x}");
+    }
+    assert_eq!(summarize_log(&log.entries()).errors, 0, "{}", log.text());
+}

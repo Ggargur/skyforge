@@ -428,10 +428,30 @@ partitions: the part that stays on the body, and the part that goes with the
 severed head, which has its own palette entries posed as the head was when
 it came off and moved with the head's body.
 
+**Additive clips and the body build.** A clip whose animation binding has
+blend hint 1 (`mt_idle_skinny`, `mt_idlemuscularoffset`,
+`mt_walkingcamera`, `mt_morphweightsampledblend`) holds local deltas, not a
+pose. The graph hands each sample its `raw_weight`, the weight before the
+blenders above scaled their children down to a total of 1; the renderer
+blends the normal clips first (their weights normalised among
+themselves), then composes each additive clip on top at its raw weight:
+translations added, scales multiplied by the delta lerped from 1, the
+rotation `base * slerp(identity, delta, weight)`, a locked translation
+holding no delta and a bone no track drives the identity. Blending them as
+poses (the viewer did so from #255, when the modifiers started to run)
+left every actor in a near T-pose. The human graphs weigh the two body
+clips from `weapAdj` (`bodyMorphWeight = clamp(1 - 2 weapAdj, 0, 1)`,
+`bodyMorphMuscular = clamp(2 weapAdj, 0, 1)`), which the game feeds half
+the actor's body weight (`NAM7` over 100; the player's from its record
+too; half way when unknown): skinny at 0, muscular at 1.
+Unverified (TODO): the composition order of the additive blend, that the
+additive clips are left out of the blenders' normalisation, and the
+engine's own value for `weapAdj`.
+
 Not done (#196, #254): root motion for turns in place and for the glide to a
 stop, the player's locomotion (input speed), the other modifiers (look-at,
 foot IK, ragdoll controls, the event modifiers), the events of expressions
-and the engine's `Is...` variables, `bAnimationDriven`, additive layers, and
+and the engine's `Is...` variables, `bAnimationDriven`, and
 flying for the other creatures (the chaurus hunter and the other fliers
 have no flight order; the dragon's is in [Flying](#flying)). Floaters
 such as the storm atronach and the seeker have no walk clips and move in

@@ -294,6 +294,12 @@ impl Queries for StateQueries<'_> {
     fn current_weather(&mut self) -> Option<GlobalFormId> {
         self.st.weather.state.current
     }
+    fn weather_classification(&mut self) -> Option<i32> {
+        self.st.current_weather_class()
+    }
+    fn is_locked(&mut self, reference: GlobalFormId) -> Option<bool> {
+        Some(self.st.reference(reference)?.locked)
+    }
     fn quest_stage(&mut self, quest: GlobalFormId) -> i32 {
         self.st.quests.get(&quest).map_or(0, |q| q.stage)
     }

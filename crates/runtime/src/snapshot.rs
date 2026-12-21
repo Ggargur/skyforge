@@ -509,6 +509,8 @@ impl Runtime {
             // The host reports where the player is every frame.
             sky_mode: _,
             choices: _,
+            // A cache of the weather record's class: rebuilt on demand.
+            class_of: _,
         } = weather;
         let crate::conditions::Lookups {
             persistent: _,
