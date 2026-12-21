@@ -469,7 +469,7 @@ impl State {
             // goes to the crime faction of who saw it.
             // TODO(unverified): the original may use the location's.
             let Some(faction) = witnesses.iter().find_map(|&w| self.actor_crime_faction(w)) else {
-                self.crime_barks(kind, witnesses);
+                self.crime_barks(kind, None, witnesses, false);
                 return None;
             };
             return self.commit_crime_with(kind, faction, None, witnesses);
@@ -482,7 +482,7 @@ impl State {
             .ok()
             .and_then(|s| s.crime_faction)
         else {
-            self.crime_barks(kind, witnesses);
+            self.crime_barks(kind, None, witnesses, false);
             return None;
         };
         self.commit_crime_with(kind, faction, None, witnesses)

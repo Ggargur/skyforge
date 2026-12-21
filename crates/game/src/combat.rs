@@ -1566,6 +1566,31 @@ impl Combat {
         std::mem::take(&mut self.blows)
     }
 
+    /// How `id` stands to the player for its ambient lines
+    /// ([`detection::mood`]): calm, alert, fighting or having lost it.
+    pub fn mood(&self, rt: &Runtime, id: GlobalFormId) -> sky_runtime::ambient::Mood {
+        use sky_runtime::ambient::Mood;
+        let player = rt.player();
+        let fights = rt.combat_target(id);
+        let Some(f) = self.fighters.get(&id) else {
+            return if fights == Some(player) {
+                Mood::Combat
+            } else {
+                Mood::Calm
+            };
+        };
+        let stance = detection::Stance {
+            fights_player: fights == Some(player),
+            fights_other: fights.is_some_and(|t| t != player),
+            detects: f.detects_player,
+            unseen: f.unseen > 0.0,
+            meter: detection::meter(&self.config.detection, f.level),
+        };
+        detection::mood(&stance, || {
+            rt.actor_reaction(id, player) == REACTION_ENEMY
+        })
+    }
+
     /// The stealth meter: 0 while nobody notices the player, 1 once
     /// someone has detected it.
     pub fn stealth_meter(&self) -> f32 {
@@ -2226,6 +2251,7 @@ impl Combat {
             if health < flee_below(confidence) || spellbound.afraid {
                 if fighter.phase != Phase::Fleeing {
                     fighter.enter(Phase::Fleeing);
+                    rt.flee_bark(id);
                 }
                 let away = (-to.truncate()).normalize_or(Vec2::X) * FLEE_DISTANCE;
                 ai.set_combat(
@@ -2584,6 +2610,7 @@ impl Combat {
                 if bash {
                     rt.damage_actor_value(id, "stamina", cost);
                     fighter.enter(Phase::Bashing { hit: false });
+                    rt.bash_bark(id);
                     if let Some(a) = anim {
                         a.send_event("bashStart");
                     }

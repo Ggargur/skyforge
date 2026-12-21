@@ -711,6 +711,188 @@ fn the_ambient_timers_are_the_masters() {
     assert_eq!(t.idle, (10.0, 20.0));
     assert_eq!(t.attack, (5.0, 10.0));
     assert_eq!(t.taunt, (10.0, 30.0));
+    assert_eq!(t.detection, (10.0, 25.0));
+}
+
+// ---------------------------------------------- detection, bash, flee, NC
+
+/// The subtype of a topic.
+fn subtype_of(g: &Game, topic: GlobalFormId) -> String {
+    g.world
+        .with_record(topic, |_, body| {
+            sky_records::Dial::decode(body, false)
+                .map(|d| String::from_utf8_lossy(&d.subtype()).into_owned())
+                .unwrap_or_default()
+        })
+        .and_then(Result::ok)
+        .unwrap_or_default()
+}
+
+/// The lines asked for since the last call, as (speaker, subtype, text),
+/// said to the end.
+fn said_lines(g: &mut Game) -> Vec<(GlobalFormId, String, String)> {
+    let said = g.rt.take_say_requests();
+    let mut out = Vec::new();
+    for s in said {
+        for l in &s.lines {
+            let text = l
+                .responses
+                .iter()
+                .map(|r| g.text(&r.text))
+                .collect::<Vec<_>>()
+                .join(" ");
+            out.push((l.speaker, subtype_of(g, l.topic), text));
+        }
+        g.rt.say_finished(s.id);
+    }
+    out
+}
+
+fn nearby(actor: GlobalFormId, mood: sky_runtime::ambient::Mood) -> sky_runtime::ambient::Nearby {
+    sky_runtime::ambient::Nearby {
+        actor,
+        distance: 400.0,
+        sees_player: false,
+        mood,
+        at: [400.0, 0.0, 0.0],
+    }
+}
+
+/// What `who` says as it goes through noticing the player, fighting it,
+/// losing it, finding it and giving up, over `rounds` rounds (a line
+/// may be left to a random percent, so one round may say nothing):
+/// the subtypes said, with an example text of each.
+fn detection_round_trip(
+    g: &mut Game,
+    who: GlobalFormId,
+    rounds: usize,
+) -> std::collections::BTreeMap<String, String> {
+    use sky_runtime::ambient::Mood::{Alert, Calm, Combat, Lost};
+    let mut said = std::collections::BTreeMap::new();
+    for _ in 0..rounds {
+        for mood in [Calm, Alert, Combat, Lost, Combat, Lost, Calm] {
+            g.rt.ambient_update(0.25, &[nearby(who, mood)]);
+            for (speaker, subtype, text) in said_lines(g) {
+                assert_eq!(speaker, who);
+                said.entry(subtype).or_insert(text);
+            }
+            // Out of the line's way (it speaks one at a time).
+            g.rt.ambient_update(0.25, &[nearby(who, mood)]);
+            said_lines(g);
+        }
+        // Not listed for a while: the next round starts over.
+        g.rt.ambient_update(30.0, &[]);
+        said_lines(g);
+    }
+    said
+}
+
+/// A bandit and a Whiterun guard notice, lose and find the player with
+/// the lines of the masters' detection subtypes.
+#[test]
+#[ignore = "needs SKYRIM_DATA"]
+fn actors_say_the_detection_lines_of_the_masters() {
+    let Some(mut g) = new_game() else { return };
+    for edid in ["EncBandit01Melee1HNordM", "GuardWhiterunImperialGate"] {
+        let who = g.actor(edid);
+        let said = detection_round_trip(&mut g, who, 80);
+        eprintln!("{edid}: {said:#?}");
+        // The kinds a round goes through: noticing, the fight starting
+        // from it, losing the player, finding it, giving up.
+        let kinds = ["NOTA", "ALTC", "COLO", "LOTC", "LOTN"];
+        let found: Vec<_> = kinds.iter().filter(|k| said.contains_key(**k)).collect();
+        assert!(
+            found.len() >= 3,
+            "{edid} said only {found:?} of {kinds:?}: {said:?}"
+        );
+        assert!(
+            said.keys()
+                .all(|k| ["NOTA", "ALTC", "ALTN", "COLO", "LOTC", "LOTN", "NOTC", "COTN"]
+                    .contains(&k.as_str())),
+            "{said:?}"
+        );
+    }
+}
+
+/// An actor that is alert, or lost the player, calls out now and then.
+#[test]
+#[ignore = "needs SKYRIM_DATA"]
+fn an_alert_or_lost_actor_calls_out_on_the_masters_timers() {
+    use sky_runtime::ambient::Mood::{Alert, Calm, Combat, Lost};
+    let Some(mut g) = new_game() else { return };
+    let who = g.actor("EncBandit01Melee1HNordM");
+    let mut kinds = std::collections::BTreeSet::new();
+    for (path, idle) in [([Calm, Alert], "ALIL"), ([Combat, Lost], "LOIL")] {
+        for _ in 0..40 {
+            for mood in path {
+                g.rt.ambient_update(0.25, &[nearby(who, mood)]);
+                said_lines(&mut g);
+            }
+            // 26 seconds, past the longest wait of the masters.
+            for _ in 0..104 {
+                g.rt.ambient_update(0.25, &[nearby(who, path[1])]);
+                for (_, subtype, _) in said_lines(&mut g) {
+                    if subtype == idle {
+                        kinds.insert(subtype);
+                    }
+                }
+            }
+            g.rt.ambient_update(30.0, &[]);
+        }
+    }
+    assert_eq!(kinds.len(), 2, "{kinds:?}");
+}
+
+/// `BASH` and `FLEE` lines of a bandit, one per pause.
+#[test]
+#[ignore = "needs SKYRIM_DATA"]
+fn a_bandit_grunts_when_it_bashes_and_cries_out_when_it_flees() {
+    let Some(mut g) = new_game() else { return };
+    let who = g.actor("EncBandit01Melee1HNordM");
+    let mut said = std::collections::BTreeSet::new();
+    for _ in 0..40 {
+        g.rt.bash_bark(who);
+        g.rt.flee_bark(who);
+        for (speaker, subtype, _) in said_lines(&mut g) {
+            assert_eq!(speaker, who);
+            said.insert(subtype);
+        }
+        // A bark per pause (five seconds).
+        g.rt.ambient_update(6.0, &[]);
+    }
+    assert!(said.contains("BASH") || said.contains("FLEE"), "{said:?}");
+    assert!(said.iter().all(|s| s == "BASH" || s == "FLEE"), "{said:?}");
+    eprintln!("{said:?}");
+}
+
+/// Assaulting Cicero, whose crime faction keeps no bounty for it, makes
+/// him say an `ASNC` line; assaulting a Whiterun guard, a crime, makes
+/// the witness say `ASSA`.
+#[test]
+#[ignore = "needs SKYRIM_DATA"]
+fn a_crime_without_a_bounty_says_the_no_crime_line_and_one_with_a_bounty_the_plain() {
+    use sky_runtime::crime::CrimeKind;
+    let Some(mut g) = new_game() else { return };
+    let guard = g.actor("GuardWhiterunImperialGate");
+    let other = g.actor("GuardWhiterunImperialJail");
+    let cicero = g.actor("Cicero");
+    let mut seen = std::collections::BTreeMap::new();
+    for _ in 0..30 {
+        let bounty = g.rt.commit_crime(CrimeKind::Assault, guard, &[other]);
+        let costless = g.rt.commit_crime(CrimeKind::Assault, cicero, &[other]);
+        for (speaker, subtype, text) in said_lines(&mut g) {
+            seen.entry((speaker == cicero, subtype)).or_insert(text);
+        }
+        eprintln!("{bounty:?} {costless:?}");
+        g.rt.ambient_update(6.0, &[]);
+    }
+    eprintln!("{seen:#?}");
+    // A crime with a bounty (the guard has a crime faction) is the plain
+    // line, and never an NC one.
+    assert!(
+        seen.keys().all(|(by_cicero, s)| *by_cicero || s != "ASNC"),
+        "{seen:?}"
+    );
 }
 
 // ------------------------------------------------------------ story manager

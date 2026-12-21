@@ -36,6 +36,7 @@
 //! bows 2, fists 2; `fCombatSneak*Mult`), then by the attacker's perks
 //! ("Mod Sneak Attack Mult": Backstab, Deadly Aim, Assassin's Blade).
 
+use sky_runtime::ambient::Mood;
 use sky_world::World;
 use sky_world::actors::{ANIM_BOW, ANIM_CROSSBOW, WeaponInfo};
 
@@ -322,6 +323,56 @@ pub fn detection_level(set: &DetectionSettings, t: &Sneaker, s: &Sight) -> f32 {
     level
 }
 
+/// The stealth meter above which an enemy that does not fight yet is
+/// alert: it has noticed something (the meter shows the half of the way
+/// between hidden and detected).
+/// TODO(unverified): the original's alert state is not documented; this
+/// is where the meter is half full.
+pub const ALERT_METER: f32 = 0.5;
+
+/// What the ambient lines ([`sky_runtime::ambient`]) need to know of how
+/// an actor stands to the player.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Stance {
+    /// The actor fights the player.
+    pub fights_player: bool,
+    /// It fights someone else.
+    pub fights_other: bool,
+    /// It has detected the player.
+    pub detects: bool,
+    /// The player sneaked out of its senses while it fought it.
+    pub unseen: bool,
+    /// Its stealth meter ([`meter`]).
+    pub meter: f32,
+}
+
+/// The mood of an actor that stands as `s`; `enemy` says whether it would
+/// fight the player on sight (its factions), asked only when it matters.
+///
+/// - fighting the player and sensing it: combat; not sensing it since the
+///   player sneaked away: lost;
+/// - fighting someone else: calm (as far as the player goes);
+/// - an enemy of the player that has not detected it yet but whose meter
+///   is past [`ALERT_METER`]: alert (once it has detected it, it fights in
+///   a moment); anything else: calm.
+pub fn mood(s: &Stance, enemy: impl FnOnce() -> bool) -> Mood {
+    if s.fights_player {
+        return if !s.detects && s.unseen {
+            Mood::Lost
+        } else {
+            Mood::Combat
+        };
+    }
+    if s.fights_other {
+        return Mood::Calm;
+    }
+    if !s.detects && s.meter >= ALERT_METER && enemy() {
+        Mood::Alert
+    } else {
+        Mood::Calm
+    }
+}
+
 /// The stealth meter of a detection level: 0 hidden, 1 detected.
 pub fn meter(set: &DetectionSettings, level: f32) -> f32 {
     if level > 0.0 {
@@ -334,6 +385,79 @@ pub fn meter(set: &DetectionSettings, level: f32) -> f32 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn stance() -> Stance {
+        Stance {
+            fights_player: false,
+            fights_other: false,
+            detects: false,
+            unseen: false,
+            meter: 0.0,
+        }
+    }
+
+    #[test]
+    fn an_enemy_that_has_noticed_the_player_and_does_not_fight_is_alert() {
+        let enemy = || true;
+        assert_eq!(mood(&stance(), enemy), Mood::Calm);
+        let half = Stance {
+            meter: ALERT_METER,
+            ..stance()
+        };
+        assert_eq!(mood(&half, enemy), Mood::Alert);
+        // Below the half, or not an enemy, or busy with someone else.
+        let low = Stance {
+            meter: ALERT_METER - 0.01,
+            ..stance()
+        };
+        assert_eq!(mood(&low, enemy), Mood::Calm);
+        assert_eq!(mood(&half, || false), Mood::Calm);
+        let busy = Stance {
+            fights_other: true,
+            ..half
+        };
+        assert_eq!(mood(&busy, enemy), Mood::Calm);
+        // Once detected it is about to fight, not alert.
+        let seen = Stance {
+            detects: true,
+            meter: 1.0,
+            ..stance()
+        };
+        assert_eq!(mood(&seen, enemy), Mood::Calm);
+    }
+
+    #[test]
+    fn the_enemy_check_is_not_made_for_the_calm_and_the_fighting() {
+        let never = || -> bool { panic!("asked") };
+        assert_eq!(mood(&stance(), never), Mood::Calm);
+        let fight = Stance {
+            fights_player: true,
+            detects: true,
+            ..stance()
+        };
+        assert_eq!(mood(&fight, never), Mood::Combat);
+    }
+
+    #[test]
+    fn a_fight_the_player_slipped_out_of_is_lost_until_it_is_sensed_again() {
+        let lost = Stance {
+            fights_player: true,
+            unseen: true,
+            ..stance()
+        };
+        assert_eq!(mood(&lost, || true), Mood::Lost);
+        // Not sensing it without having sneaked away is still a fight.
+        let far = Stance {
+            unseen: false,
+            ..lost
+        };
+        assert_eq!(mood(&far, || true), Mood::Combat);
+        let found = Stance {
+            detects: true,
+            ..lost
+        };
+        assert_eq!(mood(&found, || true), Mood::Combat);
+    }
 
     fn sight(distance: f32) -> Sight {
         Sight {

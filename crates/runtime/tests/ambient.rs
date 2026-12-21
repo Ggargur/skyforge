@@ -18,6 +18,8 @@ const NPC: u32 = 0x0100_0820;
 const Q: u32 = 0x0100_0D30;
 const FIRST_ACTOR: u32 = 0x0100_0A40;
 const ACTORS: u32 = 6;
+/// A crime faction that keeps a bounty with the game settings' values.
+const CRIME_FACTION: u32 = 0x0100_0B00;
 
 fn own(local: u32) -> GlobalFormId {
     GlobalFormId::new(1, local & 0xFF_FFFF)
@@ -92,7 +94,23 @@ fn plugin_with_actors() -> Vec<u8> {
     topics.extend(topic(0x0100_130A, b"DETH", "Argh!"));
     topics.extend(topic(0x0100_130B, b"STEA", "Thief!"));
     topics.extend(topic(0x0100_130C, b"ASSA", "Guards!"));
+    topics.extend(topic(0x0100_130D, b"BASH", "Hunh!"));
+    topics.extend(topic(0x0100_130E, b"FLEE", "Leave me alone!"));
+    topics.extend(topic(0x0100_130F, b"NOTA", "Did you hear something?"));
+    topics.extend(topic(0x0100_1310, b"ALIL", "Anybody there?"));
+    topics.extend(topic(0x0100_1311, b"ALTC", "Now you're mine!"));
+    topics.extend(topic(0x0100_1312, b"ALTN", "Must have been nothing."));
+    topics.extend(topic(0x0100_1313, b"COLO", "Where'd you go?"));
+    topics.extend(topic(0x0100_1314, b"LOIL", "I know you're here."));
+    topics.extend(topic(0x0100_1315, b"LOTC", "There you are!"));
+    topics.extend(topic(0x0100_1316, b"LOTN", "Must have run off."));
+    topics.extend(topic(0x0100_1317, b"ASNC", "What have I done?"));
     f.extend(group(*b"DIAL", 0, &topics));
+    f.extend(group(
+        *b"FACT",
+        0,
+        &sky_world::perk_fixture::crime_faction(CRIME_FACTION, "TownCrime", 0x1040, None),
+    ));
     let refs: Vec<u8> = (0..ACTORS)
         .flat_map(|i| {
             placed(
@@ -127,6 +145,10 @@ fn fresh() -> Runtime {
     rt.start_new_game().expect("startup");
     rt.run_ops(1_000_000);
     rt
+}
+
+fn crime_faction() -> GlobalFormId {
+    own(CRIME_FACTION)
 }
 
 fn actor(i: u32) -> GlobalFormId {
@@ -397,7 +419,7 @@ fn the_player_and_a_blow_that_does_nothing_make_no_bark() {
 fn witnesses_of_a_crime_say_what_they_saw_three_at_most() {
     let mut rt = fresh();
     let witnesses: Vec<_> = (0..5).map(actor).collect();
-    let faction = GlobalFormId::new(1, 0x0100_0001 & 0xFF_FFFF);
+    let faction = crime_faction();
     rt.commit_crime_with(CrimeKind::Theft(50.0), faction, None, &witnesses);
     let lines = heard(&mut rt);
     assert_eq!(lines.len(), 3, "{lines:?}");
@@ -428,24 +450,46 @@ fn a_load_forgets_who_has_barked() {
 }
 
 #[test]
-fn witnesses_say_what_they_saw_though_the_crime_costs_no_bounty() {
+fn a_crime_that_costs_no_bounty_makes_the_victim_and_the_witnesses_say_the_no_crime_line() {
     let mut rt = fresh();
-    // The victim has no crime faction: nothing is added to any bounty.
+    // The victim has no crime faction: nothing is added to any bounty, and
+    // the lines are the `...NC` ones, the victim's first.
     assert_eq!(
         rt.commit_crime(CrimeKind::Assault, actor(0), &[actor(1)]),
         None
     );
-    assert_eq!(heard(&mut rt), [(actor(1), "Guards!".to_owned())]);
-    // The same through a theft from what an actor owns.
+    let mut lines = heard(&mut rt);
+    lines.sort();
+    assert_eq!(
+        lines,
+        [
+            (actor(0), "What have I done?".to_owned()),
+            (actor(1), "What have I done?".to_owned())
+        ]
+    );
+    // A theft from what an actor owns has no `STFN` line in these
+    // records: the witness says the plain one.
     rt.ambient_update(6.0, &[]);
     assert_eq!(rt.report_theft(actor(0), 5.0, &[actor(2)]), None);
     assert_eq!(heard(&mut rt), [(actor(2), "Thief!".to_owned())]);
 }
 
 #[test]
+fn a_crime_that_costs_a_bounty_keeps_the_plain_line() {
+    let mut rt = fresh();
+    let (faction, victim) = (crime_faction(), Some(actor(0)));
+    assert!(
+        rt.commit_crime_with(CrimeKind::Assault, faction, victim, &[actor(1)])
+            .is_some()
+    );
+    // The witness, not the victim, and the line of a crime.
+    assert_eq!(heard(&mut rt), [(actor(1), "Guards!".to_owned())]);
+}
+
+#[test]
 fn an_actor_with_no_line_for_what_it_saw_waits_before_looking_again() {
     let mut rt = fresh();
-    let faction = GlobalFormId::new(1, 0x0100_0001 & 0xFF_FFFF);
+    let faction = crime_faction();
     // Nobody says anything of a pickpocketing in these records.
     rt.commit_crime_with(CrimeKind::Pickpocket, faction, None, &[actor(3)]);
     assert!(heard(&mut rt).is_empty());
@@ -455,4 +499,124 @@ fn an_actor_with_no_line_for_what_it_saw_waits_before_looking_again() {
     rt.ambient_update(6.0, &[]);
     rt.commit_crime_with(CrimeKind::Assault, faction, None, &[actor(3)]);
     assert_eq!(heard(&mut rt), [(actor(3), "Guards!".to_owned())]);
+}
+
+// ------------------------------------------- bash, flee and detection
+
+#[test]
+fn an_actor_that_bashes_or_flees_says_so_and_then_waits() {
+    let mut rt = fresh();
+    assert!(rt.bash_bark(actor(0)));
+    assert!(rt.flee_bark(actor(1)));
+    let mut lines = heard(&mut rt);
+    lines.sort();
+    assert_eq!(
+        lines,
+        [
+            (actor(0), "Hunh!".to_owned()),
+            (actor(1), "Leave me alone!".to_owned())
+        ]
+    );
+    // Not again at once, and the player does not bark.
+    assert!(!rt.bash_bark(actor(0)));
+    let player = rt.player();
+    assert!(!rt.flee_bark(player));
+    rt.ambient_update(6.0, &[]);
+    assert!(rt.bash_bark(actor(0)));
+    assert_eq!(heard(&mut rt), [(actor(0), "Hunh!".to_owned())]);
+}
+
+#[test]
+fn a_dead_actor_does_not_flee_aloud() {
+    let mut rt = fresh();
+    rt.hit(blow(&rt, 0, 1.0e6));
+    heard(&mut rt);
+    rt.ambient_update(6.0, &[]);
+    assert!(!rt.flee_bark(actor(0)));
+}
+
+#[test]
+fn noticing_the_player_and_losing_it_are_said_through_the_states() {
+    let mut rt = fresh();
+    let blind = |i, mood| Nearby {
+        sees_player: false,
+        ..near(i, 400.0, mood)
+    };
+    // It was calm; it notices, then fights.
+    rt.ambient_update(0.25, &[blind(0, Mood::Calm)]);
+    heard(&mut rt);
+    rt.ambient_update(0.25, &[blind(0, Mood::Alert)]);
+    assert_eq!(
+        heard(&mut rt),
+        [(actor(0), "Did you hear something?".to_owned())]
+    );
+    // Alert for long enough, it calls out (10 to 25 s).
+    let mut idle = Vec::new();
+    for _ in 0..100 {
+        rt.ambient_update(0.25, &[blind(0, Mood::Alert)]);
+        idle.extend(heard(&mut rt));
+    }
+    assert!(
+        idle.iter().all(|(_, t)| t == "Anybody there?") && !idle.is_empty(),
+        "{idle:?}"
+    );
+    rt.ambient_update(0.25, &[blind(0, Mood::Combat)]);
+    assert_eq!(heard(&mut rt), [(actor(0), "Now you're mine!".to_owned())]);
+    // The player sneaks away: lost, idle, found again.
+    rt.ambient_update(0.25, &[blind(0, Mood::Lost)]);
+    assert_eq!(heard(&mut rt), [(actor(0), "Where'd you go?".to_owned())]);
+    let mut idle = Vec::new();
+    for _ in 0..110 {
+        rt.ambient_update(0.25, &[blind(0, Mood::Lost)]);
+        idle.extend(heard(&mut rt));
+    }
+    assert!(
+        idle.iter().all(|(_, t)| t == "I know you're here.") && !idle.is_empty(),
+        "{idle:?}"
+    );
+    rt.ambient_update(0.25, &[blind(0, Mood::Combat)]);
+    assert_eq!(heard(&mut rt), [(actor(0), "There you are!".to_owned())]);
+    // Lost again and given up.
+    rt.ambient_update(0.25, &[blind(0, Mood::Lost)]);
+    heard(&mut rt);
+    rt.ambient_update(0.25, &[blind(0, Mood::Calm)]);
+    assert_eq!(heard(&mut rt), [(actor(0), "Must have run off.".to_owned())]);
+}
+
+#[test]
+fn an_alert_actor_calming_down_says_it_was_nothing() {
+    let mut rt = fresh();
+    rt.ambient_update(0.25, &[near(0, 400.0, Mood::Calm)]);
+    heard(&mut rt);
+    rt.ambient_update(0.25, &[near(0, 400.0, Mood::Alert)]);
+    heard(&mut rt);
+    // Within the ten seconds it does not say it (the meter flickers).
+    rt.ambient_update(0.25, &[near(0, 400.0, Mood::Calm)]);
+    assert!(heard(&mut rt).is_empty());
+    rt.ambient_update(10.0, &[near(0, 400.0, Mood::Calm)]);
+    heard(&mut rt);
+    rt.ambient_update(0.25, &[near(0, 400.0, Mood::Alert)]);
+    heard(&mut rt);
+    rt.ambient_update(11.0, &[near(0, 400.0, Mood::Alert)]);
+    heard(&mut rt);
+    rt.ambient_update(0.25, &[near(0, 400.0, Mood::Calm)]);
+    assert_eq!(heard(&mut rt), [(actor(0), "Must have been nothing.".to_owned())]);
+}
+
+#[test]
+fn a_load_starts_the_detection_states_over() {
+    let mut rt = fresh();
+    rt.ambient_update(0.25, &[near(0, 400.0, Mood::Calm)]);
+    heard(&mut rt);
+    rt.ambient_update(0.25, &[near(0, 400.0, Mood::Alert)]);
+    heard(&mut rt);
+    let snap = rt.snapshot();
+    rt.restore(&snap);
+    assert_eq!(rt.ambient_tracked(), 0);
+    // An actor already alert when it is first seen is a new notice.
+    rt.ambient_update(0.25, &[near(0, 400.0, Mood::Alert)]);
+    assert_eq!(
+        heard(&mut rt),
+        [(actor(0), "Did you hear something?".to_owned())]
+    );
 }

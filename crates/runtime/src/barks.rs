@@ -13,6 +13,9 @@
 //! | murder | `MURD` | each witness | the player killed someone in sight |
 //! | trespass | `TRES` | each witness | the player trespassed in sight |
 //! | pickpocket | `PICC` | each witness | the player was caught pickpocketing |
+//! | no-crime variants | `ASNC`, `MUNC`, `STFN`, `TRAN`, `PICN` | the victim, then each witness | the same, when it costs the player no bounty |
+//! | bash | `BASH` | the one bashing | it starts a bash |
+//! | flee | `FLEE` | the one fleeing | it turns to run from the fight |
 //!
 //! The lines go through the path of the ambient ones
 //! ([`crate::Runtime::take_say_requests`]): the first valid response of the
@@ -20,7 +23,9 @@
 //! subtypes are the game settings' (`sTopicSubtypeTextCombat...`); the
 //! masters hold 311 `HIT_` responses, 140 `DETH`, 76 `BLED`, 69 `POAT`, 46
 //! `BASH`, 45 `BLOC`, 30 `STEA`, 91 `TRES`, 29 `MURD`, 24 `ASSA` and 20
-//! `PICC`.
+//! `PICC`; the `...NC` ones 8 `ASNC`, 9 `MUNC`, 6 `STFN`, 5 `TRAN` and 7
+//! `PICN` topics (28, 27, 16, 13 and 24 responses), `BASH` 21 topics and
+//! `FLEE` 20.
 //!
 //! TODO(unverified): the pages (UESP's dialogue subtypes, the CK wiki's
 //! Combat tab) give the names and not who says what or how often. Read
@@ -28,10 +33,25 @@
 //! happen to, of `POAT` the attacker, of the crime lines each witness (at
 //! most [`MAX_WITNESS_LINES`] of them). An actor barks at most once every
 //! `fCombatDialogueAttackMinElapsedTime` seconds (a guess at a rate: hits
-//! come faster than any actor talks), except for its death. Not done:
-//! `BASH`, `FLEE`, `ALKL` (an ally killed) and the `...NC` crime lines
-//! (which need what "NC" stands for), and the detection lines (the AI has
-//! no alert or lost state to say them from).
+//! come faster than any actor talks), except for its death.
+//!
+//! The `...NC` lines: nothing public says what "NC" stands for. What the
+//! masters' responses show is lines of the victim ("What have I done,
+//! Listener?", condition `GetIsVictim`) and of witnesses to what is no
+//! crime (a murder Cicero cheers, a follower letting the player take what
+//! is its own: "Help yourself, by all means"), so they are read as the
+//! lines of a crime that costs no bounty: the faction does not keep one,
+//! ignores that kind of crime or the victim has no crime faction. They
+//! are said first, by the victim and then each witness (the three at
+//! most); an actor with no valid `...NC` response says the plain crime
+//! line, as before.
+//! TODO(unverified): the original's rule for when an `...NC` line is said.
+//! `BASH` and `FLEE` are said as the combat AI starts the bash or turns
+//! to run (the masters' `FLEE` lines are conditioned on burning or on the
+//! voice, `BASH` on the voice). Not done: `ALKL` (an ally killed), `AVTH`
+//! (avoid threat), `YIEL` and `ACYI` (yielding): their responses in the
+//! masters are mostly empty, and the AI has no yielding. The detection
+//! lines are said by [`crate::ambient`].
 //!
 //! Who has a bark waiting is per session: a load clears it, and an entry
 //! runs out with its seconds.
@@ -40,8 +60,9 @@ use std::collections::BTreeMap;
 
 use sky_loadorder::GlobalFormId;
 use sky_records::dialogue::{
-    SUBTYPE_ASSAULT, SUBTYPE_BLEEDOUT, SUBTYPE_BLOCK, SUBTYPE_DEATH, SUBTYPE_HIT, SUBTYPE_MURDER,
-    SUBTYPE_PICKPOCKET, SUBTYPE_POWER_ATTACK, SUBTYPE_STEAL, SUBTYPE_TRESPASS,
+    SUBTYPE_ASSAULT, SUBTYPE_ASSAULT_NC, SUBTYPE_BLEEDOUT, SUBTYPE_BLOCK, SUBTYPE_DEATH,
+    SUBTYPE_HIT, SUBTYPE_MURDER, SUBTYPE_MURDER_NC, SUBTYPE_PICKPOCKET, SUBTYPE_PICKPOCKET_NC,
+    SUBTYPE_POWER_ATTACK, SUBTYPE_STEAL, SUBTYPE_STEAL_NC, SUBTYPE_TRESPASS, SUBTYPE_TRESPASS_NC,
 };
 
 use crate::actor_values::{Hit, HitOutcome};
@@ -93,6 +114,19 @@ pub fn crime_subtype(kind: CrimeKind) -> Option<[u8; 4]> {
     })
 }
 
+/// The subtype of what a crime that costs no bounty makes the victim and
+/// the witnesses say, if there is one.
+pub fn no_crime_subtype(kind: CrimeKind) -> Option<[u8; 4]> {
+    Some(match kind {
+        CrimeKind::Assault => SUBTYPE_ASSAULT_NC,
+        CrimeKind::Murder => SUBTYPE_MURDER_NC,
+        CrimeKind::Trespass => SUBTYPE_TRESPASS_NC,
+        CrimeKind::Pickpocket => SUBTYPE_PICKPOCKET_NC,
+        CrimeKind::Theft(_) => SUBTYPE_STEAL_NC,
+        CrimeKind::Escape | CrimeKind::Werewolf => return None,
+    })
+}
+
 /// What a blow makes its victim say: the blocked blow its block, else what
 /// became of it.
 pub fn victim_subtype(blocked: bool, outcome: HitOutcome) -> Option<[u8; 4]> {
@@ -118,6 +152,17 @@ impl State {
     /// (it waits out the pause then too). It does not cut off a line it
     /// says already, its own, a scene's or a script's.
     pub(crate) fn bark(&mut self, actor: GlobalFormId, subtype: [u8; 4], dying: bool) -> bool {
+        self.bark_of(actor, &[subtype], dying)
+    }
+
+    /// Like [`State::bark`], with the first of `subtypes` that has a valid
+    /// response.
+    pub(crate) fn bark_of(
+        &mut self,
+        actor: GlobalFormId,
+        subtypes: &[[u8; 4]],
+        dying: bool,
+    ) -> bool {
         if actor == self.player || self.npc_base(actor).is_none() || self.dialogue.with.is_some() {
             return false;
         }
@@ -133,7 +178,10 @@ impl State {
         {
             return false;
         }
-        let Some((topic, _)) = self.subtype_info(subtype, actor, None) else {
+        let Some((topic, _)) = subtypes
+            .iter()
+            .find_map(|&s| self.subtype_info(s, actor, None))
+        else {
             // It has no line to say (a creature without `HIT_` ones): it
             // does not look again for a while.
             if !dying {
@@ -173,17 +221,38 @@ impl State {
         }
     }
 
-    /// What the witnesses of a crime of the player say.
-    pub(crate) fn crime_barks(&mut self, kind: CrimeKind, witnesses: &[GlobalFormId]) {
-        let Some(subtype) = crime_subtype(kind) else {
+    /// What the victim and the witnesses of a crime of the player say.
+    /// `costs`: the crime costs a bounty; when it does not the speakers
+    /// try the `...NC` line first, the victim before the witnesses.
+    pub(crate) fn crime_barks(
+        &mut self,
+        kind: CrimeKind,
+        victim: Option<GlobalFormId>,
+        witnesses: &[GlobalFormId],
+        costs: bool,
+    ) {
+        let Some(plain) = crime_subtype(kind) else {
             return;
         };
-        let mut said = 0;
+        let lines: Vec<[u8; 4]> = match no_crime_subtype(kind) {
+            Some(nc) if !costs => vec![nc, plain],
+            _ => vec![plain],
+        };
+        let mut speakers: Vec<GlobalFormId> = Vec::with_capacity(witnesses.len() + 1);
+        if !costs && let Some(v) = victim {
+            speakers.push(v);
+        }
         for &w in witnesses {
+            if !speakers.contains(&w) {
+                speakers.push(w);
+            }
+        }
+        let mut said = 0;
+        for w in speakers {
             if said >= MAX_WITNESS_LINES {
                 break;
             }
-            if self.bark(w, subtype, false) {
+            if self.bark_of(w, &lines, false) {
                 said += 1;
             }
         }
@@ -228,6 +297,24 @@ mod tests {
         );
         assert_eq!(crime_subtype(CrimeKind::Escape), None);
         assert_eq!(crime_subtype(CrimeKind::Werewolf), None);
+    }
+
+    #[test]
+    fn each_crime_has_a_no_crime_variant_where_it_has_a_line() {
+        for kind in [
+            CrimeKind::Theft(1.0),
+            CrimeKind::Assault,
+            CrimeKind::Murder,
+            CrimeKind::Trespass,
+            CrimeKind::Pickpocket,
+        ] {
+            let (plain, nc) = (crime_subtype(kind).unwrap(), no_crime_subtype(kind).unwrap());
+            assert_ne!(plain, nc);
+        }
+        assert_eq!(no_crime_subtype(CrimeKind::Murder), Some(*b"MUNC"));
+        assert_eq!(no_crime_subtype(CrimeKind::Theft(1.0)), Some(*b"STFN"));
+        assert_eq!(no_crime_subtype(CrimeKind::Escape), None);
+        assert_eq!(no_crime_subtype(CrimeKind::Werewolf), None);
     }
 
     #[test]
