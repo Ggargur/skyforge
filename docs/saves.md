@@ -115,6 +115,17 @@ dropped and reported.
   next re-evaluates. A load resumes each procedure where it was instead of
   restarting the package; an actor whose package changed meanwhile starts
   the new one. A save without it restarts every procedure.
+- Flights (section `FLYR`): each actor in the air (a dragon): the phase
+  and motion of its flier (heading, pitch, speed, the seconds in the
+  phase), its order (circle, fly to, hover, land) and who gave it (the
+  viewer, its package or its fight). The place is the actor's own, which
+  the runtime keeps. A load flies it on from there and sends its graph
+  `TakeOff` (and `HoverStart`) again, so the wings open; a landing that was
+  under way is flown again from its approach. A flight whose actor is not
+  loaded when the save is made or when it loads is kept until the actor is
+  run, at most 256. The dragon's fight (what it picks next) is not kept: it
+  circles first. A save without the section has nobody flying: an actor in
+  the air falls and walks, as it did.
 - Physics (section `PHYS`): every body something moved (clutter knocked
   over, thrown, picked up and dropped), with its pose, velocity, spin and
   whether it was asleep. The body takes that state as its reference comes
