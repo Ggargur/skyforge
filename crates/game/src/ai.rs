@@ -981,7 +981,7 @@ pub struct AiDriver {
     idles: Option<Arc<IdleTree>>,
     /// The loaded cells' inner doors and the ones actors opened.
     door_use: DoorUse,
-    /// The actors the runtime was told sleep ([`AiDriver::tell_sleepers`]).
+    /// The actors the runtime was told sleep ([`AiDriver::tell_furniture`]).
     sleepers: HashSet<GlobalFormId>,
     /// The player's own graph, when it has one ([`crate::player_graph`]).
     player: Option<PlayerGraph>,
@@ -1498,7 +1498,7 @@ impl AiDriver {
             self.sync_animation_events(rt);
         }
         if let Some(rt) = runtime {
-            self.tell_sleepers(rt);
+            self.tell_furniture(rt);
             send_package_events(rt, &events);
             self.combat.resolve(
                 &self.ai,
@@ -1514,16 +1514,47 @@ impl AiDriver {
         (events, stats)
     }
 
-    /// Tells the runtime which actors sleep (`GetSleeping` in dialogue and
-    /// perk conditions, Night Thief): those lying on a bed's or bedroll's
-    /// marker. An actor that got up or is no longer run wakes (#150).
-    pub fn tell_sleepers(&mut self, rt: &mut Runtime) {
-        let now: HashSet<GlobalFormId> = self
+    /// Tells the runtime who is on furniture and how: `GetSleeping` in
+    /// dialogue and perk conditions and Night Thief (those lying on a
+    /// bed's or bedroll's marker), and the furniture functions
+    /// (`GetSitting`, `IsFurnitureAnimType`, `IsFurnitureEntryType`) of
+    /// the actors on a marker and of the player. An actor that got up or
+    /// is no longer run is told as using none (#150, #147).
+    ///
+    /// Unverified: an actor on a marker always reads as in it
+    /// (`GetSitting` 3): the enter and exit clips are played by the
+    /// animator, which the AI does not wait for, so 2 and 4 are not told.
+    pub fn tell_furniture(&mut self, rt: &mut Runtime) {
+        use sky_conditions::FurnitureUse;
+        let in_use = |kind: MarkerUse, side: sky_ai::furniture::Side| FurnitureUse {
+            anim_type: kind.animation_type(),
+            entry_type: u32::from(side.bit()) << sky_records::idle::ENTRY_TYPE_SHIFT,
+            sitting: 3,
+            quick: false,
+        };
+        let mut users: Vec<(GlobalFormId, FurnitureUse)> = self
             .ai
             .actors()
             .iter()
-            .filter(|a| a.pose().is_some_and(|p| p.0 == MarkerUse::Sleep))
-            .map(|a| a.reference)
+            // An idle marker is not furniture.
+            .filter_map(|a| {
+                let (kind, side, _) = a.pose()?;
+                (kind != MarkerUse::Stand).then(|| (a.reference, in_use(kind, side)))
+            })
+            .collect();
+        // The player, on the marker the driver reserved for it.
+        let me = GlobalFormId::new(0, crate::player_body::PLAYER_REF);
+        if let Some(seat) = self.ai.furniture.seat_of(me)
+            && let (Some(m), Some(side)) =
+                (self.ai.furniture.marker(seat), self.ai.furniture.side(seat))
+            && m.kind != MarkerUse::Stand
+        {
+            users.push((me, in_use(m.kind, side)));
+        }
+        let now: HashSet<GlobalFormId> = users
+            .iter()
+            .filter(|(a, u)| *a != me && u.anim_type == MarkerUse::Sleep.animation_type())
+            .map(|(a, _)| *a)
             .collect();
         for &a in self.sleepers.difference(&now) {
             rt.set_sleeping(a, false);
@@ -1534,6 +1565,7 @@ impl AiDriver {
             rt.set_sleeping(a, true);
         }
         self.sleepers = now;
+        rt.set_furniture_users(users);
     }
 
     /// Opens the inner doors walking actors are about to go through and

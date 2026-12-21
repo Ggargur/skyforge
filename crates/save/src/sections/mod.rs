@@ -158,9 +158,10 @@ pub(crate) const OPTIONAL: [SavedSection; 23] = [
         write: sounds::write,
         read: sounds::read,
     },
+    // Version 2 added the side a marker is entered from.
     SavedSection {
         tag: *b"AIPR",
-        version: 1,
+        version: 2,
         write: ai::write,
         read: ai::read,
     },

@@ -825,19 +825,54 @@ fn an_actor_in_bed_sleeps_for_the_runtime() {
                 ways: None,
             });
         }
-        a.driver.tell_sleepers(&mut a.rt);
+        a.driver.tell_furniture(&mut a.rt);
     };
+    // Before the game says anything the furniture functions are unknown.
+    assert_eq!(a.rt.with_queries(|q| q.furniture_use(a.npc)), None);
     tick(&mut a, Order::Use(seat));
     let npc = a.driver.ai.actor(a.npc).expect("actor");
     assert_eq!(npc.using(), Some(seat));
     assert!(a.rt.is_sleeping(a.npc), "lying in bed");
+    // The runtime's conditions read the furniture use: a bed (animation
+    // type 2) entered from the left (`0x80000`), 3 in.
+    let u = a.rt.with_queries(|q| q.furniture_use(a.npc)).expect("told");
+    assert_eq!(
+        (u.anim_type, u.entry_type, u.sitting),
+        (2, 0x80000, 3),
+        "{u:?}"
+    );
+    let fn_is = |function: u16, p1: i32, value: f32, who| {
+        use sky_conditions::{Against, Param};
+        use sky_records::condition::{Operator, RunOn};
+        let cond = sky_conditions::Cond {
+            function,
+            operator: Some(Operator::Equal),
+            or: false,
+            swap_subject_target: false,
+            against: Against::Float(value),
+            params: [Param::Number(p1), Param::None],
+            run_on: RunOn::Subject,
+            reference: None,
+            param3: -1,
+            link_keyword: None,
+        };
+        a.rt.conditions_pass(who, &[cond])
+    };
+    assert!(fn_is(49, 0, 3.0, a.npc), "GetSleeping");
+    assert!(fn_is(159, 0, 0.0, a.npc), "GetSitting reads 0 on a bed");
+    assert!(fn_is(613, 2, 1.0, a.npc), "IsFurnitureAnimType sleep");
+    assert!(fn_is(613, 1, 0.0, a.npc), "not a sit marker");
+    assert!(fn_is(614, 0x80000, 1.0, a.npc), "IsFurnitureEntryType left");
+    assert!(fn_is(614, 0x40000, 0.0, a.npc), "not from the right");
     tick(&mut a, Order::Stand);
     assert!(a.driver.ai.actor(a.npc).expect("actor").pose().is_none());
     assert!(!a.rt.is_sleeping(a.npc), "got up");
+    let u = a.rt.with_queries(|q| q.furniture_use(a.npc)).expect("told");
+    assert_eq!(u, sky_conditions::FurnitureUse::default(), "uses none");
     // Gone from the AI: awake for the runtime too.
     tick(&mut a, Order::Use(seat));
     assert!(a.rt.is_sleeping(a.npc));
     a.driver.remove_actor(a.npc);
-    a.driver.tell_sleepers(&mut a.rt);
+    a.driver.tell_furniture(&mut a.rt);
     assert!(!a.rt.is_sleeping(a.npc), "unloaded");
 }

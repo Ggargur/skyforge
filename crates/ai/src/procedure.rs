@@ -19,11 +19,13 @@
 //! - Travel: go to the centre (within its radius, at least
 //!   [`MIN_TOLERANCE`]), then stand.
 //! - Sleep: walk to the free bed nearest the centre (the bed the package
-//!   names when it names one), lie down until the package ends. With no
-//!   bed: walk to the centre and sleep standing.
+//!   names, as its place or its target, when it names one, wherever it
+//!   stands), lie down until the package ends. With no bed: walk to the
+//!   centre and sleep standing.
 //! - Sit (and UseIdleMarker): the furniture (idle marker) the package
-//!   names, else a free one near the centre; held until the package ends.
-//!   With none: go to the centre and stand.
+//!   names, with whatever marker it has (a cot's is a bed's), else a free
+//!   one near the centre; held until the package ends. With none: go to
+//!   the centre and stand.
 //! - Patrol: walk the chain of linked references from the patrol start
 //!   (the package's place); at an idle marker stand for its idle time
 //!   facing its heading. A chain that loops goes round; at the end of
@@ -33,7 +35,8 @@
 //!
 //! An actor that stands on the marker it picks (one placed there, as
 //! seated NPCs are in the editor) takes it at once, without walking to
-//! its entry; the animator then seats it without the enter clip.
+//! its entry; the animator then seats it without the enter clip. The entry
+//! it walks to is that of the side it comes from ([`Marker::approach`]).
 //! A walk to a marker that fails is tried again after a short wait, up
 //! to [`SEAT_TRIES`] in a row. A marker whose entry is off the navmesh
 //! (a seat up on a cart) is taken once the actor is within [`USE_REACH`]
@@ -232,6 +235,9 @@ pub struct ProcInput<'a> {
     /// The reference the package names as its place or target (a bed, a
     /// chair, a patrol start).
     pub place_ref: Option<GlobalFormId>,
+    /// The reference the package names as its target, when it has one (a
+    /// bed the package's location, a marker beside it, does not name).
+    pub target_ref: Option<GlobalFormId>,
     /// The package's travelling gait.
     pub gait: Gait,
     pub allow: Allow,
@@ -287,6 +293,14 @@ fn on_nav(nav: &NavWorld, p: Vec3, near: Vec3) -> Vec3 {
         _ if (p.z - near.z).abs() < 128.0 => p,
         _ => p.with_z(near.z),
     }
+}
+
+/// Whether an entry point lies on the navmesh (within [`ENTRY_STEP`] of
+/// its floor): a marker is walked up to from there.
+fn entry_is_walkable(nav: &NavWorld, e: Vec3) -> bool {
+    nav.locate(e + Vec3::Z * 64.0).is_some_and(|(_, q)| {
+        q.truncate().distance(e.truncate()) < 48.0 && (q.z - e.z).abs() <= ENTRY_STEP
+    })
 }
 
 impl Procedure {
@@ -425,11 +439,11 @@ impl Procedure {
                 // A marker whose entry is off the navmesh is taken from
                 // beside it: the walk there ends short of it.
                 if let Then::Use { seat, hold } = then
-                    && let Some(m) = i.furniture.marker(seat)
+                    && let Some(entry) = i.furniture.entry(seat)
                 {
-                    let off = (m.entry.z - goal.z).abs() > ENTRY_STEP
-                        || m.entry.truncate().distance(goal.truncate()) > ENTRY_TOLERANCE;
-                    if off && i.at.truncate().distance(m.entry.truncate()) <= USE_REACH {
+                    let off = (entry.z - goal.z).abs() > ENTRY_STEP
+                        || entry.truncate().distance(goal.truncate()) > ENTRY_TOLERANCE;
+                    if off && i.at.truncate().distance(entry.truncate()) <= USE_REACH {
                         return Some(self.sit_down(i, seat, hold));
                     }
                 }
@@ -539,7 +553,11 @@ impl Procedure {
         {
             return Some(self.sit_down(i, seat, hold));
         }
-        let entry = on_nav(i.nav, m.entry, i.at);
+        // Enter from the side the actor comes from, among those that
+        // lead somewhere it can walk (a bed against a wall has one).
+        let (side, entry) = m.approach(i.at, |e| entry_is_walkable(i.nav, e));
+        i.furniture.set_side(seat, i.actor, side);
+        let entry = on_nav(i.nav, entry, i.at);
         Some(self.go(entry, Gait::Walk, ENTRY_TOLERANCE, Then::Use { seat, hold }))
     }
 
@@ -562,9 +580,20 @@ impl Procedure {
         matches!(self.phase, Phase::Start) && self.tries < SEAT_TRIES
     }
 
-    /// The furniture the package names, when it is loaded furniture.
-    fn named(i: &ProcInput<'_>) -> Option<GlobalFormId> {
-        i.place_ref.filter(|r| i.furniture.get(*r).is_some())
+    /// The furniture the package names (as its place, else as its
+    /// target) that has a marker `usable` accepts: a package that names a
+    /// chair for a sleeper (or a bench for a bed) looks for its own. Only
+    /// for the first try: once a walk to it failed (a bed whose entry the
+    /// navmesh does not reach), any free marker in the area will do.
+    fn named(&self, i: &ProcInput<'_>, usable: impl Fn(&Marker) -> bool) -> Option<GlobalFormId> {
+        if self.tries > 0 {
+            return None;
+        }
+        [i.place_ref, i.target_ref].into_iter().flatten().find(|r| {
+            i.furniture
+                .get(*r)
+                .is_some_and(|f| f.markers.iter().any(&usable))
+        })
     }
 
     fn sandbox(&mut self, i: &mut ProcInput<'_>) -> Order {
@@ -627,7 +656,7 @@ impl Procedure {
         if self.seeking()
             && let Some(centre) = i.centre
         {
-            let only = Self::named(i);
+            let only = self.named(i, |m| m.kind == MarkerUse::Sit);
             let area = i.area;
             if let Some(o) =
                 self.take_seat(i, centre, area, only, None, |_, m| m.kind == MarkerUse::Sit)
@@ -651,7 +680,7 @@ impl Procedure {
         if self.seeking()
             && let Some(centre) = i.centre
         {
-            let only = Self::named(i);
+            let only = self.named(i, |m| m.kind == MarkerUse::Sleep);
             let area = i.area;
             if let Some(o) = self.take_seat(i, centre, area, only, None, |_, m| {
                 m.kind == MarkerUse::Sleep
@@ -676,11 +705,16 @@ impl Procedure {
         if self.seeking()
             && let Some(centre) = i.centre.or(i.target)
         {
-            let only = Self::named(i);
             let area = i.area;
-            if let Some(o) =
-                self.take_seat(i, centre, area, only, None, |_, m| uses.contains(&m.kind))
-            {
+            // A package that names its furniture takes whatever marker it
+            // has: a cot's (the Temple's wounded rest on them) is a bed's.
+            // TODO(unverified): read from the data (the package names a
+            // cot with a Sit procedure), not from a public description.
+            let only = self.named(i, |m| uses.contains(&m.kind) || m.kind == MarkerUse::Sleep);
+            let named = only.is_some();
+            if let Some(o) = self.take_seat(i, centre, area, only, None, |_, m| {
+                uses.contains(&m.kind) || (named && m.kind == MarkerUse::Sleep)
+            }) {
                 return o;
             }
         }
@@ -1009,6 +1043,7 @@ mod tests {
         goal: Option<(Vec3, f32)>,
         actor: GlobalFormId,
         place_ref: Option<GlobalFormId>,
+        target_ref: Option<GlobalFormId>,
         allow: Allow,
         area: f32,
         /// Walks do not move it (it is against something).
@@ -1030,6 +1065,7 @@ mod tests {
                 goal: None,
                 actor: gid(0x77),
                 place_ref: None,
+                target_ref: None,
                 allow: Allow::default(),
                 area: 1024.0,
                 frozen: false,
@@ -1055,6 +1091,7 @@ mod tests {
                 area: self.area,
                 target,
                 place_ref: self.place_ref,
+                target_ref: self.target_ref,
                 gait: Gait::Run,
                 allow: self.allow,
                 status: self.status,
@@ -1241,6 +1278,132 @@ mod tests {
         assert_eq!(p.activity(), Activity::Sleeping);
     }
 
+    /// A sleep package whose place is a marker beside the bed names the bed
+    /// as its target: it lies there, though the bed is out of the
+    /// package's radius (Gerda's bed is 380 units from her place).
+    #[test]
+    fn sleep_uses_the_bed_named_as_target_wherever_it_stands() {
+        let bed = Vec3::new(-700.0, 0.0, 0.0);
+        let centre = Vec3::new(300.0, 0.0, 0.0);
+        let seat = Seat {
+            furniture: gid(2),
+            marker: 0,
+        };
+        let mut sim = Sim::new(centre);
+        sim.area = 256.0;
+        sim.furniture.set_cell(
+            gid(0x100),
+            vec![
+                chair(2, bed, MarkerUse::Sleep),
+                chair(3, centre, MarkerUse::Sleep),
+            ],
+        );
+        // The place is not furniture; the target is the far bed.
+        sim.place_ref = Some(gid(99));
+        sim.target_ref = Some(gid(2));
+        let mut p = Procedure::new(ProcedureKind::Sleep);
+        let mut o = Order::Stand;
+        for _ in 0..400 {
+            o = sim.tick(&mut p, Some(centre), 0.0, None);
+        }
+        assert_eq!(o, Order::Use(seat));
+        // Without the name it takes the one in its area, not that far one.
+        let mut sim = Sim::new(centre);
+        sim.area = 256.0;
+        sim.furniture.set_cell(
+            gid(0x100),
+            vec![
+                chair(2, bed, MarkerUse::Sleep),
+                chair(3, centre, MarkerUse::Sleep),
+            ],
+        );
+        let mut p = Procedure::new(ProcedureKind::Sleep);
+        for _ in 0..400 {
+            o = sim.tick(&mut p, Some(centre), 0.0, None);
+        }
+        assert!(matches!(o, Order::Use(s) if s.furniture == gid(3)), "{o:?}");
+    }
+
+    /// A sleep package that names furniture with no bed marker (a chair)
+    /// looks for a bed as if it named nothing.
+    #[test]
+    fn a_package_naming_furniture_it_cannot_use_looks_for_its_own() {
+        let mut sim = Sim::new(Vec3::ZERO);
+        sim.furniture.set_cell(
+            gid(0x100),
+            vec![
+                chair(1, Vec3::new(100.0, 0.0, 0.0), MarkerUse::Sit),
+                chair(2, Vec3::new(300.0, 0.0, 0.0), MarkerUse::Sleep),
+            ],
+        );
+        sim.target_ref = Some(gid(1));
+        let mut p = Procedure::new(ProcedureKind::Sleep);
+        let mut o = Order::Stand;
+        for _ in 0..400 {
+            o = sim.tick(&mut p, Some(Vec3::new(200.0, 0.0, 0.0)), 0.0, None);
+        }
+        assert!(matches!(o, Order::Use(s) if s.furniture == gid(2)), "{o:?}");
+    }
+
+    /// The walk to the bed a package names fails (its entry is out of the
+    /// navmesh's reach): the next try takes any free bed in the area, as
+    /// Sigurd does with his upstairs bed.
+    #[test]
+    fn after_a_failed_walk_to_the_named_bed_any_bed_will_do() {
+        let centre = Vec3::new(200.0, 0.0, 0.0);
+        let mut sim = Sim::new(Vec3::ZERO);
+        sim.furniture.set_cell(
+            gid(0x100),
+            vec![
+                chair(2, Vec3::new(-700.0, 0.0, 0.0), MarkerUse::Sleep),
+                chair(3, Vec3::new(300.0, 0.0, 0.0), MarkerUse::Sleep),
+            ],
+        );
+        sim.target_ref = Some(gid(2));
+        // The first walk fails, the next ones do not.
+        sim.fail_every = 2;
+        sim.walks = 1;
+        let mut p = Procedure::new(ProcedureKind::Sleep);
+        let mut first = None;
+        let mut o = Order::Stand;
+        for _ in 0..600 {
+            o = sim.tick(&mut p, Some(centre), 1000.0, None);
+            if first.is_none()
+                && let Some(Seat { furniture, .. }) = p.seat()
+            {
+                first = Some(furniture);
+            }
+        }
+        assert_eq!(first, Some(gid(2)), "the named bed first");
+        assert!(matches!(o, Order::Use(s) if s.furniture == gid(3)), "{o:?}");
+    }
+
+    /// The Temple's wounded: a Sit package naming a cot lies on it; one
+    /// that names nothing does not sit on a bed.
+    #[test]
+    fn a_sit_package_naming_a_cot_lies_on_it() {
+        let cot = Vec3::new(200.0, 0.0, 0.0);
+        let mut sim = Sim::new(Vec3::ZERO);
+        sim.furniture
+            .set_cell(gid(0x100), vec![chair(7, cot, MarkerUse::Sleep)]);
+        sim.place_ref = Some(gid(7));
+        let mut p = Procedure::new(ProcedureKind::Sit);
+        let mut o = Order::Stand;
+        for _ in 0..200 {
+            o = sim.tick(&mut p, Some(cot), 100.0, None);
+        }
+        assert!(matches!(o, Order::Use(s) if s.furniture == gid(7)), "{o:?}");
+        assert_eq!(p.activity(), Activity::Using(MarkerUse::Sleep));
+        let mut sim = Sim::new(Vec3::ZERO);
+        sim.furniture
+            .set_cell(gid(0x100), vec![chair(7, cot, MarkerUse::Sleep)]);
+        let mut p = Procedure::new(ProcedureKind::Sit);
+        for _ in 0..200 {
+            o = sim.tick(&mut p, Some(cot), 100.0, None);
+        }
+        assert!(!matches!(o, Order::Use(_)), "{o:?}");
+    }
+
     #[test]
     fn sleep_lies_in_the_named_bed_or_the_nearest_free_one() {
         let mut sim = Sim::new(Vec3::ZERO);
@@ -1345,6 +1508,60 @@ mod tests {
             let o = sim.tick(&mut p, Some(Vec3::new(112.0, 0.0, 138.0)), 0.0, None);
             assert!(matches!(o, Order::Go { .. }), "{o:?}");
         }
+    }
+
+    /// A bed against the east wall of the floor (its front side is
+    /// outside the navmesh): the actor takes the side that is on it, and
+    /// the walk goes there, with the side kept for the pose.
+    #[test]
+    fn a_bed_is_entered_from_the_side_that_can_be_walked_to() {
+        let at = Vec3::new(950.0, 0.0, 0.0);
+        let bed = |bits: u16| Furniture {
+            reference: gid(1),
+            markers: vec![Marker::new(at, 0.0, MarkerUse::Sleep, Side::Front).with_sides(bits)],
+            bedroll: false,
+            keywords: Vec::new(),
+            wait: 0.0,
+        };
+        // Facing +x: the front is at x = 1014 (off the floor), the back at 886.
+        let go = |bits: u16, from: Vec3| {
+            let mut sim = Sim::new(from);
+            sim.furniture.set_cell(gid(0x100), vec![bed(bits)]);
+            let mut p = Procedure::new(ProcedureKind::Sleep);
+            let o = sim.tick(&mut p, Some(at), 0.0, None);
+            let seat = Seat {
+                furniture: gid(1),
+                marker: 0,
+            };
+            (o, sim.furniture.side(seat))
+        };
+        let (o, side) = go(Side::Front.bit() | Side::Behind.bit(), Vec3::ZERO);
+        assert_eq!(side, Some(Side::Behind));
+        assert!(
+            matches!(o, Order::Go { goal, .. } if goal.truncate().distance(Vec2::new(886.0, 0.0)) < 1.0),
+            "{o:?}"
+        );
+        // With only the front, it has no better and goes there.
+        let (_, side) = go(Side::Front.bit(), Vec3::ZERO);
+        assert_eq!(side, Some(Side::Front));
+        // On the floor on both sides, the nearer one: from the west the
+        // behind side (886), from beyond the east wall the front.
+        let at2 = Vec3::new(0.0, 0.0, 0.0);
+        let mid = |from: Vec3| {
+            let mut sim = Sim::new(from);
+            let mut b = bed(Side::Front.bit() | Side::Behind.bit());
+            b.markers[0] = Marker::new(at2, 0.0, MarkerUse::Sleep, Side::Front)
+                .with_sides(Side::Front.bit() | Side::Behind.bit());
+            sim.furniture.set_cell(gid(0x100), vec![b]);
+            let mut p = Procedure::new(ProcedureKind::Sleep);
+            sim.tick(&mut p, Some(at2), 0.0, None);
+            sim.furniture.side(Seat {
+                furniture: gid(1),
+                marker: 0,
+            })
+        };
+        assert_eq!(mid(Vec3::new(500.0, 0.0, 0.0)), Some(Side::Front));
+        assert_eq!(mid(Vec3::new(-500.0, 0.0, 0.0)), Some(Side::Behind));
     }
 
     /// An actor placed on its chair (as seated NPCs are in the editor)

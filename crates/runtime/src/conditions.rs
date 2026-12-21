@@ -566,6 +566,9 @@ impl Queries for StateQueries<'_> {
     fn sleeping(&mut self, actor: GlobalFormId) -> bool {
         self.st.is_sleeping(actor)
     }
+    fn furniture_use(&mut self, actor: GlobalFormId) -> Option<sky_conditions::FurnitureUse> {
+        self.st.furniture_use(actor)
+    }
     fn is_essential(&mut self, actor: GlobalFormId) -> bool {
         self.st.is_essential(actor).unwrap_or(false)
     }

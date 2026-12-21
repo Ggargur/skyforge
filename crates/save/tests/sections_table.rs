@@ -27,7 +27,7 @@ const EXPECTED: [([u8; 4], u32); 23] = [
     (*b"BOOK", 1),
     (*b"CRFT", 1),
     (*b"SOND", 1),
-    (*b"AIPR", 1),
+    (*b"AIPR", 2),
     (*b"PHYS", 1),
     (*b"RGDL", 1),
     (*b"STAT", 1),
@@ -88,6 +88,7 @@ fn world_state() -> sky_save::WorldState {
                 yaw: -0.5,
                 rng: 3,
                 evaluate_in: 0.5,
+                side: Some(sky_ai::furniture::Side::Left),
             },
             ActorMemory {
                 reference: gid(BOSS),
@@ -97,6 +98,7 @@ fn world_state() -> sky_save::WorldState {
                 yaw: 1.5,
                 rng: 0xDEAD_BEEF,
                 evaluate_in: 0.25,
+                side: None,
             },
         ],
         bodies: vec![BodyState {
@@ -469,8 +471,9 @@ fn the_full_save_reads_back_whole() {
     assert_eq!(back, save);
 }
 
-/// (header length, header fingerprint, body length, body fingerprint)
-const GOLDEN: (usize, u64, usize, u64) = (76, 0x8df3_55d0_7578_60a8, 1166, 0x0ca5_ef40_2d18_1e6a);
+/// (header length, header fingerprint, body length, body fingerprint).
+/// `AIPR` version 2 appended the entry side (3 bytes in this save).
+const GOLDEN: (usize, u64, usize, u64) = (76, 0x8df3_55d0_7578_60a8, 1169, 0xc762a1bd13778ccd);
 
 // --------------------------------------------------- the table itself
 

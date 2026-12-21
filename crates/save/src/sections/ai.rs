@@ -1,6 +1,6 @@
 //! The `AIPR` section: what each running actor's AI was doing ([`sky_ai::ActorMemory`]).
 
-use sky_ai::furniture::{MarkerUse, Seat};
+use sky_ai::furniture::{MarkerUse, Seat, Side};
 use sky_ai::procedure::{PATROL_TRAIL, Patrol, Phase, Procedure, Then};
 use sky_ai::{ActorMemory, ProcedureKind};
 use sky_physics::Gait;
@@ -86,6 +86,27 @@ fn read_marker_use(r: &mut Reader<'_>) -> Result<MarkerUse> {
         2 => MarkerUse::Lean,
         3 => MarkerUse::Stand,
         m => return Err(Error::Corrupt(format!("marker use {m}"))),
+    })
+}
+
+fn side(s: Side) -> u8 {
+    match s {
+        Side::Front => 0,
+        Side::Behind => 1,
+        Side::Right => 2,
+        Side::Left => 3,
+        Side::Up => 4,
+    }
+}
+
+fn read_side(r: &mut Reader<'_>) -> Result<Side> {
+    Ok(match r.u8()? {
+        0 => Side::Front,
+        1 => Side::Behind,
+        2 => Side::Right,
+        3 => Side::Left,
+        4 => Side::Up,
+        s => return Err(Error::Corrupt(format!("entry side {s}"))),
     })
 }
 
@@ -261,6 +282,8 @@ pub(super) fn write(w: &mut Writer<'_>, save: &SaveGame) {
         w.f32(m.yaw);
         w.u64(m.rng);
         w.f32(m.evaluate_in);
+        // Version 2: the side the marker is entered from.
+        w.opt(&m.side, |w, s| w.u8(side(*s)));
     });
 }
 
@@ -276,6 +299,9 @@ pub(super) fn read(r: &mut Reader<'_>, save: &mut SaveGame) -> Result<()> {
         let yaw = f32_ok(r)?;
         let rng = r.u64()?;
         let evaluate_in = f32_ok(r)?;
+        // Version 2: the side the marker is entered from (the marker's
+        // default in a version 1 record).
+        let side = if r.at_end() { None } else { r.opt(read_side)? };
         Ok((|| {
             Some(ActorMemory {
                 reference: reference?,
@@ -285,6 +311,7 @@ pub(super) fn read(r: &mut Reader<'_>, save: &mut SaveGame) -> Result<()> {
                 yaw,
                 rng,
                 evaluate_in,
+                side,
             })
         })())
     })?;
