@@ -1732,6 +1732,11 @@ impl Runtime {
         lock(&self.shared).find_faction(edid)
     }
 
+    /// The days of the sentence the player served last (`GetDaysInJail`).
+    pub fn days_in_jail(&self) -> u32 {
+        lock(&self.shared).days_in_jail()
+    }
+
     /// The player's bounty with a faction.
     pub fn crime_gold(&self, faction: GlobalFormId) -> crate::crime::Bounty {
         lock(&self.shared).crime_gold(faction)

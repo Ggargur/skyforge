@@ -270,7 +270,11 @@ fn full_save() -> SaveGame {
             release: Some(f(32)),
             chest: Some(f(33)),
             taken: vec![(f(34), 3)],
+            worn: vec![f(34)],
+            hands: [None, Some(f(34))],
+            outfit: vec![(f(35), 1)],
         }),
+        days_in_jail: 3,
     };
     // `BRTR`
     rt.barter = sky_runtime::barter::BarterSnapshot {
@@ -472,8 +476,10 @@ fn the_full_save_reads_back_whole() {
 }
 
 /// (header length, header fingerprint, body length, body fingerprint).
-/// `AIPR` version 2 appended the entry side (3 bytes in this save).
-const GOLDEN: (usize, u64, usize, u64) = (76, 0x8df3_55d0_7578_60a8, 1169, 0xc762a1bd13778ccd);
+/// `AIPR` version 2 appended the entry side (3 bytes in this save),
+/// `CRIM` the days served and the sentence's gear (16 bytes, appended
+/// without a version bump).
+const GOLDEN: (usize, u64, usize, u64) = (76, 0x8df3_55d0_7578_60a8, 1185, 0xd3ff_b0a5_7680_3d45);
 
 // --------------------------------------------------- the table itself
 

@@ -73,7 +73,7 @@ pub(crate) fn hash(mut z: u64) -> u64 {
 
 impl State {
     /// The leveled list `id` with what scripts added to it.
-    fn leveled_with_additions(&self, id: GlobalFormId) -> Option<LeveledItems> {
+    pub(crate) fn leveled_with_additions(&self, id: GlobalFormId) -> Option<LeveledItems> {
         let mut l = self.world.leveled_items(id)?;
         if let Some(adds) = self.forms.leveled.get(&id) {
             for a in adds {
