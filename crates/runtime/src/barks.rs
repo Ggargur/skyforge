@@ -114,7 +114,9 @@ impl State {
     /// Makes `actor` bark a response of `subtype`. False when it does not:
     /// it is the player or no actor, it is dead (`dying`: it just died,
     /// and says its last line), it speaks already, it barked a moment
-    /// ago (`dying`: no matter), too many speak or no response is valid.
+    /// ago (`dying`: no matter), too many speak or no response is valid
+    /// (it waits out the pause then too). It does not cut off a line it
+    /// says already, its own, a scene's or a script's.
     pub(crate) fn bark(&mut self, actor: GlobalFormId, subtype: [u8; 4], dying: bool) -> bool {
         if actor == self.player || self.npc_base(actor).is_none() || self.dialogue.with.is_some() {
             return false;
@@ -125,12 +127,19 @@ impl State {
         let amb = &self.ambient;
         if amb.speaking.len() >= MAX_LINES
             || amb.speaking.contains(&actor)
+            || self.dialogue.speaks_a_line(actor)
             || (!dying && amb.barks.paused.contains_key(&actor))
             || amb.barks.waiting() >= MAX_PAUSED
         {
             return false;
         }
         let Some((topic, _)) = self.subtype_info(subtype, actor, None) else {
+            // It has no line to say (a creature without `HIT_` ones): it
+            // does not look again for a while.
+            if !dying {
+                let pause = self.ambient_timers().attack.0;
+                self.ambient.barks.paused.insert(actor, pause);
+            }
             return false;
         };
         let stage = SayStage {

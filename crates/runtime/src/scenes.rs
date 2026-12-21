@@ -48,14 +48,15 @@
 //! `Scene.Start` (the scene's conditions must pass), `Scene.ForceStart`,
 //! and a scene flagged "begin on quest start" when its quest starts (once:
 //! TODO(unverified) whether the original starts it later when its
-//! conditions become true). Nothing else starts a scene: the CK wiki's
-//! scene pages say a scene without the flag waits for a script, and the
-//! masters agree (the scenes flagged `0x4` that were thought to wait for
-//! a fourth starter are "Show All Text", not a start flag; of the 45
-//! Whiterun and Riverwood scenes without the begin flag in the quests
-//! that start, a script names 11 and nothing in the data names 34, which
-//! so play in the original no more than here: TODO(unverified) that the
-//! engine has no other starter). A scene already playing is not started
+//! conditions become true). Nothing else starts a scene here: the CK
+//! wiki's scene pages say a scene without the flag waits for a script,
+//! and the scenes flagged `0x4` that were thought to wait for a fourth
+//! starter are "Show All Text", not a start flag. Of the 45 Whiterun and
+//! Riverwood scenes without the begin flag in the quests that start, a
+//! script names 11 and no record names the other 34, most of them the
+//! only scene of a quest under a story manager node with an event:
+//! TODO(unverified) what starts those in the original (#240, #257).
+//! A scene already playing is not started
 //! again.
 //! A scene ends when its last phase does, on `Scene.Stop`, and when its
 //! quest stops. "Stop quest on end" stops the quest then.

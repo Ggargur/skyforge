@@ -198,6 +198,9 @@ pub(crate) struct Dialogue {
     next_say: u32,
     /// Who asked for the lines that are not scripts': by request number.
     pub(crate) say_for: BTreeMap<u32, SayFor>,
+    /// Who says each line the host has not finished (scripted, scene's or
+    /// own), by request number: a bark does not cut one of these off.
+    say_speakers: BTreeMap<u32, GlobalFormId>,
     /// What is known of the speakers without the game's state, by
     /// reference (the cache is per speaker, `SpeakerCache`).
     speakers: HashMap<GlobalFormId, SpeakerCache>,
@@ -283,6 +286,7 @@ impl Dialogue {
             say_waiting: _,
             next_say: _,
             say_for: _,
+            say_speakers: _,
             // Read from the records again.
             speakers: _,
         } = self;
@@ -309,7 +313,13 @@ impl Dialogue {
         // ends the waits).
         self.say_waiting.clear();
         self.say_for.clear();
+        self.say_speakers.clear();
         self.speakers.clear();
+    }
+
+    /// `actor` is saying a line the host has not finished.
+    pub(crate) fn speaks_a_line(&self, actor: GlobalFormId) -> bool {
+        self.say_speakers.values().any(|&s| s == actor)
     }
 
     /// The stacks of the `Say` calls waiting for their lines to end.
@@ -1095,6 +1105,7 @@ impl State {
             stage,
         });
         self.dialogue.say_for.insert(id, who);
+        self.dialogue.say_speakers.insert(id, speaker);
         Some(id)
     }
 
@@ -1452,6 +1463,7 @@ impl crate::Runtime {
     pub fn say_finished(&mut self, id: u32) -> bool {
         let stack = {
             let mut st = lock(&self.shared);
+            st.dialogue.say_speakers.remove(&id);
             match st.dialogue.say_for.remove(&id) {
                 Some(SayFor::Scene) => st.scene_line_over(id),
                 Some(SayFor::Ambient(a)) => st.ambient_line_over(a),
@@ -1565,6 +1577,7 @@ pub(crate) fn register_latent(vm: &mut Vm, shared: &Shared) {
             stage: SayStage::default(),
         });
         st.dialogue.say_waiting.insert(request, c.stack);
+        st.dialogue.say_speakers.insert(request, speaker);
         NativeResult::Suspend
     });
 }

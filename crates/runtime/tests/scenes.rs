@@ -29,6 +29,7 @@ const S_LATER: u32 = 0x0100_0E02;
 const S_STAGED: u32 = 0x0100_0E03;
 const T_A: u32 = 0x0100_1100;
 const T_B: u32 = 0x0100_1101;
+const T_HIT: u32 = 0x0100_1102;
 const I_A: u32 = 0x0100_1200;
 const I_B: u32 = 0x0100_1201;
 
@@ -70,6 +71,34 @@ fn topic(id: u32, edid: &str, quest: u32, info: u32, line: &str) -> Vec<u8> {
     .concat();
     let mut out = record(b"DIAL", 0, id, &b);
     out.extend(group(id.to_le_bytes(), 7, &record(b"INFO", 0, info, &i)));
+    out
+}
+
+/// A line of the combat's topics (a bark), by subtype.
+fn bark_topic(id: u32, subtype: &[u8; 4], quest: u32, line: &str) -> Vec<u8> {
+    let b = [
+        sub(b"EDID", &zstr(&format!("Bark{id:X}"))),
+        sub(b"PNAM", &50.0f32.to_le_bytes()),
+        sub(b"QNAM", &u32b(quest)),
+        sub(b"DATA", &[0, 7, 0, 0]),
+        sub(b"SNAM", subtype),
+        sub(b"TIFC", &u32b(1)),
+    ]
+    .concat();
+    let mut t = vec![0u8; 24];
+    t[12] = 1;
+    let i = [
+        sub(b"ENAM", &[0, 0, 0, 0]),
+        sub(b"TRDT", &t),
+        sub(b"NAM1", &zstr(line)),
+    ]
+    .concat();
+    let mut out = record(b"DIAL", 0, id, &b);
+    out.extend(group(
+        id.to_le_bytes(),
+        7,
+        &record(b"INFO", 0, id + 0x1000, &i),
+    ));
     out
 }
 
@@ -252,6 +281,7 @@ fn scene_plugin() -> Vec<u8> {
 
     let mut topics = topic(T_A, "SceneTopicA", Q_SCENES, I_A, "Did you see that?");
     topics.extend(topic(T_B, "SceneTopicB", Q_SCENES, I_B, "I did."));
+    topics.extend(bark_topic(T_HIT, b"HIT_", Q_SCENES, "Ow!"));
     f.extend(group(*b"DIAL", 0, &topics));
 
     // Begin with the quest, stop it at the end; phase 0: A speaks, phase
@@ -633,4 +663,33 @@ fn a_script_say_has_no_staging() {
     let lines = rt.take_say_requests();
     assert_eq!(lines.len(), 1);
     assert_eq!(lines[0].stage, sky_runtime::SayStage::default());
+}
+
+#[test]
+fn a_bark_does_not_cut_off_the_line_of_a_scene() {
+    use sky_runtime::actor_values::{Hit, HitOutcome};
+    let mut rt = fresh();
+    assert!(rt.start_quest(own(Q_SCENES)));
+    rt.run_ops(1_000_000);
+    secs(&mut rt, 0.1);
+    let lines = rt.take_say_requests();
+    assert_eq!(lines.len(), 1);
+    assert_eq!(lines[0].lines[0].speaker, own(A));
+    // A is in the middle of its line: a blow makes it say nothing over it.
+    let blow = Hit {
+        target: own(A),
+        attacker: Some(rt.player()),
+        source: None,
+        damage: 0.1,
+        power: false,
+        blocked: false,
+    };
+    assert!(matches!(rt.hit(blow), HitOutcome::Damaged(_)));
+    assert!(rt.take_say_requests().is_empty());
+    // The line over, the next blow is answered.
+    rt.say_finished(lines[0].id);
+    assert!(matches!(rt.hit(blow), HitOutcome::Damaged(_)));
+    let barks = rt.take_say_requests();
+    assert_eq!(barks.len(), 1);
+    assert_eq!(said(&barks[0]), "Ow!");
 }

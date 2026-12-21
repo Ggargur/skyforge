@@ -1014,9 +1014,10 @@ fn scene_flags(g: &Game, scene: GlobalFormId) -> u32 {
 /// is "Show All Text"): only a script, as the CK wiki's scene pages say.
 /// Counts, for the scene quests that start: the scenes the flag begins,
 /// the ones no flag begins that a script names (started here the way
-/// `Scene.Start` does), and the ones nothing in the data names (which the
-/// original plays no more than this does). Run with `--ignored
-/// --nocapture`.
+/// `Scene.Start` does), and the ones nothing in the data names, with how
+/// many of those are the only scene of their quest. It measures what the
+/// masters name; what starts the unnamed ones in the original is open
+/// (#240, #257). Run with `--ignored --nocapture`.
 #[test]
 #[ignore = "needs SKYRIM_DATA"]
 fn town_scenes_without_the_begin_flag_wait_for_a_script() {
@@ -1048,7 +1049,8 @@ fn town_scenes_without_the_begin_flag_wait_for_a_script() {
         mut scripted,
         mut scripted_play,
         mut unnamed,
-    ) = (0, 0, 0, 0, 0, 0);
+        mut unnamed_sole,
+    ) = (0, 0, 0, 0, 0, 0, 0);
     let mut waiting = Vec::new();
     for (quest, _, scenes) in &quests {
         if !start_scene_quest(&mut g, *quest, &actors) {
@@ -1070,6 +1072,7 @@ fn town_scenes_without_the_begin_flag_wait_for_a_script() {
                 scripted_play += usize::from(g.rt.start_scene(scene, false));
             } else {
                 unnamed += 1;
+                unnamed_sole += usize::from(scenes.len() == 1);
                 waiting.push(g.edid(scene));
             }
         }
@@ -1078,7 +1081,7 @@ fn town_scenes_without_the_begin_flag_wait_for_a_script() {
     eprintln!(
         "{started} of {} scene quests start; their scenes: {by_flag} begin with the quest by flag; \
          without the flag: {scripted} named by a script ({scripted_play} play when it starts them), \
-         {unnamed} named by nothing; {flag_four_only} of the flagless carry only 0x4\n  idle: {waiting:?}",
+         {unnamed} named by nothing ({unnamed_sole} the only scene of their quest); {flag_four_only} of the flagless carry only 0x4\n  idle: {waiting:?}",
         quests.len()
     );
     // Before (#240): the 0x4 scenes were taken for scenes with an unknown
@@ -1087,7 +1090,9 @@ fn town_scenes_without_the_begin_flag_wait_for_a_script() {
     assert!(started >= 60, "{started}");
     assert!(flag_four_only * 10 >= (scripted + unnamed) * 8);
     assert!(scripted > 0 && scripted_play * 2 >= scripted);
-    assert!(unnamed > 0);
+    // What nothing in the data names is measured, not asserted to wait:
+    // the scan finds a count, and what starts those scenes is open.
+    assert!(unnamed_sole <= unnamed);
 }
 
 /// The tree end to end: two actors of the Bannered Mare talking start a

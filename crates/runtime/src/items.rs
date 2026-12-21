@@ -468,18 +468,23 @@ impl State {
             // An owning faction that keeps no bounty (an inn's): the crime
             // goes to the crime faction of who saw it.
             // TODO(unverified): the original may use the location's.
-            let faction = witnesses
-                .iter()
-                .find_map(|&w| self.actor_crime_faction(w))?;
+            let Some(faction) = witnesses.iter().find_map(|&w| self.actor_crime_faction(w)) else {
+                self.crime_barks(kind, witnesses);
+                return None;
+            };
             return self.commit_crime_with(kind, faction, None, witnesses);
         }
         if let Some(victim) = self.unique_ref(owner) {
             return self.commit_crime(kind, victim, witnesses);
         }
         let world = self.world.clone();
-        let faction = sky_world::actor_stats::base_stats(&*world, owner, owner.0, 1)
-            .ok()?
-            .crime_faction?;
+        let Some(faction) = sky_world::actor_stats::base_stats(&*world, owner, owner.0, 1)
+            .ok()
+            .and_then(|s| s.crime_faction)
+        else {
+            self.crime_barks(kind, witnesses);
+            return None;
+        };
         self.commit_crime_with(kind, faction, None, witnesses)
     }
 }

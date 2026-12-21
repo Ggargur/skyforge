@@ -150,9 +150,12 @@ same path: `HIT_` (the actor was hurt), `BLOC` (it blocked the blow), `POAT` (th
 a power attack), `BLED` (put down bleeding out), `DETH` (killed; the host does not cut the line
 for the speaker being dead), and what each witness (three at most) says of a crime the player
 committed in sight: `STEA`, `ASSA`, `MURD`, `TRES`, `PICC` (the witnesses are the ones the game
-reports to `commit_crime`, so the line comes whether or not the crime costs a bounty). An actor
-barks at most once every `fCombatDialogueAttackMinElapsedTime` (5 s), except for its death; the
-player never barks, nobody barks while the player talks to someone. Sources: the names of the
+reports to `commit_crime`, so the line comes whether or not the crime costs a bounty, the victim
+having a crime faction or not). An actor barks at most once every
+`fCombatDialogueAttackMinElapsedTime` (5 s), except for its death, and an actor with no valid
+response for what happened waits out the pause too; the player never barks, nobody barks while
+the player talks to someone, and an actor in the middle of a line (its own, a scene's or a
+script's `Say`) is not cut off by a bark. Sources: the names of the
 subtypes are the game settings' (`sTopicSubtypeTextCombat...`); UESP and the CK wiki say nothing
 of who says what or how often, so who speaks and the pause are `TODO(unverified)`. The pauses are
 per session (a load clears them). The masters have 311 `HIT_`, 140 `DETH`, 76 `BLED`, 69 `POAT`,
@@ -239,12 +242,15 @@ for scenes with a starter nobody knows (#240). The flag is "Show All Text", not 
 begin flag waits for a script (CK wiki, Scenes: otherwise a script has to call `Start()`;
 the masters have no start-scene field on a response, `TSCE` is Fallout 4). Of the 45 Whiterun
 and Riverwood scenes without the begin flag in the 82 scene quests that start (of 86; the ignored
-test `town_scenes_without_the_begin_flag_wait_for_a_script`), a script property names 11, and all
-11 play when `Scene.Start` starts them; nothing in the data names the other 34 (the Whiterun
-stables, Anoriath and Elrindir, Braith and Lars, Olfina and Jon, Vignar and Brill, the temple and
-the Sleeping Giant scenes 5 and 6 among them), so they play in the original no more than here
-(`TODO(unverified)`: that the engine has no other starter). Before, the 35 of the 79 quests that
-started were an open question; now 47 scenes begin by flag, 11 by script and 34 wait for nobody.
+test `town_scenes_without_the_begin_flag_wait_for_a_script` counts them), a script property names
+11, and all 11 play when `Scene.Start` starts them. No record of the masters names the other 34
+(the Whiterun stables, Anoriath and Elrindir, Braith and Lars, Olfina and Jon, Vignar and Brill,
+the temple and the Sleeping Giant scenes 5 and 6 among them), and 29 of the 34 are the only scene
+of their quest. What starts them in the original is open (#240, #257): those quests hang on
+story manager nodes (`WhiterunStablesScenes`, `WhiterunBanneredMareScenes`, ...) with an event,
+event-filled aliases and no stages, which looks made for an engine start, and nothing here
+starts the scenes then. Today 47 scenes begin by flag, 11 by script, and 34 are left without a
+starter (`TODO(unverified)`: what the original does with them).
 
 ## Text tags
 

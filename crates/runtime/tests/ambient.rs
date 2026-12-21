@@ -426,3 +426,33 @@ fn a_load_forgets_who_has_barked() {
     rt.hit(h);
     assert_eq!(heard(&mut rt), [(actor(0), "Ow!".to_owned())]);
 }
+
+#[test]
+fn witnesses_say_what_they_saw_though_the_crime_costs_no_bounty() {
+    let mut rt = fresh();
+    // The victim has no crime faction: nothing is added to any bounty.
+    assert_eq!(
+        rt.commit_crime(CrimeKind::Assault, actor(0), &[actor(1)]),
+        None
+    );
+    assert_eq!(heard(&mut rt), [(actor(1), "Guards!".to_owned())]);
+    // The same through a theft from what an actor owns.
+    rt.ambient_update(6.0, &[]);
+    assert_eq!(rt.report_theft(actor(0), 5.0, &[actor(2)]), None);
+    assert_eq!(heard(&mut rt), [(actor(2), "Thief!".to_owned())]);
+}
+
+#[test]
+fn an_actor_with_no_line_for_what_it_saw_waits_before_looking_again() {
+    let mut rt = fresh();
+    let faction = GlobalFormId::new(1, 0x0100_0001 & 0xFF_FFFF);
+    // Nobody says anything of a pickpocketing in these records.
+    rt.commit_crime_with(CrimeKind::Pickpocket, faction, None, &[actor(3)]);
+    assert!(heard(&mut rt).is_empty());
+    // Within the pause it does not look again, not even for a line it has.
+    rt.commit_crime_with(CrimeKind::Assault, faction, None, &[actor(3)]);
+    assert!(heard(&mut rt).is_empty());
+    rt.ambient_update(6.0, &[]);
+    rt.commit_crime_with(CrimeKind::Assault, faction, None, &[actor(3)]);
+    assert_eq!(heard(&mut rt), [(actor(3), "Guards!".to_owned())]);
+}
