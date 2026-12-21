@@ -345,6 +345,11 @@ pub struct Material {
     pub palette_alpha: bool,
     /// An effect shader drawn over an actor (`EFSH` membrane).
     pub membrane: Option<Membrane>,
+    /// Soft effects (`Soft_Effect`, `BSEffectShaderProperty`'s "Soft
+    /// Falloff Depth"): the distance, in units, over which a particle
+    /// fades out as it nears the geometry behind it. 0 for a hard edge.
+    /// Applied to particles ([`crate::Renderer`]'s soft pass).
+    pub soft_depth: f32,
 }
 
 /// The per-frame state of a membrane shader drawn over an actor: the
@@ -404,7 +409,20 @@ impl Default for Material {
             palette_color: false,
             palette_alpha: false,
             membrane: None,
+            soft_depth: 0.0,
         }
+    }
+}
+
+/// The soft falloff of an effect shader: its "Soft Falloff Depth" when
+/// the `Soft_Effect` flag is set (nif.xml `SkyrimShaderPropertyFlags1`
+/// bit 30, `BSEffectShaderProperty`), else 0 (a hard edge). A depth that
+/// is not a positive number is none.
+pub fn soft_depth(flags1: u32, depth: f32) -> f32 {
+    if flags1 & crate::effect::effect_flags::SOFT_EFFECT != 0 && depth.is_finite() && depth > 0.0 {
+        depth
+    } else {
+        0.0
     }
 }
 
@@ -509,6 +527,7 @@ impl Material {
         }
         m.falloff =
             (f1 & ef::USE_FALLOFF != 0).then(|| crate::effect::Falloff::from_effect(shader));
+        m.soft_depth = soft_depth(f1, shader.soft_falloff_depth);
         // Effect shaders have no specular or glow: the flags' bits mean
         // other things there.
         m.specular = false;
@@ -815,7 +834,18 @@ impl Material {
             specular: [sr, sg, sb, self.specular_strength],
             params: [self.glossiness, self.opacity, threshold, self.envmap_scale],
             flags: [flags, func, tint, 0],
-            parallax: [height_scale, passes, 0.0, 0.0],
+            parallax: [
+                height_scale,
+                passes,
+                self.soft_depth.max(0.0),
+                // Additive blends read the colour, not the alpha: the soft
+                // fade scales the colour too.
+                f32::from(
+                    self.alpha
+                        .blend
+                        .is_some_and(|b| b.src != BlendFactor::SrcAlpha),
+                ),
+            ],
             falloff,
             fill,
             edge,
@@ -983,7 +1013,8 @@ pub struct MaterialUniform {
     pub params: [f32; 4],
     /// Flag bits, alpha-test function, unused, unused.
     pub flags: [u32; 4],
-    /// Parallax height scale, parallax occlusion passes, unused, unused.
+    /// Parallax height scale, parallax occlusion passes, soft falloff
+    /// depth, 1 when a soft fade scales the colour as well as the alpha.
     pub parallax: [f32; 4],
     /// Effect falloff: start and stop (cosines), start and stop opacity.
     pub falloff: [f32; 4],
@@ -1441,6 +1472,58 @@ mod tests {
         assert_eq!(m.opacity, 0.8);
         assert!(m.vertex_colors);
         assert_ne!(m.uniform(G).flags[0] & material_flags::UNLIT, 0);
+    }
+
+    #[test]
+    fn a_soft_effect_carries_its_falloff_depth_to_the_shader() {
+        use crate::effect::effect_flags::SOFT_EFFECT;
+        let mut e = BSEffectShaderProperty {
+            net: ObjectNet::default(),
+            shader_flags1: SOFT_EFFECT,
+            shader_flags2: 0,
+            uv_offset: [0.0, 0.0],
+            uv_scale: [1.0, 1.0],
+            source_texture: String::new(),
+            texture_clamp_mode: 3,
+            lighting_influence: 0,
+            env_map_min_lod: 0,
+            falloff_start_angle: 1.0,
+            falloff_stop_angle: 1.0,
+            falloff_start_opacity: 1.0,
+            falloff_stop_opacity: 1.0,
+            emissive_color: [1.0; 4],
+            emissive_multiple: 1.0,
+            soft_falloff_depth: 48.0,
+            greyscale_texture: String::new(),
+        };
+        let soft = Material::from_effect(&e, None);
+        assert_eq!(soft.soft_depth, 48.0);
+        assert_eq!(soft.uniform(G).parallax[2], 48.0);
+        // The depth means nothing without the flag.
+        e.shader_flags1 = 0;
+        assert_eq!(Material::from_effect(&e, None).soft_depth, 0.0);
+        // A depth that is not a positive number is a hard edge.
+        for bad in [0.0, -3.0, f32::NAN, f32::INFINITY] {
+            assert_eq!(soft_depth(SOFT_EFFECT, bad), 0.0, "{bad}");
+        }
+    }
+
+    #[test]
+    fn a_soft_fade_scales_the_colour_only_where_the_blend_ignores_the_alpha() {
+        let mut m = Material {
+            soft_depth: 10.0,
+            ..Material::default()
+        };
+        m.alpha.blend = Some(AlphaBlend {
+            src: BlendFactor::SrcAlpha,
+            dst: BlendFactor::One,
+        });
+        assert_eq!(m.uniform(G).parallax[3], 0.0, "src alpha reads the alpha");
+        m.alpha.blend = Some(AlphaBlend {
+            src: BlendFactor::One,
+            dst: BlendFactor::One,
+        });
+        assert_eq!(m.uniform(G).parallax[3], 1.0, "additive reads the colour");
     }
 
     #[test]

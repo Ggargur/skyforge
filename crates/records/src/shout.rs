@@ -632,3 +632,64 @@ impl<'a> RecordView<'a> for Addn<'a> {
         })
     }
 }
+
+/// Models a `DEBR` keeps at most (hostile data).
+pub const MAX_DEBRIS_MODELS: usize = 64;
+
+/// One model of a `DEBR` (`DATA`).
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct DebrisModel<'a> {
+    /// Share of the debris (0 to 100) that uses it.
+    pub percentage: u8,
+    pub model: Cow<'a, str>,
+    /// Bit 0: the model has collision data.
+    pub flags: u8,
+}
+
+/// A debris record (`DEBR`): the models an effect shader's addon models
+/// (`EFSH` `DATA`) name. Layout of `DATA` after xEdit: percentage (u8),
+/// model path (NUL ended), flags (u8); one `DATA` per model.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct Debr<'a> {
+    pub form_id: u32,
+    pub edid: Cow<'a, str>,
+    pub models: Vec<DebrisModel<'a>>,
+    pub subrecords: Vec<Subrecord<'a>>,
+    pub unknown: Vec<Unknown<'a>>,
+}
+
+impl<'a> RecordView<'a> for Debr<'a> {
+    const SIGNATURE: [u8; 4] = *b"DEBR";
+    view_accessors!();
+    fn decode(body: &'a RecordBody<'_>, _loc: bool) -> Result<Self> {
+        decode_with!(Debr, b"DEBR", body, v, |sig, d| {
+            match sig {
+                b"EDID" => v.edid = text(d),
+                // The texture hashes of each model.
+                b"MODT" => {}
+                b"DATA" => {
+                    if d.len() < 2 {
+                        return Err(ErrorKind::Truncated {
+                            offset: 0,
+                            needed: 2,
+                            available: d.len(),
+                        });
+                    }
+                    let rest = &d[1..];
+                    let end = rest.iter().position(|&b| b == 0).unwrap_or(rest.len());
+                    let model = text(&rest[..end]);
+                    let flags = rest.get(end + 1).copied().unwrap_or(0);
+                    if v.models.len() < MAX_DEBRIS_MODELS && !model.is_empty() {
+                        v.models.push(DebrisModel {
+                            percentage: d[0],
+                            model,
+                            flags,
+                        });
+                    }
+                }
+                _ => return Ok(false),
+            }
+            Ok(true)
+        })
+    }
+}

@@ -254,6 +254,11 @@ pub struct EffectDef {
     pub casting_art: Option<GlobalFormId>,
     pub hit_art: Option<GlobalFormId>,
     pub hit_shader: Option<GlobalFormId>,
+    /// What it shows on an item it enchants: the `EFSH` over the item
+    /// and the `ARTO` hung from it ("Enchant Shader" and "Enchant Art" of
+    /// the effect).
+    pub enchant_shader: Option<GlobalFormId>,
+    pub enchant_art: Option<GlobalFormId>,
     /// The `IPDS` of where it lands.
     pub impact_data: Option<GlobalFormId>,
     /// What a dual cast shows in its place ([`DualCast`]).
@@ -526,6 +531,17 @@ impl MagicItem {
     /// What its first effect with one shows on the caster's hands.
     pub fn casting_art(&self) -> Option<GlobalFormId> {
         self.effects.iter().find_map(|e| e.def.casting_art)
+    }
+
+    /// What an item with this enchantment shows: the shader and the art
+    /// of its first effects that have one ("Enchant Shader" and "Enchant
+    /// Art"). TODO(unverified): which effect gives it when an
+    /// enchantment has several.
+    pub fn enchant_look(&self) -> (Option<GlobalFormId>, Option<GlobalFormId>) {
+        (
+            self.effects.iter().find_map(|e| e.def.enchant_shader),
+            self.effects.iter().find_map(|e| e.def.enchant_art),
+        )
     }
 
     /// The light its first effect with one gives the caster's hands.
@@ -1045,6 +1061,8 @@ impl State {
                 casting_art: res(d.casting_art),
                 hit_art: res(d.hit_art),
                 hit_shader: res(d.hit_shader),
+                enchant_shader: res(d.enchant_shader),
+                enchant_art: res(d.enchant_art),
                 impact_data: res(d.impact_data),
                 dual: res(d.dual_casting_art).and_then(|dual| {
                     // The `DUAL` is a record of its own.

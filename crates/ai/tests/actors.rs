@@ -1274,6 +1274,54 @@ fn a_seated_actor_saved_and_restored_stays_seated_without_a_package_start() {
     assert_eq!(fresh.furniture.seat_of(gid(0x50)), a.using());
 }
 
+/// An actor enters a chair from the side it comes from (the chair allows
+/// front and behind; the actor arrives from the west, the chair faces +x
+/// so the side behind it is nearer); the pose, the memory and a load all
+/// keep that side.
+#[test]
+fn an_actor_enters_a_marker_from_the_side_it_comes_from_and_a_load_keeps_it() {
+    use sky_ai::furniture::Side;
+    let nav = floor_nav();
+    let (mut ai, s, chair) = chair_ai();
+    let both = |ai: &mut Ai| {
+        let mut f = ai.furniture.get(gid(0x300)).expect("chair").clone();
+        f.markers[0] = f.markers[0].with_sides(Side::Front.bit() | Side::Behind.bit());
+        ai.furniture.set_cell(gid(0x10), vec![f]);
+    };
+    both(&mut ai);
+    ai.add(s.clone());
+    let mut ticks = 0;
+    while ai.actors()[0].using().is_none() {
+        tick_noon(&mut ai, &nav, chair, 1);
+        ticks += 1;
+        assert!(ticks < 60 * 60, "never sat");
+    }
+    let pose = ai.actors()[0].pose().expect("pose");
+    assert_eq!(pose.1, Side::Behind);
+    let memories = ai.memories();
+    assert_eq!(memories[0].side, Some(Side::Behind));
+
+    // A load: the same side, not the marker's default (front).
+    let (mut fresh, mut s2, _) = chair_ai();
+    both(&mut fresh);
+    s2.feet = ai.actors()[0].feet();
+    fresh.restore(memories);
+    fresh.add(s2);
+    tick_noon(&mut fresh, &nav, chair, 1);
+    assert_eq!(fresh.actors()[0].pose().map(|p| p.1), Some(Side::Behind));
+
+    // A save naming a side the marker does not allow is not believed.
+    let (mut hostile, mut s3, _) = chair_ai();
+    both(&mut hostile);
+    s3.feet = ai.actors()[0].feet();
+    let mut m = ai.memories();
+    m[0].side = Some(Side::Up);
+    hostile.restore(m);
+    hostile.add(s3);
+    tick_noon(&mut hostile, &nav, chair, 1);
+    assert_eq!(hostile.actors()[0].pose().map(|p| p.1), Some(Side::Front));
+}
+
 #[test]
 fn a_walking_actor_restored_walks_on_to_the_same_goal() {
     let nav = floor_nav();
@@ -1527,4 +1575,125 @@ fn a_scene_package_whose_conditions_fail_never_counts() {
         assert_eq!(ai.scene_package_activity(gid(0x50)), None);
     }
     assert_eq!(ai.actors()[0].package().map(|p| p.id), Some(gid(0x203)));
+}
+
+/// Ticks the first actor for `seconds` of 10:00, calling `told` before
+/// each tick (to tell the AI a pace); returns the actor's walked
+/// distance, its measured and its driven speed at the end.
+fn walk_told(
+    seconds: f32,
+    mut told: impl FnMut(&mut Ai, f32),
+    capsule: Option<&mut CollisionWorld>,
+) -> (f32, f32, f32) {
+    let nav = floor_nav();
+    let mut ai = Ai::new(AiConfig::default());
+    ai.add(spec(Vec3::new(1500.0, 1500.0, 0.0)));
+    let mut host = Host {
+        refs: HashMap::from([
+            (gid(BAR), Vec3::new(2400.0, 2400.0, 0.0)),
+            (gid(BED), Vec3::new(400.0, 600.0, 0.0)),
+        ]),
+    };
+    let dt = 1.0f32 / 60.0;
+    let time = GameTime::from_days_since_start(10.0 / 24.0);
+    let ready = |_: Vec3| true;
+    let mut collision = capsule;
+    for k in 0..(seconds / dt) as usize {
+        told(&mut ai, k as f32 * dt);
+        ai.tick(
+            Frame {
+                dt,
+                time,
+                nav: &nav,
+                collision: collision.as_deref_mut(),
+                player: Vec3::new(1500.0, 1500.0, 0.0),
+                ground_ready: &ready,
+            },
+            &mut host,
+        );
+    }
+    let a = &ai.actors()[0];
+    (a.stats.walked, a.speed(), a.drive_speed())
+}
+
+#[test]
+fn an_actor_walks_at_the_pace_its_animation_tells() {
+    let r = gid(0x50);
+    // Its gait is the movement type's walk, 80 units a second.
+    let (free, speed, drive) = walk_told(6.0, |_, _| {}, None);
+    assert!(
+        (speed - 80.1).abs() < 3.0 && (drive - 80.1).abs() < 3.0,
+        "{speed} {drive}"
+    );
+    // Told 70 units a second every frame: it walks at that, and the speed
+    // it is asked for (what the graph picks its clips by) is still the
+    // gait's.
+    let (slow, speed, drive) = walk_told(6.0, |ai, _| ai.set_pace(r, Some(70.0)), None);
+    assert!(
+        (slow / free - 70.0 / 80.1).abs() < 0.05,
+        "walked {slow} against {free}"
+    );
+    assert!((speed - 70.0).abs() < 3.0, "measured {speed}");
+    assert!((drive - 80.1).abs() < 3.0, "asked {drive}");
+    // The pace is a correction: one far off is held to a quarter of the
+    // gait's speed either way (a wolf's clips move it at 211 where its
+    // movement type runs it at 556).
+    let (low, ..) = walk_told(6.0, |ai, _| ai.set_pace(r, Some(10.0)), None);
+    assert!(
+        (low / free - 0.75).abs() < 0.05,
+        "walked {low} against {free}"
+    );
+    let (fast, ..) = walk_told(6.0, |ai, _| ai.set_pace(r, Some(400.0)), None);
+    assert!(
+        (fast / free - 1.25).abs() < 0.05,
+        "walked {fast} against {free}"
+    );
+    let (silly, ..) = walk_told(2.0, |ai, _| ai.set_pace(r, Some(f32::INFINITY)), None);
+    assert!(silly.is_finite() && silly < free, "{silly}");
+    let (nan, ..) = walk_told(2.0, |ai, _| ai.set_pace(r, Some(f32::NAN)), None);
+    assert!(nan.is_finite() && nan > 100.0, "NaN means no pace: {nan}");
+}
+
+#[test]
+fn a_pace_lapses_when_nobody_tells_it_again() {
+    let r = gid(0x50);
+    let (free, ..) = walk_told(6.0, |_, _| {}, None);
+    // Told once, at the start (an actor whose animator went away).
+    let (once, ..) = walk_told(
+        6.0,
+        |ai, t| {
+            if t == 0.0 {
+                ai.set_pace(r, Some(10.0));
+            }
+        },
+        None,
+    );
+    assert!(once > free * 0.9, "walked {once} against {free}");
+    // Taking it back goes to the gait at once.
+    let (taken, ..) = walk_told(6.0, |ai, _| ai.set_pace(r, None), None);
+    assert!((taken - free).abs() < free * 0.02, "{taken} {free}");
+}
+
+#[test]
+fn a_capsule_walks_at_the_pace_too() {
+    let r = gid(0x50);
+    let source: sky_physics::ModelSource = Arc::new(|p: &str| Err(format!("{p}: no files")));
+    let floor = |w: &mut CollisionWorld| {
+        w.insert_shape(
+            rapier3d::prelude::SharedShape::cuboid(50.0, 50.0, 0.5),
+            Vec3::new(1500.0, 1500.0, -sky_physics::units::to_game(0.5)),
+        );
+        assert!(w.settle(std::time::Duration::from_secs(5)));
+    };
+    let mut w = CollisionWorld::new(Arc::clone(&source), 1, LayerMask::CHARACTER_DEFAULT);
+    floor(&mut w);
+    let (free, ..) = walk_told(6.0, |_, _| {}, Some(&mut w));
+    let mut w = CollisionWorld::new(source, 1, LayerMask::CHARACTER_DEFAULT);
+    floor(&mut w);
+    let (slow, ..) = walk_told(6.0, |ai, _| ai.set_pace(r, Some(10.0)), Some(&mut w));
+    assert!(free > 300.0, "{free}");
+    assert!(
+        (slow / free - 0.75).abs() < 0.12,
+        "walked {slow} against {free}"
+    );
 }

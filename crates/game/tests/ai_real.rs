@@ -90,6 +90,10 @@ struct Report {
     uses: BTreeMap<String, usize>,
     /// Actors that used furniture or a marker, by use.
     users: BTreeMap<String, std::collections::BTreeSet<GlobalFormId>>,
+    /// Actors that ran a furniture package (sleep, sit, eat, idle
+    /// marker) at some point, and those of them that held a pose.
+    wanted: std::collections::BTreeSet<GlobalFormId>,
+    reached: std::collections::BTreeSet<GlobalFormId>,
 }
 
 /// Runs the AI from game hour `start` for `hours` at `time_scale` game
@@ -107,6 +111,7 @@ fn simulate(
 ) -> Report {
     let ticks = (hours * 3600.0 / time_scale / f64::from(DT)) as usize;
     let ready = |_: Vec3| true;
+    let trace = std::env::var("TRACE_REF").ok();
     let mut r = Report::default();
     for k in 0..ticks {
         let hour = start + k as f64 * f64::from(DT) * time_scale / 3600.0;
@@ -136,7 +141,43 @@ fn simulate(
         r.paths += s.paths;
         r.path_failures += s.path_failures;
         r.deferred += s.deferred;
+        // TRACE_REF=<raw reference> prints that actor's state every four game
+        // minutes.
+        if k % (60 * 240 / 240) == 0
+            && let Some(want) = trace.as_deref()
+        {
+            for a in driver.ai.actors() {
+                if format!("{:?}", a.reference) == format!("GlobalFormId({want})") {
+                    eprintln!(
+                        "{:05.2}h {:?} {:?} at {:.0?} pose {:?} using {:?} paths {} failed {} pkg {:?}",
+                        hour % 24.0,
+                        a.activity(),
+                        a.procedure_kind(),
+                        a.feet(),
+                        a.pose(),
+                        a.using(),
+                        a.stats.paths,
+                        a.stats.path_failures,
+                        a.package().map(|p| p.edid.clone())
+                    );
+                }
+            }
+        }
         for a in driver.ai.actors() {
+            if matches!(
+                a.procedure_kind(),
+                Some(
+                    sky_ai::ProcedureKind::Sleep
+                        | sky_ai::ProcedureKind::Sit
+                        | sky_ai::ProcedureKind::Eat
+                        | sky_ai::ProcedureKind::UseIdleMarker
+                )
+            ) {
+                r.wanted.insert(a.reference);
+            }
+            if a.pose().is_some() {
+                r.reached.insert(a.reference);
+            }
             if let Some((kind, _, _)) = a.pose() {
                 let k = format!("{kind:?}");
                 *r.uses.entry(k.clone()).or_default() += 1;
@@ -324,6 +365,197 @@ fn bannered_mare_npcs_follow_their_packages() {
     // Issue #78: people sit at the Mare's chairs and benches by day.
     let sat = r.users.get("Sit").map_or(0, |u| u.len());
     assert!(sat >= 2, "{sat} actors sat");
+}
+
+/// The furniture the interiors of Whiterun offer and the NPCs that go to
+/// it (#147): the markers whose entry point lies on the navmesh when
+/// entered from the first side the model allows (as before) and from the
+/// nearest walkable side, and the actors with a sleep, sit, eat or idle
+/// marker package that held a furniture pose in a day, simulated both
+/// ways.
+#[test]
+#[ignore = "needs SKYRIM_DATA"]
+fn whiterun_interiors_reach_their_furniture_from_a_side_they_can_walk_to() {
+    let Some(data) = data_dir() else { return };
+    let setup =
+        sky_game::setup::load_cell(&data, None, None, "WhiterunBanneredMare").expect("load");
+    let world = Arc::clone(&setup.world);
+    let capsule = PhysicsData::read(&world).player();
+    let assets = sky_game::live::AiAssets::from_vfs(Arc::clone(&setup.vfs));
+    let mut runtime = start_runtime(&world, &setup.vfs);
+    let mut names: Vec<&str> = world
+        .interior_edids()
+        .filter(|n| n.starts_with("Whiterun") && !n.contains("Test"))
+        .filter(|n| {
+            std::env::var("ONLY_CELL")
+                .ok()
+                .is_none_or(|c| n.contains(&c))
+        })
+        .collect();
+    names.sort_unstable();
+    // (markers, default entry walkable, some side walkable)
+    let (mut markers, mut first_ok, mut any_ok) = (0, 0, 0);
+    // (actors with a furniture package, those that held a pose) before/after.
+    let mut actors = [(0, 0), (0, 0)];
+    let mut multi = 0;
+    for name in names {
+        let Some(id) = world.interior_id(name) else {
+            continue;
+        };
+        let Ok(scene) = world.interior_cell(id) else {
+            continue;
+        };
+        let read = || {
+            let mut c = CellAi::read(&world, id, &scene.actors, capsule);
+            c.actors.retain(|a| !a.starts_dead);
+            assets.fill(&world, &scene, &mut c);
+            c
+        };
+        let probe = read();
+        if probe.navmeshes.is_empty() || probe.furniture.is_empty() {
+            continue;
+        }
+        let mut nav = sky_ai::navmesh::NavWorld::new();
+        for m in &probe.navmeshes {
+            nav.add(Arc::clone(m));
+        }
+        let walkable = |e: Vec3| {
+            nav.locate(e + Vec3::Z * 64.0).is_some_and(|(_, q)| {
+                q.truncate().distance(e.truncate()) < 48.0 && (q.z - e.z).abs() <= 48.0
+            })
+        };
+        let (mut m_all, mut m_first, mut m_any) = (0, 0, 0);
+        for f in &probe.furniture {
+            for m in f.markers.iter().filter(|m| m.kind != MarkerUse::Stand) {
+                m_all += 1;
+                m_first += usize::from(walkable(m.entry));
+                m_any += usize::from(m.entries().any(|s| walkable(m.entry_for(s))));
+                multi += usize::from(m.sides.count_ones() > 1);
+            }
+        }
+        markers += m_all;
+        first_ok += m_first;
+        any_ok += m_any;
+        let mut line =
+            format!("{name}: {m_all} markers, {m_first} -> {m_any} with a walkable entry");
+        if probe.actors.is_empty() {
+            eprintln!("{line}");
+            continue;
+        }
+        let mut driver_last = None;
+        let mut last_report = None;
+        for (k, first_side_only) in [(0, true), (1, false)] {
+            let mut c = read();
+            if first_side_only {
+                for f in &mut c.furniture {
+                    for m in &mut f.markers {
+                        m.sides = m.side.bit();
+                    }
+                }
+            }
+            let at = c
+                .actors
+                .iter()
+                .map(|a| a.spec.feet)
+                .fold(Vec3::ZERO, |s, f| s + f)
+                / c.actors.len() as f32;
+            let mut driver = AiDriver::new(AiConfig::default());
+            driver.add_cell(c);
+            let r = simulate(
+                &world,
+                &mut driver,
+                Some(&mut runtime),
+                None,
+                at,
+                // A whole day from midnight: a sleeper starts where it
+                // is placed and may have a floor to climb to its bed.
+                0.0,
+                24.0,
+                240.0,
+            );
+            actors[k].0 += r.wanted.len();
+            actors[k].1 += r.wanted.intersection(&r.reached).count();
+            line += &format!(
+                "; {} actors, {}/{} reached furniture {}",
+                driver.ai.actors().len(),
+                r.wanted.intersection(&r.reached).count(),
+                r.wanted.len(),
+                if first_side_only { "before" } else { "after" }
+            );
+            driver_last = Some(driver);
+            last_report = Some(r);
+        }
+        eprintln!("{line}");
+        for a in driver_last.iter().flat_map(|d| d.ai.actors()) {
+            if last_report.as_ref().is_some_and(|r| {
+                r.wanted.contains(&a.reference) && !r.reached.contains(&a.reference)
+            }) {
+                let r = last_report.as_ref().expect("report");
+                let base = scene
+                    .actors
+                    .iter()
+                    .find(|x| x.reference == a.reference)
+                    .map_or_else(String::new, |x| edid(&world, x.base));
+                eprintln!(
+                    "    never reached: {base} {:?} {:?} {:?} at {:.0?} (from {:.0?}); {} paths, {} failed; {}",
+                    a.reference,
+                    a.activity(),
+                    a.procedure_kind(),
+                    a.feet(),
+                    a.editor_feet,
+                    a.stats.paths,
+                    a.stats.path_failures,
+                    r.history
+                        .get(&a.reference)
+                        .map(|h| h
+                            .iter()
+                            .map(|(t, p)| format!("{t:05.2}h {p}"))
+                            .collect::<Vec<_>>()
+                            .join(" | "))
+                        .unwrap_or_default()
+                );
+                for p in a.packages.iter().filter(|p| {
+                    matches!(
+                        p.procedure,
+                        sky_ai::ProcedureKind::Sleep
+                            | sky_ai::ProcedureKind::Sit
+                            | sky_ai::ProcedureKind::Eat
+                            | sky_ai::ProcedureKind::UseIdleMarker
+                    )
+                }) {
+                    eprintln!(
+                        "      package {:?} {:?} location {:?} target {:?} allow {:?}",
+                        p.edid, p.procedure, p.location, p.target, p.allow
+                    );
+                }
+                let d = driver_last.as_ref().expect("driver");
+                let near =
+                    d.ai.furniture
+                        .free(a.reference, a.feet(), 600.0, a.feet(), None, |_, _| true);
+                for (dist, seat) in near.iter().take(6) {
+                    let m = d.ai.furniture.marker(*seat).expect("marker");
+                    eprintln!(
+                        "      {dist:.0} {:?} {:?} at {:.0?} sides {:#b} entry {:.0?}",
+                        seat.furniture, m.kind, m.at, m.sides, m.entry
+                    );
+                }
+            }
+        }
+    }
+    eprintln!(
+        "Whiterun interiors: {markers} markers; entry walkable from the default side {first_ok}, \
+         from the best side {any_ok} ({multi} markers allow more than one side)"
+    );
+    eprintln!(
+        "actors reaching their furniture: before {}/{}, after {}/{}",
+        actors[0].1, actors[0].0, actors[1].1, actors[1].0
+    );
+    assert!(markers >= 50, "{markers} markers");
+    assert!(any_ok >= first_ok, "a side that is not walkable was chosen");
+    assert!(
+        actors[1].1 >= actors[0].1,
+        "fewer actors reach their furniture"
+    );
 }
 
 /// The Bannered Mare's door out to Whiterun: where it lets out.

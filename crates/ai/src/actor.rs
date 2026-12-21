@@ -247,6 +247,9 @@ pub struct ActorMemory {
     pub rng: u64,
     /// Seconds to the next package evaluation.
     pub evaluate_in: f32,
+    /// The side it enters the marker its procedure holds or heads for
+    /// from (None: the marker's default, or no marker).
+    pub side: Option<crate::furniture::Side>,
 }
 
 /// Counters of one actor.
@@ -286,6 +289,8 @@ pub struct AiActor {
     memory: Option<ActorMemory>,
     /// The reference the package names as its place or target.
     place_ref: Option<GlobalFormId>,
+    /// The reference the package names as its target.
+    target_ref: Option<GlobalFormId>,
     /// How far around the centre furniture is looked for.
     area: f32,
     /// A walk the game asked for ([`Ai::detour`]), over the procedure.
@@ -318,6 +323,9 @@ pub struct AiActor {
     ended_scene: Option<GlobalFormId>,
     /// Root motion still to apply ([`Ai::shove`]).
     shove: Vec3,
+    /// The speed the animation moves the actor at, and the seconds since
+    /// it was told ([`Ai::set_pace`]).
+    pace: Option<(f32, f32)>,
     pub stats: ActorStats,
 }
 
@@ -373,6 +381,13 @@ impl AiActor {
     /// Horizontal speed (smoothed), game units per second.
     pub fn speed(&self) -> f32 {
         self.blend.speed()
+    }
+
+    /// The speed the actor is asked to move at (smoothed): the speed
+    /// variables of its behavior graph. It follows the gait, and not what
+    /// the animation's pace actually moved the actor at ([`Ai::set_pace`]).
+    pub fn drive_speed(&self) -> f32 {
+        self.blend.command()
     }
 
     /// Where the running package is centred.
@@ -486,6 +501,11 @@ impl Ai {
                     yaw: a.yaw,
                     rng: a.rng.state(),
                     evaluate_in: a.evaluate_in,
+                    side: a
+                        .procedure
+                        .as_ref()
+                        .and_then(Procedure::seat)
+                        .and_then(|s| self.furniture.side(s)),
                 })
             })
             .chain(
@@ -555,6 +575,7 @@ impl Ai {
             seed: 0,
             memory,
             place_ref: None,
+            target_ref: None,
             area: MIN_AREA,
             detour: None,
             combat: None,
@@ -575,6 +596,7 @@ impl Ai {
             scene_package: false,
             ended_scene: None,
             shove: Vec3::ZERO,
+            pace: None,
             stats: ActorStats::default(),
         });
     }
@@ -785,6 +807,22 @@ impl Ai {
     pub fn shove(&mut self, reference: GlobalFormId, delta: Vec3) {
         if let Some(a) = self.actors.iter_mut().find(|a| a.reference == reference) {
             a.shove += Vec3::new(delta.x, delta.y, 0.0);
+        }
+    }
+
+    /// Tells the AI how fast the animation moves an actor along its
+    /// facing (units per second; the root motion of the clips its graph
+    /// plays, `Animator::pace` in `sky-game`): while told, the actor
+    /// walks at that speed instead of its gait's, so its feet stay on the
+    /// ground, within [`PACE_SLACK`] of the gait's speed. `None` goes
+    /// back to the gait. The pace lapses
+    /// [`PACE_TTL`] seconds after it was last told, so an actor whose
+    /// animator is gone is not left at a stale speed.
+    pub fn set_pace(&mut self, reference: GlobalFormId, pace: Option<f32>) {
+        if let Some(a) = self.actors.iter_mut().find(|a| a.reference == reference) {
+            a.pace = pace
+                .filter(|p| p.is_finite())
+                .map(|p| (p.clamp(0.0, MAX_PACE), 0.0));
         }
     }
 
@@ -1008,8 +1046,12 @@ fn resume(a: &mut AiActor, m: &ActorMemory, furniture: &mut FurnitureSet) {
     if m.evaluate_in.is_finite() && m.evaluate_in > 0.0 {
         a.evaluate_in = m.evaluate_in;
     }
-    if let Some(seat) = m.procedure.seat() {
-        furniture.reserve(seat, a.reference);
+    if let Some(seat) = m.procedure.seat()
+        && furniture.reserve(seat, a.reference)
+        && let Some(side) = m.side
+    {
+        // A side the marker does not allow (another build's data) is left.
+        furniture.set_side(seat, a.reference, side);
     }
 }
 
@@ -1091,6 +1133,7 @@ fn tick_actor(
                 });
                 a.centre = resolve_location(a, &choice, host);
                 a.place_ref = place_reference(a, &choice, host);
+                a.target_ref = target_reference(a, &choice, host);
                 a.area = match choice.location.map(|l| l.place) {
                     Some(Location::InCell(_)) => IN_CELL_AREA,
                     _ => choice.location.map_or(0.0, |l| l.radius).max(MIN_AREA),
@@ -1118,6 +1161,7 @@ fn tick_actor(
             area: a.area,
             target: a.target,
             place_ref: a.place_ref,
+            target_ref: a.target_ref,
             gait,
             allow,
             // A detour's walk is not the procedure's.
@@ -1148,9 +1192,13 @@ fn tick_actor(
         && order != Order::Use(seat)
     {
         a.using = None;
-        a.pose = None;
+        // Out where it came in: the side it held the pose from.
+        let side = a.pose.take().map(|p| p.1);
         if let Some(m) = furniture.marker(seat) {
-            a.body = Body::Kinematic(m.entry);
+            a.body = Body::Kinematic(
+                side.filter(|s| m.allows(*s))
+                    .map_or(m.entry, |s| m.entry_for(s)),
+            );
         }
     }
     let feet = a.feet();
@@ -1179,7 +1227,8 @@ fn tick_actor(
                 a.yaw = m.yaw;
                 a.using = Some(seat);
                 let bedroll = furniture.get(seat.furniture).is_some_and(|f| f.bedroll);
-                a.pose = Some((m.kind, m.side, bedroll));
+                let side = furniture.side(seat).unwrap_or(m.side);
+                a.pose = Some((m.kind, side, bedroll));
             }
             a.blend.update(0.0, dt);
             return;
@@ -1278,6 +1327,25 @@ fn tick_actor(
     let use_physics = near && f.collision.is_some() && (f.ground_ready)(feet);
     let before = a.feet();
     let shove = std::mem::take(&mut a.shove);
+    // The gait's speed, or the animation's pace when it moves the actor.
+    let gait_speed = {
+        let m = &a.capsule.movement;
+        match want_gait {
+            sky_physics::Gait::Walk => m.walk.forward,
+            _ => m.run.forward,
+        }
+    };
+    if let Some((_, age)) = &mut a.pace {
+        *age += dt;
+    }
+    // The animation corrects the gait's speed by a little, to keep the
+    // feet on the ground; it does not set it, for the speeds of
+    // combat and following rely on the movement type's.
+    let pace = a
+        .pace
+        .filter(|(_, age)| *age <= PACE_TTL)
+        .map(|(p, _)| p.clamp(gait_speed * PACE_SLACK.0, gait_speed * PACE_SLACK.1));
+    let speed = pace.unwrap_or(gait_speed);
     match (&mut a.body, use_physics) {
         (Body::Physics(p), true) => {
             if let Some(w) = f.collision.as_deref_mut() {
@@ -1288,6 +1356,7 @@ fn tick_actor(
                     gait: want_gait,
                     jump: false,
                 };
+                p.set_speed_scale(speed / gait_speed.max(1.0));
                 let steps = ((dt / STEP).ceil() as usize).clamp(1, 4);
                 let sdt = dt / steps as f32;
                 // Stuck on this walk: squeeze past other actors.
@@ -1295,11 +1364,6 @@ fn tick_actor(
                 for _ in 0..steps {
                     p.step(w, &input, sdt);
                 }
-                let m = &a.capsule.movement;
-                let speed = match want_gait {
-                    sky_physics::Gait::Walk => m.walk.forward,
-                    _ => m.run.forward,
-                };
                 stair_assist(p, w, f.nav, before, along * speed * dt, &a.capsule);
             }
         }
@@ -1312,11 +1376,6 @@ fn tick_actor(
             *body = Body::Kinematic(before);
         }
         (Body::Kinematic(at), false) => {
-            let m = &a.capsule.movement;
-            let speed = match want_gait {
-                sky_physics::Gait::Walk => m.walk.forward,
-                _ => m.run.forward,
-            };
             let step = along * speed * dt + shove.truncate();
             let next = *at + step.extend(0.0);
             // Stay on the navmesh: snap to its plane, refuse to leave it
@@ -1374,9 +1433,27 @@ fn tick_actor(
     }
     let moved = (a.feet() - before).truncate().length();
     a.stats.walked += moved;
-    let speed = if dt > 0.0 { moved / dt } else { 0.0 };
-    a.blend.update(speed, dt);
+    let measured = if dt > 0.0 { moved / dt } else { 0.0 };
+    // The share of the asked move the world allowed: a wall slows the
+    // walk clips, the animation's pace does not.
+    let asked = along.length() * speed * dt;
+    let share = if asked > 1e-3 {
+        (moved / asked).clamp(0.0, 1.0)
+    } else {
+        1.0
+    };
+    a.blend
+        .update_driven(measured, along.length() * gait_speed * share, dt);
 }
+
+/// Seconds a pace told by [`Ai::set_pace`] holds without being told again.
+pub const PACE_TTL: f32 = 0.5;
+/// How far the animation's pace may move an actor from its gait's speed,
+/// as factors of it: the pace corrects the gait, so the creatures' speeds
+/// stay near their movement types'.
+pub const PACE_SLACK: (f32, f32) = (0.75, 1.25);
+/// Fastest an animation moves an actor (units per second).
+pub const MAX_PACE: f32 = 2000.0;
 
 /// A capsule that made less than this share of the move it was asked for
 /// counts as blocked (the stair step).
@@ -1453,6 +1530,15 @@ fn place_reference(a: &AiActor, c: &Choice, host: &mut dyn AiHost) -> Option<Glo
         Target::LinkedReference(kw) => host.linked_reference(a.reference, kw),
         _ => None,
     })
+}
+
+/// The reference a package's choice names as its target.
+fn target_reference(a: &AiActor, c: &Choice, host: &mut dyn AiHost) -> Option<GlobalFormId> {
+    match c.target? {
+        Target::Reference(r) => Some(r),
+        Target::LinkedReference(kw) => host.linked_reference(a.reference, kw),
+        _ => None,
+    }
 }
 
 fn resolve_location(a: &AiActor, p: &Choice, host: &mut dyn AiHost) -> Option<Vec3> {

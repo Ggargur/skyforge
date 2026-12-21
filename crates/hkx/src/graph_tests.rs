@@ -1,11 +1,11 @@
 //! Behavior files and graph runs on a small synthetic project.
 
 use crate::behavior::{
-    BehaviorGraph, Blender, BlenderChild, CharacterData, Clip, ClipMode, ClipTrigger, Node,
-    NodeKind, ProjectData, State, StateMachine, Transition, Variable, VariableBinding,
-    VariableType, blender_flags, transition_flags,
+    BehaviorGraph, Blender, BlenderChild, CharacterData, Clip, ClipMode, ClipTrigger, EventMode,
+    Modifier, ModifierKind, Node, NodeKind, ProjectData, State, StateMachine, Transition, Variable,
+    VariableBinding, VariableType, blender_flags, transition_flags,
 };
-use crate::graph::{ClipSample, Expr, Instance, MAX_CLIPS, Project};
+use crate::graph::{Assignment, ClipSample, Expr, Instance, MAX_CLIPS, Project};
 use crate::writer_behavior::{write_behavior, write_character, write_project};
 
 const IDLE: u32 = 0;
@@ -1343,4 +1343,646 @@ fn a_machine_and_a_blend_reached_by_several_layers_advance_once() {
     assert_eq!(a.active_states(&p), ["B"]);
     assert!(weight(a.clips(), RUN) == 0.0, "{:?}", a.clips());
     assert!(approx(time(a.clips(), RIGHT), 0.25), "{:?}", a.clips());
+}
+
+// Modifiers.
+
+fn var(name: &str, kind: VariableType, initial: f32) -> Variable {
+    Variable {
+        name: name.into(),
+        kind,
+        initial,
+    }
+}
+
+fn modifier(class: &str, name: &str, kind: ModifierKind) -> Node {
+    node(
+        class,
+        name,
+        NodeKind::Modifier(Modifier { enable: true, kind }),
+    )
+}
+
+fn expressions(list: &[&str]) -> Node {
+    modifier(
+        "hkbEvaluateExpressionModifier",
+        "Expressions",
+        ModifierKind::Expressions {
+            expressions: list
+                .iter()
+                .map(|e| ((*e).to_owned(), EventMode::OnFalseToTrue))
+                .collect(),
+        },
+    )
+}
+
+const SPEED: u16 = 0;
+const MULT: u16 = 1;
+const COUNT: u16 = 2;
+const OK: u16 = 3;
+const DAMPED: u16 = 4;
+
+fn modifier_variables() -> Vec<Variable> {
+    vec![
+        var("Speed", VariableType::Real, 0.0),
+        var("mult", VariableType::Real, 0.0),
+        var("count", VariableType::Int32, 0.0),
+        var("ok", VariableType::Bool, 0.0),
+        var("damped", VariableType::Real, 0.0),
+        var("flag", VariableType::Bool, 0.0),
+        var("TimeStep", VariableType::Real, 0.0),
+    ]
+}
+
+/// A walk clip whose speed is bound to `mult`, under a modifier
+/// generator running the modifier nodes `modifiers` (node 1 is the
+/// top).
+fn with_modifiers(modifiers: Vec<Node>) -> Project {
+    let mut walk = clip(
+        "Walk",
+        "Animations\\male\\Walk.hkx",
+        ClipMode::Looping,
+        vec![],
+    );
+    walk.bindings = vec![bind("playbackSpeed", i32::from(MULT))];
+    let mut nodes = vec![
+        node(
+            "hkbModifierGenerator",
+            "Mods",
+            NodeKind::ModifierGenerator {
+                modifier: Some(2),
+                generator: Some(1),
+            },
+        ),
+        walk,
+    ];
+    nodes.extend(modifiers);
+    bare(nodes, modifier_variables(), Vec::new())
+}
+
+#[test]
+fn expressions_call_functions_and_assign() {
+    let var = |s: &str| match s {
+        "a" => Some(0),
+        "b" => Some(1),
+        _ => None,
+    };
+    let vars = [2.0, -3.0];
+    let eval = |s: &str| Expr::parse(s, &var).map(|e| e.eval(&vars));
+    assert_eq!(eval("fabs(b)"), Some(3.0));
+    assert_eq!(eval("clamp(b, 0, a)"), Some(0.0));
+    assert_eq!(eval("clamp( a * 4 , 0 , 5 )"), Some(5.0));
+    assert_eq!(eval("cond(a > 1, 10, 20)"), Some(10.0));
+    assert_eq!(eval("cond ( b > 1, 10, cond(a == 2, 7, 8))"), Some(7.0));
+    assert_eq!(eval("max(5, a) + min(5, a)"), Some(7.0));
+    assert_eq!(eval("(a + 5) % 3"), Some(1.0));
+    assert_eq!(eval("(a + 5) % 3 != 2"), Some(1.0));
+    assert!((eval("sind(90)").unwrap() - 1.0).abs() < 1e-6);
+    assert!((eval("cos(0)").unwrap() - 1.0).abs() < 1e-6);
+    assert_eq!(eval("a / (b - b)"), Some(0.0));
+    assert_eq!(eval("a % 0"), Some(0.0));
+    // A reversed clamp range neither panics nor escapes its bound.
+    assert_eq!(eval("clamp(1, 5, 2)"), Some(5.0));
+    // Unknown functions, wrong arities and stray commas do not parse.
+    for bad in [
+        "foo(a)",
+        "clamp(a, 1)",
+        "fabs(a, b)",
+        "a, b",
+        "fabs(",
+        "max(,)",
+    ] {
+        assert_eq!(eval(bad), None, "{bad}");
+    }
+    let assign = |s: &str| Assignment::parse(s, &var);
+    let a = assign("b = fabs(a) * 2").unwrap();
+    assert_eq!((a.var, a.expr.eval(&vars)), (1, 4.0));
+    assert!(assign("  a=1").is_some());
+    // A variable's name may start with a digit (the first person graphs'
+    // `1stPRot`).
+    let digit = |s: &str| (s == "1stPRot").then_some(0);
+    assert!(Assignment::parse("1stPRot = sind( 90 ) * 2", &digit).is_some());
+    // Comparisons, events and unknown names are no assignments.
+    for no in [
+        "a == 1",
+        "a <= 1",
+        "a != 1",
+        "weaponDraw if (a == 1)",
+        "SoundPlay.X if (1)",
+        "nope = 1",
+        "1a = 2",
+        "= 3",
+        "a = ",
+    ] {
+        assert!(assign(no).is_none(), "{no}");
+    }
+}
+
+#[test]
+fn an_expression_modifier_drives_variables_and_the_clip_bound_to_them() {
+    let p = with_modifiers(vec![expressions(&[
+        "mult = fabs(Speed / 50)",
+        "count = Speed * 0.3 + 0.9",
+        "ok = Speed > 20",
+        "weaponDraw if (Speed > 1)",
+        "mult2 = 3",
+    ])]);
+    let mut a = Instance::new(&p);
+    a.set_named(&p, "Speed", 100.0);
+    // The first update plays the clip at the speed `mult` starts with
+    // (0); the modifier runs after the walk, for the next update.
+    a.update(&p, 0.1);
+    assert!(approx(time(a.clips(), WALK), 0.0), "{:?}", a.clips());
+    let get = |a: &Instance, n: &str| a.get(p.variable(n).unwrap());
+    assert!(approx(get(&a, "mult"), 2.0));
+    // An integer variable truncates, a boolean one is 0 or 1.
+    assert_eq!(get(&a, "count"), 30.0);
+    assert_eq!(a.get(OK), 1.0);
+    assert_eq!(get(&a, "ok"), 1.0);
+    a.update(&p, 0.1);
+    assert!(approx(time(a.clips(), WALK), 0.2), "{:?}", a.clips());
+    a.update(&p, 0.1);
+    assert!(approx(time(a.clips(), WALK), 0.4), "{:?}", a.clips());
+    // The speed changes: the next update follows.
+    a.set_named(&p, "Speed", 25.0);
+    a.update(&p, 0.1);
+    a.update(&p, 0.1);
+    assert!(
+        approx(time(a.clips(), WALK), 0.4 + 0.2 + 0.05),
+        "{:?}",
+        a.clips()
+    );
+    // `TimeStep` is the update's seconds.
+    assert!(approx(get(&a, "TimeStep"), 0.1));
+}
+
+#[test]
+fn a_clip_bound_speed_is_bounded() {
+    let p = with_modifiers(vec![expressions(&["mult = Speed"])]);
+    let mut a = Instance::new(&p);
+    a.set_named(&p, "Speed", 1.0e9);
+    a.update(&p, 0.0);
+    a.update(&p, 1.0);
+    // 16 times the authored speed at most, wrapped by the 1 s clip.
+    let t = time(a.clips(), WALK);
+    assert!((0.0..1.0).contains(&t), "{t}");
+    a.set_named(&p, "Speed", -5.0);
+    // The speed the last update left is still played once.
+    a.update(&p, 0.2);
+    let before = time(a.clips(), WALK);
+    a.update(&p, 0.2);
+    a.update(&p, 0.2);
+    assert!(approx(time(a.clips(), WALK), before), "never backwards");
+}
+
+#[test]
+fn a_modifier_list_runs_in_order_and_survives_a_cycle() {
+    let list = |modifiers: Vec<Option<u32>>| {
+        modifier("hkbModifierList", "List", ModifierKind::List { modifiers })
+    };
+    // Later assignments read what earlier ones wrote; one named twice
+    // and the list naming itself still run once per update.
+    let p = with_modifiers(vec![
+        list(vec![Some(3), Some(4), Some(5), Some(5), Some(2)]),
+        expressions(&["mult = 2"]),
+        expressions(&["mult = mult * 3"]),
+        expressions(&["count = count + 1"]),
+    ]);
+    let mut a = Instance::new(&p);
+    a.update(&p, 0.1);
+    assert!(approx(a.get(MULT), 6.0), "{}", a.get(MULT));
+    a.update(&p, 0.1);
+    assert!(approx(a.get(MULT), 6.0));
+    assert_eq!(a.get(COUNT), 2.0, "once per update, not per path");
+    // A disabled list runs nothing, and neither does a disabled leaf.
+    let mut q = with_modifiers(vec![list(vec![Some(3)]), expressions(&["mult = 5"])]);
+    let g = &mut q.graphs[0];
+    if let NodeKind::Modifier(m) = &mut g.nodes[2].kind {
+        m.enable = false;
+    }
+    let mut b = Instance::new(&q);
+    b.update(&q, 0.1);
+    assert_eq!(b.get(MULT), 0.0);
+}
+
+#[test]
+fn an_event_driven_modifier_runs_between_its_events() {
+    // Local events 0 and 1 turn it on and off.
+    let driven = |by_default: bool| {
+        modifier(
+            "hkbEventDrivenModifier",
+            "Driven",
+            ModifierKind::EventDriven {
+                modifier: Some(3),
+                activate: 0,
+                deactivate: 1,
+                active_by_default: by_default,
+            },
+        )
+    };
+    let build = |by_default: bool| {
+        let mut p = with_modifiers(vec![
+            driven(by_default),
+            expressions(&["count = count + 1"]),
+        ]);
+        // Local event ids need events in the graph.
+        p.graphs[0].events = vec!["go".into(), "stop".into()];
+        Project::new(
+            character("male"),
+            vec![("Behaviors\\Root.hkx".into(), p.graphs.remove(0))],
+        )
+    };
+    let p = build(false);
+    let mut a = Instance::new(&p);
+    for _ in 0..3 {
+        a.update(&p, 0.1);
+    }
+    assert_eq!(a.get(COUNT), 0.0, "off until the activating event");
+    a.send_named(&p, "go");
+    a.update(&p, 0.1);
+    a.update(&p, 0.1);
+    assert_eq!(a.get(COUNT), 2.0);
+    a.send_named(&p, "stop");
+    a.update(&p, 0.1);
+    a.update(&p, 0.1);
+    assert_eq!(a.get(COUNT), 2.0, "off again");
+    // Active by default, then off.
+    let q = build(true);
+    let mut b = Instance::new(&q);
+    b.update(&q, 0.1);
+    b.update(&q, 0.1);
+    assert_eq!(b.get(COUNT), 2.0);
+    b.send_named(&q, "stop");
+    b.update(&q, 0.1);
+    assert_eq!(b.get(COUNT), 2.0);
+}
+
+#[test]
+fn a_damping_modifier_follows_its_input_and_starts_over() {
+    let mut damping = modifier(
+        "hkbDampingModifier",
+        "Damp",
+        ModifierKind::Damping {
+            kp: 0.5,
+            ki: 0.0,
+            kd: 0.0,
+            scalar: true,
+        },
+    );
+    damping.bindings = vec![
+        bind("rawValue", i32::from(SPEED)),
+        bind("dampedValue", i32::from(DAMPED)),
+    ];
+    let p = with_modifiers(vec![damping]);
+    let mut a = Instance::new(&p);
+    a.set(SPEED, 8.0);
+    let mut seen = Vec::new();
+    for _ in 0..4 {
+        a.update(&p, 0.1);
+        seen.push(a.get(DAMPED));
+    }
+    for (got, want) in seen.iter().zip([4.0, 6.0, 7.0, 7.5]) {
+        assert!(approx(*got, want), "{seen:?}");
+    }
+    // An input that goes back is followed down too.
+    a.set(SPEED, 0.0);
+    a.update(&p, 0.1);
+    assert!(approx(a.get(DAMPED), 3.75), "{}", a.get(DAMPED));
+}
+
+#[test]
+fn a_pid_damper_with_huge_gains_stays_finite() {
+    let mut damping = modifier(
+        "hkbDampingModifier",
+        "Damp",
+        ModifierKind::Damping {
+            kp: 1.0e30,
+            ki: 1.0e30,
+            kd: 1.0e30,
+            scalar: true,
+        },
+    );
+    damping.bindings = vec![
+        bind("rawValue", i32::from(SPEED)),
+        bind("dampedValue", i32::from(DAMPED)),
+    ];
+    let p = with_modifiers(vec![damping]);
+    let mut a = Instance::new(&p);
+    a.set(SPEED, 1.0e30);
+    for _ in 0..50 {
+        a.update(&p, 0.1);
+    }
+    assert!(a.get(DAMPED).is_finite());
+}
+
+#[test]
+fn an_interpolating_modifier_moves_toward_its_target() {
+    let mut interp = modifier(
+        "BSInterpValueModifier",
+        "Interp",
+        ModifierKind::Interp {
+            source: 0.0,
+            target: 0.0,
+            gain: 0.25,
+        },
+    );
+    interp.bindings = vec![
+        bind("source", i32::from(DAMPED)),
+        bind("target", i32::from(SPEED)),
+        bind("result", i32::from(DAMPED)),
+    ];
+    let p = with_modifiers(vec![interp]);
+    let mut a = Instance::new(&p);
+    a.set(SPEED, 8.0);
+    a.update(&p, 0.1);
+    assert!(approx(a.get(DAMPED), 2.0));
+    a.update(&p, 0.1);
+    assert!(approx(a.get(DAMPED), 3.5));
+}
+
+#[test]
+fn an_is_active_modifier_sets_its_flag_while_its_state_plays() {
+    // A machine with two states, each a clip under a modifier generator;
+    // the first state's modifier sets `flag`, the second's inverts it.
+    let flagged = |invert: bool| {
+        let mut m = modifier(
+            "BSIsActiveModifier",
+            "Flag",
+            ModifierKind::IsActive {
+                invert: [invert, false, false, false, false],
+            },
+        );
+        m.bindings = vec![bind("bIsActive0", 5)];
+        m
+    };
+    let idle = clip(
+        "Idle",
+        "Animations\\male\\Idle.hkx",
+        ClipMode::Looping,
+        vec![],
+    );
+    let walk = clip(
+        "Walk",
+        "Animations\\male\\Walk.hkx",
+        ClipMode::Looping,
+        vec![],
+    );
+    let mg = |m: u32, g: u32| {
+        node(
+            "hkbModifierGenerator",
+            "Gen",
+            NodeKind::ModifierGenerator {
+                modifier: Some(m),
+                generator: Some(g),
+            },
+        )
+    };
+    let root = node(
+        "hkbStateMachine",
+        "Root",
+        NodeKind::StateMachine(StateMachine {
+            start_state: 0,
+            states: vec![
+                state(0, "A", 1, vec![on(0, 1)]),
+                state(1, "B", 2, vec![on(1, 0)]),
+            ],
+            wildcard: vec![],
+        }),
+    );
+    let mut p = bare(
+        vec![
+            root,
+            mg(3, 5),
+            mg(4, 6),
+            flagged(false),
+            flagged(true),
+            idle,
+            walk,
+        ],
+        modifier_variables(),
+        vec!["toB".into(), "toA".into()],
+    );
+    p.set_length(0, 1.0);
+    let flag = p.variable("flag").unwrap();
+    let mut a = Instance::new(&p);
+    a.update(&p, 0.1);
+    assert_eq!(a.get(flag), 1.0, "A's modifier runs");
+    a.send_named(&p, "toB");
+    a.update(&p, 0.1);
+    a.update(&p, 0.1);
+    // B's inverted flag holds it at 0 while it plays.
+    assert_eq!(a.get(flag), 0.0, "{:?}", a.active_states(&p));
+    a.send_named(&p, "toA");
+    a.update(&p, 0.1);
+    a.update(&p, 0.1);
+    assert_eq!(a.get(flag), 1.0);
+}
+
+#[test]
+fn a_modifier_stops_with_its_generator_and_its_state_starts_over() {
+    // A damper under the second state: leaving the state drops its
+    // state; coming back damps from the output variable's value again.
+    let mut damping = modifier(
+        "hkbDampingModifier",
+        "Damp",
+        ModifierKind::Damping {
+            kp: 0.5,
+            ki: 0.0,
+            kd: 0.0,
+            scalar: true,
+        },
+    );
+    damping.bindings = vec![
+        bind("rawValue", i32::from(SPEED)),
+        bind("dampedValue", i32::from(DAMPED)),
+    ];
+    let mg = node(
+        "hkbModifierGenerator",
+        "Gen",
+        NodeKind::ModifierGenerator {
+            modifier: Some(3),
+            generator: Some(5),
+        },
+    );
+    let root = node(
+        "hkbStateMachine",
+        "Root",
+        NodeKind::StateMachine(StateMachine {
+            start_state: 0,
+            states: vec![
+                state(0, "A", 4, vec![on(0, 1)]),
+                state(1, "B", 2, vec![on(1, 0)]),
+            ],
+            wildcard: vec![],
+        }),
+    );
+    let idle = clip(
+        "Idle",
+        "Animations\\male\\Idle.hkx",
+        ClipMode::Looping,
+        vec![],
+    );
+    let walk = clip(
+        "Walk",
+        "Animations\\male\\Walk.hkx",
+        ClipMode::Looping,
+        vec![],
+    );
+    let p = bare(
+        vec![root, walk.clone(), mg, damping, idle, walk],
+        modifier_variables(),
+        vec!["toB".into(), "toA".into()],
+    );
+    let mut a = Instance::new(&p);
+    a.set(SPEED, 8.0);
+    a.update(&p, 0.1);
+    assert_eq!(a.get(DAMPED), 0.0, "state A: no modifier");
+    a.send_named(&p, "toB");
+    for _ in 0..3 {
+        a.update(&p, 0.1);
+    }
+    let damped = a.get(DAMPED);
+    assert!(damped > 3.0 && damped < 8.0, "{damped}");
+    a.send_named(&p, "toA");
+    for _ in 0..3 {
+        a.update(&p, 0.1);
+    }
+    assert_eq!(a.get(DAMPED), damped, "held while off");
+    // Back: the damper starts from the variable's value, not from the
+    // PID terms it had.
+    a.send_named(&p, "toB");
+    a.update(&p, 0.1);
+    a.update(&p, 0.1);
+    let again = a.get(DAMPED);
+    // Two runs (the state starts and plays in the same update).
+    assert!(approx(again, damped + 0.75 * (8.0 - damped)), "{again}");
+}
+
+#[test]
+fn modifier_files_round_trip_and_hostile_ones_fail_cleanly() {
+    let mut damping = modifier(
+        "hkbDampingModifier",
+        "Damp",
+        ModifierKind::Damping {
+            kp: 0.2,
+            ki: 0.015,
+            kd: -0.1,
+            scalar: true,
+        },
+    );
+    damping.bindings = vec![
+        bind("rawValue", i32::from(SPEED)),
+        bind("dampedValue", i32::from(DAMPED)),
+    ];
+    let mut g = with_modifiers(vec![
+        modifier(
+            "hkbModifierList",
+            "List",
+            ModifierKind::List {
+                modifiers: vec![Some(3), Some(4), Some(5), Some(6), Some(7)],
+            },
+        ),
+        expressions(&["mult = fabs(Speed/90)", "go if (Speed > 1)"]),
+        modifier(
+            "hkbEventDrivenModifier",
+            "Driven",
+            ModifierKind::EventDriven {
+                modifier: Some(5),
+                activate: 4,
+                deactivate: 9,
+                active_by_default: true,
+            },
+        ),
+        damping,
+        modifier(
+            "BSIsActiveModifier",
+            "Flag",
+            ModifierKind::IsActive {
+                invert: [false, true, false, false, true],
+            },
+        ),
+        modifier(
+            "BSInterpValueModifier",
+            "Interp",
+            ModifierKind::Interp {
+                source: 1.0,
+                target: 2.0,
+                gain: 0.5,
+            },
+        ),
+    ])
+    .graphs
+    .remove(0);
+    g.events = vec!["go".into(); 1];
+    let bytes = write_behavior(&g);
+    let once = BehaviorGraph::parse(&bytes).unwrap();
+    assert_eq!(once.nodes.len(), g.nodes.len());
+    let twice = BehaviorGraph::parse(&write_behavior(&once)).unwrap();
+    assert_eq!(twice, once);
+    let kinds: Vec<_> = once
+        .nodes
+        .iter()
+        .filter_map(|n| match &n.kind {
+            NodeKind::Modifier(m) => Some(m.kind.clone()),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(kinds.len(), 6);
+    assert!(kinds.iter().any(|k| matches!(
+        k,
+        ModifierKind::Expressions { expressions }
+            if expressions[0].0 == "mult = fabs(Speed/90)"
+                && expressions[1].1 == EventMode::OnFalseToTrue
+    )));
+    assert!(kinds.iter().any(|k| matches!(
+        k,
+        ModifierKind::Damping { kp, kd, scalar: true, .. } if *kp == 0.2 && *kd == -0.1
+    )));
+    assert!(kinds.iter().any(|k| matches!(
+        k,
+        ModifierKind::IsActive { invert } if *invert == [false, true, false, false, true]
+    )));
+    assert!(kinds.iter().any(|k| matches!(
+        k,
+        ModifierKind::EventDriven {
+            activate: 4,
+            deactivate: 9,
+            active_by_default: true,
+            ..
+        }
+    )));
+    assert!(matches!(
+        once.node(0).map(|n| &n.kind),
+        Some(NodeKind::ModifierGenerator {
+            modifier: Some(_),
+            generator: Some(_)
+        })
+    ));
+    // Hostile bytes never panic, and a project built from what parses
+    // runs.
+    for at in (200..bytes.len()).step_by(5) {
+        let mut b = bytes.clone();
+        b[at] ^= 0x5A;
+        if let Ok(g) = BehaviorGraph::parse(&b) {
+            let p = Project::new(character("male"), vec![("Behaviors\\Root.hkx".into(), g)]);
+            let mut a = Instance::new(&p);
+            a.update(&p, 0.1);
+            a.update(&p, 0.1);
+        }
+    }
+}
+
+#[test]
+fn a_hostile_expression_does_not_run_away() {
+    // Deep nesting and a long list are bounded (the token cap and the
+    // expression cap), not parsed forever.
+    let deep = format!("mult = {}1{}", "(".repeat(300), ")".repeat(300));
+    let list: Vec<String> = (0..2000).map(|_| "mult = 1".to_owned()).collect();
+    let refs: Vec<&str> = std::iter::once(deep.as_str())
+        .chain(list.iter().map(String::as_str))
+        .collect();
+    let p = with_modifiers(vec![expressions(&refs)]);
+    let mut a = Instance::new(&p);
+    a.update(&p, 0.1);
+    assert_eq!(a.get(MULT), 1.0);
 }

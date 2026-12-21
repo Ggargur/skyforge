@@ -222,6 +222,9 @@ pub struct GaitBlend {
     walk_speed: f32,
     run_speed: f32,
     speed: f32,
+    /// The speed the actor is asked to move at, smoothed like `speed`
+    /// ([`GaitBlend::command`]).
+    command: f32,
     blend: ClipBlend,
 }
 
@@ -233,6 +236,7 @@ impl GaitBlend {
             walk_speed: movement.walk.forward.max(1.0),
             run_speed: movement.run.forward.max(movement.walk.forward + 1.0),
             speed: 0.0,
+            command: 0.0,
             blend: ClipBlend {
                 idle_time: idle_offset,
                 weights: [1.0, 0.0, 0.0],
@@ -246,12 +250,27 @@ impl GaitBlend {
         self.speed
     }
 
+    /// The smoothed speed the actor is asked to move at: what its
+    /// gait calls for, less what the world stops. Unlike
+    /// [`GaitBlend::speed`] it does not follow the animation's own pace,
+    /// so the behavior graph's speed variables (which pick the clips)
+    /// cannot feed back on themselves.
+    pub fn command(&self) -> f32 {
+        self.command
+    }
+
     pub fn blend(&self) -> ClipBlend {
         self.blend
     }
 
     /// Advances `dt` seconds at horizontal speed `speed` (units/s).
     pub fn update(&mut self, speed: f32, dt: f32) -> ClipBlend {
+        self.update_driven(speed, speed, dt)
+    }
+
+    /// [`GaitBlend::update`] for an actor moved at `speed` that was asked
+    /// to move at `command`.
+    pub fn update_driven(&mut self, speed: f32, command: f32, dt: f32) -> ClipBlend {
         let dt = dt.max(0.0);
         let k = if BLEND_TIME > 0.0 {
             (dt / BLEND_TIME).min(1.0)
@@ -259,6 +278,7 @@ impl GaitBlend {
             1.0
         };
         self.speed += (speed.max(0.0) - self.speed) * k;
+        self.command += (command.max(0.0) - self.command) * k;
         let s = self.speed;
         let (w, r) = (self.walk_speed, self.run_speed);
         let weights = if s <= w {

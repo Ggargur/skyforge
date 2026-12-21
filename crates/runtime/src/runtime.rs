@@ -1614,6 +1614,14 @@ impl Runtime {
         lock(&self.shared).is_sleeping(actor)
     }
 
+    /// The game says who is on furniture and how (`State::set_furniture_users`).
+    pub fn set_furniture_users(
+        &mut self,
+        users: impl IntoIterator<Item = (GlobalFormId, sky_conditions::FurnitureUse)>,
+    ) {
+        lock(&self.shared).set_furniture_users(users)
+    }
+
     pub fn is_sneaking(&self, actor: GlobalFormId) -> bool {
         lock(&self.shared).is_sneaking(actor)
     }

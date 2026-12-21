@@ -111,7 +111,7 @@ dropped and reported.
 
 - AI (section `AIPR`): for each running actor, the package it runs, the
   procedure's phase (going somewhere, sitting, sleeping, wandering), its
-  patrol trail, its seat or bed, its facing, its random state and when it
+  patrol trail, its seat or bed and the side it enters it from, its facing, its random state and when it
   next re-evaluates. A load resumes each procedure where it was instead of
   restarting the package; an actor whose package changed meanwhile starts
   the new one. A save without it restarts every procedure.

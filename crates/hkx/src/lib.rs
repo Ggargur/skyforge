@@ -14,13 +14,15 @@
 //!
 //! * behavior projects, characters and graphs (`hkbProjectData`,
 //!   `hkbCharacterData`, `hkbBehaviorGraph`: state machines, clip
-//!   generators, blenders, selectors, references and the wrappers
-//!   between them) ([`behavior`]), with the project's animation data
+//!   generators, blenders, selectors, references, the wrappers between
+//!   them and the modifiers that write variables) ([`behavior`]), with
+//!   the project's animation data
 //!   text files ([`animdata`]: clip triggers and root motion), and a
 //!   runtime that plays a project's graphs ([`graph`]).
 //!
 //! Tagfiles, the 32-bit Skyrim LE layout, wavelet / delta compressed
-//! animations, float tracks and modifiers' settings are not read.
+//! animations and float tracks are not read, nor are the settings of the
+//! modifiers the runtime does not run ([`graph`] lists them).
 //!
 //! # Safety on hostile input
 //!

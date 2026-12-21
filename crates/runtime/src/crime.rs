@@ -462,6 +462,9 @@ pub(crate) struct CrimeData {
     attacks: HashMap<GlobalFormId, GlobalFormId>,
     /// Who sleeps (in a bed), as the game last said.
     sleeping: HashSet<GlobalFormId>,
+    /// What each actor on furniture does with it, as the game last said;
+    /// None until the game says it at all.
+    furniture: Option<HashMap<GlobalFormId, sky_conditions::FurnitureUse>>,
     /// Detector and detected, as the game last said.
     detects: HashSet<(GlobalFormId, GlobalFormId)>,
     /// The player is where it may not be.
@@ -505,6 +508,7 @@ impl CrimeData {
             blocking: _,
             attacks: _,
             sleeping: _,
+            furniture: _,
             detects: _,
             trespassing: _,
             arresting: _,
@@ -1276,6 +1280,24 @@ impl State {
 
     pub fn is_sleeping(&self, actor: GlobalFormId) -> bool {
         self.crime.sleeping.contains(&actor)
+    }
+
+    /// The game says who is on furniture and how (`GetSitting`,
+    /// `IsFurnitureAnimType`, `IsFurnitureEntryType`...): these actors,
+    /// and nobody else. At most [`MAX_DETECTIONS`] are taken.
+    pub fn set_furniture_users(
+        &mut self,
+        users: impl IntoIterator<Item = (GlobalFormId, sky_conditions::FurnitureUse)>,
+    ) {
+        self.crime.furniture = Some(users.into_iter().take(MAX_DETECTIONS).collect());
+    }
+
+    /// What `actor` does with furniture, as the game said; None while it
+    /// has not said anything (the furniture functions are then unknown).
+    /// An actor it did not list uses none.
+    pub fn furniture_use(&self, actor: GlobalFormId) -> Option<sky_conditions::FurnitureUse> {
+        let users = self.crime.furniture.as_ref()?;
+        Some(users.get(&actor).copied().unwrap_or_default())
     }
 
     /// The game says whether `actor` holds a block.

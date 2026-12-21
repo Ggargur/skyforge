@@ -1121,6 +1121,7 @@ fn world_state() -> sky_save::WorldState {
                 yaw: 1.5,
                 rng: 0xDEAD_BEEF,
                 evaluate_in: 0.25,
+                side: None,
             },
             ActorMemory {
                 reference: gid(CHILD),
@@ -1130,6 +1131,7 @@ fn world_state() -> sky_save::WorldState {
                 yaw: -0.5,
                 rng: 3,
                 evaluate_in: 0.5,
+                side: Some(sky_ai::furniture::Side::Right),
             },
         ],
         bodies: vec![BodyState {

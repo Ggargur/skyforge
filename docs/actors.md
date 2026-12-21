@@ -96,7 +96,13 @@ clips the graph plays. Only first person skeletons are not animated.
   one of their race's attacks (`ATKE`) that their graph has, picked by the
   attack chances. Stagger is `staggerStart` for everyone. See
   [Combat](combat.md).
-- Walk speed is matched to the clip's pace so feet stay on the ground.
+- The graph's own modifiers run: the expression evaluators (`turnSpeedMult =
+  fabs(TurnDelta/90)` paces the turn clips, a creature's `iState = ...`
+  picks its state), the damped variables (`TurnDeltaDamped`,
+  `SpeedDamped`), event-driven modifier lists, interpolators and the
+  `bIsActive` flags (see [Graph modifiers](#graph-modifiers)).
+- Walk speed is matched to the clip's pace so feet stay on the ground
+  (see [Locomotion pace](#locomotion-pace)).
 
 ### Root motion
 
@@ -125,8 +131,102 @@ which may scale or cut it). The lunge is added to the walk: a forward power
 attack made while running moves at run speed plus the clip's root motion,
 where the game lets the attack's animation drive the movement instead
 (#196).
-Walking and turning are not root-motion driven: the AI's speed moves the
-actor and the clip's pace is matched to it.
+Turning in place is not root-motion driven: the AI turns the actor at its
+own rate.
+
+### Locomotion pace
+
+An actor's gait speeds are those of its race's default movement type
+(`RaceSpeeds`): a wolf's forward walk and run are `Wolf_Default_MT`'s 74.5
+and 556 units a second, a dog's 500, a bear's 638, a mudcrab's 146, and the
+people's `NPC_Default_MT`'s 80 and 370. A giant walks at `GiantDefault_MT`'s
+62, but that type has no running gait (its run is its walk), and the run is
+what the actor chases and flees at: it runs at `GiantCombatRun_MT`'s 415, and
+a default type with no run faster than its walk, and slower than the people's
+run, keeps the people's run. The left and right speeds a four-legged type
+does not have (a wolf's, with only forward and back) keep the people's, 80
+and 370. Skyrim.esm has a `MOVT` record per creature, but the race records do
+not point at theirs (they name only the slots, `WALK`, `RUN1`...), so a race
+takes the default type whose editor ID its own starts with, at a word
+boundary (the longest: `DragonPriestRace` is not a dragon, `NordRace` is not
+a type `N_Default`), and the few types named for another stem (`MCrab`,
+`Spider`, `Sphere`, `Steam`, `RaceSpeeds`' aliases); a race with none keeps
+the people's. This is not verified against the game, and the other movement
+types the game switches to (sneaking, swimming, blocking, a combat type other
+than `<Name>CombatRun_MT`) are not followed: every actor keeps its default
+type and its combat run (#254).
+
+The AI asks the graph for the speed of the actor's gait. The human graph
+plays its walk and run clips at the rate that puts the feet at that speed. A
+wolf's graph does not: its clips move the root at 52 and 211 units a second,
+so a wolf moved at its gait's speed slid its feet. While an actor walks, the
+AI now corrects the gait's speed by the pace of the clips it plays
+(`Animator::pace`: how far the root of each clip went over the update, at the
+rate the graph played it, weighted by the clip's weight on the root bone),
+within a quarter of the gait's speed either way (`PACE_SLACK`): the speeds
+that combat and following rely on stay near the movement type's, and a wolf
+still runs faster than the player. The speed asked of the graph does not
+follow the pace, so the clips do not chase their own speed. A wall still
+slows the walk clips. An actor with no animator, or one that has not
+updated, moves at the gait's speed, so the same creature's speed differs by
+at most that quarter with distance and animation state.
+
+Foot slide is the mean gap, over eight seconds from a standstill, between
+the speed the actor moves at and the speed the root of the clips it plays
+moves at (`locomotion_real.rs`, 30 updates a second, units a second; the
+wolf at its own movement type's speeds, with and without the correction):
+
+| Actor | Gait | Foot slide at the gait | With the pace | Speed |
+|---|---|---|---|---|
+| Human | walk (80) | 0.0 | 0.0 | 80 |
+| Human | run (370) | 0.1 | 0.1 | 370 |
+| Wolf | walk (74.5) | 22.4 | 3.7 | 56 |
+| Wolf | run (556) | 278.1 | 139.2 | 417 |
+
+The wolf's clips move the root slower than its movement type does, and the
+correction is held to a quarter, so a wolf's feet still slide when it runs.
+How the game closes that gap is not known here (#254).
+
+The pace stands aside, and the AI keeps the gait's speed, for an attack's
+lunge, furniture and getting up, a pose whose clips have no motion data, and
+a graph whose clips do not move a walking actor for a second (the storm
+atronach glides in its idle). A pace the animator stops telling lapses after
+half a second. The player is still moved at the input's speed.
+
+### Graph modifiers
+
+A graph's modifier generators run their modifiers after each update, so the
+variables they write are read by the next one. The vanilla graphs rely most
+on these modifier classes (objects of each class in the 117 behavior files of
+`Actors`; the loader reaches 661 lists, 647 `BSIsActiveModifier`, 414
+expression evaluators, 154 event-driven modifiers, 36 interpolators and 28
+dampers from the graphs' roots, and runs those):
+
+| Modifier | Uses | Run |
+|---|---|---|
+| `hkbModifierList` | 663 | yes, in order |
+| `BSIsActiveModifier` | 647 | yes: `bIsActive0..4` while it runs |
+| `hkbEvaluateExpressionModifier` | 444 | assignments only |
+| `hkbEventDrivenModifier` | 154 | yes: between its two events |
+| `BSLookAtModifier` | 119 | no (head tracking) |
+| `hkbPoweredRagdollControlsModifier`, `hkbRigidBodyRagdollControlsModifier`, `hkbKeyframeBonesModifier`, `BSRagdollContactListenerModifier`, `hkbGetUpModifier` | 91, 54, 89, 48, 45 | no (ragdolls are the engine's) |
+| `BSEventEveryNEventsModifier`, `BSEventOnDeactivateModifier`, `BSEventOnFalseToTrueModifier`, `BSModifyOnceModifier`, `hkbTimerModifier` | 82, 50, 23, 26, 58 | no |
+| `BSSpeedSamplerModifier` | 41 | no: the AI sets `SpeedSampled` |
+| `BSInterpValueModifier` | 36 | yes |
+| `hkbDampingModifier` | 30 | yes (scalar) |
+| `hkbFootIkControlsModifier`, `BSDirectAtModifier`, `hkbTwistModifier` | 24, 23, 18 | no |
+
+The reachable expression evaluators hold 406 assignments (and 187 event
+expressions, not run), in
+the form `name = expression` with `fabs`, `clamp`, `cond`, `max`, `min`,
+`sind`, `cos` and `%`; integer variables truncate. A clip's `playbackSpeed`
+follows its bound variable (`weaponSpeedMult` is 1; `leftWeaponSpeedMult`,
+which some graphs start at 0, is set to 1); a bound speed is held to 0..16,
+so a negative one stops the clip instead of playing it backward (the root
+motion and the pace do not follow a clip backward yet, #254). The events of expressions
+(`weaponDraw if (iCombatStance == 1)`) are not sent: the game sends the ones it
+owns, and the variables they read (`IsAttacking`, `IsStaggering`...) are the
+engine's and not all provided.
 
 ### The player's graph
 
@@ -276,12 +376,15 @@ partitions: the part that stays on the body, and the part that goes with the
 severed head, which has its own palette entries posed as the head was when
 it came off and moved with the head's body.
 
-Not done (#196): root motion for locomotion and turns, graph modifiers
-(the damped variables such as `TurnDeltaDamped` stay at 0;
-`bAnimationDriven` is not followed), additive layers, and flying (dragons,
-the chaurus hunter). Floaters such as the storm atronach and the seeker
-have no walk clips and move in their idle. The walk/run switch is by
-speed, not by the AI's running state. There is no vanity camera.
+Not done (#196, #254): root motion for turns in place and for the glide to a
+stop, the player's locomotion (input speed), the other modifiers (look-at,
+foot IK, ragdoll controls, the event modifiers), the events of expressions
+and the engine's `Is...` variables, `bAnimationDriven`, additive layers, and
+flying (dragons, the chaurus hunter: their graphs compute their own speed
+with expressions that need the AI to steer in three dimensions). Floaters
+such as the storm atronach and the seeker have no walk clips and move in
+their idle. The walk/run switch is by speed, not by the AI's running state.
+There is no vanity camera.
 
 ## Weapons
 

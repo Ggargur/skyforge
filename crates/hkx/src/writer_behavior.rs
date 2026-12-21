@@ -2,8 +2,8 @@
 //! feature): the layout [`crate::behavior`] reads.
 
 use crate::behavior::{
-    BehaviorGraph, CharacterData, ClipMode, NodeId, NodeKind, ProjectData, Transition,
-    VariableBinding, VariableType,
+    BehaviorGraph, CharacterData, ClipMode, EventMode, Modifier, ModifierKind, NodeId, NodeKind,
+    ProjectData, Transition, VariableBinding, VariableType,
 };
 use crate::writer::{DataWriter, packfile};
 
@@ -108,6 +108,75 @@ fn write_transitions(w: &mut DataWriter, field: u32, ts: &[Transition]) {
     w.local.push((arr + 16, start));
     w.set_u32(arr + 24, ts.len() as u32);
     w.set_u32(arr + 28, ts.len() as u32 | 0x8000_0000);
+}
+
+fn write_modifier(
+    w: &mut DataWriter,
+    at: u32,
+    m: &Modifier,
+    node: &dyn Fn(Option<NodeId>) -> Option<u32>,
+) {
+    w.set(at + 72, &[u8::from(m.enable)]);
+    match &m.kind {
+        ModifierKind::List { modifiers } => {
+            let targets: Vec<u32> = modifiers.iter().filter_map(|g| node(*g)).collect();
+            w.pointer_array(at + 80, &targets);
+        }
+        ModifierKind::Expressions { expressions } => {
+            let set = w.object("hkbExpressionDataArray", 32);
+            w.pointer(at + 80, set);
+            let start = w.reserve(24 * expressions.len());
+            for (i, (text, mode)) in expressions.iter().enumerate() {
+                let e = start + 24 * i as u32;
+                w.string(e, text);
+                w.set_u32(e + 8, u32::MAX);
+                w.set_u32(e + 12, u32::MAX);
+                let raw = match mode {
+                    EventMode::Once => 0,
+                    EventMode::OnTrue => 1,
+                    EventMode::OnFalseToTrue => 2,
+                    EventMode::EveryFrameOnceTrue => 3,
+                };
+                w.set(e + 16, &[raw]);
+            }
+            w.local.push((set + 16, start));
+            w.set_u32(set + 24, expressions.len() as u32);
+            w.set_u32(set + 28, expressions.len() as u32 | 0x8000_0000);
+        }
+        ModifierKind::EventDriven {
+            modifier,
+            activate,
+            deactivate,
+            active_by_default,
+        } => {
+            if let Some(target) = node(*modifier) {
+                w.pointer(at + 80, target);
+            }
+            w.set_u32(at + 88, *activate as u32);
+            w.set_u32(at + 92, *deactivate as u32);
+            w.set(at + 96, &[u8::from(*active_by_default)]);
+        }
+        ModifierKind::Damping { kp, ki, kd, scalar } => {
+            w.set_f32(at + 80, *kp);
+            w.set_f32(at + 84, *ki);
+            w.set_f32(at + 88, *kd);
+            w.set(at + 92, &[u8::from(*scalar)]);
+        }
+        ModifierKind::IsActive { invert } => {
+            for (i, v) in invert.iter().enumerate() {
+                w.set(at + 77 + 2 * i as u32, &[u8::from(*v)]);
+            }
+        }
+        ModifierKind::Interp {
+            source,
+            target,
+            gain,
+        } => {
+            w.set_f32(at + 76, *source);
+            w.set_f32(at + 80, *target);
+            w.set_f32(at + 88, *gain);
+        }
+    }
 }
 
 fn write_events(w: &mut DataWriter, field: u32, ids: &[i32]) {
@@ -283,6 +352,18 @@ pub fn write_behavior(g: &BehaviorGraph) -> Vec<u8> {
                     w.pointer(at + 80, target);
                 }
             }
+            NodeKind::ModifierGenerator {
+                modifier,
+                generator,
+            } => {
+                if let Some(target) = node(*modifier) {
+                    w.pointer(at + 72, target);
+                }
+                if let Some(target) = node(*generator) {
+                    w.pointer(at + 80, target);
+                }
+            }
+            NodeKind::Modifier(m) => write_modifier(&mut w, at, m, &node),
             NodeKind::Other => {}
         }
     }

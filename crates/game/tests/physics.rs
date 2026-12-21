@@ -1,7 +1,10 @@
 //! Movement values and collision layers read from a synthetic plugin.
 
 use sky_esp::testutil::{group, record, sub, tes4, zstr};
-use sky_game::physics::{character_layers, collision_layers, game_setting_f32, movement};
+use sky_game::physics::{
+    RaceSpeeds, character_layers, collision_layers, game_setting_f32, movement,
+};
+use sky_loadorder::GlobalFormId;
 use sky_physics::{LayerMask, Layers, Movement, Speeds};
 use sky_world::testutil::world_of;
 
@@ -135,4 +138,135 @@ fn falls_back_to_vanilla_values() {
     let w = world_of(vec![("Skyrim.esm", f)]).unwrap();
     assert!(character_layers(&w).is_none());
     assert_eq!(movement(&w), Movement::default());
+}
+
+/// A `MOVT` named `edid` with the given forward and back walk and run.
+fn named_movt(id: u32, edid: &str, forward: (f32, f32), back: (f32, f32)) -> Vec<u8> {
+    let mut sped = Vec::new();
+    for v in [
+        0.0, 0.0, 0.0, 0.0, forward.0, forward.1, back.0, back.1, 3.0, 3.0, 3.0,
+    ] {
+        sped.extend(v.to_le_bytes());
+    }
+    let mut b = sub(b"EDID", &zstr(edid));
+    b.extend(sub(b"SPED", &sped));
+    record(b"MOVT", 0, id, &b)
+}
+
+fn race(id: u32, edid: &str) -> Vec<u8> {
+    record(b"RACE", 0, id, &sub(b"EDID", &zstr(edid)))
+}
+
+#[test]
+fn a_creature_race_takes_its_own_default_movement_type() {
+    let mut f = tes4(1, 6, &[], None);
+    let mut m = named_movt(0x0003_580D, "NPC_Default_MT", (80.1, 370.0), (71.9, 205.0));
+    m.extend(named_movt(
+        0x100,
+        "Wolf_Default_MT",
+        (74.5, 555.5),
+        (74.5, 74.5),
+    ));
+    m.extend(named_movt(
+        0x101,
+        "GiantDefault_MT",
+        (61.8, 61.8),
+        (54.4, 54.4),
+    ));
+    // One that does not move forward is not taken.
+    m.extend(named_movt(0x102, "Bear_Default_MT", (0.0, 0.0), (0.0, 0.0)));
+    m.extend(named_movt(
+        0x103,
+        "Dragon_Default_MT",
+        (384.0, 384.0),
+        (384.0, 384.0),
+    ));
+    m.extend(named_movt(
+        0x104,
+        "DragonPriest_Default_MT",
+        (70.0, 300.0),
+        (60.0, 200.0),
+    ));
+    // A giant chases at the run of its combat type.
+    m.extend(named_movt(
+        0x105,
+        "GiantCombatRun_MT",
+        (50.0, 415.0),
+        (50.0, 116.0),
+    ));
+    // A type named for another stem, and one a name only starts with.
+    m.extend(named_movt(
+        0x106,
+        "MCrab_Default_MT",
+        (73.0, 146.0),
+        (73.0, 146.0),
+    ));
+    m.extend(named_movt(
+        0x107,
+        "SpiderDefault_MT",
+        (85.0, 300.0),
+        (90.0, 300.0),
+    ));
+    m.extend(named_movt(
+        0x108,
+        "N_Default_MT",
+        (10.0, 20.0),
+        (10.0, 20.0),
+    ));
+    // No running gait and slower than the people's run: the run stays theirs.
+    m.extend(named_movt(
+        0x109,
+        "Slug_Default_MT",
+        (30.0, 30.0),
+        (30.0, 30.0),
+    ));
+    f.extend(group(*b"MOVT", 0, &m));
+    let mut r = race(0x200, "WolfRace");
+    r.extend(race(0x201, "GiantRace"));
+    r.extend(race(0x202, "NordRace"));
+    r.extend(race(0x203, "BearRace"));
+    r.extend(race(0x204, "NordRaceChild"));
+    // A variant takes the type its name starts with.
+    r.extend(race(0x205, "WolfSpiritRace"));
+    r.extend(race(0x206, "DragonPriestRace"));
+    r.extend(race(0x207, "MudcrabRace"));
+    r.extend(race(0x208, "FrostbiteSpiderRace"));
+    r.extend(race(0x209, "SlugRace"));
+    f.extend(group(*b"RACE", 0, &r));
+    let w = world_of(vec![("Skyrim.esm", f)]).unwrap();
+    let base = movement(&w);
+    assert_eq!(base.run.forward, 370.0);
+    let speeds = RaceSpeeds::read(&w);
+    let of = |id: u32| speeds.of(&w, GlobalFormId::new(0, id), base);
+    // A wolf runs faster than the player, a giant is slower.
+    let wolf = of(0x200);
+    assert_eq!((wolf.walk.forward, wolf.run.forward), (74.5, 555.5));
+    assert_eq!(wolf.run.back, 74.5);
+    // A direction without a speed keeps the player's.
+    assert_eq!(wolf.run.left, base.run.left);
+    assert_eq!(wolf.jump_height, base.jump_height);
+    // A giant walks slowly and chases at its combat run, not at the
+    // default type's run, which is its walk.
+    let giant = of(0x201);
+    assert_eq!((giant.walk.forward, giant.run.forward), (61.8, 415.0));
+    assert_eq!(giant.run.back, 116.0);
+    // A type without a running gait keeps the people's run.
+    let slug = of(0x209);
+    assert_eq!(
+        (slug.walk.forward, slug.run, slug.sprint),
+        (30.0, base.run, base.sprint)
+    );
+    // A type named for another stem.
+    assert_eq!(of(0x207).run.forward, 146.0);
+    assert_eq!(of(0x208).run.forward, 300.0);
+    // No type of its own, or one that does not move: the default type.
+    // (A type `N_Default_MT` is not the Nord's: no word boundary.)
+    assert_eq!(of(0x202), base);
+    assert_eq!(of(0x203), base);
+    assert_eq!(of(0x204), base);
+    // Not a race at all.
+    assert_eq!(of(0x999), base);
+    assert_eq!(of(0x205), wolf);
+    // The longest name wins: a dragon priest is not a dragon.
+    assert_eq!(of(0x206).run.forward, 300.0);
 }

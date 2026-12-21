@@ -89,13 +89,7 @@ impl Follower {
                     .iter()
                     .find(|(a, _)| *a == c.animation)
                     .map_or(0.0, |(_, t)| *t);
-                let now = sample(m, c.time);
-                let step = if c.time >= before {
-                    now.relative_to(sample(m, before))
-                } else {
-                    // Looped: to the end, then from the start.
-                    total(m).relative_to(sample(m, before)).then(now)
-                };
+                let step = travelled(m, before, c.time);
                 let w = c.weight.clamp(0.0, 1.0);
                 Offset {
                     at: step.at * w,
@@ -130,12 +124,41 @@ pub fn sample(m: &Motion, t: f32) -> Offset {
     }
 }
 
+/// How fast the root moves at `t` seconds into the clip (units per
+/// second, in the clip's frame, `y` forward): its mean over a window of
+/// [`VELOCITY_WINDOW`] around `t`, within the clip.
+pub fn velocity(m: &Motion, t: f32) -> Vec3 {
+    let end = m.duration.max(m.translations.last().map_or(0.0, |k| k.0));
+    let from = (t - VELOCITY_WINDOW * 0.5).clamp(0.0, end);
+    let to = (t + VELOCITY_WINDOW * 0.5).clamp(0.0, end);
+    if to - from < 1e-4 {
+        return Vec3::ZERO;
+    }
+    (sample(m, to).at - sample(m, from).at) / (to - from)
+}
+
+/// Seconds [`velocity`] averages over (a tenth of a second keeps the
+/// pace of a stride steady between the keys of a clip's motion).
+pub const VELOCITY_WINDOW: f32 = 0.1;
+
 /// Where the root is at the end of the clip.
 pub fn total(m: &Motion) -> Offset {
     sample(
         m,
         m.duration.max(m.translations.last().map_or(0.0, |k| k.0)),
     )
+}
+
+/// How far the root moved while the clip's time went from `from` to
+/// `to`, in the frame it stood in at `from`: a time that went back wrapped
+/// over the end of the (looping) clip.
+pub fn travelled(m: &Motion, from: f32, to: f32) -> Offset {
+    if to >= from {
+        sample(m, to).relative_to(sample(m, from))
+    } else {
+        // Looped: to the end, then from the start.
+        total(m).relative_to(sample(m, from)).then(sample(m, to))
+    }
 }
 
 /// Whether a motion moves or turns the root at all (more than a unit or
@@ -286,6 +309,27 @@ mod tests {
             (s.at.y - 60.0).abs() < 1e-3,
             "after a reset, from rest: {s:?}"
         );
+    }
+
+    #[test]
+    fn velocity_is_the_root_s_speed_within_the_clip() {
+        let m = walk_and_turn();
+        // 50 units a second along the whole clip.
+        for t in [0.0, 0.3, 1.0, 1.5, 1.95] {
+            let v = velocity(&m, t);
+            assert!((v.y - 50.0).abs() < 1e-2, "{t}: {v}");
+        }
+        // Past the end it holds still, and a clip without motion is still.
+        assert_eq!(velocity(&m, 9.0), Vec3::ZERO);
+        assert_eq!(velocity(&Motion::default(), 0.3), Vec3::ZERO);
+        // A clip that stops and goes: the speed follows the keys.
+        let stop_go = Motion {
+            duration: 2.0,
+            translations: vec![(1.0, [0.0, 0.0, 0.0]), (2.0, [0.0, 100.0, 0.0])],
+            rotations: Vec::new(),
+        };
+        assert!(velocity(&stop_go, 0.5).y.abs() < 1e-3);
+        assert!((velocity(&stop_go, 1.5).y - 100.0).abs() < 1e-2);
     }
 
     #[test]
