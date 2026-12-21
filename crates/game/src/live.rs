@@ -1961,10 +1961,10 @@ impl LiveAi {
             }
             return false;
         }
-        let movement = self
+        let types = self
             .race_speeds
             .get_or_insert_with(|| crate::physics::RaceSpeeds::read(world))
-            .of(world, app.race, self.cfg.capsule.movement);
+            .movement(world, app.race, self.cfg.capsule.movement);
         let spec = sky_ai::ActorSpec {
             reference: id,
             packages: Vec::new(),
@@ -1974,11 +1974,12 @@ impl LiveAi {
             cell: Some(cell),
             capsule: crate::ai::scaled_capsule(
                 PlayerConfig {
-                    movement,
+                    movement: types.default,
                     ..self.cfg.capsule
                 },
                 scale,
             ),
+            modes: types.modes,
         };
         self.driver.add_actor(spec, scale, project, gear);
         self.driver

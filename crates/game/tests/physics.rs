@@ -157,6 +157,28 @@ fn race(id: u32, edid: &str) -> Vec<u8> {
     record(b"RACE", 0, id, &sub(b"EDID", &zstr(edid)))
 }
 
+/// A race that names movement types: `(field, MOVT form id)`.
+fn race_with(id: u32, edid: &str, links: &[(&[u8; 4], u32)]) -> Vec<u8> {
+    let mut b = sub(b"EDID", &zstr(edid));
+    for (field, to) in links {
+        b.extend(sub(field, &to.to_le_bytes()));
+    }
+    record(b"RACE", 0, id, &b)
+}
+
+/// A `MOVT` named `edid` with these speeds and `turn` rates.
+fn turning_movt(id: u32, edid: &str, forward: (f32, f32), turn: (f32, f32)) -> Vec<u8> {
+    let mut sped = Vec::new();
+    for v in [
+        0.0, 0.0, 0.0, 0.0, forward.0, forward.1, 0.0, 0.0, turn.0, turn.1,
+    ] {
+        sped.extend(v.to_le_bytes());
+    }
+    let mut b = sub(b"EDID", &zstr(edid));
+    b.extend(sub(b"SPED", &sped));
+    record(b"MOVT", 0, id, &b)
+}
+
 #[test]
 fn a_creature_race_takes_its_own_default_movement_type() {
     let mut f = tes4(1, 6, &[], None);
@@ -245,11 +267,10 @@ fn a_creature_race_takes_its_own_default_movement_type() {
     // A direction without a speed keeps the player's.
     assert_eq!(wolf.run.left, base.run.left);
     assert_eq!(wolf.jump_height, base.jump_height);
-    // A giant walks slowly and chases at its combat run, not at the
-    // default type's run, which is its walk.
+    // A giant walks slowly, and its default type has no run of its own:
+    // it runs at its walk, unless it fights (see the combat test).
     let giant = of(0x201);
-    assert_eq!((giant.walk.forward, giant.run.forward), (61.8, 415.0));
-    assert_eq!(giant.run.back, 116.0);
+    assert_eq!((giant.walk.forward, giant.run.forward), (61.8, 61.8));
     // A type without a running gait keeps the people's run.
     let slug = of(0x209);
     assert_eq!(
@@ -269,4 +290,230 @@ fn a_creature_race_takes_its_own_default_movement_type() {
     assert_eq!(of(0x205), wolf);
     // The longest name wins: a dragon priest is not a dragon.
     assert_eq!(of(0x206).run.forward, 300.0);
+}
+
+/// The movement types a test world has: the people's, a giant's default
+/// and combat types, the dragon's.
+fn creature_world() -> std::sync::Arc<sky_world::World<'static>> {
+    let mut f = tes4(1, 6, &[], None);
+    let mut m = named_movt(0x0003_580D, "NPC_Default_MT", (80.1, 370.0), (71.9, 205.0));
+    m.extend(named_movt(
+        0x101,
+        "GiantDefault_MT",
+        (61.8, 61.8),
+        (54.4, 54.4),
+    ));
+    m.extend(named_movt(
+        0x105,
+        "GiantCombatRun_MT",
+        (50.0, 415.0),
+        (50.0, 116.0),
+    ));
+    m.extend(named_movt(
+        0x10a,
+        "GiantCombatWalk_MT",
+        (82.5, 247.4),
+        (63.5, 190.5),
+    ));
+    m.extend(named_movt(
+        0x100,
+        "Wolf_Default_MT",
+        (74.5, 555.5),
+        (74.5, 74.5),
+    ));
+    m.extend(named_movt(
+        0x10b,
+        "SteamDefault_MT",
+        (96.0, 192.0),
+        (96.0, 192.0),
+    ));
+    m.extend(named_movt(
+        0x10c,
+        "SteamCombat_MT",
+        (96.0, 415.0),
+        (96.0, 192.0),
+    ));
+    m.extend(named_movt(
+        0x10d,
+        "SphereDefault_MT",
+        (192.0, 384.0),
+        (192.0, 384.0),
+    ));
+    m.extend(named_movt(
+        0x10e,
+        "SphereCombat_MT",
+        (192.0, 384.0),
+        (192.0, 384.0),
+    ));
+    m.extend(named_movt(
+        0x10f,
+        "MCrab_Default_MT",
+        (73.0, 146.0),
+        (73.0, 146.0),
+    ));
+    m.extend(named_movt(
+        0x110,
+        "DragonPriest_Default_MT",
+        (80.0, 300.0),
+        (80.0, 300.0),
+    ));
+    m.extend(named_movt(
+        0x111,
+        "Dragon_Default_MT",
+        (384.0, 384.0),
+        (384.0, 384.0),
+    ));
+    m.extend(turning_movt(
+        0x112,
+        "Dragon_Flying_MT",
+        (2000.0, 7400.0),
+        (1.6, 1.6),
+    ));
+    m.extend(turning_movt(
+        0x113,
+        "Dragon_Hovering_MT",
+        (0.0, 0.0),
+        (0.8, 0.8),
+    ));
+    m.extend(named_movt(
+        0x114,
+        "NPC_Sneaking_MT",
+        (47.0, 222.0),
+        (43.0, 150.0),
+    ));
+    m.extend(named_movt(0x115, "Cow_Swim_MT", (65.0, 525.0), (0.0, 0.0)));
+    f.extend(group(*b"MOVT", 0, &m));
+    let mut r = race(0x201, "GiantRace");
+    // Outside the editor-ID prefix rule: the type's stem is a word of the
+    // race's name.
+    r.extend(race(0x210, "C00GiantOutsideWhiterunRace"));
+    r.extend(race(0x211, "C06WolfSpiritRace"));
+    r.extend(race(0x212, "UndeadDragonRace"));
+    r.extend(race(0x213, "DLC2MudcrabSolstheimRace"));
+    r.extend(race(0x214, "ccBGSSSE001_MudcrabRace"));
+    r.extend(race(0x215, "CartHorseRace"));
+    r.extend(race(0x216, "DLC2AcolyteDragonPriestRace"));
+    // A small letter ahead of the stem is not a word start, and a small one
+    // after is not its end.
+    r.extend(race(0x217, "WerewolfRace"));
+    r.extend(race(0x218, "Wolfhound"));
+    r.extend(race(0x219, "DwarvenCenturionRace"));
+    r.extend(race(0x21a, "DwarvenSphereRace"));
+    // The races that name their types.
+    r.extend(race_with(
+        0x220,
+        "DragonRace",
+        &[
+            (b"WKMV", 0x111),
+            (b"RNMV", 0x111),
+            (b"SWMV", 0x111),
+            (b"FLMV", 0x112),
+            (b"SNMV", 0x114),
+        ],
+    ));
+    r.extend(race_with(
+        0x221,
+        "CowRace",
+        &[(b"WKMV", 0x10f), (b"SWMV", 0x115)],
+    ));
+    // A link to a record that is no movement type is ignored.
+    r.extend(race_with(0x222, "WolfRace", &[(b"WKMV", 0x999)]));
+    f.extend(group(*b"RACE", 0, &r));
+    world_of(vec![("Skyrim.esm", f)]).unwrap()
+}
+
+#[test]
+fn a_giant_runs_at_its_combat_run_only_in_combat() {
+    let w = creature_world();
+    let base = movement(&w);
+    let speeds = RaceSpeeds::read(&w);
+    let giant = speeds.movement(&w, GlobalFormId::new(0, 0x201), base);
+    // On a non-combat package it moves at its default type: walks at 62,
+    // and a run it is asked for is no faster.
+    assert_eq!(
+        (giant.default.walk.forward, giant.default.run.forward),
+        (61.8, 61.8)
+    );
+    // In combat, its combat types: the walk of `GiantCombatWalk_MT` and
+    // the run of `GiantCombatRun_MT`.
+    let combat = giant.modes.combat.expect("a giant has a combat type");
+    assert_eq!((combat.walk.forward, combat.run.forward), (82.5, 415.0));
+    assert_eq!(combat.run.back, 116.0);
+    assert_eq!(combat.sprint.forward, 415.0);
+    // A wolf has none: it moves the same in combat.
+    let wolf = speeds.movement(&w, GlobalFormId::new(0, 0x211), base);
+    assert_eq!(wolf.modes.combat, None);
+    assert_eq!(
+        speeds.of(&w, GlobalFormId::new(0, 0x201), base),
+        giant.default
+    );
+}
+
+#[test]
+fn races_outside_the_prefix_rule_take_the_type_named_for_a_word_of_theirs() {
+    let w = creature_world();
+    let base = movement(&w);
+    let speeds = RaceSpeeds::read(&w);
+    let run = |id: u32| speeds.of(&w, GlobalFormId::new(0, id), base).run.forward;
+    assert_eq!(run(0x210), 61.8, "C00GiantOutsideWhiterunRace is a giant");
+    assert_eq!(run(0x211), 555.5, "C06WolfSpiritRace is a wolf");
+    assert_eq!(run(0x212), 384.0, "UndeadDragonRace is a dragon");
+    assert_eq!(run(0x213), 146.0, "DLC2MudcrabSolstheimRace is a mudcrab");
+    assert_eq!(run(0x214), 146.0, "ccBGSSSE001_MudcrabRace is a mudcrab");
+    // The longest stem wins.
+    assert_eq!(run(0x216), 300.0, "an acolyte dragon priest is no dragon");
+    // A stem inside a longer word is not a word.
+    assert_eq!(run(0x217), base.run.forward, "a werewolf is no wolf");
+    assert_eq!(run(0x218), base.run.forward);
+    // No type, no link: the people's.
+    assert_eq!(run(0x215), base.run.forward);
+    assert_eq!(run(0x999), base.run.forward);
+    // A giant of this name fights as a giant too.
+    let giant = speeds.movement(&w, GlobalFormId::new(0, 0x210), base);
+    assert_eq!(giant.modes.combat.map(|m| m.run.forward), Some(415.0));
+}
+
+#[test]
+fn the_steam_and_sphere_combat_types_are_the_dwarven_machines_combat() {
+    let w = creature_world();
+    let base = movement(&w);
+    let speeds = RaceSpeeds::read(&w);
+    let centurion = speeds.movement(&w, GlobalFormId::new(0, 0x219), base);
+    // The centurion walks at `SteamDefault_MT` and charges at
+    // `SteamCombat_MT`.
+    assert_eq!(centurion.default.run.forward, 192.0);
+    assert_eq!(centurion.modes.combat.map(|m| m.run.forward), Some(415.0));
+    let sphere = speeds.movement(&w, GlobalFormId::new(0, 0x21a), base);
+    assert_eq!(sphere.default.run.forward, 384.0);
+    assert_eq!(sphere.modes.combat.map(|m| m.run.forward), Some(384.0));
+}
+
+#[test]
+fn a_race_that_names_its_types_gets_them_and_the_flight() {
+    let w = creature_world();
+    let base = movement(&w);
+    let speeds = RaceSpeeds::read(&w);
+    let dragon = speeds.movement(&w, GlobalFormId::new(0, 0x220), base);
+    // On the ground: `Dragon_Default_MT`, both gaits at 384.
+    assert_eq!(
+        (dragon.default.walk.forward, dragon.default.run.forward),
+        (384.0, 384.0)
+    );
+    // Sneaking: the type its `SNMV` names.
+    assert_eq!(dragon.modes.sneak.map(|m| m.run.forward), Some(222.0));
+    // Swimming: `Dragon_Default_MT` again.
+    assert_eq!(dragon.modes.swim.map(|m| m.walk.forward), Some(384.0));
+    // Flying: the cruise and fast speeds of `Dragon_Flying_MT`, its turn,
+    // and the turn of the hovering type that goes with it.
+    let flight = dragon.modes.flight.expect("the dragon flies");
+    assert_eq!((flight.cruise, flight.fast), (2000.0, 7400.0));
+    assert_eq!((flight.turn, flight.hover_turn), (1.6, 0.8));
+    // A wolf names a type that is not a movement type: by its name.
+    let wolf = speeds.movement(&w, GlobalFormId::new(0, 0x222), base);
+    assert_eq!(wolf.default.run.forward, 555.5);
+    assert!(wolf.modes.flight.is_none());
+    // A race naming only a walk type runs at it too.
+    let cow = speeds.movement(&w, GlobalFormId::new(0, 0x221), base);
+    assert_eq!(cow.default.run.forward, 146.0);
+    assert_eq!(cow.modes.swim.map(|m| m.run.forward), Some(525.0));
 }
