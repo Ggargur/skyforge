@@ -675,14 +675,13 @@ impl CraftingMenu {
                             .push(CraftingEvent::SliderClosed { kept, value });
                     }
                 }
-                Some(Call::Rename { kept, name }) => {
-                    if self.sub == Sub::Name {
-                        self.sub = Sub::None;
-                        self.events.push(CraftingEvent::Named {
-                            name: kept.then_some(name),
-                        });
-                    }
+                Some(Call::Rename { kept, name }) if self.sub == Sub::Name => {
+                    self.sub = Sub::None;
+                    self.events.push(CraftingEvent::Named {
+                        name: kept.then_some(name),
+                    });
                 }
+                Some(Call::Rename { .. }) => {}
                 None => {}
             }
         }
