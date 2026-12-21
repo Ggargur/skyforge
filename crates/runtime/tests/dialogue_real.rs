@@ -1132,3 +1132,74 @@ fn two_actors_talking_in_the_bannered_mare_start_a_scene() {
         g.rt.stop_quest(q);
     }
 }
+
+/// A condition on the function `function` that holds when it is `value`.
+fn cond(function: u16, value: f32, p1: GlobalFormId) -> sky_conditions::Cond {
+    let mut ctda = [0u8; 32];
+    ctda[4..8].copy_from_slice(&value.to_le_bytes());
+    ctda[8..10].copy_from_slice(&function.to_le_bytes());
+    ctda[12..16].copy_from_slice(&1u32.to_le_bytes());
+    let c = sky_records::condition::Condition::decode(&ctda).expect("ctda");
+    sky_conditions::Cond::resolve(&c, |f| (f.0 == 1).then_some(p1))
+}
+
+/// Whether the strict evaluation passes `conds` on `subject`, and what it
+/// did not know.
+fn holds(
+    g: &Game,
+    subject: GlobalFormId,
+    conds: &[sky_conditions::Cond],
+) -> (bool, std::collections::BTreeMap<String, usize>) {
+    let mut e = sky_conditions::Evaluator::new();
+    e.set_strict(true);
+    let subjects = sky_conditions::Subjects::subject(Some(subject));
+    let pass = g.rt.with_queries(|q| e.evaluate(conds, subjects, q));
+    (pass, e.unknown_functions().clone())
+}
+
+/// `IsRaining`, `IsSnowing`, `IsPleasant`, `GetHealthPercentage` and
+/// `GetPCInFaction` on the masters: the dialogue that was hidden by them
+/// (weather talk, guards' health remarks) is evaluated.
+#[test]
+#[ignore = "needs SKYRIM_DATA"]
+fn weather_health_and_player_faction_conditions_answer_on_the_masters() {
+    let Some(mut g) = new_game() else { return };
+    let hulda = g.actor("Hulda");
+    let null = GlobalFormId::NULL;
+    // A vanilla weather of each class.
+    let mut by_class: HashMap<u8, (GlobalFormId, String)> = HashMap::new();
+    for id in g.world.ids_with_signature(*b"WTHR") {
+        if let Some(class) = g.world.weather(id).ok().and_then(|w| w.classification()) {
+            by_class.entry(class).or_insert((id, g.edid(id)));
+        }
+    }
+    eprintln!("weathers: {by_class:?}");
+    for (class, function) in [(0u8, 266u16), (2, 62), (3, 75)] {
+        let (weather, name) = by_class
+            .get(&class)
+            .cloned()
+            .expect("a weather of the class");
+        let mut state = g.rt.weather_state();
+        state.current = Some(weather);
+        g.rt.set_weather_state(state);
+        for f in [266u16, 62, 75] {
+            let (pass, unknown) = holds(&g, hulda, &[cond(f, 1.0, null)]);
+            assert_eq!(pass, f == function, "{name}: function {f}");
+            assert!(unknown.is_empty(), "{unknown:?}");
+        }
+    }
+    // Health: a healthy NPC reads 1.
+    let (pass, unknown) = holds(&g, hulda, &[cond(430, 1.0, null)]);
+    assert!(unknown.is_empty(), "{unknown:?}");
+    assert!(pass, "Hulda starts with all her health");
+    // The player is in PlayerFaction (it is in its base record).
+    let faction = g
+        .world
+        .ids_with_signature(*b"FACT")
+        .into_iter()
+        .find(|id| g.edid(*id) == "PlayerFaction")
+        .expect("PlayerFaction");
+    let (pass, unknown) = holds(&g, hulda, &[cond(132, 1.0, faction)]);
+    assert!(unknown.is_empty(), "{unknown:?}");
+    assert!(pass, "the player is in PlayerFaction");
+}

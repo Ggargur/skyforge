@@ -28,6 +28,18 @@ pub trait Queries {
     fn current_weather(&mut self) -> Option<GlobalFormId> {
         None
     }
+    /// The classification of the weather the sky shows, as
+    /// `Weather.GetClassification` has it: 0 pleasant, 1 cloudy, 2
+    /// rainy, 3 snow (`WTHR` `DATA` flags); None: no weather or one
+    /// without a classification.
+    fn weather_classification(&mut self) -> Option<i32> {
+        None
+    }
+    /// `GetLocked`: whether the reference's lock is shut. None: unknown
+    /// (no such reference).
+    fn is_locked(&mut self, reference: GlobalFormId) -> Option<bool> {
+        None
+    }
     /// A quest's current stage (0 before any).
     fn quest_stage(&mut self, quest: GlobalFormId) -> i32 {
         0
@@ -485,12 +497,12 @@ impl Subjects {
 
 /// The condition functions this crate evaluates, by index.
 pub const IMPLEMENTED: &[u16] = &[
-    1, 14, 18, 32, 35, 45, 46, 47, 48, 49, 50, 56, 58, 59, 61, 65, 67, 69, 70, 71, 72, 73, 74, 77,
-    80, 84, 101, 109, 116, 125, 130, 131, 136, 145, 149, 152, 159, 161, 182, 214, 249, 255, 263,
-    264, 277, 286, 289, 300, 310, 313, 314, 354, 359, 360, 365, 372, 375, 376, 402, 403, 426, 448,
-    453, 459, 497, 499, 500, 501, 543, 560, 561, 562, 563, 565, 566, 567, 569, 574, 579, 580, 584,
-    590, 597, 605, 606, 610, 613, 614, 627, 629, 630, 631, 638, 640, 641, 654, 655, 659, 660, 674,
-    675, 678, 682, 693, 696, 697, 700, 701, 703, 707, 713, 720, 721, 724,
+    1, 5, 14, 18, 32, 35, 45, 46, 47, 48, 49, 50, 56, 58, 59, 61, 62, 65, 67, 69, 70, 71, 72, 73,
+    74, 75, 77, 80, 84, 101, 109, 116, 125, 130, 131, 132, 136, 145, 149, 152, 159, 161, 182, 214,
+    249, 255, 263, 264, 266, 277, 286, 289, 300, 310, 313, 314, 354, 359, 360, 365, 372, 375, 376,
+    402, 403, 426, 430, 448, 453, 459, 497, 499, 500, 501, 543, 560, 561, 562, 563, 565, 566, 567,
+    569, 574, 579, 580, 584, 590, 597, 605, 606, 610, 613, 614, 627, 629, 630, 631, 638, 640, 641,
+    654, 655, 659, 660, 674, 675, 678, 682, 693, 696, 697, 700, 701, 703, 707, 713, 720, 721, 724,
 ];
 
 /// Evaluates condition lists and counts the functions it does not know.
@@ -677,6 +689,37 @@ fn function(
         },
         35 => on_ref(q, &|q, s| b(q.is_disabled(s))),
         65 => on_ref(q, &|q, s| q.lock_level(s).map_or(0.0, f32::from)),
+        // GetLocked: a lock that is shut (a reference with no lock is not
+        // locked, as for GetLockLevel's 0).
+        5 => match on {
+            Some(s) => b(q.is_locked(s).unwrap_or(false)),
+            None => 0.0,
+        },
+        // IsRaining, IsSnowing, IsPleasant: the sky's weather by its
+        // classification (CK wiki "Weather" script page: 0 pleasant, 1
+        // cloudy, 2 rainy, 3 snow). TODO(unverified): the original reads
+        // the weather the player is under; here it is the current one,
+        // indoors too.
+        62 | 75 | 266 => {
+            let class = q.weather_classification()?;
+            b(class
+                == match c.function {
+                    62 => 2,
+                    75 => 3,
+                    _ => 0,
+                })
+        }
+        // GetHealthPercentage: health over its maximum (0 to 1).
+        430 => match on {
+            Some(s) => q.actor_value_percent(s, 24)?,
+            None => 0.0,
+        },
+        // GetPCInFaction: the player is in the faction, whoever the
+        // subject is.
+        132 => b(match (q.player(), form(p1)) {
+            (Some(p), Some(f)) => q.faction_rank(p, f).is_some_and(|r| r >= 0),
+            _ => false,
+        }),
         354 => on_ref(q, &|q, s| b(q.is_essential(s))),
         721 => on_ref(q, &|q, s| b(q.is_poison(s))),
         // The furniture functions: unknown when the game does not say the
