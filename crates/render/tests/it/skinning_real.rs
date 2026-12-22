@@ -4,8 +4,8 @@
 use std::path::PathBuf;
 
 use glam::Vec3;
-use sky_render::Model;
 use sky_render::skin::{Skeleton, palette, skin_point};
+use sky_render::{Aabb, Model};
 use sky_vfs::Vfs;
 
 fn vanilla() -> Vfs {
@@ -81,4 +81,80 @@ fn skinning_with_the_skeleton_keeps_bodies_and_heads_in_place() {
         lo > 100.0 && hi < 140.0,
         "head between neck and crown: {lo}..{hi}"
     );
+}
+
+/// A hanging banner's drawn box is the box of its vertices posed at rest by
+/// its bones (#386): the node transform alone put the Dragonsreach banner
+/// across the room.
+#[test]
+#[ignore]
+fn hanging_banners_are_drawn_where_their_bones_put_them() {
+    let vfs = vanilla();
+    for path in [
+        "meshes/architecture/whiterun/wrclutter/citybannerwhiterun01insidetall.nif",
+        "meshes/architecture/whiterun/wrclutter/citybannerwhiterun01inside.nif",
+        "meshes/architecture/windhelm/wholdflag01blue.nif",
+        "meshes/architecture/windhelm/whstormcloaksfancybanner01.nif",
+        "meshes/clutter/banners/genericbannerred01.nif",
+        "meshes/clutter/civilwar/civilwarbannerimp01.nif",
+    ] {
+        let model = Model::from_nif_bytes(&vfs.read(path).expect(path)).expect(path);
+        let mut at_rest = Vec::new();
+        for s in &model.shapes {
+            let skin = s.skin.as_ref().expect(path);
+            let pal: Vec<_> = skin
+                .rest
+                .iter()
+                .zip(&skin.bind)
+                .map(|(r, b)| *r * *b)
+                .collect();
+            at_rest.extend(
+                (s.mesh.vertices.iter().zip(&skin.vertices))
+                    .map(|(v, k)| skin_point(&pal, k, Vec3::from(v.position), 0.0)),
+            );
+        }
+        let rest = Aabb::from_points(at_rest).expect(path);
+        let mut drawn_points = Vec::new();
+        for s in &model.shapes {
+            drawn_points.extend(
+                (s.mesh.vertices.iter())
+                    .map(|v| s.mesh.transform.transform_point3(Vec3::from(v.position))),
+            );
+        }
+        let points = Aabb::from_points(drawn_points).expect(path);
+        println!("{path}: drawn {points:?}, at rest {rest:?}");
+        assert!(
+            points.min.abs_diff_eq(rest.min, 1.0) && points.max.abs_diff_eq(rest.max, 1.0),
+            "{path}: drawn {points:?}, at rest {rest:?}"
+        );
+    }
+}
+
+/// A model with a piece that bends keeps every piece at its node: Hermaeus
+/// Mora's eye stays in its socket, and a bee's body under its wings.
+#[test]
+#[ignore]
+fn a_model_with_a_bent_piece_stays_in_one_piece() {
+    let vfs = vanilla();
+    for (path, a, b) in [
+        (
+            "meshes/dlc02/dungeons/apocrypha/animated/hermaeusmorasface01.nif",
+            "EyeFixed:0",
+            "EyeFixed:1",
+        ),
+        ("meshes/critters/bee/bee.nif", "Bee:0", "Bee:1"),
+    ] {
+        let model = Model::from_nif_bytes(&vfs.read(path).expect(path)).expect(path);
+        let drawn = |name: &str| {
+            let s = (model.shapes.iter())
+                .find(|s| s.name.as_deref() == Some(name))
+                .expect(name);
+            s.mesh.bounds.expect(name).transformed(&s.mesh.transform)
+        };
+        let (a, b) = (drawn(a), drawn(b));
+        assert!(
+            a.min.cmple(b.max).all() && b.min.cmple(a.max).all(),
+            "{path}: {a:?} and {b:?} are apart"
+        );
+    }
 }

@@ -291,6 +291,21 @@ fn scabbard_blocks(nif: &Nif) -> Vec<bool> {
     out
 }
 
+/// Puts a model's skinned shapes where their bones do
+/// ([`ShapeSkin::rest_placement`]): all of them, or none when one has no
+/// single place. The pieces of a model fit together by their nodes or by
+/// their bones, not half and half: in `hermaeusmorasface01.nif` the eye's
+/// socket bends and the eye does not, 160 units apart that way.
+fn place_skinned(shapes: &mut [ModelShape]) {
+    let placed: Option<Vec<_>> = (shapes.iter().enumerate())
+        .filter_map(|(i, s)| Some((i, s.skin.as_ref()?, s.mesh.bounds?)))
+        .map(|(i, skin, bounds)| Some((i, skin.rest_placement(&bounds)?)))
+        .collect();
+    for (i, transform) in placed.into_iter().flatten() {
+        shapes[i].mesh.transform = transform;
+    }
+}
+
 /// All drawable shapes of a NIF, in model-root space.
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct Model {
@@ -357,6 +372,7 @@ impl Model {
                 effect,
             });
         }
+        place_skinned(&mut shapes);
         let bounds = shapes
             .iter()
             .filter(|s| draw_effects || !s.effect)
@@ -752,6 +768,38 @@ mod tests {
         assert_eq!(b.max, Vec3::new(1.0, 1.0, 10.0));
         let w = m.world_bounds(&Mat4::from_translation(Vec3::X)).unwrap();
         assert_eq!(w.min, Vec3::X);
+    }
+
+    #[test]
+    fn skinned_shapes_go_to_their_bones_together_or_not_at_all() {
+        let up = |z| Mat4::from_translation(Vec3::new(0.0, 0.0, z));
+        // Two bones, a vertex on each, and an unskinned shape beside it.
+        let model = |bones: [[f32; 2]; 2]| {
+            let mut m = Model::from_meshes([0.0; 3].map(|x| (tri(x), mat("a")))).unwrap();
+            for (s, zs) in m.shapes.iter_mut().zip(bones) {
+                let on = |b| crate::skin::SkinVertex {
+                    bones: [b, 0, 0, 0],
+                    weights: [1.0, 0.0, 0.0, 0.0],
+                    ..bytemuck::Zeroable::zeroed()
+                };
+                s.skin = Some(ShapeSkin {
+                    bones: vec!["a".into(), "b".into()],
+                    bind: vec![Mat4::IDENTITY; 2],
+                    rest: zs.map(up).to_vec(),
+                    vertices: vec![on(0), on(1), on(1)],
+                    ..ShapeSkin::default()
+                });
+            }
+            place_skinned(&mut m.shapes);
+            m.shapes
+                .iter()
+                .map(|s| s.mesh.transform)
+                .collect::<Vec<_>>()
+        };
+        let stay = Mat4::IDENTITY;
+        assert_eq!(model([[5.0; 2], [9.0; 2]]), [up(5.0), up(9.0), stay]);
+        // The second bends: the first stays with it.
+        assert_eq!(model([[5.0; 2], [9.0, 40.0]]), [stay; 3]);
     }
 
     fn effect_and_solid() -> Vec<(Mesh, Material, Option<SkyShape>)> {
