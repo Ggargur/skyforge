@@ -605,7 +605,9 @@ impl Queries for StateQueries<'_> {
     // TODO(unverified): the Creation Kit wiki page could not be read; an
     // actor the player attacked first is the one crime model has.
     fn is_victim(&mut self, actor: GlobalFormId) -> Option<bool> {
-        Some(self.st.was_assaulted(actor))
+        // The victim of the crime whose lines are chosen counts too (a
+        // pickpocketed or robbed one was not assaulted).
+        Some(self.st.was_assaulted(actor) || self.st.dialogue.crime_victim == Some(actor))
     }
     // Nothing follows the player or befriends it yet (as
     // `GetPlayerTeammate`).

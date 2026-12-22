@@ -1063,6 +1063,17 @@ impl crate::Runtime {
         crate::natives::lock(&self.shared).ambient_update(dt, nearby);
     }
 
+    /// The combat AI starts a bash: `actor` says its `BASH` line, if it
+    /// may (see [`crate::barks`]). True when it does.
+    pub fn bash_bark(&mut self, actor: GlobalFormId) -> bool {
+        crate::natives::lock(&self.shared).bark(actor, sky_records::dialogue::SUBTYPE_BASH, false)
+    }
+
+    /// The combat AI turns `actor` to run: it says its `FLEE` line.
+    pub fn flee_bark(&mut self, actor: GlobalFormId) -> bool {
+        crate::natives::lock(&self.shared).flee_bark(actor)
+    }
+
     /// The ambient-line timers the masters set (`GMST`).
     pub fn ambient_timers(&self) -> crate::ambient::Timers {
         crate::natives::lock(&self.shared).ambient_timers()
