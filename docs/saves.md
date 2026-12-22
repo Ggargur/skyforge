@@ -21,8 +21,9 @@ next door or F5 does not write over it.
 
 When the player dies, the newest save that can be read (quicksave, autosave or
 one made in the journal) loads after `fPlayerDeathReloadTime` (5 seconds). If it
-turns out not to load (a damaged body, say), the next older one is tried. There
-is no saving while dead.
+turns out not to load (a damaged body, say), the next older one is tried. When
+none loads, or a quickload fails, the HUD says why. There is no saving while
+dead.
 
 ## What is saved
 

@@ -1,6 +1,6 @@
 //! The journal (J on the quests page, the pause key on the system page):
-//! opening it, what its events ask of the game, and the frame under it,
-//! when the game stands still.
+//! opening it and what its events ask of the game. The game stands still
+//! under it.
 
 use std::path::PathBuf;
 use std::sync::mpsc::{Receiver, TryRecvError, channel};

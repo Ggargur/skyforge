@@ -134,6 +134,7 @@ impl<A: AudioOut> Session<A> {
         self.saves.after_death = None;
         // A header can be whole over a damaged body: the rest of the list
         // is kept for when the load itself fails.
+        let found = !entries.is_empty();
         let paths: Vec<PathBuf> = entries
             .into_iter()
             .filter(|e| !e.row.corrupt)
@@ -144,6 +145,12 @@ impl<A: AudioOut> Session<A> {
                 "death: no save in {} to load; the player stays dead",
                 self.saves.dir.display()
             );
+            let why = if found {
+                "no save can be read"
+            } else {
+                "there is no save"
+            };
+            self.say_not_loaded(why);
             return;
         }
         self.load_after_death(paths.into_iter());
@@ -163,18 +170,24 @@ impl<A: AudioOut> Session<A> {
         started
     }
 
+    /// Says on the HUD why nothing was loaded.
+    fn say_not_loaded(&mut self, why: &str) {
+        self.notify(&format!("The game could not be loaded: {why}"));
+    }
+
     /// The load under way failed: after a death the next older save is
-    /// tried, and the journal hears of a load it asked for.
+    /// tried. Otherwise it is said, by the journal if it is up.
     fn load_failed(&mut self, why: &str) {
         eprintln!("load failed: {why}");
         match self.saves.death_older.take() {
             Some(older) => {
                 if !self.load_after_death(older) {
                     eprintln!("death: no older save to try; the player stays dead");
-                    self.notify(&format!("The game could not be loaded: {why}"));
+                    self.say_not_loaded(why);
                 }
             }
-            None => self.journal_load_failed(why),
+            None if self.journal_open() => self.journal_load_failed(why),
+            None => self.say_not_loaded(why),
         }
     }
 

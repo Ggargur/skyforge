@@ -198,6 +198,40 @@ fn death_passes_over_a_save_whose_body_is_damaged() {
 }
 
 #[test]
+fn a_death_with_no_save_to_load_is_said() {
+    // An empty save directory, then one holding only a bad header.
+    for (file, why) in [
+        (None, "there is no save"),
+        (Some(&b"broken"[..]), "no save can be read"),
+    ] {
+        let mut r = boot();
+        r.until("the scripts to start", 60, |s, _| s.runtime().is_some());
+        if let Some(bytes) = file {
+            std::fs::write(r.dir.path().join("save-1.skysave"), bytes).expect("write");
+        }
+        let me = r.session.runtime().expect("runtime").player();
+        r.session.runtime_mut().expect("runtime").kill(me, None);
+        let said = format!("The game could not be loaded: {why}");
+        r.until("it to be said", 120, |s, _| {
+            s.last_notice() == Some(said.as_str())
+        });
+        assert!(r.session.is_dead());
+    }
+}
+
+#[test]
+fn quickloading_a_damaged_save_is_said() {
+    let mut r = boot();
+    r.until("the scripts to start", 60, |s, _| s.runtime().is_some());
+    std::fs::write(r.save_path(), b"broken").expect("write");
+    r.step(&key(KeyCode::F9));
+    r.until("the failure", 60, |s, _| {
+        s.last_notice()
+            .is_some_and(|n| n.starts_with("The game could not be loaded"))
+    });
+}
+
+#[test]
 fn a_save_that_cannot_be_written_is_said() {
     // The save directory is a file: nothing can be written in it.
     let dir = tempfile::NamedTempFile::new().expect("file");
