@@ -35,7 +35,12 @@ impl<A: AudioOut> Session<A> {
         scene: &mut dyn SceneSink,
     ) -> Result<(), String> {
         self.may_start()?;
-        if self.scripts.as_ref().and_then(|s| s.host.runtime()).is_none() {
+        if self
+            .scripts
+            .as_ref()
+            .and_then(|s| s.host.runtime())
+            .is_none()
+        {
             return Err("scripts are not running".into());
         }
         let target = self

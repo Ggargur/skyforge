@@ -7,8 +7,8 @@ use sky_game::audio::fake::FakeAudio;
 use sky_game::boot::GameLog;
 use sky_game::exterior::open_worldspace;
 use sky_game::keys::KeyAction;
-use sky_game::setup::load_cell;
 use sky_game::session::{Input, Pointer, PointerButton, Session, SessionConfig};
+use sky_game::setup::load_cell;
 use sky_game::sink::RecordingScene;
 use sky_loadorder::GlobalFormId;
 use sky_papyrus::{ObjRef, Value};
@@ -58,8 +58,8 @@ fn give_menus(r: &mut Headless) {
 
 /// A session standing in Whiterun.
 fn whiterun() -> Headless {
-    let setup = open_worldspace(&data(), None, None, "WhiterunWorld", (4, -2))
-        .expect("WhiterunWorld");
+    let setup =
+        open_worldspace(&data(), None, None, "WhiterunWorld", (4, -2)).expect("WhiterunWorld");
     let saves = tempfile::tempdir().expect("temp dir");
     let mut r = Headless {
         session: Session::exterior(setup, config(saves.path())),
