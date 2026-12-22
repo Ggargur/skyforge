@@ -962,6 +962,10 @@ fn gait(g: &PlayerGraph) -> f32 {
         .sum()
 }
 
+/// The hands, the act (none: the weapons put away) and what ends it
+/// (none: they are drawn again).
+type OnTheMove = ((u8, u8), Option<PlayerAct>, Option<PlayerAct>);
+
 /// A player that keeps moving walks on after what it did: the graph's
 /// cast, block and draw states end in standing ones, which hear nothing of
 /// a movement that started before them (issue #344).
@@ -977,9 +981,7 @@ fn the_player_walks_on_after_what_it_did_on_the_move() {
     };
     let block = PlayerAct::Block;
     let bow = PlayerAct::BowDraw { crossbow: false };
-    // The hands (none: they are drawn or put away on the move), what the
-    // player does, and what ends it.
-    let cases: [((u8, u8), Option<PlayerAct>, Option<PlayerAct>); 11] = [
+    let cases: [OnTheMove; 11] = [
         ((9, 9), Some(cast(true, true)), Some(cast(true, false))),
         ((9, 9), Some(cast(false, true)), Some(cast(false, false))),
         ((0, 0), Some(hit(false)), None),
