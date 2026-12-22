@@ -338,7 +338,8 @@ pub fn sun_direction(rot_xy_deg: i32, rot_z_deg: i32) -> Vec3 {
 /// Ambient, directional light and fog of a cell (see [`Fog`]), as the cell
 /// and its lighting template give them (`CellLighting::inherit`). The
 /// directional ambient is used where there is one, as for a weather; its
-/// faces are read as `DALC`'s are (see `ambient_light` in `shader.wgsl`).
+/// colours are read as `DALC`'s are (see `ambient_light` in `shader.wgsl`,
+/// TODO(unverified) for X and Y).
 /// Without `XCLL` the renderer default stays.
 pub fn cell_lighting(l: Option<&CellLighting>) -> Lighting {
     let Some(l) = l else {

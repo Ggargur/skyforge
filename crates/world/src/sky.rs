@@ -235,7 +235,8 @@ pub struct SkyState {
     pub stars: Rgb,
     /// Directional light colour (sunlight by day, moonlight by night).
     pub sunlight: Rgb,
-    /// Ambient cube: +X, -X, +Y, -Y, +Z, -Z.
+    /// Ambient cube: +X, -X, +Y, -Y, +Z, -Z, each named for the way its light
+    /// travels.
     pub ambient_cube: [Rgb; 6],
     /// Water multiplier (`NAM0` slot 14): multiplies the water's colours.
     /// White when the weather has no such slot (files older than the
