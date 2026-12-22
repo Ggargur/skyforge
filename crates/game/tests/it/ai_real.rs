@@ -1334,18 +1334,21 @@ fn bases_name(world: &World<'_>, scene: &sky_world::CellScene, r: GlobalFormId) 
         .map_or_else(String::new, |a| edid(world, a.base))
 }
 
-/// The ride's stages from actors: the cart horses, on their alias packages,
-/// walk into the trigger volumes, whose scripts want them.
+/// What the cart horses' triggers and fragments set, **with help**: this is
+/// not the ride running by itself (issue #288). The horses walk their alias
+/// packages on the navmesh, and the test then does what the port does not:
 ///
-/// Three things stop an unaided ride (issue #288), on the navmesh alone: 20
-/// and 22 are the lead horse's (`MQ101Horse`, moved by its rider), the cart
-/// horses stop short of the trigger of 30 on their third patrol, and short
-/// of the last marker of their fifth. The test sets 20 and 22 by hand,
-/// carries the horses over the second gap and ends the last patrols itself,
-/// whose `On End` fragments set 39 and 41.
+/// - sets 20 and 22 by hand: their triggers want the lead horse
+///   (`MQ101Horse`), which only its rider moves;
+/// - carries the cart horses into the triggers of 30, 32, 37 and 40: they
+///   stop short of the first on their third patrol;
+/// - ends their fifth patrol itself: neither gets to its last marker.
+///
+/// What it holds is that the actors' trigger events set 30 to 40, and that
+/// the `On End` fragments of the last patrols set 39 and 41 when run.
 #[test]
 #[ignore = "needs SKYRIM_DATA"]
-fn the_cart_horses_take_mq101_from_stage_15_to_41() {
+fn the_cart_horses_triggers_and_fragments_set_their_stages_with_help() {
     const HORSES: [u32; 2] = [93, 94];
     /// The stages the cart horses' own triggers set, and the triggers.
     const HOPS: [(u16, u32); 4] = [(30, 0xC1F83), (32, 0xF7B4D), (37, 0x10_0CD9), (40, 0x72A01)];
