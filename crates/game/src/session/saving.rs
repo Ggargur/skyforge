@@ -30,7 +30,14 @@ impl<A: AudioOut> Session<A> {
             SpaceKey::Interior(c) => sky_save::Space::Interior(c),
             SpaceKey::Exterior(ws) => sky_save::Space::Exterior(ws),
         };
-        let feet = self.camera.position - Vec3::Z * EYE_HEIGHT;
+        let mut feet = self.camera.position - Vec3::Z * EYE_HEIGHT;
+        // The furniture is not saved: a load finds the player standing, so
+        // not inside what it sat on.
+        if self.rig.mode() == Mode::Walk
+            && let Some(marker) = self.furniture.marker()
+        {
+            feet = self.spot_off(&marker, None);
+        }
         sky_save::PlayerState {
             space,
             position: feet.to_array(),

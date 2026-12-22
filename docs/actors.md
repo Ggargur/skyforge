@@ -134,6 +134,29 @@ loading. If the file is unreadable, the project's own files under
   graph's `IdleFurnitureExit` and then puts the actor where the clip ended,
   so it walks off from there.
 
+The player gets up the same way (#289): its capsule follows the exit clip
+and it is held until the graph ends it. Where the clip ends it must have
+room (no wall, table or actor, and a floor level with the furniture's);
+else it goes to the marker's entry point, that of another side the marker
+allows, or the free spot nearest (`sky-game::player_exit`, this engine's
+rule, unverified). A crafting station's user, whose clip does not move it
+off, stays on the marker when there is room there. A quicksave made on
+furniture stores such a free spot: the furniture is not saved and a load
+finds the player standing.
+
+Sitting down puts the weapons away, lets go of a bow draw or a held spell
+and ends sneaking. Root motion that would place a body more than 4096 units
+from its marker (`MAX_ROOT_OFFSET`), or nowhere at all, is left out: the
+data file may say anything. The longest vanilla furniture clips, Tel
+Mithryn's floats, ride about 2,100 units.
+
+A jump is told to the player's graphs from the first frame off the ground,
+so a hop of any length also lands. The land states end in the standing
+ones, so for 0.3 s after a landing the graph is told again that the player
+moves, sneaks or sprints (unverified against the engine). The land states
+go back to the weapon or magic ones by `bAttached` and `currentDefaultState`,
+which the player's graphs are told while off the ground.
+
 Attacks use it too. From an attack event (`attackStart`, the power attacks,
 `bashStart`, a creature's `attackStart_Bite`...) until the graph raises
 `attackStop`, the clips that started after the event move the actor by

@@ -21,6 +21,9 @@ use sky_game::ai::{AiDriver, AiFrame, CellAi};
 use sky_game::idles::{FurnitureAsk, IdleTree, project_behavior};
 use sky_game::pelvis::PelvisHeights;
 use sky_game::physics::{PhysicsSink, collision_layers, vfs_source};
+use sky_game::player_exit::exit_spot;
+use sky_game::player_furniture::{PlayerFurniture, PlayerSeat, Rise};
+use sky_game::player_graph::{PlayerFrame, PlayerGraph};
 use sky_game::setup::CellSetup;
 use sky_game::sink::{RecordingScene, SceneSink};
 use sky_hkx::AnimationContainer;
@@ -616,4 +619,123 @@ fn every_seat_and_bed_puts_the_pelvis_on_its_marker() {
         }
     }
     assert!(seen.len() >= 4, "{:?}", seen.keys());
+}
+
+/// Issue #289: the player on every kind of seat and bed of the Mare has
+/// its root on the floor (its seat follows the clip it plays, as the
+/// actors' does; a bar stool's user floated 15 units), gets up held until
+/// its exit clip ends, and ends where its capsule fits, off the marker.
+#[test]
+#[ignore = "needs SKYRIM_DATA"]
+fn the_player_sits_on_the_seat_and_gets_up_free_of_it() {
+    let Some((setup, mut c)) = mare() else { return };
+    let world = Arc::clone(&setup.world);
+    let scene = world.interior_cell(setup.interior.cell).expect("cell");
+    let mut collision = mare_collision(&setup);
+    // The queries see what was inserted from the first step on.
+    collision.step();
+    let project = sky_game::animation::vfs_projects(Arc::clone(&setup.vfs))(
+        "meshes/actors/character/defaultmale.hkx",
+    )
+    .expect("the male project");
+    // Every seat free: nobody else in the cell.
+    c.actors.clear();
+    let furniture = c.furniture.clone();
+    let mut driver = AiDriver::new(AiConfig::default());
+    driver.set_idles(Arc::new(IdleTree::read(&world)));
+    driver.set_pelvis_heights(Some(PelvisHeights::from_vfs(Arc::clone(&setup.vfs))));
+    driver.add_cell(c);
+    let me = GlobalFormId::new(0, 0x14);
+    let cfg = setup.physics.player();
+    let mut seen = BTreeMap::new();
+    let mut by_clip = 0;
+    for f in &furniture {
+        let Some(i) = scene.instances.iter().find(|i| i.reference == f.reference) else {
+            continue;
+        };
+        let model = i.model.to_ascii_lowercase();
+        if !["chair", "bench", "bed", "stool"]
+            .iter()
+            .any(|k| model.contains(k))
+        {
+            continue;
+        }
+        let kind = f.markers[0].kind;
+        if !matches!(kind, MarkerUse::Sit | MarkerUse::Sleep)
+            || seen.insert(model.clone(), ()).is_some()
+        {
+            continue;
+        }
+        driver.set_player_graph(Some(PlayerGraph::new(Arc::clone(&project))));
+        let seat = driver
+            .player_take_seat(me, f.reference, f.markers[0].at)
+            .expect("a free marker");
+        let mut state = PlayerFurniture {
+            seated: Some(seat),
+            ..PlayerFurniture::default()
+        };
+        let mut frame = PlayerFrame {
+            grounded: true,
+            yaw: seat.marker.yaw,
+            feet: seat.marker.at - Vec3::X * 40.0,
+            ..PlayerFrame::default()
+        };
+        driver.animate_player(&frame, DT, me);
+        frame.pose = Some(seat.pose);
+        let mut marker = seat.marker;
+        for _ in 0..(20.0 / DT) as usize {
+            frame.feet = marker.at;
+            driver.animate_player(&frame, DT, me);
+            if let Some(m) = driver.player_hold_height(seat.seat, 1.0) {
+                marker = m;
+                state.seated = state.seated.map(|s| PlayerSeat { marker, ..s });
+            }
+        }
+        let floor = seat.marker.entry.z;
+        let root = marker.at.z - floor;
+        assert!(root.abs() < 2.0, "{model}: root {root:.1} above the floor");
+        state.stand_up().expect("seated");
+        driver.player_leave_seat(me);
+        frame.pose = None;
+        let mut held = 0.0;
+        let clip_end = loop {
+            driver.animate_player(&frame, DT, me);
+            match state.rise(driver.player_graph_mut()).expect("getting up") {
+                Rise::Held(at, _) => frame.feet = at,
+                Rise::Up { clip_end, .. } => break clip_end,
+            }
+            held += DT;
+            assert!(held < 30.0, "{model}: never up");
+        };
+        let at = exit_spot(&collision, &cfg, sky_physics::PLAYER, &marker, clip_end);
+        let off = at.truncate().distance(marker.at.truncate());
+        eprintln!(
+            "{model} {kind:?}: held {held:.2} s, clip end {clip_end:?}, stands {off:.0} units off, {:.1} above the floor",
+            at.z - floor
+        );
+        assert!(held > 0.5, "{model}: held only {held} s");
+        assert!(
+            !collision.capsule_blocked(
+                at + Vec3::Z * 8.0,
+                cfg.radius,
+                cfg.height,
+                Some(sky_physics::PLAYER)
+            ),
+            "{model}: inside something at {at}"
+        );
+        assert!(
+            collision.ground_below(at + Vec3::Z * 8.0, 16.0).is_some(),
+            "{model}: no ground under {at}"
+        );
+        assert!(
+            (15.0..200.0).contains(&off),
+            "{model}: {off} off the marker"
+        );
+        if clip_end.is_some_and(|e| e.truncate().distance(at.truncate()) < 1.0) {
+            by_clip += 1;
+        }
+    }
+    assert!(seen.len() >= 4, "{:?}", seen.keys());
+    // Most have room where their clip ends.
+    assert!(by_clip * 2 > seen.len(), "{by_clip} of {}", seen.len());
 }

@@ -17,8 +17,12 @@
 //! `InitExtensions`): the arrows highlight Skills (up), Magic (left),
 //! Items (right) or the Map (down) and call `HighlightMenu`, Enter
 //! calls `OpenHighlightedMenu` with that entry's index, and Tab calls
-//! `StartCloseMenu`. The mouse does the same over the four entries.
-//! Escape is Tab's key here as in the game.
+//! `StartCloseMenu`. The pointer over one of the four entries highlights
+//! it and a press on it opens it: each entry's rectangle asks
+//! Scaleform's `Mouse.getTopMostEntity()` whether it is what is under the
+//! pointer, so the clicks need the bridge's (`mouse_extensions`; a test
+//! on the game's movie clicks all four). Escape is Tab's key here as in
+//! the game.
 
 use crate::menu::{Menu, UiKey, UiMouse, Value};
 
