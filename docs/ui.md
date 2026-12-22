@@ -431,6 +431,10 @@ keys, so the game presses its buttons for E and Escape. `tweenmenu.swf`
 (`sky_ui::tween_menu`) takes the arrow keys itself; the game starts it with
 `StartOpenMenuAnim`, hides and shows it (`HideMenu`, `ShowMenu`) around the menu an entry
 opens and reads `HighlightMenu`, `OpenHighlightedMenu` and `CloseMenu`.
+The movie is written for one opening (Tab sets its `bClosing`, which nothing
+in it clears), and it is kept loaded here, so each opening clears `bClosing`,
+the highlight and the "LEVEL UP" label (`ResetStatsButton`). A kept movie
+gets a test that opens it many times (`sky-ui`'s `reopening`).
 
 **Clicks.** On the game's own movies a test clicks each of these: the
 tween menu's four entries, the message box's buttons, the level-up and
