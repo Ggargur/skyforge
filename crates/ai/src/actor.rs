@@ -64,7 +64,7 @@ use crate::furniture::{FurnitureSet, MarkerUse, Seat};
 use crate::locomotion::{ClipBlend, GaitBlend, Mover, Steer, turn_toward};
 use crate::navmesh::{NavWorld, Path, PathError, PathLimits, PathSearch, STAND_TOLERANCE};
 use crate::package::{Choice, Location, Package, ProcedureKind, Target, select};
-use crate::procedure::{Activity, Allow, Links, MoveStatus, Order, ProcInput, Procedure};
+use crate::procedure::{Activity, Allow, Links, MoveStatus, Order, Phase, ProcInput, Procedure};
 use crate::rng::Rng;
 use crate::time::GameTime;
 use sky_records::package::PackageSchedule;
@@ -917,13 +917,22 @@ impl Ai {
             a.mover = None;
             a.search = None;
             a.status = MoveStatus::Idle;
-            // Off any furniture: the procedure looks again.
-            if a.using.take().is_some() {
+            // Off any furniture: the procedure looks again. Its phase
+            // tells too: one restored from a save and not ticked yet is
+            // on its marker before the actor is.
+            let on_marker = |p: &Procedure| matches!(p.phase, Phase::Using { .. });
+            let posed = a.using.take().is_some();
+            if posed || a.procedure.as_ref().is_some_and(on_marker) {
                 a.pose = None;
                 self.furniture.release(reference);
                 if let Some(p) = a.procedure.as_mut() {
                     *p = Procedure::new(p.kind.clone());
                 }
+            }
+            if let Some(m) = a.memory.as_mut()
+                && on_marker(&m.procedure)
+            {
+                m.procedure = Procedure::new(m.procedure.kind.clone());
             }
         }
     }
@@ -1406,16 +1415,7 @@ fn tick_actor(
             a.mover = None;
             a.search = None;
             a.status = MoveStatus::Idle;
-            if let Some(m) = furniture.marker(seat) {
-                // The pose: on the marker, facing its way (the body is
-                // out of the collision world while it holds it).
-                a.body = Body::Kinematic(m.at);
-                a.yaw = m.yaw;
-                a.using = Some(seat);
-                let bedroll = furniture.get(seat.furniture).is_some_and(|f| f.bedroll);
-                let side = furniture.side(seat).unwrap_or(m.side);
-                a.pose = Some((m.kind, side, bedroll));
-            }
+            take_pose(a, furniture, seat);
             a.blend.update(0.0, dt);
             return;
         }
@@ -1630,6 +1630,63 @@ fn tick_actor(
     };
     a.blend
         .update_driven(measured, along.length() * gait_speed * share, dt);
+
+    // 4. A walk of the procedure's that ended (the body got there, or
+    // there is no way) is taken now, not at the next tick: the steer of
+    // section 2 judged the feet from before the move, and a far actor's
+    // next tick is frames away (issue #300).
+    if a.combat.is_some() || a.detour.is_some() || !matches!(order, Order::Go { .. }) {
+        return;
+    }
+    let feet = a.feet();
+    if a.status == MoveStatus::Moving && a.mover.as_ref().is_some_and(|m| m.reached(feet)) {
+        a.status = MoveStatus::Arrived;
+    }
+    let Some(proc_) = a.procedure.as_mut() else {
+        return;
+    };
+    let ended = proc_.end_walk(&mut ProcInput {
+        actor: a.reference,
+        at: feet,
+        centre: a.centre,
+        radius,
+        area: a.area,
+        target: a.target,
+        place_ref: a.place_ref,
+        target_ref: a.target_ref,
+        gait,
+        allow,
+        status: a.status,
+        nav: f.nav,
+        furniture,
+        links: &mut HostLinks { host },
+        rng: &mut a.rng,
+        dt: 0.0,
+    });
+    if let Some(next) = ended {
+        // The status was that walk's: the next one starts afresh.
+        a.mover = None;
+        a.search = None;
+        a.status = MoveStatus::Idle;
+        // A marker reached is held at once, as its phase says.
+        if let Order::Use(seat) = next {
+            take_pose(a, furniture, seat);
+        }
+    }
+}
+
+/// Puts `a` on the marker of `seat`, in its pose: facing its way (the
+/// body is out of the collision world while it holds it).
+fn take_pose(a: &mut AiActor, furniture: &FurnitureSet, seat: Seat) {
+    let Some(m) = furniture.marker(seat) else {
+        return;
+    };
+    a.body = Body::Kinematic(m.at);
+    a.yaw = m.yaw;
+    a.using = Some(seat);
+    let bedroll = furniture.get(seat.furniture).is_some_and(|f| f.bedroll);
+    let side = furniture.side(seat).unwrap_or(m.side);
+    a.pose = Some((m.kind, side, bedroll));
 }
 
 /// Seconds a pace told by [`Ai::set_pace`] holds without being told again.

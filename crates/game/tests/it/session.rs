@@ -5,7 +5,7 @@
 
 use crate::common;
 
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use common::{DT, boot, boot_from};
 use sky_game::controls::ControlSettings;
@@ -15,6 +15,25 @@ use winit::keyboard::KeyCode;
 
 fn key(code: KeyCode) -> Input {
     Input::press(code)
+}
+
+/// Steps until the walking player falls. It is held in place until the
+/// collision around it is there, which workers build; the inn of the
+/// fixture has no floor. One lower frame is not a fall: the camera
+/// settles at the player's eye first.
+fn let_the_player_go(r: &mut common::Headless) {
+    let end = Instant::now() + Duration::from_secs(60);
+    let mut last = r.step(&Input::default()).camera.position.z;
+    let mut lower = 0;
+    while lower < 3 {
+        assert!(Instant::now() < end, "the player is held in place");
+        let z = r.step(&Input::default()).camera.position.z;
+        lower = if z < last { lower + 1 } else { 0 };
+        last = z;
+        if lower == 0 {
+            std::thread::sleep(Duration::from_millis(2));
+        }
+    }
 }
 
 #[test]
@@ -180,7 +199,7 @@ fn losing_the_focus_lets_go_of_the_movement_keys() {
 #[test]
 fn auto_move_walks_on_until_a_movement_key() {
     let mut r = boot();
-    r.step(&key(KeyCode::F1));
+    let_the_player_go(&mut r);
     let mut travel = |first: Input| {
         let a = r.step(&first).camera.position;
         let mut b = a;
@@ -189,13 +208,6 @@ fn auto_move_walks_on_until_a_movement_key() {
         }
         (b - a).truncate().length()
     };
-    // Flying, the camera follows only the held keys: auto-move is the
-    // walking player's.
-    travel(key(KeyCode::F1));
-    for _ in 0..30 {
-        travel(Input::default());
-    }
-    travel(Input::release(KeyCode::F1));
     assert!(travel(key(KeyCode::KeyC)) > 1.0, "walking with no key held");
     travel(Input::release(KeyCode::KeyC));
     travel(key(KeyCode::KeyS));
@@ -209,9 +221,7 @@ fn auto_move_walks_on_until_a_movement_key() {
 #[test]
 fn losing_the_focus_ends_the_auto_move() {
     let mut r = boot();
-    for _ in 0..30 {
-        r.step(&Input::default());
-    }
+    let_the_player_go(&mut r);
     let travel = |r: &mut common::Headless, first: Input| {
         let a = r.step(&first).camera.position;
         let mut b = a;
@@ -245,4 +255,61 @@ fn keys_queued_before_a_lost_focus_do_not_stick() {
     }
     assert!((b.position - before.position).length() < 1e-3);
     assert_eq!(b.yaw, before.yaw);
+}
+
+#[test]
+fn a_paused_world_stands_still_and_goes_on_without_a_jump() {
+    let mut r = boot();
+    r.until("the scripts to start", 60, |s, _| s.runtime().is_some());
+    let me = r.session.runtime().expect("runtime").player();
+    let health = |r: &mut crate::common::Headless| {
+        let rt = r.session.runtime().expect("runtime");
+        rt.actor_value(me, "Health").expect("health")
+    };
+    // Hurt, walking, and past what regeneration waits for. The fixture's
+    // race has no rates of its own.
+    r.step(&key(KeyCode::KeyW));
+    let rt = r.session.runtime_mut().expect("runtime");
+    for (name, value) in [
+        ("Health", 1000.0),
+        ("HealRate", 1.0),
+        ("HealRateMult", 100.0),
+    ] {
+        rt.set_actor_value(me, name, value);
+    }
+    rt.damage_actor_value(me, "Health", 900.0);
+    for _ in 0..600 {
+        r.step(&Input::default());
+    }
+    let before = r.step(&Input::default());
+    let a = health(&mut r);
+    let b = r.step(&Input::default());
+    let a_next = health(&mut r);
+    assert!(a_next > a, "regenerating: {a} {a_next}");
+    let walked = (b.camera.position - before.camera.position).length();
+
+    r.session.pause_world(true);
+    let held = r.step(&Input::default());
+    let h = health(&mut r);
+    for _ in 0..120 {
+        r.step(&Input::default());
+    }
+    let still = r.step(&Input::default());
+    assert_eq!(health(&mut r), h, "no regeneration");
+    assert_eq!(still.camera.position, held.camera.position, "no walking");
+    assert_eq!(still.anim_time, held.anim_time, "no animation");
+    assert!(still.menu_time > held.menu_time + 1.9);
+    assert!(r.session.runtime().expect("runtime").menu_mode());
+
+    r.session.pause_world(false);
+    let after = r.step(&Input::default());
+    assert!(!r.session.runtime().expect("runtime").menu_mode());
+    assert!((after.anim_time - still.anim_time - f64::from(DT)).abs() < 1e-6);
+    let jumped = (after.camera.position - still.camera.position).length();
+    assert!(jumped <= walked * 2.0 + 1.0, "{jumped} after {walked}");
+    let gained = health(&mut r) - h;
+    assert!(
+        gained >= 0.0 && gained < (a_next - a) * 3.0 + 1e-3,
+        "{gained} at once after the menu"
+    );
 }

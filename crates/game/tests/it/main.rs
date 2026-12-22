@@ -43,6 +43,8 @@ mod live_real;
 mod locomotion_real;
 mod lod_real;
 mod magic;
+mod magic_menu;
+mod magic_menu_real;
 mod mare_real;
 mod materials_real;
 mod models_real;

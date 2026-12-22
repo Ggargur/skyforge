@@ -80,6 +80,7 @@
 //! does not link into a cell (or the script's `abRealJail = false`) is
 //! served at once; that all but the gold goes to the evidence chest.
 
+use crate::cell_resets::attacks_on_sight;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::sync::Arc;
 
@@ -492,8 +493,8 @@ pub struct CrimeSnapshot {
 #[derive(Default)]
 pub(crate) struct CrimeData {
     factions: HashMap<GlobalFormId, Option<Arc<CrimeFaction>>>,
-    /// Each base's crime faction, as its record gives it.
-    base_factions: HashMap<GlobalFormId, Option<GlobalFormId>>,
+    /// Each base's crime faction and race, its templates resolved.
+    bases: HashMap<GlobalFormId, (Option<GlobalFormId>, Option<GlobalFormId>)>,
     pub(crate) settings: CrimeGold,
     pub(crate) bounties: BTreeMap<GlobalFormId, Bounty>,
     pub(crate) infamy: BTreeMap<GlobalFormId, Bounty>,
@@ -505,6 +506,10 @@ pub(crate) struct CrimeData {
     /// `IsGuardFaction`, looked up on first use.
     guard_faction: Option<Option<GlobalFormId>>,
     events: Vec<CrimeEvent>,
+    /// Actors the player attacked first and has since killed, however:
+    /// the game reports their murder with its witnesses
+    /// ([`State::take_murders`]).
+    murders: Vec<GlobalFormId>,
     /// The sentence the player serves.
     pub(crate) sentence: Option<Sentence>,
     /// The days of the sentence last served, for `GetDaysInJail`.
@@ -548,7 +553,7 @@ impl CrimeData {
         let CrimeData {
             // Records, read again on demand.
             factions: _,
-            base_factions: _,
+            bases: _,
             guard_faction: _,
             settings: _,
             bounties,
@@ -563,6 +568,7 @@ impl CrimeData {
             jail_destination: _,
             // Dealt with within the frame.
             events: _,
+            murders: _,
             // The game says them again every frame.
             sneaking: _,
             blocking: _,
@@ -604,6 +610,7 @@ impl State {
         c.resisting.clear();
         c.assaulted.clear();
         c.events.clear();
+        c.murders.clear();
         c.sentence = None;
         c.days_in_jail = snap.days_in_jail.min(MAX_JAIL_DAYS);
         c.jail_destination = None;
@@ -738,18 +745,26 @@ impl State {
         if let Some(f) = self.reference(actor).and_then(|r| r.crime_faction) {
             return Some(f);
         }
-        let base = self.npc_base(actor)?;
-        if let Some(f) = self.crime.base_factions.get(&base) {
-            return *f;
+        self.crime_base(actor).0
+    }
+
+    /// `actor`'s base's crime faction and race, through its templates
+    /// (read once a base).
+    fn crime_base(&mut self, actor: GlobalFormId) -> (Option<GlobalFormId>, Option<GlobalFormId>) {
+        let Some(base) = self.npc_base(actor) else {
+            return (None, None);
+        };
+        if let Some(&found) = self.crime.bases.get(&base) {
+            return found;
         }
         let world = self.world.clone();
-        let f = sky_world::actor_stats::base_stats(&*world, base, actor.0, 1)
+        let found = sky_world::actor_stats::base_stats(&*world, base, actor.0, 1)
             .ok()
-            .and_then(|s| s.crime_faction);
-        if self.crime.base_factions.len() < crate::magic::MAX_AFFECTED {
-            self.crime.base_factions.insert(base, f);
+            .map_or((None, None), |s| (s.crime_faction, s.race));
+        if self.crime.bases.len() < crate::magic::MAX_AFFECTED {
+            self.crime.bases.insert(base, found);
         }
-        f
+        found
     }
 
     /// `IsGuard`: a member of `IsGuardFaction` (see the module docs).
@@ -893,12 +908,17 @@ impl State {
             return false;
         }
         let b = self.crime.bounties.entry(faction).or_default();
+        let owed = b.total();
         let part = if violent {
             &mut b.violent
         } else {
             &mut b.nonviolent
         };
         *part = part.saturating_add_signed(amount).min(MAX_BOUNTY);
+        // A script that clears the bounty settles it as paying does.
+        if owed > 0 && b.total() == 0 {
+            self.forget_assaults(faction);
+        }
         if amount > 0 && self.crime.infamy.len() < MAX_BOUNTIES {
             let i = self.crime.infamy.entry(faction).or_default();
             let part = if violent {
@@ -923,7 +943,41 @@ impl State {
         let had = self.crime.bounties.remove(&faction).unwrap_or_default();
         self.crime.crimes.retain(|c| c.faction != faction);
         self.crime.resisting.remove(&faction);
+        self.forget_assaults(faction);
         had.total()
+    }
+
+    /// The bounty with `faction` was settled: what the player did to its
+    /// actors is paid for, so hurting one of them again is a new crime (or
+    /// none). An owned animal whose faction only a witness gave is
+    /// forgotten with any.
+    fn forget_assaults(&mut self, faction: GlobalFormId) {
+        let marked: Vec<GlobalFormId> = self.crime.assaulted.iter().copied().collect();
+        for actor in marked {
+            let theirs = match self.actor_crime_faction(actor) {
+                Some(f) => f == faction,
+                None => {
+                    self.is_creature(actor)
+                        && self.creature_owner(actor).is_some_and(|owner| {
+                            self.owner_crime_faction(owner, &[])
+                                .is_none_or(|f| f == faction)
+                        })
+                }
+            };
+            if theirs {
+                self.crime.assaulted.remove(&actor);
+            }
+        }
+    }
+
+    /// Whether `actor` is the player's enemy by its own nature: its
+    /// `Aggression` attacks the player on sight (and no magic calms it).
+    /// Hurting or killing it is no crime, whoever struck first.
+    pub fn attacks_player_on_sight(&mut self, actor: GlobalFormId) -> bool {
+        let aggression = self.av_get(actor, "aggression").unwrap_or(0.0);
+        aggression >= 1.0
+            && !self.magic_flags(actor).calmed
+            && attacks_on_sight(aggression, self.actor_reaction(actor, self.player))
     }
 
     fn push_crime_event(&mut self, e: CrimeEvent) {
@@ -932,17 +986,81 @@ impl State {
         }
     }
 
+    /// Whether hurting `victim` is a crime at all. A person is always
+    /// someone; a creature (its race has not `ActorTypeNPC`) only with a
+    /// crime faction or an owner other than the player and the player's
+    /// factions (`XOWN`: livestock, pets). Wild animals are nobody's
+    /// (UESP "Skyrim:Crime": murder is the killing of a non-hostile
+    /// person or domestic animal).
+    /// TODO(unverified): that livestock costs what a person does (1000,
+    /// 1040 with the assault); player reports give 5 or 45 for a chicken.
+    pub fn harm_is_crime(&mut self, victim: GlobalFormId) -> bool {
+        !self.is_creature(victim)
+            || self.actor_crime_faction(victim).is_some()
+            || self.creature_owner(victim).is_some()
+    }
+
+    fn is_creature(&mut self, actor: GlobalFormId) -> bool {
+        let person = GlobalFormId::new(0, crate::crafting::KW_ACTOR_TYPE_NPC);
+        self.crime_base(actor)
+            .1
+            .is_some_and(|race| !self.keywords(race).contains(&person))
+    }
+
+    fn creature_owner(&mut self, actor: GlobalFormId) -> Option<GlobalFormId> {
+        let owner = self.reference(actor).and_then(|r| r.owner)?;
+        let own = owner == self.player_base
+            || (self.form_type(owner) == "Faction"
+                && self
+                    .faction_rank(self.player, owner)
+                    .is_some_and(|r| r >= 0));
+        (!own).then_some(owner)
+    }
+
+    /// Takes the victims whose murder is to be reported: those the player
+    /// attacked first and killed, by a later blow or anything else of the
+    /// player's (a damage effect). Not saved: the game takes them in the
+    /// frame they die.
+    pub fn take_murders(&mut self) -> Vec<GlobalFormId> {
+        std::mem::take(&mut self.crime.murders)
+    }
+
+    /// An actor died by `killer` (before [`State::witness_died`]).
+    pub(crate) fn note_murder(&mut self, actor: GlobalFormId, killer: Option<GlobalFormId>) {
+        if killer == Some(self.player)
+            && self.crime.assaulted.contains(&actor)
+            && !self.attacks_player_on_sight(actor)
+            && self.crime.murders.len() < MAX_CRIME_EVENTS
+        {
+            self.crime.murders.push(actor);
+        }
+    }
+
     /// The player committed `kind` against `victim` and `witnesses` saw
     /// it (they say their lines whatever the bounty). Returns the faction
-    /// and the gold added to its bounty: nothing without a witness, for a victim without a crime faction, or for a
-    /// faction that does not track crime or ignores this one.
+    /// and the gold added to its bounty: nothing without a witness, for a
+    /// victim without a crime faction, or for a faction that does not
+    /// track crime or ignores this one. Nothing at all, not even a line,
+    /// for harm that is no crime ([`State::harm_is_crime`]). An owned
+    /// creature without a crime faction is its owner's
+    /// ([`State::owner_crime_faction`]).
     pub fn commit_crime(
         &mut self,
         kind: CrimeKind,
         victim: GlobalFormId,
         witnesses: &[GlobalFormId],
     ) -> Option<(GlobalFormId, u32)> {
-        let Some(faction) = self.actor_crime_faction(victim) else {
+        if !self.harm_is_crime(victim) {
+            return None;
+        }
+        let mut faction = self.actor_crime_faction(victim);
+        if faction.is_none()
+            && self.is_creature(victim)
+            && let Some(owner) = self.creature_owner(victim)
+        {
+            faction = self.owner_crime_faction(owner, witnesses);
+        }
+        let Some(faction) = faction else {
             // No bounty to give, but they saw it.
             self.crime_barks(kind, Some(victim), witnesses, false);
             return None;
@@ -1525,6 +1643,21 @@ impl State {
         let worn = self.inventory(actor).equipped;
         worn.into_iter()
             .any(|item| self.keywords(item).contains(&keyword))
+    }
+
+    /// `WornApparelHasKeywordCount`: the armor pieces worn (clothing and
+    /// jewelry are armor records too) with `keyword`.
+    pub(crate) fn worn_apparel_keyword_count(
+        &mut self,
+        actor: GlobalFormId,
+        keyword: GlobalFormId,
+    ) -> u32 {
+        let worn = self.inventory(actor).equipped;
+        worn.into_iter()
+            .filter(|&item| {
+                self.form_type(item) == "Armor" && self.keywords(item).contains(&keyword)
+            })
+            .count() as u32
     }
 }
 

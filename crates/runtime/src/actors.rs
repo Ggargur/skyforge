@@ -760,6 +760,7 @@ impl State {
         self.commands
             .push_back(crate::state::Command::Died { actor, killer });
         self.set_combat_target(actor, None);
+        self.note_murder(actor, killer);
         self.witness_died(actor);
         // Health follows: a killed actor has none left.
         if let Some(s) = self

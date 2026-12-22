@@ -2,14 +2,14 @@
 //! with it: keys routed to the menus or the game, the held movement keys,
 //! the one-shot actions, the mouse, and the player's movement.
 
-use sky_ui::{BookClick, UiLayer, UiMouse};
+use sky_ui::{BookClick, ItemMenuKind, UiLayer, UiMouse};
 use winit::keyboard::KeyCode;
 
 use super::Session;
 use crate::adapt::EYE_HEIGHT;
 use crate::audio::AudioOut;
 use crate::controls::{
-    Device, GAMEPLAY, MOUSE_LEFT, MOUSE_MIDDLE, MOUSE_RIGHT, WHEEL_DOWN, WHEEL_UP,
+    Device, GAMEPLAY, ITEM_MENU, MOUSE_LEFT, MOUSE_MIDDLE, MOUSE_RIGHT, WHEEL_DOWN, WHEEL_UP,
 };
 use crate::keys::{Event, KeyAction, apply_button, apply_key};
 use crate::physics::{Mode, move_input};
@@ -186,6 +186,21 @@ impl<A: AudioOut> Session<A> {
                         PointerButton::Middle | PointerButton::Other => None,
                     };
                     let turned = pressed && click.is_some_and(|c| ui.book_click(c));
+                    // The right button is the magic menu's left hand.
+                    if pressed
+                        && button == PointerButton::Right
+                        && ui.open_item_menu() == Some(ItemMenuKind::Magic)
+                        && !ui.message_open()
+                        && self.binds.map().binds(
+                            ITEM_MENU,
+                            Device::Mouse,
+                            MOUSE_RIGHT,
+                            "LeftEquip",
+                        )
+                        && let Some(m) = ui.item_menu(ItemMenuKind::Magic)
+                    {
+                        m.equip_left();
+                    }
                     if !turned && button == PointerButton::Left {
                         ui.mouse(if pressed {
                             UiMouse::Down { x, y }
@@ -281,8 +296,8 @@ impl<A: AudioOut> Session<A> {
     }
 
     /// The movement keys and whatever else is held are let go, and the
-    /// auto-move ends: the world goes on under a menu, and the menu has
-    /// the keys that would stop it.
+    /// auto-move ends: the menu has the keys that would stop it, and under
+    /// some menus (dialogue, crafting) the world goes on.
     // TODO(unverified): whether the original's auto-move outlasts a menu.
     pub(super) fn let_go(&mut self) {
         self.input = MoveInput::default();
@@ -366,6 +381,7 @@ impl<A: AudioOut> Session<A> {
                 .push(if on { Act::Shout } else { Act::ShoutRelease }),
             KeyAction::Sneak => self.acts.push(Act::Sneak),
             KeyAction::Inventory => self.inventory_request = true,
+            KeyAction::Magic => self.magic_request = true,
             KeyAction::Skills => self.skills_request = true,
             KeyAction::Tween => self.tween_request = true,
             KeyAction::Ready => self.acts.push(Act::Ready),

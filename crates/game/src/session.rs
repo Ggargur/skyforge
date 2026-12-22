@@ -294,6 +294,9 @@ pub struct FrameView {
     pub eye: Vec3,
     /// Seconds of frame time so far: drives actor animation.
     pub anim_time: f64,
+    /// Seconds of frame time so far, menus included: what moves in a
+    /// menu's own 3D view (the skills' sky).
+    pub menu_time: f64,
     /// The lighting: the sky's or the cell's, the 16 lights picked, the
     /// spells', torch's and book's, faded.
     pub lighting: Lighting,
@@ -322,6 +325,7 @@ impl FrameView {
             camera: FlyCamera::default(),
             eye: Vec3::ZERO,
             anim_time: 0.0,
+            menu_time: 0.0,
             lighting: Lighting::default(),
             clear: CLEAR,
             prompt: None,
@@ -384,6 +388,10 @@ pub struct Session<A: AudioOut> {
     clock: SkyClock,
     /// Seconds of frame time so far: drives actor animation.
     anim_clock: f64,
+    /// [`FrameView::menu_time`].
+    menu_clock: f64,
+    /// [`Session::pause_world`].
+    paused_by_host: bool,
     /// The last [`TICK_TIMES`] frames' game-side time.
     tick_times: VecDeque<Duration>,
     quit: bool,
@@ -534,6 +542,8 @@ pub struct Session<A: AudioOut> {
     item_activation: Option<(GlobalFormId, sky_runtime::DefaultAction)>,
     /// I was pressed: the inventory menu opens.
     inventory_request: bool,
+    /// P was pressed: the magic menu opens.
+    magic_request: bool,
     /// The skills and level-up menus.
     progression: crate::progression_menus::ProgressionMenus,
     /// The skills menu's camera ([`crate::constellation`]) and the frame
@@ -777,6 +787,8 @@ impl<A: AudioOut> Session<A> {
             frame: config.start_frame,
             clock: config.clock,
             anim_clock: 0.0,
+            menu_clock: 0.0,
+            paused_by_host: false,
             tick_times: VecDeque::with_capacity(TICK_TIMES),
             quit: false,
             camera,
@@ -876,6 +888,7 @@ impl<A: AudioOut> Session<A> {
             items: Default::default(),
             item_activation: None,
             inventory_request: false,
+            magic_request: false,
             progression: Default::default(),
             constellation: Default::default(),
             sky_menu: None,
@@ -930,12 +943,24 @@ impl<A: AudioOut> Session<A> {
         scene: &mut dyn SceneSink,
         render: &mut dyn RenderSink,
     ) -> FrameView {
-        let fade = self.tick(dt, input, scene, render);
+        let (fade, world_dt) = self.tick(dt, input, scene, render);
         self.update_ui(dt);
-        self.update_sky(dt, fade, render);
-        self.update_screen_blood(dt, render);
+        self.update_sky(world_dt, fade, render);
+        self.update_screen_blood(world_dt, render);
         self.update_emittance(scene);
         self.frame_view(dt, fade)
+    }
+
+    /// Whether the world stands still: a menu that pauses is up
+    /// ([`sky_ui::UiLayer::pauses_game`]), or the host said so.
+    pub fn world_paused(&self) -> bool {
+        self.paused_by_host || self.ui.as_ref().is_some_and(UiLayer::pauses_game)
+    }
+
+    /// Stops the world as a menu does, for a menu the host draws itself
+    /// (or a test without the game's movies).
+    pub fn pause_world(&mut self, paused: bool) {
+        self.paused_by_host = paused;
     }
 
     /// A frame without presenting, for a window the compositor does not
@@ -949,9 +974,9 @@ impl<A: AudioOut> Session<A> {
         scene: &mut dyn SceneSink,
         render: &mut dyn RenderSink,
     ) -> FrameView {
-        let fade = self.tick(dt, input, scene, render);
+        let (fade, world_dt) = self.tick(dt, input, scene, render);
         if let Some(sky) = self.sky.as_mut() {
-            sky.clock.advance(dt);
+            sky.clock.advance(world_dt);
             self.clock = sky.clock;
         }
         self.frame += 1;
@@ -961,6 +986,7 @@ impl<A: AudioOut> Session<A> {
             camera: self.camera,
             eye: self.camera.position,
             anim_time: self.anim_clock,
+            menu_time: self.menu_clock,
             quit: self.quit,
             ..FrameView::empty()
         }
@@ -1004,14 +1030,15 @@ impl<A: AudioOut> Session<A> {
     }
 
     /// The game side of a frame (loading, streaming, travel, scripts, the
-    /// AI, saves); the fade level.
+    /// AI, saves); the fade level and the time the world moved (none under
+    /// a menu that pauses).
     fn tick(
         &mut self,
         dt: f32,
         input: &Input,
         scene: &mut dyn SceneSink,
         render: &mut dyn RenderSink,
-    ) -> f32 {
+    ) -> (f32, f32) {
         self.apply_input(input);
         self.poll_names();
         self.poll_skies();
@@ -1030,22 +1057,37 @@ impl<A: AudioOut> Session<A> {
             }
             crate::water::set_mesh_water(scene, first.mesh_water, &first.water_types);
         }
-        self.anim_clock += f64::from(dt);
+        // Under a menu that pauses, what follows the game's time does not
+        // run (or runs for no time); loading, the menus, their sounds and
+        // the scripts' answers to them go on.
+        let paused = self.world_paused();
+        self.menu_clock += f64::from(dt);
         let work = Instant::now();
-        self.move_player(dt);
+        if paused {
+            self.jump = false;
+        } else {
+            self.move_player(dt);
+        }
         self.update_travel(dt, scene);
         self.update_lod(scene);
-        self.update_scripts(dt, scene);
+        self.update_scripts(dt, paused, scene);
         self.update_ui_messages();
-        self.update_dialogue(dt, scene);
         self.update_items();
         self.update_progression();
         self.update_lockpicking(dt, scene);
         self.update_crafting();
         self.update_books(dt, scene, render);
-        self.update_ai(dt, scene);
-        self.update_scene_host(dt);
-        self.update_player_body(dt, scene);
+        // A menu opened in this frame stops the rest of it; one closed in
+        // it lets the world go on from the next.
+        let paused = paused || self.world_paused();
+        let world_dt = if paused { 0.0 } else { dt };
+        self.anim_clock += f64::from(world_dt);
+        if !paused {
+            self.update_dialogue(dt, scene);
+            self.update_ai(dt, scene);
+            self.update_scene_host(dt);
+        }
+        self.update_player_body(dt, paused, scene);
         if self.turn.is_dead() {
             // The dead neither talk nor start to; the scripts waiting for
             // a line go on.
@@ -1057,14 +1099,14 @@ impl<A: AudioOut> Session<A> {
         if std::mem::take(&mut self.reload_after_death) {
             self.load_last_save();
         }
-        self.update_audio(dt);
+        self.update_audio(dt, world_dt);
         self.go(scene);
         self.poll_saves(scene);
         if self.tick_times.len() == TICK_TIMES {
             self.tick_times.pop_front();
         }
         self.tick_times.push_back(work.elapsed());
-        self.travel.fade_level(Instant::now())
+        (self.travel.fade_level(Instant::now()), world_dt)
     }
 
     /// The frames so far, counting those the window presented before the

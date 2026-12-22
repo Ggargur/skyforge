@@ -34,6 +34,7 @@ pub mod live;
 pub mod load;
 pub mod lockpicking;
 pub mod lod;
+pub mod magic_menu;
 pub mod movement_types;
 pub mod names;
 pub mod pelvis;

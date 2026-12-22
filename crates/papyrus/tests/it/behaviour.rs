@@ -255,6 +255,31 @@ fn utility_waits_use_the_documented_clocks() {
     assert!(vm.take_result(c).is_some());
 }
 
+#[test]
+fn is_in_menu_mode_follows_the_last_advance() {
+    let utility =
+        Script::new("Utility").func("", "IsInMenuMode", Func::new("Bool").native().global());
+    let s = Script::new("M").func(
+        "",
+        "F",
+        Func::new("Bool")
+            .locals(&[("b", "Bool")])
+            .code("CallStatic Utility IsInMenuMode b\nReturn b")
+            .global(),
+    );
+    let (mut vm, _log) = vm_with(&[utility, s]);
+    let ask = |vm: &mut Vm| {
+        let id = vm.call_static("M", "F", vec![]).expect("call");
+        vm.run_ops(1000);
+        vm.take_result(id)
+    };
+    assert!(matches!(ask(&mut vm), Some(Value::Bool(false))));
+    vm.advance_time(Duration::ZERO, true, 0.0);
+    assert!(matches!(ask(&mut vm), Some(Value::Bool(true))));
+    vm.advance_time(Duration::ZERO, false, 0.0);
+    assert!(matches!(ask(&mut vm), Some(Value::Bool(false))));
+}
+
 fn counter_loop(var: &str) -> Func {
     Func::new("None").code(&format!("IAdd {var} {var} 1\nJmp -1"))
 }

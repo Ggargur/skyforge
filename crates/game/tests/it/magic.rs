@@ -13,10 +13,12 @@ use sky_game::boot::GameLog;
 use sky_game::combat::player_turn::{CombatFrame, PlayerTurn, player_turn};
 use sky_game::combat::{Blow, BlowKind, Gear, NoCast, Phase};
 use sky_game::inventory::equip;
+use sky_game::player::Act;
 use sky_loadorder::GlobalFormId;
 use sky_papyrus::MemorySource;
 use sky_physics::PlayerConfig;
 use sky_runtime::Runtime;
+use sky_runtime::actor_values::HitOutcome;
 use sky_runtime::magic::{Cast, FEET, HAND_LEFT, HAND_RIGHT};
 use sky_world::World;
 use sky_world::actors::{ActorRecords, EquippedWeapon, Form};
@@ -98,7 +100,53 @@ fn plugin() -> Vec<u8> {
         ),
     ));
     f.extend(sky_world::perk_fixture::dual_casting_group());
+    f.extend(group(
+        *b"EQUP",
+        0,
+        &record(b"EQUP", 0, BOTH_HANDS, &sub(b"EDID", &zstr("BothHands"))),
+    ));
+    // A master spell (both hands, aimed) and a lesser power (on self).
+    f.extend(group(
+        *b"SPEL",
+        0,
+        &[
+            equip_spell(
+                BLIZZARD,
+                "Blizzard",
+                0,
+                (1, 2),
+                BOTH_HANDS,
+                mx::FIREBOLT_EFFECT,
+            ),
+            equip_spell(POWER, "Power", 3, (1, 0), 0, mx::HEAL_EFFECT),
+        ]
+        .concat(),
+    ));
     f
+}
+
+const BOTH_HANDS: u32 = 0x900;
+const BLIZZARD: u32 = 0x1901;
+const POWER: u32 = 0x1902;
+
+/// A spell of `kind` (`SPIT`) cast and delivered as `how`, in the `EQUP`
+/// `slot` (0 none).
+fn equip_spell(id: u32, edid: &str, kind: u32, how: (u32, u32), slot: u32, effect: u32) -> Vec<u8> {
+    let mut spit = Vec::new();
+    for x in [0u32, 0, kind] {
+        spit.extend(x.to_le_bytes());
+    }
+    spit.extend(0.0f32.to_le_bytes());
+    spit.extend(how.0.to_le_bytes());
+    spit.extend(how.1.to_le_bytes());
+    spit.extend([0u8; 12]);
+    let mut body = sub(b"EDID", &zstr(edid));
+    if slot != 0 {
+        body.extend(sub(b"ETYP", &slot.to_le_bytes()));
+    }
+    body.extend(sub(b"SPIT", &spit));
+    body.extend(mx::effect(effect, 20.0, 0, 0, &[]));
+    record(b"SPEL", 0, id, &body)
 }
 
 struct Arena {
@@ -113,8 +161,12 @@ struct Arena {
 /// The innkeeper with `gear` at `at`, the player at the origin facing +x
 /// with 200 magicka.
 fn arena(gear: impl FnOnce(&World<'_>) -> Gear, at: Vec3) -> Arena {
-    let world =
-        world_of(vec![("Doors.esm", doors_plugin()), ("Magic.esp", plugin())]).expect("world");
+    let world = world_of(vec![
+        ("Doors.esm", doors_plugin()),
+        ("Magic.esp", plugin()),
+        ("Perks.esp", px::perk_plugin()),
+    ])
+    .expect("world");
     let mut rt = Runtime::new(
         Arc::clone(&world),
         MemorySource::default(),
@@ -611,6 +663,50 @@ fn a_poisoned_weapon_poisons_once() {
         .player_attack(&mut a.rt, a.player, 0.0, false)
         .expect("in reach");
     assert!(!a.rt.magic_flags(a.npc).paralyzed);
+}
+
+/// A blow that leaves the victim alive and whose enchantment finishes it
+/// is one blow: murder alone, without the assault.
+#[test]
+fn a_kill_by_the_enchantment_of_one_blow_is_murder_alone() {
+    let mut a = arena(bare, Vec3::new(100.0, 0.0, 0.0));
+    let player = a.rt.player();
+    // The second `perk` plugin's crime faction.
+    let faction = GlobalFormId::new(2, px::CRIME_FACTION);
+    let witness =
+        a.rt.place_at(fx::gid(fx::INNKEEPER_BASE), a.npc, 1)
+            .expect("a new reference");
+    a.driver.add_actor(
+        ActorSpec {
+            reference: witness,
+            packages: Vec::new(),
+            feet: Vec3::new(0.0, 200.0, 0.0),
+            yaw: -std::f32::consts::FRAC_PI_2,
+            editor_cell: Some(fx::gid(fx::INN)),
+            cell: Some(fx::gid(fx::INN)),
+            capsule: PlayerConfig::default(),
+            modes: Default::default(),
+        },
+        1.0,
+        None,
+        Gear::default(),
+    );
+    for who in [a.npc, witness] {
+        a.rt.set_crime_faction(who, Some(faction));
+    }
+    a.run(1.5, |_, _| false);
+    assert!(a.rt.detects(witness, player));
+    a.give_and_equip(FIRE_SWORD);
+    // The sword takes 7, the fire the rest.
+    a.rt.set_actor_value(a.npc, "Health", 8.0);
+    let blow = a
+        .driver
+        .player_attack(&mut a.rt, a.player, 0.0, false)
+        .expect("in reach");
+    assert!(matches!(blow.outcome, HitOutcome::Damaged(_)), "{blow:?}");
+    assert!(a.rt.is_dead(a.npc));
+    a.run(1.0, |_, _| false);
+    assert_eq!(a.rt.crime_gold(faction).violent, 1000);
 }
 
 #[test]
@@ -1747,4 +1843,59 @@ fn paralysis_ends_the_players_block_and_draw() {
     assert!(out.paralyzed);
     assert!(!a.driver.combat.player.blocking);
     assert_eq!(a.driver.combat.player.draw, None);
+}
+
+/// One frame of the player's fight with `acts`.
+fn acts(a: &mut Arena, turn: &mut PlayerTurn, acts: Vec<Act>) {
+    let corpses = |_: GlobalFormId| None;
+    player_turn(
+        acts,
+        &mut CombatFrame {
+            turn,
+            driver: &mut a.driver,
+            rt: &mut a.rt,
+            world: &a.world,
+            collision: None,
+            corpse_at: &corpses,
+            dt: DT,
+            feet: a.player,
+            eye: a.player + Vec3::Z * 100.0,
+            forward: Vec3::X,
+            cell: None,
+            asleep: false,
+            meet_ref: None,
+            meet_distance: 200.0,
+        },
+    );
+}
+
+#[test]
+fn a_two_handed_spell_is_cast_once_by_the_left_key_too() {
+    let mut a = arena(bare, Vec3::new(400.0, 0.0, 0.0));
+    let player = a.rt.player();
+    a.rt.add_spell(player, id(BLIZZARD));
+    sky_game::magic_menu::choose(&mut a.rt, &a.world, id(BLIZZARD).0, false).expect("both");
+    let mut turn = PlayerTurn::default();
+    // The left hand's key, as the block button sends it.
+    acts(&mut a, &mut turn, vec![Act::Block]);
+    assert!(a.driver.combat.player_casting(HAND_RIGHT).is_some());
+    assert!(a.driver.combat.player_casting(HAND_LEFT).is_none());
+    acts(&mut a, &mut turn, vec![Act::Unblock]);
+    assert!(a.driver.combat.player_casting(HAND_RIGHT).is_none());
+}
+
+#[test]
+fn the_shout_key_casts_the_power_in_the_voice_slot() {
+    let mut a = arena(bare, Vec3::new(400.0, 0.0, 0.0));
+    let player = a.rt.player();
+    a.rt.add_spell(player, id(POWER));
+    sky_game::magic_menu::choose(&mut a.rt, &a.world, id(POWER).0, false).expect("voice");
+    a.rt.damage_actor_value(player, "Health", 50.0);
+    let before = a.rt.actor_value(player, "Health").unwrap();
+    let mut turn = PlayerTurn::default();
+    acts(&mut a, &mut turn, vec![Act::Shout]);
+    acts(&mut a, &mut turn, vec![Act::ShoutRelease]);
+    let after = a.rt.actor_value(player, "Health").unwrap();
+    assert!(after - before > 19.0, "{before} -> {after}");
+    assert!(a.driver.combat.player_shouting().is_none());
 }

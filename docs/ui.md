@@ -6,10 +6,10 @@ with Scaleform. Skyforge plays the same files with
 
 So far these menus run: the HUD, the message box, the dialogue menu (see
 [Dialogue](dialogue.md)), the inventory, container and barter menus (see
-[Items](items.md)), the book and lockpicking menus, the crafting menu
-(see [Crafting](crafting.md)), and the skills, level-up, training and tween
-menus (see [Progression](progression.md)). The map, the magic menu and the
-rest are not done.
+[Items](items.md)), the magic menu, the book and lockpicking menus, the
+crafting menu (see [Crafting](crafting.md)), and the skills, level-up,
+training and tween menus (see [Progression](progression.md)). The map and
+the rest are not done.
 
 No Scaleform or Bethesda code is used. The menus' ActionScript interface names
 come from public sources: SkyUI's open-source AS2, the SKSE Scaleform docs,
@@ -68,6 +68,76 @@ about 3 ms.
 
 `--no-ui` turns the menus off; notifications and message boxes are then
 logged.
+
+## Pausing
+
+`UiLayer::pauses_game` is the one place that says which menus stop the world;
+`Session::step` asks it. The set is CommonLibSSE's `kPausesGame` menu flag, as
+noted in its headers (`include/RE/I/InventoryMenu.h` and the like):
+
+| Stops the world | Goes on |
+|---|---|
+| inventory, container (also pickpocketing), barter, magic, book, lockpicking, message box, tween, skills, level up, training | HUD, dialogue, crafting |
+
+The journal, map, favourites and sleep/wait menus carry the flag too and are
+to be added when they exist. The loading screen carries it as well; there is
+none here yet.
+
+Stopped under such a menu: the player's movement and physics, actors' AI,
+combat, projectiles, magic effects and regeneration, animation, footsteps,
+scenes and conversations, doors, the game clock, weather, water, grass, screen
+blood, `Utility.Wait`, `WaitGameTime` and update registrations.
+`Utility.IsInMenuMode` is true.
+
+Going on: the menu's movie, the music and the menus' sounds, loading on
+workers and cells streaming in, the skills menu's sky, the lock and the book
+being read, and the scripts themselves. `Utility.WaitMenuMode` counts on, and
+the events a menu raises (`OnItemAdded` from a container, `OnEquipped`, a
+book's `OnRead`) run while it is up, up to their first `Utility.Wait`, as the
+documented clocks of the two waits imply for the original
+(`TODO(unverified)`: no source says when each event is delivered). What the
+game's side of a script's request needs (a `Spell.Cast`) is done when the menu
+closes. What is already playing plays on; `TODO(unverified)`: which world
+sounds the original holds or mutes.
+
+A menu opened before the AI has placed a cell's actors (a message box at the
+start of a game) leaves them unshown until it closes. A save loading takes the
+menus down, message boxes included.
+
+## Magic menu
+
+`magicmenu.swf`, an item menu like the others (`sky_ui::item_menu`), filled by
+`sky_game::magic_menu`. P (`controlmap.txt`'s "Quick Magic") and the tween
+menu's Magic open it; Tab, Escape and P leave it, as does the movie's own
+Right from the categories (it is the inventory's mirror image: Left goes into
+the list). It [stops the world](#pausing), so the list and the time left are
+rebuilt on opening and after a choice.
+
+It lists the player's spells by school, powers, the shouts with a learned word
+and the effects on the player. The card has a spell's cost at the player's
+skill and perks, its level and school, the description with its magnitudes and
+durations; a shout's learned words, which of them are unlocked, and the
+recharge; an effect's time left.
+
+| Input | Action |
+|---|---|
+| Click, E, Enter | Equip to the right hand, or the voice slot |
+| Right click, the key bound to "LeftEquip" (none by default) | Equip to the left hand |
+| R | Unlock a shout's next learned word with a dragon soul |
+
+A spell's record (`ETYP`) says which hands it takes: a two-handed spell takes
+both whatever was pressed. Choosing the spell a hand already holds empties the
+hand. A weapon or shield in that hand is put away, and equipping one puts the
+spell away. A lesser or greater power goes in the voice slot and the shout key
+uses it. What cannot be equipped says so (`sCantEquipGeneric`), and unlocking
+without a soul says `sFailSpendSoul`. The hands and the voice slot are saved
+with the rest of the magic.
+
+TODO(unverified): the categories' order, the cards of powers, that choosing a
+held spell empties the hand, and that the keyboard has no left-hand key.
+
+Not done: favourites (#285); the perks that raise a spell's magnitude are not
+counted in its description; a greater power is not limited to once a day.
 
 ## Book menu
 
@@ -469,7 +539,7 @@ script-guard commit, from a fork ([Modded menus](#modded-menus)).
 
 ## Not done
 
-- The other menus: the journal (#284), magic and favourites (#285), the map
+- The other menus: the journal (#284), favourites (#285), the map
   (#286), sleeping and waiting (#287), the main menu, loading screens and the
   character menu (#288).
 - In the crafting menu: the 3D item preview (`ShowItem3D`,
@@ -493,6 +563,7 @@ cargo test -p sky-ui --test it -- --ignored --nocapture --test-threads 4
 cargo test -p sky-ui --test it real_data:: -- --ignored --nocapture
 cargo test -p sky-ui --test it books:: -- --ignored --nocapture
 cargo test -p sky-ui --test it crafting_menu:: -- --ignored --nocapture
+cargo test -p sky-ui --test it magic_menu:: -- --ignored --nocapture
 cargo test -p sky-ui --test it modded_menus:: -- --ignored --nocapture
 cargo test -p sky-ui --test it menu_clicks:: -- --ignored --nocapture
 cargo test -p sky-ui --lib real_data -- --ignored --nocapture

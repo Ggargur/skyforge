@@ -72,7 +72,10 @@ pub(super) fn describe(action: &DefaultAction) -> String {
 impl<A: AudioOut> Session<A> {
     /// One frame of scripts, within its budget: game clock, cell work, the
     /// VM, what scripts changed in the scene, and the activate key.
-    pub(super) fn update_scripts(&mut self, dt: f32, scene: &mut dyn SceneSink) {
+    /// `paused` (a menu that pauses is up) holds the game clock, the waits
+    /// and updates that do not count in menus, and the doors; the scripts
+    /// themselves run on, so the events a menu raises are handled.
+    pub(super) fn update_scripts(&mut self, dt: f32, paused: bool, scene: &mut dyn SceneSink) {
         let Some(sc) = self.scripts.as_mut() else {
             return;
         };
@@ -80,7 +83,9 @@ impl<A: AudioOut> Session<A> {
         let clock = match &self.sky {
             Some(sky) => sky.clock,
             None => {
-                self.clock.advance(dt);
+                if !paused {
+                    self.clock.advance(dt);
+                }
                 self.clock
             }
         };
@@ -92,6 +97,7 @@ impl<A: AudioOut> Session<A> {
         };
         let reshowing = sc.host.reshow_pending() > 0;
         let t = Instant::now();
+        sc.host.set_menu_mode(paused);
         sc.host.frame(
             &mut PhysicsSink {
                 scene: &mut *scene,
@@ -131,6 +137,7 @@ impl<A: AudioOut> Session<A> {
         let waiting = self.travel.is_waiting();
         let mut talk_to = None;
         if let Some(pressed) = self.activate.take()
+            && !paused
             && !waiting
             && !self.turn.is_dead()
         {

@@ -16,10 +16,11 @@ give the shout key's timing, what a ward absorbs and how summons behave.
 
 | Key | Action |
 |---|---|
-| P | Put the next spell known in the right hand (the weapon goes away) |
+| P | The magic menu: spells and powers to the hands and the voice slot, words unlocked (see [UI](ui.md#magic-menu)) |
+| F4 | Put the next spell known in the right hand (the weapon goes away) |
 | R | Cast the right hand's spell, or the staff: hold to charge, let go to cast. A concentration spell goes on while held |
 | Q | The same for the left hand's spell, when there is one (otherwise the block). Both hands holding one spell, with the school's Dual Casting perk, cast it once as a dual cast (see [Dual casting](#dual-casting)) |
-| Z | Shout the shout in the voice slot: tap for one word, hold for more |
+| Z | Shout the shout in the voice slot: tap for one word, hold for more. A power there is used once per press |
 
 `--spell EDID` and `--spell-left EDID` put a spell in a hand at the start; the
 player learns it if it has to. A scroll given with `--give` goes in the hand
@@ -278,8 +279,9 @@ and its `MGEF`'s, the level cap of calm, fear and frenzy, and resistance.
 
 The same effect of the same item from the same caster replaces the one there.
 An actor that dies loses its effects. Abilities, such as a Nord's frost
-resistance, are on the actor from the first time magic touches it or a script
-asks for its actor values or effects, and come back when it is resurrected.
+resistance, are on the player from the start of a game (and after a load), and
+on any other actor from the first time magic touches it or a script asks for
+its actor values or effects. They come back when it is resurrected.
 
 Conditions are checked again every second. An effect whose conditions no
 longer hold ends, and an ability's effect comes back when they hold again.
@@ -308,6 +310,10 @@ that long two, for `fShoutTime2` (0.9 s) three, as far as the shouter's words
 go; the shout goes when the key is let go, or as soon as the hold reaches the
 last word. After it the voice needs the last word's recovery time ×
 `ShoutRecoveryMult` and shouts nothing before.
+
+The voice slot holds a shout or a power. A power is cast on the key without
+words or recovery (TODO: a greater power's once a day). A dragon soul unlocks
+a learned word from the magic menu.
 
 The spell goes from the shouter's mouth along its aim like any other and costs
 nothing. A cone `PROJ` (Unrelenting Force) reaches everyone within its range

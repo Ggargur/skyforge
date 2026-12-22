@@ -265,6 +265,17 @@ impl Runtime {
         for (quest, stage) in d.stages {
             self.stage_set(quest, stage);
         }
+        // The race's and the quests' abilities are on the player from the
+        // start, not from the first look at the magic menu. What applying
+        // them tells the scripts goes to the VM here, so that a save made
+        // at once has it.
+        {
+            let mut st = lock(&self.shared);
+            st.warm_magic();
+            let player = st.player;
+            st.ensure_abilities(player);
+        }
+        self.apply_commands();
         let mut st = lock(&self.shared);
         // Build the lazy indexes now, on the caller's startup thread, so no
         // frame of the game loop pays for them.
@@ -923,6 +934,12 @@ impl Runtime {
         total
     }
 
+    /// Whether a menu that pauses the game is up, as last told to
+    /// [`Runtime::advance_time`].
+    pub fn menu_mode(&self) -> bool {
+        self.vm.menu_mode()
+    }
+
     /// Advance the clocks latent waits count on (see [`Vm::advance_time`]).
     /// Update registrations (`RegisterForUpdate` and friends) count on the
     /// same clocks.
@@ -1280,6 +1297,17 @@ impl Runtime {
         lock(&self.shared).actor_values(id).cloned()
     }
 
+    /// Takes `amount` of health from `id`, dealt by `attacker` (the
+    /// killer, should it die).
+    pub fn damage_health(
+        &mut self,
+        id: GlobalFormId,
+        attacker: Option<GlobalFormId>,
+        amount: f32,
+    ) -> crate::actor_values::HitOutcome {
+        lock(&self.shared).damage_health(id, attacker, amount)
+    }
+
     /// A melee hit: `OnHit` to the target's scripts, then the damage (a
     /// kill sends `OnDying` and `OnDeath`).
     pub fn hit(&mut self, h: crate::actor_values::Hit) -> crate::actor_values::HitOutcome {
@@ -1407,6 +1435,42 @@ impl Runtime {
         lock(&self.shared).unlock_word(word)
     }
 
+    /// Whether the player learned the word.
+    pub fn is_word_known(&self, word: GlobalFormId) -> bool {
+        lock(&self.shared).is_word_known(word)
+    }
+
+    /// The player unlocks a learned word with a dragon soul
+    /// ([`crate::shouts`]).
+    pub fn unlock_word_with_soul(&mut self, word: GlobalFormId) -> bool {
+        lock(&self.shared).unlock_word_with_soul(word)
+    }
+
+    /// Puts a power in the voice slot.
+    pub fn equip_voice_power(&mut self, actor: GlobalFormId, power: GlobalFormId) -> bool {
+        lock(&self.shared).equip_voice_power(actor, power)
+    }
+
+    /// The power in the voice slot, when it holds one.
+    pub fn voice_power(&self, actor: GlobalFormId) -> Option<GlobalFormId> {
+        lock(&self.shared).voice_power(actor)
+    }
+
+    /// Empties the voice slot when it holds `held`.
+    pub fn unequip_voice(&mut self, actor: GlobalFormId, held: GlobalFormId) -> bool {
+        lock(&self.shared).unequip_shout(actor, held)
+    }
+
+    /// `ModActorValue`: the permanent modifier.
+    pub fn mod_actor_value(&mut self, id: GlobalFormId, name: &str, amount: f32) {
+        lock(&self.shared).av_mod(id, name, amount)
+    }
+
+    /// Applies the abilities `actor` has, once.
+    pub fn ensure_abilities(&mut self, actor: GlobalFormId) {
+        lock(&self.shared).ensure_abilities(actor)
+    }
+
     pub fn is_word_unlocked(&self, word: GlobalFormId) -> bool {
         lock(&self.shared).is_word_unlocked(word)
     }
@@ -1505,6 +1569,15 @@ impl Runtime {
     }
 
     /// The spell in a hand ([`crate::magic::HAND_LEFT`], `HAND_RIGHT`).
+    pub fn equip_spell_by_slot(
+        &mut self,
+        actor: GlobalFormId,
+        hand: usize,
+        spell: GlobalFormId,
+    ) -> bool {
+        lock(&self.shared).equip_spell_by_slot(actor, hand, spell)
+    }
+
     pub fn equipped_spell(&self, actor: GlobalFormId, hand: usize) -> Option<GlobalFormId> {
         lock(&self.shared).equipped_spell(actor, hand)
     }
@@ -1834,6 +1907,23 @@ impl Runtime {
     /// The player attacked `actor` first: it may defend itself.
     pub fn note_assaulted(&mut self, actor: GlobalFormId) {
         lock(&self.shared).note_assaulted(actor)
+    }
+
+    /// Whether hurting `victim` is a crime at all (not a wild animal).
+    pub fn harm_is_crime(&self, victim: GlobalFormId) -> bool {
+        lock(&self.shared).harm_is_crime(victim)
+    }
+
+    /// Whether `actor` attacks the player on sight (see
+    /// `State::attacks_player_on_sight`).
+    pub fn attacks_player_on_sight(&self, actor: GlobalFormId) -> bool {
+        lock(&self.shared).attacks_player_on_sight(actor)
+    }
+
+    /// The victims whose murder is to be reported (see
+    /// `State::take_murders`).
+    pub fn take_murders(&mut self) -> Vec<GlobalFormId> {
+        lock(&self.shared).take_murders()
     }
 
     pub fn was_assaulted(&self, actor: GlobalFormId) -> bool {

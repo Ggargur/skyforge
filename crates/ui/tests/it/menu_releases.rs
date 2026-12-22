@@ -168,6 +168,8 @@ fn chosen(kind: ItemMenuKind) -> ItemMenuEvent {
         },
         ItemMenuKind::Container => ItemMenuEvent::Take { id: 2, count: 1 },
         ItemMenuKind::Barter => ItemMenuEvent::Buy { id: 2, count: 1 },
+        // Its own tests (`magic_menu`).
+        ItemMenuKind::Magic => unreachable!(),
     }
 }
 

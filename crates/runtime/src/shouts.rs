@@ -32,9 +32,14 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::sync::Arc;
 
 use sky_loadorder::GlobalFormId;
+use sky_records::magic::spell_type;
 use sky_records::{RecordView, Shou};
 
+use crate::magic::MagicKind;
 use crate::state::State;
+
+/// The actor value of the dragon souls the player holds.
+const DRAGON_SOULS: &str = "dragonsouls";
 
 /// Shouts kept at most per actor in a voice slot, and recoveries, and
 /// words known: past it new ones are ignored.
@@ -293,6 +298,55 @@ impl State {
             && self.shouts.unlocked.insert(word)
     }
 
+    /// Whether the player learned the word.
+    pub fn is_word_known(&self, word: GlobalFormId) -> bool {
+        self.shouts.known.contains(&word)
+    }
+
+    /// The player unlocks a word it learned with a dragon soul (the
+    /// magic menu): false, and nothing spent, when it does not know it,
+    /// has it unlocked or has no soul.
+    pub fn unlock_word_with_soul(&mut self, word: GlobalFormId) -> bool {
+        let player = self.player;
+        if !self.is_word_known(word)
+            || self.is_word_unlocked(word)
+            || self.av_get(player, DRAGON_SOULS).is_none_or(|s| s < 1.0)
+            || !self.unlock_word(word)
+        {
+            return false;
+        }
+        self.av_mod(player, DRAGON_SOULS, -1.0);
+        true
+    }
+
+    /// Puts a power in `actor`'s voice slot (the shout key casts it):
+    /// false for anything but a power.
+    pub fn equip_voice_power(&mut self, actor: GlobalFormId, power: GlobalFormId) -> bool {
+        if !self.is_power(power) || self.actor_state(actor).is_none() {
+            return false;
+        }
+        if !self.shouts.equipped.contains_key(&actor)
+            && self.shouts.equipped.len() >= MAX_SHOUT_ENTRIES
+        {
+            return false;
+        }
+        self.shouts.equipped.insert(actor, power);
+        true
+    }
+
+    /// The power in `actor`'s voice slot, when it holds one.
+    pub fn voice_power(&mut self, actor: GlobalFormId) -> Option<GlobalFormId> {
+        let held = self.equipped_shout(actor)?;
+        self.is_power(held).then_some(held)
+    }
+
+    fn is_power(&mut self, id: GlobalFormId) -> bool {
+        self.magic_item(id).is_some_and(|i| {
+            i.kind == MagicKind::Spell
+                && matches!(i.spell_type, spell_type::POWER | spell_type::LESSER_POWER)
+        })
+    }
+
     /// `Game.IsWordUnlocked`.
     pub fn is_word_unlocked(&self, word: GlobalFormId) -> bool {
         self.shouts.unlocked.contains(&word)
@@ -361,7 +415,7 @@ impl State {
         }
     }
 
-    /// `GetEquippedShout`.
+    /// What is in `actor`'s voice slot: a shout or a power.
     pub fn equipped_shout(&self, actor: GlobalFormId) -> Option<GlobalFormId> {
         self.shouts.equipped.get(&actor).copied()
     }

@@ -80,12 +80,13 @@ when a menu opens, when the window loses the focus and on exit. Smoke runs
 | E | Activate the reference under the crosshair: pick up an item, open a container or search a body |
 | Z | Shout the shout in the voice slot: tap for one word, hold for more |
 | F, wheel | First or third person, zoom |
-| Tab | Tween menu: Skills, Magic, Items, Map (Magic opens the inventory and Map is not done) |
+| Tab | Tween menu: Skills, Magic, Items, Map (Map is not done) |
+| P | Magic menu: spells, shouts, powers and active effects (see [UI](ui.md#magic-menu)) |
 | I | Inventory menu (see [Items](items.md)) |
 | / | Skills menu: the skill ring and the perk trees, and the level-up menu when a level waits (see [Progression](progression.md)) |
 | F5, F9 | Quicksave, quickload |
 | Esc | Twice within 3 seconds: quit (there is no pause menu yet) |
-| J, P, M, T, Q, 1 to 8 | Journal, magic, map, wait, favorites, hotkeys: read, and do nothing until their menus exist |
+| J, M, T, Q, 1 to 8 | Journal, map, wait, favorites, hotkeys: read, and do nothing until their menus exist |
 
 What only the viewer has:
 
@@ -191,7 +192,7 @@ is read: put the lines in it.
 | `--bounty <FACTION:GOLD>` | none | Start with a bounty (repeatable), e.g. `--bounty CrimeFactionWhiterun:40` |
 
 `--give`, `--equip` and `--spell` give the player gear and spells at the start;
-F3, F4 and the inventory menu change them. See [Magic](magic.md). Left Ctrl
+F3, F4, the inventory menu and the magic menu change them. See [Magic](magic.md). Left Ctrl
 sneaks. See [Perks, stealth and crime](perks-and-crime.md). E on a body takes back the arrows stuck in it.
 
 ### Saves

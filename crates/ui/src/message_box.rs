@@ -74,6 +74,16 @@ impl MessageBox {
         }
     }
 
+    /// Takes down the open message and drops the queued ones and the
+    /// answers not taken.
+    pub fn clear(&mut self) {
+        self.queue.clear();
+        self.answers.clear();
+        if self.open.take().is_some() {
+            self.menu.set(&format!("{ROOT}._visible"), false.into());
+        }
+    }
+
     /// Whether a message is shown (it takes the keyboard and mouse).
     pub fn is_open(&self) -> bool {
         self.open.is_some()

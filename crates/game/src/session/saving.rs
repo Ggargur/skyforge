@@ -222,6 +222,11 @@ impl<A: AudioOut> Session<A> {
         // The blood and sprays of the game left behind go.
         self.hit_effects.clear();
         self.screen_blood.blood.clear();
+        // So do its message boxes: one left up would hold the loaded
+        // world still.
+        if let Some(ui) = self.ui.as_mut() {
+            ui.clear_messages();
+        }
         // So do the item menus and the favourites (not saved yet).
         self.items = Default::default();
         self.item_activation = None;
@@ -255,7 +260,7 @@ impl<A: AudioOut> Session<A> {
             && let Some(kind) = ui.open_item_menu()
             && let Some(m) = ui.item_menu(kind)
         {
-            m.close();
+            m.take_down();
         }
         if let Some(ai) = self.ai.as_mut() {
             // Out of the old runtime, before the new one comes.

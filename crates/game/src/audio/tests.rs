@@ -642,6 +642,7 @@ fn frame(at: Vec3, cells: &[GlobalFormId], here: Option<GlobalFormId>) -> AudioF
             ..Listener::default()
         },
         dt: 0.1,
+        world_dt: 0.1,
         cells,
         here,
         worldspace: None,

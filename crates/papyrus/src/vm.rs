@@ -5,6 +5,7 @@ use crate::log::{LogEntry, Severity, VmLog};
 use crate::value::{Handle, ObjRef, PStr, Value};
 use std::collections::{BTreeMap, HashMap, VecDeque};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
 /// Supplies compiled scripts by name (e.g. `"Actor"` for `scripts/actor.pex`).
@@ -220,6 +221,8 @@ pub struct Vm {
     pub(crate) sleepers: Vec<StackId>,
     pub(crate) next_stack: u64,
     pub(crate) clock: Clock,
+    /// Shared with `Utility.IsInMenuMode`.
+    menu_mode: Arc<AtomicBool>,
 }
 
 pub(crate) enum Flow {
@@ -248,6 +251,7 @@ impl Vm {
             sleepers: Vec::new(),
             next_stack: 1,
             clock: Clock::default(),
+            menu_mode: Arc::default(),
         };
         let wait = |clock| {
             move |c: &mut NativeCall<'_>| NativeResult::Wait {
@@ -258,6 +262,10 @@ impl Vm {
         vm.register_native("Utility", "Wait", wait(WaitClock::Unpaused));
         vm.register_native("Utility", "WaitMenuMode", wait(WaitClock::Real));
         vm.register_native("Utility", "WaitGameTime", wait(WaitClock::GameHours));
+        let menu = Arc::clone(&vm.menu_mode);
+        vm.register_native("Utility", "IsInMenuMode", move |_: &mut NativeCall<'_>| {
+            NativeResult::Return(Value::Bool(menu.load(Ordering::Relaxed)))
+        });
         vm
     }
 
@@ -970,10 +978,17 @@ impl Vm {
         ok
     }
 
+    /// Whether a menu that pauses the game is up, as last told to
+    /// [`Vm::advance_time`] (`Utility.IsInMenuMode`).
+    pub fn menu_mode(&self) -> bool {
+        self.menu_mode.load(Ordering::Relaxed)
+    }
+
     /// Advance the clocks timed waits count on. `menu_mode` stops the
     /// clock of `Utility.Wait`; game hours are given by the engine.
     pub fn advance_time(&mut self, real: Duration, menu_mode: bool, game_hours: f64) {
         let s = real.as_secs_f64();
+        self.menu_mode.store(menu_mode, Ordering::Relaxed);
         self.clock.real += s;
         if !menu_mode {
             self.clock.unpaused += s;
