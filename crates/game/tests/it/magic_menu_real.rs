@@ -18,13 +18,10 @@ use sky_world::World;
 const UNRELENTING_FORCE: u64 = 0x13E07;
 
 fn find<'a>(entries: &'a [MagicEntry], name: &str) -> &'a MagicEntry {
-    entries
-        .iter()
-        .find(|e| e.name == name)
-        .unwrap_or_else(|| {
-            let names: Vec<&str> = entries.iter().map(|e| e.name.as_str()).collect();
-            panic!("no {name}: {names:?}")
-        })
+    entries.iter().find(|e| e.name == name).unwrap_or_else(|| {
+        let names: Vec<&str> = entries.iter().map(|e| e.name.as_str()).collect();
+        panic!("no {name}: {names:?}")
+    })
 }
 
 #[test]
@@ -142,7 +139,10 @@ fn a_new_characters_magic_is_listed_and_equipped_from_the_games_records() {
     magic_menu::choose(&mut rt, &world, healing, false).expect("right");
     magic_menu::choose(&mut rt, &world, UNRELENTING_FORCE, false).expect("voice");
     assert_eq!(rt.equipped_spell(me, HAND_LEFT), Some(GlobalFormId(flames)));
-    assert_eq!(rt.equipped_spell(me, HAND_RIGHT), Some(GlobalFormId(healing)));
+    assert_eq!(
+        rt.equipped_spell(me, HAND_RIGHT),
+        Some(GlobalFormId(healing))
+    );
     let entries = list(&mut rt);
     assert_eq!(find(&entries, "Flames").mark, EquipMark::Left);
     assert_eq!(find(&entries, "Healing").mark, EquipMark::Right);

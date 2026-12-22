@@ -227,7 +227,10 @@ fn the_magic_menu_lists_spells_and_shows_their_cards() {
     into_list(&mut d);
     let rows = d.rows();
     for name in ["Flames", "Healing", "Unrelenting Force", "Beast Form"] {
-        assert!(rows.iter().any(|r| r.eq_ignore_ascii_case(name)), "{rows:?}");
+        assert!(
+            rows.iter().any(|r| r.eq_ignore_ascii_case(name)),
+            "{rows:?}"
+        );
     }
     // Effects are in their own category only.
     assert!(!rows.iter().any(|r| r.eq_ignore_ascii_case("Well Rested")));
