@@ -237,6 +237,10 @@ fn menus_take_their_keys_from_the_file() {
     assert_eq!(plain(KeyCode::KeyI), Some(UiKey::Up));
     assert_eq!(plain(KeyCode::Escape), Some(UiKey::Escape));
     let d = ControlMap::default();
+    // The quick keys, which also leave their menus.
+    let item = |c| menu_key(&d, MenuKeys::Plain, c);
+    assert_eq!(item(KeyCode::KeyI), Some(UiKey::Letter('i')));
+    assert_eq!(item(KeyCode::KeyP), Some(UiKey::Letter('p')));
     let book = |c| menu_key(&d, MenuKeys::Book, c);
     assert_eq!(book(KeyCode::KeyA), Some(UiKey::Left));
     assert_eq!(book(KeyCode::KeyD), Some(UiKey::Right));

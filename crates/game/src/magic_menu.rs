@@ -256,9 +256,14 @@ fn shout_entry(
     // The recharge of the last word it can shout, or of the first.
     let usable = rt.shout_words(me, shout).max(1);
     let spell = def.words.get(usable - 1).and_then(|w| w.spell);
-    let description = spell
-        .and_then(|s| rt.magic_item(s))
-        .map(|i| describe(world, names, &i.effects))
+    // The shout's own description, or what its spell does.
+    let description = names
+        .and_then(|n| n.description(world, shout))
+        .filter(|d| !d.is_empty())
+        .or_else(|| {
+            let item = rt.magic_item(spell?)?;
+            Some(describe(world, names, &item.effects))
+        })
         .unwrap_or_default();
     let souls = rt.actor_value(me, "dragonsouls").unwrap_or(0.0).max(0.0) as u32;
     Some(MagicEntry {
