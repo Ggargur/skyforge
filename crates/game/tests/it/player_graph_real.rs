@@ -439,3 +439,139 @@ fn the_player_s_graph_chops_wood_on_a_woodchopping_block() {
     println!("getting up: {up:?}");
     assert!(!g.busy(), "still getting up after 8 s");
 }
+
+/// One way of leaving the ground and coming back.
+struct Hop {
+    name: &'static str,
+    /// Speed before leaving the ground, and in the air and after.
+    before: f32,
+    after: f32,
+    /// Seconds off the ground.
+    air: f32,
+    /// The jump key, or off a ledge.
+    key: bool,
+    sprinting: bool,
+    sneaking: bool,
+    drawn: bool,
+}
+
+const fn hop(name: &'static str, before: f32, after: f32, air: f32) -> Hop {
+    Hop {
+        name,
+        before,
+        after,
+        air,
+        key: true,
+        sprinting: false,
+        sneaking: false,
+        drawn: false,
+    }
+}
+
+fn hops() -> Vec<Hop> {
+    let mut all = vec![
+        hop("running jump", 370.0, 370.0, 0.8),
+        hop("walking jump", 80.0, 80.0, 0.8),
+        hop("standing jump, moving in the air", 0.0, 370.0, 0.8),
+        hop("short hop", 370.0, 370.0, 0.15),
+        hop("standing short hop, then moving", 0.0, 370.0, 0.15),
+        hop("jump just over the threshold", 370.0, 370.0, 0.3),
+        hop("long jump", 370.0, 370.0, 1.6),
+    ];
+    for (name, air) in [("running off a ledge", 0.8), ("walking down a step", 0.15)] {
+        all.push(Hop {
+            key: false,
+            ..hop(name, 370.0, 370.0, air)
+        });
+    }
+    all.push(Hop {
+        sprinting: true,
+        ..hop("sprinting jump", 500.0, 500.0, 0.8)
+    });
+    all.push(Hop {
+        sneaking: true,
+        ..hop("sneaking jump", 100.0, 100.0, 0.8)
+    });
+    all.push(Hop {
+        drawn: true,
+        ..hop("running jump, sword drawn", 370.0, 370.0, 0.8)
+    });
+    all.push(Hop {
+        drawn: true,
+        ..hop("short hop, sword drawn", 370.0, 370.0, 0.15)
+    });
+    all.push(Hop {
+        drawn: true,
+        sneaking: true,
+        ..hop("sneaking jump, sword drawn", 100.0, 100.0, 0.8)
+    });
+    all
+}
+
+/// Runs `h` on `g`; `Err` says what the heaviest clip was when it was
+/// not a walk, run or sprint clip from half a second after the landing on.
+fn land(g: &mut PlayerGraph, h: &Hop) -> Result<(), String> {
+    let mut f = PlayerFrame {
+        grounded: true,
+        yaw: std::f32::consts::FRAC_PI_2,
+        drawn: h.drawn.then_some(Hands { right: 1, left: 0 }),
+        ..PlayerFrame::default()
+    };
+    go(g, &mut f, 0.0, 2.0);
+    // Crouched with the weapon already out, as a player does.
+    f.sneaking = h.sneaking;
+    go(g, &mut f, 0.0, 1.0);
+    f.sprinting = h.sprinting;
+    go(g, &mut f, h.before, 2.0);
+    let armed = g.states().iter().any(|s| s == "Weap_Readied_State");
+    assert_eq!(armed, h.drawn, "{}: {:?}", h.name, g.states());
+    if h.key {
+        g.act(PlayerAct::Jump);
+    }
+    f.grounded = false;
+    go(g, &mut f, h.after, h.air);
+    f.grounded = true;
+    go(g, &mut f, h.after, 0.5);
+    for k in 0..60 {
+        go(g, &mut f, h.after, DT * 1.01);
+        if armed && !g.states().iter().any(|s| s == "Weap_Readied_State") {
+            return Err(format!("the weapon is put away: {:?}", g.states()));
+        }
+        let clip = playing(g).first().cloned().unwrap_or_default();
+        if !["walk", "run", "sprint"].iter().any(|w| clip.contains(w)) {
+            return Err(format!(
+                "{:.2} s after landing: {:?} {:?}",
+                0.5 + k as f32 * DT,
+                playing(g),
+                g.states()
+            ));
+        }
+    }
+    Ok(())
+}
+
+/// After a landing while moving the player's graph walks or runs again,
+/// third person and first.
+#[test]
+#[ignore = "needs SKYRIM_DATA"]
+fn the_player_s_graph_walks_on_after_landing() {
+    let Some((third, v)) = male() else { return };
+    let first = vfs_projects(Arc::clone(&v))(sky_world::actors::FIRST_PERSON_BEHAVIOR)
+        .expect("the first person project");
+    let mut failed = Vec::new();
+    for h in hops() {
+        for (view, mut g) in [
+            ("third", PlayerGraph::new(Arc::clone(&third))),
+            ("first", PlayerGraph::first_person(Arc::clone(&first))),
+        ] {
+            match land(&mut g, &h) {
+                Ok(()) => println!("{view} {}: ok {:?}", h.name, playing(&g)),
+                Err(e) => {
+                    println!("{view} {}: FAILED {e}", h.name);
+                    failed.push(format!("{view} {}: {e}", h.name));
+                }
+            }
+        }
+    }
+    assert!(failed.is_empty(), "{failed:#?}");
+}

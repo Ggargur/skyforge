@@ -653,6 +653,21 @@ impl Animator {
         true
     }
 
+    /// Sends the move start again with the next update when the actor is
+    /// moving: its graph went back to standing on its own (a landing).
+    pub fn resume_moving(&mut self) {
+        if self.moving {
+            self.unsent = self.vars.move_start;
+        }
+    }
+
+    /// Whether a state took the event `name` in the last update.
+    pub fn took(&self, name: &str) -> bool {
+        self.project
+            .event(name)
+            .is_some_and(|e| self.instance.taken().contains(&e))
+    }
+
     /// How far the clips of an attack under way moved the actor's root
     /// since the last take, in the frame it faced (`y` forward): the
     /// lunge of a power attack. Taken once. Zero outside attacks: the
@@ -1058,6 +1073,11 @@ impl Animator {
         let p = &*self.project;
         self.instance
             .set_named(p, BODY_WEIGHT_VARIABLE, weight * 0.5);
+    }
+
+    /// The body build the graph is told.
+    pub fn body_weight(&self) -> f32 {
+        self.body_weight
     }
 
     /// The attack clips play at the weapon's speed, which the game sets
