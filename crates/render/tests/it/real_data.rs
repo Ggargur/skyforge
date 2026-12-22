@@ -346,9 +346,9 @@ fn nirnroot_materials_resolve_their_textures() {
     assert!(shapes >= models.len(), "{shapes} shapes");
 }
 
-/// Effect meshes draw nothing by default and something with
-/// `draw_effects`; `EditorMarker` subtrees never draw; ordinary geometry
-/// is unaffected.
+/// A placed reference draws no effect shape of its own (they are loaded
+/// and marked, for the scene to play them), `EditorMarker` subtrees never
+/// draw, and ordinary geometry is unaffected.
 #[test]
 #[ignore = "needs SKYRIM_DATA"]
 fn effect_and_marker_shapes_are_filtered() {
@@ -363,7 +363,6 @@ fn effect_and_marker_shapes_are_filtered() {
         Model::from_nif_bytes_with(&bytes, o)
             .unwrap_or_else(|e| panic!("{p}: {e}"))
             .shapes
-            .len()
     };
     // (path, lit shapes that stay: creek beds and rocks are ordinary geometry)
     for (p, lit) in [
@@ -372,22 +371,27 @@ fn effect_and_marker_shapes_are_filtered() {
         ("meshes/effects/fxcreekflatlong01.nif", 3),
     ] {
         let (def, dbg) = (load(p, ModelOptions::default()), load(p, debug));
-        println!("{p}: default {def}, draw_effects {dbg}");
-        assert_eq!(def, lit, "{p} draws effect shapes by default");
-        assert!(dbg > def, "{p}: draw_effects adds nothing");
+        let still = def.iter().filter(|s| !s.effect).count();
+        let effects = dbg.iter().filter(|s| s.effect).count();
+        println!(
+            "{p}: {} shapes, {still} still, {effects} effects",
+            def.len()
+        );
+        assert_eq!(still, lit, "{p} draws effect shapes as its own");
+        assert!(effects > 0, "{p}: no effect shape to play");
     }
     for p in [
         "meshes/markers/fireweaponmarker.nif",
         "meshes/markers/impactmarker01.nif",
     ] {
-        assert_eq!(load(p, debug), 0, "{p}");
+        assert_eq!(load(p, debug).len(), 0, "{p}");
     }
     for p in [
         "meshes/clutter/barrel01.nif",
         "meshes/architecture/whiterun/wrcitywalls/wrwallmaingate01ext.nif",
     ] {
-        let n = load(p, ModelOptions::default());
-        assert!(n > 0 && n == load(p, debug), "{p}");
+        let n = load(p, ModelOptions::default()).len();
+        assert!(n > 0 && n == load(p, debug).len(), "{p}");
     }
 }
 
