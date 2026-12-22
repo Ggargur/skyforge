@@ -114,6 +114,14 @@ impl SleepWaitMenu {
         self.set_time(time);
         self.set_hours(1);
         self.menu.set(&format!("{MC}._visible"), true.into());
+        // The movie is kept between openings, its keyboard focus with it:
+        // Tab moves it between the slider and Cancel, where Enter cancels.
+        self.menu.invoke(
+            "Selection.setFocus",
+            &[Value::String(
+                "_level0.SleepWaitMenu_mc.HoursSlider".to_owned(),
+            )],
+        );
         self.menu.take_calls();
     }
 

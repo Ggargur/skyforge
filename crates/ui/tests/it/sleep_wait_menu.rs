@@ -83,6 +83,35 @@ fn the_menu_asks_shows_the_time_and_reports_ok_and_cancel() {
     assert_eq!(text(&mut m, "HoursText.text"), "2");
     press(&mut m, UiKey::Enter);
     assert_eq!(m.take_events(), [SleepWaitEvent::Start(2)]);
+    m.close();
+    // However often it was cancelled, by Tab or by the mouse, Enter starts
+    // the hours when it opens again: the focus is not left on Cancel.
+    for mouse in [false, false, false, true, true] {
+        m.open(false, "8:00 AM, Morndas");
+        settle(&mut m);
+        if mouse {
+            let cancel = "_root.SleepWaitMenu_mc.ButtonRect.CancelMouseButton";
+            assert!(m.menu_mut().click(cancel), "the button");
+            settle(&mut m);
+            // The click is read by the next frame.
+            m.update(Duration::from_millis(33));
+        } else {
+            press(&mut m, UiKey::Tab);
+        }
+        assert_eq!(m.take_events(), [SleepWaitEvent::Cancel], "mouse: {mouse}");
+        m.close();
+        for key in [UiKey::Enter, UiKey::Letter('e')] {
+            m.open(false, "8:00 AM, Morndas");
+            settle(&mut m);
+            press(&mut m, key);
+            assert_eq!(
+                m.take_events(),
+                [SleepWaitEvent::Start(1)],
+                "mouse: {mouse}"
+            );
+            m.close();
+        }
+    }
     let log = m.menu_mut().take_log();
     assert!(!log.iter().any(|l| l.contains("Error")), "{log:?}");
 }

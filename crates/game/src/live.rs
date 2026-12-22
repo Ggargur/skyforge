@@ -635,17 +635,18 @@ pub fn ways_toward(world: &World<'_>, space: SpaceKey, graph: &mut SpaceGraph) -
     d.into_iter().map(|(s, _)| s).collect()
 }
 
-/// How near the player (flat) an actor is not put when time passes.
-const PLAYER_CLEARANCE: f32 = 48.0;
+/// How near another (flat) an actor is not put when time passes.
+const CLEARANCE: f32 = 48.0;
 
-/// `at`, or a point of the spiral around it where the player is not
-/// (`player` is the camera's position, above the feet).
-fn clear_of_player(at: Vec3, player: Vec3, step: f32) -> Vec3 {
-    (0..8)
+/// `at`, or a point of the spiral around it clear of `taken`: the feet of
+/// the player and of the actors already put.
+fn clear_of(at: Vec3, taken: &[Vec3], step: f32) -> Vec3 {
+    (0..32)
         .map(|k| spread_point(at, k, step))
         .find(|p| {
-            (p.z - player.z).abs() > 256.0
-                || p.truncate().distance(player.truncate()) >= PLAYER_CLEARANCE
+            taken.iter().all(|t| {
+                (p.z - t.z).abs() > 256.0 || p.truncate().distance(t.truncate()) >= CLEARANCE
+            })
         })
         .unwrap_or(at)
 }
@@ -836,8 +837,20 @@ impl LiveAi {
         }
     }
 
+    /// `seconds` of play pass at once for the summoned: those whose time is
+    /// up go (the host takes them on its next frame).
+    pub fn pass_summons(&mut self, rt: &Runtime, seconds: f32) {
+        self.driver.combat.age_summons(rt, seconds);
+        for (s, _) in &mut self.restoring {
+            s.left -= seconds;
+        }
+    }
+
     /// Whether an enemy of the player is within `radius` of `feet`: an
-    /// actor that runs and fights it or would attack it on sight.
+    /// actor that runs and fights it or would attack it on sight. A summon
+    /// is judged by its summoner: the player's own is none unless it fights
+    /// the player (UESP "Skyrim:Thrall": one may sleep and wait with a
+    /// thrall).
     pub fn threatened(&self, rt: &Runtime, feet: Vec3, radius: f32) -> bool {
         let me = rt.player();
         self.driver.ai.actors().iter().any(|a| {
@@ -845,7 +858,11 @@ impl LiveAi {
                 && !rt.is_dead(a.reference)
                 && !rt.is_disabled(a.reference)
                 && (rt.combat_target(a.reference) == Some(me)
-                    || rt.attacks_player_on_sight(a.reference))
+                    || match self.driver.combat.summoner(a.reference) {
+                        Some(s) if s == me => false,
+                        Some(s) => rt.combat_target(s) == Some(me) || rt.attacks_player_on_sight(s),
+                        None => rt.attacks_player_on_sight(a.reference),
+                    })
         })
     }
 
@@ -871,6 +888,8 @@ impl LiveAi {
         let mut ids: Vec<GlobalFormId> = self.known.keys().copied().collect();
         ids.sort_unstable();
         let mut moved = 0;
+        // Where the player and those moved stand in the space shown.
+        let mut taken = vec![self.player];
         for id in ids {
             let Some(rt) = h.runtime() else {
                 break;
@@ -915,8 +934,10 @@ impl LiveAi {
                     .is_some_and(|c| self.active.contains_key(&c));
             if stays_in_view || (running.is_some() && space == Some(place.space) && self.interior())
             {
-                let to = if space == self.here {
-                    clear_of_player(place.at, self.player, self.cfg.spread)
+                let to = if Some(place.space) == self.here {
+                    let to = clear_of(place.at, &taken, self.cfg.spread);
+                    taken.push(to);
+                    to
                 } else {
                     place.at
                 };
@@ -930,7 +951,16 @@ impl LiveAi {
                 }
                 continue;
             }
+            // One from another space is not put inside anyone either.
+            let spot = (Some(place.space) == self.here).then(|| {
+                let at = clear_of(place.at, &taken, self.cfg.spread);
+                taken.push(at);
+                at
+            });
             self.move_hidden(world, h, id, place, Some(package), yaw);
+            if let Some(at) = spot {
+                self.nudge(world, h, id, place, at, yaw);
+            }
         }
         self.dirty = true;
         moved
@@ -1710,6 +1740,25 @@ impl LiveAi {
             );
         }
         self.dirty = true;
+    }
+
+    /// Puts `actor`, just moved by [`LiveAi::move_hidden`], at `at` instead.
+    fn nudge(
+        &mut self,
+        world: &World<'_>,
+        host: &mut ScriptHost,
+        actor: GlobalFormId,
+        place: Place,
+        at: Vec3,
+        yaw: f32,
+    ) {
+        let cell = host
+            .runtime_mut()
+            .and_then(|rt| put(world, rt, actor, place.space, at, yaw, place.cell));
+        if let Some(w) = self.away.get_mut(&actor) {
+            w.at = at;
+            w.cell = cell;
+        }
     }
 
     /// Whether the player may see `at` (see [`LiveConfig::near_view`]).

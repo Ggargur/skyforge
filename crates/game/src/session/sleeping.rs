@@ -92,7 +92,11 @@ impl<A: AudioOut> Session<A> {
         if let Some(sc) = self.scripts.as_mut() {
             sc.host.sync_clock(&clock);
             if let Some(rt) = sc.host.runtime_mut() {
-                rt.pass_effects((hours * 3600.0 / scale) as f32);
+                let seconds = (hours * 3600.0 / scale) as f32;
+                rt.pass_effects(seconds);
+                if let Some(ai) = self.ai.as_mut() {
+                    ai.pass_summons(rt, seconds);
+                }
             }
         }
         self.pass_weather(hours as f32);
@@ -197,11 +201,16 @@ impl<A: AudioOut> Session<A> {
             })
         };
         let before = damage(self);
+        // Killed between two hours (a script): no more pass.
+        let down = self.runtime_in_play().is_some_and(|rt| {
+            let me = rt.player();
+            rt.actor_value(me, "Health").is_some_and(|h| h <= 0.0)
+        });
         self.pass_hour(1.0);
         // The margin is for the rounding of the difference.
         let hurt = before.zip(damage(self)).is_some_and(|(a, b)| b > a + 0.01);
         let dangers = self.dangers();
-        let woken = hurt || dangers.taking_damage || dangers.enemies_near;
+        let woken = down || hurt || dangers.taking_damage || dangers.enemies_near;
         if woken {
             let why = if dangers.enemies_near {
                 Refusal::EnemiesNear

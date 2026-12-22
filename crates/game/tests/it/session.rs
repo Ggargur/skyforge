@@ -390,3 +390,19 @@ fn a_fortify_effect_ending_does_not_break_off_a_rest() {
     let rt = r.session.runtime().expect("runtime");
     assert_eq!(rt.actor_value_max(me, "Health"), Some(full));
 }
+
+/// The player's health run out between two hours (a script): no more pass.
+#[test]
+fn a_rest_stops_when_the_players_health_is_gone() {
+    let mut r = boot();
+    r.until("the scripts to start", 60, |s, _| s.runtime().is_some());
+    r.step(&Input::default());
+    r.step(&key(KeyCode::F1));
+    let rt = r.session.runtime_mut().expect("runtime");
+    let me = rt.player();
+    rt.damage_actor_value(me, "Health", 100_000.0);
+    let before = r.session.game_days();
+    r.session.rest(false, 24).expect("may wait");
+    let hours = (r.session.game_days() - before) * 24.0;
+    assert!(hours < 1.5, "{hours} hours");
+}

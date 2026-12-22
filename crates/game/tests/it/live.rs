@@ -704,6 +704,21 @@ fn time_passing_at_once_spares_the_players_spot_and_fights() {
     let at = g.position().expect("placed");
     assert!(at.distance(BAR) >= 48.0, "{at}");
     assert!(at.distance(BAR) < 256.0, "{at}");
+
+    // Nor one coming back from another space.
+    let skip_to = |g: &mut Game, hour: f64| {
+        g.hour = hour;
+        g.ai.skip_time(
+            &g.world,
+            Some(&mut g.host),
+            &GameTime::from_days_since_start(hour / 24.0),
+        )
+    };
+    assert_eq!(skip_to(&mut g, 23.0), 1);
+    assert_eq!(skip_to(&mut g, 24.0 + 9.0), 1);
+    let at = g.position().expect("placed");
+    assert!(at.distance(BAR) >= 48.0, "{at}");
+    assert!(at.distance(BAR) < 256.0, "{at}");
 }
 
 /// A script moves a running actor into another space: she goes there
@@ -1875,4 +1890,57 @@ fn she_dies_far_off_in_the_same_worldspace_it_is_not_seen() {
         g.finish_her();
         assert_eq!(g.bounty(), bounty, "far: {far}");
     }
+}
+
+/// Sleeping and waiting near a summon: the player's own is no enemy unless
+/// it fights the player, another's is one as its summoner is.
+#[test]
+fn a_summon_is_an_enemy_as_its_summoner_is() {
+    let mut a = summoning_game();
+    a.until(|g| g.running());
+    let id = a.made_summon(20.0);
+    let player = a.host.runtime().expect("runtime").player();
+    a.until(|g| g.summoner(id) == Some(player));
+    // As the atronachs are.
+    a.host
+        .runtime_mut()
+        .expect("runtime")
+        .set_actor_value(id, "Aggression", 2.0);
+    let feet = a.ai.driver.ai.actor(id).expect("runs").feet();
+    let threatened = |g: &Game| {
+        g.ai.threatened(g.host.runtime().expect("runtime"), feet, 16.0)
+    };
+    assert!(!threatened(&a), "the player's own");
+    let rt = a.host.runtime_mut().expect("runtime");
+    rt.set_combat_target(id, Some(player));
+    assert!(threatened(&a), "it fights the player");
+    let rt = a.host.runtime_mut().expect("runtime");
+    rt.set_combat_target(id, None);
+
+    // The innkeeper's: none while she is at peace with the player.
+    a.ai.driver.combat.drop_summons();
+    a.ai.driver.combat.summoned(id, gid(ACTOR), 20.0);
+    assert!(!threatened(&a));
+    let rt = a.host.runtime_mut().expect("runtime");
+    rt.set_combat_target(gid(ACTOR), Some(player));
+    assert!(threatened(&a), "its summoner fights the player");
+}
+
+/// Hours passing at once use up a summon's time.
+#[test]
+fn time_passing_at_once_uses_up_a_summons_time() {
+    let mut a = summoning_game();
+    a.until(|g| g.running());
+    let id = a.made_summon(60.0);
+    let player = a.host.runtime().expect("runtime").player();
+    a.until(|g| g.summoner(id) == Some(player));
+    let rt = a.host.runtime().expect("runtime");
+    a.ai.pass_summons(rt, 30.0);
+    assert_eq!(a.summoner(id), Some(player), "time left");
+    let rt = a.host.runtime().expect("runtime");
+    a.ai.pass_summons(rt, 180.0);
+    assert_eq!(a.summoner(id), None);
+    a.frame();
+    a.frame();
+    assert!(a.host.runtime().expect("runtime").base_of(id).is_none());
 }
