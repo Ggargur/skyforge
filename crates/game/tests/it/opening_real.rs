@@ -13,6 +13,9 @@ use sky_game::session::new_game::OPENING_QUEST;
 use sky_game::session::{Input, Pointer, Session, SessionConfig};
 use sky_game::sink::RecordingScene;
 use sky_loadorder::GlobalFormId;
+use sky_papyrus::{ObjRef, Value};
+use sky_runtime::form_handle;
+use sky_runtime::tether::Tether;
 use winit::keyboard::KeyCode;
 
 use crate::common::Headless;
@@ -281,23 +284,77 @@ fn the_carts_follow_the_horses(r: &mut Headless, end: Instant) {
         assert!(gaps.iter().all(|g| g.abs() < 20.0), "{gaps:?}");
         assert!(at(&r.session, cart).distance(origin) < 8.0);
     }
-    // The cart's enable parent is its horse: a disabled horse takes it
-    // out, and it comes back where it was.
-    let (cart, tie) = ties[0];
-    let stood = at(&r.session, cart);
-    let set = |r: &mut Headless, off: bool| {
-        let rt = r.session.runtime_mut().expect("scripts");
-        rt.set_disabled(tie.horse, off);
-        for _ in 0..90 {
+    a_cart_stands_without_its_horse_and_follows_from_where_it_is_put(r, ties[0]);
+}
+
+/// A dead or disabled horse leaves its cart standing (the opening's carts
+/// have their horses as enable parents, so a disabled one takes it out);
+/// a cart a script moves trails on from where it was put.
+fn a_cart_stands_without_its_horse_and_follows_from_where_it_is_put(
+    r: &mut Headless,
+    (cart, tie): (GlobalFormId, Tether),
+) {
+    let at = |r: &Headless, id| {
+        let rt = r.session.runtime().expect("scripts");
+        glam::Vec3::from(rt.position(id).expect("placed"))
+    };
+    let run = |r: &mut Headless, frames: u32| {
+        for _ in 0..frames {
             r.step(&Default::default());
             std::thread::sleep(Duration::from_millis(2));
         }
     };
-    set(r, true);
+    let stood = at(r, cart);
+    r.session
+        .runtime_mut()
+        .expect("scripts")
+        .set_disabled(tie.horse, true);
+    run(r, 90);
     assert_eq!(r.session.cart_pose(cart), None);
-    assert!(at(&r.session, cart).distance(stood) < 1.0);
-    set(r, false);
+    assert!(at(r, cart).distance(stood) < 1.0);
+    r.session
+        .runtime_mut()
+        .expect("scripts")
+        .set_disabled(tie.horse, false);
+    run(r, 90);
     let back = r.session.cart_pose(cart).expect("driven again");
     let apart = back.transform_point3(glam::Vec3::ZERO).distance(stood);
     assert!(apart < 400.0, "{apart}");
+
+    // Put beside its horse, as `CartDriverScript.ResetLocation` puts a
+    // cart elsewhere: it trails from there, not from where it was.
+    let beside = |r: &mut Headless| {
+        let away = at(r, cart) - at(r, tie.horse);
+        let side = glam::vec2(-away.y, away.x).normalize() * away.truncate().length();
+        (away, side)
+    };
+    let (away, side) = beside(r);
+    let rt = r.session.runtime_mut().expect("scripts");
+    let object = |id| ObjRef::new(form_handle(id), "ObjectReference");
+    let args = vec![
+        Value::Object(object(tie.horse)),
+        Value::Float(side.x),
+        Value::Float(side.y),
+        Value::Float(away.z),
+        Value::Bool(false),
+    ];
+    rt.vm_mut().call_method(object(cart), "MoveTo", args);
+    run(r, 20);
+    let pose = r.session.cart_pose(cart).expect("driven on");
+    let from_horse = (pose.transform_point3(glam::Vec3::ZERO) - at(r, tie.horse)).truncate();
+    assert!(
+        from_horse.normalize().dot(side.normalize()) > 0.8,
+        "{from_horse} {side}"
+    );
+
+    // A dead horse pulls nothing.
+    let rt = r.session.runtime_mut().expect("scripts");
+    rt.vm_mut()
+        .call_method(ObjRef::new(form_handle(tie.horse), "Actor"), "Kill", vec![]);
+    run(r, 20);
+    let rt = r.session.runtime().expect("scripts");
+    assert!(rt.is_dead(tie.horse), "the horse lives");
+    let stood = at(r, cart);
+    run(r, 60);
+    assert!(at(r, cart).distance(stood) < 1.0);
 }

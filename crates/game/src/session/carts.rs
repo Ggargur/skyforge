@@ -72,25 +72,27 @@ impl<A: AudioOut> Session<A> {
             };
             let pulls = !rt.is_disabled(tether.horse) && !rt.is_dead(tether.horse);
             let to = [horse.position[0], horse.position[1]];
-            let trail = match tether.trail {
+            let yaw = Quat::from_rotation_z(-at.angle[2]);
+            let axle = |y: f32| {
+                let p = Vec3::from(at.position) + yaw * Vec3::new(0.0, y, 0.0);
+                [p.x, p.y]
+            };
+            let front = axle(rig.bar.y);
+            let trail = match tether.trail.filter(|t| !t.moved(front, &g)) {
                 Some(mut t) => {
                     if pulls && !tether.held {
                         t.advance(to, horse.angle[2], &g);
                     }
                     t
                 }
-                None if pulls => {
-                    let yaw = Quat::from_rotation_z(-at.angle[2]);
-                    let axle = |y: f32| {
-                        let p = Vec3::from(at.position) + yaw * Vec3::new(0.0, y, 0.0);
-                        [p.x, p.y]
-                    };
+                // Just tied, or a script put the cart elsewhere: the horse
+                // takes hold of it where it stands.
+                None if pulls && !tether.held => {
                     let back = axle(rig.bar.y - rig.wheelbase());
-                    Trail::take_hold(to, horse.angle[2], axle(rig.bar.y), back, &g)
+                    Trail::take_hold(to, horse.angle[2], front, back, &g)
                 }
                 None => continue,
             };
-            rt.set_trail(cart, trail);
             let drawn = trail.drawn(&g);
             let (front, back) = (Vec2::from(drawn.front), Vec2::from(drawn.back));
             let top = at.position[2].max(horse.position[2]) + ABOVE;
@@ -112,6 +114,10 @@ impl<A: AudioOut> Session<A> {
                 .drive_cart(cart.0, position, rotation, -steer, drawn.spin)
             {
                 continue;
+            }
+            // Only now is the cart where the trail says.
+            if let Some(rt) = self.scripts.as_mut().and_then(|s| s.host.runtime_mut()) {
+                rt.set_trail(cart, trail);
             }
             let pose = Mat4::from_rotation_translation(rotation, position);
             self.carts.insert(cart, pose);

@@ -51,7 +51,7 @@ impl CartRig {
         let mut pole = None;
         // The depth of `FrontBar` while the walk is under it.
         let mut under = None;
-        for v in nif.walk_with_roots() {
+        for v in nif.walk() {
             if under.is_some_and(|d| v.depth <= d) {
                 under = None;
             }
@@ -59,7 +59,7 @@ impl CartRig {
                 continue;
             };
             let name = av.name().unwrap_or("");
-            let xf = node_affine(&av_root(nif, v.index)?);
+            let xf = node_affine(&v.transform);
             if name == "FrontBar" {
                 under = Some(v.depth);
             }
@@ -181,14 +181,6 @@ impl CartRig {
             Affine3A::IDENTITY
         }
     }
-}
-
-/// The root-space transform of the node at block `i`.
-fn av_root(nif: &Nif, i: u32) -> Option<sky_nif::Transform> {
-    nif.walk()
-        .into_iter()
-        .find(|v| v.index == i)
-        .map(|v| v.transform)
 }
 
 /// The lowest point of a piece (Havok units).

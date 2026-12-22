@@ -31,6 +31,9 @@ pub const MAX_TETHERS: usize = 64;
 const STEP: f32 = 4.0;
 /// A horse that moved further than this at once did not walk there.
 pub const JUMP: f32 = 512.0;
+/// A cart this far from where its trail left it was put there by something
+/// else (a script's `MoveTo`).
+const MOVED: f32 = 64.0;
 
 /// The lengths of a cart, game units (from its mesh).
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -149,6 +152,12 @@ impl Trail {
         self.hitch = horse;
     }
 
+    /// Whether a cart whose front axle is at `front` is not where this
+    /// trail left it: its trail has to start again from there.
+    pub fn moved(&self, front: [f32; 2], g: &CartGeometry) -> bool {
+        length(sub(front, self.drawn(g).front)) > MOVED
+    }
+
     /// The cart as it is drawn: brought up to the horse, past the last
     /// whole step.
     pub fn drawn(&self, g: &CartGeometry) -> Trail {
@@ -203,7 +212,15 @@ pub(crate) fn tether_to_horse(st: &mut State, c: &NativeCall<'_>) -> Result<Valu
         st.tethers.remove(&cart);
         return Ok(Value::None);
     };
-    if horse == cart || st.reference(horse).is_none() {
+    // Nor may the horse be a cart this one pulls, at any remove.
+    let mut up = Some(horse);
+    for _ in 0..=MAX_TETHERS {
+        if up == Some(cart) {
+            break;
+        }
+        up = up.and_then(|h| st.tethers.get(&h)).map(|t| t.horse);
+    }
+    if up == Some(cart) || st.reference(horse).is_none() {
         return Err(format!("{horse:?} cannot pull a cart"));
     }
     if st.tethers.get(&cart).is_some_and(|t| t.horse == horse) {

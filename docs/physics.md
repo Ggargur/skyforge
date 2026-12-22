@@ -115,6 +115,9 @@ its way is moved aside, at most 12 units a frame.
 - A horse that dies or is disabled leaves the cart standing (the opening's
   carts have their horses as enable parents, so those go with them).
 - A horse moved more than 512 units at once takes the cart straight behind it.
+- A tied cart that a script moves trails on from where it was put (more than
+  64 units from where its trail left it).
+- A cart cannot be tied to a horse that it pulls, itself or through others.
 - A cart whose collision is not loaded waits; it follows the horse again when
   it loads. A cart that drives into another exterior cell is unloaded with
   that cell.

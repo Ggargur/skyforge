@@ -31,9 +31,10 @@ pass, and are counted by name.
 **Properties.** A `VMAD` value for a function-backed property runs its setter.
 
 `--new-game` also starts the opening quest, `MQ101`, whose script moves the
-player to where it begins, takes the controls and fades in from black. It runs
-to stage 15: the riders stand by the carts (nothing seats them yet) and the
-horses set out with the carts behind them
+player to where it begins, takes the controls and fades in from black. It
+reaches stage 15 and stays there: the riders stand by the carts (nothing seats
+them yet) and the horses set out with the carts behind them, but the later
+stages wait on triggers that riders and horses do not fire yet
 ([#288](https://github.com/Ggargur/skyforge/issues/288)).
 
 ## Natives
