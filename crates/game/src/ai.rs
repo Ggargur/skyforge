@@ -1239,6 +1239,15 @@ impl AiDriver {
         }
     }
 
+    /// A save loaded ([`crate::combat::Combat::loaded`]). The player's graphs
+    /// outlive the game left behind: a block still up in them (raised at the
+    /// load, or when the player died) comes down, or they would not hear the
+    /// stance again until the next one.
+    pub fn forget_fights(&mut self) {
+        self.combat.loaded();
+        self.player_act(PlayerAct::Block(false));
+    }
+
     /// Advances the player's graph `dt` seconds for the player as in
     /// `frame`: its foot events become footsteps of `footstep_actor`
     /// ([`AiDriver::take_footsteps`]), and its events go to the scripts

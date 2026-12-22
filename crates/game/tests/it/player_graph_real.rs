@@ -8,8 +8,10 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use glam::Vec3;
+use sky_ai::AiConfig;
 use sky_ai::furniture::{MarkerUse, Side};
 use sky_esp::Subrecords;
+use sky_game::ai::AiDriver;
 use sky_game::animation::{Animator, vfs_projects};
 use sky_game::combat::Swing;
 use sky_game::player_graph::{Hands, PlayerAct, PlayerFrame, PlayerGraph};
@@ -872,6 +874,46 @@ fn acts_show_while_sneaking_and_sprinting_in_both_views() {
         }
     }
     assert!(wrong.is_empty(), "{wrong:#?}");
+}
+
+/// A save loaded with the block up (or after dying behind it), whose button
+/// is never let go: the block is down in both views, and sneaking off
+/// crouches.
+#[test]
+#[ignore = "needs SKYRIM_DATA"]
+fn a_load_takes_the_block_down_in_both_views() {
+    let Some((third, v)) = male() else { return };
+    let first = vfs_projects(v)(sky_world::actors::FIRST_PERSON_BEHAVIOR).expect("first person");
+    let mut driver = AiDriver::new(AiConfig::default());
+    driver.set_player_graph(Some(PlayerGraph::new(third)));
+    driver.set_view_graph(Some(PlayerGraph::first_person(first)));
+    let mut f = PlayerFrame {
+        grounded: true,
+        drawn: Some(Hands { right: 1, left: 10 }),
+        ..PlayerFrame::default()
+    };
+    let walk = |d: &mut AiDriver, f: &mut PlayerFrame, speed: f32, seconds: f32| {
+        for _ in 0..(seconds / DT) as usize {
+            f.feet += Vec3::X * speed * DT;
+            f.speed = speed;
+            d.animate_player(f, DT, GlobalFormId::new(0, 7));
+        }
+        [d.player_graph(), d.view_graph()].map(|g| playing(g.expect("a graph")))
+    };
+    walk(&mut driver, &mut f, 0.0, 2.0);
+    driver.player_act(PlayerAct::Block(true));
+    for clips in walk(&mut driver, &mut f, 0.0, 1.0) {
+        assert!(any(&clips, "blockidle"), "{clips:?}");
+    }
+    driver.forget_fights();
+    for clips in walk(&mut driver, &mut f, 0.0, 1.0) {
+        assert!(!any(&clips, "blockidle"), "{clips:?}");
+    }
+    f.sneaking = true;
+    walk(&mut driver, &mut f, 0.0, 1.0);
+    for clips in walk(&mut driver, &mut f, 80.0, 1.0) {
+        assert!(any(&clips, "sneak"), "{clips:?}");
+    }
 }
 
 /// The graph of an NPC that sneaks plays the sneaking clips, standing and
