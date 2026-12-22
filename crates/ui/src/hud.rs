@@ -18,7 +18,8 @@
 //!   `CompassMarkerUndiscovered` (72); what each number does was found by
 //!   setting it and reading the clips it made back. Frame `4 + type` is a
 //!   discovered location's icon and `71 + type` its outline (every frame
-//!   drawn and looked at; 1 and 2 are quest markers).
+//!   drawn and looked at; 1 and 2 are quest markers, [`QUEST_FRAME`] and
+//!   [`QUEST_DOOR_FRAME`]).
 //! - `SetCrosshairTarget(activate, name, showButton, textOnly, favorMode,
 //!   showCrosshair, weight, cost, fieldValue, fieldText)`.
 //! - `SetCrosshairEnabled(flag)`, `ShowMessage(text)` (notifications).
@@ -59,6 +60,11 @@ pub struct CrosshairTarget {
 /// The last map marker type (`TNAM`) the movie has an icon for
 /// (Dragonborn's Castle Karstaag).
 pub const MARKER_TYPES: u8 = 59;
+
+/// The compass frames of a quest target and of the door on the way to one
+/// (the marker clip's `Quest` and `QuestDoor`).
+pub const QUEST_FRAME: u16 = 1;
+pub const QUEST_DOOR_FRAME: u16 = 2;
 
 /// The compass frame of a marker of `kind` (`TNAM`): its icon when
 /// `found`, else its outline; None for a type without one.

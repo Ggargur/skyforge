@@ -71,9 +71,8 @@ fn a_new_game_reaches_stage_15_of_the_opening_by_itself() {
         assert!(seen.contains(&stage), "stage {stage} missing: {seen:?}");
     }
     // Stage 12's script waits for the carts' 3D, then ties them to the
-    // horses: it got past the wait (the native itself is not bound yet).
-    let tether = "ObjectReference.TetherToHorse";
-    while !log.summary().unbound_natives.contains_key(tether) {
+    // horses.
+    while r.session.runtime().is_none_or(|rt| rt.tethers().len() < 2) {
         assert!(Instant::now() < end, "still waiting for the carts");
         let fade = r.step(&Default::default()).fade;
         assert!(fade <= black, "{black} then {fade}");

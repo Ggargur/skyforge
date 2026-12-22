@@ -1,6 +1,7 @@
 //! Which cell a reference is placed in, and what kind of cell that is.
 
-use std::sync::OnceLock;
+use std::collections::HashMap;
+use std::sync::{Arc, Mutex, OnceLock};
 
 use sky_loadorder::GlobalFormId;
 
@@ -24,11 +25,16 @@ pub enum CellSpace {
 /// Child-group byte ranges `(start, end, cell)` of one plugin, sorted.
 type PluginSpans = Vec<(u32, u32, GlobalFormId)>;
 
+/// The load doors of a space, each with the door it leads to.
+type Doors = Arc<Vec<(GlobalFormId, GlobalFormId)>>;
+
 /// Lookup tables built on first use.
 #[derive(Debug, Default)]
 pub(crate) struct Lookups {
     spans: OnceLock<Vec<PluginSpans>>,
     spaces: OnceLock<IdMap<CellSpace>>,
+    /// Each space's load doors, as read ([`World::door_ways`]).
+    pub(crate) doors: Mutex<HashMap<GlobalFormId, Doors>>,
 }
 
 /// Record header flag of a deleted record.

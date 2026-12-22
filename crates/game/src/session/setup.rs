@@ -35,10 +35,10 @@ pub struct Gifts {
 }
 
 impl<A: AudioOut> Session<A> {
-    /// Whether the menus are up (not before the window has the GPU for
-    /// them, never with `--no-ui`).
+    /// Whether the menus are all loaded (not before the window has the GPU
+    /// for them, never with `--no-ui`).
     pub fn has_menus(&self) -> bool {
-        self.ui.is_some()
+        self.ui.as_ref().is_some_and(sky_ui::UiLayer::complete)
     }
 
     /// Puts `gifts` in the player's hands, once the scripts and the AI
@@ -258,7 +258,7 @@ impl<A: AudioOut> Session<A> {
             Option<&mut sky_ui::UiLayer>,
         ) -> R,
     ) -> Option<R> {
-        if self.ui.is_none() && self.ui_config.on {
+        if !self.has_menus() && self.ui_config.on {
             return None;
         }
         let rt = self.scripts.as_mut()?.host.runtime_mut()?;

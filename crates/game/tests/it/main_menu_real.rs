@@ -9,10 +9,10 @@ use sky_game::audio::fake::FakeAudio;
 use sky_game::boot::GameLog;
 use sky_game::exterior::open_worldspace_from;
 use sky_game::load::Sources;
-use sky_game::main_menu::{Choice, MainMenuScreen, open};
+use sky_game::main_menu::{Choice, MainMenuScreen, mount, open};
 use sky_game::session::{Input, Session, SessionConfig, UiConfig};
 use sky_game::sink::{NoRender, RecordingScene};
-use sky_ui::UiKey;
+use sky_ui::{UiKey, UiLayer};
 use sky_world::World;
 use winit::keyboard::KeyCode;
 
@@ -33,7 +33,7 @@ fn ui_config() -> UiConfig {
 fn screen(dir: &Path) -> MainMenuScreen<FakeAudio> {
     let audio: sky_game::session::AudioStart<FakeAudio> = Box::new(|_| FakeAudio::default());
     let mut s = open(
-        &sources(),
+        mount(&sources()).expect("mount"),
         &ui_config(),
         dir.to_path_buf(),
         None,
@@ -227,4 +227,88 @@ fn the_keys_still_work_after_a_question_is_declined_and_a_held_one_answers_nothi
     tap(&mut s, UiKey::Up);
     tap(&mut s, UiKey::Enter);
     assert!(s.waiting(), "New is chosen");
+}
+
+/// The game's `loadingmenu.swf` through [`UiLayer`]: it takes the tip and
+/// the level, and the other menus load behind it one at a time.
+#[test]
+#[ignore = "needs the game (SKYRIM_DATA)"]
+fn the_loading_screen_shows_its_tip_while_the_other_menus_load() {
+    let (vfs, _) = mount(&sources()).expect("mount");
+    let assets = sky_ui::UiAssets::from_vfs(vfs);
+    let mut ui = UiLayer::stepped(assets, None, (1280, 720), Default::default());
+    let screen = ui.loading().expect("the movie loads");
+    screen.open();
+    screen.set("Alchemists can be found in most cities.", Some((5, 0.5)));
+    screen.update(Duration::from_secs(1));
+    assert_eq!(
+        screen.shown_text(),
+        "Alchemists can be found in most cities."
+    );
+    let mut steps = 1;
+    while !ui.load_next() {
+        steps += 1;
+    }
+    assert!(ui.complete() && ui.loading_open() && ui.hud().is_some());
+    assert!(steps > 10, "{steps}");
+    ui.loading().expect("menu").close();
+    assert!(!ui.loading_open());
+}
+
+/// A new game over the game's data: the screen comes while it waits, with a
+/// tip once the scripts are up.
+#[test]
+#[ignore = "needs the game (SKYRIM_DATA)"]
+fn a_long_wait_over_the_game_has_a_tip_of_its_records() {
+    let dir = tempfile::tempdir().expect("dir");
+    let mut game = session(dir.path());
+    let (vfs, _) = mount(&sources()).expect("mount");
+    let assets = sky_ui::UiAssets::from_vfs(vfs);
+    let ui = UiLayer::stepped(assets, None, (1280, 720), Default::default());
+    game.0.set_ui(ui);
+    until(&mut game, "the tip", |s| {
+        s.loading_tip().is_some_and(|t| !t.is_empty())
+    });
+    assert!(game.0.loading_screen_up());
+    let world = game.0.world().clone();
+    let (vfs, _) = mount(&sources()).expect("mount");
+    let names = sky_game::names::Names::load(&world, &vfs, "english").0;
+    let screens = sky_runtime::load_screens::load_screens(&world);
+    let without: Vec<_> = screens
+        .iter()
+        .filter(|s| names.loading_tip(&world, s.id).is_none())
+        .collect();
+    assert!(screens.len() > 300 && without.is_empty(), "{without:?}");
+    let tip = game.0.loading_tip().expect("tip").to_owned();
+    let ui = game.0.ui_mut().expect("ui");
+    assert_eq!(ui.loading().expect("menu").shown_text(), tip);
+}
+
+/// A fast travel within the worldspace moves the camera at once: the
+/// picture is black until the ground there is loaded.
+#[test]
+#[ignore = "needs the game (SKYRIM_DATA)"]
+fn a_far_arrival_is_black_until_its_ground_is_there() {
+    let dir = tempfile::tempdir().expect("dir");
+    let mut game = session(dir.path());
+    until(&mut game, "the scripts", |s| s.runtime().is_some());
+    let from = game.0.camera().position;
+    // A map marker far from where the session starts.
+    game.0
+        .fast_travel_when_ready(sky_loadorder::GlobalFormId(0x000F_5EB1));
+    let end = Instant::now() + Duration::from_secs(120);
+    let mut black = false;
+    loop {
+        let view = game
+            .0
+            .step(DT, &Input::default(), &mut game.1, &mut NoRender);
+        if black && view.fade == 0.0 {
+            break;
+        }
+        black |= view.fade >= 1.0;
+        assert!(Instant::now() < end, "no far arrival, black: {black}");
+        std::thread::sleep(Duration::from_millis(2));
+    }
+    assert!((game.0.camera().position - from).truncate().length() > 20_000.0);
+    assert_eq!(game.0.fast_travels().0, 1);
 }

@@ -670,6 +670,8 @@ struct Launch {
 /// The main menu, and the world being read behind it.
 struct FrontEnd {
     screen: Option<MainMenuScreen<Engine>>,
+    /// The archives being mounted for the screen.
+    mounting: Receiver<Result<sky_game::main_menu::Mounted>>,
     loading: Option<Receiver<Result<ExteriorSetup>>>,
     setup: Option<ExteriorSetup>,
     since: Instant,
@@ -680,12 +682,24 @@ impl FrontEnd {
     fn new(launch: &Launch) -> FrontEnd {
         let (tx, rx) = std::sync::mpsc::channel();
         let sources = (launch.sources)();
+        let (mount_tx, mounting) = std::sync::mpsc::channel();
+        match (launch.sources)() {
+            Ok(s) => {
+                std::thread::spawn(move || {
+                    let _ = mount_tx.send(sky_game::main_menu::mount(&s));
+                });
+            }
+            Err(e) => {
+                let _ = mount_tx.send(Err(e));
+            }
+        }
         std::thread::spawn(move || {
             // Where `--new-game` opens too: a load goes on from there.
             let _ = tx.send(sources.and_then(|s| open_worldspace_from(&s, "Tamriel", (0, 0))));
         });
         FrontEnd {
             screen: None,
+            mounting,
             loading: Some(rx),
             setup: None,
             since: Instant::now(),
@@ -1077,7 +1091,7 @@ impl App {
             let g = &gfx.gpu;
             let gpu = UiGpu::new(&g.instance, &g.adapter, &g.device, &g.queue);
             let size = (gfx.config.width, gfx.config.height);
-            s.start_ui(UiTarget {
+            s.step_ui(UiTarget {
                 gpu,
                 format: gfx.view_format,
                 size,
@@ -1113,6 +1127,11 @@ impl App {
         if m.screen.is_some() {
             return Ok(());
         }
+        let mounted = match m.mounting.try_recv() {
+            Ok(r) => r?,
+            Err(std::sync::mpsc::TryRecvError::Empty) => return Ok(()),
+            Err(_) => bail!("the archive mounting thread died"),
+        };
         let config = (self.launch.config)(self.started)?;
         let g = &gfx.gpu;
         let target = UiTarget {
@@ -1121,7 +1140,7 @@ impl App {
             size: (gfx.config.width, gfx.config.height),
         };
         m.screen = Some(sky_game::main_menu::open(
-            &(self.launch.sources)()?,
+            mounted,
             &config.ui,
             self.launch.save_dir.clone(),
             Some(target),

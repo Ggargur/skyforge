@@ -40,6 +40,7 @@ mod input;
 mod items;
 mod jail;
 mod journal;
+mod loading;
 mod markers;
 pub mod new_game;
 mod saving;
@@ -534,6 +535,7 @@ pub struct Session<A: AudioOut> {
     lod: LodView,
     /// The world map.
     map: world_map::MapState,
+    quest_markers: crate::quest_targets::QuestMarkers,
 
     // Sound.
     audio: Option<GameAudio<A>>,
@@ -589,6 +591,8 @@ pub struct Session<A: AudioOut> {
     /// it; the picture is black until it is in.
     menu_load: Option<PathBuf>,
     covered: bool,
+    /// The loading screen.
+    loading: loading::Loading,
     /// "Main Menu" was chosen in the journal.
     main_menu_asked: bool,
     /// The controls of the last frame, to see one taken.
@@ -719,6 +723,7 @@ impl<A: AudioOut> Session<A> {
             None => first.instances = instances,
         }
         s.start_names();
+        s.start_load_screens();
         s.start_audio();
         first.water_plane = water;
         first.mesh_water = mesh_water.filter(|_| s.nif_water);
@@ -774,6 +779,7 @@ impl<A: AudioOut> Session<A> {
         // The sky is read on a worker and shows once ready.
         s.want_sky(setup.worldspace, weather);
         s.start_names();
+        s.start_load_screens();
         s.first = Some(FirstFrame {
             instances: Vec::new(),
             water_plane: None,
@@ -904,6 +910,7 @@ impl<A: AudioOut> Session<A> {
             player_body: PlayerBodyView::default(),
             names: None,
             marker_rules,
+            quest_markers: Default::default(),
             discovered_text: None,
             pending_names: None,
             prompt: None,
@@ -960,6 +967,7 @@ impl<A: AudioOut> Session<A> {
             opening_wanted: false,
             menu_load: None,
             covered: false,
+            loading: Default::default(),
             main_menu_asked: false,
             had_controls: Default::default(),
             bed_activation: None,
@@ -1031,7 +1039,7 @@ impl<A: AudioOut> Session<A> {
     /// Whether the world stands still: a menu that pauses is up
     /// ([`sky_ui::UiLayer::pauses_game`]), or the host said so.
     pub fn world_paused(&self) -> bool {
-        self.paused_by_host || self.ui.as_ref().is_some_and(UiLayer::pauses_game)
+        self.paused_by_host || self.loading.up || self.ui.as_ref().is_some_and(UiLayer::pauses_game)
     }
 
     /// Stops the world as a menu does, for a menu the host draws itself
@@ -1185,15 +1193,18 @@ impl<A: AudioOut> Session<A> {
         if std::mem::take(&mut self.reload_after_death) {
             self.load_last_save();
         }
-        self.update_audio(dt, world_dt);
+        if !self.loading.up {
+            self.update_audio(dt, world_dt);
+        }
         self.go(scene);
         self.scripted_travel(scene);
         self.poll_saves(scene);
+        self.update_loading(dt, scene);
         if self.tick_times.len() == TICK_TIMES {
             self.tick_times.pop_front();
         }
         self.tick_times.push_back(work.elapsed());
-        let fade = if self.covered {
+        let fade = if self.covered || self.loading.up || self.loading.settling.is_some() {
             1.0
         } else {
             self.travel

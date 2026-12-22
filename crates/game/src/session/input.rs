@@ -156,6 +156,16 @@ impl<A: AudioOut> Session<A> {
     /// Takes the frame's input: what the keys, the mouse and the acts ask
     /// of the systems below, which run later in the frame.
     pub(super) fn apply_input(&mut self, input: &Input) {
+        // Under the loading screen nothing is done; what is let go is.
+        if self.loading.up {
+            for k in input.keys.iter().filter(|k| !k.pressed) {
+                self.key(*k);
+            }
+            if input.pointer.contains(&Pointer::FocusLost) {
+                self.pointer(Pointer::FocusLost);
+            }
+            return;
+        }
         for p in &input.pointer {
             self.pointer(*p);
         }
