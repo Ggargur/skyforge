@@ -1195,7 +1195,7 @@ impl Renderer {
                 color_format,
                 key,
                 "vs_skinned",
-                "fs_main",
+                "fs_skinned",
                 &buffers,
             )
         })
@@ -1733,7 +1733,7 @@ impl Renderer {
                 self.space,
             );
             if let Some(z) = surface {
-                frame = frame.under_water(z);
+                frame = frame.under_water(z).uncovered();
             }
             self.queue
                 .write_buffer(&self.view_model_buffer, 0, bytemuck::bytes_of(&frame));

@@ -367,10 +367,11 @@ fn from_below(cos_water: f32) -> f32 {
 
 // The share of light from `world` that reaches an eye under water through
 // the surface: 1 under it, else what `from_below` does not mirror, for a
-// level surface (the blended surfaces and effects above the water are drawn
-// after it and are not in the copy it refracts).
+// level surface (the static blended surfaces and the effects above the
+// water are drawn after it and are not in the copy it refracts). 1 also for
+// the view model (counts.w 2), which nothing of the world covers.
 fn through_surface(world: vec3<f32>) -> f32 {
-    if frame.counts.w == 0u || world.z <= frame.fog_params.w {
+    if frame.counts.w != 1u || world.z <= frame.fog_params.w {
         return 1.0;
     }
     let to = world - frame.eye.xyz;
@@ -456,20 +457,30 @@ fn fs_main(in: VsOut, @builtin(front_facing) front: bool) -> @location(0) vec4<f
     return seen_through_surface(shade_fragment(in, front), in.world);
 }
 
+// The skinned shapes are drawn before the water, blended ones (hair, beards,
+// brows) included: they are in the copy it refracts, which mirrors them once.
+@fragment
+fn fs_skinned(in: VsOut, @builtin(front_facing) front: bool) -> @location(0) vec4<f32> {
+    return shade_fragment(in, front);
+}
+
 // A blended fragment above the water, for an eye under it, shows only
-// through the surface. A multiplying one has no opacity to lower: it goes
-// where the surface mirrors most of the light (TODO(unverified): how the
-// original draws effects above the water from below).
+// through the surface. A multiplying one has no opacity to lower: it fades
+// toward white, which leaves what is behind as it is for Zero/SrcColor (the
+// multiplying pair of the game's NIFs) and DstColor/Zero (TODO(unverified):
+// how the original draws effects above the water from below).
 fn seen_through_surface(c: vec4<f32>, world: vec3<f32>) -> vec4<f32> {
     if !has(BLENDED) {
         return c;
     }
     let t = through_surface(world);
     if has(MODULATE) {
-        if t < 0.5 {
+        // Other pairs (mods) have another neutral colour: none at all
+        // past the critical angle.
+        if t <= 0.0 {
             discard;
         }
-        return c;
+        return vec4<f32>(mix(vec3<f32>(1.0), c.rgb, t), c.a);
     }
     // Blends that read the colour and not the alpha (mat.parallax.w).
     if mat.parallax.w > 0.5 {

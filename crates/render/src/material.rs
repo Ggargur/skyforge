@@ -155,8 +155,9 @@ pub struct AlphaBlend {
 }
 
 impl AlphaBlend {
-    /// The result is a product with what is behind: the alpha or the
-    /// colour alone cannot make the surface vanish.
+    /// The result is a product with what is behind: lowering the alpha
+    /// does not make the surface vanish (its colour has to go to the
+    /// pair's neutral one, white for Zero/SrcColor).
     pub fn multiplies(self) -> bool {
         use BlendFactor::*;
         matches!(self.src, DstColor | OneMinusDstColor) || self.dst == SrcColor

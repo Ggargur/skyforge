@@ -300,12 +300,14 @@ surfaces under the water are hidden by it: the refraction reads the opaque
 scene only. With the eye under the water the depth write skips the surface
 seen from below, so what lies above it (fire, rain, glass) stays in front
 of it in depth; how much of it shows is decided in its own shader (#281).
-Everything blended above the surface's height, and the precipitation, keeps
-only the share the surface does not mirror (`through_surface` in
-`shader.wgsl`, the `from_below` of a level surface): all of it straight up,
-none past the critical angle. A multiplying blend has no opacity to lower
-and is left out where the share is below a half. Not refracted through the
-surface: TODO.
+The static blended surfaces, effects and particles above the surface's
+height, and the precipitation, keep only the share the surface does not
+mirror (`through_surface` in `shader.wgsl`, the `from_below` of a level
+surface): all of it straight up, none past the critical angle. A multiplying
+blend has no opacity to lower and fades toward white instead. Blended
+skinned shapes (hair, beards) are drawn before the water, so its copy has
+them and they are mirrored once; the view model is not mirrored at all.
+Not refracted through the surface: TODO.
 
 Whether the water is seen from below is decided per pixel by the surface
 normal (turned to face up): the eye behind the surface's plane there. The

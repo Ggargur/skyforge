@@ -370,9 +370,9 @@ fn effect_and_marker_shapes_are_filtered() {
         ("meshes/effects/ambient/fxglowfillrndlitmid.nif", 0),
         ("meshes/effects/fxcreekflatlong01.nif", 3),
     ] {
-        let (def, dbg) = (load(p, ModelOptions::default()), load(p, debug));
+        let def = load(p, ModelOptions::default());
         let still = def.iter().filter(|s| !s.effect).count();
-        let effects = dbg.iter().filter(|s| s.effect).count();
+        let effects = def.iter().filter(|s| s.effect).count();
         println!(
             "{p}: {} shapes, {still} still, {effects} effects",
             def.len()
