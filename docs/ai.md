@@ -168,6 +168,9 @@ machine would resume in its exit state.
 - An actor that sinks 128 units under its navmesh is put back.
 - A path corner counts as reached within 24 units across and 64 units in
   height, so a corner on the floor above is not skipped from below.
+- A path can end short of its goal (one off the navmesh). At its end the
+  actor stands until the stuck rule gives up; it used to step over the
+  point and back, walking on the spot (issue #346).
 
 **Stairs.** The capsule's autostep fails on steep stairs at walking speed
 (the Bannered Mare's are 21 units high per 16 deep). When a walker is
