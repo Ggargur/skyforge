@@ -1,5 +1,5 @@
 //! Integration tests against real game data. Run with:
-//! `SKYRIM_DATA=/path/to/Data cargo test --release -p sky-esp -- --ignored --nocapture`
+//! `SKYRIM_DATA=/path/to/Data cargo test -p sky-esp -- --ignored --nocapture`
 
 use std::path::PathBuf;
 use std::time::Instant;

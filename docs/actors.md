@@ -527,14 +527,14 @@ On the vanilla data:
 ## Tests
 
 ```sh
-cargo test -p sky-game --release --test actors_real -- --ignored --nocapture
-cargo test -p sky-game --release --test faces_real -- --ignored --nocapture
-cargo test -p sky-game --release --test animation_real -- --ignored --nocapture
-cargo test -p sky-game --release --test creatures_real -- --ignored --nocapture
-cargo test -p sky-game --release --test flight_real -- --ignored --nocapture
-cargo test -p sky-game --release --test locomotion_real -- --ignored --nocapture
-cargo test -p sky-hkx --release --test real_data -- --ignored --nocapture
-cargo test -p sky-hkx --release --test behavior_real -- --ignored --nocapture
+cargo test -p sky-game --test it actors_real:: -- --ignored --nocapture
+cargo test -p sky-game --test it faces_real:: -- --ignored --nocapture
+cargo test -p sky-game --test it animation_real:: -- --ignored --nocapture
+cargo test -p sky-game --test it creatures_real:: -- --ignored --nocapture
+cargo test -p sky-game --test it flight_real:: -- --ignored --nocapture
+cargo test -p sky-game --test it locomotion_real:: -- --ignored --nocapture
+cargo test -p sky-hkx --test it real_data:: -- --ignored --nocapture
+cargo test -p sky-hkx --test it behavior_real:: -- --ignored --nocapture
 ```
 
 Unverified choices are listed in the docs of `sky_world::actors`,

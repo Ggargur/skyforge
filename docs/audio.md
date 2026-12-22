@@ -129,6 +129,6 @@ alternates, one-shots on sound markers, the boss music type
 ## Tests
 
 ```sh
-cargo test -p sky-audio --release --test real_data -- --ignored --nocapture
-cargo test -p sky-game --release --test audio_real -- --ignored --nocapture
+cargo test -p sky-audio --test it real_data:: -- --ignored --nocapture
+cargo test -p sky-game --test it audio_real:: -- --ignored --nocapture
 ```

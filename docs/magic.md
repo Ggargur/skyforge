@@ -466,19 +466,19 @@ spell and comes on with its dagger; the game side of a frame stays at
 
 ```sh
 cargo test -p sky-records magic
-cargo test -p sky-runtime --test magic
+cargo test -p sky-runtime --test it magic::
 cargo test -p sky-save
-cargo test -p sky-game --test magic
-cargo test -p sky-game --test live summon
-cargo test -p sky-runtime --test shouts
-cargo test -p sky-runtime --test perks dual
-cargo test -p sky-runtime --test ragdoll
-cargo test -p sky-game --test live thrown_down
-cargo test -p sky-records --release --test magic_data -- --ignored --nocapture
-cargo test -p sky-records --release --test shout_data -- --ignored --nocapture
-cargo test -p sky-runtime --release --test magic_real -- --ignored --nocapture
-cargo test -p sky-game --release --test combat_real cast_firebolt -- --ignored --nocapture
-cargo test -p sky-game --release --test combat_real unrelenting_force -- --ignored --nocapture
+cargo test -p sky-game --test it magic::
+cargo test -p sky-game --test it summon
+cargo test -p sky-runtime --test it shouts::
+cargo test -p sky-runtime --test it dual
+cargo test -p sky-runtime --test it ragdoll::
+cargo test -p sky-game --test it thrown_down
+cargo test -p sky-records --test it magic_data:: -- --ignored --nocapture
+cargo test -p sky-records --test it shout_data:: -- --ignored --nocapture
+cargo test -p sky-runtime --test it magic_real:: -- --ignored --nocapture
+cargo test -p sky-game --test it cast_firebolt -- --ignored --nocapture
+cargo test -p sky-game --test it unrelenting_force -- --ignored --nocapture
 ```
 
 The last five need `SKYRIM_DATA`.

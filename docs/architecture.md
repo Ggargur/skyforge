@@ -90,7 +90,7 @@ SceneSink, &mut dyn RenderSink)` runs one frame and returns a `FrameView`
 (camera, lighting, fade, prompt) for the caller to draw. The viewer binary
 keeps the window, the `Scene`, the GPU and drawing, and lends the scene to
 the session each frame; a test lends a `RecordingScene` and drives the same
-step (`crates/game/tests/session.rs`). A session exists once a world, a VFS
+step (`crates/game/tests/it/session.rs`). A session exists once a world, a VFS
 and a script host are ready; until then the viewer only waits for the setup
 worker.
 

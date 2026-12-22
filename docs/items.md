@@ -32,6 +32,7 @@ end of this page.
 | `--barter-with <ID>` | Open the barter menu with a vendor once the menus are up |
 | E on a book | Read it where it lies |
 | Left, Right (A, D) (reading) | Turn the pages |
+| M1, M2 (reading) | Turn the pages back, forward |
 | E (reading) | Take the book (or steal it) |
 | Tab, Escape (reading) | Close the book |
 | `--read <ID>` | Read a book (a `BOOK`, given if the player has none) from the inventory once the menus are up |
@@ -375,7 +376,19 @@ behavior project (`book01project.hkx`, `note01.hkx`), placed before the eye
 and lit by a reading light. It opens with `bookopen` and plays
 `bookpagef`/`bookpageb` on each turn. Its page shapes are drawn with page
 textures made from the paper (`LargeBookPaper01.dds`, `LargeNote01.dds`)
-with the menu's page laid over it.
+with the menu's page laid over it. The shapes are skinned to different
+bones, so each has its own texture: `Base Page1` (the cover's page, left,
+it does not move while pages turn), `Base Page2` and `Base Page3` (the
+front and back of the turning leaf, `Book TurnPage1`…`10`) and `Base
+Page4` (the right page under the leaf). At rest they show the spread the
+book is open at. While a leaf turns forward the cover's page and the
+leaf's front show the spread turned from and the leaf's back and the page
+under the right the new one, so the leaf carries its own page away and
+brings the next; turning back is the other way about
+(`sky_game::books::slot_faces`; the old spread is kept from the last time
+the menu's pages were drawn, and the textures are made again when the turn
+has played). TODO(unverified): which shape lies where is read from the
+bones in `book02.nif` and the poses seen in the viewer.
 
 ## Saves
 
@@ -399,9 +412,8 @@ skipped).
 - Crafting menu follow-ups (#173): naming an enchanted item, the power
   slider, the 3D preview, confirmations, and recharging from the inventory
   ([Crafting](crafting.md)).
-- Book follow-ups: the pictures some books show (`<img>`, which Ruffle
-  does not lay out), mouse buttons for turning pages, and the page shapes
-  showing the turning page's own text during a turn (#164).
+- Book follow-ups: pictures in the middle of a wrapped paragraph and
+  centred ones, the book texts Ruffle's HTML parser drops (#164).
 - Torches and scrolls from the menu.
 - Favourites are not saved: a load forgets them.
 - A picked-up reference goes back into the world only when that single
@@ -440,11 +452,11 @@ skipped).
 ## Tests
 
 ```sh
-cargo test -p sky-runtime --test items
+cargo test -p sky-runtime --test it items::
 cargo test -p sky-world items
-SKYRIM_DATA="<Skyrim>/Data" cargo test -p sky-runtime --release --test items_real -- --ignored --nocapture
-SKYRIM_DATA="<Skyrim>/Data" cargo test -p sky-ui --release --test item_menus -- --ignored --nocapture
-SKYRIM_DATA="<Skyrim>/Data" cargo test -p sky-game --release --test books_real -- --ignored --nocapture
+SKYRIM_DATA="<Skyrim>/Data" cargo test -p sky-runtime --test it items_real:: -- --ignored --nocapture
+SKYRIM_DATA="<Skyrim>/Data" cargo test -p sky-ui --test it item_menus:: -- --ignored --nocapture
+SKYRIM_DATA="<Skyrim>/Data" cargo test -p sky-game --test it books_real:: -- --ignored --nocapture
 ```
 
 The real-data tests roll the Embershard Mine boss chest (the same in one game,

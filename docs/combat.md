@@ -67,7 +67,7 @@ itself, where they happen.
 The viewer applies the outcome in this order: sprays, sounds and blood of
 `landed` and the corpse pushes, the sprays flying, those of `swung`, the
 viewer's acts, the camera moves. A guard's `talk` is read by the dialogue
-the next frame. `tests/player_turn.rs` runs the turn headlessly (no game data,
+the next frame. `tests/it/player_turn.rs` runs the turn headlessly (no game data,
 no scene): the death sequence, a witnessed assault with its notice, a guard's
 arrest request, the bow tap.
 
@@ -610,9 +610,9 @@ its arrows 0.002 ms. Game settings are read once, never in a frame.
 ## Tests
 
 ```sh
-cargo test -p sky-game --test combat
-cargo test -p sky-game --test player_turn
-cargo test -p sky-game --release --test combat_real -- --ignored --nocapture
+cargo test -p sky-game --test it combat::
+cargo test -p sky-game --test it player_turn::
+cargo test -p sky-game --test it combat_real:: -- --ignored --nocapture
 ```
 
 The first two run fights and the player's turn in a synthetic world. The
