@@ -4220,6 +4220,8 @@ impl Combat {
 
     /// Whether `id`, now fighting the player, does so to help one the
     /// player attacked first (its own `Aggression` would not).
+    /// TODO(unverified): that the original counts such a helper as
+    /// attacked first; no public page was found to say.
     fn joins_the_victim(
         rt: &mut Runtime,
         id: GlobalFormId,
