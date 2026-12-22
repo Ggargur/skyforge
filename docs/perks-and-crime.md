@@ -266,7 +266,9 @@ Conditions: `HasPerk`, `IsSneaking`, `IsBlocking`, `GetDetected`, `IsGuard`
 (#120), `GetCrimeGold` and its violent and non-violent forms, `IsTrespassing`,
 `GetAlarmed`, `CanPayCrimeGold`, `GetIsCrimeFaction`, and the item checks
 that perks use (`IsWeaponSkillType`, `HasKeyword` on the weapon,
-`WornHasKeyword`, `EPMagic_SpellHasKeyword`, `EPMagic_SpellHasSkill`).
+`WornHasKeyword`, `WornApparelHasKeywordCount` (the armor, clothing and
+jewelry worn with the keyword, as the Thieves Guild and Dark Brotherhood full
+sets count them), `EPMagic_SpellHasKeyword`, `EPMagic_SpellHasSkill`).
 
 The `<CrimeGold>` tag in a topic's text is replaced by the bounty.
 

@@ -274,6 +274,10 @@ pub trait Queries {
     fn worn_has_keyword(&mut self, actor: GlobalFormId, keyword: GlobalFormId) -> bool {
         false
     }
+    /// How many pieces of apparel the actor wears with the keyword.
+    fn worn_apparel_keyword_count(&mut self, actor: GlobalFormId, keyword: GlobalFormId) -> u32 {
+        0
+    }
     fn has_magic_effect(&mut self, actor: GlobalFormId, effect: GlobalFormId) -> bool {
         false
     }
@@ -502,7 +506,8 @@ pub const IMPLEMENTED: &[u16] = &[
     249, 255, 263, 264, 266, 277, 286, 289, 300, 310, 313, 314, 354, 359, 360, 365, 372, 375, 376,
     402, 403, 426, 430, 448, 453, 459, 497, 499, 500, 501, 543, 560, 561, 562, 563, 565, 566, 567,
     569, 574, 579, 580, 584, 590, 597, 605, 606, 610, 613, 614, 627, 629, 630, 631, 638, 640, 641,
-    654, 655, 659, 660, 674, 675, 678, 682, 693, 696, 697, 700, 701, 703, 707, 713, 720, 721, 724,
+    654, 655, 659, 660, 674, 675, 678, 682, 693, 696, 697, 700, 701, 703, 707, 713, 720, 721, 722,
+    724,
 ];
 
 /// Evaluates condition lists and counts the functions it does not know.
@@ -878,6 +883,10 @@ fn function(
         }
         682 => match form(p1) {
             Some(k) => on_ref(q, &|q, s| b(q.worn_has_keyword(s, k))),
+            None => 0.0,
+        },
+        722 => match form(p1) {
+            Some(k) => on_ref(q, &|q, s| q.worn_apparel_keyword_count(s, k) as f32),
             None => 0.0,
         },
         214 => match form(p1) {

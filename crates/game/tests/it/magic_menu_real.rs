@@ -54,6 +54,15 @@ fn a_new_characters_magic_is_listed_and_equipped_from_the_games_records() {
     );
     rt.start_new_game().expect("startup");
     let me = rt.player();
+    // The abilities are on from the start, before any menu: the Nord's
+    // resistance to frost, and no armor from the Guild sets worn by nobody
+    // (`WornApparelHasKeywordCount == 4`).
+    assert_eq!(rt.actor_value(me, "FrostResist"), Some(50.0));
+    assert_eq!(rt.actor_value(me, "DamageResist"), Some(0.0));
+    let snap = rt.snapshot();
+    rt.restore(&snap);
+    assert_eq!(rt.actor_value(me, "FrostResist"), Some(50.0), "once");
+    assert_eq!(rt.actor_value(me, "DamageResist"), Some(0.0));
     let texts = MagicTexts::read(&world, Some(&names));
     eprintln!("{texts:?}");
     assert!(!texts.cant_equip.is_empty() && !texts.no_soul.is_empty());

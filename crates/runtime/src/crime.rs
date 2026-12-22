@@ -1526,6 +1526,21 @@ impl State {
         worn.into_iter()
             .any(|item| self.keywords(item).contains(&keyword))
     }
+
+    /// `WornApparelHasKeywordCount`: the armor pieces worn (clothing and
+    /// jewelry are armor records too) with `keyword`.
+    pub(crate) fn worn_apparel_keyword_count(
+        &mut self,
+        actor: GlobalFormId,
+        keyword: GlobalFormId,
+    ) -> u32 {
+        let worn = self.inventory(actor).equipped;
+        worn.into_iter()
+            .filter(|&item| {
+                self.form_type(item) == "Armor" && self.keywords(item).contains(&keyword)
+            })
+            .count() as u32
+    }
 }
 
 #[cfg(test)]
