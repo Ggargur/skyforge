@@ -25,7 +25,9 @@
 //! - `ShowElements(mode, show)`: pushes (or pops) a mode on the movie's
 //!   mode stack. Each of its parts (`HudElements`) has a flag per mode it
 //!   shows in, read from the movie: in `InventoryMode` only the
-//!   notifications (`MessagesBlock`) and quest updates show.
+//!   notifications (`MessagesBlock`) and quest updates show. The game asks
+//!   for `CartMode` (`Game.SetHudCartMode`) and `MovementDisabled` (the
+//!   movement controls taken), both mode names the movie has.
 //!
 //! # Sources
 //!
@@ -88,6 +90,9 @@ pub struct HudState {
     pub crosshair: Option<CrosshairTarget>,
     /// The compass's markers, later ones drawn over earlier.
     pub markers: Vec<CompassMarker>,
+    /// The movie's mode the game wants (`ShowElements`): `CartMode`,
+    /// `MovementDisabled`, or none.
+    pub mode: Option<&'static str>,
 }
 
 impl Default for HudState {
@@ -99,6 +104,7 @@ impl Default for HudState {
             heading: 0.0,
             crosshair: None,
             markers: Vec::new(),
+            mode: None,
         }
     }
 }

@@ -1400,7 +1400,10 @@ impl UiLayer {
         // (what crafting tells the player, the skill increases); the
         // movie has no crafting mode, and its inventory mode is the one
         // that keeps just those.
-        let mode = self.crafting_open().then_some(HUD_CRAFTING_MODE);
+        let mode = self
+            .crafting_open()
+            .then_some(HUD_CRAFTING_MODE)
+            .or(state.mode);
         if let Some(h) = self.hud() {
             h.set_mode(mode);
             h.update(state);

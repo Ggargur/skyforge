@@ -148,6 +148,15 @@ impl<A: AudioOut> Session<A> {
         let collision: &dyn CollisionRays = &self.rig.world;
         let waiting = self.travel.is_waiting();
         let mut talk_to = None;
+        let may_activate = sc
+            .host
+            .runtime()
+            .is_none_or(|rt| rt.player_controls().activate);
+        if !may_activate {
+            self.activate = None;
+            self.prompt = None;
+            self.prompt_view = None;
+        }
         if let Some(pressed) = self.activate.take()
             && !paused
             && !waiting
@@ -213,7 +222,9 @@ impl<A: AudioOut> Session<A> {
                 || (pi - view.2).abs() > 1e-3
                 || at.elapsed() >= PROMPT_REFRESH
         });
-        if stale && let Some(names) = &self.names {
+        if may_activate
+            && stale
+            && let Some(names) = &self.names {
             self.prompt_view = Some((view.0, view.1, view.2, Instant::now()));
             let target = sc.host.prompt_with(
                 self.camera.position,

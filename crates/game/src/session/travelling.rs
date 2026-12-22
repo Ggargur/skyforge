@@ -151,6 +151,11 @@ impl<A: AudioOut> Session<A> {
             eprintln!("door: still going through another door");
             return;
         }
+        // A seat faces where the trip puts the player, not where it left.
+        if let Some(rt) = self.scripts.as_mut().and_then(|s| s.host.runtime_mut()) {
+            rt.set_seat_heading(None);
+        }
+        let travel = &mut self.travel;
         let now = Instant::now();
         // Whether the cell it leads to is a trespass: the door's lock.
         self.turn.law.entered_by(t.door);

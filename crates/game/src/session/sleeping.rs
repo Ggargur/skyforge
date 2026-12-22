@@ -234,6 +234,11 @@ impl<A: AudioOut> Session<A> {
         if self.rest.is_some() || self.turn.is_dead() {
             return;
         }
+        // TODO(unverified): that character generation's lock on waiting
+        // holds beds too.
+        if !self.player_controls().waiting {
+            return self.say_disabled();
+        }
         if let Some(r) = self.dangers().refusal() {
             self.refuse(r, sleeping);
             return;
