@@ -82,6 +82,8 @@ fn quest_record() -> Vec<u8> {
             sub(b"QOBJ", &10u16.to_le_bytes()),
             sub(b"FNAM", &u32s(1)),
             sub(b"NNAM", &zs("Do it")),
+            sub(b"QSTA", &[2, 0, 0, 0, 1, 0, 0, 0]),
+            sub(b"CTDA", &[0u8; 32]),
             sub(b"QSTA", &[0u8; 8]),
             sub(b"ANAM", &u32s(3)),
             sub(b"ALST", &u32s(0)),
@@ -132,6 +134,10 @@ fn quest_header_stages_objectives_and_aliases() {
     assert_eq!(q.objectives.len(), 1);
     assert_eq!(q.objectives[0].index, 10);
     assert_eq!(q.objectives[0].flags, 1);
+    let targets = &q.objectives[0].targets;
+    assert_eq!(targets.len(), 2);
+    assert_eq!((targets[0].alias, targets[0].flags), (2, TARGET_IGNORES_LOCKS));
+    assert_eq!((targets[0].conditions.len(), targets[1].conditions.len()), (1, 0));
 
     assert_eq!(q.aliases.len(), 3);
     let a = &q.aliases[0];
