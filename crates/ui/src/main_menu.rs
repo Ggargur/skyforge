@@ -69,6 +69,9 @@ impl MainMenu {
         }
         menu.invoke("_root.InitExtensions", &[]);
         menu.invoke("_root.SetPlatform", &[num(0), false.into()]);
+        // Tab is the movie's back key: Flash's own Tab, which moves the
+        // focus from clip to clip, would take the keys away from its lists.
+        menu.set("_root.tabChildren", false.into());
         MainMenu {
             menu,
             events: Vec::new(),

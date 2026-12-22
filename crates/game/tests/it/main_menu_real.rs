@@ -205,3 +205,26 @@ fn a_save_that_cannot_be_read_says_so_and_the_menu_stays() {
     tap(&mut s, UiKey::Enter);
     assert_eq!(choice(&mut s, &world), Some(Choice::New));
 }
+
+#[test]
+#[ignore = "needs the game (SKYRIM_DATA)"]
+fn the_keys_still_work_after_a_question_is_declined_and_a_held_one_answers_nothing() {
+    let dir = tempfile::tempdir().expect("dir");
+    let mut s = screen(dir.path());
+    // A key held since the game was left: only its repeats come.
+    let mut held = Input::press(KeyCode::Enter);
+    held.keys[0].repeat = true;
+    for _ in 0..30 {
+        s.step(DT, &held, None);
+    }
+    assert!(!s.waiting(), "a repeat chose an entry");
+    // Quit, and no to its question; then up to New.
+    tap(&mut s, UiKey::Down);
+    tap(&mut s, UiKey::Down);
+    tap(&mut s, UiKey::Enter);
+    tap(&mut s, UiKey::Escape);
+    tap(&mut s, UiKey::Up);
+    tap(&mut s, UiKey::Up);
+    tap(&mut s, UiKey::Enter);
+    assert!(s.waiting(), "New is chosen");
+}

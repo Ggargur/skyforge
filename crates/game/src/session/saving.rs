@@ -298,7 +298,7 @@ impl<A: AudioOut> Session<A> {
     /// every system's state of the game left behind goes.
     fn apply_load(&mut self, mut l: Loaded, scene: &mut dyn SceneSink) {
         let t = Instant::now();
-        self.covered = false;
+        let covered = std::mem::take(&mut self.covered);
         // A save of another space: the cells shown now are left behind,
         // so they must not load into the restored game.
         let here = self.player_state().space;
@@ -447,6 +447,9 @@ impl<A: AudioOut> Session<A> {
         }
         if let Some(p) = l.player {
             self.place_player(p, scene);
+            if covered {
+                self.travel.stay_black(Instant::now());
+            }
         }
     }
 

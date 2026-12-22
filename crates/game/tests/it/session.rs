@@ -110,6 +110,30 @@ fn a_quicksave_and_a_quickload_put_the_game_back() {
 }
 
 #[test]
+fn a_load_from_the_main_menu_of_another_cell_stays_black_until_the_arrival() {
+    let world = fx::doors_world().expect("door fixture");
+    let mut cellar = boot_in(world, fx::gid(fx::CELLAR), 0, |_| {});
+    cellar.until("the scripts to start", 60, |s, _| s.runtime().is_some());
+    cellar.step(&key(KeyCode::F5));
+    let path = cellar.save_path();
+    cellar.until("the save to be written", 30, |_, _| path.exists());
+
+    let mut r = boot();
+    r.session.load_when_ready(path);
+    let end = Instant::now() + Duration::from_secs(60);
+    while r.session.menu_load_pending() {
+        assert!(Instant::now() < end, "the save never loaded");
+        let fade = r.step(&Input::default()).fade;
+        assert!(fade >= 1.0, "the inn shows before the cellar: {fade}");
+        std::thread::sleep(Duration::from_millis(2));
+    }
+    while r.step(&Input::default()).fade > 0.0 {
+        assert!(Instant::now() < end, "the cellar never shows");
+        std::thread::sleep(Duration::from_millis(2));
+    }
+}
+
+#[test]
 fn the_players_death_loads_the_last_save() {
     let mut r = boot();
     r.until("the scripts to start", 60, |s, _| s.runtime().is_some());

@@ -400,6 +400,17 @@ impl Travel {
         self.pending.is_some()
     }
 
+    /// The picture was black as the trip under way began: it stays so
+    /// until the arrival, instead of darkening from the place left.
+    pub fn stay_black(&mut self, now: Instant) {
+        if self.is_waiting() {
+            self.fade = Fade::Out {
+                since: now,
+                from: 1.0,
+            };
+        }
+    }
+
     /// How dark the frame should be at `now` (0 visible, 1 black).
     pub fn fade_level(&self, now: Instant) -> f32 {
         self.fade.level(now)

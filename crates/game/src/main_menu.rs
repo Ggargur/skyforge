@@ -230,7 +230,9 @@ impl<A: AudioOut> MainMenuScreen<A> {
     }
 
     fn input(&mut self, input: &Input) {
-        for k in &input.keys {
+        // A key still held from the game, or from the last question, does
+        // not answer the next one ([`crate::ui::KeyRouter`]).
+        for k in input.keys.iter().filter(|k| !k.repeat) {
             if let Some(key) = menu_key(&self.controls, MenuKeys::Plain, k.code) {
                 self.ui.key(key, k.pressed);
             }
