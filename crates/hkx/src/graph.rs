@@ -1391,8 +1391,8 @@ struct Ctx {
     /// Under a synchronised blender, not the child with the most weight:
     /// its triggers give way to the leader's.
     follower: bool,
-    /// Under a state a transition just entered: what it does about the
-    /// machines there that still play
+    /// Under a state a transition just went back to while it faded out:
+    /// what it does about the machines there
     /// ([`Transition::self_transition`]).
     entered: Option<u8>,
     depth: usize,
@@ -2090,7 +2090,15 @@ impl Instance {
                 }
                 let from = current;
                 current = t.to_state;
-                entered = Some(t.self_transition);
+                // Only back into a state still fading out: one it is
+                // already in goes on and takes its own transitions
+                // (an idle whose enter clip's event both this machine
+                // and the nested one take), and so does what a state
+                // it left shares with the next (the horse's body idle
+                // under its head shake).
+                entered = fade
+                    .is_some_and(|f| f.state == current)
+                    .then_some(t.self_transition);
                 fade = t.blend.filter(|d| *d > 0.0).map(|duration| Fade {
                     state: from,
                     elapsed: 0.0,
@@ -2130,6 +2138,8 @@ impl Instance {
                 Ctx {
                     weight: ctx.weight * (1.0 - new_weight),
                     param: None,
+                    // What fades out goes on as it was.
+                    entered: None,
                     ..ctx
                 },
             );

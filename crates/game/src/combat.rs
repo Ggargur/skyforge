@@ -636,6 +636,24 @@ const REFUSALS: u8 = 3;
 /// How often it is asked before the draw goes on without it.
 const NOCK_TRIES: u8 = 12;
 
+/// Whether the graph `a` stands where it takes an attack: one of its
+/// race's `attacks`, or with a bow or crossbow in hand (`bow`: whether a
+/// crossbow) the start of a shot. An archer's attack events are not taken
+/// then, and a bow shot is none of them.
+fn takes_an_attack(
+    a: &Animator,
+    attacks: &[sky_world::actors::RaceAttack],
+    bow: Option<bool>,
+) -> bool {
+    use sky_records::actors::attack_flags::BASH;
+    match bow {
+        Some(crossbow) => a.would_take(bow_start_event(crossbow)),
+        None => attacks
+            .iter()
+            .any(|x| x.flags & BASH == 0 && !x.event.is_empty() && a.would_take(&x.event)),
+    }
+}
+
 /// The human graph's event that starts a shot: the draw runs to
 /// `bowDrawn`, and `attackRelease` looses (seen in the vanilla graph).
 fn bow_start_event(crossbow: bool) -> &'static str {
@@ -901,24 +919,21 @@ impl Fighter {
     }
 
     /// Whether it stays staggered: for [`STAGGER_TIME`], and longer while
-    /// its graph, sent a stagger, still plays it (it takes no `attack`).
-    fn still_staggered(&self, graph: Option<&Animator>) -> bool {
-        self.timer <= STAGGER_TIME
-            || self.timer <= STAGGER_MAX
-                && self.recovery.is_some()
-                && graph.is_some_and(|a| {
-                    !a.would_take(self.attack_event.as_deref().unwrap_or("attackStart"))
-                })
+    /// its graph, sent a stagger, still plays it (`armed`: it takes an
+    /// attack, [`takes_an_attack`]).
+    fn still_staggered(&self, armed: bool) -> bool {
+        self.timer <= STAGGER_TIME || self.timer <= STAGGER_MAX && self.recovery.is_some() && !armed
     }
 
     /// Follows the stagger in the graph `a` ([`Recovery`]). The vanilla
     /// draugr, skeleton and falmer graphs take `weapForceEquip` from their
     /// stagger state only between the clip's `initWinBegin` and
     /// `staggerStop`; the others that need it take it, or `weapEquip`,
-    /// from the unarmed state the stagger ends in. Neither is sent to a
-    /// graph already taking attacks. TODO(unverified): when the original
-    /// engine sends them; the window is the graphs' own.
-    fn recover(&mut self, a: &mut Animator) {
+    /// from the unarmed state the stagger ends in; the latter is not sent
+    /// to a graph already taking attacks (`armed`,
+    /// [`takes_an_attack`]). TODO(unverified): when the original engine
+    /// sends them; the window is the graphs' own.
+    fn recover(&mut self, a: &mut Animator, armed: bool) {
         let Some(mut r) = self.recovery else {
             return;
         };
@@ -929,10 +944,9 @@ impl Fighter {
         if r.equipping {
             // `weaponDraw` comes as the weapon reaches the hand, before the
             // graph takes attacks again: it is waited for.
-            let back = a.would_take(self.attack_event.as_deref().unwrap_or("attackStart"));
             if self.phase != Phase::Drawing {
                 self.recovery = None;
-            } else if back || self.timer > EQUIP_MAX {
+            } else if armed || self.timer > EQUIP_MAX {
                 self.recovery = None;
                 self.enter(Phase::Ready);
             }
@@ -954,9 +968,8 @@ impl Fighter {
         if !matches!(self.phase, Phase::Staggered | Phase::Ready) {
             return;
         }
-        let attack = self.attack_event.as_deref().unwrap_or("attackStart");
         let equipping = r.forced
-            || !a.would_take(attack)
+            || !armed
                 && ["weapForceEquip", "weapEquip"]
                     .iter()
                     .any(|e| a.would_take(e) && a.send_event(e));
@@ -1810,6 +1823,13 @@ impl Combat {
         }
     }
 
+    /// Staggers a running actor, as a blow does.
+    pub fn stagger_actor(&mut self, actor: GlobalFormId) {
+        if let Some(f) = self.fighters.get_mut(&actor) {
+            f.stagger();
+        }
+    }
+
     /// Has `actor` fight `target` (as `StartCombat`).
     pub fn start(&mut self, actor: GlobalFormId, target: GlobalFormId) {
         self.fighters
@@ -2113,6 +2133,11 @@ impl Combat {
                 continue;
             }
             let look = self.rng.range(0.0, DETECT_EVERY);
+            let race_attacks = self
+                .fighters
+                .get(&id)
+                .is_some_and(|f| f.recovery.is_some())
+                .then(|| self.race_attack_list(rt, id));
             let fighter = self
                 .fighters
                 .entry(id)
@@ -2370,8 +2395,14 @@ impl Combat {
                     .unwrap_or_default();
                 crate::player_graph::hold_weapon(a, Some(hands));
             }
+            // Asked only while a stagger is followed.
+            let armed = race_attacks.is_some_and(|list| {
+                let bow = fighter.ranged.then(|| Self::has_crossbow(gear));
+                anim.as_deref()
+                    .is_some_and(|a| takes_an_attack(a, &list, bow))
+            });
             if let Some(a) = anim.as_deref_mut() {
-                fighter.recover(a);
+                fighter.recover(a, armed);
             }
             if let (None, Some(faction)) = (fighter.target, arresting) {
                 // It comes up to the player and asks.
@@ -2527,7 +2558,11 @@ impl Combat {
                             a.send_event("WeapEquip");
                         }
                     }
-                    if fighter.timer > DRAW_MAX && !fighter.recovery.is_some_and(|r| r.equipping) {
+                    // An equip after a stagger is ended by its graph
+                    // ([`Fighter::recover`]); without one, by this time.
+                    let equipping = fighter.recovery.is_some_and(|r| r.equipping);
+                    if fighter.timer > DRAW_MAX && !(equipping && anim.is_some()) {
+                        fighter.recovery = None;
                         Self::finish_draw(fighter, id, &mut self.weapon_changes, Some(true));
                         fighter.enter(Phase::Ready);
                     }
@@ -2536,7 +2571,7 @@ impl Combat {
                 }
                 Phase::Staggered => {
                     // A pushed actor stays staggered while it slides.
-                    if !fighter.still_staggered(anim.as_deref()) && !ai.is_knocked(id) {
+                    if !fighter.still_staggered(armed) && !ai.is_knocked(id) {
                         fighter.enter(Phase::Ready);
                     }
                     ai.set_combat(id, Some(Order::Stand));
@@ -2557,11 +2592,7 @@ impl Combat {
                                 fighter.timer = 0.0;
                             }
                             Some(a) if fighter.timer >= NOCK_RETRY && tries < NOCK_TRIES => {
-                                let crossbow =
-                                    gear.and_then(|g| g.ranged.as_ref()).is_some_and(|w| {
-                                        w.info.animation_type == sky_world::actors::ANIM_CROSSBOW
-                                    });
-                                a.send_event(bow_start_event(crossbow));
+                                a.send_event(bow_start_event(Self::has_crossbow(gear)));
                                 fighter.nocking = Some(tries + 1);
                                 fighter.timer = 0.0;
                             }
@@ -3084,6 +3115,12 @@ impl Combat {
             }
         }
         best.map(|(_, foe)| foe)
+    }
+
+    /// Whether the bow of `gear` is a crossbow.
+    fn has_crossbow(gear: Option<&Gear>) -> bool {
+        gear.and_then(|g| g.ranged.as_ref())
+            .is_some_and(|w| w.info.animation_type == sky_world::actors::ANIM_CROSSBOW)
     }
 
     /// The weapon in hand (`Some(true)`) or away once a draw or sheathe

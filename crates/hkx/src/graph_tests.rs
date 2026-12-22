@@ -2305,6 +2305,32 @@ fn a_machine_entered_while_fading_out_takes_the_nested_state_and_replays_its_cli
     assert!(newest <= 0.1 + 1e-4, "{:?}", a.clips());
 }
 
+/// An event both levels take, the outer one back into the state it is
+/// already in (an idle's enter clip ending): the nested machine takes its
+/// own transition instead of starting over.
+#[test]
+fn a_transition_to_the_current_state_leaves_the_nested_machine_to_its_own() {
+    let p = attack_and_outro(2, 0);
+    let mut g = p.graphs[0].clone();
+    if let NodeKind::StateMachine(sm) = &mut g.nodes[0].kind {
+        sm.wildcard = vec![Transition {
+            flags: transition_flags::ALLOW_SELF_TRANSITION_BY_TRANSITION_FROM_ANY_STATE
+                | transition_flags::TO_NESTED_STATE_ID_IS_VALID,
+            to_nested_state: 0,
+            ..on(1, 1)
+        }];
+    }
+    let p = Project::new(character("male"), vec![("Behaviors\\Root.hkx".into(), g)]);
+    let mut a = Instance::new(&p);
+    a.update(&p, 0.1);
+    for event in ["attack", "next"] {
+        a.send_named(&p, event);
+        a.update(&p, 0.1);
+    }
+    a.update(&p, 0.1);
+    assert_eq!(a.active_states(&p), ["Attack", "Outro"]);
+}
+
 /// What the current states would take is told apart from what only a
 /// state fading out would.
 #[test]

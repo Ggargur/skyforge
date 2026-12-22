@@ -176,7 +176,6 @@ pub(crate) struct DialogueIndex {
 pub(crate) struct Dialogue {
     index: Option<Arc<DialogueIndex>>,
     infos: HashMap<GlobalFormId, Option<Arc<InfoDef>>>,
-    /// Voice type by actor base.
     /// The `VTCK` of an NPC record (0) or of a race for a male (1) or a
     /// female (2): references of one leveled base differ in race and sex.
     voices: HashMap<(GlobalFormId, u8), Option<GlobalFormId>>,

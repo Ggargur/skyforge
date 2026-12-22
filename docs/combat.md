@@ -229,6 +229,10 @@ way back by event (#315):
   `weapEquip`, from the unarmed state itself. It is sent once the graph has
   raised `staggerStop`, only if the state takes no attack.
 
+An attack here is any of the race's, or, with a bow or crossbow in hand, the
+start of a shot (`bowAttackStart`, `crossbowAttackStart`): an archer's graph
+takes none of the race's attacks then.
+
 The fighter stays staggered until its graph ends the stagger (at most 4 s),
 then waits for the weapon to be out before it swings (at most 6 s; a
 two-handed draw takes about 4 s). TODO(unverified): when the original engine
