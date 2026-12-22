@@ -48,6 +48,7 @@ pub mod patch;
 #[cfg(test)]
 mod runaway;
 pub mod stats_menu;
+pub mod sleep_wait_menu;
 pub mod training_menu;
 pub mod translations;
 pub mod tween_menu;
@@ -73,6 +74,7 @@ pub use level_up_menu::{LevelUpChoice, LevelUpMenu};
 pub use lockpicking_menu::{LockInfo, LockpickingEvent, LockpickingMenu};
 pub use message_box::{MessageAnswer, MessageBox, MessageRequest};
 pub use stats_menu::{StatsEvent, StatsMenu, StatsPerk, StatsPlayer, StatsSkill};
+pub use sleep_wait_menu::{SleepWaitEvent, SleepWaitMenu};
 pub use training_menu::{TrainingEvent, TrainingInfo, TrainingMenu};
 pub use translations::Translations;
 pub use tween_menu::{TweenEvent, TweenInfo, TweenMenu, TweenSection};
