@@ -261,6 +261,8 @@ pub struct RuntimeSnapshot {
     pub controls: crate::player_controls::ControlsState,
     /// Carts tied to horses ([`crate::tether`]).
     pub tethers: Vec<(GlobalFormId, crate::tether::Tether)>,
+    /// What the player chose in character creation.
+    pub character: crate::character::Character,
     /// Map markers whose flags differ from their records'.
     pub markers: crate::markers::MarkerSnapshot,
     /// The player's level, experience and perk points, and the levels
@@ -507,7 +509,11 @@ impl Runtime {
             shown_cells: _,
             // Rebuilt from the aliases.
             alias_table: _,
+            character,
+            // A request the host has not taken is not saved.
+            race_menu: _,
         } = &mut *guard;
+        let character = character.clone();
         let scenes = scenes.snapshot();
         let story = story.snapshot();
         let crafting = crafting.snapshot();
@@ -817,6 +823,7 @@ impl Runtime {
             controls,
             tethers,
             favorites,
+            character,
             markers,
             progression,
             resets,
@@ -1115,6 +1122,10 @@ impl Runtime {
         st.controls = snap.controls.clone();
         st.tethers = snap.tethers.iter().copied().collect();
         st.markers.restore(&snap.markers);
+        st.character = snap.character.clone();
+        // A save naming something else than a race has the record's.
+        st.character.look = st.character.look.filter(|l| st.race_info(l.race).is_some());
+        st.race_menu = false;
         st.restore_progression(&snap.progression);
         st.restore_resets(&snap.resets);
         st.restore_owners(&snap.owners);

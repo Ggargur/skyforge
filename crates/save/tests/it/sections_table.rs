@@ -13,7 +13,7 @@ const PLUGINS: [&str; 1] = ["Test.esm"];
 
 /// The optional sections as they were listed, in order, before the table
 /// existed, with the versions they were written at.
-const EXPECTED: [([u8; 4], u32); 28] = [
+const EXPECTED: [([u8; 4], u32); 29] = [
     (*b"AVAL", 2),
     (*b"DLOG", 1),
     (*b"SKY_", 1),
@@ -42,6 +42,7 @@ const EXPECTED: [([u8; 4], u32); 28] = [
     (*b"MARK", 1),
     (*b"CTRL", 1),
     (*b"CART", 1),
+    (*b"CHAR", 1),
 ];
 
 fn f(n: u32) -> GlobalFormId {
@@ -418,6 +419,14 @@ fn full_save() -> SaveGame {
             },
         ],
     };
+    // `CHAR`
+    rt.character = sky_runtime::character::Character {
+        look: Some(sky_runtime::character::Look {
+            race: f(60),
+            female: true,
+        }),
+        name: "Ashe".into(),
+    };
     // `MARK`
     rt.markers = sky_runtime::markers::MarkerSnapshot {
         entries: vec![(f(37), 3), (f(38), 1)],
@@ -556,8 +565,8 @@ fn the_full_save_reads_back_whole() {
 /// favourites (17), `MARK` the map markers (17) and then the byte of fast
 /// travel turned off (1). `INFO` then appended the place and level (3 in
 /// this header); `CTRL` what scripts took from the player; `CART` the tied
-/// carts.
-const GOLDEN: (usize, u64, usize, u64) = (79, 0xa52f_94a6_2902_99e9, 1366, 0x6852_30cd_18c8_6e2b);
+/// carts; `CHAR` the character.
+const GOLDEN: (usize, u64, usize, u64) = (79, 0xa52f_94a6_2902_99e9, 1383, 0x4100_5748_d896_b27f);
 
 // --------------------------------------------------- the table itself
 

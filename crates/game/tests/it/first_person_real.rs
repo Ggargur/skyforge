@@ -121,6 +121,7 @@ fn every_playable_race_has_first_person_arms() {
     let opts = AppearanceOptions {
         worn: Some(Vec::new()),
         first_person: true,
+        ..AppearanceOptions::default()
     };
     for (edid, race) in &races {
         for female in [false, true] {
@@ -158,6 +159,60 @@ fn every_playable_race_has_first_person_arms() {
                 models.iter().any(|m| m.contains("hand")),
                 "{edid} female={female}: no hands in {models:?}"
             );
+        }
+    }
+}
+
+/// Character creation's races are the playable ones, and each, male and
+/// female, in place of the player's record gives a whole body: skeleton,
+/// behavior, and head, torso and hands that exist.
+#[test]
+#[ignore = "needs SKYRIM_DATA"]
+fn every_race_character_creation_offers_has_a_drawn_body() {
+    let Some(dir) = data() else { return };
+    let world = Arc::new(World::open(&dir, &["Skyrim.esm", "Update.esm"]).expect("world"));
+    let v = vfs(&dir);
+    let rt = sky_runtime::Runtime::new(
+        world.clone(),
+        sky_papyrus::MemorySource::default(),
+        sky_papyrus::MemoryLog::default(),
+    );
+    let mut offered: Vec<String> = rt
+        .playable_races()
+        .into_iter()
+        .filter_map(|r| world.edid_of(r))
+        .collect();
+    offered.sort();
+    let mut vanilla = PLAYABLE.map(str::to_owned);
+    vanilla.sort();
+    assert_eq!(offered, vanilla);
+    for race in rt.playable_races() {
+        for female in [false, true] {
+            let opts = AppearanceOptions {
+                look: Some((race, female)),
+                ..AppearanceOptions::default()
+            };
+            let base = GlobalFormId::new(0, sky_game::player_body::PLAYER_BASE);
+            let a = world
+                .actor_appearance_with(base, base, &opts)
+                .expect("appearance");
+            assert_eq!((a.race, a.female), (race, female));
+            assert!(a.behavior.is_some(), "{race:?}");
+            for kind in [PartKind::Head, PartKind::Skin] {
+                assert!(a.parts.iter().any(|p| p.kind == kind), "{race:?} {female}");
+            }
+            for p in &a.parts {
+                let other = p
+                    .weighted
+                    .then(|| sky_render::skin::weight_sibling(&p.model))
+                    .flatten();
+                assert!(
+                    world.exists(&p.model) || other.is_some_and(|(o, _)| world.exists(&o)),
+                    "{race:?} {female}: {} missing",
+                    p.model
+                );
+            }
+            v.read(&a.skeleton).expect("skeleton");
         }
     }
 }

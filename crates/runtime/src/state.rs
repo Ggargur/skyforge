@@ -289,6 +289,11 @@ pub(crate) struct State {
     /// `PlayerRef` and `Player`, in `Skyrim.esm`.
     pub player: GlobalFormId,
     pub player_base: GlobalFormId,
+    /// What the player chose in character creation.
+    pub(crate) character: crate::character::Character,
+    /// `Game.ShowRaceMenu` was called and the host has not opened it; not
+    /// saved.
+    pub(crate) race_menu: bool,
     /// Vanilla FormID prefix (load-order byte, or 0xFE + light index) to
     /// plugin position, built on first use.
     pub(crate) legacy_prefixes: Option<HashMap<u32, usize>>,
@@ -430,6 +435,8 @@ impl State {
             ambient: Default::default(),
             player,
             player_base,
+            character: Default::default(),
+            race_menu: false,
             legacy_prefixes: None,
             keywords: HashMap::new(),
             timers: Vec::new(),
