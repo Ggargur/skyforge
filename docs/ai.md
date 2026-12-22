@@ -160,8 +160,10 @@ machine would resume in its exit state.
   across at the least): the procedure takes what follows then (the next
   patrol point, the idle), near or far. So a save, made between ticks, has
   nobody still on its way to where it already stands, and the loaded game
-  goes on as the running one does. Follow, escort, dialogue and use item at
-  judge by the distance to their target at each tick instead.
+  goes on as the running one does. A marker reached is held in that tick
+  too. Follow, escort, use item at, dialogue with someone and flight from
+  someone (no place to flee to) judge by the distance to their target at
+  each tick instead.
 - Walkers near the player step around each other.
 - An actor that sinks 128 units under its navmesh is put back.
 - A path corner counts as reached within 24 units across and 64 units in
