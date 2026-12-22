@@ -9,7 +9,7 @@ use sky_loadorder::{GlobalFormId, LoadOrder, PluginInfo};
 
 use super::*;
 use crate::items::GmstValue;
-use crate::world::{CellLighting, CellLightingExtra};
+use crate::world::{CellLighting, CellLightingExtra, inherit};
 
 fn sub(sig: &[u8; 4], data: &[u8]) -> Vec<u8> {
     let mut v = sig.to_vec();
@@ -809,37 +809,38 @@ fn a_cell_takes_from_its_lighting_template_what_its_flags_name() {
         }),
         ..Default::default()
     };
-    let mut none = own(0);
-    none.inherit(&t);
-    assert_eq!(none, own(0));
-    // The Bannered Mare's flags: ambient, directional colour, fog colour,
-    // near and far, and the clip distance.
-    let mut l = own(0x9f);
-    l.inherit(&t);
-    assert_eq!((l.ambient, l.directional), (0x11, 0x12));
-    assert_eq!(l.ambient_cube, Some([1, 2, 3, 4, 5, 6]));
-    assert_eq!(
-        (l.fog_near_color, l.fog_near, l.fog_far),
-        (0x13, 128.0, 2000.0)
-    );
-    assert_eq!(l.fog_clip_distance, 3000.0);
-    assert_eq!(
-        (l.directional_rot_xy, l.directional_fade, l.fog_power),
-        (0, 0.0, 0.0)
-    );
-    let e = l.extra.unwrap();
-    assert_eq!((e.specular, e.fog_far_color, e.fog_max), (0x77, 0x14, 0.0));
-    // And the others.
-    let mut l = own(0x760);
-    l.inherit(&t);
-    assert_eq!((l.ambient, l.ambient_cube), (0xaa, Some([9; 6])));
-    assert_eq!((l.directional_rot_xy, l.directional_rot_z), (180, 5));
-    assert_eq!((l.directional_fade, l.fog_power), (1.0, 2.0));
-    let e = l.extra.unwrap();
-    assert_eq!(
-        (e.fog_max, e.light_fade_begin, e.light_fade_end),
-        (0.5, 10.0, 20.0)
-    );
+    // Each bit alone takes its own fields and nothing else.
+    type Take = fn(&mut CellLighting);
+    let cases: [(u32, Take); 12] = [
+        (0, |_| {}),
+        (inherit::AMBIENT, |l| {
+            (l.ambient, l.ambient_cube) = (0x11, Some([1, 2, 3, 4, 5, 6]));
+        }),
+        (inherit::DIRECTIONAL, |l| l.directional = 0x12),
+        (inherit::FOG_COLOR, |l| {
+            l.fog_near_color = 0x13;
+            l.extra.as_mut().unwrap().fog_far_color = 0x14;
+        }),
+        (inherit::FOG_NEAR, |l| l.fog_near = 128.0),
+        (inherit::FOG_FAR, |l| l.fog_far = 2000.0),
+        (inherit::DIRECTIONAL_ROTATION, |l| {
+            (l.directional_rot_xy, l.directional_rot_z) = (180, 5);
+        }),
+        (inherit::DIRECTIONAL_FADE, |l| l.directional_fade = 1.0),
+        (inherit::CLIP_DISTANCE, |l| l.fog_clip_distance = 3000.0),
+        (inherit::FOG_POWER, |l| l.fog_power = 2.0),
+        (inherit::FOG_MAX, |l| l.extra.as_mut().unwrap().fog_max = 0.5),
+        (inherit::LIGHT_FADE, |l| {
+            let e = l.extra.as_mut().unwrap();
+            (e.light_fade_begin, e.light_fade_end) = (10.0, 20.0);
+        }),
+    ];
+    for (bit, take) in cases {
+        let (mut got, mut want) = (own(bit), own(bit));
+        got.inherit(&t);
+        take(&mut want);
+        assert_eq!(got, want, "flag {bit:#x}");
+    }
     // The short layouts of older templates, and hostile sizes.
     for n in [64, 72, 92] {
         let r = rec(b"LGTM", 1, &[sub(b"DATA", &data[..n])]);

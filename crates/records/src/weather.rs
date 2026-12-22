@@ -204,7 +204,8 @@ pub const WEATHER_RAINY: u8 = 0x04;
 pub const WEATHER_SNOW: u8 = 0x08;
 
 /// `WTHR` `DALC`: directional ambient light for one time of day. The cube
-/// is +X, -X, +Y, -Y, +Z, -Z; the 32-byte form adds specular and fresnel.
+/// is +X, -X, +Y, -Y, +Z, -Z (xEdit's order), each named for the way its
+/// light travels; the 32-byte form adds specular and fresnel.
 #[derive(Debug, Clone, Copy, PartialEq, Default)]
 pub struct DirectionalAmbient {
     pub cube: [Rgba; 6],
