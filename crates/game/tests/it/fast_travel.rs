@@ -14,6 +14,8 @@ use sky_game::keys::KeyAction;
 use sky_game::session::{Input, Session, SessionConfig};
 use sky_game::sink::RecordingScene;
 use sky_game::travel::SpaceKey;
+use sky_papyrus::{ObjRef, Value};
+use sky_runtime::form_handle;
 use sky_vfs::Vfs;
 use sky_world::marker_fixture::*;
 
@@ -97,13 +99,30 @@ fn a_marker_that_is_no_way_to_go_is_refused() {
 }
 
 #[test]
+fn a_heading_that_is_nowhere_is_refused() {
+    let mut r = boot(SKYRIM, false);
+    let nowhere = [
+        ([f32::NAN, 0.0, 0.0], [0.0; 3]),
+        ([1.0e30, 0.0, 0.0], [0.0; 3]),
+        (HEADING_AT, [0.0, 0.0, f32::INFINITY]),
+    ];
+    for (position, angle) in nowhere {
+        let rt = r.session.runtime_mut().expect("runtime");
+        rt.set_reference_placement(gid(HEADING), position, angle);
+        refused(&mut r, CITY, "at this time");
+        // The cells around the player are looked for: no overflow.
+        r.step(&Input::default());
+    }
+}
+
+#[test]
 fn a_worldspace_that_forbids_it_and_a_player_in_the_air_refuse() {
     refused(&mut boot(APART_WORLD, false), CITY, "from this location");
     refused(&mut boot(SKYRIM, true), CITY, "in the air");
 }
 
 #[test]
-fn the_scripts_switch_is_saved_and_their_trips_pass_it_by() {
+fn the_scripts_switch_refuses_and_is_saved() {
     let mut r = boot(SKYRIM, false);
     // As `Game.EnableFastTravel` leaves it (the fixture has no scripts).
     let switch = |r: &mut Headless, off| {
@@ -195,6 +214,22 @@ fn from_whiterun_to_riverwood_and_back_on_the_ground() {
     let back = go(&mut r, whiterun, 2);
     assert_eq!(r.session.space(), SpaceKey::Exterior(city));
     assert!(back.distance(there) > 10_000.0);
+
+    // A script's trip goes though a script turned the player's off.
+    let mut game = |f: &str, arg| {
+        let rt = r.session.runtime_mut().expect("runtime");
+        rt.vm_mut().call_static("Game", f, vec![arg]).expect(f);
+        r.step(&Input::default());
+    };
+    game("EnableFastTravel", Value::Bool(false));
+    let to = ObjRef::new(form_handle(riverwood), "ObjectReference");
+    game("FastTravel", Value::Object(to));
+    r.until("the script's trip", 120, |s, _| {
+        s.fast_travels().0 == 3 && s.stands()
+    });
+    assert_eq!(r.session.space(), tamriel);
+    let own = r.session.fast_travel(whiterun, &mut r.scene);
+    assert!(own.is_err(), "the player's own is off");
 
     // The arrival autosaved there.
     let autosave = sky_game::saves::autosave_path(r.dir.path());

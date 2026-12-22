@@ -135,6 +135,17 @@ impl Refusal {
     }
 }
 
+/// The farthest from the origin, on each axis, that a trip goes: our own
+/// bound, far outside any worldspace, for broken records and scripts (the
+/// cells around a place farther out overflow their grid).
+const FARTHEST: f32 = 1.0e7;
+
+/// Whether the player can be put at `position`, turned by `angle`.
+pub fn is_a_place(position: [f32; 3], angle: [f32; 3]) -> bool {
+    // False for NaN too.
+    position.iter().all(|v| v.abs() <= FARTHEST) && angle.iter().all(|a| a.is_finite())
+}
+
 /// The game hours the way from `from` to `to` takes a walker of `speed`
 /// units a second (see the module docs).
 pub fn hours(world: &World<'_>, from: Vec3, to: Vec3, speed: f32, time_scale: f32) -> f64 {

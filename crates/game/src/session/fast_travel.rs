@@ -20,7 +20,7 @@ use sky_runtime::Runtime;
 
 use super::Session;
 use crate::audio::AudioOut;
-use crate::fast_travel::{Conditions, Refusal, hours};
+use crate::fast_travel::{Conditions, Refusal, hours, is_a_place};
 use crate::physics::{Mode, PhysicsSink};
 use crate::sink::SceneSink;
 use crate::travel::{SpaceKey, Trip};
@@ -150,7 +150,8 @@ impl<A: AudioOut> Session<A> {
             .scripts
             .as_ref()
             .and_then(|s| s.host.runtime())
-            .and_then(|rt| rt.placement(to));
+            .and_then(|rt| rt.placement(to))
+            .filter(|p| is_a_place(p.position, p.angle));
         let dest = placed.and_then(|p| {
             let d = crate::doors::destination(&self.world, to, p.position)?;
             Some((d, p))
