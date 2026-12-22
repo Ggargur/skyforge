@@ -388,6 +388,7 @@ impl<A: AudioOut> Session<A> {
             KeyAction::Inventory => self.inventory_request = true,
             KeyAction::Magic => self.magic_request = true,
             KeyAction::Favorites => self.favorites_request = true,
+            KeyAction::Wait => self.wait_request = true,
             KeyAction::Hotkey(n) => self.hotkey_requests.push(n),
             KeyAction::Skills => self.skills_request = true,
             KeyAction::Tween => self.tween_request = true,

@@ -289,6 +289,12 @@ pub(crate) struct State {
     pub(crate) legacy_prefixes: Option<HashMap<u32, usize>>,
     pub(crate) keywords: HashMap<GlobalFormId, Vec<GlobalFormId>>,
     pub(crate) timers: Vec<Timer>,
+    /// Time passes at once: game-time registrations wait
+    /// (`time_skip`).
+    pub(crate) game_updates_held: bool,
+    /// The cell the player is in, as the host tells it (not saved: told
+    /// again every frame).
+    pub(crate) player_cell: Option<GlobalFormId>,
     /// Unpaused real seconds and game hours since startup.
     pub(crate) clock_real: f64,
     pub(crate) clock_game: f64,
@@ -411,6 +417,8 @@ impl State {
             legacy_prefixes: None,
             keywords: HashMap::new(),
             timers: Vec::new(),
+            game_updates_held: false,
+            player_cell: None,
             clock_real: 0.0,
             clock_game: 0.0,
             actors: ActorData::default(),
@@ -1127,24 +1135,23 @@ impl State {
     pub fn due_updates(&mut self) -> Vec<(Handle, String, &'static str)> {
         let (real, game) = (self.clock_real, self.clock_game);
         let paused = &self.paused;
+        let held = self.game_updates_held;
         let mut out = Vec::new();
+        // Game-time ones, with when they were due, to go in that order.
+        let mut game_due = Vec::new();
         self.timers.retain_mut(|t| {
-            if paused.contains(&t.handle) {
+            if paused.contains(&t.handle) || (held && t.game_time) {
                 return true;
             }
             let now = if t.game_time { game } else { real };
             if now < t.due {
                 return true;
             }
-            out.push((
-                t.handle,
-                t.script.clone(),
-                if t.game_time {
-                    "OnUpdateGameTime"
-                } else {
-                    "OnUpdate"
-                },
-            ));
+            if t.game_time {
+                game_due.push((t.due, t.handle, t.script.clone()));
+            } else {
+                out.push((t.handle, t.script.clone(), "OnUpdate"));
+            }
             match t.interval {
                 Some(i) if i > 0.0 => {
                     t.due = now + i;
@@ -1153,6 +1160,12 @@ impl State {
                 _ => false,
             }
         });
+        game_due.sort_by(|a, b| a.0.total_cmp(&b.0));
+        out.extend(
+            game_due
+                .into_iter()
+                .map(|(_, h, s)| (h, s, "OnUpdateGameTime")),
+        );
         out
     }
 

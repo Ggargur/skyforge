@@ -133,6 +133,7 @@ Skyrim" ([Gate to Sovngarde wiki, Pausing][gts]).
 | Skills | yes | [Souls RE switches][souls] (Stats) |
 | Level up | yes | [Souls RE switches][souls] (`bLevelUpMenu`) |
 | Training | yes | [Souls RE switches][souls] (`bTrainingMenu`) |
+| Sleep and wait | yes | [Souls RE switches][souls] |
 | HUD | no | It is up during play |
 | Dialogue | no | [Papyrus `Utility` docs][utility]: "Dialogue does not pause the game" |
 | Crafting | no | [CK wiki, IsInMenuMode][menumode]: not menu mode; Souls RE has no switch for it |
@@ -140,7 +141,7 @@ Skyrim" ([Gate to Sovngarde wiki, Pausing][gts]).
 The same Papyrus docs give what stopping means to scripts: menu mode "is
 basically defined as whenever the game is paused, usually because some menu is
 showing", `Utility.Wait` does not count the time in a menu and
-`Utility.WaitMenuMode` does. The journal, map and sleep/wait menus have Souls RE
+`Utility.WaitMenuMode` does. The journal and map menus have Souls RE
 switches too, and are to stop the world when they exist.
 
 The CK wiki and Nexus Mods refuse automated fetches: those pages were read
@@ -252,6 +253,41 @@ the input, or while the player is dead, paralysed, thrown down, sitting or
 held by a paired animation. TODO(unverified): the hand a hotkey picks, the
 second press for a shout or a spell (player reports say a spell goes to the
 other hand too), the order of the list, and the count.
+
+## Sleep and wait menu
+
+`sleepwaitmenu.swf` (`sky_ui::sleep_wait_menu`). T (`controlmap.txt`'s
+"Wait") asks how long to wait; activating a bed or bedroll asks how long to
+sleep (in jail, lying on the bed serves the sentence instead). It [stops the
+world](#pausing). The movie's names were read from the running movie, so they
+are TODO(unverified) against other versions: `SleepWaitMenu_mc` with
+`SetSleeping`, `SetCurrentTime`, `HoursSlider` (1 to 24) and `HoursText`;
+it calls back `OK` with the hours and `Cancel`. The hours then pass one at a
+time, the date, time and hours left counting down; Tab or Escape stops at the
+hour reached.
+
+The game refuses with its own `sNoSleep...` and `sNoWait...` settings in the
+air, while an effect is taking the player's health, with an enemy within 4096
+units, during an arrest and while trespassing. An enemy or harm during an hour
+breaks the rest off there. Someone else's bed is refused at activation
+([Items](items.md#theft)). TODO(unverified): the radius, the order of the
+checks, 0.4 seconds an hour, and that a rest cancelled part way counts as
+interrupted.
+
+Sleeping sends `OnSleepStart` and `OnSleepStop` to what registered
+(`RegisterForSleep`), which is how the game's `PlayerSleepQuestScript` gives
+the Rested and Well Rested bonuses.
+
+### Time passing at once
+
+`Session::pass_time` (also a jail sentence; fast travel will use it) moves
+the game clock hour by hour: `GameHour` and the days, the weather, cell and
+vendor resets, and for each hour's seconds at the `TimeScale` the effects,
+shout recovery and regeneration (TODO(unverified): how the original treats
+those in a skip). Game-time update registrations are held to the end and
+fire once each. Then the actors the AI knows are put where their packages
+have them at the new hour. An actor whose cell was never loaded is not known
+to the AI and is not moved.
 
 ## Book menu
 
@@ -463,7 +499,8 @@ level meter's start and end, as the game sends it.
 ## Input routing
 
 An open message box takes the keys it knows and the mouse, then the
-level-up menu, the skills menu, the training menu, an open book
+level-up menu, the skills menu, the training menu, the sleep and wait
+menu, an open book
 (the keys only), the lockpicking menu, the crafting menu, an open item menu
 (the favourites menu is one),
 the tween menu, then the dialogue menu. Other keys are dropped, and movement and look
@@ -691,7 +728,7 @@ script-guard commit, from a fork ([Modded menus](#modded-menus)).
 ## Not done
 
 - The other menus: the journal (#284), the map
-  menu and fast travel (#286), sleeping and waiting (#287), the main menu, loading screens and the
+  menu and fast travel (#286), the main menu, loading screens and the
   character menu (#288).
 - In the crafting menu: the 3D item preview (`ShowItem3D`,
   `StartMouseRotation`), the smithing and constructible confirmations.
@@ -718,6 +755,7 @@ cargo test -p sky-ui --test it favorites_menu:: -- --ignored --nocapture
 cargo test -p sky-ui --test it magic_menu:: -- --ignored --nocapture
 cargo test -p sky-ui --test it modded_menus:: -- --ignored --nocapture
 cargo test -p sky-ui --test it menu_clicks:: -- --ignored --nocapture
+cargo test -p sky-ui --test it sleep_wait_menu:: -- --ignored --nocapture
 cargo test -p sky-ui --lib real_data -- --ignored --nocapture
 ```
 

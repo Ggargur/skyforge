@@ -635,6 +635,22 @@ pub fn ways_toward(world: &World<'_>, space: SpaceKey, graph: &mut SpaceGraph) -
     d.into_iter().map(|(s, _)| s).collect()
 }
 
+/// How near another (flat) an actor is not put when time passes.
+const CLEARANCE: f32 = 48.0;
+
+/// `at`, or a point of the spiral around it clear of `taken`: the feet of
+/// the player and of the actors already put.
+fn clear_of(at: Vec3, taken: &[Vec3], step: f32) -> Vec3 {
+    (0..32)
+        .map(|k| spread_point(at, k, step))
+        .find(|p| {
+            taken.iter().all(|t| {
+                (p.z - t.z).abs() > 256.0 || p.truncate().distance(t.truncate()) >= CLEARANCE
+            })
+        })
+        .unwrap_or(at)
+}
+
 /// The `k`th point of a spiral around `at` (`k = 0` is `at`).
 fn spread_point(at: Vec3, k: usize, step: f32) -> Vec3 {
     if k == 0 {
@@ -819,6 +835,156 @@ impl LiveAi {
                 rt.delete_reference(id);
             }
         }
+    }
+
+    /// `seconds` of play pass at once for the summoned: those whose time is
+    /// up leave the game here, not on the next frame, which under the menu
+    /// comes after the other hours. Until then the player's own would be
+    /// nobody's summon, so an enemy, and a save would keep its reference.
+    pub fn pass_summons(&mut self, h: &mut ScriptHost, seconds: f32) {
+        if let Some(rt) = h.runtime() {
+            self.driver.combat.age_summons(rt, seconds);
+        }
+        self.take_dismissed(h);
+        for (s, _) in &mut self.restoring {
+            // (A save with less than none left is refused.)
+            s.left = (s.left - seconds).max(0.0);
+        }
+    }
+
+    /// Takes the summoned creatures that went out of the world.
+    fn take_dismissed(&mut self, h: &mut ScriptHost) {
+        for id in self.driver.combat.take_dismissed() {
+            self.driver.remove_actor(id);
+            h.leave(id);
+            if let Some(rt) = h.runtime_mut() {
+                rt.delete_reference(id);
+            }
+        }
+    }
+
+    /// Whether an enemy of the player is within `radius` of `feet`: an
+    /// actor that runs and fights it or would attack it on sight. A summon
+    /// is judged by its summoner: the player's own is none unless it fights
+    /// the player (UESP "Skyrim:Thrall": one may sleep and wait with a
+    /// thrall).
+    pub fn threatened(&self, rt: &Runtime, feet: Vec3, radius: f32) -> bool {
+        let me = rt.player();
+        self.driver.ai.actors().iter().any(|a| {
+            a.feet().distance_squared(feet) <= radius * radius
+                && !rt.is_dead(a.reference)
+                && !rt.is_disabled(a.reference)
+                && (rt.combat_target(a.reference) == Some(me)
+                    || match self.driver.combat.summoner(a.reference) {
+                        Some(s) if s == me => false,
+                        Some(s) => rt.combat_target(s) == Some(me) || rt.attacks_player_on_sight(s),
+                        None => rt.attacks_player_on_sight(a.reference),
+                    })
+        })
+    }
+
+    /// Game time passed at once: every actor known is put where its
+    /// package has it at `time`, without walking there (the player does
+    /// not see it go or come). Walks under way are over. Returns how many
+    /// moved.
+    pub fn skip_time(
+        &mut self,
+        world: &World<'_>,
+        host: Option<&mut ScriptHost>,
+        time: &GameTime,
+    ) -> usize {
+        let Some(h) = host else {
+            return 0;
+        };
+        self.trips.clear();
+        self.leave_waits.clear();
+        self.arrive_waits.clear();
+        for id in std::mem::take(&mut self.detours).into_keys() {
+            self.driver.ai.detour(id, None);
+        }
+        let mut ids: Vec<GlobalFormId> = self.known.keys().copied().collect();
+        ids.sort_unstable();
+        let mut moved = 0;
+        // Where the player and those moved stand in the space shown.
+        let mut taken = vec![self.player];
+        for id in ids {
+            let Some(rt) = h.runtime() else {
+                break;
+            };
+            // Those a scene directs stay with it, and those in a fight
+            // where it is.
+            if still(rt, id)
+                || rt.combat_target(id).is_some()
+                || self.driver.ai.scene_package(id).is_some()
+            {
+                continue;
+            }
+            let Some((package, Some(place))) = self
+                .known
+                .get(&id)
+                .and_then(|k| Self::chosen(k, id, Some(rt), time))
+            else {
+                continue;
+            };
+            let running = self.driver.ai.actor(id).map(|a| (a.feet(), a.yaw()));
+            let (space, at, yaw) = match (running, self.away.get(&id)) {
+                (Some((at, yaw)), _) => (self.here, at, yaw),
+                (None, Some(w)) => (Some(w.space), w.at, w.yaw),
+                // Not running and not away (held, or about to start).
+                (None, None) => continue,
+            };
+            // Its package is chosen anew from here on.
+            self.driver.ai.evaluate_package(id);
+            if let Some(w) = self.away.get_mut(&id) {
+                w.package = Some(package);
+                w.target = place.at;
+            }
+            let there = space == Some(place.space)
+                && at.distance(place.at) <= place.radius + self.cfg.load_snap;
+            if there {
+                continue;
+            }
+            moved += 1;
+            let stays_in_view = running.is_some()
+                && space == Some(place.space)
+                && cell_at(world, place.space, place.at)
+                    .is_some_and(|c| self.active.contains_key(&c));
+            if stays_in_view || (running.is_some() && space == Some(place.space) && self.interior())
+            {
+                let to = if Some(place.space) == self.here {
+                    let to = clear_of(place.at, &taken, self.cfg.spread);
+                    taken.push(to);
+                    to
+                } else {
+                    place.at
+                };
+                if let Some(rt) = h.runtime_mut() {
+                    put(world, rt, id, place.space, to, yaw, place.cell);
+                }
+                self.driver.ai.teleport(id, to);
+                self.written.remove(&id);
+                if let Some(w) = self.away.get_mut(&id) {
+                    w.at = to;
+                }
+                continue;
+            }
+            // One from another space is not put inside anyone either.
+            let spot = (Some(place.space) == self.here).then(|| {
+                let at = clear_of(place.at, &taken, self.cfg.spread);
+                taken.push(at);
+                at
+            });
+            self.move_hidden(world, h, id, place, Some(package), yaw);
+            if let Some(at) = spot {
+                self.nudge(world, h, id, place, at, yaw);
+            }
+        }
+        self.dirty = true;
+        moved
+    }
+
+    fn interior(&self) -> bool {
+        matches!(self.here, Some(SpaceKey::Interior(_)))
     }
 
     /// A save was loaded: everything the AI knew of the game left behind
@@ -1593,6 +1759,25 @@ impl LiveAi {
         self.dirty = true;
     }
 
+    /// Puts `actor`, just moved by [`LiveAi::move_hidden`], at `at` instead.
+    fn nudge(
+        &mut self,
+        world: &World<'_>,
+        host: &mut ScriptHost,
+        actor: GlobalFormId,
+        place: Place,
+        at: Vec3,
+        yaw: f32,
+    ) {
+        let cell = host
+            .runtime_mut()
+            .and_then(|rt| put(world, rt, actor, place.space, at, yaw, place.cell));
+        if let Some(w) = self.away.get_mut(&actor) {
+            w.at = at;
+            w.cell = cell;
+        }
+    }
+
     /// Whether the player may see `at` (see [`LiveConfig::near_view`]).
     fn in_view(&self, at: Vec3) -> bool {
         let d = at - self.player;
@@ -1799,17 +1984,11 @@ impl LiveAi {
         dt: f32,
     ) {
         let summons = self.driver.combat.take_summons();
-        let dismissed = self.driver.combat.take_dismissed();
         let Some(h) = host else {
+            self.driver.combat.take_dismissed();
             return;
         };
-        for id in dismissed {
-            self.driver.remove_actor(id);
-            h.leave(id);
-            if let Some(rt) = h.runtime_mut() {
-                rt.delete_reference(id);
-            }
-        }
+        self.take_dismissed(h);
         for s in summons {
             let Some(rt) = h.runtime() else {
                 return;
