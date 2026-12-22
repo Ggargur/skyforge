@@ -122,7 +122,8 @@ use sky_world::{CellSpace, Transform, World};
 
 use crate::adapt::{CellRef, Draw, actor_key};
 use crate::ai::{
-    AiDriver, AiFrame, CellAi, Place, WayOut, Ways, actor_matrix, space_of_cell, yaw_of,
+    AiDriver, AiFrame, CellAi, Place, RefCache, WayOut, Ways, actor_matrix, load_package,
+    space_of_cell, yaw_of,
 };
 use crate::animation::{ProjectSource, vfs_projects};
 use crate::doors::{self, Destination};
@@ -239,9 +240,19 @@ struct Known {
     recipe: Option<Arc<ActorRecipe>>,
     project: Option<Arc<sky_hkx::graph::Project>>,
     places: Vec<Option<Place>>,
+    /// The packages its quest aliases give it, tried before its own.
+    aliased: Vec<Aliased>,
     home: Option<SpaceKey>,
     /// What it fights with ([`crate::combat`]).
     gear: crate::combat::Gear,
+}
+
+/// A package a quest alias gives an actor.
+#[derive(Debug, Clone)]
+struct Aliased {
+    quest: GlobalFormId,
+    package: sky_ai::Package,
+    place: Option<Place>,
 }
 
 /// What the cell reader reads besides records: furniture markers and the
@@ -616,6 +627,9 @@ fn put(
 
 /// The place of `known`'s package `package`.
 fn place_of(known: &Known, package: GlobalFormId) -> Option<Place> {
+    if let Some(a) = known.aliased.iter().find(|a| a.package.id == package) {
+        return a.place;
+    }
     let i = known.spec.packages.iter().position(|q| q.id == package)?;
     known.places.get(i).copied().flatten()
 }
@@ -1150,6 +1164,7 @@ impl LiveAi {
         }
         let starting = host.as_deref().is_some_and(|h| !h.is_running());
         if !starting {
+            self.follow_aliases(world, host.as_deref_mut());
             self.refresh_ways(world, host.as_deref(), here);
             for (cell, read) in std::mem::take(&mut self.held) {
                 self.add_cell(world, cell, read, host.as_deref_mut(), &time, &mut stats);
@@ -1423,7 +1438,11 @@ impl LiveAi {
             let places: HashSet<SpaceKey> = self
                 .known
                 .values()
-                .flat_map(|k| k.places.iter().flatten().map(|p| p.space))
+                .flat_map(|k| {
+                    let aliased = k.aliased.iter().filter_map(|a| a.place);
+                    let own = k.places.iter().flatten().copied();
+                    own.chain(aliased).map(|p| p.space)
+                })
                 .collect();
             self.ways.toward = places
                 .into_iter()
@@ -1431,6 +1450,52 @@ impl LiveAi {
                 .map(|s| (s, self.graph.depths(s)))
                 .collect();
         }
+    }
+
+    /// Gives `actor` the packages of the quest aliases it fills now, read
+    /// from their records and bound to what the quest's aliases hold.
+    fn sync_alias(&mut self, world: &World<'_>, rt: &Runtime, actor: GlobalFormId) {
+        let Some(k) = self.known.get_mut(&actor) else {
+            return;
+        };
+        let given = rt.alias_packages(actor);
+        if given.is_empty() && k.aliased.is_empty() {
+            return;
+        }
+        let mut refs = RefCache::default();
+        k.aliased = given
+            .iter()
+            .filter_map(|g| {
+                let mut package = load_package(world, g.package)?;
+                package.bind_aliases(&|a| rt.alias_ref(g.quest, u32::try_from(a).ok()?));
+                let place = crate::ai::place_of(world, &mut refs, &k.spec, &package);
+                Some(Aliased {
+                    quest: g.quest,
+                    package,
+                    place,
+                })
+            })
+            .collect();
+        let list = k.aliased.iter().map(|a| (a.quest, a.package.clone()));
+        self.driver.set_alias_packages(actor, list.collect());
+        // A place in another space: how far it is is found anew.
+        self.toward_for = None;
+    }
+
+    /// Follows the aliases that changed since the last frame.
+    fn follow_aliases(&mut self, world: &World<'_>, host: Option<&mut ScriptHost>) {
+        let Some(rt) = host.and_then(ScriptHost::runtime_mut) else {
+            return;
+        };
+        for actor in rt.take_alias_package_changes() {
+            self.sync_alias(world, rt, actor);
+        }
+    }
+
+    /// Drops what was read about an actor.
+    fn forget_known(&mut self, actor: GlobalFormId) {
+        self.known.remove(&actor);
+        self.driver.set_alias_packages(actor, Vec::new());
     }
 
     /// Follows the shown cells: reads the new ones, drops the gone ones.
@@ -1512,7 +1577,7 @@ impl LiveAi {
         // The records of its actors go, unless away.
         for id in self.cell_actors.remove(&cell).unwrap_or_default() {
             if !self.away.contains_key(&id) {
-                self.known.remove(&id);
+                self.forget_known(id);
             }
         }
     }
@@ -1545,6 +1610,16 @@ impl LiveAi {
         runtime: Option<&Runtime>,
         time: &GameTime,
     ) -> Option<(GlobalFormId, Option<Place>)> {
+        for a in &known.aliased {
+            let passes = sky_ai::select(std::slice::from_ref(&a.package), time, |p| {
+                runtime.is_some_and(|rt| {
+                    rt.package_conditions_pass(Some(a.quest), actor, &p.conditions)
+                })
+            });
+            if passes.is_some() {
+                return Some((a.package.id, a.place));
+            }
+        }
         let i = sky_ai::select(&known.spec.packages, time, |p| {
             runtime.is_some_and(|rt| rt.conditions_pass(actor, &p.conditions))
         })?;
@@ -1616,10 +1691,15 @@ impl LiveAi {
                     recipe: a.recipe.clone(),
                     project: a.project.clone(),
                     places: a.places.clone(),
+                    aliased: Vec::new(),
                     home: a.home,
                     gear: a.gear.clone(),
                 },
             );
+            // What its aliases give it, before it is chosen or run.
+            if let Some(rt) = host.as_deref().and_then(ScriptHost::runtime) {
+                self.sync_alias(world, rt, id);
+            }
             // Without a runtime the placed dead never come back.
             let Some(h) = host.as_deref_mut() else {
                 if !a.starts_dead {
@@ -2317,8 +2397,7 @@ impl LiveAi {
         let here = self.here?;
         let p = a.package()?;
         let k = self.known.get(&a.reference)?;
-        let i = k.spec.packages.iter().position(|q| q.id == p.id)?;
-        let place = k.places.get(i).copied().flatten()?;
+        let place = place_of(k, p.id)?;
         (place.space != here).then_some((p.id, place))
     }
 
@@ -2711,7 +2790,7 @@ impl LiveAi {
             .collect();
         for id in drop {
             self.away.remove(&id);
-            self.known.remove(&id);
+            self.forget_known(id);
         }
     }
 

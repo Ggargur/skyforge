@@ -1206,8 +1206,20 @@ impl Runtime {
         subject: GlobalFormId,
         conditions: &[sky_conditions::Cond],
     ) -> bool {
+        self.package_conditions_pass(None, subject, conditions)
+    }
+
+    /// [`Runtime::conditions_pass`] for the conditions of a package of
+    /// `quest` (its owner, or the quest whose alias gave it): alias
+    /// parameters name that quest's aliases.
+    pub fn package_conditions_pass(
+        &self,
+        quest: Option<GlobalFormId>,
+        subject: GlobalFormId,
+        conditions: &[sky_conditions::Cond],
+    ) -> bool {
         lock(&self.shared).evaluate(
-            GlobalFormId::NULL,
+            quest.unwrap_or(GlobalFormId::NULL),
             conditions,
             Some(subject),
             Some(&self.vm),

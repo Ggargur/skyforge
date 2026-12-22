@@ -956,7 +956,7 @@ impl State {
             .map(|a| self.alias_slot(quest, a.id))
             .collect();
         for &s in slots.iter().flatten() {
-            self.aliases[s].filled = None;
+            self.fill_slot(s, None);
         }
         let mut failed = Vec::new();
         for (a, slot) in def.aliases.iter().zip(&slots) {
@@ -965,7 +965,7 @@ impl State {
             };
             if self.aliases[slot].filled.is_none() {
                 let filled = self.fill_alias(quest, a);
-                self.aliases[slot].filled = filled;
+                self.fill_slot(slot, filled);
             }
             let filled = self.aliases[slot].filled;
             if let (Some(r), Some(into)) = (filled, a.force_into) {
@@ -973,7 +973,7 @@ impl State {
                     .ok()
                     .and_then(|i| self.alias_slot(quest, i));
                 if let Some(t) = target {
-                    self.aliases[t].filled = Some(r);
+                    self.fill_slot(t, Some(r));
                 }
             }
             if filled.is_none() && a.flags & ALIAS_OPTIONAL == 0 {
@@ -988,7 +988,7 @@ impl State {
             *self.unfilled_by_fill.entry(f).or_default() += 1;
         }
         for &s in slots.iter().flatten() {
-            self.aliases[s].filled = None;
+            self.fill_slot(s, None);
         }
         self.refused_quests.push(quest);
         false

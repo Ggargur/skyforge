@@ -149,9 +149,10 @@ pub trait AiHost {
     fn branch_conditions_pass(
         &mut self,
         actor: GlobalFormId,
+        package: GlobalFormId,
         conditions: &[sky_conditions::Cond],
     ) -> bool {
-        let _ = (actor, conditions);
+        let _ = (actor, package, conditions);
         true
     }
 }
@@ -356,8 +357,11 @@ pub struct AiActor {
     talking: Option<f32>,
     /// The first package is a scene's ([`Ai::set_scene_package`]).
     scene_package: bool,
+    /// How many of the packages, after the scene's, quest aliases gave
+    /// ([`Ai::set_alias_packages`]).
+    alias_packages: usize,
     /// A scene package that stopped running, its end not yet told.
-    ended_scene: Option<GlobalFormId>,
+    ended: Option<GlobalFormId>,
     /// Root motion still to apply ([`Ai::shove`]).
     shove: Vec3,
     /// The speed the animation moves the actor at, and the seconds since
@@ -678,7 +682,8 @@ impl Ai {
             wish: None,
             talking: None,
             scene_package: false,
-            ended_scene: None,
+            alias_packages: 0,
+            ended: None,
             shove: Vec3::ZERO,
             pace: None,
             stats: ActorStats::default(),
@@ -859,7 +864,7 @@ impl Ai {
             // What ran moves up with the list; the scene's own was first.
             // When the scene's own ran, its end is told at the next look.
             if a.current == Some(0) {
-                a.ended_scene = Some(gone.id);
+                a.ended = Some(gone.id);
             }
             a.current = a.current.and_then(|c| c.checked_sub(1));
             a.scene_package = false;
@@ -877,6 +882,35 @@ impl Ai {
             a.packages.insert(0, p);
             a.current = a.current.map(|c| c + 1);
             a.scene_package = true;
+        }
+        a.evaluate_in = 0.0;
+        true
+    }
+
+    /// The packages `reference`'s quest aliases give it, in the order
+    /// they are tried: above its own, below a scene's. They replace the
+    /// ones given before. Returns false when the actor is not run by the
+    /// AI.
+    pub fn set_alias_packages(&mut self, reference: GlobalFormId, packages: Vec<Package>) -> bool {
+        let Some(a) = self.actors.iter_mut().find(|a| a.reference == reference) else {
+            return false;
+        };
+        let start = usize::from(a.scene_package);
+        let old = start..start + a.alias_packages;
+        if a.packages[old.clone()] == packages[..] {
+            return true;
+        }
+        let running = a.current.and_then(|c| a.packages.get(c)).cloned();
+        a.alias_packages = packages.len();
+        a.packages.splice(old, packages);
+        // What runs goes on when it is still in the list as it was.
+        a.current = running
+            .as_ref()
+            .and_then(|r| a.packages.iter().position(|p| p == r));
+        if a.current.is_none()
+            && let Some(gone) = running
+        {
+            a.ended = Some(gone.id);
         }
         a.evaluate_in = 0.0;
         true
@@ -1253,7 +1287,7 @@ fn evaluate_package(
             a.evaluate_in = cfg.evaluate_every.max(0.05);
         }
         let actor = a.reference;
-        if let Some(package) = a.ended_scene.take() {
+        if let Some(package) = a.ended.take() {
             events.push(AiEvent::End { actor, package });
             events.push(AiEvent::Change { actor, package });
         }
@@ -1298,8 +1332,10 @@ fn evaluate_package(
                     }
                 };
                 a.seed = seed;
-                let choice =
-                    p.resolve(&mut |conds| host.branch_conditions_pass(actor, conds), seed);
+                let choice = p.resolve(
+                    &mut |conds| host.branch_conditions_pass(actor, p.id, conds),
+                    seed,
+                );
                 a.procedure = Some(match memory {
                     Some(m) if m.procedure.kind == choice.procedure => {
                         resume(a, &m, furniture);
@@ -1793,7 +1829,7 @@ fn resolve_location(a: &AiActor, p: &Choice, host: &mut dyn AiHost) -> Option<Ve
             None if a.editor_cell == Some(c) => a.editor_feet,
             None => a.feet(),
         },
-        Location::NearEditorLocation | Location::Other(_) => a
+        Location::NearEditorLocation | Location::Alias(_) | Location::Other(_) => a
             .editor_cell
             .and_then(|c| host.way_into(a.reference, c))
             .unwrap_or(a.editor_feet),
@@ -1813,6 +1849,6 @@ fn resolve_target(a: &AiActor, t: Target, host: &mut dyn AiHost) -> Option<Vec3>
             host.position_of(r)
         }
         Target::SelfRef => Some(a.feet()),
-        Target::Other(_) => None,
+        Target::Alias(_) | Target::Other(_) => None,
     }
 }

@@ -744,7 +744,9 @@ pub fn place_of(
             at_reference(refs, r)
         }
         Location::InCell(c) => in_cell(refs, c),
-        Location::NearEditorLocation | Location::Other(_) => in_cell(refs, spec.editor_cell?),
+        Location::NearEditorLocation | Location::Alias(_) | Location::Other(_) => {
+            in_cell(refs, spec.editor_cell?)
+        }
         Location::NearSelf => None,
     }
 }
@@ -850,6 +852,10 @@ fn read_placed(world: &World<'_>, id: GlobalFormId) -> Option<Placed> {
         .flatten()
 }
 
+/// The packages quest aliases give each actor, each with its quest
+/// ([`AiDriver::set_alias_packages`]).
+pub type AliasPackages = HashMap<GlobalFormId, Vec<(GlobalFormId, Package)>>;
+
 /// The AI's questions answered by the runtime when there is one, else by
 /// the records.
 pub struct GameHost<'a, 'w> {
@@ -862,6 +868,8 @@ pub struct GameHost<'a, 'w> {
     /// The loaded navmeshes: a load door is walked to at its door
     /// triangle ([`NavWorld::door_point`]).
     pub nav: Option<&'a NavWorld>,
+    /// The quest whose alias gave each actor each of its alias packages.
+    pub owners: Option<&'a AliasPackages>,
 }
 
 impl GameHost<'_, '_> {
@@ -878,13 +886,22 @@ impl GameHost<'_, '_> {
     }
 }
 
+impl GameHost<'_, '_> {
+    /// The quest whose aliases the conditions of `actor`'s `package` name.
+    fn owner(&self, actor: GlobalFormId, package: GlobalFormId) -> Option<GlobalFormId> {
+        let given = self.owners?.get(&actor)?;
+        given.iter().find(|(_, p)| p.id == package).map(|(q, _)| *q)
+    }
+}
+
 impl AiHost for GameHost<'_, '_> {
     fn conditions_pass(&mut self, actor: GlobalFormId, package: &Package) -> bool {
         if package.conditions.is_empty() {
             return true;
         }
+        let quest = self.owner(actor, package.id);
         self.runtime
-            .is_some_and(|rt| rt.conditions_pass(actor, &package.conditions))
+            .is_some_and(|rt| rt.package_conditions_pass(quest, actor, &package.conditions))
     }
 
     fn position_of(&mut self, reference: GlobalFormId) -> Option<Vec3> {
@@ -925,11 +942,17 @@ impl AiHost for GameHost<'_, '_> {
             .flatten()
     }
 
-    fn branch_conditions_pass(&mut self, actor: GlobalFormId, conditions: &[Cond]) -> bool {
+    fn branch_conditions_pass(
+        &mut self,
+        actor: GlobalFormId,
+        package: GlobalFormId,
+        conditions: &[Cond],
+    ) -> bool {
         // Without scripts they cannot be evaluated: the branch does not
         // run (the package falls back to its main procedure).
+        let quest = self.owner(actor, package);
         self.runtime
-            .is_some_and(|rt| rt.conditions_pass(actor, conditions))
+            .is_some_and(|rt| rt.package_conditions_pass(quest, actor, conditions))
     }
 }
 
@@ -978,6 +1001,8 @@ pub struct AiDriver {
     pub ai: Ai,
     pub nav: NavWorld,
     refs: RefCache,
+    /// See [`AiDriver::set_alias_packages`].
+    aliases: AliasPackages,
     /// Navmeshes added by each cell.
     cells: HashMap<GlobalFormId, Vec<GlobalFormId>>,
     /// Draw scale of each actor.
@@ -1050,6 +1075,7 @@ impl AiDriver {
             ai: Ai::new(config),
             nav: NavWorld::new(),
             refs: RefCache::default(),
+            aliases: AliasPackages::default(),
             cells: HashMap::new(),
             scales: HashMap::new(),
             keys: HashMap::new(),
@@ -1412,6 +1438,7 @@ impl AiDriver {
         if self.ai.actor(reference).is_none() {
             let flies = spec.modes.flight.is_some();
             self.ai.add(spec);
+            self.give_alias_packages(reference);
             if flies {
                 self.flights.added(&mut self.ai, reference);
             }
@@ -1422,6 +1449,27 @@ impl AiDriver {
         // none) is not getting up from anything.
         let busy = self.animators.get(&reference).is_some_and(Animator::busy);
         self.ai.hold(reference, busy);
+    }
+
+    /// The packages `reference`'s quest aliases give it now, each with its
+    /// quest: it runs them above its own, at once or when it is added.
+    pub fn set_alias_packages(
+        &mut self,
+        reference: GlobalFormId,
+        packages: Vec<(GlobalFormId, Package)>,
+    ) {
+        if packages.is_empty() {
+            self.aliases.remove(&reference);
+        } else {
+            self.aliases.insert(reference, packages);
+        }
+        self.give_alias_packages(reference);
+    }
+
+    fn give_alias_packages(&mut self, reference: GlobalFormId) {
+        let given = self.aliases.get(&reference).into_iter().flatten();
+        let packages = given.map(|(_, p)| p.clone()).collect();
+        self.ai.set_alias_packages(reference, packages);
     }
 
     /// Drops every cell and actor without telling the runtime (a save is
@@ -1440,6 +1488,7 @@ impl AiDriver {
             self.remove_actor(r);
             self.refs.forget(r);
         }
+        self.aliases.clear();
         self.departed.clear();
         self.footsteps.clear();
         self.sleepers.clear();
@@ -1608,6 +1657,7 @@ impl AiDriver {
             refs: &mut self.refs,
             ways: f.ways,
             nav: Some(&self.nav),
+            owners: Some(&self.aliases),
         };
         let (events, stats) = self.ai.tick(
             Frame {

@@ -497,6 +497,8 @@ impl Runtime {
             // Only while a time skip runs; a save has the timers due.
             game_updates_held: _,
             player_cell: _,
+            // Rebuilt from the aliases.
+            alias_table: _,
         } = &mut *guard;
         let scenes = scenes.snapshot();
         let story = story.snapshot();
@@ -851,6 +853,7 @@ impl Runtime {
         st.started_once = snap.started_once.iter().copied().collect();
         st.aliases.clear();
         st.alias_index.clear();
+        st.alias_table = Default::default();
         for (i, a) in snap.aliases.iter().enumerate() {
             st.aliases.push(AliasSlot {
                 quest: a.quest,
@@ -862,9 +865,11 @@ impl Runtime {
                 },
                 name: a.name.clone(),
                 flags: a.flags,
-                filled: a.filled,
+                filled: None,
             });
             st.alias_index.entry((a.quest, a.id)).or_insert(i);
+            st.alias_table.add_slot(a.quest, i);
+            st.fill_slot(i, a.filled);
         }
 
         st.lookups.created = snap.created_refs;
