@@ -57,6 +57,9 @@ hundreds of gigabytes of writes.
   `tempfile::tempdir()`, or to a name no other test uses, and set no
   environment variable or other process-wide state.
 
+A real-data test that needs more than the game (`SKYFORGE_UI_MODS`,
+`SKY_VIEWS`) says so and returns without it.
+
 ## Builds
 
 The dev profile (`Cargo.toml`) serves the synthetic tests, the real-data tests
@@ -65,8 +68,10 @@ optimised, and debug information cut to files and lines. For a debugger's view
 of variables, build once with `CARGO_PROFILE_DEV_DEBUG=full`.
 
 wgpu takes its validation and debug flags from the dependencies' debug
-assertions, which are off: for the Vulkan validation layers in the viewer or a
-test, set `WGPU_VALIDATION=1 WGPU_DEBUG=1`.
+assertions, which are off: for the Vulkan validation layers in the viewer, or a
+test that makes its device with `Gpu::headless()`, set
+`WGPU_VALIDATION=1 WGPU_DEBUG=1`. The GPU tests of `sky-game` use
+`wgpu::Instance::default()`, which does not read the environment.
 
 ## Real-data tests by area
 

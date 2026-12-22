@@ -4,6 +4,10 @@
 use clap::{Arg, Command};
 
 #[test]
+#[cfg_attr(
+    not(debug_assertions),
+    ignore = "clap's assertions are off in a release build"
+)]
 fn a_bad_command_definition_is_refused() {
     let refused = std::panic::catch_unwind(|| {
         Command::new("bad")
