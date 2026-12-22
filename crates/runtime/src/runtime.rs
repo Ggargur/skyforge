@@ -1940,7 +1940,8 @@ impl Runtime {
         lock(&self.shared).is_bleeding_out(id)
     }
 
-    /// The race of an actor (its base's `RNAM`), the player included.
+    /// The race of an actor (the `RNAM` of its base, or of the template
+    /// that gives its traits), the player included.
     pub fn actor_race(&self, actor: GlobalFormId) -> Option<GlobalFormId> {
         lock(&self.shared).actor_race(actor)
     }
