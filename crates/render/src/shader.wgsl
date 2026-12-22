@@ -458,7 +458,8 @@ fn fs_main(in: VsOut, @builtin(front_facing) front: bool) -> @location(0) vec4<f
 
 // A blended fragment above the water, for an eye under it, shows only
 // through the surface. A multiplying one has no opacity to lower: it goes
-// where the surface mirrors most of the light.
+// where the surface mirrors most of the light (TODO(unverified): how the
+// original draws effects above the water from below).
 fn seen_through_surface(c: vec4<f32>, world: vec3<f32>) -> vec4<f32> {
     if !has(BLENDED) {
         return c;
