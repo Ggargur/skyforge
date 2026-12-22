@@ -1000,6 +1000,8 @@ pub(crate) fn function(class: &str, name: &str) -> Option<Native> {
         ("ObjectReference", "GetParentCell") => get_parent_cell,
         ("Actor", "GetCurrentPackage") => get_current_package,
         ("Actor", "EvaluatePackage") => evaluate_package,
+        ("Actor", "SetPlayerTeammate") => crate::teammates::set_player_teammate,
+        ("Actor", "IsPlayerTeammate") => crate::teammates::is_player_teammate,
         ("Location", "IsChild") => location_is_child,
         ("ObjectReference", "Lock") => lock,
         ("ObjectReference", "SetLockLevel") => set_lock_level,

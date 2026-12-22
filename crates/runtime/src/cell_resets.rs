@@ -205,6 +205,7 @@ impl State {
 
     /// Drops what was worked out from the old level of `id`.
     fn forget_derived(&mut self, id: GlobalFormId) {
+        self.teammates.remove(&id);
         self.actors.states.remove(&id);
         self.actors.values.remove(&id);
         self.actors.looked_states.remove(&id);

@@ -1841,3 +1841,63 @@ fn a_graph_that_keeps_refusing_swings_on_time_outs() {
     );
     assert!((end - SWING_MAX / 0.6).abs() < 0.1, "over after {end} s");
 }
+
+/// A teammate (the innkeeper) and another of its kind hostile to nobody.
+fn with_teammate() -> (Arena, GlobalFormId) {
+    let sword = weapon(&world(), SWORD);
+    let gear = || Gear {
+        weapon: Some(sword.clone()),
+        ..Gear::default()
+    };
+    let mut a = arena(gear(), Vec3::new(100.0, 0.0, 0.0));
+    let other = a
+        .rt
+        .place_temporary(fx::gid(fx::INNKEEPER_BASE), a.npc)
+        .expect("placed");
+    a.driver.add_actor(
+        ActorSpec {
+            reference: other,
+            packages: Vec::new(),
+            feet: Vec3::new(100.0, 150.0, 0.0),
+            yaw: std::f32::consts::PI,
+            editor_cell: Some(fx::gid(fx::INN)),
+            cell: Some(fx::gid(fx::INN)),
+            capsule: PlayerConfig::default(),
+            modes: Default::default(),
+        },
+        1.0,
+        None,
+        gear(),
+    );
+    a.rt.set_actor_value(other, "Health", 500.0);
+    a.rt.set_actor_value(other, "Confidence", 4.0);
+    a.give(SWORD, 1);
+    a.equip(SWORD).expect("carried");
+    let npc = a.npc;
+    a.rt.set_player_teammate(npc, true);
+    (a, other)
+}
+
+#[test]
+fn a_teammate_takes_on_who_fights_the_player() {
+    let (mut a, other) = with_teammate();
+    let (npc, player) = (a.npc, a.rt.player());
+    a.run(3.0, |_, _| false);
+    assert_eq!(a.rt.combat_target(npc), None, "nobody to fight");
+    a.driver.combat.start(other, player);
+    a.run(10.0, |a, _| a.rt.combat_target(npc) == Some(other));
+    assert_eq!(a.rt.combat_target(npc), Some(other));
+}
+
+#[test]
+fn a_teammate_forgives_a_stray_blow_and_not_a_beating() {
+    let (mut a, _) = with_teammate();
+    let (npc, player) = (a.npc, a.rt.player());
+    for blow in 1..=4 {
+        a.swing(false).expect("in reach");
+        let turned = a.driver.combat.fighter(npc).and_then(|f| f.target) == Some(player);
+        assert_eq!(turned, blow > 3, "blow {blow}");
+        a.run(1.0, |_, _| false);
+    }
+    assert!(!a.rt.was_assaulted(npc), "no crime");
+}

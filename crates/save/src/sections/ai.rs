@@ -267,6 +267,7 @@ fn read_procedure(r: &mut Reader<'_>) -> Result<Option<Procedure>> {
         last,
         tries,
         seek_again,
+        last_target: None,
     }))
 }
 

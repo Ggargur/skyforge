@@ -389,6 +389,7 @@ pub mod load_screens;
 pub mod lockpicking;
 pub mod magic;
 pub mod markers;
+pub mod teammates;
 mod natives;
 mod natives_crime;
 mod natives_items;

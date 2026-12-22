@@ -406,6 +406,7 @@ fn runtime_diff(a: &RuntimeSnapshot, b: &RuntimeSnapshot) -> Vec<String> {
         controls,
         favorites,
         markers,
+        teammates,
         resets,
         owners,
         speech,
@@ -448,6 +449,7 @@ fn runtime_diff(a: &RuntimeSnapshot, b: &RuntimeSnapshot) -> Vec<String> {
     list("globals", globals, &b.globals, &mut o);
     list("user_logs", user_logs, &b.user_logs, &mut o);
     list("commands", commands, &b.commands, &mut o);
+    list("teammates", teammates, &b.teammates, &mut o);
     list("refused_quests", refused_quests, &b.refused_quests, &mut o);
     one("rng", rng, &b.rng, &mut o);
     one(

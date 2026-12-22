@@ -234,6 +234,15 @@ pub trait Queries {
         let _ = actor;
         false
     }
+    /// `GetPlayerTeammate`.
+    fn is_player_teammate(&mut self, actor: GlobalFormId) -> bool {
+        let _ = actor;
+        false
+    }
+    /// `GetPlayerTeammateCount`.
+    fn teammate_count(&mut self) -> usize {
+        0
+    }
     fn is_unique(&mut self, actor: GlobalFormId) -> bool {
         let _ = actor;
         false
@@ -509,7 +518,7 @@ pub const IMPLEMENTED: &[u16] = &[
     1, 5, 14, 18, 32, 35, 45, 46, 47, 48, 49, 50, 56, 58, 59, 61, 62, 65, 67, 69, 70, 71, 72, 73,
     74, 75, 77, 80, 84, 101, 109, 116, 125, 130, 131, 132, 136, 145, 149, 152, 159, 161, 182, 214,
     249, 255, 263, 264, 266, 277, 286, 289, 300, 310, 313, 314, 354, 359, 360, 365, 372, 375, 376,
-    402, 403, 426, 430, 448, 453, 459, 497, 499, 500, 501, 543, 560, 561, 562, 563, 565, 566, 567,
+    402, 403, 426, 430, 448, 453, 454, 459, 497, 499, 500, 501, 543, 560, 561, 562, 563, 565, 566, 567,
     569, 574, 579, 580, 584, 590, 597, 605, 606, 610, 613, 614, 627, 629, 630, 631, 638, 640, 641,
     654, 655, 659, 660, 674, 675, 678, 682, 693, 696, 697, 700, 701, 703, 707, 713, 720, 721, 722,
     724,
@@ -948,8 +957,10 @@ fn function(
             Some(perk) => on_ref(q, &|q, s| b(q.has_perk(s, perk))),
             None => 0.0,
         },
-        // No followers, scenes or summons yet.
-        453 | 590 | 700 => 0.0,
+        453 => on_ref(q, &|q, s| b(q.is_player_teammate(s))),
+        454 => q.teammate_count() as f32,
+        // No scenes or summons yet.
+        590 | 700 => 0.0,
         580 => on_ref(q, &|q, s| b(q.is_bleeding_out(s))),
         606 => match (form(p1), form(p2)) {
             (Some(l), Some(k)) => q.keyword_data(l, k),

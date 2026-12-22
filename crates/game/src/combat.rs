@@ -192,6 +192,17 @@ pub const LOSE_RADIUS: f32 = 4096.0;
 pub const FLIER_LOSE_FACTOR: f32 = 3.0;
 /// Seconds between an actor's looks for enemies.
 pub const DETECT_EVERY: f32 = 1.0;
+/// Blows of the player a teammate takes outside a fight before it turns on
+/// it (`iAllyHitNonCombatAllowed`, CK wiki "Friendly Fire"; in a fight an
+/// ally never does: its limit of 1000 counts as none).
+pub const ALLY_HITS_ALLOWED: u32 = 3;
+/// Seconds after the last counted blow they are forgotten
+/// (`fFriendHitTimer`, the same page). TODO(unverified): the original may
+/// time each blow on its own.
+pub const FRIEND_HIT_TIMER: f32 = 10.0;
+/// A blow sooner than this after the last one does not count
+/// (`fFriendMinimumLastHitTime`, the same page).
+pub const FRIEND_HIT_GAP: f32 = 0.5;
 /// Seconds into a swing it hits, without a graph.
 pub const SWING_HIT: f32 = 0.4;
 /// Longest a swing lasts (a graph that never raises `attackStop`).
@@ -787,6 +798,10 @@ pub struct Fighter {
     pause: f32,
     /// Seconds to the next look for enemies.
     look_in: f32,
+    /// A teammate's count of the player's blows, and the seconds since
+    /// the last one counted.
+    friend_hits: u32,
+    since_friend_hit: f32,
     /// Seconds without a target.
     calm: f32,
     /// A stagger to send its graph ([`Combat::send_pending`]), and how
@@ -874,6 +889,8 @@ impl Fighter {
             timer: 0.0,
             pause: 0.5,
             look_in,
+            friend_hits: 0,
+            since_friend_hit: FRIEND_HIT_TIMER,
             calm: 0.0,
             stagger_owed: false,
             recovery: None,
@@ -2145,6 +2162,7 @@ impl Combat {
             fighter.timer += dt;
             fighter.pause -= dt;
             fighter.look_in -= dt;
+            fighter.since_friend_hit += dt;
             fighter.sense_in -= dt;
             fighter.arrest_in -= dt;
             fighter.aim_in -= dt;
@@ -3068,11 +3086,28 @@ impl Combat {
                 .map(|s| s.feet.distance(at))
                 .filter(|d| o == player.0 || *d <= DETECT_RADIUS)
         };
+        // A teammate takes on whoever fights the player or another
+        // teammate, and never starts on them (CK wiki, "SetPlayerTeammate
+        // - Actor": an ally of the player).
+        let team = rt.is_player_teammate(id) && !frenzied;
+        let ours = |o: GlobalFormId| o == player.0 || (team && rt.is_player_teammate(o));
+        if team {
+            let enemy = fights
+                .iter()
+                .filter(|&&(who, foe)| ours(foe) && !ours(who) && fightable(who))
+                .filter_map(|&(who, _)| Some((Self::spot_of(ai, scales, player, who)?, who)))
+                .map(|(s, who)| (s.feet.distance(at), who))
+                .filter(|(d, _)| *d <= DETECT_RADIUS)
+                .min_by(|a, b| a.0.total_cmp(&b.0));
+            if let Some((_, who)) = enemy {
+                return Some(who);
+            }
+        }
         let aggression = rt.actor_value(id, "aggression").unwrap_or(0.0);
         if aggression >= 1.0 || frenzied {
             let mut best: Option<(f32, GlobalFormId)> = None;
             for o in ids.iter().copied().chain(std::iter::once(player.0)) {
-                if !fightable(o) {
+                if !fightable(o) || (team && ours(o)) {
                     continue;
                 }
                 let Some(d) = near(o) else {
@@ -3095,7 +3130,12 @@ impl Combat {
         }
         let mut best: Option<(f32, GlobalFormId)> = None;
         for &(friend, foe) in fights {
-            if friend == id || foe == id || !fightable(foe) || rt.is_dead(friend) {
+            if friend == id
+                || foe == id
+                || (team && ours(foe))
+                || !fightable(foe)
+                || rt.is_dead(friend)
+            {
                 continue;
             }
             let Some(d) = Self::spot_of(ai, scales, player, friend)
@@ -4255,6 +4295,7 @@ impl Combat {
                     rt.actor_reaction(s.target, s.attacker),
                     REACTION_ALLY | REACTION_FRIEND
                 );
+            let stray = stray || self.forgives(rt, s.attacker, s.target);
             // The target fights back; a power attack or a bash staggers it.
             let f = self.provoke_unless(s.attacker, s.target, stray);
             let staggers = match s.kind {
@@ -4428,7 +4469,8 @@ impl Combat {
         aware: bool,
     ) {
         use sky_runtime::crime::CrimeKind;
-        if outcome == HitOutcome::Ignored {
+        // A blow on a teammate is no crime. TODO(unverified).
+        if outcome == HitOutcome::Ignored || rt.is_player_teammate(victim) {
             return;
         }
         if aware {
@@ -4560,7 +4602,35 @@ impl Combat {
                 rt.actor_reaction(target, attacker),
                 REACTION_ALLY | REACTION_FRIEND
             );
+        let stray = stray || self.forgives(rt, attacker, target);
         self.provoke_unless(attacker, target, stray);
+    }
+
+    /// Whether `target`, a teammate, takes this blow of `attacker`, the
+    /// player, without turning on it: always in a fight, else the first
+    /// [`ALLY_HITS_ALLOWED`] within [`FRIEND_HIT_TIMER`] (CK wiki
+    /// "Friendly Fire"; `IgnoreFriendlyHits` takes them all).
+    fn forgives(&mut self, rt: &Runtime, attacker: GlobalFormId, target: GlobalFormId) -> bool {
+        if attacker != rt.player() || !rt.is_player_teammate(target) {
+            return false;
+        }
+        let fighting = rt.combat_target(target).is_some_and(|t| t != attacker);
+        if fighting || rt.ignores_friendly_hits(target) {
+            return true;
+        }
+        let look = self.rng.range(0.0, DETECT_EVERY);
+        let f = self
+            .fighters
+            .entry(target)
+            .or_insert_with(|| Fighter::new(look));
+        if f.since_friend_hit >= FRIEND_HIT_TIMER {
+            f.friend_hits = 0;
+        }
+        if f.friend_hits == 0 || f.since_friend_hit >= FRIEND_HIT_GAP {
+            f.friend_hits = f.friend_hits.saturating_add(1);
+            f.since_friend_hit = 0.0;
+        }
+        f.friend_hits <= ALLY_HITS_ALLOWED
     }
 
     /// Takes the graph events `actor` owes (a shout's `shoutStart` and

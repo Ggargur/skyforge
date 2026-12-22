@@ -116,6 +116,10 @@
 //! - Actors sent to one place offstage stand on a spiral around it; the
 //!   cell's beds and markers are used once it runs.
 
+mod followers;
+
+pub use followers::CATCH_UP;
+
 use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 use std::ops::Bound;
 use std::sync::Arc;
@@ -1268,6 +1272,13 @@ impl LiveAi {
                 }
             }
             self.follow_scripts(world, host.as_deref_mut(), &time);
+            self.bring_followers(
+                world,
+                host.as_deref_mut(),
+                collision.as_deref(),
+                player,
+                ground_ready,
+            );
             if std::mem::take(&mut self.dirty) {
                 stats.visits = self.start_visits(world, host.as_deref_mut());
                 self.recheck(host.as_deref());

@@ -92,6 +92,13 @@ pub const FOLLOW_FAR: f32 = 384.0;
 pub const FOLLOW_RUN: f32 = 768.0;
 /// Follow: stop within this distance.
 pub const FOLLOW_NEAR: f32 = 192.0;
+/// Follow with package radii: start moving this far past the minimum.
+/// TODO(unverified).
+pub const FOLLOW_SLACK: f32 = 32.0;
+/// Follow: a target faster than this (units a second) is running, and so
+/// is followed at a run. TODO(unverified): the speed; the CK wiki only says
+/// a follower of the player sprints when it does.
+pub const FOLLOW_TARGET_RUNS: f32 = 200.0;
 /// Escort: wait for a target farther than this.
 pub const ESCORT_WAIT: f32 = 512.0;
 /// Escort: go on once the target is this near.
@@ -189,6 +196,10 @@ pub struct Allow {
     pub sleeping: bool,
     /// A patrol walks back along a chain that does not loop.
     pub repeat: bool,
+    /// A follow's "Min Radius" and "Max Radius" inputs (CK wiki "Follow
+    /// (Procedure)": inside the first it stays, beyond the second it
+    /// runs).
+    pub follow: Option<(u16, u16)>,
 }
 
 impl Default for Allow {
@@ -198,6 +209,7 @@ impl Default for Allow {
             idle_markers: true,
             sleeping: false,
             repeat: true,
+            follow: None,
         }
     }
 }
@@ -275,6 +287,8 @@ pub struct Procedure {
     pub tries: u8,
     /// A walk to a seat failed: look for one again after the wait.
     pub seek_again: bool,
+    /// Where the followed target was at the last tick (not saved).
+    pub last_target: Option<Vec3>,
 }
 
 /// Failed walks to a marker before a procedure does without.
@@ -312,6 +326,7 @@ impl Procedure {
             last: None,
             tries: 0,
             seek_again: false,
+            last_target: None,
         }
     }
 
@@ -984,18 +999,29 @@ impl Procedure {
         let Some(target) = i.target else {
             return self.stand();
         };
+        let before = self.last_target.replace(target);
+        let runs = before.is_some_and(|b| {
+            i.dt > 0.0 && b.truncate().distance(target.truncate()) / i.dt > FOLLOW_TARGET_RUNS
+        });
+        let (near, far, run) = match i.allow.follow {
+            Some((min, max)) => {
+                let (min, max) = (f32::from(min), f32::from(max));
+                (min, min + FOLLOW_SLACK, max)
+            }
+            None => (FOLLOW_NEAR, FOLLOW_FAR, FOLLOW_RUN),
+        };
         let d = i.at.truncate().distance(target.truncate());
         let moving = matches!(self.phase, Phase::Going { .. });
-        if (moving && d > FOLLOW_NEAR) || d > FOLLOW_FAR {
+        if (moving && d > near) || d > far {
             if i.status == MoveStatus::Failed {
                 return self.stand();
             }
-            let gait = if d > FOLLOW_RUN {
+            let gait = if d > run || runs {
                 Gait::Run
             } else {
                 Gait::Walk
             };
-            self.go(target, gait, FOLLOW_NEAR, Then::Stand)
+            self.go(target, gait, near, Then::Stand)
         } else {
             self.stand()
         }
@@ -1845,6 +1871,38 @@ mod tests {
         sim.status = MoveStatus::Failed;
         sim.tick(&mut p, Some(Vec3::new(900.0, 900.0, 0.0)), 50.0, None);
         assert_eq!(p.activity(), Activity::Idling);
+    }
+
+    #[test]
+    fn follow_uses_the_package_radii() {
+        let mut sim = Sim::new(Vec3::ZERO);
+        sim.allow.follow = Some((256, 384));
+        let mut p = Procedure::new(ProcedureKind::Follow);
+        let gait = |o| match o {
+            Order::Go { gait, .. } => Some(gait),
+            _ => None,
+        };
+        // Inside the minimum radius it stays; between them it walks, and
+        // beyond the maximum it runs.
+        let at = |x| Some(Vec3::new(x, 0.0, 0.0));
+        assert_eq!(sim.tick(&mut p, None, 0.0, at(250.0)), Order::Stand);
+        assert_eq!(gait(sim.tick(&mut p, None, 0.0, at(350.0))), Some(Gait::Walk));
+        let mut p = Procedure::new(ProcedureKind::Follow);
+        assert_eq!(gait(sim.tick(&mut p, None, 0.0, at(500.0))), Some(Gait::Run));
+    }
+
+    #[test]
+    fn a_follower_runs_when_its_target_does() {
+        let mut sim = Sim::new(Vec3::ZERO);
+        let mut p = Procedure::new(ProcedureKind::Follow);
+        let mut x = 400.0;
+        sim.tick(&mut p, None, 0.0, Some(Vec3::new(x, 0.0, 0.0)));
+        // 37 units a tick of a tenth of a second: a running player.
+        x += 37.0;
+        assert!(matches!(
+            sim.tick(&mut p, None, 0.0, Some(Vec3::new(x, 0.0, 0.0))),
+            Order::Go { gait: Gait::Run, .. }
+        ));
     }
 
     #[test]

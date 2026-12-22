@@ -259,6 +259,8 @@ pub struct RuntimeSnapshot {
     pub favorites: crate::favorites::FavoritesSnapshot,
     /// What scripts took from the player ([`crate::player_controls`]).
     pub controls: crate::player_controls::ControlsState,
+    /// The player's teammates, sorted.
+    pub teammates: Vec<GlobalFormId>,
     /// Map markers whose flags differ from their records'.
     pub markers: crate::markers::MarkerSnapshot,
     /// The player's level, experience and perk points, and the levels
@@ -489,6 +491,7 @@ impl Runtime {
             controls,
             favorites,
             markers,
+            teammates,
             progression: _,
             // Saved with the progression.
             training: _,
@@ -519,6 +522,7 @@ impl Runtime {
             ..controls.clone()
         };
         let markers = markers.snapshot();
+        let teammates = teammates.iter().copied().collect();
         let progression = guard_progression;
         let resets = guard_resets;
         let owners = guard_owners;
@@ -813,6 +817,7 @@ impl Runtime {
             controls,
             favorites,
             markers,
+            teammates,
             progression,
             resets,
             owners,
@@ -1109,6 +1114,7 @@ impl Runtime {
         st.favorites.restore(&snap.favorites);
         st.controls = snap.controls.clone();
         st.markers.restore(&snap.markers);
+        st.restore_teammates(&snap.teammates);
         st.restore_progression(&snap.progression);
         st.restore_resets(&snap.resets);
         st.restore_owners(&snap.owners);
