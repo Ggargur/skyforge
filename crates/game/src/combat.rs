@@ -3389,6 +3389,14 @@ impl Combat {
         self.player.blocking
     }
 
+    /// The player can act no more (paralysed, dead): its block and its
+    /// draw end, with no arrow loosed. Returns whether it was blocking
+    /// and whether it was drawing.
+    pub fn player_drop(&mut self) -> (bool, bool) {
+        let drawing = self.player.draw.take().is_some();
+        (std::mem::take(&mut self.player.blocking), drawing)
+    }
+
     /// The player swings (fists, or its melee weapon) facing `yaw` from
     /// `feet`: the nearest running actor in reach takes the hit, and
     /// fights back. Holding its block, it bashes instead

@@ -8,16 +8,23 @@ use winit::keyboard::KeyCode;
 use super::Session;
 use crate::adapt::EYE_HEIGHT;
 use crate::audio::AudioOut;
-use crate::keys::{KeyAction, apply_key};
+use crate::controls::{
+    Device, GAMEPLAY, MOUSE_LEFT, MOUSE_MIDDLE, MOUSE_RIGHT, WHEEL_DOWN, WHEEL_UP,
+};
+use crate::keys::{Event, KeyAction, apply_button, apply_key};
 use crate::physics::{Mode, move_input};
 use crate::player::Act;
 use crate::saves;
-use crate::ui::KeyRoute;
+use crate::ui::{KeyRoute, MenuKeys};
 use glam::Vec3;
+use sky_render::MoveInput;
 use std::time::Instant;
 
 /// How much of its walking pace the player keeps while sneaking.
 const SNEAK_SPEED: f32 = 0.8;
+
+/// How long after asking a second press of the pause key quits, seconds.
+const QUIT_AGAIN: f64 = 3.0;
 
 /// A key pressed or let go.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -36,6 +43,7 @@ pub struct Key {
 pub enum PointerButton {
     Left,
     Right,
+    Middle,
     Other,
 }
 
@@ -53,6 +61,8 @@ pub enum Pointer {
     /// The wheel turned by this many notches (positive: away from the
     /// user, toward the player).
     Wheel { notches: f32 },
+    /// The window lost the focus.
+    FocusLost,
 }
 
 /// What the player did since the last frame, in the order a frame takes
@@ -118,6 +128,21 @@ impl Input {
         self.acts.extend(other.acts);
     }
 
+    /// The window lost the focus. What was pressed or moved before and
+    /// not yet taken by a frame (all of it while the game loads) is
+    /// dropped: a frame takes the mouse before the keys, and no release
+    /// may follow (Wayland sends none).
+    pub fn focus_lost(&mut self) {
+        self.keys.retain(|k| !k.pressed);
+        self.pointer.retain(|p| {
+            matches!(
+                p,
+                Pointer::Cursor { .. } | Pointer::Button { pressed: false, .. }
+            )
+        });
+        self.pointer.push(Pointer::FocusLost);
+    }
+
     /// Nothing was done.
     pub fn is_empty(&self) -> bool {
         self.pointer.is_empty()
@@ -154,13 +179,11 @@ impl<A: AudioOut> Session<A> {
             Pointer::Button { button, pressed } => {
                 let (x, y) = self.cursor;
                 if let Some(ui) = self.ui.as_mut().filter(|u| u.wants_input()) {
-                    // A menu takes the mouse: no looking around.
-                    self.looking = false;
                     // The book's pages turn with the mouse buttons.
                     let click = match button {
                         PointerButton::Left => Some(BookClick::Left),
                         PointerButton::Right => Some(BookClick::Right),
-                        PointerButton::Other => None,
+                        PointerButton::Middle | PointerButton::Other => None,
                     };
                     let turned = pressed && click.is_some_and(|c| ui.book_click(c));
                     if !turned && button == PointerButton::Left {
@@ -170,7 +193,7 @@ impl<A: AudioOut> Session<A> {
                             UiMouse::Up { x, y }
                         });
                     }
-                } else if matches!(button, PointerButton::Left | PointerButton::Right) {
+                } else {
                     // A press that closed the last menu: its movie still
                     // waits for the release.
                     if !pressed
@@ -179,17 +202,36 @@ impl<A: AudioOut> Session<A> {
                     {
                         ui.mouse(UiMouse::Up { x, y });
                     }
-                    self.looking = pressed;
+                    let code = match button {
+                        PointerButton::Left => MOUSE_LEFT,
+                        PointerButton::Right => MOUSE_RIGHT,
+                        PointerButton::Middle => MOUSE_MIDDLE,
+                        PointerButton::Other => return,
+                    };
+                    self.button(code, pressed);
                 }
             }
             Pointer::Wheel { notches } => {
                 // A menu keeps the wheel.
-                if !self.ui.as_ref().is_some_and(UiLayer::wants_input) {
+                if self.menu_open() || notches == 0.0 {
+                    return;
+                }
+                let code = if notches > 0.0 { WHEEL_UP } else { WHEEL_DOWN };
+                let bound =
+                    self.binds
+                        .map()
+                        .event(GAMEPLAY, Device::Mouse, code, &Default::default());
+                if matches!(bound.and_then(Event::named), Some(Event::Zoom { .. })) {
                     let was = self.view.third_person;
+                    let toward = bound == Some("Zoom In");
+                    let notches = if toward { 1.0 } else { -1.0 } * notches.abs();
                     self.view.wheel(notches, self.camera_settings.zoom_step);
                     if was != self.view.third_person {
                         self.log_view();
                     }
+                } else {
+                    self.button(code, true);
+                    self.button(code, false);
                 }
             }
             Pointer::Motion { dx, dy } => {
@@ -201,10 +243,52 @@ impl<A: AudioOut> Session<A> {
                     .and_then(|u| u.lockpicking())
                 {
                     menu.mouse_moved(dx);
-                } else if self.looking {
-                    self.camera.rotate(dx, dy, 0.003);
+                } else if !self.menu_open() {
+                    let (dx, dy, rate) = self.controls.turn(dx, dy);
+                    self.camera.rotate(dx, dy, rate);
                 }
             }
+            Pointer::FocusLost => {
+                let up = self.keys.focus_lost();
+                if let Some(ui) = self.ui.as_mut().filter(|u| u.wants_input()) {
+                    for key in up {
+                        ui.key(key, false);
+                    }
+                }
+                self.let_go();
+            }
+        }
+    }
+
+    /// A menu has the keys and the mouse.
+    pub fn menu_open(&self) -> bool {
+        self.ui.as_ref().is_some_and(UiLayer::wants_input)
+    }
+
+    /// The lockpicking menu is up, with nothing over it: the mouse is the
+    /// pick's.
+    pub fn picking_a_lock(&self) -> bool {
+        self.ui
+            .as_ref()
+            .is_some_and(|u| u.lockpicking_open() && !u.message_open())
+    }
+
+    /// A mouse button in the game.
+    fn button(&mut self, code: u16, pressed: bool) {
+        let walking = self.rig.mode() == Mode::Walk;
+        let action = apply_button(&mut self.binds, &mut self.input, code, pressed, walking);
+        self.action(action);
+    }
+
+    /// The movement keys and whatever else is held are let go, and the
+    /// auto-move ends: the world goes on under a menu, and the menu has
+    /// the keys that would stop it.
+    // TODO(unverified): whether the original's auto-move outlasts a menu.
+    pub(super) fn let_go(&mut self) {
+        self.input = MoveInput::default();
+        self.auto_move = false;
+        for action in self.binds.release_all() {
+            self.action(action);
         }
     }
 
@@ -214,6 +298,15 @@ impl<A: AudioOut> Session<A> {
         // A menu with a text field in focus (naming an enchanted item)
         // takes what the keys type, repeats included, before any key's
         // meaning in the menu (E is a letter there, not Enter).
+        if let Some(ui) = self.ui.as_ref() {
+            self.keys.set_menu(if ui.lockpicking_open() {
+                MenuKeys::Lockpicking
+            } else if ui.book_open() && !ui.message_open() {
+                MenuKeys::Book
+            } else {
+                MenuKeys::Plain
+            });
+        }
         if k.pressed
             && let Some(c) = k.text.filter(|c| !c.is_control())
             && let Some(ui) = self.ui.as_mut()
@@ -223,7 +316,7 @@ impl<A: AudioOut> Session<A> {
             ui.text_input(c);
             return;
         }
-        let menu_open = self.ui.as_ref().is_some_and(UiLayer::wants_input);
+        let menu_open = self.menu_open();
         match self.keys.route(menu_open, k.code, k.pressed, k.repeat) {
             crate::ui::KeyRoute::Game => {}
             KeyRoute::Menu(m) => {
@@ -235,7 +328,14 @@ impl<A: AudioOut> Session<A> {
             KeyRoute::Dropped => return,
         }
         let walking = self.rig.mode() == Mode::Walk;
-        let action = apply_key(&mut self.input, k.code, k.pressed, k.repeat, walking);
+        let action = apply_key(
+            &mut self.binds,
+            &mut self.input,
+            k.code,
+            k.pressed,
+            k.repeat,
+            walking,
+        );
         self.action(action);
     }
 
@@ -252,11 +352,9 @@ impl<A: AudioOut> Session<A> {
                 self.save(path, "quicksave");
             }
             KeyAction::QuickLoad => self.quickload(),
-            KeyAction::Attack { power } => {
-                self.acts.push(if power { Act::Power } else { Act::Attack });
-            }
-            KeyAction::AttackRelease => self.acts.push(Act::Loose),
-            KeyAction::Block(on) => self.acts.push(if on { Act::Block } else { Act::Unblock }),
+            KeyAction::Button { left, down } => self.acts.push(Act::Button { left, down }),
+            KeyAction::LetGo => self.acts.push(Act::LetGo),
+            KeyAction::PowerAttack => self.acts.push(Act::Power),
             KeyAction::DualAttack { power } => {
                 self.acts
                     .push(if power { Act::DualPower } else { Act::Dual });
@@ -273,12 +371,30 @@ impl<A: AudioOut> Session<A> {
             KeyAction::Ready => self.acts.push(Act::Ready),
             KeyAction::ToggleWalk => self.acts.push(Act::Walk),
             KeyAction::TogglePov => self.acts.push(Act::View),
-            KeyAction::Exit => self.quit = true,
+            KeyAction::AutoMove => self.auto_move = !self.auto_move,
+            KeyAction::Steer => self.auto_move = false,
+            KeyAction::Pause => self.pause(),
             KeyAction::Menu { key, down } => {
                 if let Some(ui) = self.ui.as_mut() {
                     ui.key(key, down);
                 }
             }
+        }
+    }
+
+    /// The pause key. There is no pause menu yet: it asks, and pressed
+    /// again soon it quits.
+    fn pause(&mut self) {
+        let now = self.anim_clock;
+        if self.pause_asked.is_some_and(|at| now - at <= QUIT_AGAIN) {
+            self.quit = true;
+            return;
+        }
+        self.pause_asked = Some(now);
+        const ASK: &str = "Press Esc again to quit";
+        match self.ui.as_mut() {
+            Some(ui) => ui.notify(ASK),
+            None => eprintln!("notification: {ASK}"),
         }
     }
 
@@ -298,8 +414,11 @@ impl<A: AudioOut> Session<A> {
                 .exterior()
                 .is_none_or(|e| e.ready_around(feet, 0));
         let jump = std::mem::take(&mut self.jump);
-        let mut input = move_input(&self.input, self.camera.yaw, jump);
-        if self.walk_toggle && !self.input.fast {
+        let mut held = self.input;
+        held.forward |= self.auto_move;
+        let mut input = move_input(&held, self.camera.yaw, jump);
+        // Run is the other gait while held.
+        if self.walk_toggle != self.binds.holds(Event::Run) && !self.input.fast {
             input.gait = sky_physics::Gait::Walk;
         }
         // On furniture the jump key only gets up.

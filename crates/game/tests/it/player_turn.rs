@@ -345,3 +345,58 @@ fn with_a_bow_in_hand_the_attack_key_draws_in_the_same_frame() {
     assert_eq!(a.driver.combat.player.draw, Some(0.0));
     assert!(a.turn.drawn());
 }
+
+const RIGHT_DOWN: Act = Act::Button {
+    left: false,
+    down: true,
+};
+const RIGHT_UP: Act = Act::Button {
+    left: false,
+    down: false,
+};
+
+#[test]
+fn a_tap_of_the_attack_button_swings_and_holding_it_is_a_power_attack() {
+    let (mut a, _) = Arena::town(PI);
+    let me = a.rt.player();
+    a.rt.set_actor_value(me, "Stamina", 100.0);
+    let stamina = |a: &Arena| a.rt.actor_value(me, "Stamina").expect("stamina");
+    // With the weapons away the button only draws them.
+    let o = a.turn_only(vec![RIGHT_DOWN, RIGHT_UP]);
+    assert!(a.turn.drawn());
+    assert!(o.swung.is_empty(), "{:?}", o.swung);
+    // A tap: the swing on letting go, no stamina.
+    let o = a.turn_only(vec![RIGHT_DOWN]);
+    assert!(o.swung.is_empty());
+    let o = a.turn_only(vec![RIGHT_UP]);
+    assert_eq!(o.swung.len(), 1, "{:?}", o.swung);
+    assert_eq!(stamina(&a), 100.0);
+    // Held: the power attack by itself, once, and nothing on letting go.
+    let mut blows = 0;
+    a.turn_only(vec![RIGHT_DOWN]);
+    for _ in 0..60 {
+        blows += a.turn_only(Vec::new()).swung.len();
+    }
+    assert_eq!(blows, 1);
+    assert!(stamina(&a) < 100.0, "a power attack costs stamina");
+    assert!(a.turn_only(vec![RIGHT_UP]).swung.is_empty());
+}
+
+#[test]
+fn a_menu_or_a_load_drops_the_swing_under_way() {
+    let (mut a, _) = Arena::town(PI);
+    a.turn_only(vec![Act::Ready]);
+    for drop in [false, true] {
+        a.turn_only(vec![RIGHT_DOWN]);
+        if drop {
+            a.turn.save_loaded(&mut a.rt);
+        } else {
+            a.turn_only(vec![Act::LetGo]);
+        }
+        let mut blows = a.turn_only(vec![RIGHT_UP]).swung.len();
+        for _ in 0..60 {
+            blows += a.turn_only(Vec::new()).swung.len();
+        }
+        assert_eq!(blows, 0, "load: {drop}");
+    }
+}

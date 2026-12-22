@@ -59,35 +59,66 @@ active, as in the game's own file.
 
 ## Controls
 
+The keys are the game's. With `--cell` or `--worldspace` the mouse looks
+around: the window takes the pointer while no menu is open, and gives it back
+when a menu opens, when the window loses the focus and on exit. Smoke runs
+(`--max-frames`, `--screenshot-at`) never take it.
+
 | Key | Action |
 |---|---|
+| Mouse | Look around |
+| Left button | Right hand: attack (held: power attack); a bow draws and a spell or staff charges while held. With the weapons away, draw them |
+| Right button | Left hand: block with a shield, a two-handed weapon, or a one-handed weapon and nothing in the left hand; the left weapon or spell otherwise; the left fist with bare hands. Block then the left button bashes |
 | W A S D | Move |
-| Mouse button (hold) | Look around |
-| Space | Jump (flying: go up) |
-| C or Left Ctrl | Flying: go down |
-| Left Ctrl | Walking: start or stop sneaking |
-| Shift | Sprint (flying: faster) |
-| N | Toggle flying |
-| F | First or third person |
-| H | Draw the weapons or put them away |
-| Caps Lock | Walk instead of running, or run again |
+| Left Shift (hold) | Walk instead of run (run instead of walk with Caps Lock on) |
+| Caps Lock | Always run on or off |
+| Left Alt (hold) | Sprint |
+| C | Auto-move (a forward or back key stops it) |
+| Space | Jump |
+| Left Ctrl | Start or stop sneaking |
+| R | Draw the weapons or put them away |
 | E | Activate the reference under the crosshair: pick up an item, open a container or search a body |
-| I | Open or close the inventory menu (see [Items](items.md)) |
-| K | Open the skills menu directly: the skill ring and the perk trees, and the level-up menu when a level waits (see [Progression](progression.md)) |
-| Tab | Open the tween menu: Skills, Magic, Items, Map (Magic opens the inventory and Map is not done) |
-| R | Attack the actor in front. With a bow: hold to draw, let go to shoot |
-| T | Power attack |
-| Q (hold) | Block. R while blocking is a bash |
-| X | Change to the next weapon carried (then bare hands) |
-| P | Put the next spell known in the right hand; R then casts it (hold to charge, let go to cast) |
 | Z | Shout the shout in the voice slot: tap for one word, hold for more |
-| L | Toggle a torch light |
-| F5 | Quicksave |
-| F9 | Quickload |
-| Esc | Quit |
+| F, wheel | First or third person, zoom |
+| Tab | Tween menu: Skills, Magic, Items, Map (Magic opens the inventory and Map is not done) |
+| I | Inventory menu (see [Items](items.md)) |
+| / | Skills menu: the skill ring and the perk trees, and the level-up menu when a level waits (see [Progression](progression.md)) |
+| F5, F9 | Quicksave, quickload |
+| Esc | Twice within 3 seconds: quit (there is no pause menu yet) |
+| J, P, M, T, Q, 1 to 8 | Journal, magic, map, wait, favorites, hotkeys: read, and do nothing until their menus exist |
 
-When a message box is open it takes Enter, Space, Escape, Tab, the arrows and
-the mouse.
+What only the viewer has:
+
+| Key | Action |
+|---|---|
+| F1 | Toggle flying (flying: Space up, Left Ctrl down, Shift or Alt faster) |
+| F2 | Toggle a torch light |
+| F3 | Change to the next weapon carried, then bare hands |
+| F4 | Put the next spell known in the right hand |
+| F6 | Power attack at once |
+| F7, F8 | With a weapon in each hand: swing both, the dual power attack |
+
+### The bindings file
+
+The bindings are read from `interface/controls/pc/controlmap.txt` through the
+data and archives, so a mod's loose file wins. Without it, or if it binds
+nothing in the game, the built-in defaults (the same as the game's) are used.
+The player's own `ControlMap_Custom.txt`, which the game writes beside its
+executable, is not read: its format is not documented. The gamepad column is
+read and not used.
+
+Menus read the same file: Accept is Activate's key, Cancel the tween menu's
+and pause's, the directions the movement keys'; Enter, Space, Escape, Tab,
+the arrows and the mouse work as well. In the item menus R and F are the
+file's XButton and YButton; in the lockpicking menu the mouse turns the pick
+and W, A, S or D the lock.
+
+The `[Controls]` section of the `--ini` file (or of the launcher profile's
+INI) gives `fMouseHeadingSensitivity`, `bInvertYValues`,
+`bAlwaysRunByDefault` and `fInitialPowerAttackDelay` (the hold that makes a
+power attack, 0.3 s).
+The game keeps the mouse settings in `SkyrimPrefs.ini`, but only that one file
+is read: put the lines in it.
 
 ## Flags
 
@@ -103,7 +134,7 @@ the mouse.
 | `--mesh <PATH>` | Mesh to show at the origin (repeatable) |
 | `--instances <FILE>` | Instance list |
 | `--plugins <FILE>` | `plugins.txt` with extra plugins |
-| `--ini <FILE>` | `Skyrim.ini` whose `sResourceArchiveList` gives the archive order. Default: the SSE order |
+| `--ini <FILE>` | `Skyrim.ini` whose `sResourceArchiveList` gives the archive order (default: the SSE order), and whose `[Controls]` sets the mouse (see [Controls](#controls)) |
 
 ### World
 
@@ -116,7 +147,7 @@ the mouse.
 | `--weather-to <EditorID> --weather-at <frame>` | off | Debug: fade to a weather at a frame (`--weather-fast` accelerates it) |
 | `--grass-fade-distance <units>` | 7000 | Where grass starts to fade (`fGrassStartFadeDistance`) |
 | `--grass-size <units>` | 20 | Grass grid spacing (`iMinGrassSize`) |
-| `--fly` | off | Start flying |
+| `--fly` | off | Start flying (F1 toggles) |
 | `--third-person` | off | Start in third person: the player's body is drawn and the camera sits behind it (F and the mouse wheel switch). First person, with the arms and what they hold drawn, is the default |
 | `--camera-zoom <Z>` | 0.5 | The third-person camera's zoom at the start: 0 nearest, 1 farthest (the mouse wheel changes it) |
 | `--sit <FORMID>` | none | Take a marker of this furniture reference (a chair, a bed, a woodchopping block; 0: the nearest chair) once its cell's furniture is known; moving gets up |
@@ -159,8 +190,8 @@ the mouse.
 | `--perk <EDID>` | none | Give the player a perk at the start (repeatable), e.g. `--perk Backstab` |
 | `--bounty <FACTION:GOLD>` | none | Start with a bounty (repeatable), e.g. `--bounty CrimeFactionWhiterun:40` |
 
-There is no inventory menu yet: `--give`, `--equip`, `--spell`, X and P are how
-the player gets and changes gear and spells. See [Magic](magic.md). Left Ctrl
+`--give`, `--equip` and `--spell` give the player gear and spells at the start;
+F3, F4 and the inventory menu change them. See [Magic](magic.md). Left Ctrl
 sneaks. See [Perks, stealth and crime](perks-and-crime.md). E on a body takes back the arrows stuck in it.
 
 ### Saves
@@ -191,7 +222,7 @@ sneaks. See [Perks, stealth and crime](perks-and-crime.md). E on a body takes ba
 | `--lockpick <FORM ID>` | Activate this locked door or container once scripts and menus are up: its key opens it, or the lockpicking menu (`--give Lockpick:5` gives picks) |
 | `--pickpocket <FORM ID>` | Pickpocket this actor reference once scripts and menus are up |
 | `--barter-with <FORM ID>` | Open the barter menu with this vendor (an actor reference, e.g. Belethor `0001a672`) once scripts and menus are up |
-| `--act <FRAME:ACT>` | Have the player act at a frame (repeatable): `attack`, `power`, `left`, `dual` and `dualpower` (with a weapon in each hand), `block`, `unblock`, `draw`, `loose`, `weapon`, `face` (turn to the nearest actor fighting the player, else to `--meet-ref`), `provoke` (the nearest armed actor attacks the player), `meet` (the player is put `--meet-distance` units, 200 by default, from the nearest armed actor), `torch` (the L key), `cast` and `release` (the right hand's spell or the staff), `castleft` and `releaseleft`, `spell` (the next spell known), `sneak` (the left Ctrl key), `behind` (the player is put `--meet-distance` units behind the nearest armed actor), `ready` (H), `walk` (Caps Lock), `forward` and `sprint` (hold W, with Shift), `stop` (let go of the movement keys), `jump`, `view` (F), or `shout` and `shoutrelease` (Z) |
+| `--act <FRAME:ACT>` | Have the player act at a frame (repeatable): `attack`, `power`, `left`, `dual` and `dualpower` (with a weapon in each hand), `block`, `unblock`, `draw`, `loose`, `weapon`, `face` (turn to the nearest actor fighting the player, else to `--meet-ref`), `provoke` (the nearest armed actor attacks the player), `meet` (the player is put `--meet-distance` units, 200 by default, from the nearest armed actor), `torch` (F2), `cast` and `release` (the right hand's spell or the staff), `castleft` and `releaseleft`, `spell` (the next spell known), `sneak` (the left Ctrl key), `behind` (the player is put `--meet-distance` units behind the nearest armed actor), `ready` (R), `walk` (Caps Lock), `forward` and `sprint` (hold W, with left Alt), `stop` (let go of the movement keys), `jump`, `view` (F), `shout` and `shoutrelease` (Z), or the attack buttons `right`, `rightup`, `lefthand`, `lefthandup` and `letgo` (let go of both without swinging) |
 | `--meet-ref <FORM ID>` | Have `meet`, `provoke` and `behind` pick this actor reference (hex) instead of the nearest armed one; `meet` finds its corpse too |
 | `--fly-actor <FORM ID>` | Have this placed actor (hex) take off and circle over where it stands, once the AI runs it; its race must fly (a dragon). `--cell aaaMarkers --fly-actor 10fe97` is the vanilla test cell's dragon, see [AI](ai.md#flying) |
 | `--fly-fight` | With `--fly-actor`: the actor fights the player instead of circling; its fight flies it (it circles, hovers, dives and lands to fight on foot, by its combat style's flight data), see [AI](ai.md#flying) |
