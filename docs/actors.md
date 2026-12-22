@@ -98,10 +98,9 @@ earlier pose plays the rest clip.
   blend's child gaining weight) raises what the cycle passed in that update,
   not everything from the clip's start. On rough ground the direction moves
   every frame, and this gave up to 100 footsteps a second.
-- TODO(unverified): both rules are this engine's. Havok's documentation says
-  synchronised blends align their children at sync points, which would put
-  the feet of all of them at one time; this is not done, and the leader rule
-  stands in for it. Which child Havok takes events from is not known.
+- TODO(unverified): both rules are this engine's. No source read here says
+  how Havok times the events of synchronised children, or which child it
+  takes them from; the leader rule stands in for it.
 - Furniture use sends the enter and exit events that the idle tree picks
   for the marker and the furniture's keywords (see
   [AI](ai.md#furniture)). The enter, loop and exit clips chain through the

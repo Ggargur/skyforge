@@ -65,6 +65,10 @@ pub struct Packfile<'a> {
     by_offset: HashMap<u32, usize>,
     /// Offset of the root object (normally an `hkRootLevelContainer`).
     pub contents: u32,
+    /// Every pointer member asked for, which the layout test compares with
+    /// the members it checks.
+    #[cfg(test)]
+    pub(crate) asked: std::cell::RefCell<std::collections::BTreeSet<u32>>,
 }
 
 struct Section {
@@ -255,6 +259,8 @@ impl<'a> Packfile<'a> {
             objects,
             by_offset,
             contents,
+            #[cfg(test)]
+            asked: Default::default(),
         })
     }
 
@@ -315,6 +321,8 @@ impl<'a> Packfile<'a> {
 
     /// Where the pointer field at `at` points; `None` for a null pointer.
     pub fn ptr(&self, at: u32) -> Option<u32> {
+        #[cfg(test)]
+        self.asked.borrow_mut().insert(at);
         self.local
             .get(&at)
             .or_else(|| self.global.get(&at))
@@ -325,6 +333,8 @@ impl<'a> Packfile<'a> {
     /// with elements of `elem` bytes: the buffer offset and the count. The
     /// whole buffer must lie in the data.
     pub fn array(&self, at: u32, elem: usize, what: &'static str) -> Result<(u32, u32)> {
+        #[cfg(test)]
+        self.asked.borrow_mut().insert(at);
         let count = self.i32(field(at, 8)?, what)?;
         let count = u32::try_from(count).map_err(|_| HkxError::BadArray {
             what,

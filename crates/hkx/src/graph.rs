@@ -30,7 +30,8 @@
 //!   them. Under a synchronised blender only the child with the most
 //!   weight raises the events it shares with the others, and a clip that
 //!   joins the cycle raises only what the cycle passes from then on
-//!   (both TODO(unverified): Havok aligns sync points instead).
+//!   (both TODO(unverified): this engine's rules; no source read here says
+//!   how the original times the events of synchronised children).
 //! * **Blenders**: a parametric blender places its children on the
 //!   parameter axis at their weights and blends the two around the
 //!   parameter (cyclic ones wrap between the cyclic bounds); others
@@ -49,8 +50,8 @@
 //!   rig blends each bone over the clips that weigh it.
 //! * **Modifiers**: a modifier generator runs its modifier while its
 //!   generator is active, after the walk, so the variables a modifier
-//!   writes are read by the next update (the original runs its modifiers
-//!   after its generators too). Run: `hkbModifierList` (in order),
+//!   writes are read by the next update (TODO(unverified): the order in the
+//!   original; no source read here gives it). Run: `hkbModifierList` (in order),
 //!   `hkbEventDrivenModifier` (between its activating and deactivating
 //!   events), `hkbEvaluateExpressionModifier`'s assignments
 //!   (`turnSpeedMult = fabs(TurnDelta/90)`, `iState = ...`;
