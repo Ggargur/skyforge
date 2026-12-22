@@ -133,10 +133,10 @@ impl World<'_> {
             let mut seen = vec![world];
             let mut up = self.worldspace(world).ok();
             for _ in 0..MAX_PARENTS {
-                let Some(parent) = up.as_ref().and_then(|w| {
-                    w.parent
-                        .filter(|_| w.parent_flags & PARENT_USE_MAP != 0)
-                }) else {
+                let Some(parent) = up
+                    .as_ref()
+                    .and_then(|w| w.parent.filter(|_| w.parent_flags & PARENT_USE_MAP != 0))
+                else {
                     break;
                 };
                 if seen.contains(&parent) {

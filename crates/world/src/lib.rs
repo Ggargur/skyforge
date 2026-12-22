@@ -45,7 +45,6 @@ mod exterior;
 pub mod grass;
 pub mod image_space;
 mod index;
-mod markers;
 #[cfg(any(test, feature = "testutil"))]
 pub mod item_fixture;
 pub mod items;
@@ -56,6 +55,7 @@ pub mod leveling_fixture;
 pub mod magic_fixture;
 #[cfg(any(test, feature = "testutil"))]
 pub mod marker_fixture;
+mod markers;
 #[cfg(any(test, feature = "testutil"))]
 pub mod perk_fixture;
 mod scene;
@@ -81,7 +81,7 @@ pub use exterior::{
 };
 pub use image_space::ImageSpace;
 pub use index::{AssetProbe, ChildKind, RecordInfo, World, WorldStats};
-pub use markers::{MAX_MARKERS, MapMarker, MapMarkers};
+pub use markers::{MAX_MARKERS, MAX_RADIUS, MapMarker, MapMarkers};
 pub use scene::{
     CellLighting, CellScene, DoorLink, EnableParent, Instance, LightInstance, PRIMITIVE_PREFIX,
     RECORD_IS_MARKER, RefFlags, SkipReason, Skipped, Transform, is_primitive_model,

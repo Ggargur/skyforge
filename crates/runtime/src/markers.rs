@@ -23,8 +23,8 @@
 //! they are taken to be left over from another game.
 //!
 //! TODO(unverified): that a travel flag given by a script counts no
-//! discovery; `GetMapMarkerVisible`'s value for a marker that allows
-//! travel but is not on the map (1 here would be wrong, so 0).
+//! discovery, and that `GetMapMarkerVisible` is 0 for a marker that
+//! allows travel but is not on the map.
 
 use std::collections::BTreeMap;
 
@@ -225,7 +225,8 @@ impl crate::Runtime {
             .collect()
     }
 
-    /// The player found the marker ([`State::discover_marker`]); false
+    /// The player found the marker: both flags and one more location
+    /// discovered; false
     /// when it was found already or is disabled.
     pub fn discover_map_marker(&mut self, id: GlobalFormId, record: u8) -> bool {
         let mut st = lock(&self.shared);

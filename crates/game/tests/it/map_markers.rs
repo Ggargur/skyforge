@@ -36,15 +36,27 @@ fn walking_up_to_a_marker_discovers_it_once() {
         found.iter().map(|m| m.id.local_id()).collect()
     };
     // `XRDS` 1000: outside, then inside.
-    assert!(rules.discover(&mut rt, &markers, west_of(TOWN_AT, 1100.0)).is_empty());
+    assert!(
+        rules
+            .discover(&mut rt, &markers, west_of(TOWN_AT, 1100.0))
+            .is_empty()
+    );
     assert_eq!(
         ids(rules.discover(&mut rt, &markers, west_of(TOWN_AT, 900.0))),
         [TOWN]
     );
     // Only once; the disabled ruin beside it never.
-    assert!(rules.discover(&mut rt, &markers, Vec3::from(RUIN_AT)).is_empty());
+    assert!(
+        rules
+            .discover(&mut rt, &markers, Vec3::from(RUIN_AT))
+            .is_empty()
+    );
     // Without `XRDS`: the reveal distance, and height counts.
-    assert!(rules.discover(&mut rt, &markers, west_of(CAVE_AT, 600.0)).is_empty());
+    assert!(
+        rules
+            .discover(&mut rt, &markers, west_of(CAVE_AT, 600.0))
+            .is_empty()
+    );
     let above = Vec3::from(CAVE_AT) + Vec3::Z * 600.0;
     assert!(rules.discover(&mut rt, &markers, above).is_empty());
     assert_eq!(
@@ -52,14 +64,26 @@ fn walking_up_to_a_marker_discovers_it_once() {
         [CAVE]
     );
     // One that allows travel already is not news.
-    assert!(rules.discover(&mut rt, &markers, Vec3::from(CITY_AT)).is_empty());
+    assert!(
+        rules
+            .discover(&mut rt, &markers, Vec3::from(CITY_AT))
+            .is_empty()
+    );
     assert_eq!(rt.query_stat("Locations Discovered"), 2);
     // A load of the save remembers them.
     let snap = rt.snapshot();
     let (mut loaded, ..) = setup();
     loaded.restore(&snap);
-    assert!(rules.discover(&mut loaded, &markers, Vec3::from(TOWN_AT)).is_empty());
-    assert!(rules.discover(&mut rt, &markers, Vec3::splat(f32::NAN)).is_empty());
+    assert!(
+        rules
+            .discover(&mut loaded, &markers, Vec3::from(TOWN_AT))
+            .is_empty()
+    );
+    assert!(
+        rules
+            .discover(&mut rt, &markers, Vec3::splat(f32::NAN))
+            .is_empty()
+    );
 }
 
 #[test]
@@ -76,9 +100,17 @@ fn the_compass_shows_found_icons_far_and_outlines_near() {
     // Fading past 10,000, gone past 12,500.
     let faded = rules.compass(&rt, &markers, west_of(TOWN_AT, 11_250.0));
     assert!((faded[0].alpha - 0.5).abs() < 0.001, "{faded:?}");
-    assert!(rules.compass(&rt, &markers, west_of(TOWN_AT, 13_000.0)).is_empty());
+    assert!(
+        rules
+            .compass(&rt, &markers, west_of(TOWN_AT, 13_000.0))
+            .is_empty()
+    );
     // Found: the icon, out to 20,000. The nearest is drawn last.
-    assert!(!rules.discover(&mut rt, &markers, Vec3::from(TOWN_AT)).is_empty());
+    assert!(
+        !rules
+            .discover(&mut rt, &markers, Vec3::from(TOWN_AT))
+            .is_empty()
+    );
     let shown = rules.compass(&rt, &markers, west_of(TOWN_AT, 19_000.0));
     assert_eq!(shown.len(), 1);
     assert_eq!((shown[0].frame, shown[0].alpha), (town(true), 1.0));
@@ -95,9 +127,8 @@ fn the_compass_shows_found_icons_far_and_outlines_near() {
 #[ignore = "needs SKYRIM_DATA"]
 fn riverwood_is_discovered_once_by_walking_to_it() {
     let dir = std::env::var("SKYRIM_DATA").expect("SKYRIM_DATA");
-    let world = std::sync::Arc::new(
-        sky_world::World::open(&dir, &["Skyrim.esm"]).expect("Skyrim.esm"),
-    );
+    let world =
+        std::sync::Arc::new(sky_world::World::open(&dir, &["Skyrim.esm"]).expect("Skyrim.esm"));
     let tamriel = world.worldspace_id("Tamriel").expect("Tamriel");
     let markers = world.map_markers(tamriel);
     eprintln!("Tamriel map markers: {}", markers.all().len());
@@ -109,7 +140,12 @@ fn riverwood_is_discovered_once_by_walking_to_it() {
     assert_eq!(world.map_markers(whiterun).all().len(), 349);
     let rules = MarkerRules::load(&world);
     assert_eq!(
-        (rules.reveal, rules.visible, rules.fade_start, rules.compass_max),
+        (
+            rules.reveal,
+            rules.visible,
+            rules.fade_start,
+            rules.compass_max
+        ),
         (1000.0, 12_500.0, 10_000.0, 20_000.0)
     );
     for kind in [1, 2, 4, 30] {
@@ -138,10 +174,7 @@ fn riverwood_is_discovered_once_by_walking_to_it() {
         y += 100.0;
     }
     assert!(found.iter().any(|m| m.id == riverwood.id), "{found:?}");
-    assert_eq!(
-        found.iter().filter(|m| m.id == riverwood.id).count(),
-        1
-    );
+    assert_eq!(found.iter().filter(|m| m.id == riverwood.id).count(), 1);
     let snap = rt.snapshot();
     let mut loaded = Runtime::new(world, MemorySource::default(), MemoryLog::default());
     loaded.restore(&snap);

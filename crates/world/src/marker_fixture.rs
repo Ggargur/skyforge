@@ -107,12 +107,20 @@ pub fn marker_plugin() -> Vec<u8> {
     let settings = [
         setting(0xD00, "iMapMarkerRevealDistance", 500i32.to_le_bytes()),
         setting(0xD01, "iMapMarkerVisibleDistance", 12_500i32.to_le_bytes()),
-        setting(0xD02, "iMapMarkerFadeStartDistance", 10_000i32.to_le_bytes()),
+        setting(
+            0xD02,
+            "iMapMarkerFadeStartDistance",
+            10_000i32.to_le_bytes(),
+        ),
         setting(0xD03, "fHUDCompassLocationMaxDist", 20_000f32.to_le_bytes()),
     ]
     .concat();
     f.extend(group(*b"GMST", 0, &settings));
-    let rock = [sub(b"NAME", &0x20u32.to_le_bytes()), sub(b"DATA", &placement(TOWN_AT))].concat();
+    let rock = [
+        sub(b"NAME", &0x20u32.to_le_bytes()),
+        sub(b"DATA", &placement(TOWN_AT)),
+    ]
+    .concat();
     let skyrim = [
         marker(TOWN, PERSISTENT, TOWN_AT, 1, 2, Some(1000.0), "Townsville"),
         marker(CAVE, PERSISTENT, CAVE_AT, 0, 4, None, "Deep Cave"),

@@ -183,4 +183,3 @@ impl MarkerRules {
         shown.into_iter().skip(skip).map(|(_, m)| m).collect()
     }
 }
-

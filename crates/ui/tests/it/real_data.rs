@@ -815,7 +815,12 @@ fn the_compass_shows_the_markers_it_is_given_and_drops_the_rest() {
     assert_ne!(strip(&fresh), strip(&none), "no icons");
     // Other markers first, more of them: none of theirs stays.
     let others = vec![at(0.0, 1, true), at(10.0, 6, true), at(340.0, 7, false)];
-    let after = compass_of(&a, &[others.clone()], two, "hud_markers_after.png");
+    let after = compass_of(
+        &a,
+        std::slice::from_ref(&others),
+        two,
+        "hud_markers_after.png",
+    );
     assert_eq!(strip(&after), strip(&fresh), "earlier markers stay");
     let gone = compass_of(&a, &[others], Vec::new(), "hud_markers_gone.png");
     assert_eq!(strip(&gone), strip(&none), "markers stay");

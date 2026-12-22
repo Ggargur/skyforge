@@ -52,7 +52,9 @@ pub const MARKER_TYPES: u8 = 59;
 /// The compass frame of a marker of `kind` (`TNAM`): its icon when
 /// `found`, else its outline; None for a type without one.
 pub fn marker_frame(kind: u8, found: bool) -> Option<u16> {
-    let kind = (1..=MARKER_TYPES).contains(&kind).then_some(u16::from(kind))?;
+    let kind = (1..=MARKER_TYPES)
+        .contains(&kind)
+        .then_some(u16::from(kind))?;
     Some(if found { 4 + kind } else { 71 + kind })
 }
 
@@ -220,9 +222,9 @@ impl Hud {
             }
         }
         let markers = marker_data(&s.markers);
-        let new_markers = old.as_ref().map_or(!markers.is_empty(), |o| {
-            marker_data(&o.markers) != markers
-        });
+        let new_markers = old
+            .as_ref()
+            .map_or(!markers.is_empty(), |o| marker_data(&o.markers) != markers);
         if new_markers {
             let data = markers.iter().map(|&v| Value::Number(v)).collect();
             self.menu

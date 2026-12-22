@@ -45,13 +45,21 @@ fn scripts_put_markers_on_the_map_and_open_travel() {
     assert_eq!(flags(&mut rt, CAVE), (true, false));
     call(&mut rt, marker(CAVE), "AddToMap", vec![Value::Bool(true)]);
     assert_eq!(flags(&mut rt, CAVE), (true, true));
-    call(&mut rt, marker(CITY), "EnableFastTravel", vec![Value::Bool(false)]);
+    call(
+        &mut rt,
+        marker(CITY),
+        "EnableFastTravel",
+        vec![Value::Bool(false)],
+    );
     assert_eq!(flags(&mut rt, CITY), (true, false));
     // Not a discovery, and nothing for a reference that is no marker.
     call(&mut rt, marker(ROCK), "AddToMap", vec![Value::Bool(true)]);
     assert_eq!(flags(&mut rt, ROCK), (false, false));
     assert_eq!(discovered(&rt), 0);
-    assert_eq!(rt.snapshot().markers.entries, [(gid(CAVE), 3), (gid(CITY), 1)]);
+    assert_eq!(
+        rt.snapshot().markers.entries,
+        [(gid(CAVE), 3), (gid(CITY), 1)]
+    );
 }
 
 #[test]

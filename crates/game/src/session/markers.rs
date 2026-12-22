@@ -6,9 +6,9 @@ use glam::Vec3;
 use sky_ui::CompassMarker;
 use sky_world::MapMarkers;
 
+use super::Mode;
 use super::Session;
 use crate::audio::AudioOut;
-use super::Mode;
 use crate::travel::SpaceKey;
 
 impl<A: AudioOut> Session<A> {
