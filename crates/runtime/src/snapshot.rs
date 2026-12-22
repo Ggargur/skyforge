@@ -259,6 +259,8 @@ pub struct RuntimeSnapshot {
     pub favorites: crate::favorites::FavoritesSnapshot,
     /// Map markers whose flags differ from their records'.
     pub markers: crate::markers::MarkerSnapshot,
+    /// Who is inside which trigger volume.
+    pub triggers: crate::triggers::TriggerSnapshot,
     /// The player's level, experience and perk points, and the levels
     /// leveled things keep.
     pub progression: crate::progression::ProgressionSnapshot,
@@ -501,6 +503,7 @@ impl Runtime {
             shown_cells: _,
             // Rebuilt from the aliases.
             alias_table: _,
+            triggers,
         } = &mut *guard;
         let scenes = scenes.snapshot();
         let story = story.snapshot();
@@ -512,6 +515,7 @@ impl Runtime {
         let books = books.snapshot();
         let favorites = favorites.snapshot();
         let markers = markers.snapshot();
+        let triggers = triggers.snapshot();
         let progression = guard_progression;
         let resets = guard_resets;
         let owners = guard_owners;
@@ -805,6 +809,7 @@ impl Runtime {
             books,
             favorites,
             markers,
+            triggers,
             progression,
             resets,
             owners,
@@ -1100,6 +1105,7 @@ impl Runtime {
         st.books.restore(&snap.books);
         st.favorites.restore(&snap.favorites);
         st.markers.restore(&snap.markers);
+        st.triggers.restore(&snap.triggers);
         st.restore_progression(&snap.progression);
         st.restore_resets(&snap.resets);
         st.restore_owners(&snap.owners);

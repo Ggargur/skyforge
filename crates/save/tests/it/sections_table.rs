@@ -13,7 +13,7 @@ const PLUGINS: [&str; 1] = ["Test.esm"];
 
 /// The optional sections as they were listed, in order, before the table
 /// existed, with the versions they were written at.
-const EXPECTED: [([u8; 4], u32); 26] = [
+const EXPECTED: [([u8; 4], u32); 27] = [
     (*b"AVAL", 2),
     (*b"DLOG", 1),
     (*b"SKY_", 1),
@@ -40,6 +40,7 @@ const EXPECTED: [([u8; 4], u32); 26] = [
     (*b"FLYR", 1),
     (*b"FAVS", 1),
     (*b"MARK", 1),
+    (*b"TRIG", 1),
 ];
 
 fn f(n: u32) -> GlobalFormId {
@@ -386,6 +387,10 @@ fn full_save() -> SaveGame {
     rt.markers = sky_runtime::markers::MarkerSnapshot {
         entries: vec![(f(37), 3), (f(38), 1)],
         travel_off: true,
+    };
+    // `TRIG`
+    rt.triggers = sky_runtime::triggers::TriggerSnapshot {
+        inside: vec![(f(39), f(40)), (f(39), f(41))],
     };
     // `BOOK`
     rt.books = sky_runtime::books::BooksSnapshot {

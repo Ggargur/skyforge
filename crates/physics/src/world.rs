@@ -2312,13 +2312,36 @@ impl CollisionWorld {
             }));
     }
 
+    /// [`CollisionWorld::sense`] for a capsule standing at `feet` (game
+    /// units): an actor that has none in the collision world, or whose own
+    /// takes no part in triggers. Only the volumes near it are looked at.
+    pub fn sense_capsule(&mut self, occupant: u64, feet: Vec3, radius: f32, height: f32) {
+        let (shape, _) = capsule(feet, radius, height);
+        self.sense(occupant, &shape, feet + Vec3::Z * (height * 0.5));
+    }
+
+    /// Who is inside a trigger volume now.
+    pub fn occupants(&self) -> impl Iterator<Item = u64> + '_ {
+        self.inside
+            .iter()
+            .filter(|(_, t)| !t.is_empty())
+            .map(|(o, _)| *o)
+    }
+
+    /// Forgets who is inside what, and the events not taken, telling
+    /// nothing: they belong to a game left behind by a load.
+    pub fn forget_occupants(&mut self) {
+        self.inside.clear();
+        self.events.clear();
+    }
+
     /// `occupant` leaves every trigger it is inside (it stopped being
     /// sensed: the free camera, say), as [`TriggerEvent`]s.
     pub fn leave_all(&mut self, occupant: u64) {
-        let Some(inside) = self.inside.get_mut(&occupant) else {
+        let Some(inside) = self.inside.remove(&occupant) else {
             return;
         };
-        let mut left: Vec<u64> = inside.drain().collect();
+        let mut left: Vec<u64> = inside.into_iter().collect();
         left.sort_unstable();
         self.events
             .extend(left.into_iter().map(|trigger| TriggerEvent {

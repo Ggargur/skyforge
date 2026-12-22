@@ -38,6 +38,15 @@ pub struct LoadedRef {
     pub handlers: usize,
 }
 
+/// The step of a package's life ([`Runtime::package_event`]); the value is
+/// its bit in the `PACK` `VMAD` fragment flags (xEdit's `wbPACKFragments`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PackagePhase {
+    Begin = 1,
+    End = 2,
+    Change = 4,
+}
+
 /// What [`Runtime::activate`] did.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Activated {
@@ -492,7 +501,7 @@ impl Runtime {
         self.teleports.pop_front()
     }
 
-    fn activator_value(&self, activator: Option<GlobalFormId>) -> Value {
+    pub(crate) fn activator_value(&self, activator: Option<GlobalFormId>) -> Value {
         let mut st = lock(&self.shared);
         activator.map_or(Value::None, |a| st.form_value(a))
     }
@@ -1207,25 +1216,6 @@ impl Runtime {
         lock(&self.shared).take_open_changes()
     }
 
-    /// An occupant entered (`entered`) or left the trigger volume of
-    /// `trigger`: sends `OnTriggerEnter` or `OnTriggerLeave` to its
-    /// scripts (and its aliases', like every event) with `who` as the
-    /// argument. Returns how many handlers were queued.
-    pub fn send_trigger(
-        &mut self,
-        trigger: GlobalFormId,
-        entered: bool,
-        who: Option<GlobalFormId>,
-    ) -> usize {
-        let name = if entered {
-            "OnTriggerEnter"
-        } else {
-            "OnTriggerLeave"
-        };
-        let arg = self.activator_value(who);
-        self.send_event(trigger, name, vec![arg])
-    }
-
     /// Whether `conditions` pass run on `subject` (AI package conditions:
     /// no quest, so alias parameters find nothing).
     pub fn conditions_pass(
@@ -1262,33 +1252,92 @@ impl Runtime {
         lock(&self.shared).linked_ref(id, keyword)
     }
 
-    /// The AI changed `actor`'s package: `GetCurrentPackage` answers `new`
-    /// from now on, and `OnPackageEnd(old)`, `OnPackageChange(old)` and
-    /// `OnPackageStart(new)` go to the actor's scripts. Returns the
-    /// handlers queued.
+    /// The AI changed `actor`'s package: the old one ends and changes, the
+    /// new one begins ([`Runtime::package_event`]). Returns what was queued.
     pub fn package_changed(
         &mut self,
         actor: GlobalFormId,
         old: Option<GlobalFormId>,
         new: Option<GlobalFormId>,
     ) -> usize {
-        let (old_v, new_v) = {
-            let mut st = lock(&self.shared);
-            match new {
-                Some(p) => st.actors.packages.insert(actor, p),
-                None => st.actors.packages.remove(&actor),
-            };
-            (old.map(|p| st.form_value(p)), new.map(|p| st.form_value(p)))
-        };
         let mut n = 0;
-        if let Some(v) = old_v {
-            n += self.send_event(actor, "OnPackageEnd", vec![v.clone()]);
-            n += self.send_event(actor, "OnPackageChange", vec![v]);
+        if let Some(p) = old {
+            n += self.package_event(actor, PackagePhase::End, p);
+            n += self.package_event(actor, PackagePhase::Change, p);
         }
-        if let Some(v) = new_v {
-            n += self.send_event(actor, "OnPackageStart", vec![v]);
+        if let Some(p) = new {
+            n += self.package_event(actor, PackagePhase::Begin, p);
         }
         n
+    }
+
+    /// `package` of `actor` begins, ends or is changed for another: its
+    /// fragment for that runs (with the actor), then `OnPackageStart`,
+    /// `OnPackageEnd` or `OnPackageChange` goes to the actor's scripts and
+    /// aliases. `GetCurrentPackage` follows. Returns how many were queued.
+    ///
+    /// TODO(unverified): that the fragment runs before the event.
+    pub fn package_event(
+        &mut self,
+        actor: GlobalFormId,
+        phase: PackagePhase,
+        package: GlobalFormId,
+    ) -> usize {
+        let value = {
+            let mut st = lock(&self.shared);
+            match phase {
+                PackagePhase::Begin => {
+                    st.actors.packages.insert(actor, package);
+                }
+                PackagePhase::Change if st.actors.packages.get(&actor) == Some(&package) => {
+                    st.actors.packages.remove(&actor);
+                }
+                _ => {}
+            }
+            st.form_value(package)
+        };
+        let name = match phase {
+            PackagePhase::Begin => "OnPackageStart",
+            PackagePhase::End => "OnPackageEnd",
+            PackagePhase::Change => "OnPackageChange",
+        };
+        self.package_fragment(actor, package, phase) + self.send_event(actor, name, vec![value])
+    }
+
+    /// Runs the `VMAD` fragment of a `PACK` for `phase`, if it has one.
+    fn package_fragment(
+        &mut self,
+        actor: GlobalFormId,
+        package: GlobalFormId,
+        phase: PackagePhase,
+    ) -> usize {
+        let world = lock(&self.shared).world.clone();
+        let read = world.with_record(package, |_, body| {
+            let vmad = sky_records::vmad::vmad_of(body).ok()??;
+            let sky_records::vmad::Fragments::Package(f) = vmad.fragments.as_ref()? else {
+                return None;
+            };
+            // One fragment per set flag bit, in bit order.
+            let bit = phase as u8;
+            let at = (f.flags & (bit - 1)).count_ones() as usize;
+            let f = (f.flags & bit != 0)
+                .then(|| f.fragments.get(at))
+                .flatten()?;
+            Some((
+                f.script.as_str().into_owned(),
+                f.fragment.as_str().into_owned(),
+            ))
+        });
+        let Some(Ok(Some((script, fragment)))) = read else {
+            return 0;
+        };
+        self.attach_form(package);
+        let arg = self.activator_value(Some(actor));
+        let obj = ObjRef::new(form_handle(package), &script);
+        let id = self.vm.call_method(obj, &fragment, vec![arg]);
+        self.stats.fragments_run += 1;
+        self.fragments.push((id, None));
+        1
     }
 
     /// Actors scripts asked to re-evaluate their package

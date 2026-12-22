@@ -326,6 +326,22 @@ impl Procedure {
         }
     }
 
+    /// Whether the procedure has done what it is for: a travel that got
+    /// there, a patrol that does not repeat at the end of its chain. None
+    /// for the procedures whose end is not told apart.
+    ///
+    /// TODO(unverified): which procedures the game counts as done.
+    pub fn finished(&self, repeat: bool) -> Option<bool> {
+        let there = matches!(self.phase, Phase::Standing | Phase::Facing(_));
+        match self.kind {
+            ProcedureKind::Travel => Some(there),
+            ProcedureKind::Patrol if !repeat => {
+                Some(there && self.patrol.is_some() && self.tries < SEAT_TRIES)
+            }
+            _ => None,
+        }
+    }
+
     /// The marker held or headed for.
     pub fn seat(&self) -> Option<Seat> {
         match self.phase {

@@ -1537,7 +1537,7 @@ fn a_scene_package_comes_first_and_goes_when_taken_away() {
     assert_eq!(ai.actors()[0].packages.len(), own);
     let events = tick_noon(&mut ai, &nav, chair, 2);
     assert_eq!(ai.actors()[0].package().map(|p| p.id), Some(gid(0x203)));
-    assert!(events.contains(&AiEvent::End {
+    assert!(events.contains(&AiEvent::Change {
         actor: gid(0x50),
         package: gid(0x205)
     }));
@@ -1581,7 +1581,7 @@ fn alias_packages_stand_between_the_scene_and_the_actors_own() {
     assert_eq!(ai.actors()[0].packages.len(), own);
     let events = tick_noon(&mut ai, &nav, chair, 2);
     assert_eq!(ai.actors()[0].package().map(|p| p.id), Some(gid(0x203)));
-    assert!(events.contains(&AiEvent::End {
+    assert!(events.contains(&AiEvent::Change {
         actor: gid(0x50),
         package: gid(0x300)
     }));
@@ -2260,7 +2260,7 @@ fn taking_the_only_package_away_stops_the_actor() {
 
         assert!(give(&mut ai, None));
         let events = tick_noon(&mut ai, &nav, chair, 30);
-        assert!(events.contains(&AiEvent::End {
+        assert!(events.contains(&AiEvent::Change {
             actor: gid(0x50),
             package: gid(0x204)
         }));
@@ -2269,4 +2269,46 @@ fn taking_the_only_package_away_stops_the_actor() {
         let walked = ai.actors()[0].feet().distance(at);
         assert!(walked < 1.0, "scene {scene}: went on for {walked}");
     }
+}
+
+/// A travel ends when it gets there, once; taken away on the way it only
+/// changes.
+#[test]
+fn a_travel_ends_when_it_arrives_and_not_when_taken_away_on_the_way() {
+    let nav = floor_nav();
+    let chair = chair_ai().2;
+    let end = AiEvent::End {
+        actor: gid(0x50),
+        package: gid(0x204),
+    };
+    let ends = |events: &[AiEvent]| events.iter().filter(|e| **e == end).count();
+    let walker = || {
+        let mut ai = Ai::new(AiConfig::default());
+        let mut s = spec(Vec3::new(1500.0, 1500.0, 0.0));
+        s.packages = travel_to(BAR);
+        ai.add(s);
+        ai
+    };
+
+    let mut ai = walker();
+    let events = tick_noon(&mut ai, &nav, chair, 2000);
+    assert_eq!(ai.actors()[0].activity(), Some(Activity::Standing));
+    assert_eq!(ends(&events), 1, "{events:?}");
+    // What a save keeps of it: resumed, it does not end again.
+    let memories = ai.memories();
+    let mut loaded = walker();
+    loaded.restore(memories);
+    assert_eq!(ends(&tick_noon(&mut loaded, &nav, chair, 200)), 0);
+
+    let mut ai = walker();
+    let mut events = tick_noon(&mut ai, &nav, chair, 2);
+    let mut scene = travel_to(BAR).remove(0);
+    scene.id = gid(0x205);
+    ai.set_scene_package(gid(0x50), Some(scene));
+    events.extend(tick_noon(&mut ai, &nav, chair, 2));
+    assert_eq!(ends(&events), 0, "{events:?}");
+    assert!(events.contains(&AiEvent::Change {
+        actor: gid(0x50),
+        package: gid(0x204)
+    }));
 }

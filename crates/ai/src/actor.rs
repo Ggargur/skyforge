@@ -174,7 +174,8 @@ impl Links for HostLinks<'_> {
 /// A package change.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum AiEvent {
-    /// `OnPackageEnd(old)`.
+    /// `OnPackageEnd(old)`: the procedure got done, or, for one whose end
+    /// is not told apart, the package is taken away.
     End {
         actor: GlobalFormId,
         package: GlobalFormId,
@@ -363,6 +364,8 @@ pub struct AiActor {
     /// A scene's or an alias's package that was taken away while it ran,
     /// its end not yet told.
     ended: Option<GlobalFormId>,
+    /// The end of the package that runs was told ([`AiEvent::End`]).
+    finished: bool,
     /// Root motion still to apply ([`Ai::shove`]).
     shove: Vec3,
     /// The speed the animation moves the actor at, and the seconds since
@@ -413,6 +416,12 @@ impl AiActor {
     /// it was entered from, and whether it is a bedroll.
     pub fn pose(&self) -> Option<(MarkerUse, crate::furniture::Side, bool)> {
         self.pose
+    }
+
+    /// [`Procedure::finished`] of what it runs.
+    fn finished_now(&self) -> Option<bool> {
+        let repeat = self.choice.as_ref().is_none_or(|c| c.allow.repeat);
+        self.procedure.as_ref()?.finished(repeat)
     }
 
     /// Its character controller (scaled to its size).
@@ -685,6 +694,7 @@ impl Ai {
             scene_package: false,
             alias_packages: 0,
             ended: None,
+            finished: false,
             shove: Vec3::ZERO,
             pace: None,
             stats: ActorStats::default(),
@@ -1125,6 +1135,17 @@ impl Ai {
                 &mut self.furniture,
                 if near { &crowd } else { &[] },
             );
+            // Once each time the package's procedure gets done.
+            if !a.finished
+                && a.finished_now() == Some(true)
+                && let Some(package) = a.package().map(|p| p.id)
+            {
+                a.finished = true;
+                events.push(AiEvent::End {
+                    actor: a.reference,
+                    package,
+                });
+            }
         }
         stats.time = t0.elapsed();
         (events, stats)
@@ -1289,8 +1310,13 @@ fn evaluate_package(
         }
         let actor = a.reference;
         let ended = a.ended.take();
+        // A package taken away ends with its change unless its end is one
+        // the procedure tells ([`Procedure::finished`]).
+        let ends_here = a.finished_now().is_none();
         if let Some(package) = ended {
-            events.push(AiEvent::End { actor, package });
+            if ends_here {
+                events.push(AiEvent::End { actor, package });
+            }
             events.push(AiEvent::Change { actor, package });
         }
         let next = select(&a.packages, time, |p| host.conditions_pass(actor, p));
@@ -1304,10 +1330,12 @@ fn evaluate_package(
             if next != a.current
                 && let Some(old) = old
             {
-                events.push(AiEvent::End {
-                    actor,
-                    package: old,
-                });
+                if ends_here {
+                    events.push(AiEvent::End {
+                        actor,
+                        package: old,
+                    });
+                }
                 events.push(AiEvent::Change {
                     actor,
                     package: old,
@@ -1346,6 +1374,11 @@ fn evaluate_package(
                     }
                     _ => Procedure::new(choice.procedure.clone()),
                 });
+                // One resumed from a save where it was done told it then.
+                a.finished = a
+                    .procedure
+                    .as_ref()
+                    .is_some_and(|p| p.finished(choice.allow.repeat) == Some(true));
                 a.centre = resolve_location(a, &choice, host);
                 a.place_ref = place_reference(a, &choice, host);
                 a.target_ref = target_reference(a, &choice, host);
