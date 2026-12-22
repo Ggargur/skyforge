@@ -19,7 +19,7 @@ impl<A: AudioOut> Session<A> {
         scene: &mut dyn SceneSink,
         render: &mut dyn RenderSink,
     ) {
-        use crate::books::{BOOK_KEY, BookMotion, book_transform};
+        use crate::books::{BOOK_KEY, BookMotion, Turn, book_transform};
         use sky_ui::BookEvent;
         let menus_up = self.ui.is_some() || !self.ui_config.on;
         let mut requests = self.items.take_book_requests();
@@ -58,12 +58,9 @@ impl<A: AudioOut> Session<A> {
                         .and_then(|u| u.book_pages())
                         .is_some_and(|p| p.turn(2 * d));
                     if turned {
-                        r.play(if d > 0 {
-                            BookMotion::PageForward
-                        } else {
-                            BookMotion::PageBack
-                        });
-                        r.pages_dirty = true;
+                        // The leaf carries the spread it turns from.
+                        let from = r.shown.take();
+                        r.start_turn(if d > 0 { Turn::Forward } else { Turn::Back }, from);
                     }
                 }
                 BookEvent::Take if !r.closing => take = true,
@@ -74,7 +71,7 @@ impl<A: AudioOut> Session<A> {
                 _ => {}
             }
         }
-        r.pose.advance(dt);
+        r.advance(dt);
         let request = r.request;
         if take {
             let taken = self.take_book(request);
@@ -93,22 +90,38 @@ impl<A: AudioOut> Session<A> {
         }
         if r.pages_dirty {
             r.pages_dirty = false;
+            let shown = if r.view.note { 1 } else { 2 };
+            let pages: Vec<Vec<u8>> = (0..shown)
+                .filter_map(|k| self.ui.as_mut().and_then(|u| u.book_page_rgba(k)))
+                .collect();
+            if pages.len() == shown {
+                r.shown = Some(if shown == 2 {
+                    [pages[0].clone(), pages[1].clone()]
+                } else {
+                    [pages[0].clone(), Vec::new()]
+                });
+                r.textures_dirty = true;
+            }
+        }
+        if r.textures_dirty {
+            r.textures_dirty = false;
             let note = r.view.note;
             let vfs = &self.vfs;
             let paper: &Option<crate::books::Rgba> = self.book_paper[usize::from(note)]
                 .get_or_insert_with(|| {
                     crate::books::load_rgba(vfs, crate::books::paper_texture(note))
                 });
-            let shown = if note { 1 } else { 2 };
-            for k in 0..shown {
-                let Some(px) = self.ui.as_mut().and_then(|u| u.book_page_rgba(k)) else {
+            let faces = crate::books::slot_faces(r.turning.as_ref().map(|t| t.direction));
+            let n = crate::books::PAGE_PIXELS;
+            let slots = if note { 1 } else { crate::books::PAGE_SLOTS };
+            for (slot, face) in faces.into_iter().enumerate().take(slots) {
+                let Some(px) = r.face_pixels(face) else {
                     continue;
                 };
-                let n = crate::books::PAGE_PIXELS;
                 let text = crate::books::Rgba {
                     width: n,
                     height: n,
-                    pixels: px,
+                    pixels: px.to_vec(),
                 };
                 let page = crate::books::compose_page(
                     paper.as_ref(),
@@ -116,12 +129,12 @@ impl<A: AudioOut> Session<A> {
                     crate::books::page_left(note),
                 );
                 if let Err(e) = render.write_rgba_texture(
-                    crate::books::PAGE_TEXTURES[k],
+                    crate::books::PAGE_TEXTURES[slot],
                     page.width,
                     page.height,
                     &page.pixels,
                 ) {
-                    eprintln!("book page {k}: {e}");
+                    eprintln!("book page {slot}: {e}");
                 }
             }
         }

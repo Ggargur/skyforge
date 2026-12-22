@@ -77,7 +77,8 @@ is the game's model, with the pages drawn on it ([Items](items.md#books)).
 - `bookmenu.swf` is the bottom bar: "Turn Pages", and Take (`$Take`, or
   `$Steal` when taking is a theft) when the book can be taken. It stands in
   for the HUD while the book is open. The left and right arrows (and A, D)
-  turn the pages, E takes the book, and Tab or Escape close it.
+  turn the pages, and so do the mouse buttons the bar shows (M1 back, M2
+  forward), E takes the book, and Tab or Escape close it.
 - `book.swf` (a 300×475 stage) lays one page out. The game gives it the
   book's `DESC` (`SetBookText`), turns its pages (`TurnPage`) and shows one
   page at a time to draw it. The movie is drawn 1:1 from its top left into
@@ -108,14 +109,44 @@ bridge's `getLineOffset` and `getLineIndexAtPoint` read that table, so the
 movie's own `UpdatePages`, `CreateDisplayPage`, `TurnPage` and
 `ShowPageAtOffset` run unchanged.
 
-Ruffle does not lay out `<img>`, so the pictures some books show
-(`img://Textures/Interface/Books/…`) are missing. Each image still takes one
-character of the field's text (a space), and Ruffle's `htmlText` getter
-writes that space out after the `<IMG>` tag, so every copy of the HTML into
-another field would gain a space per image. The movie cuts each page out of
-such a copy, so its pages would drift from the layout's. The bridge's
-`htmlText` getter drops that space (`bridge::without_image_spaces`), so the
-HTML reads back as it was read in.
+**Pictures.** Ruffle lays an `<img>` out as one space of size 2, so the text
+ran over the place of a picture and nothing was drawn (and every copy of the
+HTML read back from a field gained a space per `<IMG>`, which the bridge's
+`htmlText` getter drops, `bridge::without_image_spaces`). `sky_ui::book_pictures`
+does both halves on the host:
+
+- Before the text goes to the movie, each `<img src='img://…png'>` becomes a
+  *spacer*: a plain space and runs of no-break spaces (the only blank
+  characters Ruffle gives a width) in a font size whose line is as tall as
+  the picture (the largest whole size whose measured line is no taller), a
+  run of small ones filling out the width. The movie's own layout and
+  pagination then leave the room, and a line or a page never ends inside a
+  spacer. The sizes are measured in the reference field, which also tells
+  the movie's font metrics. The plain space first is needed: Ruffle starts a
+  wrapped line at the height of the font the previous line's *first* span
+  had, and a paragraph's end takes the first span's format, so a spacer
+  first would make every line after it as tall as the picture.
+- Once the pages are laid out, the host finds each spacer in the text, lays
+  its page out again as far as the spacer (the height so far, less the
+  spacer's own line, is the picture's top; the width of the text before it
+  on its line is its left) and keeps the box. `UiLayer::book_page_rgba`
+  draws the pictures over what the movie drew of the page, scaling the
+  decoded PNG into its box (each pixel the average of the pixels it covers).
+  A picture is as big as its `width` and `height`; without them it is the
+  image's own size, a third of it, with one the other keeps the image's
+  proportions; one larger than a page's text area (296×471) is cut by the
+  page, as the Creation Kit tutorials say. A picture that would run off
+  the right edge is moved in to fit, one that starts its line sits at the
+  line's start.
+- Sources that are not `img://` (Tolfdir's Book has a `.dds` path in an
+  old-style `<IMG>`), unreadable or unknown images get their room when
+  they say a size and are not drawn. A book has at most 128 pictures,
+  decodes 32 images of at most 4096 pixels a side (4M pixels, 16M in all);
+  the rest stay as they were.
+- TODO(unverified): the scale of a picture with no size (the vanilla
+  illuminated letters are 234×196 and 145×197 and have none; a third matches
+  Tolfdir's 80×61 letter) and that a picture's bottom sits on the bottom of
+  its line, not the baseline.
 
 ## Crafting menu
 
@@ -413,8 +444,8 @@ script-guard commit, from a fork ([Modded menus](#modded-menus)).
 - The other menus (map, magic, skills, journal).
 - In the crafting menu: the 3D item preview (`ShowItem3D`,
   `StartMouseRotation`), the smithing and constructible confirmations.
-- In books: pictures (`<img>`), and the mouse buttons the bar shows for
-  turning pages (#164).
+- In books: pictures centred by `<p align='center'>`, text wrapping
+  around a picture, the book DESCs Ruffle's HTML parser drops (#164).
 - Button art for the activate prompt.
 - Translation of text a movie builds from parts after a `$` key (a key
   must start the string set).

@@ -2,7 +2,7 @@
 //! with it: keys routed to the menus or the game, the held movement keys,
 //! the one-shot actions, the mouse, and the player's movement.
 
-use sky_ui::{UiLayer, UiMouse};
+use sky_ui::{BookClick, UiLayer, UiMouse};
 use winit::keyboard::KeyCode;
 
 use super::Session;
@@ -156,7 +156,14 @@ impl<A: AudioOut> Session<A> {
                 if let Some(ui) = self.ui.as_mut().filter(|u| u.wants_input()) {
                     // A menu takes the mouse: no looking around.
                     self.looking = false;
-                    if button == PointerButton::Left {
+                    // The book's pages turn with the mouse buttons.
+                    let click = match button {
+                        PointerButton::Left => Some(BookClick::Left),
+                        PointerButton::Right => Some(BookClick::Right),
+                        PointerButton::Other => None,
+                    };
+                    let turned = pressed && click.is_some_and(|c| ui.book_click(c));
+                    if !turned && button == PointerButton::Left {
                         ui.mouse(if pressed {
                             UiMouse::Down { x, y }
                         } else {
