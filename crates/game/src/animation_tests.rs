@@ -1,10 +1,14 @@
 //! The animator on a small graph shaped like the human one.
 
 use super::*;
+use crate::player_furniture::{PlayerFurniture, PlayerSeat, Rise};
+use crate::player_graph::{PlayerAct, PlayerFrame, PlayerGraph};
+use sky_ai::furniture::{Marker, Seat};
 use sky_hkx::behavior::{
     BehaviorGraph, CharacterData, Clip, ClipMode, ClipTrigger, Node, NodeKind, State, StateMachine,
     Transition, Variable, VariableType, transition_flags,
 };
+use sky_loadorder::GlobalFormId;
 
 const IDLE: u32 = 0;
 const WALK: u32 = 1;
@@ -14,7 +18,7 @@ const EXIT: u32 = 4;
 const ENTER: u32 = 5;
 const GET_UP: u32 = 6;
 
-const EVENTS: [&str; 17] = [
+const EVENTS: [&str; 21] = [
     "moveStart",
     "moveStop",
     "turnLeft",
@@ -32,6 +36,10 @@ const EVENTS: [&str; 17] = [
     "RagdollInstant",
     "GetUpStart",
     "GetUpExit",
+    "JumpStandingStart",
+    "JumpDirectionalStart",
+    "JumpLand",
+    "JumpLandDirectional",
 ];
 
 fn event(name: &str) -> i32 {
@@ -149,8 +157,13 @@ fn project_walking_at(seated_takes_exit: bool, rate: f32) -> Arc<Project> {
                     ..on("GetUpExit", 0)
                 }],
             ),
+            // In the air (drawn with the turn clip): landing goes back to
+            // the standing machine.
+            state(9, 4, vec![on("JumpLand", 0), on("JumpLandDirectional", 0)]),
         ],
         vec![
+            on("JumpStandingStart", 9),
+            on("JumpDirectionalStart", 9),
             on("RagdollInstant", 7),
             on("IdleChairFrontEnter", 6),
             on("IdleCounterStart", 5),
@@ -1150,4 +1163,135 @@ fn the_weapon_speed_variables_start_at_one() {
     assert_eq!(a.variable("leftWeaponSpeedMult"), Some(1.0));
     assert_eq!(a.variable("weaponSpeedMult"), Some(1.0));
     assert_eq!(a.variable("nothing"), None);
+}
+
+/// A player graph on the synthetic project, after `seconds` of `speed`
+/// units/s along +x, as `f` says otherwise.
+fn play(g: &mut PlayerGraph, f: &mut PlayerFrame, speed: f32, seconds: f32) {
+    for _ in 0..(seconds / DT).ceil() as usize {
+        f.feet.x += speed * DT;
+        f.speed = speed;
+        g.update(f, DT);
+    }
+}
+
+/// A player that keeps moving through a jump walks once down, however
+/// short the hop: the land state ends in the standing one, which was
+/// never told the player moves.
+#[test]
+fn a_player_walks_on_after_landing() {
+    for (name, air) in [("a long jump", 0.8), ("a hop shorter than the fall", DT)] {
+        for before in [80.0, 0.0] {
+            let mut g = PlayerGraph::new(project());
+            let mut f = PlayerFrame {
+                grounded: true,
+                ..PlayerFrame::default()
+            };
+            play(&mut g, &mut f, before, 1.0);
+            g.act(PlayerAct::Jump);
+            f.grounded = false;
+            play(&mut g, &mut f, 80.0, air);
+            f.grounded = true;
+            play(&mut g, &mut f, 80.0, 0.5);
+            assert_eq!(
+                top(g.animator()),
+                WALK,
+                "{name} from {before}: {:?}",
+                g.states()
+            );
+            play(&mut g, &mut f, 80.0, 1.0);
+            assert_eq!(top(g.animator()), WALK, "{name} from {before}: stays");
+            play(&mut g, &mut f, 0.0, 1.0);
+            assert_eq!(top(g.animator()), IDLE, "{name} from {before}: stops");
+        }
+    }
+}
+
+/// A jump that never left the ground (a low ceiling) still ends.
+#[test]
+fn a_jump_that_never_left_the_ground_ends() {
+    let mut g = PlayerGraph::new(project());
+    let mut f = PlayerFrame {
+        grounded: true,
+        ..PlayerFrame::default()
+    };
+    play(&mut g, &mut f, 0.0, 1.0);
+    g.act(PlayerAct::Jump);
+    play(&mut g, &mut f, 0.0, 1.0);
+    assert_eq!(top(g.animator()), IDLE, "{:?}", g.states());
+}
+
+/// The order of a frame: the player stands up while its movement is
+/// taken, and only then is its graph advanced. Asked in between, the graph
+/// has not heard of it and is not busy, which used to drop the hold at
+/// once; asked after ([`PlayerFurniture::rise`]) it holds the player until
+/// the exit clip ends, where the clip has it.
+#[test]
+fn the_player_is_held_until_its_exit_clip_ends() {
+    let marker = Marker::new(Vec3::ZERO, 0.0, MarkerUse::Sit, Side::Front);
+    let seat = PlayerSeat {
+        seat: Seat {
+            furniture: GlobalFormId::new(0, 1),
+            marker: 0,
+        },
+        marker,
+        pose: (MarkerUse::Sit, Side::Front, false),
+    };
+    let mut g = PlayerGraph::new(project_with_root_motion());
+    let mut on = PlayerFurniture {
+        seated: Some(seat),
+        ..PlayerFurniture::default()
+    };
+    let mut f = PlayerFrame {
+        grounded: true,
+        pose: Some(seat.pose),
+        ..PlayerFrame::default()
+    };
+    play(&mut g, &mut f, 0.0, 3.0);
+    assert_eq!(on.rise(Some(&mut g)), None, "seated, not getting up");
+    assert_eq!(on.stand_up(), Some(seat));
+    assert!(!g.busy(), "the graph has not heard yet");
+    assert!(on.busy(), "held all the same");
+    f.pose = None;
+    let mut held = Vec::new();
+    let end = loop {
+        g.update(&f, DT);
+        match on.rise(Some(&mut g)).expect("getting up") {
+            Rise::Held(at, _) => held.push(at),
+            Rise::Up { clip_end, .. } => break clip_end,
+        }
+        assert!(held.len() < 100, "never up: {:?}", g.states());
+    };
+    // The one second exit clip, which takes the root 50 forward.
+    let seconds = held.len() as f32 * DT;
+    assert!((0.9..1.3).contains(&seconds), "held {seconds} s");
+    assert!(
+        held.windows(2).all(|w| w[1].x >= w[0].x - 1e-3),
+        "the player goes with the clip: {held:?}"
+    );
+    let end = end.expect("the clip has root motion");
+    assert!((end - Vec3::new(50.0, 0.0, 0.0)).length() < 1.0, "{end}");
+    assert!(!on.busy());
+}
+
+/// A load or a door while getting up: the graph does not play the exit
+/// where the player now is.
+#[test]
+fn a_player_moved_off_its_furniture_stands() {
+    let mut g = PlayerGraph::new(project_with_root_motion());
+    let mut f = PlayerFrame {
+        grounded: true,
+        pose: Some((MarkerUse::Sit, Side::Front, false)),
+        ..PlayerFrame::default()
+    };
+    play(&mut g, &mut f, 0.0, 3.0);
+    f.pose = None;
+    play(&mut g, &mut f, 0.0, DT);
+    assert!(g.busy());
+    g.leave_furniture();
+    assert!(!g.busy());
+    assert_eq!(g.placement(), None);
+    assert_eq!(g.take_landing(), None);
+    play(&mut g, &mut f, 80.0, 0.3);
+    assert_eq!(top(g.animator()), WALK);
 }

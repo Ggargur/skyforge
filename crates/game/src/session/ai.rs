@@ -335,8 +335,10 @@ impl<A: AudioOut> Session<A> {
             Some(s) => (s.marker.at, s.marker.yaw),
             None => (self.camera.position - Vec3::Z * EYE_HEIGHT, self.camera.yaw),
         };
+        // Getting up, the exit clip moves it: it does not walk.
+        let held = self.furniture.busy();
         let speed = match self.player_body.last_feet.replace(feet) {
-            Some(l) if dt > 0.0 && walking => (feet - l).truncate().length() / dt,
+            Some(l) if dt > 0.0 && walking && !held => (feet - l).truncate().length() / dt,
             _ => 0.0,
         };
         let ranged = gear.as_ref().is_some_and(|g| g.ranged.is_some());
@@ -351,7 +353,9 @@ impl<A: AudioOut> Session<A> {
             feet,
             yaw,
             speed,
-            grounded: rig.player().grounded() || !walking,
+            // Held on furniture the capsule does not rest on anything:
+            // it is no fall.
+            grounded: rig.player().grounded() || !walking || held,
             sprinting: self.input.fast,
             sneaking: self.sneaking,
             drawn: self
@@ -367,6 +371,18 @@ impl<A: AudioOut> Session<A> {
             let to_world = glam::Quat::from_rotation_z(yaw - std::f32::consts::FRAC_PI_2);
             rig.shove(to_world * step.at);
         }
+        if let Some(s) = self.furniture.seated.as_mut()
+            && let Some(marker) = ai.driver.player_hold_height(s.seat, self.player_body.scale)
+        {
+            s.marker = marker;
+        }
+        // Only now that the graphs heard the frame: whether the player
+        // still gets up, and where its clip has it.
+        let (feet, yaw) = self.rise().unwrap_or((feet, yaw));
+        let Some(ai) = self.ai.as_mut() else {
+            return;
+        };
+        let world = &self.world;
         let drawn_hand = self.turn.drawn().then_some(u8::from(ranged));
         // Third person: the body where the player stands. On furniture
         // the body is shown whatever the view.

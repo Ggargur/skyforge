@@ -8,7 +8,9 @@
 //! player ([`choose_marker`]); it is reserved for the player so no NPC
 //! takes it. The player's feet go onto the marker and it faces the
 //! marker's heading; moving, jumping or activating again gets it up
-//! ([`wants_up`]). The scripts hear what the graph raises while it is
+//! ([`wants_up`]): the exit clip's root motion takes it off, held until
+//! the clip ends ([`PlayerFurniture::rise`]), and it ends on a free spot
+//! ([`crate::player_exit`]). The scripts hear what the graph raises while it is
 //! seated (a woodchopping block's `ResourceFurnitureScript` registers for
 //! the player's `AddToInventory`, which the chopping clip raises).
 //!
@@ -27,6 +29,7 @@ use sky_loadorder::GlobalFormId;
 use sky_runtime::Runtime;
 
 use crate::animation::Pose;
+use crate::player_graph::PlayerGraph;
 
 /// The marker the player is on.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -84,7 +87,7 @@ pub fn within_reach(at: Vec3, feet: Vec3) -> bool {
 }
 
 /// The player's furniture state: a marker asked for, the marker it is on,
-/// and whether it is getting up.
+/// and the one it is getting up from.
 #[derive(Debug, Clone, Copy, Default, PartialEq)]
 pub struct PlayerFurniture {
     /// Furniture the player activated, to take a marker of, and the
@@ -92,14 +95,62 @@ pub struct PlayerFurniture {
     pub sit_request: Option<(GlobalFormId, u32)>,
     /// The marker the player is on.
     pub seated: Option<PlayerSeat>,
-    /// Getting up: the player is held until the exit clip ends.
-    pub getting_up: bool,
+    /// Getting up: the marker it gets up from. The player is held until
+    /// the exit clip ends ([`PlayerFurniture::rise`]).
+    pub getting_up: Option<Marker>,
+}
+
+/// Where getting up has got to, after a graph update.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Rise {
+    /// The exit clip has the player here (feet and yaw).
+    Held(Vec3, f32),
+    /// Up: the exit is over. Where its root motion ended, if it had one,
+    /// and the marker left.
+    Up {
+        clip_end: Option<Vec3>,
+        marker: Marker,
+    },
 }
 
 impl PlayerFurniture {
     /// Whether the body is on (or getting off) a marker.
     pub fn busy(&self) -> bool {
-        self.seated.is_some() || self.getting_up
+        self.seated.is_some() || self.getting_up.is_some()
+    }
+
+    /// The marker the body is on, or getting off.
+    pub fn marker(&self) -> Option<Marker> {
+        self.seated.map(|s| s.marker).or(self.getting_up)
+    }
+
+    /// The player gets up: returns the seat it was on, to release.
+    pub fn stand_up(&mut self) -> Option<PlayerSeat> {
+        let seat = self.seated.take()?;
+        self.getting_up = Some(seat.marker);
+        Some(seat)
+    }
+
+    /// Where getting up has got to, `None` when the player is not getting
+    /// up. To be asked only after `graph` was advanced for this frame:
+    /// before that it has not heard that the player stood up, and would
+    /// say it is not busy.
+    pub fn rise(&mut self, graph: Option<&mut PlayerGraph>) -> Option<Rise> {
+        let marker = self.getting_up?;
+        if let Some(g) = graph {
+            if g.busy() {
+                let (at, yaw) = g.placement().unwrap_or((marker.at, marker.yaw));
+                return Some(Rise::Held(at, yaw));
+            }
+            self.getting_up = None;
+            let clip_end = g.take_landing().map(|(at, _)| at);
+            return Some(Rise::Up { clip_end, marker });
+        }
+        self.getting_up = None;
+        Some(Rise::Up {
+            clip_end: None,
+            marker,
+        })
     }
 
     /// Forgets the furniture: the player was moved away from it (a load,
@@ -216,7 +267,7 @@ mod tests {
         let mut state = PlayerFurniture {
             sit_request: Some((GlobalFormId(0x600), 30)),
             seated: Some(seat),
-            getting_up: false,
+            getting_up: None,
         };
         assert!(state.busy());
         assert_eq!(state.forget(), Some(seat.seat));
@@ -224,12 +275,17 @@ mod tests {
         assert!(!state.busy());
         // Getting up holds no seat (it was released) but is forgotten too.
         let mut up = PlayerFurniture {
-            getting_up: true,
+            getting_up: Some(Marker::new(
+                Vec3::ZERO,
+                0.0,
+                MarkerUse::Sit,
+                sky_ai::furniture::Side::Front,
+            )),
             ..PlayerFurniture::default()
         };
         assert!(up.busy());
         assert_eq!(up.forget(), None);
-        assert!(!up.getting_up);
+        assert!(up.getting_up.is_none());
     }
 
     #[test]
