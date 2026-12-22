@@ -226,7 +226,9 @@ impl<A: AudioOut> Session<A> {
         if self.ui.is_none() {
             return;
         }
-        let markers = self.compass_markers();
+        let mut markers = self.compass_markers();
+        // Last, so over the places'.
+        markers.extend(self.quest_compass());
         let Some(ui) = self.ui.as_mut() else {
             return;
         };

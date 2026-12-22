@@ -110,12 +110,26 @@ impl QuestStage<'_> {
     }
 }
 
-/// An objective (`QOBJ` index, `FNAM` flags, `NNAM` display text).
+/// `QSTA` flag: the compass marker ignores locks (xEdit).
+pub const TARGET_IGNORES_LOCKS: u8 = 0x01;
+
+/// A target of an objective: `QSTA` (alias id `i32`, flags `u8`, 3 unused
+/// bytes; xEdit) and the `CTDA`s after it.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct QuestTarget<'a> {
+    pub alias: i32,
+    pub flags: u8,
+    pub conditions: Vec<Condition<'a>>,
+}
+
+/// An objective (`QOBJ` index, `FNAM` flags, `NNAM` display text, the
+/// targets).
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct QuestObjective<'a> {
     pub index: u16,
     pub flags: u32,
     pub text: Option<LString<'a>>,
+    pub targets: Vec<QuestTarget<'a>>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -434,6 +448,27 @@ impl<'a> RecordView<'a> for Qust<'a> {
                     if let Some(o) = v.objectives.last_mut() {
                         o.text = Some(t);
                     }
+                }
+                (b"QSTA", Section::Objective) => {
+                    let target = parse(d, |c| {
+                        let (alias, flags) = (c.i32()?, c.u8()?);
+                        c.bytes(3)?;
+                        Ok(QuestTarget {
+                            alias,
+                            flags,
+                            conditions: Vec::new(),
+                        })
+                    })?;
+                    if let Some(o) = v.objectives.last_mut() {
+                        o.targets.push(target);
+                    }
+                }
+                (b"CTDA" | b"CIS1" | b"CIS2", Section::Objective) => {
+                    let target = v.objectives.last_mut().and_then(|o| o.targets.last_mut());
+                    return match target {
+                        Some(t) => condition_field(&mut t.conditions, sig, d),
+                        None => Ok(false),
+                    };
                 }
                 (b"ALST" | b"ALLS", _) => {
                     sec = Section::Alias;

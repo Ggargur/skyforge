@@ -830,13 +830,24 @@ impl State {
         subject: Option<GlobalFormId>,
         vm: Option<&Vm>,
     ) -> bool {
+        self.evaluate_for(quest, conditions, Subjects::subject(subject), vm)
+    }
+
+    /// [`State::evaluate`] with a target.
+    pub(crate) fn evaluate_for(
+        &mut self,
+        quest: GlobalFormId,
+        conditions: &[Cond],
+        who: Subjects,
+        vm: Option<&Vm>,
+    ) -> bool {
         if conditions.is_empty() {
             return true;
         }
         let mut ev = std::mem::take(&mut self.evaluator);
         let ok = ev.evaluate(
             conditions,
-            Subjects::subject(subject),
+            who,
             &mut StateQueries {
                 st: self,
                 quest,

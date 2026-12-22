@@ -65,7 +65,8 @@ pub use crafting_menu::{
 pub use dialogue_menu::{DialogueEvent, DialogueMenu, DialogueTopic};
 pub use fonts::{FontConfig, FontLibrary};
 pub use hud::{
-    CompassMarker, CrosshairTarget, Hud, HudState, MARKER_TYPES, heading_from_yaw, marker_frame,
+    CompassMarker, CrosshairTarget, Hud, HudState, MARKER_TYPES, QUEST_DOOR_FRAME, QUEST_FRAME,
+    heading_from_yaw, marker_frame,
 };
 pub use item_menu::{
     BarterInfo, FavoriteEntry, ItemCard, ItemKind, ItemMenu, ItemMenuEvent, ItemMenuKind, MenuItem,
