@@ -607,6 +607,7 @@ which already had been. No logic of a movie was found copied into ours.
 | `book.swf`, `bookmenu.swf` | running, the movies' code (how it was read then is not recorded) |
 | `quest_journal.swf` | ActionScript, SkyUI, running ([Journal](#journal)) |
 | `tweenmenu.swf` | ActionScript, running (`sky_ui::tween_menu`) |
+| `map.swf` | ActionScript, running (`sky_ui::map_menu`) |
 
 ## Input routing
 
