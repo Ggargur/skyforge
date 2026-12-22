@@ -1670,6 +1670,10 @@ impl LiveAi {
                 },
             );
         }
+        // Visitors that did not run (disabled, down) are here no more either.
+        let away = &self.away;
+        self.visiting
+            .retain(|id| away.get(id).is_none_or(|w| w.cell != Some(cell)));
         self.driver.remove_cell(cell);
         // The records of its actors go, unless away.
         for id in self.cell_actors.remove(&cell).unwrap_or_default() {
@@ -1988,7 +1992,7 @@ impl LiveAi {
             .runtime_mut()
             .and_then(|rt| put(world, rt, actor, place.space, at, yaw, place.cell));
         host.set_away(actor, !at_home);
-        if at_home && self.home_shown(actor) {
+        if at_home && self.home_shown(host, actor) {
             // Its cell is shown: it runs there (`recheck`).
             self.away.remove(&actor);
         } else {
@@ -2064,9 +2068,10 @@ impl LiveAi {
         clock - w.since >= patience
     }
 
-    /// Whether the cell `actor`'s record places it in is shown.
-    fn home_shown(&self, actor: GlobalFormId) -> bool {
-        self.cell_actors.values().any(|ids| ids.contains(&actor))
+    /// Whether the cell `actor`'s record places it in is shown, with the
+    /// actor in it (not when it visited another cell as that one loaded).
+    fn home_shown(&self, host: &ScriptHost, actor: GlobalFormId) -> bool {
+        host.is_listed(actor) && self.cell_actors.values().any(|ids| ids.contains(&actor))
     }
 
     /// Moves an actor that is not shown to `place`, unless the player
@@ -2161,14 +2166,22 @@ impl LiveAi {
             .iter()
             .filter(|(id, w)| {
                 // One at home in another cell of the space than it stands
-                // in has no entry in the host: it visits too.
-                (w.out || !h.is_listed(**id))
+                // in has no entry in the host: it visits too. So does a
+                // visitor that stopped (disabled) and may run again.
+                (w.out || self.visiting.contains(id) || !h.is_listed(**id))
                     && self.driver.ai.actor(**id).is_none()
                     && !self.trips.contains_key(id)
             })
             .filter_map(|(&id, w)| {
-                let (cell, key) = self.shown_cell(world, w)?;
-                Some((id, *w, cell, key))
+                let mut w = *w;
+                // A visitor goes on from where it got to.
+                if self.visiting.contains(&id)
+                    && let Some(p) = h.runtime().and_then(|rt| rt.placement(id))
+                {
+                    (w.at, w.yaw) = (Vec3::from(p.position), yaw_of(p.angle));
+                }
+                let (cell, key) = self.shown_cell(world, &w)?;
+                Some((id, w, cell, key))
             })
             .collect();
         let mut started = 0;
@@ -2218,7 +2231,7 @@ impl LiveAi {
             self.driver.add_actor(spec, scale, project, gear);
             self.visiting.insert(id);
             if let Some(a) = self.away.get_mut(&id) {
-                a.cell = Some(cell);
+                (a.at, a.yaw, a.cell) = (w.at, w.yaw, Some(cell));
             }
             started += 1;
         }
@@ -2525,7 +2538,7 @@ impl LiveAi {
             }
             h.set_away(id, away.is_some_and(|w| w.out));
             match away {
-                Some(w) if w.out || !self.home_shown(id) => {
+                Some(w) if w.out || !self.home_shown(h, id) => {
                     self.away.insert(id, w);
                 }
                 _ => {
@@ -2838,7 +2851,7 @@ impl LiveAi {
             }
             if !w.out && shown {
                 // Home in a shown cell: it runs there (`recheck`).
-                if self.home_shown(id) {
+                if self.home_shown(h, id) {
                     self.away.remove(&id);
                     h.set_away(id, false);
                 }

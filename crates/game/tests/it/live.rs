@@ -2130,7 +2130,8 @@ fn an_actor_moved_in_from_a_cell_never_read_runs_and_leaves_again() {
 }
 
 /// An actor moved within its worldspace goes on visiting when the grid
-/// cell of its record comes in and goes again, and scripts still rule it.
+/// cell of its record comes in and goes again, and scripts still rule it:
+/// disabled or thrown down it stops, and then runs there again.
 #[test]
 fn a_moved_actor_outlasts_the_cell_of_its_record() {
     let record_cell = gid(0xABC);
@@ -2153,14 +2154,41 @@ fn a_moved_actor_outlasts_the_cell_of_its_record() {
     g.go_to_town();
     g.move_to(fx::TOWN_INN_DOOR, 500.0);
     g.until(|g| g.running());
+    let set = |g: &mut Game, on: bool| {
+        let name = if on { "Enable" } else { "Disable" };
+        g.script(name, vec![Value::Bool(false)]);
+        g.frames();
+        assert_eq!((g.running(), g.shown()), (on, on), "{:?}", g.also);
+    };
     for also in [Some(record_cell), None] {
         g.also = also;
         g.frames();
         assert!(g.running() && g.shown(), "{also:?}");
+        set(&mut g, false);
+        set(&mut g, true);
+        // Also when moved meanwhile.
+        set(&mut g, false);
+        g.move_to(fx::TOWN_INN_DOOR, 400.0);
+        set(&mut g, true);
+        assert_eq!(g.position(), Some(Vec3::new(5400.0, 9000.0, 0.0)));
+        let rt = g.host.runtime_mut().expect("runtime");
+        assert!(rt.ragdoll_actor(gid(ACTOR), None));
+        g.ai.driver.remove_actor(gid(ACTOR));
+        g.until(|g| g.running());
+        assert!(g.shown());
     }
-    g.script("Disable", vec![Value::Bool(false)]);
+    // Disabled there, and enabled when the player is back from elsewhere
+    // and its record's cell is shown.
+    set(&mut g, false);
+    g.go_to_inn();
     g.frames();
-    assert!(!g.running() && !g.shown());
+    assert!(!g.ai.is_visiting(gid(ACTOR)));
+    g.go_to_town();
+    let refs = vec![drawn_actor()];
+    g.host.cell_loaded(CellKey::Grid((50, 50)), refs);
+    g.also = Some(record_cell);
+    g.frames();
+    set(&mut g, true);
 }
 
 /// One its record places disabled runs once a script enables it, and
