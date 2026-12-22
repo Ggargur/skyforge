@@ -564,7 +564,7 @@ skyforge-viewer --data "$SKYRIM_DATA" --cell EmbershardMine01 \
   --act 200:meet --act 202:provoke --act 210:draw --act 255:face --act 258:attack ...
 ```
 
-### Blood on the player's screen and on actors
+### Blood on the player's screen and in the world
 
 A blow that bloodies the player (its impact has a blood decal, it is not
 blocked, the player bleeds) leaves a splat of blood on the screen
@@ -580,19 +580,19 @@ grade over it) cut from the 2 by 2 atlas `Textures\Blood\ScreenBloodColor01OPT.d
 at a random place, turn and picture. They go on a load and when the player
 dies and is reloaded; they are not saved.
 
-A blow that bloodies another actor leaves the impact's blood decal on its
-body: a flat quad on the chest where the blow landed (at most six on one actor), which follows the actor's
-root (not the bones) and goes after the decal's two minutes (48 at most in
-all) or when the actor dies or leaves. Blood on actors is
-not saved.
+Blood in the world lands on the ground past the target and on a wall behind
+it (`sky_game::hit_effects::blood_surfaces`), only on triangles that are
+drawn and do not move: not on collision that draws nothing, not on clutter
+that can be pushed away, not on an actor. Nothing is put on the struck body:
+the flat quad that stood for blood on the skin hung in the air.
 
 TODO(unverified): no public page read here gives these settings' meanings
 beyond their names (a splat per bleeding blow, `OpacityChance` choosing the
 dimmer range, the size as a share of the screen's width, a random place); the
 flare (`fBloodSplatterFlare*`, `FXBloodFlare.dds`) is not drawn; the pictures'
-paths are the masters' (they are string settings). The actor's decal is a quad
-fixed to its root, not to the bone that was struck, and it does not stay on the
-corpse.
+paths are the masters' (they are string settings). The original paints blood
+on the struck actor's skin; we do not yet. A decal near an edge can hang over
+it.
 
 ## Ragdolls
 

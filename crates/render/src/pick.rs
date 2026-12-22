@@ -75,15 +75,20 @@ impl PickMesh {
     /// Parameter `t > 0` (in units of `dir`'s length) at which the ray
     /// `origin + t * dir` first crosses a triangle, either side.
     pub fn ray(&self, origin: Vec3, dir: Vec3) -> Option<f32> {
+        Some(self.first(origin, dir)?.0)
+    }
+
+    /// The first triangle crossed: its `t` and its corners.
+    fn first(&self, origin: Vec3, dir: Vec3) -> Option<(f32, [Vec3; 3])> {
         let b = self.bounds?;
         crate::mesh::ray_box(origin, dir, &b)?;
-        let mut best: Option<f32> = None;
+        let mut best: Option<(f32, [Vec3; 3])> = None;
         for t in &self.triangles {
             let [a, b, c] = t.map(|i| self.positions[i as usize]);
             if let Some(d) = ray_triangle(origin, dir, a, b, c)
-                && best.is_none_or(|x| d < x)
+                && best.is_none_or(|x| d < x.0)
             {
-                best = Some(d);
+                best = Some((d, [a, b, c]));
             }
         }
         best
@@ -98,6 +103,21 @@ impl PickMesh {
             return None;
         }
         self.ray(inv.transform_point3(origin), inv.transform_vector3(dir))
+    }
+}
+
+/// [`PickMesh::ray_placed`], with the normal of the triangle met, turned
+/// toward the ray's origin.
+impl PickMesh {
+    pub fn hit_placed(&self, xf: &Mat4, origin: Vec3, dir: Vec3) -> Option<(f32, Vec3)> {
+        let inv = xf.inverse();
+        if !inv.is_finite() {
+            return None;
+        }
+        let (t, corners) = self.first(inv.transform_point3(origin), inv.transform_vector3(dir))?;
+        let [a, b, c] = corners.map(|p| xf.transform_point3(p));
+        let n = (b - a).cross(c - a).try_normalize()?;
+        Some((t, if n.dot(dir) > 0.0 { -n } else { n }))
     }
 }
 
@@ -129,6 +149,24 @@ pub fn ray_triangle(origin: Vec3, dir: Vec3, a: Vec3, b: Vec3, c: Vec3) -> Optio
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_hit_names_the_normal_toward_the_ray() {
+        // The wall turned a quarter: it lies in the plane y = 2.
+        let xf = Mat4::from_rotation_z(std::f32::consts::FRAC_PI_2);
+        let w = wall(2.0);
+        let (t, n) = w.hit_placed(&xf, Vec3::ZERO, Vec3::Y).expect("the wall");
+        assert!(
+            (t - 2.0).abs() < 1e-5 && (n - Vec3::NEG_Y).length() < 1e-5,
+            "{t} {n}"
+        );
+        let (_, n) = w
+            .hit_placed(&xf, Vec3::new(0.0, 4.0, 0.0), Vec3::NEG_Y)
+            .expect("from behind");
+        assert!((n - Vec3::Y).length() < 1e-5, "{n}");
+        assert_eq!(w.hit_placed(&xf, Vec3::ZERO, Vec3::X), None);
+        assert_eq!(w.hit_placed(&Mat4::ZERO, Vec3::ZERO, Vec3::Y), None);
+    }
 
     /// A unit square in the plane x = `x`, facing -X.
     fn wall(x: f32) -> PickMesh {

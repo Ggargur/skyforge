@@ -53,6 +53,9 @@ pub trait SceneSink {
     /// placed at `xf`; `None` when it misses or the model's triangles are
     /// not known (yet).
     fn ray_hit(&self, model: &str, xf: &Mat4, origin: Vec3, dir: Vec3) -> Option<f32>;
+    /// [`SceneSink::ray_hit`], with the normal of the triangle met, turned
+    /// toward the ray's origin.
+    fn surface_hit(&self, model: &str, xf: &Mat4, origin: Vec3, dir: Vec3) -> Option<(f32, Vec3)>;
     /// Whether [`SceneSink::ray_hit`] knows `model`'s triangles (so a
     /// `None` from it is a miss).
     fn has_triangles(&self, model: &str) -> bool;
@@ -453,6 +456,10 @@ impl SceneSink for Scene {
         Scene::ray_hit(self, model, xf, origin, dir)
     }
 
+    fn surface_hit(&self, model: &str, xf: &Mat4, origin: Vec3, dir: Vec3) -> Option<(f32, Vec3)> {
+        Scene::surface_hit(self, model, xf, origin, dir)
+    }
+
     fn has_triangles(&self, model: &str) -> bool {
         Scene::has_pick_mesh(self, model)
     }
@@ -769,6 +776,10 @@ impl SceneSink for RecordingScene {
 
     fn ray_hit(&self, model: &str, xf: &Mat4, origin: Vec3, dir: Vec3) -> Option<f32> {
         self.picks.get(model)?.ray_placed(xf, origin, dir)
+    }
+
+    fn surface_hit(&self, model: &str, xf: &Mat4, origin: Vec3, dir: Vec3) -> Option<(f32, Vec3)> {
+        self.picks.get(model)?.hit_placed(xf, origin, dir)
     }
 
     fn has_triangles(&self, model: &str) -> bool {
