@@ -108,6 +108,12 @@ impl Mover {
         self.path.as_ref()?.points.get(self.next).copied()
     }
 
+    /// Whether feet at `at` are within the tolerance of the goal.
+    pub fn reached(&self, at: Vec3) -> bool {
+        self.goal.truncate().distance(at.truncate()) <= self.tolerance
+            && (self.goal.z - at.z).abs() < 128.0
+    }
+
     /// Hands the mover a path (from a search for [`Steer::Repath`]).
     pub fn set_path(&mut self, path: Path) {
         self.path = Some(path);
@@ -131,7 +137,7 @@ impl Mover {
     /// The next step for an actor with its feet at `at`, `dt` seconds on.
     pub fn steer(&mut self, at: Vec3, dt: f32) -> Steer {
         let flat = |v: Vec3| v.truncate();
-        if flat(self.goal - at).length() <= self.tolerance && (self.goal.z - at.z).abs() < 128.0 {
+        if self.reached(at) {
             self.arrived = true;
             return Steer::Stop;
         }

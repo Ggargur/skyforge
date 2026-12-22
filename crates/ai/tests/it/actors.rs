@@ -8,7 +8,7 @@ use glam::Vec3;
 use sky_ai::navmesh::{Edge, NavMeshData, NavTri, NavWorld};
 use sky_ai::{
     Activity, ActorSpec, Ai, AiConfig, AiEvent, AiHost, Frame, GameTime, Location, Package,
-    PackageLocation, ProcedureKind,
+    PackageLocation, ProcedureKind, package::Target,
 };
 use sky_loadorder::GlobalFormId;
 use sky_physics::{CollisionWorld, Gait, LayerMask, PlayerConfig};
@@ -1362,6 +1362,64 @@ fn a_walking_actor_restored_walks_on_to_the_same_goal() {
     }
 }
 
+/// A walk is over the tick the body gets there, near or far: between
+/// ticks, and so in a save, nobody is still going somewhere it is
+/// already within its tolerance of (issue #300: a far actor, ticked
+/// every fourth frame, was saved as such; the loaded game, settling
+/// longer than the running one was watched, had it arrived).
+#[test]
+fn a_walk_is_over_the_tick_the_actor_gets_within_its_tolerance() {
+    use sky_ai::procedure::Phase;
+    let nav = floor_nav();
+    let goal = Vec3::new(700.0, 500.0, 0.0);
+    let ready = |_: Vec3| true;
+    for full_radius in [8000.0, 100.0] {
+        let mut ai = Ai::new(AiConfig {
+            full_radius,
+            budget: std::time::Duration::from_secs(3600),
+            ..AiConfig::default()
+        });
+        let mut s = spec(Vec3::new(500.0, 500.0, 0.0));
+        s.packages = travel_to(BAR);
+        ai.add(s);
+        let mut host = Host {
+            refs: HashMap::from([(gid(BAR), goal)]),
+        };
+        let mut arrived = false;
+        for tick in 0..60 * 30 {
+            ai.tick(
+                Frame {
+                    dt: 1.0 / 60.0,
+                    time: GameTime::from_days_since_start(0.5),
+                    nav: &nav,
+                    collision: None,
+                    player: Vec3::new(2900.0, 2900.0, 0.0),
+                    ground_ready: &ready,
+                },
+                &mut host,
+            );
+            let feet = ai.actors()[0].feet();
+            let Some(m) = ai.memories().into_iter().next() else {
+                continue;
+            };
+            match m.procedure.phase {
+                Phase::Going {
+                    goal, tolerance, ..
+                } => assert!(
+                    feet.truncate().distance(goal.truncate()) > tolerance,
+                    "tick {tick}, full radius {full_radius}: still going at {feet}"
+                ),
+                Phase::Standing => {
+                    arrived = true;
+                    break;
+                }
+                _ => {}
+            }
+        }
+        assert!(arrived, "full radius {full_radius}: never arrived");
+    }
+}
+
 #[test]
 fn a_memory_of_a_package_no_longer_chosen_starts_the_new_one() {
     let nav = floor_nav();
@@ -2000,4 +2058,111 @@ fn a_flying_actor_s_package_is_still_chosen_and_says_what_it_asks_of_a_flier() {
     assert_eq!(at_hour(&mut ai, 20.0), None, "a package on foot asks none");
     assert_eq!(ai.actor(gid(0x50)).unwrap().feet(), start, "not ticked");
     assert_eq!(ai.actor(gid(0x51)).unwrap().flight_wish(), None);
+}
+
+/// A `MoveTo` at any tick around sitting down takes the actor off the
+/// seat for good: none leaves the procedure on a marker the body does
+/// not hold, which the next tick would put it back on.
+#[test]
+fn a_move_as_an_actor_reaches_its_seat_is_not_undone() {
+    use sky_ai::procedure::Phase;
+    let nav = floor_nav();
+    let away = Vec3::new(300.0, 300.0, 0.0);
+    let (mut ai, s, chair) = chair_ai();
+    ai.add(s.clone());
+    let mut ticks = 0;
+    while ai.actors()[0].using().is_none() {
+        tick_noon(&mut ai, &nav, chair, 1);
+        ticks += 1;
+        assert!(ticks < 60 * 60, "never sat");
+    }
+    for n in ticks - 5..ticks + 5 {
+        let (mut ai, s, chair) = chair_ai();
+        ai.add(s);
+        tick_noon(&mut ai, &nav, chair, n);
+        let on_marker = matches!(ai.memories()[0].procedure.phase, Phase::Using { .. });
+        assert_eq!(ai.actors()[0].using().is_some(), on_marker, "tick {n}");
+        ai.teleport(gid(0x50), away);
+        tick_noon(&mut ai, &nav, chair, 1);
+        let a = &ai.actors()[0];
+        assert!(a.using().is_none(), "tick {n}");
+        assert!(a.feet().distance(away) < 32.0, "tick {n}: {}", a.feet());
+    }
+}
+
+/// The same for a seated actor loaded from a save and moved before its
+/// first tick.
+#[test]
+fn a_move_before_a_loaded_seated_actor_ticks_is_not_undone() {
+    let nav = floor_nav();
+    let away = Vec3::new(300.0, 300.0, 0.0);
+    let (mut ai, s, chair) = chair_ai();
+    ai.add(s.clone());
+    let mut ticks = 0;
+    while ai.actors()[0].using().is_none() {
+        tick_noon(&mut ai, &nav, chair, 1);
+        ticks += 1;
+        assert!(ticks < 60 * 60, "never sat");
+    }
+    let memories = ai.memories();
+    // Restored before the actor is added, and after.
+    for added in [false, true] {
+        let (mut fresh, s, chair) = chair_ai();
+        if added {
+            fresh.add(s.clone());
+        }
+        fresh.restore(memories.clone());
+        if !added {
+            fresh.add(s);
+        }
+        fresh.teleport(gid(0x50), away);
+        tick_noon(&mut fresh, &nav, chair, 1);
+        let a = &fresh.actors()[0];
+        assert!(a.using().is_none(), "added first: {added}");
+        assert!(a.feet().distance(away) < 32.0, "added first: {added}");
+    }
+}
+
+/// Fleeing from someone with no place to go to is over only once safe:
+/// an intermediate point reached is not an arrival (a scene waits for
+/// it).
+#[test]
+fn a_flight_is_not_over_at_its_intermediate_points() {
+    use sky_ai::procedure::FLEE_SAFE;
+    let nav = floor_nav();
+    let threat = Vec3::new(300.0, 300.0, 0.0);
+    let ready = |_: Vec3| true;
+    let mut ai = Ai::new(AiConfig::default());
+    let mut s = spec(Vec3::new(500.0, 500.0, 0.0));
+    let mut p = travel_to(BAR).remove(0);
+    p.procedure = ProcedureKind::Flee;
+    p.location = None;
+    p.target = Some(Target::Reference(gid(BAR)));
+    s.packages = vec![p];
+    ai.add(s);
+    let mut host = Host {
+        refs: HashMap::from([(gid(BAR), threat)]),
+    };
+    let mut safe = false;
+    for tick in 0..60 * 60 {
+        ai.tick(
+            Frame {
+                dt: 1.0 / 60.0,
+                time: GameTime::from_days_since_start(0.5),
+                nav: &nav,
+                collision: None,
+                player: Vec3::new(2900.0, 2900.0, 0.0),
+                ground_ready: &ready,
+            },
+            &mut host,
+        );
+        let a = &ai.actors()[0];
+        let d = a.feet().truncate().distance(threat.truncate());
+        if a.activity() == Some(Activity::Standing) {
+            assert!(d >= FLEE_SAFE, "tick {tick}: standing at {d}");
+            safe = true;
+            break;
+        }
+    }
+    assert!(safe, "never got away");
 }
