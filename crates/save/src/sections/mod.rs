@@ -43,6 +43,7 @@ mod ai;
 mod barter;
 mod bodies;
 mod books;
+mod character;
 mod common;
 mod controls;
 mod crafting;
@@ -87,7 +88,7 @@ pub(crate) struct SavedSection {
 
 /// The optional sections, in the order they are written and read (each
 /// after `RUNT`). Older builds skip the ones they do not know.
-pub(crate) const OPTIONAL: [SavedSection; 27] = [
+pub(crate) const OPTIONAL: [SavedSection; 28] = [
     // Version 2 added the actors held down and the protected bases.
     SavedSection {
         tag: *b"AVAL",
@@ -254,6 +255,13 @@ pub(crate) const OPTIONAL: [SavedSection; 27] = [
         version: 1,
         write: controls::write,
         read: controls::read,
+    },
+    // Character creation: race, sex and name.
+    SavedSection {
+        tag: *b"CHAR",
+        version: 1,
+        write: character::write,
+        read: character::read,
     },
 ];
 

@@ -372,6 +372,7 @@ pub mod barter;
 pub mod bleedout;
 pub mod books;
 pub mod cell_resets;
+pub mod character;
 mod conditions;
 pub mod crafting;
 mod created;

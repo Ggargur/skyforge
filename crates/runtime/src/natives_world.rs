@@ -478,6 +478,26 @@ fn base_is_protected(st: &mut State, c: &NativeCall<'_>) -> Res {
     Ok(Value::Bool(st.base_protected(base)))
 }
 
+/// `ActorBase.GetRace`: the player's base has the race it chose.
+fn base_race(st: &mut State, c: &NativeCall<'_>) -> Res {
+    let base = this_npc(st, c)?;
+    let race = match st.character.look {
+        Some(look) if base == st.player_base => Some(look.race),
+        _ => st.base_race(base),
+    };
+    Ok(race.map_or(Value::None, |r| st.form_value(r)))
+}
+
+/// `ActorBase.GetSex`: 0 male, 1 female (CK wiki).
+fn base_sex(st: &mut State, c: &NativeCall<'_>) -> Res {
+    let base = this_npc(st, c)?;
+    let female = match st.character.look {
+        Some(look) if base == st.player_base => look.female,
+        _ => st.base_female(base),
+    };
+    Ok(Value::Int(i32::from(female)))
+}
+
 /// `Actor.IsEssential`: its base's flag or an alias's.
 fn actor_is_essential(st: &mut State, c: &NativeCall<'_>) -> Res {
     let id = this_actor(st, c)?;
@@ -1029,6 +1049,8 @@ pub(crate) fn function(class: &str, name: &str) -> Option<Native> {
         ("Actor", "TrapSoul") => trap_soul,
         ("Actor", "Kill" | "KillSilent") => kill,
         ("ActorBase", "IsUnique") => is_unique,
+        ("ActorBase", "GetRace") => base_race,
+        ("ActorBase", "GetSex") => base_sex,
         ("ActorBase", "SetEssential") => set_essential,
         ("ActorBase", "SetProtected") => set_protected,
         ("ActorBase", "IsEssential") => base_is_essential,

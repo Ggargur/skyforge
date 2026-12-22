@@ -13,7 +13,7 @@ const PLUGINS: [&str; 1] = ["Test.esm"];
 
 /// The optional sections as they were listed, in order, before the table
 /// existed, with the versions they were written at.
-const EXPECTED: [([u8; 4], u32); 27] = [
+const EXPECTED: [([u8; 4], u32); 28] = [
     (*b"AVAL", 2),
     (*b"DLOG", 1),
     (*b"SKY_", 1),
@@ -41,6 +41,7 @@ const EXPECTED: [([u8; 4], u32); 27] = [
     (*b"FAVS", 1),
     (*b"MARK", 1),
     (*b"CTRL", 1),
+    (*b"CHAR", 1),
 ];
 
 fn f(n: u32) -> GlobalFormId {
@@ -402,6 +403,14 @@ fn full_save() -> SaveGame {
             },
         ],
     };
+    // `CHAR`
+    rt.character = sky_runtime::character::Character {
+        look: Some(sky_runtime::character::Look {
+            race: f(60),
+            female: true,
+        }),
+        name: "Ashe".into(),
+    };
     // `MARK`
     rt.markers = sky_runtime::markers::MarkerSnapshot {
         entries: vec![(f(37), 3), (f(38), 1)],
@@ -534,13 +543,14 @@ fn the_full_save_reads_back_whole() {
 }
 
 /// (header length, header fingerprint, body length, body fingerprint).
+/// `CHAR` added the character (17 bytes in this save).
 /// `AIPR` version 2 appended the entry side (3 bytes in this save),
 /// `CRIM` the days served and the sentence's gear (16 bytes, appended
 /// without a version bump), `FLYR` the flights (51), `FAVS` the
 /// favourites (17), `MARK` the map markers (17) and then the byte of fast
 /// travel turned off (1). `INFO` then appended the place and level (3 in
 /// this header); `CTRL` what scripts took from the player.
-const GOLDEN: (usize, u64, usize, u64) = (79, 0xa52f_94a6_2902_99e9, 1314, 0x92c8_993c_c497_87d5);
+const GOLDEN: (usize, u64, usize, u64) = (79, 0xa52f_94a6_2902_99e9, 1331, 0x70aa_dd92_2b61_e869);
 
 // --------------------------------------------------- the table itself
 
