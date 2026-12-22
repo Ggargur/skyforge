@@ -25,7 +25,8 @@
 //! - `ShowElements(mode, show)`: pushes (or pops) a mode on the movie's
 //!   mode stack. Each of its parts (`HudElements`) has a flag per mode it
 //!   shows in, read from the movie: in `InventoryMode` only the
-//!   notifications (`MessagesBlock`) and quest updates show.
+//!   notifications (`MessagesBlock`) and quest updates show, in
+//!   `DialogueMode` those and the compass (seen in the running movie).
 //!
 //! # Sources
 //!

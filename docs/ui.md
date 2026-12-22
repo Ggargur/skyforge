@@ -35,6 +35,10 @@ for each.
   skill increases) is seen on top of the menu's panels. The movie has no crafting mode; each of its parts
   carries a flag per mode, and `InventoryMode` is the one that keeps
   just those two.
+- While someone talks to the player the HUD is in the movie's
+  `DialogueMode`: the compass, the notifications and quest updates show;
+  the crosshair and its prompt, which would stand over the speaker's name,
+  do not.
 
 **Message box**
 
