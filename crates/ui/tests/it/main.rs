@@ -12,6 +12,7 @@ mod magic_menu;
 mod map_menu;
 mod modded_menus;
 mod pausing;
+mod race_sex_menu;
 mod progression_menus;
 mod real_data;
 mod reopening;

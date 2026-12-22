@@ -27,6 +27,7 @@ use crate::hud::{Hud, HudState};
 use crate::item_menu::{ItemMenu, ItemMenuEvent, ItemMenuKind};
 use crate::journal_menu::{JournalData, JournalEvent, JournalMenu, JournalPage};
 use crate::level_up_menu::{LevelUpChoice, LevelUpMenu};
+use crate::race_sex_menu::{RaceSexEvent, RaceSexMenu};
 use crate::lockpicking_menu::{LockpickingEvent, LockpickingMenu};
 use crate::main_menu::MainMenu;
 use crate::map_menu::{MapEvent, MapMenu};
@@ -52,6 +53,7 @@ const BOOK_PAGES: &str = "interface/book.swf";
 const CRAFTING: &str = crate::crafting_menu::PATH;
 const STATS: &str = crate::stats_menu::PATH;
 const LEVEL_UP: &str = crate::level_up_menu::PATH;
+const RACE_SEX: &str = crate::race_sex_menu::PATH;
 const TRAINING: &str = crate::training_menu::PATH;
 const SLEEP_WAIT: &str = crate::sleep_wait_menu::PATH;
 const TWEEN: &str = crate::tween_menu::PATH;
@@ -262,6 +264,21 @@ impl Swap for LevelUpMenu {
     }
 }
 
+impl Swap for RaceSexMenu {
+    fn menu(&self) -> &Menu {
+        RaceSexMenu::menu(self)
+    }
+    fn is_up(&self) -> bool {
+        self.is_open()
+    }
+    fn give_up(&mut self) {
+        self.close();
+    }
+    fn swap(&mut self, menu: Menu) {
+        self.replace_menu(menu);
+    }
+}
+
 impl Swap for TrainingMenu {
     fn menu(&self) -> &Menu {
         TrainingMenu::menu(self)
@@ -391,6 +408,7 @@ struct Slot<T> {
 enum MouseMenu {
     Message,
     LevelUp,
+    RaceSex,
     Stats,
     Training,
     SleepWait,
@@ -421,6 +439,7 @@ pub struct UiLayer {
     crafting: Option<Slot<CraftingMenu>>,
     stats: Option<Slot<StatsMenu>>,
     level_up: Option<Slot<LevelUpMenu>>,
+    race_sex: Option<Slot<RaceSexMenu>>,
     training: Option<Slot<TrainingMenu>>,
     sleep_wait: Option<Slot<SleepWaitMenu>>,
     tween: Option<Slot<TweenMenu>>,
@@ -516,6 +535,7 @@ impl UiLayer {
             crafting: None,
             stats: None,
             level_up: None,
+            race_sex: None,
             training: None,
             sleep_wait: None,
             tween: None,
@@ -598,6 +618,13 @@ impl UiLayer {
         });
         layer.level_up = layer.open(LEVEL_UP).map(|(menu, texture, origin)| Slot {
             item: LevelUpMenu::new(menu),
+            texture,
+            origin,
+            warned: false,
+            reloaded: false,
+        });
+        layer.race_sex = layer.open(RACE_SEX).map(|(menu, texture, origin)| Slot {
+            item: RaceSexMenu::new(menu),
             texture,
             origin,
             warned: false,
@@ -789,6 +816,22 @@ impl UiLayer {
     /// What the player did in the skills menu since the last take.
     pub fn take_stats_events(&mut self) -> Vec<StatsEvent> {
         self.stats().map(StatsMenu::take_events).unwrap_or_default()
+    }
+
+    /// Character creation's menu, when it loaded.
+    pub fn race_sex(&mut self) -> Option<&mut RaceSexMenu> {
+        self.race_sex.as_mut().map(|s| &mut s.item)
+    }
+
+    pub fn race_sex_open(&self) -> bool {
+        self.race_sex.as_ref().is_some_and(|s| s.item.is_open())
+    }
+
+    /// What the player did in character creation since the last take.
+    pub fn take_race_sex_events(&mut self) -> Vec<RaceSexEvent> {
+        self.race_sex()
+            .map(RaceSexMenu::take_events)
+            .unwrap_or_default()
     }
 
     /// The level-up menu, when it loaded.
@@ -1014,6 +1057,7 @@ impl UiLayer {
             || self.lockpicking_open()
             || self.stats_open()
             || self.level_up_open()
+            || self.race_sex_open()
             || self.training_open()
             || self.sleep_wait_open()
             || self.tween_open()
@@ -1078,6 +1122,7 @@ impl UiLayer {
             status(STATS, &self.stats),
             status(LEVEL_UP, &self.level_up),
             status(TRAINING, &self.training),
+            status(RACE_SEX, &self.race_sex),
             status(SLEEP_WAIT, &self.sleep_wait),
             status(TWEEN, &self.tween),
             status(JOURNAL, &self.journal),
@@ -1106,6 +1151,7 @@ impl UiLayer {
             || self.book_open()
             || self.crafting_open()
             || self.stats_open()
+            || self.race_sex_open()
             || self.level_up_open()
             || self.training_open()
             || self.sleep_wait_open()
@@ -1121,6 +1167,7 @@ impl UiLayer {
             && !self.lockpicking_open()
             && !self.book_open()
             && !self.stats_open()
+            && !self.race_sex_open()
             && !self.level_up_open()
             && !self.training_open()
             && !self.sleep_wait_open()
@@ -1204,6 +1251,10 @@ impl UiLayer {
             if let Some(m) = self.map() {
                 m.key(key, down);
             }
+        } else if self.race_sex_open() {
+            if let Some(m) = self.race_sex() {
+                m.key(key, down);
+            }
         } else if self.level_up_open() {
             if let Some(l) = self.level_up() {
                 l.key(key, down);
@@ -1250,15 +1301,21 @@ impl UiLayer {
     /// name of an enchanted item): the keys' letters then come through
     /// [`UiLayer::text_input`], not [`UiLayer::key`].
     pub fn wants_text(&mut self) -> bool {
-        !self.message_open() && self.crafting().is_some_and(|c| c.wants_text())
+        !self.message_open()
+            && (self.race_sex().is_some_and(|r| r.wants_text())
+                || self.crafting().is_some_and(|c| c.wants_text()))
     }
 
     /// A typed character for the text field of the open menu.
     pub fn text_input(&mut self, c: char) {
-        if self.wants_text()
-            && let Some(m) = self.crafting()
-        {
-            m.text_input(c);
+        if self.wants_text() {
+            if self.race_sex_open() {
+                if let Some(r) = self.race_sex() {
+                    r.text_input(c);
+                }
+            } else if let Some(m) = self.crafting() {
+                m.text_input(c);
+            }
         }
         self.check_overruns();
     }
@@ -1317,6 +1374,8 @@ impl UiLayer {
             MouseMenu::Journal
         } else if self.map_open() {
             MouseMenu::Map
+        } else if self.race_sex_open() {
+            MouseMenu::RaceSex
         } else if self.level_up_open() {
             MouseMenu::LevelUp
         } else if self.stats_open() {
@@ -1341,6 +1400,11 @@ impl UiLayer {
             MouseMenu::Message => {
                 if let Some(b) = self.message_box() {
                     b.mouse(m);
+                }
+            }
+            MouseMenu::RaceSex => {
+                if let Some(r) = self.race_sex() {
+                    r.mouse(m);
                 }
             }
             MouseMenu::LevelUp => {
@@ -1404,6 +1468,7 @@ impl UiLayer {
     fn movie(&mut self, of: MouseMenu) -> Option<&mut Menu> {
         match of {
             MouseMenu::Message => self.message_box().map(MessageBox::menu_mut),
+            MouseMenu::RaceSex => self.race_sex().map(RaceSexMenu::menu_mut),
             MouseMenu::LevelUp => self.level_up().map(LevelUpMenu::menu_mut),
             MouseMenu::Stats => self.stats().map(StatsMenu::menu_mut),
             MouseMenu::Training => self.training().map(TrainingMenu::menu_mut),
@@ -1453,6 +1518,9 @@ impl UiLayer {
         }
         if let Some(l) = self.level_up() {
             l.menu_mut().resize(width, height);
+        }
+        if let Some(r) = self.race_sex() {
+            r.menu_mut().resize(width, height);
         }
         if let Some(t) = self.training() {
             t.menu_mut().resize(width, height);
@@ -1522,6 +1590,9 @@ impl UiLayer {
         if let Some(l) = self.level_up() {
             l.update(dt);
         }
+        if let Some(r) = self.race_sex() {
+            r.update(dt);
+        }
         if let Some(t) = self.training() {
             t.update(dt);
         }
@@ -1587,6 +1658,10 @@ impl UiLayer {
         if let Some(l) = self.level_up() {
             l.render();
         }
+        let creating = self.race_sex_open();
+        if let Some(r) = self.race_sex() {
+            r.render();
+        }
         let journal = self.journal_open();
         if let Some(j) = self.journal() {
             j.render();
@@ -1622,6 +1697,7 @@ impl UiLayer {
                 talking,
                 skills,
                 leveling,
+                creating,
                 training,
                 sleep_wait,
                 tween,
@@ -1644,6 +1720,7 @@ impl UiLayer {
                         .and_then(|s| s.texture.as_ref()),
                     Drawn::Dialogue => self.dialogue.as_ref().and_then(|s| s.texture.as_ref()),
                     Drawn::Stats => self.stats.as_ref().and_then(|s| s.texture.as_ref()),
+                    Drawn::RaceSex => self.race_sex.as_ref().and_then(|s| s.texture.as_ref()),
                     Drawn::LevelUp => self.level_up.as_ref().and_then(|s| s.texture.as_ref()),
                     Drawn::Training => self.training.as_ref().and_then(|s| s.texture.as_ref()),
                     Drawn::SleepWait => self.sleep_wait.as_ref().and_then(|s| s.texture.as_ref()),
@@ -1822,6 +1899,9 @@ impl UiLayer {
         let mut stats = self.stats.take();
         self.swap_if_stopped(&mut stats, STATS);
         self.stats = stats;
+        let mut race_sex = self.race_sex.take();
+        self.swap_if_stopped(&mut race_sex, RACE_SEX);
+        self.race_sex = race_sex;
         let mut level_up = self.level_up.take();
         self.swap_if_stopped(&mut level_up, LEVEL_UP);
         self.level_up = level_up;
@@ -1935,6 +2015,7 @@ enum Drawn {
     Item,
     Dialogue,
     Stats,
+    RaceSex,
     LevelUp,
     Training,
     SleepWait,
@@ -1960,6 +2041,8 @@ struct Shown {
     skills: bool,
     /// The level-up menu.
     leveling: bool,
+    /// Character creation.
+    creating: bool,
     /// The training menu.
     training: bool,
     /// The sleep and wait menu.
@@ -2018,6 +2101,9 @@ fn composite_order(s: Shown) -> Vec<Drawn> {
     }
     if s.leveling {
         order.push(Drawn::LevelUp);
+    }
+    if s.creating {
+        order.push(Drawn::RaceSex);
     }
     if s.main_menu {
         order.push(Drawn::Main);

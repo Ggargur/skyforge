@@ -48,6 +48,7 @@ pub mod menu;
 pub mod message_box;
 mod mouse_extensions;
 pub mod patch;
+pub mod race_sex_menu;
 #[cfg(test)]
 mod runaway;
 pub mod sleep_wait_menu;
@@ -56,6 +57,7 @@ pub mod training_menu;
 pub mod translations;
 pub mod tween_menu;
 
+pub use race_sex_menu::{RaceEntry, RaceSexEvent, RaceSexInfo, RaceSexMenu};
 pub use assets::UiAssets;
 pub use book_menu::{BookClick, BookEvent, BookMenu, BookPages};
 pub use crafting_menu::{
