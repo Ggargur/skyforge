@@ -11,6 +11,9 @@ thiserror = "2"
 flate2 = { version = "1", default-features = false, features = ["zlib-rs"] }
 lz4_flex = "0.11"
 memmap2 = "0.9"
+# Tests only: time limits are on the CPU time of the test's thread, which a
+# busy machine does not change (docs/testing.md).
+cpu-time = "1"
 
 # One build for everything a developer runs: the synthetic tests, the
 # real-data tests and the viewer. Our crates are optimised a little, their

@@ -1,4 +1,7 @@
 use super::*;
+use std::sync::Mutex;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::mpsc::RecvTimeoutError;
 use std::time::{Duration, Instant};
 
 use sky_render::lod::LodShape;
@@ -507,18 +510,30 @@ fn tree_lod_loads_from_loose_files() {
 
 #[test]
 fn dropping_the_stream_does_not_wait_for_loads() {
-    let mut s = LodStream::with_loader("Test", small_world(), None, LodConfig::default(), 2, |b| {
-        std::thread::sleep(Duration::from_millis(1500));
+    let (started_tx, started_rx) = std::sync::mpsc::channel::<()>();
+    let (release_tx, release_rx) = std::sync::mpsc::channel::<()>();
+    let (started_tx, release_rx) = (Mutex::new(started_tx), Mutex::new(release_rx));
+    let waited_out = Arc::new(AtomicBool::new(false));
+    let gave_up = Arc::clone(&waited_out);
+    let loader = move |b| {
+        let _ = started_tx.lock().map(|t| t.send(()));
+        // Held until the test ends: a drop that waited for this load would
+        // end only when it gives up.
+        let _ = release_rx.lock().map(|r| {
+            if r.recv_timeout(Duration::from_secs(60)) == Err(RecvTimeoutError::Timeout) {
+                gave_up.store(true, Ordering::SeqCst);
+            }
+        });
         fake_block(b)
-    });
+    };
+    let mut s =
+        LodStream::with_loader("Test", small_world(), None, LodConfig::default(), 2, loader);
     let mut sink = FakeSink::default();
     s.update(&mut sink, Vec3::new(50000.0, 50000.0, 0.0), &HashSet::new());
     assert!(s.in_flight() > 0);
-    let t0 = Instant::now();
+    let loading = started_rx.recv_timeout(Duration::from_secs(60));
+    assert!(loading.is_ok(), "no load started");
     drop(s);
-    assert!(
-        t0.elapsed() < Duration::from_millis(500),
-        "{:?}",
-        t0.elapsed()
-    );
+    assert!(!waited_out.load(Ordering::SeqCst), "drop waited for a load");
+    drop(release_tx);
 }

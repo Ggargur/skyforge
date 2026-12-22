@@ -6,6 +6,7 @@
 //! No game data and no GPU: the scene is a [`RecordingScene`].
 
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 use glam::Vec3;
@@ -857,18 +858,30 @@ fn disabled_while_away_she_stays_hidden_until_enabled() {
 fn a_read_that_never_comes_does_not_hold_the_frame() {
     let (_keep, never) = std::sync::mpsc::channel::<()>();
     let never = std::sync::Mutex::new(never);
+    let waited_out = Arc::new(AtomicBool::new(false));
+    let gave_up = Arc::clone(&waited_out);
     let mut g = Game::with(
         10.0,
         Arc::new(move |_| {
-            let _ = never.lock().map(|rx| rx.recv());
+            // A frame that waited for the read would end only here.
+            let _ = never.lock().map(|rx| {
+                if rx.recv_timeout(Duration::from_secs(60)).is_err() {
+                    gave_up.store(true, Ordering::SeqCst);
+                }
+            });
             None
         }),
     );
-    let t = std::time::Instant::now();
+    // And the fastest frame, which any load leaves fast and a short wait in
+    // every frame does not.
+    let mut fastest = Duration::MAX;
     for _ in 0..50 {
+        let t = std::time::Instant::now();
         g.frame();
+        fastest = fastest.min(t.elapsed());
     }
-    assert!(t.elapsed() < Duration::from_secs(5));
+    assert!(!waited_out.load(Ordering::SeqCst), "a frame waited");
+    assert!(fastest < Duration::from_millis(100), "{fastest:?}");
     assert!(g.ai.pending() > 0);
     assert!(!g.running());
     assert!(!g.shown());

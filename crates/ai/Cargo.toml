@@ -13,4 +13,5 @@ sky-physics = { path = "../physics" }
 glam = "0.34.3"
 
 [dev-dependencies]
+cpu-time = { workspace = true }
 rapier3d = "0.36.1"

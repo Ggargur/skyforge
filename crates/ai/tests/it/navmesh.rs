@@ -306,7 +306,7 @@ fn raw_mesh(id: u32, vertices: Vec<Vec3>, tris: &[[u32; 3]]) -> NavMeshData {
 #[test]
 fn hostile_triangles_stay_out_of_the_lookup_and_load_fast() {
     let mut w = NavWorld::new();
-    let started = std::time::Instant::now();
+    let started = cpu_time::ThreadTime::now();
     // Huge, far, degenerate and non-finite triangles, and one sane one.
     w.add(Arc::new(raw_mesh(
         1,

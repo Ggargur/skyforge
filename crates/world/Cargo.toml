@@ -16,5 +16,6 @@ sky-records = { path = "../records" }
 thiserror = { workspace = true }
 
 [dev-dependencies]
+cpu-time = { workspace = true }
 sky-esp = { path = "../esp", features = ["testutil"] }
 sky-vfs = { path = "../vfs" }
