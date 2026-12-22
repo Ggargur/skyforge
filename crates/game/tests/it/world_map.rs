@@ -466,3 +466,42 @@ fn a_load_drops_the_ways_to_the_targets() {
     // The save is from before the quest: nothing is looked for again.
     r.until("the load", 60, |s, _| s.quest_ways_known() == 0);
 }
+
+/// A "Show on Map" where no map opens is over: the next map, opened
+/// somewhere else by its key, is on the player and marks no untracked
+/// quest.
+#[test]
+#[ignore = "needs SKYRIM_DATA"]
+fn a_refused_show_on_map_is_not_kept_for_the_next_map() {
+    // A cell with no door to the outside.
+    let hall = load_cell(&data(), None, None, "QASmoke").expect("QASmoke");
+    let saves = tempfile::tempdir().expect("temp dir");
+    let mut r = Headless {
+        session: Session::interior(hall, config(saves.path())),
+        scene: RecordingScene::default(),
+        dir: saves,
+    };
+    give_menus(&mut r);
+    seek_the_jarl(&mut r, false);
+    tap(&mut r, KeyCode::KeyJ);
+    wait(&mut r, 30);
+    tap(&mut r, KeyCode::KeyM);
+    r.until("the journal to close", 30, |s, _| !s.journal_open());
+    wait(&mut r, 5);
+    assert!(!r.session.world_paused(), "no map from here");
+
+    let riverwood = GlobalFormId::new(0, RIVERWOOD);
+    let to = ObjRef::new(form_handle(riverwood), "ObjectReference");
+    let rt = r.session.runtime_mut().expect("runtime");
+    let player = ObjRef::new(form_handle(rt.player()), "ObjectReference");
+    let mut args = vec![Value::Object(to)];
+    args.extend([Value::Float(0.0), Value::Float(0.0), Value::Float(0.0)]);
+    args.push(Value::Bool(false));
+    rt.vm_mut().call_method(player, "MoveTo", args);
+    let from = r.session.space();
+    r.until("Riverwood", 120, |s, _| s.space() != from && s.stands());
+    discover(&mut r, riverwood);
+    tap(&mut r, KeyCode::KeyM);
+    placed(&mut r, riverwood);
+    assert!(r.session.map_quest_markers().is_empty());
+}

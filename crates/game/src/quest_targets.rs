@@ -179,7 +179,14 @@ impl QuestMarkers {
                 continue;
             };
             match shown.iter_mut().find(|p| p.at == place && p.door == door) {
-                Some(p) => p.of.extend(&target.of),
+                // An objective with several targets here is one still.
+                Some(p) => {
+                    for of in &target.of {
+                        if !p.of.contains(of) {
+                            p.of.push(*of);
+                        }
+                    }
+                }
                 None => shown.push(QuestPlace {
                     at: place,
                     door,
@@ -221,7 +228,9 @@ impl QuestMarkers {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use sky_world::testutil::{CELLAR, TOWN, TOWN_INN_DOOR, doors_world};
+    use sky_world::testutil::{
+        CELLAR, INN_FRONT_DOOR, INN_SWING_DOOR, TOWN, TOWN_INN_DOOR, doors_world,
+    };
 
     #[test]
     fn a_way_through_a_lock_is_searched_again_to_spare_it() {
@@ -264,5 +273,41 @@ mod tests {
         for ignores_locks in [false, true] {
             assert_eq!(settled(ignores_locks), Some(inn_door[0].position.into()));
         }
+    }
+
+    /// One objective with two targets behind one door is marked there once.
+    #[test]
+    fn two_targets_of_one_objective_behind_a_door_are_one_objective() {
+        let world = doors_world().unwrap();
+        let source = sky_papyrus::MemorySource::default();
+        let log = sky_papyrus::MemoryLog::default();
+        let rt = Runtime::new(Arc::clone(&world), source, log);
+        let id = |local| GlobalFormId::new(0, local);
+        let (quest, other) = (id(0x900), id(0x901));
+        let target = |local, of: &[(GlobalFormId, u16)]| QuestTarget {
+            reference: id(local),
+            ignores_locks: false,
+            of: of.to_vec(),
+        };
+        let mut targets = vec![
+            target(INN_FRONT_DOOR, &[(quest, 10)]),
+            target(INN_SWING_DOOR, &[(quest, 10)]),
+        ];
+        let mut markers = QuestMarkers::default();
+        let from = (id(TOWN), Vec3::ZERO);
+        let mut settled = |targets: &[QuestTarget]| loop {
+            let places = markers.places(&world, &rt, targets, from, true);
+            if !markers.searching() {
+                return places;
+            }
+            std::thread::yield_now();
+        };
+        let places = settled(&targets);
+        assert_eq!(places.len(), 1);
+        assert!(places[0].door);
+        assert_eq!(places[0].of, [(quest, 10)]);
+        // Another quest's objective there is one more.
+        targets[1].of.push((other, 10));
+        assert_eq!(settled(&targets)[0].of, [(quest, 10), (other, 10)]);
     }
 }

@@ -133,6 +133,8 @@ impl<A: AudioOut> Session<A> {
     }
 
     fn open_map(&mut self) {
+        // One refused is not kept for the next opening.
+        let focus = self.map.focus.take();
         if self.ui.as_ref().is_none_or(|u| u.wants_input_over_tween())
             || self.travel.is_waiting()
             || self.saves.flow.is_loading()
@@ -164,7 +166,6 @@ impl<A: AudioOut> Session<A> {
             world.map_markers(here);
         });
         let yaw = self.camera.yaw.to_degrees();
-        let focus = self.map.focus.take();
         self.map.view = Some(MapView {
             ways: QuestMarkers::default(),
             focus,
