@@ -43,9 +43,21 @@ set falls back to run's sideways speeds because its own are 0.
 
 Movement is interpolated between steps for drawing.
 
+The character controller slides along one face at a time. A move that got
+less than a quarter of the way it was asked, after meeting two faces too
+steep to walk on, is done again with the wish resolved against all of them:
+the slide along the one face that leads into none of the others, or nothing.
+A player run into a corner therefore stands (its graph is told a speed of
+about 0) rather than rock between the two faces.
+
 After a spawn or a load door the player is held until the collision within
 2048 units is resident, so it never falls through a floor that is still
 loading.
+
+The diagnostic of how far a grounded player has been below the ground
+(`Rig::lowest_below_ground`) measures against what does not move: a loose
+thing lying about is not the ground, and the capsule walks a few units into
+some of it (a patch of leeks in Whiterun).
 
 ## Clutter
 
