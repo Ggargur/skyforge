@@ -866,7 +866,9 @@ fn renders_a_drawn_weapon_and_a_swing() {
     f.rt.set_actor_value(guard, "Health", 5000.0);
     f.rt.set_actor_value(f.bandit.reference, "Health", 5000.0);
     let mut blocked = false;
-    for _ in 0..(120.0 / DT) as usize {
+    // A block is a chance taken while the foe's swing is yet to hit
+    // (a fraction of a second each): it may take a few minutes.
+    for _ in 0..(600.0 / DT) as usize {
         f.tick();
         if f.driver.combat.fighter(guard).map(|x| x.phase) == Some(Phase::Blocking) {
             for _ in 0..25 {
