@@ -1868,6 +1868,7 @@ mod tests {
             manual_cost: false,
             casting: 0,
             delivery: 0,
+            slot: sky_runtime::magic::SpellSlot::Either,
             charge_time: 0.0,
             range: 0.0,
             charge: 0.0,
