@@ -380,6 +380,7 @@ pub mod dialogue;
 pub mod enchanting;
 mod error;
 pub mod favorites;
+pub mod player_controls;
 mod forms;
 mod handle;
 pub mod inventory;

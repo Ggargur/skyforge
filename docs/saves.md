@@ -51,6 +51,10 @@ dropped and reported.
 - actor values (section `AVAL`, version 2: with the actors scripts hold
   down in bleedout and the protected flags scripts set);
 - misc stats, the kill counters among them (section `STAT`);
+- what scripts took from the player: the controls, character generation's
+  locks, restraint, the first person arms, the cart HUD, the screen fade and
+  the heading of the seat (section `CTRL`; a save without it has every
+  control);
 - the owners scripts gave references, with the faction rank (section
   `OWNR`; a save without it has the owners the records give);
 - items (section `INVT`, version 3): every inventory with its equipped and
