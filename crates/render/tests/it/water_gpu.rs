@@ -337,3 +337,93 @@ fn related_waters_swap_by_depth_and_hour() {
     let night = middle(&view(base, 600.0, Some(SkyFrame::default())));
     assert!(night[1] > night[2], "not the night water: {night:?}");
 }
+
+/// The centre pixel for an eye 100 under a water plane at z 0 looking up
+/// at `pitch` degrees, with a red blended square of `material` at height
+/// `glass`.
+fn looking_up(pitch: f32, glass: Option<(f32, Material)>) -> [u8; 4] {
+    let gpu = pollster::block_on(Gpu::headless()).expect("gpu");
+    let mut r = Renderer::new(&gpu, Offscreen::FORMAT, ShadingSpace::default());
+    let mut plan = FramePlan {
+        instances: vec![InstanceRaw::new(Mat4::IDENTITY)],
+        ..FramePlan::default()
+    };
+    if let Some((z, material)) = glass {
+        let mesh = r.upload_mesh(&floor(z, 4000.0, [255, 0, 0, 255]));
+        let material = r.add_material(&material);
+        plan.blended.push(Batch {
+            mesh,
+            material,
+            instances: 0..1,
+            water: None,
+        });
+    }
+    r.add_water_plane(&WaterPlane {
+        min: Vec2::splat(-4000.0),
+        max: Vec2::splat(4000.0),
+        height: 0.0,
+        style: Arc::new(water("Blue", BLUE)),
+    });
+    let camera = FlyCamera {
+        position: Vec3::new(0.0, 0.0, -100.0),
+        pitch: pitch.to_radians(),
+        ..FlyCamera::default()
+    };
+    let lighting = Lighting {
+        ambient: Vec3::splat(1.0),
+        sun_color: Vec3::ZERO,
+        ..Lighting::default()
+    };
+    let target = Offscreen::new(&gpu.device, SIZE, SIZE, r.color_format());
+    r.render(&target.view, (SIZE, SIZE), &camera, &lighting, &plan, CLEAR);
+    let px = target
+        .read_rgba8(&gpu.device, &gpu.queue)
+        .expect("readback");
+    middle(px.as_chunks::<4>().0)
+}
+
+fn blend(src: BlendFactor, dst: BlendFactor) -> Material {
+    Material {
+        alpha: AlphaState {
+            blend: Some(AlphaBlend { src, dst }),
+            ..AlphaState::default()
+        },
+        ..blended()
+    }
+}
+
+/// #281: blended surfaces and effects above the water are seen from below
+/// through the surface only: past the critical angle it mirrors the depths
+/// and they are not there, straight up they are.
+#[test]
+#[ignore = "needs a GPU"]
+fn from_under_water_blended_surfaces_above_it_are_seen_through_the_surface_only() {
+    use BlendFactor::*;
+    let grazing = looking_up(15.0, None);
+    let up = looking_up(89.0, None);
+    for (src, dst) in [
+        (SrcAlpha, OneMinusSrcAlpha),
+        (SrcAlpha, One),
+        (One, One),
+        (DstColor, Zero),
+    ] {
+        let seen = looking_up(15.0, Some((200.0, blend(src, dst))));
+        assert!(
+            close(seen, grazing),
+            "{src:?}/{dst:?} above the water shows through its mirror: {seen:?} vs {grazing:?}"
+        );
+        let through = looking_up(89.0, Some((200.0, blend(src, dst))));
+        // (A multiplying red over black water stays dark.)
+        assert!(
+            src == DstColor || !close(through, up),
+            "{src:?}/{dst:?} is not seen through the surface: {through:?} vs {up:?}"
+        );
+    }
+    // Under the surface nothing hides it.
+    let under = looking_up(15.0, Some((-20.0, blended())));
+    // (Fogged by its way through the water.)
+    assert!(
+        under[0] > grazing[0] + 60,
+        "an effect under the water is gone: {under:?} vs {grazing:?}"
+    );
+}

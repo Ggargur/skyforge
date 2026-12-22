@@ -75,6 +75,7 @@ const FALLOFF: u32 = 16777216u;
 const MEMBRANE: u32 = 33554432u;
 const EDGE_INVERSE: u32 = 67108864u;
 const HOLES: u32 = 134217728u;
+const MODULATE: u32 = 268435456u;
 
 @group(0) @binding(0) var<uniform> frame: Frame;
 
@@ -347,6 +348,35 @@ fn apply_fog(color: vec3<f32>, world: vec3<f32>) -> vec3<f32> {
     return mix(color, fog, amount);
 }
 
+// `WATER_INDEX` and `AIR_WATER_F0` in water.rs.
+const WATER_INDEX: f32 = 1.33;
+const AIR_WATER_F0: f32 = 0.02;
+
+// The share of the surface seen from below that mirrors the water's own
+// depths (`from_below` in water.rs): 1 past the critical angle (total
+// internal reflection), Schlick's approximation before it.
+fn from_below(cos_water: f32) -> f32 {
+    let c = clamp(cos_water, 0.0, 1.0);
+    let sin2_air = (1.0 - c * c) * WATER_INDEX * WATER_INDEX;
+    if sin2_air >= 1.0 {
+        return 1.0;
+    }
+    let cos_air = sqrt(1.0 - sin2_air);
+    return AIR_WATER_F0 + (1.0 - AIR_WATER_F0) * pow(1.0 - cos_air, 5.0);
+}
+
+// The share of light from `world` that reaches an eye under water through
+// the surface: 1 under it, else what `from_below` does not mirror, for a
+// level surface (the blended surfaces and effects above the water are drawn
+// after it and are not in the copy it refracts).
+fn through_surface(world: vec3<f32>) -> f32 {
+    if frame.counts.w == 0u || world.z <= frame.fog_params.w {
+        return 1.0;
+    }
+    let to = world - frame.eye.xyz;
+    return 1.0 - from_below(to.z / max(length(to), 1e-3));
+}
+
 // Ambient light for normal `n`: the directional cube when set, else the flat
 // colour. Cube faces are +X, -X, +Y, -Y, +Z, -Z weighted by the squared
 // normal (the usual ambient cube).
@@ -423,7 +453,28 @@ fn alpha_mip_scale(uv: vec2<f32>) -> f32 {
 
 @fragment
 fn fs_main(in: VsOut, @builtin(front_facing) front: bool) -> @location(0) vec4<f32> {
-    return shade_fragment(in, front);
+    return seen_through_surface(shade_fragment(in, front), in.world);
+}
+
+// A blended fragment above the water, for an eye under it, shows only
+// through the surface. A multiplying one has no opacity to lower: it goes
+// where the surface mirrors most of the light.
+fn seen_through_surface(c: vec4<f32>, world: vec3<f32>) -> vec4<f32> {
+    if !has(BLENDED) {
+        return c;
+    }
+    let t = through_surface(world);
+    if has(MODULATE) {
+        if t < 0.5 {
+            discard;
+        }
+        return c;
+    }
+    // Blends that read the colour and not the alpha (mat.parallax.w).
+    if mat.parallax.w > 0.5 {
+        return c * t;
+    }
+    return vec4<f32>(c.rgb, c.a * t);
 }
 
 // The soft particle pass (`Renderer`'s particle pass): the scene's depth,
@@ -441,7 +492,7 @@ struct Soft {
 // (mat.parallax.w = 1: additive One/One blends).
 @fragment
 fn fs_soft(in: VsOut, @builtin(front_facing) front: bool) -> @location(0) vec4<f32> {
-    var c = shade_fragment(in, front);
+    var c = seen_through_surface(shade_fragment(in, front), in.world);
     let depth = mat.parallax.z;
     if depth > 0.0 {
         let behind = textureLoad(t_scene_depth, vec2<i32>(in.clip.xy), 0);

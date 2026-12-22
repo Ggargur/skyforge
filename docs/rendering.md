@@ -298,7 +298,14 @@ surfaces and precipitation are drawn over it, so glass, foliage cards,
 waterfalls and particles in front of the water stay in front (#115). Blended
 surfaces under the water are hidden by it: the refraction reads the opaque
 scene only. With the eye under the water the depth write skips the surface
-seen from below, so what lies above it (fire, rain, glass) shows through.
+seen from below, so what lies above it (fire, rain, glass) stays in front
+of it in depth; how much of it shows is decided in its own shader (#281).
+Everything blended above the surface's height, and the precipitation, keeps
+only the share the surface does not mirror (`through_surface` in
+`shader.wgsl`, the `from_below` of a level surface): all of it straight up,
+none past the critical angle. A multiplying blend has no opacity to lower
+and is left out where the share is below a half. Not refracted through the
+surface: TODO.
 
 Whether the water is seen from below is decided per pixel by the surface
 normal (turned to face up): the eye behind the surface's plane there. The

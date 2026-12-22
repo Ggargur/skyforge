@@ -154,6 +154,15 @@ pub struct AlphaBlend {
     pub dst: BlendFactor,
 }
 
+impl AlphaBlend {
+    /// The result is a product with what is behind: the alpha or the
+    /// colour alone cannot make the surface vanish.
+    pub fn multiplies(self) -> bool {
+        use BlendFactor::*;
+        matches!(self.src, DstColor | OneMinusDstColor) || self.dst == SrcColor
+    }
+}
+
 /// Decoded `NiAlphaProperty` flags.
 #[derive(Debug, Clone, Copy, PartialEq, Default)]
 pub struct AlphaState {
@@ -759,6 +768,10 @@ impl Material {
             self.alpha.blend.is_some_and(|b| b.dst == BlendFactor::One),
             material_flags::FOG_TO_BLACK,
         );
+        set(
+            self.alpha.blend.is_some_and(|b| b.multiplies()),
+            material_flags::MODULATE,
+        );
         set(self.tint.is_some(), material_flags::TINT);
         set(self.spec_map(), material_flags::SPEC_MAP);
         set(
@@ -916,6 +929,8 @@ pub mod material_flags {
     /// The membrane's holes texture (binding 9) cuts texels under the
     /// threshold.
     pub const HOLES: u32 = 134217728;
+    /// A multiplying blend ([`AlphaBlend::multiplies`](super::AlphaBlend::multiplies)).
+    pub const MODULATE: u32 = 268435456;
 }
 
 /// How a surface's height map moves its texture coordinates.

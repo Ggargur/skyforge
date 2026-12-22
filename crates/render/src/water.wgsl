@@ -99,23 +99,6 @@ fn seen_from_below(normal: vec3<f32>, at: vec3<f32>, eye: vec3<f32>) -> bool {
     return dot(n, eye - at) < 0.0;
 }
 
-// `WATER_INDEX` and `AIR_WATER_F0` in water.rs.
-const WATER_INDEX: f32 = 1.33;
-const AIR_WATER_F0: f32 = 0.02;
-
-// The share of the surface seen from below that mirrors the water's own
-// depths (`from_below` in water.rs): 1 past the critical angle (total
-// internal reflection), Schlick's approximation before it.
-fn from_below(cos_water: f32) -> f32 {
-    let c = clamp(cos_water, 0.0, 1.0);
-    let sin2_air = (1.0 - c * c) * WATER_INDEX * WATER_INDEX;
-    if sin2_air >= 1.0 {
-        return 1.0;
-    }
-    let cos_air = sqrt(1.0 - sin2_air);
-    return AIR_WATER_F0 + (1.0 - AIR_WATER_F0) * pow(1.0 - cos_air, 5.0);
-}
-
 // World position of the opaque scene behind pixel `px` at depth `depth`.
 fn scene_position(px: vec2<f32>, depth: f32) -> vec3<f32> {
     let ndc = vec4<f32>(

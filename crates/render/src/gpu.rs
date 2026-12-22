@@ -1973,6 +1973,7 @@ mod tests {
             ("FALLOFF", f::FALLOFF),
             ("MEMBRANE", f::MEMBRANE),
             ("EDGE_INVERSE", f::EDGE_INVERSE),
+            ("MODULATE", f::MODULATE),
             ("HOLES", f::HOLES),
         ] {
             let decl = format!("const {name}: u32 = {v}u;");
