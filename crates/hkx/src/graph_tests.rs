@@ -596,6 +596,71 @@ fn references_play_the_other_graphs_root() {
 }
 
 #[test]
+fn an_additive_clip_takes_no_share_of_the_poses_weight() {
+    use std::collections::HashMap;
+    // The body build's blender: the idle, and over it a clip with no
+    // root motion whose file says it is additive.
+    let mut over = child(2, 1.0);
+    over.world_from_model_weight = 0.0;
+    let g = BehaviorGraph {
+        name: "Root.hkb".into(),
+        root: Some(0),
+        variables: Vec::new(),
+        events: Vec::new(),
+        nodes: vec![
+            sync_blender(vec![child(1, 1.0), over]),
+            clip(
+                "Idle",
+                "Animations\\male\\Idle.hkx",
+                ClipMode::Looping,
+                Vec::new(),
+            ),
+            clip(
+                "Body",
+                "Animations\\SitLoop.hkx",
+                ClipMode::Looping,
+                Vec::new(),
+            ),
+        ],
+    };
+    let dir = "meshes/actors/man/";
+    let additive = crate::writer::write_animations(
+        &[],
+        &[],
+        &[crate::Binding {
+            blend_hint: 1,
+            ..crate::Binding::default()
+        }],
+    );
+    let files: HashMap<String, Vec<u8>> = HashMap::from([
+        (
+            format!("{dir}man.hkx"),
+            write_project(&ProjectData {
+                characters: vec!["Characters\\Man.hkx".into()],
+            }),
+        ),
+        (
+            format!("{dir}characters/man.hkx"),
+            write_character(&character("male")),
+        ),
+        (format!("{dir}behaviors/root.hkx"), write_behavior(&g)),
+        (format!("{dir}animations/sitloop.hkx"), additive),
+    ]);
+    let read = |p: &str| files.get(p).cloned();
+    let p = Project::load("meshes/actors/man/man.hkx", &read).unwrap();
+    assert!(p.is_additive(SIT_LOOP));
+    assert!(!p.is_additive(IDLE));
+    let mut a = Instance::new(&p);
+    let clips = a.update(&p, 0.1).to_vec();
+    // The pose first, with all of the weight; the deltas after it, applied
+    // at the weight the graph gave them.
+    assert_eq!(clips[0].animation, IDLE);
+    assert!(approx(weight(&clips, IDLE), 1.0), "{clips:?}");
+    let body = clips.iter().find(|c| c.animation == SIT_LOOP).unwrap();
+    assert!(approx(body.raw_weight, 1.0), "{clips:?}");
+}
+
+#[test]
 fn a_project_loads_from_its_files() {
     use std::collections::HashMap;
     let mut files: HashMap<String, Vec<u8>> = HashMap::new();

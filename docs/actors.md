@@ -446,7 +446,11 @@ it came off and moved with the head's body.
 **Additive clips and the body build.** A clip whose animation binding has
 blend hint 1 (`mt_idle_skinny`, `mt_idlemuscularoffset`,
 `mt_walkingcamera`, `mt_morphweightsampledblend`) holds local deltas, not a
-pose. The graph hands each sample its `raw_weight`, the weight before the
+pose. It takes no share of the normal clips' `weight` either, so that root
+motion and the furniture's hold clip read a pose's whole weight: the project
+reads, as it loads, the blend hint of the clips a blender plays without root
+motion (`Project::is_additive`; every clip would be thousands of files).
+The graph hands each sample its `raw_weight`, the weight before the
 blenders above scaled their children down to a total of 1; the renderer
 blends the normal clips first (their weights normalised among
 themselves), then composes each additive clip on top at its raw weight:
