@@ -2275,3 +2275,52 @@ fn a_machine_entered_while_fading_out_starts_over_when_told_to() {
     assert_eq!(attack_again(0, 2), ["Attack", "Swing"]);
     assert_eq!(attack_again(2, 1), ["Attack", "Outro"]);
 }
+
+/// A transition naming the state of a machine that is still fading out
+/// takes it there, and the clip played once in it starts over.
+#[test]
+fn a_machine_entered_while_fading_out_takes_the_nested_state_and_replays_its_clip() {
+    let p = attack_and_outro(0, 0);
+    let mut g = p.graphs[0].clone();
+    if let NodeKind::StateMachine(sm) = &mut g.nodes[0].kind {
+        let t = &mut sm.states[0].transitions[0];
+        t.flags |= transition_flags::TO_NESTED_STATE_ID_IS_VALID;
+        t.to_nested_state = 0;
+    }
+    if let NodeKind::Clip(c) = &mut g.nodes[2].kind {
+        c.mode = ClipMode::SinglePlay;
+    }
+    let mut p = Project::new(character("male"), vec![("Behaviors\\Root.hkx".into(), g)]);
+    p.set_length(0, 10.0);
+    let mut a = Instance::new(&p);
+    a.update(&p, 0.1);
+    for event in ["attack", "next", "stop"] {
+        a.send_named(&p, event);
+        a.update(&p, 0.1);
+    }
+    a.send_named(&p, "attack");
+    a.update(&p, 0.1);
+    assert_eq!(a.active_states(&p), ["Attack", "Swing"]);
+    let newest = a.clips().iter().map(|c| c.time).fold(f32::MAX, f32::min);
+    assert!(newest <= 0.1 + 1e-4, "{:?}", a.clips());
+}
+
+/// What the current states would take is told apart from what only a
+/// state fading out would.
+#[test]
+fn would_take_asks_the_current_states_only() {
+    let p = attack_and_outro(0, 0);
+    let mut a = Instance::new(&p);
+    a.update(&p, 0.1);
+    assert!(a.would_take(&p, "attack"));
+    assert!(!a.would_take(&p, "next"));
+    assert!(!a.would_take(&p, "noSuchEvent"));
+    a.send_named(&p, "attack");
+    a.update(&p, 0.1);
+    assert!(a.would_take(&p, "next"));
+    a.send_named(&p, "stop");
+    a.update(&p, 0.1);
+    assert!(a.would_take(&p, "attack"));
+    // The swing fades out: its events are no longer asked for.
+    assert!(!a.would_take(&p, "next"));
+}

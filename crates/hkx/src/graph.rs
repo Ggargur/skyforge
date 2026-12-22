@@ -1462,6 +1462,79 @@ impl Instance {
             .any(|s| s.seen == self.tick && matches!(s.rt, Rt::Machine { fade: Some(_), .. }))
     }
 
+    /// Whether a state the graph is in would take the event `name` now:
+    /// the current states from the root down, not those fading out.
+    pub fn would_take(&self, p: &Project, name: &str) -> bool {
+        let (Some(event), Some(root)) = (p.event(name), p.graphs.first().and_then(|g| g.root))
+        else {
+            return false;
+        };
+        let mut budget = MAX_VISITS;
+        self.takes(p, 0, root, event, 0, &mut budget)
+    }
+
+    fn takes(
+        &self,
+        p: &Project,
+        graph: u16,
+        id: NodeId,
+        event: u16,
+        depth: usize,
+        budget: &mut usize,
+    ) -> bool {
+        if depth > MAX_DEPTH || *budget == 0 {
+            return false;
+        }
+        *budget -= 1;
+        let Some(node) = p.node(graph, id) else {
+            return false;
+        };
+        let mut under = |g: u16, child: Option<NodeId>| {
+            child.is_some_and(|c| self.takes(p, g, c, event, depth + 1, budget))
+        };
+        match &node.kind {
+            NodeKind::StateMachine(sm) => {
+                let Some(Slot {
+                    rt: Rt::Machine { current, .. },
+                    ..
+                }) = self.slots.get(&key(graph, id))
+                else {
+                    return false;
+                };
+                self.pick_transition(p, graph, id, sm, *current, &[event])
+                    .is_some_and(|t| t.event >= 0)
+                    || under(
+                        graph,
+                        sm.state_index(*current)
+                            .and_then(|i| sm.states[i].generator),
+                    )
+            }
+            NodeKind::Wrapper { generator } | NodeKind::ModifierGenerator { generator, .. } => {
+                under(graph, *generator)
+            }
+            NodeKind::Selector {
+                generators,
+                selected,
+            } => {
+                let i = self
+                    .bound(p, graph, node, "selectedGeneratorIndex")
+                    .map_or(i32::from(*selected), |v| v as i32);
+                let chosen = usize::try_from(i)
+                    .ok()
+                    .and_then(|i| generators.get(i))
+                    .or(generators.first());
+                under(graph, chosen.copied().flatten())
+            }
+            NodeKind::Blender(b) => b.children.iter().any(|c| under(graph, c.generator)),
+            NodeKind::Reference { .. } => p
+                .data
+                .get(usize::from(graph))
+                .and_then(|d| *d.references.get(id as usize)?)
+                .is_some_and(|g| under(g, p.graphs.get(usize::from(g)).and_then(|g| g.root))),
+            NodeKind::Clip(_) | NodeKind::Modifier(_) | NodeKind::Other => false,
+        }
+    }
+
     /// Names of the current states of the active state machines, root
     /// first (for tests and debugging).
     pub fn active_states(&self, p: &Project) -> Vec<String> {
@@ -1955,10 +2028,12 @@ impl Instance {
     ) {
         let k = key(graph, id);
         // Entered again by a transition while it still plays (fading
-        // out): it may start over ([`Self::restarts`]).
-        let restart = ctx
-            .entered
-            .is_some_and(|effect| self.restarts(p, graph, id, node, sm, effect));
+        // out): it goes to the state the transition names, else it may
+        // start over ([`Self::restarts`]).
+        let restart = ctx.entered.is_some_and(|effect| {
+            self.nested.contains_key(&k) && self.is_active(k)
+                || self.restarts(p, graph, id, node, sm, effect)
+        });
         let start = if self.is_active(k) && !restart {
             0
         } else {
@@ -2006,7 +2081,7 @@ impl Instance {
         // says about the machines still playing there.
         let mut entered = None;
         if active && !again && !restart {
-            if let Some(t) = self.pick_transition(p, graph, id, sm, current) {
+            if let Some(t) = self.pick_transition(p, graph, id, sm, current, &self.events) {
                 if let Some(&e) = usize::try_from(t.event)
                     .ok()
                     .and_then(|e| p.data.get(usize::from(graph))?.events.get(e))
@@ -2125,6 +2200,7 @@ impl Instance {
         id: NodeId,
         sm: &'s StateMachine,
         current: i32,
+        events: &[u16],
     ) -> Option<&'s Transition> {
         let data = p.data.get(usize::from(graph))?;
         let conds = data.conditions.get(id as usize)?;
@@ -2148,7 +2224,7 @@ impl Instance {
                         & transition_flags::ALLOW_SELF_TRANSITION_BY_TRANSITION_FROM_ANY_STATE
                         != 0)
         };
-        for &ev in &self.events {
+        for &ev in events {
             for (list, c) in lists {
                 for (i, t) in list.iter().enumerate() {
                     let local = usize::try_from(t.event).ok();
@@ -2307,6 +2383,12 @@ impl Instance {
             self.bound(p, graph, node, "playbackSpeed"),
             c.playback_speed,
         );
+        // Entered again while it still plays out: a clip played once plays
+        // anew, as a new transition blends to it
+        // (`CONTINUE_IF_CYCLIC_BLEND_IF_ACYCLIC`).
+        if c.mode == ClipMode::SinglePlay && Self::replays(ctx) {
+            self.slots.remove(&key(graph, id));
+        }
         let (slot, active) = self.slot(key(graph, id), Rt::Clip { time: start });
         let Rt::Clip { time: before } = slot.rt else {
             return;
@@ -2635,6 +2717,12 @@ impl Instance {
         }
     }
 
+    /// Whether a transition into here lets what plays once play anew.
+    fn replays(ctx: Ctx) -> bool {
+        ctx.entered
+            .is_some_and(|e| e != effect_self_transition::CONTINUE)
+    }
+
     fn blender(&mut self, p: &Project, graph: u16, id: NodeId, node: &Node, b: &Blender, ctx: Ctx) {
         let param = self.param(p, graph, node, b, &ctx);
         let mut weights = Vec::new();
@@ -2645,6 +2733,15 @@ impl Instance {
             .slots
             .get(&key(graph, id))
             .is_some_and(|s| s.seen == self.tick);
+        // A synchronised blend of clips played once keeps their time in
+        // its phase: entered again, it starts over with them.
+        if sync
+            && !again
+            && Self::replays(ctx)
+            && self.plays_once(p, graph, id, 0, &mut { MAX_CYCLE_VISITS })
+        {
+            self.slots.remove(&key(graph, id));
+        }
         let (slot, active) = self.slot(key(graph, id), Rt::Blend { phase: 0.0 });
         let Rt::Blend { phase: before } = slot.rt else {
             return;
