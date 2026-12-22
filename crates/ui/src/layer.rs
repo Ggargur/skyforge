@@ -647,7 +647,8 @@ impl UiLayer {
         self.dialogue.as_ref().is_some_and(|s| s.item.is_open())
     }
 
-    fn message_open(&self) -> bool {
+    /// Whether the message box is up.
+    pub fn message_open(&self) -> bool {
         self.message.as_ref().is_some_and(|s| s.item.is_open())
     }
 
@@ -780,6 +781,13 @@ impl UiLayer {
     /// when one is up, then the lockpicking menu, an item menu, the
     /// dialogue menu.
     pub fn key(&mut self, key: UiKey, down: bool) {
+        // The lock stops turning even with a box over it.
+        if !down
+            && self.message_open()
+            && let Some(l) = self.lockpicking()
+        {
+            l.key(key, false);
+        }
         if self.message_open() {
             if let Some(m) = self.message_box() {
                 m.key(key, down);

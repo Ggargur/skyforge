@@ -23,7 +23,8 @@
 //! * attacks: the swing's event ([`Swing::event`]; a power attack while
 //!   moving goes the way the player moves, [`attack_event`]), `bashStart`; the
 //!   block `iWantBlock` with `blockStart` / `blockStop`; the bow
-//!   `bowAttackStart` (`crossbowAttackStart`) and `attackRelease`;
+//!   `bowAttackStart` (`crossbowAttackStart`) and `attackRelease`
+//!   (`attackStop` for a draw called off);
 //! * casting: `bWantCastRight` with `BeginCastRight`, then
 //!   `MRh_SpellRelease_Event` (the left hand's `bWantCastLeft`,
 //!   `BeginCastLeft`, `MLh_SpellRelease_Event`).
@@ -124,6 +125,8 @@ pub enum PlayerAct {
         crossbow: bool,
     },
     BowRelease,
+    /// The draw ends with no arrow loosed (paralysed, dead).
+    BowCancel,
     /// Start casting (`true`) or let go, with the right hand (`right`)
     /// or the left.
     Cast {
@@ -244,6 +247,8 @@ pub fn act_commands(act: PlayerAct, stance: &Stance) -> Vec<Cmd> {
             "bowAttackStart"
         })],
         PlayerAct::BowRelease => vec![Cmd::Event("attackRelease")],
+        // As an NPC's draw is called off.
+        PlayerAct::BowCancel => vec![Cmd::Event("attackStop")],
         PlayerAct::Cast { right, on } => {
             let (want, begin, release) = if right {
                 ("bWantCastRight", "BeginCastRight", "MRh_SpellRelease_Event")
@@ -261,8 +266,14 @@ pub fn act_commands(act: PlayerAct, stance: &Stance) -> Vec<Cmd> {
 /// The event of an attack from `stance`: a power attack while moving goes
 /// the way the player moves (forward, back, left or right; sprinting,
 /// the sprint's power attack), one standing is in place, as is the dual
-/// power attack.
+/// power attack. The fists' graph states hear none of those: their power
+/// attack is the right hand's forward one (TODO(unverified): which of the
+/// race's unarmed power attacks the engine picks).
 pub fn attack_event(swing: Swing, power: bool, stance: &Stance) -> &'static str {
+    let fists = stance.drawn.is_some_and(|h| h.right == 0 && h.left == 0);
+    if power && fists && swing == Swing::Right {
+        return "attackPowerStartForwardH2HRightHand";
+    }
     if !power || swing == Swing::Dual || !stance.moving {
         return swing.event(power);
     }
@@ -297,6 +308,10 @@ pub struct PlayerGraph {
     jump: Option<Jumping>,
     landing: Option<Landing>,
     last_feet: Option<Vec3>,
+    /// The attack or bash event sent since the last update.
+    attack: Option<&'static str>,
+    /// The last update did not take it.
+    refused: bool,
 }
 
 impl PlayerGraph {
@@ -311,6 +326,8 @@ impl PlayerGraph {
             jump: None,
             landing: None,
             last_feet: None,
+            attack: None,
+            refused: false,
         }
     }
 
@@ -333,6 +350,11 @@ impl PlayerGraph {
             self.landing = None;
         }
         for c in act_commands(act, &self.stance) {
+            if matches!(act, PlayerAct::Attack { .. } | PlayerAct::Bash)
+                && let Cmd::Event(e) = c
+            {
+                self.attack = Some(e);
+            }
             self.apply(c);
         }
     }
@@ -432,6 +454,7 @@ impl PlayerGraph {
             self.apply(Cmd::Event("SprintStop"));
         }
         self.animator.update(f.feet, f.yaw, f.speed, f.pose, dt);
+        self.refused = self.attack.take().is_some_and(|e| !self.animator.took(e));
         if let Some(l) = &mut self.landing
             && l.unsent.is_some_and(|e| self.animator.took(e))
         {
@@ -462,6 +485,25 @@ impl PlayerGraph {
             }
         }
         self.landing = (l.elapsed < LAND_SETTLE).then_some(l);
+    }
+
+    /// Whether a state took the event `name` in the last update.
+    pub fn took(&self, name: &str) -> bool {
+        self.animator.took(name)
+    }
+
+    /// Whether the graph did not take the attack or bash it was told
+    /// before its last update.
+    pub fn attack_refused(&self) -> bool {
+        self.refused
+    }
+
+    /// The speeds the attack clips play at ([`Combat::swing_speeds`]).
+    ///
+    /// [`Combat::swing_speeds`]: crate::combat::Combat::swing_speeds
+    pub fn set_weapon_speeds(&mut self, [right, left]: [f32; 2]) {
+        self.animator.set_variable("weaponSpeedMult", right);
+        self.animator.set_variable("leftWeaponSpeedMult", left);
     }
 
     /// Where the body is drawn while the root motion of a furniture clip
@@ -730,6 +772,7 @@ mod tests {
             [Cmd::Event("bowAttackStart")]
         );
         assert_eq!(ev(PlayerAct::BowRelease), [Cmd::Event("attackRelease")]);
+        assert_eq!(ev(PlayerAct::BowCancel), [Cmd::Event("attackStop")]);
         assert_eq!(
             ev(PlayerAct::Cast {
                 right: false,
@@ -783,6 +826,16 @@ mod tests {
             ..moving(0.0)
         };
         assert_eq!(power(Swing::Right, &sprint), "attackPowerStart_Sprint");
+        // Fists hear none of the armed ones.
+        let fists = Stance {
+            drawn: Some(Hands { right: 0, left: 0 }),
+            ..standing
+        };
+        assert_eq!(
+            power(Swing::Right, &fists),
+            "attackPowerStartForwardH2HRightHand"
+        );
+        assert_eq!(attack_event(Swing::Right, false, &fists), "attackStart");
         // A plain swing is the same whichever way.
         assert_eq!(
             attack_event(Swing::Right, false, &moving(0.5)),

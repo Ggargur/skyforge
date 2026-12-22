@@ -135,7 +135,7 @@ use sky_world::actors::{ActorRecords, EquippedAmmo, EquippedWeapon, WornArmor};
 
 use crate::animation::Animator;
 use crate::archery::{self, Arrow, Flight};
-use crate::player_graph::PlayerAct;
+use crate::player_graph::{PlayerAct, PlayerGraph};
 use sky_runtime::magic::{HAND_LEFT, HAND_RIGHT};
 
 pub mod attacks;
@@ -146,6 +146,7 @@ pub mod player_turn;
 pub mod shout;
 pub mod style;
 pub mod summon;
+pub mod swing;
 pub use attacks::Swing;
 pub use magic::{
     CAST_IN_MELEE, CLOAK_EVERY, CastReport, DEFAULT_SPELL_RANGE, HEAL_BELOW, Knockdown,
@@ -1204,6 +1205,10 @@ pub struct PlayerFight {
     pub exterior: bool,
     /// The runtime's inventory revision its gear was made from.
     revision: Option<u64>,
+    /// Its melee swing or bash under way ([`swing`]).
+    swing: Option<swing::PlayerSwing>,
+    /// The next swing of a combo started.
+    chained: bool,
 }
 
 /// The player as the others sense it, and what they make of it.
@@ -1742,6 +1747,7 @@ impl Combat {
         self.blows.clear();
         self.player.blocking = false;
         self.player.draw = None;
+        self.player_end_swing();
         self.player.revision = None;
         self.player.sneaking = false;
         self.stealth = Stealth::default();
@@ -2730,9 +2736,10 @@ impl Combat {
                 fighter.maneuver = style::pick_move(&tactics, rolls, ally, reach)
                     .map(|m| (m, fighter.pause + SWING_MAX));
             }
+            let speeds = self.swing_speeds(rt, id);
             if let Some(a) = anim {
                 let event = if a.project().event(swing.event(power)).is_some() {
-                    start_swing(a, rt, id, swing, power);
+                    start_swing(a, speeds, swing, power);
                     None
                 } else {
                     // A creature: one of its race's attacks.
@@ -2948,14 +2955,23 @@ impl Combat {
         scales: &HashMap<GlobalFormId, f32>,
         rt: &mut Runtime,
         player: Vec3,
+        player_graph: Option<&PlayerGraph>,
         collision: Option<&CollisionWorld>,
         dt: f32,
     ) {
         let t0 = Instant::now();
         let player_id = rt.player();
+        self.advance_player_swing(ai, scales, rt, player, player_graph, dt);
         let ids: Vec<GlobalFormId> = self.fighters.keys().copied().collect();
         for id in ids {
             let anim = animators.get(&id);
+            // A swing's clip plays at its weapon's speed: its time too.
+            let pace = match self.fighters.get(&id).map(|f| f.phase) {
+                Some(Phase::Attacking { swing, .. }) if anim.is_some() => {
+                    self.swing_speeds(rt, id)[usize::from(swing == Swing::Left)]
+                }
+                _ => 1.0,
+            };
             let Some(f) = self.fighters.get_mut(&id) else {
                 continue;
             };
@@ -2970,14 +2986,12 @@ impl Combat {
             }
             match f.phase {
                 Phase::Attacking { power, hit, swing } => {
-                    let at_hit = match anim {
-                        Some(a) => a.raised("HitFrame") || f.timer > SWING_MAX * 0.5,
-                        None => f.timer >= SWING_HIT,
-                    };
-                    let over = match anim {
-                        Some(a) => a.raised("attackStop") || f.timer > SWING_MAX,
-                        None => f.timer >= SWING_HIT * 2.5,
-                    };
+                    let raised = |e: &str| anim.is_some_and(|a| a.raised(e));
+                    let (at_hit, over) = swing::marks(
+                        false,
+                        f.timer * pace,
+                        anim.map(|_| &raised as &dyn Fn(&str) -> bool),
+                    );
                     if !hit && at_hit {
                         f.phase = Phase::Attacking {
                             power,
@@ -3001,8 +3015,12 @@ impl Combat {
                     }
                 }
                 Phase::Bashing { hit } => {
-                    let at_hit = f.timer >= BASH_HIT;
-                    let over = f.timer >= BASH_TIME || anim.is_some_and(|a| a.raised("bashStop"));
+                    let raised = |e: &str| anim.is_some_and(|a| a.raised(e));
+                    let (at_hit, over) = swing::marks(
+                        true,
+                        f.timer,
+                        anim.map(|_| &raised as &dyn Fn(&str) -> bool),
+                    );
                     if !hit && at_hit {
                         f.phase = Phase::Bashing { hit: true };
                         if let Some(target) = f.target {
@@ -3404,6 +3422,14 @@ impl Combat {
         self.player.blocking
     }
 
+    /// The player can act no more (paralysed, dead): its block and its
+    /// draw end, with no arrow loosed. Returns whether it was blocking
+    /// and whether it was drawing.
+    pub fn player_drop(&mut self) -> (bool, bool) {
+        let drawing = self.player.draw.take().is_some();
+        (std::mem::take(&mut self.player.blocking), drawing)
+    }
+
     /// The player swings (fists, or its melee weapon) facing `yaw` from
     /// `feet`: the nearest running actor in reach takes the hit, and
     /// fights back. Holding its block, it bashes instead
@@ -3422,54 +3448,25 @@ impl Combat {
         self.player_swing(ai, scales, rt, (feet, yaw), Swing::Right, power)
     }
 
-    /// Like [`Combat::player_attack`], with the hands that swing: the
-    /// left or both only with a weapon in each hand (else the right).
+    /// Like [`Combat::player_attack`], with the hands that swing: a whole
+    /// swing at once, pressed and hit now (the game presses
+    /// [`Combat::player_press`] and lets the graph say when it hits).
     pub fn player_swing(
         &mut self,
         ai: &Ai,
         scales: &HashMap<GlobalFormId, f32>,
         rt: &mut Runtime,
-        (feet, yaw): (Vec3, f32),
+        at: (Vec3, f32),
         swing: Swing,
         power: bool,
     ) -> Option<Blow> {
-        let player = rt.player();
-        let dual = self.gear.get(&player).is_some_and(|g| g.dual());
-        let swing = if dual { swing } else { Swing::Right };
-        if rt.is_dead(player)
-            || self.shooting(player)
-            || rt.magic_flags(player).paralyzed
-            || self.in_killmove(player)
-        {
+        self.player_end_swing();
+        if self.player_press(ai, scales, rt, at, swing, power) != swing::Press::Started {
             return None;
         }
-        if self.player.blocking {
-            return self.player_bash(ai, scales, rt, feet, yaw);
-        }
-        let power = power && rt.actor_value(player, "stamina").unwrap_or(0.0) >= 1.0;
-        if power {
-            let cost = self.swing_cost(rt, player, swing);
-            rt.damage_actor_value(player, "stamina", cost);
-        }
-        let reach = self.reach(rt, player, 1.0);
-        let target = Self::player_target(ai, rt, feet, yaw, reach)?;
-        let foe = Self::spot(ai, scales, target)?;
-        let killmove = self.start_killmove(
-            ai,
-            rt,
-            (player, feet, yaw),
-            (target, foe.feet, foe.yaw),
-            (swing, power),
-            None,
-        );
-        if let Some(event) = killmove {
-            if self.player_paired.len() < MAX_BLOWS {
-                self.player_paired.push(event);
-            }
-            return None;
-        }
-        let blocking = self.blocks(ai, scales, (player, feet), target, feet);
-        self.hit_with(rt, player, target, (swing, power), blocking)
+        let blow = self.land_player_swing(ai, scales, rt, at);
+        self.player_end_swing();
+        blow
     }
 
     /// Starts the killmove the idle tree picks for this attack, if any
@@ -3633,6 +3630,7 @@ impl Combat {
     /// its graph is to be told of it (a killmove's pair takes the graph
     /// over, and tells it nothing).
     pub fn release_player(&mut self) -> Vec<PlayerAct> {
+        self.player_end_swing();
         let mut told = Vec::new();
         if self.player.draw.take().is_some() {
             told.push(PlayerAct::BowRelease);
@@ -3833,9 +3831,10 @@ impl Combat {
             .map(|a| a.reference)
     }
 
-    /// The player bashes with its shield or weapon: it costs
-    /// `fStaminaBashBase` stamina (nothing happens without it), and the
-    /// nearest actor within the bash reach is hit and staggered.
+    /// The player bashes with its shield or weapon, a whole bash at once
+    /// (see [`Combat::player_swing`]): it costs `fStaminaBashBase` stamina
+    /// (nothing happens without it), and the nearest actor within the bash
+    /// reach is hit and staggered.
     pub fn player_bash(
         &mut self,
         ai: &Ai,
@@ -3844,31 +3843,10 @@ impl Combat {
         feet: Vec3,
         yaw: f32,
     ) -> Option<Blow> {
-        let _ = scales;
-        let player = rt.player();
-        let cost = self.config.bash.stamina;
-        if rt.is_dead(player)
-            || self.shooting(player)
-            || self.in_killmove(player)
-            || rt.actor_value(player, "stamina").unwrap_or(0.0) < cost
-        {
-            return None;
-        }
-        rt.damage_actor_value(player, "stamina", cost);
-        let target = Self::player_target(ai, rt, feet, yaw, self.config.bash.reach)?;
-        let (raw, source) = self.bash_raw(rt, player);
-        Some(self.apply(
-            rt,
-            Strike {
-                attacker: player,
-                target,
-                source,
-                raw,
-                power: false,
-                blocking: false,
-                kind: BlowKind::Bash,
-            },
-        ))
+        let blocking = std::mem::replace(&mut self.player.blocking, true);
+        let blow = self.player_swing(ai, scales, rt, (feet, yaw), Swing::Right, false);
+        self.player.blocking = blocking;
+        blow
     }
 
     /// The player starts drawing its bow (or loading its crossbow); the
@@ -4400,13 +4378,11 @@ impl Combat {
 /// What a power attack with `weapon` (None: fists) of `weight` costs
 /// `actor`, after its perks ("Mod Power Attack Stamina", whose tab 1 is
 /// the weapon: Fighting Stance checks its type).
-/// Starts `swing` in `actor`'s graph, at the speed of its
-/// `WeaponSpeedMult` and `LeftWeaponSpeedMult` (the Dual Flurry perks
-/// raise them).
-pub fn start_swing(a: &mut Animator, rt: &Runtime, actor: GlobalFormId, swing: Swing, power: bool) {
-    let speed = |name| attacks::speed_mult(rt.actor_value(actor, name).unwrap_or(0.0));
-    a.set_variable("weaponSpeedMult", speed("weaponspeedmult"));
-    a.set_variable("leftWeaponSpeedMult", speed("leftweaponspeedmult"));
+/// Starts `swing` in an actor's graph, at `speeds`
+/// ([`Combat::swing_speeds`]).
+pub fn start_swing(a: &mut Animator, [right, left]: [f32; 2], swing: Swing, power: bool) {
+    a.set_variable("weaponSpeedMult", right);
+    a.set_variable("leftWeaponSpeedMult", left);
     a.send_event(swing.event(power));
 }
 
