@@ -13,7 +13,7 @@ const PLUGINS: [&str; 1] = ["Test.esm"];
 
 /// The optional sections as they were listed, in order, before the table
 /// existed, with the versions they were written at.
-const EXPECTED: [([u8; 4], u32); 27] = [
+const EXPECTED: [([u8; 4], u32); 28] = [
     (*b"AVAL", 2),
     (*b"DLOG", 1),
     (*b"SKY_", 1),
@@ -40,6 +40,7 @@ const EXPECTED: [([u8; 4], u32); 27] = [
     (*b"FLYR", 1),
     (*b"FAVS", 1),
     (*b"MARK", 1),
+    (*b"TEAM", 1),
     (*b"CTRL", 1),
 ];
 
@@ -407,6 +408,8 @@ fn full_save() -> SaveGame {
         entries: vec![(f(37), 3), (f(38), 1)],
         travel_off: true,
     };
+    // `TEAM`
+    rt.teammates = vec![f(39), f(40)];
     // `BOOK`
     rt.books = sky_runtime::books::BooksSnapshot {
         read: vec![f(33), f(34)],
@@ -538,9 +541,9 @@ fn the_full_save_reads_back_whole() {
 /// `CRIM` the days served and the sentence's gear (16 bytes, appended
 /// without a version bump), `FLYR` the flights (51), `FAVS` the
 /// favourites (17), `MARK` the map markers (17) and then the byte of fast
-/// travel turned off (1). `INFO` then appended the place and level (3 in
+/// travel turned off (1), `TEAM` the teammates (15).  `INFO` then appended the place and level (3 in
 /// this header); `CTRL` what scripts took from the player.
-const GOLDEN: (usize, u64, usize, u64) = (79, 0xa52f_94a6_2902_99e9, 1314, 0x92c8_993c_c497_87d5);
+const GOLDEN: (usize, u64, usize, u64) = (79, 0xa52f_94a6_2902_99e9, 1329, 0x6dd0_fba7_e524_6467);
 
 // --------------------------------------------------- the table itself
 

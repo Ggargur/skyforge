@@ -1846,8 +1846,12 @@ impl AiDriver {
             .actors()
             .iter()
             // A teammate sneaks with the player, with a sneaking movement
-            // type or not.
-            .filter(|a| a.modes().sneak.is_some() || rt.is_player_teammate(a.reference))
+            // type or not; one that sneaks is asked until it stands.
+            .filter(|a| {
+                a.modes().sneak.is_some()
+                    || a.stance() == sky_ai::Stance::Sneaking
+                    || rt.is_player_teammate(a.reference)
+            })
             .map(|a| {
                 (
                     a.reference,

@@ -28,6 +28,9 @@ use crate::travel::SpaceKey;
 pub const CATCH_UP: f32 = 4096.0;
 /// How far from the player one is put.
 const SPOTS: [f32; 3] = [128.0, 192.0, 96.0];
+/// The turns from straight behind tried, in half turns: a shoulder first,
+/// so that it does not stand between the camera and the player.
+const TURNS: [f32; 8] = [0.25, -0.25, 0.5, -0.5, 0.0, 0.75, -0.75, 1.0];
 /// Height above the feet the way to a spot is checked at.
 const CHEST: f32 = 80.0;
 
@@ -57,14 +60,15 @@ impl LiveAi {
             let Some(rt) = h.runtime_mut() else {
                 return;
             };
+            let waits = rt.is_waiting_for_player(id);
+            rt.set_sneaking(id, sneaking && !waits);
             if still(rt, id)
-                || rt.is_waiting_for_player(id)
+                || waits
                 || rt.is_bleeding_out(id)
                 || self.driver.ai.scene_package(id).is_some()
             {
                 continue;
             }
-            rt.set_sneaking(id, sneaking);
             let running = self.driver.ai.actor(id).map(|a| a.feet());
             let there = space_now(world, rt, id) == Some(here);
             let at = running.or_else(|| rt.position(id).map(Vec3::from));
@@ -85,7 +89,7 @@ impl LiveAi {
         }
     }
 
-    /// A place to stand near `player`: behind it first, on the navmesh of
+    /// A place to stand near `player`: behind a shoulder first, on the navmesh of
     /// its floor, clear of `taken`, with nothing between them.
     fn spot_by(
         &self,
@@ -96,11 +100,8 @@ impl LiveAi {
         let back = -self.view.truncate().try_normalize().unwrap_or(glam::Vec2::X);
         SPOTS
             .iter()
-            .flat_map(|&d| (0..8).map(move |k| (d, k)))
-            .find_map(|(d, k)| {
-                // Behind, then to either side, the front last.
-                let step = f32::from((k + 1) / 2_u8) * std::f32::consts::FRAC_PI_4;
-                let turn = if k % 2 == 0 { -step } else { step };
+            .flat_map(|&d| TURNS.map(|t| (d, t * std::f32::consts::PI)))
+            .find_map(|(d, turn)| {
                 let want = player + (glam::Vec2::from_angle(turn).rotate(back) * d).extend(0.0);
                 let (_, q) = self.driver.nav.locate(want + Vec3::Z * 64.0)?;
                 let fits = q.truncate().distance(want.truncate()) < 16.0

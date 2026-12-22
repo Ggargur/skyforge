@@ -41,7 +41,10 @@ pub fn check(list: &[GlobalFormId]) -> Result<(), String> {
 impl State {
     pub(crate) fn set_teammate(&mut self, actor: GlobalFormId, on: bool) {
         if !on {
-            self.teammates.remove(&actor);
+            // It stops copying the player's sneaking.
+            if self.teammates.remove(&actor) {
+                self.set_sneaking(actor, false);
+            }
         } else if actor != self.player && self.teammates.len() < MAX_TEAMMATES {
             self.teammates.insert(actor);
         }

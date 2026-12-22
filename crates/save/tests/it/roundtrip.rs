@@ -2051,3 +2051,30 @@ fn flights_round_trip_and_an_older_save_has_none() {
         Err(sky_save::Error::Corrupt(_))
     ));
 }
+
+#[test]
+fn a_teammate_listed_twice_is_refused_and_a_save_without_them_loads() {
+    let mut rt = social_game();
+    let world = common::social::world();
+    let mut save = save_of(&mut rt);
+    let names: Vec<&str> = world
+        .load_order()
+        .plugins()
+        .iter()
+        .map(|p| p.name.as_str())
+        .collect();
+    let guard = gid(common::social::GUARD);
+    save.runtime.teammates = vec![guard];
+    let without = sky_save::write_without(&save, &names, &[*b"TEAM"]);
+    let (back, _) = sky_save::read(&without, world.load_order()).expect("read");
+    assert!(back.runtime.teammates.is_empty());
+    let (mut copy, _) = runtime_over(world.clone());
+    copy.restore(&save.runtime);
+    assert!(copy.is_player_teammate(guard));
+    save.runtime.teammates = vec![guard, guard];
+    let twice = sky_save::write(&save, world.load_order());
+    assert!(matches!(
+        sky_save::read(&twice, world.load_order()),
+        Err(sky_save::Error::Corrupt(_))
+    ));
+}

@@ -34,6 +34,7 @@ mod fast_travel;
 mod favorites;
 mod first_person_real;
 mod flight_real;
+mod followers_real;
 mod footsteps_real;
 mod furniture_motion_real;
 mod grass_real;

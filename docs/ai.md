@@ -408,3 +408,32 @@ checks that a seated actor's pelvis is at seat height inside the chair and
 that Hulda walks from the ground floor to an upstairs bed, opening the inner
 door on the way. `a_walking_capsule_climbs_steep_stairs` (in `sky-ai`) checks
 the stair step on a synthetic staircase.
+
+## Followers
+
+A follower is an actor the player's quest made a teammate
+(`Actor.SetPlayerTeammate`, saved) and put in an alias whose package
+follows the player: vanilla's `DialogueFollower` and its
+`PlayerFollowerPackage` (follow with radii 256 and 384, else wait).
+
+- The `Follow` procedure stays inside the package's minimum radius, walks
+  beyond it and runs beyond the maximum (CK wiki "Follow (Procedure)"),
+  or when the followed one is running.
+- A teammate sneaks when the player does (CK wiki "SetPlayerTeammate -
+  Actor").
+- One that follows and is in another space than the player (a load door,
+  fast travel, a script's move) is put on the navmesh next to the player,
+  and so is one left more than a cell behind outdoors. One told to wait
+  (`WaitingForPlayer`) stays.
+- It takes on whoever fights the player or another teammate and never
+  starts on them. The player's blows do not turn it in a fight; outside
+  one it takes three within ten seconds (CK wiki "Friendly Fire").
+- Conditions `GetPlayerTeammate` and `GetPlayerTeammateCount` tell, which
+  offers the follower's own topics.
+
+TODO(unverified): that the original brings teammates this way (no public
+page gives the rule), the distance to catch up, where the follower is put,
+the speed that counts as running, and that a blow on a teammate is no
+crime. Not done: favours and trading, `SetRelationshipRank`, the dismissal
+messages (`Message.Show`), a follower drawing its weapon with the player,
+sprinting.

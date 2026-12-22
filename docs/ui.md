@@ -117,7 +117,8 @@ map and the journal's "show on map" (#286).
 
 Unverified: the hours (the flat distance at the player's walk speed times
 `fFastTravelSpeedMult`, at the `TimeScale`), the order of the refusals, and
-which of them stop a script's trip. Teammates do not come along yet, and
+which of them stop a script's trip. Teammates that follow come along
+([AI](ai.md#followers)), and
 active magic effects do not get the event (#336).
 
 ## World map

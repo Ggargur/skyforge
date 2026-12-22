@@ -2255,3 +2255,56 @@ fn an_actor_made_at_play_runs_where_it_is() {
     assert!(!runs(&g));
     assert!(!g.host.is_shown(id));
 }
+
+/// [`records_with_floor`] with a floor in town too, around [`IN_TOWN`].
+fn records_with_two_floors() -> CellReader {
+    let inn = records_with_floor();
+    let town = Arc::new(floor_mesh(0x7002, IN_TOWN - Vec3::new(600.0, 600.0, 0.0), 12));
+    Arc::new(move |cell: GlobalFormId| {
+        let mut read = inn(cell)?;
+        if cell == gid(fx::TOWN_CELL) {
+            read.navmeshes = vec![Arc::clone(&town)];
+        }
+        Some(read)
+    })
+}
+
+/// A teammate comes through a load door with the player and catches up when
+/// left far behind outdoors; one told to wait stays.
+#[test]
+fn a_teammate_comes_along_unless_told_to_wait() {
+    let mut g = Game::with(10.0, records_with_two_floors());
+    g.until(|g| g.running());
+    let team = |g: &mut Game, waiting: f32| {
+        let rt = g.host.runtime_mut().expect("runtime");
+        rt.set_player_teammate(gid(ACTOR), true);
+        rt.set_actor_value(gid(ACTOR), "WaitingForPlayer", waiting);
+    };
+    team(&mut g, 1.0);
+    g.go_to_town();
+    for _ in 0..20 {
+        g.frame();
+    }
+    assert_eq!(g.cell(), Some(gid(fx::INN)), "waiting");
+    team(&mut g, 0.0);
+    let beside = |g: &Game| {
+        let d = g.position().map_or(f32::MAX, |p| p.distance(IN_TOWN));
+        g.running() && (48.0..=256.0).contains(&d)
+    };
+    g.until(beside);
+    assert_eq!(g.cell(), Some(gid(fx::TOWN_CELL)));
+    let far = IN_TOWN + Vec3::new(sky_game::live::CATCH_UP + 100.0, 0.0, 0.0);
+    g.ai.driver.ai.teleport(gid(ACTOR), far);
+    g.frame();
+    g.frame();
+    assert!(beside(&g), "{:?}", g.position());
+    // It sneaks with the player, and no longer once dismissed.
+    let player = g.host.runtime().expect("runtime").player();
+    let rt = g.host.runtime_mut().expect("runtime");
+    rt.set_sneaking(player, true);
+    g.frame();
+    let rt = g.host.runtime_mut().expect("runtime");
+    assert!(rt.is_sneaking(gid(ACTOR)));
+    rt.set_player_teammate(gid(ACTOR), false);
+    assert!(!rt.is_sneaking(gid(ACTOR)));
+}
