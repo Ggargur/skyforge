@@ -1362,6 +1362,64 @@ fn a_walking_actor_restored_walks_on_to_the_same_goal() {
     }
 }
 
+/// A walk is over the tick the body gets there, near or far: between
+/// ticks, and so in a save, nobody is still going somewhere it is
+/// already within its tolerance of (issue #300: a far actor, ticked
+/// every fourth frame, was saved as such; the loaded game, settling
+/// longer than the running one was watched, had it arrived).
+#[test]
+fn a_walk_is_over_the_tick_the_actor_gets_within_its_tolerance() {
+    use sky_ai::procedure::Phase;
+    let nav = floor_nav();
+    let goal = Vec3::new(700.0, 500.0, 0.0);
+    let ready = |_: Vec3| true;
+    for full_radius in [8000.0, 100.0] {
+        let mut ai = Ai::new(AiConfig {
+            full_radius,
+            budget: std::time::Duration::from_secs(3600),
+            ..AiConfig::default()
+        });
+        let mut s = spec(Vec3::new(500.0, 500.0, 0.0));
+        s.packages = travel_to(BAR);
+        ai.add(s);
+        let mut host = Host {
+            refs: HashMap::from([(gid(BAR), goal)]),
+        };
+        let mut arrived = false;
+        for tick in 0..60 * 30 {
+            ai.tick(
+                Frame {
+                    dt: 1.0 / 60.0,
+                    time: GameTime::from_days_since_start(0.5),
+                    nav: &nav,
+                    collision: None,
+                    player: Vec3::new(2900.0, 2900.0, 0.0),
+                    ground_ready: &ready,
+                },
+                &mut host,
+            );
+            let feet = ai.actors()[0].feet();
+            let Some(m) = ai.memories().into_iter().next() else {
+                continue;
+            };
+            match m.procedure.phase {
+                Phase::Going {
+                    goal, tolerance, ..
+                } => assert!(
+                    feet.truncate().distance(goal.truncate()) > tolerance,
+                    "tick {tick}, full radius {full_radius}: still going at {feet}"
+                ),
+                Phase::Standing => {
+                    arrived = true;
+                    break;
+                }
+                _ => {}
+            }
+        }
+        assert!(arrived, "full radius {full_radius}: never arrived");
+    }
+}
+
 #[test]
 fn a_memory_of_a_package_no_longer_chosen_starts_the_new_one() {
     let nav = floor_nav();

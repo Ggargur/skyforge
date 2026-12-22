@@ -390,6 +390,25 @@ impl Procedure {
         }
     }
 
+    /// The walk under way ended this tick (`i.status`): takes what
+    /// follows it now rather than at the next tick, so that between ticks
+    /// (when a save is made) nobody is still on its way to where it is.
+    /// False, changing nothing, when no walk is under way, or for the
+    /// procedures that judge their walks by the distance to what may move
+    /// (follow, escort, dialogue, use item at).
+    pub fn end_walk(&mut self, i: &mut ProcInput<'_>) -> bool {
+        let own = matches!(
+            self.kind,
+            ProcedureKind::Follow
+                | ProcedureKind::Escort
+                | ProcedureKind::Dialogue
+                | ProcedureKind::UseItemAt
+        );
+        // The order it gives is read again at the next tick.
+        !own && matches!(i.status, MoveStatus::Arrived | MoveStatus::Failed)
+            && self.going(i).is_some()
+    }
+
     /// Going on: the order to keep moving, or what comes after the move.
     fn going(&mut self, i: &mut ProcInput<'_>) -> Option<Order> {
         let Phase::Going {

@@ -1630,6 +1630,45 @@ fn tick_actor(
     };
     a.blend
         .update_driven(measured, along.length() * gait_speed * share, dt);
+
+    // 4. A walk of the procedure's that ended (the body got there, or
+    // there is no way) is taken now, not at the next tick: the steer of
+    // section 2 judged the feet from before the move, and a far actor's
+    // next tick is frames away (issue #300).
+    if a.combat.is_some() || a.detour.is_some() || !matches!(order, Order::Go { .. }) {
+        return;
+    }
+    let feet = a.feet();
+    if a.status == MoveStatus::Moving && a.mover.as_ref().is_some_and(|m| m.reached(feet)) {
+        a.status = MoveStatus::Arrived;
+    }
+    let Some(proc_) = a.procedure.as_mut() else {
+        return;
+    };
+    let ended = proc_.end_walk(&mut ProcInput {
+        actor: a.reference,
+        at: feet,
+        centre: a.centre,
+        radius,
+        area: a.area,
+        target: a.target,
+        place_ref: a.place_ref,
+        target_ref: a.target_ref,
+        gait,
+        allow,
+        status: a.status,
+        nav: f.nav,
+        furniture,
+        links: &mut HostLinks { host },
+        rng: &mut a.rng,
+        dt: 0.0,
+    });
+    if ended {
+        // The status was that walk's: the next one starts afresh.
+        a.mover = None;
+        a.search = None;
+        a.status = MoveStatus::Idle;
+    }
 }
 
 /// Seconds a pace told by [`Ai::set_pace`] holds without being told again.
