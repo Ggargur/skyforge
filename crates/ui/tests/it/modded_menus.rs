@@ -7,7 +7,7 @@
 
 use std::path::PathBuf;
 use std::sync::Arc;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use sky_ui::{
     CraftingCategory, CraftingItem, CraftingKind, CraftingView, DialogueTopic, HudState, ItemCard,
