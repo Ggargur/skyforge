@@ -334,8 +334,8 @@ where the camera faces. The rest comes from what the player does:
 
 | The player | The graph is told |
 |---|---|
-| Sneaks / stops | `iIsInSneak` and `SneakStart` (every frame while it sneaks) / `SneakStop` |
-| Sprints while moving | `SprintStart` (every frame while it sprints) / `SprintStop` |
+| Sneaks / stops | `iIsInSneak` and `SneakStart` (every frame while it sneaks, but not during a block) / `SneakStop` |
+| Sprints while moving | `SprintStart` (the same) / `SprintStop` |
 | Draws (H, or an attack) / puts away | `iRightHandType`, `iLeftHandType`, `bEquipOK`, `WeapEquip` / `Unequip` |
 | Jumps standing / moving | `JumpStandingStart` / `JumpDirectionalStart`; landing `JumpLand` / `JumpLandDirectional`; off a ledge `JumpFall` |
 | Attacks | `attackStart`, the left and dual events; a power attack while moving goes the way it moves (`attackPowerStartForward`, `...Backward`, `...Left`, `...Right`, `attackPowerStart_Sprint`) |
@@ -346,7 +346,9 @@ where the camera faces. The rest comes from what the player does:
 `SneakStart` and `SprintStart` are repeated because the locomotion state
 machine that `moveStart` enters starts upright and running, as does the one
 a draw or a landing returns to; a graph already sneaking or sprinting takes
-neither event. The graph of an NPC in the AI's sneaking stance is told the
+neither event. A block is the exception: in first person it takes
+`SneakStart` and gives up its pose for the sneaking idle, so the events wait
+until the block ends. The graph of an NPC in the AI's sneaking stance is told the
 same `iIsInSneak`, `SneakStart` and `SneakStop`; nothing puts a person in
 that stance yet (there is no `StartSneaking`, and the stance follows only
 actors whose race has a sneaking movement type).

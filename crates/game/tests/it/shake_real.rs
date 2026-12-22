@@ -1,6 +1,6 @@
 //! Standing still in a shake must not stop a character where it would have
-//! walked on: walks from many places and headings over the game's collision,
-//! each done with the hold and without it.
+//! walked on, nor make it stutter: walks from many places and headings over
+//! the game's collision, each done with the hold and without it.
 //!
 //! ```sh
 //! SKYRIM_DATA="<Skyrim>/Data" cargo test -p sky-game \
@@ -93,15 +93,16 @@ fn inside(data: &Path, cell: &str) -> (CollisionWorld, PlayerConfig) {
     (cw, config(&setup.world))
 }
 
-/// A run of `secs` from `start` at `heading`: where it ends.
-fn run(
+/// A run of `secs` from `start` at `heading`: where the feet are at each
+/// step.
+fn track(
     cw: &mut CollisionWorld,
     cfg: &PlayerConfig,
     start: Vec3,
     heading: f32,
     secs: f32,
     hold: bool,
-) -> Vec3 {
+) -> Vec<Vec3> {
     let mut p = Player::new(*cfg, start);
     p.set_shake_hold(hold);
     for _ in 0..30 {
@@ -112,10 +113,25 @@ fn run(
         gait: Gait::Run,
         ..MoveInput::default()
     };
-    for _ in 0..(secs / STEP) as usize {
-        p.step(cw, &input, STEP);
-    }
-    p.feet()
+    (0..(secs / STEP) as usize)
+        .map(|_| {
+            p.step(cw, &input, STEP);
+            p.feet()
+        })
+        .collect()
+}
+
+/// The same run: where it ends.
+fn run(
+    cw: &mut CollisionWorld,
+    cfg: &PlayerConfig,
+    start: Vec3,
+    heading: f32,
+    secs: f32,
+    hold: bool,
+) -> Vec3 {
+    let feet = track(cw, cfg, start, heading, secs, hold);
+    feet[feet.len() - 1]
 }
 
 /// Walks every heading from `starts` (each with a heading of its own, where
@@ -207,4 +223,43 @@ fn holding_a_shake_stops_nobody_who_would_walk_on() {
     let walks: usize = results.iter().map(|r| r.0).sum();
     let worse: usize = results.iter().map(|r| r.1).sum();
     assert!(worse * 100 <= walks, "{worse} of {walks} walks cut short");
+}
+
+/// Slow ways round things, blocked most of the way (review of #325): the
+/// feet go on as smoothly as without the hold, rather than stand and jump.
+#[test]
+#[ignore = "needs SKYRIM_DATA"]
+fn holding_a_shake_does_not_make_a_slow_way_round_stutter() {
+    let Some(data) = std::env::var_os("SKYRIM_DATA").map(PathBuf::from) else {
+        return;
+    };
+    let v = Vec3::new;
+    let places = [
+        ("Riverwood", (4, -12), v(17641.9, -47097.1, -143.2), 6.0),
+        ("hills", (4, -3), v(18855.6, -9649.1, -4519.7), 5.0),
+    ];
+    let mut wrong = Vec::new();
+    for (name, grid, start, sixteenths) in places {
+        let (mut cw, cfg) = outside(&data, "Tamriel", grid, start);
+        let heading = sixteenths * std::f32::consts::TAU / 16.0;
+        let [on, off] = [true, false].map(|hold| {
+            let feet = track(&mut cw, &cfg, start, heading, 3.0, hold);
+            // Moving from 10 units/s until under 4, as the animations have it.
+            let (mut moving, mut changes, mut still) = (true, 0, 0);
+            for w in feet.windows(2) {
+                let speed = (w[1] - w[0]).truncate().length() / STEP;
+                still += usize::from(speed < 1.0);
+                if speed > 10.0 && !moving || speed < 4.0 && moving {
+                    moving = !moving;
+                    changes += 1;
+                }
+            }
+            (changes, still)
+        });
+        println!("{name}: (stops and goes, steps at rest) {on:?}, {off:?} without the hold");
+        if on.0 > off.0 + 4 || on.1 > off.1 + 18 {
+            wrong.push(format!("{name}: {on:?}, {off:?} without the hold"));
+        }
+    }
+    assert!(wrong.is_empty(), "{wrong:#?}");
 }

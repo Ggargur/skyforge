@@ -149,36 +149,38 @@ pub struct MoveInput {
 }
 
 /// A move that got less than this share of its wish along the wish is
-/// blocked: it may be one half of a shake.
+/// blocked.
 const BLOCKED: f32 = 0.25;
 
-/// How far the controller can take a blocked character from where its feet
+/// Steps a character counts as shaking after a blocked move that went back
+/// on the one before.
+const SHAKE_STEPS: u8 = 6;
+
+/// How far the controller can take a shaking character from where its feet
 /// stand before they are dragged along (game units).
 const SHAKE_SLACK: f32 = 5.0;
 
-/// The feet hang back only from a controller at their height (game units):
-/// further above or below, they go with it, or they would stand in the air
-/// (after a jump against a wall) or in the ground (on a slope or a step).
+/// The same up and down: more, and the feet would stand in the air (after a
+/// jump against a wall) or in the ground (on a slope or a step).
 const SHAKE_RISE: f32 = 1.0;
 
 /// The controller slides along one face at a time, so between two faces it
-/// can go from one into the other and back, step after step. A character
-/// blocked two steps running has its feet hang back: the controller goes on
-/// from `ghost`, against the world as it is at each step, and drags the feet
-/// only when it is more than [`SHAKE_SLACK`] from them (or at another
-/// height, see [`SHAKE_RISE`]). A shake that small
-/// is not seen, a slow way round is followed smoothly, and nothing is left
-/// to go stale: once the way is free for two steps (the obstacle left), the
-/// feet are with the controller again.
+/// can go from one into the other and back, step after step. A shake is
+/// just that: blocked moves that turn back on themselves. While it lasts
+/// the feet hang back: the controller goes on from `ghost`, against the
+/// world as it is at each step, and drags the feet only when it is more
+/// than [`SHAKE_SLACK`] from them ([`SHAKE_RISE`] up or down), so that a
+/// shake is not seen. A blocked move that keeps its way (slowly along a
+/// wall, up a slope) is no shake, and the feet are where the controller is.
 #[derive(Debug, Clone, Copy, PartialEq)]
 struct Shake {
     /// Where the controller has the character.
     ghost: Vec3,
-    /// The last step was blocked.
-    blocked: bool,
-    /// The feet hang back from `ghost`.
-    slack: bool,
-    /// The feet did not move in the last step.
+    /// The controller's last move across the ground (Havok units).
+    across: Vec2,
+    /// Steps the feet still hang back from `ghost`.
+    left: u8,
+    /// They do, and did not move in the last step.
     held: bool,
 }
 
@@ -485,29 +487,27 @@ impl Player {
         if walking {
             let across = Vec2::new(mv.translation.x, mv.translation.y);
             let blocked = across.dot(wish.normalize()) < BLOCKED * wish.length() * dt;
-            let before = self.shake.is_some_and(|s| s.blocked);
-            // One step is not enough either way: the controller stalls for
-            // a lone step on flat ground, and half a shake may go forward.
-            let slack = if self.shake.is_some_and(|s| s.slack) {
-                blocked || before
+            let (last, left) = self.shake.map_or((Vec2::ZERO, 0), |s| (s.across, s.left));
+            let left = if blocked && mv.grounded && across.dot(last) < 0.0 {
+                SHAKE_STEPS
             } else {
-                blocked && before && mv.grounded
+                left.saturating_sub(1)
             };
             let was = self.feet;
-            if slack && (to.z - self.feet.z).abs() <= SHAKE_RISE {
-                let ahead = to - self.feet;
-                let far = ahead.length();
-                if far > SHAKE_SLACK {
-                    self.feet += ahead * (1.0 - SHAKE_SLACK / far);
-                }
+            if left > 0 {
+                let ahead = to - was;
+                let drag = (1.0 - SHAKE_SLACK / ahead.length())
+                    .max(1.0 - SHAKE_RISE / ahead.z.abs())
+                    .max(0.0);
+                self.feet += ahead * drag;
             } else {
                 self.feet = to;
             }
             self.shake = Some(Shake {
                 ghost: to,
-                blocked,
-                slack,
-                held: slack && self.feet == was,
+                across,
+                left,
+                held: left > 0 && self.feet == was,
             });
         } else {
             self.feet = to;
@@ -871,6 +871,60 @@ mod tests {
                 }
             }
         }
+    }
+
+    /// How often a character that runs (or walks) at `angle` degrees from
+    /// square into a wall, on ground rising along the wall by `slope`
+    /// degrees, goes from standing to moving or back in three seconds, as
+    /// its animations have it (from 10 units/s, until under 4).
+    fn stops_and_goes(slope: f32, angle: f32, gait: Gait, hold: bool) -> usize {
+        let mut w = empty_world();
+        let tilt = rapier3d::math::Rotation::from_rotation_y(-slope.to_radians());
+        let ground = rapier3d::prelude::ColliderBuilder::cuboid(100.0, 50.0, 0.5)
+            .position(Pose::from_parts(tilt * Vector::new(0.0, 0.0, -0.5), tilt))
+            .build();
+        w.insert_collider_for_tests(ground);
+        face(&mut w, Vec2::new(0.0, 60.0), Vec2::new(0.0, -1.0), 90.0);
+        let mut w = settled(w);
+        let mut p = Player::new(PlayerConfig::default(), Vec3::new(0.0, 0.0, 10.0));
+        p.set_shake_hold(hold);
+        run(&mut p, &mut w, MoveInput::default(), 1.0);
+        let input = MoveInput {
+            wish: Vec2::from_angle((90.0 - angle).to_radians()),
+            gait,
+            ..Default::default()
+        };
+        run(&mut p, &mut w, input, 2.0);
+        let (mut moving, mut changes) = (true, 0);
+        for _ in 0..180 {
+            let from = p.feet();
+            p.step(&mut w, &input, STEP);
+            let speed = p.feet().distance(from) / STEP;
+            if speed > 10.0 && !moving || speed < 4.0 && moving {
+                moving = !moving;
+                changes += 1;
+            }
+        }
+        changes
+    }
+
+    #[test]
+    fn a_slow_way_along_a_wall_on_a_slope_does_not_stutter() {
+        let mut wrong = Vec::new();
+        for gait in [Gait::Walk, Gait::Run] {
+            for slope in [-30.0, -20.0, 0.0, 10.0, 20.0, 30.0, 40.0] {
+                for angle in [10.0, 20.0, 28.0] {
+                    let on = stops_and_goes(slope, angle, gait, true);
+                    let off = stops_and_goes(slope, angle, gait, false);
+                    if on > off + 1 {
+                        wrong.push(format!(
+                            "{gait:?} slope {slope} angle {angle}: {on}, {off} without"
+                        ));
+                    }
+                }
+            }
+        }
+        assert!(wrong.is_empty(), "{wrong:#?}");
     }
 
     #[test]

@@ -11,7 +11,8 @@
 //! The names are the ones the vanilla human graph knows (its event and
 //! variable lists, as the community's behavior editors show them):
 //!
-//! * sneaking: `iIsInSneak` 1 with `SneakStart`, 0 with `SneakStop`;
+//! * sneaking: `iIsInSneak` 1 with `SneakStart` (told again while it lasts,
+//!   but not during a block), 0 with `SneakStop`;
 //! * sprinting (moving, not sneaking): `SprintStart` / `SprintStop`;
 //! * the weapon out: `iRightHandType` / `iLeftHandType` (the graph's
 //!   own numbering, not the `WEAP` animation types:
@@ -198,9 +199,11 @@ pub fn changes(was: &Stance, now: &Stance) -> Vec<Cmd> {
 /// state machine entered since the edge (`moveStart`, a draw finishing)
 /// starts in its standing or running state, so it hears `SneakStart` or
 /// `SprintStart` only now; a graph already sneaking or sprinting takes
-/// neither. In the air the jump states are left alone.
-fn held(was: &Stance, now: &Stance) -> Option<Cmd> {
-    if now.airborne || was.airborne {
+/// neither. In the air the jump states are left alone, and so is a block
+/// (`blocking`): in first person its state machine does take `SneakStart`,
+/// and leaves the block's pose for the sneaking idle.
+fn held(was: &Stance, now: &Stance, blocking: bool) -> Option<Cmd> {
+    if blocking || now.airborne || was.airborne {
         return None;
     }
     if now.sneaking {
@@ -448,8 +451,9 @@ impl PlayerGraph {
         for c in changes(&self.stance, &now) {
             self.apply(c);
         }
+        let blocking = self.animator.variable("iWantBlock") == Some(1.0);
         if f.pose.is_none()
-            && let Some(c) = held(&self.stance, &now)
+            && let Some(c) = held(&self.stance, &now, blocking)
         {
             self.apply(c);
         }
@@ -684,20 +688,25 @@ mod tests {
             ..still
         };
         // The change itself is `changes`' to tell.
-        assert_eq!(held(&still, &sneak), None);
-        assert_eq!(held(&sneak, &sneak), Some(Cmd::Event("SneakStart")));
+        assert_eq!(held(&still, &sneak, false), None);
+        assert_eq!(held(&sneak, &sneak, false), Some(Cmd::Event("SneakStart")));
         let sprint = Stance {
             sprinting: true,
             moving: true,
             ..still
         };
-        assert_eq!(held(&sprint, &sprint), Some(Cmd::Event("SprintStart")));
-        assert_eq!(held(&sprint, &still), None);
+        assert_eq!(
+            held(&sprint, &sprint, false),
+            Some(Cmd::Event("SprintStart"))
+        );
+        assert_eq!(held(&sprint, &still, false), None);
         let jumping = Stance {
             airborne: true,
             ..sneak
         };
-        assert_eq!(held(&sneak, &jumping), None);
+        assert_eq!(held(&sneak, &jumping, false), None);
+        // Nor does it hear them in a block.
+        assert_eq!(held(&sneak, &sneak, true), None);
     }
 
     #[test]

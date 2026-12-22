@@ -751,6 +751,129 @@ fn sneaking_and_sprinting_survive_starting_to_move_and_drawing() {
     assert!(wrong.is_empty(), "{wrong:#?}");
 }
 
+/// The heaviest the clips named `what` get over `seconds` more.
+fn heaviest(g: &mut PlayerGraph, f: &mut PlayerFrame, speed: f32, seconds: f32, what: &str) -> f32 {
+    let mut most = 0.0f32;
+    for _ in 0..(seconds / DT) as usize {
+        go(g, f, speed, DT * 1.5);
+        let clips = playing(g);
+        let sum = g
+            .clips()
+            .iter()
+            .zip(&clips)
+            .filter(|(_, n)| n.contains(what))
+            .map(|(c, _)| c.weight)
+            .sum();
+        most = most.max(sum);
+    }
+    most
+}
+
+/// What the player does while it sneaks or sprints shows, though the graph
+/// is told the stance all the while, and the stance is back afterwards: in
+/// both views.
+#[test]
+#[ignore = "needs SKYRIM_DATA"]
+fn acts_show_while_sneaking_and_sprinting_in_both_views() {
+    let Some((third, v)) = male() else { return };
+    let first = vfs_projects(v)(sky_world::actors::FIRST_PERSON_BEHAVIOR).expect("first person");
+    let hit = |swing, power| PlayerAct::Attack { swing, power };
+    let cast = |on| PlayerAct::Cast { right: true, on };
+    let block = PlayerAct::Block;
+    let (sword, shield, torch) = ((1, 0), (1, 10), (1, 11));
+    let (great, axe) = ((5, 5), (6, 6));
+    // The hands, what comes before, the act (none: it is staggered) and the
+    // clip it shows, what ends it.
+    let bow = PlayerAct::BowDraw { crossbow: false };
+    let mut cases = vec![
+        (sword, None, None, "stagger", None),
+        (sword, None, Some(hit(Swing::Right, false)), "attack", None),
+        (sword, None, Some(hit(Swing::Right, true)), "attack", None),
+        (great, None, Some(hit(Swing::Right, false)), "attack", None),
+        ((7, 7), None, Some(bow), "bow_", Some(PlayerAct::BowRelease)),
+        ((9, 9), None, Some(cast(true)), "mrh_", Some(cast(false))),
+    ];
+    for hands in [sword, shield, torch, great, axe] {
+        cases.push((
+            hands,
+            None,
+            Some(block(true)),
+            "blockidle",
+            Some(block(false)),
+        ));
+        let bash = PlayerAct::Bash;
+        cases.push((
+            hands,
+            Some(block(true)),
+            Some(bash),
+            "bash",
+            Some(block(false)),
+        ));
+        // The block is up again after its bash.
+        cases.push((
+            hands,
+            Some(bash),
+            Some(block(true)),
+            "blockidle",
+            Some(block(false)),
+        ));
+    }
+    let mut wrong = Vec::new();
+    for (view, project) in [("first", &first), ("third", &third)] {
+        for &((right, left), before, act, clip, end) in &cases {
+            for (stance, speed) in [("sneak", 0.0f32), ("sneak", 80.0), ("sprint", 500.0)] {
+                // The graph takes no `attackPowerStart_Sprint`, told the
+                // stance again or not (issue #324).
+                let power = matches!(act, Some(PlayerAct::Attack { power: true, .. }));
+                if power && stance == "sprint" {
+                    continue;
+                }
+                let mut g = match view {
+                    "first" => PlayerGraph::first_person(Arc::clone(project)),
+                    _ => PlayerGraph::new(Arc::clone(project)),
+                };
+                let mut f = PlayerFrame {
+                    grounded: true,
+                    drawn: Some(Hands { right, left }),
+                    ..PlayerFrame::default()
+                };
+                go(&mut g, &mut f, 0.0, 2.0);
+                f.sneaking = stance == "sneak";
+                go(&mut g, &mut f, speed.min(370.0), 1.0);
+                f.sprinting = stance == "sprint";
+                go(&mut g, &mut f, speed, 1.0);
+                if let Some(b) = before {
+                    g.act(b);
+                    go(&mut g, &mut f, speed, 0.5);
+                }
+                match act {
+                    Some(a) => g.act(a),
+                    None => {
+                        g.send_event("staggerStart");
+                    }
+                }
+                let shown = heaviest(&mut g, &mut f, speed, 1.5, clip);
+                let during = playing(&g);
+                if let Some(e) = end {
+                    g.act(e);
+                }
+                go(&mut g, &mut f, speed, 3.0);
+                let what = format!("{view} person {stance} {speed} {right}/{left} {act:?}");
+                println!("{what}: {shown:.2} {during:?}, then {:?}", playing(&g));
+                // A cast is an arm laid over the pose.
+                let least = if clip == "mrh_" { 0.2 } else { 0.45 };
+                if shown < least {
+                    wrong.push(format!("{what}: {clip} at {shown:.2}: {during:?}"));
+                }
+                if stance == "sneak" && !any(&playing(&g), "sneak") {
+                    wrong.push(format!("{what}: no sneak after: {:?}", playing(&g)));
+                }
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "{wrong:#?}");
+}
+
 /// The graph of an NPC that sneaks plays the sneaking clips, standing and
 /// walking.
 #[test]
