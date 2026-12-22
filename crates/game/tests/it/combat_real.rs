@@ -68,6 +68,12 @@ fn fight(data: &Path) -> Fight {
 
 /// Like [`fight`], with the bandit placed as `placed` when given.
 fn fight_with(data: &Path, placed: Option<u32>) -> Fight {
+    fight_of(data, placed, None)
+}
+
+/// Like [`fight_with`], with the actor placed as `foe` standing in for the
+/// guard when given.
+fn fight_of(data: &Path, placed: Option<u32>, foe: Option<u32>) -> Fight {
     let setup = sky_game::setup::load_cell(data, None, None, "EmbershardMine01").expect("load");
     let world = Arc::clone(&setup.world);
     let t = Instant::now();
@@ -91,17 +97,25 @@ fn fight_with(data: &Path, placed: Option<u32>) -> Fight {
         .expect("a bandit with a sword")
         .clone();
     let tamriel = world.worldspace_id("Tamriel").expect("Tamriel");
-    let mut guard = world
-        .persistent_cells(tamriel)
-        .into_iter()
-        .filter_map(|c| world.interior_cell(c).ok())
-        .flat_map(|s| s.actors)
-        .find(|a| {
-            edid(&world, a.base).starts_with("LvlFalkreathHoldGuardImperial")
-                && !rt.is_disabled(a.reference)
-                && !rt.is_dead(a.reference)
-        })
-        .expect("a Falkreath guard");
+    let mut guard = match foe {
+        Some(r) => {
+            let r = GlobalFormId::new(0, r);
+            let cell = world.reference_cell(r).expect("its cell");
+            let scene = world.interior_cell(cell).expect("cell");
+            scene.actors.into_iter().find(|a| a.reference == r)
+        }
+        None => world
+            .persistent_cells(tamriel)
+            .into_iter()
+            .filter_map(|c| world.interior_cell(c).ok())
+            .flat_map(|s| s.actors)
+            .find(|a| {
+                edid(&world, a.base).starts_with("LvlFalkreathHoldGuardImperial")
+                    && !rt.is_disabled(a.reference)
+                    && !rt.is_dead(a.reference)
+            }),
+    }
+    .expect("a foe for the bandit");
     let capsule = setup.physics.player();
     let mut c = CellAi::read(&world, cell, std::slice::from_ref(&bandit), capsule);
     // The guard, on the navmesh a few steps from the bandit.
@@ -336,7 +350,12 @@ fn a_guard_and_a_bandit_fight_until_one_dies() {
                 b.blocked,
                 b.outcome
             );
-            assert!((b.damage - want).abs() < 1e-3, "{b:?} want {want}");
+            // A killmove's kill takes all there is, whatever the weapon.
+            if b.raw < 1e8 {
+                assert!((b.damage - want).abs() < 1e-3, "{b:?} want {want}");
+            } else {
+                assert_eq!(b.outcome, HitOutcome::Killed);
+            }
             let i = usize::from(b.target == bandit);
             let now = f.rt.actor_value(b.target, "Health").unwrap();
             assert!(
@@ -386,8 +405,12 @@ fn a_guard_and_a_bandit_fight_until_one_dies() {
     assert_eq!(last.outcome, HitOutcome::Killed);
     assert!(f.rt.is_dead(last.target));
     assert_eq!(f.rt.actor_value(last.target, "Health"), Some(0.0));
-    // The winner leaves combat once its foe is dead.
-    for _ in 0..30 {
+    // The winner leaves combat once its foe is dead (a killmove's, when
+    // its clips end).
+    for _ in 0..(8.0 / DT) as usize {
+        if f.rt.combat_target(last.attacker).is_none() {
+            break;
+        }
         f.tick();
     }
     assert_eq!(f.rt.combat_target(last.attacker), None);
@@ -455,6 +478,206 @@ fn a_bandit_attacks_the_player_on_sight() {
     assert_eq!((b.attacker, b.target), (bandit, player));
     assert_eq!(f.rt.combat_target(bandit), Some(player));
     assert!(f.rt.actor_value(player, "Health").expect("player") < full);
+}
+
+/// Follows an NPC's swings and bashes by its graph: each is to raise
+/// `HitFrame` unless a stagger breaks it off.
+struct Swings {
+    id: GlobalFormId,
+    /// The one under way: whether `HitFrame` came, and whether it counts.
+    now: Option<(bool, bool)>,
+    staggers: u32,
+    /// Swings after the first stagger that raised `HitFrame`, and those
+    /// that ran out without it.
+    hit: u32,
+    silent: u32,
+    was: Phase,
+    /// Swings and bashes begun; seconds since the last while free to
+    /// swing, and the longest so.
+    begun: u32,
+    idle: f32,
+    longest_idle: f32,
+}
+
+impl Swings {
+    fn new(id: GlobalFormId) -> Swings {
+        Swings {
+            id,
+            now: None,
+            staggers: 0,
+            hit: 0,
+            silent: 0,
+            was: Phase::Calm,
+            begun: 0,
+            idle: 0.0,
+            longest_idle: 0.0,
+        }
+    }
+
+    fn look(&mut self, f: &Fight) {
+        let Some(phase) = f.driver.combat.fighter(self.id).map(|x| x.phase) else {
+            return;
+        };
+        let a = f.driver.animator(self.id).expect("graph");
+        let swinging = |p| matches!(p, Phase::Attacking { .. } | Phase::Bashing { .. });
+        if phase == Phase::Staggered && self.was != Phase::Staggered {
+            self.staggers += 1;
+        }
+        // From the first swing on: the draw and the walk up do not count.
+        if swinging(phase) || phase == Phase::Staggered || self.begun == 0 {
+            self.idle = 0.0;
+        } else {
+            self.idle += DT;
+            self.longest_idle = self.longest_idle.max(self.idle);
+        }
+        if swinging(phase) && !swinging(self.was) {
+            self.begun += 1;
+            // Not counted: one begun while the graph still leaves a power
+            // attack in place, which it resumes (not the stagger's doing).
+            let outro = a.states().iter().any(|s| s == "1HM_AttackPower_Outro");
+            self.now = Some((false, self.staggers > 0 && !outro));
+        }
+        if let Some((hit, _)) = &mut self.now {
+            *hit |= a.raised("HitFrame");
+        }
+        if !swinging(phase)
+            && let Some((hit, counts)) = self.now.take()
+            && counts
+        {
+            if hit {
+                self.hit += 1;
+            } else if phase != Phase::Staggered {
+                self.silent += 1;
+                eprintln!(
+                    "{}: a swing with no HitFrame, {:?}",
+                    f.name(self.id),
+                    a.states()
+                );
+            }
+        }
+        self.was = phase;
+    }
+
+    fn check(&self, name: &str) {
+        eprintln!(
+            "{name}: {} staggers, {} swings after them hit, {} did not",
+            self.staggers, self.hit, self.silent
+        );
+        assert!(self.staggers > 0, "{name} was never staggered");
+        assert!(self.hit >= 3, "{name} swung again after a stagger");
+        assert_eq!(self.silent, 0, "{name} swung without its clip");
+        self.check_busy(name);
+    }
+
+    /// It never stood long in the fight without a swing.
+    fn check_busy(&self, name: &str) {
+        eprintln!(
+            "{name}: {} swings, at most {:.1} s without one",
+            self.begun, self.longest_idle
+        );
+        assert!(
+            self.longest_idle < 15.0,
+            "{name} stopped swinging for {:.1} s",
+            self.longest_idle
+        );
+    }
+}
+
+/// Makes `id` outlast a long fight.
+fn hardy(f: &mut Fight, id: GlobalFormId) {
+    f.rt.vm_mut().call_method(
+        ObjRef::new(form_handle(id), "Actor"),
+        "ModActorValue",
+        vec![Value::from("Health"), Value::Float(5000.0)],
+    );
+    f.rt.run_ops(100_000);
+}
+
+/// A guard and a bandit fight for a minute and a half, staggering each
+/// other: every swing after a stagger still plays (#305).
+#[test]
+#[ignore = "needs SKYRIM_DATA"]
+fn npcs_keep_swinging_after_a_stagger() {
+    let Some(data) = data_dir() else { return };
+    let mut f = fight(&data);
+    let (guard, bandit) = (f.guard.reference, f.bandit.reference);
+    hardy(&mut f, guard);
+    hardy(&mut f, bandit);
+    f.driver.combat.start(guard, bandit);
+    let mut swings = [Swings::new(guard), Swings::new(bandit)];
+    for _ in 0..(90.0 / DT) as usize {
+        f.tick();
+        swings.iter_mut().for_each(|s| s.look(&f));
+    }
+    swings[0].check("guard");
+    swings[1].check("bandit");
+}
+
+/// A troll and a leveled draugr, whose graphs hear no attack after a
+/// stagger, go on swinging, no more often than clips allow; the draugr is
+/// of the race it is drawn with.
+#[test]
+#[ignore = "needs SKYRIM_DATA"]
+fn creatures_keep_swinging_after_a_stagger() {
+    let Some(data) = data_dir() else { return };
+    // dunPOIAggroTroll1024 and a LvlDraugrMelee1HMale of Soljund's
+    // Sinkhole.
+    for (reference, race) in [(0x03e972, "TrollRace"), (0x05ed60, "DraugrRace")] {
+        let mut f = fight_of(&data, None, Some(reference));
+        let (foe, bandit) = (f.guard.reference, f.bandit.reference);
+        let of = f.rt.actor_race(foe).expect("race");
+        assert_eq!(edid(&f.setup.world, of), race);
+        hardy(&mut f, foe);
+        hardy(&mut f, bandit);
+        f.driver.combat.start(foe, bandit);
+        let mut swings = Swings::new(foe);
+        for _ in 0..(90.0 / DT) as usize {
+            f.tick();
+            swings.look(&f);
+        }
+        assert!(swings.staggers > 0, "{race} was never staggered");
+        swings.check_busy(race);
+        // Before the fix: 2 (the troll), and 63 with no clip (the draugr).
+        assert!(
+            (15..=45).contains(&swings.begun),
+            "{race}: {} swings",
+            swings.begun
+        );
+    }
+}
+
+/// The same against the player, who staggers the bandit with power attacks
+/// and bashes.
+#[test]
+#[ignore = "needs SKYRIM_DATA"]
+fn a_bandit_keeps_swinging_at_the_player_after_a_stagger() {
+    let Some(data) = data_dir() else { return };
+    let mut f = fight(&data);
+    let (guard, bandit) = (f.guard.reference, f.bandit.reference);
+    f.driver.remove_actor(guard);
+    let me = f.rt.player();
+    outfit(&mut f, &[("IronSword", 1), ("ArmorIronShield", 1)]);
+    hardy(&mut f, me);
+    hardy(&mut f, bandit);
+    let feet = f.driver.ai.actor(bandit).expect("bandit").feet() - Vec3::X * 70.0;
+    f.player = feet;
+    let mut swings = Swings::new(bandit);
+    for frame in 0..(60.0 / DT) as usize {
+        let to = f.driver.ai.actor(bandit).expect("bandit").feet() - f.player;
+        let yaw = to.y.atan2(to.x);
+        f.driver.combat.player.yaw = yaw;
+        // Every seven seconds a power attack, then a bash.
+        let at = frame % (7.0 / DT) as usize;
+        if at == 0 || at == (3.5 / DT) as usize {
+            f.rt.restore_actor_value(me, "Stamina", 1000.0);
+            f.driver.combat.player_block(&f.rt, at != 0);
+            f.driver.player_attack(&mut f.rt, f.player, yaw, at == 0);
+            f.driver.combat.player_block(&f.rt, false);
+        }
+        f.tick();
+        swings.look(&f);
+    }
+    swings.check("bandit");
 }
 
 /// Saved mid-fight and loaded into a fresh runtime, the fight goes on:
@@ -729,7 +952,9 @@ fn renders_a_drawn_weapon_and_a_swing() {
     f.rt.set_actor_value(guard, "Health", 5000.0);
     f.rt.set_actor_value(f.bandit.reference, "Health", 5000.0);
     let mut blocked = false;
-    for _ in 0..(120.0 / DT) as usize {
+    // A block is a chance taken while the foe's swing is yet to hit
+    // (a fraction of a second each): it may take a few minutes.
+    for _ in 0..(600.0 / DT) as usize {
         f.tick();
         if f.driver.combat.fighter(guard).map(|x| x.phase) == Some(Phase::Blocking) {
             for _ in 0..25 {

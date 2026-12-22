@@ -364,9 +364,13 @@ impl Spells {
         // The runtime is told at the next frame ([`Combat::sync_dual`]).
     }
 
-    /// `actor` stops casting (paralysed, staggered).
+    /// `actor` stops casting (paralysed, staggered, its foe gone). Its
+    /// graph is told a shout is over: left in the inhale it would hear no
+    /// attack.
     pub(super) fn cancel(&mut self, actor: GlobalFormId) {
-        self.npc.remove(&actor);
+        if self.npc.remove(&actor).is_some_and(|c| c.shout.is_some()) {
+            self.owe(actor, "shoutStop");
+        }
     }
 
     /// The enchantment of the weapon `w`: its item and its full charge.
@@ -1849,6 +1853,50 @@ impl Arrows {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A shout broken off ends in the graph too: left inhaling, it would
+    /// take no attack (#305).
+    #[test]
+    fn a_broken_off_shout_is_stopped_in_the_graph() {
+        let item = MagicItem {
+            id: GlobalFormId(1),
+            edid: String::new(),
+            kind: sky_runtime::magic::MagicKind::Spell,
+            spell_type: 0,
+            flags: 0,
+            stored_cost: 0.0,
+            manual_cost: false,
+            casting: 0,
+            delivery: 0,
+            slot: sky_runtime::magic::SpellSlot::Either,
+            charge_time: 0.0,
+            range: 0.0,
+            charge: 0.0,
+            staff: false,
+            casting_perk: None,
+            effects: Vec::new(),
+            dual_cast: false,
+        };
+        let actor = GlobalFormId(2);
+        for (shout, owed) in [
+            (Some((GlobalFormId(3), 0)), vec![(actor, "shoutStop")]),
+            (None, Vec::new()),
+        ] {
+            let mut spells = Spells::default();
+            let cast = NpcCast {
+                item: Arc::new(item.clone()),
+                purse: Purse::Free,
+                heal: false,
+                time: 1.0,
+                shout,
+                dual: false,
+            };
+            spells.npc.insert(actor, cast);
+            spells.cancel(actor);
+            assert!(spells.npc.is_empty());
+            assert_eq!(spells.shout_events, owed);
+        }
+    }
 
     #[test]
     fn a_dual_cast_starts_both_hands_of_an_npc() {
