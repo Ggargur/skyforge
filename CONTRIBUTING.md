@@ -7,7 +7,8 @@ rest is reference.
 
 Skyforge is a clean-room reimplementation. **Do not use disassembly or
 decompilation of the game's executable, or anything derived from it, as a
-source.** Do not commit game data.
+source.** Do not commit game data. The policy names one exception, for the
+layout of the animation files.
 
 The full policy, with the list of allowed sources, is in
 [docs/clean-room.md](docs/clean-room.md). A pull request that breaks it cannot

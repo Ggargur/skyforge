@@ -410,9 +410,24 @@ struct Args {
     /// smoke runs and screenshots).
     #[arg(long, value_parser = parse_hex)]
     train_with: Option<u32>,
+    /// Open the journal on its quests page (J) at this presented frame.
+    #[arg(long)]
+    journal_at: Option<u64>,
+    /// Open the journal on its system page (Escape) at this presented
+    /// frame.
+    #[arg(long)]
+    pause_at: Option<u64>,
     /// Open the tween menu (Tab) at this presented frame (for smoke runs).
     #[arg(long)]
     tween_at: Option<u64>,
+    /// Open the favourites menu at this presented frame, as Q does (for
+    /// smoke runs; `--ui-key-at` marks favourites with `f` first).
+    #[arg(long)]
+    favorites_at: Option<u64>,
+    /// Open the wait menu at this presented frame, as T does (for smoke
+    /// runs; `--ui-key-at` moves the slider and presses Enter).
+    #[arg(long)]
+    wait_at: Option<u64>,
     /// Activate this locked door or container once the scripts and menus
     /// are up (its key, or the lockpicking menu; `--give Lockpick:5`
     /// gives picks): its form id in hex, as `--talk-to` (for smoke runs).
@@ -686,7 +701,7 @@ fn draw_sky_menu(
     follow(&mut sky.tree, &frame.tree);
     for scene in [&mut sky.dome, &mut sky.tree] {
         scene.set_animation_view(Some(frame.camera.position));
-        scene.set_animation_time(view.anim_time);
+        scene.set_animation_time(view.menu_time);
         scene.update(renderer, UPLOAD_BUDGET);
     }
     view.camera = frame.camera;
@@ -1079,10 +1094,14 @@ impl App {
             Some(s) => s,
             None => &mut self.placeholder,
         };
-        gfx.renderer
-            .set_water_time(self.started.elapsed().as_secs_f32());
+        // Water and grass move on the game's time, which a menu stops.
+        let moving = match self.game {
+            Game::Playing(_) => view.anim_time as f32,
+            _ => self.started.elapsed().as_secs_f32(),
+        };
+        gfx.renderer.set_water_time(moving);
         gfx.renderer.set_grass_frame(sky_render::GrassFrame {
-            time: self.started.elapsed().as_secs_f32(),
+            time: moving,
             fade_start: self.grass_fade,
             wind: view.grass_wind,
             ..Default::default()
@@ -1599,6 +1618,10 @@ fn main() -> Result<()> {
         barter_with: args.barter_with.map(form_id),
         train_with: args.train_with.map(form_id),
         tween_at: args.tween_at,
+        journal_at: args.journal_at,
+        pause_at: args.pause_at,
+        favorites_at: args.favorites_at,
+        wait_at: args.wait_at,
         pickpocket: args.pickpocket.map(form_id),
         lockpick: args.lockpick.map(form_id),
         craft: args.craft.map(form_id),

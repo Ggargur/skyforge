@@ -1,5 +1,5 @@
 //! Form lists, leveled list additions, location keyword data and the
-//! event registrations that are only stored for now.
+//! event registrations.
 
 use std::collections::{HashMap, HashSet};
 
@@ -10,8 +10,8 @@ use sky_records::{Flst, RecordView};
 use crate::actors::MAX_ENTRIES;
 use crate::state::State;
 
-/// An event a script registered for. Registrations are stored; nothing
-/// sends these events yet.
+/// An event a script registered for. The sleep events are sent
+/// (`time_skip`); nothing sends the tracked stats one yet.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum EventKind {
     /// `RegisterForSleep`.
@@ -104,6 +104,8 @@ impl State {
             return false;
         }
         v.push(LeveledAddition { form, level, count });
+        // What looks cached may have rolled this list.
+        self.actors.looked_states.clear();
         true
     }
 

@@ -641,19 +641,25 @@ mod tests {
             conditions: Vec::new(),
         };
         let p = g(0x10);
-        let count = 40_000u32;
-        // Each names the one before as its previous sibling, listed
-        // backwards.
-        let nodes: Vec<_> = (0..count)
-            .rev()
-            .map(|k| (n(0x100 + k), p, k.checked_sub(1).map(|j| g(0x100 + j))))
-            .collect();
-        let start = std::time::Instant::now();
-        let t = IdleTree::from_nodes(nodes, HashMap::new());
-        let took = start.elapsed();
-        let ids: Vec<GlobalFormId> = t.children(p).map(|k| k.id).collect();
-        assert_eq!(ids, (0..count).map(|k| g(0x100 + k)).collect::<Vec<_>>());
-        assert!(took < std::time::Duration::from_secs(5), "{took:?}");
+        // The CPU time to order `count` siblings, each naming the one before
+        // as its previous sibling, listed backwards.
+        let order = |count: u32| {
+            let nodes: Vec<_> = (0..count)
+                .rev()
+                .map(|k| (n(0x100 + k), p, k.checked_sub(1).map(|j| g(0x100 + j))))
+                .collect();
+            let start = cpu_time::ThreadTime::now();
+            let t = IdleTree::from_nodes(nodes, HashMap::new());
+            let took = start.elapsed();
+            let ids: Vec<GlobalFormId> = t.children(p).map(|k| k.id).collect();
+            assert_eq!(ids, (0..count).map(|k| g(0x100 + k)).collect::<Vec<_>>());
+            took
+        };
+        // Four times the siblings: linear is about 4 times the time,
+        // quadratic 16. The floor is for a clock that ticks coarsely.
+        let (small, large) = (order(10_000), order(40_000));
+        let floor = std::time::Duration::from_millis(20);
+        assert!(large < 10 * small.max(floor), "{large:?} vs {small:?}");
     }
 
     #[test]

@@ -30,10 +30,20 @@ pub fn boot() -> Headless {
 /// A session whose frame clock starts at `start_frame` (the frames the
 /// window presented while it loaded), with `tune` applied to its config.
 pub fn boot_from(start_frame: u64, tune: impl FnOnce(&mut SessionConfig<FakeAudio>)) -> Headless {
-    let dir = tempfile::tempdir().expect("temp dir");
     let world = doors_world().expect("door fixture");
+    boot_in(world, gid(fx::INN), start_frame, tune)
+}
+
+/// The same in the interior `cell` of `world`.
+pub fn boot_in(
+    world: Arc<sky_world::World<'static>>,
+    cell: sky_loadorder::GlobalFormId,
+    start_frame: u64,
+    tune: impl FnOnce(&mut SessionConfig<FakeAudio>),
+) -> Headless {
+    let dir = tempfile::tempdir().expect("temp dir");
     let vfs = Arc::new(Vfs::builder().build().expect("empty vfs"));
-    let interior = assemble_interior(&world, gid(fx::INN), WaterOptions::default()).expect("inn");
+    let interior = assemble_interior(&world, cell, WaterOptions::default()).expect("cell");
     let setup = CellSetup::from_interior(world, vfs, interior, Duration::ZERO);
     let mut config = SessionConfig::<FakeAudio>::default();
     config.saves.dir = dir.path().to_path_buf();

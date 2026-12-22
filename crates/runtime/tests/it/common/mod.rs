@@ -281,8 +281,10 @@ pub fn plugin() -> Vec<u8> {
         sub(b"DNAM", &dnam(sky_records::quest::QUEST_START_GAME_ENABLED)),
         sub(b"INDX", &indx(0, sky_records::quest::STAGE_START_UP)),
         sub(b"QSDT", &[0]),
+        sub(b"CNAM", b"It begins.\0"),
         sub(b"INDX", &indx(10, 0)),
         sub(b"QSDT", &[sky_records::quest::LOG_COMPLETE_QUEST]),
+        sub(b"CNAM", b"It is done.\0"),
         sub(b"INDX", &indx(20, sky_records::quest::STAGE_SHUT_DOWN)),
         sub(b"QSDT", &[0]),
         sub(b"QOBJ", &10u16.to_le_bytes()),
@@ -334,6 +336,16 @@ pub fn plugin() -> Vec<u8> {
         ),
         sub(b"INDX", &indx(10, 0)),
         sub(b"QSDT", &[0]),
+        // As "Before the Storm" lays its texts out: a bare entry, then
+        // conditional ones, of which the second passes.
+        sub(b"INDX", &indx(20, 0)),
+        sub(b"QSDT", &[0]),
+        sub(b"QSDT", &[0]),
+        ctda(0, 1.0, 59, LATER_QUEST, 99),
+        sub(b"CNAM", b"Not this.\0"),
+        sub(b"QSDT", &[0]),
+        ctda(0, 0.0, 59, LATER_QUEST, 99),
+        sub(b"CNAM", b"This.\0"),
     ]
     .concat();
     let mut quests = record(b"QUST", 0, START_QUEST, &start);
@@ -493,6 +505,7 @@ pub fn library() -> Vec<Script> {
             .func("", "RegisterForSingleUpdateGameTime", nat("None", &[f]))
             .func("", "UnregisterForUpdateGameTime", nat("None", &[]))
             .func("", "RegisterForSleep", nat("None", &[]))
+            .func("", "UnregisterForSleep", nat("None", &[]))
             .func(
                 "",
                 "RegisterForAnimationEvent",
@@ -622,6 +635,10 @@ pub fn library() -> Vec<Script> {
             .func("", "Enable", nat("None", &[b]))
             .func("", "Disable", nat("None", &[b]))
             .func("", "IsDisabled", nat("Bool", &[]))
+            .func("", "AddToMap", nat("None", &[b]))
+            .func("", "EnableFastTravel", nat("None", &[b]))
+            .func("", "IsMapMarkerVisible", nat("Bool", &[]))
+            .func("", "CanFastTravelToMarker", nat("Bool", &[]))
             .func(
                 "",
                 "MoveTo",
@@ -1088,6 +1105,16 @@ pub fn game_scripts() -> Vec<Script> {
             )
             .func("", "OnUpdate", event(&trace("lever update")))
             .func("", "OnUpdateGameTime", event(&trace("lever game time")))
+            .func(
+                "",
+                "OnSleepStart",
+                event(&trace("sleep start")).params(&[("s", "Float"), ("e", "Float")]),
+            )
+            .func(
+                "",
+                "OnSleepStop",
+                event(&trace("sleep stop")).params(&[("i", "Bool")]),
+            )
             .var("::Power_var", "Int", "0")
             .auto_prop("Power", "Int", "::Power_var")
             .func(

@@ -40,6 +40,9 @@ pub struct Script {
     pub door_at: Option<u64>,
     /// `--inventory-at`: I, then into the item list.
     pub inventory_at: Option<u64>,
+    /// `--journal-at`: J. `--pause-at`: Escape.
+    pub journal_at: Option<u64>,
+    pub pause_at: Option<u64>,
     /// `--skills-at`: K.
     pub skills_at: Option<u64>,
     /// `--ui-key-at`: a menu key's presses and releases by frame (see
@@ -61,6 +64,10 @@ pub struct Script {
     pub train_with: Option<GlobalFormId>,
     /// `--tween-at`: Tab.
     pub tween_at: Option<u64>,
+    /// `--favorites-at`: Q.
+    pub favorites_at: Option<u64>,
+    /// `--wait-at`: T.
+    pub wait_at: Option<u64>,
     /// `--pickpocket`.
     pub pickpocket: Option<GlobalFormId>,
     /// `--lockpick`, `--craft` and `--read`: not before the gifts are
@@ -139,6 +146,15 @@ impl ScriptedInput {
             session.show_message(&text);
         }
         if menus && session.runtime().is_some() {
+            for (at, action) in [
+                (&mut s.journal_at, KeyAction::Journal),
+                (&mut s.pause_at, KeyAction::Pause),
+            ] {
+                if due(*at) {
+                    *at = None;
+                    input.actions.push(action);
+                }
+            }
             if due(s.inventory_at) {
                 s.inventory_at = None;
                 input.actions.push(KeyAction::Inventory);
@@ -178,6 +194,14 @@ impl ScriptedInput {
         if due(s.tween_at) {
             s.tween_at = None;
             input.actions.push(KeyAction::Tween);
+        }
+        if due(s.favorites_at) {
+            s.favorites_at = None;
+            input.actions.push(KeyAction::Favorites);
+        }
+        if due(s.wait_at) {
+            s.wait_at = None;
+            input.actions.push(KeyAction::Wait);
         }
         if let Some((level, xp)) = s.progression
             && session.set_progression(level, xp)

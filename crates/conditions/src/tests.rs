@@ -171,6 +171,7 @@ struct Mock {
     spell_skills: HashMap<GlobalFormId, i32>,
     casting_perks: HashMap<GlobalFormId, GlobalFormId>,
     worn: HashSet<(GlobalFormId, GlobalFormId)>,
+    apparel: std::collections::HashMap<(GlobalFormId, GlobalFormId), u32>,
     effects: HashSet<(GlobalFormId, GlobalFormId)>,
     percents: HashMap<(GlobalFormId, i32), f32>,
     guards: HashSet<GlobalFormId>,
@@ -255,6 +256,10 @@ impl Queries for Mock {
     }
     fn base_object(&mut self, r: GlobalFormId) -> Option<GlobalFormId> {
         self.bases.get(&r).copied()
+    }
+    fn map_marker_visible(&mut self, r: GlobalFormId) -> f32 {
+        // The disabled stand in for a discovered marker here.
+        if self.disabled.contains(&r) { 2.0 } else { 0.0 }
     }
     fn is_disabled(&mut self, r: GlobalFormId) -> bool {
         self.disabled.contains(&r)
@@ -356,6 +361,9 @@ impl Queries for Mock {
     }
     fn worn_has_keyword(&mut self, a: GlobalFormId, k: GlobalFormId) -> bool {
         self.worn.contains(&(a, k))
+    }
+    fn worn_apparel_keyword_count(&mut self, a: GlobalFormId, k: GlobalFormId) -> u32 {
+        self.apparel.get(&(a, k)).copied().unwrap_or_default()
     }
     fn has_magic_effect(&mut self, a: GlobalFormId, e: GlobalFormId) -> bool {
         self.effects.contains(&(a, e))
@@ -606,6 +614,7 @@ fn actor_functions_on_the_subject() {
     assert!(eval(&mut m, s, &[c(560, EQ, 1.0).p1(keyword)]));
     assert!(eval(&mut m, s, &[c(46, EQ, 1.0)]));
     assert!(eval(&mut m, s, &[c(35, EQ, 1.0)]));
+    assert!(eval(&mut m, s, &[c(491, EQ, 2.0)]));
     assert!(eval(&mut m, s, &[c(365, EQ, 1.0)]));
     // Not available yet: 0.
     assert!(eval(&mut m, s, &[c(47, EQ, 0.0).p1(0x500)]));
@@ -893,6 +902,11 @@ fn perk_sneak_and_crime_functions() {
     assert!(eval(&mut m, a, &[c(682, EQ, 0.0).p1(0x43)]));
     m.worn.insert((g(ACTOR), keyword));
     assert!(eval(&mut m, a, &[c(682, EQ, 1.0).p1(0x43)]));
+    // 722 counts the pieces (the Guild's full sets ask for four).
+    assert!(eval(&mut m, a, &[c(722, EQ, 0.0).p1(0x43)]));
+    assert!(!eval(&mut m, a, &[c(722, EQ, 4.0).p1(0x43)]));
+    m.apparel.insert((g(ACTOR), keyword), 4);
+    assert!(eval(&mut m, a, &[c(722, EQ, 4.0).p1(0x43)]));
     m.effects.insert((g(ACTOR), effect));
     assert!(eval(&mut m, a, &[c(214, EQ, 1.0).p1(0x44)]));
     assert!(eval(&mut m, a, &[c(214, EQ, 0.0).p1(0x43)]));

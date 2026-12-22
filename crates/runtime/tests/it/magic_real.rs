@@ -62,7 +62,7 @@ fn vanilla_spells_cost_and_do_what_the_game_says() {
     let n = rt.warm_magic();
     eprintln!("{n} magic items read in {:?}", t.elapsed());
     assert!(n > 2000, "{n}");
-    let t = Instant::now();
+    let t = cpu_time::ThreadTime::now();
     assert_eq!(rt.warm_magic(), n);
     assert!(t.elapsed().as_millis() < 5, "warm twice is free");
     assert_eq!(rt.data_errors(), Vec::<String>::new());

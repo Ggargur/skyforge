@@ -4,6 +4,7 @@
 
 use std::path::PathBuf;
 use std::sync::Arc;
+use std::sync::mpsc::{TryRecvError, channel};
 use std::time::{Duration, Instant};
 
 use glam::Vec3;
@@ -11,6 +12,7 @@ use glam::Vec3;
 use super::Session;
 use crate::adapt::EYE_HEIGHT;
 use crate::audio::AudioOut;
+use crate::journal;
 use crate::physics::{Mode, PhysicsSink};
 use crate::saves::{self, Loaded};
 use crate::sink::SceneSink;
@@ -50,26 +52,22 @@ impl<A: AudioOut> Session<A> {
     /// Snapshots the game now and writes it to `path` on a worker.
     pub(super) fn save(&mut self, path: PathBuf, what: &str) {
         if self.turn.is_dead() {
-            eprintln!("save: no {what}: the player is dead");
-            return;
+            return self.refuse_save(what, "the player is dead");
         }
         let check = self.saves.flow.check_save();
         if let saves::SaveCheck::Refuse(why) = check {
-            eprintln!("save: no {what}: {why}");
-            return;
+            return self.refuse_save(what, why);
         }
         let player = self.player_state();
         let t = Instant::now();
         let state = saves::world_state(self.ai.as_ref(), Some(&self.rig.world));
         let game_state = t.elapsed();
         let Some(sc) = self.scripts.as_mut() else {
-            eprintln!("save: scripts are off; nothing to save");
-            return;
+            return self.refuse_save(what, "scripts are off");
         };
         let world = self.world.clone();
         let Some((save, snapshot)) = saves::capture(&mut sc.host, Some(player), state, what) else {
-            eprintln!("save: the scripts are still starting");
-            return;
+            return self.refuse_save(what, "the scripts are still starting");
         };
         let pending = PendingSave {
             save,
@@ -84,6 +82,12 @@ impl<A: AudioOut> Session<A> {
         self.write_save(pending, world);
     }
 
+    /// Says why nothing was saved.
+    fn refuse_save(&mut self, what: &str, why: &str) {
+        eprintln!("save: no {what}: {why}");
+        self.notify(&format!("The game could not be saved: {why}"));
+    }
+
     fn write_save(&mut self, p: PendingSave, world: Arc<sky_world::World<'static>>) {
         self.saves.writing = Some(saves::spawn_write(p.save, world, p.path, p.snapshot));
         self.saves.flow.writing_started();
@@ -94,50 +98,137 @@ impl<A: AudioOut> Session<A> {
         let path = saves::quicksave_path(&self.saves.dir);
         if !path.exists() {
             eprintln!("load: no quicksave at {}", path.display());
+            self.say_load_refused("there is no quicksave");
             return;
         }
-        self.load_save(path);
+        let _ = self.load_save(path);
     }
 
-    /// After the player's death: its newest save (the quicksave or the
-    /// autosave) loads; without one it stays dead.
+    /// After the player's death: the saves are listed on a worker, and the
+    /// newest that can be read loads ([`Session::poll_saves`]).
     pub(super) fn load_last_save(&mut self) {
-        let saves = [
-            saves::quicksave_path(&self.saves.dir),
-            saves::autosave_path(&self.saves.dir),
-        ];
-        match crate::player::newest_save(&saves) {
-            Some(path) => {
-                eprintln!("death: loading {}", path.display());
-                self.load_save(path.to_path_buf());
+        let (tx, rx) = channel();
+        let dir = self.saves.dir.clone();
+        std::thread::spawn(move || {
+            let _ = tx.send(journal::list_saves(&dir));
+        });
+        self.saves.after_death = Some(rx);
+    }
+
+    /// Loads the newest save once the worker has listed them.
+    /// Waits for a load already under way: if it works, the player lives.
+    fn poll_death_load(&mut self) {
+        let Some(rx) = &self.saves.after_death else {
+            return;
+        };
+        if self.saves.flow.is_loading() {
+            return;
+        }
+        let entries = match rx.try_recv() {
+            Ok(entries) => entries,
+            Err(TryRecvError::Empty) => return,
+            Err(TryRecvError::Disconnected) => {
+                eprintln!("death: the thread listing the saves died");
+                Vec::new()
             }
-            None => eprintln!(
+        };
+        self.saves.after_death = None;
+        // A header can be whole over a damaged body: the rest of the list
+        // is kept for when the load itself fails.
+        let found = !entries.is_empty();
+        let paths: Vec<PathBuf> = entries
+            .into_iter()
+            .filter(|e| !e.row.corrupt)
+            .map(|e| e.path)
+            .collect();
+        if paths.is_empty() {
+            eprintln!(
                 "death: no save in {} to load; the player stays dead",
                 self.saves.dir.display()
-            ),
+            );
+            let why = if found {
+                "no save can be read"
+            } else {
+                "there is no save"
+            };
+            self.say_not_loaded(why);
+            return;
+        }
+        self.load_after_death(paths.into_iter());
+    }
+
+    /// Starts loading the first of `paths`, keeping the others. False when
+    /// none is left or the load cannot start.
+    fn load_after_death(&mut self, mut paths: std::vec::IntoIter<PathBuf>) -> bool {
+        let Some(path) = paths.next() else {
+            return false;
+        };
+        eprintln!("death: loading {}", path.display());
+        let started = self.load_save(path).is_ok();
+        if started {
+            self.saves.death_older = Some(paths);
+        }
+        started
+    }
+
+    /// Says on the HUD why nothing was loaded.
+    fn say_not_loaded(&mut self, why: &str) {
+        self.notify(&format!("The game could not be loaded: {why}"));
+    }
+
+    /// The load under way failed: after a death the next older save is
+    /// tried. Otherwise it is said, by the journal if it is up.
+    fn load_failed(&mut self, why: &str) {
+        eprintln!("load failed: {why}");
+        match self.saves.death_older.take() {
+            Some(older) => {
+                if !self.load_after_death(older) {
+                    eprintln!("death: no older save to try; the player stays dead");
+                    self.say_not_loaded(why);
+                }
+            }
+            None => self.say_load_refused(why),
         }
     }
 
-    /// Starts loading the save at `path` on a worker.
-    fn load_save(&mut self, path: PathBuf) {
-        if self.saves.flow.is_loading() {
-            eprintln!("load: already loading");
-            return;
+    /// Says why a load asked for did not happen: by the journal if it is
+    /// up, else on the HUD.
+    fn say_load_refused(&mut self, why: &str) {
+        if self.journal_open() {
+            self.journal_load_failed(why);
+        } else {
+            self.say_not_loaded(why);
         }
-        let Some(sc) = self.scripts.as_ref() else {
-            eprintln!("load: scripts are off; nothing to load into");
-            return;
+    }
+
+    /// Starts loading the save at `path` on a worker, or says why not.
+    pub(super) fn load_save(&mut self, path: PathBuf) -> Result<(), &'static str> {
+        let why = if self.saves.flow.is_loading() {
+            "a load is in progress"
+        } else if self.scripts.is_none() {
+            "scripts are off"
+        } else {
+            ""
+        };
+        let Some(sc) = self.scripts.as_ref().filter(|_| why.is_empty()) else {
+            eprintln!("load: not started: {why}");
+            return Err(why);
         };
         let (world, vfs) = (self.world.clone(), self.vfs.clone());
         if !self.saves.flow.start_load() {
-            return;
+            return Err("a load is in progress");
         }
         let warm = sc.host.reference_ids();
+        // A load asked for takes the place of the one after a death.
+        self.saves.after_death = None;
+        self.saves.death_older = None;
         self.saves.loading = Some(saves::spawn_load(path, world, vfs, sc.log.clone(), warm));
+        Ok(())
     }
 
     /// Takes finished saves and loads from their workers.
     pub(super) fn poll_saves(&mut self, scene: &mut dyn SceneSink) {
+        self.poll_death_load();
         if let Some(rx) = &self.saves.writing {
             match rx.try_recv() {
                 Ok(Ok(w)) => {
@@ -153,13 +244,13 @@ impl<A: AudioOut> Session<A> {
                     self.saves.writing = None;
                 }
                 Ok(Err(e)) => {
-                    eprintln!("save failed: {e}");
                     self.saves.writing = None;
+                    self.refuse_save("save", &e);
                 }
-                Err(std::sync::mpsc::TryRecvError::Empty) => {}
+                Err(TryRecvError::Empty) => {}
                 Err(_) => {
-                    eprintln!("save failed: the writer thread died");
                     self.saves.writing = None;
+                    self.refuse_save("save", "the writer died");
                 }
             }
             if self.saves.writing.is_none()
@@ -177,24 +268,25 @@ impl<A: AudioOut> Session<A> {
         let Some(rx) = &self.saves.loading else {
             return;
         };
-        let loaded = match rx.try_recv() {
-            Ok(Ok(l)) => Some(l),
-            Ok(Err(e)) => {
-                eprintln!("load failed: {e}");
-                None
-            }
-            Err(std::sync::mpsc::TryRecvError::Empty) => return,
-            Err(_) => {
-                eprintln!("load failed: the loader thread died");
-                None
-            }
+        let result = match rx.try_recv() {
+            Ok(r) => r,
+            Err(TryRecvError::Empty) => return,
+            Err(TryRecvError::Disconnected) => Err("the loader thread died".to_owned()),
         };
         self.saves.loading = None;
+        let (loaded, failed) = match result {
+            Ok(l) => (Some(l), None),
+            Err(e) => (None, Some(e)),
+        };
         let ok = loaded.is_some();
         match self.saves.flow.load_done(loaded, travelling) {
             Some(l) => self.apply_load(l, scene),
             None if ok => eprintln!("load: ready; swapping in when the door trip ends"),
             None => {}
+        }
+        // After the flow has let the failed load go: the next can start.
+        if let Some(why) = failed {
+            self.load_failed(&why);
         }
     }
 
@@ -206,6 +298,9 @@ impl<A: AudioOut> Session<A> {
         // so they must not load into the restored game.
         let here = self.player_state().space;
         let same_space = l.player.is_none_or(|p| p.space == here);
+        // Spaces prefetched or just left hold bodies picked for the game
+        // left behind.
+        self.travel.discard_staged();
         // The conversation, the arrows in the air and the player's block
         // and draw belong to the game left behind.
         self.end_talk(scene);
@@ -213,6 +308,8 @@ impl<A: AudioOut> Session<A> {
         self.prepared_talk = None;
         self.acts.clear();
         self.turn.save_loading();
+        self.saves.after_death = None;
+        self.saves.death_older = None;
         // A release decided on the frame of the load is of the game left
         // behind: it must not pass days over, nor move, the loaded one.
         self.released = None;
@@ -222,11 +319,18 @@ impl<A: AudioOut> Session<A> {
         // The blood and sprays of the game left behind go.
         self.hit_effects.clear();
         self.screen_blood.blood.clear();
-        // So do the item menus and the favourites (not saved yet).
+        // So do its message boxes: one left up would hold the loaded
+        // world still.
+        if let Some(ui) = self.ui.as_mut() {
+            ui.clear_messages();
+        }
+        // So do the item menus (the favourites are the runtime's).
         self.items = Default::default();
         self.item_activation = None;
         self.pickpocket_request = None;
         self.read_request = None;
+        self.favorites_request = false;
+        self.hotkey_requests.clear();
         self.close_book(scene);
         self.lock_activation = None;
         self.bench_activation = None;
@@ -237,6 +341,9 @@ impl<A: AudioOut> Session<A> {
         self.train_request = None;
         self.tween_request = false;
         self.skills_request = false;
+        // The journal shows the old game's quests.
+        self.reset_journal();
+        self.forget_rest();
         // The furniture too: the player is not on the old game's chair.
         self.forget_furniture();
         if self.crafting.take().is_some()

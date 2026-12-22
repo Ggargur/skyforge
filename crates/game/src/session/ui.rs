@@ -16,6 +16,11 @@ use crate::sink::UiTarget;
 use crate::ui::{hud_state, ui_messages};
 
 impl<A: AudioOut> Session<A> {
+    /// Runs on menus made by the caller (a headless one has no GPU).
+    pub fn set_ui(&mut self, ui: UiLayer) {
+        self.ui = Some(ui);
+    }
+
     /// The menus, to render and to resize.
     pub fn ui_mut(&mut self) -> Option<&mut sky_ui::UiLayer> {
         self.ui.as_mut()
@@ -49,6 +54,10 @@ impl<A: AudioOut> Session<A> {
                     eprintln!("names: {p}");
                 }
                 self.crime_texts = crate::crime::CrimeTexts::read(&names, &self.world);
+                self.discovered_text = names
+                    .setting_texts(&self.world, &["sDiscoveredText"])
+                    .pop()
+                    .flatten();
                 self.names = Some(names);
             }
             Err(std::sync::mpsc::TryRecvError::Empty) => return,
@@ -116,6 +125,20 @@ impl<A: AudioOut> Session<A> {
             t.elapsed()
         );
         self.ui = Some(ui);
+    }
+
+    /// The last line the game itself put on the HUD.
+    pub fn last_notice(&self) -> Option<&str> {
+        self.notice.as_deref()
+    }
+
+    /// A line of the game's own on the HUD (logged without menus).
+    pub(super) fn notify(&mut self, text: &str) {
+        self.notice = Some(text.to_owned());
+        match self.ui.as_mut() {
+            Some(ui) => ui.notify(text),
+            None => eprintln!("notification: {text}"),
+        }
     }
 
     /// The scripts' notifications and message boxes, to the menus (or the
@@ -194,11 +217,16 @@ impl<A: AudioOut> Session<A> {
 
     /// The HUD follows the game; the menus run for `dt`.
     pub(super) fn update_ui(&mut self, dt: f32) {
+        if self.ui.is_none() {
+            return;
+        }
+        let markers = self.compass_markers();
         let Some(ui) = self.ui.as_mut() else {
             return;
         };
         let runtime = self.scripts.as_ref().and_then(|s| s.host.runtime());
-        let state = hud_state(runtime, self.camera.yaw, self.prompt.as_deref());
+        let mut state = hud_state(runtime, self.camera.yaw, self.prompt.as_deref());
+        state.markers = markers;
         ui.update(Duration::from_secs_f32(dt), &state);
         for a in ui.take_answers() {
             eprintln!(
@@ -208,6 +236,10 @@ impl<A: AudioOut> Session<A> {
             );
             self.answers.push(a);
         }
+        self.update_journal();
+        let Some(ui) = self.ui.as_mut() else {
+            return;
+        };
         if ui.wants_input() {
             // Movement keys and the buttons held when the menu opened
             // are let go.

@@ -36,9 +36,7 @@ second time. Add it only for timings you want to quote, with
 `--test-threads 1`.
 
 Running the whole workspace's ignored tests at once uses a lot of memory. Run
-one crate at a time. The menus of `sky-ui` run at the game's 50 ms script
-limit, which a loaded machine can overrun: run that crate's whole binary with
-`--test-threads 4`.
+one crate at a time.
 
 ## Where tests go
 
@@ -131,8 +129,29 @@ Pull requests that could change frame cost report these numbers.
   the same bytes.
 - **Real-data tests assert, not just print.** Counts such as "every vanilla
   NIF parses" are assertions.
+- **No short time by the clock.** A busy machine stretches it, and a false
+  failure costs another run of the suite. In order of preference:
+  - count the work: actions, lookups, bytes loaded, path triangles;
+  - compare a small and a large input in the same test (linear work, not
+    quadratic);
+  - limit the CPU time of the test's thread (`cpu_time::ThreadTime`), which
+    load does not stretch. It does not see a wait, nor work on other threads;
+  - for "does not wait for a load", block the load until the test releases
+    it, give up after a minute and assert that nobody gave up;
+  - for a short wait in every frame, limit the *fastest* of many frames by
+    the clock.
+
+  A deadline that only stops a test from hanging on another thread's work is
+  not a speed limit; give it a minute or more.
 
 ## CI
 
-`.github/workflows/ci.yml` runs format, clippy and the synthetic tests on
-Ubuntu and Windows for every pull request and every push to `main`.
+`.github/workflows/ci.yml` runs format and clippy in one job and the synthetic
+tests in another:
+
+- a pull request runs them on Ubuntu;
+- every commit of `main` runs them on Ubuntu and Windows, so a break on Windows
+  shows after the merge, and is fixed next.
+
+To try a branch on Windows before it is merged, start the workflow by hand:
+`gh workflow run CI --ref <branch>`.

@@ -6,6 +6,7 @@
 //! No game data and no GPU: the scene is a [`RecordingScene`].
 
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 use glam::Vec3;
@@ -318,6 +319,7 @@ fn drawn_actor() -> CellRef {
         base: None,
         teleport: None,
         door: false,
+        level: None,
     }
 }
 
@@ -646,6 +648,81 @@ fn arriving_near_the_player_she_comes_through_the_door() {
     assert_eq!(g.drawn().map(|d| d.distance(door) < 10.0), Some(true));
 }
 
+/// Hours passing at once: she is where her package has her at the new
+/// hour without having walked there, and back.
+#[test]
+fn time_passing_at_once_puts_her_where_her_package_has_her() {
+    let mut g = Game::new(10.0);
+    g.until(|g| g.running());
+    let skip = |g: &mut Game, hour: f64| {
+        g.hour = hour;
+        g.ai.skip_time(
+            &g.world,
+            Some(&mut g.host),
+            &GameTime::from_days_since_start(hour / 24.0),
+        )
+    };
+    assert_eq!(skip(&mut g, 11.0), 0, "she is where she belongs");
+    assert_eq!(skip(&mut g, 23.0), 1);
+    assert!(!g.running());
+    let away = g.ai.away(gid(ACTOR)).expect("in town");
+    assert_eq!(away.space, SpaceKey::Exterior(gid(fx::TOWN)));
+    assert_eq!(g.position(), Some(BED));
+    assert_eq!(skip(&mut g, 24.0 + 9.0), 1);
+    assert_eq!(g.position(), Some(BAR));
+    g.until(|g| g.running());
+    assert!(g.ai.away(gid(ACTOR)).is_none());
+    g.frame();
+    assert!(g.shown());
+}
+
+/// Hours passing at once put nobody where the player stands, and leave
+/// those in a fight where they are.
+#[test]
+fn time_passing_at_once_spares_the_players_spot_and_fights() {
+    let mut g = Game::new(10.0);
+    g.until(|g| g.running());
+    // The player stands at her bar; she is far across the inn.
+    g.player = BAR;
+    g.frame();
+    let far = BAR + Vec3::new(2000.0, 0.0, 0.0);
+    g.ai.driver.ai.teleport(gid(ACTOR), far);
+    let skip = |g: &mut Game| {
+        g.ai.skip_time(
+            &g.world,
+            Some(&mut g.host),
+            &GameTime::from_days_since_start(11.0 / 24.0),
+        )
+    };
+    let fight = |g: &mut Game, on: bool| {
+        let rt = g.host.runtime_mut().expect("runtime");
+        let player = rt.player();
+        rt.set_combat_target(gid(ACTOR), on.then_some(player));
+    };
+    fight(&mut g, true);
+    assert_eq!(skip(&mut g), 0, "in a fight");
+    fight(&mut g, false);
+    assert_eq!(skip(&mut g), 1);
+    let at = g.position().expect("placed");
+    assert!(at.distance(BAR) >= 48.0, "{at}");
+    assert!(at.distance(BAR) < 256.0, "{at}");
+
+    // Nor one coming back from another space.
+    let skip_to = |g: &mut Game, hour: f64| {
+        g.hour = hour;
+        g.ai.skip_time(
+            &g.world,
+            Some(&mut g.host),
+            &GameTime::from_days_since_start(hour / 24.0),
+        )
+    };
+    assert_eq!(skip_to(&mut g, 23.0), 1);
+    assert_eq!(skip_to(&mut g, 24.0 + 9.0), 1);
+    let at = g.position().expect("placed");
+    assert!(at.distance(BAR) >= 48.0, "{at}");
+    assert!(at.distance(BAR) < 256.0, "{at}");
+}
+
 /// A script moves a running actor into another space: she goes there
 /// (the runtime's cell is the target's), and stays while her package
 /// holds.
@@ -781,18 +858,30 @@ fn disabled_while_away_she_stays_hidden_until_enabled() {
 fn a_read_that_never_comes_does_not_hold_the_frame() {
     let (_keep, never) = std::sync::mpsc::channel::<()>();
     let never = std::sync::Mutex::new(never);
+    let waited_out = Arc::new(AtomicBool::new(false));
+    let gave_up = Arc::clone(&waited_out);
     let mut g = Game::with(
         10.0,
         Arc::new(move |_| {
-            let _ = never.lock().map(|rx| rx.recv());
+            // A frame that waited for the read would end only here.
+            let _ = never.lock().map(|rx| {
+                if rx.recv_timeout(Duration::from_secs(60)).is_err() {
+                    gave_up.store(true, Ordering::SeqCst);
+                }
+            });
             None
         }),
     );
-    let t = std::time::Instant::now();
+    // And the fastest frame, which any load leaves fast and a short wait in
+    // every frame does not.
+    let mut fastest = Duration::MAX;
     for _ in 0..50 {
+        let t = std::time::Instant::now();
         g.frame();
+        fastest = fastest.min(t.elapsed());
     }
-    assert!(t.elapsed() < Duration::from_secs(5));
+    assert!(!waited_out.load(Ordering::SeqCst), "a frame waited");
+    assert!(fastest < Duration::from_millis(100), "{fastest:?}");
     assert!(g.ai.pending() > 0);
     assert!(!g.running());
     assert!(!g.shown());
@@ -1045,6 +1134,7 @@ fn records_dead_innkeeper() -> CellReader {
         if inn {
             let w = world.lock().ok()?;
             let placed = [sky_world::ActorInstance {
+                level: 1,
                 reference: gid(ACTOR),
                 base: gid(fx::INNKEEPER_BASE),
                 appearance: Arc::new(sky_world::Appearance {
@@ -1815,4 +1905,86 @@ fn she_dies_far_off_in_the_same_worldspace_it_is_not_seen() {
         g.finish_her();
         assert_eq!(g.bounty(), bounty, "far: {far}");
     }
+}
+
+/// Sleeping and waiting near a summon: the player's own is no enemy unless
+/// it fights the player, another's is one as its summoner is.
+#[test]
+fn a_summon_is_an_enemy_as_its_summoner_is() {
+    let mut a = summoning_game();
+    a.until(|g| g.running());
+    let id = a.made_summon(20.0);
+    let player = a.host.runtime().expect("runtime").player();
+    a.until(|g| g.summoner(id) == Some(player));
+    // As the atronachs are.
+    a.host
+        .runtime_mut()
+        .expect("runtime")
+        .set_actor_value(id, "Aggression", 2.0);
+    let feet = a.ai.driver.ai.actor(id).expect("runs").feet();
+    let threatened = |g: &Game| {
+        g.ai.threatened(g.host.runtime().expect("runtime"), feet, 16.0)
+    };
+    assert!(!threatened(&a), "the player's own");
+    let rt = a.host.runtime_mut().expect("runtime");
+    rt.set_combat_target(id, Some(player));
+    assert!(threatened(&a), "it fights the player");
+    let rt = a.host.runtime_mut().expect("runtime");
+    rt.set_combat_target(id, None);
+
+    // The innkeeper's: none while she is at peace with the player.
+    a.ai.driver.combat.drop_summons();
+    a.ai.driver.combat.summoned(id, gid(ACTOR), 20.0);
+    assert!(!threatened(&a));
+    let rt = a.host.runtime_mut().expect("runtime");
+    rt.set_combat_target(gid(ACTOR), Some(player));
+    assert!(threatened(&a), "its summoner fights the player");
+}
+
+/// Hours passing at once use up a summon's time.
+#[test]
+fn time_passing_at_once_uses_up_a_summons_time() {
+    let mut a = summoning_game();
+    a.until(|g| g.running());
+    let id = a.made_summon(60.0);
+    let player = a.host.runtime().expect("runtime").player();
+    a.until(|g| g.summoner(id) == Some(player));
+    // As the atronachs are.
+    a.host
+        .runtime_mut()
+        .expect("runtime")
+        .set_actor_value(id, "Aggression", 2.0);
+    let feet = a.ai.driver.ai.actor(id).expect("runs").feet();
+    a.ai.pass_summons(&mut a.host, 30.0);
+    assert_eq!(a.summoner(id), Some(player), "time left");
+    a.ai.pass_summons(&mut a.host, 180.0);
+    // Before any frame: the hours after this one find no enemy in it, and
+    // a save does not keep its reference.
+    assert_eq!(a.summoner(id), None);
+    let rt = a.host.runtime().expect("runtime");
+    assert!(!a.ai.threatened(rt, feet, 4096.0), "it is gone");
+    assert!(rt.base_of(id).is_none());
+    assert!(!a.host.is_shown(id));
+    assert!(a.saved().runtime.refs.iter().all(|r| r.id != id));
+}
+
+/// Hours passing before a loaded summon is back: a save made then is still
+/// read, and the summon goes.
+#[test]
+fn time_passing_at_once_leaves_a_waiting_summon_that_can_be_saved() {
+    let mut a = summoning_game();
+    a.until(|g| g.running());
+    let id = a.made_summon(20.0);
+    a.ai.pass_summons(&mut a.host, 180.0);
+    assert_eq!(
+        a.saved().world.summons,
+        [summon_state(
+            id,
+            a.host.runtime().expect("runtime").player(),
+            0.0
+        )]
+    );
+    a.frame();
+    assert_eq!(a.ai.summons_restoring(), 0);
+    assert!(a.host.runtime().expect("runtime").base_of(id).is_none());
 }

@@ -22,7 +22,7 @@ end of this page.
 | I | Open or close the inventory menu |
 | E (in a menu) | Equip, take off, drink or eat; take or store in a container |
 | R (in a menu) | Drop (inventory), take all (container) |
-| F (in a menu) | Mark or unmark a favourite |
+| F (in a menu) | Mark or unmark a [favourite](ui.md#favourites-menu) |
 | Tab, Escape, I | Close the menu |
 | `--ui-key-at <FRAME:KEY>` | Press a menu key at a frame (smoke runs), e.g. `--ui-key-at 400:tab` |
 | `--give <EDID[:N]>` | Start with an item, e.g. `--give IronArrow:40` |
@@ -56,7 +56,8 @@ lists (`LVLI`). A list is resolved when the container is first filled:
 
 - entries at or below the level: the level of the container's or NPC's
   encounter zone, or the player's outside any, kept from the first fill
-  (see [Progression](progression.md#leveled-things));
+  (see [Progression](progression.md#looking-and-deciding); `GetItemCount`
+  only looks and moves nothing in);
 - "use all" takes every one, else one is rolled;
 - "each item" rolls each count of an entry on its own;
 - chance none skips the list; a list with an `LVLG` global takes the
@@ -442,7 +443,6 @@ skipped).
 - Book follow-ups: pictures in the middle of a wrapped paragraph and
   centred ones, the book texts Ruffle's HTML parser drops (#276).
 - Torches and scrolls from the menu.
-- Favourites are not saved: a load forgets them.
 - A picked-up reference goes back into the world only when that single
   item is dropped. When its items leave another way (moved to a container,
   removed by a script, eaten, dropped as part of a stack) the reference

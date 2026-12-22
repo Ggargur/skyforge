@@ -30,5 +30,6 @@ png = "0.18"
 swf = { git = "https://github.com/Ggargur/ruffle", rev = "a6273f28a6d6daaec3b9c2c8c485a5abac311c0e" }
 
 [dev-dependencies]
+cpu-time = { workspace = true }
 pollster = "0.4"
 sky-render = { path = "../render" }

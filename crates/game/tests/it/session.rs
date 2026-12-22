@@ -7,10 +7,14 @@ use crate::common;
 
 use std::time::{Duration, Instant};
 
-use common::{DT, boot, boot_from};
+use common::{DT, boot, boot_from, boot_in};
 use sky_game::controls::ControlSettings;
 use sky_game::session::Input;
 use sky_game::session::Pointer;
+use sky_loadorder::GlobalFormId;
+use sky_runtime::magic::Cast;
+use sky_world::magic_fixture as mx;
+use sky_world::testutil::{self as fx, doors_plugin, world_of};
 use winit::keyboard::KeyCode;
 
 fn key(code: KeyCode) -> Input {
@@ -126,6 +130,134 @@ fn the_players_death_loads_the_last_save() {
     }
     assert!(dead_for >= sky_game::player::DEATH_RELOAD_TIME - 0.1);
     assert!(!r.session.runtime().expect("runtime").is_dead(me));
+}
+
+#[test]
+fn death_loads_a_newer_save_made_beside_the_quicksave() {
+    let mut r = boot();
+    r.until("the scripts to start", 60, |s, _| s.runtime().is_some());
+    let me = r.session.runtime().expect("runtime").player();
+    let quick = r.save_path();
+    let held = r.dir.path().join("held");
+    let journal = r.dir.path().join("save-1.skysave");
+    for (health, to) in [(321.0, &held), (222.0, &journal)] {
+        let rt = r.session.runtime_mut().expect("runtime");
+        rt.set_actor_value(me, "Health", health);
+        r.step(&key(KeyCode::F5));
+        r.until("the save to be written", 30, |_, _| quick.exists());
+        r.step(&Input::release(KeyCode::F5));
+        std::fs::rename(&quick, to).expect("rename");
+        // The files say when they were saved, in seconds.
+        std::thread::sleep(Duration::from_millis(1100));
+    }
+    std::fs::rename(&held, &quick).expect("rename");
+    // A damaged file, newer than both, is passed over.
+    std::fs::write(r.dir.path().join("save-2.skysave"), b"broken").expect("write");
+    r.session.runtime_mut().expect("runtime").kill(me, None);
+    r.until("the newer save to load", 120, |s, _| {
+        s.runtime()
+            .and_then(|rt| rt.actor_value(me, "Health"))
+            .is_some_and(|h| (h - 222.0).abs() < 1e-3)
+    });
+}
+
+#[test]
+fn death_passes_over_a_save_whose_body_is_damaged() {
+    let mut r = boot();
+    r.until("the scripts to start", 60, |s, _| s.runtime().is_some());
+    let me = r.session.runtime().expect("runtime").player();
+    let quick = r.save_path();
+    r.session
+        .runtime_mut()
+        .expect("runtime")
+        .set_actor_value(me, "Health", 321.0);
+    r.step(&key(KeyCode::F5));
+    r.until("the save to be written", 30, |_, _| quick.exists());
+    // A newer save with a whole header over a changed body.
+    std::thread::sleep(Duration::from_millis(1100));
+    let mut bytes = std::fs::read(&quick).expect("read");
+    *bytes.last_mut().expect("bytes") ^= 0xFF;
+    assert!(sky_save::read_info(&bytes).is_ok(), "the header is whole");
+    std::fs::write(r.dir.path().join("save-1.skysave"), &bytes).expect("write");
+    r.session.runtime_mut().expect("runtime").kill(me, None);
+    r.until("the older save to load", 120, |s, _| {
+        s.runtime()
+            .and_then(|rt| rt.actor_value(me, "Health"))
+            .is_some_and(|h| (h - 321.0).abs() < 1e-3)
+    });
+    assert!(!r.session.is_dead());
+
+    // With nothing older to try, it is said. (A player not yet seen alive
+    // after a load is the save's own dead, which no load follows.)
+    for _ in 0..10 {
+        r.step(&Input::default());
+    }
+    std::fs::write(&quick, &bytes).expect("write");
+    r.session.runtime_mut().expect("runtime").kill(me, None);
+    r.until("the failure to be said", 120, |s, _| {
+        s.last_notice()
+            .is_some_and(|n| n.starts_with("The game could not be loaded"))
+    });
+    assert!(r.session.is_dead());
+}
+
+#[test]
+fn a_death_with_no_save_to_load_is_said() {
+    // An empty save directory, then one holding only a bad header.
+    for (file, why) in [
+        (None, "there is no save"),
+        (Some(&b"broken"[..]), "no save can be read"),
+    ] {
+        let mut r = boot();
+        r.until("the scripts to start", 60, |s, _| s.runtime().is_some());
+        if let Some(bytes) = file {
+            std::fs::write(r.dir.path().join("save-1.skysave"), bytes).expect("write");
+        }
+        let me = r.session.runtime().expect("runtime").player();
+        r.session.runtime_mut().expect("runtime").kill(me, None);
+        let said = format!("The game could not be loaded: {why}");
+        r.until("it to be said", 120, |s, _| {
+            s.last_notice() == Some(said.as_str())
+        });
+        assert!(r.session.is_dead());
+    }
+}
+
+#[test]
+fn quickloading_a_damaged_save_is_said() {
+    let mut r = boot();
+    r.until("the scripts to start", 60, |s, _| s.runtime().is_some());
+    std::fs::write(r.save_path(), b"broken").expect("write");
+    r.step(&key(KeyCode::F9));
+    r.until("the failure", 60, |s, _| {
+        s.last_notice()
+            .is_some_and(|n| n.starts_with("The game could not be loaded"))
+    });
+}
+
+#[test]
+fn quickloading_with_no_quicksave_is_said() {
+    let mut r = boot();
+    r.until("the scripts to start", 60, |s, _| s.runtime().is_some());
+    r.step(&key(KeyCode::F9));
+    assert_eq!(
+        r.session.last_notice(),
+        Some("The game could not be loaded: there is no quicksave")
+    );
+}
+
+#[test]
+fn a_save_that_cannot_be_written_is_said() {
+    // The save directory is a file: nothing can be written in it.
+    let dir = tempfile::NamedTempFile::new().expect("file");
+    let path = dir.path().to_path_buf();
+    let mut r = boot_from(0, |c| c.saves.dir = path);
+    r.until("the scripts to start", 60, |s, _| s.runtime().is_some());
+    r.step(&key(KeyCode::F5));
+    r.until("the failure", 30, |s, _| {
+        s.last_notice()
+            .is_some_and(|n| n.starts_with("The game could not be saved"))
+    });
 }
 
 #[test]
@@ -255,4 +387,150 @@ fn keys_queued_before_a_lost_focus_do_not_stick() {
     }
     assert!((b.position - before.position).length() < 1e-3);
     assert_eq!(b.yaw, before.yaw);
+}
+
+#[test]
+fn a_paused_world_stands_still_and_goes_on_without_a_jump() {
+    let mut r = boot();
+    r.until("the scripts to start", 60, |s, _| s.runtime().is_some());
+    let me = r.session.runtime().expect("runtime").player();
+    let health = |r: &mut crate::common::Headless| {
+        let rt = r.session.runtime().expect("runtime");
+        rt.actor_value(me, "Health").expect("health")
+    };
+    // Hurt, walking, and past what regeneration waits for. The fixture's
+    // race has no rates of its own.
+    r.step(&key(KeyCode::KeyW));
+    let rt = r.session.runtime_mut().expect("runtime");
+    for (name, value) in [
+        ("Health", 1000.0),
+        ("HealRate", 1.0),
+        ("HealRateMult", 100.0),
+    ] {
+        rt.set_actor_value(me, name, value);
+    }
+    rt.damage_actor_value(me, "Health", 900.0);
+    for _ in 0..600 {
+        r.step(&Input::default());
+    }
+    let before = r.step(&Input::default());
+    let a = health(&mut r);
+    let b = r.step(&Input::default());
+    let a_next = health(&mut r);
+    assert!(a_next > a, "regenerating: {a} {a_next}");
+    let walked = (b.camera.position - before.camera.position).length();
+
+    r.session.pause_world(true);
+    let held = r.step(&Input::default());
+    let h = health(&mut r);
+    for _ in 0..120 {
+        r.step(&Input::default());
+    }
+    let still = r.step(&Input::default());
+    assert_eq!(health(&mut r), h, "no regeneration");
+    assert_eq!(still.camera.position, held.camera.position, "no walking");
+    assert_eq!(still.anim_time, held.anim_time, "no animation");
+    assert!(still.menu_time > held.menu_time + 1.9);
+    assert!(r.session.runtime().expect("runtime").menu_mode());
+
+    r.session.pause_world(false);
+    let after = r.step(&Input::default());
+    assert!(!r.session.runtime().expect("runtime").menu_mode());
+    assert!((after.anim_time - still.anim_time - f64::from(DT)).abs() < 1e-6);
+    let jumped = (after.camera.position - still.camera.position).length();
+    assert!(jumped <= walked * 2.0 + 1.0, "{jumped} after {walked}");
+    let gained = health(&mut r) - h;
+    assert!(
+        gained >= 0.0 && gained < (a_next - a) * 3.0 + 1e-3,
+        "{gained} at once after the menu"
+    );
+}
+
+/// Hours passing at once move the calendar, a quicksave then keeps them,
+/// and sleeping or waiting is refused in the air.
+#[test]
+fn time_passes_is_saved_and_is_refused_in_the_air() {
+    let mut r = boot();
+    r.until("the scripts to start", 60, |s, _| s.runtime().is_some());
+    r.step(&Input::default());
+    let before = r.session.game_days();
+    r.session.pass_time(48.5);
+    r.step(&Input::default());
+    let after = r.session.game_days();
+    assert!(
+        (after - before - 48.5 / 24.0).abs() < 1e-3,
+        "{before} {after}"
+    );
+    r.step(&key(KeyCode::F5));
+    let path = r.save_path();
+    r.until("the save to be written", 30, |_, _| path.exists());
+    r.session.pass_time(10.0);
+    r.step(&key(KeyCode::F9));
+    r.until("the save to load", 60, |s, _| {
+        (s.game_days() - after).abs() < 1e-2
+    });
+
+    // Falling: no waiting and no sleeping.
+    let_the_player_go(&mut r);
+    let at = r.session.game_days();
+    let refused = r.session.rest(false, 3).expect_err("in the air");
+    assert!(refused.contains("cannot wait"), "{refused}");
+    let refused = r.session.rest(true, 3).expect_err("in the air");
+    assert!(refused.contains("cannot sleep"), "{refused}");
+    assert!((r.session.game_days() - at).abs() < 1e-3);
+    // Flying (the viewer's camera) is not in the air to the game.
+    r.step(&key(KeyCode::F1));
+    r.session.rest(false, 3).expect("may wait");
+    assert!((r.session.game_days() - at - 3.0 / 24.0).abs() < 1e-2);
+}
+
+/// A fortify effect that ends during a rest lowers health and its maximum
+/// together: no harm was done, and all the hours pass.
+#[test]
+fn a_fortify_effect_ending_does_not_break_off_a_rest() {
+    let world = world_of(vec![
+        ("Doors.esm", doors_plugin()),
+        ("Magic.esp", mx::magic_plugin(None)),
+    ])
+    .expect("fixture");
+    let mut r = boot_in(world, GlobalFormId::new(0, fx::INN), 0, |_| {});
+    r.until("the scripts to start", 60, |s, _| s.runtime().is_some());
+    r.step(&Input::default());
+    r.step(&key(KeyCode::F1));
+    let rt = r.session.runtime_mut().expect("runtime");
+    let me = rt.player();
+    let full = rt.actor_value_max(me, "Health").expect("health");
+    let item = rt
+        .magic_item(GlobalFormId::new(1, mx::FORTIFY))
+        .expect("the spell");
+    rt.apply_magic(Cast {
+        item: &item,
+        target: me,
+        caster: Some(me),
+        seconds: None,
+        splash: false,
+    });
+    assert_eq!(rt.actor_value_max(me, "Health"), Some(full + 50.0));
+    let before = r.session.game_days();
+    r.session.rest(false, 24).expect("may wait");
+    let hours = (r.session.game_days() - before) * 24.0;
+    assert!((hours - 24.0).abs() < 0.2, "{hours} hours");
+    let rt = r.session.runtime().expect("runtime");
+    assert_eq!(rt.actor_value_max(me, "Health"), Some(full));
+}
+
+/// The player's health run out between two hours (a script): no more pass.
+#[test]
+fn a_rest_stops_when_the_players_health_is_gone() {
+    let mut r = boot();
+    r.until("the scripts to start", 60, |s, _| s.runtime().is_some());
+    r.step(&Input::default());
+    r.step(&key(KeyCode::F1));
+    let rt = r.session.runtime_mut().expect("runtime");
+    let me = rt.player();
+    rt.damage_actor_value(me, "Health", 100_000.0);
+    let before = r.session.game_days();
+    r.session.rest(false, 24).expect("may wait");
+    let hours = (r.session.game_days() - before) * 24.0;
+    assert!(hours < 1.5, "{hours} hours");
 }

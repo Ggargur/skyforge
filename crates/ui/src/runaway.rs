@@ -59,6 +59,45 @@ pub fn hoard() -> Asm {
     a
 }
 
+/// `_root.s = "x";` doubled to 8 MiB: something for [`scan`] to read.
+pub fn long_string() -> Asm {
+    let mut a = Asm::default();
+    a.var("_root").push_str("s").push_str("x").op(SET_MEMBER);
+    for _ in 0..23 {
+        a.var("_root").push_str("s");
+        for _ in 0..2 {
+            a.var("_root").push_str("s").op(GET_MEMBER);
+        }
+        a.op(ADD2).op(SET_MEMBER);
+    }
+    a
+}
+
+/// `_root.s.indexOf("z");`, `times` over: few actions, each slow on
+/// [`long_string`].
+pub fn scan(times: usize) -> Asm {
+    let mut a = Asm::default();
+    for _ in 0..times {
+        a.push_str("z")
+            .push_int(1)
+            .var("_root")
+            .push_str("s")
+            .op(GET_MEMBER)
+            .push_str("indexOf")
+            .op(CALL_METHOD)
+            .op(POP);
+    }
+    a
+}
+
+/// `fscommand("buttonPress");`: a message box answering by itself.
+pub fn press_button() -> Asm {
+    const GET_URL: u8 = 0x83;
+    let mut a = Asm::default();
+    a.long_op(GET_URL, b"FSCommand:buttonPress\0\0");
+    a
+}
+
 /// `var s = "x"; for (;;) s = s + s;`: the heap doubles every few
 /// actions.
 pub fn double() -> Asm {
@@ -188,7 +227,7 @@ pub fn on_first_click(script: &Asm) -> Asm {
 mod real_data {
     use std::path::PathBuf;
     use std::sync::Arc;
-    use std::time::{Duration, Instant};
+    use std::time::Duration;
 
     use super::*;
     use crate::patch::SwfFile;
@@ -259,7 +298,7 @@ mod real_data {
         // The mod's box works: a click answers it.
         crate::heap::reset_peak();
         let start = crate::heap::thread_net().expect("CountingAlloc in tests");
-        let t = Instant::now();
+        let t = cpu_time::ThreadTime::now();
         let clicked = l
             .message_box()
             .unwrap()

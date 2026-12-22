@@ -4,8 +4,9 @@
 
 An open-source Rust engine that runs Skyrim Special Edition using the game data
 you own, in the spirit of OpenMW. It is **not** a decompilation: no Bethesda
-code is copied or disassembled. Behaviour is rebuilt from publicly documented
-file formats (UESP, xEdit, nif.xml) and from observing the original game. See
+code is copied, and the game's executable is not disassembled. Behaviour is
+rebuilt from publicly documented file formats (UESP, xEdit, nif.xml), from the
+game's data files and from observing the original game. See
 [the clean-room policy](docs/clean-room.md).
 
 Skyforge ships no game data. You need a legal copy of Skyrim Special Edition.
@@ -42,8 +43,8 @@ cargo run --release -p sky-game --bin skyforge-viewer -- \
     --data "<Skyrim>/Data" --worldspace Tamriel --at 4 -3
 ```
 
-WASD to walk, hold a mouse button to look, E to activate, F to fly, Esc to
-quit. [Getting started](docs/getting-started.md) covers the requirements,
+WASD to walk, hold a mouse button to look, E to activate, F to fly, J for the
+journal, Esc to save, load or quit. [Getting started](docs/getting-started.md) covers the requirements,
 every flag and every key.
 
 ## Documentation

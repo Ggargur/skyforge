@@ -2,7 +2,7 @@
 //! with it: keys routed to the menus or the game, the held movement keys,
 //! the one-shot actions, the mouse, and the player's movement.
 
-use sky_ui::{BookClick, ItemMenuKind, UiLayer, UiMouse};
+use sky_ui::{BookClick, ItemMenuKind, JournalPage, UiLayer, UiMouse};
 use winit::keyboard::KeyCode;
 
 use super::Session;
@@ -186,10 +186,13 @@ impl<A: AudioOut> Session<A> {
                         PointerButton::Middle | PointerButton::Other => None,
                     };
                     let turned = pressed && click.is_some_and(|c| ui.book_click(c));
-                    // The right button is the magic menu's left hand.
+                    // The right button is the left hand of the magic and
+                    // favourites menus.
+                    let hands = ui
+                        .open_item_menu()
+                        .filter(|k| matches!(k, ItemMenuKind::Magic | ItemMenuKind::Favorites));
                     if pressed
                         && button == PointerButton::Right
-                        && ui.open_item_menu() == Some(ItemMenuKind::Magic)
                         && !ui.message_open()
                         && self.binds.map().binds(
                             ITEM_MENU,
@@ -197,7 +200,7 @@ impl<A: AudioOut> Session<A> {
                             MOUSE_RIGHT,
                             "LeftEquip",
                         )
-                        && let Some(m) = ui.item_menu(ItemMenuKind::Magic)
+                        && let Some(m) = hands.and_then(|k| ui.item_menu(k))
                     {
                         m.equip_left();
                     }
@@ -296,8 +299,8 @@ impl<A: AudioOut> Session<A> {
     }
 
     /// The movement keys and whatever else is held are let go, and the
-    /// auto-move ends: the world goes on under a menu, and the menu has
-    /// the keys that would stop it.
+    /// auto-move ends: the menu has the keys that would stop it, and under
+    /// some menus (dialogue, crafting) the world goes on.
     // TODO(unverified): whether the original's auto-move outlasts a menu.
     pub(super) fn let_go(&mut self) {
         self.input = MoveInput::default();
@@ -318,6 +321,8 @@ impl<A: AudioOut> Session<A> {
                 MenuKeys::Lockpicking
             } else if ui.book_open() && !ui.message_open() {
                 MenuKeys::Book
+            } else if ui.open_item_menu() == Some(ItemMenuKind::Favorites) && !ui.message_open() {
+                MenuKeys::Favorites
             } else {
                 MenuKeys::Plain
             });
@@ -382,6 +387,9 @@ impl<A: AudioOut> Session<A> {
             KeyAction::Sneak => self.acts.push(Act::Sneak),
             KeyAction::Inventory => self.inventory_request = true,
             KeyAction::Magic => self.magic_request = true,
+            KeyAction::Favorites => self.favorites_request = true,
+            KeyAction::Wait => self.wait_request = true,
+            KeyAction::Hotkey(n) => self.hotkey_requests.push(n),
             KeyAction::Skills => self.skills_request = true,
             KeyAction::Tween => self.tween_request = true,
             KeyAction::Ready => self.acts.push(Act::Ready),
@@ -389,6 +397,9 @@ impl<A: AudioOut> Session<A> {
             KeyAction::TogglePov => self.acts.push(Act::View),
             KeyAction::AutoMove => self.auto_move = !self.auto_move,
             KeyAction::Steer => self.auto_move = false,
+            KeyAction::Journal => {
+                self.open_journal(JournalPage::Quests);
+            }
             KeyAction::Pause => self.pause(),
             KeyAction::Menu { key, down } => {
                 if let Some(ui) = self.ui.as_mut() {
@@ -398,20 +409,25 @@ impl<A: AudioOut> Session<A> {
         }
     }
 
-    /// The pause key. There is no pause menu yet: it asks, and pressed
-    /// again soon it quits.
+    /// The pause key: the journal's system page, which can quit. Where
+    /// there is none (`--no-ui`, a movie that does not load) the key asks,
+    /// and pressed again soon it quits.
     fn pause(&mut self) {
+        if self.open_journal(JournalPage::System) {
+            return;
+        }
+        // With menus, a door or a load under way only makes the journal
+        // wait: pressing again must not quit the game unsaved.
+        if self.ui.is_some() && (self.travel.is_waiting() || self.saves.flow.is_loading()) {
+            return;
+        }
         let now = self.anim_clock;
         if self.pause_asked.is_some_and(|at| now - at <= QUIT_AGAIN) {
             self.quit = true;
             return;
         }
         self.pause_asked = Some(now);
-        const ASK: &str = "Press Esc again to quit";
-        match self.ui.as_mut() {
-            Some(ui) => ui.notify(ASK),
-            None => eprintln!("notification: {ASK}"),
-        }
+        self.notify("Press Esc again to quit");
     }
 
     /// Moves the camera: the walking player through the collision world,

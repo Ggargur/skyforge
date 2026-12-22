@@ -230,10 +230,11 @@ fn equip(h: Hands) -> [Cmd; 4] {
     ]
 }
 
-/// What the graph's land states go back by: their conditions read
-/// `bAttached` (the weapon in the hand, which the engine sets) and
-/// `currentDefaultState` (10 with a weapon readied, 11 with magic), as the
-/// actors' draw sets them ([`crate::combat`]).
+/// What the graph goes back to its stance by (after a landing, a stagger
+/// and the like): its conditions read `bAttached` (the weapon in the hand,
+/// which the engine sets) and `currentDefaultState` (10 with a weapon
+/// readied, 11 with magic). The equip clears them, so an actor's are set
+/// again for as long as its weapon is out ([`crate::combat`]).
 fn drawn_state(drawn: Option<Hands>) -> [Cmd; 2] {
     let state = drawn.map_or(0.0, |h| {
         if h.right == HAND_MAGIC || h.left == HAND_MAGIC {
@@ -246,6 +247,16 @@ fn drawn_state(drawn: Option<Hands>) -> [Cmd; 2] {
         Cmd::Var("bAttached", f32::from(u8::from(drawn.is_some()))),
         Cmd::Var("currentDefaultState", state),
     ]
+}
+
+/// Tells an actor's graph what it has in hand (`drawn`: a weapon out),
+/// see [`drawn_state`].
+pub(crate) fn hold_weapon(a: &mut Animator, drawn: Option<Hands>) {
+    for c in drawn_state(drawn) {
+        if let Cmd::Var(name, value) = c {
+            a.set_variable(name, value);
+        }
+    }
 }
 
 /// The graph's events and variables for `act` from `stance`.
@@ -327,10 +338,6 @@ pub struct PlayerGraph {
     jump: Option<Jumping>,
     landing: Option<Landing>,
     last_feet: Option<Vec3>,
-    /// The attack or bash event sent since the last update.
-    attack: Option<&'static str>,
-    /// The last update did not take it.
-    refused: bool,
 }
 
 impl PlayerGraph {
@@ -345,8 +352,6 @@ impl PlayerGraph {
             jump: None,
             landing: None,
             last_feet: None,
-            attack: None,
-            refused: false,
         }
     }
 
@@ -369,11 +374,6 @@ impl PlayerGraph {
             self.landing = None;
         }
         for c in act_commands(act, &self.stance) {
-            if matches!(act, PlayerAct::Attack { .. } | PlayerAct::Bash)
-                && let Cmd::Event(e) = c
-            {
-                self.attack = Some(e);
-            }
             self.apply(c);
         }
     }
@@ -479,7 +479,6 @@ impl PlayerGraph {
             self.apply(Cmd::Event("SprintStop"));
         }
         self.animator.update(f.feet, f.yaw, f.speed, f.pose, dt);
-        self.refused = self.attack.take().is_some_and(|e| !self.animator.took(e));
         if let Some(l) = &mut self.landing
             && l.unsent.is_some_and(|e| self.animator.took(e))
         {
@@ -512,9 +511,9 @@ impl PlayerGraph {
     }
 
     /// Whether the graph did not take the attack or bash it was told
-    /// before its last update.
+    /// before its last update ([`Animator::attack_refused`]).
     pub fn attack_refused(&self) -> bool {
-        self.refused
+        self.animator.attack_refused()
     }
 
     /// The speeds the attack clips play at ([`Combat::swing_speeds`]).

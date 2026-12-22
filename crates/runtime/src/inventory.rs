@@ -463,6 +463,10 @@ impl State {
         if inv.items.is_empty() {
             all.by_holder.remove(&holder);
         }
+        if left == 0 && holder == self.player {
+            self.forget_favorite(form);
+        }
+        let all = &mut self.inventories;
         if taken > 0 {
             all.revision = next_revision();
             if unequipped {

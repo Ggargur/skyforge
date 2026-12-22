@@ -164,6 +164,7 @@ fn the_default_keys_are_the_games() {
         (KeyCode::KeyP, KeyAction::Magic),
         (KeyCode::Slash, KeyAction::Skills),
         (KeyCode::Escape, KeyAction::Pause),
+        (KeyCode::KeyJ, KeyAction::Journal),
         (KeyCode::F1, KeyAction::ToggleFly),
         (KeyCode::F2, KeyAction::ToggleTorch),
         (KeyCode::F3, KeyAction::NextWeapon),
@@ -171,20 +172,15 @@ fn the_default_keys_are_the_games() {
         (KeyCode::F6, KeyAction::PowerAttack),
         (KeyCode::F7, KeyAction::DualAttack { power: false }),
         (KeyCode::F8, KeyAction::DualAttack { power: true }),
+        (KeyCode::KeyQ, KeyAction::Favorites),
+        (KeyCode::KeyT, KeyAction::Wait),
+        (KeyCode::Digit1, KeyAction::Hotkey(0)),
+        (KeyCode::Numpad8, KeyAction::Hotkey(7)),
     ] {
         assert_eq!(press(code), action, "{code:?}");
     }
-    // Their menus are not there yet.
-    for code in [
-        KeyCode::KeyJ,
-        KeyCode::KeyM,
-        KeyCode::KeyT,
-        KeyCode::KeyQ,
-        KeyCode::Digit1,
-        KeyCode::Numpad8,
-    ] {
-        assert_eq!(press(code), KeyAction::None, "{code:?}");
-    }
+    // The map's menu is not there yet.
+    assert_eq!(press(KeyCode::KeyM), KeyAction::None);
 }
 
 #[test]

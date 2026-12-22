@@ -9,12 +9,21 @@ Skyforge has its own save format. It does not read or write the original's
 |---|---|
 | Quicksave | F5 |
 | Quickload | F9 |
+| Save, load, delete | The journal's system page (Esc) |
 | Autosave | Happens when you go through a load door. `--no-autosave` turns it off |
 
-Saves go to `--save-dir` (default `saves`).
+Saves go to `--save-dir` (default `saves`). A new save made in the journal
+is `save-<n>.skysave`; its list shows every `.skysave` there, the newest
+first (at most 1000), and a file whose header cannot be read is listed as
+damaged. Damage further in is found on loading, which is then refused.
+Saving over the autosave's or the quicksave's row makes a new file, so the
+next door or F5 does not write over it.
 
-When the player dies, the newer of the quicksave and the autosave loads after
-`fPlayerDeathReloadTime` (5 seconds). There is no saving while dead.
+When the player dies, the newest save that can be read (quicksave, autosave or
+one made in the journal) loads after `fPlayerDeathReloadTime` (5 seconds). If it
+turns out not to load (a damaged body, say), the next older one is tried. When
+none loads, or a quickload fails, the HUD says why. There is no saving while
+dead.
 
 ## What is saved
 
@@ -30,7 +39,9 @@ dropped and reported.
 
 **The game state** (`sky-runtime`):
 
-- quests, stages, objectives and aliases;
+- quests, stages, objectives and aliases, whether each is tracked, and the
+  log entries reached, in order (at most 256 a quest, appended to the
+  quest's record; a save without them shows the highest stage's text);
 - globals and game time;
 - changed and created references: position, cell, flags, open state,
   lock state and level;
@@ -236,8 +247,9 @@ across spaces if needed.
 - Who is thrown down by a push ([Magic](magic.md#ragdoll-pushes)):
   a save is made with them standing where their ragdoll lies (their
   ragdoll is left out), and they are up after a load.
-- The menus, the conversation, an arrest under way and the favourites: a
-  load closes them.
+- The menus, the conversation and an arrest under way: a load closes them.
+  (The favourites and their hotkeys are saved, `FAVS`; the map markers play
+  or scripts changed, `MARK`.)
 - How old an AI memory is. A memory not taken yet (an actor of the save the
   AI has not added since the load, or one removed before it resumed) is kept
   until that actor is added again, however late, at most 16384 of them. The

@@ -350,6 +350,9 @@ impl Queries for StateQueries<'_> {
     fn is_disabled(&mut self, reference: GlobalFormId) -> bool {
         self.st.is_disabled(reference)
     }
+    fn map_marker_visible(&mut self, reference: GlobalFormId) -> f32 {
+        self.st.map_marker_visible(reference)
+    }
     fn is_dead(&mut self, actor: GlobalFormId) -> bool {
         self.st.is_dead(actor).unwrap_or(false)
     }
@@ -485,6 +488,9 @@ impl Queries for StateQueries<'_> {
     }
     fn worn_has_keyword(&mut self, actor: GlobalFormId, keyword: GlobalFormId) -> bool {
         self.st.worn_has_keyword(actor, keyword)
+    }
+    fn worn_apparel_keyword_count(&mut self, actor: GlobalFormId, keyword: GlobalFormId) -> u32 {
+        self.st.worn_apparel_keyword_count(actor, keyword)
     }
     fn has_magic_effect(&mut self, actor: GlobalFormId, effect: GlobalFormId) -> bool {
         self.st.has_magic_effect(actor, effect)
@@ -746,9 +752,13 @@ impl State {
         false
     }
 
-    /// Where a reference is: its editor location, as nothing moves between
-    /// locations yet; None for the player.
+    /// Where a reference is: the player, the location of the cell the host
+    /// says it is in; others, their editor location, as nothing moves them
+    /// between locations yet.
     pub fn current_location(&mut self, reference: GlobalFormId) -> Option<GlobalFormId> {
+        if reference == self.player {
+            return self.world.cell_location(self.player_cell?);
+        }
         self.reference(reference)?.editor_location
     }
 

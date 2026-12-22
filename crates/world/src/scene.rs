@@ -16,7 +16,7 @@ use crate::error::{Error, Result};
 use crate::index::{IdMap, Loc, World};
 
 /// Record header flag: the record is deleted.
-const FLAG_DELETED: u32 = 0x0000_0020;
+pub(crate) const FLAG_DELETED: u32 = 0x0000_0020;
 /// Record header flag: the reference starts disabled.
 const FLAG_INITIALLY_DISABLED: u32 = 0x0000_0800;
 /// Record header flag: persistent reference.
@@ -615,8 +615,10 @@ impl World<'_> {
             starts_dead: record_flags & FLAG_STARTS_DEAD != 0,
             ..self.ref_flags(scene, reference, base_id, plugin, record_flags, placed)
         };
+        let level = self.look_level(reference);
         match self.actor_appearance(base_id, reference) {
             Ok(a) => scene.actors.push(ActorInstance {
+                level,
                 reference,
                 base: base_id,
                 appearance: Arc::new(a),

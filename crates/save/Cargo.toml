@@ -17,6 +17,7 @@ lz4_flex = { workspace = true }
 thiserror = { workspace = true }
 
 [dev-dependencies]
+cpu-time = { workspace = true }
 sky-records = { path = "../records" }
 sky-esp = { path = "../esp", features = ["testutil"] }
 sky-papyrus = { path = "../papyrus", features = ["testutil"] }

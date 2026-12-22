@@ -265,6 +265,17 @@ impl Runtime {
         for (quest, stage) in d.stages {
             self.stage_set(quest, stage);
         }
+        // The race's and the quests' abilities are on the player from the
+        // start, not from the first look at the magic menu. What applying
+        // them tells the scripts goes to the VM here, so that a save made
+        // at once has it.
+        {
+            let mut st = lock(&self.shared);
+            st.warm_magic();
+            let player = st.player;
+            st.ensure_abilities(player);
+        }
+        self.apply_commands();
         let mut st = lock(&self.shared);
         // Build the lazy indexes now, on the caller's startup thread, so no
         // frame of the game loop pays for them.
@@ -335,13 +346,35 @@ impl Runtime {
         if deleted || !lock(&self.shared).loaded_refs.insert(id) {
             return LoadedRef::default();
         }
-        lock(&self.shared).paused.remove(&form_handle(id));
+        {
+            let mut st = lock(&self.shared);
+            st.paused.remove(&form_handle(id));
+            // An actor loaded near the player is who it is from now on,
+            // and its zone is entered (see [`sky_world::leveling`]).
+            st.attach_leveling();
+            if st.level_hold_attached() && st.is_actor(id) {
+                st.world.reference_level(id);
+            }
+        }
         let newly_attached = self.attach_form(id);
         let mut handlers = self.send_events(id, &["OnCellAttach"]);
         handlers += self.sync_3d(id);
         LoadedRef {
             newly_attached,
             handlers,
+        }
+    }
+
+    /// The host is about to show actor `id` with the body its cell was
+    /// assembled with, picked at `level`: that is who it is from now on
+    /// (see [`sky_world::leveling`]). Does nothing for a level already
+    /// kept. Called when the cell is loaded, before anything reads the
+    /// actor; [`Runtime::reference_loaded`] then fixes its zone.
+    pub fn actor_drawn_at(&self, id: GlobalFormId, level: u16) {
+        let mut st = lock(&self.shared);
+        st.attach_leveling();
+        if st.level_hold_attached() && st.is_actor(id) {
+            st.world.keep_level_at(id, level);
         }
     }
 
@@ -702,7 +735,8 @@ impl Runtime {
 
     /// A stage was set: the first log entry whose conditions pass gives
     /// the complete/fail flags and the fragment that runs. A stage without
-    /// log entries runs the fragment of entry 0.
+    /// log entries runs the fragment of entry 0. The journal's log may
+    /// keep a later entry (the one with the text).
     fn stage_set(&mut self, quest: GlobalFormId, stage: u16) {
         let (fragment, stop) = {
             let mut st = lock(&self.shared);
@@ -722,6 +756,28 @@ impl Runtime {
                 let q = st.quest_state(quest);
                 q.completed |= e.completes_quest();
                 q.failed |= e.fails_quest();
+            }
+            // The journal's log takes the entry chosen if it has a text,
+            // else the first passing one after it that has: some stages
+            // open with a bare entry and keep the texts in conditional
+            // ones ("Before the Storm").
+            let logged = entry.filter(|&i| i < sd.log_entries.len()).map(|i| {
+                if sd.log_entries[i].has_text {
+                    return i;
+                }
+                let player = st.player;
+                (i + 1..sd.log_entries.len())
+                    .find(|&j| {
+                        let e = &sd.log_entries[j];
+                        e.has_text
+                            && st.evaluate(quest, &e.conditions, Some(player), Some(&self.vm))
+                    })
+                    .unwrap_or(i)
+            });
+            if let Some(i) = logged
+                && let Ok(i) = u16::try_from(i)
+            {
+                st.quest_state(quest).log_entry(stage, i);
             }
             let fragment = entry.and_then(|i| {
                 def.fragments
@@ -829,6 +885,7 @@ impl Runtime {
                     // Its updates and animation events stop with it.
                     let h = effect_handle(id);
                     st.timers.retain(|t| t.handle != h);
+                    st.forms.registrations.retain(|r| r.0 != h);
                     st.anim.drop_owner(h);
                 }
             }
@@ -838,6 +895,7 @@ impl Runtime {
                     st.magic.objects.remove(&id);
                     let h = effect_handle(id);
                     st.timers.retain(|t| t.handle != h);
+                    st.forms.registrations.retain(|r| r.0 != h);
                     st.anim.drop_owner(h);
                     drops.push(h);
                 }
@@ -921,6 +979,12 @@ impl Runtime {
             }
         }
         total
+    }
+
+    /// Whether a menu that pauses the game is up, as last told to
+    /// [`Runtime::advance_time`].
+    pub fn menu_mode(&self) -> bool {
+        self.vm.menu_mode()
     }
 
     /// Advance the clocks latent waits count on (see [`Vm::advance_time`]).
@@ -1028,6 +1092,12 @@ impl Runtime {
             r.position = position;
             r.angle = angle;
         }
+    }
+
+    /// The cell the player is in, told by the host every frame
+    /// (`GetCurrentLocation` of the player).
+    pub fn set_player_cell(&mut self, cell: Option<GlobalFormId>) {
+        lock(&self.shared).player_cell = cell;
     }
 
     /// Sets a global variable (the host keeps `GameHour` and friends up to
@@ -1247,7 +1317,7 @@ impl Runtime {
     pub fn actor_value_max(&self, id: GlobalFormId, name: &str) -> Option<f32> {
         let mut st = lock(&self.shared);
         let n = crate::actor_values::canonical(name);
-        Some(st.actor_values(id)?.state(&n).maximum())
+        Some(st.peek_values(id)?.state(&n).maximum())
     }
 
     /// `GetActorValuePercentage`.
@@ -1277,7 +1347,7 @@ impl Runtime {
 
     /// The actor values of `id`, copied (for saving or inspection).
     pub fn actor_values(&self, id: GlobalFormId) -> Option<crate::actor_values::ActorValues> {
-        lock(&self.shared).actor_values(id).cloned()
+        lock(&self.shared).peek_values(id).cloned()
     }
 
     /// Takes `amount` of health from `id`, dealt by `attacker` (the
@@ -1469,6 +1539,10 @@ impl Runtime {
 
     pub fn equip_shout(&mut self, actor: GlobalFormId, shout: GlobalFormId) -> bool {
         lock(&self.shared).equip_shout(actor, shout)
+    }
+
+    pub fn unequip_shout(&mut self, actor: GlobalFormId, shout: GlobalFormId) -> bool {
+        lock(&self.shared).unequip_shout(actor, shout)
     }
 
     pub fn equipped_shout(&self, actor: GlobalFormId) -> Option<GlobalFormId> {
@@ -1730,6 +1804,13 @@ impl Runtime {
         lock(&self.shared).trespass_in(cell, door)
     }
 
+    /// Engine-side `MusicType.Add` (a discovery's music).
+    pub fn add_music(&mut self, music: GlobalFormId) {
+        lock(&self.shared)
+            .sounds
+            .push(crate::SoundRequest::MusicAdd(music));
+    }
+
     /// Shows the player a line (as `Debug.Notification`).
     pub fn notify(&mut self, text: String) {
         lock(&self.shared).push_message(crate::state::Message::Notification(text))
@@ -1923,9 +2004,20 @@ impl Runtime {
         lock(&self.shared).is_bleeding_out(id)
     }
 
-    /// The race of an actor (its base's `RNAM`), the player included.
+    /// The race of an actor (the `RNAM` of its base, or of the template
+    /// that gives its traits), the player included.
     pub fn actor_race(&self, actor: GlobalFormId) -> Option<GlobalFormId> {
         lock(&self.shared).actor_race(actor)
+    }
+
+    /// Whether `actor` is female (its traits' `ACBS` flag).
+    pub fn actor_is_female(&self, actor: GlobalFormId) -> Option<bool> {
+        lock(&self.shared).actor_is_female(actor)
+    }
+
+    /// The voice type `actor` speaks with.
+    pub fn voice_type(&self, actor: GlobalFormId) -> Option<GlobalFormId> {
+        lock(&self.shared).voice_type(actor)
     }
 
     /// Whether an actor bleeds (its base lacks `ACBS` "doesn't bleed").
@@ -2257,6 +2349,31 @@ impl Runtime {
     /// The location filling location alias `alias` of `quest`.
     pub fn alias_location(&self, quest: GlobalFormId, alias: u32) -> Option<GlobalFormId> {
         self.alias_ref(quest, alias)
+    }
+
+    /// Every quest the player has a history with: running, completed or
+    /// failed, by FormID.
+    pub fn journal_quests(&self) -> Vec<(GlobalFormId, QuestStatus)> {
+        let st = lock(&self.shared);
+        let mut v: Vec<_> = st
+            .quests
+            .iter()
+            .filter(|(_, s)| s.running || s.completed || s.failed)
+            .map(|(&id, s)| (id, QuestStatus::from(s)))
+            .collect();
+        v.sort_unstable_by_key(|(id, _)| *id);
+        v
+    }
+
+    /// Tracks `quest` or stops tracking it (`SetActive`); only a running
+    /// quest can be tracked. Whether it is now.
+    pub fn set_quest_active(&mut self, quest: GlobalFormId, active: bool) -> bool {
+        let mut st = lock(&self.shared);
+        if st.quest_def(quest).is_none() {
+            return false;
+        }
+        st.set_quest_active(quest, active);
+        st.quest_state(quest).active
     }
 
     /// Quests currently running.

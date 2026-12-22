@@ -623,6 +623,36 @@ enum Job {
     },
 }
 
+/// See [`ScriptHost::sync_clock`].
+fn advance_clock(
+    rt: &mut Runtime,
+    c: &mut ClockSync,
+    clock: &SkyClock,
+    dt: Duration,
+    menu_mode: bool,
+) {
+    let game = clock.game_seconds;
+    let delta_hours = match c.last_game_seconds {
+        Some(prev) => ((game - prev) / 3600.0).max(0.0),
+        None => {
+            c.start_hour = clock.hour;
+            0.0
+        }
+    };
+    c.last_game_seconds = Some(game);
+    c.elapsed_hours += delta_hours;
+    rt.advance_time(dt, menu_mode, delta_hours);
+    let plugin = rt.player().plugin_index();
+    let days = (f64::from(c.start_hour) + c.elapsed_hours) / 24.0;
+    for (local, value) in [
+        (GAME_HOUR, clock.hour),
+        (GAME_DAYS_PASSED, days as f32),
+        (TIME_SCALE, clock.time_scale),
+    ] {
+        rt.set_global(GlobalFormId::new(plugin, local), value);
+    }
+}
+
 /// Game time already given to the runtime.
 #[derive(Default)]
 struct ClockSync {
@@ -640,6 +670,8 @@ pub struct ScriptHost {
     clock: ClockSync,
     stats: HostStats,
     times: VecDeque<Duration>,
+    /// [`ScriptHost::set_menu_mode`].
+    menu_mode: bool,
     /// What scripts changed in the last frame ([`ScriptHost::script_changes`]).
     script_changes: Vec<GlobalFormId>,
 }
@@ -656,6 +688,7 @@ impl ScriptHost {
             clock: ClockSync::default(),
             stats: HostStats::default(),
             times: VecDeque::new(),
+            menu_mode: false,
             script_changes: Vec::new(),
         }
     }
@@ -909,6 +942,7 @@ impl ScriptHost {
         }
         self.stats.cells_loaded += 1;
         let mut ids = Vec::with_capacity(refs.len());
+        let mut drawn = Vec::new();
         for r in refs {
             let id = r.id;
             // A visitor stays where it visits.
@@ -932,10 +966,16 @@ impl ScriptHost {
             if self.table.hold_actors && r.draw.as_ref().is_some_and(|d| is_actor_draw(id, d)) {
                 self.table.held.insert(id, Duration::ZERO);
             }
+            drawn.extend(r.level.map(|level| (id, level)));
             self.table.entries.insert(id, Entry::new(cell, r));
             ids.push(id);
         }
         if let Some(rt) = self.runtime.as_ref() {
+            // At once, not when the reference's job comes: the AI reads
+            // the actors of a cell as soon as it is in.
+            for (id, level) in drawn {
+                rt.actor_drawn_at(id, level);
+            }
             // Shown at once as the runtime says; the events follow.
             for &id in &ids {
                 if self.table.entries.get(&id).is_some_and(Entry::visual) {
@@ -1203,6 +1243,12 @@ impl ScriptHost {
         }
     }
 
+    /// Whether a menu that pauses the game is up: `Utility.Wait`, the
+    /// update registrations, scenes, held actors and doors stop.
+    pub fn set_menu_mode(&mut self, on: bool) {
+        self.menu_mode = on;
+    }
+
     /// The lights of the shown references, when they changed since the
     /// last call.
     pub fn take_lights(&mut self) -> Option<Vec<PointLight>> {
@@ -1226,12 +1272,18 @@ impl ScriptHost {
             }
             self.apply_changes();
         }
+        // What moves in the world stands still in a menu.
+        let world_dt = if self.menu_mode {
+            Duration::ZERO
+        } else {
+            input.dt
+        };
         // The AI places held actors once scripts run: until then they wait.
         if self.is_running() {
-            self.age_held(input.dt);
+            self.age_held(world_dt);
         }
         self.table.flush(scene);
-        self.table.step_doors(scene, input.dt.as_secs_f32());
+        self.table.step_doors(scene, world_dt.as_secs_f32());
         report.jobs_pending = self.jobs.len();
         report.elapsed = t0.elapsed();
         self.stats.frames += 1;
@@ -1250,26 +1302,15 @@ impl ScriptHost {
         };
         let heading = std::f32::consts::FRAC_PI_2 - input.yaw;
         rt.set_player_placement(input.player.to_array(), [0.0, 0.0, heading]);
-        let c = &mut self.clock;
-        let game = input.clock.game_seconds;
-        let delta_hours = match c.last_game_seconds {
-            Some(prev) => ((game - prev) / 3600.0).max(0.0),
-            None => {
-                c.start_hour = input.clock.hour;
-                0.0
-            }
-        };
-        c.last_game_seconds = Some(game);
-        c.elapsed_hours += delta_hours;
-        rt.advance_time(input.dt, false, delta_hours);
-        let plugin = rt.player().plugin_index();
-        let days = (f64::from(c.start_hour) + c.elapsed_hours) / 24.0;
-        for (local, value) in [
-            (GAME_HOUR, input.clock.hour),
-            (GAME_DAYS_PASSED, days as f32),
-            (TIME_SCALE, input.clock.time_scale),
-        ] {
-            rt.set_global(GlobalFormId::new(plugin, local), value);
+        advance_clock(rt, &mut self.clock, &input.clock, input.dt, self.menu_mode);
+    }
+
+    /// Gives the runtime the game time of `clock` that it has not had yet,
+    /// at once (waiting, sleeping): its clocks, its cells' timers and the
+    /// globals `GameHour`, `GameDaysPassed` and `TimeScale`.
+    pub fn sync_clock(&mut self, clock: &SkyClock) {
+        if let Some(rt) = self.runtime.as_mut() {
+            advance_clock(rt, &mut self.clock, clock, Duration::ZERO, true);
         }
     }
 
@@ -1711,6 +1752,7 @@ mod tests {
             base: None,
             teleport: None,
             door: false,
+            level: None,
         }
     }
 

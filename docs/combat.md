@@ -188,6 +188,56 @@ counts against what comes from the front. A bash staggers, reaches
 `fCombatBashReach` (141 units), is not blocked and lands on its clip's
 `HitFrame` (or 0.3 s in), at a speed the weapon's does not change.
 
+An NPC's swing follows the player's rules (#305):
+
+- An attack or bash its graph has the event for and does not take is no swing:
+  no hit, and its stamina is given back. After two such in a row the next ones
+  run on time-outs until the graph takes one again.
+- One no graph plays (a creature whose graph has none of its race's attacks,
+  or one refused as above) is timed out: it hits after 1.5 s and ends after
+  3.0 s at the weapon's speed. Without a graph: 0.4 s and 1.0 s.
+  TODO(unverified): all these times.
+- The graph picks the stance a stagger or a shout ends in by `bAttached` (the
+  weapon in the hand) and `currentDefaultState` (10 weapon, 11 magic; NPCs
+  are only ever told 10, their hand types not covering spells and torches,
+  #329). The
+  equip clears `bAttached` and the engine sets it, so a drawn actor's graph is
+  told both until it puts the weapon away. Without it the graph went back to
+  the unarmed standing state, which takes no `attackStart`. TODO(unverified):
+  when the engine sets them.
+- An equip the graph does not take (getting up from a ragdoll or a seat) is
+  asked again, and its time starts once the actor is up.
+- A shout broken off (its foe gone) ends with `shoutStop`: a graph left
+  inhaling takes no attack.
+
+A creature picks its attack among those of its race that its graph takes
+from the state it is in: a race lists the attacks of every weapon (a draugr's
+greatsword swings among them), and the graph hears only its own.
+
+#### After a stagger
+
+The human graphs go back to the readied weapon by themselves. The draugr,
+skeleton, falmer, Dwarven sphere and centurion, troll and spriggan graphs
+end a stagger in their unarmed state, which takes no attack, and offer a
+way back by event (#315):
+
+- The draugr, skeleton and falmer stagger states take `weapForceEquip` into
+  the equip state, inside an initiate window that the data gives as the
+  stagger clip's `initWinBegin` to `staggerStop`. It is sent on
+  `initWinBegin`.
+- The sphere and centurion take `weapForceEquip`, and the troll and spriggan
+  `weapEquip`, from the unarmed state itself. It is sent once the graph has
+  raised `staggerStop`, only if the state takes no attack.
+
+An attack here is any of the race's, or, with a bow or crossbow in hand, the
+start of a shot (`bowAttackStart`, `crossbowAttackStart`): an archer's graph
+takes none of the race's attacks then.
+
+The fighter stays staggered until its graph ends the stagger (at most 4 s),
+then waits for the weapon to be out before it swings (at most 6 s; a
+two-handed draw takes about 4 s). TODO(unverified): when the original engine
+sends these events, and both limits.
+
 ### The player's swing
 
 `sky_game::combat::swing` holds it.
@@ -579,8 +629,8 @@ corpse lies as it fell, whatever pose it died in or blow it took.
 
 The player is not essential: at 0 health it dies. It can no longer move, act
 or save, the actors fighting it stop, and after `fPlayerDeathReloadTime` (5 s)
-the newer of the quicksave and the autosave loads. Without a save the player
-stays dead. A dead player cannot activate anything, and a conversation it was
+the newest save that can be read loads: damaged
+ones are passed over for older ones. Without one the player stays dead. A dead player cannot activate anything, and a conversation it was
 in ends.
 
 A load ends the conversation, the player's block and draw, and the

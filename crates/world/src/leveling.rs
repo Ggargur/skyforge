@@ -9,9 +9,15 @@
 //!
 //! An `ECZN` has a minimum and a maximum level (0: none) and flags
 //! (`DATA`: owner, location, rank, minimum, flags, maximum). Its level is
-//! set the first time something in it is leveled: the player's level,
-//! at least the minimum (unless "Match PC below minimum level" is set
-//! and the player is below it) and at most the maximum. Then it stays.
+//! set when the player enters it (a cell in it is shown,
+//! [`World::cell_shown`], or a reference in it is loaded,
+//! [`World::reference_level`]): the player's level, at least the minimum
+//! (unless "Match PC below minimum level" is set and the player is below
+//! it) and at most the maximum. Then it stays. The Creation Kit wiki
+//! "Encounter Zone": the zone's level is locked at the first visit (read
+//! as a web search's summary only; the wiki and UESP "Skyrim:Leveled
+//! Lists" refused a direct read). TODO(unverified): the exterior cells
+//! around the player count as entered, as they are loaded.
 //!
 //! A reference is in the zone its `XEZN` names, else its cell's `XEZN`,
 //! else the zone of its cell's location (`XLCN`) or of the nearest
@@ -22,10 +28,31 @@
 //!
 //! A leveled reference (a leveled actor, an NPC that scales with the
 //! player, its leveled outfit and inventory) is made at the level of
-//! its zone, or the player's level outside any, the first time it is
-//! asked for; that level is kept for it, so it looks and fights the same
-//! after the player levels up, as the game keeps a leveled actor until
-//! its cell resets.
+//! its zone, or the player's level outside any. Two things ask:
+//!
+//! * A **look** ([`World::look_level`]: a condition, an alias search, a
+//!   name, the appearance of a cell being assembled) keeps nothing and
+//!   fixes no zone. It is a function of the kept levels and the player's
+//!   level, so it is the same all session while they are, and agrees with
+//!   what is decided later at the same levels. When the player has
+//!   levelled up in between, the decision may pick another entry of a
+//!   leveled list: an actor an alias chose by its race may then be of
+//!   another. TODO(unverified): whether the original keeps a pick from
+//!   an alias search.
+//! * A **decision** keeps the level for the reference, so it looks and
+//!   fights the same after the player levels up, as the game keeps a
+//!   leveled actor until its cell resets. A reference loaded near the
+//!   player ([`World::reference_level`]) fixes its zone as well; one a
+//!   script gives items or values while it is far
+//!   ([`World::keep_level`]) does not.
+//!   TODO(unverified): the original's moment for an actor a script
+//!   changes while it is not loaded.
+//!
+//! A cell may be assembled before the player enters it (a load door's
+//! destination is prefetched), and the player may level up in between.
+//! The actor shown is the one drawn: it keeps the level its body was
+//! picked at ([`World::keep_level_at`]), while its zone, not entered
+//! until then, is fixed at the level of the entry.
 //!
 //! A reference with a level modifier (`XLCM`: Easy, Medium, Hard, Very
 //! Hard or None; UESP "Mod File Format/REFR") is made at that level times
@@ -269,6 +296,15 @@ pub struct LevelLocks {
     pub references: BTreeMap<GlobalFormId, u16>,
 }
 
+/// Where a reference stands, as far as its level goes: what its record
+/// and cell say, the same for the whole load order.
+#[derive(Debug, Clone, Copy)]
+struct LevelPlace {
+    /// The zone and its `ECZN` (None: it names no zone record).
+    zone: Option<(GlobalFormId, Option<Zone>)>,
+    level_mod: Option<LevelMod>,
+}
+
 /// The player's level and the kept levels, shared by everything that
 /// levels (see the module docs).
 #[derive(Debug)]
@@ -281,6 +317,9 @@ pub struct Leveling {
     clock: AtomicU64,
     /// Location to its zone, built on first use.
     by_location: std::sync::OnceLock<HashMap<GlobalFormId, GlobalFormId>>,
+    /// Each reference's place, read on first use (record data, so a load
+    /// or a new game leaves it right).
+    places: Mutex<HashMap<GlobalFormId, LevelPlace>>,
 }
 
 impl Default for Leveling {
@@ -292,6 +331,7 @@ impl Default for Leveling {
             settings: Mutex::new(LevelSettings::default()),
             clock: AtomicU64::new(0),
             by_location: std::sync::OnceLock::new(),
+            places: Mutex::default(),
         }
     }
 }
@@ -445,6 +485,11 @@ impl World<'_> {
         })
     }
 
+    /// The location (`XLCN`) of `cell`.
+    pub fn cell_location(&self, cell: GlobalFormId) -> Option<GlobalFormId> {
+        self.form_field(cell, b"XLCN")
+    }
+
     /// The encounter zone of `cell`: its own `XEZN`, else its location's
     /// or the nearest parent location's (see the module docs).
     pub fn cell_zone(&self, cell: GlobalFormId) -> Option<GlobalFormId> {
@@ -484,17 +529,87 @@ impl World<'_> {
         .flatten()
     }
 
-    /// The level of encounter zone `zone`: kept, or set now from the
-    /// player's level.
-    pub fn zone_level(&self, zone: GlobalFormId) -> u16 {
+    /// The level of encounter zone `zone`: kept, or what it would be set
+    /// to now. Keeps nothing.
+    pub fn zone_look(&self, zone: GlobalFormId) -> u16 {
+        self.zone_look_of(zone, || self.zone(zone))
+    }
+
+    /// [`World::zone_look`] with the zone's record from `record`, asked
+    /// for only when no level is kept.
+    fn zone_look_of(&self, zone: GlobalFormId, record: impl FnOnce() -> Option<Zone>) -> u16 {
         if let Some(&l) = self.leveling.lock().zones.get(&zone) {
             return l;
         }
         let player = self.leveling.player_level();
-        let level = self.zone(zone).map_or(player, |z| z.level_for(player));
+        record().map_or(player, |z| z.level_for(player))
+    }
+
+    /// The level of encounter zone `zone`, fixed now if it was not: the
+    /// player enters it.
+    pub fn zone_level(&self, zone: GlobalFormId) -> u16 {
+        let level = self.zone_look(zone);
         let mut locks = self.leveling.lock();
         if locks.zones.len() < MAX_LOCKS {
             *locks.zones.entry(zone).or_insert(level)
+        } else {
+            level
+        }
+    }
+
+    /// `reference`'s zone and level modifier, read once.
+    fn level_place(&self, reference: GlobalFormId) -> LevelPlace {
+        let places = || {
+            self.leveling
+                .places
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+        };
+        if let Some(&p) = places().get(&reference) {
+            return p;
+        }
+        let place = LevelPlace {
+            zone: self.reference_zone(reference).map(|z| (z, self.zone(z))),
+            level_mod: self.level_mod(reference),
+        };
+        let mut all = places();
+        if all.len() < MAX_LOCKS {
+            all.insert(reference, place);
+        }
+        place
+    }
+
+    /// The level `reference` is leveled at, as far as anyone can say now:
+    /// kept, or its zone's (the player's outside any). Keeps nothing and
+    /// fixes no zone (see the module docs).
+    pub fn look_level(&self, reference: GlobalFormId) -> u16 {
+        if let Some(l) = self.leveling.kept(reference) {
+            return l;
+        }
+        let place = self.level_place(reference);
+        let level = match place.zone {
+            Some((z, record)) => self.zone_look_of(z, || record),
+            None => self.leveling.player_level(),
+        };
+        match place.level_mod {
+            Some(m) => self.leveling.settings().modified(level, m),
+            None => level,
+        }
+    }
+
+    /// Decides `reference`'s level: what [`World::look_level`] says, kept
+    /// from now on. No zone is fixed.
+    pub fn keep_level(&self, reference: GlobalFormId) -> u16 {
+        self.keep_level_at(reference, self.look_level(reference))
+    }
+
+    /// Decides `reference`'s level as `level`, unless one is kept already:
+    /// the level its body was drawn at, when its cell was assembled ahead
+    /// of the entry. No zone is fixed.
+    pub fn keep_level_at(&self, reference: GlobalFormId, level: u16) -> u16 {
+        let mut locks = self.leveling.lock();
+        if locks.references.len() < MAX_LOCKS {
+            *locks.references.entry(reference).or_insert(level)
         } else {
             level
         }
@@ -504,29 +619,16 @@ impl World<'_> {
     /// kept is dropped first.
     pub fn relevel_reference(&self, reference: GlobalFormId) -> u16 {
         self.leveling.lock().references.remove(&reference);
-        self.reference_level(reference)
+        self.keep_level(reference)
     }
 
-    /// The level `reference` is leveled at: kept, or its zone's (the
-    /// player's outside any), kept from now on.
+    /// `reference` is loaded near the player: its zone is fixed if it was
+    /// not, and its level kept.
     pub fn reference_level(&self, reference: GlobalFormId) -> u16 {
-        if let Some(l) = self.leveling.kept(reference) {
-            return l;
+        if let Some((z, _)) = self.level_place(reference).zone {
+            self.zone_level(z);
         }
-        let level = match self.reference_zone(reference) {
-            Some(z) => self.zone_level(z),
-            None => self.leveling.player_level(),
-        };
-        let level = match self.level_mod(reference) {
-            Some(m) => self.leveling.settings().modified(level, m),
-            None => level,
-        };
-        let mut locks = self.leveling.lock();
-        if locks.references.len() < MAX_LOCKS {
-            *locks.references.entry(reference).or_insert(level)
-        } else {
-            level
-        }
+        self.keep_level(reference)
     }
 }
 
@@ -573,12 +675,18 @@ impl World<'_> {
         }
     }
 
-    /// `cell` is shown to the player: its timer stops.
+    /// `cell` is shown to the player: its timer stops, and its encounter
+    /// zone is fixed if it was not.
     pub fn cell_shown(&self, cell: GlobalFormId) {
-        let mut cells = self.leveling.cell_lock();
-        cells.left.remove(&cell);
-        if cells.shown.len() < MAX_LOCKS {
-            cells.shown.insert(cell);
+        {
+            let mut cells = self.leveling.cell_lock();
+            cells.left.remove(&cell);
+            if cells.shown.len() < MAX_LOCKS {
+                cells.shown.insert(cell);
+            }
+        }
+        if let Some(zone) = self.cell_zone(cell) {
+            self.zone_level(zone);
         }
     }
 

@@ -279,8 +279,9 @@ and its `MGEF`'s, the level cap of calm, fear and frenzy, and resistance.
 
 The same effect of the same item from the same caster replaces the one there.
 An actor that dies loses its effects. Abilities, such as a Nord's frost
-resistance, are on the actor from the first time magic touches it or a script
-asks for its actor values or effects, and come back when it is resurrected.
+resistance, are on the player from the start of a game (and after a load), and
+on any other actor from the first time magic touches it or a script asks for
+its actor values or effects. They come back when it is resurrected.
 
 Conditions are checked again every second. An effect whose conditions no
 longer hold ends, and an ability's effect comes back when they hold again.

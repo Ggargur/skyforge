@@ -62,6 +62,9 @@ fn a_reset_levels_the_actors_anew_and_drops_what_came_of_the_old_level() {
     let mut rt = runtime_on(w.clone());
     rt.set_player_level(15);
     rt.cell_shown(lid(CAVE));
+    for r in CAVE_ACTORS {
+        rt.reference_loaded(lid(r));
+    }
     assert_eq!(rt.actor_spells(lid(CAVE_PLAIN)), [lid(SPELL_MID)]);
     assert_eq!(rt.actor_spells(lid(CAVE_PINNED)), [lid(SPELL_MID)]);
     // The player levels up and leaves; the cave is hostile-free, so it

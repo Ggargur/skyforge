@@ -255,6 +255,31 @@ fn utility_waits_use_the_documented_clocks() {
     assert!(vm.take_result(c).is_some());
 }
 
+#[test]
+fn is_in_menu_mode_follows_the_last_advance() {
+    let utility =
+        Script::new("Utility").func("", "IsInMenuMode", Func::new("Bool").native().global());
+    let s = Script::new("M").func(
+        "",
+        "F",
+        Func::new("Bool")
+            .locals(&[("b", "Bool")])
+            .code("CallStatic Utility IsInMenuMode b\nReturn b")
+            .global(),
+    );
+    let (mut vm, _log) = vm_with(&[utility, s]);
+    let ask = |vm: &mut Vm| {
+        let id = vm.call_static("M", "F", vec![]).expect("call");
+        vm.run_ops(1000);
+        vm.take_result(id)
+    };
+    assert!(matches!(ask(&mut vm), Some(Value::Bool(false))));
+    vm.advance_time(Duration::ZERO, true, 0.0);
+    assert!(matches!(ask(&mut vm), Some(Value::Bool(true))));
+    vm.advance_time(Duration::ZERO, false, 0.0);
+    assert!(matches!(ask(&mut vm), Some(Value::Bool(false))));
+}
+
 fn counter_loop(var: &str) -> Func {
     Func::new("None").code(&format!("IAdd {var} {var} 1\nJmp -1"))
 }
@@ -283,10 +308,10 @@ fn scheduler_is_fair_across_stacks_and_respects_budgets() {
         .unwrap_or(0);
     assert!(a > 20_000 && b > 20_000, "unfair: {a} vs {b}");
     assert!((a - b).abs() <= 1_000, "unfair: {a} vs {b}");
-    let t = std::time::Instant::now();
+    // A frame's update stops at its deadline: with none left, nothing runs.
+    assert_eq!(vm.update(Duration::ZERO).ops, 0);
     let stats = vm.update(Duration::from_millis(20));
     assert!(stats.ops > 0);
-    assert!(t.elapsed() < Duration::from_millis(500));
 }
 
 #[test]

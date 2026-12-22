@@ -241,6 +241,28 @@ impl<A: AudioOut> Session<A> {
         }
     }
 
+    /// `hours` of game time passed at once: a change of weather under way
+    /// is over, and the next one counts them.
+    pub(super) fn pass_weather(&mut self, hours: f32) {
+        let Some(rt) = self.scripts.as_mut().and_then(|s| s.host.runtime_mut()) else {
+            return;
+        };
+        let mut state = rt.weather_state();
+        if state.current.is_none() {
+            return;
+        }
+        let accel = self
+            .weather_view
+            .accel
+            .unwrap_or(sky_world::weather_state::DEFAULT_TRANS_ACCEL);
+        if let Some(sky) = self.sky.as_ref() {
+            state.advance_transition(1e6, sky.trans_delta(), accel);
+        }
+        state.advance_change(hours, &self.weather_view.choices, false);
+        self.weather_view.state = state;
+        rt.set_weather_state(state);
+    }
+
     /// External emittance follows the clock under the climate's timing
     /// (Tamriel's indoors and without a sky).
     pub(super) fn update_emittance(&mut self, scene: &mut dyn SceneSink) {
@@ -289,6 +311,7 @@ impl<A: AudioOut> Session<A> {
             camera: self.view_camera(),
             eye: self.camera.position,
             anim_time: self.anim_clock,
+            menu_time: self.menu_clock,
             lighting,
             clear: self.clear,
             prompt: self.prompt.clone(),

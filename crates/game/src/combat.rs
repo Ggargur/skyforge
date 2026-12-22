@@ -39,8 +39,10 @@
 //! ([`crate::inventory`]): it swings, blocks, bashes, draws and looses.
 //! At 0 health it dies (the `Kill` path), and everyone stops fighting it.
 //!
-//! A swing hits on its clip's `HitFrame` (or after [`SWING_HIT`] without a
-//! graph): the target must be within the weapon's reach (`WEAP` reach ×
+//! A swing hits on its clip's `HitFrame` (or on a time-out, after
+//! [`SWING_HIT`] without a graph; one the graph refuses is dropped, see
+//! [`swing`], unless it keeps refusing): the
+//! target must be within the weapon's reach (`WEAP` reach ×
 //! `fCombatDistance` × the attacker's scale, plus the target's radius) and
 //! inside [`HIT_CONE`] of the attacker's facing.
 //!
@@ -210,6 +212,31 @@ pub const BLOCK_CHANCE: f32 = 0.3;
 pub const BLOCK_TIME: f32 = 1.2;
 /// Seconds a stagger stuns.
 pub const STAGGER_TIME: f32 = 1.2;
+/// A stagger an actor's graph was sent, watched until the actor is back in
+/// a stance it fights from. A human graph gets there on its own
+/// (`bAttached`, `currentDefaultState`); the draugr, skeleton, falmer,
+/// Dwarven automaton, troll and spriggan graphs go to their unarmed one,
+/// which takes no attack, until the weapon is taken out again (#315).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+struct Recovery {
+    /// Set from the first pass after the stagger was sent: what the graph
+    /// raised before it is not about it.
+    watching: bool,
+    /// `weapForceEquip` was sent in the stagger's window, and taken.
+    asked: bool,
+    forced: bool,
+    /// The graph raised `staggerStop`.
+    ended: bool,
+    /// The weapon is coming out again ([`Phase::Drawing`]).
+    equipping: bool,
+}
+
+/// A staggered actor whose graph has not ended the stagger is waited for
+/// this long at most. TODO(unverified): a safeguard, not a vanilla rule.
+const STAGGER_MAX: f32 = 4.0;
+/// An equip after a stagger is waited for this long at most (a two-handed
+/// draw takes about 4 s). TODO(unverified): a safeguard.
+const EQUIP_MAX: f32 = 6.0;
 /// Seconds of peace before the weapon goes back.
 pub const CALM_TIME: f32 = 4.0;
 /// How far a fleeing actor runs.
@@ -602,8 +629,30 @@ const RANGED_SNEAK_ATTACK_XP: f32 = 2.5;
 
 /// Seconds between asking a graph again to start a draw it did not start.
 const NOCK_RETRY: f32 = 0.25;
+/// Attacks a graph refuses in a row before the next runs on time-outs all
+/// the same: one stuck in a state that hears no attack (a troll after a
+/// stagger) would end the fight. Ours, not the original's.
+const REFUSALS: u8 = 3;
 /// How often it is asked before the draw goes on without it.
 const NOCK_TRIES: u8 = 12;
+
+/// Whether the graph `a` stands where it takes an attack: one of its
+/// race's `attacks`, or with a bow or crossbow in hand (`bow`: whether a
+/// crossbow) the start of a shot. An archer's attack events are not taken
+/// then, and a bow shot is none of them.
+fn takes_an_attack(
+    a: &Animator,
+    attacks: &[sky_world::actors::RaceAttack],
+    bow: Option<bool>,
+) -> bool {
+    use sky_records::actors::attack_flags::BASH;
+    match bow {
+        Some(crossbow) => a.would_take(bow_start_event(crossbow)),
+        None => attacks
+            .iter()
+            .any(|x| x.flags & BASH == 0 && !x.event.is_empty() && a.would_take(&x.event)),
+    }
+}
 
 /// The human graph's event that starts a shot: the draw runs to
 /// `bowDrawn`, and `attackRelease` looses (seen in the vanilla graph).
@@ -744,6 +793,9 @@ pub struct Fighter {
     /// strong when a spell's (the graph's `staggerMagnitude`, 0..=1).
     stagger_owed: bool,
     stagger_magnitude: Option<f32>,
+    /// The stagger its graph is playing, watched until it ends
+    /// ([`Recovery`]).
+    recovery: Option<Recovery>,
     /// A block to end in its graph (a stagger broke it).
     block_stop_owed: bool,
     /// A bow's draw to end in its graph (it was broken off).
@@ -795,6 +847,14 @@ pub struct Fighter {
     /// The race's attack a creature swings ([`attacks::creature_attack`]);
     /// None for a human graph's swing.
     attack_event: Option<String>,
+    /// Its graph has the swing or bash under way (not a creature without
+    /// the event, nor an actor without a graph: those are timed out), has
+    /// not yet said whether it takes it, and the stamina paid for it.
+    played: bool,
+    asked: bool,
+    cost: f32,
+    /// Attacks its graph refused in a row ([`REFUSALS`]).
+    refusals: u8,
     /// The foe it fought when it went down, fought again when it gets
     /// up (bleedout clears the combat target).
     resume: Option<GlobalFormId>,
@@ -816,6 +876,7 @@ impl Fighter {
             look_in,
             calm: 0.0,
             stagger_owed: false,
+            recovery: None,
             stagger_magnitude: None,
             block_stop_owed: false,
             attack_stop_owed: false,
@@ -840,6 +901,10 @@ impl Fighter {
             stalked: false,
             threat_seen: false,
             attack_event: None,
+            played: false,
+            asked: false,
+            cost: 0.0,
+            refusals: 0,
             resume: None,
         }
     }
@@ -851,6 +916,80 @@ impl Fighter {
         self.attack_stop_owed |= self.phase == Phase::Aiming && phase != Phase::Aiming;
         self.phase = phase;
         self.timer = 0.0;
+    }
+
+    /// Whether it stays staggered: for [`STAGGER_TIME`], and longer while
+    /// its graph, sent a stagger, still plays it (`armed`: it takes an
+    /// attack, [`takes_an_attack`]).
+    fn still_staggered(&self, armed: bool) -> bool {
+        self.timer <= STAGGER_TIME || self.timer <= STAGGER_MAX && self.recovery.is_some() && !armed
+    }
+
+    /// Follows the stagger in the graph `a` ([`Recovery`]). The vanilla
+    /// draugr, skeleton and falmer graphs take `weapForceEquip` from their
+    /// stagger state only between the clip's `initWinBegin` and
+    /// `staggerStop`; the others that need it take it, or `weapEquip`,
+    /// from the unarmed state the stagger ends in; the latter is not sent
+    /// to a graph already taking attacks (`armed`,
+    /// [`takes_an_attack`]). TODO(unverified): when the original engine
+    /// sends them; the window is the graphs' own.
+    fn recover(&mut self, a: &mut Animator, armed: bool) {
+        let Some(mut r) = self.recovery else {
+            return;
+        };
+        if !self.drawn || self.phase == Phase::Sheathing {
+            self.recovery = None;
+            return;
+        }
+        if r.equipping {
+            // `weaponDraw` comes as the weapon reaches the hand, before the
+            // graph takes attacks again: it is waited for.
+            if self.phase != Phase::Drawing {
+                self.recovery = None;
+            } else if armed || self.timer > EQUIP_MAX {
+                self.recovery = None;
+                self.enter(Phase::Ready);
+            }
+            return;
+        }
+        r.forced |= r.asked && a.took("weapForceEquip");
+        if !r.watching || !r.ended {
+            if r.watching {
+                if !r.asked && a.raised("initWinBegin") {
+                    r.asked = a.send_event("weapForceEquip");
+                }
+                r.ended = a.raised("staggerStop");
+            }
+            r.watching = true;
+            self.recovery = Some(r);
+            return;
+        }
+        self.recovery = Some(r);
+        if !matches!(self.phase, Phase::Staggered | Phase::Ready) {
+            return;
+        }
+        let equipping = r.forced
+            || !armed
+                && ["weapForceEquip", "weapEquip"]
+                    .iter()
+                    .any(|e| a.would_take(e) && a.send_event(e));
+        self.recovery = None;
+        if equipping {
+            // No attack until the weapon is out again.
+            r.equipping = true;
+            self.recovery = Some(r);
+            self.enter(Phase::Drawing);
+            self.asked = false;
+        }
+    }
+
+    /// A swing or bash starts, `cost` stamina paid for it; `played`: its
+    /// graph was sent the event.
+    fn attack(&mut self, phase: Phase, cost: f32, played: bool) {
+        self.enter(phase);
+        self.cost = cost;
+        self.played = played;
+        self.asked = played;
     }
 
     /// Staggered by a hit: a block it held ends. The graph keeps its
@@ -1684,6 +1823,13 @@ impl Combat {
         }
     }
 
+    /// Staggers a running actor, as a blow does.
+    pub fn stagger_actor(&mut self, actor: GlobalFormId) {
+        if let Some(f) = self.fighters.get_mut(&actor) {
+            f.stagger();
+        }
+    }
+
     /// Has `actor` fight `target` (as `StartCombat`).
     pub fn start(&mut self, actor: GlobalFormId, target: GlobalFormId) {
         self.fighters
@@ -1987,6 +2133,11 @@ impl Combat {
                 continue;
             }
             let look = self.rng.range(0.0, DETECT_EVERY);
+            let race_attacks = self
+                .fighters
+                .get(&id)
+                .is_some_and(|f| f.recovery.is_some())
+                .then(|| self.race_attack_list(rt, id));
             let fighter = self
                 .fighters
                 .entry(id)
@@ -2232,6 +2383,27 @@ impl Combat {
             fighter.synced = fighter.target;
             let gear = self.gear.get(&id);
             let mut anim = animators.get_mut(&id);
+            // The equip clears what the graph goes back to the readied
+            // weapon by: told again while it is out (a stagger or a shout
+            // would end in the unarmed stance, which hears no attack).
+            if fighter.drawn
+                && fighter.phase != Phase::Sheathing
+                && let Some(a) = anim.as_deref_mut()
+            {
+                let hands = gear
+                    .map(|g| g.graph_hands(fighter.ranged))
+                    .unwrap_or_default();
+                crate::player_graph::hold_weapon(a, Some(hands));
+            }
+            // Asked only while a stagger is followed.
+            let armed = race_attacks.is_some_and(|list| {
+                let bow = fighter.ranged.then(|| Self::has_crossbow(gear));
+                anim.as_deref()
+                    .is_some_and(|a| takes_an_attack(a, &list, bow))
+            });
+            if let Some(a) = anim.as_deref_mut() {
+                fighter.recover(a, armed);
+            }
             if let (None, Some(faction)) = (fighter.target, arresting) {
                 // It comes up to the player and asks.
                 let near = player.distance(me.feet) <= ARREST_REACH;
@@ -2273,6 +2445,7 @@ impl Combat {
                 fighter.maneuver = None;
                 fighter.stalked = false;
                 fighter.calm += dt;
+                self.spells.cancel(id);
                 self.spells.forget(id);
                 if ai.combat(id).is_some() {
                     ai.set_combat(id, None);
@@ -2280,7 +2453,7 @@ impl Combat {
                 if fighter.drawn && fighter.calm > CALM_TIME && fighter.phase == Phase::Ready {
                     fighter.enter(Phase::Sheathing);
                     if let Some(a) = anim {
-                        a.set_variable("bAttached", 0.0);
+                        crate::player_graph::hold_weapon(a, None);
                         // A creature has no weapon to put away: out of
                         // its combat stance.
                         if !a.send_event("Unequip") {
@@ -2325,6 +2498,10 @@ impl Combat {
                     dist,
                 );
             }
+            // A draw a stagger broke off: the weapon comes out first.
+            if fighter.phase == Phase::Ready && !fighter.drawn {
+                fighter.enter(Phase::Calm);
+            }
             match fighter.phase {
                 // Putting one weapon away to draw the other.
                 Phase::Sheathing if fighter.swapping => {
@@ -2355,9 +2532,9 @@ impl Combat {
                         Some(a) => {
                             a.set_variable("iRightHandType", f32::from(hands.right));
                             a.set_variable("iLeftHandType", f32::from(hands.left));
-                            a.set_variable("bAttached", 1.0);
-                            a.set_variable("currentDefaultState", 10.0);
+                            crate::player_graph::hold_weapon(a, Some(hands));
                             a.send_event("WeapEquip");
+                            fighter.asked = true;
                         }
                         None => {
                             fighter.drawn = true;
@@ -2369,7 +2546,23 @@ impl Combat {
                     continue;
                 }
                 Phase::Drawing => {
-                    if fighter.timer > DRAW_MAX {
+                    // Getting up (from a ragdoll or a seat), a graph
+                    // takes no equip: it is asked again until it does,
+                    // and the draw's time waits for it.
+                    if fighter.asked
+                        && let Some(a) = anim.as_deref_mut()
+                    {
+                        if a.busy() {
+                            fighter.timer = 0.0;
+                        } else if fighter.timer >= NOCK_RETRY {
+                            a.send_event("WeapEquip");
+                        }
+                    }
+                    // An equip after a stagger is ended by its graph
+                    // ([`Fighter::recover`]); without one, by this time.
+                    let equipping = fighter.recovery.is_some_and(|r| r.equipping);
+                    if fighter.timer > DRAW_MAX && !(equipping && anim.is_some()) {
+                        fighter.recovery = None;
                         Self::finish_draw(fighter, id, &mut self.weapon_changes, Some(true));
                         fighter.enter(Phase::Ready);
                     }
@@ -2378,7 +2571,7 @@ impl Combat {
                 }
                 Phase::Staggered => {
                     // A pushed actor stays staggered while it slides.
-                    if fighter.timer > STAGGER_TIME && !ai.is_knocked(id) {
+                    if !fighter.still_staggered(armed) && !ai.is_knocked(id) {
                         fighter.enter(Phase::Ready);
                     }
                     ai.set_combat(id, Some(Order::Stand));
@@ -2399,11 +2592,7 @@ impl Combat {
                                 fighter.timer = 0.0;
                             }
                             Some(a) if fighter.timer >= NOCK_RETRY && tries < NOCK_TRIES => {
-                                let crossbow =
-                                    gear.and_then(|g| g.ranged.as_ref()).is_some_and(|w| {
-                                        w.info.animation_type == sky_world::actors::ANIM_CROSSBOW
-                                    });
-                                a.send_event(bow_start_event(crossbow));
+                                a.send_event(bow_start_event(Self::has_crossbow(gear)));
                                 fighter.nocking = Some(tries + 1);
                                 fighter.timer = 0.0;
                             }
@@ -2513,7 +2702,7 @@ impl Combat {
                 fighter.enter(Phase::Sheathing);
                 match anim {
                     Some(a) => {
-                        a.set_variable("bAttached", 0.0);
+                        crate::player_graph::hold_weapon(a, None);
                         a.send_event("Unequip");
                     }
                     None => Self::finish_draw(fighter, id, &mut self.weapon_changes, Some(false)),
@@ -2660,11 +2849,9 @@ impl Combat {
                     && self.rng.range(0.0, 1.0) < bash_chance;
                 if bash {
                     rt.damage_actor_value(id, "stamina", cost);
-                    fighter.enter(Phase::Bashing { hit: false });
                     rt.bash_bark(id);
-                    if let Some(a) = anim {
-                        a.send_event("bashStart");
-                    }
+                    let played = anim.is_some_and(|a| a.send_event("bashStart"));
+                    fighter.attack(Phase::Bashing { hit: false }, cost, played);
                 } else {
                     fighter.enter(Phase::Blocking);
                     if let Some(a) = anim {
@@ -2684,8 +2871,12 @@ impl Combat {
                 tactics.power_chance(staggered.contains(&target), guarding.contains(&target));
             let power = stamina >= 1.0 && self.rng.range(0.0, 1.0) < power_chance;
             let swing = attacks::pick_swing(dual, power, self.rng.range(0.0, 1.0));
+            let cost = if power {
+                self.swing_cost(rt, id, swing).min(stamina)
+            } else {
+                0.0
+            };
             if power {
-                let cost = self.swing_cost(rt, id, swing);
                 rt.damage_actor_value(id, "stamina", cost);
             }
             let project = anim.as_deref().map(|a| Arc::clone(a.project()));
@@ -2712,11 +2903,12 @@ impl Combat {
                 }
                 continue;
             }
-            fighter.enter(Phase::Attacking {
+            let phase = Phase::Attacking {
                 power,
                 hit: false,
                 swing,
-            });
+            };
+            fighter.attack(phase, cost, false);
             fighter.pause = self
                 .rng
                 .range(tactics.attack_pause.0, tactics.attack_pause.1)
@@ -2732,24 +2924,34 @@ impl Combat {
             }
             let speeds = self.swing_speeds(rt, id);
             if let Some(a) = anim {
+                let mut played = false;
                 let event = if a.project().event(swing.event(power)).is_some() {
                     start_swing(a, speeds, swing, power);
+                    played = true;
                     None
                 } else {
                     // A creature: one of its race's attacks.
                     let list = self.race_attack_list(rt, id);
                     let roll = self.rng.range(0.0, 1.0);
+                    // Of those the graph takes where it stands (a race
+                    // lists the attacks of every weapon); any it has when
+                    // none is taken.
                     let p = a.project();
-                    let pick =
-                        attacks::creature_attack(&list, |e| p.event(e).is_some(), power, roll)
-                            .map(|x| x.event.clone());
+                    let pick = attacks::creature_attack(&list, |e| a.would_take(e), power, roll)
+                        .or_else(|| {
+                            attacks::creature_attack(&list, |e| p.event(e).is_some(), power, roll)
+                        })
+                        .map(|x| x.event.clone());
                     if let Some(e) = &pick {
-                        a.send_event(e);
+                        played = a.send_event(e);
                     }
                     pick
                 };
                 if let Some(f) = self.fighters.get_mut(&id) {
                     f.attack_event = event;
+                    f.cost = cost;
+                    f.played = played;
+                    f.asked = played;
                 }
             }
         }
@@ -2915,6 +3117,12 @@ impl Combat {
         best.map(|(_, foe)| foe)
     }
 
+    /// Whether the bow of `gear` is a crossbow.
+    fn has_crossbow(gear: Option<&Gear>) -> bool {
+        gear.and_then(|g| g.ranged.as_ref())
+            .is_some_and(|w| w.info.animation_type == sky_world::actors::ANIM_CROSSBOW)
+    }
+
     /// The weapon in hand (`Some(true)`) or away once a draw or sheathe
     /// ends; `None`: by the phase's own clock.
     fn finish_draw(
@@ -2959,6 +3167,31 @@ impl Combat {
         let ids: Vec<GlobalFormId> = self.fighters.keys().copied().collect();
         for id in ids {
             let anim = animators.get(&id);
+            // The graph would not play it: no hit, as the player's
+            // ([`swing`]), unless it keeps refusing ([`REFUSALS`]).
+            if let Some(f) = self.fighters.get_mut(&id)
+                && matches!(f.phase, Phase::Attacking { .. } | Phase::Bashing { .. })
+                && std::mem::take(&mut f.asked)
+            {
+                match anim {
+                    Some(a) if a.attack_refused() => {
+                        f.refusals = f.refusals.saturating_add(1);
+                        if f.refusals < REFUSALS {
+                            rt.restore_actor_value(id, "stamina", f.cost);
+                            f.enter(Phase::Ready);
+                        } else {
+                            f.played = false;
+                        }
+                    }
+                    // Not updated yet (a far actor).
+                    Some(a) if !a.attack_answered() => f.asked = true,
+                    Some(_) => f.refusals = 0,
+                    None => {}
+                }
+            }
+            // What a graph that does not play it raises is not the swing's:
+            // it is timed out.
+            let played = anim.filter(|_| self.fighters.get(&id).is_some_and(|f| f.played));
             // A swing's clip plays at its weapon's speed: its time too.
             let pace = match self.fighters.get(&id).map(|f| f.phase) {
                 Some(Phase::Attacking { swing, .. }) if anim.is_some() => {
@@ -2970,7 +3203,11 @@ impl Combat {
                 continue;
             };
             if let Some(a) = anim {
-                if a.raised("weaponDraw") && f.phase == Phase::Drawing {
+                if f.phase == Phase::Drawing && a.took("WeapEquip") {
+                    f.asked = false;
+                }
+                let again = f.recovery.is_some_and(|r| r.equipping);
+                if a.raised("weaponDraw") && f.phase == Phase::Drawing && !again {
                     Self::finish_draw(f, id, &mut self.weapon_changes, Some(true));
                     f.enter(Phase::Ready);
                 }
@@ -2980,7 +3217,7 @@ impl Combat {
             }
             match f.phase {
                 Phase::Attacking { power, hit, swing } => {
-                    let raised = |e: &str| anim.is_some_and(|a| a.raised(e));
+                    let raised = |e: &str| played.is_some_and(|a| a.raised(e));
                     let (at_hit, over) = swing::marks(
                         false,
                         f.timer * pace,
@@ -3009,7 +3246,7 @@ impl Combat {
                     }
                 }
                 Phase::Bashing { hit } => {
-                    let raised = |e: &str| anim.is_some_and(|a| a.raised(e));
+                    let raised = |e: &str| played.is_some_and(|a| a.raised(e));
                     let (at_hit, over) = swing::marks(
                         true,
                         f.timer,
@@ -4359,6 +4596,9 @@ impl Combat {
                     a.set_variable("staggerMagnitude", m);
                 }
                 a.send_event("staggerStart");
+                if f.drawn && a.project().event("staggerStop").is_some() {
+                    f.recovery = Some(Recovery::default());
+                }
             }
         }
         for (id, event) in std::mem::take(&mut self.spells.shout_events) {

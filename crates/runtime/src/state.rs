@@ -289,6 +289,12 @@ pub(crate) struct State {
     pub(crate) legacy_prefixes: Option<HashMap<u32, usize>>,
     pub(crate) keywords: HashMap<GlobalFormId, Vec<GlobalFormId>>,
     pub(crate) timers: Vec<Timer>,
+    /// Time passes at once: game-time registrations wait
+    /// (`time_skip`).
+    pub(crate) game_updates_held: bool,
+    /// The cell the player is in, as the host tells it (not saved: told
+    /// again every frame).
+    pub(crate) player_cell: Option<GlobalFormId>,
     /// Unpaused real seconds and game hours since startup.
     pub(crate) clock_real: f64,
     pub(crate) clock_game: f64,
@@ -344,6 +350,10 @@ pub(crate) struct State {
     pub(crate) crafting: crate::crafting::CraftingData,
     /// The books the player has read (`books.rs`).
     pub(crate) books: crate::books::BooksData,
+    /// The player's favourites and hotkeys (`favorites.rs`).
+    pub(crate) favorites: crate::favorites::FavoritesData,
+    /// Map markers whose flags play or scripts changed (`markers.rs`).
+    pub(crate) markers: crate::markers::MarkerData,
     /// The player's level, experience and perk points (`progression.rs`).
     pub(crate) progression: crate::progression::ProgressionData,
     /// Trainings taken, legendary skills and the training menu's requests
@@ -407,6 +417,8 @@ impl State {
             legacy_prefixes: None,
             keywords: HashMap::new(),
             timers: Vec::new(),
+            game_updates_held: false,
+            player_cell: None,
             clock_real: 0.0,
             clock_game: 0.0,
             actors: ActorData::default(),
@@ -432,6 +444,8 @@ impl State {
             speech: Default::default(),
             crafting: Default::default(),
             books: Default::default(),
+            favorites: Default::default(),
+            markers: Default::default(),
             progression: Default::default(),
             training: Default::default(),
             level_hold: Default::default(),
@@ -618,6 +632,7 @@ impl State {
         let q = self.quest_state(id);
         q.stage = 0;
         q.stages_done.clear();
+        q.log.clear();
         q.objectives.clear();
         q.completed = false;
         q.failed = false;
@@ -1121,24 +1136,23 @@ impl State {
     pub fn due_updates(&mut self) -> Vec<(Handle, String, &'static str)> {
         let (real, game) = (self.clock_real, self.clock_game);
         let paused = &self.paused;
+        let held = self.game_updates_held;
         let mut out = Vec::new();
+        // Game-time ones, with when they were due, to go in that order.
+        let mut game_due = Vec::new();
         self.timers.retain_mut(|t| {
-            if paused.contains(&t.handle) {
+            if paused.contains(&t.handle) || (held && t.game_time) {
                 return true;
             }
             let now = if t.game_time { game } else { real };
             if now < t.due {
                 return true;
             }
-            out.push((
-                t.handle,
-                t.script.clone(),
-                if t.game_time {
-                    "OnUpdateGameTime"
-                } else {
-                    "OnUpdate"
-                },
-            ));
+            if t.game_time {
+                game_due.push((t.due, t.handle, t.script.clone()));
+            } else {
+                out.push((t.handle, t.script.clone(), "OnUpdate"));
+            }
             match t.interval {
                 Some(i) if i > 0.0 => {
                     t.due = now + i;
@@ -1147,6 +1161,12 @@ impl State {
                 _ => false,
             }
         });
+        game_due.sort_by(|a, b| a.0.total_cmp(&b.0));
+        out.extend(
+            game_due
+                .into_iter()
+                .map(|(_, h, s)| (h, s, "OnUpdateGameTime")),
+        );
         out
     }
 

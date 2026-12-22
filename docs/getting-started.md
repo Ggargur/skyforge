@@ -83,10 +83,14 @@ when a menu opens, when the window loses the focus and on exit. Smoke runs
 | Tab | Tween menu: Skills, Magic, Items, Map (Map is not done) |
 | P | Magic menu: spells, shouts, powers and active effects (see [UI](ui.md#magic-menu)) |
 | I | Inventory menu (see [Items](items.md)) |
+| Q | Favorites menu (see [UI](ui.md#favourites-menu)); F marks a favorite in the inventory and magic menus |
+| 1 to 8 | Hotkeys: equip or use the favorite given that key in the favorites menu |
 | / | Skills menu: the skill ring and the perk trees, and the level-up menu when a level waits (see [Progression](progression.md)) |
 | F5, F9 | Quicksave, quickload |
-| Esc | Twice within 3 seconds: quit (there is no pause menu yet) |
-| J, M, T, Q, 1 to 8 | Journal, map, wait, favorites, hotkeys: read, and do nothing until their menus exist |
+| J | Journal, on its quests page (see [UI](ui.md#journal)) |
+| Esc | Journal, on its system page: save, load, quit. It waits while a door or a load is under way. Without the menus, twice within 3 seconds quits |
+| T | Wait; activating a bed or bedroll sleeps (see [UI](ui.md#sleep-and-wait-menu)) |
+| M | Map: read, and does nothing until its menu exists |
 
 What only the viewer has:
 
@@ -216,6 +220,7 @@ sneaks. See [Perks, stealth and crime](perks-and-crime.md). E on a body takes ba
 | `--inventory-at <N>` | Open the inventory menu at frame N, on its item list |
 | `--skills-at <N>` | Open the skills menu at frame N (the level-up menu first when one waits) |
 | `--tween-at <N>` | Open the tween menu (Tab) at frame N |
+| `--journal-at <N>`, `--pause-at <N>` | Open the journal (J) on its quests page, or (Escape) on its system page, at frame N |
 | `--train-with <FORM ID>` | Open the training menu with this trainer (an actor reference, e.g. Faendal `0001348c`) once scripts and menus are up |
 | `--player-xp <XP>` | Give the player this much experience at the start |
 | `--player-level <N>` | Start the player at level N |
@@ -227,6 +232,8 @@ sneaks. See [Perks, stealth and crime](perks-and-crime.md). E on a body takes ba
 | `--meet-ref <FORM ID>` | Have `meet`, `provoke` and `behind` pick this actor reference (hex) instead of the nearest armed one; `meet` finds its corpse too |
 | `--fly-actor <FORM ID>` | Have this placed actor (hex) take off and circle over where it stands, once the AI runs it; its race must fly (a dragon). `--cell aaaMarkers --fly-actor 10fe97` is the vanilla test cell's dragon, see [AI](ai.md#flying) |
 | `--fly-fight` | With `--fly-actor`: the actor fights the player instead of circling; its fight flies it (it circles, hovers, dives and lands to fight on foot, by its combat style's flight data), see [AI](ai.md#flying) |
+| `--favorites-at <FRAME>` | Open the favorites menu at a frame, as Q does |
+| `--wait-at <FRAME>` | Open the wait menu at a frame, as T does |
 | `--screenshot-at <N>` | Write frame N to `--screenshot` |
 | `--screenshot <FILE>` | PNG file for `--screenshot-at` |
 

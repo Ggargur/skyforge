@@ -223,7 +223,7 @@ impl<T: Send + Sync + 'static> Drop for AssetCache<T> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
     use std::sync::mpsc::sync_channel;
 
     const T: Duration = Duration::from_secs(5);
@@ -277,15 +277,20 @@ mod tests {
         // The loader blocks until the test releases it.
         let (release_tx, release_rx) = sync_channel::<()>(0);
         let release_rx = Mutex::new(release_rx);
+        let waited_out = Arc::new(AtomicBool::new(false));
+        let gave_up = Arc::clone(&waited_out);
         let mut c = AssetCache::new(1, move |_: &str| {
-            release_rx.lock().map_err(|e| e.to_string())?.recv().ok();
+            let rx = release_rx.lock().map_err(|e| e.to_string())?;
+            // A call that waited for this load would end only here.
+            if rx.recv_timeout(Duration::from_secs(60)).is_err() {
+                gave_up.store(true, Ordering::SeqCst);
+            }
             Ok(1u8)
         });
-        let t = Instant::now();
         assert!(c.request("slow").is_pending());
         assert!(c.poll().is_empty());
         assert!(c.request("slow").is_pending());
-        assert!(t.elapsed() < Duration::from_secs(1));
+        assert!(!waited_out.load(Ordering::SeqCst), "a call waited for it");
         assert_eq!(c.pending(), 1);
         release_tx.send(()).unwrap();
         assert!(c.wait_idle(T).1);

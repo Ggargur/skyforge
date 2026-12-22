@@ -451,6 +451,10 @@ pub struct Animator {
     /// sent, and the animations that played before it (its root motion
     /// is the clips that start after).
     lunge: Option<(f32, Vec<u32>)>,
+    /// The attack or bash event sent and not yet answered, and the answer
+    /// to the last one ([`Animator::attack_refused`]).
+    attack_sent: Option<u16>,
+    attack_taken: Option<bool>,
     follower: Follower,
     /// Getting up from a ragdoll ([`Animator::get_up`]).
     getting_up: Option<GettingUp>,
@@ -525,6 +529,8 @@ impl Animator {
             playing: Vec::new(),
             instant: None,
             lunge: None,
+            attack_sent: None,
+            attack_taken: None,
             follower: Follower::default(),
             getting_up: None,
             root_step: Offset::ZERO,
@@ -677,8 +683,22 @@ impl Animator {
         if is_attack_event(name) {
             self.lunge = Some((0.0, self.playing.clone()));
             self.follower.reset();
+            self.attack_sent = p.event(name);
+            self.attack_taken = None;
         }
         true
+    }
+
+    /// Whether an update since the last attack or bash event sent
+    /// ([`is_attack_event`]) left it untaken: the graph would not play it
+    /// (drawing, in the air, staggered). False before that update.
+    pub fn attack_refused(&self) -> bool {
+        self.attack_taken == Some(false)
+    }
+
+    /// Whether an update since that event said whether it was taken.
+    pub fn attack_answered(&self) -> bool {
+        self.attack_taken.is_some()
     }
 
     /// Sends the move start again with the next update when the actor is
@@ -694,6 +714,11 @@ impl Animator {
         self.project
             .event(name)
             .is_some_and(|e| self.instance.taken().contains(&e))
+    }
+
+    /// Whether a state the graph is in would take `name` now.
+    pub fn would_take(&self, name: &str) -> bool {
+        self.instance.would_take(&self.project, name)
     }
 
     /// How far the clips of an attack under way moved the actor's root
@@ -968,6 +993,9 @@ impl Animator {
         }
         self.sneaking.1 = sneaking;
         self.instance.update(p, dt);
+        if let Some(e) = self.attack_sent.take() {
+            self.attack_taken = Some(self.instance.taken().contains(&e));
+        }
         if let Some(g) = &mut self.getting_up {
             g.elapsed += dt;
             let done = p

@@ -24,8 +24,8 @@
 //! - [`crafting_menu`]: the crafting menu of the forge, grindstone,
 //!   workbench, alchemy lab and arcane enchanter.
 //! - [`layer`]: all three over a game frame, with input routing and timing.
-//! - [`heap`]: the allocation count behind the script budget of mods'
-//!   menus ([`ScriptBudget`]).
+//! - [`heap`]: the allocation count behind the menus' script budget
+//!   ([`ScriptBudget`]).
 
 pub mod assets;
 pub mod book_menu;
@@ -38,6 +38,7 @@ pub mod gpu;
 pub mod heap;
 pub mod hud;
 pub mod item_menu;
+pub mod journal_menu;
 pub mod layer;
 pub mod level_up_menu;
 pub mod lockpicking_menu;
@@ -47,6 +48,7 @@ mod mouse_extensions;
 pub mod patch;
 #[cfg(test)]
 mod runaway;
+pub mod sleep_wait_menu;
 pub mod stats_menu;
 pub mod training_menu;
 pub mod translations;
@@ -60,17 +62,24 @@ pub use crafting_menu::{
 };
 pub use dialogue_menu::{DialogueEvent, DialogueMenu, DialogueTopic};
 pub use fonts::{FontConfig, FontLibrary};
-pub use hud::{CrosshairTarget, Hud, HudState, heading_from_yaw};
+pub use hud::{
+    CompassMarker, CrosshairTarget, Hud, HudState, MARKER_TYPES, heading_from_yaw, marker_frame,
+};
 pub use item_menu::{
-    BarterInfo, ItemCard, ItemKind, ItemMenu, ItemMenuEvent, ItemMenuKind, MenuItem, PlayerInfo,
+    BarterInfo, FavoriteEntry, ItemCard, ItemKind, ItemMenu, ItemMenuEvent, ItemMenuKind, MenuItem,
+    PlayerInfo,
 };
 pub use item_menu::{
     EquipMark, MagicCard, MagicEntry, MagicSection, MagicWord, section as magic_section,
+};
+pub use journal_menu::{
+    JournalData, JournalEvent, JournalMenu, JournalObjective, JournalPage, JournalQuest, SaveRow,
 };
 pub use layer::{HUD_CRAFTING_MODE, MenuOrigin, MenuStatus, UiLayer, UiOptions, UiTimings};
 pub use level_up_menu::{LevelUpChoice, LevelUpMenu};
 pub use lockpicking_menu::{LockInfo, LockpickingEvent, LockpickingMenu};
 pub use message_box::{MessageAnswer, MessageBox, MessageRequest};
+pub use sleep_wait_menu::{SleepWaitEvent, SleepWaitMenu};
 pub use stats_menu::{StatsEvent, StatsMenu, StatsPerk, StatsPlayer, StatsSkill};
 pub use training_menu::{TrainingEvent, TrainingInfo, TrainingMenu};
 pub use translations::Translations;

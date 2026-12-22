@@ -642,6 +642,7 @@ fn frame(at: Vec3, cells: &[GlobalFormId], here: Option<GlobalFormId>) -> AudioF
             ..Listener::default()
         },
         dt: 0.1,
+        world_dt: 0.1,
         cells,
         here,
         worldspace: None,
@@ -1618,7 +1619,7 @@ fn top_layer_is_linear_in_the_layer_count() {
     // reader: the quadratic walk would take minutes here.
     // Transparent layers leave everything uncovered, so no early stop.
     let o = vec![0.0f32; 200_000];
-    let t = std::time::Instant::now();
+    let t = cpu_time::ThreadTime::now();
     for _ in 0..16 {
         std::hint::black_box(super::read::top_layer(o.iter().copied()));
     }
