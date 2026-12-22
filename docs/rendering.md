@@ -258,8 +258,8 @@ default daylight, which has a flat ambient and no six colours.
 - Z: the STEP wiki's "SkyrimSE:Weather Reference" says "Z- is the light that
   travels from top to bottom (sky to ground)".
 - X and Y: TODO(unverified). No source found names them. They are read as Z is,
-  and the data agrees. Measured on the weathers of the five shipped masters,
-  over the 81 flagged pleasant in `DATA`, by luminance:
+  and the data agrees. Measured by luminance on the `WTHR` records of the five
+  shipped masters (overrides counted), over the 81 flagged pleasant in `DATA`:
   - `Y+` (travelling north, so from the south) is brighter than `Y-` on the day's
     average in 74, darker in 6: the sun is to the south.
   - `X-` (travelling west, so from the east) exceeds `X+` by more at sunrise
@@ -267,8 +267,9 @@ default daylight, which has a flat ambient and no six colours.
     sets in the west. The difference is small, 3.5 of 255 at sunrise and -2.5
     at sunset on average.
 
-  For Z the same data agrees with STEP: `Z-` is brighter than `Z+` in every
-  `DALC` of all 177 weathers that differs, and in 885 cells' `XCLL` against 3.
+  For Z the same data agrees with STEP: of all 177 weather records, no `DALC`
+  has `Z+` brighter than `Z-` (163 have `Z-` brighter at each time of day), and
+  885 cells' `XCLL` have `Z-` brighter against 3 the other way.
 
 Until #379 each axis was read the other way round, which lit floors with the
 upward light.
