@@ -644,8 +644,9 @@ pub struct Session<A: AudioOut> {
     lock_random: u64,
     /// A book to read once the menus are up ([`Session::read_book`]).
     read_request: Option<GlobalFormId>,
-    /// The book being read ([`crate::books`]).
+    /// Character creation ([`race_menu`]).
     race_menu: race_menu::RaceMenu,
+    /// The book being read ([`crate::books`]).
     reading: Option<crate::books::Reading>,
     /// Reading's texts and the papers (a book's, a note's), read once.
     book_texts: Option<crate::books::BookTexts>,

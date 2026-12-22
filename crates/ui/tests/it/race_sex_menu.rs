@@ -101,3 +101,30 @@ fn a_race_the_other_sex_and_a_name_are_chosen() {
     );
     assert!(!ui.race_sex_open() && !ui.pauses_game());
 }
+
+/// The arrows still choose after the name was given up, on either tab and
+/// whatever was typed, and after a Tab that had nothing to give up.
+#[test]
+#[ignore = "needs SKYRIM_DATA"]
+fn the_arrows_choose_on_after_the_name_is_given_up() {
+    let mut ui = layer();
+    ui.race_sex().expect("the movie").open(info());
+    settle(&mut ui);
+    assert_eq!(press(&mut ui, UiKey::Tab), []);
+    assert_eq!(press(&mut ui, UiKey::Up), [RaceSexEvent::Race(1)]);
+    for (typed, key, race) in [("", UiKey::Down, 2), ("Ashe", UiKey::Up, 1)] {
+        press(&mut ui, UiKey::Letter('r'));
+        for c in typed.chars() {
+            ui.text_input(c);
+        }
+        assert_eq!(press(&mut ui, UiKey::Escape), []);
+        assert_eq!(press(&mut ui, key), [RaceSexEvent::Race(race)], "{typed}");
+    }
+    let m = ui.race_sex().expect("menu").menu_mut();
+    assert!(m.click("_root.RaceSexMenuBaseInstance.RightClickInstance"));
+    settle(&mut ui);
+    press(&mut ui, UiKey::Letter('r'));
+    press(&mut ui, UiKey::Escape);
+    assert_eq!(press(&mut ui, UiKey::Right), [RaceSexEvent::Female(true)]);
+    assert!(ui.race_sex_open() && !ui.wants_text());
+}

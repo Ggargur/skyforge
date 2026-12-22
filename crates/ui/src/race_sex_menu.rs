@@ -206,9 +206,12 @@ impl RaceSexMenu {
         if !self.open {
             return;
         }
-        // The movie gives the name up on Tab.
+        // The movie gives the name up on Tab. Otherwise it has no use for
+        // Tab, which as a Flash player's own key would take the focus off
+        // the lists.
         let key = match key {
             UiKey::Escape if self.naming => UiKey::Tab,
+            UiKey::Tab if down && !self.naming => return,
             k => k,
         };
         if down && !self.naming && key == UiKey::Letter('r') {
@@ -231,6 +234,12 @@ impl RaceSexMenu {
             self.menu.mouse(m);
             self.handle_calls();
         }
+    }
+
+    /// Gives the keyboard to a part of the panels.
+    fn focus(&mut self, part: &str) {
+        let path = Value::String(format!("{ROOT}.{part}"));
+        self.menu.invoke("Selection.setFocus", &[path]);
     }
 
     fn handle_calls(&mut self) {
@@ -276,9 +285,7 @@ impl RaceSexMenu {
                 self.menu.delegate("ShowTextEntry", &[Value::Bool(true)]);
                 self.menu.delegate("ShowTextEntryField", &[]);
                 // The keys go to the field, not to what was clicked last.
-                let field = format!("{ROOT}.NameEntryInstance.TextInputInstance.textField");
-                let focus = [Value::String(field)];
-                self.menu.invoke("Selection.setFocus", &focus);
+                self.focus("NameEntryInstance.TextInputInstance.textField");
             }
             "ChangeName" => match args.first() {
                 Some(Value::String(name)) if !name.trim().is_empty() => {
@@ -286,7 +293,14 @@ impl RaceSexMenu {
                     self.events.push(RaceSexEvent::Done(name));
                     self.close();
                 }
-                _ => self.naming = false,
+                _ => {
+                    self.naming = false;
+                    // The Tab that gave it up also moved the focus on:
+                    // the arrows go to the shown tab's list again.
+                    let tab = format!("{ROOT}._CategoriesList.selectedIndex");
+                    let body = matches!(self.menu.get(&tab), Value::Number(n) if n > 0.0);
+                    self.focus(if body { "_SubList2" } else { "_SubList1" });
+                }
             },
             "PlaySound" => {
                 if let Some(Value::String(s)) = args.first() {
