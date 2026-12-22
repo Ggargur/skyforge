@@ -38,9 +38,10 @@
 //! | `hkbBehaviorGraphStringData` | `eventNames` 16, `variableNames` 48 |
 //! | `hkbVariableValueSet` | `wordVariableValues` 16 (`i32`), `quadVariableValues` 32 (16 bytes) |
 //! | `hkbVariableBindingSet` | `bindings` 16 (40 bytes: `memberPath` 0, `variableIndex` 28, `bitIndex` 32, `bindingType` 33) |
-//! | `hkbStateMachine` | `startStateId` 104, `states` 144, `wildcardTransitions` 160 |
+//! | `hkbStateMachine` | `startStateId` 104, `selfTransitionMode` 135, `states` 144, `wildcardTransitions` 160 |
 //! | `hkbStateMachineStateInfo` | `enterNotifyEvents` 64, `exitNotifyEvents` 72, `transitions` 80, `generator` 88, `name` 96, `stateId` 104, `probability` 108, `enable` 112 |
 //! | `hkbStateMachineTransitionInfoArray` | `transitions` 16 (72 bytes: `transition` 32, `condition` 40, `eventId` 48, `toStateId` 52, `fromNestedStateId` 56, `toNestedStateId` 60, `priority` 64, `flags` 66) |
+//! | `hkbTransitionEffect` | `selfTransitionMode` 72 |
 //! | `hkbBlendingTransitionEffect` | `duration` 80, `toGeneratorStartTimeFraction` 84, `flags` 88, `endMode` 90, `blendCurve` 91 |
 //! | `hkbExpressionCondition`, `hkbStringCondition` | the expression 16 |
 //! | `hkbClipGenerator` | `animationName` 72, `triggers` 80, `cropStartAmountLocalTime` 88, `cropEndAmountLocalTime` 92, `startTime` 96, `playbackSpeed` 100, `enforcedDuration` 104, `mode` 114, `flags` 115 |
@@ -64,7 +65,10 @@
 //! Member lists are those of the published HKX class dumps (see the crate
 //! docs); offsets follow from the base classes and alignment and were
 //! checked on the vanilla behaviors (every pointer member lands on a fixup
-//! to an object of the expected class, every string on a name).
+//! to an object of the expected class, every string on a name). The two
+//! `selfTransitionMode` offsets are HKX2Library's, and every vanilla byte
+//! there is a value of its enum ([`machine_self_transition`],
+//! [`effect_self_transition`]).
 
 use std::collections::HashMap;
 
@@ -249,7 +253,12 @@ pub struct Transition {
     pub self_transition: u8,
 }
 
-/// `hkbTransitionEffect::SelfTransitionMode`.
+/// `hkbTransitionEffect::selfTransitionMode`. Names and values: the enum
+/// `SelfTransitionMode` of HKX2Library (github.com/ret2end/HKX2Library,
+/// `HKX2/Autogen/Enums`): `CONTINUE_IF_CYCLIC_BLEND_IF_ACYCLIC` 0,
+/// `CONTINUE` 1, `RESET` 2, `BLEND` 3. The vanilla blending effects hold
+/// all four and nothing else. It gives names only: what each does
+/// ([`crate::graph`]) is read from the name. TODO(unverified).
 pub mod effect_self_transition {
     /// The state goes on as it is.
     pub const CONTINUE: u8 = 1;
@@ -257,8 +266,17 @@ pub mod effect_self_transition {
     pub const RESET: u8 = 2;
 }
 
-/// `hkbStateMachine::StateMachineSelfTransitionMode`: what a machine
-/// entered again while it still plays (fading out) does.
+/// `hkbStateMachine::selfTransitionMode`. Names and values: the enum
+/// `StateMachineSelfTransitionMode` of HKX2Library (`HKX2/Autogen/Enums`):
+/// `NO_TRANSITION` 0, `TRANSITION_TO_START_STATE` 1,
+/// `FORCE_TRANSITION_TO_START_STATE` 2 (each with the prefix
+/// `SELF_TRANSITION_MODE_`). The vanilla machines hold these three and
+/// nothing else (`1HM_AttackBehavior` and the creatures' `AttackBehavior`
+/// hold 2). It gives names only: that
+/// the mode applies to a machine entered again while it still plays
+/// (fading out), and that the unforced one needs a transition from the
+/// current state to the start state, are our readings of the names.
+/// TODO(unverified).
 pub mod machine_self_transition {
     pub const NO_TRANSITION: u8 = 0;
     /// To the start state, when a transition leads there from the current.

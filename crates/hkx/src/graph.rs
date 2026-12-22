@@ -2156,6 +2156,9 @@ impl Instance {
     /// over: by the effect of that transition (`effect`), or, when that
     /// leaves it to the machine, by its own self transition mode. A
     /// machine not playing starts at its start state anyway.
+    /// TODO(unverified): from the modes' names only, as is leaving
+    /// `BLEND` and the default to the machine
+    /// ([`machine_self_transition`]).
     fn restarts(
         &self,
         p: &Project,

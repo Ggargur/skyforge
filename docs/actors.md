@@ -122,8 +122,9 @@ earlier pose plays the rest clip.
   transition effect's and the machine's `selfTransitionMode` decide (the
   vanilla attack machines force their start state); and what plays once
   (a single-play clip, a synchronised blend of them) plays again unless the
-  effect says to continue. TODO(unverified): the mode values are Havok's
-  public enums; how Havok treats a clip that already ended is inferred.
+  effect says to continue. The mode names and values are
+  HKX2Library's enums. TODO(unverified): what each mode does is read from
+  its name; how Havok treats a clip that already ended is inferred.
 - The graph's own modifiers run: the expression evaluators (`turnSpeedMult =
   fabs(TurnDelta/90)` paces the turn clips, a creature's `iState = ...`
   picks its state), the damped variables (`TurnDeltaDamped`,
