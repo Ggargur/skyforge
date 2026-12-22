@@ -663,3 +663,35 @@ fn every_race_decapitation_resolves() {
         assert_eq!(n, 2, "{race}: both caps for both sexes");
     }
 }
+
+/// What lights the side of Sinmir away from the fire (#376): the Bannered
+/// Mare inherits its ambient, and with it the directional ambient, from
+/// `WhiteRunIntLightingTemplate`; its own are a quarter as bright.
+#[test]
+#[ignore = "needs SKYRIM_DATA"]
+fn the_bannered_mare_is_lit_by_its_lighting_template() {
+    let dir = data_dir();
+    let world = World::open(&dir, &MASTERS).expect("world");
+    let l = world
+        .interior("WhiterunBanneredMare")
+        .expect("mare")
+        .lighting
+        .expect("XCLL");
+    let rgb = |c: u32| {
+        let [r, g, b, _] = c.to_le_bytes();
+        (r, g, b)
+    };
+    assert_eq!(rgb(l.ambient), (57, 53, 49));
+    assert_eq!(
+        l.ambient_cube.expect("cube").map(rgb),
+        [
+            (62, 53, 51),
+            (51, 53, 46),
+            (57, 55, 49),
+            (57, 50, 49),
+            (27, 25, 22),
+            (86, 80, 75),
+        ]
+    );
+    assert_eq!((l.fog_near, l.fog_far), (128.0, 2000.0));
+}

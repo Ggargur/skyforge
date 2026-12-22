@@ -571,3 +571,58 @@ fn water_activators_carry_their_water_type() {
     assert_eq!(w.water_type_of(gid(0, 0x810)), Some(gid(0, 0x820)));
     assert_eq!(w.water_type_of(gid(0, 0x800)), None);
 }
+
+#[test]
+fn an_interior_takes_the_inherited_lighting_from_its_template() {
+    // XCLL of 92 bytes: ambient 1, directional 2, its own cube, inherit
+    // flags "ambient" only.
+    let mut xcll = [1u32, 2, 3].map(u32::to_le_bytes).concat();
+    xcll.extend([0; 28]);
+    xcll.extend([7u32; 6].map(u32::to_le_bytes).concat());
+    xcll.extend([0; 24]);
+    xcll.extend(1u32.to_le_bytes());
+    let mut data = [10u32, 20, 30].map(u32::to_le_bytes).concat();
+    data.extend([0; 80]);
+    let template = record(
+        b"LGTM",
+        0,
+        0x900,
+        &[
+            sub(b"DATA", &data),
+            sub(b"DALC", &[5u32; 6].map(u32::to_le_bytes).concat()),
+        ]
+        .concat(),
+    );
+    let cell = |id: u32, edid: &str, template: u32| {
+        let body = [
+            sub(b"EDID", &zstr(edid)),
+            sub(b"DATA", &[1, 0]),
+            sub(b"XCLL", &xcll),
+            sub(b"LTMP", &template.to_le_bytes()),
+        ]
+        .concat();
+        record(b"CELL", 0, id, &body)
+    };
+    let cells = [
+        cell(0x801, "Templated", 0x900),
+        // A template that is not there leaves the cell's own lighting.
+        cell(0x802, "Dangling", 0x999),
+    ]
+    .concat();
+    let block = group(0i32.to_le_bytes(), 2, &group(3i32.to_le_bytes(), 3, &cells));
+    let esm = [
+        tes4(1, 0, &[], None),
+        group(*b"LGTM", 0, &template),
+        group(*b"CELL", 0, &block),
+    ]
+    .concat();
+    let files = [("Skyrim.esm", esm)];
+    let world = build(&files);
+    let l = world.interior("Templated").unwrap().lighting.unwrap();
+    assert_eq!(
+        (l.ambient, l.directional, l.ambient_cube),
+        (10, 2, Some([5; 6]))
+    );
+    let l = world.interior("Dangling").unwrap().lighting.unwrap();
+    assert_eq!((l.ambient, l.ambient_cube), (1, Some([7; 6])));
+}

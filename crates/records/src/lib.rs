@@ -127,7 +127,7 @@ pub use strings::{LString, StringTable, StringTables, StringsFile, StringsKind};
 pub use vmad::{FragmentKind, Vmad};
 pub use water::Watr;
 pub use weather::{Clmt, Spgd, Wthr};
-pub use world::{Achr, Cell, LockData, Refr};
+pub use world::{Achr, Cell, LightingTemplate, LockData, Refr};
 
 use sky_esp::Subrecord;
 
@@ -180,6 +180,7 @@ typed! {
     Clas(Clas) = b"CLAS",
     Clfm(Clfm) = b"CLFM",
     Cell(Cell) = b"CELL",
+    LightingTemplate(LightingTemplate) = b"LGTM",
     Refr(Refr) = b"REFR",
     Achr(Achr) = b"ACHR",
     Stat(Stat) = b"STAT",

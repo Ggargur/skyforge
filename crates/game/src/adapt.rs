@@ -335,8 +335,11 @@ pub fn sun_direction(rot_xy_deg: i32, rot_z_deg: i32) -> Vec3 {
     Vec3::new(h.sin() * p.cos(), h.cos() * p.cos(), -p.sin()).normalize_or(Vec3::NEG_Z)
 }
 
-/// Ambient, directional light and fog of a cell (see [`Fog`]). Without `XCLL` the
-/// renderer default stays.
+/// Ambient, directional light and fog of a cell (see [`Fog`]), as the cell
+/// and its lighting template give them (`CellLighting::inherit`). The
+/// directional ambient is used where there is one, as for a weather; its
+/// faces are read as `DALC`'s are (see `ambient_light` in `shader.wgsl`).
+/// Without `XCLL` the renderer default stays.
 pub fn cell_lighting(l: Option<&CellLighting>) -> Lighting {
     let Some(l) = l else {
         return Lighting::default();
@@ -358,7 +361,9 @@ pub fn cell_lighting(l: Option<&CellLighting>) -> Lighting {
         sun_direction: sun_direction(l.directional_rot_xy, l.directional_rot_z),
         sun_color: color(l.directional),
         ambient: color(l.ambient),
-        ambient_cube: None,
+        // What lights an interior: the CK wiki's "Lighting Template" says
+        // the flat ambient colour only fills these six.
+        ambient_cube: l.ambient_cube.map(|c| c.map(color)),
         points: Vec::new(),
         fog,
     }
@@ -828,6 +833,23 @@ mod tests {
         };
         assert_eq!(cell_lighting(Some(&l)).fog.map(|f| f.far), Some(500.0));
         assert_eq!(cell_lighting(None), Lighting::default());
+    }
+
+    #[test]
+    fn a_cell_with_a_directional_ambient_is_lit_by_it() {
+        let l = CellLighting {
+            ambient: 0x0000_00FF,
+            ambient_cube: Some([0, 0, 0, 0, 0x0000_FF00, 0x00FF_0000]),
+            ..CellLighting::default()
+        };
+        let cube = cell_lighting(Some(&l)).ambient_cube.unwrap();
+        assert_eq!((cube[0], cube[4], cube[5]), (Vec3::ZERO, Vec3::Y, Vec3::Z));
+        // 40 bytes have none: the flat colour.
+        let l = CellLighting {
+            ambient_cube: None,
+            ..l
+        };
+        assert_eq!(cell_lighting(Some(&l)).ambient_cube, None);
     }
 
     #[test]
