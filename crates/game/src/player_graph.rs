@@ -30,6 +30,11 @@
 //!   `MRh_SpellRelease_Event` (the left hand's `bWantCastLeft`,
 //!   `BeginCastLeft`, `MLh_SpellRelease_Event`).
 //!
+//! `moveStart` is told when the movement starts, and again whenever a
+//! state the graph is in would take it while the player moves (not during
+//! a block): the states of an attack, a draw, a cast or a block end in
+//! standing ones, which would leave the player gliding in its idle.
+//!
 //! `i1stPerson` is 0 in the third-person graph. The first person view
 //! model plays the first person project (`_1stperson/firstperson.hkx`)
 //! through a second graph ([`PlayerGraph::first_person`], with
@@ -46,7 +51,9 @@
 //! `MRh_SpellFire_Event` itself); sending `WeapEquip` again when the hands
 //! change while drawn; `JumpFall` for a fall without a jump, after
 //! [`AIRBORNE_LAND`] in the air (a step down stays on the ground); telling
-//! the stance again for [`LAND_SETTLE`] after a landing.
+//! the stance again for [`LAND_SETTLE`] after a landing. TODO(unverified):
+//! how the engine gets a moving player out of a standing state is not known;
+//! telling `moveStart` again is this port's way.
 
 use std::sync::Arc;
 
@@ -456,6 +463,18 @@ impl PlayerGraph {
             && let Some(c) = held(&self.stance, &now, blocking)
         {
             self.apply(c);
+        }
+        // Back in a standing state while it moves: an attack's, a draw's,
+        // a cast's and others end there. Sent once, not owed until taken:
+        // an attack taken instead would leave it to end the next block.
+        if self.stance.moving
+            && now.moving
+            && f.pose.is_none()
+            && !blocking
+            && !now.airborne
+            && self.animator.would_take("moveStart")
+        {
+            self.apply(Cmd::Event("moveStart"));
         }
         self.stance = now;
         if landed {
