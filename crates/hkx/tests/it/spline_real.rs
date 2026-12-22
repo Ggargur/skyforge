@@ -45,7 +45,10 @@ impl Seen {
         let Channel::Spline(s) = c else { return };
         let p = s.degree;
         self.degrees.insert(p);
-        self.check("control points > frames", s.points.len() as f32 <= last + 1.0);
+        self.check(
+            "control points > frames",
+            s.points.len() as f32 <= last + 1.0,
+        );
         self.check("first knots", s.knots[..=p].iter().all(|&k| k == 0.0));
         self.check(
             "last knots",
@@ -71,7 +74,10 @@ impl Seen {
             "duration",
             (p.duration - steps as f32 * p.frame_duration).abs() < 1e-3,
         );
-        self.check("block count", p.num_blocks == steps.div_ceil(per_block).max(1));
+        self.check(
+            "block count",
+            p.num_blocks == steps.div_ceil(per_block).max(1),
+        );
         for (b, block) in a.blocks.iter().enumerate() {
             self.blocks += 1;
             self.float_blocks += usize::from(p.float_tracks > 0);

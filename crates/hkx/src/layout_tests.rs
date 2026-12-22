@@ -11,7 +11,9 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
 
-use crate::behavior::{BehaviorGraph, CharacterData, ClipMode, ModifierKind, NodeKind, ProjectData};
+use crate::behavior::{
+    BehaviorGraph, CharacterData, ClipMode, ModifierKind, NodeKind, ProjectData,
+};
 use crate::packfile::{Packfile, field};
 
 /// Whether an object of `class` may stand behind a member.
@@ -270,8 +272,10 @@ impl Walk<'_, '_> {
             self.byte("state.enable", s, 112);
             let t = self.object("state.transitions", s, 80, is_transitions);
             self.transitions(t);
-            for (name, offset) in [("state.enterNotifyEvents", 64), ("state.exitNotifyEvents", 72)]
-            {
+            for (name, offset) in [
+                ("state.enterNotifyEvents", 64),
+                ("state.exitNotifyEvents", 72),
+            ] {
                 if let Some(events) = self.object(name, s, offset, is_events) {
                     self.array("events.events", events, 16);
                 }
@@ -346,7 +350,12 @@ fn graph_numbers(g: &BehaviorGraph, n: &mut Numbers) {
                     s.enter_events.iter().for_each(|&e| event(e));
                     s.exit_events.iter().for_each(|&e| event(e));
                 }
-                for t in m.states.iter().flat_map(|s| &s.transitions).chain(&m.wildcard) {
+                for t in m
+                    .states
+                    .iter()
+                    .flat_map(|s| &s.transitions)
+                    .chain(&m.wildcard)
+                {
                     event(t.event);
                     n.int("transition.flags", t.flags);
                     n.int("transition.priority", t.priority);
@@ -362,7 +371,11 @@ fn graph_numbers(g: &BehaviorGraph, n: &mut Numbers) {
                     n.float("damping.kI", ki);
                     n.float("damping.kD", kd);
                 }
-                ModifierKind::Interp { source, target, gain } => {
+                ModifierKind::Interp {
+                    source,
+                    target,
+                    gain,
+                } => {
                     n.float("interp.source", source);
                     n.float("interp.target", target);
                     n.float("interp.gain", gain);
