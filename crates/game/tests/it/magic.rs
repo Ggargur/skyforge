@@ -10,6 +10,7 @@ use sky_ai::{ActorSpec, AiConfig, GameTime};
 use sky_esp::testutil::{group, record, sub, tes4, zstr};
 use sky_game::ai::{AiDriver, AiFrame};
 use sky_game::boot::GameLog;
+use sky_game::combat::player_turn::{CombatFrame, PlayerTurn, player_turn};
 use sky_game::combat::{Blow, BlowKind, Gear, NoCast, Phase};
 use sky_game::inventory::equip;
 use sky_loadorder::GlobalFormId;
@@ -1704,4 +1705,46 @@ fn nobody_is_thrown_down_who_is_dead_down_or_the_player() {
     b.rt.push_actor_away(player, b.npc, 15.0);
     b.tick();
     assert!(b.driver.combat.take_knockdowns().is_empty());
+}
+
+/// A button held through a paralysis gets no release that would end its
+/// block or draw.
+#[test]
+fn paralysis_ends_the_players_block_and_draw() {
+    let mut a = arena(bare, Vec3::new(100.0, 0.0, 0.0));
+    let player = a.rt.player();
+    a.tick();
+    a.driver.combat.player.blocking = true;
+    a.driver.combat.player.draw = Some(1.0);
+    let paralyze = a.rt.magic_item(id(mx::PARALYZE)).expect("paralyze");
+    a.rt.apply_magic(Cast {
+        item: &paralyze,
+        target: player,
+        caster: Some(a.npc),
+        seconds: None,
+        splash: false,
+    });
+    let corpses = |_: GlobalFormId| None;
+    let out = player_turn(
+        Vec::new(),
+        &mut CombatFrame {
+            turn: &mut PlayerTurn::default(),
+            driver: &mut a.driver,
+            rt: &mut a.rt,
+            world: &a.world,
+            collision: None,
+            corpse_at: &corpses,
+            dt: DT,
+            feet: a.player,
+            eye: a.player,
+            forward: Vec3::X,
+            cell: None,
+            asleep: false,
+            meet_ref: None,
+            meet_distance: 200.0,
+        },
+    );
+    assert!(out.paralyzed);
+    assert!(!a.driver.combat.player.blocking);
+    assert_eq!(a.driver.combat.player.draw, None);
 }

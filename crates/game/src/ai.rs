@@ -1172,6 +1172,7 @@ impl AiDriver {
         if !self.ai.furniture.reserve(seat.seat, player) {
             return None;
         }
+        self.combat.player_end_swing();
         if let (Some(tree), Some(g)) = (self.idles.as_deref(), self.player.as_mut()) {
             let behavior = project_behavior(g.project());
             let events = tree
@@ -1631,9 +1632,13 @@ impl AiDriver {
                 &self.scales,
                 rt,
                 f.player,
+                self.player.as_ref(),
                 collision.as_deref(),
                 f.dt,
             );
+            if self.combat.take_player_chain() {
+                self.tell_player_swing(rt);
+            }
             self.send_pending(rt.player());
         }
         (events, stats)
@@ -1986,6 +1991,47 @@ impl AiDriver {
             .player_bash(&self.ai, &self.scales, rt, feet, yaw);
         self.send_pending(rt.player());
         blow
+    }
+
+    /// The player pressed an attack key with the hands of `swing` (see
+    /// [`crate::combat::Combat::player_press`]): a swing that starts is
+    /// told to its graphs; its hit comes with a later [`AiDriver::tick`].
+    pub fn player_press(
+        &mut self,
+        rt: &mut Runtime,
+        at: (Vec3, f32),
+        swing: crate::combat::Swing,
+        power: bool,
+    ) -> crate::combat::swing::Press {
+        let press = self
+            .combat
+            .player_press(&self.ai, &self.scales, rt, at, swing, power);
+        // A combo's press inside its window also ends the swing before.
+        if press == crate::combat::swing::Press::Started {
+            self.tell_player_swing(rt);
+        }
+        self.send_pending(rt.player());
+        press
+    }
+
+    /// Tells the player's graphs of the swing that started.
+    fn tell_player_swing(&mut self, rt: &Runtime) {
+        let Some(s) = self.combat.player_swinging() else {
+            return;
+        };
+        let act = if s.bash {
+            PlayerAct::Bash
+        } else {
+            PlayerAct::Attack {
+                swing: s.swing,
+                power: s.power,
+            }
+        };
+        let speeds = self.combat.swing_speeds(rt, rt.player());
+        for g in self.player_graphs() {
+            g.set_weapon_speeds(speeds);
+            g.act(act);
+        }
     }
 
     /// The player swings at whoever stands in front of it (see

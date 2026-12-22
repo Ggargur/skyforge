@@ -1086,6 +1086,9 @@ impl Combat {
                 MagicEvent::Stagger {
                     target, magnitude, ..
                 } => {
+                    if target == player.0 {
+                        self.player_end_swing();
+                    }
                     if let Some(f) = self.fighters.get_mut(&target)
                         && !matches!(f.phase, Phase::Fleeing | Phase::Drawing | Phase::Down)
                     {
@@ -1252,6 +1255,7 @@ impl Combat {
             *self.spells.player_knock.get_or_insert(Vec3::ZERO) += v;
             self.player.blocking = false;
             self.player.draw = None;
+            self.player_end_swing();
             self.spells.player = [None, None];
             self.spells.player_shout = None;
             return;

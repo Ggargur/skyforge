@@ -66,7 +66,13 @@ Every actor is animated through its race's behavior project (`sky-hkx`),
 creatures included: a dog plays `Actors\Canine\DogProject.hkx`, a horse
 `Actors\Horse\HorseProject.hkx`. The graph picks the rig and the clips, the
 AI drives the graph's variables and events, and the renderer blends whatever
-clips the graph plays. Only first person skeletons are not animated.
+clips the graph plays.
+
+A clip loads on a worker the first time a mix asks for it. While most of a
+mix's weight is in clips that are not there yet, the actor keeps the pose it
+was last drawn in: the rest clip in its place would put a first person
+weapon out of view at the start of a jump or a run (#290). An actor with no
+earlier pose plays the rest clip.
 
 - The AI sets `Speed`, the sampled speed (`SpeedSampled`; `SampledSpeed` for
   draugr and others, `HorseSpeedSampled` for horses), `Direction` and
@@ -454,7 +460,11 @@ it came off and moved with the head's body.
 **Additive clips and the body build.** A clip whose animation binding has
 blend hint 1 (`mt_idle_skinny`, `mt_idlemuscularoffset`,
 `mt_walkingcamera`, `mt_morphweightsampledblend`) holds local deltas, not a
-pose. The graph hands each sample its `raw_weight`, the weight before the
+pose. It takes no share of the normal clips' `weight` either, so that root
+motion and the furniture's hold clip read a pose's whole weight: the project
+reads, as it loads, the blend hint of the clips a blender plays without root
+motion (`Project::is_additive`; every clip would be thousands of files).
+The graph hands each sample its `raw_weight`, the weight before the
 blenders above scaled their children down to a total of 1; the renderer
 blends the normal clips first (their weights normalised among
 themselves), then composes each additive clip on top at its raw weight:

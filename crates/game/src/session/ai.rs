@@ -607,6 +607,7 @@ impl<A: AudioOut> Session<A> {
         }
         if o.halts_input() {
             self.input = MoveInput::default();
+            self.auto_move = false;
         }
         if o.died {
             // A body leaves its chair.
@@ -651,22 +652,6 @@ impl<A: AudioOut> Session<A> {
         }
         for (key, model, m) in on_bodies {
             scene.set_moving(key, &model, m);
-        }
-        // The player's own swings, whose blows landed after those.
-        {
-            let impacts = self
-                .impacts
-                .get_or_insert_with(|| crate::impacts::Impacts::new(Arc::clone(world)));
-            blow_effects(
-                &o.swung,
-                rt,
-                impacts,
-                &mut self.hit_effects,
-                &mut self.screen_blood.blood,
-                &stands,
-                Some(&self.rig.world),
-                self.audio.as_mut(),
-            );
         }
         self.reload_after_death |= o.reload_after_death;
         // The acts that are the viewer's own.
