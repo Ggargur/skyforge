@@ -22,6 +22,18 @@
 //! without packed weights take them from `NiSkinData` (the four heaviest
 //! per vertex).
 //!
+//! # Placed skinned shapes
+//!
+//! A reference draws its model's skinned shapes still, without a palette.
+//! Where the bones put them is still the bones' business, not the shape
+//! node's: the hanging banners (`citybannerwhiterun01insidetall.nif`)
+//! lean their bones 37 degrees from the frame the vertices are in, and the
+//! node transform alone threw them across the room (#386). So when a
+//! shape's bones agree on one transform, the loaded shape takes it in place
+//! of its node's ([`ShapeSkin::rest_placement`]). Shapes whose bones
+//! differ keep the node transform: they need posing vertex by vertex, not
+//! done yet.
+//!
 //! # Partitions and slots
 //!
 //! `BSDismemberSkinInstance` gives every skin partition a body part;
@@ -77,7 +89,7 @@ use bytemuck::{Pod, Zeroable};
 use glam::{Mat4, Vec3};
 use sky_nif::{Mesh, NiNode, NiSkinData, NiSkinInstance, NiSkinPartition, Nif};
 
-use crate::mesh::transform_to_mat4;
+use crate::mesh::{Aabb, transform_to_mat4};
 
 /// Per-vertex skinning data (second vertex stream of skinned meshes).
 #[repr(C)]
@@ -148,6 +160,11 @@ pub struct SkinPartitionRange {
     pub indices: Range<u32>,
 }
 
+/// How far apart, in units, the bones of a shape may put a corner of its
+/// box and still count as agreeing ([`ShapeSkin::rest_placement`]). Ours:
+/// vanilla's hanging banners agree within 0.1.
+pub const RIGID_TOLERANCE: f32 = 1.0;
+
 /// Everything needed to skin one shape.
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct ShapeSkin {
@@ -212,6 +229,43 @@ impl ShapeSkin {
             partitions,
             vertices,
         })
+    }
+
+    /// The model-space transform the NIF's own bone nodes put the whole
+    /// shape through (`bone node * NiSkinData`), when every bone a vertex
+    /// weighs on agrees on it within [`RIGID_TOLERANCE`] over `bounds`
+    /// (the shape's own box). `None` when they differ (the shape is bent),
+    /// when the skin is unusable, and for shapes on an actor's skeleton,
+    /// whose pose the actor gives.
+    pub fn rest_placement(&self, bounds: &Aabb) -> Option<Mat4> {
+        if self.bones.iter().any(|b| b.starts_with("npc ")) {
+            return None;
+        }
+        let mut used = [false; 256];
+        for v in &self.vertices {
+            for (b, w) in v.bones.iter().zip(v.weights) {
+                used[usize::from(*b)] |= w > 0.0;
+            }
+        }
+        let corners = (0..8).map(|i| {
+            Vec3::select(
+                glam::BVec3::new(i & 1 != 0, i & 2 != 0, i & 4 != 0),
+                bounds.max,
+                bounds.min,
+            )
+        });
+        let mut first: Option<Mat4> = None;
+        for (b, _) in used.iter().enumerate().filter(|(_, u)| **u) {
+            let m = *self.rest.get(b)? * *self.bind.get(b)?;
+            let f = *first.get_or_insert(m);
+            let agrees = corners.clone().all(|c| {
+                m.transform_point3(c).distance(f.transform_point3(c)) <= RIGID_TOLERANCE
+            });
+            if !m.is_finite() || !agrees {
+                return None;
+            }
+        }
+        first
     }
 
     /// Sets each vertex's morph to `other - this` when both have the same
@@ -622,6 +676,50 @@ mod tests {
         let p = Vec3::new(3.0, -2.0, 110.0);
         let q = skin_point(&pal, &v([0, 1, 0, 0], [0.3, 0.7, 0.0, 0.0]), p, 0.0);
         assert!((q - p).length() < 1e-3, "{q} vs {p}");
+    }
+
+    #[test]
+    fn a_shape_whose_bones_agree_is_placed_by_them() {
+        let pose = Mat4::from_rotation_translation(
+            Quat::from_rotation_y(-0.64),
+            Vec3::new(250.0, 72.0, -128.0),
+        );
+        let bone = |z| Mat4::from_translation(Vec3::new(0.0, 0.0, z));
+        let mut skin = ShapeSkin {
+            bones: vec!["banner_top".into(), "banner_bot".into(), "spare".into()],
+            bind: vec![bone(-10.0), bone(-90.0), Mat4::IDENTITY],
+            rest: vec![pose * bone(10.0), pose * bone(90.0), bone(500.0)],
+            vertices: vec![
+                v([0, 0, 0, 0], [1.0, 0.0, 0.0, 0.0]),
+                v([1, 0, 0, 0], [1.0, 0.0, 0.0, 0.0]),
+            ],
+            ..ShapeSkin::default()
+        };
+        let bounds = Aabb {
+            min: Vec3::splat(-100.0),
+            max: Vec3::splat(100.0),
+        };
+        // The bone no vertex weighs on has no say.
+        let placed = skin.rest_placement(&bounds).expect("rigid");
+        assert!(placed.abs_diff_eq(pose, 1e-3), "{placed}");
+
+        // Bones apart: no one transform places the shape.
+        let mut bent = skin.clone();
+        bent.rest[1] = pose * bone(95.0);
+        assert_eq!(bent.rest_placement(&bounds), None);
+        // An actor's skeleton poses these; the NIF's nodes stand in.
+        let mut worn = skin.clone();
+        worn.bones[0] = "npc head [head]".into();
+        assert_eq!(worn.rest_placement(&bounds), None);
+        // Hostile data: a bone out of range, a non-finite node, no weights.
+        let mut bad = skin.clone();
+        bad.vertices.push(v([9, 0, 0, 0], [1.0, 0.0, 0.0, 0.0]));
+        assert_eq!(bad.rest_placement(&bounds), None);
+        let mut nan = skin.clone();
+        nan.rest[0] = Mat4::from_translation(Vec3::splat(f32::NAN));
+        assert_eq!(nan.rest_placement(&bounds), None);
+        skin.vertices.clear();
+        assert_eq!(skin.rest_placement(&bounds), None);
     }
 
     #[test]

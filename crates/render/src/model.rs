@@ -333,11 +333,18 @@ impl Model {
                 Some(_) => order.get(&mesh.block).copied().unwrap_or(u32::MAX),
                 None => place,
             };
-            let packed = pack_mesh(&mesh)?;
+            let mut packed = pack_mesh(&mesh)?;
             if packed.indices.is_empty() {
                 continue;
             }
             let skin = nif.and_then(|n| ShapeSkin::from_nif(n, &mesh, packed.indices.len()));
+            if let Some(placed) = skin
+                .as_ref()
+                .zip(packed.bounds)
+                .and_then(|(k, b)| k.rest_placement(&b))
+            {
+                packed.transform = placed;
+            }
             let effect = material.shading == Shading::Effect;
             let block = if nif.is_some() { mesh.block } else { u32::MAX };
             let scabbard = scabbards.get(mesh.block as usize).copied() == Some(true);
