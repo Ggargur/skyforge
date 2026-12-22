@@ -725,6 +725,79 @@ fn whiterun_npcs_follow_their_packages() {
     assert!(walkers >= 1, "{walkers} actors walked");
 }
 
+/// `MQ101` gives the two cart horses their packages through its aliases:
+/// at stage 15 each takes the first stretch of its patrol. The horses are
+/// placed initially disabled, which the live AI does not follow yet
+/// (issue #288), so they are run here as the script leaves them.
+#[test]
+#[ignore = "needs SKYRIM_DATA"]
+fn the_cart_horses_choose_their_patrol_at_stage_15() {
+    /// `MQ101`'s aliases of the two cart horses.
+    const HORSES: [u32; 2] = [93, 94];
+    let Some(data) = data_dir() else { return };
+    let setup =
+        sky_game::setup::load_cell(&data, None, None, "WhiterunBanneredMare").expect("load");
+    let world = Arc::clone(&setup.world);
+    let mut runtime = start_runtime(&world, &setup.vfs);
+    let mq101 = world
+        .ids_with_signature(*b"QUST")
+        .into_iter()
+        .find(|&q| edid(&world, q) == "MQ101")
+        .expect("MQ101");
+    assert!(runtime.start_quest(mq101));
+    assert!(runtime.set_stage(mq101, 15));
+    let horses = HORSES.map(|a| runtime.alias_ref(mq101, a).expect("a horse"));
+    let tamriel = world.worldspace_id("Tamriel").expect("Tamriel");
+    let capsule = PhysicsData::read(&world).player();
+    let mut driver = AiDriver::new(AiConfig::default());
+    let mut at = Vec3::ZERO;
+    for y in -25..=-22 {
+        for x in 3..=6 {
+            let Ok(Some(mut ext)) = world.exterior(tamriel, x, y) else {
+                continue;
+            };
+            let id = world.exterior_id(tamriel, x, y).expect("cell");
+            ext.scene.actors.retain(|a| horses.contains(&a.reference));
+            for a in &mut ext.scene.actors {
+                a.flags.initially_disabled = false;
+                at = Vec3::from(a.transform.position);
+            }
+            driver.add_cell(CellAi::read(&world, id, &ext.scene.actors, capsule));
+        }
+    }
+    for (i, &horse) in horses.iter().enumerate() {
+        let given = runtime
+            .alias_packages(horse)
+            .into_iter()
+            .filter_map(|g| Some((g.quest, sky_game::ai::load_package(&world, g.package)?)))
+            .collect();
+        assert!(driver.ai.actor(horse).is_some(), "horse {} not read", i + 1);
+        driver.set_alias_packages(horse, given);
+    }
+    let start = horses.map(|h| driver.ai.actor(h).expect("horse").feet());
+    simulate(
+        &world,
+        &mut driver,
+        Some(&mut runtime),
+        None,
+        at,
+        9.0,
+        0.5,
+        60.0,
+    );
+    for (i, &horse) in horses.iter().enumerate() {
+        let a = driver.ai.actor(horse).expect("horse");
+        let package = a.package().map(|p| p.edid.clone());
+        eprintln!(
+            "horse {}: {package:?}, {:.0} units from {:.0?}",
+            i + 1,
+            a.feet().distance(start[i]),
+            start[i]
+        );
+        assert_eq!(package, Some(format!("MQ101CartHorse{}Patrol1", i + 1)));
+    }
+}
+
 /// The `XESP` parent of a placed reference.
 fn enable_parent(world: &World<'_>, id: GlobalFormId) -> Option<GlobalFormId> {
     use sky_records::RecordView;

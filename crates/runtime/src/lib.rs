@@ -349,6 +349,7 @@ mod activation;
 pub mod actor_values;
 mod actors;
 pub mod alchemy;
+mod alias_packages;
 pub mod ambient;
 pub mod anim_events;
 pub mod barks;
@@ -403,6 +404,7 @@ mod weather;
 
 pub use activation::{DefaultAction, Teleport};
 pub use actors::MAX_ENTRIES;
+pub use alias_packages::AliasPackage;
 pub use anim_events::{AnimationGraph, AnimationRequest, MAX_ANIMATION_REQUESTS};
 pub use conditions::{CREATED_PLUGIN, LocationEnablePoint, LocationLists, UniqueActor};
 pub use dialogue::{

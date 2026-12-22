@@ -251,6 +251,9 @@ pub enum Location {
     ///
     /// [`AiHost::way_into`]: crate::AiHost::way_into
     InCell(GlobalFormId),
+    /// Near what a reference alias of the package's quest holds (`PLDT`
+    /// type 8); the host binds it ([`Package::bind_aliases`]).
+    Alias(i32),
     /// Near the actor's editor location.
     NearEditorLocation,
     /// Near where the actor is when the package starts (also "near
@@ -276,6 +279,9 @@ pub enum Target {
     Reference(GlobalFormId),
     LinkedReference(Option<GlobalFormId>),
     SelfRef,
+    /// What a reference alias of the package's quest holds (`PTDA` type
+    /// 4); the host binds it ([`Package::bind_aliases`]).
+    Alias(i32),
     /// A kind not done yet.
     Other(i32),
 }
@@ -552,6 +558,7 @@ impl Package {
             2 | 12 => Location::NearSelf,
             3 => Location::NearEditorLocation,
             6 => Location::NearLinkedReference(resolve(l.target)),
+            8 => Location::Alias(l.target as i32),
             k => Location::Other(k),
         };
         PackageLocation {
@@ -565,6 +572,7 @@ impl Package {
         match t.kind {
             0 => resolve(t.target).map_or(Target::Other(0), Target::Reference),
             3 => Target::LinkedReference(resolve(t.target)),
+            4 => Target::Alias(t.target as i32),
             6 => Target::SelfRef,
             k => Target::Other(k),
         }
@@ -598,9 +606,34 @@ impl Package {
             Target::Reference(r) => Location::NearReference(r),
             Target::LinkedReference(k) => Location::NearLinkedReference(k),
             Target::SelfRef => Location::NearSelf,
+            Target::Alias(a) => Location::Alias(a),
             Target::Other(_) => return None,
         };
         Some(PackageLocation { place, radius: 0.0 })
+    }
+
+    /// Puts the references `filled` gives in the places of the alias
+    /// locations and targets; an empty alias stays as it is.
+    pub fn bind_aliases(&mut self, filled: &dyn Fn(i32) -> Option<GlobalFormId>) {
+        let bind = |location: &mut Option<PackageLocation>, target: &mut Option<Target>| {
+            if let Some(l) = location
+                && let Location::Alias(a) = l.place
+                && let Some(r) = filled(a)
+            {
+                l.place = Location::NearReference(r);
+            }
+            if let Some(Target::Alias(a)) = *target
+                && let Some(r) = filled(a)
+            {
+                *target = Some(Target::Reference(r));
+            }
+        };
+        bind(&mut self.location, &mut self.target);
+        if let Some(tree) = &mut self.tree {
+            for c in &mut Arc::make_mut(tree).choices {
+                bind(&mut c.location, &mut c.target);
+            }
+        }
     }
 
     /// The gait for travelling (see the module docs).

@@ -761,6 +761,68 @@ fn the_carriage_driver_sits_on_his_bench() {
     }
 }
 
+fn quest(world: &World<'_>, name: &str) -> GlobalFormId {
+    let mut quests = world.ids_with_signature(*b"QUST").into_iter();
+    quests.find(|&q| edid(world, q) == name).expect("quest")
+}
+
+/// The `EDID` of the package `actor` runs.
+fn running<S>(town: &Town<S>, actor: GlobalFormId) -> Option<String> {
+    let a = town.ai.driver.ai.actor(actor)?;
+    a.package().map(|p| p.edid.clone())
+}
+
+/// Quest aliases decide what the Jarl does at a new game: `MQ103` gives
+/// him a place to hold, above the throne `DialogueWhiterun` gives him
+/// (priority 81 against 30). With `MQ103` stopped he takes the throne.
+#[test]
+#[ignore = "needs SKYRIM_DATA"]
+fn the_jarl_follows_the_quest_alias_of_higher_priority() {
+    let Some(mut town) = Town::new(|_| RecordingScene::default()) else {
+        return;
+    };
+    town.settle();
+    let mq103 = quest(&town.world, "MQ103");
+    let dialogue = quest(&town.world, "DialogueWhiterun");
+    let cell = town
+        .world
+        .interior("WhiterunDragonsreach")
+        .expect("cell")
+        .id;
+    let rt = town.host.runtime().expect("runtime");
+    let jarl = rt.alias_ref(dialogue, 2).expect("filled");
+    for (package, stop) in [
+        ("MQ103BalgruufHoldPosition", false),
+        ("WhiterunJarlSitThrone8x12", true),
+    ] {
+        if stop {
+            town.host.runtime_mut().expect("runtime").stop_quest(mq103);
+        }
+        let t = Instant::now();
+        while running(&town, jarl).as_deref() != Some(package) {
+            assert!(
+                t.elapsed() < Duration::from_secs(60),
+                "the Jarl runs {:?}, not {package}",
+                running(&town, jarl)
+            );
+            std::thread::sleep(Duration::from_millis(5));
+            town.ai.update(LiveFrame {
+                world: &town.world,
+                host: Some(&mut town.host),
+                scene: &mut town.scene,
+                collision: None,
+                here: Some(SpaceKey::Interior(cell)),
+                cells: &[(cell, CellKey::Interior)],
+                player: town.player,
+                view: Vec3::ZERO,
+                dt: DT,
+                time: GameTime::from_days_since_start(8.5 / 24.0),
+                ground_ready: &|_| true,
+            });
+        }
+    }
+}
+
 /// Where the load door of the interior `cell` lets out into `space`.
 fn outside_of(world: &World<'_>, data: &Path, cell: &str, space: &str) -> Vec3 {
     let setup = sky_game::setup::load_cell(data, None, None, cell).expect("load");
