@@ -10,9 +10,11 @@ use sky_ai::{ActorSpec, AiConfig, GameTime};
 use sky_esp::testutil::{group, record, sub, tes4, zstr};
 use sky_game::ai::{AiDriver, AiFrame};
 use sky_game::boot::GameLog;
-use sky_game::combat::{Blow, BlowKind, Difficulty, Gear, NoShot, Phase};
+use sky_game::combat::{Blow, BlowKind, Difficulty, Gear, NoShot, Phase, SWING_HIT};
 use sky_game::inventory::{EquipError, equip, unequip};
 use sky_game::player_graph::PlayerAct;
+use sky_hkx::behavior::{BehaviorGraph, CharacterData};
+use sky_hkx::graph::Project;
 use sky_loadorder::GlobalFormId;
 use sky_papyrus::MemorySource;
 use sky_physics::PlayerConfig;
@@ -1718,4 +1720,99 @@ fn the_player_as_a_victim_cannot_shoot_cast_or_bash() {
     assert_eq!(a.av(player, "Stamina"), stamina, "no stamina spent");
     assert!(!a.driver.combat.player_block(&a.rt, true));
     assert!(a.swing(false).is_none());
+}
+
+/// A behavior graph with `events` and no states: it takes none of them.
+fn graph_of(events: &[&str]) -> Arc<Project> {
+    let graph = BehaviorGraph {
+        name: "Root.hkb".into(),
+        events: events.iter().map(|e| (*e).to_owned()).collect(),
+        ..Default::default()
+    };
+    Arc::new(Project::new(
+        CharacterData::default(),
+        vec![("Behaviors\\Root.hkx".into(), graph)],
+    ))
+}
+
+/// The innkeeper with a slow sword (speed 0.6) and `graph`, fighting the
+/// player a sword's reach away.
+fn slow_swinger(graph: Arc<Project>) -> Arena {
+    let w = world();
+    let mut sword = weapon(&w, SWORD);
+    sword.info.speed = 0.6;
+    let gear = Gear {
+        weapon: Some(sword),
+        ..Default::default()
+    };
+    let at = Vec3::new(100.0, 0.0, 0.0);
+    let mut a = arena(gear.clone(), at);
+    a.driver.remove_actor(a.npc);
+    let spec = ActorSpec {
+        reference: a.npc,
+        packages: Vec::new(),
+        feet: at,
+        yaw: std::f32::consts::PI,
+        editor_cell: Some(fx::gid(fx::INN)),
+        cell: Some(fx::gid(fx::INN)),
+        capsule: PlayerConfig::default(),
+        modes: Default::default(),
+    };
+    a.driver.add_actor(spec, 1.0, Some(graph), gear);
+    let player = a.rt.player();
+    a.rt.set_actor_value(player, "Health", 10_000.0);
+    a.driver.combat.start(a.npc, player);
+    a
+}
+
+/// A graph without the attack's event plays no swing: it is timed in real
+/// seconds, whatever the weapon's speed (#305).
+#[test]
+fn a_swing_no_graph_plays_is_timed_in_real_seconds() {
+    let mut a = slow_swinger(graph_of(&[]));
+    let swinging = |a: &Arena| {
+        matches!(
+            a.driver.combat.fighter(a.npc).map(|f| f.phase),
+            Some(Phase::Attacking { .. })
+        )
+    };
+    for _ in 0..(12.0 / DT) as usize {
+        a.tick();
+        if swinging(&a) {
+            break;
+        }
+    }
+    assert!(swinging(&a), "it never swung");
+    let (mut t, mut hit, mut end) = (0.0, None, None);
+    while end.is_none() && t < 8.0 {
+        a.tick();
+        t += DT;
+        if !a.driver.combat.take_blows().is_empty() {
+            hit.get_or_insert(t);
+        }
+        if !swinging(&a) {
+            end = Some(t);
+        }
+    }
+    let (hit, end) = (hit.expect("it hits"), end.expect("it ends"));
+    assert!((hit - SWING_HIT).abs() < 0.05, "hit after {hit} s");
+    assert!((end - SWING_HIT * 2.5).abs() < 0.05, "over after {end} s");
+}
+
+/// A graph that has the event and does not take it drops the swing, as the
+/// player's: no blow.
+#[test]
+fn a_swing_the_graph_refuses_does_not_hit() {
+    let events = ["attackStart", "attackPowerStartInPlace"];
+    let mut a = slow_swinger(graph_of(&events));
+    // It picks attacks all along (the pause after one is longer than the
+    // first), and none lands.
+    let mut picked = false;
+    let blows = a.run(6.0, |a, _| {
+        let pause = a.driver.combat.fighter(a.npc).map_or(0.0, |f| f.pause());
+        picked |= pause > 0.6;
+        false
+    });
+    assert!(picked, "it never attacked");
+    assert!(blows.is_empty(), "{blows:?}");
 }
