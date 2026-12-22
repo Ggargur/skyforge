@@ -2531,6 +2531,19 @@ impl CollisionWorld {
         Some(from.z - to_game(toi))
     }
 
+    /// [`CollisionWorld::ground_below`] on what does not move only: a loose
+    /// thing lying about (a plate, a leek) is not the ground.
+    pub fn fixed_ground_below(&self, from: Vec3, max: f32) -> Option<f32> {
+        let ray = Ray::new(havok_point(from), Vector::new(0.0, 0.0, -1.0));
+        let queries = self.physics.query_pipeline_with_filter(
+            QueryFilter::exclude_dynamic()
+                .exclude_sensors()
+                .predicate(&is_solid_world),
+        );
+        let (_, toi) = queries.cast_ray(&ray, to_havok(max), true)?;
+        Some(from.z - to_game(toi))
+    }
+
     /// Like [`CollisionWorld::ground_below`], also saying what was hit.
     pub fn ground_hit_below(&self, from: Vec3, max: f32) -> Option<GroundHit> {
         let ray = Ray::new(havok_point(from), Vector::new(0.0, 0.0, -1.0));
@@ -3607,6 +3620,24 @@ mod tests {
         let b = &w.physics.bodies[w.bodies[&2].handle];
         assert!(b.is_dynamic(), "woken");
         assert!(b.linvel().x > 0.01, "pushed on: {}", b.linvel().x);
+    }
+
+    #[test]
+    fn loose_clutter_is_not_the_fixed_ground() {
+        let mut w = world();
+        floor(&mut w);
+        w.add_reference(2, "meshes/clutter.nif", at(0.0, 0.0, 0.0));
+        assert!(w.settle(Duration::from_secs(5)));
+        // Touched, it is simulated (until then it stands as placed).
+        assert!(w.activate(2));
+        w.step();
+        let from = Vec3::new(0.0, 0.0, 500.0);
+        let (all, fixed) = (
+            w.ground_below(from, 1000.0),
+            w.fixed_ground_below(from, 1000.0),
+        );
+        assert!(all.is_some_and(|z| z > 1.0), "{all:?}");
+        assert!(fixed.is_some_and(|z| z.abs() < 1.0), "{fixed:?}");
     }
 
     #[test]

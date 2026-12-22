@@ -61,7 +61,9 @@ struct Walk {
 
 /// Runs the legs at 60 frames per second of game time (as fast as the
 /// machine goes; the loaders run meanwhile). `before` streams cells and
-/// says whether the space under the player is loaded.
+/// says whether the space under the player is loaded. A frame in which
+/// the player is held for the loaders is not one of a leg's: the walk
+/// waits, so that it takes the same way on a busy machine.
 fn walk(rig: &mut Rig, legs: &[Leg], mut before: impl FnMut(&mut Rig, Vec3) -> bool) -> Walk {
     let mut out = Walk {
         frames: 0,
@@ -82,14 +84,21 @@ fn walk(rig: &mut Rig, legs: &[Leg], mut before: impl FnMut(&mut Rig, Vec3) -> b
         let n = (secs / STEP).round() as usize;
         for i in 0..n {
             let before_feet = rig.player().feet();
-            let ready = before(rig, before_feet);
             let input = MoveInput {
                 wish: Vec2::new(heading.cos(), heading.sin()),
                 gait,
                 jump: jump && i == 0,
                 ..MoveInput::default()
             };
-            rig.frame(&input, STEP, ready);
+            loop {
+                let ready = before(rig, before_feet);
+                let held = rig.stalls();
+                rig.frame(&input, STEP, ready);
+                if rig.stalls() == held {
+                    break;
+                }
+                std::thread::sleep(Duration::from_millis(1));
+            }
             let feet = rig.player().feet();
             out.frames += 1;
             out.lowest_z = out.lowest_z.min(feet.z);
@@ -279,7 +288,8 @@ fn walks_the_tundra_outside_whiterun_without_falling_through() {
     let w = walk(&mut rig, &legs, &mut before);
     report("Tamriel (4, -3)", &rig, &w, start);
     assert!(rig.lowest_below_ground() > -2.0, "sank into the ground");
-    assert!(w.travelled > 5000.0, "the player never moved");
+    // What stops it holds it: it gains no ground by rocking at it.
+    assert!(w.travelled > 4000.0, "the player never moved");
 }
 
 // ---------------------------------------------------------- clutter

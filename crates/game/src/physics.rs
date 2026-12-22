@@ -801,7 +801,7 @@ impl Rig {
         self.player.sense(&mut self.world);
         let feet = self.player.feet();
         if self.player.grounded()
-            && let Some(g) = self.world.ground_below(feet + Vec3::Z * 64.0, 256.0)
+            && let Some(g) = self.world.fixed_ground_below(feet + Vec3::Z * 64.0, 256.0)
         {
             self.lowest_below_ground = self.lowest_below_ground.min(feet.z - g);
         }
@@ -908,7 +908,8 @@ impl Rig {
     }
 
     /// How far below the ground under it a grounded player has been
-    /// (0 or negative, game units).
+    /// (0 or negative, game units). Loose things are not ground: the
+    /// player walks over clutter lying about, some of it into its feet.
     pub fn lowest_below_ground(&self) -> f32 {
         self.lowest_below_ground
     }
