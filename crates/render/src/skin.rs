@@ -28,11 +28,12 @@
 //! Where the bones put them is still the bones' business, not the shape
 //! node's: the hanging banners (`citybannerwhiterun01insidetall.nif`)
 //! lean their bones 37 degrees from the frame the vertices are in, and the
-//! node transform alone threw them across the room (#386). So when a
-//! shape's bones agree on one transform, the loaded shape takes it in place
-//! of its node's ([`ShapeSkin::rest_placement`]). Shapes whose bones
-//! differ keep the node transform: they need posing vertex by vertex, not
-//! done yet.
+//! node transform alone threw them across the room (#386). So when each
+//! skinned shape of a model has bones that agree on one transform, the
+//! loaded shapes take theirs in place of their nodes'
+//! ([`ShapeSkin::rest_placement`]). A model with a shape whose bones
+//! differ keeps the node transforms, all of them, so that its pieces stay
+//! together: it needs posing vertex by vertex, not done yet.
 //!
 //! # Partitions and slots
 //!

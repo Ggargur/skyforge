@@ -129,3 +129,32 @@ fn hanging_banners_are_drawn_where_their_bones_put_them() {
         );
     }
 }
+
+/// A model with a piece that bends keeps every piece at its node: Hermaeus
+/// Mora's eye stays in its socket, and a bee's body under its wings.
+#[test]
+#[ignore]
+fn a_model_with_a_bent_piece_stays_in_one_piece() {
+    let vfs = vanilla();
+    for (path, a, b) in [
+        (
+            "meshes/dlc02/dungeons/apocrypha/animated/hermaeusmorasface01.nif",
+            "EyeFixed:0",
+            "EyeFixed:1",
+        ),
+        ("meshes/critters/bee/bee.nif", "Bee:0", "Bee:1"),
+    ] {
+        let model = Model::from_nif_bytes(&vfs.read(path).expect(path)).expect(path);
+        let drawn = |name: &str| {
+            let s = (model.shapes.iter())
+                .find(|s| s.name.as_deref() == Some(name))
+                .expect(name);
+            s.mesh.bounds.expect(name).transformed(&s.mesh.transform)
+        };
+        let (a, b) = (drawn(a), drawn(b));
+        assert!(
+            a.min.cmple(b.max).all() && b.min.cmple(a.max).all(),
+            "{path}: {a:?} and {b:?} are apart"
+        );
+    }
+}
