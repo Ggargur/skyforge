@@ -7,7 +7,7 @@ use sky_esp::Signature;
 use sky_loadorder::GlobalFormId;
 use sky_records::items::LightData;
 use sky_records::world::Placed;
-use sky_records::{Achr, Cell, Ligh, RecordBody, RecordView, Refr, world_model};
+use sky_records::{Achr, Cell, LightingTemplate, Ligh, RecordBody, RecordView, Refr, world_model};
 
 use crate::actors::{ActorInstance, AppearanceError};
 use crate::alternate::ShapeTextures;
@@ -40,7 +40,8 @@ pub struct CellLighting {
     pub directional_fade: f32,
     pub fog_clip_distance: f32,
     pub fog_power: f32,
-    /// Directional ambient cube (+X, -X, +Y, -Y, +Z, -Z); SSE only.
+    /// Directional ambient cube (+X, -X, +Y, -Y, +Z, -Z); SSE only. Like the
+    /// other fields, the lighting template's where the cell inherits it.
     pub ambient_cube: Option<[u32; 6]>,
     /// 92-byte variant only: far fog colour, fog max, specular, fade.
     pub extra: Option<sky_records::world::CellLightingExtra>,
@@ -310,7 +311,14 @@ impl World<'_> {
             .get(cell_loc.plugin as usize)
             .is_some_and(|p| p.header().is_localized());
         let cell = Cell::decode(&body, localized)?;
-        let lighting = cell.lighting.map(|l| CellLighting {
+        let template = cell
+            .lighting_template
+            .and_then(|t| self.order.resolve(cell_loc.plugin as usize, t.raw()).ok());
+        let lighting = cell.lighting.map(|mut l| {
+            self.inherit_lighting(&mut l, template);
+            l
+        });
+        let lighting = lighting.map(|l| CellLighting {
             ambient: l.ambient,
             directional: l.directional,
             fog_near_color: l.fog_near_color,
@@ -341,6 +349,29 @@ impl World<'_> {
         spans.sort_unstable();
         self.place_refs(&mut scene, refs, &spans)?;
         Ok(scene)
+    }
+
+    /// Fills `lighting`'s inherited fields from the `LGTM` `template`; a
+    /// template that is missing or does not decode leaves the cell's own.
+    fn inherit_lighting(
+        &self,
+        lighting: &mut sky_records::world::CellLighting<'_>,
+        template: Option<GlobalFormId>,
+    ) {
+        let Some(&loc) = template.and_then(|t| self.records.get(&t)) else {
+            return;
+        };
+        let Ok(rec) = self.record_at(loc) else {
+            return;
+        };
+        if rec.signature() != Signature(*b"LGTM") {
+            return;
+        }
+        if let Ok(body) = RecordBody::new(&rec)
+            && let Ok(t) = LightingTemplate::decode(&body, false)
+        {
+            lighting.inherit(&t);
+        }
     }
 
     /// Every placed reference (`REFR`, `ACHR`) of `cell` (interior or
