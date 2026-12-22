@@ -98,6 +98,7 @@ impl<A: AudioOut> Session<A> {
         let path = saves::quicksave_path(&self.saves.dir);
         if !path.exists() {
             eprintln!("load: no quicksave at {}", path.display());
+            self.say_load_refused("there is no quicksave");
             return;
         }
         let _ = self.load_save(path);
@@ -186,8 +187,17 @@ impl<A: AudioOut> Session<A> {
                     self.say_not_loaded(why);
                 }
             }
-            None if self.journal_open() => self.journal_load_failed(why),
-            None => self.say_not_loaded(why),
+            None => self.say_load_refused(why),
+        }
+    }
+
+    /// Says why a load asked for did not happen: by the journal if it is
+    /// up, else on the HUD.
+    fn say_load_refused(&mut self, why: &str) {
+        if self.journal_open() {
+            self.journal_load_failed(why);
+        } else {
+            self.say_not_loaded(why);
         }
     }
 

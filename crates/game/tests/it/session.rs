@@ -232,6 +232,17 @@ fn quickloading_a_damaged_save_is_said() {
 }
 
 #[test]
+fn quickloading_with_no_quicksave_is_said() {
+    let mut r = boot();
+    r.until("the scripts to start", 60, |s, _| s.runtime().is_some());
+    r.step(&key(KeyCode::F9));
+    assert_eq!(
+        r.session.last_notice(),
+        Some("The game could not be loaded: there is no quicksave")
+    );
+}
+
+#[test]
 fn a_save_that_cannot_be_written_is_said() {
     // The save directory is a file: nothing can be written in it.
     let dir = tempfile::NamedTempFile::new().expect("file");
