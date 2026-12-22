@@ -99,6 +99,8 @@ pub const FOLLOW_SLACK: f32 = 32.0;
 /// is followed at a run. TODO(unverified): the speed; the CK wiki only says
 /// a follower of the player sprints when it does.
 pub const FOLLOW_TARGET_RUNS: f32 = 200.0;
+/// A target faster than this was moved there, not running.
+pub const FOLLOW_TARGET_JUMPS: f32 = 1000.0;
 /// Escort: wait for a target farther than this.
 pub const ESCORT_WAIT: f32 = 512.0;
 /// Escort: go on once the target is this near.
@@ -1001,7 +1003,8 @@ impl Procedure {
         };
         let before = self.last_target.replace(target);
         let runs = before.is_some_and(|b| {
-            i.dt > 0.0 && b.truncate().distance(target.truncate()) / i.dt > FOLLOW_TARGET_RUNS
+            let speed = b.truncate().distance(target.truncate()) / i.dt;
+            i.dt > 0.0 && speed > FOLLOW_TARGET_RUNS && speed < FOLLOW_TARGET_JUMPS
         });
         let (near, far, run) = match i.allow.follow {
             Some((min, max)) => {
@@ -1886,6 +1889,8 @@ mod tests {
         // beyond the maximum it runs.
         let at = |x| Some(Vec3::new(x, 0.0, 0.0));
         assert_eq!(sim.tick(&mut p, None, 0.0, at(250.0)), Order::Stand);
+        // A fresh one: the step between the two would count as running.
+        let mut p = Procedure::new(ProcedureKind::Follow);
         assert_eq!(
             gait(sim.tick(&mut p, None, 0.0, at(350.0))),
             Some(Gait::Walk)
