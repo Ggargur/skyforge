@@ -352,6 +352,8 @@ pub(crate) struct State {
     pub(crate) books: crate::books::BooksData,
     /// The player's favourites and hotkeys (`favorites.rs`).
     pub(crate) favorites: crate::favorites::FavoritesData,
+    /// Map markers whose flags play or scripts changed (`markers.rs`).
+    pub(crate) markers: crate::markers::MarkerData,
     /// The player's level, experience and perk points (`progression.rs`).
     pub(crate) progression: crate::progression::ProgressionData,
     /// Trainings taken, legendary skills and the training menu's requests
@@ -443,6 +445,7 @@ impl State {
             crafting: Default::default(),
             books: Default::default(),
             favorites: Default::default(),
+            markers: Default::default(),
             progression: Default::default(),
             training: Default::default(),
             level_hold: Default::default(),

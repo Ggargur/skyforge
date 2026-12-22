@@ -371,6 +371,7 @@ pub mod items;
 mod level_hold;
 pub mod lockpicking;
 pub mod magic;
+pub mod markers;
 mod natives;
 mod natives_crime;
 mod natives_items;

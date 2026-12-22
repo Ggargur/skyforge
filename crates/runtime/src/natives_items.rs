@@ -122,11 +122,10 @@ fn get_item_count(st: &mut State, c: &NativeCall<'_>) -> Res {
     let Some(form) = form_arg(c, 0) else {
         return Ok(Value::Int(0));
     };
-    st.fill_inventory(holder);
-    let n: u64 = items_of(st, form)
-        .into_iter()
-        .map(|f| u64::from(st.item_count(holder, f)))
-        .sum();
+    // A read moves nothing in: it decides no level (see
+    // [`sky_world::leveling`]).
+    let forms = items_of(st, form);
+    let n = st.peek_count(holder, &forms);
     Ok(Value::Int(n.min(i32::MAX as u64) as i32))
 }
 

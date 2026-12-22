@@ -41,6 +41,8 @@
 //! - While a destination is prefetched its references' scripts get
 //!   nothing: `OnCellAttach`/`OnLoad` are sent only when the swap loads
 //!   the cell, as with a loading screen.
+//! - A prefetched actor keeps the level its body was picked at, also when
+//!   the player levels up before entering (see [`sky_world::leveling`]).
 //! - A teleport within the space the player is in only moves the camera.
 
 use std::collections::{HashMap, VecDeque};
@@ -194,6 +196,9 @@ pub struct Travel {
     cfg: TravelConfig,
     key: SpaceKey,
     space: Space,
+    /// The current space is staged when it is left (not after a load,
+    /// see [`Travel::discard_staged`]).
+    keep_current: bool,
     staged: Vec<Staged>,
     pending: Option<Pending>,
     fade: Fade,
@@ -296,6 +301,7 @@ impl Travel {
             cfg,
             key,
             space,
+            keep_current: true,
             staged: Vec::new(),
             pending: None,
             fade: Fade::Clear,
@@ -624,6 +630,14 @@ impl Travel {
         self.prefetch_sig = sig;
     }
 
+    /// Drops every staged space, and does not keep the current one when
+    /// it is left: they were assembled for a game that is no more (a save
+    /// was loaded).
+    pub fn discard_staged(&mut self) {
+        self.staged.clear();
+        self.keep_current = false;
+    }
+
     /// Goes through a load door: see the module docs.
     pub fn teleport(
         &mut self,
@@ -784,11 +798,13 @@ impl Travel {
         space.show(scene, host);
         let old_key = std::mem::replace(&mut self.key, key);
         let old = std::mem::replace(&mut self.space, space);
-        self.staged.push(Staged {
-            key: old_key,
-            slot: Slot::Ready(old),
-            wanted: now,
-        });
+        if std::mem::replace(&mut self.keep_current, true) {
+            self.staged.push(Staged {
+                key: old_key,
+                slot: Slot::Ready(old),
+                wanted: now,
+            });
+        }
         let (lighting, lights) = match &self.space {
             Space::Interior(d) => (
                 Some(d.lighting.clone()),

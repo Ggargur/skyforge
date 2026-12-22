@@ -350,6 +350,9 @@ impl Queries for StateQueries<'_> {
     fn is_disabled(&mut self, reference: GlobalFormId) -> bool {
         self.st.is_disabled(reference)
     }
+    fn map_marker_visible(&mut self, reference: GlobalFormId) -> f32 {
+        self.st.map_marker_visible(reference)
+    }
     fn is_dead(&mut self, actor: GlobalFormId) -> bool {
         self.st.is_dead(actor).unwrap_or(false)
     }

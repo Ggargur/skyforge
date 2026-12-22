@@ -318,6 +318,7 @@ fn drawn_actor() -> CellRef {
         base: None,
         teleport: None,
         door: false,
+        level: None,
     }
 }
 
@@ -1120,6 +1121,7 @@ fn records_dead_innkeeper() -> CellReader {
         if inn {
             let w = world.lock().ok()?;
             let placed = [sky_world::ActorInstance {
+                level: 1,
                 reference: gid(ACTOR),
                 base: gid(fx::INNKEEPER_BASE),
                 appearance: Arc::new(sky_world::Appearance {

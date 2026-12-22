@@ -104,6 +104,8 @@ impl State {
             return false;
         }
         v.push(LeveledAddition { form, level, count });
+        // What looks cached may have rolled this list.
+        self.actors.looked_states.clear();
         true
     }
 

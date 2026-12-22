@@ -84,6 +84,30 @@ impl MessageBox {
         }
     }
 
+    /// Takes down the open message without the movie (its scripts were
+    /// stopped), answered with its last button: the one that declines, in
+    /// the game's own questions. The queued ones wait for another movie
+    /// ([`MessageBox::replace_menu`]).
+    pub fn dismiss(&mut self) {
+        if let Some(request) = self.open.take() {
+            self.decline(request);
+            self.menu.set(&format!("{ROOT}._visible"), false.into());
+        }
+    }
+
+    /// Answers the queued messages with their last button, unseen: there
+    /// is no movie to show them on.
+    pub(crate) fn decline_queued(&mut self) {
+        while let Some(request) = self.queue.pop_front() {
+            self.decline(request);
+        }
+    }
+
+    fn decline(&mut self, request: MessageRequest) {
+        let button = request.buttons.len().saturating_sub(1);
+        self.answers.push(MessageAnswer { request, button });
+    }
+
     /// Whether a message is shown (it takes the keyboard and mouse).
     pub fn is_open(&self) -> bool {
         self.open.is_some()
@@ -94,7 +118,17 @@ impl MessageBox {
         self.open.as_ref()
     }
 
+    /// Whether messages wait behind the open one.
+    pub(crate) fn has_queued(&self) -> bool {
+        !self.queue.is_empty()
+    }
+
     fn open_next(&mut self) {
+        // A stopped movie shows nothing: the message waits for another,
+        // rather than being declined unseen.
+        if self.menu.overran() {
+            return;
+        }
         let Some(req) = self.queue.pop_front() else {
             return;
         };
@@ -148,8 +182,8 @@ impl MessageBox {
         self.initialized = false;
         if let Some(open) = self.open.take() {
             self.queue.push_front(open);
-            self.open_next();
         }
+        self.open_next();
         old
     }
 

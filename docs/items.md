@@ -56,7 +56,8 @@ lists (`LVLI`). A list is resolved when the container is first filled:
 
 - entries at or below the level: the level of the container's or NPC's
   encounter zone, or the player's outside any, kept from the first fill
-  (see [Progression](progression.md#leveled-things));
+  (see [Progression](progression.md#looking-and-deciding); `GetItemCount`
+  only looks and moves nothing in);
 - "use all" takes every one, else one is rolled;
 - "each item" rolls each count of an entry on its own;
 - chance none skips the list; a list with an `LVLG` global takes the

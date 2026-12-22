@@ -7,12 +7,15 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use sky_ui::{
-    EquipMark, FavoriteEntry, ItemMenu, ItemMenuEvent, ItemMenuKind, Menu, PlayerInfo, UiAssets,
-    UiKey, UiMouse, Value,
+    EquipMark, FavoriteEntry, ItemMenu, ItemMenuEvent, ItemMenuKind, Menu, PlayerInfo,
+    ScriptBudget, UiAssets, UiKey, UiMouse, Value,
 };
 use sky_vfs::Vfs;
 
 const LIST: &str = "_root.MenuHolder.Menu_mc.List_mc";
+/// `sky_runtime::favorites::MAX_FAVORITES` (this crate does not depend on
+/// it).
+const MAX_FAVORITES: usize = 1024;
 
 fn assets() -> Arc<UiAssets> {
     let dir = PathBuf::from(std::env::var("SKYRIM_DATA").expect("SKYRIM_DATA"));
@@ -208,6 +211,49 @@ fn an_empty_list_and_two_hundred_favourites() {
             left: false
         }]
     );
+}
+
+/// The longest list the game can hand the menu (`MAX_FAVORITES` of
+/// `sky-runtime`) opens, its last entry is reached and chosen, and no
+/// script is stopped on the way.
+#[test]
+#[ignore = "needs SKYRIM_DATA"]
+fn a_full_favourites_list_opens_and_its_last_entry_is_chosen() {
+    let mut r = load(ItemMenuKind::Favorites);
+    let full: Vec<FavoriteEntry> = (0..MAX_FAVORITES as u64)
+        .map(|i| entry(i, &format!("Thing {i:04}"), EquipMark::None, None))
+        .collect();
+    r.menu.open_favorites(&full);
+    r.run(20);
+    assert_eq!(r.highlighted(), "Thing 0000");
+    // Up from the first stays there; down to the end one by one.
+    for _ in 1..MAX_FAVORITES {
+        r.menu.key(UiKey::Down, true);
+        r.menu.key(UiKey::Down, false);
+    }
+    r.run(10);
+    assert_eq!(r.highlighted(), "Thing 1023");
+    r.press(UiKey::Enter);
+    assert_eq!(
+        r.menu.take_events(),
+        [ItemMenuEvent::FavoriteUse {
+            id: MAX_FAVORITES as u64 - 1,
+            left: false
+        }]
+    );
+    // Shown again (a change under it) it walks back to that entry.
+    r.menu.set_favorites(&full[1..]);
+    r.run(10);
+    assert_eq!(r.highlighted(), "Thing 1023");
+    let peaks = r.menu.menu().script_peaks();
+    eprintln!("1024 favourites: {peaks:?}");
+    assert_eq!(r.menu.menu().stopped(), None);
+    // Room to spare in the base game's budget, and a mod's replacement of
+    // the menu gets this far too.
+    assert!(peaks.actions * 8 < ScriptBudget::GAME.actions, "{peaks:?}");
+    assert!(peaks.heap * 8 < ScriptBudget::GAME.heap as i64, "{peaks:?}");
+    assert!(peaks.actions < ScriptBudget::MOD.actions, "{peaks:?}");
+    assert!(peaks.heap < ScriptBudget::MOD.heap as i64, "{peaks:?}");
 }
 
 /// A Tab or Escape while the movie still fades in closes it when the fade

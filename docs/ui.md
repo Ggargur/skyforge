@@ -19,7 +19,8 @@ and mods' `UI.Invoke` calls.
 
 **HUD**
 
-- Compass heading, from the camera yaw.
+- Compass heading, from the camera yaw, and the [map markers](#map-markers)
+  near the player.
 - Health, magicka and stamina meters, from the runtime's actor values.
 - Crosshair and activate prompt.
 - `Debug.Notification` lines, and "Iron Sword added" when the player gets
@@ -36,6 +37,36 @@ and mods' `UI.Invoke` calls.
 - `Debug.MessageBox`, with further boxes queued.
 - Answer with the mouse, or with keys: Enter or Space click the focused
   button, Escape the last one, Tab and the arrows move focus.
+
+## Map markers
+
+A marker is a persistent `REFR` with `XMRK`: its flags (`FNAM`: on the map,
+open to fast travel), type (`TNAM`), name (`FULL`) and radius (`XRDS`). A
+worldspace shows its own and its parent's where it shares the parent's
+coordinates (the walled cities): `WRLD` `PNAM` has "Use Map Data", `DATA`
+"Small World", and the world map offset `ONAM` is scale 1 with no offsets.
+They are read once per worldspace, on the thread that loads its first cell.
+Deleted references are not listed, and a marker a script moved stays at its
+record's position.
+
+- **Discovery:** within the radius (`iMapMarkerRevealDistance` without
+  one), the marker is put on the map and opened to travel, "Riverwood
+  discovered" is shown, a discovery music type plays and the statistic
+  "Locations Discovered" goes up. No experience is given (character
+  experience comes from skills alone).
+- **Compass:** a discovered marker shows its icon within
+  `fHUDCompassLocationMaxDist` (20,000); another its outline within
+  `iMapMarkerVisibleDistance` (12,500), fading from
+  `iMapMarkerFadeStartDistance` (10,000).
+- **Scripts and conditions:** `AddToMap`, `EnableFastTravel`,
+  `IsMapMarkerVisible`, `CanFastTravelToMarker`, `GetMapMarkerVisible`.
+- **Saves:** changed flags are in the `MARK` section.
+
+Unverified: which distance setting does what, the discovery music per type,
+the notification's look, and what the game shows in the children that use map
+data but do not pass the test above (Blackreach, the Soul Cairn, Sovngarde,
+Apocrypha and others). Fast travel, the map menu
+and the local map are not done (#286).
 
 ## Item menus
 
@@ -78,17 +109,46 @@ logged.
 ## Pausing
 
 `UiLayer::pauses_game` is the one place that says which menus stop the world;
-`Session::step` asks it.
+`Session::step` asks it. The set comes from what players and public guides say,
+and from which menus the mod Skyrim Souls RE offers to unpause (a public page
+of its settings, not its source): a menu it has a switch for is one the game
+pauses for, and with the switch off it "will remain paused, like in vanilla
+Skyrim" ([Gate to Sovngarde wiki, Pausing][gts]).
 
-TODO(unverified): the set was first taken from notes that `docs/clean-room.md`
-does not allow; each menu needs confirming by play in the game.
+| Menu | Stops the world | Sources |
+|---|---|---|
+| Inventory | yes | [Souls RE switches][souls] (`bInventoryMenu`) |
+| Container, also pickpocketing | yes | [Souls RE switches][souls] (`bContainerMenu`). Pickpocketing is the same menu |
+| Barter | yes | [Souls RE switches][souls] (`bBarterMenu`) |
+| Magic | yes | [Souls RE switches][souls] (`bMagicMenu`) |
+| Favourites | yes | [Souls RE switches][souls] (`bFavoritesMenu`) |
+| Book | yes | [Souls RE switches][souls] (`bBookMenu`); [players][books] |
+| Lockpicking | yes | [Souls RE switches][souls] (`bLockpickingMenu`); [players][books] |
+| Message box | yes | [Souls RE switches][souls] (`bMessageBoxMenu`); [CK wiki, Message][message]: a message box pauses the game and waits for the answer |
+| Tween | yes | [Souls RE switches][souls] (`bTweenMenu`) |
+| Skills | yes | [Souls RE switches][souls] (Stats) |
+| Level up | yes | [Souls RE switches][souls] (`bLevelUpMenu`) |
+| Training | yes | [Souls RE switches][souls] (`bTrainingMenu`) |
+| Sleep and wait | yes | [Souls RE switches][souls] |
+| HUD | no | It is up during play |
+| Dialogue | no | [Papyrus `Utility` docs][utility]: "Dialogue does not pause the game" |
+| Crafting | no | [CK wiki, IsInMenuMode][menumode]: not menu mode; Souls RE has no switch for it |
 
-| Stops the world | Goes on |
-|---|---|
-| inventory, container (also pickpocketing), barter, magic, favourites, book, lockpicking, message box, tween, skills, level up, training, sleep and wait | HUD, dialogue, crafting |
+The same Papyrus docs give what stopping means to scripts: menu mode "is
+basically defined as whenever the game is paused, usually because some menu is
+showing", `Utility.Wait` does not count the time in a menu and
+`Utility.WaitMenuMode` does. The journal and map menus have Souls RE
+switches too, and are to stop the world when they exist.
 
-The journal and map menus are to be added when they exist, and the loading
-screen; there is none here yet.
+The CK wiki and Nexus Mods refuse automated fetches: those pages were read
+through a search engine's summaries of them.
+
+[gts]: https://gatetosovngarde.wiki.gg/wiki/Pausing
+[souls]: https://www.nexusmods.com/skyrimspecialedition/mods/156769
+[books]: https://forums.nexusmods.com/topic/862137-no-pause-when-reading-books/
+[message]: https://ck.uesp.net/wiki/Message
+[utility]: https://papyrus.bellcube.dev/skyrimse/script/utility/
+[menumode]: https://ck.uesp.net/wiki/IsInMenuMode_-_Utility
 
 Stopped under such a menu: the player's movement and physics, actors' AI,
 combat, projectiles, magic effects and regeneration, animation, footsteps,
@@ -487,8 +547,9 @@ A key without a translation shows as the key, as in the original.
 lacks, and their scripts can run away. Better MessageBox Controls'
 message box, once used, starts a `setInterval` callback that allocated
 gigabytes within one frame (in the review of #113 it hit a 4 GB
-`ulimit -v` in under a second). Ruffle stops a script only by wall-clock
-time, and looks at the clock only every 2000 AVM1 actions (10 000 AVM2).
+`ulimit -v` in under a second). Ruffle by itself stops a script only by
+wall-clock time, and looks at the clock only every 2000 AVM1 actions
+(10 000 AVM2).
 Between two looks a loop can allocate without bound: a string doubled in
 a loop reaches a gigabyte in about 150 actions. And a clock limit also
 trips on a system hitch, swapping a menu that works.
@@ -496,21 +557,18 @@ trips on a system hitch, swapping a menu that works.
 **How a mod's menu is held.** Our Ruffle carries one patch,
 `Player::set_script_guard`: a check the player runs before every AVM1
 action and AVM2 instruction. When it says stop, the running script stops
-as at a timeout, and the player runs no more of the movie's AVM1. A mod's
-menu gets a check that enforces its `ScriptBudget` for each call into the
-player (an update, an invoke, a key). Scripts the game did not call run as
+as at a timeout, and the player runs no more of the movie's AVM1. Every
+menu, a mod's and the base game's, gets a check that enforces its
+[`ScriptBudget`](#script-limits) for each call into the player (an update,
+an invoke, a key). Scripts the game did not call run as
 calls of their own, with the budget whole: the callbacks of loads that
 finish between frames (`MovieClipLoader.onLoadInit`, `LoadVars.onData`,
 `XML.onLoad`) and `Stage.onResize` when the window is resized.
 
-| Limit | Mods' menus | Most the base game's menus take |
-|---|---|---|
-| Script actions in one call | 10 000 000 | 292 379 (container and barter, 400 items) |
-| Heap growth in one call | 256 MiB | 16.6 MiB (the same) |
-
 The base game's figures come from running every base game movie as if a
 mod's, used as the game uses it (`tests/it/modded_menus.rs`), and none of them
-is stopped. Each limit is at least ten times the largest figure. Per menu:
+is stopped. Per menu, at these sizes (the longest favourites list is under
+[Script limits](#script-limits)):
 
 | Menu | Actions | Heap |
 |---|---|---|
@@ -523,10 +581,6 @@ is stopped. Each limit is at least ten times the largest figure. Per menu:
 | `craftingmenu.swf` (each bench, 200 recipes) | 66 811 | 3.14 MiB |
 | `bookmenu.swf` | 5 582 | 0.56 MiB |
 
-- **Counted, not timed.** Actions are counted, so a hitch or a slow machine
-  does not stop a script; the budget is the same in every build. A mod's
-  scripts still have a wall-clock limit, at 5 s: it catches only native
-  code that runs no actions.
 - **The heap.** `sky_ui::CountingAlloc`, the viewer's global allocator,
   is the system allocator with a count per thread of bytes allocated less
   bytes freed. A menu's scripts run on the thread that calls into its
@@ -545,18 +599,17 @@ is stopped. Each limit is at least ten times the largest figure. Per menu:
   base game's`.
 - **At load** the same: a mod's menu that fails to load, or runs past its
   budget while loading, is not used.
-- The base game's menus run without the check, as before: a 50 ms
-  wall-clock limit (warned about once, nothing to fall back to). A mod's
-  menu whose base game's movie does not load either is warned about once
-  too, and left stopped.
+- A movie that is stopped with nothing to swap to (the base game's own,
+  or a mod's whose base game's movie does not load) is
+  [left](#a-menu-whose-script-was-stopped).
 
 Measured on the base game's message box with a runaway added before its
 own code (a click starts an interval that keeps 30 KB a step): the click
 is answered, the runaway is stopped at the cap about 100 ms later, and
 the base game's box shows the queued message and answers it. The heap
-peaked at 256 MiB, the cap, against gigabytes without the budget. Run
-as a mod's, the HUD's update costs about 520 µs a frame against 500 µs
-as the base game's (the check before every action).
+peaked at 256 MiB, the cap, against gigabytes without the budget. The
+check before every action cost the HUD's update about 20 µs a frame (520
+against 500, measured when only mods' menus had it).
 
 What the budget does not cover:
 
@@ -576,6 +629,50 @@ What the budget does not cover:
   pinned nightly (MIT OR Apache-2.0, as Ruffle), tagged
   `skyforge-script-guard-1`. It is small and could go
   upstream.
+
+### Script limits
+
+One call into a menu may spend:
+
+| Limit | Mods' menus | The base game's | Most the base game's menus take |
+|---|---|---|---|
+| Script actions | 10 000 000 | 50 000 000 | 4 940 767 (favourites, 1024 entries) |
+| Heap growth | 256 MiB | 1 GiB | 114 MiB (the same) |
+| Wall clock | 5 s | 5 s | under 1 s |
+
+- **Counted, not timed.** Actions and bytes are counted, so a slow or busy
+  machine does not stop a script, and the figures are the same in every
+  build. (A 50 ms wall-clock limit on the base game's movies used to stop
+  honest scripts, and a stopped movie stays broken.)
+- **The wall clock** is only for actions that are each slow (a native call
+  on a huge array). It is read every 1024 actions and when the call returns,
+  so a call of few slow actions is stopped too, though only once it is over.
+  A call that runs no script action is not stopped. Ruffle's own clock limit
+  is off.
+- **A runaway** costs a hitch: an empty loop runs the base game's 50 000 000
+  actions in about 0.9 s here (dev profile), a mod's 10 000 000 in 0.3 s.
+- The base game's limits are about ten times the largest figure and a mod's
+  twice it: the favourites menu is by far the heaviest at its longest (the
+  item menus with 400 items take 292 379 actions and 16.6 MiB).
+
+### A menu whose script was stopped
+
+A movie that was stopped answers nothing, so its menu is not left up (it
+would keep the input, and most of them stop the world):
+
+- the menu is closed, and the game is told as if the player had left it
+  (a message box is answered with its last button, the one that declines in
+  the game's own questions; the queued messages still show);
+- the base game's movie is loaded afresh, so the menu opens again. A movie
+  that was stopped while not up (the HUD, a movie stopped as it loaded) is
+  loaded afresh only once, so that one that always runs away does not cost a
+  load every frame. Where there is no base game movie to load, the menu stays
+  stopped;
+- a message waiting to be shown brings one more load of the box. When that
+  movie is stopped as it loads too, or there is none, the waiting messages are
+  answered with their last button, unseen, so that no script waits for good;
+- a book whose page movie is stopped is left;
+- the log says why.
 
 `UiAssets::is_modded` compares a menu with the base game's once per path
 and keeps the answer: the files are fixed for the session.
@@ -611,9 +708,8 @@ itself.
   `$DaedricFont`, which `book.swf` itself never does. So every alias a movie
   does not import is given to the player as a font under that name, which a
   text run falls back to (#150).
-- **Script limits.** The base game's scripts may run 50 ms at a time
-  before the player stops them, in the tests of the real menus too. A mod's scripts run under a budget instead
-  ([Modded menus](#modded-menus)).
+- **Script limits.** Every movie runs under a budget of actions and heap
+  ([Script limits](#script-limits)).
 - **Drawing.** Ruffle uses the same wgpu version as the renderer and shares
   its device. Each menu is drawn into its own texture and blended over the
   frame with premultiplied alpha.
@@ -628,7 +724,7 @@ script-guard commit, from a fork ([Modded menus](#modded-menus)).
 ## Not done
 
 - The other menus: the journal (#284), the map
-  (#286), the main menu, loading screens and the
+  menu and fast travel (#286), the main menu, loading screens and the
   character menu (#288).
 - In the crafting menu: the 3D item preview (`ShowItem3D`,
   `StartMouseRotation`), the smithing and constructible confirmations.
@@ -643,11 +739,11 @@ script-guard commit, from a fork ([Modded menus](#modded-menus)).
 
 ## Tests
 
-One file at a time, or the whole binary with `--test-threads 4`: the real
-menus run at the 50 ms script limit, which a loaded machine can overrun.
+One file at a time or the whole binary. Two tests assert timings (a long
+book's layout, the frame time) and can fail on a very loaded machine.
 
 ```sh
-cargo test -p sky-ui --test it -- --ignored --nocapture --test-threads 4
+cargo test -p sky-ui --test it -- --ignored --nocapture
 cargo test -p sky-ui --test it real_data:: -- --ignored --nocapture
 cargo test -p sky-ui --test it books:: -- --ignored --nocapture
 cargo test -p sky-ui --test it crafting_menu:: -- --ignored --nocapture

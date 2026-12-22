@@ -257,6 +257,10 @@ impl Queries for Mock {
     fn base_object(&mut self, r: GlobalFormId) -> Option<GlobalFormId> {
         self.bases.get(&r).copied()
     }
+    fn map_marker_visible(&mut self, r: GlobalFormId) -> f32 {
+        // The disabled stand in for a discovered marker here.
+        if self.disabled.contains(&r) { 2.0 } else { 0.0 }
+    }
     fn is_disabled(&mut self, r: GlobalFormId) -> bool {
         self.disabled.contains(&r)
     }
@@ -610,6 +614,7 @@ fn actor_functions_on_the_subject() {
     assert!(eval(&mut m, s, &[c(560, EQ, 1.0).p1(keyword)]));
     assert!(eval(&mut m, s, &[c(46, EQ, 1.0)]));
     assert!(eval(&mut m, s, &[c(35, EQ, 1.0)]));
+    assert!(eval(&mut m, s, &[c(491, EQ, 2.0)]));
     assert!(eval(&mut m, s, &[c(365, EQ, 1.0)]));
     // Not available yet: 0.
     assert!(eval(&mut m, s, &[c(47, EQ, 0.0).p1(0x500)]));

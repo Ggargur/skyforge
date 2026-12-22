@@ -156,6 +156,14 @@ impl SleepWaitMenu {
         self.menu.set(&format!("{MC}._visible"), false.into());
     }
 
+    /// Closes a menu whose movie no longer works, as Cancel would.
+    pub(crate) fn give_up(&mut self) {
+        if self.open {
+            self.close();
+            self.events.push(SleepWaitEvent::Cancel);
+        }
+    }
+
     /// What the player did since the last take.
     pub fn take_events(&mut self) -> Vec<SleepWaitEvent> {
         std::mem::take(&mut self.events)

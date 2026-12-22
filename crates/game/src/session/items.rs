@@ -157,6 +157,7 @@ impl<A: AudioOut> Session<A> {
                     base: Some(base),
                     teleport: None,
                     door: false,
+                    level: None,
                 },
             );
             eprintln!("items: dropped {:08x} (shown: {shown})", r.local_id());

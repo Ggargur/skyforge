@@ -31,6 +31,7 @@ pub fn hud_state(runtime: Option<&Runtime>, yaw: f32, prompt: Option<&str>) -> H
         crosshair: prompt.map(|p| CrosshairTarget {
             text: p.to_string(),
         }),
+        markers: Vec::new(),
     }
 }
 

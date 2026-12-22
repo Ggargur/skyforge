@@ -1930,6 +1930,7 @@ impl LiveAi {
                 base: None,
                 teleport: None,
                 door: false,
+                level: None,
             };
             let mut spec = k.spec.clone();
             let scale = k.scale;
@@ -2152,6 +2153,7 @@ impl LiveAi {
             base: None,
             teleport: None,
             door: false,
+            level: None,
         };
         if !h.visit(key, r) {
             if let Some(rt) = h.runtime_mut() {

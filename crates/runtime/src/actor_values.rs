@@ -383,14 +383,41 @@ impl State {
         id == self.player || self.is_actor(id)
     }
 
-    /// The actor values of `id` (the player or a placed actor), made on
-    /// first use; None for anything else.
+    /// The actor values of `id` (the player or a placed actor) to change,
+    /// made on first use and its level decided; None for anything else.
     pub fn actor_values(&mut self, id: GlobalFormId) -> Option<&mut ActorValues> {
+        self.decide_level(id);
         if !self.actors.values.contains_key(&id) {
-            let v = self.initial_values(id)?;
+            let level = self.world.leveling().kept(id);
+            let v = match self.actors.looked_values.remove(&id) {
+                Some((at, v)) if Some(at) == level => v,
+                _ => self.initial_values(id)?,
+            };
             self.actors.values.insert(id, v);
         }
         self.actors.values.get_mut(&id)
+    }
+
+    /// The actor values of `id` to read: for an actor whose level nothing
+    /// has decided, nothing is stored or decided.
+    pub(crate) fn peek_values(&mut self, id: GlobalFormId) -> Option<&ActorValues> {
+        if self.actors.values.contains_key(&id) {
+            return self.actors.values.get(&id);
+        }
+        if !self.is_undecided(id) {
+            return self.actor_values(id).map(|v| &*v);
+        }
+        let level = self.world.look_level(id);
+        if self
+            .actors
+            .looked_values
+            .get(&id)
+            .is_none_or(|l| l.0 != level)
+        {
+            let v = self.initial_values(id)?;
+            self.actors.looked_values.insert(id, (level, v));
+        }
+        self.actors.looked_values.get(&id).map(|l| &l.1)
     }
 
     fn initial_values(&mut self, id: GlobalFormId) -> Option<ActorValues> {
@@ -423,19 +450,19 @@ impl State {
     /// `GetActorValue`.
     pub fn av_get(&mut self, id: GlobalFormId, name: &str) -> Option<f32> {
         let n = canonical(name);
-        Some(self.actor_values(id)?.get(&n))
+        Some(self.peek_values(id)?.get(&n))
     }
 
     /// `GetBaseActorValue`.
     pub fn av_base(&mut self, id: GlobalFormId, name: &str) -> Option<f32> {
         let n = canonical(name);
-        Some(self.actor_values(id)?.state(&n).base)
+        Some(self.peek_values(id)?.state(&n).base)
     }
 
     /// `GetActorValuePercentage`.
     pub fn av_percentage(&mut self, id: GlobalFormId, name: &str) -> Option<f32> {
         let n = canonical(name);
-        Some(self.actor_values(id)?.percentage(&n))
+        Some(self.peek_values(id)?.percentage(&n))
     }
 
     /// `SetActorValue`: the base.
