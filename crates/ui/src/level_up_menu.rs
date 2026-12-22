@@ -3,13 +3,21 @@
 //!
 //! The movie's root clip is `LevelUpMenu_mc`, a `LevelUpMenu` with the
 //! CLIK buttons `HealthButton`, `MagickaButton` and `StaminaButton`. Its
-//! names are the movie's own (read from the data file): `_root`'s
+//! names are the movie's own: `_root`'s
 //! `InitExtensions()` has the clip listen to the buttons, and a press
 //! calls the game through `GameDelegate` with `addHealth`, `addMagicka`
 //! or `addStamina` (and `PlaySound("UIMenuOK")`). The movie takes no
 //! keys of its own: the arrows move the focus between the buttons as they
 //! stand on screen (Magicka, Health, Stamina) and Enter presses the
 //! focused one, the way the mouse would.
+//!
+//! # Sources
+//!
+//! `interface/levelupmenu.swf` of the game's data: the names as the
+//! file and the running movie give them; whether its code was read when
+//! the module was written is not recorded. Its compiled ActionScript
+//! was read and compared with this module (docs/clean-room.md, "The
+//! interface movies"); nothing of the movie's code is here.
 
 use crate::menu::{Menu, UiCall, UiKey, UiMouse, Value};
 

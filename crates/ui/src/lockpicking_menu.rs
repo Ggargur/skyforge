@@ -5,8 +5,8 @@
 //! (`sky_game::lockpicking`).
 //!
 //! The movie's root clip is `LockpickingMenu_mc`, a `LockpickingMenu`.
-//! Its names are the movie's own (read from the data file; no mod
-//! replaces this menu): `InitExtensions()` registers the `GameDelegate`
+//! Its names are the movie's own (no mod replaces this menu):
+//! `InitExtensions()` registers the `GameDelegate`
 //! callbacks the game calls,
 //!
 //! - `SetLockInfo(skill, nextSkill, percent, lockLevel, picksLeft)`: the
@@ -22,6 +22,14 @@
 //! The controls the movie shows on a computer: the mouse turns the pick,
 //! A and D turn the lock, Tab leaves. The game reads them; the movie
 //! takes no keys.
+//!
+//! # Sources
+//!
+//! `interface/lockpickingmenu.swf` of the game's data: the names as the
+//! file and the running movie give them; whether its code was read when
+//! the module was written is not recorded. Its compiled ActionScript
+//! was read and compared with this module (docs/clean-room.md, "The
+//! interface movies"); nothing of the movie's code is here.
 
 use crate::menu::{Menu, UiKey, Value};
 

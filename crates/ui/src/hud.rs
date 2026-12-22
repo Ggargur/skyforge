@@ -26,6 +26,13 @@
 //!   mode stack. Each of its parts (`HudElements`) has a flag per mode it
 //!   shows in, read from the movie: in `InventoryMode` only the
 //!   notifications (`MessagesBlock`) and quest updates show.
+//!
+//! # Sources
+//!
+//! `interface/hudmenu.swf` of the game's data: public HUD write-ups,
+//! the running movie and, for the modes of its parts, its compiled
+//! ActionScript. It was compared with this module (docs/clean-room.md,
+//! "The interface movies"); nothing of the movie's code is here.
 
 use std::time::Duration;
 

@@ -23,6 +23,8 @@ Sources:
 - UESP mod file formats: `COBJ`, `INGR`, `SLGM`, `ENCH`, `FURN` and `WEAP`.
 - The Creation Kit wiki: perk entry points, and `Actor.TrapSoul`.
 - The game settings and perk records in the load order.
+- For the menu, the game's `craftingmenu.swf`, its compiled ActionScript
+  included ([Sources of the menus](ui.md#sources-of-the-menus)).
 
 Where the public sources leave something open, the code marks it
 `TODO(unverified)`. Those points are listed at the end of this page.
