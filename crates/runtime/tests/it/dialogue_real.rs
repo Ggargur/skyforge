@@ -11,6 +11,7 @@ use sky_esp::Subrecords;
 use sky_loadorder::GlobalFormId;
 use sky_papyrus::{MemoryLog, ObjRef, ScriptSource, Value};
 use sky_records::{RecordView, StringTables};
+use sky_runtime::actor_values::Hit;
 use sky_runtime::{DialogueLine, DialogueText, Runtime, form_handle};
 use sky_vfs::Vfs;
 use sky_world::World;
@@ -132,8 +133,25 @@ impl Game {
             .unwrap_or_default()
     }
 
-    /// The placed reference of the unique NPC with EditorID `edid`.
+    /// The first placed reference of the NPC `edid`.
     fn actor(&self, edid: &str) -> GlobalFormId {
+        self.placed(edid).next().expect("reference")
+    }
+
+    /// The placed references, alive and enabled, of the NPCs whose
+    /// EditorID starts with `prefix` (many are placed as corpses).
+    fn living(&self, prefix: &str) -> Vec<GlobalFormId> {
+        self.world
+            .ids_with_signature(*b"NPC_")
+            .into_iter()
+            .map(|id| self.edid(id))
+            .filter(|e| e.starts_with(prefix))
+            .flat_map(|e| self.placed(&e).collect::<Vec<_>>())
+            .filter(|id| !self.rt.is_dead(*id) && !self.rt.is_disabled(*id))
+            .collect()
+    }
+
+    fn placed(&self, edid: &str) -> impl Iterator<Item = GlobalFormId> {
         let base = self
             .world
             .ids_with_signature(*b"NPC_")
@@ -143,7 +161,7 @@ impl Game {
         self.world
             .ids_with_signature(*b"ACHR")
             .into_iter()
-            .find(|id| {
+            .filter(move |id| {
                 self.world
                     .with_record(*id, |info, body| {
                         Subrecords::new(body.data())
@@ -160,7 +178,6 @@ impl Game {
                     .flatten()
                     == Some(base)
             })
-            .expect("reference")
     }
 
     fn quest_of(&mut self, topic: GlobalFormId) -> String {
@@ -711,6 +728,263 @@ fn the_ambient_timers_are_the_masters() {
     assert_eq!(t.idle, (10.0, 20.0));
     assert_eq!(t.attack, (5.0, 10.0));
     assert_eq!(t.taunt, (10.0, 30.0));
+    assert_eq!(t.detection, (10.0, 25.0));
+}
+
+// ---------------------------------------------- detection, bash, flee, NC
+
+/// The subtype of a topic.
+fn subtype_of(g: &Game, topic: GlobalFormId) -> String {
+    g.world
+        .with_record(topic, |_, body| {
+            sky_records::Dial::decode(body, false)
+                .map(|d| String::from_utf8_lossy(&d.subtype()).into_owned())
+                .unwrap_or_default()
+        })
+        .and_then(Result::ok)
+        .unwrap_or_default()
+}
+
+/// The lines asked for since the last call, as (speaker, subtype, text),
+/// said to the end.
+fn said_lines(g: &mut Game) -> Vec<(GlobalFormId, String, String)> {
+    let said = g.rt.take_say_requests();
+    let mut out = Vec::new();
+    for s in said {
+        for l in &s.lines {
+            let text = l
+                .responses
+                .iter()
+                .map(|r| g.text(&r.text))
+                .collect::<Vec<_>>()
+                .join(" ");
+            out.push((l.speaker, subtype_of(g, l.topic), text));
+        }
+        g.rt.say_finished(s.id);
+    }
+    out
+}
+
+fn nearby(actor: GlobalFormId, mood: sky_runtime::ambient::Mood) -> sky_runtime::ambient::Nearby {
+    sky_runtime::ambient::Nearby {
+        actor,
+        distance: 400.0,
+        sees_player: false,
+        mood,
+        at: [400.0, 0.0, 0.0],
+    }
+}
+
+/// What `who` says as it goes through noticing the player, fighting it,
+/// losing it, finding it and giving up, over `rounds` rounds (a line
+/// may be left to a random percent, so one round may say nothing):
+/// the subtypes said, with an example text of each.
+fn detection_round_trip(
+    g: &mut Game,
+    who: GlobalFormId,
+    rounds: usize,
+) -> std::collections::BTreeMap<String, String> {
+    use sky_runtime::ambient::Mood::{Alert, Calm, Combat, Lost};
+    let mut said = std::collections::BTreeMap::new();
+    for _ in 0..rounds {
+        for mood in [Calm, Alert, Combat, Lost, Combat, Lost, Calm] {
+            g.rt.ambient_update(0.25, &[nearby(who, mood)]);
+            for (speaker, subtype, text) in said_lines(g) {
+                assert_eq!(speaker, who);
+                said.entry(subtype).or_insert(text);
+            }
+            // Out of the line's way (it speaks one at a time).
+            g.rt.ambient_update(0.25, &[nearby(who, mood)]);
+            said_lines(g);
+        }
+        // Not listed for a while: the next round starts over.
+        g.rt.ambient_update(30.0, &[]);
+        said_lines(g);
+    }
+    said
+}
+
+/// A placed, living bandit whose voice has detection lines (some voices,
+/// and some bandits' races, have none).
+fn talking_bandit(g: &mut Game) -> GlobalFormId {
+    let topics: Vec<_> = g
+        .world
+        .ids_with_signature(*b"DIAL")
+        .into_iter()
+        .filter(|t| subtype_of(g, *t) == "NOTA")
+        .collect();
+    g.living("LvlBandit")
+        .into_iter()
+        .find(|id| {
+            topics
+                .iter()
+                .any(|t| g.rt.dialogue_response(*id, *t).is_some())
+        })
+        .expect("a bandit with lines")
+}
+
+/// A bandit and a Whiterun guard notice, lose and find the player with
+/// the lines of the masters' detection subtypes. The guard's voice has
+/// only blank responses for them (it keeps silent); the bandit's speak.
+#[test]
+#[ignore = "needs SKYRIM_DATA"]
+fn actors_say_the_detection_lines_of_the_masters() {
+    let Some(mut g) = new_game() else { return };
+    let bandit = talking_bandit(&mut g);
+    let guard = g.actor("GuardWhiterunImperialGate");
+    for (edid, who) in [("a bandit", bandit), ("a Whiterun guard", guard)] {
+        let said = detection_round_trip(&mut g, who, 80);
+        eprintln!("{edid}: {said:#?}");
+        if edid == "a bandit" {
+            assert!(said.values().all(|t| !t.trim().is_empty()), "{said:?}");
+        }
+        // The kinds a round goes through: noticing, the fight starting
+        // from it, losing the player, finding it, giving up.
+        let kinds = ["NOTA", "ALTC", "COLO", "LOTC", "LOTN"];
+        let found: Vec<_> = kinds.iter().filter(|k| said.contains_key(**k)).collect();
+        assert!(
+            found.len() >= 3,
+            "{edid} said only {found:?} of {kinds:?}: {said:?}"
+        );
+        assert!(
+            said.keys().all(|k| [
+                "NOTA", "ALTC", "ALTN", "COLO", "LOTC", "LOTN", "NOTC", "COTN"
+            ]
+            .contains(&k.as_str())),
+            "{said:?}"
+        );
+    }
+}
+
+/// An actor that is alert, or lost the player, calls out now and then.
+#[test]
+#[ignore = "needs SKYRIM_DATA"]
+fn an_alert_or_lost_actor_calls_out_on_the_masters_timers() {
+    use sky_runtime::ambient::Mood::{Alert, Calm, Combat, Lost};
+    let Some(mut g) = new_game() else { return };
+    let who = talking_bandit(&mut g);
+    let mut kinds = std::collections::BTreeSet::new();
+    for (path, idle) in [([Calm, Alert], "ALIL"), ([Combat, Lost], "LOIL")] {
+        for _ in 0..40 {
+            for mood in path {
+                g.rt.ambient_update(0.25, &[nearby(who, mood)]);
+                said_lines(&mut g);
+            }
+            // 26 seconds, past the longest wait of the masters.
+            for _ in 0..104 {
+                g.rt.ambient_update(0.25, &[nearby(who, path[1])]);
+                for (_, subtype, _) in said_lines(&mut g) {
+                    if subtype == idle {
+                        kinds.insert(subtype);
+                    }
+                }
+            }
+            g.rt.ambient_update(30.0, &[]);
+        }
+    }
+    assert_eq!(kinds.len(), 2, "{kinds:?}");
+}
+
+/// `BASH` and `FLEE` lines of a bandit, one per pause.
+#[test]
+#[ignore = "needs SKYRIM_DATA"]
+fn a_bandit_grunts_when_it_bashes_and_cries_out_when_it_flees() {
+    let Some(mut g) = new_game() else { return };
+    let who = talking_bandit(&mut g);
+    let mut said = std::collections::BTreeSet::new();
+    for _ in 0..40 {
+        for flee in [false, true] {
+            if flee {
+                g.rt.flee_bark(who);
+            } else {
+                g.rt.bash_bark(who);
+            }
+            for (speaker, subtype, _) in said_lines(&mut g) {
+                assert_eq!(speaker, who);
+                said.insert(subtype);
+            }
+            // A bark per pause (five seconds).
+            g.rt.ambient_update(5.0, &[]);
+            g.rt.ambient_update(1.0, &[]);
+        }
+    }
+    assert!(said.contains("BASH") && said.contains("FLEE"), "{said:?}");
+    assert!(said.iter().all(|s| s == "BASH" || s == "FLEE"), "{said:?}");
+    eprintln!("{said:?}");
+}
+
+/// Assaulting Astrid, whose crime faction keeps no bounty for it, makes
+/// her say an `ASNC` line; assaulting a Whiterun guard, a crime, makes
+/// the witness (Hulda) say `ASSA`.
+#[test]
+#[ignore = "needs SKYRIM_DATA"]
+fn a_crime_without_a_bounty_says_the_no_crime_line_and_one_with_a_bounty_the_plain() {
+    use sky_runtime::crime::CrimeKind;
+    let Some(mut g) = new_game() else { return };
+    let guard = g.actor("GuardWhiterunImperialGate");
+    let hulda = g.actor("Hulda");
+    let astrid = g.actor("Astrid");
+    let mut seen = std::collections::BTreeMap::new();
+    for _ in 0..30 {
+        assert!(
+            g.rt.commit_crime(CrimeKind::Assault, guard, &[hulda])
+                .is_some()
+        );
+        for (speaker, subtype, text) in said_lines(&mut g) {
+            assert_eq!(speaker, hulda, "the victim of a crime is not heard");
+            seen.entry((false, subtype)).or_insert(text);
+        }
+        g.rt.ambient_update(6.0, &[]);
+        // As the game reports it: the blow, then the assault, the victim
+        // among the witnesses.
+        let player = g.rt.player();
+        g.rt.hit(Hit {
+            attacker: Some(player),
+            target: astrid,
+            source: None,
+            power: false,
+            blocked: false,
+            damage: 0.1,
+        });
+        g.rt.note_assaulted(astrid);
+        assert_eq!(
+            g.rt.commit_crime(CrimeKind::Assault, astrid, &[astrid]),
+            None
+        );
+        for (speaker, subtype, text) in said_lines(&mut g) {
+            assert_eq!(speaker, astrid);
+            seen.entry((true, subtype)).or_insert(text);
+        }
+        g.rt.ambient_update(6.0, &[]);
+    }
+    eprintln!("{seen:#?}");
+    // The crime with a bounty (the guard has a crime faction) is the
+    // plain line; Astrid, whose faction keeps none, says the NC one.
+    assert!(seen.contains_key(&(false, "ASSA".to_owned())), "{seen:?}");
+    assert!(seen.contains_key(&(true, "ASNC".to_owned())), "{seen:?}");
+}
+
+/// A pickpocketed actor on no hostile terms says its own `PICN` line.
+#[test]
+#[ignore = "needs SKYRIM_DATA"]
+fn a_pickpocketed_victim_without_a_crime_faction_says_the_victims_line() {
+    use sky_runtime::crime::CrimeKind;
+    let Some(mut g) = new_game() else { return };
+    for edid in ["Cicero", "Astrid", "Nazir"] {
+        let who = g.actor(edid);
+        let mut said = std::collections::BTreeMap::new();
+        for _ in 0..30 {
+            g.rt.commit_crime(CrimeKind::Pickpocket, who, &[who]);
+            for (speaker, subtype, text) in said_lines(&mut g) {
+                assert_eq!(speaker, who);
+                said.entry(subtype).or_insert(text);
+            }
+            g.rt.ambient_update(5.0, &[]);
+            g.rt.ambient_update(1.0, &[]);
+        }
+        eprintln!("{edid}: {said:?}");
+        assert!(said.contains_key("PICN"), "{edid}: {said:?}");
+    }
 }
 
 // ------------------------------------------------------------ story manager

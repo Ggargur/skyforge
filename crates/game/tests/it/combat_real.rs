@@ -13,6 +13,7 @@ use sky_game::boot::{GameLog, boot};
 use sky_game::combat::Phase;
 use sky_loadorder::GlobalFormId;
 use sky_papyrus::{ObjRef, Value};
+use sky_records::RecordView;
 use sky_runtime::actor_values::{HitOutcome, NAMES};
 use sky_runtime::{Runtime, form_handle};
 use sky_world::{ActorInstance, World};
@@ -62,6 +63,11 @@ struct Fight {
 
 /// Embershard Mine with one bandit, and a Falkreath guard placed near it.
 fn fight(data: &Path) -> Fight {
+    fight_with(data, None)
+}
+
+/// Like [`fight`], with the bandit placed as `placed` when given.
+fn fight_with(data: &Path, placed: Option<u32>) -> Fight {
     let setup = sky_game::setup::load_cell(data, None, None, "EmbershardMine01").expect("load");
     let world = Arc::clone(&setup.world);
     let t = Instant::now();
@@ -76,8 +82,10 @@ fn fight(data: &Path) -> Fight {
         .actors
         .iter()
         .find(|a| {
-            edid(&world, a.base) == "LvlBanditMeleeEvenTonedM"
-                && !rt.is_disabled(a.reference)
+            placed.map_or_else(
+                || edid(&world, a.base) == "LvlBanditMeleeEvenTonedM",
+                |r| a.reference == GlobalFormId::new(0, r),
+            ) && !rt.is_disabled(a.reference)
                 && !rt.is_dead(a.reference)
         })
         .expect("a bandit with a sword")

@@ -10,7 +10,7 @@ use sky_ai::{ActorSpec, AiConfig, GameTime};
 use sky_game::ai::{AiDriver, AiFrame};
 use sky_game::boot::GameLog;
 use sky_game::combat::{
-    ARREST_EVERY, Blow, BlowKind, Gear, LOSE_SIGHT_TIME, armor_reduction, weapon_damage,
+    ARREST_EVERY, Blow, BlowKind, Gear, LOSE_SIGHT_TIME, LOST_AFTER, armor_reduction, weapon_damage,
 };
 use sky_game::crime::{ARREST_WAIT, Law, LawEvent};
 use sky_game::inventory::equip;
@@ -19,6 +19,7 @@ use sky_papyrus::MemorySource;
 use sky_physics::{CollisionWorld, PlayerConfig};
 use sky_runtime::Runtime;
 use sky_runtime::actor_values::HitOutcome;
+use sky_runtime::ambient::Mood;
 use sky_runtime::crime::{Bounty, CrimeEvent, CrimeKind};
 use sky_world::World;
 use sky_world::actors::{ActorRecords, Form, WornArmor};
@@ -876,4 +877,72 @@ fn an_actor_in_bed_sleeps_for_the_runtime() {
     a.driver.remove_actor(a.npc);
     a.driver.tell_furniture(&mut a.rt);
     assert!(!a.rt.is_sleeping(a.npc), "unloaded");
+}
+
+// ------------------------------------------- what the ambient lines follow
+
+#[test]
+fn a_hidden_motionless_player_alerts_nobody() {
+    for sneaking in [false, true] {
+        // Its back turned, far off in the dark.
+        let mut a = arena(Vec3::new(1400.0, 0.0, 0.0), 0.0);
+        a.rt.set_actor_value(a.npc, "Aggression", 2.0);
+        if sneaking {
+            a.sneak(0.0);
+        }
+        a.run(3.0);
+        assert!(!a.detected() && !a.fights_player());
+        assert_eq!(a.driver.combat.mood(&a.rt, a.npc), Mood::Calm, "{sneaking}");
+    }
+}
+
+#[test]
+fn one_that_hears_the_player_without_detecting_it_is_alert() {
+    let mut a = arena(Vec3::new(1000.0, 0.0, 0.0), 0.0);
+    a.rt.set_actor_value(a.npc, "Aggression", 2.0);
+    let mut moods = Vec::new();
+    for _ in 0..240 {
+        // Walking behind it, 1000 to 800 units away.
+        a.player.x = (a.player.x + 100.0 * DT).min(200.0);
+        a.tick();
+        moods.push(a.driver.combat.mood(&a.rt, a.npc));
+    }
+    assert!(moods.contains(&Mood::Alert), "{moods:?}");
+    assert!(!moods.contains(&Mood::Lost));
+}
+
+#[test]
+fn lost_comes_after_seconds_without_sensing_the_player_whatever_its_stance() {
+    let mut a = arena(Vec3::new(600.0, 0.0, 0.0), PI);
+    a.rt.set_actor_value(a.npc, "Aggression", 2.0);
+    a.run(2.5);
+    assert!(a.fights_player());
+    assert_eq!(a.driver.combat.mood(&a.rt, a.npc), Mood::Combat);
+    // Far out of its reach of sense, upright: not lost at once.
+    a.player = Vec3::new(-2600.0, 0.0, 0.0);
+    a.run(1.0);
+    assert_eq!(a.driver.combat.mood(&a.rt, a.npc), Mood::Combat);
+    a.run(LOST_AFTER);
+    assert!(a.fights_player() && !a.detected());
+    assert_eq!(a.driver.combat.mood(&a.rt, a.npc), Mood::Lost);
+    // Crouching and standing up change nothing while it senses nothing.
+    a.sneak(0.0);
+    a.run(1.0);
+    assert_eq!(a.driver.combat.mood(&a.rt, a.npc), Mood::Lost);
+}
+
+#[test]
+fn one_next_to_the_player_has_not_lost_it() {
+    let mut a = arena(Vec3::new(90.0, 0.0, 0.0), PI);
+    a.rt.set_actor_value(a.npc, "Aggression", 2.0);
+    a.run(2.5);
+    assert!(a.fights_player());
+    let player = a.rt.player();
+    a.rt.set_actor_value(player, "Sneak", 100.0);
+    a.sneak(50.0);
+    for _ in 0..(10.0 / DT) as usize {
+        a.tick();
+        assert_eq!(a.driver.combat.mood(&a.rt, a.npc), Mood::Combat);
+    }
+    assert!(!a.detected(), "the test needs a player it does not detect");
 }

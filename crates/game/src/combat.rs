@@ -171,6 +171,11 @@ pub const DETECT_RADIUS: f32 = 2048.0;
 pub const SENSE_RAYS: usize = 8;
 /// Seconds one keeps after a sneaking player it does not sense.
 pub const LOSE_SIGHT_TIME: f32 = 30.0;
+/// Seconds without sensing the player after which one that fights it has
+/// lost it (its lost lines). Within [`detection::POINT_BLANK`] with
+/// nothing between them it still knows where the player is.
+/// TODO(unverified): the original's lost state is not documented.
+pub const LOST_AFTER: f32 = 5.0;
 /// How near a guard comes before it asks for the arrest, and the seconds
 /// before it asks again.
 pub const ARREST_REACH: f32 = 180.0;
@@ -765,8 +770,14 @@ pub struct Fighter {
     pub level: f32,
     /// Nothing stood between its eyes and the player at the last look.
     line: bool,
-    /// Seconds it has fought a player it does not sense.
+    /// Seconds it has fought a sneaking player it does not sense.
     unseen: f32,
+    /// Seconds it has fought a player it does not sense and is not next
+    /// to, sneaking or not.
+    unsensed: f32,
+    /// Light, noise or sight give it something to notice
+    /// ([`detection::noticing`]).
+    noticing: bool,
     /// A guard's crime faction (None: not a guard), once asked.
     law: Option<Option<GlobalFormId>>,
     /// Seconds before it asks for the arrest again.
@@ -819,6 +830,8 @@ impl Fighter {
             level: f32::NEG_INFINITY,
             line: true,
             unseen: 0.0,
+            unsensed: 0.0,
+            noticing: false,
             law: None,
             arrest_in: 0.0,
             aim_line: true,
@@ -1573,6 +1586,35 @@ impl Combat {
         std::mem::take(&mut self.blows)
     }
 
+    /// How `id` stands to the player for its ambient lines
+    /// ([`detection::mood`]): calm, alert, fighting or having lost it.
+    pub fn mood(&self, rt: &Runtime, id: GlobalFormId) -> sky_runtime::ambient::Mood {
+        use sky_runtime::ambient::Mood;
+        let player = rt.player();
+        let fights = rt.combat_target(id);
+        let Some(f) = self.fighters.get(&id) else {
+            return if fights == Some(player) {
+                Mood::Combat
+            } else {
+                Mood::Calm
+            };
+        };
+        let stance = detection::Stance {
+            fights_player: fights == Some(player),
+            fights_other: fights.is_some_and(|t| t != player),
+            detects: f.detects_player,
+            lost: f.unsensed >= LOST_AFTER,
+            noticing: f.noticing,
+        };
+        detection::mood(&stance, || {
+            let aggression = rt.actor_value(id, "aggression").unwrap_or(0.0);
+            aggression >= 1.0
+                && attacks_on_sight(aggression, rt.actor_reaction(id, player))
+                && !rt.magic_flags(id).calmed
+                && !rt.is_bleeding_out(id)
+        })
+    }
+
     /// The stealth meter: 0 while nobody notices the player, 1 once
     /// someone has detected it.
     pub fn stealth_meter(&self) -> f32 {
@@ -1730,6 +1772,8 @@ impl Combat {
             }
             f.detects_player = false;
             f.level = f32::NEG_INFINITY;
+            f.noticing = false;
+            f.unsensed = 0.0;
             f.sense_in = 0.0;
             f.unseen = 0.0;
         }
@@ -1920,6 +1964,8 @@ impl Combat {
                     f.target = None;
                     f.synced = None;
                     f.level = f32::NEG_INFINITY;
+                    f.noticing = false;
+                    f.unsensed = 0.0;
                     if std::mem::take(&mut f.detects_player) {
                         rt.set_detected(id, player_id, false);
                     }
@@ -1964,7 +2010,7 @@ impl Combat {
                 let distance = to.length();
                 let near = !player_dead && distance < set.reach(self.player.exterior);
                 let sensed = if !near {
-                    Some(f32::NEG_INFINITY)
+                    Some((f32::NEG_INFINITY, false))
                 } else {
                     let line = match collision {
                         None => Some(true),
@@ -1987,24 +2033,24 @@ impl Combat {
                     line.map(|line| {
                         fighter.line = line;
                         let facing = angle_between(me.yaw, to.y.atan2(to.x)).abs();
-                        detection::detection_level(
-                            set,
-                            &self.stealth.sneaker,
-                            &detection::Sight {
-                                distance,
-                                line,
-                                in_cone: facing <= set.view_cone * 0.5,
-                                exterior: self.player.exterior,
-                                detector_skill: rt.actor_value(id, "sneak").unwrap_or(15.0),
-                                alert: fighter.target.is_some(),
-                            },
-                        )
+                        let sight = detection::Sight {
+                            distance,
+                            line,
+                            in_cone: facing <= set.view_cone * 0.5,
+                            exterior: self.player.exterior,
+                            detector_skill: rt.actor_value(id, "sneak").unwrap_or(15.0),
+                            alert: fighter.target.is_some(),
+                        };
+                        let sneaker = &self.stealth.sneaker;
+                        let level = detection::detection_level(set, sneaker, &sight);
+                        (level, detection::noticing(set, sneaker, &sight, level))
                     })
                 };
                 // Out of rays: it looks again next frame.
-                if let Some(level) = sensed {
+                if let Some((level, noticing)) = sensed {
                     fighter.sense_in = DETECT_EVERY;
                     fighter.level = level;
+                    fighter.noticing = noticing;
                     let on = level > 0.0;
                     if on != fighter.detects_player {
                         fighter.detects_player = on;
@@ -2115,10 +2161,24 @@ impl Combat {
                 } else {
                     fighter.unseen = 0.0;
                 }
+                let next_to = fighter.line && player.distance(me.feet) <= detection::POINT_BLANK;
+                // One running away has its back to the foe it knows of.
+                if t == player_id
+                    && !fighter.detects_player
+                    && !next_to
+                    && fighter.phase != Phase::Fleeing
+                {
+                    fighter.unsensed += dt;
+                } else {
+                    fighter.unsensed = 0.0;
+                }
                 if gone || fighter.unseen > LOSE_SIGHT_TIME {
                     fighter.target = None;
                     fighter.unseen = 0.0;
+                    fighter.unsensed = 0.0;
                 }
+            } else {
+                fighter.unsensed = 0.0;
             }
             // The law: a guard of a faction the player owes.
             let mut arresting = None;
@@ -2234,6 +2294,7 @@ impl Combat {
             if health < flee_below(confidence) || spellbound.afraid {
                 if fighter.phase != Phase::Fleeing {
                     fighter.enter(Phase::Fleeing);
+                    rt.flee_bark(id);
                 }
                 let away = (-to.truncate()).normalize_or(Vec2::X) * FLEE_DISTANCE;
                 ai.set_combat(
@@ -2592,6 +2653,7 @@ impl Combat {
                 if bash {
                     rt.damage_actor_value(id, "stamina", cost);
                     fighter.enter(Phase::Bashing { hit: false });
+                    rt.bash_bark(id);
                     if let Some(a) = anim {
                         a.send_event("bashStart");
                     }

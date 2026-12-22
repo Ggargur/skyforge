@@ -944,7 +944,7 @@ impl State {
     ) -> Option<(GlobalFormId, u32)> {
         let Some(faction) = self.actor_crime_faction(victim) else {
             // No bounty to give, but they saw it.
-            self.crime_barks(kind, witnesses);
+            self.crime_barks(kind, Some(victim), witnesses, false);
             return None;
         };
         self.commit_crime_with(kind, faction, Some(victim), witnesses)
@@ -962,19 +962,18 @@ impl State {
         if witnesses.is_empty() {
             return None;
         }
-        // What they saw, they say whether or not it costs a bounty.
-        self.crime_barks(kind, witnesses);
-        let def = self.crime_faction_def(faction)?;
-        if !def.tracks_crime()
-            || kind.ignored_by(def.flags)
-            || (victim.is_some() && def.flags & FACT_DO_NOT_REPORT != 0)
-        {
-            return None;
-        }
-        let gold = def.gold.unwrap_or(self.crime.settings).of(kind);
-        if gold == 0 {
-            return None;
-        }
+        // What they saw, they say whether or not it costs a bounty (the
+        // lines of a crime that costs none are the `...NC` ones).
+        let gold = self.crime_faction_def(faction).and_then(|def| {
+            let costs = def.tracks_crime()
+                && !kind.ignored_by(def.flags)
+                && !(victim.is_some() && def.flags & FACT_DO_NOT_REPORT != 0);
+            costs
+                .then(|| def.gold.unwrap_or(self.crime.settings).of(kind))
+                .filter(|&g| g > 0)
+        });
+        self.crime_barks(kind, victim, witnesses, gold.is_some());
+        let gold = gold?;
         if !self.mod_crime_gold(faction, gold as i32, kind.violent()) {
             return None;
         }
