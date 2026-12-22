@@ -19,7 +19,7 @@ impl<A: AudioOut> Session<A> {
     /// references are shown.
     pub(super) fn update_items(&mut self) {
         let frame = self.frame;
-        let menus_up = self.ui.is_some() || !self.ui_config.on;
+        let menus_up = self.has_menus() || !self.ui_config.on;
         // Without a script runtime hotkeys do nothing: dropped, not kept
         // for when there is one.
         let Some(sc) = self.scripts.as_mut() else {

@@ -38,11 +38,7 @@ impl<A: AudioOut> Session<A> {
     }
 
     pub(super) fn start_menu_load(&mut self) {
-        let ready = self
-            .scripts
-            .as_ref()
-            .is_none_or(|s| s.host.runtime().is_some());
-        if !ready {
+        if self.scripts.as_ref().is_some_and(|s| s.boot.is_some()) {
             return;
         }
         if let Some(path) = self.menu_load.take()
@@ -69,7 +65,13 @@ impl<A: AudioOut> Session<A> {
         if !self.opening_wanted {
             return;
         }
+        let booting = self.scripts.as_ref().is_some_and(|s| s.boot.is_some());
         let Some(rt) = self.scripts.as_mut().and_then(|s| s.host.runtime_mut()) else {
+            if !booting {
+                // No scripts will come: nothing would end the wait.
+                self.opening_wanted = false;
+                eprintln!("new game: no scripts, no opening");
+            }
             return;
         };
         self.opening_wanted = false;

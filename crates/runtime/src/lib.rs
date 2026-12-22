@@ -385,6 +385,7 @@ mod handle;
 pub mod inventory;
 pub mod items;
 mod level_hold;
+pub mod load_screens;
 pub mod lockpicking;
 pub mod magic;
 pub mod markers;

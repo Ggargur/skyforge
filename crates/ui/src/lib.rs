@@ -41,6 +41,7 @@ pub mod item_menu;
 pub mod journal_menu;
 pub mod layer;
 pub mod level_up_menu;
+pub mod loading_menu;
 pub mod lockpicking_menu;
 pub mod main_menu;
 pub mod map_menu;
@@ -82,6 +83,7 @@ pub use layer::{
     HUD_CRAFTING_MODE, HUD_DIALOGUE_MODE, MenuOrigin, MenuStatus, UiLayer, UiOptions, UiTimings,
 };
 pub use level_up_menu::{LevelUpChoice, LevelUpMenu};
+pub use loading_menu::LoadingMenu;
 pub use lockpicking_menu::{LockInfo, LockpickingEvent, LockpickingMenu};
 pub use main_menu::{MainMenu, MainMenuEvent};
 pub use map_menu::{MapEvent, MapIcon, MapInput, MapMenu, MapSpot, PLAYER_ICON};

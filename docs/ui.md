@@ -638,6 +638,25 @@ TODO(unverified): the camera, light and any mist behind the menu, the
 theme's volume, and whether New and Continue ask first. The original lists
 characters before their saves; saves here hold no character.
 
+## Loading screens
+
+A wait for the world (a save being loaded, a destination not resident, a new
+game starting, the menus still loading) shows `loadingmenu.swf` once it has
+lasted three quarters of a second (`sky_game::loading`; the delay is the engine's own). It
+goes the frame the wait ends. A trip or a load that is ready sooner keeps the
+short fade.
+An arrival far off in the worldspace shown (fast travel) is black until the
+cells around it are there, and counts as a wait.
+
+The screen has the level bar and the text of one `LSCR` record, picked by the
+game's generator among those whose conditions hold on the player; when there
+is none, among those without conditions. Under it the
+world stands still, input does nothing and the ambience stops; music goes on.
+To keep the picture moving, a session loads its menus one a frame.
+
+Not done: the record's model, its scale, turning and camera path, and the
+screens kept for the first load after the main menu (#288).
+
 ## Sources of the menus
 
 The movies are the game's own, in `interface/`. "Running" is what a movie
@@ -663,6 +682,7 @@ which already had been. No logic of a movie was found copied into ours.
 | `tweenmenu.swf` | ActionScript, running (`sky_ui::tween_menu`) |
 | `map.swf` | ActionScript, running (`sky_ui::map_menu`) |
 | `startmenu.swf` | ActionScript, running (`sky_ui::main_menu`) |
+| `loadingmenu.swf` | ActionScript, running (`sky_ui::loading_menu`) |
 
 ## Input routing
 
@@ -901,8 +921,8 @@ script-guard commit, from a fork ([Modded menus](#modded-menus)).
 
 - In the journal: the stats page, settings, controls and help (#284).
 - The other menus: the local map
-  menu and fast travel (#286), loading screens and the character menu
-  (#288).
+  menu and fast travel (#286), the loading screens' models and the character
+  menu (#288).
 - In the crafting menu: the 3D item preview (`ShowItem3D`,
   `StartMouseRotation`), the smithing and constructible confirmations.
 - In books: pictures centred by `<p align='center'>`, text wrapping
