@@ -35,7 +35,8 @@
 //! are LEB128 (signed ones zig-zag), floats are little-endian IEEE, strings
 //! are indices into the blob's table.
 //!
-//! - Header sections: `INFO` (description, game days passed, save time)
+//! - Header sections: `INFO` (description, game days passed, save time,
+//!   then appended the place's name and the player's level, for a list)
 //!   and `PLUG` (plugin names in load order at save time).
 //! - Body sections: `PLYR` ([`PlayerState`]), `PVM_` (the VM), `RUNT`
 //!   (the runtime), and the optional ones ([`OPTIONAL_SECTIONS`]), each
@@ -224,6 +225,11 @@ pub struct SaveInfo {
     /// Plugins in load order when it was saved (filled by [`read`]; ignored
     /// by [`write()`], which takes the load order).
     pub plugins: Vec<String>,
+    /// The name of where the player was (appended to `INFO`; empty in an
+    /// older save).
+    pub place: String,
+    /// The player's level (appended; 0 in an older save).
+    pub level: u16,
 }
 
 /// What the game keeps outside the runtime: the AI and the simulation.
@@ -336,6 +342,8 @@ fn write_inner(
         w.str(&save.info.description);
         w.f64(save.info.game_days);
         w.u64(save.info.saved_at);
+        w.str(&save.info.place);
+        w.u32(u32::from(save.info.level));
         section(out, b"INFO", INFO_VERSION, &w.buf);
         let mut w = Writer::new(strings);
         w.list(plugins, |w, p| w.str(p));
@@ -656,6 +664,11 @@ fn split(bytes: &[u8]) -> Result<(SaveInfo, usize, u32)> {
                 info.description = r.string()?;
                 info.game_days = r.f64()?;
                 info.saved_at = r.u64()?;
+                if !r.at_end() {
+                    info.place = r.string()?;
+                    info.level = u16::try_from(r.u32()?)
+                        .map_err(|_| Error::Corrupt("level out of range".into()))?;
+                }
             }
             b"PLUG" => {
                 check_version(&tag, v, PLUG_VERSION)?;

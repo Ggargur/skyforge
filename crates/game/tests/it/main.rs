@@ -48,6 +48,7 @@ mod live;
 mod live_real;
 mod locomotion_real;
 mod lod_real;
+mod main_menu_real;
 mod magic;
 mod magic_menu;
 mod magic_menu_real;

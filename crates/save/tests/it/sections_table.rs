@@ -433,6 +433,7 @@ fn full_save() -> SaveGame {
             game_days: 3.25,
             saved_at: 1_700_000_000,
             plugins: PLUGINS.map(String::from).to_vec(),
+            ..Default::default()
         },
         player: Some(PlayerState {
             space: Space::Interior(gid(0x900)),

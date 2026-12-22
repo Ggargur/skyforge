@@ -28,6 +28,7 @@ use crate::item_menu::{ItemMenu, ItemMenuEvent, ItemMenuKind};
 use crate::journal_menu::{JournalData, JournalEvent, JournalMenu, JournalPage};
 use crate::level_up_menu::{LevelUpChoice, LevelUpMenu};
 use crate::lockpicking_menu::{LockpickingEvent, LockpickingMenu};
+use crate::main_menu::MainMenu;
 use crate::map_menu::{MapEvent, MapMenu};
 use crate::menu::{Menu, ScriptBudget, ScriptPeaks, ScriptStop, UiKey, UiMouse};
 use crate::message_box::{MessageAnswer, MessageBox};
@@ -56,6 +57,7 @@ const SLEEP_WAIT: &str = crate::sleep_wait_menu::PATH;
 const TWEEN: &str = crate::tween_menu::PATH;
 const JOURNAL: &str = crate::journal_menu::PATH;
 const MAP: &str = crate::map_menu::PATH;
+const MAIN_MENU: &str = crate::main_menu::PATH;
 /// The HUD's mode under the crafting menu ([`Hud::set_mode`]).
 pub const HUD_CRAFTING_MODE: &str = "InventoryMode";
 /// The item menus, in the order they are looked at.
@@ -332,6 +334,20 @@ impl Swap for JournalMenu {
     }
 }
 
+impl Swap for MainMenu {
+    fn menu(&self) -> &Menu {
+        MainMenu::menu(self)
+    }
+
+    fn swap(&mut self, menu: Menu) {
+        let saves = self.shown();
+        *self = MainMenu::new(menu);
+        if let Some(saves) = saves {
+            self.show(saves);
+        }
+    }
+}
+
 impl Swap for MapMenu {
     fn menu(&self) -> &Menu {
         MapMenu::menu(self)
@@ -381,6 +397,7 @@ enum MouseMenu {
     Dialogue,
     Journal,
     Map,
+    Main,
 }
 
 /// The HUD and the message box, drawn over the game.
@@ -408,6 +425,8 @@ pub struct UiLayer {
     journal: Option<Slot<JournalMenu>>,
     /// The world map, loaded as it opens.
     map: Option<Slot<MapMenu>>,
+    /// The main menu, in a layer of its own ([`UiLayer::main_menu_layer`]).
+    main_menu: Option<Slot<MainMenu>>,
     /// The pages of the book being read (a movie per book).
     pages: Option<(BookPages, Option<UiTexture>)>,
     /// The menu that took the mouse button's press, until its release.
@@ -426,11 +445,58 @@ impl UiLayer {
         size: (u32, u32),
         options: UiOptions,
     ) -> UiLayer {
+        let mut layer = UiLayer::empty(assets, gpu, size, options);
+        layer.load_game_menus();
+        layer
+    }
+
+    /// The layer of the main menu: its movie and the message box alone,
+    /// so that it is up at once. `None` without the movie.
+    pub fn main_menu_layer(
+        assets: Arc<UiAssets>,
+        gpu: Option<(UiGpu, wgpu::TextureFormat)>,
+        size: (u32, u32),
+        options: UiOptions,
+    ) -> Option<UiLayer> {
+        let mut layer = UiLayer::empty(assets, gpu, size, options);
+        let (menu, texture, origin) = layer.open(MAIN_MENU)?;
+        layer.main_menu = Some(Slot {
+            item: MainMenu::new(menu),
+            texture,
+            origin,
+            warned: false,
+            reloaded: false,
+        });
+        layer.load_message_box();
+        Some(layer)
+    }
+
+    /// The main menu, in its layer.
+    pub fn main_menu(&mut self) -> Option<&mut MainMenu> {
+        self.main_menu.as_mut().map(|s| &mut s.item)
+    }
+
+    fn load_message_box(&mut self) {
+        self.message = self.open(MESSAGE_BOX).map(|(menu, texture, origin)| Slot {
+            item: MessageBox::new(menu),
+            texture,
+            origin,
+            warned: false,
+            reloaded: false,
+        });
+    }
+
+    fn empty(
+        assets: Arc<UiAssets>,
+        gpu: Option<(UiGpu, wgpu::TextureFormat)>,
+        size: (u32, u32),
+        options: UiOptions,
+    ) -> UiLayer {
         let gpu = gpu.map(|(g, format)| {
             let c = UiCompositor::new(g.device(), format);
             (g, c)
         });
-        let mut layer = UiLayer {
+        UiLayer {
             assets,
             options,
             size,
@@ -452,11 +518,16 @@ impl UiLayer {
             tween: None,
             journal: None,
             map: None,
+            main_menu: None,
             pages: None,
             pressed: None,
             gpu,
             times: Default::default(),
-        };
+        }
+    }
+
+    fn load_game_menus(&mut self) {
+        let layer = self;
         layer.hud = layer.open(HUD).map(|(menu, texture, origin)| Slot {
             item: Hud::new(menu),
             texture,
@@ -464,13 +535,7 @@ impl UiLayer {
             warned: false,
             reloaded: false,
         });
-        layer.message = layer.open(MESSAGE_BOX).map(|(menu, texture, origin)| Slot {
-            item: MessageBox::new(menu),
-            texture,
-            origin,
-            warned: false,
-            reloaded: false,
-        });
+        layer.load_message_box();
         layer.dialogue = layer.open(DIALOGUE).map(|(menu, texture, origin)| Slot {
             item: DialogueMenu::new(menu),
             texture,
@@ -556,7 +621,6 @@ impl UiLayer {
             warned: false,
             reloaded: false,
         });
-        layer
     }
 
     /// The sleep and wait menu, when it loaded.
@@ -1015,6 +1079,7 @@ impl UiLayer {
             status(TWEEN, &self.tween),
             status(JOURNAL, &self.journal),
             status(MAP, &self.map),
+            status(MAIN_MENU, &self.main_menu),
         ]
         .into_iter()
         .flatten()
@@ -1126,6 +1191,8 @@ impl UiLayer {
             if let Some(m) = self.message_box() {
                 m.key(key, down);
             }
+        } else if let Some(m) = self.main_menu() {
+            m.key(key, down);
         } else if self.journal_open() {
             if let Some(j) = self.journal() {
                 j.key(key, down);
@@ -1241,6 +1308,8 @@ impl UiLayer {
             MouseMenu::Message
         } else if self.book_open() {
             return None;
+        } else if self.main_menu.is_some() {
+            MouseMenu::Main
         } else if self.journal_open() {
             MouseMenu::Journal
         } else if self.map_open() {
@@ -1321,6 +1390,11 @@ impl UiLayer {
                     map.mouse(m);
                 }
             }
+            MouseMenu::Main => {
+                if let Some(main) = self.main_menu() {
+                    main.mouse(m);
+                }
+            }
         }
     }
 
@@ -1337,6 +1411,7 @@ impl UiLayer {
             MouseMenu::Dialogue => self.dialogue().map(DialogueMenu::menu_mut),
             MouseMenu::Journal => self.journal().map(JournalMenu::menu_mut),
             MouseMenu::Map => self.map().map(MapMenu::menu_mut),
+            MouseMenu::Main => self.main_menu().map(MainMenu::menu_mut),
         }
     }
 
@@ -1389,6 +1464,9 @@ impl UiLayer {
             j.menu_mut().resize(width, height);
         }
         if let Some(m) = self.map() {
+            m.menu_mut().resize(width, height);
+        }
+        if let Some(m) = self.main_menu() {
             m.menu_mut().resize(width, height);
         }
     }
@@ -1450,6 +1528,9 @@ impl UiLayer {
         if let Some(m) = self.map() {
             m.update(dt);
         }
+        if let Some(m) = self.main_menu() {
+            m.update(dt);
+        }
         self.check_overruns();
         self.record(t.elapsed());
     }
@@ -1505,6 +1586,9 @@ impl UiLayer {
         if let Some(m) = self.map() {
             m.render();
         }
+        if let Some(m) = self.main_menu() {
+            m.render();
+        }
         let open = self.message_open();
         let talking = self.dialogue_open();
         let items = self.open_item_menu().filter(|_| !reading);
@@ -1534,6 +1618,7 @@ impl UiLayer {
                 tween,
                 journal,
                 map,
+                main_menu: self.main_menu.is_some(),
                 message: open,
             };
             let menus: Vec<&UiTexture> = composite_order(shown)
@@ -1556,6 +1641,7 @@ impl UiLayer {
                     Drawn::Tween => self.tween.as_ref().and_then(|s| s.texture.as_ref()),
                     Drawn::Journal => self.journal.as_ref().and_then(|s| s.texture.as_ref()),
                     Drawn::Map => self.map.as_ref().and_then(|s| s.texture.as_ref()),
+                    Drawn::Main => self.main_menu.as_ref().and_then(|s| s.texture.as_ref()),
                     Drawn::Message => self.message.as_ref().and_then(|s| s.texture.as_ref()),
                 })
                 .collect();
@@ -1739,6 +1825,9 @@ impl UiLayer {
         let mut tween = self.tween.take();
         self.swap_if_stopped(&mut tween, TWEEN);
         self.tween = tween;
+        let mut main_menu = self.main_menu.take();
+        self.swap_if_stopped(&mut main_menu, MAIN_MENU);
+        self.main_menu = main_menu;
         let mut map = self.map.take();
         self.swap_if_stopped(&mut map, MAP);
         self.map = map;
@@ -1843,6 +1932,7 @@ enum Drawn {
     Tween,
     Journal,
     Map,
+    Main,
     Message,
 }
 
@@ -1870,6 +1960,7 @@ struct Shown {
     /// The world map.
     map: bool,
     journal: bool,
+    main_menu: bool,
     message: bool,
 }
 
@@ -1918,6 +2009,9 @@ fn composite_order(s: Shown) -> Vec<Drawn> {
     }
     if s.leveling {
         order.push(Drawn::LevelUp);
+    }
+    if s.main_menu {
+        order.push(Drawn::Main);
     }
     if s.map {
         order.push(Drawn::Map);

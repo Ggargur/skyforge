@@ -324,6 +324,7 @@ impl<A: AudioOut> Session<A> {
             prompt: self.prompt.clone(),
             grass_wind: self.sky.as_ref().map_or(1.0, Sky::grass_wind),
             quit: self.quit,
+            main_menu: self.leaving_for_the_menu(),
             view_model_fov: crate::view::vertical_fov(self.camera_settings.view_model_fov),
             constellation: self.sky_menu.clone(),
         }

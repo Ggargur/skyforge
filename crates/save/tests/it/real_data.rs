@@ -203,6 +203,7 @@ fn save_load_and_compare(dir: &Path, world: &Arc<World<'static>>, n: usize, minu
             game_days: minutes_run / 60.0 / 24.0,
             saved_at: 0,
             plugins: Vec::new(),
+            ..Default::default()
         },
         player: Some(PlayerState {
             space: Space::Exterior(sky_loadorder::GlobalFormId::new(0, 0x3C)),

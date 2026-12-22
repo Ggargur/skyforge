@@ -38,6 +38,7 @@ pub mod load;
 pub mod lockpicking;
 pub mod lod;
 pub mod magic_menu;
+pub mod main_menu;
 pub mod map_markers;
 pub mod movement_types;
 pub mod names;
