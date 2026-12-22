@@ -1,27 +1,32 @@
 //! The world map in the session: opening it (the Map key, the tween
 //! menu's entry) and what it shows ([`crate::world_map`] has the camera,
-//! [`sky_ui::MapMenu`] the movie). A click on a marker does nothing yet:
-//! the trip it asks for is not done (#286).
+//! [`sky_ui::MapMenu`] the movie). A click on a marker asks
+//! `sFastTravelConfirm` in the message box; yes takes the player there
+//! ([`Session::fast_travel`]) and closes the map and the tween menu under
+//! it. A trip the game refuses says why in the box instead.
 //!
 //! The world stands still under it, so the markers are read once an
 //! opening. Nothing is saved; a load or a move to another space drops it.
 //!
 //! TODO(unverified): a marker is under the cursor within [`REACH`]
-//! (`fMaxMarkerSelectionDist` has no known unit); indoors the map shows the world outside the nearest load
-//! door that leads there, and where no door does, is refused with
-//! `sNoFastTravelCell`.
+//! (`fMaxMarkerSelectionDist` has no known unit); indoors the map shows
+//! the world outside the nearest load door that leads there, and where no
+//! door does, is refused with `sNoFastTravelCell`; that a refusal is told
+//! in the message box, and before the question.
 
 use std::sync::Arc;
 
 use glam::{Vec2, Vec3};
 use sky_loadorder::GlobalFormId;
 use sky_records::world::{MAP_MARKER_CAN_TRAVEL, MAP_MARKER_VISIBLE};
-use sky_ui::{MapEvent, MapIcon, MapSpot, PLAYER_ICON};
+use sky_ui::item_menu::printf;
+use sky_ui::{MapEvent, MapIcon, MapSpot, PLAYER_ICON, UiLayer};
 
 use super::Session;
 use crate::audio::AudioOut;
 use crate::doors::{self, Destination};
 use crate::fast_travel::Refusal;
+use crate::sink::SceneSink;
 use crate::travel::SpaceKey;
 use crate::world_map::MapCamera;
 
@@ -34,6 +39,8 @@ pub(super) struct MapState {
     /// The right button is held: the mouse turns the map.
     pub(super) turning: bool,
     pub(super) view: Option<MapView>,
+    /// The marker the player said yes to: travelled to at the frame's end.
+    go: Option<GlobalFormId>,
 }
 
 /// An open map.
@@ -52,6 +59,8 @@ pub(super) struct MapView {
     /// The markers, once read (the movie's clips follow them in order, the
     /// player's arrow last).
     pins: Option<Vec<Pin>>,
+    /// The marker asked about and the question's text.
+    asked: Option<(GlobalFormId, String)>,
     /// The view the clips were last placed for.
     placed: Option<(MapCamera, f32)>,
 }
@@ -129,6 +138,7 @@ impl<A: AudioOut> Session<A> {
             player,
             heading: 90.0 - yaw,
             pins: None,
+            asked: None,
             placed: None,
         });
         eprintln!("map: {} opened", space.edid);
@@ -167,6 +177,17 @@ impl<A: AudioOut> Session<A> {
         let Some(mut view) = self.map.view.take() else {
             return;
         };
+        if let Some((marker, question)) = &view.asked
+            && let Some(i) = self
+                .answers
+                .iter()
+                .position(|a| a.request.text == *question)
+        {
+            if self.answers.remove(i).button == 0 {
+                self.map.go = Some(*marker);
+            }
+            view.asked = None;
+        }
         let Some(ui) = self.ui.as_mut() else {
             return;
         };
@@ -249,11 +270,76 @@ impl<A: AudioOut> Session<A> {
                     return;
                 }
                 MapEvent::CurrentLocation => view.camera.look_at(view.player.truncate()),
-                // The trip is not done (#286).
-                MapEvent::Picked(_) => {}
+                MapEvent::Picked(i) => self.pick_marker(&mut view, i),
             }
         }
         self.map.view = Some(view);
+    }
+
+    /// A click on the marker of index `i`: the question, or why not.
+    fn pick_marker(&mut self, view: &mut MapView, i: usize) {
+        // One box at a time: a movie may report a click twice.
+        if self.ui.as_ref().is_none_or(UiLayer::message_open) {
+            return;
+        }
+        let pin = view.pins.as_ref().and_then(|p| p.get(i));
+        let Some((marker, name)) = pin.filter(|p| p.visible).map(|p| (p.id, p.name.clone())) else {
+            return;
+        };
+        if let Err(refusal) = self.travel_target(marker) {
+            let text = refusal.text(&self.world, self.names.as_ref());
+            eprintln!("map: fast travel refused: {text}");
+            self.map_says(&text);
+            return;
+        }
+        let keys = ["sFastTravelConfirm", "sYes", "sNo"];
+        let texts = self
+            .names
+            .as_ref()
+            .map(|n| n.setting_texts(&self.world, &keys))
+            .unwrap_or_default();
+        let text = |i: usize, english: &str| {
+            let found = texts.get(i).cloned().flatten();
+            found.unwrap_or_else(|| english.to_owned())
+        };
+        let question = printf(&text(0, "Fast travel to %s?"), &[name]);
+        let Some(ui) = self.ui.as_mut() else {
+            return;
+        };
+        if let Some(menu) = ui.map() {
+            menu.let_go();
+        }
+        ui.message(&question, &[&text(1, "Yes"), &text(2, "No")]);
+        view.asked = Some((marker, question));
+    }
+
+    /// Shows `text` over the map (the HUD is not drawn under it).
+    fn map_says(&mut self, text: &str) {
+        if let Some(ui) = self.ui.as_mut() {
+            if let Some(menu) = ui.map() {
+                menu.let_go();
+            }
+            ui.message(text, &[]);
+        }
+    }
+
+    /// The trip the player said yes to: the map and the tween menu under
+    /// it close. One that cannot start after all leaves them.
+    pub(super) fn map_travel(&mut self, scene: &mut dyn SceneSink) {
+        let Some(marker) = self.map.go.take() else {
+            return;
+        };
+        if let Err(e) = self.fast_travel(marker, scene) {
+            self.map_says(&e);
+            return;
+        }
+        self.map = MapState::default();
+        if let Some(ui) = self.ui.as_mut() {
+            ui.drop_map();
+            if let Some(tween) = ui.tween() {
+                tween.close();
+            }
+        }
     }
 
     /// Where the open map draws the marker `id`, in shares of the screen.
