@@ -5,8 +5,9 @@ use std::sync::{Arc, Mutex, MutexGuard};
 use sky_loadorder::GlobalFormId;
 use sky_papyrus::{NativeCall, NativeResult, Value, Vm};
 
+use crate::activation::Teleport;
 use crate::handle::{Target, handle_target};
-use crate::state::{Message, State};
+use crate::state::{Command, Message, State};
 
 pub(crate) type Shared = Arc<Mutex<State>>;
 
@@ -162,6 +163,14 @@ fn is_disabled(st: &mut State, c: &NativeCall<'_>) -> Result<Value, String> {
     Ok(Value::Bool(st.is_disabled(id)))
 }
 
+/// True while the reference's cell is shown and it is enabled; the player
+/// always (the CK wiki: whether the object has its 3D loaded).
+fn is_3d_loaded(st: &mut State, c: &NativeCall<'_>) -> Result<Value, String> {
+    let id = this_ref(st, c)?;
+    let shown = id == st.player || (st.loaded_refs.contains(&id) && !st.is_disabled(id));
+    Ok(Value::Bool(shown))
+}
+
 fn coord(st: &mut State, c: &NativeCall<'_>, angle: bool, axis: usize) -> Result<Value, String> {
     let id = this_ref(st, c)?;
     let r = st.reference(id).ok_or("not a reference")?;
@@ -228,6 +237,8 @@ fn move_to(st: &mut State, c: &NativeCall<'_>) -> Result<Value, String> {
     let cell = st.parent_cell(t);
     let off = [float(c, 1, 0.0), float(c, 2, 0.0), float(c, 3, 0.0)];
     let match_rotation = boolean(c, 4, true);
+    let player = id == st.player;
+    let mut trip = None;
     let changed = st.reference(id).is_some_and(|r| {
         let (old_p, old_a, old_c) = (r.position, r.angle, r.cell);
         r.position = [tp[0] + off[0], tp[1] + off[1], tp[2] + off[2]];
@@ -237,8 +248,18 @@ fn move_to(st: &mut State, c: &NativeCall<'_>) -> Result<Value, String> {
         if match_rotation {
             r.angle = ta;
         }
+        // The host's to carry out: it moves the player and loads the place.
+        trip = player.then_some(Teleport {
+            door: GlobalFormId::NULL,
+            destination: t,
+            position: r.position,
+            rotation: r.angle,
+        });
         (old_p, old_a, old_c) != (r.position, r.angle, r.cell)
     });
+    if let Some(trip) = trip {
+        st.commands.push_back(Command::PlayerMoved(trip));
+    }
     if changed {
         st.note_changed(id);
     }
@@ -658,6 +679,7 @@ pub const IMPLEMENTED: &[(&str, &str)] = &[
     ("ObjectReference", "Disable"),
     ("ObjectReference", "DisableNoWait"),
     ("ObjectReference", "IsDisabled"),
+    ("ObjectReference", "Is3DLoaded"),
     ("ObjectReference", "AddToMap"),
     ("ObjectReference", "EnableFastTravel"),
     ("ObjectReference", "IsMapMarkerVisible"),
@@ -914,6 +936,7 @@ fn function(class: &str, name: &str) -> Option<Native> {
         ("ObjectReference", "Enable" | "EnableNoWait") => enable,
         ("ObjectReference", "Disable" | "DisableNoWait") => disable,
         ("ObjectReference", "IsDisabled") => is_disabled,
+        ("ObjectReference", "Is3DLoaded") => is_3d_loaded,
         ("ObjectReference", "GetPositionX") => get_position_x,
         ("ObjectReference", "GetPositionY") => get_position_y,
         ("ObjectReference", "GetPositionZ") => get_position_z,

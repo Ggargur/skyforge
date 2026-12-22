@@ -241,6 +241,7 @@ fn scripts() -> Vec<Script> {
             .func("", "OnInit", event(&trace("init")))
             .func("", "OnCellAttach", event(&trace("cell attach")))
             .func("", "OnCellDetach", event(&trace("cell detach")))
+            .func("", "OnCellLoad", event(&trace("cell load")))
             .func("", "OnUnload", event(&trace("unload")))
             .func(
                 "",
@@ -404,6 +405,26 @@ fn traces(host: &mut ScriptHost) -> Vec<String> {
 
 // ------------------------------------------------------------- tests
 
+/// `OnCellLoad` goes out once every reference of the cell is in, after
+/// their own load events.
+#[test]
+fn oncellload_is_sent_once_the_whole_cell_is_in() {
+    let (mut host, mut scene, log) = started();
+    let t = traces(&mut host);
+    assert_eq!(t.iter().filter(|t| *t == "cell load").count(), 1, "{t:?}");
+    let at = |s: &str| t.iter().position(|t| t == s).expect(s);
+    assert!(at("cell attach") < at("cell load"), "{t:?}");
+    assert!(at("load 1") < at("cell load"), "{t:?}");
+    // Shown again: again.
+    host.cell_unloaded(CellKey::Interior);
+    settle(&mut host, &mut scene);
+    host.cell_loaded(CellKey::Interior, cell());
+    settle(&mut host, &mut scene);
+    let t = traces(&mut host);
+    assert_eq!(t.iter().filter(|t| *t == "cell load").count(), 1, "{t:?}");
+    assert_eq!(log.summary().errors, 0, "{:?}", log.summary());
+}
+
 #[test]
 fn visibility_comes_from_the_runtime_not_the_static_flag() {
     let (host, scene, log) = started();
@@ -471,7 +492,7 @@ fn nothing_in_reach_activates_nothing() {
 fn a_cell_load_attaches_scripts_and_sends_events_then_unload_detaches_keeping_state() {
     let (mut host, mut scene, log) = started();
     // The watched reference was attached by the load, not at startup.
-    assert_eq!(traces(&mut host), ["init", "cell attach", "load 1"]);
+    assert_eq!(traces(&mut host), ["init", "cell attach", "load 1", "cell load"]);
     let stats = host.stats();
     assert_eq!(stats.refs_loaded, 8);
     assert!(stats.scripted_refs >= 2, "{stats:?}");
@@ -492,7 +513,7 @@ fn a_cell_load_attaches_scripts_and_sends_events_then_unload_detaches_keeping_st
     // Back again: no second OnInit, the load counter kept its value.
     host.cell_loaded(CellKey::Interior, cell());
     settle(&mut host, &mut scene);
-    assert_eq!(traces(&mut host), ["cell attach", "load 2"]);
+    assert_eq!(traces(&mut host), ["cell attach", "load 2", "cell load"]);
     assert_eq!(scene.instances.len(), 6);
     assert_eq!(log.summary().errors, 0, "{:?}", log.summary());
 }
@@ -510,7 +531,7 @@ fn a_cell_shown_before_the_runtime_is_reconciled_when_it_arrives() {
     settle(&mut host, &mut scene);
     assert_eq!(scene.instances.len(), 6);
     assert!(!host.is_shown(gid(OPPOSITE)));
-    assert_eq!(traces(&mut host), ["init", "cell attach", "load 1"]);
+    assert_eq!(traces(&mut host), ["init", "cell attach", "load 1", "cell load"]);
 }
 
 #[test]

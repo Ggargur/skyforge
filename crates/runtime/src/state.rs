@@ -217,6 +217,9 @@ pub(crate) enum Command {
         target: Option<GlobalFormId>,
         state: i32,
     },
+    /// A script moved the player (`MoveTo`): the host makes the trip.
+    /// Not saved: applied in the update that queued it.
+    PlayerMoved(crate::activation::Teleport),
     /// A stage was set: pick its log entry (conditions may read script
     /// variables, so the runtime does it), apply the entry's flags and run
     /// its fragment.
@@ -314,6 +317,10 @@ pub(crate) struct State {
     pub(crate) enable_flipped: HashSet<GlobalFormId>,
     /// References whose cell is loaded (see `Runtime::reference_loaded`).
     pub(crate) loaded_refs: HashSet<GlobalFormId>,
+    /// Loaded references still owed `OnCellLoad`
+    /// ([`crate::Runtime::reference_cell_loaded`]). Not saved: a load of a
+    /// save attaches every reference anew.
+    pub(crate) cell_load_due: HashSet<GlobalFormId>,
     /// References made at play that saves leave out ([`crate::created`]).
     pub(crate) temporary: HashSet<GlobalFormId>,
     /// Objects whose cell unloaded: their update registrations wait.
@@ -428,6 +435,7 @@ impl State {
             enable_flips: 0,
             enable_flipped: HashSet::new(),
             loaded_refs: HashSet::new(),
+            cell_load_due: HashSet::new(),
             temporary: HashSet::new(),
             paused: HashSet::new(),
             three_d: HashSet::new(),

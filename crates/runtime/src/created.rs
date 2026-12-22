@@ -74,6 +74,7 @@ impl State {
         self.types.remove(&id);
         self.temporary.remove(&id);
         self.loaded_refs.remove(&id);
+        self.cell_load_due.remove(&id);
         self.three_d.remove(&id);
         self.paused.remove(&h);
         self.enable_flipped.remove(&id);

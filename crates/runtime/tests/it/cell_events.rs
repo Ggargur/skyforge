@@ -80,6 +80,7 @@ fn cell_watch() -> Script {
         )
         .func("", "OnCellAttach", say("cell attach"))
         .func("", "OnCellDetach", say("cell detach"))
+        .func("", "OnCellLoad", say("cell load"))
         .func("", "OnUnload", say("unload"))
         .func("", "OnUpdate", say("update"))
         .func(
@@ -376,4 +377,79 @@ fn onload_needs_the_reference_enabled() {
     call(&mut rt, reference(OFF), "Enable", vec![Value::Bool(false)]);
     assert!(traces(&mut rt).is_empty());
     assert_eq!(summarize_log(&log.entries()).errors, 0, "{}", log.text());
+}
+
+/// `OnCellLoad` is the host's to send, when the reference's whole cell is
+/// in: once per attach, disabled references included.
+#[test]
+fn oncellload_follows_the_load_events_once_per_attach() {
+    let (mut rt, log) = runtime();
+    assert_eq!(rt.reference_cell_loaded(gid(WATCHED)), 0, "not loaded");
+    rt.reference_loaded(gid(WATCHED));
+    assert_eq!(rt.reference_cell_loaded(gid(WATCHED)), 1);
+    assert_eq!(rt.reference_cell_loaded(gid(WATCHED)), 0, "once");
+    rt.run_ops(1_000_000);
+    assert_eq!(
+        traces(&mut rt),
+        ["init", "cell attach", "load 1", "cell load"]
+    );
+    rt.reference_loaded(gid(OFF));
+    assert_eq!(rt.reference_cell_loaded(gid(OFF)), 1);
+    // Detached and attached again: sent again.
+    rt.reference_unloaded(gid(WATCHED));
+    assert_eq!(rt.reference_cell_loaded(gid(WATCHED)), 0);
+    rt.reference_loaded(gid(WATCHED));
+    assert_eq!(rt.reference_cell_loaded(gid(WATCHED)), 1);
+    // A load of a save attaches everything anew, a pending one included.
+    let save = rt.snapshot();
+    rt.restore(&save);
+    assert_eq!(rt.reference_cell_loaded(gid(WATCHED)), 0);
+    rt.reference_loaded(gid(WATCHED));
+    assert_eq!(rt.reference_cell_loaded(gid(WATCHED)), 1);
+    assert_eq!(summarize_log(&log.entries()).errors, 0, "{}", log.text());
+}
+
+#[test]
+fn is3dloaded_is_true_for_an_enabled_reference_of_a_shown_cell() {
+    let (mut rt, _log) = runtime();
+    let is = |rt: &mut Runtime, r| {
+        let v = call(rt, reference(r), "Is3DLoaded", vec![]);
+        matches!(v, Value::Bool(true))
+    };
+    assert!(!is(&mut rt, WATCHED));
+    rt.reference_loaded(gid(WATCHED));
+    rt.reference_loaded(gid(OFF));
+    assert!(is(&mut rt, WATCHED));
+    assert!(!is(&mut rt, OFF), "disabled");
+    call(&mut rt, reference(OFF), "Enable", vec![Value::Bool(false)]);
+    assert!(is(&mut rt, OFF));
+    rt.reference_unloaded(gid(WATCHED));
+    assert!(!is(&mut rt, WATCHED));
+    let player = rt.player();
+    let me = ObjRef::new(form_handle(player), "ObjectReference");
+    let v = call(&mut rt, me, "Is3DLoaded", vec![]);
+    assert!(matches!(v, Value::Bool(true)));
+}
+
+/// A script moving the player is a trip for the host to make.
+#[test]
+fn moveto_on_the_player_queues_a_teleport_to_the_target() {
+    let (mut rt, _log) = runtime();
+    let me = ObjRef::new(form_handle(rt.player()), "ObjectReference");
+    let args = |to| {
+        vec![
+            Value::Object(reference(to)),
+            Value::Float(0.0),
+            Value::Float(0.0),
+            Value::Float(10.0),
+            Value::Bool(true),
+        ]
+    };
+    call(&mut rt, reference(PLAIN), "MoveTo", args(WATCHED));
+    assert_eq!(rt.take_player_teleport(), None, "not the player");
+    call(&mut rt, me, "MoveTo", args(WATCHED));
+    let t = rt.take_player_teleport().expect("a trip");
+    assert_eq!(t.destination, gid(WATCHED));
+    assert_eq!(t.position, [1.0, 2.0, 13.0]);
+    assert_eq!(rt.take_player_teleport(), None);
 }
