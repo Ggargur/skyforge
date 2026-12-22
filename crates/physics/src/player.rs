@@ -152,31 +152,28 @@ pub struct MoveInput {
 /// blocked: it may be one half of a shake.
 const BLOCKED: f32 = 0.25;
 
-/// A blocked player that, going on as it is for this many steps, never gets
-/// further than [`SHAKE_RADIUS`] from where it is, shakes in place.
-const SHAKE_STEPS: usize = 120;
+/// How far the controller can take a blocked character from where its feet
+/// stand before they are dragged along (game units).
+const SHAKE_SLACK: f32 = 5.0;
 
-/// See [`SHAKE_STEPS`] (game units).
-const SHAKE_RADIUS: f32 = 5.0;
-
-/// A blocked move found to be part of a shake: where it was tried from,
-/// what was asked and what the controller answered (Havok units). While all
-/// three stay (nearly) the same, so does the finding, and the steps ahead
-/// are not tried again.
+/// The controller slides along one face at a time, so between two faces it
+/// can go from one into the other and back, step after step. A character
+/// blocked two steps running has its feet hang back: the controller goes on
+/// from `ghost`, against the world as it is at each step, and drags the feet
+/// only when it is more than [`SHAKE_SLACK`] from them. A shake that small
+/// is not seen, a slow way round is followed smoothly, and nothing is left
+/// to go stale: once the way is free for two steps (the obstacle left), the
+/// feet are with the controller again.
 #[derive(Debug, Clone, Copy, PartialEq)]
 struct Shake {
-    feet: Vec3,
-    asked: Vector,
-    moved: Vector,
-}
-
-impl Shake {
-    fn still_holds(&self, now: &Shake) -> bool {
-        let near = 0.05 * now.asked.length();
-        self.feet == now.feet
-            && (self.asked - now.asked).length() <= near
-            && (self.moved - now.moved).length() <= near
-    }
+    /// Where the controller has the character.
+    ghost: Vec3,
+    /// The last step was blocked.
+    blocked: bool,
+    /// The feet hang back from `ghost`.
+    slack: bool,
+    /// The feet did not move in the last step.
+    held: bool,
 }
 
 /// The player character. See the module docs.
@@ -200,7 +197,7 @@ pub struct Player {
     speed_scale: f32,
     /// Whether a shaking move is held ([`Player::set_shake_hold`]).
     hold_shakes: bool,
-    /// The shake it stands still in.
+    /// Its walk as the controller has it, to hide a shake.
     shake: Option<Shake>,
 }
 
@@ -279,6 +276,9 @@ impl Player {
     /// passage too narrow for both. TODO(unverified): the original pushes actors
     /// aside instead.
     pub fn set_squeeze(&mut self, squeeze: bool) {
+        if self.squeeze != squeeze {
+            self.drop_shake();
+        }
         self.squeeze = squeeze;
     }
 
@@ -287,6 +287,20 @@ impl Player {
     /// what tests compare against.
     pub fn set_shake_hold(&mut self, on: bool) {
         self.hold_shakes = on;
+        self.drop_shake();
+    }
+
+    fn held(&self) -> bool {
+        self.shake.is_some_and(|s| s.held)
+    }
+
+    /// Puts the controller back at the feet; a held character is standing
+    /// there.
+    fn drop_shake(&mut self) {
+        if self.held() {
+            self.grounded = true;
+            self.vz = 0.0;
+        }
         self.shake = None;
     }
 
@@ -306,11 +320,14 @@ impl Player {
     }
 
     pub fn grounded(&self) -> bool {
-        self.grounded
+        self.grounded || self.held()
     }
 
     /// Vertical speed in game units per second.
     pub fn vertical_speed(&self) -> f32 {
+        if self.held() {
+            return 0.0;
+        }
         crate::units::to_game(self.vz)
     }
 
@@ -321,6 +338,7 @@ impl Player {
         self.vz = 0.0;
         self.grounded = false;
         self.knock = Vec2::ZERO;
+        self.shake = None;
     }
 
     /// Pushes the character with `velocity` (game units per second): it
@@ -331,6 +349,7 @@ impl Player {
         if !velocity.is_finite() {
             return;
         }
+        self.drop_shake();
         self.knock += velocity.truncate();
         if velocity.z > 0.0 {
             self.vz = self.vz.max(to_havok(velocity.z));
@@ -346,6 +365,7 @@ impl Player {
     /// Holds the player where it is for a step (collision not resident):
     /// no gravity, no movement.
     pub fn hold(&mut self) {
+        self.drop_shake();
         self.prev_feet = self.feet;
         self.vz = 0.0;
     }
@@ -378,54 +398,6 @@ impl Player {
         (facing * f * speeds.along(f) + right * r * speeds.across(r)) * self.speed_scale
     }
 
-    /// Whether the controller, asked for `asked` from here and answering
-    /// `moved`, only shakes the character about: it is blocked, and going
-    /// on for [`SHAKE_STEPS`] never takes it [`SHAKE_RADIUS`] away. The
-    /// controller slides along one face at a time, so between two faces it
-    /// can go from one into the other and back, step after step. Trying
-    /// the steps ahead leaves every move that leads somewhere (a step
-    /// climbed, a slow way round) as it is.
-    fn shakes(&self, world: &CollisionWorld, asked: Vector, moved: Vector, dt: f32) -> bool {
-        let wish = Vec2::new(asked.x, asked.y);
-        let length = wish.length();
-        let across = Vec2::new(moved.x, moved.y);
-        // Going its way, or standing already.
-        if length <= 0.0
-            || across.dot(wish / length) >= BLOCKED * length
-            || across.length() <= to_havok(0.05)
-        {
-            return false;
-        }
-        let queries = if self.squeeze {
-            world.squeeze_queries()
-        } else {
-            world.character_queries(self.capsule_key)
-        };
-        // The steps to come, each as `step` would take it: falling too,
-        // where a face leaves the ground.
-        let mut feet = self.feet;
-        let (mut translation, mut grounded) = (moved, true);
-        let mut vz = 0.0f32;
-        for _ in 0..SHAKE_STEPS {
-            feet = game_point(havok_point(feet) + translation);
-            if feet.distance(self.feet) > SHAKE_RADIUS {
-                return false;
-            }
-            if grounded && vz < 0.0 {
-                vz = 0.0;
-            }
-            let vz0 = vz;
-            vz -= GRAVITY * dt;
-            let desired = Vector::new(asked.x, asked.y, 0.5 * (vz0 + vz) * dt);
-            let pos = self.centre_at(feet);
-            let mv = self
-                .kcc
-                .move_shape(dt, &queries, &*self.shape, &pos, desired, |_| {});
-            (translation, grounded) = (mv.translation, mv.grounded);
-        }
-        true
-    }
-
     /// Where the player's capsule is, for trigger volumes (game units).
     pub fn sense(&self, world: &mut CollisionWorld) {
         let c = self.feet + Vec3::new(0.0, 0.0, self.cfg.height * 0.5);
@@ -440,6 +412,7 @@ impl Player {
         if desired.length_squared() < 1e-12 {
             return;
         }
+        self.drop_shake();
         let mv = {
             let queries = world.character_queries(self.capsule_key);
             let pos = self.centre();
@@ -459,7 +432,6 @@ impl Player {
     /// the dynamic bodies it walks into.
     pub fn step(&mut self, world: &mut CollisionWorld, input: &MoveInput, dt: f32) {
         self.prev_feet = self.feet;
-        let m = &self.cfg.movement;
         let w = self.wish_velocity(input) + self.knock;
         let pushed = self.knock != Vec2::ZERO;
         if self.grounded && self.knock != Vec2::ZERO {
@@ -473,49 +445,67 @@ impl Player {
         }
         let wish = Vec2::new(to_havok(w.x), to_havok(w.y));
         // Only a character walking on the ground can be held in a shake:
-        // falls and pushes change from step to step.
-        let walking = self.grounded && !input.jump && !pushed;
+        // falls, jumps and pushes change from step to step.
+        let walking = self.hold_shakes && !input.jump && !pushed && w != Vec2::ZERO;
+        if !walking {
+            self.drop_shake();
+        }
         if self.grounded && input.jump {
-            self.vz = (2.0 * GRAVITY * to_havok(m.jump_height)).sqrt();
+            self.vz = (2.0 * GRAVITY * to_havok(self.cfg.movement.jump_height)).sqrt();
             self.grounded = false;
         }
+        // Where the controller has the character: its feet, unless held.
+        let from = self.shake.map_or(self.feet, |s| s.ghost);
         let vz0 = self.vz;
         self.vz -= GRAVITY * dt;
         // Average of the speeds at both ends: exact for constant gravity.
         let dz = 0.5 * (vz0 + self.vz) * dt;
         let desired = Vector::new(wish.x * dt, wish.y * dt, dz);
         let mut touched: Vec<(ColliderHandle, Vector, Vector)> = Vec::new();
-        let mut mv = {
+        let mv = {
             let queries = if self.squeeze {
                 world.squeeze_queries()
             } else {
                 world.character_queries(self.capsule_key)
             };
-            let pos = self.centre();
+            let pos = self.centre_at(from);
             self.kcc
                 .move_shape(dt, &queries, &*self.shape, &pos, desired, |c| {
                     // Pointing from the obstacle toward the character.
                     touched.push((c.handle, c.hit.normal1, c.hit.witness1));
                 })
         };
-        // A blocked character that would only shake stands instead.
-        if self.hold_shakes && walking && mv.grounded {
-            let tried = Shake {
-                feet: self.feet,
-                asked: desired,
-                moved: mv.translation,
+        let to = game_point(havok_point(from) + mv.translation);
+        if walking {
+            let across = Vec2::new(mv.translation.x, mv.translation.y);
+            let blocked = across.dot(wish.normalize()) < BLOCKED * wish.length() * dt;
+            let before = self.shake.is_some_and(|s| s.blocked);
+            // One step is not enough either way: the controller stalls for
+            // a lone step on flat ground, and half a shake may go forward.
+            let slack = if self.shake.is_some_and(|s| s.slack) {
+                blocked || before
+            } else {
+                blocked && before && mv.grounded
             };
-            let known = self.shake.is_some_and(|s| s.still_holds(&tried));
-            if !known {
-                self.shake = self
-                    .shakes(world, desired, mv.translation, dt)
-                    .then_some(tried);
+            let was = self.feet;
+            if slack {
+                let ahead = to - self.feet;
+                let far = ahead.length();
+                if far > SHAKE_SLACK {
+                    self.feet += ahead * (1.0 - SHAKE_SLACK / far);
+                }
+            } else {
+                self.feet = to;
             }
-            if self.shake.is_some() {
-                mv.translation = Vector::ZERO;
-            }
+            self.shake = Some(Shake {
+                ghost: to,
+                blocked,
+                slack,
+                held: slack && self.feet == was,
+            });
+        } else {
+            self.feet = to;
         }
-        self.feet = game_point(havok_point(self.feet) + mv.translation);
         if let Some(key) = self.capsule_key {
             world.move_actor(key, self.feet);
         }
@@ -848,6 +838,112 @@ mod tests {
         let x = p.feet().x;
         run(&mut p, &mut w, input, 1.0);
         assert!(p.feet().x - x > 25.0, "slid {}", p.feet().x - x);
+    }
+
+    /// Runs into the wedge between a wall turned 25 degrees and an actor's
+    /// capsule, and returns once held there.
+    fn wedged() -> (CollisionWorld, Player, MoveInput) {
+        let mut w = empty_world();
+        floor(&mut w, 0.0);
+        let normal = Vec2::new(25f32.to_radians().sin(), -25f32.to_radians().cos());
+        face(&mut w, Vec2::new(0.0, 100.0), normal, 90.0);
+        let mut w = settled(w);
+        // In the way of the slide along the wall.
+        let along = Vec2::new(-normal.y, normal.x);
+        let at = Vec2::new(0.0, 100.0) + normal * 22.0 + along * 40.0;
+        w.set_actor(7, at.extend(0.0), 22.0, 128.0);
+        w.step();
+        let mut p = Player::new(PlayerConfig::default(), Vec3::new(0.0, 0.0, 1.0));
+        let input = MoveInput {
+            wish: Vec2::Y,
+            gait: Gait::Run,
+            ..Default::default()
+        };
+        run(&mut p, &mut w, MoveInput::default(), 0.3);
+        run(&mut p, &mut w, input, 2.0);
+        let feet = p.feet();
+        run(&mut p, &mut w, input, 1.0);
+        assert!(p.held() && p.feet() == feet, "{feet} {}", p.feet());
+        assert!(p.grounded() && p.vertical_speed() == 0.0);
+        (w, p, input)
+    }
+
+    #[test]
+    fn a_held_player_walks_on_when_the_obstacle_leaves() {
+        let (mut w, mut p, input) = wedged();
+        w.remove_actor(7);
+        w.step();
+        let from = p.feet();
+        run(&mut p, &mut w, input, 1.0);
+        let d = p.feet().distance(from);
+        assert!(d > 100.0, "walked {d}");
+    }
+
+    #[test]
+    fn squeezing_releases_a_held_player() {
+        let (mut w, mut p, input) = wedged();
+        let from = p.feet();
+        // Told every step, as the AI does.
+        for _ in 0..60 {
+            p.set_squeeze(true);
+            p.step(&mut w, &input, STEP);
+        }
+        let d = p.feet().distance(from);
+        assert!(d > 100.0, "walked {d}");
+    }
+
+    #[test]
+    fn a_teleport_forgets_the_shake_and_a_held_player_can_jump() {
+        let (mut w, mut p, input) = wedged();
+        let base = p.feet().z;
+        let jump = MoveInput {
+            jump: true,
+            ..input
+        };
+        p.step(&mut w, &jump, STEP);
+        assert!(!p.grounded() && p.feet().z > base, "{}", p.feet());
+        let (_, mut p, _) = wedged();
+        p.teleport(Vec3::new(500.0, -500.0, 1.0));
+        assert!(!p.held() && !p.grounded());
+    }
+
+    #[test]
+    fn a_slow_walk_is_never_held_and_a_wall_holds_at_any_frame_rate() {
+        for dt in [1.0 / 30.0, 1.0 / 144.0] {
+            let mut w = empty_world();
+            floor(&mut w, 0.0);
+            let mut w = settled(w);
+            let mut p = Player::new(PlayerConfig::default(), Vec3::new(0.0, 0.0, 1.0));
+            run(&mut p, &mut w, MoveInput::default(), 0.3);
+            p.set_speed_scale(0.02);
+            let slow = east(Gait::Walk);
+            let from = p.feet().x;
+            for _ in 0..(20.0 / dt) as usize {
+                p.step(&mut w, &slow, dt);
+                assert!(!p.held());
+            }
+            assert!(p.feet().x - from > 25.0, "walked {}", p.feet().x - from);
+        }
+        for dt in [1.0 / 30.0, 1.0 / 144.0] {
+            let mut w = empty_world();
+            floor(&mut w, 0.0);
+            face(&mut w, Vec2::new(0.0, 100.0), Vec2::new(0.0, -1.0), 90.0);
+            let mut w = settled(w);
+            let mut p = Player::new(PlayerConfig::default(), Vec3::new(0.0, 0.0, 1.0));
+            run(&mut p, &mut w, MoveInput::default(), 0.3);
+            let into = MoveInput {
+                wish: Vec2::Y,
+                ..Default::default()
+            };
+            let mut t = 0.0;
+            while !p.held() {
+                p.step(&mut w, &into, dt);
+                t += dt;
+                assert!(t < 2.0, "never held at {dt}");
+            }
+            // The way to the wall, no shaking first.
+            assert!(t < 0.35, "held after {t} s at {dt}");
+        }
     }
 
     #[test]

@@ -45,11 +45,14 @@ Movement is interpolated between steps for drawing.
 
 The character controller slides along one face at a time, so between two
 faces it can go from one into the other and back, step after step. When a
-walking character's move gets less than a quarter of the way it was asked,
-the steps to come are tried: if 120 of them would never take it 5 units
-away, it stands (its graph is told a speed of about 0). Any move that leads
-somewhere (a step climbed, a slow way round) is left as the controller
-made it. `shake_real` compares walks with and without this.
+walking character's move gets less than a quarter of the way it was asked
+two steps running, its feet hang back (standing, its graph is told a speed
+of about 0). The controller goes on from where it would have the character,
+against the world as it is at each step, and drags the feet only once it is
+more than 5 units from them: a small shake is not seen and a slow way round
+is followed. When the way is free again (an obstacle left), the feet are
+with the controller. This costs no extra shape casts. `shake_real` compares
+walks with and without this.
 
 After a spawn or a load door the player is held until the collision within
 2048 units is resident, so it never falls through a floor that is still

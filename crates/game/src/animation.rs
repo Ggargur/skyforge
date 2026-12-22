@@ -604,8 +604,6 @@ impl Animator {
         // Not walking, not turning: it lies, then gets up.
         self.moving = false;
         self.turning = 0;
-        // The fresh graph stands: it is to be told of a sneak again.
-        self.sneaking.1 = false;
         self.unsent = None;
         true
     }
@@ -1276,6 +1274,8 @@ impl Animator {
         fresh.set_named(p, BODY_WEIGHT_VARIABLE, self.body_weight * 0.5);
         fresh.update(p, 0.0);
         self.instance = fresh;
+        // The fresh graph has not heard of the sneak.
+        self.sneaking.1 = false;
         self.set_weapon_speeds();
         self.pace = None;
         self.pace_still = 0.0;

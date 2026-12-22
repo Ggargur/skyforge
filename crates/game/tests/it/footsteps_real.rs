@@ -234,7 +234,7 @@ fn a_blocked_player_does_not_shake() {
             .map(|s| step(s[0].0, s[1].0) / STEP)
             .fold(0.0f32, f32::max);
         println!("run hills heading {h}: {frames} shaking windows, ends at {speed:.2} units/s");
-        if frames > 0 || speed > 1.0 {
+        if frames > 0 || speed > 5.0 {
             wrong.push(format!("{h}: {frames} windows, {speed:.2} units/s"));
         }
     }
