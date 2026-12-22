@@ -365,6 +365,19 @@ impl Runtime {
         }
     }
 
+    /// The host is about to show actor `id` with the body its cell was
+    /// assembled with, picked at `level`: that is who it is from now on
+    /// (see [`sky_world::leveling`]). Does nothing for a level already
+    /// kept. Called when the cell is loaded, before anything reads the
+    /// actor; [`Runtime::reference_loaded`] then fixes its zone.
+    pub fn actor_drawn_at(&self, id: GlobalFormId, level: u16) {
+        let mut st = lock(&self.shared);
+        st.attach_leveling();
+        if st.level_hold_attached() && st.is_actor(id) {
+            st.world.keep_level_at(id, level);
+        }
+    }
+
     /// A reference's cell was unloaded: send `OnCellDetach` and `OnUnload`
     /// and pause its update registrations. Its script instances and their
     /// variables stay in the VM, so a later [`Runtime::reference_loaded`]

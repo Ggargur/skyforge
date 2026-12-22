@@ -26,6 +26,7 @@ mod death_real;
 mod door_swing_real;
 mod doors;
 mod doors_real;
+mod drawn_levels;
 mod exteriors;
 mod faces_real;
 mod first_person_real;

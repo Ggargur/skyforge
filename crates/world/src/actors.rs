@@ -1452,6 +1452,9 @@ pub struct ActorInstance {
     pub reference: GlobalFormId,
     pub base: GlobalFormId,
     pub appearance: Arc<Appearance>,
+    /// The level `appearance` was picked at ([`World::look_level`] at the
+    /// assembly).
+    pub level: u16,
     pub transform: crate::scene::Transform,
     pub flags: crate::scene::RefFlags,
     /// `XRGD`: the pose a corpse placed dead lies in (empty: none).

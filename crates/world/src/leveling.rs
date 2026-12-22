@@ -48,6 +48,12 @@
 //!   TODO(unverified): the original's moment for an actor a script
 //!   changes while it is not loaded.
 //!
+//! A cell may be assembled before the player enters it (a load door's
+//! destination is prefetched), and the player may level up in between.
+//! The actor shown is the one drawn: it keeps the level its body was
+//! picked at ([`World::keep_level_at`]), while its zone, not entered
+//! until then, is fixed at the level of the entry.
+//!
 //! A reference with a level modifier (`XLCM`: Easy, Medium, Hard, Very
 //! Hard or None; UESP "Mod File Format/REFR") is made at that level times
 //! the matching setting (`fLeveledActorMultEasy` 0.33, `...Medium` 0.67,
@@ -589,7 +595,13 @@ impl World<'_> {
     /// Decides `reference`'s level: what [`World::look_level`] says, kept
     /// from now on. No zone is fixed.
     pub fn keep_level(&self, reference: GlobalFormId) -> u16 {
-        let level = self.look_level(reference);
+        self.keep_level_at(reference, self.look_level(reference))
+    }
+
+    /// Decides `reference`'s level as `level`, unless one is kept already:
+    /// the level its body was drawn at, when its cell was assembled ahead
+    /// of the entry. No zone is fixed.
+    pub fn keep_level_at(&self, reference: GlobalFormId, level: u16) -> u16 {
         let mut locks = self.leveling.lock();
         if locks.references.len() < MAX_LOCKS {
             *locks.references.entry(reference).or_insert(level)

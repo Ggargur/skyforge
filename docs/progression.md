@@ -249,6 +249,12 @@ is decided, so an actor an alias picked by its race may then be of another
 race. `TODO(unverified)`: whether the original keeps a pick from an alias
 search. What a look reads is cached by level and never saved.
 
+A prefetched cell's actors are drawn before the player enters it. If the
+player levels up in between, each keeps the level its body was picked at
+(`Runtime::actor_drawn_at`, when the cell loads), so what is shown is what
+fights; its zone is fixed at the level of the entry. Loading a save drops the
+prefetched spaces and the one left behind (`Travel::discard_staged`).
+
 A level is **decided** (kept for the reference and saved):
 
 - when the reference is loaded near the player

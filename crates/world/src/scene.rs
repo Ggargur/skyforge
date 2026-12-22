@@ -615,8 +615,10 @@ impl World<'_> {
             starts_dead: record_flags & FLAG_STARTS_DEAD != 0,
             ..self.ref_flags(scene, reference, base_id, plugin, record_flags, placed)
         };
+        let level = self.look_level(reference);
         match self.actor_appearance(base_id, reference) {
             Ok(a) => scene.actors.push(ActorInstance {
+                level,
                 reference,
                 base: base_id,
                 appearance: Arc::new(a),
