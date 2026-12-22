@@ -48,7 +48,6 @@ use std::sync::mpsc::{self, Receiver, Sender};
 use std::sync::{Arc, Mutex};
 
 use glam::{Mat4, Quat, Vec3};
-use sky_loadorder::GlobalFormId;
 use sky_nif::{Block, Nif, PSysKind};
 use sky_physics::CollisionWorld;
 use sky_records::sound::DecalData;
