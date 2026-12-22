@@ -679,6 +679,7 @@ pub const IMPLEMENTED: &[(&str, &str)] = &[
     ("ObjectReference", "EnableNoWait"),
     ("ObjectReference", "Disable"),
     ("ObjectReference", "DisableNoWait"),
+    ("ObjectReference", "Delete"),
     ("ObjectReference", "IsDisabled"),
     ("ObjectReference", "Is3DLoaded"),
     ("ObjectReference", "AddToMap"),
@@ -935,7 +936,9 @@ fn function(class: &str, name: &str) -> Option<Native> {
         }
         ("Form" | "Alias" | "ActiveMagicEffect", "UnregisterForUpdateGameTime") => game_update_stop,
         ("ObjectReference", "Enable" | "EnableNoWait") => enable,
-        ("ObjectReference", "Disable" | "DisableNoWait") => disable,
+        // TODO(unverified): `Delete` (CK wiki: disables, then removes the
+        // reference once nothing holds it) only disables here.
+        ("ObjectReference", "Disable" | "DisableNoWait" | "Delete") => disable,
         ("ObjectReference", "IsDisabled") => is_disabled,
         ("ObjectReference", "Is3DLoaded") => is_3d_loaded,
         ("ObjectReference", "GetPositionX") => get_position_x,
