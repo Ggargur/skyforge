@@ -45,6 +45,152 @@ pub struct CellLightingExtra {
     pub inherits: u32,
 }
 
+/// Inherit flags of `XCLL` (xEdit's definition): the fields the cell takes
+/// from its lighting template.
+pub mod inherit {
+    pub const AMBIENT: u32 = 0x001;
+    pub const DIRECTIONAL: u32 = 0x002;
+    pub const FOG_COLOR: u32 = 0x004;
+    pub const FOG_NEAR: u32 = 0x008;
+    pub const FOG_FAR: u32 = 0x010;
+    pub const DIRECTIONAL_ROTATION: u32 = 0x020;
+    pub const DIRECTIONAL_FADE: u32 = 0x040;
+    pub const CLIP_DISTANCE: u32 = 0x080;
+    pub const FOG_POWER: u32 = 0x100;
+    pub const FOG_MAX: u32 = 0x200;
+    pub const LIGHT_FADE: u32 = 0x400;
+}
+
+impl CellLighting<'_> {
+    /// Replaces the fields the inherit flags name with `template`'s. A
+    /// cell without flags (40 and 64 bytes) keeps its own.
+    ///
+    /// The directional ambient has no flag of its own and goes with the
+    /// ambient colour, TODO(unverified).
+    pub fn inherit(&mut self, template: &LightingTemplate<'_>) {
+        let (Some(t), Some(flags)) = (&template.data, self.extra.map(|e| e.inherits)) else {
+            return;
+        };
+        let has = |bit| flags & bit != 0;
+        if has(inherit::AMBIENT) {
+            self.ambient = t.ambient;
+            self.ambient_cube = template.directional_ambient;
+        }
+        if has(inherit::DIRECTIONAL) {
+            self.directional = t.directional;
+        }
+        if has(inherit::FOG_COLOR) {
+            self.fog_near_color = t.fog_near_color;
+        }
+        if has(inherit::FOG_NEAR) {
+            self.fog_near = t.fog_near;
+        }
+        if has(inherit::FOG_FAR) {
+            self.fog_far = t.fog_far;
+        }
+        if has(inherit::DIRECTIONAL_ROTATION) {
+            self.directional_rot_xy = t.directional_rot_xy;
+            self.directional_rot_z = t.directional_rot_z;
+        }
+        if has(inherit::DIRECTIONAL_FADE) {
+            self.directional_fade = t.directional_fade;
+        }
+        if has(inherit::CLIP_DISTANCE) {
+            self.fog_clip_distance = t.fog_clip_distance;
+        }
+        if has(inherit::FOG_POWER) {
+            self.fog_power = t.fog_power;
+        }
+        // Templates of 64 and 72 bytes end before these.
+        if let (Some(own), Some(t)) = (&mut self.extra, &t.extra) {
+            if has(inherit::FOG_COLOR) {
+                own.fog_far_color = t.fog_far_color;
+            }
+            if has(inherit::FOG_MAX) {
+                own.fog_max = t.fog_max;
+            }
+            if has(inherit::LIGHT_FADE) {
+                own.light_fade_begin = t.light_fade_begin;
+                own.light_fade_end = t.light_fade_end;
+            }
+        }
+    }
+}
+
+/// `LGTM` (lighting template), xEdit's definition.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct LightingTemplate<'a> {
+    pub form_id: u32,
+    pub edid: Cow<'a, str>,
+    /// `DATA` (64, 72 or 92 bytes): the fields of `XCLL`'s first 40 bytes,
+    /// 24 or 32 unused bytes, then (92 only) far fog colour, fog max and
+    /// light fade. `ambient_cube` is never set here.
+    pub data: Option<CellLighting<'a>>,
+    /// `DALC`: the directional ambient, in `XCLL`'s face order.
+    pub directional_ambient: Option<[u32; 6]>,
+    pub subrecords: Vec<Subrecord<'a>>,
+    pub unknown: Vec<Unknown<'a>>,
+}
+
+/// The first 40 bytes of `XCLL` and of an `LGTM` `DATA`.
+fn lighting_base<'a>(c: &mut Cursor<'a>) -> std::result::Result<CellLighting<'a>, ErrorKind> {
+    Ok(CellLighting {
+        ambient: c.u32()?,
+        directional: c.u32()?,
+        fog_near_color: c.u32()?,
+        fog_near: c.f32()?,
+        fog_far: c.f32()?,
+        directional_rot_xy: c.i32()?,
+        directional_rot_z: c.i32()?,
+        directional_fade: c.f32()?,
+        fog_clip_distance: c.f32()?,
+        fog_power: c.f32()?,
+        ..Default::default()
+    })
+}
+
+fn six_colours(c: &mut Cursor<'_>) -> std::result::Result<[u32; 6], ErrorKind> {
+    let mut cube = [0u32; 6];
+    for x in &mut cube {
+        *x = c.u32()?;
+    }
+    Ok(cube)
+}
+
+impl<'a> RecordView<'a> for LightingTemplate<'a> {
+    const SIGNATURE: [u8; 4] = *b"LGTM";
+    view_accessors!();
+    fn decode(body: &'a RecordBody<'_>, _: bool) -> Result<Self> {
+        decode_with!(LightingTemplate, b"LGTM", body, v, |sig, d| {
+            match sig {
+                b"EDID" => v.edid = text(d),
+                b"DATA" => {
+                    check_size(d, &[64, 72, 92])?;
+                    let mut c = Cursor::new(d);
+                    let mut l = lighting_base(&mut c)?;
+                    if d.len() == 92 {
+                        c.bytes(32)?;
+                        l.extra = Some(CellLightingExtra {
+                            fog_far_color: c.u32()?,
+                            fog_max: c.f32()?,
+                            light_fade_begin: c.f32()?,
+                            light_fade_end: c.f32()?,
+                            ..Default::default()
+                        });
+                    }
+                    v.data = Some(l);
+                }
+                b"DALC" => {
+                    check_size(d, &[24, 32])?;
+                    v.directional_ambient = Some(six_colours(&mut Cursor::new(d))?);
+                }
+                _ => return Ok(false),
+            }
+            Ok(true)
+        })
+    }
+}
+
 /// CELL `XCLC` (12 bytes; 8 in old files).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct CellGrid {
@@ -84,6 +230,8 @@ pub struct Cell<'a> {
     /// DATA flags; the field is 1 or 2 bytes on disk (see the raw subrecord).
     pub flags: Option<u16>,
     pub lighting: Option<CellLighting<'a>>,
+    /// `LTMP`: the lighting template (`LGTM`).
+    pub lighting_template: Option<FormRef>,
     pub grid: Option<CellGrid>,
     /// `XCLW`: water height (a huge value such as `f32::MAX` means none).
     pub water_height: Option<f32>,
@@ -131,6 +279,7 @@ impl<'a> RecordView<'a> for Cell<'a> {
                         Ok(CellGrid { x, y, flags })
                     })?);
                 }
+                b"LTMP" => v.lighting_template = Some(parse(d, |c| c.form())?),
                 b"XCLW" => v.water_height = Some(parse(d, |c| c.f32())?),
                 b"XOWN" => v.owner = Some(parse(d, |c| c.form())?),
                 b"XCWT" => v.water_type = Some(parse(d, |c| c.form())?),
@@ -140,25 +289,9 @@ impl<'a> RecordView<'a> for Cell<'a> {
                 b"XCLL" => {
                     check_size(d, &[40, 64, 92])?;
                     let mut c = Cursor::new(d);
-                    let mut l = CellLighting {
-                        ambient: c.u32()?,
-                        directional: c.u32()?,
-                        fog_near_color: c.u32()?,
-                        fog_near: c.f32()?,
-                        fog_far: c.f32()?,
-                        directional_rot_xy: c.i32()?,
-                        directional_rot_z: c.i32()?,
-                        directional_fade: c.f32()?,
-                        fog_clip_distance: c.f32()?,
-                        fog_power: c.f32()?,
-                        ..Default::default()
-                    };
+                    let mut l = lighting_base(&mut c)?;
                     if c.remaining() > 0 {
-                        let mut cube = [0u32; 6];
-                        for x in &mut cube {
-                            *x = c.u32()?;
-                        }
-                        l.ambient_cube = Some(cube);
+                        l.ambient_cube = Some(six_colours(&mut c)?);
                     }
                     if c.remaining() >= 28 {
                         let rest = c.bytes(28)?;

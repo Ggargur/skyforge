@@ -9,6 +9,7 @@ use sky_loadorder::{GlobalFormId, LoadOrder, PluginInfo};
 
 use super::*;
 use crate::items::GmstValue;
+use crate::world::{CellLighting, CellLightingExtra};
 
 fn sub(sig: &[u8; 4], data: &[u8]) -> Vec<u8> {
     let mut v = sig.to_vec();
@@ -775,6 +776,69 @@ fn every_type_round_trips() {
     ];
     for (sig, subs) in samples {
         assert_round_trip(&rec(sig, 1, &subs));
+    }
+}
+
+#[test]
+fn a_cell_takes_from_its_lighting_template_what_its_flags_name() {
+    let words = |v: &[u32]| v.iter().flat_map(|x| x.to_le_bytes()).collect::<Vec<_>>();
+    // A template's DATA: colours 0x11.., near 128, far 2000, rotation,
+    // fade 1, clip 3000, power 2, 32 unused bytes, far colour, fog max,
+    // light fade, 4 unused.
+    let mut data = words(&[0x11, 0x12, 0x13]);
+    data.extend([f(128.0), f(2000.0)].concat());
+    data.extend(words(&[180, 5]));
+    data.extend([f(1.0), f(3000.0), f(2.0)].concat());
+    data.extend([0; 32]);
+    data.extend(words(&[0x14]));
+    data.extend([f(0.5), f(10.0), f(20.0)].concat());
+    data.extend([0; 4]);
+    let dalc = words(&[1, 2, 3, 4, 5, 6, 0, 0]);
+    let r = rec(b"LGTM", 1, &[sub(b"DATA", &data), sub(b"DALC", &dalc)]);
+    let body_ = body(&r);
+    let t = LightingTemplate::decode(&body_, false).unwrap();
+    assert_eq!(t.directional_ambient, Some([1, 2, 3, 4, 5, 6]));
+    let own = |inherits| CellLighting {
+        ambient: 0xaa,
+        directional: 0xbb,
+        ambient_cube: Some([9; 6]),
+        extra: Some(CellLightingExtra {
+            specular: 0x77,
+            inherits,
+            ..Default::default()
+        }),
+        ..Default::default()
+    };
+    let mut none = own(0);
+    none.inherit(&t);
+    assert_eq!(none, own(0));
+    // The Bannered Mare's flags: ambient, directional colour, fog colour,
+    // near and far, and the clip distance.
+    let mut l = own(0x9f);
+    l.inherit(&t);
+    assert_eq!((l.ambient, l.directional), (0x11, 0x12));
+    assert_eq!(l.ambient_cube, Some([1, 2, 3, 4, 5, 6]));
+    assert_eq!((l.fog_near_color, l.fog_near, l.fog_far), (0x13, 128.0, 2000.0));
+    assert_eq!(l.fog_clip_distance, 3000.0);
+    assert_eq!((l.directional_rot_xy, l.directional_fade, l.fog_power), (0, 0.0, 0.0));
+    let e = l.extra.unwrap();
+    assert_eq!((e.specular, e.fog_far_color, e.fog_max), (0x77, 0x14, 0.0));
+    // And the others.
+    let mut l = own(0x760);
+    l.inherit(&t);
+    assert_eq!((l.ambient, l.ambient_cube), (0xaa, Some([9; 6])));
+    assert_eq!((l.directional_rot_xy, l.directional_rot_z), (180, 5));
+    assert_eq!((l.directional_fade, l.fog_power), (1.0, 2.0));
+    let e = l.extra.unwrap();
+    assert_eq!((e.fog_max, e.light_fade_begin, e.light_fade_end), (0.5, 10.0, 20.0));
+    // The short layouts of older templates, and hostile sizes.
+    for n in [64, 72, 92] {
+        let r = rec(b"LGTM", 1, &[sub(b"DATA", &data[..n])]);
+        assert!(LightingTemplate::decode(&body(&r), false).is_ok(), "{n}");
+    }
+    for bad in [sub(b"DATA", &data[..40]), sub(b"DALC", &dalc[..20])] {
+        let r = rec(b"LGTM", 1, &[bad]);
+        assert!(LightingTemplate::decode(&body(&r), false).is_err());
     }
 }
 
