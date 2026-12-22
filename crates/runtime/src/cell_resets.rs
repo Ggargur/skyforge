@@ -207,6 +207,8 @@ impl State {
     fn forget_derived(&mut self, id: GlobalFormId) {
         self.actors.states.remove(&id);
         self.actors.values.remove(&id);
+        self.actors.looked_states.remove(&id);
+        self.actors.looked_values.remove(&id);
         self.magic.forget_actor(id);
         self.ragdoll.forget_actor(id);
     }

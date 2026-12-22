@@ -298,6 +298,9 @@ impl<A: AudioOut> Session<A> {
         // so they must not load into the restored game.
         let here = self.player_state().space;
         let same_space = l.player.is_none_or(|p| p.space == here);
+        // Spaces prefetched or just left hold bodies picked for the game
+        // left behind.
+        self.travel.discard_staged();
         // The conversation, the arrows in the air and the player's block
         // and draw belong to the game left behind.
         self.end_talk(scene);
@@ -321,11 +324,13 @@ impl<A: AudioOut> Session<A> {
         if let Some(ui) = self.ui.as_mut() {
             ui.clear_messages();
         }
-        // So do the item menus and the favourites (not saved yet).
+        // So do the item menus (the favourites are the runtime's).
         self.items = Default::default();
         self.item_activation = None;
         self.pickpocket_request = None;
         self.read_request = None;
+        self.favorites_request = false;
+        self.hotkey_requests.clear();
         self.close_book(scene);
         self.lock_activation = None;
         self.bench_activation = None;

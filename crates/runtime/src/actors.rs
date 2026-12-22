@@ -63,15 +63,31 @@ pub(crate) struct ActorState {
     pub base_perks: Arc<[GlobalFormId]>,
 }
 
+/// Who an actor is by its traits, and the level its reference had when
+/// they were read (another level may pick another entry of a list).
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct Traits {
+    level: u16,
+    race: Option<GlobalFormId>,
+    female: bool,
+}
+
 #[derive(Default)]
 pub(crate) struct ActorData {
     pub(crate) npcs: HashMap<GlobalFormId, Option<Arc<NpcInfo>>>,
     pub(crate) states: HashMap<GlobalFormId, ActorState>,
+    /// What was read of actors whose level nothing has decided, with the
+    /// level it was read at: a cache, never saved (see
+    /// [`State::peek_state`] and [`State::peek_values`]).
+    pub(crate) looked_states: HashMap<GlobalFormId, (u16, ActorState)>,
+    pub(crate) looked_values: HashMap<GlobalFormId, (u16, crate::actor_values::ActorValues)>,
     /// Faction to (other faction to reaction): `XNAM` rows, then runtime
     /// changes.
     pub(crate) reactions: HashMap<GlobalFormId, HashMap<GlobalFormId, u32>>,
     /// `RELA` ranks by (parent, child), built on first use.
     pub(crate) relationships: Option<HashMap<(GlobalFormId, GlobalFormId), u8>>,
+    /// The traits each actor was last read with ([`State::actor_traits`]).
+    pub(crate) traits: HashMap<GlobalFormId, Traits>,
     /// `RACE` `DATA` flags by race.
     pub(crate) race_flags: HashMap<GlobalFormId, u32>,
     /// Bases whose essential flag scripts set (`ActorBase.SetEssential`).
@@ -172,48 +188,95 @@ impl State {
         info
     }
 
-    /// The mutable state of actor `id`; None when it is not an actor.
+    /// Whether `id` is a placed actor whose level nothing has decided:
+    /// reading it keeps nothing (see [`sky_world::leveling`]).
+    pub(crate) fn is_undecided(&mut self, id: GlobalFormId) -> bool {
+        id != self.player && self.is_actor(id) && self.world.leveling().kept(id).is_none()
+    }
+
+    /// Decides the level of actor `id`, when something about it is about
+    /// to be changed and so stored: its reference keeps the level it is
+    /// looked at with. No zone is fixed.
+    pub(crate) fn decide_level(&mut self, id: GlobalFormId) {
+        if self.is_undecided(id) {
+            self.world.keep_level(id);
+        }
+    }
+
+    /// The state of actor `id` to read; None when it is not an actor. For
+    /// an undecided actor nothing is stored or decided.
+    pub(crate) fn peek_state(&mut self, id: GlobalFormId) -> Option<&ActorState> {
+        if self.actors.states.contains_key(&id) {
+            return self.actors.states.get(&id);
+        }
+        if !self.is_undecided(id) {
+            return self.actor_state(id).map(|a| &*a);
+        }
+        let level = self.world.look_level(id);
+        if self
+            .actors
+            .looked_states
+            .get(&id)
+            .is_none_or(|l| l.0 != level)
+        {
+            let state = self.new_actor_state(id)?;
+            self.actors.looked_states.insert(id, (level, state));
+        }
+        self.actors.looked_states.get(&id).map(|l| &l.1)
+    }
+
+    /// The state of actor `id` to change (its level is decided); None
+    /// when it is not an actor.
     pub(crate) fn actor_state(&mut self, id: GlobalFormId) -> Option<&mut ActorState> {
+        self.decide_level(id);
         if !self.actors.states.contains_key(&id) {
-            let base = if id == self.player {
-                self.player_base
-            } else {
-                self.actor_base(id)?
+            // What a look read at the level now kept is what it has.
+            let level = self.world.leveling().kept(id);
+            let state = match self.actors.looked_states.remove(&id) {
+                Some((at, state)) if Some(at) == level => state,
+                _ => self.new_actor_state(id)?,
             };
-            let npc = self.npc_info(base);
-            // Factions through the "Use Factions" template chain (leveled
-            // lists picked as for the actor's appearance).
-            let world = self.world.clone();
-            // Spells likewise ("Use Spell List"), with the race's.
-            // Perks likewise: the Creation Kit lists them with the spells.
-            // Leveled spell lists are picked at the actor's level, with
-            // what scripts added to them (`LeveledSpell.AddForm`).
-            let leveled = &self.forms.leveled;
-            let added = |list: GlobalFormId| -> Vec<(u16, GlobalFormId)> {
-                leveled.get(&list).map_or_else(Vec::new, |v| {
-                    v.iter()
-                        .map(|a| (a.level.clamp(0, i32::from(u16::MAX)) as u16, a.form))
-                        .collect()
-                })
-            };
-            let (factions, spells, perks) =
-                match sky_world::actor_stats::base_stats_with(&*world, base, id.0, 1, &added) {
-                    Ok(s) => (s.factions, s.spells, s.perks),
-                    Err(_) => (npc.factions.clone(), npc.spells.clone(), Vec::new()),
-                };
-            let mut seen = HashSet::new();
-            let perks: Vec<GlobalFormId> = perks.into_iter().filter(|p| seen.insert(*p)).collect();
-            self.actors.states.insert(
-                id,
-                ActorState {
-                    factions: factions.into_iter().collect(),
-                    spells: spells.into_iter().collect(),
-                    base_perks: perks.as_slice().into(),
-                    perks,
-                },
-            );
+            self.actors.states.insert(id, state);
         }
         self.actors.states.get_mut(&id)
+    }
+
+    /// The state of actor `id` as its records give it.
+    fn new_actor_state(&mut self, id: GlobalFormId) -> Option<ActorState> {
+        let base = if id == self.player {
+            self.player_base
+        } else {
+            self.actor_base(id)?
+        };
+        let npc = self.npc_info(base);
+        // Factions through the "Use Factions" template chain (leveled
+        // lists picked as for the actor's appearance).
+        let world = self.world.clone();
+        // Spells likewise ("Use Spell List"), with the race's.
+        // Perks likewise: the Creation Kit lists them with the spells.
+        // Leveled spell lists are picked at the actor's level, with
+        // what scripts added to them (`LeveledSpell.AddForm`).
+        let leveled = &self.forms.leveled;
+        let added = |list: GlobalFormId| -> Vec<(u16, GlobalFormId)> {
+            leveled.get(&list).map_or_else(Vec::new, |v| {
+                v.iter()
+                    .map(|a| (a.level.clamp(0, i32::from(u16::MAX)) as u16, a.form))
+                    .collect()
+            })
+        };
+        let (factions, spells, perks) =
+            match sky_world::actor_stats::base_stats_with(&*world, base, id.0, 1, &added) {
+                Ok(s) => (s.factions, s.spells, s.perks),
+                Err(_) => (npc.factions.clone(), npc.spells.clone(), Vec::new()),
+            };
+        let mut seen = HashSet::new();
+        let perks: Vec<GlobalFormId> = perks.into_iter().filter(|p| seen.insert(*p)).collect();
+        Some(ActorState {
+            factions: factions.into_iter().collect(),
+            spells: spells.into_iter().collect(),
+            base_perks: perks.as_slice().into(),
+            perks,
+        })
     }
 
     /// The perks actor `id` has from its records (`PRKR`, through the
@@ -252,7 +315,7 @@ impl State {
     /// The factions `actor` (the player or a placed actor) is a member
     /// of, with ranks.
     pub fn actor_factions(&mut self, actor: GlobalFormId) -> Vec<(GlobalFormId, i8)> {
-        self.actor_state(actor)
+        self.peek_state(actor)
             .map(|a| {
                 a.factions
                     .iter()
@@ -293,7 +356,7 @@ impl State {
     /// actor held by a quest alias is also in the alias's factions
     /// (`ALFC`), at rank 0, while the quest runs.
     pub fn faction_rank(&mut self, actor: GlobalFormId, faction: GlobalFormId) -> Option<i32> {
-        let a = self.actor_state(actor)?;
+        let a = self.peek_state(actor)?;
         match a.factions.get(&faction) {
             Some(&r) if r >= 0 => return Some(i32::from(r)),
             _ => {}
@@ -438,7 +501,7 @@ impl State {
 
     /// `HasSpell`: the base's spell list or a runtime addition.
     pub fn has_spell(&mut self, actor: GlobalFormId, spell: GlobalFormId) -> Option<bool> {
-        Some(self.actor_state(actor)?.spells.contains(&spell))
+        Some(self.peek_state(actor)?.spells.contains(&spell))
     }
 
     /// `AddSpell`: true when newly added. False for a form that is not a
@@ -486,13 +549,13 @@ impl State {
     }
 
     /// The level `actor` is leveled at: the player's own, another's kept
-    /// from the first time it was leveled (its encounter zone's level,
-    /// else the player's; see [`sky_world::leveling`]).
+    /// one, else its encounter zone's or the player's, which reading it
+    /// does not keep (see [`sky_world::leveling`]).
     pub fn leveled_at(&mut self, actor: GlobalFormId) -> u16 {
         if actor == self.player {
             self.player_level()
         } else {
-            self.world.reference_level(actor)
+            self.world.look_level(actor)
         }
     }
 
@@ -517,10 +580,49 @@ impl State {
             .is_none_or(|a| a.flags & ACBS_DOESNT_BLEED == 0)
     }
 
-    /// The race of an actor (its base's `RNAM`).
-    pub fn actor_race(&mut self, actor: GlobalFormId) -> Option<GlobalFormId> {
+    /// The traits of an actor: those of the `NPC_` its template chain
+    /// gives for "Use Traits", with a placed actor's leveled picks, as it
+    /// is made ([`sky_world::actors::resolve_appearance`]). A leveled or
+    /// templated base's own race is a placeholder. A chain that gives
+    /// none leaves the base's own.
+    fn actor_traits(&mut self, actor: GlobalFormId) -> Option<Traits> {
         let base = self.npc_base(actor)?;
-        self.npc_info(base).race
+        let level = if actor == self.player {
+            0
+        } else {
+            self.leveled_at(actor)
+        };
+        if let Some(t) = self.actors.traits.get(&actor)
+            && t.level == level
+        {
+            return Some(*t);
+        }
+        let world = self.world.clone();
+        let (race, female) = match sky_world::actors::template_source(
+            &*world,
+            base,
+            sky_records::actors::template_flags::TRAITS,
+            actor.0,
+        ) {
+            Ok((_, npc)) => (npc.race, npc.female),
+            Err(_) => {
+                let own = self.npc_info(base);
+                let female = own.acbs.is_some_and(|a| a.flags & ACBS_FEMALE != 0);
+                (own.race, female)
+            }
+        };
+        let traits = Traits {
+            level,
+            race,
+            female,
+        };
+        self.actors.traits.insert(actor, traits);
+        Some(traits)
+    }
+
+    /// The race of an actor (its traits' `RNAM`).
+    pub fn actor_race(&mut self, actor: GlobalFormId) -> Option<GlobalFormId> {
+        self.actor_traits(actor)?.race
     }
 
     /// The attacks (`ATKD`/`ATKE`) of an actor's race.
@@ -534,14 +636,9 @@ impl State {
         }
     }
 
-    /// Whether an actor is female (the base's `ACBS` flag).
+    /// Whether an actor is female (its traits' `ACBS` flag).
     pub fn actor_is_female(&mut self, actor: GlobalFormId) -> Option<bool> {
-        let base = self.npc_base(actor)?;
-        Some(
-            self.npc_info(base)
-                .acbs
-                .is_some_and(|a| a.flags & ACBS_FEMALE != 0),
-        )
+        Some(self.actor_traits(actor)?.female)
     }
 
     /// Whether an actor's race has the child flag.

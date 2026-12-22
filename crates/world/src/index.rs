@@ -144,7 +144,18 @@ pub type AssetProbe = std::sync::Arc<dyn Fn(&str) -> bool + Send + Sync>;
 #[derive(Debug, Default)]
 pub(crate) struct PersistentCells {
     pub cells: Vec<GlobalFormId>,
-    pub by_grid: std::sync::OnceLock<HashMap<(i32, i32), Vec<GlobalFormId>>>,
+    pub built: std::sync::OnceLock<PersistentBuilt>,
+    /// The worldspace's map markers, its parents' too
+    /// ([`World::map_markers`]).
+    pub markers: std::sync::OnceLock<std::sync::Arc<crate::MapMarkers>>,
+}
+
+/// What one pass over a worldspace's persistent references finds.
+#[derive(Debug, Default)]
+pub(crate) struct PersistentBuilt {
+    pub by_grid: HashMap<(i32, i32), Vec<GlobalFormId>>,
+    /// The map markers among them.
+    pub markers: Vec<crate::MapMarker>,
 }
 
 impl std::fmt::Debug for World<'_> {

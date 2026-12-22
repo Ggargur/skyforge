@@ -113,7 +113,9 @@ pub(crate) struct PerkData {
     defs: HashMap<GlobalFormId, Option<Arc<PerkDef>>>,
     /// Each actor's entry point effects by (entry point, priority), made
     /// on first use and dropped when its perks change.
-    index: HashMap<GlobalFormId, Arc<Vec<Entry>>>,
+    /// With the level of the actor whose perks were listed (another level
+    /// may give other perks while nothing has decided it).
+    index: HashMap<GlobalFormId, (u16, Arc<Vec<Entry>>)>,
     /// The skill of each weapon asked about.
     weapon_skills: HashMap<GlobalFormId, Option<i32>>,
     /// Every perk by lowercase editor id, built on first use.
@@ -291,7 +293,7 @@ impl State {
 
     /// `HasPerk`: the base's perks or one added since.
     pub fn has_perk(&mut self, actor: GlobalFormId, perk: GlobalFormId) -> bool {
-        self.actor_state(actor)
+        self.peek_state(actor)
             .is_some_and(|a| a.perks.contains(&perk))
     }
 
@@ -332,6 +334,9 @@ impl State {
     /// `RemovePerk`: true when the actor had it. The ability it gave
     /// goes with it.
     pub fn remove_perk(&mut self, actor: GlobalFormId, perk: GlobalFormId) -> bool {
+        if !self.has_perk(actor, perk) {
+            return false;
+        }
         let had = match self.actor_state(actor) {
             Some(a) => {
                 let before = a.perks.len();
@@ -363,7 +368,7 @@ impl State {
 
     /// The actor's perks: its base's, then those added, in order.
     pub fn actor_perks(&mut self, actor: GlobalFormId) -> Vec<GlobalFormId> {
-        self.actor_state(actor)
+        self.peek_state(actor)
             .map(|a| a.perks.clone())
             .unwrap_or_default()
     }
@@ -387,7 +392,14 @@ impl State {
     }
 
     fn perk_index(&mut self, actor: GlobalFormId) -> Arc<Vec<Entry>> {
-        if let Some(i) = self.perks.index.get(&actor) {
+        let level = if actor == self.player {
+            0
+        } else {
+            self.leveled_at(actor)
+        };
+        if let Some((at, i)) = self.perks.index.get(&actor)
+            && *at == level
+        {
             return Arc::clone(i);
         }
         let mut list = Vec::new();
@@ -415,7 +427,7 @@ impl State {
         list.sort_by_key(|e| (e.entry_point, e.priority));
         let list = Arc::new(list);
         if self.perks.index.len() < crate::magic::MAX_AFFECTED {
-            self.perks.index.insert(actor, Arc::clone(&list));
+            self.perks.index.insert(actor, (level, Arc::clone(&list)));
         }
         list
     }

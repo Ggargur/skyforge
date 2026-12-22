@@ -6,7 +6,7 @@ with Scaleform. Skyforge plays the same files with
 
 So far these menus run: the HUD, the message box, the dialogue menu (see
 [Dialogue](dialogue.md)), the inventory, container and barter menus (see
-[Items](items.md)), the magic menu, the book and lockpicking menus, the
+[Items](items.md)), the magic and favourites menus, the book and lockpicking menus, the
 crafting menu (see [Crafting](crafting.md)), and the skills, level-up,
 training and tween menus (see [Progression](progression.md)). The map and
 the rest are not done.
@@ -19,7 +19,8 @@ and mods' `UI.Invoke` calls.
 
 **HUD**
 
-- Compass heading, from the camera yaw.
+- Compass heading, from the camera yaw, and the [map markers](#map-markers)
+  near the player.
 - Health, magicka and stamina meters, from the runtime's actor values.
 - Crosshair and activate prompt.
 - `Debug.Notification` lines, and "Iron Sword added" when the player gets
@@ -36,6 +37,36 @@ and mods' `UI.Invoke` calls.
 - `Debug.MessageBox`, with further boxes queued.
 - Answer with the mouse, or with keys: Enter or Space click the focused
   button, Escape the last one, Tab and the arrows move focus.
+
+## Map markers
+
+A marker is a persistent `REFR` with `XMRK`: its flags (`FNAM`: on the map,
+open to fast travel), type (`TNAM`), name (`FULL`) and radius (`XRDS`). A
+worldspace shows its own and its parent's where it shares the parent's
+coordinates (the walled cities): `WRLD` `PNAM` has "Use Map Data", `DATA`
+"Small World", and the world map offset `ONAM` is scale 1 with no offsets.
+They are read once per worldspace, on the thread that loads its first cell.
+Deleted references are not listed, and a marker a script moved stays at its
+record's position.
+
+- **Discovery:** within the radius (`iMapMarkerRevealDistance` without
+  one), the marker is put on the map and opened to travel, "Riverwood
+  discovered" is shown, a discovery music type plays and the statistic
+  "Locations Discovered" goes up. No experience is given (character
+  experience comes from skills alone).
+- **Compass:** a discovered marker shows its icon within
+  `fHUDCompassLocationMaxDist` (20,000); another its outline within
+  `iMapMarkerVisibleDistance` (12,500), fading from
+  `iMapMarkerFadeStartDistance` (10,000).
+- **Scripts and conditions:** `AddToMap`, `EnableFastTravel`,
+  `IsMapMarkerVisible`, `CanFastTravelToMarker`, `GetMapMarkerVisible`.
+- **Saves:** changed flags are in the `MARK` section.
+
+Unverified: which distance setting does what, the discovery music per type,
+the notification's look, and what the game shows in the children that use map
+data but do not pass the test above (Blackreach, the Soul Cairn, Sovngarde,
+Apocrypha and others). Fast travel, the map menu
+and the local map are not done (#286).
 
 ## Item menus
 
@@ -66,22 +97,58 @@ imports, and gives `Selection` Scaleform's controller focus groups.
 An open item menu takes the input over the dialogue menu. Opening one takes
 about 3 ms.
 
+Once closing has begun the menu takes no keys and waits for the movie's
+`CloseMenu`, for 3 seconds at most: a mod's movie that never sends it is
+taken down then, so it cannot stop the world for good. A Tab or Escape
+pressed in the first 0.2 seconds, which the movie ignores while it fades
+in, is remembered and closes the menu when the fade is over.
+
 `--no-ui` turns the menus off; notifications and message boxes are then
 logged.
 
 ## Pausing
 
 `UiLayer::pauses_game` is the one place that says which menus stop the world;
-`Session::step` asks it. The set is CommonLibSSE's `kPausesGame` menu flag, as
-noted in its headers (`include/RE/I/InventoryMenu.h` and the like):
+`Session::step` asks it. The set comes from what players and public guides say,
+and from which menus the mod Skyrim Souls RE offers to unpause (a public page
+of its settings, not its source): a menu it has a switch for is one the game
+pauses for, and with the switch off it "will remain paused, like in vanilla
+Skyrim" ([Gate to Sovngarde wiki, Pausing][gts]).
 
-| Stops the world | Goes on |
-|---|---|
-| inventory, container (also pickpocketing), barter, magic, book, lockpicking, message box, tween, skills, level up, training, journal | HUD, dialogue, crafting |
+| Menu | Stops the world | Sources |
+|---|---|---|
+| Inventory | yes | [Souls RE switches][souls] (`bInventoryMenu`) |
+| Container, also pickpocketing | yes | [Souls RE switches][souls] (`bContainerMenu`). Pickpocketing is the same menu |
+| Barter | yes | [Souls RE switches][souls] (`bBarterMenu`) |
+| Magic | yes | [Souls RE switches][souls] (`bMagicMenu`) |
+| Favourites | yes | [Souls RE switches][souls] (`bFavoritesMenu`) |
+| Book | yes | [Souls RE switches][souls] (`bBookMenu`); [players][books] |
+| Lockpicking | yes | [Souls RE switches][souls] (`bLockpickingMenu`); [players][books] |
+| Message box | yes | [Souls RE switches][souls] (`bMessageBoxMenu`); [CK wiki, Message][message]: a message box pauses the game and waits for the answer |
+| Tween | yes | [Souls RE switches][souls] (`bTweenMenu`) |
+| Skills | yes | [Souls RE switches][souls] (Stats) |
+| Level up | yes | [Souls RE switches][souls] (`bLevelUpMenu`) |
+| Training | yes | [Souls RE switches][souls] (`bTrainingMenu`) |
+| Journal | yes | [Souls RE switches][souls] (the journal) |
+| HUD | no | It is up during play |
+| Dialogue | no | [Papyrus `Utility` docs][utility]: "Dialogue does not pause the game" |
+| Crafting | no | [CK wiki, IsInMenuMode][menumode]: not menu mode; Souls RE has no switch for it |
 
-The map, favourites and sleep/wait menus carry the flag too and are
-to be added when they exist. The loading screen carries it as well; there is
-none here yet.
+The same Papyrus docs give what stopping means to scripts: menu mode "is
+basically defined as whenever the game is paused, usually because some menu is
+showing", `Utility.Wait` does not count the time in a menu and
+`Utility.WaitMenuMode` does. The map and sleep/wait menus have Souls RE switches
+too, and are to stop the world when they exist.
+
+The CK wiki and Nexus Mods refuse automated fetches: those pages were read
+through a search engine's summaries of them.
+
+[gts]: https://gatetosovngarde.wiki.gg/wiki/Pausing
+[souls]: https://www.nexusmods.com/skyrimspecialedition/mods/156769
+[books]: https://forums.nexusmods.com/topic/862137-no-pause-when-reading-books/
+[message]: https://ck.uesp.net/wiki/Message
+[utility]: https://papyrus.bellcube.dev/skyrimse/script/utility/
+[menumode]: https://ck.uesp.net/wiki/IsInMenuMode_-_Utility
 
 Stopped under such a menu: the player's movement and physics, actors' AI,
 combat, projectiles, magic effects and regeneration, animation, footsteps,
@@ -124,6 +191,7 @@ recharge; an effect's time left.
 | Click, E, Enter | Equip to the right hand, or the voice slot |
 | Right click, the key bound to "LeftEquip" (none by default) | Equip to the left hand |
 | R | Unlock a shout's next learned word with a dragon soul |
+| F | Mark or unmark a spell, power or shout as a [favourite](#favourites-menu) |
 
 A spell's record (`ETYP`) says which hands it takes: a two-handed spell takes
 both whatever was pressed. Choosing the spell a hand already holds empties the
@@ -136,8 +204,51 @@ with the rest of the magic.
 TODO(unverified): the categories' order, the cards of powers, that choosing a
 held spell empties the hand, and that the keyboard has no left-hand key.
 
-Not done: favourites (#285); the perks that raise a spell's magnitude are not
+Not done: the perks that raise a spell's magnitude are not
 counted in its description; a greater power is not limited to once a day.
+
+## Favourites menu
+
+`favoritesmenu.swf` (`sky_ui::item_menu`, the menu with a list alone). Q
+(`controlmap.txt`'s "Favorites") opens it in the world; Tab, Escape and Q
+close it. It [stops the world](#pausing). The interface was read from the
+movie at run time (its instance names and what it calls back), not from
+published source, so the names are TODO(unverified) against other versions:
+the list `MenuHolder.Menu_mc.List_mc` with `EntriesA` (`text`, `equipState`,
+`hotkey`), `ItemSelect` for the chosen entry and `FadeDone` when it has faded
+out.
+
+F marks and unmarks the selected entry of the inventory or magic menu. What
+may be marked is the player's weapons, apparel, ammunition, potions, poisons,
+food, scrolls and torches, and its spells, powers and shouts
+(TODO(unverified): ingredients are left out with books, keys, soul gems and
+miscellaneous items). A favourite is a base form, as SKSE's
+`Game.IsObjectFavorited` has it: a stack is one favourite, an enchanted copy
+made at play another. A torch can be marked, but using it does nothing yet
+(TODO: torches). It goes, with its hotkey, when the last of the item
+leaves the player (dropped, sold, stored, used up or taken) or a script
+removes the spell or shout. Community sources say the original does so;
+there is no official one. The marks and hotkeys are saved (`FAVS`).
+
+| Input | Action |
+|---|---|
+| Up, Down (W, S) | Select |
+| Click, E, Enter | Equip to the right hand or the voice slot, or use |
+| Right click | Equip to the left hand |
+| F | Take the entry off the favourites |
+| 1 to 8 | Give the entry that hotkey (again: take it away) |
+
+The list is by name, with a count for a stack, the equip mark of each hand
+and the hotkey before the name.
+
+In the world 1 to 8 (`Hotkey1` to `Hotkey8`) equip what has that key: a
+weapon or spell to the right hand, put away when pressed again; a shield,
+apparel or ammunition on and off; a power or shout into the voice slot and
+out; a potion or food is drunk or eaten. Nothing happens while a menu takes
+the input, or while the player is dead, paralysed, thrown down, sitting or
+held by a paired animation. TODO(unverified): the hand a hotkey picks, the
+second press for a shout or a spell (player reports say a spell goes to the
+other hand too), the order of the list, and the count.
 
 ## Book menu
 
@@ -370,8 +481,11 @@ sub-page first).
   file. Installed content, settings,
   controls and help are greyed out, and there is no main menu yet.
 
-The names come from SkyUI's open AS2 (`src/PauseMenu`) and from what the
-movie asks for at run time. TODO(unverified): the order of the quest list
+Sources: the compiled ActionScript of the game's `quest_journal.swf`, read
+for how the movie behaves and what it expects of the engine (no listing of
+it is kept); SkyUI's open AS2 (`src/PauseMenu`) for the same menu; and what
+the running movie asks for. At most 1000 quests are listed (running ones
+first): the movie's work grows with the square of the list. TODO(unverified): the order of the quest list
 (by type, then name), whether a quicksave closes the menu, and the wording
 of a save's line.
 
@@ -383,7 +497,8 @@ written, as in dialogue.
 
 An open message box takes the keys it knows and the mouse, then the
 journal, the level-up menu, the skills menu, the training menu, an open book
-(the keys only), the lockpicking menu, the crafting menu, an open item menu,
+(the keys only), the lockpicking menu, the crafting menu, an open item menu
+(the favourites menu is one),
 the tween menu, then the dialogue menu. Other keys are dropped, and movement and look
 input are reset.
 
@@ -432,8 +547,9 @@ A key without a translation shows as the key, as in the original.
 lacks, and their scripts can run away. Better MessageBox Controls'
 message box, once used, starts a `setInterval` callback that allocated
 gigabytes within one frame (in the review of #113 it hit a 4 GB
-`ulimit -v` in under a second). Ruffle stops a script only by wall-clock
-time, and looks at the clock only every 2000 AVM1 actions (10 000 AVM2).
+`ulimit -v` in under a second). Ruffle by itself stops a script only by
+wall-clock time, and looks at the clock only every 2000 AVM1 actions
+(10 000 AVM2).
 Between two looks a loop can allocate without bound: a string doubled in
 a loop reaches a gigabyte in about 150 actions. And a clock limit also
 trips on a system hitch, swapping a menu that works.
@@ -441,21 +557,18 @@ trips on a system hitch, swapping a menu that works.
 **How a mod's menu is held.** Our Ruffle carries one patch,
 `Player::set_script_guard`: a check the player runs before every AVM1
 action and AVM2 instruction. When it says stop, the running script stops
-as at a timeout, and the player runs no more of the movie's AVM1. A mod's
-menu gets a check that enforces its `ScriptBudget` for each call into the
-player (an update, an invoke, a key). Scripts the game did not call run as
+as at a timeout, and the player runs no more of the movie's AVM1. Every
+menu, a mod's and the base game's, gets a check that enforces its
+[`ScriptBudget`](#script-limits) for each call into the player (an update,
+an invoke, a key). Scripts the game did not call run as
 calls of their own, with the budget whole: the callbacks of loads that
 finish between frames (`MovieClipLoader.onLoadInit`, `LoadVars.onData`,
 `XML.onLoad`) and `Stage.onResize` when the window is resized.
 
-| Limit | Mods' menus | Most the base game's menus take |
-|---|---|---|
-| Script actions in one call | 10 000 000 | 292 379 (container and barter, 400 items) |
-| Heap growth in one call | 256 MiB | 16.6 MiB (the same) |
-
 The base game's figures come from running every base game movie as if a
 mod's, used as the game uses it (`tests/it/modded_menus.rs`), and none of them
-is stopped. Each limit is at least ten times the largest figure. Per menu:
+is stopped. Per menu, at these sizes (the longest favourites list is under
+[Script limits](#script-limits)):
 
 | Menu | Actions | Heap |
 |---|---|---|
@@ -467,11 +580,8 @@ is stopped. Each limit is at least ten times the largest figure. Per menu:
 | `lockpickingmenu.swf` | 7 493 | 0.85 MiB |
 | `craftingmenu.swf` (each bench, 200 recipes) | 66 811 | 3.14 MiB |
 | `bookmenu.swf` | 5 582 | 0.56 MiB |
+| `quest_journal.swf` (50 quests) | 151 185 | 20.83 MiB |
 
-- **Counted, not timed.** Actions are counted, so a hitch or a slow machine
-  does not stop a script; the budget is the same in every build. A mod's
-  scripts still have a wall-clock limit, at 5 s: it catches only native
-  code that runs no actions.
 - **The heap.** `sky_ui::CountingAlloc`, the viewer's global allocator,
   is the system allocator with a count per thread of bytes allocated less
   bytes freed. A menu's scripts run on the thread that calls into its
@@ -490,18 +600,17 @@ is stopped. Each limit is at least ten times the largest figure. Per menu:
   base game's`.
 - **At load** the same: a mod's menu that fails to load, or runs past its
   budget while loading, is not used.
-- The base game's menus run without the check, as before: a 50 ms
-  wall-clock limit (warned about once, nothing to fall back to). A mod's
-  menu whose base game's movie does not load either is warned about once
-  too, and left stopped.
+- A movie that is stopped with nothing to swap to (the base game's own,
+  or a mod's whose base game's movie does not load) is
+  [left](#a-menu-whose-script-was-stopped).
 
 Measured on the base game's message box with a runaway added before its
 own code (a click starts an interval that keeps 30 KB a step): the click
 is answered, the runaway is stopped at the cap about 100 ms later, and
 the base game's box shows the queued message and answers it. The heap
-peaked at 256 MiB, the cap, against gigabytes without the budget. Run
-as a mod's, the HUD's update costs about 520 µs a frame against 500 µs
-as the base game's (the check before every action).
+peaked at 256 MiB, the cap, against gigabytes without the budget. The
+check before every action cost the HUD's update about 20 µs a frame (520
+against 500, measured when only mods' menus had it).
 
 What the budget does not cover:
 
@@ -521,6 +630,53 @@ What the budget does not cover:
   pinned nightly (MIT OR Apache-2.0, as Ruffle), tagged
   `skyforge-script-guard-1`. It is small and could go
   upstream.
+
+### Script limits
+
+One call into a menu may spend:
+
+| Limit | Mods' menus | The base game's | Most the base game's menus take |
+|---|---|---|---|
+| Script actions | 10 000 000 | 50 000 000 | 13 810 970 (journal, 1000 quests) |
+| Heap growth | 256 MiB | 1 GiB | 129 MiB (the same) |
+| Wall clock | 5 s | 5 s | under 1 s |
+
+- **Counted, not timed.** Actions and bytes are counted, so a slow or busy
+  machine does not stop a script, and the figures are the same in every
+  build. (A 50 ms wall-clock limit on the base game's movies used to stop
+  honest scripts, and a stopped movie stays broken.)
+- **The wall clock** is only for actions that are each slow (a native call
+  on a huge array). It is read every 1024 actions and when the call returns,
+  so a call of few slow actions is stopped too, though only once it is over.
+  A call that runs no script action is not stopped. Ruffle's own clock limit
+  is off.
+- **A runaway** costs a hitch: an empty loop runs the base game's 50 000 000
+  actions in about 0.9 s here (dev profile), a mod's 10 000 000 in 0.3 s.
+- The journal and the favourites menu are by far the heaviest at their
+  longest (the item menus with 400 items take 292 379 actions and 16.6 MiB).
+  The favourites (1024 entries: 4 940 767 actions, 114 MiB) are about a tenth
+  of the base game's limits and half a mod's. The journal at 1000 quests is
+  over a quarter of the base game's actions and past a mod's, so a mod's
+  journal listing that many would be swapped for the base game's.
+
+### A menu whose script was stopped
+
+A movie that was stopped answers nothing, so its menu is not left up (it
+would keep the input, and most of them stop the world):
+
+- the menu is closed, and the game is told as if the player had left it
+  (a message box is answered with its last button, the one that declines in
+  the game's own questions; the queued messages still show);
+- the base game's movie is loaded afresh, so the menu opens again. A movie
+  that was stopped while not up (the HUD, a movie stopped as it loaded) is
+  loaded afresh only once, so that one that always runs away does not cost a
+  load every frame. Where there is no base game movie to load, the menu stays
+  stopped;
+- a message waiting to be shown brings one more load of the box. When that
+  movie is stopped as it loads too, or there is none, the waiting messages are
+  answered with their last button, unseen, so that no script waits for good;
+- a book whose page movie is stopped is left;
+- the log says why.
 
 `UiAssets::is_modded` compares a menu with the base game's once per path
 and keeps the answer: the files are fixed for the session.
@@ -556,9 +712,8 @@ itself.
   `$DaedricFont`, which `book.swf` itself never does. So every alias a movie
   does not import is given to the player as a font under that name, which a
   text run falls back to (#150).
-- **Script limits.** The base game's scripts may run 50 ms at a time
-  before the player stops them, in the tests of the real menus too. A mod's scripts run under a budget instead
-  ([Modded menus](#modded-menus)).
+- **Script limits.** Every movie runs under a budget of actions and heap
+  ([Script limits](#script-limits)).
 - **Drawing.** Ruffle uses the same wgpu version as the renderer and shares
   its device. Each menu is drawn into its own texture and blended over the
   frame with premultiplied alpha.
@@ -573,8 +728,8 @@ script-guard commit, from a fork ([Modded menus](#modded-menus)).
 ## Not done
 
 - In the journal: the stats page, settings, controls and help (#284).
-- The other menus: favourites (#285), the map
-  (#286), sleeping and waiting (#287), the main menu, loading screens and the
+- The other menus: the map
+  menu and fast travel (#286), sleeping and waiting (#287), the main menu, loading screens and the
   character menu (#288).
 - In the crafting menu: the 3D item preview (`ShowItem3D`,
   `StartMouseRotation`), the smithing and constructible confirmations.
@@ -589,15 +744,15 @@ script-guard commit, from a fork ([Modded menus](#modded-menus)).
 
 ## Tests
 
-One file at a time, or the whole binary with `--test-threads 4`: the real
-menus run at the 50 ms script limit (the journal at 1 s), which a loaded
-machine can overrun.
+One file at a time or the whole binary. Two tests assert timings (a long
+book's layout, the frame time) and can fail on a very loaded machine.
 
 ```sh
-cargo test -p sky-ui --test it -- --ignored --nocapture --test-threads 4
+cargo test -p sky-ui --test it -- --ignored --nocapture
 cargo test -p sky-ui --test it real_data:: -- --ignored --nocapture
 cargo test -p sky-ui --test it books:: -- --ignored --nocapture
 cargo test -p sky-ui --test it crafting_menu:: -- --ignored --nocapture
+cargo test -p sky-ui --test it favorites_menu:: -- --ignored --nocapture
 cargo test -p sky-ui --test it magic_menu:: -- --ignored --nocapture
 cargo test -p sky-ui --test it modded_menus:: -- --ignored --nocapture
 cargo test -p sky-ui --test it menu_clicks:: -- --ignored --nocapture

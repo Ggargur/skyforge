@@ -41,6 +41,7 @@ fn entry(id: u64, name: &str, section: MagicSection, card: MagicCard) -> MagicEn
         name: name.into(),
         section,
         mark: EquipMark::None,
+        favorite: false,
         description: format!("What {name} does."),
         card,
     }

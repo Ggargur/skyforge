@@ -22,11 +22,12 @@ use winit::keyboard::KeyCode;
 /// Where the file is in the data.
 pub const CONTROLMAP_PATH: &str = "interface/controls/pc/controlmap.txt";
 
-/// The input contexts read here, by their place in the file (the order of
-/// CommonLibSSE's `UserEvents::INPUT_CONTEXT_ID`).
+/// The input contexts read here, by their place in the file (the file's own
+/// comments name them in order).
 pub const GAMEPLAY: usize = 0;
 pub const MENU_MODE: usize = 1;
 pub const ITEM_MENU: usize = 3;
+pub const FAVORITES_MENU: usize = 6;
 pub const BOOK: usize = 10;
 pub const LOCKPICKING: usize = 15;
 
@@ -364,6 +365,12 @@ const DEFAULT_ITEM_MENU: &[Default_] = &[
     ("XButton", &[0x13], &[]),
     ("YButton", &[0x21], &[]),
 ];
+const DEFAULT_FAVORITES_MENU: &[Default_] = &[
+    ("Up", &[0x11], &[]),
+    ("Down", &[0x1f], &[]),
+    ("Accept", &[0x12], &[]),
+    ("Cancel", &[0x10, 0x0f, 0x01], &[]),
+];
 const DEFAULT_BOOK: &[Default_] = &[
     ("PrevPage", &[0xcb, 0x1e], &[MOUSE_LEFT, WHEEL_DOWN]),
     ("NextPage", &[0xcd, 0x20], &[MOUSE_RIGHT, WHEEL_UP]),
@@ -385,6 +392,7 @@ impl Default for ControlMap {
             (GAMEPLAY, DEFAULT_GAMEPLAY),
             (MENU_MODE, DEFAULT_MENU),
             (ITEM_MENU, DEFAULT_ITEM_MENU),
+            (FAVORITES_MENU, DEFAULT_FAVORITES_MENU),
             (BOOK, DEFAULT_BOOK),
             (LOCKPICKING, DEFAULT_LOCKPICKING),
         ] {

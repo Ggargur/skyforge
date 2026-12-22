@@ -277,7 +277,16 @@ fn item_natives_fill_count_move_and_tell_the_container() {
     );
     assert!(matches!(n, Value::Int(25)), "filled on asking: {n:?}");
     traces(&mut rt);
-    let swords = rt.item_count(iid(ROOM_CHEST), iid(SWORD));
+    assert!(!rt.is_filled(iid(ROOM_CHEST)), "a read moves nothing in");
+    let Value::Int(swords) = call(
+        &mut rt,
+        chest(),
+        "GetItemCount",
+        vec![val(iid(SWORD), "Form")],
+    ) else {
+        panic!("no count");
+    };
+    let swords = swords as u32;
     call(
         &mut rt,
         chest(),
@@ -331,6 +340,18 @@ fn item_natives_fill_count_move_and_tell_the_container() {
     );
     assert!(rt.inventory(player).equipped.contains(&iid(CUIRASS)));
     assert_eq!(rt.take_equip_requests(), [(player, iid(CUIRASS), true)]);
+    // `WornHasKeyword` and `WornApparelHasKeywordCount` lend the worn set
+    // out of the inventory, and put it back.
+    let worn_before = rt.inventory(player).equipped;
+    for function in [682, 722] {
+        let mut ctda = [0u8; 32];
+        ctda[8..10].copy_from_slice(&u16::to_le_bytes(function));
+        ctda[12..16].copy_from_slice(&1u32.to_le_bytes());
+        let c = sky_records::condition::Condition::decode(&ctda).expect("ctda");
+        let c = sky_conditions::Cond::resolve(&c, |_| Some(iid(COIN)));
+        assert!(rt.conditions_pass(player, &[c]), "function {function}");
+        assert_eq!(rt.inventory(player).equipped, worn_before);
+    }
     let worn = call(
         &mut rt,
         me(),
@@ -455,4 +476,79 @@ fn the_events_a_menu_raises_run_while_it_is_up() {
     rt.add_item(iid(ROOM_CHEST), iid(SWORD), 3);
     rt.run_ops(1_000_000);
     assert_eq!(traces(&mut rt), ["added 3"]);
+}
+
+/// A favourite ends with the last of what it marks; the rest of a stack
+/// keeps it, and another holder's items are no business of the player's.
+#[test]
+fn a_favourite_is_forgotten_with_the_last_of_its_item() {
+    let (mut rt, _) = booted();
+    let player = rt.player();
+    let chest = iid(ROOM_CHEST);
+    rt.add_item(player, iid(POTION), 2);
+    rt.add_item(player, iid(SWORD), 1);
+    rt.add_item(chest, iid(POTION), 1);
+    assert!(rt.toggle_favorite(iid(POTION)));
+    assert!(rt.toggle_favorite(iid(SWORD)));
+    assert!(rt.assign_hotkey(iid(POTION), 0));
+    assert_eq!(rt.remove_item(chest, iid(POTION), 1), 1);
+    assert_eq!(rt.remove_item(player, iid(POTION), 1), 1);
+    assert_eq!(rt.hotkey_form(0), Some(iid(POTION)), "one is left");
+    // Stored (or sold) away: the mark and the key go.
+    assert_eq!(rt.transfer(player, chest, iid(POTION), 1), 1);
+    assert!(!rt.is_favorite(iid(POTION)));
+    assert_eq!(rt.hotkey_form(0), None);
+    // Dropped, and picked up again: not a favourite any more.
+    let dropped = rt.drop_item(player, iid(SWORD), 1).expect("dropped");
+    assert!(!rt.is_favorite(iid(SWORD)));
+    assert!(rt.pick_up(dropped, player).is_some());
+    assert!(!rt.is_favorite(iid(SWORD)));
+}
+
+/// Keys: one favourite each, given again it is taken away, and a save's
+/// restore keeps them.
+#[test]
+fn hotkeys_move_and_clear_and_are_restored() {
+    let (mut rt, _) = booted();
+    let (a, b) = (iid(POTION), iid(SWORD));
+    assert!(!rt.assign_hotkey(a, 0), "not a favourite");
+    rt.toggle_favorite(a);
+    rt.toggle_favorite(b);
+    assert!(!rt.assign_hotkey(a, 8));
+    assert!(rt.assign_hotkey(a, 3));
+    assert!(rt.assign_hotkey(b, 3), "taken from the first");
+    assert_eq!(rt.hotkey_form(3), Some(b));
+    assert!(
+        rt.favorites()
+            .iter()
+            .any(|f| f.form == a && f.hotkey.is_none())
+    );
+    assert!(rt.assign_hotkey(b, 3), "again: taken away");
+    assert_eq!(rt.hotkey_form(3), None);
+    assert!(rt.assign_hotkey(b, 7));
+    let snap = rt.snapshot();
+    rt.toggle_favorite(b);
+    rt.restore(&snap);
+    assert_eq!(rt.hotkey_form(7), Some(b));
+    assert!(rt.is_favorite(a));
+    // Unmarked: the key goes with it.
+    assert!(!rt.toggle_favorite(b));
+    assert_eq!(rt.hotkey_form(7), None);
+}
+
+/// `RemoveSpell` ends the spell's favourite with it.
+#[test]
+fn a_favourite_spell_is_forgotten_when_a_script_removes_it() {
+    let (mut rt, _) = booted();
+    let player = rt.player();
+    let spell = |rt: &mut Runtime, name| {
+        let arg = vec![val(iid(FLAMES), "Spell")];
+        call(rt, obj(player, "Actor"), name, arg)
+    };
+    assert!(matches!(spell(&mut rt, "AddSpell"), Value::Bool(true)));
+    assert!(rt.toggle_favorite(iid(FLAMES)));
+    assert!(rt.assign_hotkey(iid(FLAMES), 0));
+    assert!(matches!(spell(&mut rt, "RemoveSpell"), Value::Bool(true)));
+    assert!(!rt.is_favorite(iid(FLAMES)));
+    assert_eq!(rt.hotkey_form(0), None);
 }

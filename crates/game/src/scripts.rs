@@ -912,6 +912,7 @@ impl ScriptHost {
         }
         self.stats.cells_loaded += 1;
         let mut ids = Vec::with_capacity(refs.len());
+        let mut drawn = Vec::new();
         for r in refs {
             let id = r.id;
             // A visitor stays where it visits.
@@ -935,10 +936,16 @@ impl ScriptHost {
             if self.table.hold_actors && r.draw.as_ref().is_some_and(|d| is_actor_draw(id, d)) {
                 self.table.held.insert(id, Duration::ZERO);
             }
+            drawn.extend(r.level.map(|level| (id, level)));
             self.table.entries.insert(id, Entry::new(cell, r));
             ids.push(id);
         }
         if let Some(rt) = self.runtime.as_ref() {
+            // At once, not when the reference's job comes: the AI reads
+            // the actors of a cell as soon as it is in.
+            for (id, level) in drawn {
+                rt.actor_drawn_at(id, level);
+            }
             // Shown at once as the runtime says; the events follow.
             for &id in &ids {
                 if self.table.entries.get(&id).is_some_and(Entry::visual) {
@@ -1726,6 +1733,7 @@ mod tests {
             base: None,
             teleport: None,
             door: false,
+            level: None,
         }
     }
 

@@ -36,9 +36,7 @@ second time. Add it only for timings you want to quote, with
 `--test-threads 1`.
 
 Running the whole workspace's ignored tests at once uses a lot of memory. Run
-one crate at a time. The menus of `sky-ui` run at the game's 50 ms script
-limit, which a loaded machine can overrun: run that crate's whole binary with
-`--test-threads 4`.
+one crate at a time.
 
 ## Where tests go
 
@@ -134,5 +132,12 @@ Pull requests that could change frame cost report these numbers.
 
 ## CI
 
-`.github/workflows/ci.yml` runs format, clippy and the synthetic tests on
-Ubuntu and Windows for every pull request and every push to `main`.
+`.github/workflows/ci.yml` runs format and clippy in one job and the synthetic
+tests in another:
+
+- a pull request runs them on Ubuntu;
+- every commit of `main` runs them on Ubuntu and Windows, so a break on Windows
+  shows after the merge, and is fixed next.
+
+To try a branch on Windows before it is merged, start the workflow by hand:
+`gh workflow run CI --ref <branch>`.

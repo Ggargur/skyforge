@@ -1452,6 +1452,9 @@ pub struct ActorInstance {
     pub reference: GlobalFormId,
     pub base: GlobalFormId,
     pub appearance: Arc<Appearance>,
+    /// The level `appearance` was picked at ([`World::look_level`] at the
+    /// assembly).
+    pub level: u16,
     pub transform: crate::scene::Transform,
     pub flags: crate::scene::RefFlags,
     /// `XRGD`: the pose a corpse placed dead lies in (empty: none).
@@ -1845,7 +1848,9 @@ impl ActorRecords for World<'_> {
     }
 
     fn pick_level(&self, seed: u64) -> u16 {
-        self.reference_level(GlobalFormId(seed))
+        // A look: reading who an actor is decides nothing (see
+        // [`crate::leveling`]).
+        self.look_level(GlobalFormId(seed))
     }
 }
 

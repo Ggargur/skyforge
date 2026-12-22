@@ -6,9 +6,10 @@ use std::time::Duration;
 
 use ruffle_render::backend::ViewportDimensions;
 use ruffle_render::backend::null::NullRenderer;
+use sky_ui::journal_menu::{MAX_QUESTS, MAX_SAVE_ROWS};
 use sky_ui::{
     JournalData, JournalEvent, JournalMenu, JournalObjective, JournalPage, JournalQuest, Menu,
-    SaveRow, UiAssets, UiKey, Value,
+    SaveRow, ScriptBudget, UiAssets, UiKey, Value,
 };
 use sky_vfs::Vfs;
 
@@ -334,4 +335,46 @@ fn a_long_name_leaves_the_others_at_their_size() {
     assert_ne!(long.1, first.1, "the long name is shrunk");
     tap(&mut m, UiKey::Up);
     assert_eq!(selected(&mut m), first);
+}
+
+/// The longest lists the journal takes run within the budget of the base
+/// game's scripts, with room to spare.
+#[test]
+#[ignore = "needs SKYRIM_DATA"]
+fn the_longest_lists_stay_well_under_the_script_budget() {
+    let quests = (1..=MAX_QUESTS as u64)
+        .map(|id| JournalQuest {
+            id,
+            name: format!("Quest {id}"),
+            description: "Something to do.".into(),
+            objectives: vec![objective(id, "Do it", false)],
+            ..Default::default()
+        })
+        .collect();
+    let data = JournalData {
+        quests,
+        ..Default::default()
+    };
+    let mut m = open(JournalPage::Quests, data.clone());
+    let quests_peak = m.menu().script_peaks();
+    assert_eq!(m.menu().stopped(), None);
+    let mut s = open(JournalPage::System, data);
+    tap(&mut s, UiKey::Down);
+    tap(&mut s, UiKey::Down);
+    tap(&mut s, UiKey::Enter);
+    let rows: Vec<_> = (0..MAX_SAVE_ROWS)
+        .map(|n| SaveRow {
+            text: format!("save {n}"),
+            ..Default::default()
+        })
+        .collect();
+    s.set_saves(&rows);
+    settle(&mut s);
+    tap(&mut m, UiKey::Down);
+    assert_eq!(s.menu().stopped(), None);
+    for peaks in [quests_peak, s.menu().script_peaks()] {
+        eprintln!("journal, the longest lists: {peaks:?}");
+        assert!(peaks.actions * 3 < ScriptBudget::GAME.actions, "{peaks:?}");
+        assert!(peaks.heap * 4 < ScriptBudget::GAME.heap as i64, "{peaks:?}");
+    }
 }

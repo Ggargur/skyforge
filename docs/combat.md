@@ -188,6 +188,31 @@ counts against what comes from the front. A bash staggers, reaches
 `fCombatBashReach` (141 units), is not blocked and lands on its clip's
 `HitFrame` (or 0.3 s in), at a speed the weapon's does not change.
 
+An NPC's swing follows the player's rules (#305):
+
+- An attack or bash its graph has the event for and does not take is no swing:
+  no hit, and its stamina is given back. After two such in a row the next ones
+  run on time-outs until the graph takes one again (ours: some creature graphs
+  stay in a state that hears no attack after a stagger, and the humans' after
+  a swing into a power attack's outro).
+- One no graph plays (a creature whose graph has none of its race's attacks,
+  or one refused as above) is timed out: it hits after 1.5 s and ends after
+  3.0 s at the weapon's speed. Without a graph: 0.4 s and 1.0 s.
+  TODO(unverified): all these times.
+- The graph picks the stance a stagger or a shout ends in by `bAttached` (the
+  weapon in the hand) and `currentDefaultState` (10 weapon, 11 magic; NPCs
+  are only ever told 10, their hand types not covering spells and torches). The
+  equip clears `bAttached` and the engine sets it, so a drawn actor's graph is
+  told both until it puts the weapon away. Without it the graph went back to
+  the unarmed standing state, which takes no `attackStart`. TODO(unverified):
+  when the engine sets them.
+- An equip the graph does not take (getting up from a ragdoll or a seat) is
+  asked again, and its time starts once the actor is up.
+- A shout broken off (its foe gone) ends with `shoutStop`: a graph left
+  inhaling takes no attack.
+
+Creatures' swings that still play no clip are in #315.
+
 ### The player's swing
 
 `sky_game::combat::swing` holds it.

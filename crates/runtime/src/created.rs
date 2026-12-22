@@ -82,6 +82,9 @@ impl State {
         self.forms.inventory_filters.retain(|k, _| k.0 != h);
         let a = &mut self.actors;
         a.states.remove(&id);
+        a.looked_states.remove(&id);
+        a.looked_values.remove(&id);
+        a.traits.remove(&id);
         a.reactions.remove(&id);
         for r in a.reactions.values_mut() {
             r.remove(&id);

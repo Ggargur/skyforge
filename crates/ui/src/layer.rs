@@ -11,7 +11,8 @@
 //! checked before every action). When the mod's movie fails to load or
 //! one of its scripts runs past the budget, the base game's movie takes
 //! its place, with a warning. [`UiOptions::modded_menus`] off, the base
-//! game's movies always run.
+//! game's movies always run. They run under a larger budget: one of their
+//! menus stopped is left (the game is told) and its movie loaded afresh.
 
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -41,6 +42,7 @@ const INVENTORY: &str = "interface/inventorymenu.swf";
 const CONTAINER: &str = "interface/containermenu.swf";
 const BARTER: &str = "interface/bartermenu.swf";
 const MAGIC: &str = "interface/magicmenu.swf";
+const FAVORITES: &str = "interface/favoritesmenu.swf";
 const LOCKPICKING: &str = "interface/lockpickingmenu.swf";
 const BOOK_BAR: &str = "interface/bookmenu.swf";
 const BOOK_PAGES: &str = "interface/book.swf";
@@ -53,11 +55,12 @@ const JOURNAL: &str = crate::journal_menu::PATH;
 /// The HUD's mode under the crafting menu ([`Hud::set_mode`]).
 pub const HUD_CRAFTING_MODE: &str = "InventoryMode";
 /// The item menus, in the order they are looked at.
-const ITEM_MENUS: [ItemMenuKind; 4] = [
+const ITEM_MENUS: [ItemMenuKind; 5] = [
     ItemMenuKind::Inventory,
     ItemMenuKind::Container,
     ItemMenuKind::Barter,
     ItemMenuKind::Magic,
+    ItemMenuKind::Favorites,
 ];
 
 /// Wall time spent in the UI per frame (advance and render, CPU side,
@@ -100,8 +103,8 @@ pub struct MenuStatus {
     /// `interface/hudmenu.swf`, …
     pub path: &'static str,
     pub origin: MenuOrigin,
-    /// The most one call took, for a mod's menu (run under a budget).
-    pub peaks: Option<ScriptPeaks>,
+    /// The most one call took.
+    pub peaks: ScriptPeaks,
     /// Why its scripts were stopped, if they were.
     pub stopped: Option<ScriptStop>,
 }
@@ -109,6 +112,19 @@ pub struct MenuStatus {
 /// A menu's wrapper, as far as swapping its movie goes.
 trait Swap {
     fn menu(&self) -> &Menu;
+    /// Whether the menu is up.
+    fn is_up(&self) -> bool {
+        false
+    }
+    /// Leaves the menu without the movie (its scripts were stopped),
+    /// telling the game what leaving it by hand would.
+    fn give_up(&mut self) {}
+    /// Whether it has something yet to show, which needs a working movie.
+    fn waiting(&self) -> bool {
+        false
+    }
+    /// Answers what waits, when there is no movie to show it on.
+    fn refuse_waiting(&mut self) {}
     /// Runs on `menu` instead, showing again what was shown.
     fn swap(&mut self, menu: Menu);
 }
@@ -130,6 +146,12 @@ impl Swap for CraftingMenu {
     fn menu(&self) -> &Menu {
         CraftingMenu::menu(self)
     }
+    fn is_up(&self) -> bool {
+        self.is_open()
+    }
+    fn give_up(&mut self) {
+        self.close();
+    }
     fn swap(&mut self, menu: Menu) {
         self.replace_menu(menu);
     }
@@ -138,6 +160,18 @@ impl Swap for CraftingMenu {
 impl Swap for MessageBox {
     fn menu(&self) -> &Menu {
         MessageBox::menu(self)
+    }
+    fn is_up(&self) -> bool {
+        self.is_open()
+    }
+    fn give_up(&mut self) {
+        self.dismiss();
+    }
+    fn waiting(&self) -> bool {
+        self.has_queued()
+    }
+    fn refuse_waiting(&mut self) {
+        self.decline_queued();
     }
     fn swap(&mut self, menu: Menu) {
         self.replace_menu(menu);
@@ -148,6 +182,12 @@ impl Swap for DialogueMenu {
     fn menu(&self) -> &Menu {
         DialogueMenu::menu(self)
     }
+    fn is_up(&self) -> bool {
+        self.is_open()
+    }
+    fn give_up(&mut self) {
+        self.abandon();
+    }
     fn swap(&mut self, menu: Menu) {
         self.replace_menu(menu);
     }
@@ -156,6 +196,12 @@ impl Swap for DialogueMenu {
 impl Swap for ItemMenu {
     fn menu(&self) -> &Menu {
         ItemMenu::menu(self)
+    }
+    fn is_up(&self) -> bool {
+        self.is_open()
+    }
+    fn give_up(&mut self) {
+        self.take_down();
     }
     fn swap(&mut self, menu: Menu) {
         self.replace_menu(menu);
@@ -166,6 +212,12 @@ impl Swap for LockpickingMenu {
     fn menu(&self) -> &Menu {
         LockpickingMenu::menu(self)
     }
+    fn is_up(&self) -> bool {
+        self.is_open()
+    }
+    fn give_up(&mut self) {
+        self.abandon();
+    }
     fn swap(&mut self, menu: Menu) {
         self.replace_menu(menu);
     }
@@ -174,6 +226,12 @@ impl Swap for LockpickingMenu {
 impl Swap for StatsMenu {
     fn menu(&self) -> &Menu {
         StatsMenu::menu(self)
+    }
+    fn is_up(&self) -> bool {
+        self.is_open()
+    }
+    fn give_up(&mut self) {
+        self.close();
     }
     fn swap(&mut self, menu: Menu) {
         self.replace_menu(menu);
@@ -184,6 +242,12 @@ impl Swap for LevelUpMenu {
     fn menu(&self) -> &Menu {
         LevelUpMenu::menu(self)
     }
+    fn is_up(&self) -> bool {
+        self.is_open()
+    }
+    fn give_up(&mut self) {
+        self.close();
+    }
     fn swap(&mut self, menu: Menu) {
         self.replace_menu(menu);
     }
@@ -192,6 +256,12 @@ impl Swap for LevelUpMenu {
 impl Swap for TrainingMenu {
     fn menu(&self) -> &Menu {
         TrainingMenu::menu(self)
+    }
+    fn is_up(&self) -> bool {
+        self.is_open()
+    }
+    fn give_up(&mut self) {
+        self.close();
     }
     fn swap(&mut self, menu: Menu) {
         self.replace_menu(menu);
@@ -202,6 +272,12 @@ impl Swap for TweenMenu {
     fn menu(&self) -> &Menu {
         TweenMenu::menu(self)
     }
+    fn is_up(&self) -> bool {
+        self.is_open()
+    }
+    fn give_up(&mut self) {
+        self.close();
+    }
     fn swap(&mut self, menu: Menu) {
         self.replace_menu(menu);
     }
@@ -211,6 +287,12 @@ impl Swap for BookMenu {
     fn menu(&self) -> &Menu {
         BookMenu::menu(self)
     }
+    fn is_up(&self) -> bool {
+        self.is_open()
+    }
+    fn give_up(&mut self) {
+        self.abandon();
+    }
     fn swap(&mut self, menu: Menu) {
         self.replace_menu(menu);
     }
@@ -219,6 +301,12 @@ impl Swap for BookMenu {
 impl Swap for JournalMenu {
     fn menu(&self) -> &Menu {
         JournalMenu::menu(self)
+    }
+    fn is_up(&self) -> bool {
+        self.is_open()
+    }
+    fn give_up(&mut self) {
+        self.close();
     }
     fn swap(&mut self, menu: Menu) {
         self.replace_menu(menu);
@@ -241,6 +329,8 @@ struct Slot<T> {
     origin: MenuOrigin,
     /// Its script was stopped and that was dealt with (warned once).
     warned: bool,
+    /// Its movie was loaded afresh after its script was stopped.
+    reloaded: bool,
 }
 
 /// A menu that takes the mouse.
@@ -269,6 +359,7 @@ pub struct UiLayer {
     container: Option<Slot<ItemMenu>>,
     barter: Option<Slot<ItemMenu>>,
     magic: Option<Slot<ItemMenu>>,
+    favorites: Option<Slot<ItemMenu>>,
     lockpicking: Option<Slot<LockpickingMenu>>,
     book: Option<Slot<BookMenu>>,
     crafting: Option<Slot<CraftingMenu>>,
@@ -311,6 +402,7 @@ impl UiLayer {
             container: None,
             barter: None,
             magic: None,
+            favorites: None,
             lockpicking: None,
             book: None,
             crafting: None,
@@ -329,36 +421,42 @@ impl UiLayer {
             texture,
             origin,
             warned: false,
+            reloaded: false,
         });
         layer.message = layer.open(MESSAGE_BOX).map(|(menu, texture, origin)| Slot {
             item: MessageBox::new(menu),
             texture,
             origin,
             warned: false,
+            reloaded: false,
         });
         layer.dialogue = layer.open(DIALOGUE).map(|(menu, texture, origin)| Slot {
             item: DialogueMenu::new(menu),
             texture,
             origin,
             warned: false,
+            reloaded: false,
         });
         for (path, kind) in [
             (INVENTORY, ItemMenuKind::Inventory),
             (CONTAINER, ItemMenuKind::Container),
             (BARTER, ItemMenuKind::Barter),
             (MAGIC, ItemMenuKind::Magic),
+            (FAVORITES, ItemMenuKind::Favorites),
         ] {
             let slot = layer.open(path).map(|(menu, texture, origin)| Slot {
                 item: ItemMenu::new(menu, kind),
                 texture,
                 origin,
                 warned: false,
+                reloaded: false,
             });
             match kind {
                 ItemMenuKind::Inventory => layer.inventory = slot,
                 ItemMenuKind::Container => layer.container = slot,
                 ItemMenuKind::Barter => layer.barter = slot,
                 ItemMenuKind::Magic => layer.magic = slot,
+                ItemMenuKind::Favorites => layer.favorites = slot,
             }
         }
         layer.lockpicking = layer.open(LOCKPICKING).map(|(menu, texture, origin)| Slot {
@@ -366,42 +464,49 @@ impl UiLayer {
             texture,
             origin,
             warned: false,
+            reloaded: false,
         });
         layer.book = layer.open(BOOK_BAR).map(|(menu, texture, origin)| Slot {
             item: BookMenu::new(menu),
             texture,
             origin,
             warned: false,
+            reloaded: false,
         });
         layer.crafting = layer.open(CRAFTING).map(|(menu, texture, origin)| Slot {
             item: CraftingMenu::new(menu),
             texture,
             origin,
             warned: false,
+            reloaded: false,
         });
         layer.stats = layer.open(STATS).map(|(menu, texture, origin)| Slot {
             item: StatsMenu::new(menu),
             texture,
             origin,
             warned: false,
+            reloaded: false,
         });
         layer.level_up = layer.open(LEVEL_UP).map(|(menu, texture, origin)| Slot {
             item: LevelUpMenu::new(menu),
             texture,
             origin,
             warned: false,
+            reloaded: false,
         });
         layer.training = layer.open(TRAINING).map(|(menu, texture, origin)| Slot {
             item: TrainingMenu::new(menu),
             texture,
             origin,
             warned: false,
+            reloaded: false,
         });
         layer.tween = layer.open(TWEEN).map(|(menu, texture, origin)| Slot {
             item: TweenMenu::new(menu),
             texture,
             origin,
             warned: false,
+            reloaded: false,
         });
         layer
     }
@@ -451,6 +556,7 @@ impl UiLayer {
             texture,
             origin,
             warned: false,
+            reloaded: false,
         });
         self.check_overruns();
         true
@@ -655,13 +761,15 @@ impl UiLayer {
         }
     }
 
-    /// The inventory, container, barter or magic menu, when it loaded.
+    /// The inventory, container, barter, magic or favourites menu, when it
+    /// loaded.
     pub fn item_menu(&mut self, kind: ItemMenuKind) -> Option<&mut ItemMenu> {
         match kind {
             ItemMenuKind::Inventory => self.inventory.as_mut(),
             ItemMenuKind::Container => self.container.as_mut(),
             ItemMenuKind::Barter => self.barter.as_mut(),
             ItemMenuKind::Magic => self.magic.as_mut(),
+            ItemMenuKind::Favorites => self.favorites.as_mut(),
         }
         .map(|s| &mut s.item)
     }
@@ -672,16 +780,23 @@ impl UiLayer {
             ItemMenuKind::Container => self.container.as_ref(),
             ItemMenuKind::Barter => self.barter.as_ref(),
             ItemMenuKind::Magic => self.magic.as_ref(),
+            ItemMenuKind::Favorites => self.favorites.as_ref(),
         }
     }
 
     /// The item menu that is open, if any.
     pub fn open_item_menu(&self) -> Option<ItemMenuKind> {
-        [&self.inventory, &self.container, &self.barter, &self.magic]
-            .into_iter()
-            .flatten()
-            .find(|s| s.item.is_open())
-            .map(|s| s.item.kind())
+        [
+            &self.inventory,
+            &self.container,
+            &self.barter,
+            &self.magic,
+            &self.favorites,
+        ]
+        .into_iter()
+        .flatten()
+        .find(|s| s.item.is_open())
+        .map(|s| s.item.kind())
     }
 
     /// What the player did in the item menus since the last take.
@@ -712,10 +827,11 @@ impl UiLayer {
     }
 
     /// Whether an open menu stops the world: the one place that says which
-    /// do. The set is CommonLibSSE's `kPausesGame` flag, menu by menu
-    /// (the flags noted in its `RE/*/*Menu.h`); the HUD, the dialogue menu
-    /// and the crafting menu do not carry it. A menu added here (the
-    /// map, sleep and wait, favourites: all flagged) is one more line.
+    /// do. The set comes from public accounts of the game, menu by menu
+    /// (docs/ui.md#pausing cites them): the item menus (the favourites menu
+    /// is one here), the book, lockpicking, message box, tween, skills,
+    /// level up, training and journal menus do; the dialogue and crafting menus do
+    /// not. A menu added here is one more line.
     pub fn pauses_game(&self) -> bool {
         self.message_open()
             || self.open_item_menu().is_some()
@@ -777,6 +893,8 @@ impl UiLayer {
             status(INVENTORY, &self.inventory),
             status(CONTAINER, &self.container),
             status(BARTER, &self.barter),
+            status(MAGIC, &self.magic),
+            status(FAVORITES, &self.favorites),
             status(LOCKPICKING, &self.lockpicking),
             status(CRAFTING, &self.crafting),
             status(BOOK_BAR, &self.book),
@@ -850,6 +968,14 @@ impl UiLayer {
         match self.hud() {
             Some(h) => h.skill_increased(text, level, start, end),
             None => eprintln!("notification: {text}"),
+        }
+    }
+
+    /// A map marker found ([`Hud::discovered`]).
+    pub fn discovered(&mut self, line: &str) {
+        match self.hud() {
+            Some(h) => h.discovered(line),
+            None => eprintln!("notification: {line}"),
         }
     }
 
@@ -1325,7 +1451,10 @@ impl UiLayer {
         }
         .ok_or_else(|| UiError::NotFound(path.to_string()))?;
         let (renderer, texture) = self.renderer(size)?;
-        let budget = (origin == MenuOrigin::Mod).then_some(self.options.mod_budget);
+        let budget = match origin {
+            MenuOrigin::Mod => self.options.mod_budget,
+            MenuOrigin::Base => ScriptBudget::GAME,
+        };
         let menu = Menu::with_budget(
             Arc::clone(&self.assets),
             path,
@@ -1373,11 +1502,22 @@ impl UiLayer {
         }
     }
 
-    /// A mod's menu whose script was stopped (it ran past its budget) is
-    /// swapped for the base game's: the player stopped the script
-    /// mid-way and runs no more of the movie's scripts. What it showed
-    /// shows again on the base game's movie.
+    /// A menu whose script was stopped (it ran past its budget) runs no
+    /// more of its movie's scripts: a mod's is swapped for the base game's,
+    /// which shows what it showed, and the base game's is left
+    /// ([`UiLayer::swap_if_stopped`]).
     fn check_overruns(&mut self) {
+        // The pages are a movie per book: a stopped one is not reloaded,
+        // the book is left.
+        if let Some((pages, _)) = &self.pages
+            && let Some(why) = pages.menu().stopped()
+        {
+            eprintln!("ui: a script in {BOOK_PAGES} {why}; stopped, leaving the book");
+            self.pages = None;
+            if let Some(b) = self.book.as_mut() {
+                b.item.abandon();
+            }
+        }
         let mut hud = self.hud.take();
         self.swap_if_stopped(&mut hud, HUD);
         self.hud = hud;
@@ -1392,12 +1532,14 @@ impl UiLayer {
             (CONTAINER, ItemMenuKind::Container),
             (BARTER, ItemMenuKind::Barter),
             (MAGIC, ItemMenuKind::Magic),
+            (FAVORITES, ItemMenuKind::Favorites),
         ] {
             let field = match kind {
                 ItemMenuKind::Inventory => &mut self.inventory,
                 ItemMenuKind::Container => &mut self.container,
                 ItemMenuKind::Barter => &mut self.barter,
                 ItemMenuKind::Magic => &mut self.magic,
+                ItemMenuKind::Favorites => &mut self.favorites,
             };
             let mut slot = field.take();
             self.swap_if_stopped(&mut slot, path);
@@ -1406,6 +1548,7 @@ impl UiLayer {
                 ItemMenuKind::Container => self.container = slot,
                 ItemMenuKind::Barter => self.barter = slot,
                 ItemMenuKind::Magic => self.magic = slot,
+                ItemMenuKind::Favorites => self.favorites = slot,
             }
         }
         let mut lockpicking = self.lockpicking.take();
@@ -1436,8 +1579,14 @@ impl UiLayer {
 
     /// [`UiLayer::check_overruns`] for one slot (taken out of the layer):
     /// a mod's movie whose script was stopped is swapped for the base
-    /// game's. The base game's own is only warned about, once, and so is
-    /// a mod's when the base game's does not load (nothing to swap to).
+    /// game's. When the base game's own is stopped (or there is nothing to
+    /// swap to), its menu is left, so that it does not hold the input or
+    /// the world, and the base game's movie is loaded afresh: once while
+    /// it is not up (the HUD, a movie stopped as it loaded), and each time
+    /// it is up, which only the player or a script brings about. Something
+    /// waiting to be shown gets one more load; when that movie is stopped
+    /// too, or there is none, it is answered unseen, so that nothing waits
+    /// for good and no movie is loaded every frame.
     fn swap_if_stopped<T: Swap>(&self, slot: &mut Option<Slot<T>>, path: &str) {
         let Some(s) = slot.as_mut() else {
             return;
@@ -1445,25 +1594,39 @@ impl UiLayer {
         let Some(why) = s.item.menu().stopped() else {
             return;
         };
-        if s.warned {
+        let up = s.item.is_up();
+        if s.warned && !up && !s.item.waiting() {
+            return;
+        }
+        if s.origin == MenuOrigin::Mod
+            && let Some((menu, texture, origin)) = self.open_base(path)
+        {
+            eprintln!("ui: a script in the mod's {path} {why}; stopped, using the base game's");
+            s.item.swap(menu);
+            s.texture = texture;
+            s.origin = origin;
+            s.warned = false;
             return;
         }
         s.warned = true;
-        if s.origin == MenuOrigin::Base {
-            eprintln!("ui: a script in {path} {why}; stopped");
-            return;
+        eprintln!(
+            "ui: a script in {path} {why}; stopped{}",
+            if up { ", leaving the menu" } else { "" }
+        );
+        s.item.give_up();
+        if s.origin == MenuOrigin::Base
+            && (up || !s.reloaded || s.item.waiting())
+            && let Some((menu, texture, _)) = self.open_base(path)
+        {
+            s.item.swap(menu);
+            s.texture = texture;
+            s.reloaded = true;
+            s.warned = false;
         }
-        match self.open_base(path) {
-            Some((menu, texture, origin)) => {
-                eprintln!("ui: a script in the mod's {path} {why}; stopped, using the base game's");
-                s.item.swap(menu);
-                s.texture = texture;
-                s.origin = origin;
-                s.warned = false;
-            }
-            None => eprintln!(
-                "ui: a script in the mod's {path} {why}; stopped, with nothing to swap to"
-            ),
+        // Still stopped, with nothing opened on it: no movie will show
+        // what waits.
+        if s.item.menu().stopped().is_some() && !s.item.is_up() {
+            s.item.refuse_waiting();
         }
     }
 
@@ -1628,6 +1791,7 @@ mod tests {
     const TEST_BUDGET: ScriptBudget = ScriptBudget {
         actions: 200_000,
         heap: 32 << 20,
+        time: crate::menu::SCRIPT_TIME,
     };
 
     fn layer(assets: Arc<UiAssets>, modded_menus: bool) -> UiLayer {
@@ -1777,8 +1941,8 @@ mod tests {
         let m = l.message_box().unwrap();
         assert_eq!(m.current().unwrap().text, "First");
         assert!(!m.menu().overran());
-        // Which runs as the base game's: without a budget.
-        assert_eq!(m.menu().script_peaks(), None);
+        // Which runs as the base game's, its scripts running.
+        assert!(m.menu().stopped().is_none());
     }
 
     /// Better MessageBox Controls' failure, rebuilt: the mod's box opens,
@@ -1811,6 +1975,79 @@ mod tests {
         assert!(t.elapsed() < Duration::from_secs(30), "{:?}", t.elapsed());
     }
 
+    /// A call under 1024 actions never reads the clock while it runs.
+    #[test]
+    fn a_mods_message_box_of_few_slow_actions_is_swapped() {
+        let mut init = Asm::default();
+        init.0.extend(crate::runaway::long_string().0);
+        crate::runaway::set_interval(&mut init, "slow", 1);
+        let mut code = Asm::default();
+        crate::runaway::define(&mut code, "slow", &crate::runaway::scan(30));
+        code.var("_root")
+            .push_str("MessageMenu")
+            .push_str("InitExtensions")
+            .function(&[], &init.0)
+            .push_int(1)
+            .op(INIT_OBJECT)
+            .op(SET_MEMBER);
+        let slow = movie(&code);
+        let a = assets(move |p| (p == MESSAGE_BOX).then(|| slow.clone()));
+        let budget = ScriptBudget {
+            time: Duration::from_millis(100),
+            ..TEST_BUDGET
+        };
+        let mut l = layer_with(a, true, budget);
+        assert_eq!(l.origins().1, Some(MenuOrigin::Mod));
+        l.message("First", &["Yes", "No"]);
+        l.update(Duration::from_millis(16), &HudState::default());
+        assert_eq!(l.origins().1, Some(MenuOrigin::Base));
+        assert_eq!(l.message_box().unwrap().current().unwrap().text, "First");
+        assert!(l.take_answers().is_empty());
+    }
+
+    #[test]
+    fn a_message_behind_one_answered_by_a_stopped_movie_is_still_shown() {
+        let mut script = crate::runaway::press_button();
+        script.0.extend(crate::runaway::spin().0);
+        let box_ = crate::runaway::message_box_with_interval(&script);
+        let base = move |p: &str| (p == MESSAGE_BOX).then(|| box_.clone());
+        let a = UiAssets::with_vanilla(base.clone(), base);
+        let mut l = layer(a, true);
+        l.message("First", &["Yes", "No"]);
+        l.message("Second", &["Yes", "No"]);
+        l.message("Third", &["Yes", "No"]);
+        // Twice over: the second stop finds the box already reloaded once.
+        for (answered, shown) in [("First", "Second"), ("Second", "Third")] {
+            l.update(Duration::from_millis(16), &HudState::default());
+            let answers = l.take_answers();
+            assert_eq!(answers.len(), 1, "{answers:?}");
+            assert_eq!(answers[0].request.text, answered);
+            assert_eq!(answers[0].button, 0);
+            assert_eq!(l.message_box().unwrap().current().unwrap().text, shown);
+        }
+    }
+
+    #[test]
+    fn a_book_whose_page_movie_is_stopped_is_left() {
+        // The page movie loads, then spins a second later.
+        let mut code = Asm::default();
+        crate::runaway::define(&mut code, "runaway", &crate::runaway::spin());
+        crate::runaway::set_interval(&mut code, "runaway", 1000);
+        let spin = movie(&code);
+        let base = move |p: &str| match p {
+            BOOK_PAGES => Some(spin.clone()),
+            BOOK_BAR => Some(empty_movie()),
+            _ => None,
+        };
+        let a = UiAssets::with_vanilla(base.clone(), base);
+        let mut l = layer(a, true);
+        l.open_book("Text", false, None);
+        assert!(l.book_open() && l.book_pages().is_some());
+        l.update(Duration::from_millis(1100), &HudState::default());
+        assert!(!l.book_open() && l.book_pages().is_none());
+        assert_eq!(l.take_book_events(), [crate::BookEvent::Close]);
+    }
+
     #[test]
     fn a_mods_menu_that_runs_away_while_loading_is_not_used() {
         let hud = crate::runaway::interval_movie(&crate::runaway::double());
@@ -1829,22 +2066,169 @@ mod tests {
             l.update(Duration::from_millis(16), &HudState::default());
         }
         assert_eq!(l.origins().0, Some(MenuOrigin::Mod));
-        let peaks = l.hud().unwrap().menu().script_peaks().unwrap();
+        let peaks = l.hud().unwrap().menu().script_peaks();
         assert!(peaks.actions > 10_000, "{peaks:?}");
     }
 
     #[test]
-    fn the_base_games_menu_is_not_swapped_when_its_script_is_stopped() {
-        // Without a mod there is nothing to fall back to: warned only.
+    fn a_stopped_base_game_message_box_is_left_and_does_not_hold_the_world() {
+        // Without a mod there is nothing to fall back to.
+        let spin = spinning_message_box();
+        let base = move |p: &str| (p == MESSAGE_BOX).then(|| spin.clone());
+        let a = UiAssets::with_vanilla(base.clone(), base);
+        let mut l = layer(a, true);
+        l.message("First", &["Yes", "No"]);
+        l.update(Duration::from_millis(16), &HudState::default());
+        assert!(!l.message_open() && !l.pauses_game() && !l.wants_input());
+        // Answered as declined, for whoever asked.
+        let answers = l.take_answers();
+        assert_eq!(answers.len(), 1);
+        assert_eq!(answers[0].button, 1);
+        // On a fresh movie, so the next message is dealt with anew.
+        assert!(!l.message_box().unwrap().menu().overran());
+        l.message("Second", &[]);
+        assert!(l.message_open());
+        l.update(Duration::from_millis(16), &HudState::default());
+        assert!(!l.message_open());
+        assert_eq!(l.take_answers().len(), 1);
+        assert_eq!(l.origins().1, Some(MenuOrigin::Base));
+    }
+
+    #[test]
+    fn queued_messages_are_not_lost_with_the_one_whose_script_was_stopped() {
         let spin = spinning_message_box();
         let base = move |p: &str| (p == MESSAGE_BOX).then(|| spin.clone());
         let a = UiAssets::with_vanilla(base.clone(), base);
         let mut l = layer(a, true);
         l.message("First", &[]);
-        l.update(Duration::from_millis(16), &HudState::default());
-        let m = l.message_box().unwrap();
-        assert!(matches!(m.menu().stopped(), Some(ScriptStop::Time(_))));
-        assert_eq!(l.origins().1, Some(MenuOrigin::Base));
+        l.message("Second", &[]);
+        for _ in 0..3 {
+            l.update(Duration::from_millis(16), &HudState::default());
+        }
+        let answers = l.take_answers();
+        let texts: Vec<&str> = answers.iter().map(|a| a.request.text.as_str()).collect();
+        assert_eq!(texts, ["First", "Second"]);
+        assert!(!l.pauses_game());
+    }
+
+    #[test]
+    fn messages_sent_after_earlier_stops_are_still_shown() {
+        // The box answers, then runs away.
+        let mut script = crate::runaway::press_button();
+        script.0.extend(crate::runaway::spin().0);
+        let box_ = crate::runaway::message_box_with_interval(&script);
+        let base = move |p: &str| (p == MESSAGE_BOX).then(|| box_.clone());
+        let a = UiAssets::with_vanilla(base.clone(), base);
+        let mut l = layer(a, true);
+        for text in ["One", "Two", "Three", "Four", "Five"] {
+            l.message(text, &["Yes", "No"]);
+            for _ in 0..3 {
+                l.update(Duration::from_millis(16), &HudState::default());
+            }
+            let answers = l.take_answers();
+            assert_eq!(answers.len(), 1, "{text}: {answers:?}");
+            assert_eq!(answers[0].request.text, text);
+            // The movie's own answer: it was shown.
+            assert_eq!(answers[0].button, 0);
+        }
+    }
+
+    /// A box stopped as it loads (and, with `then_gone`, one that then
+    /// fails to load): messages are declined and no movie is loaded every frame.
+    #[test]
+    fn a_message_box_with_no_working_movie_declines_and_is_not_reloaded_every_frame() {
+        use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+        for then_gone in [false, true] {
+            // Runs away after the bridge starts, before the load ends.
+            let mut code = Asm::default();
+            crate::runaway::define(&mut code, "runaway", &crate::runaway::spin());
+            crate::runaway::set_interval(&mut code, "runaway", 80);
+            let spin = movie(&code);
+            let loads = Arc::new(AtomicUsize::new(0));
+            let gone = Arc::new(AtomicBool::new(false));
+            let (count, missing) = (Arc::clone(&loads), Arc::clone(&gone));
+            let base = move |p: &str| {
+                if p != MESSAGE_BOX {
+                    return None;
+                }
+                count.fetch_add(1, Ordering::SeqCst);
+                (!missing.load(Ordering::SeqCst)).then(|| spin.clone())
+            };
+            let a = UiAssets::with_vanilla(|_| None, base);
+            let mut l = layer(a, false);
+            assert!(l.message_box().unwrap().menu().overran());
+            gone.store(then_gone, Ordering::SeqCst);
+            // Sent before the first update, then after some of them.
+            for texts in [["First", "Second"], ["Third", "Fourth"]] {
+                for text in texts {
+                    l.message(text, &["Yes", "No"]);
+                }
+                let before = loads.load(Ordering::SeqCst);
+                l.update(Duration::from_millis(16), &HudState::default());
+                let answers = l.take_answers();
+                let got: Vec<&str> = answers.iter().map(|a| a.request.text.as_str()).collect();
+                assert_eq!(got, texts);
+                assert!(answers.iter().all(|a| a.button == 1));
+                assert!(!l.pauses_game());
+                let after = loads.load(Ordering::SeqCst);
+                assert!(after <= before + 1, "{before} {after}");
+                for _ in 0..3 {
+                    l.update(Duration::from_millis(16), &HudState::default());
+                }
+                assert_eq!(loads.load(Ordering::SeqCst), after);
+            }
+        }
+    }
+
+    /// `_root.Menu_mc.InitExtensions = function () { for (;;) {} }`.
+    fn spinning_item_movie() -> Vec<u8> {
+        let mut code = Asm::default();
+        code.var("_root")
+            .push_str("Menu_mc")
+            .push_str("InitExtensions")
+            .function(&[], &crate::runaway::spin().0)
+            .push_int(1)
+            .op(INIT_OBJECT)
+            .op(SET_MEMBER);
+        movie(&code)
+    }
+
+    #[test]
+    fn a_stopped_journal_is_closed_and_does_not_hold_the_world() {
+        // `_root.InitExtensions = function () { for (;;) {} }`.
+        let mut code = Asm::default();
+        code.var("_root")
+            .push_str("InitExtensions")
+            .function(&[], &crate::runaway::spin().0)
+            .op(SET_MEMBER);
+        let spin = movie(&code);
+        let base = move |p: &str| (p == JOURNAL).then(|| spin.clone());
+        let a = UiAssets::with_vanilla(base.clone(), base);
+        let mut l = layer(a, true);
+        for _ in 0..2 {
+            assert!(l.open_journal(JournalPage::System, JournalData::default()));
+            assert!(!l.pauses_game() && !l.wants_input());
+            assert_eq!(l.take_journal_events(), [JournalEvent::Closed(None)]);
+        }
+    }
+
+    #[test]
+    fn a_stopped_base_game_item_menu_is_closed_and_the_game_told() {
+        use crate::item_menu::{ItemMenuEvent, PlayerInfo};
+        let spin = spinning_item_movie();
+        let base = move |p: &str| (p == CONTAINER).then(|| spin.clone());
+        let a = UiAssets::with_vanilla(base.clone(), base);
+        let mut l = layer(a, true);
+        for _ in 0..2 {
+            let menu = l.item_menu(ItemMenuKind::Container).unwrap();
+            menu.open("Chest", &[], &PlayerInfo::default());
+            l.update(Duration::from_millis(16), &HudState::default());
+            assert!(!l.pauses_game() && !l.wants_input());
+            assert_eq!(
+                l.take_item_events(),
+                [(ItemMenuKind::Container, ItemMenuEvent::Closed)]
+            );
+        }
     }
 
     #[test]

@@ -4,6 +4,8 @@
 use std::sync::Arc;
 
 use sky_game::boot::GameLog;
+use sky_game::favorites;
+use sky_game::item_menus::{ItemsContext, ItemsView};
 use sky_game::magic_menu::{self, MagicTexts};
 use sky_game::names::Names;
 use sky_loadorder::GlobalFormId;
@@ -156,4 +158,46 @@ fn a_new_characters_magic_is_listed_and_equipped_from_the_games_records() {
     assert_eq!(find(&entries, "Flames").mark, EquipMark::Left);
     assert_eq!(find(&entries, "Healing").mark, EquipMark::Right);
     assert_eq!(find(&entries, "Unrelenting Force").mark, EquipMark::Voice);
+
+    // Favourites of the three: listed with their marks, and a hotkey's
+    // press takes each out and puts it back.
+    let force = GlobalFormId(UNRELENTING_FORCE);
+    let flames = GlobalFormId(flames);
+    for (form, key) in [(flames, 0), (force, 1)] {
+        assert!(!rt.is_favorite(form));
+        rt.toggle_favorite(form);
+        assert!(rt.assign_hotkey(form, key));
+    }
+    assert!(
+        list(&mut rt)
+            .iter()
+            .any(|e| e.favorite && e.name == "Flames")
+    );
+    let mut view = ItemsView::default();
+    let nobody = |_: &Runtime| Vec::new();
+    let mut cx = ItemsContext {
+        rt: &mut rt,
+        world: &world,
+        names: Some(&names),
+        witnesses: &nobody,
+    };
+    let listed = favorites::entries(&mut view, &world, Some(&names), cx.rt);
+    assert_eq!(
+        listed
+            .iter()
+            .map(|e| (e.name.as_str(), e.mark, e.hotkey))
+            .collect::<Vec<_>>(),
+        [
+            ("Flames", EquipMark::Left, Some(0)),
+            ("Unrelenting Force", EquipMark::Voice, Some(1)),
+        ]
+    );
+    view.hotkey(&mut cx, None, 0);
+    assert_eq!(cx.rt.equipped_spell(me, HAND_LEFT), None);
+    view.hotkey(&mut cx, None, 0);
+    assert_eq!(cx.rt.equipped_spell(me, HAND_RIGHT), Some(flames));
+    view.hotkey(&mut cx, None, 1);
+    assert_eq!(cx.rt.equipped_shout(me), None);
+    view.hotkey(&mut cx, None, 1);
+    assert_eq!(cx.rt.equipped_shout(me), Some(force));
 }

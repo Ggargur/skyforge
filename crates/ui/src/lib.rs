@@ -24,8 +24,8 @@
 //! - [`crafting_menu`]: the crafting menu of the forge, grindstone,
 //!   workbench, alchemy lab and arcane enchanter.
 //! - [`layer`]: all three over a game frame, with input routing and timing.
-//! - [`heap`]: the allocation count behind the script budget of mods'
-//!   menus ([`ScriptBudget`]).
+//! - [`heap`]: the allocation count behind the menus' script budget
+//!   ([`ScriptBudget`]).
 
 pub mod assets;
 pub mod book_menu;
@@ -61,9 +61,12 @@ pub use crafting_menu::{
 };
 pub use dialogue_menu::{DialogueEvent, DialogueMenu, DialogueTopic};
 pub use fonts::{FontConfig, FontLibrary};
-pub use hud::{CrosshairTarget, Hud, HudState, heading_from_yaw};
+pub use hud::{
+    CompassMarker, CrosshairTarget, Hud, HudState, MARKER_TYPES, heading_from_yaw, marker_frame,
+};
 pub use item_menu::{
-    BarterInfo, ItemCard, ItemKind, ItemMenu, ItemMenuEvent, ItemMenuKind, MenuItem, PlayerInfo,
+    BarterInfo, FavoriteEntry, ItemCard, ItemKind, ItemMenu, ItemMenuEvent, ItemMenuKind, MenuItem,
+    PlayerInfo,
 };
 pub use item_menu::{
     EquipMark, MagicCard, MagicEntry, MagicSection, MagicWord, section as magic_section,

@@ -1,10 +1,12 @@
 //! The journal (`interface/quest_journal.swf`): the quests page and the
 //! system page (save, load, quit).
 //!
-//! The movie's names are the ones SkyUI's open-source AS2 uses for the
-//! same menu (`src/PauseMenu`: `Quest_Journal`, `QuestsPage`,
-//! `SystemPage`, `SaveLoadPanel`) and those the base game's movie asks for
-//! at run time. The movie's root clip is `QuestJournalFader.Menu_mc`;
+//! Sources: the compiled ActionScript of the game's own
+//! `quest_journal.swf`, read for how the movie behaves and what it expects
+//! of the engine (nothing of its code is here); SkyUI's open-source AS2 for
+//! the same menu (`src/PauseMenu`: `Quest_Journal`, `QuestsPage`,
+//! `SystemPage`, `SaveLoadPanel`); and what the running movie asks for.
+//! The movie's root clip is `QuestJournalFader.Menu_mc`;
 //! `_root.InitExtensions()` and `_root.SetPlatform(0, false)` start it and
 //! the `RestoreSavedSettings(tab, disabled)` callback picks the page.
 //!
@@ -84,8 +86,11 @@ const MAX_ID: f64 = (1u64 << 53) as f64;
 fn id_value(id: u64) -> Value {
     Value::Number(id as f64)
 }
-/// Quests listed at most.
-pub const MAX_QUESTS: usize = 2000;
+/// Quests listed at most. The movie's work grows with the square of the
+/// list: 2000 quests run past the base game's script budget
+/// ([`crate::ScriptBudget`]), 1000 take 14 million of its 50 million
+/// actions.
+pub const MAX_QUESTS: usize = 1000;
 
 /// The pages of the journal, in the movie's tab order.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
