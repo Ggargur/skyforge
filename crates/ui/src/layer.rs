@@ -117,6 +117,10 @@ trait Swap {
     /// Leaves the menu without the movie (its scripts were stopped),
     /// telling the game what leaving it by hand would.
     fn give_up(&mut self) {}
+    /// Whether it has something yet to show, which needs a working movie.
+    fn waiting(&self) -> bool {
+        false
+    }
     /// Runs on `menu` instead, showing again what was shown.
     fn swap(&mut self, menu: Menu);
 }
@@ -158,6 +162,9 @@ impl Swap for MessageBox {
     }
     fn give_up(&mut self) {
         self.dismiss();
+    }
+    fn waiting(&self) -> bool {
+        self.has_queued()
     }
     fn swap(&mut self, menu: Menu) {
         self.replace_menu(menu);
@@ -1396,6 +1403,17 @@ impl UiLayer {
     /// which shows what it showed, and the base game's is left
     /// ([`UiLayer::swap_if_stopped`]).
     fn check_overruns(&mut self) {
+        // The pages are a movie per book: a stopped one is not reloaded,
+        // the book is left.
+        if let Some((pages, _)) = &self.pages
+            && let Some(why) = pages.menu().stopped()
+        {
+            eprintln!("ui: a script in {BOOK_PAGES} {why}; stopped, leaving the book");
+            self.pages = None;
+            if let Some(b) = self.book.as_mut() {
+                b.item.abandon();
+            }
+        }
         let mut hud = self.hud.take();
         self.swap_if_stopped(&mut hud, HUD);
         self.hud = hud;
@@ -1487,7 +1505,7 @@ impl UiLayer {
         );
         s.item.give_up();
         if s.origin == MenuOrigin::Base
-            && (up || !s.reloaded)
+            && (up || !s.reloaded || s.item.waiting())
             && let Some((menu, texture, _)) = self.open_base(path)
         {
             s.item.swap(menu);
@@ -1653,6 +1671,7 @@ mod tests {
     const TEST_BUDGET: ScriptBudget = ScriptBudget {
         actions: 200_000,
         heap: 32 << 20,
+        time: crate::menu::SCRIPT_TIME,
     };
 
     fn layer(assets: Arc<UiAssets>, modded_menus: bool) -> UiLayer {
@@ -1827,6 +1846,79 @@ mod tests {
         let cap = TEST_BUDGET.heap as i64;
         assert!(peak < cap + (24 << 20), "peak {} MiB", peak >> 20);
         assert!(t.elapsed() < Duration::from_secs(30), "{:?}", t.elapsed());
+    }
+
+    /// A call under 1024 actions never reads the clock while it runs.
+    #[test]
+    fn a_mods_message_box_of_few_slow_actions_is_swapped() {
+        let mut init = Asm::default();
+        init.0.extend(crate::runaway::long_string().0);
+        crate::runaway::set_interval(&mut init, "slow", 1);
+        let mut code = Asm::default();
+        crate::runaway::define(&mut code, "slow", &crate::runaway::scan(30));
+        code.var("_root")
+            .push_str("MessageMenu")
+            .push_str("InitExtensions")
+            .function(&[], &init.0)
+            .push_int(1)
+            .op(INIT_OBJECT)
+            .op(SET_MEMBER);
+        let slow = movie(&code);
+        let a = assets(move |p| (p == MESSAGE_BOX).then(|| slow.clone()));
+        let budget = ScriptBudget {
+            time: Duration::from_millis(100),
+            ..TEST_BUDGET
+        };
+        let mut l = layer_with(a, true, budget);
+        assert_eq!(l.origins().1, Some(MenuOrigin::Mod));
+        l.message("First", &["Yes", "No"]);
+        l.update(Duration::from_millis(16), &HudState::default());
+        assert_eq!(l.origins().1, Some(MenuOrigin::Base));
+        assert_eq!(l.message_box().unwrap().current().unwrap().text, "First");
+        assert!(l.take_answers().is_empty());
+    }
+
+    #[test]
+    fn a_message_behind_one_answered_by_a_stopped_movie_is_still_shown() {
+        let mut script = crate::runaway::press_button();
+        script.0.extend(crate::runaway::spin().0);
+        let box_ = crate::runaway::message_box_with_interval(&script);
+        let base = move |p: &str| (p == MESSAGE_BOX).then(|| box_.clone());
+        let a = UiAssets::with_vanilla(base.clone(), base);
+        let mut l = layer(a, true);
+        l.message("First", &["Yes", "No"]);
+        l.message("Second", &["Yes", "No"]);
+        l.message("Third", &["Yes", "No"]);
+        // Twice over: the second stop finds the box already reloaded once.
+        for (answered, shown) in [("First", "Second"), ("Second", "Third")] {
+            l.update(Duration::from_millis(16), &HudState::default());
+            let answers = l.take_answers();
+            assert_eq!(answers.len(), 1, "{answers:?}");
+            assert_eq!(answers[0].request.text, answered);
+            assert_eq!(answers[0].button, 0);
+            assert_eq!(l.message_box().unwrap().current().unwrap().text, shown);
+        }
+    }
+
+    #[test]
+    fn a_book_whose_page_movie_is_stopped_is_left() {
+        // The page movie loads, then spins a second later.
+        let mut code = Asm::default();
+        crate::runaway::define(&mut code, "runaway", &crate::runaway::spin());
+        crate::runaway::set_interval(&mut code, "runaway", 1000);
+        let spin = movie(&code);
+        let base = move |p: &str| match p {
+            BOOK_PAGES => Some(spin.clone()),
+            BOOK_BAR => Some(empty_movie()),
+            _ => None,
+        };
+        let a = UiAssets::with_vanilla(base.clone(), base);
+        let mut l = layer(a, true);
+        l.open_book("Text", false, None);
+        assert!(l.book_open() && l.book_pages().is_some());
+        l.update(Duration::from_millis(1100), &HudState::default());
+        assert!(!l.book_open() && l.book_pages().is_none());
+        assert_eq!(l.take_book_events(), [crate::BookEvent::Close]);
     }
 
     #[test]

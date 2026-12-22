@@ -106,7 +106,17 @@ impl MessageBox {
         self.open.as_ref()
     }
 
+    /// Whether messages wait behind the open one.
+    pub(crate) fn has_queued(&self) -> bool {
+        !self.queue.is_empty()
+    }
+
     fn open_next(&mut self) {
+        // A stopped movie shows nothing: the message waits for another,
+        // rather than being declined unseen.
+        if self.menu.overran() {
+            return;
+        }
         let Some(req) = self.queue.pop_front() else {
             return;
         };

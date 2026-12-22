@@ -577,8 +577,10 @@ One call into a menu may spend:
   build. (A 50 ms wall-clock limit on the base game's movies used to stop
   honest scripts, and a stopped movie stays broken.)
 - **The wall clock** is only for actions that are each slow (a native call
-  on a huge array). The check reads it every 1024 actions; code that runs no
-  actions is not stopped. Ruffle's own clock limit is off.
+  on a huge array). It is read every 1024 actions and when the call returns,
+  so a call of few slow actions is stopped too, though only once it is over.
+  A call that runs no script action is not stopped. Ruffle's own clock limit
+  is off.
 - **A runaway** costs a hitch: an empty loop runs the base game's 50 000 000
   actions in about 0.9 s here (dev profile), a mod's 10 000 000 in 0.3 s.
 - The base game's limits are about ten times the largest figure and a mod's
@@ -593,10 +595,12 @@ would keep the input, and most of them stop the world):
 - the menu is closed, and the game is told as if the player had left it
   (a message box is answered with its last button, the one that declines in
   the game's own questions; the queued messages still show);
-- the movie is loaded afresh, so the menu opens again. A movie that was
-  stopped while not up (the HUD, a movie stopped as it loaded) is loaded
-  afresh only once, so that one that always runs away does not cost a load
-  every frame;
+- the base game's movie is loaded afresh, so the menu opens again. A movie
+  that was stopped while not up (the HUD, a movie stopped as it loaded) is
+  loaded afresh only once, so that one that always runs away does not cost a
+  load every frame. Where there is no base game movie to load, the menu stays
+  stopped;
+- a book whose page movie is stopped is left;
 - the log says why.
 
 `UiAssets::is_modded` compares a menu with the base game's once per path

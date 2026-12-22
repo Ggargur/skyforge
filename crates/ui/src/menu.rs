@@ -57,15 +57,15 @@ const MIN_FIT_SIZE: f64 = 8.0;
 /// or how busy the machine is. This wall-clock limit is only for actions
 /// that are each slow (a native call on a huge array, say), so it is far
 /// past what an honest call takes on a loaded machine.
-const SCRIPT_TIME: Duration = Duration::from_secs(5);
+pub(crate) const SCRIPT_TIME: Duration = Duration::from_secs(5);
 
 /// The clock is read every this many actions.
 const ACTIONS_PER_CLOCK_READ: u64 = 1024;
 
 /// What one call into a menu (an update, an invoke, a key) may spend
-/// before its scripts are stopped. Both are checked before every script
-/// action, so a runaway script is stopped within one action of the limit,
-/// whatever the machine's speed or load.
+/// before its scripts are stopped. Actions and heap are checked before
+/// every script action, so a runaway script is stopped within one action
+/// of the limit, whatever the machine's speed or load.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct ScriptBudget {
     /// Script actions (AVM1 actions, AVM2 instructions) per call.
@@ -74,6 +74,10 @@ pub struct ScriptBudget {
     /// included: the player collects only between calls). Needs
     /// [`heap::CountingAlloc`]; without it only `actions` holds.
     pub heap: u64,
+    /// The wall-clock backstop, for actions that are each slow. The clock
+    /// is read every 1024 actions and when the call
+    /// returns.
+    pub time: Duration,
 }
 
 impl ScriptBudget {
@@ -83,6 +87,7 @@ impl ScriptBudget {
     pub const MOD: ScriptBudget = ScriptBudget {
         actions: 10_000_000,
         heap: 256 << 20,
+        time: SCRIPT_TIME,
     };
 
     /// The budget of the base game's own movies, which there is nothing
@@ -92,6 +97,7 @@ impl ScriptBudget {
     pub const GAME: ScriptBudget = ScriptBudget {
         actions: 50_000_000,
         heap: 1 << 30,
+        time: SCRIPT_TIME,
     };
 }
 
@@ -161,6 +167,16 @@ impl Guard {
         self.started.set(Instant::now());
     }
 
+    /// A call into the player returned. One that ran scripts for too long
+    /// is stopped here, however few its actions were: the next such call
+    /// would take as long again.
+    fn end(&self) {
+        let elapsed = self.started.get().elapsed();
+        if self.stop.get().is_none() && self.actions.get() > 0 && elapsed >= self.budget.time {
+            self.stop.set(Some(ScriptStop::Time(elapsed)));
+        }
+    }
+
     /// Whether the action about to run must not (the script is stopped).
     fn refuse(&self) -> bool {
         if self.stop.get().is_some() {
@@ -181,7 +197,7 @@ impl Guard {
         } else if grown > i64::try_from(self.budget.heap).unwrap_or(i64::MAX) {
             ScriptStop::Heap(grown)
         } else if n.is_multiple_of(ACTIONS_PER_CLOCK_READ)
-            && self.started.get().elapsed() >= SCRIPT_TIME
+            && self.started.get().elapsed() >= self.budget.time
         {
             ScriptStop::Time(self.started.get().elapsed())
         } else {
@@ -796,7 +812,9 @@ impl Menu {
     /// itself, as the loads' futures do).
     fn call<R>(&mut self, f: impl FnOnce(&mut Menu) -> R) -> R {
         self.guard.begin();
-        f(self)
+        let result = f(self);
+        self.guard.end();
+        result
     }
 
     /// Whether the movie's scripts were stopped ([`Menu::stopped`]): the
@@ -1199,6 +1217,7 @@ mod tests {
     const BUDGET: ScriptBudget = ScriptBudget {
         actions: 100_000,
         heap: 32 << 20,
+        time: SCRIPT_TIME,
     };
 
     /// Runs `script` from `_root.InitExtensions` (as a menu's set-up),
@@ -1431,6 +1450,27 @@ mod tests {
         guard.started.set(Instant::now() - SCRIPT_TIME);
         assert!((0..ACTIONS_PER_CLOCK_READ).any(|_| guard.refuse()));
         assert!(matches!(guard.stop.get(), Some(ScriptStop::Time(_))));
+    }
+
+    #[test]
+    fn a_call_of_few_slow_actions_is_stopped_when_it_returns() {
+        let mut code = Asm::default();
+        crate::runaway::define(&mut code, "Build", &crate::runaway::long_string());
+        crate::runaway::define(&mut code, "Scan", &crate::runaway::scan(50));
+        let budget = ScriptBudget {
+            time: Duration::from_millis(100),
+            ..BUDGET
+        };
+        let mut m = budgeted(crate::runaway::movie(&code), budget).expect("load");
+        m.invoke("_root.Build", &[]);
+        assert_eq!(m.stopped(), None);
+        m.invoke("_root.Scan", &[]);
+        assert!(
+            matches!(m.stopped(), Some(ScriptStop::Time(_))),
+            "{:?}",
+            m.stopped()
+        );
+        assert!(m.script_peaks().actions < ACTIONS_PER_CLOCK_READ);
     }
 
     #[test]
