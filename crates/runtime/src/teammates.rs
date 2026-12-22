@@ -62,7 +62,11 @@ impl State {
     }
 
     pub(crate) fn restore_teammates(&mut self, list: &[GlobalFormId]) {
-        self.teammates = list.iter().copied().take(MAX_TEAMMATES).collect::<BTreeSet<_>>();
+        self.teammates = list
+            .iter()
+            .copied()
+            .take(MAX_TEAMMATES)
+            .collect::<BTreeSet<_>>();
     }
 }
 
@@ -97,10 +101,7 @@ impl Runtime {
 }
 
 /// `Actor.SetPlayerTeammate`.
-pub(crate) fn set_player_teammate(
-    st: &mut State,
-    c: &NativeCall<'_>,
-) -> Result<Value, String> {
+pub(crate) fn set_player_teammate(st: &mut State, c: &NativeCall<'_>) -> Result<Value, String> {
     let actor = this_ref(st, c)?;
     let on = boolean(c, 0, true);
     st.set_teammate(actor, on);
@@ -108,10 +109,7 @@ pub(crate) fn set_player_teammate(
 }
 
 /// `Actor.IsPlayerTeammate`.
-pub(crate) fn is_player_teammate(
-    st: &mut State,
-    c: &NativeCall<'_>,
-) -> Result<Value, String> {
+pub(crate) fn is_player_teammate(st: &mut State, c: &NativeCall<'_>) -> Result<Value, String> {
     let actor = this_ref(st, c)?;
     Ok(Value::Bool(st.is_teammate(actor)))
 }

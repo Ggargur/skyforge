@@ -1886,9 +1886,15 @@ mod tests {
         // beyond the maximum it runs.
         let at = |x| Some(Vec3::new(x, 0.0, 0.0));
         assert_eq!(sim.tick(&mut p, None, 0.0, at(250.0)), Order::Stand);
-        assert_eq!(gait(sim.tick(&mut p, None, 0.0, at(350.0))), Some(Gait::Walk));
+        assert_eq!(
+            gait(sim.tick(&mut p, None, 0.0, at(350.0))),
+            Some(Gait::Walk)
+        );
         let mut p = Procedure::new(ProcedureKind::Follow);
-        assert_eq!(gait(sim.tick(&mut p, None, 0.0, at(500.0))), Some(Gait::Run));
+        assert_eq!(
+            gait(sim.tick(&mut p, None, 0.0, at(500.0))),
+            Some(Gait::Run)
+        );
     }
 
     #[test]
@@ -1901,7 +1907,10 @@ mod tests {
         x += 37.0;
         assert!(matches!(
             sim.tick(&mut p, None, 0.0, Some(Vec3::new(x, 0.0, 0.0))),
-            Order::Go { gait: Gait::Run, .. }
+            Order::Go {
+                gait: Gait::Run,
+                ..
+            }
         ));
     }
 

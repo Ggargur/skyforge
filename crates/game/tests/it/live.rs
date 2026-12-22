@@ -2259,7 +2259,11 @@ fn an_actor_made_at_play_runs_where_it_is() {
 /// [`records_with_floor`] with a floor in town too, around [`IN_TOWN`].
 fn records_with_two_floors() -> CellReader {
     let inn = records_with_floor();
-    let town = Arc::new(floor_mesh(0x7002, IN_TOWN - Vec3::new(600.0, 600.0, 0.0), 12));
+    let town = Arc::new(floor_mesh(
+        0x7002,
+        IN_TOWN - Vec3::new(600.0, 600.0, 0.0),
+        12,
+    ));
     Arc::new(move |cell: GlobalFormId| {
         let mut read = inn(cell)?;
         if cell == gid(fx::TOWN_CELL) {

@@ -29,8 +29,8 @@ fn a_hireling_follows_through_a_door_and_a_fast_travel() {
         return;
     };
     let data = PathBuf::from(data);
-    let cell = sky_game::setup::load_cell(&data, None, None, "WhiterunDrunkenHuntsman")
-        .expect("the inn");
+    let cell =
+        sky_game::setup::load_cell(&data, None, None, "WhiterunDrunkenHuntsman").expect("the inn");
     let world = cell.world.clone();
     let jenassa = cell
         .refs
@@ -81,7 +81,10 @@ fn a_hireling_follows_through_a_door_and_a_fast_travel() {
     assert!(rt.is_player_teammate(jenassa), "hired");
     assert_eq!(rt.alias_ref(DIALOGUE_FOLLOWER, 0), Some(jenassa));
     let after = topics(&mut r);
-    assert!(!before.contains(&0x5C80C) && after.contains(&0x5C80C), "her own topics");
+    assert!(
+        !before.contains(&0x5C80C) && after.contains(&0x5C80C),
+        "her own topics"
+    );
 
     // Where she is once she has come, and how far from the player.
     let comes = |r: &mut Headless, what: &str| {
@@ -137,7 +140,11 @@ fn a_hireling_follows_through_a_door_and_a_fast_travel() {
     assert!(rt.is_waiting_for_player(jenassa));
     assert_eq!(rt.parent_cell(jenassa), riverwood, "she waits outside");
 
-    hire(&mut r, "DismissFollower", vec![Value::Int(0), Value::Int(1)]);
+    hire(
+        &mut r,
+        "DismissFollower",
+        vec![Value::Int(0), Value::Int(1)],
+    );
     for _ in 0..180 {
         r.step(&Input::default());
     }

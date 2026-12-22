@@ -97,7 +97,11 @@ impl LiveAi {
         taken: &[Vec3],
         collision: Option<&CollisionWorld>,
     ) -> Option<Vec3> {
-        let back = -self.view.truncate().try_normalize().unwrap_or(glam::Vec2::X);
+        let back = -self
+            .view
+            .truncate()
+            .try_normalize()
+            .unwrap_or(glam::Vec2::X);
         SPOTS
             .iter()
             .flat_map(|&d| TURNS.map(|t| (d, t * std::f32::consts::PI)))

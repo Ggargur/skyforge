@@ -1850,10 +1850,9 @@ fn with_teammate() -> (Arena, GlobalFormId) {
         ..Gear::default()
     };
     let mut a = arena(gear(), Vec3::new(100.0, 0.0, 0.0));
-    let other = a
-        .rt
-        .place_temporary(fx::gid(fx::INNKEEPER_BASE), a.npc)
-        .expect("placed");
+    let other =
+        a.rt.place_temporary(fx::gid(fx::INNKEEPER_BASE), a.npc)
+            .expect("placed");
     a.driver.add_actor(
         ActorSpec {
             reference: other,
