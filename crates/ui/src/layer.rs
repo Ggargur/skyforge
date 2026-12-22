@@ -230,6 +230,19 @@ struct Slot<T> {
     warned: bool,
 }
 
+/// A menu that takes the mouse.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum MouseMenu {
+    Message,
+    LevelUp,
+    Stats,
+    Training,
+    Crafting,
+    Item(ItemMenuKind),
+    Tween,
+    Dialogue,
+}
+
 /// The HUD and the message box, drawn over the game.
 pub struct UiLayer {
     assets: Arc<UiAssets>,
@@ -250,6 +263,8 @@ pub struct UiLayer {
     tween: Option<Slot<TweenMenu>>,
     /// The pages of the book being read (a movie per book).
     pages: Option<(BookPages, Option<UiTexture>)>,
+    /// The menu that took the mouse button's press, until its release.
+    pressed: Option<MouseMenu>,
     gpu: Option<(UiGpu, UiCompositor)>,
     times: std::collections::VecDeque<Duration>,
 }
@@ -286,6 +301,7 @@ impl UiLayer {
             training: None,
             tween: None,
             pages: None,
+            pressed: None,
             gpu,
             times: Default::default(),
         };
@@ -823,42 +839,127 @@ impl UiLayer {
         self.check_overruns();
     }
 
+    /// The mouse, for the menu in front (none while a book is read).
+    /// The release goes to the movie that took the press, also when that
+    /// menu is hidden, closed or covered by then: a press opens and
+    /// closes menus, and a movie that never gets the release holds the
+    /// button down, so its next hover and click do nothing.
     pub fn mouse(&mut self, m: UiMouse) {
-        if self.book_open() && !self.message_open() {
-            return;
-        }
-        if self.message_open() {
-            if let Some(b) = self.message_box() {
-                b.mouse(m);
+        let front = self.mouse_menu();
+        match m {
+            UiMouse::Down { .. } => {
+                self.pressed = front;
+                if let Some(to) = front {
+                    self.send_mouse(to, m);
+                }
             }
-        } else if self.level_up_open() {
-            if let Some(l) = self.level_up() {
-                l.mouse(m);
+            UiMouse::Up { .. } => match self.pressed.take() {
+                Some(to) => {
+                    if front == Some(to) {
+                        self.send_mouse(to, m);
+                    }
+                    // The menu did not pass it on: the movie gets it
+                    // alone, and what it asks then is dropped.
+                    if let Some(menu) = self.movie(to)
+                        && menu.held()
+                    {
+                        menu.mouse(m);
+                        menu.take_calls();
+                    }
+                }
+                None => {
+                    if let Some(to) = front {
+                        self.send_mouse(to, m);
+                    }
+                }
+            },
+            UiMouse::Move { .. } => {
+                if let Some(to) = front {
+                    self.send_mouse(to, m);
+                }
             }
-        } else if self.stats_open() {
-            if let Some(s) = self.stats() {
-                s.mouse(m);
-            }
-        } else if self.training_open() {
-            if let Some(t) = self.training() {
-                t.mouse(m);
-            }
-        } else if self.crafting_open() {
-            if let Some(c) = self.crafting() {
-                c.mouse(m);
-            }
-        } else if let Some(kind) = self.open_item_menu() {
-            if let Some(i) = self.item_menu(kind) {
-                i.mouse(m);
-            }
-        } else if self.tween_open() {
-            if let Some(t) = self.tween() {
-                t.mouse(m);
-            }
-        } else if let Some(d) = self.dialogue() {
-            d.mouse(m);
         }
         self.check_overruns();
+    }
+
+    fn mouse_menu(&self) -> Option<MouseMenu> {
+        Some(if self.message_open() {
+            MouseMenu::Message
+        } else if self.book_open() {
+            return None;
+        } else if self.level_up_open() {
+            MouseMenu::LevelUp
+        } else if self.stats_open() {
+            MouseMenu::Stats
+        } else if self.training_open() {
+            MouseMenu::Training
+        } else if self.crafting_open() {
+            MouseMenu::Crafting
+        } else if let Some(kind) = self.open_item_menu() {
+            MouseMenu::Item(kind)
+        } else if self.tween_open() {
+            MouseMenu::Tween
+        } else {
+            MouseMenu::Dialogue
+        })
+    }
+
+    fn send_mouse(&mut self, to: MouseMenu, m: UiMouse) {
+        match to {
+            MouseMenu::Message => {
+                if let Some(b) = self.message_box() {
+                    b.mouse(m);
+                }
+            }
+            MouseMenu::LevelUp => {
+                if let Some(l) = self.level_up() {
+                    l.mouse(m);
+                }
+            }
+            MouseMenu::Stats => {
+                if let Some(s) = self.stats() {
+                    s.mouse(m);
+                }
+            }
+            MouseMenu::Training => {
+                if let Some(t) = self.training() {
+                    t.mouse(m);
+                }
+            }
+            MouseMenu::Crafting => {
+                if let Some(c) = self.crafting() {
+                    c.mouse(m);
+                }
+            }
+            MouseMenu::Item(kind) => {
+                if let Some(i) = self.item_menu(kind) {
+                    i.mouse(m);
+                }
+            }
+            MouseMenu::Tween => {
+                if let Some(t) = self.tween() {
+                    t.mouse(m);
+                }
+            }
+            MouseMenu::Dialogue => {
+                if let Some(d) = self.dialogue() {
+                    d.mouse(m);
+                }
+            }
+        }
+    }
+
+    fn movie(&mut self, of: MouseMenu) -> Option<&mut Menu> {
+        match of {
+            MouseMenu::Message => self.message_box().map(MessageBox::menu_mut),
+            MouseMenu::LevelUp => self.level_up().map(LevelUpMenu::menu_mut),
+            MouseMenu::Stats => self.stats().map(StatsMenu::menu_mut),
+            MouseMenu::Training => self.training().map(TrainingMenu::menu_mut),
+            MouseMenu::Crafting => self.crafting().map(CraftingMenu::menu_mut),
+            MouseMenu::Item(kind) => self.item_menu(kind).map(ItemMenu::menu_mut),
+            MouseMenu::Tween => self.tween().map(TweenMenu::menu_mut),
+            MouseMenu::Dialogue => self.dialogue().map(DialogueMenu::menu_mut),
+        }
     }
 
     /// The window's size in pixels, as last told.

@@ -1557,11 +1557,20 @@ impl ScriptHost {
         let lock = rt.lock_level_of(id).map(|l| l.value());
         let open = info.is_some_and(|i| matches!(i.open_state, 1 | 2));
         let base = e.base?;
+        // A dead actor is searched, however the player stands.
+        if rt.is_dead(id)
+            && let Some(text) = names.corpse_text(world, base, id)
+        {
+            return Some(CrosshairPrompt {
+                target: id,
+                text,
+                owned: false,
+            });
+        }
         // Sneaking up on a living actor (one the player would talk to):
         // `sPickpocket` instead.
         let me = rt.player();
         if rt.is_sneaking(me)
-            && !rt.is_dead(id)
             && rt.combat_target(id) != Some(me)
             && let Some(text) = names.pickpocket_text(world, base)
         {

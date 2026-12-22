@@ -14,3 +14,5 @@ mod training_menu;
 /// The heap cap of mods' menus counts allocations as the game does.
 #[global_allocator]
 static HEAP: sky_ui::CountingAlloc = sky_ui::CountingAlloc;
+mod menu_clicks;
+mod menu_releases;

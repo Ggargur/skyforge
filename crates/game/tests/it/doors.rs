@@ -701,6 +701,70 @@ fn the_crosshair_prompt_names_the_destination_and_the_lock() {
     assert_eq!(chest.map(|p| p.text).as_deref(), Some("Search Chest"));
 }
 
+/// A dead actor is searched, sneaking or not; where it lies is its
+/// collision (a ragdoll's bodies), not where it was placed.
+#[test]
+fn a_corpses_prompt_is_to_search_it() {
+    /// The innkeeper's body 40 units ahead of any ray, nothing else in
+    /// the way.
+    struct Body;
+    impl sky_game::pick::CollisionRays for Body {
+        fn ray(&self, key: u64, _: Vec3, _: Vec3, _: f32) -> Option<Option<f32>> {
+            Some((key == gid(fx::INNKEEPER).0).then_some(40.0))
+        }
+    }
+    // The fixture's innkeeper has no race to be drawn with: it stands in
+    // as a chest-sized body.
+    let w = world();
+    let mut refs = inn(&w).refs;
+    let model = model_of(&refs, fx::INN_CHEST);
+    let innkeeper = refs
+        .iter_mut()
+        .find(|r| r.id == gid(fx::INNKEEPER))
+        .expect("the innkeeper");
+    innkeeper.draw = Some(sky_game::adapt::Draw {
+        alternate: None,
+        water: None,
+        model,
+        transform: sky_world::Transform {
+            position: [50.0, 50.0, 0.0],
+            rotation: [0.0; 3],
+            scale: 1.0,
+        },
+        actor: None,
+        emittance: None,
+    });
+    innkeeper.base = Some(gid(fx::INNKEEPER_BASE));
+    let mut h = host(&w);
+    let mut s = scene();
+    h.cell_loaded(CellKey::Interior, refs);
+    settle(&mut h, &mut s, Vec3::ZERO);
+    let names = sky_game::names::Names::default();
+    let at = |h: &ScriptHost| h.prompt_with(Vec3::ZERO, Vec3::X, &s, &Body, &w, &names);
+    assert_eq!(at(&h).expect("alive").text, "Talk Hulda");
+    let rt = h.runtime_mut().expect("runtime");
+    let me = rt.player();
+    rt.set_sneaking(me, true);
+    assert_eq!(at(&h).expect("sneaked up on").text, "Pickpocket Hulda");
+    assert!(
+        h.runtime_mut()
+            .expect("runtime")
+            .kill(gid(fx::INNKEEPER), None)
+    );
+    for sneaking in [true, false] {
+        h.runtime_mut().expect("runtime").set_sneaking(me, sneaking);
+        assert_eq!(
+            at(&h),
+            Some(CrosshairPrompt {
+                target: gid(fx::INNKEEPER),
+                text: "Search Hulda".to_owned(),
+                owned: false,
+            }),
+            "sneaking: {sneaking}"
+        );
+    }
+}
+
 #[test]
 fn what_is_someone_elses_shows_as_owned_in_the_prompt() {
     let (w, mut h, s, _) = inn_host();
