@@ -167,6 +167,10 @@ pub fn menu_key(map: &ControlMap, menu: MenuKeys, code: KeyCode) -> Option<UiKey
             if bound(ITEM_MENU, "RightEquip") {
                 return Some(UiKey::Enter);
             }
+            // It closes the world map, which it opens.
+            if bound(GAMEPLAY, "Quick Map") {
+                return Some(UiKey::Letter('m'));
+            }
             // It closes the journal, which it opens.
             if bound(GAMEPLAY, "Journal") {
                 return Some(UiKey::Letter('j'));

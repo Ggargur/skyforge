@@ -8,8 +8,8 @@ So far these menus run: the HUD, the message box, the dialogue menu (see
 [Dialogue](dialogue.md)), the inventory, container and barter menus (see
 [Items](items.md)), the magic and favourites menus, the book and lockpicking menus, the
 crafting menu (see [Crafting](crafting.md)), and the skills, level-up,
-training and tween menus (see [Progression](progression.md)). The map and
-the rest are not done.
+training and tween menus (see [Progression](progression.md)), and the
+[world map](#world-map). The rest are not done.
 
 Skyforge contains no Scaleform code, and the movies' code is not to be copied.
 What the menus' movies call and expect comes from SkyUI's open-source AS2, the
@@ -69,12 +69,12 @@ record's position.
 Unverified: which distance setting does what, the discovery music per type,
 the notification's look, and what the game shows in the children that use map
 data but do not pass the test above (Blackreach, the Soul Cairn, Sovngarde,
-Apocrypha and others). The map menu and the local map are not done (#286).
+Apocrypha and others). The local map is not done (#286).
 
 ## Fast travel
 
-`Session::fast_travel(marker)`; the map menu that will call it is not done
-(`--fast-travel` in the meantime).
+`Session::fast_travel(marker)`; the [world map](#world-map) does not call it
+yet (`--fast-travel` in the meantime).
 
 - **Refused**, with the `sNoFastTravel...` settings' messages: indoors or in
   a worldspace with "Can't Fast Travel", turned off by a script, in combat,
@@ -92,6 +92,29 @@ Unverified: the hours (the flat distance at the player's walk speed times
 `fFastTravelSpeedMult`, at the `TimeScale`), the order of the refusals, and
 which of them stop a script's trip. Teammates do not come along yet, and
 active magic effects do not get the event (#336).
+
+## World map
+
+M ("Quick Map") and the tween menu's Map entry open `map.swf`
+(`sky_ui::map_menu`, which says what the movie expects); M, Tab and Escape
+close it. The movie is loaded at each opening and dropped as it closes.
+
+- **The view** is the distant LOD of the worldspace, seen from above without
+  sky or fog: a worldspace that shares its parent's coordinates shows the
+  parent's map (Whiterun shows Tamriel). The camera takes its heights,
+  first pitch and the cells it may look at from `WRLD` `MNAM`
+  (`sky_game::world_map`). The left button drags the ground, the right one
+  turns, the wheel zooms and the movement keys pan.
+- **Markers:** found ones with their icon, those only visible as their
+  outline, the name of the one under the cursor, and the player's arrow.
+- **Indoors** it shows the world outside the nearest load door that leads
+  there; without one it is refused.
+
+A click on a marker does nothing yet. Not done: the trip, clouds, quest
+targets, the player's own marker, the local map (#286). Unverified: the
+camera's units and pitch, the zoom it opens at, how near the cursor must
+be, the message of a refusal; the game locks terrain LOD at 32 and object
+LOD at 16, and both are drawn at 16 here.
 
 ## Item menus
 
@@ -156,6 +179,7 @@ Skyrim" ([Gate to Sovngarde wiki, Pausing][gts]).
 | Training | yes | [Souls RE switches][souls] (`bTrainingMenu`) |
 | Sleep and wait | yes | [Souls RE switches][souls] |
 | Journal | yes | [Souls RE switches][souls] (the journal) |
+| World map | yes | [Souls RE switches][souls] (the map menu) |
 | HUD | no | It is up during play |
 | Dialogue | no | [Papyrus `Utility` docs][utility]: "Dialogue does not pause the game" |
 | Crafting | no | [CK wiki, IsInMenuMode][menumode]: not menu mode; Souls RE has no switch for it |
@@ -163,8 +187,7 @@ Skyrim" ([Gate to Sovngarde wiki, Pausing][gts]).
 The same Papyrus docs give what stopping means to scripts: menu mode "is
 basically defined as whenever the game is paused, usually because some menu is
 showing", `Utility.Wait` does not count the time in a menu and
-`Utility.WaitMenuMode` does. The map menu has a Souls RE switch too, and is
-to stop the world when it exists.
+`Utility.WaitMenuMode` does.
 
 The CK wiki and Nexus Mods refuse automated fetches: those pages were read
 through a search engine's summaries of them.
@@ -794,7 +817,7 @@ script-guard commit, from a fork ([Modded menus](#modded-menus)).
 ## Not done
 
 - In the journal: the stats page, settings, controls and help (#284).
-- The other menus: the map
+- The other menus: the local map
   menu and fast travel (#286), the main menu, loading screens and the
   character menu (#288).
 - In the crafting menu: the 3D item preview (`ShowItem3D`,
