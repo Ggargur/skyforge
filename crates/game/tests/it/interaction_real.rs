@@ -179,7 +179,19 @@ fn trees_without_an_ingredient_show_no_harvest_prompt() {
     let world = &setup.world;
     let (names, _) = Names::load(world, &setup.vfs, "english");
     let (mut harvested, mut bare) = (0, Vec::new());
+    // The Creation Club plugins add trees of their own.
+    let masters = [
+        "Skyrim.esm",
+        "Update.esm",
+        "Dawnguard.esm",
+        "HearthFires.esm",
+        "Dragonborn.esm",
+    ]
+    .map(|m| world.load_order().index_of(m).expect("master") as u32);
     for tree in world.ids_with_signature(*b"TREE") {
+        if !masters.contains(&tree.plugin_index()) {
+            continue;
+        }
         let named = names.full(world, tree).is_some_and(|n| !n.is_empty());
         if !named {
             continue;

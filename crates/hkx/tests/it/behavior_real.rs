@@ -6,7 +6,7 @@ use std::path::PathBuf;
 use std::time::Instant;
 
 use sky_hkx::behavior::{BehaviorGraph, NodeKind};
-use sky_hkx::graph::{Expr, Instance, Project};
+use sky_hkx::graph::{ClipSample, Expr, Instance, Project};
 use sky_hkx::{AnimationContainer, Packfile};
 use sky_vfs::Vfs;
 
@@ -101,22 +101,39 @@ fn load(vfs: &Vfs, path: &str) -> Project {
     p
 }
 
-/// The heaviest pose: its animation and weight (summed over the samples
-/// of that animation at that time: one clip under several bone weights
-/// comes as several samples).
-fn top(p: &Project, a: &Instance) -> (String, f32) {
-    let c = a.clips().first().expect("a clip plays");
+/// Whether animation `animation` of `p` is additive (`binding.blend_hint`
+/// 1): a delta laid over the pose, not a pose of its own.
+fn additive(vfs: &Vfs, p: &Project, animation: u32) -> bool {
+    let path = p.animation_path(animation).expect("animation path");
+    let file = AnimationContainer::parse(&vfs.read(&path).expect("animation")).expect("container");
+    file.bindings.first().is_some_and(|b| b.blend_hint != 0)
+}
+
+/// The samples that are poses, heaviest first (see [`additive`]).
+fn normal(vfs: &Vfs, p: &Project, a: &Instance) -> Vec<ClipSample> {
+    let mut clips = a.clips().to_vec();
+    clips.retain(|c| !additive(vfs, p, c.animation));
+    clips
+}
+
+/// The heaviest normal pose: its animation and its share of the normal
+/// samples (summed over the samples of that animation at that time: one
+/// clip under several bone weights comes as several samples). Additive
+/// clips (the body build's) are no pose and are left out.
+fn top(vfs: &Vfs, p: &Project, a: &Instance) -> (String, f32) {
+    let normal = normal(vfs, p, a);
+    let c = normal.first().expect("a clip plays");
     let name = p.character.animations[c.animation as usize]
         .rsplit('\\')
         .next()
         .unwrap()
         .to_ascii_lowercase();
-    let weight = a
-        .clips()
+    let weight = normal
         .iter()
         .filter(|o| o.animation == c.animation && (o.time - c.time).abs() < 1e-4)
         .map(|o| o.weight)
-        .sum::<f32>();
+        .sum::<f32>()
+        / normal.iter().map(|o| o.weight).sum::<f32>();
     (name, (weight * 1e4).round() / 1e4)
 }
 
@@ -161,14 +178,18 @@ fn the_human_project_walks_runs_turns_and_sits() {
         a.set_named(&p, "i1stPerson", 0.0);
         run(&p, &mut a, 1.0);
         println!("{sex} standing: {:?}", a.active_states(&p));
-        assert_eq!(top(&p, &a).0, "mt_idle.hkx");
+        assert_eq!(top(&vfs, &p, &a).0, "mt_idle.hkx");
 
         a.set_named(&p, "Speed", 82.45);
         a.set_named(&p, "SpeedSampled", 82.45);
         assert!(a.send_named(&p, "moveStart"));
         run(&p, &mut a, 1.0);
-        println!("{sex} walking: {:?} {:?}", top(&p, &a), a.active_states(&p));
-        assert_eq!(top(&p, &a), ("mt_walkforward.hkx".into(), 1.0));
+        println!(
+            "{sex} walking: {:?} {:?}",
+            top(&vfs, &p, &a),
+            a.active_states(&p)
+        );
+        assert_eq!(top(&vfs, &p, &a), ("mt_walkforward.hkx".into(), 1.0));
         // Its samples' bone weights together weigh every bone the walk
         // moves (a bone none weighs would keep its NIF transform), but the
         // camera's (no sample weighs `Camera3rd [Cam3]` or `Camera
@@ -204,9 +225,9 @@ fn the_human_project_walks_runs_turns_and_sits() {
             a.set_named(&p, "Speed", speed);
             a.set_named(&p, "SpeedSampled", speed);
             run(&p, &mut a, 0.5);
-            let t0 = a.clips()[0].time;
+            let t0 = normal(&vfs, &p, &a)[0].time;
             a.update(&p, 0.1);
-            let advanced = (a.clips()[0].time - t0).rem_euclid(p.length(walk));
+            let advanced = (normal(&vfs, &p, &a)[0].time - t0).rem_euclid(p.length(walk));
             println!(
                 "{sex} walk at {speed}: {advanced:.3} s per 0.1 s, {:?}",
                 a.clips()
@@ -215,68 +236,84 @@ fn the_human_project_walks_runs_turns_and_sits() {
         }
         a.set_named(&p, "SpeedSampled", 351.0);
         run(&p, &mut a, 0.5);
-        assert_eq!(top(&p, &a).0, "mt_runforward.hkx");
+        assert_eq!(top(&vfs, &p, &a).0, "mt_runforward.hkx");
         a.set_named(&p, "SpeedSampled", 82.45);
         a.set_named(&p, "Direction", 0.25);
         run(&p, &mut a, 0.5);
         println!("{sex} walking right: {:?}", a.clips());
-        assert_eq!(top(&p, &a).0, "mt_walkright.hkx");
+        assert_eq!(top(&vfs, &p, &a).0, "mt_walkright.hkx");
         a.set_named(&p, "Direction", 0.0);
         a.set_named(&p, "Speed", 0.0);
         a.set_named(&p, "SpeedSampled", 0.0);
         assert!(a.send_named(&p, "moveStop"));
         run(&p, &mut a, 1.0);
-        assert_eq!(top(&p, &a).0, "mt_idle.hkx");
+        assert_eq!(top(&vfs, &p, &a).0, "mt_idle.hkx");
 
         // Turning in place.
         a.set_named(&p, "TurnDelta", -60.0);
         assert!(a.send_named(&p, "turnRight"));
         run(&p, &mut a, 0.5);
-        println!("{sex} turning: {:?} {:?}", top(&p, &a), a.active_states(&p));
-        assert_eq!(top(&p, &a).0, "mt_turnright60.hkx");
+        println!(
+            "{sex} turning: {:?} {:?}",
+            top(&vfs, &p, &a),
+            a.active_states(&p)
+        );
+        assert_eq!(top(&vfs, &p, &a).0, "mt_turnright60.hkx");
         a.send_named(&p, "turnStop");
         run(&p, &mut a, 0.5);
-        assert_eq!(top(&p, &a).0, "mt_idle.hkx");
+        assert_eq!(top(&vfs, &p, &a).0, "mt_idle.hkx");
 
         // A chair: enter, sit, exit, stand.
         assert!(a.send_named(&p, "IdleChairFrontEnter"));
         run(&p, &mut a, 0.2);
         println!(
             "{sex} sitting down: {:?} {:?}",
-            top(&p, &a),
+            top(&vfs, &p, &a),
             a.active_states(&p)
         );
         assert!(
-            top(&p, &a).0.starts_with("chair_frontenter"),
+            top(&vfs, &p, &a).0.starts_with("chair_frontenter"),
             "{:?}",
-            top(&p, &a)
+            top(&vfs, &p, &a)
         );
         run(&p, &mut a, 4.0);
-        println!("{sex} seated: {:?} {:?}", top(&p, &a), a.active_states(&p));
-        assert!(top(&p, &a).0.starts_with("chair_idle"), "{:?}", top(&p, &a));
+        println!(
+            "{sex} seated: {:?} {:?}",
+            top(&vfs, &p, &a),
+            a.active_states(&p)
+        );
+        assert!(
+            top(&vfs, &p, &a).0.starts_with("chair_idle"),
+            "{:?}",
+            top(&vfs, &p, &a)
+        );
         assert!(a.send_named(&p, "IdleChairFrontExit"));
         run(&p, &mut a, 0.2);
         assert!(
-            top(&p, &a).0.starts_with("chair_frontexit"),
+            top(&vfs, &p, &a).0.starts_with("chair_frontexit"),
             "{:?}",
-            top(&p, &a)
+            top(&vfs, &p, &a)
         );
         run(&p, &mut a, 4.0);
         println!(
             "{sex} up again: {:?} {:?}",
-            top(&p, &a),
+            top(&vfs, &p, &a),
             a.active_states(&p)
         );
-        assert_eq!(top(&p, &a).0, "mt_idle.hkx");
+        assert_eq!(top(&vfs, &p, &a).0, "mt_idle.hkx");
 
         // A bed.
         assert!(a.send_named(&p, "IdleBedLeftEnterStart"));
         run(&p, &mut a, 8.0);
-        println!("{sex} in bed: {:?} {:?}", top(&p, &a), a.active_states(&p));
-        assert_eq!(top(&p, &a).0, "bed_leftsleep.hkx");
+        println!(
+            "{sex} in bed: {:?} {:?}",
+            top(&vfs, &p, &a),
+            a.active_states(&p)
+        );
+        assert_eq!(top(&vfs, &p, &a).0, "bed_leftsleep.hkx");
         a.send_named(&p, "IdleBedExitStart");
         run(&p, &mut a, 10.0);
-        assert_eq!(top(&p, &a).0, "mt_idle.hkx");
+        assert_eq!(top(&vfs, &p, &a).0, "mt_idle.hkx");
 
         // Cost of one update of a walking actor.
         a.set_named(&p, "Speed", 120.0);

@@ -81,7 +81,11 @@ fn find(d: &Data, pick: impl Fn(&BookView) -> bool) -> BookView {
 /// The pages the book menu lays `view` out into, and the first ones'
 /// texts.
 fn first_pages(d: &Data, view: &BookView, n: usize) -> (usize, Vec<String>) {
-    let mut ui = layer(d);
+    first_pages_of(&mut layer(d), view, n)
+}
+
+/// [`first_pages`] in a layer already loaded.
+fn first_pages_of(ui: &mut UiLayer, view: &BookView, n: usize) -> (usize, Vec<String>) {
     let count = ui
         .open_book(&view.text, view.note, None)
         .expect("book menu");
@@ -227,8 +231,10 @@ fn the_longest_book_opens_quickly() {
     // The longest text of a book (The Real Barenziah, v5, about 40K
     // characters) used to take seconds to lay out, all on the frame.
     let view = find(&d, |v| !v.note && v.text.len() > 35_000);
+    // The layer loads the other menus: the clock starts after it.
+    let mut ui = layer(&d);
     let started = std::time::Instant::now();
-    let (count, pages) = first_pages(&d, &view, 2);
+    let (count, pages) = first_pages_of(&mut ui, &view, 2);
     let took = started.elapsed();
     eprintln!("{}: {count} pages in {took:?}", view.name);
     assert!(count > 50, "{count}");

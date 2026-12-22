@@ -472,17 +472,24 @@ fn ui_layer_frame_time() {
 
 /// The game's Interface archive with the mod folders under
 /// SKYFORGE_UI_MODS (each holding an `Interface/`) over it, and the
-/// archive alone as the base game's files.
-fn modded_assets(mods: &[&str]) -> Arc<UiAssets> {
+/// archive alone as the base game's files. `None`, saying so, without
+/// SKYFORGE_UI_MODS.
+fn modded_assets(mods: &[&str]) -> Option<Arc<UiAssets>> {
     let dir = PathBuf::from(std::env::var("SKYRIM_DATA").expect("SKYRIM_DATA"));
-    let mods_dir = PathBuf::from(std::env::var("SKYFORGE_UI_MODS").expect("SKYFORGE_UI_MODS"));
+    let Some(mods_dir) = std::env::var_os("SKYFORGE_UI_MODS").map(PathBuf::from) else {
+        eprintln!("skipped: set SKYFORGE_UI_MODS to a folder holding {mods:?}");
+        return None;
+    };
     let bsa = dir.join("Skyrim - Interface.bsa");
     let mut b = Vfs::builder().archive(&bsa);
     for m in mods {
         b = b.loose_dir(mods_dir.join(m));
     }
     let vanilla = Vfs::builder().archive(&bsa).build().expect("vanilla vfs");
-    UiAssets::from_vfs_with_vanilla(Arc::new(b.build().expect("vfs")), Arc::new(vanilla))
+    Some(UiAssets::from_vfs_with_vanilla(
+        Arc::new(b.build().expect("vfs")),
+        Arc::new(vanilla),
+    ))
 }
 
 /// Better MessageBox Controls' `messagebox.swf` runs a timer script that
@@ -492,7 +499,9 @@ fn modded_assets(mods: &[&str]) -> Arc<UiAssets> {
 #[test]
 #[ignore = "needs SKYRIM_DATA and SKYFORGE_UI_MODS (a folder with Better MessageBox Controls)"]
 fn a_modded_message_box_that_runs_away_is_contained_and_replaced() {
-    let a = modded_assets(&["Better MessageBox Controls"]);
+    let Some(a) = modded_assets(&["Better MessageBox Controls"]) else {
+        return;
+    };
     assert!(a.is_modded("interface/messagebox.swf"));
     let mut layer = sky_ui::UiLayer::new(a, None, (1280, 720), sky_ui::UiOptions::default());
     assert_eq!(layer.origins().1, Some(sky_ui::MenuOrigin::Mod));
@@ -528,7 +537,9 @@ fn a_modded_message_box_that_runs_away_is_contained_and_replaced() {
 #[test]
 #[ignore = "needs SKYRIM_DATA and SKYFORGE_UI_MODS (a folder with SkyHUD)"]
 fn a_modded_hud_runs_within_its_budget() {
-    let a = modded_assets(&["SkyHUD"]);
+    let Some(a) = modded_assets(&["SkyHUD"]) else {
+        return;
+    };
     assert!(a.is_modded("interface/hudmenu.swf"));
     let mut layer = sky_ui::UiLayer::new(a, None, (1280, 720), sky_ui::UiOptions::default());
     assert_eq!(layer.origins().0, Some(sky_ui::MenuOrigin::Mod));

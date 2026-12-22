@@ -352,7 +352,10 @@ fn renders_whiterun_sky_at_hours() {
 #[test]
 #[ignore = "needs a GPU, SKYRIM_DATA and SKY_VIEWS"]
 fn renders_tamriel_views_from_env() {
-    let spec = std::env::var("SKY_VIEWS").expect("SKY_VIEWS not set");
+    let Ok(spec) = std::env::var("SKY_VIEWS") else {
+        eprintln!("skipped: set SKY_VIEWS to the views to render");
+        return;
+    };
     let views: Vec<View> = spec
         .split(';')
         .filter(|s| !s.trim().is_empty())

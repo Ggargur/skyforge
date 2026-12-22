@@ -544,8 +544,8 @@ pub struct Menu {
     visible: (f64, f64, f64, f64),
     /// Why the scripts were stopped, once they were.
     stop: Option<ScriptStop>,
-    /// The scripts' wall-clock limit ([`MAX_SCRIPT_TIME`] unless the
-    /// assets set another; [`MOD_SCRIPT_TIME`] under a budget).
+    /// The scripts' wall-clock limit ([`MAX_SCRIPT_TIME`], or
+    /// [`MOD_SCRIPT_TIME`] under a budget).
     script_limit: Duration,
     /// The budget's check, for a menu run under one.
     guard: Option<Rc<Guard>>,
@@ -603,7 +603,7 @@ impl Menu {
         swf.insert_at_start(&bridge::init_action_tag(swf.stage_size()?, safe))?;
         let file = path.rsplit('/').next().unwrap_or(path);
         let script_limit = match budget {
-            Some(_) => MAX_SCRIPT_TIME.max(MOD_SCRIPT_TIME),
+            Some(_) => MOD_SCRIPT_TIME,
             None => MAX_SCRIPT_TIME,
         };
         let guard = budget.map(|b| Rc::new(Guard::new(b)));

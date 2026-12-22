@@ -1195,7 +1195,7 @@ impl Renderer {
                 color_format,
                 key,
                 "vs_skinned",
-                "fs_main",
+                "fs_skinned",
                 &buffers,
             )
         })
@@ -1733,7 +1733,7 @@ impl Renderer {
                 self.space,
             );
             if let Some(z) = surface {
-                frame = frame.under_water(z);
+                frame = frame.under_water(z).uncovered();
             }
             self.queue
                 .write_buffer(&self.view_model_buffer, 0, bytemuck::bytes_of(&frame));
@@ -1973,6 +1973,7 @@ mod tests {
             ("FALLOFF", f::FALLOFF),
             ("MEMBRANE", f::MEMBRANE),
             ("EDGE_INVERSE", f::EDGE_INVERSE),
+            ("MODULATE", f::MODULATE),
             ("HOLES", f::HOLES),
         ] {
             let decl = format!("const {name}: u32 = {v}u;");
