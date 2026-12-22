@@ -80,6 +80,7 @@
 //! does not link into a cell (or the script's `abRealJail = false`) is
 //! served at once; that all but the gold goes to the evidence chest.
 
+use crate::cell_resets::attacks_on_sight;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::sync::Arc;
 
@@ -937,7 +938,41 @@ impl State {
         let had = self.crime.bounties.remove(&faction).unwrap_or_default();
         self.crime.crimes.retain(|c| c.faction != faction);
         self.crime.resisting.remove(&faction);
+        self.forget_assaults(faction);
         had.total()
+    }
+
+    /// The bounty with `faction` was settled: what the player did to its
+    /// actors is paid for, so hurting one of them again is a new crime (or
+    /// none). An owned animal whose faction only a witness gave is
+    /// forgotten with any.
+    fn forget_assaults(&mut self, faction: GlobalFormId) {
+        let marked: Vec<GlobalFormId> = self.crime.assaulted.iter().copied().collect();
+        for actor in marked {
+            let theirs = match self.actor_crime_faction(actor) {
+                Some(f) => f == faction,
+                None => {
+                    self.is_creature(actor)
+                        && self.creature_owner(actor).is_some_and(|owner| {
+                            self.owner_crime_faction(owner, &[])
+                                .is_none_or(|f| f == faction)
+                        })
+                }
+            };
+            if theirs {
+                self.crime.assaulted.remove(&actor);
+            }
+        }
+    }
+
+    /// Whether `actor` is the player's enemy by its own nature: its
+    /// `Aggression` attacks the player on sight (and no magic calms it).
+    /// Hurting or killing it is no crime, whoever struck first.
+    pub fn attacks_player_on_sight(&mut self, actor: GlobalFormId) -> bool {
+        let aggression = self.av_get(actor, "aggression").unwrap_or(0.0);
+        aggression >= 1.0
+            && !self.magic_flags(actor).calmed
+            && attacks_on_sight(aggression, self.actor_reaction(actor, self.player))
     }
 
     fn push_crime_event(&mut self, e: CrimeEvent) {
@@ -952,6 +987,8 @@ impl State {
     /// factions (`XOWN`: livestock, pets). Wild animals are nobody's
     /// (UESP "Skyrim:Crime": murder is the killing of a non-hostile
     /// person or domestic animal).
+    /// TODO(unverified): that livestock costs what a person does (1000,
+    /// 1040 with the assault); player reports give 5 or 45 for a chicken.
     pub fn harm_is_crime(&mut self, victim: GlobalFormId) -> bool {
         !self.is_creature(victim)
             || self.actor_crime_faction(victim).is_some()
@@ -987,6 +1024,7 @@ impl State {
     pub(crate) fn note_murder(&mut self, actor: GlobalFormId, killer: Option<GlobalFormId>) {
         if killer == Some(self.player)
             && self.crime.assaulted.contains(&actor)
+            && !self.attacks_player_on_sight(actor)
             && self.crime.murders.len() < MAX_CRIME_EVENTS
         {
             self.crime.murders.push(actor);
@@ -1000,7 +1038,7 @@ impl State {
     /// track crime or ignores this one. Nothing at all, not even a line,
     /// for harm that is no crime ([`State::harm_is_crime`]). An owned
     /// creature without a crime faction is its owner's
-    /// ([`State::report_crime_on`]).
+    /// ([`State::owner_crime_faction`]).
     pub fn commit_crime(
         &mut self,
         kind: CrimeKind,

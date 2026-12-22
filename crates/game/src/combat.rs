@@ -1319,6 +1319,9 @@ pub struct Combat {
     stealth: Stealth,
     /// Guards that reached the player to arrest it, with their faction.
     arrests: Vec<(GlobalFormId, GlobalFormId)>,
+    /// The one a blow of the player's is landing on now: what the blow
+    /// carries is part of its crime.
+    striking: Option<GlobalFormId>,
     /// Actors the player assaulted that nobody saw yet: reported once
     /// someone has the player detected.
     /// TODO(unverified): not saved; after a load they are not reported.
@@ -1389,6 +1392,7 @@ impl Combat {
             player: PlayerFight::default(),
             stealth: Stealth::default(),
             arrests: Vec::new(),
+            striking: None,
             unreported: std::collections::HashSet::new(),
             wanted: Vec::new(),
             left: Vec::new(),
@@ -1661,6 +1665,8 @@ impl Combat {
     /// The player's bounty with `faction` was settled (paid, or served):
     /// those of the faction stop fighting it.
     pub fn crime_settled(&mut self, rt: &mut Runtime, faction: GlobalFormId) {
+        // What the bounty forgot is not reported later either.
+        self.unreported.retain(|&v| rt.was_assaulted(v));
         let player = rt.player();
         for (&id, f) in &mut self.fighters {
             let fights = f.target == Some(player) || f.resume == Some(player);
@@ -3993,9 +3999,11 @@ impl Combat {
         } else {
             1.0
         };
-        // Whether the one hit was fighting the player already: hitting
-        // it is no crime then.
-        let hostile = self.hostile_to(rt, s.target, player);
+        // Whether the player had attacked the one hit first, and whether
+        // it is an enemy anyway: asked before the blow (its death forgets
+        // the first).
+        let begun = rt.was_assaulted(s.target);
+        let enemy = self.enemy_of_its_own(rt, s.target, player, begun);
         if s.target != player {
             rt.set_blocking(s.target, s.blocking);
         }
@@ -4012,9 +4020,6 @@ impl Combat {
             * (1.0 - armor)
             * (1.0 - block)
             * self.difficulty_mult(player, s.attacker, s.target);
-        // Whether the player had attacked it first, asked before the
-        // blow: its death forgets it.
-        let begun = rt.was_assaulted(s.target);
         let outcome = rt.hit(Hit {
             target: s.target,
             attacker: Some(s.attacker),
@@ -4078,9 +4083,10 @@ impl Combat {
             rt.notify(format!("Sneak attack for {sneak:.1}X damage"));
         }
         self.skill_experience(rt, &s, raw, block, sneak, outcome);
-        if s.attacker == player && s.target != player {
-            self.player_crime(rt, s.target, (hostile, begun), outcome, sneak <= 1.0);
-        }
+        // The player's crime is one for the blow and all it carries, judged
+        // by how it left the victim: until then its magic charges nothing.
+        let crime = s.attacker == player && s.target != player;
+        self.striking = crime.then_some(s.target);
         // What the weapon carries: its enchantment, a poison, and the
         // spells the attacker's perks put on a hit.
         if outcome != HitOutcome::Ignored && matches!(s.kind, BlowKind::Melee | BlowKind::Shot) {
@@ -4090,6 +4096,15 @@ impl Combat {
                     self.touch(rt, s.attacker, s.target, &item, None, false);
                 }
             }
+        }
+        self.striking = None;
+        if crime {
+            let outcome = if outcome != HitOutcome::Ignored && rt.is_dead(s.target) {
+                HitOutcome::Killed
+            } else {
+                outcome
+            };
+            self.player_crime(rt, s.target, (enemy, begun), outcome, sneak <= 1.0);
         }
         blow
     }
@@ -4166,26 +4181,29 @@ impl Combat {
         }
     }
 
-    /// Whether `target` is `attacker`'s enemy of its own accord: it
-    /// fights it already, or it attacks it on sight (a bandit that has
-    /// not noticed it yet).
-    fn hostile_to(&self, rt: &mut Runtime, target: GlobalFormId, attacker: GlobalFormId) -> bool {
-        if self
+    /// Whether `target` is `attacker`'s enemy of its own accord, asked
+    /// before the blow: the player hurting it is no crime. It attacks the
+    /// player on sight (a bandit that has not noticed it yet), whoever
+    /// struck first; or it fights `attacker` already, the player not
+    /// having `begun` it.
+    fn enemy_of_its_own(
+        &self,
+        rt: &mut Runtime,
+        target: GlobalFormId,
+        attacker: GlobalFormId,
+        begun: bool,
+    ) -> bool {
+        let fights = self
             .fighters
             .get(&target)
-            .is_some_and(|f| f.target == Some(attacker))
-        {
-            return true;
-        }
-        let aggression = rt.actor_value(target, "aggression").unwrap_or(0.0);
-        aggression >= 1.0
-            && !rt.magic_flags(target).calmed
-            && attacks_on_sight(aggression, rt.actor_reaction(target, attacker))
+            .is_some_and(|f| f.target == Some(attacker));
+        (fights && !begun) || rt.attacks_player_on_sight(target)
     }
 
     /// The player hurt `victim` (a blow, a spell): an assault unless the
-    /// victim was `hostile` of its own accord (not for the player having
-    /// started it, `begun`: both asked before the blow), once a victim; a
+    /// victim was an `enemy` of its own accord
+    /// ([`Combat::enemy_of_its_own`]), once a victim (`begun`: the player
+    /// had attacked it already; both asked before the blow); a
     /// murder when it dies of what the player started, alone when one
     /// blow did it all (UESP "Skyrim:Crime"). Nothing for harm that is no
     /// crime (a wild animal). The witnesses are those that have detected
@@ -4197,7 +4215,7 @@ impl Combat {
         &mut self,
         rt: &mut Runtime,
         victim: GlobalFormId,
-        (hostile, begun): (bool, bool),
+        (enemy, begun): (bool, bool),
         outcome: HitOutcome,
         aware: bool,
     ) {
@@ -4208,7 +4226,7 @@ impl Combat {
         if aware {
             self.alert_to_player(rt, victim);
         }
-        if (hostile && !begun) || !rt.harm_is_crime(victim) {
+        if enemy || !rt.harm_is_crime(victim) {
             return;
         }
         if outcome != HitOutcome::Killed {
@@ -4231,6 +4249,11 @@ impl Combat {
     /// killed since ([`Runtime::take_murders`]), by a blow or not.
     fn report_murders(&mut self, rt: &mut Runtime) {
         for victim in rt.take_murders() {
+            // One that died away from here (a damage effect that ran on
+            // after the player left) was seen by nobody here.
+            if !self.fighters.contains_key(&victim) {
+                continue;
+            }
             let witnesses = self.witnesses(rt);
             rt.commit_crime(sky_runtime::crime::CrimeKind::Murder, victim, &witnesses);
         }

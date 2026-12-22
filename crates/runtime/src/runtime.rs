@@ -1852,6 +1852,12 @@ impl Runtime {
         lock(&self.shared).harm_is_crime(victim)
     }
 
+    /// Whether `actor` attacks the player on sight (see
+    /// `State::attacks_player_on_sight`).
+    pub fn attacks_player_on_sight(&self, actor: GlobalFormId) -> bool {
+        lock(&self.shared).attacks_player_on_sight(actor)
+    }
+
     /// The victims whose murder is to be reported (see
     /// `State::take_murders`).
     pub fn take_murders(&mut self) -> Vec<GlobalFormId> {

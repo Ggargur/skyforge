@@ -16,6 +16,7 @@ use sky_loadorder::GlobalFormId;
 use sky_papyrus::MemorySource;
 use sky_physics::PlayerConfig;
 use sky_runtime::Runtime;
+use sky_runtime::actor_values::HitOutcome;
 use sky_runtime::magic::{Cast, FEET, HAND_LEFT, HAND_RIGHT};
 use sky_world::World;
 use sky_world::actors::{ActorRecords, EquippedWeapon, Form};
@@ -112,8 +113,12 @@ struct Arena {
 /// The innkeeper with `gear` at `at`, the player at the origin facing +x
 /// with 200 magicka.
 fn arena(gear: impl FnOnce(&World<'_>) -> Gear, at: Vec3) -> Arena {
-    let world =
-        world_of(vec![("Doors.esm", doors_plugin()), ("Magic.esp", plugin())]).expect("world");
+    let world = world_of(vec![
+        ("Doors.esm", doors_plugin()),
+        ("Magic.esp", plugin()),
+        ("Perks.esp", px::perk_plugin()),
+    ])
+    .expect("world");
     let mut rt = Runtime::new(
         Arc::clone(&world),
         MemorySource::default(),
@@ -610,6 +615,50 @@ fn a_poisoned_weapon_poisons_once() {
         .player_attack(&mut a.rt, a.player, 0.0, false)
         .expect("in reach");
     assert!(!a.rt.magic_flags(a.npc).paralyzed);
+}
+
+/// A blow that leaves the victim alive and whose enchantment finishes it
+/// is one blow: murder alone, without the assault.
+#[test]
+fn a_kill_by_the_enchantment_of_one_blow_is_murder_alone() {
+    let mut a = arena(bare, Vec3::new(100.0, 0.0, 0.0));
+    let player = a.rt.player();
+    // The second `perk` plugin's crime faction.
+    let faction = GlobalFormId::new(2, px::CRIME_FACTION);
+    let witness =
+        a.rt.place_at(fx::gid(fx::INNKEEPER_BASE), a.npc, 1)
+            .expect("a new reference");
+    a.driver.add_actor(
+        ActorSpec {
+            reference: witness,
+            packages: Vec::new(),
+            feet: Vec3::new(0.0, 200.0, 0.0),
+            yaw: -std::f32::consts::FRAC_PI_2,
+            editor_cell: Some(fx::gid(fx::INN)),
+            cell: Some(fx::gid(fx::INN)),
+            capsule: PlayerConfig::default(),
+            modes: Default::default(),
+        },
+        1.0,
+        None,
+        Gear::default(),
+    );
+    for who in [a.npc, witness] {
+        a.rt.set_crime_faction(who, Some(faction));
+    }
+    a.run(1.5, |_, _| false);
+    assert!(a.rt.detects(witness, player));
+    a.give_and_equip(FIRE_SWORD);
+    // The sword takes 7, the fire the rest.
+    a.rt.set_actor_value(a.npc, "Health", 8.0);
+    let blow = a
+        .driver
+        .player_attack(&mut a.rt, a.player, 0.0, false)
+        .expect("in reach");
+    assert!(matches!(blow.outcome, HitOutcome::Damaged(_)), "{blow:?}");
+    assert!(a.rt.is_dead(a.npc));
+    a.run(1.0, |_, _| false);
+    assert_eq!(a.rt.crime_gold(faction).violent, 1000);
 }
 
 #[test]

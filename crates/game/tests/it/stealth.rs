@@ -982,6 +982,75 @@ fn killing_one_who_helps_the_victim_is_murder() {
     assert_eq!(a.crimes(), [CrimeKind::Assault, CrimeKind::Murder]);
 }
 
+/// Paying the bounty settles what the player did: the marks of that
+/// faction's actors go (not another's), so one that fights the player
+/// later is an aggressor like any other. So does serving the sentence.
+#[test]
+fn a_settled_bounty_forgets_who_was_attacked() {
+    for jail in [false, true] {
+        let (mut a, faction) = witnessed(70.0);
+        let (npc, p) = (a.npc, a.rt.player());
+        a.swing().expect("in reach");
+        let stranger = a.add(
+            fx::gid(fx::INNKEEPER_BASE),
+            Vec3::new(0.0, -600.0, 0.0),
+            PI / 2.0,
+        );
+        a.rt.set_crime_faction(stranger, Some(id(px::GUARD_FACTION)));
+        a.rt.note_assaulted(stranger);
+        if jail {
+            a.rt.send_player_to_jail(faction, true, false);
+        } else {
+            assert_eq!(a.rt.pay_crime_gold(faction), 40);
+        }
+        a.driver.combat.crime_settled(&mut a.rt, faction);
+        assert!(!a.rt.was_assaulted(npc));
+        assert!(a.rt.was_assaulted(stranger));
+        a.crimes();
+        a.driver.combat.start(npc, p);
+        a.run(0.5);
+        a.swing_to_death(npc);
+        a.run(1.0);
+        assert_eq!(a.crimes(), []);
+        assert_eq!(a.rt.crime_gold(faction), bounty(0, 0));
+    }
+}
+
+/// One attacked first that has since come to attack the player on sight
+/// is no murder, by a blow or by a damage effect.
+#[test]
+fn killing_one_who_now_attacks_on_sight_is_no_murder() {
+    for by_blow in [true, false] {
+        let (mut a, faction) = witnessed(70.0);
+        let (npc, p) = (a.npc, a.rt.player());
+        a.swing().expect("in reach");
+        a.rt.set_actor_value(npc, "Aggression", 2.0);
+        a.run(0.5);
+        if by_blow {
+            a.swing_to_death(npc);
+        } else {
+            assert_eq!(a.rt.damage_health(npc, Some(p), 1000.0), HitOutcome::Killed);
+        }
+        a.run(1.0);
+        assert_eq!(a.crimes(), [CrimeKind::Assault]);
+        assert_eq!(a.rt.crime_gold(faction), bounty(40, 0));
+    }
+}
+
+/// The player's damage that runs out a victim's health after it is no
+/// longer where the player is has no witness there.
+#[test]
+fn a_death_away_from_the_player_is_not_seen() {
+    let (mut a, faction) = witnessed(500.0);
+    let (npc, p) = (a.npc, a.rt.player());
+    a.swing().expect("in reach");
+    a.driver.remove_actor(npc);
+    a.run(0.5);
+    assert_eq!(a.rt.damage_health(npc, Some(p), 1000.0), HitOutcome::Killed);
+    a.run(1.0);
+    assert_eq!(a.rt.crime_gold(faction), bounty(40, 0));
+}
+
 /// A beast before the player, `health` strong, and a citizen looking on.
 fn hunt(health: f32) -> (Arena, GlobalFormId, GlobalFormId) {
     let mut a = arena(Vec3::new(0.0, 200.0, 0.0), -PI / 2.0);
