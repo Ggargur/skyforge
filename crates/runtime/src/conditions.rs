@@ -752,9 +752,13 @@ impl State {
         false
     }
 
-    /// Where a reference is: its editor location, as nothing moves between
-    /// locations yet; None for the player.
+    /// Where a reference is: the player, the location of the cell the host
+    /// says it is in; others, their editor location, as nothing moves them
+    /// between locations yet.
     pub fn current_location(&mut self, reference: GlobalFormId) -> Option<GlobalFormId> {
+        if reference == self.player {
+            return self.world.cell_location(self.player_cell?);
+        }
         self.reference(reference)?.editor_location
     }
 

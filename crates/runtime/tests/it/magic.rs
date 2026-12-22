@@ -315,6 +315,21 @@ fn a_weakness_raises_what_fire_does_while_it_lasts() {
 }
 
 #[test]
+fn hours_passing_at_once_end_effects_and_regenerate() {
+    let (mut rt, _) = booted();
+    let (player, npc) = (rt.player(), gid(GUARD));
+    apply(&mut rt, fx::WEAKNESS, npc, player);
+    rt.set_actor_value(player, "HealRate", 0.7);
+    let full = health(&rt, player);
+    rt.damage_actor_value(player, "Health", full - 10.0);
+    assert!(health(&rt, player) < full);
+    // One hour at the default TimeScale is 180 seconds.
+    rt.pass_effects(180.0);
+    assert!(rt.active_effects(npc).is_empty());
+    assert!(near(health(&rt, player), full));
+}
+
+#[test]
 fn damage_over_time_is_dealt_as_time_passes() {
     let (mut rt, _) = booted();
     let (player, npc) = (rt.player(), gid(GUARD));

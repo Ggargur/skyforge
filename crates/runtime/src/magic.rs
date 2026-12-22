@@ -353,7 +353,7 @@ impl EffectDef {
     }
 
     /// It changes its value while it lasts and gives it back after.
-    fn recovers(&self) -> bool {
+    pub(crate) fn recovers(&self) -> bool {
         matches!(
             self.archetype,
             archetype::PEAK_VALUE_MODIFIER | archetype::ACCUMULATE_MAGNITUDE

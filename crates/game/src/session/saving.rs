@@ -247,6 +247,7 @@ impl<A: AudioOut> Session<A> {
         self.train_request = None;
         self.tween_request = false;
         self.skills_request = false;
+        self.forget_rest();
         // The furniture too: the player is not on the old game's chair.
         self.forget_furniture();
         if self.crafting.take().is_some()

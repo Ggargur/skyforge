@@ -120,6 +120,14 @@ fn register_sleep(st: &mut State, c: &NativeCall<'_>) -> Res {
     register(st, c, EventKind::Sleep)
 }
 
+fn unregister_sleep(st: &mut State, c: &NativeCall<'_>) -> Res {
+    let (h, script) = this_script(c)?;
+    st.forms
+        .registrations
+        .remove(&(h, script.to_ascii_lowercase(), EventKind::Sleep));
+    Ok(Value::None)
+}
+
 fn register_tracked_stats(st: &mut State, c: &NativeCall<'_>) -> Res {
     register(st, c, EventKind::TrackedStats)
 }
@@ -158,8 +166,7 @@ fn get_editor_location(st: &mut State, c: &NativeCall<'_>) -> Res {
     Ok(loc.map_or(Value::None, |l| st.form_value(l)))
 }
 
-/// `GetCurrentLocation`: the editor location, as nothing moves between
-/// locations yet (None for the player).
+/// `GetCurrentLocation` ([`State::current_location`]).
 fn get_current_location(st: &mut State, c: &NativeCall<'_>) -> Res {
     let id = this_ref(st, c)?;
     let loc = st.current_location(id);
@@ -979,7 +986,8 @@ pub(crate) fn function(class: &str, name: &str) -> Option<Native> {
         ("Quest", "UpdateCurrentInstanceGlobal") => quest_update_instance_global,
         ("Keyword", "SendStoryEvent") => send_story_event,
         ("Keyword", "SendStoryEventAndWait") => send_story_event_and_wait,
-        ("Form" | "Alias", "RegisterForSleep") => register_sleep,
+        ("Form" | "Alias" | "ActiveMagicEffect", "RegisterForSleep") => register_sleep,
+        ("Form" | "Alias" | "ActiveMagicEffect", "UnregisterForSleep") => unregister_sleep,
         ("Form" | "Alias", "RegisterForTrackedStatsEvent") => register_tracked_stats,
         ("ObjectReference" | "ReferenceAlias", "AddInventoryEventFilter") => add_inventory_filter,
         ("ObjectReference", "SetNoFavorAllowed") => set_no_favor_allowed,

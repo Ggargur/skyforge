@@ -862,6 +862,7 @@ impl Runtime {
                     // Its updates and animation events stop with it.
                     let h = effect_handle(id);
                     st.timers.retain(|t| t.handle != h);
+                    st.forms.registrations.retain(|r| r.0 != h);
                     st.anim.drop_owner(h);
                 }
             }
@@ -871,6 +872,7 @@ impl Runtime {
                     st.magic.objects.remove(&id);
                     let h = effect_handle(id);
                     st.timers.retain(|t| t.handle != h);
+                    st.forms.registrations.retain(|r| r.0 != h);
                     st.anim.drop_owner(h);
                     drops.push(h);
                 }
@@ -1067,6 +1069,12 @@ impl Runtime {
             r.position = position;
             r.angle = angle;
         }
+    }
+
+    /// The cell the player is in, told by the host every frame
+    /// (`GetCurrentLocation` of the player).
+    pub fn set_player_cell(&mut self, cell: Option<GlobalFormId>) {
+        lock(&self.shared).player_cell = cell;
     }
 
     /// Sets a global variable (the host keeps `GameHour` and friends up to

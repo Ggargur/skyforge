@@ -485,6 +485,11 @@ impl World<'_> {
         })
     }
 
+    /// The location (`XLCN`) of `cell`.
+    pub fn cell_location(&self, cell: GlobalFormId) -> Option<GlobalFormId> {
+        self.form_field(cell, b"XLCN")
+    }
+
     /// The encounter zone of `cell`: its own `XEZN`, else its location's
     /// or the nearest parent location's (see the module docs).
     pub fn cell_zone(&self, cell: GlobalFormId) -> Option<GlobalFormId> {

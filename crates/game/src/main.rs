@@ -417,6 +417,10 @@ struct Args {
     /// smoke runs; `--ui-key-at` marks favourites with `f` first).
     #[arg(long)]
     favorites_at: Option<u64>,
+    /// Open the wait menu at this presented frame, as T does (for smoke
+    /// runs; `--ui-key-at` moves the slider and presses Enter).
+    #[arg(long)]
+    wait_at: Option<u64>,
     /// Activate this locked door or container once the scripts and menus
     /// are up (its key, or the lockpicking menu; `--give Lockpick:5`
     /// gives picks): its form id in hex, as `--talk-to` (for smoke runs).
@@ -1608,6 +1612,7 @@ fn main() -> Result<()> {
         train_with: args.train_with.map(form_id),
         tween_at: args.tween_at,
         favorites_at: args.favorites_at,
+        wait_at: args.wait_at,
         pickpocket: args.pickpocket.map(form_id),
         lockpick: args.lockpick.map(form_id),
         craft: args.craft.map(form_id),

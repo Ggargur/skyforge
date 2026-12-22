@@ -130,7 +130,7 @@ impl Combat {
 
     /// Time passes for the summoned: they go when their time is up, or
     /// their caster is dead, or a while after they die.
-    pub(super) fn age_summons(&mut self, rt: &Runtime, dt: f32) {
+    pub(crate) fn age_summons(&mut self, rt: &Runtime, dt: f32) {
         let mut gone = Vec::new();
         for s in &mut self.summoned {
             if rt.is_dead(s.creature) {
