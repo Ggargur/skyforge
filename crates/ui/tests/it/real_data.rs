@@ -788,3 +788,96 @@ fn the_dialogue_menus_exit_button_shows_the_tab_key_and_leaves_when_clicked() {
     let log = d.menu_mut().take_log();
     assert!(!log.iter().any(|l| l.contains("Error")), "{log:?}");
 }
+
+/// The HUD's compass with `markers`, after `history` of earlier sets.
+fn compass_of(
+    a: &Arc<UiAssets>,
+    history: &[Vec<sky_ui::CompassMarker>],
+    markers: Vec<sky_ui::CompassMarker>,
+    png: &str,
+) -> Vec<u8> {
+    let state = |markers| sky_ui::HudState {
+        markers,
+        ..Default::default()
+    };
+    let mut states: Vec<_> = history.iter().cloned().map(state).collect();
+    states.push(state(markers));
+    draw_hud(a, &states, 4, None, png)
+}
+
+#[test]
+#[ignore = "needs SKYRIM_DATA and a GPU"]
+fn the_compass_shows_the_markers_it_is_given_and_drops_the_rest() {
+    let a = assets();
+    let at = |bearing, kind, found| sky_ui::CompassMarker {
+        bearing,
+        alpha: 1.0,
+        frame: sky_ui::marker_frame(kind, found).unwrap(),
+    };
+    // A found town to the left, an unfound cave to the right.
+    let two = vec![at(335.0, 2, true), at(25.0, 4, false)];
+    let fresh = compass_of(&a, &[], two.clone(), "hud_markers.png");
+    let none = compass_of(&a, &[], Vec::new(), "hud_no_markers.png");
+    let strip = |px: &[u8]| -> Vec<u8> {
+        (15..65)
+            .flat_map(|y| px[(y * 1280 + 460) * 4..(y * 1280 + 820) * 4].to_vec())
+            .collect()
+    };
+    assert_ne!(strip(&fresh), strip(&none), "no icons");
+    // Other markers first, more of them: none of theirs stays.
+    let others = vec![at(0.0, 1, true), at(10.0, 6, true), at(340.0, 7, false)];
+    let after = compass_of(
+        &a,
+        std::slice::from_ref(&others),
+        two,
+        "hud_markers_after.png",
+    );
+    assert_eq!(strip(&after), strip(&fresh), "earlier markers stay");
+    let gone = compass_of(&a, &[others], Vec::new(), "hud_markers_gone.png");
+    assert_eq!(strip(&gone), strip(&none), "markers stay");
+}
+
+#[test]
+#[ignore = "needs SKYRIM_DATA and a GPU"]
+fn the_discovery_notification_draws() {
+    let a = assets();
+    let gpu = pollster::block_on(sky_render::Gpu::headless()).expect("gpu");
+    let ui = sky_ui::UiGpu::new(&gpu.instance, &gpu.adapter, &gpu.device, &gpu.queue);
+    let (renderer, texture) = ui.renderer((1280, 720)).expect("renderer");
+    let menu = Menu::load(
+        Arc::clone(&a),
+        "interface/hudmenu.swf",
+        renderer,
+        (1280, 720),
+    )
+    .expect("hudmenu");
+    let mut h = sky_ui::Hud::new(menu);
+    h.update(&sky_ui::HudState::default());
+    h.discovered("Riverwood discovered");
+    for frame in 0..240 {
+        h.update(&sky_ui::HudState::default());
+        h.menu_mut().advance(Duration::from_millis(16));
+        if frame % 80 == 79 {
+            h.menu_mut().render();
+            let t = texture.lock().unwrap().clone();
+            let rgba = sky_ui::gpu::read_rgba(&gpu.device, &gpu.queue, &t).expect("read");
+            let out: Vec<u8> = rgba
+                .as_chunks::<4>()
+                .0
+                .iter()
+                .flat_map(|p| {
+                    let a = u32::from(p[3]);
+                    let over = |c: u8| (u32::from(c) + 96 * (255 - a) / 255).min(255) as u8;
+                    [over(p[0]), over(p[1]), over(p[2])]
+                })
+                .collect();
+            let path = PathBuf::from(env!("CARGO_TARGET_TMPDIR"))
+                .join(format!("hud_discovered_{frame}.png"));
+            let f = std::fs::File::create(&path).unwrap();
+            let mut e = png::Encoder::new(std::io::BufWriter::new(f), 1280, 720);
+            e.set_color(png::ColorType::Rgb);
+            e.write_header().unwrap().write_image_data(&out).unwrap();
+            eprintln!("wrote {}", path.display());
+        }
+    }
+}

@@ -1773,6 +1773,13 @@ impl Runtime {
         lock(&self.shared).trespass_in(cell, door)
     }
 
+    /// Engine-side `MusicType.Add` (a discovery's music).
+    pub fn add_music(&mut self, music: GlobalFormId) {
+        lock(&self.shared)
+            .sounds
+            .push(crate::SoundRequest::MusicAdd(music));
+    }
+
     /// Shows the player a line (as `Debug.Notification`).
     pub fn notify(&mut self, text: String) {
         lock(&self.shared).push_message(crate::state::Message::Notification(text))

@@ -1411,6 +1411,55 @@ fn favorites_round_trip() {
     assert_eq!(report.dropped_forms, 1);
 }
 
+/// Changed markers survive a save; a save from before the section loads
+/// with none, a hostile one is refused, and one of a plugin no longer
+/// loaded is dropped.
+#[test]
+fn map_markers_round_trip() {
+    use sky_runtime::markers::{MAX_MARKERS, MarkerSnapshot};
+    use sky_world::item_fixture::*;
+    let world = world_of(vec![("Items.esm", items_plugin())]);
+    let mut save = SaveGame::default();
+    save.runtime.markers = MarkerSnapshot {
+        entries: vec![(iid(POTION), 1), (iid(SWORD), 3)],
+    };
+    save.runtime.markers.entries.sort_by_key(|e| e.0);
+    let names = ["Items.esm"];
+    let read = |bytes: &[u8]| sky_save::read(bytes, world.load_order());
+    let (back, report) = read(&sky_save::write(&save, world.load_order())).expect("reads");
+    assert_eq!(back.runtime.markers, save.runtime.markers);
+    assert_eq!(report.dropped_forms, 0);
+
+    let old = sky_save::write_without(&save, &names, &[*b"MARK"]);
+    let (back, report) = read(&old).expect("an older save");
+    assert_eq!(back.runtime.markers, MarkerSnapshot::default());
+    assert!(report.unknown_sections.is_empty());
+
+    let refused = |entries: Vec<(sky_loadorder::GlobalFormId, u8)>| {
+        let mut bad = SaveGame::default();
+        bad.runtime.markers = MarkerSnapshot { entries };
+        let bytes = sky_save::write_with_plugins(&bad, &names);
+        matches!(read(&bytes), Err(sky_save::Error::Corrupt(_)))
+    };
+    let at = |n: u32| sky_loadorder::GlobalFormId::new(0, 0x800 + n);
+    assert!(refused(vec![(at(1), 1), (at(1), 3)]), "twice");
+    assert!(refused(vec![(at(1), 4)]), "unknown flag");
+    assert!(refused(
+        (0..=MAX_MARKERS as u32).map(|n| (at(n), 0)).collect()
+    ));
+
+    let mut other = save.clone();
+    other
+        .runtime
+        .markers
+        .entries
+        .push((sky_loadorder::GlobalFormId::new(1, 0x800), 3));
+    let bytes = sky_save::write_with_plugins(&other, &["Items.esm", "Gone.esp"]);
+    let (back, report) = read(&bytes).expect("reads");
+    assert_eq!(back.runtime.markers, save.runtime.markers);
+    assert_eq!(report.dropped_forms, 1);
+}
+
 #[test]
 fn a_play_animation_and_wait_returns_false_after_a_load() {
     let world = world_of(vec![("Test.esm", plugin())]);

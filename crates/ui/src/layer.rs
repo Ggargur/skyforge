@@ -904,6 +904,14 @@ impl UiLayer {
         }
     }
 
+    /// A map marker found ([`Hud::discovered`]).
+    pub fn discovered(&mut self, line: &str) {
+        match self.hud() {
+            Some(h) => h.discovered(line),
+            None => eprintln!("notification: {line}"),
+        }
+    }
+
     /// `Debug.MessageBox` (one `Ok` button) or a message with buttons
     /// (logged, and never answered, without a message box).
     pub fn message(&mut self, text: &str, buttons: &[&str]) {

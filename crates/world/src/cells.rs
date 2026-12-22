@@ -122,7 +122,7 @@ impl World<'_> {
             world,
             grid: Some(g),
         }) = self.cell_space(cell)
-            && let Some(standing) = self.persistent_by_grid(world).get(&g)
+            && let Some(standing) = self.persistent_built(world).by_grid.get(&g)
         {
             let own: std::collections::HashSet<GlobalFormId> = refs.iter().copied().collect();
             refs.extend(standing.iter().copied().filter(|r| !own.contains(r)));

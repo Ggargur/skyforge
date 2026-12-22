@@ -85,6 +85,11 @@ pub trait Queries {
     fn is_disabled(&mut self, reference: GlobalFormId) -> bool {
         false
     }
+    /// `GetMapMarkerVisible`: 0 off the map, 1 on it, 2 open to fast
+    /// travel; 0 for a reference that is no map marker.
+    fn map_marker_visible(&mut self, reference: GlobalFormId) -> f32 {
+        0.0
+    }
     fn is_dead(&mut self, actor: GlobalFormId) -> bool {
         false
     }
@@ -693,6 +698,7 @@ fn function(
             None => 0.0,
         },
         35 => on_ref(q, &|q, s| b(q.is_disabled(s))),
+        491 => on_ref(q, &|q, s| q.map_marker_visible(s)),
         65 => on_ref(q, &|q, s| q.lock_level(s).map_or(0.0, f32::from)),
         // GetLocked: a lock that is shut (a reference with no lock is not
         // locked, as for GetLockLevel's 0).

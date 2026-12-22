@@ -3,16 +3,30 @@ on:
   push:
     branches: [main]
   pull_request:
+  # By hand, for a branch that may behave differently on Windows:
+  # gh workflow run CI --ref <branch>
+  workflow_dispatch:
+
+# A new push to a pull request ends the run of the push before it. Every commit
+# of main keeps its own run.
+concurrency:
+  group: ci-${{ github.event.pull_request.number || github.sha }}
+  cancel-in-progress: true
 
 env:
   CARGO_TERM_COLOR: always
 
 jobs:
-  test:
+  # Side by side: clippy and the tests share only build scripts and macros.
+  check:
+    name: ${{ matrix.task }} (${{ matrix.os }})
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, windows-latest]
+        task: [lint, test]
+        # Windows takes more than twice as long and almost never fails alone,
+        # so it checks main after a merge instead of holding up the merge.
+        os: ${{ fromJSON(github.event_name == 'pull_request' && '["ubuntu-latest"]' || '["ubuntu-latest", "windows-latest"]') }}
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
@@ -20,9 +34,19 @@ jobs:
         with:
           components: clippy, rustfmt
       - uses: Swatinem/rust-cache@v2
+        with:
+          # The action does not look at the root manifest, where the profiles are,
+          # and what was built with other profiles is of no use.
+          key: ${{ matrix.task }}-${{ hashFiles('Cargo.toml') }}
+          # Pull requests read the caches of main. Their own would push those
+          # out of the 10 GB that GitHub keeps for the repository.
+          save-if: ${{ github.ref == 'refs/heads/main' }}
       # cpal (the viewer's sound device) links ALSA on Linux.
       - if: runner.os == 'Linux'
         run: sudo apt-get update && sudo apt-get install -y libasound2-dev
-      - run: cargo fmt --all --check
-      - run: cargo clippy --locked --workspace --all-targets -- -D warnings
-      - run: cargo test --locked --workspace
+      - if: matrix.task == 'lint'
+        run: cargo fmt --all --check
+      - if: matrix.task == 'lint'
+        run: cargo clippy --locked --workspace --all-targets -- -D warnings
+      - if: matrix.task == 'test'
+        run: cargo test --locked --workspace
