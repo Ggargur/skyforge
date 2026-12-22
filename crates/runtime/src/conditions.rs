@@ -1204,6 +1204,8 @@ impl State {
             .unwrap_or([0.0; 3]);
         let mut r = RefState::created(if actor { *b"ACHR" } else { *b"REFR" }, Some(object));
         r.position = position;
+        // Where it is made, so that a host finds and shows it.
+        r.cell = at.and_then(|a| self.parent_cell(a));
         self.refs.insert(id, Some(r));
         self.types
             .insert(id, if actor { "Actor" } else { "ObjectReference" });
