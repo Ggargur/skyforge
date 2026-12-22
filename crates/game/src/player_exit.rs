@@ -21,8 +21,12 @@ const CLEARANCE: f32 = 8.0;
 const REACH_HEIGHT: f32 = 90.0;
 /// How far above and below the furniture's floor a spot's ground may be (a
 /// bench's top, 34 up, is not the floor).
-const FLOOR_UP: f32 = 24.0;
+const FLOOR_UP: f32 = 20.0;
 const FLOOR_DOWN: f32 = 64.0;
+/// How far from the furniture's floor the ground under the marker may be
+/// for the player to stay on it (a crafting station's user stands on the
+/// floor; a chair's marker has the seat).
+const MARKER_FLOOR: f32 = 8.0;
 /// The search around the marker when neither the clip's end nor an entry
 /// point is free: rings this far apart, this many of them, and this many
 /// directions in each.
@@ -59,7 +63,9 @@ fn standing(
 /// Where the player `me` stands once off `marker`: at `clip_end` (where
 /// the exit clip's root motion took it), else at the marker's entry point,
 /// that of another side it allows, or the free spot nearest the first of
-/// those; the entry point when nothing is free.
+/// those. Without a clip end (a crafting station's exit has no root
+/// motion) it stays on the marker when there is floor and room, else goes
+/// to the free spot nearest it. The entry point when nothing is free.
 pub fn exit_spot(
     world: &CollisionWorld,
     cfg: &PlayerConfig,
@@ -72,18 +78,18 @@ pub fn exit_spot(
         .into_iter()
         .filter(|s| marker.allows(*s))
         .map(|s| marker.entry_on(s));
-    let preferred = clip_end
-        .into_iter()
-        .chain([marker.entry])
-        .chain(entries)
-        .collect::<Vec<_>>();
-    if let Some(feet) = preferred
-        .iter()
-        .find_map(|&at| standing(world, cfg, me, marker, at))
-    {
+    let found = match clip_end {
+        Some(end) => [end, marker.entry]
+            .into_iter()
+            .chain(entries)
+            .find_map(|at| standing(world, cfg, me, marker, at)),
+        None => standing(world, cfg, me, marker, marker.at)
+            .filter(|feet| (feet.z - marker.entry.z).abs() <= MARKER_FLOOR),
+    };
+    if let Some(feet) = found {
         return feet;
     }
-    let want = preferred.first().copied().unwrap_or(marker.entry);
+    let want = clip_end.unwrap_or(marker.at);
     let mut around: Vec<Vec3> = (1..=RINGS)
         .flat_map(|r| {
             (0..DIRECTIONS).map(move |d| {
@@ -93,10 +99,14 @@ pub fn exit_spot(
             })
         })
         .collect();
+    // Of spots as near, the one nearer the entry point.
+    let key = |p: &Vec3| {
+        let d = p.truncate().distance(want.truncate());
+        (d.round(), p.truncate().distance(marker.entry.truncate()))
+    };
     around.sort_by(|a, b| {
-        a.truncate()
-            .distance_squared(want.truncate())
-            .total_cmp(&b.truncate().distance_squared(want.truncate()))
+        let (a, b) = (key(a), key(b));
+        a.0.total_cmp(&b.0).then(a.1.total_cmp(&b.1))
     });
     around
         .into_iter()
@@ -157,9 +167,19 @@ mod tests {
     }
 
     #[test]
-    fn without_root_motion_it_is_the_entry_point() {
+    fn without_root_motion_a_free_marker_keeps_the_player() {
+        // A crafting station: its user stands on the floor before it.
+        let mut w = room();
+        w.step();
+        let cfg = PlayerConfig::default();
+        let at_forge = Marker::new(Vec3::new(-60.0, 0.0, 0.0), 0.0, MarkerUse::Sit, Side::Front);
+        let at = exit_spot(&w, &cfg, ME, &at_forge, None);
+        assert!(at.abs_diff_eq(at_forge.at, 0.5), "{at}");
+        // Blocked (the bench is on the marker): the nearest free spot.
         let (_, at) = spot(room(), None);
-        assert!(at.abs_diff_eq(marker().entry, 0.5), "{at}");
+        let off = at.truncate().length();
+        assert!((20.0..60.0).contains(&off), "{at}");
+        assert!(at.z.abs() < 0.5, "{at}");
     }
 
     #[test]
@@ -188,7 +208,7 @@ mod tests {
         let mut w = room();
         let cfg = PlayerConfig::default();
         w.set_actor(7, marker().entry, cfg.radius, cfg.height);
-        let (_, at) = spot(w, None);
+        let (_, at) = spot(w, Some(marker().entry));
         let off = at.truncate().distance(marker().entry.truncate());
         assert!((2.0 * cfg.radius - 1.0..60.0).contains(&off), "{at} {off}");
         // Beside the bench, on the floor, not on top of it.

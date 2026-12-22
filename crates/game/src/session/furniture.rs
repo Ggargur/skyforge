@@ -51,7 +51,10 @@ impl<A: AudioOut> Session<A> {
     ) {
         let moving = input.wish.length_squared() > 0.0;
         let settled = self.furniture.seated.is_some();
-        if let Some((target, wait)) = self.furniture.sit_request.take()
+        // Not while getting up: the graph still plays the exit of the
+        // furniture left.
+        if self.furniture.getting_up.is_none()
+            && let Some((target, wait)) = self.furniture.sit_request.take()
             && self.furniture.seated.is_none()
             && let Some(ai) = self.ai.as_mut()
         {
@@ -87,7 +90,16 @@ impl<A: AudioOut> Session<A> {
                             target.0, seat.seat.marker, seat.pose
                         );
                         self.furniture.seated = Some(seat);
-                        self.furniture.getting_up = None;
+                        // Sitting down puts the weapons away, and
+                        // stands the player up from its crouch.
+                        self.turn.sheathe();
+                        ai.driver.combat.player.sneaking = false;
+                        self.sneaking = false;
+                        if ai.driver.combat.player.blocking {
+                            ai.driver.combat.player.blocking = false;
+                            ai.driver
+                                .player_act(crate::player_graph::PlayerAct::Block(false));
+                        }
                     }
                 }
                 None if wait > 0 => self.furniture.sit_request = Some((target, wait - 1)),
