@@ -474,6 +474,9 @@ pub struct CellRef {
     pub teleport: Option<DoorLink>,
     /// The base object is a door: its collision follows its open state.
     pub door: bool,
+    /// An actor's: the level its body was picked at when the cell was
+    /// assembled.
+    pub level: Option<u16>,
 }
 
 impl CellRef {
@@ -488,6 +491,7 @@ impl CellRef {
             base: None,
             teleport: None,
             door: false,
+            level: None,
         }
     }
 
@@ -564,6 +568,7 @@ pub fn cell_refs_with(
         r.enable_parent = a.flags.enable_parent.map(|p| p.parent);
         r.initially_disabled = a.flags.initially_disabled;
         r.base = Some(a.base);
+        r.level = Some(a.level);
     }
     for l in &scene.lights {
         let r = entry(l.reference, &mut out);

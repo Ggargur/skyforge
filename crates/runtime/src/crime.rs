@@ -1640,9 +1640,10 @@ impl State {
     /// the runtime's inventories hold is seen (the player's gear, see
     /// `inventory.rs`).
     pub(crate) fn worn_has_keyword(&mut self, actor: GlobalFormId, keyword: GlobalFormId) -> bool {
-        let worn = self.inventory(actor).equipped;
-        worn.into_iter()
-            .any(|item| self.keywords(item).contains(&keyword))
+        self.with_worn(actor, |st, worn| {
+            worn.iter()
+                .any(|&item| st.keywords(item).contains(&keyword))
+        })
     }
 
     /// `WornApparelHasKeywordCount`: the armor pieces worn (clothing and
@@ -1652,12 +1653,34 @@ impl State {
         actor: GlobalFormId,
         keyword: GlobalFormId,
     ) -> u32 {
-        let worn = self.inventory(actor).equipped;
-        worn.into_iter()
-            .filter(|&item| {
-                self.form_type(item) == "Armor" && self.keywords(item).contains(&keyword)
-            })
-            .count() as u32
+        self.with_worn(actor, |st, worn| {
+            worn.iter()
+                .filter(|&&item| {
+                    st.form_type(item) == "Armor" && st.keywords(item).contains(&keyword)
+                })
+                .count() as u32
+        })
+    }
+
+    /// Runs `ask` over what `actor` wears, lent out of its inventory and
+    /// put back, so nothing is copied (conditions ask every second).
+    /// `ask` must not read that inventory.
+    fn with_worn<T>(
+        &mut self,
+        actor: GlobalFormId,
+        ask: impl FnOnce(&mut Self, &BTreeSet<GlobalFormId>) -> T,
+    ) -> T {
+        let worn = self
+            .inventories
+            .by_holder
+            .get_mut(&actor)
+            .map(|i| std::mem::take(&mut i.equipped))
+            .unwrap_or_default();
+        let out = ask(self, &worn);
+        if let Some(i) = self.inventories.by_holder.get_mut(&actor) {
+            i.equipped = worn;
+        }
+        out
     }
 }
 

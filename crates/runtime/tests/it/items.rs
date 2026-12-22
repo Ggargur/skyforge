@@ -277,7 +277,16 @@ fn item_natives_fill_count_move_and_tell_the_container() {
     );
     assert!(matches!(n, Value::Int(25)), "filled on asking: {n:?}");
     traces(&mut rt);
-    let swords = rt.item_count(iid(ROOM_CHEST), iid(SWORD));
+    assert!(!rt.is_filled(iid(ROOM_CHEST)), "a read moves nothing in");
+    let Value::Int(swords) = call(
+        &mut rt,
+        chest(),
+        "GetItemCount",
+        vec![val(iid(SWORD), "Form")],
+    ) else {
+        panic!("no count");
+    };
+    let swords = swords as u32;
     call(
         &mut rt,
         chest(),
@@ -331,6 +340,18 @@ fn item_natives_fill_count_move_and_tell_the_container() {
     );
     assert!(rt.inventory(player).equipped.contains(&iid(CUIRASS)));
     assert_eq!(rt.take_equip_requests(), [(player, iid(CUIRASS), true)]);
+    // `WornHasKeyword` and `WornApparelHasKeywordCount` lend the worn set
+    // out of the inventory, and put it back.
+    let worn_before = rt.inventory(player).equipped;
+    for function in [682, 722] {
+        let mut ctda = [0u8; 32];
+        ctda[8..10].copy_from_slice(&u16::to_le_bytes(function));
+        ctda[12..16].copy_from_slice(&1u32.to_le_bytes());
+        let c = sky_records::condition::Condition::decode(&ctda).expect("ctda");
+        let c = sky_conditions::Cond::resolve(&c, |_| Some(iid(COIN)));
+        assert!(rt.conditions_pass(player, &[c]), "function {function}");
+        assert_eq!(rt.inventory(player).equipped, worn_before);
+    }
     let worn = call(
         &mut rt,
         me(),

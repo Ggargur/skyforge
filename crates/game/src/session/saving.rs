@@ -206,6 +206,9 @@ impl<A: AudioOut> Session<A> {
         // so they must not load into the restored game.
         let here = self.player_state().space;
         let same_space = l.player.is_none_or(|p| p.space == here);
+        // Spaces prefetched or just left hold bodies picked for the game
+        // left behind.
+        self.travel.discard_staged();
         // The conversation, the arrows in the air and the player's block
         // and draw belong to the game left behind.
         self.end_talk(scene);
