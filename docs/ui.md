@@ -439,11 +439,13 @@ script-guard commit, from a fork ([Modded menus](#modded-menus)).
 
 ## Not done
 
-- The other menus (map, magic, skills, journal).
+- The other menus: the journal (#284), magic and favourites (#285), the map
+  (#286), sleeping and waiting (#287), the main menu, loading screens and the
+  character menu (#288).
 - In the crafting menu: the 3D item preview (`ShowItem3D`,
   `StartMouseRotation`), the smithing and constructible confirmations.
 - In books: pictures centred by `<p align='center'>`, text wrapping
-  around a picture, the book DESCs Ruffle's HTML parser drops (#164).
+  around a picture, the book DESCs Ruffle's HTML parser drops (#276).
 - Button art for the activate prompt.
 - Translation of text a movie builds from parts after a `$` key (a key
   must start the string set).

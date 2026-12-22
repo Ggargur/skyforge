@@ -59,7 +59,10 @@ lists (`LVLI`). A list is resolved when the container is first filled:
   (see [Progression](progression.md#leveled-things));
 - "use all" takes every one, else one is rolled;
 - "each item" rolls each count of an entry on its own;
-- chance none skips the list.
+- chance none skips the list; a list with an `LVLG` global takes the
+  global's value as its percent (the Master Trader perk's vendor gold),
+  read when the list is rolled (NPC inventories, rolled in the world
+  crate, keep the list's own number).
 
 The roll is seeded by a number kept per game and the container's id, so the
 same game always rolls the same chest, and another game rolls it differently.
@@ -311,6 +314,27 @@ tab ([Perks and crime](perks-and-crime.md)). The menu multiplies the values
 itself (`SetBarterMultipliers`), and so does the runtime, rounding to the
 nearest gold piece; nothing is free.
 
+**Fortify Barter** ("You haggle for `<mag>`% better prices") needs no code
+of its own: the effect raises `SpeechcraftPowerMod`, and the player's
+`AlchemySkillBoosts` perk multiplies "Mod Buy Prices" by
+`1 + SpeechcraftPowerMod × -0.01` and "Mod Sell Prices" by
+`1 + SpeechcraftPowerMod × 0.01` (the game data's own rule, which the
+perk entry points run). A test on the vanilla data pins a Potion of
+Haggling (10%) at buying 10% cheaper and selling 10% dearer.
+
+**The Merchant perk** ("Can sell any type of item to any kind of
+merchant") gives the player an ability whose effect sets the actor value
+`BypassVendorKeywordCheck`: while it is above 0 every vendor buys any
+playable item, whatever its list says. Gold is still not traded, and a
+vendor that does not buy stolen goods still refuses them.
+
+**The Master Trader perk** ("Every merchant in the world gains 1000 gold
+for bartering") sets a global (`PerkMasterTrader`) through its quest
+stage. The vendor gold in the merchants' chests is a leveled list whose
+chance none is that global (`LVLG`), so a chest filled or restocked after
+the perk has 1000 gold more. TODO(unverified): a chest filled before the
+perk gets it only at its next restock.
+
 **Trades.** Buying takes as many as the player can pay for. Selling pays
 what the vendor has when it cannot pay in full (a "raw deal"): the menu asks
 first with `sNotEnoughVendorGold`. The vendor's gold is the gold in its
@@ -404,16 +428,19 @@ skipped).
 
 ## Not done
 
-- Barter follow-ups (#137): Fortify Barter effects, the Merchant perk (sell anything to anyone), and a
-  message when the player cannot afford an item. Skill experience and the
-  player's level are in [Progression](progression.md).
+- Barter follow-ups (#278): the Fence perk (`BypassVendorStolenCheck`;
+  its description asks the vendor to be invested in), the Investor perk
+  (a quest and its dialogue), and a message when the player cannot afford
+  an item (no game setting holds one; the trade just does not happen).
+  Skill experience and the player's level are in
+  [Progression](progression.md).
 - Lockpicking and pickpocketing follow-ups (#150): the shiv and the lock
   core's turn, guards' crime alert, the player's level, sleeping NPCs.
 - Crafting menu follow-ups (#173): naming an enchanted item, the power
   slider, the 3D preview, confirmations, and recharging from the inventory
   ([Crafting](crafting.md)).
 - Book follow-ups: pictures in the middle of a wrapped paragraph and
-  centred ones, the book texts Ruffle's HTML parser drops (#164).
+  centred ones, the book texts Ruffle's HTML parser drops (#276).
 - Torches and scrolls from the menu.
 - Favourites are not saved: a load forgets them.
 - A picked-up reference goes back into the world only when that single
@@ -433,7 +460,7 @@ skipped).
 - The item card's "Light Armor" and "Heavy Armor" are not read from the
   skills.
 - A leveled list with no entry at or below the level gives its lowest
-  entries; `LVLG` is not read.
+  entries.
 - An item in an owned cell is the cell owner's even outdoors; followers' and
   spouses' things are not told apart.
 - A faction owner that keeps no bounty gives the crime to a witness's crime

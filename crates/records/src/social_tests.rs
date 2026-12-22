@@ -247,6 +247,7 @@ fn lvli_entries_chance_and_flags() {
         &[
             sub(b"EDID", &zs("LItem")),
             sub(b"LVLD", &[25]),
+            sub(b"LVLG", &u32s(&[0x66])),
             sub(b"LVLF", &[3]),
             sub(b"LLCT", &[1]),
             sub(b"LVLO", &lvlo),
@@ -255,6 +256,7 @@ fn lvli_entries_chance_and_flags() {
     let b = body(&bytes);
     let l = Lvli::decode(b, false).expect("lvli");
     assert_eq!(l.chance_none, Some(25));
+    assert_eq!(l.chance_none_global, Some(FormRef(0x66)));
     assert_eq!(l.flags, Some(3));
     assert_eq!(l.entries.len(), 1);
     assert_eq!(l.entries[0].level, 5);
