@@ -66,7 +66,7 @@ Every actor is animated through its race's behavior project (`sky-hkx`),
 creatures included: a dog plays `Actors\Canine\DogProject.hkx`, a horse
 `Actors\Horse\HorseProject.hkx`. The graph picks the rig and the clips, the
 AI drives the graph's variables and events, and the renderer blends whatever
-clips the graph plays. Only first person skeletons are not animated.
+clips the graph plays.
 
 A clip loads on a worker the first time a mix asks for it. While most of a
 mix's weight is in clips that are not there yet, the actor keeps the pose it
