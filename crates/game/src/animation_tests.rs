@@ -1353,11 +1353,39 @@ fn root_motion_that_is_no_placement_is_left_out() {
         for _ in 0..90 {
             a.update(Vec3::ZERO, 0.0, 0.0, None, DT);
             if let Some((at, yaw)) = a.placement() {
-                assert!(at.length() <= 300.0 && yaw.is_finite(), "{bad}: {at} {yaw}");
+                assert!(
+                    at.length() <= MAX_ROOT_OFFSET && yaw.is_finite(),
+                    "{bad}: {at} {yaw}"
+                );
             }
         }
         if let Some((at, _)) = a.take_landing() {
-            assert!(at.length() <= 300.0, "{bad}: {at}");
+            assert!(at.length() <= MAX_ROOT_OFFSET, "{bad}: {at}");
         }
     }
+}
+
+/// The Tel Mithryn floats move the root about 2,100 units: an exit clip
+/// that long is followed all the way.
+#[test]
+fn a_long_float_is_followed() {
+    let pose = Some((MarkerUse::Sit, Side::Front, false));
+    let mut p = (*project()).clone();
+    p.set_motion(
+        EXIT as usize,
+        sky_hkx::animdata::Motion {
+            duration: 1.0,
+            translations: vec![(1.0, [0.0, 0.0, 2100.0])],
+            rotations: Vec::new(),
+        },
+    );
+    let mut a = Animator::new(Arc::new(p), 0.0);
+    for _ in 0..90 {
+        a.update(Vec3::ZERO, 0.0, 0.0, pose, DT);
+    }
+    for _ in 0..90 {
+        a.update(Vec3::ZERO, 0.0, 0.0, None, DT);
+    }
+    let (at, _) = a.take_landing().expect("landed");
+    assert!((at.z - 2100.0).abs() < 1.0, "{at}");
 }

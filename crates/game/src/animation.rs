@@ -183,8 +183,10 @@ pub const EXIT_DONE: &str = "IdleFurnitureExit";
 /// this from the exit asked for. Past it the graph starts over standing.
 pub const EXIT_TIMEOUT: f32 = 12.0;
 /// How far from its marker a furniture clip's root motion may place the
-/// body; the vanilla clips stay within 200.
-const MAX_ROOT_OFFSET: f32 = 300.0;
+/// body: one exterior cell. Most vanilla clips stay within 200, but
+/// Dragonborn's Tel Mithryn float furniture (`idletelvannitower_floatup`
+/// and `floatdown`) rides its clip about 2,100 units.
+pub const MAX_ROOT_OFFSET: f32 = 4096.0;
 /// The vanilla human graph's state of standing, walking and running.
 const STANDING_STATE: &str = "MT_Standing_State";
 /// Longest wait, once up, for the graph to fade out of the furniture

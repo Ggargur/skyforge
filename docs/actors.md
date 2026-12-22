@@ -124,8 +124,16 @@ and it is held until the graph ends it. Where the clip ends it must have
 room (no wall, table or actor, and a floor level with the furniture's);
 else it goes to the marker's entry point, that of another side the marker
 allows, or the free spot nearest (`sky-game::player_exit`, this engine's
-rule, unverified). A quicksave made on furniture stores such a spot, not the
-marker: the furniture is not saved and a load finds the player standing.
+rule, unverified). A crafting station's user, whose clip does not move it
+off, stays on the marker when there is room there. A quicksave made on
+furniture stores such a free spot: the furniture is not saved and a load
+finds the player standing.
+
+Sitting down puts the weapons away, lets go of a bow draw or a held spell
+and ends sneaking. Root motion that would place a body more than 4096 units
+from its marker (`MAX_ROOT_OFFSET`), or nowhere at all, is left out: the
+data file may say anything. The longest vanilla furniture clips, Tel
+Mithryn's floats, ride about 2,100 units.
 
 A jump is told to the player's graphs from the first frame off the ground,
 so a hop of any length also lands. The land states end in the standing

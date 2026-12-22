@@ -95,10 +95,10 @@ impl<A: AudioOut> Session<A> {
                         self.turn.sheathe();
                         ai.driver.combat.player.sneaking = false;
                         self.sneaking = false;
-                        if ai.driver.combat.player.blocking {
-                            ai.driver.combat.player.blocking = false;
-                            ai.driver
-                                .player_act(crate::player_graph::PlayerAct::Block(false));
+                        // A bow drawn or a spell held is let go: the
+                        // key released on the seat shoots nothing.
+                        for act in ai.driver.combat.release_player() {
+                            ai.driver.player_act(act);
                         }
                     }
                 }
