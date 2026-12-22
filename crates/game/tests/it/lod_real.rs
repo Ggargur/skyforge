@@ -12,7 +12,7 @@ use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
 use glam::{Vec2, Vec3};
-use sky_game::exterior::{ExteriorSetup, ExteriorStream, open_worldspace};
+use sky_game::exterior::{ExteriorSetup, ExteriorStream, open_worldspace, terrain_key};
 use sky_game::lod::{LodConfig, LodStream};
 use sky_game::sky::{Sky, SkyClock, open_sky};
 use sky_game::stream::StreamConfig;
@@ -315,7 +315,18 @@ fn fill_check(only: Option<LodKind>, name: &str) -> Fill {
     // (two scenes may order their draws differently).
     let mut h = Harness::new(gpu(), (5, -3), true, only);
     let eye = h.setup.spawn.position + Vec3::new(0.0, 0.0, 1500.0);
+    // No placed effect plays (the animation's eye is out of everyone's
+    // reach): they move, and their glows over an empty sky change with
+    // whatever LOD stands behind them.
+    h.scene.set_animation_view(Some(Vec3::splat(1.0e7)));
     h.settle(eye);
+    assert_eq!(h.scene.placed_effect_count(), 0);
+    // Without the loaded cells' water, which reflects the LOD (#205):
+    // the LOD water under it is then seen if it is drawn there.
+    for g in h.stream.loaded_grids() {
+        h.scene.remove_water(terrain_key(g));
+    }
+    h.scene.update(&mut h.renderer, 64 << 20);
     let views: Vec<FlyCamera> = [-55.0f32, -12.0]
         .iter()
         .flat_map(|&pitch| [0.0f32, 90.0, 180.0, 270.0].map(|heading| camera(eye, heading, pitch)))
@@ -325,6 +336,7 @@ fn fill_check(only: Option<LodKind>, name: &str) -> Fill {
     lod.clear(&mut h.scene);
     h.scene.update(&mut h.renderer, 64 << 20);
     assert_eq!(h.renderer.lod_count(), 0);
+    assert_eq!(h.scene.water_planes(), 0);
     let off: Vec<Vec<u8>> = views.iter().map(|c| h.render(c, &plain, CLEAR)).collect();
     let mut total = Fill {
         filled: 0,

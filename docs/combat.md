@@ -15,15 +15,24 @@ files and the game settings in the load order (`GMST`).
 
 | Key | Action |
 |---|---|
-| R | Attack the actor in front. With a bow: hold to draw, let go to shoot |
-| T | Power attack |
-| Q (hold) | Block. R while blocking is a bash. With a weapon in each hand, Q attacks with the left |
-| G | With a weapon in each hand: swing both |
-| B | With a weapon in each hand: the dual power attack |
-| X | Change to the next weapon carried, then bare hands |
-| P | Put the next spell known in the right hand. See [Magic](magic.md) |
+| Left button | Attack the actor in front; held for `fInitialPowerAttackDelay`, a power attack. With a bow: hold to draw, let go to shoot |
+| Right button | Block (shield, two-handed weapon, or nothing in the left hand); with a weapon in each hand, swing the left. The left button while blocking is a bash |
+| Both buttons | With a weapon in each hand: swing both, or held, the dual power attack |
+| R | Draw the weapons or put them away |
+| F3 | Change to the next weapon carried, then bare hands |
+| F4 | Put the next spell known in the right hand. See [Magic](magic.md) |
+| F6, F7, F8 | The viewer's own: a power attack, a dual swing, a dual power attack |
 | Left Ctrl | Start or stop sneaking. See [Perks, stealth and crime](perks-and-crime.md) |
 | E on a body | Take back the arrows stuck in it |
+
+`sky_game::buttons` chooses what a button sends by what the hands hold; the
+fight (`sky_game::combat`) decides what that does. The buttons are let go when
+a menu opens or the window loses the focus (a swing not thrown yet is
+dropped), and forgotten when a save loads.
+
+TODO(unverified): the left hand's own power attack with a weapon in each hand
+is not done; a torch is not yet a thing the left hand holds; a button held
+when a menu opens ends a draw by shooting it.
 
 There is no inventory menu yet. `--give EDID[:N]`, `--equip EDID` and
 `--equip-left EDID` put gear on the player at the start, and `--difficulty`

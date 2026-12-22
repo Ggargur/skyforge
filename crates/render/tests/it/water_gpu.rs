@@ -7,8 +7,9 @@
 use std::sync::Arc;
 
 use glam::{Mat4, Vec2, Vec3};
-use sky_render::batch::{Batch, FramePlan, InstanceRaw};
+use sky_render::batch::{Batch, FramePlan, InstanceRaw, SkinnedBatch, SkinnedInstanceRaw};
 use sky_render::material::{AlphaBlend, AlphaState, BlendFactor, Material};
+use sky_render::skin::SkinVertex;
 use sky_render::{
     ColorGrade, FlyCamera, Gpu, Indices, Lighting, Offscreen, PackedMesh, RelatedWaters, Renderer,
     ShadingSpace, SkyFrame, UnderFog, Vertex, WaterPlane, WaterStyle,
@@ -336,4 +337,197 @@ fn related_waters_swap_by_depth_and_hour() {
     // From above at night (a sky without a sun): the nighttime water.
     let night = middle(&view(base, 600.0, Some(SkyFrame::default())));
     assert!(night[1] > night[2], "not the night water: {night:?}");
+}
+
+/// The centre pixel for an eye `depth` under a water plane at z 0 looking
+/// up at `pitch` degrees, over the draws `draws` adds to the plan.
+fn from_under(
+    depth: f32,
+    pitch: f32,
+    draws: impl FnOnce(&mut Renderer, &mut FramePlan),
+) -> [u8; 4] {
+    let gpu = pollster::block_on(Gpu::headless()).expect("gpu");
+    let mut r = Renderer::new(&gpu, Offscreen::FORMAT, ShadingSpace::default());
+    let mut plan = FramePlan {
+        instances: vec![InstanceRaw::new(Mat4::IDENTITY)],
+        ..FramePlan::default()
+    };
+    draws(&mut r, &mut plan);
+    r.add_water_plane(&WaterPlane {
+        min: Vec2::splat(-4000.0),
+        max: Vec2::splat(4000.0),
+        height: 0.0,
+        style: Arc::new(water("Blue", BLUE)),
+    });
+    let camera = FlyCamera {
+        position: Vec3::new(0.0, 0.0, -depth),
+        pitch: pitch.to_radians(),
+        ..FlyCamera::default()
+    };
+    let lighting = Lighting {
+        ambient: Vec3::splat(1.0),
+        sun_color: Vec3::ZERO,
+        ..Lighting::default()
+    };
+    let target = Offscreen::new(&gpu.device, SIZE, SIZE, r.color_format());
+    r.render(&target.view, (SIZE, SIZE), &camera, &lighting, &plan, CLEAR);
+    let px = target
+        .read_rgba8(&gpu.device, &gpu.queue)
+        .expect("readback");
+    middle(px.as_chunks::<4>().0)
+}
+
+/// A square of `color` and `material` at height `z`.
+fn square(r: &mut Renderer, z: f32, color: [u8; 4], material: &Material) -> Batch {
+    Batch {
+        mesh: r.upload_mesh(&floor(z, 4000.0, color)),
+        material: r.add_material(material),
+        instances: 0..1,
+        water: None,
+    }
+}
+
+const RED: [u8; 4] = [255, 0, 0, 255];
+
+/// [`from_under`] 100 units down with a red blended square of `material` at
+/// height `glass`.
+fn looking_up(pitch: f32, glass: Option<(f32, Material)>) -> [u8; 4] {
+    from_under(100.0, pitch, |r, plan| {
+        if let Some((z, material)) = glass {
+            plan.blended.push(square(r, z, RED, &material));
+        }
+    })
+}
+
+fn blend(src: BlendFactor, dst: BlendFactor) -> Material {
+    Material {
+        alpha: AlphaState {
+            blend: Some(AlphaBlend { src, dst }),
+            ..AlphaState::default()
+        },
+        ..blended()
+    }
+}
+
+/// #281: blended surfaces and effects above the water are seen from below
+/// through the surface only: past the critical angle it mirrors the depths
+/// and they are not there, straight up they are.
+#[test]
+#[ignore = "needs a GPU"]
+fn from_under_water_blended_surfaces_above_it_are_seen_through_the_surface_only() {
+    use BlendFactor::*;
+    let grazing = looking_up(15.0, None);
+    let up = looking_up(89.0, None);
+    for (src, dst) in [
+        (SrcAlpha, OneMinusSrcAlpha),
+        (SrcAlpha, One),
+        (One, One),
+        (DstColor, Zero),
+    ] {
+        let seen = looking_up(15.0, Some((200.0, blend(src, dst))));
+        assert!(
+            close(seen, grazing),
+            "{src:?}/{dst:?} above the water shows through its mirror: {seen:?} vs {grazing:?}"
+        );
+        let through = looking_up(89.0, Some((200.0, blend(src, dst))));
+        // (A multiplying red over black water stays dark.)
+        assert!(
+            src == DstColor || !close(through, up),
+            "{src:?}/{dst:?} is not seen through the surface: {through:?} vs {up:?}"
+        );
+    }
+    // Under the surface nothing hides it.
+    let under = looking_up(15.0, Some((-20.0, blended())));
+    // (Fogged by its way through the water.)
+    assert!(
+        under[0] > grazing[0] + 60,
+        "an effect under the water is gone: {under:?} vs {grazing:?}"
+    );
+}
+
+/// #281: a multiplying blend above the water fades with the share the
+/// surface lets through, in place of being cut off.
+#[test]
+#[ignore = "needs a GPU"]
+fn from_under_water_a_multiplying_surface_above_it_fades() {
+    use BlendFactor::*;
+    // A white ceiling to multiply, at a pitch where the surface lets
+    // through less than a half.
+    let seen = |glass: bool| {
+        from_under(100.0, 42.0, |r, plan| {
+            let white = square(r, 400.0, [255; 4], &plain(true));
+            plan.opaque.push(white);
+            if glass {
+                let glass = square(r, 200.0, RED, &blend(Zero, SrcColor));
+                plan.blended.push(glass);
+            }
+        })
+    };
+    let (without, with) = (seen(false), seen(true));
+    assert!(
+        with[1] + 10 < without[1] && with[1] > without[1] / 4,
+        "not faded: {with:?} over {without:?}"
+    );
+}
+
+/// #281: a blended skinned shape (hair) above the water is in the copy the
+/// water refracts, so it is mirrored once, as an opaque one is.
+#[test]
+#[ignore = "needs a GPU"]
+fn from_under_water_a_blended_skinned_shape_is_mirrored_once() {
+    let seen = |material: Material| {
+        from_under(100.0, 43.0, |r, plan| {
+            let vertex = SkinVertex {
+                bones: [0; 4],
+                weights: [1.0, 0.0, 0.0, 0.0],
+                morph: [0.0; 3],
+                morph_dirs: [0; 3],
+            };
+            let mesh = r.upload_skinned_mesh(&floor(200.0, 4000.0, RED), &[vertex; 4]);
+            r.set_palette(&[Mat4::IDENTITY]);
+            plan.skinned_instances.push(SkinnedInstanceRaw {
+                model: Mat4::IDENTITY.to_cols_array_2d(),
+                palette: 0,
+                morph: 0.0,
+                skin: 0,
+                hair: 0,
+            });
+            plan.skinned.push(SkinnedBatch {
+                mesh,
+                material: r.add_material(&material),
+                instance: 0,
+                ranges: std::iter::once(0..6).collect(),
+            });
+        })
+    };
+    // An opaque shape that writes no depth either, as blended ones do not
+    // (the water takes what is behind such a pixel for the sky).
+    let flat = Material {
+        z_write: false,
+        ..plain(true)
+    };
+    let (blended, opaque) = (seen(blended()), seen(flat));
+    let without = looking_up(43.0, None);
+    assert!(!close(opaque, without), "nothing seen: {opaque:?}");
+    assert!(close(blended, opaque), "{blended:?} vs {opaque:?}");
+}
+
+/// #281: nothing of the world covers the view model, the water's surface
+/// included: its blended part above the surface shows as an opaque one does.
+#[test]
+#[ignore = "needs a GPU"]
+fn from_under_water_the_view_model_is_not_mirrored() {
+    let seen = |material: Material, opaque: bool| {
+        from_under(10.0, 30.0, |r, plan| {
+            let part = square(r, 10.0, RED, &material);
+            if opaque {
+                plan.view_model.opaque.push(part);
+            } else {
+                plan.view_model.blended.push(part);
+            }
+        })
+    };
+    let (blended, opaque) = (seen(blended(), false), seen(plain(true), true));
+    assert!(opaque[0] > 200, "the part is not there: {opaque:?}");
+    assert!(close(blended, opaque), "{blended:?} vs {opaque:?}");
 }

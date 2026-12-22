@@ -23,7 +23,7 @@ use sky_game::sink::RecordingScene;
 use sky_game::sky::SkyClock;
 use sky_loadorder::GlobalFormId;
 use sky_papyrus::MemorySource;
-use sky_physics::CollisionWorld;
+use sky_physics::{CollisionWorld, PlacedBone};
 use sky_runtime::Runtime;
 
 fn data_dir() -> Option<PathBuf> {
@@ -179,7 +179,19 @@ fn trees_without_an_ingredient_show_no_harvest_prompt() {
     let world = &setup.world;
     let (names, _) = Names::load(world, &setup.vfs, "english");
     let (mut harvested, mut bare) = (0, Vec::new());
+    // The Creation Club plugins add trees of their own.
+    let masters = [
+        "Skyrim.esm",
+        "Update.esm",
+        "Dawnguard.esm",
+        "HearthFires.esm",
+        "Dragonborn.esm",
+    ]
+    .map(|m| world.load_order().index_of(m).expect("master") as u32);
     for tree in world.ids_with_signature(*b"TREE") {
+        if !masters.contains(&tree.plugin_index()) {
+            continue;
+        }
         let named = names.full(world, tree).is_some_and(|n| !n.is_empty());
         if !named {
             continue;
@@ -225,4 +237,85 @@ fn a_bounty_notice_names_the_hold() {
         texts.text(&added, name.as_deref()),
         "5 bounty added to Whiterun"
     );
+}
+
+/// The corpses of Bleak Falls Barrow, placed dead: the crosshair reaches
+/// each where its ragdoll lies and the prompt is to search it, creatures
+/// (skeevers) as people.
+#[test]
+#[ignore = "needs SKYRIM_DATA"]
+fn a_placed_corpse_is_searched_where_its_ragdoll_lies() {
+    let Some(data) = data_dir() else {
+        return;
+    };
+    let setup = sky_game::setup::load_cell(&data, None, None, "BleakFallsBarrow01").expect("cell");
+    let world = Arc::clone(&setup.world);
+    let (names, _) = Names::load(&world, &setup.vfs, "english");
+    let records = world.interior("BleakFallsBarrow01").expect("assemble");
+    let mut rt = Runtime::new(
+        Arc::clone(&world),
+        MemorySource::default(),
+        GameLog::new(None).expect("log"),
+    );
+    rt.start_new_game().expect("startup");
+    let mut host = ScriptHost::new(HostConfig::default());
+    host.set_runtime(rt);
+    host.cell_loaded(CellKey::Interior, setup.refs.clone());
+    let mut scene = RecordingScene::default();
+    let input = FrameInput {
+        dt: Duration::from_millis(16),
+        clock: SkyClock::new(8.0, 20.0),
+        player: setup.spawn.position,
+        yaw: 0.0,
+    };
+    for _ in 0..2000 {
+        let r = host.frame(&mut scene, &input);
+        if r.jobs_pending == 0 && r.ops == 0 {
+            break;
+        }
+    }
+    let mut cw = CollisionWorld::with_layers(vfs_source(setup.vfs.clone()), 2, Default::default());
+    let mut seen = std::collections::BTreeSet::new();
+    let corpses = records
+        .actors
+        .iter()
+        .filter(|a| a.flags.starts_dead && !a.ragdoll.is_empty() && host.is_shown(a.reference));
+    for a in corpses {
+        let placed: Vec<PlacedBone> = adapt::placed_pose(&a.ragdoll)
+            .expect("a pose")
+            .iter()
+            .map(|&(position, rotation)| PlacedBone { position, rotation })
+            .collect();
+        let key = a.reference.0;
+        let xf = adapt::model_matrix(&a.transform);
+        if cw.add_placed_ragdoll(key, &a.appearance.skeleton, xf, &placed) == 0 {
+            continue;
+        }
+        cw.step();
+        // Looking down over the ground about where it was placed, until
+        // the ray meets one of its bodies.
+        let at = Vec3::from(a.transform.position);
+        let prompt = (-15..=15)
+            .flat_map(|x| (-15..=15).map(move |y| Vec3::new(x as f32, y as f32, 0.0) * 8.0))
+            .find_map(|off| {
+                let eye = at + off + Vec3::Z * 100.0;
+                host.prompt_with(eye, -Vec3::Z, &scene, &cw, &world, &names)
+                    .filter(|p| p.target == a.reference)
+            });
+        let Some(prompt) = prompt else {
+            panic!("no prompt over {:08x} at {at}", a.reference.0);
+        };
+        println!(
+            "{:08x} {}: {:?}",
+            prompt.target.0, a.appearance.skeleton, prompt.text
+        );
+        assert!(!prompt.owned);
+        assert!(
+            prompt.text == "Search" || prompt.text.starts_with("Search "),
+            "{}",
+            prompt.text
+        );
+        seen.insert(a.appearance.skeleton.contains("actors/character/"));
+    }
+    assert_eq!(seen.len(), 2, "corpses of people and of creatures");
 }

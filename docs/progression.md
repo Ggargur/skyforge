@@ -120,17 +120,22 @@ locked one's, the selected one half again, and a beam leaving a taken
 perk is wider. Without the models in the data the movie draws its flat
 stars as before.
 
-The slot of each skill's image is read off the image (the axe is
-Two-Handed, the round shield Block, the bow Archery, the hand
-Pickpocket, the two faces Speech, the flames Destruction) and the
-schools' runs of six (`constellation::SLOT_OF`). `TODO(unverified)`: that
-table (the ring's order in the movie, the one the names stand in, is not
-the sky's, so the camera may swing more than one slot between
-neighbouring names), the camera's height, field of view, approach and
-easing, the stars' size and depth, and the colours of a taken or open
-star (the model has none to set). The tree's real coordinates in the
-sky are not in the public sources (the `AVIF` gives a grid cell and an
-offset, here fitted to the window like the names).
+The image on slot `NN` is the quad `cImageNN`, and the menu gives the
+movie the skills in that order (`sky_ui::stats_menu::RING`: enchanting,
+smithing, heavy armor, block, two-handed, one-handed, archery, light
+armor, sneak, lockpicking, pickpocket, speech, alchemy, illusion,
+conjuration, destruction, restoration, alteration), so a step to the right
+on the ring turns the camera one slot to the right, all the way round. The
+movie takes whatever order `StatsMenu.SkillStatsA` has. Which skill each
+picture is was read off the picture (the anvil is Smithing, two hands on
+a sword Two-Handed, one arm with a sword One-Handed); a real-data test
+pins which part of `INTConstellationImages.dds` each slot shows.
+`TODO(unverified)`: that the original hands the movie this order and opens
+on Enchanting the first time, the camera's height, field of view, approach
+and easing, the stars' size and depth, and the colours of a taken or open
+star (the model has none to set). The tree's real coordinates in the sky
+are not in the public sources (the `AVIF` gives a grid cell and an offset,
+here fitted to the window like the names).
 
 ### Legendary skills
 
@@ -184,7 +189,8 @@ Gold goes to no one: the trainer's own gold does not grow (#235).
 **Tab** opens `tweenmenu.swf` (`sky_ui::tween_menu`): Skills above, Magic
 to the left, Items to the right and Map below, with the level and its
 meter and the date over a bar below. The arrows pick an entry and Enter
-opens it; Escape or Tab close the menu. Skills and Items open their menus
+opens it, or the pointer over an entry highlights it and a press opens it
+([UI](ui.md#how-it-works)); Escape or Tab close the menu. Skills and Items open their menus
 over it (it stands hidden and shows again when they close). The magic
 menu and the map are not done: Magic opens the inventory, the closest
 menu there is (the magic menu is an `ItemMenu` like it, listing the

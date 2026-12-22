@@ -23,7 +23,8 @@
 //! * attacks: the swing's event ([`Swing::event`]; a power attack while
 //!   moving goes the way the player moves, [`attack_event`]), `bashStart`; the
 //!   block `iWantBlock` with `blockStart` / `blockStop`; the bow
-//!   `bowAttackStart` (`crossbowAttackStart`) and `attackRelease`;
+//!   `bowAttackStart` (`crossbowAttackStart`) and `attackRelease`
+//!   (`attackStop` for a draw called off);
 //! * casting: `bWantCastRight` with `BeginCastRight`, then
 //!   `MRh_SpellRelease_Event` (the left hand's `bWantCastLeft`,
 //!   `BeginCastLeft`, `MLh_SpellRelease_Event`).
@@ -124,6 +125,8 @@ pub enum PlayerAct {
         crossbow: bool,
     },
     BowRelease,
+    /// The draw ends with no arrow loosed (paralysed, dead).
+    BowCancel,
     /// Start casting (`true`) or let go, with the right hand (`right`)
     /// or the left.
     Cast {
@@ -244,6 +247,8 @@ pub fn act_commands(act: PlayerAct, stance: &Stance) -> Vec<Cmd> {
             "bowAttackStart"
         })],
         PlayerAct::BowRelease => vec![Cmd::Event("attackRelease")],
+        // As an NPC's draw is called off.
+        PlayerAct::BowCancel => vec![Cmd::Event("attackStop")],
         PlayerAct::Cast { right, on } => {
             let (want, begin, release) = if right {
                 ("bWantCastRight", "BeginCastRight", "MRh_SpellRelease_Event")
@@ -767,6 +772,7 @@ mod tests {
             [Cmd::Event("bowAttackStart")]
         );
         assert_eq!(ev(PlayerAct::BowRelease), [Cmd::Event("attackRelease")]);
+        assert_eq!(ev(PlayerAct::BowCancel), [Cmd::Event("attackStop")]);
         assert_eq!(
             ev(PlayerAct::Cast {
                 right: false,

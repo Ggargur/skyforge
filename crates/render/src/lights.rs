@@ -194,7 +194,8 @@ pub struct FrameUniform {
     /// x: number of valid point lights; y: 1 when shading is linear
     /// (vertex colours are then linearised in the shader); z: 1 when
     /// `ambient_cube` is valid; w: 1 when the eye is under water (see
-    /// [`FrameUniform::under_water`]).
+    /// [`FrameUniform::under_water`]), 2 for its view model
+    /// ([`FrameUniform::uncovered`]).
     pub counts: [u32; 4],
     /// Directional ambient, +X, -X, +Y, -Y, +Z, -Z (rgb, w unused).
     pub ambient_cube: [[f32; 4]; 6],
@@ -209,6 +210,16 @@ impl FrameUniform {
     pub fn under_water(mut self, surface: f32) -> FrameUniform {
         self.counts[3] = 1;
         self.fog_params[3] = surface;
+        self
+    }
+
+    /// For the view model under water (`counts.w` 2): fogged as the rest,
+    /// but the surface mirrors nothing of it (`through_surface` in
+    /// `shader.wgsl`).
+    pub fn uncovered(mut self) -> FrameUniform {
+        if self.counts[3] != 0 {
+            self.counts[3] = 2;
+        }
         self
     }
 }

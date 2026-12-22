@@ -54,11 +54,17 @@ pub(super) fn shared_prelude() -> String {
         .unwrap_or(
             "fn ambient_light(n: vec3<f32>) -> vec3<f32> {\n    return frame.ambient.rgb;\n}\n",
         );
+    // The water surface seen from below, shared by water and precipitation.
+    let surface = super::SHADER
+        .find("// `WATER_INDEX`")
+        .zip(super::SHADER.find("// Ambient light for normal"))
+        .map_or("", |(a, b)| &super::SHADER[a..b]);
     format!(
-        "{}\n\n@group(0) @binding(0) var<uniform> frame: Frame;\n\n{}\n{}",
+        "{}\n\n@group(0) @binding(0) var<uniform> frame: Frame;\n\n{}\n{}\n{}",
         &super::SHADER[start..end],
         fog,
-        ambient
+        ambient,
+        surface
     )
 }
 

@@ -3,7 +3,6 @@
 
 use std::time::{Duration, Instant};
 
-use sky_render::MoveInput;
 use sky_ui::{UiAssets, UiLayer};
 use sky_vfs::Vfs;
 use std::sync::Arc;
@@ -210,16 +209,15 @@ impl<A: AudioOut> Session<A> {
             self.answers.push(a);
         }
         if ui.wants_input() {
-            // Movement keys and a mouse button held when the menu
-            // opened are let go.
-            self.input = MoveInput::default();
-            self.looking = false;
+            // Movement keys and the buttons held when the menu opened
+            // are let go.
+            self.let_go();
         } else {
             // Keys the menu did not use, still held as it closed, are
             // the game's again (as held: no one-off action fires).
             let walking = self.rig.mode() == Mode::Walk;
             for code in self.keys.resume(false) {
-                let _ = apply_key(&mut self.input, code, true, true, walking);
+                let _ = apply_key(&mut self.binds, &mut self.input, code, true, true, walking);
             }
         }
         self.update_constellation(dt);
