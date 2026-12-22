@@ -7,7 +7,7 @@
 //! stands on, with nothing (a wall) between it and the marker.
 //!
 //! Unverified choices: the engine's own rule for a blocked exit is not
-//! known; [`CLEARANCE`], [`REACH_HEIGHT`], [`FLOOR_UP`], [`FLOOR_DOWN`]
+//! known; `CLEARANCE`, `REACH_HEIGHT`, `FLOOR_UP`, `FLOOR_DOWN`
 //! and the search rings are this engine's.
 
 use glam::Vec3;

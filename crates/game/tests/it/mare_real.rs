@@ -646,7 +646,7 @@ fn the_player_sits_on_the_seat_and_gets_up_free_of_it() {
     driver.set_pelvis_heights(Some(PelvisHeights::from_vfs(Arc::clone(&setup.vfs))));
     driver.add_cell(c);
     let me = GlobalFormId::new(0, 0x14);
-    let cfg = setup.physics.player().clone();
+    let cfg = setup.physics.player();
     let mut seen = BTreeMap::new();
     let mut by_clip = 0;
     for f in &furniture {
