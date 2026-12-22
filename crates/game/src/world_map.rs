@@ -54,15 +54,16 @@ impl MapCamera {
     pub fn new(space: &Worldspace, at: Vec2) -> MapCamera {
         let data = space.map_data;
         let (min, max) = match (data, space.bounds) {
-            (Some(d), _) => {
+            // Both corners at cell 0,0 is no limit to keep within.
+            (Some(d), _) if d.north_west != [0, 0] || d.south_east != [0, 0] => {
                 let cell = |c: i16, past: f32| (f32::from(c) + past) * CELL_SIZE;
                 (
                     Vec2::new(cell(d.north_west[0], 0.0), cell(d.south_east[1], 0.0)),
                     Vec2::new(cell(d.south_east[0], 1.0), cell(d.north_west[1], 1.0)),
                 )
             }
-            (None, Some((lo, hi))) => (lo.into(), hi.into()),
-            (None, None) => (Vec2::splat(-1.0e6), Vec2::splat(1.0e6)),
+            (_, Some((lo, hi))) => (lo.into(), hi.into()),
+            (_, None) => (Vec2::splat(-1.0e6), Vec2::splat(1.0e6)),
         };
         let finite = |v: f32, or: f32| if v.is_finite() { v } else { or };
         let height = |i: usize| {
@@ -204,6 +205,17 @@ mod tests {
             0.0,
         );
         assert!((c.camera().position.z - 50_000.0).abs() < 1.0);
+    }
+
+    #[test]
+    fn corners_both_at_cell_zero_leave_the_objects_bounds() {
+        let mut s = space();
+        if let Some(d) = &mut s.map_data {
+            (d.north_west, d.south_east) = ([0, 0], [0, 0]);
+        }
+        s.bounds = Some(([-9e4, -9e4], [9e4, 9e4]));
+        let c = MapCamera::new(&s, Vec2::splat(5e4));
+        assert_eq!(c.focus, Vec2::splat(5e4));
     }
 
     #[test]
