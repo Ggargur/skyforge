@@ -375,3 +375,53 @@ fn string_tables_load_from_the_vfs() {
         Some("Oak Door")
     );
 }
+
+#[test]
+fn a_corpses_prompt_is_ssearch_and_its_name_or_its_templates() {
+    const NAMED: u32 = 0x0100_0810;
+    const FROM_TEMPLATE: u32 = 0x0100_0811;
+    let w = doors_world().expect("world");
+    let n = Names::default();
+    let at = |n: &Names, w: &World<'_>, base: u32| n.corpse_text(w, gid(base), gid(fx::INNKEEPER));
+    // No `sSearch` in the load order: the original's English.
+    assert_eq!(
+        at(&n, &w, fx::INNKEEPER_BASE).as_deref(),
+        Some("Search Hulda")
+    );
+    assert_eq!(at(&n, &w, fx::CHEST_BASE), None);
+    // The load order's `sSearch`; an NPC with no name of its own, using
+    // its template's base data (`ACBS` template flag 0x80).
+    let npc = |id: u32, body: Vec<u8>| record(b"NPC_", 0, id, &body);
+    let mut acbs = vec![0u8; 24];
+    acbs[18] = 0x80;
+    let named = npc(
+        NAMED,
+        [
+            sub(b"EDID", &zstr("Named")),
+            sub(b"ACBS", &[0; 24]),
+            sub(b"FULL", &zstr("Bandit")),
+        ]
+        .concat(),
+    );
+    let templated = npc(
+        FROM_TEMPLATE,
+        [
+            sub(b"EDID", &zstr("Templated")),
+            sub(b"ACBS", &acbs),
+            sub(b"TPLT", &NAMED.to_le_bytes()),
+        ]
+        .concat(),
+    );
+    let mut plugin = tes4(0, 0, &["Doors.esm"], None);
+    plugin.extend(group(*b"NPC_", 0, &[named, templated].concat()));
+    let mut b = sub(b"EDID", &zstr("sSearch"));
+    b.extend(sub(b"DATA", &zstr("Durchsuchen")));
+    plugin.extend(group(*b"GMST", 0, &record(b"GMST", 0, 0x0100_0812, &b)));
+    let w = world_of(vec![("Doors.esm", doors_plugin()), ("Npc.esp", plugin)]).expect("world");
+    let n = Names::default();
+    assert_eq!(
+        n.corpse_text(&w, acti(FROM_TEMPLATE), gid(fx::INNKEEPER))
+            .as_deref(),
+        Some("Durchsuchen Bandit")
+    );
+}

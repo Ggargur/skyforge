@@ -142,6 +142,11 @@ In order:
 
 The activate prompt ("Open The Bannered Mare", "Search Chest (Locked:
 Adept)") is shown on the HUD, with names from the plugins' string tables.
+A dead actor or creature is searched (the `sSearch` setting and its name,
+its template's when it takes its base data from one), however the player
+stands; the crosshair finds it on its ragdoll's bodies, where it lies.
+`TODO(unverified)`: the `(Empty)` the original may add when there is
+nothing on it.
 
 ## Exit summary
 

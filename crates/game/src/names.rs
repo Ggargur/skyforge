@@ -10,8 +10,14 @@
 //!
 //! - Verbs by the base record's type follow what the original's crosshair
 //!   shows in common cases; activators and flora use their `RNAM` verb
-//!   when they have one. Dead actors ("Search") and furniture verbs
-//!   ("Sit", "Sleep") are not told apart.
+//!   when they have one. Furniture verbs ("Sit", "Sleep") are not told
+//!   apart.
+//! - A dead actor, or creature, is searched: `sSearch` and its name. One
+//!   whose `NPC_` uses a template's base data has the template's name
+//!   (the leveled bandits). TODO(unverified): that "Use Base Data" covers
+//!   the name; living actors' prompts do not follow it. The `(Empty)`
+//!   the original may add to a corpse or container with nothing in it
+//!   is not written here.
 //! - A load door shows the name of the cell it leads to, falling back to
 //!   the worldspace's name for exterior cells without one.
 //! - Lock level names: Novice up to 1, Apprentice up to 25, Adept up to 50,
@@ -114,6 +120,8 @@ pub struct Names {
     tables: HashMap<usize, StringTables>,
     /// `sPickpocket`, read once ([`Names::pickpocket_text`]).
     pickpocket: std::sync::OnceLock<String>,
+    /// `sSearch`, read once ([`Names::corpse_text`]).
+    search: std::sync::OnceLock<String>,
     /// `sSteal` and `sStealFrom`, read once ([`Names::activate_text_for`]).
     steal: std::sync::OnceLock<String>,
     steal_from: std::sync::OnceLock<String>,
@@ -125,6 +133,7 @@ impl Names {
         Names {
             tables,
             pickpocket: Default::default(),
+            search: Default::default(),
             steal: Default::default(),
             steal_from: Default::default(),
         }
@@ -161,6 +170,7 @@ impl Names {
             Names {
                 tables,
                 pickpocket: Default::default(),
+                search: Default::default(),
                 steal: Default::default(),
                 steal_from: Default::default(),
             },
@@ -410,17 +420,59 @@ impl Names {
     /// pickpocket: `sPickpocket` and its name, where its prompt would
     /// otherwise be to talk. None unless `base` is an actor (`NPC_`).
     pub fn pickpocket_text(&self, world: &World<'_>, base: GlobalFormId) -> Option<String> {
+        let name = self.full(world, base);
+        self.actor_text(
+            world,
+            base,
+            name,
+            &self.pickpocket,
+            "sPickpocket",
+            "Pickpocket",
+        )
+    }
+
+    /// The prompt for the dead actor (or creature) `reference` of `base`:
+    /// `sSearch` and its name, its template's when it takes its base data
+    /// from one. None unless `base` is an actor (`NPC_`).
+    pub fn corpse_text(
+        &self,
+        world: &World<'_>,
+        base: GlobalFormId,
+        reference: GlobalFormId,
+    ) -> Option<String> {
+        let named = sky_world::actors::template_source(
+            world,
+            base,
+            sky_records::actors::template_flags::BASE_DATA,
+            reference.0,
+        )
+        .map_or(base, |(npc, _)| npc);
+        let name = self.full(world, named);
+        self.actor_text(world, base, name, &self.search, "sSearch", "Search")
+    }
+
+    /// The text of setting `key` (read once into `cell`, `fallback`
+    /// without it) and `name`, for the actor base `base`.
+    fn actor_text(
+        &self,
+        world: &World<'_>,
+        base: GlobalFormId,
+        name: Option<String>,
+        cell: &std::sync::OnceLock<String>,
+        key: &str,
+        fallback: &str,
+    ) -> Option<String> {
         if Self::signature(world, base)? != *b"NPC_" {
             return None;
         }
-        let verb = self.pickpocket.get_or_init(|| {
-            self.setting_texts(world, &["sPickpocket"])
+        let verb = cell.get_or_init(|| {
+            self.setting_texts(world, &[key])
                 .pop()
                 .flatten()
                 .filter(|t| !t.is_empty())
-                .unwrap_or_else(|| "Pickpocket".to_owned())
+                .unwrap_or_else(|| fallback.to_owned())
         });
-        Some(match self.full(world, base) {
+        Some(match name {
             Some(name) if !name.is_empty() => format!("{verb} {name}"),
             _ => verb.clone(),
         })
