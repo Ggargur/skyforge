@@ -1700,7 +1700,9 @@ impl Renderer {
             self.draw_water_depth(&mut pass, &water_frame, &self.instance_buffer);
             pass.set_vertex_buffer(1, self.instance_buffer.slice(..));
             self.draw_batches(&mut pass, &plan.blended);
-            self.precipitation.draw(&mut pass);
+            if world {
+                self.precipitation.draw(&mut pass);
+            }
         }
         if !plan.particles.draws.is_empty() && !plan.particles.indices.is_empty() {
             // The world's particles, over the scene's depth buffer (read
