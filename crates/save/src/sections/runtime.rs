@@ -534,6 +534,7 @@ pub(crate) fn read_runtime(r: &mut Reader<'_>, vm: VmSnapshot) -> Result<Runtime
         story: Default::default(),
         // In `FAVS` ([`read_favorites`]).
         favorites: Default::default(),
+        markers: Default::default(),
         // In `BOOK` ([`read_books`]).
         books: Default::default(),
         // In `PROG` ([`read_progression`]).

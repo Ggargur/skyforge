@@ -404,6 +404,7 @@ fn runtime_diff(a: &RuntimeSnapshot, b: &RuntimeSnapshot) -> Vec<String> {
         crafting,
         books,
         favorites,
+        markers,
         resets,
         owners,
         speech,
@@ -503,6 +504,7 @@ fn runtime_diff(a: &RuntimeSnapshot, b: &RuntimeSnapshot) -> Vec<String> {
     one("crafting", crafting, &b.crafting, &mut o);
     one("books", books, &b.books, &mut o);
     one("favorites", favorites, &b.favorites, &mut o);
+    one("markers", markers, &b.markers, &mut o);
     one("resets", resets, &b.resets, &mut o);
     one("owners", owners, &b.owners, &mut o);
     one("speech", speech, &b.speech, &mut o);

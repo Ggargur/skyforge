@@ -368,6 +368,7 @@ mod handle;
 pub mod inventory;
 pub mod items;
 mod level_hold;
+pub mod markers;
 pub mod lockpicking;
 pub mod magic;
 mod natives;

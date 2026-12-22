@@ -23,6 +23,7 @@ mod items;
 mod items_real;
 mod location_merge;
 mod magic;
+mod markers;
 mod magic_real;
 mod many_plugins;
 mod natives_state;

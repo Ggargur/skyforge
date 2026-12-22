@@ -286,6 +286,54 @@ pub struct Primitive {
     pub kind: PrimitiveKind,
 }
 
+/// `REFR` `FNAM` map marker flag: the marker is on the map (xEdit,
+/// "Visible").
+pub const MAP_MARKER_VISIBLE: u8 = 0x01;
+/// `FNAM` map marker flag: the player may fast travel to it (xEdit,
+/// "Can Travel To"): a discovered marker.
+pub const MAP_MARKER_CAN_TRAVEL: u8 = 0x02;
+
+/// The map marker of a `REFR` (`XMRK`, `FNAM`, `TNAM`, `XRDS`; xEdit's
+/// definitions). Its name is the reference's `FULL`.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct MapMarkerData {
+    /// `FNAM` bits ([`MAP_MARKER_VISIBLE`], [`MAP_MARKER_CAN_TRAVEL`];
+    /// 0x04 is "Show All" hidden).
+    pub flags: u8,
+    /// `TNAM` type (1 city, 2 town, ... 59; xEdit's list); 0 none.
+    pub kind: u8,
+    /// `XRDS`, game units, when finite and not negative.
+    pub radius: Option<f32>,
+}
+
+/// The map marker `subrecords` of a `REFR` make, if it has `XMRK`. A
+/// short `FNAM` or `TNAM` reads as 0.
+pub fn map_marker(subrecords: &[Subrecord<'_>]) -> Option<MapMarkerData> {
+    let mut marker = false;
+    let mut m = MapMarkerData {
+        flags: 0,
+        kind: 0,
+        radius: None,
+    };
+    for s in subrecords {
+        match &s.signature.0 {
+            b"XMRK" => marker = true,
+            b"FNAM" => m.flags = s.data.first().copied().unwrap_or(0),
+            b"TNAM" => m.kind = s.data.first().copied().unwrap_or(0),
+            b"XRDS" => {
+                m.radius = s
+                    .data
+                    .get(..4)
+                    .and_then(|b| <[u8; 4]>::try_from(b).ok())
+                    .map(f32::from_le_bytes)
+                    .filter(|r| r.is_finite() && *r >= 0.0);
+            }
+            _ => {}
+        }
+    }
+    marker.then_some(m)
+}
+
 /// A placed reference (REFR or ACHR). The two share this layout; ACHR-only
 /// subrecords simply land in `unknown`.
 #[derive(Debug, Clone, PartialEq, Default)]

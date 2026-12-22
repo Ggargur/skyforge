@@ -6,10 +6,11 @@ use std::collections::{HashMap, HashSet};
 use sky_esp::Signature;
 use sky_loadorder::GlobalFormId;
 use sky_records::land::{LAND_POINTS, QUAD_GRID};
+use sky_records::world::map_marker;
 use sky_records::{Cell, Land, LandLayer, Ltex, RecordBody, RecordView, Txst, Wrld};
 
 use crate::error::{Error, Result};
-use crate::index::{ChildKind, World};
+use crate::index::{ChildKind, PersistentBuilt, World};
 use crate::scene::{CellLighting, CellScene};
 
 /// Game units per exterior cell side.
@@ -66,7 +67,8 @@ pub fn normalize_texture_path(raw: &str) -> String {
 pub const PARENT_USE_LAND: u16 = 0x01;
 /// See [`PARENT_USE_LAND`].
 pub const PARENT_USE_LOD: u16 = 0x02;
-/// See [`PARENT_USE_LAND`]. Not honoured.
+/// See [`PARENT_USE_LAND`]: the parent's map markers too
+/// ([`World::map_markers`]).
 pub const PARENT_USE_MAP: u16 = 0x04;
 /// See [`PARENT_USE_LAND`].
 pub const PARENT_USE_WATER: u16 = 0x08;
@@ -255,18 +257,15 @@ impl World<'_> {
     }
 
     /// Persistent references of `world`, by the grid cell their (winning)
-    /// position falls in. Built once per worldspace.
-    pub(crate) fn persistent_by_grid(
-        &self,
-        world: GlobalFormId,
-    ) -> &HashMap<(i32, i32), Vec<GlobalFormId>> {
-        static EMPTY: std::sync::OnceLock<HashMap<(i32, i32), Vec<GlobalFormId>>> =
-            std::sync::OnceLock::new();
+    /// position falls in, and the map markers among them. Built once per
+    /// worldspace.
+    pub(crate) fn persistent_built(&self, world: GlobalFormId) -> &PersistentBuilt {
+        static EMPTY: std::sync::OnceLock<PersistentBuilt> = std::sync::OnceLock::new();
         let Some(p) = self.persistent.get(&world) else {
-            return EMPTY.get_or_init(HashMap::new);
+            return EMPTY.get_or_init(PersistentBuilt::default);
         };
-        p.by_grid.get_or_init(|| {
-            let mut out: HashMap<(i32, i32), Vec<GlobalFormId>> = HashMap::new();
+        p.built.get_or_init(|| {
+            let mut out = PersistentBuilt::default();
             // A reference a later plugin moved into a cell of its own stands
             // there, not here: only those whose winner is in a persistent
             // group are listed, so no cell lists one twice.
@@ -292,13 +291,17 @@ impl World<'_> {
                     let Ok(body) = RecordBody::new(&rec) else {
                         continue;
                     };
-                    let Some(pos) = crate::scene::decode_placed(&body)
-                        .ok()
-                        .and_then(|r| r.placement)
-                    else {
+                    let Ok(placed) = crate::scene::decode_placed(&body) else {
                         continue;
                     };
-                    out.entry(grid_of(pos.position[0], pos.position[1]))
+                    let Some(pos) = placed.placement else {
+                        continue;
+                    };
+                    if let Some(m) = map_marker(&placed.subrecords) {
+                        out.markers.push(crate::MapMarker::new(id, m, pos.position));
+                    }
+                    out.by_grid
+                        .entry(grid_of(pos.position[0], pos.position[1]))
                         .or_default()
                         .push(id);
                 }
@@ -361,6 +364,9 @@ impl World<'_> {
         };
         let rec = self.record_at(cell_loc)?;
         let body = RecordBody::new(&rec)?;
+        // With the first cell of a space, on the loader's thread: the
+        // compass and discovery only read them ([`World::map_markers_ready`]).
+        self.map_markers(world);
         let localized = self
             .plugins
             .get(cell_loc.plugin as usize)
@@ -409,7 +415,8 @@ impl World<'_> {
         let mut persistent_spans = self.persistent_spans(world)?;
         persistent_spans.sort_unstable();
         let in_grid: HashSet<GlobalFormId> = self
-            .persistent_by_grid(world)
+            .persistent_built(world)
+            .by_grid
             .get(&(x, y))
             .map(|v| v.iter().copied().collect())
             .unwrap_or_default();
@@ -423,7 +430,8 @@ impl World<'_> {
         });
         let mut seen: HashSet<GlobalFormId> = refs.iter().copied().collect();
         for id in self
-            .persistent_by_grid(world)
+            .persistent_built(world)
+            .by_grid
             .get(&(x, y))
             .into_iter()
             .flatten()
