@@ -305,10 +305,17 @@ impl<A: AudioOut> Session<A> {
         } else {
             lighting
         };
+        // The map is seen from above, in plain daylight.
+        let map = self.map.view.as_ref().map(|v| v.camera.camera());
+        let lighting = match map {
+            Some(_) => sky_render::Lighting::default(),
+            None => lighting,
+        };
         FrameView {
             dt,
             fade,
-            camera: self.view_camera(),
+            map_view: map.is_some(),
+            camera: map.unwrap_or_else(|| self.view_camera()),
             eye: self.camera.position,
             anim_time: self.anim_clock,
             menu_time: self.menu_clock,

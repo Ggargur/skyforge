@@ -1130,8 +1130,11 @@ impl App {
             m.framed = true;
             view.camera = m.camera;
         }
+        gfx.renderer.set_map_view(view.map_view);
         let fade = view.fade;
-        let plan = if let Some(sky) = sky_plan {
+        let plan = if view.map_view {
+            plan_frame(&[], view.camera.position)
+        } else if let Some(sky) = sky_plan {
             sky
         } else if fade >= 1.0 {
             plan_frame(&[], view.camera.position)

@@ -179,6 +179,7 @@ struct Prompt {
 pub enum TweenOpen {
     Items,
     Magic,
+    Map,
 }
 
 /// What a tween entry opens here.
@@ -187,23 +188,18 @@ pub enum TweenTarget {
     Skills,
     Items,
     Magic,
-    /// Nothing: the entry's menu does not exist yet.
-    Unavailable,
+    Map,
 }
 
-/// What `section` opens: the skills, inventory and magic menus, and the
-/// Map as nothing (`TODO`: the world map, #286).
+/// What `section` opens: the skills, inventory, magic and map menus.
 pub fn tween_target(section: TweenSection) -> TweenTarget {
     match section {
         TweenSection::Skills => TweenTarget::Skills,
         TweenSection::Items => TweenTarget::Items,
         TweenSection::Magic => TweenTarget::Magic,
-        TweenSection::Map => TweenTarget::Unavailable,
+        TweenSection::Map => TweenTarget::Map,
     }
 }
-
-/// What the Map entry tells the player.
-pub const MAP_UNAVAILABLE: &str = "The map is not available.";
 
 /// The name of a trainer's rank, from the most it teaches.
 /// `TODO(unverified)`: the game's own names for the ranges.
@@ -464,6 +460,13 @@ impl ProgressionMenus {
         }
     }
 
+    /// The date `days` game days after the start, as the menus write it.
+    pub fn date_text(&mut self, world: &World<'_>, days: f64) -> String {
+        self.start
+            .get_or_insert_with(|| crate::calendar::StartDate::from_world(world))
+            .date_text(days)
+    }
+
     /// Opens the tween menu (Tab). False while another menu is up, or
     /// without the menu.
     pub fn open_tween(&mut self, cx: &mut ProgressionContext<'_, '_>, ui: &mut UiLayer) -> bool {
@@ -471,10 +474,7 @@ impl ProgressionMenus {
             return false;
         }
         let info = TweenInfo {
-            date: self
-                .start
-                .get_or_insert_with(|| crate::calendar::StartDate::from_world(cx.world))
-                .date_text(cx.days),
+            date: self.date_text(cx.world, cx.days),
             level: cx.rt.player_level(),
             progress: cx.rt.level_meter().min(1.0),
             level_up: cx.rt.level_up_ready(),
@@ -498,32 +498,18 @@ impl ProgressionMenus {
         for e in ui.take_tween_events() {
             match e {
                 TweenEvent::Open(section) => {
-                    let hide = match tween_target(section) {
+                    match tween_target(section) {
                         TweenTarget::Skills => {
                             self.open(cx, ui);
-                            true
                         }
-                        TweenTarget::Items => {
-                            open.push(TweenOpen::Items);
-                            true
-                        }
-                        TweenTarget::Magic => {
-                            open.push(TweenOpen::Magic);
-                            true
-                        }
-                        // The menu stays up.
-                        TweenTarget::Unavailable => {
-                            eprintln!("tween: {section:?} is not done");
-                            ui.notify(MAP_UNAVAILABLE);
-                            false
-                        }
-                    };
-                    if hide {
-                        if let Some(t) = ui.tween() {
-                            t.hide();
-                        }
-                        self.tween_wait = Some((false, 0));
+                        TweenTarget::Items => open.push(TweenOpen::Items),
+                        TweenTarget::Magic => open.push(TweenOpen::Magic),
+                        TweenTarget::Map => open.push(TweenOpen::Map),
                     }
+                    if let Some(t) = ui.tween() {
+                        t.hide();
+                    }
+                    self.tween_wait = Some((false, 0));
                 }
                 TweenEvent::Closed => self.tween_wait = None,
             }
@@ -680,7 +666,7 @@ mod tests {
         assert_eq!(tween_target(TweenSection::Skills), TweenTarget::Skills);
         assert_eq!(tween_target(TweenSection::Items), TweenTarget::Items);
         assert_eq!(tween_target(TweenSection::Magic), TweenTarget::Magic);
-        assert_eq!(tween_target(TweenSection::Map), TweenTarget::Unavailable);
+        assert_eq!(tween_target(TweenSection::Map), TweenTarget::Map);
     }
 
     #[test]

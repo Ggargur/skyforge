@@ -11,8 +11,8 @@ use sky_render::batch::{Batch, FramePlan, InstanceRaw, SkinnedBatch, SkinnedInst
 use sky_render::material::{AlphaBlend, AlphaState, BlendFactor, Material};
 use sky_render::skin::SkinVertex;
 use sky_render::{
-    ColorGrade, FlyCamera, Gpu, Indices, Lighting, Offscreen, PackedMesh, RelatedWaters, Renderer,
-    ShadingSpace, SkyFrame, UnderFog, Vertex, WaterPlane, WaterStyle,
+    ColorGrade, FlyCamera, Gpu, Indices, Lighting, Offscreen, PackedMesh, PrecipitationFrame,
+    RelatedWaters, Renderer, ShadingSpace, SkyFrame, UnderFog, Vertex, WaterPlane, WaterStyle,
 };
 
 const SIZE: u32 = 64;
@@ -174,6 +174,16 @@ fn water(name: &str, color: Vec3) -> WaterStyle {
 /// `eye` straight down; `sky` (a sky frame without a sun is night) and
 /// white lighting. Every pixel.
 fn view(style: WaterStyle, eye: f32, sky: Option<SkyFrame>) -> Vec<[u8; 4]> {
+    view_with(style, eye, sky, |_| {})
+}
+
+/// [`view`] of a renderer `set` has had.
+fn view_with(
+    style: WaterStyle,
+    eye: f32,
+    sky: Option<SkyFrame>,
+    set: impl Fn(&mut Renderer),
+) -> Vec<[u8; 4]> {
     let gpu = pollster::block_on(Gpu::headless()).expect("gpu");
     let mut r = Renderer::new(&gpu, Offscreen::FORMAT, ShadingSpace::default());
     let ground = r.upload_mesh(&floor(-400.0, 4000.0, [128, 128, 128, 255]));
@@ -195,6 +205,7 @@ fn view(style: WaterStyle, eye: f32, sky: Option<SkyFrame>) -> Vec<[u8; 4]> {
         style: Arc::new(style),
     });
     r.set_sky(sky);
+    set(&mut r);
     let camera = FlyCamera {
         position: Vec3::new(0.0, 0.0, eye),
         pitch: -89f32.to_radians(),
@@ -530,4 +541,34 @@ fn from_under_water_the_view_model_is_not_mirrored() {
     let (blended, opaque) = (seen(blended(), false), seen(plain(true), true));
     assert!(opaque[0] > 200, "the part is not there: {opaque:?}");
     assert!(close(blended, opaque), "{blended:?} vs {opaque:?}");
+}
+
+/// Snow falls around the eye, wherever that is: the map's camera, over
+/// water, must not have it.
+#[test]
+#[ignore = "needs a GPU"]
+fn the_map_view_has_water_but_no_precipitation() {
+    let flakes = PrecipitationFrame {
+        texture: "flake".into(),
+        snow: true,
+        box_size: 500.0,
+        particles: 2000,
+        size: [20.0, 20.0],
+        fall_speed: 100.0,
+        spin: 0.0,
+        subtextures: [1, 1],
+        drift: 0.0,
+        lean: 0.0,
+        opacity: 1.0,
+        time: 0.0,
+    };
+    let frame = |map: bool, snow: bool| {
+        view_with(water("Blue", BLUE), 600.0, None, |r| {
+            r.write_rgba_texture("flake", 1, 1, &[255; 4]).unwrap();
+            r.set_map_view(map);
+            r.set_precipitation(vec![flakes.clone(); usize::from(snow)]);
+        })
+    };
+    assert_ne!(frame(false, true), frame(false, false));
+    assert_eq!(frame(true, true), frame(true, false));
 }

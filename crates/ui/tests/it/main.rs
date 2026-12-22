@@ -9,6 +9,7 @@ mod item_menus;
 mod journal;
 mod lockpicking;
 mod magic_menu;
+mod map_menu;
 mod modded_menus;
 mod pausing;
 mod progression_menus;

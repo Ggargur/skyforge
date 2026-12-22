@@ -77,3 +77,4 @@ mod test_layout;
 mod textures_real;
 mod viewer_saves_real;
 mod water;
+mod world_map;

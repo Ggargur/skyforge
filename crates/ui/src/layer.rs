@@ -28,6 +28,7 @@ use crate::item_menu::{ItemMenu, ItemMenuEvent, ItemMenuKind};
 use crate::journal_menu::{JournalData, JournalEvent, JournalMenu, JournalPage};
 use crate::level_up_menu::{LevelUpChoice, LevelUpMenu};
 use crate::lockpicking_menu::{LockpickingEvent, LockpickingMenu};
+use crate::map_menu::{MapEvent, MapMenu};
 use crate::menu::{Menu, ScriptBudget, ScriptPeaks, ScriptStop, UiKey, UiMouse};
 use crate::message_box::{MessageAnswer, MessageBox};
 use crate::sleep_wait_menu::{SleepWaitEvent, SleepWaitMenu};
@@ -54,6 +55,7 @@ const TRAINING: &str = crate::training_menu::PATH;
 const SLEEP_WAIT: &str = crate::sleep_wait_menu::PATH;
 const TWEEN: &str = crate::tween_menu::PATH;
 const JOURNAL: &str = crate::journal_menu::PATH;
+const MAP: &str = crate::map_menu::PATH;
 /// The HUD's mode under the crafting menu ([`Hud::set_mode`]).
 pub const HUD_CRAFTING_MODE: &str = "InventoryMode";
 /// The item menus, in the order they are looked at.
@@ -330,6 +332,21 @@ impl Swap for JournalMenu {
     }
 }
 
+impl Swap for MapMenu {
+    fn menu(&self) -> &Menu {
+        MapMenu::menu(self)
+    }
+    fn is_up(&self) -> bool {
+        self.is_open()
+    }
+    fn give_up(&mut self) {
+        self.close();
+    }
+    fn swap(&mut self, menu: Menu) {
+        self.replace_menu(menu);
+    }
+}
+
 /// Where a running menu's movie came from.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum MenuOrigin {
@@ -363,6 +380,7 @@ enum MouseMenu {
     Tween,
     Dialogue,
     Journal,
+    Map,
 }
 
 /// The HUD and the message box, drawn over the game.
@@ -388,6 +406,8 @@ pub struct UiLayer {
     tween: Option<Slot<TweenMenu>>,
     /// The journal, loaded as it opens (its movie keeps its pages' state).
     journal: Option<Slot<JournalMenu>>,
+    /// The world map, loaded as it opens.
+    map: Option<Slot<MapMenu>>,
     /// The pages of the book being read (a movie per book).
     pages: Option<(BookPages, Option<UiTexture>)>,
     /// The menu that took the mouse button's press, until its release.
@@ -431,6 +451,7 @@ impl UiLayer {
             sleep_wait: None,
             tween: None,
             journal: None,
+            map: None,
             pages: None,
             pressed: None,
             gpu,
@@ -627,6 +648,48 @@ impl UiLayer {
             self.journal = None;
         }
         events
+    }
+
+    /// Opens the world map on a movie fresh from the data; false
+    /// without one.
+    pub fn open_map(&mut self) -> bool {
+        let Some((menu, texture, origin)) = self.open(MAP) else {
+            return false;
+        };
+        self.map = Some(Slot {
+            item: MapMenu::new(menu),
+            texture,
+            origin,
+            warned: false,
+            reloaded: false,
+        });
+        self.check_overruns();
+        true
+    }
+
+    /// The world map, while it is up.
+    pub fn map(&mut self) -> Option<&mut MapMenu> {
+        self.map.as_mut().map(|s| &mut s.item)
+    }
+
+    /// Whether the world map is up.
+    pub fn map_open(&self) -> bool {
+        self.map.as_ref().is_some_and(|s| s.item.is_open())
+    }
+
+    /// What the player did in the map since the last take; its movie is
+    /// let go once it closed.
+    pub fn take_map_events(&mut self) -> Vec<MapEvent> {
+        let events = self.map().map(MapMenu::take_events).unwrap_or_default();
+        if !self.map_open() {
+            self.map = None;
+        }
+        events
+    }
+
+    /// Takes the map down with nothing said (a load).
+    pub fn drop_map(&mut self) {
+        self.map = None;
     }
 
     /// The crafting menu, when it loaded.
@@ -888,6 +951,7 @@ impl UiLayer {
             || self.sleep_wait_open()
             || self.tween_open()
             || self.journal_open()
+            || self.map_open()
     }
 
     /// Takes down the message box and those waiting (a save loads: they
@@ -950,6 +1014,7 @@ impl UiLayer {
             status(SLEEP_WAIT, &self.sleep_wait),
             status(TWEEN, &self.tween),
             status(JOURNAL, &self.journal),
+            status(MAP, &self.map),
         ]
         .into_iter()
         .flatten()
@@ -966,6 +1031,7 @@ impl UiLayer {
     /// shows again once this is false.
     pub fn wants_input_over_tween(&self) -> bool {
         self.message_open()
+            || self.map_open()
             || self.dialogue_open()
             || self.open_item_menu().is_some()
             || self.lockpicking_open()
@@ -992,6 +1058,7 @@ impl UiLayer {
             && !self.sleep_wait_open()
             && !self.tween_open()
             && !self.journal_open()
+            && !self.map_open()
     }
 
     /// `Debug.Notification` (logged without a HUD).
@@ -1062,6 +1129,10 @@ impl UiLayer {
         } else if self.journal_open() {
             if let Some(j) = self.journal() {
                 j.key(key, down);
+            }
+        } else if self.map_open() {
+            if let Some(m) = self.map() {
+                m.key(key, down);
             }
         } else if self.level_up_open() {
             if let Some(l) = self.level_up() {
@@ -1172,6 +1243,8 @@ impl UiLayer {
             return None;
         } else if self.journal_open() {
             MouseMenu::Journal
+        } else if self.map_open() {
+            MouseMenu::Map
         } else if self.level_up_open() {
             MouseMenu::LevelUp
         } else if self.stats_open() {
@@ -1243,6 +1316,11 @@ impl UiLayer {
                     j.mouse(m);
                 }
             }
+            MouseMenu::Map => {
+                if let Some(map) = self.map() {
+                    map.mouse(m);
+                }
+            }
         }
     }
 
@@ -1258,6 +1336,7 @@ impl UiLayer {
             MouseMenu::Tween => self.tween().map(TweenMenu::menu_mut),
             MouseMenu::Dialogue => self.dialogue().map(DialogueMenu::menu_mut),
             MouseMenu::Journal => self.journal().map(JournalMenu::menu_mut),
+            MouseMenu::Map => self.map().map(MapMenu::menu_mut),
         }
     }
 
@@ -1308,6 +1387,9 @@ impl UiLayer {
         }
         if let Some(j) = self.journal() {
             j.menu_mut().resize(width, height);
+        }
+        if let Some(m) = self.map() {
+            m.menu_mut().resize(width, height);
         }
     }
 
@@ -1365,6 +1447,9 @@ impl UiLayer {
         if let Some(j) = self.journal() {
             j.update(dt);
         }
+        if let Some(m) = self.map() {
+            m.update(dt);
+        }
         self.check_overruns();
         self.record(t.elapsed());
     }
@@ -1416,6 +1501,10 @@ impl UiLayer {
         if let Some(j) = self.journal() {
             j.render();
         }
+        let map = self.map_open();
+        if let Some(m) = self.map() {
+            m.render();
+        }
         let open = self.message_open();
         let talking = self.dialogue_open();
         let items = self.open_item_menu().filter(|_| !reading);
@@ -1444,6 +1533,7 @@ impl UiLayer {
                 sleep_wait,
                 tween,
                 journal,
+                map,
                 message: open,
             };
             let menus: Vec<&UiTexture> = composite_order(shown)
@@ -1465,6 +1555,7 @@ impl UiLayer {
                     Drawn::SleepWait => self.sleep_wait.as_ref().and_then(|s| s.texture.as_ref()),
                     Drawn::Tween => self.tween.as_ref().and_then(|s| s.texture.as_ref()),
                     Drawn::Journal => self.journal.as_ref().and_then(|s| s.texture.as_ref()),
+                    Drawn::Map => self.map.as_ref().and_then(|s| s.texture.as_ref()),
                     Drawn::Message => self.message.as_ref().and_then(|s| s.texture.as_ref()),
                 })
                 .collect();
@@ -1648,6 +1739,9 @@ impl UiLayer {
         let mut tween = self.tween.take();
         self.swap_if_stopped(&mut tween, TWEEN);
         self.tween = tween;
+        let mut map = self.map.take();
+        self.swap_if_stopped(&mut map, MAP);
+        self.map = map;
         let mut journal = self.journal.take();
         self.swap_if_stopped(&mut journal, JOURNAL);
         self.journal = journal;
@@ -1748,6 +1842,7 @@ enum Drawn {
     SleepWait,
     Tween,
     Journal,
+    Map,
     Message,
 }
 
@@ -1772,6 +1867,8 @@ struct Shown {
     sleep_wait: bool,
     /// The tween menu.
     tween: bool,
+    /// The world map.
+    map: bool,
     journal: bool,
     message: bool,
 }
@@ -1821,6 +1918,9 @@ fn composite_order(s: Shown) -> Vec<Drawn> {
     }
     if s.leveling {
         order.push(Drawn::LevelUp);
+    }
+    if s.map {
+        order.push(Drawn::Map);
     }
     if s.journal {
         order.push(Drawn::Journal);

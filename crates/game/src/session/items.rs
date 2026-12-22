@@ -242,6 +242,7 @@ impl<A: AudioOut> Session<A> {
             match open {
                 crate::progression_menus::TweenOpen::Items => self.inventory_request = true,
                 crate::progression_menus::TweenOpen::Magic => self.magic_request = true,
+                crate::progression_menus::TweenOpen::Map => self.map.request = true,
             }
         }
     }
