@@ -5,8 +5,8 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 use sky_ui::{
-    CraftingKind, ItemMenuKind, LockInfo, PlayerInfo, StatsPlayer, TrainingInfo, TweenInfo,
-    UiAssets, UiLayer, UiOptions,
+    CraftingKind, ItemMenuKind, JournalPage, LockInfo, PlayerInfo, StatsPlayer, TrainingInfo,
+    TweenInfo, UiAssets, UiLayer, UiOptions,
 };
 use sky_vfs::Vfs;
 
@@ -80,6 +80,9 @@ fn the_menus_that_pause_and_those_that_do_not() {
     }));
     assert!(pauses(|ui| {
         ui.tween().map(|m| m.open(TweenInfo::default())).is_some()
+    }));
+    assert!(pauses(|ui| {
+        ui.open_journal(JournalPage::Quests, Default::default())
     }));
     assert!(!pauses(|ui| {
         ui.dialogue().map(|m| m.open("Ralof")).is_some()

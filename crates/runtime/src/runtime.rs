@@ -735,7 +735,8 @@ impl Runtime {
 
     /// A stage was set: the first log entry whose conditions pass gives
     /// the complete/fail flags and the fragment that runs. A stage without
-    /// log entries runs the fragment of entry 0.
+    /// log entries runs the fragment of entry 0. The journal's log may
+    /// keep a later entry (the one with the text).
     fn stage_set(&mut self, quest: GlobalFormId, stage: u16) {
         let (fragment, stop) = {
             let mut st = lock(&self.shared);
@@ -755,6 +756,28 @@ impl Runtime {
                 let q = st.quest_state(quest);
                 q.completed |= e.completes_quest();
                 q.failed |= e.fails_quest();
+            }
+            // The journal's log takes the entry chosen if it has a text,
+            // else the first passing one after it that has: some stages
+            // open with a bare entry and keep the texts in conditional
+            // ones ("Before the Storm").
+            let logged = entry.filter(|&i| i < sd.log_entries.len()).map(|i| {
+                if sd.log_entries[i].has_text {
+                    return i;
+                }
+                let player = st.player;
+                (i + 1..sd.log_entries.len())
+                    .find(|&j| {
+                        let e = &sd.log_entries[j];
+                        e.has_text
+                            && st.evaluate(quest, &e.conditions, Some(player), Some(&self.vm))
+                    })
+                    .unwrap_or(i)
+            });
+            if let Some(i) = logged
+                && let Ok(i) = u16::try_from(i)
+            {
+                st.quest_state(quest).log_entry(stage, i);
             }
             let fragment = entry.and_then(|i| {
                 def.fragments
@@ -2326,6 +2349,31 @@ impl Runtime {
     /// The location filling location alias `alias` of `quest`.
     pub fn alias_location(&self, quest: GlobalFormId, alias: u32) -> Option<GlobalFormId> {
         self.alias_ref(quest, alias)
+    }
+
+    /// Every quest the player has a history with: running, completed or
+    /// failed, by FormID.
+    pub fn journal_quests(&self) -> Vec<(GlobalFormId, QuestStatus)> {
+        let st = lock(&self.shared);
+        let mut v: Vec<_> = st
+            .quests
+            .iter()
+            .filter(|(_, s)| s.running || s.completed || s.failed)
+            .map(|(&id, s)| (id, QuestStatus::from(s)))
+            .collect();
+        v.sort_unstable_by_key(|(id, _)| *id);
+        v
+    }
+
+    /// Tracks `quest` or stops tracking it (`SetActive`); only a running
+    /// quest can be tracked. Whether it is now.
+    pub fn set_quest_active(&mut self, quest: GlobalFormId, active: bool) -> bool {
+        let mut st = lock(&self.shared);
+        if st.quest_def(quest).is_none() {
+            return false;
+        }
+        st.set_quest_active(quest, active);
+        st.quest_state(quest).active
     }
 
     /// Quests currently running.

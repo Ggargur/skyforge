@@ -164,6 +164,7 @@ fn the_default_keys_are_the_games() {
         (KeyCode::KeyP, KeyAction::Magic),
         (KeyCode::Slash, KeyAction::Skills),
         (KeyCode::Escape, KeyAction::Pause),
+        (KeyCode::KeyJ, KeyAction::Journal),
         (KeyCode::F1, KeyAction::ToggleFly),
         (KeyCode::F2, KeyAction::ToggleTorch),
         (KeyCode::F3, KeyAction::NextWeapon),
@@ -178,10 +179,8 @@ fn the_default_keys_are_the_games() {
     ] {
         assert_eq!(press(code), action, "{code:?}");
     }
-    // Their menus are not there yet.
-    for code in [KeyCode::KeyJ, KeyCode::KeyM] {
-        assert_eq!(press(code), KeyAction::None, "{code:?}");
-    }
+    // The map's menu is not there yet.
+    assert_eq!(press(KeyCode::KeyM), KeyAction::None);
 }
 
 #[test]

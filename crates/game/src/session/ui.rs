@@ -16,6 +16,11 @@ use crate::sink::UiTarget;
 use crate::ui::{hud_state, ui_messages};
 
 impl<A: AudioOut> Session<A> {
+    /// Runs on menus made by the caller (a headless one has no GPU).
+    pub fn set_ui(&mut self, ui: UiLayer) {
+        self.ui = Some(ui);
+    }
+
     /// The menus, to render and to resize.
     pub fn ui_mut(&mut self) -> Option<&mut sky_ui::UiLayer> {
         self.ui.as_mut()
@@ -122,6 +127,20 @@ impl<A: AudioOut> Session<A> {
         self.ui = Some(ui);
     }
 
+    /// The last line the game itself put on the HUD.
+    pub fn last_notice(&self) -> Option<&str> {
+        self.notice.as_deref()
+    }
+
+    /// A line of the game's own on the HUD (logged without menus).
+    pub(super) fn notify(&mut self, text: &str) {
+        self.notice = Some(text.to_owned());
+        match self.ui.as_mut() {
+            Some(ui) => ui.notify(text),
+            None => eprintln!("notification: {text}"),
+        }
+    }
+
     /// The scripts' notifications and message boxes, to the menus (or the
     /// log without them).
     pub(super) fn update_ui_messages(&mut self) {
@@ -217,6 +236,10 @@ impl<A: AudioOut> Session<A> {
             );
             self.answers.push(a);
         }
+        self.update_journal();
+        let Some(ui) = self.ui.as_mut() else {
+            return;
+        };
         if ui.wants_input() {
             // Movement keys and the buttons held when the menu opened
             // are let go.

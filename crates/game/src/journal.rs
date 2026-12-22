@@ -1,0 +1,316 @@
+//! What the journal shows ([`sky_ui::journal_menu`]): the quests from the
+//! runtime's state and their `QUST` records, and the saves of the save
+//! directory.
+//!
+//! A quest is listed when it has a name and a displayed objective,
+//! running, completed or failed (TODO(unverified): whether a log entry
+//! alone lists it). The
+//! description is the latest log entry's `CNAM` text; the objectives are
+//! those scripts displayed, with their completed and failed marks. The
+//! objectives of running quests of type "Miscellaneous" (6, UESP "QUST")
+//! go in their own group. Text tags are filled as in dialogue
+//! ([`Runtime::expand_text_in`]).
+//!
+//! TODO(unverified): the original's order (here by type, then name), that
+//! completed miscellaneous quests are not listed, and that a quest whose
+//! latest entry has no text shows the one before.
+
+use std::path::{Path, PathBuf};
+use std::time::{Duration, UNIX_EPOCH};
+
+use sky_loadorder::GlobalFormId;
+use sky_records::quest::Qust;
+use sky_records::{LString, RecordView};
+use sky_runtime::{ObjectNames, QuestStatus, Runtime};
+use sky_ui::{JournalObjective, JournalQuest, SaveRow};
+use sky_world::World;
+
+use crate::names::Names;
+
+/// The `QUST` type of miscellaneous quests.
+const MISCELLANEOUS: u32 = 6;
+/// Saves listed at most (the newest).
+const MAX_SAVES: usize = 1000;
+/// A file larger than this is listed as damaged without being read.
+const MAX_SAVE_BYTES: u64 = 64 << 20;
+
+/// The quests of the journal and the miscellaneous objectives.
+pub fn quests(
+    rt: &mut Runtime,
+    world: &World<'_>,
+    names: Option<&Names>,
+) -> (Vec<JournalQuest>, Vec<JournalObjective>) {
+    let mut quests = Vec::new();
+    let mut misc = Vec::new();
+    for (id, state) in rt.journal_quests() {
+        let Some(record) = read(world, names, id, &state) else {
+            continue;
+        };
+        let mut expand = |text: &str| {
+            rt.expand_text_in(text.trim(), Some(id), &mut |form| {
+                let n = names?;
+                Some(ObjectNames {
+                    full: n.full(world, form)?,
+                    short: n.short(world, form),
+                })
+            })
+        };
+        let completed = state.completed || state.failed;
+        let objectives: Vec<_> = record
+            .objectives
+            .iter()
+            .map(|(flags, text)| JournalObjective {
+                quest: id.0,
+                text: expand(text),
+                // The movie marks a tracked objective before it looks
+                // whether it is over.
+                active: state.active && !flags.completed && !flags.failed,
+                completed: flags.completed,
+                failed: flags.failed,
+            })
+            .collect();
+        if record.kind == MISCELLANEOUS {
+            if state.running && !completed {
+                misc.extend(objectives.into_iter().filter(|o| !o.completed && !o.failed));
+            }
+            continue;
+        }
+        let description = record.log.as_deref().map(&mut expand).unwrap_or_default();
+        // A log entry alone does not list a quest: some start with one
+        // never meant to be read ("Dwarven horse startup stage.").
+        if record.name.is_empty() || objectives.is_empty() {
+            continue;
+        }
+        quests.push(JournalQuest {
+            id: id.0,
+            name: expand(&record.name),
+            kind: record.kind,
+            completed,
+            active: state.active,
+            description,
+            objectives,
+        });
+    }
+    quests.sort_by(|a, b| (a.completed, a.kind, &a.name).cmp(&(b.completed, b.kind, &b.name)));
+    (quests, misc)
+}
+
+/// What a quest's record says of its state.
+struct Record {
+    name: String,
+    kind: u32,
+    log: Option<String>,
+    /// The displayed objectives, in the record's order.
+    objectives: Vec<(sky_runtime::quest::ObjectiveState, String)>,
+}
+
+fn read(
+    world: &World<'_>,
+    names: Option<&Names>,
+    id: GlobalFormId,
+    state: &QuestStatus,
+) -> Option<Record> {
+    world
+        .with_record(id, |info, body| {
+            if info.signature.0 != *b"QUST" {
+                return None;
+            }
+            let q = Qust::decode(body, info.localized).ok()?;
+            let text = |s: &LString<'_>| match s {
+                LString::Inline(t) => Some(t.to_string()),
+                LString::Id { id, table } => names?.table_text(info.plugin, *id, *table),
+            };
+            let entry = |&(stage, entry): &(u16, u16)| {
+                let s = q.stages.iter().find(|s| s.index == stage)?;
+                let e = s.log_entries.get(usize::from(entry))?;
+                text(e.text.as_ref()?).filter(|t| !t.trim().is_empty())
+            };
+            // A save from before the log was kept: the first entry with
+            // text of the highest stage done.
+            let log = state.log.iter().rev().find_map(entry).or_else(|| {
+                if !state.log.is_empty() {
+                    return None;
+                }
+                state.stages_done.iter().rev().find_map(|&stage| {
+                    let s = q.stages.iter().find(|s| s.index == stage)?;
+                    let t = s.log_entries.iter().find_map(|e| e.text.as_ref())?;
+                    text(t).filter(|t| !t.trim().is_empty())
+                })
+            });
+            let objectives = q
+                .objectives
+                .iter()
+                .filter_map(|o| {
+                    let flags = *state.objectives.get(&o.index).filter(|f| f.displayed)?;
+                    let t = o.text.as_ref().and_then(text)?;
+                    Some((flags, t))
+                })
+                .collect();
+            Some(Record {
+                name: q.full.as_ref().and_then(text).unwrap_or_default(),
+                kind: q.data.unwrap_or_default().quest_type,
+                log,
+                objectives,
+            })
+        })?
+        .ok()?
+}
+
+/// A save file of the list.
+#[derive(Debug, Clone)]
+pub struct SaveEntry {
+    pub path: PathBuf,
+    pub row: SaveRow,
+}
+
+/// The number of a manual save's file, `save-<n>.skysave`.
+fn number(path: &Path) -> Option<u32> {
+    path.file_stem()?
+        .to_str()?
+        .strip_prefix("save-")?
+        .parse()
+        .ok()
+}
+
+/// The file the next new save goes to.
+pub fn new_save_path(dir: &Path) -> PathBuf {
+    let last = std::fs::read_dir(dir)
+        .into_iter()
+        .flatten()
+        .filter_map(|e| number(&e.ok()?.path()))
+        .max()
+        .unwrap_or(0);
+    let file = |n: u32| dir.join(format!("save-{n}.skysave"));
+    // After the last number there is, the first one free.
+    last.checked_add(1)
+        .map(file)
+        .or_else(|| (1..=u32::MAX).map(file).find(|p| !p.exists()))
+        .unwrap_or_else(|| file(last))
+}
+
+/// The saves in `dir`, the newest first (by the time written in them,
+/// else the file's). Reads every file: for a worker.
+pub fn list_saves(dir: &Path) -> Vec<SaveEntry> {
+    let mut found: Vec<((u64, Duration), SaveEntry)> = std::fs::read_dir(dir)
+        .into_iter()
+        .flatten()
+        .filter_map(|e| {
+            let path = e.ok()?.path();
+            if path.extension()? != "skysave" {
+                return None;
+            }
+            let meta = std::fs::metadata(&path).ok().filter(|m| m.is_file())?;
+            let modified = meta
+                .modified()
+                .ok()
+                .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
+                .unwrap_or_default();
+            Some((modified, path, meta.len()))
+        })
+        .map(|(modified, path, len)| {
+            let info = (len <= MAX_SAVE_BYTES)
+                .then(|| std::fs::read(&path).ok())
+                .flatten()
+                .and_then(|b| sky_save::read_info(&b).ok());
+            let stem = path
+                .file_stem()
+                .map_or_else(String::new, |s| s.to_string_lossy().into_owned());
+            let number = number(&path);
+            let (at, row) = match &info {
+                Some(i) => (
+                    if i.saved_at == 0 {
+                        modified.as_secs()
+                    } else {
+                        i.saved_at
+                    },
+                    SaveRow {
+                        text: name(&i.description),
+                        date: date(i.game_days),
+                        number,
+                        corrupt: false,
+                    },
+                ),
+                None => (
+                    modified.as_secs(),
+                    SaveRow {
+                        text: format!("{} (damaged)", name(&stem)),
+                        date: String::new(),
+                        number,
+                        corrupt: true,
+                    },
+                ),
+            };
+            // The files' times order saves of the same second.
+            ((at, modified), SaveEntry { path, row })
+        })
+        .collect();
+    found.sort_by(|a, b| b.0.cmp(&a.0).then_with(|| b.1.path.cmp(&a.1.path)));
+    found.truncate(MAX_SAVES);
+    found.into_iter().map(|(_, e)| e).collect()
+}
+
+/// A save's line: what it is.
+fn name(description: &str) -> String {
+    let what = match description {
+        "quicksave" => "Quicksave",
+        "autosave" => "Autosave",
+        d => d,
+    };
+    // The description is the file's: a hostile one is cut.
+    // A leading `$` is the movie's translation key ("$[NEW SAVE]" drops
+    // the row), and an empty line shows nothing.
+    let line: String = what
+        .chars()
+        .filter(|c| !c.is_control())
+        .skip_while(|&c| c == '$')
+        .take(64)
+        .collect();
+    if line.trim().is_empty() {
+        "Saved game".into()
+    } else {
+        line
+    }
+}
+
+/// The game's day and hour at a save.
+fn date(game_days: f64) -> String {
+    let days = if game_days.is_finite() {
+        game_days.clamp(0.0, 1e9)
+    } else {
+        0.0
+    };
+    let minutes = (days.fract() * 24.0 * 60.0) as u32;
+    format!(
+        "Day {}, {:02}:{:02}",
+        days as u64,
+        minutes / 60,
+        minutes % 60
+    )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_new_save_takes_no_file_there_is() {
+        let dir = tempfile::tempdir().unwrap();
+        assert_eq!(new_save_path(dir.path()), dir.path().join("save-1.skysave"));
+        let last = dir.path().join(format!("save-{}.skysave", u32::MAX));
+        std::fs::write(&last, b"x").unwrap();
+        std::fs::write(dir.path().join("save-1.skysave"), b"x").unwrap();
+        assert_eq!(new_save_path(dir.path()), dir.path().join("save-2.skysave"));
+    }
+
+    #[test]
+    fn a_save_line_says_what_it_is_and_when() {
+        assert_eq!(name("quicksave"), "Quicksave");
+        assert_eq!(name("Riverwood"), "Riverwood");
+        assert_eq!(name("a\nb"), "ab");
+        assert_eq!(name("$[NEW SAVE]"), "[NEW SAVE]");
+        assert_eq!(name(""), "Saved game");
+        assert_eq!(name(&"x".repeat(500)).len(), 64);
+        assert_eq!(date(3.5), "Day 3, 12:00");
+        assert_eq!(date(f64::NAN), "Day 0, 00:00");
+    }
+}

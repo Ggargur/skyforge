@@ -43,8 +43,8 @@ cargo run --release -p sky-game --bin skyforge-viewer -- \
     --data "<Skyrim>/Data" --worldspace Tamriel --at 4 -3
 ```
 
-WASD to walk, hold a mouse button to look, E to activate, F to fly, Esc to
-quit. [Getting started](docs/getting-started.md) covers the requirements,
+WASD to walk, hold a mouse button to look, E to activate, F to fly, J for the
+journal, Esc to save, load or quit. [Getting started](docs/getting-started.md) covers the requirements,
 every flag and every key.
 
 ## Documentation

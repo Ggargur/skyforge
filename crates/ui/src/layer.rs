@@ -25,6 +25,7 @@ use crate::dialogue_menu::{DialogueEvent, DialogueMenu};
 use crate::gpu::{UiCompositor, UiGpu, UiTexture};
 use crate::hud::{Hud, HudState};
 use crate::item_menu::{ItemMenu, ItemMenuEvent, ItemMenuKind};
+use crate::journal_menu::{JournalData, JournalEvent, JournalMenu, JournalPage};
 use crate::level_up_menu::{LevelUpChoice, LevelUpMenu};
 use crate::lockpicking_menu::{LockpickingEvent, LockpickingMenu};
 use crate::menu::{Menu, ScriptBudget, ScriptPeaks, ScriptStop, UiKey, UiMouse};
@@ -52,6 +53,7 @@ const LEVEL_UP: &str = crate::level_up_menu::PATH;
 const TRAINING: &str = crate::training_menu::PATH;
 const SLEEP_WAIT: &str = crate::sleep_wait_menu::PATH;
 const TWEEN: &str = crate::tween_menu::PATH;
+const JOURNAL: &str = crate::journal_menu::PATH;
 /// The HUD's mode under the crafting menu ([`Hud::set_mode`]).
 pub const HUD_CRAFTING_MODE: &str = "InventoryMode";
 /// The item menus, in the order they are looked at.
@@ -313,6 +315,21 @@ impl Swap for BookMenu {
     }
 }
 
+impl Swap for JournalMenu {
+    fn menu(&self) -> &Menu {
+        JournalMenu::menu(self)
+    }
+    fn is_up(&self) -> bool {
+        self.is_open()
+    }
+    fn give_up(&mut self) {
+        self.close();
+    }
+    fn swap(&mut self, menu: Menu) {
+        self.replace_menu(menu);
+    }
+}
+
 /// Where a running menu's movie came from.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum MenuOrigin {
@@ -345,6 +362,7 @@ enum MouseMenu {
     Item(ItemMenuKind),
     Tween,
     Dialogue,
+    Journal,
 }
 
 /// The HUD and the message box, drawn over the game.
@@ -368,6 +386,8 @@ pub struct UiLayer {
     training: Option<Slot<TrainingMenu>>,
     sleep_wait: Option<Slot<SleepWaitMenu>>,
     tween: Option<Slot<TweenMenu>>,
+    /// The journal, loaded as it opens (its movie keeps its pages' state).
+    journal: Option<Slot<JournalMenu>>,
     /// The pages of the book being read (a movie per book).
     pages: Option<(BookPages, Option<UiTexture>)>,
     /// The menu that took the mouse button's press, until its release.
@@ -410,6 +430,7 @@ impl UiLayer {
             training: None,
             sleep_wait: None,
             tween: None,
+            journal: None,
             pages: None,
             pressed: None,
             gpu,
@@ -564,6 +585,48 @@ impl UiLayer {
     /// What the player did in the tween menu since the last take.
     pub fn take_tween_events(&mut self) -> Vec<TweenEvent> {
         self.tween().map(TweenMenu::take_events).unwrap_or_default()
+    }
+
+    /// Opens the journal on `page`, on a fresh movie. False when it
+    /// cannot load.
+    pub fn open_journal(&mut self, page: JournalPage, data: JournalData) -> bool {
+        let Some((menu, texture, origin)) = self.open(JOURNAL) else {
+            return false;
+        };
+        let mut item = JournalMenu::new(menu);
+        item.open(page, data);
+        self.journal = Some(Slot {
+            item,
+            texture,
+            origin,
+            warned: false,
+            reloaded: false,
+        });
+        self.check_overruns();
+        true
+    }
+
+    /// The journal, while it is open (or closed and not yet taken).
+    pub fn journal(&mut self) -> Option<&mut JournalMenu> {
+        self.journal.as_mut().map(|s| &mut s.item)
+    }
+
+    /// Whether the journal is up: the game stands still under it.
+    pub fn journal_open(&self) -> bool {
+        self.journal.as_ref().is_some_and(|s| s.item.is_open())
+    }
+
+    /// What the player did in the journal since the last take; its movie
+    /// is let go once it closed.
+    pub fn take_journal_events(&mut self) -> Vec<JournalEvent> {
+        let events = self
+            .journal()
+            .map(JournalMenu::take_events)
+            .unwrap_or_default();
+        if !self.journal_open() {
+            self.journal = None;
+        }
+        events
     }
 
     /// The crafting menu, when it loaded.
@@ -811,7 +874,8 @@ impl UiLayer {
     /// do. The set comes from public accounts of the game, menu by menu
     /// (docs/ui.md#pausing cites them): the item menus (the favourites menu
     /// is one here), the book, lockpicking, message box, tween, skills,
-    /// level up, training, sleep and wait menus do; the dialogue and crafting menus do
+    /// level up, training, sleep and wait, and journal menus do; the dialogue and
+    /// crafting menus do
     /// not. A menu added here is one more line.
     pub fn pauses_game(&self) -> bool {
         self.message_open()
@@ -823,6 +887,7 @@ impl UiLayer {
             || self.training_open()
             || self.sleep_wait_open()
             || self.tween_open()
+            || self.journal_open()
     }
 
     /// Takes down the message box and those waiting (a save loads: they
@@ -884,6 +949,7 @@ impl UiLayer {
             status(TRAINING, &self.training),
             status(SLEEP_WAIT, &self.sleep_wait),
             status(TWEEN, &self.tween),
+            status(JOURNAL, &self.journal),
         ]
         .into_iter()
         .flatten()
@@ -909,6 +975,7 @@ impl UiLayer {
             || self.level_up_open()
             || self.training_open()
             || self.sleep_wait_open()
+            || self.journal_open()
     }
 
     /// Whether [`UiLayer::render`] draws the HUD: not while the
@@ -924,6 +991,7 @@ impl UiLayer {
             && !self.training_open()
             && !self.sleep_wait_open()
             && !self.tween_open()
+            && !self.journal_open()
     }
 
     /// `Debug.Notification` (logged without a HUD).
@@ -990,6 +1058,10 @@ impl UiLayer {
         if self.message_open() {
             if let Some(m) = self.message_box() {
                 m.key(key, down);
+            }
+        } else if self.journal_open() {
+            if let Some(j) = self.journal() {
+                j.key(key, down);
             }
         } else if self.level_up_open() {
             if let Some(l) = self.level_up() {
@@ -1098,6 +1170,8 @@ impl UiLayer {
             MouseMenu::Message
         } else if self.book_open() {
             return None;
+        } else if self.journal_open() {
+            MouseMenu::Journal
         } else if self.level_up_open() {
             MouseMenu::LevelUp
         } else if self.stats_open() {
@@ -1164,6 +1238,11 @@ impl UiLayer {
                     d.mouse(m);
                 }
             }
+            MouseMenu::Journal => {
+                if let Some(j) = self.journal() {
+                    j.mouse(m);
+                }
+            }
         }
     }
 
@@ -1178,6 +1257,7 @@ impl UiLayer {
             MouseMenu::Item(kind) => self.item_menu(kind).map(ItemMenu::menu_mut),
             MouseMenu::Tween => self.tween().map(TweenMenu::menu_mut),
             MouseMenu::Dialogue => self.dialogue().map(DialogueMenu::menu_mut),
+            MouseMenu::Journal => self.journal().map(JournalMenu::menu_mut),
         }
     }
 
@@ -1225,6 +1305,9 @@ impl UiLayer {
         }
         if let Some(t) = self.tween() {
             t.menu_mut().resize(width, height);
+        }
+        if let Some(j) = self.journal() {
+            j.menu_mut().resize(width, height);
         }
     }
 
@@ -1279,6 +1362,9 @@ impl UiLayer {
         if let Some(t) = self.tween() {
             t.update(dt);
         }
+        if let Some(j) = self.journal() {
+            j.update(dt);
+        }
         self.check_overruns();
         self.record(t.elapsed());
     }
@@ -1326,6 +1412,10 @@ impl UiLayer {
         if let Some(l) = self.level_up() {
             l.render();
         }
+        let journal = self.journal_open();
+        if let Some(j) = self.journal() {
+            j.render();
+        }
         let open = self.message_open();
         let talking = self.dialogue_open();
         let items = self.open_item_menu().filter(|_| !reading);
@@ -1353,6 +1443,7 @@ impl UiLayer {
                 training,
                 sleep_wait,
                 tween,
+                journal,
                 message: open,
             };
             let menus: Vec<&UiTexture> = composite_order(shown)
@@ -1373,6 +1464,7 @@ impl UiLayer {
                     Drawn::Training => self.training.as_ref().and_then(|s| s.texture.as_ref()),
                     Drawn::SleepWait => self.sleep_wait.as_ref().and_then(|s| s.texture.as_ref()),
                     Drawn::Tween => self.tween.as_ref().and_then(|s| s.texture.as_ref()),
+                    Drawn::Journal => self.journal.as_ref().and_then(|s| s.texture.as_ref()),
                     Drawn::Message => self.message.as_ref().and_then(|s| s.texture.as_ref()),
                 })
                 .collect();
@@ -1556,6 +1648,9 @@ impl UiLayer {
         let mut tween = self.tween.take();
         self.swap_if_stopped(&mut tween, TWEEN);
         self.tween = tween;
+        let mut journal = self.journal.take();
+        self.swap_if_stopped(&mut journal, JOURNAL);
+        self.journal = journal;
     }
 
     /// [`UiLayer::check_overruns`] for one slot (taken out of the layer):
@@ -1652,6 +1747,7 @@ enum Drawn {
     Training,
     SleepWait,
     Tween,
+    Journal,
     Message,
 }
 
@@ -1676,6 +1772,7 @@ struct Shown {
     sleep_wait: bool,
     /// The tween menu.
     tween: bool,
+    journal: bool,
     message: bool,
 }
 
@@ -1687,7 +1784,7 @@ struct Shown {
 /// not hidden by it. An item menu hides the dialogue menu; the tween menu
 /// comes next, then the skills menu and the training menu (the tween menu
 /// hides while the one it opened is up) and the level-up menu over them;
-/// the message box is on top.
+/// the journal and the message box are on top, in that order.
 fn composite_order(s: Shown) -> Vec<Drawn> {
     let mut order = Vec::new();
     let hud_over = s.crafting && !s.picking;
@@ -1724,6 +1821,9 @@ fn composite_order(s: Shown) -> Vec<Drawn> {
     }
     if s.leveling {
         order.push(Drawn::LevelUp);
+    }
+    if s.journal {
+        order.push(Drawn::Journal);
     }
     if s.message {
         order.push(Drawn::Message);
@@ -1868,6 +1968,13 @@ mod tests {
             ..Shown::default()
         };
         assert_eq!(composite_order(training), [Drawn::Training, Drawn::Message]);
+        // The journal hides the HUD; a message box is asked over it.
+        let paused = Shown {
+            journal: true,
+            message: true,
+            ..Shown::default()
+        };
+        assert_eq!(composite_order(paused), [Drawn::Journal, Drawn::Message]);
     }
 
     #[test]
@@ -2183,6 +2290,25 @@ mod tests {
             .op(INIT_OBJECT)
             .op(SET_MEMBER);
         movie(&code)
+    }
+
+    #[test]
+    fn a_stopped_journal_is_closed_and_does_not_hold_the_world() {
+        // `_root.InitExtensions = function () { for (;;) {} }`.
+        let mut code = Asm::default();
+        code.var("_root")
+            .push_str("InitExtensions")
+            .function(&[], &crate::runaway::spin().0)
+            .op(SET_MEMBER);
+        let spin = movie(&code);
+        let base = move |p: &str| (p == JOURNAL).then(|| spin.clone());
+        let a = UiAssets::with_vanilla(base.clone(), base);
+        let mut l = layer(a, true);
+        for _ in 0..2 {
+            assert!(l.open_journal(JournalPage::System, JournalData::default()));
+            assert!(!l.pauses_game() && !l.wants_input());
+            assert_eq!(l.take_journal_events(), [JournalEvent::Closed(None)]);
+        }
     }
 
     #[test]

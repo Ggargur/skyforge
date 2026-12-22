@@ -6,8 +6,6 @@
 //! The fighting itself is [`crate::combat`]'s; this is the part between
 //! it and the window, kept here so it can be tested without one.
 
-use std::path::{Path, PathBuf};
-
 use sky_loadorder::GlobalFormId;
 use sky_runtime::inventory::Inventory;
 use sky_world::World;
@@ -338,15 +336,6 @@ impl Death {
     }
 }
 
-/// The save to load after a death: the newer of `candidates` that exist.
-pub fn newest_save(candidates: &[PathBuf]) -> Option<&Path> {
-    candidates
-        .iter()
-        .filter_map(|p| Some((p.metadata().ok()?.modified().ok()?, p)))
-        .max_by_key(|(t, _)| *t)
-        .map(|(_, p)| p.as_path())
-}
-
 /// `fPlayerDeathReloadTime` of the load order (read once, at the start).
 pub fn death_reload_time(world: &World<'_>) -> f32 {
     sky_world::settings::float_settings(world, &["fPlayerDeathReloadTime"])[0]
@@ -529,25 +518,5 @@ mod tests {
             assert_eq!(d.step(true, f32::NAN, t), DeathStep::Reload);
             assert_eq!(d.step(true, 0.1, t), DeathStep::Dead);
         }
-    }
-
-    #[test]
-    fn the_newer_save_that_exists_is_the_one_to_load() {
-        let dir = std::env::temp_dir().join(format!("sky-player-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
-        let (a, b, c) = (dir.join("a"), dir.join("b"), dir.join("none"));
-        assert_eq!(newest_save(&[a.clone(), b.clone()]), None);
-        std::fs::write(&a, b"a").unwrap();
-        assert_eq!(newest_save(&[c.clone(), a.clone()]), Some(a.as_path()));
-        std::fs::write(&b, b"b").unwrap();
-        let later = std::time::SystemTime::now() + std::time::Duration::from_secs(60);
-        std::fs::File::options()
-            .write(true)
-            .open(&b)
-            .unwrap()
-            .set_modified(later)
-            .unwrap();
-        assert_eq!(newest_save(&[a.clone(), b.clone(), c]), Some(b.as_path()));
-        std::fs::remove_dir_all(&dir).unwrap();
     }
 }

@@ -629,8 +629,8 @@ corpse lies as it fell, whatever pose it died in or blow it took.
 
 The player is not essential: at 0 health it dies. It can no longer move, act
 or save, the actors fighting it stop, and after `fPlayerDeathReloadTime` (5 s)
-the newer of the quicksave and the autosave loads. Without a save the player
-stays dead. A dead player cannot activate anything, and a conversation it was
+the newest save that can be read loads: damaged
+ones are passed over for older ones. Without one the player stays dead. A dead player cannot activate anything, and a conversation it was
 in ends.
 
 A load ends the conversation, the player's block and draw, and the

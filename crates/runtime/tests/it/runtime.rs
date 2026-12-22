@@ -638,3 +638,44 @@ fn an_essential_alias_keeps_its_actor_alive() {
     call(&mut rt, boss, "Kill", vec![Value::None]);
     assert!(rt.is_dead(gid(BOSS)));
 }
+
+/// The journal's side of a quest: the log entries reached, in the order
+/// reached, and whether it is tracked.
+#[test]
+fn a_quests_log_entries_are_kept_in_order_and_a_quest_is_tracked_by_choice() {
+    let (mut rt, _) = runtime();
+    rt.start_new_game().expect("startup");
+    rt.run_ops(1_000_000);
+    let q = gid(START_QUEST);
+    let log = |rt: &Runtime| {
+        let quests = rt.journal_quests();
+        let (_, status) = quests.iter().find(|(id, _)| *id == q).expect("listed");
+        status.log.clone()
+    };
+    assert_eq!(log(&rt), [(0, 0)]);
+    assert!(rt.set_stage(q, 10));
+    rt.run_ops(1_000_000);
+    assert_eq!(log(&rt), [(0, 0), (10, 0)]);
+    assert!(
+        rt.journal_quests()
+            .iter()
+            .all(|(id, _)| *id != gid(LATER_QUEST)),
+        "a quest never started is not listed"
+    );
+    assert!(rt.set_quest_active(q, true));
+    assert!(rt.quest(q).expect("state").active);
+    assert!(!rt.set_quest_active(q, false));
+    assert!(!rt.set_quest_active(gid(LATER_QUEST), true));
+}
+
+#[test]
+fn the_log_takes_the_passing_entry_that_has_a_text() {
+    let (mut rt, _) = booted();
+    let q = gid(ONCE_QUEST);
+    rt.start_quest(q);
+    assert!(rt.set_stage(q, 10));
+    assert!(rt.set_stage(q, 20));
+    rt.run_ops(1_000_000);
+    // Stage 10 has no text anywhere: its entry is kept as it was.
+    assert_eq!(rt.quest(q).expect("state").log, [(10, 0), (20, 2)]);
+}
