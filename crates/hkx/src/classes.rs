@@ -79,8 +79,40 @@ impl Skeleton {
         tracks: &mut Vec<QsTransform>,
         out: &mut Vec<QsTransform>,
     ) {
+        self.pose_impl(anim, bone, t, false, tracks, out);
+    }
+
+    /// The deltas of an additive `anim` (`binding.blend_hint` 1) at `t`:
+    /// every bone's local delta from the pose it is added to, the
+    /// identity for a bone no track drives. A locked translation holds no
+    /// delta (zero), as the reference translation of [`Skeleton::pose`]
+    /// would be added twice.
+    pub fn pose_additive(
+        &self,
+        anim: &Animation,
+        binding: &Binding,
+        t: f32,
+        tracks: &mut Vec<QsTransform>,
+        out: &mut Vec<QsTransform>,
+    ) {
+        self.pose_impl(anim, &|track| binding.bone(track), t, true, tracks, out);
+    }
+
+    fn pose_impl(
+        &self,
+        anim: &Animation,
+        bone: &dyn Fn(usize) -> Option<usize>,
+        t: f32,
+        additive: bool,
+        tracks: &mut Vec<QsTransform>,
+        out: &mut Vec<QsTransform>,
+    ) {
         out.clear();
-        out.extend_from_slice(&self.reference_pose);
+        if additive {
+            out.resize(self.reference_pose.len(), QsTransform::IDENTITY);
+        } else {
+            out.extend_from_slice(&self.reference_pose);
+        }
         tracks.clear();
         tracks.resize(anim.transform_tracks, QsTransform::IDENTITY);
         anim.sample(t, tracks);
@@ -92,7 +124,7 @@ impl Skeleton {
                 continue;
             };
             let translation = if b.lock_translation {
-                o.translation
+                if additive { [0.0; 3] } else { o.translation }
             } else {
                 q.translation
             };

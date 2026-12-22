@@ -156,6 +156,18 @@ pub fn vfs_projects(vfs: Arc<Vfs>) -> ProjectSource {
     })
 }
 
+/// The graph variable the body morph expressions read: the human graphs
+/// set `bodyMorphWeight = clamp(1 - 2 * weapAdj, 0, 1)` (the weight of
+/// the additive `mt_idle_skinny`) and `bodyMorphMuscular =
+/// clamp(2 * weapAdj, 0, 1)` (`mt_idlemuscularoffset`): a cross-fade over
+/// `weapAdj` 0 to 0.5, so the variable is half the body weight (0..=1).
+/// TODO(unverified): the engine's value for it (the name suggests a
+/// weapon adjustment); the half-weight reading is the one that makes the
+/// two expressions a cross-fade across the weight range.
+pub const BODY_WEIGHT_VARIABLE: &str = "weapAdj";
+/// The build of an actor whose weight is not known: half way between
+/// skinny and muscular.
+pub const DEFAULT_BODY_WEIGHT: f32 = 0.5;
 /// Above this speed (units/s) a standing actor starts moving.
 pub const START_SPEED: f32 = 10.0;
 /// Below this speed a moving actor stops.
@@ -200,6 +212,9 @@ pub const INSTANT_REACH: f32 = 4.0;
 /// How long after an enter or exit event a clip with root motion may
 /// start and still be the one that places the actor (seconds).
 pub const ROOT_FIND: f32 = 0.5;
+/// The weight one clip must have of the pose held to be the one that
+/// holds it ([`Animator::new_hold_clip`]).
+pub const HOLD_WEIGHT: f32 = 0.9;
 /// Longest an enter clip holds the actor (seconds).
 pub const ENTER_TIMEOUT: f32 = 10.0;
 /// Below this pace (units/s) the clips of an actor that is walking are
@@ -389,6 +404,9 @@ pub struct Animator {
     last: Option<(Vec3, f32)>,
     /// Feet and yaw while it last held a pose.
     posed_at: Option<(Vec3, f32)>,
+    /// The animation of the pose clip the AI was last told of
+    /// ([`Animator::new_hold_clip`]); forgotten with the pose.
+    told_clip: Option<u32>,
     /// Getting up from furniture (see [`Animator::busy`]).
     exit: Option<Exit>,
     /// Seconds since the exit ended while the graph still fades out of
@@ -436,6 +454,8 @@ pub struct Animator {
     pace_last: Vec<(u32, f32)>,
     /// How it flies, while it does ([`Animator::set_flight`]).
     flight: Option<FlightFeed>,
+    /// The body build the graph is told ([`Animator::set_body_weight`]).
+    body_weight: f32,
 }
 
 impl Animator {
@@ -445,6 +465,7 @@ impl Animator {
         let p = &*project;
         let mut instance = Instance::new(p);
         instance.set_named(p, "i1stPerson", 0.0);
+        instance.set_named(p, BODY_WEIGHT_VARIABLE, DEFAULT_BODY_WEIGHT * 0.5);
         let vars = Vars {
             speed: SPEED_VARIABLES.map(|v| p.variable(v)),
             direction: p.variable("Direction"),
@@ -476,6 +497,7 @@ impl Animator {
             next_events: None,
             last: None,
             posed_at: None,
+            told_clip: None,
             exit: None,
             settle: None,
             unsent: None,
@@ -495,6 +517,7 @@ impl Animator {
             pace_times: Vec::new(),
             pace_last: Vec::new(),
             flight: None,
+            body_weight: DEFAULT_BODY_WEIGHT,
         };
         a.set_weapon_speeds();
         // Not turning: a standing machine that starts in its turn (the
@@ -741,6 +764,7 @@ impl Animator {
                 None => None,
             };
             self.pose = pose;
+            self.told_clip = None;
             if let Some((enter, _)) = self.pose_events() {
                 // Already on the marker: into the pose at once.
                 let instant = (first || moved.length() < INSTANT_REACH)
@@ -1019,6 +1043,23 @@ impl Animator {
         };
     }
 
+    /// Tells the graph the actor's body build, `weight` 0..=1 (the NPC's
+    /// weight over 100): the graph's expressions turn it into the weights
+    /// of the additive body clips: `mt_idle_skinny` from full at 0 to
+    /// none at 1, `mt_idlemuscularoffset` the other way (see
+    /// [`BODY_WEIGHT_VARIABLE`]; unverified against the engine).
+    pub fn set_body_weight(&mut self, weight: f32) {
+        let weight = if weight.is_finite() {
+            weight.clamp(0.0, 1.0)
+        } else {
+            DEFAULT_BODY_WEIGHT
+        };
+        self.body_weight = weight;
+        let p = &*self.project;
+        self.instance
+            .set_named(p, BODY_WEIGHT_VARIABLE, weight * 0.5);
+    }
+
     /// The attack clips play at the weapon's speed, which the game sets
     /// (`weaponSpeedMult`, `leftWeaponSpeedMult`: 1 for a weapon of speed
     /// 1; some graphs start the left one at 0). TODO(unverified): the
@@ -1125,6 +1166,7 @@ impl Animator {
         let p = &*self.project;
         let mut fresh = Instance::new(p);
         fresh.set_named(p, "i1stPerson", 0.0);
+        fresh.set_named(p, BODY_WEIGHT_VARIABLE, self.body_weight * 0.5);
         fresh.update(p, 0.0);
         self.instance = fresh;
         self.set_weapon_speeds();
@@ -1174,6 +1216,34 @@ impl Animator {
         };
         self.gait.retain(|(x, _)| Some(*x) != other);
         self.owe(now);
+    }
+
+    /// The animation that holds the actor in its furniture pose (a seat or
+    /// a bed), when it is a new one since the last call: the actor is not
+    /// getting on or off, and one clip plays almost alone. The AI measures
+    /// it to put the root where the clip puts the body on the marker
+    /// ([`sky_ai::furniture::FurnitureSet::hold_height`]).
+    pub fn new_hold_clip(&mut self) -> Option<u32> {
+        if !self
+            .pose
+            .is_some_and(|(k, ..)| matches!(k, MarkerUse::Sit | MarkerUse::Sleep))
+            || self.busy()
+        {
+            return None;
+        }
+        let first = self.instance.clips().first()?.animation;
+        let weight: f32 = self
+            .instance
+            .clips()
+            .iter()
+            .filter(|c| c.animation == first)
+            .map(|c| c.weight)
+            .sum();
+        if weight < HOLD_WEIGHT || self.told_clip == Some(first) {
+            return None;
+        }
+        self.told_clip = Some(first);
+        Some(first)
     }
 
     /// The clips the graph plays, heaviest first.

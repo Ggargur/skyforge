@@ -1000,6 +1000,10 @@ pub struct AiDriver {
     anim_events: Vec<(Option<GlobalFormId>, String)>,
     /// The actors that fly ([`crate::flight`]).
     flights: crate::flight::Flights,
+    /// How high the furniture clips hold the pelvis, to put the root of
+    /// whoever uses a seat or bed where its clip puts the body on the
+    /// marker ([`crate::pelvis`]); without it the standard heights stand.
+    pelvis: Option<crate::pelvis::PelvisHeights>,
     /// Seconds to the next look at the flights kept for actors not run.
     flight_prune_in: f32,
     /// Fliers that left the AI in the air (dead, or thrown down), with
@@ -1047,9 +1051,17 @@ impl AiDriver {
             graph_events: HashMap::new(),
             anim_events: Vec::new(),
             flights: crate::flight::Flights::default(),
+            pelvis: None,
             flight_prune_in: 0.0,
             crashes: Vec::new(),
         }
+    }
+
+    /// Measures the clips of seated and lying actors with `heights`, so
+    /// that their roots go where the clips put the body on the marker
+    /// ([`sky_ai::furniture::FurnitureSet::hold_height`]).
+    pub fn set_pelvis_heights(&mut self, heights: Option<crate::pelvis::PelvisHeights>) {
+        self.pelvis = heights;
     }
 
     /// Plays the player through `graph` (its third-person body), or not.
@@ -1300,7 +1312,12 @@ impl AiDriver {
             c.actors.iter().map(|a| a.spec.reference).collect();
         self.drop_actors(|a| a.cell == Some(c.cell) && !keep.contains(&a.reference));
         for a in c.actors {
+            let (reference, weight) = (a.spec.reference, a.recipe.as_ref().map(|r| r.weight));
             self.add_actor(a.spec, a.scale, a.project, a.gear);
+            // Its build, for the graph's body morph clips.
+            if let (Some(w), Some(animator)) = (weight, self.animators.get_mut(&reference)) {
+                animator.set_body_weight(w);
+            }
         }
     }
 
@@ -1781,6 +1798,7 @@ impl AiDriver {
         let mut landed = Vec::new();
         let mut shoves = Vec::new();
         let mut paces = Vec::new();
+        let mut holds = Vec::new();
         for (i, a) in self.ai.actors().iter().enumerate() {
             let Some(anim) = self.animators.get_mut(&a.reference) else {
                 continue;
@@ -1828,6 +1846,18 @@ impl AiDriver {
             // move at; the clips' own pace then moves it
             // ([`Animator::pace`]).
             anim.advance(a.feet(), a.yaw(), a.drive_speed(), a.pose(), dt, due);
+            // The clip that holds it on its seat or bed puts the body at
+            // some height above the root: the root goes where that puts
+            // the body on the marker.
+            if due
+                && let (Some(heights), Some(seat), Some((kind, ..))) =
+                    (self.pelvis.as_ref(), a.using(), a.pose())
+                && let Some(clip) = anim.new_hold_clip()
+                && let Some(pelvis) = heights.height(anim.project(), clip)
+            {
+                let scale = self.scales.get(&a.reference).copied().unwrap_or(1.0);
+                holds.push((seat, kind.held_height(pelvis) * scale));
+            }
             if due {
                 paces.push((a.reference, anim.pace()));
             }
@@ -1869,6 +1899,9 @@ impl AiDriver {
         }
         for (r, h) in held {
             self.ai.hold(r, h);
+        }
+        for (seat, height) in holds {
+            self.ai.furniture.hold_height(seat, height);
         }
         for (r, delta) in shoves {
             self.ai.shove(r, delta);
