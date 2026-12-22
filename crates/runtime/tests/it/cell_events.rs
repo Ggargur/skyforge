@@ -457,6 +457,9 @@ fn moveto_on_the_player_queues_a_teleport_to_the_target() {
     call(&mut rt, reference(PLAIN), "MoveTo", args(WATCHED));
     assert_eq!(rt.take_player_teleport(), None, "not the player");
     call(&mut rt, me, "MoveTo", args(WATCHED));
+    // A save before the host takes it keeps the trip.
+    let save = rt.snapshot();
+    rt.restore(&save);
     let t = rt.take_player_teleport().expect("a trip");
     assert_eq!(t.destination, gid(WATCHED));
     assert_eq!(t.position, [1.0, 2.0, 13.0]);

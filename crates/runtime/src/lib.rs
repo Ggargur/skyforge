@@ -179,7 +179,7 @@
 //!   no scripts and no alias gets nothing; a deleted one is never loaded.
 //! - `OnCellLoad` follows once every reference of the cell has had those
 //!   ([`Runtime::reference_cell_loaded`], sent by the host), once per
-//!   attach, disabled references included (unverified for them). The CK
+//!   attach, disabled references included (TODO(unverified) for them). The CK
 //!   wiki: it comes when the 3D of every object of the cell is ready, and
 //!   after `OnCellAttach`. It also says neither is sent for the first
 //!   cells of a loaded save; here both are (every reference is attached
