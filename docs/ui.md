@@ -248,6 +248,30 @@ keys, so the game presses its buttons for E and Escape. `tweenmenu.swf`
 `StartOpenMenuAnim`, hides and shows it (`HideMenu`, `ShowMenu`) around the menu an entry
 opens and reads `HighlightMenu`, `OpenHighlightedMenu` and `CloseMenu`.
 
+**Clicks.** On the game's own movies a test clicks each of these: the
+tween menu's four entries, the message box's buttons, the level-up and
+training buttons, a dialogue topic and the exit button, a row of the
+inventory, container, barter and crafting lists. All take the click. The
+book turns its pages on the mouse buttons and the skills menu answers the
+mouse, each by rules of its own.
+
+The item menus' movies also answer clicks outside their lists, by their
+own rules (clips made for the purpose, so taken as the original's):
+
+- the left margin closes the inventory, container and barter menus
+  (`ExitMenuRect`);
+- the 3D item's area sends `StartMouseRotation` (these three and
+  crafting), and in the inventory and container `CheckForMouseEquip`,
+  which nothing answers yet;
+- in barter, a click anywhere right of the list and above the bottom bar
+  counts as one on the list (`ItemsListInputCatcher`): **it buys or sells
+  the selected item**.
+
+**Releases.** A press can open or close a menu. The release goes to the
+movie that took the press, hidden or closed as it may be by then
+(`UiLayer::mouse`): a movie that never gets it holds the button down, and
+its next hover and click do nothing.
+
 The HUD's skill-increase notification goes through
 `QuestUpdateBaseInstance.ShowNotification` with the skill type and the
 level meter's start and end, as the game sends it.
@@ -413,6 +437,12 @@ itself.
   `getLineMetrics`, `getLineOffset` and `getLineIndexAtPoint`. The bridge
   sets or polyfills them before frame 1 (the last two from a table the host
   lays out, see [Book menu](#book-menu)).
+  `Mouse.getTopMostEntity`, which every menu movie calls, is a walk down
+  the display list by `hitTest`, depth and `_visible` (buttons and text
+  fields by their box), bounded in characters and levels
+  (`mouse_extensions`). Without it the tween menu's entries could not be
+  clicked, and the CLIK lists could not tell that the wheel was over them
+  (the game does not send menus the wheel yet, #177).
 - **Fonts.** The menus import fonts from `gfxfontlib.swf`, which the game
   assembles from `Interface/fontconfig.txt`. `sky-ui` builds that stand-in
   from fontconfig and the `fonts_*.swf` libraries, and serves each movie only
@@ -464,6 +494,7 @@ cargo test -p sky-ui --test it real_data:: -- --ignored --nocapture
 cargo test -p sky-ui --test it books:: -- --ignored --nocapture
 cargo test -p sky-ui --test it crafting_menu:: -- --ignored --nocapture
 cargo test -p sky-ui --test it modded_menus:: -- --ignored --nocapture
+cargo test -p sky-ui --test it menu_clicks:: -- --ignored --nocapture
 cargo test -p sky-ui --lib real_data -- --ignored --nocapture
 ```
 

@@ -8,7 +8,7 @@ use std::path::PathBuf;
 use glam::Vec3;
 use sky_esp::Plugin;
 use sky_game::constellation::{
-    LINE_LENGTH, LINE_MODEL, MODELS, RING_RADIUS, SKY_MODEL, SLOT_OF, SLOTS, STAR_MODEL, slot_yaw,
+    LINE_LENGTH, LINE_MODEL, MODELS, RING_RADIUS, SKY_MODEL, SLOTS, STAR_MODEL, slot_yaw,
 };
 use sky_nif::{Block, Nif};
 use sky_records::{Avif, RecordBody, RecordView};
@@ -90,7 +90,7 @@ fn the_sky_model_has_the_ring_of_slots_the_camera_turns_between() {
 
 #[test]
 #[ignore = "needs SKYRIM_DATA"]
-fn the_eighteen_images_stand_on_the_slots_and_every_skill_has_one() {
+fn the_eighteen_images_stand_on_the_slots() {
     let Some(dir) = data() else { return };
     let vfs = vfs(&dir);
     let sky = nif(&vfs, SKY_MODEL);
@@ -132,10 +132,6 @@ fn the_eighteen_images_stand_on_the_slots_and_every_skill_has_one() {
         at.iter().all(Option::is_some),
         "an image is missing: {at:?}"
     );
-    // The table gives each of the eighteen skills a slot of its own.
-    let mut slots = SLOT_OF.to_vec();
-    slots.sort_unstable();
-    assert_eq!(slots, (0..SLOTS).collect::<Vec<_>>());
     // The images' atlas and the tree's textures are in the data.
     for t in [
         "textures/interface/intconstellationimages.dds",
@@ -146,6 +142,80 @@ fn the_eighteen_images_stand_on_the_slots_and_every_skill_has_one() {
     ] {
         assert!(vfs.exists(t), "{t}");
     }
+}
+
+/// The part of `intconstellationimages.dds` each slot's quad shows
+/// (u0, v0, u1, v1), with what is painted there and the skill the menu
+/// puts on that slot. The pictures were looked at once; this pins which
+/// one stands where.
+const PICTURES: [(&str, [f32; 4]); 18] = [
+    // a dagger in an S
+    ("enchanting", [0.400, 0.379, 0.528, 0.847]),
+    // an anvil
+    ("smithing", [0.070, 0.295, 0.181, 0.781]),
+    // a horned helmet
+    ("heavyarmor", [0.821, 0.574, 0.998, 0.989]),
+    // a round shield
+    ("block", [0.805, 0.000, 0.995, 0.389]),
+    // two hands on a sword
+    ("twohanded", [0.119, 0.023, 0.272, 0.603]),
+    // one arm with a sword
+    ("onehanded", [0.069, 0.534, 0.230, 1.007]),
+    // a bow and arrow
+    ("marksman", [0.238, 0.792, 0.516, 1.000]),
+    // chain links
+    ("lightarmor", [0.519, 0.298, 0.692, 0.612]),
+    // a snake
+    ("sneak", [-0.005, 0.001, 0.182, 0.428]),
+    // a lockpick and pins
+    ("lockpicking", [-0.002, 0.511, 0.102, 0.985]),
+    // a hand with a coin
+    ("pickpocket", [0.625, 0.028, 0.813, 0.390]),
+    // two faces
+    ("speechcraft", [0.484, -0.015, 0.691, 0.462]),
+    // a retort
+    ("alchemy", [0.288, 0.000, 0.498, 0.232]),
+    // three rings
+    ("illusion", [0.195, 0.421, 0.400, 0.802]),
+    // a portal
+    ("conjuration", [0.505, 0.564, 0.655, 0.991]),
+    // a burning hand
+    ("destruction", [0.628, 0.575, 0.768, 1.000]),
+    // a phoenix
+    ("restoration", [0.245, 0.134, 0.519, 0.616]),
+    // a tree
+    ("alteration", [0.688, 0.384, 0.926, 0.926]),
+];
+
+#[test]
+#[ignore = "needs SKYRIM_DATA"]
+fn each_slot_shows_the_picture_of_the_skill_the_menu_puts_there() {
+    let Some(dir) = data() else { return };
+    let sky = nif(&vfs(&dir), SKY_MODEL);
+    let mut seen = 0;
+    for m in sky.meshes() {
+        let m = m.expect("mesh");
+        let Some(n) = m
+            .name
+            .as_deref()
+            .and_then(|n| n.strip_prefix("cImage"))
+            .and_then(|n| n.parse::<usize>().ok())
+        else {
+            continue;
+        };
+        let mut uv = [f32::MAX, f32::MAX, f32::MIN, f32::MIN];
+        for [u, v] in &m.uvs {
+            uv = [uv[0].min(*u), uv[1].min(*v), uv[2].max(*u), uv[3].max(*v)];
+        }
+        let (skill, want) = PICTURES[n];
+        assert_eq!(sky_ui::stats_menu::RING[n], skill, "slot {n}");
+        assert!(
+            uv.iter().zip(want).all(|(a, b)| (a - b).abs() < 0.002),
+            "cImage{n:02} ({skill}): {uv:?}, not {want:?}"
+        );
+        seen += 1;
+    }
+    assert_eq!(seen, SLOTS);
 }
 
 #[test]

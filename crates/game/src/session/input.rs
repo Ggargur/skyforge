@@ -194,6 +194,14 @@ impl<A: AudioOut> Session<A> {
                         });
                     }
                 } else {
+                    // A press that closed the last menu: its movie still
+                    // waits for the release.
+                    if !pressed
+                        && button == PointerButton::Left
+                        && let Some(ui) = self.ui.as_mut()
+                    {
+                        ui.mouse(UiMouse::Up { x, y });
+                    }
                     let code = match button {
                         PointerButton::Left => MOUSE_LEFT,
                         PointerButton::Right => MOUSE_RIGHT,
