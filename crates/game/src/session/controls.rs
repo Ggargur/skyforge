@@ -1,0 +1,215 @@
+//! What the scripts take from the player ([`PlayerControls`]) as the
+//! session applies it: which actions a taken control stops, the fade's
+//! clock and the limited view from a seat.
+//!
+//! The view's limit is the `SittingAngleLimit` global (the default object
+//! `SALT`, `Skyrim.esm` `0x07F8F0`, UESP "Skyrim Mod:Mod File
+//! Format/DOBJ"), in radians by the opening's own script ("150 degrees"
+//! beside 2.618); 0 lifts it. TODO(unverified): that it holds whenever the
+//! global is set (the player cannot be tied to a seat yet), that it is to
+//! each side of the heading the player had, and that the pitch is free.
+
+use std::f32::consts::{PI, TAU};
+
+use sky_loadorder::GlobalFormId;
+use sky_runtime::player_controls::PlayerControls;
+
+use super::Session;
+use crate::audio::AudioOut;
+use crate::keys::KeyAction;
+
+/// `SittingAngleLimit` in `Skyrim.esm`.
+pub const SITTING_ANGLE_LIMIT: GlobalFormId = GlobalFormId(0x0007_F8F0);
+
+/// The game setting said when a taken control is tried.
+const DISABLED_SETTING: &str = "sCharGenControlsDisabled";
+
+impl<A: AudioOut> Session<A> {
+    /// What the player may do now (everything without scripts).
+    pub fn player_controls(&self) -> PlayerControls {
+        let rt = self.scripts.as_ref().and_then(|s| s.host.runtime());
+        rt.map_or_else(Default::default, |rt| rt.player_controls())
+    }
+
+    /// Whether a taken control stops `action`; says so where character
+    /// generation asks for it. Letting a button go always passes.
+    pub(super) fn stopped(&mut self, action: KeyAction) -> bool {
+        let c = self.player_controls();
+        let allowed = allows(&c, action);
+        if !allowed && c.say_disabled {
+            self.say_disabled();
+        }
+        !allowed
+    }
+
+    pub(super) fn say_disabled(&mut self) {
+        let text = self
+            .names
+            .as_ref()
+            .and_then(|n| n.setting_texts(&self.world, &[DISABLED_SETTING]).pop())
+            .flatten()
+            .unwrap_or_else(|| "Your controls are disabled.".to_owned());
+        self.notify(&text);
+    }
+
+    /// The black a script's fade, or a new game not started yet, asks for.
+    pub(super) fn script_fade(&self) -> f32 {
+        if self.opening_wanted {
+            return 1.0;
+        }
+        let rt = self.scripts.as_ref().and_then(|s| s.host.runtime());
+        rt.map_or(0.0, |rt| rt.fade_level())
+    }
+
+    /// The frame's part: what was just taken is let go, the fade goes on
+    /// and the view stays within the seat's limit.
+    pub(super) fn update_player_controls(&mut self, dt: f32) {
+        let now = self.player_controls();
+        let had = std::mem::replace(&mut self.had_controls, now);
+        if had.fighting && !now.fighting {
+            self.let_go();
+        }
+        if !now.movement {
+            self.auto_move = false;
+        }
+        if !now.sneaking && self.sneaking {
+            self.sneaking = false;
+            if let Some(ai) = self.ai.as_mut() {
+                ai.driver.combat.player.sneaking = false;
+            }
+        }
+        // A destination loading: its fade and its heading come after.
+        if self.travel.is_waiting() || self.teleport.is_some() {
+            return;
+        }
+        let first_person = !self.view.third_person;
+        let Some(rt) = self.scripts.as_mut().and_then(|s| s.host.runtime_mut()) else {
+            return;
+        };
+        rt.advance_fade(dt);
+        let limit = rt
+            .global(SITTING_ANGLE_LIMIT)
+            .filter(|l| l.is_finite() && *l > 0.0);
+        if limit.is_none() && !rt.sitting_turn_waits() {
+            rt.set_seat_heading(None);
+            return;
+        }
+        let seat = rt.seat_heading().unwrap_or(self.camera.yaw);
+        rt.set_seat_heading(limit.map(|_| seat));
+        // In third person the camera does not turn (the wiki). Degrees
+        // to the right: -90 looks left (the wiki's example).
+        if let Some(degrees) = rt.take_sitting_turn()
+            && first_person
+        {
+            self.camera.yaw = seat - degrees.to_radians();
+        }
+        if let Some(limit) = limit
+            && first_person
+        {
+            self.camera.yaw = within(self.camera.yaw, seat, limit);
+        }
+    }
+}
+
+/// Whether the controls let `action` through.
+fn allows(c: &PlayerControls, action: KeyAction) -> bool {
+    use KeyAction as K;
+    match action {
+        K::Jump | K::ToggleWalk | K::AutoMove | K::Steer => c.movement,
+        K::Button { down: true, .. }
+        | K::PowerAttack
+        | K::DualAttack { .. }
+        | K::NextWeapon
+        | K::NextSpell
+        | K::Shout(true)
+        | K::Ready => c.fighting,
+        K::Sneak => c.sneaking,
+        K::Activate => c.activate,
+        // The pause key is left: the system page stays in reach.
+        // TODO(unverified): the wiki names it with the menus.
+        K::Inventory
+        | K::Magic
+        | K::Favorites
+        | K::Wait
+        | K::Hotkey(_)
+        | K::Skills
+        | K::Tween
+        | K::Map
+        | K::Journal => c.menu,
+        K::TogglePov => c.cam_switch,
+        _ => true,
+    }
+}
+
+/// `yaw` kept within `limit` radians of `seat`.
+fn within(yaw: f32, seat: f32, limit: f32) -> f32 {
+    let off = (yaw - seat + PI).rem_euclid(TAU) - PI;
+    if off.abs() <= limit {
+        yaw
+    } else {
+        seat + off.clamp(-limit, limit)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn each_control_stops_its_keys_and_leaves_the_rest() {
+        use KeyAction as K;
+        let all = PlayerControls::default();
+        let keys = [
+            K::Jump,
+            K::Ready,
+            K::TogglePov,
+            K::Sneak,
+            K::Inventory,
+            K::Activate,
+        ];
+        let without = [
+            PlayerControls {
+                movement: false,
+                ..all
+            },
+            PlayerControls {
+                fighting: false,
+                ..all
+            },
+            PlayerControls {
+                cam_switch: false,
+                ..all
+            },
+            PlayerControls {
+                sneaking: false,
+                ..all
+            },
+            PlayerControls { menu: false, ..all },
+            PlayerControls {
+                activate: false,
+                ..all
+            },
+        ];
+        for (i, c) in without.iter().enumerate() {
+            for (j, &key) in keys.iter().enumerate() {
+                assert_eq!(allows(c, key), i != j, "control {i}, key {key:?}");
+            }
+            let up = K::Button {
+                left: false,
+                down: false,
+            };
+            for free in [up, K::Shout(false), K::Pause, K::QuickLoad] {
+                assert!(allows(c, free), "control {i}, {free:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn the_view_stops_at_the_limit_either_way_and_across_the_wrap() {
+        assert_eq!(within(0.5, 0.0, 1.0), 0.5);
+        assert_eq!(within(2.0, 0.0, 1.0), 1.0);
+        assert_eq!(within(-2.0, 0.0, 1.0), -1.0);
+        assert_eq!(within(-3.0, 3.0, 1.0), -3.0);
+        assert!((within(0.0, 3.0, 1.0) - 2.0).abs() < 1e-6);
+    }
+}

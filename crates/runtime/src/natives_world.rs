@@ -495,6 +495,7 @@ fn resurrect(st: &mut State, c: &NativeCall<'_>) -> Res {
         }
     }
     st.abilities_after_resurrect(id);
+    st.controls.restrained.remove(&id);
     Ok(Value::None)
 }
 

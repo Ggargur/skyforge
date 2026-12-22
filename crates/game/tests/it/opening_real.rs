@@ -8,10 +8,15 @@ use sky_game::audio::fake::FakeAudio;
 use sky_game::boot::GameLog;
 use sky_game::exterior::open_worldspace;
 use sky_game::session::new_game::OPENING_QUEST;
-use sky_game::session::{Session, SessionConfig};
+use sky_game::session::{Input, Pointer, Session, SessionConfig};
 use sky_game::sink::RecordingScene;
+use sky_loadorder::GlobalFormId;
+use winit::keyboard::KeyCode;
 
 use crate::common::Headless;
+
+/// `SittingAngleLimit` in `Skyrim.esm`.
+const SITTING_ANGLE_LIMIT: GlobalFormId = GlobalFormId(0x0007_F8F0);
 
 /// Stage 10 moves the player to the opening's start, stage 12 comes from
 /// the horses' `OnCellLoad` once that cell is in, and the ride's scene
@@ -39,6 +44,8 @@ fn a_new_game_reaches_stage_15_of_the_opening_by_itself() {
         dir,
     };
     r.session.start_opening_when_ready();
+    // A new game is black from its first frame.
+    assert_eq!(r.step(&Default::default()).fade, 1.0);
 
     let done = |s: &Session<FakeAudio>| {
         s.runtime()
@@ -67,6 +74,70 @@ fn a_new_game_reaches_stage_15_of_the_opening_by_itself() {
     // The script's move took the player out of the cells it started in.
     let at = r.session.camera().position;
     assert!(at.truncate().length() > 20_000.0, "{at}");
+    // Stage 10 took the controls; looking is left, within the seat's limit.
+    let rt = r.session.runtime().expect("scripts");
+    let c = r.session.player_controls();
+    assert!(!c.movement && !c.fighting && !c.menu && !c.cam_switch && !c.sneaking);
+    assert!(c.looking && !c.saving && !c.waiting && !c.arms);
+    let limit = rt.global(SITTING_ANGLE_LIMIT).expect("SittingAngleLimit");
+    assert!((limit - 2.618).abs() < 1e-3, "{limit}");
+
+    // The fade: 14 seconds black, then 15 to fade in.
+    let mut levels = Vec::new();
+    loop {
+        assert!(Instant::now() < end, "still black: {:?}", levels.last());
+        let fade = r.step(&Default::default()).fade;
+        levels.push(fade);
+        if fade == 0.0 {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(2));
+    }
+    assert!(levels.iter().any(|&l| l > 0.2 && l < 0.8), "no fade in");
+
+    // The movement keys do nothing.
+    let feet = r.step(&Default::default()).camera.position.truncate();
+    r.step(&Input::press(KeyCode::KeyW));
+    for _ in 0..60 {
+        r.step(&Default::default());
+    }
+    let after = r.step(&Input::release(KeyCode::KeyW)).camera.position;
+    assert!(after.truncate().distance(feet) < 1.0, "{after}");
+    // The look stops at the limit.
+    let seat = r.session.runtime().and_then(|rt| rt.seat_heading());
+    let seat = seat.expect("a seat");
+    let turn = Input {
+        pointer: vec![Pointer::Motion {
+            dx: 100_000.0,
+            dy: 0.0,
+        }],
+        ..Input::default()
+    };
+    let yaw = r.step(&turn).camera.yaw;
+    let off = (yaw - seat).sin().atan2((yaw - seat).cos()).abs();
+    assert!(off <= limit + 1e-3, "{off} past {limit}");
+
+    // Stage 160 (up from the block) gives movement back and ends the cart
+    // HUD; stage 240 (hands cut free) gives everything.
+    let rt = r.session.runtime_mut().expect("scripts");
+    assert!(rt.set_stage(OPENING_QUEST, 160));
+    r.until("movement to be given back", 60, |s, _| {
+        let c = s.player_controls();
+        c.movement && c.looking && c.sneaking && c.hud_mode.is_none()
+    });
+    let rt = r.session.runtime_mut().expect("scripts");
+    assert!(rt.set_stage(OPENING_QUEST, 240));
+    r.until("everything to be given back", 60, |s, _| {
+        let c = s.player_controls();
+        c.movement && c.fighting && c.cam_switch && c.menu && c.activate && c.journal_tabs && c.arms
+    });
+
     let summary = log.summary();
+    for name in summary.unbound_natives.keys() {
+        assert!(
+            !name.contains("Controls") && !name.contains("FadeOutGame"),
+            "{name}"
+        );
+    }
     eprintln!("stages {seen:?}, player at {at}\n{summary:#?}");
 }

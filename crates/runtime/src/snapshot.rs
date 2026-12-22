@@ -257,6 +257,8 @@ pub struct RuntimeSnapshot {
     pub books: crate::books::BooksSnapshot,
     /// The player's favourites and hotkeys.
     pub favorites: crate::favorites::FavoritesSnapshot,
+    /// What scripts took from the player ([`crate::player_controls`]).
+    pub controls: crate::player_controls::ControlsState,
     /// Map markers whose flags differ from their records'.
     pub markers: crate::markers::MarkerSnapshot,
     /// The player's level, experience and perk points, and the levels
@@ -484,6 +486,7 @@ impl Runtime {
             speech,
             crafting,
             books,
+            controls,
             favorites,
             markers,
             progression: _,
@@ -511,6 +514,10 @@ impl Runtime {
         let speech = speech.snapshot();
         let books = books.snapshot();
         let favorites = favorites.snapshot();
+        let controls = crate::player_controls::ControlsState {
+            turn: None,
+            ..controls.clone()
+        };
         let markers = markers.snapshot();
         let progression = guard_progression;
         let resets = guard_resets;
@@ -803,6 +810,7 @@ impl Runtime {
             story,
             crafting,
             books,
+            controls,
             favorites,
             markers,
             progression,
@@ -1099,6 +1107,7 @@ impl Runtime {
         st.restore_crafting(&snap.crafting);
         st.books.restore(&snap.books);
         st.favorites.restore(&snap.favorites);
+        st.controls = snap.controls.clone();
         st.markers.restore(&snap.markers);
         st.restore_progression(&snap.progression);
         st.restore_resets(&snap.resets);
