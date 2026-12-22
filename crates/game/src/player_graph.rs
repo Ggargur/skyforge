@@ -51,7 +51,9 @@
 //! `MRh_SpellFire_Event` itself); sending `WeapEquip` again when the hands
 //! change while drawn; `JumpFall` for a fall without a jump, after
 //! [`AIRBORNE_LAND`] in the air (a step down stays on the ground); telling
-//! the stance again for [`LAND_SETTLE`] after a landing.
+//! the stance again for [`LAND_SETTLE`] after a landing. TODO(unverified):
+//! how the engine gets a moving player out of a standing state is not known;
+//! telling `moveStart` again is this port's way.
 
 use std::sync::Arc;
 
