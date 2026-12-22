@@ -328,9 +328,10 @@
 //!   `SendStoryEventAndWait` does the same and returns whether a quest
 //!   started.
 //! - `RegisterForSleep`, `RegisterForTrackedStatsEvent` and
-//!   `AddInventoryEventFilter` are only stored per script instance (the
-//!   script that made the call, like update registrations); the events
-//!   are never sent. Filters are kept once each.
+//!   `AddInventoryEventFilter` are stored per script instance (the script
+//!   that made the call, like update registrations). The sleep events are
+//!   sent ([`Runtime::send_sleep_start`]), the tracked stats one never is.
+//!   Filters are kept once each.
 //! - `SetNoFavorAllowed` and `IgnoreFriendlyHits` are only stored
 //!   ([`RefInfo`]).
 //! - `Quest.IsActive`/`SetActive`: a quest is active when set so; only a
@@ -394,6 +395,7 @@ mod state;
 pub mod stats;
 pub mod story;
 mod summary;
+mod time_skip;
 pub mod text_tags;
 pub mod training;
 mod weather;

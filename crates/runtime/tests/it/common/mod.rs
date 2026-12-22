@@ -493,6 +493,7 @@ pub fn library() -> Vec<Script> {
             .func("", "RegisterForSingleUpdateGameTime", nat("None", &[f]))
             .func("", "UnregisterForUpdateGameTime", nat("None", &[]))
             .func("", "RegisterForSleep", nat("None", &[]))
+            .func("", "UnregisterForSleep", nat("None", &[]))
             .func(
                 "",
                 "RegisterForAnimationEvent",
@@ -1088,6 +1089,16 @@ pub fn game_scripts() -> Vec<Script> {
             )
             .func("", "OnUpdate", event(&trace("lever update")))
             .func("", "OnUpdateGameTime", event(&trace("lever game time")))
+            .func(
+                "",
+                "OnSleepStart",
+                event(&trace("sleep start")).params(&[("s", "Float"), ("e", "Float")]),
+            )
+            .func(
+                "",
+                "OnSleepStop",
+                event(&trace("sleep stop")).params(&[("i", "Bool")]),
+            )
             .var("::Power_var", "Int", "0")
             .auto_prop("Power", "Int", "::Power_var")
             .func(

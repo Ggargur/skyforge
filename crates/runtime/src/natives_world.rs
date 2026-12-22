@@ -120,6 +120,14 @@ fn register_sleep(st: &mut State, c: &NativeCall<'_>) -> Res {
     register(st, c, EventKind::Sleep)
 }
 
+fn unregister_sleep(st: &mut State, c: &NativeCall<'_>) -> Res {
+    let (h, script) = this_script(c)?;
+    st.forms
+        .registrations
+        .remove(&(h, script.to_ascii_lowercase(), EventKind::Sleep));
+    Ok(Value::None)
+}
+
 fn register_tracked_stats(st: &mut State, c: &NativeCall<'_>) -> Res {
     register(st, c, EventKind::TrackedStats)
 }
@@ -979,7 +987,8 @@ pub(crate) fn function(class: &str, name: &str) -> Option<Native> {
         ("Quest", "UpdateCurrentInstanceGlobal") => quest_update_instance_global,
         ("Keyword", "SendStoryEvent") => send_story_event,
         ("Keyword", "SendStoryEventAndWait") => send_story_event_and_wait,
-        ("Form" | "Alias", "RegisterForSleep") => register_sleep,
+        ("Form" | "Alias" | "ActiveMagicEffect", "RegisterForSleep") => register_sleep,
+        ("Form" | "Alias" | "ActiveMagicEffect", "UnregisterForSleep") => unregister_sleep,
         ("Form" | "Alias", "RegisterForTrackedStatsEvent") => register_tracked_stats,
         ("ObjectReference" | "ReferenceAlias", "AddInventoryEventFilter") => add_inventory_filter,
         ("ObjectReference", "SetNoFavorAllowed") => set_no_favor_allowed,
