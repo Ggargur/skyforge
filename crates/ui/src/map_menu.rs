@@ -80,6 +80,9 @@ pub struct MapMenu {
     menu: Menu,
     open: bool,
     icons: Vec<MapIcon>,
+    /// The bar's date and the clips' places, to give another movie.
+    date: String,
+    spots: Vec<MapSpot>,
     selected: Option<usize>,
     input: MapInput,
     /// Where the button went down, while it is held, and whether it moved.
@@ -100,6 +103,8 @@ impl MapMenu {
             menu,
             open: true,
             icons: Vec::new(),
+            date: String::new(),
+            spots: Vec::new(),
             selected: None,
             input: MapInput::default(),
             press: None,
@@ -122,7 +127,11 @@ impl MapMenu {
         let fresh = MapMenu::new(menu);
         self.menu = fresh.menu;
         self.selected = None;
+        let date = std::mem::take(&mut self.date);
+        self.set_date(&date);
         self.set_markers(icons);
+        let spots = std::mem::take(&mut self.spots);
+        self.place(&spots);
     }
 
     pub fn is_open(&self) -> bool {
@@ -131,6 +140,7 @@ impl MapMenu {
 
     /// The bar's date.
     pub fn set_date(&mut self, date: &str) {
+        self.date = date.to_owned();
         self.menu
             .delegate("SetDateString", &[Value::String(date.to_owned())]);
     }
@@ -163,6 +173,7 @@ impl MapMenu {
 
     /// Puts the clips where `spots` says, one per icon in order.
     pub fn place(&mut self, spots: &[MapSpot]) {
+        self.spots = spots.to_vec();
         let data = spots
             .iter()
             .flat_map(|s| {
@@ -211,6 +222,13 @@ impl MapMenu {
             ..MapInput::default()
         };
         out
+    }
+
+    /// The buttons and keys are let go: the focus is lost, or a box over
+    /// the map takes their release.
+    pub fn let_go(&mut self) {
+        self.press = None;
+        self.input.held = [false; 4];
     }
 
     pub fn turn(&mut self, dx: f32, dy: f32) {
@@ -325,5 +343,55 @@ impl MapMenu {
             }
         }
         self.handle_calls();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::assets::UiAssets;
+    use crate::bridge::{Asm, SET_MEMBER};
+    use crate::runaway::{INIT_OBJECT, movie};
+
+    /// A menu on a movie that only has `_root.WorldMap`.
+    fn map() -> Menu {
+        let mut code = Asm::default();
+        code.var("_root")
+            .push_str("WorldMap")
+            .push_int(0)
+            .op(INIT_OBJECT)
+            .op(SET_MEMBER);
+        let bytes = movie(&code);
+        let assets = UiAssets::new(move |p| (p == PATH).then(|| bytes.clone()));
+        let renderer = ruffle_render::backend::null::NullRenderer::new(
+            ruffle_render::backend::ViewportDimensions {
+                width: 640,
+                height: 480,
+                scale_factor: 1.0,
+            },
+        );
+        Menu::load(assets, PATH, Box::new(renderer), (640, 480)).expect("load")
+    }
+
+    #[test]
+    fn another_movie_gets_the_date_and_the_places_again() {
+        let mut m = MapMenu::new(map());
+        m.set_date("Sundas, 17th of Last Seed");
+        m.set_markers(vec![MapIcon {
+            name: "Riverwood".into(),
+            icon: 1,
+            undiscovered: false,
+        }]);
+        let spot = MapSpot {
+            shown: true,
+            at: [0.25, 0.5],
+            rotation: 0.0,
+        };
+        m.place(&[spot]);
+        let data = format!("{ROOT}.MarkerData");
+        let placed = m.menu.get(&data);
+        m.replace_menu(map());
+        assert_eq!(m.menu.get(&data), placed);
+        assert_eq!(m.date, "Sundas, 17th of Last Seed");
     }
 }

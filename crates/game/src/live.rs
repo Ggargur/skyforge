@@ -132,8 +132,8 @@ use sky_world::{CellSpace, Transform, World};
 
 use crate::adapt::{CellRef, Draw, actor_key};
 use crate::ai::{
-    AiDriver, AiFrame, CellActor, CellAi, Place, RefCache, WayOut, Ways, actor_matrix, load_package,
-    space_of_cell, yaw_of,
+    AiDriver, AiFrame, CellActor, CellAi, Place, RefCache, WayOut, Ways, actor_matrix,
+    load_package, space_of_cell, yaw_of,
 };
 use crate::animation::{ProjectSource, vfs_projects};
 use crate::doors::{self, Destination};
@@ -247,7 +247,6 @@ pub fn arrow_transform(a: &crate::archery::Arrow) -> glam::Mat4 {
 struct Known {
     spec: sky_ai::ActorSpec,
     scale: f32,
-    base: Option<GlobalFormId>,
     recipe: Option<Arc<ActorRecipe>>,
     project: Option<Arc<sky_hkx::graph::Project>>,
     places: Vec<Option<Place>>,
@@ -334,7 +333,7 @@ enum Ask {
 /// What it answers.
 enum Answer {
     Cell(GlobalFormId, Option<Box<CellAi>>),
-    Actor(GlobalFormId, Option<Box<CellActor>>),
+    Actor(GlobalFormId, GlobalFormId, Option<Box<CellActor>>),
 }
 
 /// What one [`LiveAi::update`] did.
@@ -798,7 +797,9 @@ impl LiveAi {
                 while let Ok(ask) = rx.recv() {
                     let answer = match ask {
                         Ask::Cell(cell) => Answer::Cell(cell, reader(cell).map(Box::new)),
-                        Ask::Actor(id, base) => Answer::Actor(id, actors(id, base).map(Box::new)),
+                        Ask::Actor(id, base) => {
+                            Answer::Actor(id, base, actors(id, base).map(Box::new))
+                        }
                     };
                     if tx.send(answer).is_err() {
                         break;
@@ -1682,10 +1683,10 @@ impl LiveAi {
         while let Ok(answer) = self.results.try_recv() {
             let (cell, read) = match answer {
                 Answer::Cell(cell, read) => (cell, read.map(|c| *c)),
-                Answer::Actor(id, read) => {
-                    if let Some(base) = self.asked.remove(&id) {
-                        let read = read.map(|a| *a).filter(|a| a.base == Some(base));
-                        self.arrived.extend(read);
+                Answer::Actor(id, base, read) => {
+                    if self.asked.get(&id) == Some(&base) {
+                        self.asked.remove(&id);
+                        self.arrived.extend(read.map(|a| *a));
                     }
                     continue;
                 }
@@ -1756,7 +1757,6 @@ impl LiveAi {
             Known {
                 spec: a.spec.clone(),
                 scale: a.scale,
-                base: a.base,
                 recipe: a.recipe.clone(),
                 project: a.project.clone(),
                 places: a.places.clone(),
@@ -2192,7 +2192,7 @@ impl LiveAi {
                 enable_parent: None,
                 initially_disabled: false,
                 pick: crate::pick::PickRole::Activate,
-                base: k.base,
+                base: h.runtime().and_then(|rt| rt.base_of(id)),
                 teleport: None,
                 door: false,
                 level: None,

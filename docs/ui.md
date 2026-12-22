@@ -35,6 +35,10 @@ for each.
   skill increases) is seen on top of the menu's panels. The movie has no crafting mode; each of its parts
   carries a flag per mode, and `InventoryMode` is the one that keeps
   just those two.
+- While someone talks to the player the HUD is in the movie's
+  `DialogueMode`: the compass, the notifications and quest updates show;
+  the crosshair and its prompt, which would stand over the speaker's name,
+  do not.
 
 **Message box**
 
@@ -73,8 +77,8 @@ Apocrypha and others). The local map is not done (#286).
 
 ## Fast travel
 
-`Session::fast_travel(marker)`; the [world map](#world-map) does not call it
-yet (`--fast-travel` in the meantime).
+`Session::fast_travel(marker)`, called by a yes on the [world map](#world-map)
+(and by `--fast-travel`).
 
 - **Refused**, with the `sNoFastTravel...` settings' messages: indoors or in
   a worldspace with "Can't Fast Travel", turned off by a script, in combat,
@@ -110,11 +114,17 @@ close it. The movie is loaded at each opening and dropped as it closes.
 - **Indoors** it shows the world outside the nearest load door that leads
   there; without one it is refused.
 
-A click on a marker does nothing yet. Not done: the trip, clouds, quest
-targets, the player's own marker, the local map (#286). Unverified: the
-camera's units and pitch, the zoom it opens at, how near the cursor must
-be, the message of a refusal; the game locks terrain LOD at 32 and object
-LOD at 16, and both are drawn at 16 here.
+- **Travel:** a click on a marker asks `sFastTravelConfirm` ("Fast travel to
+  %s?", `sYes`, `sNo`) in the message box. Yes travels there and closes the
+  map and the tween menu under it; no goes back to the map. A trip that is
+  [refused](#fast-travel) (a marker not found, indoors, in combat...) says why
+  in the box instead, since the HUD is not drawn under the map.
+
+Not done: clouds, quest targets, the player's own marker, the local map
+(#286). Unverified: the camera's units and pitch, the zoom it opens at, how
+near the cursor must be, how the game shows a refusal and whether it comes
+before the question; the game locks terrain LOD at 32 and object LOD at 16, and both are
+drawn at 16 here.
 
 ## Item menus
 

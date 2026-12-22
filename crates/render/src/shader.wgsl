@@ -379,16 +379,19 @@ fn through_surface(world: vec3<f32>) -> f32 {
 }
 
 // Ambient light for normal `n`: the directional cube when set, else the flat
-// colour. Cube faces are +X, -X, +Y, -Y, +Z, -Z weighted by the squared
-// normal (the usual ambient cube).
+// colour. The cube is in the records' order, +X, -X, +Y, -Y, +Z, -Z, and
+// each colour is named for the way its light travels, so a face takes the
+// one opposite its normal (-Z, the light from the sky, on a floor), weighted
+// by the squared normal. TODO(unverified) for X and Y: docs/rendering.md,
+// "The directional ambient".
 fn ambient_light(n: vec3<f32>) -> vec3<f32> {
     if frame.counts.z == 0u {
         return frame.ambient.rgb;
     }
     let w = n * n;
-    let cx = select(frame.ambient_cube[1].rgb, frame.ambient_cube[0].rgb, n.x >= 0.0);
-    let cy = select(frame.ambient_cube[3].rgb, frame.ambient_cube[2].rgb, n.y >= 0.0);
-    let cz = select(frame.ambient_cube[5].rgb, frame.ambient_cube[4].rgb, n.z >= 0.0);
+    let cx = select(frame.ambient_cube[0].rgb, frame.ambient_cube[1].rgb, n.x >= 0.0);
+    let cy = select(frame.ambient_cube[2].rgb, frame.ambient_cube[3].rgb, n.y >= 0.0);
+    let cz = select(frame.ambient_cube[4].rgb, frame.ambient_cube[5].rgb, n.z >= 0.0);
     return cx * w.x + cy * w.y + cz * w.z;
 }
 

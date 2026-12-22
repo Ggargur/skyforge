@@ -662,7 +662,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn the_tween_entries_open_what_exists_and_the_map_says_it_does_not() {
+    fn each_tween_entry_opens_its_own_menu() {
         assert_eq!(tween_target(TweenSection::Skills), TweenTarget::Skills);
         assert_eq!(tween_target(TweenSection::Items), TweenTarget::Items);
         assert_eq!(tween_target(TweenSection::Magic), TweenTarget::Magic);

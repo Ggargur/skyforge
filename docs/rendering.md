@@ -232,8 +232,8 @@ directional ambient (six colours: `XCLL`'s own, or the template's `DALC`)
 has no flag and goes with the ambient colour: TODO(unverified). 436 of
 Skyrim.esm's 590 interiors inherit the ambient.
 
-The six colours are what lights a surface no lamp reaches, blended by the
-squared normal as a weather's are; the flat ambient colour only fills them in
+The six colours are what lights a surface no lamp reaches ([The directional
+ambient](#the-directional-ambient)); the flat ambient colour only fills them in
 the Creation Kit (CK wiki, "Lighting Template"). Actors are lit by the same
 shader and the same values as the room.
 
@@ -241,6 +241,38 @@ Before #376 the flags and the six colours were ignored. The Bannered Mare
 inherits from `WhiteRunIntLightingTemplate`: its own ambient (14, 13, 12) gave
 the side of a person away from the fire a quarter of the template's
 (57, 50, 49).
+
+## The directional ambient
+
+A weather's `DALC` (one per time of day), an interior's `XCLL` and a lighting
+template's `DALC` hold six colours in the order X+, X-, Y+, Y-, Z+, Z-
+(xEdit's definitions). Each is named for the way its light travels: a face
+takes the colour opposite its normal, so `Z-` lights floors and the ground and
+`X-` lights faces turned to +X (east). The three that a normal faces are
+blended by its squared components. One function does this for everything,
+`ambient_light` in `shader.wgsl`: objects, actors, terrain, grass, distant
+LOD, water and precipitation. The water's body colour and the view under it
+take the upward face (`Lighting::ambient_up`). The world map is drawn in the
+default daylight, which has a flat ambient and no six colours.
+
+- Z: the STEP wiki's "SkyrimSE:Weather Reference" says "Z- is the light that
+  travels from top to bottom (sky to ground)".
+- X and Y: TODO(unverified). No source found names them. They are read as Z is,
+  and the data agrees. Measured by luminance on the `WTHR` records of the five
+  shipped masters (overrides counted), over the 81 flagged pleasant in `DATA`:
+  - `Y+` (travelling north, so from the south) is brighter than `Y-` on the day's
+    average in 74, darker in 6: the sun is to the south.
+  - `X-` (travelling west, so from the east) exceeds `X+` by more at sunrise
+    than at sunset in 63, by less in 11: the sun rises in the east (+X) and
+    sets in the west. The difference is small, 3.5 of 255 at sunrise and -2.5
+    at sunset on average.
+
+  For Z the same data agrees with STEP: of all 177 weather records, no `DALC`
+  has `Z+` brighter than `Z-` (163 have `Z-` brighter at each time of day), and
+  885 cells' `XCLL` have `Z-` brighter against 3 the other way.
+
+Until #379 each axis was read the other way round, which lit floors with the
+upward light.
 
 ## Fog
 

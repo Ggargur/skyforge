@@ -569,8 +569,6 @@ pub struct CellActor {
     pub spec: ActorSpec,
     /// Draw scale.
     pub scale: f32,
-    /// Its `NPC_`: what the crosshair knows it by where it visits.
-    pub base: Option<GlobalFormId>,
     /// How it is drawn, for showing it in a cell its record is not in.
     pub recipe: Option<Arc<ActorRecipe>>,
     /// Its behavior project (filled by the caller, which reads files).
@@ -595,7 +593,6 @@ impl CellActor {
             scale,
             project: None,
             recipe: None,
-            base: None,
             home: None,
             starts_dead: false,
             gear: crate::combat::Gear::default(),
@@ -736,7 +733,6 @@ impl<'a, 'w> ActorReader<'a, 'w> {
             .collect();
         CellActor {
             scale,
-            base: Some(a.base),
             recipe: Some(Arc::new(actor_recipe(&a.appearance))),
             project: None,
             places,

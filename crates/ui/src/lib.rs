@@ -76,7 +76,9 @@ pub use item_menu::{
 pub use journal_menu::{
     JournalData, JournalEvent, JournalMenu, JournalObjective, JournalPage, JournalQuest, SaveRow,
 };
-pub use layer::{HUD_CRAFTING_MODE, MenuOrigin, MenuStatus, UiLayer, UiOptions, UiTimings};
+pub use layer::{
+    HUD_CRAFTING_MODE, HUD_DIALOGUE_MODE, MenuOrigin, MenuStatus, UiLayer, UiOptions, UiTimings,
+};
 pub use level_up_menu::{LevelUpChoice, LevelUpMenu};
 pub use lockpicking_menu::{LockInfo, LockpickingEvent, LockpickingMenu};
 pub use map_menu::{MapEvent, MapIcon, MapInput, MapMenu, MapSpot, PLAYER_ICON};

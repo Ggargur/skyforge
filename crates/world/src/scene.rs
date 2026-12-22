@@ -533,8 +533,7 @@ impl World<'_> {
             actors: Vec::new(),
             skipped: Vec::new(),
         };
-        self.place_refs(&mut scene, vec![reference], &[span])
-            .ok()?;
+        self.place_refs(&mut scene, vec![reference], &[span]).ok()?;
         scene.actors.pop()
     }
 
