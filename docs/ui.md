@@ -23,8 +23,8 @@ for each.
 
 **HUD**
 
-- Compass heading, from the camera yaw, and the [map markers](#map-markers)
-  near the player.
+- Compass heading, from the camera yaw, the [map markers](#map-markers)
+  near the player and the [quest targets](#quest-targets).
 - Health, magicka and stamina meters, from the runtime's actor values.
 - Crosshair and activate prompt.
 - `Debug.Notification` lines, and "Iron Sword added" when the player gets
@@ -74,6 +74,27 @@ Unverified: which distance setting does what, the discovery music per type,
 the notification's look, and what the game shows in the children that use map
 data but do not pass the test above (Blackreach, the Soul Cairn, Sovngarde,
 Apocrypha and others). The local map is not done (#286).
+
+## Quest targets
+
+The compass points at the targets (`QSTA`) of the objectives of the tracked
+quests: the quest runs, the objective is displayed and neither completed nor
+failed, the alias is filled with a reference that is not disabled, and the
+target's conditions pass (run with that reference as subject, the player as
+target). It points at where the reference is now.
+
+A target in another space: the arrow with a door goes to the load door on
+the way there through the fewest doors, found from the doors' records on a
+worker (`World::door_ways`); no way, no arrow. A way through a locked door
+counts only for a target that "ignores locks". A marker behind the player
+stays at the compass's end, which the movie does itself. Nothing is saved.
+
+Unverified: the conditions' subject, that the markers show at any distance,
+that a key does not open the way, and that a disabled reference or one in
+an inventory has no marker. A lock picked while the player stays in one
+space is seen at the next. Not done: the marker floating over a near target
+(no public source for where the game puts it), the targets on the world
+map and the journal's "show on map" (#286).
 
 ## Fast travel
 
@@ -591,8 +612,7 @@ first): the movie's work grows with the square of the list. TODO(unverified): th
 (by type, then name), whether a quicksave closes the menu, and the wording
 of a save's line.
 
-Not done: the stats page (its tab is off), tracked quests on the compass
-(it shows them as before), and an alias tag of an empty alias stays as
+Not done: the stats page (its tab is off), and an alias tag of an empty alias stays as
 written, as in dialogue.
 
 ## Main menu

@@ -67,6 +67,20 @@ impl<A: AudioOut> Session<A> {
         }
     }
 
+    /// The quest markers, for the compass. None while a trip or a load is
+    /// under way, as for discovery.
+    pub(super) fn quest_compass(&mut self) -> Vec<CompassMarker> {
+        if self.travel.is_waiting() || self.saves.flow.is_loading() {
+            return Vec::new();
+        }
+        let at = self.marker_place();
+        let (SpaceKey::Interior(here) | SpaceKey::Exterior(here)) = self.travel.current();
+        let Some(rt) = self.scripts.as_mut().and_then(|s| s.host.runtime_mut()) else {
+            return Vec::new();
+        };
+        self.quest_markers.compass(&self.world, rt, here, at)
+    }
+
     /// What the compass shows of the markers near.
     pub(super) fn compass_markers(&self) -> Vec<CompassMarker> {
         let (Some(markers), Some(rt)) = (

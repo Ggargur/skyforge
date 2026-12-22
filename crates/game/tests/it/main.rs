@@ -66,6 +66,7 @@ mod placement_real;
 mod player_controls;
 mod player_graph_real;
 mod player_turn;
+mod quest_targets_real;
 mod saves;
 mod saves_real;
 mod scripted;

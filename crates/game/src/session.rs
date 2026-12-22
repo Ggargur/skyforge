@@ -534,6 +534,7 @@ pub struct Session<A: AudioOut> {
     lod: LodView,
     /// The world map.
     map: world_map::MapState,
+    quest_markers: crate::quest_targets::QuestMarkers,
 
     // Sound.
     audio: Option<GameAudio<A>>,
@@ -904,6 +905,7 @@ impl<A: AudioOut> Session<A> {
             player_body: PlayerBodyView::default(),
             names: None,
             marker_rules,
+            quest_markers: Default::default(),
             discovered_text: None,
             pending_names: None,
             prompt: None,
