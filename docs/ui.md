@@ -79,10 +79,10 @@ logged.
 
 `UiLayer::pauses_game` is the one place that says which menus stop the world;
 `Session::step` asks it. The set comes from what players and public guides say,
-and from which menus the mod Skyrim Souls RE offers to unpause (its public
-configuration, not its source): a menu it has a switch for is one the game
-pauses for, and with the switch off it "stays paused, as in vanilla Skyrim"
-([Gate to Sovngarde wiki, Pausing][gts]).
+and from which menus the mod Skyrim Souls RE offers to unpause (a public page
+of its settings, not its source): a menu it has a switch for is one the game
+pauses for, and with the switch off it "will remain paused, like in vanilla
+Skyrim" ([Gate to Sovngarde wiki, Pausing][gts]).
 
 | Menu | Stops the world | Sources |
 |---|---|---|
