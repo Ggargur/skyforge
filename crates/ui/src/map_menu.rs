@@ -349,8 +349,8 @@ impl MapMenu {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::assets::UiAssets;
     use crate::bridge::{Asm, SET_MEMBER};
-    use crate::menu::UiAssets;
     use crate::runaway::{INIT_OBJECT, movie};
 
     /// A menu on a movie that only has `_root.WorldMap`.
