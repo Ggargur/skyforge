@@ -1936,13 +1936,42 @@ fn time_passing_at_once_uses_up_a_summons_time() {
     let id = a.made_summon(60.0);
     let player = a.host.runtime().expect("runtime").player();
     a.until(|g| g.summoner(id) == Some(player));
-    let rt = a.host.runtime().expect("runtime");
-    a.ai.pass_summons(rt, 30.0);
+    // As the atronachs are.
+    a.host
+        .runtime_mut()
+        .expect("runtime")
+        .set_actor_value(id, "Aggression", 2.0);
+    let feet = a.ai.driver.ai.actor(id).expect("runs").feet();
+    a.ai.pass_summons(&mut a.host, 30.0);
     assert_eq!(a.summoner(id), Some(player), "time left");
-    let rt = a.host.runtime().expect("runtime");
-    a.ai.pass_summons(rt, 180.0);
+    a.ai.pass_summons(&mut a.host, 180.0);
+    // Before any frame: the hours after this one find no enemy in it, and
+    // a save does not keep its reference.
     assert_eq!(a.summoner(id), None);
+    let rt = a.host.runtime().expect("runtime");
+    assert!(!a.ai.threatened(rt, feet, 4096.0), "it is gone");
+    assert!(rt.base_of(id).is_none());
+    assert!(!a.host.is_shown(id));
+    assert!(a.saved().runtime.refs.iter().all(|r| r.id != id));
+}
+
+/// Hours passing before a loaded summon is back: a save made then is still
+/// read, and the summon goes.
+#[test]
+fn time_passing_at_once_leaves_a_waiting_summon_that_can_be_saved() {
+    let mut a = summoning_game();
+    a.until(|g| g.running());
+    let id = a.made_summon(20.0);
+    a.ai.pass_summons(&mut a.host, 180.0);
+    assert_eq!(
+        a.saved().world.summons,
+        [summon_state(
+            id,
+            a.host.runtime().expect("runtime").player(),
+            0.0
+        )]
+    );
     a.frame();
-    a.frame();
+    assert_eq!(a.ai.summons_restoring(), 0);
     assert!(a.host.runtime().expect("runtime").base_of(id).is_none());
 }

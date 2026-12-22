@@ -838,11 +838,28 @@ impl LiveAi {
     }
 
     /// `seconds` of play pass at once for the summoned: those whose time is
-    /// up go (the host takes them on its next frame).
-    pub fn pass_summons(&mut self, rt: &Runtime, seconds: f32) {
-        self.driver.combat.age_summons(rt, seconds);
+    /// up leave the game here, not on the next frame, which under the menu
+    /// comes after the other hours. Until then the player's own would be
+    /// nobody's summon, so an enemy, and a save would keep its reference.
+    pub fn pass_summons(&mut self, h: &mut ScriptHost, seconds: f32) {
+        if let Some(rt) = h.runtime() {
+            self.driver.combat.age_summons(rt, seconds);
+        }
+        self.take_dismissed(h);
         for (s, _) in &mut self.restoring {
-            s.left -= seconds;
+            // (A save with less than none left is refused.)
+            s.left = (s.left - seconds).max(0.0);
+        }
+    }
+
+    /// Takes the summoned creatures that went out of the world.
+    fn take_dismissed(&mut self, h: &mut ScriptHost) {
+        for id in self.driver.combat.take_dismissed() {
+            self.driver.remove_actor(id);
+            h.leave(id);
+            if let Some(rt) = h.runtime_mut() {
+                rt.delete_reference(id);
+            }
         }
     }
 
@@ -1967,17 +1984,11 @@ impl LiveAi {
         dt: f32,
     ) {
         let summons = self.driver.combat.take_summons();
-        let dismissed = self.driver.combat.take_dismissed();
         let Some(h) = host else {
+            self.driver.combat.take_dismissed();
             return;
         };
-        for id in dismissed {
-            self.driver.remove_actor(id);
-            h.leave(id);
-            if let Some(rt) = h.runtime_mut() {
-                rt.delete_reference(id);
-            }
-        }
+        self.take_dismissed(h);
         for s in summons {
             let Some(rt) = h.runtime() else {
                 return;

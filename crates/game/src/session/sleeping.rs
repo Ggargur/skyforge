@@ -95,7 +95,7 @@ impl<A: AudioOut> Session<A> {
                 let seconds = (hours * 3600.0 / scale) as f32;
                 rt.pass_effects(seconds);
                 if let Some(ai) = self.ai.as_mut() {
-                    ai.pass_summons(rt, seconds);
+                    ai.pass_summons(&mut sc.host, seconds);
                 }
             }
         }
