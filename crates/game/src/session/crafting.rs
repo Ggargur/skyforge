@@ -19,7 +19,7 @@ impl<A: AudioOut> Session<A> {
     /// enchants what the player chooses in it.
     pub(super) fn update_crafting(&mut self) {
         use crate::crafting_menu::{CraftContext, CraftingSession, MenuTexts};
-        let menus_up = self.ui.is_some() || !self.ui_config.on;
+        let menus_up = self.has_menus() || !self.ui_config.on;
         let Some(sc) = self.scripts.as_mut() else {
             return;
         };
@@ -181,7 +181,7 @@ impl<A: AudioOut> Session<A> {
     /// drawn ([`crate::lockpicking`]).
     pub(super) fn update_lockpicking(&mut self, dt: f32, scene: &mut dyn SceneSink) {
         use crate::lockpicking::{Begin, LockInput, LockStep, LockTexts, Lockpicking};
-        let menus_up = self.ui.is_some() || !self.ui_config.on;
+        let menus_up = self.has_menus() || !self.ui_config.on;
         let rand = [self.lock_random(), self.lock_random()];
         let Some(sc) = self.scripts.as_mut() else {
             return;

@@ -8,6 +8,7 @@ mod dialogue_data;
 mod idle_data;
 mod magic_data;
 mod perk_data;
+mod quest_data;
 mod real_data;
 mod scene_data;
 mod shout_data;

@@ -356,6 +356,7 @@ impl<A: AudioOut> Session<A> {
         self.skills_request = false;
         // The journal shows the old game's quests.
         self.reset_journal();
+        self.quest_markers = Default::default();
         self.forget_rest();
         // The furniture too: the player is not on the old game's chair.
         self.forget_furniture();

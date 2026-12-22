@@ -23,8 +23,8 @@ for each.
 
 **HUD**
 
-- Compass heading, from the camera yaw, and the [map markers](#map-markers)
-  near the player.
+- Compass heading, from the camera yaw, the [map markers](#map-markers)
+  near the player and the [quest targets](#quest-targets).
 - Health, magicka and stamina meters, from the runtime's actor values.
 - Crosshair and activate prompt.
 - `Debug.Notification` lines, and "Iron Sword added" when the player gets
@@ -74,6 +74,29 @@ Unverified: which distance setting does what, the discovery music per type,
 the notification's look, and what the game shows in the children that use map
 data but do not pass the test above (Blackreach, the Soul Cairn, Sovngarde,
 Apocrypha and others). The local map is not done (#286).
+
+## Quest targets
+
+The compass points at the targets (`QSTA`) of the objectives of the tracked
+quests: the quest runs, the objective is displayed and neither completed nor
+failed, the alias is filled with a reference that is not disabled, and the
+target's conditions pass (run with that reference as subject, the player as
+target). It points at where the reference is now.
+
+A target in another space: the arrow with a door goes to the load door on
+the way there through the fewest doors, found from the doors' records on a
+worker (`World::door_ways`); no way, no arrow. Unless the target "ignores
+locks", a way round locked doors is taken when there is one, and else the
+way through them (the Creation Kit wiki: the path avoids them "if
+possible"). A marker behind the player
+stays at the compass's end, which the movie does itself. Nothing is saved.
+
+Unverified: the conditions' subject, that the markers show at any distance,
+that a key does not open the way, and that a disabled reference or one in
+an inventory has no marker. A lock picked while the player stays in one
+space is seen at the next. Not done: the marker floating over a near target
+(no public source for where the game puts it), the targets on the world
+map and the journal's "show on map" (#286).
 
 ## Fast travel
 
@@ -610,8 +633,7 @@ first): the movie's work grows with the square of the list. TODO(unverified): th
 (by type, then name), whether a quicksave closes the menu, and the wording
 of a save's line.
 
-Not done: the stats page (its tab is off), tracked quests on the compass
-(it shows them as before), and an alias tag of an empty alias stays as
+Not done: the stats page (its tab is off), and an alias tag of an empty alias stays as
 written, as in dialogue.
 
 ## Main menu
@@ -634,6 +656,25 @@ so nothing of the last one reaches it.
 TODO(unverified): the camera, light and any mist behind the menu, the
 theme's volume, and whether New and Continue ask first. The original lists
 characters before their saves; saves here hold no character.
+
+## Loading screens
+
+A wait for the world (a save being loaded, a destination not resident, a new
+game starting, the menus still loading) shows `loadingmenu.swf` once it has
+lasted three quarters of a second (`sky_game::loading`; the delay is the engine's own). It
+goes the frame the wait ends. A trip or a load that is ready sooner keeps the
+short fade.
+An arrival far off in the worldspace shown (fast travel) is black until the
+cells around it are there, and counts as a wait.
+
+The screen has the level bar and the text of one `LSCR` record, picked by the
+game's generator among those whose conditions hold on the player; when there
+is none, among those without conditions. Under it the
+world stands still, input does nothing and the ambience stops; music goes on.
+To keep the picture moving, a session loads its menus one a frame.
+
+Not done: the record's model, its scale, turning and camera path, and the
+screens kept for the first load after the main menu (#288).
 
 ## Sources of the menus
 
@@ -661,6 +702,7 @@ which already had been. No logic of a movie was found copied into ours.
 | `map.swf` | ActionScript, running (`sky_ui::map_menu`) |
 | `startmenu.swf` | ActionScript, running (`sky_ui::main_menu`) |
 | `racesex_menu.swf` | ActionScript, running (`sky_ui::race_sex_menu`) |
+| `loadingmenu.swf` | ActionScript, running (`sky_ui::loading_menu`) |
 
 ## Input routing
 
@@ -899,8 +941,8 @@ script-guard commit, from a fork ([Modded menus](#modded-menus)).
 
 - In the journal: the stats page, settings, controls and help (#284).
 - The other menus: the local map
-  menu and fast travel (#286), loading screens and the character menu
-  (#288).
+  menu and fast travel (#286), the loading screens' models and the character
+  menu (#288).
 - In the crafting menu: the 3D item preview (`ShowItem3D`,
   `StartMouseRotation`), the smithing and constructible confirmations.
 - In books: pictures centred by `<p align='center'>`, text wrapping

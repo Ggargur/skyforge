@@ -39,6 +39,7 @@ pub mod alternate;
 #[cfg(any(test, feature = "testutil"))]
 pub mod barter_fixture;
 mod cells;
+mod door_ways;
 pub mod emittance;
 mod error;
 mod exterior;
@@ -72,6 +73,7 @@ pub use actors::{
 };
 pub use alternate::{ShapeTextures, TextureSet};
 pub use cells::CellSpace;
+pub use door_ways::DoorWay;
 pub use error::{Error, Result};
 pub use exterior::{
     CELL_SIZE, DEFAULT_LAND_DIFFUSE, DEFAULT_LAND_NORMAL, ExteriorCell, LandTexture, Landscape,

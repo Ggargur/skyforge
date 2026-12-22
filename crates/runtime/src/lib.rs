@@ -386,6 +386,7 @@ mod handle;
 pub mod inventory;
 pub mod items;
 mod level_hold;
+pub mod load_screens;
 pub mod lockpicking;
 pub mod magic;
 pub mod markers;
@@ -400,6 +401,7 @@ pub mod pickpocket;
 pub mod player_controls;
 pub mod progression;
 pub mod quest;
+mod quest_targets;
 pub mod ragdoll;
 mod runtime;
 mod runtime_items;
@@ -435,6 +437,7 @@ pub use handle::{
 };
 pub use natives::IMPLEMENTED;
 pub use quest::{ObjectiveState, QuestStatus};
+pub use quest_targets::{MAX_QUEST_TARGETS, QuestTarget};
 pub use runtime::{
     Activated, EnableChanges, LoadedRef, MAX_QUEUED_TELEPORTS, Placement, RefInfo, Runtime,
     RuntimeStats, StartupReport,

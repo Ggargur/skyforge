@@ -193,6 +193,13 @@ impl Names {
         self.text(world, id, *b"SHRT")
     }
 
+    /// The text of loading screen `id`: its `DESC`, which `LSCR` keeps in
+    /// the `.strings` table, unlike a book's or a perk's (checked on every
+    /// one of the game's).
+    pub fn loading_tip(&self, world: &World<'_>, id: GlobalFormId) -> Option<String> {
+        self.text(world, id, *b"DESC")
+    }
+
     /// The description (`DESC`, from the long-text table) of the winning
     /// record of `id`: a perk's or a skill's.
     pub fn description(&self, world: &World<'_>, id: GlobalFormId) -> Option<String> {

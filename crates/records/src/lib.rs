@@ -21,6 +21,7 @@ pub mod imagespace;
 pub mod items;
 pub mod land;
 pub mod lists;
+pub mod load_screen;
 pub mod location;
 pub mod magic;
 pub mod model;

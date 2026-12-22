@@ -27,6 +27,7 @@ use crate::hud::{Hud, HudState};
 use crate::item_menu::{ItemMenu, ItemMenuEvent, ItemMenuKind};
 use crate::journal_menu::{JournalData, JournalEvent, JournalMenu, JournalPage};
 use crate::level_up_menu::{LevelUpChoice, LevelUpMenu};
+use crate::loading_menu::LoadingMenu;
 use crate::race_sex_menu::{RaceSexEvent, RaceSexMenu};
 use crate::lockpicking_menu::{LockpickingEvent, LockpickingMenu};
 use crate::main_menu::MainMenu;
@@ -60,6 +61,9 @@ const TWEEN: &str = crate::tween_menu::PATH;
 const JOURNAL: &str = crate::journal_menu::PATH;
 const MAP: &str = crate::map_menu::PATH;
 const MAIN_MENU: &str = crate::main_menu::PATH;
+const LOADING: &str = crate::loading_menu::PATH;
+/// The menus [`UiLayer::load_next`] loads.
+const GAME_MENUS: usize = 17;
 /// The HUD's mode under the crafting menu ([`Hud::set_mode`]).
 pub const HUD_CRAFTING_MODE: &str = "InventoryMode";
 /// The HUD's mode while someone talks to the player: the crosshair and
@@ -368,6 +372,24 @@ impl Swap for MainMenu {
     }
 }
 
+impl Swap for LoadingMenu {
+    fn menu(&self) -> &Menu {
+        LoadingMenu::menu(self)
+    }
+
+    fn is_up(&self) -> bool {
+        self.is_open()
+    }
+
+    fn swap(&mut self, menu: Menu) {
+        let open = self.is_open();
+        *self = LoadingMenu::new(menu);
+        if open {
+            self.open();
+        }
+    }
+}
+
 impl Swap for MapMenu {
     fn menu(&self) -> &Menu {
         MapMenu::menu(self)
@@ -449,6 +471,10 @@ pub struct UiLayer {
     map: Option<Slot<MapMenu>>,
     /// The main menu, in a layer of its own ([`UiLayer::main_menu_layer`]).
     main_menu: Option<Slot<MainMenu>>,
+    /// The loading screen.
+    loading: Option<Slot<LoadingMenu>>,
+    /// The game menus loaded so far, of [`GAME_MENUS`].
+    loaded: usize,
     /// The pages of the book being read (a movie per book).
     pages: Option<(BookPages, Option<UiTexture>)>,
     /// The menu that took the mouse button's press, until its release.
@@ -467,9 +493,43 @@ impl UiLayer {
         size: (u32, u32),
         options: UiOptions,
     ) -> UiLayer {
-        let mut layer = UiLayer::empty(assets, gpu, size, options);
-        layer.load_game_menus();
+        let mut layer = UiLayer::stepped(assets, gpu, size, options);
+        while !layer.load_next() {}
         layer
+    }
+
+    /// [`UiLayer::new`] with only the loading screen loaded: the other
+    /// menus load one at a time ([`UiLayer::load_next`]), so that the
+    /// screen goes on between them.
+    pub fn stepped(
+        assets: Arc<UiAssets>,
+        gpu: Option<(UiGpu, wgpu::TextureFormat)>,
+        size: (u32, u32),
+        options: UiOptions,
+    ) -> UiLayer {
+        let mut layer = UiLayer::empty(assets, gpu, size, options);
+        layer.loading = layer.open(LOADING).map(|(menu, texture, origin)| Slot {
+            item: LoadingMenu::new(menu),
+            texture,
+            origin,
+            warned: false,
+            reloaded: false,
+        });
+        layer
+    }
+
+    /// Whether every menu has been loaded.
+    pub fn complete(&self) -> bool {
+        self.loaded >= GAME_MENUS
+    }
+
+    /// The loading screen, when it loaded.
+    pub fn loading(&mut self) -> Option<&mut LoadingMenu> {
+        self.loading.as_mut().map(|s| &mut s.item)
+    }
+
+    pub fn loading_open(&self) -> bool {
+        self.loading.as_ref().is_some_and(|s| s.item.is_open())
     }
 
     /// The layer of the main menu: its movie and the message box alone,
@@ -542,6 +602,8 @@ impl UiLayer {
             journal: None,
             map: None,
             main_menu: None,
+            loading: None,
+            loaded: 0,
             pages: None,
             pressed: None,
             gpu,
@@ -549,108 +611,129 @@ impl UiLayer {
         }
     }
 
-    fn load_game_menus(&mut self) {
+    /// Loads the next of the game's menus; true once all are.
+    pub fn load_next(&mut self) -> bool {
         let layer = self;
-        layer.hud = layer.open(HUD).map(|(menu, texture, origin)| Slot {
-            item: Hud::new(menu),
-            texture,
-            origin,
-            warned: false,
-            reloaded: false,
-        });
-        layer.load_message_box();
-        layer.dialogue = layer.open(DIALOGUE).map(|(menu, texture, origin)| Slot {
-            item: DialogueMenu::new(menu),
-            texture,
-            origin,
-            warned: false,
-            reloaded: false,
-        });
-        for (path, kind) in [
-            (INVENTORY, ItemMenuKind::Inventory),
-            (CONTAINER, ItemMenuKind::Container),
-            (BARTER, ItemMenuKind::Barter),
-            (MAGIC, ItemMenuKind::Magic),
-            (FAVORITES, ItemMenuKind::Favorites),
-        ] {
-            let slot = layer.open(path).map(|(menu, texture, origin)| Slot {
-                item: ItemMenu::new(menu, kind),
-                texture,
-                origin,
-                warned: false,
-                reloaded: false,
-            });
-            match kind {
-                ItemMenuKind::Inventory => layer.inventory = slot,
-                ItemMenuKind::Container => layer.container = slot,
-                ItemMenuKind::Barter => layer.barter = slot,
-                ItemMenuKind::Magic => layer.magic = slot,
-                ItemMenuKind::Favorites => layer.favorites = slot,
+        match layer.loaded {
+            0 => {
+                layer.hud = layer.open(HUD).map(|(menu, texture, origin)| Slot {
+                    item: Hud::new(menu),
+                    texture,
+                    origin,
+                    warned: false,
+                    reloaded: false,
+                })
             }
+            1 => layer.load_message_box(),
+            2 => {
+                layer.dialogue = layer.open(DIALOGUE).map(|(menu, texture, origin)| Slot {
+                    item: DialogueMenu::new(menu),
+                    texture,
+                    origin,
+                    warned: false,
+                    reloaded: false,
+                })
+            }
+            3 => layer.inventory = layer.open_items(INVENTORY, ItemMenuKind::Inventory),
+            4 => layer.container = layer.open_items(CONTAINER, ItemMenuKind::Container),
+            5 => layer.barter = layer.open_items(BARTER, ItemMenuKind::Barter),
+            6 => layer.magic = layer.open_items(MAGIC, ItemMenuKind::Magic),
+            7 => layer.favorites = layer.open_items(FAVORITES, ItemMenuKind::Favorites),
+            8 => {
+                layer.lockpicking = layer.open(LOCKPICKING).map(|(menu, texture, origin)| Slot {
+                    item: LockpickingMenu::new(menu),
+                    texture,
+                    origin,
+                    warned: false,
+                    reloaded: false,
+                })
+            }
+            9 => {
+                layer.book = layer.open(BOOK_BAR).map(|(menu, texture, origin)| Slot {
+                    item: BookMenu::new(menu),
+                    texture,
+                    origin,
+                    warned: false,
+                    reloaded: false,
+                })
+            }
+            10 => {
+                layer.crafting = layer.open(CRAFTING).map(|(menu, texture, origin)| Slot {
+                    item: CraftingMenu::new(menu),
+                    texture,
+                    origin,
+                    warned: false,
+                    reloaded: false,
+                })
+            }
+            11 => {
+                layer.stats = layer.open(STATS).map(|(menu, texture, origin)| Slot {
+                    item: StatsMenu::new(menu),
+                    texture,
+                    origin,
+                    warned: false,
+                    reloaded: false,
+                })
+            }
+            12 => {
+                layer.level_up = layer.open(LEVEL_UP).map(|(menu, texture, origin)| Slot {
+                    item: LevelUpMenu::new(menu),
+                    texture,
+                    origin,
+                    warned: false,
+                    reloaded: false,
+                })
+            }
+            13 => {
+                layer.training = layer.open(TRAINING).map(|(menu, texture, origin)| Slot {
+                    item: TrainingMenu::new(menu),
+                    texture,
+                    origin,
+                    warned: false,
+                    reloaded: false,
+                })
+            }
+            14 => {
+                layer.sleep_wait = layer.open(SLEEP_WAIT).map(|(menu, texture, origin)| Slot {
+                    item: SleepWaitMenu::new(menu),
+                    texture,
+                    origin,
+                    warned: false,
+                    reloaded: false,
+                })
+            }
+            15 => {
+                layer.tween = layer.open(TWEEN).map(|(menu, texture, origin)| Slot {
+                    item: TweenMenu::new(menu),
+                    texture,
+                    origin,
+                    warned: false,
+                    reloaded: false,
+                })
+            }
+            16 => {
+                layer.race_sex = layer.open(RACE_SEX).map(|(menu, texture, origin)| Slot {
+                    item: RaceSexMenu::new(menu),
+                    texture,
+                    origin,
+                    warned: false,
+                    reloaded: false,
+                })
+            }
+            _ => return true,
         }
-        layer.lockpicking = layer.open(LOCKPICKING).map(|(menu, texture, origin)| Slot {
-            item: LockpickingMenu::new(menu),
+        layer.loaded += 1;
+        layer.complete()
+    }
+
+    fn open_items(&self, path: &str, kind: ItemMenuKind) -> Option<Slot<ItemMenu>> {
+        self.open(path).map(|(menu, texture, origin)| Slot {
+            item: ItemMenu::new(menu, kind),
             texture,
             origin,
             warned: false,
             reloaded: false,
-        });
-        layer.book = layer.open(BOOK_BAR).map(|(menu, texture, origin)| Slot {
-            item: BookMenu::new(menu),
-            texture,
-            origin,
-            warned: false,
-            reloaded: false,
-        });
-        layer.crafting = layer.open(CRAFTING).map(|(menu, texture, origin)| Slot {
-            item: CraftingMenu::new(menu),
-            texture,
-            origin,
-            warned: false,
-            reloaded: false,
-        });
-        layer.stats = layer.open(STATS).map(|(menu, texture, origin)| Slot {
-            item: StatsMenu::new(menu),
-            texture,
-            origin,
-            warned: false,
-            reloaded: false,
-        });
-        layer.level_up = layer.open(LEVEL_UP).map(|(menu, texture, origin)| Slot {
-            item: LevelUpMenu::new(menu),
-            texture,
-            origin,
-            warned: false,
-            reloaded: false,
-        });
-        layer.race_sex = layer.open(RACE_SEX).map(|(menu, texture, origin)| Slot {
-            item: RaceSexMenu::new(menu),
-            texture,
-            origin,
-            warned: false,
-            reloaded: false,
-        });
-        layer.training = layer.open(TRAINING).map(|(menu, texture, origin)| Slot {
-            item: TrainingMenu::new(menu),
-            texture,
-            origin,
-            warned: false,
-            reloaded: false,
-        });
-        layer.sleep_wait = layer.open(SLEEP_WAIT).map(|(menu, texture, origin)| Slot {
-            item: SleepWaitMenu::new(menu),
-            texture,
-            origin,
-            warned: false,
-            reloaded: false,
-        });
-        layer.tween = layer.open(TWEEN).map(|(menu, texture, origin)| Slot {
-            item: TweenMenu::new(menu),
-            texture,
-            origin,
-            warned: false,
-            reloaded: false,
-        });
+        })
     }
 
     /// The sleep and wait menu, when it loaded.
@@ -1128,6 +1211,7 @@ impl UiLayer {
             status(JOURNAL, &self.journal),
             status(MAP, &self.map),
             status(MAIN_MENU, &self.main_menu),
+            status(LOADING, &self.loading),
         ]
         .into_iter()
         .flatten()
@@ -1540,6 +1624,9 @@ impl UiLayer {
         if let Some(m) = self.main_menu() {
             m.menu_mut().resize(width, height);
         }
+        if let Some(l) = self.loading() {
+            l.menu_mut().resize(width, height);
+        }
     }
 
     /// Advances the menus by `dt` with the game's `state`.
@@ -1611,6 +1698,9 @@ impl UiLayer {
         if let Some(m) = self.main_menu() {
             m.update(dt);
         }
+        if let Some(l) = self.loading() {
+            l.update(dt);
+        }
         self.check_overruns();
         self.record(t.elapsed());
     }
@@ -1618,6 +1708,17 @@ impl UiLayer {
     /// Draws the menus over `view` (the frame the game just drew).
     pub fn render(&mut self, view: &wgpu::TextureView) {
         let t = Instant::now();
+        // The loading screen is drawn alone.
+        if self.loading_open() {
+            if let Some(l) = self.loading.as_mut() {
+                l.item.menu_mut().render();
+            }
+            self.composite(
+                view,
+                &[self.loading.as_ref().and_then(|s| s.texture.as_ref())],
+            );
+            return;
+        }
         // The lockpicking menu and the book menu stand for the HUD while
         // they are up; the book hides the item menu it was read from.
         // Under the crafting menu the HUD shows only its notifications,
@@ -1731,16 +1832,27 @@ impl UiLayer {
                     Drawn::Message => self.message.as_ref().and_then(|s| s.texture.as_ref()),
                 })
                 .collect();
-            let mut enc = g
-                .device()
-                .create_command_encoder(&wgpu::CommandEncoderDescriptor { label: Some("ui") });
-            c.draw(g.device(), &mut enc, view, &menus);
-            g.queue().submit([enc.finish()]);
+            Self::submit(g, c, view, &menus);
         }
         // Rendering is part of the same frame's UI time.
         if let Some(last) = self.times.back_mut() {
             *last += t.elapsed();
         }
+    }
+
+    fn composite(&self, view: &wgpu::TextureView, menus: &[Option<&UiTexture>]) {
+        if let Some((g, c)) = &self.gpu {
+            let menus: Vec<&UiTexture> = menus.iter().flatten().copied().collect();
+            Self::submit(g, c, view, &menus);
+        }
+    }
+
+    fn submit(g: &UiGpu, c: &UiCompositor, view: &wgpu::TextureView, menus: &[&UiTexture]) {
+        let mut enc = g
+            .device()
+            .create_command_encoder(&wgpu::CommandEncoderDescriptor { label: Some("ui") });
+        c.draw(g.device(), &mut enc, view, menus);
+        g.queue().submit([enc.finish()]);
     }
 
     /// A renderer (and its texture) for one menu.
@@ -1914,6 +2026,9 @@ impl UiLayer {
         let mut tween = self.tween.take();
         self.swap_if_stopped(&mut tween, TWEEN);
         self.tween = tween;
+        let mut loading = self.loading.take();
+        self.swap_if_stopped(&mut loading, LOADING);
+        self.loading = loading;
         let mut main_menu = self.main_menu.take();
         self.swap_if_stopped(&mut main_menu, MAIN_MENU);
         self.main_menu = main_menu;

@@ -7,6 +7,7 @@ use sky_loadorder::GlobalFormId;
 use sky_records::RecordView;
 use sky_records::quest::{
     AliasFillType, AliasKind, LOG_COMPLETE_QUEST, LOG_FAIL_QUEST, QuestData, Qust,
+    TARGET_IGNORES_LOCKS,
 };
 use sky_world::World;
 
@@ -127,6 +128,15 @@ pub struct StageFragmentDef {
     pub fragment: String,
 }
 
+/// A target of objective `objective`: an alias and its conditions.
+#[derive(Debug, Clone, PartialEq)]
+pub struct TargetDef {
+    pub objective: u16,
+    pub alias: u32,
+    pub ignores_locks: bool,
+    pub conditions: Vec<Cond>,
+}
+
 /// Everything the runtime needs from one `QUST`, FormIDs resolved.
 #[derive(Debug, Clone, PartialEq)]
 pub struct QuestDef {
@@ -137,6 +147,8 @@ pub struct QuestDef {
     pub dialogue_conditions: Vec<Cond>,
     pub stages: Vec<StageDef>,
     pub objectives: Vec<u16>,
+    /// The objectives' targets (`QSTA`), in record order.
+    pub targets: Vec<TargetDef>,
     pub aliases: Vec<AliasDef>,
     pub scripts: Vec<ScriptAttach>,
     pub fragments: Vec<StageFragmentDef>,
@@ -268,6 +280,19 @@ impl QuestDef {
                     })
                     .collect(),
                 objectives: q.objectives.iter().map(|o| o.index).collect(),
+                targets: q
+                    .objectives
+                    .iter()
+                    .flat_map(|o| o.targets.iter().map(move |t| (o.index, t)))
+                    .filter_map(|(objective, t)| {
+                        Some(TargetDef {
+                            objective,
+                            alias: u32::try_from(t.alias).ok()?,
+                            ignores_locks: t.flags & TARGET_IGNORES_LOCKS != 0,
+                            conditions: conds(&t.conditions),
+                        })
+                    })
+                    .collect(),
                 aliases,
                 scripts,
                 fragments,
