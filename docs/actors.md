@@ -68,6 +68,12 @@ creatures included: a dog plays `Actors\Canine\DogProject.hkx`, a horse
 AI drives the graph's variables and events, and the renderer blends whatever
 clips the graph plays. Only first person skeletons are not animated.
 
+A clip loads on a worker the first time a mix asks for it. While most of a
+mix's weight is in clips that are not there yet, the actor keeps the pose it
+was last drawn in: the rest clip in its place would put a first person
+weapon out of view at the start of a jump or a run (#290). An actor with no
+earlier pose plays the rest clip.
+
 - The AI sets `Speed`, the sampled speed (`SpeedSampled`; `SampledSpeed` for
   draugr and others, `HorseSpeedSampled` for horses), `Direction` and
   `TurnDelta`, and sends `moveStart`, `moveStop` and the turn events. The
