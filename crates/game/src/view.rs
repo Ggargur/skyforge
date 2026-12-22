@@ -220,6 +220,15 @@ pub fn third_person_camera(
     FlyCamera { position, ..*eye }
 }
 
+/// Where the crosshair's ray starts: on the line through the screen's
+/// centre (from the camera at `camera` along `forward`), level with the
+/// player's `eye`, so that what stands between the camera and the player
+/// is not met and reach is counted from the player. The eye itself in
+/// first person.
+pub fn crosshair_origin(camera: Vec3, eye: Vec3, forward: Vec3) -> Vec3 {
+    camera + forward * (eye - camera).dot(forward).max(0.0)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -264,6 +273,23 @@ mod tests {
             c.position,
             Vec3::new(-(s.min_distance - 55.0), 0.0, PIVOT_HEIGHT + 20.0)
         );
+    }
+
+    #[test]
+    fn the_crosshair_s_ray_starts_level_with_the_player_on_the_camera_s_line() {
+        let s = CameraSettings::default();
+        let f = eye().forward();
+        assert_eq!(
+            crosshair_origin(eye().position, eye().position, f),
+            eye().position
+        );
+        for zoom in [0.0, 1.0] {
+            let c = third_person_camera(&eye(), Vec3::ZERO, &s, zoom, false, &open);
+            let o = crosshair_origin(c.position, eye().position, f);
+            assert_eq!(o.x, eye().position.x, "level with the eye");
+            assert_eq!(o.truncate().y, c.position.y, "on the camera's line");
+            assert_eq!(o.z, c.position.z);
+        }
     }
 
     #[test]

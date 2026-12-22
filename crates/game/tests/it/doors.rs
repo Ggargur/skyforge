@@ -743,8 +743,13 @@ fn a_corpses_prompt_is_to_search_it() {
     let names = sky_game::names::Names::default();
     let at = |h: &ScriptHost| h.prompt_with(Vec3::ZERO, Vec3::X, &s, &Body, &w, &names);
     assert_eq!(at(&h).expect("alive").text, "Talk Hulda");
+    // In combat there is nothing to say to her.
     let rt = h.runtime_mut().expect("runtime");
     let me = rt.player();
+    rt.set_combat_target(gid(fx::INNKEEPER), Some(me));
+    assert_eq!(at(&h), None);
+    let rt = h.runtime_mut().expect("runtime");
+    rt.set_combat_target(gid(fx::INNKEEPER), None);
     rt.set_sneaking(me, true);
     assert_eq!(at(&h).expect("sneaked up on").text, "Pickpocket Hulda");
     assert!(
