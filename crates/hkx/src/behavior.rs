@@ -62,8 +62,9 @@
 //! | `hkbStateMachineEventPropertyArray` | `events` 16 (16 bytes: id 0, payload 8) |
 //!
 //! Member lists are those of HKX2Library (see the crate docs); offsets
-//! follow from the base classes and alignment and were checked on the vanilla behaviors (every pointer member lands on a fixup
-//! to an object of the expected class, every string on a name).
+//! follow from the base classes and alignment and were checked on the
+//! vanilla behaviors (every pointer member lands on a fixup to an object
+//! of the expected class, every string on a name).
 
 use std::collections::HashMap;
 
