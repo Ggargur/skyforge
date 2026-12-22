@@ -8,6 +8,8 @@
 //! and `FrontBar`, which carries the front wheels and the pole). Wheel
 //! centres are the nodes' own, radii come from the wheels' collision and
 //! the pole ends at the furthest point of the shapes under `FrontBar`.
+//! TODO(unverified): how the original's cart lies on the ground; the most
+//! it tilts here is the port's own.
 
 use glam::{Affine3A, Quat, Vec2, Vec3};
 use rapier3d::parry::query::contact;

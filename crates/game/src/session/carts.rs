@@ -7,6 +7,9 @@
 //! have their horses as enable parents, so they go with them); a cart whose cell
 //! unloaded is where it was, and takes its horse again when it loads. A
 //! save holds the tie and the trail, and the cart's placement.
+//!
+//! TODO(unverified): how far above and below the ground is looked for and
+//! how far a cart pushes the player in a frame are the port's own.
 
 use std::collections::HashMap;
 

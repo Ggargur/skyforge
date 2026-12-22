@@ -32,7 +32,7 @@ const STEP: f32 = 4.0;
 /// A horse that moved further than this at once did not walk there.
 pub const JUMP: f32 = 512.0;
 /// A cart this far from where its trail left it was put there by something
-/// else (a script's `MoveTo`).
+/// else (a script's `MoveTo`). TODO(unverified): the port's own.
 const MOVED: f32 = 64.0;
 
 /// The lengths of a cart, game units (from its mesh).
