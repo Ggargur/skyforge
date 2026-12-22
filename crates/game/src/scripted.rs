@@ -80,6 +80,8 @@ pub struct Script {
     pub sit: Option<GlobalFormId>,
     /// `--fast-travel`: to this map marker, once it can be done.
     pub fast_travel: Option<GlobalFormId>,
+    /// `--new-game`: the opening quest, once the scripts are up.
+    pub new_game: bool,
 }
 
 /// A script being played into a [`Session`].
@@ -141,6 +143,9 @@ impl ScriptedInput {
         }
         if let Some(furniture) = s.sit.take() {
             session.sit(furniture);
+        }
+        if std::mem::take(&mut s.new_game) {
+            session.start_opening_when_ready();
         }
         if let Some(marker) = s.fast_travel.take() {
             session.fast_travel_when_ready(marker);

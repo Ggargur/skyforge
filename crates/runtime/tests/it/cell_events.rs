@@ -16,6 +16,9 @@ const PLAIN: u32 = 0xA02;
 const CHILD: u32 = 0xA03;
 const DELETED: u32 = 0xA04;
 const OFF: u32 = 0xA09;
+const AWAY: u32 = 0xA0A;
+const CELL: u32 = 0x900;
+const OTHER_CELL: u32 = 0x901;
 const DISABLED: u32 = 0x800;
 const FLAG_DELETED: u32 = 0x20;
 
@@ -52,6 +55,12 @@ fn plugin() -> Vec<u8> {
     let mut contents = record(b"CELL", 0, 0x900, &sub(b"EDID", &zstr("Cell")));
     contents.extend(group(label, 6, &group(label, 9, &refs)));
     let subblock = group(0i32.to_le_bytes(), 3, &contents);
+    // A second cell, with a reference a script can move to.
+    let away = placed(b"REFR", AWAY, 0, BASE, [0.0; 3], None, None);
+    let mut other = record(b"CELL", 0, OTHER_CELL, &sub(b"EDID", &zstr("Other")));
+    let label = OTHER_CELL.to_le_bytes();
+    other.extend(group(label, 6, &group(label, 9, &away)));
+    let subblock = [subblock, group(1i32.to_le_bytes(), 3, &other)].concat();
     f.extend(group(*b"CELL", 0, &group(0i32.to_le_bytes(), 2, &subblock)));
     f
 }
@@ -80,6 +89,7 @@ fn cell_watch() -> Script {
         )
         .func("", "OnCellAttach", say("cell attach"))
         .func("", "OnCellDetach", say("cell detach"))
+        .func("", "OnCellLoad", say("cell load"))
         .func("", "OnUnload", say("unload"))
         .func("", "OnUpdate", say("update"))
         .func(
@@ -376,4 +386,163 @@ fn onload_needs_the_reference_enabled() {
     call(&mut rt, reference(OFF), "Enable", vec![Value::Bool(false)]);
     assert!(traces(&mut rt).is_empty());
     assert_eq!(summarize_log(&log.entries()).errors, 0, "{}", log.text());
+}
+
+/// `OnCellLoad` is the host's to send, when the reference's whole cell is
+/// in: once per attach, disabled references included.
+#[test]
+fn oncellload_follows_the_load_events_once_per_attach() {
+    let (mut rt, log) = runtime();
+    assert_eq!(rt.reference_cell_loaded(gid(WATCHED)), 0, "not loaded");
+    rt.reference_loaded(gid(WATCHED));
+    assert_eq!(rt.reference_cell_loaded(gid(WATCHED)), 1);
+    assert_eq!(rt.reference_cell_loaded(gid(WATCHED)), 0, "once");
+    rt.run_ops(1_000_000);
+    assert_eq!(
+        traces(&mut rt),
+        ["init", "cell attach", "load 1", "cell load"]
+    );
+    rt.reference_loaded(gid(OFF));
+    assert_eq!(rt.reference_cell_loaded(gid(OFF)), 1);
+    // Detached and attached again: sent again.
+    rt.reference_unloaded(gid(WATCHED));
+    assert_eq!(rt.reference_cell_loaded(gid(WATCHED)), 0);
+    rt.reference_loaded(gid(WATCHED));
+    assert_eq!(rt.reference_cell_loaded(gid(WATCHED)), 1);
+    // A load of a save attaches everything anew, a pending one included.
+    let save = rt.snapshot();
+    rt.restore(&save);
+    assert_eq!(rt.reference_cell_loaded(gid(WATCHED)), 0);
+    rt.reference_loaded(gid(WATCHED));
+    assert_eq!(rt.reference_cell_loaded(gid(WATCHED)), 1);
+    assert_eq!(summarize_log(&log.entries()).errors, 0, "{}", log.text());
+}
+
+#[test]
+fn is3dloaded_is_true_for_an_enabled_reference_of_a_shown_cell() {
+    let (mut rt, _log) = runtime();
+    let is = |rt: &mut Runtime, r| {
+        let v = call(rt, reference(r), "Is3DLoaded", vec![]);
+        matches!(v, Value::Bool(true))
+    };
+    assert!(!is(&mut rt, WATCHED));
+    rt.reference_loaded(gid(WATCHED));
+    rt.reference_loaded(gid(OFF));
+    assert!(is(&mut rt, WATCHED));
+    assert!(!is(&mut rt, OFF), "disabled");
+    call(&mut rt, reference(OFF), "Enable", vec![Value::Bool(false)]);
+    assert!(is(&mut rt, OFF));
+    rt.reference_unloaded(gid(WATCHED));
+    assert!(!is(&mut rt, WATCHED));
+    let player = rt.player();
+    let me = ObjRef::new(form_handle(player), "ObjectReference");
+    let v = call(&mut rt, me, "Is3DLoaded", vec![]);
+    assert!(matches!(v, Value::Bool(true)));
+}
+
+/// A script moving the player is a trip for the host to make.
+#[test]
+fn moveto_on_the_player_queues_a_teleport_to_the_target() {
+    let (mut rt, _log) = runtime();
+    let me = ObjRef::new(form_handle(rt.player()), "ObjectReference");
+    let args = |to| {
+        vec![
+            Value::Object(reference(to)),
+            Value::Float(0.0),
+            Value::Float(0.0),
+            Value::Float(10.0),
+            Value::Bool(true),
+        ]
+    };
+    call(&mut rt, reference(PLAIN), "MoveTo", args(WATCHED));
+    assert_eq!(rt.take_player_teleport(), None, "not the player");
+    call(&mut rt, me, "MoveTo", args(WATCHED));
+    // A save before the host takes it keeps the trip.
+    let save = rt.snapshot();
+    rt.restore(&save);
+    let t = rt.take_player_teleport().expect("a trip");
+    assert_eq!(t.destination, gid(CELL));
+    assert_eq!(t.position, [1.0, 2.0, 13.0]);
+    assert_eq!(rt.take_player_teleport(), None);
+}
+
+/// A reference a script moved is where it was moved to: its 3D is there
+/// while that cell is shown, not while the one it came from is.
+#[test]
+fn is3dloaded_follows_a_moved_reference() {
+    let (mut rt, _log) = runtime();
+    let is = |rt: &mut Runtime| {
+        let v = call(rt, reference(WATCHED), "Is3DLoaded", vec![]);
+        matches!(v, Value::Bool(true))
+    };
+    rt.cell_shown(gid(CELL));
+    rt.reference_loaded(gid(WATCHED));
+    let to = vec![
+        Value::Object(reference(AWAY)),
+        Value::Float(0.0),
+        Value::Float(0.0),
+        Value::Float(0.0),
+        Value::Bool(true),
+    ];
+    call(&mut rt, reference(WATCHED), "MoveTo", to);
+    assert!(!is(&mut rt), "moved to a cell that is not shown");
+    rt.cell_shown(gid(OTHER_CELL));
+    assert!(is(&mut rt));
+    rt.cell_hidden(gid(OTHER_CELL), &[]);
+    assert!(!is(&mut rt));
+}
+
+/// The target's own cell may be behind it: the trip goes to the cell it
+/// stands in now.
+#[test]
+fn moveto_on_the_player_follows_a_target_that_was_moved() {
+    let (mut rt, _log) = runtime();
+    let to = |r| {
+        let mut args = vec![Value::Object(r)];
+        args.extend([Value::Float(0.0), Value::Float(0.0), Value::Float(0.0)]);
+        args.push(Value::Bool(true));
+        args
+    };
+    let me = ObjRef::new(form_handle(rt.player()), "ObjectReference");
+    call(&mut rt, reference(WATCHED), "MoveTo", to(reference(AWAY)));
+    call(&mut rt, me.clone(), "MoveTo", to(reference(WATCHED)));
+    let t = rt.take_player_teleport().expect("a trip");
+    assert_eq!(t.destination, gid(OTHER_CELL));
+    // To the player itself: the cell the host says it is in.
+    rt.set_player_cell(Some(gid(CELL)));
+    call(&mut rt, me.clone(), "MoveTo", to(me));
+    let t = rt.take_player_teleport().expect("a trip");
+    assert_eq!(t.destination, gid(CELL));
+}
+
+/// A marker left where the player stands (`PlaceAtMe`, `MoveTo`) is in the
+/// cell the host says the player is in: a later trip to it goes there.
+#[test]
+fn moveto_on_the_player_goes_back_to_a_marker_left_at_it() {
+    let (mut rt, _log) = runtime();
+    let to = |r| {
+        let mut args = vec![Value::Object(r)];
+        args.extend([Value::Float(0.0), Value::Float(0.0), Value::Float(0.0)]);
+        args.push(Value::Bool(true));
+        args
+    };
+    let me = ObjRef::new(form_handle(rt.player()), "ObjectReference");
+    rt.set_player_cell(Some(gid(OTHER_CELL)));
+    let args = vec![
+        Value::Object(ObjRef::new(form_handle(gid(BASE)), "Form")),
+        Value::Int(1),
+        Value::Bool(false),
+        Value::Bool(false),
+    ];
+    let Value::Object(placed) = call(&mut rt, me.clone(), "PlaceAtMe", args) else {
+        panic!("nothing placed");
+    };
+    call(&mut rt, reference(WATCHED), "MoveTo", to(me.clone()));
+    // The player walks through a door.
+    rt.set_player_cell(Some(gid(CELL)));
+    for marker in [placed, reference(WATCHED)] {
+        call(&mut rt, me.clone(), "MoveTo", to(marker));
+        let t = rt.take_player_teleport().expect("a trip");
+        assert_eq!(t.destination, gid(OTHER_CELL));
+    }
 }

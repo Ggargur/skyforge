@@ -348,6 +348,7 @@ impl Runtime {
         }
         {
             let mut st = lock(&self.shared);
+            st.cell_load_due.insert(id);
             st.paused.remove(&form_handle(id));
             // An actor loaded near the player is who it is from now on,
             // and its zone is entered (see [`sky_world::leveling`]).
@@ -363,6 +364,16 @@ impl Runtime {
             newly_attached,
             handlers,
         }
+    }
+
+    /// Every reference of `id`'s cell is in: send `OnCellLoad` to its
+    /// scripts and aliases. Once per [`Runtime::reference_loaded`];
+    /// returns the handlers queued.
+    pub fn reference_cell_loaded(&mut self, id: GlobalFormId) -> usize {
+        if !lock(&self.shared).cell_load_due.remove(&id) {
+            return 0;
+        }
+        self.send_events(id, &["OnCellLoad"])
     }
 
     /// The host is about to show actor `id` with the body its cell was
@@ -387,6 +398,7 @@ impl Runtime {
         if !lock(&self.shared).loaded_refs.remove(&id) {
             return 0;
         }
+        lock(&self.shared).cell_load_due.remove(&id);
         let mut handlers = self.send_events(id, &["OnCellDetach"]);
         if lock(&self.shared).three_d.remove(&id) {
             handlers += self.send_events(id, &["OnUnload"]);
@@ -465,8 +477,16 @@ impl Runtime {
         Activated { handlers, action }
     }
 
-    /// The next teleport a script's `Activate` on a load door gave the
-    /// player (the activate key returns its own from [`Runtime::activate`]).
+    fn queue_teleport(&mut self, t: Teleport) {
+        if self.teleports.len() >= MAX_QUEUED_TELEPORTS {
+            self.teleports.pop_front();
+        }
+        self.teleports.push_back(t);
+    }
+
+    /// The next trip a script gave the player: its `Activate` on a load
+    /// door (the activate key returns its own from [`Runtime::activate`])
+    /// or its `MoveTo` on the player.
     pub fn take_player_teleport(&mut self) -> Option<Teleport> {
         self.teleports.pop_front()
     }
@@ -626,6 +646,7 @@ impl Runtime {
             };
             match cmd {
                 Command::QuestStarted { quest, reset } => self.quest_started(quest, reset),
+                Command::PlayerMoved(t) => self.queue_teleport(t),
                 Command::Died { actor, killer } => {
                     let arg = self.activator_value(killer);
                     self.send_event(actor, "OnDying", vec![arg.clone()]);
@@ -682,10 +703,7 @@ impl Runtime {
                     self.open_close_events(target, action, arg);
                     if let DefaultAction::Teleport(t) = action {
                         if activator.is_some_and(|a| a == self.player()) {
-                            if self.teleports.len() >= MAX_QUEUED_TELEPORTS {
-                                self.teleports.pop_front();
-                            }
-                            self.teleports.push_back(t);
+                            self.queue_teleport(t);
                         } else {
                             self.vm.host_warning(format!(
                                 "Activate of load door {:08X} by {}: moving actors other \
@@ -1095,9 +1113,17 @@ impl Runtime {
     }
 
     /// The cell the player is in, told by the host every frame
-    /// (`GetCurrentLocation` of the player).
+    /// (`GetCurrentLocation` and `GetParentCell` of the player, and the
+    /// cell of what is dropped by, placed at or moved to it).
     pub fn set_player_cell(&mut self, cell: Option<GlobalFormId>) {
-        lock(&self.shared).player_cell = cell;
+        let mut st = lock(&self.shared);
+        st.player_cell = cell;
+        let player = st.player;
+        if cell.is_some()
+            && let Some(r) = st.reference(player)
+        {
+            r.cell = cell;
+        }
     }
 
     /// Sets a global variable (the host keeps `GameHour` and friends up to

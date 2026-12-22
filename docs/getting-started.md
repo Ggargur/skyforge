@@ -46,6 +46,7 @@ Add one of these to choose what to load:
 |---|---|
 | An exterior | `--worldspace Tamriel --at 4 -3` |
 | An interior | `--cell WhiterunBanneredMare` |
+| The opening of a new game | `--new-game` (no cell or worldspace) |
 | One mesh | `--mesh meshes/clutter/barrel01.nif` (repeatable) |
 | A list of placed meshes | `--instances placed.txt` (one `model-path m0..m15` per line, column-major) |
 
@@ -132,6 +133,7 @@ is read: put the lines in it.
 | Flag | Meaning |
 |---|---|
 | `--data <DIR>` | Skyrim `Data` directory (required). Every `Skyrim - *.bsa` in it is mounted |
+| `--new-game` | Start the opening quest (`MQ101`) and go where its script puts the player. Not with `--cell` or `--worldspace` |
 | `--cell <EditorID>` | Interior cell to load |
 | `--worldspace <EditorID>` | Exterior worldspace to stream |
 | `--at <X> <Y>` | Start cell for `--worldspace` |

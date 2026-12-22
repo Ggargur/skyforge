@@ -497,6 +497,8 @@ impl Runtime {
             // Only while a time skip runs; a save has the timers due.
             game_updates_held: _,
             player_cell: _,
+            cell_load_due: _,
+            shown_cells: _,
             // Rebuilt from the aliases.
             alias_table: _,
         } = &mut *guard;
@@ -625,6 +627,7 @@ impl Runtime {
                 | Command::EnteredBleedout { .. }
                 | Command::CombatState { .. }
                 | Command::MagicApplied { .. }
+                | Command::PlayerMoved(_)
                 | Command::LockChanged { .. } => None,
             })
             .collect();
@@ -1123,6 +1126,8 @@ impl Runtime {
         st.magic.ended.extend(gone.into_iter().map(|id| (id, now)));
 
         st.loaded_refs.clear();
+        st.cell_load_due.clear();
+        st.shown_cells.clear();
         st.three_d.clear();
         st.flipped.clear();
         st.paused = snap.paused.iter().copied().collect();

@@ -30,6 +30,10 @@ pass, and are counted by name.
 
 **Properties.** A `VMAD` value for a function-backed property runs its setter.
 
+`--new-game` also starts the opening quest, `MQ101`, whose script moves the
+player to where it begins. So far it runs to stage 15: the riders are not
+there and nothing moves ([#288](https://github.com/Ggargur/skyforge/issues/288)).
+
 ## Natives
 
 Bound natives cover quests, stages, objectives, aliases, references, locks and
@@ -104,8 +108,14 @@ cell loads:
 
 - `OnInit` once, then `OnCellAttach` and `OnLoad`. `OnLoad` is sent only to
   enabled references, since it means the 3D is there.
+- `OnCellLoad` to each reference and the aliases holding it once the whole
+  cell is in.
 - `OnCellDetach` and `OnUnload` when the cell unloads. State and update
   registrations are kept for the next load.
+
+`Is3DLoaded` is true for an enabled reference of a shown cell, and for the
+player. A script's `MoveTo` on the player takes the player there, loading the
+place if it is another one.
 
 **Effects on the scene.** What scripts enable, disable or move shows on the
 next frame, enable parents and lights included.

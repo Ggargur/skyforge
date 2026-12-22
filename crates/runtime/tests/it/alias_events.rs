@@ -92,6 +92,7 @@ fn watcher(name: &str, parent: &str, label: &str) -> Script {
         says("OnActivate", &obj, &format!("alias {label} activated")),
         says("OnUpdate", &[], &format!("alias {label} update")),
         says("OnPing", &[], &format!("alias {label} ping")),
+        says("OnCellLoad", &[], &format!("alias {label} cell load")),
     ] {
         s = s.func("", &n, f);
     }
@@ -225,6 +226,15 @@ fn other_events_sent_to_a_form_are_forwarded_too() {
     assert_eq!(traces(&mut rt), ["location alias ping"]);
     // A form nobody holds or scripts reaches nothing.
     assert_eq!(rt.send_event(gid(BASE), "OnPing", vec![]), 0);
+}
+
+#[test]
+fn oncellload_reaches_the_aliases_holding_the_reference() {
+    let (mut rt, _log) = runtime();
+    rt.reference_loaded(gid(PLAIN));
+    assert_eq!(rt.reference_cell_loaded(gid(PLAIN)), 1);
+    rt.run_ops(100_000);
+    assert_eq!(traces(&mut rt), ["alias C cell load"]);
 }
 
 #[test]
