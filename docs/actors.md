@@ -106,6 +106,13 @@ earlier pose plays the rest clip.
   for the marker and the furniture's keywords (see
   [AI](ai.md#furniture)). The enter, loop and exit clips chain through the
   graph's own triggers.
+- A walking actor that gets to a marker whose enter event its graph cannot
+  take from the walk is sent `moveStop` and stands on it: a seated or lying
+  actor is told nothing more, so its walk would go on at a speed of 0. The
+  carriage horse's cart is such a marker: its package sits it there, and the
+  horse's graph has no chair events (issue #346). What the game plays on
+  that marker is TODO(unverified); here the horse stands in its graph's
+  standing idles.
 - An actor that is already on its marker (it was placed there, or the
   marker is taken on its first frame) is sent the marker's `...EnterInstant`
   event. It is seated at once, without the enter clip. The vanilla human

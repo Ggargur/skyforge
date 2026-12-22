@@ -760,3 +760,197 @@ fn the_carriage_driver_sits_on_his_bench() {
         eprintln!("{}", path.display());
     }
 }
+
+/// Where the load door of the interior `cell` lets out into `space`.
+fn outside_of(world: &World<'_>, data: &Path, cell: &str, space: &str) -> Vec3 {
+    let setup = sky_game::setup::load_cell(data, None, None, cell).expect("load");
+    let ws = world.worldspace_id(space).expect("worldspace");
+    let link = setup
+        .refs
+        .iter()
+        .filter_map(|r| r.teleport)
+        .find(|l| {
+            matches!(
+                doors::destination(world, l.door, l.position),
+                Some(Destination::Exterior { world, .. }) if world == ws
+            )
+        })
+        .unwrap_or_else(|| panic!("no door from {cell} to {space}"));
+    Vec3::from(link.position)
+}
+
+/// The Whiterun stables' carriage.
+fn stables_cart(world: &World<'_>) -> Vec3 {
+    let ws = world.worldspace_id("Tamriel").expect("Tamriel");
+    let ext = world.exterior(ws, 4, -4).expect("cell").expect("(4, -4)");
+    let cart = ext
+        .scene
+        .instances
+        .iter()
+        .find(|i| i.model.to_ascii_lowercase().contains("cartfurndriver01"))
+        .expect("the stables' cart");
+    Vec3::from(cart.transform.position)
+}
+
+/// How much of the pose of `who` is walking or running clips.
+fn walking_weight<S>(town: &Town<S>, who: GlobalFormId) -> f32 {
+    let Some(anim) = town.ai.driver.animator(who) else {
+        return 0.0;
+    };
+    let gait = |path: String| {
+        let file = path.rsplit(['/', '\\']).next().unwrap_or_default();
+        let file = file.to_ascii_lowercase();
+        ["walk", "run", "sprint", "trot"]
+            .iter()
+            .any(|g| file.contains(g))
+    };
+    anim.clips()
+        .iter()
+        .filter(|c| anim.project().animation_path(c.animation).is_some_and(gait))
+        .map(|c| c.weight)
+        .sum()
+}
+
+impl<S: SceneSink> Town<S> {
+    /// Frames until the AI's graphs are loaded and its actors have set
+    /// off (frames here run faster than the workers load).
+    fn warm_up(&mut self) {
+        for _ in 0..(30.0 / DT) as usize {
+            self.frame(true);
+            std::thread::sleep(Duration::from_millis(2));
+        }
+    }
+
+    /// Runs a minute; the actors whose pose was a walk or a run for five
+    /// seconds in which they got nowhere.
+    fn walkers_on_the_spot(&mut self) -> BTreeMap<GlobalFormId, String> {
+        let window = (5.0 / DT) as usize;
+        // Where each began to walk on the spot, and for how many frames.
+        let mut since: BTreeMap<GlobalFormId, (Vec3, usize)> = BTreeMap::new();
+        let mut found = BTreeMap::new();
+        for _ in 0..(60.0 / DT) as usize {
+            self.frame(true);
+            let actors: Vec<(GlobalFormId, Vec3)> = self
+                .ai
+                .driver
+                .ai
+                .actors()
+                .iter()
+                .map(|a| (a.reference, a.feet()))
+                .collect();
+            for (who, feet) in actors {
+                if walking_weight(self, who) < 0.5 {
+                    since.remove(&who);
+                    continue;
+                }
+                let (from, frames) = since.entry(who).or_insert((feet, 0));
+                if from.distance(feet) > 16.0 {
+                    (*from, *frames) = (feet, 0);
+                }
+                *frames += 1;
+                if *frames == window {
+                    let a = self.ai.driver.ai.actor(who).expect("actor");
+                    let states = self.ai.driver.animator(who).map(|x| x.states());
+                    found.insert(
+                        who,
+                        format!(
+                            "{} at {feet:.0?}, {:?}, drive {:.1}, held {}, walked {:.0}, corner {:?}, {states:?}",
+                            edid(&self.world, who),
+                            a.activity(),
+                            a.drive_speed(),
+                            self.ai.driver.ai.is_held(who),
+                            a.stats.walked,
+                            a.next_corner()
+                        ),
+                    );
+                }
+            }
+        }
+        found
+    }
+}
+
+/// Issue #346: the Whiterun stables' carriage horse, sat on its cart's
+/// marker by its package, stands there; it does not walk on the spot.
+#[test]
+#[ignore = "needs SKYRIM_DATA"]
+fn the_carriage_horse_stands_in_its_harness() {
+    let Some(mut town) = Town::in_space(
+        |_| RecordingScene::default(),
+        "Tamriel",
+        |world, _| stables_cart(world),
+    ) else {
+        return;
+    };
+    town.settle();
+    town.read_ai();
+    town.warm_up();
+    let horse = town
+        .ai
+        .driver
+        .ai
+        .actors()
+        .iter()
+        .map(|a| a.reference)
+        .find(|&r| edid(&town.world, r) == "WhiterunCarriageHorse")
+        .expect("the carriage horse");
+    let actor = |t: &Town<RecordingScene>| {
+        let a = t.ai.driver.ai.actor(horse).expect("horse");
+        (a.feet(), a.using())
+    };
+    let (at, seat) = actor(&town);
+    assert!(seat.is_some(), "not on its cart's marker");
+    for _ in 0..(60.0 / DT) as usize {
+        town.frame(true);
+        assert_eq!(actor(&town), (at, seat));
+        let states = town.ai.driver.animator(horse).expect("animator").states();
+        assert!(
+            walking_weight(&town, horse) < 0.01 && states.iter().any(|s| s == "StandingState"),
+            "{states:?}"
+        );
+    }
+}
+
+/// Issue #346: nobody around the stables, in Whiterun, Riverwood or
+/// Windhelm is animated as walking while getting nowhere.
+#[test]
+#[ignore = "needs SKYRIM_DATA"]
+fn nobody_walks_on_the_spot() {
+    let Some(data) = data_dir() else {
+        return;
+    };
+    for (cell, space) in [
+        (None, "Tamriel"),
+        (Some("WhiterunBanneredMare"), "WhiterunWorld"),
+        (Some("RiverwoodSleepingGiantInn"), "Tamriel"),
+        (Some("WindhelmCandlehearthHall"), "WindhelmWorld"),
+    ] {
+        let Some(mut town) = Town::in_space(
+            |_| RecordingScene::default(),
+            space,
+            |world, _| match cell {
+                Some(cell) => outside_of(world, &data, cell, space),
+                None => stables_cart(world),
+            },
+        ) else {
+            return;
+        };
+        town.settle();
+        town.read_ai();
+        town.warm_up();
+        let found = town.walkers_on_the_spot();
+        let actors = town.ai.driver.ai.actors();
+        let animated = actors
+            .iter()
+            .filter(|a| town.ai.driver.animator(a.reference).is_some())
+            .count();
+        let cell = cell.unwrap_or("the stables");
+        eprintln!(
+            "outside {cell}: {} actors ({animated} animated), {} walking on the spot: {found:#?}",
+            actors.len(),
+            found.len()
+        );
+        assert!(animated > 0, "outside {cell}: no graph loaded");
+        assert!(found.is_empty(), "outside {cell}: {found:#?}");
+    }
+}

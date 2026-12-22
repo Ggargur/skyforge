@@ -22,6 +22,15 @@
 //! `iXPRewardDiscoverMapMarker` among them, include computer hacking, so
 //! they are taken to be left over from another game.
 //!
+//! # Fast travel from scripts
+//!
+//! - `Game.EnableFastTravel(abEnable = true)` turns the player's fast
+//!   travel off or on, saved; `IsFastTravelEnabled` and
+//!   `IsFastTravelControlsEnabled` read it (the vanilla `Game` script).
+//! - `Game.FastTravel(akDestination)` asks the host to take the player
+//!   there ([`crate::Runtime::take_fast_travel`]); it returns at once.
+//!   The host answers with [`crate::Runtime::send_fast_travel_end`].
+//!
 //! TODO(unverified): that a travel flag given by a script counts no
 //! discovery, and that `GetMapMarkerVisible` is 0 for a marker that
 //! allows travel but is not on the map.
@@ -32,7 +41,7 @@ use sky_loadorder::GlobalFormId;
 use sky_papyrus::{NativeCall, Value};
 use sky_records::world::{MAP_MARKER_CAN_TRAVEL, MAP_MARKER_VISIBLE, MapMarkerData, map_marker};
 
-use crate::natives::{boolean, lock, this_ref};
+use crate::natives::{boolean, form_arg, lock, this_ref};
 use crate::state::State;
 
 /// The statistic a discovery adds to.
@@ -47,6 +56,8 @@ const KEPT: u8 = MAP_MARKER_VISIBLE | MAP_MARKER_CAN_TRAVEL;
 pub struct MarkerSnapshot {
     /// `(marker, FNAM bits)`, sorted by marker.
     pub entries: Vec<(GlobalFormId, u8)>,
+    /// A script turned fast travel off (`Game.EnableFastTravel(false)`).
+    pub travel_off: bool,
 }
 
 impl MarkerSnapshot {
@@ -71,17 +82,24 @@ impl MarkerSnapshot {
 pub(crate) struct MarkerData {
     /// Markers whose flags differ from their record's.
     changed: BTreeMap<GlobalFormId, u8>,
+    travel_off: bool,
+    /// The destination of the last `Game.FastTravel` the host has not
+    /// taken. Not saved: the host takes it in the same frame.
+    requested: Option<GlobalFormId>,
 }
 
 impl MarkerData {
     pub(crate) fn snapshot(&self) -> MarkerSnapshot {
         MarkerSnapshot {
             entries: self.changed.iter().map(|(&id, &f)| (id, f)).collect(),
+            travel_off: self.travel_off,
         }
     }
 
     pub(crate) fn restore(&mut self, s: &MarkerSnapshot) {
         self.changed = s.entries.iter().copied().collect();
+        self.travel_off = s.travel_off;
+        self.requested = None;
     }
 
     fn flags(&self, id: GlobalFormId, record: u8) -> u8 {
@@ -195,6 +213,20 @@ fn can_travel(st: &mut State, c: &NativeCall<'_>) -> Res {
     Ok(Value::Bool(f & MAP_MARKER_CAN_TRAVEL != 0))
 }
 
+fn set_fast_travel(st: &mut State, c: &NativeCall<'_>) -> Res {
+    st.markers.travel_off = !boolean(c, 0, true);
+    Ok(Value::None)
+}
+
+fn fast_travel_enabled(st: &mut State, _: &NativeCall<'_>) -> Res {
+    Ok(Value::Bool(!st.markers.travel_off))
+}
+
+fn fast_travel(st: &mut State, c: &NativeCall<'_>) -> Res {
+    st.markers.requested = Some(form_arg(c, 0).ok_or("FastTravel needs a destination")?);
+    Ok(Value::None)
+}
+
 /// The natives of this module, for [`crate::natives`].
 pub(crate) fn native(class: &str, name: &str) -> Option<fn(&mut State, &NativeCall<'_>) -> Res> {
     Some(match (class, name) {
@@ -202,11 +234,41 @@ pub(crate) fn native(class: &str, name: &str) -> Option<fn(&mut State, &NativeCa
         ("ObjectReference", "EnableFastTravel") => enable_fast_travel,
         ("ObjectReference", "IsMapMarkerVisible") => is_visible,
         ("ObjectReference", "CanFastTravelToMarker") => can_travel,
+        ("Game", "EnableFastTravel") => set_fast_travel,
+        ("Game", "IsFastTravelEnabled" | "IsFastTravelControlsEnabled") => fast_travel_enabled,
+        ("Game", "FastTravel") => fast_travel,
         _ => return None,
     })
 }
 
 impl crate::Runtime {
+    /// The flags now of the map marker `id`; None when it is no marker or
+    /// is disabled.
+    pub fn map_marker(&self, id: GlobalFormId) -> Option<u8> {
+        let mut st = lock(&self.shared);
+        if st.is_disabled(id) {
+            return None;
+        }
+        st.marker_flags(id)
+    }
+
+    /// Whether no script turned fast travel off.
+    pub fn fast_travel_enabled(&self) -> bool {
+        !lock(&self.shared).markers.travel_off
+    }
+
+    /// Where `Game.FastTravel` asked to go since the last call.
+    pub fn take_fast_travel(&mut self) -> Option<GlobalFormId> {
+        lock(&self.shared).markers.requested.take()
+    }
+
+    /// `OnPlayerFastTravelEnd(hours)` to the player's scripts and the
+    /// aliases that hold it.
+    pub fn send_fast_travel_end(&mut self, hours: f32) -> usize {
+        let me = self.player();
+        self.send_event(me, "OnPlayerFastTravelEnd", vec![Value::Float(hours)])
+    }
+
     /// The flags of the marker `id` now, `record` being its record's.
     pub fn map_marker_flags(&self, id: GlobalFormId, record: u8) -> u8 {
         lock(&self.shared).markers.flags(id, record)

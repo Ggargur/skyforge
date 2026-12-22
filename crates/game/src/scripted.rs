@@ -78,6 +78,8 @@ pub struct Script {
     /// `--sit`: the player takes a marker of this furniture reference
     /// (0: the nearest chair).
     pub sit: Option<GlobalFormId>,
+    /// `--fast-travel`: to this map marker, once it can be done.
+    pub fast_travel: Option<GlobalFormId>,
 }
 
 /// A script being played into a [`Session`].
@@ -139,6 +141,9 @@ impl ScriptedInput {
         }
         if let Some(furniture) = s.sit.take() {
             session.sit(furniture);
+        }
+        if let Some(marker) = s.fast_travel.take() {
+            session.fast_travel_when_ready(marker);
         }
         // The rest needs the menus, the scripts or both.
         let menus = session.has_menus();

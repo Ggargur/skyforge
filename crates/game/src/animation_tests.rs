@@ -713,6 +713,27 @@ fn owed_gait_events_run_out_while_posed() {
     assert!(a.gait.is_empty(), "{:?}", a.gait);
 }
 
+/// Issue #346: the horse's graph has no chair events. A walking actor
+/// that gets to such a marker stands: posed, it is told nothing more, and
+/// its walk would go on at a speed of 0.
+#[test]
+fn a_walking_actor_stands_on_a_marker_its_graph_cannot_take() {
+    let mut a = Animator::new(project(), 0.0);
+    let mut feet = Vec3::ZERO;
+    walk(&mut a, &mut feet, Vec3::X * 8.0, 80.0, 5);
+    assert_eq!(top(&a), WALK);
+    a.set_pose_events(Some(PoseEvents {
+        enter: "NoSuchEnter".to_owned(),
+        exit: "NoSuchExit".to_owned(),
+        instant: None,
+    }));
+    let seat = Some((MarkerUse::Sit, Side::Left, false));
+    for _ in 0..5 {
+        a.update(feet, 0.0, 0.0, seat, DT);
+    }
+    assert_eq!(top(&a), IDLE, "{:?}", a.states());
+}
+
 /// The creatures' sampled speed variables get the speed too.
 #[test]
 fn every_speed_variable_gets_the_speed() {
