@@ -448,10 +448,10 @@ impl PlayerGraph {
         for c in changes(&self.stance, &now) {
             self.apply(c);
         }
-        if f.pose.is_none() {
-            for c in held(&self.stance, &now) {
-                self.apply(c);
-            }
+        if f.pose.is_none()
+            && let Some(c) = held(&self.stance, &now)
+        {
+            self.apply(c);
         }
         self.stance = now;
         if landed {
