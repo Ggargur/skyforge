@@ -336,7 +336,8 @@ impl<A: AudioOut> Session<A> {
     pub(super) fn view_camera(&self) -> FlyCamera {
         if let Some(camera) = self.race_menu_camera() {
             camera
-        } else if (self.view.third_person || self.furniture.busy()) && self.rig.mode() == Mode::Walk {
+        } else if (self.view.third_person || self.furniture.busy()) && self.rig.mode() == Mode::Walk
+        {
             let rig = &self.rig;
             let wall = |from: Vec3, dir: Vec3, max: f32| rig.world.camera_ray(from, dir, max);
             crate::view::third_person_camera(

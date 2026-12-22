@@ -6,8 +6,8 @@ use sky_esp::testutil::{group, record, sub, tes4, zstr};
 use sky_loadorder::GlobalFormId;
 use sky_papyrus::testutil::{Func, Script};
 use sky_papyrus::{MemoryLog, MemorySource, ObjRef, Value};
-use sky_runtime::{Runtime, form_handle};
 use sky_runtime::character::{Look, MAX_NAME};
+use sky_runtime::{Runtime, form_handle};
 
 const PLAYER: u32 = 0x7;
 const NORD: u32 = 0x100;
@@ -164,5 +164,8 @@ fn scripts_ask_for_the_menu_and_read_the_choice() {
             other => panic!("{other:?}"),
         }
     }
-    assert!(matches!(call(&mut rt, base, "GetSex", vec![]), Value::Int(1)));
+    assert!(matches!(
+        call(&mut rt, base, "GetSex", vec![]),
+        Value::Int(1)
+    ));
 }

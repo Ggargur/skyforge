@@ -58,7 +58,6 @@ pub mod training_menu;
 pub mod translations;
 pub mod tween_menu;
 
-pub use race_sex_menu::{RaceEntry, RaceSexEvent, RaceSexInfo, RaceSexMenu};
 pub use assets::UiAssets;
 pub use book_menu::{BookClick, BookEvent, BookMenu, BookPages};
 pub use crafting_menu::{
@@ -90,6 +89,7 @@ pub use lockpicking_menu::{LockInfo, LockpickingEvent, LockpickingMenu};
 pub use main_menu::{MainMenu, MainMenuEvent};
 pub use map_menu::{MapEvent, MapIcon, MapInput, MapMenu, MapSpot, PLAYER_ICON};
 pub use message_box::{MessageAnswer, MessageBox, MessageRequest};
+pub use race_sex_menu::{RaceEntry, RaceSexEvent, RaceSexInfo, RaceSexMenu};
 pub use sleep_wait_menu::{SleepWaitEvent, SleepWaitMenu};
 pub use stats_menu::{StatsEvent, StatsMenu, StatsPerk, StatsPlayer, StatsSkill};
 pub use training_menu::{TrainingEvent, TrainingInfo, TrainingMenu};
