@@ -1,8 +1,8 @@
 # Clean-room policy
 
 Skyforge is a reimplementation, not a decompilation. This is what keeps the
-project legal, and it is the project's one hard rule. It has a single exception, for the layout of
-the animation files, described below.
+project legal, and it is the project's one hard rule. It has a single exception,
+for the layout of the animation files, described below.
 
 ## The rule
 
@@ -60,12 +60,11 @@ ActionScript of the `.swf` files, with these conditions:
 ## The animation files
 
 Skeletons, animations and behavior graphs are Havok packfiles (`.hkx`), and a
-packfile is the memory layout of Havok's classes written to disk. We know of no
-description of the file format with another origin than the engine: the member
-lists `sky-hkx` uses come from
-[HKX2Library](https://github.com/ret2end/HKX2Library) (MIT), whose README says
-they were generated from classes that an SKSE plugin dumped from the running
-game. The maintainer allows this one source, with these conditions:
+packfile is the memory layout of Havok's classes written to disk, so describing
+the file is describing the classes. The member lists `sky-hkx` uses come from
+[HKX2Library](https://github.com/ret2end/HKX2Library) (MIT). Its README says
+they were generated from Skyrim's classes, dumped by an SKSE plugin. The
+maintainer allows this one source, with these conditions:
 
 - It is for the `.hkx` file format only: class and member names, types, offsets
   and enum values that are needed to read the files. It is no source for what

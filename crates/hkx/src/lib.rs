@@ -44,8 +44,8 @@
 //!   the 2010 packfile (github.com/ret2end/HKX2Library);
 //! * class member lists of the Havok 2010.2 animation classes from
 //!   HKX2Library (`HKX2/Autogen`), whose README says they were generated
-//!   from classes an SKSE plugin dumped from the running game; hkxpack
-//!   ships no class descriptions (the offsets here are derived from the
+//!   from Skyrim's classes, dumped by an SKSE plugin; hkxpack ships no
+//!   class descriptions (the offsets here are derived from the
 //!   lists and the alignment rules, see [`classes`]);
 //! * the behavior classes' members from HKX2Library too, and the
 //!   events, variables and animation data the community's behavior tools
