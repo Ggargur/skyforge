@@ -11,7 +11,7 @@ use crate::actors::MAX_ENTRIES;
 use crate::state::State;
 
 /// An event a script registered for. The sleep events are sent
-/// ([`crate::time_skip`]); nothing sends the tracked stats one yet.
+/// (`time_skip`); nothing sends the tracked stats one yet.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum EventKind {
     /// `RegisterForSleep`.

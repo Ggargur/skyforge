@@ -290,7 +290,7 @@ pub(crate) struct State {
     pub(crate) keywords: HashMap<GlobalFormId, Vec<GlobalFormId>>,
     pub(crate) timers: Vec<Timer>,
     /// Time passes at once: game-time registrations wait
-    /// ([`crate::time_skip`]).
+    /// (`time_skip`).
     pub(crate) game_updates_held: bool,
     /// The cell the player is in, as the host tells it (not saved: told
     /// again every frame).
