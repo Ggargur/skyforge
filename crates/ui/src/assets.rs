@@ -1,9 +1,7 @@
 //! The files menus load: movies, sub-movies and fonts, from the VFS.
 
 use std::collections::HashMap;
-use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
-use std::time::Duration;
 
 use sky_vfs::Vfs;
 
@@ -19,9 +17,6 @@ pub struct UiAssets {
     vanilla: Option<Box<Reader>>,
     fonts: OnceLock<Arc<FontLibrary>>,
     translations: OnceLock<Arc<Translations>>,
-    /// The scripts' time limit of the menus loaded from now on, in
-    /// microseconds; 0 for the default ([`crate::menu`]).
-    script_limit: AtomicU64,
     /// [`UiAssets::is_modded`]'s answers by path: the files are taken as
     /// fixed for the assets' life (the VFS is built once per session).
     modded: Mutex<HashMap<String, bool>>,
@@ -35,7 +30,6 @@ impl UiAssets {
             vanilla: None,
             fonts: OnceLock::new(),
             translations: OnceLock::new(),
-            script_limit: AtomicU64::new(0),
             modded: Mutex::default(),
         })
     }
@@ -51,7 +45,6 @@ impl UiAssets {
             vanilla: Some(Box::new(vanilla)),
             fonts: OnceLock::new(),
             translations: OnceLock::new(),
-            script_limit: AtomicU64::new(0),
             modded: Mutex::default(),
         })
     }
@@ -95,22 +88,6 @@ impl UiAssets {
         };
         lock().insert(path.to_string(), modded);
         modded
-    }
-
-    /// Lets the menus loaded from now on run their scripts for up to
-    /// `limit` at a time instead of the default (50 ms): for tests of the
-    /// real menus in unoptimised builds, whose honest scripts take longer.
-    pub fn set_script_time_limit(&self, limit: Duration) {
-        let us = u64::try_from(limit.as_micros()).unwrap_or(u64::MAX).max(1);
-        self.script_limit.store(us, Ordering::Relaxed);
-    }
-
-    /// The limit set with [`UiAssets::set_script_time_limit`], if any.
-    pub fn script_time_limit(&self) -> Option<Duration> {
-        match self.script_limit.load(Ordering::Relaxed) {
-            0 => None,
-            us => Some(Duration::from_micros(us)),
-        }
     }
 
     /// Sets the `$` string tables the menus use ([`crate::translations`]);
@@ -174,17 +151,6 @@ mod tests {
     use super::*;
 
     #[test]
-    fn the_script_time_limit_is_the_default_until_set() {
-        let a = UiAssets::new(|_| None);
-        assert_eq!(a.script_time_limit(), None);
-        a.set_script_time_limit(Duration::from_secs(1));
-        assert_eq!(a.script_time_limit(), Some(Duration::from_secs(1)));
-        // Zero would read as unset: the least is a microsecond.
-        a.set_script_time_limit(Duration::ZERO);
-        assert_eq!(a.script_time_limit(), Some(Duration::from_micros(1)));
-    }
-
-    #[test]
     fn a_menu_is_modded_when_it_differs_from_the_base_game() {
         let a = UiAssets::with_vanilla(
             |p| match p {
@@ -208,7 +174,7 @@ mod tests {
 
     #[test]
     fn whether_a_menu_is_modded_is_worked_out_once() {
-        use std::sync::atomic::AtomicUsize;
+        use std::sync::atomic::{AtomicUsize, Ordering};
         let reads = Arc::new(AtomicUsize::new(0));
         let r = Arc::clone(&reads);
         let a = UiAssets::with_vanilla(

@@ -17,13 +17,7 @@ fn assets() -> Arc<UiAssets> {
         .archive(dir.join("Skyrim - Interface.bsa"))
         .build()
         .expect("vfs");
-    let assets = UiAssets::from_vfs(Arc::new(vfs));
-    // An unoptimised build runs the menus' honest scripts past the
-    // game's 50 ms limit (#145); a runaway one still stops.
-    if cfg!(debug_assertions) {
-        assets.set_script_time_limit(Duration::from_secs(1));
-    }
-    assets
+    UiAssets::from_vfs(Arc::new(vfs))
 }
 
 fn item(id: u64, name: &str, count: u32, kind: ItemKind, card: ItemCard) -> MenuItem {

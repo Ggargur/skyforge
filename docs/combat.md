@@ -67,7 +67,7 @@ itself, where they happen.
 The viewer applies the outcome in this order: sprays, sounds and blood of
 `landed` and the corpse pushes, the sprays flying, those of `swung`, the
 viewer's acts, the camera moves. A guard's `talk` is read by the dialogue
-the next frame. `tests/player_turn.rs` runs the turn headlessly (no game data,
+the next frame. `tests/it/player_turn.rs` runs the turn headlessly (no game data,
 no scene): the death sequence, a witnessed assault with its notice, a guard's
 arrest request, the bow tap.
 

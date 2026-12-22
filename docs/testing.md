@@ -36,7 +36,9 @@ second time. Add it only for timings you want to quote, with
 `--test-threads 1`.
 
 Running the whole workspace's ignored tests at once uses a lot of memory. Run
-one crate at a time.
+one crate at a time. The menus of `sky-ui` run at the game's 50 ms script
+limit, which a loaded machine can overrun: run that crate's whole binary with
+`--test-threads 4`.
 
 ## Where tests go
 
@@ -45,8 +47,9 @@ whole engine again, so one per file made most of a test run's time and
 hundreds of gigabytes of writes.
 
 - A new test file goes in `crates/<crate>/tests/it/`, with a `mod` line in the
-  `main.rs` there. A test (`crates/game/tests/it/test_layout.rs`) fails if a
-  file is missing from it, or if a crate grows a second binary.
+  `main.rs` there (a crate with no `tests/it` yet needs both). A test
+  (`crates/game/tests/it/test_layout.rs`) fails if a file is missing from it,
+  or if a crate grows a second binary.
 - To run one file's tests, filter by its module:
   `cargo test -p sky-game --test it live::`. Without the `::` the word matches
   anywhere in a test's path.
@@ -60,6 +63,10 @@ The dev profile (`Cargo.toml`) serves the synthetic tests, the real-data tests
 and quick runs of the viewer: our crates at `opt-level` 1, dependencies fully
 optimised, and debug information cut to files and lines. For a debugger's view
 of variables, build once with `CARGO_PROFILE_DEV_DEBUG=full`.
+
+wgpu takes its validation and debug flags from the dependencies' debug
+assertions, which are off: for the Vulkan validation layers in the viewer or a
+test, set `WGPU_VALIDATION=1 WGPU_DEBUG=1`.
 
 ## Real-data tests by area
 

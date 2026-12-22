@@ -381,7 +381,7 @@ surface; with several, the lowest one over the eye):
   fog and image space. One step only: a related water's own `GNAM` is
   ignored. Every `GNAM` of the vanilla masters and of the Creation Club
   plugins is null, so this is checked by unit and headless GPU tests
-  (`tests/water_gpu.rs`), not against the game's data.
+  (`tests/it/water_gpu.rs`), not against the game's data.
 
 The fog's colour and its use of the lighting, the cinematic order
 (brightness against contrast), the grade's maths, the hour of the related
@@ -667,7 +667,7 @@ each says: node transforms (scale included: vanilla hand art starts at
 scale 0.0001), visibility, effect shader floats and colours (alpha,
 emissive, UV offset and scale, falloff) and the emitters' birth rate and
 active flag. Shader controllers outside the sequences play on their own.
-`NiBillboardNode`s turn to the camera: always face, about their long (+Y) axis (mode 1, the ribbons), or about their up (+Z) axis (mode 5, the Z-up cards lying with their face along +Y); `tests/billboards_real.rs` checks the modes against the vanilla meshes.
+`NiBillboardNode`s turn to the camera: always face, about their long (+Y) axis (mode 1, the ribbons), or about their up (+Z) axis (mode 5, the Z-up cards lying with their face along +Y); `tests/it/billboards_real.rs` checks the modes against the vanilla meshes.
 
 **Particles.** `NiParticleSystem`s are simulated on the CPU, at most 512 a
 system and 8192 a frame, and 512 effects playing at most (addon children and

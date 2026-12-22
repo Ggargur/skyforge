@@ -3,7 +3,7 @@
 //!
 //! Layout checked against the vanilla masters (every `IMGS` of Skyrim.esm,
 //! Update.esm, Dawnguard.esm and Dragonborn.esm has these sizes; see
-//! `tests/water_data.rs`) and named after xEdit's TES5 definition
+//! `tests/it/water_data.rs`) and named after xEdit's TES5 definition
 //! (`wbDefinitionsTES5.pas`, record `IMGS`):
 //!
 //! * `HNAM` (36 bytes): HDR, nine floats: eye adapt speed, bloom blur

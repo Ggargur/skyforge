@@ -58,7 +58,7 @@
 //! copied, translated or linked.
 //!
 //! Every layout choice was checked on the vanilla files: see
-//! `tests/real_data.rs` (parse every `.hkx` of the animation archive,
+//! `tests/it/real_data.rs` (parse every `.hkx` of the animation archive,
 //! decode the humans' idle against their skeleton).
 
 pub mod animdata;

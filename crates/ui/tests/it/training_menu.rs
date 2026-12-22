@@ -16,11 +16,7 @@ fn assets() -> Arc<UiAssets> {
         .loose_dir(&dir)
         .build()
         .expect("vfs");
-    let assets = UiAssets::from_vfs(Arc::new(vfs));
-    if cfg!(debug_assertions) {
-        assets.set_script_time_limit(Duration::from_secs(1));
-    }
-    assets
+    UiAssets::from_vfs(Arc::new(vfs))
 }
 
 fn load(path: &str) -> Menu {

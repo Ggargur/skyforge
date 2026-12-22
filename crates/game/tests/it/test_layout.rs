@@ -46,9 +46,8 @@ fn every_file_of_a_test_binary_is_part_of_it() {
     let mut files = 0;
     for krate in crates() {
         let it = krate.join("tests/it");
-        let Ok(main) = fs::read_to_string(it.join("main.rs")) else {
-            continue;
-        };
+        // No main.rs: none of the directory's files is compiled.
+        let main = fs::read_to_string(it.join("main.rs")).unwrap_or_default();
         for p in entries(&it) {
             let name = p.file_stem().and_then(|n| n.to_str()).expect("a name");
             if name == "main" || !(is_rust(&p) || p.join("mod.rs").is_file()) {

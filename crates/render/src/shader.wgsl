@@ -485,7 +485,7 @@ fn shade_fragment(in: VsOut, front: bool) -> vec4<f32> {
         let t_n = nmap.xyz * 2.0 - 1.0;
         if has(MODEL_SPACE_NORMALS) {
             // Model-space maps store (x, z, y) in (r, g, b); see
-            // tests/real_data.rs `model_space_normal_maps_store_xzy`.
+            // tests/it/real_data.rs `model_space_normal_maps_store_xzy`.
             n = normalize(mat3x3<f32>(in.r0, in.r1, in.r2) * t_n.xzy);
             // Specular comes from the slot-7 map (red) when present.
             if has(SPEC_MAP) {

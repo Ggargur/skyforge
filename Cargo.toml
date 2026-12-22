@@ -26,3 +26,8 @@ opt-level = 3
 debug = false
 debug-assertions = false
 overflow-checks = false
+
+# clap checks a command's definition only with debug assertions on: without
+# them a bad `requires` in a binary's arguments goes unnoticed.
+[profile.dev.package.clap_builder]
+debug-assertions = true

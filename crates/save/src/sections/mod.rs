@@ -30,7 +30,7 @@
 //!    `RuntimeSnapshot` and one line each in `Runtime::snapshot` and
 //!    `Runtime::restore`.
 //!
-//! `tests/sections_table.rs` runs every entry of the table through
+//! `tests/it/sections_table.rs` runs every entry of the table through
 //! round-trips, truncation and mutation: add something to the section in
 //! its `full_save()` and its golden bytes.
 

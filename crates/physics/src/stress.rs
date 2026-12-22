@@ -1,4 +1,4 @@
-//! A dense pile of clutter, for step times (ignored; run in release):
+//! A dense pile of clutter, for step times (ignored):
 //!
 //! ```sh
 //! cargo test -p sky-physics stress -- --ignored --nocapture
@@ -71,7 +71,7 @@ fn pile(n: usize, steps: usize) -> Vec<Duration> {
 }
 
 #[test]
-#[ignore = "timing; run in release"]
+#[ignore = "timing"]
 fn stress_a_dense_pile() {
     for n in [250, 1000] {
         let mut t = pile(n, 600);

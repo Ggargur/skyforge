@@ -288,7 +288,7 @@ its procedure, every moved body comes back fixed and every corpse falls
 again.
 
 ```sh
-cargo test -p sky-game --test it saves_real:: -- --ignored --nocapture --test-threads 1
+cargo test -p sky-game --test it saves_real:: -- --ignored --skip viewer_saves_real --nocapture --test-threads 1
 ```
 
 `viewer_saves_real` runs the viewer through the Mare's door (autosave),

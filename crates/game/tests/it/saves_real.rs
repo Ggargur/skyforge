@@ -16,7 +16,7 @@
 //!
 //! ```sh
 //! SKYRIM_DATA="<Skyrim>/Data" cargo test -p sky-game \
-//!     --test it saves_real:: -- --ignored --nocapture --test-threads 1
+//!     --test it saves_real:: -- --ignored --skip viewer_saves_real --nocapture --test-threads 1
 //! ```
 
 use std::collections::BTreeMap;

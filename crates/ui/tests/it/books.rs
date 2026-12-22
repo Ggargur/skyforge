@@ -21,11 +21,7 @@ fn assets() -> Arc<UiAssets> {
         }
     }
     let vfs = vfs.loose_dir(&dir).build().expect("vfs");
-    let assets = UiAssets::from_vfs(Arc::new(vfs));
-    if cfg!(debug_assertions) {
-        assets.set_script_time_limit(Duration::from_secs(1));
-    }
-    assets
+    UiAssets::from_vfs(Arc::new(vfs))
 }
 
 fn load(path: &str, size: (u32, u32)) -> Menu {
@@ -156,9 +152,7 @@ fn a_long_book_is_laid_out_in_time_that_grows_with_its_length() {
         long.pages()[..pages_40k - 1]
     );
     eprintln!("{pages_160k} pages in {took:?}, {cost_160k} bytes loaded");
-    if !cfg!(debug_assertions) {
-        assert!(took < Duration::from_secs(5), "{took:?}");
-    }
+    assert!(took < Duration::from_secs(5), "{took:?}");
 }
 
 #[test]

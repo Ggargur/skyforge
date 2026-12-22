@@ -65,9 +65,6 @@ fn data() -> Option<Data> {
 
 fn layer(d: &Data) -> UiLayer {
     let assets = UiAssets::from_vfs(Arc::clone(&d.vfs));
-    if cfg!(debug_assertions) {
-        assets.set_script_time_limit(Duration::from_secs(1));
-    }
     UiLayer::new(assets, None, (1280, 720), UiOptions::default())
 }
 
@@ -236,9 +233,7 @@ fn the_longest_book_opens_quickly() {
     eprintln!("{}: {count} pages in {took:?}", view.name);
     assert!(count > 50, "{count}");
     assert!(!pages[1].trim().is_empty(), "{pages:?}");
-    if !cfg!(debug_assertions) {
-        assert!(took < Duration::from_secs(2), "{took:?}");
-    }
+    assert!(took < Duration::from_secs(2), "{took:?}");
 }
 
 #[test]
