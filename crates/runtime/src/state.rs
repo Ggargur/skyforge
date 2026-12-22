@@ -344,6 +344,8 @@ pub(crate) struct State {
     pub(crate) crafting: crate::crafting::CraftingData,
     /// The books the player has read (`books.rs`).
     pub(crate) books: crate::books::BooksData,
+    /// The player's favourites and hotkeys (`favorites.rs`).
+    pub(crate) favorites: crate::favorites::FavoritesData,
     /// The player's level, experience and perk points (`progression.rs`).
     pub(crate) progression: crate::progression::ProgressionData,
     /// Trainings taken, legendary skills and the training menu's requests
@@ -432,6 +434,7 @@ impl State {
             speech: Default::default(),
             crafting: Default::default(),
             books: Default::default(),
+            favorites: Default::default(),
             progression: Default::default(),
             training: Default::default(),
             level_hold: Default::default(),

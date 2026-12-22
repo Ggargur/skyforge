@@ -83,10 +83,12 @@ when a menu opens, when the window loses the focus and on exit. Smoke runs
 | Tab | Tween menu: Skills, Magic, Items, Map (Map is not done) |
 | P | Magic menu: spells, shouts, powers and active effects (see [UI](ui.md#magic-menu)) |
 | I | Inventory menu (see [Items](items.md)) |
+| Q | Favorites menu (see [UI](ui.md#favourites-menu)); F marks a favorite in the inventory and magic menus |
+| 1 to 8 | Hotkeys: equip or use the favorite given that key in the favorites menu |
 | / | Skills menu: the skill ring and the perk trees, and the level-up menu when a level waits (see [Progression](progression.md)) |
 | F5, F9 | Quicksave, quickload |
 | Esc | Twice within 3 seconds: quit (there is no pause menu yet) |
-| J, M, T, Q, 1 to 8 | Journal, map, wait, favorites, hotkeys: read, and do nothing until their menus exist |
+| J, M, T | Journal, map, wait: read, and do nothing until their menus exist |
 
 What only the viewer has:
 
@@ -227,6 +229,7 @@ sneaks. See [Perks, stealth and crime](perks-and-crime.md). E on a body takes ba
 | `--meet-ref <FORM ID>` | Have `meet`, `provoke` and `behind` pick this actor reference (hex) instead of the nearest armed one; `meet` finds its corpse too |
 | `--fly-actor <FORM ID>` | Have this placed actor (hex) take off and circle over where it stands, once the AI runs it; its race must fly (a dragon). `--cell aaaMarkers --fly-actor 10fe97` is the vanilla test cell's dragon, see [AI](ai.md#flying) |
 | `--fly-fight` | With `--fly-actor`: the actor fights the player instead of circling; its fight flies it (it circles, hovers, dives and lands to fight on foot, by its combat style's flight data), see [AI](ai.md#flying) |
+| `--favorites-at <FRAME>` | Open the favorites menu at a frame, as Q does |
 | `--screenshot-at <N>` | Write frame N to `--screenshot` |
 | `--screenshot <FILE>` | PNG file for `--screenshot-at` |
 

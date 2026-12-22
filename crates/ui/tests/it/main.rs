@@ -4,6 +4,7 @@
 
 mod books;
 mod crafting_menu;
+mod favorites_menu;
 mod item_menus;
 mod lockpicking;
 mod magic_menu;

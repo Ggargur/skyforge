@@ -372,6 +372,9 @@ impl State {
         let had = self
             .actor_state(actor)
             .is_some_and(|a| a.spells.remove(&shout));
+        if had && actor == self.player {
+            self.forget_favorite(shout);
+        }
         if self.shouts.equipped.get(&actor) == Some(&shout) {
             self.shouts.equipped.remove(&actor);
         }

@@ -28,6 +28,7 @@ mod doors;
 mod doors_real;
 mod exteriors;
 mod faces_real;
+mod favorites;
 mod first_person_real;
 mod flight_real;
 mod footsteps_real;

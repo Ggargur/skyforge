@@ -4,6 +4,7 @@
 
 use sky_loadorder::GlobalFormId;
 use sky_runtime::Runtime;
+use sky_ui::UiLayer;
 
 use super::Session;
 use crate::audio::AudioOut;
@@ -19,11 +20,15 @@ impl<A: AudioOut> Session<A> {
     pub(super) fn update_items(&mut self) {
         let frame = self.frame;
         let menus_up = self.ui.is_some() || !self.ui_config.on;
+        // Without a script runtime hotkeys do nothing: dropped, not kept
+        // for when there is one.
         let Some(sc) = self.scripts.as_mut() else {
+            self.hotkey_requests.clear();
             return;
         };
         let world = self.world.clone();
         let Some(rt) = sc.host.runtime_mut() else {
+            self.hotkey_requests.clear();
             return;
         };
         let ai = self.ai.as_ref();
@@ -79,6 +84,31 @@ impl<A: AudioOut> Session<A> {
             items.open_magic(&mut cx, ui);
             if let Some(t) = items.last_open {
                 eprintln!("items: magic menu opened in {t:.2?}");
+            }
+        }
+        let alive = !self.turn.is_dead() && !cx.rt.is_dead(cx.rt.player());
+        if std::mem::take(&mut self.favorites_request)
+            && alive
+            && let Some(ui) = self.ui.as_mut()
+        {
+            items.open_favorites(&mut cx, ui);
+            if let Some(t) = items.last_open {
+                eprintln!("items: favorites menu opened in {t:.2?}");
+            }
+        }
+        // Not from furniture, a killmove's grip, the ground or paralysis.
+        let slots = std::mem::take(&mut self.hotkey_requests);
+        if !slots.is_empty() {
+            let me = cx.rt.player();
+            let free = alive
+                && !self.furniture.busy()
+                && ai.and_then(|a| a.player_held()).is_none()
+                && !cx.rt.is_ragdolled(me)
+                && !cx.rt.magic_flags(me).paralyzed;
+            for slot in slots {
+                if free && !self.ui.as_ref().is_some_and(UiLayer::wants_input) {
+                    items.hotkey(&mut cx, self.ui.as_mut(), slot);
+                }
             }
         }
         let step = items.update(&mut cx, self.ui.as_mut());

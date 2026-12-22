@@ -362,6 +362,7 @@ pub mod crime;
 pub mod dialogue;
 pub mod enchanting;
 mod error;
+pub mod favorites;
 mod forms;
 mod handle;
 pub mod inventory;

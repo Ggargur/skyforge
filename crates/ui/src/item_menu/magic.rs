@@ -100,7 +100,7 @@ pub enum EquipMark {
 }
 
 impl EquipMark {
-    fn state(self) -> u8 {
+    pub(super) fn state(self) -> u8 {
         match self {
             EquipMark::None => 0,
             EquipMark::Voice => 1,
@@ -163,6 +163,7 @@ pub struct MagicEntry {
     pub name: String,
     pub section: MagicSection,
     pub mark: EquipMark,
+    pub favorite: bool,
     /// What it does.
     pub description: String,
     pub card: MagicCard,
@@ -194,8 +195,11 @@ impl ItemMenu {
                     ("text", Value::String(e.name.clone())),
                     ("count", num(1)),
                     ("equipState", num(e.mark.state())),
-                    ("filterFlag", num(e.section.flag())),
-                    ("favorite", false.into()),
+                    (
+                        "filterFlag",
+                        num(e.section.flag() | if e.favorite { section::FAVORITES } else { 0 }),
+                    ),
+                    ("favorite", e.favorite.into()),
                     ("enabled", true.into()),
                     ("skyforgeIndex", num(i as u32)),
                 ])
@@ -213,9 +217,18 @@ impl ItemMenu {
     }
 
     /// The left hand's equip (the right mouse button, or the key bound to
-    /// "LeftEquip") of the highlighted entry.
+    /// "LeftEquip") of the highlighted entry, in the magic menu and the
+    /// favourites menu.
     pub fn equip_left(&mut self) {
-        if self.kind == ItemMenuKind::Magic && self.open && !self.closing {
+        if !self.open || self.closing {
+            return;
+        }
+        if self.kind == ItemMenuKind::Favorites {
+            if let Some(id) = self.selected_id() {
+                self.events
+                    .push(ItemMenuEvent::FavoriteUse { id, left: true });
+            }
+        } else if self.kind == ItemMenuKind::Magic {
             self.menu.invoke(
                 &format!("{ROOT}.AttemptEquip"),
                 &[num(LEFT_SLOT), true.into()],
@@ -294,7 +307,7 @@ fn magic_card_info(e: &MagicEntry) -> Value {
         ("name", Value::String(e.name.clone())),
         ("effects", Value::String(e.description.clone())),
         ("count", num(1)),
-        ("favorite", false.into()),
+        ("favorite", e.favorite.into()),
     ];
     match &e.card {
         MagicCard::Spell {

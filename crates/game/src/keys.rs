@@ -61,6 +61,10 @@ pub enum KeyAction {
     Inventory,
     /// Open the magic menu ("Quick Magic").
     Magic,
+    /// Open the favourites menu ("Favorites").
+    Favorites,
+    /// A hotkey ("Hotkey1" to "Hotkey8"), from 0.
+    Hotkey(u8),
     /// Open the skills menu directly ("Quick Stats").
     Skills,
     /// Open the tween menu (Skills, Magic, Items, Map).
@@ -85,9 +89,8 @@ pub enum KeyAction {
     },
 }
 
-/// The gameplay events this build acts on. The rest (journal, map, wait,
-/// favourites, the hotkeys) are read and do nothing until their menus
-/// exist.
+/// The gameplay events this build acts on. The rest (journal, map, wait)
+/// are read and do nothing until their menus exist.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Event {
     Forward,
@@ -117,6 +120,9 @@ pub enum Event {
     QuickInventory,
     QuickMagic,
     QuickStats,
+    Favorites,
+    /// From 0.
+    Hotkey(u8),
     /// Of the viewer's function keys.
     Viewer(KeyAction),
 }
@@ -149,6 +155,15 @@ impl Event {
             "Quick Inventory" => Event::QuickInventory,
             "Quick Magic" => Event::QuickMagic,
             "Quick Stats" => Event::QuickStats,
+            "Favorites" => Event::Favorites,
+            "Hotkey1" => Event::Hotkey(0),
+            "Hotkey2" => Event::Hotkey(1),
+            "Hotkey3" => Event::Hotkey(2),
+            "Hotkey4" => Event::Hotkey(3),
+            "Hotkey5" => Event::Hotkey(4),
+            "Hotkey6" => Event::Hotkey(5),
+            "Hotkey7" => Event::Hotkey(6),
+            "Hotkey8" => Event::Hotkey(7),
             _ => return None,
         })
     }
@@ -367,6 +382,8 @@ fn apply(
         Event::QuickInventory => act(KeyAction::Inventory),
         Event::QuickMagic => act(KeyAction::Magic),
         Event::QuickStats => act(KeyAction::Skills),
+        Event::Favorites => act(KeyAction::Favorites),
+        Event::Hotkey(n) => act(KeyAction::Hotkey(n)),
         // The wheel is the host's ([`Session`](crate::session::Session)).
         Event::Zoom { .. } => KeyAction::None,
         Event::Viewer(a) => act(a),

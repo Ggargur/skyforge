@@ -21,6 +21,7 @@ pub mod doors;
 pub mod emittance;
 pub mod enchant_fx;
 pub mod exterior;
+pub mod favorites;
 pub mod flight;
 pub mod furniture;
 pub mod hit_effects;

@@ -403,6 +403,7 @@ fn runtime_diff(a: &RuntimeSnapshot, b: &RuntimeSnapshot) -> Vec<String> {
         pickpocket,
         crafting,
         books,
+        favorites,
         resets,
         owners,
         speech,
@@ -501,6 +502,7 @@ fn runtime_diff(a: &RuntimeSnapshot, b: &RuntimeSnapshot) -> Vec<String> {
     one("pickpocket", pickpocket, &b.pickpocket, &mut o);
     one("crafting", crafting, &b.crafting, &mut o);
     one("books", books, &b.books, &mut o);
+    one("favorites", favorites, &b.favorites, &mut o);
     one("resets", resets, &b.resets, &mut o);
     one("owners", owners, &b.owners, &mut o);
     one("speech", speech, &b.speech, &mut o);
@@ -585,6 +587,9 @@ fn play(
             .rt()
             .read_book(me, book, sky_runtime::books::ReadFrom::Inventory);
         eprintln!("read {book:?}: {r:?}");
+        // A favourite on a key.
+        t.rt().toggle_favorite(book);
+        assert!(t.rt().assign_hotkey(book, 2));
     }
     let eaten = t.rt().eat_ingredient(ingredient);
     eprintln!("ate wheat: {eaten}");
