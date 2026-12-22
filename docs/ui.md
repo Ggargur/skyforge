@@ -11,9 +11,10 @@ crafting menu (see [Crafting](crafting.md)), and the skills, level-up,
 training and tween menus (see [Progression](progression.md)). The map and
 the rest are not done.
 
-No Scaleform or Bethesda code is used. The menus' ActionScript interface names
-come from public sources: SkyUI's open-source AS2, the SKSE Scaleform docs,
-and mods' `UI.Invoke` calls.
+No Scaleform or Bethesda code is copied. What the menus' movies call and expect
+comes from SkyUI's open-source AS2, the SKSE Scaleform docs, mods' `UI.Invoke`
+calls and, for some menus, from reading the movies' own ActionScript, as the
+[clean-room policy](clean-room.md#the-interface-movies) allows.
 
 ## What works
 

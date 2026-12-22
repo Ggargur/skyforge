@@ -25,7 +25,7 @@ memory. Otherwise delete this section. -->
 
 ## Checklist
 
-- [ ] No code, constants or notes derived from disassembling or decompiling the game ([clean-room policy](https://github.com/Ggargur/skyforge/blob/main/docs/clean-room.md))
+- [ ] No code, constants or notes derived from disassembling or decompiling the game's executable, and any interface movie whose code was read is named under the sources ([clean-room policy](https://github.com/Ggargur/skyforge/blob/main/docs/clean-room.md))
 - [ ] No game data added to the repository
 - [ ] `cargo fmt --all --check`
 - [ ] `cargo clippy --locked --workspace --all-targets -- -D warnings`

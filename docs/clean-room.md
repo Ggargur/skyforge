@@ -9,7 +9,8 @@ project legal, and it is the one rule with no exceptions.
 
 Not allowed as a source, for code, comments, constants or documentation:
 
-- disassembly or decompilation of `SkyrimSE.exe` or any other game binary;
+- disassembly or decompilation of `SkyrimSE.exe` or any other native game binary
+  (`.exe`, `.dll`);
 - code or notes derived from someone else's disassembly, such as address
   libraries and reverse-engineered class layouts of the engine;
 - leaked source code or internal documents.
@@ -25,12 +26,27 @@ contribute to that system here.
 | The data files themselves | Inspecting plugins, archives, meshes and animations you own |
 | Bethesda's shipped script sources | The `.psc` files, to learn what a script expects of a native |
 | Open-source mods and their docs | SkyUI's ActionScript, the xLODGen and DynDOLOD docs |
+| The code inside the interface movies | The ActionScript of the game's `.swf` files, read under the conditions below |
 | Public specifications | The SWF spec, WAV and xWMA formats |
 | Observing the game | Playing it and measuring what it does |
 | Open-source tools as a reference | NifSkope's preview shaders, FFmpeg's decoders (mind their licences) |
 
 Say which source you used. Parsers cite their format source in the module
 docs, and pull requests state their sources.
+
+## The interface movies
+
+The menus are Flash movies in the game's data. Skyforge plays those same files,
+so it has to be what they expect: the functions they call, the ones they wait
+for, and the order and meaning of what passes between them. Public sources
+cover only part of that. The maintainer therefore allows reading the compiled
+ActionScript of the `.swf` files, with these conditions:
+
+- Read it to learn how a movie behaves and what it expects of the engine, and
+  describe that in your own words and your own code. Do not copy or translate
+  its code, and do not commit a listing of it, whole or in part.
+- Say so. The module docs and the pull request name the movie that was read.
+- It covers the `.swf` files only, not the game's executable.
 
 ## When the sources run out
 
