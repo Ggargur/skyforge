@@ -122,20 +122,26 @@ impl Trail {
         t
     }
 
-    /// Follows the horse from where it was to `horse`.
+    /// Follows the horse from where it was to `horse` (not when that is no
+    /// number).
     pub fn advance(&mut self, horse: [f32; 2], heading: f32, g: &CartGeometry) {
+        if ![horse[0], horse[1], heading].iter().all(|v| v.is_finite()) {
+            return;
+        }
         if length(sub(horse, self.hitch)) > JUMP {
             let spin = self.spin;
             *self = Trail::behind(horse, heading, g);
             self.spin = spin;
             return;
         }
-        loop {
+        // No more steps than a path of `JUMP` has: far from the origin a
+        // step is less than the coordinates can tell apart.
+        for _ in 0..(JUMP / STEP) as u32 + 2 {
             let d = sub(horse, self.hitch);
             let (len, need) = (length(d), STEP - self.carry);
-            if len < need {
+            // `need` may be 0: `carry` can round up to a whole step.
+            if len < need || len == 0.0 {
                 self.carry += len;
-                self.hitch = horse;
                 break;
             }
             let k = need / len;
@@ -143,6 +149,7 @@ impl Trail {
             self.carry = 0.0;
             self.follow(g);
         }
+        self.hitch = horse;
     }
 
     /// The cart as it is drawn: brought up to the horse, past the last
@@ -237,8 +244,12 @@ impl Runtime {
         st.tethers.iter().map(|(c, t)| (*c, *t)).collect()
     }
 
-    /// Where the host's cart `cart` has got to.
+    /// Where the host's cart `cart` has got to. A trail no save could hold
+    /// is not taken.
     pub fn set_trail(&mut self, cart: GlobalFormId, trail: Trail) {
+        if !trail.is_sound() {
+            return;
+        }
         if let Some(t) = lock(&self.shared).tethers.get_mut(&cart) {
             t.trail = Some(trail);
         }

@@ -77,6 +77,25 @@ fn a_stopped_horse_leaves_the_cart_and_a_horse_moved_away_takes_it() {
     assert!(dist(t.back, [far[0] - G.pole - G.wheelbase, 0.0]) < 0.1);
 }
 
+#[test]
+fn a_trail_a_save_may_hold_is_followed_to_its_end() {
+    let t = Trail::behind([0.0, 0.0], 0.0, &G);
+    // A whole step carried (3.9999998 and a little more round up to it) and
+    // a horse that stands.
+    let mut full = Trail { carry: 4.0, ..t };
+    full.advance([0.0, 0.0], 0.0, &G);
+    assert!(full.is_sound() && full.hitch == [0.0, 0.0], "{full:?}");
+    // So far out that a step of 4 units changes no coordinate.
+    let mut far = Trail::behind([9.0e8, 0.0], 0.0, &G);
+    far.advance([9.0e8 + 128.0, 0.0], 0.0, &G);
+    assert!(far.is_sound() && far.hitch[0] == 9.0e8 + 128.0, "{far:?}");
+    // A horse that is nowhere leaves the cart.
+    let mut lost = t;
+    lost.advance([f32::NAN, 0.0], 0.0, &G);
+    lost.advance([0.0, 0.0], f32::NAN, &G);
+    assert_eq!(lost, t);
+}
+
 fn booted() -> Runtime {
     let (mut rt, _log) = common::social::runtime();
     rt.start_new_game().expect("startup");
@@ -106,6 +125,10 @@ fn tether_to_horse_and_set_motion_type_tie_hold_and_are_saved() {
     let snap = rt.snapshot();
     let mut back = booted();
     back.restore(&snap);
+    assert_eq!(back.tethers(), rt.tethers());
+    // The save would be refused with this one.
+    let nowhere = Trail::behind([f32::NAN, 0.0], 0.0, &G);
+    back.set_trail(cart, nowhere);
     assert_eq!(back.tethers(), rt.tethers());
 
     call(&mut rt, "SetMotionType", vec![Value::Int(1)]);
