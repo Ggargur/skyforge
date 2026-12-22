@@ -107,6 +107,7 @@ fn innkeeper() -> CellActor {
         gear: Default::default(),
         spec,
         scale: 1.0,
+        base: Some(gid(fx::INNKEEPER_BASE)),
         recipe: None,
         project: None,
         places: vec![
@@ -138,6 +139,7 @@ fn records() -> CellReader {
             } else {
                 Vec::new()
             },
+            disabled: Vec::new(),
             doors: Vec::new(),
             furniture: Vec::new(),
             inner_doors: Vec::new(),
@@ -200,6 +202,7 @@ fn records_with_floor() -> CellReader {
                 Vec::new()
             },
             actors: if inn { vec![innkeeper()] } else { Vec::new() },
+            disabled: Vec::new(),
             doors: Vec::new(),
             furniture: Vec::new(),
             inner_doors: Vec::new(),
@@ -231,6 +234,7 @@ fn records_with_doors(delay: Duration) -> CellReader {
             cell,
             navmeshes: Vec::new(),
             actors: if inn { vec![innkeeper()] } else { Vec::new() },
+            disabled: Vec::new(),
             doors,
             furniture: Vec::new(),
             inner_doors: Vec::new(),
@@ -266,8 +270,17 @@ fn scripts() -> MemorySource {
         Script::new("Form"),
         Script::new("ObjectReference")
             .extends("Form")
+            .func(
+                "",
+                "PlaceAtMe",
+                nat(
+                    "ObjectReference",
+                    &[("f", "Form"), ("n", "Int"), ("p", "Bool"), b],
+                ),
+            )
             .func("", "Enable", nat("None", &[b]))
             .func("", "Disable", nat("None", &[b]))
+            .func("", "Delete", nat("None", &[]))
             .func(
                 "",
                 "MoveTo",
@@ -1182,6 +1195,7 @@ fn records_dead_innkeeper() -> CellReader {
             cell,
             navmeshes: Vec::new(),
             actors,
+            disabled: Vec::new(),
             doors: Vec::new(),
             furniture: Vec::new(),
             inner_doors: Vec::new(),
@@ -1242,6 +1256,7 @@ fn records_armed() -> CellReader {
             } else {
                 Vec::new()
             },
+            disabled: Vec::new(),
             doors: Vec::new(),
             furniture: Vec::new(),
             inner_doors: Vec::new(),
@@ -1773,6 +1788,7 @@ fn assaulted(night: bool) -> Game {
             .into_iter()
             .flatten()
             .collect(),
+            disabled: Vec::new(),
             doors: Vec::new(),
             furniture: Vec::new(),
             inner_doors: Vec::new(),
@@ -1987,4 +2003,183 @@ fn time_passing_at_once_leaves_a_waiting_summon_that_can_be_saved() {
     a.frame();
     assert_eq!(a.ai.summons_restoring(), 0);
     assert!(a.host.runtime().expect("runtime").base_of(id).is_none());
+}
+
+/// Cells whose records place nobody, but for `disabled`, initially
+/// disabled ones.
+fn records_with_disabled(disabled: Vec<CellActor>) -> CellReader {
+    Arc::new(move |cell: GlobalFormId| {
+        Some(CellAi {
+            cell,
+            navmeshes: Vec::new(),
+            actors: Vec::new(),
+            disabled: if cell == gid(fx::INN) {
+                disabled.clone()
+            } else {
+                Vec::new()
+            },
+            doors: Vec::new(),
+            furniture: Vec::new(),
+            inner_doors: Vec::new(),
+        })
+    })
+}
+
+/// A game whose actors can also be read alone (the innkeeper, or one made
+/// at play); only the inn's read places her.
+fn brought_in(hour: f64) -> Game {
+    let mut g = Game::with(hour, records());
+    let actors: sky_game::live::ActorReader = Arc::new(|reference, _base| {
+        let mut a = innkeeper();
+        if reference != gid(ACTOR) {
+            a.spec.reference = reference;
+            a.spec.packages.clear();
+            a.places.clear();
+            a.home = None;
+        }
+        Some(a)
+    });
+    let cfg = LiveConfig {
+        ai: AiConfig {
+            full_radius: 2000.0,
+            ..AiConfig::default()
+        },
+        ..LiveConfig::default()
+    };
+    g.ai = LiveAi::with_actor_reader(cfg, records(), actors).expect("worker");
+    g.ai.attach(&mut g.host);
+    g
+}
+
+impl Game {
+    fn frames(&mut self) {
+        for _ in 0..30 {
+            self.frame();
+            std::thread::sleep(Duration::from_millis(2));
+        }
+    }
+
+    /// Saves, and loads the save into a new runtime over the same place.
+    fn save_and_load(&mut self) {
+        let save = self.host.runtime_mut().expect("runtime").snapshot();
+        let mut h = host(&self.world);
+        h.runtime_mut().expect("runtime").restore(&save);
+        self.host = h;
+        self.scene = RecordingScene::default();
+        self.ai.loaded(Vec::new());
+        self.ai.attach(&mut self.host);
+        match self.here {
+            SpaceKey::Interior(_) => {
+                let refs = inn_refs(&self.world);
+                self.host.cell_loaded(CellKey::Interior, refs);
+            }
+            SpaceKey::Exterior(_) => {
+                let refs = town_refs(&self.world);
+                self.host
+                    .cell_loaded(CellKey::Grid(fx::TOWN_GRID), refs);
+            }
+        }
+    }
+}
+
+/// A script's `MoveTo` brings an actor out of a cell never read into the
+/// shown one, and takes it away again; a save keeps either.
+#[test]
+fn an_actor_moved_in_from_a_cell_never_read_runs_and_leaves_again() {
+    let mut g = brought_in(10.0);
+    g.go_to_town();
+    g.frames();
+    assert!(!g.running());
+    g.move_to(fx::TOWN_INN_DOOR, 500.0);
+    let there = Vec3::new(5500.0, 9000.0, 0.0);
+    g.until(|g| g.running());
+    g.frame();
+    assert!(g.shown());
+    assert_eq!(g.drawn().map(|d| d.distance(there) < 10.0), Some(true));
+    // Saved and loaded: there still.
+    g.save_and_load();
+    g.until(|g| g.running());
+    g.frame();
+    assert!(g.shown());
+    assert_eq!(g.position().map(|p| p.distance(there) < 100.0), Some(true));
+    // Out again: not run nor drawn.
+    g.move_to(fx::INN_FRONT_DOOR, -300.0);
+    g.frames();
+    assert!(!g.running());
+    assert!(!g.shown());
+    assert_eq!(g.cell(), Some(gid(fx::INN)));
+    // Saved while out: the inn has it when shown.
+    g.save_and_load();
+    g.frames();
+    assert!(!g.running());
+    g.go_to_inn();
+    g.until(|g| g.running());
+    g.frame();
+    assert!(g.shown());
+    assert_eq!(g.cell(), Some(gid(fx::INN)));
+}
+
+/// One its record places disabled runs once a script enables it, and
+/// stops when disabled again; a save keeps either.
+#[test]
+fn an_initially_disabled_actor_runs_once_enabled() {
+    let mut g = Game::with(12.0, records_with_disabled(vec![innkeeper()]));
+    g.script("Disable", vec![Value::Bool(false)]);
+    g.frames();
+    assert!(!g.running());
+    g.save_and_load();
+    g.frames();
+    assert!(!g.running());
+    g.script("Enable", vec![Value::Bool(false)]);
+    g.until(|g| g.running());
+    g.frame();
+    assert!(g.shown());
+    g.save_and_load();
+    g.until(|g| g.running());
+    g.script("Disable", vec![Value::Bool(false)]);
+    assert!(!g.running());
+    g.frame();
+    assert!(!g.shown());
+}
+
+/// `PlaceAtMe` of an actor base: it runs where it was placed, also after
+/// a load and when its cell comes back.
+#[test]
+fn an_actor_made_at_play_runs_where_it_is() {
+    let mut g = brought_in(12.0);
+    g.frames();
+    let base = ObjRef::new(form_handle(gid(fx::INNKEEPER_BASE)), "ActorBase");
+    g.script(
+        "PlaceAtMe",
+        vec![
+            Value::Object(base),
+            Value::Int(1),
+            Value::Bool(false),
+            Value::Bool(false),
+        ],
+    );
+    let made = |g: &Game| {
+        let rt = g.host.runtime().expect("runtime");
+        rt.moved_actors().first().map(|m| m.0)
+    };
+    let id = made(&g).expect("made");
+    let runs = move |g: &Game| g.ai.driver.ai.actor(id).is_some();
+    g.until(runs);
+    g.frame();
+    assert!(g.host.is_shown(id));
+    g.save_and_load();
+    g.until(runs);
+    g.go_to_town();
+    g.frames();
+    assert!(!runs(&g));
+    g.go_to_inn();
+    g.until(runs);
+    // Deleted: gone from the AI and the scene.
+    let rt = g.host.runtime_mut().expect("runtime");
+    let me = ObjRef::new(form_handle(id), "Actor");
+    rt.vm_mut().call_method(me, "Delete", Vec::new());
+    rt.run_ops(100_000);
+    g.frames();
+    assert!(!runs(&g));
+    assert!(!g.host.is_shown(id));
 }

@@ -1190,6 +1190,31 @@ impl Runtime {
         }
     }
 
+    /// The base of the actor reference `id` when it is not where its
+    /// record has it: moved to another cell, or made at play
+    /// (`PlaceAtMe`). Not the player.
+    pub fn moved_actor(&self, id: GlobalFormId) -> Option<GlobalFormId> {
+        lock(&self.shared).moved_actor(id)
+    }
+
+    /// Every [`Runtime::moved_actor`], with its base, in FormID order.
+    /// Walks the references touched so far: for a cell change, not a frame.
+    pub fn moved_actors(&self) -> Vec<(GlobalFormId, GlobalFormId)> {
+        let mut st = lock(&self.shared);
+        let touched: Vec<GlobalFormId> = st
+            .refs
+            .iter()
+            .filter(|(_, r)| r.as_ref().is_some_and(|r| r.signature == *b"ACHR"))
+            .map(|(&id, _)| id)
+            .collect();
+        let mut out: Vec<_> = touched
+            .into_iter()
+            .filter_map(|id| Some((id, st.moved_actor(id)?)))
+            .collect();
+        out.sort_unstable();
+        out
+    }
+
     /// The cell a reference is in: where `MoveTo` or
     /// [`Runtime::set_reference_location`] took it, else its record's
     /// cell (a persistent exterior reference's is the worldspace's

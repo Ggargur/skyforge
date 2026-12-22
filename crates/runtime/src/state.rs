@@ -790,6 +790,29 @@ impl State {
         moved.or_else(|| self.world.reference_cell(id))
     }
 
+    /// See [`crate::Runtime::moved_actor`].
+    pub(crate) fn moved_actor(&mut self, id: GlobalFormId) -> Option<GlobalFormId> {
+        if id == self.player {
+            return None;
+        }
+        let r = self.reference(id)?;
+        let (actor, base, cell, at) = (r.signature == *b"ACHR", r.base, r.cell, r.position);
+        let base = base.filter(|_| actor)?;
+        let cell = cell?;
+        if Some(cell) != self.world.reference_cell(id) {
+            return Some(base);
+        }
+        // A worldspace's persistent cell holds the whole world: there the
+        // grid square says where the reference is.
+        let persistent = matches!(
+            self.world.cell_space(cell),
+            Some(CellSpace::Exterior { grid: None, .. })
+        );
+        let was = self.ref_baseline.get(&id)?.position;
+        (persistent && sky_world::grid_of(at[0], at[1]) != sky_world::grid_of(was[0], was[1]))
+            .then_some(base)
+    }
+
     /// Whether the reference has its 3D: the player, or an enabled
     /// reference of a shown cell. One a script moved counts by the cell it
     /// stands in now (in a worldspace's persistent cell, the grid cell of

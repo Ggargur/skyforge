@@ -1150,8 +1150,13 @@ impl ScriptHost {
         out
     }
 
+    /// Whether a loaded cell lists `id`, or it visits one.
+    pub fn is_listed(&self, id: GlobalFormId) -> bool {
+        self.table.entries.contains_key(&id)
+    }
+
     /// The references scripts enabled, disabled, moved or turned in the
-    /// last frame (the AI follows its actors with them).
+    /// last frame, with the children of the enable parents among them (the AI follows its actors with them).
     pub fn script_changes(&self) -> &[GlobalFormId] {
         &self.script_changes
     }
@@ -1521,6 +1526,8 @@ impl ScriptHost {
                 }
             }
             if let Some(kids) = self.table.children.get(&id) {
+                // The AI follows them too: a parent's flip is their change.
+                self.script_changes.extend(kids.iter().copied());
                 queue.extend(kids.iter().copied());
             }
         }

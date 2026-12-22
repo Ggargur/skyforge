@@ -517,6 +517,27 @@ impl World<'_> {
         Ok(())
     }
 
+    /// The one placed actor `reference`, assembled as its cell would
+    /// (an actor a script moved away from it). None when it is not an
+    /// `ACHR` or does not assemble.
+    pub fn placed_actor(&self, reference: GlobalFormId) -> Option<crate::actors::ActorInstance> {
+        let loc = *self.records.get(&reference)?;
+        let span = (loc.plugin, loc.offset, loc.offset + 1);
+        let mut scene = CellScene {
+            id: reference,
+            edid: String::new(),
+            lighting: None,
+            water: None,
+            instances: Vec::new(),
+            lights: Vec::new(),
+            actors: Vec::new(),
+            skipped: Vec::new(),
+        };
+        self.place_refs(&mut scene, vec![reference], &[span])
+            .ok()?;
+        scene.actors.pop()
+    }
+
     fn place(
         &self,
         scene: &mut CellScene,
