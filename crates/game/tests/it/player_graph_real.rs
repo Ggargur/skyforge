@@ -1082,3 +1082,46 @@ fn an_attack_on_the_move_still_hits_and_ends() {
     }
     assert!(wrong.is_empty(), "{wrong:#?}");
 }
+
+/// The movement told again is not owed: when an attack is taken in the
+/// same update instead, it does not take the graph out of the block that
+/// follows.
+#[test]
+#[ignore = "needs SKYRIM_DATA"]
+fn a_block_after_two_attacks_on_the_move_keeps_its_pose() {
+    let Some((third, v)) = male() else { return };
+    let first = vfs_projects(v)(sky_world::actors::FIRST_PERSON_BEHAVIOR).expect("first person");
+    let hit = PlayerAct::Attack {
+        swing: Swing::Right,
+        power: false,
+    };
+    let mut lost = Vec::new();
+    for (view, project) in [("first", &first), ("third", &third)] {
+        // The second attack around the first one's end, frame by frame.
+        for gap in 25..60 {
+            let mut g = match view {
+                "first" => PlayerGraph::first_person(Arc::clone(project)),
+                _ => PlayerGraph::new(Arc::clone(project)),
+            };
+            let mut f = PlayerFrame {
+                grounded: true,
+                drawn: Some(Hands { right: 1, left: 0 }),
+                ..PlayerFrame::default()
+            };
+            go(&mut g, &mut f, 0.0, 2.0);
+            go(&mut g, &mut f, 80.0, 2.0);
+            g.act(hit);
+            for _ in 0..gap {
+                go(&mut g, &mut f, 80.0, DT);
+            }
+            g.act(hit);
+            go(&mut g, &mut f, 80.0, 0.5);
+            g.act(PlayerAct::Block(true));
+            go(&mut g, &mut f, 80.0, 2.0);
+            if !any(&playing(&g), "blockidle") {
+                lost.push(format!("{view} person, {gap} frames: {:?}", playing(&g)));
+            }
+        }
+    }
+    assert!(lost.is_empty(), "{lost:#?}");
+}

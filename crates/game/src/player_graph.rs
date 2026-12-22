@@ -465,9 +465,16 @@ impl PlayerGraph {
             self.apply(c);
         }
         // Back in a standing state while it moves: an attack's, a draw's,
-        // a cast's and others end there.
-        if f.pose.is_none() && !blocking && !now.airborne && self.animator.would_take("moveStart") {
-            self.animator.resume_moving();
+        // a cast's and others end there. Sent once, not owed until taken:
+        // an attack taken instead would leave it to end the next block.
+        if self.stance.moving
+            && now.moving
+            && f.pose.is_none()
+            && !blocking
+            && !now.airborne
+            && self.animator.would_take("moveStart")
+        {
+            self.apply(Cmd::Event("moveStart"));
         }
         self.stance = now;
         if landed {
