@@ -201,6 +201,11 @@ pub(crate) struct Dialogue {
     /// Who says each line the host has not finished (scripted, scene's or
     /// own), by request number: a bark does not cut one of these off.
     say_speakers: BTreeMap<u32, GlobalFormId>,
+    /// Requests whose speaker is the victim of the crime it speaks of.
+    pub(crate) victim_requests: BTreeSet<u32>,
+    /// The victim of the crime whose lines are being chosen
+    /// (`IsActorAVictim`).
+    pub(crate) crime_victim: Option<GlobalFormId>,
     /// What is known of the speakers without the game's state, by
     /// reference (the cache is per speaker, `SpeakerCache`).
     speakers: HashMap<GlobalFormId, SpeakerCache>,
@@ -287,6 +292,8 @@ impl Dialogue {
             next_say: _,
             say_for: _,
             say_speakers: _,
+            victim_requests: _,
+            crime_victim: _,
             // Read from the records again.
             speakers: _,
         } = self;
@@ -314,7 +321,41 @@ impl Dialogue {
         self.say_waiting.clear();
         self.say_for.clear();
         self.say_speakers.clear();
+        self.victim_requests.clear();
+        self.crime_victim = None;
         self.speakers.clear();
+    }
+
+    /// The number of the last request queued.
+    pub(crate) fn last_request(&self) -> u32 {
+        self.next_say
+    }
+
+    /// Takes back the lines `actor` was to say on its own that the host
+    /// has not taken yet.
+    pub(crate) fn drop_own_requests(&mut self, actor: GlobalFormId) {
+        let own = SayFor::Ambient(actor);
+        let dropped: Vec<u32> = self
+            .say_requests
+            .iter()
+            .map(|r| r.id)
+            .filter(|id| self.say_for.get(id) == Some(&own))
+            .collect();
+        self.say_requests.retain(|r| !dropped.contains(&r.id));
+        for id in dropped {
+            self.say_for.remove(&id);
+            self.say_speakers.remove(&id);
+            self.victim_requests.remove(&id);
+        }
+    }
+
+    /// `actor` is saying a line of its own (not a scene's or a script's)
+    /// that the host has not finished.
+    pub(crate) fn speaks_own_line(&self, actor: GlobalFormId) -> bool {
+        let own = SayFor::Ambient(actor);
+        self.say_speakers
+            .keys()
+            .any(|id| self.say_for.get(id) == Some(&own))
     }
 
     /// `actor` is saying a line the host has not finished.
@@ -1430,6 +1471,11 @@ impl crate::Runtime {
             let links = std::mem::take(&mut st.dialogue.links);
             let (mut said, mut empty) = (Vec::new(), Vec::new());
             for r in requests {
+                st.dialogue.crime_victim = st
+                    .dialogue
+                    .victim_requests
+                    .remove(&r.id)
+                    .then_some(r.speaker);
                 let lines = match st.valid_info(r.topic, r.speaker, Some(&self.vm)) {
                     Some(i) => st.say_info(r.topic, i, r.speaker, Some(&self.vm)),
                     None => Vec::new(),
@@ -1444,6 +1490,7 @@ impl crate::Runtime {
                     });
                 }
             }
+            st.dialogue.crime_victim = None;
             // A scripted line does not change the player's list.
             st.dialogue.links = links;
             (said, empty)

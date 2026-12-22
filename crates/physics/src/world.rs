@@ -1238,6 +1238,12 @@ impl CollisionWorld {
         self.physics.insert_collider(c, None)
     }
 
+    /// Inserts a fixed box (game units): its centre and half sizes.
+    pub fn insert_box(&mut self, centre: Vec3, half: Vec3) -> ColliderHandle {
+        let shape = SharedShape::cuboid(to_havok(half.x), to_havok(half.y), to_havok(half.z));
+        self.insert_shape(shape, centre)
+    }
+
     #[cfg(test)]
     pub(crate) fn insert_collider_for_tests(
         &mut self,
@@ -2470,6 +2476,17 @@ impl CollisionWorld {
         };
         let params = self.physics.integration_parameters;
         self.physics.broad_phase.set_aabb(&params, handle, aabb);
+    }
+
+    /// Whether a character's capsule with its feet at `feet` would overlap
+    /// the solid world or another character's capsule (`me`'s own is left
+    /// out): a place no one can be put.
+    pub fn capsule_blocked(&self, feet: Vec3, radius: f32, height: f32, me: Option<u64>) -> bool {
+        let (shape, pose) = capsule(feet, radius, height);
+        self.character_queries(me)
+            .intersect_shape(pose, &*shape)
+            .next()
+            .is_some()
     }
 
     /// How far along the ray `origin + t * dir` the solid world is first

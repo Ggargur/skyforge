@@ -41,6 +41,7 @@ pub mod physics;
 pub mod pick;
 pub mod player;
 pub mod player_body;
+pub mod player_exit;
 pub mod player_furniture;
 pub mod player_graph;
 pub mod progression_menus;

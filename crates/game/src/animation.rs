@@ -182,6 +182,13 @@ pub const EXIT_DONE: &str = "IdleFurnitureExit";
 /// longest vanilla exit, a bedroll's, raises it after about 8 s); twice
 /// this from the exit asked for. Past it the graph starts over standing.
 pub const EXIT_TIMEOUT: f32 = 12.0;
+/// How far from its marker a furniture clip's root motion may place the
+/// body: one exterior cell. Most vanilla clips stay within 200, but
+/// Dragonborn's Tel Mithryn float furniture (`idletelvannitower_floatup`
+/// and `floatdown`) rides its clip about 2,100 units.
+pub const MAX_ROOT_OFFSET: f32 = 4096.0;
+/// The vanilla human graph's state of standing, walking and running.
+const STANDING_STATE: &str = "MT_Standing_State";
 /// Longest wait, once up, for the graph to fade out of the furniture
 /// states before a new pose is taken.
 pub const SETTLE_TIMEOUT: f32 = 1.0;
@@ -416,6 +423,10 @@ pub struct Animator {
     /// A move start or stop no state took yet: sent again while it still
     /// holds.
     unsent: Option<u16>,
+    /// Whether an enter event is sent until a state takes it
+    /// ([`Animator::insist_on_enter`]), and the one not taken yet.
+    insists: bool,
+    owed_enter: Option<u16>,
     /// Gait events (and the first `turnStop`) not taken yet, with the
     /// seconds left sending them (see the module docs).
     gait: Vec<(u16, f32)>,
@@ -501,6 +512,8 @@ impl Animator {
             exit: None,
             settle: None,
             unsent: None,
+            insists: false,
+            owed_enter: None,
             gait: Vec::new(),
             running: false,
             owed: 0.0,
@@ -592,6 +605,18 @@ impl Animator {
         true
     }
 
+    /// Sends a pose's enter event until a state takes it: the player sits
+    /// whatever its graph is doing (sheathing, in the air).
+    pub fn insist_on_enter(&mut self) {
+        self.insists = true;
+    }
+
+    /// Whether no state has taken the pose's enter event yet
+    /// ([`Animator::insist_on_enter`]).
+    pub fn entering(&self) -> bool {
+        self.owed_enter.is_some()
+    }
+
     /// Where the actor is drawn while root motion places it (feet and
     /// yaw); `None`: where the AI has it.
     pub fn placement(&self) -> Option<(Vec3, f32)> {
@@ -651,6 +676,21 @@ impl Animator {
             self.follower.reset();
         }
         true
+    }
+
+    /// Sends the move start again with the next update when the actor is
+    /// moving: its graph went back to standing on its own (a landing).
+    pub fn resume_moving(&mut self) {
+        if self.moving {
+            self.unsent = self.vars.move_start;
+        }
+    }
+
+    /// Whether a state took the event `name` in the last update.
+    pub fn took(&self, name: &str) -> bool {
+        self.project
+            .event(name)
+            .is_some_and(|e| self.instance.taken().contains(&e))
     }
 
     /// How far the clips of an attack under way moved the actor's root
@@ -734,11 +774,19 @@ impl Animator {
         // old one: a state machine still fading out is not entered
         // afresh (the counter's would resume in its exit state).
         let leaving = self.pose.is_none() && (self.exit.is_some() || self.settle.is_some());
+        // An enter event no state has taken yet, again.
+        if let Some(e) = self.owed_enter {
+            self.instance.send(e);
+        }
         if pose != self.pose && !(pose.is_some() && leaving) {
             // Where it is drawn as it leaves: the marker, or where its
             // enter clip has it so far.
             let held_at = self.placement().or(self.posed_at);
-            if let Some((_, exit)) = self.pose_events()
+            // An enter never taken left the graph off the furniture:
+            // there is nothing to get out of.
+            if self.owed_enter.take().is_none()
+                && let Some((enter, exit)) = self.pose_events()
+                && (!self.insists || p.event(enter).is_some())
                 && let Some(e) = p.event(exit)
                 && self.vars.exit_done.is_some()
             {
@@ -915,6 +963,14 @@ impl Animator {
             // from standing): the enter clip instead.
             self.enter(&enter, anchor);
         }
+        if let Some(e) = self.owed_enter {
+            if self.instance.taken().contains(&e) {
+                self.owed_enter = None;
+            } else if let Some(r) = &mut self.rooted {
+                // Its clip has not started: looked for from when it does.
+                r.elapsed = 0.0;
+            }
+        }
         if self
             .unsent
             .is_some_and(|e| self.instance.taken().contains(&e))
@@ -924,6 +980,12 @@ impl Animator {
         let taken = self.instance.taken();
         self.gait
             .retain(|(e, left)| *left > 0.0 && !taken.contains(e));
+        if self.insists && self.exit.is_some_and(|e| e.unsent.is_some()) && self.standing() {
+            // Its enter clip played and returned to standing by itself (a
+            // one-shot furniture idle): nothing takes the exit event.
+            self.exit = None;
+            self.rooted = None;
+        }
         if let Some(e) = &mut self.exit {
             if e.unsent.is_some_and(|x| self.instance.taken().contains(&x)) {
                 e.unsent = None;
@@ -968,6 +1030,11 @@ impl Animator {
         self.playing.clear();
         self.playing
             .extend(self.instance.clips().iter().map(|c| c.animation));
+    }
+
+    /// Whether the graph is in its standing states, done fading to them.
+    fn standing(&self) -> bool {
+        !self.instance.fading() && self.states().iter().any(|s| s == STANDING_STATE)
     }
 
     /// Writes how the actor flies into the graph's variables.
@@ -1022,9 +1089,19 @@ impl Animator {
         match (r.clip.and_then(|a| p.motion(a)), now) {
             (Some(m), Some(c)) if !r.over => {
                 let at = root_motion::sample(m, c.time);
-                r.offset = match r.kind {
+                let offset = match r.kind {
                     Rooting::Enter => at.relative_to(root_motion::total(m)),
                     Rooting::Exit => at,
+                };
+                // The data file may say anything: a placement that is
+                // not one is left out.
+                r.offset = if offset.at.is_finite()
+                    && offset.turn.is_finite()
+                    && offset.at.length() <= MAX_ROOT_OFFSET
+                {
+                    offset
+                } else {
+                    Offset::ZERO
                 };
                 if r.kind == Rooting::Enter && r.elapsed > ENTER_TIMEOUT {
                     r.over = true;
@@ -1058,6 +1135,11 @@ impl Animator {
         let p = &*self.project;
         self.instance
             .set_named(p, BODY_WEIGHT_VARIABLE, weight * 0.5);
+    }
+
+    /// The body build the graph is told.
+    pub fn body_weight(&self) -> f32 {
+        self.body_weight
     }
 
     /// The attack clips play at the weapon's speed, which the game sets
@@ -1163,9 +1245,10 @@ impl Animator {
     /// The graph back in its start states (standing), keeping the
     /// variables the game sets.
     fn restart(&mut self) {
+        let first_person = self.variable("i1stPerson").unwrap_or(0.0);
         let p = &*self.project;
         let mut fresh = Instance::new(p);
-        fresh.set_named(p, "i1stPerson", 0.0);
+        fresh.set_named(p, "i1stPerson", first_person);
         fresh.set_named(p, BODY_WEIGHT_VARIABLE, self.body_weight * 0.5);
         fresh.update(p, 0.0);
         self.instance = fresh;
@@ -1181,6 +1264,7 @@ impl Animator {
         self.moving = false;
         self.turning = 0;
         self.unsent = None;
+        self.owed_enter = None;
         self.gait.clear();
         self.owe(self.vars.turn_stop);
     }
@@ -1189,6 +1273,9 @@ impl Animator {
     /// clip placed by root motion.
     fn enter(&mut self, enter: &str, anchor: (Vec3, f32)) {
         self.instance.send_named(&self.project, enter);
+        if self.insists {
+            self.owed_enter = self.project.event(enter);
+        }
         self.rooted = Some(Rooted {
             kind: Rooting::Enter,
             anchor,
@@ -1228,6 +1315,7 @@ impl Animator {
             .pose
             .is_some_and(|(k, ..)| matches!(k, MarkerUse::Sit | MarkerUse::Sleep))
             || self.busy()
+            || self.owed_enter.is_some()
         {
             return None;
         }

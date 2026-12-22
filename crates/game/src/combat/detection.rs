@@ -36,6 +36,7 @@
 //! bows 2, fists 2; `fCombatSneak*Mult`), then by the attacker's perks
 //! ("Mod Sneak Attack Mult": Backstab, Deadly Aim, Assassin's Blade).
 
+use sky_runtime::ambient::Mood;
 use sky_world::World;
 use sky_world::actors::{ANIM_BOW, ANIM_CROSSBOW, WeaponInfo};
 
@@ -286,13 +287,7 @@ pub fn detection_level(set: &DetectionSettings, t: &Sneaker, s: &Sight) -> f32 {
         return f32::INFINITY;
     }
     let fade = ((reach - s.distance.max(0.0)) / reach).powf(set.exponent);
-    let (lo, hi) = set.perception;
-    let perception = lo + (hi - lo) * (s.detector_skill / 100.0).clamp(0.0, 1.0);
-    let stealth = if t.sneaking { t.skill.max(0.0) } else { 0.0 };
-    let mut level = set.base + (perception - stealth) * set.skill_mult;
-    if s.alert {
-        level += set.alert_mod;
-    }
+    let mut level = rest_level(set, t, s);
     if seen {
         let mut light = (set.light_mod + t.light.max(0.0)) * set.light_mult;
         if t.running {
@@ -322,6 +317,74 @@ pub fn detection_level(set: &DetectionSettings, t: &Sneaker, s: &Sight) -> f32 {
     level
 }
 
+/// The part of [`detection_level`] that is there with nothing to notice:
+/// `fSneakBaseValue` and the two skills.
+pub fn rest_level(set: &DetectionSettings, t: &Sneaker, s: &Sight) -> f32 {
+    let (lo, hi) = set.perception;
+    let perception = lo + (hi - lo) * (s.detector_skill / 100.0).clamp(0.0, 1.0);
+    let stealth = if t.sneaking { t.skill.max(0.0) } else { 0.0 };
+    let mut level = set.base + (perception - stealth) * set.skill_mult;
+    if s.alert {
+        level += set.alert_mod;
+    }
+    level
+}
+
+/// The share of the way from the rest level to detection that light,
+/// noise and sight have to cover for one to have noticed something.
+/// TODO(unverified): the original's alert state is not documented; half
+/// of the way is this build's reading.
+pub const ALERT_SHARE: f32 = 0.5;
+
+/// Whether what `t` shows and sounds like lifts the detector's `level`
+/// far enough over its rest level ([`rest_level`]) to be alert. Never for
+/// one that gives it nothing to notice, whatever the skills.
+pub fn noticing(set: &DetectionSettings, t: &Sneaker, s: &Sight, level: f32) -> bool {
+    let rest = rest_level(set, t, s);
+    level > rest && level >= rest * (1.0 - ALERT_SHARE)
+}
+
+/// What the ambient lines ([`sky_runtime::ambient`]) need to know of how
+/// an actor stands to the player.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Stance {
+    /// The actor fights the player.
+    pub fights_player: bool,
+    /// It fights someone else.
+    pub fights_other: bool,
+    /// It has detected the player.
+    pub detects: bool,
+    /// It fights the player and has not sensed it for a while.
+    pub lost: bool,
+    /// Light, noise or sight give it something to notice ([`noticing`]).
+    pub noticing: bool,
+}
+
+/// The mood of an actor that stands as `s`; `would_fight` says whether it
+/// would fight the player on sight (its factions and aggression, and
+/// nothing holding it back), asked only when it matters.
+///
+/// - fighting the player: combat; not having sensed it for a while: lost;
+/// - fighting someone else: calm (as far as the player goes);
+/// - one that would fight the player and has detected it, before it has
+///   taken it as its target (a moment): combat already, so that no line of
+///   giving up or of mere noticing comes in between;
+/// - one that would fight it, has not detected it and is [`noticing`]
+///   something: alert; anything else: calm.
+pub fn mood(s: &Stance, would_fight: impl FnOnce() -> bool) -> Mood {
+    if s.fights_player {
+        return if !s.detects && s.lost {
+            Mood::Lost
+        } else {
+            Mood::Combat
+        };
+    }
+    if s.fights_other || !(s.detects || s.noticing) || !would_fight() {
+        return Mood::Calm;
+    }
+    if s.detects { Mood::Combat } else { Mood::Alert }
+}
+
 /// The stealth meter of a detection level: 0 hidden, 1 detected.
 pub fn meter(set: &DetectionSettings, level: f32) -> f32 {
     if level > 0.0 {
@@ -334,6 +397,76 @@ pub fn meter(set: &DetectionSettings, level: f32) -> f32 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn stance() -> Stance {
+        Stance {
+            fights_player: false,
+            fights_other: false,
+            detects: false,
+            lost: false,
+            noticing: false,
+        }
+    }
+
+    #[test]
+    fn an_enemy_that_has_noticed_the_player_and_does_not_fight_is_alert() {
+        let enemy = || true;
+        assert_eq!(mood(&stance(), enemy), Mood::Calm);
+        let half = Stance {
+            noticing: true,
+            ..stance()
+        };
+        assert_eq!(mood(&half, enemy), Mood::Alert);
+        // Not an enemy, or busy with someone else.
+        assert_eq!(mood(&half, || false), Mood::Calm);
+        let busy = Stance {
+            fights_other: true,
+            ..half
+        };
+        assert_eq!(mood(&busy, enemy), Mood::Calm);
+        // Once detected it is about to fight: no line of calming down
+        // comes between the notice and the fight.
+        let seen = Stance {
+            detects: true,
+            noticing: true,
+            ..stance()
+        };
+        assert_eq!(mood(&seen, enemy), Mood::Combat);
+        assert_eq!(mood(&seen, || false), Mood::Calm);
+    }
+
+    #[test]
+    fn the_enemy_check_is_not_made_for_the_calm_and_the_fighting() {
+        let never = || -> bool { panic!("asked") };
+        assert_eq!(mood(&stance(), never), Mood::Calm);
+        let fight = Stance {
+            fights_player: true,
+            detects: true,
+            ..stance()
+        };
+        assert_eq!(mood(&fight, never), Mood::Combat);
+    }
+
+    #[test]
+    fn a_fight_the_player_slipped_out_of_is_lost_until_it_is_sensed_again() {
+        let lost = Stance {
+            fights_player: true,
+            lost: true,
+            ..stance()
+        };
+        assert_eq!(mood(&lost, || true), Mood::Lost);
+        // Not sensing it for a moment is still a fight.
+        let far = Stance {
+            lost: false,
+            ..lost
+        };
+        assert_eq!(mood(&far, || true), Mood::Combat);
+        let found = Stance {
+            detects: true,
+            ..lost
+        };
+        assert_eq!(mood(&found, || true), Mood::Combat);
+    }
 
     fn sight(distance: f32) -> Sight {
         Sight {
@@ -351,6 +484,46 @@ mod tests {
             sneaking: true,
             ..Sneaker::default()
         }
+    }
+
+    #[test]
+    fn nothing_is_noticed_of_a_hidden_motionless_player_whatever_the_skills() {
+        let set = DetectionSettings::default();
+        let behind = Sight {
+            in_cone: false,
+            ..sight(1400.0)
+        };
+        for t in [Sneaker::default(), sneaker()] {
+            for skill in [0.0, 15.0, 100.0] {
+                let s = Sight {
+                    detector_skill: skill,
+                    ..behind
+                };
+                let level = detection_level(&set, &t, &s);
+                assert!(!noticing(&set, &t, &s, level), "{skill} {level}");
+            }
+        }
+        // Steps far off are too little, close ones are noticed.
+        let steps = Sneaker {
+            moving: true,
+            ..Sneaker::default()
+        };
+        let level = detection_level(&set, &steps, &behind);
+        assert!(!noticing(&set, &steps, &behind, level), "{level}");
+        let run = Sneaker {
+            running: true,
+            ..steps
+        };
+        let near = Sight {
+            line: true,
+            ..Sight {
+                distance: 500.0,
+                ..behind
+            }
+        };
+        let level = detection_level(&set, &run, &near);
+        assert!(noticing(&set, &run, &near, level), "{level}");
+        assert!(!noticing(&set, &run, &near, f32::NEG_INFINITY));
     }
 
     #[test]

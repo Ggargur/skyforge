@@ -13,6 +13,7 @@ use sky_game::boot::{GameLog, boot};
 use sky_game::combat::Phase;
 use sky_loadorder::GlobalFormId;
 use sky_papyrus::{ObjRef, Value};
+use sky_records::RecordView;
 use sky_runtime::actor_values::{HitOutcome, NAMES};
 use sky_runtime::{Runtime, form_handle};
 use sky_world::{ActorInstance, World};
@@ -62,6 +63,11 @@ struct Fight {
 
 /// Embershard Mine with one bandit, and a Falkreath guard placed near it.
 fn fight(data: &Path) -> Fight {
+    fight_with(data, None)
+}
+
+/// Like [`fight`], with the bandit placed as `placed` when given.
+fn fight_with(data: &Path, placed: Option<u32>) -> Fight {
     let setup = sky_game::setup::load_cell(data, None, None, "EmbershardMine01").expect("load");
     let world = Arc::clone(&setup.world);
     let t = Instant::now();
@@ -76,8 +82,10 @@ fn fight(data: &Path) -> Fight {
         .actors
         .iter()
         .find(|a| {
-            edid(&world, a.base) == "LvlBanditMeleeEvenTonedM"
-                && !rt.is_disabled(a.reference)
+            placed.map_or_else(
+                || edid(&world, a.base) == "LvlBanditMeleeEvenTonedM",
+                |r| a.reference == GlobalFormId::new(0, r),
+            ) && !rt.is_disabled(a.reference)
                 && !rt.is_dead(a.reference)
         })
         .expect("a bandit with a sword")
@@ -2115,4 +2123,75 @@ fn a_sword_picks_a_killmove_on_a_humanoid() {
         .is_some()
     });
     assert!(!none, "a blow that does not kill is a blow");
+}
+
+/// The blow that drives a bandit off makes it bark first (`HIT_`): it
+/// still cries out as it runs. Blows go through `Combat`, and the lines are
+/// taken before each tick and voiced for a second, as the game does.
+#[test]
+#[ignore = "needs SKYRIM_DATA"]
+fn a_bandit_the_player_drives_off_cries_out() {
+    let Some(data) = data_dir() else { return };
+    // This one's voice has `FLEE` lines.
+    let mut f = fight_with(&data, Some(0xB6FEC));
+    let (guard, bandit) = (f.guard.reference, f.bandit.reference);
+    f.driver.remove_actor(guard);
+    let mut said = Vec::new();
+    for _ in 0..30 {
+        // Whole and fearless again, the last bark's pause run out.
+        f.rt.set_actor_value(bandit, "Confidence", 4.0);
+        f.tick();
+        f.rt.ambient_update(10.0, &[]);
+        f.rt.restore_actor_value(bandit, "Health", 10_000.0);
+        let full = f.rt.actor_value(bandit, "Health").expect("bandit");
+        // A coward's mettle and health a punch short of half.
+        f.rt.set_actor_value(bandit, "Confidence", 1.0);
+        f.rt.damage_actor_value(bandit, "Health", full * 0.49);
+        for s in f.rt.take_say_requests() {
+            f.rt.say_finished(s.id);
+        }
+        let feet = f.driver.ai.actor(bandit).expect("bandit").feet() - Vec3::X * 60.0;
+        f.player = feet;
+        f.driver
+            .player_attack(&mut f.rt, feet, 0.0, false)
+            .expect("in reach");
+        assert!(f.rt.actor_value_percentage(bandit, "Health") < Some(0.5));
+        let mut voiced = Vec::new();
+        let mut heard = Vec::new();
+        for frame in 0..(3.0 / DT) as usize {
+            for s in f.rt.take_say_requests() {
+                for l in s.lines.iter().filter(|l| l.speaker == bandit) {
+                    let subtype = f
+                        .setup
+                        .world
+                        .with_record(l.topic, |_, body| {
+                            sky_records::Dial::decode(body, false).map(|d| d.subtype())
+                        })
+                        .and_then(Result::ok)
+                        .and_then(Result::ok)
+                        .expect("a topic");
+                    heard.push(String::from_utf8_lossy(&subtype).into_owned());
+                }
+                voiced.push((frame + (1.0 / DT) as usize, s.id));
+            }
+            for &(end, id) in &voiced {
+                if end == frame {
+                    f.rt.say_finished(id);
+                }
+            }
+            f.rt.ambient_update(DT, &[]);
+            f.tick();
+        }
+        for (_, id) in voiced {
+            f.rt.say_finished(id);
+        }
+        said.push(heard);
+    }
+    let cries = said
+        .iter()
+        .filter(|h| h.iter().any(|s| s == "FLEE"))
+        .count();
+    eprintln!("{cries} of {} flights cried out: {said:?}", said.len());
+    // `FLEE` responses are drawn by chance: most flights, not all.
+    assert!(cries > said.len() / 2, "{said:?}");
 }

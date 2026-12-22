@@ -12,6 +12,7 @@ use sky_game::ai::{AiDriver, AiFrame};
 use sky_game::boot::GameLog;
 use sky_game::combat::{Blow, BlowKind, Difficulty, Gear, NoShot, Phase};
 use sky_game::inventory::{EquipError, equip, unequip};
+use sky_game::player_graph::PlayerAct;
 use sky_loadorder::GlobalFormId;
 use sky_papyrus::MemorySource;
 use sky_physics::PlayerConfig;
@@ -613,6 +614,17 @@ fn the_player_draws_looses_and_runs_out_of_arrows() {
         a.driver.combat.player_loose(&mut a.rt, eye, aim),
         Err(NoShot::NotDrawn)
     );
+    // Drawn, then let go of by sitting down: the graph is told, and the
+    // key released on the seat shoots nothing.
+    assert_eq!(a.driver.combat.player_draw(&a.rt), Ok(()));
+    a.run(2.2, |_, _| false);
+    assert_eq!(a.driver.combat.release_player(), [PlayerAct::BowRelease]);
+    assert_eq!(a.driver.combat.release_player(), []);
+    assert_eq!(
+        a.driver.combat.player_loose(&mut a.rt, eye, aim),
+        Err(NoShot::NotDrawn)
+    );
+    assert_eq!(a.rt.item_count(player, gear_id(ARROW)), 2);
     // Loosed before the arrow is nocked (0.4 s): no shot, no arrow lost.
     assert_eq!(a.driver.combat.player_draw(&a.rt), Ok(()));
     a.run(0.2, |_, _| false);

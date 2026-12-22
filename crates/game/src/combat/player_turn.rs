@@ -75,6 +75,11 @@ impl PlayerTurn {
         self.drawn
     }
 
+    /// The weapons go away (sitting down on furniture).
+    pub fn sheathe(&mut self) {
+        self.drawn = false;
+    }
+
     /// A save is about to load: its death is over, and no reload is
     /// asked for again until the player was alive.
     pub fn save_loading(&mut self) {

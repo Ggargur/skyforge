@@ -148,6 +148,12 @@ runtime keeps timers for each. The lines are the subtypes the masters give actor
 | `NOTC`, `COTN` | the actor turns to fighting the player, and back |
 | `ATCK` | `fCombatDialogueAttackMinElapsedTime` to `...Max...` (5 to 10 s) while it fights the player |
 | `TAUT` | `fCombatDialogueTauntMinElapsedTime` to `...Max...` (10 to 30 s) while it fights the player |
+| `NOTA` | an enemy of the player (by factions) starts to notice it and does not fight yet |
+| `ALIL` | while alert, every `fCombatDetectionDialogueIdleMinElapsedTime` to `...Max...` (10 to 25 s) |
+| `ALTC`, `ALTN` | the alert actor starts to fight the player, or stops noticing it |
+| `COLO` | an actor fighting the player has not sensed it for 5 s |
+| `LOIL` | while it fights what it does not sense, on the same timers as `ALIL` |
+| `LOTC`, `LOTN` | it senses the player again, or gives up |
 
 The first valid response of the subtype (priority, conditions, say-once) is said through the
 same path as `Say`: voice, lips and a HUD subtitle. An actor says one line at a time, at most
@@ -156,9 +162,36 @@ silent. The timers are read from the masters' `GMST`s (the older `fAIMinGreeting
 friends do not exist in Skyrim); the load order's records win. Sources: the Creation Kit wiki
 and UESP pages on dialogue subtypes and the GMST list. Not verified (`TODO(unverified)` in the
 code): the hello range (300) and the idle range (500), which of the timers count from the last
-line of any kind, and the randomness inside each interval. Not done: the detection barks (`NOTA`,
-`ALIL`, `ALTC`, `ALTN`, `LOIL`, `LOTC`, `LOTN`, `COLO`: the AI has no alert or lost state to say
-them from), `BASH`, `FLEE`, `ALKL` and the `...NC` crime lines.
+line of any kind, and the randomness inside each interval.
+
+The detection lines follow a mood the game works out for each actor
+([`Combat::mood`](../crates/game/src/combat.rs), [`detection::mood`](../crates/game/src/combat/detection.rs)):
+*alert* is an actor that would fight the player on sight (factions and aggression), has not
+detected it yet, and is given something to notice: what light, noise and line of sight add over
+the rest level (`fSneakBaseValue` and the skills) covers half of the way to detection
+(`detection::noticing`, so a hidden, motionless player alerts nobody); *lost* is an actor that
+fights the player and has not sensed it for `LOST_AFTER` (5 s), whatever the player's stance
+(one within 150 units with nothing between still knows where the player is). The fight itself
+ends as before, after `LOSE_SIGHT_TIME` of a sneaking player it does not sense, and the actor
+says `LOTN`; everything else is calm or in combat as before. A change into combat says `NOTC` when the
+voice has no `ALTC` or `LOTC` response, and an actor says the lines of changes between calm and alert at most once
+every 10 s (the meter flickers at the edge). The masters' responses for these subtypes are
+conditioned on the voice type and a random percent, so the same actor does not always speak (the
+responses the Whiterun guards' voice gets for these subtypes are blank: they keep silent; many
+bandits' voices have lines).
+Nothing here is saved: a load starts the states over. Not verified (`TODO(unverified)`): that
+the original's alert and lost states are these, the half-way threshold, the 5 s and the dwell of
+the flicker guard. Not done: `ALKL` (ally killed), `AVTH`, `YIEL` and `ACYI` (yielding): their
+responses in the masters are mostly empty and the AI has no yielding.
+
+In the viewer, a bandit of Embershard Mine hears the sneaking player and says so ("What was
+that?", the HUD subtitle):
+
+```sh
+skyforge-viewer --data "$SKYRIM_DATA" --cell EmbershardMine01 --difficulty novice \
+  --meet-ref b6fec --meet-distance 500 --act 150:sneak --act 200:meet \
+  --screenshot alert.png --screenshot-at 330 --max-frames 350
+```
 
 ### Barks of events
 
@@ -168,7 +201,16 @@ a power attack), `BLED` (put down bleeding out), `DETH` (killed; the host does n
 for the speaker being dead), and what each witness (three at most) says of a crime the player
 committed in sight: `STEA`, `ASSA`, `MURD`, `TRES`, `PICC` (the witnesses are the ones the game
 reports to `commit_crime`, so the line comes whether or not the crime costs a bounty, the victim
-having a crime faction or not). An actor barks at most once every
+having a crime faction or not). The "NC" variants (`ASNC`, `MUNC`, `STFN`, `TRAN`, `PICN`) are
+tried first when the crime costs no bounty (no crime faction, a faction that keeps none or ignores
+that kind of crime), by the witnesses that neither fight the player nor would attack it on sight,
+the victim first when it is one of them (its line takes the place of its `HIT_` one, and it counts
+as `IsActorAVictim`): nothing public says what "NC" stands for,
+and the masters' lines (the victim's "What have I done, Listener?", a follower letting the player
+take what is its own) fit a crime that is none; an actor with no `...NC` response says the plain
+line. `BASH` and `FLEE` are said as the combat AI starts a bash or turns to run; `FLEE` does not
+wait out the pause and takes the place of a `HIT_` line not said yet (after one already being
+voiced, it follows). An actor barks at most once every
 `fCombatDialogueAttackMinElapsedTime` (5 s), except for its death, and an actor with no valid
 response for what happened waits out the pause too; the player never barks, nobody barks while
 the player talks to someone, and an actor in the middle of a line (its own, a scene's or a
@@ -176,7 +218,7 @@ script's `Say`) is not cut off by a bark. Sources: the names of the
 subtypes are the game settings' (`sTopicSubtypeTextCombat...`); UESP and the CK wiki say nothing
 of who says what or how often, so who speaks and the pause are `TODO(unverified)`. The pauses are
 per session (a load clears them). The masters have 311 `HIT_`, 140 `DETH`, 76 `BLED`, 69 `POAT`,
-45 `BLOC`, 30 `STEA`, 91 `TRES`, 29 `MURD`, 24 `ASSA` and 20 `PICC` responses.
+45 `BLOC`, 30 `STEA`, 91 `TRES`, 29 `MURD`, 24 `ASSA`, 20 `PICC`, 46 `BASH` and 59 `FLEE` responses (and 28 `ASNC`, 27 `MUNC`, 16 `STFN`, 13 `TRAN` and 24 `PICN`).
 
 ## Scenes
 

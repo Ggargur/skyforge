@@ -30,6 +30,7 @@ mod exteriors;
 mod faces_real;
 mod first_person_real;
 mod flight_real;
+mod furniture_motion_real;
 mod grass_real;
 mod holes_real;
 mod interaction_real;
