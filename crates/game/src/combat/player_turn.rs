@@ -236,6 +236,10 @@ pub fn player_turn(acts: Vec<Act>, f: &mut CombatFrame<'_, '_>) -> PlayerTurnOut
     // The blows: a killing one throws its corpse; those on the player
     // go to the log.
     let blows = f.driver.combat.take_blows();
+    // A queued swing of the last tick may have started a killmove.
+    for event in f.driver.combat.take_player_paired() {
+        eprintln!("killmove: {event}");
+    }
     out.landed = landed(f, &blows);
     for l in &out.landed {
         let b = &l.blow;

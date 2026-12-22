@@ -176,7 +176,8 @@ lands on the behavior graph's `HitFrame`, on the target within the weapon's
 reach × `fCombatDistance` and inside a cone in front **at that moment**, and
 ends on `attackStop`; a graph that raises neither is timed out. A block only
 counts against what comes from the front. A bash staggers, reaches
-`fCombatBashReach` (141 units), is not blocked and lands 0.3 s in.
+`fCombatBashReach` (141 units), is not blocked and lands on its clip's
+`HitFrame` (or 0.3 s in), at a speed the weapon's does not change.
 
 ### The player's swing
 
@@ -199,6 +200,8 @@ counts against what comes from the front. A bash staggers, reaches
 - The clips play at the weapon's speed: `weaponSpeedMult` and
   `leftWeaponSpeedMult` are the `WEAP` speed times the actor value, for NPCs
   too.
+- Raising the block or shouting takes the graph out of the attack, so the
+  swing ends there, hit or not; a shout ends a bash too.
 - The fists' graph states hear no `attackPowerStartInPlace`: their power attack
   is `attackPowerStartForwardH2HRightHand`.
 - An attack the graph does not take (still drawing, say) is no swing, and its
@@ -212,6 +215,10 @@ TODO(unverified): which graph the engine listens to in first person (its
 `attackStop` comes some 0.2 s after the body's), that a dual attack whose clip
 raises several `HitFrame`s hits once with each hand, that nothing chains out
 of a power attack, and which unarmed power attack the engine picks.
+
+TODO(unverified): the graph refuses an attack in the air, and a jump during
+the wind-up leaves the attack before its hit, so no attack from a jump lands
+here; what the engine does with one is not known.
 
 ## Bows
 

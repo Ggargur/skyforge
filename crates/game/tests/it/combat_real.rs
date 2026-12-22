@@ -2293,4 +2293,103 @@ fn the_player_s_swing_lasts_as_its_clip_does() {
     assert_eq!(hits.len(), 1);
     assert_eq!(hits[0].1.kind, sky_game::combat::BlowKind::Bash);
     assert!(sword_hit > 0.0);
+    // A slow weapon's bash is no slower: its clip's `HitFrame`, before
+    // `bashStop`.
+    outfit(&mut f, &[("IronWarhammer", 1)]);
+    let (hits, _) = swung(&mut f, hands(6, 0), (Swing::Right, false), None, false);
+    assert_eq!(hits.len(), 1, "two handed bash");
+    assert_eq!(hits[0].1.kind, sky_game::combat::BlowKind::Bash);
+    assert!((0.15..0.3).contains(&hits[0].0), "{}", hits[0].0);
+}
+
+/// Frames until the player's swing is over, `at` seconds in doing `what`:
+/// its blows and how long it lasted.
+fn interrupted(
+    f: &mut Fight,
+    drawn: sky_game::player_graph::Hands,
+    power: bool,
+    at: f32,
+    what: impl Fn(&mut Fight),
+) -> (usize, f32) {
+    use sky_game::combat::swing::Press;
+    for _ in 0..(3.0 / DT) as usize {
+        player_frame(f, drawn, None);
+    }
+    let foe = f.driver.ai.actor(f.bandit.reference).expect("bandit");
+    f.player = foe.feet() - Vec3::X * 70.0;
+    let me = f.rt.player();
+    f.rt.restore_actor_value(me, "Stamina", 1000.0);
+    let keys = (sky_game::combat::Swing::Right, power);
+    let (_, pressed) = player_frame(f, drawn, Some(keys));
+    assert_eq!(pressed, Some(Press::Started));
+    let (mut blows, mut t, mut done) = (0, 0.0, false);
+    while f.driver.combat.player_swinging().is_some() && t < 8.0 {
+        t += DT;
+        if !done && t >= at {
+            done = true;
+            what(f);
+        }
+        // The weapon's, not the shout's own.
+        let frame = player_frame(f, drawn, None).0;
+        blows += frame
+            .iter()
+            .filter(|b| b.kind == sky_game::combat::BlowKind::Melee)
+            .count();
+    }
+    assert!(done, "over before {at}: {t}");
+    (blows, t)
+}
+
+/// The block raised, or a shout, in the middle of a swing: the graph
+/// leaves the attack, so the swing ends with it (no late hit, and the
+/// next press is heard).
+#[test]
+#[ignore = "needs SKYRIM_DATA"]
+fn a_block_or_a_shout_ends_the_player_s_swing() {
+    use sky_game::combat::Swing;
+    use sky_game::combat::swing::Press;
+    use sky_game::player_graph::{Hands, PlayerAct, PlayerGraph};
+    let Some(data) = data_dir() else { return };
+    let mut f = fight(&data);
+    f.driver.remove_actor(f.guard.reference);
+    let source = sky_game::animation::vfs_projects(Arc::clone(&f.setup.vfs));
+    let third = source("meshes/actors/character/defaultmale.hkx").expect("body");
+    f.driver.set_player_graph(Some(PlayerGraph::new(third)));
+    let me = f.rt.player();
+    let block = |f: &mut Fight| {
+        assert!(f.driver.combat.player_block(&f.rt, true));
+        f.driver.player_act(PlayerAct::Block(true));
+    };
+    for (item, right) in [("IronSword", 1), ("IronWarhammer", 6)] {
+        outfit(&mut f, &[(item, 1)]);
+        let drawn = Hands { right, left: 0 };
+        for power in [false, true] {
+            // In the wind up, and past the sword's hit frame.
+            for at in [0.1, 0.6] {
+                let (blows, lasted) = interrupted(&mut f, drawn, power, at, block);
+                eprintln!("{item} power {power} block at {at}: {blows}, over at {lasted:.2}");
+                let landed = right == 1 && at > 0.5;
+                assert_eq!(blows, usize::from(landed), "{item} {power} {at}");
+                assert!(lasted < at + 0.1, "{item} {power} {at}: {lasted}");
+                // The block is up: the next press bashes.
+                f.rt.restore_actor_value(me, "Stamina", 1000.0);
+                let (_, pressed) = player_frame(&mut f, drawn, Some((Swing::Right, false)));
+                assert_eq!(pressed, Some(Press::Started), "{item} {power} {at}");
+                assert!(f.driver.combat.player_swinging().is_some_and(|s| s.bash));
+                f.driver.combat.player_block(&f.rt, false);
+                f.driver.player_act(PlayerAct::Block(false));
+            }
+        }
+    }
+    let shout = f.rt.find_shout("UnrelentingForceShout").expect("SHOU");
+    assert!(f.rt.unlock_word(shout.words[0].word.expect("a word")));
+    assert!(f.rt.add_shout(me, shout.id));
+    assert!(f.rt.equip_shout(me, shout.id));
+    let drawn = Hands { right: 6, left: 0 };
+    let (blows, lasted) = interrupted(&mut f, drawn, false, 0.1, |f| {
+        assert!(f.driver.combat.player_shout(&f.rt).is_ok());
+    });
+    eprintln!("shout: {blows}, over at {lasted:.2}");
+    assert_eq!(blows, 0);
+    assert!(lasted < 0.25, "{lasted}");
 }

@@ -470,6 +470,11 @@ impl PlayerGraph {
         self.landing = (l.elapsed < LAND_SETTLE).then_some(l);
     }
 
+    /// Whether a state took the event `name` in the last update.
+    pub fn took(&self, name: &str) -> bool {
+        self.animator.took(name)
+    }
+
     /// Whether the graph did not take the attack or bash it was told
     /// before its last update.
     pub fn attack_refused(&self) -> bool {

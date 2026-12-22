@@ -46,11 +46,15 @@ const SWING_HEARD: f32 = 0.15;
 
 /// Whether a swing (or a `bash`) `timer` seconds old reached its hit,
 /// and whether it is over, by what its graph raised (`None`: it has no
-/// graph, and time tells).
+/// graph, and time tells). A bash's clip does not play at the weapon's
+/// speed, so its `timer` is in real seconds.
 pub(super) fn marks(bash: bool, timer: f32, raised: Option<&dyn Fn(&str) -> bool>) -> (bool, bool) {
     let said = |name| raised.is_some_and(|r| r(name));
     if bash {
-        return (timer >= BASH_HIT, timer >= BASH_TIME || said("bashStop"));
+        return (
+            said("HitFrame") || timer >= BASH_HIT,
+            timer >= BASH_TIME || said("bashStop"),
+        );
     }
     match raised {
         Some(_) => (
@@ -69,8 +73,8 @@ pub struct PlayerSwing {
     pub bash: bool,
     /// The hit frame passed.
     pub hit: bool,
-    /// Seconds at the weapon's speed (at most real seconds, so that a
-    /// slow weapon is not timed out early).
+    /// Seconds at the weapon's speed, as its clip plays (a bash's: real
+    /// seconds).
     timer: f32,
     speed: f32,
     /// The weapons it is swung with (right, left): another one ends it.
@@ -337,7 +341,13 @@ impl Combat {
             rt.restore_actor_value(player, "stamina", cost);
             return;
         }
-        s.timer += dt.max(0.0) * s.speed.clamp(0.1, 1.0) * s.speed.max(1.0);
+        // The graph leaves the attack for a shout, and a swing's for the
+        // block too, with no `HitFrame` or `attackStop` to come.
+        if graph.is_some_and(|g| g.took("shoutStart") || (!s.bash && g.took("blockStart"))) {
+            self.player_end_swing();
+            return;
+        }
+        s.timer += dt.max(0.0) * if s.bash { 1.0 } else { s.speed };
         let heard = s.timer >= SWING_HEARD;
         let raised = |name: &str| {
             heard && graph.is_some_and(|g| g.raised_events().any(|e| e.eq_ignore_ascii_case(name)))
@@ -397,6 +407,7 @@ mod tests {
         assert_eq!(marks(false, SWING_HIT, None), (true, false));
         assert_eq!(marks(false, SWING_HIT * 2.5, None), (true, true));
         assert_eq!(marks(true, BASH_HIT, Some(&none)), (true, false));
+        assert_eq!(marks(true, 0.2, Some(&hit)), (true, false));
         assert_eq!(marks(true, BASH_TIME, None), (true, true));
     }
 }

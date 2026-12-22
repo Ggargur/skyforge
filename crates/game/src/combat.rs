@@ -2887,6 +2887,13 @@ impl Combat {
         let ids: Vec<GlobalFormId> = self.fighters.keys().copied().collect();
         for id in ids {
             let anim = animators.get(&id);
+            // A swing's clip plays at its weapon's speed: its time too.
+            let pace = match self.fighters.get(&id).map(|f| f.phase) {
+                Some(Phase::Attacking { swing, .. }) if anim.is_some() => {
+                    self.swing_speeds(rt, id)[usize::from(swing == Swing::Left)]
+                }
+                _ => 1.0,
+            };
             let Some(f) = self.fighters.get_mut(&id) else {
                 continue;
             };
@@ -2904,7 +2911,7 @@ impl Combat {
                     let raised = |e: &str| anim.is_some_and(|a| a.raised(e));
                     let (at_hit, over) = swing::marks(
                         false,
-                        f.timer,
+                        f.timer * pace,
                         anim.map(|_| &raised as &dyn Fn(&str) -> bool),
                     );
                     if !hit && at_hit {
