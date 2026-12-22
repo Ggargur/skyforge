@@ -93,15 +93,18 @@ impl<A: AudioOut> Session<A> {
             }
         }
         // Not from furniture, a killmove's grip, the ground or paralysis.
-        let me = cx.rt.player();
-        let free = alive
-            && !self.furniture.busy()
-            && ai.and_then(|a| a.player_held()).is_none()
-            && !cx.rt.is_ragdolled(me)
-            && !cx.rt.magic_flags(me).paralyzed;
-        for slot in std::mem::take(&mut self.hotkey_requests) {
-            if free && !self.ui.as_ref().is_some_and(UiLayer::wants_input) {
-                items.hotkey(&mut cx, self.ui.as_mut(), slot);
+        let slots = std::mem::take(&mut self.hotkey_requests);
+        if !slots.is_empty() {
+            let me = cx.rt.player();
+            let free = alive
+                && !self.furniture.busy()
+                && ai.and_then(|a| a.player_held()).is_none()
+                && !cx.rt.is_ragdolled(me)
+                && !cx.rt.magic_flags(me).paralyzed;
+            for slot in slots {
+                if free && !self.ui.as_ref().is_some_and(UiLayer::wants_input) {
+                    items.hotkey(&mut cx, self.ui.as_mut(), slot);
+                }
             }
         }
         let step = items.update(&mut cx, self.ui.as_mut());

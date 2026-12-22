@@ -6,7 +6,7 @@ with Scaleform. Skyforge plays the same files with
 
 So far these menus run: the HUD, the message box, the dialogue menu (see
 [Dialogue](dialogue.md)), the inventory, container and barter menus (see
-[Items](items.md)), the magic menu, the book and lockpicking menus, the
+[Items](items.md)), the magic and favourites menus, the book and lockpicking menus, the
 crafting menu (see [Crafting](crafting.md)), and the skills, level-up,
 training and tween menus (see [Progression](progression.md)). The map and
 the rest are not done.
@@ -66,6 +66,12 @@ imports, and gives `Selection` Scaleform's controller focus groups.
 An open item menu takes the input over the dialogue menu. Opening one takes
 about 3 ms.
 
+Once closing has begun the menu takes no keys and waits for the movie's
+`CloseMenu`, for 3 seconds at most: a mod's movie that never sends it is
+taken down then, so it cannot stop the world for good. A Tab or Escape
+pressed in the first 0.2 seconds, which the movie ignores while it fades
+in, is remembered and closes the menu when the fade is over.
+
 `--no-ui` turns the menus off; notifications and message boxes are then
 logged.
 
@@ -77,10 +83,10 @@ noted in its headers (`include/RE/I/InventoryMenu.h` and the like):
 
 | Stops the world | Goes on |
 |---|---|
-| inventory, container (also pickpocketing), barter, magic, book, lockpicking, message box, tween, skills, level up, training | HUD, dialogue, crafting |
+| inventory, container (also pickpocketing), barter, magic, favourites, book, lockpicking, message box, tween, skills, level up, training | HUD, dialogue, crafting |
 
-The journal, map, favourites and sleep/wait menus carry the flag too and are
-to be added when they exist. The loading screen carries it as well; there is
+The journal, map and sleep/wait menus carry the flag too and are to be added
+when they exist. The loading screen carries it as well; there is
 none here yet.
 
 Stopped under such a menu: the player's movement and physics, actors' AI,
@@ -124,6 +130,7 @@ recharge; an effect's time left.
 | Click, E, Enter | Equip to the right hand, or the voice slot |
 | Right click, the key bound to "LeftEquip" (none by default) | Equip to the left hand |
 | R | Unlock a shout's next learned word with a dragon soul |
+| F | Mark or unmark a spell, power or shout as a [favourite](#favourites-menu) |
 
 A spell's record (`ETYP`) says which hands it takes: a two-handed spell takes
 both whatever was pressed. Choosing the spell a hand already holds empties the
@@ -136,8 +143,49 @@ with the rest of the magic.
 TODO(unverified): the categories' order, the cards of powers, that choosing a
 held spell empties the hand, and that the keyboard has no left-hand key.
 
-Not done: favourites (#285); the perks that raise a spell's magnitude are not
+Not done: the perks that raise a spell's magnitude are not
 counted in its description; a greater power is not limited to once a day.
+
+## Favourites menu
+
+`favoritesmenu.swf` (`sky_ui::item_menu`, the menu with a list alone). Q
+(`controlmap.txt`'s "Favorites") opens it in the world; Tab, Escape and Q
+close it. It [stops the world](#pausing). The interface was read from the
+movie at run time (its instance names and what it calls back), not from
+published source, so the names are TODO(unverified) against other versions:
+the list `MenuHolder.Menu_mc.List_mc` with `EntriesA` (`text`, `equipState`,
+`hotkey`), `ItemSelect` for the chosen entry and `FadeDone` when it has faded
+out.
+
+F marks and unmarks the selected entry of the inventory or magic menu. What
+may be marked is the player's weapons, apparel, ammunition, potions, poisons,
+food, scrolls and torches, and its spells, powers and shouts
+(TODO(unverified): ingredients are left out with books, keys, soul gems and
+miscellaneous items). A favourite is a base form, as SKSE's
+`Game.IsObjectFavorited` has it: a stack is one favourite, an enchanted copy
+made at play another. It goes, with its hotkey, when the last of the item
+leaves the player (dropped, sold, stored, used up or taken) or a script
+removes the spell or shout. Community sources say the original does so;
+there is no official one. The marks and hotkeys are saved (`FAVS`).
+
+| Input | Action |
+|---|---|
+| Up, Down (W, S) | Select |
+| Click, E, Enter | Equip to the right hand or the voice slot, or use |
+| Right click | Equip to the left hand |
+| F | Take the entry off the favourites |
+| 1 to 8 | Give the entry that hotkey (again: take it away) |
+
+The list is by name, with a count for a stack, the equip mark of each hand
+and the hotkey before the name.
+
+In the world 1 to 8 (`Hotkey1` to `Hotkey8`) equip what has that key: a
+weapon or spell to the right hand, put away when pressed again; a shield,
+apparel or ammunition on and off; a power or shout into the voice slot and
+out; a potion or food is drunk or eaten. Nothing happens while a menu takes
+the input, or while the player is dead, paralysed, thrown down, sitting or
+held by a paired animation. TODO(unverified): the hand a hotkey picks, the
+second press for a shout, the order of the list, and the count.
 
 ## Book menu
 
@@ -350,7 +398,8 @@ level meter's start and end, as the game sends it.
 
 An open message box takes the keys it knows and the mouse, then the
 level-up menu, the skills menu, the training menu, an open book
-(the keys only), the lockpicking menu, the crafting menu, an open item menu,
+(the keys only), the lockpicking menu, the crafting menu, an open item menu
+(the favourites menu is one),
 the tween menu, then the dialogue menu. Other keys are dropped, and movement and look
 input are reset.
 
@@ -539,7 +588,7 @@ script-guard commit, from a fork ([Modded menus](#modded-menus)).
 
 ## Not done
 
-- The other menus: the journal (#284), favourites (#285), the map
+- The other menus: the journal (#284), the map
   (#286), sleeping and waiting (#287), the main menu, loading screens and the
   character menu (#288).
 - In the crafting menu: the 3D item preview (`ShowItem3D`,
@@ -563,6 +612,7 @@ cargo test -p sky-ui --test it -- --ignored --nocapture --test-threads 4
 cargo test -p sky-ui --test it real_data:: -- --ignored --nocapture
 cargo test -p sky-ui --test it books:: -- --ignored --nocapture
 cargo test -p sky-ui --test it crafting_menu:: -- --ignored --nocapture
+cargo test -p sky-ui --test it favorites_menu:: -- --ignored --nocapture
 cargo test -p sky-ui --test it magic_menu:: -- --ignored --nocapture
 cargo test -p sky-ui --test it modded_menus:: -- --ignored --nocapture
 cargo test -p sky-ui --test it menu_clicks:: -- --ignored --nocapture
