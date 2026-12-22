@@ -13,7 +13,7 @@
 //! | murder | `MURD` | each witness | the player killed someone in sight |
 //! | trespass | `TRES` | each witness | the player trespassed in sight |
 //! | pickpocket | `PICC` | each witness | the player was caught pickpocketing |
-//! | no-crime variants | `ASNC`, `MUNC`, `STFN`, `TRAN`, `PICN` | the victim, then each witness | the same, when it costs the player no bounty |
+//! | no-crime variants | `ASNC`, `MUNC`, `STFN`, `TRAN`, `PICN` | each witness on no hostile terms, the victim first | the same, when it costs the player no bounty |
 //! | bash | `BASH` | the one bashing | it starts a bash |
 //! | flee | `FLEE` | the one fleeing | it turns to run from the fight |
 //!
@@ -37,14 +37,17 @@
 //!
 //! The `...NC` lines: nothing public says what "NC" stands for. What the
 //! masters' responses show is lines of the victim ("What have I done,
-//! Listener?", condition `GetIsVictim`) and of witnesses to what is no
+//! Listener?", condition `IsActorAVictim`) and of witnesses to what is no
 //! crime (a murder Cicero cheers, a follower letting the player take what
 //! is its own: "Help yourself, by all means"), so they are read as the
 //! lines of a crime that costs no bounty: the faction does not keep one,
 //! ignores that kind of crime or the victim has no crime faction. They
-//! are said first, by the victim and then each witness (the three at
-//! most); an actor with no valid `...NC` response says the plain crime
-//! line, as before.
+//! are said first, by the victim (when it saw who did it) and then each
+//! witness (the three at most), but only by those that neither fight the
+//! player nor would attack it on sight: the masters' texts are of people
+//! on good terms with it. The victim's `...NC` line takes the place of
+//! its `HIT_` one. An actor with no valid `...NC` response says the plain
+//! crime line.
 //! TODO(unverified): the original's rule for when an `...NC` line is said.
 //! `BASH` and `FLEE` are said as the combat AI starts the bash or turns
 //! to run (the masters' `FLEE` lines are conditioned on burning or on the
@@ -67,6 +70,7 @@ use sky_records::dialogue::{
 
 use crate::actor_values::{Hit, HitOutcome};
 use crate::ambient::MAX_LINES;
+use crate::cell_resets::attacks_on_sight;
 use crate::crime::CrimeKind;
 use crate::dialogue::{SayFor, SayStage};
 use crate::state::State;
@@ -221,9 +225,35 @@ impl State {
         }
     }
 
-    /// What the victim and the witnesses of a crime of the player say.
-    /// `costs`: the crime costs a bounty; when it does not the speakers
-    /// try the `...NC` line first, the victim before the witnesses.
+    /// Whether `actor` fights the player or would attack it on sight.
+    fn against_player(&mut self, actor: GlobalFormId) -> bool {
+        let player = self.player;
+        if self.combat_target(actor) == Some(player) {
+            return true;
+        }
+        let aggression = self.av_get(actor, "aggression").unwrap_or(0.0);
+        aggression >= 1.0 && attacks_on_sight(aggression, self.actor_reaction(actor, player))
+    }
+
+    /// The victim's `subtype` line, if it has one: it takes the place of
+    /// the line of the blow it has not said yet, and does not wait out
+    /// that line's pause.
+    fn victim_bark(&mut self, victim: GlobalFormId, subtype: [u8; 4]) -> bool {
+        if self.subtype_info(subtype, victim, None).is_none() {
+            return false;
+        }
+        self.dialogue.drop_own_requests(victim);
+        if !self.dialogue.speaks_a_line(victim) {
+            self.ambient.speaking.remove(&victim);
+        }
+        self.ambient.barks.paused.remove(&victim);
+        self.bark(victim, subtype, false)
+    }
+
+    /// What the witnesses of a crime of the player say, the `victim` first
+    /// when it is one of them (one that saw nothing says nothing).
+    /// `costs`: the crime costs a bounty; when it does not, those on no
+    /// hostile terms with the player try the `...NC` line first.
     pub(crate) fn crime_barks(
         &mut self,
         kind: CrimeKind,
@@ -234,28 +264,39 @@ impl State {
         let Some(plain) = crime_subtype(kind) else {
             return;
         };
-        let lines: Vec<[u8; 4]> = match no_crime_subtype(kind) {
-            Some(nc) if !costs => vec![nc, plain],
-            _ => vec![plain],
-        };
-        let mut speakers: Vec<GlobalFormId> = Vec::with_capacity(witnesses.len() + 1);
-        if !costs && let Some(v) = victim {
-            speakers.push(v);
-        }
+        let nc = no_crime_subtype(kind).filter(|_| !costs);
+        let victim = victim.filter(|v| witnesses.contains(v));
+        let mut speakers: Vec<GlobalFormId> = Vec::with_capacity(witnesses.len());
+        speakers.extend(victim);
         for &w in witnesses {
             if !speakers.contains(&w) {
                 speakers.push(w);
             }
         }
+        self.dialogue.crime_victim = victim;
         let mut said = 0;
         for w in speakers {
             if said >= MAX_WITNESS_LINES {
                 break;
             }
-            if self.bark_of(w, &lines, false) {
+            let nc = nc.filter(|_| !self.against_player(w));
+            let spoke = match nc {
+                Some(nc) if victim == Some(w) => {
+                    self.victim_bark(w, nc) || self.bark(w, plain, false)
+                }
+                Some(nc) => self.bark_of(w, &[nc, plain], false),
+                None => self.bark(w, plain, false),
+            };
+            if spoke {
                 said += 1;
+                if victim == Some(w) {
+                    // Its request, the last queued, is chosen as a victim's.
+                    let id = self.dialogue.last_request();
+                    self.dialogue.victim_requests.insert(id);
+                }
             }
         }
+        self.dialogue.crime_victim = None;
     }
 }
 

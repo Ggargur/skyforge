@@ -11,6 +11,7 @@ use sky_esp::Subrecords;
 use sky_loadorder::GlobalFormId;
 use sky_papyrus::{MemoryLog, ObjRef, ScriptSource, Value};
 use sky_records::{RecordView, StringTables};
+use sky_runtime::actor_values::Hit;
 use sky_runtime::{DialogueLine, DialogueText, Runtime, form_handle};
 use sky_vfs::Vfs;
 use sky_world::World;
@@ -132,7 +133,6 @@ impl Game {
             .unwrap_or_default()
     }
 
-    /// The placed reference of the unique NPC with EditorID `edid`.
     /// The first placed reference of the NPC `edid`.
     fn actor(&self, edid: &str) -> GlobalFormId {
         self.placed(edid).next().expect("reference")
@@ -893,22 +893,28 @@ fn a_bandit_grunts_when_it_bashes_and_cries_out_when_it_flees() {
     let who = talking_bandit(&mut g);
     let mut said = std::collections::BTreeSet::new();
     for _ in 0..40 {
-        g.rt.bash_bark(who);
-        g.rt.flee_bark(who);
-        for (speaker, subtype, _) in said_lines(&mut g) {
-            assert_eq!(speaker, who);
-            said.insert(subtype);
+        for flee in [false, true] {
+            if flee {
+                g.rt.flee_bark(who);
+            } else {
+                g.rt.bash_bark(who);
+            }
+            for (speaker, subtype, _) in said_lines(&mut g) {
+                assert_eq!(speaker, who);
+                said.insert(subtype);
+            }
+            // A bark per pause (five seconds).
+            g.rt.ambient_update(5.0, &[]);
+            g.rt.ambient_update(1.0, &[]);
         }
-        // A bark per pause (five seconds).
-        g.rt.ambient_update(6.0, &[]);
     }
-    assert!(said.contains("BASH") || said.contains("FLEE"), "{said:?}");
+    assert!(said.contains("BASH") && said.contains("FLEE"), "{said:?}");
     assert!(said.iter().all(|s| s == "BASH" || s == "FLEE"), "{said:?}");
     eprintln!("{said:?}");
 }
 
-/// Assaulting Cicero, whose crime faction keeps no bounty for it, makes
-/// him say an `ASNC` line; assaulting a Whiterun guard, a crime, makes
+/// Assaulting Astrid, whose crime faction keeps no bounty for it, makes
+/// her say an `ASNC` line; assaulting a Whiterun guard, a crime, makes
 /// the witness (Hulda) say `ASSA`.
 #[test]
 #[ignore = "needs SKYRIM_DATA"]
@@ -917,7 +923,7 @@ fn a_crime_without_a_bounty_says_the_no_crime_line_and_one_with_a_bounty_the_pla
     let Some(mut g) = new_game() else { return };
     let guard = g.actor("GuardWhiterunImperialGate");
     let hulda = g.actor("Hulda");
-    let cicero = g.actor("Cicero");
+    let astrid = g.actor("Astrid");
     let mut seen = std::collections::BTreeMap::new();
     for _ in 0..30 {
         assert!(
@@ -929,21 +935,56 @@ fn a_crime_without_a_bounty_says_the_no_crime_line_and_one_with_a_bounty_the_pla
             seen.entry((false, subtype)).or_insert(text);
         }
         g.rt.ambient_update(6.0, &[]);
-        assert_eq!(g.rt.commit_crime(CrimeKind::Assault, cicero, &[]), None);
-        assert!(
-            g.rt.commit_crime(CrimeKind::Assault, cicero, &[hulda])
-                .is_none()
+        // As the game reports it: the blow, then the assault, the victim
+        // among the witnesses.
+        let player = g.rt.player();
+        g.rt.hit(Hit {
+            attacker: Some(player),
+            target: astrid,
+            source: None,
+            power: false,
+            blocked: false,
+            damage: 0.1,
+        });
+        g.rt.note_assaulted(astrid);
+        assert_eq!(
+            g.rt.commit_crime(CrimeKind::Assault, astrid, &[astrid]),
+            None
         );
         for (speaker, subtype, text) in said_lines(&mut g) {
-            seen.entry((speaker == cicero, subtype)).or_insert(text);
+            assert_eq!(speaker, astrid);
+            seen.entry((true, subtype)).or_insert(text);
         }
         g.rt.ambient_update(6.0, &[]);
     }
     eprintln!("{seen:#?}");
     // The crime with a bounty (the guard has a crime faction) is the
-    // plain line; Cicero, whose faction keeps none, says the NC one.
+    // plain line; Astrid, whose faction keeps none, says the NC one.
     assert!(seen.contains_key(&(false, "ASSA".to_owned())), "{seen:?}");
     assert!(seen.contains_key(&(true, "ASNC".to_owned())), "{seen:?}");
+}
+
+/// A pickpocketed actor on no hostile terms says its own `PICN` line.
+#[test]
+#[ignore = "needs SKYRIM_DATA"]
+fn a_pickpocketed_victim_without_a_crime_faction_says_the_victims_line() {
+    use sky_runtime::crime::CrimeKind;
+    let Some(mut g) = new_game() else { return };
+    for edid in ["Cicero", "Astrid", "Nazir"] {
+        let who = g.actor(edid);
+        let mut said = std::collections::BTreeMap::new();
+        for _ in 0..30 {
+            g.rt.commit_crime(CrimeKind::Pickpocket, who, &[who]);
+            for (speaker, subtype, text) in said_lines(&mut g) {
+                assert_eq!(speaker, who);
+                said.entry(subtype).or_insert(text);
+            }
+            g.rt.ambient_update(5.0, &[]);
+            g.rt.ambient_update(1.0, &[]);
+        }
+        eprintln!("{edid}: {said:?}");
+        assert!(said.contains_key("PICN"), "{edid}: {said:?}");
+    }
 }
 
 // ------------------------------------------------------------ story manager

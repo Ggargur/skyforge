@@ -27,11 +27,11 @@
 //! | lost to normal | `LOTN` | it gives up |
 //!
 //! The detection states are the host's ([`Mood`]): `Alert` is one that
-//! would fight the player on sight, whose stealth meter rose and that has
-//! not detected it yet; `Lost` is an actor that
-//! fights the player and does not sense it (the player sneaked away).
+//! would fight the player on sight, that light, noise or sight give
+//! something to notice and that has not detected it yet; `Lost` is an
+//! actor that fights the player and has not sensed it for a few seconds.
 //! TODO(unverified): the original's alert and lost states are not
-//! documented; these follow the stealth meter and the combat target. A
+//! documented; these follow detection and the combat target. A
 //! line for a change into combat falls back to `NOTC` when the voice has
 //! no `ALTC` or `LOTC` response; the changes between calm and alert are
 //! said at most once every `fCombatDetectionDialogueIdleMinElapsedTime`
@@ -80,8 +80,8 @@ pub const MAX_LINES: usize = 3;
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Mood {
     Calm,
-    /// One that would fight the player, is noticing it (the stealth meter
-    /// is rising) and has not detected it yet.
+    /// One that would fight the player, is noticing it and has not
+    /// detected it yet.
     Alert,
     /// Fighting the player, and sensing it.
     Combat,

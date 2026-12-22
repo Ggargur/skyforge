@@ -151,7 +151,7 @@ runtime keeps timers for each. The lines are the subtypes the masters give actor
 | `NOTA` | an enemy of the player (by factions) starts to notice it and does not fight yet |
 | `ALIL` | while alert, every `fCombatDetectionDialogueIdleMinElapsedTime` to `...Max...` (10 to 25 s) |
 | `ALTC`, `ALTN` | the alert actor starts to fight the player, or stops noticing it |
-| `COLO` | an actor fighting the player no longer senses it (the player sneaked away) |
+| `COLO` | an actor fighting the player has not sensed it for 5 s |
 | `LOIL` | while it fights what it does not sense, on the same timers as `ALIL` |
 | `LOTC`, `LOTN` | it senses the player again, or gives up |
 
@@ -167,17 +167,21 @@ line of any kind, and the randomness inside each interval.
 The detection lines follow a mood the game works out for each actor
 ([`Combat::mood`](../crates/game/src/combat.rs), [`detection::mood`](../crates/game/src/combat/detection.rs)):
 *alert* is an actor that would fight the player on sight (factions and aggression), has not
-detected it yet and whose stealth meter is past a half (`ALERT_METER`); *lost* is an actor that fights the player, does not sense it and has been losing
-it because the player sneaked away (the fight ends after `LOSE_SIGHT_TIME`, and the actor says
-`LOTN`); everything else is calm or in combat as before. A change into combat says `NOTC` when the
+detected it yet, and is given something to notice: what light, noise and line of sight add over
+the rest level (`fSneakBaseValue` and the skills) covers half of the way to detection
+(`detection::noticing`, so a hidden, motionless player alerts nobody); *lost* is an actor that
+fights the player and has not sensed it for `LOST_AFTER` (5 s), whatever the player's stance
+(one within 150 units with nothing between still knows where the player is). The fight itself
+ends as before, after `LOSE_SIGHT_TIME` of a sneaking player it does not sense, and the actor
+says `LOTN`; everything else is calm or in combat as before. A change into combat says `NOTC` when the
 voice has no `ALTC` or `LOTC` response, and an actor says the lines of changes between calm and alert at most once
 every 10 s (the meter flickers at the edge). The masters' responses for these subtypes are
 conditioned on the voice type and a random percent, so the same actor does not always speak (the
 responses the Whiterun guards' voice gets for these subtypes are blank: they keep silent; many
 bandits' voices have lines).
 Nothing here is saved: a load starts the states over. Not verified (`TODO(unverified)`): that
-the original's alert and lost states are these, the half-meter threshold and the dwell of the
-flicker guard. Not done: `ALKL` (ally killed), `AVTH`, `YIEL` and `ACYI` (yielding): their
+the original's alert and lost states are these, the half-way threshold, the 5 s and the dwell of
+the flicker guard. Not done: `ALKL` (ally killed), `AVTH`, `YIEL` and `ACYI` (yielding): their
 responses in the masters are mostly empty and the AI has no yielding.
 
 In the viewer, a bandit of Embershard Mine hears the sneaking player and says so ("Is someone
@@ -198,8 +202,10 @@ for the speaker being dead), and what each witness (three at most) says of a cri
 committed in sight: `STEA`, `ASSA`, `MURD`, `TRES`, `PICC` (the witnesses are the ones the game
 reports to `commit_crime`, so the line comes whether or not the crime costs a bounty, the victim
 having a crime faction or not). The "NC" variants (`ASNC`, `MUNC`, `STFN`, `TRAN`, `PICN`) are
-tried first, by the victim and then each witness, when the crime costs no bounty (no crime faction,
-a faction that keeps none or ignores that kind of crime): nothing public says what "NC" stands for,
+tried first when the crime costs no bounty (no crime faction, a faction that keeps none or ignores
+that kind of crime), by the witnesses that neither fight the player nor would attack it on sight,
+the victim first when it is one of them (its line takes the place of its `HIT_` one, and it counts
+as `IsActorAVictim`): nothing public says what "NC" stands for,
 and the masters' lines (the victim's "What have I done, Listener?", a follower letting the player
 take what is its own) fit a crime that is none; an actor with no `...NC` response says the plain
 line. `BASH` and `FLEE` are said as the combat AI starts a bash or turns to run. An actor barks at most once every

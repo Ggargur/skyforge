@@ -455,7 +455,7 @@ fn a_crime_that_costs_no_bounty_makes_the_victim_and_the_witnesses_say_the_no_cr
     // The victim has no crime faction: nothing is added to any bounty, and
     // the lines are the `...NC` ones, the victim's first.
     assert_eq!(
-        rt.commit_crime(CrimeKind::Assault, actor(0), &[actor(1)]),
+        rt.commit_crime(CrimeKind::Assault, actor(0), &[actor(1), actor(0)]),
         None
     );
     let mut lines = heard(&mut rt);
@@ -472,6 +472,58 @@ fn a_crime_that_costs_no_bounty_makes_the_victim_and_the_witnesses_say_the_no_cr
     rt.ambient_update(6.0, &[]);
     assert_eq!(rt.report_theft(actor(0), 5.0, &[actor(2)]), None);
     assert_eq!(heard(&mut rt), [(actor(2), "Thief!".to_owned())]);
+}
+
+#[test]
+fn a_victim_that_saw_nothing_says_nothing() {
+    let mut rt = fresh();
+    assert_eq!(rt.report_theft(actor(0), 5.0, &[]), None);
+    assert_eq!(rt.commit_crime(CrimeKind::Assault, actor(0), &[]), None);
+    assert!(heard(&mut rt).is_empty());
+    rt.commit_crime(CrimeKind::Assault, actor(0), &[actor(1)]);
+    assert_eq!(heard(&mut rt), [(actor(1), "What have I done?".to_owned())]);
+}
+
+#[test]
+fn the_victims_no_crime_line_takes_the_place_of_its_cry_of_pain() {
+    let mut rt = fresh();
+    rt.hit(blow(&rt, 0, 0.1));
+    rt.note_assaulted(actor(0));
+    rt.commit_crime(CrimeKind::Assault, actor(0), &[actor(0)]);
+    assert_eq!(heard(&mut rt), [(actor(0), "What have I done?".to_owned())]);
+    // A crime that costs a bounty leaves the cry of pain.
+    rt.ambient_update(6.0, &[]);
+    rt.hit(blow(&rt, 1, 0.1));
+    rt.commit_crime_with(
+        CrimeKind::Assault,
+        crime_faction(),
+        Some(actor(1)),
+        &[actor(1)],
+    );
+    assert_eq!(heard(&mut rt), [(actor(1), "Ow!".to_owned())]);
+}
+
+#[test]
+fn those_that_fight_the_player_or_would_say_no_no_crime_line() {
+    let mut rt = fresh();
+    let player = rt.player();
+    rt.set_combat_target(actor(1), Some(player));
+    rt.set_actor_value(actor(2), "Aggression", 2.0);
+    rt.commit_crime(
+        CrimeKind::Assault,
+        actor(0),
+        &[actor(1), actor(2), actor(3)],
+    );
+    let mut lines = heard(&mut rt);
+    lines.sort();
+    assert_eq!(
+        lines,
+        [
+            (actor(1), "Guards!".to_owned()),
+            (actor(2), "Guards!".to_owned()),
+            (actor(3), "What have I done?".to_owned())
+        ]
+    );
 }
 
 #[test]
@@ -596,11 +648,15 @@ fn an_alert_actor_calming_down_says_it_was_nothing() {
     // Within the ten seconds it does not say it (the meter flickers).
     rt.ambient_update(0.25, &[near(0, 400.0, Mood::Calm)]);
     assert!(heard(&mut rt).is_empty());
-    rt.ambient_update(10.0, &[near(0, 400.0, Mood::Calm)]);
+    for _ in 0..3 {
+        rt.ambient_update(5.0, &[near(0, 400.0, Mood::Calm)]);
+    }
     heard(&mut rt);
     rt.ambient_update(0.25, &[near(0, 400.0, Mood::Alert)]);
     heard(&mut rt);
-    rt.ambient_update(11.0, &[near(0, 400.0, Mood::Alert)]);
+    for _ in 0..3 {
+        rt.ambient_update(5.0, &[near(0, 400.0, Mood::Alert)]);
+    }
     heard(&mut rt);
     rt.ambient_update(0.25, &[near(0, 400.0, Mood::Calm)]);
     assert_eq!(
