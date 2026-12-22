@@ -370,6 +370,7 @@ fn without_scripts_the_records_answer_and_conditions_fail() {
     let w = world_of(vec![("Skyrim.esm", plugin())]).unwrap();
     let mut refs = RefCache::default();
     let mut host = GameHost {
+        owners: None,
         world: &w,
         runtime: None,
         refs: &mut refs,

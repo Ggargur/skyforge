@@ -734,12 +734,19 @@ impl Menu {
         self.visible = (x, y, vw, vh);
         let rect = |x: f64, y: f64, width: f64, height: f64| {
             Value::Object(
+                // And the edges, as Scaleform's `Rectangle` names them
+                // (the map places its markers by them).
                 [
-                    ("x".to_string(), Value::Number(x)),
-                    ("y".to_string(), Value::Number(y)),
-                    ("width".to_string(), Value::Number(width)),
-                    ("height".to_string(), Value::Number(height)),
+                    ("x", x),
+                    ("y", y),
+                    ("width", width),
+                    ("height", height),
+                    ("left", x),
+                    ("top", y),
+                    ("right", x + width),
+                    ("bottom", y + height),
                 ]
+                .map(|(k, v)| (k.to_string(), Value::Number(v)))
                 .into_iter()
                 .collect(),
             )

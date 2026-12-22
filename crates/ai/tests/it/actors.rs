@@ -1547,6 +1547,47 @@ fn a_scene_package_comes_first_and_goes_when_taken_away() {
     assert!(!ai.set_scene_package(gid(0x99), None));
 }
 
+/// Alias packages stand above the actor's own and below a scene's, and
+/// taking them away ends the one that ran.
+#[test]
+fn alias_packages_stand_between_the_scene_and_the_actors_own() {
+    let nav = floor_nav();
+    let (mut ai, s, chair) = chair_ai();
+    let own = s.packages.len();
+    ai.add(s);
+    tick_noon(&mut ai, &nav, chair, 2);
+    let mut given = travel_to(BAR).remove(0);
+    given.id = gid(0x300);
+    assert!(ai.set_alias_packages(gid(0x50), vec![given.clone()]));
+    let events = tick_noon(&mut ai, &nav, chair, 2);
+    assert_eq!(ai.actors()[0].package().map(|p| p.id), Some(gid(0x300)));
+    assert!(events.contains(&AiEvent::End {
+        actor: gid(0x50),
+        package: gid(0x203)
+    }));
+
+    // A scene's goes above it, and gives it back.
+    let scene = travel_to(BAR).remove(0);
+    assert!(ai.set_scene_package(gid(0x50), Some(scene)));
+    tick_noon(&mut ai, &nav, chair, 2);
+    assert_eq!(ai.actors()[0].package().map(|p| p.id), Some(gid(0x204)));
+    assert!(ai.set_alias_packages(gid(0x50), vec![given]), "unchanged");
+    assert_eq!(ai.actors()[0].packages.len(), own + 2);
+    assert!(ai.set_scene_package(gid(0x50), None));
+    tick_noon(&mut ai, &nav, chair, 2);
+    assert_eq!(ai.actors()[0].package().map(|p| p.id), Some(gid(0x300)));
+
+    assert!(ai.set_alias_packages(gid(0x50), Vec::new()));
+    assert_eq!(ai.actors()[0].packages.len(), own);
+    let events = tick_noon(&mut ai, &nav, chair, 2);
+    assert_eq!(ai.actors()[0].package().map(|p| p.id), Some(gid(0x203)));
+    assert!(events.contains(&AiEvent::End {
+        actor: gid(0x50),
+        package: gid(0x300)
+    }));
+    assert!(!ai.set_alias_packages(gid(0x99), Vec::new()));
+}
+
 /// The package a scene just gave is not what the actor does yet: it
 /// arrives only once that package runs, and not at all when its
 /// conditions fail and another package runs instead.
@@ -2165,4 +2206,67 @@ fn a_flight_is_not_over_at_its_intermediate_points() {
         }
     }
     assert!(safe, "never got away");
+}
+
+/// `PLDT` type 8 and `PTDA` type 4 name an alias; the host binds it to
+/// what the alias holds.
+#[test]
+fn alias_locations_and_targets_take_what_the_alias_holds() {
+    use sky_records::package::{PackageLocation as Pldt, PackageTarget as Ptda};
+    let none = |_| None;
+    let l = Pldt {
+        kind: 8,
+        target: 3,
+        radius: 0,
+    };
+    let t = Ptda {
+        kind: 4,
+        target: 5,
+        count: 0,
+    };
+    let mut p = innkeeper().remove(0);
+    p.location = Some(Package::location_of(&l, &none));
+    p.target = Some(Package::target_of(&t, &none));
+    p.bind_aliases(&|a| (a == 3).then(|| gid(BAR)));
+    assert_eq!(
+        p.location.map(|l| l.place),
+        Some(Location::NearReference(gid(BAR)))
+    );
+    assert_eq!(p.target, Some(Target::Alias(5)), "an empty alias stays");
+    p.bind_aliases(&|_| Some(gid(BED)));
+    assert_eq!(p.target, Some(Target::Reference(gid(BED))));
+}
+
+/// An actor whose only package is taken away while it walks stops there:
+/// nothing takes the package's place, and its procedure ends with it.
+#[test]
+fn taking_the_only_package_away_stops_the_actor() {
+    let nav = floor_nav();
+    for scene in [false, true] {
+        let (mut ai, mut s, chair) = chair_ai();
+        s.packages.clear();
+        ai.add(s);
+        let give = |ai: &mut Ai, package: Option<Package>| {
+            if scene {
+                ai.set_scene_package(gid(0x50), package)
+            } else {
+                ai.set_alias_packages(gid(0x50), package.into_iter().collect())
+            }
+        };
+        let start = ai.actors()[0].feet();
+        assert!(give(&mut ai, travel_to(BAR).pop()));
+        tick_noon(&mut ai, &nav, chair, 60);
+        assert!(ai.actors()[0].feet().distance(start) > 10.0, "walks");
+
+        assert!(give(&mut ai, None));
+        let events = tick_noon(&mut ai, &nav, chair, 30);
+        assert!(events.contains(&AiEvent::End {
+            actor: gid(0x50),
+            package: gid(0x204)
+        }));
+        let at = ai.actors()[0].feet();
+        tick_noon(&mut ai, &nav, chair, 120);
+        let walked = ai.actors()[0].feet().distance(at);
+        assert!(walked < 1.0, "scene {scene}: went on for {walked}");
+    }
 }

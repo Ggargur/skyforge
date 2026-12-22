@@ -50,6 +50,7 @@ mod sleeping;
 mod talk;
 mod travelling;
 mod ui;
+mod world_map;
 
 use std::collections::{HashMap, VecDeque};
 use std::path::PathBuf;
@@ -318,6 +319,9 @@ pub struct FrameView {
     /// The skills menu is up with a 3D sky of its own: the world is left
     /// out and this is drawn in its place ([`crate::constellation`]).
     pub constellation: Option<crate::constellation::Frame>,
+    /// The world map is up: the camera is over it and the world is drawn
+    /// as a map ([`sky_render::Renderer::set_map_view`]).
+    pub map_view: bool,
 }
 
 impl FrameView {
@@ -337,6 +341,7 @@ impl FrameView {
             quit: false,
             view_model_fov: crate::view::vertical_fov(crate::view::DEFAULT_VIEW_MODEL_FOV),
             constellation: None,
+            map_view: false,
         }
     }
 }
@@ -522,6 +527,8 @@ pub struct Session<A: AudioOut> {
     skies: HashMap<GlobalFormId, SkySlot>,
     /// Distant LOD (off with `--no-lod`).
     lod: LodView,
+    /// The world map.
+    map: world_map::MapState,
 
     // Sound.
     audio: Option<GameAudio<A>>,
@@ -946,6 +953,7 @@ impl<A: AudioOut> Session<A> {
             sky_models: None,
             skills_request: false,
             tween_request: false,
+            map: Default::default(),
             answers: Vec::new(),
             train_request: None,
             lock_activation: None,
@@ -1122,6 +1130,7 @@ impl<A: AudioOut> Session<A> {
         self.update_lod(scene);
         self.update_scripts(dt, paused, scene);
         self.update_ui_messages();
+        self.update_map(dt);
         if !paused {
             self.discover_markers();
         }
