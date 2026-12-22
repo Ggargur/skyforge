@@ -5,7 +5,7 @@
 
 use sky_loadorder::GlobalFormId;
 use sky_papyrus::VmSnapshot;
-use sky_runtime::quest::{ObjectiveState, QuestState};
+use sky_runtime::quest::{MAX_LOG, ObjectiveState, QuestState};
 use sky_runtime::{
     ActorSnapshot, AliasSnapshot, CommandSnapshot, EventKind, LeveledAddition, RefSnapshot,
     RuntimeSnapshot, Teleport, TimerSnapshot,
@@ -40,6 +40,12 @@ fn quest_state(w: &mut Writer<'_>, q: &QuestState) {
     w.bool(q.completed);
     w.bool(q.failed);
     w.bool(q.active);
+    // Appended: a save from before the journal has no log.
+    w.len(q.log.len());
+    for &(stage, entry) in &q.log {
+        w.u32(u32::from(stage));
+        w.u32(u32::from(entry));
+    }
 }
 
 fn read_quest_state(r: &mut Reader<'_>) -> Result<QuestState> {
@@ -61,14 +67,25 @@ fn read_quest_state(r: &mut Reader<'_>) -> Result<QuestState> {
         })?
         .into_iter()
         .collect();
+    let (completed, failed, active) = (r.bool()?, r.bool()?, r.bool()?);
+    let log = if r.at_end() {
+        Vec::new()
+    } else {
+        r.list(|r| Ok((r.u16()?, r.u16()?)))?
+    };
+    let mut seen = std::collections::HashSet::new();
+    if log.len() > MAX_LOG || !log.iter().all(|e| seen.insert(*e)) {
+        return Err(Error::Corrupt("quest log entries".into()));
+    }
     Ok(QuestState {
         running,
         stage,
         stages_done,
         objectives,
-        completed: r.bool()?,
-        failed: r.bool()?,
-        active: r.bool()?,
+        completed,
+        failed,
+        active,
+        log,
     })
 }
 

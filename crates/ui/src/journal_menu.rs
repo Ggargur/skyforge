@@ -1,0 +1,604 @@
+//! The journal (`interface/quest_journal.swf`): the quests page and the
+//! system page (save, load, quit).
+//!
+//! Sources: the compiled ActionScript of the game's own
+//! `quest_journal.swf`, read for how the movie behaves and what it expects
+//! of the engine (nothing of its code is here); SkyUI's open-source AS2 for
+//! the same menu (`src/PauseMenu`: `Quest_Journal`, `QuestsPage`,
+//! `SystemPage`, `SaveLoadPanel`); and what the running movie asks for.
+//! The movie's root clip is `QuestJournalFader.Menu_mc`;
+//! `_root.InitExtensions()` and `_root.SetPlatform(0, false)` start it and
+//! the `RestoreSavedSettings(tab, disabled)` callback picks the page.
+//!
+//! The movie asks through `GameDelegate.call` and expects some answers at
+//! once, which Ruffle's external interface cannot give: instead the game
+//! calls the function the movie would have been answered through, one
+//! frame later.
+//!
+//! - `RequestPlayerInfo`: `BottomBar_mc.SetPlayerInfo(date, level,
+//!   progress)`.
+//! - `RequestQuestsData`: the quests go into `TitleList.EntriesA`, then
+//!   `QuestsPage.onQuestsDataComplete(savedId, savedInstance, addMisc,
+//!   miscActive, showOnMap)`. An entry has `text`, `formID`, `instance`,
+//!   `active`, `completed`, `type` (the `QUST`'s, which picks the art),
+//!   `description` and `objectives` (`text`, `formID`, `instance`,
+//!   `active`, `completed`, `failed`). The miscellaneous objectives are an
+//!   entry with `formID` 0.
+//!
+//!   The movie sets the description's `verticalAutoSize` (Scaleform's: the
+//!   field grows with its text) and puts the objectives under the last
+//!   line's `getCharBoundaries`; the host gives the field `autoSize` and
+//!   the bridge the method. Titles with `textAutoSize` "shrink" are
+//!   fitted by the host ([`Menu::fit_text`]).
+//! - `ToggleQuestActiveStatus(formID, instance)`:
+//!   `QuestsPage.ToggleQuestActiveCallback(active)`.
+//! - `SAVE`/`LOAD(list, batch)`: the saves go into the list's `EntriesA`
+//!   (`text`, `fileNum`), then the `onSaveLoadBatchComplete(update, n, n)`
+//!   callback. The movie puts "new save" before them when saving.
+//! - `IsOKtoLoad(i)`: the `ConfirmOKToLoad` callback. `SaveGame(i)`,
+//!   `LoadGame(i)`, `DeleteSave(i)`, `QuickSave`, `QuitToDesktop`,
+//!   `QuitToMainMenu`.
+//! - `RequestIsOnPC`: `SystemPage.populateQuitList(true)`.
+//! - `PrepSaveGameScreenshot(i)`, a moment after a save is selected: the
+//!   `ScreenshotReady` callback, and the movie fills the save's card from
+//!   the entry's `name`, `dateString` and `corrupt`.
+//! - `SetVersionText(field)`: the game writes its version there.
+//! - `SetSaveDisabled(entries…)`: the game greys the entries it has
+//!   nothing behind (settings, controls, help).
+//! - `CloseMenu(tab, quest, instance)`: the journal closes.
+//!
+//! Tab is the movie's back key (it leaves a sub-page first), Escape is sent
+//! as Tab, and J closes at once. The stats page is not filled
+//! (its tab is off).
+
+use crate::item_menu::{num, obj};
+use crate::menu::{Menu, UiCall, UiKey, UiMouse, Value};
+
+/// The movie.
+pub const PATH: &str = "interface/quest_journal.swf";
+
+const ROOT: &str = "_root.QuestJournalFader.Menu_mc";
+const QUESTS: &str = "_root.QuestJournalFader.Menu_mc.QuestsFader.Page_mc";
+const TITLES: &str = "_root.QuestJournalFader.Menu_mc.QuestsFader.Page_mc.TitleList";
+const SYSTEM: &str = "_root.QuestJournalFader.Menu_mc.SystemFader.Page_mc";
+const CATEGORIES: &str = "_root.QuestJournalFader.Menu_mc.SystemFader.Page_mc.CategoryList";
+const SAVES: &str =
+    "_root.QuestJournalFader.Menu_mc.SystemFader.Page_mc.SaveLoadListHolder.List_mc";
+
+/// The entries of the system page the game has nothing behind yet.
+const UNAVAILABLE: [&str; 5] = [
+    "$INSTALLED CONTENT",
+    "$CREATIONS",
+    "$SETTINGS",
+    "$CONTROLS",
+    "$HELP",
+];
+/// Clips of the quest list looked at for a name to fit.
+const LIST_CLIPS: usize = 32;
+/// Rows of height added to the system list: the last entry (quit) is
+/// otherwise left out while the first is selected, a few pixels short.
+const EXTRA_LIST_HEIGHT: f64 = 60.0;
+/// Saves listed at most.
+pub const MAX_SAVE_ROWS: usize = 1000;
+/// The largest FormID a number holds exactly.
+const MAX_ID: f64 = (1u64 << 53) as f64;
+/// A quest's FormID as the movie holds it.
+fn id_value(id: u64) -> Value {
+    Value::Number(id as f64)
+}
+/// Quests listed at most. The movie's work grows with the square of the
+/// list: 2000 quests run past the base game's script budget
+/// ([`crate::ScriptBudget`]), 1000 take 14 million of its 50 million
+/// actions.
+pub const MAX_QUESTS: usize = 1000;
+
+/// The pages of the journal, in the movie's tab order.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum JournalPage {
+    #[default]
+    Quests,
+    Stats,
+    System,
+}
+
+impl JournalPage {
+    fn tab(self) -> u8 {
+        match self {
+            JournalPage::Quests => 0,
+            JournalPage::Stats => 1,
+            JournalPage::System => 2,
+        }
+    }
+}
+
+/// An objective of a quest, as the quests page shows it.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct JournalObjective {
+    /// The quest it is of (its FormID).
+    pub quest: u64,
+    pub text: String,
+    /// The quest is tracked.
+    pub active: bool,
+    pub completed: bool,
+    pub failed: bool,
+}
+
+/// One quest of the list.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct JournalQuest {
+    pub id: u64,
+    pub name: String,
+    /// The `QUST` type (0 to 11), which picks the art over the title.
+    pub kind: u32,
+    /// Completed or failed: listed under the others.
+    pub completed: bool,
+    pub active: bool,
+    pub description: String,
+    pub objectives: Vec<JournalObjective>,
+}
+
+/// What the quests page and the bottom bar show.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct JournalData {
+    pub quests: Vec<JournalQuest>,
+    /// The miscellaneous objectives, in their own group.
+    pub misc: Vec<JournalObjective>,
+    pub date: String,
+    pub level: u16,
+    /// The way to the next level, 0 to 1.
+    pub progress: f32,
+    /// The quest to select (the last one looked at).
+    pub selected: Option<u64>,
+}
+
+/// A save in the list.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct SaveRow {
+    /// The list's line; the movie cuts it at 20 characters.
+    pub text: String,
+    /// The game's day and hour, for the card of the selected save.
+    pub date: String,
+    /// The file cannot be read: the card says so.
+    pub corrupt: bool,
+    /// The number before it (a manual save's).
+    pub number: Option<u32>,
+}
+
+/// What the player did in the journal.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum JournalEvent {
+    /// Track the quest or stop: answer with [`JournalMenu::set_active`].
+    Toggle(u64),
+    QuickSave,
+    /// The save list is asked for: answer with [`JournalMenu::set_saves`].
+    ListSaves,
+    /// Save: over the row given, or as a new save.
+    Save(Option<usize>),
+    /// Load the row. The journal stays up until the game is loaded
+    /// (the caller closes it), or [`JournalMenu::load_failed`].
+    Load(usize),
+    /// Delete the row's save.
+    Delete(usize),
+    Quit,
+    MainMenu,
+    /// The journal closed, on this quest.
+    Closed(Option<u64>),
+}
+
+/// The journal.
+pub struct JournalMenu {
+    menu: Menu,
+    open: bool,
+    page: JournalPage,
+    data: JournalData,
+    events: Vec<JournalEvent>,
+    drawn: Option<std::time::Instant>,
+    saving: bool,
+    rows: usize,
+}
+
+impl JournalMenu {
+    /// A journal on a freshly loaded movie, closed.
+    pub fn new(menu: Menu) -> JournalMenu {
+        JournalMenu {
+            menu,
+            open: false,
+            page: JournalPage::default(),
+            data: JournalData::default(),
+            events: Vec::new(),
+            drawn: None,
+            saving: false,
+            rows: 0,
+        }
+    }
+
+    pub fn menu(&self) -> &Menu {
+        &self.menu
+    }
+
+    pub fn menu_mut(&mut self) -> &mut Menu {
+        &mut self.menu
+    }
+
+    /// Runs on `menu` instead, opened again on the same page. Returns the
+    /// old movie.
+    pub fn replace_menu(&mut self, menu: Menu) -> Menu {
+        let old = std::mem::replace(&mut self.menu, menu);
+        if self.open {
+            let data = std::mem::take(&mut self.data);
+            self.open(self.page, data);
+        }
+        old
+    }
+
+    pub fn is_open(&self) -> bool {
+        self.open
+    }
+
+    /// The data last given.
+    pub fn data(&self) -> &JournalData {
+        &self.data
+    }
+
+    /// Opens on `page`. Once per movie: the movie keeps the state of its
+    /// pages, so each opening takes a fresh one.
+    pub fn open(&mut self, page: JournalPage, mut data: JournalData) {
+        data.quests.truncate(MAX_QUESTS);
+        self.data = data;
+        self.page = page;
+        self.open = true;
+        self.drawn = None;
+        self.menu.invoke("_root.InitExtensions", &[]);
+        self.menu
+            .invoke("_root.SetPlatform", &[num(0), false.into()]);
+        self.menu
+            .delegate("RestoreSavedSettings", &[num(page.tab()), false.into()]);
+        self.menu
+            .set(&format!("{ROOT}.StatsTab.disabled"), true.into());
+        self.handle_calls();
+    }
+
+    /// Closes it at once.
+    pub fn close(&mut self) {
+        if !self.open {
+            return;
+        }
+        let quest = self.selected_quest();
+        self.open = false;
+        self.events.push(JournalEvent::Closed(quest));
+    }
+
+    /// The quest the list is centred on.
+    pub fn selected_quest(&mut self) -> Option<u64> {
+        match self.menu.get(&format!("{TITLES}.centeredEntry.formID")) {
+            Value::Number(n) if (1.0..=MAX_ID).contains(&n) => Some(n as u64),
+            _ => None,
+        }
+    }
+
+    /// What the player did since the last take.
+    pub fn take_events(&mut self) -> Vec<JournalEvent> {
+        std::mem::take(&mut self.events)
+    }
+
+    /// The answer to [`JournalEvent::Toggle`]: whether the quest is
+    /// tracked now.
+    pub fn set_active(&mut self, quest: u64, active: bool) {
+        for q in &mut self.data.quests {
+            if q.id == quest {
+                q.active = active;
+            }
+        }
+        for o in self.data.quests.iter_mut().flat_map(|q| &mut q.objectives) {
+            if o.quest == quest {
+                o.active = active;
+            }
+        }
+        for o in &mut self.data.misc {
+            if o.quest == quest {
+                o.active = active;
+            }
+        }
+        self.menu.invoke(
+            &format!("{QUESTS}.ToggleQuestActiveCallback"),
+            &[active.into()],
+        );
+    }
+
+    /// The answer to [`JournalEvent::ListSaves`], newest first.
+    pub fn set_saves(&mut self, rows: &[SaveRow]) {
+        let rows = &rows[..rows.len().min(MAX_SAVE_ROWS)];
+        let entries: Vec<Value> = rows
+            .iter()
+            .map(|r| {
+                let mut fields = vec![
+                    ("text", Value::String(r.text.clone())),
+                    // The card (`PlayerInfoText`) reads these.
+                    ("name", Value::String(r.text.clone())),
+                    ("dateString", Value::String(r.date.clone())),
+                    ("corrupt", r.corrupt.into()),
+                ];
+                if let Some(n) = r.number {
+                    fields.push(("fileNum", num(n)));
+                }
+                obj(fields)
+            })
+            .collect();
+        self.fill(SAVES, &entries);
+        self.rows = rows.len();
+        self.menu.delegate(
+            "onSaveLoadBatchComplete",
+            &[true.into(), num(rows.len() as u32), num(rows.len() as u32)],
+        );
+        self.handle_calls();
+    }
+
+    /// The load asked for did not happen: back to the list.
+    pub fn load_failed(&mut self) {
+        self.menu.delegate("BackOutFromLoadGame", &[]);
+        self.handle_calls();
+    }
+
+    /// Runs the movie and reads its calls; once per frame.
+    pub fn update(&mut self, dt: std::time::Duration) {
+        if !self.open {
+            return;
+        }
+        self.menu.advance(dt);
+        self.handle_calls();
+        if self.open {
+            self.fit_names();
+        }
+    }
+
+    /// Shrinks the quest's title and the list's names to their fields,
+    /// after whatever the movie just wrote in them.
+    fn fit_names(&mut self) {
+        self.menu.fit_text(&format!("{QUESTS}.questTitleText"));
+        for i in 0..LIST_CLIPS {
+            self.menu.fit_text(&format!("{TITLES}.Entry{i}.textField"));
+        }
+    }
+
+    /// Empties the list at `path` and fills it in place.
+    fn fill(&mut self, path: &str, entries: &[Value]) {
+        self.menu.invoke(
+            &format!("{path}.EntriesA.splice"),
+            &[num(0), num(1_000_000)],
+        );
+        if !entries.is_empty() {
+            self.menu.invoke(&format!("{path}.EntriesA.push"), entries);
+        }
+    }
+
+    fn quest_entries(&self) -> Vec<Value> {
+        let objective = |o: &JournalObjective| {
+            obj(vec![
+                ("text", Value::String(o.text.clone())),
+                ("formID", id_value(o.quest)),
+                ("instance", num(0)),
+                ("active", o.active.into()),
+                ("completed", o.completed.into()),
+                ("failed", o.failed.into()),
+            ])
+        };
+        let entry = |name: &str, id: u64, kind: u32, active, completed, text: &str, list| {
+            obj(vec![
+                ("text", Value::String(name.to_string())),
+                ("formID", id_value(id)),
+                ("instance", num(0)),
+                ("active", Value::Bool(active)),
+                ("completed", Value::Bool(completed)),
+                ("type", num(kind)),
+                ("description", Value::String(text.to_string())),
+                ("objectives", Value::List(list)),
+            ])
+        };
+        let mut out: Vec<Value> = self
+            .data
+            .quests
+            .iter()
+            .map(|q| {
+                entry(
+                    &q.name,
+                    q.id,
+                    q.kind,
+                    q.active,
+                    q.completed,
+                    &q.description,
+                    q.objectives.iter().map(objective).collect(),
+                )
+            })
+            .collect();
+        if !self.data.misc.is_empty() {
+            let misc = self.data.misc.iter().map(objective).collect();
+            let active = self.data.misc.iter().any(|o| o.active);
+            out.push(entry("$MISCELLANEOUS", 0, 0, active, false, "", misc));
+        }
+        out
+    }
+
+    fn send_quests(&mut self) {
+        self.menu.set(
+            &format!("{QUESTS}.questDescriptionText.autoSize"),
+            "left".into(),
+        );
+        let entries = self.quest_entries();
+        self.fill(TITLES, &entries);
+        self.menu.set(
+            &format!("{QUESTS}.bHasMiscQuests"),
+            (!self.data.misc.is_empty()).into(),
+        );
+        // No quest has the id -1: the list then starts at its top (0
+        // is the miscellaneous entry).
+        let saved = self.data.selected.map_or(-1.0, |id| id as f64);
+        self.menu.invoke(
+            &format!("{QUESTS}.onQuestsDataComplete"),
+            &[
+                Value::Number(saved),
+                num(0),
+                false.into(),
+                false.into(),
+                false.into(),
+            ],
+        );
+    }
+
+    /// Greys the system page's entries with nothing behind them, and only
+    /// those: a clip keeps the grey of the last entry that had no
+    /// `disabled` of its own.
+    fn disable_unavailable(&mut self) {
+        let Value::Number(n) = self.menu.get(&format!("{CATEGORIES}.EntriesA.length")) else {
+            return;
+        };
+        for i in 0..(n as usize).min(32) {
+            let path = format!("{CATEGORIES}.EntriesA.{i}");
+            if let Value::String(s) = self.menu.get(&format!("{path}.text")) {
+                let off = UNAVAILABLE.contains(&s.as_str());
+                self.menu.set(&format!("{path}.disabled"), off.into());
+            }
+        }
+        if let Value::Number(h) = self.menu.get(&format!("{CATEGORIES}.border._height")) {
+            self.menu.set(
+                &format!("{CATEGORIES}.fListHeight"),
+                Value::Number(h + EXTRA_LIST_HEIGHT),
+            );
+        }
+        self.menu.invoke(&format!("{CATEGORIES}.UpdateList"), &[]);
+    }
+
+    fn handle_calls(&mut self) {
+        let mut rounds = 0;
+        loop {
+            let calls = self.menu.take_calls();
+            if calls.is_empty() || rounds == 4 {
+                return;
+            }
+            rounds += 1;
+            for c in calls {
+                self.handle(&c);
+            }
+        }
+    }
+
+    fn handle(&mut self, c: &UiCall) {
+        // `args[0]` is the delegate's response id.
+        let index = |i: usize| match c.args.get(i) {
+            Some(Value::Number(n)) if (0.0..=MAX_ID).contains(n) => Some(*n as u64),
+            _ => None,
+        };
+        let row = |i: usize| index(i).map(|n| n as usize).filter(|&n| n < self.rows);
+        match c.name.as_str() {
+            "RequestPlayerInfo" => {
+                let args = [
+                    Value::String(self.data.date.clone()),
+                    num(self.data.level),
+                    num(percent(self.data.progress)),
+                ];
+                self.menu
+                    .invoke(&format!("{ROOT}.BottomBar_mc.SetPlayerInfo"), &args);
+            }
+            "RequestQuestsData" => self.send_quests(),
+            "ToggleQuestActiveStatus" => {
+                if let Some(q) = index(1).filter(|&q| q != 0) {
+                    self.events.push(JournalEvent::Toggle(q));
+                }
+            }
+            "RequestIsOnPC" => {
+                self.menu
+                    .invoke(&format!("{SYSTEM}.populateQuitList"), &[true.into()]);
+            }
+            "SetSaveDisabled" => self.disable_unavailable(),
+            // Saves hold no picture: the card shows without one.
+            "PrepSaveGameScreenshot" => {
+                self.menu.delegate("ScreenshotReady", &[]);
+            }
+            // The line under the entries, where the game puts its version.
+            "SetVersionText" => self.menu.set(
+                &format!("{SYSTEM}.VersionText.text"),
+                Value::String(format!("Skyforge {}", env!("CARGO_PKG_VERSION"))),
+            ),
+            "QuickSave" => self.events.push(JournalEvent::QuickSave),
+            "SAVE" | "LOAD" => {
+                self.saving = c.name == "SAVE";
+                self.events.push(JournalEvent::ListSaves);
+            }
+            "IsOKtoLoad" => {
+                self.menu.delegate("ConfirmOKToLoad", &[]);
+            }
+            "SaveGame" => {
+                // With "new save" first, the rows start at 1.
+                match index(1) {
+                    Some(0) => self.events.push(JournalEvent::Save(None)),
+                    Some(i) if i <= self.rows as u64 => {
+                        self.events.push(JournalEvent::Save(Some(i as usize - 1)));
+                    }
+                    _ => {}
+                }
+            }
+            "LoadGame" => {
+                if let Some(i) = row(1) {
+                    self.events.push(JournalEvent::Load(i));
+                }
+            }
+            "DeleteSave" => {
+                if let Some(i) = row(1) {
+                    self.rows -= 1;
+                    self.events.push(JournalEvent::Delete(i));
+                }
+            }
+            "QuitToDesktop" => self.events.push(JournalEvent::Quit),
+            "QuitToMainMenu" => self.events.push(JournalEvent::MainMenu),
+            "CloseMenu" => self.close(),
+            _ => {}
+        }
+    }
+
+    /// Draws the menu at most at the movie's frame rate.
+    pub fn render(&mut self) {
+        if !self.open {
+            return;
+        }
+        let interval = std::time::Duration::from_secs_f64(1.0 / self.menu.frame_rate().max(1.0));
+        if self.drawn.is_some_and(|t| t.elapsed() < interval) {
+            return;
+        }
+        self.drawn = Some(std::time::Instant::now());
+        self.menu.render();
+    }
+
+    /// A key: J closes; Escape is the movie's Tab.
+    pub fn key(&mut self, key: UiKey, down: bool) {
+        if !self.open {
+            return;
+        }
+        let key = match key {
+            UiKey::Letter('j') => {
+                if down {
+                    self.close();
+                }
+                return;
+            }
+            UiKey::Escape => UiKey::Tab,
+            k => k,
+        };
+        self.menu.key(key, down);
+        self.handle_calls();
+    }
+
+    pub fn mouse(&mut self, m: UiMouse) {
+        if self.open {
+            self.menu.mouse(m);
+            self.handle_calls();
+        }
+    }
+}
+
+/// A share as the meter takes it, 0 to 100.
+fn percent(share: f32) -> f32 {
+    if share.is_finite() {
+        (share * 100.0).clamp(0.0, 100.0)
+    } else {
+        0.0
+    }
+}

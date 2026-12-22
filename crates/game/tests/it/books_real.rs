@@ -233,10 +233,10 @@ fn the_longest_book_opens_quickly() {
     let view = find(&d, |v| !v.note && v.text.len() > 35_000);
     // The layer loads the other menus: the clock starts after it.
     let mut ui = layer(&d);
-    let started = std::time::Instant::now();
+    let started = cpu_time::ThreadTime::now();
     let (count, pages) = first_pages_of(&mut ui, &view, 2);
     let took = started.elapsed();
-    eprintln!("{}: {count} pages in {took:?}", view.name);
+    eprintln!("{}: {count} pages in {took:?} of CPU", view.name);
     assert!(count > 50, "{count}");
     assert!(!pages[1].trim().is_empty(), "{pages:?}");
     assert!(took < Duration::from_secs(2), "{took:?}");

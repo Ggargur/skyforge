@@ -133,7 +133,10 @@ fn a_book_judged_in_windows_is_laid_out_as_on_the_whole_text() {
 #[ignore = "needs SKYRIM_DATA"]
 fn a_long_book_is_laid_out_in_time_that_grows_with_its_length() {
     let mut long = pages();
-    let pages_40k = long.set_text(&paragraphs(110), false);
+    let text_40k = paragraphs(110);
+    let started = cpu_time::ThreadTime::now();
+    let pages_40k = long.set_text(&text_40k, false);
+    let took_40k = started.elapsed();
     let cost_40k = long.layout_cost();
     let len_40k = long.pages().last().unwrap().1;
     assert!(len_40k > 35_000, "{len_40k}");
@@ -141,8 +144,9 @@ fn a_long_book_is_laid_out_in_time_that_grows_with_its_length() {
     // Four times the text: about four times the pages and the cost (it
     // was sixteen, every judgement loading the whole book).
     let mut longer = pages();
-    let started = std::time::Instant::now();
-    let pages_160k = longer.set_text(&paragraphs(440), false);
+    let text_160k = paragraphs(440);
+    let started = cpu_time::ThreadTime::now();
+    let pages_160k = longer.set_text(&text_160k, false);
     let took = started.elapsed();
     assert!(pages_160k >= 4 * pages_40k - 4, "{pages_160k} {pages_40k}");
     let cost_160k = longer.layout_cost();
@@ -151,8 +155,11 @@ fn a_long_book_is_laid_out_in_time_that_grows_with_its_length() {
         longer.pages()[..pages_40k - 1],
         long.pages()[..pages_40k - 1]
     );
-    eprintln!("{pages_160k} pages in {took:?}, {cost_160k} bytes loaded");
-    assert!(took < Duration::from_secs(5), "{took:?}");
+    eprintln!(
+        "{pages_160k} pages in {took:?} of CPU ({took_40k:?} for a quarter), {cost_160k} bytes loaded"
+    );
+    // For the work the bytes do not count: linear is 4, quadratic 16.
+    assert!(took < 10 * took_40k, "{took:?} vs {took_40k:?}");
 }
 
 #[test]

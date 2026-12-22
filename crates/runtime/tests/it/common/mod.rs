@@ -281,8 +281,10 @@ pub fn plugin() -> Vec<u8> {
         sub(b"DNAM", &dnam(sky_records::quest::QUEST_START_GAME_ENABLED)),
         sub(b"INDX", &indx(0, sky_records::quest::STAGE_START_UP)),
         sub(b"QSDT", &[0]),
+        sub(b"CNAM", b"It begins.\0"),
         sub(b"INDX", &indx(10, 0)),
         sub(b"QSDT", &[sky_records::quest::LOG_COMPLETE_QUEST]),
+        sub(b"CNAM", b"It is done.\0"),
         sub(b"INDX", &indx(20, sky_records::quest::STAGE_SHUT_DOWN)),
         sub(b"QSDT", &[0]),
         sub(b"QOBJ", &10u16.to_le_bytes()),
@@ -334,6 +336,16 @@ pub fn plugin() -> Vec<u8> {
         ),
         sub(b"INDX", &indx(10, 0)),
         sub(b"QSDT", &[0]),
+        // As "Before the Storm" lays its texts out: a bare entry, then
+        // conditional ones, of which the second passes.
+        sub(b"INDX", &indx(20, 0)),
+        sub(b"QSDT", &[0]),
+        sub(b"QSDT", &[0]),
+        ctda(0, 1.0, 59, LATER_QUEST, 99),
+        sub(b"CNAM", b"Not this.\0"),
+        sub(b"QSDT", &[0]),
+        ctda(0, 0.0, 59, LATER_QUEST, 99),
+        sub(b"CNAM", b"This.\0"),
     ]
     .concat();
     let mut quests = record(b"QUST", 0, START_QUEST, &start);

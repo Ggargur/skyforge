@@ -164,7 +164,7 @@ fn vanilla_perks_do_what_the_game_says() {
     assert!(skill > 15.0, "{skill}");
 
     // Costs: an entry point of an actor with a dozen perks.
-    let t = Instant::now();
+    let t = cpu_time::ThreadTime::now();
     for _ in 0..10_000 {
         hit(&rt, IRON_SWORD);
     }

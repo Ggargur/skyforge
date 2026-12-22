@@ -1412,7 +1412,7 @@ fn many_sound_waits_restore_in_linear_time() {
     let (back, _) = sky_save::read(&bytes, w.load_order()).expect("read");
     assert_eq!(back.runtime.sound_plays.len(), N as usize);
     let (mut rt, _) = runtime_over(w);
-    let t = std::time::Instant::now();
+    let t = cpu_time::ThreadTime::now();
     rt.restore(&back.runtime);
     let took = t.elapsed();
     // A marker is not a sound: every wait returns at once.
@@ -1654,5 +1654,33 @@ fn hostile_story_memory_is_refused() {
     for (what, s) in bad {
         assert!(s.check().is_err(), "{what}");
         assert!(matches!(with(s), Err(Error::Corrupt(_))), "{what}");
+    }
+}
+
+/// A quest's journal log with an entry twice or with too many entries is
+/// refused.
+#[test]
+fn a_hostile_quest_log_is_refused() {
+    let order = world();
+    let with = |log: Vec<(u16, u16)>| {
+        let mut save = SaveGame::default();
+        let quest = sky_runtime::quest::QuestState {
+            log,
+            ..Default::default()
+        };
+        save.runtime.quests = vec![(gid(LEVER), quest)];
+        let bytes = sky_save::write(&save, order.load_order());
+        sky_save::read(&bytes, order.load_order())
+    };
+    let fine = vec![(10, 0), (0, 1), (10, 1)];
+    assert_eq!(
+        with(fine.clone()).expect("fine").0.runtime.quests[0].1.log,
+        fine
+    );
+    let many = (0..=sky_runtime::quest::MAX_LOG as u16)
+        .map(|i| (i, 0))
+        .collect();
+    for bad in [vec![(10, 0), (10, 0)], many] {
+        assert!(matches!(with(bad), Err(Error::Corrupt(_))));
     }
 }

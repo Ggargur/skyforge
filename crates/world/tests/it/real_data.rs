@@ -545,10 +545,10 @@ fn some_vanilla_actors_start_dead() {
 #[ignore = "needs SKYRIM_DATA"]
 fn topic_infos_follow_pnam_over_the_official_masters() {
     let world = World::open(data_dir(), &MASTERS).expect("world");
-    let t = std::time::Instant::now();
+    let t = cpu_time::ThreadTime::now();
     let topics = world.ids_with_signature(*b"DIAL");
     let first = t.elapsed();
-    let t = std::time::Instant::now();
+    let t = cpu_time::ThreadTime::now();
     let globals = world.ids_with_signature(*b"GLOB");
     let later = t.elapsed();
     eprintln!(

@@ -37,6 +37,7 @@ mod furniture;
 mod input;
 mod items;
 mod jail;
+mod journal;
 mod markers;
 mod saving;
 mod scene_host;
@@ -369,6 +370,11 @@ struct Saves {
     /// Frames spent showing the references again after a load, and the
     /// longest script frame among them (logged when done).
     reshow: Option<(u32, Duration)>,
+    /// The saves being listed to load one after the player's death.
+    after_death: Option<std::sync::mpsc::Receiver<Vec<crate::journal::SaveEntry>>>,
+    /// Set while the load under way is the one after the player's death:
+    /// the older saves to try should it fail.
+    death_older: Option<std::vec::IntoIter<PathBuf>>,
 }
 
 /// The running game (see the module docs).
@@ -526,6 +532,9 @@ pub struct Session<A: AudioOut> {
     saves: Saves,
 
     // The menus.
+    journal: journal::State,
+    /// The last line the game put on the HUD.
+    notice: Option<String>,
     /// The menus over the frame; none until they are started, or with
     /// `--no-ui` or after they failed to load.
     ui: Option<UiLayer>,
@@ -898,7 +907,11 @@ impl<A: AudioOut> Session<A> {
                 loading: None,
                 flow: Flow::default(),
                 reshow: None,
+                after_death: None,
+                death_older: None,
             },
+            journal: Default::default(),
+            notice: None,
             ui: None,
             ui_config: config.ui,
             talk: None,
@@ -975,7 +988,7 @@ impl<A: AudioOut> Session<A> {
         self.update_sky(world_dt, fade, render);
         self.update_screen_blood(world_dt, render);
         self.update_emittance(scene);
-        self.frame_view(dt, fade)
+        self.frame_view(world_dt, fade)
     }
 
     /// Whether the world stands still: a menu that pauses is up

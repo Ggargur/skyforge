@@ -434,6 +434,8 @@ fn ui_layer_frame_time() {
     let frames = 240;
     let mut wall = Duration::ZERO;
     let mut upd = Duration::ZERO;
+    let mut cpu = Duration::ZERO;
+    let mut fastest = Duration::MAX;
     for i in 0..frames {
         // Something changes every frame: the compass turns, a meter moves.
         state.heading = i as f32 * 1.5;
@@ -445,12 +447,17 @@ fn ui_layer_frame_time() {
             layer.message("Timing a message box.", &["Ok"]);
         }
         let t = std::time::Instant::now();
+        let c = cpu_time::ThreadTime::now();
         layer.hud().expect("hud").update(&state);
         if i >= 30 {
             upd += t.elapsed();
         }
         layer.update(Duration::from_secs_f32(1.0 / 60.0), &state);
         layer.render(&view);
+        if i >= 30 {
+            cpu += c.elapsed();
+            fastest = fastest.min(t.elapsed());
+        }
         gpu.device
             .poll(wgpu::PollType::wait_indefinitely())
             .expect("poll");
@@ -461,13 +468,17 @@ fn ui_layer_frame_time() {
     let t = layer.timings();
     let wall = wall / (frames - 30) as u32;
     let upd = upd / (frames - 30) as u32;
+    let cpu = cpu / (frames - 30) as u32;
     eprintln!(
         "ui frame: cpu last {:.3?} mean {:.3?} max {:.3?}; with gpu wait mean {wall:.3?}; game-to-movie calls {upd:.3?}",
         t.last, t.mean, t.max
     );
-    // The budget is about 1 ms; this catches regressions with room for a
-    // loaded machine.
-    assert!(t.mean < Duration::from_millis(5), "{t:?}");
+    eprintln!("ui frame: thread cpu mean {cpu:.3?}, fastest {fastest:.3?}");
+    // The budget is about 1 ms. The mean by the clock (printed above) grows
+    // with the machine's load, so the limits are on the thread's CPU time,
+    // and on the fastest frame, which a wait in every frame slows.
+    assert!(cpu < Duration::from_millis(5), "{cpu:?}");
+    assert!(fastest < Duration::from_millis(5), "{fastest:?}");
 }
 
 /// The game's Interface archive with the mod folders under

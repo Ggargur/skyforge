@@ -575,6 +575,15 @@ pub struct Menu {
     guard: Rc<Guard>,
     /// The movie was given a press and not yet its release.
     held: bool,
+    /// The fields [`Menu::fit_text`] left shrunk, by path.
+    fitted: std::collections::HashMap<String, Fitted>,
+}
+
+/// A field [`Menu::fit_text`] shrank: for which text, from which size.
+struct Fitted {
+    text: Value,
+    own: f64,
+    size: f64,
 }
 
 impl Menu {
@@ -679,6 +688,7 @@ impl Menu {
             visible: (0.0, 0.0, f64::from(size.0), f64::from(size.1)),
             guard,
             held: false,
+            fitted: Default::default(),
         };
         // Frame 1 (with the bridge) runs and imports start loading.
         let frame = Duration::from_secs_f64(1.0 / menu.player().frame_rate().max(1.0));
@@ -919,9 +929,9 @@ impl Menu {
     /// member and does nothing with it, so the host calls this after
     /// filling such a field. Fields without the property, or whose text
     /// has more than one font size, are left as they are. Only the size
-    /// changes (colours on parts of the text stay), and only until the
-    /// movie next sets the text, which takes the field's own size again.
-    /// Returns the new size when it changed.
+    /// changes (colours on parts of the text stay). A movie's next text
+    /// keeps the shrunk size, so the field's own size is put back before a
+    /// new text is measured. Returns the new size when it shrank.
     pub fn fit_text(&mut self, path: &str) -> Option<f64> {
         if !matches!(self.get(&format!("{path}.textAutoSize")), Value::String(s) if s == "shrink") {
             return None;
@@ -930,6 +940,27 @@ impl Menu {
             Value::Number(n) if n.is_finite() => Some(n),
             _ => None,
         };
+        let size = |m: &mut Menu| {
+            number(m.run(|p| {
+                p.call_internal_interface(bridge::FONT_SIZE, [Value::String(path.to_string())])
+            }))
+        };
+        let set_size = |m: &mut Menu, size: f64| {
+            m.run(|p| {
+                p.call_internal_interface(
+                    bridge::SET_FONT_SIZE,
+                    [Value::String(path.to_string()), Value::Number(size)],
+                )
+            });
+        };
+        let text = self.get(&format!("{path}.text"));
+        if self.fitted.get(path).is_some_and(|f| f.text != text)
+            && let Some(f) = self.fitted.remove(path)
+            // Another size than the one left there is the movie's own.
+            && size(self) == Some(f.size)
+        {
+            set_size(self, f.own);
+        }
         // textWidth is in the field's own space, _width in its parent's.
         let scale = number(self.get(&format!("{path}._xscale")))
             .filter(|s| *s > 0.0)
@@ -942,11 +973,6 @@ impl Menu {
         if width <= room || room <= 0.0 {
             return None;
         }
-        let size = |m: &mut Menu| {
-            number(m.run(|p| {
-                p.call_internal_interface(bridge::FONT_SIZE, [Value::String(path.to_string())])
-            }))
-        };
         let mut font = size(self)?;
         let original = font;
         while width > room && font > MIN_FIT_SIZE {
@@ -956,16 +982,25 @@ impl Menu {
                 .floor()
                 .min(font - 1.0)
                 .max(MIN_FIT_SIZE);
-            self.run(|p| {
-                p.call_internal_interface(
-                    bridge::SET_FONT_SIZE,
-                    [Value::String(path.to_string()), Value::Number(next)],
-                )
-            });
+            set_size(self, next);
             font = next;
             width = text_width(self)?;
         }
-        (font != original).then_some(font)
+        if font == original {
+            return None;
+        }
+        let own = self
+            .fitted
+            .get(path)
+            .filter(|f| f.size == original)
+            .map_or(original, |f| f.own);
+        let fit = Fitted {
+            text,
+            own,
+            size: font,
+        };
+        self.fitted.insert(path.to_string(), fit);
+        Some(font)
     }
 
     /// Calls a function the movie registered with `GameDelegate.addCallBack`
@@ -1228,7 +1263,7 @@ mod tests {
         crate::runaway::define(&mut code, "InitExtensions", script);
         let mut m = budgeted(crate::runaway::movie(&code), BUDGET).expect("load");
         assert_eq!(m.stopped(), None, "an idle movie is not stopped");
-        let t = Instant::now();
+        let t = cpu_time::ThreadTime::now();
         heap::reset_peak();
         let base = heap::thread_net().expect("CountingAlloc in tests");
         m.invoke("_root.InitExtensions", &[]);

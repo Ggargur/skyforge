@@ -40,6 +40,9 @@ pub struct Script {
     pub door_at: Option<u64>,
     /// `--inventory-at`: I, then into the item list.
     pub inventory_at: Option<u64>,
+    /// `--journal-at`: J. `--pause-at`: Escape.
+    pub journal_at: Option<u64>,
+    pub pause_at: Option<u64>,
     /// `--skills-at`: K.
     pub skills_at: Option<u64>,
     /// `--ui-key-at`: a menu key's presses and releases by frame (see
@@ -143,6 +146,15 @@ impl ScriptedInput {
             session.show_message(&text);
         }
         if menus && session.runtime().is_some() {
+            for (at, action) in [
+                (&mut s.journal_at, KeyAction::Journal),
+                (&mut s.pause_at, KeyAction::Pause),
+            ] {
+                if due(*at) {
+                    *at = None;
+                    input.actions.push(action);
+                }
+            }
             if due(s.inventory_at) {
                 s.inventory_at = None;
                 input.actions.push(KeyAction::Inventory);

@@ -133,6 +133,134 @@ fn the_players_death_loads_the_last_save() {
 }
 
 #[test]
+fn death_loads_a_newer_save_made_beside_the_quicksave() {
+    let mut r = boot();
+    r.until("the scripts to start", 60, |s, _| s.runtime().is_some());
+    let me = r.session.runtime().expect("runtime").player();
+    let quick = r.save_path();
+    let held = r.dir.path().join("held");
+    let journal = r.dir.path().join("save-1.skysave");
+    for (health, to) in [(321.0, &held), (222.0, &journal)] {
+        let rt = r.session.runtime_mut().expect("runtime");
+        rt.set_actor_value(me, "Health", health);
+        r.step(&key(KeyCode::F5));
+        r.until("the save to be written", 30, |_, _| quick.exists());
+        r.step(&Input::release(KeyCode::F5));
+        std::fs::rename(&quick, to).expect("rename");
+        // The files say when they were saved, in seconds.
+        std::thread::sleep(Duration::from_millis(1100));
+    }
+    std::fs::rename(&held, &quick).expect("rename");
+    // A damaged file, newer than both, is passed over.
+    std::fs::write(r.dir.path().join("save-2.skysave"), b"broken").expect("write");
+    r.session.runtime_mut().expect("runtime").kill(me, None);
+    r.until("the newer save to load", 120, |s, _| {
+        s.runtime()
+            .and_then(|rt| rt.actor_value(me, "Health"))
+            .is_some_and(|h| (h - 222.0).abs() < 1e-3)
+    });
+}
+
+#[test]
+fn death_passes_over_a_save_whose_body_is_damaged() {
+    let mut r = boot();
+    r.until("the scripts to start", 60, |s, _| s.runtime().is_some());
+    let me = r.session.runtime().expect("runtime").player();
+    let quick = r.save_path();
+    r.session
+        .runtime_mut()
+        .expect("runtime")
+        .set_actor_value(me, "Health", 321.0);
+    r.step(&key(KeyCode::F5));
+    r.until("the save to be written", 30, |_, _| quick.exists());
+    // A newer save with a whole header over a changed body.
+    std::thread::sleep(Duration::from_millis(1100));
+    let mut bytes = std::fs::read(&quick).expect("read");
+    *bytes.last_mut().expect("bytes") ^= 0xFF;
+    assert!(sky_save::read_info(&bytes).is_ok(), "the header is whole");
+    std::fs::write(r.dir.path().join("save-1.skysave"), &bytes).expect("write");
+    r.session.runtime_mut().expect("runtime").kill(me, None);
+    r.until("the older save to load", 120, |s, _| {
+        s.runtime()
+            .and_then(|rt| rt.actor_value(me, "Health"))
+            .is_some_and(|h| (h - 321.0).abs() < 1e-3)
+    });
+    assert!(!r.session.is_dead());
+
+    // With nothing older to try, it is said. (A player not yet seen alive
+    // after a load is the save's own dead, which no load follows.)
+    for _ in 0..10 {
+        r.step(&Input::default());
+    }
+    std::fs::write(&quick, &bytes).expect("write");
+    r.session.runtime_mut().expect("runtime").kill(me, None);
+    r.until("the failure to be said", 120, |s, _| {
+        s.last_notice()
+            .is_some_and(|n| n.starts_with("The game could not be loaded"))
+    });
+    assert!(r.session.is_dead());
+}
+
+#[test]
+fn a_death_with_no_save_to_load_is_said() {
+    // An empty save directory, then one holding only a bad header.
+    for (file, why) in [
+        (None, "there is no save"),
+        (Some(&b"broken"[..]), "no save can be read"),
+    ] {
+        let mut r = boot();
+        r.until("the scripts to start", 60, |s, _| s.runtime().is_some());
+        if let Some(bytes) = file {
+            std::fs::write(r.dir.path().join("save-1.skysave"), bytes).expect("write");
+        }
+        let me = r.session.runtime().expect("runtime").player();
+        r.session.runtime_mut().expect("runtime").kill(me, None);
+        let said = format!("The game could not be loaded: {why}");
+        r.until("it to be said", 120, |s, _| {
+            s.last_notice() == Some(said.as_str())
+        });
+        assert!(r.session.is_dead());
+    }
+}
+
+#[test]
+fn quickloading_a_damaged_save_is_said() {
+    let mut r = boot();
+    r.until("the scripts to start", 60, |s, _| s.runtime().is_some());
+    std::fs::write(r.save_path(), b"broken").expect("write");
+    r.step(&key(KeyCode::F9));
+    r.until("the failure", 60, |s, _| {
+        s.last_notice()
+            .is_some_and(|n| n.starts_with("The game could not be loaded"))
+    });
+}
+
+#[test]
+fn quickloading_with_no_quicksave_is_said() {
+    let mut r = boot();
+    r.until("the scripts to start", 60, |s, _| s.runtime().is_some());
+    r.step(&key(KeyCode::F9));
+    assert_eq!(
+        r.session.last_notice(),
+        Some("The game could not be loaded: there is no quicksave")
+    );
+}
+
+#[test]
+fn a_save_that_cannot_be_written_is_said() {
+    // The save directory is a file: nothing can be written in it.
+    let dir = tempfile::NamedTempFile::new().expect("file");
+    let path = dir.path().to_path_buf();
+    let mut r = boot_from(0, |c| c.saves.dir = path);
+    r.until("the scripts to start", 60, |s, _| s.runtime().is_some());
+    r.step(&key(KeyCode::F5));
+    r.until("the failure", 30, |s, _| {
+        s.last_notice()
+            .is_some_and(|n| n.starts_with("The game could not be saved"))
+    });
+}
+
+#[test]
 fn a_session_started_at_a_frame_counts_from_it() {
     // The frames the window presented while the session loaded: its clock
     // is the window's (what `--screenshot-at` and the scripted input read).

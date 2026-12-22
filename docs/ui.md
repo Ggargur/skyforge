@@ -134,6 +134,7 @@ Skyrim" ([Gate to Sovngarde wiki, Pausing][gts]).
 | Level up | yes | [Souls RE switches][souls] (`bLevelUpMenu`) |
 | Training | yes | [Souls RE switches][souls] (`bTrainingMenu`) |
 | Sleep and wait | yes | [Souls RE switches][souls] |
+| Journal | yes | [Souls RE switches][souls] (the journal) |
 | HUD | no | It is up during play |
 | Dialogue | no | [Papyrus `Utility` docs][utility]: "Dialogue does not pause the game" |
 | Crafting | no | [CK wiki, IsInMenuMode][menumode]: not menu mode; Souls RE has no switch for it |
@@ -141,8 +142,8 @@ Skyrim" ([Gate to Sovngarde wiki, Pausing][gts]).
 The same Papyrus docs give what stopping means to scripts: menu mode "is
 basically defined as whenever the game is paused, usually because some menu is
 showing", `Utility.Wait` does not count the time in a menu and
-`Utility.WaitMenuMode` does. The journal and map menus have Souls RE
-switches too, and are to stop the world when they exist.
+`Utility.WaitMenuMode` does. The map menu has a Souls RE switch too, and is
+to stop the world when it exists.
 
 The CK wiki and Nexus Mods refuse automated fetches: those pages were read
 through a search engine's summaries of them.
@@ -467,6 +468,10 @@ keys, so the game presses its buttons for E and Escape. `tweenmenu.swf`
 (`sky_ui::tween_menu`) takes the arrow keys itself; the game starts it with
 `StartOpenMenuAnim`, hides and shows it (`HideMenu`, `ShowMenu`) around the menu an entry
 opens and reads `HighlightMenu`, `OpenHighlightedMenu` and `CloseMenu`.
+The movie is written for one opening (Tab sets its `bClosing`, which nothing
+in it clears), and it is kept loaded here, so each opening clears `bClosing`,
+the highlight and the "LEVEL UP" label (`ResetStatsButton`). A kept movie
+gets a test that opens it many times (`sky-ui`'s `reopening`).
 
 **Clicks.** On the game's own movies a test clicks each of these: the
 tween menu's four entries, the message box's buttons, the level-up and
@@ -496,11 +501,47 @@ The HUD's skill-increase notification goes through
 `QuestUpdateBaseInstance.ShowNotification` with the skill type and the
 level meter's start and end, as the game sends it.
 
+## Journal
+
+`quest_journal.swf` (`sky_ui::journal_menu`) opens on J at its quests page
+and on the pause key (Esc) at its system page. The world stands still under
+it and the HUD is hidden. J, Tab and Esc close it (Tab and Esc leave a
+sub-page first).
+
+- **Quests**: those with a name and a displayed objective (the dev-text log
+  entry some quests start with does not list them), by type, completed ones
+  after a divider, miscellaneous objectives in their own entry. The
+  description is the latest log entry reached (of a stage's entries that
+  pass, the first with a text), the objectives are those displayed, with
+  their done and failed marks. The movie puts the objectives under the
+  whole description, and long names shrink to their fields. Enter tracks
+  or untracks a quest (saved).
+- **System**: quicksave, save, load and quit, through the same paths as F5
+  and F9; a refused save or load says why. A load replaces the game, the
+  menu included. A save's row is what it is or where it was made (the movie
+  cuts it at 20 characters), and the card of the selected one gives the
+  game's day and hour; saves hold no picture. X or the bar's button
+  deletes. Saving over the autosave's or the quicksave's row makes a new
+  file. Installed content, settings,
+  controls and help are greyed out, and there is no main menu yet.
+
+Sources: the compiled ActionScript of the game's `quest_journal.swf`, read
+for how the movie behaves and what it expects of the engine (no listing of
+it is kept); SkyUI's open AS2 (`src/PauseMenu`) for the same menu; and what
+the running movie asks for. At most 1000 quests are listed (running ones
+first): the movie's work grows with the square of the list. TODO(unverified): the order of the quest list
+(by type, then name), whether a quicksave closes the menu, and the wording
+of a save's line.
+
+Not done: the stats page (its tab is off), tracked quests on the compass
+(it shows them as before), and an alias tag of an empty alias stays as
+written, as in dialogue.
+
 ## Input routing
 
 An open message box takes the keys it knows and the mouse, then the
-level-up menu, the skills menu, the training menu, the sleep and wait
-menu, an open book
+journal, the level-up menu, the skills menu, the training menu, the sleep and
+wait menu, an open book
 (the keys only), the lockpicking menu, the crafting menu, an open item menu
 (the favourites menu is one),
 the tween menu, then the dialogue menu. Other keys are dropped, and movement and look
@@ -584,6 +625,7 @@ is stopped. Per menu, at these sizes (the longest favourites list is under
 | `lockpickingmenu.swf` | 7 493 | 0.85 MiB |
 | `craftingmenu.swf` (each bench, 200 recipes) | 66 811 | 3.14 MiB |
 | `bookmenu.swf` | 5 582 | 0.56 MiB |
+| `quest_journal.swf` (50 quests) | 151 185 | 20.83 MiB |
 
 - **The heap.** `sky_ui::CountingAlloc`, the viewer's global allocator,
   is the system allocator with a count per thread of bytes allocated less
@@ -640,8 +682,8 @@ One call into a menu may spend:
 
 | Limit | Mods' menus | The base game's | Most the base game's menus take |
 |---|---|---|---|
-| Script actions | 10 000 000 | 50 000 000 | 4 940 767 (favourites, 1024 entries) |
-| Heap growth | 256 MiB | 1 GiB | 114 MiB (the same) |
+| Script actions | 10 000 000 | 50 000 000 | 13 810 970 (journal, 1000 quests) |
+| Heap growth | 256 MiB | 1 GiB | 129 MiB (the same) |
 | Wall clock | 5 s | 5 s | under 1 s |
 
 - **Counted, not timed.** Actions and bytes are counted, so a slow or busy
@@ -655,9 +697,12 @@ One call into a menu may spend:
   is off.
 - **A runaway** costs a hitch: an empty loop runs the base game's 50 000 000
   actions in about 0.9 s here (dev profile), a mod's 10 000 000 in 0.3 s.
-- The base game's limits are about ten times the largest figure and a mod's
-  twice it: the favourites menu is by far the heaviest at its longest (the
-  item menus with 400 items take 292 379 actions and 16.6 MiB).
+- The journal and the favourites menu are by far the heaviest at their
+  longest (the item menus with 400 items take 292 379 actions and 16.6 MiB).
+  The favourites (1024 entries: 4 940 767 actions, 114 MiB) are about a tenth
+  of the base game's limits and half a mod's. The journal at 1000 quests is
+  over a quarter of the base game's actions and past a mod's, so a mod's
+  journal listing that many would be swapped for the base game's.
 
 ### A menu whose script was stopped
 
@@ -727,7 +772,8 @@ script-guard commit, from a fork ([Modded menus](#modded-menus)).
 
 ## Not done
 
-- The other menus: the journal (#284), the map
+- In the journal: the stats page, settings, controls and help (#284).
+- The other menus: the map
   menu and fast travel (#286), the main menu, loading screens and the
   character menu (#288).
 - In the crafting menu: the 3D item preview (`ShowItem3D`,

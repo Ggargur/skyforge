@@ -176,3 +176,46 @@ fn the_defaults_are_the_games_own_bindings() {
         );
     }
 }
+
+/// #343: Tab opens the tween menu and Tab closes it, as many times as
+/// asked; the world stops only while it is up.
+#[test]
+#[ignore = "needs a GPU and SKYRIM_DATA"]
+fn tab_closes_the_tween_menu_every_time_it_opens_it() {
+    let Ok(data) = std::env::var("SKYRIM_DATA") else {
+        eprintln!("SKYRIM_DATA not set; skipping");
+        return;
+    };
+    let mut r = boot_from(0, |c| {
+        c.ui.on = true;
+        c.ui.data_dir = data.into();
+    });
+    let gpu = pollster::block_on(sky_render::Gpu::headless()).expect("gpu");
+    r.session.start_ui(UiTarget {
+        gpu: sky_ui::UiGpu::new(&gpu.instance, &gpu.adapter, &gpu.device, &gpu.queue),
+        format: wgpu::TextureFormat::Rgba8Unorm,
+        size: (1280, 720),
+    });
+    let settle = |r: &mut common::Headless| {
+        for _ in 0..60 {
+            r.step(&Input::default());
+        }
+    };
+    settle(&mut r);
+    for round in 0..4 {
+        r.step(&Input::press(KeyCode::Tab));
+        r.step(&Input::release(KeyCode::Tab));
+        settle(&mut r);
+        assert!(
+            r.session.menu_open() && r.session.world_paused(),
+            "round {round}: not up"
+        );
+        r.step(&Input::press(KeyCode::Tab));
+        r.step(&Input::release(KeyCode::Tab));
+        settle(&mut r);
+        assert!(
+            !r.session.menu_open() && !r.session.world_paused(),
+            "round {round}: still up"
+        );
+    }
+}

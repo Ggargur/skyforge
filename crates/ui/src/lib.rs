@@ -38,6 +38,7 @@ pub mod gpu;
 pub mod heap;
 pub mod hud;
 pub mod item_menu;
+pub mod journal_menu;
 pub mod layer;
 pub mod level_up_menu;
 pub mod lockpicking_menu;
@@ -70,6 +71,9 @@ pub use item_menu::{
 };
 pub use item_menu::{
     EquipMark, MagicCard, MagicEntry, MagicSection, MagicWord, section as magic_section,
+};
+pub use journal_menu::{
+    JournalData, JournalEvent, JournalMenu, JournalObjective, JournalPage, JournalQuest, SaveRow,
 };
 pub use layer::{HUD_CRAFTING_MODE, MenuOrigin, MenuStatus, UiLayer, UiOptions, UiTimings};
 pub use level_up_menu::{LevelUpChoice, LevelUpMenu};

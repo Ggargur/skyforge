@@ -94,6 +94,8 @@ pub struct AliasDef {
 #[derive(Debug, Clone, PartialEq)]
 pub struct LogEntryDef {
     pub flags: u8,
+    /// Whether it has a `CNAM` text for the journal.
+    pub has_text: bool,
     pub conditions: Vec<Cond>,
 }
 
@@ -256,6 +258,7 @@ impl QuestDef {
                             .iter()
                             .map(|e| LogEntryDef {
                                 flags: e.flags,
+                                has_text: e.text.is_some(),
                                 conditions: conds(&e.conditions),
                             })
                             .collect(),
@@ -311,6 +314,24 @@ pub struct QuestState {
     pub failed: bool,
     /// The quest the player follows (`SetActive`); only a running quest.
     pub active: bool,
+    /// The log entries shown in the journal, as `(stage, entry)`, in the
+    /// order their stages were set (the latest last; [`MAX_LOG`] at most).
+    pub log: Vec<(u16, u16)>,
+}
+
+/// Log entries a quest keeps.
+pub const MAX_LOG: usize = 256;
+
+impl QuestState {
+    /// Records that `entry` of `stage` was shown (again: it becomes the
+    /// latest).
+    pub fn log_entry(&mut self, stage: u16, entry: u16) {
+        self.log.retain(|&e| e != (stage, entry));
+        if self.log.len() >= MAX_LOG {
+            self.log.remove(0);
+        }
+        self.log.push((stage, entry));
+    }
 }
 
 /// A copy of a quest's state, for callers.
@@ -323,6 +344,7 @@ pub struct QuestStatus {
     pub completed: bool,
     pub failed: bool,
     pub active: bool,
+    pub log: Vec<(u16, u16)>,
 }
 
 impl From<&QuestState> for QuestStatus {
@@ -335,6 +357,7 @@ impl From<&QuestState> for QuestStatus {
             completed: s.completed,
             failed: s.failed,
             active: s.active,
+            log: s.log.clone(),
         }
     }
 }
