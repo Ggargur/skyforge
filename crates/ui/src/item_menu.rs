@@ -2,7 +2,9 @@
 //! (`interface/inventorymenu.swf`, `interface/containermenu.swf`,
 //! `interface/bartermenu.swf`, `interface/magicmenu.swf`): one category
 //! list, one item list, the item card and the player's bar at the bottom.
-//! What the magic menu does besides is in the `magic` submodule.
+//! What the magic menu does besides is in the `magic` submodule; the
+//! favourites menu (`interface/favoritesmenu.swf`), a list alone, is in
+//! `favorites`.
 //!
 //! The movies' root clip is `Menu_mc`, an `ItemMenu` (the names are
 //! those SkyUI's open-source AS2 uses for the same menus, and the ones
@@ -53,12 +55,21 @@
 
 use crate::menu::{Menu, UiCall, UiKey, UiMouse, Value};
 
+mod favorites;
 mod magic;
+pub use favorites::FavoriteEntry;
 pub use magic::{EquipMark, MagicCard, MagicEntry, MagicSection, MagicWord, section};
 
 const ROOT: &str = "_root.Menu_mc";
 const LISTS: &str = "_root.Menu_mc.InventoryLists_mc";
 const ITEMS: &str = "_root.Menu_mc.InventoryLists_mc.ItemsListHolder.List_mc";
+
+/// How long the movies take to fade in: they ignore `StartMenuFade` until
+/// then, so a Tab or Escape pressed before is kept for when it is over.
+const FADE_IN: std::time::Duration = std::time::Duration::from_millis(200);
+/// How long a closing menu waits for the movie to say its fade ended (a
+/// mod's movie may never).
+const FADE_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(3);
 
 /// Which movie a menu runs.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -67,6 +78,7 @@ pub enum ItemMenuKind {
     Container,
     Barter,
     Magic,
+    Favorites,
 }
 
 impl ItemMenuKind {
@@ -77,6 +89,7 @@ impl ItemMenuKind {
             ItemMenuKind::Container => "interface/containermenu.swf",
             ItemMenuKind::Barter => "interface/bartermenu.swf",
             ItemMenuKind::Magic => "interface/magicmenu.swf",
+            ItemMenuKind::Favorites => "interface/favoritesmenu.swf",
         }
     }
 
@@ -88,7 +101,10 @@ impl ItemMenuKind {
 
     /// Whether the movie fades itself out on closing.
     fn fades(self) -> bool {
-        matches!(self, ItemMenuKind::Inventory | ItemMenuKind::Magic)
+        matches!(
+            self,
+            ItemMenuKind::Inventory | ItemMenuKind::Magic | ItemMenuKind::Favorites
+        )
     }
 }
 
@@ -294,15 +310,26 @@ pub enum ItemMenuEvent {
     Unlock {
         id: u64,
     },
-    /// Toggle the favourite mark.
+    /// Toggle the favourite mark (in the favourites menu: take it off).
     Favorite {
         id: u64,
+    },
+    /// Equip or use the favourites menu's entry: the left hand's when
+    /// `left` (the right button).
+    FavoriteUse {
+        id: u64,
+        left: bool,
+    },
+    /// Give the favourites menu's entry the hotkey `slot` (from 0).
+    Hotkey {
+        id: u64,
+        slot: u8,
     },
     /// The menu closed (the fade-out ended).
     Closed,
 }
 
-/// The inventory, container, barter or magic menu.
+/// The inventory, container, barter, magic or favourites menu.
 pub struct ItemMenu {
     menu: Menu,
     kind: ItemMenuKind,
@@ -315,6 +342,13 @@ pub struct ItemMenu {
     items: Vec<MenuItem>,
     /// What the magic menu shows instead of items.
     magic: Vec<MagicEntry>,
+    /// What the favourites menu shows.
+    favorites: Vec<FavoriteEntry>,
+    /// How long the menu has been open, and closing.
+    age: std::time::Duration,
+    closing_for: std::time::Duration,
+    /// Tab or Escape pressed while the movie still faded in.
+    close_wanted: bool,
     /// The title and player figures last shown (to show them again on
     /// another movie, [`ItemMenu::replace_menu`]).
     title: String,
@@ -348,6 +382,10 @@ impl ItemMenu {
             initialized: false,
             items: Vec::new(),
             magic: Vec::new(),
+            favorites: Vec::new(),
+            age: std::time::Duration::ZERO,
+            closing_for: std::time::Duration::ZERO,
+            close_wanted: false,
             title: String::new(),
             info: PlayerInfo::default(),
             events: Vec::new(),
@@ -364,7 +402,12 @@ impl ItemMenu {
         if self.npc_mode {
             self.set_npc_mode(true);
         }
-        if self.open && self.kind == ItemMenuKind::Magic {
+        if self.open && self.kind == ItemMenuKind::Favorites {
+            let entries = self.favorites.clone();
+            // Nothing is highlighted on the new movie yet.
+            self.favorites.clear();
+            self.open_favorites(&entries);
+        } else if self.open && self.kind == ItemMenuKind::Magic {
             let (entries, info) = (self.magic.clone(), self.info);
             self.open_magic(&entries, &info);
         } else if self.open {
@@ -456,11 +499,15 @@ impl ItemMenu {
 
     /// Brings the movie up, ready for its categories and list.
     fn show_movie(&mut self) {
+        let root = self.root();
         if !self.initialized {
-            self.menu.invoke(&format!("{ROOT}.InitExtensions"), &[]);
+            self.menu.invoke(&format!("{root}.InitExtensions"), &[]);
             self.menu
-                .invoke(&format!("{ROOT}.SetPlatform"), &[num(0), false.into()]);
+                .invoke(&format!("{root}.SetPlatform"), &[num(0), false.into()]);
             self.initialized = true;
+        } else if self.kind == ItemMenuKind::Favorites {
+            self.menu
+                .invoke(&format!("{}.gotoAndPlay", favorites::HOLDER), &[num(1)]);
         } else {
             // The movie stays loaded between openings: back to the
             // category list, faded in (a menu closed without its fade is
@@ -472,10 +519,21 @@ impl ItemMenu {
             self.menu
                 .invoke(&format!("{LISTS}.ShowCategoriesList"), &[false.into()]);
         }
-        self.menu.set(&format!("{ROOT}._visible"), true.into());
+        self.menu.set(&format!("{root}._visible"), true.into());
         self.open = true;
         self.closing = false;
+        self.close_wanted = false;
+        self.age = std::time::Duration::ZERO;
         self.drawn = None;
+    }
+
+    /// The movie's root clip.
+    fn root(&self) -> &'static str {
+        if self.kind == ItemMenuKind::Favorites {
+            favorites::ROOT
+        } else {
+            ROOT
+        }
     }
 
     /// Puts `entries` in the movie's item list.
@@ -500,7 +558,7 @@ impl ItemMenu {
             args.push(dont_hide.into());
         };
         match self.kind {
-            ItemMenuKind::Magic => return,
+            ItemMenuKind::Magic | ItemMenuKind::Favorites => return,
             ItemMenuKind::Inventory => {
                 for (text, flag) in PLAYER_CATEGORIES {
                     push(text, flag, flag == cat::ALL);
@@ -584,9 +642,14 @@ impl ItemMenu {
 
     /// The index (into [`ItemMenu::items`]) of the highlighted item.
     pub fn selected(&mut self) -> Option<usize> {
+        let list = if self.kind == ItemMenuKind::Favorites {
+            favorites::LIST
+        } else {
+            ITEMS
+        };
         match self
             .menu
-            .get(&format!("{ITEMS}.selectedEntry.skyforgeIndex"))
+            .get(&format!("{list}.selectedEntry.skyforgeIndex"))
         {
             Value::Number(n) if n >= 0.0 && (n as usize) < self.len() => Some(n as usize),
             _ => None,
@@ -595,19 +658,27 @@ impl ItemMenu {
 
     /// The lines of the list shown.
     fn len(&self) -> usize {
-        if self.kind == ItemMenuKind::Magic {
-            self.magic.len()
-        } else {
-            self.items.len()
+        match self.kind {
+            ItemMenuKind::Magic => self.magic.len(),
+            ItemMenuKind::Favorites => self.favorites.len(),
+            _ => self.items.len(),
         }
     }
 
     fn selected_id(&mut self) -> Option<u64> {
-        self.selected().map(|i| self.items[i].id)
+        let i = self.selected()?;
+        match self.kind {
+            ItemMenuKind::Magic => self.magic.get(i).map(|e| e.id),
+            ItemMenuKind::Favorites => self.favorites.get(i).map(|e| e.id),
+            _ => self.items.get(i).map(|e| e.id),
+        }
     }
 
     /// Shows the highlighted item on the card.
     fn refresh_card(&mut self) {
+        if self.kind == ItemMenuKind::Favorites {
+            return;
+        }
         if self.kind == ItemMenuKind::Magic {
             self.refresh_magic_card();
             return;
@@ -637,11 +708,23 @@ impl ItemMenu {
             return;
         }
         if self.kind.fades() {
-            self.closing = true;
-            self.menu.invoke(&format!("{ROOT}.StartMenuFade"), &[]);
+            self.start_closing();
+            let fade = if self.kind == ItemMenuKind::Favorites {
+                "startFadeOut"
+            } else {
+                "StartMenuFade"
+            };
+            self.menu.invoke(&format!("{}.{fade}", self.root()), &[]);
             self.handle_calls();
         } else {
             self.finish_close();
+        }
+    }
+
+    fn start_closing(&mut self) {
+        if !self.closing {
+            self.closing = true;
+            self.closing_for = std::time::Duration::ZERO;
         }
     }
 
@@ -659,12 +742,36 @@ impl ItemMenu {
         }
         self.menu.advance(dt);
         self.handle_calls();
+        self.age += dt;
+        if self.close_wanted && self.age >= FADE_IN {
+            self.close_wanted = false;
+            self.close();
+        }
+        if self.closing {
+            self.closing_for += dt;
+            if self.closing_for >= FADE_TIMEOUT {
+                self.finish_close();
+            }
+        }
     }
 
     fn handle_calls(&mut self) {
         for c in self.menu.take_calls() {
             if self.kind == ItemMenuKind::Magic && c.name == "ItemSelect" {
                 self.select_magic(&c);
+                continue;
+            }
+            if self.kind == ItemMenuKind::Favorites {
+                match c.name.as_str() {
+                    "ItemSelect" => {
+                        if let Some(id) = self.selected_id() {
+                            self.events
+                                .push(ItemMenuEvent::FavoriteUse { id, left: false });
+                        }
+                    }
+                    "FadeDone" if self.closing => self.finish_close(),
+                    _ => {}
+                }
                 continue;
             }
             match parse(&c) {
@@ -715,7 +822,7 @@ impl ItemMenu {
                         self.close();
                     }
                 }
-                Some(Call::Closing) => self.closing = true,
+                Some(Call::Closing) => self.start_closing(),
                 None => {}
             }
         }
@@ -725,7 +832,9 @@ impl ItemMenu {
         if self.open {
             self.open = false;
             self.closing = false;
-            self.menu.set(&format!("{ROOT}._visible"), false.into());
+            self.close_wanted = false;
+            self.menu
+                .set(&format!("{}._visible", self.root()), false.into());
             self.events.push(ItemMenuEvent::Closed);
         }
     }
@@ -756,7 +865,8 @@ impl ItemMenu {
         if !self.open || self.closing {
             return;
         }
-        // Each menu's own quick key leaves it too.
+        // Each menu's own quick key leaves it too (the favourites menu's,
+        // Q, arrives as Escape).
         let quick = if self.kind == ItemMenuKind::Magic {
             'p'
         } else {
@@ -767,7 +877,13 @@ impl ItemMenu {
         } else {
             key
         };
+        // The movie would ignore it while it fades in.
+        if key == UiKey::Tab && self.kind.fades() && self.age < FADE_IN {
+            self.close_wanted |= down;
+            return;
+        }
         match (key, self.kind) {
+            (_, ItemMenuKind::Favorites) => self.favorites_key(key, down),
             (UiKey::Letter('r'), ItemMenuKind::Inventory) => {
                 if down {
                     self.menu.delegate("DropItem", &[]);
@@ -791,10 +907,16 @@ impl ItemMenu {
                     self.equip_left();
                 }
             }
-            // TODO: favourites of magic (#285).
-            (UiKey::Letter('f'), ItemMenuKind::Magic) => {}
             (UiKey::Letter('f'), _) => {
-                if down && let Some(id) = self.selected_id() {
+                // Not the container's, nor an effect.
+                let own = self.selected().is_some_and(|i| match self.kind {
+                    ItemMenuKind::Magic => self.magic[i].section != MagicSection::Effect,
+                    _ => !self.items[i].in_container,
+                });
+                if down
+                    && own
+                    && let Some(id) = self.selected_id()
+                {
                     self.events.push(ItemMenuEvent::Favorite { id });
                 }
             }

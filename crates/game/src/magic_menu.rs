@@ -225,6 +225,7 @@ fn spell_entry(
         name: name_of(world, names, item.id),
         section,
         mark: mark(rt, item.id),
+        favorite: rt.is_favorite(item.id),
         description: describe(world, names, &item.effects),
         card,
     })
@@ -271,6 +272,7 @@ fn shout_entry(
         name: name_of(world, names, shout),
         section: MagicSection::Shout,
         mark: mark(rt, shout),
+        favorite: rt.is_favorite(shout),
         description,
         card: MagicCard::Shout {
             words,
@@ -327,6 +329,7 @@ fn effect_entries(rt: &Runtime, world: &World<'_>, names: Option<&Names>) -> Vec
                 name,
                 section: MagicSection::Effect,
                 mark: EquipMark::None,
+                favorite: false,
                 description: effect_text(world, names, &text).unwrap_or_default(),
                 card: MagicCard::Effect { remaining },
             })
