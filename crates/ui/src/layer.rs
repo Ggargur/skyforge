@@ -1483,8 +1483,10 @@ impl UiLayer {
         // that keeps just those.
         let mode = if self.crafting_open() {
             Some(HUD_CRAFTING_MODE)
+        } else if self.dialogue_open() {
+            Some(HUD_DIALOGUE_MODE)
         } else {
-            self.dialogue_open().then_some(HUD_DIALOGUE_MODE)
+            state.mode
         };
         if let Some(h) = self.hud() {
             h.set_mode(mode);

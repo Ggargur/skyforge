@@ -299,6 +299,7 @@ impl State {
         self.forget_derived(id);
         self.forget_inventory(id);
         self.set_combat_target(id, None);
+        self.controls.restrained.remove(&id);
         let home = self.ref_baseline.get(&id).map(|b| (b.position, b.angle));
         if let (Some((position, angle)), Some(Some(s))) = (home, self.refs.get_mut(&id)) {
             s.position = position;

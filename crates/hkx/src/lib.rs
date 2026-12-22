@@ -53,20 +53,22 @@
 //!   [`animdata`]);
 //! * the format of the compressed bytes in the `data` array of
 //!   `hkaSplineCompressedAnimation` (track masks, B-spline channels,
-//!   quantized quaternions), which is no class layout, from public format
-//!   notes (those of the HavokLib / HavokMax projects,
-//!   github.com/PredatorCZ, and the XeNTaX forum threads on Havok spline
-//!   animations).
+//!   quantized quaternions), which is no class layout. TODO(unverified):
+//!   its source cannot be told. It was credited to the HavokLib / HavokMax
+//!   projects and forum threads without a page, and nothing found says how
+//!   they learned the format; [`spline`] lists what the game's files
+//!   confirm by themselves and what they do not.
 //!
-//! These external notes and projects were read only as descriptions of
-//! the file format; no code from them (or from any other source) was
-//! copied, translated or linked.
+//! No code from these projects (or from any other source) was copied,
+//! translated or linked.
 //!
 //! The layouts were checked on the vanilla files. `tests/it/real_data.rs`
 //! reads the skeletons and animations of the animation archive and decodes
 //! the humans' idle against their skeleton; `tests/it/behavior_real.rs`
 //! reads the behavior graphs and plays the human project (standing,
-//! walking, turning, sitting).
+//! walking, turning, sitting). `layout_tests` holds the behavior layouts to
+//! the files member by member, and `tests/it/spline_real.rs` the
+//! compressed data.
 
 pub mod animdata;
 pub mod behavior;
@@ -90,5 +92,7 @@ pub use packfile::Packfile;
 pub use spline::{QsTransform, SplineAnimation};
 #[cfg(test)]
 mod graph_tests;
+#[cfg(test)]
+mod layout_tests;
 #[cfg(test)]
 mod tests;

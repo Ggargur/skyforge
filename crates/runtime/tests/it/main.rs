@@ -34,6 +34,7 @@ mod natives_state;
 mod ownership;
 mod perks;
 mod perks_real;
+mod player_controls;
 mod progression;
 mod progression_real;
 mod ragdoll;

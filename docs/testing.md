@@ -82,7 +82,7 @@ test that makes its device with `Gpu::headless()`, set
 | Renderer | `-p sky-render --test it headless::`, `-p sky-render --test it real_data::`; `-p sky-render --test it materials_gpu::` (a GPU, no game data) |
 | Cells, sky, water, LOD | `-p sky-game --test it cells::`, `--test it exteriors::`, `--test it water::`, `--test it lod_real::`, `--test it placement_real::`, `--test it models_real::`, `--test it textures_real::`, `--test it materials_real::` |
 | Actors | `-p sky-game --test it actors_real::`, `--test it faces_real::`, `--test it animation_real::` |
-| Animation files | `-p sky-hkx --test it real_data::`, `--test it behavior_real::` |
+| Animation files | `-p sky-hkx --test it real_data::`, `--test it behavior_real::`, `--test it spline_real::`, `--lib layout_tests::` |
 | Physics | `-p sky-game --test it physics_real::` |
 | Scripts | `-p sky-pex --test it real_data::`, `-p sky-papyrus --test it real_data::`, `-p sky-runtime --test it real_data::`, `-p sky-game --test it scripts_real::` |
 | Doors | `-p sky-game --test it doors_real::` |

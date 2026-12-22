@@ -63,6 +63,7 @@ mod ownership_real;
 mod physics;
 mod physics_real;
 mod placement_real;
+mod player_controls;
 mod player_graph_real;
 mod player_turn;
 mod saves;

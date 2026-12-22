@@ -74,6 +74,8 @@ impl<A: AudioOut> Session<A> {
         };
         self.opening_wanted = false;
         if rt.start_quest(OPENING_QUEST) {
+            // Black until its stage 10 fades in.
+            rt.hold_black();
             eprintln!("new game: the opening quest started");
         } else {
             eprintln!("new game: the opening quest did not start");

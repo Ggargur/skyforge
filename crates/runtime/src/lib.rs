@@ -396,6 +396,7 @@ pub mod owners;
 pub mod perk_tree;
 pub mod perks;
 pub mod pickpocket;
+pub mod player_controls;
 pub mod progression;
 pub mod quest;
 pub mod ragdoll;

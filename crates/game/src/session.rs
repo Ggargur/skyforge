@@ -32,6 +32,7 @@
 mod ai;
 mod audio;
 mod books;
+mod controls;
 mod crafting;
 mod fast_travel;
 mod furniture;
@@ -590,6 +591,8 @@ pub struct Session<A: AudioOut> {
     covered: bool,
     /// "Main Menu" was chosen in the journal.
     main_menu_asked: bool,
+    /// The controls of the last frame, to see one taken.
+    had_controls: sky_runtime::player_controls::PlayerControls,
     /// A bed or bedroll the player activated (furniture whose marker
     /// sleeps), until its marker is looked at.
     bed_activation: Option<GlobalFormId>,
@@ -958,6 +961,7 @@ impl<A: AudioOut> Session<A> {
             menu_load: None,
             covered: false,
             main_menu_asked: false,
+            had_controls: Default::default(),
             bed_activation: None,
             rest_date: None,
             hotkey_requests: Vec::new(),
@@ -1168,6 +1172,7 @@ impl<A: AudioOut> Session<A> {
             self.update_ai(dt, scene);
             self.update_scene_host(dt);
         }
+        self.update_player_controls(world_dt);
         self.update_player_body(dt, paused, scene);
         if self.turn.is_dead() {
             // The dead neither talk nor start to; the scripts waiting for
@@ -1188,8 +1193,14 @@ impl<A: AudioOut> Session<A> {
             self.tick_times.pop_front();
         }
         self.tick_times.push_back(work.elapsed());
-        let fade = self.travel.fade_level(Instant::now());
-        (if self.covered { 1.0 } else { fade }, world_dt)
+        let fade = if self.covered {
+            1.0
+        } else {
+            self.travel
+                .fade_level(Instant::now())
+                .max(self.script_fade())
+        };
+        (fade, world_dt)
     }
 
     /// The frames so far, counting those the window presented before the

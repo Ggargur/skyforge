@@ -233,6 +233,7 @@ impl<A: AudioOut> Session<A> {
         let runtime = self.scripts.as_ref().and_then(|s| s.host.runtime());
         let mut state = hud_state(runtime, self.camera.yaw, self.prompt.as_deref());
         state.markers = markers;
+        state.mode = runtime.and_then(|rt| rt.player_controls().hud_mode);
         ui.update(Duration::from_secs_f32(dt), &state);
         for a in ui.take_answers() {
             eprintln!(

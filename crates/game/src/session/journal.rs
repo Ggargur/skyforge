@@ -43,6 +43,11 @@ impl<A: AudioOut> Session<A> {
         {
             return false;
         }
+        let page = if self.player_controls().journal_tabs {
+            page
+        } else {
+            JournalPage::System
+        };
         let t = Instant::now();
         let mut data = JournalData {
             selected: self.journal.selected,

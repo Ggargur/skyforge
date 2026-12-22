@@ -466,6 +466,25 @@ fn nat(ret: &str, params: &[(&str, &str)]) -> Func {
     Func::new(ret).params(params).native()
 }
 
+/// The nine parameters of `DisablePlayerControls` and its pair.
+fn controls_call() -> Func {
+    nat(
+        "None",
+        &[
+            ("abMovement", "Bool"),
+            ("abFighting", "Bool"),
+            ("abCamSwitch", "Bool"),
+            ("abLooking", "Bool"),
+            ("abSneaking", "Bool"),
+            ("abMenu", "Bool"),
+            ("abActivate", "Bool"),
+            ("abJournalTabs", "Bool"),
+            ("aiDisablePOVType", "Int"),
+        ],
+    )
+    .global()
+}
+
 fn story_event_native() -> Func {
     nat(
         "Bool",
@@ -739,6 +758,7 @@ pub fn library() -> Vec<Script> {
         Script::new("Actor")
             .extends("ObjectReference")
             .func("", "PlayIdle", nat("Bool", &[("i", "Idle")]))
+            .func("", "SetRestrained", nat("None", &[b]))
             .func(
                 "",
                 "EquipItem",
@@ -914,6 +934,29 @@ pub fn library() -> Vec<Script> {
             .func("", "SetValue", nat("None", &[f])),
         Script::new("Game")
             .func("", "GetPlayer", nat("Actor", &[]).global())
+            .func("", "DisablePlayerControls", controls_call())
+            .func("", "EnablePlayerControls", controls_call())
+            .func("", "IsMovementControlsEnabled", nat("Bool", &[]).global())
+            .func("", "IsFightingControlsEnabled", nat("Bool", &[]).global())
+            .func("", "IsCamSwitchControlsEnabled", nat("Bool", &[]).global())
+            .func("", "IsLookingControlsEnabled", nat("Bool", &[]).global())
+            .func("", "IsSneakingControlsEnabled", nat("Bool", &[]).global())
+            .func("", "IsMenuControlsEnabled", nat("Bool", &[]).global())
+            .func("", "IsActivateControlsEnabled", nat("Bool", &[]).global())
+            .func("", "IsJournalControlsEnabled", nat("Bool", &[]).global())
+            .func(
+                "",
+                "SetInChargen",
+                nat("None", &[b, ("c", "Bool"), ("d", "Bool")]).global(),
+            )
+            .func("", "ShowFirstPersonGeometry", nat("None", &[b]).global())
+            .func("", "SetSittingRotation", nat("None", &[f]).global())
+            .func("", "SetHudCartMode", nat("None", &[b]).global())
+            .func(
+                "",
+                "FadeOutGame",
+                nat("None", &[b, ("c", "Bool"), f, ("g", "Float")]).global(),
+            )
             .func("", "EnableFastTravel", nat("None", &[b]).global())
             .func("", "IsFastTravelEnabled", nat("Bool", &[]).global())
             .func(
