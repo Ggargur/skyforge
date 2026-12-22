@@ -492,8 +492,8 @@ pub struct CrimeSnapshot {
 #[derive(Default)]
 pub(crate) struct CrimeData {
     factions: HashMap<GlobalFormId, Option<Arc<CrimeFaction>>>,
-    /// Each base's crime faction, as its record gives it.
-    base_factions: HashMap<GlobalFormId, Option<GlobalFormId>>,
+    /// Each base's crime faction and race, its templates resolved.
+    bases: HashMap<GlobalFormId, (Option<GlobalFormId>, Option<GlobalFormId>)>,
     pub(crate) settings: CrimeGold,
     pub(crate) bounties: BTreeMap<GlobalFormId, Bounty>,
     pub(crate) infamy: BTreeMap<GlobalFormId, Bounty>,
@@ -552,7 +552,7 @@ impl CrimeData {
         let CrimeData {
             // Records, read again on demand.
             factions: _,
-            base_factions: _,
+            bases: _,
             guard_faction: _,
             settings: _,
             bounties,
@@ -744,18 +744,26 @@ impl State {
         if let Some(f) = self.reference(actor).and_then(|r| r.crime_faction) {
             return Some(f);
         }
-        let base = self.npc_base(actor)?;
-        if let Some(f) = self.crime.base_factions.get(&base) {
-            return *f;
+        self.crime_base(actor).0
+    }
+
+    /// `actor`'s base's crime faction and race, through its templates
+    /// (read once a base).
+    fn crime_base(&mut self, actor: GlobalFormId) -> (Option<GlobalFormId>, Option<GlobalFormId>) {
+        let Some(base) = self.npc_base(actor) else {
+            return (None, None);
+        };
+        if let Some(&found) = self.crime.bases.get(&base) {
+            return found;
         }
         let world = self.world.clone();
-        let f = sky_world::actor_stats::base_stats(&*world, base, actor.0, 1)
+        let found = sky_world::actor_stats::base_stats(&*world, base, actor.0, 1)
             .ok()
-            .and_then(|s| s.crime_faction);
-        if self.crime.base_factions.len() < crate::magic::MAX_AFFECTED {
-            self.crime.base_factions.insert(base, f);
+            .map_or((None, None), |s| (s.crime_faction, s.race));
+        if self.crime.bases.len() < crate::magic::MAX_AFFECTED {
+            self.crime.bases.insert(base, found);
         }
-        f
+        found
     }
 
     /// `IsGuard`: a member of `IsGuardFaction` (see the module docs).
@@ -952,7 +960,8 @@ impl State {
 
     fn is_creature(&mut self, actor: GlobalFormId) -> bool {
         let person = GlobalFormId::new(0, crate::crafting::KW_ACTOR_TYPE_NPC);
-        self.actor_race(actor)
+        self.crime_base(actor)
+            .1
             .is_some_and(|race| !self.keywords(race).contains(&person))
     }
 
