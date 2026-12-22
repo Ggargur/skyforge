@@ -212,6 +212,31 @@ pub const BLOCK_CHANCE: f32 = 0.3;
 pub const BLOCK_TIME: f32 = 1.2;
 /// Seconds a stagger stuns.
 pub const STAGGER_TIME: f32 = 1.2;
+/// A stagger an actor's graph was sent, watched until the actor is back in
+/// a stance it fights from. A human graph gets there on its own
+/// (`bAttached`, `currentDefaultState`); the draugr, skeleton, falmer,
+/// Dwarven automaton, troll and spriggan graphs go to their unarmed one,
+/// which takes no attack, until the weapon is taken out again (#315).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+struct Recovery {
+    /// Set from the first pass after the stagger was sent: what the graph
+    /// raised before it is not about it.
+    watching: bool,
+    /// `weapForceEquip` was sent in the stagger's window, and taken.
+    asked: bool,
+    forced: bool,
+    /// The graph raised `staggerStop`.
+    ended: bool,
+    /// The weapon is coming out again ([`Phase::Drawing`]).
+    equipping: bool,
+}
+
+/// A staggered actor whose graph has not ended the stagger is waited for
+/// this long at most. TODO(unverified): a safeguard, not a vanilla rule.
+const STAGGER_MAX: f32 = 4.0;
+/// An equip after a stagger is waited for this long at most (a two-handed
+/// draw takes about 4 s). TODO(unverified): a safeguard.
+const EQUIP_MAX: f32 = 6.0;
 /// Seconds of peace before the weapon goes back.
 pub const CALM_TIME: f32 = 4.0;
 /// How far a fleeing actor runs.
@@ -750,6 +775,9 @@ pub struct Fighter {
     /// strong when a spell's (the graph's `staggerMagnitude`, 0..=1).
     stagger_owed: bool,
     stagger_magnitude: Option<f32>,
+    /// The stagger its graph is playing, watched until it ends
+    /// ([`Recovery`]).
+    recovery: Option<Recovery>,
     /// A block to end in its graph (a stagger broke it).
     block_stop_owed: bool,
     /// A bow's draw to end in its graph (it was broken off).
@@ -830,6 +858,7 @@ impl Fighter {
             look_in,
             calm: 0.0,
             stagger_owed: false,
+            recovery: None,
             stagger_magnitude: None,
             block_stop_owed: false,
             attack_stop_owed: false,
@@ -869,6 +898,76 @@ impl Fighter {
         self.attack_stop_owed |= self.phase == Phase::Aiming && phase != Phase::Aiming;
         self.phase = phase;
         self.timer = 0.0;
+    }
+
+    /// Whether it stays staggered: for [`STAGGER_TIME`], and longer while
+    /// its graph, sent a stagger, still plays it (it takes no `attack`).
+    fn still_staggered(&self, graph: Option<&Animator>) -> bool {
+        self.timer <= STAGGER_TIME
+            || self.timer <= STAGGER_MAX
+                && self.recovery.is_some()
+                && graph.is_some_and(|a| {
+                    !a.would_take(self.attack_event.as_deref().unwrap_or("attackStart"))
+                })
+    }
+
+    /// Follows the stagger in the graph `a` ([`Recovery`]). The vanilla
+    /// draugr, skeleton and falmer graphs take `weapForceEquip` from their
+    /// stagger state only between the clip's `initWinBegin` and
+    /// `staggerStop`; the others that need it take it, or `weapEquip`,
+    /// from the unarmed state the stagger ends in. Neither is sent to a
+    /// graph already taking attacks. TODO(unverified): when the original
+    /// engine sends them; the window is the graphs' own.
+    fn recover(&mut self, a: &mut Animator) {
+        let Some(mut r) = self.recovery else {
+            return;
+        };
+        if !self.drawn || self.phase == Phase::Sheathing {
+            self.recovery = None;
+            return;
+        }
+        if r.equipping {
+            // `weaponDraw` comes as the weapon reaches the hand, before the
+            // graph takes attacks again: it is waited for.
+            let back = a.would_take(self.attack_event.as_deref().unwrap_or("attackStart"));
+            if self.phase != Phase::Drawing {
+                self.recovery = None;
+            } else if back || self.timer > EQUIP_MAX {
+                self.recovery = None;
+                self.enter(Phase::Ready);
+            }
+            return;
+        }
+        r.forced |= r.asked && a.took("weapForceEquip");
+        if !r.watching || !r.ended {
+            if r.watching {
+                if !r.asked && a.raised("initWinBegin") {
+                    r.asked = a.send_event("weapForceEquip");
+                }
+                r.ended = a.raised("staggerStop");
+            }
+            r.watching = true;
+            self.recovery = Some(r);
+            return;
+        }
+        self.recovery = Some(r);
+        if !matches!(self.phase, Phase::Staggered | Phase::Ready) {
+            return;
+        }
+        let attack = self.attack_event.as_deref().unwrap_or("attackStart");
+        let equipping = r.forced
+            || !a.would_take(attack)
+                && ["weapForceEquip", "weapEquip"]
+                    .iter()
+                    .any(|e| a.would_take(e) && a.send_event(e));
+        self.recovery = None;
+        if equipping {
+            // No attack until the weapon is out again.
+            r.equipping = true;
+            self.recovery = Some(r);
+            self.enter(Phase::Drawing);
+            self.asked = false;
+        }
     }
 
     /// A swing or bash starts, `cost` stamina paid for it; `played`: its
@@ -2271,6 +2370,9 @@ impl Combat {
                     .unwrap_or_default();
                 crate::player_graph::hold_weapon(a, Some(hands));
             }
+            if let Some(a) = anim.as_deref_mut() {
+                fighter.recover(a);
+            }
             if let (None, Some(faction)) = (fighter.target, arresting) {
                 // It comes up to the player and asks.
                 let near = player.distance(me.feet) <= ARREST_REACH;
@@ -2425,7 +2527,7 @@ impl Combat {
                             a.send_event("WeapEquip");
                         }
                     }
-                    if fighter.timer > DRAW_MAX {
+                    if fighter.timer > DRAW_MAX && !fighter.recovery.is_some_and(|r| r.equipping) {
                         Self::finish_draw(fighter, id, &mut self.weapon_changes, Some(true));
                         fighter.enter(Phase::Ready);
                     }
@@ -2434,7 +2536,7 @@ impl Combat {
                 }
                 Phase::Staggered => {
                     // A pushed actor stays staggered while it slides.
-                    if fighter.timer > STAGGER_TIME && !ai.is_knocked(id) {
+                    if !fighter.still_staggered(anim.as_deref()) && !ai.is_knocked(id) {
                         fighter.enter(Phase::Ready);
                     }
                     ai.set_combat(id, Some(Order::Stand));
@@ -2800,10 +2902,15 @@ impl Combat {
                     // A creature: one of its race's attacks.
                     let list = self.race_attack_list(rt, id);
                     let roll = self.rng.range(0.0, 1.0);
+                    // Of those the graph takes where it stands (a race
+                    // lists the attacks of every weapon); any it has when
+                    // none is taken.
                     let p = a.project();
-                    let pick =
-                        attacks::creature_attack(&list, |e| p.event(e).is_some(), power, roll)
-                            .map(|x| x.event.clone());
+                    let pick = attacks::creature_attack(&list, |e| a.would_take(e), power, roll)
+                        .or_else(|| {
+                            attacks::creature_attack(&list, |e| p.event(e).is_some(), power, roll)
+                        })
+                        .map(|x| x.event.clone());
                     if let Some(e) = &pick {
                         played = a.send_event(e);
                     }
@@ -3062,7 +3169,8 @@ impl Combat {
                 if f.phase == Phase::Drawing && a.took("WeapEquip") {
                     f.asked = false;
                 }
-                if a.raised("weaponDraw") && f.phase == Phase::Drawing {
+                let again = f.recovery.is_some_and(|r| r.equipping);
+                if a.raised("weaponDraw") && f.phase == Phase::Drawing && !again {
                     Self::finish_draw(f, id, &mut self.weapon_changes, Some(true));
                     f.enter(Phase::Ready);
                 }
@@ -4451,6 +4559,9 @@ impl Combat {
                     a.set_variable("staggerMagnitude", m);
                 }
                 a.send_event("staggerStart");
+                if f.drawn && a.project().event("staggerStop").is_some() {
+                    f.recovery = Some(Recovery::default());
+                }
             }
         }
         for (id, event) in std::mem::take(&mut self.spells.shout_events) {

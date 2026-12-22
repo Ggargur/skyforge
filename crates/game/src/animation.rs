@@ -713,6 +713,11 @@ impl Animator {
             .is_some_and(|e| self.instance.taken().contains(&e))
     }
 
+    /// Whether a state the graph is in would take `name` now.
+    pub fn would_take(&self, name: &str) -> bool {
+        self.instance.would_take(&self.project, name)
+    }
+
     /// How far the clips of an attack under way moved the actor's root
     /// since the last take, in the frame it faced (`y` forward): the
     /// lunge of a power attack. Taken once. Zero outside attacks: the

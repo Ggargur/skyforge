@@ -532,10 +532,10 @@ impl Swings {
         }
         if swinging(phase) && !swinging(self.was) {
             self.begun += 1;
-            // Not counted: one begun while the graph still leaves a power
-            // attack in place, which it resumes (not the stagger's doing).
-            let outro = a.states().iter().any(|s| s == "1HM_AttackPower_Outro");
-            self.now = Some((false, self.staggers > 0 && !outro));
+            // Not counted: one begun while a shout plays (a centurion's
+            // breath), whose graph takes no attack until it ends.
+            let shout = a.states().iter().any(|s| s == "Shout_State");
+            self.now = Some((false, self.staggers > 0 && !shout));
         }
         if let Some((hit, _)) = &mut self.now {
             *hit |= a.raised("HitFrame");
@@ -613,16 +613,30 @@ fn npcs_keep_swinging_after_a_stagger() {
     swings[1].check("bandit");
 }
 
-/// A troll and a leveled draugr, whose graphs hear no attack after a
-/// stagger, go on swinging, no more often than clips allow; the draugr is
-/// of the race it is drawn with.
+/// A leveled draugr, skeleton, falmer, Dwarven sphere and centurion, a
+/// troll and a spriggan, whose graphs end a stagger unarmed: each takes its
+/// weapon out again and every swing after plays (#315). The draugr is of
+/// the race it is drawn with.
 #[test]
 #[ignore = "needs SKYRIM_DATA"]
 fn creatures_keep_swinging_after_a_stagger() {
     let Some(data) = data_dir() else { return };
-    // dunPOIAggroTroll1024 and a LvlDraugrMelee1HMale of Soljund's
-    // Sinkhole.
-    for (reference, race) in [(0x03e972, "TrollRace"), (0x05ed60, "DraugrRace")] {
+    for (reference, race) in [
+        // LvlDraugrMelee1HFemale, Bleak Falls Barrow.
+        (0x0f4a39, "DraugrRace"),
+        // LvlSkeletonMeleeMixed, Brittleshin Pass.
+        (0x082278, "SkeletonRace"),
+        // LvlFalmerAmbushMelee, Kagrenzel.
+        (0x023565, "FalmerRace"),
+        // LvlDwarvenSphereAmbush, Alftand.
+        (0x0927a2, "DwarvenSphereRace"),
+        // MS04EncDwarvenCenturionVision, Avanchnzel.
+        (0x0c3cb8, "DwarvenCenturionRace"),
+        // dunPOIAggroTroll1024.
+        (0x03e972, "TrollRace"),
+        // LvlSprigganAmbush, Shroud Hearth.
+        (0x0ec332, "SprigganRace"),
+    ] {
         let mut f = fight_of(&data, None, Some(reference));
         let (foe, bandit) = (f.guard.reference, f.bandit.reference);
         let of = f.rt.actor_race(foe).expect("race");
@@ -635,14 +649,7 @@ fn creatures_keep_swinging_after_a_stagger() {
             f.tick();
             swings.look(&f);
         }
-        assert!(swings.staggers > 0, "{race} was never staggered");
-        swings.check_busy(race);
-        // Before the fix: 2 (the troll), and 63 with no clip (the draugr).
-        assert!(
-            (15..=45).contains(&swings.begun),
-            "{race}: {} swings",
-            swings.begun
-        );
+        swings.check(race);
     }
 }
 
