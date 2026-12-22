@@ -1658,6 +1658,48 @@ impl State {
         true
     }
 
+    /// A script's `EquipSpell`: as [`State::equip_spell`], but a spell of
+    /// both hands takes both, and one that was there leaves both.
+    pub fn equip_spell_by_slot(
+        &mut self,
+        actor: GlobalFormId,
+        hand: usize,
+        spell: GlobalFormId,
+    ) -> bool {
+        if hand > HAND_RIGHT {
+            return false;
+        }
+        let Some(item) = self
+            .magic_item(spell)
+            .filter(|i| matches!(i.kind, MagicKind::Spell | MagicKind::Scroll))
+        else {
+            return false;
+        };
+        if item.slot == SpellSlot::Both {
+            return self.equip_spell(actor, HAND_LEFT, Some(spell))
+                && self.equip_spell(actor, HAND_RIGHT, Some(spell));
+        }
+        self.clear_spell_slot(actor, hand);
+        self.equip_spell(actor, hand, Some(spell))
+    }
+
+    /// Empties `hand`, and the other with it when its spell is one of
+    /// both hands.
+    pub fn clear_spell_slot(&mut self, actor: GlobalFormId, hand: usize) {
+        let Some(spell) = self.equipped_spell(actor, hand) else {
+            return;
+        };
+        if self
+            .magic_item(spell)
+            .is_some_and(|i| i.slot == SpellSlot::Both)
+        {
+            self.equip_spell(actor, HAND_LEFT, None);
+            self.equip_spell(actor, HAND_RIGHT, None);
+        } else {
+            self.equip_spell(actor, hand, None);
+        }
+    }
+
     /// `RemoveSpell`: true when the actor had it. Its effects on the
     /// actor end, and it leaves the actor's hands.
     pub fn remove_spell(&mut self, actor: GlobalFormId, spell: GlobalFormId) -> bool {

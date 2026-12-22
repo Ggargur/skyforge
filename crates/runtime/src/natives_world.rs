@@ -579,7 +579,7 @@ fn do_combat_spell_apply(st: &mut State, c: &NativeCall<'_>) -> Res {
 fn equip_spell(st: &mut State, c: &NativeCall<'_>) -> Res {
     let id = this_living(st, c)?;
     if let (Some(spell), Ok(hand)) = (form_arg(c, 0), usize::try_from(int(c, 1, 1))) {
-        st.equip_spell(id, hand, Some(spell));
+        st.equip_spell_by_slot(id, hand, spell);
     }
     Ok(Value::None)
 }
@@ -589,16 +589,20 @@ fn unequip_spell(st: &mut State, c: &NativeCall<'_>) -> Res {
     if let (Some(spell), Ok(hand)) = (form_arg(c, 0), usize::try_from(int(c, 1, 1)))
         && st.equipped_spell(id, hand) == Some(spell)
     {
-        st.equip_spell(id, hand, None);
+        st.clear_spell_slot(id, hand);
     }
     Ok(Value::None)
 }
 
 fn get_equipped_spell(st: &mut State, c: &NativeCall<'_>) -> Res {
     let id = this_living(st, c)?;
-    let spell = usize::try_from(int(c, 0, 1))
-        .ok()
-        .and_then(|hand| st.equipped_spell(id, hand));
+    // 2 is the Creation Kit wiki's "Other": the voice slot's power.
+    // TODO(unverified): that the original answers a power there.
+    let spell = match usize::try_from(int(c, 0, 1)) {
+        Ok(2) => st.voice_power(id),
+        Ok(hand) => st.equipped_spell(id, hand),
+        Err(_) => None,
+    };
     Ok(obj(st, spell))
 }
 

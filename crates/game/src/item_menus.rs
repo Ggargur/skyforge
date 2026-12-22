@@ -1017,23 +1017,26 @@ impl ItemsView {
                 book: form,
                 from: ReadFrom::Inventory,
             }),
-            // A scroll goes to the right hand (the weapon there goes
-            // away): the attack key reads it like a spell, and it is used
-            // up ([`crate::combat`]). Used again, it leaves the hand.
-            ItemType::Scroll => {
-                let right = sky_runtime::magic::HAND_RIGHT;
-                if cx.rt.equipped_spell(me, right) == Some(form) {
-                    cx.rt.equip_spell(me, right, None);
-                } else {
-                    if let Some(w) = cx.rt.hands_of(me)[right] {
-                        crate::inventory::unequip(cx.rt, me, w);
-                    }
-                    cx.rt.equip_spell(me, right, Some(form));
-                }
-            }
+            ItemType::Scroll => hold_scroll(cx.world, cx.rt, form),
             // TODO: torches (see the module docs).
             _ => eprintln!("use {:08x}: not yet", form.0),
         }
+    }
+}
+
+/// A scroll goes to the right hand (the weapon there goes away, and so
+/// does a spell held in both hands): the attack key reads it like a
+/// spell, and it is used up ([`crate::combat`]). Used again, it leaves
+/// the hand.
+pub fn hold_scroll(world: &World<'_>, rt: &mut Runtime, scroll: GlobalFormId) {
+    let me = rt.player();
+    let right = sky_runtime::magic::HAND_RIGHT;
+    if rt.equipped_spell(me, right) == Some(scroll) {
+        rt.equip_spell(me, right, None);
+    } else {
+        let db = MadeRecords::new(world, rt, me);
+        crate::inventory::free_hand(&db, rt, me, right);
+        rt.equip_spell(me, right, Some(scroll));
     }
 }
 

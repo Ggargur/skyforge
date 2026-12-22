@@ -809,6 +809,8 @@ fn a_power_taken_away_leaves_the_voice_and_is_not_a_shout_while_there() {
     assert_eq!(rt.voice_power(player), Some(mg(fx::BATTLE_CRY)));
     let r = call(&mut rt, p.clone(), "GetEquippedShout", vec![]);
     assert!(matches!(r, Value::None), "{r:?}");
+    let r = call(&mut rt, p.clone(), "GetEquippedSpell", vec![Value::Int(2)]);
+    assert!(matches!(r, Value::Object(o) if o.handle == form_handle(mg(fx::BATTLE_CRY))));
     let cry = form_value(mg(fx::BATTLE_CRY), "Spell");
     call(&mut rt, p, "RemoveSpell", vec![cry]);
     assert_eq!(rt.voice_power(player), None);

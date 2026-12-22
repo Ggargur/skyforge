@@ -400,3 +400,23 @@ fn a_click_on_a_spell_equips_it_and_the_release_reaches_the_menu() {
     run(&mut l);
     assert_eq!(l.open_item_menu(), None);
 }
+
+/// A load while the movie still fades in: the menu goes at once, and
+/// works when opened again.
+#[test]
+#[ignore = "needs SKYRIM_DATA"]
+fn a_menu_taken_down_while_it_fades_in_opens_and_closes_again() {
+    let mut d = open(&entries());
+    for frames in [0, 1, 6, 12] {
+        d.menu.open_magic(&entries(), &info());
+        d.run(frames);
+        d.menu.take_down();
+        assert!(!d.menu.is_open(), "after {frames} frames");
+        assert!(d.menu.take_events().contains(&ItemMenuEvent::Closed));
+        d.menu.open_magic(&entries(), &info());
+        d.run(40);
+        d.press(UiKey::Tab);
+        d.run(60);
+        assert!(!d.menu.is_open(), "Tab after {frames} frames");
+    }
+}

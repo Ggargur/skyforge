@@ -645,6 +645,13 @@ impl ItemMenu {
         }
     }
 
+    /// Takes the menu down at once, without the movie's fade (a load):
+    /// the movie ignores `StartMenuFade` while it still fades in, and
+    /// [`ItemMenu::close`] would then wait for good.
+    pub fn take_down(&mut self) {
+        self.finish_close();
+    }
+
     /// Runs the movie and handles its calls; call once per frame.
     pub fn update(&mut self, dt: std::time::Duration) {
         if !self.open {

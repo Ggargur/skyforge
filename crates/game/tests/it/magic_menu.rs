@@ -8,6 +8,7 @@ use sky_esp::testutil::{group, record, sub, tes4, zstr};
 use sky_game::boot::GameLog;
 use sky_game::combat::Combat;
 use sky_game::inventory::{equip, equip_left};
+use sky_game::item_menus::hold_scroll;
 use sky_game::magic_menu::{self, MagicTexts, Refused};
 use sky_loadorder::GlobalFormId;
 use sky_papyrus::MemorySource;
@@ -339,4 +340,30 @@ fn a_player_with_no_spells_lists_none() {
         choose(&mut rt, &w, mx::FLAMES, false),
         Err(Refused::CantEquip)
     );
+}
+
+#[test]
+fn a_scroll_takes_the_spell_of_both_hands_out_of_both() {
+    let (w, mut rt) = knowing(&[BLIZZARD]);
+    let me = rt.player();
+    let scroll = id(mx::FIREBALL_SCROLL);
+    rt.add_item(me, scroll, 1);
+    choose(&mut rt, &w, BLIZZARD, false).expect("both");
+    hold_scroll(&w, &mut rt, scroll);
+    assert_eq!(hands(&rt), [None, Some(scroll)]);
+    hold_scroll(&w, &mut rt, scroll);
+    assert_eq!(hands(&rt), [None, None]);
+}
+
+#[test]
+fn a_scripts_equip_keeps_a_spell_of_both_hands_whole() {
+    let (_, mut rt) = knowing(&[BLIZZARD, mx::FLAMES]);
+    let me = rt.player();
+    assert!(rt.equip_spell_by_slot(me, HAND_RIGHT, id(BLIZZARD)));
+    assert_eq!(hands(&rt), [Some(id(BLIZZARD)); 2]);
+    assert!(rt.equip_spell_by_slot(me, HAND_RIGHT, id(mx::FLAMES)));
+    assert_eq!(hands(&rt), [None, Some(id(mx::FLAMES))]);
+    // Not a spell: nothing changes.
+    assert!(!rt.equip_spell_by_slot(me, HAND_RIGHT, id(SWORD)));
+    assert_eq!(hands(&rt), [None, Some(id(mx::FLAMES))]);
 }

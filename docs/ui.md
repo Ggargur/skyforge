@@ -73,9 +73,11 @@ logged.
 
 `magicmenu.swf`, an item menu like the others (`sky_ui::item_menu`), filled by
 `sky_game::magic_menu`. P (`controlmap.txt`'s "Quick Magic") and the tween
-menu's Magic open it and pause the world; Tab, Escape and P leave it, as does
-the movie's own Right from the categories (it is the inventory's mirror image:
-Left goes into the list).
+menu's Magic open it; Tab, Escape and P leave it, as does the movie's own
+Right from the categories (it is the inventory's mirror image: Left goes into
+the list). The world does not pause under it, or under any other menu yet:
+the player can be hit while choosing, and the list and the time left are only
+rebuilt on opening and after a choice.
 
 It lists the player's spells by school, powers, the shouts with a learned word
 and the effects on the player. The card has a spell's cost at the player's

@@ -1541,6 +1541,15 @@ impl Runtime {
     }
 
     /// The spell in a hand ([`crate::magic::HAND_LEFT`], `HAND_RIGHT`).
+    pub fn equip_spell_by_slot(
+        &mut self,
+        actor: GlobalFormId,
+        hand: usize,
+        spell: GlobalFormId,
+    ) -> bool {
+        lock(&self.shared).equip_spell_by_slot(actor, hand, spell)
+    }
+
     pub fn equipped_spell(&self, actor: GlobalFormId, hand: usize) -> Option<GlobalFormId> {
         lock(&self.shared).equipped_spell(actor, hand)
     }
