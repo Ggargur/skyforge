@@ -117,6 +117,8 @@ The `[Controls]` section of the `--ini` file (or of the launcher profile's
 INI) gives `fMouseHeadingSensitivity`, `bInvertYValues`,
 `bAlwaysRunByDefault` and `fInitialPowerAttackDelay` (the hold that makes a
 power attack, 0.3 s).
+The game keeps the mouse settings in `SkyrimPrefs.ini`, but only that one file
+is read: put the lines in it.
 
 ## Flags
 
@@ -220,7 +222,7 @@ sneaks. See [Perks, stealth and crime](perks-and-crime.md). E on a body takes ba
 | `--lockpick <FORM ID>` | Activate this locked door or container once scripts and menus are up: its key opens it, or the lockpicking menu (`--give Lockpick:5` gives picks) |
 | `--pickpocket <FORM ID>` | Pickpocket this actor reference once scripts and menus are up |
 | `--barter-with <FORM ID>` | Open the barter menu with this vendor (an actor reference, e.g. Belethor `0001a672`) once scripts and menus are up |
-| `--act <FRAME:ACT>` | Have the player act at a frame (repeatable): `attack`, `power`, `left`, `dual` and `dualpower` (with a weapon in each hand), `block`, `unblock`, `draw`, `loose`, `weapon`, `face` (turn to the nearest actor fighting the player, else to `--meet-ref`), `provoke` (the nearest armed actor attacks the player), `meet` (the player is put `--meet-distance` units, 200 by default, from the nearest armed actor), `torch` (F2), `cast` and `release` (the right hand's spell or the staff), `castleft` and `releaseleft`, `spell` (the next spell known), `sneak` (the left Ctrl key), `behind` (the player is put `--meet-distance` units behind the nearest armed actor), `ready` (R), `walk` (Caps Lock), `forward` and `sprint` (hold W, with Shift), `stop` (let go of the movement keys), `jump`, `view` (F), `shout` and `shoutrelease` (Z), or the attack buttons `right`, `rightup`, `lefthand`, `lefthandup` and `letgo` (let go of both without swinging) |
+| `--act <FRAME:ACT>` | Have the player act at a frame (repeatable): `attack`, `power`, `left`, `dual` and `dualpower` (with a weapon in each hand), `block`, `unblock`, `draw`, `loose`, `weapon`, `face` (turn to the nearest actor fighting the player, else to `--meet-ref`), `provoke` (the nearest armed actor attacks the player), `meet` (the player is put `--meet-distance` units, 200 by default, from the nearest armed actor), `torch` (F2), `cast` and `release` (the right hand's spell or the staff), `castleft` and `releaseleft`, `spell` (the next spell known), `sneak` (the left Ctrl key), `behind` (the player is put `--meet-distance` units behind the nearest armed actor), `ready` (R), `walk` (Caps Lock), `forward` and `sprint` (hold W, with left Alt), `stop` (let go of the movement keys), `jump`, `view` (F), `shout` and `shoutrelease` (Z), or the attack buttons `right`, `rightup`, `lefthand`, `lefthandup` and `letgo` (let go of both without swinging) |
 | `--meet-ref <FORM ID>` | Have `meet`, `provoke` and `behind` pick this actor reference (hex) instead of the nearest armed one; `meet` finds its corpse too |
 | `--fly-actor <FORM ID>` | Have this placed actor (hex) take off and circle over where it stands, once the AI runs it; its race must fly (a dragon). `--cell aaaMarkers --fly-actor 10fe97` is the vanilla test cell's dragon, see [AI](ai.md#flying) |
 | `--fly-fight` | With `--fly-actor`: the actor fights the player instead of circling; its fight flies it (it circles, hovers, dives and lands to fight on foot, by its combat style's flight data), see [AI](ai.md#flying) |

@@ -425,6 +425,17 @@ fn the_pointer_is_held_only_in_the_game_with_no_menu() {
     assert_eq!(g.update(false), Some(false));
     assert!(!g.takes_motion(), "looking stops at once");
     g.update(true);
-    g.failed();
+    assert!(g.failed(), "logged once");
     assert_eq!(g.update(true), Some(true), "asked again");
+    assert!(!g.failed());
+}
+
+#[test]
+fn motion_while_the_game_loads_does_not_turn_the_view() {
+    let mut g = PointerGrab::default();
+    assert!(!g.motion_counts(false), "no pointer held: dropped");
+    assert!(g.motion_counts(true), "the mesh viewer's button does it");
+    g.update(true);
+    assert!(!g.motion_counts(false), "the first may jump");
+    assert!(g.motion_counts(false));
 }

@@ -205,3 +205,44 @@ fn auto_move_walks_on_until_a_movement_key() {
     }
     assert!(travel(Input::default()) < 1.0, "a movement key ended it");
 }
+
+#[test]
+fn losing_the_focus_ends_the_auto_move() {
+    let mut r = boot();
+    for _ in 0..30 {
+        r.step(&Input::default());
+    }
+    let travel = |r: &mut common::Headless, first: Input| {
+        let a = r.step(&first).camera.position;
+        let mut b = a;
+        for _ in 0..5 {
+            b = r.step(&Input::default()).camera.position;
+        }
+        (b - a).truncate().length()
+    };
+    assert!(travel(&mut r, key(KeyCode::KeyC)) > 1.0);
+    let mut lost = Input::default();
+    lost.focus_lost();
+    r.step(&lost);
+    assert!(travel(&mut r, Input::default()) < 1.0);
+}
+
+/// Alt-tabbing while the game loads: everything is queued for the first
+/// frame, which takes the focus loss before the keys.
+#[test]
+fn keys_queued_before_a_lost_focus_do_not_stick() {
+    let mut r = boot();
+    r.step(&key(KeyCode::F1));
+    let mut queued = key(KeyCode::KeyW);
+    queued.merge(key(KeyCode::AltLeft));
+    queued.pointer.push(Pointer::Motion { dx: 300.0, dy: 0.0 });
+    queued.focus_lost();
+    let before = r.step(&Input::default()).camera;
+    let a = r.step(&queued).camera;
+    let mut b = a;
+    for _ in 0..5 {
+        b = r.step(&Input::default()).camera;
+    }
+    assert!((b.position - before.position).length() < 1e-3);
+    assert_eq!(b.yaw, before.yaw);
+}

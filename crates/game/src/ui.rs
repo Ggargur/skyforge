@@ -195,15 +195,19 @@ pub enum KeyRoute {
 /// also quit), and repeats never reach the menu either (holding Enter
 /// answers one box, not every queued one).
 ///
-/// A key the menu does not use (W) is the game's again once the menu
-/// closes: held through the close, [`KeyRouter::resume`] gives it back,
-/// so the player walks on without pressing it again, as in the original.
+/// A key the menu does not use (Alt) is the game's again once the menu
+/// closes: held through the close, [`KeyRouter::resume`] gives it back.
+/// So is a movement key, even one the menu took (W goes up its lists): the
+/// player walks on without pressing it again, as in the original. A lost
+/// focus forgets all of them ([`KeyRouter::focus_lost`]).
 #[derive(Debug, Default)]
 pub struct KeyRouter {
     /// Keys a menu took, until released, and as what.
     held: HashMap<KeyCode, Option<UiKey>>,
     /// Keys the menu does not use, down while it is open.
     waiting: HashSet<KeyCode>,
+    /// Movement keys the menu took: in `held` too, until the menu closes.
+    walking: HashSet<KeyCode>,
     map: Arc<ControlMap>,
     menu: MenuKeys,
 }
@@ -225,7 +229,25 @@ impl KeyRouter {
     /// belongs to the menu too, and does not reach the game.
     pub fn hold(&mut self, code: KeyCode) {
         self.waiting.remove(&code);
+        self.walking.remove(&code);
         self.held.insert(code, menu_key(&self.map, self.menu, code));
+    }
+
+    /// The window lost the focus: no release may follow (Wayland sends
+    /// none), so no key is held or waiting.
+    pub fn focus_lost(&mut self) {
+        self.held.clear();
+        self.waiting.clear();
+        self.walking.clear();
+    }
+
+    /// Whether `code` is bound to a movement of the player.
+    fn moves(&self, code: KeyCode) -> bool {
+        scan_code(code).is_some_and(|scan| {
+            ["Forward", "Back", "Strafe Left", "Strafe Right"]
+                .iter()
+                .any(|e| self.map.binds(GAMEPLAY, Device::Keyboard, scan, e))
+        })
     }
 
     pub fn route(
@@ -240,6 +262,7 @@ impl KeyRouter {
                 return KeyRoute::Dropped;
             }
             self.held.remove(&code);
+            self.walking.remove(&code);
             return match key {
                 Some(k) if menu_open => KeyRoute::Menu(k),
                 _ => KeyRoute::Dropped,
@@ -256,6 +279,9 @@ impl KeyRouter {
         match menu_key(&self.map, self.menu, code) {
             Some(k) if !repeat => {
                 self.held.insert(code, Some(k));
+                if self.moves(code) {
+                    self.walking.insert(code);
+                }
                 KeyRoute::Menu(k)
             }
             // A repeat of a menu key pressed before the menu opened, or a
@@ -268,13 +294,18 @@ impl KeyRouter {
     }
 
     /// With the menus closed, the keys the game gets back: down while a
-    /// menu was open, not used by it, and not released since. The game
+    /// menu was open, not used by it or a movement's, and not released
+    /// since. The game
     /// takes them as held (repeats: no one-off actions fire).
     pub fn resume(&mut self, menu_open: bool) -> Vec<KeyCode> {
         if menu_open {
             return Vec::new();
         }
         let mut keys: Vec<KeyCode> = self.waiting.drain().collect();
+        for code in self.walking.drain() {
+            self.held.remove(&code);
+            keys.push(code);
+        }
         keys.sort_by_key(|k| format!("{k:?}"));
         keys
     }
@@ -341,14 +372,15 @@ mod tests {
     fn a_key_typed_into_a_menu_is_the_menus_until_released() {
         let mut r = KeyRouter::default();
         // W: typed text, then the repeats of the system, then let go.
-        r.hold(KeyCode::KeyG);
-        assert_eq!(r.route(true, KeyCode::KeyG, true, true), KeyRoute::Dropped);
+        r.hold(KeyCode::KeyW);
+        assert_eq!(r.route(true, KeyCode::KeyW, true, true), KeyRoute::Dropped);
         assert_eq!(
-            r.route(true, KeyCode::KeyG, false, false),
-            KeyRoute::Dropped
+            r.route(true, KeyCode::KeyW, false, false),
+            KeyRoute::Menu(UiKey::Up)
         );
+        assert!(r.resume(false).is_empty());
         // The box closed, W held again by the player: the game's.
-        assert_eq!(r.route(false, KeyCode::KeyG, true, false), KeyRoute::Game);
+        assert_eq!(r.route(false, KeyCode::KeyW, true, false), KeyRoute::Game);
         // A key down before the menu opened and typed as text after is
         // not given back to the game when the menu closes.
         assert_eq!(r.route(true, KeyCode::KeyH, true, true), KeyRoute::Dropped);
@@ -525,5 +557,37 @@ mod tests {
             r.route(true, KeyCode::Enter, false, false),
             KeyRoute::Dropped
         );
+    }
+
+    #[test]
+    fn a_movement_key_the_menu_took_walks_on_once_it_closes() {
+        for code in [KeyCode::KeyW, KeyCode::KeyA, KeyCode::KeyS, KeyCode::KeyD] {
+            let mut r = KeyRouter::default();
+            assert!(matches!(
+                r.route(true, code, true, false),
+                KeyRoute::Menu(_)
+            ));
+            assert_eq!(r.route(true, code, true, true), KeyRoute::Dropped);
+            assert!(r.resume(true).is_empty(), "the box is still up");
+            assert_eq!(r.resume(false), vec![code]);
+            assert_eq!(r.route(false, code, true, true), KeyRoute::Game);
+            assert_eq!(r.route(false, code, false, false), KeyRoute::Game);
+            // Let go before the box closed: nothing to give back.
+            r.route(true, code, true, false);
+            r.route(true, code, false, false);
+            assert!(r.resume(false).is_empty());
+        }
+    }
+
+    #[test]
+    fn a_lost_focus_forgets_the_keys_held_and_waiting() {
+        let mut r = KeyRouter::default();
+        r.route(true, KeyCode::AltLeft, true, false);
+        r.route(true, KeyCode::KeyW, true, false);
+        r.route(true, KeyCode::Enter, true, false);
+        r.focus_lost();
+        assert!(r.resume(false).is_empty());
+        // No release came: the next press is not swallowed.
+        assert_eq!(r.route(false, KeyCode::Enter, true, false), KeyRoute::Game);
     }
 }

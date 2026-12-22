@@ -610,6 +610,7 @@ pub struct PointerGrab {
     /// The next motion is dropped: it may carry what the mouse did before
     /// the pointer was taken.
     skip: bool,
+    has_failed: bool,
 }
 
 impl PointerGrab {
@@ -629,9 +630,17 @@ impl PointerGrab {
         Some(want)
     }
 
-    /// The window could not take the pointer: asked again later.
-    pub fn failed(&mut self) {
+    /// The window could not take the pointer: asked again later. Returns
+    /// whether it is the first time (worth a line in the log).
+    pub fn failed(&mut self) -> bool {
         self.held = false;
+        !std::mem::replace(&mut self.has_failed, true)
+    }
+
+    /// Whether a mouse motion reaches the frame: the mesh viewer takes
+    /// all, a game (loading included) only with the pointer held.
+    pub fn motion_counts(&mut self, mesh_viewer: bool) -> bool {
+        mesh_viewer || self.takes_motion()
     }
 
     /// Whether a mouse motion moves the view.

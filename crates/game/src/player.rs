@@ -64,7 +64,7 @@ pub enum Act {
     /// Put the player behind the nearest living armed actor, looking at
     /// its back (smoke runs of sneak attacks).
     Behind,
-    /// Draw the weapons, or put them away (H).
+    /// Draw the weapons, or put them away (R).
     Ready,
     /// Walk instead of running, or run again (Caps Lock).
     Walk,

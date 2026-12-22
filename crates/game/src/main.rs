@@ -342,13 +342,14 @@ struct Args {
     /// loose, weapon (the next one carried), face (turn to the nearest
     /// actor fighting the player, else to `--meet-ref`), provoke (the nearest armed actor
     /// attacks the player), meet (the player is put `--meet-distance`
-    /// from it), torch (the L key), cast and release (the right hand's
+    /// from it), torch (F2), cast and release (the right hand's
     /// spell or the staff), castleft and releaseleft, spell (the next
     /// one known), sneak (the left Ctrl key), behind (the player is
-    /// put `--meet-distance` behind the nearest armed actor), ready (H),
-    /// walk (Caps Lock), forward and sprint (hold W, with Shift), stop
-    /// (let go of the movement keys), jump, view (F), or shout and
-    /// shoutrelease (Z).
+    /// put `--meet-distance` behind the nearest armed actor), ready (R),
+    /// walk (Caps Lock), forward and sprint (hold W, with left Alt), stop
+    /// (let go of the movement keys), jump, view (F), shout and
+    /// shoutrelease (Z), or the attack buttons right, rightup, lefthand,
+    /// lefthandup and letgo (let go of both without swinging).
     #[arg(long, value_parser = sky_game::player::parse_act)]
     act: Vec<(u64, sky_game::player::Act)>,
     /// How far from the actor `--act N:meet` puts the player, in units.
@@ -832,7 +833,11 @@ impl App {
                     .or_else(|_| gfx.window.set_cursor_grab(CursorGrabMode::Confined));
                 match taken {
                     Ok(()) => gfx.window.set_cursor_visible(false),
-                    Err(_) => self.grab.failed(),
+                    Err(e) => {
+                        if self.grab.failed() {
+                            eprintln!("pointer: could not be taken, no mouse look: {e}");
+                        }
+                    }
                 }
             }
             Some(false) => {
@@ -1240,7 +1245,7 @@ impl ApplicationHandler for App {
                 self.focused = focused;
                 self.just_focused = focused;
                 if !focused {
-                    self.input.pointer.push(Pointer::FocusLost);
+                    self.input.focus_lost();
                     self.hold_pointer();
                 }
             }
@@ -1312,10 +1317,11 @@ impl ApplicationHandler for App {
 
     fn device_event(&mut self, _: &ActiveEventLoop, _: DeviceId, event: DeviceEvent) {
         if let DeviceEvent::MouseMotion { delta } = event {
-            // In a game, the view moves only while the window holds the
-            // pointer (the lockpicking menu's pick goes with it); the mesh
-            // viewer looks while a button is held.
-            if matches!(self.game, Game::Playing(_)) && !self.grab.takes_motion() {
+            // In a game, loading included, the view moves only while the
+            // window holds the pointer (the lockpicking menu's pick goes
+            // with it); the mesh viewer looks while a button is held.
+            let mesh = matches!(self.game, Game::Meshes(_));
+            if !self.grab.motion_counts(mesh) {
                 return;
             }
             self.input.pointer.push(Pointer::Motion {

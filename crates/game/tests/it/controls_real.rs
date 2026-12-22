@@ -1,7 +1,51 @@
 //! The game's own `controlmap.txt` (needs `SKYRIM_DATA`).
 
 use sky_game::controls::{CONTROLMAP_PATH, ControlMap, Device};
+use sky_game::session::Input;
+use sky_game::sink::UiTarget;
 use sky_vfs::Vfs;
+use winit::keyboard::KeyCode;
+
+use crate::common::{self, boot_from};
+
+/// The world goes on under a message box, and it has the keys that would
+/// end an auto-move.
+#[test]
+#[ignore = "needs a GPU and SKYRIM_DATA"]
+fn a_message_box_stops_the_auto_move() {
+    let Ok(data) = std::env::var("SKYRIM_DATA") else {
+        eprintln!("SKYRIM_DATA not set; skipping");
+        return;
+    };
+    let mut r = boot_from(0, |c| {
+        c.ui.on = true;
+        c.ui.data_dir = data.into();
+    });
+    let gpu = pollster::block_on(sky_render::Gpu::headless()).expect("gpu");
+    r.session.start_ui(UiTarget {
+        gpu: sky_ui::UiGpu::new(&gpu.instance, &gpu.adapter, &gpu.device, &gpu.queue),
+        format: wgpu::TextureFormat::Rgba8Unorm,
+        size: (1280, 720),
+    });
+    for _ in 0..30 {
+        r.step(&Input::default());
+    }
+    let travel = |r: &mut common::Headless| {
+        let a = r.step(&Input::default()).camera.position;
+        let mut b = a;
+        for _ in 0..5 {
+            b = r.step(&Input::default()).camera.position;
+        }
+        (b - a).truncate().length()
+    };
+    r.step(&Input::press(KeyCode::KeyC));
+    assert!(travel(&mut r) > 1.0);
+    assert!(r.session.show_message("Halt."), "the menus are up");
+    r.step(&Input::default());
+    assert!(r.session.menu_open());
+    travel(&mut r);
+    assert!(travel(&mut r) < 1.0);
+}
 
 #[test]
 #[ignore = "needs SKYRIM_DATA"]

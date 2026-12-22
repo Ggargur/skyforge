@@ -332,7 +332,11 @@ pub fn player_turn(acts: Vec<Act>, f: &mut CombatFrame<'_, '_>) -> PlayerTurnOut
     let mut eye = f.eye;
     let can_act = !out.paralyzed && !f.turn.is_dead();
     if !can_act {
+        // No release will end what a button held up.
         f.turn.buttons.clear();
+        if f.driver.combat.player_drop() {
+            f.driver.player_act(PlayerAct::Block(false));
+        }
     }
     for act in acts {
         match act {

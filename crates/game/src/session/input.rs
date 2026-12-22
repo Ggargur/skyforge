@@ -128,6 +128,21 @@ impl Input {
         self.acts.extend(other.acts);
     }
 
+    /// The window lost the focus. What was pressed or moved before and
+    /// not yet taken by a frame (all of it while the game loads) is
+    /// dropped: a frame takes the mouse before the keys, and no release
+    /// may follow (Wayland sends none).
+    pub fn focus_lost(&mut self) {
+        self.keys.retain(|k| !k.pressed);
+        self.pointer.retain(|p| {
+            matches!(
+                p,
+                Pointer::Cursor { .. } | Pointer::Button { pressed: false, .. }
+            )
+        });
+        self.pointer.push(Pointer::FocusLost);
+    }
+
     /// Nothing was done.
     pub fn is_empty(&self) -> bool {
         self.pointer.is_empty()
@@ -225,7 +240,10 @@ impl<A: AudioOut> Session<A> {
                     self.camera.rotate(dx, dy, rate);
                 }
             }
-            Pointer::FocusLost => self.let_go(),
+            Pointer::FocusLost => {
+                self.keys.focus_lost();
+                self.let_go();
+            }
         }
     }
 
@@ -249,9 +267,13 @@ impl<A: AudioOut> Session<A> {
         self.action(action);
     }
 
-    /// The movement keys and whatever else is held are let go.
+    /// The movement keys and whatever else is held are let go, and the
+    /// auto-move ends: the world goes on under a menu, and the menu has
+    /// the keys that would stop it.
+    // TODO(unverified): whether the original's auto-move outlasts a menu.
     pub(super) fn let_go(&mut self) {
         self.input = MoveInput::default();
+        self.auto_move = false;
         for action in self.binds.release_all() {
             self.action(action);
         }

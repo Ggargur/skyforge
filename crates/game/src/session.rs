@@ -108,7 +108,7 @@ pub const EXTERIOR_CLEAR: wgpu::Color = wgpu::Color {
     a: 1.0,
 };
 
-/// The light of the player's torch (L) at `position`.
+/// The light of the player's torch (F2) at `position`.
 pub fn torch_light(position: Vec3) -> PointLight {
     PointLight {
         position,
