@@ -148,6 +148,32 @@ pub struct MoveInput {
     pub jump: bool,
 }
 
+/// A move that got less than this share of its wish along the wish is
+/// blocked.
+const BLOCKED: f32 = 0.25;
+
+/// Cosine above which two wall normals are one face.
+const SAME_FACE: f32 = 0.996;
+
+/// The vector closest to `wish` that goes into none of the faces whose
+/// horizontal normals (pointing out of the face) are `normals`: `wish`
+/// itself, its slide along one face, or nothing (a corner).
+fn clip_to_faces(wish: Vec2, normals: &[Vec2]) -> Vec2 {
+    let clear = |v: Vec2| normals.iter().all(|n| v.dot(*n) >= -1e-3 * wish.length());
+    if clear(wish) {
+        return wish;
+    }
+    normals
+        .iter()
+        .map(|&n| wish - n * wish.dot(n))
+        .filter(|&v| clear(v))
+        .min_by(|a, b| {
+            a.distance_squared(wish)
+                .total_cmp(&b.distance_squared(wish))
+        })
+        .unwrap_or(Vec2::ZERO)
+}
+
 /// The player character. See the module docs.
 pub struct Player {
     cfg: PlayerConfig,
@@ -329,6 +355,34 @@ impl Player {
         (facing * f * speeds.along(f) + right * r * speeds.across(r)) * self.speed_scale
     }
 
+    /// For a move that got (almost) nowhere along `wish` (the horizontal
+    /// move asked for, Havok units) after meeting several walls: the part
+    /// of `wish` that goes into none of them. `None` when the move stands.
+    fn unwedged(
+        &self,
+        wish: Vec2,
+        moved: Vector,
+        touched: &[(ColliderHandle, Vector, Vector)],
+    ) -> Option<Vec2> {
+        let length = wish.length();
+        if length <= 0.0 || Vec2::new(moved.x, moved.y).dot(wish / length) >= BLOCKED * length {
+            return None;
+        }
+        // The horizontal normals of what is too steep to walk on.
+        let steep = self.cfg.max_slope.cos();
+        let walls: Vec<Vec2> = touched
+            .iter()
+            .filter(|(_, n, _)| n.z < steep)
+            .filter_map(|(_, n, _)| Vec2::new(n.x, n.y).try_normalize())
+            .collect();
+        // One face alone is slid along as it is.
+        let first = *walls.first()?;
+        if walls.iter().all(|n| n.dot(first) > SAME_FACE) {
+            return None;
+        }
+        Some(clip_to_faces(wish, &walls))
+    }
+
     /// Where the player's capsule is, for trigger volumes (game units).
     pub fn sense(&self, world: &mut CollisionWorld) {
         let c = self.feet + Vec3::new(0.0, 0.0, self.cfg.height * 0.5);
@@ -384,7 +438,7 @@ impl Player {
         let dz = 0.5 * (vz0 + self.vz) * dt;
         let desired = Vector::new(wish.x * dt, wish.y * dt, dz);
         let mut touched: Vec<(ColliderHandle, Vector, Vector)> = Vec::new();
-        let mv = {
+        let mut mv = {
             let queries = if self.squeeze {
                 world.squeeze_queries()
             } else {
@@ -397,6 +451,21 @@ impl Player {
                     touched.push((c.handle, c.hit.normal1, c.hit.witness1));
                 })
         };
+        // The controller slides along one face at a time: between two
+        // faces it goes from one into the other, back and forth, without
+        // getting anywhere. A blocked move is done again with the wish
+        // resolved against all the faces it met.
+        if let Some(clear) = self.unwedged(wish * dt, mv.translation, &touched) {
+            let queries = if self.squeeze {
+                world.squeeze_queries()
+            } else {
+                world.character_queries(self.capsule_key)
+            };
+            let desired = Vector::new(clear.x, clear.y, dz);
+            mv = self
+                .kcc
+                .move_shape(dt, &queries, &*self.shape, &self.centre(), desired, |_| {});
+        }
         self.feet = game_point(havok_point(self.feet) + mv.translation);
         if let Some(key) = self.capsule_key {
             world.move_actor(key, self.feet);
@@ -650,6 +719,81 @@ mod tests {
         assert!((z - 16.0).abs() < 3.0, "16-unit stair: z = {z}");
         let z = step_up(60.0);
         assert!(z < 5.0, "60-unit ledge blocks: z = {z}");
+    }
+
+    /// A face through `at` looking along `normal`, `slope` degrees from
+    /// the ground (90: a wall).
+    fn face(w: &mut CollisionWorld, at: Vec2, normal: Vec2, slope: f32) {
+        use rapier3d::math::Rotation;
+        let yaw = Rotation::from_rotation_z(normal.y.atan2(normal.x));
+        let tilt = Rotation::from_rotation_y((slope - 90.0).to_radians());
+        let half = Vector::new(1.0, 6.0, 4.0);
+        let rotation = yaw * tilt;
+        let centre = havok_point(at.extend(0.0)) - rotation * Vector::new(half.x, 0.0, 0.0);
+        let col = rapier3d::prelude::ColliderBuilder::cuboid(half.x, half.y, half.z)
+            .position(Pose::from_parts(centre, rotation))
+            .build();
+        w.insert_collider_for_tests(col);
+    }
+
+    /// Runs into the corner of two faces and returns, after two seconds,
+    /// the length of the path walked in one more and the fastest step.
+    fn corner(left: (Vec2, f32), right: (Vec2, f32), wish: Vec2) -> (f32, f32) {
+        let mut w = empty_world();
+        floor(&mut w, 0.0);
+        for (normal, slope) in [left, right] {
+            face(&mut w, Vec2::new(0.0, 100.0), normal.normalize(), slope);
+        }
+        let mut w = settled(w);
+        let mut p = Player::new(PlayerConfig::default(), Vec3::new(0.0, 0.0, 1.0));
+        let input = MoveInput {
+            wish,
+            gait: Gait::Run,
+            ..Default::default()
+        };
+        run(&mut p, &mut w, MoveInput::default(), 0.3);
+        run(&mut p, &mut w, input, 2.0);
+        let (mut path, mut fastest) = (0.0, 0.0f32);
+        for _ in 0..60 {
+            let from = p.feet();
+            p.step(&mut w, &input, STEP);
+            w.step();
+            let d = (p.feet() - from).truncate().length();
+            path += d;
+            fastest = fastest.max(d / STEP);
+        }
+        (path, fastest)
+    }
+
+    #[test]
+    fn a_corner_holds_the_player_still() {
+        for (left, right) in [(90.0, 90.0), (84.0, 90.0), (57.0, 54.0)] {
+            for wish in [Vec2::Y, Vec2::new(0.2, 1.0).normalize()] {
+                let (path, fastest) = corner(
+                    (Vec2::new(0.48, -0.88), left),
+                    (Vec2::new(-0.75, -0.65), right),
+                    wish,
+                );
+                assert!(
+                    path < 2.0 && fastest < 5.0,
+                    "{left}/{right} {wish:?}: {path} units, {fastest} units/s"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn faces_that_leave_a_way_out_are_slid_along() {
+        // Two faces of a bent wall: the second only turns it a little.
+        let n = [Vec2::new(0.0, -1.0), Vec2::new(-0.2, -1.0).normalize()];
+        let v = clip_to_faces(Vec2::new(1.0, 1.0), &n);
+        assert!(n.iter().all(|n| v.dot(*n) > -1e-3), "{v:?}");
+        assert!(v.length() > 0.5, "{v:?}");
+        // Away from both: as asked.
+        assert_eq!(
+            clip_to_faces(Vec2::new(0.0, -1.0), &n),
+            Vec2::new(0.0, -1.0)
+        );
     }
 
     #[test]
