@@ -1235,8 +1235,9 @@ impl ScriptHost {
     /// A cell was unloaded: its instances and lights go at the next frame,
     /// its references get the unload events a few per frame.
     pub fn cell_unloaded(&mut self, cell: CellKey) {
-        self.jobs
-            .retain(|j| !matches!(j, Job::Load { cell: c, .. } | Job::Loaded { cell: c, .. } if *c == cell));
+        self.jobs.retain(
+            |j| !matches!(j, Job::Load { cell: c, .. } | Job::Loaded { cell: c, .. } if *c == cell),
+        );
         let ids = self.table.remove_cell(cell);
         if let Some(id) = self.table.cell_ids.remove(&cell)
             && let Some(rt) = self.runtime.as_ref()

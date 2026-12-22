@@ -492,7 +492,10 @@ fn nothing_in_reach_activates_nothing() {
 fn a_cell_load_attaches_scripts_and_sends_events_then_unload_detaches_keeping_state() {
     let (mut host, mut scene, log) = started();
     // The watched reference was attached by the load, not at startup.
-    assert_eq!(traces(&mut host), ["init", "cell attach", "load 1", "cell load"]);
+    assert_eq!(
+        traces(&mut host),
+        ["init", "cell attach", "load 1", "cell load"]
+    );
     let stats = host.stats();
     assert_eq!(stats.refs_loaded, 8);
     assert!(stats.scripted_refs >= 2, "{stats:?}");
@@ -531,7 +534,10 @@ fn a_cell_shown_before_the_runtime_is_reconciled_when_it_arrives() {
     settle(&mut host, &mut scene);
     assert_eq!(scene.instances.len(), 6);
     assert!(!host.is_shown(gid(OPPOSITE)));
-    assert_eq!(traces(&mut host), ["init", "cell attach", "load 1", "cell load"]);
+    assert_eq!(
+        traces(&mut host),
+        ["init", "cell attach", "load 1", "cell load"]
+    );
 }
 
 #[test]

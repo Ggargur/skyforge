@@ -23,8 +23,7 @@ fn a_new_game_reaches_stage_15_of_the_opening_by_itself() {
         eprintln!("SKYRIM_DATA not set; skipping");
         return;
     };
-    let setup =
-        open_worldspace(Path::new(&data), None, None, "Tamriel", (0, 0)).expect("Tamriel");
+    let setup = open_worldspace(Path::new(&data), None, None, "Tamriel", (0, 0)).expect("Tamriel");
     let dir = tempfile::tempdir().expect("temp dir");
     let mut config = SessionConfig::<FakeAudio>::default();
     config.saves.dir = dir.path().to_path_buf();
