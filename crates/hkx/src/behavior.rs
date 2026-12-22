@@ -61,8 +61,7 @@
 //! | `BSiStateTaggingGenerator`, `BSCyclicBlendTransitionGenerator`, `BSBoneSwitchGenerator`, `BSSynchronizedClipGenerator`, `BSOffsetAnimationGenerator` | the wrapped generator 80 |
 //! | `hkbStateMachineEventPropertyArray` | `events` 16 (16 bytes: id 0, payload 8) |
 //!
-//! Member lists are those of the published HKX class dumps (see the crate
-//! docs); offsets follow from the base classes and alignment and were
+//! Member lists are those of HKX2Library (see the crate docs); offsets follow from the base classes and alignment and were
 //! checked on the vanilla behaviors (every pointer member lands on a fixup
 //! to an object of the expected class, every string on a name).
 

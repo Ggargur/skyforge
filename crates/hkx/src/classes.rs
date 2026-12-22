@@ -19,8 +19,8 @@
 //! `hkQsTransform` is three 16-byte vectors: translation (`w` unused),
 //! rotation `[x, y, z, w]`, scale (`w` unused).
 //!
-//! The offsets follow from the member lists in the HKX tooling write-ups
-//! (crate docs) and the alignment rules above; they were confirmed on the
+//! The offsets follow from the member lists of HKX2Library (crate
+//! docs) and the alignment rules above; they were confirmed on the
 //! vanilla files (every array pointer lands on a local fixup, every
 //! skeleton's parent and bone counts agree).
 

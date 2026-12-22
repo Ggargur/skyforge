@@ -33,17 +33,21 @@
 //!
 //! # Sources
 //!
-//! Implemented from public descriptions only; no Havok SDK or Bethesda
-//! code was used or consulted:
+//! Implemented from published descriptions; no Havok SDK or Bethesda code
+//! was used or consulted. The class descriptions have their origin in the
+//! game: see the second point, and `docs/clean-room.md` ("The animation
+//! files"), which allows them for this file format only.
 //!
 //! * the packfile layout (header, section headers, fixup tables, class
 //!   name records) as documented by the open-source hkxpack project
 //!   (github.com/Dexesttp/hkxpack) and the HKX2 library's description of
 //!   the 2010 packfile (github.com/ret2end/HKX2Library);
-//! * class member lists of the Havok 2010.2 animation classes from the
-//!   class dumps published with those projects (the offsets here are
-//!   derived from them and the alignment rules, see [`classes`]);
-//! * the behavior classes' members from the same class dumps, and the
+//! * class member lists of the Havok 2010.2 animation classes from
+//!   HKX2Library (`HKX2/Autogen`), whose README says they were generated
+//!   from classes an SKSE plugin dumped from the running game; hkxpack
+//!   ships no class descriptions (the offsets here are derived from the
+//!   lists and the alignment rules, see [`classes`]);
+//! * the behavior classes' members from HKX2Library too, and the
 //!   events, variables and animation data the community's behavior tools
 //!   document (hkxcmd, Nemesis and FNIS notes; see [`behavior`] and
 //!   [`animdata`]);
