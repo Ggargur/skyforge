@@ -32,7 +32,14 @@ fn ui_config() -> UiConfig {
 
 fn screen(dir: &Path) -> MainMenuScreen<FakeAudio> {
     let audio: sky_game::session::AudioStart<FakeAudio> = Box::new(|_| FakeAudio::default());
-    let mut s = open(&sources(), &ui_config(), dir.to_path_buf(), None, Some(audio)).expect("menu");
+    let mut s = open(
+        &sources(),
+        &ui_config(),
+        dir.to_path_buf(),
+        None,
+        Some(audio),
+    )
+    .expect("menu");
     let end = Instant::now() + Duration::from_secs(60);
     while !s.listed() {
         assert!(Instant::now() < end, "the saves are not listed");
@@ -89,10 +96,7 @@ fn session(dir: &Path) -> (Session<FakeAudio>, RecordingScene) {
     };
     config.saves.dir = dir.to_path_buf();
     config.saves.autosave = false;
-    (
-        Session::exterior(setup, config),
-        RecordingScene::default(),
-    )
+    (Session::exterior(setup, config), RecordingScene::default())
 }
 
 fn until(
@@ -136,25 +140,30 @@ fn a_save_is_loaded_again_after_going_back_to_the_menu() {
     let mut first = session(dir.path());
     until(&mut first, "the scripts", |s| s.runtime().is_some());
     let world = first.0.world().clone();
-    first.0.step(
-        DT,
-        &Input::press(KeyCode::F5),
-        &mut first.1,
-        &mut NoRender,
-    );
+    first
+        .0
+        .step(DT, &Input::press(KeyCode::F5), &mut first.1, &mut NoRender);
     let saved = first.0.camera().position;
     first.0.ask_main_menu();
     let path = sky_game::saves::quicksave_path(dir.path());
     until(&mut first, "the menu", |s| {
-        s.step(DT, &Input::default(), &mut RecordingScene::default(), &mut NoRender)
-            .main_menu
+        s.step(
+            DT,
+            &Input::default(),
+            &mut RecordingScene::default(),
+            &mut NoRender,
+        )
+        .main_menu
     });
     assert!(path.exists(), "the game is left only once it is written");
     drop(first);
 
     let mut loaded = Vec::new();
     // Continue, then Load: the same save, over a fresh session each time.
-    for keys in [vec![UiKey::Enter], vec![UiKey::Down, UiKey::Down, UiKey::Enter]] {
+    for keys in [
+        vec![UiKey::Enter],
+        vec![UiKey::Down, UiKey::Down, UiKey::Enter],
+    ] {
         let mut s = screen(dir.path());
         assert_eq!(entries(&mut s)[0], ("$CONTINUE".to_owned(), false));
         let load = keys.len() > 1;
@@ -173,7 +182,10 @@ fn a_save_is_loaded_again_after_going_back_to_the_menu() {
         loaded.push((game.0.camera().position, game.0.camera().yaw));
     }
     assert_eq!(loaded[0], loaded[1]);
-    assert!((loaded[0].0 - saved).truncate().length() < 1.0, "{loaded:?} {saved}");
+    assert!(
+        (loaded[0].0 - saved).truncate().length() < 1.0,
+        "{loaded:?} {saved}"
+    );
 }
 
 #[test]

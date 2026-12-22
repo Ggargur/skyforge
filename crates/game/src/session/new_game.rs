@@ -38,7 +38,10 @@ impl<A: AudioOut> Session<A> {
     }
 
     pub(super) fn start_menu_load(&mut self) {
-        let ready = self.scripts.as_ref().is_none_or(|s| s.host.runtime().is_some());
+        let ready = self
+            .scripts
+            .as_ref()
+            .is_none_or(|s| s.host.runtime().is_some());
         if !ready {
             return;
         }

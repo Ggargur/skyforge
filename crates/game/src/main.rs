@@ -680,7 +680,10 @@ impl FrontEnd {
             Ok(setup) => {
                 self.setup = Some(setup?);
                 self.loading = None;
-                eprintln!("main menu: the world's data in {:.2?}", self.since.elapsed());
+                eprintln!(
+                    "main menu: the world's data in {:.2?}",
+                    self.since.elapsed()
+                );
             }
             Err(std::sync::mpsc::TryRecvError::Empty) => {}
             Err(_) => bail!("the worldspace loader thread died"),
@@ -1417,7 +1420,10 @@ impl App {
                 && load.models_resident > 0
                 && let Some(t) = self.chosen.take()
             {
-                eprintln!("main menu: the game in {:.2?} after the choice", t.elapsed());
+                eprintln!(
+                    "main menu: the game in {:.2?} after the choice",
+                    t.elapsed()
+                );
             }
         }
 
@@ -1753,10 +1759,8 @@ fn main() -> Result<()> {
     }
     let water_options = water_options(&args);
     let mut pending_exterior = None;
-    let menu = args.worldspace.is_none()
-        && args.cell.is_none()
-        && instances.is_empty()
-        && !args.no_ui;
+    let menu =
+        args.worldspace.is_none() && args.cell.is_none() && instances.is_empty() && !args.no_ui;
     let (vfs, pending) = if menu {
         (None, None)
     } else if let Some(ws) = args.worldspace.clone() {
