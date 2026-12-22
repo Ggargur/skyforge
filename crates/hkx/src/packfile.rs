@@ -65,8 +65,8 @@ pub struct Packfile<'a> {
     by_offset: HashMap<u32, usize>,
     /// Offset of the root object (normally an `hkRootLevelContainer`).
     pub contents: u32,
-    /// Every pointer member asked for, which the layout test compares with
-    /// the members it checks.
+    /// Every pointer member and number asked for, which the layout test
+    /// compares with the members it checks.
     #[cfg(test)]
     pub(crate) asked: std::cell::RefCell<std::collections::BTreeSet<u32>>,
 }
@@ -298,20 +298,29 @@ impl<'a> Packfile<'a> {
             .ok_or(HkxError::Truncated { what, offset: at })
     }
 
+    fn note(&self, _at: u32) {
+        #[cfg(test)]
+        self.asked.borrow_mut().insert(_at);
+    }
+
     pub fn u8(&self, at: u32, what: &'static str) -> Result<u8> {
+        self.note(at);
         Ok(self.bytes(at, 1, what)?[0])
     }
 
     pub fn i16(&self, at: u32, what: &'static str) -> Result<i16> {
+        self.note(at);
         let b = self.bytes(at, 2, what)?;
         Ok(i16::from_le_bytes([b[0], b[1]]))
     }
 
     pub fn u32(&self, at: u32, what: &'static str) -> Result<u32> {
+        self.note(at);
         u32_at(self.data, at as usize, what)
     }
 
     pub fn i32(&self, at: u32, what: &'static str) -> Result<i32> {
+        self.note(at);
         i32_at(self.data, at as usize, what)
     }
 
@@ -321,8 +330,7 @@ impl<'a> Packfile<'a> {
 
     /// Where the pointer field at `at` points; `None` for a null pointer.
     pub fn ptr(&self, at: u32) -> Option<u32> {
-        #[cfg(test)]
-        self.asked.borrow_mut().insert(at);
+        self.note(at);
         self.local
             .get(&at)
             .or_else(|| self.global.get(&at))
@@ -333,8 +341,7 @@ impl<'a> Packfile<'a> {
     /// with elements of `elem` bytes: the buffer offset and the count. The
     /// whole buffer must lie in the data.
     pub fn array(&self, at: u32, elem: usize, what: &'static str) -> Result<(u32, u32)> {
-        #[cfg(test)]
-        self.asked.borrow_mut().insert(at);
+        self.note(at);
         let count = self.i32(field(at, 8)?, what)?;
         let count = u32::try_from(count).map_err(|_| HkxError::BadArray {
             what,

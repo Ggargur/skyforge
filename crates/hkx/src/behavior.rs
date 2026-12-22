@@ -68,9 +68,11 @@
 //! `layout_tests`: every pointer member above that is read lands, where it
 //! is not null, on a fixup to an object of the expected class, every
 //! string on text, each of them somewhere in the files, and the plain
-//! numbers hold only the values the test lists (enum bytes within their
-//! enum, finite floats). Some numbers are the same everywhere, so their
-//! values say little of their offsets: `selectedGeneratorIndex` is always
+//! numbers hold the values the test lists (enum bytes within their enum,
+//! event and state ids that exist, the least and greatest float). Some
+//! numbers are the same everywhere, so their values say little of their
+//! offsets: `bitIndex` is always -1, `enableScalarDamping` and the `enable`
+//! of a state always 1, `scale` always 1.0; `selectedGeneratorIndex` always
 //! 0, and `source`, `target` and `gain` of `BSInterpValueModifier` always
 //! 0.0. TODO(unverified): those four offsets rest on HKX2Library alone.
 

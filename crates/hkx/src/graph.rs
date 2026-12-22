@@ -1839,8 +1839,8 @@ impl Instance {
     }
 
     /// Runs the modifiers the walk queued, so that their variables are
-    /// read by the next update (as the original's modifiers run after
-    /// its generators): expression assignments, dampers, interpolators
+    /// read by the next update (TODO(unverified): the original's order; see
+    /// the module docs): expression assignments, dampers, interpolators
     /// and the `BSIsActiveModifier` flags. Not run: events of
     /// expressions (`event if (condition)`; the host sends the events it
     /// owns), look-at, foot IK, ragdoll, `BSSpeedSamplerModifier` (the

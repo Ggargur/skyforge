@@ -6,7 +6,8 @@
 //! pass for an empty member. Here every pointer member it reads is named
 //! with what it must point to, and the slots the reader asked for must be
 //! exactly those, so an offset changed in one place alone fails. The plain
-//! numbers it returns are held to the values the files hold.
+//! numbers are named too, and what the reader returns for them is held to
+//! the values the files hold.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
@@ -76,6 +77,12 @@ impl Walk<'_, '_> {
         to
     }
 
+    /// Plain numbers the reader reads.
+    fn plain(&mut self, base: u32, offsets: &[u32]) {
+        self.slots
+            .extend(offsets.iter().map(|&o| Self::at(base, o)));
+    }
+
     /// A pointer to an object of an expected class.
     fn object(&mut self, name: &'static str, base: u32, offset: u32, ok: Expect) -> Option<u32> {
         let to = self.target(name, Self::at(base, offset))?;
@@ -110,6 +117,7 @@ impl Walk<'_, '_> {
     /// An `hkArray`: the start and count of its elements.
     fn array(&mut self, name: &'static str, base: u32, offset: u32) -> (u32, u32) {
         let at = Self::at(base, offset);
+        self.plain(at, &[8]);
         let count = self.pf.i32(Self::at(at, 8), name).expect("count");
         if count == 0 {
             self.slots.insert(at);
@@ -135,6 +143,7 @@ impl Walk<'_, '_> {
     }
 
     fn byte(&mut self, name: &'static str, base: u32, offset: u32) {
+        self.plain(base, &[offset]);
         let v = self.pf.u8(Self::at(base, offset), name).expect("byte");
         self.numbers.int(name, v);
     }
@@ -151,7 +160,8 @@ impl Walk<'_, '_> {
                 c == "hkbVariableValueSet"
             });
             if let Some(values) = values {
-                self.array("values.wordVariableValues", values, 16);
+                let (start, n) = self.array("values.wordVariableValues", values, 16);
+                (0..n).for_each(|i| self.plain(start, &[4 * i]));
             }
             let strings = self.object("data.stringData", data, 120, |c| {
                 c == "hkbBehaviorGraphStringData"
@@ -176,6 +186,7 @@ impl Walk<'_, '_> {
         for i in 0..n {
             self.string("binding.memberPath", start, 40 * i);
             self.byte("binding.bindingType", start, 40 * i + 33);
+            self.plain(start, &[40 * i + 28, 40 * i + 32]);
         }
     }
 
@@ -198,28 +209,34 @@ impl Walk<'_, '_> {
             "hkbStateMachine" => self.state_machine(at),
             "hkbClipGenerator" => {
                 self.string("clip.animationName", at, 72);
+                self.plain(at, &[88, 92, 96, 100, 104, 114, 115]);
                 let triggers = self.object("clip.triggers", at, 80, |c| c == "hkbClipTriggerArray");
                 if let Some(t) = triggers {
                     let (start, n) = self.array("triggers.triggers", t, 16);
                     for i in 0..n {
                         self.byte("trigger.relativeToEndOfClip", start, 32 * i + 24);
+                        self.plain(start, &[32 * i, 32 * i + 8]);
                     }
                 }
             }
             "hkbBlenderGenerator" | "hkbPoseMatchingGenerator" => {
+                self.plain(at, &[76, 80, 84, 88, 90]);
                 let is_child: Expect = |c| c == "hkbBlenderGeneratorChild";
                 for child in self.objects("blender.children", at, 96, is_child) {
                     self.child("child.generator", child, 48, generator);
                     self.bindings(child);
+                    self.plain(child, &[64, 68]);
                     let weights = self.object("child.boneWeights", child, 56, |c| {
                         c == "hkbBoneWeightArray"
                     });
                     if let Some(w) = weights {
-                        self.array("boneWeights.boneWeights", w, 48);
+                        let (start, n) = self.array("boneWeights.boneWeights", w, 48);
+                        (0..n).for_each(|i| self.plain(start, &[4 * i]));
                     }
                 }
             }
             "hkbManualSelectorGenerator" => {
+                self.plain(at, &[88]);
                 let (start, n) = self.array("selector.generators", at, 72);
                 for i in 0..n {
                     self.child("selector.generators", start, 8 * i, generator);
@@ -251,8 +268,16 @@ impl Walk<'_, '_> {
             "hkbEventDrivenModifier" => {
                 self.child("eventDriven.modifier", at, 80, modifier);
                 self.byte("eventDriven.activeByDefault", at, 96);
+                self.plain(at, &[88, 92]);
             }
-            "hkbDampingModifier" => self.byte("damping.enableScalarDamping", at, 92),
+            "hkbDampingModifier" => {
+                self.byte("damping.enableScalarDamping", at, 92);
+                self.plain(at, &[80, 84, 88]);
+            }
+            "BSIsActiveModifier" => {
+                (0..5).for_each(|i| self.byte("isActive.bInvertActive", at, 77 + 2 * i));
+            }
+            "BSInterpValueModifier" => self.plain(at, &[76, 80, 88]),
             "BSiStateTaggingGenerator"
             | "BSCyclicBlendTransitionGenerator"
             | "BSBoneSwitchGenerator"
@@ -263,6 +288,7 @@ impl Walk<'_, '_> {
     }
 
     fn state_machine(&mut self, at: u32) {
+        self.plain(at, &[104, 135]);
         let is_state: Expect = |c| c == "hkbStateMachineStateInfo";
         let is_transitions: Expect = |c| c == "hkbStateMachineTransitionInfoArray";
         let is_events: Expect = |c| c == "hkbStateMachineEventPropertyArray";
@@ -270,6 +296,7 @@ impl Walk<'_, '_> {
             self.string("state.name", s, 96);
             self.child("state.generator", s, 88, generator);
             self.byte("state.enable", s, 112);
+            self.plain(s, &[104, 108]);
             let t = self.object("state.transitions", s, 80, is_transitions);
             self.transitions(t);
             for (name, offset) in [
@@ -277,7 +304,8 @@ impl Walk<'_, '_> {
                 ("state.exitNotifyEvents", 72),
             ] {
                 if let Some(events) = self.object(name, s, offset, is_events) {
-                    self.array("events.events", events, 16);
+                    let (start, n) = self.array("events.events", events, 16);
+                    (0..n).for_each(|i| self.plain(start, &[16 * i]));
                 }
             }
         }
@@ -295,9 +323,15 @@ impl Walk<'_, '_> {
             if let Some(c) = condition {
                 self.string("condition.expression", c, 16);
             }
-            self.object("transition.transition", start, 72 * i + 32, |c| {
+            self.plain(start, &[48, 52, 60, 64, 66].map(|o| 72 * i + o));
+            let effect = self.object("transition.transition", start, 72 * i + 32, |c| {
                 c.ends_with("TransitionEffect")
             });
+            if let Some(e) = effect
+                && self.pf.class_at(e) == Some("hkbBlendingTransitionEffect")
+            {
+                self.plain(e, &[72, 80]);
+            }
         }
     }
 }
@@ -343,7 +377,9 @@ fn graph_numbers(g: &BehaviorGraph, n: &mut Numbers) {
             }
             NodeKind::Selector { selected, .. } => n.int("selector.selected", *selected),
             NodeKind::StateMachine(m) => {
+                let is_state = |id| m.states.iter().any(|s| s.id == id);
                 assert!(m.states.iter().all(|s| s.id >= 0));
+                assert!(m.states.is_empty() || is_state(m.start_state));
                 n.int("machine.selfTransitionMode", m.self_transition);
                 for s in &m.states {
                     n.float("state.probability", s.probability);
@@ -357,6 +393,9 @@ fn graph_numbers(g: &BehaviorGraph, n: &mut Numbers) {
                     .chain(&m.wildcard)
                 {
                     event(t.event);
+                    assert!(is_state(t.to_state), "to state {}", t.to_state);
+                    // Only where `TO_NESTED_STATE_ID_IS_VALID` says so.
+                    assert!(t.to_nested_state == 0 || t.flags & 0x2000 != 0);
                     n.int("transition.flags", t.flags);
                     n.int("transition.priority", t.priority);
                     n.int("effect.selfTransitionMode", t.self_transition);
@@ -447,6 +486,7 @@ fn every_pointer_member_lands_and_the_numbers_stay_in_range() {
                     }
                 }
                 _ => {
+                    walk.plain(root, &[168]);
                     let is_strings: Expect = |c| c == "hkbCharacterStringData";
                     if let Some(s) = walk.object("character.stringData", root, 152, is_strings) {
                         walk.string("character.name", s, 160);
@@ -470,7 +510,7 @@ const MEMBERS: usize = 49;
 
 /// The values the vanilla files hold.
 fn values_are_the_files(n: &Numbers) {
-    let ints: [(&str, &[i64]); 18] = [
+    let ints: [(&str, &[i64]); 19] = [
         ("binding.bindingType", &[0, 1]),
         ("binding.bitIndex", &[-1]),
         ("blender.flags", &[0, 1, 4, 8, 16, 17, 48, 49]),
@@ -481,6 +521,7 @@ fn values_are_the_files(n: &Numbers) {
         ("effect.selfTransitionMode", &[0, 1, 2, 3]),
         ("eventDriven.activeByDefault", &[0, 1]),
         ("expression.eventMode", &[0, 1, 2, 3]),
+        ("isActive.bInvertActive", &[0, 1]),
         ("machine.selfTransitionMode", &[0, 1, 2]),
         ("modifier.enable", &[0, 1]),
         ("selector.selected", &[0]),
@@ -528,7 +569,9 @@ fn values_are_the_files(n: &Numbers) {
     ];
     for (name, low, high) in floats {
         let (a, b) = n.floats[name];
-        assert!(low <= a && b <= high, "{name}: {a}..{b}");
+        // Both ends are reached: a wrong offset may well hold only zeros.
+        let near = |x: f32, y: f32| (x - y).abs() <= 0.01 * y.abs() + 1e-6;
+        assert!(near(a, low) && near(b, high), "{name}: {a}..{b}");
     }
     assert_eq!(n.floats.len(), floats.len());
 }
