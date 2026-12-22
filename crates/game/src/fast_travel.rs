@@ -154,10 +154,12 @@ pub fn hours(world: &World<'_>, from: Vec3, to: Vec3, speed: f32, time_scale: f3
 mod tests {
     use super::*;
 
+    type Set = fn(&mut Conditions);
+
     #[test]
     fn each_condition_refuses_with_its_own_setting_in_order() {
         assert_eq!(Conditions::default().refusal(), None);
-        let cases: [(fn(&mut Conditions), Refusal, &str); 9] = [
+        let cases: [(Set, Refusal, &str); 9] = [
             (|c| c.forbidden_place = true, Refusal::Place, "Cell"),
             (|c| c.script_off = true, Refusal::ScriptBlock, "ScriptBlock"),
             (|c| c.in_combat = true, Refusal::Combat, "Combat"),
