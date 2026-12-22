@@ -28,7 +28,8 @@
 //! another skill swings it by the shorter way round, easing out. In a tree
 //! the camera moves a little toward the constellation, and the tree's
 //! stars hang in front of it, at the places the menu's perk names are put
-//! (so the movie's names sit on their stars). `TODO(unverified)`: the
+//! (so the names of `statsmenu.swf`, read as [`sky_ui::stats_menu`]
+//! says, sit on their stars). `TODO(unverified)`: the
 //! camera's height, field of view, approach and easing, the stars' size
 //! and depth and how a taken or open perk differs from a locked one
 //! (here: the star's size, as the model has no colour to set) are this
