@@ -9,7 +9,9 @@ Sources: UESP (Inventory, Carry Weight, Containers, Crime, Leveled Lists,
 Merchants, Speech, Leveling, the `CONT`, `LVLI`, `KEYM`, `SLGM`, `REFR`,
 `FACT` record formats), the Creation Kit wiki
 (the Papyrus `ObjectReference` and `Actor` item functions and events), the
-xEdit record definitions and the Papyrus `.psc` files. What the public
+xEdit record definitions and the Papyrus `.psc` files. The item menus also
+rest on the game's own movies
+([Sources of the menus](ui.md#sources-of-the-menus)). What the public
 sources leave open is marked `TODO(unverified)` in the code and listed at the
 end of this page.
 

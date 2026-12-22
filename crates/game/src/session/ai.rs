@@ -105,8 +105,7 @@ type ViewModelAssets = Option<(Arc<sky_hkx::graph::Project>, Vec3)>;
 /// The sound, spray and blood of each blow that landed: its impact
 /// (`crate::impacts`) from what struck and what was struck, placed at
 /// the wound (`crate::hit_effects`). Blood lands on the ground past the
-/// target and on a wall behind it, and stays on the body of an actor it
-/// struck (`stands` says where an actor stands: its feet and heading); a
+/// target and on a wall behind it, on what `drawn` draws there; a
 /// blow that bloodies the player splashes its screen
 /// (`crate::screen_blood`). None for a blocked blow or one on an actor
 /// that does not bleed.
@@ -117,12 +116,12 @@ fn blow_effects<A: AudioOut>(
     impacts: &mut crate::impacts::Impacts,
     fx: &mut crate::hit_effects::HitEffects,
     screen: &mut crate::screen_blood::ScreenBlood,
-    stands: &dyn Fn(GlobalFormId) -> Option<(Vec3, f32)>,
+    drawn: &dyn SceneSink,
     collision: Option<&CollisionWorld>,
     mut audio: Option<&mut GameAudio<A>>,
 ) {
     use crate::combat::BlowKind;
-    use crate::hit_effects::{BLOOD_REACH, HitSpot, WALL_REACH, wound};
+    use crate::hit_effects::{HitSpot, blood_surfaces, wound};
     use crate::impacts::Striker;
     for &Landed { blow: b, from, to } in blows {
         if matches!(b.outcome, sky_runtime::actor_values::HitOutcome::Ignored) {
@@ -168,19 +167,10 @@ fn blow_effects<A: AudioOut>(
                     d.data,
                 )
             });
-        let mut surfaces = Vec::new();
-        if decal.is_some()
-            && let Some(c) = collision
-        {
-            // Through the target, the way the blow went.
-            let past = at_wound - out * (2.0 * crate::hit_effects::WOUND_DEPTH + BLOOD_REACH);
-            if let Some(g) = c.ground_hit_below(past, 2.0 * crate::hit_effects::WOUND_HEIGHT) {
-                surfaces.push((Vec3::new(past.x, past.y, g.z), Vec3::Z));
-            }
-            if let Some(t) = c.world_ray(past, -out, WALL_REACH) {
-                surfaces.push((past - out * t, out));
-            }
-        }
+        let surfaces = match collision {
+            Some(c) if decal.is_some() => blood_surfaces(at_wound, out, c, drawn),
+            _ => Vec::new(),
+        };
         if b.attacker == rt.player() || b.target == rt.player() {
             eprintln!(
                 "impact: {} ({} spray systems, {} blood decals)",
@@ -189,12 +179,8 @@ fn blow_effects<A: AudioOut>(
                 if decal.is_some() { surfaces.len() } else { 0 }
             );
         }
-        if let Some(d) = &decal {
-            if b.target == rt.player() {
-                screen.hit();
-            } else if let Some(stand) = stands(b.target) {
-                fx.bloody(b.target, stand, at_wound, out, d);
-            }
+        if decal.is_some() && b.target == rt.player() {
+            screen.hit();
         }
         fx.spawn(&HitSpot {
             at: at_wound,
@@ -634,11 +620,6 @@ impl<A: AudioOut> Session<A> {
             self.furniture.forget();
             ai.driver.player_leave_seat(rt.player());
         }
-        // Where actors stand, for the blood on their bodies: not the dead.
-        let stands = |id: GlobalFormId| {
-            let a = ai.driver.ai.actor(id)?;
-            (!rt.is_dead(id)).then(|| (a.feet(), a.yaw()))
-        };
         // The blows: their sprays and blood, and the push a killing one
         // gives its corpse.
         {
@@ -651,7 +632,7 @@ impl<A: AudioOut> Session<A> {
                 impacts,
                 &mut self.hit_effects,
                 &mut self.screen_blood.blood,
-                &stands,
+                scene,
                 Some(&self.rig.world),
                 self.audio.as_mut(),
             );
@@ -661,16 +642,12 @@ impl<A: AudioOut> Session<A> {
         }
         // The sprays fly and fall; the blood stays a while.
         self.hit_effects.update(dt);
-        let on_bodies = self.hit_effects.on_actors(&stands);
         for key in self.hit_effects.take_gone() {
             scene.remove_moving(key);
         }
         let right = self.camera.right();
         let up = right.cross(self.camera.forward());
         for (key, model, m) in self.hit_effects.draws(right, up) {
-            scene.set_moving(key, &model, m);
-        }
-        for (key, model, m) in on_bodies {
             scene.set_moving(key, &model, m);
         }
         self.reload_after_death |= o.reload_after_death;

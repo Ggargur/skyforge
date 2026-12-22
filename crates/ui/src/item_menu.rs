@@ -52,6 +52,16 @@
 //! lists, the quantity slider) runs on them. R and F are the game's:
 //! R asks for a drop (inventory) or presses the menu's X button (take
 //! all, or store), F toggles a favourite.
+//!
+//! # Sources
+//!
+//! `interface/inventorymenu.swf`, `interface/containermenu.swf` and
+//! `interface/bartermenu.swf` of the game's data: SkyUI's open-source
+//! AS2 and the running movies, and, for the click rules, the movies'
+//! own code (how it was read then is not recorded). Their compiled
+//! ActionScript was read again and compared with this module
+//! (docs/clean-room.md, "The interface movies"); nothing of the movies'
+//! code is here. The names the engine has to use are theirs.
 
 use crate::menu::{Menu, UiCall, UiKey, UiMouse, Value};
 

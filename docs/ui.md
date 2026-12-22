@@ -16,8 +16,8 @@ What the menus' movies call and expect comes from SkyUI's open-source AS2, the
 SKSE Scaleform docs, mods' `UI.Invoke` calls, looking at the running movies
 and, for some menus, reading the movies' own ActionScript. The
 [clean-room policy](clean-room.md#the-interface-movies) has the conditions for
-that; the menus written before it are still to be checked against them
-([#342](https://github.com/Ggargur/skyforge/issues/342)).
+that, and [Sources of the menus](#sources-of-the-menus) says what was read
+for each.
 
 ## What works
 
@@ -69,8 +69,29 @@ record's position.
 Unverified: which distance setting does what, the discovery music per type,
 the notification's look, and what the game shows in the children that use map
 data but do not pass the test above (Blackreach, the Soul Cairn, Sovngarde,
-Apocrypha and others). Fast travel, the map menu
-and the local map are not done (#286).
+Apocrypha and others). The map menu and the local map are not done (#286).
+
+## Fast travel
+
+`Session::fast_travel(marker)`; the map menu that will call it is not done
+(`--fast-travel` in the meantime).
+
+- **Refused**, with the `sNoFastTravel...` settings' messages: indoors or in
+  a worldspace with "Can't Fast Travel", turned off by a script, in combat,
+  enemies near, health damage over time, an arrest, in the air,
+  over-encumbered, a marker not open to travel, a disabled one.
+- **Arrival:** where the marker's linked reference (an `XMarkerHeading` in
+  vanilla) stands, facing as it does. Then the way's hours pass
+  ([below](#time-passing-at-once)), `OnPlayerFastTravelEnd(hours)` goes to
+  the player's scripts and aliases, and the game autosaves.
+- **Scripts:** `Game.FastTravel` (returns at once; refused only for
+  over-encumbrance and an indoor destination),
+  `Game.EnableFastTravel` (saved) and `IsFastTravelEnabled`.
+
+Unverified: the hours (the flat distance at the player's walk speed times
+`fFastTravelSpeedMult`, at the `TimeScale`), the order of the refusals, and
+which of them stop a script's trip. Teammates do not come along yet, and
+active magic effects do not get the event (#336).
 
 ## Item menus
 
@@ -218,7 +239,9 @@ counted in its description; a greater power is not limited to once a day.
 (`controlmap.txt`'s "Favorites") opens it in the world; Tab, Escape and Q
 close it. It [stops the world](#pausing). The interface was read from the
 movie at run time (its instance names and what it calls back), not from
-published source, so the names are TODO(unverified) against other versions:
+published source (its ActionScript was read
+[later](#sources-of-the-menus)), so the names are TODO(unverified) against
+other versions:
 the list `MenuHolder.Menu_mc.List_mc` with `EntriesA` (`text`, `equipState`,
 `hotkey`), `ItemSelect` for the chosen entry and `FadeDone` when it has faded
 out.
@@ -260,8 +283,9 @@ other hand too), the order of the list, and the count.
 `sleepwaitmenu.swf` (`sky_ui::sleep_wait_menu`). T (`controlmap.txt`'s
 "Wait") asks how long to wait; activating a bed or bedroll asks how long to
 sleep (in jail, lying on the bed serves the sentence instead). It [stops the
-world](#pausing). The movie's names were read from the running movie, so they
-are TODO(unverified) against other versions: `SleepWaitMenu_mc` with
+world](#pausing). The movie's names were read from the running movie (its
+ActionScript [later](#sources-of-the-menus)), so they are TODO(unverified)
+against other versions: `SleepWaitMenu_mc` with
 `SetSleeping`, `SetCurrentTime`, `HoursSlider` (1 to 24) and `HoursText`;
 it calls back `OK` with the hours and `Cancel`. The hours then pass one at a
 time, the date, time and hours left counting down; Tab or Escape stops at the
@@ -281,7 +305,7 @@ the Rested and Well Rested bonuses.
 
 ### Time passing at once
 
-`Session::pass_time` (also a jail sentence; fast travel will use it) moves
+`Session::pass_time` (also a jail sentence and fast travel) moves
 the game clock hour by hour: `GameHour` and the days, the weather, cell and
 vendor resets, and for each hour's seconds at the `TimeScale` the effects,
 shout recovery and regeneration (TODO(unverified): how the original treats
@@ -536,6 +560,30 @@ of a save's line.
 Not done: the stats page (its tab is off), tracked quests on the compass
 (it shows them as before), and an alias tag of an empty alias stays as
 written, as in dialogue.
+
+## Sources of the menus
+
+The movies are the game's own, in `interface/`. "Running" is what a movie
+answers and calls in our player. "ActionScript" is its compiled code, read
+under the [clean-room policy](clean-room.md#the-interface-movies). When the
+menus were checked against the policy
+([#342](https://github.com/Ggargur/skyforge/issues/342)), every movie below
+was read that way and compared with our code, except `quest_journal.swf`,
+which already had been. No logic of a movie was found copied into ours.
+
+| Movie | The module was written from |
+|---|---|
+| `hudmenu.swf` | HUD write-ups, running, ActionScript (the modes) |
+| `messagebox.swf` | SkyUI, SKSE docs, running |
+| `dialoguemenu.swf` | running |
+| `inventorymenu.swf`, `containermenu.swf`, `bartermenu.swf` | SkyUI, running, the movies' code (clicks) |
+| `magicmenu.swf` | SkyUI, SKSE docs, running |
+| `favoritesmenu.swf`, `sleepwaitmenu.swf` | running |
+| `lockpickingmenu.swf`, `levelupmenu.swf`, `trainingmenu.swf`, `statsmenu.swf` | the data file and running; whether their code was read then is not recorded |
+| `craftingmenu.swf` | running, ActionScript |
+| `book.swf`, `bookmenu.swf` | running, the movies' code (how it was read then is not recorded) |
+| `quest_journal.swf` | ActionScript, SkyUI, running ([Journal](#journal)) |
+| `tweenmenu.swf` | ActionScript, running (`sky_ui::tween_menu`) |
 
 ## Input routing
 

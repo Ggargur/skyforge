@@ -7,12 +7,16 @@ use crate::SaveGame;
 use crate::codec::{Reader, Writer};
 use crate::error::{Error, Result};
 
-/// The `MARK` section: each marker and its `FNAM` bits.
+/// The `MARK` section: each marker and its `FNAM` bits, then (appended,
+/// only when a script turned fast travel off) a byte 1.
 pub(super) fn write(w: &mut Writer<'_>, save: &SaveGame) {
     w.records(&save.runtime.markers.entries, |w, &(id, flags)| {
         w.form(id);
         w.u8(flags);
     });
+    if save.runtime.markers.travel_off {
+        w.u8(1);
+    }
 }
 
 /// Reads `MARK` into `save` (a save without it changed no marker). One
@@ -25,7 +29,11 @@ pub(super) fn read(r: &mut Reader<'_>, save: &mut SaveGame) -> Result<()> {
         Ok(id.map(|id| (id, flags)))
     })?;
     entries.sort_unstable_by_key(|e| e.0);
-    let markers = MarkerSnapshot { entries };
+    let travel_off = r.remaining() > 0 && r.bool()?;
+    let markers = MarkerSnapshot {
+        entries,
+        travel_off,
+    };
     markers.check().map_err(Error::Corrupt)?;
     save.runtime.markers = markers;
     Ok(())

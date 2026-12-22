@@ -462,6 +462,18 @@ pub struct GroundHit {
     pub material: Option<u32>,
 }
 
+/// What [`CollisionWorld::fixed_hit`] met.
+#[derive(Debug, Clone, PartialEq)]
+pub struct FixedHit {
+    /// How far along the ray, in game units.
+    pub distance: f32,
+    /// The collision's normal there.
+    pub normal: Vec3,
+    /// The placed instance hit, by its model and placement; `None` on the
+    /// landscape.
+    pub instance: Option<(Arc<str>, Mat4)>,
+}
+
 /// Fixed-step accumulator: how many [`STEP`]s a frame of `dt` runs and
 /// how far between the last two states to draw.
 #[derive(Debug, Clone, Copy, Default)]
@@ -2503,6 +2515,35 @@ impl CollisionWorld {
     /// (clutter: a bowl, a broom, a chair that can be pushed) do not stop
     /// it, only what never moves (the landscape, walls, fixed props).
     pub fn camera_ray(&self, origin: Vec3, dir: Vec3, max: f32) -> Option<f32> {
+        Some(to_game(self.cast_fixed(origin, dir, max)?.1.time_of_impact))
+    }
+
+    /// [`CollisionWorld::camera_ray`], also saying what it met: what stays
+    /// where it is, so what is left on it stays on it. `None` too for a
+    /// collider of no landscape cell and no instance.
+    pub fn fixed_hit(&self, origin: Vec3, dir: Vec3, max: f32) -> Option<FixedHit> {
+        let (handle, hit) = self.cast_fixed(origin, dir, max)?;
+        let instance = match self.surface_of(handle)? {
+            HitSurface::Terrain(_) => None,
+            HitSurface::Instance { key, model } => {
+                Some((model, self.entries.get(*self.by_key.get(&key)?)?.xf))
+            }
+        };
+        let n = hit.normal;
+        Some(FixedHit {
+            distance: to_game(hit.time_of_impact),
+            normal: Vec3::new(n.x, n.y, n.z),
+            instance,
+        })
+    }
+
+    /// The first collider of what never moves along the ray.
+    fn cast_fixed(
+        &self,
+        origin: Vec3,
+        dir: Vec3,
+        max: f32,
+    ) -> Option<(ColliderHandle, rapier3d::parry::query::RayIntersection)> {
         let dir = dir.try_normalize()?;
         let ray = Ray::new(havok_point(origin), Vector::new(dir.x, dir.y, dir.z));
         let is_fixed = |_: ColliderHandle, c: &Collider| {
@@ -2519,8 +2560,7 @@ impl CollisionWorld {
                 .exclude_sensors()
                 .predicate(&is_fixed),
         );
-        let (_, toi) = queries.cast_ray(&ray, to_havok(max), true)?;
-        Some(to_game(toi))
+        queries.cast_ray_and_get_normal(&ray, to_havok(max), true)
     }
 
     /// Height (game units) of the first surface straight below `from`
@@ -2528,6 +2568,19 @@ impl CollisionWorld {
     pub fn ground_below(&self, from: Vec3, max: f32) -> Option<f32> {
         let ray = Ray::new(havok_point(from), Vector::new(0.0, 0.0, -1.0));
         let (_, toi) = self.queries().cast_ray(&ray, to_havok(max), true)?;
+        Some(from.z - to_game(toi))
+    }
+
+    /// [`CollisionWorld::ground_below`] on what does not move only: a loose
+    /// thing lying about (a plate, a leek) is not the ground.
+    pub fn fixed_ground_below(&self, from: Vec3, max: f32) -> Option<f32> {
+        let ray = Ray::new(havok_point(from), Vector::new(0.0, 0.0, -1.0));
+        let queries = self.physics.query_pipeline_with_filter(
+            QueryFilter::exclude_dynamic()
+                .exclude_sensors()
+                .predicate(&is_solid_world),
+        );
+        let (_, toi) = queries.cast_ray(&ray, to_havok(max), true)?;
         Some(from.z - to_game(toi))
     }
 
@@ -3610,6 +3663,24 @@ mod tests {
     }
 
     #[test]
+    fn loose_clutter_is_not_the_fixed_ground() {
+        let mut w = world();
+        floor(&mut w);
+        w.add_reference(2, "meshes/clutter.nif", at(0.0, 0.0, 0.0));
+        assert!(w.settle(Duration::from_secs(5)));
+        // Touched, it is simulated (until then it stands as placed).
+        assert!(w.activate(2));
+        w.step();
+        let from = Vec3::new(0.0, 0.0, 500.0);
+        let (all, fixed) = (
+            w.ground_below(from, 1000.0),
+            w.fixed_ground_below(from, 1000.0),
+        );
+        assert!(all.is_some_and(|z| z > 1.0), "{all:?}");
+        assert!(fixed.is_some_and(|z| z.abs() < 1.0), "{fixed:?}");
+    }
+
+    #[test]
     fn a_character_only_box_holds_characters_but_not_clutter() {
         let mut w = world();
         floor(&mut w);
@@ -3840,6 +3911,16 @@ mod tests {
         assert!((cam - 600.0).abs() < 1.0, "{cam}");
         assert_eq!(w.camera_ray(from, Vec3::Z, 1000.0), None);
         assert_eq!(w.camera_ray(from, Vec3::NAN, 1000.0), None);
+        // What it met: a floor of no instance has no owner to name.
+        assert_eq!(w.fixed_hit(from, -Vec3::Z, 1000.0), None);
+        w.add_reference(4, "meshes/box.nif", at(500.0, 0.0, 0.0));
+        assert!(w.settle(Duration::from_secs(5)));
+        steps(&mut w, 1);
+        let hit = w
+            .fixed_hit(Vec3::new(500.0, 0.0, 600.0), -Vec3::Z, 1000.0)
+            .expect("the box");
+        assert_eq!(hit.instance.expect("its owner").1, at(500.0, 0.0, 0.0));
+        assert!((hit.normal - Vec3::Z).length() < 1e-3, "{}", hit.normal);
     }
 
     #[test]

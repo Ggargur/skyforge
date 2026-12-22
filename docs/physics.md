@@ -43,9 +43,27 @@ set falls back to run's sideways speeds because its own are 0.
 
 Movement is interpolated between steps for drawing.
 
+The character controller slides along one face at a time, so between two
+faces it can go from one into the other and back, step after step. A walking
+character shakes when its move gets less than a quarter of the way it was
+asked and goes back on the move before; it counts as shaking for 6 steps
+more. While it shakes its feet hang back (standing, its graph is told a speed
+of about 0). The controller goes on from where it would have the character,
+against the world as it is at each step, and drags the feet only once it is
+more than 5 units from them, or 1 unit above or below. A character that is
+blocked but keeps its way, slowly along a wall or up a slope, does not shake:
+its feet are where the controller is, as they are once a shake is over. This
+costs no extra shape casts. `shake_real` compares walks with and without
+this.
+
 After a spawn or a load door the player is held until the collision within
 2048 units is resident, so it never falls through a floor that is still
 loading.
+
+The diagnostic of how far a grounded player has been below the ground
+(`Rig::lowest_below_ground`) measures against what does not move: a loose
+thing lying about is not the ground, and the capsule walks a few units into
+some of it (a patch of leeks in Whiterun).
 
 ## Clutter
 

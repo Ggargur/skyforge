@@ -11,7 +11,8 @@
 //! The names are the ones the vanilla human graph knows (its event and
 //! variable lists, as the community's behavior editors show them):
 //!
-//! * sneaking: `iIsInSneak` 1 with `SneakStart`, 0 with `SneakStop`;
+//! * sneaking: `iIsInSneak` 1 with `SneakStart` (told again while it lasts,
+//!   but not during a block), 0 with `SneakStop`;
 //! * sprinting (moving, not sneaking): `SprintStart` / `SprintStop`;
 //! * the weapon out: `iRightHandType` / `iLeftHandType` (the graph's
 //!   own numbering, not the `WEAP` animation types:
@@ -192,6 +193,24 @@ pub fn changes(was: &Stance, now: &Stance) -> Vec<Cmd> {
         out.push(Cmd::Event(land_event(now)));
     }
     out
+}
+
+/// The stance events told again while it lasts. A locomotion or drawn
+/// state machine entered since the edge (`moveStart`, a draw finishing)
+/// starts in its standing or running state, so it hears `SneakStart` or
+/// `SprintStart` only now; a graph already sneaking or sprinting takes
+/// neither. In the air the jump states are left alone, and so is a block
+/// (`blocking`): in first person its state machine does take `SneakStart`,
+/// and leaves the block's pose for the sneaking idle.
+fn held(was: &Stance, now: &Stance, blocking: bool) -> Option<Cmd> {
+    if blocking || now.airborne || was.airborne {
+        return None;
+    }
+    if now.sneaking {
+        return was.sneaking.then_some(Cmd::Event("SneakStart"));
+    }
+    let sprint = |s: &Stance| s.sprinting && s.moving && !s.sneaking;
+    (sprint(was) && sprint(now)).then_some(Cmd::Event("SprintStart"))
 }
 
 fn land_event(now: &Stance) -> &'static str {
@@ -432,6 +451,12 @@ impl PlayerGraph {
         for c in changes(&self.stance, &now) {
             self.apply(c);
         }
+        let blocking = self.animator.variable("iWantBlock") == Some(1.0);
+        if f.pose.is_none()
+            && let Some(c) = held(&self.stance, &now, blocking)
+        {
+            self.apply(c);
+        }
         self.stance = now;
         if landed {
             self.landing = Some(Landing {
@@ -472,12 +497,6 @@ impl PlayerGraph {
             l.elapsed += dt;
             if let Some(e) = l.unsent {
                 self.apply(Cmd::Event(e));
-            }
-            if now.sneaking {
-                self.apply(Cmd::Event("SneakStart"));
-            }
-            if now.sprinting && now.moving && !now.sneaking {
-                self.apply(Cmd::Event("SprintStart"));
             }
             if now.moving {
                 self.animator.resume_moving();
@@ -658,6 +677,35 @@ mod tests {
                 Cmd::Event("SprintStop")
             ]
         );
+    }
+
+    #[test]
+    fn sneaking_and_sprinting_are_told_again_while_they_last() {
+        let still = Stance::default();
+        let sneak = Stance {
+            sneaking: true,
+            ..still
+        };
+        // The change itself is `changes`' to tell.
+        assert_eq!(held(&still, &sneak, false), None);
+        assert_eq!(held(&sneak, &sneak, false), Some(Cmd::Event("SneakStart")));
+        let sprint = Stance {
+            sprinting: true,
+            moving: true,
+            ..still
+        };
+        assert_eq!(
+            held(&sprint, &sprint, false),
+            Some(Cmd::Event("SprintStart"))
+        );
+        assert_eq!(held(&sprint, &still, false), None);
+        let jumping = Stance {
+            airborne: true,
+            ..sneak
+        };
+        assert_eq!(held(&sneak, &jumping, false), None);
+        // Nor does it hear them in a block.
+        assert_eq!(held(&sneak, &sneak, true), None);
     }
 
     #[test]

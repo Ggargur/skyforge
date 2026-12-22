@@ -26,26 +26,23 @@ fn data() -> Option<PathBuf> {
     std::env::var_os("SKYRIM_DATA").map(PathBuf::from)
 }
 
-/// Where the feet were at each frame of a walk, and whether on the ground.
-type Track = Vec<(Vec3, bool)>;
+/// Where the feet were at each frame of a walk, whether on the ground, and
+/// the heading walked.
+type Track = Vec<(Vec3, bool, f32)>;
 
 /// A straight walk on a flat floor.
 fn flat(speed: f32) -> Track {
     let n = ((SECONDS + 1.0) / STEP) as usize;
     (0..n)
-        .map(|i| (Vec3::new(speed * STEP * i as f32, 0.0, 0.0), true))
+        .map(|i| (Vec3::new(speed * STEP * i as f32, 0.0, 0.0), true, 0.0))
         .collect()
 }
 
 /// Foot events per second: of the player's graph and of an NPC's, over
-/// `track`, facing `heading`; the NPC is asked to move at `speed(frame)`.
+/// `track`, facing where it walks; the NPC is asked to move at
+/// `speed(frame)`.
 /// Counted as the game counts them (once per update), each one a sound.
-fn count(
-    project: &Arc<Project>,
-    track: &Track,
-    speed: impl Fn(usize) -> f32,
-    heading: f32,
-) -> (f32, f32) {
+fn count(project: &Arc<Project>, track: &Track, speed: impl Fn(usize) -> f32) -> (f32, f32) {
     let mut player = PlayerGraph::new(Arc::clone(project));
     let mut npc = Animator::new(Arc::clone(project), 0.0);
     let (mut mine, mut theirs) = (0, 0);
@@ -59,7 +56,7 @@ fn count(
         }
         seen.len()
     };
-    for (i, &(feet, grounded)) in track.iter().enumerate() {
+    for (i, &(feet, grounded, heading)) in track.iter().enumerate() {
         let moved = (feet - last).truncate().length() / STEP;
         last = feet;
         player.update(
@@ -83,8 +80,10 @@ fn count(
     (mine as f32 / secs, theirs as f32 / secs)
 }
 
-/// The same walks over the collision of the hills around Whiterun.
-fn hills(data: &std::path::Path, gait: Gait, headings: &[f32]) -> Vec<Track> {
+/// The same walks over the collision of the hills around Whiterun. A walk
+/// that is told to `turn` takes another heading when something stops it,
+/// so that it goes on covering ground.
+fn hills(data: &std::path::Path, gait: Gait, headings: &[f32], turn: bool) -> Vec<Track> {
     let setup = sky_game::exterior::open_worldspace(data, None, None, "Tamriel", (4, -3))
         .expect("open Tamriel");
     let world = Arc::clone(&setup.world);
@@ -126,15 +125,24 @@ fn hills(data: &std::path::Path, gait: Gait, headings: &[f32]) -> Vec<Track> {
     headings
         .iter()
         .map(|&h| {
-            let input = MoveInput {
-                wish: Vec2::new(h.cos(), h.sin()),
-                gait,
-                ..MoveInput::default()
-            };
+            let (mut h, mut still) = (h, 0);
             (0..((SECONDS + 1.0) / STEP) as usize)
                 .map(|_| {
+                    let input = MoveInput {
+                        wish: Vec2::new(h.cos(), h.sin()),
+                        gait,
+                        ..MoveInput::default()
+                    };
+                    let from = rig.player().feet();
                     frame(&mut rig, &input);
-                    (rig.player().feet(), rig.player().grounded())
+                    let feet = rig.player().feet();
+                    let stopped = (feet - from).truncate().length() < STEP * 20.0;
+                    still = if stopped { still + 1 } else { 0 };
+                    let walked = h;
+                    if turn && still > 10 {
+                        (h, still) = (h + 2.0, 0);
+                    }
+                    (feet, rig.player().grounded(), walked)
                 })
                 .collect()
         })
@@ -155,7 +163,7 @@ fn feet_fall_as_often_on_rough_ground_as_on_flat() {
         ("walk", Gait::Walk, 80.1f32, 2.0 / 1.133),
         ("run", Gait::Run, 370.0, 2.0 / 0.633),
     ] {
-        let (player, npc) = count(&project, &flat(speed), |_| speed, 0.0);
+        let (player, npc) = count(&project, &flat(speed), |_| speed);
         println!("{name} flat: player {player:.2} npc {npc:.2} steps/s (the clip: {annotated:.2})");
         if [player, npc]
             .iter()
@@ -163,14 +171,14 @@ fn feet_fall_as_often_on_rough_ground_as_on_flat() {
         {
             wrong.push(format!("{name} flat: {player:.2} {npc:.2}"));
         }
-        for (h, track) in headings.iter().zip(hills(&data, gait, &headings)) {
+        for (h, track) in headings.iter().zip(hills(&data, gait, &headings, true)) {
             let (mut climbed, mut travelled, mut air) = (0.0, 0.0, 0);
             for w in track.windows(2) {
                 climbed += (w[1].0.z - w[0].0.z).abs();
                 travelled += (w[1].0 - w[0].0).truncate().length();
                 air += u32::from(!w[1].1);
             }
-            let (player, npc) = count(&project, &track, |_| speed, *h);
+            let (player, npc) = count(&project, &track, |_| speed);
             println!(
                 "{name} hills heading {h}: player {player:.2} npc {npc:.2} steps/s; \
                  {travelled:.0} units, {climbed:.0} up and down, {air} frames in the air"
@@ -190,10 +198,45 @@ fn feet_fall_as_often_on_rough_ground_as_on_flat() {
             190.0
         }
     };
-    let (_, npc) = count(&project, &flat(180.0), wavering, 0.0);
+    let (_, npc) = count(&project, &flat(180.0), wavering);
     println!("wavering about 178 units/s: npc {npc:.2} steps/s");
     if npc > 2.0 / 0.633 {
         wrong.push(format!("wavering: {npc:.2}"));
+    }
+    assert!(wrong.is_empty(), "{wrong:#?}");
+}
+
+/// A player that runs into obstacles stands still: it does not shake back
+/// and forth between two of their faces (issue #311), and its graph is
+/// told a speed of about 0.
+#[test]
+#[ignore = "needs SKYRIM_DATA"]
+fn a_blocked_player_does_not_shake() {
+    let Some(data) = data() else { return };
+    let headings = [0.0f32, 1.57, 3.0, -1.2];
+    let mut wrong = Vec::new();
+    for (h, track) in headings
+        .iter()
+        .zip(hills(&data, Gait::Run, &headings, false))
+    {
+        let step = |a: Vec3, b: Vec3| (b - a).truncate().length();
+        // Half a second of steps that went nowhere over many units.
+        let frames = track
+            .windows(31)
+            .filter(|w| {
+                let path: f32 = w.windows(2).map(|s| step(s[0].0, s[1].0)).sum();
+                step(w[0].0, w[30].0) < 5.0 && path > 10.0
+            })
+            .count();
+        // The fastest step of the last second, held where it ended up.
+        let speed = track[track.len() - 61..]
+            .windows(2)
+            .map(|s| step(s[0].0, s[1].0) / STEP)
+            .fold(0.0f32, f32::max);
+        println!("run hills heading {h}: {frames} shaking windows, ends at {speed:.2} units/s");
+        if frames > 0 || speed > 5.0 {
+            wrong.push(format!("{h}: {frames} windows, {speed:.2} units/s"));
+        }
     }
     assert!(wrong.is_empty(), "{wrong:#?}");
 }

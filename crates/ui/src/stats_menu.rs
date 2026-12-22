@@ -2,9 +2,9 @@
 //! skills, the player's level, meters and perk points, and a skill's perk
 //! tree.
 //!
-//! The movie's names are its own (read from the data file). Its root
-//! clip `StatsMenuBaseInstance` is a `StatsMenu`; `_root.InitExtensions()`
-//! registers its `GameDelegate` callbacks:
+//! The movie's names are its own. Its root clip `StatsMenuBaseInstance`
+//! is a `StatsMenu`; `_root.InitExtensions()` registers its
+//! `GameDelegate` callbacks:
 //!
 //! - `SetStatsMode(abStats, perkCount)`: the skills view or the level-up
 //!   view, and the perk points shown.
@@ -52,6 +52,15 @@
 //! the original's mouse rules (whether a star is selected by hover or by
 //! a click, and whether it asks again before a perk is taken) are not in
 //! the public sources this was built from.
+//!
+//! # Sources
+//!
+//! `interface/statsmenu.swf` of the game's data: the names, and where
+//! the ring's names stand (the movie's own table of places), as the
+//! file and the running movie give them; whether its code was read when
+//! the module was written is not recorded. Its compiled ActionScript
+//! was read and compared with this module (docs/clean-room.md, "The
+//! interface movies"); nothing of the movie's code is here.
 
 use crate::menu::{Menu, UiKey, UiMouse, Value};
 

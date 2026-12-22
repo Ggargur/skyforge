@@ -17,6 +17,13 @@
 //!   movie plays in again from its first frame (`MenuHolder`).
 //!
 //! The hotkey keys (1 to 8) and F (take the entry off) are the game's.
+//!
+//! # Sources
+//!
+//! `interface/favoritesmenu.swf` of the game's data: the names as the
+//! running movie shows them. Its compiled ActionScript was read and
+//! compared with this module (docs/clean-room.md, "The interface
+//! movies"); nothing of the movie's code is here.
 
 use super::*;
 

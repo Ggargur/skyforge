@@ -40,7 +40,9 @@
 //!   and exit clips then chain through their triggers (the project's
 //!   animation data). Getting up, the actor is [`Animator::busy`] until
 //!   the exit clip raises `IdleFurnitureExit`: the AI holds it there (it
-//!   does not walk off in the exit clip).
+//!   does not walk off in the exit clip). A walking actor on a marker whose
+//!   enter event its graph cannot take from the walk (a horse at its
+//!   cart) is sent `moveStop` and stands.
 //! * `moveStart` and `moveStop` are sent again each update until a state
 //!   takes them: one that arrives while the graph is still fading back
 //!   into its locomotion machine would otherwise be lost, and the actor
@@ -426,6 +428,8 @@ pub struct Animator {
     /// Whether an enter event is sent until a state takes it
     /// ([`Animator::insist_on_enter`]), and the one not taken yet.
     insists: bool,
+    /// Whether it sneaks, and whether the graph was last told it does.
+    sneaking: (bool, bool),
     owed_enter: Option<u16>,
     /// Gait events (and the first `turnStop`) not taken yet, with the
     /// seconds left sending them (see the module docs).
@@ -507,6 +511,7 @@ impl Animator {
             vars,
             moving: false,
             turning: 0,
+            sneaking: (false, false),
             pose: None,
             pose_events: None,
             next_events: None,
@@ -726,6 +731,12 @@ impl Animator {
         std::mem::take(&mut self.root_step)
     }
 
+    /// Whether the actor sneaks, told to the graph by the next update.
+    /// (The player's graph is told by [`crate::player_graph`].)
+    pub fn set_sneaking(&mut self, sneaking: bool) {
+        self.sneaking.0 = sneaking;
+    }
+
     /// Tells the graph how the actor flies, or (`None`) that it does not:
     /// a flying actor takes no walking events, no turns in place and no
     /// pace (see the module docs).
@@ -838,6 +849,19 @@ impl Animator {
             };
             self.pose = pose;
             self.told_clip = None;
+            // A walking actor posed on a marker its walk has no way into (a
+            // horse at its cart: its graph has no chair events) stands
+            // first: posed, it is told nothing more, and would walk on at a
+            // speed of 0 (issue #346).
+            if self.moving
+                && pose.is_some_and(|(k, ..)| k != MarkerUse::Stand)
+                && !self
+                    .pose_events()
+                    .is_some_and(|(enter, _)| self.instance.would_take(p, enter))
+                && let Some(stop) = self.vars.move_stop
+            {
+                self.instance.send(stop);
+            }
             if let Some((enter, _)) = self.pose_events() {
                 // Already on the marker: into the pose at once.
                 let instant = (first || moved.length() < INSTANT_REACH)
@@ -970,6 +994,19 @@ impl Animator {
                 _ => {}
             }
         }
+        // `SneakStart` each update: a state machine entered since (it
+        // starts moving) starts standing, and a graph already sneaking
+        // takes it no further.
+        let (sneaking, told) = self.sneaking;
+        if sneaking != told {
+            self.set_variable("iIsInSneak", f32::from(u8::from(sneaking)));
+        }
+        if sneaking && !posed {
+            self.instance.send_named(p, "SneakStart");
+        } else if !sneaking && told {
+            self.instance.send_named(p, "SneakStop");
+        }
+        self.sneaking.1 = sneaking;
         self.instance.update(p, dt);
         if let Some(e) = self.attack_sent.take() {
             self.attack_taken = Some(self.instance.taken().contains(&e));
@@ -1280,6 +1317,8 @@ impl Animator {
         fresh.set_named(p, BODY_WEIGHT_VARIABLE, self.body_weight * 0.5);
         fresh.update(p, 0.0);
         self.instance = fresh;
+        // The fresh graph has not heard of the sneak.
+        self.sneaking.1 = false;
         self.set_weapon_speeds();
         self.pace = None;
         self.pace_still = 0.0;

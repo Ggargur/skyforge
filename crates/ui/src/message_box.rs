@@ -6,6 +6,14 @@
 //! `setButtons(label, …)`), and the movie answers with
 //! `GameDelegate.call("buttonPress", [index])` when a button is clicked or
 //! chosen with the keyboard.
+//!
+//! # Sources
+//!
+//! `interface/messagebox.swf` of the game's data: the names from
+//! SkyUI's open-source AS2, the SKSE Scaleform docs and the running
+//! movie. Its compiled ActionScript was read and compared with this
+//! module (docs/clean-room.md, "The interface movies"); nothing of the
+//! movie's code is here.
 
 use std::collections::VecDeque;
 

@@ -18,6 +18,14 @@
 //! And what the movie answers through `GameDelegate.call`:
 //! `TopicClicked(index)` for a clicked topic, `CloseMenu` once it has
 //! faded out, `SkipText` for a click while the speaker talks.
+//!
+//! # Sources
+//!
+//! `interface/dialoguemenu.swf` of the game's data: the names as the
+//! running movie shows them through the bridge. Its compiled
+//! ActionScript was read and compared with this module
+//! (docs/clean-room.md, "The interface movies"); nothing of the movie's
+//! code is here.
 
 use crate::menu::{Menu, UiCall, UiKey, UiMouse, Value};
 

@@ -84,3 +84,25 @@ fn a_marker_is_discovered_once_and_stays_so_after_a_load() {
     assert!(!fresh.discover_map_marker(gid(TOWN), 1));
     assert_eq!(discovered(&fresh), 1);
 }
+
+#[test]
+fn scripts_turn_fast_travel_off_ask_for_it_and_a_load_remembers_the_switch() {
+    let mut rt = booted();
+    let game = |rt: &mut Runtime, f: &str, args| common::call_static(rt, "Game", f, args);
+    let enabled = |rt: &mut Runtime| game(rt, "IsFastTravelEnabled", vec![]);
+    assert!(matches!(enabled(&mut rt), Value::Bool(true)));
+    game(&mut rt, "EnableFastTravel", vec![Value::Bool(false)]);
+    assert!(matches!(enabled(&mut rt), Value::Bool(false)));
+    assert!(!rt.fast_travel_enabled());
+
+    let snap = rt.snapshot();
+    let mut fresh = booted();
+    assert!(fresh.fast_travel_enabled());
+    fresh.restore(&snap);
+    assert!(!fresh.fast_travel_enabled());
+
+    assert_eq!(rt.take_fast_travel(), None);
+    game(&mut rt, "FastTravel", vec![Value::Object(marker(CITY))]);
+    assert_eq!(rt.take_fast_travel(), Some(gid(CITY)));
+    assert_eq!(rt.take_fast_travel(), None);
+}

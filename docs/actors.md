@@ -106,6 +106,13 @@ earlier pose plays the rest clip.
   for the marker and the furniture's keywords (see
   [AI](ai.md#furniture)). The enter, loop and exit clips chain through the
   graph's own triggers.
+- A walking actor that gets to a marker whose enter event its graph cannot
+  take from the walk is sent `moveStop` and stands on it: a seated or lying
+  actor is told nothing more, so its walk would go on at a speed of 0. The
+  carriage horse's cart is such a marker: its package sits it there, and the
+  horse's graph has no chair events (issue #346). What the game plays on
+  that marker is TODO(unverified); here the horse stands in its graph's
+  standing idles.
 - An actor that is already on its marker (it was placed there, or the
   marker is taken on its first frame) is sent the marker's `...EnterInstant`
   event. It is seated at once, without the enter clip. The vanilla human
@@ -342,14 +349,24 @@ where the camera faces. The rest comes from what the player does:
 
 | The player | The graph is told |
 |---|---|
-| Sneaks / stops | `iIsInSneak` and `SneakStart` / `SneakStop` |
-| Sprints while moving | `SprintStart` / `SprintStop` |
+| Sneaks / stops | `iIsInSneak` and `SneakStart` (every frame while it sneaks, but not during a block) / `SneakStop` |
+| Sprints while moving | `SprintStart` (the same) / `SprintStop` |
 | Draws (H, or an attack) / puts away | `iRightHandType`, `iLeftHandType`, `bEquipOK`, `WeapEquip` / `Unequip` |
 | Jumps standing / moving | `JumpStandingStart` / `JumpDirectionalStart`; landing `JumpLand` / `JumpLandDirectional`; off a ledge `JumpFall` |
 | Attacks | `attackStart`, the left and dual events; a power attack while moving goes the way it moves (`attackPowerStartForward`, `...Backward`, `...Left`, `...Right`, `attackPowerStart_Sprint`) |
 | Blocks, bashes | `iWantBlock` with `blockStart` / `blockStop`; `bashStart` |
 | Draws and looses a bow | `bowAttackStart` (`crossbowAttackStart`), `attackRelease` |
 | Casts and lets go | `bWantCastRight` with `BeginCastRight`, then `MRh_SpellRelease_Event` (left: `...Left`, `MLh_...`) |
+
+`SneakStart` and `SprintStart` are repeated because the locomotion state
+machine that `moveStart` enters starts upright and running, as does the one
+a draw or a landing returns to; a graph already sneaking or sprinting takes
+neither event. A block is the exception: in first person it takes
+`SneakStart` and gives up its pose for the sneaking idle, so the events wait
+until the block ends. The graph of an NPC in the AI's sneaking stance is told the
+same `iIsInSneak`, `SneakStart` and `SneakStop`; nothing puts a person in
+that stance yet (there is no `StartSneaking`, and the stance follows only
+actors whose race has a sneaking movement type).
 
 The hand types are the graph's own numbering (1 dagger, 2 sword, 9 a
 spell, 10 a shield, 12 a crossbow), which differs from the `WEAP`
