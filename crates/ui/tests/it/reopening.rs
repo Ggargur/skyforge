@@ -7,9 +7,9 @@ use std::time::Duration;
 
 use sky_ui::{
     BookEvent, EquipMark, FavoriteEntry, HudState, ItemCard, ItemKind, ItemMenuEvent, ItemMenuKind,
-    MagicCard, MagicEntry, MagicSection, MenuItem, PlayerInfo, StatsEvent, StatsPlayer,
-    StatsSkill, TrainingEvent, TrainingInfo, TweenEvent, TweenInfo, TweenSection, UiAssets, UiKey,
-    UiLayer, UiMouse, UiOptions, Value,
+    MagicCard, MagicEntry, MagicSection, MenuItem, PlayerInfo, StatsEvent, StatsPlayer, StatsSkill,
+    TrainingEvent, TrainingInfo, TweenEvent, TweenInfo, TweenSection, UiAssets, UiKey, UiLayer,
+    UiMouse, UiOptions, Value,
 };
 use sky_vfs::Vfs;
 
@@ -49,7 +49,9 @@ fn shown(ui: &mut UiLayer) -> (Value, Value) {
     let m = ui.tween().expect("tween").menu_mut();
     (
         m.get(&format!("{TWEEN}.Selections_mc._currentframe")),
-        m.get(&format!("{TWEEN}.Selections_mc.SkillsText_mc.textField.text")),
+        m.get(&format!(
+            "{TWEEN}.Selections_mc.SkillsText_mc.textField.text"
+        )),
     )
 }
 
@@ -199,7 +201,11 @@ fn the_item_menus_open_and_close_again_and_again() {
             tap(&mut ui, UiKey::Letter('e'));
             frames(&mut ui, 10);
             let used = ui.take_item_events();
-            assert!(!used.is_empty(), "{kind:?} round {round}: E {:?}", ui.item_menu(kind).unwrap().selected());
+            assert!(
+                !used.is_empty(),
+                "{kind:?} round {round}: E {:?}",
+                ui.item_menu(kind).unwrap().selected()
+            );
             // A quantity or a deal may be asked first: Tab leaves that.
             for _ in 0..2 {
                 if ui.open_item_menu().is_some() {
@@ -247,7 +253,11 @@ fn the_skills_training_book_and_level_up_menus_do_too() {
         tap(&mut ui, UiKey::Letter('e'));
         assert_eq!(ui.take_training_events(), [TrainingEvent::Train], "{round}");
         tap(&mut ui, UiKey::Tab);
-        assert_eq!(ui.take_training_events(), [TrainingEvent::Closed], "{round}");
+        assert_eq!(
+            ui.take_training_events(),
+            [TrainingEvent::Closed],
+            "{round}"
+        );
 
         ui.open_book("A page.", false, Some(false)).expect("book");
         frames(&mut ui, 10);

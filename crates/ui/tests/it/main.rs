@@ -11,8 +11,8 @@ mod magic_menu;
 mod modded_menus;
 mod pausing;
 mod progression_menus;
-mod reopening;
 mod real_data;
+mod reopening;
 mod training_menu;
 
 /// The heap cap of mods' menus counts allocations as the game does.
