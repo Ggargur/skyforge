@@ -28,7 +28,7 @@ use sky_game::sink::{RecordingScene, SceneSink};
 use sky_hkx::AnimationContainer;
 use sky_loadorder::GlobalFormId;
 use sky_physics::CollisionWorld;
-use sky_runtime::Runtime;
+use sky_runtime::{PackagePhase, Runtime};
 use sky_vfs::Vfs;
 use sky_world::World;
 
@@ -1332,4 +1332,165 @@ fn bases_name(world: &World<'_>, scene: &sky_world::CellScene, r: GlobalFormId) 
         .iter()
         .find(|a| a.reference == r)
         .map_or_else(String::new, |a| edid(world, a.base))
+}
+
+/// The ride's stages from actors: the cart horses, on their alias packages,
+/// walk into the trigger volumes, whose scripts want them.
+///
+/// Three things stop an unaided ride (issue #288), on the navmesh alone: 20
+/// and 22 are the lead horse's (`MQ101Horse`, moved by its rider), the cart
+/// horses stop short of the trigger of 30 on their third patrol, and short
+/// of the last marker of their fifth. The test sets 20 and 22 by hand,
+/// carries the horses over the second gap and ends the last patrols itself,
+/// whose `On End` fragments set 39 and 41.
+#[test]
+#[ignore = "needs SKYRIM_DATA"]
+fn the_cart_horses_take_mq101_from_stage_15_to_41() {
+    const HORSES: [u32; 2] = [93, 94];
+    /// The stages the cart horses' own triggers set, and the triggers.
+    const HOPS: [(u16, u32); 4] = [(30, 0xC1F83), (32, 0xF7B4D), (37, 0x10_0CD9), (40, 0x72A01)];
+    let Some(data) = data_dir() else { return };
+    let setup =
+        sky_game::setup::load_cell(&data, None, None, "WhiterunBanneredMare").expect("load");
+    let world = Arc::clone(&setup.world);
+    let mut runtime = start_runtime(&world, &setup.vfs);
+    let mq101 = world
+        .ids_with_signature(*b"QUST")
+        .into_iter()
+        .find(|&q| edid(&world, q) == "MQ101")
+        .expect("MQ101");
+    assert!(runtime.start_quest(mq101));
+    // Stage 0's fragment sets 10: let it, before the ride's stage.
+    runtime.run_ops(10_000_000);
+    assert!(runtime.set_stage(mq101, 15));
+    let horses = HORSES.map(|a| runtime.alias_ref(mq101, a).expect("a horse"));
+    let tamriel = world.worldspace_id("Tamriel").expect("Tamriel");
+    let capsule = PhysicsData::read(&world).player();
+    let mut driver = AiDriver::new(AiConfig::default());
+    // The trigger volumes alone: the horses walk on the navmesh.
+    let layers = collision_layers(&world).unwrap_or_default();
+    let mut volumes = CollisionWorld::with_layers(vfs_source(Arc::clone(&setup.vfs)), 2, layers);
+    let mut triggers = Vec::new();
+    for (x, y) in (1..=7).flat_map(|x| (-26..=-17).map(move |y| (x, y))) {
+        let Ok(Some(mut ext)) = world.exterior(tamriel, x, y) else {
+            continue;
+        };
+        for i in ext.scene.instances.iter().filter(|i| i.is_primitive()) {
+            let at = sky_game::adapt::model_matrix(&i.transform);
+            volumes.add_reference(i.reference.0, &i.model, at);
+            runtime.reference_loaded(i.reference);
+            triggers.push(i.reference);
+        }
+        ext.scene.actors.retain(|a| horses.contains(&a.reference));
+        for a in &mut ext.scene.actors {
+            a.flags.initially_disabled = false;
+        }
+        let id = world.exterior_id(tamriel, x, y).expect("cell");
+        driver.add_cell(CellAi::read(&world, id, &ext.scene.actors, capsule));
+    }
+    assert!(volumes.settle(Duration::from_secs(60)));
+    volumes.step();
+
+    let mut done = Vec::new();
+    let mut last: Option<Vec3> = None;
+    // Twenty minutes of play at most.
+    for k in 0..20 * 60 * 30_usize {
+        let player = driver.ai.actor(horses[0]).expect("horse").feet();
+        if k % 30 == 0 {
+            for &horse in &horses {
+                let given = runtime
+                    .alias_packages(horse)
+                    .into_iter()
+                    .filter_map(|g| Some((g.quest, sky_game::ai::load_package(&world, g.package)?)))
+                    .collect();
+                driver.set_alias_packages(horse, given);
+            }
+            for &t in &triggers {
+                volumes.set_collision_enabled(t.0, !runtime.is_disabled(t));
+            }
+        }
+        driver.tick(AiFrame {
+            world: &world,
+            runtime: Some(&mut runtime),
+            collision: None,
+            player,
+            dt: 1.0 / 30.0,
+            time: GameTime::from_days_since_start(0.375 + k as f64 / 30.0 * 20.0 / 86400.0),
+            ground_ready: &|_| true,
+            ways: None,
+        });
+        sky_game::ai::sense_actors(&driver.ai, &mut volumes, |_| false);
+        for e in volumes.take_trigger_events() {
+            let who = Some(GlobalFormId(e.occupant));
+            runtime.send_trigger(GlobalFormId(e.trigger), e.entered, who);
+        }
+        runtime.tick_triggers(1.0 / 30.0);
+        runtime.run_ops(100_000);
+        let now = runtime.quest(mq101).expect("MQ101").stages_done;
+        if now != done {
+            done = now;
+            eprintln!("{:>6.1} s: stages {done:?}", k as f32 / 30.0);
+        }
+        if done.contains(&40) {
+            break;
+        }
+        // Every half minute, what the port does not do yet.
+        if k % 900 == 899 {
+            let at = driver.ai.actor(horses[0]).expect("horse").feet();
+            let before = last.replace(at);
+            let waits = before.is_some_and(|l| l.truncate().distance(at.truncate()) < 8.0);
+            if let Some(stage) = [20u16, 22].into_iter().find(|s| !done.contains(s)) {
+                if waits {
+                    assert!(runtime.set_stage(mq101, stage.into()));
+                    last = None;
+                }
+            } else if k > 4 * 60 * 30
+                && let Some(&(stage, trigger)) = HOPS.iter().find(|h| !done.contains(&h.0))
+            {
+                eprintln!("horses carried to the trigger of {stage}");
+                let to = position(&world, GlobalFormId::new(0, trigger));
+                for h in horses {
+                    driver.ai.teleport(h, to - Vec3::Z * 100.0);
+                }
+            }
+        }
+    }
+    for (i, &h) in horses.iter().enumerate() {
+        let a = driver.ai.actor(h).expect("horse");
+        let package = a.package().map(|p| p.edid.clone());
+        eprintln!(
+            "horse {}: {package:?} at {:.0?} {:?} {:?} {:?}",
+            i + 1,
+            a.feet(),
+            a.activity(),
+            a.package().map(|p| (p.allow, p.procedure.clone())),
+            a.stats
+        );
+    }
+    for &horse in &horses {
+        let package = driver
+            .ai
+            .actor(horse)
+            .and_then(|a| a.package())
+            .map(|p| p.id);
+        runtime.package_event(horse, PackagePhase::End, package.expect("a package"));
+    }
+    runtime.run_ops(1_000_000);
+    let done = runtime.quest(mq101).expect("MQ101").stages_done;
+    for stage in [30u16, 32, 37, 39, 40, 41] {
+        assert!(done.contains(&stage), "stage {stage} missing: {done:?}");
+    }
+}
+
+/// Where a placed reference is.
+fn position(world: &World<'_>, id: GlobalFormId) -> Vec3 {
+    use sky_records::RecordView;
+    world
+        .with_record(id, |_, body| {
+            let r = sky_records::Refr::decode(body, false).ok()?;
+            Some(Vec3::from(r.0.placement?.position))
+        })
+        .and_then(Result::ok)
+        .flatten()
+        .expect("a placed reference")
 }

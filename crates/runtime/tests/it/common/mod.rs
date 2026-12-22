@@ -462,7 +462,7 @@ pub fn light_plugin() -> Vec<u8> {
 
 // --------------------------------------------------------------- scripts
 
-fn nat(ret: &str, params: &[(&str, &str)]) -> Func {
+pub fn nat(ret: &str, params: &[(&str, &str)]) -> Func {
     Func::new(ret).params(params).native()
 }
 

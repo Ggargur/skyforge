@@ -11,11 +11,12 @@ use sky_world::World;
 
 const BASE: u32 = 0x802;
 const PACK: u32 = 0x820;
+const QUEST: u32 = 0xD00;
 const TRIGGER: u32 = 0xA01;
 const HORSE: u32 = 0xA02;
 
 /// A `PACK` with a fragment for each of `flags` (begin, end, change).
-fn package(flags: u8) -> Vec<u8> {
+fn package(flags: u8, quest: u32) -> Vec<u8> {
     let w = |s: &str| [&(s.len() as u16).to_le_bytes(), s.as_bytes()].concat();
     let mut d = vmad(&[("PF_Ride", vec![])]);
     d.extend([2, flags]);
@@ -27,17 +28,20 @@ fn package(flags: u8) -> Vec<u8> {
             d.extend(w(&format!("Fragment_{i}")));
         }
     }
-    [sub(b"EDID", &zstr("Ride")), sub(b"VMAD", &d)].concat()
+    let quest = sub(b"QNAM", &quest.to_le_bytes());
+    [sub(b"EDID", &zstr("Ride")), sub(b"VMAD", &d), quest].concat()
 }
 
 fn world(flags: u8) -> Arc<World<'static>> {
     let mut f = tes4(1, 0, &[], None);
     let base = sub(b"EDID", &zstr("Thing"));
     f.extend(group(*b"STAT", 0, &record(b"STAT", 0, BASE, &base)));
+    let quest = [sub(b"EDID", &zstr("RideQuest")), sub(b"DNAM", &dnam(0))].concat();
+    f.extend(group(*b"QUST", 0, &record(b"QUST", 0, QUEST, &quest)));
     f.extend(group(
         *b"PACK",
         0,
-        &record(b"PACK", 0, PACK, &package(flags)),
+        &record(b"PACK", 0, PACK, &package(flags, QUEST)),
     ));
     let refs = [(TRIGGER, "Volume"), (HORSE, "Horse")]
         .map(|(id, script)| {
@@ -55,7 +59,12 @@ fn world(flags: u8) -> Arc<World<'static>> {
 
 fn runtime(flags: u8) -> Runtime {
     let mut scripts = library();
-    scripts.push(Script::new("Package").extends("Form"));
+    let owner = nat("Quest", &[]);
+    scripts.push(
+        Script::new("Package")
+            .extends("Form")
+            .func("", "GetOwningQuest", owner),
+    );
     let handler = |mut s: Script, names: &[&str], param: &str| {
         for n in names {
             let f = event(&trace(n)).params(&[("a", param)]);
@@ -73,11 +82,23 @@ fn runtime(flags: u8) -> Runtime {
         &["OnPackageStart", "OnPackageEnd", "OnPackageChange"],
         "Form",
     ));
-    scripts.push(handler(
+    // Each fragment traces its name; the end one also starts the quest of
+    // its package, as the fragments of the ride do.
+    let fragments = handler(
         Script::new("PF_Ride").extends("Package"),
-        &["Fragment_0", "Fragment_1", "Fragment_2"],
+        &["Fragment_0", "Fragment_2"],
         "ObjectReference",
-    ));
+    );
+    let end = format!(
+        "{}\nCallMethod GetOwningQuest self ::Quest\nCallMethod Start ::Quest ::Done",
+        trace("Fragment_1")
+    );
+    let end = event(&end).params(&[("a", "ObjectReference")]).locals(&[
+        ("::NoneVar", "None"),
+        ("::Quest", "Quest"),
+        ("::Done", "Bool"),
+    ]);
+    scripts.push(fragments.func("", "Fragment_1", end));
     let mut src = MemorySource::default();
     for s in &scripts {
         src.insert(s.name(), s.build());
@@ -106,16 +127,25 @@ fn traces(rt: &mut Runtime) -> Vec<String> {
 fn a_package_runs_its_fragment_and_then_the_event_at_each_step() {
     let mut rt = runtime(7);
     let (horse, pack) = (gid(HORSE), gid(PACK));
-    let mut step = |phase| {
+    assert!(!rt.quest(gid(QUEST)).is_some_and(|q| q.running));
+    let step = |rt: &mut Runtime, phase| {
         rt.package_event(horse, phase, pack);
-        traces(&mut rt)
+        traces(rt)
     };
-    assert_eq!(step(PackagePhase::Begin), ["Fragment_0", "OnPackageStart"]);
-    assert_eq!(step(PackagePhase::End), ["Fragment_1", "OnPackageEnd"]);
     assert_eq!(
-        step(PackagePhase::Change),
+        step(&mut rt, PackagePhase::Begin),
+        ["Fragment_0", "OnPackageStart"]
+    );
+    assert_eq!(
+        step(&mut rt, PackagePhase::End),
+        ["Fragment_1", "OnPackageEnd"]
+    );
+    assert_eq!(
+        step(&mut rt, PackagePhase::Change),
         ["Fragment_2", "OnPackageChange"]
     );
+
+    assert!(rt.quest(gid(QUEST)).is_some_and(|q| q.running));
 
     // Only the flags set have a fragment, in bit order.
     let mut rt = runtime(2);

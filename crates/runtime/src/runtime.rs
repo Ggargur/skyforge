@@ -8,7 +8,7 @@ use std::time::{Duration, Instant};
 
 use sky_loadorder::GlobalFormId;
 use sky_papyrus::{
-    Handle, ObjRef, ScriptSource, StackId, StackStatus, UpdateStats, Value, Vm, VmLog,
+    Handle, NativeCall, ObjRef, ScriptSource, StackId, StackStatus, UpdateStats, Value, Vm, VmLog,
 };
 use sky_records::quest::{AliasKind, STAGE_SHUT_DOWN};
 use sky_world::World;
@@ -19,6 +19,7 @@ use crate::conditions::LocationLists;
 use crate::error::Result;
 use crate::forms::{EventKind, LeveledAddition};
 use crate::handle::{alias_handle, form_handle};
+use crate::natives::this_form;
 use crate::natives::{self, Shared, lock};
 use crate::quest::{QuestDef, QuestStatus};
 use crate::scripts::{ScriptAttach, merge, own_scripts};
@@ -45,6 +46,21 @@ pub enum PackagePhase {
     Begin = 1,
     End = 2,
     Change = 4,
+}
+
+/// `Package.GetOwningQuest()`: the `PACK` `QNAM`, which the fragments
+/// that set stages ask for.
+pub(crate) fn package_owning_quest(st: &mut State, c: &NativeCall<'_>) -> Result<Value, String> {
+    let id = this_form(c)?;
+    let owner = st.world.with_record(id, |info, body| {
+        use sky_records::RecordView;
+        let owner = sky_records::Pack::decode(body, false).ok()?.owner_quest?;
+        st.world.load_order().resolve(info.plugin, owner.raw()).ok()
+    });
+    Ok(match owner {
+        Some(Ok(Some(quest))) => st.form_value(quest),
+        _ => Value::None,
+    })
 }
 
 /// What [`Runtime::activate`] did.
