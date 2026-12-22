@@ -818,9 +818,15 @@ fn a_cell_takes_from_its_lighting_template_what_its_flags_name() {
     l.inherit(&t);
     assert_eq!((l.ambient, l.directional), (0x11, 0x12));
     assert_eq!(l.ambient_cube, Some([1, 2, 3, 4, 5, 6]));
-    assert_eq!((l.fog_near_color, l.fog_near, l.fog_far), (0x13, 128.0, 2000.0));
+    assert_eq!(
+        (l.fog_near_color, l.fog_near, l.fog_far),
+        (0x13, 128.0, 2000.0)
+    );
     assert_eq!(l.fog_clip_distance, 3000.0);
-    assert_eq!((l.directional_rot_xy, l.directional_fade, l.fog_power), (0, 0.0, 0.0));
+    assert_eq!(
+        (l.directional_rot_xy, l.directional_fade, l.fog_power),
+        (0, 0.0, 0.0)
+    );
     let e = l.extra.unwrap();
     assert_eq!((e.specular, e.fog_far_color, e.fog_max), (0x77, 0x14, 0.0));
     // And the others.
@@ -830,7 +836,10 @@ fn a_cell_takes_from_its_lighting_template_what_its_flags_name() {
     assert_eq!((l.directional_rot_xy, l.directional_rot_z), (180, 5));
     assert_eq!((l.directional_fade, l.fog_power), (1.0, 2.0));
     let e = l.extra.unwrap();
-    assert_eq!((e.fog_max, e.light_fade_begin, e.light_fade_end), (0.5, 10.0, 20.0));
+    assert_eq!(
+        (e.fog_max, e.light_fade_begin, e.light_fade_end),
+        (0.5, 10.0, 20.0)
+    );
     // The short layouts of older templates, and hostile sizes.
     for n in [64, 72, 92] {
         let r = rec(b"LGTM", 1, &[sub(b"DATA", &data[..n])]);

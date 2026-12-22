@@ -7,7 +7,7 @@ use sky_esp::Signature;
 use sky_loadorder::GlobalFormId;
 use sky_records::items::LightData;
 use sky_records::world::Placed;
-use sky_records::{Achr, Cell, LightingTemplate, Ligh, RecordBody, RecordView, Refr, world_model};
+use sky_records::{Achr, Cell, Ligh, LightingTemplate, RecordBody, RecordView, Refr, world_model};
 
 use crate::actors::{ActorInstance, AppearanceError};
 use crate::alternate::ShapeTextures;
