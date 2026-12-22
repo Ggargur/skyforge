@@ -4,10 +4,11 @@
 //! A target in the player's space is pointed at where its reference is now.
 //! One in another space: the door on the way there through the fewest load
 //! doors ([`World::door_ways`]), the nearest when several do; none where no
-//! doors lead. Unless the target ignores locks, no way goes through a
-//! locked door. The movie keeps a quest marker that is off the compass at
-//! its edge. Ways are searched on a worker, once for each pair of spaces
-//! until the player's changes: a lock picked meanwhile is seen after that.
+//! doors lead. Unless the target ignores locks, a way round the locked
+//! doors is taken when there is one, however long, and else the way through
+//! them. The movie keeps a quest marker that is off the compass at its edge.
+//! Ways are searched on a worker, once for each pair of spaces until the
+//! player's changes: a lock picked meanwhile is seen after that.
 //!
 //! The floating marker over a near target (`FloatingQuestMarker_mc` of
 //! `hudmenu.swf`) is not drawn: the movie only shows and hides it by mode,
@@ -21,7 +22,9 @@
 //! `interface/hudmenu.swf`, its compiled ActionScript (docs/clean-room.md,
 //! "The interface movies"): the marker clip's frames for a quest target and
 //! for the door to one, and that the movie holds these at the compass's
-//! ends. xEdit's record definitions for `QSTA`.
+//! ends. xEdit's record definitions for `QSTA`. The Creation Kit wiki,
+//! "Quest Objectives Tab" (read in a web search's extract): without
+//! "Compass Markers Ignore Locks" the path avoids locked doors "if possible".
 
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
@@ -38,6 +41,8 @@ struct Way {
     /// Locked doors the search goes round.
     barred: HashSet<GlobalFormId>,
     found: Vec<DoorWay>,
+    /// The fewest doors, locks or not: taken when there is no way round.
+    through_locks: Vec<DoorWay>,
     search: Option<Receiver<Vec<DoorWay>>>,
 }
 
@@ -47,6 +52,30 @@ pub struct QuestMarkers {
     from: Option<GlobalFormId>,
     /// By the target's space and whether locks are ignored.
     ways: HashMap<(GlobalFormId, bool), Way>,
+}
+
+impl Way {
+    /// Takes what a search found. Whether to search again, round the
+    /// locked doors that every way found goes through.
+    fn take(&mut self, found: Vec<DoorWay>, locked: impl Fn(GlobalFormId) -> bool) -> bool {
+        if self.barred.is_empty() {
+            self.through_locks = found.clone();
+        }
+        let doors = found.iter().flat_map(|w| &w.through).copied();
+        let locked: HashSet<_> = doors.filter(|&d| locked(d)).collect();
+        self.found = found;
+        self.found
+            .retain(|w| !w.through.iter().any(|d| locked.contains(d)));
+        if !self.found.is_empty() {
+            return false;
+        }
+        if locked.is_empty() {
+            self.found = std::mem::take(&mut self.through_locks);
+            return false;
+        }
+        self.barred.extend(locked);
+        true
+    }
 }
 
 fn search(
@@ -85,18 +114,7 @@ impl QuestMarkers {
         });
         if let Some(found) = way.search.as_ref().and_then(|rx| rx.try_recv().ok()) {
             way.search = None;
-            let locked: Vec<_> = found
-                .iter()
-                .flat_map(|w| &w.through)
-                .copied()
-                .filter(|&d| !ignores_locks && rt.lock_level_of(d).is_some())
-                .collect();
-            way.found = found;
-            way.found
-                .retain(|w| !w.through.iter().any(|d| locked.contains(d)));
-            // Every way has a lock: look for one round them.
-            if way.found.is_empty() && !locked.is_empty() {
-                way.barred.extend(locked);
+            if way.take(found, |d| !ignores_locks && rt.lock_level_of(d).is_some()) {
                 way.search = Some(search(world, from, to, way.barred.clone()));
             }
         }
@@ -154,7 +172,22 @@ mod tests {
     use sky_world::testutil::{CELLAR, TOWN, TOWN_INN_DOOR, doors_world};
 
     #[test]
-    fn a_way_through_a_locked_door_is_only_for_targets_that_ignore_locks() {
+    fn a_longer_way_round_a_locked_door_comes_before_the_way_through_it() {
+        let way = |doors: &[u32]| DoorWay {
+            door: GlobalFormId(doors[0].into()),
+            position: [0.0; 3],
+            through: doors.iter().map(|&d| GlobalFormId(d.into())).collect(),
+        };
+        let (short, long) = (way(&[1]), way(&[2, 3]));
+        let mut w = Way::default();
+        assert!(w.take(vec![short.clone()], |d| d == short.door));
+        assert!(w.found.is_empty() && w.barred.contains(&short.door));
+        assert!(!w.take(vec![long.clone()], |d| d == short.door));
+        assert_eq!(w.found, [long]);
+    }
+
+    #[test]
+    fn a_locked_door_is_on_the_way_when_there_is_no_way_round() {
         let world = doors_world().unwrap();
         let source = sky_papyrus::MemorySource::default();
         let log = sky_papyrus::MemoryLog::default();
@@ -169,10 +202,12 @@ mod tests {
             }
             std::thread::yield_now();
         };
-        // The cellar's door in the inn is locked.
-        assert_eq!(settled(false), None);
+        // The cellar's door in the inn is locked, and the only one.
         let inn_door = world.door_ways(id(TOWN), id(CELLAR), &HashSet::new());
         assert_eq!(inn_door[0].door, id(TOWN_INN_DOOR));
-        assert_eq!(settled(true), Some(inn_door[0].position.into()));
+        assert!(rt.lock_level_of(inn_door[0].through[1]).is_some());
+        for ignores_locks in [false, true] {
+            assert_eq!(settled(ignores_locks), Some(inn_door[0].position.into()));
+        }
     }
 }

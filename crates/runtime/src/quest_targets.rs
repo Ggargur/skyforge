@@ -13,6 +13,7 @@
 //! disabled reference has no marker, and what the game shows for a
 //! reference carried by an actor or a container (here nothing).
 
+use sky_conditions::Subjects;
 use sky_loadorder::GlobalFormId;
 
 use crate::Runtime;
@@ -25,7 +26,7 @@ pub const MAX_QUEST_TARGETS: usize = 64;
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct QuestTarget {
     pub reference: GlobalFormId,
-    /// The way to it may go through locked doors.
+    /// The way to it does not try to go round locked doors.
     pub ignores_locks: bool,
 }
 
@@ -58,9 +59,13 @@ impl Runtime {
                 else {
                     continue;
                 };
+                let who = Subjects {
+                    subject: Some(reference),
+                    target: Some(player),
+                };
                 if reference == player
                     || st.is_disabled(reference)
-                    || !st.evaluate(quest, &t.conditions, Some(reference), None)
+                    || !st.evaluate_for(quest, &t.conditions, who, None)
                 {
                     continue;
                 }

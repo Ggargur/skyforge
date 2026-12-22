@@ -85,8 +85,10 @@ target). It points at where the reference is now.
 
 A target in another space: the arrow with a door goes to the load door on
 the way there through the fewest doors, found from the doors' records on a
-worker (`World::door_ways`); no way, no arrow. A way through a locked door
-counts only for a target that "ignores locks". A marker behind the player
+worker (`World::door_ways`); no way, no arrow. Unless the target "ignores
+locks", a way round locked doors is taken when there is one, and else the
+way through them (the Creation Kit wiki: the path avoids them "if
+possible"). A marker behind the player
 stays at the compass's end, which the movie does itself. Nothing is saved.
 
 Unverified: the conditions' subject, that the markers show at any distance,
