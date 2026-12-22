@@ -24,7 +24,12 @@ fn lit(r: &mut Renderer, gpu: &Gpu, lighting: &Lighting, normal: Vec3) -> [u8; 3
         color: [255; 4],
     };
     let mesh = r.upload_mesh(&PackedMesh {
-        vertices: vec![v(-500.0, -500.0), v(500.0, -500.0), v(500.0, 500.0), v(-500.0, 500.0)],
+        vertices: vec![
+            v(-500.0, -500.0),
+            v(500.0, -500.0),
+            v(500.0, 500.0),
+            v(-500.0, 500.0),
+        ],
         indices: Indices::new([0, 1, 2, 0, 2, 3], 4),
         bounds: None,
         transform: Mat4::IDENTITY,

@@ -829,7 +829,9 @@ fn a_cell_takes_from_its_lighting_template_what_its_flags_name() {
         (inherit::DIRECTIONAL_FADE, |l| l.directional_fade = 1.0),
         (inherit::CLIP_DISTANCE, |l| l.fog_clip_distance = 3000.0),
         (inherit::FOG_POWER, |l| l.fog_power = 2.0),
-        (inherit::FOG_MAX, |l| l.extra.as_mut().unwrap().fog_max = 0.5),
+        (inherit::FOG_MAX, |l| {
+            l.extra.as_mut().unwrap().fog_max = 0.5
+        }),
         (inherit::LIGHT_FADE, |l| {
             let e = l.extra.as_mut().unwrap();
             (e.light_fade_begin, e.light_fade_end) = (10.0, 20.0);
