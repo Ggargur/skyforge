@@ -8,6 +8,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use glam::Vec3;
+use sky_ai::furniture::{MarkerUse, Side};
 use sky_esp::Subrecords;
 use sky_game::animation::vfs_projects;
 use sky_game::combat::Swing;
@@ -570,6 +571,120 @@ fn the_player_s_graph_walks_on_after_landing() {
                     println!("{view} {}: FAILED {e}", h.name);
                     failed.push(format!("{view} {}: {e}", h.name));
                 }
+            }
+        }
+    }
+    assert!(failed.is_empty(), "{failed:#?}");
+}
+
+/// Sitting down with the weapon just put away (as the session does it):
+/// fully drawn, still being drawn, put away a moment before, in the air,
+/// sneaking or sprinting. The graph gets onto the chair all the same, and
+/// getting up lets go in the clip's time.
+#[test]
+#[ignore = "needs SKYRIM_DATA"]
+fn the_player_sits_and_gets_up_with_a_weapon_just_put_away() {
+    let Some((p, v)) = male() else { return };
+    let first = vfs_projects(v)(sky_world::actors::FIRST_PERSON_BEHAVIOR)
+        .expect("the first person project");
+    let sit = Some((MarkerUse::Sit, Side::Front, false));
+    let sword = Some(Hands { right: 1, left: 0 });
+    let spell = Some(Hands { right: 9, left: 0 });
+    let fists = Some(Hands { right: 0, left: 0 });
+    #[derive(Debug, Clone, Copy, PartialEq)]
+    enum How {
+        Stand,
+        Air,
+        Sneak,
+        Sprint,
+        // A bow drawn, or a spell held, as the session lets go of it.
+        Bow,
+        Cast,
+    }
+    let mut failed = Vec::new();
+    for first_person in [false, true] {
+        for (drawn, drawing, before, how) in [
+            (None, 0.0, 0.0, How::Stand),
+            (sword, 2.0, 0.0, How::Stand),
+            (sword, 0.1, 0.0, How::Stand),
+            (sword, 0.5, 0.0, How::Stand),
+            (spell, 2.0, 0.0, How::Stand),
+            (spell, 0.3, 0.0, How::Stand),
+            (fists, 2.0, 0.0, How::Stand),
+            (fists, 0.3, 0.0, How::Stand),
+            (sword, 2.0, 0.1, How::Stand),
+            (sword, 2.0, 0.6, How::Stand),
+            (None, 0.0, 0.0, How::Air),
+            (sword, 2.0, 0.0, How::Air),
+            (None, 0.0, 0.0, How::Sneak),
+            (sword, 2.0, 0.0, How::Sneak),
+            (None, 0.0, 0.0, How::Sprint),
+            (Some(Hands { right: 7, left: 7 }), 2.0, 0.0, How::Bow),
+            (spell, 2.0, 0.0, How::Cast),
+        ] {
+            let name = format!("{drawn:?} for {drawing}, away {before}, {how:?}, {first_person}");
+            let mut g = if first_person {
+                PlayerGraph::first_person(Arc::clone(&first))
+            } else {
+                PlayerGraph::new(Arc::clone(&p))
+            };
+            let mut f = PlayerFrame {
+                grounded: true,
+                ..PlayerFrame::default()
+            };
+            go(&mut g, &mut f, 0.0, 1.0);
+            f.drawn = drawn;
+            go(&mut g, &mut f, 0.0, drawing);
+            match how {
+                How::Stand => {}
+                How::Air => {
+                    g.act(PlayerAct::Jump);
+                    f.grounded = false;
+                    go(&mut g, &mut f, 0.0, 0.2);
+                    f.grounded = true;
+                }
+                How::Sneak => {
+                    f.sneaking = true;
+                    go(&mut g, &mut f, 0.0, 1.0);
+                }
+                How::Sprint => {
+                    f.sprinting = true;
+                    go(&mut g, &mut f, 400.0, 1.0);
+                }
+                How::Bow => {
+                    g.act(PlayerAct::BowDraw { crossbow: false });
+                    go(&mut g, &mut f, 0.0, 2.0);
+                    g.act(PlayerAct::BowRelease);
+                }
+                How::Cast => {
+                    let cast = |on| PlayerAct::Cast { right: true, on };
+                    g.act(cast(true));
+                    go(&mut g, &mut f, 0.0, 2.0);
+                    g.act(cast(false));
+                }
+            }
+            if before > 0.0 {
+                f.drawn = None;
+                go(&mut g, &mut f, 0.0, before);
+            }
+            f.drawn = None;
+            f.sneaking = false;
+            f.sprinting = false;
+            f.pose = sit;
+            go(&mut g, &mut f, 0.0, 6.0);
+            let seated = playing(&g);
+            f.pose = None;
+            let mut held = 0.0;
+            loop {
+                g.update(&f, DT);
+                if !g.busy() || held > 30.0 {
+                    break;
+                }
+                held += DT;
+            }
+            println!("{name}: seated {seated:?}, held {held:.2} s");
+            if !any(&seated, "chair") || !(0.3..4.0).contains(&held) {
+                failed.push(name);
             }
         }
     }

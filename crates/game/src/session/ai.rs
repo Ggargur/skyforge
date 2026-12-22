@@ -535,6 +535,10 @@ impl<A: AudioOut> Session<A> {
             self.acts.clear();
             return;
         };
+        if self.furniture.busy() {
+            self.acts
+                .retain(|&a| crate::player_furniture::allowed_on_furniture(a));
+        }
         // The player's turn: its acts, the blows that landed, its death
         // and the law. What came of it is shown below.
         let o = {

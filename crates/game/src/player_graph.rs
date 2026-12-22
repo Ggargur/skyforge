@@ -313,6 +313,7 @@ impl PlayerGraph {
     pub fn new(project: Arc<Project>) -> PlayerGraph {
         let mut animator = Animator::new(project, 0.0);
         animator.set_variable("bSprintOK", 1.0);
+        animator.insist_on_enter();
         PlayerGraph {
             animator,
             stance: Stance::default(),
@@ -436,6 +437,17 @@ impl PlayerGraph {
             self.landing = None;
         }
         self.settle_landing(&now, landed, dt);
+        // Sitting down, until the graph gets onto the furniture: a state
+        // that was drawing, or sneaking, did not hear these the first time.
+        if f.pose.is_some() && self.animator.entering() {
+            if f.drawn.is_none() {
+                self.apply(Cmd::Event("Unequip"));
+            }
+            if !f.sneaking {
+                self.apply(Cmd::Event("SneakStop"));
+            }
+            self.apply(Cmd::Event("SprintStop"));
+        }
         self.animator.update(f.feet, f.yaw, f.speed, f.pose, dt);
         self.refused = self.attack.take().is_some_and(|e| !self.animator.took(e));
         if let Some(l) = &mut self.landing

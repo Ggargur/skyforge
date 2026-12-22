@@ -1295,3 +1295,97 @@ fn a_player_moved_off_its_furniture_stands() {
     play(&mut g, &mut f, 80.0, 0.3);
     assert_eq!(top(g.animator()), WALK);
 }
+
+/// An enter event only the ragdoll's state takes here: the graph does not
+/// hear it from standing, as the human graph does not with a weapon out.
+fn deaf_pose() -> PoseEvents {
+    PoseEvents {
+        enter: "GetUpStart".to_owned(),
+        exit: "IdleFurnitureExit".to_owned(),
+        instant: None,
+    }
+}
+
+#[test]
+fn an_insisting_graph_sends_the_enter_until_a_state_takes_it() {
+    let pose = Some((MarkerUse::Sit, Side::Front, false));
+    let step = |a: &mut Animator, pose| a.update(Vec3::ZERO, 0.0, 0.0, pose, DT);
+    // Never taken: there is nothing to get out of.
+    let mut a = Animator::new(project(), 0.0);
+    a.insist_on_enter();
+    a.set_pose_events(Some(deaf_pose()));
+    for _ in 0..30 {
+        step(&mut a, pose);
+    }
+    assert!(a.entering());
+    step(&mut a, None);
+    assert!(!a.busy() && !a.entering(), "{:?}", a.states());
+    // Taken once the graph gets to a state that hears it.
+    let mut a = Animator::new(project(), 0.0);
+    a.insist_on_enter();
+    a.set_pose_events(Some(deaf_pose()));
+    step(&mut a, pose);
+    assert!(a.send_event("RagdollInstant"));
+    step(&mut a, pose);
+    step(&mut a, pose);
+    assert!(!a.entering(), "{:?}", a.states());
+}
+
+/// What the data file says may be anything: a placement that is not one
+/// does not move the actor.
+#[test]
+fn root_motion_that_is_no_placement_is_left_out() {
+    let pose = Some((MarkerUse::Sit, Side::Front, false));
+    for bad in [f32::NAN, f32::INFINITY, 1e30, 1e6] {
+        let mut p = (*project()).clone();
+        p.set_motion(
+            EXIT as usize,
+            sky_hkx::animdata::Motion {
+                duration: 1.0,
+                translations: vec![(1.0, [0.0, bad, 0.0])],
+                rotations: Vec::new(),
+            },
+        );
+        let mut a = Animator::new(Arc::new(p), 0.0);
+        for _ in 0..90 {
+            a.update(Vec3::ZERO, 0.0, 0.0, pose, DT);
+        }
+        for _ in 0..90 {
+            a.update(Vec3::ZERO, 0.0, 0.0, None, DT);
+            if let Some((at, yaw)) = a.placement() {
+                assert!(
+                    at.length() <= MAX_ROOT_OFFSET && yaw.is_finite(),
+                    "{bad}: {at} {yaw}"
+                );
+            }
+        }
+        if let Some((at, _)) = a.take_landing() {
+            assert!(at.length() <= MAX_ROOT_OFFSET, "{bad}: {at}");
+        }
+    }
+}
+
+/// The Tel Mithryn floats move the root about 2,100 units: an exit clip
+/// that long is followed all the way.
+#[test]
+fn a_long_float_is_followed() {
+    let pose = Some((MarkerUse::Sit, Side::Front, false));
+    let mut p = (*project()).clone();
+    p.set_motion(
+        EXIT as usize,
+        sky_hkx::animdata::Motion {
+            duration: 1.0,
+            translations: vec![(1.0, [0.0, 0.0, 2100.0])],
+            rotations: Vec::new(),
+        },
+    );
+    let mut a = Animator::new(Arc::new(p), 0.0);
+    for _ in 0..90 {
+        a.update(Vec3::ZERO, 0.0, 0.0, pose, DT);
+    }
+    for _ in 0..90 {
+        a.update(Vec3::ZERO, 0.0, 0.0, None, DT);
+    }
+    let (at, _) = a.take_landing().expect("landed");
+    assert!((at.z - 2100.0).abs() < 1.0, "{at}");
+}

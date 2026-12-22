@@ -14,6 +14,11 @@
 //! seated (a woodchopping block's `ResourceFurnitureScript` registers for
 //! the player's `AddToInventory`, which the chopping clip raises).
 //!
+//! Sitting down puts the weapons away, and none comes out until the
+//! player is up ([`allowed_on_furniture`]).
+//! TODO(unverified): the game sheathes before the walk to the furniture;
+//! here the sheathe and the enter are told at once.
+//!
 //! A bed that is someone else's is refused ([`bed_refused`]): the HUD
 //! says `sNoSleepInOwnedBed` and the player does not lie down. No crime
 //! is added; a chair someone owns is sat on freely.
@@ -29,6 +34,7 @@ use sky_loadorder::GlobalFormId;
 use sky_runtime::Runtime;
 
 use crate::animation::Pose;
+use crate::player::Act;
 use crate::player_graph::PlayerGraph;
 
 /// The marker the player is on.
@@ -192,6 +198,26 @@ pub fn bed_refused(rt: &mut Runtime, furniture: GlobalFormId, seat: &PlayerSeat)
     rt.stolen_from(furniture, me).is_some()
 }
 
+/// Whether the player may do `act` while on (or getting off) furniture:
+/// nothing that takes a weapon or a spell out, or crouches. Such an act
+/// would take the graph out of its furniture states.
+pub fn allowed_on_furniture(act: Act) -> bool {
+    !matches!(
+        act,
+        Act::Attack
+            | Act::Power
+            | Act::Left
+            | Act::Dual
+            | Act::DualPower
+            | Act::Block
+            | Act::Draw
+            | Act::Cast
+            | Act::CastLeft
+            | Act::Ready
+            | Act::Sneak
+    )
+}
+
 /// Whether the player gets up: it moves, jumps or activates again.
 /// `settled`: it was already seated when the frame began; the frame that
 /// seats it (a key still held from the walk to the chair) does not get
@@ -258,6 +284,22 @@ mod tests {
             !wants_up(false, true, true, true),
             "the frame that seats it does not get it up"
         );
+    }
+
+    #[test]
+    fn no_weapon_comes_out_on_furniture() {
+        for act in [Act::Ready, Act::Attack, Act::Block, Act::Cast, Act::Sneak] {
+            assert!(!allowed_on_furniture(act), "{act:?}");
+        }
+        for act in [
+            Act::Unblock,
+            Act::Release,
+            Act::View,
+            Act::Forward,
+            Act::Jump,
+        ] {
+            assert!(allowed_on_furniture(act), "{act:?}");
+        }
     }
 
     #[test]
