@@ -69,3 +69,4 @@ pub mod travel;
 pub mod ui;
 pub mod view;
 pub mod water;
+pub mod world_map;

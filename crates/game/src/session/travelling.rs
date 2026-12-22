@@ -11,7 +11,7 @@ use super::{CLEAR, EXTERIOR_CLEAR, Session, TripLog};
 use crate::adapt::EYE_HEIGHT;
 use crate::audio::AudioOut;
 use crate::exterior::ExteriorStream;
-use crate::lod::{LodConfig, LodStream};
+use crate::lod::{LodConfig, LodDistances, LodStream};
 use crate::physics::{Mode, PhysicsSink};
 use crate::saves;
 use crate::sink::{LodVia, SceneSink};
@@ -254,10 +254,18 @@ impl<A: AudioOut> Session<A> {
     pub(super) fn update_lod(&mut self, scene: &mut dyn SceneSink) {
         let (travel, world, vfs) = (&self.travel, &self.world, &self.vfs);
         let lod = &mut self.lod;
-        let here = match travel.current() {
-            SpaceKey::Exterior(ws) if lod.on => Some(ws),
+        // The world map takes the stream over: its worldspace's LOD, from
+        // the ground it looks at, at one level and nothing hidden.
+        let map = self.map.view.as_ref().map(|v| (v.space, v.camera.focus));
+        let here = match (map, travel.current()) {
+            _ if !lod.on => None,
+            (Some((space, _)), _) => Some(space),
+            (None, SpaceKey::Exterior(ws)) => Some(ws),
             _ => None,
         };
+        let normal = LodConfig::default()
+            .distances
+            .covering(self.stream_config.unload_distance);
         if here != lod.space {
             lod.space = here;
             // The same LOD (a child worldspace inheriting its parent's)
@@ -270,9 +278,7 @@ impl<A: AudioOut> Session<A> {
                 }
                 if let Some(s) = source {
                     let cfg = LodConfig {
-                        distances: LodConfig::default()
-                            .distances
-                            .covering(self.stream_config.unload_distance),
+                        distances: normal,
                         ..LodConfig::default()
                     };
                     eprintln!("lod: drawing {}'s distant LOD", s.world);
@@ -291,12 +297,19 @@ impl<A: AudioOut> Session<A> {
         let Some(stream) = lod.stream.as_mut() else {
             return;
         };
+        stream.set_distances(if map.is_some() {
+            LodDistances::MAP
+        } else {
+            normal
+        });
         let hidden = travel
             .exterior()
+            .filter(|_| map.is_none())
             .map(|e| e.lod_hidden_cells())
             .unwrap_or_default();
+        let eye = map.map_or(self.camera.position, |(_, focus)| focus.extend(0.0));
         let before = Instant::now();
-        stream.update(&mut LodVia(&mut *scene), self.camera.position, &hidden);
+        stream.update(&mut LodVia(&mut *scene), eye, &hidden);
         if !stream.settled() {
             lod.since.get_or_insert(before);
         } else if let Some(t) = lod.since {

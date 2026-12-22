@@ -234,6 +234,18 @@ pub const WRLD_NO_LANDSCAPE: u8 = 0x10;
 /// `WRLD` `DATA` flag "No Grass" (UESP): the worldspace grows no grass.
 pub const WRLD_NO_GRASS: u8 = 0x80;
 
+/// `WRLD` `MNAM`: the world map (UESP, "Mod File Format/WRLD"). After the
+/// usable dimensions (not kept): the map's north-west and south-east
+/// cells, the camera's lowest and highest height and its first pitch, in
+/// degrees.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct WorldMapData {
+    pub north_west: [i16; 2],
+    pub south_east: [i16; 2],
+    pub heights: [f32; 2],
+    pub pitch: f32,
+}
+
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct Wrld<'a> {
     pub form_id: u32,
@@ -243,6 +255,8 @@ pub struct Wrld<'a> {
     pub parent: Option<FormRef>,
     /// `PNAM`: which parts are inherited from the parent.
     pub parent_flags: Option<u16>,
+    /// `MNAM`, when it holds the camera's values.
+    pub map_data: Option<WorldMapData>,
     /// `ONAM`: world map offset data: scale, then x, y and z offsets.
     pub map_offset: Option<[f32; 4]>,
     /// `DATA` flags (`WRLD_NO_LANDSCAPE`, ...).
@@ -279,6 +293,23 @@ impl<'a> RecordView<'a> for Wrld<'a> {
                 b"ZNAM" => v.music = Some(parse(d, |c| c.form())?),
                 b"PNAM" => v.parent_flags = Some(parse(d, |c| c.u16())?),
                 b"DATA" => v.flags = Some(parse(d, |c| c.u8())?),
+                // Shorter ones carry no camera; the map then has none.
+                b"MNAM" if d.len() >= 28 => {
+                    v.map_data = Some(parse(d, |c| {
+                        c.u32()?;
+                        c.u32()?;
+                        let mut cells = [0i16; 4];
+                        for v in &mut cells {
+                            *v = c.u16()? as i16;
+                        }
+                        Ok(WorldMapData {
+                            north_west: [cells[0], cells[1]],
+                            south_east: [cells[2], cells[3]],
+                            heights: [c.f32()?, c.f32()?],
+                            pitch: c.f32()?,
+                        })
+                    })?)
+                }
                 b"ONAM" => {
                     v.map_offset = Some(parse(d, |c| Ok([c.f32()?, c.f32()?, c.f32()?, c.f32()?]))?)
                 }
