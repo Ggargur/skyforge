@@ -126,6 +126,10 @@ fn a_bandit_in_a_cleared_dungeon_respawns_after_the_reset() {
     }
     // A body the physics moved.
     rt.set_reference_placement(bandits[0], [1.0, 2.0, 3.0], [0.0; 3]);
+    // One a script had restrained.
+    rt.edit_controls(|c| {
+        c.restrained.insert(bandits[0]);
+    });
     rt.cell_hidden(cell, &refs);
     assert!(world.leveling().cells()[&cell].cleared, "cleared");
 
@@ -141,6 +145,8 @@ fn a_bandit_in_a_cleared_dungeon_respawns_after_the_reset() {
         assert_eq!(rt.placement(b).unwrap().position, at, "where it was placed");
         assert!(rt.actor_value(b, "health").unwrap() > 0.0);
     }
+    let restrained = rt.snapshot().controls.restrained;
+    assert!(restrained.is_empty(), "back without its restraint");
     eprintln!("{} bandits respawned in Embershard Mine", bandits.len());
 }
 

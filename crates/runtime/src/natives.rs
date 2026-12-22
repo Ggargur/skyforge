@@ -994,13 +994,15 @@ fn function(class: &str, name: &str) -> Option<Native> {
         _ => {
             return crate::anim_events::function(class, name)
                 .or_else(|| crate::natives_world::function(class, name))
-                .or_else(|| crate::markers::native(class, name));
+                .or_else(|| crate::markers::native(class, name))
+                .or_else(|| crate::player_controls::function(class, name));
         }
     })
 }
 
 pub(crate) fn register(vm: &mut Vm, shared: &Shared) {
-    for &(class, name) in IMPLEMENTED {
+    let controls = crate::player_controls::NATIVES.iter();
+    for &(class, name) in IMPLEMENTED.iter().chain(controls) {
         if let Some(f) = function(class, name) {
             bind(vm, shared, class, name, f);
         }

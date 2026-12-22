@@ -42,11 +42,44 @@
 //! evaluated with de Boor's algorithm at `u = (t - blockStart) /
 //! frameDuration`. Rotations are blended componentwise and normalised.
 //!
-//! Sources: the layout descriptions in the open HKX tooling write-ups
-//! listed in the crate docs; checked against the vanilla files (every
-//! `blockOffsets` entry of an animation without float tracks starts where
-//! the previous block's data ends, up to the 16-byte alignment; see the
-//! real-data test).
+//! # Where the description comes from
+//!
+//! TODO(unverified): no public page can be named that this description
+//! rests on and whose author says how they learned it, so it cannot be
+//! told whether it comes from documentation or, in the end, from Havok's
+//! or the game's programs (`docs/clean-room.md` asks for the former).
+//! It was credited to notes of HavokLib / HavokMax and a forum, with no
+//! page and no record of what was read. What was looked at since (#348):
+//! the README and commit messages of HavokLib and HavokMax
+//! (github.com/PredatorCZ) and the comments of HavokLib's decompressor say
+//! nothing of how the format was learned (its one reference, The NURBS
+//! Book, is for evaluating B-splines); the forum threads were not read.
+//!
+//! So only the vanilla files speak for it. `tests/it/spline_real.rs` reads
+//! all 6126 spline animations (6505 blocks) and finds:
+//!
+//! * the header is `maskAndQuantizationSize` = four bytes per transform
+//!   track and one per float track, up to a multiple of 4;
+//! * `blockDuration`, `numBlocks` and `duration` follow from the frames as
+//!   above, and every block's transform data, read this way, ends exactly
+//!   where `floatBlockOffsets` points (float tracks or not);
+//! * every spline's knots begin with `p + 1` zeros and end with `p + 1`
+//!   times its block's last frame, with no more control points than frames;
+//! * two blocks give the same pose for their shared frame (rotations within
+//!   0.0005 of `1 - |dot|`, translations within 0.2 %), each from its own
+//!   control points and ranges, and 99.8 % of neighbouring rotation control
+//!   points lie within `|dot| > 0.9` of each other.
+//!
+//! Not confirmed, TODO(unverified):
+//!
+//! * the files hold only 16-bit translations and scales, `THREECOMP40`
+//!   rotations and degrees 1 and 3: nothing checks 8-bit values or the
+//!   other rotation formats ([`crate::quant`]);
+//! * the evaluation between the ends of a block (de Boor, rotations blended
+//!   componentwise) is the textbook's for a clamped B-spline, not shown to
+//!   be Havok's: the files hold control points, not the poses between;
+//! * the defaults of a component that is neither static nor spline;
+//! * the float track data, which is not read.
 
 use crate::error::{HkxError, Result};
 use crate::quant::{self, RotationFormat};

@@ -63,12 +63,18 @@
 //! | `hkbStateMachineEventPropertyArray` | `events` 16 (16 bytes: id 0, payload 8) |
 //!
 //! Member lists are those of HKX2Library (see the crate docs);
-//! offsets follow from the base classes and alignment and were
-//! checked on the vanilla behaviors (every pointer member lands on a fixup
-//! to an object of the expected class, every string on a name). The two
-//! `selfTransitionMode` offsets are HKX2Library's, and every vanilla byte
-//! there is a value of its enum ([`machine_self_transition`],
-//! [`effect_self_transition`]).
+//! offsets follow from the base classes and alignment and are checked on
+//! the vanilla behavior, project and character files by the ignored test
+//! `layout_tests`: every pointer member above that is read lands, where it
+//! is not null, on a fixup to an object of the expected class, every
+//! string on text, each of them somewhere in the files, and the plain
+//! numbers hold the values the test lists (enum bytes within their enum,
+//! event and state ids that exist, the least and greatest float). Some
+//! numbers are the same everywhere, so their values say little of their
+//! offsets: `bitIndex` is always -1, `enableScalarDamping` and the `enable`
+//! of a state always 1, `scale` always 1.0; `selectedGeneratorIndex` always
+//! 0, and `source`, `target` and `gain` of `BSInterpValueModifier` always
+//! 0.0. TODO(unverified): those four offsets rest on HKX2Library alone.
 
 use std::collections::HashMap;
 
@@ -365,7 +371,14 @@ pub enum NodeKind {
 }
 
 /// How an `hkbEvaluateExpressionModifier` expression sends its event
-/// (`hkbExpressionData::eventMode`).
+/// (`hkbExpressionData::eventMode`). Names and values: the enum
+/// `ExpressionEventMode` of HKX2Library (`HKX2/Autogen/Enums`):
+/// `SEND_ONCE` 0, `SEND_ON_TRUE` 1, `SEND_ON_FALSE_TO_TRUE` 2,
+/// `SEND_EVERY_FRAME_ONCE_TRUE` 3 (each with the prefix `EVENT_MODE_`).
+/// The vanilla expressions hold these four and nothing else
+/// (`layout_tests`). It gives names only: what each variant is said to do
+/// below is read from its name. TODO(unverified). The runtime runs none of
+/// these events yet.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum EventMode {
     /// The first time the expression holds.
