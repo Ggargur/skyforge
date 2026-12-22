@@ -493,6 +493,28 @@ fn faded_color(c: wgpu::Color, level: f32) -> wgpu::Color {
     }
 }
 
+/// Clears `target` to black.
+fn black_out(gpu: &Gpu, target: &wgpu::TextureView) {
+    let mut enc = gpu.device.create_command_encoder(&Default::default());
+    enc.begin_render_pass(&wgpu::RenderPassDescriptor {
+        label: Some("black"),
+        color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+            view: target,
+            depth_slice: None,
+            resolve_target: None,
+            ops: wgpu::Operations {
+                load: wgpu::LoadOp::Clear(sky_game::session::CLEAR),
+                store: wgpu::StoreOp::Store,
+            },
+        })],
+        depth_stencil_attachment: None,
+        timestamp_writes: None,
+        occlusion_query_set: None,
+        multiview_mask: None,
+    });
+    gpu.queue.submit([enc.finish()]);
+}
+
 /// The original clears to the far fog colour; black without fog.
 fn clear_color(l: &Lighting, space: ShadingSpace) -> wgpu::Color {
     match &l.fog {
@@ -1175,6 +1197,10 @@ impl App {
                 faded_color(view.clear, fade)
             },
         );
+        if fade >= 1.0 && !view.map_view {
+            // Terrain and water are drawn whatever the plan: cover them.
+            black_out(&gfx.gpu, &texture);
+        }
         if !self.vsync {
             // Timing run: wait for the GPU, so the time covers recording
             // the frame and drawing it.

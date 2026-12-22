@@ -361,6 +361,8 @@ pub(crate) struct State {
     pub(crate) crafting: crate::crafting::CraftingData,
     /// The books the player has read (`books.rs`).
     pub(crate) books: crate::books::BooksData,
+    /// What scripts took from the player (`player_controls.rs`).
+    pub(crate) controls: crate::player_controls::ControlsState,
     /// The player's favourites and hotkeys (`favorites.rs`).
     pub(crate) favorites: crate::favorites::FavoritesData,
     /// Map markers whose flags play or scripts changed (`markers.rs`).
@@ -458,6 +460,7 @@ impl State {
             speech: Default::default(),
             crafting: Default::default(),
             books: Default::default(),
+            controls: Default::default(),
             favorites: Default::default(),
             markers: Default::default(),
             progression: Default::default(),

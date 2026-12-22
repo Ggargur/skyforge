@@ -247,6 +247,9 @@ impl<A: AudioOut> Session<A> {
                         .map()
                         .event(GAMEPLAY, Device::Mouse, code, &Default::default());
                 if matches!(bound.and_then(Event::named), Some(Event::Zoom { .. })) {
+                    if !self.player_controls().cam_switch {
+                        return;
+                    }
                     let was = self.view.third_person;
                     let toward = bound == Some("Zoom In");
                     let notches = if toward { 1.0 } else { -1.0 } * notches.abs();
@@ -275,7 +278,7 @@ impl<A: AudioOut> Session<A> {
                     .and_then(|u| u.map())
                 {
                     map.turn(dx, dy);
-                } else if !self.menu_open() {
+                } else if !self.menu_open() && self.player_controls().looking {
                     let (dx, dy, rate) = self.controls.turn(dx, dy);
                     self.camera.rotate(dx, dy, rate);
                 }
@@ -379,6 +382,9 @@ impl<A: AudioOut> Session<A> {
 
     /// What a key's one-shot action asks for.
     fn action(&mut self, action: KeyAction) {
+        if self.stopped(action) {
+            return;
+        }
         match action {
             KeyAction::None => {}
             KeyAction::Jump => self.jump = true,
@@ -464,9 +470,13 @@ impl<A: AudioOut> Session<A> {
                 .travel
                 .exterior()
                 .is_none_or(|e| e.ready_around(feet, 0));
-        let jump = std::mem::take(&mut self.jump);
+        let mut jump = std::mem::take(&mut self.jump);
         let mut held = self.input;
         held.forward |= self.auto_move;
+        if !self.player_controls().movement {
+            held = MoveInput::default();
+            jump = false;
+        }
         let mut input = move_input(&held, self.camera.yaw, jump);
         // Run is the other gait while held.
         if self.walk_toggle != self.binds.holds(Event::Run) && !self.input.fast {

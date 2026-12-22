@@ -378,6 +378,9 @@ fn temporary_references_are_left_out_of_saves_and_deleted_ones_go() {
     assert!(a.is_temporary(summon));
     a.set_actor_value(summon, "Health", 40.0);
     a.add_item(summon, gid(LEVER_BASE), 2);
+    a.edit_controls(|c| {
+        c.restrained.insert(summon);
+    });
     let kept = a
         .place_at(gid(MARKER_BASE), gid(MARKER), 1)
         .expect("placed");
@@ -386,6 +389,7 @@ fn temporary_references_are_left_out_of_saves_and_deleted_ones_go() {
     assert!(snap.refs.iter().all(|r| r.id != summon));
     assert!(snap.actor_values.iter().all(|v| v.id != summon));
     assert!(snap.inventories.iter().all(|i| i.holder != summon));
+    assert!(snap.controls.restrained.is_empty());
     // Its id is counted: a later game never gives it again.
     assert!(snap.created_refs >= summon.local_id());
     let (b, _) = runtime();
@@ -398,8 +402,14 @@ fn temporary_references_are_left_out_of_saves_and_deleted_ones_go() {
     assert!(a.base_of(summon).is_none());
     assert!(!a.is_temporary(summon));
     assert_eq!(a.snapshot(), snap);
+    a.edit_controls(|c| {
+        assert!(c.restrained.is_empty());
+        c.restrained.insert(kept);
+    });
     assert!(a.delete_reference(kept));
-    assert!(a.snapshot().refs.iter().all(|r| r.id != kept));
+    let after = a.snapshot();
+    assert!(after.refs.iter().all(|r| r.id != kept));
+    assert!(after.controls.restrained.is_empty());
     // Records and the player stay.
     assert!(!a.delete_reference(gid(LEVER)));
     let player = a.player();

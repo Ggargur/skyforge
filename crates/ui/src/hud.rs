@@ -27,6 +27,9 @@
 //!   shows in, read from the movie: in `InventoryMode` only the
 //!   notifications (`MessagesBlock`) and quest updates show, in
 //!   `DialogueMode` those and the compass (seen in the running movie).
+//!   The game also asks for `CartMode` (`Game.SetHudCartMode`) and
+//!   `MovementDisabled` (the movement controls taken), both mode names the
+//!   movie has.
 //!
 //! # Sources
 //!
@@ -89,6 +92,9 @@ pub struct HudState {
     pub crosshair: Option<CrosshairTarget>,
     /// The compass's markers, later ones drawn over earlier.
     pub markers: Vec<CompassMarker>,
+    /// The movie's mode the game wants (`ShowElements`): `CartMode`,
+    /// `MovementDisabled`, or none.
+    pub mode: Option<&'static str>,
 }
 
 impl Default for HudState {
@@ -100,6 +106,7 @@ impl Default for HudState {
             heading: 0.0,
             crosshair: None,
             markers: Vec::new(),
+            mode: None,
         }
     }
 }

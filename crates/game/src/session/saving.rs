@@ -54,6 +54,9 @@ impl<A: AudioOut> Session<A> {
         if self.turn.is_dead() {
             return self.refuse_save(what, "the player is dead");
         }
+        if !self.player_controls().saving {
+            return self.refuse_save(what, "saving is turned off for now");
+        }
         let check = self.saves.flow.check_save();
         if let saves::SaveCheck::Refuse(why) = check {
             return self.refuse_save(what, why);
