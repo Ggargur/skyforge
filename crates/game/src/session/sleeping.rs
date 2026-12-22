@@ -1,6 +1,6 @@
 //! Sleeping and waiting ([`crate::sleep_wait`] has the rules), and the one
 //! function that lets game time pass at once ([`Session::pass_time`],
-//! also a sentence served; fast travel will call it).
+//! also a sentence served and fast travel).
 //!
 //! Time passes hour by hour. Each hour moves the game clock (the sky's
 //! too) and tells the runtime at once, so `GameHour`, `GameDaysPassed`,
@@ -133,7 +133,7 @@ impl<A: AudioOut> Session<A> {
     }
 
     /// What refuses sleeping and waiting right now.
-    fn dangers(&mut self) -> Dangers {
+    pub(super) fn dangers(&mut self) -> Dangers {
         let in_air = self.rig.mode() == Mode::Walk
             && !self.furniture.busy()
             && !self.rig.player().grounded();

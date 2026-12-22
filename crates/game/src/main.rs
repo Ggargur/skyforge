@@ -433,6 +433,11 @@ struct Args {
     /// gives picks): its form id in hex, as `--talk-to` (for smoke runs).
     #[arg(long, value_parser = parse_hex)]
     lockpick: Option<u32>,
+    /// Fast travel to this map marker once the scripts are up and the
+    /// player stands, discovering it first: its form id in hex, as
+    /// `--talk-to` (for smoke runs).
+    #[arg(long, value_parser = parse_hex)]
+    fast_travel: Option<u32>,
     /// Use this workbench (a forge, grindstone, workbench, alchemy lab
     /// or arcane enchanter reference) once the scripts and menus are up:
     /// its form id in hex, as `--talk-to` (for smoke runs and
@@ -1627,6 +1632,7 @@ fn main() -> Result<()> {
         craft: args.craft.map(form_id),
         read: args.read.map(form_id),
         sit: args.sit.map(form_id),
+        fast_travel: args.fast_travel.map(form_id),
     };
     let game = match vfs {
         Some(vfs) => Game::Meshes(MeshView {

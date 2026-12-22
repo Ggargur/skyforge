@@ -385,6 +385,7 @@ fn full_save() -> SaveGame {
     // `MARK`
     rt.markers = sky_runtime::markers::MarkerSnapshot {
         entries: vec![(f(37), 3), (f(38), 1)],
+        travel_off: true,
     };
     // `BOOK`
     rt.books = sky_runtime::books::BooksSnapshot {
@@ -515,8 +516,9 @@ fn the_full_save_reads_back_whole() {
 /// `AIPR` version 2 appended the entry side (3 bytes in this save),
 /// `CRIM` the days served and the sentence's gear (16 bytes, appended
 /// without a version bump), `FLYR` the flights (51), `FAVS` the
-/// favourites (17), `MARK` the map markers (17).
-const GOLDEN: (usize, u64, usize, u64) = (76, 0x8df3_55d0_7578_60a8, 1270, 0x3984_55b9_8b09_6b33);
+/// favourites (17), `MARK` the map markers (17) and then the byte of fast
+/// travel turned off (1).
+const GOLDEN: (usize, u64, usize, u64) = (76, 0x8df3_55d0_7578_60a8, 1271, 0x55bd_08d8_ee59_11db);
 
 // --------------------------------------------------- the table itself
 

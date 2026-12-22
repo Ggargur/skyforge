@@ -401,6 +401,7 @@ impl<A: AudioOut> Session<A> {
         }
         // Nothing asked of the game left behind carries over.
         self.acts.clear();
+        self.journey = None;
         self.auto_move = false;
         self.pause_asked = None;
         // The new runtime is told the sky's place again.

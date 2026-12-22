@@ -33,6 +33,7 @@ mod ai;
 mod audio;
 mod books;
 mod crafting;
+mod fast_travel;
 mod furniture;
 mod input;
 mod items;
@@ -565,6 +566,12 @@ pub struct Session<A: AudioOut> {
     /// The sleep and wait menu's question or the hours passing
     /// ([`sleeping`]).
     rest: Option<sleeping::Rest>,
+    /// The hours of the fast travel under way.
+    journey: Option<f64>,
+    /// Fast travels ended in this run, and the last one's hours.
+    journeys: (u32, f64),
+    /// `--fast-travel`: the marker to go to once the player stands.
+    travel_flag: Option<GlobalFormId>,
     /// A bed or bedroll the player activated (furniture whose marker
     /// sleeps), until its marker is looked at.
     bed_activation: Option<GlobalFormId>,
@@ -926,6 +933,9 @@ impl<A: AudioOut> Session<A> {
             favorites_request: false,
             wait_request: false,
             rest: None,
+            journey: None,
+            journeys: (0, 0.0),
+            travel_flag: None,
             bed_activation: None,
             rest_date: None,
             hotkey_requests: Vec::new(),
@@ -1145,6 +1155,7 @@ impl<A: AudioOut> Session<A> {
         }
         self.update_audio(dt, world_dt);
         self.go(scene);
+        self.scripted_travel(scene);
         self.poll_saves(scene);
         if self.tick_times.len() == TICK_TIMES {
             self.tick_times.pop_front();

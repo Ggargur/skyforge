@@ -36,6 +36,7 @@ impl<A: AudioOut> Session<A> {
     /// moves the camera).
     pub(super) fn arrive(&mut self, a: Arrival) {
         let autosave = self.saves.flow.arrived();
+        let journey = self.journey.take();
         self.forget_furniture();
         // A swing under way does not reach through the door.
         if let Some(ai) = self.ai.as_mut() {
@@ -57,6 +58,9 @@ impl<A: AudioOut> Session<A> {
         if !a.switched {
             eprintln!("door: moved within {:?}", a.space);
             self.trip = None;
+            if let Some(hours) = journey {
+                self.arrived_from(hours, autosave);
+            }
             return;
         }
         self.leave_sky();
@@ -85,7 +89,19 @@ impl<A: AudioOut> Session<A> {
         if let Some(t) = &mut self.trip {
             t.swapped = Some((Instant::now(), a.prefetched));
         }
-        if autosave && self.saves.autosave {
+        match journey {
+            Some(hours) => self.arrived_from(hours, autosave),
+            None => self.autosave(autosave),
+        }
+    }
+
+    fn arrived_from(&mut self, hours: f64, autosave: bool) {
+        self.end_journey(hours);
+        self.autosave(autosave);
+    }
+
+    fn autosave(&mut self, wanted: bool) {
+        if wanted && self.saves.autosave {
             let path = saves::autosave_path(&self.saves.dir);
             self.save(path, "autosave");
         }
@@ -183,6 +199,10 @@ impl<A: AudioOut> Session<A> {
             .collect();
         if let Some(a) = arrival {
             self.arrive(a);
+        }
+        // A trip given up takes no time.
+        if !self.travel.is_waiting() {
+            self.journey = None;
         }
         // A worldspace behind a nearby door gets its sky read too.
         for ws in staged {

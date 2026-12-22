@@ -30,6 +30,7 @@ mod doors_real;
 mod drawn_levels;
 mod exteriors;
 mod faces_real;
+mod fast_travel;
 mod favorites;
 mod first_person_real;
 mod flight_real;
