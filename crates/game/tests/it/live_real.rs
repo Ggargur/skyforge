@@ -806,11 +806,7 @@ fn walking_weight<S>(town: &Town<S>, who: GlobalFormId) -> f32 {
     };
     anim.clips()
         .iter()
-        .filter(|c| {
-            anim.project()
-                .animation_path(c.animation)
-                .is_some_and(gait)
-        })
+        .filter(|c| anim.project().animation_path(c.animation).is_some_and(gait))
         .map(|c| c.weight)
         .sum()
 }
