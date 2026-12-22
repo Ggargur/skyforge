@@ -177,4 +177,7 @@ fn an_actor_in_a_trigger_is_counted_and_a_save_keeps_it_inside() {
     loaded.send_trigger(trigger, false, horse);
     assert_eq!(traces(&mut loaded), ["OnTriggerLeave"]);
     assert!(loaded.snapshot().triggers.inside.is_empty());
+    // One never told it entered has nothing to leave.
+    assert_eq!(loaded.send_trigger(trigger, false, horse), 0);
+    assert!(traces(&mut loaded).is_empty());
 }

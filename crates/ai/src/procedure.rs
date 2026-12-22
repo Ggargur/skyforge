@@ -79,6 +79,11 @@ pub const SANDBOX_USE: (f32, f32) = (20.0, 60.0);
 pub const MIN_RADIUS: f32 = 128.0;
 /// Smallest arrival tolerance (game units).
 pub const MIN_TOLERANCE: f32 = 48.0;
+/// How near the centre of a location of radius `radius` counts as there.
+pub fn arrival_tolerance(radius: f32) -> f32 {
+    radius.clamp(MIN_TOLERANCE, 256.0)
+}
+
 /// How near a marker's entry point counts as there.
 pub const ENTRY_TOLERANCE: f32 = 24.0;
 /// A marker whose entry is off the navmesh (up on a cart's bench, say)
@@ -208,6 +213,12 @@ pub trait Links {
     /// The reference's linked reference (no keyword).
     fn next(&mut self, reference: GlobalFormId) -> Option<GlobalFormId>;
     fn position(&mut self, reference: GlobalFormId) -> Option<Vec3>;
+    /// Whether the reference is in the actor's space: the position of one
+    /// elsewhere is no place to walk to. By default it is.
+    fn here(&mut self, reference: GlobalFormId) -> bool {
+        let _ = reference;
+        true
+    }
 }
 
 /// No links (tests, procedures that need none).
@@ -326,9 +337,11 @@ impl Procedure {
         }
     }
 
-    /// Whether the procedure has done what it is for: a travel that got
-    /// there, a patrol that does not repeat at the end of its chain. None
-    /// for the procedures whose end is not told apart.
+    /// Whether the procedure has done what it is for: a travel that
+    /// stands, a patrol that does not repeat at the end of its chain. None
+    /// for the procedures whose end is not told apart. A travel also
+    /// stands where it failed: whether it arrived is the caller's to say
+    /// ([`crate::Ai`] looks at where the actor is).
     ///
     /// TODO(unverified): which procedures the game counts as done.
     pub fn finished(&self, repeat: bool) -> Option<bool> {
@@ -776,7 +789,7 @@ impl Procedure {
                 let Some(centre) = i.centre else {
                     return self.stand();
                 };
-                let tolerance = i.radius.clamp(MIN_TOLERANCE, 256.0);
+                let tolerance = arrival_tolerance(i.radius);
                 let far = i.at.truncate().distance(centre.truncate()) > tolerance;
                 if always || far {
                     let gait = if then == Then::Sleep {
@@ -829,12 +842,18 @@ impl Procedure {
     }
 
     fn patrol_to(&mut self, i: &mut ProcInput<'_>, marker: GlobalFormId) -> Order {
-        match i.links.position(marker) {
+        let at = i.links.position(marker);
+        match at.filter(|_| i.links.here(marker)) {
             Some(at) => {
                 let goal = on_nav(i.nav, at, i.at);
                 self.go(goal, i.gait, MIN_TOLERANCE, Then::Patrolled(marker))
             }
-            None => self.stand(),
+            // Not found, or through a door: the chain ends here without
+            // its end reached.
+            None => {
+                self.patrol = None;
+                self.stand()
+            }
         }
     }
 

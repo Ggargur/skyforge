@@ -997,6 +997,11 @@ impl AiHost for GameHost<'_, '_> {
             .flatten()
     }
 
+    fn cell_here(&mut self, _actor: GlobalFormId, cell: GlobalFormId) -> bool {
+        let here = self.ways.and_then(|w| w.here);
+        here.is_none_or(|h| space_of_cell(self.world, cell) == Some(h))
+    }
+
     fn branch_conditions_pass(
         &mut self,
         actor: GlobalFormId,
@@ -1019,18 +1024,17 @@ impl AiHost for GameHost<'_, '_> {
 /// TODO(unverified): that the dead still count, the disabled leave, and one
 /// standing in a volume when its cell loads enters it.
 pub fn sense_actors(ai: &Ai, world: &mut CollisionWorld, gone: impl Fn(GlobalFormId) -> bool) {
+    let mut sensed = HashSet::new();
     for a in ai.actors() {
         if !gone(a.reference) {
             let c = a.capsule();
             world.sense_capsule(a.reference.0, a.feet(), c.radius, c.height);
+            sensed.insert(a.reference.0);
         }
     }
     let left: Vec<u64> = world
         .occupants()
-        .filter(|&o| {
-            let id = GlobalFormId(o);
-            o != PLAYER && (ai.actor(id).is_none() || gone(id))
-        })
+        .filter(|&o| o != PLAYER && !sensed.contains(&o))
         .collect();
     for o in left {
         world.leave_all(o);

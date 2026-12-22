@@ -110,8 +110,9 @@ through the runtime to the reference and its aliases (see
 [scripting](scripting.md#triggers-and-package-fragments)).
 
 `XPRM` box and sphere references with an `XTRI` layer are built without a
-model file (an activator's without one is put on `L_TRIGGER`, unverified): a sensor on trigger layers, a fixed box otherwise. Vanilla
-interiors have 2388 of them.
+model file: a sensor on trigger layers, a fixed box otherwise. Vanilla
+interiors have 2388 of them. An activator's box or sphere with no `XTRI` is
+put on `L_TRIGGER` (unverified).
 
 ## Doors and activation
 

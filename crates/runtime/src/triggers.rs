@@ -67,8 +67,9 @@ impl Runtime {
     /// `trigger`: sends `OnTriggerEnter` (and the first `OnTrigger`) or
     /// `OnTriggerLeave` to its scripts (and its aliases', like every event)
     /// with `who` as the argument. One already inside does not enter again
-    /// (it was there in the save just loaded). Returns how many handlers
-    /// were queued.
+    /// (it was there in the save just loaded), and one not held as inside
+    /// (never told it entered, or past [`MAX_OCCUPANCIES`]) does not
+    /// leave. Returns how many handlers were queued.
     pub fn send_trigger(
         &mut self,
         trigger: GlobalFormId,
@@ -78,9 +79,13 @@ impl Runtime {
         if let Some(who) = who {
             let mut st = lock(&self.shared);
             let inside = &mut st.triggers.inside;
-            if !entered {
-                inside.remove(&(trigger, who));
-            } else if inside.len() < MAX_OCCUPANCIES && !inside.insert((trigger, who)) {
+            let pair = (trigger, who);
+            let changed = if !entered {
+                inside.remove(&pair)
+            } else {
+                (inside.len() < MAX_OCCUPANCIES || inside.contains(&pair)) && inside.insert(pair)
+            };
+            if !changed {
                 return 0;
             }
         }

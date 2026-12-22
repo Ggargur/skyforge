@@ -2312,3 +2312,179 @@ fn a_travel_ends_when_it_arrives_and_not_when_taken_away_on_the_way() {
         package: gid(0x204)
     }));
 }
+
+/// The events of `ai` at noon over `n` ticks, with `host`.
+fn noon_events(ai: &mut Ai, nav: &NavWorld, host: &mut dyn AiHost, n: usize) -> Vec<AiEvent> {
+    let ready = |_: Vec3| true;
+    let noon = GameTime::from_days_since_start(0.5);
+    let mut events = Vec::new();
+    for _ in 0..n {
+        let (ev, _) = ai.tick(
+            Frame {
+                dt: 1.0 / 60.0,
+                time: noon,
+                nav,
+                collision: None,
+                player: Vec3::new(1500.0, 1500.0, 0.0),
+                ground_ready: &ready,
+            },
+            host,
+        );
+        events.extend(ev);
+    }
+    events
+}
+
+fn walker(packages: Vec<Package>) -> Ai {
+    let mut ai = Ai::new(AiConfig::default());
+    let mut s = spec(Vec3::new(1500.0, 1500.0, 0.0));
+    s.packages = packages;
+    ai.add(s);
+    ai
+}
+
+fn only_started(events: &[AiEvent]) {
+    assert!(
+        matches!(events, [AiEvent::Start { .. }]),
+        "ended without arriving: {events:?}"
+    );
+}
+
+fn bar_host() -> Host {
+    Host {
+        refs: HashMap::from([(gid(BAR), Vec3::new(2400.0, 2400.0, 0.0))]),
+    }
+}
+
+#[test]
+fn a_travel_with_no_way_there_does_not_end() {
+    let nav = floor_nav_with(|x, _| x == 20);
+    let mut ai = walker(travel_to(BAR));
+    only_started(&noon_events(&mut ai, &nav, &mut bar_host(), 1500));
+    assert_eq!(ai.actors()[0].activity(), Some(Activity::Standing));
+}
+
+#[test]
+fn a_travel_to_a_place_not_found_does_not_end() {
+    let nav = floor_nav();
+    for place in [Location::NearReference(gid(0x999)), Location::Alias(3)] {
+        let mut packages = travel_to(BAR);
+        packages[0].location = Some(PackageLocation { place, radius: 0.0 });
+        let mut ai = walker(packages);
+        // An unfilled alias sends it to its editor location: it stands
+        // there already.
+        only_started(&noon_events(&mut ai, &nav, &mut bar_host(), 300));
+    }
+}
+
+/// The way there ends at a load door: the travel is not done until the
+/// actor has gone through and reached the place on the other side. The
+/// same for a cell no door leads into.
+#[test]
+fn a_travel_ends_beyond_the_door_and_not_at_it() {
+    let nav = floor_nav();
+    let bed = Vec3::new(400.0, 600.0, 0.0);
+    let inner = || Host {
+        refs: HashMap::from([(gid(BED), bed)]),
+    };
+    let mut elsewhere = ElsewhereHost { inner: inner() };
+    let mut in_cell = travel_to(BED);
+    in_cell[0].location = Some(PackageLocation {
+        place: Location::InCell(gid(0x77)),
+        radius: 0.0,
+    });
+    for (packages, door) in [(travel_to(BED), DOOR), (in_cell, CELL_DOOR)] {
+        let mut ai = walker(packages);
+        only_started(&noon_events(&mut ai, &nav, &mut elsewhere, 2000));
+        assert!(ai.actors()[0].feet().distance(door) < 64.0);
+    }
+
+    // Through the door: added again where the bed is.
+    let mut ai = walker(travel_to(BED));
+    let events = noon_events(&mut ai, &nav, &mut inner(), 2000);
+    assert!(
+        matches!(events[..], [AiEvent::Start { .. }, AiEvent::End { .. }]),
+        "{events:?}"
+    );
+}
+
+#[test]
+fn a_fight_on_the_way_does_not_end_a_travel() {
+    use sky_ai::Order;
+    let nav = floor_nav();
+    let mut host = bar_host();
+    let mut ai = walker(travel_to(BAR));
+    let mut events = noon_events(&mut ai, &nav, &mut host, 2);
+    let enemy = Vec3::new(800.0, 1500.0, 0.0);
+    ai.set_combat(
+        gid(0x50),
+        Some(Order::Go {
+            goal: enemy,
+            gait: Gait::Run,
+            tolerance: 48.0,
+        }),
+    );
+    events.extend(noon_events(&mut ai, &nav, &mut host, 600));
+    assert!(ai.actors()[0].feet().distance(enemy) < 100.0);
+    only_started(&events);
+    // The fight over, it walks on and arrives.
+    ai.set_combat(gid(0x50), None);
+    let events = noon_events(&mut ai, &nav, &mut host, 2000);
+    assert!(matches!(events[..], [AiEvent::End { .. }]), "{events:?}");
+}
+
+/// Markers 0x600 → 0x601 along the floor; `far` is in another space, its
+/// way there being [`DOOR`].
+struct PatrolHost {
+    far: Option<GlobalFormId>,
+}
+
+impl AiHost for PatrolHost {
+    fn conditions_pass(&mut self, _: GlobalFormId, _: &Package) -> bool {
+        true
+    }
+    fn position_of(&mut self, r: GlobalFormId) -> Option<Vec3> {
+        match r.local_id() {
+            0x600 => Some(Vec3::new(1800.0, 1500.0, 0.0)),
+            0x601 => Some(Vec3::new(1800.0, 1900.0, 0.0)),
+            _ => None,
+        }
+    }
+    fn linked_reference(
+        &mut self,
+        r: GlobalFormId,
+        _: Option<GlobalFormId>,
+    ) -> Option<GlobalFormId> {
+        (r == gid(0x600)).then_some(gid(0x601))
+    }
+    fn way_to(&mut self, _: GlobalFormId, r: GlobalFormId) -> Option<Vec3> {
+        if self.far == Some(r) {
+            Some(DOOR)
+        } else {
+            self.position_of(r)
+        }
+    }
+}
+
+#[test]
+fn a_one_way_patrol_ends_at_the_end_of_its_chain_in_its_own_space() {
+    let nav = floor_nav();
+    let mut packages = travel_to(0x600);
+    packages[0].procedure = ProcedureKind::Patrol;
+    packages[0].allow.repeat = false;
+
+    let mut ai = walker(packages.clone());
+    let events = noon_events(&mut ai, &nav, &mut PatrolHost { far: None }, 1500);
+    assert!(
+        matches!(events[..], [AiEvent::Start { .. }, AiEvent::End { .. }]),
+        "{events:?}"
+    );
+
+    // The second marker behind a door: its coordinates are another
+    // space's, not a place to walk to here.
+    let mut ai = walker(packages);
+    let mut host = PatrolHost {
+        far: Some(gid(0x601)),
+    };
+    only_started(&noon_events(&mut ai, &nav, &mut host, 1500));
+}
