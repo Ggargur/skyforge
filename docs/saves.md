@@ -237,7 +237,8 @@ across spaces if needed.
   a save is made with them standing where their ragdoll lies (their
   ragdoll is left out), and they are up after a load.
 - The menus, the conversation and an arrest under way: a load closes them.
-  (The favourites and their hotkeys are saved, `FAVS`.)
+  (The favourites and their hotkeys are saved, `FAVS`; the map markers play
+  or scripts changed, `MARK`.)
 - How old an AI memory is. A memory not taken yet (an actor of the save the
   AI has not added since the load, or one removed before it resumed) is kept
   until that actor is added again, however late, at most 16384 of them. The
