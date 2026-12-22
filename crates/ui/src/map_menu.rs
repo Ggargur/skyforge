@@ -14,12 +14,21 @@
 //!   player's arrow, named to the movie in `PlayerLocationMarkerType`.
 //! - `SetSelectedMarker(i)` rolls over a marker (-1: none) and
 //!   `MarkerDescriptionObj.SetDescription(title, lines)` fills its box.
+//!   The movie's list of clips has, before the player's arrow, the player's
+//!   marker (65), one for several quest targets ([`SEVERAL_TARGETS_ICON`]),
+//!   one for the door to one ([`QUEST_DOOR_ICON`]) and one for a target
+//!   ([`QUEST_ICON`]). A line of the box is an `Item` and a `Value`; a
+//!   colon follows an `Item` that is not empty.
 //! - `ClickSelectedMarker()` makes the movie call `MarkerClick(i)`.
 //!   `CurrentLocationCallback` asks for the player's place.
+//! - The bar's Journal button (shown with the J key) calls
+//!   `OpenJournalCallback`;
+//!   `ShowJournal(shown)` hides the bar while the journal is over the map.
 //!
 //! A movie serves one opening: the layer drops it when it closes, so
 //! nothing is kept for the next (compare #350).
 
+use crate::item_menu::obj;
 use crate::menu::{Menu, UiKey, UiMouse, Value};
 
 /// The movie.
@@ -27,6 +36,11 @@ pub const PATH: &str = "interface/map.swf";
 
 /// The icon of the player's arrow (`YouAreHereMarker` in the movie's list).
 pub const PLAYER_ICON: u8 = 66;
+/// The icons of a quest target, the door on the way to one, and a place
+/// that stands for several objectives.
+pub const QUEST_ICON: u8 = 62;
+pub const QUEST_DOOR_ICON: u8 = 63;
+pub const SEVERAL_TARGETS_ICON: u8 = 64;
 
 const ROOT: &str = "_root.WorldMap";
 /// A press that moves less than this share of the screen is a click.
@@ -39,6 +53,8 @@ pub struct MapIcon {
     pub icon: u8,
     /// Shown as its outline.
     pub undiscovered: bool,
+    /// The lines under the name when rolled over.
+    pub lines: Vec<String>,
 }
 
 /// Where a marker's clip is, in shares of the screen (from the top left).
@@ -72,6 +88,8 @@ pub enum MapEvent {
     Picked(usize),
     /// The bar's "current location".
     CurrentLocation,
+    /// The bar's "journal".
+    Journal,
     Closed,
 }
 
@@ -145,6 +163,11 @@ impl MapMenu {
             .delegate("SetDateString", &[Value::String(date.to_owned())]);
     }
 
+    /// Whether the journal is over the map.
+    pub fn show_journal(&mut self, shown: bool) {
+        self.menu.delegate("ShowJournal", &[shown.into()]);
+    }
+
     /// Makes a clip per icon; [`MapMenu::place`] then puts them.
     pub fn set_markers(&mut self, icons: Vec<MapIcon>) {
         let data = icons
@@ -202,9 +225,16 @@ impl MapMenu {
         );
         if let Some(icon) = index.and_then(|i| self.icons.get(i)) {
             let title = Value::String(icon.name.clone());
+            let lines = icon.lines.iter().map(|l| {
+                obj(vec![
+                    ("Item", Value::String(String::new())),
+                    ("Value", Value::String(l.clone())),
+                ])
+            });
+            let lines = Value::List(lines.collect());
             self.menu.invoke(
                 &format!("{ROOT}.MarkerDescriptionObj.SetDescription"),
-                &[title, Value::List(Vec::new())],
+                &[title, lines],
             );
         }
     }
@@ -270,6 +300,7 @@ impl MapMenu {
                     }
                 }
                 "CurrentLocationCallback" => self.events.push(MapEvent::CurrentLocation),
+                "OpenJournalCallback" => self.events.push(MapEvent::Journal),
                 _ => {}
             }
         }
@@ -285,8 +316,8 @@ impl MapMenu {
         self.menu.render();
     }
 
-    /// Tab, Escape and the map key (`m`) close; the arrows move the view;
-    /// Enter clicks the marker rolled over.
+    /// Tab, Escape and the map key (`m`) close; `j` asks for the journal;
+    /// the arrows move the view; Enter clicks the marker rolled over.
     pub fn key(&mut self, key: UiKey, down: bool) {
         if !self.open {
             return;
@@ -297,6 +328,7 @@ impl MapMenu {
             UiKey::Left => self.input.held[2] = down,
             UiKey::Right => self.input.held[3] = down,
             UiKey::Tab | UiKey::Escape | UiKey::Letter('m') if down => self.close(),
+            UiKey::Letter('j') if down => self.events.push(MapEvent::Journal),
             UiKey::Enter if down => {
                 self.menu.delegate("ClickSelectedMarker", &[]);
                 self.handle_calls();
@@ -381,6 +413,7 @@ mod tests {
             name: "Riverwood".into(),
             icon: 1,
             undiscovered: false,
+            lines: Vec::new(),
         }]);
         let spot = MapSpot {
             shown: true,

@@ -244,7 +244,8 @@ impl<A: AudioOut> Session<A> {
             }
             Pointer::Wheel { notches } => {
                 // A menu keeps the wheel; the world map zooms with it.
-                let map = self.ui.as_mut().filter(|u| !u.message_open());
+                let map = self.ui.as_mut();
+                let map = map.filter(|u| !u.message_open() && !u.journal_open());
                 if let Some(map) = map.and_then(|u| u.map()) {
                     map.wheel(notches);
                 }
@@ -284,7 +285,7 @@ impl<A: AudioOut> Session<A> {
                 } else if let Some(map) = self
                     .ui
                     .as_mut()
-                    .filter(|u| self.map.turning && !u.message_open())
+                    .filter(|u| self.map.turning && !u.message_open() && !u.journal_open())
                     .and_then(|u| u.map())
                 {
                     map.turn(dx, dy);

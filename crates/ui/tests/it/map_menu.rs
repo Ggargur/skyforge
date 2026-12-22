@@ -34,6 +34,7 @@ fn the_map_shows_its_markers_rolls_over_and_clicks_them() {
     let assets = UiAssets::from_vfs(Arc::new(vfs));
     let mut ui = UiLayer::new(assets, None, (1280, 720), UiOptions::default());
     let icon = |name: &str, icon, undiscovered| MapIcon {
+        lines: Vec::new(),
         name: name.into(),
         icon,
         undiscovered,

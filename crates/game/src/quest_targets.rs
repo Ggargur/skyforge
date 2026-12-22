@@ -1,12 +1,12 @@
-//! The compass's quest markers: where the targets of the tracked quests
-//! ([`sky_runtime::Runtime::quest_targets`]) are.
+//! The quest markers of the compass and the world map: where the targets
+//! of the tracked quests ([`sky_runtime::Runtime::quest_targets`]) are.
 //!
 //! A target in the player's space is pointed at where its reference is now.
 //! One in another space: the door on the way there through the fewest load
 //! doors ([`World::door_ways`]), the nearest when several do; none where no
-//! doors lead. Unless the target ignores locks, a way round the locked
-//! doors is taken when there is one, however long, and else the way through
-//! them. The movie keeps a quest marker that is off the compass at its edge.
+//! doors lead. Unless the target ignores locks, the way through the fewest
+//! locked doors is taken first, however long. The movie keeps a quest
+//! marker that is off the compass at its edge.
 //! Ways are searched on a worker, once for each pair of spaces until the
 //! player's changes: a lock picked meanwhile is seen after that.
 //!
@@ -15,7 +15,8 @@
 //! and no public source says where the game puts it.
 //!
 //! TODO(unverified): quest markers show at any distance and at full
-//! strength; a key in the player's pockets does not open the way.
+//! strength; which of the ways through locks is shown when every way has
+//! one; a key in the player's pockets does not open the way.
 //!
 //! # Sources
 //!
@@ -28,21 +29,19 @@
 
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
-use std::sync::mpsc::{Receiver, channel};
+use std::sync::mpsc::{Receiver, TryRecvError, channel};
 
 use glam::Vec3;
 use sky_loadorder::GlobalFormId;
-use sky_runtime::Runtime;
+use sky_runtime::{QuestTarget, Runtime};
 use sky_ui::{CompassMarker, QUEST_DOOR_FRAME, QUEST_FRAME};
 use sky_world::{DoorWay, World};
 
 #[derive(Default)]
 struct Way {
-    /// Locked doors the search goes round.
-    barred: HashSet<GlobalFormId>,
+    /// The locked doors known, which the search spares.
+    locked: HashSet<GlobalFormId>,
     found: Vec<DoorWay>,
-    /// The fewest doors, locks or not: taken when there is no way round.
-    through_locks: Vec<DoorWay>,
     search: Option<Receiver<Vec<DoorWay>>>,
 }
 
@@ -54,27 +53,34 @@ pub struct QuestMarkers {
     ways: HashMap<(GlobalFormId, bool), Way>,
 }
 
+/// A place to mark for the targets.
+#[derive(Debug, Clone, PartialEq)]
+pub struct QuestPlace {
+    pub at: Vec3,
+    /// The door on the way, not the target itself.
+    pub door: bool,
+    /// The objectives marked here: each quest and objective index.
+    pub of: Vec<(GlobalFormId, u16)>,
+}
+
 impl Way {
-    /// Takes what a search found. Whether to search again, round the
-    /// locked doors that every way found goes through.
-    fn take(&mut self, found: Vec<DoorWay>, locked: impl Fn(GlobalFormId) -> bool) -> bool {
-        if self.barred.is_empty() {
-            self.through_locks = found.clone();
-        }
-        let doors = found.iter().flat_map(|w| &w.through).copied();
-        let locked: HashSet<_> = doors.filter(|&d| locked(d)).collect();
+    /// Takes what a search found. Whether to search again: every way goes
+    /// through a locked door not spared yet.
+    fn take(&mut self, mut found: Vec<DoorWay>, locked: impl Fn(GlobalFormId) -> bool) -> bool {
+        let new: HashSet<_> = found
+            .iter()
+            .flat_map(|w| &w.through)
+            .copied()
+            .filter(|&d| !self.locked.contains(&d) && locked(d))
+            .collect();
+        let again = !found.is_empty()
+            && found
+                .iter()
+                .all(|w| w.through.iter().any(|d| new.contains(d)));
+        found.retain(|w| !w.through.iter().any(|d| new.contains(d)));
         self.found = found;
-        self.found
-            .retain(|w| !w.through.iter().any(|d| locked.contains(d)));
-        if !self.found.is_empty() {
-            return false;
-        }
-        if locked.is_empty() {
-            self.found = std::mem::take(&mut self.through_locks);
-            return false;
-        }
-        self.barred.extend(locked);
-        true
+        self.locked.extend(new);
+        again
     }
 }
 
@@ -82,17 +88,22 @@ fn search(
     world: &Arc<World<'static>>,
     from: GlobalFormId,
     to: GlobalFormId,
-    barred: HashSet<GlobalFormId>,
+    locked: HashSet<GlobalFormId>,
 ) -> Receiver<Vec<DoorWay>> {
     let (tx, rx) = channel();
     let world = Arc::clone(world);
     std::thread::spawn(move || {
-        let _ = tx.send(world.door_ways(from, to, &barred));
+        let _ = tx.send(world.door_ways(from, to, &locked));
     });
     rx
 }
 
 impl QuestMarkers {
+    /// The spaces whose ways are kept.
+    pub fn known(&self) -> usize {
+        self.ways.len()
+    }
+
     /// Whether a search is still out.
     pub fn searching(&self) -> bool {
         self.ways.values().any(|w| w.search.is_some())
@@ -112,16 +123,78 @@ impl QuestMarkers {
             search: Some(search(world, from, to, HashSet::new())),
             ..Way::default()
         });
-        if let Some(found) = way.search.as_ref().and_then(|rx| rx.try_recv().ok()) {
-            way.search = None;
-            if way.take(found, |d| !ignores_locks && rt.lock_level_of(d).is_some()) {
-                way.search = Some(search(world, from, to, way.barred.clone()));
+        match way.search.as_ref().map(Receiver::try_recv) {
+            Some(Ok(found)) => {
+                way.search = None;
+                if way.take(found, |d| !ignores_locks && rt.lock_level_of(d).is_some()) {
+                    way.search = Some(search(world, from, to, way.locked.clone()));
+                }
             }
+            // The worker died: there is no way to show.
+            Some(Err(TryRecvError::Disconnected)) => way.search = None,
+            Some(Err(TryRecvError::Empty)) | None => {}
         }
         way.found
             .iter()
             .map(|w| Vec3::from(w.position))
             .min_by(|a, b| a.distance_squared(at).total_cmp(&b.distance_squared(at)))
+    }
+
+    /// Whether a space's references are drawn where they are on the map
+    /// or compass of `from`.
+    fn in_view(world: &World<'_>, from: GlobalFormId, space: GlobalFormId, map: bool) -> bool {
+        space == from || (map && world.map_worldspace(space).is_ok_and(|w| w.id == from))
+    }
+
+    /// Where `targets` are marked for a viewer at `at` in space `from`:
+    /// its own place, or else the door on the way to it. With `map`,
+    /// `from` is the worldspace of a map, which shows what is in the
+    /// worldspaces that share it. Those at one place are one.
+    pub fn places(
+        &mut self,
+        world: &Arc<World<'static>>,
+        rt: &Runtime,
+        targets: &[QuestTarget],
+        (from, at): (GlobalFormId, Vec3),
+        map: bool,
+    ) -> Vec<QuestPlace> {
+        if self.from != Some(from) {
+            self.from = Some(from);
+            self.ways.clear();
+        }
+        let mut shown: Vec<QuestPlace> = Vec::new();
+        for target in targets {
+            let id = target.reference;
+            let space = rt.parent_cell(id).and_then(|c| world.space_of_cell_id(c));
+            let Some(space) = space else {
+                continue;
+            };
+            let (place, door) = if Self::in_view(world, from, space, map) {
+                (rt.position(id).map(Vec3::from), false)
+            } else {
+                let door = self.door(world, rt, (from, space), target.ignores_locks, at);
+                (door, true)
+            };
+            let Some(place) = place.filter(|p| p.is_finite()) else {
+                continue;
+            };
+            match shown.iter_mut().find(|p| p.at == place && p.door == door) {
+                // An objective with several targets here is one still.
+                Some(p) => {
+                    for of in &target.of {
+                        if !p.of.contains(of) {
+                            p.of.push(*of);
+                        }
+                    }
+                }
+                None => shown.push(QuestPlace {
+                    at: place,
+                    door,
+                    of: target.of.clone(),
+                }),
+            }
+        }
+        shown
     }
 
     /// The quest markers for a player at `at` (feet) in space `from`.
@@ -132,47 +205,35 @@ impl QuestMarkers {
         from: GlobalFormId,
         at: Vec3,
     ) -> Vec<CompassMarker> {
-        if self.from != Some(from) {
-            self.from = Some(from);
-            self.ways.clear();
-        }
-        let marker = |to: Vec3, frame: u16| {
-            let d = to - at;
-            d.is_finite().then(|| CompassMarker {
-                bearing: d.x.atan2(d.y).to_degrees().rem_euclid(360.0),
-                alpha: 1.0,
-                frame,
+        let targets = rt.quest_targets();
+        let places = self.places(world, rt, &targets, (from, at), false);
+        places
+            .iter()
+            .map(|p| {
+                let d = p.at - at;
+                CompassMarker {
+                    bearing: d.x.atan2(d.y).to_degrees().rem_euclid(360.0),
+                    alpha: 1.0,
+                    frame: if p.door {
+                        QUEST_DOOR_FRAME
+                    } else {
+                        QUEST_FRAME
+                    },
+                }
             })
-        };
-        let mut shown: Vec<CompassMarker> = Vec::new();
-        for target in rt.quest_targets() {
-            let id = target.reference;
-            let space = rt.parent_cell(id).and_then(|c| world.space_of_cell_id(c));
-            let Some(space) = space else {
-                continue;
-            };
-            if space == from {
-                let place = rt.position(id);
-                shown.extend(place.and_then(|p| marker(p.into(), QUEST_FRAME)));
-                continue;
-            }
-            let door = self.door(world, rt, (from, space), target.ignores_locks, at);
-            shown.extend(door.and_then(|p| marker(p, QUEST_DOOR_FRAME)));
-        }
-        // Targets behind one door are one marker.
-        let mut seen = HashSet::new();
-        shown.retain(|m| seen.insert((m.bearing.to_bits(), m.frame)));
-        shown
+            .collect()
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use sky_world::testutil::{CELLAR, TOWN, TOWN_INN_DOOR, doors_world};
+    use sky_world::testutil::{
+        CELLAR, INN_FRONT_DOOR, INN_SWING_DOOR, TOWN, TOWN_INN_DOOR, doors_world,
+    };
 
     #[test]
-    fn a_longer_way_round_a_locked_door_comes_before_the_way_through_it() {
+    fn a_way_through_a_lock_is_searched_again_to_spare_it() {
         let way = |doors: &[u32]| DoorWay {
             door: GlobalFormId(doors[0].into()),
             position: [0.0; 3],
@@ -181,9 +242,12 @@ mod tests {
         let (short, long) = (way(&[1]), way(&[2, 3]));
         let mut w = Way::default();
         assert!(w.take(vec![short.clone()], |d| d == short.door));
-        assert!(w.found.is_empty() && w.barred.contains(&short.door));
+        assert!(w.found.is_empty() && w.locked.contains(&short.door));
         assert!(!w.take(vec![long.clone()], |d| d == short.door));
         assert_eq!(w.found, [long]);
+        // Nothing but the lock: the way through it stands.
+        assert!(!w.take(vec![short.clone()], |d| d == short.door));
+        assert_eq!(w.found, [short]);
     }
 
     #[test]
@@ -209,5 +273,41 @@ mod tests {
         for ignores_locks in [false, true] {
             assert_eq!(settled(ignores_locks), Some(inn_door[0].position.into()));
         }
+    }
+
+    /// One objective with two targets behind one door is marked there once.
+    #[test]
+    fn two_targets_of_one_objective_behind_a_door_are_one_objective() {
+        let world = doors_world().unwrap();
+        let source = sky_papyrus::MemorySource::default();
+        let log = sky_papyrus::MemoryLog::default();
+        let rt = Runtime::new(Arc::clone(&world), source, log);
+        let id = |local| GlobalFormId::new(0, local);
+        let (quest, other) = (id(0x900), id(0x901));
+        let target = |local, of: &[(GlobalFormId, u16)]| QuestTarget {
+            reference: id(local),
+            ignores_locks: false,
+            of: of.to_vec(),
+        };
+        let mut targets = vec![
+            target(INN_FRONT_DOOR, &[(quest, 10)]),
+            target(INN_SWING_DOOR, &[(quest, 10)]),
+        ];
+        let mut markers = QuestMarkers::default();
+        let from = (id(TOWN), Vec3::ZERO);
+        let mut settled = |targets: &[QuestTarget]| loop {
+            let places = markers.places(&world, &rt, targets, from, true);
+            if !markers.searching() {
+                return places;
+            }
+            std::thread::yield_now();
+        };
+        let places = settled(&targets);
+        assert_eq!(places.len(), 1);
+        assert!(places[0].door);
+        assert_eq!(places[0].of, [(quest, 10)]);
+        // Another quest's objective there is one more.
+        targets[1].of.push((other, 10));
+        assert_eq!(settled(&targets)[0].of, [(quest, 10), (other, 10)]);
     }
 }
