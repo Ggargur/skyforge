@@ -52,8 +52,9 @@ The runtime keeps who fills which alias, so `ForceRefTo`, `Clear`, quest start
 and stop and a loaded save change the list without a scan. Nothing of it is
 saved beyond the aliases.
 
-At a new game this is why Jarl Balgruuf holds the place `MQ103` (priority 60)
-gives him rather than the throne `DialogueWhiterun` (30) gives him. It follows
+At a new game this is why Jarl Balgruuf holds the place `MQ103` (priority 81)
+gives him rather than the throne `DialogueWhiterun` (30) gives him. While
+`MQ102` (82) runs, its packages have him on the throne again. This follows
 from the data and the order above; it has not been compared with the running
 game (TODO(unverified)).
 

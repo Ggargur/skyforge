@@ -2236,3 +2236,37 @@ fn alias_locations_and_targets_take_what_the_alias_holds() {
     p.bind_aliases(&|_| Some(gid(BED)));
     assert_eq!(p.target, Some(Target::Reference(gid(BED))));
 }
+
+/// An actor whose only package is taken away while it walks stops there:
+/// nothing takes the package's place, and its procedure ends with it.
+#[test]
+fn taking_the_only_package_away_stops_the_actor() {
+    let nav = floor_nav();
+    for scene in [false, true] {
+        let (mut ai, mut s, chair) = chair_ai();
+        s.packages.clear();
+        ai.add(s);
+        let give = |ai: &mut Ai, package: Option<Package>| {
+            if scene {
+                ai.set_scene_package(gid(0x50), package)
+            } else {
+                ai.set_alias_packages(gid(0x50), package.into_iter().collect())
+            }
+        };
+        let start = ai.actors()[0].feet();
+        assert!(give(&mut ai, travel_to(BAR).pop()));
+        tick_noon(&mut ai, &nav, chair, 60);
+        assert!(ai.actors()[0].feet().distance(start) > 10.0, "walks");
+
+        assert!(give(&mut ai, None));
+        let events = tick_noon(&mut ai, &nav, chair, 30);
+        assert!(events.contains(&AiEvent::End {
+            actor: gid(0x50),
+            package: gid(0x204)
+        }));
+        let at = ai.actors()[0].feet();
+        tick_noon(&mut ai, &nav, chair, 120);
+        let walked = ai.actors()[0].feet().distance(at);
+        assert!(walked < 1.0, "scene {scene}: went on for {walked}");
+    }
+}

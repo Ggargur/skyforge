@@ -774,7 +774,7 @@ fn running<S>(town: &Town<S>, actor: GlobalFormId) -> Option<String> {
 
 /// Quest aliases decide what the Jarl does at a new game: `MQ103` gives
 /// him a place to hold, above the throne `DialogueWhiterun` gives him
-/// (priority 60 against 30). With `MQ103` stopped he takes the throne.
+/// (priority 81 against 30). With `MQ103` stopped he takes the throne.
 #[test]
 #[ignore = "needs SKYRIM_DATA"]
 fn the_jarl_follows_the_quest_alias_of_higher_priority() {

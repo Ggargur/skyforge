@@ -360,7 +360,8 @@ pub struct AiActor {
     /// How many of the packages, after the scene's, quest aliases gave
     /// ([`Ai::set_alias_packages`]).
     alias_packages: usize,
-    /// A scene package that stopped running, its end not yet told.
+    /// A scene's or an alias's package that was taken away while it ran,
+    /// its end not yet told.
     ended: Option<GlobalFormId>,
     /// Root motion still to apply ([`Ai::shove`]).
     shove: Vec3,
@@ -1287,7 +1288,8 @@ fn evaluate_package(
             a.evaluate_in = cfg.evaluate_every.max(0.05);
         }
         let actor = a.reference;
-        if let Some(package) = a.ended.take() {
+        let ended = a.ended.take();
+        if let Some(package) = ended {
             events.push(AiEvent::End { actor, package });
             events.push(AiEvent::Change { actor, package });
         }
@@ -1296,7 +1298,8 @@ fn evaluate_package(
         // the one chosen.
         let next_id = next.and_then(|i| a.packages.get(i)).map(|p| p.id);
         let memory = a.memory.take().filter(|m| Some(m.package) == next_id);
-        if next != a.current || memory.is_some() {
+        // One taken away stops even when nothing takes its place.
+        if next != a.current || ended.is_some() || memory.is_some() {
             let old = a.current.and_then(|i| a.packages.get(i)).map(|p| p.id);
             if next != a.current
                 && let Some(old) = old
