@@ -222,6 +222,18 @@ A NIF root's own transform is not applied: the reference's placement
 replaces it (several hundred vanilla wall and floor pieces store a stray
 turn there).
 
+### Skinned models that are placed
+
+A placed reference draws its skinned shapes still. A skinned shape's
+place comes from its bones (`bone node * NiSkinData`), not from its own
+node, so when the bones a shape weighs on agree on one transform (within
+1 unit over the shape's box, our tolerance) the loaded shape takes it.
+The hanging banners need this: their bones lean 37 degrees from the frame
+of their vertices. Shapes whose bones differ, and shapes bound to an
+actor's skeleton (`NPC ...` bones), keep the node's transform; neither
+is posed vertex by vertex yet, and the banners' own `SpecialIdle`
+sequence is not played on them.
+
 ## Interior lighting
 
 A cell names a lighting template (`LTMP` → `LGTM`), and the inherit flags of
