@@ -22,6 +22,12 @@
 //!   `description` and `objectives` (`text`, `formID`, `instance`,
 //!   `active`, `completed`, `failed`). The miscellaneous objectives are an
 //!   entry with `formID` 0.
+//!
+//!   The movie sets the description's `verticalAutoSize` (Scaleform's: the
+//!   field grows with its text) and puts the objectives under the last
+//!   line's `getCharBoundaries`; the host gives the field `autoSize` and
+//!   the bridge the method. Titles with `textAutoSize` "shrink" are
+//!   fitted by the host ([`Menu::fit_text`]).
 //! - `ToggleQuestActiveStatus(formID, instance)`:
 //!   `QuestsPage.ToggleQuestActiveCallback(active)`.
 //! - `SAVE`/`LOAD(list, batch)`: the saves go into the list's `EntriesA`
@@ -65,6 +71,11 @@ const UNAVAILABLE: [&str; 5] = [
     "$CONTROLS",
     "$HELP",
 ];
+/// Clips of the quest list looked at for a name to fit.
+const LIST_CLIPS: usize = 32;
+/// Rows of height added to the system list: the last entry (quit) is
+/// otherwise left out while the first is selected, a few pixels short.
+const EXTRA_LIST_HEIGHT: f64 = 60.0;
 /// Saves listed at most.
 pub const MAX_SAVE_ROWS: usize = 1000;
 /// The largest FormID a number holds exactly.
@@ -330,6 +341,18 @@ impl JournalMenu {
         }
         self.menu.advance(dt);
         self.handle_calls();
+        if self.open {
+            self.fit_names();
+        }
+    }
+
+    /// Shrinks the quest's title and the list's names to their fields,
+    /// after whatever the movie just wrote in them.
+    fn fit_names(&mut self) {
+        self.menu.fit_text(&format!("{QUESTS}.questTitleText"));
+        for i in 0..LIST_CLIPS {
+            self.menu.fit_text(&format!("{TITLES}.Entry{i}.textField"));
+        }
     }
 
     /// Empties the list at `path` and fills it in place.
@@ -384,12 +407,17 @@ impl JournalMenu {
             .collect();
         if !self.data.misc.is_empty() {
             let misc = self.data.misc.iter().map(objective).collect();
-            out.push(entry("$MISCELLANEOUS", 0, 0, true, false, "", misc));
+            let active = self.data.misc.iter().any(|o| o.active);
+            out.push(entry("$MISCELLANEOUS", 0, 0, active, false, "", misc));
         }
         out
     }
 
     fn send_quests(&mut self) {
+        self.menu.set(
+            &format!("{QUESTS}.questDescriptionText.autoSize"),
+            "left".into(),
+        );
         let entries = self.quest_entries();
         self.fill(TITLES, &entries);
         self.menu.set(
@@ -411,18 +439,25 @@ impl JournalMenu {
         );
     }
 
-    /// Greys the system page's entries with nothing behind them.
+    /// Greys the system page's entries with nothing behind them, and only
+    /// those: a clip keeps the grey of the last entry that had no
+    /// `disabled` of its own.
     fn disable_unavailable(&mut self) {
         let Value::Number(n) = self.menu.get(&format!("{CATEGORIES}.EntriesA.length")) else {
             return;
         };
         for i in 0..(n as usize).min(32) {
             let path = format!("{CATEGORIES}.EntriesA.{i}");
-            if let Value::String(s) = self.menu.get(&format!("{path}.text"))
-                && UNAVAILABLE.contains(&s.as_str())
-            {
-                self.menu.set(&format!("{path}.disabled"), true.into());
+            if let Value::String(s) = self.menu.get(&format!("{path}.text")) {
+                let off = UNAVAILABLE.contains(&s.as_str());
+                self.menu.set(&format!("{path}.disabled"), off.into());
             }
+        }
+        if let Value::Number(h) = self.menu.get(&format!("{CATEGORIES}.border._height")) {
+            self.menu.set(
+                &format!("{CATEGORIES}.fListHeight"),
+                Value::Number(h + EXTRA_LIST_HEIGHT),
+            );
         }
         self.menu.invoke(&format!("{CATEGORIES}.UpdateList"), &[]);
     }

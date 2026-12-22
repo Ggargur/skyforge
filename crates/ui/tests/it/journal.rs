@@ -221,3 +221,87 @@ fn the_system_page_lists_200_saves_and_backs_out_of_a_load() {
     assert!(!m.is_open(), "{:?}", m.take_events());
     assert_eq!(m.menu_mut().stopped(), None);
 }
+
+#[test]
+#[ignore = "needs SKYRIM_DATA"]
+fn long_texts_show_whole_with_the_objectives_under_them() {
+    let mut d = data();
+    d.quests[1].name = "Discerning the Transmundane".into();
+    d.quests[1].description = "Jarl Balgruuf thinks I may be able to help. ".repeat(6);
+    let mut m = open(JournalPage::Quests, d);
+    let number = |m: &mut JournalMenu, f: &str| match get(m, &format!("{QUESTS}.{f}")) {
+        Value::Number(n) => n,
+        v => panic!("{f}: {v:?}"),
+    };
+    let text = number(&mut m, "questDescriptionText.textHeight");
+    assert!(text > 60.0, "several lines: {text}");
+    assert!(number(&mut m, "questDescriptionText._height") >= text);
+    let bottom = number(&mut m, "questDescriptionText._y") + text;
+    let header = number(&mut m, "objectivesHeader._y");
+    assert!(header >= bottom, "{header} over {bottom}");
+    assert!(number(&mut m, "ObjectiveList._y") > header);
+    // The title and the list's names fit their fields.
+    let fits = |m: &mut JournalMenu, f: &str| {
+        number(m, &format!("{f}.textWidth")) <= number(m, &format!("{f}._width"))
+    };
+    assert!(fits(&mut m, "questTitleText"));
+    let mut long = 0;
+    for i in 0..32 {
+        let f = format!("TitleList.Entry{i}.textField");
+        let name = get(&mut m, &format!("{QUESTS}.{f}.text"));
+        if name == Value::String("DISCERNING THE TRANSMUNDANE".into()) {
+            assert!(fits(&mut m, &f), "Entry{i}");
+            long += 1;
+        }
+    }
+    assert!(long > 0);
+}
+
+#[test]
+#[ignore = "needs SKYRIM_DATA"]
+fn miscellaneous_is_marked_only_when_an_objective_is_tracked() {
+    for tracked in [false, true] {
+        let mut d = data();
+        d.misc[0].active = tracked;
+        let mut m = open(JournalPage::Quests, d);
+        let mark = format!("{QUESTS}.TitleList.EntriesA.2.active");
+        assert_eq!(get(&mut m, &mark), Value::Bool(tracked));
+    }
+}
+
+#[test]
+#[ignore = "needs SKYRIM_DATA"]
+fn quit_is_on_screen_and_lit_and_x_deletes_a_save() {
+    let mut m = open(JournalPage::System, data());
+    let list = format!("{SYSTEM}.CategoryList");
+    let quit = |m: &mut JournalMenu| {
+        (0..32).find_map(|i| {
+            let clip = format!("{list}.Entry{i}");
+            let shown = get(m, &format!("{clip}._visible")) == Value::Bool(true);
+            let name = get(m, &format!("{clip}.textField.text"));
+            (shown && name == Value::String("QUIT".into()))
+                .then(|| get(m, &format!("{clip}.textField.textColor")))
+        })
+    };
+    let lit = quit(&mut m).expect("QUIT shown as the page opens");
+    assert_ne!(lit, Value::Number(f64::from(0x0060_6060)));
+    for _ in 0..2 {
+        tap(&mut m, UiKey::Down);
+        assert_eq!(quit(&mut m), Some(lit.clone()));
+    }
+    // LOAD, then X and yes on the second row.
+    tap(&mut m, UiKey::Enter);
+    assert_eq!(m.take_events(), [JournalEvent::ListSaves]);
+    let rows: Vec<_> = (0..3)
+        .map(|n| SaveRow {
+            text: format!("save {n}"),
+            ..Default::default()
+        })
+        .collect();
+    m.set_saves(&rows);
+    settle(&mut m);
+    tap(&mut m, UiKey::Down);
+    tap(&mut m, UiKey::Letter('x'));
+    tap(&mut m, UiKey::Enter);
+    assert_eq!(m.take_events(), [JournalEvent::Delete(1)]);
+}

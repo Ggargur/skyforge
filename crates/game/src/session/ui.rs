@@ -123,8 +123,14 @@ impl<A: AudioOut> Session<A> {
         self.ui = Some(ui);
     }
 
+    /// The last line the game itself put on the HUD.
+    pub fn last_notice(&self) -> Option<&str> {
+        self.notice.as_deref()
+    }
+
     /// A line of the game's own on the HUD (logged without menus).
     pub(super) fn notify(&mut self, text: &str) {
+        self.notice = Some(text.to_owned());
         match self.ui.as_mut() {
             Some(ui) => ui.notify(text),
             None => eprintln!("notification: {text}"),

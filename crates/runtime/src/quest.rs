@@ -94,6 +94,8 @@ pub struct AliasDef {
 #[derive(Debug, Clone, PartialEq)]
 pub struct LogEntryDef {
     pub flags: u8,
+    /// Whether it has a `CNAM` text for the journal.
+    pub has_text: bool,
     pub conditions: Vec<Cond>,
 }
 
@@ -256,6 +258,7 @@ impl QuestDef {
                             .iter()
                             .map(|e| LogEntryDef {
                                 flags: e.flags,
+                                has_text: e.text.is_some(),
                                 conditions: conds(&e.conditions),
                             })
                             .collect(),

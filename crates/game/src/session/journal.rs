@@ -69,6 +69,11 @@ impl<A: AudioOut> Session<A> {
                 t.elapsed()
             );
             self.pause_asked = None;
+            // A menu asked for in the same frame does not wait behind it.
+            self.inventory_request = false;
+            self.magic_request = false;
+            self.skills_request = false;
+            self.tween_request = false;
             self.journal.rows.clear();
             self.journal.listing = None;
         }
@@ -85,6 +90,10 @@ impl<A: AudioOut> Session<A> {
     /// A load forgets the old game's journal.
     pub(super) fn reset_journal(&mut self) {
         self.close_journal();
+        // Its closing is of the old game too.
+        if let Some(ui) = self.ui.as_mut() {
+            ui.take_journal_events();
+        }
         self.journal = State::default();
     }
 
@@ -155,9 +164,18 @@ impl<A: AudioOut> Session<A> {
                 self.journal.listing = Some(rx);
             }
             JournalEvent::Save(row) => {
+                let dir = &self.saves.dir;
                 let path = match row {
-                    Some(i) => self.journal.rows.get(i).cloned(),
-                    None => Some(journal::new_save_path(&self.saves.dir)),
+                    // The next door or F5 would write over a save kept in
+                    // the game's own slots: it goes to a new file.
+                    Some(i) => self.journal.rows.get(i).map(|p| {
+                        if *p == saves::autosave_path(dir) || *p == saves::quicksave_path(dir) {
+                            journal::new_save_path(dir)
+                        } else {
+                            p.clone()
+                        }
+                    }),
+                    None => Some(journal::new_save_path(dir)),
                 };
                 if let Some(path) = path {
                     let place = self.place_name();
@@ -178,6 +196,9 @@ impl<A: AudioOut> Session<A> {
                     let path = self.journal.rows.remove(i);
                     if let Err(e) = std::fs::remove_file(&path) {
                         eprintln!("journal: {} not deleted: {e}", path.display());
+                        self.notify(&format!("The save could not be deleted: {e}"));
+                        // The movie took the row off: list them again.
+                        self.journal_event(JournalEvent::ListSaves);
                     }
                 }
             }

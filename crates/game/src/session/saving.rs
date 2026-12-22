@@ -4,6 +4,7 @@
 
 use std::path::PathBuf;
 use std::sync::Arc;
+use std::sync::mpsc::{TryRecvError, channel};
 use std::time::{Duration, Instant};
 
 use glam::Vec3;
@@ -11,6 +12,7 @@ use glam::Vec3;
 use super::Session;
 use crate::adapt::EYE_HEIGHT;
 use crate::audio::AudioOut;
+use crate::journal;
 use crate::physics::{Mode, PhysicsSink};
 use crate::saves::{self, Loaded};
 use crate::sink::SceneSink;
@@ -101,17 +103,35 @@ impl<A: AudioOut> Session<A> {
         let _ = self.load_save(path);
     }
 
-    /// After the player's death: its newest save (the quicksave or the
-    /// autosave) loads; without one it stays dead.
+    /// After the player's death: the saves are read on a worker, and the
+    /// newest that is whole loads ([`Session::poll_saves`]).
     pub(super) fn load_last_save(&mut self) {
-        let saves = [
-            saves::quicksave_path(&self.saves.dir),
-            saves::autosave_path(&self.saves.dir),
-        ];
-        match crate::player::newest_save(&saves) {
-            Some(path) => {
-                eprintln!("death: loading {}", path.display());
-                let _ = self.load_save(path.to_path_buf());
+        let (tx, rx) = channel();
+        let dir = self.saves.dir.clone();
+        std::thread::spawn(move || {
+            let _ = tx.send(journal::list_saves(&dir));
+        });
+        self.saves.after_death = Some(rx);
+    }
+
+    /// Loads the newest save once the worker has listed them.
+    fn poll_death_load(&mut self) {
+        let Some(rx) = &self.saves.after_death else {
+            return;
+        };
+        let entries = match rx.try_recv() {
+            Ok(entries) => entries,
+            Err(TryRecvError::Empty) => return,
+            Err(TryRecvError::Disconnected) => {
+                eprintln!("death: the thread listing the saves died");
+                Vec::new()
+            }
+        };
+        self.saves.after_death = None;
+        match entries.into_iter().find(|e| !e.row.corrupt) {
+            Some(e) => {
+                eprintln!("death: loading {}", e.path.display());
+                let _ = self.load_save(e.path);
             }
             None => eprintln!(
                 "death: no save in {} to load; the player stays dead",
@@ -138,12 +158,15 @@ impl<A: AudioOut> Session<A> {
             return Err("a load is in progress");
         }
         let warm = sc.host.reference_ids();
+        // A load asked for takes the place of the one after a death.
+        self.saves.after_death = None;
         self.saves.loading = Some(saves::spawn_load(path, world, vfs, sc.log.clone(), warm));
         Ok(())
     }
 
     /// Takes finished saves and loads from their workers.
     pub(super) fn poll_saves(&mut self, scene: &mut dyn SceneSink) {
+        self.poll_death_load();
         if let Some(rx) = &self.saves.writing {
             match rx.try_recv() {
                 Ok(Ok(w)) => {
@@ -159,13 +182,13 @@ impl<A: AudioOut> Session<A> {
                     self.saves.writing = None;
                 }
                 Ok(Err(e)) => {
-                    eprintln!("save failed: {e}");
                     self.saves.writing = None;
+                    self.refuse_save("save", &e);
                 }
-                Err(std::sync::mpsc::TryRecvError::Empty) => {}
+                Err(TryRecvError::Empty) => {}
                 Err(_) => {
-                    eprintln!("save failed: the writer thread died");
                     self.saves.writing = None;
+                    self.refuse_save("save", "the writer died");
                 }
             }
             if self.saves.writing.is_none()
@@ -190,7 +213,7 @@ impl<A: AudioOut> Session<A> {
                 self.journal_load_failed(&e);
                 None
             }
-            Err(std::sync::mpsc::TryRecvError::Empty) => return,
+            Err(TryRecvError::Empty) => return,
             Err(_) => {
                 eprintln!("load failed: the loader thread died");
                 self.journal_load_failed("the loader died");

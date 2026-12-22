@@ -14,12 +14,14 @@ use sky_vfs::Vfs;
 use sky_world::World;
 
 /// `Skyrim.esm` quests (FormIDs, UESP): "Unbound", "Before the Storm",
-/// "Bleak Falls Barrow", "The Forsworn Conspiracy" and a favor.
+/// "Bleak Falls Barrow" and "The Forsworn Conspiracy".
 const MQ101: u64 = 0x3372B;
 const MQ102: u64 = 0x4E50D;
-const MQ103: u64 = 0x4E50E;
-const MS01: u64 = 0x18B5D;
-const FAVOR: u64 = 0x1BB28;
+const MQ103: u64 = 0xD0800;
+const MS01: u64 = 0x18B4B;
+/// A quest "Before the Storm" asks about: its stage 10 done picks one of
+/// the two texts of the companion the player left Helgen with.
+const COMPANION: u64 = 0x2BF9C;
 
 fn data_dir() -> PathBuf {
     PathBuf::from(std::env::var("SKYRIM_DATA").expect("SKYRIM_DATA"))
@@ -53,19 +55,17 @@ fn running_quests_show_their_names_texts_and_objectives() {
     let mut set = 0;
     // The main quest's first four, and stages of each with a log or an
     // objective to show.
-    for (quest, stage) in [
-        (MQ101, 200),
-        (MQ102, 10),
-        (MQ103, 10),
-        (MS01, 10),
-        (FAVOR, 10),
-    ] {
+    rt.start_quest(GlobalFormId(COMPANION));
+    assert!(rt.set_stage(GlobalFormId(COMPANION), 10));
+    run(&mut rt);
+    for (quest, stage) in [(MQ101, 200), (MQ102, 10), (MQ103, 10), (MS01, 10)] {
         let id = GlobalFormId(quest);
         rt.start_quest(id);
         set += usize::from(rt.set_stage(id, stage));
         run(&mut rt);
     }
     eprintln!("{set} stages set in {:.2?}", started.elapsed());
+    assert_eq!(set, 4);
     let t = Instant::now();
     let (quests, misc) = journal::quests(&mut rt, &world, Some(&names));
     eprintln!(
@@ -98,6 +98,10 @@ fn running_quests_show_their_names_texts_and_objectives() {
             .iter()
             .any(|o| o.text.contains("Riverwood"))
     );
+    // Its stage 10 opens with a bare entry; the text is in the ones after.
+    assert!(!storm.description.is_empty(), "{storm:?}");
+    assert!(unbound.completed, "stage 200 completes it");
+    assert!(!misc.is_empty(), "a miscellaneous objective");
     assert!(quests.iter().all(|q| !q.name.is_empty() && q.kind <= 11));
     // Tracking toggles, and the entry says so.
     let q = quests

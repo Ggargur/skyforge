@@ -213,3 +213,49 @@ fn the_system_page_quits_to_the_desktop() {
     }
     assert!(quit);
 }
+
+#[test]
+#[ignore = "needs SKYRIM_DATA"]
+fn saving_over_the_autosave_makes_a_new_file_and_x_deletes_it() {
+    let mut r = with_menus();
+    r.step(&Input::press(KeyCode::F5));
+    let quick = r.save_path();
+    r.until("the quicksave", 60, |_, _| quick.exists());
+    let auto = r.dir.path().join("autosave.skysave");
+    std::fs::rename(&quick, &auto).expect("rename");
+    let bytes = std::fs::read(&auto).expect("read");
+    // "New save", then the autosave's row, and yes to writing over it.
+    system_entry(&mut r, 1);
+    listed(&mut r, 2);
+    tap(&mut r, KeyCode::ArrowDown);
+    tap(&mut r, KeyCode::Enter);
+    tap(&mut r, KeyCode::Enter);
+    let new = r.dir.path().join("save-1.skysave");
+    r.until("the new save", 60, |_, _| new.exists());
+    assert_eq!(std::fs::read(&auto).expect("read"), bytes, "untouched");
+
+    // The newest row is the one just made.
+    system_entry(&mut r, 2);
+    listed(&mut r, 2);
+    tap(&mut r, KeyCode::KeyX);
+    tap(&mut r, KeyCode::Enter);
+    r.until("the delete", 60, |_, _| !new.exists());
+    assert!(auto.exists());
+}
+
+#[test]
+#[ignore = "needs SKYRIM_DATA"]
+fn escape_does_not_quit_while_a_load_is_under_way() {
+    let mut r = with_menus();
+    r.step(&Input::press(KeyCode::F5));
+    let quick = r.save_path();
+    r.until("the quicksave", 60, |_, _| quick.exists());
+    // In the load's own frame, where the journal cannot open.
+    let mut input = Input::press(KeyCode::F9);
+    for _ in 0..2 {
+        input.keys.extend(Input::press(KeyCode::Escape).keys);
+        input.keys.extend(Input::release(KeyCode::Escape).keys);
+    }
+    assert!(!r.step(&input).quit);
+    assert!(!r.session.journal_open());
+}

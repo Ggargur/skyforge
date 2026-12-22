@@ -322,14 +322,18 @@ sub-page first).
 - **Quests**: those with a name and a displayed objective (the dev-text log
   entry some quests start with does not list them), by type, completed ones
   after a divider, miscellaneous objectives in their own entry. The
-  description is the latest log entry reached, the objectives are those
-  displayed, with their done and failed marks. Enter tracks or untracks a
-  quest (saved).
+  description is the latest log entry reached (of a stage's entries that
+  pass, the first with a text), the objectives are those displayed, with
+  their done and failed marks. The movie puts the objectives under the
+  whole description, and long names shrink to their fields. Enter tracks
+  or untracks a quest (saved).
 - **System**: quicksave, save, load and quit, through the same paths as F5
   and F9; a refused save or load says why. A load replaces the game, the
   menu included. A save's row is what it is or where it was made (the movie
   cuts it at 20 characters), and the card of the selected one gives the
-  game's day and hour; saves hold no picture. Installed content, settings,
+  game's day and hour; saves hold no picture. X or the bar's button
+  deletes. Saving over the autosave's or the quicksave's row makes a new
+  file. Installed content, settings,
   controls and help are greyed out, and there is no main menu yet.
 
 The names come from SkyUI's open AS2 (`src/PauseMenu`) and from what the

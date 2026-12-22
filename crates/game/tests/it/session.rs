@@ -129,6 +129,49 @@ fn the_players_death_loads_the_last_save() {
 }
 
 #[test]
+fn death_loads_a_newer_save_made_beside_the_quicksave() {
+    let mut r = boot();
+    r.until("the scripts to start", 60, |s, _| s.runtime().is_some());
+    let me = r.session.runtime().expect("runtime").player();
+    let quick = r.save_path();
+    let held = r.dir.path().join("held");
+    let journal = r.dir.path().join("save-1.skysave");
+    for (health, to) in [(321.0, &held), (222.0, &journal)] {
+        let rt = r.session.runtime_mut().expect("runtime");
+        rt.set_actor_value(me, "Health", health);
+        r.step(&key(KeyCode::F5));
+        r.until("the save to be written", 30, |_, _| quick.exists());
+        r.step(&Input::release(KeyCode::F5));
+        std::fs::rename(&quick, to).expect("rename");
+        // The files say when they were saved, in seconds.
+        std::thread::sleep(Duration::from_millis(1100));
+    }
+    std::fs::rename(&held, &quick).expect("rename");
+    // A damaged file, newer than both, is passed over.
+    std::fs::write(r.dir.path().join("save-2.skysave"), b"broken").expect("write");
+    r.session.runtime_mut().expect("runtime").kill(me, None);
+    r.until("the newer save to load", 120, |s, _| {
+        s.runtime()
+            .and_then(|rt| rt.actor_value(me, "Health"))
+            .is_some_and(|h| (h - 222.0).abs() < 1e-3)
+    });
+}
+
+#[test]
+fn a_save_that_cannot_be_written_is_said() {
+    // The save directory is a file: nothing can be written in it.
+    let dir = tempfile::NamedTempFile::new().expect("file");
+    let path = dir.path().to_path_buf();
+    let mut r = boot_from(0, |c| c.saves.dir = path);
+    r.until("the scripts to start", 60, |s, _| s.runtime().is_some());
+    r.step(&key(KeyCode::F5));
+    r.until("the failure", 30, |s, _| {
+        s.last_notice()
+            .is_some_and(|n| n.starts_with("The game could not be saved"))
+    });
+}
+
+#[test]
 fn a_session_started_at_a_frame_counts_from_it() {
     // The frames the window presented while the session loaded: its clock
     // is the window's (what `--screenshot-at` and the scripted input read).

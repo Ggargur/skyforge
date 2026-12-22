@@ -16,7 +16,7 @@
 //! latest entry has no text shows the one before.
 
 use std::path::{Path, PathBuf};
-use std::time::UNIX_EPOCH;
+use std::time::{Duration, UNIX_EPOCH};
 
 use sky_loadorder::GlobalFormId;
 use sky_records::quest::Qust;
@@ -180,13 +180,18 @@ pub fn new_save_path(dir: &Path) -> PathBuf {
         .filter_map(|e| number(&e.ok()?.path()))
         .max()
         .unwrap_or(0);
-    dir.join(format!("save-{}.skysave", last.saturating_add(1)))
+    let file = |n: u32| dir.join(format!("save-{n}.skysave"));
+    // After the last number there is, the first one free.
+    last.checked_add(1)
+        .map(file)
+        .or_else(|| (1..=u32::MAX).map(file).find(|p| !p.exists()))
+        .unwrap_or_else(|| file(last))
 }
 
 /// The saves in `dir`, the newest first (by the time written in them,
 /// else the file's). Reads every file: for a worker.
 pub fn list_saves(dir: &Path) -> Vec<SaveEntry> {
-    let mut found: Vec<(u64, SaveEntry)> = std::fs::read_dir(dir)
+    let mut found: Vec<((u64, Duration), SaveEntry)> = std::fs::read_dir(dir)
         .into_iter()
         .flatten()
         .filter_map(|e| {
@@ -199,7 +204,7 @@ pub fn list_saves(dir: &Path) -> Vec<SaveEntry> {
                 .modified()
                 .ok()
                 .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
-                .map_or(0, |d| d.as_secs());
+                .unwrap_or_default();
             Some((modified, path, meta.len()))
         })
         .map(|(modified, path, len)| {
@@ -214,7 +219,7 @@ pub fn list_saves(dir: &Path) -> Vec<SaveEntry> {
             let (at, row) = match &info {
                 Some(i) => (
                     if i.saved_at == 0 {
-                        modified
+                        modified.as_secs()
                     } else {
                         i.saved_at
                     },
@@ -226,7 +231,7 @@ pub fn list_saves(dir: &Path) -> Vec<SaveEntry> {
                     },
                 ),
                 None => (
-                    modified,
+                    modified.as_secs(),
                     SaveRow {
                         text: format!("{} (damaged)", name(&stem)),
                         date: String::new(),
@@ -235,7 +240,8 @@ pub fn list_saves(dir: &Path) -> Vec<SaveEntry> {
                     },
                 ),
             };
-            (at, SaveEntry { path, row })
+            // The files' times order saves of the same second.
+            ((at, modified), SaveEntry { path, row })
         })
         .collect();
     found.sort_by(|a, b| b.0.cmp(&a.0).then_with(|| b.1.path.cmp(&a.1.path)));
@@ -251,7 +257,19 @@ fn name(description: &str) -> String {
         d => d,
     };
     // The description is the file's: a hostile one is cut.
-    what.chars().filter(|c| !c.is_control()).take(64).collect()
+    // A leading `$` is the movie's translation key ("$[NEW SAVE]" drops
+    // the row), and an empty line shows nothing.
+    let line: String = what
+        .chars()
+        .filter(|c| !c.is_control())
+        .skip_while(|&c| c == '$')
+        .take(64)
+        .collect();
+    if line.trim().is_empty() {
+        "Saved game".into()
+    } else {
+        line
+    }
 }
 
 /// The game's day and hour at a save.
@@ -275,10 +293,22 @@ mod tests {
     use super::*;
 
     #[test]
+    fn a_new_save_takes_no_file_there_is() {
+        let dir = tempfile::tempdir().unwrap();
+        assert_eq!(new_save_path(dir.path()), dir.path().join("save-1.skysave"));
+        let last = dir.path().join(format!("save-{}.skysave", u32::MAX));
+        std::fs::write(&last, b"x").unwrap();
+        std::fs::write(dir.path().join("save-1.skysave"), b"x").unwrap();
+        assert_eq!(new_save_path(dir.path()), dir.path().join("save-2.skysave"));
+    }
+
+    #[test]
     fn a_save_line_says_what_it_is_and_when() {
         assert_eq!(name("quicksave"), "Quicksave");
         assert_eq!(name("Riverwood"), "Riverwood");
         assert_eq!(name("a\nb"), "ab");
+        assert_eq!(name("$[NEW SAVE]"), "[NEW SAVE]");
+        assert_eq!(name(""), "Saved game");
         assert_eq!(name(&"x".repeat(500)).len(), 64);
         assert_eq!(date(3.5), "Day 3, 12:00");
         assert_eq!(date(f64::NAN), "Day 0, 00:00");

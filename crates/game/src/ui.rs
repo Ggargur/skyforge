@@ -135,6 +135,10 @@ pub fn menu_key(map: &ControlMap, menu: MenuKeys, code: KeyCode) -> Option<UiKey
             if bound(GAMEPLAY, "Journal") {
                 return Some(UiKey::Letter('j'));
             }
+            // The journal's "X Delete" on a save: not in the file.
+            if code == KeyCode::KeyX {
+                return Some(UiKey::Letter('x'));
+            }
         }
     }
     [

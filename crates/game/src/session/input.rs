@@ -402,10 +402,15 @@ impl<A: AudioOut> Session<A> {
     }
 
     /// The pause key: the journal's system page, which can quit. Where
-    /// it cannot open (`--no-ui`, a door under way) the key asks, and
-    /// pressed again soon it quits.
+    /// there is none (`--no-ui`, a movie that does not load) the key asks,
+    /// and pressed again soon it quits.
     fn pause(&mut self) {
         if self.open_journal(JournalPage::System) {
+            return;
+        }
+        // With menus, a door or a load under way only makes the journal
+        // wait: pressing again must not quit the game unsaved.
+        if self.ui.is_some() && (self.travel.is_waiting() || self.saves.flow.is_loading()) {
             return;
         }
         let now = self.anim_clock;
