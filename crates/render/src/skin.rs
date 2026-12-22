@@ -258,9 +258,9 @@ impl ShapeSkin {
         for (b, _) in used.iter().enumerate().filter(|(_, u)| **u) {
             let m = *self.rest.get(b)? * *self.bind.get(b)?;
             let f = *first.get_or_insert(m);
-            let agrees = corners.clone().all(|c| {
-                m.transform_point3(c).distance(f.transform_point3(c)) <= RIGID_TOLERANCE
-            });
+            let agrees = corners
+                .clone()
+                .all(|c| m.transform_point3(c).distance(f.transform_point3(c)) <= RIGID_TOLERANCE);
             if !m.is_finite() || !agrees {
                 return None;
             }

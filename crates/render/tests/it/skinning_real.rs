@@ -4,8 +4,8 @@
 use std::path::PathBuf;
 
 use glam::Vec3;
-use sky_render::{Aabb, Model};
 use sky_render::skin::{Skeleton, palette, skin_point};
+use sky_render::{Aabb, Model};
 use sky_vfs::Vfs;
 
 fn vanilla() -> Vfs {
@@ -102,7 +102,12 @@ fn hanging_banners_are_drawn_where_their_bones_put_them() {
         let mut at_rest = Vec::new();
         for s in &model.shapes {
             let skin = s.skin.as_ref().expect(path);
-            let pal: Vec<_> = skin.rest.iter().zip(&skin.bind).map(|(r, b)| *r * *b).collect();
+            let pal: Vec<_> = skin
+                .rest
+                .iter()
+                .zip(&skin.bind)
+                .map(|(r, b)| *r * *b)
+                .collect();
             at_rest.extend(
                 (s.mesh.vertices.iter().zip(&skin.vertices))
                     .map(|(v, k)| skin_point(&pal, k, Vec3::from(v.position), 0.0)),
