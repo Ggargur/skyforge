@@ -202,6 +202,17 @@ fn the_tween_menu_opens_the_entry_that_is_clicked() {
             "{rect} at {x},{y}"
         );
     }
+    // The pointer alone highlights the entry under it: Enter opens it.
+    let (x, y) = m
+        .menu_mut()
+        .clip_center("_root.TweenMenu_mc.MagicInputRect")
+        .expect("MagicInputRect");
+    m.mouse(UiMouse::Move { x, y });
+    settle(&mut m);
+    m.key(UiKey::Enter, true);
+    m.key(UiKey::Enter, false);
+    settle(&mut m);
+    assert_eq!(m.take_events(), [TweenEvent::Open(TweenSection::Magic)]);
     // Between the entries nothing opens.
     m.mouse(UiMouse::Move { x: 5.0, y: 5.0 });
     m.mouse(UiMouse::Down { x: 5.0, y: 5.0 });

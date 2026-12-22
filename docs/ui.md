@@ -251,8 +251,9 @@ opens and reads `HighlightMenu`, `OpenHighlightedMenu` and `CloseMenu`.
 **Clicks.** On the game's own movies a test clicks each of these: the
 tween menu's four entries, the message box's buttons, the level-up and
 training buttons, a dialogue topic and the exit button, a row of the
-inventory, container, barter and crafting lists, and a book's two
-buttons. The skills menu answers the mouse by rules of its own.
+inventory, container, barter and crafting lists. All take the click. The
+book turns its pages on the mouse buttons and the skills menu answers the
+mouse, each by rules of its own.
 
 The HUD's skill-increase notification goes through
 `QuestUpdateBaseInstance.ShowNotification` with the skill type and the
