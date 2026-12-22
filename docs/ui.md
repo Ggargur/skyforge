@@ -248,6 +248,12 @@ keys, so the game presses its buttons for E and Escape. `tweenmenu.swf`
 `StartOpenMenuAnim`, hides and shows it (`HideMenu`, `ShowMenu`) around the menu an entry
 opens and reads `HighlightMenu`, `OpenHighlightedMenu` and `CloseMenu`.
 
+**Clicks.** On the game's own movies a test clicks each of these: the
+tween menu's four entries, the message box's buttons, the level-up and
+training buttons, a dialogue topic and the exit button, a row of the
+inventory, container, barter and crafting lists, and a book's two
+buttons. The skills menu answers the mouse by rules of its own.
+
 The HUD's skill-increase notification goes through
 `QuestUpdateBaseInstance.ShowNotification` with the skill type and the
 level meter's start and end, as the game sends it.
@@ -413,6 +419,12 @@ itself.
   `getLineMetrics`, `getLineOffset` and `getLineIndexAtPoint`. The bridge
   sets or polyfills them before frame 1 (the last two from a table the host
   lays out, see [Book menu](#book-menu)).
+  `Mouse.getTopMostEntity`, which every menu movie calls, is a walk down
+  the display list by `hitTest`, depth and `_visible` (buttons and text
+  fields by their box), bounded in characters and levels
+  (`mouse_extensions`). Without it the tween menu's entries could not be
+  clicked, and the CLIK lists could not tell that the wheel was over them
+  (the game does not send menus the wheel yet, #177).
 - **Fonts.** The menus import fonts from `gfxfontlib.swf`, which the game
   assembles from `Interface/fontconfig.txt`. `sky-ui` builds that stand-in
   from fontconfig and the `fonts_*.swf` libraries, and serves each movie only
@@ -464,6 +476,7 @@ cargo test -p sky-ui --test it real_data:: -- --ignored --nocapture
 cargo test -p sky-ui --test it books:: -- --ignored --nocapture
 cargo test -p sky-ui --test it crafting_menu:: -- --ignored --nocapture
 cargo test -p sky-ui --test it modded_menus:: -- --ignored --nocapture
+cargo test -p sky-ui --test it menu_clicks:: -- --ignored --nocapture
 cargo test -p sky-ui --lib real_data -- --ignored --nocapture
 ```
 

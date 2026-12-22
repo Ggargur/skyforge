@@ -20,9 +20,13 @@
 //! and `Stage.visibleRect`/`Stage.safeRect` (corrected for the scale mode
 //! once the movie has set it).
 //!
+//! `Mouse.getTopMostEntity`, which every menu movie calls, is defined in
+//! `mouse_extensions`.
+//!
 //! The bytecode is written by hand from the public AVM1 action reference
 //! (SWF File Format Specification v19, chapter 5).
 
+use crate::mouse_extensions::mouse_extensions;
 use crate::patch::{TAG_DO_INIT_ACTION, tag};
 
 pub const INVOKE: &str = "__skyforge_invoke";
@@ -577,6 +581,7 @@ pub fn init_action_tag(movie: (i32, i32), safe: (i32, i32)) -> Vec<u8> {
     text_field_extensions(&mut a);
     translation_hooks(&mut a);
     selection_extensions(&mut a);
+    mouse_extensions(&mut a);
     a.0.push(0); // ActionEndFlag
     // The sprite id an init action is for: none in particular.
     let mut data = 0u16.to_le_bytes().to_vec();

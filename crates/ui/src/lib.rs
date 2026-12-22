@@ -43,6 +43,7 @@ pub mod level_up_menu;
 pub mod lockpicking_menu;
 pub mod menu;
 pub mod message_box;
+mod mouse_extensions;
 pub mod patch;
 #[cfg(test)]
 mod runaway;

@@ -184,7 +184,8 @@ Gold goes to no one: the trainer's own gold does not grow (#235).
 **Tab** opens `tweenmenu.swf` (`sky_ui::tween_menu`): Skills above, Magic
 to the left, Items to the right and Map below, with the level and its
 meter and the date over a bar below. The arrows pick an entry and Enter
-opens it; Escape or Tab close the menu. Skills and Items open their menus
+opens it, or the pointer over an entry highlights it and a press opens it
+([UI](ui.md#how-it-works)); Escape or Tab close the menu. Skills and Items open their menus
 over it (it stands hidden and shows again when they close). The magic
 menu and the map are not done: Magic opens the inventory, the closest
 menu there is (the magic menu is an `ItemMenu` like it, listing the

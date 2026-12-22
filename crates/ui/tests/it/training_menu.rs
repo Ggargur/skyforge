@@ -161,3 +161,51 @@ fn the_tween_menu_plays_in_takes_arrows_and_opens_an_entry() {
     assert_eq!(m.take_events(), [TweenEvent::Closed]);
     assert!(!m.is_open());
 }
+
+/// Each of the four entries opens under a click, at the place the movie
+/// itself gives it (the input rectangles' bounds).
+#[test]
+#[ignore = "needs SKYRIM_DATA"]
+fn the_tween_menu_opens_the_entry_that_is_clicked() {
+    use sky_ui::{TweenEvent, TweenInfo, TweenMenu, TweenSection, UiMouse};
+    let mut m = TweenMenu::new(load(sky_ui::tween_menu::PATH));
+    let settle = |m: &mut TweenMenu| {
+        for _ in 0..40 {
+            m.update(Duration::from_millis(33));
+        }
+    };
+    m.open(TweenInfo {
+        date: "Morndas".into(),
+        level: 7,
+        progress: 0.5,
+        level_up: false,
+    });
+    settle(&mut m);
+    for (rect, section) in [
+        ("SkillsInputRect", TweenSection::Skills),
+        ("MagicInputRect", TweenSection::Magic),
+        ("ItemsInputRect", TweenSection::Items),
+        ("MapInputRect", TweenSection::Map),
+    ] {
+        let (x, y) = m
+            .menu_mut()
+            .clip_center(&format!("_root.TweenMenu_mc.{rect}"))
+            .expect(rect);
+        m.mouse(UiMouse::Move { x, y });
+        settle(&mut m);
+        m.mouse(UiMouse::Down { x, y });
+        m.mouse(UiMouse::Up { x, y });
+        settle(&mut m);
+        assert_eq!(
+            m.take_events(),
+            [TweenEvent::Open(section)],
+            "{rect} at {x},{y}"
+        );
+    }
+    // Between the entries nothing opens.
+    m.mouse(UiMouse::Move { x: 5.0, y: 5.0 });
+    m.mouse(UiMouse::Down { x: 5.0, y: 5.0 });
+    m.mouse(UiMouse::Up { x: 5.0, y: 5.0 });
+    settle(&mut m);
+    assert_eq!(m.take_events(), []);
+}
