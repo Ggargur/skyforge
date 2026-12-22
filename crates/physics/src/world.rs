@@ -105,7 +105,8 @@ use rapier3d::prelude::{
 mod ragdoll;
 mod saved;
 pub use ragdoll::{
-    HEAD_NODE, PlacedBone, RagdollBone, capsule_chain, capsule_of_bound, head_key, placed_pose,
+    BoneAt, HEAD_NODE, PlacedBone, RagdollBone, capsule_chain, capsule_of_bound, head_key,
+    placed_pose,
 };
 pub use saved::{BodyState, MAX_RESTORED, RESTORE_GRACE_STEPS, RagdollBodyState, RagdollState};
 

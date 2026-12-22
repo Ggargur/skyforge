@@ -216,6 +216,9 @@ fn ragdoll_role(p: &Part) -> Role {
     }
 }
 
+/// Where an actor's node of a lowercase name is, node to world.
+pub type BoneAt<'a> = dyn Fn(&str) -> Option<Mat4> + 'a;
+
 /// One body of a ragdoll: the node it moves and where (the map from the
 /// model's rest frame to the world, scale included).
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -459,7 +462,7 @@ impl CollisionWorld {
         origin: Vec3,
         dir: Vec3,
         max: f32,
-        bone: Option<&dyn Fn(&str) -> Option<Mat4>>,
+        bone: Option<&BoneAt<'_>>,
     ) -> Option<Option<f32>> {
         if self.ragdolls.contains_key(&key) {
             return None;
