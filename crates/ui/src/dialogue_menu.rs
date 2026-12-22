@@ -180,6 +180,15 @@ impl DialogueMenu {
         }
     }
 
+    /// Takes the menu down without the movie (its scripts were stopped),
+    /// as a player leaving the conversation.
+    pub fn abandon(&mut self) {
+        if self.open {
+            self.finish_close();
+            self.events.push(DialogueEvent::Leave);
+        }
+    }
+
     /// Runs the movie and handles its calls; call once per frame.
     pub fn update(&mut self, dt: std::time::Duration) {
         if !self.open {
