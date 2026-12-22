@@ -190,8 +190,8 @@
 //!   stands in now.
 //! - A script's `MoveTo` on the player queues a [`Teleport`] for
 //!   [`Runtime::take_player_teleport`]: the host moves the player and
-//!   loads the place. A target created at run time has no record to give
-//!   its space, so that trip goes nowhere (gap).
+//!   loads the place. It names the cell the target stands in now, which
+//!   its record may not (moved, or made at run time).
 //! - `OnLoad`/`OnUnload` mean "the 3D is there", which only an enabled
 //!   reference has: a disabled reference gets `OnCellAttach` but no
 //!   `OnLoad` until a script enables it, and `OnUnload` when a script

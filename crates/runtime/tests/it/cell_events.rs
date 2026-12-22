@@ -461,7 +461,7 @@ fn moveto_on_the_player_queues_a_teleport_to_the_target() {
     let save = rt.snapshot();
     rt.restore(&save);
     let t = rt.take_player_teleport().expect("a trip");
-    assert_eq!(t.destination, gid(WATCHED));
+    assert_eq!(t.destination, gid(CELL));
     assert_eq!(t.position, [1.0, 2.0, 13.0]);
     assert_eq!(rt.take_player_teleport(), None);
 }
@@ -490,4 +490,27 @@ fn is3dloaded_follows_a_moved_reference() {
     assert!(is(&mut rt));
     rt.cell_hidden(gid(OTHER_CELL), &[]);
     assert!(!is(&mut rt));
+}
+
+/// The target's own cell may be behind it: the trip goes to the cell it
+/// stands in now.
+#[test]
+fn moveto_on_the_player_follows_a_target_that_was_moved() {
+    let (mut rt, _log) = runtime();
+    let to = |r| {
+        let mut args = vec![Value::Object(r)];
+        args.extend([Value::Float(0.0), Value::Float(0.0), Value::Float(0.0)]);
+        args.push(Value::Bool(true));
+        args
+    };
+    let me = ObjRef::new(form_handle(rt.player()), "ObjectReference");
+    call(&mut rt, reference(WATCHED), "MoveTo", to(reference(AWAY)));
+    call(&mut rt, me.clone(), "MoveTo", to(reference(WATCHED)));
+    let t = rt.take_player_teleport().expect("a trip");
+    assert_eq!(t.destination, gid(OTHER_CELL));
+    // To the player itself: the cell the host says it is in.
+    rt.set_player_cell(Some(gid(CELL)));
+    call(&mut rt, me.clone(), "MoveTo", to(me));
+    let t = rt.take_player_teleport().expect("a trip");
+    assert_eq!(t.destination, gid(CELL));
 }
