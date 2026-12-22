@@ -334,8 +334,12 @@ pub fn player_turn(acts: Vec<Act>, f: &mut CombatFrame<'_, '_>) -> PlayerTurnOut
     if !can_act {
         // No release will end what a button held up.
         f.turn.buttons.clear();
-        if f.driver.combat.player_drop() {
+        let (blocking, drawing) = f.driver.combat.player_drop();
+        if blocking {
             f.driver.player_act(PlayerAct::Block(false));
+        }
+        if drawing {
+            f.driver.player_act(PlayerAct::BowCancel);
         }
     }
     for act in acts {

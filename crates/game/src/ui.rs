@@ -234,11 +234,14 @@ impl KeyRouter {
     }
 
     /// The window lost the focus: no release may follow (Wayland sends
-    /// none), so no key is held or waiting.
-    pub fn focus_lost(&mut self) {
-        self.held.clear();
+    /// none), so no key is held or waiting. The menu keys that were down:
+    /// the caller tells the open menu they went up (a lock stops
+    /// turning); a release that does come after is dropped.
+    #[must_use]
+    pub fn focus_lost(&mut self) -> Vec<UiKey> {
         self.waiting.clear();
         self.walking.clear();
+        self.held.drain().filter_map(|(_, k)| k).collect()
     }
 
     /// Whether `code` is bound to a movement of the player.
@@ -585,7 +588,11 @@ mod tests {
         r.route(true, KeyCode::AltLeft, true, false);
         r.route(true, KeyCode::KeyW, true, false);
         r.route(true, KeyCode::Enter, true, false);
-        r.focus_lost();
+        let mut up = r.focus_lost();
+        up.sort_by_key(|k| format!("{k:?}"));
+        // The menu is told its keys went up (Alt is not one of them).
+        assert_eq!(up, [UiKey::Enter, UiKey::Up]);
+        assert!(r.focus_lost().is_empty());
         assert!(r.resume(false).is_empty());
         // No release came: the next press is not swallowed.
         assert_eq!(r.route(false, KeyCode::Enter, true, false), KeyRoute::Game);

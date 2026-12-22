@@ -47,6 +47,63 @@ fn a_message_box_stops_the_auto_move() {
     assert!(travel(&mut r) < 1.0);
 }
 
+/// Alt-tab with A, D or an arrow down in the lockpicking menu: X11 and
+/// Windows send the release after the focus is lost, Wayland none.
+#[test]
+#[ignore = "needs a GPU and SKYRIM_DATA"]
+fn a_lock_stops_turning_when_the_focus_is_lost() {
+    let Ok(data) = std::env::var("SKYRIM_DATA") else {
+        eprintln!("SKYRIM_DATA not set; skipping");
+        return;
+    };
+    let mut r = boot_from(0, |c| {
+        c.ui.on = true;
+        c.ui.data_dir = data.into();
+    });
+    let gpu = pollster::block_on(sky_render::Gpu::headless()).expect("gpu");
+    r.session.start_ui(UiTarget {
+        gpu: sky_ui::UiGpu::new(&gpu.instance, &gpu.adapter, &gpu.device, &gpu.queue),
+        format: wgpu::TextureFormat::Rgba8Unorm,
+        size: (1280, 720),
+    });
+    for _ in 0..30 {
+        r.step(&Input::default());
+    }
+    fn menu(r: &mut common::Headless) -> &mut sky_ui::LockpickingMenu {
+        r.session
+            .ui_mut()
+            .and_then(|u| u.lockpicking())
+            .expect("lockpicking menu")
+    }
+    menu(&mut r).open(&sky_ui::LockInfo {
+        skill: 15,
+        percent: 0.0,
+        level: "Novice".into(),
+        picks_left: 5,
+    });
+    let held = |r: &mut common::Headless| (menu(r).turning(), menu(r).arrow_turn());
+    for code in [KeyCode::KeyD, KeyCode::KeyA, KeyCode::ArrowLeft] {
+        for release_follows in [true, false] {
+            r.step(&Input::press(code));
+            assert_ne!(held(&mut r), (false, 0.0), "{code:?}");
+            let mut input = if release_follows {
+                Input::release(code)
+            } else {
+                Input::default()
+            };
+            input.focus_lost();
+            r.step(&input);
+            assert_eq!(held(&mut r), (false, 0.0), "{code:?} {release_follows}");
+        }
+    }
+    // A box opens over the lock while a key is down: the release reaches
+    // the lock too.
+    r.step(&Input::press(KeyCode::KeyD));
+    assert!(r.session.show_message("Halt."));
+    r.step(&Input::release(KeyCode::KeyD));
+    assert!(!menu(&mut r).turning());
+}
+
 #[test]
 #[ignore = "needs SKYRIM_DATA"]
 fn the_defaults_are_the_games_own_bindings() {

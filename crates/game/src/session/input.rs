@@ -241,7 +241,12 @@ impl<A: AudioOut> Session<A> {
                 }
             }
             Pointer::FocusLost => {
-                self.keys.focus_lost();
+                let up = self.keys.focus_lost();
+                if let Some(ui) = self.ui.as_mut().filter(|u| u.wants_input()) {
+                    for key in up {
+                        ui.key(key, false);
+                    }
+                }
                 self.let_go();
             }
         }

@@ -1277,6 +1277,14 @@ impl ApplicationHandler for App {
                     y: position.y,
                 });
             }
+            // A click or a wheel turn on the loading window is not
+            // queued for the first frame of play.
+            WindowEvent::MouseInput {
+                state: ElementState::Pressed,
+                ..
+            }
+            | WindowEvent::MouseWheel { .. }
+                if matches!(self.game, Game::Booting(_)) => {}
             WindowEvent::MouseInput { state, button, .. } => {
                 let click_to_focus = self.just_focused
                     && state == ElementState::Pressed
