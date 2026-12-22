@@ -186,10 +186,13 @@ impl<A: AudioOut> Session<A> {
                         PointerButton::Middle | PointerButton::Other => None,
                     };
                     let turned = pressed && click.is_some_and(|c| ui.book_click(c));
-                    // The right button is the magic menu's left hand.
+                    // The right button is the left hand of the magic and
+                    // favourites menus.
+                    let hands = ui
+                        .open_item_menu()
+                        .filter(|k| matches!(k, ItemMenuKind::Magic | ItemMenuKind::Favorites));
                     if pressed
                         && button == PointerButton::Right
-                        && ui.open_item_menu() == Some(ItemMenuKind::Magic)
                         && !ui.message_open()
                         && self.binds.map().binds(
                             ITEM_MENU,
@@ -197,7 +200,7 @@ impl<A: AudioOut> Session<A> {
                             MOUSE_RIGHT,
                             "LeftEquip",
                         )
-                        && let Some(m) = ui.item_menu(ItemMenuKind::Magic)
+                        && let Some(m) = hands.and_then(|k| ui.item_menu(k))
                     {
                         m.equip_left();
                     }
@@ -318,6 +321,8 @@ impl<A: AudioOut> Session<A> {
                 MenuKeys::Lockpicking
             } else if ui.book_open() && !ui.message_open() {
                 MenuKeys::Book
+            } else if ui.open_item_menu() == Some(ItemMenuKind::Favorites) && !ui.message_open() {
+                MenuKeys::Favorites
             } else {
                 MenuKeys::Plain
             });
@@ -382,6 +387,8 @@ impl<A: AudioOut> Session<A> {
             KeyAction::Sneak => self.acts.push(Act::Sneak),
             KeyAction::Inventory => self.inventory_request = true,
             KeyAction::Magic => self.magic_request = true,
+            KeyAction::Favorites => self.favorites_request = true,
+            KeyAction::Hotkey(n) => self.hotkey_requests.push(n),
             KeyAction::Skills => self.skills_request = true,
             KeyAction::Tween => self.tween_request = true,
             KeyAction::Ready => self.acts.push(Act::Ready),

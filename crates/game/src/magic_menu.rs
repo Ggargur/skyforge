@@ -171,7 +171,7 @@ fn describe(world: &World<'_>, names: Option<&Names>, effects: &[ItemEffect]) ->
         .join(" ")
 }
 
-fn mark(rt: &Runtime, id: GlobalFormId) -> EquipMark {
+pub(crate) fn mark(rt: &Runtime, id: GlobalFormId) -> EquipMark {
     let me = rt.player();
     let left = rt.equipped_spell(me, HAND_LEFT) == Some(id);
     let right = rt.equipped_spell(me, HAND_RIGHT) == Some(id);

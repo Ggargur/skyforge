@@ -514,3 +514,20 @@ fn hotkeys_move_and_clear_and_are_restored() {
     assert!(!rt.toggle_favorite(b));
     assert_eq!(rt.hotkey_form(7), None);
 }
+
+/// `RemoveSpell` ends the spell's favourite with it.
+#[test]
+fn a_favourite_spell_is_forgotten_when_a_script_removes_it() {
+    let (mut rt, _) = booted();
+    let player = rt.player();
+    let spell = |rt: &mut Runtime, name| {
+        let arg = vec![val(iid(FLAMES), "Spell")];
+        call(rt, obj(player, "Actor"), name, arg)
+    };
+    assert!(matches!(spell(&mut rt, "AddSpell"), Value::Bool(true)));
+    assert!(rt.toggle_favorite(iid(FLAMES)));
+    assert!(rt.assign_hotkey(iid(FLAMES), 0));
+    assert!(matches!(spell(&mut rt, "RemoveSpell"), Value::Bool(true)));
+    assert!(!rt.is_favorite(iid(FLAMES)));
+    assert_eq!(rt.hotkey_form(0), None);
+}

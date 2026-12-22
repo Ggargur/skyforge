@@ -4,6 +4,7 @@
 
 use sky_loadorder::GlobalFormId;
 use sky_runtime::Runtime;
+use sky_ui::UiLayer;
 
 use super::Session;
 use crate::audio::AudioOut;
@@ -79,6 +80,28 @@ impl<A: AudioOut> Session<A> {
             items.open_magic(&mut cx, ui);
             if let Some(t) = items.last_open {
                 eprintln!("items: magic menu opened in {t:.2?}");
+            }
+        }
+        let alive = !self.turn.is_dead() && !cx.rt.is_dead(cx.rt.player());
+        if std::mem::take(&mut self.favorites_request)
+            && alive
+            && let Some(ui) = self.ui.as_mut()
+        {
+            items.open_favorites(&mut cx, ui);
+            if let Some(t) = items.last_open {
+                eprintln!("items: favorites menu opened in {t:.2?}");
+            }
+        }
+        // Not from furniture, a killmove's grip, the ground or paralysis.
+        let me = cx.rt.player();
+        let free = alive
+            && !self.furniture.busy()
+            && ai.and_then(|a| a.player_held()).is_none()
+            && !cx.rt.is_ragdolled(me)
+            && !cx.rt.magic_flags(me).paralyzed;
+        for slot in std::mem::take(&mut self.hotkey_requests) {
+            if free && !self.ui.as_ref().is_some_and(UiLayer::wants_input) {
+                items.hotkey(&mut cx, self.ui.as_mut(), slot);
             }
         }
         let step = items.update(&mut cx, self.ui.as_mut());
