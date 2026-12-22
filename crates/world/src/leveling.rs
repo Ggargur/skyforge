@@ -13,11 +13,11 @@
 //! [`World::cell_shown`], or a reference in it is loaded,
 //! [`World::reference_level`]): the player's level, at least the minimum
 //! (unless "Match PC below minimum level" is set and the player is below
-//! it) and at most the maximum. Then it stays. UESP "Skyrim:Leveled
-//! Lists" (and "Skyrim:Leveling") and the Creation Kit wiki "Encounter
-//! Zone": the zone's level is locked at the first visit.
-//! TODO(unverified): the exterior cells around the player count as
-//! entered, as they are loaded.
+//! it) and at most the maximum. Then it stays. The Creation Kit wiki
+//! "Encounter Zone": the zone's level is locked at the first visit (read
+//! as a web search's summary only; the wiki and UESP "Skyrim:Leveled
+//! Lists" refused a direct read). TODO(unverified): the exterior cells
+//! around the player count as entered, as they are loaded.
 //!
 //! A reference is in the zone its `XEZN` names, else its cell's `XEZN`,
 //! else the zone of its cell's location (`XLCN`) or of the nearest

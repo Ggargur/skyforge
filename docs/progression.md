@@ -203,10 +203,10 @@ Morndas and the text's order).
 `sky_world::leveling` holds the player's level and the levels kept:
 
 - **Encounter zones (`ECZN`):** a zone's level is set when the player
-  enters it: a cell in it is shown, or a reference in it is loaded (UESP
-  "Skyrim:Leveled Lists", Creation Kit wiki "Encounter Zone";
-  `TODO(unverified)` that the exterior cells loaded around the player
-  count). It is the player's level, at least the
+  enters it: a cell in it is shown, or a reference in it is loaded
+  (Creation Kit wiki "Encounter Zone", read as a web search's summary
+  only; `TODO(unverified)` that the exterior cells loaded around the
+  player count). It is the player's level, at least the
   zone's minimum (unless "match PC below minimum" is set) and at most
   its maximum (0 means none). Then the zone keeps that level. A
   reference is in the zone its `XEZN` names, else its cell's, else the
