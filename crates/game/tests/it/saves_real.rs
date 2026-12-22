@@ -640,6 +640,7 @@ fn save(t: &mut Town) -> SaveGame {
             game_days: days,
             saved_at: 0,
             plugins: Vec::new(),
+            ..Default::default()
         },
         player: Some(PlayerState {
             space: Space::Exterior(t.ws),

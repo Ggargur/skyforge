@@ -228,6 +228,13 @@ pub fn list_saves(dir: &Path) -> Vec<SaveEntry> {
                         date: date(i.game_days),
                         number,
                         corrupt: false,
+                        place: i
+                            .place
+                            .chars()
+                            .filter(|c| !c.is_control())
+                            .take(64)
+                            .collect(),
+                        level: i.level,
                     },
                 ),
                 None => (
@@ -237,6 +244,7 @@ pub fn list_saves(dir: &Path) -> Vec<SaveEntry> {
                         date: String::new(),
                         number,
                         corrupt: true,
+                        ..SaveRow::default()
                     },
                 ),
             };

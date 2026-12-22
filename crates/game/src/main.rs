@@ -6,6 +6,7 @@
 //! skyforge-viewer --data <Data> --instances placed.txt
 //! skyforge-viewer --data <Data> --cell WhiterunBanneredMare [--plugins plugins.txt]
 //! skyforge-viewer --data <Data> --worldspace Tamriel --at 4 -3
+//! skyforge-viewer --data <Data>                  (the main menu)
 //! skyforge-viewer --data <Data> --new-game
 //! skyforge-viewer --instance <name> [--profile <p>] --worldspace Tamriel
 //! ```
@@ -69,6 +70,8 @@ use sky_game::boot::GameLog;
 use sky_game::controls::{ControlSettings, PointerGrab, wants_pointer};
 use sky_game::exterior::{ExteriorSetup, open_worldspace, open_worldspace_from};
 use sky_game::keys::{Binds, KeyAction, apply_key};
+use sky_game::load;
+use sky_game::main_menu::{Choice, LOGO, MainMenuScreen, logo_camera};
 use sky_game::scripted::{Script, ScriptedInput};
 use sky_game::session::{
     ActTarget, FrameView, Input, Key, Pointer, PointerButton, SavesConfig, Session, SessionConfig,
@@ -94,7 +97,7 @@ use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoop};
 use winit::keyboard::{KeyCode, PhysicalKey};
 use winit::window::{CursorGrabMode, Window, WindowId};
 
-#[derive(Parser, Debug)]
+#[derive(Parser, Debug, Clone)]
 #[command(about = "Skyforge mesh viewer")]
 struct Args {
     /// Skyrim `Data` directory; every `Skyrim - *.bsa` in it is mounted.
@@ -657,8 +660,63 @@ impl MeshView {
     }
 }
 
+/// What a session is made with, again for each one the main menu starts.
+struct Launch {
+    sources: Box<dyn Fn() -> Result<load::Sources>>,
+    config: Box<dyn Fn(Instant) -> Result<SessionConfig<Engine>>>,
+    save_dir: PathBuf,
+}
+
+/// The main menu, and the world being read behind it.
+struct FrontEnd {
+    screen: Option<MainMenuScreen<Engine>>,
+    loading: Option<Receiver<Result<ExteriorSetup>>>,
+    setup: Option<ExteriorSetup>,
+    since: Instant,
+    logged: bool,
+}
+
+impl FrontEnd {
+    fn new(launch: &Launch) -> FrontEnd {
+        let (tx, rx) = std::sync::mpsc::channel();
+        let sources = (launch.sources)();
+        std::thread::spawn(move || {
+            // Where `--new-game` opens too: a load goes on from there.
+            let _ = tx.send(sources.and_then(|s| open_worldspace_from(&s, "Tamriel", (0, 0))));
+        });
+        FrontEnd {
+            screen: None,
+            loading: Some(rx),
+            setup: None,
+            since: Instant::now(),
+            logged: false,
+        }
+    }
+
+    /// Takes the world once it is read.
+    fn poll(&mut self) -> Result<()> {
+        let Some(rx) = &self.loading else {
+            return Ok(());
+        };
+        match rx.try_recv() {
+            Ok(setup) => {
+                self.setup = Some(setup?);
+                self.loading = None;
+                eprintln!(
+                    "main menu: the world's data in {:.2?}",
+                    self.since.elapsed()
+                );
+            }
+            Err(std::sync::mpsc::TryRecvError::Empty) => {}
+            Err(_) => bail!("the worldspace loader thread died"),
+        }
+        Ok(())
+    }
+}
+
 /// What the viewer shows.
 enum Game {
+    Menu(Box<FrontEnd>),
     Booting(Booting),
     Playing(Box<Session<Engine>>),
     Meshes(MeshView),
@@ -748,6 +806,11 @@ fn draw_sky_menu(
 
 struct App {
     game: Game,
+    launch: Launch,
+    /// When the main menu's choice was made, until its game is shown.
+    chosen: Option<Instant>,
+    /// `--ui-key-at`, for the main menu.
+    menu_keys: Vec<(u64, sky_ui::UiKey, bool)>,
     threads: usize,
     model_options: ModelOptions,
     space: ShadingSpace,
@@ -903,6 +966,7 @@ impl App {
     fn ui(&mut self) -> Option<&mut sky_ui::UiLayer> {
         match &mut self.game {
             Game::Playing(s) => s.ui_mut(),
+            Game::Menu(m) => m.screen.as_mut().map(MainMenuScreen::ui_mut),
             _ => None,
         }
     }
@@ -912,6 +976,7 @@ impl App {
         match &self.game {
             Game::Playing(s) => Some(Arc::clone(s.vfs())),
             Game::Meshes(m) => Some(Arc::clone(&m.vfs)),
+            Game::Menu(m) => m.screen.as_ref().map(|s| Arc::clone(s.vfs())),
             Game::Booting(_) => None,
         }
     }
@@ -1001,6 +1066,9 @@ impl App {
     /// once the files it reads are known.
     fn prepare(&mut self) {
         self.poll_boot();
+        if let Err(e) = self.prepare_menu() {
+            self.error = Some(e);
+        }
         // The menus start with the session, before the frame's time step
         // is taken (loading them takes a while).
         if let (Some(gfx), Game::Playing(s)) = (&self.gfx, &mut self.game)
@@ -1019,8 +1087,12 @@ impl App {
             && let Some(vfs) = self.vfs()
         {
             let mut scene = Scene::with_options(vfs, self.threads, self.model_options);
-            if let Game::Meshes(m) = &mut self.game {
-                scene.add_instances(std::mem::take(&mut m.instances));
+            match &mut self.game {
+                Game::Meshes(m) => scene.add_instances(std::mem::take(&mut m.instances)),
+                Game::Menu(_) => {
+                    scene.add_instances(vec![Instance::new(LOGO.to_owned(), Mat4::IDENTITY)]);
+                }
+                _ => {}
             }
             self.scene = Some(scene);
         }
@@ -1032,16 +1104,122 @@ impl App {
         }
     }
 
+    /// The main menu comes up once the window is there.
+    fn prepare_menu(&mut self) -> Result<()> {
+        let (Some(gfx), Game::Menu(m)) = (&self.gfx, &mut self.game) else {
+            return Ok(());
+        };
+        m.poll()?;
+        if m.screen.is_some() {
+            return Ok(());
+        }
+        let config = (self.launch.config)(self.started)?;
+        let g = &gfx.gpu;
+        let target = UiTarget {
+            gpu: UiGpu::new(&g.instance, &g.adapter, &g.device, &g.queue),
+            format: gfx.view_format,
+            size: (gfx.config.width, gfx.config.height),
+        };
+        m.screen = Some(sky_game::main_menu::open(
+            &(self.launch.sources)()?,
+            &config.ui,
+            self.launch.save_dir.clone(),
+            Some(target),
+            config.audio,
+        )?);
+        Ok(())
+    }
+
+    /// A frame of the main menu; true to quit. A choice starts a session.
+    fn step_menu(&mut self, dt: f32) -> bool {
+        let Game::Menu(m) = &mut self.game else {
+            return false;
+        };
+        let Some(screen) = m.screen.as_mut() else {
+            return false;
+        };
+        for &(at, key, down) in &self.menu_keys {
+            if at == self.window_frames {
+                screen.ui_mut().key(key, down);
+            }
+        }
+        let input = std::mem::take(&mut self.input);
+        let world = m.setup.as_ref().map(|s| &s.world);
+        let choice = screen.step(dt, &input, world);
+        if !m.logged && screen.listed() {
+            m.logged = true;
+            eprintln!("main menu: up in {:.2?}", m.since.elapsed());
+        }
+        let Some(choice) = choice else {
+            return false;
+        };
+        if choice == Choice::Quit {
+            return true;
+        }
+        let Some(setup) = m.setup.take() else {
+            return false;
+        };
+        let chosen = Instant::now();
+        self.chosen = Some(chosen);
+        match (self.launch.config)(chosen) {
+            Ok(mut config) => {
+                config.start_frame = self.window_frames;
+                let mut session = Session::exterior(setup, config);
+                match choice {
+                    Choice::Load(path) => session.load_when_ready(path),
+                    _ => session.start_opening_when_ready(),
+                }
+                self.game = Game::Playing(Box::new(session));
+                self.drop_picture();
+            }
+            Err(e) => self.error = Some(e),
+        }
+        false
+    }
+
+    /// The journal's "Main Menu": the game and all it drew are dropped.
+    fn return_to_menu(&mut self) {
+        if let Game::Playing(s) = &mut self.game {
+            s.exit_report(|a| a.report());
+        }
+        self.window_frames = self.frame();
+        self.game = Game::Menu(Box::new(FrontEnd::new(&self.launch)));
+        self.drop_picture();
+    }
+
+    /// The scene and all the renderer holds of it go, for another game.
+    fn drop_picture(&mut self) {
+        self.scene = None;
+        self.sky_scene = None;
+        self.failures_logged = 0;
+        if let Some(gfx) = self.gfx.as_mut() {
+            gfx.renderer = Renderer::new(&gfx.gpu, gfx.view_format, self.space);
+        }
+    }
+
     /// The window's side of a frame: the session starts, the scene exists,
     /// the menus have their GPU; then the game steps. `None` before the
     /// window exists.
     fn tick(&mut self) -> Option<FrameView> {
         self.prepare();
-        let gfx = self.gfx.as_mut()?;
+        self.gfx.as_ref()?;
         let now = Instant::now();
         let dt = (now - self.last).as_secs_f32().min(0.1);
         self.last = now;
         let mut quit = false;
+        if matches!(self.game, Game::Menu(_)) {
+            let mut v = FrameView::empty();
+            v.dt = dt;
+            v.quit = self.step_menu(dt);
+            if let Some(b) = self.scene.as_ref().and_then(Scene::bounds) {
+                v.camera = logo_camera(&b);
+                v.eye = v.camera.position;
+            }
+            self.hold_pointer();
+            self.just_focused = false;
+            return Some(v);
+        }
+        let gfx = self.gfx.as_mut()?;
         let view = match (&mut self.game, self.scene.as_mut()) {
             (Game::Playing(s), Some(scene)) => {
                 let mut input = std::mem::take(&mut self.input);
@@ -1070,7 +1248,11 @@ impl App {
                 v
             }
             (Game::Playing(_), None) => FrameView::empty(),
+            (Game::Menu(_), _) => FrameView::empty(),
         };
+        if view.main_menu {
+            self.return_to_menu();
+        }
         self.hold_pointer();
         self.just_focused = false;
         Some(view)
@@ -1082,6 +1264,14 @@ impl App {
     /// counts toward `--max-frames`.
     fn tick_hidden(&mut self) -> bool {
         self.prepare();
+        if matches!(self.game, Game::Menu(_)) {
+            let now = Instant::now();
+            let dt = (now - self.last).as_secs_f32().min(0.1);
+            self.last = now;
+            let quit = self.step_menu(dt);
+            self.count_frame();
+            return quit;
+        }
         let Some(gfx) = self.gfx.as_mut() else {
             return false;
         };
@@ -1089,12 +1279,13 @@ impl App {
         let dt = (now - self.last).as_secs_f32().min(0.1);
         self.last = now;
         let mut quit = false;
+        let mut leave = false;
         let (eye, anim) = match (&mut self.game, self.scene.as_mut()) {
             (Game::Playing(s), Some(scene)) => {
                 let mut input = std::mem::take(&mut self.input);
                 input.merge(self.scripted.drive(s));
                 let v = s.step_hidden(dt, &input, scene, &mut gfx.renderer);
-                quit = v.quit;
+                (quit, leave) = (v.quit, v.main_menu);
                 (v.eye, v.anim_time)
             }
             (Game::Meshes(m), _) => {
@@ -1111,6 +1302,9 @@ impl App {
         }
         // A session counted the hidden frame in `step_hidden`.
         self.count_frame();
+        if leave {
+            self.return_to_menu();
+        }
         quit
     }
 
@@ -1211,9 +1405,11 @@ impl App {
             self.render_times
                 .push_back(render_started.elapsed().as_secs_f32() * 1000.0);
         }
-        if let Game::Playing(s) = &mut self.game
-            && let Some(ui) = s.ui_mut()
-        {
+        if let Some(ui) = match &mut self.game {
+            Game::Playing(s) => s.ui_mut(),
+            Game::Menu(m) => m.screen.as_mut().map(MainMenuScreen::ui_mut),
+            _ => None,
+        } {
             ui.render(&texture);
         }
         let frame_no = match &self.game {
@@ -1245,6 +1441,16 @@ impl App {
         let load = scene.load_stats();
         if let Game::Playing(s) = &mut self.game {
             s.presented(load);
+            if !s.menu_load_pending()
+                && load.drawn_pending == 0
+                && load.models_resident > 0
+                && let Some(t) = self.chosen.take()
+            {
+                eprintln!(
+                    "main menu: the game in {:.2?} after the choice",
+                    t.elapsed()
+                );
+            }
         }
 
         self.frames += 1;
@@ -1420,6 +1626,116 @@ impl ApplicationHandler for App {
         el.set_control_flow(ControlFlow::WaitUntil(Instant::now() + HIDDEN_TICK));
     }
 }
+/// The session's settings from the flags.
+fn session_config(
+    args: &Args,
+    data_dir: &std::path::Path,
+    save_dir: &std::path::Path,
+    ini_text: &Option<String>,
+    started: Instant,
+) -> Result<SessionConfig<Engine>> {
+    let stream_config = stream_config(args);
+    let water_options = water_options(args);
+    let log = GameLog::new(args.papyrus_log.as_deref()).context("opening --papyrus-log")?;
+    let backend = if args.no_audio || !cfg!(feature = "audio-device") {
+        Backend::Null
+    } else {
+        Backend::Device
+    };
+    let controls = ini_text
+        .as_deref()
+        .map_or_else(ControlSettings::default, ControlSettings::from_ini);
+    Ok(SessionConfig::<Engine> {
+        threads: args.threads,
+        stream: stream_config,
+        water: water_options,
+        prefetch: !args.no_prefetch,
+        nif_water: !args.no_nif_water,
+        scripts: (!args.no_scripts).then_some(log),
+        ai: !args.no_ai,
+        difficulty: args.difficulty,
+        clock: SkyClock::new(args.hour, args.time_scale),
+        weather: WeatherConfig {
+            start: args.weather.clone(),
+            fast: args.weather_fast,
+        },
+        look: args
+            .look
+            .as_deref()
+            .and_then(|l| Some((*l.first()?, *l.get(1)?))),
+        start_pos: args
+            .pos
+            .as_deref()
+            .and_then(|p| Some(Vec3::new(*p.first()?, *p.get(1)?, *p.get(2)?))),
+        fly: args.fly,
+        third_person: args.third_person,
+        camera_zoom: args.camera_zoom,
+        controls,
+        lod: !args.no_lod,
+        audio: Some(Box::new(move |vfs: &Arc<Vfs>| {
+            let engine = Engine::new(
+                EngineConfig {
+                    backend,
+                    ..EngineConfig::default()
+                },
+                vfs_reader(Arc::clone(vfs)),
+            );
+            eprintln!(
+                "audio: {:?} backend at {} Hz",
+                engine.backend(),
+                engine.sample_rate()
+            );
+            engine
+        })),
+        ui: UiConfig {
+            on: !args.no_ui,
+            options: sky_ui::UiOptions {
+                modded_menus: !args.no_modded_menus,
+                ..sky_ui::UiOptions::default()
+            },
+            data_dir: data_dir.to_path_buf(),
+            language: args
+                .ini
+                .as_ref()
+                .and_then(|p| std::fs::read_to_string(p).ok())
+                .and_then(|t| sky_ui::translations::language_from_ini(&t))
+                .unwrap_or_else(|| sky_ui::translations::DEFAULT_LANGUAGE.to_string()),
+        },
+        saves: SavesConfig {
+            dir: save_dir.to_path_buf(),
+            autosave: !args.no_autosave,
+        },
+        started,
+        cell: args.cell.is_some(),
+        // Set when the session starts, from the frames drawn until then.
+        start_frame: 0,
+        act_target: ActTarget {
+            actor: args.meet_ref.map(form_id),
+            distance: args.meet_distance,
+            fly: args.fly_actor.map(form_id),
+            fight: args.fly_fight,
+        },
+    })
+}
+
+fn stream_config(args: &Args) -> StreamConfig {
+    StreamConfig {
+        grass: (!args.no_grass).then(|| sky_world::grass::GrassSettings {
+            // 8 units is already 262,144 grid points a cell.
+            spacing: args.grass_size.max(8.0),
+            ..Default::default()
+        }),
+        ..StreamConfig::from_grids_to_load(args.grids_to_load)
+    }
+}
+
+fn water_options(args: &Args) -> WaterOptions {
+    WaterOptions {
+        interior_planes: args.interior_water_planes,
+        nif_meshes: !args.no_nif_water,
+    }
+}
+
 fn main() -> Result<()> {
     let mut args = Args::parse();
     // The opening's own script says where it begins.
@@ -1467,20 +1783,13 @@ fn main() -> Result<()> {
             std::fs::read_to_string(path).with_context(|| format!("reading {}", path.display()))?;
         instances.extend(parse_instances(&text)?);
     }
-    let stream_config = StreamConfig {
-        grass: (!args.no_grass).then(|| sky_world::grass::GrassSettings {
-            // 8 units is already 262,144 grid points a cell.
-            spacing: args.grass_size.max(8.0),
-            ..Default::default()
-        }),
-        ..StreamConfig::from_grids_to_load(args.grids_to_load)
-    };
-    let water_options = WaterOptions {
-        interior_planes: args.interior_water_planes,
-        nif_meshes: !args.no_nif_water,
-    };
+    let water_options = water_options(&args);
     let mut pending_exterior = None;
-    let (vfs, pending) = if let Some(ws) = args.worldspace.clone() {
+    let menu =
+        args.worldspace.is_none() && args.cell.is_none() && instances.is_empty() && !args.no_ui;
+    let (vfs, pending) = if menu {
+        (None, None)
+    } else if let Some(ws) = args.worldspace.clone() {
         let at = match (args.at.as_deref(), args.pos.as_deref()) {
             (Some(&[x, y]), _) => (x, y),
             (Some(_), _) => bail!("--at takes two numbers"),
@@ -1544,13 +1853,6 @@ fn main() -> Result<()> {
     };
     let event_loop = EventLoop::new()?;
     let now = Instant::now();
-    let scripts_on = !args.no_scripts && (args.cell.is_some() || args.worldspace.is_some());
-    let log = GameLog::new(args.papyrus_log.as_deref()).context("opening --papyrus-log")?;
-    let backend = if args.no_audio || !cfg!(feature = "audio-device") {
-        Backend::Null
-    } else {
-        Backend::Device
-    };
     let ini_text = match &instance_sources {
         Some(s) => s.ini_text()?,
         None => args
@@ -1558,80 +1860,20 @@ fn main() -> Result<()> {
             .as_ref()
             .and_then(|p| std::fs::read_to_string(p).ok()),
     };
-    let controls = ini_text
-        .as_deref()
-        .map_or_else(ControlSettings::default, ControlSettings::from_ini);
     // A smoke run leaves the pointer to the desktop.
     let scripted_run = args.max_frames.is_some() || !args.screenshot_at.is_empty();
-    let config = SessionConfig::<Engine> {
-        threads: args.threads,
-        stream: stream_config,
-        water: water_options,
-        prefetch: !args.no_prefetch,
-        nif_water: !args.no_nif_water,
-        scripts: scripts_on.then_some(log),
-        ai: !args.no_ai,
-        difficulty: args.difficulty,
-        clock: SkyClock::new(args.hour, args.time_scale),
-        weather: WeatherConfig {
-            start: args.weather.clone(),
-            fast: args.weather_fast,
+    let launch = Launch {
+        sources: {
+            let (data, plugins, ini) = (data_dir.clone(), args.plugins.clone(), args.ini.clone());
+            Box::new(move || match &instance_sources {
+                Some(s) => Ok(s.clone()),
+                None => load::Sources::from_data(&data, plugins.as_deref(), ini.as_deref()),
+            })
         },
-        look: args
-            .look
-            .as_deref()
-            .and_then(|l| Some((*l.first()?, *l.get(1)?))),
-        start_pos: args
-            .pos
-            .as_deref()
-            .and_then(|p| Some(Vec3::new(*p.first()?, *p.get(1)?, *p.get(2)?))),
-        fly: args.fly,
-        third_person: args.third_person,
-        camera_zoom: args.camera_zoom,
-        controls,
-        lod: !args.no_lod,
-        audio: Some(Box::new(move |vfs: &Arc<Vfs>| {
-            let engine = Engine::new(
-                EngineConfig {
-                    backend,
-                    ..EngineConfig::default()
-                },
-                vfs_reader(Arc::clone(vfs)),
-            );
-            eprintln!(
-                "audio: {:?} backend at {} Hz",
-                engine.backend(),
-                engine.sample_rate()
-            );
-            engine
-        })),
-        ui: UiConfig {
-            on: !args.no_ui,
-            options: sky_ui::UiOptions {
-                modded_menus: !args.no_modded_menus,
-                ..sky_ui::UiOptions::default()
-            },
-            data_dir,
-            language: args
-                .ini
-                .as_ref()
-                .and_then(|p| std::fs::read_to_string(p).ok())
-                .and_then(|t| sky_ui::translations::language_from_ini(&t))
-                .unwrap_or_else(|| sky_ui::translations::DEFAULT_LANGUAGE.to_string()),
-        },
-        saves: SavesConfig {
-            dir: save_dir,
-            autosave: !args.no_autosave,
-        },
-        started,
-        cell: args.cell.is_some(),
-        // Set when the session starts, from the frames drawn until then.
-        start_frame: 0,
-        act_target: ActTarget {
-            actor: args.meet_ref.map(form_id),
-            distance: args.meet_distance,
-            fly: args.fly_actor.map(form_id),
-            fight: args.fly_fight,
+        save_dir: save_dir.clone(),
+        config: {
+            let args = args.clone();
+            Box::new(move |started| session_config(&args, &data_dir, &save_dir, &ini_text, started))
         },
     };
     let script = Script {
@@ -1676,6 +1918,7 @@ fn main() -> Result<()> {
         new_game: args.new_game,
     };
     let game = match vfs {
+        None if menu => Game::Menu(Box::new(FrontEnd::new(&launch))),
         Some(vfs) => Game::Meshes(MeshView {
             vfs,
             instances,
@@ -1689,11 +1932,14 @@ fn main() -> Result<()> {
         None => Game::Booting(Booting {
             cell: pending,
             exterior: pending_exterior,
-            config: Some(Box::new(config)),
+            config: Some(Box::new((launch.config)(started)?)),
         }),
     };
     let mut app = App {
         game,
+        launch,
+        chosen: None,
+        menu_keys: sky_game::ui::ui_key_schedule(&args.ui_key_at),
         threads: args.threads,
         model_options: ModelOptions {
             draw_effects: args.draw_effects,

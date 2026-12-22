@@ -51,7 +51,7 @@ mod sky;
 mod sleeping;
 mod talk;
 mod travelling;
-mod ui;
+pub(crate) mod ui;
 mod world_map;
 
 use std::collections::{HashMap, VecDeque};
@@ -324,6 +324,8 @@ pub struct FrameView {
     /// The world map is up: the camera is over it and the world is drawn
     /// as a map ([`sky_render::Renderer::set_map_view`]).
     pub map_view: bool,
+    /// The journal's "Main Menu" was chosen: this game is to be put down.
+    pub main_menu: bool,
 }
 
 impl FrameView {
@@ -344,6 +346,7 @@ impl FrameView {
             view_model_fov: crate::view::vertical_fov(crate::view::DEFAULT_VIEW_MODEL_FOV),
             constellation: None,
             map_view: false,
+            main_menu: false,
         }
     }
 }
@@ -582,6 +585,12 @@ pub struct Session<A: AudioOut> {
     /// `--fast-travel`: the marker to go to once the player stands.
     travel_flag: Option<GlobalFormId>,
     opening_wanted: bool,
+    /// The save chosen in the main menu, until the scripts are up to take
+    /// it; the picture is black until it is in.
+    menu_load: Option<PathBuf>,
+    covered: bool,
+    /// "Main Menu" was chosen in the journal.
+    main_menu_asked: bool,
     /// The controls of the last frame, to see one taken.
     had_controls: sky_runtime::player_controls::PlayerControls,
     /// A bed or bedroll the player activated (furniture whose marker
@@ -949,6 +958,9 @@ impl<A: AudioOut> Session<A> {
             journeys: (0, 0.0),
             travel_flag: None,
             opening_wanted: false,
+            menu_load: None,
+            covered: false,
+            main_menu_asked: false,
             had_controls: Default::default(),
             bed_activation: None,
             rest_date: None,
@@ -1053,6 +1065,7 @@ impl<A: AudioOut> Session<A> {
             anim_time: self.anim_clock,
             menu_time: self.menu_clock,
             quit: self.quit,
+            main_menu: self.leaving_for_the_menu(),
             ..FrameView::empty()
         }
     }
@@ -1136,6 +1149,7 @@ impl<A: AudioOut> Session<A> {
         self.update_travel(dt, scene);
         self.update_lod(scene);
         self.start_wanted_opening();
+        self.start_menu_load();
         self.update_scripts(dt, paused, scene);
         self.update_ui_messages();
         self.update_map(dt);
@@ -1179,10 +1193,13 @@ impl<A: AudioOut> Session<A> {
             self.tick_times.pop_front();
         }
         self.tick_times.push_back(work.elapsed());
-        let fade = self
-            .travel
-            .fade_level(Instant::now())
-            .max(self.script_fade());
+        let fade = if self.covered {
+            1.0
+        } else {
+            self.travel
+                .fade_level(Instant::now())
+                .max(self.script_fade())
+        };
         (fade, world_dt)
     }
 

@@ -7,13 +7,49 @@ use sky_ui::{UiAssets, UiLayer};
 use sky_vfs::Vfs;
 use std::sync::Arc;
 
-use super::Session;
+use super::{Session, UiConfig};
 use crate::audio::AudioOut;
 use crate::keys::apply_key;
 use crate::names::Names;
 use crate::physics::Mode;
 use crate::sink::UiTarget;
 use crate::ui::{hud_state, ui_messages};
+
+/// The files the menus read: `vfs`'s, the base game's to fall back to,
+/// and the interface translations for `plugins`.
+pub(crate) fn ui_assets(vfs: &Arc<Vfs>, config: &UiConfig, plugins: &[String]) -> Arc<UiAssets> {
+    // The base game's menus, for when a mod's are off or fail.
+    let vanilla = Vfs::builder()
+        .archive(config.data_dir.join("Skyrim - Interface.bsa"))
+        .build();
+    let assets = match vanilla {
+        Ok(v) => UiAssets::from_vfs_with_vanilla(Arc::clone(vfs), Arc::new(v)),
+        Err(e) => {
+            eprintln!("ui: no base game menus to fall back to ({e})");
+            UiAssets::from_vfs(Arc::clone(vfs))
+        }
+    };
+    // The interface translations: the base game's file, then the
+    // plugins' and other mods' (theirs win), in the game's language.
+    let plugins: Vec<&str> = plugins.iter().map(String::as_str).collect();
+    let files = sky_ui::translations::translation_files(
+        &config.language,
+        &plugins,
+        vfs.list("interface/translations/"),
+    );
+    let translations =
+        sky_ui::Translations::load(|f| vfs.read(f).ok().map(|d| d.into_owned()), &files);
+    eprintln!(
+        "ui: {} interface translations ({}) from {} files",
+        translations.len(),
+        config.language,
+        files.len()
+    );
+    if !assets.set_translations(translations) {
+        eprintln!("ui: interface translations were read already; the menus keep those");
+    }
+    assets
+}
 
 impl<A: AudioOut> Session<A> {
     /// Runs on menus made by the caller (a headless one has no GPU).
@@ -78,22 +114,8 @@ impl<A: AudioOut> Session<A> {
         if !self.wants_ui() {
             return;
         }
-        let vfs = &self.vfs;
         let UiTarget { gpu, format, size } = target;
         let t = Instant::now();
-        // The base game's menus, for when a mod's are off or fail.
-        let vanilla = Vfs::builder()
-            .archive(self.ui_config.data_dir.join("Skyrim - Interface.bsa"))
-            .build();
-        let assets = match vanilla {
-            Ok(v) => UiAssets::from_vfs_with_vanilla(Arc::clone(vfs), Arc::new(v)),
-            Err(e) => {
-                eprintln!("ui: no base game menus to fall back to ({e})");
-                UiAssets::from_vfs(Arc::clone(vfs))
-            }
-        };
-        // The interface translations: the base game's file, then the
-        // plugins' and other mods' (theirs win), in the game's language.
         let plugins: Vec<String> = self
             .world
             .load_order()
@@ -101,23 +123,7 @@ impl<A: AudioOut> Session<A> {
             .iter()
             .map(|p| p.name.clone())
             .collect();
-        let plugins: Vec<&str> = plugins.iter().map(String::as_str).collect();
-        let files = sky_ui::translations::translation_files(
-            &self.ui_config.language,
-            &plugins,
-            vfs.list("interface/translations/"),
-        );
-        let translations =
-            sky_ui::Translations::load(|f| vfs.read(f).ok().map(|d| d.into_owned()), &files);
-        eprintln!(
-            "ui: {} interface translations ({}) from {} files",
-            translations.len(),
-            self.ui_config.language,
-            files.len()
-        );
-        if !assets.set_translations(translations) {
-            eprintln!("ui: interface translations were read already; the menus keep those");
-        }
+        let assets = ui_assets(&self.vfs, &self.ui_config, &plugins);
         let ui = UiLayer::new(assets, Some((gpu, format)), size, self.ui_config.options);
         let (hud, message_box) = ui.origins();
         eprintln!(

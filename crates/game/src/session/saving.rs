@@ -65,13 +65,16 @@ impl<A: AudioOut> Session<A> {
         let t = Instant::now();
         let state = saves::world_state(self.ai.as_ref(), Some(&self.rig.world));
         let game_state = t.elapsed();
+        let place = self.place_name();
         let Some(sc) = self.scripts.as_mut() else {
             return self.refuse_save(what, "scripts are off");
         };
         let world = self.world.clone();
-        let Some((save, snapshot)) = saves::capture(&mut sc.host, Some(player), state, what) else {
+        let Some((mut save, snapshot)) = saves::capture(&mut sc.host, Some(player), state, what)
+        else {
             return self.refuse_save(what, "the scripts are still starting");
         };
+        save.info.place = place;
         let pending = PendingSave {
             save,
             path,
@@ -175,7 +178,7 @@ impl<A: AudioOut> Session<A> {
     }
 
     /// Says on the HUD why nothing was loaded.
-    fn say_not_loaded(&mut self, why: &str) {
+    pub(super) fn say_not_loaded(&mut self, why: &str) {
         self.notify(&format!("The game could not be loaded: {why}"));
     }
 
@@ -183,6 +186,7 @@ impl<A: AudioOut> Session<A> {
     /// tried. Otherwise it is said, by the journal if it is up.
     fn load_failed(&mut self, why: &str) {
         eprintln!("load failed: {why}");
+        self.covered = false;
         match self.saves.death_older.take() {
             Some(older) => {
                 if !self.load_after_death(older) {
@@ -297,6 +301,7 @@ impl<A: AudioOut> Session<A> {
     /// every system's state of the game left behind goes.
     fn apply_load(&mut self, mut l: Loaded, scene: &mut dyn SceneSink) {
         let t = Instant::now();
+        let covered = std::mem::take(&mut self.covered);
         // A save of another space: the cells shown now are left behind,
         // so they must not load into the restored game.
         let here = self.player_state().space;
@@ -445,6 +450,9 @@ impl<A: AudioOut> Session<A> {
         }
         if let Some(p) = l.player {
             self.place_player(p, scene);
+            if covered {
+                self.travel.stay_black(Instant::now());
+            }
         }
     }
 

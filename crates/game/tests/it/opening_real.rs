@@ -45,7 +45,8 @@ fn a_new_game_reaches_stage_15_of_the_opening_by_itself() {
     };
     r.session.start_opening_when_ready();
     // A new game is black from its first frame.
-    assert_eq!(r.step(&Default::default()).fade, 1.0);
+    let mut black = r.step(&Default::default()).fade;
+    assert_eq!(black, 1.0);
 
     let done = |s: &Session<FakeAudio>| {
         s.runtime()
@@ -56,7 +57,11 @@ fn a_new_game_reaches_stage_15_of_the_opening_by_itself() {
     let mut seen = Vec::new();
     while !seen.contains(&15) {
         assert!(Instant::now() < end, "stuck at stages {seen:?}");
-        r.step(&Default::default());
+        let fade = r.step(&Default::default()).fade;
+        // Never shown and black again: no frame of the world slips in
+        // before the script's black.
+        assert!(fade <= black, "{black} then {fade}");
+        black = fade;
         seen = done(&r.session);
         std::thread::sleep(Duration::from_millis(8));
     }
@@ -68,7 +73,9 @@ fn a_new_game_reaches_stage_15_of_the_opening_by_itself() {
     let tether = "ObjectReference.TetherToHorse";
     while !log.summary().unbound_natives.contains_key(tether) {
         assert!(Instant::now() < end, "still waiting for the carts");
-        r.step(&Default::default());
+        let fade = r.step(&Default::default()).fade;
+        assert!(fade <= black, "{black} then {fade}");
+        black = fade;
         std::thread::sleep(Duration::from_millis(8));
     }
     // The script's move took the player out of the cells it started in.
@@ -87,6 +94,8 @@ fn a_new_game_reaches_stage_15_of_the_opening_by_itself() {
     loop {
         assert!(Instant::now() < end, "still black: {:?}", levels.last());
         let fade = r.step(&Default::default()).fade;
+        assert!(fade <= black, "{black} then {fade}");
+        black = fade;
         levels.push(fade);
         if fade == 0.0 {
             break;

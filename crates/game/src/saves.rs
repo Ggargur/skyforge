@@ -168,6 +168,8 @@ pub fn capture(
                 game_days,
                 saved_at,
                 plugins: Vec::new(),
+                place: String::new(),
+                level: rt.player_level(),
             },
             player,
             runtime,

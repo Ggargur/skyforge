@@ -453,6 +453,7 @@ fn full_save() -> SaveGame {
             game_days: 3.25,
             saved_at: 1_700_000_000,
             plugins: PLUGINS.map(String::from).to_vec(),
+            ..Default::default()
         },
         player: Some(PlayerState {
             space: Space::Interior(gid(0x900)),
@@ -537,8 +538,9 @@ fn the_full_save_reads_back_whole() {
 /// `CRIM` the days served and the sentence's gear (16 bytes, appended
 /// without a version bump), `FLYR` the flights (51), `FAVS` the
 /// favourites (17), `MARK` the map markers (17) and then the byte of fast
-/// travel turned off (1); `CTRL` what scripts took from the player.
-const GOLDEN: (usize, u64, usize, u64) = (76, 0x8df3_55d0_7578_60a8, 1314, 0x92c8_993c_c497_87d5);
+/// travel turned off (1). `INFO` then appended the place and level (3 in
+/// this header); `CTRL` what scripts took from the player.
+const GOLDEN: (usize, u64, usize, u64) = (79, 0xa52f_94a6_2902_99e9, 1314, 0x92c8_993c_c497_87d5);
 
 // --------------------------------------------------- the table itself
 
