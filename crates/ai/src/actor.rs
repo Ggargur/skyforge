@@ -1469,7 +1469,8 @@ fn tick_actor(
                 }
                 match steer {
                     Steer::Go { direction, gait } => {
-                        wish = if crowd.is_empty() {
+                        // Standing at its path's end, it is not pushed about.
+                        wish = if crowd.is_empty() || direction == Vec2::ZERO {
                             direction
                         } else {
                             avoid(
