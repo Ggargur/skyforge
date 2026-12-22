@@ -426,6 +426,8 @@ pub struct Animator {
     /// Whether an enter event is sent until a state takes it
     /// ([`Animator::insist_on_enter`]), and the one not taken yet.
     insists: bool,
+    /// Whether it sneaks, and whether the graph was last told it does.
+    sneaking: (bool, bool),
     owed_enter: Option<u16>,
     /// Gait events (and the first `turnStop`) not taken yet, with the
     /// seconds left sending them (see the module docs).
@@ -503,6 +505,7 @@ impl Animator {
             vars,
             moving: false,
             turning: 0,
+            sneaking: (false, false),
             pose: None,
             pose_events: None,
             next_events: None,
@@ -699,6 +702,12 @@ impl Animator {
     /// walk follows the AI's speed (see the module docs).
     pub fn take_root_motion(&mut self) -> Offset {
         std::mem::take(&mut self.root_step)
+    }
+
+    /// Whether the actor sneaks, told to the graph by the next update.
+    /// (The player's graph is told by [`crate::player_graph`].)
+    pub fn set_sneaking(&mut self, sneaking: bool) {
+        self.sneaking.0 = sneaking;
     }
 
     /// Tells the graph how the actor flies, or (`None`) that it does not:
@@ -945,6 +954,19 @@ impl Animator {
                 _ => {}
             }
         }
+        // `SneakStart` each update: a state machine entered since (it
+        // starts moving) starts standing, and a graph already sneaking
+        // takes it no further.
+        let (sneaking, told) = self.sneaking;
+        if sneaking != told {
+            self.set_variable("iIsInSneak", f32::from(u8::from(sneaking)));
+        }
+        if sneaking && !posed {
+            self.instance.send_named(p, "SneakStart");
+        } else if !sneaking && told {
+            self.instance.send_named(p, "SneakStop");
+        }
+        self.sneaking.1 = sneaking;
         self.instance.update(p, dt);
         if let Some(g) = &mut self.getting_up {
             g.elapsed += dt;

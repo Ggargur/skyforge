@@ -10,7 +10,7 @@ use std::time::Duration;
 use glam::Vec3;
 use sky_ai::furniture::{MarkerUse, Side};
 use sky_esp::Subrecords;
-use sky_game::animation::vfs_projects;
+use sky_game::animation::{Animator, vfs_projects};
 use sky_game::combat::Swing;
 use sky_game::player_graph::{Hands, PlayerAct, PlayerFrame, PlayerGraph};
 use sky_loadorder::GlobalFormId;
@@ -689,4 +689,94 @@ fn the_player_sits_and_gets_up_with_a_weapon_just_put_away() {
         }
     }
     assert!(failed.is_empty(), "{failed:#?}");
+}
+
+/// The graph is told the player sneaks or sprints for as long as it does,
+/// so that the state machines it enters meanwhile hear it (issue #295).
+#[test]
+#[ignore = "needs SKYRIM_DATA"]
+fn sneaking_and_sprinting_survive_starting_to_move_and_drawing() {
+    let Some((p, _)) = male() else { return };
+    let standing = || PlayerFrame {
+        grounded: true,
+        ..PlayerFrame::default()
+    };
+    let mut wrong = Vec::new();
+    let mut check = |what: String, g: &PlayerGraph, clip: &str| {
+        println!("{what}: {:?}", playing(g));
+        if !any(&playing(g), clip) {
+            wrong.push(format!("{what}: {:?}", playing(g)));
+        }
+    };
+    let sword = Some(Hands { right: 1, left: 0 });
+    for drawn in [None, sword] {
+        for speed in [80.0, 370.0] {
+            let mut g = PlayerGraph::new(Arc::clone(&p));
+            let mut f = PlayerFrame {
+                drawn,
+                ..standing()
+            };
+            go(&mut g, &mut f, 0.0, 2.0);
+            f.sneaking = true;
+            go(&mut g, &mut f, 0.0, 2.0);
+            go(&mut g, &mut f, speed, 1.0);
+            check(format!("sneak {drawn:?} at {speed}"), &g, "sneak");
+            f.sneaking = false;
+            go(&mut g, &mut f, speed, 1.0);
+            let gait = if speed > 100.0 { "run" } else { "walk" };
+            check(format!("stood up {drawn:?} at {speed}"), &g, gait);
+        }
+        for into_the_run in [0.2, 0.4] {
+            let mut g = PlayerGraph::new(Arc::clone(&p));
+            let mut f = PlayerFrame {
+                drawn,
+                ..standing()
+            };
+            go(&mut g, &mut f, 0.0, 2.0);
+            go(&mut g, &mut f, 370.0, into_the_run);
+            f.sprinting = true;
+            go(&mut g, &mut f, 500.0, 2.0);
+            let what = format!("sprint {into_the_run} s into a run, {drawn:?}");
+            check(what, &g, "sprint");
+        }
+    }
+    // Drawing and crouching on one frame.
+    let mut g = PlayerGraph::new(Arc::clone(&p));
+    let mut f = standing();
+    go(&mut g, &mut f, 0.0, 2.0);
+    f.sneaking = true;
+    f.drawn = sword;
+    go(&mut g, &mut f, 0.0, 3.0);
+    check("draw and crouch".into(), &g, "sneak1hm");
+    assert!(wrong.is_empty(), "{wrong:#?}");
+}
+
+/// The graph of an NPC that sneaks plays the sneaking clips, standing and
+/// walking.
+#[test]
+#[ignore = "needs SKYRIM_DATA"]
+fn a_sneaking_npc_s_graph_crouches() {
+    let Some((p, _)) = male() else { return };
+    let mut g = Animator::new(p, 0.0);
+    let mut feet = Vec3::ZERO;
+    let mut go = |g: &mut Animator, speed: f32| -> Vec<String> {
+        for _ in 0..60 {
+            feet.x += speed * DT;
+            g.update(feet, 0.0, speed, None, DT);
+        }
+        g.clips()
+            .iter()
+            .filter_map(|c| g.project().animation_path(c.animation))
+            .map(|p| p.to_ascii_lowercase())
+            .collect()
+    };
+    go(&mut g, 0.0);
+    g.set_sneaking(true);
+    let still = go(&mut g, 0.0);
+    assert!(any(&still, "sneak"), "{still:?}");
+    let walking = go(&mut g, 80.0);
+    assert!(any(&walking, "sneakwalk"), "{walking:?}");
+    g.set_sneaking(false);
+    let up = go(&mut g, 80.0);
+    assert!(!any(&up, "sneak"), "{up:?}");
 }

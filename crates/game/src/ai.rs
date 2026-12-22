@@ -1907,6 +1907,7 @@ impl AiDriver {
             let due = near
                 || (self.animate_frame + i as u64).is_multiple_of(FAR_ANIMATE_EVERY)
                 || a.pose().is_some() != anim.posed();
+            anim.set_sneaking(a.stance() == sky_ai::Stance::Sneaking);
             // The graph picks its clips by the speed the actor is asked to
             // move at; the clips' own pace then moves it
             // ([`Animator::pace`]).

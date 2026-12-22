@@ -194,6 +194,22 @@ pub fn changes(was: &Stance, now: &Stance) -> Vec<Cmd> {
     out
 }
 
+/// The stance events told again while it lasts. A locomotion or drawn
+/// state machine entered since the edge (`moveStart`, a draw finishing)
+/// starts in its standing or running state, so it hears `SneakStart` or
+/// `SprintStart` only now; a graph already sneaking or sprinting takes
+/// neither. In the air the jump states are left alone.
+fn held(was: &Stance, now: &Stance) -> Option<Cmd> {
+    if now.airborne || was.airborne {
+        return None;
+    }
+    if now.sneaking {
+        return was.sneaking.then_some(Cmd::Event("SneakStart"));
+    }
+    let sprint = |s: &Stance| s.sprinting && s.moving && !s.sneaking;
+    (sprint(was) && sprint(now)).then_some(Cmd::Event("SprintStart"))
+}
+
 fn land_event(now: &Stance) -> &'static str {
     if now.moving {
         "JumpLandDirectional"
@@ -432,6 +448,11 @@ impl PlayerGraph {
         for c in changes(&self.stance, &now) {
             self.apply(c);
         }
+        if f.pose.is_none() {
+            for c in held(&self.stance, &now) {
+                self.apply(c);
+            }
+        }
         self.stance = now;
         if landed {
             self.landing = Some(Landing {
@@ -473,12 +494,6 @@ impl PlayerGraph {
             l.elapsed += dt;
             if let Some(e) = l.unsent {
                 self.apply(Cmd::Event(e));
-            }
-            if now.sneaking {
-                self.apply(Cmd::Event("SneakStart"));
-            }
-            if now.sprinting && now.moving && !now.sneaking {
-                self.apply(Cmd::Event("SprintStart"));
             }
             if now.moving {
                 self.animator.resume_moving();
@@ -659,6 +674,30 @@ mod tests {
                 Cmd::Event("SprintStop")
             ]
         );
+    }
+
+    #[test]
+    fn sneaking_and_sprinting_are_told_again_while_they_last() {
+        let still = Stance::default();
+        let sneak = Stance {
+            sneaking: true,
+            ..still
+        };
+        // The change itself is `changes`' to tell.
+        assert_eq!(held(&still, &sneak), None);
+        assert_eq!(held(&sneak, &sneak), Some(Cmd::Event("SneakStart")));
+        let sprint = Stance {
+            sprinting: true,
+            moving: true,
+            ..still
+        };
+        assert_eq!(held(&sprint, &sprint), Some(Cmd::Event("SprintStart")));
+        assert_eq!(held(&sprint, &still), None);
+        let jumping = Stance {
+            airborne: true,
+            ..sneak
+        };
+        assert_eq!(held(&sneak, &jumping), None);
     }
 
     #[test]
