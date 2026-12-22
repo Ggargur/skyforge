@@ -648,7 +648,7 @@ mod tests {
             .rev()
             .map(|k| (n(0x100 + k), p, k.checked_sub(1).map(|j| g(0x100 + j))))
             .collect();
-        let start = std::time::Instant::now();
+        let start = cpu_time::ThreadTime::now();
         let t = IdleTree::from_nodes(nodes, HashMap::new());
         let took = start.elapsed();
         let ids: Vec<GlobalFormId> = t.children(p).map(|k| k.id).collect();

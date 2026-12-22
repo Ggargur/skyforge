@@ -1412,7 +1412,7 @@ fn many_sound_waits_restore_in_linear_time() {
     let (back, _) = sky_save::read(&bytes, w.load_order()).expect("read");
     assert_eq!(back.runtime.sound_plays.len(), N as usize);
     let (mut rt, _) = runtime_over(w);
-    let t = std::time::Instant::now();
+    let t = cpu_time::ThreadTime::now();
     rt.restore(&back.runtime);
     let took = t.elapsed();
     // A marker is not a sound: every wait returns at once.

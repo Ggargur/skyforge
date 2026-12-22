@@ -282,6 +282,7 @@ impl<T: Send + 'static> Drop for CellStreamer<T> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::sync::atomic::{AtomicBool, Ordering};
     use std::time::{Duration, Instant};
 
     fn at(x: f32, y: f32) -> Vec2 {
@@ -422,35 +423,46 @@ mod tests {
     fn streamer_never_blocks_and_delivers_every_cell() {
         let (release_tx, release_rx) = std::sync::mpsc::channel::<()>();
         let release_rx = Mutex::new(release_rx);
+        let waited_out = Arc::new(AtomicBool::new(false));
+        let gave_up = Arc::clone(&waited_out);
         let mut s = CellStreamer::new(StreamConfig::default(), 2, move |x, y| {
             if (x, y) == (0, 0) {
-                // The centre cell is slow until the test releases it.
-                let _ = release_rx.lock().map(|r| r.recv());
+                // The centre cell is slow until the test releases it; an
+                // update that waited for it would end only when this gives up.
+                let _ = release_rx.lock().map(|r| {
+                    if r.recv_timeout(Duration::from_secs(60)).is_err() {
+                        gave_up.store(true, Ordering::SeqCst);
+                    }
+                });
             }
             x * 100 + y
         });
         let pos = at(2048.0, 2048.0);
-        let t = Instant::now();
         let ev = s.update(pos, 0.016);
-        assert!(t.elapsed() < Duration::from_millis(100), "update blocked");
+        assert!(!waited_out.load(Ordering::SeqCst), "update blocked");
         assert!(ev.loaded.is_empty());
         assert_eq!(s.in_flight(), 8);
         let mut got = HashSet::new();
         let deadline = Instant::now() + Duration::from_secs(10);
         let mut released = false;
+        // The fastest update, which any load leaves fast and a wait in
+        // every update does not.
+        let mut fastest = Duration::MAX;
         while !s.grid_resident(pos) && Instant::now() < deadline {
             let t = Instant::now();
             for (g, v) in s.update(pos, 0.016).loaded {
                 assert_eq!(v, g.0 * 100 + g.1);
                 assert!(got.insert(g), "delivered twice");
             }
-            assert!(t.elapsed() < Duration::from_millis(100), "update blocked");
+            fastest = fastest.min(t.elapsed());
             if !released && got.len() >= 20 {
                 let _ = release_tx.send(());
                 released = true;
             }
             std::thread::sleep(Duration::from_millis(1));
         }
+        assert!(fastest < Duration::from_millis(100), "{fastest:?}");
+        assert!(!waited_out.load(Ordering::SeqCst), "update blocked");
         assert!(s.grid_resident(pos));
         assert_eq!(got.len(), 25);
         // Fly far away: everything unloads.

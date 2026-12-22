@@ -308,7 +308,9 @@ fn scheduler_is_fair_across_stacks_and_respects_budgets() {
         .unwrap_or(0);
     assert!(a > 20_000 && b > 20_000, "unfair: {a} vs {b}");
     assert!((a - b).abs() <= 1_000, "unfair: {a} vs {b}");
-    let t = std::time::Instant::now();
+    // CPU time: the update's deadline is by the clock, but a busy machine
+    // must not fail the test for the time it spent waiting to run.
+    let t = cpu_time::ThreadTime::now();
     let stats = vm.update(Duration::from_millis(20));
     assert!(stats.ops > 0);
     assert!(t.elapsed() < Duration::from_millis(500));

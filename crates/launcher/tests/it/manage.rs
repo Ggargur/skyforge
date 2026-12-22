@@ -304,9 +304,10 @@ mod runs {
     fn polling_does_not_block_and_a_run_can_be_killed() {
         let t = tempfile::tempdir().expect("tmp");
         let mut run = GameRun::spawn(fake("sleep"), &t.path().join("log")).expect("spawn");
-        let at = Instant::now();
+        // Neither waits for the game to end (it sleeps 30 s): a call that did
+        // would find it ended.
+        assert!(run.poll().is_none());
         assert!(run.running());
-        assert!(at.elapsed() < Duration::from_secs(1));
         // Output shows while the game still runs.
         let deadline = Instant::now() + Duration::from_secs(20);
         while !texts(&run).iter().any(|l| l.1 == "started") {

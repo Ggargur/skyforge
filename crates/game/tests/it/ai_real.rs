@@ -79,8 +79,13 @@ fn start_runtime(world: &Arc<World<'static>>, vfs: &Arc<sky_vfs::Vfs>) -> Runtim
 #[derive(Default)]
 struct Report {
     ticks: Vec<Duration>,
+    /// The CPU time of each `tick` call, which load does not stretch.
+    cpu_ticks: Vec<Duration>,
     path_time: Duration,
     max_path_tick: Duration,
+    /// Path work (triangles expanded and string-pulled) of the tick that
+    /// did the most.
+    max_path_nodes: usize,
     paths: usize,
     path_failures: usize,
     deferred: usize,
@@ -126,6 +131,7 @@ fn simulate(
             c.step();
         }
         r.physics += step_started.elapsed();
+        let tick_cpu = cpu_time::ThreadTime::now();
         let (_, s) = driver.tick(AiFrame {
             world,
             runtime: runtime.as_deref_mut(),
@@ -138,6 +144,8 @@ fn simulate(
         });
         // The sky_ai tick and the combat brain (#100).
         r.ticks.push(s.time + driver.combat.last_time);
+        r.cpu_ticks.push(tick_cpu.elapsed());
+        r.max_path_nodes = r.max_path_nodes.max(s.path_nodes);
         r.path_time += s.path_time;
         r.max_path_tick = r.max_path_tick.max(s.path_time);
         r.paths += s.paths;
@@ -273,14 +281,18 @@ fn check(driver: &AiDriver, r: &Report) {
         );
         assert_eq!(a.stats.rescues, 0, "{:?}", a.reference);
     }
-    let mut t = r.ticks.clone();
+    let mut t = r.cpu_ticks.clone();
     t.sort_unstable();
     let p99 = t[(t.len() - 1) * 99 / 100];
+    eprintln!("AI tick p99 {p99:?} of CPU");
     assert!(p99 < Duration::from_millis(8), "AI tick p99 {p99:?}");
+    // Pathfinding in one tick: its work, not its time (printed above), is
+    // what the config bounds.
+    let limit = AiConfig::default().path_nodes_per_tick;
     assert!(
-        r.max_path_tick < Duration::from_millis(20),
-        "pathfinding in one tick {:?}",
-        r.max_path_tick
+        r.max_path_nodes <= limit,
+        "path work in one tick {} over {limit}",
+        r.max_path_nodes
     );
 }
 

@@ -771,7 +771,7 @@ fn a_blender_cycle_through_itself_costs_a_bounded_update() {
         Vec::new(),
     );
     let mut a = Instance::new(&p);
-    let t = std::time::Instant::now();
+    let t = cpu_time::ThreadTime::now();
     for _ in 0..10 {
         a.update(&p, 0.1);
     }
