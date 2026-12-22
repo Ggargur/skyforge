@@ -361,6 +361,8 @@ struct Game {
     /// Where the player looks (zero: unknown).
     view: Vec3,
     hour: f64,
+    /// Another cell of the space shown.
+    also: Option<GlobalFormId>,
 }
 
 impl Game {
@@ -413,6 +415,7 @@ impl Game {
             player: Vec3::new(0.0, -100.0, 0.0),
             view: Vec3::ZERO,
             hour,
+            also: None,
         }
     }
 
@@ -436,7 +439,8 @@ impl Game {
                 yaw: 0.0,
             },
         );
-        let cells = self.cells();
+        let mut cells = self.cells();
+        cells.extend(self.also.map(|c| (c, CellKey::Grid((50, 50)))));
         let ready = |_: Vec3| true;
         self.ai.update(LiveFrame {
             world: &self.world,
@@ -2030,7 +2034,6 @@ fn records_with_disabled(disabled: Vec<CellActor>) -> CellReader {
 /// A game whose actors can also be read alone (the innkeeper, or one made
 /// at play); only the inn's read places her.
 fn brought_in(hour: f64) -> Game {
-    let mut g = Game::with(hour, records());
     let actors: sky_game::live::ActorReader = Arc::new(|reference, _base| {
         let mut a = innkeeper();
         if reference != gid(ACTOR) {
@@ -2041,6 +2044,12 @@ fn brought_in(hour: f64) -> Game {
         }
         Some(a)
     });
+    with_actors(hour, records(), actors)
+}
+
+/// A game reading cells with `cells` and lone actors with `actors`.
+fn with_actors(hour: f64, cells: CellReader, actors: sky_game::live::ActorReader) -> Game {
+    let mut g = Game::with(hour, Arc::clone(&cells));
     let cfg = LiveConfig {
         ai: AiConfig {
             full_radius: 2000.0,
@@ -2048,7 +2057,7 @@ fn brought_in(hour: f64) -> Game {
         },
         ..LiveConfig::default()
     };
-    g.ai = LiveAi::with_actor_reader(cfg, records(), actors).expect("worker");
+    g.ai = LiveAi::with_actor_reader(cfg, cells, actors).expect("worker");
     g.ai.attach(&mut g.host);
     g
 }
@@ -2118,6 +2127,40 @@ fn an_actor_moved_in_from_a_cell_never_read_runs_and_leaves_again() {
     g.frame();
     assert!(g.shown());
     assert_eq!(g.cell(), Some(gid(fx::INN)));
+}
+
+/// An actor moved within its worldspace goes on visiting when the grid
+/// cell of its record comes in and goes again, and scripts still rule it.
+#[test]
+fn a_moved_actor_outlasts_the_cell_of_its_record() {
+    let record_cell = gid(0xABC);
+    let townswoman = || {
+        let mut a = innkeeper();
+        a.spec.packages.clear();
+        a.places.clear();
+        a.home = Some(SpaceKey::Exterior(gid(fx::TOWN)));
+        a
+    };
+    let empty = records_with_disabled(Vec::new());
+    let cells: CellReader = Arc::new(move |cell| {
+        let mut c = empty(cell)?;
+        if cell == record_cell {
+            c.actors.push(townswoman());
+        }
+        Some(c)
+    });
+    let mut g = with_actors(10.0, cells, Arc::new(move |_, _| Some(townswoman())));
+    g.go_to_town();
+    g.move_to(fx::TOWN_INN_DOOR, 500.0);
+    g.until(|g| g.running());
+    for also in [Some(record_cell), None] {
+        g.also = also;
+        g.frames();
+        assert!(g.running() && g.shown(), "{also:?}");
+    }
+    g.script("Disable", vec![Value::Bool(false)]);
+    g.frames();
+    assert!(!g.running() && !g.shown());
 }
 
 /// One its record places disabled runs once a script enables it, and

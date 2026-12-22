@@ -361,18 +361,14 @@ impl State {
     /// over the civil war's sides; TODO(unverified), read off the data's
     /// intent). Else enemy when a faction of `a`
     /// holds a faction of `b` as an enemy, else ally or friend when one
-    /// holds it so, else neutral; also friend when they share a faction.
+    /// holds it so, else neutral; also friend when they share a faction
+    /// that is not its own enemy (`C00JorrvaskrFightingFaction` is).
     /// TODO(unverified): how the original weighs mixed reactions.
     pub fn actor_reaction(&mut self, a: GlobalFormId, b: GlobalFormId) -> u32 {
         let (given_a, given_b) = (self.alias_factions(a), self.alias_factions(b));
         for &x in &given_a {
             for &y in &given_b {
-                let r = if x == y {
-                    Some(REACTION_FRIEND)
-                } else {
-                    self.faction_reaction(x, y)
-                };
-                if let Some(r @ (REACTION_ALLY | REACTION_FRIEND)) = r {
+                if let Some(r @ (REACTION_ALLY | REACTION_FRIEND)) = self.faction_reaction(x, y) {
                     return r;
                 }
             }
@@ -384,11 +380,10 @@ impl State {
         let mut best = REACTION_NEUTRAL;
         for &x in &fa {
             for &y in &fb {
-                let r = if x == y {
-                    REACTION_FRIEND
-                } else {
-                    self.faction_reaction(x, y).unwrap_or(REACTION_NEUTRAL)
-                };
+                let mut r = self.faction_reaction(x, y).unwrap_or(REACTION_NEUTRAL);
+                if x == y && r == REACTION_NEUTRAL {
+                    r = REACTION_FRIEND;
+                }
                 if r == REACTION_ENEMY {
                     return REACTION_ENEMY;
                 }

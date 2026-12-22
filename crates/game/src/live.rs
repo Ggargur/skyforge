@@ -1887,6 +1887,11 @@ impl LiveAi {
                 self.dirty = true;
                 continue;
             }
+            // It visits another cell of this space: it goes on there, and
+            // stays away, so that what was read of it outlasts this cell.
+            if self.visiting.contains(&id) && self.away.contains_key(&id) {
+                continue;
+            }
             let disabled = still(rt, id);
             let placement = rt.placement(id);
             let chosen = self
