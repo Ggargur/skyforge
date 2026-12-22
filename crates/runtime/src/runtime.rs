@@ -723,6 +723,11 @@ impl Runtime {
                 q.completed |= e.completes_quest();
                 q.failed |= e.fails_quest();
             }
+            if let Some(i) = entry.filter(|&i| i < sd.log_entries.len())
+                && let Ok(i) = u16::try_from(i)
+            {
+                st.quest_state(quest).log_entry(stage, i);
+            }
             let fragment = entry.and_then(|i| {
                 def.fragments
                     .iter()
@@ -2257,6 +2262,31 @@ impl Runtime {
     /// The location filling location alias `alias` of `quest`.
     pub fn alias_location(&self, quest: GlobalFormId, alias: u32) -> Option<GlobalFormId> {
         self.alias_ref(quest, alias)
+    }
+
+    /// Every quest the player has a history with: running, completed or
+    /// failed, by FormID.
+    pub fn journal_quests(&self) -> Vec<(GlobalFormId, QuestStatus)> {
+        let st = lock(&self.shared);
+        let mut v: Vec<_> = st
+            .quests
+            .iter()
+            .filter(|(_, s)| s.running || s.completed || s.failed)
+            .map(|(&id, s)| (id, QuestStatus::from(s)))
+            .collect();
+        v.sort_unstable_by_key(|(id, _)| *id);
+        v
+    }
+
+    /// Tracks `quest` or stops tracking it (`SetActive`); only a running
+    /// quest can be tracked. Whether it is now.
+    pub fn set_quest_active(&mut self, quest: GlobalFormId, active: bool) -> bool {
+        let mut st = lock(&self.shared);
+        if st.quest_def(quest).is_none() {
+            return false;
+        }
+        st.set_quest_active(quest, active);
+        st.quest_state(quest).active
     }
 
     /// Quests currently running.

@@ -618,6 +618,7 @@ impl State {
         let q = self.quest_state(id);
         q.stage = 0;
         q.stages_done.clear();
+        q.log.clear();
         q.objectives.clear();
         q.completed = false;
         q.failed = false;

@@ -262,7 +262,10 @@ fn round_trip(mut rt: Runtime, world: Arc<World<'static>>) {
 
 #[test]
 fn quests_globals_timers_and_stacks_round_trip() {
-    round_trip(quest_game(), world());
+    let game = quest_game();
+    let log = &game.quest(gid(START_QUEST)).expect("state").log;
+    assert!(log.ends_with(&[(10, 0)]), "{log:?}");
+    round_trip(game, world());
 }
 
 #[test]

@@ -79,6 +79,8 @@ pub struct LogEntry<'a> {
     pub conditions: Vec<Condition<'a>>,
     /// `NAM0`: quest to start next.
     pub next_quest: Option<FormRef>,
+    /// `CNAM`: the journal's text for the entry.
+    pub text: Option<LString<'a>>,
 }
 
 impl LogEntry<'_> {
@@ -396,6 +398,13 @@ impl<'a> RecordView<'a> for Qust<'a> {
                         Some(e) => condition_field(&mut e.conditions, sig, d),
                         None => Ok(false),
                     };
+                }
+                (b"CNAM", Section::Stage) => {
+                    let t = decode_lstring(d, loc, StringTable::DlStrings)?;
+                    match v.stages.last_mut().and_then(|s| s.log_entries.last_mut()) {
+                        Some(e) => e.text = Some(t),
+                        None => return Ok(false),
+                    }
                 }
                 (b"NAM0", Section::Stage) => {
                     let q = parse(d, |c| c.form())?;
