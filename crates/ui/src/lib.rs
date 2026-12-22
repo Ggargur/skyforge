@@ -42,6 +42,7 @@ pub mod journal_menu;
 pub mod layer;
 pub mod level_up_menu;
 pub mod lockpicking_menu;
+pub mod map_menu;
 pub mod menu;
 pub mod message_box;
 mod mouse_extensions;
@@ -77,6 +78,7 @@ pub use journal_menu::{
 };
 pub use layer::{HUD_CRAFTING_MODE, MenuOrigin, MenuStatus, UiLayer, UiOptions, UiTimings};
 pub use level_up_menu::{LevelUpChoice, LevelUpMenu};
+pub use map_menu::{MapEvent, MapIcon, MapInput, MapMenu, MapSpot, PLAYER_ICON};
 pub use lockpicking_menu::{LockInfo, LockpickingEvent, LockpickingMenu};
 pub use message_box::{MessageAnswer, MessageBox, MessageRequest};
 pub use sleep_wait_menu::{SleepWaitEvent, SleepWaitMenu};
