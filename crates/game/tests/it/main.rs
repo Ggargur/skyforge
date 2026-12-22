@@ -44,6 +44,7 @@ mod live_real;
 mod locomotion_real;
 mod lod_real;
 mod magic;
+mod map_markers;
 mod magic_menu;
 mod magic_menu_real;
 mod mare_real;

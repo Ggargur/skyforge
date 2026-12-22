@@ -9,6 +9,16 @@
 //! - `SetHealthMeterPercent(percent 0..100, force)`, and `Magicka`, `Stamina`.
 //! - `SetCompassAngle(playerAngle, compassAngle, showCompass)`: degrees,
 //!   0 north, 90 east.
+//! - `CompassTargetDataA`, then `SetCompassMarkers()`: the markers on the
+//!   compass, four numbers each: bearing in degrees (as the heading),
+//!   alpha 0..100, the marker clip's frame and its scale in percent. The
+//!   movie places them by the next `SetCompassAngle`. Seen in the running
+//!   movie: the array and the two methods are among its members, as are
+//!   the constants `CompassMarkerLocations` (5) and
+//!   `CompassMarkerUndiscovered` (72); what each number does was found by
+//!   setting it and reading the clips it made back. Frame `4 + type` is a
+//!   discovered location's icon and `71 + type` its outline (every frame
+//!   drawn and looked at; 1 and 2 are quest markers).
 //! - `SetCrosshairTarget(activate, name, showButton, textOnly, favorMode,
 //!   showCrosshair, weight, cost, fieldValue, fieldText)`.
 //! - `SetCrosshairEnabled(flag)`, `ShowMessage(text)` (notifications).
@@ -35,6 +45,28 @@ pub struct CrosshairTarget {
     pub text: String,
 }
 
+/// The last map marker type (`TNAM`) the movie has an icon for
+/// (Dragonborn's Castle Karstaag).
+pub const MARKER_TYPES: u8 = 59;
+
+/// The compass frame of a marker of `kind` (`TNAM`): its icon when
+/// `found`, else its outline; None for a type without one.
+pub fn marker_frame(kind: u8, found: bool) -> Option<u16> {
+    let kind = (1..=MARKER_TYPES).contains(&kind).then_some(u16::from(kind))?;
+    Some(if found { 4 + kind } else { 71 + kind })
+}
+
+/// A marker on the compass.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct CompassMarker {
+    /// Degrees, 0 north, clockwise.
+    pub bearing: f32,
+    /// 0 (gone) to 1.
+    pub alpha: f32,
+    /// The marker clip's frame ([`marker_frame`]).
+    pub frame: u16,
+}
+
 /// The game state the HUD shows.
 #[derive(Debug, Clone, PartialEq)]
 pub struct HudState {
@@ -45,6 +77,8 @@ pub struct HudState {
     /// The camera's heading in degrees: 0 north (+Y), 90 east (+X).
     pub heading: f32,
     pub crosshair: Option<CrosshairTarget>,
+    /// The compass's markers, later ones drawn over earlier.
+    pub markers: Vec<CompassMarker>,
 }
 
 impl Default for HudState {
@@ -55,6 +89,7 @@ impl Default for HudState {
             stamina: 1.0,
             heading: 0.0,
             crosshair: None,
+            markers: Vec::new(),
         }
     }
 }
@@ -68,6 +103,23 @@ pub fn heading_from_yaw(yaw: f32) -> f32 {
 /// times 100, rounded to a tenth so tiny changes are not resent.
 fn percent(f: f32) -> f64 {
     (f64::from(f.clamp(0.0, 1.0)) * 1000.0).round() / 10.0
+}
+
+/// `CompassTargetDataA` for `markers`, rounded so that standing still
+/// resends nothing.
+fn marker_data(markers: &[CompassMarker]) -> Vec<f64> {
+    markers
+        .iter()
+        .filter(|m| m.bearing.is_finite() && m.alpha.is_finite())
+        .flat_map(|m| {
+            [
+                (f64::from(m.bearing.rem_euclid(360.0)) * 10.0).round() / 10.0,
+                (f64::from(m.alpha.clamp(0.0, 1.0)) * 100.0).round(),
+                f64::from(m.frame),
+                100.0,
+            ]
+        })
+        .collect()
 }
 
 /// The `force` arguments of the `Set*MeterPercent` calls that take a
@@ -167,10 +219,22 @@ impl Hud {
                 self.call(function, &[p.into(), (*force).into()]);
             }
         }
+        let markers = marker_data(&s.markers);
+        let new_markers = old.as_ref().map_or(!markers.is_empty(), |o| {
+            marker_data(&o.markers) != markers
+        });
+        if new_markers {
+            let data = markers.iter().map(|&v| Value::Number(v)).collect();
+            self.menu
+                .set(&format!("{ROOT}.CompassTargetDataA"), Value::List(data));
+            self.call("SetCompassMarkers", &[]);
+        }
         let heading = f64::from(s.heading.rem_euclid(360.0));
-        if old
-            .as_ref()
-            .is_none_or(|o| (f64::from(o.heading.rem_euclid(360.0)) - heading).abs() > 0.01)
+        // The angle places the markers, so it follows new ones too.
+        if new_markers
+            || old
+                .as_ref()
+                .is_none_or(|o| (f64::from(o.heading.rem_euclid(360.0)) - heading).abs() > 0.01)
         {
             self.call(
                 "SetCompassAngle",
@@ -249,6 +313,30 @@ impl Hud {
         self.call("ShowMessage", &[Value::String(text.to_string())]);
     }
 
+    /// The notification of a map marker found, at the top of the screen:
+    /// `line` through the quest updates' method, as the skill
+    /// notification, with the plain type 0 and no level meter. (Its
+    /// status argument is not a text to show: the movie draws
+    /// "undefined" for one it does not know.)
+    ///
+    /// TODO(unverified): that the game shows a discovery this way.
+    pub fn discovered(&mut self, line: &str) {
+        self.call(
+            "QuestUpdateBaseInstance.ShowNotification",
+            &[
+                Value::String(line.to_string()),
+                Value::String(String::new()),
+                Value::String(String::new()),
+                Value::Number(0.0),
+                Value::Number(0.0),
+                Value::Number(0.0),
+                Value::Number(0.0),
+                Value::Number(0.0),
+                Value::String(String::new()),
+            ],
+        );
+    }
+
     /// The "Skill increased" notification at the top of the screen, as
     /// the game shows it: `QuestUpdateBaseInstance.ShowNotification` with
     /// the skill-level type (1), the player's `level` and the level
@@ -277,6 +365,26 @@ impl Hud {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn marker_frames_follow_the_type_and_whether_it_is_found() {
+        assert_eq!(marker_frame(1, true), Some(5));
+        assert_eq!(marker_frame(1, false), Some(72));
+        assert_eq!(marker_frame(59, false), Some(130));
+        assert_eq!(marker_frame(0, true), None);
+        assert_eq!(marker_frame(60, true), None);
+    }
+
+    #[test]
+    fn marker_data_is_four_numbers_each_and_skips_what_is_not_finite() {
+        let m = |bearing, alpha| CompassMarker {
+            bearing,
+            alpha,
+            frame: 7,
+        };
+        let data = marker_data(&[m(-30.0, 0.5), m(f32::NAN, 1.0), m(725.04, 2.0)]);
+        assert_eq!(data, [330.0, 50.0, 7.0, 100.0, 5.0, 100.0, 7.0, 100.0]);
+    }
 
     #[test]
     fn heading_is_clockwise_from_north() {

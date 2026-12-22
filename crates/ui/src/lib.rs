@@ -60,7 +60,7 @@ pub use crafting_menu::{
 };
 pub use dialogue_menu::{DialogueEvent, DialogueMenu, DialogueTopic};
 pub use fonts::{FontConfig, FontLibrary};
-pub use hud::{CrosshairTarget, Hud, HudState, heading_from_yaw};
+pub use hud::{CrosshairTarget, Hud, HudState, heading_from_yaw, CompassMarker, MARKER_TYPES, marker_frame};
 pub use item_menu::{
     BarterInfo, FavoriteEntry, ItemCard, ItemKind, ItemMenu, ItemMenuEvent, ItemMenuKind, MenuItem,
     PlayerInfo,
