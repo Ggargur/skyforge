@@ -289,6 +289,7 @@ impl<A: AudioOut> Session<A> {
             camera: self.view_camera(),
             eye: self.camera.position,
             anim_time: self.anim_clock,
+            menu_time: self.menu_clock,
             lighting,
             clear: self.clear,
             prompt: self.prompt.clone(),

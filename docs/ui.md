@@ -69,14 +69,48 @@ about 3 ms.
 `--no-ui` turns the menus off; notifications and message boxes are then
 logged.
 
+## Pausing
+
+`UiLayer::pauses_game` is the one place that says which menus stop the world;
+`Session::step` asks it. The set is CommonLibSSE's `kPausesGame` menu flag, as
+noted in its headers (`include/RE/I/InventoryMenu.h` and the like):
+
+| Stops the world | Goes on |
+|---|---|
+| inventory, container (also pickpocketing), barter, magic, book, lockpicking, message box, tween, skills, level up, training, journal | HUD, dialogue, crafting |
+
+The map, favourites and sleep/wait menus carry the flag too and are
+to be added when they exist. The loading screen carries it as well; there is
+none here yet.
+
+Stopped under such a menu: the player's movement and physics, actors' AI,
+combat, projectiles, magic effects and regeneration, animation, footsteps,
+scenes and conversations, doors, the game clock, weather, water, grass, screen
+blood, `Utility.Wait`, `WaitGameTime` and update registrations.
+`Utility.IsInMenuMode` is true.
+
+Going on: the menu's movie, the music and the menus' sounds, loading on
+workers and cells streaming in, the skills menu's sky, the lock and the book
+being read, and the scripts themselves. `Utility.WaitMenuMode` counts on, and
+the events a menu raises (`OnItemAdded` from a container, `OnEquipped`, a
+book's `OnRead`) run while it is up, up to their first `Utility.Wait`, as the
+documented clocks of the two waits imply for the original
+(`TODO(unverified)`: no source says when each event is delivered). What the
+game's side of a script's request needs (a `Spell.Cast`) is done when the menu
+closes. What is already playing plays on; `TODO(unverified)`: which world
+sounds the original holds or mutes.
+
+A menu opened before the AI has placed a cell's actors (a message box at the
+start of a game) leaves them unshown until it closes. A save loading takes the
+menus down, message boxes included.
+
 ## Magic menu
 
 `magicmenu.swf`, an item menu like the others (`sky_ui::item_menu`), filled by
 `sky_game::magic_menu`. P (`controlmap.txt`'s "Quick Magic") and the tween
 menu's Magic open it; Tab, Escape and P leave it, as does the movie's own
 Right from the categories (it is the inventory's mirror image: Left goes into
-the list). The world does not pause under it, or under any other menu yet:
-the player can be hit while choosing, and the list and the time left are only
+the list). It [stops the world](#pausing), so the list and the time left are
 rebuilt on opening and after a choice.
 
 It lists the player's spells by school, powers, the shouts with a learned word

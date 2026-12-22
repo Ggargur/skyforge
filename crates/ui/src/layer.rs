@@ -711,6 +711,31 @@ impl UiLayer {
         self.dialogue.as_ref().is_some_and(|s| s.item.is_open())
     }
 
+    /// Whether an open menu stops the world: the one place that says which
+    /// do. The set is CommonLibSSE's `kPausesGame` flag, menu by menu
+    /// (the flags noted in its `RE/*/*Menu.h`); the HUD, the dialogue menu
+    /// and the crafting menu do not carry it. A menu added here (the
+    /// map, sleep and wait, favourites: all flagged) is one more line.
+    pub fn pauses_game(&self) -> bool {
+        self.message_open()
+            || self.open_item_menu().is_some()
+            || self.book_open()
+            || self.lockpicking_open()
+            || self.stats_open()
+            || self.level_up_open()
+            || self.training_open()
+            || self.tween_open()
+            || self.journal_open()
+    }
+
+    /// Takes down the message box and those waiting (a save loads: they
+    /// were the game's left behind).
+    pub fn clear_messages(&mut self) {
+        if let Some(m) = self.message_box() {
+            m.clear();
+        }
+    }
+
     /// Whether the message box is up.
     pub fn message_open(&self) -> bool {
         self.message.as_ref().is_some_and(|s| s.item.is_open())

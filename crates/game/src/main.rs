@@ -693,7 +693,7 @@ fn draw_sky_menu(
     follow(&mut sky.tree, &frame.tree);
     for scene in [&mut sky.dome, &mut sky.tree] {
         scene.set_animation_view(Some(frame.camera.position));
-        scene.set_animation_time(view.anim_time);
+        scene.set_animation_time(view.menu_time);
         scene.update(renderer, UPLOAD_BUDGET);
     }
     view.camera = frame.camera;
@@ -1086,10 +1086,14 @@ impl App {
             Some(s) => s,
             None => &mut self.placeholder,
         };
-        gfx.renderer
-            .set_water_time(self.started.elapsed().as_secs_f32());
+        // Water and grass move on the game's time, which a menu stops.
+        let moving = match self.game {
+            Game::Playing(_) => view.anim_time as f32,
+            _ => self.started.elapsed().as_secs_f32(),
+        };
+        gfx.renderer.set_water_time(moving);
         gfx.renderer.set_grass_frame(sky_render::GrassFrame {
-            time: self.started.elapsed().as_secs_f32(),
+            time: moving,
             fade_start: self.grass_fade,
             wind: view.grass_wind,
             ..Default::default()

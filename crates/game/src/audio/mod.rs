@@ -183,6 +183,8 @@ pub struct AudioFrame<'a> {
     /// The camera.
     pub listener: Listener,
     pub dt: f32,
+    /// The time the world moved: `dt`, or none under a menu that pauses.
+    pub world_dt: f32,
     /// The shown cells.
     pub cells: &'a [GlobalFormId],
     /// The cell the player is in.
@@ -390,7 +392,7 @@ impl<O: AudioOut> GameAudio<O> {
         while let Some(d) = self.reader.try_take() {
             self.take_read(d);
         }
-        self.play_queued(f.dt);
+        self.play_queued(f.world_dt);
         // Cells: read the new ones, forget the gone.
         let interior = f.worldspace.is_none();
         self.worldspace = f.worldspace;
@@ -424,7 +426,7 @@ impl<O: AudioOut> GameAudio<O> {
             &mut self.rng,
             ear,
             f.here,
-            f.dt,
+            f.world_dt,
         );
         self.weather.update(
             &mut self.out,

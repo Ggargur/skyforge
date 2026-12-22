@@ -103,8 +103,8 @@ impl<A: AudioOut> Session<A> {
         let _ = self.load_save(path);
     }
 
-    /// After the player's death: the saves are read on a worker, and the
-    /// newest that is whole loads ([`Session::poll_saves`]).
+    /// After the player's death: the saves are listed on a worker, and the
+    /// newest that can be read loads ([`Session::poll_saves`]).
     pub(super) fn load_last_save(&mut self) {
         let (tx, rx) = channel();
         let dir = self.saves.dir.clone();
@@ -115,10 +115,14 @@ impl<A: AudioOut> Session<A> {
     }
 
     /// Loads the newest save once the worker has listed them.
+    /// Waits for a load already under way: if it works, the player lives.
     fn poll_death_load(&mut self) {
         let Some(rx) = &self.saves.after_death else {
             return;
         };
+        if self.saves.flow.is_loading() {
+            return;
+        }
         let entries = match rx.try_recv() {
             Ok(entries) => entries,
             Err(TryRecvError::Empty) => return,
@@ -128,15 +132,49 @@ impl<A: AudioOut> Session<A> {
             }
         };
         self.saves.after_death = None;
-        match entries.into_iter().find(|e| !e.row.corrupt) {
-            Some(e) => {
-                eprintln!("death: loading {}", e.path.display());
-                let _ = self.load_save(e.path);
-            }
-            None => eprintln!(
+        // A header can be whole over a damaged body: the rest of the list
+        // is kept for when the load itself fails.
+        let paths: Vec<PathBuf> = entries
+            .into_iter()
+            .filter(|e| !e.row.corrupt)
+            .map(|e| e.path)
+            .collect();
+        if paths.is_empty() {
+            eprintln!(
                 "death: no save in {} to load; the player stays dead",
                 self.saves.dir.display()
-            ),
+            );
+            return;
+        }
+        self.load_after_death(paths.into_iter());
+    }
+
+    /// Starts loading the first of `paths`, keeping the others. False when
+    /// none is left or the load cannot start.
+    fn load_after_death(&mut self, mut paths: std::vec::IntoIter<PathBuf>) -> bool {
+        let Some(path) = paths.next() else {
+            return false;
+        };
+        eprintln!("death: loading {}", path.display());
+        let started = self.load_save(path).is_ok();
+        if started {
+            self.saves.death_older = Some(paths);
+        }
+        started
+    }
+
+    /// The load under way failed: after a death the next older save is
+    /// tried, and the journal hears of a load it asked for.
+    fn load_failed(&mut self, why: &str) {
+        eprintln!("load failed: {why}");
+        match self.saves.death_older.take() {
+            Some(older) => {
+                if !self.load_after_death(older) {
+                    eprintln!("death: no older save to try; the player stays dead");
+                    self.notify(&format!("The game could not be loaded: {why}"));
+                }
+            }
+            None => self.journal_load_failed(why),
         }
     }
 
@@ -160,6 +198,7 @@ impl<A: AudioOut> Session<A> {
         let warm = sc.host.reference_ids();
         // A load asked for takes the place of the one after a death.
         self.saves.after_death = None;
+        self.saves.death_older = None;
         self.saves.loading = Some(saves::spawn_load(path, world, vfs, sc.log.clone(), warm));
         Ok(())
     }
@@ -206,26 +245,25 @@ impl<A: AudioOut> Session<A> {
         let Some(rx) = &self.saves.loading else {
             return;
         };
-        let loaded = match rx.try_recv() {
-            Ok(Ok(l)) => Some(l),
-            Ok(Err(e)) => {
-                eprintln!("load failed: {e}");
-                self.journal_load_failed(&e);
-                None
-            }
+        let result = match rx.try_recv() {
+            Ok(r) => r,
             Err(TryRecvError::Empty) => return,
-            Err(_) => {
-                eprintln!("load failed: the loader thread died");
-                self.journal_load_failed("the loader died");
-                None
-            }
+            Err(TryRecvError::Disconnected) => Err("the loader thread died".to_owned()),
         };
         self.saves.loading = None;
+        let (loaded, failed) = match result {
+            Ok(l) => (Some(l), None),
+            Err(e) => (None, Some(e)),
+        };
         let ok = loaded.is_some();
         match self.saves.flow.load_done(loaded, travelling) {
             Some(l) => self.apply_load(l, scene),
             None if ok => eprintln!("load: ready; swapping in when the door trip ends"),
             None => {}
+        }
+        // After the flow has let the failed load go: the next can start.
+        if let Some(why) = failed {
+            self.load_failed(&why);
         }
     }
 
@@ -244,6 +282,8 @@ impl<A: AudioOut> Session<A> {
         self.prepared_talk = None;
         self.acts.clear();
         self.turn.save_loading();
+        self.saves.after_death = None;
+        self.saves.death_older = None;
         // A release decided on the frame of the load is of the game left
         // behind: it must not pass days over, nor move, the loaded one.
         self.released = None;
@@ -253,6 +293,11 @@ impl<A: AudioOut> Session<A> {
         // The blood and sprays of the game left behind go.
         self.hit_effects.clear();
         self.screen_blood.blood.clear();
+        // So do its message boxes: one left up would hold the loaded
+        // world still.
+        if let Some(ui) = self.ui.as_mut() {
+            ui.clear_messages();
+        }
         // So do the item menus and the favourites (not saved yet).
         self.items = Default::default();
         self.item_activation = None;

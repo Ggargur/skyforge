@@ -14,12 +14,15 @@ Skyforge has its own save format. It does not read or write the original's
 
 Saves go to `--save-dir` (default `saves`). A new save made in the journal
 is `save-<n>.skysave`; its list shows every `.skysave` there, the newest
-first (at most 1000), and a file that cannot be read is listed as damaged.
+first (at most 1000), and a file whose header cannot be read is listed as
+damaged. Damage further in is found on loading, which is then refused.
 Saving over the autosave's or the quicksave's row makes a new file, so the
 next door or F5 does not write over it.
 
 When the player dies, the newest save that can be read (quicksave, autosave or
-one made in the journal) loads after `fPlayerDeathReloadTime` (5 seconds). There is no saving while dead.
+one made in the journal) loads after `fPlayerDeathReloadTime` (5 seconds). If it
+turns out not to load (a damaged body, say), the next older one is tried. There
+is no saving while dead.
 
 ## What is saved
 

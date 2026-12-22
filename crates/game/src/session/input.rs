@@ -296,8 +296,8 @@ impl<A: AudioOut> Session<A> {
     }
 
     /// The movement keys and whatever else is held are let go, and the
-    /// auto-move ends: the world goes on under a menu, and the menu has
-    /// the keys that would stop it.
+    /// auto-move ends: the menu has the keys that would stop it, and under
+    /// some menus (dialogue, crafting) the world goes on.
     // TODO(unverified): whether the original's auto-move outlasts a menu.
     pub(super) fn let_go(&mut self) {
         self.input = MoveInput::default();

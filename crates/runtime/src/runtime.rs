@@ -265,6 +265,17 @@ impl Runtime {
         for (quest, stage) in d.stages {
             self.stage_set(quest, stage);
         }
+        // The race's and the quests' abilities are on the player from the
+        // start, not from the first look at the magic menu. What applying
+        // them tells the scripts goes to the VM here, so that a save made
+        // at once has it.
+        {
+            let mut st = lock(&self.shared);
+            st.warm_magic();
+            let player = st.player;
+            st.ensure_abilities(player);
+        }
+        self.apply_commands();
         let mut st = lock(&self.shared);
         // Build the lazy indexes now, on the caller's startup thread, so no
         // frame of the game loop pays for them.
@@ -944,6 +955,12 @@ impl Runtime {
             }
         }
         total
+    }
+
+    /// Whether a menu that pauses the game is up, as last told to
+    /// [`Runtime::advance_time`].
+    pub fn menu_mode(&self) -> bool {
+        self.vm.menu_mode()
     }
 
     /// Advance the clocks latent waits count on (see [`Vm::advance_time`]).

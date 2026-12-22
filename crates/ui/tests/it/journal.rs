@@ -305,3 +305,33 @@ fn quit_is_on_screen_and_lit_and_x_deletes_a_save() {
     tap(&mut m, UiKey::Enter);
     assert_eq!(m.take_events(), [JournalEvent::Delete(1)]);
 }
+
+#[test]
+#[ignore = "needs SKYRIM_DATA"]
+fn a_long_name_leaves_the_others_at_their_size() {
+    let mut d = data();
+    d.quests[2].name = "Discerning the Transmundane".into();
+    let mut m = open(JournalPage::Quests, d);
+    // The title's height and the selected row's, with the name they show.
+    let selected = |m: &mut JournalMenu| {
+        let title = text(m, &format!("{QUESTS}.questTitleText.text"));
+        let height = get(m, &format!("{QUESTS}.questTitleText.textHeight"));
+        let row = (0..32)
+            .find_map(|i| {
+                // A clip out of use keeps the text it had.
+                let clip = format!("{QUESTS}.TitleList.Entry{i}");
+                let shown = get(m, &format!("{clip}._visible")) == Value::Bool(true)
+                    && get(m, &format!("{clip}.textField.text")) == Value::String(title.clone());
+                shown.then(|| get(m, &format!("{clip}.textField.textHeight")))
+            })
+            .expect("the selected row");
+        (title, height, row)
+    };
+    let first = selected(&mut m);
+    tap(&mut m, UiKey::Down);
+    let long = selected(&mut m);
+    assert_eq!(long.0, "DISCERNING THE TRANSMUNDANE");
+    assert_ne!(long.1, first.1, "the long name is shrunk");
+    tap(&mut m, UiKey::Up);
+    assert_eq!(selected(&mut m), first);
+}

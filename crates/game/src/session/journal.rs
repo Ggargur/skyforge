@@ -13,7 +13,6 @@ use super::Session;
 use crate::audio::AudioOut;
 use crate::journal::{self, SaveEntry};
 use crate::saves;
-use crate::sink::SceneSink;
 use crate::travel::SpaceKey;
 
 /// What the journal keeps between its frames.
@@ -226,16 +225,5 @@ impl<A: AudioOut> Session<A> {
         cell.and_then(|c| names?.full(&self.world, c))
             .or_else(|| names?.full(&self.world, space))
             .unwrap_or_else(|| "Saved game".into())
-    }
-
-    /// A frame under the journal: saves and loads go on, and a trip a
-    /// load started; nothing of the game's moves.
-    pub(super) fn tick_paused(&mut self, dt: f32, scene: &mut dyn SceneSink) -> f32 {
-        if self.travel.is_waiting() {
-            self.update_travel(dt, scene);
-        }
-        self.update_audio(dt);
-        self.poll_saves(scene);
-        self.travel.fade_level(Instant::now())
     }
 }
