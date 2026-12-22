@@ -8,7 +8,7 @@ use std::time::Duration;
 
 use common::{game_scripts, library};
 use sky_papyrus::{MemoryLog, MemorySource, ObjRef};
-use sky_runtime::barter::{SPEECH, Trade, Vendor};
+use sky_runtime::barter::{BYPASS_KEYWORDS, SPEECH, Trade, Vendor};
 use sky_runtime::{Runtime, form_handle};
 use sky_world::World;
 use sky_world::barter_fixture::*;
@@ -131,6 +131,60 @@ fn prices_follow_speech_and_the_barter_perks_within_their_caps() {
     let p = rt.barter_prices(&m);
     assert_eq!(p.buy, 1.05, "{p:?}");
     assert!(close(p.sell, 0.625), "{p:?}");
+}
+
+#[test]
+fn the_merchant_perk_sells_anything_to_a_vendor_with_a_list() {
+    let mut rt = runtime();
+    let m = merchant(&mut rt);
+    let me = rt.player();
+    rt.add_item(me, bid(GEM), 2);
+    rt.add_item(me, bid(GOLD), 100);
+    assert!(!rt.vendor_buys(&m, bid(GEM), false));
+    assert_eq!(rt.sellable(&m, bid(GEM)), 0);
+    // The perk's ability sets this actor value on the player.
+    rt.set_actor_value(me, BYPASS_KEYWORDS, 1.0);
+    assert!(rt.vendor_buys(&m, bid(GEM), false));
+    assert_eq!(rt.sellable(&m, bid(GEM)), 2);
+    assert_eq!(rt.sellable_items(&m).get(&bid(GEM)), Some(&2));
+    // Still not gold, and not stolen goods to a vendor that refuses them.
+    assert!(!rt.vendor_buys(&m, bid(GOLD), false));
+    assert!(!rt.vendor_buys(&m, bid(GEM), true));
+    // The fence's inverted list: the perk lets it buy swords too.
+    let f = rt.vendor_of(bid(FENCE_REF)).expect("fence");
+    assert!(rt.vendor_buys(&f, bid(SWORD), false));
+    // Sold for gold like any item.
+    let before = rt.item_count(me, bid(GOLD));
+    let p = rt.barter_prices(&m);
+    assert!(matches!(
+        rt.sell_to(&m, p, bid(GEM), 2),
+        Trade::Done { count: 2, .. }
+    ));
+    assert!(rt.item_count(me, bid(GOLD)) > before);
+    // Without the perk it is refused again.
+    rt.set_actor_value(me, BYPASS_KEYWORDS, 0.0);
+    rt.add_item(me, bid(GEM), 1);
+    assert_eq!(rt.sell_to(&m, p, bid(GEM), 1), Trade::Refused);
+}
+
+#[test]
+fn a_list_whose_chance_none_is_a_global_follows_the_global() {
+    // The Master Trader perk's extra vendor gold: a leveled list of gold
+    // whose chance none is the perk's global (percent).
+    let mut rt = runtime();
+    let at = |rt: &mut Runtime, r: u32| {
+        rt.fill_inventory(bid(r));
+        rt.item_count(bid(r), bid(GOLD))
+    };
+    // 100: never.
+    assert_eq!(at(&mut rt, BONUS_REF_A), 0);
+    // 0: always (the perk sets it).
+    assert!(rt.set_global(bid(BONUS_GLOBAL), 0.0));
+    assert_eq!(at(&mut rt, BONUS_REF_B), 1000);
+    // A hostile value is a percent too: NaN leaves the record's own 0.
+    let mut rt = runtime();
+    assert!(rt.set_global(bid(BONUS_GLOBAL), f32::NAN));
+    assert_eq!(at(&mut rt, BONUS_REF_A), 1000);
 }
 
 #[test]

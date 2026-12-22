@@ -75,6 +75,13 @@ impl State {
     /// The leveled list `id` with what scripts added to it.
     pub(crate) fn leveled_with_additions(&self, id: GlobalFormId) -> Option<LeveledItems> {
         let mut l = self.world.leveled_items(id)?;
+        // A list whose chance none is a global's value (the Master
+        // Trader perk's vendor gold): the value is a percent.
+        if let Some(g) = l.chance_none_global
+            && let Some(v) = self.global_peek(g).filter(|v| v.is_finite())
+        {
+            l.chance_none = v.clamp(0.0, 100.0).round() as u8;
+        }
         if let Some(adds) = self.forms.leveled.get(&id) {
             for a in adds {
                 l.entries.push((

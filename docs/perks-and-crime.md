@@ -76,7 +76,7 @@ Entry points applied:
 | Mod Incoming Spell Magnitude, Mod Incoming Spell Duration | An effect on the one hit |
 | Mod Sneak Attack Mult | A sneak attack |
 | Mod Detection Light, Mod Detection Movement, Mod Player Sneak Skill | Detection |
-| Mod Buy Prices, Mod Sell Prices | Barter prices ([Items](items.md#barter)) |
+| Mod Buy Prices, Mod Sell Prices | Barter prices, Fortify Barter included ([Items](items.md#barter)) |
 | Mod Lockpick Sweet Spot, Mod Lockpicking Crime Chance, Mod Lockpicking Key Reward Chance, Set Lockpick Starting Arc, Make Lockpicks Unbreakable | Lockpicking ([Items](items.md#lockpicking)) |
 | Mod Pickpocket Chance, Can Pickpocket Equipped Item, Should Apply Placed Item | Pickpocketing ([Items](items.md#pickpocketing)) |
 
