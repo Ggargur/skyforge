@@ -447,7 +447,11 @@ impl Names {
             reference.0,
         )
         .map_or(base, |(npc, _)| npc);
-        let name = self.full(world, named);
+        // Its own name when the template gives none.
+        let name = self
+            .full(world, named)
+            .filter(|n| !n.is_empty())
+            .or_else(|| self.full(world, base));
         self.actor_text(world, base, name, &self.search, "sSearch", "Search")
     }
 

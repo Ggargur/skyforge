@@ -134,8 +134,6 @@ fn a_dialogue_topic_takes_a_click() {
     for _ in 0..4 {
         run(&mut m);
     }
-    // The selected topic is the one at the middle of the list: the
-    // movie's entry 4 holds it, the next one the topic after it.
     // The list scrolls its topics to its middle: the first is selected.
     let entry = row(m.menu_mut(), "_root.DialogueMenu_mc.TopicList", "A room.");
     for _ in 0..2 {
@@ -208,8 +206,6 @@ fn the_item_lists_take_a_click() {
             run(&mut m);
         }
         m.take_events();
-        // The first click highlights the second item, a click on it
-        // then chooses it.
         let entry = row(
             m.menu_mut(),
             &format!("{lists}.ItemsListHolder.List_mc"),
@@ -225,13 +221,13 @@ fn the_item_lists_take_a_click() {
             ItemMenuKind::Container => ItemMenuEvent::Take { id: 2, count: 1 },
             ItemMenuKind::Barter => ItemMenuEvent::Buy { id: 2, count: 1 },
         };
-        let mut events = m.take_events();
-        if events.is_empty() {
-            eprintln!("{kind:?}: selected {:?} after one click", m.selected());
-            click!(m, &entry, run);
-            events = m.take_events();
-        }
-        assert_eq!(events, [want], "{kind:?}: {:?}", m.menu_mut().take_log());
+        // One click on a row of the list takes it, the pointer over it.
+        assert_eq!(
+            m.take_events(),
+            [want],
+            "{kind:?}: {:?}",
+            m.menu_mut().take_log()
+        );
     }
 }
 

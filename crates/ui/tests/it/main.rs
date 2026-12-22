@@ -15,3 +15,4 @@ mod training_menu;
 #[global_allocator]
 static HEAP: sky_ui::CountingAlloc = sky_ui::CountingAlloc;
 mod menu_clicks;
+mod menu_releases;

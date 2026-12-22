@@ -171,6 +171,14 @@ impl<A: AudioOut> Session<A> {
                         });
                     }
                 } else if matches!(button, PointerButton::Left | PointerButton::Right) {
+                    // A press that closed the last menu: its movie still
+                    // waits for the release.
+                    if !pressed
+                        && button == PointerButton::Left
+                        && let Some(ui) = self.ui.as_mut()
+                    {
+                        ui.mouse(UiMouse::Up { x, y });
+                    }
                     self.looking = pressed;
                 }
             }

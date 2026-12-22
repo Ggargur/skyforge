@@ -549,6 +549,8 @@ pub struct Menu {
     script_limit: Duration,
     /// The budget's check, for a menu run under one.
     guard: Option<Rc<Guard>>,
+    /// The movie was given a press and not yet its release.
+    held: bool,
 }
 
 impl Menu {
@@ -659,6 +661,7 @@ impl Menu {
             stop: None,
             script_limit,
             guard,
+            held: false,
         };
         // Frame 1 (with the bridge) runs and imports start loading.
         let frame = Duration::from_secs_f64(1.0 / menu.player().frame_rate().max(1.0));
@@ -1018,7 +1021,17 @@ impl Menu {
         }
     }
 
+    /// Whether the movie still holds the mouse button down.
+    pub(crate) fn held(&self) -> bool {
+        self.held
+    }
+
     pub fn mouse(&mut self, m: UiMouse) {
+        match m {
+            UiMouse::Down { .. } => self.held = true,
+            UiMouse::Up { .. } => self.held = false,
+            UiMouse::Move { .. } => {}
+        }
         let event = match m {
             UiMouse::Move { x, y } => PlayerEvent::MouseMove { x, y },
             UiMouse::Down { x, y } => PlayerEvent::MouseDown {

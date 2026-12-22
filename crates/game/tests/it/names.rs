@@ -380,6 +380,8 @@ fn string_tables_load_from_the_vfs() {
 fn a_corpses_prompt_is_ssearch_and_its_name_or_its_templates() {
     const NAMED: u32 = 0x0100_0810;
     const FROM_TEMPLATE: u32 = 0x0100_0811;
+    const NAMELESS: u32 = 0x0100_0813;
+    const OWN_NAME: u32 = 0x0100_0814;
     let w = doors_world().expect("world");
     let n = Names::default();
     let at = |n: &Names, w: &World<'_>, base: u32| n.corpse_text(w, gid(base), gid(fx::INNKEEPER));
@@ -412,8 +414,27 @@ fn a_corpses_prompt_is_ssearch_and_its_name_or_its_templates() {
         ]
         .concat(),
     );
+    // A template with no name leaves the NPC its own.
+    let nameless = npc(
+        NAMELESS,
+        [sub(b"EDID", &zstr("Nameless")), sub(b"ACBS", &[0; 24])].concat(),
+    );
+    let own = npc(
+        OWN_NAME,
+        [
+            sub(b"EDID", &zstr("OwnName")),
+            sub(b"ACBS", &acbs),
+            sub(b"TPLT", &NAMELESS.to_le_bytes()),
+            sub(b"FULL", &zstr("Scout")),
+        ]
+        .concat(),
+    );
     let mut plugin = tes4(0, 0, &["Doors.esm"], None);
-    plugin.extend(group(*b"NPC_", 0, &[named, templated].concat()));
+    plugin.extend(group(
+        *b"NPC_",
+        0,
+        &[named, templated, nameless, own].concat(),
+    ));
     let mut b = sub(b"EDID", &zstr("sSearch"));
     b.extend(sub(b"DATA", &zstr("Durchsuchen")));
     plugin.extend(group(*b"GMST", 0, &record(b"GMST", 0, 0x0100_0812, &b)));
@@ -423,5 +444,10 @@ fn a_corpses_prompt_is_ssearch_and_its_name_or_its_templates() {
         n.corpse_text(&w, acti(FROM_TEMPLATE), gid(fx::INNKEEPER))
             .as_deref(),
         Some("Durchsuchen Bandit")
+    );
+    assert_eq!(
+        n.corpse_text(&w, acti(OWN_NAME), gid(fx::INNKEEPER))
+            .as_deref(),
+        Some("Durchsuchen Scout")
     );
 }
