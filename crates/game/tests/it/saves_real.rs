@@ -152,7 +152,12 @@ impl Town {
             Arc::clone(&world),
             Some(sky_game::live::AiAssets::from_vfs(Arc::clone(&setup.vfs))),
             LiveConfig {
-                ai: AiConfig::default(),
+                // No time budget: how many actors a frame ticks must not
+                // depend on the machine.
+                ai: AiConfig {
+                    budget: Duration::from_secs(3600),
+                    ..AiConfig::default()
+                },
                 capsule,
                 ..LiveConfig::default()
             },
@@ -642,35 +647,33 @@ fn save(t: &mut Town) -> SaveGame {
 #[test]
 #[ignore]
 fn a_whiterun_session_saved_and_loaded_into_a_fresh_game_keeps_its_state() {
+    // About the hour at which issue #300 was seen.
+    saved_and_loaded(8.0115);
+}
+
+#[test]
+#[ignore]
+fn a_session_saved_as_a_far_actor_reaches_its_patrol_point_keeps_its_state() {
+    // At this hour the save catches the actor 0x37080, beyond the full
+    // simulation's radius, within its tolerance of its patrol point
+    // (issue #300).
+    saved_and_loaded(8.0074);
+}
+
+/// The audit of a session begun at game hour `start`. Its clock runs by
+/// frames of [`DT`] alone, never by how long the machine takes to
+/// stream, so every run is the same.
+fn saved_and_loaded(start: f32) {
     let Some(mut a) = Town::new(None) else {
         return;
     };
-    a.settle(DT);
-    let (resting, flying, dead) = play(&mut a);
-    let mut before = view(&mut a);
-    let save = save(&mut a);
-    // A move the frame of the save ended (an actor within reach of its
-    // patrol point) is taken by the procedure at the next frame, in this
-    // game as in the loaded one, which settles with frames of no time.
-    // The AI is compared after such frames here too. Three are enough:
-    // the steer reports `Arrived` at the first and the patrol takes it
-    // (`patrol_arrived`, on to the next marker) at the second; the third
-    // is a margin.
-    for _ in 0..3 {
-        a.frame(0.0);
+    a.settle(0.0);
+    for _ in 0..((start - 8.0) * 3600.0 / TIME_SCALE / DT).round() as usize {
+        a.frame(DT);
     }
-    let settled = view(&mut a).ai;
-    let moved_on = before
-        .ai
-        .iter()
-        .filter(|(id, (m, ..))| {
-            settled
-                .get(id)
-                .is_some_and(|(n, ..)| (n.package, &n.procedure) != (m.package, &m.procedure))
-        })
-        .count();
-    eprintln!("{moved_on} actors moved on in frames of no time after the save");
-    before.ai = settled;
+    let (resting, flying, dead) = play(&mut a);
+    let before = view(&mut a);
+    let save = save(&mut a);
     // `SKY_SAVE_AUDIT_LEGACY`: the save as a build from before the game
     // sections wrote it (no `AIPR`, `PHYS`, `RGDL`, `SOND`), to list what
     // such a save loses; the assertions on those are skipped.
