@@ -64,8 +64,9 @@ const ROOT: &str = "_root.Menu_mc";
 const LISTS: &str = "_root.Menu_mc.InventoryLists_mc";
 const ITEMS: &str = "_root.Menu_mc.InventoryLists_mc.ItemsListHolder.List_mc";
 
-/// How long the movies take to fade in: they ignore `StartMenuFade` until
-/// then, so a Tab or Escape pressed before is kept for when it is over.
+/// How long a movie takes at least before it listens to a close: a Tab or
+/// Escape pressed before is kept for when it does
+/// ([`ItemMenu::faded_in`]).
 const FADE_IN: std::time::Duration = std::time::Duration::from_millis(200);
 /// How long a closing menu waits for the movie to say its fade ended (a
 /// mod's movie may never).
@@ -743,7 +744,7 @@ impl ItemMenu {
         self.menu.advance(dt);
         self.handle_calls();
         self.age += dt;
-        if self.close_wanted && self.age >= FADE_IN {
+        if self.close_wanted && self.faded_in() {
             self.close_wanted = false;
             self.close();
         }
@@ -753,6 +754,19 @@ impl ItemMenu {
                 self.finish_close();
             }
         }
+    }
+
+    /// Whether the movie listens to a close yet. Not before [`FADE_IN`]
+    /// (a movie loaded just now says `bFadedIn` before it listens), nor
+    /// while the inventory or magic movie says it still fades in (opened
+    /// again, the magic one takes over 200 ms). One that never says it is
+    /// faded in is not waited for past [`FADE_TIMEOUT`].
+    fn faded_in(&mut self) -> bool {
+        if self.age < FADE_IN {
+            return false;
+        }
+        let faded = self.menu.get(&format!("{}.bFadedIn", self.root()));
+        faded != Value::Bool(false) || self.age >= FADE_TIMEOUT
     }
 
     fn handle_calls(&mut self) {
@@ -878,7 +892,7 @@ impl ItemMenu {
             key
         };
         // The movie would ignore it while it fades in.
-        if key == UiKey::Tab && self.kind.fades() && self.age < FADE_IN {
+        if key == UiKey::Tab && self.kind.fades() && !self.faded_in() {
             self.close_wanted |= down;
             return;
         }

@@ -22,8 +22,8 @@ use winit::keyboard::KeyCode;
 /// Where the file is in the data.
 pub const CONTROLMAP_PATH: &str = "interface/controls/pc/controlmap.txt";
 
-/// The input contexts read here, by their place in the file (the order of
-/// CommonLibSSE's `UserEvents::INPUT_CONTEXT_ID`).
+/// The input contexts read here, by their place in the file (the file's own
+/// comments name them in order).
 pub const GAMEPLAY: usize = 0;
 pub const MENU_MODE: usize = 1;
 pub const ITEM_MENU: usize = 3;

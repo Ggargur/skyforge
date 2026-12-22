@@ -250,3 +250,39 @@ fn an_early_tab_closes_the_menu_and_a_silent_movie_cannot_hold_it_open() {
         assert_eq!(r.menu.take_events(), [ItemMenuEvent::Closed], "{kind:?}");
     }
 }
+
+/// Opened again, the inventory and magic movies fade in anew, the magic
+/// one for longer than 200 ms: an early Tab or Escape waits for the movie
+/// to say it is faded in, whatever the frame rate.
+#[test]
+#[ignore = "needs SKYRIM_DATA"]
+fn an_early_tab_closes_a_menu_opened_again() {
+    for (kind, key) in [
+        (ItemMenuKind::Inventory, UiKey::Tab),
+        (ItemMenuKind::Magic, UiKey::Escape),
+    ] {
+        for hz in [60_u32, 144] {
+            let mut r = load(kind);
+            let dt = Duration::from_secs_f64(1.0 / f64::from(hz));
+            // The first opening, then two more on the loaded movie.
+            for (opening, frames_before) in [(0, 0), (1, 0), (2, 3)] {
+                match kind {
+                    ItemMenuKind::Magic => r.menu.open_magic(&[], &PlayerInfo::default()),
+                    _ => r.menu.open("", &[], &PlayerInfo::default()),
+                }
+                for _ in 0..frames_before {
+                    r.menu.update(dt);
+                }
+                r.menu.key(key, true);
+                r.menu.key(key, false);
+                // 600 ms.
+                for _ in 0..hz * 6 / 10 {
+                    r.menu.update(dt);
+                }
+                let at = format!("{kind:?} at {hz} Hz, opening {opening}");
+                assert!(!r.menu.is_open(), "{at}");
+                assert_eq!(r.menu.take_events(), [ItemMenuEvent::Closed], "{at}");
+            }
+        }
+    }
+}

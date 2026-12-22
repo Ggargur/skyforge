@@ -163,7 +163,8 @@ food, scrolls and torches, and its spells, powers and shouts
 (TODO(unverified): ingredients are left out with books, keys, soul gems and
 miscellaneous items). A favourite is a base form, as SKSE's
 `Game.IsObjectFavorited` has it: a stack is one favourite, an enchanted copy
-made at play another. It goes, with its hotkey, when the last of the item
+made at play another. A torch can be marked, but using it does nothing yet
+(TODO: torches). It goes, with its hotkey, when the last of the item
 leaves the player (dropped, sold, stored, used up or taken) or a script
 removes the spell or shout. Community sources say the original does so;
 there is no official one. The marks and hotkeys are saved (`FAVS`).
@@ -185,7 +186,8 @@ apparel or ammunition on and off; a power or shout into the voice slot and
 out; a potion or food is drunk or eaten. Nothing happens while a menu takes
 the input, or while the player is dead, paralysed, thrown down, sitting or
 held by a paired animation. TODO(unverified): the hand a hotkey picks, the
-second press for a shout, the order of the list, and the count.
+second press for a shout or a spell (player reports say a spell goes to the
+other hand too), the order of the list, and the count.
 
 ## Book menu
 

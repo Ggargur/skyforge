@@ -20,11 +20,15 @@ impl<A: AudioOut> Session<A> {
     pub(super) fn update_items(&mut self) {
         let frame = self.frame;
         let menus_up = self.ui.is_some() || !self.ui_config.on;
+        // Without a script runtime hotkeys do nothing: dropped, not kept
+        // for when there is one.
         let Some(sc) = self.scripts.as_mut() else {
+            self.hotkey_requests.clear();
             return;
         };
         let world = self.world.clone();
         let Some(rt) = sc.host.runtime_mut() else {
+            self.hotkey_requests.clear();
             return;
         };
         let ai = self.ai.as_ref();

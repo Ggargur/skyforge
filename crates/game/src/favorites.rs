@@ -19,7 +19,8 @@
 //! and food are drunk or eaten, poisons go on the weapon.
 //! TODO(unverified): the hand a hotkey picks, that a second weapon of a
 //! kind does not go to the left hand by pressing again, and that a second
-//! press takes a shout out.
+//! press takes a shout out or empties the hand of a spell (player reports
+//! say it puts the spell in the other hand too).
 
 use sky_loadorder::GlobalFormId;
 use sky_runtime::Runtime;
