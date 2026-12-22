@@ -144,6 +144,22 @@ impl MapMarkers {
 }
 
 impl World<'_> {
+    /// The worldspace whose world map `id` shows: its parent's (and so on
+    /// up) while the two share their coordinates, as for the markers.
+    pub fn map_worldspace(&self, id: GlobalFormId) -> crate::Result<Worldspace> {
+        let mut ws = self.worldspace(id)?;
+        for _ in 0..MAX_PARENTS {
+            let Some(parent) = ws.parent.filter(|_| shares_markers(&ws)) else {
+                break;
+            };
+            let Ok(p) = self.worldspace(parent) else {
+                break;
+            };
+            ws = p;
+        }
+        Ok(ws)
+    }
+
     /// The map markers `world` shows: its own and, while the space
     /// `shares_markers`, its parents'. Built once per worldspace; this
     /// reads records, so not for the frame thread

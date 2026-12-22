@@ -85,6 +85,8 @@ pub enum KeyAction {
     Pause,
     /// Open the journal ("Journal").
     Journal,
+    /// Open the world map ("Quick Map").
+    Map,
     /// A key the menus take, pressed or let go, as a scripted run presses
     /// them by name (`--ui-key-at`). With no menus up it does nothing.
     Menu {
@@ -125,6 +127,7 @@ pub enum Event {
     QuickInventory,
     QuickMagic,
     QuickStats,
+    QuickMap,
     Favorites,
     Wait,
     /// From 0.
@@ -162,6 +165,7 @@ impl Event {
             "Quick Inventory" => Event::QuickInventory,
             "Quick Magic" => Event::QuickMagic,
             "Quick Stats" => Event::QuickStats,
+            "Quick Map" => Event::QuickMap,
             "Favorites" => Event::Favorites,
             "Wait" => Event::Wait,
             "Hotkey1" => Event::Hotkey(0),
@@ -391,6 +395,7 @@ fn apply(
         Event::QuickInventory => act(KeyAction::Inventory),
         Event::QuickMagic => act(KeyAction::Magic),
         Event::QuickStats => act(KeyAction::Skills),
+        Event::QuickMap => act(KeyAction::Map),
         Event::Favorites => act(KeyAction::Favorites),
         Event::Wait => act(KeyAction::Wait),
         Event::Hotkey(n) => act(KeyAction::Hotkey(n)),

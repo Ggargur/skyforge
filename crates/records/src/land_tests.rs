@@ -187,3 +187,26 @@ fn wrld_fields() {
     assert!(w.unknown.is_empty());
     assert_eq!(w.subrecords_raw(), b.data());
 }
+
+/// Tamriel's `MNAM`; a shorter one has no camera.
+#[test]
+fn wrld_map_data() {
+    let mut map = [0u32, 0].map(u32::to_le_bytes).concat();
+    for cell in [-30i16, 15, 40, -40] {
+        map.extend(cell.to_le_bytes());
+    }
+    for v in [50_000.0f32, 80_000.0, 50.0] {
+        map.extend(v.to_le_bytes());
+    }
+    for (len, has) in [(28, true), (16, false)] {
+        let bytes = rec(b"WRLD", 0x3C, &[sub(b"MNAM", &map[..len])]);
+        let data = Wrld::decode(body(&bytes), false).unwrap().map_data;
+        let want = has.then_some(WorldMapData {
+            north_west: [-30, 15],
+            south_east: [40, -40],
+            heights: [50_000.0, 80_000.0],
+            pitch: 50.0,
+        });
+        assert_eq!(data, want);
+    }
+}

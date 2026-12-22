@@ -337,6 +337,10 @@ impl<A: AudioOut> Session<A> {
         // The skills, training and tween menus show the old game's
         // numbers; a confirmation waiting is for its skills.
         self.progression.reset(self.ui.as_mut());
+        self.map = Default::default();
+        if let Some(ui) = self.ui.as_mut() {
+            ui.drop_map();
+        }
         self.answers.clear();
         self.train_request = None;
         self.tween_request = false;

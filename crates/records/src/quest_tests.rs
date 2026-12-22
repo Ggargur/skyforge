@@ -338,7 +338,7 @@ fn simple_fills_keep_their_types() {
 }
 
 #[test]
-fn dialogue_conditions_end_at_next_and_aliases_list_their_factions() {
+fn dialogue_conditions_end_at_next_and_aliases_list_factions_and_packages() {
     let mut first = [0u8; 32];
     first[8..10].copy_from_slice(&72u16.to_le_bytes());
     let mut event = [0u8; 32];
@@ -355,6 +355,8 @@ fn dialogue_conditions_end_at_next_and_aliases_list_their_factions() {
             sub(b"ALID", &zs("Innkeeper")),
             sub(b"ALFC", &u32s(0x0AAA)),
             sub(b"ALFC", &u32s(0x0BBB)),
+            sub(b"ALPC", &u32s(0x0CCC)),
+            sub(b"ALPC", &u32s(0x0DDD)),
             sub(b"ALED", &[]),
         ],
     );
@@ -364,5 +366,6 @@ fn dialogue_conditions_end_at_next_and_aliases_list_their_factions() {
     assert_eq!(q.dialogue_conditions.len(), 1);
     assert_eq!(q.dialogue_conditions[0].function, 72);
     assert_eq!(q.aliases[0].factions, [FormRef(0x0AAA), FormRef(0x0BBB)]);
+    assert_eq!(q.aliases[0].packages, [FormRef(0x0CCC), FormRef(0x0DDD)]);
     assert_eq!(emit_subrecords(&q.subrecords), b.data());
 }

@@ -62,6 +62,16 @@ impl Default for LodDistances {
 }
 
 impl LodDistances {
+    /// The world map's: one level for the whole map, the objects' locked
+    /// one (`uLockedObjectMapLOD`, 16; see [`crate::world_map`]), which
+    /// has both terrain and objects. TODO(unverified): the game locks the
+    /// terrain at 32 (`uLockedTerrainLOD`); ours is one level.
+    pub const MAP: LodDistances = LodDistances {
+        level0: 0.0,
+        level1: 0.0,
+        maximum: f32::MAX,
+    };
+
     /// Raises the level-0 distance so level 4 covers every cell within
     /// `cells` (Chebyshev) of the camera's cell: the loaded grid.
     pub fn covering(mut self, cells: i32) -> LodDistances {
@@ -490,6 +500,14 @@ impl LodStream {
             water_dirty: false,
             frame: 0,
             failures: Vec::new(),
+        }
+    }
+
+    /// Splits by `distances` from the next update.
+    pub fn set_distances(&mut self, distances: LodDistances) {
+        if self.cfg.distances != distances {
+            self.cfg.distances = distances;
+            self.last_cell = None;
         }
     }
 

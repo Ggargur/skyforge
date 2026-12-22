@@ -244,6 +244,8 @@ pub(crate) struct State {
     pub(crate) started_once: std::collections::HashSet<GlobalFormId>,
     pub aliases: Vec<AliasSlot>,
     pub(crate) alias_index: HashMap<(GlobalFormId, u32), usize>,
+    /// The alias slots and who fills them, indexed both ways.
+    pub(crate) alias_table: crate::alias_packages::AliasIndex,
     pub(crate) refs: HashMap<GlobalFormId, Option<RefState>>,
     /// Each cached reference as its record has it, so a save can tell what
     /// changed without decoding the record again.
@@ -399,6 +401,7 @@ impl State {
             started_once: Default::default(),
             aliases: Vec::new(),
             alias_index: HashMap::new(),
+            alias_table: Default::default(),
             refs: HashMap::new(),
             ref_baseline: HashMap::new(),
             globals: HashMap::new(),
@@ -630,8 +633,8 @@ impl State {
         let q = self.quest_state(id);
         q.running = false;
         q.active = false;
-        for a in self.aliases.iter_mut().filter(|a| a.quest == id) {
-            a.filled = None;
+        for slot in self.alias_table.slots_of(id) {
+            self.fill_slot(slot, None);
         }
         self.quest_scenes_stop(id);
         self.story_quest_stopped(id);
@@ -723,17 +726,13 @@ impl State {
             filled: None,
         });
         self.alias_index.insert((quest, alias), i);
+        self.alias_table.add_slot(quest, i);
         Some(i)
     }
 
     /// The alias slots that currently hold `form`, in table order.
     pub fn aliases_holding(&self, form: GlobalFormId) -> Vec<usize> {
-        self.aliases
-            .iter()
-            .enumerate()
-            .filter(|(_, a)| a.filled == Some(form))
-            .map(|(i, _)| i)
-            .collect()
+        self.alias_table.holding(form).to_vec()
     }
 
     pub fn alias_value(&self, slot: usize) -> Value {

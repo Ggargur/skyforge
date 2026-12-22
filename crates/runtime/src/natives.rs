@@ -425,13 +425,13 @@ fn alias_get(st: &mut State, c: &NativeCall<'_>) -> Result<Value, String> {
 fn alias_force(st: &mut State, c: &NativeCall<'_>) -> Result<Value, String> {
     let i = this_alias(st, c)?;
     let r = form_arg(c, 0).filter(|&r| st.exists(r));
-    st.aliases[i].filled = r;
+    st.fill_slot(i, r);
     Ok(Value::None)
 }
 
 fn alias_clear(st: &mut State, c: &NativeCall<'_>) -> Result<Value, String> {
     let i = this_alias(st, c)?;
-    st.aliases[i].filled = None;
+    st.fill_slot(i, None);
     Ok(Value::None)
 }
 

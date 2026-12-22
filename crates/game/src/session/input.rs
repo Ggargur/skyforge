@@ -178,6 +178,9 @@ impl<A: AudioOut> Session<A> {
             }
             Pointer::Button { button, pressed } => {
                 let (x, y) = self.cursor;
+                if button == PointerButton::Right {
+                    self.map.turning = pressed;
+                }
                 if let Some(ui) = self.ui.as_mut().filter(|u| u.wants_input()) {
                     // The book's pages turn with the mouse buttons.
                     let click = match button {
@@ -230,7 +233,10 @@ impl<A: AudioOut> Session<A> {
                 }
             }
             Pointer::Wheel { notches } => {
-                // A menu keeps the wheel.
+                // A menu keeps the wheel; the world map zooms with it.
+                if let Some(map) = self.ui.as_mut().and_then(|u| u.map()) {
+                    map.wheel(notches);
+                }
                 if self.menu_open() || notches == 0.0 {
                     return;
                 }
@@ -261,6 +267,13 @@ impl<A: AudioOut> Session<A> {
                     .and_then(|u| u.lockpicking())
                 {
                     menu.mouse_moved(dx);
+                } else if let Some(map) = self
+                    .ui
+                    .as_mut()
+                    .and_then(|u| u.map())
+                    .filter(|_| self.map.turning)
+                {
+                    map.turn(dx, dy);
                 } else if !self.menu_open() {
                     let (dx, dy, rate) = self.controls.turn(dx, dy);
                     self.camera.rotate(dx, dy, rate);
@@ -391,6 +404,7 @@ impl<A: AudioOut> Session<A> {
             KeyAction::Wait => self.wait_request = true,
             KeyAction::Hotkey(n) => self.hotkey_requests.push(n),
             KeyAction::Skills => self.skills_request = true,
+            KeyAction::Map => self.map.request = true,
             KeyAction::Tween => self.tween_request = true,
             KeyAction::Ready => self.acts.push(Act::Ready),
             KeyAction::ToggleWalk => self.acts.push(Act::Walk),
