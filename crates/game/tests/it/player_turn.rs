@@ -360,9 +360,12 @@ fn the_target_is_the_one_there_at_the_hit_not_at_the_press() {
     assert!(hits.is_empty(), "{hits:?}");
 }
 
+/// Something that happens to a player in the middle of a swing.
+type Interrupt = fn(&mut Arena);
+
 #[test]
 fn what_ends_a_swing_early_leaves_no_hit_to_come() {
-    let ends: [(&str, fn(&mut Arena)); 3] = [
+    let ends: [(&str, Interrupt); 3] = [
         ("weapons put away", |a| {
             a.turn_only(vec![Act::Ready]);
         }),
@@ -374,11 +377,13 @@ fn what_ends_a_swing_early_leaves_no_hit_to_come() {
             let Some(sky_world::actors::Form::Weapon(info)) = sword else {
                 panic!("{sword:?}")
             };
-            let mut gear = Gear::default();
-            gear.weapon = Some(sky_world::actors::EquippedWeapon {
-                form: id(px::BOW),
-                info,
-            });
+            let gear = Gear {
+                weapon: Some(sky_world::actors::EquippedWeapon {
+                    form: id(px::BOW),
+                    info,
+                }),
+                ..Gear::default()
+            };
             a.driver.combat.set_gear(me, gear);
         }),
     ];

@@ -1,6 +1,6 @@
 //! A melee swing as a thing that lasts, for the NPCs and the player
 //! alike: its hit lands when the attack clip raises `HitFrame`, it ends
-//! on `attackStop` ([`marks`]), and a graph that raises neither is timed
+//! on `attackStop` (`marks`), and a graph that raises neither is timed
 //! out.
 //!
 //! The player's swing ([`PlayerSwing`]) starts on the press
@@ -337,7 +337,7 @@ impl Combat {
             rt.restore_actor_value(player, "stamina", cost);
             return;
         }
-        s.timer += dt.max(0.0) * s.speed.min(1.0).max(0.1) * s.speed.max(1.0);
+        s.timer += dt.max(0.0) * s.speed.clamp(0.1, 1.0) * s.speed.max(1.0);
         let heard = s.timer >= SWING_HEARD;
         let raised = |name: &str| {
             heard && graph.is_some_and(|g| g.raised_events().any(|e| e.eq_ignore_ascii_case(name)))
