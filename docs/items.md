@@ -440,7 +440,7 @@ skipped).
   slider, the 3D preview, confirmations, and recharging from the inventory
   ([Crafting](crafting.md)).
 - Book follow-ups: pictures in the middle of a wrapped paragraph and
-  centred ones, the book texts Ruffle's HTML parser drops (#164).
+  centred ones, the book texts Ruffle's HTML parser drops (#276).
 - Torches and scrolls from the menu.
 - Favourites are not saved: a load forgets them.
 - A picked-up reference goes back into the world only when that single
