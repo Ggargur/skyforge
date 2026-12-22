@@ -66,17 +66,22 @@ the file is describing the classes. The member lists `sky-hkx` uses come from
 they were generated from Skyrim's classes, dumped by an SKSE plugin. The
 maintainer allows this one source, with these conditions:
 
-- It is for the `.hkx` file format only: class and member names, types, offsets
-  and enum values that are needed to read the files. It is no source for what
+- It is for the `.hkx` file format only: the container (header, sections,
+  fixups) and the class and member names, types, offsets and enum values that
+  are needed to read the files. It is no source for what
   the engine does with them, nor for any other class of the engine.
 - Each layout taken from it is checked against the game's own files, and the
-  module docs say how. What a value means is not known from its name alone: mark
-  it as `TODO(unverified)`.
-- Its code is not copied, translated or linked.
+  module docs say how. A name does not prove what a value means: unless the
+  game's files or the running game show it, mark the meaning as
+  `TODO(unverified)`.
+- Beyond those names and numbers, nothing of its code is copied, translated or
+  linked.
 - Say so, in the module docs and in the pull request.
 
-CommonLibSSE, address libraries and other descriptions of the engine's classes
-stay forbidden, for `.hkx` files too.
+CommonLibSSE, address libraries and any other source of the engine's class
+layouts stay forbidden, for `.hkx` files too. Published notes on the data inside
+a file, such as how an animation is compressed, are format documentation like
+any other, as long as they do not come from the executable.
 
 ## When the sources run out
 

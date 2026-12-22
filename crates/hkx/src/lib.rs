@@ -35,35 +35,38 @@
 //!
 //! Implemented from published descriptions; no Havok SDK or Bethesda code
 //! was used or consulted. The class descriptions have their origin in the
-//! game: see the second point, and `docs/clean-room.md` ("The animation
-//! files"), which allows them for this file format only.
+//! game: see the second and third points, and `docs/clean-room.md` ("The
+//! animation files"), which allows them for this file format only.
 //!
 //! * the packfile layout (header, section headers, fixup tables, class
 //!   name records) as documented by the open-source hkxpack project
 //!   (github.com/Dexesttp/hkxpack) and the HKX2 library's description of
 //!   the 2010 packfile (github.com/ret2end/HKX2Library);
 //! * class member lists of the Havok 2010.2 animation classes from
-//!   HKX2Library (`HKX2/Autogen`), whose README says they were generated
-//!   from Skyrim's classes, dumped by an SKSE plugin; hkxpack ships no
-//!   class descriptions (the offsets here are derived from the
-//!   lists and the alignment rules, see [`classes`]);
+//!   HKX2Library (`HKX2/Autogen` and `HKX2/Manual`), whose README says
+//!   they were generated from Skyrim's classes, dumped by an SKSE
+//!   plugin; hkxpack ships no class descriptions (the offsets here are
+//!   derived from the lists and the alignment rules, see [`classes`]);
 //! * the behavior classes' members from HKX2Library too, and the
 //!   events, variables and animation data the community's behavior tools
 //!   document (hkxcmd, Nemesis and FNIS notes; see [`behavior`] and
 //!   [`animdata`]);
-//! * the spline-compression layout (track masks, B-spline channels,
-//!   quantized quaternion formats) from the public reverse-engineering
-//!   write-ups of `hkaSplineCompressedAnimation` (the format notes of the
-//!   HavokLib / HavokMax projects, github.com/PredatorCZ, and the XeNTaX
-//!   forum threads on Havok spline animations).
+//! * the format of the compressed bytes in the `data` array of
+//!   `hkaSplineCompressedAnimation` (track masks, B-spline channels,
+//!   quantized quaternions), which is no class layout, from public format
+//!   notes (those of the HavokLib / HavokMax projects,
+//!   github.com/PredatorCZ, and the XeNTaX forum threads on Havok spline
+//!   animations).
 //!
 //! These external notes and projects were read only as descriptions of
 //! the file format; no code from them (or from any other source) was
 //! copied, translated or linked.
 //!
-//! Every layout choice was checked on the vanilla files: see
-//! `tests/it/real_data.rs` (parse every `.hkx` of the animation archive,
-//! decode the humans' idle against their skeleton).
+//! The layouts were checked on the vanilla files. `tests/it/real_data.rs`
+//! reads the skeletons and animations of the animation archive and decodes
+//! the humans' idle against their skeleton; `tests/it/behavior_real.rs`
+//! reads the behavior graphs and plays the human project (standing,
+//! walking, turning, sitting).
 
 pub mod animdata;
 pub mod behavior;
