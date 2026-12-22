@@ -326,16 +326,53 @@ impl State {
             .unwrap_or_default()
     }
 
-    /// How `a` regards `b` by their factions: enemy when a faction of `a`
+    /// The factions the running quests' aliases holding `actor` give it
+    /// (`ALFC`).
+    fn alias_factions(&mut self, actor: GlobalFormId) -> Vec<GlobalFormId> {
+        let mut out = Vec::new();
+        for slot in self.aliases_holding(actor) {
+            let (quest, id) = (self.aliases[slot].quest, self.aliases[slot].id);
+            if !self.quests.get(&quest).is_some_and(|q| q.running) {
+                continue;
+            }
+            if let Some(d) = self.quest_def(quest)
+                && let Some(a) = d.aliases.iter().find(|a| a.id == id)
+            {
+                out.extend_from_slice(&a.factions);
+            }
+        }
+        out
+    }
+
+    /// How `a` regards `b` by their factions, those of their quest aliases
+    /// included. Factions aliases gave both that hold each other as ally or
+    /// friend come first: a quest's truce (`MQ101TemporaryFriendsFaction`
+    /// over the civil war's sides; TODO(unverified), read off the data's
+    /// intent). Else enemy when a faction of `a`
     /// holds a faction of `b` as an enemy, else ally or friend when one
     /// holds it so, else neutral; also friend when they share a faction.
     /// TODO(unverified): how the original weighs mixed reactions.
     pub fn actor_reaction(&mut self, a: GlobalFormId, b: GlobalFormId) -> u32 {
-        let fa = self.actor_factions(a);
-        let fb = self.actor_factions(b);
+        let (given_a, given_b) = (self.alias_factions(a), self.alias_factions(b));
+        for &x in &given_a {
+            for &y in &given_b {
+                let r = if x == y {
+                    Some(REACTION_FRIEND)
+                } else {
+                    self.faction_reaction(x, y)
+                };
+                if let Some(r @ (REACTION_ALLY | REACTION_FRIEND)) = r {
+                    return r;
+                }
+            }
+        }
+        let mut fa: Vec<GlobalFormId> = self.actor_factions(a).iter().map(|f| f.0).collect();
+        let mut fb: Vec<GlobalFormId> = self.actor_factions(b).iter().map(|f| f.0).collect();
+        fa.extend(given_a);
+        fb.extend(given_b);
         let mut best = REACTION_NEUTRAL;
-        for &(x, _) in &fa {
-            for &(y, _) in &fb {
+        for &x in &fa {
+            for &y in &fb {
                 let r = if x == y {
                     REACTION_FRIEND
                 } else {
@@ -361,19 +398,8 @@ impl State {
             Some(&r) if r >= 0 => return Some(i32::from(r)),
             _ => {}
         }
-        for slot in self.aliases_holding(actor) {
-            let (quest, id) = (self.aliases[slot].quest, self.aliases[slot].id);
-            if !self.quests.get(&quest).is_some_and(|q| q.running) {
-                continue;
-            }
-            let member = self.quest_def(quest).is_some_and(|d| {
-                d.aliases
-                    .iter()
-                    .any(|a| a.id == id && a.factions.contains(&faction))
-            });
-            if member {
-                return Some(0);
-            }
+        if self.alias_factions(actor).contains(&faction) {
+            return Some(0);
         }
         Some(-1)
     }

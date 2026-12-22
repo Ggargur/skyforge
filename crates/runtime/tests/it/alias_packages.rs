@@ -36,6 +36,28 @@ fn quest(id: u32, priority: u8, aliases: &[Vec<u8>]) -> Vec<u8> {
     record(b"QUST", 0, id, &body)
 }
 
+const BLUE: u32 = 0xF01;
+const RED: u32 = 0xF02;
+const TRUCE: u32 = 0xF03;
+const PEACE: u32 = 0xD02;
+
+/// A faction regarding `other` with `reaction` (`XNAM`).
+fn faction(id: u32, other: u32, reaction: u32) -> Vec<u8> {
+    let xnam = [other.to_le_bytes(), [0; 4], reaction.to_le_bytes()].concat();
+    record(b"FACT", 0, id, &sub(b"XNAM", &xnam))
+}
+
+/// An alias forced to `reference` in `factions`.
+fn in_factions(id: u32, reference: u32, factions: &[u32]) -> Vec<u8> {
+    let mut a = alias(id, "F", b"ALFR", reference);
+    a.truncate(a.len() - sub(b"ALED", &[]).len());
+    for f in factions {
+        a.extend(sub(b"ALFC", &f.to_le_bytes()));
+    }
+    a.extend(sub(b"ALED", &[]));
+    a
+}
+
 fn plugin() -> Vec<u8> {
     let mut f = tes4(1, 0, &[], None);
     f.extend(group(
@@ -47,7 +69,23 @@ fn plugin() -> Vec<u8> {
         quest(LOW, 10, &[with_packages(0, ACTOR, &[0x901, 0x902])]),
         quest(HIGH, 90, &[with_packages(3, ACTOR, &[0x903])]),
     ];
-    f.extend(group(*b"QUST", 0, &quests.concat()));
+    let sides = [
+        in_factions(0, ACTOR, &[BLUE]),
+        in_factions(1, OTHER, &[RED]),
+    ];
+    let truce = [
+        in_factions(0, ACTOR, &[TRUCE]),
+        in_factions(1, OTHER, &[TRUCE]),
+    ];
+    let war = quest(0xD03, 0, &sides);
+    let peace = quest(PEACE, 0, &truce);
+    let factions = [
+        faction(BLUE, RED, 1),
+        faction(RED, BLUE, 1),
+        faction(TRUCE, TRUCE, 3),
+    ];
+    f.extend(group(*b"FACT", 0, &factions.concat()));
+    f.extend(group(*b"QUST", 0, &[quests.concat(), war, peace].concat()));
     let refs = [ACTOR, OTHER]
         .map(|id| placed(b"REFR", id, 0x400, BASE, [0.0; 3], None, None))
         .concat();
@@ -180,4 +218,16 @@ fn package_conditions_see_the_quest_and_its_aliases() {
         |quest| rt.package_conditions_pass(quest, gid(ACTOR), std::slice::from_ref(&is_alias));
     assert!(run(Some(gid(HIGH))));
     assert!(!run(None));
+}
+
+/// Alias factions decide who fights whom, and a truce a quest's aliases
+/// give stands over the sides while the quest runs.
+#[test]
+fn alias_factions_count_and_their_truce_wins() {
+    let (_, mut rt) = start();
+    let friend = 3;
+    let enemy = 1;
+    assert_eq!(rt.actor_reaction(gid(ACTOR), gid(OTHER)), friend);
+    call(&mut rt, quest_ref(PEACE), "Stop", Vec::new());
+    assert_eq!(rt.actor_reaction(gid(ACTOR), gid(OTHER)), enemy);
 }
