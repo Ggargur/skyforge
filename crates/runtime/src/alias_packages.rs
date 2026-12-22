@@ -8,6 +8,10 @@
 //! in FormID order, and two aliases of one quest in the quest's alias
 //! order.
 //!
+//! Their conditions and alias places name the aliases of the quest that
+//! gave them (TODO(unverified): the package's own `QNAM` owner quest is not
+//! read).
+//!
 //! Nothing of this is saved: the saved aliases rebuild it.
 
 use std::cmp::Reverse;
@@ -18,6 +22,10 @@ use sky_loadorder::GlobalFormId;
 use crate::Runtime;
 use crate::natives::lock;
 use crate::state::State;
+
+/// Alias packages one actor is given at most: hostile data cannot make the
+/// list, or finding repeats in it, grow without bound.
+const MAX_ALIAS_PACKAGES: usize = 256;
 
 /// One package an alias gives.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -109,7 +117,7 @@ impl State {
         let mut out: Vec<AliasPackage> = Vec::new();
         for ((_, quest, _), packages) in found {
             for package in packages {
-                if !out.iter().any(|p| p.package == package) {
+                if out.len() < MAX_ALIAS_PACKAGES && !out.iter().any(|p| p.package == package) {
                     out.push(AliasPackage { quest, package });
                 }
             }
