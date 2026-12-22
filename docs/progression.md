@@ -190,12 +190,10 @@ Gold goes to no one: the trainer's own gold does not grow (#235).
 to the left, Items to the right and Map below, with the level and its
 meter and the date over a bar below. The arrows pick an entry and Enter
 opens it, or the pointer over an entry highlights it and a press opens it
-([UI](ui.md#how-it-works)); Escape or Tab close the menu. Skills and Items open their menus
-over it (it stands hidden and shows again when they close). The magic
-menu and the map are not done: Magic opens the inventory, the closest
-menu there is (the magic menu is an `ItemMenu` like it, listing the
-player's spells), and Map says "The map is not available." and leaves
-the menu up (#200). The date counts from the
+([UI](ui.md#how-it-works)); Escape or Tab close the menu. Skills, Magic and
+Items open their menus over it (it stands hidden and shows again when they
+close; see [UI](ui.md#magic-menu)). The map is not done: Map says "The map
+is not available." and leaves the menu up (#200). The date counts from the
 start the `GameDay`, `GameMonth` and `GameYear` globals name (the 17th
 of Last Seed, 4E 201 in Skyrim.esm; `TODO(unverified)`: its weekday
 Morndas and the text's order).
@@ -326,7 +324,7 @@ the player's Smithing skill and perks (Fine to Legendary), per hand; see
 
 Tracked on #200:
 
-- The tween menu's Magic and Map entries (those menus are not done).
+- The tween menu's Map entry (the map is not done).
 - What a cell reset leaves out (#224, #228): the open rules for
   resetting a zone, for a cleared location, for where the level modifier
   applies and for where a persistent reference belongs.

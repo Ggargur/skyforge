@@ -679,7 +679,6 @@ mod tests {
     fn the_tween_entries_open_what_exists_and_the_map_says_it_does_not() {
         assert_eq!(tween_target(TweenSection::Skills), TweenTarget::Skills);
         assert_eq!(tween_target(TweenSection::Items), TweenTarget::Items);
-        // The inventory stands in for the magic menu.
         assert_eq!(tween_target(TweenSection::Magic), TweenTarget::Magic);
         assert_eq!(tween_target(TweenSection::Map), TweenTarget::Unavailable);
     }

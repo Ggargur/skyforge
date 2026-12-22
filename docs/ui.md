@@ -6,10 +6,10 @@ with Scaleform. Skyforge plays the same files with
 
 So far these menus run: the HUD, the message box, the dialogue menu (see
 [Dialogue](dialogue.md)), the inventory, container and barter menus (see
-[Items](items.md)), the book and lockpicking menus, the crafting menu
-(see [Crafting](crafting.md)), and the skills, level-up, training and tween
-menus (see [Progression](progression.md)). The map, the magic menu and the
-rest are not done.
+[Items](items.md)), the magic menu, the book and lockpicking menus, the
+crafting menu (see [Crafting](crafting.md)), and the skills, level-up,
+training and tween menus (see [Progression](progression.md)). The map and
+the rest are not done.
 
 No Scaleform or Bethesda code is used. The menus' ActionScript interface names
 come from public sources: SkyUI's open-source AS2, the SKSE Scaleform docs,
@@ -68,6 +68,40 @@ about 3 ms.
 
 `--no-ui` turns the menus off; notifications and message boxes are then
 logged.
+
+## Magic menu
+
+`magicmenu.swf`, an item menu like the others (`sky_ui::item_menu`), filled by
+`sky_game::magic_menu`. P (`controlmap.txt`'s "Quick Magic") and the tween
+menu's Magic open it and pause the world; Tab, Escape and P leave it, as does
+the movie's own Right from the categories (it is the inventory's mirror image:
+Left goes into the list).
+
+It lists the player's spells by school, powers, the shouts with a learned word
+and the effects on the player. The card has a spell's cost at the player's
+skill and perks, its level and school, the description with its magnitudes and
+durations; a shout's learned words, which of them are unlocked, and the
+recharge; an effect's time left.
+
+| Input | Action |
+|---|---|
+| Click, E, Enter | Equip to the right hand, or the voice slot |
+| Right click, the key bound to "LeftEquip" (none by default) | Equip to the left hand |
+| R | Unlock a shout's next learned word with a dragon soul |
+
+A spell's record (`ETYP`) says which hands it takes: a two-handed spell takes
+both whatever was pressed. Choosing the spell a hand already holds empties the
+hand. A weapon or shield in that hand is put away, and equipping one puts the
+spell away. A lesser or greater power goes in the voice slot and the shout key
+uses it. What cannot be equipped says so (`sCantEquipGeneric`), and unlocking
+without a soul says `sFailSpendSoul`. The hands and the voice slot are saved
+with the rest of the magic.
+
+TODO(unverified): the categories' order, the cards of powers, that choosing a
+held spell empties the hand, and that the keyboard has no left-hand key.
+
+Not done: favourites (#285); the perks that raise a spell's magnitude are not
+counted in its description; a greater power is not limited to once a day.
 
 ## Book menu
 
@@ -469,7 +503,7 @@ script-guard commit, from a fork ([Modded menus](#modded-menus)).
 
 ## Not done
 
-- The other menus: the journal (#284), magic and favourites (#285), the map
+- The other menus: the journal (#284), favourites (#285), the map
   (#286), sleeping and waiting (#287), the main menu, loading screens and the
   character menu (#288).
 - In the crafting menu: the 3D item preview (`ShowItem3D`,
@@ -493,6 +527,7 @@ cargo test -p sky-ui --test it -- --ignored --nocapture --test-threads 4
 cargo test -p sky-ui --test it real_data:: -- --ignored --nocapture
 cargo test -p sky-ui --test it books:: -- --ignored --nocapture
 cargo test -p sky-ui --test it crafting_menu:: -- --ignored --nocapture
+cargo test -p sky-ui --test it magic_menu:: -- --ignored --nocapture
 cargo test -p sky-ui --test it modded_menus:: -- --ignored --nocapture
 cargo test -p sky-ui --test it menu_clicks:: -- --ignored --nocapture
 cargo test -p sky-ui --lib real_data -- --ignored --nocapture

@@ -15,7 +15,8 @@
 //! first effect, and the effects it shows learned:
 //! [`sky_runtime::alchemy`]); a book is read ([`crate::books`]: the game
 //! opens the book menu on [`ItemsView::take_book_requests`]); a scroll
-//! goes to the right hand, to be read like a spell. TODO: torches (no
+//! goes to the right hand, to be read like a spell. The magic menu is
+//! the same kind of menu over [`crate::magic_menu`]'s lists. TODO: torches (no
 //! hand for them in the equip rules) are not used yet.
 //!
 //! Potions and items made at play are listed by the names crafting

@@ -85,9 +85,9 @@ pub enum KeyAction {
     },
 }
 
-/// The gameplay events this build acts on. The rest (journal, magic, map,
-/// wait, favourites, the hotkeys) are read and do nothing until their
-/// menus exist.
+/// The gameplay events this build acts on. The rest (journal, map, wait,
+/// favourites, the hotkeys) are read and do nothing until their menus
+/// exist.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Event {
     Forward,
