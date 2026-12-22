@@ -7,7 +7,8 @@
 ## Sources
 
 <!-- Which public sources the behaviour or format comes from (UESP, xEdit,
-nifxml, CK wiki, the data files, observing the game...). List anything you
+nifxml, CK wiki, the data files, observing the game...). Name each interface
+movie whose code you read. List anything you
 had to guess as unverified. -->
 
 ## Tests
@@ -25,7 +26,7 @@ memory. Otherwise delete this section. -->
 
 ## Checklist
 
-- [ ] No code, constants or notes derived from disassembling or decompiling the game ([clean-room policy](https://github.com/Ggargur/skyforge/blob/main/docs/clean-room.md))
+- [ ] No code, constants or notes derived from disassembling or decompiling the game's executable or its other native binaries, and any interface movie whose code was read is named under the sources ([clean-room policy](https://github.com/Ggargur/skyforge/blob/main/docs/clean-room.md))
 - [ ] No game data added to the repository
 - [ ] `cargo fmt --all --check`
 - [ ] `cargo clippy --locked --workspace --all-targets -- -D warnings`

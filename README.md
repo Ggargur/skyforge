@@ -4,8 +4,9 @@
 
 An open-source Rust engine that runs Skyrim Special Edition using the game data
 you own, in the spirit of OpenMW. It is **not** a decompilation: no Bethesda
-code is copied or disassembled. Behaviour is rebuilt from publicly documented
-file formats (UESP, xEdit, nif.xml) and from observing the original game. See
+code is copied, and the game's executable is not disassembled. Behaviour is
+rebuilt from publicly documented file formats (UESP, xEdit, nif.xml), from the
+game's data files and from observing the original game. See
 [the clean-room policy](docs/clean-room.md).
 
 Skyforge ships no game data. You need a legal copy of Skyrim Special Edition.

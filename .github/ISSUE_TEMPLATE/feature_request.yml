@@ -17,7 +17,7 @@ body:
     id: sources
     attributes:
       label: Public sources
-      description: Links that document the format or behaviour (UESP, xEdit, CK wiki, nifxml...). Nothing derived from disassembling the game.
+      description: Links that document the format or behaviour (UESP, xEdit, CK wiki, nifxml...). Nothing derived from disassembling the game's executable or its other native binaries.
   - type: textarea
     id: notes
     attributes:
