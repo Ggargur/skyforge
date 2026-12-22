@@ -223,7 +223,10 @@ fn a_click_on_riverwood_asks_and_yes_travels_there() {
     let there = r.session.runtime().and_then(|rt| rt.placement(riverwood));
     let there = there.expect("the marker's place").position;
     let at = r.session.camera().position;
-    assert!(at.truncate().distance(glam::Vec3::from(there).truncate()) < 4096.0, "{at}");
+    assert!(
+        at.truncate().distance(glam::Vec3::from(there).truncate()) < 4096.0,
+        "{at}"
+    );
 }
 
 /// An unfound marker says so, with no question.
