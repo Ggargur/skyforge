@@ -161,12 +161,28 @@ mod tests {
             (|c| c.forbidden_place = true, Refusal::Place, "Cell"),
             (|c| c.script_off = true, Refusal::ScriptBlock, "ScriptBlock"),
             (|c| c.in_combat = true, Refusal::Combat, "Combat"),
-            (|c| c.enemies_near = true, Refusal::EnemiesNear, "HostileActorsNear"),
-            (|c| c.taking_damage = true, Refusal::TakingDamage, "HealthDamage"),
+            (
+                |c| c.enemies_near = true,
+                Refusal::EnemiesNear,
+                "HostileActorsNear",
+            ),
+            (
+                |c| c.taking_damage = true,
+                Refusal::TakingDamage,
+                "HealthDamage",
+            ),
             (|c| c.alarm = true, Refusal::Alarm, "Alarm"),
             (|c| c.in_air = true, Refusal::InAir, "InAir"),
-            (|c| c.overencumbered = true, Refusal::Overencumbered, "Overencumbered"),
-            (|c| c.undiscovered = true, Refusal::Undiscovered, "Undiscovered"),
+            (
+                |c| c.overencumbered = true,
+                Refusal::Overencumbered,
+                "Overencumbered",
+            ),
+            (
+                |c| c.undiscovered = true,
+                Refusal::Undiscovered,
+                "Undiscovered",
+            ),
         ];
         let mut all = Conditions::default();
         // Each alone, and each over all that come after it.

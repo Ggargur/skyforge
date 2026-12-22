@@ -188,7 +188,10 @@ fn from_whiterun_to_riverwood_and_back_on_the_ground() {
     assert_ne!(tamriel, SpaceKey::Exterior(city));
     // The heading marker linked to Riverwood's.
     let heading = Vec3::new(19344.6, -46707.4, -132.75);
-    assert!(there.truncate().distance(heading.truncate()) < 64.0, "{there}");
+    assert!(
+        there.truncate().distance(heading.truncate()) < 64.0,
+        "{there}"
+    );
     let back = go(&mut r, whiterun, 2);
     assert_eq!(r.session.space(), SpaceKey::Exterior(city));
     assert!(back.distance(there) > 10_000.0);
