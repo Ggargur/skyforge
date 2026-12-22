@@ -41,6 +41,7 @@ mod items;
 mod jail;
 mod journal;
 mod markers;
+mod race_menu;
 pub mod new_game;
 mod saving;
 mod scene_host;
@@ -640,6 +641,7 @@ pub struct Session<A: AudioOut> {
     /// A book to read once the menus are up ([`Session::read_book`]).
     read_request: Option<GlobalFormId>,
     /// The book being read ([`crate::books`]).
+    race_menu: race_menu::RaceMenu,
     reading: Option<crate::books::Reading>,
     /// Reading's texts and the papers (a book's, a note's), read once.
     book_texts: Option<crate::books::BookTexts>,
@@ -988,6 +990,7 @@ impl<A: AudioOut> Session<A> {
                 .map_or(0x9E37_79B9_7F4A_7C15, |d| d.as_nanos() as u64)
                 | 1,
             read_request: None,
+            race_menu: Default::default(),
             reading: None,
             book_texts: None,
             book_paper: [None, None],
@@ -1162,6 +1165,7 @@ impl<A: AudioOut> Session<A> {
         self.update_crafting();
         self.update_books(dt, scene, render);
         self.update_sleep_wait(dt);
+        self.update_race_menu();
         // A menu opened in this frame stops the rest of it; one closed in
         // it lets the world go on from the next.
         let paused = paused || self.world_paused();

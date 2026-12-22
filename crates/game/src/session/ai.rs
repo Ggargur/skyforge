@@ -82,6 +82,8 @@ pub(super) const PLAYER_BASE: u32 = crate::player_body::PLAYER_BASE;
 /// being read, and the gear the body in the scene was made with.
 #[derive(Default)]
 pub(super) struct PlayerBodyView {
+    /// The race and sex chosen when its projects were read.
+    pub(super) look: Option<sky_runtime::character::Look>,
     pub(super) loading: Option<Receiver<Option<Arc<sky_hkx::graph::Project>>>>,
     pub(super) tried: bool,
     /// Its body weight, 0..=1, as its record says (for its graph).
@@ -232,10 +234,24 @@ impl<A: AudioOut> Session<A> {
             PLAYER_KEY, PLAYER_REF, VIEW_MODEL_KEY, first_person_appearance, player_appearance,
         };
         use crate::player_graph::PlayerGraph;
-        let arms = self.player_controls().arms;
+        let creating = self.creating_character();
+        let arms = self.player_controls().arms && !creating;
+        let chosen = (self.scripts.as_mut())
+            .and_then(|s| s.host.runtime_mut())
+            .and_then(|rt| rt.chosen_look());
         let Some(ai) = self.ai.as_mut() else {
             return;
         };
+        // Another race or sex: its skeleton, behavior and models.
+        if chosen != self.player_body.look {
+            ai.driver.set_player_graph(None);
+            ai.driver.set_view_graph(None);
+            scene.retain_instances(&mut |k, _| k != PLAYER_KEY && k != VIEW_MODEL_KEY);
+            self.player_body = PlayerBodyView {
+                look: chosen,
+                ..Default::default()
+            };
+        }
         let (world, vfs, rig) = (&self.world, &self.vfs, &mut self.rig);
         let me = GlobalFormId::new(0, PLAYER_REF);
         // The player's turn, which follows the inventory, does not run.
@@ -266,7 +282,7 @@ impl<A: AudioOut> Session<A> {
                 Some(Err(std::sync::mpsc::TryRecvError::Empty)) => {}
                 None if !body.tried => {
                     body.tried = true;
-                    let appearance = player_appearance(world, gear.as_ref());
+                    let appearance = player_appearance(world, gear.as_ref(), chosen);
                     body.weight = appearance.as_ref().map(|a| a.weight);
                     match appearance.and_then(|a| a.behavior) {
                         Some(path) => {
@@ -328,7 +344,8 @@ impl<A: AudioOut> Session<A> {
             Some(s) => (s.marker.at, s.marker.yaw),
             None => (self.camera.position - Vec3::Z * EYE_HEIGHT, self.camera.yaw),
         };
-        if !paused {
+        // Character creation shows the new body standing.
+        if !paused || creating {
             self.animate_player_body(dt, gear.as_ref(), feet, yaw);
         }
         // Only now that the graphs heard the frame: whether the player
@@ -342,13 +359,13 @@ impl<A: AudioOut> Session<A> {
         let drawn_hand = self.turn.drawn().then_some(u8::from(ranged));
         // Third person: the body where the player stands. On furniture
         // the body is shown whatever the view.
-        let third = self.view.third_person || self.furniture.busy();
+        let third = self.view.third_person || self.furniture.busy() || creating;
         let show = third && walking && ai.driver.player_graph().is_some();
         if show {
             let place = |scale: f32| crate::ai::actor_matrix(feet, yaw, scale);
             if self.player_body.shown.as_ref() != Some(&gear) || !scene.has_actor(PLAYER_KEY) {
                 scene.retain_instances(&mut |k, _| k != PLAYER_KEY);
-                if let Some(a) = player_appearance(world, gear.as_ref()) {
+                if let Some(a) = player_appearance(world, gear.as_ref(), chosen) {
                     self.player_body.scale = a.height;
                     scene.add_instances(vec![Instance {
                         model: PLAYER_KEY.to_owned(),
@@ -386,7 +403,7 @@ impl<A: AudioOut> Session<A> {
                 || !scene.has_actor(VIEW_MODEL_KEY)
             {
                 scene.retain_instances(&mut |k, _| k != VIEW_MODEL_KEY);
-                if let Some(a) = first_person_appearance(world, gear.as_ref()) {
+                if let Some(a) = first_person_appearance(world, gear.as_ref(), chosen) {
                     eprintln!(
                         "player: first person view model: {}",
                         a.parts
@@ -422,6 +439,8 @@ impl<A: AudioOut> Session<A> {
     fn animate_player_body(&mut self, dt: f32, gear: Option<&Gear>, feet: Vec3, yaw: f32) {
         use crate::player_body::hands;
         use crate::player_graph::PlayerFrame;
+        // Character creation shows the player standing.
+        let creating = self.creating_character();
         let Some(ai) = self.ai.as_mut() else {
             return;
         };
@@ -448,7 +467,7 @@ impl<A: AudioOut> Session<A> {
             speed,
             // Held on furniture the capsule does not rest on anything:
             // it is no fall.
-            grounded: rig.player().grounded() || !walking || held,
+            grounded: rig.player().grounded() || !walking || held || creating,
             sprinting: self.input.fast,
             sneaking: self.sneaking,
             drawn: self.turn.drawn().then(|| hands(gear, ranged, spells)),

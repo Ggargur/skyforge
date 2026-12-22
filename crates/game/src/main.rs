@@ -235,6 +235,9 @@ struct Args {
     /// person is the default, as in the game.
     #[arg(long)]
     third_person: bool,
+    /// Open character creation (the race menu) once the world is up.
+    #[arg(long)]
+    race_menu: bool,
     /// The third-person camera's zoom at the start: 0 nearest, 1
     /// farthest.
     #[arg(long, default_value_t = 0.5)]
@@ -565,6 +568,8 @@ struct Booting {
     cell: Option<Receiver<Result<CellSetup>>>,
     exterior: Option<Receiver<Result<ExteriorSetup>>>,
     config: Option<Box<SessionConfig<Engine>>>,
+    /// `--race-menu`.
+    race_menu: bool,
 }
 
 impl Booting {
@@ -584,7 +589,11 @@ impl Booting {
             self.cell = None;
             let mut config = config.take().context("session already started")?;
             config.start_frame = frame;
-            return Ok(Some(Session::interior(setup?, *config)));
+            let mut session = Session::interior(setup?, *config);
+            if self.race_menu {
+                session.ask_race_menu();
+            }
+            return Ok(Some(session));
         }
         if let Some(rx) = &self.exterior {
             let setup = match rx.try_recv() {
@@ -595,7 +604,11 @@ impl Booting {
             self.exterior = None;
             let mut config = config.take().context("session already started")?;
             config.start_frame = frame;
-            return Ok(Some(Session::exterior(setup?, *config)));
+            let mut session = Session::exterior(setup?, *config);
+            if self.race_menu {
+                session.ask_race_menu();
+            }
+            return Ok(Some(session));
         }
         Ok(None)
     }
@@ -1933,6 +1946,7 @@ fn main() -> Result<()> {
             cell: pending,
             exterior: pending_exterior,
             config: Some(Box::new((launch.config)(started)?)),
+            race_menu: args.race_menu,
         }),
     };
     let mut app = App {

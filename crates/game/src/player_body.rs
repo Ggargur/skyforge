@@ -17,6 +17,7 @@
 
 use glam::{Mat4, Vec3};
 use sky_loadorder::GlobalFormId;
+use sky_runtime::character::Look;
 use sky_world::World;
 use sky_world::actors::{Appearance, AppearanceOptions, EquippedAmmo};
 
@@ -109,6 +110,7 @@ pub fn hands(gear: Option<&Gear>, ranged: bool, spells: [bool; 2]) -> Hands {
 /// worn (the record's outfit without gear), and the view.
 pub fn appearance_options(gear: Option<&Gear>, first_person: bool) -> AppearanceOptions {
     AppearanceOptions {
+        look: None,
         worn: gear.map(|g| g.armor.iter().filter_map(|a| a.form).collect()),
         first_person,
     }
@@ -117,21 +119,37 @@ pub fn appearance_options(gear: Option<&Gear>, first_person: bool) -> Appearance
 /// The player's look: its record's ([`World::actor_appearance`] of
 /// `Player` placed as `PlayerRef`) with the weapons of `gear` in place of
 /// the record's, and the armor it wears.
-pub fn player_appearance(world: &World<'_>, gear: Option<&Gear>) -> Option<Appearance> {
-    look(world, gear, false)
+pub fn player_appearance(
+    world: &World<'_>,
+    gear: Option<&Gear>,
+    chosen: Option<Look>,
+) -> Option<Appearance> {
+    look(world, gear, chosen, false)
 }
 
 /// The first person view model of the player (see the module docs).
-pub fn first_person_appearance(world: &World<'_>, gear: Option<&Gear>) -> Option<Appearance> {
-    look(world, gear, true)
+pub fn first_person_appearance(
+    world: &World<'_>,
+    gear: Option<&Gear>,
+    chosen: Option<Look>,
+) -> Option<Appearance> {
+    look(world, gear, chosen, true)
 }
 
-fn look(world: &World<'_>, gear: Option<&Gear>, first_person: bool) -> Option<Appearance> {
+fn look(
+    world: &World<'_>,
+    gear: Option<&Gear>,
+    chosen: Option<Look>,
+    first_person: bool,
+) -> Option<Appearance> {
     let mut a = world
         .actor_appearance_with(
             GlobalFormId::new(0, PLAYER_BASE),
             GlobalFormId::new(0, PLAYER_REF),
-            &appearance_options(gear, first_person),
+            &AppearanceOptions {
+                look: chosen.map(|l| (l.race, l.female)),
+                ..appearance_options(gear, first_person)
+            },
         )
         .ok()?;
     if let Some(g) = gear {
