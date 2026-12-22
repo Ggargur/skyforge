@@ -10,7 +10,7 @@ use sky_ai::{ActorSpec, AiConfig, GameTime};
 use sky_esp::testutil::{group, record, sub, tes4, zstr};
 use sky_game::ai::{AiDriver, AiFrame};
 use sky_game::boot::GameLog;
-use sky_game::combat::{Blow, BlowKind, Difficulty, Gear, NoShot, Phase, SWING_HIT};
+use sky_game::combat::{Blow, BlowKind, Difficulty, Gear, NoShot, Phase, SWING_MAX};
 use sky_game::inventory::{EquipError, equip, unequip};
 use sky_game::player_graph::PlayerAct;
 use sky_hkx::behavior::{BehaviorGraph, CharacterData};
@@ -1765,24 +1765,23 @@ fn slow_swinger(graph: Arc<Project>) -> Arena {
     a
 }
 
-/// A graph without the attack's event plays no swing: it is timed in real
-/// seconds, whatever the weapon's speed (#305).
-#[test]
-fn a_swing_no_graph_plays_is_timed_in_real_seconds() {
-    let mut a = slow_swinger(graph_of(&[]));
-    let swinging = |a: &Arena| {
-        matches!(
-            a.driver.combat.fighter(a.npc).map(|f| f.phase),
-            Some(Phase::Attacking { .. })
-        )
-    };
-    for _ in 0..(12.0 / DT) as usize {
+fn swinging(a: &Arena) -> bool {
+    matches!(
+        a.driver.combat.fighter(a.npc).map(|f| f.phase),
+        Some(Phase::Attacking { .. })
+    )
+}
+
+/// Runs to the NPC's next swing, then through it: seconds to its hit and
+/// to its end.
+fn time_a_swing(a: &mut Arena) -> (f32, f32) {
+    for _ in 0..(20.0 / DT) as usize {
         a.tick();
-        if swinging(&a) {
+        if swinging(a) {
             break;
         }
     }
-    assert!(swinging(&a), "it never swung");
+    assert!(swinging(a), "it never swung");
     let (mut t, mut hit, mut end) = (0.0, None, None);
     while end.is_none() && t < 8.0 {
         a.tick();
@@ -1790,29 +1789,55 @@ fn a_swing_no_graph_plays_is_timed_in_real_seconds() {
         if !a.driver.combat.take_blows().is_empty() {
             hit.get_or_insert(t);
         }
-        if !swinging(&a) {
+        if !swinging(a) {
             end = Some(t);
         }
     }
-    let (hit, end) = (hit.expect("it hits"), end.expect("it ends"));
-    assert!((hit - SWING_HIT).abs() < 0.05, "hit after {hit} s");
-    assert!((end - SWING_HIT * 2.5).abs() < 0.05, "over after {end} s");
+    (hit.expect("it hits"), end.expect("it ends"))
+}
+
+/// A graph without the attack's event plays no swing: it is timed out at
+/// the weapon's speed, no faster than one the graph says nothing of.
+#[test]
+fn a_swing_no_graph_plays_is_timed_out() {
+    let mut a = slow_swinger(graph_of(&[]));
+    let (hit, end) = time_a_swing(&mut a);
+    assert!(
+        (hit - SWING_MAX * 0.5 / 0.6).abs() < 0.1,
+        "hit after {hit} s"
+    );
+    assert!((end - SWING_MAX / 0.6).abs() < 0.1, "over after {end} s");
 }
 
 /// A graph that has the event and does not take it drops the swing, as the
-/// player's: no blow.
+/// player's: no blow. One that keeps refusing does not end the fight: the
+/// swings run on time-outs.
 #[test]
-fn a_swing_the_graph_refuses_does_not_hit() {
+fn a_graph_that_keeps_refusing_swings_on_time_outs() {
     let events = ["attackStart", "attackPowerStartInPlace"];
     let mut a = slow_swinger(graph_of(&events));
-    // It picks attacks all along (the pause after one is longer than the
-    // first), and none lands.
-    let mut picked = false;
-    let blows = a.run(6.0, |a, _| {
-        let pause = a.driver.combat.fighter(a.npc).map_or(0.0, |f| f.pause());
-        picked |= pause > 0.6;
-        false
-    });
-    assert!(picked, "it never attacked");
-    assert!(blows.is_empty(), "{blows:?}");
+    // Its first two attacks are dropped: each leaves only its pause.
+    let mut picked = 0;
+    let mut pause = 0.0;
+    for _ in 0..(20.0 / DT) as usize {
+        a.tick();
+        let now = a.driver.combat.fighter(a.npc).map_or(0.0, |f| f.pause());
+        picked += u32::from(now > pause);
+        pause = now;
+        if swinging(&a) {
+            break;
+        }
+        assert!(
+            a.driver.combat.take_blows().is_empty(),
+            "a refused swing hit"
+        );
+    }
+    // The draw leaves a pause too.
+    assert_eq!(picked, 4, "pauses before an attack ran");
+    let (hit, end) = time_a_swing(&mut a);
+    assert!(
+        (hit - SWING_MAX * 0.5 / 0.6).abs() < 0.1,
+        "hit after {hit} s"
+    );
+    assert!((end - SWING_MAX / 0.6).abs() < 0.1, "over after {end} s");
 }

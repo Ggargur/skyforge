@@ -68,6 +68,12 @@ fn fight(data: &Path) -> Fight {
 
 /// Like [`fight`], with the bandit placed as `placed` when given.
 fn fight_with(data: &Path, placed: Option<u32>) -> Fight {
+    fight_of(data, placed, None)
+}
+
+/// Like [`fight_with`], with the actor placed as `foe` standing in for the
+/// guard when given.
+fn fight_of(data: &Path, placed: Option<u32>, foe: Option<u32>) -> Fight {
     let setup = sky_game::setup::load_cell(data, None, None, "EmbershardMine01").expect("load");
     let world = Arc::clone(&setup.world);
     let t = Instant::now();
@@ -91,17 +97,25 @@ fn fight_with(data: &Path, placed: Option<u32>) -> Fight {
         .expect("a bandit with a sword")
         .clone();
     let tamriel = world.worldspace_id("Tamriel").expect("Tamriel");
-    let mut guard = world
-        .persistent_cells(tamriel)
-        .into_iter()
-        .filter_map(|c| world.interior_cell(c).ok())
-        .flat_map(|s| s.actors)
-        .find(|a| {
-            edid(&world, a.base).starts_with("LvlFalkreathHoldGuardImperial")
-                && !rt.is_disabled(a.reference)
-                && !rt.is_dead(a.reference)
-        })
-        .expect("a Falkreath guard");
+    let mut guard = match foe {
+        Some(r) => {
+            let r = GlobalFormId::new(0, r);
+            let cell = world.reference_cell(r).expect("its cell");
+            let scene = world.interior_cell(cell).expect("cell");
+            scene.actors.into_iter().find(|a| a.reference == r)
+        }
+        None => world
+            .persistent_cells(tamriel)
+            .into_iter()
+            .filter_map(|c| world.interior_cell(c).ok())
+            .flat_map(|s| s.actors)
+            .find(|a| {
+                edid(&world, a.base).starts_with("LvlFalkreathHoldGuardImperial")
+                    && !rt.is_disabled(a.reference)
+                    && !rt.is_dead(a.reference)
+            }),
+    }
+    .expect("a foe for the bandit");
     let capsule = setup.physics.player();
     let mut c = CellAi::read(&world, cell, std::slice::from_ref(&bandit), capsule);
     // The guard, on the navmesh a few steps from the bandit.
@@ -336,7 +350,12 @@ fn a_guard_and_a_bandit_fight_until_one_dies() {
                 b.blocked,
                 b.outcome
             );
-            assert!((b.damage - want).abs() < 1e-3, "{b:?} want {want}");
+            // A killmove's kill takes all there is, whatever the weapon.
+            if b.raw < 1e8 {
+                assert!((b.damage - want).abs() < 1e-3, "{b:?} want {want}");
+            } else {
+                assert_eq!(b.outcome, HitOutcome::Killed);
+            }
             let i = usize::from(b.target == bandit);
             let now = f.rt.actor_value(b.target, "Health").unwrap();
             assert!(
@@ -386,8 +405,12 @@ fn a_guard_and_a_bandit_fight_until_one_dies() {
     assert_eq!(last.outcome, HitOutcome::Killed);
     assert!(f.rt.is_dead(last.target));
     assert_eq!(f.rt.actor_value(last.target, "Health"), Some(0.0));
-    // The winner leaves combat once its foe is dead.
-    for _ in 0..30 {
+    // The winner leaves combat once its foe is dead (a killmove's, when
+    // its clips end).
+    for _ in 0..(8.0 / DT) as usize {
+        if f.rt.combat_target(last.attacker).is_none() {
+            break;
+        }
         f.tick();
     }
     assert_eq!(f.rt.combat_target(last.attacker), None);
@@ -469,6 +492,11 @@ struct Swings {
     hit: u32,
     silent: u32,
     was: Phase,
+    /// Swings and bashes begun; seconds since the last while free to
+    /// swing, and the longest so.
+    begun: u32,
+    idle: f32,
+    longest_idle: f32,
 }
 
 impl Swings {
@@ -480,6 +508,9 @@ impl Swings {
             hit: 0,
             silent: 0,
             was: Phase::Calm,
+            begun: 0,
+            idle: 0.0,
+            longest_idle: 0.0,
         }
     }
 
@@ -492,7 +523,15 @@ impl Swings {
         if phase == Phase::Staggered && self.was != Phase::Staggered {
             self.staggers += 1;
         }
+        // From the first swing on: the draw and the walk up do not count.
+        if swinging(phase) || phase == Phase::Staggered || self.begun == 0 {
+            self.idle = 0.0;
+        } else {
+            self.idle += DT;
+            self.longest_idle = self.longest_idle.max(self.idle);
+        }
         if swinging(phase) && !swinging(self.was) {
+            self.begun += 1;
             // Not counted: one begun while the graph still leaves a power
             // attack in place, which it resumes (not the stagger's doing).
             let outro = a.states().iter().any(|s| s == "1HM_AttackPower_Outro");
@@ -527,6 +566,20 @@ impl Swings {
         assert!(self.staggers > 0, "{name} was never staggered");
         assert!(self.hit >= 3, "{name} swung again after a stagger");
         assert_eq!(self.silent, 0, "{name} swung without its clip");
+        self.check_busy(name);
+    }
+
+    /// It never stood long in the fight without a swing.
+    fn check_busy(&self, name: &str) {
+        eprintln!(
+            "{name}: {} swings, at most {:.1} s without one",
+            self.begun, self.longest_idle
+        );
+        assert!(
+            self.longest_idle < 15.0,
+            "{name} stopped swinging for {:.1} s",
+            self.longest_idle
+        );
     }
 }
 
@@ -558,6 +611,39 @@ fn npcs_keep_swinging_after_a_stagger() {
     }
     swings[0].check("guard");
     swings[1].check("bandit");
+}
+
+/// A troll and a leveled draugr, whose graphs hear no attack after a
+/// stagger, go on swinging, no more often than clips allow; the draugr is
+/// of the race it is drawn with.
+#[test]
+#[ignore = "needs SKYRIM_DATA"]
+fn creatures_keep_swinging_after_a_stagger() {
+    let Some(data) = data_dir() else { return };
+    // dunPOIAggroTroll1024 and a LvlDraugrMelee1HMale of Soljund's
+    // Sinkhole.
+    for (reference, race) in [(0x03e972, "TrollRace"), (0x05ed60, "DraugrRace")] {
+        let mut f = fight_of(&data, None, Some(reference));
+        let (foe, bandit) = (f.guard.reference, f.bandit.reference);
+        let of = f.rt.actor_race(foe).expect("race");
+        assert_eq!(edid(&f.setup.world, of), race);
+        hardy(&mut f, foe);
+        hardy(&mut f, bandit);
+        f.driver.combat.start(foe, bandit);
+        let mut swings = Swings::new(foe);
+        for _ in 0..(90.0 / DT) as usize {
+            f.tick();
+            swings.look(&f);
+        }
+        assert!(swings.staggers > 0, "{race} was never staggered");
+        swings.check_busy(race);
+        // Before the fix: 2 (the troll), and 63 with no clip (the draugr).
+        assert!(
+            (15..=45).contains(&swings.begun),
+            "{race}: {} swings",
+            swings.begun
+        );
+    }
 }
 
 /// The same against the player, who staggers the bandit with power attacks

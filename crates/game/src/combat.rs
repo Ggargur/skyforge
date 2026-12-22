@@ -39,8 +39,9 @@
 //! ([`crate::inventory`]): it swings, blocks, bashes, draws and looses.
 //! At 0 health it dies (the `Kill` path), and everyone stops fighting it.
 //!
-//! A swing hits on its clip's `HitFrame` (or after [`SWING_HIT`] when no
-//! graph plays it; one the graph refuses is dropped, see [`swing`]): the
+//! A swing hits on its clip's `HitFrame` (or on a time-out, after
+//! [`SWING_HIT`] without a graph; one the graph refuses is dropped, see
+//! [`swing`], unless it keeps refusing): the
 //! target must be within the weapon's reach (`WEAP` reach ×
 //! `fCombatDistance` × the attacker's scale, plus the target's radius) and
 //! inside [`HIT_CONE`] of the attacker's facing.
@@ -603,6 +604,10 @@ const RANGED_SNEAK_ATTACK_XP: f32 = 2.5;
 
 /// Seconds between asking a graph again to start a draw it did not start.
 const NOCK_RETRY: f32 = 0.25;
+/// Attacks a graph refuses in a row before the next runs on time-outs all
+/// the same: one stuck in a state that hears no attack (a troll after a
+/// stagger) would end the fight. Ours, not the original's.
+const REFUSALS: u8 = 3;
 /// How often it is asked before the draw goes on without it.
 const NOCK_TRIES: u8 = 12;
 
@@ -802,6 +807,8 @@ pub struct Fighter {
     played: bool,
     asked: bool,
     cost: f32,
+    /// Attacks its graph refused in a row ([`REFUSALS`]).
+    refusals: u8,
     /// The foe it fought when it went down, fought again when it gets
     /// up (bleedout clears the combat target).
     resume: Option<GlobalFormId>,
@@ -850,6 +857,7 @@ impl Fighter {
             played: false,
             asked: false,
             cost: 0.0,
+            refusals: 0,
             resume: None,
         }
     }
@@ -3007,26 +3015,33 @@ impl Combat {
         for id in ids {
             let anim = animators.get(&id);
             // The graph would not play it: no hit, as the player's
-            // ([`swing`]).
+            // ([`swing`]), unless it keeps refusing ([`REFUSALS`]).
             if let Some(f) = self.fighters.get_mut(&id)
                 && matches!(f.phase, Phase::Attacking { .. } | Phase::Bashing { .. })
                 && std::mem::take(&mut f.asked)
             {
                 match anim {
                     Some(a) if a.attack_refused() => {
-                        rt.restore_actor_value(id, "stamina", f.cost);
-                        f.enter(Phase::Ready);
+                        f.refusals = f.refusals.saturating_add(1);
+                        if f.refusals < REFUSALS {
+                            rt.restore_actor_value(id, "stamina", f.cost);
+                            f.enter(Phase::Ready);
+                        } else {
+                            f.played = false;
+                        }
                     }
                     // Not updated yet (a far actor).
                     Some(a) if !a.attack_answered() => f.asked = true,
-                    _ => {}
+                    Some(_) => f.refusals = 0,
+                    None => {}
                 }
             }
-            // A graph that does not play it says nothing: real seconds.
+            // What a graph that does not play it raises is not the swing's:
+            // it is timed out.
             let played = anim.filter(|_| self.fighters.get(&id).is_some_and(|f| f.played));
             // A swing's clip plays at its weapon's speed: its time too.
             let pace = match self.fighters.get(&id).map(|f| f.phase) {
-                Some(Phase::Attacking { swing, .. }) if played.is_some() => {
+                Some(Phase::Attacking { swing, .. }) if anim.is_some() => {
                     self.swing_speeds(rt, id)[usize::from(swing == Swing::Left)]
                 }
                 _ => 1.0,
@@ -3052,7 +3067,7 @@ impl Combat {
                     let (at_hit, over) = swing::marks(
                         false,
                         f.timer * pace,
-                        played.map(|_| &raised as &dyn Fn(&str) -> bool),
+                        anim.map(|_| &raised as &dyn Fn(&str) -> bool),
                     );
                     if !hit && at_hit {
                         f.phase = Phase::Attacking {
@@ -3081,7 +3096,7 @@ impl Combat {
                     let (at_hit, over) = swing::marks(
                         true,
                         f.timer,
-                        played.map(|_| &raised as &dyn Fn(&str) -> bool),
+                        anim.map(|_| &raised as &dyn Fn(&str) -> bool),
                     );
                     if !hit && at_hit {
                         f.phase = Phase::Bashing { hit: true };

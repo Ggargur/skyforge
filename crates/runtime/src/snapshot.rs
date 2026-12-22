@@ -547,6 +547,7 @@ impl Runtime {
             combat,
             // Read from the load order again.
             settings: _,
+            traits: _,
         } = actors;
         let crate::actor_values::CombatData {
             targets,

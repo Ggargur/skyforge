@@ -191,12 +191,17 @@ counts against what comes from the front. A bash staggers, reaches
 An NPC's swing follows the player's rules (#305):
 
 - An attack or bash its graph has the event for and does not take is no swing:
-  no hit, and its stamina is given back.
-- One no graph plays (no graph, or a creature whose graph has none of its
-  race's attacks) is timed out in real seconds, whatever the weapon's speed:
-  it hits after 0.4 s and ends after 1.0 s. TODO(unverified): both times.
+  no hit, and its stamina is given back. After two such in a row the next ones
+  run on time-outs until the graph takes one again (ours: some creature graphs
+  stay in a state that hears no attack after a stagger, and the humans' after
+  a swing into a power attack's outro).
+- One no graph plays (a creature whose graph has none of its race's attacks,
+  or one refused as above) is timed out: it hits after 1.5 s and ends after
+  3.0 s at the weapon's speed. Without a graph: 0.4 s and 1.0 s.
+  TODO(unverified): all these times.
 - The graph picks the stance a stagger or a shout ends in by `bAttached` (the
-  weapon in the hand) and `currentDefaultState` (10 weapon, 11 magic). The
+  weapon in the hand) and `currentDefaultState` (10 weapon, 11 magic; NPCs
+  are only ever told 10, their hand types not covering spells and torches). The
   equip clears `bAttached` and the engine sets it, so a drawn actor's graph is
   told both until it puts the weapon away. Without it the graph went back to
   the unarmed standing state, which takes no `attackStart`. TODO(unverified):

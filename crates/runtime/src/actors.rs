@@ -63,6 +63,15 @@ pub(crate) struct ActorState {
     pub base_perks: Arc<[GlobalFormId]>,
 }
 
+/// Who an actor is by its traits, and the level kept for its reference
+/// when they were read (another level may pick another entry of a list).
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct Traits {
+    level: Option<u16>,
+    race: Option<GlobalFormId>,
+    female: bool,
+}
+
 #[derive(Default)]
 pub(crate) struct ActorData {
     pub(crate) npcs: HashMap<GlobalFormId, Option<Arc<NpcInfo>>>,
@@ -72,6 +81,8 @@ pub(crate) struct ActorData {
     pub(crate) reactions: HashMap<GlobalFormId, HashMap<GlobalFormId, u32>>,
     /// `RELA` ranks by (parent, child), built on first use.
     pub(crate) relationships: Option<HashMap<(GlobalFormId, GlobalFormId), u8>>,
+    /// The traits each actor was last read with ([`State::actor_traits`]).
+    pub(crate) traits: HashMap<GlobalFormId, Traits>,
     /// `RACE` `DATA` flags by race.
     pub(crate) race_flags: HashMap<GlobalFormId, u32>,
     /// Bases whose essential flag scripts set (`ActorBase.SetEssential`).
@@ -517,10 +528,46 @@ impl State {
             .is_none_or(|a| a.flags & ACBS_DOESNT_BLEED == 0)
     }
 
-    /// The race of an actor (its base's `RNAM`).
-    pub fn actor_race(&mut self, actor: GlobalFormId) -> Option<GlobalFormId> {
+    /// The traits of an actor: those of the `NPC_` its template chain
+    /// gives for "Use Traits", with a placed actor's leveled picks, as it
+    /// is made ([`sky_world::actors::resolve_appearance`]). A leveled or
+    /// templated base's own race is a placeholder. A chain that gives
+    /// none leaves the base's own.
+    fn actor_traits(&mut self, actor: GlobalFormId) -> Option<Traits> {
         let base = self.npc_base(actor)?;
-        self.npc_info(base).race
+        let level = self.world.leveling().kept(actor);
+        if let Some(t) = self.actors.traits.get(&actor)
+            && t.level == level
+        {
+            return Some(*t);
+        }
+        let world = self.world.clone();
+        let (race, female) = match sky_world::actors::template_source(
+            &*world,
+            base,
+            sky_records::actors::template_flags::TRAITS,
+            actor.0,
+        ) {
+            Ok((_, npc)) => (npc.race, npc.female),
+            Err(_) => {
+                let own = self.npc_info(base);
+                let female = own.acbs.is_some_and(|a| a.flags & ACBS_FEMALE != 0);
+                (own.race, female)
+            }
+        };
+        // A leveled pick keeps the reference's level.
+        let traits = Traits {
+            level: world.leveling().kept(actor),
+            race,
+            female,
+        };
+        self.actors.traits.insert(actor, traits);
+        Some(traits)
+    }
+
+    /// The race of an actor (its traits' `RNAM`).
+    pub fn actor_race(&mut self, actor: GlobalFormId) -> Option<GlobalFormId> {
+        self.actor_traits(actor)?.race
     }
 
     /// The attacks (`ATKD`/`ATKE`) of an actor's race.
@@ -534,14 +581,9 @@ impl State {
         }
     }
 
-    /// Whether an actor is female (the base's `ACBS` flag).
+    /// Whether an actor is female (its traits' `ACBS` flag).
     pub fn actor_is_female(&mut self, actor: GlobalFormId) -> Option<bool> {
-        let base = self.npc_base(actor)?;
-        Some(
-            self.npc_info(base)
-                .acbs
-                .is_some_and(|a| a.flags & ACBS_FEMALE != 0),
-        )
+        Some(self.actor_traits(actor)?.female)
     }
 
     /// Whether an actor's race has the child flag.
