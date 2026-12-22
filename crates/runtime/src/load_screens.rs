@@ -1,9 +1,12 @@
 //! Loading screens (`LSCR`): the records, and which one a wait shows.
 //!
-//! The CK wiki (`Load Screen`) says that the game shows one of the screens
-//! whose conditions hold, at random; the conditions are run on the player.
-//! TODO(unverified): whether all of those are equally likely, and what
-//! they are run on while the game is still starting. A condition with a
+//! UESP (`Skyrim:Loading Screens`): a screen whose conditions are met is
+//! shown; only when there is none is one of the others, those without
+//! conditions, picked at random. TODO(unverified): that the screens of one
+//! kind are equally likely, and that the conditions are run on the player.
+//! TODO: the record flag `Displays In Main Menu` (0x400, xEdit), which the
+//! CK wiki (`LoadScreen`) ties to the first load after the main menu, is
+//! not read. A condition with a
 //! function that is not evaluated fails here, so that no screen shows at
 //! a time it is not meant for.
 
@@ -53,19 +56,23 @@ pub fn load_screens(world: &World<'_>) -> Vec<LoadScreen> {
 }
 
 impl Runtime {
-    /// One of `screens` whose conditions hold, by the game's generator;
-    /// `None` when none does.
+    /// One of `screens` whose conditions hold, else one of those without
+    /// conditions, by the game's generator; `None` without either.
     pub fn pick_load_screen(&self, screens: &[LoadScreen]) -> Option<GlobalFormId> {
         let mut st = lock(&self.shared);
         let player = st.player;
         let subjects = sky_conditions::Subjects::subject(Some(player));
-        let holding: Vec<GlobalFormId> = screens
+        let (free, bound): (Vec<_>, Vec<_>) = screens.iter().partition(|s| s.conditions.is_empty());
+        let mut holding: Vec<GlobalFormId> = bound
             .iter()
             .filter(|s| {
                 st.evaluate_strict(GlobalFormId::NULL, &s.conditions, subjects, Some(&self.vm))
             })
             .map(|s| s.id)
             .collect();
+        if holding.is_empty() {
+            holding.extend(free.iter().map(|s| s.id));
+        }
         if holding.is_empty() {
             return None;
         }

@@ -33,7 +33,7 @@ fn a_long_wait_brings_the_screen_and_the_world_and_the_input_wait_with_it() {
     for _ in 0..4 {
         r.step(&Input::default());
     }
-    assert!(r.session.loading_screen_up());
+    assert!(r.session.loading_screen_up() && !r.session.has_menus());
     assert!(r.session.world_paused());
     let at = r.step(&Input::press(KeyCode::KeyW));
     assert_eq!(at.fade, 1.0, "the world is not seen under it");
@@ -49,6 +49,7 @@ fn a_long_wait_brings_the_screen_and_the_world_and_the_input_wait_with_it() {
 
     // The wait ends: the screen goes that frame, with no minimum time.
     while !r.session.ui_mut().expect("ui").load_next() {}
+    assert!(r.session.has_menus());
     let view = r.step(&Input::default());
     assert!(!r.session.loading_screen_up() && !r.session.world_paused());
     assert_eq!(view.fade, 0.0);

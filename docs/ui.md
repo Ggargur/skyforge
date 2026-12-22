@@ -626,12 +626,14 @@ short fade.
 An arrival far off in the worldspace shown (fast travel) is black until the
 cells around it are there, and counts as a wait.
 
-The screen has the level bar and the text of one `LSCR` record whose
-conditions hold on the player, picked by the game's generator. Under it the
+The screen has the level bar and the text of one `LSCR` record, picked by the
+game's generator among those whose conditions hold on the player; when there
+is none, among those without conditions. Under it the
 world stands still, input does nothing and the ambience stops; music goes on.
 To keep the picture moving, a session loads its menus one a frame.
 
-Not done: the record's model, its scale, turning and camera path (#288).
+Not done: the record's model, its scale, turning and camera path, and the
+screens kept for the first load after the main menu (#288).
 
 ## Sources of the menus
 

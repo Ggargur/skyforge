@@ -4,9 +4,9 @@
 //! short fade. The screen comes only once the session has waited
 //! [`SHOW_AFTER`], and goes the frame the wait ends, with no minimum time.
 //!
-//! The CK wiki and UESP describe loading screens on loads, load doors and
-//! fast travel; the original stops for each and shows one. TODO(unverified):
-//! how long the original waits before showing it; the delay is this
+//! UESP (`Skyrim:Loading Screens`) has them while an area loads.
+//! TODO(unverified): that the original shows one for each load, load door
+//! and fast travel, and how long it waits before that; the delay is this
 //! engine's own, longer than a door whose destination was not prefetched
 //! usually takes, so that it does not flash up as such a trip ends.
 
