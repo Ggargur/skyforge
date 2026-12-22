@@ -237,11 +237,8 @@ fn move_to(st: &mut State, c: &NativeCall<'_>) -> Result<Value, String> {
     let match_rotation = boolean(c, 4, true);
     let player = id == st.player;
     // The cell, not the target: its record may place it elsewhere, or it
-    // was made at run time. The host knows the player's own cell best.
-    let destination = match st.player_cell {
-        Some(c) if t == st.player => c,
-        _ => cell.unwrap_or(t),
-    };
+    // was made at run time.
+    let destination = cell.unwrap_or(t);
     let mut trip = None;
     let changed = st.reference(id).is_some_and(|r| {
         let (old_p, old_a, old_c) = (r.position, r.angle, r.cell);

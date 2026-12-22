@@ -1113,9 +1113,17 @@ impl Runtime {
     }
 
     /// The cell the player is in, told by the host every frame
-    /// (`GetCurrentLocation` of the player).
+    /// (`GetCurrentLocation` and `GetParentCell` of the player, and the
+    /// cell of what is dropped by, placed at or moved to it).
     pub fn set_player_cell(&mut self, cell: Option<GlobalFormId>) {
-        lock(&self.shared).player_cell = cell;
+        let mut st = lock(&self.shared);
+        st.player_cell = cell;
+        let player = st.player;
+        if cell.is_some()
+            && let Some(r) = st.reference(player)
+        {
+            r.cell = cell;
+        }
     }
 
     /// Sets a global variable (the host keeps `GameHour` and friends up to

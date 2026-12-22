@@ -514,3 +514,35 @@ fn moveto_on_the_player_follows_a_target_that_was_moved() {
     let t = rt.take_player_teleport().expect("a trip");
     assert_eq!(t.destination, gid(CELL));
 }
+
+/// A marker left where the player stands (`PlaceAtMe`, `MoveTo`) is in the
+/// cell the host says the player is in: a later trip to it goes there.
+#[test]
+fn moveto_on_the_player_goes_back_to_a_marker_left_at_it() {
+    let (mut rt, _log) = runtime();
+    let to = |r| {
+        let mut args = vec![Value::Object(r)];
+        args.extend([Value::Float(0.0), Value::Float(0.0), Value::Float(0.0)]);
+        args.push(Value::Bool(true));
+        args
+    };
+    let me = ObjRef::new(form_handle(rt.player()), "ObjectReference");
+    rt.set_player_cell(Some(gid(OTHER_CELL)));
+    let args = vec![
+        Value::Object(ObjRef::new(form_handle(gid(BASE)), "Form")),
+        Value::Int(1),
+        Value::Bool(false),
+        Value::Bool(false),
+    ];
+    let Value::Object(placed) = call(&mut rt, me.clone(), "PlaceAtMe", args) else {
+        panic!("nothing placed");
+    };
+    call(&mut rt, reference(WATCHED), "MoveTo", to(me.clone()));
+    // The player walks through a door.
+    rt.set_player_cell(Some(gid(CELL)));
+    for marker in [placed, reference(WATCHED)] {
+        call(&mut rt, me.clone(), "MoveTo", to(marker));
+        let t = rt.take_player_teleport().expect("a trip");
+        assert_eq!(t.destination, gid(OTHER_CELL));
+    }
+}
