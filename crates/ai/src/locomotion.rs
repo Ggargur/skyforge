@@ -171,10 +171,12 @@ impl Mover {
         let d = to.length();
         // At the end of a path that stops short of the goal (one off the
         // navmesh) there is nowhere to head: heading for the point under
-        // its feet, the actor would step over it and back.
+        // its feet, the actor would step over it and back. An end within
+        // the tolerance of the goal is walked to: there it arrives.
         let ended = self.next + 1 == path.points.len()
             && d <= CORNER_RADIUS.min(self.tolerance)
-            && (corner.z - at.z).abs() < CORNER_HEIGHT;
+            && (corner.z - at.z).abs() < CORNER_HEIGHT
+            && !self.reached(flat(corner).extend(at.z));
         // Stuck rule.
         self.window += dt;
         if self.window_start == f32::MAX {
@@ -468,6 +470,21 @@ mod tests {
             assert_eq!(m.steer(at, 0.1), stand);
         }
         assert_eq!(m.steer(at, 0.2), Steer::Repath);
+    }
+
+    /// A goal a little off the navmesh: the path ends short of it but
+    /// within the tolerance. The actor walks on to the end and arrives; it
+    /// does not stand a corner's radius before it.
+    #[test]
+    fn a_path_ending_within_the_tolerance_of_the_goal_arrives() {
+        for (tolerance, end) in [(48.0, 160.0), (48.0, 170.0), (16.0, 188.0)] {
+            let goal = Vec3::new(200.0, 0.0, 0.0);
+            let mut m = Mover::new(goal, Gait::Walk, tolerance);
+            m.set_path(path(&[[end, 0.0, 0.0]]));
+            let (at, last) = walk(&mut m, Vec3::ZERO, 80.0, 1000);
+            assert_eq!(last, Steer::Stop, "stood at {at}, path to {end}");
+            assert!(m.arrived());
+        }
     }
 
     #[test]
