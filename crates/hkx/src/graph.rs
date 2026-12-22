@@ -84,6 +84,7 @@ use crate::behavior::{
     BehaviorGraph, Blender, CharacterData, ClipMode, ModifierKind, Node, NodeId, NodeKind,
     ProjectData, StateMachine, Transition, VariableType, blender_flags, transition_flags,
 };
+use crate::classes::AnimationContainer;
 use crate::error::{HkxError, Result};
 
 /// Clips returned by one update at most (the heaviest are kept).
@@ -125,7 +126,10 @@ pub struct ClipSample {
     pub animation: u32,
     /// Local time in the animation (seconds).
     pub time: f32,
-    /// Weight among the samples, summing to 1.
+    /// Weight among the samples that are poses, those summing to 1; an
+    /// additive clip's ([`Project::is_additive`]) is against the same
+    /// total, outside that sum (it is applied at
+    /// [`raw_weight`](Self::raw_weight)).
     pub weight: f32,
     /// The weight before the blenders above scaled their children down
     /// to a total of 1 (not normalised among the samples): what an
@@ -568,6 +572,8 @@ pub struct Project {
     pub folder: String,
     /// Root motion of each animation, when known ([`Project::load`]).
     motions: Vec<Option<Arc<Motion>>>,
+    /// Whether each animation is additive ([`Project::set_additive`]).
+    additive: Vec<bool>,
     /// Bone weight arrays of the blenders' children, one of each.
     masks: Vec<Arc<[f32]>>,
     /// `(outer, inner)` → the product of two bone weight arrays, for a
@@ -1004,6 +1010,7 @@ impl Project {
                 p.motions[anim as usize] = Some(m);
             }
         }
+        p.read_additive(read);
         Ok(p)
     }
 
@@ -1022,6 +1029,78 @@ impl Project {
     /// gives it.
     pub fn motion(&self, index: u32) -> Option<&Motion> {
         self.motions.get(index as usize)?.as_deref()
+    }
+
+    /// Whether the animation `index` is additive (its binding's blend
+    /// hint): deltas over the pose, with no share of the normal blend
+    /// ([`ClipSample::weight`]).
+    pub fn is_additive(&self, index: u32) -> bool {
+        self.additive.get(index as usize) == Some(&true)
+    }
+
+    /// Marks the animation `index` as additive.
+    pub fn set_additive(&mut self, index: u32) {
+        if (index as usize) < self.character.animations.len() {
+            self.additive.resize(self.character.animations.len(), false);
+            self.additive[index as usize] = true;
+        }
+    }
+
+    /// Reads the blend hint of the animations that can be additive: the
+    /// clips a blender plays without root motion (a child of
+    /// `worldFromModelWeight` 0), not through a state machine. Every clip
+    /// would be thousands of files. TODO(unverified): that no additive
+    /// clip of a modded graph sits elsewhere.
+    fn read_additive(&mut self, read: &dyn Fn(&str) -> Option<Vec<u8>>) {
+        let mut candidates = Vec::new();
+        for (gi, g) in self.graphs.iter().enumerate() {
+            let mut queue: Vec<NodeId> = g
+                .nodes
+                .iter()
+                .filter_map(|n| match &n.kind {
+                    NodeKind::Blender(b) => Some(&b.children),
+                    _ => None,
+                })
+                .flatten()
+                .filter(|c| c.world_from_model_weight == 0.0)
+                .filter_map(|c| c.generator)
+                .collect();
+            let mut seen = vec![false; g.nodes.len()];
+            while let Some(id) = queue.pop() {
+                let Some(n) = g.node(id) else {
+                    continue;
+                };
+                if std::mem::replace(&mut seen[id as usize], true) {
+                    continue;
+                }
+                match &n.kind {
+                    NodeKind::Clip(_) => {
+                        candidates.extend(self.clip_animation(gi as u16, id));
+                    }
+                    NodeKind::Blender(b) => {
+                        queue.extend(b.children.iter().filter_map(|c| c.generator))
+                    }
+                    NodeKind::Selector { generators, .. } => {
+                        queue.extend(generators.iter().flatten())
+                    }
+                    NodeKind::Wrapper { generator }
+                    | NodeKind::ModifierGenerator { generator, .. } => queue.extend(*generator),
+                    _ => {}
+                }
+            }
+        }
+        candidates.sort_unstable();
+        candidates.dedup();
+        for i in candidates {
+            let hint = self
+                .animation_path(i)
+                .and_then(|p| read(&p))
+                .and_then(|b| AnimationContainer::parse(&b).ok())
+                .and_then(|a| a.bindings.first().map(|b| b.blend_hint));
+            if hint.is_some_and(|h| h != 0) {
+                self.set_additive(i);
+            }
+        }
     }
 
     /// Sets the root motion (and with it the length) of the animation
@@ -1460,8 +1539,12 @@ impl Instance {
             .collect();
         let mut order: Vec<usize> = (0..self.out.len()).collect();
         let by = |w: f32, v: f32| v.partial_cmp(&w).unwrap_or(std::cmp::Ordering::Equal);
+        // The poses before the additive clips, which are not one.
+        let added = |i: usize| p.is_additive(self.out[i].animation);
         order.sort_by(|&a, &b| {
-            by(pose_weight[a], pose_weight[b])
+            added(a)
+                .cmp(&added(b))
+                .then(by(pose_weight[a], pose_weight[b]))
                 .then(first[a].cmp(&first[b]))
                 .then(by(self.out[a].weight, self.out[b].weight))
         });
@@ -1481,7 +1564,12 @@ impl Instance {
             }
             i += n;
         }
-        let total: f32 = self.out.iter().map(|c| c.weight).sum();
+        // Additive clips take no share of the normal blend.
+        let normal = |c: &&ClipSample| !p.is_additive(c.animation);
+        let mut total: f32 = self.out.iter().filter(normal).map(|c| c.weight).sum();
+        if total <= 0.0 {
+            total = self.out.iter().map(|c| c.weight).sum();
+        }
         if total > 0.0 {
             for c in &mut self.out {
                 c.weight /= total;

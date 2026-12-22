@@ -53,7 +53,7 @@ use crate::skin::{
 use crate::texture::TextureUpload;
 pub use face::{FaceExpression, HeadLook};
 use sky_hkx::AnimationContainer;
-use sky_hkx::graph::MAX_CLIPS;
+use sky_hkx::graph::{ClipSample, MAX_CLIPS};
 
 #[path = "scene_doors.rs"]
 mod doors;
@@ -259,6 +259,23 @@ struct PosedActor {
     dead: bool,
     /// Its nodes as last posed (node → actor transforms).
     pose: Vec<Mat4>,
+}
+
+/// Whether most of the pose `clips` blend to is in clips not resident
+/// yet. Additive clips only lean on a pose, so they are not counted.
+fn mostly_loading(
+    clips: &[ClipSample],
+    resident: impl Fn(u32) -> bool,
+    additive: impl Fn(u32) -> bool,
+) -> bool {
+    let (mut here, mut total) = (0.0, 0.0);
+    for c in clips.iter().filter(|c| !additive(c.animation)) {
+        total += c.weight;
+        if resident(c.animation) {
+            here += c.weight;
+        }
+    }
+    here < 0.5 * total
 }
 
 /// A severed head ([`Scene::set_severed_head`]).
@@ -1296,12 +1313,13 @@ impl Scene {
                 }
                 base += (bones.len() + head_bones.len()) as u32;
                 let project = self.project(recipe);
-                // Clips already resident for this actor carry over.
-                let clips = self
-                    .posed_index
-                    .get(key)
-                    .and_then(|&i| self.posed.get(i))
-                    .map(|p| p.clips.clone())
+                // Clips already resident for this actor carry over, and
+                // its last pose (held while a clip loads).
+                let old = self.posed_index.get(key).and_then(|&i| self.posed.get(i));
+                let clips = old.map(|p| p.clips.clone()).unwrap_or_default();
+                let pose = old
+                    .filter(|p| Arc::ptr_eq(&p.skeleton, &skel))
+                    .map(|p| p.pose.clone())
                     .unwrap_or_default();
                 posed.push(PosedActor {
                     key: key.clone(),
@@ -1317,7 +1335,7 @@ impl Scene {
                     bones,
                     head_bones,
                     dead: recipe.dead,
-                    pose: Vec::new(),
+                    pose,
                 });
             }
         }
@@ -1495,6 +1513,8 @@ impl Scene {
                 continue;
             }
             let motion = self.motion.get(&a.key).and_then(|m| m.1);
+            // The last pose again, its head already turned.
+            let mut held = false;
             if let Some(r) = self.ragdolls.get_mut(&a.key) {
                 // The ragdoll's bones matched to the skeleton's nodes once
                 // per name list.
@@ -1563,7 +1583,21 @@ impl Scene {
                                 None => missing.push((index, c.animation)),
                             }
                         }
-                        if n == 0 {
+                        let project = a.project.as_ref().map(|p| &p.project);
+                        if a.pose.len() == a.skeleton.nodes.len()
+                            && mostly_loading(
+                                m.clips(),
+                                |i| a.clips.contains_key(&i),
+                                |i| project.is_some_and(|p| p.is_additive(i)),
+                            )
+                        {
+                            // Clips still loading: what was drawn last
+                            // stays (the rest clip would drop a weapon
+                            // out of a first person view).
+                            self.world.clear();
+                            self.world.extend_from_slice(&a.pose);
+                            held = true;
+                        } else if n == 0 {
                             // Nothing resident yet: the idle stands in.
                             rig.pose(
                                 &a.skeleton,
@@ -1590,7 +1624,7 @@ impl Scene {
                     (None, _) => a.skeleton.world(&[], &mut self.world),
                 }
             }
-            if let Some(look) = self.looks.get(&a.key) {
+            if !held && let Some(look) = self.looks.get(&a.key) {
                 let parents: Vec<Option<usize>> =
                     a.skeleton.nodes.iter().map(|n| n.parent).collect();
                 face::apply_look(
@@ -2832,6 +2866,63 @@ mod tests {
         scene.set_severed_head("a", None);
         scene.pose_palette(false);
         assert_eq!(scene.palette[1], Mat4::ZERO);
+    }
+
+    /// While the clips of a new state load, the actor keeps the pose it
+    /// was drawn in instead of falling to its rest clip (#290).
+    #[test]
+    fn a_clip_still_loading_holds_the_last_pose() {
+        let mut scene = posed_scene(&["a"], false);
+        let skeleton = head_skeleton();
+        // The arm of a two-bone rig stands in for the head: it turns a
+        // quarter over the clip, the rest clip starting unturned.
+        let (hk, clip) = crate::anim::tests::files();
+        let mut nif = (*skeleton).clone();
+        nif.nodes[0].name = "root".into();
+        nif.nodes[1].name = "arm".into();
+        nif.index = [("root".to_owned(), 0), ("arm".to_owned(), 1)].into();
+        let a = &mut scene.posed[0];
+        a.rig = crate::anim::Rig::new(&nif, hk, Arc::clone(&clip), "a");
+        a.skeleton = Arc::new(nif);
+        a.clips.insert(0, clip);
+        a.dead = false;
+        let mix = |animation| {
+            Some(ClipMix::new(&[ClipSample {
+                animation,
+                time: 1.0,
+                weight: 1.0,
+                raw_weight: 1.0,
+                mask: None,
+            }]))
+        };
+        scene.set_actor_motion("a", Mat4::IDENTITY, mix(0));
+        scene.pose_palette(false);
+        let turned = scene.posed[0].pose[1];
+        assert!(turned.x_axis.y > 0.9, "a quarter turn: {turned:?}");
+        // Clip 1 is not there yet.
+        scene.set_actor_motion("a", Mat4::IDENTITY, mix(1));
+        scene.pose_palette(false);
+        assert_eq!(scene.posed[0].pose[1], turned);
+    }
+
+    #[test]
+    fn a_pose_is_loading_when_its_weight_is() {
+        let sample = |animation, weight| ClipSample {
+            animation,
+            time: 0.0,
+            weight,
+            raw_weight: weight,
+            mask: None,
+        };
+        let loading = |clips: &[ClipSample]| mostly_loading(clips, |i| i == 0, |i| i == 9);
+        assert!(!loading(&[sample(0, 1.0)]));
+        assert!(loading(&[sample(1, 1.0)]));
+        // A blend mostly there is posed; one mostly missing is not.
+        assert!(!loading(&[sample(0, 0.7), sample(1, 0.3)]));
+        assert!(loading(&[sample(0, 0.0), sample(1, 1.0)]));
+        // An additive clip alone is no pose.
+        assert!(loading(&[sample(1, 1.0), sample(9, 1.0)]));
+        assert!(!loading(&[]));
     }
 
     #[test]

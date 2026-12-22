@@ -33,6 +33,7 @@ use sky_world::World;
 use crate::adapt::EYE_HEIGHT;
 use crate::ai::AiDriver;
 use crate::buttons::{Buttons, Held};
+use crate::combat::swing::Press;
 use crate::combat::{Blow, BlowKind, Swing, death_push};
 use crate::controls::ControlSettings;
 use crate::crime::{Law, LawEvent, Notice};
@@ -190,9 +191,6 @@ pub struct PlayerTurnOutcome {
     /// The velocity each killing blow gives the corpse it makes, by
     /// victim.
     pub kill_pushes: Vec<(GlobalFormId, Vec3)>,
-    /// The blows of the player's own swings in this turn, after
-    /// [`landed`](Self::landed) were shown.
-    pub swung: Vec<Landed>,
     /// The camera moves of this turn, in order.
     pub camera: Vec<CameraMove>,
     /// The acts that are the viewer's own, in the order they came.
@@ -256,6 +254,10 @@ pub fn player_turn(acts: Vec<Act>, f: &mut CombatFrame<'_, '_>) -> PlayerTurnOut
     // The blows: a killing one throws its corpse; those on the player
     // go to the log.
     let blows = f.driver.combat.take_blows();
+    // A queued swing of the last tick may have started a killmove.
+    for event in f.driver.combat.take_player_paired() {
+        eprintln!("killmove: {event}");
+    }
     out.landed = landed(f, &blows);
     for l in &out.landed {
         let b = &l.blow;
@@ -524,6 +526,11 @@ fn do_act(f: &mut CombatFrame<'_, '_>, act: Act, eye: &mut Vec3, out: &mut Playe
         act => act,
     };
     match act {
+        // With the weapons away the key takes them out, and no more.
+        Act::Attack | Act::Power | Act::Left | Act::Dual | Act::DualPower if !f.turn.drawn => {
+            f.turn.drawn = true;
+            eprintln!("weapons: drawn");
+        }
         Act::Attack | Act::Power | Act::Left | Act::Dual | Act::DualPower => {
             let (swing, power) = match act {
                 Act::Left => (Swing::Left, false),
@@ -531,36 +538,13 @@ fn do_act(f: &mut CombatFrame<'_, '_>, act: Act, eye: &mut Vec3, out: &mut Playe
                 Act::DualPower => (Swing::Dual, true),
                 _ => (Swing::Right, act == Act::Power),
             };
-            f.turn.drawn = true;
-            let graph_act = if f.driver.combat.player.blocking {
-                PlayerAct::Bash
-            } else {
-                PlayerAct::Attack { swing, power }
-            };
-            f.driver.player_act(graph_act);
-            let blow = f.driver.player_swing(f.rt, (player, yaw), swing, power);
+            let press = f.driver.player_press(f.rt, (player, yaw), swing, power);
             for event in f.driver.combat.take_player_paired() {
                 eprintln!("killmove: {event}");
             }
-            match blow {
-                Some(b) => eprintln!(
-                    "{:?} {:08x}: {:.1} damage ({:.1} before armor and block{}) -> {:?}",
-                    b.kind,
-                    b.target.local_id(),
-                    b.damage,
-                    b.raw,
-                    if b.sneak > 1.0 {
-                        format!(", sneak attack x{:.1}", b.sneak)
-                    } else {
-                        String::new()
-                    },
-                    b.outcome
-                ),
-                None => eprintln!("attack: nobody in reach"),
+            if press == Press::Queued {
+                eprintln!("attack: the next swing waits for its window");
             }
-            // Logged above; their sprays and blood show now.
-            let blows = f.driver.combat.take_blows();
-            out.swung.extend(landed(f, &blows));
         }
         Act::Block | Act::Unblock => {
             let on = f.driver.combat.player_block(f.rt, act == Act::Block);
@@ -780,6 +764,7 @@ fn do_act(f: &mut CombatFrame<'_, '_>, act: Act, eye: &mut Vec3, out: &mut Playe
         }
         Act::Ready => {
             f.turn.drawn = !f.turn.drawn;
+            f.driver.combat.player_end_swing();
             eprintln!("weapons: {}", if f.turn.drawn { "drawn" } else { "away" });
         }
         // Taken by the turn before it comes here.

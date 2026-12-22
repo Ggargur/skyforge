@@ -64,8 +64,8 @@ What the turn does, in this order:
 5. Reports the sneaking state and runs the law: trespass, alarms, arrests
    and the jail.
 
-The outcome says: the blows of the AI (`landed`) and of the player's own
-swings (`swung`), each with where attacker and target stood; the corpse
+The outcome says: the blows since the last turn (`landed`, the player's own
+among them), each with where attacker and target stood; the corpse
 pushes; the lights; the smoke-run camera moves (`Meet`, `Behind`, `Face`);
 the acts that are the viewer's own (`Torch`, `Walk`, `Forward`, `Sprint`,
 `Stop`, `Jump`, `View`), in order; the bounty notices; the guard whose
@@ -74,7 +74,7 @@ arrest dialogue is to start (`talk`); the teleport into jail (`jail`); and
 itself, where they happen.
 
 The viewer applies the outcome in this order: sprays, sounds and blood of
-`landed` and the corpse pushes, the sprays flying, those of `swung`, the
+`landed` and the corpse pushes, the sprays flying, the
 viewer's acts, the camera moves. A guard's `talk` is read by the dialogue
 the next frame. `tests/it/player_turn.rs` runs the turn headlessly (no game data,
 no scene): the death sequence, a witnessed assault with its notice, a guard's
@@ -180,10 +180,54 @@ The shield block's Block term is a guess: it is taken as the weapon block's
 (`fBlockSkillMult`, 0.02 a point). Tests reported on UESP's Block talk page
 suggest 0.015 a point and a cap of 85% instead of `fBlockMax` (#127).
 
-A swing lands on the behavior graph's `HitFrame`, if the target is within the
-weapon's reach × `fCombatDistance` and inside a cone in front. A block only
+A swing lasts as long as its clip does, for the player as for the NPCs. It
+lands on the behavior graph's `HitFrame`, on the target within the weapon's
+reach × `fCombatDistance` and inside a cone in front **at that moment**, and
+ends on `attackStop`; a graph that raises neither is timed out. A block only
 counts against what comes from the front. A bash staggers, reaches
-`fCombatBashReach` (141 units) and is not blocked.
+`fCombatBashReach` (141 units), is not blocked and lands on its clip's
+`HitFrame` (or 0.3 s in), at a speed the weapon's does not change.
+
+### The player's swing
+
+`sky_game::combat::swing` holds it.
+
+- With the weapons away, an attack key only draws them.
+- A power attack's stamina, a bash's, and the killmove are settled as the
+  swing starts.
+- A press while it lasts does not restart it. The vanilla graph
+  (`1hm_behavior.hkx`, `1HM_AttackBehavior`) gives its combo transitions a
+  trigger interval, `weaponSwing`..`AttackWinEnd`, and an initiate interval,
+  `AttackWinStart`..`AttackWinEnd` (the `...Left` events after a backhand or a
+  left hand's swing): an attack pressed in the first is heard and starts in the
+  second. So does the next swing here; a press before `weaponSwing` or after
+  the window is ignored. The dual attacks are heard from any swing and start in
+  the window. Power attacks and bashes hear no next swing. Our graph runtime
+  does not run transition intervals: the game applies the rule.
+- The third-person graph's events count, in first person too: one swing is one
+  hit whatever the camera.
+- The clips play at the weapon's speed: `weaponSpeedMult` and
+  `leftWeaponSpeedMult` are the `WEAP` speed times the actor value, for NPCs
+  too.
+- Raising the block or shouting takes the graph out of the attack, so the
+  swing ends there, hit or not; a shout ends a bash too.
+- The fists' graph states hear no `attackPowerStartInPlace`: their power attack
+  is `attackPowerStartForwardH2HRightHand`.
+- An attack the graph does not take (still drawing, say) is no swing, and its
+  stamina is given back.
+- Ended early, nothing is left to hit: the weapons put away or changed,
+  stagger (a shout's push, a stagger effect), paralysis, death, a ragdoll, a
+  killmove, a seat taken, a door, a load. A swing is not saved: a save made in
+  the middle of one loads with the stamina paid and no hit to come.
+
+TODO(unverified): which graph the engine listens to in first person (its
+`attackStop` comes some 0.2 s after the body's), that a dual attack whose clip
+raises several `HitFrame`s hits once with each hand, that nothing chains out
+of a power attack, and which unarmed power attack the engine picks.
+
+TODO(unverified): the graph refuses an attack in the air, and a jump during
+the wind-up leaves the attack before its hit, so no attack from a jump lands
+here; what the engine does with one is not known.
 
 ## Bows
 

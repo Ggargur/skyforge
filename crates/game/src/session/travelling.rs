@@ -37,6 +37,10 @@ impl<A: AudioOut> Session<A> {
     pub(super) fn arrive(&mut self, a: Arrival) {
         let autosave = self.saves.flow.arrived();
         self.forget_furniture();
+        // A swing under way does not reach through the door.
+        if let Some(ai) = self.ai.as_mut() {
+            ai.driver.combat.player_end_swing();
+        }
         self.camera.position = a.spawn.position;
         self.camera.yaw = a.spawn.yaw;
         if self.rig.mode() == Mode::Walk {
