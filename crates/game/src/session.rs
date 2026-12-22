@@ -49,8 +49,8 @@ mod sky;
 mod sleeping;
 mod talk;
 mod travelling;
-mod world_map;
 mod ui;
+mod world_map;
 
 use std::collections::{HashMap, VecDeque};
 use std::path::PathBuf;

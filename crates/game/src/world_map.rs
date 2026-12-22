@@ -123,8 +123,8 @@ impl MapCamera {
     /// pulls the ground along, the keys pan, the wheel zooms.
     pub fn drive(&mut self, input: &MapInput, aspect: f32, dt: f32) {
         self.zoom = (self.zoom - input.wheel * ZOOM_STEP).clamp(0.0, 1.0);
-        self.yaw = (self.yaw - input.turn[0] * TURN_PER_PIXEL)
-            .clamp(-YAW_RANGE / 2.0, YAW_RANGE / 2.0);
+        self.yaw =
+            (self.yaw - input.turn[0] * TURN_PER_PIXEL).clamp(-YAW_RANGE / 2.0, YAW_RANGE / 2.0);
         self.pitch = (self.pitch - input.turn[1] * TURN_PER_PIXEL).clamp(PITCH[0], PITCH[1]);
         let drag = Vec2::from(input.drag);
         let middle = Vec2::splat(0.5);
@@ -195,7 +195,14 @@ mod tests {
         c.drive(&far, 1.6, 0.0);
         assert_eq!((c.zoom, c.heading(), c.pitch), (1.0, 40.0, 15.0));
         assert!((c.camera().position.z - 80_000.0).abs() < 1.0);
-        c.drive(&MapInput { wheel: 100.0, ..far }, 1.6, 0.0);
+        c.drive(
+            &MapInput {
+                wheel: 100.0,
+                ..far
+            },
+            1.6,
+            0.0,
+        );
         assert!((c.camera().position.z - 50_000.0).abs() < 1.0);
     }
 

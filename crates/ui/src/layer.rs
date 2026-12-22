@@ -28,12 +28,12 @@ use crate::item_menu::{ItemMenu, ItemMenuEvent, ItemMenuKind};
 use crate::journal_menu::{JournalData, JournalEvent, JournalMenu, JournalPage};
 use crate::level_up_menu::{LevelUpChoice, LevelUpMenu};
 use crate::lockpicking_menu::{LockpickingEvent, LockpickingMenu};
+use crate::map_menu::{MapEvent, MapMenu};
 use crate::menu::{Menu, ScriptBudget, ScriptPeaks, ScriptStop, UiKey, UiMouse};
 use crate::message_box::{MessageAnswer, MessageBox};
 use crate::sleep_wait_menu::{SleepWaitEvent, SleepWaitMenu};
 use crate::stats_menu::{StatsEvent, StatsMenu};
 use crate::training_menu::{TrainingEvent, TrainingMenu};
-use crate::map_menu::{MapEvent, MapMenu};
 use crate::tween_menu::{TweenEvent, TweenMenu};
 use crate::{UiAssets, UiError};
 

@@ -78,8 +78,8 @@ pub use journal_menu::{
 };
 pub use layer::{HUD_CRAFTING_MODE, MenuOrigin, MenuStatus, UiLayer, UiOptions, UiTimings};
 pub use level_up_menu::{LevelUpChoice, LevelUpMenu};
-pub use map_menu::{MapEvent, MapIcon, MapInput, MapMenu, MapSpot, PLAYER_ICON};
 pub use lockpicking_menu::{LockInfo, LockpickingEvent, LockpickingMenu};
+pub use map_menu::{MapEvent, MapIcon, MapInput, MapMenu, MapSpot, PLAYER_ICON};
 pub use message_box::{MessageAnswer, MessageBox, MessageRequest};
 pub use sleep_wait_menu::{SleepWaitEvent, SleepWaitMenu};
 pub use stats_menu::{StatsEvent, StatsMenu, StatsPerk, StatsPlayer, StatsSkill};

@@ -107,9 +107,7 @@ impl<A: AudioOut> Session<A> {
             return;
         };
         let days = self.scripts.as_ref().and_then(|s| s.host.game_days());
-        let date = self
-            .progression
-            .date_text(&self.world, days.unwrap_or(0.0));
+        let date = self.progression.date_text(&self.world, days.unwrap_or(0.0));
         if !self.ui.as_mut().is_some_and(|u| u.open_map()) {
             eprintln!("map: no map menu");
             return;
@@ -208,7 +206,8 @@ impl<A: AudioOut> Session<A> {
             let spot = |at: Vec3, shown: bool, rotation: f32| {
                 let share = view.camera.project(at, aspect);
                 MapSpot {
-                    shown: shown && share.is_some_and(|s| s.iter().all(|v| (0.0..=1.0).contains(v))),
+                    shown: shown
+                        && share.is_some_and(|s| s.iter().all(|v| (0.0..=1.0).contains(v))),
                     at: share.unwrap_or_default(),
                     rotation,
                 }
@@ -260,7 +259,11 @@ impl<A: AudioOut> Session<A> {
     /// Where the open map draws the marker `id`, in shares of the screen.
     pub fn map_marker_on_screen(&self, id: GlobalFormId) -> Option<[f32; 2]> {
         let view = self.map.view.as_ref()?;
-        let pin = view.pins.as_ref()?.iter().find(|p| p.id == id && p.visible)?;
+        let pin = view
+            .pins
+            .as_ref()?
+            .iter()
+            .find(|p| p.id == id && p.visible)?;
         let (w, h) = self.ui.as_ref()?.size();
         view.camera
             .project(pin.at, w.max(1) as f32 / h.max(1) as f32)
