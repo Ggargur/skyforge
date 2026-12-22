@@ -86,7 +86,10 @@ with their fades and loop regions.
 **Footsteps.** Actors within 2048 units play a sound on their behavior
 graph's foot events (`FootLeft`, `FootRight`, `FootSprintLeft`...), at
 their feet. So does the player, on its own graph's events, in first and
-third person (see [Actors](actors.md#the-players-graph)). Only while its
+third person (see [Actors](actors.md#the-players-graph)). Each foot event
+is one sound, so how often a blend raises them is the graph's matter (see
+[Actors](actors.md)): on rough ground they come as often as the walk or run
+clip's two a cycle. Only while its
 graph's project is still loading, or when it cannot be read, are the
 player's footfalls timed from its movement instead: alternate feet, about
 two a second walking and three running.

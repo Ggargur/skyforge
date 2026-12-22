@@ -27,7 +27,10 @@
 //! * **Clips** advance by `dt` times their playback speed from their
 //!   start time; looping clips wrap, single-play clips hold their last
 //!   frame. A clip's triggers send their event when its time passes
-//!   them.
+//!   them. Under a synchronised blender only the child with the most
+//!   weight raises the events it shares with the others, and a clip that
+//!   joins the cycle raises only what the cycle passes from then on
+//!   (both TODO(unverified): Havok aligns sync points instead).
 //! * **Blenders**: a parametric blender places its children on the
 //!   parameter axis at their weights and blends the two around the
 //!   parameter (cyclic ones wrap between the cyclic bounds); others
@@ -81,7 +84,7 @@ use std::sync::Arc;
 
 use crate::animdata::Motion;
 use crate::behavior::{
-    BehaviorGraph, Blender, CharacterData, ClipMode, ModifierKind, Node, NodeId, NodeKind,
+    BehaviorGraph, Blender, CharacterData, Clip, ClipMode, ModifierKind, Node, NodeId, NodeKind,
     ProjectData, StateMachine, Transition, VariableType, blender_flags, transition_flags,
 };
 use crate::classes::AnimationContainer;
@@ -98,6 +101,8 @@ const MAX_DEPTH: usize = 96;
 const MAX_NESTED_FLOATS: usize = 1 << 20;
 /// Children below this weight are not played.
 const MIN_WEIGHT: f32 = 1e-3;
+/// Sync leaders' and followers' events held in one update at most (each).
+const MAX_SYNC_EVENTS: usize = 1024;
 /// Length assumed for a clip whose length is unknown (seconds).
 const UNKNOWN_LENGTH: f32 = 1.0;
 /// Nodes one synchronised blender may look at to measure its cycle.
@@ -1360,6 +1365,10 @@ pub struct Instance {
     /// The variables `BSIsActiveModifier`s set last update, and what they
     /// fall back to when no such modifier runs any more.
     flags: Vec<(u16, f32)>,
+    /// `(clip, event)` carried by this update's sync leaders (scratch).
+    led: Vec<(u64, u16)>,
+    /// `(clip, event)` this update's sync followers would raise (scratch).
+    followed: Vec<(u64, u16)>,
 }
 
 /// What a walk hands down to a generator.
@@ -1371,10 +1380,16 @@ struct Ctx {
     scale: f32,
     /// Phase (0..1) of a synchronising blender above.
     sync: Option<f32>,
+    /// The phase that blender was at last update; `None` when it has just
+    /// started.
+    sync_from: Option<f32>,
     /// Blend parameter set by a wrapper above.
     param: Option<f32>,
     /// Bone weights of a blender's child above.
     mask: Option<u32>,
+    /// Under a synchronised blender, not the child with the most weight:
+    /// its triggers give way to the leader's.
+    follower: bool,
     depth: usize,
 }
 
@@ -1475,6 +1490,8 @@ impl Instance {
         self.out.clear();
         self.visits = 0;
         self.mods.clear();
+        self.led.clear();
+        self.followed.clear();
         for v in p.time_vars.into_iter().flatten() {
             self.set(v, dt.max(0.0));
         }
@@ -1484,12 +1501,15 @@ impl Instance {
                 weight: 1.0,
                 scale: 1.0,
                 sync: None,
+                sync_from: None,
                 param: None,
                 mask: None,
+                follower: false,
                 depth: 0,
             };
             self.walk(p, 0, root, ctx);
         }
+        self.raise_followed();
         self.run_modifiers(p);
         let tick = self.tick;
         self.slots.retain(|_, s| s.seen == tick);
@@ -2131,13 +2151,47 @@ impl Instance {
         None
     }
 
+    /// The project event a graph's local event id `e` stands for.
+    fn event_of(p: &Project, graph: u16, e: i32) -> Option<u16> {
+        let d = p.data.get(usize::from(graph))?;
+        usize::try_from(e)
+            .ok()
+            .and_then(|e| d.events.get(e))
+            .copied()
+    }
+
     fn raise(&mut self, p: &Project, graph: u16, events: &[i32]) {
-        let Some(d) = p.data.get(usize::from(graph)) else {
-            return;
-        };
         for &e in events {
-            if let Some(&g) = usize::try_from(e).ok().and_then(|e| d.events.get(e)) {
+            if let Some(g) = Self::event_of(p, graph, e) {
                 self.send(g);
+            }
+        }
+    }
+
+    /// Notes what a sync leader's clip carries, so that the followers'
+    /// copies of those events are dropped.
+    fn lead(&mut self, p: &Project, graph: u16, id: NodeId, c: &Clip) {
+        let k = key(graph, id);
+        let triggers = c.triggers.iter();
+        let triggers = triggers.filter_map(|t| Self::event_of(p, graph, t.event));
+        let notes = p
+            .data
+            .get(usize::from(graph))
+            .and_then(|d| d.annotations.get(id as usize));
+        let notes = notes.into_iter().flatten().map(|&(_, e)| e);
+        let room = MAX_SYNC_EVENTS.saturating_sub(self.led.len());
+        self.led
+            .extend(triggers.chain(notes).take(room).map(|e| (k, e)));
+    }
+
+    /// Sends what the sync followers raised and no leader carries (a clip
+    /// that also leads, reached twice, keeps its own).
+    fn raise_followed(&mut self) {
+        for i in 0..self.followed.len() {
+            let (clip, event) = self.followed[i];
+            let leads = self.led.contains(&(clip, event));
+            if leads || !self.led.iter().any(|&(_, e)| e == event) {
+                self.send(event);
             }
         }
     }
@@ -2161,6 +2215,9 @@ impl Instance {
         };
         let len = Self::clip_length(p, graph, id, node);
         let start = c.start_time.clamp(0.0, len);
+        if ctx.sync.is_some() && !ctx.follower {
+            self.lead(p, graph, id, c);
+        }
         // Reached again this update (two parents): it plays at the time it
         // has already, without advancing or triggering again.
         if let Some(Slot {
@@ -2221,7 +2278,15 @@ impl Instance {
             .and_then(|d| d.annotations.get(id as usize))
             .map_or(&[][..], Vec::as_slice);
         if !c.triggers.is_empty() || !notes.is_empty() {
-            let from = if active { before } else { start - 1e-4 };
+            // A clip joining a synchronised cycle already under way (a
+            // blend's child gaining weight) passes only what the cycle
+            // passed this update, not all of it from the start.
+            let from = match (active, ctx.sync, ctx.sync_from) {
+                (true, ..) => before,
+                (false, Some(phase), Some(last)) if last > phase => (last - 1.0) * len,
+                (false, Some(_), Some(last)) => last * len,
+                _ => start - 1e-4,
+            };
             let looping = !matches!(c.mode, ClipMode::SinglePlay);
             // A synchronised loop is placed by phase: going back means it
             // wrapped into its next lap.
@@ -2248,13 +2313,19 @@ impl Instance {
                     t.local_time
                 };
                 if passed(at) {
-                    fire.push(t.event);
+                    fire.extend(Self::event_of(p, graph, t.event));
                 }
             }
-            self.raise(p, graph, &fire);
             for &(at, event) in notes {
                 if passed(at - c.crop_start.max(0.0)) {
+                    fire.push(event);
+                }
+            }
+            for event in fire {
+                if !ctx.follower {
                     self.send(event);
+                } else if self.followed.len() < MAX_SYNC_EVENTS {
+                    self.followed.push((key(graph, id), event));
                 }
             }
         }
@@ -2403,8 +2474,10 @@ impl Instance {
                     weight: 1.0,
                     scale: 1.0,
                     sync: None,
+                    sync_from: None,
                     param,
                     mask: None,
+                    follower: false,
                     depth: 0,
                 };
                 let x = self.param(p, graph, node, b, &ctx);
@@ -2543,12 +2616,29 @@ impl Instance {
         if let Some(s) = self.slots.get_mut(&key(graph, id)) {
             s.rt = Rt::Blend { phase };
         }
-        let child_sync = if sync { Some(phase) } else { ctx.sync };
+        let (child_sync, child_from) = if ctx.sync.is_none() && sync {
+            (Some(phase), active.then_some(before))
+        } else {
+            (ctx.sync, ctx.sync_from)
+        };
         let masks = p
             .data
             .get(usize::from(graph))
             .and_then(|d| d.masks.get(id as usize))
             .map_or(&[][..], Vec::as_slice);
+        // In a synchronised blend the children's feet are one pair of
+        // feet: the heaviest child (the first of equals) leads.
+        let leader = child_sync.and_then(|_| {
+            let playing = weights.iter().enumerate().zip(&b.children);
+            playing
+                .filter(|((_, w), c)| **w > MIN_WEIGHT && c.generator.is_some())
+                .map(|((i, w), _)| (i, *w))
+                .fold(None, |best: Option<(usize, f32)>, (i, w)| match best {
+                    Some((_, most)) if most >= w => best,
+                    _ => Some((i, w)),
+                })
+                .map(|(i, _)| i)
+        });
         for (i, (c, w)) in b.children.iter().zip(weights).enumerate() {
             if w > MIN_WEIGHT
                 && let Some(g) = c.generator
@@ -2562,8 +2652,10 @@ impl Instance {
                         weight: ctx.weight * w,
                         scale: ctx.scale * scale,
                         sync: child_sync,
+                        sync_from: child_from,
                         param: None,
                         mask,
+                        follower: ctx.follower || leader.is_some_and(|l| l != i),
                         ..ctx
                     },
                 );
