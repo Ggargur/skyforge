@@ -600,6 +600,9 @@ would keep the input, and most of them stop the world):
   loaded afresh only once, so that one that always runs away does not cost a
   load every frame. Where there is no base game movie to load, the menu stays
   stopped;
+- a message waiting to be shown brings one more load of the box. When that
+  movie is stopped as it loads too, or there is none, the waiting messages are
+  answered with their last button, unseen, so that no script waits for good;
 - a book whose page movie is stopped is left;
 - the log says why.
 

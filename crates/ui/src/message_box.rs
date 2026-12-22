@@ -90,10 +90,22 @@ impl MessageBox {
     /// ([`MessageBox::replace_menu`]).
     pub fn dismiss(&mut self) {
         if let Some(request) = self.open.take() {
-            let button = request.buttons.len().saturating_sub(1);
-            self.answers.push(MessageAnswer { request, button });
+            self.decline(request);
             self.menu.set(&format!("{ROOT}._visible"), false.into());
         }
+    }
+
+    /// Answers the queued messages with their last button, unseen: there
+    /// is no movie to show them on.
+    pub(crate) fn decline_queued(&mut self) {
+        while let Some(request) = self.queue.pop_front() {
+            self.decline(request);
+        }
+    }
+
+    fn decline(&mut self, request: MessageRequest) {
+        let button = request.buttons.len().saturating_sub(1);
+        self.answers.push(MessageAnswer { request, button });
     }
 
     /// Whether a message is shown (it takes the keyboard and mouse).

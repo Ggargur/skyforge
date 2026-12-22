@@ -121,6 +121,8 @@ trait Swap {
     fn waiting(&self) -> bool {
         false
     }
+    /// Answers what waits, when there is no movie to show it on.
+    fn refuse_waiting(&mut self) {}
     /// Runs on `menu` instead, showing again what was shown.
     fn swap(&mut self, menu: Menu);
 }
@@ -165,6 +167,9 @@ impl Swap for MessageBox {
     }
     fn waiting(&self) -> bool {
         self.has_queued()
+    }
+    fn refuse_waiting(&mut self) {
+        self.decline_queued();
     }
     fn swap(&mut self, menu: Menu) {
         self.replace_menu(menu);
@@ -1476,7 +1481,10 @@ impl UiLayer {
     /// swap to), its menu is left, so that it does not hold the input or
     /// the world, and the base game's movie is loaded afresh: once while
     /// it is not up (the HUD, a movie stopped as it loaded), and each time
-    /// it is up, which only the player or a script brings about.
+    /// it is up, which only the player or a script brings about. Something
+    /// waiting to be shown gets one more load; when that movie is stopped
+    /// too, or there is none, it is answered unseen, so that nothing waits
+    /// for good and no movie is loaded every frame.
     fn swap_if_stopped<T: Swap>(&self, slot: &mut Option<Slot<T>>, path: &str) {
         let Some(s) = slot.as_mut() else {
             return;
@@ -1485,7 +1493,7 @@ impl UiLayer {
             return;
         };
         let up = s.item.is_up();
-        if s.warned && !up {
+        if s.warned && !up && !s.item.waiting() {
             return;
         }
         if s.origin == MenuOrigin::Mod
@@ -1512,6 +1520,11 @@ impl UiLayer {
             s.texture = texture;
             s.reloaded = true;
             s.warned = false;
+        }
+        // Still stopped, with nothing opened on it: no movie will show
+        // what waits.
+        if s.item.menu().stopped().is_some() && !s.item.is_up() {
+            s.item.refuse_waiting();
         }
     }
 
@@ -1982,6 +1995,75 @@ mod tests {
         let texts: Vec<&str> = answers.iter().map(|a| a.request.text.as_str()).collect();
         assert_eq!(texts, ["First", "Second"]);
         assert!(!l.pauses_game());
+    }
+
+    #[test]
+    fn messages_sent_after_earlier_stops_are_still_shown() {
+        // The box answers, then runs away.
+        let mut script = crate::runaway::press_button();
+        script.0.extend(crate::runaway::spin().0);
+        let box_ = crate::runaway::message_box_with_interval(&script);
+        let base = move |p: &str| (p == MESSAGE_BOX).then(|| box_.clone());
+        let a = UiAssets::with_vanilla(base.clone(), base);
+        let mut l = layer(a, true);
+        for text in ["One", "Two", "Three", "Four", "Five"] {
+            l.message(text, &["Yes", "No"]);
+            for _ in 0..3 {
+                l.update(Duration::from_millis(16), &HudState::default());
+            }
+            let answers = l.take_answers();
+            assert_eq!(answers.len(), 1, "{text}: {answers:?}");
+            assert_eq!(answers[0].request.text, text);
+            // The movie's own answer: it was shown.
+            assert_eq!(answers[0].button, 0);
+        }
+    }
+
+    /// A box stopped as it loads (and, with `then_gone`, one that then
+    /// fails to load): messages are declined and no movie is loaded every frame.
+    #[test]
+    fn a_message_box_with_no_working_movie_declines_and_is_not_reloaded_every_frame() {
+        use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+        for then_gone in [false, true] {
+            // Runs away after the bridge starts, before the load ends.
+            let mut code = Asm::default();
+            crate::runaway::define(&mut code, "runaway", &crate::runaway::spin());
+            crate::runaway::set_interval(&mut code, "runaway", 80);
+            let spin = movie(&code);
+            let loads = Arc::new(AtomicUsize::new(0));
+            let gone = Arc::new(AtomicBool::new(false));
+            let (count, missing) = (Arc::clone(&loads), Arc::clone(&gone));
+            let base = move |p: &str| {
+                if p != MESSAGE_BOX {
+                    return None;
+                }
+                count.fetch_add(1, Ordering::SeqCst);
+                (!missing.load(Ordering::SeqCst)).then(|| spin.clone())
+            };
+            let a = UiAssets::with_vanilla(|_| None, base);
+            let mut l = layer(a, false);
+            assert!(l.message_box().unwrap().menu().overran());
+            gone.store(then_gone, Ordering::SeqCst);
+            // Sent before the first update, then after some of them.
+            for texts in [["First", "Second"], ["Third", "Fourth"]] {
+                for text in texts {
+                    l.message(text, &["Yes", "No"]);
+                }
+                let before = loads.load(Ordering::SeqCst);
+                l.update(Duration::from_millis(16), &HudState::default());
+                let answers = l.take_answers();
+                let got: Vec<&str> = answers.iter().map(|a| a.request.text.as_str()).collect();
+                assert_eq!(got, texts);
+                assert!(answers.iter().all(|a| a.button == 1));
+                assert!(!l.pauses_game());
+                let after = loads.load(Ordering::SeqCst);
+                assert!(after <= before + 1, "{before} {after}");
+                for _ in 0..3 {
+                    l.update(Duration::from_millis(16), &HudState::default());
+                }
+                assert_eq!(loads.load(Ordering::SeqCst), after);
+            }
+        }
     }
 
     /// `_root.Menu_mc.InitExtensions = function () { for (;;) {} }`.
