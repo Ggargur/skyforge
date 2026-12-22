@@ -6,6 +6,7 @@
 //! skyforge-viewer --data <Data> --instances placed.txt
 //! skyforge-viewer --data <Data> --cell WhiterunBanneredMare [--plugins plugins.txt]
 //! skyforge-viewer --data <Data> --worldspace Tamriel --at 4 -3
+//! skyforge-viewer --data <Data> --new-game
 //! skyforge-viewer --instance <name> [--profile <p>] --worldspace Tamriel
 //! ```
 //!

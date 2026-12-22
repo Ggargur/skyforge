@@ -177,6 +177,21 @@
 //!   describes the events but not their order relative to each other or
 //!   to `OnInit`, so this order is an unverified choice. A reference with
 //!   no scripts and no alias gets nothing; a deleted one is never loaded.
+//! - `OnCellLoad` follows once every reference of the cell has had those
+//!   ([`Runtime::reference_cell_loaded`], sent by the host), once per
+//!   attach, disabled references included (unverified for them). The CK
+//!   wiki: it comes when the 3D of every object of the cell is ready, and
+//!   after `OnCellAttach`. It also says neither is sent for the first
+//!   cells of a loaded save; here both are (every reference is attached
+//!   anew). `OnAttachedToCell` (a reference moving into an attached cell)
+//!   is not sent, and the player gets none of these.
+//! - `ObjectReference.Is3DLoaded`: true for the player and for an enabled
+//!   reference of a shown cell; one a script moved counts by the cell it
+//!   stands in now.
+//! - A script's `MoveTo` on the player queues a [`Teleport`] for
+//!   [`Runtime::take_player_teleport`]: the host moves the player and
+//!   loads the place. A target created at run time has no record to give
+//!   its space, so that trip goes nowhere (gap).
 //! - `OnLoad`/`OnUnload` mean "the 3D is there", which only an enabled
 //!   reference has: a disabled reference gets `OnCellAttach` but no
 //!   `OnLoad` until a script enables it, and `OnUnload` when a script
