@@ -16,6 +16,7 @@ use sky_runtime::Runtime;
 use super::Session;
 use crate::adapt::EYE_HEIGHT;
 use crate::audio::{AudioOut, GameAudio};
+use crate::combat::Gear;
 use crate::combat::player_turn::Landed;
 use crate::live::{LiveAi, LiveConfig, LiveFrame, LiveStats};
 use crate::physics::{Mode, PhysicsData};
@@ -238,17 +239,22 @@ impl<A: AudioOut> Session<A> {
         }
     }
 
-    pub(super) fn update_player_body(&mut self, dt: f32, scene: &mut dyn SceneSink) {
+    /// The player's body and view model. While `paused` nothing is
+    /// animated (the pose stays), but what a menu equips shows.
+    pub(super) fn update_player_body(&mut self, dt: f32, paused: bool, scene: &mut dyn SceneSink) {
         use crate::player_body::{
-            PLAYER_KEY, PLAYER_REF, VIEW_MODEL_KEY, first_person_appearance, hands,
-            player_appearance,
+            PLAYER_KEY, PLAYER_REF, VIEW_MODEL_KEY, first_person_appearance, player_appearance,
         };
-        use crate::player_graph::{PlayerFrame, PlayerGraph};
+        use crate::player_graph::PlayerGraph;
         let Some(ai) = self.ai.as_mut() else {
             return;
         };
         let (world, vfs, rig) = (&self.world, &self.vfs, &mut self.rig);
         let me = GlobalFormId::new(0, PLAYER_REF);
+        // The player's turn, which follows the inventory, does not run.
+        if paused && let Some(rt) = self.scripts.as_mut().and_then(|s| s.host.runtime_mut()) {
+            ai.sync_player_gear(&**world, rt);
+        }
         let gear = ai.gear_of(me).cloned();
         if ai.driver.player_graph().is_none() {
             let body = &mut self.player_body;
@@ -335,46 +341,8 @@ impl<A: AudioOut> Session<A> {
             Some(s) => (s.marker.at, s.marker.yaw),
             None => (self.camera.position - Vec3::Z * EYE_HEIGHT, self.camera.yaw),
         };
-        // Getting up, the exit clip moves it: it does not walk.
-        let held = self.furniture.busy();
-        let speed = match self.player_body.last_feet.replace(feet) {
-            Some(l) if dt > 0.0 && walking && !held => (feet - l).truncate().length() / dt,
-            _ => 0.0,
-        };
-        let ranged = gear.as_ref().is_some_and(|g| g.ranged.is_some());
-        // A spell in a hand (equipped, or being cast) raises the magic
-        // hands, not the fists.
-        let rt = self.scripts.as_ref().and_then(|s| s.host.runtime());
-        let spells = [HAND_RIGHT, HAND_LEFT].map(|h| {
-            ai.player_casting(h).is_some()
-                || rt.is_some_and(|rt| rt.equipped_spell(me, h).is_some())
-        });
-        let frame = PlayerFrame {
-            feet,
-            yaw,
-            speed,
-            // Held on furniture the capsule does not rest on anything:
-            // it is no fall.
-            grounded: rig.player().grounded() || !walking || held,
-            sprinting: self.input.fast,
-            sneaking: self.sneaking,
-            drawn: self
-                .turn
-                .drawn()
-                .then(|| hands(gear.as_ref(), ranged, spells)),
-            pose: self.furniture.seated.map(|s| s.pose),
-        };
-        let step = ai
-            .driver
-            .animate_player(&frame, dt, GlobalFormId::new(0, PLAYER_BASE));
-        if step.at.truncate().length_squared() > 1e-6 {
-            let to_world = glam::Quat::from_rotation_z(yaw - std::f32::consts::FRAC_PI_2);
-            rig.shove(to_world * step.at);
-        }
-        if let Some(s) = self.furniture.seated.as_mut()
-            && let Some(marker) = ai.driver.player_hold_height(s.seat, self.player_body.scale)
-        {
-            s.marker = marker;
+        if !paused {
+            self.animate_player_body(dt, gear.as_ref(), feet, yaw);
         }
         // Only now that the graphs heard the frame: whether the player
         // still gets up, and where its clip has it.
@@ -383,6 +351,7 @@ impl<A: AudioOut> Session<A> {
             return;
         };
         let world = &self.world;
+        let ranged = gear.as_ref().is_some_and(|g| g.ranged.is_some());
         let drawn_hand = self.turn.drawn().then_some(u8::from(ranged));
         // Third person: the body where the player stands. On furniture
         // the body is shown whatever the view.
@@ -458,6 +427,57 @@ impl<A: AudioOut> Session<A> {
             scene.set_actor_weapon_drawn(VIEW_MODEL_KEY, drawn_hand);
         } else if self.player_body.view_shown.take().is_some() {
             scene.retain_instances(&mut |k, _| k != VIEW_MODEL_KEY);
+        }
+    }
+
+    /// The player's graphs hear the frame and move it: the capsule is
+    /// shoved by the clips, the seat follows.
+    fn animate_player_body(&mut self, dt: f32, gear: Option<&Gear>, feet: Vec3, yaw: f32) {
+        use crate::player_body::hands;
+        use crate::player_graph::PlayerFrame;
+        let Some(ai) = self.ai.as_mut() else {
+            return;
+        };
+        let rig = &mut self.rig;
+        let me = GlobalFormId::new(0, crate::player_body::PLAYER_REF);
+        let walking = rig.mode() == Mode::Walk;
+        // Getting up, the exit clip moves it: it does not walk.
+        let held = self.furniture.busy();
+        let speed = match self.player_body.last_feet.replace(feet) {
+            Some(l) if dt > 0.0 && walking && !held => (feet - l).truncate().length() / dt,
+            _ => 0.0,
+        };
+        let ranged = gear.is_some_and(|g| g.ranged.is_some());
+        // A spell in a hand (equipped, or being cast) raises the magic
+        // hands, not the fists.
+        let rt = self.scripts.as_ref().and_then(|s| s.host.runtime());
+        let spells = [HAND_RIGHT, HAND_LEFT].map(|h| {
+            ai.player_casting(h).is_some()
+                || rt.is_some_and(|rt| rt.equipped_spell(me, h).is_some())
+        });
+        let frame = PlayerFrame {
+            feet,
+            yaw,
+            speed,
+            // Held on furniture the capsule does not rest on anything:
+            // it is no fall.
+            grounded: rig.player().grounded() || !walking || held,
+            sprinting: self.input.fast,
+            sneaking: self.sneaking,
+            drawn: self.turn.drawn().then(|| hands(gear, ranged, spells)),
+            pose: self.furniture.seated.map(|s| s.pose),
+        };
+        let step = ai
+            .driver
+            .animate_player(&frame, dt, GlobalFormId::new(0, PLAYER_BASE));
+        if step.at.truncate().length_squared() > 1e-6 {
+            let to_world = glam::Quat::from_rotation_z(yaw - std::f32::consts::FRAC_PI_2);
+            rig.shove(to_world * step.at);
+        }
+        if let Some(s) = self.furniture.seated.as_mut()
+            && let Some(marker) = ai.driver.player_hold_height(s.seat, self.player_body.scale)
+        {
+            s.marker = marker;
         }
     }
 

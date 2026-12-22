@@ -1100,6 +1100,10 @@ impl Runtime {
         st.paused = snap.paused.iter().copied().collect();
         st.paused
             .extend(snap.loaded.iter().map(|&id| form_handle(id)));
+        // A save from before the player's abilities were applied at once
+        // gets them now; one that has them is left alone.
+        let player = st.player;
+        st.ensure_abilities(player);
         report
     }
 }

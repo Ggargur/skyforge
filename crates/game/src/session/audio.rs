@@ -41,8 +41,13 @@ impl<A: AudioOut> Session<A> {
         self.audio = Some(GameAudio::new(out, Arc::clone(&self.world)));
     }
 
-    /// One frame of sound, heard from the camera.
-    pub(super) fn update_audio(&mut self, dt: f32) {
+    /// One frame of sound, heard from the camera. `world_dt` is the time
+    /// the world moved: none under a menu that pauses, when the music and
+    /// the menus' sounds go on but no footstep, random one shot or queued
+    /// sound comes of it. What is already playing plays on.
+    // TODO(unverified): no public source says which of the original's
+    // world sounds are held or muted under a menu.
+    pub(super) fn update_audio(&mut self, dt: f32, world_dt: f32) {
         let Some(audio) = self.audio.as_mut() else {
             return;
         };
@@ -79,7 +84,7 @@ impl<A: AudioOut> Session<A> {
             // The player's base: its footstep set comes from its skin and
             // worn feet.
             let me = GlobalFormId::new(0, PLAYER_BASE);
-            footsteps.extend(self.strides.update(me, p.feet(), p.grounded(), dt));
+            footsteps.extend(self.strides.update(me, p.feet(), p.grounded(), world_dt));
         }
         // What each foot came down on: a ray into the collision.
         for s in &mut footsteps {
@@ -99,6 +104,7 @@ impl<A: AudioOut> Session<A> {
                 up: [0.0, 0.0, 1.0],
             },
             dt,
+            world_dt,
             cells: &cells,
             here,
             worldspace,

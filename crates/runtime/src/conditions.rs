@@ -486,6 +486,9 @@ impl Queries for StateQueries<'_> {
     fn worn_has_keyword(&mut self, actor: GlobalFormId, keyword: GlobalFormId) -> bool {
         self.st.worn_has_keyword(actor, keyword)
     }
+    fn worn_apparel_keyword_count(&mut self, actor: GlobalFormId, keyword: GlobalFormId) -> u32 {
+        self.st.worn_apparel_keyword_count(actor, keyword)
+    }
     fn has_magic_effect(&mut self, actor: GlobalFormId, effect: GlobalFormId) -> bool {
         self.st.has_magic_effect(actor, effect)
     }

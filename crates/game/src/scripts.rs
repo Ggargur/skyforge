@@ -640,6 +640,8 @@ pub struct ScriptHost {
     clock: ClockSync,
     stats: HostStats,
     times: VecDeque<Duration>,
+    /// [`ScriptHost::set_menu_mode`].
+    menu_mode: bool,
     /// What scripts changed in the last frame ([`ScriptHost::script_changes`]).
     script_changes: Vec<GlobalFormId>,
 }
@@ -656,6 +658,7 @@ impl ScriptHost {
             clock: ClockSync::default(),
             stats: HostStats::default(),
             times: VecDeque::new(),
+            menu_mode: false,
             script_changes: Vec::new(),
         }
     }
@@ -1203,6 +1206,12 @@ impl ScriptHost {
         }
     }
 
+    /// Whether a menu that pauses the game is up: `Utility.Wait`, the
+    /// update registrations, scenes, held actors and doors stop.
+    pub fn set_menu_mode(&mut self, on: bool) {
+        self.menu_mode = on;
+    }
+
     /// The lights of the shown references, when they changed since the
     /// last call.
     pub fn take_lights(&mut self) -> Option<Vec<PointLight>> {
@@ -1226,12 +1235,18 @@ impl ScriptHost {
             }
             self.apply_changes();
         }
+        // What moves in the world stands still in a menu.
+        let world_dt = if self.menu_mode {
+            Duration::ZERO
+        } else {
+            input.dt
+        };
         // The AI places held actors once scripts run: until then they wait.
         if self.is_running() {
-            self.age_held(input.dt);
+            self.age_held(world_dt);
         }
         self.table.flush(scene);
-        self.table.step_doors(scene, input.dt.as_secs_f32());
+        self.table.step_doors(scene, world_dt.as_secs_f32());
         report.jobs_pending = self.jobs.len();
         report.elapsed = t0.elapsed();
         self.stats.frames += 1;
@@ -1261,7 +1276,7 @@ impl ScriptHost {
         };
         c.last_game_seconds = Some(game);
         c.elapsed_hours += delta_hours;
-        rt.advance_time(input.dt, false, delta_hours);
+        rt.advance_time(input.dt, self.menu_mode, delta_hours);
         let plugin = rt.player().plugin_index();
         let days = (f64::from(c.start_hour) + c.elapsed_hours) / 24.0;
         for (local, value) in [

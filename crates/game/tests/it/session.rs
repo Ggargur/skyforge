@@ -256,3 +256,60 @@ fn keys_queued_before_a_lost_focus_do_not_stick() {
     assert!((b.position - before.position).length() < 1e-3);
     assert_eq!(b.yaw, before.yaw);
 }
+
+#[test]
+fn a_paused_world_stands_still_and_goes_on_without_a_jump() {
+    let mut r = boot();
+    r.until("the scripts to start", 60, |s, _| s.runtime().is_some());
+    let me = r.session.runtime().expect("runtime").player();
+    let health = |r: &mut crate::common::Headless| {
+        let rt = r.session.runtime().expect("runtime");
+        rt.actor_value(me, "Health").expect("health")
+    };
+    // Hurt, walking, and past what regeneration waits for. The fixture's
+    // race has no rates of its own.
+    r.step(&key(KeyCode::KeyW));
+    let rt = r.session.runtime_mut().expect("runtime");
+    for (name, value) in [
+        ("Health", 1000.0),
+        ("HealRate", 1.0),
+        ("HealRateMult", 100.0),
+    ] {
+        rt.set_actor_value(me, name, value);
+    }
+    rt.damage_actor_value(me, "Health", 900.0);
+    for _ in 0..600 {
+        r.step(&Input::default());
+    }
+    let before = r.step(&Input::default());
+    let a = health(&mut r);
+    let b = r.step(&Input::default());
+    let a_next = health(&mut r);
+    assert!(a_next > a, "regenerating: {a} {a_next}");
+    let walked = (b.camera.position - before.camera.position).length();
+
+    r.session.pause_world(true);
+    let held = r.step(&Input::default());
+    let h = health(&mut r);
+    for _ in 0..120 {
+        r.step(&Input::default());
+    }
+    let still = r.step(&Input::default());
+    assert_eq!(health(&mut r), h, "no regeneration");
+    assert_eq!(still.camera.position, held.camera.position, "no walking");
+    assert_eq!(still.anim_time, held.anim_time, "no animation");
+    assert!(still.menu_time > held.menu_time + 1.9);
+    assert!(r.session.runtime().expect("runtime").menu_mode());
+
+    r.session.pause_world(false);
+    let after = r.step(&Input::default());
+    assert!(!r.session.runtime().expect("runtime").menu_mode());
+    assert!((after.anim_time - still.anim_time - f64::from(DT)).abs() < 1e-6);
+    let jumped = (after.camera.position - still.camera.position).length();
+    assert!(jumped <= walked * 2.0 + 1.0, "{jumped} after {walked}");
+    let gained = health(&mut r) - h;
+    assert!(
+        gained >= 0.0 && gained < (a_next - a) * 3.0 + 1e-3,
+        "{gained} at once after the menu"
+    );
+}

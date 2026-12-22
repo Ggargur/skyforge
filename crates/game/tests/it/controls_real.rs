@@ -8,8 +8,8 @@ use winit::keyboard::KeyCode;
 
 use crate::common::{self, boot_from};
 
-/// The world goes on under a message box, and it has the keys that would
-/// end an auto-move.
+/// A message box stops the world and takes the keys that would end an
+/// auto-move, which does not walk on once it closes; a load takes it down.
 #[test]
 #[ignore = "needs a GPU and SKYRIM_DATA"]
 fn a_message_box_stops_the_auto_move() {
@@ -41,10 +41,27 @@ fn a_message_box_stops_the_auto_move() {
     r.step(&Input::press(KeyCode::KeyC));
     assert!(travel(&mut r) > 1.0);
     assert!(r.session.show_message("Halt."), "the menus are up");
-    r.step(&Input::default());
-    assert!(r.session.menu_open());
+    let at = r.step(&Input::default());
+    assert!(r.session.menu_open() && r.session.world_paused());
     travel(&mut r);
     assert!(travel(&mut r) < 1.0);
+    assert_eq!(r.step(&Input::default()).anim_time, at.anim_time);
+    r.step(&Input::press(KeyCode::Enter));
+    for _ in 0..30 {
+        r.step(&Input::default());
+    }
+    assert!(!r.session.world_paused(), "answered");
+    travel(&mut r);
+    assert!(travel(&mut r) < 1.0);
+    // A box still up when a save loads was the old game's.
+    r.step(&Input::press(KeyCode::F5));
+    let path = r.save_path();
+    r.until("the save to be written", 30, |_, _| path.exists());
+    // The load is read on a worker: the box opens before it applies.
+    r.step(&Input::press(KeyCode::F9));
+    assert!(r.session.show_message("Again."));
+    assert!(r.session.world_paused());
+    r.until("the box to go with the load", 60, |s, _| !s.world_paused());
 }
 
 /// Alt-tab with A, D or an arrow down in the lockpicking menu: X11 and
