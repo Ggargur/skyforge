@@ -15,10 +15,9 @@
 //! skill by one ([`Runtime::train`]).
 //!
 //! The tween menu's four entries ([`tween_target`]): Skills opens the skills
-//! menu and Items the inventory. The magic menu (`magicmenu.swf`) and the
-//! map (`map.swf`) are not done: Magic opens the inventory, the closest
-//! menu there is (the magic menu is an `ItemMenu` too, with the player's
-//! spells for its items), and Map says so and leaves the tween menu up.
+//! menu, Items the inventory and Magic the magic menu
+//! ([`crate::magic_menu`]). The map (`map.swf`) is not done: Map says so
+//! and leaves the tween menu up.
 
 use sky_loadorder::GlobalFormId;
 use sky_runtime::Runtime;
@@ -179,6 +178,7 @@ struct Prompt {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum TweenOpen {
     Items,
+    Magic,
 }
 
 /// What a tween entry opens here.
@@ -186,17 +186,18 @@ pub enum TweenOpen {
 pub enum TweenTarget {
     Skills,
     Items,
+    Magic,
     /// Nothing: the entry's menu does not exist yet.
     Unavailable,
 }
 
-/// What `section` opens: the skills menu and the inventory as they are,
-/// Magic as the inventory too (`TODO`: the magic menu, #200) and the Map
-/// as nothing (`TODO`: the world map, #200).
+/// What `section` opens: the skills, inventory and magic menus, and the
+/// Map as nothing (`TODO`: the world map, #286).
 pub fn tween_target(section: TweenSection) -> TweenTarget {
     match section {
         TweenSection::Skills => TweenTarget::Skills,
-        TweenSection::Items | TweenSection::Magic => TweenTarget::Items,
+        TweenSection::Items => TweenTarget::Items,
+        TweenSection::Magic => TweenTarget::Magic,
         TweenSection::Map => TweenTarget::Unavailable,
     }
 }
@@ -506,6 +507,10 @@ impl ProgressionMenus {
                             open.push(TweenOpen::Items);
                             true
                         }
+                        TweenTarget::Magic => {
+                            open.push(TweenOpen::Magic);
+                            true
+                        }
                         // The menu stays up.
                         TweenTarget::Unavailable => {
                             eprintln!("tween: {section:?} is not done");
@@ -675,7 +680,7 @@ mod tests {
         assert_eq!(tween_target(TweenSection::Skills), TweenTarget::Skills);
         assert_eq!(tween_target(TweenSection::Items), TweenTarget::Items);
         // The inventory stands in for the magic menu.
-        assert_eq!(tween_target(TweenSection::Magic), TweenTarget::Items);
+        assert_eq!(tween_target(TweenSection::Magic), TweenTarget::Magic);
         assert_eq!(tween_target(TweenSection::Map), TweenTarget::Unavailable);
     }
 

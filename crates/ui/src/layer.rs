@@ -39,6 +39,7 @@ const DIALOGUE: &str = "interface/dialoguemenu.swf";
 const INVENTORY: &str = "interface/inventorymenu.swf";
 const CONTAINER: &str = "interface/containermenu.swf";
 const BARTER: &str = "interface/bartermenu.swf";
+const MAGIC: &str = "interface/magicmenu.swf";
 const LOCKPICKING: &str = "interface/lockpickingmenu.swf";
 const BOOK_BAR: &str = "interface/bookmenu.swf";
 const BOOK_PAGES: &str = "interface/book.swf";
@@ -50,10 +51,11 @@ const TWEEN: &str = crate::tween_menu::PATH;
 /// The HUD's mode under the crafting menu ([`Hud::set_mode`]).
 pub const HUD_CRAFTING_MODE: &str = "InventoryMode";
 /// The item menus, in the order they are looked at.
-const ITEM_MENUS: [ItemMenuKind; 3] = [
+const ITEM_MENUS: [ItemMenuKind; 4] = [
     ItemMenuKind::Inventory,
     ItemMenuKind::Container,
     ItemMenuKind::Barter,
+    ItemMenuKind::Magic,
 ];
 
 /// Wall time spent in the UI per frame (advance and render, CPU side,
@@ -254,6 +256,7 @@ pub struct UiLayer {
     inventory: Option<Slot<ItemMenu>>,
     container: Option<Slot<ItemMenu>>,
     barter: Option<Slot<ItemMenu>>,
+    magic: Option<Slot<ItemMenu>>,
     lockpicking: Option<Slot<LockpickingMenu>>,
     book: Option<Slot<BookMenu>>,
     crafting: Option<Slot<CraftingMenu>>,
@@ -293,6 +296,7 @@ impl UiLayer {
             inventory: None,
             container: None,
             barter: None,
+            magic: None,
             lockpicking: None,
             book: None,
             crafting: None,
@@ -327,6 +331,7 @@ impl UiLayer {
             (INVENTORY, ItemMenuKind::Inventory),
             (CONTAINER, ItemMenuKind::Container),
             (BARTER, ItemMenuKind::Barter),
+            (MAGIC, ItemMenuKind::Magic),
         ] {
             let slot = layer.open(path).map(|(menu, texture, origin)| Slot {
                 item: ItemMenu::new(menu, kind),
@@ -338,6 +343,7 @@ impl UiLayer {
                 ItemMenuKind::Inventory => layer.inventory = slot,
                 ItemMenuKind::Container => layer.container = slot,
                 ItemMenuKind::Barter => layer.barter = slot,
+                ItemMenuKind::Magic => layer.magic = slot,
             }
         }
         layer.lockpicking = layer.open(LOCKPICKING).map(|(menu, texture, origin)| Slot {
@@ -593,12 +599,13 @@ impl UiLayer {
         }
     }
 
-    /// The inventory, container or barter menu, when it loaded.
+    /// The inventory, container, barter or magic menu, when it loaded.
     pub fn item_menu(&mut self, kind: ItemMenuKind) -> Option<&mut ItemMenu> {
         match kind {
             ItemMenuKind::Inventory => self.inventory.as_mut(),
             ItemMenuKind::Container => self.container.as_mut(),
             ItemMenuKind::Barter => self.barter.as_mut(),
+            ItemMenuKind::Magic => self.magic.as_mut(),
         }
         .map(|s| &mut s.item)
     }
@@ -608,12 +615,13 @@ impl UiLayer {
             ItemMenuKind::Inventory => self.inventory.as_ref(),
             ItemMenuKind::Container => self.container.as_ref(),
             ItemMenuKind::Barter => self.barter.as_ref(),
+            ItemMenuKind::Magic => self.magic.as_ref(),
         }
     }
 
     /// The item menu that is open, if any.
     pub fn open_item_menu(&self) -> Option<ItemMenuKind> {
-        [&self.inventory, &self.container, &self.barter]
+        [&self.inventory, &self.container, &self.barter, &self.magic]
             .into_iter()
             .flatten()
             .find(|s| s.item.is_open())
@@ -1275,11 +1283,13 @@ impl UiLayer {
             (INVENTORY, ItemMenuKind::Inventory),
             (CONTAINER, ItemMenuKind::Container),
             (BARTER, ItemMenuKind::Barter),
+            (MAGIC, ItemMenuKind::Magic),
         ] {
             let field = match kind {
                 ItemMenuKind::Inventory => &mut self.inventory,
                 ItemMenuKind::Container => &mut self.container,
                 ItemMenuKind::Barter => &mut self.barter,
+                ItemMenuKind::Magic => &mut self.magic,
             };
             let mut slot = field.take();
             self.swap_if_stopped(&mut slot, path);
@@ -1287,6 +1297,7 @@ impl UiLayer {
                 ItemMenuKind::Inventory => self.inventory = slot,
                 ItemMenuKind::Container => self.container = slot,
                 ItemMenuKind::Barter => self.barter = slot,
+                ItemMenuKind::Magic => self.magic = slot,
             }
         }
         let mut lockpicking = self.lockpicking.take();

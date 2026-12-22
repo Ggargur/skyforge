@@ -534,6 +534,8 @@ pub struct Session<A: AudioOut> {
     item_activation: Option<(GlobalFormId, sky_runtime::DefaultAction)>,
     /// I was pressed: the inventory menu opens.
     inventory_request: bool,
+    /// P was pressed: the magic menu opens.
+    magic_request: bool,
     /// The skills and level-up menus.
     progression: crate::progression_menus::ProgressionMenus,
     /// The skills menu's camera ([`crate::constellation`]) and the frame
@@ -876,6 +878,7 @@ impl<A: AudioOut> Session<A> {
             items: Default::default(),
             item_activation: None,
             inventory_request: false,
+            magic_request: false,
             progression: Default::default(),
             constellation: Default::default(),
             sky_menu: None,

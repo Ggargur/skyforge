@@ -64,7 +64,7 @@ use sky_runtime::barter::Vendor;
 use sky_runtime::books::ReadFrom;
 use sky_runtime::magic::{Cast, MagicKind};
 use sky_runtime::{DefaultAction, Runtime};
-use sky_ui::{BarterInfo, ItemMenuEvent, ItemMenuKind, MenuItem, PlayerInfo, UiLayer};
+use sky_ui::{BarterInfo, ItemMenuEvent, ItemMenuKind, MagicEntry, MenuItem, PlayerInfo, UiLayer};
 use sky_world::World;
 use sky_world::items::ItemType;
 
@@ -73,6 +73,7 @@ use crate::items::{
     Encumbrance, ItemCatalog, carried_weight, gold_of, max_carry_weight, menu_items, note_text,
     player_info, take_from, value_of,
 };
+use crate::magic_menu::{self, MagicTexts};
 use crate::names::Names;
 
 /// What the items need of the game for a step.
@@ -143,6 +144,8 @@ pub struct ItemsView {
     vendor: Option<(Vendor, String)>,
     /// The barter texts, read once.
     texts: Option<BarterTexts>,
+    /// The magic menu's texts, read once the names are there.
+    magic_texts: Option<MagicTexts>,
     /// How long the last menu took to open.
     pub last_open: Option<std::time::Duration>,
     /// Books asked to be read, for the game to open.
@@ -275,6 +278,37 @@ impl ItemsView {
             m.open("", &items, &info);
             self.last_open = Some(t.elapsed());
         }
+    }
+
+    /// Opens the magic menu (P, or the tween menu's Magic).
+    pub fn open_magic(&mut self, cx: &mut ItemsContext<'_>, ui: &mut UiLayer) {
+        if ui.open_item_menu().is_some() {
+            return;
+        }
+        let t = Instant::now();
+        let (entries, info) = self.magic_lists(cx);
+        if let Some(m) = ui.item_menu(ItemMenuKind::Magic) {
+            m.open_magic(&entries, &info);
+            self.last_open = Some(t.elapsed());
+        }
+    }
+
+    fn magic_texts(&mut self, cx: &ItemsContext<'_>) -> MagicTexts {
+        if let Some(t) = &self.magic_texts {
+            return t.clone();
+        }
+        let t = MagicTexts::read(cx.world, cx.names);
+        if cx.names.is_some() {
+            self.magic_texts = Some(t.clone());
+        }
+        t
+    }
+
+    fn magic_lists(&mut self, cx: &mut ItemsContext<'_>) -> (Vec<MagicEntry>, PlayerInfo) {
+        let texts = self.magic_texts(cx);
+        let entries = magic_menu::entries(cx.rt, cx.world, cx.names, &texts);
+        let info = player_info(&mut self.catalog, cx.world, cx.names, cx.rt);
+        (entries, info)
     }
 
     /// Fills `container` from its record (once) and opens the container
@@ -745,6 +779,13 @@ impl ItemsView {
             return;
         };
         let container = match kind {
+            ItemMenuKind::Magic => {
+                let (entries, info) = self.magic_lists(cx);
+                if let Some(m) = ui.item_menu(kind) {
+                    m.set_magic(&entries, &info);
+                }
+                return;
+            }
             ItemMenuKind::Inventory => None,
             ItemMenuKind::Container => self.container,
             ItemMenuKind::Barter => {
@@ -867,13 +908,37 @@ impl ItemsView {
                     self.refresh(cx, ui);
                 }
             }
+            ItemMenuEvent::MagicSelect { id, left } => {
+                let chosen = magic_menu::choose(cx.rt, cx.world, id, left);
+                if let Some(ui) = ui {
+                    if chosen.is_err() {
+                        let text = self.magic_texts(cx).cant_equip;
+                        ui.notify(&text);
+                    }
+                    self.refresh(cx, ui);
+                }
+            }
+            ItemMenuEvent::Unlock { id } => {
+                let spent = magic_menu::unlock(cx.rt, id);
+                if let Some(ui) = ui {
+                    if spent {
+                        if let Some(m) = ui.item_menu(ItemMenuKind::Magic) {
+                            m.dragon_soul_spent();
+                        }
+                    } else {
+                        let text = self.magic_texts(cx).no_soul;
+                        ui.notify(&text);
+                    }
+                    self.refresh(cx, ui);
+                }
+            }
             ItemMenuEvent::Closed => match kind {
                 ItemMenuKind::Container => {
                     self.container = None;
                     self.pocket = None;
                 }
                 ItemMenuKind::Barter => self.vendor = None,
-                ItemMenuKind::Inventory => {}
+                ItemMenuKind::Inventory | ItemMenuKind::Magic => {}
             },
         }
     }

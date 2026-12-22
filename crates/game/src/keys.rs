@@ -59,6 +59,8 @@ pub enum KeyAction {
     Sneak,
     /// Open the inventory menu ("Quick Inventory").
     Inventory,
+    /// Open the magic menu ("Quick Magic").
+    Magic,
     /// Open the skills menu directly ("Quick Stats").
     Skills,
     /// Open the tween menu (Skills, Magic, Items, Map).
@@ -113,6 +115,7 @@ pub enum Event {
     Quickload,
     Pause,
     QuickInventory,
+    QuickMagic,
     QuickStats,
     /// Of the viewer's function keys.
     Viewer(KeyAction),
@@ -144,6 +147,7 @@ impl Event {
             "Quickload" => Event::Quickload,
             "Pause" => Event::Pause,
             "Quick Inventory" => Event::QuickInventory,
+            "Quick Magic" => Event::QuickMagic,
             "Quick Stats" => Event::QuickStats,
             _ => return None,
         })
@@ -361,6 +365,7 @@ fn apply(
         Event::Quickload => act(KeyAction::QuickLoad),
         Event::Pause => act(KeyAction::Pause),
         Event::QuickInventory => act(KeyAction::Inventory),
+        Event::QuickMagic => act(KeyAction::Magic),
         Event::QuickStats => act(KeyAction::Skills),
         // The wheel is the host's ([`Session`](crate::session::Session)).
         Event::Zoom { .. } => KeyAction::None,

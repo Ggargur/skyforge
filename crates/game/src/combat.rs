@@ -1744,14 +1744,8 @@ impl Combat {
         if gear.ranged.is_some() {
             self.player.blocking = false;
         }
-        // A weapon taken in hand puts the right hand's spell away.
-        if (gear.weapon.is_some() || gear.ranged.is_some())
-            && rt
-                .equipped_spell(player, sky_runtime::magic::HAND_RIGHT)
-                .is_some()
-        {
-            rt.equip_spell(player, sky_runtime::magic::HAND_RIGHT, None);
-        }
+        // A weapon or shield taken in hand puts that hand's spell away.
+        crate::inventory::put_away_spells(rt, player, &gear);
         self.gear.insert(player, gear);
         self.gear_stamp += 1;
     }

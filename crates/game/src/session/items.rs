@@ -73,6 +73,14 @@ impl<A: AudioOut> Session<A> {
                 eprintln!("items: inventory menu opened in {t:.2?}");
             }
         }
+        if std::mem::take(&mut self.magic_request)
+            && let Some(ui) = self.ui.as_mut()
+        {
+            items.open_magic(&mut cx, ui);
+            if let Some(t) = items.last_open {
+                eprintln!("items: magic menu opened in {t:.2?}");
+            }
+        }
         let step = items.update(&mut cx, self.ui.as_mut());
         let caught = step.caught;
         // Dropped references the cell does not list are shown as visitors
@@ -199,12 +207,11 @@ impl<A: AudioOut> Session<A> {
         }
         self.answers = rest;
         self.progression.update(&mut cx, ui);
-        if self
-            .progression
-            .update_tween(&mut cx, ui)
-            .contains(&crate::progression_menus::TweenOpen::Items)
-        {
-            self.inventory_request = true;
+        for open in self.progression.update_tween(&mut cx, ui) {
+            match open {
+                crate::progression_menus::TweenOpen::Items => self.inventory_request = true,
+                crate::progression_menus::TweenOpen::Magic => self.magic_request = true,
+            }
         }
     }
 }

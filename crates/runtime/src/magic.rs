@@ -240,6 +240,9 @@ pub struct EffectDef {
     pub resist: Option<&'static str>,
     /// Its school's skill.
     pub skill: Option<&'static str>,
+    /// The school level it asks for: 0, 25, 50, 75 or 100 (novice to
+    /// master).
+    pub minimum_skill: u32,
     /// `DATA` skill usage mult: the share of the spell's cost its
     /// school learns from.
     pub skill_usage_mult: f32,
@@ -417,6 +420,33 @@ pub enum MagicKind {
     Poison,
 }
 
+/// The hands (or voice slot) an `EQUP` gives a spell.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum SpellSlot {
+    #[default]
+    Either,
+    Left,
+    Right,
+    /// Both hands at once.
+    Both,
+    Voice,
+}
+
+impl SpellSlot {
+    /// By the vanilla `EQUP` editor ids; anything else is either hand.
+    pub fn named(edid: &str) -> SpellSlot {
+        [
+            ("LeftHand", SpellSlot::Left),
+            ("RightHand", SpellSlot::Right),
+            ("BothHands", SpellSlot::Both),
+            ("Voice", SpellSlot::Voice),
+        ]
+        .into_iter()
+        .find(|(n, _)| n.eq_ignore_ascii_case(edid))
+        .map_or(SpellSlot::Either, |(_, s)| s)
+    }
+}
+
 /// A `SPEL`, `ENCH`, `SCRL` or `ALCH`, reduced.
 #[derive(Debug, Clone, PartialEq)]
 pub struct MagicItem {
@@ -444,6 +474,8 @@ pub struct MagicItem {
     pub staff: bool,
     /// `SPIT`: the perk that halves its cost (Novice Destruction...).
     pub casting_perk: Option<GlobalFormId>,
+    /// Where it goes when equipped (`ETYP`).
+    pub slot: SpellSlot,
     pub effects: Vec<ItemEffect>,
     /// This is the spell as a dual cast (`State::dual_cast_item`): it
     /// costs [`MagicSettings::dual_cost_mult`] times as much.
@@ -471,6 +503,7 @@ impl MagicItem {
             charge: 0.0,
             staff: false,
             casting_perk: None,
+            slot: SpellSlot::Either,
             effects: Vec::new(),
             dual_cast: false,
         }
@@ -1050,6 +1083,7 @@ impl State {
                 },
                 resist: name_of(d.resist),
                 skill: name_of(d.skill),
+                minimum_skill: d.minimum_skill,
                 skill_usage_mult: if d.skill_usage_mult.is_finite() {
                     d.skill_usage_mult.max(0.0)
                 } else {
@@ -1150,6 +1184,12 @@ impl State {
         }
         let world = self.world.clone();
         let order = world.load_order();
+        // The `EQUP` by its editor id, so a mod's copy counts too.
+        let slot_of = |equip: Option<GlobalFormId>| {
+            equip
+                .and_then(|e| world.edid_of(e))
+                .map_or(SpellSlot::Either, |e| SpellSlot::named(&e))
+        };
         let loaded = world.with_record(id, |info, body| {
             let res = |f: sky_records::FormRef| {
                 f.resolve(order, info.plugin)
@@ -1185,6 +1225,7 @@ impl State {
                 charge: 0.0,
                 staff: false,
                 casting_perk: None,
+                slot: SpellSlot::Either,
                 effects: Vec::new(),
                 dual_cast: false,
             };
@@ -1206,6 +1247,7 @@ impl State {
                     if let Some(d) = s.data {
                         spit(&mut item, d);
                     }
+                    item.slot = slot_of(s.equip_type.and_then(res));
                     Some(Raw {
                         item,
                         effects: effects(&s.effects),
@@ -1217,6 +1259,7 @@ impl State {
                     if let Some(d) = s.data {
                         spit(&mut item, d);
                     }
+                    item.slot = slot_of(s.equip_type.and_then(res));
                     // A scroll costs no magicka.
                     item.manual_cost = true;
                     item.stored_cost = 0.0;
@@ -1623,6 +1666,9 @@ impl State {
             .is_some_and(|a| a.spells.remove(&spell));
         if had {
             self.dispel_where(actor, |e| e.source == spell && e.caster == Some(actor));
+            if self.shouts.equipped.get(&actor) == Some(&spell) {
+                self.shouts.equipped.remove(&actor);
+            }
             for hand in [HAND_LEFT, HAND_RIGHT] {
                 if self.equipped_spell(actor, hand) == Some(spell) {
                     self.equip_spell(actor, hand, None);

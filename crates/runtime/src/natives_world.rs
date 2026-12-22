@@ -656,7 +656,10 @@ fn unequip_shout(st: &mut State, c: &NativeCall<'_>) -> Res {
 
 fn get_equipped_shout(st: &mut State, c: &NativeCall<'_>) -> Res {
     let id = this_living(st, c)?;
-    let s = st.equipped_shout(id);
+    // A power in the voice slot is not a shout.
+    let s = st
+        .equipped_shout(id)
+        .filter(|&s| st.form_type(s) == "Shout");
     Ok(obj(st, s))
 }
 

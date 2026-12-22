@@ -509,7 +509,14 @@ fn do_act(f: &mut CombatFrame<'_, '_>, act: Act, eye: &mut Vec3, out: &mut Playe
     let casting = [HAND_LEFT, HAND_RIGHT].map(|h| f.driver.combat.player_casting(h).is_some());
     // A weapon in each hand: the block key swings the left.
     let dual = f.driver.combat.gear(me).is_some_and(|g| g.dual());
+    // A spell held in both hands is one cast, by either key.
+    let two_handed =
+        f.rt.equipped_spell(me, HAND_RIGHT)
+            .and_then(|s| f.rt.magic_item(s))
+            .is_some_and(|i| i.slot == sky_runtime::magic::SpellSlot::Both);
     let act = match act {
+        Act::Block | Act::CastLeft if two_handed => Act::Cast,
+        Act::Unblock | Act::ReleaseLeft if two_handed && casting[HAND_RIGHT] => Act::Release,
         Act::Block if dual => Act::Left,
         Act::Unblock if dual => return,
         Act::Attack if f.driver.combat.player_casts(f.rt) => Act::Cast,

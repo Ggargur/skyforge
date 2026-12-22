@@ -64,6 +64,9 @@ pub use hud::{CrosshairTarget, Hud, HudState, heading_from_yaw};
 pub use item_menu::{
     BarterInfo, ItemCard, ItemKind, ItemMenu, ItemMenuEvent, ItemMenuKind, MenuItem, PlayerInfo,
 };
+pub use item_menu::{
+    EquipMark, MagicCard, MagicEntry, MagicSection, MagicWord, section as magic_section,
+};
 pub use layer::{HUD_CRAFTING_MODE, MenuOrigin, MenuStatus, UiLayer, UiOptions, UiTimings};
 pub use level_up_menu::{LevelUpChoice, LevelUpMenu};
 pub use lockpicking_menu::{LockInfo, LockpickingEvent, LockpickingMenu};

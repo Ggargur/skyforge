@@ -1,7 +1,8 @@
-//! The inventory, container and barter menus
+//! The inventory, container, barter and magic menus
 //! (`interface/inventorymenu.swf`, `interface/containermenu.swf`,
-//! `interface/bartermenu.swf`): one category list, one item list, the
-//! item card and the player's bar at the bottom.
+//! `interface/bartermenu.swf`, `interface/magicmenu.swf`): one category
+//! list, one item list, the item card and the player's bar at the bottom.
+//! What the magic menu does besides is in [`magic`].
 //!
 //! The movies' root clip is `Menu_mc`, an `ItemMenu` (the names are
 //! those SkyUI's open-source AS2 uses for the same menus, and the ones
@@ -52,6 +53,9 @@
 
 use crate::menu::{Menu, UiCall, UiKey, UiMouse, Value};
 
+mod magic;
+pub use magic::{EquipMark, MagicCard, MagicEntry, MagicSection, MagicWord, section};
+
 const ROOT: &str = "_root.Menu_mc";
 const LISTS: &str = "_root.Menu_mc.InventoryLists_mc";
 const ITEMS: &str = "_root.Menu_mc.InventoryLists_mc.ItemsListHolder.List_mc";
@@ -62,6 +66,7 @@ pub enum ItemMenuKind {
     Inventory,
     Container,
     Barter,
+    Magic,
 }
 
 impl ItemMenuKind {
@@ -71,13 +76,19 @@ impl ItemMenuKind {
             ItemMenuKind::Inventory => "interface/inventorymenu.swf",
             ItemMenuKind::Container => "interface/containermenu.swf",
             ItemMenuKind::Barter => "interface/bartermenu.swf",
+            ItemMenuKind::Magic => "interface/magicmenu.swf",
         }
     }
 
     /// Whether the menu shows a second side (a container's or a
     /// vendor's items) before the player's.
     fn two_sided(self) -> bool {
-        self != ItemMenuKind::Inventory
+        matches!(self, ItemMenuKind::Container | ItemMenuKind::Barter)
+    }
+
+    /// Whether the movie fades itself out on closing.
+    fn fades(self) -> bool {
+        matches!(self, ItemMenuKind::Inventory | ItemMenuKind::Magic)
     }
 }
 
@@ -273,6 +284,16 @@ pub enum ItemMenuEvent {
         id: u64,
         count: u32,
     },
+    /// Equip the magic menu's entry: in the left hand (the right one
+    /// without), in the voice slot for a shout or power.
+    MagicSelect {
+        id: u64,
+        left: bool,
+    },
+    /// Unlock a word of the shout with a dragon soul.
+    Unlock {
+        id: u64,
+    },
     /// Toggle the favourite mark.
     Favorite {
         id: u64,
@@ -281,7 +302,7 @@ pub enum ItemMenuEvent {
     Closed,
 }
 
-/// The inventory, container or barter menu.
+/// The inventory, container, barter or magic menu.
 pub struct ItemMenu {
     menu: Menu,
     kind: ItemMenuKind,
@@ -292,6 +313,8 @@ pub struct ItemMenu {
     closing: bool,
     initialized: bool,
     items: Vec<MenuItem>,
+    /// What the magic menu shows instead of items.
+    magic: Vec<MagicEntry>,
     /// The title and player figures last shown (to show them again on
     /// another movie, [`ItemMenu::replace_menu`]).
     title: String,
@@ -324,6 +347,7 @@ impl ItemMenu {
             closing: false,
             initialized: false,
             items: Vec::new(),
+            magic: Vec::new(),
             title: String::new(),
             info: PlayerInfo::default(),
             events: Vec::new(),
@@ -340,7 +364,10 @@ impl ItemMenu {
         if self.npc_mode {
             self.set_npc_mode(true);
         }
-        if self.open {
+        if self.open && self.kind == ItemMenuKind::Magic {
+            let (entries, info) = (self.magic.clone(), self.info);
+            self.open_magic(&entries, &info);
+        } else if self.open {
             let (title, items, info) = (self.title.clone(), self.items.clone(), self.info);
             self.open(&title, &items, &info);
         }
@@ -403,26 +430,7 @@ impl ItemMenu {
     /// vendor (the menu's first category).
     pub fn open(&mut self, title: &str, items: &[MenuItem], info: &PlayerInfo) {
         self.title = title.to_string();
-        if !self.initialized {
-            self.menu.invoke(&format!("{ROOT}.InitExtensions"), &[]);
-            self.menu
-                .invoke(&format!("{ROOT}.SetPlatform"), &[num(0), false.into()]);
-            self.initialized = true;
-        } else {
-            // The movie stays loaded between openings: back to the
-            // category list, faded in (a menu closed without its fade is
-            // still faded in).
-            self.menu.set(&format!("{ROOT}.bMenuClosing"), false.into());
-            if self.menu.get(&format!("{ROOT}.bFadedIn")) != Value::Bool(true) {
-                self.menu.invoke(&format!("{ROOT}.ToggleMenuFade"), &[]);
-            }
-            self.menu
-                .invoke(&format!("{LISTS}.ShowCategoriesList"), &[false.into()]);
-        }
-        self.menu.set(&format!("{ROOT}._visible"), true.into());
-        self.open = true;
-        self.closing = false;
-        self.drawn = None;
+        self.show_movie();
         if self.kind == ItemMenuKind::Barter {
             self.send_multipliers();
         }
@@ -446,6 +454,44 @@ impl ItemMenu {
         }
     }
 
+    /// Brings the movie up, ready for its categories and list.
+    fn show_movie(&mut self) {
+        if !self.initialized {
+            self.menu.invoke(&format!("{ROOT}.InitExtensions"), &[]);
+            self.menu
+                .invoke(&format!("{ROOT}.SetPlatform"), &[num(0), false.into()]);
+            self.initialized = true;
+        } else {
+            // The movie stays loaded between openings: back to the
+            // category list, faded in (a menu closed without its fade is
+            // still faded in).
+            self.menu.set(&format!("{ROOT}.bMenuClosing"), false.into());
+            if self.menu.get(&format!("{ROOT}.bFadedIn")) != Value::Bool(true) {
+                self.menu.invoke(&format!("{ROOT}.ToggleMenuFade"), &[]);
+            }
+            self.menu
+                .invoke(&format!("{LISTS}.ShowCategoriesList"), &[false.into()]);
+        }
+        self.menu.set(&format!("{ROOT}._visible"), true.into());
+        self.open = true;
+        self.closing = false;
+        self.drawn = None;
+    }
+
+    /// Puts `entries` in the movie's item list.
+    fn replace_entries(&mut self, entries: Vec<Value>) {
+        self.menu.invoke(
+            &format!("{ITEMS}.EntriesA.splice"),
+            &[num(0), num(1_000_000)],
+        );
+        if !entries.is_empty() {
+            self.menu
+                .invoke(&format!("{ITEMS}.EntriesA.push"), &entries);
+        }
+        self.menu
+            .invoke(&format!("{LISTS}.InvalidateListData"), &[]);
+    }
+
     fn set_categories(&mut self, title: &str) {
         let mut args = Vec::new();
         let mut push = |text: &str, flag: u32, dont_hide: bool| {
@@ -454,6 +500,7 @@ impl ItemMenu {
             args.push(dont_hide.into());
         };
         match self.kind {
+            ItemMenuKind::Magic => return,
             ItemMenuKind::Inventory => {
                 for (text, flag) in PLAYER_CATEGORIES {
                     push(text, flag, flag == cat::ALL);
@@ -499,17 +546,8 @@ impl ItemMenu {
                 ])
             })
             .collect();
-        self.menu.invoke(
-            &format!("{ITEMS}.EntriesA.splice"),
-            &[num(0), num(1_000_000)],
-        );
-        if !entries.is_empty() {
-            self.menu
-                .invoke(&format!("{ITEMS}.EntriesA.push"), &entries);
-        }
         self.items = items.to_vec();
-        self.menu
-            .invoke(&format!("{LISTS}.InvalidateListData"), &[]);
+        self.replace_entries(entries);
         self.set_player_info(info);
         self.refresh_card();
     }
@@ -550,8 +588,17 @@ impl ItemMenu {
             .menu
             .get(&format!("{ITEMS}.selectedEntry.skyforgeIndex"))
         {
-            Value::Number(n) if n >= 0.0 && (n as usize) < self.items.len() => Some(n as usize),
+            Value::Number(n) if n >= 0.0 && (n as usize) < self.len() => Some(n as usize),
             _ => None,
+        }
+    }
+
+    /// The lines of the list shown.
+    fn len(&self) -> usize {
+        if self.kind == ItemMenuKind::Magic {
+            self.magic.len()
+        } else {
+            self.items.len()
         }
     }
 
@@ -561,6 +608,10 @@ impl ItemMenu {
 
     /// Shows the highlighted item on the card.
     fn refresh_card(&mut self) {
+        if self.kind == ItemMenuKind::Magic {
+            self.refresh_magic_card();
+            return;
+        }
         let Some(i) = self.selected() else {
             return;
         };
@@ -577,7 +628,7 @@ impl ItemMenu {
             .invoke(&format!("{ROOT}.UpdateItemCardInfo"), &[card]);
     }
 
-    /// Leaves the menu. The inventory menu's movie fades itself out
+    /// Leaves the menu. The inventory and magic menus' movies fade out
     /// (`StartMenuFade`) and [`ItemMenuEvent::Closed`] comes when the
     /// fade ends; the container and barter movies have no fade-out of
     /// their own (the game takes them down), so they close at once (#141).
@@ -585,7 +636,7 @@ impl ItemMenu {
         if !self.open || self.closing {
             return;
         }
-        if self.kind == ItemMenuKind::Inventory {
+        if self.kind.fades() {
             self.closing = true;
             self.menu.invoke(&format!("{ROOT}.StartMenuFade"), &[]);
             self.handle_calls();
@@ -605,6 +656,10 @@ impl ItemMenu {
 
     fn handle_calls(&mut self) {
         for c in self.menu.take_calls() {
+            if self.kind == ItemMenuKind::Magic && c.name == "ItemSelect" {
+                self.select_magic(&c);
+                continue;
+            }
             match parse(&c) {
                 Some(Call::Card) => self.refresh_card(),
                 Some(Call::Select(amount)) => {
@@ -647,7 +702,7 @@ impl ItemMenu {
                 Some(Call::Close) => {
                     // The inventory menu fades out by itself on Tab; the
                     // container and barter menus ask the game.
-                    if self.closing || self.kind == ItemMenuKind::Inventory {
+                    if self.closing || self.kind.fades() {
                         self.finish_close();
                     } else {
                         self.close();
@@ -694,7 +749,13 @@ impl ItemMenu {
         if !self.open || self.closing {
             return;
         }
-        let key = if matches!(key, UiKey::Escape | UiKey::Letter('i')) {
+        // Each menu's own quick key leaves it too.
+        let quick = if self.kind == ItemMenuKind::Magic {
+            'p'
+        } else {
+            'i'
+        };
+        let key = if key == UiKey::Escape || key == UiKey::Letter(quick) {
             UiKey::Tab
         } else {
             key
@@ -712,6 +773,19 @@ impl ItemMenu {
                 }
             }
             (UiKey::Letter('r'), ItemMenuKind::Barter) => {}
+            (UiKey::Letter('r'), ItemMenuKind::Magic) => {
+                if down {
+                    self.unlock_selected();
+                }
+            }
+            // The key bound to "LeftEquip" (none by default).
+            (UiKey::Letter('q'), ItemMenuKind::Magic) => {
+                if down {
+                    self.equip_left();
+                }
+            }
+            // TODO: favourites of magic (#285).
+            (UiKey::Letter('f'), ItemMenuKind::Magic) => {}
             (UiKey::Letter('f'), _) => {
                 if down && let Some(id) = self.selected_id() {
                     self.events.push(ItemMenuEvent::Favorite { id });
