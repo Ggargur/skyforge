@@ -188,6 +188,7 @@ Skyrim" ([Gate to Sovngarde wiki, Pausing][gts]).
 | Level up | yes | [Souls RE switches][souls] (`bLevelUpMenu`) |
 | Training | yes | [Souls RE switches][souls] (`bTrainingMenu`) |
 | Sleep and wait | yes | [Souls RE switches][souls] |
+| Race and sex | yes | TODO(unverified): no public source read; the opening waits behind it |
 | Journal | yes | [Souls RE switches][souls] (the journal) |
 | World map | yes | [Souls RE switches][souls] (the map menu) |
 | HUD | no | It is up during play |
@@ -558,6 +559,24 @@ The HUD's skill-increase notification goes through
 `QuestUpdateBaseInstance.ShowNotification` with the skill type and the
 level meter's start and end, as the game sends it.
 
+## Character creation
+
+`Game.ShowRaceMenu` (the opening calls it at stage 75), or the viewer's
+`--race-menu`, opens `racesex_menu.swf` (`sky_ui::race_sex_menu`) over the
+standing world: the playable races with their descriptions on the race tab,
+the sex on the body tab, and on Done (R) the name in the movie's own field.
+The tabs are switched with the arrows beside them (the movie names no PC key
+for that). The camera stands before the player, at the face on the race tab
+and further off on the body tab; the figure does not turn yet. The choice is
+the runtime's ([`sky_runtime::character`](../crates/runtime/src/character.rs)):
+`GetRace`, `GetIsRace` and `GetSex`, the race's attributes, skills and
+spells, the body in both views, saved in `CHAR`. A race or sex other than the
+record's takes the race's default head, hair colour and skin.
+
+Not there: presets, weight, skin tone, face parts, sliders and tints (the
+movie is given none of them), the limited menu (`ShowLimitedRaceMenu`) and
+the name in the journal, the load lists and texts.
+
 ## Journal
 
 `quest_journal.swf` (`sky_ui::journal_menu`) opens on J at its quests page
@@ -641,6 +660,7 @@ which already had been. No logic of a movie was found copied into ours.
 | `tweenmenu.swf` | ActionScript, running (`sky_ui::tween_menu`) |
 | `map.swf` | ActionScript, running (`sky_ui::map_menu`) |
 | `startmenu.swf` | ActionScript, running (`sky_ui::main_menu`) |
+| `racesex_menu.swf` | ActionScript, running (`sky_ui::race_sex_menu`) |
 
 ## Input routing
 
