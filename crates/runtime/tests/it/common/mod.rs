@@ -655,6 +655,8 @@ pub fn library() -> Vec<Script> {
             .func("", "Disable", nat("None", &[b]))
             .func("", "IsDisabled", nat("Bool", &[]))
             .func("", "Is3DLoaded", nat("Bool", &[]))
+            .func("", "TetherToHorse", nat("None", &[("h", "ObjectReference")]))
+            .func("", "SetMotionType", nat("None", &[("m", "Int"), b]))
             .func("", "AddToMap", nat("None", &[b]))
             .func("", "EnableFastTravel", nat("None", &[b]))
             .func("", "IsMapMarkerVisible", nat("Bool", &[]))

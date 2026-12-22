@@ -31,8 +31,10 @@ pass, and are counted by name.
 **Properties.** A `VMAD` value for a function-backed property runs its setter.
 
 `--new-game` also starts the opening quest, `MQ101`, whose script moves the
-player to where it begins, takes the controls and fades in from black. So far
-it runs to stage 15: the riders are not there and nothing moves ([#288](https://github.com/Ggargur/skyforge/issues/288)).
+player to where it begins, takes the controls and fades in from black. It runs
+to stage 15: the riders stand by the carts (nothing seats them yet) and the
+horses set out. The carts are tied to them but do not move yet
+([#288](https://github.com/Ggargur/skyforge/issues/288)).
 
 ## Natives
 
@@ -89,6 +91,12 @@ A native that is not bound logs as unbound and is counted by name. The viewer
 prints the count on exit, which is the to-do list (#47).
 
 The semantics the public docs leave open are listed in the crate docs.
+
+Carts: `ObjectReference.TetherToHorse` ties a cart to a horse (`None` unties
+it) and `SetMotionType` holds a tied cart (keyframed or fixed) or lets it
+follow; on other references it does nothing yet. The ties are saved. The
+runtime has how a cart trails its horse (`sky_runtime::tether`), but the
+viewer does not move the carts yet.
 
 ## The player's controls
 

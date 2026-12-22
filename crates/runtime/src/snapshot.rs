@@ -259,6 +259,8 @@ pub struct RuntimeSnapshot {
     pub favorites: crate::favorites::FavoritesSnapshot,
     /// What scripts took from the player ([`crate::player_controls`]).
     pub controls: crate::player_controls::ControlsState,
+    /// Carts tied to horses ([`crate::tether`]).
+    pub tethers: Vec<(GlobalFormId, crate::tether::Tether)>,
     /// Map markers whose flags differ from their records'.
     pub markers: crate::markers::MarkerSnapshot,
     /// The player's level, experience and perk points, and the levels
@@ -487,6 +489,7 @@ impl Runtime {
             crafting,
             books,
             controls,
+            tethers,
             favorites,
             markers,
             progression: _,
@@ -514,6 +517,7 @@ impl Runtime {
         let speech = speech.snapshot();
         let books = books.snapshot();
         let favorites = favorites.snapshot();
+        let tethers = tethers.iter().map(|(c, t)| (*c, *t)).collect();
         let controls = crate::player_controls::ControlsState {
             turn: None,
             ..controls.clone()
@@ -811,6 +815,7 @@ impl Runtime {
             crafting,
             books,
             controls,
+            tethers,
             favorites,
             markers,
             progression,
@@ -1108,6 +1113,7 @@ impl Runtime {
         st.books.restore(&snap.books);
         st.favorites.restore(&snap.favorites);
         st.controls = snap.controls.clone();
+        st.tethers = snap.tethers.iter().copied().collect();
         st.markers.restore(&snap.markers);
         st.restore_progression(&snap.progression);
         st.restore_resets(&snap.resets);
