@@ -81,6 +81,21 @@ clips the graph plays. Only first person skeletons are not animated.
 - A clip's triggers at its very start fire on the graph's first update. The
   ice wraith and the wisp start in an `Initialize` state that leaves on such
   a trigger.
+- A synchronised blender's children share one cycle, so their foot falls are
+  one pair of feet. Only the child with the most weight raises its triggers
+  and annotations; another child raises only the events the leader does not
+  have. The human walk and its forward-right walk put the same foot at
+  different phases, and `mt_runforwardfast`, at a weight of 0.001, puts a
+  right foot where the run has none, so raising all of them doubled the
+  steps.
+- A clip that joins a synchronised cycle already under way (a direction
+  blend's child gaining weight) raises what the cycle passed in that update,
+  not everything from the clip's start. On rough ground the direction moves
+  every frame, and this gave up to 100 footsteps a second.
+- TODO(unverified): both rules are this engine's. Havok's documentation says
+  synchronised blends align their children at sync points, which would put
+  the feet of all of them at one time; this is not done, and the leader rule
+  stands in for it. Which child Havok takes events from is not known.
 - Furniture use sends the enter and exit events that the idle tree picks
   for the marker and the furniture's keywords (see
   [AI](ai.md#furniture)). The enter, loop and exit clips chain through the

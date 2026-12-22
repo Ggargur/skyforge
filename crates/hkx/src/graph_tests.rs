@@ -2020,3 +2020,85 @@ fn clips_keep_their_weight_from_before_the_blenders_scaled_them() {
     // The inner blender's total is below 1: no scaling, its child's 0.5.
     assert!(approx(raw(WALK), 0.5), "{clips:?}");
 }
+
+/// A walk with a trigger of event 0 at `at` (and, for `own`, one of event 1
+/// at 0.1), for the synchronised blends of the footstep tests.
+fn stepping(animation: &str, at: f32, own: bool) -> Node {
+    let trigger = |local_time, event| ClipTrigger {
+        local_time,
+        event,
+        relative_to_end: false,
+    };
+    let mut triggers = vec![trigger(at, 0)];
+    if own {
+        triggers.push(trigger(0.1, 1));
+    }
+    clip(animation, animation, ClipMode::Looping, triggers)
+}
+
+/// How often `event` is raised over `seconds` of updates.
+fn times_raised(a: &mut Instance, p: &Project, event: &str, seconds: f32) -> usize {
+    let e = p.event(event).unwrap();
+    (0..(seconds / 0.05) as usize)
+        .map(|_| {
+            a.update(p, 0.05);
+            a.raised().iter().filter(|&&r| r == e).count()
+        })
+        .sum()
+}
+
+#[test]
+fn a_synchronised_blend_raises_the_leaders_copy_of_a_shared_event() {
+    // Two gaits whose foot falls at different times of the same cycle (the
+    // human's forward and forward-right walks do): one footfall, not two.
+    // What only the lighter clip has is still raised.
+    let p = bare(
+        vec![
+            sync_blender(vec![child(1, 0.2), child(2, 1.0)]),
+            stepping("Animations\\male\\Walk.hkx", 0.6, true),
+            stepping("Animations\\male\\Idle.hkx", 0.3, false),
+        ],
+        Vec::new(),
+        vec!["FootLeft".into(), "own".into()],
+    );
+    for (event, n) in [("FootLeft", 4), ("own", 4)] {
+        let mut a = Instance::new(&p);
+        a.update(&p, 0.0);
+        // Four laps of the blend's cycle (both 1 s long).
+        assert_eq!(times_raised(&mut a, &p, event, 4.0), n, "{event}");
+    }
+}
+
+#[test]
+fn a_clip_joining_a_synchronised_cycle_raises_nothing_it_missed() {
+    // A direction blend's child gaining weight half way through a step
+    // cycle does not raise the foot events of the cycle's first half (on
+    // rough ground the direction moved every frame, and each clip that
+    // came back raised them all again).
+    let mut second = child(2, 0.0);
+    second.bindings = vec![bind("weight", 0)];
+    let p = bare(
+        vec![
+            sync_blender(vec![child(1, 1.0), second]),
+            stepping("Animations\\male\\Walk.hkx", 0.8, false),
+            stepping("Animations\\male\\Idle.hkx", 0.8, true),
+        ],
+        vec![Variable {
+            name: "w".into(),
+            kind: VariableType::Real,
+            initial: 0.0,
+        }],
+        vec!["FootLeft".into(), "own".into()],
+    );
+    let own = p.event("own").unwrap();
+    let mut a = Instance::new(&p);
+    a.update(&p, 0.0);
+    for _ in 0..10 {
+        a.update(&p, 0.05);
+    }
+    a.set_named(&p, "w", 0.5);
+    a.update(&p, 0.05);
+    assert!(!a.raised().contains(&own), "{:?}", a.raised());
+    // It comes in the next lap.
+    assert_eq!(times_raised(&mut a, &p, "own", 1.0), 1);
+}
