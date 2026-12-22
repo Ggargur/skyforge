@@ -322,7 +322,7 @@ impl State {
     /// Puts a power in `actor`'s voice slot (the shout key casts it):
     /// false for anything but a power.
     pub fn equip_voice_power(&mut self, actor: GlobalFormId, power: GlobalFormId) -> bool {
-        if !self.is_power(power) || self.actor_state(actor).is_none() {
+        if !self.is_power(power) || self.peek_state(actor).is_none() {
             return false;
         }
         if !self.shouts.equipped.contains_key(&actor)
@@ -369,9 +369,10 @@ impl State {
         if self.form_type(shout) != "Shout" {
             return false;
         }
-        let had = self
-            .actor_state(actor)
-            .is_some_and(|a| a.spells.remove(&shout));
+        let had = self.has_spell(actor, shout) == Some(true)
+            && self
+                .actor_state(actor)
+                .is_some_and(|a| a.spells.remove(&shout));
         if self.shouts.equipped.get(&actor) == Some(&shout) {
             self.shouts.equipped.remove(&actor);
         }
@@ -381,7 +382,7 @@ impl State {
     /// The shouts `actor` has (its records' and those added).
     pub fn actor_shouts(&mut self, actor: GlobalFormId) -> Vec<GlobalFormId> {
         let all: Vec<GlobalFormId> = self
-            .actor_state(actor)
+            .peek_state(actor)
             .map(|a| a.spells.iter().copied().collect())
             .unwrap_or_default();
         all.into_iter()
@@ -392,7 +393,7 @@ impl State {
     /// `EquipShout`: puts `shout` in `actor`'s voice slot (it gains the
     /// shout if it has to); false for a form that is not a shout.
     pub fn equip_shout(&mut self, actor: GlobalFormId, shout: GlobalFormId) -> bool {
-        if self.form_type(shout) != "Shout" || self.actor_state(actor).is_none() {
+        if self.form_type(shout) != "Shout" || self.peek_state(actor).is_none() {
             return false;
         }
         self.add_shout(actor, shout);
@@ -467,7 +468,7 @@ impl State {
     ) -> Result<Shouted, NoShout> {
         let def = self.shout_def(shout).ok_or(NoShout::NoShout)?;
         let has = self
-            .actor_state(actor)
+            .peek_state(actor)
             .is_some_and(|a| a.spells.contains(&shout));
         if !has {
             return Err(NoShout::NoShout);

@@ -1845,7 +1845,9 @@ impl ActorRecords for World<'_> {
     }
 
     fn pick_level(&self, seed: u64) -> u16 {
-        self.reference_level(GlobalFormId(seed))
+        // A look: reading who an actor is decides nothing (see
+        // [`crate::leveling`]).
+        self.look_level(GlobalFormId(seed))
     }
 }
 

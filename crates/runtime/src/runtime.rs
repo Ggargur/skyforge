@@ -346,7 +346,16 @@ impl Runtime {
         if deleted || !lock(&self.shared).loaded_refs.insert(id) {
             return LoadedRef::default();
         }
-        lock(&self.shared).paused.remove(&form_handle(id));
+        {
+            let mut st = lock(&self.shared);
+            st.paused.remove(&form_handle(id));
+            // An actor loaded near the player is who it is from now on,
+            // and its zone is entered (see [`sky_world::leveling`]).
+            st.attach_leveling();
+            if st.level_hold_attached() && st.is_actor(id) {
+                st.world.reference_level(id);
+            }
+        }
         let newly_attached = self.attach_form(id);
         let mut handlers = self.send_events(id, &["OnCellAttach"]);
         handlers += self.sync_3d(id);
@@ -1264,7 +1273,7 @@ impl Runtime {
     pub fn actor_value_max(&self, id: GlobalFormId, name: &str) -> Option<f32> {
         let mut st = lock(&self.shared);
         let n = crate::actor_values::canonical(name);
-        Some(st.actor_values(id)?.state(&n).maximum())
+        Some(st.peek_values(id)?.state(&n).maximum())
     }
 
     /// `GetActorValuePercentage`.
@@ -1294,7 +1303,7 @@ impl Runtime {
 
     /// The actor values of `id`, copied (for saving or inspection).
     pub fn actor_values(&self, id: GlobalFormId) -> Option<crate::actor_values::ActorValues> {
-        lock(&self.shared).actor_values(id).cloned()
+        lock(&self.shared).peek_values(id).cloned()
     }
 
     /// Takes `amount` of health from `id`, dealt by `attacker` (the

@@ -277,7 +277,16 @@ fn item_natives_fill_count_move_and_tell_the_container() {
     );
     assert!(matches!(n, Value::Int(25)), "filled on asking: {n:?}");
     traces(&mut rt);
-    let swords = rt.item_count(iid(ROOM_CHEST), iid(SWORD));
+    assert!(!rt.is_filled(iid(ROOM_CHEST)), "a read moves nothing in");
+    let Value::Int(swords) = call(
+        &mut rt,
+        chest(),
+        "GetItemCount",
+        vec![val(iid(SWORD), "Form")],
+    ) else {
+        panic!("no count");
+    };
+    let swords = swords as u32;
     call(
         &mut rt,
         chest(),

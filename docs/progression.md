@@ -202,8 +202,11 @@ Morndas and the text's order).
 
 `sky_world::leveling` holds the player's level and the levels kept:
 
-- **Encounter zones (`ECZN`):** a zone's level is set the first time
-  something in it is leveled. It is the player's level, at least the
+- **Encounter zones (`ECZN`):** a zone's level is set when the player
+  enters it: a cell in it is shown, or a reference in it is loaded (UESP
+  "Skyrim:Leveled Lists", Creation Kit wiki "Encounter Zone";
+  `TODO(unverified)` that the exterior cells loaded around the player
+  count). It is the player's level, at least the
   zone's minimum (unless "match PC below minimum" is set) and at most
   its maximum (0 means none). Then the zone keeps that level. A
   reference is in the zone its `XEZN` names, else its cell's, else the
@@ -211,8 +214,8 @@ Morndas and the text's order).
 - **References:** a leveled actor, an NPC that scales with the player
   (PC level multiplier with its minimum and maximum), and their leveled
   inventory and outfit are made at their zone's level (the player's
-  outside any zone). That level is kept for the reference. A vendor's
-  chest is leveled again when it restocks.
+  outside any zone). A vendor's chest is leveled again when it
+  restocks. When the level is kept is said below.
 - **Leveled lists (`LVLN`, `LVLI`):** the list picks among the entries
   of the highest level not above that level, or among all of them up to
   it when the list has "calculate from all levels".
@@ -232,6 +235,40 @@ Morndas and the text's order).
   at least 1, from `Skyrim.esm`; None, no modifier and a value outside
   0 to 4 leave it alone. `TODO(unverified)`: the modifier is applied to
   the zone's locked level, not before the zone's bounds.
+
+### Looking and deciding
+
+Reading who a leveled actor is decides nothing. A condition (race, sex,
+level, factions, spells, perks, actor values), an alias search, a name,
+`GetItemCount` and the appearance of a cell being assembled are **looks**:
+they keep no level and fix no zone. A look is worked out from the kept
+levels and the player's level, so it is the same for as long as they are,
+and it agrees with what is decided later at the same levels. If the player
+levels up in between, a leveled list may give another entry when the actor
+is decided, so an actor an alias picked by its race may then be of another
+race. `TODO(unverified)`: whether the original keeps a pick from an alias
+search. What a look reads is cached by level and never saved.
+
+A level is **decided** (kept for the reference and saved):
+
+- when the reference is loaded near the player
+  (`Runtime::reference_loaded`), which also enters its zone;
+- when something about an actor is changed and so stored, which fixes no
+  zone: the natives that give or take items or equip them (`AddItem`,
+  `RemoveItem`, `RemoveAllItems`, `DropObject`, `EquipItem`, and the other
+  callers of the inventory fill, a container's included), those that change
+  actor values (`SetActorValue`, `ModActorValue`, `ForceActorValue`,
+  `RestoreActorValue`, `DamageActorValue`, `Kill`, `Resurrect`, the bleedout
+  natives), factions (`AddToFaction`, `SetFactionRank`,
+  `RemoveFromFaction`), spells, shouts and perks, and an ability or other
+  magic effect applied to it. `TODO(unverified)`: the original's moment for
+  an actor a script changes while it is not loaded.
+
+`GetActorValue`, `HasMagicEffect` and `HasMagicEffectKeyword` apply an
+actor's abilities first; an actor with one to apply is decided by it.
+
+A save from before this keeps the levels and zones it holds, including
+those a search had fixed.
 
 ### Resets
 

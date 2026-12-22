@@ -6,9 +6,11 @@
 //!
 //! A container's `CNTO` (and an actor's: outfit and `CNTO` through its
 //! template chain) moves into its runtime inventory the first time
-//! anything asks what it holds (`fill_inventory`): the menu that
-//! opens it, or a script's `GetItemCount`, `AddItem` or `RemoveItem`.
-//! Leveled lists are rolled then, at the player's level, with a seed made
+//! anything needs it there (`fill_inventory`): the menu that opens it,
+//! or a script's `AddItem` or `RemoveItem`. A script's `GetItemCount`
+//! only looks: it counts what would move in and stores nothing. Leveled
+//! lists are rolled at the level the holder is looked at with, which the
+//! fill keeps (no zone is fixed; `sky_world::leveling`), with a seed made
 //! of the game's item seed (saved) and the reference, so the same
 //! container in the same game always rolls the same items; additions of
 //! `LeveledItem.AddForm` take part. An actor's lists roll as its
@@ -130,7 +132,30 @@ impl State {
             return;
         };
         self.inventories.filled.insert(holder);
-        let items = if signature == *b"ACHR" {
+        // What is stored is what its level gives: the level is decided
+        // (a restock levels anew). No zone is fixed (see
+        // [`sky_world::leveling`]).
+        self.attach_leveling();
+        if salt == 0 {
+            self.world.keep_level(holder);
+        } else {
+            self.world.relevel_reference(holder);
+        }
+        for (form, count) in self.record_items(holder, signature, base, salt) {
+            self.give_quietly(holder, form, count, 0);
+        }
+    }
+
+    /// What the record of `holder` (a container or an actor) puts in it,
+    /// at the level it is looked at with.
+    fn record_items(
+        &mut self,
+        holder: GlobalFormId,
+        signature: [u8; 4],
+        base: GlobalFormId,
+        salt: u64,
+    ) -> Vec<(GlobalFormId, u32)> {
+        if signature == *b"ACHR" {
             let rolled = self.world.npc_items(base, holder);
             rolled
                 .into_iter()
@@ -138,22 +163,38 @@ impl State {
                 .collect()
         } else {
             let Some(c) = self.world.container_info(base) else {
-                return;
+                return Vec::new();
             };
             let seed = hash(self.inventories.seed ^ holder.0 ^ salt);
             // A container is leveled like an actor: at its encounter
-            // zone's level, else the player's, kept once rolled (a
-            // restock levels it anew).
-            let level = if salt == 0 {
-                self.world.reference_level(holder)
-            } else {
-                self.world.relevel_reference(holder)
-            };
+            // zone's level, else the player's.
+            let level = self.world.look_level(holder);
             self.roll_items(&c.items, level, seed)
-        };
-        for (form, count) in items {
-            self.give_quietly(holder, form, count, 0);
         }
+    }
+
+    /// How many of `forms` `holder` has, without storing or deciding
+    /// anything: what a read of one whose contents were never moved in
+    /// finds (what it was given, and what its record puts in it).
+    pub(crate) fn peek_count(&mut self, holder: GlobalFormId, forms: &[GlobalFormId]) -> u64 {
+        let mut count: u64 = forms
+            .iter()
+            .map(|&f| u64::from(self.item_count(holder, f)))
+            .sum();
+        if holder == self.player || self.inventories.filled.contains(&holder) {
+            return count;
+        }
+        let Some((signature, Some(base))) = self.reference(holder).map(|r| (r.signature, r.base))
+        else {
+            return count;
+        };
+        self.attach_leveling();
+        for (form, n) in self.record_items(holder, signature, base, 0) {
+            if forms.contains(&form) {
+                count += u64::from(n);
+            }
+        }
+        count
     }
 
     /// Whether `holder`'s record contents were moved in.

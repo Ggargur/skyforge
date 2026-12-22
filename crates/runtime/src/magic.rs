@@ -1703,9 +1703,10 @@ impl State {
     /// `RemoveSpell`: true when the actor had it. Its effects on the
     /// actor end, and it leaves the actor's hands.
     pub fn remove_spell(&mut self, actor: GlobalFormId, spell: GlobalFormId) -> bool {
-        let had = self
-            .actor_state(actor)
-            .is_some_and(|a| a.spells.remove(&spell));
+        let had = self.has_spell(actor, spell) == Some(true)
+            && self
+                .actor_state(actor)
+                .is_some_and(|a| a.spells.remove(&spell));
         if had {
             self.dispel_where(actor, |e| e.source == spell && e.caster == Some(actor));
             if self.shouts.equipped.get(&actor) == Some(&spell) {
@@ -1722,7 +1723,7 @@ impl State {
 
     /// The spells `actor` has (its base's, its race's and those added).
     pub fn actor_spells(&mut self, actor: GlobalFormId) -> Vec<GlobalFormId> {
-        self.actor_state(actor)
+        self.peek_state(actor)
             .map(|a| a.spells.iter().copied().collect())
             .unwrap_or_default()
     }
@@ -1742,11 +1743,18 @@ impl State {
         // What its perks give: an actor has them from its record, where
         // nothing added them one by one.
         for spell in self.perk_abilities(actor) {
-            if self.actor_state(actor).is_some_and(|a| {
-                a.spells.len() < crate::actors::MAX_ENTRIES && a.spells.insert(spell)
-            }) {
+            if self.has_spell(actor, spell) == Some(false)
+                && self.actor_state(actor).is_some_and(|a| {
+                    a.spells.len() < crate::actors::MAX_ENTRIES && a.spells.insert(spell)
+                })
+            {
                 self.apply_ability(actor, spell);
             }
+        }
+        // Nothing to apply decided nothing: asked again at the level it
+        // is decided at, which may give it an ability.
+        if self.is_undecided(actor) {
+            self.magic.abilities.remove(&actor);
         }
     }
 
@@ -2508,6 +2516,10 @@ impl State {
         }
         for ((av, down), x) in peaks {
             *sums.entry(av).or_insert(0.0) += if down { -x } else { x };
+        }
+        // Nothing to add to or take from an actor nothing has touched.
+        if sums.is_empty() && !self.actors.values.contains_key(&actor) {
+            return;
         }
         let Some(values) = self.actor_values(actor) else {
             return;

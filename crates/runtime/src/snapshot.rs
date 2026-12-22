@@ -548,6 +548,9 @@ impl Runtime {
             // Read from the load order again.
             settings: _,
             traits: _,
+            // Caches of looks, never saved.
+            looked_states: _,
+            looked_values: _,
         } = actors;
         let crate::actor_values::CombatData {
             targets,
@@ -1002,6 +1005,10 @@ impl Runtime {
             })
             .collect();
         st.actors.states = states;
+        // What was looked at was the old game's.
+        st.actors.looked_states.clear();
+        st.actors.looked_values.clear();
+        st.actors.traits.clear();
         st.actors.values = snap
             .actor_values
             .iter()

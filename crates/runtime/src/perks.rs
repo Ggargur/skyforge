@@ -291,7 +291,7 @@ impl State {
 
     /// `HasPerk`: the base's perks or one added since.
     pub fn has_perk(&mut self, actor: GlobalFormId, perk: GlobalFormId) -> bool {
-        self.actor_state(actor)
+        self.peek_state(actor)
             .is_some_and(|a| a.perks.contains(&perk))
     }
 
@@ -332,6 +332,9 @@ impl State {
     /// `RemovePerk`: true when the actor had it. The ability it gave
     /// goes with it.
     pub fn remove_perk(&mut self, actor: GlobalFormId, perk: GlobalFormId) -> bool {
+        if !self.has_perk(actor, perk) {
+            return false;
+        }
         let had = match self.actor_state(actor) {
             Some(a) => {
                 let before = a.perks.len();
@@ -363,7 +366,7 @@ impl State {
 
     /// The actor's perks: its base's, then those added, in order.
     pub fn actor_perks(&mut self, actor: GlobalFormId) -> Vec<GlobalFormId> {
-        self.actor_state(actor)
+        self.peek_state(actor)
             .map(|a| a.perks.clone())
             .unwrap_or_default()
     }
