@@ -913,6 +913,9 @@ pub fn library() -> Vec<Script> {
             .func("", "SetValue", nat("None", &[f])),
         Script::new("Game")
             .func("", "GetPlayer", nat("Actor", &[]).global())
+            .func("", "EnableFastTravel", nat("None", &[b]).global())
+            .func("", "IsFastTravelEnabled", nat("Bool", &[]).global())
+            .func("", "FastTravel", nat("None", &[("akDestination", "ObjectReference")]).global())
             .func(
                 "",
                 "TeachWord",

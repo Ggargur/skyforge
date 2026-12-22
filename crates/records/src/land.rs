@@ -227,6 +227,8 @@ impl<'a> RecordView<'a> for Ltex<'a> {
 
 /// `WRLD` `DATA` flag "Small World" (UESP).
 pub const WRLD_SMALL_WORLD: u8 = 0x01;
+/// `WRLD` `DATA` flag "Can't Fast Travel" (xEdit).
+pub const WRLD_NO_FAST_TRAVEL: u8 = 0x02;
 /// `WRLD` `DATA` flag: the worldspace has no landscape.
 pub const WRLD_NO_LANDSCAPE: u8 = 0x10;
 /// `WRLD` `DATA` flag "No Grass" (UESP): the worldspace grows no grass.

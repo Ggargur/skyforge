@@ -1425,6 +1425,7 @@ fn map_markers_round_trip() {
     let mut save = SaveGame::default();
     save.runtime.markers = MarkerSnapshot {
         entries: vec![(iid(POTION), 1), (iid(SWORD), 3)],
+        travel_off: true,
     };
     save.runtime.markers.entries.sort_by_key(|e| e.0);
     let names = ["Items.esm"];
@@ -1440,7 +1441,10 @@ fn map_markers_round_trip() {
 
     let refused = |entries: Vec<(sky_loadorder::GlobalFormId, u8)>| {
         let mut bad = SaveGame::default();
-        bad.runtime.markers = MarkerSnapshot { entries };
+        bad.runtime.markers = MarkerSnapshot {
+            entries,
+            travel_off: false,
+        };
         let bytes = sky_save::write_with_plugins(&bad, &names);
         matches!(read(&bytes), Err(sky_save::Error::Corrupt(_)))
     };

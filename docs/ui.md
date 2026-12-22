@@ -69,8 +69,29 @@ record's position.
 Unverified: which distance setting does what, the discovery music per type,
 the notification's look, and what the game shows in the children that use map
 data but do not pass the test above (Blackreach, the Soul Cairn, Sovngarde,
-Apocrypha and others). Fast travel, the map menu
-and the local map are not done (#286).
+Apocrypha and others). The map menu and the local map are not done (#286).
+
+## Fast travel
+
+`Session::fast_travel(marker)`; the map menu that will call it is not done
+(`--fast-travel` in the meantime).
+
+- **Refused**, with the `sNoFastTravel...` settings' messages: indoors or in
+  a worldspace with "Can't Fast Travel", turned off by a script, in combat,
+  enemies near, health damage over time, an arrest, in the air,
+  over-encumbered, a marker not open to travel, a disabled one.
+- **Arrival:** where the marker's linked reference (an `XMarkerHeading` in
+  vanilla) stands, facing as it does. Then the way's hours pass
+  ([below](#time-passing-at-once)), `OnPlayerFastTravelEnd(hours)` goes to
+  the player's scripts and aliases, and the game autosaves.
+- **Scripts:** `Game.FastTravel` (returns at once; refused only for
+  over-encumbrance and an indoor destination),
+  `Game.EnableFastTravel` (saved) and `IsFastTravelEnabled`.
+
+Unverified: the hours (the flat distance at the player's walk speed times
+`fFastTravelSpeedMult`, at the `TimeScale`), the order of the refusals, and
+which of them stop a script's trip. Teammates do not come along yet, and
+active magic effects do not get the event (#336).
 
 ## Item menus
 
@@ -281,7 +302,7 @@ the Rested and Well Rested bonuses.
 
 ### Time passing at once
 
-`Session::pass_time` (also a jail sentence; fast travel will use it) moves
+`Session::pass_time` (also a jail sentence and fast travel) moves
 the game clock hour by hour: `GameHour` and the days, the weather, cell and
 vendor resets, and for each hour's seconds at the `TimeScale` the effects,
 shout recovery and regeneration (TODO(unverified): how the original treats

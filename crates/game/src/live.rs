@@ -863,6 +863,16 @@ impl LiveAi {
         }
     }
 
+    /// Whether any living actor is fighting the player, however far.
+    pub fn in_combat(&self, rt: &Runtime) -> bool {
+        let me = rt.player();
+        self.driver.ai.actors().iter().any(|a| {
+            !rt.is_dead(a.reference)
+                && !rt.is_disabled(a.reference)
+                && rt.combat_target(a.reference) == Some(me)
+        })
+    }
+
     /// Whether an enemy of the player is within `radius` of `feet`: an
     /// actor that runs and fights it or would attack it on sight. A summon
     /// is judged by its summoner: the player's own is none unless it fights

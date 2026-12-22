@@ -33,6 +33,11 @@ pub const RUIN: u32 = 0xC03;
 pub const ROCK: u32 = 0xC04;
 /// The marker of [`CITY_WORLD`] itself.
 pub const INNER: u32 = 0xC05;
+/// The heading marker [`CITY`] links to, where fast travel arrives.
+pub const HEADING: u32 = 0xC06;
+pub const HEADING_AT: [f32; 3] = [-50_300.0, 0.0, 40.0];
+/// The heading's rotation about z, radians.
+pub const HEADING_TURN: f32 = 1.0;
 pub const TOWN_AT: [f32; 3] = [10_000.0, 10_000.0, 0.0];
 pub const CAVE_AT: [f32; 3] = [30_000.0, 10_000.0, 0.0];
 pub const CITY_AT: [f32; 3] = [-50_000.0, 0.0, 0.0];
@@ -65,6 +70,23 @@ fn marker(
     }
     b.extend(sub(b"DATA", &placement(at)));
     record(b"REFR", flags, id, &b)
+}
+
+/// The record with a linked reference (`XLKR`, no keyword) added.
+fn linked_to(mut record: Vec<u8>, to: u32) -> Vec<u8> {
+    let link = [0u32.to_le_bytes(), to.to_le_bytes()].concat();
+    record.extend(sub(b"XLKR", &link));
+    // The header's data size follows the four-letter signature.
+    let size = (record.len() - 24) as u32;
+    record[4..8].copy_from_slice(&size.to_le_bytes());
+    record
+}
+
+fn heading() -> Vec<u8> {
+    let turn = [HEADING_AT, [0.0, 0.0, HEADING_TURN]].concat();
+    let turn: Vec<u8> = turn.iter().flat_map(|v| v.to_le_bytes()).collect();
+    let body = [sub(b"NAME", &0x34u32.to_le_bytes()), sub(b"DATA", &turn)].concat();
+    record(b"REFR", PERSISTENT, HEADING, &body)
 }
 
 fn placement(at: [f32; 3]) -> Vec<u8> {
@@ -134,7 +156,11 @@ pub fn marker_plugin() -> Vec<u8> {
     let skyrim = [
         marker(TOWN, PERSISTENT, TOWN_AT, 1, 2, Some(1000.0), "Townsville"),
         marker(CAVE, PERSISTENT, CAVE_AT, 0, 4, None, "Deep Cave"),
-        marker(CITY, PERSISTENT, CITY_AT, 3, 1, Some(2000.0), "Old City"),
+        linked_to(
+            marker(CITY, PERSISTENT, CITY_AT, 3, 1, Some(2000.0), "Old City"),
+            HEADING,
+        ),
+        heading(),
         marker(
             RUIN,
             PERSISTENT | INITIALLY_DISABLED,
