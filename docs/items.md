@@ -415,7 +415,7 @@ skipped).
 
 ## Not done
 
-- Barter follow-ups (#137): the Fence perk (`BypassVendorStolenCheck`;
+- Barter follow-ups (#278): the Fence perk (`BypassVendorStolenCheck`;
   its description asks the vendor to be invested in), the Investor perk
   (a quest and its dialogue), and a message when the player cannot afford
   an item (no game setting holds one; the trade just does not happen).

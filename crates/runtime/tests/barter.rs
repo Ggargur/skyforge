@@ -172,7 +172,10 @@ fn a_list_whose_chance_none_is_a_global_follows_the_global() {
     // The Master Trader perk's extra vendor gold: a leveled list of gold
     // whose chance none is the perk's global (percent).
     let mut rt = runtime();
-    let at = |rt: &mut Runtime, r: u32| rt.item_count(bid(r), bid(GOLD));
+    let at = |rt: &mut Runtime, r: u32| {
+        rt.fill_inventory(bid(r));
+        rt.item_count(bid(r), bid(GOLD))
+    };
     // 100: never.
     assert_eq!(at(&mut rt, BONUS_REF_A), 0);
     // 0: always (the perk sets it).
