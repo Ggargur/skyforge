@@ -658,6 +658,10 @@ pub const IMPLEMENTED: &[(&str, &str)] = &[
     ("ObjectReference", "Disable"),
     ("ObjectReference", "DisableNoWait"),
     ("ObjectReference", "IsDisabled"),
+    ("ObjectReference", "AddToMap"),
+    ("ObjectReference", "EnableFastTravel"),
+    ("ObjectReference", "IsMapMarkerVisible"),
+    ("ObjectReference", "CanFastTravelToMarker"),
     ("ObjectReference", "GetPositionX"),
     ("ObjectReference", "GetPositionY"),
     ("ObjectReference", "GetPositionZ"),
@@ -957,7 +961,8 @@ fn function(class: &str, name: &str) -> Option<Native> {
         ("Utility", "RandomFloat") => random_float,
         _ => {
             return crate::anim_events::function(class, name)
-                .or_else(|| crate::natives_world::function(class, name));
+                .or_else(|| crate::natives_world::function(class, name))
+                .or_else(|| crate::markers::native(class, name));
         }
     })
 }

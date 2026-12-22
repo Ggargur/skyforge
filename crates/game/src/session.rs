@@ -37,6 +37,7 @@ mod furniture;
 mod input;
 mod items;
 mod jail;
+mod markers;
 mod saving;
 mod scene_host;
 mod screen_blood;
@@ -492,6 +493,9 @@ pub struct Session<A: AudioOut> {
 
     // Names, sky and weather.
     names: Option<Names>,
+    /// The map markers' settings, and `sDiscoveredText` (with the names).
+    marker_rules: crate::map_markers::MarkerRules,
+    discovered_text: Option<String>,
     pending_names: Option<Receiver<(Names, Vec<String>)>>,
     /// The crosshair's activate prompt.
     prompt: Option<String>,
@@ -774,6 +778,7 @@ impl<A: AudioOut> Session<A> {
         }
         eprintln!("player: {:?}; F1 toggles flying", physics.movement);
         let controlmap = Arc::new(ControlMap::load(&vfs));
+        let marker_rules = crate::map_markers::MarkerRules::load(&world);
         let mut turn = PlayerTurn::default();
         turn.set_power_delay(config.controls.power_attack_delay);
         let scripted = config.scripts.is_some();
@@ -850,6 +855,8 @@ impl<A: AudioOut> Session<A> {
             screen_blood: Default::default(),
             player_body: PlayerBodyView::default(),
             names: None,
+            marker_rules,
+            discovered_text: None,
             pending_names: None,
             prompt: None,
             prompt_view: None,
@@ -1077,6 +1084,9 @@ impl<A: AudioOut> Session<A> {
         self.update_lod(scene);
         self.update_scripts(dt, paused, scene);
         self.update_ui_messages();
+        if !paused {
+            self.discover_markers();
+        }
         self.update_items();
         self.update_progression();
         self.update_lockpicking(dt, scene);

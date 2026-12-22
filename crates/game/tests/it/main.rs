@@ -47,6 +47,7 @@ mod lod_real;
 mod magic;
 mod magic_menu;
 mod magic_menu_real;
+mod map_markers;
 mod mare_real;
 mod materials_real;
 mod models_real;

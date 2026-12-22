@@ -16,7 +16,7 @@ use crate::error::{Error, Result};
 use crate::index::{IdMap, Loc, World};
 
 /// Record header flag: the record is deleted.
-const FLAG_DELETED: u32 = 0x0000_0020;
+pub(crate) const FLAG_DELETED: u32 = 0x0000_0020;
 /// Record header flag: the reference starts disabled.
 const FLAG_INITIALLY_DISABLED: u32 = 0x0000_0800;
 /// Record header flag: persistent reference.

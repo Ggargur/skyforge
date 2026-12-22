@@ -13,7 +13,7 @@ const PLUGINS: [&str; 1] = ["Test.esm"];
 
 /// The optional sections as they were listed, in order, before the table
 /// existed, with the versions they were written at.
-const EXPECTED: [([u8; 4], u32); 25] = [
+const EXPECTED: [([u8; 4], u32); 26] = [
     (*b"AVAL", 2),
     (*b"DLOG", 1),
     (*b"SKY_", 1),
@@ -39,6 +39,7 @@ const EXPECTED: [([u8; 4], u32); 25] = [
     (*b"OWNR", 1),
     (*b"FLYR", 1),
     (*b"FAVS", 1),
+    (*b"MARK", 1),
 ];
 
 fn f(n: u32) -> GlobalFormId {
@@ -381,6 +382,10 @@ fn full_save() -> SaveGame {
             },
         ],
     };
+    // `MARK`
+    rt.markers = sky_runtime::markers::MarkerSnapshot {
+        entries: vec![(f(37), 3), (f(38), 1)],
+    };
     // `BOOK`
     rt.books = sky_runtime::books::BooksSnapshot {
         read: vec![f(33), f(34)],
@@ -510,8 +515,8 @@ fn the_full_save_reads_back_whole() {
 /// `AIPR` version 2 appended the entry side (3 bytes in this save),
 /// `CRIM` the days served and the sentence's gear (16 bytes, appended
 /// without a version bump), `FLYR` the flights (51), `FAVS` the
-/// favourites (17).
-const GOLDEN: (usize, u64, usize, u64) = (76, 0x8df3_55d0_7578_60a8, 1253, 0xf144_872b_db2f_f6a3);
+/// favourites (17), `MARK` the map markers (17).
+const GOLDEN: (usize, u64, usize, u64) = (76, 0x8df3_55d0_7578_60a8, 1270, 0x3984_55b9_8b09_6b33);
 
 // --------------------------------------------------- the table itself
 

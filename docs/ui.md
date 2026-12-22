@@ -19,7 +19,8 @@ and mods' `UI.Invoke` calls.
 
 **HUD**
 
-- Compass heading, from the camera yaw.
+- Compass heading, from the camera yaw, and the [map markers](#map-markers)
+  near the player.
 - Health, magicka and stamina meters, from the runtime's actor values.
 - Crosshair and activate prompt.
 - `Debug.Notification` lines, and "Iron Sword added" when the player gets
@@ -36,6 +37,36 @@ and mods' `UI.Invoke` calls.
 - `Debug.MessageBox`, with further boxes queued.
 - Answer with the mouse, or with keys: Enter or Space click the focused
   button, Escape the last one, Tab and the arrows move focus.
+
+## Map markers
+
+A marker is a persistent `REFR` with `XMRK`: its flags (`FNAM`: on the map,
+open to fast travel), type (`TNAM`), name (`FULL`) and radius (`XRDS`). A
+worldspace shows its own and its parent's where it shares the parent's
+coordinates (the walled cities): `WRLD` `PNAM` has "Use Map Data", `DATA`
+"Small World", and the world map offset `ONAM` is scale 1 with no offsets.
+They are read once per worldspace, on the thread that loads its first cell.
+Deleted references are not listed, and a marker a script moved stays at its
+record's position.
+
+- **Discovery:** within the radius (`iMapMarkerRevealDistance` without
+  one), the marker is put on the map and opened to travel, "Riverwood
+  discovered" is shown, a discovery music type plays and the statistic
+  "Locations Discovered" goes up. No experience is given (character
+  experience comes from skills alone).
+- **Compass:** a discovered marker shows its icon within
+  `fHUDCompassLocationMaxDist` (20,000); another its outline within
+  `iMapMarkerVisibleDistance` (12,500), fading from
+  `iMapMarkerFadeStartDistance` (10,000).
+- **Scripts and conditions:** `AddToMap`, `EnableFastTravel`,
+  `IsMapMarkerVisible`, `CanFastTravelToMarker`, `GetMapMarkerVisible`.
+- **Saves:** changed flags are in the `MARK` section.
+
+Unverified: which distance setting does what, the discovery music per type,
+the notification's look, and what the game shows in the children that use map
+data but do not pass the test above (Blackreach, the Soul Cairn, Sovngarde,
+Apocrypha and others). Fast travel, the map menu
+and the local map are not done (#286).
 
 ## Item menus
 
@@ -656,7 +687,7 @@ script-guard commit, from a fork ([Modded menus](#modded-menus)).
 ## Not done
 
 - The other menus: the journal (#284), the map
-  (#286), sleeping and waiting (#287), the main menu, loading screens and the
+  menu and fast travel (#286), sleeping and waiting (#287), the main menu, loading screens and the
   character menu (#288).
 - In the crafting menu: the 3D item preview (`ShowItem3D`,
   `StartMouseRotation`), the smithing and constructible confirmations.

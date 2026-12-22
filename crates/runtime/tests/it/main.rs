@@ -27,6 +27,7 @@ mod location_merge;
 mod magic;
 mod magic_real;
 mod many_plugins;
+mod markers;
 mod natives_state;
 mod ownership;
 mod perks;

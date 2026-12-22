@@ -132,8 +132,7 @@ them is not said), by the number of `INFO`s of the masters that use them: `GetTr
 48 (no trespass warnings are modelled), `GetShouldAttack` 44, `GetInContainer` 39,
 `SpellHasKeyword` 37, `GetIsGhost` 33, `HasAssociationType` 31, `IsInFavorState` 26,
 `GetFriendHit` 24, `GetGroupMemberCount` 24, `GetIsFlying` 24, `IsScenePlaying` 23,
-`IsSmallBump` 22, `IsMoving` 18, `GetFactionRelation` 17, `GetMapMarkerVisible` 13 (no map
-markers are modelled), `GetQuestVariable` 12 and about twenty more with a handful each.
+`IsSmallBump` 22, `IsMoving` 18, `GetFactionRelation` 17, `GetQuestVariable` 12 and about twenty more with a handful each.
 
 ## Ambient lines
 
