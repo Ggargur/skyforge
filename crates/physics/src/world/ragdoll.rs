@@ -560,6 +560,7 @@ impl CollisionWorld {
     /// game units), moving at `velocity`. Replaces one it had.
     pub fn add_head(&mut self, key: u64, at: Mat4, velocity: Vec3) -> bool {
         let model = ModelCollision {
+            cart: None,
             parts: vec![Part {
                 layer: 8,
                 motion: Motion::Dynamic,
@@ -815,6 +816,7 @@ pub fn capsule_chain(bones: &[(u32, Mat4, Option<usize>)]) -> ModelCollision {
         parts,
         joints,
         skinned: false,
+        cart: None,
     }
 }
 

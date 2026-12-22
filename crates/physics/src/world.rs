@@ -102,8 +102,10 @@ use rapier3d::prelude::{
     SpringCoefficients,
 };
 
+mod cart;
 mod ragdoll;
 mod saved;
+pub use cart::{CartRig, CartWheel};
 pub use ragdoll::{
     BoneAt, HEAD_NODE, PlacedBone, RagdollBone, capsule_chain, capsule_of_bound, head_key,
     placed_pose,

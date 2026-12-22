@@ -181,6 +181,8 @@ pub struct ModelCollision {
     pub joints: Vec<Joint>,
     /// The model has skinned geometry (whose bones its bodies may move).
     pub skinned: bool,
+    /// The model's parts as a cart's, when it is one.
+    pub cart: Option<crate::world::CartRig>,
 }
 
 /// Deepest shape nesting followed (vanilla stays under 5).
@@ -211,7 +213,7 @@ fn quat(q: [f32; 4]) -> Quat {
 }
 
 /// A node's root-space transform as an affine map into Havok units.
-fn node_affine(t: &sky_nif::Transform) -> Affine3A {
+pub(crate) fn node_affine(t: &sky_nif::Transform) -> Affine3A {
     let r = Mat3::from_cols_array_2d(&t.rotation).transpose();
     Affine3A::from_mat3_translation(r * t.scale, Vec3::from(t.translation) / HAVOK_SCALE)
 }
@@ -364,6 +366,7 @@ pub fn model_collision(nif: &Nif) -> ModelCollision {
         .flatten()
         .collect();
     ModelCollision {
+        cart: crate::world::CartRig::read(nif, &parts),
         parts,
         joints,
         skinned,

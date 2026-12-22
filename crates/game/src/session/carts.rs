@@ -1,0 +1,151 @@
+//! The carts the scripts tied to horses (`sky_runtime::tether`), moved each
+//! frame: the trail follows the horse, the wheels find the ground and the
+//! collision goes along, pushing the player out of its way.
+//!
+//! A cart moves while its collision is loaded. A dead or disabled horse
+//! leaves it standing; a disabled cart is left alone (the opening's carts
+//! have their horses as enable parents, so they go with them); a cart whose cell
+//! unloaded is where it was, and takes its horse again when it loads. A
+//! save holds the tie and the trail, and the cart's placement.
+
+use std::collections::HashMap;
+
+use glam::{Mat4, Quat, Vec2, Vec3};
+use sky_loadorder::GlobalFormId;
+use sky_runtime::tether::{CartGeometry, Trail};
+
+use super::Session;
+use crate::audio::AudioOut;
+use crate::travel::SpaceKey;
+
+/// How far above the higher of horse and cart the ground is looked for.
+const ABOVE: f32 = 150.0;
+/// How far below that.
+const REACH: f32 = 1024.0;
+/// The most the player is moved out of a cart's way in a frame: pushed,
+/// never thrown.
+const MOST_PUSH: f32 = 12.0;
+
+impl<A: AudioOut> Session<A> {
+    /// Where the tied cart `cart` was put this frame (model to world).
+    pub fn cart_pose(&self, cart: GlobalFormId) -> Option<Mat4> {
+        self.carts.get(&cart).copied()
+    }
+
+    /// The ground a tied cart's wheel at `from` would rest on (carts and
+    /// whatever else moves left out).
+    pub fn cart_ground(&self, from: Vec3) -> Option<f32> {
+        self.rig.world.still_ground_below(from, REACH)
+    }
+
+    /// Moves every tied cart after its horse.
+    pub(super) fn update_carts(&mut self, dt: f32) {
+        self.carts.clear();
+        let Some(sc) = self.scripts.as_mut() else {
+            return;
+        };
+        let Some(rt) = sc.host.runtime_mut() else {
+            return;
+        };
+        let tethers = rt.tethers();
+        for (cart, tether) in tethers {
+            let Some(rig) = self.rig.world.cart_rig(cart.0) else {
+                continue;
+            };
+            let Some(sc) = self.scripts.as_mut() else {
+                return;
+            };
+            let Some(rt) = sc.host.runtime_mut() else {
+                return;
+            };
+            let (Some(at), Some(horse)) = (rt.placement(cart), rt.placement(tether.horse)) else {
+                continue;
+            };
+            if rt.is_disabled(cart) {
+                continue;
+            }
+            let g = CartGeometry {
+                pole: rig.pole(),
+                wheelbase: rig.wheelbase(),
+                front_radius: rig.front[0].radius,
+                back_radius: rig.back[0].radius,
+            };
+            let pulls = !rt.is_disabled(tether.horse) && !rt.is_dead(tether.horse);
+            let to = [horse.position[0], horse.position[1]];
+            let trail = match tether.trail {
+                Some(mut t) => {
+                    if pulls && !tether.held {
+                        t.advance(to, horse.angle[2], &g);
+                    }
+                    t
+                }
+                None if pulls => {
+                    let yaw = Quat::from_rotation_z(-at.angle[2]);
+                    let axle = |y: f32| {
+                        let p = Vec3::from(at.position) + yaw * Vec3::new(0.0, y, 0.0);
+                        [p.x, p.y]
+                    };
+                    let back = axle(rig.bar.y - rig.wheelbase());
+                    Trail::take_hold(to, horse.angle[2], axle(rig.bar.y), back, &g)
+                }
+                None => continue,
+            };
+            rt.set_trail(cart, trail);
+            let drawn = trail.drawn(&g);
+            let (front, back) = (Vec2::from(drawn.front), Vec2::from(drawn.back));
+            let top = at.position[2].max(horse.position[2]) + ABOVE;
+            let ground = rig
+                .wheel_points(front, back)
+                .map(|p| self.rig.world.still_ground_below(p.extend(top), REACH));
+            // Without the ground under every wheel it stays where it is.
+            let [Some(a), Some(b), Some(c), Some(d)] = ground else {
+                continue;
+            };
+            let (position, rotation) = rig.placement(front, back, [a, b, c, d]);
+            let pole = Vec2::from(drawn.hitch) - front;
+            let body = front - back;
+            let steer = body.perp_dot(pole).atan2(body.dot(pole));
+            // `perp_dot` turns anticlockwise; a heading turns clockwise.
+            if !self
+                .rig
+                .world
+                .drive_cart(cart.0, position, rotation, -steer, drawn.spin)
+            {
+                continue;
+            }
+            let pose = Mat4::from_rotation_translation(rotation, position);
+            self.carts.insert(cart, pose);
+            self.keep_cart_with_its_cell(cart, position);
+            let me = self.rig.player().config();
+            let push =
+                self.rig
+                    .world
+                    .overlap(cart.0, self.rig.player().feet(), me.radius, me.height);
+            if push.length_squared() > 0.0 && dt > 0.0 {
+                self.rig.shove(push.clamp_length_max(MOST_PUSH));
+            }
+        }
+    }
+
+    /// A cart that drove into another exterior cell goes with that cell.
+    fn keep_cart_with_its_cell(&mut self, cart: GlobalFormId, at: Vec3) {
+        let SpaceKey::Exterior(ws) = self.travel.current() else {
+            return;
+        };
+        let grid = |v: f32| (v / crate::stream::CELL_SIZE).floor() as i32;
+        let g = (grid(at.x), grid(at.y));
+        let Some(sc) = self.scripts.as_mut() else {
+            return;
+        };
+        if sc.host.carry(cart, super::CellKey::Grid(g))
+            && let Some(cell) = self.world.exterior_id(ws, g.0, g.1)
+            && let Some(rt) = sc.host.runtime_mut()
+            && let Some(p) = rt.placement(cart)
+        {
+            rt.set_reference_location(cart, p.position, p.angle, cell);
+        }
+    }
+}
+
+/// The poses of the carts moved this frame.
+pub(super) type CartPoses = HashMap<GlobalFormId, Mat4>;

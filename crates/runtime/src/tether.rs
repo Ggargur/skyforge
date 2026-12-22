@@ -1,9 +1,6 @@
 //! Carts tied to their horses (`ObjectReference.TetherToHorse` and
 //! `SetMotionType`) and how a cart trails behind.
 //!
-//! Nothing moves the carts yet: the host has to read each tie, give the
-//! trail the lengths of its mesh and place the cart.
-//!
 //! The port's cart is kinematic: the horse pulls it and nothing pushes
 //! back. The tip of the pole goes where the horse is, the front axle (on
 //! the pole) trails the path of the tip and the back axle trails the front
