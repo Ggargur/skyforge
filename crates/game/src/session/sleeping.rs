@@ -188,15 +188,18 @@ impl<A: AudioOut> Session<A> {
 
     /// One hour of rest; whether it was broken off by an enemy or harm.
     fn rest_hour(&mut self, sleeping: bool) -> bool {
-        let health = |s: &mut Self| {
+        // Damage taken, not the current value: a fortify effect that
+        // ends lowers both it and the maximum.
+        let damage = |s: &mut Self| {
             s.runtime_in_play().and_then(|rt| {
                 let me = rt.player();
-                rt.actor_value(me, "Health")
+                Some(rt.actor_value_max(me, "Health")? - rt.actor_value(me, "Health")?)
             })
         };
-        let before = health(self);
+        let before = damage(self);
         self.pass_hour(1.0);
-        let hurt = before.zip(health(self)).is_some_and(|(a, b)| b < a);
+        // The margin is for the rounding of the difference.
+        let hurt = before.zip(damage(self)).is_some_and(|(a, b)| b > a + 0.01);
         let dangers = self.dangers();
         let woken = hurt || dangers.taking_damage || dangers.enemies_near;
         if woken {

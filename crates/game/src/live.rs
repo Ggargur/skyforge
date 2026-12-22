@@ -635,6 +635,21 @@ pub fn ways_toward(world: &World<'_>, space: SpaceKey, graph: &mut SpaceGraph) -
     d.into_iter().map(|(s, _)| s).collect()
 }
 
+/// How near the player (flat) an actor is not put when time passes.
+const PLAYER_CLEARANCE: f32 = 48.0;
+
+/// `at`, or a point of the spiral around it where the player is not
+/// (`player` is the camera's position, above the feet).
+fn clear_of_player(at: Vec3, player: Vec3, step: f32) -> Vec3 {
+    (0..8)
+        .map(|k| spread_point(at, k, step))
+        .find(|p| {
+            (p.z - player.z).abs() > 256.0
+                || p.truncate().distance(player.truncate()) >= PLAYER_CLEARANCE
+        })
+        .unwrap_or(at)
+}
+
 /// The `k`th point of a spiral around `at` (`k = 0` is `at`).
 fn spread_point(at: Vec3, k: usize, step: f32) -> Vec3 {
     if k == 0 {
@@ -860,8 +875,12 @@ impl LiveAi {
             let Some(rt) = h.runtime() else {
                 break;
             };
-            // Those a scene directs stay with it.
-            if still(rt, id) || self.driver.ai.scene_package(id).is_some() {
+            // Those a scene directs stay with it, and those in a fight
+            // where it is.
+            if still(rt, id)
+                || rt.combat_target(id).is_some()
+                || self.driver.ai.scene_package(id).is_some()
+            {
                 continue;
             }
             let Some((package, Some(place))) = self
@@ -896,13 +915,18 @@ impl LiveAi {
                     .is_some_and(|c| self.active.contains_key(&c));
             if stays_in_view || (running.is_some() && space == Some(place.space) && self.interior())
             {
+                let to = if space == self.here {
+                    clear_of_player(place.at, self.player, self.cfg.spread)
+                } else {
+                    place.at
+                };
                 if let Some(rt) = h.runtime_mut() {
-                    put(world, rt, id, place.space, place.at, yaw, place.cell);
+                    put(world, rt, id, place.space, to, yaw, place.cell);
                 }
-                self.driver.ai.teleport(id, place.at);
+                self.driver.ai.teleport(id, to);
                 self.written.remove(&id);
                 if let Some(w) = self.away.get_mut(&id) {
-                    w.at = place.at;
+                    w.at = to;
                 }
                 continue;
             }

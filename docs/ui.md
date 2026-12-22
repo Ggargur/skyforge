@@ -78,16 +78,17 @@ logged.
 ## Pausing
 
 `UiLayer::pauses_game` is the one place that says which menus stop the world;
-`Session::step` asks it. The set is CommonLibSSE's `kPausesGame` menu flag, as
-noted in its headers (`include/RE/I/InventoryMenu.h` and the like):
+`Session::step` asks it.
+
+TODO(unverified): the set was first taken from notes that `docs/clean-room.md`
+does not allow; each menu needs confirming by play in the game.
 
 | Stops the world | Goes on |
 |---|---|
 | inventory, container (also pickpocketing), barter, magic, favourites, book, lockpicking, message box, tween, skills, level up, training, sleep and wait | HUD, dialogue, crafting |
 
-The journal and map menus carry the flag too and are to be added when they
-exist. The loading screen carries it as well; there is
-none here yet.
+The journal and map menus are to be added when they exist, and the loading
+screen; there is none here yet.
 
 Stopped under such a menu: the player's movement and physics, actors' AI,
 combat, projectiles, magic effects and regeneration, animation, footsteps,

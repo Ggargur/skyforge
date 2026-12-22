@@ -7,10 +7,14 @@ use crate::common;
 
 use std::time::{Duration, Instant};
 
-use common::{DT, boot, boot_from};
+use common::{DT, boot, boot_from, boot_in};
 use sky_game::controls::ControlSettings;
 use sky_game::session::Input;
 use sky_game::session::Pointer;
+use sky_loadorder::GlobalFormId;
+use sky_runtime::magic::Cast;
+use sky_world::magic_fixture as mx;
+use sky_world::testutil::{self as fx, doors_plugin, world_of};
 use winit::keyboard::KeyCode;
 
 fn key(code: KeyCode) -> Input {
@@ -350,4 +354,39 @@ fn time_passes_is_saved_and_is_refused_in_the_air() {
     r.step(&key(KeyCode::F1));
     r.session.rest(false, 3).expect("may wait");
     assert!((r.session.game_days() - at - 3.0 / 24.0).abs() < 1e-2);
+}
+
+/// A fortify effect that ends during a rest lowers health and its maximum
+/// together: no harm was done, and all the hours pass.
+#[test]
+fn a_fortify_effect_ending_does_not_break_off_a_rest() {
+    let world = world_of(vec![
+        ("Doors.esm", doors_plugin()),
+        ("Magic.esp", mx::magic_plugin(None)),
+    ])
+    .expect("fixture");
+    let mut r = boot_in(world, GlobalFormId::new(0, fx::INN), 0, |_| {});
+    r.until("the scripts to start", 60, |s, _| s.runtime().is_some());
+    r.step(&Input::default());
+    r.step(&key(KeyCode::F1));
+    let rt = r.session.runtime_mut().expect("runtime");
+    let me = rt.player();
+    let full = rt.actor_value_max(me, "Health").expect("health");
+    let item = rt
+        .magic_item(GlobalFormId::new(1, mx::FORTIFY))
+        .expect("the spell");
+    rt.apply_magic(Cast {
+        item: &item,
+        target: me,
+        caster: Some(me),
+        seconds: None,
+        splash: false,
+    });
+    assert_eq!(rt.actor_value_max(me, "Health"), Some(full + 50.0));
+    let before = r.session.game_days();
+    r.session.rest(false, 24).expect("may wait");
+    let hours = (r.session.game_days() - before) * 24.0;
+    assert!((hours - 24.0).abs() < 0.2, "{hours} hours");
+    let rt = r.session.runtime().expect("runtime");
+    assert_eq!(rt.actor_value_max(me, "Health"), Some(full));
 }

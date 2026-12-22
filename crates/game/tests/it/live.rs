@@ -674,6 +674,38 @@ fn time_passing_at_once_puts_her_where_her_package_has_her() {
     assert!(g.shown());
 }
 
+/// Hours passing at once put nobody where the player stands, and leave
+/// those in a fight where they are.
+#[test]
+fn time_passing_at_once_spares_the_players_spot_and_fights() {
+    let mut g = Game::new(10.0);
+    g.until(|g| g.running());
+    // The player stands at her bar; she is far across the inn.
+    g.player = BAR;
+    g.frame();
+    let far = BAR + Vec3::new(2000.0, 0.0, 0.0);
+    g.ai.driver.ai.teleport(gid(ACTOR), far);
+    let skip = |g: &mut Game| {
+        g.ai.skip_time(
+            &g.world,
+            Some(&mut g.host),
+            &GameTime::from_days_since_start(11.0 / 24.0),
+        )
+    };
+    let fight = |g: &mut Game, on: bool| {
+        let rt = g.host.runtime_mut().expect("runtime");
+        let player = rt.player();
+        rt.set_combat_target(gid(ACTOR), on.then_some(player));
+    };
+    fight(&mut g, true);
+    assert_eq!(skip(&mut g), 0, "in a fight");
+    fight(&mut g, false);
+    assert_eq!(skip(&mut g), 1);
+    let at = g.position().expect("placed");
+    assert!(at.distance(BAR) >= 48.0, "{at}");
+    assert!(at.distance(BAR) < 256.0, "{at}");
+}
+
 /// A script moves a running actor into another space: she goes there
 /// (the runtime's cell is the target's), and stays while her package
 /// holds.
