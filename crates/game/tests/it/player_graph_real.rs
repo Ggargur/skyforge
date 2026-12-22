@@ -1070,7 +1070,9 @@ fn an_attack_on_the_move_still_hits_and_ends() {
                 let raised = go(&mut g, &mut f, speed, 3.0);
                 for e in ["HitFrame", "attackStop"] {
                     if !raised.iter().any(|r| r.eq_ignore_ascii_case(e)) {
-                        wrong.push(format!("{view} {right} {power} {speed}: no {e}: {raised:?}"));
+                        wrong.push(format!(
+                            "{view} {right} {power} {speed}: no {e}: {raised:?}"
+                        ));
                     }
                 }
             }
