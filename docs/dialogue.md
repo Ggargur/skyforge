@@ -166,17 +166,28 @@ line of any kind, and the randomness inside each interval.
 
 The detection lines follow a mood the game works out for each actor
 ([`Combat::mood`](../crates/game/src/combat.rs), [`detection::mood`](../crates/game/src/combat/detection.rs)):
-*alert* is an enemy of the player that has not detected it yet but whose stealth meter is past a half
-(`ALERT_METER`); *lost* is an actor that fights the player, does not sense it and has been losing
+*alert* is an actor that would fight the player on sight (factions and aggression), has not
+detected it yet and whose stealth meter is past a half (`ALERT_METER`); *lost* is an actor that fights the player, does not sense it and has been losing
 it because the player sneaked away (the fight ends after `LOSE_SIGHT_TIME`, and the actor says
 `LOTN`); everything else is calm or in combat as before. A change into combat says `NOTC` when the
 voice has no `ALTC` or `LOTC` response, and an actor says the lines of changes between calm and alert at most once
 every 10 s (the meter flickers at the edge). The masters' responses for these subtypes are
-conditioned on the voice type and a random percent, so the same actor does not always speak.
+conditioned on the voice type and a random percent, so the same actor does not always speak (the
+responses the Whiterun guards' voice gets for these subtypes are blank: they keep silent; many
+bandits' voices have lines).
 Nothing here is saved: a load starts the states over. Not verified (`TODO(unverified)`): that
 the original's alert and lost states are these, the half-meter threshold and the dwell of the
 flicker guard. Not done: `ALKL` (ally killed), `AVTH`, `YIEL` and `ACYI` (yielding): their
 responses in the masters are mostly empty and the AI has no yielding.
+
+In the viewer, a bandit of Embershard Mine hears the sneaking player and says so ("Is someone
+there?", the HUD subtitle):
+
+```sh
+skyforge-viewer --data "$SKYRIM_DATA" --cell EmbershardMine01 --difficulty novice \
+  --meet-ref b6fec --meet-distance 500 --act 150:sneak --act 200:meet \
+  --screenshot alert.png --screenshot-at 300 --max-frames 320
+```
 
 ### Barks of events
 

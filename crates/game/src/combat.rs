@@ -1587,7 +1587,11 @@ impl Combat {
             meter: detection::meter(&self.config.detection, f.level),
         };
         detection::mood(&stance, || {
-            rt.actor_reaction(id, player) == REACTION_ENEMY
+            let aggression = rt.actor_value(id, "aggression").unwrap_or(0.0);
+            aggression >= 1.0
+                && attacks_on_sight(aggression, rt.actor_reaction(id, player))
+                && !rt.magic_flags(id).calmed
+                && !rt.is_bleeding_out(id)
         })
     }
 

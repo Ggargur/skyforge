@@ -346,16 +346,19 @@ pub struct Stance {
     pub meter: f32,
 }
 
-/// The mood of an actor that stands as `s`; `enemy` says whether it would
-/// fight the player on sight (its factions), asked only when it matters.
+/// The mood of an actor that stands as `s`; `would_fight` says whether it
+/// would fight the player on sight (its factions and aggression, and
+/// nothing holding it back), asked only when it matters.
 ///
 /// - fighting the player and sensing it: combat; not sensing it since the
 ///   player sneaked away: lost;
 /// - fighting someone else: calm (as far as the player goes);
-/// - an enemy of the player that has not detected it yet but whose meter
-///   is past [`ALERT_METER`]: alert (once it has detected it, it fights in
-///   a moment); anything else: calm.
-pub fn mood(s: &Stance, enemy: impl FnOnce() -> bool) -> Mood {
+/// - one that would fight the player and has detected it, before it has
+///   taken it as its target (a moment): combat already, so that no line of
+///   giving up or of mere noticing comes in between;
+/// - one that would fight it, has not detected it and whose meter is past
+///   [`ALERT_METER`]: alert; anything else: calm.
+pub fn mood(s: &Stance, would_fight: impl FnOnce() -> bool) -> Mood {
     if s.fights_player {
         return if !s.detects && s.unseen {
             Mood::Lost
@@ -363,14 +366,10 @@ pub fn mood(s: &Stance, enemy: impl FnOnce() -> bool) -> Mood {
             Mood::Combat
         };
     }
-    if s.fights_other {
+    if s.fights_other || !(s.detects || s.meter >= ALERT_METER) || !would_fight() {
         return Mood::Calm;
     }
-    if !s.detects && s.meter >= ALERT_METER && enemy() {
-        Mood::Alert
-    } else {
-        Mood::Calm
-    }
+    if s.detects { Mood::Combat } else { Mood::Alert }
 }
 
 /// The stealth meter of a detection level: 0 hidden, 1 detected.
@@ -417,13 +416,15 @@ mod tests {
             ..half
         };
         assert_eq!(mood(&busy, enemy), Mood::Calm);
-        // Once detected it is about to fight, not alert.
+        // Once detected it is about to fight: no line of calming down
+        // comes between the notice and the fight.
         let seen = Stance {
             detects: true,
             meter: 1.0,
             ..stance()
         };
-        assert_eq!(mood(&seen, enemy), Mood::Calm);
+        assert_eq!(mood(&seen, enemy), Mood::Combat);
+        assert_eq!(mood(&seen, || false), Mood::Calm);
     }
 
     #[test]

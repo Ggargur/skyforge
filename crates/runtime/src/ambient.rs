@@ -26,9 +26,9 @@
 //! | lost to combat | `LOTC` | it senses the player again |
 //! | lost to normal | `LOTN` | it gives up |
 //!
-//! The detection states are the host's ([`Mood`]): `Alert` is an enemy
-//! of the player (by factions) that has noticed it (the stealth meter
-//! rose, or detected it) and does not fight yet; `Lost` is an actor that
+//! The detection states are the host's ([`Mood`]): `Alert` is one that
+//! would fight the player on sight, whose stealth meter rose and that has
+//! not detected it yet; `Lost` is an actor that
 //! fights the player and does not sense it (the player sneaked away).
 //! TODO(unverified): the original's alert and lost states are not
 //! documented; these follow the stealth meter and the combat target. A
@@ -56,9 +56,9 @@ use std::collections::{BTreeMap, BTreeSet};
 use sky_loadorder::GlobalFormId;
 use sky_records::dialogue::{
     SUBTYPE_ALERT_IDLE, SUBTYPE_ALERT_TO_COMBAT, SUBTYPE_ALERT_TO_NORMAL, SUBTYPE_ATTACK,
-    SUBTYPE_BACK_TO_NORMAL, SUBTYPE_COMBAT_TO_LOST, SUBTYPE_HELLO, SUBTYPE_IDLE,
-    SUBTYPE_LOST_IDLE, SUBTYPE_LOST_TO_COMBAT, SUBTYPE_LOST_TO_NORMAL, SUBTYPE_NORMAL_TO_ALERT,
-    SUBTYPE_TAUNT, SUBTYPE_TO_COMBAT,
+    SUBTYPE_BACK_TO_NORMAL, SUBTYPE_COMBAT_TO_LOST, SUBTYPE_HELLO, SUBTYPE_IDLE, SUBTYPE_LOST_IDLE,
+    SUBTYPE_LOST_TO_COMBAT, SUBTYPE_LOST_TO_NORMAL, SUBTYPE_NORMAL_TO_ALERT, SUBTYPE_TAUNT,
+    SUBTYPE_TO_COMBAT,
 };
 
 use crate::dialogue::SayFor;
@@ -80,8 +80,8 @@ pub const MAX_LINES: usize = 3;
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Mood {
     Calm,
-    /// An enemy of the player that has noticed it (or the stealth meter
-    /// is rising) and does not fight yet.
+    /// One that would fight the player, is noticing it (the stealth meter
+    /// is rising) and has not detected it yet.
     Alert,
     /// Fighting the player, and sensing it.
     Combat,
@@ -259,8 +259,8 @@ fn tick(
         let line = change_line(from, n.mood);
         // The meter flickers at the edge of noticing: one line of coming
         // or going between calm and alert in a while.
-        let flicker = matches!(from, Mood::Calm | Mood::Alert)
-            && matches!(n.mood, Mood::Calm | Mood::Alert);
+        let flicker =
+            matches!(from, Mood::Calm | Mood::Alert) && matches!(n.mood, Mood::Calm | Mood::Alert);
         if room && let Some(l) = line {
             if !flicker {
                 return Some(l);
@@ -583,7 +583,10 @@ mod tests {
     fn noticing_the_player_goes_through_alert_to_a_fight_or_back() {
         let mut o = own(Mood::Calm);
         let alert = near(300.0, true, Mood::Alert);
-        assert_eq!(run(&mut o, &alert, 0.25, true), Some(SUBTYPE_NORMAL_TO_ALERT));
+        assert_eq!(
+            run(&mut o, &alert, 0.25, true),
+            Some(SUBTYPE_NORMAL_TO_ALERT)
+        );
         // The idle timer was set at the change: 10..25 s, here the middle.
         assert_eq!(run(&mut o, &alert, 17.0, true), None);
         assert_eq!(run(&mut o, &alert, 1.0, true), Some(SUBTYPE_ALERT_IDLE));
@@ -626,14 +629,23 @@ mod tests {
             near(300.0, true, Mood::Alert),
             near(300.0, false, Mood::Calm),
         );
-        assert_eq!(run(&mut o, &alert, 0.25, true), Some(SUBTYPE_NORMAL_TO_ALERT));
+        assert_eq!(
+            run(&mut o, &alert, 0.25, true),
+            Some(SUBTYPE_NORMAL_TO_ALERT)
+        );
         assert_eq!(run(&mut o, &calm, 0.25, true), None);
         assert_eq!(run(&mut o, &alert, 0.25, true), None);
         // Ten seconds on (`fCombatDetectionDialogueIdleMinElapsedTime`) it
         // is a new notice.
-        assert_eq!(run(&mut o, &calm, 10.0, true), Some(SUBTYPE_ALERT_TO_NORMAL));
+        assert_eq!(
+            run(&mut o, &calm, 10.0, true),
+            Some(SUBTYPE_ALERT_TO_NORMAL)
+        );
         run(&mut o, &calm, 10.0, true);
-        assert_eq!(run(&mut o, &alert, 0.25, true), Some(SUBTYPE_NORMAL_TO_ALERT));
+        assert_eq!(
+            run(&mut o, &alert, 0.25, true),
+            Some(SUBTYPE_NORMAL_TO_ALERT)
+        );
         // A fight is never held back by it.
         let mut p = own(Mood::Calm);
         run(&mut p, &alert, 0.25, true);
