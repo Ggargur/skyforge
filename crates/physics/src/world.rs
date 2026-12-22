@@ -626,6 +626,9 @@ struct ActorCapsule {
     feet: Vec3,
     radius: f32,
     height: f32,
+    /// The skeleton it is posed with, when known
+    /// ([`CollisionWorld::set_actor_skeleton`]).
+    rig: Option<Arc<ragdoll::SkeletonRig>>,
 }
 
 fn pose_of(xf: &Mat4) -> (Pose, f32, Vec3) {
@@ -2404,6 +2407,7 @@ impl CollisionWorld {
     /// [`CollisionWorld::queries`].
     pub fn set_actor(&mut self, key: u64, feet: Vec3, radius: f32, height: f32) {
         let (shape, pose) = capsule(feet, radius, height);
+        let rig = self.actors.get(&key).and_then(|a| a.rig.clone());
         let handle = match self.actors.get(&key) {
             Some(a) if a.radius == radius && a.height == height => {
                 if let Some(c) = self.physics.colliders.get_mut(a.handle) {
@@ -2433,6 +2437,7 @@ impl CollisionWorld {
                 feet,
                 radius,
                 height,
+                rig,
             },
         );
     }

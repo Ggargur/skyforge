@@ -325,6 +325,7 @@ pub fn add_actor_capsule(world: &mut CollisionWorld, key: u64, transform: &Mat4,
         (c.radius * s, c.height * s)
     });
     world.set_actor(key, feet, radius, height);
+    world.set_actor_skeleton(key, skeleton);
 }
 
 /// A [`SceneSink`] that also keeps a [`CollisionWorld`] in step with what
@@ -595,6 +596,23 @@ impl SceneSink for PhysicsSink<'_> {
 impl crate::pick::CollisionRays for CollisionWorld {
     fn ray(&self, key: u64, origin: Vec3, dir: Vec3, max: f32) -> Option<Option<f32>> {
         self.ray_hit(key, origin, dir, max)
+    }
+
+    fn actor_ray(
+        &self,
+        key: u64,
+        origin: Vec3,
+        dir: Vec3,
+        max: f32,
+        pose: &dyn Fn() -> Option<BonePose>,
+    ) -> Option<Option<f32>> {
+        if !self.actor_near(key, origin, dir, max)? {
+            return Some(None);
+        }
+        let pose = pose();
+        let bone = pose.as_ref().map(|p| |name: &str| p.get(name));
+        let bone = bone.as_ref().map(|b| b as &dyn Fn(&str) -> Option<Mat4>);
+        CollisionWorld::actor_ray(self, key, origin, dir, max, bone)
     }
 }
 
