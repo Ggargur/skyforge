@@ -908,12 +908,17 @@ impl State {
             return false;
         }
         let b = self.crime.bounties.entry(faction).or_default();
+        let owed = b.total();
         let part = if violent {
             &mut b.violent
         } else {
             &mut b.nonviolent
         };
         *part = part.saturating_add_signed(amount).min(MAX_BOUNTY);
+        // A script that clears the bounty settles it as paying does.
+        if owed > 0 && b.total() == 0 {
+            self.forget_assaults(faction);
+        }
         if amount > 0 && self.crime.infamy.len() < MAX_BOUNTIES {
             let i = self.crime.infamy.entry(faction).or_default();
             let part = if violent {

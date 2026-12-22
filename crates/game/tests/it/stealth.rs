@@ -1016,6 +1016,19 @@ fn a_settled_bounty_forgets_who_was_attacked() {
     }
 }
 
+/// A script that clears the bounty (`SetCrimeGold(0)` and its violent
+/// twin) settles it too; one that only lowers it does not.
+#[test]
+fn a_bounty_a_script_clears_forgets_who_was_attacked() {
+    let (mut a, faction) = witnessed(70.0);
+    let npc = a.npc;
+    a.swing().expect("in reach");
+    assert!(a.rt.mod_crime_gold(faction, -10, true));
+    assert!(a.rt.was_assaulted(npc));
+    assert!(a.rt.mod_crime_gold(faction, -30, true));
+    assert!(!a.rt.was_assaulted(npc));
+}
+
 /// One attacked first that has since come to attack the player on sight
 /// is no murder, by a blow or by a damage effect.
 #[test]
@@ -1035,20 +1048,6 @@ fn killing_one_who_now_attacks_on_sight_is_no_murder() {
         assert_eq!(a.crimes(), [CrimeKind::Assault]);
         assert_eq!(a.rt.crime_gold(faction), bounty(40, 0));
     }
-}
-
-/// The player's damage that runs out a victim's health after it is no
-/// longer where the player is has no witness there.
-#[test]
-fn a_death_away_from_the_player_is_not_seen() {
-    let (mut a, faction) = witnessed(500.0);
-    let (npc, p) = (a.npc, a.rt.player());
-    a.swing().expect("in reach");
-    a.driver.remove_actor(npc);
-    a.run(0.5);
-    assert_eq!(a.rt.damage_health(npc, Some(p), 1000.0), HitOutcome::Killed);
-    a.run(1.0);
-    assert_eq!(a.rt.crime_gold(faction), bounty(40, 0));
 }
 
 /// A beast before the player, `health` strong, and a citizen looking on.

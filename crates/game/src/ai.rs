@@ -38,6 +38,7 @@ use crate::door_use::{DoorUse, InnerDoor};
 use crate::idles::{FurnitureAsk, IdleTree, project_behavior};
 use crate::player_graph::{PlayerAct, PlayerFrame, PlayerGraph};
 use crate::root_motion::Offset;
+use crate::stream::grid_of;
 use crate::travel::SpaceKey;
 
 /// Longest `PKCU` template chain followed.
@@ -453,6 +454,21 @@ pub fn space_of_cell(world: &World<'_>, cell: GlobalFormId) -> Option<SpaceKey> 
         CellSpace::Interior => SpaceKey::Interior(cell),
         CellSpace::Exterior { world, .. } => SpaceKey::Exterior(world),
     })
+}
+
+/// The cell `reference` stands in now: its interior, or the grid cell of
+/// its worldspace under it (an actor's own cell may be the persistent
+/// one).
+fn cell_holding(world: &World<'_>, rt: &Runtime, reference: GlobalFormId) -> Option<GlobalFormId> {
+    let cell = rt.parent_cell(reference)?;
+    match space_of_cell(world, cell)? {
+        SpaceKey::Interior(c) => Some(c),
+        SpaceKey::Exterior(ws) => {
+            let at = Vec3::from(rt.position(reference)?);
+            let (x, y) = grid_of(at.truncate());
+            world.exterior_id(ws, x, y)
+        }
+    }
 }
 
 /// The space a placed reference is in (its record's cell).
@@ -1634,6 +1650,14 @@ impl AiDriver {
                 collision.as_deref(),
                 f.dt,
             );
+            // After all of the frame's harm. Without a shown space
+            // (`ways`) there is no elsewhere.
+            let shown = f.ways.is_some_and(|w| w.here.is_some());
+            self.combat.report_murders(rt, |rt, victim| {
+                shown
+                    && !cell_holding(f.world, rt, victim)
+                        .is_some_and(|c| self.cells.contains_key(&c))
+            });
             self.send_pending(rt.player());
         }
         (events, stats)

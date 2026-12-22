@@ -2773,13 +2773,12 @@ impl Combat {
             .fold(0.0, f32::max);
         self.stealth.ray_start = starved.map_or(0, |k| start + k);
         self.lead_summons(ai, scales, rt, (player_id, player));
-        // Deaths since the last frame of those the player attacked.
-        self.report_murders(rt);
         // Assaults nobody saw: reported once someone has the player
         // detected (the victim itself, once it turned to fight).
         if !self.unreported.is_empty() {
+            // Nor what a script's cleared bounty forgot.
             self.unreported
-                .retain(|&v| !rt.is_dead(v) && !rt.is_disabled(v));
+                .retain(|&v| !rt.is_dead(v) && !rt.is_disabled(v) && rt.was_assaulted(v));
             if self.fighters.values().any(|f| f.detects_player) {
                 let witnesses = self.witnesses(rt);
                 let victims: Vec<GlobalFormId> = self.unreported.iter().copied().collect();
@@ -4241,17 +4240,22 @@ impl Combat {
             let witnesses = self.witnesses(rt);
             rt.commit_crime(CrimeKind::Murder, victim, &witnesses);
         }
-        // The one the player had started on: the runtime noted its death.
-        self.report_murders(rt);
+        // The one the player had started on: the runtime noted its death
+        // ([`Combat::report_murders`], once the frame's harm is done).
     }
 
     /// Reports the murder of those the player attacked first and has
-    /// killed since ([`Runtime::take_murders`]), by a blow or not.
-    fn report_murders(&mut self, rt: &mut Runtime) {
+    /// killed since ([`Runtime::take_murders`]), by a blow or not. One
+    /// that died `away` from here (a damage effect that ran on after the
+    /// player left) was seen by nobody here. Where it is decides, not
+    /// whether it still runs: the dead and the thrown down do not.
+    pub(crate) fn report_murders(
+        &mut self,
+        rt: &mut Runtime,
+        away: impl Fn(&Runtime, GlobalFormId) -> bool,
+    ) {
         for victim in rt.take_murders() {
-            // One that died away from here (a damage effect that ran on
-            // after the player left) was seen by nobody here.
-            if !self.fighters.contains_key(&victim) {
+            if away(rt, victim) {
                 continue;
             }
             let witnesses = self.witnesses(rt);
