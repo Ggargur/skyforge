@@ -16,6 +16,9 @@ const PLAIN: u32 = 0xA02;
 const CHILD: u32 = 0xA03;
 const DELETED: u32 = 0xA04;
 const OFF: u32 = 0xA09;
+const AWAY: u32 = 0xA0A;
+const CELL: u32 = 0x900;
+const OTHER_CELL: u32 = 0x901;
 const DISABLED: u32 = 0x800;
 const FLAG_DELETED: u32 = 0x20;
 
@@ -52,6 +55,12 @@ fn plugin() -> Vec<u8> {
     let mut contents = record(b"CELL", 0, 0x900, &sub(b"EDID", &zstr("Cell")));
     contents.extend(group(label, 6, &group(label, 9, &refs)));
     let subblock = group(0i32.to_le_bytes(), 3, &contents);
+    // A second cell, with a reference a script can move to.
+    let away = placed(b"REFR", AWAY, 0, BASE, [0.0; 3], None, None);
+    let mut other = record(b"CELL", 0, OTHER_CELL, &sub(b"EDID", &zstr("Other")));
+    let label = OTHER_CELL.to_le_bytes();
+    other.extend(group(label, 6, &group(label, 9, &away)));
+    let subblock = [subblock, group(1i32.to_le_bytes(), 3, &other)].concat();
     f.extend(group(*b"CELL", 0, &group(0i32.to_le_bytes(), 2, &subblock)));
     f
 }
@@ -452,4 +461,30 @@ fn moveto_on_the_player_queues_a_teleport_to_the_target() {
     assert_eq!(t.destination, gid(WATCHED));
     assert_eq!(t.position, [1.0, 2.0, 13.0]);
     assert_eq!(rt.take_player_teleport(), None);
+}
+
+/// A reference a script moved is where it was moved to: its 3D is there
+/// while that cell is shown, not while the one it came from is.
+#[test]
+fn is3dloaded_follows_a_moved_reference() {
+    let (mut rt, _log) = runtime();
+    let is = |rt: &mut Runtime| {
+        let v = call(rt, reference(WATCHED), "Is3DLoaded", vec![]);
+        matches!(v, Value::Bool(true))
+    };
+    rt.cell_shown(gid(CELL));
+    rt.reference_loaded(gid(WATCHED));
+    let to = vec![
+        Value::Object(reference(AWAY)),
+        Value::Float(0.0),
+        Value::Float(0.0),
+        Value::Float(0.0),
+        Value::Bool(true),
+    ];
+    call(&mut rt, reference(WATCHED), "MoveTo", to);
+    assert!(!is(&mut rt), "moved to a cell that is not shown");
+    rt.cell_shown(gid(OTHER_CELL));
+    assert!(is(&mut rt));
+    rt.cell_hidden(gid(OTHER_CELL), &[]);
+    assert!(!is(&mut rt));
 }

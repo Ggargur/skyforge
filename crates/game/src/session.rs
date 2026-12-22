@@ -37,6 +37,7 @@ mod fast_travel;
 mod furniture;
 mod input;
 mod items;
+pub mod new_game;
 mod jail;
 mod journal;
 mod markers;
@@ -572,6 +573,7 @@ pub struct Session<A: AudioOut> {
     journeys: (u32, f64),
     /// `--fast-travel`: the marker to go to once the player stands.
     travel_flag: Option<GlobalFormId>,
+    opening_wanted: bool,
     /// A bed or bedroll the player activated (furniture whose marker
     /// sleeps), until its marker is looked at.
     bed_activation: Option<GlobalFormId>,
@@ -936,6 +938,7 @@ impl<A: AudioOut> Session<A> {
             journey: None,
             journeys: (0, 0.0),
             travel_flag: None,
+            opening_wanted: false,
             bed_activation: None,
             rest_date: None,
             hotkey_requests: Vec::new(),
@@ -1120,6 +1123,7 @@ impl<A: AudioOut> Session<A> {
         }
         self.update_travel(dt, scene);
         self.update_lod(scene);
+        self.start_wanted_opening();
         self.update_scripts(dt, paused, scene);
         self.update_ui_messages();
         if !paused {

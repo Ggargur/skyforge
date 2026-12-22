@@ -163,12 +163,10 @@ fn is_disabled(st: &mut State, c: &NativeCall<'_>) -> Result<Value, String> {
     Ok(Value::Bool(st.is_disabled(id)))
 }
 
-/// True while the reference's cell is shown and it is enabled; the player
-/// always (the CK wiki: whether the object has its 3D loaded).
+/// The CK wiki: whether the object has its 3D loaded.
 fn is_3d_loaded(st: &mut State, c: &NativeCall<'_>) -> Result<Value, String> {
     let id = this_ref(st, c)?;
-    let shown = id == st.player || (st.loaded_refs.contains(&id) && !st.is_disabled(id));
-    Ok(Value::Bool(shown))
+    Ok(Value::Bool(st.has_3d(id)))
 }
 
 fn coord(st: &mut State, c: &NativeCall<'_>, angle: bool, axis: usize) -> Result<Value, String> {

@@ -14,7 +14,7 @@ use sky_records::field::decode_form_array;
 use sky_records::quest::{AliasKind, QUEST_RUN_ONCE};
 use sky_records::world::{Achr, Placed, Refr};
 use sky_records::{Glob, RecordView};
-use sky_world::World;
+use sky_world::{CellSpace, World};
 
 use crate::actors::ActorData;
 use crate::forms::FormData;
@@ -321,6 +321,8 @@ pub(crate) struct State {
     /// ([`crate::Runtime::reference_cell_loaded`]). Not saved: a load of a
     /// save attaches every reference anew.
     pub(crate) cell_load_due: HashSet<GlobalFormId>,
+    /// The cells the host shows now. Not saved: the host shows them anew.
+    pub(crate) shown_cells: HashSet<GlobalFormId>,
     /// References made at play that saves leave out ([`crate::created`]).
     pub(crate) temporary: HashSet<GlobalFormId>,
     /// Objects whose cell unloaded: their update registrations wait.
@@ -436,6 +438,7 @@ impl State {
             enable_flipped: HashSet::new(),
             loaded_refs: HashSet::new(),
             cell_load_due: HashSet::new(),
+            shown_cells: HashSet::new(),
             temporary: HashSet::new(),
             paused: HashSet::new(),
             three_d: HashSet::new(),
@@ -786,6 +789,30 @@ impl State {
     pub fn parent_cell(&mut self, id: GlobalFormId) -> Option<GlobalFormId> {
         let moved = self.reference(id)?.cell;
         moved.or_else(|| self.world.reference_cell(id))
+    }
+
+    /// Whether the reference has its 3D: the player, or an enabled
+    /// reference of a shown cell. One a script moved counts by the cell it
+    /// stands in now (in a worldspace's persistent cell, the grid cell of
+    /// its position).
+    pub(crate) fn has_3d(&mut self, id: GlobalFormId) -> bool {
+        if id == self.player {
+            return true;
+        }
+        if self.is_disabled(id) {
+            return false;
+        }
+        let Some((moved, at)) = self.reference(id).map(|r| (r.cell, r.position)) else {
+            return false;
+        };
+        let Some(mut cell) = moved else {
+            return self.loaded_refs.contains(&id);
+        };
+        if let Some(CellSpace::Exterior { world, grid: None }) = self.world.cell_space(cell) {
+            let (x, y) = sky_world::grid_of(at[0], at[1]);
+            cell = self.world.exterior_id(world, x, y).unwrap_or(cell);
+        }
+        self.shown_cells.contains(&cell)
     }
 
     pub(crate) fn load_ref(&mut self, id: GlobalFormId) -> Option<RefState> {

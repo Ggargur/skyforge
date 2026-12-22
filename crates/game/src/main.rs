@@ -131,6 +131,12 @@ struct Args {
     /// `--at` is given. With `--cell`, where in the cell the player starts.
     #[arg(long, num_args = 3, value_names = ["X", "Y", "Z"], allow_negative_numbers = true)]
     pos: Option<Vec<f32>>,
+    /// Start the game's opening: the quest `MQ101` is started once the
+    /// scripts are up, and its script takes the player to where it begins.
+    /// No `--cell` or `--worldspace` is needed (until then the camera is in
+    /// `Tamriel`).
+    #[arg(long, conflicts_with_all = ["cell", "worldspace", "no_scripts", "mesh", "instances"])]
+    new_game: bool,
     /// Cells loaded around the camera per side, as the original's
     /// `uGridsToLoad` (odd; 5 loads a 5×5 grid).
     #[arg(long, default_value_t = 5)]
@@ -1385,7 +1391,11 @@ impl ApplicationHandler for App {
     }
 }
 fn main() -> Result<()> {
-    let args = Args::parse();
+    let mut args = Args::parse();
+    // The opening's own script says where it begins.
+    if args.new_game {
+        args.worldspace = Some("Tamriel".to_owned());
+    }
     let started = Instant::now();
     // A launcher instance: its merged view replaces `--data`.
     let resolved = args
@@ -1633,6 +1643,7 @@ fn main() -> Result<()> {
         read: args.read.map(form_id),
         sit: args.sit.map(form_id),
         fast_travel: args.fast_travel.map(form_id),
+        new_game: args.new_game,
     };
     let game = match vfs {
         Some(vfs) => Game::Meshes(MeshView {

@@ -498,6 +498,7 @@ impl Runtime {
             game_updates_held: _,
             player_cell: _,
             cell_load_due: _,
+            shown_cells: _,
         } = &mut *guard;
         let scenes = scenes.snapshot();
         let story = story.snapshot();
@@ -1121,6 +1122,7 @@ impl Runtime {
 
         st.loaded_refs.clear();
         st.cell_load_due.clear();
+        st.shown_cells.clear();
         st.three_d.clear();
         st.flipped.clear();
         st.paused = snap.paused.iter().copied().collect();
