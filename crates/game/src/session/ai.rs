@@ -236,6 +236,7 @@ impl<A: AudioOut> Session<A> {
             PLAYER_KEY, PLAYER_REF, VIEW_MODEL_KEY, first_person_appearance, player_appearance,
         };
         use crate::player_graph::PlayerGraph;
+        let arms = self.player_controls().arms;
         let Some(ai) = self.ai.as_mut() else {
             return;
         };
@@ -372,7 +373,7 @@ impl<A: AudioOut> Session<A> {
         }
         // First person: the view model on the eye (not while seated: the
         // game turns to the third-person body then).
-        let first = !third && walking && ai.driver.view_graph().is_some();
+        let first = arms && !third && walking && ai.driver.view_graph().is_some();
         if first {
             // The camera node as the clip playing has it (as at rest
             // until the view model is posed).

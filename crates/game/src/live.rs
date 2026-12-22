@@ -38,6 +38,16 @@
 //! [`LiveAi::away`] lists is rebuilt from the runtime whenever a cell
 //! loads or a script moves the actor, so a script always wins.
 //!
+//! # Actors brought in
+//!
+//! A cell's read holds its initially disabled actors too: one a script or
+//! its enable parent enables runs from then on. An actor whose record is
+//! in a cell never read (a script's `MoveTo` brought it into the space
+//! shown) or that has no record (`PlaceAtMe`) is read alone on the worker
+//! ([`CellAi::read_actor`]) and visits the cell it stands in. Such actors
+//! are looked for when a script changes one and when a cell comes in
+//! ([`Runtime::moved_actors`]), never every frame.
+//!
 //! # Places in another space
 //!
 //! Each package's place is resolved from the records to a space and a
@@ -122,8 +132,8 @@ use sky_world::{CellSpace, Transform, World};
 
 use crate::adapt::{CellRef, Draw, actor_key};
 use crate::ai::{
-    AiDriver, AiFrame, CellAi, Place, RefCache, WayOut, Ways, actor_matrix, load_package,
-    sense_actors, space_of_cell, yaw_of,
+    AiDriver, AiFrame, CellActor, CellAi, Place, RefCache, WayOut, Ways, actor_matrix,
+    load_package, sense_actors, space_of_cell, yaw_of,
 };
 use crate::animation::{ProjectSource, vfs_projects};
 use crate::doors::{self, Destination};
@@ -288,22 +298,43 @@ impl AiAssets {
     pub fn fill(&self, world: &World<'_>, scene: &sky_world::CellScene, c: &mut CellAi) {
         c.furniture = cell_furniture(world, scene, &self.markers);
         c.inner_doors = crate::door_use::inner_doors(world, scene);
-        for actor in &mut c.actors {
-            actor.project = actor
-                .recipe
-                .as_ref()
-                .and_then(|r| r.animation.as_ref())
-                .and_then(|anim| (self.projects)(&anim.project));
-            // Its skeleton is read here, not on the frame that seats it.
-            if let (Some(heights), Some(p)) = (&self.pelvis, &actor.project) {
-                heights.warm(p);
-            }
+        for actor in c.actors.iter_mut().chain(&mut c.disabled) {
+            self.fill_actor(actor);
+        }
+    }
+
+    /// Fills in one actor's behavior project.
+    fn fill_actor(&self, actor: &mut CellActor) {
+        actor.project = actor
+            .recipe
+            .as_ref()
+            .and_then(|r| r.animation.as_ref())
+            .and_then(|anim| (self.projects)(&anim.project));
+        // Its skeleton is read here, not on the frame that seats it.
+        if let (Some(heights), Some(p)) = (&self.pelvis, &actor.project) {
+            heights.warm(p);
         }
     }
 }
 
 /// Reads the AI of one cell (on the worker).
 pub type CellReader = Arc<dyn Fn(GlobalFormId) -> Option<CellAi> + Send + Sync>;
+
+/// Reads one actor that is not where its record has it, from its
+/// reference and base (on the worker; [`CellAi::read_actor`]).
+pub type ActorReader = Arc<dyn Fn(GlobalFormId, GlobalFormId) -> Option<CellActor> + Send + Sync>;
+
+/// What the worker is asked for.
+enum Ask {
+    Cell(GlobalFormId),
+    Actor(GlobalFormId, GlobalFormId),
+}
+
+/// What it answers.
+enum Answer {
+    Cell(GlobalFormId, Option<Box<CellAi>>),
+    Actor(GlobalFormId, GlobalFormId, Option<Box<CellActor>>),
+}
 
 /// What one [`LiveAi::update`] did.
 #[derive(Debug, Clone, Copy, Default, PartialEq)]
@@ -393,8 +424,17 @@ const TELL_EVERY: f32 = 1.0;
 pub struct LiveAi {
     pub driver: AiDriver,
     cfg: LiveConfig,
-    requests: Sender<GlobalFormId>,
-    results: Receiver<(GlobalFormId, Option<CellAi>)>,
+    requests: Sender<Ask>,
+    results: Receiver<Answer>,
+    /// Actors asked for alone and not read yet.
+    /// With the base asked for: an id of a game a load left behind may
+    /// be given again.
+    asked: HashMap<GlobalFormId, GlobalFormId>,
+    /// Those read and not applied yet.
+    arrived: Vec<CellActor>,
+    /// A cell was applied: actors scripts moved into the space shown are
+    /// looked for.
+    scan: bool,
     /// Reads that arrived and are not applied yet (None: it failed).
     held: Vec<(GlobalFormId, Option<CellAi>)>,
     /// Shown cells and their host keys.
@@ -692,7 +732,20 @@ impl LiveAi {
         let pairings = assets.as_ref().and_then(|a| a.pairings.clone());
         let pelvis = assets.as_ref().and_then(|a| a.pelvis.clone());
         let projects = assets.as_ref().map(|a| a.projects.clone());
-        let mut live = LiveAi::new(
+        let actor_world = Arc::clone(&world);
+        let actor_assets = assets.clone();
+        let actors: ActorReader = Arc::new(move |reference, base| {
+            std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                let mut a = CellAi::read_actor(&actor_world, reference, base, capsule)?;
+                if let Some(assets) = &actor_assets {
+                    assets.fill_actor(&mut a);
+                }
+                Some(a)
+            }))
+            .ok()
+            .flatten()
+        });
+        let mut live = LiveAi::with_actor_reader(
             cfg,
             Arc::new(move |cell| {
                 std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
@@ -714,6 +767,7 @@ impl LiveAi {
                 .ok()
                 .flatten()
             }),
+            actors,
         )?;
         live.driver.combat.config = combat;
         if let Some(p) = pairings {
@@ -724,15 +778,32 @@ impl LiveAi {
         Ok(live)
     }
 
-    /// Reads cells with `reader` on a worker thread.
+    /// Reads cells with `reader` on a worker thread. Actors brought in
+    /// from elsewhere are not read ([`LiveAi::with_actor_reader`]).
     pub fn new(cfg: LiveConfig, reader: CellReader) -> std::io::Result<LiveAi> {
-        let (requests, rx) = channel::<GlobalFormId>();
+        LiveAi::with_actor_reader(cfg, reader, Arc::new(|_, _| None))
+    }
+
+    /// [`LiveAi::new`], reading the actors brought in from elsewhere with
+    /// `actors`.
+    pub fn with_actor_reader(
+        cfg: LiveConfig,
+        reader: CellReader,
+        actors: ActorReader,
+    ) -> std::io::Result<LiveAi> {
+        let (requests, rx) = channel::<Ask>();
         let (tx, results) = channel();
         std::thread::Builder::new()
             .name("ai-cells".to_owned())
             .spawn(move || {
-                while let Ok(cell) = rx.recv() {
-                    if tx.send((cell, reader(cell))).is_err() {
+                while let Ok(ask) = rx.recv() {
+                    let answer = match ask {
+                        Ask::Cell(cell) => Answer::Cell(cell, reader(cell).map(Box::new)),
+                        Ask::Actor(id, base) => {
+                            Answer::Actor(id, base, actors(id, base).map(Box::new))
+                        }
+                    };
+                    if tx.send(answer).is_err() {
                         break;
                     }
                 }
@@ -742,6 +813,9 @@ impl LiveAi {
             cfg,
             requests,
             results,
+            asked: HashMap::new(),
+            arrived: Vec::new(),
+            scan: false,
             held: Vec::new(),
             active: HashMap::new(),
             pending: HashSet::new(),
@@ -1020,6 +1094,9 @@ impl LiveAi {
     pub fn loaded(&mut self, memories: Vec<sky_ai::ActorMemory>) {
         self.driver.reset(memories);
         self.held.clear();
+        self.asked.clear();
+        self.arrived.clear();
+        self.scan = false;
         self.active.clear();
         self.pending.clear();
         self.cell_actors.clear();
@@ -1075,9 +1152,9 @@ impl LiveAi {
         self.visiting.contains(&actor)
     }
 
-    /// Cells asked for and not applied yet.
+    /// Cells and lone actors asked for and not applied yet.
     pub fn pending(&self) -> usize {
-        self.pending.len() + self.held.len()
+        self.pending.len() + self.held.len() + self.asked.len() + self.arrived.len()
     }
 
     /// Actors whose records are kept.
@@ -1181,7 +1258,17 @@ impl LiveAi {
             for (cell, read) in std::mem::take(&mut self.held) {
                 self.add_cell(world, cell, read, host.as_deref_mut(), &time, &mut stats);
             }
+            for actor in std::mem::take(&mut self.arrived) {
+                self.add_arrival(world, actor, host.as_deref_mut(), &time);
+            }
             self.release_placed(host.as_deref_mut());
+            if std::mem::take(&mut self.scan)
+                && let Some(rt) = host.as_deref().and_then(ScriptHost::runtime)
+            {
+                for (id, base) in rt.moved_actors() {
+                    self.ask_for(world, rt, id, base);
+                }
+            }
             self.follow_scripts(world, host.as_deref_mut(), &time);
             if std::mem::take(&mut self.dirty) {
                 stats.visits = self.start_visits(world, host.as_deref_mut());
@@ -1537,7 +1624,7 @@ impl LiveAi {
                 changed = true;
                 // The worker lives as long as the receiver; a send can
                 // only fail once it died, and then nothing loads.
-                let _ = self.requests.send(cell);
+                let _ = self.requests.send(Ask::Cell(cell));
             }
         }
         changed
@@ -1593,6 +1680,10 @@ impl LiveAi {
                 },
             );
         }
+        // Visitors that did not run (disabled, down) are here no more either.
+        let away = &self.away;
+        self.visiting
+            .retain(|id| away.get(id).is_none_or(|w| w.cell != Some(cell)));
         self.driver.remove_cell(cell);
         // The records of its actors go, unless away.
         for id in self.cell_actors.remove(&cell).unwrap_or_default() {
@@ -1603,7 +1694,17 @@ impl LiveAi {
     }
 
     fn poll_reads(&mut self) {
-        while let Ok((cell, read)) = self.results.try_recv() {
+        while let Ok(answer) = self.results.try_recv() {
+            let (cell, read) = match answer {
+                Answer::Cell(cell, read) => (cell, read.map(|c| *c)),
+                Answer::Actor(id, base, read) => {
+                    if self.asked.get(&id) == Some(&base) {
+                        self.asked.remove(&id);
+                        self.arrived.extend(read.map(|a| *a));
+                    }
+                    continue;
+                }
+            };
             if !self.pending.remove(&cell) || !self.active.contains_key(&cell) {
                 // The cell went: its doors are still worth knowing (the
                 // worker will not read those spaces again).
@@ -1614,6 +1715,70 @@ impl LiveAi {
             }
             self.held.push((cell, read));
         }
+    }
+
+    /// Asks for the actor `id` of base `base` when the runtime has it in
+    /// the space shown and the AI knows nothing of it: a script brought
+    /// it, or made it. A summon is the combat's to show.
+    fn ask_for(&mut self, world: &World<'_>, rt: &Runtime, id: GlobalFormId, base: GlobalFormId) {
+        if self.known.contains_key(&id)
+            || self.driver.ai.actor(id).is_some()
+            || self.driver.combat.summoner(id).is_some()
+            || self.restoring.iter().any(|(s, _)| s.creature.0 == id.0)
+            || space_now(world, rt, id).is_none_or(|s| Some(s) != self.here)
+            || self.asked.contains_key(&id)
+        {
+            return;
+        }
+        self.asked.insert(id, base);
+        let _ = self.requests.send(Ask::Actor(id, base));
+    }
+
+    /// A lone actor arrived: it is away from where its record has it, and
+    /// visits the cell it stands in.
+    fn add_arrival(
+        &mut self,
+        world: &World<'_>,
+        a: CellActor,
+        host: Option<&mut ScriptHost>,
+        time: &GameTime,
+    ) {
+        let Some(h) = host else {
+            return;
+        };
+        let id = a.spec.reference;
+        if self.known.contains_key(&id) {
+            return;
+        }
+        self.learn(&a);
+        let Some(rt) = h.runtime() else {
+            return;
+        };
+        self.sync_alias(world, rt, id);
+        let Some(space) = space_now(world, rt, id) else {
+            return;
+        };
+        let w = self.away_from_runtime(rt, id, space, time);
+        self.away.insert(id, w);
+        h.set_away(id, w.out);
+        self.dirty = true;
+    }
+
+    /// Keeps what was read about an actor.
+    fn learn(&mut self, a: &CellActor) {
+        self.known.insert(
+            a.spec.reference,
+            Known {
+                spec: a.spec.clone(),
+                scale: a.scale,
+                recipe: a.recipe.clone(),
+                project: a.project.clone(),
+                places: a.places.clone(),
+                aliased: Vec::new(),
+                home: a.home,
+                gear: a.gear.clone(),
+            },
+        );
     }
 
     /// Adds the load doors a cell read brought.
@@ -1699,36 +1864,27 @@ impl LiveAi {
         }
         let mut run = Vec::new();
         let mut ids = Vec::new();
-        for a in c.actors {
+        let enabled = c.actors.len();
+        for (i, a) in c.actors.into_iter().chain(c.disabled).enumerate() {
+            // Without a runtime the placed dead never come back, and the
+            // disabled are never enabled.
+            let never = a.starts_dead || i >= enabled;
             let id = a.spec.reference;
             ids.push(id);
             let record_feet = a.spec.feet;
-            self.known.insert(
-                id,
-                Known {
-                    spec: a.spec.clone(),
-                    scale: a.scale,
-                    recipe: a.recipe.clone(),
-                    project: a.project.clone(),
-                    places: a.places.clone(),
-                    aliased: Vec::new(),
-                    home: a.home,
-                    gear: a.gear.clone(),
-                },
-            );
+            self.learn(&a);
             // What its aliases give it, before it is chosen or run.
             if let Some(rt) = host.as_deref().and_then(ScriptHost::runtime) {
                 self.sync_alias(world, rt, id);
             }
-            // Without a runtime the placed dead never come back.
             let Some(h) = host.as_deref_mut() else {
-                if !a.starts_dead {
+                if !never {
                     run.push(a);
                 }
                 continue;
             };
             let Some(rt) = h.runtime() else {
-                if !a.starts_dead {
+                if !never {
                     run.push(a);
                 }
                 continue;
@@ -1743,6 +1899,11 @@ impl LiveAi {
                 h.set_away(id, true);
                 h.release(id);
                 self.dirty = true;
+                continue;
+            }
+            // It visits another cell of this space: it goes on there, and
+            // stays away, so that what was read of it outlasts this cell.
+            if self.visiting.contains(&id) && self.away.contains_key(&id) {
                 continue;
             }
             let disabled = still(rt, id);
@@ -1782,6 +1943,7 @@ impl LiveAi {
             run.push(a);
         }
         self.cell_actors.insert(cell, ids);
+        self.scan = true;
         // Visitors may start in it now.
         self.dirty = true;
         self.keep_doors(c.doors);
@@ -1789,6 +1951,7 @@ impl LiveAi {
             cell,
             navmeshes: c.navmeshes,
             actors: run,
+            disabled: Vec::new(),
             doors: Vec::new(),
             furniture: c.furniture,
             inner_doors: c.inner_doors,
@@ -1839,7 +2002,7 @@ impl LiveAi {
             .runtime_mut()
             .and_then(|rt| put(world, rt, actor, place.space, at, yaw, place.cell));
         host.set_away(actor, !at_home);
-        if at_home && self.home_shown(actor) {
+        if at_home && self.home_shown(host, actor) {
             // Its cell is shown: it runs there (`recheck`).
             self.away.remove(&actor);
         } else {
@@ -1915,9 +2078,10 @@ impl LiveAi {
         clock - w.since >= patience
     }
 
-    /// Whether the cell `actor`'s record places it in is shown.
-    fn home_shown(&self, actor: GlobalFormId) -> bool {
-        self.cell_actors.values().any(|ids| ids.contains(&actor))
+    /// Whether the cell `actor`'s record places it in is shown, with the
+    /// actor in it (not when it visited another cell as that one loaded).
+    fn home_shown(&self, host: &ScriptHost, actor: GlobalFormId) -> bool {
+        host.is_listed(actor) && self.cell_actors.values().any(|ids| ids.contains(&actor))
     }
 
     /// Moves an actor that is not shown to `place`, unless the player
@@ -2011,11 +2175,23 @@ impl LiveAi {
             .away
             .iter()
             .filter(|(id, w)| {
-                w.out && self.driver.ai.actor(**id).is_none() && !self.trips.contains_key(id)
+                // One at home in another cell of the space than it stands
+                // in has no entry in the host: it visits too. So does a
+                // visitor that stopped (disabled) and may run again.
+                (w.out || self.visiting.contains(id) || !h.is_listed(**id))
+                    && self.driver.ai.actor(**id).is_none()
+                    && !self.trips.contains_key(id)
             })
             .filter_map(|(&id, w)| {
-                let (cell, key) = self.shown_cell(world, w)?;
-                Some((id, *w, cell, key))
+                let mut w = *w;
+                // A visitor goes on from where it got to.
+                if self.visiting.contains(&id)
+                    && let Some(p) = h.runtime().and_then(|rt| rt.placement(id))
+                {
+                    (w.at, w.yaw) = (Vec3::from(p.position), yaw_of(p.angle));
+                }
+                let (cell, key) = self.shown_cell(world, &w)?;
+                Some((id, w, cell, key))
             })
             .collect();
         let mut started = 0;
@@ -2065,7 +2241,7 @@ impl LiveAi {
             self.driver.add_actor(spec, scale, project, gear);
             self.visiting.insert(id);
             if let Some(a) = self.away.get_mut(&id) {
-                a.cell = Some(cell);
+                (a.at, a.yaw, a.cell) = (w.at, w.yaw, Some(cell));
             }
             started += 1;
         }
@@ -2310,6 +2486,13 @@ impl LiveAi {
         let Some(h) = host else {
             return;
         };
+        if let Some(rt) = h.runtime() {
+            for &id in h.script_changes() {
+                if let Some(base) = rt.moved_actor(id) {
+                    self.ask_for(world, rt, id, base);
+                }
+            }
+        }
         let changed: Vec<GlobalFormId> = h
             .script_changes()
             .iter()
@@ -2365,7 +2548,7 @@ impl LiveAi {
             }
             h.set_away(id, away.is_some_and(|w| w.out));
             match away {
-                Some(w) if w.out || !self.home_shown(id) => {
+                Some(w) if w.out || !self.home_shown(h, id) => {
                     self.away.insert(id, w);
                 }
                 _ => {
@@ -2678,7 +2861,7 @@ impl LiveAi {
             }
             if !w.out && shown {
                 // Home in a shown cell: it runs there (`recheck`).
-                if self.home_shown(id) {
+                if self.home_shown(h, id) {
                     self.away.remove(&id);
                     h.set_away(id, false);
                 }

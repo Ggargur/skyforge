@@ -52,6 +52,13 @@ of one quest in the quest's alias order (both TODO(unverified)). Their
 conditions and their "reference alias" locations and targets name the aliases
 of the quest that gave them.
 
+An alias also puts its actor in factions (`ALFC`), which count for membership
+and for who fights whom. Factions that aliases gave two actors and that hold
+each other as ally or friend win over an enemy pair of their own factions: the
+opening's `MQ101TemporaryFriendsFaction` keeps the Imperial and Stormcloak
+riders from fighting. This precedence is read off the data's intent
+(TODO(unverified)).
+
 The runtime keeps who fills which alias, so `ForceRefTo`, `Clear`, quest start
 and stop and a loaded save change the list without a scan. Nothing of it is
 saved beyond the aliases.
@@ -333,6 +340,19 @@ after 60 s it walks out of view first, then goes.
 
 An actor away from its own cell is hidden there and shows in the cell it is
 in when that cell is shown.
+
+### Actors scripts bring in
+
+| Case | How the AI learns of it |
+|---|---|
+| Placed initially disabled, then enabled by a script or its enable parent | Read with its cell, run once enabled |
+| Moved by `MoveTo` into a shown cell from a cell never read | Read alone on the worker, shown as a visitor |
+| Made by `PlaceAtMe` | The same, from its base; it has no package place of its own cell |
+
+Moved out, disabled or (for `Delete`, which only disables so far) deleted, it
+stops being run and drawn. The runtime saves where it is, and a cell that comes
+in looks the moved actors up (`Runtime::moved_actors`). Not yet: an enable
+parent does not wake a moved-in actor that was disabled when it arrived.
 
 ### Example: Whiterun at 08:00
 

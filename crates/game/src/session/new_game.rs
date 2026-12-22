@@ -8,6 +8,8 @@
 //! game itself must on New Game. TODO(unverified): what starts it in the
 //! original, and where the player is until its stage 10 moves them.
 
+use std::path::PathBuf;
+
 use sky_loadorder::GlobalFormId;
 
 use crate::audio::AudioOut;
@@ -22,6 +24,47 @@ impl<A: AudioOut> Session<A> {
         self.opening_wanted = true;
     }
 
+    /// Loads the save at `path` as soon as the scripts are up (the main
+    /// menu's choice), the picture black until it is in.
+    pub fn load_when_ready(&mut self, path: PathBuf) {
+        self.menu_load = Some(path);
+        self.covered = true;
+    }
+
+    /// Whether the save asked for by [`Session::load_when_ready`] is still
+    /// not in.
+    pub fn menu_load_pending(&self) -> bool {
+        self.covered
+    }
+
+    pub(super) fn start_menu_load(&mut self) {
+        let ready = self
+            .scripts
+            .as_ref()
+            .is_none_or(|s| s.host.runtime().is_some());
+        if !ready {
+            return;
+        }
+        if let Some(path) = self.menu_load.take()
+            && let Err(why) = self.load_save(path)
+        {
+            self.covered = false;
+            self.say_not_loaded(why);
+        }
+    }
+
+    /// "Main Menu" was chosen: [`super::FrameView::main_menu`] says so once
+    /// nothing is left to write.
+    pub fn ask_main_menu(&mut self) {
+        self.main_menu_asked = true;
+    }
+
+    /// Whether the game is to be put down for the main menu: asked for,
+    /// and no save is still being written.
+    pub(super) fn leaving_for_the_menu(&self) -> bool {
+        self.main_menu_asked && !self.saves.flow.is_writing()
+    }
+
     pub(super) fn start_wanted_opening(&mut self) {
         if !self.opening_wanted {
             return;
@@ -31,6 +74,8 @@ impl<A: AudioOut> Session<A> {
         };
         self.opening_wanted = false;
         if rt.start_quest(OPENING_QUEST) {
+            // Black until its stage 10 fades in.
+            rt.hold_black();
             eprintln!("new game: the opening quest started");
         } else {
             eprintln!("new game: the opening quest did not start");

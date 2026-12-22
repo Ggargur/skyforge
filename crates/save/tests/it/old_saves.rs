@@ -75,6 +75,7 @@ fn save_of(rt: &mut Runtime) -> SaveGame {
             game_days: 3.25,
             saved_at: 1_700_000_000,
             plugins: Vec::new(),
+            ..Default::default()
         },
         player: Some(PlayerState {
             space: Space::Interior(gid(0x900)),

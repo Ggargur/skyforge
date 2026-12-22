@@ -463,6 +463,21 @@ fn a_script_disabling_a_reference_hides_its_instance() {
     assert_eq!(log.summary().errors, 0, "{:?}", log.summary());
 }
 
+/// The AI follows the children of an enable parent too.
+#[test]
+fn a_parents_flip_is_a_change_of_its_children() {
+    let (mut host, mut scene, _log) = started();
+    host.activate(Vec3::ZERO, Vec3::X, &scene).expect("lever");
+    let mut seen = Vec::new();
+    for _ in 0..100 {
+        host.frame(&mut scene, &input());
+        seen.extend_from_slice(host.script_changes());
+    }
+    for id in [PARENT, CHILD, OPPOSITE] {
+        assert!(seen.contains(&gid(id)), "{id:x} in {seen:?}");
+    }
+}
+
 #[test]
 fn a_script_moving_a_reference_moves_its_instance() {
     let (mut host, mut scene, _log) = started();

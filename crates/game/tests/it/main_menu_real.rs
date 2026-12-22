@@ -1,0 +1,230 @@
+//! The main menu ([`sky_game::main_menu`]) with the game's `startmenu.swf`
+//! and data, headless, and the sessions it starts. Needs SKYRIM_DATA.
+
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::time::{Duration, Instant};
+
+use sky_game::audio::fake::FakeAudio;
+use sky_game::boot::GameLog;
+use sky_game::exterior::open_worldspace_from;
+use sky_game::load::Sources;
+use sky_game::main_menu::{Choice, MainMenuScreen, open};
+use sky_game::session::{Input, Session, SessionConfig, UiConfig};
+use sky_game::sink::{NoRender, RecordingScene};
+use sky_ui::UiKey;
+use sky_world::World;
+use winit::keyboard::KeyCode;
+
+const DT: f32 = 1.0 / 30.0;
+
+fn sources() -> Sources {
+    let data = PathBuf::from(std::env::var("SKYRIM_DATA").expect("SKYRIM_DATA"));
+    Sources::from_data(&data, None, None).expect("sources")
+}
+
+fn ui_config() -> UiConfig {
+    UiConfig {
+        data_dir: sources().data,
+        ..UiConfig::default()
+    }
+}
+
+fn screen(dir: &Path) -> MainMenuScreen<FakeAudio> {
+    let audio: sky_game::session::AudioStart<FakeAudio> = Box::new(|_| FakeAudio::default());
+    let mut s = open(
+        &sources(),
+        &ui_config(),
+        dir.to_path_buf(),
+        None,
+        Some(audio),
+    )
+    .expect("menu");
+    let end = Instant::now() + Duration::from_secs(60);
+    while !s.listed() {
+        assert!(Instant::now() < end, "the saves are not listed");
+        std::thread::sleep(Duration::from_millis(2));
+        s.step(DT, &Input::default(), None);
+    }
+    steps(&mut s, None, 90);
+    s
+}
+
+/// Steps the screen, to its first choice.
+fn steps(
+    s: &mut MainMenuScreen<FakeAudio>,
+    world: Option<&Arc<World<'static>>>,
+    frames: u32,
+) -> Option<Choice> {
+    (0..frames).find_map(|_| s.step(DT, &Input::default(), world))
+}
+
+fn tap(s: &mut MainMenuScreen<FakeAudio>, key: UiKey) {
+    s.ui_mut().key(key, true);
+    s.ui_mut().key(key, false);
+    steps(s, None, 30);
+}
+
+fn entries(s: &mut MainMenuScreen<FakeAudio>) -> Vec<(String, bool)> {
+    s.ui_mut().main_menu().expect("menu").entries()
+}
+
+/// The choice, once the workers are done.
+fn choice(s: &mut MainMenuScreen<FakeAudio>, world: &Arc<World<'static>>) -> Option<Choice> {
+    let end = Instant::now() + Duration::from_secs(60);
+    loop {
+        if let Some(c) = steps(s, Some(world), 30) {
+            return Some(c);
+        }
+        if !s.waiting() || Instant::now() > end {
+            return None;
+        }
+        std::thread::sleep(Duration::from_millis(5));
+    }
+}
+
+fn session(dir: &Path) -> (Session<FakeAudio>, RecordingScene) {
+    let setup = open_worldspace_from(&sources(), "Tamriel", (0, 0)).expect("world");
+    let mut config = SessionConfig::<FakeAudio> {
+        scripts: Some(GameLog::new(None).expect("log")),
+        ui: UiConfig {
+            on: false,
+            ..ui_config()
+        },
+        lod: false,
+        ..SessionConfig::default()
+    };
+    config.saves.dir = dir.to_path_buf();
+    config.saves.autosave = false;
+    (Session::exterior(setup, config), RecordingScene::default())
+}
+
+fn until(
+    s: &mut (Session<FakeAudio>, RecordingScene),
+    what: &str,
+    mut done: impl FnMut(&mut Session<FakeAudio>) -> bool,
+) {
+    let end = Instant::now() + Duration::from_secs(120);
+    loop {
+        s.0.step(DT, &Input::default(), &mut s.1, &mut NoRender);
+        if done(&mut s.0) {
+            return;
+        }
+        assert!(Instant::now() < end, "timed out: {what}");
+        std::thread::sleep(Duration::from_millis(2));
+    }
+}
+
+#[test]
+#[ignore = "needs the game (SKYRIM_DATA)"]
+fn without_a_save_neither_continue_nor_load_is_offered_and_new_waits_for_the_world() {
+    let dir = tempfile::tempdir().expect("dir");
+    let mut s = screen(dir.path());
+    let list = entries(&mut s);
+    let texts: Vec<&str> = list.iter().map(|(t, _)| t.as_str()).collect();
+    assert_eq!(texts, ["$NEW", "$LOAD", "$QUIT"], "{list:?}");
+    assert_eq!(
+        list.iter().map(|e| e.1).collect::<Vec<_>>(),
+        [false, true, false]
+    );
+    tap(&mut s, UiKey::Enter);
+    assert!(s.waiting(), "New waits: the world is not read");
+    let world = session(dir.path()).0.world().clone();
+    assert_eq!(choice(&mut s, &world), Some(Choice::New));
+}
+
+#[test]
+#[ignore = "needs the game (SKYRIM_DATA)"]
+fn a_save_is_loaded_again_after_going_back_to_the_menu() {
+    let dir = tempfile::tempdir().expect("dir");
+    let mut first = session(dir.path());
+    until(&mut first, "the scripts", |s| s.runtime().is_some());
+    let world = first.0.world().clone();
+    first
+        .0
+        .step(DT, &Input::press(KeyCode::F5), &mut first.1, &mut NoRender);
+    let saved = first.0.camera().position;
+    first.0.ask_main_menu();
+    let path = sky_game::saves::quicksave_path(dir.path());
+    until(&mut first, "the menu", |s| {
+        s.step(
+            DT,
+            &Input::default(),
+            &mut RecordingScene::default(),
+            &mut NoRender,
+        )
+        .main_menu
+    });
+    assert!(path.exists(), "the game is left only once it is written");
+    drop(first);
+
+    let mut loaded = Vec::new();
+    // Continue, then Load: the same save, over a fresh session each time.
+    for keys in [
+        vec![UiKey::Enter],
+        vec![UiKey::Down, UiKey::Down, UiKey::Enter],
+    ] {
+        let mut s = screen(dir.path());
+        assert_eq!(entries(&mut s)[0], ("$CONTINUE".to_owned(), false));
+        let load = keys.len() > 1;
+        for k in keys {
+            tap(&mut s, k);
+        }
+        if load {
+            // The save in the list, then "Load this game?".
+            tap(&mut s, UiKey::Enter);
+            tap(&mut s, UiKey::Enter);
+        }
+        assert_eq!(choice(&mut s, &world), Some(Choice::Load(path.clone())));
+        let mut game = session(dir.path());
+        game.0.load_when_ready(path.clone());
+        until(&mut game, "the load", |s| !s.menu_load_pending());
+        loaded.push((game.0.camera().position, game.0.camera().yaw));
+    }
+    assert_eq!(loaded[0], loaded[1]);
+    assert!(
+        (loaded[0].0 - saved).truncate().length() < 1.0,
+        "{loaded:?} {saved}"
+    );
+}
+
+#[test]
+#[ignore = "needs the game (SKYRIM_DATA)"]
+fn a_save_that_cannot_be_read_says_so_and_the_menu_stays() {
+    let dir = tempfile::tempdir().expect("dir");
+    std::fs::write(dir.path().join("save-1.skysave"), b"broken").expect("write");
+    let mut s = screen(dir.path());
+    let world = session(dir.path()).0.world().clone();
+    tap(&mut s, UiKey::Enter);
+    assert_eq!(choice(&mut s, &world), None);
+    assert!(s.ui_mut().message_open(), "said in a message box");
+    tap(&mut s, UiKey::Enter);
+    assert!(!s.ui_mut().message_open());
+    // The list is still there to choose from.
+    tap(&mut s, UiKey::Down);
+    tap(&mut s, UiKey::Enter);
+    assert_eq!(choice(&mut s, &world), Some(Choice::New));
+}
+
+#[test]
+#[ignore = "needs the game (SKYRIM_DATA)"]
+fn the_keys_still_work_after_a_question_is_declined_and_a_held_one_answers_nothing() {
+    let dir = tempfile::tempdir().expect("dir");
+    let mut s = screen(dir.path());
+    // A key held since the game was left: only its repeats come.
+    let mut held = Input::press(KeyCode::Enter);
+    held.keys[0].repeat = true;
+    for _ in 0..30 {
+        s.step(DT, &held, None);
+    }
+    assert!(!s.waiting(), "a repeat chose an entry");
+    // Quit, and no to its question; then up to New.
+    tap(&mut s, UiKey::Down);
+    tap(&mut s, UiKey::Down);
+    tap(&mut s, UiKey::Enter);
+    tap(&mut s, UiKey::Escape);
+    tap(&mut s, UiKey::Up);
+    tap(&mut s, UiKey::Up);
+    tap(&mut s, UiKey::Enter);
+    assert!(s.waiting(), "New is chosen");
+}

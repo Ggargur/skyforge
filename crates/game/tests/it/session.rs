@@ -13,6 +13,7 @@ use sky_game::session::Input;
 use sky_game::session::Pointer;
 use sky_loadorder::GlobalFormId;
 use sky_runtime::magic::Cast;
+use sky_runtime::player_controls::{JOURNAL_TABS, MOVEMENT, NO_SAVING, PlayerControls};
 use sky_world::magic_fixture as mx;
 use sky_world::testutil::{self as fx, doors_plugin, world_of};
 use winit::keyboard::KeyCode;
@@ -107,6 +108,65 @@ fn a_quicksave_and_a_quickload_put_the_game_back() {
             .and_then(|rt| rt.actor_value(me, "Health"))
             .is_some_and(|h| (h - 321.0).abs() < 1e-3)
     });
+}
+
+#[test]
+fn a_load_from_the_main_menu_of_another_cell_stays_black_until_the_arrival() {
+    let world = fx::doors_world().expect("door fixture");
+    let mut cellar = boot_in(world, fx::gid(fx::CELLAR), 0, |_| {});
+    cellar.until("the scripts to start", 60, |s, _| s.runtime().is_some());
+    cellar.step(&key(KeyCode::F5));
+    let path = cellar.save_path();
+    cellar.until("the save to be written", 30, |_, _| path.exists());
+
+    let mut r = boot();
+    r.session.load_when_ready(path);
+    let end = Instant::now() + Duration::from_secs(60);
+    while r.session.menu_load_pending() {
+        assert!(Instant::now() < end, "the save never loaded");
+        let fade = r.step(&Input::default()).fade;
+        assert!(fade >= 1.0, "the inn shows before the cellar: {fade}");
+        std::thread::sleep(Duration::from_millis(2));
+    }
+    while r.step(&Input::default()).fade > 0.0 {
+        assert!(Instant::now() < end, "the cellar never shows");
+        std::thread::sleep(Duration::from_millis(2));
+    }
+}
+
+/// What the opening takes stays in the game it was taken in: the main menu
+/// is reached without waiting for a save that is refused, and the next
+/// game's load has none of it.
+#[test]
+fn the_main_menu_in_the_middle_of_the_opening_leaves_none_of_it_to_the_next_game() {
+    let mut opening = boot();
+    opening.until("the scripts to start", 60, |s, _| s.runtime().is_some());
+    opening.step(&key(KeyCode::F5));
+    let path = opening.save_path();
+    opening.until("the save to be written", 30, |_, _| path.exists());
+    let rt = opening.session.runtime_mut().expect("scripts");
+    rt.edit_controls(|c| {
+        c.disabled = MOVEMENT | JOURNAL_TABS;
+        c.chargen = NO_SAVING;
+    });
+    rt.hold_black();
+    assert_eq!(opening.step(&key(KeyCode::F5)).fade, 1.0);
+    assert_eq!(
+        opening.session.last_notice(),
+        Some("The game could not be saved: saving is turned off for now")
+    );
+    opening.session.ask_main_menu();
+    assert!(opening.step(&Input::default()).main_menu);
+
+    let mut next = boot();
+    next.session.load_when_ready(path.clone());
+    next.until("the save to load", 60, |s, _| !s.menu_load_pending());
+    next.until("the picture", 30, |s, _| {
+        s.runtime().is_some_and(|rt| rt.fade_level() == 0.0)
+    });
+    assert_eq!(next.session.player_controls(), PlayerControls::default());
+    let view = next.step(&Input::default());
+    assert_eq!((view.fade, view.main_menu), (0.0, false));
 }
 
 #[test]

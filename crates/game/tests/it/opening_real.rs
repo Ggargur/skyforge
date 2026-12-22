@@ -1,17 +1,24 @@
 //! A new game on the real data (`--new-game`): the opening quest runs by
 //! itself to the point where the carts would set off.
 
+use std::collections::HashMap;
 use std::path::Path;
 use std::time::{Duration, Instant};
 
+use sky_game::adapt::actor_key;
 use sky_game::audio::fake::FakeAudio;
 use sky_game::boot::GameLog;
 use sky_game::exterior::open_worldspace;
 use sky_game::session::new_game::OPENING_QUEST;
-use sky_game::session::{Session, SessionConfig};
+use sky_game::session::{Input, Pointer, Session, SessionConfig};
 use sky_game::sink::RecordingScene;
+use sky_loadorder::GlobalFormId;
+use winit::keyboard::KeyCode;
 
 use crate::common::Headless;
+
+/// `SittingAngleLimit` in `Skyrim.esm`.
+const SITTING_ANGLE_LIMIT: GlobalFormId = GlobalFormId(0x0007_F8F0);
 
 /// Stage 10 moves the player to the opening's start, stage 12 comes from
 /// the horses' `OnCellLoad` once that cell is in, and the ride's scene
@@ -39,6 +46,9 @@ fn a_new_game_reaches_stage_15_of_the_opening_by_itself() {
         dir,
     };
     r.session.start_opening_when_ready();
+    // A new game is black from its first frame.
+    let mut black = r.step(&Default::default()).fade;
+    assert_eq!(black, 1.0);
 
     let done = |s: &Session<FakeAudio>| {
         s.runtime()
@@ -49,7 +59,11 @@ fn a_new_game_reaches_stage_15_of_the_opening_by_itself() {
     let mut seen = Vec::new();
     while !seen.contains(&15) {
         assert!(Instant::now() < end, "stuck at stages {seen:?}");
-        r.step(&Default::default());
+        let fade = r.step(&Default::default()).fade;
+        // Never shown and black again: no frame of the world slips in
+        // before the script's black.
+        assert!(fade <= black, "{black} then {fade}");
+        black = fade;
         seen = done(&r.session);
         std::thread::sleep(Duration::from_millis(8));
     }
@@ -61,12 +75,159 @@ fn a_new_game_reaches_stage_15_of_the_opening_by_itself() {
     let tether = "ObjectReference.TetherToHorse";
     while !log.summary().unbound_natives.contains_key(tether) {
         assert!(Instant::now() < end, "still waiting for the carts");
-        r.step(&Default::default());
+        let fade = r.step(&Default::default()).fade;
+        assert!(fade <= black, "{black} then {fade}");
+        black = fade;
         std::thread::sleep(Duration::from_millis(8));
     }
+    riders_and_horses_are_run_and_drawn(&mut r, end);
     // The script's move took the player out of the cells it started in.
     let at = r.session.camera().position;
     assert!(at.truncate().length() > 20_000.0, "{at}");
+    // Stage 10 took the controls; looking is left, within the seat's limit.
+    let rt = r.session.runtime().expect("scripts");
+    let c = r.session.player_controls();
+    assert!(!c.movement && !c.fighting && !c.menu && !c.cam_switch && !c.sneaking);
+    assert!(c.looking && !c.saving && !c.waiting && !c.arms);
+    let limit = rt.global(SITTING_ANGLE_LIMIT).expect("SittingAngleLimit");
+    assert!((limit - 2.618).abs() < 1e-3, "{limit}");
+
+    // The fade: 14 seconds black, then 15 to fade in.
+    let mut levels = Vec::new();
+    loop {
+        assert!(Instant::now() < end, "still black: {:?}", levels.last());
+        let fade = r.step(&Default::default()).fade;
+        assert!(fade <= black, "{black} then {fade}");
+        black = fade;
+        levels.push(fade);
+        if fade == 0.0 {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(2));
+    }
+    assert!(levels.iter().any(|&l| l > 0.2 && l < 0.8), "no fade in");
+
+    // The movement keys do nothing.
+    let feet = r.step(&Default::default()).camera.position.truncate();
+    r.step(&Input::press(KeyCode::KeyW));
+    for _ in 0..60 {
+        r.step(&Default::default());
+    }
+    let after = r.step(&Input::release(KeyCode::KeyW)).camera.position;
+    assert!(after.truncate().distance(feet) < 1.0, "{after}");
+    // The look stops at the limit.
+    let seat = r.session.runtime().and_then(|rt| rt.seat_heading());
+    let seat = seat.expect("a seat");
+    let turn = Input {
+        pointer: vec![Pointer::Motion {
+            dx: 100_000.0,
+            dy: 0.0,
+        }],
+        ..Input::default()
+    };
+    let yaw = r.step(&turn).camera.yaw;
+    let off = (yaw - seat).sin().atan2((yaw - seat).cos()).abs();
+    assert!(off <= limit + 1e-3, "{off} past {limit}");
+
+    // Stage 160 (up from the block) gives movement back and ends the cart
+    // HUD; stage 240 (hands cut free) gives everything.
+    let rt = r.session.runtime_mut().expect("scripts");
+    assert!(rt.set_stage(OPENING_QUEST, 160));
+    r.until("movement to be given back", 60, |s, _| {
+        let c = s.player_controls();
+        c.movement && c.looking && c.sneaking && c.hud_mode.is_none()
+    });
+    let rt = r.session.runtime_mut().expect("scripts");
+    assert!(rt.set_stage(OPENING_QUEST, 240));
+    r.until("everything to be given back", 60, |s, _| {
+        let c = s.player_controls();
+        c.movement && c.fighting && c.cam_switch && c.menu && c.activate && c.journal_tabs && c.arms
+    });
+
     let summary = log.summary();
+    for name in summary.unbound_natives.keys() {
+        assert!(
+            !name.contains("Controls") && !name.contains("FadeOutGame"),
+            "{name}"
+        );
+    }
     eprintln!("stages {seen:?}, player at {at}\n{summary:#?}");
+}
+
+/// The riders the script moved in from Windhelm, Solitude and elsewhere
+/// stand at their markers, and the cart horses, disabled until the quest
+/// starts, set out along the road.
+fn riders_and_horses_are_run_and_drawn(r: &mut Headless, end: Instant) {
+    let world = std::sync::Arc::clone(r.session.world());
+    let aliases = world
+        .with_record(OPENING_QUEST, |_, body| {
+            <sky_records::Qust as sky_records::RecordView>::decode(body, false)
+                .map(|q| {
+                    let of = |a: &sky_records::quest::QuestAlias| (a.name.to_string(), a.id);
+                    q.aliases.iter().map(of).collect::<HashMap<_, _>>()
+                })
+                .expect("MQ101")
+        })
+        .expect("MQ101")
+        .expect("MQ101");
+    let of = |s: &Session<FakeAudio>, name: &str| {
+        s.runtime()
+            .and_then(|rt| rt.alias_ref(OPENING_QUEST, aliases[name]))
+            .unwrap_or_else(|| panic!("{name} is not filled"))
+    };
+    let riders = [
+        "Hadvar",
+        "Ralof",
+        "GeneralTullius",
+        "Ulfric",
+        "Prisoner01",
+        "StormcloakPrisoner01",
+        "StormcloakPrisoner02",
+        "StormcloakPrisoner03",
+        "StormcloakPrisoner04",
+        "ImperialSoldier01",
+        "ImperialSoldier02",
+    ];
+    // The two that pull the carts, and their references' placed spots.
+    let horses = [761_330, 768_369].map(|id| GlobalFormId::new(0, id));
+    let mut everyone: Vec<GlobalFormId> = riders.iter().map(|n| of(&r.session, n)).collect();
+    everyone.extend(horses);
+    let at = |s: &Session<FakeAudio>, id| {
+        let p = s.runtime().and_then(|rt| rt.position(id));
+        glam::Vec3::from(p.expect("placed"))
+    };
+    let from = horses.map(|h| at(&r.session, h));
+    loop {
+        let missing: Vec<&GlobalFormId> = everyone
+            .iter()
+            .filter(|&&id| {
+                let key = actor_key(id);
+                !r.scene.motions.contains_key(&key)
+                    || !r.scene.instances.iter().any(|i| i.model == key)
+            })
+            .collect();
+        let walked = horses
+            .iter()
+            .zip(from)
+            .all(|(&h, f)| at(&r.session, h).distance(f) > 200.0);
+        if missing.is_empty() && walked {
+            break;
+        }
+        assert!(
+            Instant::now() < end,
+            "not run and drawn: {missing:?}, horses walked: {walked}"
+        );
+        r.step(&Default::default());
+        std::thread::sleep(Duration::from_millis(8));
+    }
+    // All at the column of carts, at whichever marker the script sent them.
+    let start = at(&r.session, of(&r.session, "PlayerStartMarker"));
+    for name in riders {
+        let apart = at(&r.session, of(&r.session, name)).distance(start);
+        assert!(apart < 2048.0, "{name} is {apart} from the start");
+        // The quest's truce holds: nobody fights (`ALFC`).
+        let id = of(&r.session, name);
+        let foe = r.session.runtime().and_then(|rt| rt.combat_target(id));
+        assert_eq!(foe, None, "{name} fights");
+    }
 }

@@ -361,6 +361,8 @@ pub(crate) struct State {
     pub(crate) crafting: crate::crafting::CraftingData,
     /// The books the player has read (`books.rs`).
     pub(crate) books: crate::books::BooksData,
+    /// What scripts took from the player (`player_controls.rs`).
+    pub(crate) controls: crate::player_controls::ControlsState,
     /// The player's favourites and hotkeys (`favorites.rs`).
     pub(crate) favorites: crate::favorites::FavoritesData,
     /// Map markers whose flags play or scripts changed (`markers.rs`).
@@ -459,6 +461,7 @@ impl State {
             speech: Default::default(),
             crafting: Default::default(),
             books: Default::default(),
+            controls: Default::default(),
             favorites: Default::default(),
             markers: Default::default(),
             triggers: Default::default(),
@@ -790,6 +793,29 @@ impl State {
     pub fn parent_cell(&mut self, id: GlobalFormId) -> Option<GlobalFormId> {
         let moved = self.reference(id)?.cell;
         moved.or_else(|| self.world.reference_cell(id))
+    }
+
+    /// See [`crate::Runtime::moved_actor`].
+    pub(crate) fn moved_actor(&mut self, id: GlobalFormId) -> Option<GlobalFormId> {
+        if id == self.player {
+            return None;
+        }
+        let r = self.reference(id)?;
+        let (actor, base, cell, at) = (r.signature == *b"ACHR", r.base, r.cell, r.position);
+        let base = base.filter(|_| actor)?;
+        let cell = cell?;
+        if Some(cell) != self.world.reference_cell(id) {
+            return Some(base);
+        }
+        // A worldspace's persistent cell holds the whole world: there the
+        // grid square says where the reference is.
+        let persistent = matches!(
+            self.world.cell_space(cell),
+            Some(CellSpace::Exterior { grid: None, .. })
+        );
+        let was = self.ref_baseline.get(&id)?.position;
+        (persistent && sky_world::grid_of(at[0], at[1]) != sky_world::grid_of(was[0], was[1]))
+            .then_some(base)
     }
 
     /// Whether the reference has its 3D: the player, or an enabled

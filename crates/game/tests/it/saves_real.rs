@@ -403,6 +403,7 @@ fn runtime_diff(a: &RuntimeSnapshot, b: &RuntimeSnapshot) -> Vec<String> {
         pickpocket,
         crafting,
         books,
+        controls,
         favorites,
         markers,
         resets,
@@ -504,6 +505,7 @@ fn runtime_diff(a: &RuntimeSnapshot, b: &RuntimeSnapshot) -> Vec<String> {
     one("pickpocket", pickpocket, &b.pickpocket, &mut o);
     one("crafting", crafting, &b.crafting, &mut o);
     one("books", books, &b.books, &mut o);
+    one("controls", controls, &b.controls, &mut o);
     one("favorites", favorites, &b.favorites, &mut o);
     one("markers", markers, &b.markers, &mut o);
     one("triggers", triggers, &b.triggers, &mut o);
@@ -640,6 +642,7 @@ fn save(t: &mut Town) -> SaveGame {
             game_days: days,
             saved_at: 0,
             plugins: Vec::new(),
+            ..Default::default()
         },
         player: Some(PlayerState {
             space: Space::Exterior(t.ws),

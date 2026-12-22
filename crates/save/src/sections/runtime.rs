@@ -551,6 +551,8 @@ pub(crate) fn read_runtime(r: &mut Reader<'_>, vm: VmSnapshot) -> Result<Runtime
         story: Default::default(),
         // In `FAVS` ([`read_favorites`]).
         favorites: Default::default(),
+        // In `CTRL` (`controls.rs`).
+        controls: Default::default(),
         markers: Default::default(),
         triggers: Default::default(),
         // In `BOOK` ([`read_books`]).

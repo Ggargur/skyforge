@@ -46,6 +46,7 @@ Add one of these to choose what to load:
 |---|---|
 | An exterior | `--worldspace Tamriel --at 4 -3` |
 | An interior | `--cell WhiterunBanneredMare` |
+| The main menu: continue, new game, load, quit | nothing but `--data` |
 | The opening of a new game | `--new-game` (no cell or worldspace) |
 | One mesh | `--mesh meshes/clutter/barrel01.nif` (repeatable) |
 | A list of placed meshes | `--instances placed.txt` (one `model-path m0..m15` per line, column-major) |

@@ -580,7 +580,8 @@ sub-page first).
   game's day and hour; saves hold no picture. X or the bar's button
   deletes. Saving over the autosave's or the quicksave's row makes a new
   file. Installed content, settings,
-  controls and help are greyed out, and there is no main menu yet.
+  controls and help are greyed out. Quit, then "Main Menu", puts the game
+  down (once a save being written is done) and opens the [main menu](#main-menu).
 
 Sources: the compiled ActionScript of the game's `quest_journal.swf`, read
 for how the movie behaves and what it expects of the engine (no listing of
@@ -593,6 +594,27 @@ of a save's line.
 Not done: the stats page (its tab is off), tracked quests on the compass
 (it shows them as before), and an alias tag of an empty alias stays as
 written, as in dialogue.
+
+## Main menu
+
+Started with no `--cell`, `--worldspace`, `--new-game`, `--mesh` or
+`--instances`, the viewer opens `startmenu.swf` over the logo
+(`meshes/interface/logo/logo.nif`) with the main theme. Continue loads the
+newest save, New starts the opening as `--new-game` does, Load lists the
+saves (the card gives the place, level, day and hour; saves hold no
+picture) and Quit asks, then leaves. With no save Continue is not listed
+and Load is greyed. Credits is taken off the list, and the movie's sounds
+are not played.
+
+The menu needs only the files mounted; the plugins are read behind it, and
+an entry chosen early waits, the menu going on. A save is read and decoded
+on a worker before the menu is left: one that cannot be says so in a
+message box. Each game is a new session over a fresh read of the plugins,
+so nothing of the last one reaches it.
+
+TODO(unverified): the camera, light and any mist behind the menu, the
+theme's volume, and whether New and Continue ask first. The original lists
+characters before their saves; saves here hold no character.
 
 ## Sources of the menus
 
@@ -618,6 +640,7 @@ which already had been. No logic of a movie was found copied into ours.
 | `quest_journal.swf` | ActionScript, SkyUI, running ([Journal](#journal)) |
 | `tweenmenu.swf` | ActionScript, running (`sky_ui::tween_menu`) |
 | `map.swf` | ActionScript, running (`sky_ui::map_menu`) |
+| `startmenu.swf` | ActionScript, running (`sky_ui::main_menu`) |
 
 ## Input routing
 
@@ -856,8 +879,8 @@ script-guard commit, from a fork ([Modded menus](#modded-menus)).
 
 - In the journal: the stats page, settings, controls and help (#284).
 - The other menus: the local map
-  menu and fast travel (#286), the main menu, loading screens and the
-  character menu (#288).
+  menu and fast travel (#286), loading screens and the character menu
+  (#288).
 - In the crafting menu: the 3D item preview (`ShowItem3D`,
   `StartMouseRotation`), the smithing and constructible confirmations.
 - In books: pictures centred by `<p align='center'>`, text wrapping

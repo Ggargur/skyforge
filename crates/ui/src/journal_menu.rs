@@ -162,6 +162,10 @@ pub struct SaveRow {
     pub corrupt: bool,
     /// The number before it (a manual save's).
     pub number: Option<u32>,
+    /// Where it was saved, for the card (empty: `text` stands for it).
+    pub place: String,
+    /// The player's level then (0: the save does not say).
+    pub level: u16,
 }
 
 /// What the player did in the journal.
@@ -308,22 +312,7 @@ impl JournalMenu {
     /// The answer to [`JournalEvent::ListSaves`], newest first.
     pub fn set_saves(&mut self, rows: &[SaveRow]) {
         let rows = &rows[..rows.len().min(MAX_SAVE_ROWS)];
-        let entries: Vec<Value> = rows
-            .iter()
-            .map(|r| {
-                let mut fields = vec![
-                    ("text", Value::String(r.text.clone())),
-                    // The card (`PlayerInfoText`) reads these.
-                    ("name", Value::String(r.text.clone())),
-                    ("dateString", Value::String(r.date.clone())),
-                    ("corrupt", r.corrupt.into()),
-                ];
-                if let Some(n) = r.number {
-                    fields.push(("fileNum", num(n)));
-                }
-                obj(fields)
-            })
-            .collect();
+        let entries: Vec<Value> = rows.iter().map(save_entry).collect();
         self.fill(SAVES, &entries);
         self.rows = rows.len();
         self.menu.delegate(
@@ -592,6 +581,29 @@ impl JournalMenu {
             self.handle_calls();
         }
     }
+}
+
+/// A row as the save lists' movies hold it; the card reads the fields
+/// after `text`.
+pub(crate) fn save_entry(r: &SaveRow) -> Value {
+    let name = if r.place.is_empty() {
+        &r.text
+    } else {
+        &r.place
+    };
+    let mut fields = vec![
+        ("text", Value::String(r.text.clone())),
+        ("name", Value::String(name.clone())),
+        ("dateString", Value::String(r.date.clone())),
+        ("corrupt", r.corrupt.into()),
+    ];
+    if r.level > 0 {
+        fields.push(("level", num(r.level)));
+    }
+    if let Some(n) = r.number {
+        fields.push(("fileNum", num(n)));
+    }
+    obj(fields)
 }
 
 /// A share as the meter takes it, 0 to 100.

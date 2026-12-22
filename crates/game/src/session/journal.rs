@@ -43,6 +43,11 @@ impl<A: AudioOut> Session<A> {
         {
             return false;
         }
+        let page = if self.player_controls().journal_tabs {
+            page
+        } else {
+            JournalPage::System
+        };
         let t = Instant::now();
         let mut data = JournalData {
             selected: self.journal.selected,
@@ -204,7 +209,7 @@ impl<A: AudioOut> Session<A> {
             JournalEvent::Quit => self.quit = true,
             JournalEvent::MainMenu => {
                 self.close_journal();
-                self.notify("There is no main menu yet");
+                self.ask_main_menu();
             }
             JournalEvent::Closed(quest) => {
                 self.journal.selected = quest.or(self.journal.selected);
@@ -215,7 +220,7 @@ impl<A: AudioOut> Session<A> {
     }
 
     /// Where the player is, for a new save's line.
-    fn place_name(&self) -> String {
+    pub(super) fn place_name(&self) -> String {
         let space = match self.travel.current() {
             SpaceKey::Interior(c) => c,
             SpaceKey::Exterior(w) => w,

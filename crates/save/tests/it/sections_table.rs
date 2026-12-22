@@ -13,7 +13,7 @@ const PLUGINS: [&str; 1] = ["Test.esm"];
 
 /// The optional sections as they were listed, in order, before the table
 /// existed, with the versions they were written at.
-const EXPECTED: [([u8; 4], u32); 27] = [
+const EXPECTED: [([u8; 4], u32); 28] = [
     (*b"AVAL", 2),
     (*b"DLOG", 1),
     (*b"SKY_", 1),
@@ -40,6 +40,7 @@ const EXPECTED: [([u8; 4], u32); 27] = [
     (*b"FLYR", 1),
     (*b"FAVS", 1),
     (*b"MARK", 1),
+    (*b"CTRL", 1),
     (*b"TRIG", 1),
 ];
 
@@ -370,6 +371,25 @@ fn full_save() -> SaveGame {
         tempered: vec![(f(2), f(42), vec![4, 2])],
         worn: vec![(f(2), vec![made(6)])],
     };
+    // `CTRL`
+    rt.controls = sky_runtime::player_controls::ControlsState {
+        disabled: 0b101,
+        pov_off: 2,
+        chargen: 7,
+        restrained: [f(40), f(41)].into(),
+        hide_arms: true,
+        hud_cart: true,
+        cart_lost: true,
+        fade: Some(sky_runtime::player_controls::Fade {
+            out: false,
+            white: true,
+            before: 14.0,
+            duration: 15.0,
+            elapsed: 1.0,
+        }),
+        seat: Some(1.5),
+        turn: None,
+    };
     // `FAVS`
     rt.favorites = sky_runtime::favorites::FavoritesSnapshot {
         entries: vec![
@@ -438,6 +458,7 @@ fn full_save() -> SaveGame {
             game_days: 3.25,
             saved_at: 1_700_000_000,
             plugins: PLUGINS.map(String::from).to_vec(),
+            ..Default::default()
         },
         player: Some(PlayerState {
             space: Space::Interior(gid(0x900)),
@@ -522,8 +543,9 @@ fn the_full_save_reads_back_whole() {
 /// `CRIM` the days served and the sentence's gear (16 bytes, appended
 /// without a version bump), `FLYR` the flights (51), `FAVS` the
 /// favourites (17), `MARK` the map markers (17) and then the byte of fast
-/// travel turned off (1).
-const GOLDEN: (usize, u64, usize, u64) = (76, 0x8df3_55d0_7578_60a8, 1271, 0x55bd_08d8_ee59_11db);
+/// travel turned off (1). `INFO` then appended the place and level (3 in
+/// this header); `CTRL` what scripts took from the player.
+const GOLDEN: (usize, u64, usize, u64) = (79, 0xa52f_94a6_2902_99e9, 1335, 0xf5d7_10d3_836c_bf20);
 
 // --------------------------------------------------- the table itself
 

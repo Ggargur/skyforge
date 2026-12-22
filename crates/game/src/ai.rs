@@ -605,8 +605,11 @@ impl CellActor {
 pub struct CellAi {
     pub cell: GlobalFormId,
     pub navmeshes: Vec<Arc<NavMeshData>>,
-    /// The cell's enabled actors, the dead marked.
+    /// The cell's actors not initially disabled, the dead marked.
     pub actors: Vec<CellActor>,
+    /// Its actors placed initially disabled, read like the others: a
+    /// script or an enable parent may bring them in.
+    pub disabled: Vec<CellActor>,
     /// Load doors of the spaces around the cell and its actors' places,
     /// newly read ([`crate::routes::explore`]). Filled by the caller (it
     /// reads other cells).
@@ -628,57 +631,50 @@ impl CellAi {
         actors: &[ActorInstance],
         capsule: PlayerConfig,
     ) -> CellAi {
-        let mut refs = RefCache::default();
-        let home = space_of_cell(world, cell);
-        let speeds = crate::physics::RaceSpeeds::read(world);
-        let actors = actors
-            .iter()
-            // The dead are kept (marked): a resurrection brings them back.
-            .filter(|a| is_visible(&a.flags))
-            .map(|a| {
-                let scale = a.transform.scale * a.appearance.height;
-                let types = speeds.movement(world, a.appearance.race, capsule.movement);
-                let spec = ActorSpec {
-                    reference: a.reference,
-                    packages: actor_packages(world, a.base, a.reference),
-                    feet: Vec3::from(a.transform.position),
-                    yaw: yaw_of(a.transform.rotation),
-                    editor_cell: Some(cell),
-                    cell: Some(cell),
-                    capsule: scaled_capsule(
-                        PlayerConfig {
-                            movement: types.default,
-                            ..capsule
-                        },
-                        scale,
-                    ),
-                    modes: types.modes,
-                };
-                let places = spec
-                    .packages
-                    .iter()
-                    .map(|p| place_of(world, &mut refs, &spec, p))
-                    .collect();
-                CellActor {
-                    scale,
-                    recipe: Some(Arc::new(actor_recipe(&a.appearance))),
-                    project: None,
-                    places,
-                    home,
-                    starts_dead: a.flags.starts_dead,
-                    gear: crate::combat::Gear::of(&a.appearance),
-                    spec,
-                }
-            })
-            .collect();
+        let mut reader = ActorReader::new(world, capsule);
+        // The dead are kept (marked): a resurrection brings them back.
+        let (enabled, disabled): (Vec<_>, Vec<_>) =
+            actors.iter().partition(|a| is_visible(&a.flags));
         CellAi {
             cell,
             navmeshes: cell_navmeshes(world, cell),
-            actors,
+            actors: enabled
+                .into_iter()
+                .map(|a| reader.read(a, Some(cell)))
+                .collect(),
+            disabled: disabled
+                .into_iter()
+                .map(|a| reader.read(a, Some(cell)))
+                .collect(),
             doors: Vec::new(),
             furniture: Vec::new(),
             inner_doors: Vec::new(),
         }
+    }
+
+    /// Reads the actor `reference` of base `base` alone, for one that is
+    /// not where its record has it: a placed one as its own cell lists
+    /// it, or one made at play (no record: it has no home).
+    pub fn read_actor(
+        world: &World<'_>,
+        reference: GlobalFormId,
+        base: GlobalFormId,
+        capsule: PlayerConfig,
+    ) -> Option<CellActor> {
+        let cell = world.reference_cell(reference);
+        let actor = match cell {
+            Some(_) => world.placed_actor(reference)?,
+            None => ActorInstance {
+                reference,
+                base,
+                appearance: Arc::new(world.actor_appearance(base, reference).ok()?),
+                level: 1,
+                transform: Default::default(),
+                flags: Default::default(),
+                ragdoll: Arc::from([]),
+            },
+        };
+        Some(ActorReader::new(world, capsule).read(&actor, cell))
     }
 
     /// Keeps the actors `keep` accepts (e.g. the ones scripts have
@@ -686,6 +682,65 @@ impl CellAi {
     /// parents).
     pub fn retain(&mut self, mut keep: impl FnMut(GlobalFormId) -> bool) {
         self.actors.retain(|a| keep(a.spec.reference));
+    }
+}
+
+/// The record work for actors, one at a time.
+struct ActorReader<'a, 'w> {
+    world: &'a World<'w>,
+    capsule: PlayerConfig,
+    speeds: crate::physics::RaceSpeeds,
+    refs: RefCache,
+}
+
+impl<'a, 'w> ActorReader<'a, 'w> {
+    fn new(world: &'a World<'w>, capsule: PlayerConfig) -> Self {
+        ActorReader {
+            world,
+            capsule,
+            speeds: crate::physics::RaceSpeeds::read(world),
+            refs: RefCache::default(),
+        }
+    }
+
+    /// `a`, whose record is in `cell` (None: made at play).
+    fn read(&mut self, a: &ActorInstance, cell: Option<GlobalFormId>) -> CellActor {
+        let world = self.world;
+        let scale = a.transform.scale * a.appearance.height;
+        let types = self
+            .speeds
+            .movement(world, a.appearance.race, self.capsule.movement);
+        let spec = ActorSpec {
+            reference: a.reference,
+            packages: actor_packages(world, a.base, a.reference),
+            feet: Vec3::from(a.transform.position),
+            yaw: yaw_of(a.transform.rotation),
+            editor_cell: cell,
+            cell,
+            capsule: scaled_capsule(
+                PlayerConfig {
+                    movement: types.default,
+                    ..self.capsule
+                },
+                scale,
+            ),
+            modes: types.modes,
+        };
+        let places = spec
+            .packages
+            .iter()
+            .map(|p| place_of(world, &mut self.refs, &spec, p))
+            .collect();
+        CellActor {
+            scale,
+            recipe: Some(Arc::new(actor_recipe(&a.appearance))),
+            project: None,
+            places,
+            home: cell.and_then(|c| space_of_cell(world, c)),
+            starts_dead: a.flags.starts_dead,
+            gear: crate::combat::Gear::of(&a.appearance),
+            spec,
+        }
     }
 }
 
@@ -2355,6 +2410,7 @@ mod tests {
         let mut d = AiDriver::new(AiConfig::default());
         for (c, r) in [(cell, 0x20), (other, 0x21)] {
             d.add_cell(CellAi {
+                disabled: Vec::new(),
                 cell: c,
                 navmeshes: Vec::new(),
                 actors: vec![CellActor::bare(spec(r, c), 1.0)],
@@ -2404,6 +2460,7 @@ mod tests {
             ..spec(r, cell)
         };
         d.add_cell(CellAi {
+            disabled: Vec::new(),
             cell,
             navmeshes: vec![empty_mesh(0x40)],
             actors: vec![
@@ -2439,6 +2496,7 @@ mod tests {
         let mut bigger = with_package(0x20);
         bigger.capsule = scaled_capsule(bigger.capsule, 2.0);
         d.add_cell(CellAi {
+            disabled: Vec::new(),
             cell,
             navmeshes: vec![empty_mesh(0x41)],
             actors: vec![

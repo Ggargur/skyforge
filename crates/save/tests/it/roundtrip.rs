@@ -212,6 +212,8 @@ fn save_of(rt: &mut Runtime) -> SaveGame {
             game_days: 3.25,
             saved_at: 1_700_000_000,
             plugins: Vec::new(),
+            place: "Whiterun".into(),
+            level: 12,
         },
         player: Some(PlayerState {
             space: Space::Interior(gid(0x900)),
@@ -240,7 +242,10 @@ fn round_trip(mut rt: Runtime, world: Arc<World<'static>>) {
     assert_eq!(back.info.description, "test");
     assert_eq!(back.info.game_days, 3.25);
     assert_eq!(back.info.plugins.len(), world.load_order().len());
-    assert_eq!(sky_save::read_info(&bytes).expect("info").game_days, 3.25);
+    let info = sky_save::read_info(&bytes).expect("info");
+    assert_eq!(info.game_days, 3.25);
+    // What a save list shows of it.
+    assert_eq!((info.place.as_str(), info.level), ("Whiterun", 12));
 
     let (mut copy, _) = runtime_over(world);
     let r = copy.restore(&back.runtime);

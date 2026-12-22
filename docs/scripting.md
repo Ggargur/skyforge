@@ -31,8 +31,8 @@ pass, and are counted by name.
 **Properties.** A `VMAD` value for a function-backed property runs its setter.
 
 `--new-game` also starts the opening quest, `MQ101`, whose script moves the
-player to where it begins. So far it runs to stage 15: the riders are not
-there and nothing moves ([#288](https://github.com/Ggargur/skyforge/issues/288)).
+player to where it begins, takes the controls and fades in from black. So far
+it runs to stage 15: the riders are not there and nothing moves ([#288](https://github.com/Ggargur/skyforge/issues/288)).
 
 ## Natives
 
@@ -89,6 +89,28 @@ A native that is not bound logs as unbound and is counted by name. The viewer
 prints the count on exit, which is the to-do list (#47).
 
 The semantics the public docs leave open are listed in the crate docs.
+
+## The player's controls
+
+`DisablePlayerControls`, `EnablePlayerControls`, the `Is...ControlsEnabled`
+functions, `SetInChargen`, `SetRestrained` on the player,
+`ShowFirstPersonGeometry`, `SetSittingRotation`, `SetHudCartMode` and
+`FadeOutGame` are bound. All of it is saved (section `CTRL`).
+
+- There is one set of flags, not one per script: any `EnablePlayerControls`
+  gives a control back. `false` for a control leaves it as it is. Camera
+  switching alone is held per system (`aiDisablePOVType`).
+- Taking movement takes sneaking and activating with it, stops the movement
+  keys and puts the HUD in its `MovementDisabled` mode. The pause key still
+  opens the journal's system page, which is all there is without the
+  journal tabs.
+- Character generation refuses saving and waiting, and says
+  `sCharGenControlsDisabled` when a taken control is tried.
+- While the `SittingAngleLimit` global is set, the first person view turns
+  only that many radians to each side.
+
+Not done: a restrained NPC is not held by the AI; the journal's tabs are not
+locked once it is open; a fade to white is drawn black.
 
 ## Scripts in the viewer
 
