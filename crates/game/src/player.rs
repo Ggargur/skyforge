@@ -82,6 +82,15 @@ pub enum Act {
     Shout,
     /// Let it go.
     ShoutRelease,
+    /// A hand's attack button goes down or up (`left`: the right mouse
+    /// button, the left hand); [`crate::buttons`] says what it does.
+    Button {
+        left: bool,
+        down: bool,
+    },
+    /// Both attack buttons are let go without swinging (a menu opened,
+    /// the window lost the focus).
+    LetGo,
 }
 
 impl std::str::FromStr for Act {
@@ -119,11 +128,29 @@ impl std::str::FromStr for Act {
             "view" => Act::View,
             "shout" => Act::Shout,
             "shoutrelease" => Act::ShoutRelease,
+            "right" => Act::Button {
+                left: false,
+                down: true,
+            },
+            "rightup" => Act::Button {
+                left: false,
+                down: false,
+            },
+            "lefthand" => Act::Button {
+                left: true,
+                down: true,
+            },
+            "lefthandup" => Act::Button {
+                left: true,
+                down: false,
+            },
+            "letgo" => Act::LetGo,
             _ => {
                 return Err(format!(
                     "`{s}`: not one of attack, power, left, dual, dualpower, block, unblock, draw, loose, weapon, face, \
                      provoke, meet, torch, cast, release, castleft, releaseleft, spell, sneak, \
-                     behind, ready, walk, forward, sprint, stop, jump, view, shout, shoutrelease"
+                     behind, ready, walk, forward, sprint, stop, jump, view, shout, shoutrelease, right, \
+                     rightup, lefthand, lefthandup, letgo"
                 ));
             }
         })

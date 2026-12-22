@@ -285,6 +285,10 @@ impl<A: AudioOut> Session<A> {
         if let Some(rt) = sc.host.runtime_mut() {
             self.turn.save_loaded(rt);
         }
+        // Nothing asked of the game left behind carries over.
+        self.acts.clear();
+        self.auto_move = false;
+        self.pause_asked = None;
         // The new runtime is told the sky's place again.
         self.weather_view.place = None;
         let hour = (l.info.game_days * 24.0).rem_euclid(24.0) as f32;

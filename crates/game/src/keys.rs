@@ -1,64 +1,80 @@
-//! What the viewer's keys do.
+//! What the keys and the mouse buttons do in the game, by the bindings of
+//! `controlmap.txt` ([`crate::controls`]).
 //!
-//! Held keys set the movement flags; the others are one-shot actions. A
+//! Held events set the movement flags; the others are one-shot actions. A
 //! key the system repeats while held ([`KeyEvent::repeat`] in winit) must
-//! not repeat a one-shot action: a held N would flip between flying and
-//! walking every repeat, and a held E would activate again and again.
+//! not repeat a one-shot action: a held R would draw and sheathe every
+//! repeat, and a held E would activate again and again.
+//!
+//! What only the viewer has (flying, the torch light, stepping through
+//! weapons and spells, the power attack keys) is on function keys that no
+//! default binding uses; a binding of the file wins over them.
 //!
 //! [`KeyEvent::repeat`]: winit::event::KeyEvent::repeat
+
+use std::collections::{HashMap, HashSet};
+use std::sync::Arc;
 
 use sky_render::MoveInput;
 use winit::keyboard::KeyCode;
 
-/// What a key press asks the viewer to do besides the movement flags.
+use crate::controls::{ControlMap, Device, GAMEPLAY, scan_code};
+
+/// What a press or release asks the viewer to do besides the movement
+/// flags.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum KeyAction {
     None,
     /// Jump (walking).
     Jump,
-    /// N: switch between walking and flying.
+    /// F1: switch between walking and flying.
     ToggleFly,
+    /// F2.
     ToggleTorch,
     Activate,
-    /// F5: save to the quicksave.
+    /// Save to the quicksave.
     QuickSave,
-    /// F9: load the quicksave.
+    /// Load the quicksave.
     QuickLoad,
-    /// Swing at whoever stands in front (R; T for a power attack). With
-    /// a bow in hand R draws it; with a spell or a staff it casts.
-    Attack {
-        power: bool,
+    /// An attack button (`left`: the left hand's) goes down or up.
+    Button {
+        left: bool,
+        down: bool,
     },
-    /// R let go: the drawn bow shoots, the charged spell goes.
-    AttackRelease,
-    /// Q held (true) or let go: the block, or the left hand's spell
-    /// (with a weapon in each hand, a swing of the left).
-    Block(bool),
-    /// G: swing both weapons; B: the dual power attack.
+    /// The attack buttons are let go without swinging.
+    LetGo,
+    /// F6: a power attack at once.
+    PowerAttack,
+    /// F7: swing both weapons; F8: the dual power attack.
     DualAttack {
         power: bool,
     },
-    /// X: change to the next weapon carried.
+    /// F3: change to the next weapon carried.
     NextWeapon,
-    /// P: put the next spell known in the right hand.
+    /// F4: put the next spell known in the right hand.
     NextSpell,
-    /// Z held (true) or let go: the shout key (the game's own).
+    /// The shout key held (true) or let go.
     Shout(bool),
-    /// Left Ctrl, walking: start or stop sneaking.
+    /// Start or stop sneaking (walking).
     Sneak,
-    /// I: open the inventory menu.
+    /// Open the inventory menu ("Quick Inventory").
     Inventory,
-    /// K: open the skills menu directly (the game's "Quick Stats").
+    /// Open the skills menu directly ("Quick Stats").
     Skills,
-    /// Tab: open the tween menu (Skills, Magic, Items, Map).
+    /// Open the tween menu (Skills, Magic, Items, Map).
     Tween,
-    /// H: draw the weapons or put them away.
+    /// Draw the weapons or put them away.
     Ready,
-    /// Caps Lock: walk instead of running, or run again.
+    /// Walk instead of running, or run again ("Toggle Always Run").
     ToggleWalk,
-    /// F: first or third person (the game's own key).
+    /// First or third person.
     TogglePov,
-    Exit,
+    /// Walk on without the key held, or stop.
+    AutoMove,
+    /// A forward or back key went down: it ends the auto-move.
+    Steer,
+    /// The pause key: there is no pause menu yet, so twice quits.
+    Pause,
     /// A key the menus take, pressed or let go, as a scripted run presses
     /// them by name (`--ui-key-at`). With no menus up it does nothing.
     Menu {
@@ -67,222 +83,287 @@ pub enum KeyAction {
     },
 }
 
+/// The gameplay events this build acts on. The rest (journal, magic, map,
+/// wait, favourites, the hotkeys) are read and do nothing until their
+/// menus exist.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Event {
+    Forward,
+    Back,
+    StrafeLeft,
+    StrafeRight,
+    Attack {
+        left: bool,
+    },
+    Activate,
+    ReadyWeapon,
+    TweenMenu,
+    TogglePov,
+    Zoom {
+        toward: bool,
+    },
+    Jump,
+    Sprint,
+    Shout,
+    Sneak,
+    Run,
+    ToggleRun,
+    AutoMove,
+    Quicksave,
+    Quickload,
+    Pause,
+    QuickInventory,
+    QuickStats,
+    /// Of the viewer's function keys.
+    Viewer(KeyAction),
+}
+
+impl Event {
+    pub fn named(name: &str) -> Option<Event> {
+        Some(match name {
+            "Forward" => Event::Forward,
+            "Back" => Event::Back,
+            "Strafe Left" => Event::StrafeLeft,
+            "Strafe Right" => Event::StrafeRight,
+            "Left Attack/Block" => Event::Attack { left: true },
+            "Right Attack/Block" => Event::Attack { left: false },
+            "Activate" => Event::Activate,
+            "Ready Weapon" => Event::ReadyWeapon,
+            "Tween Menu" => Event::TweenMenu,
+            "Toggle POV" => Event::TogglePov,
+            "Zoom In" => Event::Zoom { toward: true },
+            "Zoom Out" => Event::Zoom { toward: false },
+            "Jump" => Event::Jump,
+            "Sprint" => Event::Sprint,
+            "Shout" => Event::Shout,
+            "Sneak" => Event::Sneak,
+            "Run" => Event::Run,
+            "Toggle Always Run" => Event::ToggleRun,
+            "Auto-Move" => Event::AutoMove,
+            "Quicksave" => Event::Quicksave,
+            "Quickload" => Event::Quickload,
+            "Pause" => Event::Pause,
+            "Quick Inventory" => Event::QuickInventory,
+            "Quick Stats" => Event::QuickStats,
+            _ => return None,
+        })
+    }
+
+    fn viewer(code: KeyCode) -> Option<Event> {
+        Some(Event::Viewer(match code {
+            KeyCode::F1 => KeyAction::ToggleFly,
+            KeyCode::F2 => KeyAction::ToggleTorch,
+            KeyCode::F3 => KeyAction::NextWeapon,
+            KeyCode::F4 => KeyAction::NextSpell,
+            KeyCode::F6 => KeyAction::PowerAttack,
+            KeyCode::F7 => KeyAction::DualAttack { power: false },
+            KeyCode::F8 => KeyAction::DualAttack { power: true },
+            _ => return None,
+        }))
+    }
+}
+
+/// A key or a mouse button (by the file's mouse code).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum Source {
+    Key(KeyCode),
+    Mouse(u16),
+}
+
+/// The bindings, and what is down in the game.
+#[derive(Debug, Default)]
+pub struct Binds {
+    map: Arc<ControlMap>,
+    /// What each key down was pressed as: its release ends that, whatever
+    /// else is held by then.
+    down: HashMap<Source, Event>,
+    /// The keyboard codes down, for the chords.
+    codes: HashSet<u16>,
+}
+
+impl Binds {
+    pub fn new(map: Arc<ControlMap>) -> Binds {
+        Binds {
+            map,
+            ..Binds::default()
+        }
+    }
+
+    pub fn map(&self) -> &ControlMap {
+        &self.map
+    }
+
+    /// Whether a key of `event` is down.
+    pub fn holds(&self, event: Event) -> bool {
+        self.down.values().any(|&e| e == event)
+    }
+
+    fn event(&self, source: Source) -> Option<Event> {
+        let (device, code) = match source {
+            Source::Key(key) => (Device::Keyboard, scan_code(key)),
+            Source::Mouse(code) => (Device::Mouse, Some(code)),
+        };
+        let bound = code.and_then(|c| self.map.event(GAMEPLAY, device, c, &self.codes));
+        match (bound, source) {
+            (Some(name), _) => Event::named(name),
+            (None, Source::Key(key)) => Event::viewer(key),
+            (None, Source::Mouse(_)) => None,
+        }
+    }
+
+    /// Everything down lets go (a menu takes the input, the window loses
+    /// the focus): what that asks of the game.
+    pub fn release_all(&mut self) -> Vec<KeyAction> {
+        let attack = self
+            .down
+            .values()
+            .any(|e| matches!(e, Event::Attack { .. }));
+        let shout = self.holds(Event::Shout);
+        self.down.clear();
+        self.codes.clear();
+        attack
+            .then_some(KeyAction::LetGo)
+            .into_iter()
+            .chain(shout.then_some(KeyAction::Shout(false)))
+            .collect()
+    }
+}
+
 /// Applies a key event to the held-key flags and returns the one-shot
-/// action it asks for. `walking` says whether the player walks (Space
-/// jumps) or flies (Space rises); `repeat` is the system's key repeat.
-///
-/// Releasing Space always clears the rise flag: it may have been pressed
-/// while flying and released after switching to walking.
+/// action it asks for. `walking` says whether the player walks or flies;
+/// `repeat` is the system's key repeat.
 pub fn apply_key(
+    binds: &mut Binds,
     input: &mut MoveInput,
     code: KeyCode,
     pressed: bool,
     repeat: bool,
     walking: bool,
 ) -> KeyAction {
-    let once = pressed && !repeat;
-    match code {
-        KeyCode::Space => {
-            if walking {
-                if !pressed {
-                    input.up = false;
-                }
-                return if once {
-                    KeyAction::Jump
-                } else {
-                    KeyAction::None
-                };
-            }
-            input.up = pressed;
+    if let Some(c) = scan_code(code) {
+        if pressed {
+            binds.codes.insert(c);
+        } else {
+            binds.codes.remove(&c);
         }
-        KeyCode::KeyN => {
-            return if once {
-                KeyAction::ToggleFly
-            } else {
-                KeyAction::None
-            };
-        }
-        KeyCode::KeyW => input.forward = pressed,
-        KeyCode::KeyS => input.back = pressed,
-        KeyCode::KeyA => input.left = pressed,
-        KeyCode::KeyD => input.right = pressed,
-        // Walking, Ctrl sneaks (flying, it sinks, as C does).
-        KeyCode::ControlLeft if walking => {
-            input.down = false;
-            return if once {
-                KeyAction::Sneak
-            } else {
-                KeyAction::None
-            };
-        }
-        KeyCode::KeyC | KeyCode::ControlLeft => input.down = pressed,
-        KeyCode::ShiftLeft | KeyCode::ShiftRight => input.fast = pressed,
-        KeyCode::KeyL if once => return KeyAction::ToggleTorch,
-        KeyCode::KeyE if once => return KeyAction::Activate,
-        KeyCode::F5 if once => return KeyAction::QuickSave,
-        KeyCode::F9 if once => return KeyAction::QuickLoad,
-        KeyCode::KeyR if once => return KeyAction::Attack { power: false },
-        KeyCode::KeyR if !pressed => return KeyAction::AttackRelease,
-        KeyCode::KeyQ if once => return KeyAction::Block(true),
-        KeyCode::KeyQ if !pressed => return KeyAction::Block(false),
-        KeyCode::KeyX if once => return KeyAction::NextWeapon,
-        KeyCode::KeyP if once => return KeyAction::NextSpell,
-        KeyCode::KeyZ if once => return KeyAction::Shout(true),
-        KeyCode::KeyZ if !pressed => return KeyAction::Shout(false),
-        KeyCode::KeyT if once => return KeyAction::Attack { power: true },
-        KeyCode::KeyG if once => return KeyAction::DualAttack { power: false },
-        KeyCode::KeyB if once => return KeyAction::DualAttack { power: true },
-        KeyCode::KeyI if once => return KeyAction::Inventory,
-        KeyCode::KeyK if once => return KeyAction::Skills,
-        KeyCode::Tab if once => return KeyAction::Tween,
-        KeyCode::KeyH if once => return KeyAction::Ready,
-        KeyCode::CapsLock if once => return KeyAction::ToggleWalk,
-        KeyCode::KeyF if once => return KeyAction::TogglePov,
-        KeyCode::Escape if pressed => return KeyAction::Exit,
-        _ => {}
     }
-    KeyAction::None
+    apply(binds, input, Source::Key(code), pressed, repeat, walking)
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
+/// The same for a mouse button or a notch of the wheel.
+pub fn apply_button(
+    binds: &mut Binds,
+    input: &mut MoveInput,
+    code: u16,
+    pressed: bool,
+    walking: bool,
+) -> KeyAction {
+    apply(binds, input, Source::Mouse(code), pressed, false, walking)
+}
 
-    fn press(i: &mut MoveInput, code: KeyCode, walking: bool) -> KeyAction {
-        apply_key(i, code, true, false, walking)
-    }
-
-    #[test]
-    fn i_opens_the_inventory_once_per_press() {
-        let mut i = MoveInput::default();
-        assert_eq!(press(&mut i, KeyCode::KeyI, true), KeyAction::Inventory);
-        assert_eq!(press(&mut i, KeyCode::KeyK, true), KeyAction::Skills);
-        assert_eq!(press(&mut i, KeyCode::Tab, true), KeyAction::Tween);
-        assert_eq!(press(&mut i, KeyCode::KeyH, true), KeyAction::Ready);
-        assert_eq!(
-            press(&mut i, KeyCode::CapsLock, true),
-            KeyAction::ToggleWalk
-        );
-        assert_eq!(press(&mut i, KeyCode::KeyF, true), KeyAction::TogglePov);
-        assert_eq!(
-            apply_key(&mut i, KeyCode::KeyF, true, true, true),
-            KeyAction::None
-        );
-        assert_eq!(
-            apply_key(&mut i, KeyCode::KeyI, true, true, true),
-            KeyAction::None
-        );
-    }
-
-    #[test]
-    fn a_repeating_key_does_not_repeat_its_action() {
-        let mut i = MoveInput::default();
-        assert_eq!(press(&mut i, KeyCode::KeyN, true), KeyAction::ToggleFly);
-        for code in [
-            KeyCode::KeyN,
-            KeyCode::KeyE,
-            KeyCode::KeyL,
-            KeyCode::Space,
-            KeyCode::F5,
-            KeyCode::F9,
-        ] {
-            assert_eq!(
-                apply_key(&mut i, code, true, true, true),
-                KeyAction::None,
-                "{code:?}"
-            );
+fn apply(
+    binds: &mut Binds,
+    input: &mut MoveInput,
+    source: Source,
+    pressed: bool,
+    repeat: bool,
+    walking: bool,
+) -> KeyAction {
+    // A release that was never pressed in the game (it was a menu's) only
+    // clears the flags.
+    let mut known = true;
+    let event = if pressed {
+        match binds.down.get(&source) {
+            Some(&e) => Some(e),
+            None => {
+                let e = binds.event(source);
+                if let Some(e) = e {
+                    binds.down.insert(source, e);
+                }
+                e
+            }
         }
-        assert_eq!(press(&mut i, KeyCode::KeyE, true), KeyAction::Activate);
-        assert_eq!(press(&mut i, KeyCode::KeyL, true), KeyAction::ToggleTorch);
-        assert_eq!(press(&mut i, KeyCode::Space, true), KeyAction::Jump);
-        assert_eq!(press(&mut i, KeyCode::F5, true), KeyAction::QuickSave);
-        assert_eq!(press(&mut i, KeyCode::F9, true), KeyAction::QuickLoad);
-        // Ctrl sneaks on foot and sinks in flight.
-        assert_eq!(press(&mut i, KeyCode::ControlLeft, true), KeyAction::Sneak);
-        assert!(!i.down);
-        assert_eq!(press(&mut i, KeyCode::ControlLeft, false), KeyAction::None);
-        assert!(i.down);
-        apply_key(&mut i, KeyCode::ControlLeft, false, false, false);
-        assert!(!i.down);
-        assert_eq!(
-            press(&mut i, KeyCode::KeyR, true),
-            KeyAction::Attack { power: false }
-        );
-        assert_eq!(
-            press(&mut i, KeyCode::KeyT, true),
-            KeyAction::Attack { power: true }
-        );
-        assert_eq!(
-            apply_key(&mut i, KeyCode::KeyR, true, true, true),
+    } else {
+        binds.down.remove(&source).or_else(|| {
+            known = false;
+            binds.event(source)
+        })
+    };
+    let Some(event) = event else {
+        return KeyAction::None;
+    };
+    let once = pressed && !repeat;
+    let act = |a: KeyAction| if once { a } else { KeyAction::None };
+    let change = |a: KeyAction| {
+        if once || (!pressed && known) {
+            a
+        } else {
             KeyAction::None
-        );
-        // Releasing acts only for what is held: the bow and the block.
-        assert_eq!(
-            apply_key(&mut i, KeyCode::KeyN, false, false, true),
+        }
+    };
+    match event {
+        Event::Forward => {
+            input.forward = pressed;
+            act(KeyAction::Steer)
+        }
+        Event::Back => {
+            input.back = pressed;
+            act(KeyAction::Steer)
+        }
+        Event::StrafeLeft => {
+            input.left = pressed;
             KeyAction::None
-        );
-        assert_eq!(
-            apply_key(&mut i, KeyCode::KeyT, false, false, true),
+        }
+        Event::StrafeRight => {
+            input.right = pressed;
             KeyAction::None
-        );
-        assert_eq!(
-            apply_key(&mut i, KeyCode::KeyR, false, false, true),
-            KeyAction::AttackRelease
-        );
-        assert_eq!(press(&mut i, KeyCode::KeyQ, true), KeyAction::Block(true));
-        assert_eq!(
-            apply_key(&mut i, KeyCode::KeyQ, true, true, true),
+        }
+        // Flying, the jump and sneak keys rise and sink. A release always
+        // clears: it may have been pressed flying and let go walking.
+        Event::Jump => {
+            if !pressed || !walking {
+                input.up = pressed;
+            }
+            if walking {
+                act(KeyAction::Jump)
+            } else {
+                KeyAction::None
+            }
+        }
+        Event::Sneak => {
+            if !pressed || !walking {
+                input.down = pressed;
+            }
+            if walking {
+                act(KeyAction::Sneak)
+            } else {
+                KeyAction::None
+            }
+        }
+        // Flying, running is flying faster; walking, the gait reads it
+        // from [`Binds::holds`].
+        Event::Sprint | Event::Run => {
+            input.fast = binds.holds(Event::Sprint) || (!walking && binds.holds(Event::Run));
             KeyAction::None
-        );
-        assert_eq!(
-            apply_key(&mut i, KeyCode::KeyQ, false, false, true),
-            KeyAction::Block(false)
-        );
-        assert_eq!(press(&mut i, KeyCode::KeyX, true), KeyAction::NextWeapon);
-        assert_eq!(press(&mut i, KeyCode::KeyP, true), KeyAction::NextSpell);
-        assert_eq!(press(&mut i, KeyCode::KeyZ, true), KeyAction::Shout(true));
-        assert_eq!(
-            apply_key(&mut i, KeyCode::KeyZ, true, true, true),
-            KeyAction::None,
-            "a held shout key does not start again"
-        );
-        assert_eq!(
-            apply_key(&mut i, KeyCode::KeyZ, false, false, true),
-            KeyAction::Shout(false)
-        );
-    }
-
-    #[test]
-    fn space_released_after_switching_to_walking_stops_the_rise() {
-        let mut i = MoveInput::default();
-        // Pressed while flying: rises.
-        assert_eq!(press(&mut i, KeyCode::Space, false), KeyAction::None);
-        assert!(i.up);
-        // F switches to walking with Space still held; releasing Space in
-        // walk mode must clear the flag, or flying again would start with
-        // the camera rising on its own.
-        assert_eq!(
-            apply_key(&mut i, KeyCode::Space, false, false, true),
-            KeyAction::None
-        );
-        assert!(!i.up);
-    }
-
-    #[test]
-    fn walking_space_does_not_rise() {
-        let mut i = MoveInput::default();
-        press(&mut i, KeyCode::Space, true);
-        assert!(!i.up);
-    }
-
-    #[test]
-    fn movement_keys_follow_press_and_release() {
-        let mut i = MoveInput::default();
-        press(&mut i, KeyCode::KeyW, true);
-        press(&mut i, KeyCode::ShiftLeft, true);
-        assert!(i.forward && i.fast);
-        apply_key(&mut i, KeyCode::KeyW, false, false, true);
-        assert!(!i.forward && i.fast);
-        assert_eq!(press(&mut i, KeyCode::Escape, true), KeyAction::Exit);
+        }
+        Event::Attack { left } => change(KeyAction::Button {
+            left,
+            down: pressed,
+        }),
+        Event::Shout => change(KeyAction::Shout(pressed)),
+        Event::Activate => act(KeyAction::Activate),
+        Event::ReadyWeapon => act(KeyAction::Ready),
+        Event::TweenMenu => act(KeyAction::Tween),
+        Event::TogglePov => act(KeyAction::TogglePov),
+        Event::ToggleRun => act(KeyAction::ToggleWalk),
+        Event::AutoMove => act(KeyAction::AutoMove),
+        Event::Quicksave => act(KeyAction::QuickSave),
+        Event::Quickload => act(KeyAction::QuickLoad),
+        Event::Pause => act(KeyAction::Pause),
+        Event::QuickInventory => act(KeyAction::Inventory),
+        Event::QuickStats => act(KeyAction::Skills),
+        // The wheel is the host's ([`Session`](crate::session::Session)).
+        Event::Zoom { .. } => KeyAction::None,
+        Event::Viewer(a) => act(a),
     }
 }

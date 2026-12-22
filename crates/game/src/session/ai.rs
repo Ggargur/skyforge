@@ -587,6 +587,7 @@ impl<A: AudioOut> Session<A> {
         }
         if o.halts_input() {
             self.input = MoveInput::default();
+            self.auto_move = false;
         }
         if o.died {
             // A body leaves its chair.

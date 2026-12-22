@@ -631,7 +631,8 @@ impl UiLayer {
         self.dialogue.as_ref().is_some_and(|s| s.item.is_open())
     }
 
-    fn message_open(&self) -> bool {
+    /// Whether the message box is up.
+    pub fn message_open(&self) -> bool {
         self.message.as_ref().is_some_and(|s| s.item.is_open())
     }
 

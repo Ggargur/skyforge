@@ -2,11 +2,16 @@
 //! game, Papyrus `Debug` messages to the menus, and which keys a menu
 //! takes from the game.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
+use std::sync::Arc;
 
 use sky_runtime::{Message, Runtime};
 use sky_ui::{CrosshairTarget, HudState, UiKey, heading_from_yaw};
 use winit::keyboard::KeyCode;
+
+use crate::controls::{
+    BOOK, ControlMap, Device, GAMEPLAY, ITEM_MENU, LOCKPICKING, MENU_MODE, scan_code,
+};
 
 /// The HUD's state: the player's health, magicka and stamina from the
 /// runtime's actor values (full without scripts), the camera's heading
@@ -51,32 +56,82 @@ pub fn ui_messages(messages: Vec<Message>) -> UiMessages {
     out
 }
 
-/// The menu key for a keyboard key, when a menu takes the keyboard.
-pub fn ui_key(code: KeyCode) -> Option<UiKey> {
-    Some(match code {
-        KeyCode::Enter | KeyCode::NumpadEnter => UiKey::Enter,
-        KeyCode::Escape => UiKey::Escape,
-        KeyCode::Tab => UiKey::Tab,
-        KeyCode::Space => UiKey::Space,
-        KeyCode::ArrowUp => UiKey::Up,
-        KeyCode::ArrowDown => UiKey::Down,
-        KeyCode::ArrowLeft => UiKey::Left,
-        KeyCode::ArrowRight => UiKey::Right,
-        KeyCode::KeyE => UiKey::Letter('e'),
-        KeyCode::KeyY => UiKey::Letter('y'),
-        KeyCode::KeyN => UiKey::Letter('n'),
-        // The item menus': drop or take all, favourite, leave.
-        KeyCode::KeyR => UiKey::Letter('r'),
-        KeyCode::KeyF => UiKey::Letter('f'),
-        KeyCode::KeyI => UiKey::Letter('i'),
-        // The lockpicking menu's: turn the lock.
-        KeyCode::KeyA => UiKey::Letter('a'),
-        KeyCode::KeyD => UiKey::Letter('d'),
+/// Which menus' bindings the keys are read by.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum MenuKeys {
+    /// Every menu but the two below.
+    #[default]
+    Plain,
+    Book,
+    Lockpicking,
+}
+
+/// The menu key for a keyboard key, when a menu takes the keyboard: the
+/// keys the movies know by themselves (Enter, Escape, Tab, Space, the
+/// arrows, the text field's) are those; the rest go by `controlmap.txt`'s
+/// menu contexts.
+pub fn menu_key(map: &ControlMap, menu: MenuKeys, code: KeyCode) -> Option<UiKey> {
+    let named = match code {
+        KeyCode::Enter | KeyCode::NumpadEnter => Some(UiKey::Enter),
+        KeyCode::Escape => Some(UiKey::Escape),
+        KeyCode::Tab => Some(UiKey::Tab),
+        KeyCode::Space => Some(UiKey::Space),
+        KeyCode::ArrowUp => Some(UiKey::Up),
+        KeyCode::ArrowDown => Some(UiKey::Down),
+        KeyCode::ArrowLeft => Some(UiKey::Left),
+        KeyCode::ArrowRight => Some(UiKey::Right),
         // The text field of a menu (an enchanted item's name).
-        KeyCode::Backspace => UiKey::Backspace,
-        KeyCode::Delete => UiKey::Delete,
-        _ => return None,
-    })
+        KeyCode::Backspace => Some(UiKey::Backspace),
+        KeyCode::Delete => Some(UiKey::Delete),
+        // Yes and no: not in the file.
+        KeyCode::KeyY => Some(UiKey::Letter('y')),
+        KeyCode::KeyN => Some(UiKey::Letter('n')),
+        _ => None,
+    };
+    if named.is_some() {
+        return named;
+    }
+    let scan = scan_code(code)?;
+    let bound = |context, event| map.binds(context, Device::Keyboard, scan, event);
+    match menu {
+        MenuKeys::Lockpicking => {
+            // The lockpicking menu's: `a` and `d` turn the lock.
+            if bound(LOCKPICKING, "RotateLock") {
+                let right = bound(GAMEPLAY, "Strafe Right");
+                return Some(UiKey::Letter(if right { 'd' } else { 'a' }));
+            }
+        }
+        MenuKeys::Book => {
+            if bound(BOOK, "PrevPage") {
+                return Some(UiKey::Left);
+            }
+            if bound(BOOK, "NextPage") {
+                return Some(UiKey::Right);
+            }
+        }
+        MenuKeys::Plain => {
+            // The item menus': drop or take all, favourite, leave.
+            if bound(ITEM_MENU, "XButton") {
+                return Some(UiKey::Letter('r'));
+            }
+            if bound(ITEM_MENU, "YButton") {
+                return Some(UiKey::Letter('f'));
+            }
+            if bound(GAMEPLAY, "Quick Inventory") {
+                return Some(UiKey::Letter('i'));
+            }
+        }
+    }
+    [
+        ("Accept", UiKey::Enter),
+        ("Cancel", UiKey::Escape),
+        ("Up", UiKey::Up),
+        ("Down", UiKey::Down),
+        ("Left", UiKey::Left),
+        ("Right", UiKey::Right),
+    ]
+    .into_iter()
+    .find_map(|(event, key)| bound(MENU_MODE, event).then_some(key))
 }
 
 /// `FRAME:KEY` of `--ui-key-at`: a menu key pressed at a presented frame
@@ -145,18 +200,32 @@ pub enum KeyRoute {
 /// so the player walks on without pressing it again, as in the original.
 #[derive(Debug, Default)]
 pub struct KeyRouter {
-    /// Keys a menu took, until released.
-    held: HashSet<KeyCode>,
+    /// Keys a menu took, until released, and as what.
+    held: HashMap<KeyCode, Option<UiKey>>,
     /// Keys the menu does not use, down while it is open.
     waiting: HashSet<KeyCode>,
+    map: Arc<ControlMap>,
+    menu: MenuKeys,
 }
 
 impl KeyRouter {
+    pub fn new(map: Arc<ControlMap>) -> KeyRouter {
+        KeyRouter {
+            map,
+            ..KeyRouter::default()
+        }
+    }
+
+    /// The menu that has the input now.
+    pub fn set_menu(&mut self, menu: MenuKeys) {
+        self.menu = menu;
+    }
+
     /// `code` went to a menu as typed text: its release (and any repeat)
     /// belongs to the menu too, and does not reach the game.
     pub fn hold(&mut self, code: KeyCode) {
         self.waiting.remove(&code);
-        self.held.insert(code);
+        self.held.insert(code, menu_key(&self.map, self.menu, code));
     }
 
     pub fn route(
@@ -166,12 +235,12 @@ impl KeyRouter {
         pressed: bool,
         repeat: bool,
     ) -> KeyRoute {
-        if self.held.contains(&code) {
+        if let Some(&key) = self.held.get(&code) {
             if pressed {
                 return KeyRoute::Dropped;
             }
             self.held.remove(&code);
-            return match ui_key(code) {
+            return match key {
                 Some(k) if menu_open => KeyRoute::Menu(k),
                 _ => KeyRoute::Dropped,
             };
@@ -184,9 +253,9 @@ impl KeyRouter {
             self.waiting.remove(&code);
             return KeyRoute::Dropped;
         }
-        match ui_key(code) {
+        match menu_key(&self.map, self.menu, code) {
             Some(k) if !repeat => {
-                self.held.insert(code);
+                self.held.insert(code, Some(k));
                 KeyRoute::Menu(k)
             }
             // A repeat of a menu key pressed before the menu opened, or a
@@ -272,24 +341,24 @@ mod tests {
     fn a_key_typed_into_a_menu_is_the_menus_until_released() {
         let mut r = KeyRouter::default();
         // W: typed text, then the repeats of the system, then let go.
-        r.hold(KeyCode::KeyW);
-        assert_eq!(r.route(true, KeyCode::KeyW, true, true), KeyRoute::Dropped);
+        r.hold(KeyCode::KeyG);
+        assert_eq!(r.route(true, KeyCode::KeyG, true, true), KeyRoute::Dropped);
         assert_eq!(
-            r.route(true, KeyCode::KeyW, false, false),
+            r.route(true, KeyCode::KeyG, false, false),
             KeyRoute::Dropped
         );
         // The box closed, W held again by the player: the game's.
-        assert_eq!(r.route(false, KeyCode::KeyW, true, false), KeyRoute::Game);
+        assert_eq!(r.route(false, KeyCode::KeyG, true, false), KeyRoute::Game);
         // A key down before the menu opened and typed as text after is
         // not given back to the game when the menu closes.
-        assert_eq!(r.route(true, KeyCode::KeyS, true, true), KeyRoute::Dropped);
-        r.hold(KeyCode::KeyS);
-        assert!(r.resume(false).iter().all(|k| *k != KeyCode::KeyS));
+        assert_eq!(r.route(true, KeyCode::KeyH, true, true), KeyRoute::Dropped);
+        r.hold(KeyCode::KeyH);
+        assert!(r.resume(false).iter().all(|k| *k != KeyCode::KeyH));
         // E typed: its release reaches the menu as its own key, once.
         r.hold(KeyCode::KeyE);
         assert_eq!(
             r.route(true, KeyCode::KeyE, false, false),
-            KeyRoute::Menu(UiKey::Letter('e'))
+            KeyRoute::Menu(UiKey::Enter)
         );
         assert_eq!(
             r.route(true, KeyCode::KeyE, false, false),
@@ -299,6 +368,8 @@ mod tests {
 
     #[test]
     fn the_text_fields_editing_keys_are_menu_keys() {
+        let map = ControlMap::default();
+        let ui_key = |c| menu_key(&map, MenuKeys::Plain, c);
         assert_eq!(ui_key(KeyCode::Backspace), Some(UiKey::Backspace));
         assert_eq!(ui_key(KeyCode::Delete), Some(UiKey::Delete));
         let mut r = KeyRouter::default();
@@ -339,7 +410,7 @@ mod tests {
     #[test]
     fn an_open_menu_takes_the_keys_from_the_game() {
         let mut r = KeyRouter::default();
-        assert_eq!(r.route(false, KeyCode::KeyW, true, false), KeyRoute::Game);
+        assert_eq!(r.route(false, KeyCode::KeyG, true, false), KeyRoute::Game);
         assert_eq!(r.route(false, KeyCode::Escape, true, false), KeyRoute::Game);
         assert_eq!(
             r.route(false, KeyCode::Escape, false, false),
@@ -353,12 +424,12 @@ mod tests {
             r.route(true, KeyCode::Enter, false, false),
             KeyRoute::Menu(UiKey::Enter)
         );
-        assert_eq!(r.route(true, KeyCode::KeyW, true, false), KeyRoute::Dropped);
+        assert_eq!(r.route(true, KeyCode::KeyG, true, false), KeyRoute::Dropped);
         assert_eq!(
-            r.route(true, KeyCode::KeyW, false, false),
+            r.route(true, KeyCode::KeyG, false, false),
             KeyRoute::Dropped
         );
-        assert_eq!(r.route(false, KeyCode::KeyW, true, false), KeyRoute::Game);
+        assert_eq!(r.route(false, KeyCode::KeyG, true, false), KeyRoute::Game);
     }
 
     #[test]
@@ -407,22 +478,22 @@ mod tests {
     #[test]
     fn a_game_key_pressed_while_a_box_is_open_is_the_games_once_it_closes() {
         let mut r = KeyRouter::default();
-        assert_eq!(r.route(true, KeyCode::KeyW, true, false), KeyRoute::Dropped);
-        assert_eq!(r.route(true, KeyCode::KeyW, true, true), KeyRoute::Dropped);
+        assert_eq!(r.route(true, KeyCode::KeyG, true, false), KeyRoute::Dropped);
+        assert_eq!(r.route(true, KeyCode::KeyG, true, true), KeyRoute::Dropped);
         assert!(r.resume(true).is_empty(), "the box is still up");
         // The box closes with W still down: the game gets it back now.
-        assert_eq!(r.resume(false), vec![KeyCode::KeyW]);
+        assert_eq!(r.resume(false), vec![KeyCode::KeyG]);
         assert!(r.resume(false).is_empty());
-        assert_eq!(r.route(false, KeyCode::KeyW, true, true), KeyRoute::Game);
-        assert_eq!(r.route(false, KeyCode::KeyW, false, false), KeyRoute::Game);
+        assert_eq!(r.route(false, KeyCode::KeyG, true, true), KeyRoute::Game);
+        assert_eq!(r.route(false, KeyCode::KeyG, false, false), KeyRoute::Game);
     }
 
     #[test]
     fn a_game_key_released_before_the_box_closes_is_not_given_back() {
         let mut r = KeyRouter::default();
-        r.route(true, KeyCode::KeyW, true, false);
+        r.route(true, KeyCode::KeyG, true, false);
         assert_eq!(
-            r.route(true, KeyCode::KeyW, false, false),
+            r.route(true, KeyCode::KeyG, false, false),
             KeyRoute::Dropped
         );
         assert!(r.resume(false).is_empty());
@@ -431,10 +502,10 @@ mod tests {
     #[test]
     fn a_movement_key_held_since_before_the_box_is_given_back_too() {
         let mut r = KeyRouter::default();
-        assert_eq!(r.route(false, KeyCode::KeyW, true, false), KeyRoute::Game);
+        assert_eq!(r.route(false, KeyCode::KeyG, true, false), KeyRoute::Game);
         // The box opens (the game lets go of movement); W repeats.
-        assert_eq!(r.route(true, KeyCode::KeyW, true, true), KeyRoute::Dropped);
-        assert_eq!(r.resume(false), vec![KeyCode::KeyW]);
+        assert_eq!(r.route(true, KeyCode::KeyG, true, true), KeyRoute::Dropped);
+        assert_eq!(r.resume(false), vec![KeyCode::KeyG]);
     }
 
     #[test]

@@ -7,6 +7,7 @@ pub mod archery;
 pub mod audio;
 pub mod books;
 pub mod boot;
+pub mod buttons;
 pub mod calendar;
 pub mod combat;
 pub mod constellation;

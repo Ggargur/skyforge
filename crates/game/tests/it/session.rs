@@ -8,7 +8,9 @@ use crate::common;
 use std::time::Duration;
 
 use common::{DT, boot, boot_from};
+use sky_game::controls::ControlSettings;
 use sky_game::session::Input;
+use sky_game::session::Pointer;
 use winit::keyboard::KeyCode;
 
 fn key(code: KeyCode) -> Input {
@@ -35,18 +37,18 @@ fn keys_in_the_input_toggle_the_torch_light() {
     let mut r = boot();
     let before = r.step(&Input::default());
     assert!(before.lighting.points.is_empty());
-    let on = r.step(&key(KeyCode::KeyL));
+    let on = r.step(&key(KeyCode::F2));
     assert_eq!(on.lighting.points.len(), 1, "the torch lights the player");
     let eye = on.camera.position;
     assert_eq!(on.lighting.points[0].position, eye);
-    let off = r.step(&key(KeyCode::KeyL));
+    let off = r.step(&key(KeyCode::F2));
     assert!(off.lighting.points.is_empty());
 }
 
 #[test]
 fn the_movement_keys_fly_the_camera() {
     let mut r = boot();
-    let at = r.step(&key(KeyCode::KeyN)).camera;
+    let at = r.step(&key(KeyCode::F1)).camera;
     let mut held = key(KeyCode::KeyW);
     let mut last = at;
     for _ in 0..10 {
@@ -115,4 +117,91 @@ fn a_session_started_at_a_frame_counts_from_it() {
     assert_eq!(r.session.frame(), 1000);
     r.step(&Input::default());
     assert_eq!(r.session.frame(), 1001);
+}
+
+#[test]
+fn escape_quits_only_on_a_second_press_soon_after() {
+    let mut r = boot();
+    assert!(!r.step(&key(KeyCode::Escape)).quit, "it asks first");
+    r.step(&Input::release(KeyCode::Escape));
+    // Long after, it asks again.
+    for _ in 0..(4.0 / DT) as usize {
+        r.step(&Input::default());
+    }
+    assert!(!r.step(&key(KeyCode::Escape)).quit);
+    r.step(&Input::release(KeyCode::Escape));
+    assert!(r.step(&key(KeyCode::Escape)).quit);
+}
+
+#[test]
+fn the_mouse_looks_with_no_button_held_and_by_the_settings() {
+    let motion = Input {
+        pointer: vec![Pointer::Motion {
+            dx: 100.0,
+            dy: 50.0,
+        }],
+        ..Input::default()
+    };
+    let turned = |controls: ControlSettings| {
+        let mut r = boot_from(0, |c| c.controls = controls);
+        let before = r.step(&Input::default()).camera;
+        let after = r.step(&motion).camera;
+        (after.yaw - before.yaw, after.pitch - before.pitch)
+    };
+    let (yaw, pitch) = turned(ControlSettings::default());
+    assert!(yaw.abs() > 0.1 && pitch.abs() > 0.05, "{yaw} {pitch}");
+    let (fast, inverted) = turned(ControlSettings::from_ini(
+        "[Controls]\nfMouseHeadingSensitivity=0.025\nbInvertYValues=1\n",
+    ));
+    assert!((fast - 2.0 * yaw).abs() < 1e-4, "{fast} {yaw}");
+    assert!((inverted + 2.0 * pitch).abs() < 1e-4, "{inverted} {pitch}");
+}
+
+#[test]
+fn losing_the_focus_lets_go_of_the_movement_keys() {
+    let mut r = boot();
+    r.step(&key(KeyCode::F1));
+    let moved = |r: &mut common::Headless, first: Input| {
+        let a = r.step(&first).camera.position;
+        let mut b = a;
+        for _ in 0..5 {
+            b = r.step(&Input::default()).camera.position;
+        }
+        (b - a).length()
+    };
+    assert!(moved(&mut r, key(KeyCode::KeyW)) > 1.0);
+    let lost = Input {
+        pointer: vec![Pointer::FocusLost],
+        ..Input::default()
+    };
+    assert!(moved(&mut r, lost) < 1e-3);
+}
+
+#[test]
+fn auto_move_walks_on_until_a_movement_key() {
+    let mut r = boot();
+    r.step(&key(KeyCode::F1));
+    let mut travel = |first: Input| {
+        let a = r.step(&first).camera.position;
+        let mut b = a;
+        for _ in 0..5 {
+            b = r.step(&Input::default()).camera.position;
+        }
+        (b - a).truncate().length()
+    };
+    // Flying, the camera follows only the held keys: auto-move is the
+    // walking player's.
+    travel(key(KeyCode::F1));
+    for _ in 0..30 {
+        travel(Input::default());
+    }
+    travel(Input::release(KeyCode::F1));
+    assert!(travel(key(KeyCode::KeyC)) > 1.0, "walking with no key held");
+    travel(Input::release(KeyCode::KeyC));
+    travel(key(KeyCode::KeyS));
+    travel(Input::release(KeyCode::KeyS));
+    for _ in 0..10 {
+        travel(Input::default());
+    }
+    assert!(travel(Input::default()) < 1.0, "a movement key ended it");
 }

@@ -67,7 +67,9 @@ use crate::audio::{AudioOut, GameAudio};
 use crate::boot::GameLog;
 use crate::combat::Difficulty;
 use crate::combat::player_turn::PlayerTurn;
+use crate::controls::{ControlMap, ControlSettings};
 use crate::exterior::{ExteriorSetup, ExteriorStream};
+use crate::keys::Binds;
 use crate::live::LiveAi;
 use crate::names::Names;
 use crate::physics::{Mode, PhysicsData, PhysicsSink, Rig, vfs_source};
@@ -194,6 +196,8 @@ pub struct SessionConfig<A: AudioOut> {
     /// The third-person camera's zoom at the start: 0 nearest, 1
     /// farthest ([`crate::view::View::zoom`]).
     pub camera_zoom: f32,
+    /// The mouse's and the buttons' settings (the ini files' `[Controls]`).
+    pub controls: ControlSettings,
     /// Distant LOD (off with `--no-lod`).
     pub lod: bool,
     /// The sound output; `None` runs without sound.
@@ -233,6 +237,7 @@ impl<A: AudioOut> Default for SessionConfig<A> {
             fly: false,
             third_person: false,
             camera_zoom: crate::view::View::default().zoom,
+            controls: ControlSettings::default(),
             lod: true,
             audio: None,
             ui: UiConfig::default(),
@@ -387,8 +392,14 @@ pub struct Session<A: AudioOut> {
     camera: FlyCamera,
     /// The movement keys held.
     input: MoveInput,
-    /// A mouse button is held to look around.
-    looking: bool,
+    /// The bindings and what of them is down.
+    binds: Binds,
+    /// The mouse's settings.
+    controls: ControlSettings,
+    /// Walking on without the key (Auto-Move).
+    auto_move: bool,
+    /// When the pause key last asked whether to quit ([`anim_clock`]).
+    pause_asked: Option<f64>,
     /// Which keys the menus have, until released.
     keys: KeyRouter,
     /// The mouse cursor in window pixels.
@@ -748,7 +759,10 @@ impl<A: AudioOut> Session<A> {
         if config.fly {
             rig.set_mode(Mode::Fly, rig.player().feet());
         }
-        eprintln!("player: {:?}; N toggles flying", physics.movement);
+        eprintln!("player: {:?}; F1 toggles flying", physics.movement);
+        let controlmap = Arc::new(ControlMap::load(&vfs));
+        let mut turn = PlayerTurn::default();
+        turn.set_power_delay(config.controls.power_attack_delay);
         let scripted = config.scripts.is_some();
         let started = config.started;
         Session {
@@ -767,8 +781,11 @@ impl<A: AudioOut> Session<A> {
             quit: false,
             camera,
             input: MoveInput::default(),
-            looking: false,
-            keys: KeyRouter::default(),
+            binds: Binds::new(Arc::clone(&controlmap)),
+            controls: config.controls,
+            auto_move: false,
+            pause_asked: None,
+            keys: KeyRouter::new(controlmap),
             cursor: (0.0, 0.0),
             jump: false,
             torch: false,
@@ -779,7 +796,7 @@ impl<A: AudioOut> Session<A> {
             },
             camera_settings: crate::view::CameraSettings::default(),
             furniture: Default::default(),
-            walk_toggle: false,
+            walk_toggle: !config.controls.always_run,
             rig,
             travel,
             teleport: None,
@@ -806,7 +823,7 @@ impl<A: AudioOut> Session<A> {
             ai_perf: AiPerf::default(),
             scene_held: Default::default(),
             ambient_clock: 0.0,
-            turn: PlayerTurn::default(),
+            turn,
             difficulty: config.difficulty,
             activate: None,
             acts: Vec::new(),

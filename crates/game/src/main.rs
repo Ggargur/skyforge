@@ -20,16 +20,13 @@
 //!
 //! With `--cell` or `--worldspace` the camera is a walking player: it
 //! collides with the world (Havok shapes of the NIFs, the landscape), falls
-//! and jumps (`sky_game::physics`); N toggles flying, `--fly` starts flying.
+//! and jumps (`sky_game::physics`); F1 toggles flying, `--fly` starts flying.
 //!
-//! Controls: WASD move, Space jumps (flying: Space/C up/down), Shift
-//! sprints (flying: fast), hold a mouse button to look, E activates the reference under the crosshair (doors open and
-//! close, load doors take the camera to their destination, `OnActivate`
-//! goes to its scripts), L toggles a torch light at the camera, R punches
-//! the actor in front (T: a power attack; it fights back), P puts the
-//! next spell known in the right hand (R then casts it, Q the left
-//! hand's), Z shouts, F switches between first and third person, Esc
-//! quits.
+//! The controls are the game's, read from `controlmap.txt`
+//! (`sky_game::controls`, `docs/getting-started.md`): the mouse looks
+//! around with the pointer taken while no menu is up, its buttons use the
+//! hands, R draws, E activates, Tab opens the tween menu, Esc twice quits.
+//! The viewer's own tools are on F1 to F8.
 //! The crosshair's activate prompt ("Open Whiterun") is logged and shown
 //! in the window title.
 //!
@@ -68,8 +65,9 @@ use glam::{Mat4, Vec3};
 use sky_audio::{Backend, Engine, EngineConfig};
 use sky_game::audio::vfs_reader;
 use sky_game::boot::GameLog;
+use sky_game::controls::{ControlSettings, PointerGrab, wants_pointer};
 use sky_game::exterior::{ExteriorSetup, open_worldspace, open_worldspace_from};
-use sky_game::keys::{KeyAction, apply_key};
+use sky_game::keys::{Binds, KeyAction, apply_key};
 use sky_game::scripted::{Script, ScriptedInput};
 use sky_game::session::{
     ActTarget, FrameView, Input, Key, Pointer, PointerButton, SavesConfig, Session, SessionConfig,
@@ -93,7 +91,7 @@ use winit::event::{
 };
 use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoop};
 use winit::keyboard::{KeyCode, PhysicalKey};
-use winit::window::{Window, WindowId};
+use winit::window::{CursorGrabMode, Window, WindowId};
 
 #[derive(Parser, Debug)]
 #[command(about = "Skyforge mesh viewer")]
@@ -231,7 +229,7 @@ struct Args {
     /// farthest.
     #[arg(long, default_value_t = 0.5)]
     camera_zoom: f32,
-    /// Start flying instead of walking (N toggles).
+    /// Start flying instead of walking (F1 toggles).
     #[arg(long)]
     fly: bool,
     /// Do not run the actors' AI (it runs with scripts): NPCs stand where
@@ -558,6 +556,7 @@ struct MeshView {
     camera: FlyCamera,
     input: MoveInput,
     looking: bool,
+    binds: Binds,
     torch: bool,
     framed: bool,
 }
@@ -577,10 +576,19 @@ impl MeshView {
             }
         }
         for k in &input.keys {
-            match apply_key(&mut self.input, k.code, k.pressed, k.repeat, false) {
-                KeyAction::ToggleTorch => self.torch = !self.torch,
-                KeyAction::Exit => *quit = true,
-                _ => {}
+            if k.code == KeyCode::Escape && k.pressed {
+                *quit = true;
+            }
+            let action = apply_key(
+                &mut self.binds,
+                &mut self.input,
+                k.code,
+                k.pressed,
+                k.repeat,
+                false,
+            );
+            if action == KeyAction::ToggleTorch {
+                self.torch = !self.torch;
             }
         }
         self.camera.update(&self.input, dt);
@@ -725,6 +733,15 @@ struct App {
     failures_logged: usize,
     /// `--screenshot-at` and `--screenshot`.
     screenshot: Option<(Vec<u64>, PathBuf)>,
+    /// The hold of the pointer, taken while a game is played with no
+    /// menu up.
+    grab: PointerGrab,
+    focused: bool,
+    /// The focus came back since the last frame: the click that brought
+    /// it does nothing in the game.
+    just_focused: bool,
+    /// A `--max-frames` or `--screenshot-at` run: never takes the pointer.
+    scripted_run: bool,
     error: Option<anyhow::Error>,
 }
 
@@ -789,6 +806,43 @@ impl App {
             renderer,
         });
         Ok(())
+    }
+
+    /// Takes or gives back the pointer as the game stands.
+    fn hold_pointer(&mut self) {
+        let want = match &self.game {
+            Game::Playing(s) => wants_pointer(
+                self.focused,
+                !self.scripted_run,
+                s.menu_open(),
+                s.picking_a_lock(),
+            ),
+            _ => false,
+        };
+        let Some(gfx) = self.gfx.as_ref() else {
+            return;
+        };
+        match self.grab.update(want) {
+            Some(true) => {
+                // Locked where the system can (Wayland), else kept in the
+                // window (X11, Windows).
+                let taken = gfx
+                    .window
+                    .set_cursor_grab(CursorGrabMode::Locked)
+                    .or_else(|_| gfx.window.set_cursor_grab(CursorGrabMode::Confined));
+                match taken {
+                    Ok(()) => gfx.window.set_cursor_visible(false),
+                    Err(_) => self.grab.failed(),
+                }
+            }
+            Some(false) => {
+                if let Err(e) = gfx.window.set_cursor_grab(CursorGrabMode::None) {
+                    eprintln!("pointer: could not be given back: {e}");
+                }
+                gfx.window.set_cursor_visible(true);
+            }
+            None => {}
+        }
     }
 
     /// The menus, once a session has them.
@@ -963,6 +1017,8 @@ impl App {
             }
             (Game::Playing(_), None) => FrameView::empty(),
         };
+        self.hold_pointer();
+        self.just_focused = false;
         Some(view)
     }
 
@@ -1180,8 +1236,24 @@ impl ApplicationHandler for App {
                     }
                 }
             }
-            WindowEvent::KeyboardInput { event, .. } => {
-                if let PhysicalKey::Code(code) = event.physical_key {
+            WindowEvent::Focused(focused) => {
+                self.focused = focused;
+                self.just_focused = focused;
+                if !focused {
+                    self.input.pointer.push(Pointer::FocusLost);
+                    self.hold_pointer();
+                }
+            }
+            WindowEvent::KeyboardInput {
+                event,
+                is_synthetic,
+                ..
+            } => {
+                // The keys winit reports down as the focus comes back were
+                // not pressed in the game.
+                if let PhysicalKey::Code(code) = event.physical_key
+                    && !(is_synthetic && event.state == ElementState::Pressed)
+                {
                     self.input.keys.push(Key {
                         code,
                         pressed: event.state == ElementState::Pressed,
@@ -1201,10 +1273,17 @@ impl ApplicationHandler for App {
                 });
             }
             WindowEvent::MouseInput { state, button, .. } => {
+                let click_to_focus = self.just_focused
+                    && state == ElementState::Pressed
+                    && matches!(&self.game, Game::Playing(s) if !s.menu_open());
+                if click_to_focus {
+                    return;
+                }
                 self.input.pointer.push(Pointer::Button {
                     button: match button {
                         MouseButton::Left => PointerButton::Left,
                         MouseButton::Right => PointerButton::Right,
+                        MouseButton::Middle => PointerButton::Middle,
                         _ => PointerButton::Other,
                     },
                     pressed: state == ElementState::Pressed,
@@ -1233,11 +1312,22 @@ impl ApplicationHandler for App {
 
     fn device_event(&mut self, _: &ActiveEventLoop, _: DeviceId, event: DeviceEvent) {
         if let DeviceEvent::MouseMotion { delta } = event {
+            // In a game, the view moves only while the window holds the
+            // pointer (the lockpicking menu's pick goes with it); the mesh
+            // viewer looks while a button is held.
+            if matches!(self.game, Game::Playing(_)) && !self.grab.takes_motion() {
+                return;
+            }
             self.input.pointer.push(Pointer::Motion {
                 dx: delta.0 as f32,
                 dy: delta.1 as f32,
             });
         }
+    }
+
+    fn exiting(&mut self, _: &ActiveEventLoop) {
+        self.focused = false;
+        self.hold_pointer();
     }
 
     fn about_to_wait(&mut self, el: &ActiveEventLoop) {
@@ -1383,6 +1473,18 @@ fn main() -> Result<()> {
     } else {
         Backend::Device
     };
+    let ini_text = match &instance_sources {
+        Some(s) => s.ini_text()?,
+        None => args
+            .ini
+            .as_ref()
+            .and_then(|p| std::fs::read_to_string(p).ok()),
+    };
+    let controls = ini_text
+        .as_deref()
+        .map_or_else(ControlSettings::default, ControlSettings::from_ini);
+    // A smoke run leaves the pointer to the desktop.
+    let scripted_run = args.max_frames.is_some() || !args.screenshot_at.is_empty();
     let config = SessionConfig::<Engine> {
         threads: args.threads,
         stream: stream_config,
@@ -1408,6 +1510,7 @@ fn main() -> Result<()> {
         fly: args.fly,
         third_person: args.third_person,
         camera_zoom: args.camera_zoom,
+        controls,
         lod: !args.no_lod,
         audio: Some(Box::new(move |vfs: &Arc<Vfs>| {
             let engine = Engine::new(
@@ -1495,6 +1598,7 @@ fn main() -> Result<()> {
             camera: FlyCamera::default(),
             input: MoveInput::default(),
             looking: false,
+            binds: Binds::default(),
             torch: false,
             framed: false,
         }),
@@ -1522,6 +1626,10 @@ fn main() -> Result<()> {
         placeholder: Scene::new(Arc::new(Vfs::builder().build()?), 1),
         sky_scene: None,
         input: Input::default(),
+        grab: PointerGrab::default(),
+        focused: false,
+        just_focused: false,
+        scripted_run,
         scripted: ScriptedInput::new(script),
         window_frames: 0,
         max_frames: args.max_frames,
