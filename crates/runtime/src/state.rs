@@ -292,6 +292,9 @@ pub(crate) struct State {
     /// Time passes at once: game-time registrations wait
     /// ([`crate::time_skip`]).
     pub(crate) game_updates_held: bool,
+    /// The cell the player is in, as the host tells it (not saved: told
+    /// again every frame).
+    pub(crate) player_cell: Option<GlobalFormId>,
     /// Unpaused real seconds and game hours since startup.
     pub(crate) clock_real: f64,
     pub(crate) clock_game: f64,
@@ -413,6 +416,7 @@ impl State {
             keywords: HashMap::new(),
             timers: Vec::new(),
             game_updates_held: false,
+            player_cell: None,
             clock_real: 0.0,
             clock_game: 0.0,
             actors: ActorData::default(),

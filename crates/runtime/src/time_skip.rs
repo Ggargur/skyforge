@@ -64,9 +64,8 @@ impl Runtime {
             .map(|e| e.effect)
             .collect();
         effects.into_iter().any(|e| {
-            st.magic_effect(e).is_some_and(|d| {
-                d.detrimental() && !d.recovers() && d.actor_value == Some(HEALTH)
-            })
+            st.magic_effect(e)
+                .is_some_and(|d| d.detrimental() && !d.recovers() && d.actor_value == Some(HEALTH))
         })
     }
 

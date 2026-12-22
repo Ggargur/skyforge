@@ -493,6 +493,7 @@ impl Runtime {
             ambient: _,
             // Only while a time skip runs; a save has the timers due.
             game_updates_held: _,
+            player_cell: _,
         } = &mut *guard;
         let scenes = scenes.snapshot();
         let story = story.snapshot();

@@ -166,8 +166,7 @@ fn get_editor_location(st: &mut State, c: &NativeCall<'_>) -> Res {
     Ok(loc.map_or(Value::None, |l| st.form_value(l)))
 }
 
-/// `GetCurrentLocation`: the editor location, as nothing moves between
-/// locations yet (None for the player).
+/// `GetCurrentLocation` ([`State::current_location`]).
 fn get_current_location(st: &mut State, c: &NativeCall<'_>) -> Res {
     let id = this_ref(st, c)?;
     let loc = st.current_location(id);

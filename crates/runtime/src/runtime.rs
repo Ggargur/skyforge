@@ -1049,6 +1049,12 @@ impl Runtime {
         }
     }
 
+    /// The cell the player is in, told by the host every frame
+    /// (`GetCurrentLocation` of the player).
+    pub fn set_player_cell(&mut self, cell: Option<GlobalFormId>) {
+        lock(&self.shared).player_cell = cell;
+    }
+
     /// Sets a global variable (the host keeps `GameHour` and friends up to
     /// date); false when `id` is not a global.
     pub fn set_global(&mut self, id: GlobalFormId, value: f32) -> bool {

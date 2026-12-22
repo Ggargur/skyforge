@@ -325,7 +325,10 @@ fn time_passes_is_saved_and_is_refused_in_the_air() {
     r.session.pass_time(48.5);
     r.step(&Input::default());
     let after = r.session.game_days();
-    assert!((after - before - 48.5 / 24.0).abs() < 1e-3, "{before} {after}");
+    assert!(
+        (after - before - 48.5 / 24.0).abs() < 1e-3,
+        "{before} {after}"
+    );
     r.step(&key(KeyCode::F5));
     let path = r.save_path();
     r.until("the save to be written", 30, |_, _| path.exists());

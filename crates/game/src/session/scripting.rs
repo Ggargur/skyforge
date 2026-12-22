@@ -2,6 +2,7 @@
 //! scripts changed in the scene, the activate key and the crosshair's
 //! prompt.
 
+use crate::travel::SpaceKey;
 use std::time::{Duration, Instant};
 
 use sky_runtime::DefaultAction;
@@ -80,6 +81,17 @@ impl<A: AudioOut> Session<A> {
             return;
         };
         sc.poll_boot();
+        let cell = match self.travel.current() {
+            SpaceKey::Interior(cell) => Some(cell),
+            SpaceKey::Exterior(ws) => {
+                let grid = |v: f32| (v / crate::stream::CELL_SIZE).floor() as i32;
+                let p = self.camera.position;
+                self.world.exterior_id(ws, grid(p.x), grid(p.y))
+            }
+        };
+        if let Some(rt) = sc.host.runtime_mut() {
+            rt.set_player_cell(cell);
+        }
         let clock = match &self.sky {
             Some(sky) => sky.clock,
             None => {

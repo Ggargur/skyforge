@@ -5,6 +5,8 @@ use crate::common;
 use common::*;
 use std::time::Duration;
 
+use sky_esp::testutil::{group, record, sub, tes4, zstr};
+use sky_loadorder::GlobalFormId;
 use sky_papyrus::{ObjRef, Value};
 use sky_runtime::{Message, Runtime, form_handle};
 
@@ -106,4 +108,42 @@ fn registered_scripts_get_the_sleep_events_across_a_save() {
     assert_eq!(traces(&mut back), ["sleep stop"]);
     call(&mut back, lever(), "UnregisterForSleep", vec![]);
     assert_eq!(back.send_sleep_stop(false), 0);
+}
+
+#[test]
+fn the_players_current_location_is_that_of_the_cell_the_host_names() {
+    const INN_LOC: u32 = 0x800;
+    const INN_CELL: u32 = 0x801;
+    let mut inn = tes4(1, 0, &["Test.esm"], None);
+    let body = sub(b"EDID", &zstr("InnLoc"));
+    inn.extend(group(
+        *b"LCTN",
+        0,
+        &record(b"LCTN", 0, 0x0100_0000 | INN_LOC, &body),
+    ));
+    let body = [
+        sub(b"EDID", &zstr("InnCell")),
+        sub(b"XLCN", &(0x0100_0000 | INN_LOC).to_le_bytes()),
+    ]
+    .concat();
+    let cell = record(b"CELL", 0, 0x0100_0000 | INN_CELL, &body);
+    let block = group(1i32.to_le_bytes(), 3, &cell);
+    inn.extend(group(*b"CELL", 0, &group(1i32.to_le_bytes(), 2, &block)));
+    let (mut rt, _) = runtime_over(world_of(vec![("Test.esm", plugin()), ("Inn.esm", inn)]));
+    rt.start_new_game().expect("startup");
+    rt.run_ops(1_000_000);
+
+    let player = ObjRef::new(form_handle(rt.player()), "Actor");
+    let at = |rt: &mut Runtime| match call(rt, player.clone(), "GetCurrentLocation", vec![]) {
+        Value::Object(o) => Some(o.handle),
+        _ => None,
+    };
+    assert_eq!(at(&mut rt), None, "no cell told yet");
+    rt.set_player_cell(Some(GlobalFormId::new(1, INN_CELL)));
+    assert_eq!(
+        at(&mut rt),
+        Some(form_handle(GlobalFormId::new(1, INN_LOC)))
+    );
+    rt.set_player_cell(Some(gid(0x900)));
+    assert_eq!(at(&mut rt), None, "a cell with no location");
 }

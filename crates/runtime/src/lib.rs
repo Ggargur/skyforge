@@ -395,8 +395,8 @@ mod state;
 pub mod stats;
 pub mod story;
 mod summary;
-mod time_skip;
 pub mod text_tags;
+mod time_skip;
 pub mod training;
 mod weather;
 

@@ -47,9 +47,7 @@ pub struct SleepWaitMenu {
 /// one before it counts the calls), in range.
 fn hours_of(args: &[Value]) -> Option<u32> {
     match args.last() {
-        Some(Value::Number(n)) if n.is_finite() => {
-            Some((n.round().max(1.0) as u32).min(MAX_HOURS))
-        }
+        Some(Value::Number(n)) if n.is_finite() => Some((n.round().max(1.0) as u32).min(MAX_HOURS)),
         _ => None,
     }
 }
@@ -109,7 +107,8 @@ impl SleepWaitMenu {
         self.open = true;
         self.drawn = None;
         self.events.clear();
-        self.menu.set(&format!("{MC}.bDisableControls"), false.into());
+        self.menu
+            .set(&format!("{MC}.bDisableControls"), false.into());
         self.menu
             .invoke(&format!("{MC}.SetSleeping"), &[sleeping.into()]);
         self.set_time(time);
@@ -134,8 +133,10 @@ impl SleepWaitMenu {
             &format!("{MC}.HoursSlider.value"),
             Value::Number(f64::from(hours)),
         );
-        self.menu
-            .set(&format!("{MC}.HoursText.text"), Value::String(hours.to_string()));
+        self.menu.set(
+            &format!("{MC}.HoursText.text"),
+            Value::String(hours.to_string()),
+        );
     }
 
     pub fn close(&mut self) {

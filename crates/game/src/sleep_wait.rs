@@ -3,8 +3,7 @@
 //! the menu shows.
 //!
 //! The refusals and their messages are the load order's `sNoSleep...` and
-//! `sNoWait...` game settings (read from the data). UESP ("Skyrim:
-//! Sleeping", "Skyrim:Waiting") lists the same cases. TODO(unverified):
+//! `sNoWait...` game settings (read from the data). TODO(unverified):
 //! the order they are checked in, how near an enemy must be
 //! ([`ENEMY_RADIUS`]), and the pace the hours pass at ([`HOUR_SECONDS`]).
 //! Not used: `sNoSleepInCell`/`sNoWaitInCell` and
@@ -146,7 +145,10 @@ mod tests {
             f(&mut d);
             d.refusal()
         };
-        assert_eq!(only(|d| d.taking_damage = true), Some(Refusal::TakingDamage));
+        assert_eq!(
+            only(|d| d.taking_damage = true),
+            Some(Refusal::TakingDamage)
+        );
         assert_eq!(only(|d| d.enemies_near = true), Some(Refusal::EnemiesNear));
         assert_eq!(only(|d| d.alarm = true), Some(Refusal::Alarm));
         assert_eq!(only(|d| d.trespassing = true), Some(Refusal::Trespassing));
