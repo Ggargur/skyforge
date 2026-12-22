@@ -144,9 +144,10 @@ pub struct Lighting {
     pub sun_direction: Vec3,
     pub sun_color: Vec3,
     pub ambient: Vec3,
-    /// Directional ambient (+X, -X, +Y, -Y, +Z, -Z), e.g. a weather's
-    /// `DALC`. When set, the shaders blend the six faces by the squared
-    /// normal instead of using the flat `ambient`.
+    /// Directional ambient, e.g. a weather's `DALC`, in the records' order
+    /// +X, -X, +Y, -Y, +Z, -Z, each named for the way its light travels: a
+    /// face turned to +Z takes the `-Z` colour. When set, the shaders blend
+    /// the colours by the squared normal instead of using the flat `ambient`.
     pub ambient_cube: Option<[Vec3; 6]>,
     pub points: Vec<PointLight>,
 }
@@ -197,7 +198,7 @@ pub struct FrameUniform {
     /// [`FrameUniform::under_water`]), 2 for its view model
     /// ([`FrameUniform::uncovered`]).
     pub counts: [u32; 4],
-    /// Directional ambient, +X, -X, +Y, -Y, +Z, -Z (rgb, w unused).
+    /// Directional ambient as [`Lighting::ambient_cube`] (rgb, w unused).
     pub ambient_cube: [[f32; 4]; 6],
     pub points: [PointLightRaw; MAX_POINT_LIGHTS],
 }
@@ -237,10 +238,10 @@ pub fn distance_under_water(eye: Vec3, point: Vec3, surface: f32) -> f32 {
 }
 
 impl Lighting {
-    /// The light on an upward face: the ambient cube's +Z face, else the
+    /// The light on an upward face: the ambient cube's -Z colour, else the
     /// flat ambient.
     pub fn ambient_up(&self) -> Vec3 {
-        self.ambient_cube.map_or(self.ambient, |c| c[4])
+        self.ambient_cube.map_or(self.ambient, |c| c[5])
     }
 
     /// The light the water's body colour is lit with: the ambient on an
@@ -363,9 +364,9 @@ mod tests {
                 .max_element()
                 < 1e-6
         );
-        // The ambient cube's +Z face wins when there is one.
+        // The ambient cube's -Z colour wins when there is one.
         let mut cube = [Vec3::ZERO; 6];
-        cube[4] = Vec3::splat(0.5);
+        cube[5] = Vec3::splat(0.5);
         l.ambient_cube = Some(cube);
         assert_eq!(l.ambient_up(), Vec3::splat(0.5));
         // Never brighter than white.

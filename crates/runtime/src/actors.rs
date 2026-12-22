@@ -35,6 +35,17 @@ const ACBS_RESPAWN: u32 = 0x8;
 const ACBS_FEMALE: u32 = 0x1;
 /// `RACE` `DATA` flag: child (xEdit).
 const RACE_CHILD: u32 = 0x4;
+/// `RACE` `DATA` flags "Allow PC Dialogue" and "Allow Pickpocket"
+/// (xEdit's TES5 definitions).
+const RACE_ALLOW_PC_DIALOGUE: u32 = 0x0020_0000;
+const RACE_ALLOW_PICKPOCKET: u32 = 0x0080_0000;
+
+/// What the player may do with a living actor.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Approach {
+    Talk,
+    Pickpocket,
+}
 /// Spells and perks an actor can gain at runtime, and form list entries,
 /// at most; further additions are ignored.
 pub const MAX_ENTRIES: usize = 65_536;
@@ -89,7 +100,7 @@ pub(crate) struct ActorData {
     /// The traits each actor was last read with ([`State::actor_traits`]).
     pub(crate) traits: HashMap<GlobalFormId, Traits>,
     /// `RACE` `DATA` flags by race.
-    pub(crate) race_flags: HashMap<GlobalFormId, u32>,
+    pub(crate) race_flags: HashMap<GlobalFormId, Option<u32>>,
     /// Bases whose essential flag scripts set (`ActorBase.SetEssential`).
     pub(crate) essential: HashMap<GlobalFormId, bool>,
     /// Bases whose protected flag scripts set (`ActorBase.SetProtected`,
@@ -641,30 +652,53 @@ impl State {
         Some(self.actor_traits(actor)?.female)
     }
 
+    /// The `DATA` flags of an actor's race; `None` when none can be read.
+    fn race_data_flags(&mut self, actor: GlobalFormId) -> Option<u32> {
+        let race = self.actor_race(actor)?;
+        if let Some(&f) = self.actors.race_flags.get(&race) {
+            return f;
+        }
+        let flags = self
+            .world
+            .with_record(race, |info, body| {
+                (info.signature.0 == *b"RACE")
+                    .then(|| Race::decode(body, info.localized).ok())
+                    .flatten()
+                    .and_then(|r| r.data.map(|d| d.flags))
+            })
+            .and_then(Result::ok)
+            .flatten();
+        self.actors.race_flags.insert(race, flags);
+        flags
+    }
+
     /// Whether an actor's race has the child flag.
     pub fn actor_is_child(&mut self, actor: GlobalFormId) -> bool {
-        let Some(race) = self.actor_race(actor) else {
-            return false;
-        };
-        let flags = match self.actors.race_flags.get(&race) {
-            Some(&f) => f,
-            None => {
-                let f = self
-                    .world
-                    .with_record(race, |info, body| {
-                        (info.signature.0 == *b"RACE")
-                            .then(|| Race::decode(body, info.localized).ok())
-                            .flatten()
-                            .and_then(|r| r.data.map(|d| d.flags))
-                    })
-                    .and_then(Result::ok)
-                    .flatten()
-                    .unwrap_or(0);
-                self.actors.race_flags.insert(race, f);
-                f
-            }
-        };
-        flags & RACE_CHILD != 0
+        self.race_data_flags(actor)
+            .is_some_and(|f| f & RACE_CHILD != 0)
+    }
+
+    /// What the player may do with the living actor `actor`; the prompt
+    /// and the activate key both ask this. Sneaking, its pocket is picked
+    /// when its race allows that and it is not fighting the player;
+    /// otherwise it is talked to when it fights no one and its race has
+    /// "Allow PC Dialogue" (most creatures' have not). A race that cannot
+    /// be read forbids neither.
+    ///
+    /// TODO(unverified): that the original offers no talk to an actor in
+    /// combat; the script override `Actor.AllowPCDialogue` is not read
+    /// (the native is not implemented).
+    pub fn approach(&mut self, actor: GlobalFormId) -> Option<Approach> {
+        let flags = self.race_data_flags(actor).unwrap_or(u32::MAX);
+        let target = self.combat_target(actor);
+        let me = self.player;
+        if self.is_sneaking(me) && target != Some(me) && flags & RACE_ALLOW_PICKPOCKET != 0 {
+            Some(Approach::Pickpocket)
+        } else if target.is_none() && flags & RACE_ALLOW_PC_DIALOGUE != 0 {
+            Some(Approach::Talk)
+        } else {
+            None
+        }
     }
 
     /// `IsDead`: started dead or killed by a script (there is no health

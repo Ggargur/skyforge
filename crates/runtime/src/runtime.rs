@@ -1,6 +1,7 @@
 //! The runtime: owns the VM and the shared state, attaches scripts and
 //! applies the work natives queue.
 
+use crate::actors::Approach;
 use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -1792,6 +1793,12 @@ impl Runtime {
 
     pub fn is_sneaking(&self, actor: GlobalFormId) -> bool {
         lock(&self.shared).is_sneaking(actor)
+    }
+
+    /// What the player may do with the living actor `actor`
+    /// ([`Approach`]).
+    pub fn approach(&self, actor: GlobalFormId) -> Option<Approach> {
+        lock(&self.shared).approach(actor)
     }
 
     pub fn set_blocking(&mut self, actor: GlobalFormId, on: bool) {

@@ -1,5 +1,12 @@
 //! The crosshair: which reference the camera looks at.
 //!
+//! A living actor is met on the bodies of its skeleton's ragdoll, posed
+//! as it is drawn (seated, lying, a small creature or a dragon), and on
+//! its capsule when no pose is known
+//! ([`sky_physics::CollisionWorld::actor_ray`]). It hides what is behind
+//! it, as anything that activates does.
+//! TODO(unverified): what the original's pick meets on an actor.
+//!
 //! The original picks against collision geometry, so a reference's
 //! collision decides where it is reached when it has some in the world
 //! ([`CollisionRays`]: a door, a simulated barrel, a table). A reference
@@ -24,14 +31,17 @@
 //!
 //! The activate key reaches `fActivatePickLength` units (the game
 //! setting; [`DEFAULT_ACTIVATE_REACH`], the engine's default, when no
-//! plugin sets it, which vanilla's masters do not), measured from the
-//! camera, which stands at the player's eye in the first person (#139).
-//! TODO(unverified): the third-person and telekinesis variants are not
-//! used: the viewer has neither.
+//! plugin sets it, which vanilla's masters do not). The ray is the one
+//! through the crosshair, measured from where it passes the player's eye
+//! (#139): in third person the camera stands behind the player, and
+//! nothing between the two is picked or stops the ray
+//! ([`crate::view::crosshair_origin`]).
+//! TODO(unverified): where the original measures its third-person reach
+//! from; telekinesis is not used: the viewer has none.
 
 use glam::{Mat4, Vec3};
 use sky_loadorder::GlobalFormId;
-use sky_render::{Aabb, ray_box};
+use sky_render::{Aabb, BonePose, ray_box};
 use sky_world::World;
 
 use crate::sink::SceneSink;
@@ -97,6 +107,19 @@ pub trait CollisionRays {
     /// within `max` units: `None` when it has no collision to pick against
     /// (fall back to the render side), `Some(None)` for a miss.
     fn ray(&self, key: u64, origin: Vec3, dir: Vec3, max: f32) -> Option<Option<f32>>;
+
+    /// The same for the living actor `key`, drawn as `pose` says (asked
+    /// for only when the ray passes near): `None` when it is none.
+    fn actor_ray(
+        &self,
+        _key: u64,
+        _origin: Vec3,
+        _dir: Vec3,
+        _max: f32,
+        _pose: &dyn Fn() -> Option<BonePose>,
+    ) -> Option<Option<f32>> {
+        None
+    }
 }
 
 /// No collision anywhere: everything picks against the render side.
@@ -137,7 +160,11 @@ pub fn first<'a>(
         }
         let activatable = c.role == PickRole::Activate;
         // Collision first, where the reference has some.
-        if let Some(hit) = collision.ray(c.id.0, origin, dir, reach) {
+        let pose = || scene.actor_pose(c.model);
+        let solid = collision
+            .actor_ray(c.id.0, origin, dir, reach, &pose)
+            .or_else(|| collision.ray(c.id.0, origin, dir, reach));
+        if let Some(hit) = solid {
             let Some(t) = hit else {
                 continue;
             };
@@ -299,6 +326,41 @@ mod tests {
         dummy.role = PickRole::Occlude;
         assert_eq!(pick(vec![cand(1, true), dummy], &rays), None);
         assert_eq!(pick(vec![dummy], &rays), None);
+    }
+
+    /// Living actors by key, met where `.0` says.
+    struct People(HashMap<u64, Option<f32>>, Rays);
+
+    impl CollisionRays for People {
+        fn ray(&self, key: u64, o: Vec3, d: Vec3, max: f32) -> Option<Option<f32>> {
+            self.1.ray(key, o, d, max)
+        }
+
+        fn actor_ray(
+            &self,
+            key: u64,
+            _: Vec3,
+            _: Vec3,
+            _: f32,
+            _: &dyn Fn() -> Option<BonePose>,
+        ) -> Option<Option<f32>> {
+            self.0.get(&key).copied()
+        }
+    }
+
+    #[test]
+    fn a_person_hides_and_is_hidden_like_anything_else() {
+        let scene = RecordingScene::default();
+        let see = |people: &People, c: Vec<Candidate<'static>>| {
+            first(Vec3::ZERO, Vec3::X, 180.0, c, &scene, people).map(|(id, _)| id.local_id())
+        };
+        // Person 1 at 100, person 2 at 60, a counter 9 at 40.
+        let met = HashMap::from([(1, Some(100.0)), (2, Some(60.0))]);
+        let counter = Rays(HashMap::from([(9, Some(40.0))]));
+        let people = People(met, counter);
+        assert_eq!(see(&people, vec![cand(1, true)]), Some(1));
+        assert_eq!(see(&people, vec![cand(1, true), cand(2, true)]), Some(2));
+        assert_eq!(see(&people, vec![cand(1, true), cand(9, false)]), None);
     }
 
     fn cube(centre: Vec3, half: f32) -> Aabb {

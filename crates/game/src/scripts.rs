@@ -94,6 +94,7 @@
 //! whose references were warmed ([`ScriptHost::warm`], done while a load
 //! door's destination is prefetched) shows without reading records.
 
+use sky_runtime::Approach;
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::time::{Duration, Instant};
 
@@ -1634,13 +1635,13 @@ impl ScriptHost {
                 owned: false,
             });
         }
-        // Sneaking up on a living actor (one the player would talk to):
-        // `sPickpocket` instead.
+        // A living actor: talked to, pickpocketed, or neither.
         let me = rt.player();
-        if rt.is_sneaking(me)
-            && rt.combat_target(id) != Some(me)
-            && let Some(text) = names.pickpocket_text(world, base)
-        {
+        if !rt.is_dead(id) && names.is_actor(world, base) {
+            let text = match rt.approach(id)? {
+                Approach::Pickpocket => names.pickpocket_text(world, base),
+                Approach::Talk => names.activate_text_for(world, base, None, false, None, false),
+            }?;
             return Some(CrosshairPrompt {
                 target: id,
                 text,

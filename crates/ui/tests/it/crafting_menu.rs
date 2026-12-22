@@ -442,6 +442,38 @@ fn notifications_show_over_the_crafting_menu() {
     assert!(hud_part_visible(&mut layer, "CompassShoutMeterHolder"));
 }
 
+/// While someone talks to the player the crosshair's prompt ("Talk
+/// Hulda") is gone: it would stand over the speaker's name.
+#[test]
+#[ignore = "needs SKYRIM_DATA"]
+fn the_crosshair_s_prompt_is_hidden_while_talking() {
+    let mut layer = sky_ui::UiLayer::new(assets(), None, (1280, 720), sky_ui::UiOptions::default());
+    let frames = |layer: &mut sky_ui::UiLayer, prompt: Option<&str>| {
+        let state = sky_ui::HudState {
+            crosshair: prompt.map(|t| sky_ui::CrosshairTarget { text: t.into() }),
+            ..Default::default()
+        };
+        for _ in 0..10 {
+            layer.update(Duration::from_millis(16), &state);
+        }
+    };
+    frames(&mut layer, Some("Talk Hulda"));
+    assert!(hud_part_visible(&mut layer, "RolloverNameInstance"));
+    layer.dialogue().expect("dialogue menu").open("Hulda");
+    // Also when what the crosshair is on changes meanwhile.
+    for prompt in [Some("Talk Hulda"), None, Some("Talk Mikael")] {
+        frames(&mut layer, prompt);
+        assert!(!hud_part_visible(&mut layer, "RolloverNameInstance"));
+        assert!(!hud_part_visible(&mut layer, "Crosshair"));
+        assert!(hud_part_visible(&mut layer, "CompassShoutMeterHolder"));
+        assert!(hud_part_visible(&mut layer, "MessagesBlock"));
+    }
+    layer.dialogue().expect("dialogue menu").close();
+    frames(&mut layer, Some("Talk Hulda"));
+    assert!(hud_part_visible(&mut layer, "RolloverNameInstance"));
+    assert!(hud_part_visible(&mut layer, "Crosshair"));
+}
+
 /// The enchanter with an iron sword, an enchantment and a gem to pick.
 fn enchanter() -> CraftingView {
     let sword = ItemCard {

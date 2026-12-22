@@ -22,10 +22,11 @@
 //! ragdoll of one ball ([`CollisionWorld::add_head`]).
 
 use std::collections::HashMap;
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 
 use glam::{Mat4, Quat, Vec3};
 use rapier3d::math::{Pose, Rotation, Vector};
+use rapier3d::parry::shape::SharedShape;
 use rapier3d::prelude::{ActiveHooks, ImpulseJointHandle, Ray, RigidBodyBuilder, RigidBodyHandle};
 
 use super::{CollisionWorld, body_mass, draw_id, game_point, havok_point, joint, quat_of, solid};
@@ -58,6 +59,10 @@ pub(super) struct SkeletonRig {
     /// The skeleton's `BBX` bound (`BSBound` extra data): centre and half
     /// extents, game units.
     bound: Option<(Vec3, Vec3)>,
+    /// What the crosshair meets on a living actor: each ragdoll body's
+    /// node and shape at scale 1, and how far from the model's origin
+    /// they reach at rest (game units). Built on first use.
+    pickable: OnceLock<(Vec<(u32, SharedShape)>, f32)>,
 }
 
 /// Names of the bones a skeleton without ragdoll data gets capsules
@@ -179,9 +184,40 @@ impl SkeletonRig {
             names,
             rest,
             bound,
+            pickable: OnceLock::new(),
         }
     }
+
+    fn pickable(&self) -> &(Vec<(u32, SharedShape)>, f32) {
+        self.pickable.get_or_init(|| {
+            let shapes = model_shapes(&self.model, 1.0, ragdoll_role);
+            let mut far = 0.0f32;
+            let bodies = shapes
+                .bodies
+                .into_iter()
+                .map(|b| {
+                    let a = b.shape.compute_local_aabb();
+                    let reach = a.center().length() + a.half_extents().length();
+                    far = far.max(to_game(reach));
+                    (b.node, b.shape)
+                })
+                .collect();
+            (bodies, far)
+        })
+    }
 }
+
+/// The bodies of a skeleton that are its ragdoll's.
+fn ragdoll_role(p: &Part) -> Role {
+    if p.motion == Motion::Dynamic && !p.phantom && !p.no_collision {
+        Role::Dynamic
+    } else {
+        Role::Skip
+    }
+}
+
+/// Where an actor's node of a lowercase name is, node to world.
+pub type BoneAt<'a> = dyn Fn(&str) -> Option<Mat4> + 'a;
 
 /// One body of a ragdoll: the node it moves and where (the map from the
 /// model's rest frame to the world, scale included).
@@ -223,13 +259,7 @@ impl CollisionWorld {
         if !(xf.is_finite() && scale.is_finite() && scale > 1e-6) {
             return 0;
         }
-        let shapes = model_shapes(model, scale, |p: &Part| {
-            if p.motion == Motion::Dynamic && !p.phantom && !p.no_collision {
-                Role::Dynamic
-            } else {
-                Role::Skip
-            }
-        });
+        let shapes = model_shapes(model, scale, ragdoll_role);
         let mut bodies = Vec::new();
         let mut handles = Vec::new();
         for (i, b) in shapes.bodies.iter().enumerate() {
@@ -382,6 +412,101 @@ impl CollisionWorld {
     pub fn skeleton_capsule(&mut self, path: &str, scale: f32) -> Option<(f32, f32)> {
         let (center, half) = self.skeleton_rig(path).bound?;
         capsule_of_bound(center, half, scale)
+    }
+
+    /// Says which skeleton the living actor `key` is posed with, so
+    /// that [`CollisionWorld::actor_ray`] can meet its bones' bodies.
+    /// Nothing without a capsule ([`CollisionWorld::set_actor`]).
+    pub fn set_actor_skeleton(&mut self, key: u64, path: &str) {
+        let rig = self.skeleton_rig(path);
+        if let Some(a) = self.actors.get_mut(&key) {
+            a.rig = Some(rig);
+        }
+    }
+
+    /// Whether the ray passes near enough to the living actor `key` to
+    /// meet it however it is posed: `None` when `key` is no living actor
+    /// (no capsule, or its ragdoll lies there).
+    pub fn actor_near(&self, key: u64, origin: Vec3, dir: Vec3, max: f32) -> Option<bool> {
+        if self.ragdolls.contains_key(&key) {
+            return None;
+        }
+        let a = self.actors.get(&key)?;
+        let dir = dir.try_normalize()?;
+        let rest = a.rig.as_ref().map_or(0.0, |r| r.pickable().1);
+        let scale = a
+            .rig
+            .as_ref()
+            .and_then(|r| r.bound)
+            .and_then(|(c, h)| capsule_of_bound(c, h, 1.0))
+            .map_or(1.0, |(radius, _)| a.radius / radius);
+        // Half as far again for what an animation reaches past the rest
+        // pose, and a height for a body drawn off its capsule (getting
+        // on furniture).
+        let near = rest * scale * 1.5 + a.height;
+        let t = (a.feet - origin).dot(dir).clamp(0.0, max.max(0.0));
+        Some((origin + dir * t).distance(a.feet) <= near)
+    }
+
+    /// Where the ray first meets the living actor `key` within `max`
+    /// units: on the bodies of its skeleton's ragdoll where `bone` puts
+    /// them (the node `bone` names by its lowercase name, to world), else
+    /// (no pose, no skeleton, no body it names) on its capsule. `None`
+    /// when `key` is no living actor, `Some(None)` for a miss.
+    ///
+    /// TODO(unverified): what of an actor the original's activation pick
+    /// meets is not publicly documented.
+    pub fn actor_ray(
+        &self,
+        key: u64,
+        origin: Vec3,
+        dir: Vec3,
+        max: f32,
+        bone: Option<&BoneAt<'_>>,
+    ) -> Option<Option<f32>> {
+        if self.ragdolls.contains_key(&key) {
+            return None;
+        }
+        let a = self.actors.get(&key)?;
+        let dir = dir.try_normalize()?;
+        let posed = a.rig.as_ref().zip(bone).and_then(|(rig, bone)| {
+            let mut known = false;
+            let mut best: Option<f32> = None;
+            for (node, shape) in &rig.pickable().0 {
+                let Some((name, rest)) = rig.names.get(node).zip(rig.rest.get(node)) else {
+                    continue;
+                };
+                let Some(now) = bone(name) else {
+                    continue;
+                };
+                // The ray in the model's rest frame, where the shape is.
+                let back = (now * rest.inverse()).inverse();
+                let o = back.transform_point3(origin);
+                let d = back.transform_vector3(dir);
+                let len = d.length();
+                if !(o.is_finite() && len.is_finite() && len > 1e-6) {
+                    continue;
+                }
+                known = true;
+                let d = d / len;
+                let ray = Ray::new(havok_point(o), Vector::new(d.x, d.y, d.z));
+                if let Some(t) = shape.cast_ray(&Pose::IDENTITY, &ray, to_havok(max * len), true) {
+                    let t = to_game(t) / len;
+                    best = Some(best.map_or(t, |b| b.min(t)));
+                }
+            }
+            known.then_some(best)
+        });
+        if let Some(hit) = posed {
+            return Some(hit);
+        }
+        let ray = Ray::new(havok_point(origin), Vector::new(dir.x, dir.y, dir.z));
+        let hit = self
+            .physics
+            .colliders
+            .get(a.handle)
+            .and_then(|c| c.shape().cast_ray(c.position(), &ray, to_havok(max), true));
+        Some(hit.map(to_game))
     }
 
     /// The ragdoll of skeleton `path`, read once.
@@ -861,6 +986,56 @@ mod tests {
         assert_eq!(w.skeleton_capsule("meshes/none.nif", 1.0), None);
     }
 
+    #[test]
+    fn a_living_actor_is_met_on_its_capsule_or_its_posed_bodies() {
+        let mut w = world();
+        chain_rig(&mut w, "meshes/s.nif");
+        let feet = Vec3::new(100.0, 0.0, 0.0);
+        let level = |z: f32| Vec3::new(0.0, 0.0, z);
+        let ray = |w: &CollisionWorld, z: f32| w.actor_ray(7, level(z), Vec3::X, 180.0, None);
+        assert_eq!(ray(&w, 100.0), None, "no one there");
+        w.set_actor(7, feet, 22.0, 128.0);
+        w.set_actor_skeleton(7, "meshes/s.nif");
+        // A new size keeps the skeleton.
+        w.set_actor(7, feet, 22.0, 126.0);
+        let t = ray(&w, 100.0).unwrap().unwrap();
+        assert!((t - 78.0).abs() < 0.5, "the capsule: {t}");
+        assert_eq!(ray(&w, 200.0), Some(None), "over it");
+        assert_eq!(w.actor_near(7, level(60.0), Vec3::X, 180.0), Some(true));
+        assert_eq!(
+            w.actor_near(7, level(60.0), -Vec3::X * 40.0, 180.0),
+            Some(true)
+        );
+        let far = Vec3::new(-5000.0, 0.0, 60.0);
+        assert_eq!(w.actor_near(7, far, Vec3::X, 180.0), Some(false));
+        // Posed 40 units lower than it rests, at the capsule's place (the
+        // fixture's nodes are blocks 10 to 12, named by the rig).
+        let names = w.skeletons["meshes/s.nif"].names.clone();
+        let rest = w.skeletons["meshes/s.nif"].rest.clone();
+        let low = |name: &str| {
+            let node = names.iter().find(|(_, n)| *n == name)?.0;
+            Some(Mat4::from_translation(feet - Vec3::Z * 40.0) * rest[node])
+        };
+        let posed = |z: f32| w.actor_ray(7, level(z), Vec3::X, 180.0, Some(&low));
+        assert!(posed(50.0).unwrap().is_some(), "on the lowered spine");
+        assert_eq!(posed(120.0), Some(None), "where its head stood");
+        // A pose naming none of its bones says nothing: the capsule.
+        let unknown = w.actor_ray(7, level(100.0), Vec3::X, 180.0, Some(&|_| None));
+        assert!(unknown.unwrap().is_some());
+        // Dead: the ragdoll's ray answers instead.
+        w.add_actor_ragdoll(
+            7,
+            "meshes/s.nif",
+            Mat4::from_translation(feet),
+            &|_| None,
+            Vec3::ZERO,
+        );
+        assert_eq!(ray(&w, 100.0), None);
+        w.remove_ragdoll(7);
+        w.remove_actor(7);
+        assert_eq!(ray(&w, 100.0), None);
+    }
+
     /// A placed pose: the root at the reference turned onto its back,
     /// each other body from its parent's frame.
     #[test]
@@ -979,6 +1154,7 @@ mod tests {
                 names: names.iter().map(|&(n, s)| (n, s.to_owned())).collect(),
                 rest: [(10, at(60.0)), (11, at(90.0)), (12, at(120.0))].into(),
                 bound: Some((Vec3::new(0.0, 0.0, 64.0), Vec3::new(22.0, 14.0, 64.0))),
+                pickable: OnceLock::new(),
             }),
         );
     }

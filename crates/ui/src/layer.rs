@@ -60,6 +60,9 @@ const MAP: &str = crate::map_menu::PATH;
 const MAIN_MENU: &str = crate::main_menu::PATH;
 /// The HUD's mode under the crafting menu ([`Hud::set_mode`]).
 pub const HUD_CRAFTING_MODE: &str = "InventoryMode";
+/// The HUD's mode while someone talks to the player: the crosshair and
+/// its prompt, which would stand over the speaker's name, are hidden.
+pub const HUD_DIALOGUE_MODE: &str = "DialogueMode";
 /// The item menus, in the order they are looked at.
 const ITEM_MENUS: [ItemMenuKind; 5] = [
     ItemMenuKind::Inventory,
@@ -1478,7 +1481,11 @@ impl UiLayer {
         // (what crafting tells the player, the skill increases); the
         // movie has no crafting mode, and its inventory mode is the one
         // that keeps just those.
-        let mode = self.crafting_open().then_some(HUD_CRAFTING_MODE);
+        let mode = if self.crafting_open() {
+            Some(HUD_CRAFTING_MODE)
+        } else {
+            self.dialogue_open().then_some(HUD_DIALOGUE_MODE)
+        };
         if let Some(h) = self.hud() {
             h.set_mode(mode);
             h.update(state);
