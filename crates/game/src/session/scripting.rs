@@ -230,7 +230,8 @@ impl<A: AudioOut> Session<A> {
         });
         if may_activate
             && stale
-            && let Some(names) = &self.names {
+            && let Some(names) = &self.names
+        {
             self.prompt_view = Some((view.0, view.1, view.2, Instant::now()));
             let target = sc.host.prompt_with(
                 origin,

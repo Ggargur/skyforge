@@ -109,9 +109,10 @@ impl ControlsState {
             return Err(format!("{} actors restrained", self.restrained.len()));
         }
         let time = |t: f32| (0.0..=MAX_FADE_SECONDS * 2.0).contains(&t);
-        if self.fade.is_some_and(|f| {
-            !time(f.before) || !time(f.duration) || !time(f.elapsed)
-        }) {
+        if self
+            .fade
+            .is_some_and(|f| !time(f.before) || !time(f.duration) || !time(f.elapsed))
+        {
             return Err("a fade's times".into());
         }
         if self.seat.is_some_and(|s| !s.is_finite()) {
@@ -179,7 +180,8 @@ impl Runtime {
     /// What the player may do now.
     pub fn player_controls(&self) -> PlayerControls {
         let st = lock(&self.shared);
-        st.controls.view(st.controls.restrained.contains(&st.player))
+        st.controls
+            .view(st.controls.restrained.contains(&st.player))
     }
 
     /// Changes what is kept, as the natives do (for tools and tests).

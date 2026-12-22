@@ -91,7 +91,10 @@ fn the_point_of_view_is_held_by_each_system_apart() {
     game(&mut rt, "DisablePlayerControls", flags(only(2), 0));
     game(&mut rt, "DisablePlayerControls", flags(only(2), 1));
     game(&mut rt, "EnablePlayerControls", flags(only(2), 1));
-    assert!(!rt.player_controls().cam_switch, "the script still holds it");
+    assert!(
+        !rt.player_controls().cam_switch,
+        "the script still holds it"
+    );
     game(&mut rt, "EnablePlayerControls", flags(only(2), 0));
     assert!(rt.player_controls().cam_switch);
 }

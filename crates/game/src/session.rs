@@ -1179,7 +1179,10 @@ impl<A: AudioOut> Session<A> {
             self.tick_times.pop_front();
         }
         self.tick_times.push_back(work.elapsed());
-        let fade = self.travel.fade_level(Instant::now()).max(self.script_fade());
+        let fade = self
+            .travel
+            .fade_level(Instant::now())
+            .max(self.script_fade());
         (fade, world_dt)
     }
 
