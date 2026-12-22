@@ -255,6 +255,8 @@ pub struct RuntimeSnapshot {
     pub crafting: crate::crafting::CraftingSnapshot,
     /// The books the player has read.
     pub books: crate::books::BooksSnapshot,
+    /// The player's favourites and hotkeys.
+    pub favorites: crate::favorites::FavoritesSnapshot,
     /// The player's level, experience and perk points, and the levels
     /// leveled things keep.
     pub progression: crate::progression::ProgressionSnapshot,
@@ -480,6 +482,7 @@ impl Runtime {
             speech,
             crafting,
             books,
+            favorites,
             progression: _,
             // Saved with the progression.
             training: _,
@@ -497,6 +500,7 @@ impl Runtime {
         let pickpocket = pickpocket.snapshot();
         let speech = speech.snapshot();
         let books = books.snapshot();
+        let favorites = favorites.snapshot();
         let progression = guard_progression;
         let resets = guard_resets;
         let owners = guard_owners;
@@ -783,6 +787,7 @@ impl Runtime {
             story,
             crafting,
             books,
+            favorites,
             progression,
             resets,
             owners,
@@ -1069,6 +1074,7 @@ impl Runtime {
         st.ambient.clear();
         st.restore_crafting(&snap.crafting);
         st.books.restore(&snap.books);
+        st.favorites.restore(&snap.favorites);
         st.restore_progression(&snap.progression);
         st.restore_resets(&snap.resets);
         st.restore_owners(&snap.owners);

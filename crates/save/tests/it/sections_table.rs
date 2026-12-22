@@ -13,7 +13,7 @@ const PLUGINS: [&str; 1] = ["Test.esm"];
 
 /// The optional sections as they were listed, in order, before the table
 /// existed, with the versions they were written at.
-const EXPECTED: [([u8; 4], u32); 24] = [
+const EXPECTED: [([u8; 4], u32); 25] = [
     (*b"AVAL", 2),
     (*b"DLOG", 1),
     (*b"SKY_", 1),
@@ -38,6 +38,7 @@ const EXPECTED: [([u8; 4], u32); 24] = [
     (*b"STMG", 1),
     (*b"OWNR", 1),
     (*b"FLYR", 1),
+    (*b"FAVS", 1),
 ];
 
 fn f(n: u32) -> GlobalFormId {
@@ -367,6 +368,19 @@ fn full_save() -> SaveGame {
         tempered: vec![(f(2), f(42), vec![4, 2])],
         worn: vec![(f(2), vec![made(6)])],
     };
+    // `FAVS`
+    rt.favorites = sky_runtime::favorites::FavoritesSnapshot {
+        entries: vec![
+            sky_runtime::favorites::Favorite {
+                form: f(35),
+                hotkey: Some(0),
+            },
+            sky_runtime::favorites::Favorite {
+                form: f(36),
+                hotkey: None,
+            },
+        ],
+    };
     // `BOOK`
     rt.books = sky_runtime::books::BooksSnapshot {
         read: vec![f(33), f(34)],
@@ -495,8 +509,9 @@ fn the_full_save_reads_back_whole() {
 /// (header length, header fingerprint, body length, body fingerprint).
 /// `AIPR` version 2 appended the entry side (3 bytes in this save),
 /// `CRIM` the days served and the sentence's gear (16 bytes, appended
-/// without a version bump), `FLYR` the flights (51).
-const GOLDEN: (usize, u64, usize, u64) = (76, 0x8df3_55d0_7578_60a8, 1236, 0x44c9_7a72_4b12_4323);
+/// without a version bump), `FLYR` the flights (51), `FAVS` the
+/// favourites (17).
+const GOLDEN: (usize, u64, usize, u64) = (76, 0x8df3_55d0_7578_60a8, 1253, 0xf144_872b_db2f_f6a3);
 
 // --------------------------------------------------- the table itself
 
