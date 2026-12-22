@@ -3,7 +3,7 @@
 //! enchanter all run this one movie.
 //!
 //! The movie's root clip is `Menu`, a `CraftingMenu` (the class and its
-//! members are the movie's own, read from the data file). It has a
+//! members are the movie's own). It has a
 //! labelled frame per bench (`ConstructibleObject`, `Smithing`,
 //! `EnchantConstruct`, `EnchantDestruct`, `Alchemy`); the layout is the
 //! same on each, and the game picks the frame for the bench.
@@ -73,6 +73,14 @@
 //! has no one to answer to), so the game asks its confirmations through
 //! the message box. [`CraftingMenu::set_confirm_leave`] makes Tab, Escape
 //! and the exit button ask ([`CraftingEvent::Leave`]) instead of leaving.
+//!
+//! # Sources
+//!
+//! `interface/craftingmenu.swf` of the game's data. The names, the
+//! order of the arguments and what the movie listens to come from its
+//! compiled ActionScript, and from the running movie. It was compared
+//! with this module (docs/clean-room.md, "The interface movies");
+//! nothing of the movie's code is here.
 
 use crate::item_menu::{ItemCard, ItemKind, card_info, num, obj};
 use crate::menu::{Menu, UiCall, UiKey, UiMouse, Value};

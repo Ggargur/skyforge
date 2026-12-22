@@ -14,11 +14,12 @@
 //! reference field and paginates it on an interval with Scaleform's
 //! line extensions (`numLines`, `getLineOffset`, `getCharBoundaries`,
 //! `getLineIndexAtPoint`): a page ends where the next line would not
-//! fit or at a line that starts with `[pagebreak]`, and the next starts
+//! fit or at a line that is `[pagebreak]`, and the next starts
 //! on the line after. A note has one page. Each page is then a copy of
-//! the reference field cut down with `replaceText` to its lines,
-//! between `getLineOffset(getLineIndexAtPoint(0, pageTop))` and the
-//! same at its bottom; `ShowPageAtOffset(k)` shows page `left + k`.
+//! the reference field cut down with `replaceText` to its lines, which
+//! it finds by asking for the line at the page's top and at its bottom
+//! (`getLineIndexAtPoint`, `getLineOffset`); `ShowPageAtOffset(k)` shows
+//! page `left + k`.
 //!
 //! Ruffle has none of those line extensions, so the vanilla pagination
 //! finds no lines and every page comes out empty. [`BookPages`] stops
@@ -36,6 +37,16 @@
 //! (`img://Textures/Interface/Books/…`) get room in the text as
 //! spacers and are drawn over the page where the layout put them
 //! ([`crate::book_pictures`]).
+//!
+//! # Sources
+//!
+//! `interface/book.swf` and `interface/bookmenu.swf` of the game's
+//! data. What is said here about how the page movie paginates and keeps
+//! its pages can only be known from its code, though how that was read
+//! when the module was written is not recorded. Its compiled
+//! ActionScript was read again and compared with this module
+//! (docs/clean-room.md, "The interface movies"): the layout here
+//! ([`paginate`]) is its own, and nothing of the movies' code is here.
 
 use std::sync::Arc;
 

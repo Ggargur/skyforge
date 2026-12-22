@@ -9,9 +9,16 @@
 //! is pressed (the slider and OK stop; Cancel goes on working). It calls
 //! the game with `OK(hours)` and `Cancel`, on Enter and on Tab and from its
 //! buttons. `SetPlatform(0, false)` shows the mouse buttons.
-//! TODO(unverified): no other source for these names was found.
+//! TODO(unverified): no public source for these names was found.
 //!
 //! The movie has no fade of its own, so it closes at once.
+//!
+//! # Sources
+//!
+//! `interface/sleepwaitmenu.swf` of the game's data. The module was
+//! written from the running movie alone. Later its compiled
+//! ActionScript was read and compared with it (docs/clean-room.md, "The
+//! interface movies"); nothing of the movie's code is here.
 
 use crate::menu::{Menu, UiKey, UiMouse, Value};
 

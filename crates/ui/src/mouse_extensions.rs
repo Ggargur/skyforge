@@ -2,9 +2,9 @@
 //! hand-written AVM1 (as the rest of [`crate::bridge`]).
 //!
 //! Every menu movie of the base game calls it. The tween menu's four
-//! entries take a click only when it answers them
-//! (`onMouseDown: if (Mouse.getTopMostEntity() == this)`), and the CLIK
-//! lists take the wheel only when it answers one of their parts.
+//! entries take a click only when it answers that they are under the
+//! pointer, and the CLIK lists take the wheel only when it answers one
+//! of their parts.
 //!
 //! The signatures are those of Scaleform's AS2 extension reference
 //! (`Mouse` class): `([mouseIndex])`, `(testAll, [mouseIndex])`,
@@ -22,6 +22,15 @@
 //! It visits at most [`MAX_VISITS`] characters and [`MAX_NESTING`] levels:
 //! mods' movies run it too. TODO(unverified): what Scaleform answers with
 //! nothing under the pointer (undefined here).
+//!
+//! # Sources
+//!
+//! Which movies ask it, and when, was seen in the running movies and in
+//! the compiled ActionScript of the game's `interface/tweenmenu.swf`
+//! and item menus (`inventorymenu.swf`, `containermenu.swf`,
+//! `magicmenu.swf`, `craftingmenu.swf`) (docs/clean-room.md, "The
+//! interface movies"). The function itself is in none of them: it is
+//! Scaleform's, written here from its reference.
 
 use crate::bridge::{Asm, GET_MEMBER, SET_MEMBER};
 
