@@ -37,6 +37,7 @@ mod furniture;
 mod input;
 mod items;
 mod jail;
+mod journal;
 mod saving;
 mod scene_host;
 mod screen_blood;
@@ -513,6 +514,7 @@ pub struct Session<A: AudioOut> {
     saves: Saves,
 
     // The menus.
+    journal: journal::State,
     /// The menus over the frame; none until they are started, or with
     /// `--no-ui` or after they failed to load.
     ui: Option<UiLayer>,
@@ -868,6 +870,7 @@ impl<A: AudioOut> Session<A> {
                 flow: Flow::default(),
                 reshow: None,
             },
+            journal: Default::default(),
             ui: None,
             ui_config: config.ui,
             talk: None,
@@ -935,10 +938,12 @@ impl<A: AudioOut> Session<A> {
     ) -> FrameView {
         let fade = self.tick(dt, input, scene, render);
         self.update_ui(dt);
-        self.update_sky(dt, fade, render);
-        self.update_screen_blood(dt, render);
+        // Under the journal the world's clocks stand still.
+        let world_dt = if self.journal_open() { 0.0 } else { dt };
+        self.update_sky(world_dt, fade, render);
+        self.update_screen_blood(world_dt, render);
         self.update_emittance(scene);
-        self.frame_view(dt, fade)
+        self.frame_view(world_dt, fade)
     }
 
     /// A frame without presenting, for a window the compositor does not
@@ -953,7 +958,8 @@ impl<A: AudioOut> Session<A> {
         render: &mut dyn RenderSink,
     ) -> FrameView {
         let fade = self.tick(dt, input, scene, render);
-        if let Some(sky) = self.sky.as_mut() {
+        let paused = self.journal_open();
+        if let Some(sky) = self.sky.as_mut().filter(|_| !paused) {
             sky.clock.advance(dt);
             self.clock = sky.clock;
         }
@@ -1018,6 +1024,9 @@ impl<A: AudioOut> Session<A> {
         self.apply_input(input);
         self.poll_names();
         self.poll_skies();
+        if self.journal_open() {
+            return self.tick_paused(dt, scene);
+        }
         if let Some(first) = self.first.take() {
             // The player waits for collision from the first frame on, not
             // from when the session was made (the menus start between).

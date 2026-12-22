@@ -37,6 +37,8 @@ mod holes_real;
 mod interaction_real;
 mod jail;
 mod jail_real;
+mod journal;
+mod journal_real;
 mod launcher_real;
 mod live;
 mod live_real;

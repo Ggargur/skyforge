@@ -29,6 +29,7 @@ pub mod impacts;
 pub mod inventory;
 pub mod item_menus;
 pub mod items;
+pub mod journal;
 pub mod keys;
 pub mod live;
 pub mod load;

@@ -9,9 +9,12 @@ Skyforge has its own save format. It does not read or write the original's
 |---|---|
 | Quicksave | F5 |
 | Quickload | F9 |
+| Save, load, delete | The journal's system page (Esc) |
 | Autosave | Happens when you go through a load door. `--no-autosave` turns it off |
 
-Saves go to `--save-dir` (default `saves`).
+Saves go to `--save-dir` (default `saves`). A new save made in the journal
+is `save-<n>.skysave`; its list shows every `.skysave` there, the newest
+first (at most 1000), and a file that cannot be read is listed as damaged.
 
 When the player dies, the newer of the quicksave and the autosave loads after
 `fPlayerDeathReloadTime` (5 seconds). There is no saving while dead.
@@ -30,7 +33,9 @@ dropped and reported.
 
 **The game state** (`sky-runtime`):
 
-- quests, stages, objectives and aliases;
+- quests, stages, objectives and aliases, whether each is tracked, and the
+  log entries reached, in order (at most 256 a quest, appended to the
+  quest's record; a save without them shows the highest stage's text);
 - globals and game time;
 - changed and created references: position, cell, flags, open state,
   lock state and level;

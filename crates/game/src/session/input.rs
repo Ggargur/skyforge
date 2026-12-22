@@ -2,7 +2,7 @@
 //! with it: keys routed to the menus or the game, the held movement keys,
 //! the one-shot actions, the mouse, and the player's movement.
 
-use sky_ui::{BookClick, ItemMenuKind, UiLayer, UiMouse};
+use sky_ui::{BookClick, ItemMenuKind, JournalPage, UiLayer, UiMouse};
 use winit::keyboard::KeyCode;
 
 use super::Session;
@@ -389,6 +389,9 @@ impl<A: AudioOut> Session<A> {
             KeyAction::TogglePov => self.acts.push(Act::View),
             KeyAction::AutoMove => self.auto_move = !self.auto_move,
             KeyAction::Steer => self.auto_move = false,
+            KeyAction::Journal => {
+                self.open_journal(JournalPage::Quests);
+            }
             KeyAction::Pause => self.pause(),
             KeyAction::Menu { key, down } => {
                 if let Some(ui) = self.ui.as_mut() {
@@ -398,20 +401,20 @@ impl<A: AudioOut> Session<A> {
         }
     }
 
-    /// The pause key. There is no pause menu yet: it asks, and pressed
-    /// again soon it quits.
+    /// The pause key: the journal's system page, which can quit. Where
+    /// it cannot open (`--no-ui`, a door under way) the key asks, and
+    /// pressed again soon it quits.
     fn pause(&mut self) {
+        if self.open_journal(JournalPage::System) {
+            return;
+        }
         let now = self.anim_clock;
         if self.pause_asked.is_some_and(|at| now - at <= QUIT_AGAIN) {
             self.quit = true;
             return;
         }
         self.pause_asked = Some(now);
-        const ASK: &str = "Press Esc again to quit";
-        match self.ui.as_mut() {
-            Some(ui) => ui.notify(ASK),
-            None => eprintln!("notification: {ASK}"),
-        }
+        self.notify("Press Esc again to quit");
     }
 
     /// Moves the camera: the walking player through the collision world,

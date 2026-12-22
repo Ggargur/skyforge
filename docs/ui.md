@@ -312,10 +312,35 @@ The HUD's skill-increase notification goes through
 `QuestUpdateBaseInstance.ShowNotification` with the skill type and the
 level meter's start and end, as the game sends it.
 
+## Journal
+
+`quest_journal.swf` (`sky_ui::journal_menu`) opens on J at its quests page
+and on the pause key (Esc) at its system page. The world stands still under
+it and the HUD is hidden. J, Tab and Esc close it (Tab and Esc leave a
+sub-page first).
+
+- **Quests**: quests by type, completed ones after a divider, miscellaneous
+  objectives in their own entry. The description is the latest log entry
+  reached, the objectives are those displayed, with their done and failed
+  marks. Enter tracks or untracks a quest (saved).
+- **System**: quicksave, save, load and quit, through the same paths as F5
+  and F9; a refused save or load says why. A load replaces the game, the
+  menu included. Installed content, settings, controls and help are greyed
+  out, and there is no main menu yet.
+
+The names come from SkyUI's open AS2 (`src/PauseMenu`) and from what the
+movie asks for at run time. TODO(unverified): the order of the quest list
+(by type, then name), whether a quicksave closes the menu, and the wording
+of a save's line.
+
+Not done: the stats page (its tab is off), tracked quests on the compass
+(it shows them as before), and an alias tag of an empty alias stays as
+written, as in dialogue.
+
 ## Input routing
 
 An open message box takes the keys it knows and the mouse, then the
-level-up menu, the skills menu, the training menu, an open book
+journal, the level-up menu, the skills menu, the training menu, an open book
 (the keys only), the lockpicking menu, the crafting menu, an open item menu,
 the tween menu, then the dialogue menu. Other keys are dropped, and movement and look
 input are reset.
@@ -505,7 +530,8 @@ script-guard commit, from a fork ([Modded menus](#modded-menus)).
 
 ## Not done
 
-- The other menus: the journal (#284), favourites (#285), the map
+- In the journal: the stats page, settings, controls and help (#284).
+- The other menus: favourites (#285), the map
   (#286), sleeping and waiting (#287), the main menu, loading screens and the
   character menu (#288).
 - In the crafting menu: the 3D item preview (`ShowItem3D`,
@@ -522,7 +548,8 @@ script-guard commit, from a fork ([Modded menus](#modded-menus)).
 ## Tests
 
 One file at a time, or the whole binary with `--test-threads 4`: the real
-menus run at the 50 ms script limit, which a loaded machine can overrun.
+menus run at the 50 ms script limit (the journal at 1 s), which a loaded
+machine can overrun.
 
 ```sh
 cargo test -p sky-ui --test it -- --ignored --nocapture --test-threads 4

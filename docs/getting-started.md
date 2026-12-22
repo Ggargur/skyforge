@@ -85,8 +85,9 @@ when a menu opens, when the window loses the focus and on exit. Smoke runs
 | I | Inventory menu (see [Items](items.md)) |
 | / | Skills menu: the skill ring and the perk trees, and the level-up menu when a level waits (see [Progression](progression.md)) |
 | F5, F9 | Quicksave, quickload |
-| Esc | Twice within 3 seconds: quit (there is no pause menu yet) |
-| J, M, T, Q, 1 to 8 | Journal, map, wait, favorites, hotkeys: read, and do nothing until their menus exist |
+| J | Journal, on its quests page (see [UI](ui.md#journal)) |
+| Esc | Journal, on its system page: save, load, quit. Without the menus, twice within 3 seconds quits |
+| M, T, Q, 1 to 8 | Map, wait, favorites, hotkeys: read, and do nothing until their menus exist |
 
 What only the viewer has:
 
