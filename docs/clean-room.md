@@ -44,9 +44,15 @@ ActionScript of the `.swf` files, with these conditions:
 
 - Read it to learn how a movie behaves and what it expects of the engine, and
   describe that in your own words and your own code. Do not copy or translate
-  its code, and do not commit a listing of it, whole or in part.
+  its code, and do not commit a listing of it, whole or in part. The names and
+  arguments the engine has to use (functions, members, callbacks) are not a
+  listing; statements and function bodies are.
+- Read the movies in your own copy of the game, not a decompilation that someone
+  else published.
 - Say so. The module docs and the pull request name the movie that was read.
-- It covers the `.swf` files only, not the game's executable.
+- It covers the game's `.swf` files only: not the executable, not any other
+  native binary. It decides nothing about other compiled files, such as `.pex`
+  scripts.
 
 ## When the sources run out
 
