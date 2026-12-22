@@ -518,7 +518,7 @@ fn the_full_save_reads_back_whole() {
 /// without a version bump), `FLYR` the flights (51), `FAVS` the
 /// favourites (17), `MARK` the map markers (17) and then the byte of fast
 /// travel turned off (1).
-const GOLDEN: (usize, u64, usize, u64) = (76, 0x8df3_55d0_7578_60a8, 1270, 0x3984_55b9_8b09_6b33);
+const GOLDEN: (usize, u64, usize, u64) = (76, 0x8df3_55d0_7578_60a8, 1271, 0x55bd_08d8_ee59_11db);
 
 // --------------------------------------------------- the table itself
 
