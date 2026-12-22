@@ -94,6 +94,8 @@ pub struct Worldspace {
     pub parent_flags: u16,
     /// `ONAM`: scale and x, y, z offsets of the world map.
     pub map_offset: Option<[f32; 4]>,
+    /// `MNAM`: the world map's cells and camera.
+    pub map_data: Option<sky_records::land::WorldMapData>,
     pub flags: u8,
     /// `NAM0`/`NAM9` object bounds (x, y) in game units.
     pub bounds: Option<([f32; 2], [f32; 2])>,
@@ -226,6 +228,7 @@ impl World<'_> {
                 .and_then(|p| self.order.resolve(plugin, p.raw()).ok()),
             parent_flags: w.parent_flags.unwrap_or(0),
             map_offset: w.map_offset,
+            map_data: w.map_data,
             flags: w.flags.unwrap_or(0),
             bounds: w.bounds_min.zip(w.bounds_max),
             default_land_height: w.land_data.map(|d| d[0]),

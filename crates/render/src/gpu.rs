@@ -171,6 +171,8 @@ pub struct Renderer {
     /// A menu's own scene is drawn: the world's sky, landscape, grass,
     /// precipitation and water are left out ([`Renderer::set_world_hidden`]).
     world_hidden: bool,
+    /// The world map is drawn ([`Renderer::set_map_view`]).
+    map_view: bool,
     pipelines: HashMap<PipelineKey, wgpu::RenderPipeline>,
     /// GPU skinning: pipelines, layout, bone palette and instances.
     skinned: SkinnedPass,
@@ -705,6 +707,7 @@ impl Renderer {
             view_model_group,
             view_model_fov: None,
             world_hidden: false,
+            map_view: false,
             pipelines: HashMap::new(),
             skinned,
             samplers: HashMap::new(),
@@ -750,6 +753,13 @@ impl Renderer {
     /// [`FramePlan`] alone this way.
     pub fn set_world_hidden(&mut self, hidden: bool) {
         self.world_hidden = hidden;
+    }
+
+    /// Draws the world as the world map sees it: the distant LOD and its
+    /// water, without the sky, the loaded landscape, grass or
+    /// precipitation.
+    pub fn set_map_view(&mut self, on: bool) {
+        self.map_view = on;
     }
 
     /// Whether [`Renderer::set_world_hidden`] is on.
@@ -1422,7 +1432,8 @@ impl Renderer {
         // frame's, the frame clears to its far colour, the water's image
         // space grades the result, and the related waters follow.
         let night = self.sky_is_night();
-        let world = !self.world_hidden;
+        let world = !self.world_hidden && !self.map_view;
+        let map = self.map_view;
         let sub = if world {
             self.water_submersion(camera.position, night)
         } else {
@@ -1554,7 +1565,7 @@ impl Renderer {
             sky: self.sky_colors(),
             meshes: &water_meshes,
         };
-        let water_on = world && self.prepare_water(&water_frame);
+        let water_on = (world || map) && self.prepare_water(&water_frame);
         // With water the opaque scene goes to a texture the water pass
         // samples (refraction, reflections) and copies into the target.
         let scene_view = water_on.then(|| self.water_scene_view()).flatten();
@@ -1610,6 +1621,8 @@ impl Renderer {
                     self.sky.draw(&mut pass, self);
                 }
                 self.terrain.draw(&mut pass);
+            }
+            if world || map {
                 self.lod.draw(&mut pass);
             }
             pass.set_vertex_buffer(1, self.instance_buffer.slice(..));
