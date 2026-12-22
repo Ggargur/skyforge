@@ -219,30 +219,20 @@ fn allow_of(
     names: &[(u8, String)],
     chain: &[&[RawValue]],
 ) -> sky_ai::procedure::Allow {
+    let value_of = |i: u8| {
+        chain
+            .iter()
+            .find_map(|values| values.iter().rev().find(|v| v.index == Some(i)))
+    };
     let mut allow = sky_ai::procedure::Allow::default();
-    let (mut near, mut far) = (None, None);
     for &i in reads.iter().filter(|&&i| i != NO_INPUT) {
         let Some((_, name)) = names.iter().find(|(n, _)| *n == i) else {
             continue;
         };
-        let Some(value) = chain
-            .iter()
-            .find_map(|values| values.iter().rev().find(|v| v.index == Some(i)))
-        else {
+        let Some(value) = value_of(i).and_then(|v| v.flag) else {
             continue;
         };
         let name = name.to_ascii_lowercase();
-        // A follow's radii: whole units, within a cell.
-        if let Some(n) = value.number.filter(|n| (0.0..=4096.0).contains(n)) {
-            if name.starts_with("min") && name.contains("radius") {
-                near = Some(n as u16);
-            } else if name.starts_with("max") && name.contains("radius") {
-                far = Some(n as u16);
-            }
-        }
-        let Some(value) = value.flag else {
-            continue;
-        };
         if name.contains("delete") {
             continue;
         }
@@ -256,7 +246,19 @@ fn allow_of(
             allow.repeat = value;
         }
     }
-    allow.follow = near.zip(far).filter(|(n, f)| n <= f);
+    // A follow's radii, in whole units within a cell. They are found by
+    // name: the vanilla follow lists its minimum twice and no maximum.
+    let radius = |wanted: &str| {
+        let (i, _) = names
+            .iter()
+            .find(|(_, n)| n.to_ascii_lowercase().starts_with(wanted))?;
+        let n = value_of(*i)?.number?;
+        (0.0..=4096.0).contains(&n).then_some((*i, n as u16))
+    };
+    allow.follow = radius("min radius")
+        .zip(radius("max radius"))
+        .filter(|((i, near), (_, far))| reads.contains(i) && near <= far)
+        .map(|((_, near), (_, far))| (near, far));
     allow
 }
 
