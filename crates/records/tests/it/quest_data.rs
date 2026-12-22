@@ -32,7 +32,10 @@ fn every_objective_target_names_an_alias_of_its_quest() {
                 targets += 1;
                 assert!(t.flags <= TARGET_IGNORES_LOCKS, "{}", q.edid);
                 ignoring += usize::from(t.flags);
-                let known = q.aliases.iter().any(|a| i64::from(a.id) == i64::from(t.alias));
+                let known = q
+                    .aliases
+                    .iter()
+                    .any(|a| i64::from(a.id) == i64::from(t.alias));
                 stray += usize::from(!known);
                 for c in &t.conditions {
                     *conditions.entry((c.function, c.run_on)).or_default() += 1;

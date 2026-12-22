@@ -73,6 +73,7 @@ pub use actors::{
 };
 pub use alternate::{ShapeTextures, TextureSet};
 pub use cells::CellSpace;
+pub use door_ways::DoorWay;
 pub use error::{Error, Result};
 pub use exterior::{
     CELL_SIZE, DEFAULT_LAND_DIFFUSE, DEFAULT_LAND_NORMAL, ExteriorCell, LandTexture, Landscape,
@@ -80,7 +81,6 @@ pub use exterior::{
     PARENT_USE_SKY_CELL, PARENT_USE_WATER, Quadrant, TextureLayer, Worldspace, grid_of,
     normalize_texture_path,
 };
-pub use door_ways::DoorWay;
 pub use image_space::ImageSpace;
 pub use index::{AssetProbe, ChildKind, RecordInfo, World, WorldStats};
 pub use markers::{MAX_MARKERS, MAX_RADIUS, MapMarker, MapMarkers};

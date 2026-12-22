@@ -5,8 +5,9 @@ use std::collections::{BTreeMap, BTreeSet};
 use sky_conditions::Cond;
 use sky_loadorder::GlobalFormId;
 use sky_records::RecordView;
-use sky_records::quest::{TARGET_IGNORES_LOCKS, 
+use sky_records::quest::{
     AliasFillType, AliasKind, LOG_COMPLETE_QUEST, LOG_FAIL_QUEST, QuestData, Qust,
+    TARGET_IGNORES_LOCKS,
 };
 use sky_world::World;
 

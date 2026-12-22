@@ -99,7 +99,11 @@ fn the_arrow_leads_from_riverwood_to_the_jarl_through_the_doors() {
     assert!(gate.iter().all(|w| beyond(&world, w.door) == WHITERUN));
     let palace = world.door_ways(WHITERUN, DRAGONSREACH, &none);
     assert!(!palace.is_empty());
-    assert!(palace.iter().all(|w| beyond(&world, w.door) == DRAGONSREACH));
+    assert!(
+        palace
+            .iter()
+            .all(|w| beyond(&world, w.door) == DRAGONSREACH)
+    );
 
     let mut markers = QuestMarkers::default();
     let riverwood = Vec3::new(20_000.0, -46_000.0, 0.0);

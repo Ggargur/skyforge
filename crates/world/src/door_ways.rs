@@ -146,19 +146,19 @@ mod tests {
     #[test]
     fn the_way_goes_door_by_door_into_a_house_and_out() {
         let world = doors_world().unwrap();
-            let none = HashSet::new();
-            let (town, cellar, inn) = (id(TOWN), id(CELLAR), id(INN));
-            // Out of the cellar to the town: the cellar's door, then the inn's.
-            let out = world.door_ways(cellar, town, &none);
-            assert_eq!(doors(&out), [id(CELLAR_DOOR)]);
-            assert_eq!(out[0].through.len(), 2);
-            // From the town into the cellar: the inn's door in the town.
-            let into = world.door_ways(town, cellar, &none);
-            assert_eq!(doors(&into), [id(TOWN_INN_DOOR)]);
-            assert_eq!(into[0].through, [id(TOWN_INN_DOOR), id(INN_CELLAR_DOOR)]);
-            assert!(world.door_ways(inn, inn, &none).is_empty());
-            // No way past a barred door.
-            let barred = HashSet::from([id(INN_CELLAR_DOOR)]);
-            assert!(world.door_ways(town, cellar, &barred).is_empty());
+        let none = HashSet::new();
+        let (town, cellar, inn) = (id(TOWN), id(CELLAR), id(INN));
+        // Out of the cellar to the town: the cellar's door, then the inn's.
+        let out = world.door_ways(cellar, town, &none);
+        assert_eq!(doors(&out), [id(CELLAR_DOOR)]);
+        assert_eq!(out[0].through.len(), 2);
+        // From the town into the cellar: the inn's door in the town.
+        let into = world.door_ways(town, cellar, &none);
+        assert_eq!(doors(&into), [id(TOWN_INN_DOOR)]);
+        assert_eq!(into[0].through, [id(TOWN_INN_DOOR), id(INN_CELLAR_DOOR)]);
+        assert!(world.door_ways(inn, inn, &none).is_empty());
+        // No way past a barred door.
+        let barred = HashSet::from([id(INN_CELLAR_DOOR)]);
+        assert!(world.door_ways(town, cellar, &barred).is_empty());
     }
 }

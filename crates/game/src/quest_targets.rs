@@ -79,13 +79,10 @@ impl QuestMarkers {
         ignores_locks: bool,
         at: Vec3,
     ) -> Option<Vec3> {
-        let way = self
-            .ways
-            .entry((to, ignores_locks))
-            .or_insert_with(|| Way {
-                search: Some(search(world, from, to, HashSet::new())),
-                ..Way::default()
-            });
+        let way = self.ways.entry((to, ignores_locks)).or_insert_with(|| Way {
+            search: Some(search(world, from, to, HashSet::new())),
+            ..Way::default()
+        });
         if let Some(found) = way.search.as_ref().and_then(|rx| rx.try_recv().ok()) {
             way.search = None;
             let locked: Vec<_> = found
@@ -132,9 +129,7 @@ impl QuestMarkers {
         let mut shown: Vec<CompassMarker> = Vec::new();
         for target in rt.quest_targets() {
             let id = target.reference;
-            let space = rt
-                .parent_cell(id)
-                .and_then(|c| world.space_of_cell_id(c));
+            let space = rt.parent_cell(id).and_then(|c| world.space_of_cell_id(c));
             let Some(space) = space else {
                 continue;
             };
