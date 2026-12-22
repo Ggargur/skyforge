@@ -23,6 +23,7 @@ use sky_game::sky::SkyClock;
 use sky_game::stream::StreamConfig;
 use sky_game::travel::{SpaceKey, Travel, TravelConfig, Trip};
 use sky_game::water::WaterOptions;
+use sky_loadorder::GlobalFormId;
 use sky_papyrus::MemorySource;
 use sky_render::{Aabb, PickMesh};
 use sky_runtime::{DefaultAction, Runtime, Teleport};
@@ -906,6 +907,42 @@ fn a_teleport_within_the_space_keeps_the_environment() {
     assert!(h.is_shown(gid(fx::INN_FRONT_DOOR)));
     assert_eq!(s.added, added, "nothing reloads");
     assert!(t.staged().is_empty());
+}
+
+/// A script's `MoveTo` on the player names the cell, not a door, and where
+/// in it differs from call to call.
+#[test]
+fn a_script_trip_goes_to_the_cell_it_names() {
+    let (mut t, mut h, mut s) = inn_travel(false);
+    let trip = |cell, position| Teleport {
+        door: GlobalFormId::NULL,
+        destination: gid(cell),
+        position,
+        rotation: [0.0; 3],
+    };
+    let there = trip(fx::CELLAR, [1.0, 2.0, 3.0]);
+    assert_eq!(
+        t.teleport(there, &mut s, Some(&mut h), Instant::now()),
+        Trip::Waiting
+    );
+    let a = frames(&mut t, &mut h, &mut s, Vec3::ZERO, Vec3::Y, |_, a| {
+        a.is_some()
+    })
+    .expect("arrival");
+    assert_eq!(a.space, SpaceKey::Interior(gid(fx::CELLAR)));
+    assert_eq!(a.spawn, doors::arrival([1.0, 2.0, 3.0], [0.0; 3]));
+}
+
+#[test]
+fn a_script_trip_does_not_reuse_the_place_of_the_last_one() {
+    let (mut t, _, _) = inn_travel(false);
+    for at in [[1.0, 2.0, 3.0], [7.0, 8.0, 9.0]] {
+        let d = t.destination(GlobalFormId::NULL, gid(fx::TOWN_INN_DOOR), at);
+        assert!(
+            matches!(d, Some(Destination::Exterior { at: a, .. }) if a == Vec3::from(at)),
+            "{d:?}"
+        );
+    }
 }
 
 #[test]

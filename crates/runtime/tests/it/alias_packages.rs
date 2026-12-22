@@ -144,6 +144,31 @@ fn a_save_keeps_them_and_tells_the_new_session() {
     assert!(changed.contains(&gid(ACTOR)) && changed.contains(&gid(OTHER)));
 }
 
+/// A load restores both, whatever else the save holds: the trip a script
+/// gave the player and the host has not made yet, and the aliases.
+#[test]
+fn one_save_holds_a_pending_player_trip_and_the_alias_packages() {
+    let (world, mut rt) = start();
+    let other = form(OTHER);
+    alias_call(&mut rt, HIGH, 3, "ForceRefTo", vec![other]);
+    let me = ObjRef::new(form_handle(rt.player()), "ObjectReference");
+    let mut to = vec![form(ACTOR)];
+    to.extend([Value::Float(0.0), Value::Float(0.0), Value::Float(0.0)]);
+    to.push(Value::Bool(true));
+    call(&mut rt, me, "MoveTo", to);
+
+    let snap = rt.snapshot();
+    let mut loaded = runtime(world);
+    loaded.restore(&snap);
+    let trip = loaded.take_player_teleport().expect("a trip");
+    assert_eq!(trip.destination, gid(0x900));
+    assert_eq!(loaded.take_player_teleport(), None);
+    assert_eq!(list(&loaded, ACTOR), [0x901, 0x902]);
+    assert_eq!(list(&loaded, OTHER), [0x903]);
+    let changed = loaded.take_alias_package_changes();
+    assert!(changed.contains(&gid(ACTOR)) && changed.contains(&gid(OTHER)));
+}
+
 #[test]
 fn package_conditions_see_the_quest_and_its_aliases() {
     let (_, rt) = start();

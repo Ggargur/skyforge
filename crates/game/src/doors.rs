@@ -37,13 +37,14 @@ pub enum Destination {
 
 /// The destination of a door linked to `door` (the `XTEL` door), with the
 /// player arriving at `position`: the cell the linked door is placed in.
+/// `door` may also be the cell itself (a script's `MoveTo` on the player).
 /// `None` when the door is not placed in any cell.
 pub fn destination(
     world: &World<'_>,
     door: GlobalFormId,
     position: [f32; 3],
 ) -> Option<Destination> {
-    let cell = world.reference_cell(door)?;
+    let cell = world.reference_cell(door).unwrap_or(door);
     Some(match world.cell_space(cell)? {
         CellSpace::Interior => Destination::Interior { cell },
         CellSpace::Exterior { world, .. } => Destination::Exterior {

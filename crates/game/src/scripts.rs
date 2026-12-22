@@ -22,7 +22,8 @@
 //! - **Load**: every reference of the cell is entered into the table. With
 //!   the runtime running, each reference (a few per frame) gets
 //!   [`Runtime::reference_loaded`] (scripts attached on first sight,
-//!   `OnInit`, `OnCellAttach`, `OnLoad`) and is shown only if the
+//!   `OnInit`, `OnCellAttach`, `OnLoad`, and `OnCellLoad` once all of the
+//!   cell's references have had those) and is shown only if the
 //!   *runtime* says it is enabled, at the position the runtime says. So a
 //!   reference a script disabled before its cell loaded never appears.
 //!   While the runtime is still starting, the cell is shown by the static
@@ -604,6 +605,11 @@ impl Table {
 /// Per-reference cell work waiting for a frame.
 enum Job {
     Load {
+        cell: CellKey,
+        next: usize,
+    },
+    /// Every reference of the cell is in: each gets `OnCellLoad`.
+    Loaded {
         cell: CellKey,
         next: usize,
     },
@@ -1229,8 +1235,9 @@ impl ScriptHost {
     /// A cell was unloaded: its instances and lights go at the next frame,
     /// its references get the unload events a few per frame.
     pub fn cell_unloaded(&mut self, cell: CellKey) {
-        self.jobs
-            .retain(|j| !matches!(j, Job::Load { cell: c, .. } if *c == cell));
+        self.jobs.retain(
+            |j| !matches!(j, Job::Load { cell: c, .. } | Job::Loaded { cell: c, .. } if *c == cell),
+        );
         let ids = self.table.remove_cell(cell);
         if let Some(id) = self.table.cell_ids.remove(&cell)
             && let Some(rt) = self.runtime.as_ref()
@@ -1339,9 +1346,28 @@ impl ScriptHost {
                     match id {
                         Some(id) => self.load_reference(id),
                         None => {
-                            self.jobs.pop_front();
+                            *job = Job::Loaded {
+                                cell: *cell,
+                                next: 0,
+                            };
                             continue;
                         }
+                    }
+                }
+                Job::Loaded { cell, next } => {
+                    let id = self
+                        .table
+                        .cells
+                        .get(cell)
+                        .and_then(|v| v.get(*next))
+                        .copied();
+                    *next += 1;
+                    let Some(id) = id else {
+                        self.jobs.pop_front();
+                        continue;
+                    };
+                    if let Some(rt) = self.runtime.as_mut() {
+                        self.stats.handlers += rt.reference_cell_loaded(id);
                     }
                 }
                 Job::Unload { ids, next } => match ids.get(*next).copied() {

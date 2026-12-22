@@ -11,9 +11,10 @@ use sky_loadorder::GlobalFormId;
 /// Where a load door sends its activator.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Teleport {
-    /// The door that was activated.
+    /// The door that was activated; null for a script's `MoveTo`.
     pub door: GlobalFormId,
-    /// The door it is linked to (`XTEL`), in the destination cell.
+    /// The door it is linked to (`XTEL`), in the destination cell; for a
+    /// script's `MoveTo` the cell itself.
     pub destination: GlobalFormId,
     /// Where the activator arrives (feet), and its angles in radians, as
     /// stored in `XTEL`.

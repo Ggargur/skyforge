@@ -441,6 +441,10 @@ impl Travel {
         position: [f32; 3],
     ) -> Option<Destination> {
         let world = &self.world;
+        // A script's trip has no door: its place differs each time.
+        if from == GlobalFormId::NULL {
+            return doors::destination(world, door, position);
+        }
         *self
             .destinations
             .entry((from, door))

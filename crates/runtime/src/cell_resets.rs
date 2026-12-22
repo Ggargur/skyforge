@@ -334,6 +334,7 @@ impl Runtime {
     /// timer stops.
     pub fn cell_shown(&self, cell: GlobalFormId) {
         let mut st = lock(&self.shared);
+        st.shown_cells.insert(cell);
         st.attach_leveling();
         // A game that gave the world back tells it nothing.
         if st.level_hold_attached() {
@@ -348,6 +349,7 @@ impl Runtime {
     /// references): its timer starts.
     pub fn cell_hidden(&self, cell: GlobalFormId, refs: &[GlobalFormId]) {
         let mut st = lock(&self.shared);
+        st.shown_cells.remove(&cell);
         st.attach_leveling();
         if st.level_hold_attached() {
             let cleared = st.cell_cleared(refs);
