@@ -6,6 +6,7 @@ mod actor_traits;
 mod alias_events;
 mod ambient;
 mod animation_events;
+mod approach;
 mod barter;
 mod barter_real;
 mod books;
