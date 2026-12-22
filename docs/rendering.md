@@ -27,7 +27,8 @@ after the vanilla archives, in load order.
 The camera spawns at the first `XMarkerHeading` or `COCMarkerHeading`, else at
 the centre of the placed references.
 
-Lighting comes from the cell's `XCLL` and its placed `LIGH` references.
+Lighting comes from the cell's `XCLL`, its lighting template and its placed
+`LIGH` references ([Interior lighting](#interior-lighting)).
 
 ## Exterior worldspaces
 
@@ -220,6 +221,26 @@ exact spot to look at one.
 A NIF root's own transform is not applied: the reference's placement
 replaces it (several hundred vanilla wall and floor pieces store a stray
 turn there).
+
+## Interior lighting
+
+A cell names a lighting template (`LTMP` → `LGTM`), and the inherit flags of
+its `XCLL` say which fields it takes from it (xEdit's definition): ambient
+colour, directional colour, fog colour, near, far, power and max,
+directional rotation and fade, clip distance and light fade distances. The
+directional ambient (six colours: `XCLL`'s own, or the template's `DALC`)
+has no flag and goes with the ambient colour: TODO(unverified). 436 of
+Skyrim.esm's 590 interiors inherit the ambient.
+
+The six colours are what lights a surface no lamp reaches, blended by the
+squared normal as a weather's are; the flat ambient colour only fills them in
+the Creation Kit (CK wiki, "Lighting Template"). Actors are lit by the same
+shader and the same values as the room.
+
+Before #376 the flags and the six colours were ignored. The Bannered Mare
+inherits from `WhiteRunIntLightingTemplate`: its own ambient (14, 13, 12) gave
+the side of a person away from the fire a quarter of the template's
+(57, 50, 49).
 
 ## Fog
 
