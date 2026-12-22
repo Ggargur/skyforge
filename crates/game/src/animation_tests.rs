@@ -78,6 +78,7 @@ fn on(name: &str, to_state: i32) -> Transition {
         flags: transition_flags::DISABLE_CONDITION,
         condition: None,
         blend: None,
+        self_transition: 0,
     }
 }
 
@@ -103,6 +104,7 @@ fn machine(name: &str, states: Vec<State>, wildcard: Vec<Transition>) -> Node {
             start_state: 0,
             states,
             wildcard,
+            self_transition: 0,
         }),
     }
 }

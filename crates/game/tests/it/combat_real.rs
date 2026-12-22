@@ -532,10 +532,10 @@ impl Swings {
         }
         if swinging(phase) && !swinging(self.was) {
             self.begun += 1;
-            // Not counted: one begun while the graph still leaves a power
-            // attack in place, which it resumes (not the stagger's doing).
-            let outro = a.states().iter().any(|s| s == "1HM_AttackPower_Outro");
-            self.now = Some((false, self.staggers > 0 && !outro));
+            // Not counted: one begun while a shout plays (a centurion's
+            // breath), whose graph takes no attack until it ends.
+            let shout = a.states().iter().any(|s| s == "Shout_State");
+            self.now = Some((false, self.staggers > 0 && !shout));
         }
         if let Some((hit, _)) = &mut self.now {
             *hit |= a.raised("HitFrame");
@@ -613,16 +613,34 @@ fn npcs_keep_swinging_after_a_stagger() {
     swings[1].check("bandit");
 }
 
-/// A troll and a leveled draugr, whose graphs hear no attack after a
-/// stagger, go on swinging, no more often than clips allow; the draugr is
-/// of the race it is drawn with.
+/// Creatures whose graphs end a stagger unarmed: a placed reference and
+/// its race.
+const UNARMED_BY_A_STAGGER: [(u32, &str); 7] = [
+    // LvlDraugrMelee1HFemale, Bleak Falls Barrow.
+    (0x0f4a39, "DraugrRace"),
+    // LvlSkeletonMeleeMixed, Brittleshin Pass.
+    (0x082278, "SkeletonRace"),
+    // LvlFalmerAmbushMelee, Kagrenzel.
+    (0x023565, "FalmerRace"),
+    // LvlDwarvenSphereAmbush, Alftand.
+    (0x0927a2, "DwarvenSphereRace"),
+    // MS04EncDwarvenCenturionVision, Avanchnzel.
+    (0x0c3cb8, "DwarvenCenturionRace"),
+    // dunPOIAggroTroll1024.
+    (0x03e972, "TrollRace"),
+    // LvlSprigganAmbush, Shroud Hearth.
+    (0x0ec332, "SprigganRace"),
+];
+
+/// A leveled draugr, skeleton, falmer, Dwarven sphere and centurion, a
+/// troll and a spriggan, whose graphs end a stagger unarmed: each takes its
+/// weapon out again and every swing after plays (#315). The draugr is of
+/// the race it is drawn with.
 #[test]
 #[ignore = "needs SKYRIM_DATA"]
 fn creatures_keep_swinging_after_a_stagger() {
     let Some(data) = data_dir() else { return };
-    // dunPOIAggroTroll1024 and a LvlDraugrMelee1HMale of Soljund's
-    // Sinkhole.
-    for (reference, race) in [(0x03e972, "TrollRace"), (0x05ed60, "DraugrRace")] {
+    for (reference, race) in UNARMED_BY_A_STAGGER {
         let mut f = fight_of(&data, None, Some(reference));
         let (foe, bandit) = (f.guard.reference, f.bandit.reference);
         let of = f.rt.actor_race(foe).expect("race");
@@ -635,15 +653,85 @@ fn creatures_keep_swinging_after_a_stagger() {
             f.tick();
             swings.look(&f);
         }
-        assert!(swings.staggers > 0, "{race} was never staggered");
-        swings.check_busy(race);
-        // Before the fix: 2 (the troll), and 63 with no clip (the draugr).
-        assert!(
-            (15..=45).contains(&swings.begun),
-            "{race}: {} swings",
-            swings.begun
-        );
+        swings.check(race);
     }
+}
+
+/// Staggers `reference` as soon as it has its weapon out, before its
+/// first swing or shot: its graph has it armed again well before the
+/// equip's safeguard of 6 s, and it then attacks (a `ranged` one looses an
+/// arrow).
+fn staggered_before_its_first_attack(data: &Path, reference: u32, race: &str, ranged: bool) {
+    let mut f = fight_of(data, None, Some(reference));
+    let (foe, bandit) = (f.guard.reference, f.bandit.reference);
+    let of = f.rt.actor_race(foe).expect("race");
+    assert_eq!(edid(&f.setup.world, of), race);
+    hardy(&mut f, foe);
+    hardy(&mut f, bandit);
+    if ranged {
+        // The bow alone: it shoots at any range.
+        let mut gear = f.driver.combat.gear(foe).expect("gear").clone();
+        gear.weapon = None;
+        gear.left = None;
+        f.driver.combat.set_gear(foe, gear);
+    }
+    f.driver.combat.start(foe, bandit);
+    let phase = |f: &Fight| f.driver.combat.fighter(foe).map(|x| x.phase);
+    let mut ready = false;
+    for _ in 0..(20.0 / DT) as usize {
+        f.tick();
+        ready = phase(&f) == Some(Phase::Ready);
+        if ready {
+            break;
+        }
+    }
+    assert!(ready, "{race} never drew");
+    f.driver.combat.stagger_actor(foe);
+    let (mut drawing, mut free) = (0.0, None);
+    let mut attacked = false;
+    for frame in 0..(30.0 / DT) as usize {
+        f.tick();
+        let now = phase(&f).expect("fighter");
+        match now {
+            Phase::Drawing => drawing += DT,
+            Phase::Staggered => {}
+            _ => {
+                free.get_or_insert(frame as f32 * DT);
+            }
+        }
+        let a = f.driver.animator(foe).expect("graph");
+        attacked = if ranged {
+            a.states().iter().any(|s| s == "Bow_Release")
+        } else {
+            matches!(now, Phase::Attacking { .. }) && a.raised("HitFrame")
+        };
+        if attacked {
+            break;
+        }
+    }
+    eprintln!("{race}: free after {free:?}, {drawing:.1} s drawing");
+    assert!(drawing > 0.0, "{race} took nothing out again");
+    assert!(drawing < 5.5, "{race} stood for {drawing:.1} s");
+    assert!(attacked, "{race} did not attack after the stagger");
+}
+
+#[test]
+#[ignore = "needs SKYRIM_DATA"]
+fn creatures_staggered_before_their_first_swing_are_soon_armed() {
+    let Some(data) = data_dir() else { return };
+    for (reference, race) in UNARMED_BY_A_STAGGER {
+        staggered_before_its_first_attack(&data, reference, race, false);
+    }
+}
+
+/// An archer's graph takes none of its race's attacks while the bow is in
+/// hand: the start of a shot tells it is armed again.
+#[test]
+#[ignore = "needs SKYRIM_DATA"]
+fn a_draugr_archer_is_soon_armed_again_after_a_stagger() {
+    let Some(data) = data_dir() else { return };
+    // LvlDraugrMissileMaleHoldPosition256, Dead Men's Respite.
+    staggered_before_its_first_attack(&data, 0x06_2840, "DraugrRace", true);
 }
 
 /// The same against the player, who staggers the bandit with power attacks

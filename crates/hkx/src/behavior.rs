@@ -38,9 +38,10 @@
 //! | `hkbBehaviorGraphStringData` | `eventNames` 16, `variableNames` 48 |
 //! | `hkbVariableValueSet` | `wordVariableValues` 16 (`i32`), `quadVariableValues` 32 (16 bytes) |
 //! | `hkbVariableBindingSet` | `bindings` 16 (40 bytes: `memberPath` 0, `variableIndex` 28, `bitIndex` 32, `bindingType` 33) |
-//! | `hkbStateMachine` | `startStateId` 104, `states` 144, `wildcardTransitions` 160 |
+//! | `hkbStateMachine` | `startStateId` 104, `selfTransitionMode` 135, `states` 144, `wildcardTransitions` 160 |
 //! | `hkbStateMachineStateInfo` | `enterNotifyEvents` 64, `exitNotifyEvents` 72, `transitions` 80, `generator` 88, `name` 96, `stateId` 104, `probability` 108, `enable` 112 |
 //! | `hkbStateMachineTransitionInfoArray` | `transitions` 16 (72 bytes: `transition` 32, `condition` 40, `eventId` 48, `toStateId` 52, `fromNestedStateId` 56, `toNestedStateId` 60, `priority` 64, `flags` 66) |
+//! | `hkbTransitionEffect` | `selfTransitionMode` 72 |
 //! | `hkbBlendingTransitionEffect` | `duration` 80, `toGeneratorStartTimeFraction` 84, `flags` 88, `endMode` 90, `blendCurve` 91 |
 //! | `hkbExpressionCondition`, `hkbStringCondition` | the expression 16 |
 //! | `hkbClipGenerator` | `animationName` 72, `triggers` 80, `cropStartAmountLocalTime` 88, `cropEndAmountLocalTime` 92, `startTime` 96, `playbackSpeed` 100, `enforcedDuration` 104, `mode` 114, `flags` 115 |
@@ -64,7 +65,10 @@
 //! Member lists are those of HKX2Library (see the crate docs);
 //! offsets follow from the base classes and alignment and were
 //! checked on the vanilla behaviors (every pointer member lands on a fixup
-//! to an object of the expected class, every string on a name).
+//! to an object of the expected class, every string on a name). The two
+//! `selfTransitionMode` offsets are HKX2Library's, and every vanilla byte
+//! there is a value of its enum ([`machine_self_transition`],
+//! [`effect_self_transition`]).
 
 use std::collections::HashMap;
 
@@ -243,6 +247,41 @@ pub struct Transition {
     pub condition: Option<String>,
     /// Blend duration of its transition effect (seconds), if any.
     pub blend: Option<f32>,
+    /// What the effect does when the state it goes to is still playing
+    /// (`hkbTransitionEffect::selfTransitionMode`, [`effect_self_transition`];
+    /// 0 without an effect).
+    pub self_transition: u8,
+}
+
+/// `hkbTransitionEffect::selfTransitionMode`. Names and values: the enum
+/// `SelfTransitionMode` of HKX2Library (github.com/ret2end/HKX2Library,
+/// `HKX2/Autogen/Enums`): `CONTINUE_IF_CYCLIC_BLEND_IF_ACYCLIC` 0,
+/// `CONTINUE` 1, `RESET` 2, `BLEND` 3. The vanilla blending effects hold
+/// all four and nothing else. It gives names only: what each does
+/// ([`crate::graph`]) is read from the name. TODO(unverified).
+pub mod effect_self_transition {
+    /// The state goes on as it is.
+    pub const CONTINUE: u8 = 1;
+    /// The state starts over.
+    pub const RESET: u8 = 2;
+}
+
+/// `hkbStateMachine::selfTransitionMode`. Names and values: the enum
+/// `StateMachineSelfTransitionMode` of HKX2Library (`HKX2/Autogen/Enums`):
+/// `NO_TRANSITION` 0, `TRANSITION_TO_START_STATE` 1,
+/// `FORCE_TRANSITION_TO_START_STATE` 2 (each with the prefix
+/// `SELF_TRANSITION_MODE_`). The vanilla machines hold these three and
+/// nothing else (`1HM_AttackBehavior` and the creatures' `AttackBehavior`
+/// hold 2). It gives names only: that
+/// the mode applies to a machine entered again while it still plays
+/// (fading out), and that the unforced one needs a transition from the
+/// current state to the start state, are our readings of the names.
+/// TODO(unverified).
+pub mod machine_self_transition {
+    pub const NO_TRANSITION: u8 = 0;
+    /// To the start state, when a transition leads there from the current.
+    pub const TO_START_STATE: u8 = 1;
+    pub const FORCE_TO_START_STATE: u8 = 2;
 }
 
 /// `hkbStateMachineTransitionInfo::flags`.
@@ -283,6 +322,8 @@ pub struct StateMachine {
     pub start_state: i32,
     pub states: Vec<State>,
     pub wildcard: Vec<Transition>,
+    /// [`machine_self_transition`].
+    pub self_transition: u8,
 }
 
 impl StateMachine {
@@ -763,6 +804,7 @@ impl GraphReader<'_, '_> {
             start_state,
             states,
             wildcard: transitions(pf, pf.ptr(field(at, 160)?))?,
+            self_transition: pf.u8(field(at, 135)?, "selfTransitionMode")?,
         })
     }
 
@@ -858,11 +900,12 @@ fn transitions(pf: &Packfile<'_>, at: Option<u32>) -> Result<Vec<Transition>> {
             let condition = pf
                 .ptr(field(t, 40)?)
                 .and_then(|c| pf.string(field(c, 16).ok()?));
-            let blend = match pf.ptr(field(t, 32)?) {
-                Some(e) if pf.class_at(e) == Some("hkbBlendingTransitionEffect") => {
-                    Some(pf.f32(field(e, 80)?, "duration")?)
-                }
-                _ => None,
+            let (blend, self_transition) = match pf.ptr(field(t, 32)?) {
+                Some(e) if pf.class_at(e) == Some("hkbBlendingTransitionEffect") => (
+                    Some(pf.f32(field(e, 80)?, "duration")?),
+                    pf.u8(field(e, 72)?, "selfTransitionMode")?,
+                ),
+                _ => (None, 0),
             };
             Ok(Transition {
                 event: pf.i32(field(t, 48)?, "eventId")?,
@@ -872,6 +915,7 @@ fn transitions(pf: &Packfile<'_>, at: Option<u32>) -> Result<Vec<Transition>> {
                 flags: pf.i16(field(t, 66)?, "flags")? as u16,
                 condition,
                 blend,
+                self_transition,
             })
         })
         .collect()
