@@ -6,6 +6,7 @@ mod books;
 mod crafting_menu;
 mod item_menus;
 mod lockpicking;
+mod magic_menu;
 mod modded_menus;
 mod progression_menus;
 mod real_data;
