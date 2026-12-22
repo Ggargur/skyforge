@@ -130,6 +130,15 @@ impl Scene {
         Some(graph.duration(seq))
     }
 
+    /// Whether the model `key` (normalized) has an `Open` sequence: its
+    /// leaves can swing away from where they are placed.
+    pub(super) fn swings(&self, key: &str) -> bool {
+        self.effect_graphs
+            .get(key)
+            .and_then(Option::as_ref)
+            .is_some_and(|g| g.sequence(OPEN).is_some())
+    }
+
     /// How many placed doors are told their state (the ones that stay
     /// open or are swinging).
     pub fn door_count(&self) -> usize {
@@ -285,6 +294,29 @@ mod tests {
         let far = Mat4::from_translation(Vec3::new(9.0, 0.0, 0.0));
         assert_eq!(s.set_door("meshes/door.nif", &far, true, true), None);
         assert_eq!(s.door_count(), 1);
+    }
+
+    #[test]
+    fn nothing_is_left_on_a_door_that_swings() {
+        let mut s = scene();
+        let at = |x: f32, y: f32| Vec3::new(x, y, 0.0);
+        let leaf = crate::PickMesh::from_triangles(
+            vec![at(-9.0, -9.0), at(9.0, -9.0), at(0.0, 9.0)],
+            vec![[0, 1, 2]],
+        );
+        s.picks.insert("meshes/door.nif".into(), Arc::new(leaf));
+        let hit = |s: &Scene| {
+            let (from, down) = (Vec3::Z * 5.0, Vec3::NEG_Z);
+            s.surface_hit("Meshes\\Door.nif", &Mat4::IDENTITY, from, down)
+        };
+        // One with no sequence to swing by stays put, and takes it.
+        assert_eq!(hit(&s), Some((5.0, Vec3::Z)));
+        s.effect_graphs
+            .insert("meshes/door.nif".into(), Some(Arc::default()));
+        assert_eq!(hit(&s), Some((5.0, Vec3::Z)));
+        s.effect_graphs
+            .insert("meshes/door.nif".into(), Some(graph()));
+        assert_eq!(hit(&s), None);
     }
 
     /// A resident shape on NIF block `block`.

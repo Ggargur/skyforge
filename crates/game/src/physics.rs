@@ -569,6 +569,10 @@ impl SceneSink for PhysicsSink<'_> {
         self.scene.ray_hit(model, xf, origin, dir)
     }
 
+    fn surface_hit(&self, model: &str, xf: &Mat4, origin: Vec3, dir: Vec3) -> Option<(f32, Vec3)> {
+        self.scene.surface_hit(model, xf, origin, dir)
+    }
+
     fn has_triangles(&self, model: &str) -> bool {
         self.scene.has_triangles(model)
     }

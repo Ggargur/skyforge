@@ -9,6 +9,7 @@ mod ai_real;
 mod alternate_textures_real;
 mod animation_real;
 mod audio_real;
+mod blood;
 mod books_real;
 mod calendar_real;
 mod cells;
