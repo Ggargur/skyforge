@@ -40,7 +40,9 @@
 //!   and exit clips then chain through their triggers (the project's
 //!   animation data). Getting up, the actor is [`Animator::busy`] until
 //!   the exit clip raises `IdleFurnitureExit`: the AI holds it there (it
-//!   does not walk off in the exit clip).
+//!   does not walk off in the exit clip). A walking actor on a marker whose
+//!   enter event its graph cannot take from the walk (a horse at its
+//!   cart) is sent `moveStop` and stands.
 //! * `moveStart` and `moveStop` are sent again each update until a state
 //!   takes them: one that arrives while the graph is still fading back
 //!   into its locomotion machine would otherwise be lost, and the actor
@@ -838,6 +840,19 @@ impl Animator {
             };
             self.pose = pose;
             self.told_clip = None;
+            // A walking actor posed on a marker its walk has no way into (a
+            // horse at its cart: its graph has no chair events) stands
+            // first: posed, it is told nothing more, and would walk on at a
+            // speed of 0 (issue #346).
+            if self.moving
+                && pose.is_some_and(|(k, ..)| k != MarkerUse::Stand)
+                && !self
+                    .pose_events()
+                    .is_some_and(|(enter, _)| self.instance.would_take(p, enter))
+                && let Some(stop) = self.vars.move_stop
+            {
+                self.instance.send(stop);
+            }
             if let Some((enter, _)) = self.pose_events() {
                 // Already on the marker: into the pose at once.
                 let instant = (first || moved.length() < INSTANT_REACH)
