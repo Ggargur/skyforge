@@ -39,8 +39,9 @@
 //! ([`crate::inventory`]): it swings, blocks, bashes, draws and looses.
 //! At 0 health it dies (the `Kill` path), and everyone stops fighting it.
 //!
-//! A swing hits on its clip's `HitFrame` (or after [`SWING_HIT`] without a
-//! graph): the target must be within the weapon's reach (`WEAP` reach ×
+//! A swing hits on its clip's `HitFrame` (or after [`SWING_HIT`] when no
+//! graph plays it; one the graph refuses is dropped, see [`swing`]): the
+//! target must be within the weapon's reach (`WEAP` reach ×
 //! `fCombatDistance` × the attacker's scale, plus the target's radius) and
 //! inside [`HIT_CONE`] of the attacker's facing.
 //!
