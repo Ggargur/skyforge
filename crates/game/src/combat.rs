@@ -135,6 +135,8 @@ use sky_world::actors::{ActorRecords, EquippedAmmo, EquippedWeapon, WornArmor};
 
 use crate::animation::Animator;
 use crate::archery::{self, Arrow, Flight};
+use crate::player_graph::PlayerAct;
+use sky_runtime::magic::{HAND_LEFT, HAND_RIGHT};
 
 pub mod attacks;
 pub mod detection;
@@ -3612,11 +3614,27 @@ impl Combat {
     }
 
     /// The player lets go of its draw, its block and what it casts (a
-    /// killmove holds it).
-    fn release_player(&mut self) {
-        self.player.draw = None;
-        self.player.blocking = false;
+    /// killmove holds it, or it sits down): nothing is shot or cast. What
+    /// its graph is to be told of it (a killmove's pair takes the graph
+    /// over, and tells it nothing).
+    pub fn release_player(&mut self) -> Vec<PlayerAct> {
+        let mut told = Vec::new();
+        if self.player.draw.take().is_some() {
+            told.push(PlayerAct::BowRelease);
+        }
+        if std::mem::take(&mut self.player.blocking) {
+            told.push(PlayerAct::Block(false));
+        }
+        for hand in [HAND_LEFT, HAND_RIGHT] {
+            if self.player_casting(hand).is_some() {
+                told.push(PlayerAct::Cast {
+                    right: hand == HAND_RIGHT,
+                    on: false,
+                });
+            }
+        }
         self.drop_player_casts();
+        told
     }
 
     /// Whether `actor` plays a killmove, either side.

@@ -3,10 +3,14 @@
 //! exit clip ends; and the first and third person view's log.
 
 use glam::Vec3;
+use sky_ai::furniture::Marker;
 use sky_loadorder::GlobalFormId;
 
 use super::Session;
+use crate::adapt::EYE_HEIGHT;
 use crate::audio::AudioOut;
+use crate::physics::Mode;
+use crate::player_furniture::Rise;
 
 /// Frames an activated furniture's marker is waited for (its cell's
 /// furniture is read on the AI's worker).
@@ -47,7 +51,10 @@ impl<A: AudioOut> Session<A> {
     ) {
         let moving = input.wish.length_squared() > 0.0;
         let settled = self.furniture.seated.is_some();
-        if let Some((target, wait)) = self.furniture.sit_request.take()
+        // Not while getting up: the graph still plays the exit of the
+        // furniture left.
+        if self.furniture.getting_up.is_none()
+            && let Some((target, wait)) = self.furniture.sit_request.take()
             && self.furniture.seated.is_none()
             && let Some(ai) = self.ai.as_mut()
         {
@@ -83,7 +90,16 @@ impl<A: AudioOut> Session<A> {
                             target.0, seat.seat.marker, seat.pose
                         );
                         self.furniture.seated = Some(seat);
-                        self.furniture.getting_up = false;
+                        // Sitting down puts the weapons away, and
+                        // stands the player up from its crouch.
+                        self.turn.sheathe();
+                        ai.driver.combat.player.sneaking = false;
+                        self.sneaking = false;
+                        // A bow drawn or a spell held is let go: the
+                        // key released on the seat shoots nothing.
+                        for act in ai.driver.combat.release_player() {
+                            ai.driver.player_act(act);
+                        }
                     }
                 }
                 None if wait > 0 => self.furniture.sit_request = Some((target, wait - 1)),
@@ -103,33 +119,71 @@ impl<A: AudioOut> Session<A> {
                 self.rig.hold_at(seat.marker.at);
             }
         }
-        if self.furniture.getting_up {
-            let busy = self
-                .ai
-                .as_ref()
-                .and_then(|a| a.driver.player_graph())
-                .is_some_and(crate::player_graph::PlayerGraph::busy);
-            if busy {
-                *input = sky_physics::MoveInput::default();
-            } else {
-                self.furniture.getting_up = false;
-            }
+        // Held until the exit clip ends ([`Session::rise`]).
+        if self.furniture.getting_up.is_some() {
+            *input = sky_physics::MoveInput::default();
         }
     }
 
     /// The player gets up from the furniture it is on.
     pub(super) fn stand_up(&mut self) {
-        let Some(seat) = self.furniture.seated.take() else {
+        let Some(seat) = self.furniture.stand_up() else {
             return;
         };
         eprintln!(
             "furniture {:08x}: the player gets up",
             seat.seat.furniture.0
         );
-        self.furniture.getting_up = true;
         if let Some(ai) = self.ai.as_mut() {
+            // What an earlier exit left is not this one's.
+            if let Some(g) = ai.driver.player_graph_mut() {
+                g.take_landing();
+            }
             ai.driver
                 .player_leave_seat(GlobalFormId::new(0, crate::player_body::PLAYER_REF));
+        }
+    }
+
+    /// Getting up, after the graphs were advanced: the capsule goes where
+    /// the exit clip has the player, and once the clip is over to a free
+    /// spot ([`crate::player_exit`]). Where the body is drawn (feet and
+    /// yaw) this frame; `None` when the player is not getting up.
+    pub(super) fn rise(&mut self) -> Option<(Vec3, f32)> {
+        let graph = self.ai.as_mut().and_then(|a| a.driver.player_graph_mut());
+        match self.furniture.rise(graph)? {
+            Rise::Held(at, yaw) => {
+                self.put_player(at);
+                Some((at, yaw))
+            }
+            Rise::Up { clip_end, marker } => {
+                let at = self.spot_off(&marker, clip_end);
+                self.put_player(at);
+                eprintln!(
+                    "player: up from the furniture at {:.1} {:.1} {:.1} (marker {:.1} {:.1} {:.1})",
+                    at.x, at.y, at.z, marker.at.x, marker.at.y, marker.at.z
+                );
+                Some((at, self.camera.yaw))
+            }
+        }
+    }
+
+    /// Where the player would stand off `marker`
+    /// ([`crate::player_exit::exit_spot`]).
+    pub(super) fn spot_off(&self, marker: &Marker, clip_end: Option<Vec3>) -> Vec3 {
+        crate::player_exit::exit_spot(
+            &self.rig.world,
+            self.rig.player().config(),
+            sky_physics::PLAYER,
+            marker,
+            clip_end,
+        )
+    }
+
+    /// The walking player at `feet`, and the eye with it.
+    fn put_player(&mut self, feet: Vec3) {
+        if self.rig.mode() == Mode::Walk {
+            self.rig.hold_at(feet);
+            self.camera.position = feet + Vec3::Z * EYE_HEIGHT;
         }
     }
 
@@ -146,6 +200,7 @@ impl<A: AudioOut> Session<A> {
         if let Some(ai) = self.ai.as_mut() {
             ai.driver
                 .player_leave_seat(GlobalFormId::new(0, crate::player_body::PLAYER_REF));
+            ai.driver.player_leave_furniture();
         }
     }
 }

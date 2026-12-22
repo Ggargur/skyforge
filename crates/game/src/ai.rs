@@ -1066,12 +1066,48 @@ impl AiDriver {
 
     /// Plays the player through `graph` (its third-person body), or not.
     pub fn set_player_graph(&mut self, graph: Option<PlayerGraph>) {
+        if let (Some(g), Some(heights)) = (&graph, &self.pelvis) {
+            heights.warm(g.project());
+        }
         self.player = graph;
     }
 
     /// The player's graph, when it has one.
     pub fn player_graph(&self) -> Option<&PlayerGraph> {
         self.player.as_ref()
+    }
+
+    pub fn player_graph_mut(&mut self) -> Option<&mut PlayerGraph> {
+        self.player.as_mut()
+    }
+
+    /// The player was moved off its furniture: its graphs stand
+    /// ([`PlayerGraph::leave_furniture`]).
+    pub fn player_leave_furniture(&mut self) {
+        for g in self.player_graphs() {
+            g.leave_furniture();
+        }
+    }
+
+    /// The player seated on `seat`: once a clip holds it there, the
+    /// marker's root goes where that clip puts the body on the seat, as
+    /// for the actors ([`crate::pelvis`]); the marker then, `scale` the
+    /// player's body's.
+    pub fn player_hold_height(
+        &mut self,
+        seat: sky_ai::furniture::Seat,
+        scale: f32,
+    ) -> Option<sky_ai::furniture::Marker> {
+        let kind = self.ai.furniture.marker(seat)?.kind;
+        let g = self.player.as_mut()?;
+        let heights = self.pelvis.as_ref()?;
+        let clip = g.new_hold_clip()?;
+        let pelvis = heights.height(g.project(), clip)?;
+        let scale = if scale > 0.0 { scale } else { 1.0 };
+        self.ai
+            .furniture
+            .hold_height(seat, kind.held_height(pelvis) * scale);
+        self.ai.furniture.marker(seat).copied()
     }
 
     /// Plays the first person view model through `graph`, or not.
