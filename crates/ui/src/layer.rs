@@ -27,8 +27,8 @@ use crate::hud::{Hud, HudState};
 use crate::item_menu::{ItemMenu, ItemMenuEvent, ItemMenuKind};
 use crate::journal_menu::{JournalData, JournalEvent, JournalMenu, JournalPage};
 use crate::level_up_menu::{LevelUpChoice, LevelUpMenu};
-use crate::lockpicking_menu::{LockpickingEvent, LockpickingMenu};
 use crate::loading_menu::LoadingMenu;
+use crate::lockpicking_menu::{LockpickingEvent, LockpickingMenu};
 use crate::main_menu::MainMenu;
 use crate::map_menu::{MapEvent, MapMenu};
 use crate::menu::{Menu, ScriptBudget, ScriptPeaks, ScriptStop, UiKey, UiMouse};
@@ -597,22 +597,22 @@ impl UiLayer {
         match layer.loaded {
             0 => {
                 layer.hud = layer.open(HUD).map(|(menu, texture, origin)| Slot {
-                item: Hud::new(menu),
-                texture,
-                origin,
-                warned: false,
-                reloaded: false,
-            })
+                    item: Hud::new(menu),
+                    texture,
+                    origin,
+                    warned: false,
+                    reloaded: false,
+                })
             }
             1 => layer.load_message_box(),
             2 => {
                 layer.dialogue = layer.open(DIALOGUE).map(|(menu, texture, origin)| Slot {
-                item: DialogueMenu::new(menu),
-                texture,
-                origin,
-                warned: false,
-                reloaded: false,
-            })
+                    item: DialogueMenu::new(menu),
+                    texture,
+                    origin,
+                    warned: false,
+                    reloaded: false,
+                })
             }
             3 => layer.inventory = layer.open_items(INVENTORY, ItemMenuKind::Inventory),
             4 => layer.container = layer.open_items(CONTAINER, ItemMenuKind::Container),
@@ -621,75 +621,75 @@ impl UiLayer {
             7 => layer.favorites = layer.open_items(FAVORITES, ItemMenuKind::Favorites),
             8 => {
                 layer.lockpicking = layer.open(LOCKPICKING).map(|(menu, texture, origin)| Slot {
-                item: LockpickingMenu::new(menu),
-                texture,
-                origin,
-                warned: false,
-                reloaded: false,
-            })
+                    item: LockpickingMenu::new(menu),
+                    texture,
+                    origin,
+                    warned: false,
+                    reloaded: false,
+                })
             }
             9 => {
                 layer.book = layer.open(BOOK_BAR).map(|(menu, texture, origin)| Slot {
-                item: BookMenu::new(menu),
-                texture,
-                origin,
-                warned: false,
-                reloaded: false,
-            })
+                    item: BookMenu::new(menu),
+                    texture,
+                    origin,
+                    warned: false,
+                    reloaded: false,
+                })
             }
             10 => {
                 layer.crafting = layer.open(CRAFTING).map(|(menu, texture, origin)| Slot {
-                item: CraftingMenu::new(menu),
-                texture,
-                origin,
-                warned: false,
-                reloaded: false,
-            })
+                    item: CraftingMenu::new(menu),
+                    texture,
+                    origin,
+                    warned: false,
+                    reloaded: false,
+                })
             }
             11 => {
                 layer.stats = layer.open(STATS).map(|(menu, texture, origin)| Slot {
-                item: StatsMenu::new(menu),
-                texture,
-                origin,
-                warned: false,
-                reloaded: false,
-            })
+                    item: StatsMenu::new(menu),
+                    texture,
+                    origin,
+                    warned: false,
+                    reloaded: false,
+                })
             }
             12 => {
                 layer.level_up = layer.open(LEVEL_UP).map(|(menu, texture, origin)| Slot {
-                item: LevelUpMenu::new(menu),
-                texture,
-                origin,
-                warned: false,
-                reloaded: false,
-            })
+                    item: LevelUpMenu::new(menu),
+                    texture,
+                    origin,
+                    warned: false,
+                    reloaded: false,
+                })
             }
             13 => {
                 layer.training = layer.open(TRAINING).map(|(menu, texture, origin)| Slot {
-                item: TrainingMenu::new(menu),
-                texture,
-                origin,
-                warned: false,
-                reloaded: false,
-            })
+                    item: TrainingMenu::new(menu),
+                    texture,
+                    origin,
+                    warned: false,
+                    reloaded: false,
+                })
             }
             14 => {
                 layer.sleep_wait = layer.open(SLEEP_WAIT).map(|(menu, texture, origin)| Slot {
-                item: SleepWaitMenu::new(menu),
-                texture,
-                origin,
-                warned: false,
-                reloaded: false,
-            })
+                    item: SleepWaitMenu::new(menu),
+                    texture,
+                    origin,
+                    warned: false,
+                    reloaded: false,
+                })
             }
             15 => {
                 layer.tween = layer.open(TWEEN).map(|(menu, texture, origin)| Slot {
-                item: TweenMenu::new(menu),
-                texture,
-                origin,
-                warned: false,
-                reloaded: false,
-            })
+                    item: TweenMenu::new(menu),
+                    texture,
+                    origin,
+                    warned: false,
+                    reloaded: false,
+                })
             }
             _ => return true,
         }
@@ -1640,7 +1640,10 @@ impl UiLayer {
             if let Some(l) = self.loading.as_mut() {
                 l.item.menu_mut().render();
             }
-            self.composite(view, &[self.loading.as_ref().and_then(|s| s.texture.as_ref())]);
+            self.composite(
+                view,
+                &[self.loading.as_ref().and_then(|s| s.texture.as_ref())],
+            );
             return;
         }
         // The lockpicking menu and the book menu stand for the HUD while

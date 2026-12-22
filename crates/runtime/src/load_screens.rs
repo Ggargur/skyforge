@@ -13,8 +13,8 @@ use sky_records::load_screen::Lscr;
 use sky_records::{Condition, FormRef, RecordView};
 use sky_world::World;
 
-use crate::runtime::Runtime;
 use crate::natives::lock;
+use crate::runtime::Runtime;
 
 /// A loading screen with a text, its conditions ready to evaluate.
 #[derive(Debug, Clone, PartialEq)]

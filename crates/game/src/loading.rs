@@ -22,11 +22,7 @@ impl Gate {
     /// A frame of `dt` seconds, `busy` waiting for the world: whether the
     /// screen is to be up.
     pub fn step(&mut self, busy: bool, dt: f32) -> bool {
-        self.waited = if busy {
-            self.waited + dt.max(0.0)
-        } else {
-            0.0
-        };
+        self.waited = if busy { self.waited + dt.max(0.0) } else { 0.0 };
         self.waited >= SHOW_AFTER
     }
 }

@@ -106,8 +106,7 @@ impl LoadingMenu {
 
     fn send_text(&mut self) {
         let text = Value::String(self.text.clone());
-        self.menu
-            .invoke(&format!("{MENU}.SetLoadingText"), &[text]);
+        self.menu.invoke(&format!("{MENU}.SetLoadingText"), &[text]);
         self.menu.fit_text(&format!("{MENU}.LoadingText"));
     }
 
@@ -118,8 +117,7 @@ impl LoadingMenu {
             Value::Number(f64::from(progress.clamp(0.0, 1.0) * 100.0)),
             self.level.is_some().into(),
         ];
-        self.menu
-            .invoke(&format!("{MENU}.SetLevelProgress"), &args);
+        self.menu.invoke(&format!("{MENU}.SetLevelProgress"), &args);
     }
 
     fn answer(&mut self) {

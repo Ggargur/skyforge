@@ -52,7 +52,9 @@ fn only_a_screen_whose_conditions_hold_is_picked_and_each_of_them_can_be() {
         MemorySource::default(),
         MemoryLog::default(),
     );
-    let mut picked: Vec<_> = (0..64).filter_map(|_| rt.pick_load_screen(&screens)).collect();
+    let mut picked: Vec<_> = (0..64)
+        .filter_map(|_| rt.pick_load_screen(&screens))
+        .collect();
     assert_eq!(picked.len(), 64);
     picked.sort_unstable();
     picked.dedup();

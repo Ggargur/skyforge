@@ -1037,9 +1037,7 @@ impl<A: AudioOut> Session<A> {
     /// Whether the world stands still: a menu that pauses is up
     /// ([`sky_ui::UiLayer::pauses_game`]), or the host said so.
     pub fn world_paused(&self) -> bool {
-        self.paused_by_host
-            || self.loading.up
-            || self.ui.as_ref().is_some_and(UiLayer::pauses_game)
+        self.paused_by_host || self.loading.up || self.ui.as_ref().is_some_and(UiLayer::pauses_game)
     }
 
     /// Stops the world as a menu does, for a menu the host draws itself

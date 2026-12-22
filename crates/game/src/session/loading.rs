@@ -4,8 +4,8 @@
 //! does nothing and the sounds of the place left stop. A script's black
 //! ([`super::controls`]) goes on under it and after it.
 
-use std::sync::mpsc::{Receiver, channel};
 use std::sync::Arc;
+use std::sync::mpsc::{Receiver, channel};
 
 use sky_runtime::load_screens::{LoadScreen, load_screens};
 use sky_ui::UiLayer;
@@ -56,7 +56,10 @@ impl<A: AudioOut> Session<A> {
             Some(ui) => {
                 ui.load_next();
                 if ui.complete() {
-                    eprintln!("ui: all menus loaded ({:.2?} after launch)", self.started.elapsed());
+                    eprintln!(
+                        "ui: all menus loaded ({:.2?} after launch)",
+                        self.started.elapsed()
+                    );
                 }
             }
             None => {

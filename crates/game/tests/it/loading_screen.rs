@@ -40,7 +40,10 @@ fn a_long_wait_brings_the_screen_and_the_world_and_the_input_wait_with_it() {
     for _ in 0..10 {
         r.step(&Input::default());
     }
-    assert_eq!(r.step(&Input::default()).camera.position, at.camera.position);
+    assert_eq!(
+        r.step(&Input::default()).camera.position,
+        at.camera.position
+    );
     r.step(&Input::press(KeyCode::F5));
     assert!(!r.save_path().exists(), "no key does anything");
 

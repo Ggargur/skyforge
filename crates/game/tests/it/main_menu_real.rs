@@ -241,7 +241,10 @@ fn the_loading_screen_shows_its_tip_while_the_other_menus_load() {
     screen.open();
     screen.set("Alchemists can be found in most cities.", Some((5, 0.5)));
     screen.update(Duration::from_secs(1));
-    assert_eq!(screen.shown_text(), "Alchemists can be found in most cities.");
+    assert_eq!(
+        screen.shown_text(),
+        "Alchemists can be found in most cities."
+    );
     let mut steps = 1;
     while !ui.load_next() {
         steps += 1;
