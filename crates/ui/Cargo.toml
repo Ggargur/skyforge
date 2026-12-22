@@ -25,9 +25,10 @@ futures = { version = "0.3", default-features = false, features = ["std", "execu
 url = "2"
 async-channel = "2"
 encoding_rs = "0.8"
+# The pictures in books (`img://…png`).
+png = "0.18"
 swf = { git = "https://github.com/Ggargur/ruffle", rev = "a6273f28a6d6daaec3b9c2c8c485a5abac311c0e" }
 
 [dev-dependencies]
 pollster = "0.4"
-png = "0.18"
 sky-render = { path = "../render" }

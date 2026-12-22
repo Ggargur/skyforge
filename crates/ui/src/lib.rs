@@ -29,6 +29,7 @@
 
 pub mod assets;
 pub mod book_menu;
+pub mod book_pictures;
 pub mod bridge;
 pub mod crafting_menu;
 pub mod dialogue_menu;
@@ -51,7 +52,7 @@ pub mod translations;
 pub mod tween_menu;
 
 pub use assets::UiAssets;
-pub use book_menu::{BookEvent, BookMenu, BookPages};
+pub use book_menu::{BookClick, BookEvent, BookMenu, BookPages};
 pub use crafting_menu::{
     CardExtra, CraftingCategory, CraftingEvent, CraftingItem, CraftingKind, CraftingMenu,
     CraftingView, Requirement, Sub,

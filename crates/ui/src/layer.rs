@@ -18,7 +18,7 @@ use std::time::{Duration, Instant};
 
 use ruffle_render::backend::RenderBackend;
 
-use crate::book_menu::{BookEvent, BookMenu, BookPages, PAGE_PIXELS};
+use crate::book_menu::{BookClick, BookEvent, BookMenu, BookPages, PAGE_PIXELS};
 use crate::crafting_menu::{CraftingEvent, CraftingMenu};
 use crate::dialogue_menu::{DialogueEvent, DialogueMenu};
 use crate::gpu::{UiCompositor, UiGpu, UiTexture};
@@ -499,7 +499,8 @@ impl UiLayer {
             .menu_mut()
             .set("Stage.visibleRect", crate::Value::Object(rect.into()));
         pages.update(Duration::from_millis(33));
-        let count = pages.set_text(text, note);
+        let assets = Arc::clone(&self.assets);
+        let count = pages.set_text_with(text, note, &mut |path| assets.read(path));
         self.pages = Some((pages, texture));
         Some(count)
     }
@@ -532,6 +533,18 @@ impl UiLayer {
         }
     }
 
+    /// A mouse button pressed over the book: M1 and M2 turn its pages
+    /// (the bar shows them). False when no book is open for it.
+    pub fn book_click(&mut self, button: BookClick) -> bool {
+        if !self.book_open() || self.message_open() {
+            return false;
+        }
+        if let Some(b) = self.book.as_mut() {
+            b.item.click(button);
+        }
+        true
+    }
+
     /// What the player did in the book menu since the last take.
     pub fn take_book_events(&mut self) -> Vec<BookEvent> {
         self.book
@@ -552,7 +565,11 @@ impl UiLayer {
         pages.render();
         let t = texture.lock().unwrap_or_else(|e| e.into_inner());
         match crate::gpu::read_rgba(g.device(), g.queue(), &t) {
-            Ok(px) => Some(px),
+            Ok(mut px) => {
+                let page = pages.left_page() + offset;
+                pages.draw_pictures(page, &mut px, PAGE_PIXELS);
+                Some(px)
+            }
             Err(e) => {
                 eprintln!("ui: book page: {e}");
                 None
