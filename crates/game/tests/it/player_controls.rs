@@ -63,6 +63,11 @@ fn chargen_refuses_to_save_and_to_wait() {
         said.as_deref(),
         Some("The game could not be saved: saving is turned off for now")
     );
+    // The message only where the script asks for it.
+    edit(&mut r, |c| c.chargen = NO_WAITING);
+    r.step(&Input::press(KeyCode::KeyT));
+    r.step(&Input::release(KeyCode::KeyT));
+    assert_eq!(r.session.last_notice().map(str::to_owned), said);
     edit(&mut r, |c| c.chargen = NO_WAITING | SHOW_DISABLED);
     r.step(&Input::press(KeyCode::KeyT));
     assert_eq!(r.session.last_notice(), Some("Your controls are disabled."));

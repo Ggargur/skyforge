@@ -236,8 +236,14 @@ impl<A: AudioOut> Session<A> {
         }
         // TODO(unverified): that character generation's lock on waiting
         // holds beds too.
-        if !self.player_controls().waiting {
-            return self.say_disabled();
+        let c = self.player_controls();
+        if !c.waiting {
+            eprintln!("rest: waiting is turned off for now");
+            // As for any control: said only where the script asks for it.
+            if c.say_disabled {
+                self.say_disabled();
+            }
+            return;
         }
         if let Some(r) = self.dangers().refusal() {
             self.refuse(r, sleeping);
