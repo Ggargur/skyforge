@@ -78,16 +78,45 @@ logged.
 ## Pausing
 
 `UiLayer::pauses_game` is the one place that says which menus stop the world;
-`Session::step` asks it. The set is CommonLibSSE's `kPausesGame` menu flag, as
-noted in its headers (`include/RE/I/InventoryMenu.h` and the like):
+`Session::step` asks it. The set comes from what players and public guides say,
+and from which menus the mod Skyrim Souls RE offers to unpause (its public
+configuration, not its source): a menu it has a switch for is one the game
+pauses for, and with the switch off it "stays paused, as in vanilla Skyrim"
+([Gate to Sovngarde wiki, Pausing][gts]).
 
-| Stops the world | Goes on |
-|---|---|
-| inventory, container (also pickpocketing), barter, magic, favourites, book, lockpicking, message box, tween, skills, level up, training | HUD, dialogue, crafting |
+| Menu | Stops the world | Sources |
+|---|---|---|
+| Inventory | yes | [Souls RE switches][souls] (`bInventoryMenu`) |
+| Container, also pickpocketing | yes | [Souls RE switches][souls] (`bContainerMenu`). Pickpocketing is the same menu |
+| Barter | yes | [Souls RE switches][souls] (`bBarterMenu`) |
+| Magic | yes | [Souls RE switches][souls] (`bMagicMenu`) |
+| Favourites | yes | [Souls RE switches][souls] (`bFavoritesMenu`) |
+| Book | yes | [Souls RE switches][souls] (`bBookMenu`); [players][books] |
+| Lockpicking | yes | [Souls RE switches][souls] (`bLockpickingMenu`); [players][books] |
+| Message box | yes | [Souls RE switches][souls] (`bMessageBoxMenu`); [CK wiki, Message][message]: a message box pauses the game and waits for the answer |
+| Tween | yes | [Souls RE switches][souls] (`bTweenMenu`) |
+| Skills | yes | [Souls RE switches][souls] (Stats) |
+| Level up | yes | [Souls RE switches][souls] (`bLevelUpMenu`) |
+| Training | yes | [Souls RE switches][souls] (`bTrainingMenu`) |
+| HUD | no | It is up during play |
+| Dialogue | no | [Papyrus `Utility` docs][utility]: "Dialogue does not pause the game" |
+| Crafting | no | [CK wiki, IsInMenuMode][menumode]: not menu mode; Souls RE has no switch for it |
 
-The journal, map and sleep/wait menus carry the flag too and are to be added
-when they exist. The loading screen carries it as well; there is
-none here yet.
+The same Papyrus docs give what stopping means to scripts: menu mode "is
+basically defined as whenever the game is paused, usually because some menu is
+showing", `Utility.Wait` does not count the time in a menu and
+`Utility.WaitMenuMode` does. The journal, map and sleep/wait menus have Souls RE
+switches too, and are to stop the world when they exist.
+
+The CK wiki and Nexus Mods refuse automated fetches: those pages were read
+through a search engine's summaries of them.
+
+[gts]: https://gatetosovngarde.wiki.gg/wiki/Pausing
+[souls]: https://www.nexusmods.com/skyrimspecialedition/mods/156769
+[books]: https://forums.nexusmods.com/topic/862137-no-pause-when-reading-books/
+[message]: https://ck.uesp.net/wiki/Message
+[utility]: https://papyrus.bellcube.dev/skyrimse/script/utility/
+[menumode]: https://ck.uesp.net/wiki/IsInMenuMode_-_Utility
 
 Stopped under such a menu: the player's movement and physics, actors' AI,
 combat, projectiles, magic effects and regeneration, animation, footsteps,

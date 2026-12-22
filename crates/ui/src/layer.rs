@@ -752,11 +752,11 @@ impl UiLayer {
     }
 
     /// Whether an open menu stops the world: the one place that says which
-    /// do. The set is CommonLibSSE's `kPausesGame` flag, menu by menu
-    /// (the flags noted in its `RE/*/*Menu.h`); the HUD, the dialogue menu
-    /// and the crafting menu do not carry it. A menu added here (the
-    /// journal, the map, sleep and wait: all flagged) is one more line.
-    /// The favourites menu is an item menu here.
+    /// do. The set comes from public accounts of the game, menu by menu
+    /// (docs/ui.md#pausing cites them): the item menus (the favourites menu
+    /// is one here), the book, lockpicking, message box, tween, skills,
+    /// level up and training menus do; the dialogue and crafting menus do
+    /// not. A menu added here is one more line.
     pub fn pauses_game(&self) -> bool {
         self.message_open()
             || self.open_item_menu().is_some()
