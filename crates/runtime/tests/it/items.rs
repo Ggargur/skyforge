@@ -444,3 +444,15 @@ fn equipped_weapons_and_item_types_by_hand() {
     assert_eq!(kind(&mut rt, npc(), 1), 1);
     assert_eq!(summarize_errors(&log), 0, "{}", log.text());
 }
+
+/// A menu that pauses the game holds the waits, not the events it raises:
+/// what a script does with an item taken or given runs while it is up.
+#[test]
+fn the_events_a_menu_raises_run_while_it_is_up() {
+    let (mut rt, _) = booted();
+    rt.advance_time(std::time::Duration::ZERO, true, 0.0);
+    assert!(rt.menu_mode());
+    rt.add_item(iid(ROOM_CHEST), iid(SWORD), 3);
+    rt.run_ops(1_000_000);
+    assert_eq!(traces(&mut rt), ["added 3"]);
+}

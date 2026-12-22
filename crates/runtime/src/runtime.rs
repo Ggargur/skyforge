@@ -923,6 +923,12 @@ impl Runtime {
         total
     }
 
+    /// Whether a menu that pauses the game is up, as last told to
+    /// [`Runtime::advance_time`].
+    pub fn menu_mode(&self) -> bool {
+        self.vm.menu_mode()
+    }
+
     /// Advance the clocks latent waits count on (see [`Vm::advance_time`]).
     /// Update registrations (`RegisterForUpdate` and friends) count on the
     /// same clocks.
