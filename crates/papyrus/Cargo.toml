@@ -10,7 +10,6 @@ sky-pex = { path = "../pex" }
 thiserror = { workspace = true }
 
 [dev-dependencies]
-cpu-time = { workspace = true }
 sky-bsa = { path = "../bsa" }
 # The crate's own integration tests use the script builder.
 sky-papyrus = { path = ".", features = ["testutil"] }

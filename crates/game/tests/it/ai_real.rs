@@ -284,7 +284,10 @@ fn check(driver: &AiDriver, r: &Report) {
     let mut t = r.cpu_ticks.clone();
     t.sort_unstable();
     let p99 = t[(t.len() - 1) * 99 / 100];
-    eprintln!("AI tick p99 {p99:?} of CPU");
+    eprintln!(
+        "AI tick p99 {p99:?} of CPU; path work in one tick at most {}",
+        r.max_path_nodes
+    );
     assert!(p99 < Duration::from_millis(8), "AI tick p99 {p99:?}");
     // Pathfinding in one tick: its work, not its time (printed above), is
     // what the config bounds.

@@ -4240,7 +4240,6 @@ dependencies = [
 name = "sky-papyrus"
 version = "0.1.0"
 dependencies = [
- "cpu-time",
  "sky-bsa",
  "sky-papyrus",
  "sky-pex",
