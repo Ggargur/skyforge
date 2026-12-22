@@ -167,6 +167,8 @@ fn draw_item_menu(
             m.set_barter(barter_info(), &player_info());
             ("Belethor", barter_items())
         }
+        // Its own tests (`magic_menu`).
+        ItemMenuKind::Magic => unreachable!(),
     };
     m.open(title, &items, &player_info());
     eprintln!("open took {:?}", t.elapsed());

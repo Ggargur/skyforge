@@ -210,6 +210,80 @@ pub fn equip_left(
     Ok(off)
 }
 
+/// Takes out of `holder`'s `hand` the weapon or shield there (a weapon
+/// held in both hands leaves both), for a spell to go in; a spell held in
+/// both hands leaves both.
+pub fn free_hand(db: &impl ActorRecords, rt: &mut Runtime, holder: GlobalFormId, hand: usize) {
+    clear_spell_hand(rt, holder, hand);
+    let gear = gear_of(db, &rt.inventory(holder));
+    free_hand_of(rt, holder, hand, &gear);
+}
+
+/// [`free_hand`]'s weapons and shield, of the `gear` already worked out.
+pub fn free_hand_of(rt: &mut Runtime, holder: GlobalFormId, hand: usize, gear: &Gear) {
+    let inv = rt.inventory(holder);
+    let two_handed = gear
+        .ranged
+        .as_ref()
+        .or(gear.weapon.as_ref().filter(|w| w.info.two_handed()))
+        .map(|w| w.form);
+    if let Some(form) = two_handed {
+        take_off(rt, holder, form);
+        return;
+    }
+    let held = if hand == HAND_LEFT {
+        gear.left
+            .as_ref()
+            .map(|w| w.form)
+            .or_else(|| gear.shield().and_then(|s| s.form))
+    } else {
+        gear.weapon.as_ref().map(|w| w.form)
+    };
+    let Some(form) = held else {
+        return;
+    };
+    // The same weapon in both hands: out of this one only.
+    let other = if hand == HAND_LEFT {
+        HAND_RIGHT
+    } else {
+        HAND_LEFT
+    };
+    if inv.hands[hand] == Some(form) && inv.hands[other] == Some(form) {
+        rt.set_hand(holder, hand, None);
+    } else {
+        take_off(rt, holder, form);
+    }
+}
+
+/// Takes the spell out of `hand`, and out of the other when it is one
+/// held in both.
+pub fn clear_spell_hand(rt: &mut Runtime, holder: GlobalFormId, hand: usize) {
+    let Some(spell) = rt.equipped_spell(holder, hand) else {
+        return;
+    };
+    let both = rt
+        .magic_item(spell)
+        .is_some_and(|i| i.slot == sky_runtime::magic::SpellSlot::Both);
+    if both {
+        rt.equip_spell(holder, HAND_LEFT, None);
+        rt.equip_spell(holder, HAND_RIGHT, None);
+    } else {
+        rt.equip_spell(holder, hand, None);
+    }
+}
+
+/// Puts away the spells of the hands `gear` fills.
+pub fn put_away_spells(rt: &mut Runtime, holder: GlobalFormId, gear: &Gear) {
+    let right = gear.weapon.is_some() || gear.ranged.is_some();
+    let both = gear.ranged.is_some() || gear.weapon.as_ref().is_some_and(|w| w.info.two_handed());
+    if right {
+        clear_spell_hand(rt, holder, HAND_RIGHT);
+    }
+    if both || gear.left.is_some() || gear.shield().is_some() {
+        clear_spell_hand(rt, holder, HAND_LEFT);
+    }
+}
+
 /// Takes `form` off, out of both hands.
 fn take_off(rt: &mut Runtime, holder: GlobalFormId, form: GlobalFormId) {
     let hands = rt.inventory(holder).hands;

@@ -161,6 +161,7 @@ fn the_default_keys_are_the_games() {
         (KeyCode::F5, KeyAction::QuickSave),
         (KeyCode::F9, KeyAction::QuickLoad),
         (KeyCode::KeyI, KeyAction::Inventory),
+        (KeyCode::KeyP, KeyAction::Magic),
         (KeyCode::Slash, KeyAction::Skills),
         (KeyCode::Escape, KeyAction::Pause),
         (KeyCode::F1, KeyAction::ToggleFly),
@@ -176,7 +177,6 @@ fn the_default_keys_are_the_games() {
     // Their menus are not there yet.
     for code in [
         KeyCode::KeyJ,
-        KeyCode::KeyP,
         KeyCode::KeyM,
         KeyCode::KeyT,
         KeyCode::KeyQ,
@@ -237,6 +237,10 @@ fn menus_take_their_keys_from_the_file() {
     assert_eq!(plain(KeyCode::KeyI), Some(UiKey::Up));
     assert_eq!(plain(KeyCode::Escape), Some(UiKey::Escape));
     let d = ControlMap::default();
+    // The quick keys, which also leave their menus.
+    let item = |c| menu_key(&d, MenuKeys::Plain, c);
+    assert_eq!(item(KeyCode::KeyI), Some(UiKey::Letter('i')));
+    assert_eq!(item(KeyCode::KeyP), Some(UiKey::Letter('p')));
     let book = |c| menu_key(&d, MenuKeys::Book, c);
     assert_eq!(book(KeyCode::KeyA), Some(UiKey::Left));
     assert_eq!(book(KeyCode::KeyD), Some(UiKey::Right));

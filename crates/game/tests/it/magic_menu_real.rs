@@ -1,0 +1,150 @@
+//! The magic menu's lists ([`sky_game::magic_menu`]) on the game's own
+//! records. Needs SKYRIM_DATA.
+
+use std::sync::Arc;
+
+use sky_game::boot::GameLog;
+use sky_game::magic_menu::{self, MagicTexts};
+use sky_game::names::Names;
+use sky_loadorder::GlobalFormId;
+use sky_papyrus::MemorySource;
+use sky_runtime::Runtime;
+use sky_runtime::magic::{HAND_LEFT, HAND_RIGHT};
+use sky_ui::{EquipMark, MagicCard, MagicEntry, MagicSection, magic_section};
+use sky_vfs::Vfs;
+use sky_world::World;
+
+/// `Skyrim.esm`'s Unrelenting Force.
+const UNRELENTING_FORCE: u64 = 0x13E07;
+
+fn find<'a>(entries: &'a [MagicEntry], name: &str) -> &'a MagicEntry {
+    entries.iter().find(|e| e.name == name).unwrap_or_else(|| {
+        let names: Vec<&str> = entries.iter().map(|e| e.name.as_str()).collect();
+        panic!("no {name}: {names:?}")
+    })
+}
+
+#[test]
+#[ignore = "needs SKYRIM_DATA"]
+fn a_new_characters_magic_is_listed_and_equipped_from_the_games_records() {
+    let dir = std::env::var("SKYRIM_DATA").expect("SKYRIM_DATA");
+    let world = Arc::new(
+        World::open(
+            &dir,
+            &[
+                "Skyrim.esm",
+                "Update.esm",
+                "Dawnguard.esm",
+                "HearthFires.esm",
+                "Dragonborn.esm",
+            ],
+        )
+        .expect("world"),
+    );
+    let vfs = Vfs::builder()
+        .archive(format!("{dir}/Skyrim - Interface.bsa"))
+        .loose_dir(&dir)
+        .build()
+        .expect("vfs");
+    let (names, _) = Names::load(&world, &vfs, "english");
+    let mut rt = Runtime::new(
+        Arc::clone(&world),
+        MemorySource::default(),
+        GameLog::new(None).expect("log"),
+    );
+    rt.start_new_game().expect("startup");
+    let me = rt.player();
+    let texts = MagicTexts::read(&world, Some(&names));
+    eprintln!("{texts:?}");
+    assert!(!texts.cant_equip.is_empty() && !texts.no_soul.is_empty());
+
+    let shout = GlobalFormId(UNRELENTING_FORCE);
+    assert!(rt.add_shout(me, shout));
+    let words: Vec<GlobalFormId> = rt
+        .shout_def(shout)
+        .expect("shout")
+        .words
+        .iter()
+        .filter_map(|w| w.word)
+        .collect();
+    rt.teach_word(words[0]);
+    rt.teach_word(words[1]);
+    rt.unlock_word(words[0]);
+    rt.mod_actor_value(me, "dragonsouls", 1.0);
+
+    let list = |rt: &mut Runtime| magic_menu::entries(rt, &world, Some(&names), &texts);
+    let entries = list(&mut rt);
+    for e in &entries {
+        eprintln!("{e:?}");
+    }
+    let flames = find(&entries, "Flames");
+    assert_eq!(
+        flames.section,
+        MagicSection::Spell(Some(magic_section::DESTRUCTION))
+    );
+    let MagicCard::Spell {
+        cost,
+        concentration,
+        level,
+        school,
+        ..
+    } = &flames.card
+    else {
+        panic!("{:?}", flames.card)
+    };
+    assert!(*concentration && *cost > 0.0);
+    assert_eq!(level, "Novice");
+    assert_eq!(school, "Destruction");
+    // The magnitude is filled in.
+    assert!(flames.description.contains('8'), "{}", flames.description);
+    assert!(!flames.description.contains('<'));
+    assert_eq!(
+        find(&entries, "Healing").section,
+        MagicSection::Spell(Some(magic_section::RESTORATION))
+    );
+
+    let force = find(&entries, "Unrelenting Force");
+    assert!(
+        force.description.starts_with("Your Voice is raw power"),
+        "{}",
+        force.description
+    );
+    let MagicCard::Shout {
+        words: shown,
+        recovery,
+        unlockable,
+        souls,
+    } = &force.card
+    else {
+        panic!("{:?}", force.card)
+    };
+    let shown: Vec<(&str, bool)> = shown
+        .iter()
+        .flatten()
+        .map(|w| (w.translation.as_str(), w.unlocked))
+        .collect();
+    assert_eq!(shown, [("Force", true), ("Balance", false)]);
+    assert!(*recovery > 0.0 && *unlockable);
+    assert!(souls.starts_with('1'), "{souls}");
+
+    // The second word takes the soul.
+    assert!(magic_menu::unlock(&mut rt, UNRELENTING_FORCE));
+    assert!(rt.is_word_unlocked(words[1]));
+    assert!(!magic_menu::unlock(&mut rt, UNRELENTING_FORCE));
+
+    // Flames to the left hand, Healing to the right, the shout to the
+    // voice.
+    let (flames, healing) = (flames.id, find(&entries, "Healing").id);
+    magic_menu::choose(&mut rt, &world, flames, true).expect("left");
+    magic_menu::choose(&mut rt, &world, healing, false).expect("right");
+    magic_menu::choose(&mut rt, &world, UNRELENTING_FORCE, false).expect("voice");
+    assert_eq!(rt.equipped_spell(me, HAND_LEFT), Some(GlobalFormId(flames)));
+    assert_eq!(
+        rt.equipped_spell(me, HAND_RIGHT),
+        Some(GlobalFormId(healing))
+    );
+    let entries = list(&mut rt);
+    assert_eq!(find(&entries, "Flames").mark, EquipMark::Left);
+    assert_eq!(find(&entries, "Healing").mark, EquipMark::Right);
+    assert_eq!(find(&entries, "Unrelenting Force").mark, EquipMark::Voice);
+}

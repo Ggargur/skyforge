@@ -799,6 +799,25 @@ fn the_spell_natives_cast_dispel_and_equip() {
     assert_eq!(errors(&log), 0, "{}", log.text());
 }
 
+#[test]
+fn a_power_taken_away_leaves_the_voice_and_is_not_a_shout_while_there() {
+    let (mut rt, log) = booted();
+    let player = rt.player();
+    let p = obj(player, "Actor");
+    assert!(rt.add_spell(player, mg(fx::BATTLE_CRY)));
+    assert!(rt.equip_voice_power(player, mg(fx::BATTLE_CRY)));
+    assert_eq!(rt.voice_power(player), Some(mg(fx::BATTLE_CRY)));
+    let r = call(&mut rt, p.clone(), "GetEquippedShout", vec![]);
+    assert!(matches!(r, Value::None), "{r:?}");
+    let r = call(&mut rt, p.clone(), "GetEquippedSpell", vec![Value::Int(2)]);
+    assert!(matches!(r, Value::Object(o) if o.handle == form_handle(mg(fx::BATTLE_CRY))));
+    let cry = form_value(mg(fx::BATTLE_CRY), "Spell");
+    call(&mut rt, p, "RemoveSpell", vec![cry]);
+    assert_eq!(rt.voice_power(player), None);
+    assert_eq!(rt.equipped_shout(player), None);
+    assert_eq!(errors(&log), 0, "{}", log.text());
+}
+
 // ------------------------------------------------------------------- save
 
 #[test]

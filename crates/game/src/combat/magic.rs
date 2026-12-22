@@ -653,6 +653,9 @@ impl Combat {
         spell: GlobalFormId,
     ) -> bool {
         let player = rt.player();
+        let both = rt
+            .magic_item(spell)
+            .is_some_and(|i| i.slot == sky_runtime::magic::SpellSlot::Both);
         match rt.magic_item(spell).map(|i| i.kind) {
             Some(MagicKind::Spell) => {
                 rt.add_spell(player, spell);
@@ -660,16 +663,25 @@ impl Combat {
             Some(MagicKind::Scroll) if rt.item_count(player, spell) > 0 => {}
             _ => return false,
         }
-        if hand == HAND_RIGHT
-            && let Some(g) = self.gear.get(&player)
-        {
-            for w in [g.weapon.as_ref(), g.ranged.as_ref()].into_iter().flatten() {
-                rt.set_equipped(player, w.form, false);
+        if let Some(g) = self.gear.get(&player) {
+            let hands: &[usize] = if both {
+                &[HAND_LEFT, HAND_RIGHT]
+            } else {
+                std::slice::from_ref(&hand)
+            };
+            for &h in hands.iter().filter(|&&h| h <= HAND_RIGHT) {
+                crate::inventory::free_hand_of(rt, player, h, g);
             }
-            self.player.draw = None;
+            if hands.contains(&HAND_RIGHT) {
+                self.player.draw = None;
+            }
         }
         if let Some(c) = self.spells.player.get_mut(hand) {
             *c = None;
+        }
+        crate::inventory::clear_spell_hand(rt, player, hand);
+        if both {
+            rt.equip_spell(player, 1 - hand.min(1), Some(spell));
         }
         rt.equip_spell(player, hand, Some(spell))
     }

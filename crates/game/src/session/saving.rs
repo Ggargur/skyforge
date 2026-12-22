@@ -255,7 +255,7 @@ impl<A: AudioOut> Session<A> {
             && let Some(kind) = ui.open_item_menu()
             && let Some(m) = ui.item_menu(kind)
         {
-            m.close();
+            m.take_down();
         }
         if let Some(ai) = self.ai.as_mut() {
             // Out of the old runtime, before the new one comes.

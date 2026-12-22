@@ -1407,6 +1407,42 @@ impl Runtime {
         lock(&self.shared).unlock_word(word)
     }
 
+    /// Whether the player learned the word.
+    pub fn is_word_known(&self, word: GlobalFormId) -> bool {
+        lock(&self.shared).is_word_known(word)
+    }
+
+    /// The player unlocks a learned word with a dragon soul
+    /// ([`crate::shouts`]).
+    pub fn unlock_word_with_soul(&mut self, word: GlobalFormId) -> bool {
+        lock(&self.shared).unlock_word_with_soul(word)
+    }
+
+    /// Puts a power in the voice slot.
+    pub fn equip_voice_power(&mut self, actor: GlobalFormId, power: GlobalFormId) -> bool {
+        lock(&self.shared).equip_voice_power(actor, power)
+    }
+
+    /// The power in the voice slot, when it holds one.
+    pub fn voice_power(&self, actor: GlobalFormId) -> Option<GlobalFormId> {
+        lock(&self.shared).voice_power(actor)
+    }
+
+    /// Empties the voice slot when it holds `held`.
+    pub fn unequip_voice(&mut self, actor: GlobalFormId, held: GlobalFormId) -> bool {
+        lock(&self.shared).unequip_shout(actor, held)
+    }
+
+    /// `ModActorValue`: the permanent modifier.
+    pub fn mod_actor_value(&mut self, id: GlobalFormId, name: &str, amount: f32) {
+        lock(&self.shared).av_mod(id, name, amount)
+    }
+
+    /// Applies the abilities `actor` has, once.
+    pub fn ensure_abilities(&mut self, actor: GlobalFormId) {
+        lock(&self.shared).ensure_abilities(actor)
+    }
+
     pub fn is_word_unlocked(&self, word: GlobalFormId) -> bool {
         lock(&self.shared).is_word_unlocked(word)
     }
@@ -1505,6 +1541,15 @@ impl Runtime {
     }
 
     /// The spell in a hand ([`crate::magic::HAND_LEFT`], `HAND_RIGHT`).
+    pub fn equip_spell_by_slot(
+        &mut self,
+        actor: GlobalFormId,
+        hand: usize,
+        spell: GlobalFormId,
+    ) -> bool {
+        lock(&self.shared).equip_spell_by_slot(actor, hand, spell)
+    }
+
     pub fn equipped_spell(&self, actor: GlobalFormId, hand: usize) -> Option<GlobalFormId> {
         lock(&self.shared).equipped_spell(actor, hand)
     }

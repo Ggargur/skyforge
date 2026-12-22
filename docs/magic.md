@@ -16,10 +16,11 @@ give the shout key's timing, what a ward absorbs and how summons behave.
 
 | Key | Action |
 |---|---|
-| P | Put the next spell known in the right hand (the weapon goes away) |
+| P | The magic menu: spells and powers to the hands and the voice slot, words unlocked (see [UI](ui.md#magic-menu)) |
+| F4 | Put the next spell known in the right hand (the weapon goes away) |
 | R | Cast the right hand's spell, or the staff: hold to charge, let go to cast. A concentration spell goes on while held |
 | Q | The same for the left hand's spell, when there is one (otherwise the block). Both hands holding one spell, with the school's Dual Casting perk, cast it once as a dual cast (see [Dual casting](#dual-casting)) |
-| Z | Shout the shout in the voice slot: tap for one word, hold for more |
+| Z | Shout the shout in the voice slot: tap for one word, hold for more. A power there is used once per press |
 
 `--spell EDID` and `--spell-left EDID` put a spell in a hand at the start; the
 player learns it if it has to. A scroll given with `--give` goes in the hand
@@ -308,6 +309,10 @@ that long two, for `fShoutTime2` (0.9 s) three, as far as the shouter's words
 go; the shout goes when the key is let go, or as soon as the hold reaches the
 last word. After it the voice needs the last word's recovery time ×
 `ShoutRecoveryMult` and shouts nothing before.
+
+The voice slot holds a shout or a power. A power is cast on the key without
+words or recovery (TODO: a greater power's once a day). A dragon soul unlocks
+a learned word from the magic menu.
 
 The spell goes from the shouter's mouth along its aim like any other and costs
 nothing. A cone `PROJ` (Unrelenting Force) reaches everyone within its range

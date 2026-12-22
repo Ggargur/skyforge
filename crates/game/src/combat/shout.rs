@@ -7,7 +7,9 @@
 //! The player holds the shout key: the longer it holds, the more words
 //! ([`ShoutSettings::words_held`]); the shout goes when the key is let go,
 //! or at once when the hold reaches the last word it can use. While its
-//! voice recovers the key does nothing.
+//! voice recovers the key does nothing. A power in the voice slot goes at
+//! once on the key, without words or recovery (TODO: a greater power's
+//! once a day).
 //!
 //! An NPC with a shout (one in its spell list) and its voice recovered
 //! shouts all its words at its foe when it is within reach of the shout's
@@ -87,6 +89,15 @@ impl Combat {
             return Err(NoShout::NoShout);
         }
         let shout = rt.equipped_shout(player).ok_or(NoShout::NoShout)?;
+        if rt.voice_power(player) == Some(shout) {
+            // It goes at the next tick ([`Combat::player_shout_tick`]).
+            self.spells.player_shout = Some(PlayerShout {
+                shout,
+                held: 0.0,
+                words: 0,
+            });
+            return Ok(shout);
+        }
         if rt.voice_recovery(player) > 0.0 {
             return Err(NoShout::Recovering);
         }
@@ -119,6 +130,33 @@ impl Combat {
         let s = self.spells.player_shout.take().ok_or(NoShout::NoShout)?;
         let settings = rt.shout_settings();
         let player = rt.player();
+        if s.words == 0 {
+            let power = Shouted {
+                shout: s.shout,
+                words: 0,
+                spell: s.shout,
+                recovery: 0.0,
+            };
+            if let Some(item) = rt.magic_item(s.shout) {
+                magic::spell_sound(rt, &item, sky_records::magic::sound_type::RELEASE, player);
+                self.deliver(
+                    ai,
+                    scales,
+                    rt,
+                    (player, feet),
+                    collision,
+                    magic::Delivery {
+                        caster: player,
+                        item: &item,
+                        from,
+                        dir,
+                        aim: None,
+                        seconds: None,
+                    },
+                );
+            }
+            return Ok(ShoutReport { shout: power });
+        }
         let words = settings.words_held(s.held, s.words);
         let shouted = rt.shout(player, s.shout, words)?;
         self.shout_goes(

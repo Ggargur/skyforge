@@ -120,6 +120,17 @@ pub fn menu_key(map: &ControlMap, menu: MenuKeys, code: KeyCode) -> Option<UiKey
             if bound(GAMEPLAY, "Quick Inventory") {
                 return Some(UiKey::Letter('i'));
             }
+            if bound(GAMEPLAY, "Quick Magic") {
+                return Some(UiKey::Letter('p'));
+            }
+            // The magic menu's hands, when keys are bound to them (none
+            // by default: E and Enter are the right hand).
+            if bound(ITEM_MENU, "LeftEquip") {
+                return Some(UiKey::Letter('q'));
+            }
+            if bound(ITEM_MENU, "RightEquip") {
+                return Some(UiKey::Enter);
+            }
         }
     }
     [
