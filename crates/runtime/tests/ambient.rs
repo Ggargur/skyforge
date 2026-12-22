@@ -580,7 +580,10 @@ fn noticing_the_player_and_losing_it_are_said_through_the_states() {
     rt.ambient_update(0.25, &[blind(0, Mood::Lost)]);
     heard(&mut rt);
     rt.ambient_update(0.25, &[blind(0, Mood::Calm)]);
-    assert_eq!(heard(&mut rt), [(actor(0), "Must have run off.".to_owned())]);
+    assert_eq!(
+        heard(&mut rt),
+        [(actor(0), "Must have run off.".to_owned())]
+    );
 }
 
 #[test]
@@ -600,7 +603,10 @@ fn an_alert_actor_calming_down_says_it_was_nothing() {
     rt.ambient_update(11.0, &[near(0, 400.0, Mood::Alert)]);
     heard(&mut rt);
     rt.ambient_update(0.25, &[near(0, 400.0, Mood::Calm)]);
-    assert_eq!(heard(&mut rt), [(actor(0), "Must have been nothing.".to_owned())]);
+    assert_eq!(
+        heard(&mut rt),
+        [(actor(0), "Must have been nothing.".to_owned())]
+    );
 }
 
 #[test]

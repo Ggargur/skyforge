@@ -133,7 +133,25 @@ impl Game {
     }
 
     /// The placed reference of the unique NPC with EditorID `edid`.
+    /// The first placed reference of the NPC `edid`.
     fn actor(&self, edid: &str) -> GlobalFormId {
+        self.placed(edid).next().expect("reference")
+    }
+
+    /// The placed references, alive and enabled, of the NPCs whose
+    /// EditorID starts with `prefix` (many are placed as corpses).
+    fn living(&self, prefix: &str) -> Vec<GlobalFormId> {
+        self.world
+            .ids_with_signature(*b"NPC_")
+            .into_iter()
+            .map(|id| self.edid(id))
+            .filter(|e| e.starts_with(prefix))
+            .flat_map(|e| self.placed(&e).collect::<Vec<_>>())
+            .filter(|id| !self.rt.is_dead(*id) && !self.rt.is_disabled(*id))
+            .collect()
+    }
+
+    fn placed(&self, edid: &str) -> impl Iterator<Item = GlobalFormId> {
         let base = self
             .world
             .ids_with_signature(*b"NPC_")
@@ -143,7 +161,7 @@ impl Game {
         self.world
             .ids_with_signature(*b"ACHR")
             .into_iter()
-            .find(|id| {
+            .filter(move |id| {
                 self.world
                     .with_record(*id, |info, body| {
                         Subrecords::new(body.data())
@@ -160,7 +178,6 @@ impl Game {
                     .flatten()
                     == Some(base)
             })
-            .expect("reference")
     }
 
     fn quest_of(&mut self, topic: GlobalFormId) -> String {
@@ -787,16 +804,40 @@ fn detection_round_trip(
     said
 }
 
+/// A placed, living bandit whose voice has detection lines (some voices,
+/// and some bandits' races, have none).
+fn talking_bandit(g: &mut Game) -> GlobalFormId {
+    let topics: Vec<_> = g
+        .world
+        .ids_with_signature(*b"DIAL")
+        .into_iter()
+        .filter(|t| subtype_of(g, *t) == "NOTA")
+        .collect();
+    g.living("LvlBandit")
+        .into_iter()
+        .find(|id| {
+            topics
+                .iter()
+                .any(|t| g.rt.dialogue_response(*id, *t).is_some())
+        })
+        .expect("a bandit with lines")
+}
+
 /// A bandit and a Whiterun guard notice, lose and find the player with
-/// the lines of the masters' detection subtypes.
+/// the lines of the masters' detection subtypes. The guard's voice has
+/// only blank responses for them (it keeps silent); the bandit's speak.
 #[test]
 #[ignore = "needs SKYRIM_DATA"]
 fn actors_say_the_detection_lines_of_the_masters() {
     let Some(mut g) = new_game() else { return };
-    for edid in ["EncBandit01Melee1HNordM", "GuardWhiterunImperialGate"] {
-        let who = g.actor(edid);
+    let bandit = talking_bandit(&mut g);
+    let guard = g.actor("GuardWhiterunImperialGate");
+    for (edid, who) in [("a bandit", bandit), ("a Whiterun guard", guard)] {
         let said = detection_round_trip(&mut g, who, 80);
         eprintln!("{edid}: {said:#?}");
+        if edid == "a bandit" {
+            assert!(said.values().all(|t| !t.trim().is_empty()), "{said:?}");
+        }
         // The kinds a round goes through: noticing, the fight starting
         // from it, losing the player, finding it, giving up.
         let kinds = ["NOTA", "ALTC", "COLO", "LOTC", "LOTN"];
@@ -806,9 +847,10 @@ fn actors_say_the_detection_lines_of_the_masters() {
             "{edid} said only {found:?} of {kinds:?}: {said:?}"
         );
         assert!(
-            said.keys()
-                .all(|k| ["NOTA", "ALTC", "ALTN", "COLO", "LOTC", "LOTN", "NOTC", "COTN"]
-                    .contains(&k.as_str())),
+            said.keys().all(|k| [
+                "NOTA", "ALTC", "ALTN", "COLO", "LOTC", "LOTN", "NOTC", "COTN"
+            ]
+            .contains(&k.as_str())),
             "{said:?}"
         );
     }
@@ -820,7 +862,7 @@ fn actors_say_the_detection_lines_of_the_masters() {
 fn an_alert_or_lost_actor_calls_out_on_the_masters_timers() {
     use sky_runtime::ambient::Mood::{Alert, Calm, Combat, Lost};
     let Some(mut g) = new_game() else { return };
-    let who = g.actor("EncBandit01Melee1HNordM");
+    let who = talking_bandit(&mut g);
     let mut kinds = std::collections::BTreeSet::new();
     for (path, idle) in [([Calm, Alert], "ALIL"), ([Combat, Lost], "LOIL")] {
         for _ in 0..40 {
@@ -848,7 +890,7 @@ fn an_alert_or_lost_actor_calls_out_on_the_masters_timers() {
 #[ignore = "needs SKYRIM_DATA"]
 fn a_bandit_grunts_when_it_bashes_and_cries_out_when_it_flees() {
     let Some(mut g) = new_game() else { return };
-    let who = g.actor("EncBandit01Melee1HNordM");
+    let who = talking_bandit(&mut g);
     let mut said = std::collections::BTreeSet::new();
     for _ in 0..40 {
         g.rt.bash_bark(who);
@@ -867,32 +909,41 @@ fn a_bandit_grunts_when_it_bashes_and_cries_out_when_it_flees() {
 
 /// Assaulting Cicero, whose crime faction keeps no bounty for it, makes
 /// him say an `ASNC` line; assaulting a Whiterun guard, a crime, makes
-/// the witness say `ASSA`.
+/// the witness (Hulda) say `ASSA`.
 #[test]
 #[ignore = "needs SKYRIM_DATA"]
 fn a_crime_without_a_bounty_says_the_no_crime_line_and_one_with_a_bounty_the_plain() {
     use sky_runtime::crime::CrimeKind;
     let Some(mut g) = new_game() else { return };
     let guard = g.actor("GuardWhiterunImperialGate");
-    let other = g.actor("GuardWhiterunImperialJail");
+    let hulda = g.actor("Hulda");
     let cicero = g.actor("Cicero");
     let mut seen = std::collections::BTreeMap::new();
     for _ in 0..30 {
-        let bounty = g.rt.commit_crime(CrimeKind::Assault, guard, &[other]);
-        let costless = g.rt.commit_crime(CrimeKind::Assault, cicero, &[other]);
+        assert!(
+            g.rt.commit_crime(CrimeKind::Assault, guard, &[hulda])
+                .is_some()
+        );
+        for (speaker, subtype, text) in said_lines(&mut g) {
+            assert_eq!(speaker, hulda, "the victim of a crime is not heard");
+            seen.entry((false, subtype)).or_insert(text);
+        }
+        g.rt.ambient_update(6.0, &[]);
+        assert_eq!(g.rt.commit_crime(CrimeKind::Assault, cicero, &[]), None);
+        assert!(
+            g.rt.commit_crime(CrimeKind::Assault, cicero, &[hulda])
+                .is_none()
+        );
         for (speaker, subtype, text) in said_lines(&mut g) {
             seen.entry((speaker == cicero, subtype)).or_insert(text);
         }
-        eprintln!("{bounty:?} {costless:?}");
         g.rt.ambient_update(6.0, &[]);
     }
     eprintln!("{seen:#?}");
-    // A crime with a bounty (the guard has a crime faction) is the plain
-    // line, and never an NC one.
-    assert!(
-        seen.keys().all(|(by_cicero, s)| *by_cicero || s != "ASNC"),
-        "{seen:?}"
-    );
+    // The crime with a bounty (the guard has a crime faction) is the
+    // plain line; Cicero, whose faction keeps none, says the NC one.
+    assert!(seen.contains_key(&(false, "ASSA".to_owned())), "{seen:?}");
+    assert!(seen.contains_key(&(true, "ASNC".to_owned())), "{seen:?}");
 }
 
 // ------------------------------------------------------------ story manager

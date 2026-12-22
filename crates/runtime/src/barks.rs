@@ -308,7 +308,10 @@ mod tests {
             CrimeKind::Trespass,
             CrimeKind::Pickpocket,
         ] {
-            let (plain, nc) = (crime_subtype(kind).unwrap(), no_crime_subtype(kind).unwrap());
+            let (plain, nc) = (
+                crime_subtype(kind).unwrap(),
+                no_crime_subtype(kind).unwrap(),
+            );
             assert_ne!(plain, nc);
         }
         assert_eq!(no_crime_subtype(CrimeKind::Murder), Some(*b"MUNC"));
