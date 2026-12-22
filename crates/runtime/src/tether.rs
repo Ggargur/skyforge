@@ -23,8 +23,8 @@
 use sky_loadorder::GlobalFormId;
 use sky_papyrus::{NativeCall, Value};
 
-use crate::natives::{form_arg, int, this_ref};
 use crate::natives::lock;
+use crate::natives::{form_arg, int, this_ref};
 use crate::runtime::Runtime;
 use crate::state::State;
 
@@ -179,8 +179,7 @@ impl Trail {
     /// Whether every number is one a cart can have (a save's).
     pub fn is_sound(&self) -> bool {
         let points = [self.hitch, self.front, self.back, self.spin];
-        points.iter().flatten().all(|v| v.abs() < 1.0e9)
-            && (0.0..=STEP).contains(&self.carry)
+        points.iter().flatten().all(|v| v.abs() < 1.0e9) && (0.0..=STEP).contains(&self.carry)
     }
 }
 
