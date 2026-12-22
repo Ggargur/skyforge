@@ -11,3 +11,18 @@ thiserror = "2"
 flate2 = { version = "1", default-features = false, features = ["zlib-rs"] }
 lz4_flex = "0.11"
 memmap2 = "0.9"
+
+# One build for everything a developer runs: the synthetic tests, the
+# real-data tests and the viewer. Our crates are optimised a little, their
+# dependencies once and fully.
+[profile.dev]
+opt-level = 1
+# A backtrace keeps its files and lines. Types and variables were four fifths
+# of every test binary.
+debug = "line-tables-only"
+
+[profile.dev.package."*"]
+opt-level = 3
+debug = false
+debug-assertions = false
+overflow-checks = false
