@@ -24,8 +24,8 @@
 //! - [`crafting_menu`]: the crafting menu of the forge, grindstone,
 //!   workbench, alchemy lab and arcane enchanter.
 //! - [`layer`]: all three over a game frame, with input routing and timing.
-//! - [`heap`]: the allocation count behind the script budget of mods'
-//!   menus ([`ScriptBudget`]).
+//! - [`heap`]: the allocation count behind the menus' script budget
+//!   ([`ScriptBudget`]).
 
 pub mod assets;
 pub mod book_menu;

@@ -450,8 +450,9 @@ A key without a translation shows as the key, as in the original.
 lacks, and their scripts can run away. Better MessageBox Controls'
 message box, once used, starts a `setInterval` callback that allocated
 gigabytes within one frame (in the review of #113 it hit a 4 GB
-`ulimit -v` in under a second). Ruffle stops a script only by wall-clock
-time, and looks at the clock only every 2000 AVM1 actions (10 000 AVM2).
+`ulimit -v` in under a second). Ruffle by itself stops a script only by
+wall-clock time, and looks at the clock only every 2000 AVM1 actions
+(10 000 AVM2).
 Between two looks a loop can allocate without bound: a string doubled in
 a loop reaches a gigabyte in about 150 actions. And a clock limit also
 trips on a system hitch, swapping a menu that works.
@@ -459,21 +460,18 @@ trips on a system hitch, swapping a menu that works.
 **How a mod's menu is held.** Our Ruffle carries one patch,
 `Player::set_script_guard`: a check the player runs before every AVM1
 action and AVM2 instruction. When it says stop, the running script stops
-as at a timeout, and the player runs no more of the movie's AVM1. A mod's
-menu gets a check that enforces its `ScriptBudget` for each call into the
-player (an update, an invoke, a key). Scripts the game did not call run as
+as at a timeout, and the player runs no more of the movie's AVM1. Every
+menu, a mod's and the base game's, gets a check that enforces its
+[`ScriptBudget`](#script-limits) for each call into the player (an update,
+an invoke, a key). Scripts the game did not call run as
 calls of their own, with the budget whole: the callbacks of loads that
 finish between frames (`MovieClipLoader.onLoadInit`, `LoadVars.onData`,
 `XML.onLoad`) and `Stage.onResize` when the window is resized.
 
-| Limit | Mods' menus | Most the base game's menus take |
-|---|---|---|
-| Script actions in one call | 10 000 000 | 292 379 (container and barter, 400 items) |
-| Heap growth in one call | 256 MiB | 16.6 MiB (the same) |
-
 The base game's figures come from running every base game movie as if a
 mod's, used as the game uses it (`tests/it/modded_menus.rs`), and none of them
-is stopped. Each limit is at least ten times the largest figure. Per menu:
+is stopped. Per menu, at these sizes (the longest favourites list is under
+[Script limits](#script-limits)):
 
 | Menu | Actions | Heap |
 |---|---|---|
@@ -486,10 +484,6 @@ is stopped. Each limit is at least ten times the largest figure. Per menu:
 | `craftingmenu.swf` (each bench, 200 recipes) | 66 811 | 3.14 MiB |
 | `bookmenu.swf` | 5 582 | 0.56 MiB |
 
-- **Counted, not timed.** Actions are counted, so a hitch or a slow machine
-  does not stop a script; the budget is the same in every build. A mod's
-  scripts still have a wall-clock limit, at 5 s: it catches only native
-  code that runs no actions.
 - **The heap.** `sky_ui::CountingAlloc`, the viewer's global allocator,
   is the system allocator with a count per thread of bytes allocated less
   bytes freed. A menu's scripts run on the thread that calls into its
@@ -508,18 +502,17 @@ is stopped. Each limit is at least ten times the largest figure. Per menu:
   base game's`.
 - **At load** the same: a mod's menu that fails to load, or runs past its
   budget while loading, is not used.
-- The base game's menus run without the check, as before: a 50 ms
-  wall-clock limit (warned about once, nothing to fall back to). A mod's
-  menu whose base game's movie does not load either is warned about once
-  too, and left stopped.
+- A movie that is stopped with nothing to swap to (the base game's own,
+  or a mod's whose base game's movie does not load) is
+  [left](#a-menu-whose-script-was-stopped).
 
 Measured on the base game's message box with a runaway added before its
 own code (a click starts an interval that keeps 30 KB a step): the click
 is answered, the runaway is stopped at the cap about 100 ms later, and
 the base game's box shows the queued message and answers it. The heap
-peaked at 256 MiB, the cap, against gigabytes without the budget. Run
-as a mod's, the HUD's update costs about 520 µs a frame against 500 µs
-as the base game's (the check before every action).
+peaked at 256 MiB, the cap, against gigabytes without the budget. The
+check before every action cost the HUD's update about 20 µs a frame (520
+against 500, measured when only mods' menus had it).
 
 What the budget does not cover:
 
@@ -539,6 +532,43 @@ What the budget does not cover:
   pinned nightly (MIT OR Apache-2.0, as Ruffle), tagged
   `skyforge-script-guard-1`. It is small and could go
   upstream.
+
+### Script limits
+
+One call into a menu may spend:
+
+| Limit | Mods' menus | The base game's | Most the base game's menus take |
+|---|---|---|---|
+| Script actions | 10 000 000 | 50 000 000 | 4 940 767 (favourites, 1024 entries) |
+| Heap growth | 256 MiB | 1 GiB | 114 MiB (the same) |
+| Wall clock | 5 s | 5 s | under 1 s |
+
+- **Counted, not timed.** Actions and bytes are counted, so a slow or busy
+  machine does not stop a script, and the figures are the same in every
+  build. (A 50 ms wall-clock limit on the base game's movies used to stop
+  honest scripts, and a stopped movie stays broken.)
+- **The wall clock** is only for actions that are each slow (a native call
+  on a huge array). The check reads it every 1024 actions; code that runs no
+  actions is not stopped. Ruffle's own clock limit is off.
+- **A runaway** costs a hitch: an empty loop runs the base game's 50 000 000
+  actions in about 0.9 s here (dev profile), a mod's 10 000 000 in 0.3 s.
+- The base game's limits are about ten times the largest figure and a mod's
+  twice it: the favourites menu is by far the heaviest at its longest (the
+  item menus with 400 items take 292 379 actions and 16.6 MiB).
+
+### A menu whose script was stopped
+
+A movie that was stopped answers nothing, so its menu is not left up (it
+would keep the input, and most of them stop the world):
+
+- the menu is closed, and the game is told as if the player had left it
+  (a message box is answered with its last button, the one that declines in
+  the game's own questions; the queued messages still show);
+- the movie is loaded afresh, so the menu opens again. A movie that was
+  stopped while not up (the HUD, a movie stopped as it loaded) is loaded
+  afresh only once, so that one that always runs away does not cost a load
+  every frame;
+- the log says why.
 
 `UiAssets::is_modded` compares a menu with the base game's once per path
 and keeps the answer: the files are fixed for the session.
@@ -574,9 +604,8 @@ itself.
   `$DaedricFont`, which `book.swf` itself never does. So every alias a movie
   does not import is given to the player as a font under that name, which a
   text run falls back to (#150).
-- **Script limits.** The base game's scripts may run 50 ms at a time
-  before the player stops them, in the tests of the real menus too. A mod's scripts run under a budget instead
-  ([Modded menus](#modded-menus)).
+- **Script limits.** Every movie runs under a budget of actions and heap
+  ([Script limits](#script-limits)).
 - **Drawing.** Ruffle uses the same wgpu version as the renderer and shares
   its device. Each menu is drawn into its own texture and blended over the
   frame with premultiplied alpha.
@@ -606,11 +635,11 @@ script-guard commit, from a fork ([Modded menus](#modded-menus)).
 
 ## Tests
 
-One file at a time, or the whole binary with `--test-threads 4`: the real
-menus run at the 50 ms script limit, which a loaded machine can overrun.
+One file at a time or the whole binary. Two tests assert timings (a long
+book's layout, the frame time) and can fail on a very loaded machine.
 
 ```sh
-cargo test -p sky-ui --test it -- --ignored --nocapture --test-threads 4
+cargo test -p sky-ui --test it -- --ignored --nocapture
 cargo test -p sky-ui --test it real_data:: -- --ignored --nocapture
 cargo test -p sky-ui --test it books:: -- --ignored --nocapture
 cargo test -p sky-ui --test it crafting_menu:: -- --ignored --nocapture

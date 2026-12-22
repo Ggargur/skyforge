@@ -267,7 +267,7 @@ fn the_base_games_menus_run_as_mods_are_never_stopped_by_the_budget() {
 
     eprintln!("menu, most actions in one call, most heap growth in one call");
     for s in l.statuses() {
-        let p = s.peaks.unwrap_or_default();
+        let p = s.peaks;
         eprintln!(
             "{:<34} {:>9} {:>8.2} MiB",
             s.path,
@@ -278,40 +278,9 @@ fn the_base_games_menus_run_as_mods_are_never_stopped_by_the_budget() {
     for s in l.statuses() {
         assert_eq!(s.origin, MenuOrigin::Mod, "{s:?}");
         assert_eq!(s.stopped, None, "{s:?}");
-        let p = s.peaks.expect("a budget");
+        let p = s.peaks;
         // A wide margin under the budget.
         assert!(p.actions * 10 < ScriptBudget::MOD.actions, "{s:?}");
         assert!(p.heap * 10 < ScriptBudget::MOD.heap as i64, "{s:?}");
     }
-}
-
-/// What the budget costs: the HUD's frame time run as a mod's and as
-/// the base game's (printed; the check is loose for loaded machines).
-#[test]
-#[ignore = "needs SKYRIM_DATA"]
-fn the_budget_costs_little_per_frame() {
-    let time = |assets: Arc<UiAssets>| {
-        let mut l = UiLayer::new(assets, None, (1280, 720), UiOptions::default());
-        let mut state = HudState::default();
-        run(&mut l, 60, &state);
-        let t = Instant::now();
-        for i in 0..6000 {
-            state.heading = i as f32;
-            if i % 60 == 0 {
-                l.notify("Iron Sword added");
-            }
-            l.update(Duration::from_millis(16), &state);
-        }
-        (t.elapsed() / 6000, l.origins().0)
-    };
-    let vfs = interface();
-    let (base, o) = time(UiAssets::from_vfs(vfs));
-    assert_eq!(o, Some(MenuOrigin::Base));
-    let (modded, o) = time(every_menu_a_mods());
-    assert_eq!(o, Some(MenuOrigin::Mod));
-    eprintln!("ui update per frame: base game's {base:?}, as a mod's {modded:?}");
-    assert!(
-        modded < base * 3 + Duration::from_millis(1),
-        "{base:?} {modded:?}"
-    );
 }

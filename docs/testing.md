@@ -36,9 +36,7 @@ second time. Add it only for timings you want to quote, with
 `--test-threads 1`.
 
 Running the whole workspace's ignored tests at once uses a lot of memory. Run
-one crate at a time. The menus of `sky-ui` run at the game's 50 ms script
-limit, which a loaded machine can overrun: run that crate's whole binary with
-`--test-threads 4`.
+one crate at a time.
 
 ## Where tests go
 

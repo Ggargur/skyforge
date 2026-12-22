@@ -153,6 +153,15 @@ impl LockpickingMenu {
         );
     }
 
+    /// Takes the menu down without the movie (its scripts were stopped),
+    /// telling the game, as Tab does.
+    pub fn abandon(&mut self) {
+        if self.open {
+            self.close();
+            self.events.push(LockpickingEvent::Exit);
+        }
+    }
+
     /// Closes the menu.
     pub fn close(&mut self) {
         if self.open {
