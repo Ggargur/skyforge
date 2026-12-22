@@ -156,11 +156,17 @@ const BLOCKED: f32 = 0.25;
 /// stand before they are dragged along (game units).
 const SHAKE_SLACK: f32 = 5.0;
 
+/// The feet hang back only from a controller at their height (game units):
+/// further above or below, they go with it, or they would stand in the air
+/// (after a jump against a wall) or in the ground (on a slope or a step).
+const SHAKE_RISE: f32 = 1.0;
+
 /// The controller slides along one face at a time, so between two faces it
 /// can go from one into the other and back, step after step. A character
 /// blocked two steps running has its feet hang back: the controller goes on
 /// from `ghost`, against the world as it is at each step, and drags the feet
-/// only when it is more than [`SHAKE_SLACK`] from them. A shake that small
+/// only when it is more than [`SHAKE_SLACK`] from them (or at another
+/// height, see [`SHAKE_RISE`]). A shake that small
 /// is not seen, a slow way round is followed smoothly, and nothing is left
 /// to go stale: once the way is free for two steps (the obstacle left), the
 /// feet are with the controller again.
@@ -488,7 +494,7 @@ impl Player {
                 blocked && before && mv.grounded
             };
             let was = self.feet;
-            if slack {
+            if slack && (to.z - self.feet.z).abs() <= SHAKE_RISE {
                 let ahead = to - self.feet;
                 let far = ahead.length();
                 if far > SHAKE_SLACK {
@@ -817,6 +823,52 @@ mod tests {
                     path < 2.0 && fastest < 5.0,
                     "{left}/{right} {wish:?}: {path} units, {fastest} units/s"
                 );
+            }
+        }
+    }
+
+    #[test]
+    fn a_jump_against_a_wall_lands_on_the_floor_with_the_key_held() {
+        let mut w = empty_world();
+        floor(&mut w, 0.0);
+        face(&mut w, Vec2::new(0.0, 60.0), Vec2::new(0.0, -1.0), 90.0);
+        let mut w = settled(w);
+        for gait in [Gait::Walk, Gait::Run] {
+            for fps in [30.0, 60.0, 144.0] {
+                for wish in [Vec2::Y, Vec2::new(0.1, 1.0), Vec2::new(-0.2, 1.0)] {
+                    let dt = 1.0 / fps;
+                    let steps = |seconds: f32| (seconds * fps) as usize;
+                    let mut p = Player::new(PlayerConfig::default(), Vec3::new(0.0, 0.0, 1.0));
+                    let input = MoveInput {
+                        wish: wish.normalize(),
+                        gait,
+                        ..Default::default()
+                    };
+                    for _ in 0..steps(2.0) {
+                        p.step(&mut w, &input, dt);
+                    }
+                    p.step(
+                        &mut w,
+                        &MoveInput {
+                            jump: true,
+                            ..input
+                        },
+                        dt,
+                    );
+                    for _ in 0..steps(2.0) {
+                        p.step(&mut w, &input, dt);
+                    }
+                    let held = p.feet().z;
+                    assert!(p.grounded(), "{gait:?} {fps} {wish:?}");
+                    for _ in 0..steps(0.5) {
+                        p.step(&mut w, &MoveInput::default(), dt);
+                    }
+                    let rest = p.feet().z;
+                    assert!(
+                        (held - rest).abs() <= SHAKE_RISE && held < 2.0,
+                        "{gait:?} {fps} {wish:?}: stood at {held}, rests at {rest}"
+                    );
+                }
             }
         }
     }
