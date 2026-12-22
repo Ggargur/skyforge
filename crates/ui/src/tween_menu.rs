@@ -27,6 +27,14 @@
 //! pointer, so the clicks need the bridge's (`mouse_extensions`; a test
 //! on the game's movie clicks all four). Escape is Tab's key here as in
 //! the game.
+//!
+//! # Sources
+//!
+//! `interface/tweenmenu.swf` of the game's data: its compiled
+//! ActionScript, read for the names, for what they do and for what one
+//! opening leaves behind, and the running movie. It was compared with
+//! this module (docs/clean-room.md, "The interface movies"); nothing of
+//! the movie's code is here.
 
 use crate::menu::{Menu, UiKey, UiMouse, Value};
 

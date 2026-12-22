@@ -28,9 +28,9 @@
 //! Which movies ask it, and when, was seen in the running movies and in
 //! the compiled ActionScript of the game's `interface/tweenmenu.swf`
 //! and item menus (`inventorymenu.swf`, `containermenu.swf`,
-//! `magicmenu.swf`, `craftingmenu.swf`) (docs/clean-room.md, "The
-//! interface movies"). The function itself is in none of them: it is
-//! Scaleform's, written here from its reference.
+//! `bartermenu.swf`, `magicmenu.swf`, `craftingmenu.swf`)
+//! (docs/clean-room.md, "The interface movies"). The function itself is
+//! in none of them: it is Scaleform's, written here from its reference.
 
 use crate::bridge::{Asm, GET_MEMBER, SET_MEMBER};
 

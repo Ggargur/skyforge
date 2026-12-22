@@ -547,9 +547,8 @@ answers and calls in our player. "ActionScript" is its compiled code, read
 under the [clean-room policy](clean-room.md#the-interface-movies). When the
 menus were checked against the policy
 ([#342](https://github.com/Ggargur/skyforge/issues/342)), every movie below
-was read that way and compared with our code, except `quest_journal.swf` and
-`tweenmenu.swf`, which already had been. No logic of a movie was found copied
-into ours.
+was read that way and compared with our code, except `quest_journal.swf`,
+which already had been. No logic of a movie was found copied into ours.
 
 | Movie | The module was written from |
 |---|---|
@@ -560,7 +559,8 @@ into ours.
 | `magicmenu.swf` | SkyUI, SKSE docs, running |
 | `favoritesmenu.swf`, `sleepwaitmenu.swf` | running |
 | `lockpickingmenu.swf`, `levelupmenu.swf`, `trainingmenu.swf`, `statsmenu.swf` | the data file and running; whether their code was read then is not recorded |
-| `craftingmenu.swf`, `book.swf`, `bookmenu.swf` | running, ActionScript |
+| `craftingmenu.swf` | running, ActionScript |
+| `book.swf`, `bookmenu.swf` | running, the movies' code (how it was read then is not recorded) |
 | `quest_journal.swf` | ActionScript, SkyUI, running ([Journal](#journal)) |
 | `tweenmenu.swf` | ActionScript, running (`sky_ui::tween_menu`) |
 
