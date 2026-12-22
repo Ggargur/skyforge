@@ -1,7 +1,7 @@
 //! A dense pile of clutter, for step times (ignored; run in release):
 //!
 //! ```sh
-//! cargo test -p sky-physics --release stress -- --ignored --nocapture
+//! cargo test -p sky-physics stress -- --ignored --nocapture
 //! ```
 
 use std::sync::Arc;

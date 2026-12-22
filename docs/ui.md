@@ -425,11 +425,11 @@ script-guard commit, from a fork ([Modded menus](#modded-menus)).
 ## Tests
 
 ```sh
-cargo test -p sky-ui --release --test real_data -- --ignored --nocapture
-cargo test -p sky-ui --release --test books -- --ignored --nocapture
-cargo test -p sky-ui --release --test crafting_menu -- --ignored --nocapture
-cargo test -p sky-ui --release --test modded_menus -- --ignored --nocapture
-cargo test -p sky-ui --release --lib real_data -- --ignored --nocapture
+cargo test -p sky-ui --test it real_data:: -- --ignored --nocapture
+cargo test -p sky-ui --test it books:: -- --ignored --nocapture
+cargo test -p sky-ui --test it crafting_menu:: -- --ignored --nocapture
+cargo test -p sky-ui --test it modded_menus:: -- --ignored --nocapture
+cargo test -p sky-ui --lib real_data -- --ignored --nocapture
 ```
 
 The runaway scripts the budget is tested against (`src/runaway.rs`: an

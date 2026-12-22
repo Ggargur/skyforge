@@ -193,7 +193,7 @@ a new saved feature is:
    `read(&mut Reader, &mut SaveGame) -> Result<()>` (drop entries whose form is
    gone, then `check()` the snapshot and map its error to `Error::Corrupt`),
    and one entry at the end of `OPTIONAL`.
-4. **In `crates/save/tests/sections_table.rs`,** something in the section in
+4. **In `crates/save/tests/it/sections_table.rs`,** something in the section in
    `full_save()`, and the new golden numbers for that save. The tests there run
    every table entry through round-trips, truncation, mutation and the
    newer-version refusal.
@@ -273,7 +273,7 @@ uses that: new game, run 10 game minutes, save, load into a fresh runtime,
 then run both on and compare them every 600 frames.
 
 ```sh
-cargo test -p sky-save --release --test real_data -- --ignored --nocapture
+cargo test -p sky-save --test it real_data:: -- --ignored --nocapture
 ```
 
 The audit of what a save keeps (`sky-game`'s `saves_real`) plays a session
@@ -288,7 +288,7 @@ its procedure, every moved body comes back fixed and every corpse falls
 again.
 
 ```sh
-cargo test -p sky-game --release --test saves_real -- --ignored --nocapture --test-threads 1
+cargo test -p sky-game --test it saves_real:: -- --ignored --nocapture --test-threads 1
 ```
 
 `viewer_saves_real` runs the viewer through the Mare's door (autosave),
@@ -297,7 +297,7 @@ window; run it in a memory scope:
 
 ```sh
 systemd-run --user --scope -p MemoryMax=6G \
-    cargo test -p sky-game --release --test viewer_saves_real -- --ignored --nocapture
+    cargo test -p sky-game --test it viewer_saves_real:: -- --ignored --nocapture
 ```
 
 A save written by main at 958d63f (`sky-save/tests/fixtures`) must keep

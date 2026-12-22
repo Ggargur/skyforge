@@ -610,9 +610,9 @@ its arrows 0.002 ms. Game settings are read once, never in a frame.
 ## Tests
 
 ```sh
-cargo test -p sky-game --test combat
-cargo test -p sky-game --test player_turn
-cargo test -p sky-game --release --test combat_real -- --ignored --nocapture
+cargo test -p sky-game --test it combat::
+cargo test -p sky-game --test it player_turn::
+cargo test -p sky-game --test it combat_real:: -- --ignored --nocapture
 ```
 
 The first two run fights and the player's turn in a synthetic world. The

@@ -1,0 +1,16 @@
+//! Every integration test of `sky-ui`, in one binary: each binary links the
+//! whole engine again. A new test file goes in this directory with a `mod`
+//! line here. One file's tests: `cargo test -p sky-ui --test it <file>::`.
+
+mod books;
+mod crafting_menu;
+mod item_menus;
+mod lockpicking;
+mod modded_menus;
+mod progression_menus;
+mod real_data;
+mod training_menu;
+
+/// The heap cap of mods' menus counts allocations as the game does.
+#[global_allocator]
+static HEAP: sky_ui::CountingAlloc = sky_ui::CountingAlloc;

@@ -440,11 +440,11 @@ skipped).
 ## Tests
 
 ```sh
-cargo test -p sky-runtime --test items
+cargo test -p sky-runtime --test it items::
 cargo test -p sky-world items
-SKYRIM_DATA="<Skyrim>/Data" cargo test -p sky-runtime --release --test items_real -- --ignored --nocapture
-SKYRIM_DATA="<Skyrim>/Data" cargo test -p sky-ui --release --test item_menus -- --ignored --nocapture
-SKYRIM_DATA="<Skyrim>/Data" cargo test -p sky-game --release --test books_real -- --ignored --nocapture
+SKYRIM_DATA="<Skyrim>/Data" cargo test -p sky-runtime --test it items_real:: -- --ignored --nocapture
+SKYRIM_DATA="<Skyrim>/Data" cargo test -p sky-ui --test it item_menus:: -- --ignored --nocapture
+SKYRIM_DATA="<Skyrim>/Data" cargo test -p sky-game --test it books_real:: -- --ignored --nocapture
 ```
 
 The real-data tests roll the Embershard Mine boss chest (the same in one game,

@@ -1,5 +1,5 @@
 //! Needs real game data:
-//! `SKYRIM_DATA=... cargo test -p sky-dds --features decode --release -- --ignored --nocapture`
+//! `SKYRIM_DATA=... cargo test -p sky-dds --features decode -- --ignored --nocapture`
 
 use std::collections::BTreeMap;
 use std::path::PathBuf;

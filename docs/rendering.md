@@ -94,14 +94,14 @@ interior or city cell handed its primitives to the scene, which counted each
 one as a failed model: that was the `+N failed` in the viewer's title around
 Whiterun (Breezehome alone has 25 distinct ones).
 
-`--test models_real` (`sky-game`) loads every model the viewer can ask for
+`--test it models_real::` (`sky-game`) loads every model the viewer can ask for
 around Whiterun through the scene's own loader (`sky_render::ModelLoader`):
 the Tamriel cells around the city, every WhiterunWorld cell, the Bannered
 Mare and the 32 interiors their load doors lead to. That is 2582 model keys;
 2489 of them go to the scene once the primitives are dropped. None fails,
 and nothing is on its allow-list of models that vanilla lacks.
 
-`--test textures_real` (`sky-game`) does the same for textures: those of
+`--test it textures_real::` (`sky-game`) does the same for textures: those of
 the same models, the texture sets actor parts and the bases' alternate
 textures (`MODS`) swap in, the landscape's (`LTEX` → `TXST`), and the sky's
 (the climates' dome, sun and glare, and every cloud layer and precipitation
@@ -187,7 +187,7 @@ without their alternate textures their `RockSkirt`, a decal with vertex
 alpha that fades into the lake and sea floor, drew the snow rocks. With
 `LandscapeRocks01` they blend into the floor like the rocks beside them.
 
-`--test alternate_textures_real` (`sky-game`) reads the alternate textures
+`--test it alternate_textures_real::` (`sky-game`) reads the alternate textures
 of every base of the five masters: 2138 bases, 2758 entries (1779 of
 them on `STAT`s). Every `TXST` resolves and its textures exist; every entry
 names a shape of its model, or a node (the 11 wayshrine portals), except
@@ -396,7 +396,7 @@ texture (the `bReflect*` ini settings pick what it holds); screen-space
 reflections cannot show what is off screen or hidden, so banks close to
 the camera reflect the sky instead.
 
-Screenshots before and after (`--test water renders_water_and_terrain_views`,
+Screenshots before and after (`--test it renders_water_and_terrain_views`,
 `WEATHERS=SkyrimClear,SkyrimOvercastRain,SkyrimFog`, `HOUR=21` for night),
 checked by eye: the Riverwood bridge's arches now show in the river under
 them and the stones of the bed waver through the surface; the White River
@@ -407,7 +407,7 @@ the original, as remembered rather than compared: its reflections are
 crisper and reach objects off screen, its rivers are bluer by day, and sun
 sparkle and foam are missing (#204).
 
-Screenshots of the under-water view (`--test water
+Screenshots of the under-water view (`--test it
 renders_riverwood_river_from_under_water`, checked by eye): from just under
 Riverwood's river the surface was invisible (the bridge and the sky shown
 as from above); now the view is fogged to the dark teal of the deep colour,
@@ -752,14 +752,14 @@ actor's bones (#208).
 All need `SKYRIM_DATA` and a GPU. See [Testing](testing.md).
 
 ```sh
-cargo test -p sky-render --release --test headless -- --ignored
-cargo test -p sky-game --release --test cells -- --ignored --nocapture
-cargo test -p sky-game --release --test exteriors renders_whiterun_sky -- --ignored --nocapture
-cargo test -p sky-game --release --test lod_real -- --ignored --nocapture
-cargo test -p sky-game --release --test placement_real -- --ignored --nocapture
-cargo test -p sky-game --release --test models_real -- --ignored --nocapture
-cargo test -p sky-game --release --test textures_real -- --ignored --nocapture
-cargo test -p sky-game --release --test alternate_textures_real -- --ignored --nocapture
-cargo test -p sky-game --release --test materials_real -- --ignored --nocapture
-cargo test -p sky-render --release --test materials_gpu -- --ignored --nocapture
+cargo test -p sky-render --test it headless:: -- --ignored
+cargo test -p sky-game --test it cells:: -- --ignored --nocapture
+cargo test -p sky-game --test it renders_whiterun_sky -- --ignored --nocapture
+cargo test -p sky-game --test it lod_real:: -- --ignored --nocapture
+cargo test -p sky-game --test it placement_real:: -- --ignored --nocapture
+cargo test -p sky-game --test it models_real:: -- --ignored --nocapture
+cargo test -p sky-game --test it textures_real:: -- --ignored --nocapture
+cargo test -p sky-game --test it alternate_textures_real:: -- --ignored --nocapture
+cargo test -p sky-game --test it materials_real:: -- --ignored --nocapture
+cargo test -p sky-render --test it materials_gpu:: -- --ignored --nocapture
 ```
