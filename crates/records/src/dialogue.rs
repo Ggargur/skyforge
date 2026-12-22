@@ -60,6 +60,22 @@ pub const SUBTYPE_BLOCK: [u8; 4] = *b"BLOC";
 pub const SUBTYPE_POWER_ATTACK: [u8; 4] = *b"POAT";
 pub const SUBTYPE_BLEEDOUT: [u8; 4] = *b"BLED";
 pub const SUBTYPE_DEATH: [u8; 4] = *b"DETH";
+/// The actor bashes (`BASH`) or runs from the fight (`FLEE`).
+pub const SUBTYPE_BASH: [u8; 4] = *b"BASH";
+pub const SUBTYPE_FLEE: [u8; 4] = *b"FLEE";
+/// Detection (category 5): what an actor says as it notices the player
+/// or loses it. From normal to alert (`NOTA`), alert idle (`ALIL`), alert
+/// to combat (`ALTC`), alert to normal (`ALTN`), combat to lost (`COLO`),
+/// lost idle (`LOIL`), lost to combat (`LOTC`) and lost to normal
+/// (`LOTN`).
+pub const SUBTYPE_NORMAL_TO_ALERT: [u8; 4] = *b"NOTA";
+pub const SUBTYPE_ALERT_IDLE: [u8; 4] = *b"ALIL";
+pub const SUBTYPE_ALERT_TO_COMBAT: [u8; 4] = *b"ALTC";
+pub const SUBTYPE_ALERT_TO_NORMAL: [u8; 4] = *b"ALTN";
+pub const SUBTYPE_COMBAT_TO_LOST: [u8; 4] = *b"COLO";
+pub const SUBTYPE_LOST_IDLE: [u8; 4] = *b"LOIL";
+pub const SUBTYPE_LOST_TO_COMBAT: [u8; 4] = *b"LOTC";
+pub const SUBTYPE_LOST_TO_NORMAL: [u8; 4] = *b"LOTN";
 /// What a witness says of a crime of the player: it saw it steal
 /// (`STEA`), assault (`ASSA`), murder (`MURD`), trespass (`TRES`) or be
 /// caught pickpocketing (`PICC`).
@@ -68,6 +84,16 @@ pub const SUBTYPE_ASSAULT: [u8; 4] = *b"ASSA";
 pub const SUBTYPE_MURDER: [u8; 4] = *b"MURD";
 pub const SUBTYPE_TRESPASS: [u8; 4] = *b"TRES";
 pub const SUBTYPE_PICKPOCKET: [u8; 4] = *b"PICC";
+/// The "NC" variants of the crime lines, for what would be a crime and
+/// costs the player no bounty: assault (`ASNC`), murder (`MUNC`), stealing
+/// from (`STFN`), trespassing against (`TRAN`) and pickpocketing
+/// (`PICN`). What "NC" stands for is not documented (`TODO(unverified)`
+/// in `sky_runtime::barks`).
+pub const SUBTYPE_ASSAULT_NC: [u8; 4] = *b"ASNC";
+pub const SUBTYPE_MURDER_NC: [u8; 4] = *b"MUNC";
+pub const SUBTYPE_STEAL_NC: [u8; 4] = *b"STFN";
+pub const SUBTYPE_TRESPASS_NC: [u8; 4] = *b"TRAN";
+pub const SUBTYPE_PICKPOCKET_NC: [u8; 4] = *b"PICN";
 /// Shared infos: responses other topics reuse through `INFO` `DNAM`.
 pub const SUBTYPE_SHARED_INFO: [u8; 4] = *b"IDAT";
 

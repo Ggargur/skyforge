@@ -1066,12 +1066,48 @@ impl AiDriver {
 
     /// Plays the player through `graph` (its third-person body), or not.
     pub fn set_player_graph(&mut self, graph: Option<PlayerGraph>) {
+        if let (Some(g), Some(heights)) = (&graph, &self.pelvis) {
+            heights.warm(g.project());
+        }
         self.player = graph;
     }
 
     /// The player's graph, when it has one.
     pub fn player_graph(&self) -> Option<&PlayerGraph> {
         self.player.as_ref()
+    }
+
+    pub fn player_graph_mut(&mut self) -> Option<&mut PlayerGraph> {
+        self.player.as_mut()
+    }
+
+    /// The player was moved off its furniture: its graphs stand
+    /// ([`PlayerGraph::leave_furniture`]).
+    pub fn player_leave_furniture(&mut self) {
+        for g in self.player_graphs() {
+            g.leave_furniture();
+        }
+    }
+
+    /// The player seated on `seat`: once a clip holds it there, the
+    /// marker's root goes where that clip puts the body on the seat, as
+    /// for the actors ([`crate::pelvis`]); the marker then, `scale` the
+    /// player's body's.
+    pub fn player_hold_height(
+        &mut self,
+        seat: sky_ai::furniture::Seat,
+        scale: f32,
+    ) -> Option<sky_ai::furniture::Marker> {
+        let kind = self.ai.furniture.marker(seat)?.kind;
+        let g = self.player.as_mut()?;
+        let heights = self.pelvis.as_ref()?;
+        let clip = g.new_hold_clip()?;
+        let pelvis = heights.height(g.project(), clip)?;
+        let scale = if scale > 0.0 { scale } else { 1.0 };
+        self.ai
+            .furniture
+            .hold_height(seat, kind.held_height(pelvis) * scale);
+        self.ai.furniture.marker(seat).copied()
     }
 
     /// Plays the first person view model through `graph`, or not.
@@ -1136,6 +1172,7 @@ impl AiDriver {
         if !self.ai.furniture.reserve(seat.seat, player) {
             return None;
         }
+        self.combat.player_end_swing();
         if let (Some(tree), Some(g)) = (self.idles.as_deref(), self.player.as_mut()) {
             let behavior = project_behavior(g.project());
             let events = tree
@@ -1595,9 +1632,13 @@ impl AiDriver {
                 &self.scales,
                 rt,
                 f.player,
+                self.player.as_ref(),
                 collision.as_deref(),
                 f.dt,
             );
+            if self.combat.take_player_chain() {
+                self.tell_player_swing(rt);
+            }
             self.send_pending(rt.player());
         }
         (events, stats)
@@ -1950,6 +1991,47 @@ impl AiDriver {
             .player_bash(&self.ai, &self.scales, rt, feet, yaw);
         self.send_pending(rt.player());
         blow
+    }
+
+    /// The player pressed an attack key with the hands of `swing` (see
+    /// [`crate::combat::Combat::player_press`]): a swing that starts is
+    /// told to its graphs; its hit comes with a later [`AiDriver::tick`].
+    pub fn player_press(
+        &mut self,
+        rt: &mut Runtime,
+        at: (Vec3, f32),
+        swing: crate::combat::Swing,
+        power: bool,
+    ) -> crate::combat::swing::Press {
+        let press = self
+            .combat
+            .player_press(&self.ai, &self.scales, rt, at, swing, power);
+        // A combo's press inside its window also ends the swing before.
+        if press == crate::combat::swing::Press::Started {
+            self.tell_player_swing(rt);
+        }
+        self.send_pending(rt.player());
+        press
+    }
+
+    /// Tells the player's graphs of the swing that started.
+    fn tell_player_swing(&mut self, rt: &Runtime) {
+        let Some(s) = self.combat.player_swinging() else {
+            return;
+        };
+        let act = if s.bash {
+            PlayerAct::Bash
+        } else {
+            PlayerAct::Attack {
+                swing: s.swing,
+                power: s.power,
+            }
+        };
+        let speeds = self.combat.swing_speeds(rt, rt.player());
+        for g in self.player_graphs() {
+            g.set_weapon_speeds(speeds);
+            g.act(act);
+        }
     }
 
     /// The player swings at whoever stands in front of it (see

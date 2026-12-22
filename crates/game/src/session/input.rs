@@ -437,8 +437,10 @@ impl<A: AudioOut> Session<A> {
         if self.walk_toggle != self.binds.holds(Event::Run) && !self.input.fast {
             input.gait = sky_physics::Gait::Walk;
         }
+        // On furniture the jump key only gets up.
         if jump
             && self.rig.player().grounded()
+            && !self.furniture.busy()
             && let Some(ai) = self.ai.as_mut()
         {
             ai.driver.player_act(crate::player_graph::PlayerAct::Jump);

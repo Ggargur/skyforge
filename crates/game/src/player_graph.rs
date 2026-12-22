@@ -43,9 +43,9 @@
 //!
 //! Unverified: the cast release event (the graph raises
 //! `MRh_SpellFire_Event` itself); sending `WeapEquip` again when the hands
-//! change while drawn; `JumpFall` for a fall without a jump; landing
-//! after [`AIRBORNE_LAND`] in the air only (a step down stays on the
-//! ground).
+//! change while drawn; `JumpFall` for a fall without a jump, after
+//! [`AIRBORNE_LAND`] in the air (a step down stays on the ground); telling
+//! the stance again for [`LAND_SETTLE`] after a landing.
 
 use std::sync::Arc;
 
@@ -60,9 +60,31 @@ use crate::root_motion::Offset;
 /// The graph's hand type of a spell, and of a shield in the left hand.
 pub const HAND_MAGIC: u8 = 9;
 pub const HAND_SHIELD: u8 = 10;
-/// Seconds in the air before landing counts (a step down a stair is not
-/// a jump).
+/// Seconds in the air before a fall without a jump counts (a step down a
+/// stair is not a fall).
 pub const AIRBORNE_LAND: f32 = 0.25;
+/// Seconds after a landing that the graph is told the stance again (see
+/// [`PlayerGraph::update`]). TODO(unverified): the engine's own handling
+/// of a landing is not known.
+pub const LAND_SETTLE: f32 = 0.3;
+
+/// A jump from the key until its landing.
+#[derive(Debug, Clone, Copy, Default)]
+struct Jumping {
+    /// Seen off the ground.
+    left: bool,
+    /// Seconds on the ground without having left it.
+    waited: f32,
+}
+
+/// What a landing still owes the graph.
+#[derive(Debug, Clone, Copy)]
+struct Landing {
+    /// The land event, until a state takes it.
+    unsent: Option<&'static str>,
+    /// Seconds since the landing.
+    elapsed: f32,
+}
 
 /// The weapons out: the graph's hand types.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -127,7 +149,8 @@ pub struct Stance {
     /// Where it moves (or last moved) relative to its facing, a fraction
     /// of a turn clockwise (0 forward, 0.25 right).
     pub direction: f32,
-    /// In the air for longer than [`AIRBORNE_LAND`].
+    /// Off the ground: after a jump at once, falling after
+    /// [`AIRBORNE_LAND`].
     pub airborne: bool,
     /// The jump key started this time in the air.
     pub jumped: bool,
@@ -166,13 +189,17 @@ pub fn changes(was: &Stance, now: &Stance) -> Vec<Cmd> {
         out.push(Cmd::Event("JumpFall"));
     }
     if was.airborne && !now.airborne {
-        out.push(Cmd::Event(if now.moving {
-            "JumpLandDirectional"
-        } else {
-            "JumpLand"
-        }));
+        out.push(Cmd::Event(land_event(now)));
     }
     out
+}
+
+fn land_event(now: &Stance) -> &'static str {
+    if now.moving {
+        "JumpLandDirectional"
+    } else {
+        "JumpLand"
+    }
 }
 
 fn equip(h: Hands) -> [Cmd; 4] {
@@ -181,6 +208,24 @@ fn equip(h: Hands) -> [Cmd; 4] {
         Cmd::Var("iLeftHandType", f32::from(h.left)),
         Cmd::Var("bEquipOK", 1.0),
         Cmd::Event("WeapEquip"),
+    ]
+}
+
+/// What the graph's land states go back by: their conditions read
+/// `bAttached` (the weapon in the hand, which the engine sets) and
+/// `currentDefaultState` (10 with a weapon readied, 11 with magic), as the
+/// actors' draw sets them ([`crate::combat`]).
+fn drawn_state(drawn: Option<Hands>) -> [Cmd; 2] {
+    let state = drawn.map_or(0.0, |h| {
+        if h.right == HAND_MAGIC || h.left == HAND_MAGIC {
+            11.0
+        } else {
+            10.0
+        }
+    });
+    [
+        Cmd::Var("bAttached", f32::from(u8::from(drawn.is_some()))),
+        Cmd::Var("currentDefaultState", state),
     ]
 }
 
@@ -221,8 +266,14 @@ pub fn act_commands(act: PlayerAct, stance: &Stance) -> Vec<Cmd> {
 /// The event of an attack from `stance`: a power attack while moving goes
 /// the way the player moves (forward, back, left or right; sprinting,
 /// the sprint's power attack), one standing is in place, as is the dual
-/// power attack.
+/// power attack. The fists' graph states hear none of those: their power
+/// attack is the right hand's forward one (TODO(unverified): which of the
+/// race's unarmed power attacks the engine picks).
 pub fn attack_event(swing: Swing, power: bool, stance: &Stance) -> &'static str {
+    let fists = stance.drawn.is_some_and(|h| h.right == 0 && h.left == 0);
+    if power && fists && swing == Swing::Right {
+        return "attackPowerStartForwardH2HRightHand";
+    }
     if !power || swing == Swing::Dual || !stance.moving {
         return swing.event(power);
     }
@@ -254,20 +305,29 @@ pub struct PlayerGraph {
     stance: Stance,
     /// Seconds off the ground.
     air: f32,
-    jump_pending: bool,
+    jump: Option<Jumping>,
+    landing: Option<Landing>,
     last_feet: Option<Vec3>,
+    /// The attack or bash event sent since the last update.
+    attack: Option<&'static str>,
+    /// The last update did not take it.
+    refused: bool,
 }
 
 impl PlayerGraph {
     pub fn new(project: Arc<Project>) -> PlayerGraph {
         let mut animator = Animator::new(project, 0.0);
         animator.set_variable("bSprintOK", 1.0);
+        animator.insist_on_enter();
         PlayerGraph {
             animator,
             stance: Stance::default(),
             air: 0.0,
-            jump_pending: false,
+            jump: None,
+            landing: None,
             last_feet: None,
+            attack: None,
+            refused: false,
         }
     }
 
@@ -286,9 +346,15 @@ impl PlayerGraph {
     /// What the player did, sent with the next update.
     pub fn act(&mut self, act: PlayerAct) {
         if act == PlayerAct::Jump {
-            self.jump_pending = true;
+            self.jump = Some(Jumping::default());
+            self.landing = None;
         }
         for c in act_commands(act, &self.stance) {
+            if matches!(act, PlayerAct::Attack { .. } | PlayerAct::Bash)
+                && let Cmd::Event(e) = c
+            {
+                self.attack = Some(e);
+            }
             self.apply(c);
         }
     }
@@ -303,21 +369,36 @@ impl PlayerGraph {
     }
 
     /// Advances the graph `dt` seconds for the player as in `f`.
+    ///
+    /// A jump is airborne from the first frame off the ground, however
+    /// short, so that its landing is always told. The graph's land states
+    /// end in the standing ones, which hear nothing of a player that kept
+    /// moving (or sneaking) through the jump: for [`LAND_SETTLE`] seconds
+    /// after a landing the stance is told again.
     pub fn update(&mut self, f: &PlayerFrame, dt: f32) {
         if f.grounded {
             self.air = 0.0;
         } else {
             self.air += dt;
         }
-        let airborne = self.air > AIRBORNE_LAND;
-        let jumped = if airborne {
-            self.stance.jumped || std::mem::take(&mut self.jump_pending)
-        } else {
-            if f.grounded {
-                self.jump_pending = false;
+        // A jump the player never left the ground with (a low ceiling):
+        // the graph is in its jump state all the same.
+        let mut never_left = false;
+        if let Some(j) = &mut self.jump {
+            if !f.grounded {
+                j.left = true;
+            } else if j.left {
+                self.jump = None;
+            } else {
+                j.waited += dt;
+                if j.waited > AIRBORNE_LAND {
+                    never_left = true;
+                    self.jump = None;
+                }
             }
-            false
-        };
+        }
+        let jumped = self.jump.is_some_and(|j| j.left);
+        let airborne = jumped || self.air > AIRBORNE_LAND;
         let moved = self
             .last_feet
             .replace(f.feet)
@@ -338,11 +419,128 @@ impl PlayerGraph {
             sneaking: f.sneaking,
             drawn: f.drawn,
         };
+        let landed = never_left || (self.stance.airborne && !now.airborne);
+        if never_left && !self.stance.airborne {
+            self.apply(Cmd::Event(land_event(&now)));
+        }
+        // Off the ground (the landing is picked by these, this update).
+        if self.stance.airborne || now.airborne || never_left {
+            for c in drawn_state(now.drawn) {
+                self.apply(c);
+            }
+        }
         for c in changes(&self.stance, &now) {
             self.apply(c);
         }
         self.stance = now;
+        if landed {
+            self.landing = Some(Landing {
+                unsent: Some(land_event(&now)),
+                elapsed: 0.0,
+            });
+        } else if now.airborne || f.pose.is_some() {
+            self.landing = None;
+        }
+        self.settle_landing(&now, landed, dt);
+        // Sitting down, until the graph gets onto the furniture: a state
+        // that was drawing, or sneaking, did not hear these the first time.
+        if f.pose.is_some() && self.animator.entering() {
+            if f.drawn.is_none() {
+                self.apply(Cmd::Event("Unequip"));
+            }
+            if !f.sneaking {
+                self.apply(Cmd::Event("SneakStop"));
+            }
+            self.apply(Cmd::Event("SprintStop"));
+        }
         self.animator.update(f.feet, f.yaw, f.speed, f.pose, dt);
+        self.refused = self.attack.take().is_some_and(|e| !self.animator.took(e));
+        if let Some(l) = &mut self.landing
+            && l.unsent.is_some_and(|e| self.animator.took(e))
+        {
+            l.unsent = None;
+        }
+    }
+
+    /// Tells the graph the stance again after a landing
+    /// ([`PlayerGraph::update`]); `first`: the landing's own frame, whose
+    /// events [`changes`] already sent.
+    fn settle_landing(&mut self, now: &Stance, first: bool, dt: f32) {
+        let Some(mut l) = self.landing else {
+            return;
+        };
+        if !first {
+            l.elapsed += dt;
+            if let Some(e) = l.unsent {
+                self.apply(Cmd::Event(e));
+            }
+            if now.sneaking {
+                self.apply(Cmd::Event("SneakStart"));
+            }
+            if now.sprinting && now.moving && !now.sneaking {
+                self.apply(Cmd::Event("SprintStart"));
+            }
+            if now.moving {
+                self.animator.resume_moving();
+            }
+        }
+        self.landing = (l.elapsed < LAND_SETTLE).then_some(l);
+    }
+
+    /// Whether a state took the event `name` in the last update.
+    pub fn took(&self, name: &str) -> bool {
+        self.animator.took(name)
+    }
+
+    /// Whether the graph did not take the attack or bash it was told
+    /// before its last update.
+    pub fn attack_refused(&self) -> bool {
+        self.refused
+    }
+
+    /// The speeds the attack clips play at ([`Combat::swing_speeds`]).
+    ///
+    /// [`Combat::swing_speeds`]: crate::combat::Combat::swing_speeds
+    pub fn set_weapon_speeds(&mut self, [right, left]: [f32; 2]) {
+        self.animator.set_variable("weaponSpeedMult", right);
+        self.animator.set_variable("leftWeaponSpeedMult", left);
+    }
+
+    /// Where the body is drawn while the root motion of a furniture clip
+    /// places it ([`Animator::placement`]).
+    pub fn placement(&self) -> Option<(Vec3, f32)> {
+        self.animator.placement()
+    }
+
+    /// Where the exit clip left the player, once up
+    /// ([`Animator::take_landing`]).
+    pub fn take_landing(&mut self) -> Option<(Vec3, f32)> {
+        self.animator.take_landing()
+    }
+
+    /// The clip that now holds the player on its seat or bed
+    /// ([`Animator::new_hold_clip`]).
+    pub fn new_hold_clip(&mut self) -> Option<u32> {
+        self.animator.new_hold_clip()
+    }
+
+    /// The player was moved off its furniture (a load, a door): a graph
+    /// on it, or getting up, starts over standing, rather than play the
+    /// exit where the player now is. What the player holds and does is
+    /// told again by the next update.
+    pub fn leave_furniture(&mut self) {
+        if !self.animator.posed() && !self.animator.busy() {
+            return;
+        }
+        let first_person = self.animator.variable("i1stPerson") == Some(1.0);
+        let weight = self.animator.body_weight();
+        let project = Arc::clone(self.animator.project());
+        *self = if first_person {
+            PlayerGraph::first_person(project)
+        } else {
+            PlayerGraph::new(project)
+        };
+        self.animator.set_body_weight(weight);
     }
 
     /// The enter and exit events of the next furniture pose
@@ -488,6 +686,23 @@ mod tests {
         };
         assert_eq!(changes(&drawn, &shield)[1], Cmd::Var("iLeftHandType", 10.0));
         assert_eq!(changes(&drawn, &sheathed), [Cmd::Event("Unequip")]);
+        let spell = Some(Hands {
+            right: HAND_MAGIC,
+            left: 0,
+        });
+        for (hands, attached, state) in [
+            (None, 0.0, 0.0),
+            (drawn.drawn, 1.0, 10.0),
+            (spell, 1.0, 11.0),
+        ] {
+            assert_eq!(
+                drawn_state(hands),
+                [
+                    Cmd::Var("bAttached", attached),
+                    Cmd::Var("currentDefaultState", state)
+                ]
+            );
+        }
     }
 
     #[test]
@@ -611,6 +826,16 @@ mod tests {
             ..moving(0.0)
         };
         assert_eq!(power(Swing::Right, &sprint), "attackPowerStart_Sprint");
+        // Fists hear none of the armed ones.
+        let fists = Stance {
+            drawn: Some(Hands { right: 0, left: 0 }),
+            ..standing
+        };
+        assert_eq!(
+            power(Swing::Right, &fists),
+            "attackPowerStartForwardH2HRightHand"
+        );
+        assert_eq!(attack_event(Swing::Right, false, &fists), "attackStart");
         // A plain swing is the same whichever way.
         assert_eq!(
             attack_event(Swing::Right, false, &moving(0.5)),
@@ -634,9 +859,7 @@ mod tests {
         g.act(PlayerAct::Jump);
         f.grounded = false;
         g.update(&f, 0.1);
-        assert!(!g.stance().airborne, "not yet: a step down is not a jump");
-        g.update(&f, 0.2);
-        assert!(g.stance().airborne && g.stance().jumped);
+        assert!(g.stance().airborne && g.stance().jumped, "a jump at once");
         f.grounded = true;
         g.update(&f, 0.1);
         assert!(!g.stance().airborne && !g.stance().jumped);

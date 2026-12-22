@@ -66,7 +66,13 @@ Every actor is animated through its race's behavior project (`sky-hkx`),
 creatures included: a dog plays `Actors\Canine\DogProject.hkx`, a horse
 `Actors\Horse\HorseProject.hkx`. The graph picks the rig and the clips, the
 AI drives the graph's variables and events, and the renderer blends whatever
-clips the graph plays. Only first person skeletons are not animated.
+clips the graph plays.
+
+A clip loads on a worker the first time a mix asks for it. While most of a
+mix's weight is in clips that are not there yet, the actor keeps the pose it
+was last drawn in: the rest clip in its place would put a first person
+weapon out of view at the start of a jump or a run (#290). An actor with no
+earlier pose plays the rest clip.
 
 - The AI sets `Speed`, the sampled speed (`SpeedSampled`; `SampledSpeed` for
   draugr and others, `HorseSpeedSampled` for horses), `Direction` and
@@ -81,6 +87,21 @@ clips the graph plays. Only first person skeletons are not animated.
 - A clip's triggers at its very start fire on the graph's first update. The
   ice wraith and the wisp start in an `Initialize` state that leaves on such
   a trigger.
+- A synchronised blender's children share one cycle, so their foot falls are
+  one pair of feet. Only the child with the most weight raises its triggers
+  and annotations; another child raises only the events the leader does not
+  have. The human walk and its forward-right walk put the same foot at
+  different phases, and `mt_runforwardfast`, at a weight of 0.001, puts a
+  right foot where the run has none, so raising all of them doubled the
+  steps.
+- A clip that joins a synchronised cycle already under way (a direction
+  blend's child gaining weight) raises what the cycle passed in that update,
+  not everything from the clip's start. On rough ground the direction moves
+  every frame, and this gave up to 100 footsteps a second.
+- TODO(unverified): both rules are this engine's. Havok's documentation says
+  synchronised blends align their children at sync points, which would put
+  the feet of all of them at one time; this is not done, and the leader rule
+  stands in for it. Which child Havok takes events from is not known.
 - Furniture use sends the enter and exit events that the idle tree picks
   for the marker and the furniture's keywords (see
   [AI](ai.md#furniture)). The enter, loop and exit clips chain through the
@@ -118,6 +139,29 @@ loading. If the file is unreadable, the project's own files under
 - Getting up, the exit clip moves it from the marker. The AI waits for the
   graph's `IdleFurnitureExit` and then puts the actor where the clip ended,
   so it walks off from there.
+
+The player gets up the same way (#289): its capsule follows the exit clip
+and it is held until the graph ends it. Where the clip ends it must have
+room (no wall, table or actor, and a floor level with the furniture's);
+else it goes to the marker's entry point, that of another side the marker
+allows, or the free spot nearest (`sky-game::player_exit`, this engine's
+rule, unverified). A crafting station's user, whose clip does not move it
+off, stays on the marker when there is room there. A quicksave made on
+furniture stores such a free spot: the furniture is not saved and a load
+finds the player standing.
+
+Sitting down puts the weapons away, lets go of a bow draw or a held spell
+and ends sneaking. Root motion that would place a body more than 4096 units
+from its marker (`MAX_ROOT_OFFSET`), or nowhere at all, is left out: the
+data file may say anything. The longest vanilla furniture clips, Tel
+Mithryn's floats, ride about 2,100 units.
+
+A jump is told to the player's graphs from the first frame off the ground,
+so a hop of any length also lands. The land states end in the standing
+ones, so for 0.3 s after a landing the graph is told again that the player
+moves, sneaks or sprints (unverified against the engine). The land states
+go back to the weapon or magic ones by `bAttached` and `currentDefaultState`,
+which the player's graphs are told while off the ground.
 
 Attacks use it too. From an attack event (`attackStart`, the power attacks,
 `bashStart`, a creature's `attackStart_Bite`...) until the graph raises
@@ -431,7 +475,11 @@ it came off and moved with the head's body.
 **Additive clips and the body build.** A clip whose animation binding has
 blend hint 1 (`mt_idle_skinny`, `mt_idlemuscularoffset`,
 `mt_walkingcamera`, `mt_morphweightsampledblend`) holds local deltas, not a
-pose. The graph hands each sample its `raw_weight`, the weight before the
+pose. It takes no share of the normal clips' `weight` either, so that root
+motion and the furniture's hold clip read a pose's whole weight: the project
+reads, as it loads, the blend hint of the clips a blender plays without root
+motion (`Project::is_additive`; every clip would be thousands of files).
+The graph hands each sample its `raw_weight`, the weight before the
 blenders above scaled their children down to a total of 1; the renderer
 blends the normal clips first (their weights normalised among
 themselves), then composes each additive clip on top at its raw weight:

@@ -17,6 +17,25 @@
 //! | back to normal | `COTN` | it stops |
 //! | attack | `ATCK` | while fighting, every `fCombatDialogueAttackMinElapsedTime` to `...Max...` seconds |
 //! | taunt | `TAUT` | while fighting, every `fCombatDialogueTauntMinElapsedTime` to `...Max...` seconds |
+//! | normal to alert | `NOTA` | an enemy of the player starts to notice it and does not fight yet |
+//! | alert idle | `ALIL` | while alert, every `fCombatDetectionDialogueIdleMinElapsedTime` to `...Max...` seconds |
+//! | alert to combat | `ALTC` | the alert actor starts to fight the player |
+//! | alert to normal | `ALTN` | it stops noticing the player |
+//! | combat to lost | `COLO` | an actor fighting the player no longer senses it |
+//! | lost idle | `LOIL` | while it fights what it does not sense, on the alert timers |
+//! | lost to combat | `LOTC` | it senses the player again |
+//! | lost to normal | `LOTN` | it gives up |
+//!
+//! The detection states are the host's ([`Mood`]): `Alert` is one that
+//! would fight the player on sight, that light, noise or sight give
+//! something to notice and that has not detected it yet; `Lost` is an
+//! actor that fights the player and has not sensed it for a few seconds.
+//! TODO(unverified): the original's alert and lost states are not
+//! documented; these follow detection and the combat target. A
+//! line for a change into combat falls back to `NOTC` when the voice has
+//! no `ALTC` or `LOTC` response; the changes between calm and alert are
+//! said at most once every `fCombatDetectionDialogueIdleMinElapsedTime`
+//! seconds by an actor (the meter flickers at the edge).
 //!
 //! The timers are the game settings the masters set (read once from the
 //! load order; the vanilla values are the defaults: 5; 10 and 20; 5 and
@@ -24,9 +43,8 @@
 //! words; it gives no numbers. TODO(unverified): what each setting
 //! counts (seconds are assumed), [`HELLO_RANGE`] and [`IDLE_RANGE`]
 //! (`fAIMinGreetingDistance`, the setting of the older games, is not in
-//! the masters), that a greeting is said once until the player has been
-//! away, and the alert and lost states (`ALTC`, `LOIL` and the others of
-//! the detection category). The barks of events (hit, block, death, what a
+//! the masters), and that a greeting is said once until the player has
+//! been away. The barks of events (hit, block, death, what a
 //! witness says of a crime) are in [`crate::barks`].
 //!
 //! Timers and who has greeted are per session: they are not saved, a
@@ -37,7 +55,9 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use sky_loadorder::GlobalFormId;
 use sky_records::dialogue::{
-    SUBTYPE_ATTACK, SUBTYPE_BACK_TO_NORMAL, SUBTYPE_HELLO, SUBTYPE_IDLE, SUBTYPE_TAUNT,
+    SUBTYPE_ALERT_IDLE, SUBTYPE_ALERT_TO_COMBAT, SUBTYPE_ALERT_TO_NORMAL, SUBTYPE_ATTACK,
+    SUBTYPE_BACK_TO_NORMAL, SUBTYPE_COMBAT_TO_LOST, SUBTYPE_HELLO, SUBTYPE_IDLE, SUBTYPE_LOST_IDLE,
+    SUBTYPE_LOST_TO_COMBAT, SUBTYPE_LOST_TO_NORMAL, SUBTYPE_NORMAL_TO_ALERT, SUBTYPE_TAUNT,
     SUBTYPE_TO_COMBAT,
 };
 
@@ -60,8 +80,36 @@ pub const MAX_LINES: usize = 3;
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Mood {
     Calm,
-    /// Fighting.
+    /// One that would fight the player, is noticing it and has not
+    /// detected it yet.
+    Alert,
+    /// Fighting the player, and sensing it.
     Combat,
+    /// Fighting the player and no longer sensing it.
+    Lost,
+}
+
+/// What an actor says as its mood goes from `from` to `to`.
+pub fn change_line(from: Mood, to: Mood) -> Option<[u8; 4]> {
+    use Mood::{Alert, Calm, Combat, Lost};
+    Some(match (from, to) {
+        (Calm, Combat) => SUBTYPE_TO_COMBAT,
+        (Calm, Alert) => SUBTYPE_NORMAL_TO_ALERT,
+        (Alert, Combat) => SUBTYPE_ALERT_TO_COMBAT,
+        (Alert, Calm) => SUBTYPE_ALERT_TO_NORMAL,
+        (Combat, Calm) => SUBTYPE_BACK_TO_NORMAL,
+        (Combat, Lost) => SUBTYPE_COMBAT_TO_LOST,
+        (Lost, Combat) => SUBTYPE_LOST_TO_COMBAT,
+        (Lost, Calm | Alert) => SUBTYPE_LOST_TO_NORMAL,
+        _ => return None,
+    })
+}
+
+/// The line to say when the actor has none of `subtype`: a change into
+/// combat says the plain to-combat line.
+fn fallback(subtype: [u8; 4]) -> Option<[u8; 4]> {
+    (subtype == SUBTYPE_ALERT_TO_COMBAT || subtype == SUBTYPE_LOST_TO_COMBAT)
+        .then_some(SUBTYPE_TO_COMBAT)
 }
 
 /// An actor near the player.
@@ -88,6 +136,8 @@ pub struct Timers {
     pub attack: (f32, f32),
     /// `fCombatDialogueTauntMinElapsedTime` and `...Max...`.
     pub taunt: (f32, f32),
+    /// `fCombatDetectionDialogueIdleMinElapsedTime` and `...Max...`.
+    pub detection: (f32, f32),
 }
 
 impl Default for Timers {
@@ -97,12 +147,13 @@ impl Default for Timers {
             idle: (10.0, 20.0),
             attack: (5.0, 10.0),
             taunt: (10.0, 30.0),
+            detection: (10.0, 25.0),
         }
     }
 }
 
 impl Timers {
-    const NAMES: [&'static str; 7] = [
+    const NAMES: [&'static str; 9] = [
         "fAIGreetingTimer",
         "fIdleChatterCommentTimer",
         "fIdleChatterCommentTimerMax",
@@ -110,6 +161,8 @@ impl Timers {
         "fCombatDialogueAttackMaxElapsedTime",
         "fCombatDialogueTauntMinElapsedTime",
         "fCombatDialogueTauntMaxElapsedTime",
+        "fCombatDetectionDialogueIdleMinElapsedTime",
+        "fCombatDetectionDialogueIdleMaxElapsedTime",
     ];
 
     /// The timers of the load order's settings.
@@ -131,6 +184,7 @@ impl Timers {
             idle: pair(1, 2, d.idle),
             attack: pair(3, 4, d.attack),
             taunt: pair(5, 6, d.taunt),
+            detection: pair(7, 8, d.detection),
         }
     }
 }
@@ -147,6 +201,11 @@ struct Own {
     idle: f32,
     attack: f32,
     taunt: f32,
+    /// Seconds to its next alert or lost idle line.
+    detect: f32,
+    /// Seconds before it may say another line of coming to notice or
+    /// ceasing to notice the player.
+    quiet: f32,
 }
 
 /// What the runtime keeps of ambient lines.
@@ -191,18 +250,40 @@ fn tick(
     room: bool,
     rand: &mut dyn FnMut() -> u64,
 ) -> Option<[u8; 4]> {
+    own.quiet = (own.quiet - dt).max(0.0);
     if n.mood != own.mood {
-        own.mood = n.mood;
+        let from = std::mem::replace(&mut own.mood, n.mood);
         own.attack = between(timers.attack, rand());
         own.taunt = between(timers.taunt, rand());
-        if room {
-            return Some(match n.mood {
-                Mood::Combat => SUBTYPE_TO_COMBAT,
-                Mood::Calm => SUBTYPE_BACK_TO_NORMAL,
-            });
+        own.detect = between(timers.detection, rand());
+        let line = change_line(from, n.mood);
+        // The meter flickers at the edge of noticing: one line of coming
+        // or going between calm and alert in a while.
+        let flicker =
+            matches!(from, Mood::Calm | Mood::Alert) && matches!(n.mood, Mood::Calm | Mood::Alert);
+        if room && let Some(l) = line {
+            if !flicker {
+                return Some(l);
+            }
+            if own.quiet <= 0.0 {
+                own.quiet = timers.detection.0;
+                return Some(l);
+            }
         }
     }
     match own.mood {
+        Mood::Alert | Mood::Lost => {
+            own.detect -= dt;
+            if own.detect <= 0.0 && room {
+                own.detect = between(timers.detection, rand());
+                return Some(if own.mood == Mood::Alert {
+                    SUBTYPE_ALERT_IDLE
+                } else {
+                    SUBTYPE_LOST_IDLE
+                });
+            }
+            None
+        }
         Mood::Combat => {
             own.attack -= dt;
             own.taunt -= dt;
@@ -295,6 +376,8 @@ impl State {
                         idle: between(timers.idle, r),
                         attack: between(timers.attack, r.rotate_left(21)),
                         taunt: between(timers.taunt, r.rotate_left(42)),
+                        detect: between(timers.detection, r.rotate_left(7)),
+                        quiet: 0.0,
                     }
                 }
             };
@@ -311,7 +394,10 @@ impl State {
             self.rng = rng;
             self.ambient.actors.insert(n.actor, own);
             let Some(subtype) = said else { continue };
-            if let Some((topic, _)) = self.subtype_info(subtype, n.actor, None)
+            let found = self
+                .subtype_info(subtype, n.actor, None)
+                .or_else(|| fallback(subtype).and_then(|f| self.subtype_info(f, n.actor, None)));
+            if let Some((topic, _)) = found
                 && self
                     .queue_say(n.actor, topic, SayFor::Ambient(n.actor))
                     .is_some()
@@ -324,6 +410,7 @@ impl State {
     /// The line `actor` said on its own is over.
     pub(crate) fn ambient_line_over(&mut self, actor: GlobalFormId) {
         self.ambient.speaking.remove(&actor);
+        self.owed_barks(actor);
     }
 }
 
@@ -349,6 +436,8 @@ mod tests {
             idle: 15.0,
             attack: 7.0,
             taunt: 20.0,
+            detect: 17.5,
+            quiet: 0.0,
         }
     }
 
@@ -462,6 +551,109 @@ mod tests {
         let fight = near(50.0, true, Mood::Combat);
         assert_eq!(run(&mut o, &fight, 8.0, false), None);
         assert_eq!(run(&mut o, &fight, 0.0, true), Some(SUBTYPE_ATTACK));
+    }
+
+    #[test]
+    fn every_change_of_mood_has_its_line_or_none() {
+        use Mood::{Alert, Calm, Combat, Lost};
+        let all = [Calm, Alert, Combat, Lost];
+        let said: Vec<_> = all
+            .iter()
+            .flat_map(|&a| all.iter().map(move |&b| (a, b)))
+            .filter_map(|(a, b)| change_line(a, b).map(|l| ((a, b), l)))
+            .collect();
+        assert_eq!(said.len(), 9, "{said:?}");
+        assert_eq!(change_line(Calm, Alert), Some(*b"NOTA"));
+        assert_eq!(change_line(Alert, Combat), Some(*b"ALTC"));
+        assert_eq!(change_line(Alert, Calm), Some(*b"ALTN"));
+        assert_eq!(change_line(Combat, Lost), Some(*b"COLO"));
+        assert_eq!(change_line(Lost, Combat), Some(*b"LOTC"));
+        assert_eq!(change_line(Lost, Calm), Some(*b"LOTN"));
+        // Staying put says nothing, and fights start with the old line.
+        for m in all {
+            assert_eq!(change_line(m, m), None);
+        }
+        assert_eq!(change_line(Calm, Combat), Some(SUBTYPE_TO_COMBAT));
+        // A line into combat falls back to the plain one, no other does.
+        assert_eq!(fallback(*b"ALTC"), Some(SUBTYPE_TO_COMBAT));
+        assert_eq!(fallback(*b"LOTC"), Some(SUBTYPE_TO_COMBAT));
+        assert_eq!(fallback(*b"ALTN"), None);
+    }
+
+    #[test]
+    fn noticing_the_player_goes_through_alert_to_a_fight_or_back() {
+        let mut o = own(Mood::Calm);
+        let alert = near(300.0, true, Mood::Alert);
+        assert_eq!(
+            run(&mut o, &alert, 0.25, true),
+            Some(SUBTYPE_NORMAL_TO_ALERT)
+        );
+        // The idle timer was set at the change: 10..25 s, here the middle.
+        assert_eq!(run(&mut o, &alert, 17.0, true), None);
+        assert_eq!(run(&mut o, &alert, 1.0, true), Some(SUBTYPE_ALERT_IDLE));
+        assert!((o.detect - 17.5).abs() < 0.01, "{}", o.detect);
+        assert_eq!(
+            run(&mut o, &near(300.0, true, Mood::Combat), 0.25, true),
+            Some(SUBTYPE_ALERT_TO_COMBAT)
+        );
+        // Another actor that was alert and calms down.
+        let mut p = own(Mood::Alert);
+        assert_eq!(
+            run(&mut p, &near(300.0, false, Mood::Calm), 0.25, true),
+            Some(SUBTYPE_ALERT_TO_NORMAL)
+        );
+    }
+
+    #[test]
+    fn losing_the_player_in_a_fight_says_lost_lines_until_it_gives_up_or_finds_it() {
+        let mut o = own(Mood::Combat);
+        let lost = near(300.0, false, Mood::Lost);
+        assert_eq!(run(&mut o, &lost, 0.25, true), Some(SUBTYPE_COMBAT_TO_LOST));
+        // No attack or taunt while it senses nothing.
+        assert_eq!(run(&mut o, &lost, 16.0, true), None);
+        assert_eq!(run(&mut o, &lost, 2.0, true), Some(SUBTYPE_LOST_IDLE));
+        let mut found = o.clone();
+        assert_eq!(
+            run(&mut found, &near(300.0, true, Mood::Combat), 0.25, true),
+            Some(SUBTYPE_LOST_TO_COMBAT)
+        );
+        assert_eq!(
+            run(&mut o, &near(300.0, false, Mood::Calm), 0.25, true),
+            Some(SUBTYPE_LOST_TO_NORMAL)
+        );
+    }
+
+    #[test]
+    fn the_meter_flickering_at_the_edge_of_noticing_does_not_repeat_the_line() {
+        let mut o = own(Mood::Calm);
+        let (alert, calm) = (
+            near(300.0, true, Mood::Alert),
+            near(300.0, false, Mood::Calm),
+        );
+        assert_eq!(
+            run(&mut o, &alert, 0.25, true),
+            Some(SUBTYPE_NORMAL_TO_ALERT)
+        );
+        assert_eq!(run(&mut o, &calm, 0.25, true), None);
+        assert_eq!(run(&mut o, &alert, 0.25, true), None);
+        // Ten seconds on (`fCombatDetectionDialogueIdleMinElapsedTime`) it
+        // is a new notice.
+        assert_eq!(
+            run(&mut o, &calm, 10.0, true),
+            Some(SUBTYPE_ALERT_TO_NORMAL)
+        );
+        run(&mut o, &calm, 10.0, true);
+        assert_eq!(
+            run(&mut o, &alert, 0.25, true),
+            Some(SUBTYPE_NORMAL_TO_ALERT)
+        );
+        // A fight is never held back by it.
+        let mut p = own(Mood::Calm);
+        run(&mut p, &alert, 0.25, true);
+        assert_eq!(
+            run(&mut p, &near(300.0, true, Mood::Combat), 0.25, true),
+            Some(SUBTYPE_ALERT_TO_COMBAT)
+        );
     }
 
     #[test]

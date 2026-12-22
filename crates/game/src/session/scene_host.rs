@@ -13,7 +13,7 @@ use glam::Vec3;
 use sky_ai::{Activity, Ai};
 use sky_loadorder::GlobalFormId;
 use sky_runtime::Runtime;
-use sky_runtime::ambient::{MAX_ACTORS, Mood, Nearby};
+use sky_runtime::ambient::{MAX_ACTORS, Nearby};
 use sky_world::World;
 
 use super::Session;
@@ -119,11 +119,7 @@ impl<A: AudioOut> Session<A> {
                 distance,
                 at: at.to_array(),
                 sees_player: rt.detects(actor, player),
-                mood: if rt.combat_target(actor) == Some(player) {
-                    Mood::Combat
-                } else {
-                    Mood::Calm
-                },
+                mood: ai.driver.combat.mood(rt, actor),
             })
             .collect();
         rt.ambient_update(elapsed, &list);

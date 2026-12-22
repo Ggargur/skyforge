@@ -13,6 +13,7 @@ use sky_game::boot::{GameLog, boot};
 use sky_game::combat::Phase;
 use sky_loadorder::GlobalFormId;
 use sky_papyrus::{ObjRef, Value};
+use sky_records::RecordView;
 use sky_runtime::actor_values::{HitOutcome, NAMES};
 use sky_runtime::{Runtime, form_handle};
 use sky_world::{ActorInstance, World};
@@ -62,6 +63,11 @@ struct Fight {
 
 /// Embershard Mine with one bandit, and a Falkreath guard placed near it.
 fn fight(data: &Path) -> Fight {
+    fight_with(data, None)
+}
+
+/// Like [`fight`], with the bandit placed as `placed` when given.
+fn fight_with(data: &Path, placed: Option<u32>) -> Fight {
     let setup = sky_game::setup::load_cell(data, None, None, "EmbershardMine01").expect("load");
     let world = Arc::clone(&setup.world);
     let t = Instant::now();
@@ -76,8 +82,10 @@ fn fight(data: &Path) -> Fight {
         .actors
         .iter()
         .find(|a| {
-            edid(&world, a.base) == "LvlBanditMeleeEvenTonedM"
-                && !rt.is_disabled(a.reference)
+            placed.map_or_else(
+                || edid(&world, a.base) == "LvlBanditMeleeEvenTonedM",
+                |r| a.reference == GlobalFormId::new(0, r),
+            ) && !rt.is_disabled(a.reference)
                 && !rt.is_dead(a.reference)
         })
         .expect("a bandit with a sword")
@@ -2115,4 +2123,352 @@ fn a_sword_picks_a_killmove_on_a_humanoid() {
         .is_some()
     });
     assert!(!none, "a blow that does not kill is a blow");
+}
+
+/// One frame as the session runs it: the AI's tick (the swing's hit), the
+/// press, then the player's graphs.
+fn player_frame(
+    f: &mut Fight,
+    drawn: sky_game::player_graph::Hands,
+    press: Option<(sky_game::combat::Swing, bool)>,
+) -> (
+    Vec<sky_game::combat::Blow>,
+    Option<sky_game::combat::swing::Press>,
+) {
+    use sky_game::player_graph::PlayerFrame;
+    let (me, bandit) = (f.rt.player(), f.bandit.reference);
+    f.tick();
+    let blows = f
+        .driver
+        .combat
+        .take_blows()
+        .into_iter()
+        .filter(|b| b.attacker == me)
+        .collect();
+    // It lasts the whole test.
+    f.rt.restore_actor_value(bandit, "Health", 1000.0);
+    f.rt.restore_actor_value(me, "Health", 1000.0);
+    let at = f.driver.ai.actor(bandit).expect("bandit").feet();
+    let yaw = {
+        let to = at - f.player;
+        to.y.atan2(to.x)
+    };
+    f.driver.combat.player.yaw = yaw;
+    let pressed = press.map(|(swing, power)| {
+        f.driver
+            .player_press(&mut f.rt, (f.player, yaw), swing, power)
+    });
+    let frame = PlayerFrame {
+        feet: f.player,
+        yaw,
+        grounded: true,
+        drawn: Some(drawn),
+        ..PlayerFrame::default()
+    };
+    f.driver.animate_player(&frame, DT, me);
+    (blows, pressed)
+}
+
+/// The blows of one swing, with when they came (seconds from the press),
+/// and how long it lasted. `again` presses the same keys `again` seconds
+/// in; `every` presses them every frame of the first 0.2 s (before the
+/// swing is heard).
+fn swung(
+    f: &mut Fight,
+    drawn: sky_game::player_graph::Hands,
+    keys: (sky_game::combat::Swing, bool),
+    again: Option<f32>,
+    every: bool,
+) -> (Vec<(f32, sky_game::combat::Blow)>, f32) {
+    use sky_game::combat::swing::Press;
+    // The last swing's graph states end.
+    for _ in 0..(1.5 / DT) as usize {
+        player_frame(f, drawn, None);
+    }
+    let at = f
+        .driver
+        .ai
+        .actor(f.bandit.reference)
+        .expect("bandit")
+        .feet();
+    f.player = at - Vec3::X * 70.0;
+    let me = f.rt.player();
+    f.rt.restore_actor_value(me, "Stamina", 1000.0);
+    let (_, pressed) = player_frame(f, drawn, Some(keys));
+    assert_eq!(pressed, Some(Press::Started), "{keys:?} {drawn:?}");
+    let mut hits = Vec::new();
+    let mut t = 0.0;
+    let mut again = again;
+    while f.driver.combat.player_swinging().is_some() && t < 8.0 {
+        t += DT;
+        let due = again.is_some_and(|a| t >= a);
+        let press = (due || (every && t < 0.2)).then_some(keys);
+        if due {
+            again = None;
+        }
+        let (blows, _) = player_frame(f, drawn, press);
+        hits.extend(blows.into_iter().map(|b| (t, b)));
+    }
+    assert!(t < 8.0, "{keys:?} {drawn:?} never ended");
+    (hits, t)
+}
+
+/// The player's swing on its own graphs (#290): the hit comes with the
+/// attack clip's `HitFrame`, not with the press; a press while it lasts
+/// does not restart it; one in the combo window goes on to the next; and
+/// every weapon's attacks are taken by the graph.
+#[test]
+#[ignore = "needs SKYRIM_DATA"]
+fn the_player_s_swing_lasts_as_its_clip_does() {
+    use sky_game::combat::Swing;
+    use sky_game::player_graph::{Hands, PlayerGraph};
+    let Some(data) = data_dir() else { return };
+    let mut f = fight(&data);
+    f.driver.remove_actor(f.guard.reference);
+    let source = sky_game::animation::vfs_projects(Arc::clone(&f.setup.vfs));
+    let third = source("meshes/actors/character/defaultmale.hkx").expect("body");
+    let first = source(sky_world::actors::FIRST_PERSON_BEHAVIOR).expect("arms");
+    f.driver.set_player_graph(Some(PlayerGraph::new(third)));
+    f.driver
+        .set_view_graph(Some(PlayerGraph::first_person(first)));
+    let hands = |right, left| Hands { right, left };
+    let me = f.rt.player();
+    let mut sword_hit = 0.0;
+    for (what, items, drawn) in [
+        ("fists", &[][..], hands(0, 0)),
+        ("sword", &[("IronSword", 1)], hands(1, 0)),
+        ("greatsword", &[("IronGreatsword", 1)], hands(5, 0)),
+        ("warhammer", &[("IronWarhammer", 1)], hands(6, 0)),
+    ] {
+        if !items.is_empty() {
+            outfit(&mut f, items);
+        }
+        for power in [false, true] {
+            let keys = (Swing::Right, power);
+            let (hits, lasted) = swung(&mut f, drawn, keys, None, false);
+            eprintln!(
+                "{what} power {power}: hit at {:?}, over at {lasted:.2}",
+                hits.iter().map(|h| h.0).collect::<Vec<_>>()
+            );
+            assert_eq!(hits.len(), 1, "{what} {power}");
+            // The clip's hit frame, not the press nor the fall back.
+            assert!((0.25..1.5).contains(&hits[0].0), "{what}: {}", hits[0].0);
+            if what == "sword" && !power {
+                sword_hit = hits[0].0;
+            }
+            // A key hammered as it starts changes nothing.
+            let (again, same) = swung(&mut f, drawn, keys, None, true);
+            assert_eq!(again.len(), 1, "{what} {power} hammered");
+            assert!((again[0].0 - hits[0].0).abs() < 0.05, "{what} {power}");
+            assert!((same - lasted).abs() < 0.3 || !power, "{what} {power}");
+        }
+        // In the window: the next swing, with its own hit.
+        let (one, short) = swung(&mut f, drawn, (Swing::Right, false), None, false);
+        let after = Some(one[0].0 + 0.1);
+        let (two, long) = swung(&mut f, drawn, (Swing::Right, false), after, false);
+        eprintln!(
+            "{what} combo: {:?}, over at {long:.2}",
+            two.iter().map(|h| h.0).collect::<Vec<_>>()
+        );
+        assert_eq!((one.len(), two.len()), (1, 2), "{what}");
+        assert!(long > short + 0.3, "{what}: {short} {long}");
+    }
+    // A sword in each hand.
+    outfit(&mut f, &[("IronSword", 2)]);
+    let sword = sky_game::player::find_item(&f.setup.world, "IronSword").expect("sword");
+    sky_game::inventory::equip_left(&*f.setup.world, &mut f.rt, me, sword).expect("left");
+    f.tick();
+    assert!(f.driver.combat.gear(me).expect("gear").dual());
+    for (keys, blows) in [
+        ((Swing::Right, false), 1),
+        ((Swing::Left, false), 1),
+        ((Swing::Dual, false), 2),
+        ((Swing::Dual, true), 2),
+        ((Swing::Left, true), 1),
+    ] {
+        let (hits, lasted) = swung(&mut f, hands(1, 1), keys, None, false);
+        eprintln!("dual {keys:?}: {} blows, over at {lasted:.2}", hits.len());
+        assert_eq!(hits.len(), blows, "{keys:?}");
+        assert!(hits[0].0 >= 0.25, "{keys:?}: {}", hits[0].0);
+    }
+    // Sword and shield: the bash lasts too, and costs stamina at once.
+    outfit(&mut f, &[("ArmorIronShield", 1)]);
+    assert!(f.driver.combat.player_block(&f.rt, true));
+    f.driver
+        .player_act(sky_game::player_graph::PlayerAct::Block(true));
+    let (hits, lasted) = swung(&mut f, hands(1, 10), (Swing::Right, false), None, true);
+    eprintln!("bash: hit at {:.2}, over at {lasted:.2}", hits[0].0);
+    assert_eq!(hits.len(), 1);
+    assert_eq!(hits[0].1.kind, sky_game::combat::BlowKind::Bash);
+    assert!(sword_hit > 0.0);
+    // A slow weapon's bash is no slower: its clip's `HitFrame`, before
+    // `bashStop`.
+    outfit(&mut f, &[("IronWarhammer", 1)]);
+    let (hits, _) = swung(&mut f, hands(6, 0), (Swing::Right, false), None, false);
+    assert_eq!(hits.len(), 1, "two handed bash");
+    assert_eq!(hits[0].1.kind, sky_game::combat::BlowKind::Bash);
+    assert!((0.15..0.3).contains(&hits[0].0), "{}", hits[0].0);
+}
+
+/// Frames until the player's swing is over, `at` seconds in doing `what`:
+/// its blows and how long it lasted.
+fn interrupted(
+    f: &mut Fight,
+    drawn: sky_game::player_graph::Hands,
+    power: bool,
+    at: f32,
+    what: impl Fn(&mut Fight),
+) -> (usize, f32) {
+    use sky_game::combat::swing::Press;
+    for _ in 0..(3.0 / DT) as usize {
+        player_frame(f, drawn, None);
+    }
+    let foe = f.driver.ai.actor(f.bandit.reference).expect("bandit");
+    f.player = foe.feet() - Vec3::X * 70.0;
+    let me = f.rt.player();
+    f.rt.restore_actor_value(me, "Stamina", 1000.0);
+    let keys = (sky_game::combat::Swing::Right, power);
+    let (_, pressed) = player_frame(f, drawn, Some(keys));
+    assert_eq!(pressed, Some(Press::Started));
+    let (mut blows, mut t, mut done) = (0, 0.0, false);
+    while f.driver.combat.player_swinging().is_some() && t < 8.0 {
+        t += DT;
+        if !done && t >= at {
+            done = true;
+            what(f);
+        }
+        // The weapon's, not the shout's own.
+        let frame = player_frame(f, drawn, None).0;
+        blows += frame
+            .iter()
+            .filter(|b| b.kind == sky_game::combat::BlowKind::Melee)
+            .count();
+    }
+    assert!(done, "over before {at}: {t}");
+    (blows, t)
+}
+
+/// The block raised, or a shout, in the middle of a swing: the graph
+/// leaves the attack, so the swing ends with it (no late hit, and the
+/// next press is heard).
+#[test]
+#[ignore = "needs SKYRIM_DATA"]
+fn a_block_or_a_shout_ends_the_player_s_swing() {
+    use sky_game::combat::Swing;
+    use sky_game::combat::swing::Press;
+    use sky_game::player_graph::{Hands, PlayerAct, PlayerGraph};
+    let Some(data) = data_dir() else { return };
+    let mut f = fight(&data);
+    f.driver.remove_actor(f.guard.reference);
+    let source = sky_game::animation::vfs_projects(Arc::clone(&f.setup.vfs));
+    let third = source("meshes/actors/character/defaultmale.hkx").expect("body");
+    f.driver.set_player_graph(Some(PlayerGraph::new(third)));
+    let me = f.rt.player();
+    let block = |f: &mut Fight| {
+        assert!(f.driver.combat.player_block(&f.rt, true));
+        f.driver.player_act(PlayerAct::Block(true));
+    };
+    for (item, right) in [("IronSword", 1), ("IronWarhammer", 6)] {
+        outfit(&mut f, &[(item, 1)]);
+        let drawn = Hands { right, left: 0 };
+        for power in [false, true] {
+            // In the wind up, and past the sword's hit frame.
+            for at in [0.1, 0.6] {
+                let (blows, lasted) = interrupted(&mut f, drawn, power, at, block);
+                eprintln!("{item} power {power} block at {at}: {blows}, over at {lasted:.2}");
+                let landed = right == 1 && at > 0.5;
+                assert_eq!(blows, usize::from(landed), "{item} {power} {at}");
+                assert!(lasted < at + 0.1, "{item} {power} {at}: {lasted}");
+                // The block is up: the next press bashes.
+                f.rt.restore_actor_value(me, "Stamina", 1000.0);
+                let (_, pressed) = player_frame(&mut f, drawn, Some((Swing::Right, false)));
+                assert_eq!(pressed, Some(Press::Started), "{item} {power} {at}");
+                assert!(f.driver.combat.player_swinging().is_some_and(|s| s.bash));
+                f.driver.combat.player_block(&f.rt, false);
+                f.driver.player_act(PlayerAct::Block(false));
+            }
+        }
+    }
+    let shout = f.rt.find_shout("UnrelentingForceShout").expect("SHOU");
+    assert!(f.rt.unlock_word(shout.words[0].word.expect("a word")));
+    assert!(f.rt.add_shout(me, shout.id));
+    assert!(f.rt.equip_shout(me, shout.id));
+    let drawn = Hands { right: 6, left: 0 };
+    let (blows, lasted) = interrupted(&mut f, drawn, false, 0.1, |f| {
+        assert!(f.driver.combat.player_shout(&f.rt).is_ok());
+    });
+    eprintln!("shout: {blows}, over at {lasted:.2}");
+    assert_eq!(blows, 0);
+    assert!(lasted < 0.25, "{lasted}");
+}
+
+/// The blow that drives a bandit off makes it bark first (`HIT_`): it
+/// still cries out as it runs. Blows go through `Combat`, and the lines are
+/// taken before each tick and voiced for a second, as the game does.
+#[test]
+#[ignore = "needs SKYRIM_DATA"]
+fn a_bandit_the_player_drives_off_cries_out() {
+    let Some(data) = data_dir() else { return };
+    // This one's voice has `FLEE` lines.
+    let mut f = fight_with(&data, Some(0xB6FEC));
+    let (guard, bandit) = (f.guard.reference, f.bandit.reference);
+    f.driver.remove_actor(guard);
+    let mut said = Vec::new();
+    for _ in 0..30 {
+        // Whole and fearless again, the last bark's pause run out.
+        f.rt.set_actor_value(bandit, "Confidence", 4.0);
+        f.tick();
+        f.rt.ambient_update(10.0, &[]);
+        f.rt.restore_actor_value(bandit, "Health", 10_000.0);
+        let full = f.rt.actor_value(bandit, "Health").expect("bandit");
+        // A coward's mettle and health a punch short of half.
+        f.rt.set_actor_value(bandit, "Confidence", 1.0);
+        f.rt.damage_actor_value(bandit, "Health", full * 0.49);
+        for s in f.rt.take_say_requests() {
+            f.rt.say_finished(s.id);
+        }
+        let feet = f.driver.ai.actor(bandit).expect("bandit").feet() - Vec3::X * 60.0;
+        f.player = feet;
+        f.driver
+            .player_attack(&mut f.rt, feet, 0.0, false)
+            .expect("in reach");
+        assert!(f.rt.actor_value_percentage(bandit, "Health") < Some(0.5));
+        let mut voiced = Vec::new();
+        let mut heard = Vec::new();
+        for frame in 0..(3.0 / DT) as usize {
+            for s in f.rt.take_say_requests() {
+                for l in s.lines.iter().filter(|l| l.speaker == bandit) {
+                    let subtype = f
+                        .setup
+                        .world
+                        .with_record(l.topic, |_, body| {
+                            sky_records::Dial::decode(body, false).map(|d| d.subtype())
+                        })
+                        .and_then(Result::ok)
+                        .and_then(Result::ok)
+                        .expect("a topic");
+                    heard.push(String::from_utf8_lossy(&subtype).into_owned());
+                }
+                voiced.push((frame + (1.0 / DT) as usize, s.id));
+            }
+            for &(end, id) in &voiced {
+                if end == frame {
+                    f.rt.say_finished(id);
+                }
+            }
+            f.rt.ambient_update(DT, &[]);
+            f.tick();
+        }
+        for (_, id) in voiced {
+            f.rt.say_finished(id);
+        }
+        said.push(heard);
+    }
+    let cries = said
+        .iter()
+        .filter(|h| h.iter().any(|s| s == "FLEE"))
+        .count();
+    eprintln!("{cries} of {} flights cried out: {said:?}", said.len());
+    // `FLEE` responses are drawn by chance: most flights, not all.
+    assert!(cries > said.len() / 2, "{said:?}");
 }

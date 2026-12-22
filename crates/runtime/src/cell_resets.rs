@@ -108,7 +108,7 @@ impl ResetSnapshot {
 /// `reaction` (CK: 1 aggressive, enemies; 2 very aggressive, enemies and
 /// neutrals; 3 frenzied, anyone but allies and friends): the rule the
 /// game's combat follows.
-fn attacks_on_sight(aggression: f32, reaction: u32) -> bool {
+pub(crate) fn attacks_on_sight(aggression: f32, reaction: u32) -> bool {
     match aggression as i32 {
         i32::MIN..=0 => false,
         1 => reaction == REACTION_ENEMY,

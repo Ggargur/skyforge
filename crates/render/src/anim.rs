@@ -406,7 +406,7 @@ impl Rig {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use crate::skin::SkeletonNode;
     use sky_hkx::writer::{encode_spline, write_container};
@@ -418,7 +418,7 @@ mod tests {
 
     /// A Havok skeleton "Root" → "Arm" and a one-second animation turning
     /// the arm a quarter turn about z.
-    fn files() -> (Arc<AnimationContainer>, Arc<AnimationContainer>) {
+    pub(crate) fn files() -> (Arc<AnimationContainer>, Arc<AnimationContainer>) {
         files_hint(0)
     }
 
