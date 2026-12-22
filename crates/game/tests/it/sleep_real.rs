@@ -1,6 +1,7 @@
 //! Sleeping and waiting on the real game data, headless: a day in
 //! Whiterun passes and the market traders are where their schedules have
-//! them; a night in the Bannered Mare's bed gives the inn's rest.
+//! them; a night in a rented bed of the Bannered Mare, slept through the menu,
+//! gives the inn's rest.
 //!
 //! ```sh
 //! SKYRIM_DATA="<Skyrim>/Data" cargo test -p sky-game \
@@ -12,10 +13,12 @@ use std::sync::Arc;
 
 use crate::common;
 
+use sky_ai::furniture::MarkerUse;
 use sky_game::audio::fake::FakeAudio;
 use sky_game::boot::GameLog;
 use sky_game::session::{Input, Session, SessionConfig};
 use sky_game::sink::RecordingScene;
+use sky_game::sink::UiTarget;
 use sky_game::sky::SkyClock;
 use sky_loadorder::GlobalFormId;
 use sky_world::World;
@@ -133,28 +136,76 @@ fn spell(world: &World<'_>, edid: &str) -> GlobalFormId {
         .expect("the spell")
 }
 
+/// The first bed of the cell the AI would know.
+fn bed(setup: &sky_game::setup::CellSetup) -> GlobalFormId {
+    let cell = setup.interior.cell;
+    let scene = setup.world.interior_cell(cell).expect("cell");
+    let mut ai =
+        sky_game::ai::CellAi::read(&setup.world, cell, &scene.actors, setup.physics.player());
+    sky_game::live::AiAssets::from_vfs(Arc::clone(&setup.vfs)).fill(&setup.world, &scene, &mut ai);
+    ai.furniture
+        .iter()
+        .find(|f| f.markers.iter().any(|m| m.kind == MarkerUse::Sleep))
+        .expect("a bed")
+        .reference
+}
+
 #[test]
-#[ignore = "needs SKYRIM_DATA"]
-fn a_night_in_the_bannered_mare_leaves_the_player_well_rested() {
+#[ignore = "needs a GPU and SKYRIM_DATA"]
+fn a_night_in_a_rented_bed_of_the_bannered_mare_leaves_the_player_well_rested() {
     let Some(data) = data_dir() else { return };
     let dir = tempfile::tempdir().expect("temp dir");
     let mare =
         sky_game::setup::load_cell(&data, None, None, "WhiterunBanneredMare").expect("the Mare");
     let world = Arc::clone(&mare.world);
+    let bed = bed(&mare);
+    let mut c = config(dir.path(), 22.0);
+    c.ui.on = true;
+    c.ui.data_dir = data.clone();
     let mut r = common::Headless {
-        session: Session::interior(mare, config(dir.path(), 22.0)),
+        session: Session::interior(mare, c),
         scene: RecordingScene::default(),
         dir,
     };
+    let gpu = pollster::block_on(sky_render::Gpu::headless()).expect("gpu");
+    r.session.start_ui(UiTarget {
+        gpu: sky_ui::UiGpu::new(&gpu.instance, &gpu.adapter, &gpu.device, &gpu.queue),
+        format: wgpu::TextureFormat::Rgba8Unorm,
+        size: (1280, 720),
+    });
     settle(&mut r);
-    r.step(&Input::press(KeyCode::F1));
     let rested = spell(&world, "WellRested");
     let has = |r: &common::Headless| {
         let rt = r.session.runtime().expect("runtime");
         rt.actor_spells(rt.player()).contains(&rested)
     };
     assert!(!has(&r));
-    r.session.rest(true, 8).expect("may sleep");
+
+    // Renting makes the bed the player's (`RentRoomScript`'s
+    // `SetActorOwner`); before that it is the innkeeper's.
+    r.session.sleep_in(bed);
+    for _ in 0..30 {
+        r.step(&Input::default());
+    }
+    assert!(!r.session.resting(), "someone else's bed");
+    let rt = r.session.runtime_mut().expect("runtime");
+    let me = rt.base_of(rt.player());
+    rt.give_reference(bed, me);
+    r.session.sleep_in(bed);
+    r.until("the sleep menu", 30, |s, _| s.resting());
+
+    // Eight hours on the slider, then OK.
+    let before = r.session.game_days();
+    for key in std::iter::repeat_n(KeyCode::ArrowRight, 7).chain([KeyCode::Enter]) {
+        for _ in 0..5 {
+            r.step(&Input::default());
+        }
+        r.step(&Input::press(key));
+        r.step(&Input::release(key));
+    }
+    r.until("the hours to pass", 60, |s, _| !s.resting());
+    let slept = (r.session.game_days() - before) * 24.0;
+    assert!((slept - 8.0).abs() < 0.2, "{slept} hours");
     r.until("the sleep quest's script", 30, |s, _| {
         s.runtime()
             .is_some_and(|rt| rt.actor_spells(rt.player()).contains(&rested))
