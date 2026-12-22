@@ -6,7 +6,8 @@
 //! runtime keeps its own copy of what it restored and puts it into the
 //! world only when it *attaches*: when the host hands it over
 //! ([`Runtime::attach_leveling`]), or at the first thing a running game
-//! does (a frame, a cell shown or hidden). The runtime it replaces
+//! does (a frame, a cell shown or hidden, a reference loaded). The
+//! runtime it replaces
 //! detaches first ([`Runtime::detach_leveling`]) and takes back what the
 //! world holds, so nothing the old game does after the swap touches the
 //! new one's timers, and its own save is still whole.

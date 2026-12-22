@@ -135,7 +135,6 @@ impl State {
         // What is stored is what its level gives: the level is decided
         // (a restock levels anew). No zone is fixed (see
         // [`sky_world::leveling`]).
-        self.attach_leveling();
         if salt == 0 {
             self.world.keep_level(holder);
         } else {
@@ -188,7 +187,6 @@ impl State {
         else {
             return count;
         };
-        self.attach_leveling();
         for (form, n) in self.record_items(holder, signature, base, 0) {
             if forms.contains(&form) {
                 count += u64::from(n);

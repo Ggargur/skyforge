@@ -191,10 +191,7 @@ impl State {
     /// Whether `id` is a placed actor whose level nothing has decided:
     /// reading it keeps nothing (see [`sky_world::leveling`]).
     pub(crate) fn is_undecided(&mut self, id: GlobalFormId) -> bool {
-        id != self.player && self.is_actor(id) && {
-            self.attach_leveling();
-            self.world.leveling().kept(id).is_none()
-        }
+        id != self.player && self.is_actor(id) && self.world.leveling().kept(id).is_none()
     }
 
     /// Decides the level of actor `id`, when something about it is about
@@ -558,7 +555,6 @@ impl State {
         if actor == self.player {
             self.player_level()
         } else {
-            self.attach_leveling();
             self.world.look_level(actor)
         }
     }
