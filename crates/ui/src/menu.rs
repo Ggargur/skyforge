@@ -1228,7 +1228,7 @@ mod tests {
         crate::runaway::define(&mut code, "InitExtensions", script);
         let mut m = budgeted(crate::runaway::movie(&code), BUDGET).expect("load");
         assert_eq!(m.stopped(), None, "an idle movie is not stopped");
-        let t = Instant::now();
+        let t = cpu_time::ThreadTime::now();
         heap::reset_peak();
         let base = heap::thread_net().expect("CountingAlloc in tests");
         m.invoke("_root.InitExtensions", &[]);

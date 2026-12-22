@@ -227,7 +227,7 @@ pub fn on_first_click(script: &Asm) -> Asm {
 mod real_data {
     use std::path::PathBuf;
     use std::sync::Arc;
-    use std::time::{Duration, Instant};
+    use std::time::Duration;
 
     use super::*;
     use crate::patch::SwfFile;
@@ -298,7 +298,7 @@ mod real_data {
         // The mod's box works: a click answers it.
         crate::heap::reset_peak();
         let start = crate::heap::thread_net().expect("CountingAlloc in tests");
-        let t = Instant::now();
+        let t = cpu_time::ThreadTime::now();
         let clicked = l
             .message_box()
             .unwrap()

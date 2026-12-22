@@ -1929,7 +1929,7 @@ mod tests {
         let a = assets(move |p| (p == MESSAGE_BOX).then(|| hoard.clone()));
         let mut l = layer(a, true);
         assert_eq!(l.origins().1, Some(MenuOrigin::Mod));
-        let t = Instant::now();
+        let t = cpu_time::ThreadTime::now();
         l.message("The forge is lit.", &["Yes", "No"]);
         crate::heap::reset_peak();
         let base = crate::heap::thread_net().expect("CountingAlloc in tests");

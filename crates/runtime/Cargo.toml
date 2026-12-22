@@ -15,6 +15,7 @@ sky-world = { path = "../world" }
 thiserror = { workspace = true }
 
 [dev-dependencies]
+cpu-time = { workspace = true }
 sky-esp = { path = "../esp", features = ["testutil"] }
 sky-papyrus = { path = "../papyrus", features = ["testutil"] }
 sky-pex = { path = "../pex" }

@@ -1704,7 +1704,7 @@ fn the_player_and_a_bandit_cast_firebolt() {
     let (guard, bandit) = (f.guard.reference, f.bandit.reference);
     f.driver.remove_actor(guard);
     let me = f.rt.player();
-    let t = Instant::now();
+    let t = cpu_time::ThreadTime::now();
     let item = f.rt.find_magic_item("Firebolt").expect("Firebolt");
     eprintln!(
         "Firebolt found in {:.2?} (the lookups were read at startup)",

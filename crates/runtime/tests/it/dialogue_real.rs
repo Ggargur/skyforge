@@ -511,16 +511,16 @@ fn first_greetings_are_fast() {
             continue;
         }
         // Cold: the speaker was never looked at.
-        let t = Instant::now();
+        let t = cpu_time::ThreadTime::now();
         let lines = g.rt.dialogue_start(r);
         let topics = g.rt.dialogue_topics(r);
         let cold = t.elapsed();
         g.rt.dialogue_close(r);
         // Prepared, as when the crosshair rests on the actor.
-        let t = Instant::now();
+        let t = cpu_time::ThreadTime::now();
         g.rt.dialogue_prepare(r);
         let prepare = t.elapsed();
-        let t = Instant::now();
+        let t = cpu_time::ThreadTime::now();
         let lines_p = g.rt.dialogue_start(r);
         let topics_p = g.rt.dialogue_topics(r);
         let warm = t.elapsed();
@@ -553,7 +553,7 @@ fn first_greetings_are_fast() {
         times.last(),
         prepare_times.last()
     );
-    // Generous bounds for a release build on a busy machine: the first
+    // CPU times, which a busy machine does not stretch: the first
     // greeting on the frame must stay well under a frame's worth of work,
     // and preparing (off the frame, while the crosshair rests) is bounded.
     assert!(

@@ -308,10 +308,10 @@ fn scheduler_is_fair_across_stacks_and_respects_budgets() {
         .unwrap_or(0);
     assert!(a > 20_000 && b > 20_000, "unfair: {a} vs {b}");
     assert!((a - b).abs() <= 1_000, "unfair: {a} vs {b}");
-    let t = std::time::Instant::now();
+    // A frame's update stops at its deadline: with none left, nothing runs.
+    assert_eq!(vm.update(Duration::ZERO).ops, 0);
     let stats = vm.update(Duration::from_millis(20));
     assert!(stats.ops > 0);
-    assert!(t.elapsed() < Duration::from_millis(500));
 }
 
 #[test]

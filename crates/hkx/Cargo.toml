@@ -17,5 +17,6 @@ writer = []
 thiserror = { workspace = true }
 
 [dev-dependencies]
+cpu-time = { workspace = true }
 sky-vfs = { path = "../vfs" }
 sky-nif = { path = "../nif" }

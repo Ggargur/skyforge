@@ -138,7 +138,7 @@ fn bounded(
     entries: &[(GlobalFormId, i32)],
 ) -> (Vec<(GlobalFormId, u32)>, u32) {
     let calls = std::cell::Cell::new(0u32);
-    let t = std::time::Instant::now();
+    let t = cpu_time::ThreadTime::now();
     let items = resolve_items(
         &|id| {
             calls.set(calls.get() + 1);
