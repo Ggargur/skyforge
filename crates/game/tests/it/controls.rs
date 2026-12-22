@@ -161,6 +161,7 @@ fn the_default_keys_are_the_games() {
         (KeyCode::F5, KeyAction::QuickSave),
         (KeyCode::F9, KeyAction::QuickLoad),
         (KeyCode::KeyI, KeyAction::Inventory),
+        (KeyCode::KeyP, KeyAction::Magic),
         (KeyCode::Slash, KeyAction::Skills),
         (KeyCode::Escape, KeyAction::Pause),
         (KeyCode::F1, KeyAction::ToggleFly),
@@ -176,7 +177,6 @@ fn the_default_keys_are_the_games() {
     // Their menus are not there yet.
     for code in [
         KeyCode::KeyJ,
-        KeyCode::KeyP,
         KeyCode::KeyM,
         KeyCode::KeyT,
         KeyCode::KeyQ,

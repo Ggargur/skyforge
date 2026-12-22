@@ -2,7 +2,7 @@
 //! (`interface/inventorymenu.swf`, `interface/containermenu.swf`,
 //! `interface/bartermenu.swf`, `interface/magicmenu.swf`): one category
 //! list, one item list, the item card and the player's bar at the bottom.
-//! What the magic menu does besides is in [`magic`].
+//! What the magic menu does besides is in the `magic` submodule.
 //!
 //! The movies' root clip is `Menu_mc`, an `ItemMenu` (the names are
 //! those SkyUI's open-source AS2 uses for the same menus, and the ones

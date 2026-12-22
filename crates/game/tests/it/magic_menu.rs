@@ -7,7 +7,7 @@ use std::sync::Arc;
 use sky_esp::testutil::{group, record, sub, tes4, zstr};
 use sky_game::boot::GameLog;
 use sky_game::combat::Combat;
-use sky_game::inventory::{equip, equip_left, gear_of};
+use sky_game::inventory::{equip, equip_left};
 use sky_game::magic_menu::{self, MagicTexts, Refused};
 use sky_loadorder::GlobalFormId;
 use sky_papyrus::MemorySource;
