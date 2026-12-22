@@ -65,6 +65,17 @@ pub const SMITHING_TRAINER: u32 = 0x981;
 pub const PLAIN_CLASS: u32 = 0x972;
 /// An actor of the plain class.
 pub const PLAIN_ACTOR: u32 = 0x982;
+/// A global (100) that stands for [`BONUS_GOLD`]'s chance none, like the
+/// Master Trader perk's global.
+pub const BONUS_GLOBAL: u32 = 0x990;
+/// A leveled list of 1000 gold whose chance none is [`BONUS_GLOBAL`].
+pub const BONUS_GOLD: u32 = 0x991;
+/// A chest holding [`BONUS_GOLD`], placed twice ([`BONUS_REF_A`],
+/// [`BONUS_REF_B`]) so a test can fill it under two values of the
+/// global.
+pub const BONUS_CHEST: u32 = 0x992;
+pub const BONUS_REF_A: u32 = 0xA30;
+pub const BONUS_REF_B: u32 = 0xA31;
 /// The game hour global's id in the player's plugin, 0 to 24.
 pub const GAME_HOUR: u32 = 0x38;
 pub const ROOM: u32 = 0xB00;
@@ -251,7 +262,39 @@ pub fn barter_plugin() -> Vec<u8> {
     let mut hour = sub(b"EDID", &zstr("GameHour"));
     hour.extend(sub(b"FNAM", b"f"));
     hour.extend(sub(b"FLTV", &12.0f32.to_le_bytes()));
-    f.extend(group(*b"GLOB", 0, &record(b"GLOB", 0, GAME_HOUR, &hour)));
+    let mut bonus = sub(b"EDID", &zstr("PerkBonusGlobal"));
+    bonus.extend(sub(b"FNAM", b"f"));
+    bonus.extend(sub(b"FLTV", &100.0f32.to_le_bytes()));
+    f.extend(group(
+        *b"GLOB",
+        0,
+        &[
+            record(b"GLOB", 0, GAME_HOUR, &hour),
+            record(b"GLOB", 0, BONUS_GLOBAL, &bonus),
+        ]
+        .concat(),
+    ));
+    let mut lvlo = 1u16.to_le_bytes().to_vec();
+    lvlo.extend([0, 0]);
+    lvlo.extend(GOLD.to_le_bytes());
+    lvlo.extend(1000u16.to_le_bytes());
+    lvlo.extend([0, 0]);
+    f.extend(group(
+        *b"LVLI",
+        0,
+        &rec(
+            b"LVLI",
+            BONUS_GOLD,
+            "VendorGoldBonus",
+            &[
+                sub(b"LVLD", &[0]),
+                sub(b"LVLG", &BONUS_GLOBAL.to_le_bytes()),
+                sub(b"LVLF", &[0]),
+                sub(b"LLCT", &[1]),
+                sub(b"LVLO", &lvlo),
+            ],
+        ),
+    ));
     let kw = |id: u32, name: &str| record(b"KYWD", 0, id, &sub(b"EDID", &zstr(name)));
     f.extend(group(
         *b"KYWD",
@@ -349,17 +392,29 @@ pub fn barter_plugin() -> Vec<u8> {
     f.extend(group(
         *b"CONT",
         0,
-        &rec(
-            b"CONT",
-            CHEST,
-            "MerchantChest",
-            &[
-                sub(b"CNTO", &le(&[GOLD, 500])),
-                sub(b"CNTO", &le(&[SWORD, 2])),
-                sub(b"CNTO", &le(&[POTION, 3])),
-                sub(b"DATA", &cont_data),
-            ],
-        ),
+        &[
+            rec(
+                b"CONT",
+                CHEST,
+                "MerchantChest",
+                &[
+                    sub(b"CNTO", &le(&[GOLD, 500])),
+                    sub(b"CNTO", &le(&[SWORD, 2])),
+                    sub(b"CNTO", &le(&[POTION, 3])),
+                    sub(b"DATA", &cont_data),
+                ],
+            ),
+            rec(
+                b"CONT",
+                BONUS_CHEST,
+                "BonusChest",
+                &[
+                    sub(b"CNTO", &le(&[BONUS_GOLD, 1])),
+                    sub(b"DATA", &cont_data),
+                ],
+            ),
+        ]
+        .concat(),
     ));
     f.extend(group(
         *b"FACT",
@@ -473,6 +528,8 @@ pub fn barter_plugin() -> Vec<u8> {
     let refs = [
         placed(MERCHANT_CHEST, CHEST, false),
         placed(FENCE_CHEST, CHEST, false),
+        placed(BONUS_REF_A, BONUS_CHEST, false),
+        placed(BONUS_REF_B, BONUS_CHEST, false),
         placed(MERCHANT_REF, MERCHANT, true),
         placed(FENCE_REF, FENCE, true),
         placed_at(NEARBY_REF, MERCHANT, true, 50.0),

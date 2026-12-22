@@ -36,7 +36,8 @@
 //! TODO(unverified): a list with no entry at or below the level gives
 //! its lowest level's entries (as [`crate::actors::pick_leveled`] does
 //! for actors) rather than nothing; the global that may stand for a
-//! list's chance none (`LVLG`) is not read.
+//! list's chance none (`LVLG`) is read into [`LeveledItems`] but only
+//! the runtime, which knows the globals' values, applies it.
 
 use std::collections::{BTreeMap, HashMap};
 
@@ -162,6 +163,8 @@ pub struct ContainerInfo {
 pub struct LeveledItems {
     pub flags: u8,
     pub chance_none: u8,
+    /// `LVLG`: a global whose value stands for the chance none.
+    pub chance_none_global: Option<GlobalFormId>,
     /// `(level, form, count)` in file order.
     pub entries: Vec<(u16, GlobalFormId, u16)>,
 }
@@ -404,6 +407,10 @@ impl World<'_> {
             Some(LeveledItems {
                 flags: l.flags.unwrap_or(0),
                 chance_none: l.chance_none.unwrap_or(0),
+                chance_none_global: l
+                    .chance_none_global
+                    .and_then(|g| g.resolve(self.load_order(), info.plugin).ok())
+                    .filter(|g| *g != GlobalFormId::NULL),
                 entries: l
                     .entries
                     .iter()

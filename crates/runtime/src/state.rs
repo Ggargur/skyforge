@@ -922,7 +922,22 @@ impl State {
         if let Some(v) = self.globals.get(&id) {
             return *v;
         }
-        let v = match self.world.with_record(id, |info, body| {
+        let v = self.global_from_record(id);
+        self.globals.insert(id, v);
+        v
+    }
+
+    /// A global's value without remembering it (for callers that only
+    /// have `&self`).
+    pub(crate) fn global_peek(&self, id: GlobalFormId) -> Option<f32> {
+        match self.globals.get(&id) {
+            Some(v) => *v,
+            None => self.global_from_record(id),
+        }
+    }
+
+    fn global_from_record(&self, id: GlobalFormId) -> Option<f32> {
+        match self.world.with_record(id, |info, body| {
             (info.signature.0 == *b"GLOB")
                 .then(|| {
                     Glob::decode(body, false)
@@ -933,9 +948,7 @@ impl State {
         }) {
             Some(Ok(v)) => v,
             _ => None,
-        };
-        self.globals.insert(id, v);
-        v
+        }
     }
 
     /// Sets a global; false when `id` is not a `GLOB`.

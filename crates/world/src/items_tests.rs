@@ -112,6 +112,7 @@ fn rolls_are_bounded_and_skip_nothing_counts() {
             flags: LVL_EACH_ITEM,
             chance_none: 0,
             entries: vec![(1, iid(1), 1), (1, iid(2), 1)],
+            ..Default::default()
         })
     };
     let items = resolve_items(&lists, &[(iid(1), 1000), (iid(3), 0), (iid(4), -2)], 1, 1);
@@ -170,6 +171,7 @@ fn a_list_that_holds_itself_gives_only_its_items() {
                 (1, iid(1), 1),
                 (1, iid(SWORD), 1),
             ],
+            ..Default::default()
         })
     };
     let (items, calls) = bounded(lists, &[(iid(1), 1)]);
@@ -190,6 +192,7 @@ fn two_lists_that_hold_each_other_end() {
                 flags,
                 chance_none: 0,
                 entries: vec![(1, other, 50), (1, other, 50), (1, iid(COIN), 3)],
+                ..Default::default()
             })
         };
         let (items, _) = bounded(lists, &[(iid(1), 100)]);
@@ -217,6 +220,7 @@ fn a_deep_fan_out_of_lists_is_cut_short() {
                     )
                 })
                 .collect(),
+            ..Default::default()
         })
     };
     let (items, calls) = bounded(lists, &[(GlobalFormId(7), 1)]);
@@ -234,6 +238,7 @@ fn a_list_named_twice_rolls_twice() {
             flags: 0,
             chance_none: 0,
             entries: (0..64).map(|i| (1, iid(0x100 + i), 1)).collect(),
+            ..Default::default()
         })
     };
     let differs = (0..8u64).any(|seed| {
