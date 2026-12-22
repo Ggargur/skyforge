@@ -1092,7 +1092,7 @@ impl LiveAi {
     /// A save loaded: the fights, arrows and the player's stance of the
     /// game left behind go.
     pub fn forget_fights(&mut self) {
-        self.driver.combat.loaded();
+        self.driver.forget_fights();
     }
 
     /// The player's gear follows what it has equipped (see

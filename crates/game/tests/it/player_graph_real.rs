@@ -8,9 +8,11 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use glam::Vec3;
+use sky_ai::AiConfig;
 use sky_ai::furniture::{MarkerUse, Side};
 use sky_esp::Subrecords;
-use sky_game::animation::vfs_projects;
+use sky_game::ai::AiDriver;
+use sky_game::animation::{Animator, vfs_projects};
 use sky_game::combat::Swing;
 use sky_game::player_graph::{Hands, PlayerAct, PlayerFrame, PlayerGraph};
 use sky_loadorder::GlobalFormId;
@@ -689,4 +691,257 @@ fn the_player_sits_and_gets_up_with_a_weapon_just_put_away() {
         }
     }
     assert!(failed.is_empty(), "{failed:#?}");
+}
+
+/// The graph is told the player sneaks or sprints for as long as it does,
+/// so that the state machines it enters meanwhile hear it (issue #295).
+#[test]
+#[ignore = "needs SKYRIM_DATA"]
+fn sneaking_and_sprinting_survive_starting_to_move_and_drawing() {
+    let Some((p, _)) = male() else { return };
+    let standing = || PlayerFrame {
+        grounded: true,
+        ..PlayerFrame::default()
+    };
+    let mut wrong = Vec::new();
+    let mut check = |what: String, g: &PlayerGraph, clip: &str| {
+        println!("{what}: {:?}", playing(g));
+        if !any(&playing(g), clip) {
+            wrong.push(format!("{what}: {:?}", playing(g)));
+        }
+    };
+    let sword = Some(Hands { right: 1, left: 0 });
+    for drawn in [None, sword] {
+        for speed in [80.0, 370.0] {
+            let mut g = PlayerGraph::new(Arc::clone(&p));
+            let mut f = PlayerFrame {
+                drawn,
+                ..standing()
+            };
+            go(&mut g, &mut f, 0.0, 2.0);
+            f.sneaking = true;
+            go(&mut g, &mut f, 0.0, 2.0);
+            go(&mut g, &mut f, speed, 1.0);
+            check(format!("sneak {drawn:?} at {speed}"), &g, "sneak");
+            f.sneaking = false;
+            go(&mut g, &mut f, speed, 1.0);
+            let gait = if speed > 100.0 { "run" } else { "walk" };
+            check(format!("stood up {drawn:?} at {speed}"), &g, gait);
+        }
+        for into_the_run in [0.2, 0.4] {
+            let mut g = PlayerGraph::new(Arc::clone(&p));
+            let mut f = PlayerFrame {
+                drawn,
+                ..standing()
+            };
+            go(&mut g, &mut f, 0.0, 2.0);
+            go(&mut g, &mut f, 370.0, into_the_run);
+            f.sprinting = true;
+            go(&mut g, &mut f, 500.0, 2.0);
+            let what = format!("sprint {into_the_run} s into a run, {drawn:?}");
+            check(what, &g, "sprint");
+        }
+    }
+    // Drawing and crouching on one frame.
+    let mut g = PlayerGraph::new(Arc::clone(&p));
+    let mut f = standing();
+    go(&mut g, &mut f, 0.0, 2.0);
+    f.sneaking = true;
+    f.drawn = sword;
+    go(&mut g, &mut f, 0.0, 3.0);
+    check("draw and crouch".into(), &g, "sneak1hm");
+    assert!(wrong.is_empty(), "{wrong:#?}");
+}
+
+/// The heaviest the clips named `what` get over `seconds` more.
+fn heaviest(g: &mut PlayerGraph, f: &mut PlayerFrame, speed: f32, seconds: f32, what: &str) -> f32 {
+    let mut most = 0.0f32;
+    for _ in 0..(seconds / DT) as usize {
+        go(g, f, speed, DT * 1.5);
+        let clips = playing(g);
+        let sum = g
+            .clips()
+            .iter()
+            .zip(&clips)
+            .filter(|(_, n)| n.contains(what))
+            .map(|(c, _)| c.weight)
+            .sum();
+        most = most.max(sum);
+    }
+    most
+}
+
+/// What the player does while it sneaks or sprints shows, though the graph
+/// is told the stance all the while, and the stance is back afterwards: in
+/// both views.
+#[test]
+#[ignore = "needs SKYRIM_DATA"]
+fn acts_show_while_sneaking_and_sprinting_in_both_views() {
+    let Some((third, v)) = male() else { return };
+    let first = vfs_projects(v)(sky_world::actors::FIRST_PERSON_BEHAVIOR).expect("first person");
+    let hit = |swing, power| PlayerAct::Attack { swing, power };
+    let cast = |on| PlayerAct::Cast { right: true, on };
+    let block = PlayerAct::Block;
+    let (sword, shield, torch) = ((1, 0), (1, 10), (1, 11));
+    let (great, axe) = ((5, 5), (6, 6));
+    // The hands, what comes before, the act (none: it is staggered) and the
+    // clip it shows, what ends it.
+    let bow = PlayerAct::BowDraw { crossbow: false };
+    let mut cases = vec![
+        (sword, None, None, "stagger", None),
+        (sword, None, Some(hit(Swing::Right, false)), "attack", None),
+        (sword, None, Some(hit(Swing::Right, true)), "attack", None),
+        (great, None, Some(hit(Swing::Right, false)), "attack", None),
+        ((7, 7), None, Some(bow), "bow_", Some(PlayerAct::BowRelease)),
+        ((9, 9), None, Some(cast(true)), "mrh_", Some(cast(false))),
+    ];
+    for hands in [sword, shield, torch, great, axe] {
+        cases.push((
+            hands,
+            None,
+            Some(block(true)),
+            "blockidle",
+            Some(block(false)),
+        ));
+        let bash = PlayerAct::Bash;
+        cases.push((
+            hands,
+            Some(block(true)),
+            Some(bash),
+            "bash",
+            Some(block(false)),
+        ));
+        // The block is up again after its bash.
+        cases.push((
+            hands,
+            Some(bash),
+            Some(block(true)),
+            "blockidle",
+            Some(block(false)),
+        ));
+    }
+    let mut wrong = Vec::new();
+    for (view, project) in [("first", &first), ("third", &third)] {
+        for &((right, left), before, act, clip, end) in &cases {
+            for (stance, speed) in [("sneak", 0.0f32), ("sneak", 80.0), ("sprint", 500.0)] {
+                // The graph takes no `attackPowerStart_Sprint`, told the
+                // stance again or not (issue #324).
+                let power = matches!(act, Some(PlayerAct::Attack { power: true, .. }));
+                if power && stance == "sprint" {
+                    continue;
+                }
+                let mut g = match view {
+                    "first" => PlayerGraph::first_person(Arc::clone(project)),
+                    _ => PlayerGraph::new(Arc::clone(project)),
+                };
+                let mut f = PlayerFrame {
+                    grounded: true,
+                    drawn: Some(Hands { right, left }),
+                    ..PlayerFrame::default()
+                };
+                go(&mut g, &mut f, 0.0, 2.0);
+                f.sneaking = stance == "sneak";
+                go(&mut g, &mut f, speed.min(370.0), 1.0);
+                f.sprinting = stance == "sprint";
+                go(&mut g, &mut f, speed, 1.0);
+                if let Some(b) = before {
+                    g.act(b);
+                    go(&mut g, &mut f, speed, 0.5);
+                }
+                match act {
+                    Some(a) => g.act(a),
+                    None => {
+                        g.send_event("staggerStart");
+                    }
+                }
+                let shown = heaviest(&mut g, &mut f, speed, 1.5, clip);
+                let during = playing(&g);
+                if let Some(e) = end {
+                    g.act(e);
+                }
+                go(&mut g, &mut f, speed, 3.0);
+                let what = format!("{view} person {stance} {speed} {right}/{left} {act:?}");
+                println!("{what}: {shown:.2} {during:?}, then {:?}", playing(&g));
+                // A cast is an arm laid over the pose.
+                let least = if clip == "mrh_" { 0.2 } else { 0.45 };
+                if shown < least {
+                    wrong.push(format!("{what}: {clip} at {shown:.2}: {during:?}"));
+                }
+                if stance == "sneak" && !any(&playing(&g), "sneak") {
+                    wrong.push(format!("{what}: no sneak after: {:?}", playing(&g)));
+                }
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "{wrong:#?}");
+}
+
+/// A save loaded with the block up (or after dying behind it), whose button
+/// is never let go: the block is down in both views, and sneaking off
+/// crouches.
+#[test]
+#[ignore = "needs SKYRIM_DATA"]
+fn a_load_takes_the_block_down_in_both_views() {
+    let Some((third, v)) = male() else { return };
+    let first = vfs_projects(v)(sky_world::actors::FIRST_PERSON_BEHAVIOR).expect("first person");
+    let mut driver = AiDriver::new(AiConfig::default());
+    driver.set_player_graph(Some(PlayerGraph::new(third)));
+    driver.set_view_graph(Some(PlayerGraph::first_person(first)));
+    let mut f = PlayerFrame {
+        grounded: true,
+        drawn: Some(Hands { right: 1, left: 10 }),
+        ..PlayerFrame::default()
+    };
+    let walk = |d: &mut AiDriver, f: &mut PlayerFrame, speed: f32, seconds: f32| {
+        for _ in 0..(seconds / DT) as usize {
+            f.feet += Vec3::X * speed * DT;
+            f.speed = speed;
+            d.animate_player(f, DT, GlobalFormId::new(0, 7));
+        }
+        [d.player_graph(), d.view_graph()].map(|g| playing(g.expect("a graph")))
+    };
+    walk(&mut driver, &mut f, 0.0, 2.0);
+    driver.player_act(PlayerAct::Block(true));
+    for clips in walk(&mut driver, &mut f, 0.0, 1.0) {
+        assert!(any(&clips, "blockidle"), "{clips:?}");
+    }
+    driver.forget_fights();
+    for clips in walk(&mut driver, &mut f, 0.0, 1.0) {
+        assert!(!any(&clips, "blockidle"), "{clips:?}");
+    }
+    f.sneaking = true;
+    walk(&mut driver, &mut f, 0.0, 1.0);
+    for clips in walk(&mut driver, &mut f, 80.0, 1.0) {
+        assert!(any(&clips, "sneak"), "{clips:?}");
+    }
+}
+
+/// The graph of an NPC that sneaks plays the sneaking clips, standing and
+/// walking.
+#[test]
+#[ignore = "needs SKYRIM_DATA"]
+fn a_sneaking_npc_s_graph_crouches() {
+    let Some((p, _)) = male() else { return };
+    let mut g = Animator::new(p, 0.0);
+    let mut feet = Vec3::ZERO;
+    let mut go = |g: &mut Animator, speed: f32| -> Vec<String> {
+        for _ in 0..60 {
+            feet.x += speed * DT;
+            g.update(feet, 0.0, speed, None, DT);
+        }
+        g.clips()
+            .iter()
+            .filter_map(|c| g.project().animation_path(c.animation))
+            .map(|p| p.to_ascii_lowercase())
+            .collect()
+    };
+    go(&mut g, 0.0);
+    g.set_sneaking(true);
+    let still = go(&mut g, 0.0);
+    assert!(any(&still, "sneak"), "{still:?}");
+    let walking = go(&mut g, 80.0);
+    assert!(any(&walking, "sneakwalk"), "{walking:?}");
+    g.set_sneaking(false);
+    let up = go(&mut g, 80.0);
+    assert!(!any(&up, "sneak"), "{up:?}");
 }
