@@ -544,6 +544,9 @@ pub struct Session<A: AudioOut> {
     inventory_request: bool,
     /// P was pressed: the magic menu opens.
     magic_request: bool,
+    /// Q pressed, and the hotkeys pressed, this frame.
+    favorites_request: bool,
+    hotkey_requests: Vec<u8>,
     /// The skills and level-up menus.
     progression: crate::progression_menus::ProgressionMenus,
     /// The skills menu's camera ([`crate::constellation`]) and the frame
@@ -889,6 +892,8 @@ impl<A: AudioOut> Session<A> {
             item_activation: None,
             inventory_request: false,
             magic_request: false,
+            favorites_request: false,
+            hotkey_requests: Vec::new(),
             progression: Default::default(),
             constellation: Default::default(),
             sky_menu: None,

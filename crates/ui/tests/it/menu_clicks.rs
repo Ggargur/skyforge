@@ -221,7 +221,7 @@ fn the_item_lists_take_a_click() {
             ItemMenuKind::Container => ItemMenuEvent::Take { id: 2, count: 1 },
             ItemMenuKind::Barter => ItemMenuEvent::Buy { id: 2, count: 1 },
             // Its own tests (`magic_menu`).
-            ItemMenuKind::Magic => unreachable!(),
+            ItemMenuKind::Magic | ItemMenuKind::Favorites => unreachable!(),
         };
         // One click on a row of the list takes it, the pointer over it.
         assert_eq!(

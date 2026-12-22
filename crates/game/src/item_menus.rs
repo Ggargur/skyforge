@@ -32,7 +32,12 @@
 //! theft when someone owns it. A skill book picked up or taken is read
 //! with it (UESP "Skill Books").
 //!
-//! TODO: favourites are not saved; a load forgets them.
+//! # Favourites
+//!
+//! F marks an item or a spell in the inventory and magic menus; Q opens
+//! the favourites menu on them ([`crate::favorites`]), where 1 to 8 give
+//! one a hotkey that equips or uses it in the world
+//! ([`ItemsView::hotkey`]).
 //!
 //! # Barter ([`sky_runtime::barter`])
 //!
@@ -70,6 +75,7 @@ use sky_world::World;
 use sky_world::items::ItemType;
 
 use crate::crafting::MadeRecords;
+use crate::favorites;
 use crate::items::{
     Encumbrance, ItemCatalog, carried_weight, gold_of, max_carry_weight, menu_items, note_text,
     player_info, take_from, value_of,
@@ -133,7 +139,6 @@ pub struct ItemsStep {
 #[derive(Debug, Default)]
 pub struct ItemsView {
     pub catalog: ItemCatalog,
-    favorites: BTreeSet<GlobalFormId>,
     encumbrance: Encumbrance,
     /// The inventory revision last looked at.
     revision: Option<u64>,
@@ -291,6 +296,35 @@ impl ItemsView {
         if let Some(m) = ui.item_menu(ItemMenuKind::Magic) {
             m.open_magic(&entries, &info);
             self.last_open = Some(t.elapsed());
+        }
+    }
+
+    /// Opens the favourites menu (Q).
+    pub fn open_favorites(&mut self, cx: &mut ItemsContext<'_>, ui: &mut UiLayer) {
+        if ui.wants_input() {
+            return;
+        }
+        let t = Instant::now();
+        let entries = favorites::entries(self, cx.world, cx.names, cx.rt);
+        if let Some(m) = ui.item_menu(ItemMenuKind::Favorites) {
+            m.open_favorites(&entries);
+            self.last_open = Some(t.elapsed());
+        }
+    }
+
+    /// The hotkey `slot` (from 0) pressed in the world: the favourite on it
+    /// is equipped, used or put away. Nothing without one, or when the
+    /// player no longer has it.
+    pub fn hotkey(&mut self, cx: &mut ItemsContext<'_>, ui: Option<&mut UiLayer>, slot: u8) {
+        let Some(form) = cx.rt.hotkey_form(slot) else {
+            return;
+        };
+        if favorites::may_favorite(self, cx, form) && !favorites::activate(self, cx, form, None) {
+            let text = self.magic_texts(cx).cant_equip;
+            match ui {
+                Some(ui) => ui.notify(&text),
+                None => eprintln!("notification: {text}"),
+            }
         }
     }
 
@@ -547,6 +581,7 @@ impl ItemsView {
             return (Vec::new(), info, BarterInfo::default());
         };
         let gold = gold_of(cx.rt);
+        let marked = marked(cx.rt);
         let mut items = Vec::new();
         if let Some(chest) = v.chest() {
             let mut wares = cx.rt.inventory(chest);
@@ -559,7 +594,7 @@ impl ItemsView {
                 true,
                 false,
                 gold,
-                &self.favorites,
+                &marked,
             );
         }
         let mut mine = cx.rt.inventory(cx.rt.player());
@@ -579,7 +614,7 @@ impl ItemsView {
             false,
             false,
             gold,
-            &self.favorites,
+            &marked,
         ));
         let p = cx.rt.barter_prices(&v);
         let barter = BarterInfo {
@@ -601,6 +636,7 @@ impl ItemsView {
     ) -> (Vec<MenuItem>, PlayerInfo) {
         let me = cx.rt.player();
         let gold = gold_of(cx.rt);
+        let marked = marked(cx.rt);
         let mine = cx.rt.inventory(me);
         let mut items = Vec::new();
         if let Some(p) = self.pocket.clone().filter(|p| Some(p.victim) == container) {
@@ -617,7 +653,7 @@ impl ItemsView {
                 true,
                 stealing,
                 gold,
-                &self.favorites,
+                &marked,
             );
         }
         items.extend(menu_items(
@@ -628,7 +664,7 @@ impl ItemsView {
             false,
             false,
             gold,
-            &self.favorites,
+            &marked,
         ));
         let info = player_info(&mut self.catalog, cx.world, cx.names, cx.rt);
         (items, info)
@@ -645,6 +681,7 @@ impl ItemsView {
         let me = cx.rt.player();
         let gold = gold_of(cx.rt);
         let detected = cx.rt.detects(p.victim, me);
+        let marked = marked(cx.rt);
         let mut theirs = cx.rt.inventory(p.victim);
         let forms: Vec<GlobalFormId> = theirs.items.keys().copied().collect();
         for f in forms {
@@ -660,7 +697,7 @@ impl ItemsView {
             true,
             true,
             gold,
-            &self.favorites,
+            &marked,
         );
         items.extend(menu_items(
             &mut self.catalog,
@@ -670,7 +707,7 @@ impl ItemsView {
             false,
             false,
             gold,
-            &self.favorites,
+            &marked,
         ));
         for i in &mut items {
             let form = GlobalFormId(i.id);
@@ -780,6 +817,13 @@ impl ItemsView {
             return;
         };
         let container = match kind {
+            ItemMenuKind::Favorites => {
+                let entries = favorites::entries(self, cx.world, cx.names, cx.rt);
+                if let Some(m) = ui.item_menu(kind) {
+                    m.set_favorites(&entries);
+                }
+                return;
+            }
             ItemMenuKind::Magic => {
                 let (entries, info) = self.magic_lists(cx);
                 if let Some(m) = ui.item_menu(kind) {
@@ -902,9 +946,27 @@ impl ItemsView {
             }
             ItemMenuEvent::Favorite { id } => {
                 let form = GlobalFormId(id);
-                if !self.favorites.remove(&form) {
-                    self.favorites.insert(form);
+                if cx.rt.is_favorite(form) || favorites::may_favorite(self, cx, form) {
+                    cx.rt.toggle_favorite(form);
                 }
+                if let Some(ui) = ui {
+                    self.refresh(cx, ui);
+                }
+            }
+            ItemMenuEvent::FavoriteUse { id, left } => {
+                let form = GlobalFormId(id);
+                let done = favorites::may_favorite(self, cx, form)
+                    && favorites::activate(self, cx, form, Some(left));
+                if let Some(ui) = ui {
+                    if !done {
+                        let text = self.magic_texts(cx).cant_equip;
+                        ui.notify(&text);
+                    }
+                    self.refresh(cx, ui);
+                }
+            }
+            ItemMenuEvent::Hotkey { id, slot } => {
+                cx.rt.assign_hotkey(GlobalFormId(id), slot);
                 if let Some(ui) = ui {
                     self.refresh(cx, ui);
                 }
@@ -939,7 +1001,7 @@ impl ItemsView {
                     self.pocket = None;
                 }
                 ItemMenuKind::Barter => self.vendor = None,
-                ItemMenuKind::Inventory | ItemMenuKind::Magic => {}
+                ItemMenuKind::Inventory | ItemMenuKind::Magic | ItemMenuKind::Favorites => {}
             },
         }
     }
@@ -968,7 +1030,7 @@ impl ItemsView {
     }
 
     /// Uses the player's `form` (see the module docs).
-    fn use_item(&mut self, cx: &mut ItemsContext<'_>, form: GlobalFormId) {
+    pub(crate) fn use_item(&mut self, cx: &mut ItemsContext<'_>, form: GlobalFormId) {
         let me = cx.rt.player();
         if cx.rt.item_count(me, form) == 0 {
             return;
@@ -1024,6 +1086,11 @@ impl ItemsView {
     }
 }
 
+/// The forms the player marked, for the item lists.
+fn marked(rt: &Runtime) -> BTreeSet<GlobalFormId> {
+    rt.favorites().into_iter().map(|f| f.form).collect()
+}
+
 /// A scroll goes to the right hand (the weapon there goes away, and so
 /// does a spell held in both hands): the attack key reads it like a
 /// spell, and it is used up ([`crate::combat`]). Used again, it leaves
@@ -1060,6 +1127,7 @@ mod tests {
 
     use super::*;
     use sky_papyrus::{MemoryLog, MemorySource};
+    use sky_ui::EquipMark;
     use sky_world::item_fixture::*;
 
     #[test]
@@ -1376,5 +1444,93 @@ mod tests {
         assert_eq!(cx.rt.item_count(npc, iid(SKILL_BOOK)), 1);
         assert!(!cx.rt.is_book_read(iid(SKILL_BOOK)));
         assert_eq!(step.caught, None);
+    }
+
+    /// F marks what may be marked; the favourites menu lists it with its
+    /// count and mark, its buttons are the two hands, and what is gone is
+    /// forgotten.
+    #[test]
+    fn favourites_are_marked_listed_and_equipped_by_hand() {
+        let world: Arc<World<'static>> = items_world().expect("world");
+        let mut rt = Runtime::new(world.clone(), MemorySource::default(), MemoryLog::default());
+        let me = rt.player();
+        rt.add_item(me, iid(SWORD), 2);
+        rt.add_item(me, iid(POTION), 3);
+        rt.add_item(me, iid(KEY), 1);
+        rt.add_item(iid(ROOM_CHEST), iid(APPLE), 1);
+        let nobody = |_: &Runtime| Vec::new();
+        let mut cx = ItemsContext {
+            rt: &mut rt,
+            world: &world,
+            names: None,
+            witnesses: &nobody,
+        };
+        let mut view = ItemsView::default();
+        let mut step = ItemsStep::default();
+        let kind = ItemMenuKind::Favorites;
+        let send = |view: &mut ItemsView, cx: &mut ItemsContext<'_>, e| {
+            view.menu_event(cx, None, kind, e, &mut ItemsStep::default());
+        };
+        // A key, and what the player does not carry, are not marked.
+        for form in [SWORD, POTION, KEY, APPLE] {
+            let e = ItemMenuEvent::Favorite { id: iid(form).0 };
+            view.menu_event(&mut cx, None, ItemMenuKind::Inventory, e, &mut step);
+        }
+        assert_eq!(cx.rt.favorites().len(), 2);
+        let list = |view: &mut ItemsView, cx: &mut ItemsContext<'_>| {
+            crate::favorites::entries(view, cx.world, cx.names, cx.rt)
+        };
+        let of = |l: &[sky_ui::FavoriteEntry], form: u32| {
+            let e = l.iter().find(|e| e.id == iid(form).0).expect("listed");
+            (e.name.clone(), e.mark, e.hotkey)
+        };
+        let listed = list(&mut view, &mut cx);
+        assert_eq!(listed.len(), 2);
+        assert!(of(&listed, POTION).0.ends_with(" (3)"));
+        assert_eq!(of(&listed, SWORD).1, EquipMark::None);
+        let sword = |left| ItemMenuEvent::FavoriteUse {
+            id: iid(SWORD).0,
+            left,
+        };
+        // The right button's hand, the left, both.
+        send(&mut view, &mut cx, sword(false));
+        assert_eq!(of(&list(&mut view, &mut cx), SWORD).1, EquipMark::Right);
+        send(&mut view, &mut cx, sword(true));
+        assert_eq!(of(&list(&mut view, &mut cx), SWORD).1, EquipMark::Both);
+        send(&mut view, &mut cx, sword(false));
+        assert_eq!(of(&list(&mut view, &mut cx), SWORD).1, EquipMark::Left);
+        send(&mut view, &mut cx, sword(true));
+        assert_eq!(of(&list(&mut view, &mut cx), SWORD).1, EquipMark::None);
+        // With one sword the left hand takes it from the right.
+        cx.rt.remove_item(me, iid(SWORD), 1);
+        send(&mut view, &mut cx, sword(false));
+        send(&mut view, &mut cx, sword(true));
+        assert_eq!(of(&list(&mut view, &mut cx), SWORD).1, EquipMark::Left);
+        assert_eq!(cx.rt.inventory(me).hands[0], Some(iid(SWORD)));
+        assert_eq!(cx.rt.inventory(me).hands[1], None);
+        send(
+            &mut view,
+            &mut cx,
+            ItemMenuEvent::Hotkey {
+                id: iid(SWORD).0,
+                slot: 4,
+            },
+        );
+        assert_eq!(of(&list(&mut view, &mut cx), SWORD).2, Some(4));
+        // Its hotkey puts it away whichever hand holds it.
+        view.hotkey(&mut cx, None, 4);
+        assert!(cx.rt.inventory(me).equipped.is_empty());
+        // Drunk to the last: gone from the list and the marks.
+        for _ in 0..3 {
+            let id = iid(POTION).0;
+            send(
+                &mut view,
+                &mut cx,
+                ItemMenuEvent::FavoriteUse { id, left: false },
+            );
+        }
+        assert_eq!(cx.rt.item_count(me, iid(POTION)), 0);
+        assert_eq!(list(&mut view, &mut cx).len(), 1);
+        assert!(!cx.rt.is_favorite(iid(POTION)));
     }
 }

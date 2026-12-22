@@ -10,7 +10,8 @@ use sky_ui::{CrosshairTarget, HudState, UiKey, heading_from_yaw};
 use winit::keyboard::KeyCode;
 
 use crate::controls::{
-    BOOK, ControlMap, Device, GAMEPLAY, ITEM_MENU, LOCKPICKING, MENU_MODE, scan_code,
+    BOOK, ControlMap, Device, FAVORITES_MENU, GAMEPLAY, ITEM_MENU, LOCKPICKING, MENU_MODE,
+    scan_code,
 };
 
 /// The HUD's state: the player's health, magicka and stamina from the
@@ -59,11 +60,12 @@ pub fn ui_messages(messages: Vec<Message>) -> UiMessages {
 /// Which menus' bindings the keys are read by.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub enum MenuKeys {
-    /// Every menu but the two below.
+    /// Every menu but those below.
     #[default]
     Plain,
     Book,
     Lockpicking,
+    Favorites,
 }
 
 /// The menu key for a keyboard key, when a menu takes the keyboard: the
@@ -108,6 +110,39 @@ pub fn menu_key(map: &ControlMap, menu: MenuKeys, code: KeyCode) -> Option<UiKey
             if bound(BOOK, "NextPage") {
                 return Some(UiKey::Right);
             }
+        }
+        MenuKeys::Favorites => {
+            // Q, the menu's own key, leaves it (its context's "Cancel");
+            // the hotkeys are the gameplay ones.
+            const HOTKEYS: [(&str, char); 8] = [
+                ("Hotkey1", '1'),
+                ("Hotkey2", '2'),
+                ("Hotkey3", '3'),
+                ("Hotkey4", '4'),
+                ("Hotkey5", '5'),
+                ("Hotkey6", '6'),
+                ("Hotkey7", '7'),
+                ("Hotkey8", '8'),
+            ];
+            for (event, digit) in HOTKEYS {
+                if bound(GAMEPLAY, event) {
+                    return Some(UiKey::Letter(digit));
+                }
+            }
+            if bound(ITEM_MENU, "YButton") {
+                return Some(UiKey::Letter('f'));
+            }
+            if bound(ITEM_MENU, "LeftEquip") {
+                return Some(UiKey::Letter('q'));
+            }
+            return [
+                ("Cancel", UiKey::Escape),
+                ("Accept", UiKey::Enter),
+                ("Up", UiKey::Up),
+                ("Down", UiKey::Down),
+            ]
+            .into_iter()
+            .find_map(|(event, key)| bound(FAVORITES_MENU, event).then_some(key));
         }
         MenuKeys::Plain => {
             // The item menus': drop or take all, favourite, leave.
@@ -166,7 +201,7 @@ pub fn parse_ui_key_at(s: &str) -> Result<(u64, UiKey), String> {
         "down" => UiKey::Down,
         "left" => UiKey::Left,
         "right" => UiKey::Right,
-        l if l.len() == 1 && l.chars().all(|c| c.is_ascii_lowercase()) => {
+        l if l.len() == 1 && l.chars().all(|c| c.is_ascii_alphanumeric()) => {
             UiKey::Letter(l.chars().next().unwrap_or('a'))
         }
         _ => return Err(format!("`{key}`: not a menu key")),

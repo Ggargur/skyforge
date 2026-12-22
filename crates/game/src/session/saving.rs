@@ -230,11 +230,13 @@ impl<A: AudioOut> Session<A> {
         if let Some(ui) = self.ui.as_mut() {
             ui.clear_messages();
         }
-        // So do the item menus and the favourites (not saved yet).
+        // So do the item menus (the favourites are the runtime's).
         self.items = Default::default();
         self.item_activation = None;
         self.pickpocket_request = None;
         self.read_request = None;
+        self.favorites_request = false;
+        self.hotkey_requests.clear();
         self.close_book(scene);
         self.lock_activation = None;
         self.bench_activation = None;

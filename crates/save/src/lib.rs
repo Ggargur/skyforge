@@ -74,6 +74,7 @@
 //!   - `OWNR`: the owners scripts gave references (a rented bed), with the
 //!     faction rank (without: the owners the records give);
 //!   - `BOOK`: the books the player has read;
+//!   - `FAVS`: the player's favourites and their hotkeys;
 //!   - `STAT`: the misc stats (`QueryStat`: the kill counters);
 //!   - `CRFT`: the ingredient effects and enchantments the player
 //!     learned, the potions, enchantments and items it made, the improved

@@ -1708,6 +1708,9 @@ impl State {
                 .actor_state(actor)
                 .is_some_and(|a| a.spells.remove(&spell));
         if had {
+            if actor == self.player {
+                self.forget_favorite(spell);
+            }
             self.dispel_where(actor, |e| e.source == spell && e.caster == Some(actor));
             if self.shouts.equipped.get(&actor) == Some(&spell) {
                 self.shouts.equipped.remove(&actor);

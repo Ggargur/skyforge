@@ -1510,6 +1510,10 @@ impl Runtime {
         lock(&self.shared).equip_shout(actor, shout)
     }
 
+    pub fn unequip_shout(&mut self, actor: GlobalFormId, shout: GlobalFormId) -> bool {
+        lock(&self.shared).unequip_shout(actor, shout)
+    }
+
     pub fn equipped_shout(&self, actor: GlobalFormId) -> Option<GlobalFormId> {
         lock(&self.shared).equipped_shout(actor)
     }

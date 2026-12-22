@@ -413,6 +413,10 @@ struct Args {
     /// Open the tween menu (Tab) at this presented frame (for smoke runs).
     #[arg(long)]
     tween_at: Option<u64>,
+    /// Open the favourites menu at this presented frame, as Q does (for
+    /// smoke runs; `--ui-key-at` marks favourites with `f` first).
+    #[arg(long)]
+    favorites_at: Option<u64>,
     /// Activate this locked door or container once the scripts and menus
     /// are up (its key, or the lockpicking menu; `--give Lockpick:5`
     /// gives picks): its form id in hex, as `--talk-to` (for smoke runs).
@@ -1603,6 +1607,7 @@ fn main() -> Result<()> {
         barter_with: args.barter_with.map(form_id),
         train_with: args.train_with.map(form_id),
         tween_at: args.tween_at,
+        favorites_at: args.favorites_at,
         pickpocket: args.pickpocket.map(form_id),
         lockpick: args.lockpick.map(form_id),
         craft: args.craft.map(form_id),

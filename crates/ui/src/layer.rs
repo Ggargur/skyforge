@@ -40,6 +40,7 @@ const INVENTORY: &str = "interface/inventorymenu.swf";
 const CONTAINER: &str = "interface/containermenu.swf";
 const BARTER: &str = "interface/bartermenu.swf";
 const MAGIC: &str = "interface/magicmenu.swf";
+const FAVORITES: &str = "interface/favoritesmenu.swf";
 const LOCKPICKING: &str = "interface/lockpickingmenu.swf";
 const BOOK_BAR: &str = "interface/bookmenu.swf";
 const BOOK_PAGES: &str = "interface/book.swf";
@@ -51,11 +52,12 @@ const TWEEN: &str = crate::tween_menu::PATH;
 /// The HUD's mode under the crafting menu ([`Hud::set_mode`]).
 pub const HUD_CRAFTING_MODE: &str = "InventoryMode";
 /// The item menus, in the order they are looked at.
-const ITEM_MENUS: [ItemMenuKind; 4] = [
+const ITEM_MENUS: [ItemMenuKind; 5] = [
     ItemMenuKind::Inventory,
     ItemMenuKind::Container,
     ItemMenuKind::Barter,
     ItemMenuKind::Magic,
+    ItemMenuKind::Favorites,
 ];
 
 /// Wall time spent in the UI per frame (advance and render, CPU side,
@@ -257,6 +259,7 @@ pub struct UiLayer {
     container: Option<Slot<ItemMenu>>,
     barter: Option<Slot<ItemMenu>>,
     magic: Option<Slot<ItemMenu>>,
+    favorites: Option<Slot<ItemMenu>>,
     lockpicking: Option<Slot<LockpickingMenu>>,
     book: Option<Slot<BookMenu>>,
     crafting: Option<Slot<CraftingMenu>>,
@@ -297,6 +300,7 @@ impl UiLayer {
             container: None,
             barter: None,
             magic: None,
+            favorites: None,
             lockpicking: None,
             book: None,
             crafting: None,
@@ -332,6 +336,7 @@ impl UiLayer {
             (CONTAINER, ItemMenuKind::Container),
             (BARTER, ItemMenuKind::Barter),
             (MAGIC, ItemMenuKind::Magic),
+            (FAVORITES, ItemMenuKind::Favorites),
         ] {
             let slot = layer.open(path).map(|(menu, texture, origin)| Slot {
                 item: ItemMenu::new(menu, kind),
@@ -344,6 +349,7 @@ impl UiLayer {
                 ItemMenuKind::Container => layer.container = slot,
                 ItemMenuKind::Barter => layer.barter = slot,
                 ItemMenuKind::Magic => layer.magic = slot,
+                ItemMenuKind::Favorites => layer.favorites = slot,
             }
         }
         layer.lockpicking = layer.open(LOCKPICKING).map(|(menu, texture, origin)| Slot {
@@ -599,13 +605,15 @@ impl UiLayer {
         }
     }
 
-    /// The inventory, container, barter or magic menu, when it loaded.
+    /// The inventory, container, barter, magic or favourites menu, when it
+    /// loaded.
     pub fn item_menu(&mut self, kind: ItemMenuKind) -> Option<&mut ItemMenu> {
         match kind {
             ItemMenuKind::Inventory => self.inventory.as_mut(),
             ItemMenuKind::Container => self.container.as_mut(),
             ItemMenuKind::Barter => self.barter.as_mut(),
             ItemMenuKind::Magic => self.magic.as_mut(),
+            ItemMenuKind::Favorites => self.favorites.as_mut(),
         }
         .map(|s| &mut s.item)
     }
@@ -616,16 +624,23 @@ impl UiLayer {
             ItemMenuKind::Container => self.container.as_ref(),
             ItemMenuKind::Barter => self.barter.as_ref(),
             ItemMenuKind::Magic => self.magic.as_ref(),
+            ItemMenuKind::Favorites => self.favorites.as_ref(),
         }
     }
 
     /// The item menu that is open, if any.
     pub fn open_item_menu(&self) -> Option<ItemMenuKind> {
-        [&self.inventory, &self.container, &self.barter, &self.magic]
-            .into_iter()
-            .flatten()
-            .find(|s| s.item.is_open())
-            .map(|s| s.item.kind())
+        [
+            &self.inventory,
+            &self.container,
+            &self.barter,
+            &self.magic,
+            &self.favorites,
+        ]
+        .into_iter()
+        .flatten()
+        .find(|s| s.item.is_open())
+        .map(|s| s.item.kind())
     }
 
     /// What the player did in the item menus since the last take.
@@ -659,8 +674,8 @@ impl UiLayer {
     /// do. The set is CommonLibSSE's `kPausesGame` flag, menu by menu
     /// (the flags noted in its `RE/*/*Menu.h`); the HUD, the dialogue menu
     /// and the crafting menu do not carry it. A menu added here (the
-    /// journal, the map, sleep and wait, favourites: all flagged) is one
-    /// more line.
+    /// journal, the map, sleep and wait: all flagged) is one more line.
+    /// The favourites menu is an item menu here.
     pub fn pauses_game(&self) -> bool {
         self.message_open()
             || self.open_item_menu().is_some()
@@ -721,6 +736,8 @@ impl UiLayer {
             status(INVENTORY, &self.inventory),
             status(CONTAINER, &self.container),
             status(BARTER, &self.barter),
+            status(MAGIC, &self.magic),
+            status(FAVORITES, &self.favorites),
             status(LOCKPICKING, &self.lockpicking),
             status(CRAFTING, &self.crafting),
             status(BOOK_BAR, &self.book),
@@ -1309,12 +1326,14 @@ impl UiLayer {
             (CONTAINER, ItemMenuKind::Container),
             (BARTER, ItemMenuKind::Barter),
             (MAGIC, ItemMenuKind::Magic),
+            (FAVORITES, ItemMenuKind::Favorites),
         ] {
             let field = match kind {
                 ItemMenuKind::Inventory => &mut self.inventory,
                 ItemMenuKind::Container => &mut self.container,
                 ItemMenuKind::Barter => &mut self.barter,
                 ItemMenuKind::Magic => &mut self.magic,
+                ItemMenuKind::Favorites => &mut self.favorites,
             };
             let mut slot = field.take();
             self.swap_if_stopped(&mut slot, path);
@@ -1323,6 +1342,7 @@ impl UiLayer {
                 ItemMenuKind::Container => self.container = slot,
                 ItemMenuKind::Barter => self.barter = slot,
                 ItemMenuKind::Magic => self.magic = slot,
+                ItemMenuKind::Favorites => self.favorites = slot,
             }
         }
         let mut lockpicking = self.lockpicking.take();
