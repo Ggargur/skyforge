@@ -358,6 +358,12 @@ where the camera faces. The rest comes from what the player does:
 | Draws and looses a bow | `bowAttackStart` (`crossbowAttackStart`), `attackRelease` |
 | Casts and lets go | `bWantCastRight` with `BeginCastRight`, then `MRh_SpellRelease_Event` (left: `...Left`, `MLh_...`) |
 
+`moveStart` is told when the player starts moving, and again whenever a
+state the graph is in would take it while the player still moves (not
+during a block). The states of an attack, a draw or a sheathe, a block, a
+bow shot and a cast end in standing ones, so without this the player
+glided in its idle afterwards.
+
 `SneakStart` and `SprintStart` are repeated because the locomotion state
 machine that `moveStart` enters starts upright and running, as does the one
 a draw or a landing returns to; a graph already sneaking or sprinting takes

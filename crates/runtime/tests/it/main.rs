@@ -4,6 +4,7 @@
 
 mod actor_traits;
 mod alias_events;
+mod alias_packages;
 mod ambient;
 mod animation_events;
 mod approach;

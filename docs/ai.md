@@ -38,6 +38,31 @@ Packages are re-evaluated every real second, staggered, and on
 Changes send `OnPackageEnd`, `OnPackageChange` and `OnPackageStart` to the
 actor's scripts, and `GetCurrentPackage` answers.
 
+### Packages from quest aliases
+
+An actor in an alias of a running quest also has that alias's packages
+(`ALPC`). The order, first tried first, is the CK wiki's "Package Stack": a
+scene's package, then the alias packages with the higher quest priority first,
+then the actor's own. Equal priorities are taken by quest FormID, two aliases
+of one quest in the quest's alias order (both TODO(unverified)). Their
+conditions and their "reference alias" locations and targets name the aliases
+of the quest that gave them.
+
+The runtime keeps who fills which alias, so `ForceRefTo`, `Clear`, quest start
+and stop and a loaded save change the list without a scan. Nothing of it is
+saved beyond the aliases.
+
+At a new game this is why Jarl Balgruuf holds the place `MQ103` (priority 81)
+gives him rather than the throne `DialogueWhiterun` (30) gives him. While
+`MQ102` (82) runs, its packages have him on the throne again. This follows
+from the data and the order above; it has not been compared with the running
+game (TODO(unverified)).
+
+Not yet: the override package lists of an alias (`SPOR`, `OCOR`, `GWOR`,
+`ECOR`), location-alias places, alias targets of an actor's own packages, and
+the load doors toward a place only an alias package names (they are known once
+the space they are in has been read).
+
 ## Procedures
 
 | Procedure | Behaviour |
