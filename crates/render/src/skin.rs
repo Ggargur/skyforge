@@ -8,7 +8,7 @@
 //! placed at `B` (bone → model root), the vertex lands at
 //! `sum_i w_i * B_i * S_i * p`. Measured over vanilla body and armor NIFs,
 //! with `B` the bone nodes the NIF itself carries this reproduces the shape
-//! where its own node transform puts it (`tests/real_data.rs` in sky-game),
+//! where its own node transform puts it (`tests/it/skinning_real.rs`),
 //! so the shape's node transform and `NiSkinData`'s overall skin transform
 //! are not applied on top. An actor's palette takes `B` from its skeleton
 //! (bones matched by name, case-insensitively) and falls back to the NIF's
@@ -16,7 +16,7 @@
 //!
 //! In SSE files the packed vertex data's bone indices already index the
 //! skin instance's bone list: skinning with them as they are reproduces
-//! the shapes (see `tests/real_data.rs`), although most partitions' own
+//! the shapes (see `tests/it/skinning_real.rs`), although most partitions' own
 //! bone palettes are not the identity (29246 of 37123 vanilla ones are
 //! not), so the partition palettes are not applied on top. Legacy shapes
 //! without packed weights take them from `NiSkinData` (the four heaviest

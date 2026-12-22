@@ -1,0 +1,695 @@
+//! Scenes over a synthetic plugin: started with their quest or by script,
+//! two actors talking, timers, a phase that waits on a condition,
+//! fragments and events, a save in the middle of one.
+use crate::common;
+
+use std::time::Duration;
+
+use common::*;
+use sky_esp::testutil::{group, record, sub, tes4, zstr};
+use sky_loadorder::GlobalFormId;
+use sky_papyrus::testutil::{Func, Script};
+use sky_papyrus::{MemoryLog, MemorySource, ObjRef, Value};
+use sky_runtime::{Runtime, ScriptedSay, form_handle};
+
+const VOICE: u32 = 0x0100_0810;
+const NPC_A: u32 = 0x0100_0820;
+const NPC_B: u32 = 0x0100_0821;
+const A: u32 = 0x0100_0A20;
+const B: u32 = 0x0100_0A21;
+/// Not started with the game; its scenes begin with it.
+const Q_SCENES: u32 = 0x0100_0D20;
+/// The quest of the scene that gates a phase on a stage.
+const Q_GATE: u32 = 0x0100_0D21;
+const S_TALK: u32 = 0x0100_0E00;
+const S_GATED: u32 = 0x0100_0E01;
+const S_LATER: u32 = 0x0100_0E02;
+/// Flagged "Show All Text" only; its first speaker talks to the second
+/// and faces it.
+const S_STAGED: u32 = 0x0100_0E03;
+const T_A: u32 = 0x0100_1100;
+const T_B: u32 = 0x0100_1101;
+const T_HIT: u32 = 0x0100_1102;
+const I_A: u32 = 0x0100_1200;
+const I_B: u32 = 0x0100_1201;
+
+const EQ: u8 = 0;
+const GET_STAGE_DONE: u16 = 59;
+
+fn own(local: u32) -> GlobalFormId {
+    GlobalFormId::new(1, local & 0xFF_FFFF)
+}
+
+fn u32b(x: u32) -> Vec<u8> {
+    x.to_le_bytes().to_vec()
+}
+
+fn w(s: &str) -> Vec<u8> {
+    let mut v = (s.len() as u16).to_le_bytes().to_vec();
+    v.extend(s.as_bytes());
+    v
+}
+
+fn topic(id: u32, edid: &str, quest: u32, info: u32, line: &str) -> Vec<u8> {
+    let b = [
+        sub(b"EDID", &zstr(edid)),
+        sub(b"PNAM", &50.0f32.to_le_bytes()),
+        sub(b"QNAM", &u32b(quest)),
+        // Category scene.
+        sub(b"DATA", &[0, 2, 0, 0]),
+        sub(b"SNAM", b"SCEN"),
+        sub(b"TIFC", &u32b(1)),
+    ]
+    .concat();
+    let mut t = vec![0u8; 24];
+    t[12] = 1;
+    let i = [
+        sub(b"ENAM", &[0, 0, 0, 0]),
+        sub(b"TRDT", &t),
+        sub(b"NAM1", &zstr(line)),
+    ]
+    .concat();
+    let mut out = record(b"DIAL", 0, id, &b);
+    out.extend(group(id.to_le_bytes(), 7, &record(b"INFO", 0, info, &i)));
+    out
+}
+
+/// A line of the combat's topics (a bark), by subtype.
+fn bark_topic(id: u32, subtype: &[u8; 4], quest: u32, line: &str) -> Vec<u8> {
+    let b = [
+        sub(b"EDID", &zstr(&format!("Bark{id:X}"))),
+        sub(b"PNAM", &50.0f32.to_le_bytes()),
+        sub(b"QNAM", &u32b(quest)),
+        sub(b"DATA", &[0, 7, 0, 0]),
+        sub(b"SNAM", subtype),
+        sub(b"TIFC", &u32b(1)),
+    ]
+    .concat();
+    let mut t = vec![0u8; 24];
+    t[12] = 1;
+    let i = [
+        sub(b"ENAM", &[0, 0, 0, 0]),
+        sub(b"TRDT", &t),
+        sub(b"NAM1", &zstr(line)),
+    ]
+    .concat();
+    let mut out = record(b"DIAL", 0, id, &b);
+    out.extend(group(
+        id.to_le_bytes(),
+        7,
+        &record(b"INFO", 0, id + 0x1000, &i),
+    ));
+    out
+}
+
+fn quest(id: u32, edid: &str, aliases: &[Vec<u8>]) -> Vec<u8> {
+    let mut b = sub(b"EDID", &zstr(edid));
+    b.extend(sub(b"DNAM", &dnam(0)));
+    b.extend(sub(b"NEXT", &[]));
+    for a in aliases {
+        b.extend(a.clone());
+    }
+    for stage in [10u16, 20] {
+        let mut i = stage.to_le_bytes().to_vec();
+        i.extend([0, 0]);
+        b.extend(sub(b"INDX", &i));
+    }
+    record(b"QUST", 0, id, &b)
+}
+
+/// One action: dialogue (0), package (1) or timer (2).
+struct Act {
+    kind: u16,
+    alias: u32,
+    start: u32,
+    end: u32,
+    topic: u32,
+    seconds: f32,
+    /// `HTID`: the alias spoken to.
+    target: u32,
+    /// The action's `FNAM`.
+    flags: u32,
+}
+
+const NO_TARGET: u32 = 0xFFFF_FFFF;
+
+fn say(alias: u32, phase: u32, topic: u32) -> Act {
+    Act {
+        kind: 0,
+        alias,
+        start: phase,
+        end: phase,
+        topic,
+        seconds: 0.0,
+        target: NO_TARGET,
+        flags: 0,
+    }
+}
+
+/// A line to the alias `target`, turning to face it when `face`.
+fn say_to(alias: u32, phase: u32, topic: u32, target: u32, face: bool) -> Act {
+    Act {
+        target,
+        flags: if face { 0x8000 } else { 0 },
+        ..say(alias, phase, topic)
+    }
+}
+
+fn timer(phase: u32, seconds: f32) -> Act {
+    Act {
+        kind: 2,
+        alias: 0,
+        start: phase,
+        end: phase,
+        topic: 0,
+        seconds,
+        target: NO_TARGET,
+        flags: 0,
+    }
+}
+
+/// A scene of `phases` (each with its start and completion conditions).
+/// The start and completion conditions of a phase.
+type Phase = (Vec<Vec<u8>>, Vec<Vec<u8>>);
+
+#[allow(clippy::too_many_arguments)]
+fn scene(
+    id: u32,
+    quest: u32,
+    flags: u32,
+    phases: &[Phase],
+    actors: &[u32],
+    actions: &[Act],
+    vmad_fragments: bool,
+    conditions: &[Vec<u8>],
+) -> Vec<u8> {
+    let mut b = sub(b"EDID", &zstr("TestScene"));
+    if vmad_fragments {
+        let mut d = vmad(&[("SF_Scene", vec![])]);
+        d.push(2);
+        d.push(3);
+        d.extend(w("SF_Scene"));
+        for f in ["Fragment_0", "Fragment_1"] {
+            d.push(0);
+            d.extend(w("SF_Scene"));
+            d.extend(w(f));
+        }
+        // One phase fragment: the start of phase 1.
+        d.extend(1u16.to_le_bytes());
+        d.extend([1, 1, 0, 0, 0, 0]);
+        d.extend(w("SF_Scene"));
+        d.extend(w("Fragment_2"));
+        b.extend(sub(b"VMAD", &d));
+    }
+    b.extend(sub(b"FNAM", &u32b(flags)));
+    for (start, done) in phases {
+        b.extend(sub(b"HNAM", &[]));
+        b.extend(sub(b"NAM0", &zstr("")));
+        for c in start {
+            b.extend(c.clone());
+        }
+        b.extend(sub(b"NEXT", &[]));
+        for c in done {
+            b.extend(c.clone());
+        }
+        b.extend(sub(b"NEXT", &[]));
+        b.extend(sub(b"WNAM", &u32b(200)));
+        b.extend(sub(b"HNAM", &[]));
+    }
+    for a in actors {
+        b.extend(sub(b"ALID", &u32b(*a)));
+        b.extend(sub(b"LNAM", &u32b(0)));
+        b.extend(sub(b"DNAM", &u32b(0)));
+    }
+    for (n, a) in actions.iter().enumerate() {
+        b.extend(sub(b"ANAM", &a.kind.to_le_bytes()));
+        b.extend(sub(b"NAM0", &zstr("")));
+        b.extend(sub(b"ALID", &u32b(a.alias)));
+        b.extend(sub(b"INAM", &u32b(n as u32 + 1)));
+        b.extend(sub(b"SNAM", &u32b(a.start)));
+        b.extend(sub(b"ENAM", &u32b(a.end)));
+        if a.flags != 0 {
+            b.extend(sub(b"FNAM", &u32b(a.flags)));
+        }
+        match a.kind {
+            0 => {
+                b.extend(sub(b"DATA", &u32b(a.topic)));
+                b.extend(sub(b"HTID", &u32b(a.target)));
+            }
+            2 => b.extend(sub(b"SNAM", &a.seconds.to_le_bytes())),
+            _ => {}
+        }
+        b.extend(sub(b"ANAM", &[]));
+    }
+    b.extend(sub(b"PNAM", &u32b(quest)));
+    b.extend(sub(b"INAM", &u32b(actions.len() as u32)));
+    for c in conditions {
+        b.extend(c.clone());
+    }
+    record(b"SCEN", 0, id, &b)
+}
+
+fn scene_plugin() -> Vec<u8> {
+    let mut f = tes4(0, 0, &["Test.esm"], None);
+    f.extend(group(
+        *b"VTYP",
+        0,
+        &record(b"VTYP", 0, VOICE, &sub(b"EDID", &zstr("FemaleNord"))),
+    ));
+    let npc = |id, name: &str| {
+        record(
+            b"NPC_",
+            0,
+            id,
+            &[sub(b"EDID", &zstr(name)), sub(b"VTCK", &u32b(VOICE))].concat(),
+        )
+    };
+    let mut npcs = npc(NPC_A, "Alva");
+    npcs.extend(npc(NPC_B, "Borg"));
+    f.extend(group(*b"NPC_", 0, &npcs));
+
+    let mut quests = quest(
+        Q_SCENES,
+        "SceneQuest",
+        &[
+            alias(0, "First", b"ALFR", A),
+            alias(1, "Second", b"ALFR", B),
+        ],
+    );
+    quests.extend(quest(Q_GATE, "GateQuest", &[alias(0, "First", b"ALFR", A)]));
+    f.extend(group(*b"QUST", 0, &quests));
+
+    let mut topics = topic(T_A, "SceneTopicA", Q_SCENES, I_A, "Did you see that?");
+    topics.extend(topic(T_B, "SceneTopicB", Q_SCENES, I_B, "I did."));
+    topics.extend(bark_topic(T_HIT, b"HIT_", Q_SCENES, "Ow!"));
+    f.extend(group(*b"DIAL", 0, &topics));
+
+    // Begin with the quest, stop it at the end; phase 0: A speaks, phase
+    // 1: three seconds, phase 2: B answers.
+    let talk = scene(
+        S_TALK,
+        Q_SCENES,
+        3,
+        &[(vec![], vec![]), (vec![], vec![]), (vec![], vec![])],
+        &[0, 1],
+        &[say(0, 0, T_A), timer(1, 3.0), say(1, 2, T_B)],
+        true,
+        &[],
+    );
+    // A phase that waits on a stage of the gate quest; the scene itself
+    // starts only when told to and only if stage 10 was done.
+    let gated = scene(
+        S_GATED,
+        Q_GATE,
+        0,
+        &[
+            (vec![], vec![]),
+            (vec![ctda(EQ, 1.0, GET_STAGE_DONE, Q_GATE, 20)], vec![]),
+        ],
+        &[0],
+        &[timer(0, 0.0)],
+        false,
+        &[ctda(EQ, 1.0, GET_STAGE_DONE, Q_GATE, 10)],
+    );
+    // Starts only by script.
+    let later = scene(
+        S_LATER,
+        Q_SCENES,
+        0,
+        &[(vec![], vec![])],
+        &[0],
+        &[timer(0, 100.0)],
+        false,
+        &[],
+    );
+    // Flag 4 is "Show All Text", not a start flag: the quest starting
+    // does not begin it. A talks to B facing it; B answers to no one.
+    let staged = scene(
+        S_STAGED,
+        Q_SCENES,
+        4,
+        &[(vec![], vec![]), (vec![], vec![])],
+        &[0, 1],
+        &[say_to(0, 0, T_A, 1, true), say(1, 1, T_B)],
+        false,
+        &[],
+    );
+    f.extend(group(*b"SCEN", 0, &[talk, gated, later, staged].concat()));
+
+    let refs = [
+        placed(b"ACHR", A, 0x400, NPC_A, [0.0; 3], None, None),
+        placed(b"ACHR", B, 0x400, NPC_B, [60.0, 0.0, 0.0], None, None),
+    ]
+    .concat();
+    let label = 0x0100_0900u32.to_le_bytes();
+    let mut contents = record(b"CELL", 0, 0x0100_0900, &sub(b"EDID", &zstr("Hall")));
+    contents.extend(group(label, 6, &group(label, 8, &refs)));
+    let subblock = group(0i32.to_le_bytes(), 3, &contents);
+    f.extend(group(*b"CELL", 0, &group(0i32.to_le_bytes(), 2, &subblock)));
+    f
+}
+
+fn fresh() -> Runtime {
+    let world = world_of(vec![("Test.esm", plugin()), ("Scene.esp", scene_plugin())]);
+    let mut src = MemorySource::default();
+    let sf = Script::new("SF_Scene")
+        .extends("Scene")
+        .func("", "Fragment_0", event(&trace("scene begin")))
+        .func("", "Fragment_1", event(&trace("scene end")))
+        .func("", "Fragment_2", event(&trace("phase 1 starts")))
+        .func("", "OnBegin", event(&trace("OnBegin event")))
+        .func("", "OnEnd", event(&trace("OnEnd event")));
+    let scene_class = Script::new("Scene")
+        .extends("Form")
+        .func("", "Start", Func::new("None").native())
+        .func("", "ForceStart", Func::new("None").native())
+        .func("", "Stop", Func::new("None").native())
+        .func("", "IsPlaying", Func::new("Bool").native())
+        .func(
+            "",
+            "IsActionComplete",
+            Func::new("Bool").params(&[("i", "Int")]).native(),
+        );
+    for s in library()
+        .iter()
+        .chain(game_scripts().iter())
+        .chain([&sf, &scene_class])
+    {
+        src.insert(s.name(), s.build());
+    }
+    let mut rt = Runtime::new(world, src, MemoryLog::default());
+    rt.start_new_game().expect("startup");
+    rt.run_ops(1_000_000);
+    rt.take_messages();
+    rt
+}
+
+fn traces(rt: &mut Runtime) -> Vec<String> {
+    rt.take_messages()
+        .into_iter()
+        .filter_map(|m| match m {
+            sky_runtime::Message::Trace { text, .. } => Some(text),
+            _ => None,
+        })
+        .collect()
+}
+
+/// The text of the one line a scripted say holds.
+fn said(s: &ScriptedSay) -> String {
+    match &s.lines[0].responses[0].text {
+        Some(sky_runtime::DialogueText::Inline(t)) => t.clone(),
+        other => format!("{other:?}"),
+    }
+}
+
+fn secs(rt: &mut Runtime, s: f64) {
+    rt.advance_time(Duration::from_secs_f64(s), false, 0.0);
+    rt.run_ops(1_000_000);
+}
+
+fn call(rt: &mut Runtime, scene: u32, f: &str, args: Vec<Value>) -> sky_papyrus::StackId {
+    let id = rt
+        .vm_mut()
+        .call_method(ObjRef::new(form_handle(own(scene)), "Scene"), f, args);
+    rt.run_ops(1_000_000);
+    id
+}
+
+#[test]
+fn a_scene_flagged_to_begin_with_its_quest_plays_its_phases_in_order() {
+    let mut rt = fresh();
+    assert!(!rt.scene_playing(own(S_TALK)));
+    assert!(rt.start_quest(own(Q_SCENES)));
+    rt.run_ops(1_000_000);
+    assert!(rt.scene_playing(own(S_TALK)));
+    // The other scene of the quest was not flagged.
+    assert!(!rt.scene_playing(own(S_LATER)));
+
+    // Time passes and the first action begins: the first actor speaks.
+    secs(&mut rt, 0.1);
+    let lines = rt.take_say_requests();
+    assert_eq!(lines.len(), 1);
+    assert_eq!(lines[0].lines[0].speaker, own(A));
+    assert_eq!(said(&lines[0]), "Did you see that?");
+    assert_eq!(rt.scene_phase(own(S_TALK)), Some(0));
+    // Nothing moves on until the line is over, however long it takes.
+    secs(&mut rt, 30.0);
+    assert_eq!(rt.scene_phase(own(S_TALK)), Some(0));
+    assert!(rt.take_say_requests().is_empty());
+    // No script waits for it: the call reports nothing to wake.
+    assert!(!rt.say_finished(lines[0].id));
+    rt.run_ops(1_000_000);
+
+    // Phase 1 is a timer of three seconds.
+    secs(&mut rt, 0.1);
+    assert_eq!(rt.scene_phase(own(S_TALK)), Some(1));
+    secs(&mut rt, 2.5);
+    assert_eq!(rt.scene_phase(own(S_TALK)), Some(1));
+    secs(&mut rt, 0.6);
+    // Phase 2: the second actor answers.
+    secs(&mut rt, 0.1);
+    let lines = rt.take_say_requests();
+    assert_eq!(lines.len(), 1, "phase {:?}", rt.scene_phase(own(S_TALK)));
+    assert_eq!(lines[0].lines[0].speaker, own(B));
+    assert_eq!(said(&lines[0]), "I did.");
+    rt.say_finished(lines[0].id);
+    secs(&mut rt, 0.1);
+    // Over; the scene stopped its quest ("stop quest on end").
+    assert!(!rt.scene_playing(own(S_TALK)));
+    assert!(!rt.quest(own(Q_SCENES)).expect("quest").running);
+    assert_eq!(
+        traces(&mut rt),
+        [
+            "OnBegin event",
+            "scene begin",
+            "phase 1 starts",
+            "OnEnd event",
+            "scene end"
+        ]
+    );
+}
+
+#[test]
+fn start_looks_at_the_scene_conditions_and_force_start_does_not() {
+    let mut rt = fresh();
+    assert!(rt.start_quest(own(Q_GATE)));
+    rt.run_ops(1_000_000);
+    // Stage 10 was not done: the scene's own condition fails.
+    assert!(!rt.start_scene(own(S_GATED), false));
+    assert!(!rt.scene_playing(own(S_GATED)));
+    assert!(rt.set_stage(own(Q_GATE), 10));
+    rt.run_ops(1_000_000);
+    assert!(rt.start_scene(own(S_GATED), false));
+    assert!(rt.scene_playing(own(S_GATED)));
+    // Not twice.
+    assert!(!rt.start_scene(own(S_GATED), false));
+    assert!(rt.stop_scene(own(S_GATED)));
+    assert!(!rt.stop_scene(own(S_GATED)));
+    assert!(rt.start_scene(own(S_GATED), true));
+}
+
+#[test]
+fn a_phase_waits_for_its_start_conditions() {
+    let mut rt = fresh();
+    rt.start_quest(own(Q_GATE));
+    rt.run_ops(1_000_000);
+    assert!(rt.start_scene(own(S_GATED), true));
+    secs(&mut rt, 0.1);
+    // Phase 0 (a timer of nothing) is done; phase 1 waits for stage 20.
+    assert_eq!(rt.scene_phase(own(S_GATED)), Some(1));
+    secs(&mut rt, 20.0);
+    assert!(rt.scene_playing(own(S_GATED)));
+    assert!(rt.set_stage(own(Q_GATE), 20));
+    rt.run_ops(1_000_000);
+    secs(&mut rt, 0.1);
+    assert!(!rt.scene_playing(own(S_GATED)));
+}
+
+#[test]
+fn natives_start_stop_and_ask_a_scene() {
+    let mut rt = fresh();
+    rt.start_quest(own(Q_SCENES));
+    rt.run_ops(1_000_000);
+    let playing = |rt: &mut Runtime| {
+        let id = call(rt, S_LATER, "IsPlaying", vec![]);
+        matches!(rt.vm_mut().take_result(id), Some(Value::Bool(true)))
+    };
+    assert!(!playing(&mut rt));
+    call(&mut rt, S_LATER, "Start", vec![]);
+    assert!(playing(&mut rt));
+    assert!(rt.scene_playing(own(S_LATER)));
+    call(&mut rt, S_LATER, "Stop", vec![]);
+    assert!(!playing(&mut rt));
+    call(&mut rt, S_LATER, "ForceStart", vec![]);
+    assert!(playing(&mut rt));
+    // Its only action (a hundred seconds) is not complete yet.
+    let id = call(&mut rt, S_LATER, "IsActionComplete", vec![Value::Int(1)]);
+    assert!(matches!(
+        rt.vm_mut().take_result(id),
+        Some(Value::Bool(false))
+    ));
+}
+
+#[test]
+fn a_scene_ends_with_its_quest() {
+    let mut rt = fresh();
+    rt.start_quest(own(Q_SCENES));
+    rt.run_ops(1_000_000);
+    assert!(rt.start_scene(own(S_LATER), false));
+    assert!(rt.scene_playing(own(S_TALK)) && rt.scene_playing(own(S_LATER)));
+    rt.vm_mut().call_method(
+        ObjRef::new(form_handle(own(Q_SCENES)), "Quest"),
+        "Stop",
+        vec![],
+    );
+    rt.run_ops(1_000_000);
+    assert!(!rt.scene_playing(own(S_TALK)) && !rt.scene_playing(own(S_LATER)));
+    // A scene of a quest that does not run does not start.
+    assert!(!rt.start_scene(own(S_LATER), true));
+}
+
+#[test]
+fn a_scene_in_the_middle_is_saved_and_goes_on_after_a_load() {
+    let mut rt = fresh();
+    rt.start_quest(own(Q_SCENES));
+    rt.run_ops(1_000_000);
+    secs(&mut rt, 0.1);
+    let first = rt.take_say_requests();
+    rt.say_finished(first[0].id);
+    secs(&mut rt, 0.1);
+    secs(&mut rt, 1.0);
+    assert_eq!(rt.scene_phase(own(S_TALK)), Some(1));
+    let snap = rt.snapshot();
+    assert_eq!(snap.scenes.playing.len(), 1);
+    let p = &snap.scenes.playing[0];
+    assert_eq!(
+        (p.scene, p.phase, p.begun, p.began),
+        (own(S_TALK), 1, true, true)
+    );
+    assert_eq!(p.done, [0]);
+    assert_eq!(p.timers.len(), 1);
+    assert!((p.timers[0].1 - 2.0).abs() < 0.2, "{:?}", p.timers);
+    assert!(snap.scenes.check().is_ok());
+
+    // A load puts it back where it was: the first line is not said again,
+    // the timer goes on from what it had left.
+    let mut copy = fresh();
+    copy.restore(&snap);
+    copy.run_ops(1_000_000);
+    assert!(copy.scene_playing(own(S_TALK)));
+    assert_eq!(copy.scene_phase(own(S_TALK)), Some(1));
+    assert_eq!(copy.snapshot().scenes, snap.scenes);
+    secs(&mut copy, 0.1);
+    assert!(copy.take_say_requests().is_empty());
+    secs(&mut copy, 2.2);
+    secs(&mut copy, 0.1);
+    let answer = copy.take_say_requests();
+    assert_eq!(answer.len(), 1);
+    assert_eq!(said(&answer[0]), "I did.");
+
+    // A save of a scene whose quest no longer runs puts nothing back.
+    let mut stopped = fresh();
+    stopped.restore(&snap);
+    let mut snap2 = snap.clone();
+    snap2.quests.retain(|(q, _)| *q != own(Q_SCENES));
+    let mut other = fresh();
+    other.restore(&snap2);
+    assert!(!other.scene_playing(own(S_TALK)));
+}
+
+#[test]
+fn a_load_ends_the_scenes_of_the_session_before_it() {
+    let mut rt = fresh();
+    rt.start_quest(own(Q_SCENES));
+    rt.run_ops(1_000_000);
+    secs(&mut rt, 0.1);
+    assert!(rt.scene_playing(own(S_TALK)));
+    // A save made before the scene began.
+    let (clean, _) = (fresh().snapshot(), ());
+    rt.restore(&clean);
+    assert!(!rt.scene_playing(own(S_TALK)));
+    assert!(rt.take_say_requests().is_empty());
+    // The line of the old session being over does not touch anything.
+    assert!(!rt.say_finished(1));
+}
+
+#[test]
+fn flag_four_alone_does_not_begin_with_the_quest() {
+    let mut rt = fresh();
+    assert!(rt.start_quest(own(Q_SCENES)));
+    rt.run_ops(1_000_000);
+    secs(&mut rt, 0.1);
+    assert!(rt.scene_playing(own(S_TALK)));
+    assert!(!rt.scene_playing(own(S_STAGED)));
+    // A script starts it, as for any scene without the begin flag.
+    assert!(rt.start_scene(own(S_STAGED), false));
+    assert!(rt.scene_playing(own(S_STAGED)));
+}
+
+#[test]
+fn a_scene_line_says_who_it_is_for_whether_to_face_and_whether_to_show_the_text() {
+    let mut rt = fresh();
+    assert!(rt.start_quest(own(Q_SCENES)));
+    rt.run_ops(1_000_000);
+    // Only the staged scene is of interest: stop the one that began.
+    assert!(rt.stop_scene(own(S_TALK)));
+    assert!(rt.start_scene(own(S_STAGED), false));
+    secs(&mut rt, 0.1);
+    let lines = rt.take_say_requests();
+    assert_eq!(lines.len(), 1);
+    assert_eq!(lines[0].lines[0].speaker, own(A));
+    let stage = lines[0].stage;
+    assert_eq!(stage.target, Some(own(B)), "A talks to B");
+    assert!(stage.face_target, "the action has the Face Target flag");
+    assert!(stage.show_all_text, "the scene has Show All Text");
+    rt.say_finished(lines[0].id);
+    secs(&mut rt, 0.1);
+    // B's line names no target and has no flag; the scene's flag stays.
+    let lines = rt.take_say_requests();
+    assert_eq!(lines.len(), 1);
+    assert_eq!(lines[0].lines[0].speaker, own(B));
+    assert_eq!(lines[0].stage.target, None);
+    assert!(!lines[0].stage.face_target);
+    assert!(lines[0].stage.show_all_text);
+}
+
+#[test]
+fn a_script_say_has_no_staging() {
+    let mut rt = fresh();
+    assert!(rt.start_quest(own(Q_SCENES)));
+    rt.run_ops(1_000_000);
+    secs(&mut rt, 0.1);
+    // The talk scene (flags 3: no Show All Text) names no targets.
+    let lines = rt.take_say_requests();
+    assert_eq!(lines.len(), 1);
+    assert_eq!(lines[0].stage, sky_runtime::SayStage::default());
+}
+
+#[test]
+fn a_bark_does_not_cut_off_the_line_of_a_scene() {
+    use sky_runtime::actor_values::{Hit, HitOutcome};
+    let mut rt = fresh();
+    assert!(rt.start_quest(own(Q_SCENES)));
+    rt.run_ops(1_000_000);
+    secs(&mut rt, 0.1);
+    let lines = rt.take_say_requests();
+    assert_eq!(lines.len(), 1);
+    assert_eq!(lines[0].lines[0].speaker, own(A));
+    // A is in the middle of its line: a blow makes it say nothing over it.
+    let blow = Hit {
+        target: own(A),
+        attacker: Some(rt.player()),
+        source: None,
+        damage: 0.1,
+        power: false,
+        blocked: false,
+    };
+    assert!(matches!(rt.hit(blow), HitOutcome::Damaged(_)));
+    assert!(rt.take_say_requests().is_empty());
+    // The line over, the next blow is answered.
+    rt.say_finished(lines[0].id);
+    assert!(matches!(rt.hit(blow), HitOutcome::Damaged(_)));
+    let barks = rt.take_say_requests();
+    assert_eq!(barks.len(), 1);
+    assert_eq!(said(&barks[0]), "Ow!");
+}

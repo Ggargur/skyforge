@@ -56,7 +56,7 @@ const MIN_FIT_SIZE: f64 = 8.0;
 /// not a hang.
 #[cfg(not(test))]
 const MAX_SCRIPT_TIME: Duration = Duration::from_millis(50);
-/// Unit tests run debug builds on shared CI runners, where an honest
+/// Unit tests run on shared, loaded CI runners, where an honest
 /// script can take longer than 50 ms; a runaway one still hits this.
 #[cfg(test)]
 const MAX_SCRIPT_TIME: Duration = Duration::from_secs(1);
@@ -602,10 +602,9 @@ impl Menu {
         let safe = (SAFE_INSET.0 as i32, SAFE_INSET.1 as i32);
         swf.insert_at_start(&bridge::init_action_tag(swf.stage_size()?, safe))?;
         let file = path.rsplit('/').next().unwrap_or(path);
-        let base_limit = assets.script_time_limit().unwrap_or(MAX_SCRIPT_TIME);
         let script_limit = match budget {
-            Some(_) => base_limit.max(MOD_SCRIPT_TIME),
-            None => base_limit,
+            Some(_) => MAX_SCRIPT_TIME.max(MOD_SCRIPT_TIME),
+            None => MAX_SCRIPT_TIME,
         };
         let guard = budget.map(|b| Rc::new(Guard::new(b)));
         let movie_bytes = swf.to_bytes();

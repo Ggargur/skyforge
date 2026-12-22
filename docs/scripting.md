@@ -153,11 +153,11 @@ references handled, Papyrus errors, and the unbound natives scripts called.
 
 ```sh
 # Boot the five masters, run 600 frames, print errors and unbound natives:
-cargo test -p sky-runtime --release --test real_data -- --ignored --nocapture
+cargo test -p sky-runtime --test it real_data:: -- --ignored --nocapture
 # Count the condition functions and alias fill types vanilla quests use:
-cargo test -p sky-conditions --release --test usage -- --ignored --nocapture
+cargo test -p sky-conditions --test usage -- --ignored --nocapture
 # Headless run of Whiterun's exterior, then the Bannered Mare, no GPU:
-cargo test -p sky-game --release --test scripts_real -- --ignored --nocapture
+cargo test -p sky-game --test it scripts_real:: -- --ignored --nocapture
 ```
 
 ## Not done

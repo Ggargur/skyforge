@@ -220,7 +220,7 @@ mod real_data {
     /// before its own code: a mod's box that works until clicked, then
     /// allocates without end, as Better MessageBox Controls' does.
     #[test]
-    #[ignore = "needs SKYRIM_DATA; run in release"]
+    #[ignore = "needs SKYRIM_DATA"]
     fn a_runaway_added_to_the_base_games_message_box_is_contained_and_swapped() {
         let dir = PathBuf::from(std::env::var("SKYRIM_DATA").expect("SKYRIM_DATA"));
         let vfs = Arc::new(

@@ -7,7 +7,7 @@
 //! Layouts follow the xEdit definitions (`wbDefinitionsTES5`) and UESP
 //! ("Skyrim Mod:Mod File Format/SHOU", "/WOOP", "/ARTO", "/EFSH"),
 //! checked against every record of the five masters
-//! (`tests/magic_data.rs`).
+//! (`tests/it/magic_data.rs`).
 
 use std::borrow::Cow;
 

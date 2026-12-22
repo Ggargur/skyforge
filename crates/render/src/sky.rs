@@ -6,7 +6,7 @@
 //! hour and the weather arrives as a [`SkyFrame`].
 //!
 //! Colour rules (public nif.xml data plus measurement of the vanilla meshes,
-//! checked in `tests/real_data.rs`):
+//! checked in `tests/it/real_data.rs`):
 //!
 //! * atmosphere: vertex colour `rgb` are weights of the horizon (red), lower
 //!   (green) and upper (blue) sky colours, vertex alpha fades the dome out

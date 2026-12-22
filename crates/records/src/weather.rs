@@ -3,7 +3,7 @@
 //!
 //! Layouts follow the public UESP pages (`Skyrim Mod:Mod File Format/CLMT`
 //! and `/WTHR`) and xEdit's definitions; the sizes handled are the ones the
-//! five vanilla masters contain (checked by `tests/real_data.rs`). Like every
+//! five vanilla masters contain (checked by `tests/it/real_data.rs`). Like every
 //! view, they keep all subrecords raw for a byte-exact round trip.
 
 use std::borrow::Cow;

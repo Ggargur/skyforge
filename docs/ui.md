@@ -327,7 +327,7 @@ finish between frames (`MovieClipLoader.onLoadInit`, `LoadVars.onData`,
 | Heap growth in one call | 256 MiB | 16.6 MiB (the same) |
 
 The base game's figures come from running every base game movie as if a
-mod's, used as the game uses it (`tests/modded_menus.rs`), and none of them
+mod's, used as the game uses it (`tests/it/modded_menus.rs`), and none of them
 is stopped. Each limit is at least ten times the largest figure. Per menu:
 
 | Menu | Actions | Heap |
@@ -424,9 +424,7 @@ itself.
   does not import is given to the player as a font under that name, which a
   text run falls back to (#150).
 - **Script limits.** The base game's scripts may run 50 ms at a time
-  before the player stops them. Tests of the real menus in unoptimised
-  builds raise it (`UiAssets::set_script_time_limit`), since honest scripts
-  take longer there. A mod's scripts run under a budget instead
+  before the player stops them, in the tests of the real menus too. A mod's scripts run under a budget instead
   ([Modded menus](#modded-menus)).
 - **Drawing.** Ruffle uses the same wgpu version as the renderer and shares
   its device. Each menu is drawn into its own texture and blended over the
@@ -455,12 +453,16 @@ script-guard commit, from a fork ([Modded menus](#modded-menus)).
 
 ## Tests
 
+One file at a time, or the whole binary with `--test-threads 4`: the real
+menus run at the 50 ms script limit, which a loaded machine can overrun.
+
 ```sh
-cargo test -p sky-ui --release --test real_data -- --ignored --nocapture
-cargo test -p sky-ui --release --test books -- --ignored --nocapture
-cargo test -p sky-ui --release --test crafting_menu -- --ignored --nocapture
-cargo test -p sky-ui --release --test modded_menus -- --ignored --nocapture
-cargo test -p sky-ui --release --lib real_data -- --ignored --nocapture
+cargo test -p sky-ui --test it -- --ignored --nocapture --test-threads 4
+cargo test -p sky-ui --test it real_data:: -- --ignored --nocapture
+cargo test -p sky-ui --test it books:: -- --ignored --nocapture
+cargo test -p sky-ui --test it crafting_menu:: -- --ignored --nocapture
+cargo test -p sky-ui --test it modded_menus:: -- --ignored --nocapture
+cargo test -p sky-ui --lib real_data -- --ignored --nocapture
 ```
 
 The runaway scripts the budget is tested against (`src/runaway.rs`: an

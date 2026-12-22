@@ -1,6 +1,6 @@
 //! Which condition functions and alias fill types the vanilla masters use
 //! in quest stage log entries and aliases. Run with
-//! `SKYRIM_DATA="<Skyrim>/Data" cargo test -p sky-conditions --release --test usage -- --ignored --nocapture`.
+//! `SKYRIM_DATA="<Skyrim>/Data" cargo test -p sky-conditions --test usage -- --ignored --nocapture`.
 
 use std::collections::BTreeMap;
 use std::path::PathBuf;

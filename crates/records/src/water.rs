@@ -2,7 +2,7 @@
 //!
 //! Layout from the public UESP page (`Skyrim Mod:Mod File Format/WATR`) and
 //! xEdit's definitions, checked against the vanilla masters (all 90 records
-//! of the five masters round-trip byte for byte; see `tests/real_data.rs`).
+//! of the five masters round-trip byte for byte; see `tests/it/real_data.rs`).
 //! `DNAM` is 228 bytes in most records and 232 in a few (a trailing `u32`
 //! flag word); only those two sizes exist in the vanilla data.
 //!

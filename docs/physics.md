@@ -138,5 +138,5 @@ never went below the ground it stood on in any walk.
 ## Tests
 
 ```sh
-cargo test -p sky-game --release --test physics_real -- --ignored --nocapture --test-threads 1
+cargo test -p sky-game --test it physics_real:: -- --ignored --nocapture --test-threads 1
 ```
