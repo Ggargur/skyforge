@@ -141,7 +141,8 @@ Pull requests that could change frame cost report these numbers.
   - for a short wait in every frame, limit the *fastest* of many frames by
     the clock.
 
-  Limits of a minute or more, which only guard against a hang, are fine.
+  A deadline that only stops a test from hanging on another thread's work is
+  not a speed limit; give it a minute or more.
 
 ## CI
 
