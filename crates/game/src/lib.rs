@@ -56,6 +56,7 @@ pub mod scripts;
 pub mod session;
 pub mod setup;
 pub mod sink;
+pub mod sleep_wait;
 pub mod sky;
 pub mod speech_face;
 pub mod spell_art;

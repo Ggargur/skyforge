@@ -313,3 +313,38 @@ fn a_paused_world_stands_still_and_goes_on_without_a_jump() {
         "{gained} at once after the menu"
     );
 }
+
+/// Hours passing at once move the calendar, a quicksave then keeps them,
+/// and sleeping or waiting is refused in the air.
+#[test]
+fn time_passes_is_saved_and_is_refused_in_the_air() {
+    let mut r = boot();
+    r.until("the scripts to start", 60, |s, _| s.runtime().is_some());
+    r.step(&Input::default());
+    let before = r.session.game_days();
+    r.session.pass_time(48.5);
+    r.step(&Input::default());
+    let after = r.session.game_days();
+    assert!((after - before - 48.5 / 24.0).abs() < 1e-3, "{before} {after}");
+    r.step(&key(KeyCode::F5));
+    let path = r.save_path();
+    r.until("the save to be written", 30, |_, _| path.exists());
+    r.session.pass_time(10.0);
+    r.step(&key(KeyCode::F9));
+    r.until("the save to load", 60, |s, _| {
+        (s.game_days() - after).abs() < 1e-2
+    });
+
+    // Falling: no waiting and no sleeping.
+    let_the_player_go(&mut r);
+    let at = r.session.game_days();
+    let refused = r.session.rest(false, 3).expect_err("in the air");
+    assert!(refused.contains("cannot wait"), "{refused}");
+    let refused = r.session.rest(true, 3).expect_err("in the air");
+    assert!(refused.contains("cannot sleep"), "{refused}");
+    assert!((r.session.game_days() - at).abs() < 1e-3);
+    // Flying (the viewer's camera) is not in the air to the game.
+    r.step(&key(KeyCode::F1));
+    r.session.rest(false, 3).expect("may wait");
+    assert!((r.session.game_days() - at - 3.0 / 24.0).abs() < 1e-2);
+}

@@ -19,7 +19,10 @@
 //! `RegisterForSleep` sends `OnSleepStart(start, desired end)`, in game
 //! days, and `OnSleepStop(interrupted)` (the `.psc` of `Form`).
 
+use sky_loadorder::GlobalFormId;
 use sky_papyrus::{Handle, Value};
+
+use crate::actor_values::HEALTH;
 
 use crate::forms::EventKind;
 use crate::natives::lock;
@@ -48,6 +51,23 @@ impl Runtime {
     /// meanwhile has them due, and they fire after it loads.
     pub fn hold_game_updates(&mut self, on: bool) {
         lock(&self.shared).game_updates_held = on;
+    }
+
+    /// Whether an effect on `id` is taking its health over time (a
+    /// poison, a burning): the game refuses to sleep or wait then.
+    pub fn taking_health_damage(&mut self, id: GlobalFormId) -> bool {
+        let mut st = lock(&self.shared);
+        let effects: Vec<GlobalFormId> = st
+            .active_effects(id)
+            .iter()
+            .filter(|e| e.duration.is_some_and(|d| e.elapsed < d) && e.magnitude > 0.0)
+            .map(|e| e.effect)
+            .collect();
+        effects.into_iter().any(|e| {
+            st.magic_effect(e).is_some_and(|d| {
+                d.detrimental() && !d.recovers() && d.actor_value == Some(HEALTH)
+            })
+        })
     }
 
     /// `seconds` of play pass for effects, voice recovery and the

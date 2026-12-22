@@ -179,6 +179,7 @@ impl<A: AudioOut> Session<A> {
                         DefaultAction::UseFurniture => {
                             self.bench_activation = Some(a.target);
                             self.furniture.sit_request = Some((a.target, SIT_WAIT));
+                            self.bed_activation = Some(a.target);
                         }
                         _ => {}
                     }

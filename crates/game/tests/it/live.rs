@@ -646,6 +646,34 @@ fn arriving_near_the_player_she_comes_through_the_door() {
     assert_eq!(g.drawn().map(|d| d.distance(door) < 10.0), Some(true));
 }
 
+/// Hours passing at once: she is where her package has her at the new
+/// hour without having walked there, and back.
+#[test]
+fn time_passing_at_once_puts_her_where_her_package_has_her() {
+    let mut g = Game::new(10.0);
+    g.until(|g| g.running());
+    let skip = |g: &mut Game, hour: f64| {
+        g.hour = hour;
+        g.ai.skip_time(
+            &g.world,
+            Some(&mut g.host),
+            &GameTime::from_days_since_start(hour / 24.0),
+        )
+    };
+    assert_eq!(skip(&mut g, 11.0), 0, "she is where she belongs");
+    assert_eq!(skip(&mut g, 23.0), 1);
+    assert!(!g.running());
+    let away = g.ai.away(gid(ACTOR)).expect("in town");
+    assert_eq!(away.space, SpaceKey::Exterior(gid(fx::TOWN)));
+    assert_eq!(g.position(), Some(BED));
+    assert_eq!(skip(&mut g, 24.0 + 9.0), 1);
+    assert_eq!(g.position(), Some(BAR));
+    g.until(|g| g.running());
+    assert!(g.ai.away(gid(ACTOR)).is_none());
+    g.frame();
+    assert!(g.shown());
+}
+
 /// A script moves a running actor into another space: she goes there
 /// (the runtime's cell is the target's), and stays while her package
 /// holds.

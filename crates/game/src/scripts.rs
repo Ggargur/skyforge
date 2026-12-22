@@ -623,6 +623,36 @@ enum Job {
     },
 }
 
+/// See [`ScriptHost::sync_clock`].
+fn advance_clock(
+    rt: &mut Runtime,
+    c: &mut ClockSync,
+    clock: &SkyClock,
+    dt: Duration,
+    menu_mode: bool,
+) {
+    let game = clock.game_seconds;
+    let delta_hours = match c.last_game_seconds {
+        Some(prev) => ((game - prev) / 3600.0).max(0.0),
+        None => {
+            c.start_hour = clock.hour;
+            0.0
+        }
+    };
+    c.last_game_seconds = Some(game);
+    c.elapsed_hours += delta_hours;
+    rt.advance_time(dt, menu_mode, delta_hours);
+    let plugin = rt.player().plugin_index();
+    let days = (f64::from(c.start_hour) + c.elapsed_hours) / 24.0;
+    for (local, value) in [
+        (GAME_HOUR, clock.hour),
+        (GAME_DAYS_PASSED, days as f32),
+        (TIME_SCALE, clock.time_scale),
+    ] {
+        rt.set_global(GlobalFormId::new(plugin, local), value);
+    }
+}
+
 /// Game time already given to the runtime.
 #[derive(Default)]
 struct ClockSync {
@@ -1265,26 +1295,15 @@ impl ScriptHost {
         };
         let heading = std::f32::consts::FRAC_PI_2 - input.yaw;
         rt.set_player_placement(input.player.to_array(), [0.0, 0.0, heading]);
-        let c = &mut self.clock;
-        let game = input.clock.game_seconds;
-        let delta_hours = match c.last_game_seconds {
-            Some(prev) => ((game - prev) / 3600.0).max(0.0),
-            None => {
-                c.start_hour = input.clock.hour;
-                0.0
-            }
-        };
-        c.last_game_seconds = Some(game);
-        c.elapsed_hours += delta_hours;
-        rt.advance_time(input.dt, self.menu_mode, delta_hours);
-        let plugin = rt.player().plugin_index();
-        let days = (f64::from(c.start_hour) + c.elapsed_hours) / 24.0;
-        for (local, value) in [
-            (GAME_HOUR, input.clock.hour),
-            (GAME_DAYS_PASSED, days as f32),
-            (TIME_SCALE, input.clock.time_scale),
-        ] {
-            rt.set_global(GlobalFormId::new(plugin, local), value);
+        advance_clock(rt, &mut self.clock, &input.clock, input.dt, self.menu_mode);
+    }
+
+    /// Gives the runtime the game time of `clock` that it has not had yet,
+    /// at once (waiting, sleeping): its clocks, its cells' timers and the
+    /// globals `GameHour`, `GameDaysPassed` and `TimeScale`.
+    pub fn sync_clock(&mut self, clock: &SkyClock) {
+        if let Some(rt) = self.runtime.as_mut() {
+            advance_clock(rt, &mut self.clock, clock, Duration::ZERO, true);
         }
     }
 

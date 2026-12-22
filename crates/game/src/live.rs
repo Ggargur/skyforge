@@ -821,6 +821,101 @@ impl LiveAi {
         }
     }
 
+    /// Whether an enemy of the player is within `radius` of `feet`: an
+    /// actor that runs and fights it or would attack it on sight.
+    pub fn threatened(&self, rt: &Runtime, feet: Vec3, radius: f32) -> bool {
+        let me = rt.player();
+        self.driver.ai.actors().iter().any(|a| {
+            a.feet().distance_squared(feet) <= radius * radius
+                && !rt.is_dead(a.reference)
+                && !rt.is_disabled(a.reference)
+                && (rt.combat_target(a.reference) == Some(me)
+                    || rt.attacks_player_on_sight(a.reference))
+        })
+    }
+
+    /// Game time passed at once: every actor known is put where its
+    /// package has it at `time`, without walking there (the player does
+    /// not see it go or come). Walks under way are over. Returns how many
+    /// moved.
+    pub fn skip_time(
+        &mut self,
+        world: &World<'_>,
+        host: Option<&mut ScriptHost>,
+        time: &GameTime,
+    ) -> usize {
+        let Some(h) = host else {
+            return 0;
+        };
+        self.trips.clear();
+        self.leave_waits.clear();
+        self.arrive_waits.clear();
+        for id in std::mem::take(&mut self.detours).into_keys() {
+            self.driver.ai.detour(id, None);
+        }
+        let mut ids: Vec<GlobalFormId> = self.known.keys().copied().collect();
+        ids.sort_unstable();
+        let mut moved = 0;
+        for id in ids {
+            let Some(rt) = h.runtime() else {
+                break;
+            };
+            // Those a scene directs stay with it.
+            if still(rt, id) || self.driver.ai.scene_package(id).is_some() {
+                continue;
+            }
+            let Some((package, Some(place))) = self
+                .known
+                .get(&id)
+                .and_then(|k| Self::chosen(k, id, Some(rt), time))
+            else {
+                continue;
+            };
+            let running = self.driver.ai.actor(id).map(|a| (a.feet(), a.yaw()));
+            let (space, at, yaw) = match (running, self.away.get(&id)) {
+                (Some((at, yaw)), _) => (self.here, at, yaw),
+                (None, Some(w)) => (Some(w.space), w.at, w.yaw),
+                // Not running and not away (held, or about to start).
+                (None, None) => continue,
+            };
+            // Its package is chosen anew from here on.
+            self.driver.ai.evaluate_package(id);
+            if let Some(w) = self.away.get_mut(&id) {
+                w.package = Some(package);
+                w.target = place.at;
+            }
+            let there = space == Some(place.space)
+                && at.distance(place.at) <= place.radius + self.cfg.load_snap;
+            if there {
+                continue;
+            }
+            moved += 1;
+            let stays_in_view = running.is_some()
+                && space == Some(place.space)
+                && cell_at(world, place.space, place.at)
+                    .is_some_and(|c| self.active.contains_key(&c));
+            if stays_in_view || (running.is_some() && space == Some(place.space) && self.interior())
+            {
+                if let Some(rt) = h.runtime_mut() {
+                    put(world, rt, id, place.space, place.at, yaw, place.cell);
+                }
+                self.driver.ai.teleport(id, place.at);
+                self.written.remove(&id);
+                if let Some(w) = self.away.get_mut(&id) {
+                    w.at = place.at;
+                }
+                continue;
+            }
+            self.move_hidden(world, h, id, place, Some(package), yaw);
+        }
+        self.dirty = true;
+        moved
+    }
+
+    fn interior(&self) -> bool {
+        matches!(self.here, Some(SpaceKey::Interior(_)))
+    }
+
     /// A save was loaded: everything the AI knew of the game left behind
     /// goes (cells, actors, who is away, trips and waits), so the cells
     /// shown are read again over the new runtime, and each actor takes
