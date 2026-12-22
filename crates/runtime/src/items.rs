@@ -465,33 +465,44 @@ impl State {
         kind: crate::crime::CrimeKind,
         witnesses: &[GlobalFormId],
     ) -> Option<(GlobalFormId, u32)> {
+        if self.form_type(owner) != "Faction"
+            && let Some(victim) = self.unique_ref(owner)
+        {
+            return self.commit_crime(kind, victim, witnesses);
+        }
+        let Some(faction) = self.owner_crime_faction(owner, witnesses) else {
+            self.crime_barks(kind, None, witnesses, false);
+            return None;
+        };
+        self.commit_crime_with(kind, faction, None, witnesses)
+    }
+
+    /// The crime faction that answers for what `owner` (an `NPC_` or a
+    /// `FACT`) owns: the faction itself when it tracks crime, else (an
+    /// inn's) a witness's; an NPC's own, its placed reference's for a
+    /// unique one.
+    /// TODO(unverified): for a faction that keeps no bounty the original
+    /// may use the location's.
+    pub(crate) fn owner_crime_faction(
+        &mut self,
+        owner: GlobalFormId,
+        witnesses: &[GlobalFormId],
+    ) -> Option<GlobalFormId> {
         if self.form_type(owner) == "Faction" {
             if self
                 .crime_faction_def(owner)
                 .is_some_and(|d| d.tracks_crime())
             {
-                return self.commit_crime_with(kind, owner, None, witnesses);
+                return Some(owner);
             }
-            // An owning faction that keeps no bounty (an inn's): the crime
-            // goes to the crime faction of who saw it.
-            // TODO(unverified): the original may use the location's.
-            let Some(faction) = witnesses.iter().find_map(|&w| self.actor_crime_faction(w)) else {
-                self.crime_barks(kind, None, witnesses, false);
-                return None;
-            };
-            return self.commit_crime_with(kind, faction, None, witnesses);
+            return witnesses.iter().find_map(|&w| self.actor_crime_faction(w));
         }
-        if let Some(victim) = self.unique_ref(owner) {
-            return self.commit_crime(kind, victim, witnesses);
+        if let Some(r) = self.unique_ref(owner) {
+            return self.actor_crime_faction(r);
         }
         let world = self.world.clone();
-        let Some(faction) = sky_world::actor_stats::base_stats(&*world, owner, owner.0, 1)
+        sky_world::actor_stats::base_stats(&*world, owner, owner.0, 1)
             .ok()
             .and_then(|s| s.crime_faction)
-        else {
-            self.crime_barks(kind, None, witnesses, false);
-            return None;
-        };
-        self.commit_crime_with(kind, faction, None, witnesses)
     }
 }

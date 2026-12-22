@@ -29,6 +29,8 @@ use sky_physics::{Gait, PlayerConfig};
 use sky_records::package::PackageSchedule;
 use sky_render::ActorRecipe;
 use sky_runtime::{Runtime, form_handle};
+use sky_world::magic_fixture as mx;
+use sky_world::perk_fixture as px;
 use sky_world::testutil::{self as fx, doors_world, gid};
 use sky_world::{Transform, World};
 
@@ -1645,4 +1647,172 @@ fn saved_while_down_she_comes_back_standing_where_she_lay() {
     g.until(|g| g.running());
     assert_eq!(drawn_dead(&g.scene), Some(false));
     assert!(!g.fallen());
+}
+
+// ------------------------------------------------------------- crime
+
+/// Another of her crime faction, looking on.
+const WITNESS: u32 = fx::INNKEEPER_BASE;
+
+fn crime_faction() -> GlobalFormId {
+    GlobalFormId::new(2, px::CRIME_FACTION)
+}
+
+/// The player, in the inn (or, at `night`, in town), has hit her once,
+/// seen by another of her faction: an assault.
+fn assaulted(night: bool) -> Game {
+    let reader: CellReader = Arc::new(move |cell: GlobalFormId| {
+        let mut witness = innkeeper();
+        witness.spec.reference = gid(WITNESS);
+        witness.spec.packages = Vec::new();
+        let (stage, near) = if night {
+            (fx::TOWN_CELL, BED)
+        } else {
+            (fx::INN, BAR)
+        };
+        witness.spec.feet = near + Vec3::new(0.0, 200.0, 0.0);
+        witness.spec.yaw = std::f32::consts::PI;
+        witness.places = Vec::new();
+        Some(CellAi {
+            cell,
+            navmeshes: Vec::new(),
+            actors: [
+                (cell == gid(fx::INN)).then(innkeeper),
+                (cell == gid(stage)).then_some(witness),
+            ]
+            .into_iter()
+            .flatten()
+            .collect(),
+            doors: Vec::new(),
+            furniture: Vec::new(),
+            inner_doors: Vec::new(),
+        })
+    });
+    let world = sky_world::testutil::world_of(vec![
+        ("Doors.esm", sky_world::testutil::doors_plugin()),
+        ("Magic.esp", mx::magic_plugin(None)),
+        ("Perks.esp", px::perk_plugin()),
+    ])
+    .expect("world");
+    let hour = if night { 23.0 } else { 10.0 };
+    let mut g = Game::build_in(world, hour, reader, true, 60.0);
+    if night {
+        g.until(|g| g.ai.away(gid(ACTOR)).is_some());
+        g.go_to_town();
+    }
+    g.until(|g| g.running());
+    let faction = crime_faction();
+    let rt = g.host.runtime_mut().expect("runtime");
+    for id in [ACTOR, WITNESS] {
+        rt.set_crime_faction(gid(id), Some(faction));
+        rt.set_actor_value(gid(id), "Health", 500.0);
+        rt.set_actor_value(gid(id), "Confidence", 4.0);
+    }
+    for _ in 0..40 {
+        g.frame();
+    }
+    let at = g.position().expect("placed");
+    g.player = at - Vec3::new(70.0, 0.0, 0.0);
+    for _ in 0..20 {
+        g.frame();
+    }
+    let rt = g.host.runtime_mut().expect("runtime");
+    let p = rt.player();
+    rt.set_actor_value(p, "UnarmedDamage", 20.0);
+    g.ai.driver
+        .player_attack(rt, g.player, 0.0, false)
+        .expect("in reach");
+    for _ in 0..30 {
+        g.frame();
+    }
+    assert_eq!(g.bounty(), 40, "an assault");
+    g
+}
+
+impl Game {
+    fn bounty(&mut self) -> u32 {
+        let rt = self.host.runtime_mut().expect("runtime");
+        rt.crime_gold(crime_faction()).total()
+    }
+
+    /// The player's damage runs out her health.
+    fn finish_her(&mut self) {
+        let rt = self.host.runtime_mut().expect("runtime");
+        let p = rt.player();
+        rt.damage_health(gid(ACTOR), Some(p), 1000.0);
+        assert!(rt.is_dead(gid(ACTOR)));
+        for _ in 0..10 {
+            self.frame();
+        }
+    }
+}
+
+/// A damage effect of the player's kills her after the last blow.
+#[test]
+fn she_dies_of_a_lingering_spell_it_is_murder() {
+    let mut g = assaulted(false);
+    let rt = g.host.runtime_mut().expect("runtime");
+    let player = rt.player();
+    // A few points of health left of the 500.
+    rt.damage_actor_value(gid(ACTOR), "Health", 470.0);
+    let item = rt
+        .magic_item(GlobalFormId::new(1, mx::BURNING))
+        .expect("burning");
+    rt.apply_magic(sky_runtime::magic::Cast {
+        item: &item,
+        target: gid(ACTOR),
+        caster: Some(player),
+        seconds: None,
+        splash: false,
+    });
+    assert!(!rt.is_dead(gid(ACTOR)));
+    for _ in 0..100 {
+        g.frame();
+    }
+    let rt = g.host.runtime().expect("runtime");
+    assert!(rt.is_dead(gid(ACTOR)));
+    assert_eq!(g.bounty(), 1040);
+}
+
+/// Thrown down, the AI does not run her; she is here all the same.
+#[test]
+fn she_dies_while_thrown_down_it_is_murder() {
+    let mut g = assaulted(false);
+    let rt = g.host.runtime_mut().expect("runtime");
+    let player = rt.player();
+    rt.push_actor_away(player, gid(ACTOR), 15.0);
+    for _ in 0..10 {
+        g.frame();
+        if g.fallen() {
+            break;
+        }
+    }
+    assert!(g.fallen() && !g.running());
+    g.finish_her();
+    assert_eq!(g.bounty(), 1040);
+}
+
+/// Damage that runs on once the player has left has no witness.
+#[test]
+fn she_dies_after_the_player_left_it_is_not_seen() {
+    let mut g = assaulted(false);
+    g.go_to_town();
+    g.frame();
+    g.finish_her();
+    assert_eq!(g.bounty(), 40);
+}
+
+/// Nor does one in a part of the worldspace that is not loaded.
+#[test]
+fn she_dies_far_off_in_the_same_worldspace_it_is_not_seen() {
+    for (far, bounty) in [(false, 1040), (true, 40)] {
+        let mut g = assaulted(true);
+        if far {
+            let at = BED + Vec3::new(100_000.0, 0.0, 0.0);
+            let rt = g.host.runtime_mut().expect("runtime");
+            rt.set_reference_placement(gid(ACTOR), at.to_array(), [0.0; 3]);
+        }
+        g.finish_her();
+        assert_eq!(g.bounty(), bounty, "far: {far}");
+    }
 }

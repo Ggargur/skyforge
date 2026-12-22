@@ -124,3 +124,67 @@ fn print_the_owned_strings() {
         println!("{n} = {:?}", names.setting_texts(&setup.world, &[n]));
     }
 }
+
+/// #303: the cows and hens of Whiterun are someone's, and killing one
+/// costs the murder bounty of the hold; a deer is nobody's.
+#[test]
+#[ignore = "needs SKYRIM_DATA"]
+fn whiterun_livestock_is_owned_and_a_deer_is_not() {
+    use sky_records::RecordView;
+    use sky_runtime::crime::CrimeKind;
+    let Some(data) = data_dir() else { return };
+    let setup =
+        sky_game::setup::load_cell(&data, None, None, "WhiterunBanneredMare").expect("cell");
+    let world = Arc::clone(&setup.world);
+    let mut rt = Runtime::new(
+        Arc::clone(&world),
+        MemorySource::default(),
+        GameLog::new(None).expect("log"),
+    );
+    rt.start_new_game().expect("startup");
+    let edid = |id: GlobalFormId| {
+        world
+            .with_record(id, |info, body| match &info.signature.0 {
+                b"NPC_" => sky_records::Npc::decode(body, info.localized)
+                    .ok()
+                    .map(|n| n.edid.to_string()),
+                b"FACT" => sky_records::Fact::decode(body, info.localized)
+                    .ok()
+                    .map(|n| n.edid.to_string()),
+                _ => None,
+            })
+            .and_then(Result::ok)
+            .flatten()
+            .unwrap_or_default()
+    };
+    // The first placed actor of each kind.
+    let (mut hen, mut cow, mut deer, mut witness) = (None, None, None, None);
+    for r in world.ids_with_signature(*b"ACHR") {
+        let Some(base) = rt.base_of(r).map(edid) else {
+            continue;
+        };
+        let owner = rt.stolen_from(r, rt.player()).map(edid).unwrap_or_default();
+        match base.as_str() {
+            "EncChicken" if owner == "WhiterunHouseBattleBornFaction" => hen = Some(r),
+            "EncCow" if owner == "TownWhiterunFaction" => cow = Some(r),
+            "Hulda" => witness = Some(r),
+            b if b.contains("Deer") && deer.is_none() => deer = Some(r),
+            _ => {}
+        }
+    }
+    let (hen, cow) = (hen.expect("a hen"), cow.expect("a cow"));
+    let (deer, witness) = (deer.expect("a deer"), witness.expect("Hulda"));
+    assert!(!rt.harm_is_crime(deer));
+    assert_eq!(rt.commit_crime(CrimeKind::Murder, deer, &[witness]), None);
+    for animal in [hen, cow] {
+        assert!(rt.harm_is_crime(animal));
+        let (faction, gold) = rt
+            .commit_crime(CrimeKind::Murder, animal, &[witness])
+            .expect("a bounty");
+        println!("{:08x}: {gold} with {}", animal.0, edid(faction));
+        assert_eq!(
+            (edid(faction).as_str(), gold),
+            ("CrimeFactionWhiterun", 1000)
+        );
+    }
+}
