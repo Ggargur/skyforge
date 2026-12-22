@@ -10,7 +10,7 @@
 //!     --test it ai_real:: -- --ignored --nocapture --test-threads 1
 //! ```
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -25,9 +25,11 @@ use sky_game::boot::{GameLog, boot};
 use sky_game::doors::{self, Destination};
 use sky_game::physics::{PhysicsData, PhysicsSink, collision_layers, vfs_source};
 use sky_game::sink::{RecordingScene, SceneSink};
+use sky_hkx::AnimationContainer;
 use sky_loadorder::GlobalFormId;
 use sky_physics::CollisionWorld;
 use sky_runtime::Runtime;
+use sky_vfs::Vfs;
 use sky_world::World;
 
 const THREADS: usize = 4;
@@ -801,21 +803,44 @@ fn save_png(path: &Path, px: &[u8]) {
 /// Whether the heaviest pose of the actor's graph is a forward walk (its
 /// weight summed over the samples of that animation at that time: one clip
 /// under several bone weights comes as several samples).
-fn walking(driver: &AiDriver, r: GlobalFormId) -> bool {
-    driver.animator(r).is_some_and(|a| {
-        a.clips().first().is_some_and(|c| {
-            let weight: f32 = a
-                .clips()
-                .iter()
-                .filter(|o| o.animation == c.animation && (o.time - c.time).abs() < 1e-4)
-                .map(|o| o.weight)
-                .sum();
-            weight > 0.6
-                && a.project()
-                    .animation_path(c.animation)
-                    .is_some_and(|p| p.ends_with("mt_walkforward.hkx"))
+fn walking(
+    driver: &AiDriver,
+    vfs: &Vfs,
+    seen: &mut HashMap<String, bool>,
+    r: GlobalFormId,
+) -> bool {
+    let Some(a) = driver.animator(r) else {
+        return false;
+    };
+    // The body build's clips are additive: deltas over the pose that take
+    // no share of it.
+    let normal: Vec<_> = a
+        .clips()
+        .iter()
+        .filter(|c| {
+            let Some(path) = a.project().animation_path(c.animation) else {
+                return false;
+            };
+            !*seen.entry(path).or_insert_with_key(|p| {
+                let file = vfs.read(p).ok();
+                file.and_then(|b| AnimationContainer::parse(&b).ok())
+                    .is_some_and(|c| c.bindings.first().is_some_and(|b| b.blend_hint != 0))
+            })
         })
-    })
+        .collect();
+    let Some(c) = normal.first() else {
+        return false;
+    };
+    let weight: f32 = normal
+        .iter()
+        .filter(|o| o.animation == c.animation && (o.time - c.time).abs() < 1e-4)
+        .map(|o| o.weight)
+        .sum::<f32>()
+        / normal.iter().map(|o| o.weight).sum::<f32>();
+    weight > 0.6
+        && a.project()
+            .animation_path(c.animation)
+            .is_some_and(|p| p.ends_with("mt_walkforward.hkx"))
 }
 
 #[test]
@@ -867,6 +892,7 @@ fn renders_an_npc_mid_walk() {
     };
     let mut walker = None;
     let mut anyone = None;
+    let mut additive = HashMap::new();
     for _ in 0..60 * 600 {
         tick(&mut driver, &mut hour);
         walker = driver
@@ -875,7 +901,7 @@ fn renders_an_npc_mid_walk() {
             .iter()
             .filter(|a| {
                 a.speed() > 50.0
-                    && walking(&driver, a.reference)
+                    && walking(&driver, &setup.vfs, &mut additive, a.reference)
                     && a.path().is_some_and(|p| p.length(a.feet()) > 400.0)
             })
             .map(|a| a.reference)
