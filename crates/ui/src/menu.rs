@@ -61,6 +61,10 @@ const MAX_SCRIPT_TIME: Duration = Duration::from_millis(50);
 #[cfg(test)]
 const MAX_SCRIPT_TIME: Duration = Duration::from_secs(1);
 
+/// The wall-clock limit of the base game's heavy movies (see
+/// [`Menu::with_budget`]).
+const SLOW_SCRIPT_TIME: Duration = Duration::from_secs(1);
+
 /// The wall-clock limit of a mod's scripts, which run under a
 /// [`ScriptBudget`] instead: only a stall that runs no script actions
 /// (native code) gets this far, so a system hitch cannot trip it.
@@ -606,6 +610,9 @@ impl Menu {
         let file = path.rsplit('/').next().unwrap_or(path);
         let script_limit = match budget {
             Some(_) => MOD_SCRIPT_TIME,
+            // The journal's frames take longer than other menus' (68 ms
+            // seen on a busy machine), and it loads with the world paused.
+            None if path.eq_ignore_ascii_case(crate::journal_menu::PATH) => SLOW_SCRIPT_TIME,
             None => MAX_SCRIPT_TIME,
         };
         let guard = budget.map(|b| Rc::new(Guard::new(b)));
