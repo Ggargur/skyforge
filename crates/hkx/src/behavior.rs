@@ -243,6 +243,27 @@ pub struct Transition {
     pub condition: Option<String>,
     /// Blend duration of its transition effect (seconds), if any.
     pub blend: Option<f32>,
+    /// What the effect does when the state it goes to is still playing
+    /// (`hkbTransitionEffect::selfTransitionMode`, [`effect_self_transition`];
+    /// 0 without an effect).
+    pub self_transition: u8,
+}
+
+/// `hkbTransitionEffect::SelfTransitionMode`.
+pub mod effect_self_transition {
+    /// The state goes on as it is.
+    pub const CONTINUE: u8 = 1;
+    /// The state starts over.
+    pub const RESET: u8 = 2;
+}
+
+/// `hkbStateMachine::StateMachineSelfTransitionMode`: what a machine
+/// entered again while it still plays (fading out) does.
+pub mod machine_self_transition {
+    pub const NO_TRANSITION: u8 = 0;
+    /// To the start state, when a transition leads there from the current.
+    pub const TO_START_STATE: u8 = 1;
+    pub const FORCE_TO_START_STATE: u8 = 2;
 }
 
 /// `hkbStateMachineTransitionInfo::flags`.
@@ -283,6 +304,8 @@ pub struct StateMachine {
     pub start_state: i32,
     pub states: Vec<State>,
     pub wildcard: Vec<Transition>,
+    /// [`machine_self_transition`].
+    pub self_transition: u8,
 }
 
 impl StateMachine {
@@ -763,6 +786,7 @@ impl GraphReader<'_, '_> {
             start_state,
             states,
             wildcard: transitions(pf, pf.ptr(field(at, 160)?))?,
+            self_transition: pf.u8(field(at, 135)?, "selfTransitionMode")?,
         })
     }
 
@@ -858,11 +882,12 @@ fn transitions(pf: &Packfile<'_>, at: Option<u32>) -> Result<Vec<Transition>> {
             let condition = pf
                 .ptr(field(t, 40)?)
                 .and_then(|c| pf.string(field(c, 16).ok()?));
-            let blend = match pf.ptr(field(t, 32)?) {
-                Some(e) if pf.class_at(e) == Some("hkbBlendingTransitionEffect") => {
-                    Some(pf.f32(field(e, 80)?, "duration")?)
-                }
-                _ => None,
+            let (blend, self_transition) = match pf.ptr(field(t, 32)?) {
+                Some(e) if pf.class_at(e) == Some("hkbBlendingTransitionEffect") => (
+                    Some(pf.f32(field(e, 80)?, "duration")?),
+                    pf.u8(field(e, 72)?, "selfTransitionMode")?,
+                ),
+                _ => (None, 0),
             };
             Ok(Transition {
                 event: pf.i32(field(t, 48)?, "eventId")?,
@@ -872,6 +897,7 @@ fn transitions(pf: &Packfile<'_>, at: Option<u32>) -> Result<Vec<Transition>> {
                 flags: pf.i16(field(t, 66)?, "flags")? as u16,
                 condition,
                 blend,
+                self_transition,
             })
         })
         .collect()

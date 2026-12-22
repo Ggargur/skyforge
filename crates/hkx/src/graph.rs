@@ -85,7 +85,8 @@ use std::sync::Arc;
 use crate::animdata::Motion;
 use crate::behavior::{
     BehaviorGraph, Blender, CharacterData, Clip, ClipMode, ModifierKind, Node, NodeId, NodeKind,
-    ProjectData, StateMachine, Transition, VariableType, blender_flags, transition_flags,
+    ProjectData, StateMachine, Transition, VariableType, blender_flags, effect_self_transition,
+    machine_self_transition, transition_flags,
 };
 use crate::classes::AnimationContainer;
 use crate::error::{HkxError, Result};
@@ -1390,6 +1391,10 @@ struct Ctx {
     /// Under a synchronised blender, not the child with the most weight:
     /// its triggers give way to the leader's.
     follower: bool,
+    /// Under a state a transition just entered: what it does about the
+    /// machines there that still play
+    /// ([`Transition::self_transition`]).
+    entered: Option<u8>,
     depth: usize,
 }
 
@@ -1505,6 +1510,7 @@ impl Instance {
                 param: None,
                 mask: None,
                 follower: false,
+                entered: None,
                 depth: 0,
             };
             self.walk(p, 0, root, ctx);
@@ -1948,7 +1954,12 @@ impl Instance {
         ctx: Ctx,
     ) {
         let k = key(graph, id);
-        let start = if self.is_active(k) {
+        // Entered again by a transition while it still plays (fading
+        // out): it may start over ([`Self::restarts`]).
+        let restart = ctx
+            .entered
+            .is_some_and(|effect| self.restarts(p, graph, id, node, sm, effect));
+        let start = if self.is_active(k) && !restart {
             0
         } else {
             let asked = self
@@ -1979,10 +1990,22 @@ impl Instance {
         else {
             return;
         };
-        if !active && let Some(i) = sm.state_index(current) {
+        if restart && active && !again {
+            if let Some(i) = sm.state_index(current) {
+                self.raise(p, graph, &sm.states[i].exit_events);
+            }
+            current = start;
+            fade = None;
+        }
+        if (!active || (restart && !again))
+            && let Some(i) = sm.state_index(current)
+        {
             self.raise(p, graph, &sm.states[i].enter_events);
         }
-        if active && !again {
+        // The state a transition goes to this update, and what its effect
+        // says about the machines still playing there.
+        let mut entered = None;
+        if active && !again && !restart {
             if let Some(t) = self.pick_transition(p, graph, id, sm, current) {
                 if let Some(&e) = usize::try_from(t.event)
                     .ok()
@@ -1992,6 +2015,7 @@ impl Instance {
                 }
                 let from = current;
                 current = t.to_state;
+                entered = Some(t.self_transition);
                 fade = t.blend.filter(|d| *d > 0.0).map(|duration| Fade {
                     state: from,
                     elapsed: 0.0,
@@ -2046,9 +2070,50 @@ impl Instance {
                 Ctx {
                     weight: ctx.weight * new_weight.max(MIN_WEIGHT),
                     param: None,
+                    entered: entered.or(ctx.entered),
                     ..ctx
                 },
             );
+        }
+    }
+
+    /// Whether a machine a transition enters while it still plays starts
+    /// over: by the effect of that transition (`effect`), or, when that
+    /// leaves it to the machine, by its own self transition mode. A
+    /// machine not playing starts at its start state anyway.
+    fn restarts(
+        &self,
+        p: &Project,
+        graph: u16,
+        id: NodeId,
+        node: &Node,
+        sm: &StateMachine,
+        effect: u8,
+    ) -> bool {
+        let Some(Slot {
+            rt: Rt::Machine { current, .. },
+            ..
+        }) = self.slots.get(&key(graph, id))
+        else {
+            return false;
+        };
+        match effect {
+            effect_self_transition::CONTINUE => false,
+            effect_self_transition::RESET => true,
+            _ => match sm.self_transition {
+                machine_self_transition::FORCE_TO_START_STATE => true,
+                machine_self_transition::TO_START_STATE => {
+                    // Only where a transition leads there.
+                    let start = self
+                        .bound(p, graph, node, "startStateId")
+                        .map_or(sm.start_state, |v| v as i32);
+                    sm.state_index(*current).is_some_and(|i| {
+                        let ts = &sm.states[i].transitions;
+                        ts.iter().chain(&sm.wildcard).any(|t| t.to_state == start)
+                    })
+                }
+                _ => false,
+            },
         }
     }
 
@@ -2478,6 +2543,7 @@ impl Instance {
                     param,
                     mask: None,
                     follower: false,
+                    entered: None,
                     depth: 0,
                 };
                 let x = self.param(p, graph, node, b, &ctx);
