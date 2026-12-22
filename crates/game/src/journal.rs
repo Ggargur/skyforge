@@ -2,8 +2,9 @@
 //! runtime's state and their `QUST` records, and the saves of the save
 //! directory.
 //!
-//! A quest is listed when it has something to show: a name with a log
-//! entry or a displayed objective, running, completed or failed. The
+//! A quest is listed when it has a name and a displayed objective,
+//! running, completed or failed (TODO(unverified): whether a log entry
+//! alone lists it). The
 //! description is the latest log entry's `CNAM` text; the objectives are
 //! those scripts displayed, with their completed and failed marks. The
 //! objectives of running quests of type "Miscellaneous" (6, UESP "QUST")
@@ -75,7 +76,9 @@ pub fn quests(
             continue;
         }
         let description = record.log.as_deref().map(&mut expand).unwrap_or_default();
-        if record.name.is_empty() || (description.is_empty() && objectives.is_empty()) {
+        // A log entry alone does not list a quest: some start with one
+        // never meant to be read ("Dwarven horse startup stage.").
+        if record.name.is_empty() || objectives.is_empty() {
             continue;
         }
         quests.push(JournalQuest {
@@ -207,20 +210,30 @@ pub fn list_saves(dir: &Path) -> Vec<SaveEntry> {
             let stem = path
                 .file_stem()
                 .map_or_else(String::new, |s| s.to_string_lossy().into_owned());
-            let (at, text) = match &info {
+            let number = number(&path);
+            let (at, row) = match &info {
                 Some(i) => (
                     if i.saved_at == 0 {
                         modified
                     } else {
                         i.saved_at
                     },
-                    title(&i.description, i.game_days),
+                    SaveRow {
+                        text: name(&i.description),
+                        date: date(i.game_days),
+                        number,
+                        corrupt: false,
+                    },
                 ),
-                None => (modified, format!("{stem} (damaged)")),
-            };
-            let row = SaveRow {
-                text,
-                number: number(&path),
+                None => (
+                    modified,
+                    SaveRow {
+                        text: format!("{} (damaged)", name(&stem)),
+                        date: String::new(),
+                        number,
+                        corrupt: true,
+                    },
+                ),
             };
             (at, SaveEntry { path, row })
         })
@@ -230,15 +243,19 @@ pub fn list_saves(dir: &Path) -> Vec<SaveEntry> {
     found.into_iter().map(|(_, e)| e).collect()
 }
 
-/// A save's line: what it is, and the game's day and hour.
-fn title(description: &str, game_days: f64) -> String {
+/// A save's line: what it is.
+fn name(description: &str) -> String {
     let what = match description {
         "quicksave" => "Quicksave",
         "autosave" => "Autosave",
         d => d,
     };
     // The description is the file's: a hostile one is cut.
-    let what: String = what.chars().filter(|c| !c.is_control()).take(64).collect();
+    what.chars().filter(|c| !c.is_control()).take(64).collect()
+}
+
+/// The game's day and hour at a save.
+fn date(game_days: f64) -> String {
     let days = if game_days.is_finite() {
         game_days.clamp(0.0, 1e9)
     } else {
@@ -246,7 +263,7 @@ fn title(description: &str, game_days: f64) -> String {
     };
     let minutes = (days.fract() * 24.0 * 60.0) as u32;
     format!(
-        "{what} - day {}, {:02}:{:02}",
+        "Day {}, {:02}:{:02}",
         days as u64,
         minutes / 60,
         minutes % 60
@@ -259,12 +276,11 @@ mod tests {
 
     #[test]
     fn a_save_line_says_what_it_is_and_when() {
-        assert_eq!(title("quicksave", 3.5), "Quicksave - day 3, 12:00");
-        assert_eq!(title("Riverwood", 0.0), "Riverwood - day 0, 00:00");
-        assert_eq!(title("a\nb", f64::NAN), "ab - day 0, 00:00");
-        assert_eq!(
-            title(&"x".repeat(500), 1.0).len(),
-            64 + " - day 1, 00:00".len()
-        );
+        assert_eq!(name("quicksave"), "Quicksave");
+        assert_eq!(name("Riverwood"), "Riverwood");
+        assert_eq!(name("a\nb"), "ab");
+        assert_eq!(name(&"x".repeat(500)).len(), 64);
+        assert_eq!(date(3.5), "Day 3, 12:00");
+        assert_eq!(date(f64::NAN), "Day 0, 00:00");
     }
 }

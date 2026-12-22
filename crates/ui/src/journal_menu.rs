@@ -31,6 +31,10 @@
 //!   `LoadGame(i)`, `DeleteSave(i)`, `QuickSave`, `QuitToDesktop`,
 //!   `QuitToMainMenu`.
 //! - `RequestIsOnPC`: `SystemPage.populateQuitList(true)`.
+//! - `PrepSaveGameScreenshot(i)`, a moment after a save is selected: the
+//!   `ScreenshotReady` callback, and the movie fills the save's card from
+//!   the entry's `name`, `dateString` and `corrupt`.
+//! - `SetVersionText(field)`: the game writes its version there.
 //! - `SetSaveDisabled(entries…)`: the game greys the entries it has
 //!   nothing behind (settings, controls, help).
 //! - `CloseMenu(tab, quest, instance)`: the journal closes.
@@ -134,7 +138,12 @@ pub struct JournalData {
 /// A save in the list.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct SaveRow {
+    /// The list's line; the movie cuts it at 20 characters.
     pub text: String,
+    /// The game's day and hour, for the card of the selected save.
+    pub date: String,
+    /// The file cannot be read: the card says so.
+    pub corrupt: bool,
     /// The number before it (a manual save's).
     pub number: Option<u32>,
 }
@@ -286,7 +295,13 @@ impl JournalMenu {
         let entries: Vec<Value> = rows
             .iter()
             .map(|r| {
-                let mut fields = vec![("text", Value::String(r.text.clone()))];
+                let mut fields = vec![
+                    ("text", Value::String(r.text.clone())),
+                    // The card (`PlayerInfoText`) reads these.
+                    ("name", Value::String(r.text.clone())),
+                    ("dateString", Value::String(r.date.clone())),
+                    ("corrupt", r.corrupt.into()),
+                ];
                 if let Some(n) = r.number {
                     fields.push(("fileNum", num(n)));
                 }
@@ -454,6 +469,15 @@ impl JournalMenu {
                     .invoke(&format!("{SYSTEM}.populateQuitList"), &[true.into()]);
             }
             "SetSaveDisabled" => self.disable_unavailable(),
+            // Saves hold no picture: the card shows without one.
+            "PrepSaveGameScreenshot" => {
+                self.menu.delegate("ScreenshotReady", &[]);
+            }
+            // The line under the entries, where the game puts its version.
+            "SetVersionText" => self.menu.set(
+                &format!("{SYSTEM}.VersionText.text"),
+                Value::String(format!("Skyforge {}", env!("CARGO_PKG_VERSION"))),
+            ),
             "QuickSave" => self.events.push(JournalEvent::QuickSave),
             "SAVE" | "LOAD" => {
                 self.saving = c.name == "SAVE";

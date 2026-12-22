@@ -217,6 +217,7 @@ sneaks. See [Perks, stealth and crime](perks-and-crime.md). E on a body takes ba
 | `--inventory-at <N>` | Open the inventory menu at frame N, on its item list |
 | `--skills-at <N>` | Open the skills menu at frame N (the level-up menu first when one waits) |
 | `--tween-at <N>` | Open the tween menu (Tab) at frame N |
+| `--journal-at <N>`, `--pause-at <N>` | Open the journal (J) on its quests page, or (Escape) on its system page, at frame N |
 | `--train-with <FORM ID>` | Open the training menu with this trainer (an actor reference, e.g. Faendal `0001348c`) once scripts and menus are up |
 | `--player-xp <XP>` | Give the player this much experience at the start |
 | `--player-level <N>` | Start the player at level N |

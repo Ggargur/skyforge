@@ -194,6 +194,7 @@ fn the_system_page_lists_200_saves_and_backs_out_of_a_load() {
         .map(|n| SaveRow {
             text: format!("save {n}"),
             number: Some(n),
+            ..Default::default()
         })
         .collect();
     m.set_saves(&rows);
@@ -204,6 +205,10 @@ fn the_system_page_lists_200_saves_and_backs_out_of_a_load() {
         Value::Number(200.0)
     );
     tap(&mut m, UiKey::Down);
+    // The card of the selected save.
+    // The movie asks for the card a moment after the selection.
+    let card = format!("{SYSTEM}.SaveLoadListHolder.PlayerInfoText.textField.text");
+    assert_eq!(text(&mut m, &card), "save 1");
     tap(&mut m, UiKey::Enter);
     tap(&mut m, UiKey::Enter);
     assert_eq!(m.take_events(), [JournalEvent::Load(1)]);
