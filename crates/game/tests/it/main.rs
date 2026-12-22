@@ -17,6 +17,7 @@ mod combat;
 mod combat_real;
 mod common;
 mod constellation_real;
+mod controls_real;
 mod crafting_menu_real;
 mod crafting_real;
 mod creatures_real;
