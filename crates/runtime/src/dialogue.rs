@@ -177,7 +177,9 @@ pub(crate) struct Dialogue {
     index: Option<Arc<DialogueIndex>>,
     infos: HashMap<GlobalFormId, Option<Arc<InfoDef>>>,
     /// Voice type by actor base.
-    voices: HashMap<GlobalFormId, Option<GlobalFormId>>,
+    /// The `VTCK` of an NPC record (0) or of a race for a male (1) or a
+    /// female (2): references of one leveled base differ in race and sex.
+    voices: HashMap<(GlobalFormId, u8), Option<GlobalFormId>>,
     /// Globals by lowercase EditorID, for text tags.
     globals: Option<HashMap<String, GlobalFormId>>,
     /// Responses said, with the game hour of the last time.
@@ -568,34 +570,38 @@ impl State {
     /// its sex.
     pub fn voice_type(&mut self, actor: GlobalFormId) -> Option<GlobalFormId> {
         let base = self.npc_base(actor)?;
-        if let Some(v) = self.dialogue.voices.get(&base) {
+        if let Some(v) = self.voice_of(base, 0) {
+            return Some(v);
+        }
+        let race = self.actor_race(actor)?;
+        let female = self.actor_is_female(actor).unwrap_or(false);
+        self.voice_of(race, 1 + u8::from(female))
+    }
+
+    /// The voice type `slot` names ([`Dialogue::voices`]).
+    fn voice_of(&mut self, record: GlobalFormId, slot: u8) -> Option<GlobalFormId> {
+        if let Some(v) = self.dialogue.voices.get(&(record, slot)) {
             return *v;
         }
         let world = self.world.clone();
         let order = world.load_order();
-        let form = |id: GlobalFormId, nth: usize| {
-            world
-                .with_record(id, |info, body| {
-                    let d = Subrecords::new(body.data())
-                        .filter_map(Result::ok)
-                        .find(|s| s.signature.0 == *b"VTCK")?
-                        .data;
-                    let raw = d.get(nth * 4..nth * 4 + 4)?;
-                    let raw = u32::from_le_bytes(raw.try_into().ok()?);
-                    sky_records::FormRef(raw)
-                        .resolve(order, info.plugin)
-                        .ok()
-                        .filter(|g| *g != GlobalFormId::NULL)
-                })
-                .and_then(Result::ok)
-                .flatten()
-        };
-        let voice = form(base, 0).or_else(|| {
-            let race = self.actor_race(actor)?;
-            let female = self.actor_is_female(actor).unwrap_or(false);
-            form(race, usize::from(female))
-        });
-        self.dialogue.voices.insert(base, voice);
+        let voice = world
+            .with_record(record, |info, body| {
+                let d = Subrecords::new(body.data())
+                    .filter_map(Result::ok)
+                    .find(|s| s.signature.0 == *b"VTCK")?
+                    .data;
+                let nth = usize::from(slot.saturating_sub(1));
+                let raw = d.get(nth * 4..nth * 4 + 4)?;
+                let raw = u32::from_le_bytes(raw.try_into().ok()?);
+                sky_records::FormRef(raw)
+                    .resolve(order, info.plugin)
+                    .ok()
+                    .filter(|g| *g != GlobalFormId::NULL)
+            })
+            .and_then(Result::ok)
+            .flatten();
+        self.dialogue.voices.insert((record, slot), voice);
         voice
     }
 
