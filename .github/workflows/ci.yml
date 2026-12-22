@@ -17,7 +17,7 @@ env:
   CARGO_TERM_COLOR: always
 
 jobs:
-  # Clippy and the tests share no compiled code, so they run side by side.
+  # Side by side: clippy and the tests share only build scripts and macros.
   check:
     name: ${{ matrix.task }} (${{ matrix.os }})
     strategy:
