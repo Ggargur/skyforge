@@ -9,7 +9,7 @@
 //! no codec extradata; like FFmpeg's xWMA reader we decode with
 //! `flags2 = 0x1F` (exponent VLCs, bit reservoir, variable block length),
 //! which reproduces FFmpeg's output on the vanilla files (see
-//! `tests/real_data.rs`).
+//! `tests/it/real_data.rs`).
 
 use karbon_audio_lgpl::audio::AudioPlanes;
 use karbon_audio_lgpl::wma::{WmaPacketDecoder, WmaStream, make_wma_decoder};

@@ -1,7 +1,7 @@
 //! Integration tests against a real Skyrim SE `Data/` directory.
 //!
 //! Run with:
-//! `SKYRIM_DATA=/path/to/Data cargo test --release -p sky-bsa -- --ignored --nocapture`
+//! `SKYRIM_DATA=/path/to/Data cargo test -p sky-bsa -- --ignored --nocapture`
 
 use std::path::PathBuf;
 use std::time::Instant;

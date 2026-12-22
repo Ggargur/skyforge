@@ -325,7 +325,7 @@ pub fn color(raw: u32) -> Vec3 {
 ///
 /// TODO(unverified): this convention is a guess from the field layout, not
 /// checked against the game. `real_data_sun_pitch_is_mostly_downward` in
-/// `tests/cells.rs` only sanity-checks the pitch range of vanilla data.
+/// `tests/it/cells.rs` only sanity-checks the pitch range of vanilla data.
 ///
 /// Convention used: `xy` is a compass heading (clockwise from +Y) the light comes
 /// from the opposite side of, `z` the downward pitch.

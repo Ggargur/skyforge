@@ -3,7 +3,7 @@
 //! Tangent space: the vectors Bethesda stores as "tangent" and "bitangent"
 //! are swapped relative to the usual convention. Measured over vanilla
 //! meshes, the stored *bitangent* follows `dP/du` and the stored *tangent*
-//! follows `dP/dv` (see `tests/real_data.rs`). The packed [`Vertex::tangent`]
+//! follows `dP/dv` (see `tests/it/real_data.rs`). The packed [`Vertex::tangent`]
 //! is always `dP/du` with `w = ±1` such that `cross(N, T) * w` points along
 //! `dP/dv`, so the shader rebuilds the frame from three values.
 

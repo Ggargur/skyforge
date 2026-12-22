@@ -19,9 +19,20 @@
 //! the menu drew over it. The page shapes sample the left 0.632 (a
 //! book's) of a square texture for the movie's 300×475 stage, so the
 //! movie is drawn 1:1 into a 475-pixel square from its top left corner
-//! and laid over the paper across the whole texture. TODO(unverified):
-//! which page shape shows which page in each pose; they are told apart
-//! by where they lie when open ([`PAGE_SHAPES`]).
+//! and laid over the paper across the whole texture.
+//!
+//! The shapes are skinned to different bones ([`PAGE_SHAPES`]): `Base
+//! Page1` to the cover's (it lies under the left page and does not move
+//! while pages turn), `Base Page2` and `Base Page3` to the turning
+//! leaf's (`Book TurnPage1`…`10`: its front, which lies on the right
+//! before a forward turn, and its back, which lands on the left), and
+//! `Base Page4` to the book's own (the right page under the leaf). So
+//! while a leaf turns each shape shows its own page ([`slot_faces`]):
+//! the leaf the page it carries away on its front and brings on its
+//! back, the pages under it the ones it uncovers.
+//! TODO(unverified): which shape lies where, which is from the bones
+//! each is skinned to in `book02.nif` and where they lie when the book
+//! is open; the original's own assignment is not known.
 
 use glam::{Mat4, Vec3};
 use sky_loadorder::GlobalFormId;
@@ -34,12 +45,18 @@ use crate::names::Names;
 
 /// The scene key the book being read is drawn under.
 pub const BOOK_KEY: &str = "skyforge/book being read";
-/// The page textures the book's page shapes are drawn with: the left
-/// page, then the right.
-pub const PAGE_TEXTURES: [&str; 2] = [
-    "textures/skyforge/book/left page.dds",
-    "textures/skyforge/book/right page.dds",
+/// The page textures the book's page shapes are drawn with, one for
+/// each of the shapes that show a page of their own ([`PAGE_SHAPES`]'
+/// slots): the cover's page, the leaf's front, the leaf's back, the
+/// right page under the leaf.
+pub const PAGE_TEXTURES: [&str; PAGE_SLOTS] = [
+    "textures/skyforge/book/page under left.dds",
+    "textures/skyforge/book/page leaf front.dds",
+    "textures/skyforge/book/page leaf back.dds",
+    "textures/skyforge/book/page under right.dds",
 ];
+/// How many page textures a book has.
+pub const PAGE_SLOTS: usize = 4;
 /// The movie's stage drawn 1:1 into a square this size from its top
 /// left (see the module docs).
 pub const PAGE_PIXELS: u32 = sky_ui::book_menu::PAGE_PIXELS;
@@ -49,17 +66,58 @@ pub const BOOK_PROJECT: &str = "meshes/clutter/books/book01/book01project.hkx";
 pub const NOTE_PROJECT: &str = "meshes/clutter/books/note01/note01.hkx";
 /// The book drawn when its `INAM` names none.
 pub const DEFAULT_BOOK_MODEL: &str = "meshes/clutter/books/book02/character assets/book02.nif";
-/// The book's page shapes and the page each shows when the book lies
-/// open (`Base Page1` and `Base Page3` left of the spine, seen in the
-/// viewer). TODO(unverified): the original's, while a page turns.
+/// The book's page shapes and the slot of [`PAGE_TEXTURES`] each is
+/// drawn with: `Base Page1` (the cover's page, left), `Base Page2` (the
+/// leaf's front, right at rest), `Base Page3` (the leaf's back, left at
+/// rest), `Base Page4` (the right page under the leaf). `Base Page5` and
+/// `Base Page05`, which other models have, lie on the right.
 pub const PAGE_SHAPES: [(&str, usize); 6] = [
     ("Base Page1", 0),
     ("Base Page2", 1),
-    ("Base Page3", 0),
-    ("Base Page4", 1),
+    ("Base Page3", 2),
+    ("Base Page4", 3),
     ("Base Page5", 1),
     ("Base Page05", 1),
 ];
+
+/// A page the menu has drawn: of the spread the book shows now, or of
+/// the one it turned from.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PageFace {
+    NewLeft,
+    NewRight,
+    OldLeft,
+    OldRight,
+}
+
+/// Which way a leaf turns.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Turn {
+    Forward,
+    Back,
+}
+
+/// The page each slot of [`PAGE_TEXTURES`] shows: at rest the spread the
+/// book is open at; while a leaf turns forward the cover's page and the
+/// leaf's front are the old spread's (the leaf carries its right page
+/// away) and the leaf's back and the page under the right are the new
+/// one's; turning back it is the other way about.
+pub fn slot_faces(turn: Option<Turn>) -> [PageFace; PAGE_SLOTS] {
+    use PageFace::*;
+    match turn {
+        None => [NewLeft, NewRight, NewLeft, NewRight],
+        Some(Turn::Forward) => [OldLeft, OldRight, NewLeft, NewRight],
+        Some(Turn::Back) => [NewLeft, NewRight, OldLeft, OldRight],
+    }
+}
+
+/// A leaf turning: which way and the spread it turns from, as the menu
+/// drew it (premultiplied RGBA8 of the left page, then the right).
+#[derive(Debug, Clone)]
+pub struct Turning {
+    pub direction: Turn,
+    pub from: [Vec<u8>; 2],
+}
 /// The open book's middle (its spine) in the model: where the book
 /// models' `Book Root` sits.
 pub const BOOK_SPINE: Vec3 = Vec3::new(-8.7, 0.0, 0.0);
@@ -415,8 +473,17 @@ pub struct Reading {
     pub view: BookView,
     pub clips: BookClips,
     pub pose: BookPose,
-    /// The pages on the model are out of date.
+    /// The pages on the model are out of date: the menu's pages are
+    /// drawn again.
     pub pages_dirty: bool,
+    /// The page textures are out of date: made again from the pages
+    /// drawn.
+    pub textures_dirty: bool,
+    /// The spread of the menu's pages as last drawn (left, right): what
+    /// a turn turns from.
+    pub shown: Option<[Vec<u8>; 2]>,
+    /// A leaf is turning (until the model's turn has played).
+    pub turning: Option<Turning>,
     /// The book is closing: the menu goes when the model has closed.
     pub closing: bool,
 }
@@ -434,7 +501,45 @@ impl Reading {
             clips,
             pose: BookPose::new(BookMotion::Open, length),
             pages_dirty: true,
+            textures_dirty: true,
+            shown: None,
+            turning: None,
             closing: false,
+        }
+    }
+
+    /// The reader turns a page: the model plays the turn, and its page
+    /// shapes show their own pages while it does (`from` is the spread
+    /// being turned from, when it is known).
+    pub fn start_turn(&mut self, direction: Turn, from: Option<[Vec<u8>; 2]>) {
+        self.play(match direction {
+            Turn::Forward => BookMotion::PageForward,
+            Turn::Back => BookMotion::PageBack,
+        });
+        self.turning = from.map(|from| Turning { direction, from });
+        self.pages_dirty = true;
+    }
+
+    /// The pixels of `face` (the menu's page as drawn), when it has
+    /// been.
+    pub fn face_pixels(&self, face: PageFace) -> Option<&[u8]> {
+        let (spread, k) = match face {
+            PageFace::NewLeft => (self.shown.as_ref(), 0),
+            PageFace::NewRight => (self.shown.as_ref(), 1),
+            PageFace::OldLeft => (self.turning.as_ref().map(|t| &t.from), 0),
+            PageFace::OldRight => (self.turning.as_ref().map(|t| &t.from), 1),
+        };
+        let px = spread?.get(k)?;
+        (!px.is_empty()).then_some(px.as_slice())
+    }
+
+    /// Plays the model on by `dt` seconds; a turn that has played to its
+    /// end leaves the pages to rest (the textures are made again).
+    pub fn advance(&mut self, dt: f32) {
+        self.pose.advance(dt);
+        if self.turning.is_some() && self.pose.done() {
+            self.turning = None;
+            self.textures_dirty = true;
         }
     }
 
@@ -569,6 +674,114 @@ mod tests {
         };
         assert_eq!(t.notes(&known, name), ["You already know Flames"]);
         assert!(t.notes(&BookRead::default(), name).is_empty());
+    }
+
+    fn reading(note: bool) -> Reading {
+        let view = BookView {
+            book: GlobalFormId::new(0, 1),
+            name: String::new(),
+            text: String::new(),
+            note,
+            model: DEFAULT_BOOK_MODEL.to_owned(),
+            lesson: BookLesson::Nothing,
+            cant_be_taken: false,
+        };
+        let request = crate::item_menus::BookRequest {
+            book: view.book,
+            from: sky_runtime::books::ReadFrom::Inventory,
+        };
+        Reading::new(request, view, BookClips::default())
+    }
+
+    fn spread(a: u8, b: u8) -> [Vec<u8>; 2] {
+        [vec![a; 4], vec![b; 4]]
+    }
+
+    #[test]
+    fn each_page_shape_has_its_own_texture_but_the_extra_right_ones() {
+        let r = reading(false).recipe();
+        let textures = &r.parts[0].shape_textures;
+        let tex = |shape: &str| {
+            textures.iter().find(|t| t.0 == shape).unwrap().1[0]
+                .1
+                .clone()
+        };
+        let four: Vec<String> = ["Base Page1", "Base Page2", "Base Page3", "Base Page4"]
+            .iter()
+            .map(|s| tex(s))
+            .collect();
+        for (a, b) in [(0, 1), (0, 2), (0, 3), (1, 2), (1, 3), (2, 3)] {
+            assert_ne!(four[a], four[b]);
+        }
+        assert_eq!(tex("Base Page5"), tex("Base Page2"));
+        assert_eq!(tex("Base Page05"), tex("Base Page2"));
+        // A note is one page.
+        let note = reading(true).recipe();
+        assert_eq!(note.parts[0].shape_textures.len(), 1);
+        assert_eq!(note.parts[0].shape_textures[0].1[0].1, PAGE_TEXTURES[0]);
+    }
+
+    #[test]
+    fn at_rest_the_left_shapes_show_the_left_page_and_the_right_ones_the_right() {
+        use PageFace::*;
+        assert_eq!(slot_faces(None), [NewLeft, NewRight, NewLeft, NewRight]);
+    }
+
+    #[test]
+    fn a_leaf_turning_forward_carries_the_old_right_page_and_brings_the_new_left() {
+        use PageFace::*;
+        // Under it the old left page lies, and the right page it uncovers.
+        assert_eq!(
+            slot_faces(Some(Turn::Forward)),
+            [OldLeft, OldRight, NewLeft, NewRight]
+        );
+        // Back: the leaf lifts off the left page it leaves and brings the
+        // new right one; the old right page lies under it.
+        assert_eq!(
+            slot_faces(Some(Turn::Back)),
+            [NewLeft, NewRight, OldLeft, OldRight]
+        );
+    }
+
+    #[test]
+    fn a_turn_shows_the_old_spread_until_it_has_played_and_then_rests() {
+        let mut r = reading(false);
+        r.clips = BookClips {
+            clips: vec![(BookMotion::PageForward, 1, 0.5)],
+        };
+        r.shown = Some(spread(1, 2));
+        r.pages_dirty = false;
+        r.textures_dirty = false;
+        // The reader turns a page: the spread shown is what it turns
+        // from; the menu's pages are drawn again for the new one.
+        let from = r.shown.take();
+        r.start_turn(Turn::Forward, from);
+        assert!(r.pages_dirty);
+        assert_eq!(r.pose.motion, BookMotion::PageForward);
+        r.shown = Some(spread(3, 4));
+        // The old pages are the old spread's, the new the new one's.
+        assert_eq!(r.face_pixels(PageFace::OldLeft), Some(&[1u8; 4][..]));
+        assert_eq!(r.face_pixels(PageFace::OldRight), Some(&[2u8; 4][..]));
+        assert_eq!(r.face_pixels(PageFace::NewLeft), Some(&[3u8; 4][..]));
+        assert_eq!(r.face_pixels(PageFace::NewRight), Some(&[4u8; 4][..]));
+        r.advance(0.2);
+        assert!(r.turning.is_some() && !r.textures_dirty);
+        // When the turn has played, the textures are made again, at rest.
+        r.advance(0.4);
+        assert!(r.turning.is_none() && r.textures_dirty);
+        assert_eq!(r.face_pixels(PageFace::OldLeft), None);
+        // A turn with no spread to turn from (no GPU) has no old pages.
+        r.start_turn(Turn::Back, None);
+        assert!(r.turning.is_none());
+    }
+
+    #[test]
+    fn a_page_not_drawn_has_no_pixels() {
+        let mut r = reading(false);
+        assert_eq!(r.face_pixels(PageFace::NewLeft), None);
+        r.shown = Some([vec![7; 4], Vec::new()]);
+        assert!(r.face_pixels(PageFace::NewLeft).is_some());
+        assert_eq!(r.face_pixels(PageFace::NewRight), None);
     }
 
     #[test]

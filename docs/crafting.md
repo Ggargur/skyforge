@@ -384,11 +384,11 @@ is left.
 ## Tests
 
 ```sh
-cargo test -p sky-runtime --test crafting
+cargo test -p sky-runtime --test it crafting::
 cargo test -p sky-save crafting
 cargo test -p sky-game crafting
-SKYRIM_DATA="<Skyrim>/Data" cargo test -p sky-runtime --release --test crafting_real -- --ignored --nocapture
-SKYRIM_DATA="<Skyrim>/Data" cargo test -p sky-game --release --test crafting_real -- --ignored --nocapture
-SKYRIM_DATA="<Skyrim>/Data" cargo test -p sky-game --release --test crafting_menu_real -- --ignored --nocapture
-SKYRIM_DATA="<Skyrim>/Data" cargo test -p sky-ui --release --test crafting_menu -- --ignored --nocapture
+SKYRIM_DATA="<Skyrim>/Data" cargo test -p sky-runtime --test it crafting_real:: -- --ignored --nocapture
+SKYRIM_DATA="<Skyrim>/Data" cargo test -p sky-game --test it crafting_real:: -- --ignored --nocapture
+SKYRIM_DATA="<Skyrim>/Data" cargo test -p sky-game --test it crafting_menu_real:: -- --ignored --nocapture
+SKYRIM_DATA="<Skyrim>/Data" cargo test -p sky-ui --test it crafting_menu:: -- --ignored --nocapture
 ```

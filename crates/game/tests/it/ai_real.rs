@@ -1,0 +1,1221 @@
+//! NPCs following their packages on the real game data, headless: the
+//! Bannered Mare (with physics capsules) and Whiterun's streets (navmesh
+//! only) for game hours at a high time scale, with the script runtime
+//! answering package conditions. Reports each NPC's packages and where it
+//! ends up, the AI tick cost and the pathfinding time. A third test
+//! renders an NPC mid-walk (needs a GPU).
+//!
+//! ```sh
+//! SKYRIM_DATA="<Skyrim>/Data" cargo test -p sky-game \
+//!     --test it ai_real:: -- --ignored --nocapture --test-threads 1
+//! ```
+
+use std::collections::BTreeMap;
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::time::{Duration, Instant};
+
+use glam::Vec3;
+use sky_ai::actor::RESCUE_DEPTH;
+use sky_ai::furniture::MarkerUse;
+use sky_ai::navmesh::STAND_TOLERANCE;
+use sky_ai::{AiConfig, GameTime};
+use sky_game::ai::{AiDriver, AiFrame, CellAi};
+use sky_game::boot::{GameLog, boot};
+use sky_game::doors::{self, Destination};
+use sky_game::physics::{PhysicsData, PhysicsSink, collision_layers, vfs_source};
+use sky_game::sink::{RecordingScene, SceneSink};
+use sky_loadorder::GlobalFormId;
+use sky_physics::CollisionWorld;
+use sky_runtime::Runtime;
+use sky_world::World;
+
+const THREADS: usize = 4;
+const DT: f32 = 1.0 / 60.0;
+/// Of the 31 enabled living Whiterun actors in range (the skeleton corpse
+/// starts dead and runs no AI), those placed on the
+/// navmesh (within [`STAND_TOLERANCE`] of it) and those over one in plan
+/// view: most stand about 300 units above the only navmesh under them
+/// (checked against every `NAVM` of the worldspace), so they stay put. A
+/// lookup regression shows up as fewer.
+const ON_NAV: usize = 1;
+const OVER_NAV: usize = 16;
+
+fn data_dir() -> Option<PathBuf> {
+    let d = std::env::var_os("SKYRIM_DATA").map(PathBuf::from);
+    if d.is_none() {
+        eprintln!("SKYRIM_DATA not set; skipping");
+    }
+    d
+}
+
+/// The first `EDID` of a record.
+fn edid(world: &World<'_>, id: GlobalFormId) -> String {
+    world
+        .with_record(id, |_, body| {
+            let d = body.data();
+            if d.len() >= 6 && &d[..4] == b"EDID" {
+                let n = u16::from_le_bytes([d[4], d[5]]) as usize;
+                let s = d.get(6..6 + n).unwrap_or_default();
+                String::from_utf8_lossy(s).trim_end_matches('\0').to_owned()
+            } else {
+                format!("{id:?}")
+            }
+        })
+        .and_then(Result::ok)
+        .unwrap_or_else(|| format!("{id:?}"))
+}
+
+fn start_runtime(world: &Arc<World<'static>>, vfs: &Arc<sky_vfs::Vfs>) -> Runtime {
+    let t = Instant::now();
+    let log = GameLog::new(None).expect("log");
+    let b = boot(Arc::clone(world), Arc::clone(vfs), log).expect("script startup");
+    eprintln!("scripts started in {:.2?}", t.elapsed());
+    b.runtime
+}
+
+#[derive(Default)]
+struct Report {
+    ticks: Vec<Duration>,
+    path_time: Duration,
+    max_path_tick: Duration,
+    paths: usize,
+    path_failures: usize,
+    deferred: usize,
+    /// Collision world steps (not part of the AI tick).
+    physics: Duration,
+    /// Package changes per actor: (game hour, package).
+    history: BTreeMap<GlobalFormId, Vec<(f32, String)>>,
+    /// Actor-ticks spent on furniture or markers, by use.
+    uses: BTreeMap<String, usize>,
+    /// Actors that used furniture or a marker, by use.
+    users: BTreeMap<String, std::collections::BTreeSet<GlobalFormId>>,
+    /// Actors that ran a furniture package (sleep, sit, eat, idle
+    /// marker) at some point, and those of them that held a pose.
+    wanted: std::collections::BTreeSet<GlobalFormId>,
+    reached: std::collections::BTreeSet<GlobalFormId>,
+}
+
+/// Runs the AI from game hour `start` for `hours` at `time_scale` game
+/// seconds per real second, 60 ticks a second.
+#[allow(clippy::too_many_arguments)]
+fn simulate(
+    world: &World<'_>,
+    driver: &mut AiDriver,
+    mut runtime: Option<&mut Runtime>,
+    mut collision: Option<&mut CollisionWorld>,
+    player: Vec3,
+    start: f64,
+    hours: f64,
+    time_scale: f64,
+) -> Report {
+    let ticks = (hours * 3600.0 / time_scale / f64::from(DT)) as usize;
+    let ready = |_: Vec3| true;
+    let trace = std::env::var("TRACE_REF").ok();
+    let mut r = Report::default();
+    for k in 0..ticks {
+        let hour = start + k as f64 * f64::from(DT) * time_scale / 3600.0;
+        // The game loop steps the collision world before the actors move
+        // (as the player's rig does).
+        let step_started = Instant::now();
+        if let Some(c) = collision.as_deref_mut() {
+            c.update(Duration::from_millis(2));
+            c.set_focus(player);
+            c.step();
+        }
+        r.physics += step_started.elapsed();
+        let (_, s) = driver.tick(AiFrame {
+            world,
+            runtime: runtime.as_deref_mut(),
+            collision: collision.as_deref_mut(),
+            player,
+            dt: DT,
+            time: GameTime::from_days_since_start(hour / 24.0),
+            ground_ready: &ready,
+            ways: None,
+        });
+        // The sky_ai tick and the combat brain (#100).
+        r.ticks.push(s.time + driver.combat.last_time);
+        r.path_time += s.path_time;
+        r.max_path_tick = r.max_path_tick.max(s.path_time);
+        r.paths += s.paths;
+        r.path_failures += s.path_failures;
+        r.deferred += s.deferred;
+        // TRACE_REF=<raw reference> prints that actor's state every four game
+        // minutes.
+        if k % (60 * 240 / 240) == 0
+            && let Some(want) = trace.as_deref()
+        {
+            for a in driver.ai.actors() {
+                if format!("{:?}", a.reference) == format!("GlobalFormId({want})") {
+                    eprintln!(
+                        "{:05.2}h {:?} {:?} at {:.0?} pose {:?} using {:?} paths {} failed {} pkg {:?}",
+                        hour % 24.0,
+                        a.activity(),
+                        a.procedure_kind(),
+                        a.feet(),
+                        a.pose(),
+                        a.using(),
+                        a.stats.paths,
+                        a.stats.path_failures,
+                        a.package().map(|p| p.edid.clone())
+                    );
+                }
+            }
+        }
+        for a in driver.ai.actors() {
+            if matches!(
+                a.procedure_kind(),
+                Some(
+                    sky_ai::ProcedureKind::Sleep
+                        | sky_ai::ProcedureKind::Sit
+                        | sky_ai::ProcedureKind::Eat
+                        | sky_ai::ProcedureKind::UseIdleMarker
+                )
+            ) {
+                r.wanted.insert(a.reference);
+            }
+            if a.pose().is_some() {
+                r.reached.insert(a.reference);
+            }
+            if let Some((kind, _, _)) = a.pose() {
+                let k = format!("{kind:?}");
+                *r.uses.entry(k.clone()).or_default() += 1;
+                r.users.entry(k).or_default().insert(a.reference);
+            }
+            let name = a.package().map_or("-".to_owned(), |p| p.edid.clone());
+            let h = r.history.entry(a.reference).or_default();
+            if h.last().is_none_or(|(_, n)| *n != name) {
+                h.push(((hour % 24.0) as f32, name));
+            }
+        }
+    }
+    r
+}
+
+fn print_report(
+    label: &str,
+    world: &World<'_>,
+    driver: &AiDriver,
+    r: &Report,
+    bases: &BTreeMap<GlobalFormId, GlobalFormId>,
+) {
+    let mut t = r.ticks.clone();
+    t.sort_unstable();
+    let pct = |p: f64| t[((t.len() - 1) as f64 * p) as usize];
+    let mean = t.iter().sum::<Duration>() / t.len().max(1) as u32;
+    eprintln!(
+        "{label}: {} actors, {} ticks; AI tick mean {mean:.2?} p50 {:.2?} p99 {:.2?} max {:.2?}; \
+         {} paths in {:.2?} ({:.1?} per path, max {:.2?} in one tick), {} failed, {} actor-ticks deferred; \
+         collision steps {:.2?} per tick",
+        driver.ai.actors().len(),
+        t.len(),
+        pct(0.5),
+        pct(0.99),
+        pct(1.0),
+        r.paths,
+        r.path_time,
+        r.path_time / r.paths.max(1) as u32,
+        r.max_path_tick,
+        r.path_failures,
+        r.deferred,
+        r.physics / t.len().max(1) as u32,
+    );
+    for (k, n) in &r.uses {
+        let who = r.users.get(k).map_or(0, |u| u.len());
+        eprintln!("  furniture {k}: {who} actors, {n} actor-ticks");
+    }
+    for a in driver.ai.actors() {
+        let name = bases
+            .get(&a.reference)
+            .map_or_else(String::new, |b| edid(world, *b));
+        let packages: Vec<String> = r
+            .history
+            .get(&a.reference)
+            .map(|h| h.iter().map(|(t, p)| format!("{t:05.2}h {p}")).collect())
+            .unwrap_or_default();
+        let s = &a.stats;
+        eprintln!(
+            "  {name} {:?}: {:?} {:?} -> {:.0?} (from {:.0?}), walked {:.0}, {} paths ({} failed), \
+             {} rescues, lowest {:.1} under the navmesh; capsule {}\n    {}",
+            a.reference,
+            a.activity(),
+            a.package().map(|p| p.procedure.name().to_owned()),
+            a.feet(),
+            a.editor_feet,
+            s.walked,
+            s.paths,
+            s.path_failures,
+            s.rescues,
+            -s.lowest_below_nav.min(0.0),
+            a.has_capsule(),
+            packages.join(" | "),
+        );
+    }
+}
+
+fn check(driver: &AiDriver, r: &Report) {
+    let actors = driver.ai.actors();
+    let running = actors.iter().filter(|a| a.package().is_some()).count();
+    assert!(
+        running * 10 >= actors.len() * 7,
+        "{running} of {} run a package",
+        actors.len()
+    );
+    for a in actors {
+        assert!(
+            a.stats.lowest_below_nav > -RESCUE_DEPTH,
+            "{:?} fell {} under the navmesh",
+            a.reference,
+            a.stats.lowest_below_nav
+        );
+        assert_eq!(a.stats.rescues, 0, "{:?}", a.reference);
+    }
+    let mut t = r.ticks.clone();
+    t.sort_unstable();
+    let p99 = t[(t.len() - 1) * 99 / 100];
+    assert!(p99 < Duration::from_millis(8), "AI tick p99 {p99:?}");
+    assert!(
+        r.max_path_tick < Duration::from_millis(20),
+        "pathfinding in one tick {:?}",
+        r.max_path_tick
+    );
+}
+
+#[test]
+#[ignore = "needs SKYRIM_DATA"]
+fn bannered_mare_npcs_follow_their_packages() {
+    let Some(data) = data_dir() else { return };
+    let setup =
+        sky_game::setup::load_cell(&data, None, None, "WhiterunBanneredMare").expect("load");
+    let world = Arc::clone(&setup.world);
+    let cell = setup.interior.cell;
+    let scene = world.interior_cell(cell).expect("cell");
+    let t = Instant::now();
+    let mut c = CellAi::read(&world, cell, &scene.actors, setup.physics.player());
+    // No runtime: the placed dead do not run.
+    c.actors.retain(|a| !a.starts_dead);
+    sky_game::live::AiAssets::from_vfs(Arc::clone(&setup.vfs)).fill(&world, &scene, &mut c);
+    let seats: usize = c.furniture.iter().map(|f| f.markers.len()).sum();
+    eprintln!("{} furniture, {seats} markers", c.furniture.len());
+    assert!(
+        c.furniture.len() >= 10 && seats >= 20,
+        "the Mare's chairs and beds"
+    );
+    eprintln!(
+        "read {} navmeshes ({} triangles) and {} actors' packages in {:.2?}",
+        c.navmeshes.len(),
+        c.navmeshes.iter().map(|m| m.triangles.len()).sum::<usize>(),
+        c.actors.len(),
+        t.elapsed()
+    );
+    assert!(!c.navmeshes.is_empty());
+    let bases: BTreeMap<_, _> = scene.actors.iter().map(|a| (a.reference, a.base)).collect();
+    let mut driver = AiDriver::new(AiConfig::default());
+    driver.add_cell(c);
+
+    let mut collision = CollisionWorld::with_layers(
+        vfs_source(Arc::clone(&setup.vfs)),
+        THREADS,
+        collision_layers(&world).unwrap_or_default(),
+    );
+    PhysicsSink {
+        scene: &mut RecordingScene::default(),
+        world: Some(&mut collision),
+    }
+    .add_instances(setup.instances.clone());
+    assert!(
+        collision.settle(Duration::from_secs(60)),
+        "collision never settled"
+    );
+    let mut runtime = start_runtime(&world, &setup.vfs);
+    let player = setup.spawn.position;
+    // 08:00 to midnight at time scale 240 (a game hour is 15 real seconds).
+    let r = simulate(
+        &world,
+        &mut driver,
+        Some(&mut runtime),
+        Some(&mut collision),
+        player,
+        8.0,
+        16.0,
+        240.0,
+    );
+    print_report("Bannered Mare", &world, &driver, &r, &bases);
+    // Nobody here is anyone's enemy (#100).
+    assert_eq!(driver.combat.fighting(), 0);
+    check(&driver, &r);
+    let hulda = driver
+        .ai
+        .actors()
+        .iter()
+        .find(|a| {
+            bases
+                .get(&a.reference)
+                .is_some_and(|b| edid(&world, *b) == "Hulda")
+        })
+        .expect("Hulda");
+    assert_eq!(
+        hulda.package().map(|p| p.edid.as_str()),
+        Some("WhiterunInnkeeperPackage")
+    );
+    // A capsule exactly when she holds no furniture pose (the body leaves
+    // the collision world while seated).
+    assert_ne!(hulda.has_capsule(), hulda.pose().is_some());
+    // Issue #78: people sit at the Mare's chairs and benches by day.
+    let sat = r.users.get("Sit").map_or(0, |u| u.len());
+    assert!(sat >= 2, "{sat} actors sat");
+}
+
+/// The furniture the interiors of Whiterun offer and the NPCs that go to
+/// it (#147): the markers whose entry point lies on the navmesh when
+/// entered from the first side the model allows (as before) and from the
+/// nearest walkable side, and the actors with a sleep, sit, eat or idle
+/// marker package that held a furniture pose in a day, simulated both
+/// ways.
+#[test]
+#[ignore = "needs SKYRIM_DATA"]
+fn whiterun_interiors_reach_their_furniture_from_a_side_they_can_walk_to() {
+    let Some(data) = data_dir() else { return };
+    let setup =
+        sky_game::setup::load_cell(&data, None, None, "WhiterunBanneredMare").expect("load");
+    let world = Arc::clone(&setup.world);
+    let capsule = PhysicsData::read(&world).player();
+    let assets = sky_game::live::AiAssets::from_vfs(Arc::clone(&setup.vfs));
+    let mut runtime = start_runtime(&world, &setup.vfs);
+    let mut names: Vec<&str> = world
+        .interior_edids()
+        .filter(|n| n.starts_with("Whiterun") && !n.contains("Test"))
+        .filter(|n| {
+            std::env::var("ONLY_CELL")
+                .ok()
+                .is_none_or(|c| n.contains(&c))
+        })
+        .collect();
+    names.sort_unstable();
+    // (markers, default entry walkable, some side walkable)
+    let (mut markers, mut first_ok, mut any_ok) = (0, 0, 0);
+    // (actors with a furniture package, those that held a pose) before/after.
+    let mut actors = [(0, 0), (0, 0)];
+    let mut multi = 0;
+    for name in names {
+        let Some(id) = world.interior_id(name) else {
+            continue;
+        };
+        let Ok(scene) = world.interior_cell(id) else {
+            continue;
+        };
+        let read = || {
+            let mut c = CellAi::read(&world, id, &scene.actors, capsule);
+            c.actors.retain(|a| !a.starts_dead);
+            assets.fill(&world, &scene, &mut c);
+            c
+        };
+        let probe = read();
+        if probe.navmeshes.is_empty() || probe.furniture.is_empty() {
+            continue;
+        }
+        let mut nav = sky_ai::navmesh::NavWorld::new();
+        for m in &probe.navmeshes {
+            nav.add(Arc::clone(m));
+        }
+        let walkable = |e: Vec3| {
+            nav.locate(e + Vec3::Z * 64.0).is_some_and(|(_, q)| {
+                q.truncate().distance(e.truncate()) < 48.0 && (q.z - e.z).abs() <= 48.0
+            })
+        };
+        let (mut m_all, mut m_first, mut m_any) = (0, 0, 0);
+        for f in &probe.furniture {
+            for m in f.markers.iter().filter(|m| m.kind != MarkerUse::Stand) {
+                m_all += 1;
+                m_first += usize::from(walkable(m.entry));
+                m_any += usize::from(m.entries().any(|s| walkable(m.entry_for(s))));
+                multi += usize::from(m.sides.count_ones() > 1);
+            }
+        }
+        markers += m_all;
+        first_ok += m_first;
+        any_ok += m_any;
+        let mut line =
+            format!("{name}: {m_all} markers, {m_first} -> {m_any} with a walkable entry");
+        if probe.actors.is_empty() {
+            eprintln!("{line}");
+            continue;
+        }
+        let mut driver_last = None;
+        let mut last_report = None;
+        for (k, first_side_only) in [(0, true), (1, false)] {
+            let mut c = read();
+            if first_side_only {
+                for f in &mut c.furniture {
+                    for m in &mut f.markers {
+                        m.sides = m.side.bit();
+                    }
+                }
+            }
+            let at = c
+                .actors
+                .iter()
+                .map(|a| a.spec.feet)
+                .fold(Vec3::ZERO, |s, f| s + f)
+                / c.actors.len() as f32;
+            let mut driver = AiDriver::new(AiConfig::default());
+            driver.add_cell(c);
+            let r = simulate(
+                &world,
+                &mut driver,
+                Some(&mut runtime),
+                None,
+                at,
+                // A whole day from midnight: a sleeper starts where it
+                // is placed and may have a floor to climb to its bed.
+                0.0,
+                24.0,
+                240.0,
+            );
+            actors[k].0 += r.wanted.len();
+            actors[k].1 += r.wanted.intersection(&r.reached).count();
+            line += &format!(
+                "; {} actors, {}/{} reached furniture {}",
+                driver.ai.actors().len(),
+                r.wanted.intersection(&r.reached).count(),
+                r.wanted.len(),
+                if first_side_only { "before" } else { "after" }
+            );
+            driver_last = Some(driver);
+            last_report = Some(r);
+        }
+        eprintln!("{line}");
+        for a in driver_last.iter().flat_map(|d| d.ai.actors()) {
+            if last_report.as_ref().is_some_and(|r| {
+                r.wanted.contains(&a.reference) && !r.reached.contains(&a.reference)
+            }) {
+                let r = last_report.as_ref().expect("report");
+                let base = scene
+                    .actors
+                    .iter()
+                    .find(|x| x.reference == a.reference)
+                    .map_or_else(String::new, |x| edid(&world, x.base));
+                eprintln!(
+                    "    never reached: {base} {:?} {:?} {:?} at {:.0?} (from {:.0?}); {} paths, {} failed; {}",
+                    a.reference,
+                    a.activity(),
+                    a.procedure_kind(),
+                    a.feet(),
+                    a.editor_feet,
+                    a.stats.paths,
+                    a.stats.path_failures,
+                    r.history
+                        .get(&a.reference)
+                        .map(|h| h
+                            .iter()
+                            .map(|(t, p)| format!("{t:05.2}h {p}"))
+                            .collect::<Vec<_>>()
+                            .join(" | "))
+                        .unwrap_or_default()
+                );
+                for p in a.packages.iter().filter(|p| {
+                    matches!(
+                        p.procedure,
+                        sky_ai::ProcedureKind::Sleep
+                            | sky_ai::ProcedureKind::Sit
+                            | sky_ai::ProcedureKind::Eat
+                            | sky_ai::ProcedureKind::UseIdleMarker
+                    )
+                }) {
+                    eprintln!(
+                        "      package {:?} {:?} location {:?} target {:?} allow {:?}",
+                        p.edid, p.procedure, p.location, p.target, p.allow
+                    );
+                }
+                let d = driver_last.as_ref().expect("driver");
+                let near =
+                    d.ai.furniture
+                        .free(a.reference, a.feet(), 600.0, a.feet(), None, |_, _| true);
+                for (dist, seat) in near.iter().take(6) {
+                    let m = d.ai.furniture.marker(*seat).expect("marker");
+                    eprintln!(
+                        "      {dist:.0} {:?} {:?} at {:.0?} sides {:#b} entry {:.0?}",
+                        seat.furniture, m.kind, m.at, m.sides, m.entry
+                    );
+                }
+            }
+        }
+    }
+    eprintln!(
+        "Whiterun interiors: {markers} markers; entry walkable from the default side {first_ok}, \
+         from the best side {any_ok} ({multi} markers allow more than one side)"
+    );
+    eprintln!(
+        "actors reaching their furniture: before {}/{}, after {}/{}",
+        actors[0].1, actors[0].0, actors[1].1, actors[1].0
+    );
+    assert!(markers >= 50, "{markers} markers");
+    assert!(any_ok >= first_ok, "a side that is not walkable was chosen");
+    assert!(
+        actors[1].1 >= actors[0].1,
+        "fewer actors reach their furniture"
+    );
+}
+
+/// The Bannered Mare's door out to Whiterun: where it lets out.
+fn mare_door_outside(world: &World<'_>, setup: &sky_game::setup::CellSetup) -> Vec3 {
+    let ws = world.worldspace_id("WhiterunWorld").expect("WhiterunWorld");
+    let link = setup
+        .refs
+        .iter()
+        .filter_map(|r| r.teleport)
+        .find(|l| {
+            matches!(
+                doors::destination(world, l.door, l.position),
+                Some(Destination::Exterior { world, .. }) if world == ws
+            )
+        })
+        .expect("a door to Whiterun");
+    Vec3::from(link.position)
+}
+
+#[test]
+#[ignore = "needs SKYRIM_DATA"]
+fn whiterun_npcs_follow_their_packages() {
+    let Some(data) = data_dir() else { return };
+    let setup =
+        sky_game::setup::load_cell(&data, None, None, "WhiterunBanneredMare").expect("load");
+    let world = Arc::clone(&setup.world);
+    let ws = world.worldspace_id("WhiterunWorld").expect("WhiterunWorld");
+    let at = mare_door_outside(&world, &setup);
+    let (gx, gy) = sky_world::grid_of(at.x, at.y);
+    let capsule = PhysicsData::read(&world).player();
+    let mut runtime = start_runtime(&world, &setup.vfs);
+    let mut driver = AiDriver::new(AiConfig::default());
+    let mut bases = BTreeMap::new();
+    let t = Instant::now();
+    let (mut cells, mut tris, mut disabled) = (0, 0, 0);
+    for y in gy - 3..=gy + 3 {
+        for x in gx - 3..=gx + 3 {
+            let (Some(id), Ok(Some(ext))) = (world.exterior_id(ws, x, y), world.exterior(ws, x, y))
+            else {
+                continue;
+            };
+            bases.extend(ext.scene.actors.iter().map(|a| (a.reference, a.base)));
+            let mut c = CellAi::read(&world, id, &ext.scene.actors, capsule);
+            // No runtime: the placed dead do not run.
+            c.actors.retain(|a| !a.starts_dead);
+            let before = c.actors.len();
+            c.retain(|r| !runtime.is_disabled(r));
+            disabled += before - c.actors.len();
+            tris += c.navmeshes.iter().map(|m| m.triangles.len()).sum::<usize>();
+            cells += 1;
+            driver.add_cell(c);
+        }
+    }
+    eprintln!(
+        "{cells} cells around {:?} (door at {at:.0?}): {} navmeshes ({tris} triangles), \
+         {} enabled actors ({disabled} disabled left out), read in {:.2?}",
+        (gx, gy),
+        driver.nav.len(),
+        driver.ai.actors().len(),
+        t.elapsed()
+    );
+    {
+        // Every NAVM of the worldspace in range is loaded (checked against
+        // a scan of all NAVMs, by the grid cell their NVNM names).
+        let (mut n, mut tr, mut loaded) = (0, 0, 0);
+        for id in world.ids_with_signature(*b"NAVM") {
+            let g = world.with_record(id, |info, body| {
+                let v = <sky_records::Navm as sky_records::RecordView>::decode(body, false).ok()?;
+                let g = v.geometry?;
+                let w = world
+                    .load_order()
+                    .resolve(info.plugin, g.cell.worldspace.raw())
+                    .ok()?;
+                Some((w, g.cell.grid, g.triangle_count()))
+            });
+            if let Some(Ok(Some((w, Some((x, y)), t)))) = g
+                && w == ws
+                && (gx - 3..=gx + 3).contains(&i32::from(x))
+                && (gy - 3..=gy + 3).contains(&i32::from(y))
+            {
+                n += 1;
+                tr += t;
+                loaded += usize::from(driver.nav.contains(id));
+            }
+        }
+        eprintln!("{n} NAVMs of the worldspace in range ({tr} triangles), {loaded} loaded");
+        assert_eq!(loaded, n);
+    }
+    assert!(driver.ai.actors().len() >= 10);
+    // 06:00 to 18:00 at time scale 240, navmesh only.
+    let r = simulate(
+        &world,
+        &mut driver,
+        Some(&mut runtime),
+        None,
+        at,
+        6.0,
+        12.0,
+        240.0,
+    );
+    print_report("Whiterun", &world, &driver, &r, &bases);
+    check(&driver, &r);
+    // Most townsfolk start in their houses and need doors (not done yet),
+    // and several guards stand where there is no navmesh (they stay put);
+    // the rest walk their packages.
+    let placed_on_nav = |a: &sky_ai::AiActor| {
+        driver
+            .nav
+            .locate(a.editor_feet + Vec3::Z * 32.0)
+            .is_some_and(|(_, p)| {
+                p.truncate().distance(a.editor_feet.truncate()) < 1.0
+                    && (p.z - a.editor_feet.z).abs() <= STAND_TOLERANCE
+            })
+    };
+    // Over a navmesh in plan view, at any height (a lookup from well
+    // above finds the floor under it).
+    let over_nav = |a: &sky_ai::AiActor| {
+        driver
+            .nav
+            .locate(a.editor_feet + Vec3::Z * 2000.0)
+            .is_some_and(|(_, p)| p.truncate().distance(a.editor_feet.truncate()) < 1.0)
+    };
+    let (on, off): (Vec<_>, Vec<_>) = driver.ai.actors().iter().partition(|a| placed_on_nav(a));
+    eprintln!(
+        "{} of {} actors placed on the navmesh",
+        on.len(),
+        driver.ai.actors().len()
+    );
+    let over = driver.ai.actors().iter().filter(|a| over_nav(a)).count();
+    eprintln!("{over} over a navmesh in plan view");
+    assert!(on.len() >= ON_NAV, "{} on the navmesh", on.len());
+    assert!(over >= OVER_NAV, "{over} over a navmesh");
+    // Those placed away from the navmesh stay where the editor put them,
+    // never dropping to a navmesh below.
+    for a in &off {
+        assert!(
+            a.feet().distance(a.editor_feet) < 1.0,
+            "{:?} moved from {:?} to {:?}",
+            a.reference,
+            a.editor_feet,
+            a.feet()
+        );
+    }
+    let walkers = driver
+        .ai
+        .actors()
+        .iter()
+        .filter(|a| a.stats.walked > 500.0)
+        .count();
+    assert!(walkers >= 1, "{walkers} actors walked");
+}
+
+/// The `XESP` parent of a placed reference.
+fn enable_parent(world: &World<'_>, id: GlobalFormId) -> Option<GlobalFormId> {
+    use sky_records::RecordView;
+    world
+        .with_record(id, |info, body| {
+            let p = match &info.signature.0 {
+                b"REFR" => sky_records::Refr::decode(body, false).ok()?.0,
+                b"ACHR" => sky_records::Achr::decode(body, false).ok()?.0,
+                _ => return None,
+            };
+            let e = p.enable_parent?;
+            world.load_order().resolve(info.plugin, e.parent.raw()).ok()
+        })
+        .and_then(Result::ok)
+        .flatten()
+}
+
+/// Issue #81: the 43 actors behind Dragonsreach in WhiterunWorld (6,0)
+/// are Whiterun's two civil war garrisons, staged off the walkable city
+/// (their packages send them to posts at the gate, in the market and
+/// inside Dragonsreach). At a new game Whiterun is held by the Empire:
+/// the Imperial garrison's enable markers start enabled and the
+/// Stormcloak one's start disabled (0x800), and the runtime follows them.
+#[test]
+#[ignore = "needs SKYRIM_DATA"]
+fn whiterun_garrison_follows_the_civil_war_enable_markers() {
+    let Some(data) = data_dir() else { return };
+    let setup =
+        sky_game::setup::load_cell(&data, None, None, "WhiterunBanneredMare").expect("load");
+    let world = Arc::clone(&setup.world);
+    let ws = world.worldspace_id("WhiterunWorld").expect("WhiterunWorld");
+    let ext = world.exterior(ws, 6, 0).expect("read").expect("cell (6,0)");
+    let runtime = start_runtime(&world, &setup.vfs);
+    let mut by_marker: BTreeMap<String, (usize, usize)> = BTreeMap::new();
+    let mut others = Vec::new();
+    for a in &ext.scene.actors {
+        let Some(parent) = enable_parent(&world, a.reference) else {
+            others.push((edid(&world, a.reference), edid(&world, a.base)));
+            continue;
+        };
+        let e = by_marker.entry(edid(&world, parent)).or_default();
+        if runtime.is_disabled(a.reference) {
+            e.1 += 1;
+        } else {
+            e.0 += 1;
+        }
+        // Never deeper: each marker is the root of its chain.
+        assert_eq!(enable_parent(&world, parent), None);
+    }
+    eprintln!("(enabled, disabled) by enable parent: {by_marker:?}; no parent: {others:?}");
+    let count = |m: &str| by_marker.get(m).copied().unwrap_or_default();
+    assert_eq!(ext.scene.actors.len(), 43);
+    assert_eq!(count("CWGarrisonEnableMarkerImperialWhiterun"), (23, 0));
+    assert_eq!(
+        count("CWGarrisonEnableMarkerImperialWhiterunExterior"),
+        (6, 0)
+    );
+    assert_eq!(count("CWGarrisonEnableMarkerSonsWhiterun"), (0, 8));
+    assert_eq!(count("CWGarrisonEnableMarkerSonsWhiterunExterior"), (0, 4));
+    // The Imperial field commander (persistent, no parent) and a
+    // skeleton corpse: (reference, base) editor ids.
+    others.sort();
+    let names: Vec<(&str, &str)> = others
+        .iter()
+        .map(|(r, b)| (r.as_str(), b.as_str()))
+        .collect();
+    assert_eq!(names.len(), 2, "{names:?}");
+    assert_eq!(names[0].0, "CWFieldCOImperialWhiterunCapital", "{names:?}");
+    assert_eq!(names[1].1, "TreasCorpseSkeletonRigid", "{names:?}");
+}
+
+const SIZE: (u32, u32) = (1280, 720);
+
+fn out_dir() -> PathBuf {
+    let d = std::env::var_os("SKY_RENDER_OUT")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| std::env::temp_dir().join("sky-render-out"));
+    std::fs::create_dir_all(&d).expect("create output dir");
+    d
+}
+
+fn save_png(path: &Path, px: &[u8]) {
+    let file = std::fs::File::create(path).expect("png file");
+    let mut enc = png::Encoder::new(std::io::BufWriter::new(file), SIZE.0, SIZE.1);
+    enc.set_color(png::ColorType::Rgba);
+    enc.set_depth(png::BitDepth::Eight);
+    let mut w = enc.write_header().expect("png header");
+    w.write_image_data(px).expect("png data");
+}
+
+/// Whether the heaviest pose of the actor's graph is a forward walk (its
+/// weight summed over the samples of that animation at that time: one clip
+/// under several bone weights comes as several samples).
+fn walking(driver: &AiDriver, r: GlobalFormId) -> bool {
+    driver.animator(r).is_some_and(|a| {
+        a.clips().first().is_some_and(|c| {
+            let weight: f32 = a
+                .clips()
+                .iter()
+                .filter(|o| o.animation == c.animation && (o.time - c.time).abs() < 1e-4)
+                .map(|o| o.weight)
+                .sum();
+            weight > 0.6
+                && a.project()
+                    .animation_path(c.animation)
+                    .is_some_and(|p| p.ends_with("mt_walkforward.hkx"))
+        })
+    })
+}
+
+#[test]
+#[ignore = "needs a GPU and SKYRIM_DATA"]
+fn renders_an_npc_mid_walk() {
+    use sky_render::{FlyCamera, Gpu, Offscreen, Renderer, Scene, ShadingSpace};
+    let Some(data) = data_dir() else { return };
+    let setup =
+        sky_game::setup::load_cell(&data, None, None, "WhiterunBanneredMare").expect("load");
+    let world = Arc::clone(&setup.world);
+    let cell = setup.interior.cell;
+    let scene_records = world.interior_cell(cell).expect("cell");
+    let mut driver = AiDriver::new(AiConfig::default());
+    let mut c = CellAi::read(&world, cell, &scene_records.actors, setup.physics.player());
+    // No runtime: the placed dead do not run.
+    c.actors.retain(|a| !a.starts_dead);
+    sky_game::live::AiAssets::from_vfs(Arc::clone(&setup.vfs)).fill(&world, &scene_records, &mut c);
+    driver.add_cell(c);
+    let gpu = pollster::block_on(Gpu::new(wgpu::Instance::default(), None)).expect("gpu");
+    let mut renderer = Renderer::new(&gpu, Offscreen::FORMAT, ShadingSpace::Gamma);
+    let target = Offscreen::new(&gpu.device, SIZE.0, SIZE.1, renderer.color_format());
+    let mut scene = Scene::new(setup.vfs.clone(), 4);
+    scene.add_instances(setup.instances.clone());
+    assert!(scene.wait_idle(&mut renderer, Duration::from_secs(120)));
+    // Navmesh only, normal time scale from 10:00, until someone walks
+    // steadily (no scripts: unconditional packages).
+    let ready = |_: Vec3| true;
+    let player = setup.spawn.position;
+    let mut hour = 10.0f64;
+    let tick = |driver: &mut AiDriver, hour: &mut f64| {
+        *hour += f64::from(DT) * 20.0 / 3600.0;
+        driver.tick(AiFrame {
+            world: &world,
+            runtime: None,
+            collision: None,
+            player,
+            dt: DT,
+            time: GameTime::from_days_since_start(*hour / 24.0),
+            ground_ready: &ready,
+            ways: None,
+        });
+    };
+    // A man (legs not under a skirt) walking a long way, else anyone.
+    let male = |r: GlobalFormId| {
+        scene_records
+            .actors
+            .iter()
+            .any(|a| a.reference == r && !a.appearance.female)
+    };
+    let mut walker = None;
+    let mut anyone = None;
+    for _ in 0..60 * 600 {
+        tick(&mut driver, &mut hour);
+        walker = driver
+            .ai
+            .actors()
+            .iter()
+            .filter(|a| {
+                a.speed() > 50.0
+                    && walking(&driver, a.reference)
+                    && a.path().is_some_and(|p| p.length(a.feet()) > 400.0)
+            })
+            .map(|a| a.reference)
+            .fold(
+                None,
+                |m: Option<GlobalFormId>, r| if m.is_some_and(male) { m } else { Some(r) },
+            );
+        if walker.is_some_and(male) {
+            break;
+        }
+        anyone = anyone.or(walker);
+    }
+    let walker = walker
+        .filter(|r| male(*r))
+        .or(anyone)
+        .expect("nobody walked in ten minutes");
+    let dir = out_dir();
+    for frame in 0..4 {
+        // A fifth of a second between frames.
+        for _ in 0..12 {
+            tick(&mut driver, &mut hour);
+        }
+        for (key, m, pose) in driver.motions() {
+            scene.set_actor_motion(key, m, pose);
+        }
+        // The clips the graphs play load on first use.
+        scene.update(&mut renderer, 0);
+        assert!(scene.wait_idle(&mut renderer, Duration::from_secs(60)));
+        scene.update(&mut renderer, 0);
+        let a = driver.ai.actor(walker).expect("walker");
+        let anim = driver.animator(walker).expect("walker graph");
+        let clips: Vec<String> = anim
+            .clips()
+            .iter()
+            .map(|c| {
+                let path = anim
+                    .project()
+                    .animation_path(c.animation)
+                    .unwrap_or_default();
+                let name = path.rsplit('/').next().unwrap_or_default().to_owned();
+                format!("{name} t {:.2} w {:.2}", c.time, c.weight)
+            })
+            .collect();
+        // From either side, 150 units off, at chest height.
+        let facing = Vec3::new(a.yaw().cos(), a.yaw().sin(), 0.0);
+        for (label, side) in [
+            ("l", Vec3::new(-facing.y, facing.x, 0.0)),
+            ("r", Vec3::new(facing.y, -facing.x, 0.0)),
+        ] {
+            let camera = FlyCamera {
+                position: a.feet() + side * 170.0 + Vec3::Z * 90.0,
+                yaw: (-side.y).atan2(-side.x),
+                pitch: -0.25,
+                ..FlyCamera::default()
+            };
+            let plan = scene.frame_plan(camera.position);
+            renderer.render(
+                &target.view,
+                SIZE,
+                &camera,
+                &setup.lighting,
+                &plan,
+                wgpu::Color::BLACK,
+            );
+            let px = target.read_rgba8(&gpu.device, &gpu.queue).expect("read");
+            let path = dir.join(format!("mare-walk-{frame}{label}.png"));
+            save_png(&path, &px);
+            eprintln!(
+                "{} {walker:?} at {:.0?} speed {:.0} clips {clips:?}: {}",
+                bases_name(&world, &scene_records, walker),
+                a.feet(),
+                a.speed(),
+                path.display()
+            );
+        }
+    }
+    assert!(scene.stats().actors_animated >= 5);
+    // Cost of posing the animated actors (graph clips blended), per actor.
+    let (mut us, mut posed) = (0u64, 0usize);
+    for i in 0..100 {
+        tick(&mut driver, &mut hour);
+        for (key, m, pose) in driver.motions() {
+            scene.set_actor_motion(key, m, pose);
+        }
+        scene.set_animation_time(f64::from(i) / 60.0);
+        scene.update(&mut renderer, 0);
+        us += scene.stats().pose_us;
+        posed += scene.stats().actors_posed;
+    }
+    eprintln!(
+        "posing: {:.1} us per actor ({posed} actor poses)",
+        us as f64 / posed.max(1) as f64
+    );
+}
+
+/// Issue #78: people at the Mare's furniture are drawn in its pose (the
+/// sit loop on a chair or bench, a sleep loop in bed): one picture each
+/// from in front, to look at.
+#[test]
+#[ignore = "needs a GPU and SKYRIM_DATA"]
+fn renders_npcs_on_furniture() {
+    let Some((shots, animated)) = render_furniture_users("WhiterunBanneredMare") else {
+        return;
+    };
+    assert!(
+        shots.iter().any(|s| s.1 == MarkerUse::Sit),
+        "nobody sat: {shots:?}"
+    );
+    assert!(animated >= 5);
+}
+
+/// Issue #105: a bar stool's marker stands 15 above a chair's, and its
+/// user sits that much higher (checked in [`render_furniture_users`]),
+/// on the stool rather than sunk into it. Frabbi takes one at the
+/// Silver-Blood Inn's bar in the afternoon.
+#[test]
+#[ignore = "needs a GPU and SKYRIM_DATA"]
+fn renders_npcs_on_bar_stools() {
+    let Some((shots, _)) = render_furniture_users("MarkarthSilverBloodInn") else {
+        return;
+    };
+    assert!(
+        shots.iter().any(|s| s.2.contains("woodenbarstool")),
+        "nobody sat on a bar stool: {shots:?}"
+    );
+}
+
+/// Runs the AI of interior `cell` from 10:00 for twelve hours and from
+/// 23:00 for six, shooting each actor that holds a sit or sleep pose for
+/// eight seconds (once per actor and use, and once per furniture model;
+/// to `<cell>-<use><n>-<model>.png` and a level side view). Returns the
+/// shots (actor, use, furniture model) and how many actors animated.
+#[allow(clippy::type_complexity)]
+fn render_furniture_users(cell: &str) -> Option<(Vec<(GlobalFormId, MarkerUse, String)>, usize)> {
+    use sky_render::{FlyCamera, Gpu, Offscreen, Renderer, Scene, ShadingSpace};
+    let data = data_dir()?;
+    let cell_name = cell;
+    let setup = sky_game::setup::load_cell(&data, None, None, cell).expect("load");
+    let world = Arc::clone(&setup.world);
+    let cell = setup.interior.cell;
+    let scene_records = world.interior_cell(cell).expect("cell");
+    let mut c = CellAi::read(&world, cell, &scene_records.actors, setup.physics.player());
+    // No runtime: the placed dead do not run.
+    c.actors.retain(|a| !a.starts_dead);
+    sky_game::live::AiAssets::from_vfs(Arc::clone(&setup.vfs)).fill(&world, &scene_records, &mut c);
+    let fresh = || {
+        let mut d = AiDriver::new(AiConfig::default());
+        d.add_cell(c.clone());
+        d
+    };
+    assert!(c.actors.iter().any(|a| a.project.is_some()));
+    let gpu = pollster::block_on(Gpu::new(wgpu::Instance::default(), None)).expect("gpu");
+    let mut renderer = Renderer::new(&gpu, Offscreen::FORMAT, ShadingSpace::Gamma);
+    let target = Offscreen::new(&gpu.device, SIZE.0, SIZE.1, renderer.color_format());
+    let mut scene = Scene::new(setup.vfs.clone(), 4);
+    scene.add_instances(setup.instances.clone());
+    assert!(scene.wait_idle(&mut renderer, Duration::from_secs(120)));
+    let ready = |_: Vec3| true;
+    let player = setup.spawn.position;
+    let tick = |driver: &mut AiDriver, hour: &mut f64| {
+        *hour += f64::from(DT) * 240.0 / 3600.0;
+        driver.tick(AiFrame {
+            world: &world,
+            runtime: None,
+            collision: None,
+            player,
+            dt: DT,
+            time: GameTime::from_days_since_start(*hour / 24.0),
+            ground_ready: &ready,
+            ways: None,
+        });
+    };
+    let dir = out_dir();
+    let mut shot = |driver: &AiDriver, who: GlobalFormId, label: &str| {
+        for (key, m, pose) in driver.motions() {
+            scene.set_actor_motion(key, m, pose);
+        }
+        // The clips the graphs play load on first use.
+        scene.update(&mut renderer, 0);
+        assert!(scene.wait_idle(&mut renderer, Duration::from_secs(60)));
+        scene.update(&mut renderer, 0);
+        let a = driver.ai.actor(who).expect("actor");
+        let facing = Vec3::new(a.yaw().cos(), a.yaw().sin(), 0.0);
+        let lying = a.pose().is_some_and(|p| p.0 == MarkerUse::Sleep);
+        let side = Vec3::new(-facing.y, facing.x, 0.0);
+        let first = if lying {
+            // From above, the marker's heading pointing up the picture:
+            // the head lies toward the top or the bottom.
+            FlyCamera {
+                position: a.feet() - facing * 30.0 + Vec3::Z * 150.0,
+                yaw: a.yaw(),
+                pitch: -1.35,
+                ..FlyCamera::default()
+            }
+        } else {
+            // In front and a little to the side, looking down at it.
+            let off = (facing + side * 0.6).normalize();
+            FlyCamera {
+                position: a.feet() + off * 150.0 + Vec3::Z * 140.0,
+                yaw: (-off.y).atan2(-off.x),
+                pitch: -0.55,
+                ..FlyCamera::default()
+            }
+        };
+        // Level from the side, to see the body on its seat or mattress
+        // (issue #105).
+        let level = FlyCamera {
+            position: a.feet() + side * 160.0 + Vec3::Z * 50.0,
+            yaw: (-side.y).atan2(-side.x),
+            pitch: 0.0,
+            ..FlyCamera::default()
+        };
+        // Brighter than the inn at night, to see the pose.
+        let mut lighting = setup.lighting.clone();
+        lighting.ambient_cube = None;
+        lighting.ambient = lighting.ambient.max(Vec3::splat(0.75));
+        let path = dir.join(format!("{cell_name}-{label}.png"));
+        for (camera, path) in [
+            (first, path.clone()),
+            (level, dir.join(format!("{cell_name}-{label}-side.png"))),
+        ] {
+            let plan = scene.frame_plan(camera.position);
+            renderer.render(
+                &target.view,
+                SIZE,
+                &camera,
+                &lighting,
+                &plan,
+                wgpu::Color::BLACK,
+            );
+            let px = target.read_rgba8(&gpu.device, &gpu.queue).expect("read");
+            save_png(&path, &px);
+        }
+        eprintln!(
+            "{} {who:?} {:?} at {:.0?} states {:?}: {}",
+            bases_name(&world, &scene_records, who),
+            a.pose(),
+            a.feet(),
+            driver
+                .animator(who)
+                .map(|g| g.states().last().cloned())
+                .unwrap_or_default(),
+            path.display()
+        );
+    };
+    // From 10:00 for twelve hours, then from 23:00 for six (all starting
+    // where the editor put them): each actor that holds a sit or sleep
+    // pose for eight seconds is shot once.
+    let mut shots: Vec<(GlobalFormId, MarkerUse, String)> = Vec::new();
+    for (from, hours) in [(10.0f64, 12), (23.0, 6)] {
+        let mut driver = fresh();
+        let mut hour = from;
+        let mut held: BTreeMap<GlobalFormId, usize> = BTreeMap::new();
+        // Ticks each actor has moved with no walk or run playing
+        // (standing, sitting or lying down), and where its feet were.
+        let mut gliding: BTreeMap<GlobalFormId, usize> = BTreeMap::new();
+        let mut feet: BTreeMap<GlobalFormId, Vec3> = BTreeMap::new();
+        for _ in 0..60 * 15 * hours {
+            tick(&mut driver, &mut hour);
+            for a in driver.ai.actors() {
+                let moved = feet
+                    .insert(a.reference, a.feet())
+                    .map_or(0.0, |f| f.distance(a.feet()) / DT);
+                let striding = driver.animator(a.reference).is_none_or(|g| {
+                    g.clips().iter().any(|c| {
+                        g.project().animation_path(c.animation).is_some_and(|p| {
+                            p.rsplit('/').next().is_some_and(|name| {
+                                ["walk", "run", "sprint", "jog"]
+                                    .iter()
+                                    .any(|w| name.contains(w))
+                            })
+                        })
+                    })
+                });
+                let n = gliding.entry(a.reference).or_default();
+                *n = if !striding && moved > 40.0 { *n + 1 } else { 0 };
+                assert!(
+                    *n < 60,
+                    "{} {:?} glides at {moved:.0} units/s playing {:?}: {:?}",
+                    bases_name(&world, &scene_records, a.reference),
+                    a.reference,
+                    driver.animator(a.reference).map(|g| g
+                        .clips()
+                        .iter()
+                        .filter_map(|c| g.project().animation_path(c.animation))
+                        .collect::<Vec<_>>()),
+                    driver.animator(a.reference).map(|g| g.states())
+                );
+            }
+            let posed: Vec<(GlobalFormId, MarkerUse, GlobalFormId)> = driver
+                .ai
+                .actors()
+                .iter()
+                .filter_map(|a| Some((a.reference, a.pose()?.0, a.using()?.furniture)))
+                .filter(|(_, k, _)| matches!(k, MarkerUse::Sit | MarkerUse::Sleep))
+                .collect();
+            held.retain(|r, _| posed.iter().any(|p| p.0 == *r));
+            for (r, kind, furniture) in posed {
+                let n = held.entry(r).or_default();
+                *n += 1;
+                let Some(f) = scene_records
+                    .instances
+                    .iter()
+                    .find(|i| i.reference == furniture)
+                else {
+                    continue;
+                };
+                let model = f.model.to_ascii_lowercase();
+                // Long enough for the enter clips to play out; once per
+                // actor and use, and once per furniture model.
+                if *n == 60 * 8
+                    && (!shots.iter().any(|s| s.0 == r && s.1 == kind)
+                        || !shots.iter().any(|s| s.2 == model))
+                {
+                    let stem = model.rsplit(['\\', '/']).next().unwrap_or(&model);
+                    let stem = stem.trim_end_matches(".nif");
+                    let label = format!("{kind:?}{}-{stem}", shots.len()).to_lowercase();
+                    shot(&driver, r, &label);
+                    // Issue #105: the root rises by what the marker stands
+                    // above the standard seat (a bar stool's 49.4 against a
+                    // chair's 34), so the body sits on the stool.
+                    let rise =
+                        driver.ai.actor(r).expect("actor").feet().z - f.transform.position[2];
+                    eprintln!("  {stem}: root {rise:.1} above the reference");
+                    if model.contains("woodenbarstool") {
+                        let want = 49.39 * f.transform.scale - 34.0;
+                        assert!((rise - want).abs() < 0.5, "{stem}: {rise} not {want}");
+                    }
+                    shots.push((r, kind, model));
+                }
+            }
+        }
+    }
+    Some((shots, scene.stats().actors_animated))
+}
+
+fn bases_name(world: &World<'_>, scene: &sky_world::CellScene, r: GlobalFormId) -> String {
+    scene
+        .actors
+        .iter()
+        .find(|a| a.reference == r)
+        .map_or_else(String::new, |a| edid(world, a.base))
+}

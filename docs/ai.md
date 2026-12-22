@@ -332,10 +332,10 @@ looks for a bed, enter and exit root motion, the stair controller) are in
 ## Tests
 
 ```sh
-cargo test -p sky-game --release --test ai_real -- --ignored --nocapture --test-threads 1
-cargo test -p sky-game --release --test live_real -- --ignored --nocapture
-cargo test -p sky-game --release --test mare_real -- --ignored --nocapture --test-threads 1
-cargo test -p sky-records --release --test idle_data -- --ignored --nocapture
+cargo test -p sky-game --test it ai_real:: -- --ignored --nocapture --test-threads 1
+cargo test -p sky-game --test it live_real:: -- --ignored --nocapture
+cargo test -p sky-game --test it mare_real:: -- --ignored --nocapture --test-threads 1
+cargo test -p sky-records --test it idle_data:: -- --ignored --nocapture
 ```
 
 `whiterun_interiors_reach_their_furniture_from_a_side_they_can_walk_to`

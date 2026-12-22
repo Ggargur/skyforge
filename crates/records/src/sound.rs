@@ -7,7 +7,7 @@
 //!
 //! Layouts follow xEdit's TES5 definitions and the UESP "Mod File Format"
 //! pages; the sizes handled are the ones the five vanilla masters contain
-//! (`tests/sound_data.rs` decodes and round-trips every record). Names
+//! (`tests/it/sound_data.rs` decodes and round-trips every record). Names
 //! marked "guess" are not verified against the original's behaviour.
 
 use std::borrow::Cow;

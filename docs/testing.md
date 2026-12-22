@@ -27,42 +27,74 @@ game's `Data` directory:
 
 ```sh
 export SKYRIM_DATA="<Skyrim>/Data"
-cargo test -p sky-nif --release --test real_data -- --ignored --nocapture
+cargo test -p sky-nif --test real_data -- --ignored --nocapture
 ```
 
-Run them in release mode; some walk every file in the game. The `sky-game`
-ones that measure time want `--test-threads 1`.
+They need no `--release`: the dev profile is optimised (see
+[Builds](#builds)), and a release build would compile the whole engine a
+second time. Add it only for timings you want to quote, with
+`--test-threads 1`.
 
 Running the whole workspace's ignored tests at once uses a lot of memory. Run
-one crate at a time.
+one crate at a time. The menus of `sky-ui` run at the game's 50 ms script
+limit, which a loaded machine can overrun: run that crate's whole binary with
+`--test-threads 4`.
+
+## Where tests go
+
+A crate's integration tests are one binary, `tests/it`. Each binary links the
+whole engine again, so one per file made most of a test run's time and
+hundreds of gigabytes of writes.
+
+- A new test file goes in `crates/<crate>/tests/it/`, with a `mod` line in the
+  `main.rs` there (a crate with no `tests/it` yet needs both). A test
+  (`crates/game/tests/it/test_layout.rs`) fails if a file is missing from it,
+  or if a crate grows a second binary.
+- To run one file's tests, filter by its module:
+  `cargo test -p sky-game --test it live::`. Without the `::` the word matches
+  anywhere in a test's path.
+- The tests of a crate share a process and run in parallel. Write to a
+  `tempfile::tempdir()`, or to a name no other test uses, and set no
+  environment variable or other process-wide state.
+
+## Builds
+
+The dev profile (`Cargo.toml`) serves the synthetic tests, the real-data tests
+and quick runs of the viewer: our crates at `opt-level` 1, dependencies fully
+optimised, and debug information cut to files and lines. For a debugger's view
+of variables, build once with `CARGO_PROFILE_DEV_DEBUG=full`.
+
+wgpu takes its validation and debug flags from the dependencies' debug
+assertions, which are off: for the Vulkan validation layers in the viewer or a
+test, set `WGPU_VALIDATION=1 WGPU_DEBUG=1`.
 
 ## Real-data tests by area
 
-| Area | Command (after `cargo test --release`, before `-- --ignored --nocapture`) |
+| Area | Command (after `cargo test`, before `-- --ignored --nocapture`) |
 |---|---|
-| Plugins, archives, VFS | `-p sky-esp --test real_data`, `-p sky-bsa --test real_data`, `-p sky-vfs --test real_data`, `-p sky-loadorder --test real_data` |
+| Plugins, archives, VFS | `-p sky-esp --test real_data`, `-p sky-bsa --test real_data`, `-p sky-vfs --test it real_data::`, `-p sky-loadorder --test it real_data::` |
 | Meshes, textures | `-p sky-nif --test real_data`, `-p sky-dds --test vanilla` |
-| Records | `-p sky-records` (several test files) |
-| World assembly | `-p sky-world` (several test files) |
-| Renderer | `-p sky-render --test headless`, `-p sky-render --test real_data`; `-p sky-render --test materials_gpu` (a GPU, no game data) |
-| Cells, sky, water, LOD | `-p sky-game --test cells`, `--test exteriors`, `--test water`, `--test lod_real`, `--test placement_real`, `--test models_real`, `--test textures_real`, `--test materials_real` |
-| Actors | `-p sky-game --test actors_real`, `--test faces_real`, `--test animation_real` |
-| Animation files | `-p sky-hkx --test real_data`, `--test behavior_real` |
-| Physics | `-p sky-game --test physics_real` |
-| Scripts | `-p sky-pex --test real_data`, `-p sky-papyrus --test real_data`, `-p sky-runtime --test real_data`, `-p sky-game --test scripts_real` |
-| Doors | `-p sky-game --test doors_real` |
-| AI | `-p sky-game --test ai_real`, `--test live_real`, `--test mare_real`; `-p sky-records --test idle_data` |
-| Combat | `-p sky-game --test combat_real` |
-| Audio | `-p sky-audio --test real_data`, `-p sky-game --test audio_real` |
-| Saves | `-p sky-save --test real_data` |
-| UI | `-p sky-ui --test real_data` |
-| Optimiser | `-p sky-optimise --test real_data` |
+| Records | `-p sky-records --test it` |
+| World assembly | `-p sky-world --test it` |
+| Renderer | `-p sky-render --test it headless::`, `-p sky-render --test it real_data::`; `-p sky-render --test it materials_gpu::` (a GPU, no game data) |
+| Cells, sky, water, LOD | `-p sky-game --test it cells::`, `--test it exteriors::`, `--test it water::`, `--test it lod_real::`, `--test it placement_real::`, `--test it models_real::`, `--test it textures_real::`, `--test it materials_real::` |
+| Actors | `-p sky-game --test it actors_real::`, `--test it faces_real::`, `--test it animation_real::` |
+| Animation files | `-p sky-hkx --test it real_data::`, `--test it behavior_real::` |
+| Physics | `-p sky-game --test it physics_real::` |
+| Scripts | `-p sky-pex --test it real_data::`, `-p sky-papyrus --test it real_data::`, `-p sky-runtime --test it real_data::`, `-p sky-game --test it scripts_real::` |
+| Doors | `-p sky-game --test it doors_real::` |
+| AI | `-p sky-game --test it ai_real::`, `--test it live_real::`, `--test it mare_real::`; `-p sky-records --test it idle_data::` |
+| Combat | `-p sky-game --test it combat_real::` |
+| Audio | `-p sky-audio --test it real_data::`, `-p sky-game --test it audio_real::` |
+| Saves | `-p sky-save --test it real_data::` |
+| UI | `-p sky-ui --test it real_data::` |
+| Optimiser | `-p sky-optimise --test it real_data::` |
 
-`crates/game/tests/session.rs` steps a whole `Session` over a synthetic cell
+`crates/game/tests/it/session.rs` steps a whole `Session` over a synthetic cell
 with a `RecordingScene` and the audio fake: input keys, a quicksave and
 quickload, the player's death and the reload.
 
-`crates/game/tests/scripted.rs` drives that session with a scripted input
+`crates/game/tests/it/scripted.rs` drives that session with a scripted input
 built from flag values (`sky_game::scripted::Script`): the same frame
 numbers as the `--quicksave-at`, `--act`, `--give` and `--door-at` flags, by
 the session's own frame clock. The viewer plays the flags the same way: the

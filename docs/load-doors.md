@@ -92,5 +92,5 @@ the door is open), and a load door's own swing. These are in #249.
 ## Tests
 
 ```sh
-cargo test -p sky-game --release --test doors_real -- --ignored --nocapture --test-threads 1
+cargo test -p sky-game --test it doors_real:: -- --ignored --nocapture --test-threads 1
 ```

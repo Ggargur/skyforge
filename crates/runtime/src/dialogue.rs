@@ -54,7 +54,7 @@
 //! its load-order byte, and the response number. When the two EditorIDs
 //! together are longer than 25 characters the quest's is cut to 10 and
 //! the topic's to what is left. Worked out from the file names in the
-//! voice archive (`tests/dialogue_real.rs` checks every one of a voice
+//! voice archive (`tests/it/dialogue_real.rs` checks every one of a voice
 //! type).
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
