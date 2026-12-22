@@ -54,7 +54,8 @@ pub trait SceneSink {
     /// not known (yet).
     fn ray_hit(&self, model: &str, xf: &Mat4, origin: Vec3, dir: Vec3) -> Option<f32>;
     /// [`SceneSink::ray_hit`], with the normal of the triangle met, turned
-    /// toward the ray's origin.
+    /// toward the ray's origin: for what is to stay on the surface, so
+    /// `None` on a model that swings open (a door).
     fn surface_hit(&self, model: &str, xf: &Mat4, origin: Vec3, dir: Vec3) -> Option<(f32, Vec3)>;
     /// Whether [`SceneSink::ray_hit`] knows `model`'s triangles (so a
     /// `None` from it is a miss).

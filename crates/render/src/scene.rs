@@ -853,7 +853,8 @@ impl Scene {
     }
 
     /// [`Scene::ray_hit`], with the normal of the triangle met, turned
-    /// toward the ray's origin.
+    /// toward the ray's origin: for what is to stay on the surface, so
+    /// `None` on a model that swings open (a door).
     pub fn surface_hit(
         &self,
         model: &str,
@@ -861,9 +862,11 @@ impl Scene {
         origin: Vec3,
         dir: Vec3,
     ) -> Option<(f32, Vec3)> {
-        self.picks
-            .get(&normalize_path(model))?
-            .hit_placed(xf, origin, dir)
+        let key = normalize_path(model);
+        if self.swings(&key) {
+            return None;
+        }
+        self.picks.get(&key)?.hit_placed(xf, origin, dir)
     }
 
     /// GPU bytes (meshes + textures) to keep resident before evicting

@@ -28,7 +28,7 @@
 //!   under the wound and on a wall behind it, when one is near
 //!   ([`blood_surfaces`]). It lies only on geometry that is drawn and
 //!   stays put: the collision in the way names the instance (never an
-//!   actor or clutter that can be pushed), and the decal goes on that
+//!   actor or clutter that can be pushed, nor a door that swings), and the decal goes on that
 //!   instance's drawn triangle, facing as it does, or nowhere. The size
 //!   is random within the `DODT` width and height, the turn random.
 //!   Decals stay [`DECAL_LIFE`] seconds; at most [`MAX_DECALS`] at once,

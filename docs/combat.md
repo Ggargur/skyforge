@@ -583,8 +583,9 @@ dies and is reloaded; they are not saved.
 Blood in the world lands on the ground past the target and on a wall behind
 it (`sky_game::hit_effects::blood_surfaces`), only on triangles that are
 drawn and do not move: not on collision that draws nothing, not on clutter
-that can be pushed away, not on an actor. Nothing is put on the struck body:
-the flat quad that stood for blood on the skin hung in the air.
+that can be pushed away, not on a door that swings open, not on an actor.
+Nothing is put on the struck body: the flat quad that stood for blood on the
+skin hung in the air.
 
 TODO(unverified): no public page read here gives these settings' meanings
 beyond their names (a splat per bleeding blow, `OpacityChance` choosing the
