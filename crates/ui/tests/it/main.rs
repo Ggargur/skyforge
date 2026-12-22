@@ -6,12 +6,14 @@ mod books;
 mod crafting_menu;
 mod favorites_menu;
 mod item_menus;
+mod journal;
 mod lockpicking;
 mod magic_menu;
 mod modded_menus;
 mod pausing;
 mod progression_menus;
 mod real_data;
+mod reopening;
 mod sleep_wait_menu;
 mod training_menu;
 

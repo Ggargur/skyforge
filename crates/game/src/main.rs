@@ -410,6 +410,13 @@ struct Args {
     /// smoke runs and screenshots).
     #[arg(long, value_parser = parse_hex)]
     train_with: Option<u32>,
+    /// Open the journal on its quests page (J) at this presented frame.
+    #[arg(long)]
+    journal_at: Option<u64>,
+    /// Open the journal on its system page (Escape) at this presented
+    /// frame.
+    #[arg(long)]
+    pause_at: Option<u64>,
     /// Open the tween menu (Tab) at this presented frame (for smoke runs).
     #[arg(long)]
     tween_at: Option<u64>,
@@ -1611,6 +1618,8 @@ fn main() -> Result<()> {
         barter_with: args.barter_with.map(form_id),
         train_with: args.train_with.map(form_id),
         tween_at: args.tween_at,
+        journal_at: args.journal_at,
+        pause_at: args.pause_at,
         favorites_at: args.favorites_at,
         wait_at: args.wait_at,
         pickpocket: args.pickpocket.map(form_id),

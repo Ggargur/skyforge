@@ -81,8 +81,10 @@ pub enum KeyAction {
     AutoMove,
     /// A forward or back key went down: it ends the auto-move.
     Steer,
-    /// The pause key: there is no pause menu yet, so twice quits.
+    /// The pause key: the journal's system page.
     Pause,
+    /// Open the journal ("Journal").
+    Journal,
     /// A key the menus take, pressed or let go, as a scripted run presses
     /// them by name (`--ui-key-at`). With no menus up it does nothing.
     Menu {
@@ -91,8 +93,8 @@ pub enum KeyAction {
     },
 }
 
-/// The gameplay events this build acts on. The rest (journal, map)
-/// are read and do nothing until their menus exist.
+/// The gameplay events this build acts on. The rest (map) are read and do
+/// nothing until their menus exist.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Event {
     Forward,
@@ -119,6 +121,7 @@ pub enum Event {
     Quicksave,
     Quickload,
     Pause,
+    Journal,
     QuickInventory,
     QuickMagic,
     QuickStats,
@@ -155,6 +158,7 @@ impl Event {
             "Quicksave" => Event::Quicksave,
             "Quickload" => Event::Quickload,
             "Pause" => Event::Pause,
+            "Journal" => Event::Journal,
             "Quick Inventory" => Event::QuickInventory,
             "Quick Magic" => Event::QuickMagic,
             "Quick Stats" => Event::QuickStats,
@@ -383,6 +387,7 @@ fn apply(
         Event::Quicksave => act(KeyAction::QuickSave),
         Event::Quickload => act(KeyAction::QuickLoad),
         Event::Pause => act(KeyAction::Pause),
+        Event::Journal => act(KeyAction::Journal),
         Event::QuickInventory => act(KeyAction::Inventory),
         Event::QuickMagic => act(KeyAction::Magic),
         Event::QuickStats => act(KeyAction::Skills),

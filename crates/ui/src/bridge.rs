@@ -62,6 +62,7 @@ pub(crate) const SET_MEMBER: u8 = 0x4f;
 const DEFINE_LOCAL: u8 = 0x3c;
 const RETURN: u8 = 0x3e;
 const INIT_OBJECT: u8 = 0x43;
+const ADD: u8 = 0x47;
 pub(crate) const GET_MEMBER: u8 = 0x4e;
 const CALL_METHOD: u8 = 0x52;
 const PUSH: u8 = 0x96;
@@ -276,6 +277,26 @@ fn text_field_extensions(a: &mut Asm) {
         .push_str("addProperty")
         .op(CALL_METHOD)
         .op(POP);
+    // TextField.prototype.getCharBoundaries = function (i) {
+    //     return {bottom: this.textHeight + 2};
+    // };
+    // Only the last line's bottom is asked for (the journal puts the
+    // objectives under it): the text's height and its 2-pixel gutter.
+    let mut bounds = Asm::default();
+    bounds.push_str("bottom");
+    this_member(&mut bounds, "textHeight");
+    bounds
+        .push_int(2)
+        .op(ADD)
+        .push_int(1)
+        .op(INIT_OBJECT)
+        .op(RETURN);
+    a.var("TextField")
+        .push_str("prototype")
+        .op(GET_MEMBER)
+        .push_str("getCharBoundaries")
+        .function(&["i"], &bounds.0)
+        .op(SET_MEMBER);
     line_extensions(a);
 }
 

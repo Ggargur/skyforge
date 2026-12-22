@@ -11,8 +11,9 @@ use std::time::Duration;
 
 use sky_ui::{
     CraftingCategory, CraftingItem, CraftingKind, CraftingView, DialogueTopic, HudState, ItemCard,
-    ItemKind, ItemMenuKind, LockInfo, MenuItem, MenuOrigin, PlayerInfo, Requirement, ScriptBudget,
-    UiAssets, UiKey, UiLayer, UiOptions,
+    ItemKind, ItemMenuKind, JournalData, JournalObjective, JournalPage, JournalQuest, LockInfo,
+    MenuItem, MenuOrigin, PlayerInfo, Requirement, ScriptBudget, UiAssets, UiKey, UiLayer,
+    UiOptions,
 };
 use sky_vfs::Vfs;
 
@@ -262,6 +263,31 @@ fn the_base_games_menus_run_as_mods_are_never_stopped_by_the_budget() {
     if l.open_book("<p>A page.</p>", false, Some(false)).is_some() {
         run(&mut l, 30, &state);
         l.close_book();
+    }
+    // The journal, both pages (its movie stays for the figures below).
+    for page in [JournalPage::Quests, JournalPage::System] {
+        let quest = |id: u64| JournalQuest {
+            id,
+            name: format!("Quest {id}"),
+            objectives: vec![JournalObjective {
+                quest: id,
+                text: "Do it".into(),
+                ..Default::default()
+            }],
+            ..Default::default()
+        };
+        let data = JournalData {
+            quests: (1..=50).map(quest).collect(),
+            ..Default::default()
+        };
+        assert!(l.open_journal(page, data), "journal");
+        run(&mut l, 30, &state);
+        assert!(l.pauses_game(), "the journal stops the world");
+        for key in [UiKey::Down, UiKey::Down, UiKey::Up] {
+            l.key(key, true);
+            l.key(key, false);
+            run(&mut l, 5, &state);
+        }
     }
     run(&mut l, 10, &state);
 
