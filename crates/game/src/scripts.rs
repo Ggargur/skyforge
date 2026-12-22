@@ -76,7 +76,9 @@
 //! [`ScriptHost::bodies_moved`] takes the poses the physics found, tells
 //! the runtime (`GetPosition` follows) and keeps the crosshair on the body.
 //! [`ScriptHost::trigger_events`] sends `OnTriggerEnter` and
-//! `OnTriggerLeave` to the trigger's scripts.
+//! `OnTriggerLeave` to the trigger's scripts, for the player and for actors
+//! ([`crate::ai::sense_actors`]); [`ScriptHost::tick_triggers`] repeats
+//! `OnTrigger`.
 //!
 //! # Not done
 //!

@@ -104,12 +104,13 @@ Skinned constrained models are not simulated (#95). Dead actors become ragdolls 
 ## Triggers
 
 Volumes on the `COLL` trigger layers (`L_TRIGGER`, `L_ACTORZONE`, `L_GASTRAP`,
-`L_TRAP_TRIGGER`) are sensors. While the player walks, entering or leaving one
-sends `OnTriggerEnter` or `OnTriggerLeave` through the runtime to the
-reference and its aliases.
+`L_TRAP_TRIGGER`) are sensors. While the player walks, and for every actor
+run, entering or leaving one sends `OnTriggerEnter` or `OnTriggerLeave`
+through the runtime to the reference and its aliases (see
+[scripting](scripting.md#triggers-and-package-fragments)).
 
 `XPRM` box and sphere references with an `XTRI` layer are built without a
-model file: a sensor on trigger layers, a fixed box otherwise. Vanilla
+model file (an activator's without one is put on `L_TRIGGER`, unverified): a sensor on trigger layers, a fixed box otherwise. Vanilla
 interiors have 2388 of them.
 
 ## Doors and activation
