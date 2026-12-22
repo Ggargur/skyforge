@@ -220,7 +220,10 @@ fn a_click_on_riverwood_asks_and_yes_travels_there() {
     assert!(!r.session.menu_open());
     assert_eq!(r.session.map_marker_on_screen(riverwood), None);
     assert!(r.session.game_days() > days);
-    assert!(r.session.camera().position.distance(home) > 10_000.0);
+    let there = r.session.runtime().and_then(|rt| rt.placement(riverwood));
+    let there = there.expect("the marker's place").position;
+    let at = r.session.camera().position;
+    assert!(at.truncate().distance(glam::Vec3::from(there).truncate()) < 4096.0, "{at}");
 }
 
 /// An unfound marker says so, with no question.
@@ -229,7 +232,6 @@ fn a_click_on_riverwood_asks_and_yes_travels_there() {
 fn an_unfound_marker_is_not_asked_about() {
     let mut r = whiterun();
     let riverwood = GlobalFormId::new(0, RIVERWOOD);
-    // Seen on the map, not to be travelled to.
     let rt = r.session.runtime_mut().expect("runtime");
     // `AddToMap(false)`: seen on the map, not to be travelled to.
     let marker = ObjRef::new(form_handle(riverwood), "ObjectReference");

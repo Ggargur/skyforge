@@ -118,8 +118,8 @@ close it. The movie is loaded at each opening and dropped as it closes.
 
 Not done: clouds, quest targets, the player's own marker, the local map
 (#286). Unverified: the camera's units and pitch, the zoom it opens at, how
-near the cursor must be, how the game shows a refusal and whether it asks
-first; the game locks terrain LOD at 32 and object LOD at 16, and both are
+near the cursor must be, how the game shows a refusal and whether it comes
+before the question; the game locks terrain LOD at 32 and object LOD at 16, and both are
 drawn at 16 here.
 
 ## Item menus
