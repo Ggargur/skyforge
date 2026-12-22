@@ -145,8 +145,16 @@ Deadly Aim 3 for bows, Assassin's Blade 15 for daggers.
 A faction with crime data (`FACT`) keeps a bounty on the player
 (`sky_runtime::crime`). An actor's crime faction is in its `NPC_` record.
 
-- **Assault.** The player hits an actor that was not fighting it.
-- **Murder.** The player kills one.
+- **Assault.** The player hits an actor that is no enemy of its own: one
+  that neither fights the player already nor attacks it on sight (a bandit
+  is an enemy whether or not it has noticed the player yet). Once a victim.
+- **Murder.** The player kills one that was no enemy of its own, once a
+  victim. A victim the player attacked first stays its victim however it
+  dies by the player's hand: a later blow, an arrow, a spell, or a damage
+  effect that runs out its health after the last blow (the mark is saved, so
+  also after a load). So does one that joins the fight against the player to
+  help such a victim. A kill in one blow is the murder alone, without the
+  assault (UESP "Skyrim:Crime").
 - **Trespass.** The player came through a locked door into an interior that
   someone else owns and that is not a public area, and someone of a crime
   faction has detected it there for 10 seconds. Walking into a house through
@@ -158,6 +166,18 @@ A faction with crime data (`FACT`) keeps a bounty on the player
   (5 gold).
 - **Pickpocketing.** A pickpocket roll fails: the victim catches the
   player (25 gold).
+
+**Animals.** A creature (its race lacks `ActorTypeNPC`) is a victim only
+when it is somebody's: it has a crime faction, or its placed reference has an
+owner (`XOWN`) other than the player and the player's factions. Hunting a
+deer or a wolf is nothing at all, and nobody remarks on it. Whiterun's cows
+and hens carry an owning faction and no crime faction: the crime goes to the
+owner faction when it tracks crime, else to the crime faction of a witness, as
+a theft does (UESP "Skyrim:Crime" counts domestic animals in murder).
+
+Not done: a kill or blow by a follower or a summon is not charged to the
+player, and a guard killed while the player resists arrest is no murder
+unless it joined to help a victim.
 
 A crime counts when a witness has detected the player. The one hit by a
 blow that is not a sneak attack knows who hit it and is a witness itself. An

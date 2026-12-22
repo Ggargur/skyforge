@@ -2209,6 +2209,14 @@ impl Combat {
                     spellbound.frenzied,
                     fighter.detects_player,
                 );
+                // Fighting the player for what it did to a friend: the
+                // player attacked first.
+                if fighter.target == Some(player_id)
+                    && !spellbound.frenzied
+                    && Self::joins_the_victim(rt, id, player_id, &fights)
+                {
+                    rt.note_assaulted(id);
+                }
             }
             if in_runtime != fighter.target {
                 rt.set_combat_target(id, fighter.target);
@@ -2757,6 +2765,8 @@ impl Combat {
             .fold(0.0, f32::max);
         self.stealth.ray_start = starved.map_or(0, |k| start + k);
         self.lead_summons(ai, scales, rt, (player_id, player));
+        // Deaths since the last frame of those the player attacked.
+        self.report_murders(rt);
         // Assaults nobody saw: reported once someone has the player
         // detected (the victim itself, once it turned to fight).
         if !self.unreported.is_empty() {
@@ -3967,10 +3977,7 @@ impl Combat {
         };
         // Whether the one hit was fighting the player already: hitting
         // it is no crime then.
-        let hostile = self
-            .fighters
-            .get(&s.target)
-            .is_some_and(|f| f.target == Some(player));
+        let hostile = self.hostile_to(rt, s.target, player);
         if s.target != player {
             rt.set_blocking(s.target, s.blocking);
         }
@@ -3987,6 +3994,9 @@ impl Combat {
             * (1.0 - armor)
             * (1.0 - block)
             * self.difficulty_mult(player, s.attacker, s.target);
+        // Whether the player had attacked it first, asked before the
+        // blow: its death forgets it.
+        let begun = rt.was_assaulted(s.target);
         let outcome = rt.hit(Hit {
             target: s.target,
             attacker: Some(s.attacker),
@@ -4051,7 +4061,7 @@ impl Combat {
         }
         self.skill_experience(rt, &s, raw, block, sneak, outcome);
         if s.attacker == player && s.target != player {
-            self.player_crime(rt, s.target, hostile, outcome, sneak <= 1.0);
+            self.player_crime(rt, s.target, (hostile, begun), outcome, sneak <= 1.0);
         }
         // What the weapon carries: its enchantment, a poison, and the
         // spells the attacker's perks put on a hit.
@@ -4138,10 +4148,29 @@ impl Combat {
         }
     }
 
+    /// Whether `target` is `attacker`'s enemy of its own accord: it
+    /// fights it already, or it attacks it on sight (a bandit that has
+    /// not noticed it yet).
+    fn hostile_to(&self, rt: &mut Runtime, target: GlobalFormId, attacker: GlobalFormId) -> bool {
+        if self
+            .fighters
+            .get(&target)
+            .is_some_and(|f| f.target == Some(attacker))
+        {
+            return true;
+        }
+        let aggression = rt.actor_value(target, "aggression").unwrap_or(0.0);
+        aggression >= 1.0
+            && !rt.magic_flags(target).calmed
+            && attacks_on_sight(aggression, rt.actor_reaction(target, attacker))
+    }
+
     /// The player hurt `victim` (a blow, a spell): an assault unless the
-    /// victim was `hostile` (fighting the player already, the player not
-    /// having started it), once a victim; a murder when it died of what
-    /// the player started. The witnesses are those that have detected
+    /// victim was `hostile` of its own accord (not for the player having
+    /// started it, `begun`: both asked before the blow), once a victim; a
+    /// murder when it dies of what the player started, alone when one
+    /// blow did it all (UESP "Skyrim:Crime"). Nothing for harm that is no
+    /// crime (a wild animal). The witnesses are those that have detected
     /// the player. Unless the blow was a sneak attack (`aware`), the
     /// victim knows who hit it and is a witness itself. An assault nobody
     /// saw stays to be reported: by a later blow, or once someone has the
@@ -4150,31 +4179,64 @@ impl Combat {
         &mut self,
         rt: &mut Runtime,
         victim: GlobalFormId,
-        hostile: bool,
+        (hostile, begun): (bool, bool),
         outcome: HitOutcome,
         aware: bool,
     ) {
+        use sky_runtime::crime::CrimeKind;
         if outcome == HitOutcome::Ignored {
             return;
         }
         if aware {
             self.alert_to_player(rt, victim);
         }
-        let begun = rt.was_assaulted(victim);
-        if hostile && !begun {
+        if (hostile && !begun) || !rt.harm_is_crime(victim) {
             return;
         }
-        let mut witnesses = self.witnesses(rt);
-        if !begun {
-            rt.note_assaulted(victim);
-            self.report_assault(rt, victim, &witnesses);
-        } else if self.unreported.contains(&victim) {
-            self.report_assault(rt, victim, &witnesses);
+        if outcome != HitOutcome::Killed {
+            let witnesses = self.witnesses(rt);
+            if !begun {
+                rt.note_assaulted(victim);
+                self.report_assault(rt, victim, &witnesses);
+            } else if self.unreported.contains(&victim) {
+                self.report_assault(rt, victim, &witnesses);
+            }
+        } else if !begun {
+            let witnesses = self.witnesses(rt);
+            rt.commit_crime(CrimeKind::Murder, victim, &witnesses);
         }
-        if outcome == HitOutcome::Killed {
-            witnesses.retain(|w| *w != victim);
+        // The one the player had started on: the runtime noted its death.
+        self.report_murders(rt);
+    }
+
+    /// Reports the murder of those the player attacked first and has
+    /// killed since ([`Runtime::take_murders`]), by a blow or not.
+    fn report_murders(&mut self, rt: &mut Runtime) {
+        for victim in rt.take_murders() {
+            let witnesses = self.witnesses(rt);
             rt.commit_crime(sky_runtime::crime::CrimeKind::Murder, victim, &witnesses);
         }
+    }
+
+    /// Whether `id`, now fighting the player, does so to help one the
+    /// player attacked first (its own `Aggression` would not).
+    fn joins_the_victim(
+        rt: &mut Runtime,
+        id: GlobalFormId,
+        player: GlobalFormId,
+        fights: &[(GlobalFormId, GlobalFormId)],
+    ) -> bool {
+        let aggression = rt.actor_value(id, "aggression").unwrap_or(0.0);
+        if attacks_on_sight(aggression, rt.actor_reaction(id, player)) {
+            return false;
+        }
+        let assistance = rt.actor_value(id, "assistance").unwrap_or(0.0);
+        fights.iter().any(|&(friend, foe)| {
+            foe == player
+                && friend != id
+                && rt.was_assaulted(friend)
+                && helps(assistance, rt.actor_reaction(id, friend))
+        })
     }
 
     /// The assault on `victim` with `witnesses`: reported when there is

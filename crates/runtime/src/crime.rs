@@ -505,6 +505,10 @@ pub(crate) struct CrimeData {
     /// `IsGuardFaction`, looked up on first use.
     guard_faction: Option<Option<GlobalFormId>>,
     events: Vec<CrimeEvent>,
+    /// Actors the player attacked first and has since killed, however:
+    /// the game reports their murder with its witnesses
+    /// ([`State::take_murders`]).
+    murders: Vec<GlobalFormId>,
     /// The sentence the player serves.
     pub(crate) sentence: Option<Sentence>,
     /// The days of the sentence last served, for `GetDaysInJail`.
@@ -563,6 +567,7 @@ impl CrimeData {
             jail_destination: _,
             // Dealt with within the frame.
             events: _,
+            murders: _,
             // The game says them again every frame.
             sneaking: _,
             blocking: _,
@@ -604,6 +609,7 @@ impl State {
         c.resisting.clear();
         c.assaulted.clear();
         c.events.clear();
+        c.murders.clear();
         c.sentence = None;
         c.days_in_jail = snap.days_in_jail.min(MAX_JAIL_DAYS);
         c.jail_destination = None;
@@ -932,17 +938,77 @@ impl State {
         }
     }
 
+    /// Whether hurting `victim` is a crime at all. A person is always
+    /// someone; a creature (its race has not `ActorTypeNPC`) only with a
+    /// crime faction or an owner other than the player and the player's
+    /// factions (`XOWN`: livestock, pets). Wild animals are nobody's
+    /// (UESP "Skyrim:Crime": murder is the killing of a non-hostile
+    /// person or domestic animal).
+    pub fn harm_is_crime(&mut self, victim: GlobalFormId) -> bool {
+        !self.is_creature(victim)
+            || self.actor_crime_faction(victim).is_some()
+            || self.creature_owner(victim).is_some()
+    }
+
+    fn is_creature(&mut self, actor: GlobalFormId) -> bool {
+        let person = GlobalFormId::new(0, crate::crafting::KW_ACTOR_TYPE_NPC);
+        self.actor_race(actor)
+            .is_some_and(|race| !self.keywords(race).contains(&person))
+    }
+
+    fn creature_owner(&mut self, actor: GlobalFormId) -> Option<GlobalFormId> {
+        let owner = self.reference(actor).and_then(|r| r.owner)?;
+        let own = owner == self.player_base
+            || (self.form_type(owner) == "Faction"
+                && self
+                    .faction_rank(self.player, owner)
+                    .is_some_and(|r| r >= 0));
+        (!own).then_some(owner)
+    }
+
+    /// Takes the victims whose murder is to be reported: those the player
+    /// attacked first and killed, by a later blow or anything else of the
+    /// player's (a damage effect). Not saved: the game takes them in the
+    /// frame they die.
+    pub fn take_murders(&mut self) -> Vec<GlobalFormId> {
+        std::mem::take(&mut self.crime.murders)
+    }
+
+    /// An actor died by `killer` (before [`State::witness_died`]).
+    pub(crate) fn note_murder(&mut self, actor: GlobalFormId, killer: Option<GlobalFormId>) {
+        if killer == Some(self.player)
+            && self.crime.assaulted.contains(&actor)
+            && self.crime.murders.len() < MAX_CRIME_EVENTS
+        {
+            self.crime.murders.push(actor);
+        }
+    }
+
     /// The player committed `kind` against `victim` and `witnesses` saw
     /// it (they say their lines whatever the bounty). Returns the faction
-    /// and the gold added to its bounty: nothing without a witness, for a victim without a crime faction, or for a
-    /// faction that does not track crime or ignores this one.
+    /// and the gold added to its bounty: nothing without a witness, for a
+    /// victim without a crime faction, or for a faction that does not
+    /// track crime or ignores this one. Nothing at all, not even a line,
+    /// for harm that is no crime ([`State::harm_is_crime`]). An owned
+    /// creature without a crime faction is its owner's
+    /// ([`State::report_crime_on`]).
     pub fn commit_crime(
         &mut self,
         kind: CrimeKind,
         victim: GlobalFormId,
         witnesses: &[GlobalFormId],
     ) -> Option<(GlobalFormId, u32)> {
-        let Some(faction) = self.actor_crime_faction(victim) else {
+        if !self.harm_is_crime(victim) {
+            return None;
+        }
+        let mut faction = self.actor_crime_faction(victim);
+        if faction.is_none()
+            && self.is_creature(victim)
+            && let Some(owner) = self.creature_owner(victim)
+        {
+            faction = self.owner_crime_faction(owner, witnesses);
+        }
+        let Some(faction) = faction else {
             // No bounty to give, but they saw it.
             self.crime_barks(kind, Some(victim), witnesses, false);
             return None;

@@ -1280,6 +1280,17 @@ impl Runtime {
         lock(&self.shared).actor_values(id).cloned()
     }
 
+    /// Takes `amount` of health from `id`, dealt by `attacker` (the
+    /// killer, should it die).
+    pub fn damage_health(
+        &mut self,
+        id: GlobalFormId,
+        attacker: Option<GlobalFormId>,
+        amount: f32,
+    ) -> crate::actor_values::HitOutcome {
+        lock(&self.shared).damage_health(id, attacker, amount)
+    }
+
     /// A melee hit: `OnHit` to the target's scripts, then the damage (a
     /// kill sends `OnDying` and `OnDeath`).
     pub fn hit(&mut self, h: crate::actor_values::Hit) -> crate::actor_values::HitOutcome {
@@ -1834,6 +1845,17 @@ impl Runtime {
     /// The player attacked `actor` first: it may defend itself.
     pub fn note_assaulted(&mut self, actor: GlobalFormId) {
         lock(&self.shared).note_assaulted(actor)
+    }
+
+    /// Whether hurting `victim` is a crime at all (not a wild animal).
+    pub fn harm_is_crime(&self, victim: GlobalFormId) -> bool {
+        lock(&self.shared).harm_is_crime(victim)
+    }
+
+    /// The victims whose murder is to be reported (see
+    /// `State::take_murders`).
+    pub fn take_murders(&mut self) -> Vec<GlobalFormId> {
+        lock(&self.shared).take_murders()
     }
 
     pub fn was_assaulted(&self, actor: GlobalFormId) -> bool {

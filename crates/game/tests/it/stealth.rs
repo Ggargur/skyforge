@@ -7,6 +7,7 @@ use std::time::Duration;
 
 use glam::{Vec2, Vec3};
 use sky_ai::{ActorSpec, AiConfig, GameTime};
+use sky_esp::testutil::{group, record, sub, zstr};
 use sky_game::ai::{AiDriver, AiFrame};
 use sky_game::boot::GameLog;
 use sky_game::combat::{
@@ -34,6 +35,21 @@ fn id(local: u32) -> GlobalFormId {
     GlobalFormId::new(1, local)
 }
 
+/// The base of a beast: an `NPC_` of `Beasts.esp` whose race has not
+/// `ActorTypeNPC`.
+const BEAST: u32 = 0x800;
+
+fn beast_plugin() -> Vec<u8> {
+    let mut f = sky_esp::testutil::tes4(0, 0, &[], None);
+    let body = [
+        sub(b"EDID", &zstr("Deer")),
+        sub(b"RNAM", &0x801_u32.to_le_bytes()),
+    ]
+    .concat();
+    f.extend(group(*b"NPC_", 0, &record(b"NPC_", 0, BEAST, &body)));
+    f
+}
+
 struct Arena {
     world: Arc<World<'static>>,
     rt: Runtime,
@@ -50,6 +66,7 @@ fn arena(at: Vec3, yaw: f32) -> Arena {
     let world = world_of(vec![
         ("Doors.esm", doors_plugin()),
         ("Perks.esp", px::perk_plugin()),
+        ("Beasts.esp", beast_plugin()),
     ])
     .expect("world");
     let mut rt = Runtime::new(
@@ -777,6 +794,241 @@ fn a_sneak_attack_that_kills_unseen_costs_nothing() {
     assert!(b.sneak > 1.0);
     assert_eq!(b.outcome, HitOutcome::Killed);
     a.run(2.0);
+    assert_eq!(a.rt.crime_gold(faction), bounty(0, 0));
+}
+
+// ---------------------------------------------------------------- murder
+
+impl Arena {
+    /// Another actor of `base`, standing at `at` facing `yaw`.
+    fn add(&mut self, base: GlobalFormId, at: Vec3, yaw: f32) -> GlobalFormId {
+        let r = self
+            .rt
+            .place_at(base, self.npc, 1)
+            .expect("a new reference");
+        self.driver.add_actor(
+            ActorSpec {
+                reference: r,
+                packages: Vec::new(),
+                feet: at,
+                yaw,
+                editor_cell: Some(fx::gid(fx::INN)),
+                cell: Some(fx::gid(fx::INN)),
+                capsule: PlayerConfig::default(),
+                modes: Default::default(),
+            },
+            1.0,
+            None,
+            Gear::default(),
+        );
+        for (name, v) in [("Health", 500.0), ("Confidence", 4.0)] {
+            self.rt.set_actor_value(r, name, v);
+        }
+        r
+    }
+
+    /// Swings until `who` dies; the blows it took.
+    fn swing_to_death(&mut self, who: GlobalFormId) -> usize {
+        for n in 1..=40 {
+            let b = self.swing().expect("in reach");
+            assert_eq!(b.target, who);
+            if b.outcome == HitOutcome::Killed {
+                return n;
+            }
+        }
+        panic!("it would not die");
+    }
+
+    /// The crimes committed since the last call.
+    fn crimes(&mut self) -> Vec<CrimeKind> {
+        self.rt
+            .take_crime_events()
+            .into_iter()
+            .filter_map(|e| match e {
+                CrimeEvent::Committed { kind, .. } => Some(kind),
+                _ => None,
+            })
+            .collect()
+    }
+}
+
+/// A citizen of the crime faction before the player, with `health`, and
+/// another of the faction looking on.
+fn witnessed(health: f32) -> (Arena, GlobalFormId) {
+    let (mut a, faction) = town(PI);
+    let other = a.add(
+        fx::gid(fx::INNKEEPER_BASE),
+        Vec3::new(0.0, 200.0, 0.0),
+        -PI / 2.0,
+    );
+    a.rt.set_crime_faction(other, Some(faction));
+    a.run(1.5);
+    assert!(a.rt.detects(other, a.rt.player()));
+    a.rt.set_actor_value(a.npc, "Health", health);
+    let p = a.rt.player();
+    a.rt.set_actor_value(p, "UnarmedDamage", 20.0);
+    a.rt.take_crime_events();
+    (a, faction)
+}
+
+#[test]
+fn a_kill_of_several_blows_is_one_murder() {
+    let (mut a, faction) = witnessed(70.0);
+    let npc = a.npc;
+    assert!(a.swing_to_death(npc) > 2);
+    a.run(1.0);
+    assert_eq!(a.crimes(), [CrimeKind::Assault, CrimeKind::Murder]);
+    assert_eq!(a.rt.crime_gold(faction), bounty(1040, 0));
+}
+
+/// UESP "Skyrim:Crime": a kill in one blow is charged as murder alone.
+#[test]
+fn a_kill_in_one_blow_is_murder_alone() {
+    let (mut a, faction) = witnessed(5.0);
+    let npc = a.npc;
+    assert_eq!(a.swing_to_death(npc), 1);
+    a.run(1.0);
+    assert_eq!(a.crimes(), [CrimeKind::Murder]);
+    assert_eq!(a.rt.crime_gold(faction), bounty(1000, 0));
+}
+
+/// A damage effect (the runtime's `damage_health`) that finishes the
+/// victim after the last blow is the player's murder; a death nobody
+/// dealt is not.
+#[test]
+fn a_death_of_a_damage_effect_after_the_last_blow_is_murder() {
+    for (killer_is_player, gold) in [(true, 1040), (false, 40)] {
+        let (mut a, faction) = witnessed(500.0);
+        let npc = a.npc;
+        a.swing().expect("in reach");
+        let killer = killer_is_player.then(|| a.rt.player());
+        assert_eq!(a.rt.damage_health(npc, killer, 1000.0), HitOutcome::Killed);
+        a.run(1.0);
+        assert_eq!(a.rt.crime_gold(faction), bounty(gold, 0));
+    }
+}
+
+/// The player attacked first is kept in the save: the kill after a load
+/// is still murder.
+#[test]
+fn a_save_between_the_first_blow_and_the_kill_keeps_the_murder() {
+    let (mut a, faction) = witnessed(70.0);
+    let npc = a.npc;
+    a.swing().expect("in reach");
+    let snap = a.rt.snapshot();
+    let mut fresh = Runtime::new(
+        Arc::clone(&a.world),
+        MemorySource::default(),
+        GameLog::new(None).expect("log"),
+    );
+    fresh.restore(&snap);
+    a.rt = fresh;
+    a.driver.combat.loaded();
+    a.run(1.5);
+    a.swing_to_death(npc);
+    a.run(1.0);
+    assert_eq!(a.rt.crime_gold(faction), bounty(1040, 0));
+}
+
+/// A bandit (it attacks the player on sight) is no crime to kill, seen
+/// yet or not; nor is one that attacked first, however many blows.
+#[test]
+fn killing_an_aggressor_is_no_murder() {
+    let (mut a, faction) = witnessed(5.0);
+    let npc = a.npc;
+    a.rt.set_actor_value(npc, "Aggression", 2.0);
+    a.swing_to_death(npc);
+    a.run(1.0);
+    assert_eq!(a.crimes(), []);
+    assert_eq!(a.rt.crime_gold(faction), bounty(0, 0));
+
+    let (mut a, faction) = witnessed(70.0);
+    let (npc, p) = (a.npc, a.rt.player());
+    a.driver.combat.start(npc, p);
+    a.run(0.5);
+    a.swing_to_death(npc);
+    a.run(1.0);
+    assert_eq!(a.crimes(), []);
+    assert_eq!(a.rt.crime_gold(faction), bounty(0, 0));
+}
+
+/// One who joins the fight for the player's victim fights because the
+/// player attacked first: killing it is murder.
+#[test]
+fn killing_one_who_helps_the_victim_is_murder() {
+    let (mut a, faction) = witnessed(500.0);
+    let (npc, p) = (a.npc, a.rt.player());
+    let helper = a.add(
+        fx::gid(fx::INNKEEPER_BASE),
+        Vec3::new(0.0, -200.0, 0.0),
+        PI / 2.0,
+    );
+    a.rt.set_crime_faction(helper, Some(faction));
+    for who in [npc, helper] {
+        assert!(a.rt.add_to_faction(who, faction));
+    }
+    a.rt.set_actor_value(helper, "Assistance", 2.0);
+    a.swing().expect("in reach");
+    a.run(2.0);
+    assert_eq!(
+        a.driver.combat.fighter(helper).and_then(|f| f.target),
+        Some(p)
+    );
+    assert_eq!(
+        a.rt.damage_health(helper, Some(p), 1000.0),
+        HitOutcome::Killed
+    );
+    a.run(1.0);
+    assert_eq!(a.crimes(), [CrimeKind::Assault, CrimeKind::Murder]);
+}
+
+/// A beast before the player, `health` strong, and a citizen looking on.
+fn hunt(health: f32) -> (Arena, GlobalFormId, GlobalFormId) {
+    let mut a = arena(Vec3::new(0.0, 200.0, 0.0), -PI / 2.0);
+    let faction = id(px::CRIME_FACTION);
+    a.rt.set_crime_faction(a.npc, Some(faction));
+    let beast = a.add(GlobalFormId::new(2, BEAST), Vec3::new(70.0, 0.0, 0.0), PI);
+    a.run(1.5);
+    assert!(a.detected());
+    a.rt.set_actor_value(beast, "Health", health);
+    let p = a.rt.player();
+    a.rt.set_actor_value(p, "UnarmedDamage", 20.0);
+    (a, beast, faction)
+}
+
+#[test]
+fn hunting_a_wild_animal_is_no_crime() {
+    for health in [5.0, 70.0] {
+        let (mut a, deer, faction) = hunt(health);
+        a.swing_to_death(deer);
+        a.run(1.0);
+        assert_eq!(a.crimes(), []);
+        assert_eq!(a.rt.crime_gold(faction), bounty(0, 0));
+        assert!(!a.rt.was_assaulted(deer));
+        assert!(!a.rt.harm_is_crime(deer));
+    }
+}
+
+/// Livestock is its owner's (`XOWN`): a crime against the owner's crime
+/// faction, or a witness's when the owning faction keeps no bounty. The
+/// player's own is nobody's loss.
+#[test]
+fn killing_owned_livestock_is_a_crime() {
+    for owner in [px::CRIME_FACTION, px::GUARD_FACTION] {
+        let (mut a, cow, faction) = hunt(70.0);
+        a.rt.give_reference(cow, Some(id(owner)));
+        a.swing_to_death(cow);
+        a.run(1.0);
+        assert_eq!(a.crimes(), [CrimeKind::Assault, CrimeKind::Murder]);
+        assert_eq!(a.rt.crime_gold(faction), bounty(1040, 0));
+    }
+    let (mut a, cow, faction) = hunt(70.0);
+    let p = a.rt.player();
+    assert!(a.rt.add_to_faction(p, id(px::GUARD_FACTION)));
+    a.rt.give_reference(cow, Some(id(px::GUARD_FACTION)));
+    a.swing_to_death(cow);
+    a.run(1.0);
+    assert_eq!(a.crimes(), []);
     assert_eq!(a.rt.crime_gold(faction), bounty(0, 0));
 }
 

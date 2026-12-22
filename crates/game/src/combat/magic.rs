@@ -1647,10 +1647,8 @@ impl Combat {
         splash: bool,
     ) -> Applied {
         // Whether the target fought the caster already (no crime then).
-        let hostile = self
-            .fighters
-            .get(&target)
-            .is_some_and(|f| f.target == Some(caster));
+        let hostile = self.hostile_to(rt, target, caster);
+        let begun = rt.was_assaulted(target);
         let a = rt.apply_magic(Cast {
             item,
             target,
@@ -1678,7 +1676,7 @@ impl Combat {
             self.provoke(rt, caster, target, splash);
         }
         if caster == player && target != player {
-            self.player_crime(rt, target, hostile, outcome, true);
+            self.player_crime(rt, target, (hostile, begun), outcome, true);
         }
         let blow = Blow {
             attacker: caster,
