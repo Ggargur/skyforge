@@ -47,6 +47,7 @@ impl<A: AudioOut> Session<A> {
         if self.rig.mode() == Mode::Walk {
             self.rig.teleport(a.spawn.position - Vec3::Z * EYE_HEIGHT);
         }
+        self.await_ground(a.spawn.position);
         // The blood and sprays stay with the space left behind.
         self.hit_effects.arrived(a.switched);
         // So do the spell art and hit shaders.

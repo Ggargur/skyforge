@@ -283,3 +283,32 @@ fn a_long_wait_over_the_game_has_a_tip_of_its_records() {
     let ui = game.0.ui_mut().expect("ui");
     assert_eq!(ui.loading().expect("menu").shown_text(), tip);
 }
+
+/// A fast travel within the worldspace moves the camera at once: the
+/// picture is black until the ground there is loaded.
+#[test]
+#[ignore = "needs the game (SKYRIM_DATA)"]
+fn a_far_arrival_is_black_until_its_ground_is_there() {
+    let dir = tempfile::tempdir().expect("dir");
+    let mut game = session(dir.path());
+    until(&mut game, "the scripts", |s| s.runtime().is_some());
+    let from = game.0.camera().position;
+    // A map marker far from where the session starts.
+    game.0
+        .fast_travel_when_ready(sky_loadorder::GlobalFormId(0x000F_5EB1));
+    let end = Instant::now() + Duration::from_secs(120);
+    let mut black = false;
+    loop {
+        let view = game
+            .0
+            .step(DT, &Input::default(), &mut game.1, &mut NoRender);
+        if black && view.fade == 0.0 {
+            break;
+        }
+        black |= view.fade >= 1.0;
+        assert!(Instant::now() < end, "no far arrival, black: {black}");
+        std::thread::sleep(Duration::from_millis(2));
+    }
+    assert!((game.0.camera().position - from).truncate().length() > 20_000.0);
+    assert_eq!(game.0.fast_travels().0, 1);
+}

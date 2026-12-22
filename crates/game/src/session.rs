@@ -1197,12 +1197,12 @@ impl<A: AudioOut> Session<A> {
         self.go(scene);
         self.scripted_travel(scene);
         self.poll_saves(scene);
-        self.update_loading(dt);
+        self.update_loading(dt, scene);
         if self.tick_times.len() == TICK_TIMES {
             self.tick_times.pop_front();
         }
         self.tick_times.push_back(work.elapsed());
-        let fade = if self.covered || self.loading.up {
+        let fade = if self.covered || self.loading.up || self.loading.settling.is_some() {
             1.0
         } else {
             self.travel

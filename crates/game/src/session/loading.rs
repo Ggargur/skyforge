@@ -1,6 +1,8 @@
 //! The loading screen over a session's long waits ([`crate::loading`]):
 //! the menus still loading, a new game starting, a save being loaded, a
-//! destination not resident yet. Under it the world stands still, the input
+//! destination not resident yet, also one far off in the same worldspace
+//! (fast travel), where the camera is moved at once and the ground follows:
+//! the picture is black until it is there. Under it the world stands still, the input
 //! does nothing and the sounds of the place left stop. A script's black
 //! ([`super::controls`]) goes on under it and after it.
 
@@ -13,10 +15,16 @@ use sky_ui::UiLayer;
 use crate::audio::AudioOut;
 use crate::loading::Gate;
 use crate::session::Session;
-use crate::sink::UiTarget;
+use crate::sink::{SceneSink, UiTarget};
+
+/// The ground of an arrival is waited for this long at most, as a trip is
+/// ([`crate::travel::TravelConfig::give_up`]).
+const SETTLE_CAP: f32 = 10.0;
 
 #[derive(Default)]
 pub(super) struct Loading {
+    /// Seconds waited for the ground around an arrival.
+    pub(super) settling: Option<f32>,
     gate: Gate,
     pub(super) up: bool,
     /// The records, read on a worker at the session's start.
@@ -77,12 +85,36 @@ impl<A: AudioOut> Session<A> {
             || self.covered
             || self.saves.loading.is_some()
             || self.travel.is_waiting()
+            || self.loading.settling.is_some()
             || self.ui.as_ref().is_some_and(|u| !u.complete())
+    }
+
+    /// The player was put at `at`: whether the ground there is yet to come.
+    pub(super) fn await_ground(&mut self, at: glam::Vec3) {
+        let ready = self.travel.exterior().is_none_or(|e| e.ready_around(at, 1));
+        self.loading.settling = (!ready).then_some(0.0);
+    }
+
+    fn settle(&mut self, dt: f32, scene: &dyn SceneSink) {
+        let Some(waited) = self.loading.settling else {
+            return;
+        };
+        let at = self.camera.position;
+        let ready = self
+            .travel
+            .exterior()
+            .is_none_or(|e| e.ready_around(at, 1) && scene.load_stats().drawn_pending == 0);
+        let waited = waited + dt;
+        self.loading.settling = (!ready && waited < SETTLE_CAP).then_some(waited);
+        if self.loading.settling.is_none() {
+            eprintln!("arrival: the ground there after {waited:.2} s of frames");
+        }
     }
 
     /// At the end of a frame of `dt` seconds: the screen comes, is filled
     /// or goes.
-    pub(super) fn update_loading(&mut self, dt: f32) {
+    pub(super) fn update_loading(&mut self, dt: f32, scene: &dyn SceneSink) {
+        self.settle(dt, scene);
         if let Some(rx) = &self.loading.reading
             && let Ok(screens) = rx.try_recv()
         {

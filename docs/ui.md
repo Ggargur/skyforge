@@ -620,9 +620,11 @@ characters before their saves; saves here hold no character.
 
 A wait for the world (a save being loaded, a destination not resident, a new
 game starting, the menus still loading) shows `loadingmenu.swf` once it has
-lasted half a second (`sky_game::loading`; the delay is the engine's own). It
+lasted three quarters of a second (`sky_game::loading`; the delay is the engine's own). It
 goes the frame the wait ends. A trip or a load that is ready sooner keeps the
 short fade.
+An arrival far off in the worldspace shown (fast travel) is black until the
+cells around it are there, and counts as a wait.
 
 The screen has the level bar and the text of one `LSCR` record whose
 conditions hold on the player, picked by the game's generator. Under it the

@@ -7,10 +7,11 @@
 //! The CK wiki and UESP describe loading screens on loads, load doors and
 //! fast travel; the original stops for each and shows one. TODO(unverified):
 //! how long the original waits before showing it; the delay is this
-//! engine's own.
+//! engine's own, longer than a door whose destination was not prefetched
+//! usually takes, so that it does not flash up as such a trip ends.
 
 /// The wait, in seconds of frame time, after which the screen comes.
-pub const SHOW_AFTER: f32 = 0.5;
+pub const SHOW_AFTER: f32 = 0.75;
 
 /// Counts the time of the wait under way.
 #[derive(Debug, Default)]
@@ -35,10 +36,10 @@ mod tests {
     fn only_a_long_wait_brings_the_screen_and_it_goes_as_the_wait_ends() {
         let mut g = Gate::default();
         // A door whose destination takes a few frames.
-        assert!((0..4).all(|_| !g.step(true, 0.1)));
+        assert!((0..7).all(|_| !g.step(true, 0.1)));
         assert!(!g.step(false, 0.1));
         // The next wait is counted from nothing, not from the last.
-        assert!((0..4).all(|_| !g.step(true, 0.1)));
+        assert!((0..7).all(|_| !g.step(true, 0.1)));
         assert!(g.step(true, 0.11));
         assert!(g.step(true, 0.0));
         assert!(!g.step(false, 0.0));
