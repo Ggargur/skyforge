@@ -179,10 +179,8 @@ fn the_default_keys_are_the_games() {
     ] {
         assert_eq!(press(code), action, "{code:?}");
     }
-    // Their menus are not there yet.
-    for code in [KeyCode::KeyM] {
-        assert_eq!(press(code), KeyAction::None, "{code:?}");
-    }
+    // The map's menu is not there yet.
+    assert_eq!(press(KeyCode::KeyM), KeyAction::None);
 }
 
 #[test]
