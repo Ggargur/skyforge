@@ -86,27 +86,34 @@ const STAR_REACH: f32 = 0.04;
 /// click, as a share of the window.
 const CLICK_SLACK: f32 = 0.01;
 
-/// The skills in the movie's ring order (`StatsMenu.SkillStatsA`), as
-/// actor value names.
+/// The skills in the order the sky has them, as actor value names: the
+/// skill at place `i` is the one whose constellation stands on the sky's
+/// ring slot `i` (`cImage00` to `cImage17`, read off each picture's part
+/// of `intconstellationimages.dds`). The movie takes the ring in whatever
+/// order `StatsMenu.SkillStatsA` has it, so it is given this one: a step
+/// to the right is one slot to the right. The warriors' six, the thieves'
+/// and the mages' each stand together. `TODO(unverified)`: that the
+/// original hands the movie this order, and that it opens on the first of
+/// it (Enchanting) the first time.
 pub const RING: [&str; 18] = [
-    "alteration",
-    "conjuration",
-    "destruction",
-    "illusion",
-    "restoration",
     "enchanting",
-    "lightarmor",
-    "pickpocket",
-    "lockpicking",
-    "sneak",
-    "alchemy",
-    "speechcraft",
-    "onehanded",
-    "twohanded",
-    "marksman",
-    "block",
     "smithing",
     "heavyarmor",
+    "block",
+    "twohanded",
+    "onehanded",
+    "marksman",
+    "lightarmor",
+    "sneak",
+    "lockpicking",
+    "pickpocket",
+    "speechcraft",
+    "alchemy",
+    "illusion",
+    "conjuration",
+    "destruction",
+    "restoration",
+    "alteration",
 ];
 
 /// One skill on the ring.
@@ -898,7 +905,7 @@ mod tests {
         assert!(m.take_events().is_empty());
         m.key(UiKey::Right, true);
         m.key(UiKey::Space, true);
-        assert_eq!(m.take_events(), [StatsEvent::MakeLegendary("conjuration")]);
+        assert_eq!(m.take_events(), [StatsEvent::MakeLegendary("smithing")]);
         // In its tree the key is the movie's own business: nothing.
         m.key(UiKey::Up, true);
         m.take_events();
@@ -941,17 +948,17 @@ mod tests {
         // Clicking the sky or the empty row does nothing.
         click(&mut m, 0.5, 0.2);
         click(&mut m, 0.9, 0.9);
-        assert_eq!((m.skill(), m.take_events().len()), ("alteration", 0));
+        assert_eq!((m.skill(), m.take_events().len()), ("enchanting", 0));
         // The next name to the right, two along, and the first one back
         // round the end of the ring.
         click(&mut m, 870.0 / 1280.0, RING_ROW);
-        assert_eq!(m.skill(), "conjuration");
+        assert_eq!(m.skill(), "smithing");
         click(&mut m, 1010.0 / 1280.0, RING_ROW);
-        assert_eq!(m.skill(), "illusion");
+        assert_eq!(m.skill(), "block");
         click(&mut m, 0.0, RING_ROW);
         assert_eq!(m.skill_index(), 17);
         click(&mut m, 0.5, RING_ROW);
-        assert_eq!(m.take_events(), [StatsEvent::ShowTree("heavyarmor")]);
+        assert_eq!(m.take_events(), [StatsEvent::ShowTree("alteration")]);
     }
 
     #[test]
@@ -1018,7 +1025,7 @@ mod tests {
         assert_eq!(
             m.take_events(),
             [StatsEvent::TakePerk {
-                skill: "alteration",
+                skill: "enchanting",
                 node: 3
             }]
         );
@@ -1040,7 +1047,21 @@ mod tests {
         assert!(m.tree().is_none());
         // Back on the ring, the same click opens the tree again.
         click(&mut m, 0.5, RING_ROW + 0.03);
-        assert_eq!(m.take_events(), [StatsEvent::ShowTree("alteration")]);
+        assert_eq!(m.take_events(), [StatsEvent::ShowTree("enchanting")]);
+    }
+
+    #[test]
+    fn right_goes_one_place_on_all_the_way_round_and_left_back() {
+        let mut m = bare();
+        m.open(StatsPlayer::default(), ring(|_| 15.0));
+        for i in 1..=RING.len() {
+            m.key(UiKey::Right, true);
+            assert_eq!(m.skill_index(), i % RING.len());
+        }
+        for i in (0..RING.len()).rev() {
+            m.key(UiKey::Left, true);
+            assert_eq!(m.skill_index(), i);
+        }
     }
 
     #[test]

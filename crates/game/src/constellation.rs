@@ -71,43 +71,17 @@ const LINE_SCALE: f32 = 0.2;
 const TURN_RATE: f32 = 9.0;
 const APPROACH_RATE: f32 = 6.0;
 
-/// The ring slot each skill's constellation image stands on, by the
-/// skill's place in [`sky_ui::stats_menu::RING`]. `TODO(unverified)`: read
-/// off the images (`cImage01`'s axe is Two-Handed, `cImage03`'s round
-/// shield Block, `cImage06`'s bow Archery, `cImage10`'s hand Pickpocket,
-/// `cImage11`'s two faces Speech, `cImage15`'s flames Destruction), which
-/// stand in the three schools' runs of six (warriors from slot 1, thieves
-/// from 7, mages from 13): the rest follow from the schools.
-pub const SLOT_OF: [usize; 18] = [
-    17, // alteration
-    14, // conjuration
-    15, // destruction
-    13, // illusion
-    16, // restoration
-    0,  // enchanting
-    7,  // light armor
-    10, // pickpocket
-    9,  // lockpicking
-    8,  // sneak
-    12, // alchemy
-    11, // speechcraft
-    4,  // one-handed
-    1,  // two-handed
-    6,  // archery
-    3,  // block
-    5,  // smithing
-    2,  // heavy armor
-];
-
 /// The direction a slot is seen in from the centre: the yaw, radians
 /// (0 looks along +X; slot 0 is +Y, and the slots go clockwise).
 pub fn slot_yaw(slot: usize) -> f32 {
     (90.0 - SLOT_DEGREES * (slot % SLOTS) as f32).to_radians()
 }
 
-/// The yaw to turn to for `skill` (its place in the ring).
+/// The yaw to turn to for `skill`, its place in
+/// [`sky_ui::stats_menu::RING`], which is the slot its constellation
+/// stands on.
 pub fn skill_yaw(skill: usize) -> f32 {
-    slot_yaw(SLOT_OF[skill.min(SLOT_OF.len() - 1)])
+    slot_yaw(skill.min(SLOTS - 1))
 }
 
 /// `to` as a yaw reached from `from` by the shorter way round.
@@ -331,11 +305,27 @@ mod tests {
     }
 
     #[test]
-    fn every_skill_has_its_own_slot() {
-        let mut slots = SLOT_OF.to_vec();
-        slots.sort_unstable();
-        assert_eq!(slots, (0..SLOTS).collect::<Vec<_>>());
-        assert_eq!(SLOT_OF.len(), sky_ui::stats_menu::RING.len());
+    fn every_step_right_turns_the_camera_one_slot_and_left_undoes_it() {
+        assert_eq!(sky_ui::stats_menu::RING.len(), SLOTS);
+        let step = SLOT_DEGREES.to_radians();
+        let turned = |from: usize, to: usize| {
+            let mut c = Constellation::new();
+            c.open(from);
+            let before = c.camera();
+            c.face(to);
+            c.update(10.0);
+            let after = c.camera();
+            // To the right of where it looked, when the yaw falls.
+            let right = after.forward().dot(before.right()) > 0.0;
+            (after.yaw - before.yaw, right)
+        };
+        for skill in 0..SLOTS {
+            let next = (skill + 1) % SLOTS;
+            let (turn, right) = turned(skill, next);
+            assert!((turn + step).abs() < 1e-3 && right, "{skill}: {turn}");
+            let (turn, right) = turned(next, skill);
+            assert!((turn - step).abs() < 1e-3 && !right, "{next}: {turn}");
+        }
     }
 
     #[test]
@@ -361,8 +351,8 @@ mod tests {
     fn the_camera_turns_the_shorter_way_round() {
         // Slot 17 is 340 degrees clockwise of slot 0: 20 the other way.
         let mut c = Constellation::new();
-        c.open(SLOT_OF.iter().position(|&s| s == 17).unwrap());
-        c.face(SLOT_OF.iter().position(|&s| s == 0).unwrap());
+        c.open(17);
+        c.face(0);
         let turn = (c.target - c.yaw).to_degrees();
         assert!((turn + 20.0).abs() < 1e-3, "{turn}");
         // And the long way never exceeds half a circle.

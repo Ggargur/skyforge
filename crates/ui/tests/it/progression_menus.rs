@@ -100,20 +100,20 @@ fn the_skills_menu_shows_the_ring_and_a_tree() {
     let log = m.menu_mut().take_log();
     assert!(!log.iter().any(|l| l.contains("Error")), "{log:?}");
     m.key(UiKey::Right, true);
-    assert_eq!(m.skill(), "conjuration");
+    assert_eq!(m.skill(), "smithing");
     m.key(UiKey::Up, true);
-    assert_eq!(m.take_events(), [StatsEvent::ShowTree("conjuration")]);
+    assert_eq!(m.take_events(), [StatsEvent::ShowTree("smithing")]);
     m.set_perks(vec![
         StatsPerk {
             node: 1,
-            name: "Novice Conjuration".into(),
+            name: "Steel Smithing".into(),
             position: (0.0, 0.0),
             ranks: (1, 1),
             ..StatsPerk::default()
         },
         StatsPerk {
             node: 2,
-            name: "Apprentice Conjuration".into(),
+            name: "Arcane Blacksmith".into(),
             position: (0.0, 2.0),
             open: true,
             parents: vec![0],
@@ -130,7 +130,7 @@ fn the_skills_menu_shows_the_ring_and_a_tree() {
     assert_eq!(
         m.take_events(),
         [StatsEvent::TakePerk {
-            skill: "conjuration",
+            skill: "smithing",
             node: 2
         }]
     );
@@ -194,7 +194,7 @@ fn a_skill_at_100_offers_to_become_legendary() {
     // The first skill is at 100: the second frame is the Legendary one.
     assert_eq!(hint(&mut m), Value::Number(2.0));
     m.key(UiKey::Space, true);
-    assert_eq!(m.take_events(), [StatsEvent::MakeLegendary("alteration")]);
+    assert_eq!(m.take_events(), [StatsEvent::MakeLegendary("enchanting")]);
     // The next is not: the perk points, and Space does nothing.
     m.key(UiKey::Right, true);
     assert_eq!(hint(&mut m), Value::Number(1.0));
@@ -209,7 +209,7 @@ fn a_skill_at_100_offers_to_become_legendary() {
     m.key(UiKey::Left, true);
     assert_eq!(hint(&mut m), Value::Number(2.0));
     m.key(UiKey::Up, true);
-    assert_eq!(m.take_events(), [StatsEvent::ShowTree("alteration")]);
+    assert_eq!(m.take_events(), [StatsEvent::ShowTree("enchanting")]);
     m.set_perks(vec![StatsPerk {
         node: 1,
         name: "Novice Alteration".into(),
