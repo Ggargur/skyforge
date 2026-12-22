@@ -1,5 +1,5 @@
 //! The world map's camera: the worldspace seen from above, within the
-//! limits of its `MNAM` ([`WorldMapData`]).
+//! limits of its `MNAM` ([`sky_records::land::WorldMapData`]).
 //!
 //! The `[MapMenu]` settings are engine defaults that no file of the game
 //! holds; their values here are the ones the STEP Mods guide lists
