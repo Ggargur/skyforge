@@ -88,6 +88,8 @@ pub struct ModelShapes {
     /// Joints between [`ModelShapes::bodies`] (or a body and the model's
     /// fixed frame).
     pub joints: Vec<JointShape>,
+    /// [`ModelCollision::cart`], at scale 1.
+    pub cart: Option<crate::world::CartRig>,
     /// The trigger volume, when the model has trigger parts.
     pub sensor: Option<SharedShape>,
     /// Friction and restitution of the fixed parts (their mean), for
@@ -472,6 +474,7 @@ pub fn model_shapes(
     let convex = combine(prims);
     let (bodies, joints) = bodies_and_joints(model, &dynamic, scale);
     ModelShapes {
+        cart: model.cart,
         mesh,
         convex,
         bodies,
