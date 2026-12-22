@@ -1,25 +1,38 @@
 //! The map markers of a worldspace: its persistent references with a
-//! `XMRK`, and its parents' where `WRLD` `PNAM` has "Use Map Data"
-//! ([`PARENT_USE_MAP`]; Whiterun's city shows Skyrim's markers).
+//! `XMRK` (not deleted ones), and its parents' where it shares their
+//! coordinates (Whiterun's city shows Skyrim's markers).
 //!
 //! An index is built once per worldspace, from the same pass over the
 //! persistent references the grid map takes, on the thread that loads the
 //! space's first exterior cell; the frame thread reads it with
-//! [`World::map_markers_ready`].
+//! [`World::map_markers_ready`]. A marker stays at its record's position:
+//! one a script moved (`MoveTo`, `SetPosition`) is still found and shown
+//! there.
 //!
-//! TODO(unverified): that "Use Map Data" is what makes a child space
-//! show the parent's markers (the flag's name), and that a child's
-//! coordinates are the parent's (true of the walled cities; the world
-//! map offset `ONAM` is not applied).
+//! "Use Map Data" ([`PARENT_USE_MAP`]) alone is not enough: many children
+//! that have it are elsewhere (Blackreach, the Soul Cairn, Sovngarde,
+//! Apocrypha). Their `WRLD` `ONAM` places them on the parent's world map
+//! with a scale or offsets, which are not applied, so the parent's markers
+//! are taken only where `ONAM` leaves coordinates as they are.
+//! `DLC01Boneyard`, a place entered from the Soul Cairn, has an identity
+//! `ONAM` too; it lacks the "Small World" flag every such vanilla child
+//! that lies in Skyrim has, so that is asked for as well.
+//!
+//! TODO(unverified): that this is what the game does. `ONAM` with a scale
+//! or offsets may be meant to carry the parent's markers over, transformed.
+//! `DLC1DarkfallPassageWorld` passes both tests (its coordinates are those
+//! of Darkfall Cave's surroundings), so the places above it can be found
+//! from inside.
 
 use std::collections::HashMap;
 use std::sync::Arc;
 
 use sky_loadorder::GlobalFormId;
+use sky_records::land::WRLD_SMALL_WORLD;
 use sky_records::world::MapMarkerData;
 
 use crate::exterior::PARENT_USE_MAP;
-use crate::{World, grid_of};
+use crate::{World, Worldspace, grid_of};
 
 /// Markers kept per worldspace (vanilla Skyrim has 347; mods add some
 /// hundreds).
@@ -28,6 +41,17 @@ pub const MAX_MARKERS: usize = 8192;
 pub const MAX_RADIUS: f32 = 100_000.0;
 /// Parents followed.
 const MAX_PARENTS: usize = 8;
+
+/// `ONAM` of a space whose coordinates are its parent's.
+const SAME_COORDINATES: [f32; 4] = [1.0, 0.0, 0.0, 0.0];
+
+/// Whether `w` shows its parent's markers: `PNAM` has "Use Map Data",
+/// `DATA` "Small World", and `ONAM` (if any) is [`SAME_COORDINATES`].
+fn shares_markers(w: &Worldspace) -> bool {
+    w.parent_flags & PARENT_USE_MAP != 0
+        && w.flags & WRLD_SMALL_WORLD != 0
+        && w.map_offset.is_none_or(|o| o == SAME_COORDINATES)
+}
 
 /// One map marker, as the records place it.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -120,8 +144,8 @@ impl MapMarkers {
 }
 
 impl World<'_> {
-    /// The map markers `world` shows: its own and, while `PNAM` has
-    /// "Use Map Data", its parents'. Built once per worldspace; this
+    /// The map markers `world` shows: its own and, while the space
+    /// `shares_markers`, its parents'. Built once per worldspace; this
     /// reads records, so not for the frame thread
     /// ([`World::map_markers_ready`]).
     pub fn map_markers(&self, world: GlobalFormId) -> Arc<MapMarkers> {
@@ -135,7 +159,7 @@ impl World<'_> {
             for _ in 0..MAX_PARENTS {
                 let Some(parent) = up
                     .as_ref()
-                    .and_then(|w| w.parent.filter(|_| w.parent_flags & PARENT_USE_MAP != 0))
+                    .and_then(|w| w.parent.filter(|_| shares_markers(w)))
                 else {
                     break;
                 };
@@ -190,6 +214,20 @@ mod tests {
             [TOWN, CAVE, CITY, RUIN, INNER]
         );
         assert!(w.map_markers(gid(CAVE_WORLD)).all().is_empty());
+    }
+
+    #[test]
+    fn a_child_elsewhere_does_not_show_the_parents_markers() {
+        let w = marker_world().unwrap();
+        for child in [OFFSET_WORLD, APART_WORLD] {
+            assert!(w.map_markers(gid(child)).all().is_empty(), "{child:x}");
+        }
+    }
+
+    #[test]
+    fn a_marker_a_plugin_deletes_is_not_listed() {
+        let w = marker_world_without_town().unwrap();
+        assert_eq!(ids(&w.map_markers(gid(SKYRIM))), [CAVE, CITY, RUIN]);
     }
 
     #[test]

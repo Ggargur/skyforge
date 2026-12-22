@@ -42,9 +42,12 @@ and mods' `UI.Invoke` calls.
 
 A marker is a persistent `REFR` with `XMRK`: its flags (`FNAM`: on the map,
 open to fast travel), type (`TNAM`), name (`FULL`) and radius (`XRDS`). A
-worldspace shows its own and, where `WRLD` `PNAM` has "Use Map Data" (the
-walled cities), its parent's. They are read once per worldspace, on the
-thread that loads its first cell.
+worldspace shows its own and its parent's where it shares the parent's
+coordinates (the walled cities): `WRLD` `PNAM` has "Use Map Data", `DATA`
+"Small World", and the world map offset `ONAM` is scale 1 with no offsets.
+They are read once per worldspace, on the thread that loads its first cell.
+Deleted references are not listed, and a marker a script moved stays at its
+record's position.
 
 - **Discovery:** within the radius (`iMapMarkerRevealDistance` without
   one), the marker is put on the map and opened to travel, "Riverwood
@@ -60,8 +63,9 @@ thread that loads its first cell.
 - **Saves:** changed flags are in the `MARK` section.
 
 Unverified: which distance setting does what, the discovery music per type,
-the notification's look, and child worldspaces that use map data without
-sharing the parent's coordinates (Blackreach). Fast travel, the map menu
+the notification's look, and what the game shows in the children that use map
+data but do not pass the test above (Blackreach, the Soul Cairn, Sovngarde,
+Apocrypha and others). Fast travel, the map menu
 and the local map are not done (#286).
 
 ## Item menus

@@ -92,6 +92,8 @@ pub struct Worldspace {
     /// `PNAM`: which parts are inherited from `parent` (the `PARENT_USE_*`
     /// bits).
     pub parent_flags: u16,
+    /// `ONAM`: scale and x, y, z offsets of the world map.
+    pub map_offset: Option<[f32; 4]>,
     pub flags: u8,
     /// `NAM0`/`NAM9` object bounds (x, y) in game units.
     pub bounds: Option<([f32; 2], [f32; 2])>,
@@ -223,6 +225,7 @@ impl World<'_> {
                 .parent
                 .and_then(|p| self.order.resolve(plugin, p.raw()).ok()),
             parent_flags: w.parent_flags.unwrap_or(0),
+            map_offset: w.map_offset,
             flags: w.flags.unwrap_or(0),
             bounds: w.bounds_min.zip(w.bounds_max),
             default_land_height: w.land_data.map(|d| d[0]),
@@ -288,6 +291,10 @@ impl World<'_> {
                     let Some(Ok(rec)) = self.record(id) else {
                         continue;
                     };
+                    // A plugin's deletion keeps the data.
+                    if rec.flags() & crate::scene::FLAG_DELETED != 0 {
+                        continue;
+                    }
                     let Ok(body) = RecordBody::new(&rec) else {
                         continue;
                     };

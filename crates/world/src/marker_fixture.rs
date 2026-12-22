@@ -1,7 +1,8 @@
 //! A synthetic plugin with map markers, for tests here and downstream
 //! (feature `testutil`): a worldspace with four, a child that uses its
-//! map data with one of its own, a child that does not, and the discovery
-//! settings. Every id is in `Markers.esm`, plugin 0 of [`marker_world`].
+//! map data with one of its own, a child that does not, two that have the
+//! flag but lie elsewhere, and the discovery settings. Every id is in
+//! `Markers.esm`, plugin 0 of [`marker_world`].
 
 use std::sync::Arc;
 
@@ -16,6 +17,10 @@ pub const SKYRIM: u32 = 0x3C;
 pub const CITY_WORLD: u32 = 0x3D;
 /// A child of [`SKYRIM`] that does not.
 pub const CAVE_WORLD: u32 = 0x3E;
+/// A child that uses its map data, with an `ONAM` offset.
+pub const OFFSET_WORLD: u32 = 0x3F;
+/// A child that uses its map data but is no small world.
+pub const APART_WORLD: u32 = 0x40;
 /// On the map but not travelled to (`FNAM` 1), a town with `XRDS` 1000.
 pub const TOWN: u32 = 0xC00;
 /// Hidden (`FNAM` 0), a cave with no `XRDS`.
@@ -75,15 +80,20 @@ fn placement(at: [f32; 3]) -> Vec<u8> {
 fn worldspace(
     id: u32,
     edid: &str,
-    parent: Option<u16>,
+    parent: Option<(u16, u8, Option<[f32; 4]>)>,
     cell: u32,
     exterior: u32,
     refs: &[u8],
 ) -> Vec<u8> {
     let mut body = sub(b"EDID", &zstr(edid));
-    if let Some(use_flags) = parent {
+    if let Some((use_flags, data, onam)) = parent {
         body.extend(sub(b"WNAM", &SKYRIM.to_le_bytes()));
         body.extend(sub(b"PNAM", &use_flags.to_le_bytes()));
+        body.extend(sub(b"DATA", &[data]));
+        if let Some(o) = onam {
+            let o: Vec<u8> = o.iter().flat_map(|v| v.to_le_bytes()).collect();
+            body.extend(sub(b"ONAM", &o));
+        }
     }
     let mut out = record(b"WRLD", 0, id, &body);
     let label = cell.to_le_bytes();
@@ -141,7 +151,7 @@ pub fn marker_plugin() -> Vec<u8> {
     worlds.extend(worldspace(
         CITY_WORLD,
         "CityWorld",
-        Some(0x04),
+        Some((0x04, 0x01, Some([1.0, 0.0, 0.0, 0.0]))),
         0xE01,
         0xE11,
         &marker(INNER, PERSISTENT, INNER_AT, 0, 40, Some(300.0), "Keep"),
@@ -149,9 +159,25 @@ pub fn marker_plugin() -> Vec<u8> {
     worlds.extend(worldspace(
         CAVE_WORLD,
         "CaveWorld",
-        Some(0x01),
+        Some((0x01, 0x01, None)),
         0xE02,
         0xE12,
+        &[],
+    ));
+    worlds.extend(worldspace(
+        OFFSET_WORLD,
+        "OffsetWorld",
+        Some((0x04, 0x01, Some([2.5, -8192.0, 73728.0, 0.0]))),
+        0xE03,
+        0xE13,
+        &[],
+    ));
+    worlds.extend(worldspace(
+        APART_WORLD,
+        "ApartWorld",
+        Some((0x04, 0x02, None)),
+        0xE04,
+        0xE14,
         &[],
     ));
     f.extend(group(*b"WRLD", 0, &worlds));
@@ -161,4 +187,27 @@ pub fn marker_plugin() -> Vec<u8> {
 /// [`marker_plugin`] alone, as `Markers.esm`.
 pub fn marker_world() -> Result<Arc<World<'static>>> {
     world_of(vec![("Markers.esm", marker_plugin())])
+}
+
+/// [`marker_world`] with a plugin that deletes [`TOWN`], keeping its data.
+pub fn marker_world_without_town() -> Result<Arc<World<'static>>> {
+    const DELETED: u32 = 0x20;
+    let town = marker(
+        TOWN,
+        PERSISTENT | DELETED,
+        TOWN_AT,
+        1,
+        2,
+        Some(1000.0),
+        "Townsville",
+    );
+    let label = 0xE00u32.to_le_bytes();
+    let cell = [
+        record(b"CELL", PERSISTENT, 0xE00, &[]),
+        group(label, 6, &group(label, 8, &town)),
+    ]
+    .concat();
+    let mut patch = tes4(0, 0, &["Markers.esm"], None);
+    patch.extend(group(*b"WRLD", 0, &group(SKYRIM.to_le_bytes(), 1, &cell)));
+    world_of(vec![("Markers.esm", marker_plugin()), ("Patch.esp", patch)])
 }

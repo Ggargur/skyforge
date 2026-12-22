@@ -225,6 +225,8 @@ impl<'a> RecordView<'a> for Ltex<'a> {
     }
 }
 
+/// `WRLD` `DATA` flag "Small World" (UESP).
+pub const WRLD_SMALL_WORLD: u8 = 0x01;
 /// `WRLD` `DATA` flag: the worldspace has no landscape.
 pub const WRLD_NO_LANDSCAPE: u8 = 0x10;
 /// `WRLD` `DATA` flag "No Grass" (UESP): the worldspace grows no grass.
@@ -239,6 +241,8 @@ pub struct Wrld<'a> {
     pub parent: Option<FormRef>,
     /// `PNAM`: which parts are inherited from the parent.
     pub parent_flags: Option<u16>,
+    /// `ONAM`: world map offset data: scale, then x, y and z offsets.
+    pub map_offset: Option<[f32; 4]>,
     /// `DATA` flags (`WRLD_NO_LANDSCAPE`, ...).
     pub flags: Option<u8>,
     /// `NAM0`: south-west corner of the object bounds (x, y), game units.
@@ -273,6 +277,9 @@ impl<'a> RecordView<'a> for Wrld<'a> {
                 b"ZNAM" => v.music = Some(parse(d, |c| c.form())?),
                 b"PNAM" => v.parent_flags = Some(parse(d, |c| c.u16())?),
                 b"DATA" => v.flags = Some(parse(d, |c| c.u8())?),
+                b"ONAM" => {
+                    v.map_offset = Some(parse(d, |c| Ok([c.f32()?, c.f32()?, c.f32()?, c.f32()?]))?)
+                }
                 b"NAM0" => v.bounds_min = Some(parse(d, |c| Ok([c.f32()?, c.f32()?]))?),
                 b"NAM9" => v.bounds_max = Some(parse(d, |c| Ok([c.f32()?, c.f32()?]))?),
                 b"DNAM" => v.land_data = Some(parse(d, |c| Ok([c.f32()?, c.f32()?]))?),
