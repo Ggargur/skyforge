@@ -488,7 +488,7 @@ fn base_race(st: &mut State, c: &NativeCall<'_>) -> Res {
     Ok(race.map_or(Value::None, |r| st.form_value(r)))
 }
 
-/// `ActorBase.GetSex`: 0 male, 1 female (CK wiki).
+/// `ActorBase.GetSex`: 0 male, 1 female (the vanilla `ActorBase` script).
 fn base_sex(st: &mut State, c: &NativeCall<'_>) -> Res {
     let base = this_npc(st, c)?;
     let female = match st.character.look {

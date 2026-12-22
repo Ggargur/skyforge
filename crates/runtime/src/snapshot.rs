@@ -1117,6 +1117,8 @@ impl Runtime {
         st.controls = snap.controls.clone();
         st.markers.restore(&snap.markers);
         st.character = snap.character.clone();
+        // A save naming something else than a race has the record's.
+        st.character.look = st.character.look.filter(|l| st.race_info(l.race).is_some());
         st.race_menu = false;
         st.restore_progression(&snap.progression);
         st.restore_resets(&snap.resets);

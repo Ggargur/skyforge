@@ -60,7 +60,7 @@ impl Character {
 }
 
 impl State {
-    fn race_info(&self, race: GlobalFormId) -> Option<RaceInfo> {
+    pub(crate) fn race_info(&self, race: GlobalFormId) -> Option<RaceInfo> {
         match ActorRecords::form(&*self.world, race)? {
             Form::Race(r) => Some(r),
             _ => None,

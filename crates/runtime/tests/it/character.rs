@@ -121,6 +121,13 @@ fn the_character_is_saved_and_an_older_save_has_the_records_player() {
     let me = loaded.player();
     assert_eq!(loaded.actor_race(me), Some(g(ELF)));
 
+    let mut hostile = snap.clone();
+    hostile.character.look = Some(Look {
+        race: g(FROST),
+        female: true,
+    });
+    loaded.restore(&hostile);
+    assert_eq!(loaded.actor_race(me), Some(g(NORD)));
     loaded.restore(&older);
     assert_eq!(loaded.character(), Default::default());
     assert_eq!(loaded.actor_race(me), Some(g(NORD)));
