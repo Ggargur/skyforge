@@ -365,6 +365,8 @@ pub(crate) struct State {
     pub(crate) books: crate::books::BooksData,
     /// What scripts took from the player (`player_controls.rs`).
     pub(crate) controls: crate::player_controls::ControlsState,
+    /// Carts tied to horses, by cart (`tether.rs`).
+    pub(crate) tethers: std::collections::BTreeMap<GlobalFormId, crate::tether::Tether>,
     /// The player's favourites and hotkeys (`favorites.rs`).
     pub(crate) favorites: crate::favorites::FavoritesData,
     /// Map markers whose flags play or scripts changed (`markers.rs`).
@@ -463,6 +465,7 @@ impl State {
             crafting: Default::default(),
             books: Default::default(),
             controls: Default::default(),
+            tethers: Default::default(),
             favorites: Default::default(),
             markers: Default::default(),
             teammates: Default::default(),

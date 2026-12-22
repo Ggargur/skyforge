@@ -1354,6 +1354,43 @@ fn a_hostile_flight_is_refused() {
 }
 
 #[test]
+fn a_cart_tied_twice_or_nowhere_is_refused() {
+    use sky_runtime::tether::{MAX_TETHERS, Tether, Trail};
+    let order = world();
+    let trail = Trail {
+        hitch: [0.0; 2],
+        carry: 0.0,
+        front: [0.0; 2],
+        back: [0.0; 2],
+        spin: [0.0; 2],
+    };
+    let tie = |cart: u32, trail: Trail| {
+        let t = Tether {
+            horse: gid(MARKER),
+            held: false,
+            trail: Some(trail),
+        };
+        (gid(cart), t)
+    };
+    let nan = Trail {
+        front: [f32::NAN, 0.0],
+        ..trail
+    };
+    let many = (0..=MAX_TETHERS as u32).map(|n| tie(0x1000 + n, trail));
+    for tethers in [
+        vec![tie(0x900, trail), tie(0x900, trail)],
+        vec![tie(0x900, nan)],
+        many.collect(),
+    ] {
+        let mut save = SaveGame::default();
+        save.runtime.tethers = tethers;
+        let bytes = sky_save::write(&save, order.load_order());
+        let r = sky_save::read(&bytes, order.load_order());
+        assert!(matches!(r, Err(Error::Corrupt(_))), "{r:?}");
+    }
+}
+
+#[test]
 fn every_section_listed_twice_is_refused() {
     let order = world();
     let mut save = SaveGame {

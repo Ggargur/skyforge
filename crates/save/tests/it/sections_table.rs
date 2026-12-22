@@ -13,7 +13,7 @@ const PLUGINS: [&str; 1] = ["Test.esm"];
 
 /// The optional sections as they were listed, in order, before the table
 /// existed, with the versions they were written at.
-const EXPECTED: [([u8; 4], u32); 28] = [
+const EXPECTED: [([u8; 4], u32); 29] = [
     (*b"AVAL", 2),
     (*b"DLOG", 1),
     (*b"SKY_", 1),
@@ -42,6 +42,7 @@ const EXPECTED: [([u8; 4], u32); 28] = [
     (*b"MARK", 1),
     (*b"TEAM", 1),
     (*b"CTRL", 1),
+    (*b"CART", 1),
 ];
 
 fn f(n: u32) -> GlobalFormId {
@@ -390,6 +391,21 @@ fn full_save() -> SaveGame {
         seat: Some(1.5),
         turn: None,
     };
+    // `CART`
+    rt.tethers = vec![(
+        f(43),
+        sky_runtime::tether::Tether {
+            horse: f(44),
+            held: true,
+            trail: Some(sky_runtime::tether::Trail {
+                hitch: [1.0, 2.0],
+                carry: 3.0,
+                front: [4.0, 5.0],
+                back: [6.0, 7.0],
+                spin: [0.5, 1.5],
+            }),
+        },
+    )];
     // `FAVS`
     rt.favorites = sky_runtime::favorites::FavoritesSnapshot {
         entries: vec![
@@ -541,9 +557,10 @@ fn the_full_save_reads_back_whole() {
 /// `CRIM` the days served and the sentence's gear (16 bytes, appended
 /// without a version bump), `FLYR` the flights (51), `FAVS` the
 /// favourites (17), `MARK` the map markers (17) and then the byte of fast
-/// travel turned off (1), `TEAM` the teammates (15).  `INFO` then appended the place and level (3 in
-/// this header); `CTRL` what scripts took from the player.
-const GOLDEN: (usize, u64, usize, u64) = (79, 0xa52f_94a6_2902_99e9, 1329, 0x6dd0_fba7_e524_6467);
+/// travel turned off (1), `TEAM` the teammates (15). `INFO` then appended
+/// the place and level (3 in this header); `CTRL` what scripts took from
+/// the player; `CART` the tied carts.
+const GOLDEN: (usize, u64, usize, u64) = (79, 0xa52f_94a6_2902_99e9, 1381, 0xd077_1300_ea80_67e9);
 
 // --------------------------------------------------- the table itself
 
