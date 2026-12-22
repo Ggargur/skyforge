@@ -289,6 +289,11 @@ pub fn plugin() -> Vec<u8> {
         sub(b"QSDT", &[0]),
         sub(b"QOBJ", &10u16.to_le_bytes()),
         sub(b"FNAM", &u32s(0)),
+        // Marker: while GetStage < 10. Boss: if GetIsID, ignoring locks.
+        sub(b"QSTA", &[0, 0, 0, 0, 0, 0, 0, 0]),
+        ctda(0x80, 10.0, 58, START_QUEST, 0),
+        sub(b"QSTA", &[1, 0, 0, 0, 1, 0, 0, 0]),
+        ctda(0, 1.0, 72, BOSS_NPC, 0),
         alias(0, "Marker", b"ALFR", MARKER),
         // Essential while the quest holds it.
         alias_with(

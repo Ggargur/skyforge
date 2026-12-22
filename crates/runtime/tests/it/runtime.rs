@@ -669,6 +669,37 @@ fn a_quests_log_entries_are_kept_in_order_and_a_quest_is_tracked_by_choice() {
 }
 
 #[test]
+fn tracked_quests_have_the_targets_of_their_open_objectives() {
+    let (mut rt, _) = booted();
+    let q = gid(START_QUEST);
+    let quest = obj(START_QUEST, "Quest");
+    let targets = |rt: &mut Runtime| {
+        let all = rt.quest_targets();
+        all.iter()
+            .map(|t| (t.reference, t.ignores_locks))
+            .collect::<Vec<_>>()
+    };
+    let show = |rt: &mut Runtime, name: &str| {
+        call(rt, quest.clone(), name, vec![Value::Int(10), true.into()]);
+    };
+    show(&mut rt, "SetObjectiveDisplayed");
+    assert_eq!(targets(&mut rt), [], "not tracked");
+    assert!(rt.set_quest_active(q, true));
+    let (marker, boss) = ((gid(MARKER), false), (gid(BOSS), true));
+    assert_eq!(targets(&mut rt), [boss], "the marker starts disabled");
+    assert!(rt.set_disabled(gid(MARKER), false));
+    assert_eq!(targets(&mut rt), [marker, boss]);
+    assert!(rt.set_disabled(gid(BOSS), true));
+    assert_eq!(targets(&mut rt), [marker], "disabled");
+    assert!(rt.set_disabled(gid(BOSS), false));
+    assert!(rt.set_stage(q, 10));
+    rt.run_ops(1_000_000);
+    assert_eq!(targets(&mut rt), [boss], "a condition fails");
+    show(&mut rt, "SetObjectiveCompleted");
+    assert_eq!(targets(&mut rt), [], "done");
+}
+
+#[test]
 fn the_log_takes_the_passing_entry_that_has_a_text() {
     let (mut rt, _) = booted();
     let q = gid(ONCE_QUEST);
