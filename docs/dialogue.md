@@ -184,13 +184,13 @@ the original's alert and lost states are these, the half-way threshold, the 5 s 
 the flicker guard. Not done: `ALKL` (ally killed), `AVTH`, `YIEL` and `ACYI` (yielding): their
 responses in the masters are mostly empty and the AI has no yielding.
 
-In the viewer, a bandit of Embershard Mine hears the sneaking player and says so ("Is someone
-there?", the HUD subtitle):
+In the viewer, a bandit of Embershard Mine hears the sneaking player and says so ("What was
+that?", the HUD subtitle):
 
 ```sh
 skyforge-viewer --data "$SKYRIM_DATA" --cell EmbershardMine01 --difficulty novice \
   --meet-ref b6fec --meet-distance 500 --act 150:sneak --act 200:meet \
-  --screenshot alert.png --screenshot-at 300 --max-frames 320
+  --screenshot alert.png --screenshot-at 330 --max-frames 350
 ```
 
 ### Barks of events
@@ -208,7 +208,9 @@ the victim first when it is one of them (its line takes the place of its `HIT_` 
 as `IsActorAVictim`): nothing public says what "NC" stands for,
 and the masters' lines (the victim's "What have I done, Listener?", a follower letting the player
 take what is its own) fit a crime that is none; an actor with no `...NC` response says the plain
-line. `BASH` and `FLEE` are said as the combat AI starts a bash or turns to run. An actor barks at most once every
+line. `BASH` and `FLEE` are said as the combat AI starts a bash or turns to run; `FLEE` does not
+wait out the pause and takes the place of a `HIT_` line not said yet (after one already being
+voiced, it follows). An actor barks at most once every
 `fCombatDialogueAttackMinElapsedTime` (5 s), except for its death, and an actor with no valid
 response for what happened waits out the pause too; the player never barks, nobody barks while
 the player talks to someone, and an actor in the middle of a line (its own, a scene's or a

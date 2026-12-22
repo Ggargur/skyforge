@@ -51,7 +51,10 @@
 //! TODO(unverified): the original's rule for when an `...NC` line is said.
 //! `BASH` and `FLEE` are said as the combat AI starts the bash or turns
 //! to run (the masters' `FLEE` lines are conditioned on burning or on the
-//! voice, `BASH` on the voice). Not done: `ALKL` (an ally killed), `AVTH`
+//! voice, `BASH` on the voice). `FLEE` does not wait out the pause and
+//! takes the place of a `HIT_` line not said yet (the blow that drives an
+//! actor off makes it bark first); after a line already being voiced, it
+//! follows. Not done: `ALKL` (an ally killed), `AVTH`
 //! (avoid threat), `YIEL` and `ACYI` (yielding): their responses in the
 //! masters are mostly empty, and the AI has no yielding. The detection
 //! lines are said by [`crate::ambient`].
@@ -59,13 +62,14 @@
 //! Who has a bark waiting is per session: a load clears it, and an entry
 //! runs out with its seconds.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use sky_loadorder::GlobalFormId;
 use sky_records::dialogue::{
     SUBTYPE_ASSAULT, SUBTYPE_ASSAULT_NC, SUBTYPE_BLEEDOUT, SUBTYPE_BLOCK, SUBTYPE_DEATH,
-    SUBTYPE_HIT, SUBTYPE_MURDER, SUBTYPE_MURDER_NC, SUBTYPE_PICKPOCKET, SUBTYPE_PICKPOCKET_NC,
-    SUBTYPE_POWER_ATTACK, SUBTYPE_STEAL, SUBTYPE_STEAL_NC, SUBTYPE_TRESPASS, SUBTYPE_TRESPASS_NC,
+    SUBTYPE_FLEE, SUBTYPE_HIT, SUBTYPE_MURDER, SUBTYPE_MURDER_NC, SUBTYPE_PICKPOCKET,
+    SUBTYPE_PICKPOCKET_NC, SUBTYPE_POWER_ATTACK, SUBTYPE_STEAL, SUBTYPE_STEAL_NC, SUBTYPE_TRESPASS,
+    SUBTYPE_TRESPASS_NC,
 };
 
 use crate::actor_values::{Hit, HitOutcome};
@@ -85,11 +89,15 @@ pub const MAX_PAUSED: usize = 256;
 pub(crate) struct Barks {
     /// Seconds each actor that barked must still wait.
     paused: BTreeMap<GlobalFormId, f32>,
+    /// Actors that turned to run while saying a line of their own: they
+    /// cry out when it ends.
+    owed_flee: BTreeSet<GlobalFormId>,
 }
 
 impl Barks {
     pub fn clear(&mut self) {
         self.paused.clear();
+        self.owed_flee.clear();
     }
 
     /// Lets `dt` seconds pass.
@@ -208,6 +216,37 @@ impl State {
         self.ambient.speaking.insert(actor);
         self.ambient.barks.paused.insert(actor, pause);
         true
+    }
+
+    /// The `FLEE` line of `actor` as it turns to run. The blow that drove
+    /// it off made it bark `HIT_` a moment before: the line does not wait
+    /// out that pause and takes the place of a `HIT_` one not said yet.
+    /// One being said is not cut off: the cry follows it. True when the
+    /// line is asked for now.
+    pub(crate) fn flee_bark(&mut self, actor: GlobalFormId) -> bool {
+        let down = self
+            .actors
+            .values
+            .get(&actor)
+            .is_some_and(|v| v.bleeding_out);
+        // Checked before anything of its own is dropped: a death line.
+        if down || self.is_dead(actor) == Some(true) {
+            return false;
+        }
+        if self.victim_bark(actor, SUBTYPE_FLEE) {
+            return true;
+        }
+        if self.dialogue.speaks_own_line(actor) && self.ambient.barks.owed_flee.len() < MAX_PAUSED {
+            self.ambient.barks.owed_flee.insert(actor);
+        }
+        false
+    }
+
+    /// The line `actor` was saying is over: the `FLEE` one it owes.
+    pub(crate) fn owed_barks(&mut self, actor: GlobalFormId) {
+        if self.ambient.barks.owed_flee.remove(&actor) {
+            self.flee_bark(actor);
+        }
     }
 
     /// What a blow makes the two say.

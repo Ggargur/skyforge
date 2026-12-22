@@ -410,6 +410,7 @@ impl State {
     /// The line `actor` said on its own is over.
     pub(crate) fn ambient_line_over(&mut self, actor: GlobalFormId) {
         self.ambient.speaking.remove(&actor);
+        self.owed_barks(actor);
     }
 }
 

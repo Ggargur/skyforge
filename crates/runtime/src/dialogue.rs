@@ -349,6 +349,15 @@ impl Dialogue {
         }
     }
 
+    /// `actor` is saying a line of its own (not a scene's or a script's)
+    /// that the host has not finished.
+    pub(crate) fn speaks_own_line(&self, actor: GlobalFormId) -> bool {
+        let own = SayFor::Ambient(actor);
+        self.say_speakers
+            .keys()
+            .any(|id| self.say_for.get(id) == Some(&own))
+    }
+
     /// `actor` is saying a line the host has not finished.
     pub(crate) fn speaks_a_line(&self, actor: GlobalFormId) -> bool {
         self.say_speakers.values().any(|&s| s == actor)

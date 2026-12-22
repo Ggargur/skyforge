@@ -2154,7 +2154,12 @@ impl Combat {
                     fighter.unseen = 0.0;
                 }
                 let next_to = fighter.line && player.distance(me.feet) <= detection::POINT_BLANK;
-                if t == player_id && !fighter.detects_player && !next_to {
+                // One running away has its back to the foe it knows of.
+                if t == player_id
+                    && !fighter.detects_player
+                    && !next_to
+                    && fighter.phase != Phase::Fleeing
+                {
                     fighter.unsensed += dt;
                 } else {
                     fighter.unsensed = 0.0;

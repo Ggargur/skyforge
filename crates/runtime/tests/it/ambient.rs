@@ -588,6 +588,37 @@ fn a_dead_actor_does_not_flee_aloud() {
 }
 
 #[test]
+fn the_blow_that_drives_an_actor_off_does_not_silence_its_flight() {
+    let mut rt = fresh();
+    // Its `HIT_` line is not said yet: the cry takes its place.
+    rt.hit(blow(&rt, 0, 0.1));
+    assert!(rt.flee_bark(actor(0)));
+    assert_eq!(heard(&mut rt), [(actor(0), "Leave me alone!".to_owned())]);
+    // The line is over and the pause still runs.
+    rt.hit(blow(&rt, 1, 0.1));
+    assert_eq!(heard(&mut rt), [(actor(1), "Ow!".to_owned())]);
+    assert!(rt.flee_bark(actor(1)));
+    assert_eq!(heard(&mut rt), [(actor(1), "Leave me alone!".to_owned())]);
+}
+
+#[test]
+fn a_flight_during_a_line_cries_out_when_it_ends() {
+    let mut rt = fresh();
+    rt.hit(blow(&rt, 0, 0.1));
+    // The host voices the `HIT_` line: it is not cut off.
+    let hit = rt.take_say_requests();
+    assert_eq!(text(&hit[0]), "Ow!");
+    assert!(!rt.flee_bark(actor(0)));
+    assert!(heard(&mut rt).is_empty());
+    // Not listed as nearby meanwhile: the cry is still owed.
+    rt.ambient_update(0.25, &[]);
+    rt.say_finished(hit[0].id);
+    assert_eq!(heard(&mut rt), [(actor(0), "Leave me alone!".to_owned())]);
+    // Once.
+    assert!(heard(&mut rt).is_empty());
+}
+
+#[test]
 fn noticing_the_player_and_losing_it_are_said_through_the_states() {
     let mut rt = fresh();
     let blind = |i, mood| Nearby {

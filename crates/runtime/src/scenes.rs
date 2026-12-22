@@ -1071,7 +1071,7 @@ impl crate::Runtime {
 
     /// The combat AI turns `actor` to run: it says its `FLEE` line.
     pub fn flee_bark(&mut self, actor: GlobalFormId) -> bool {
-        crate::natives::lock(&self.shared).bark(actor, sky_records::dialogue::SUBTYPE_FLEE, false)
+        crate::natives::lock(&self.shared).flee_bark(actor)
     }
 
     /// The ambient-line timers the masters set (`GMST`).
