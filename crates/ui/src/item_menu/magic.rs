@@ -26,6 +26,14 @@
 //! TODO(unverified): the categories' order, and that `ICT_SPELL_DEFAULT`
 //! and `ICT_ACTIVE_EFFECT` are the cards of powers as the original uses
 //! them.
+//!
+//! # Sources
+//!
+//! `interface/magicmenu.swf` of the game's data: SkyUI's open-source
+//! AS2, the SKSE Scaleform docs and the running movie. Its compiled
+//! ActionScript was read and compared with this module
+//! (docs/clean-room.md, "The interface movies"); nothing of the movie's
+//! code is here.
 
 use super::*;
 

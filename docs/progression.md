@@ -4,8 +4,10 @@ Skills that improve with use, the player's level and level-ups, perk
 points and perk trees, and the level that leveled things are made at.
 Sources: UESP ("Skyrim:Leveling", "Skyrim:Skills", "Skyrim:Perks",
 "Skyrim:Speech", "Skyrim Mod:Mod File Format/AVIF" and "/ECZN") and the
-Creation Kit wiki ("Encounter Zone", "Leveled Actor"). The menus' names
-come from the movies in `Skyrim - Interface.bsa`.
+Creation Kit wiki ("Encounter Zone", "Leveled Actor"). The menus' names,
+and where the skills ring puts its names, come from the movies in
+`Skyrim - Interface.bsa`, whose compiled ActionScript was read
+([Sources of the menus](ui.md#sources-of-the-menus)).
 
 ## Skills
 

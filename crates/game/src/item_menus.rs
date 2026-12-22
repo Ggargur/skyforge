@@ -51,7 +51,8 @@
 //! # Pickpocketing ([`sky_runtime::pickpocket`])
 //!
 //! Activating a living actor while sneaking opens the container menu on
-//! it in the movie's NPC mode: the actor's items (what it wears only
+//! it in the NPC mode of `containermenu.swf` (see [`sky_ui::item_menu`]
+//! for how that movie was read): the actor's items (what it wears only
 //! when a perk lets it go) and the player's, each card with the chance
 //! to steal or to place one (all of a stack of gold). Taking or giving
 //! is one try at that chance: a success moves the items (taken ones are

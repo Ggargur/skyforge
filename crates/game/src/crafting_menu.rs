@@ -32,7 +32,8 @@
 //!   for the item's name (it starts as the base's). Disenchanting asks
 //!   `sConfirmDisenchant` first, and leaving with picks made asks
 //!   `sQuitAlchemy` or `sQuitEnchanting`, through the message box (the
-//!   movie's own `ConfirmMessage` frame has no one to answer to).
+//!   `ConfirmMessage` frame of `craftingmenu.swf`, whose compiled
+//!   ActionScript was read, has no one to answer to).
 //!   TODO(unverified): that the craft button shows once everything is
 //!   picked even when the gem is too small (`sSoulGemTooSmall` then), the
 //!   default name, the name's length, and the meter's scale of the slider's

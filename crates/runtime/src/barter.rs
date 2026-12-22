@@ -3,7 +3,11 @@
 //!
 //! Sources: UESP "Skyrim:Speech" (prices), "Skyrim:Leveling" (skill
 //! experience), "Skyrim:Merchants" and "Skyrim:Fence"; the xEdit `FACT`
-//! definitions; the Creation Kit wiki (`Actor.ShowBarterMenu`).
+//! definitions; the Creation Kit wiki (`Actor.ShowBarterMenu`). One item's
+//! price is rounded as the card of `interface/bartermenu.swf` rounds it
+//! (to the nearest, at least 1 when buying), so that the card shows what
+//! is charged; that was checked in the movie's compiled ActionScript
+//! (docs/clean-room.md, "The interface movies").
 //!
 //! # Vendors
 //!

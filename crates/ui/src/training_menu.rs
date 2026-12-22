@@ -3,19 +3,26 @@
 //! what the next costs and the player's gold, over a Train and an Exit
 //! button.
 //!
-//! The movie's names are its own (read from the data file). Its root
-//! clip `TrainingMenuObj` is a `TrainingMenu` whose `TrainingCard` holds
-//! the text fields `SkillName`, `TrainerSkill`, `TimesTrained`,
-//! `TrainCost` and `CurrentGold` and the meter `SkillMeter`
-//! (`Components.Meter`, filled with `SetPercent`). The two CLIK buttons
-//! call the game through `GameDelegate`: `Train` and `Exit`. The movie
-//! takes no keys of its own (the buttons only show their art, E and Tab):
-//! E, Enter or Space press Train and Escape or Tab press Exit, the way the
-//! mouse would.
+//! The movie's names are its own. Its root clip `TrainingMenuObj` is a
+//! `TrainingMenu` whose `TrainingCard` holds the text fields
+//! `SkillName`, `TrainerSkill`, `TimesTrained`, `TrainCost` and
+//! `CurrentGold` and the meter `SkillMeter` (`Components.Meter`, filled
+//! with `SetPercent`). The two CLIK buttons call the game through
+//! `GameDelegate`: `Train` and `Exit`. The movie takes no keys of its
+//! own (the buttons only show their art, E and Tab): E, Enter or Space
+//! press Train and Escape or Tab press Exit, the way the mouse would.
 //!
 //! The card's four labels (`$Trainer`, `$Times Trained This Level`,
 //! `$Cost`, `$Player Gold`) are the movie's own text, translated like any
 //! other.
+//!
+//! # Sources
+//!
+//! `interface/trainingmenu.swf` of the game's data: the names as the
+//! file and the running movie give them; whether its code was read when
+//! the module was written is not recorded. Its compiled ActionScript
+//! was read and compared with this module (docs/clean-room.md, "The
+//! interface movies"); nothing of the movie's code is here.
 
 use crate::menu::{Menu, UiKey, UiMouse, Value};
 
