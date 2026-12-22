@@ -81,6 +81,11 @@ impl<A: AudioOut> Session<A> {
         self.quest_markers.compass(&self.world, rt, here, at)
     }
 
+    /// The ways to quest targets the compass keeps.
+    pub fn quest_ways_known(&self) -> usize {
+        self.quest_markers.known()
+    }
+
     /// What the compass shows of the markers near.
     pub(super) fn compass_markers(&self) -> Vec<CompassMarker> {
         let (Some(markers), Some(rt)) = (

@@ -36,10 +36,12 @@ impl<A: AudioOut> Session<A> {
     /// another menu up, a door or a load under way, and on the quests
     /// page the player dead.
     pub(super) fn open_journal(&mut self, page: JournalPage) -> bool {
+        // Over the world map (its Journal button) it opens too.
+        let taken = |u: &sky_ui::UiLayer| u.wants_input() && (!u.map_open() || u.message_open());
         if self.travel.is_waiting()
             || self.saves.flow.is_loading()
             || (page == JournalPage::Quests && self.turn.is_dead())
-            || self.ui.as_ref().is_none_or(|u| u.wants_input())
+            || self.ui.as_ref().is_none_or(taken)
         {
             return false;
         }
@@ -142,6 +144,9 @@ impl<A: AudioOut> Session<A> {
 
     fn journal_event(&mut self, event: JournalEvent) {
         match event {
+            JournalEvent::ShowOnMap(quest, objective) => {
+                self.show_on_map(GlobalFormId(quest), objective);
+            }
             JournalEvent::Toggle(quest) => {
                 let Some(rt) = self.scripts.as_mut().and_then(|s| s.host.runtime_mut()) else {
                     return;

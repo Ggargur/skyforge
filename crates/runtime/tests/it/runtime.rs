@@ -684,6 +684,8 @@ fn tracked_quests_have_the_targets_of_their_open_objectives() {
     };
     show(&mut rt, "SetObjectiveDisplayed");
     assert_eq!(targets(&mut rt), [], "not tracked");
+    assert_eq!(rt.objective_targets(q, 10).len(), 1, "tracked or not");
+    assert_eq!(rt.objective_targets(q, 11), []);
     assert!(rt.set_quest_active(q, true));
     let (marker, boss) = ((gid(MARKER), false), (gid(BOSS), true));
     assert_eq!(targets(&mut rt), [boss], "the marker starts disabled");

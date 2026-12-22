@@ -86,7 +86,10 @@ pub use level_up_menu::{LevelUpChoice, LevelUpMenu};
 pub use loading_menu::LoadingMenu;
 pub use lockpicking_menu::{LockInfo, LockpickingEvent, LockpickingMenu};
 pub use main_menu::{MainMenu, MainMenuEvent};
-pub use map_menu::{MapEvent, MapIcon, MapInput, MapMenu, MapSpot, PLAYER_ICON};
+pub use map_menu::{
+    MapEvent, MapIcon, MapInput, MapMenu, MapSpot, PLAYER_ICON, QUEST_DOOR_ICON, QUEST_ICON,
+    SEVERAL_TARGETS_ICON,
+};
 pub use message_box::{MessageAnswer, MessageBox, MessageRequest};
 pub use sleep_wait_menu::{SleepWaitEvent, SleepWaitMenu};
 pub use stats_menu::{StatsEvent, StatsMenu, StatsPerk, StatsPlayer, StatsSkill};

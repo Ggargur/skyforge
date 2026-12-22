@@ -30,6 +30,10 @@
 //!   line's `getCharBoundaries`; the host gives the field `autoSize` and
 //!   the bridge the method. Titles with `textAutoSize` "shrink" are
 //!   fitted by the host ([`Menu::fit_text`]).
+//! - "Show on Map" (when `showOnMap` is set): an objective with a
+//!   `questTargetID` is the selected one's, or else the first's; the movie
+//!   closes the journal and calls `ShowTargetOnMap(questTargetID)`. With
+//!   none, it only plays its cancel sound.
 //! - `ToggleQuestActiveStatus(formID, instance)`:
 //!   `QuestsPage.ToggleQuestActiveCallback(active)`.
 //! - `SAVE`/`LOAD(list, batch)`: the saves go into the list's `EntriesA`
@@ -116,6 +120,10 @@ impl JournalPage {
 pub struct JournalObjective {
     /// The quest it is of (its FormID).
     pub quest: u64,
+    /// Its index in the quest.
+    pub index: u16,
+    /// It has a target the map can be asked to show.
+    pub on_map: bool,
     pub text: String,
     /// The quest is tracked.
     pub active: bool,
@@ -171,6 +179,9 @@ pub struct SaveRow {
 /// What the player did in the journal.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum JournalEvent {
+    /// Show the target of the quest's objective on the map (the journal
+    /// has closed).
+    ShowOnMap(u64, u16),
     /// Track the quest or stop: answer with [`JournalMenu::set_active`].
     Toggle(u64),
     QuickSave,
@@ -361,15 +372,21 @@ impl JournalMenu {
     }
 
     fn quest_entries(&self) -> Vec<Value> {
+        let targets = self.targets();
         let objective = |o: &JournalObjective| {
-            obj(vec![
+            let mut fields = vec![
                 ("text", Value::String(o.text.clone())),
                 ("formID", id_value(o.quest)),
                 ("instance", num(0)),
                 ("active", o.active.into()),
                 ("completed", o.completed.into()),
                 ("failed", o.failed.into()),
-            ])
+            ];
+            let at = targets.iter().position(|&t| t == (o.quest, o.index));
+            if let Some(at) = at.filter(|_| o.on_map) {
+                fields.push(("questTargetID", num(at as u32 + 1)));
+            }
+            obj(fields)
         };
         let entry = |name: &str, id: u64, kind: u32, active, completed, text: &str, list| {
             obj(vec![
@@ -407,6 +424,17 @@ impl JournalMenu {
         out
     }
 
+    /// The objectives with a target; an entry's `questTargetID` is its
+    /// place here, from 1.
+    fn targets(&self) -> Vec<(u64, u16)> {
+        let listed = self.data.quests.iter().flat_map(|q| &q.objectives);
+        listed
+            .chain(&self.data.misc)
+            .filter(|o| o.on_map)
+            .map(|o| (o.quest, o.index))
+            .collect()
+    }
+
     fn send_quests(&mut self) {
         self.menu.set(
             &format!("{QUESTS}.questDescriptionText.autoSize"),
@@ -428,7 +456,7 @@ impl JournalMenu {
                 num(0),
                 false.into(),
                 false.into(),
-                false.into(),
+                true.into(),
             ],
         );
     }
@@ -538,6 +566,13 @@ impl JournalMenu {
             }
             "QuitToDesktop" => self.events.push(JournalEvent::Quit),
             "QuitToMainMenu" => self.events.push(JournalEvent::MainMenu),
+            "ShowTargetOnMap" => {
+                let targets = self.targets();
+                let asked = index(1).and_then(|i| (i as usize).checked_sub(1));
+                if let Some(&(quest, objective)) = asked.and_then(|i| targets.get(i)) {
+                    self.events.push(JournalEvent::ShowOnMap(quest, objective));
+                }
+            }
             "CloseMenu" => self.close(),
             _ => {}
         }

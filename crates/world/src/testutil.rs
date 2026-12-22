@@ -395,3 +395,34 @@ pub fn world_of(files: Vec<(&str, Vec<u8>)>) -> Result<Arc<World<'static>>> {
 pub fn doors_world() -> Result<Arc<World<'static>>> {
     world_of(vec![("Doors.esm", doors_plugin())])
 }
+
+/// Four interiors, as `Ways.esm`: from the first, a short way to the third
+/// through the second, and a longer one through the fourth into the second.
+/// Door `0x{cell}{n}` is door `n` of that cell (cells 1 to 4). Door 0x32
+/// leads to 0x11, which leads elsewhere.
+pub fn ways_world() -> Result<Arc<World<'static>>> {
+    let doors: [&[(u32, u32)]; 4] = [
+        &[(0x11, 0x21), (0x12, 0x41)],
+        &[(0x21, 0x11), (0x22, 0x31), (0x23, 0x42)],
+        &[(0x31, 0x22), (0x32, 0x11)],
+        &[(0x41, 0x12), (0x42, 0x23)],
+    ];
+    let cells: Vec<u8> = (1u32..)
+        .zip(doors)
+        .flat_map(|(cell, doors)| {
+            let refs: Vec<u8> = doors
+                .iter()
+                .flat_map(|&(id, to)| {
+                    let link = xtel(to, ([0.0; 3], [0.0; 3]), 0, None);
+                    let link = sub(b"XTEL", &link);
+                    placed(b"REFR", id, 0, LOAD_DOOR_BASE, [0.0; 3], &[link])
+                })
+                .collect();
+            interior(cell, "Room", "Room", &refs)
+        })
+        .collect();
+    let mut f = tes4(1, 0, &[], None);
+    let subblock = group(0i32.to_le_bytes(), 3, &cells);
+    f.extend(group(*b"CELL", 0, &group(0i32.to_le_bytes(), 2, &subblock)));
+    world_of(vec![("Ways.esm", f)])
+}
