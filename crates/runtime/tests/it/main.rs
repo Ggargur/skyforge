@@ -25,6 +25,8 @@ mod items;
 mod items_real;
 mod level_decisions;
 mod level_decisions_real;
+mod load_screens;
+mod load_screens_real;
 mod location_merge;
 mod magic;
 mod magic_real;

@@ -366,6 +366,7 @@ mod actors;
 pub mod alchemy;
 mod alias_packages;
 pub mod ambient;
+pub mod load_screens;
 pub mod anim_events;
 pub mod barks;
 pub mod barter;

@@ -20,6 +20,7 @@ pub mod idle;
 pub mod imagespace;
 pub mod items;
 pub mod land;
+pub mod load_screen;
 pub mod lists;
 pub mod location;
 pub mod magic;
