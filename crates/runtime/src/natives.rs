@@ -125,6 +125,30 @@ fn show_training_menu(st: &mut State, c: &NativeCall<'_>) -> Result<Value, Strin
     Ok(Value::None)
 }
 
+/// `Game.ShowRaceMenu`: the host opens character creation
+/// ([`crate::character`]).
+fn show_race_menu(st: &mut State, _: &NativeCall<'_>) -> Result<Value, String> {
+    st.race_menu = true;
+    Ok(Value::None)
+}
+
+/// `Actor.GetRace`.
+fn get_race(st: &mut State, c: &NativeCall<'_>) -> Result<Value, String> {
+    let id = this_form(c)?;
+    Ok(st.actor_race(id).map_or(Value::None, |r| st.form_value(r)))
+}
+
+/// `Actor.GetActorBase`.
+fn get_actor_base(st: &mut State, c: &NativeCall<'_>) -> Result<Value, String> {
+    let id = this_form(c)?;
+    let base = if id == st.player {
+        Some(st.player_base)
+    } else {
+        st.actor_base(id)
+    };
+    Ok(base.map_or(Value::None, |b| st.form_value(b)))
+}
+
 // ----------------------------------------------------------------- Form
 
 fn get_form_id(st: &mut State, c: &NativeCall<'_>) -> Result<Value, String> {
@@ -739,6 +763,11 @@ pub const IMPLEMENTED: &[(&str, &str)] = &[
     ("Game", "IncrementSkillBy"),
     ("Game", "AdvanceSkill"),
     ("Game", "ShowTrainingMenu"),
+    ("Game", "ShowRaceMenu"),
+    ("Actor", "GetRace"),
+    ("Actor", "GetActorBase"),
+    ("ActorBase", "GetRace"),
+    ("ActorBase", "GetSex"),
     ("Game", "QueryStat"),
     ("Game", "IncrementStat"),
     ("Debug", "Trace"),
@@ -990,6 +1019,9 @@ fn function(class: &str, name: &str) -> Option<Native> {
         ("Game", "IncrementSkillBy") => increment_skill_by,
         ("Game", "AdvanceSkill") => advance_skill,
         ("Game", "ShowTrainingMenu") => show_training_menu,
+        ("Game", "ShowRaceMenu") => show_race_menu,
+        ("Actor", "GetRace") => get_race,
+        ("Actor", "GetActorBase") => get_actor_base,
         ("Game", "QueryStat") => query_stat,
         ("Game", "IncrementStat") => increment_stat,
         ("Debug", "Trace" | "TraceStack") => trace,

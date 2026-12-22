@@ -1611,6 +1611,7 @@ fn first_person_draws_the_addons_first_person_models_without_a_head() {
     let opts = AppearanceOptions {
         worn: Some(vec![id(0x200), id(0x210), id(0x220)]),
         first_person: true,
+        ..AppearanceOptions::default()
     };
     let a = resolve_appearance_with(&db, id(0x100), 0, &opts).unwrap();
     assert_eq!(a.skeleton, FIRST_PERSON_SKELETON);

@@ -334,7 +334,10 @@ impl<A: AudioOut> Session<A> {
     /// player's eye (what it aims, hears and activates from) stays where
     /// it is. On furniture the view is third person whatever the key.
     pub(super) fn view_camera(&self) -> FlyCamera {
-        if (self.view.third_person || self.furniture.busy()) && self.rig.mode() == Mode::Walk {
+        if let Some(camera) = self.race_menu_camera() {
+            camera
+        } else if (self.view.third_person || self.furniture.busy()) && self.rig.mode() == Mode::Walk
+        {
             let rig = &self.rig;
             let wall = |from: Vec3, dir: Vec3, max: f32| rig.world.camera_ray(from, dir, max);
             crate::view::third_person_camera(

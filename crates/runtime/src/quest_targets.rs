@@ -23,32 +23,54 @@ use crate::natives::lock;
 pub const MAX_QUEST_TARGETS: usize = 64;
 
 /// One place to point at.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct QuestTarget {
     pub reference: GlobalFormId,
     /// The way to it does not try to go round locked doors.
     pub ignores_locks: bool,
+    /// The objectives it is a target of: each quest and objective index.
+    pub of: Vec<(GlobalFormId, u16)>,
 }
 
 impl Runtime {
     /// The targets of the tracked quests, each reference once, in quest
     /// order.
     pub fn quest_targets(&mut self) -> Vec<QuestTarget> {
-        let mut st = lock(&self.shared);
+        let st = lock(&self.shared);
         let mut quests: Vec<_> = st
             .quests
             .iter()
-            .filter(|(_, q)| q.running && q.active)
+            .filter(|(_, q)| q.active)
             .map(|(&id, _)| id)
             .collect();
+        drop(st);
         quests.sort_unstable();
+        self.targets_of(&quests, None)
+    }
+
+    /// The targets of one objective, its quest tracked or not.
+    pub fn objective_targets(&mut self, quest: GlobalFormId, objective: u16) -> Vec<QuestTarget> {
+        self.targets_of(&[quest], Some(objective))
+    }
+
+    fn targets_of(&mut self, quests: &[GlobalFormId], only: Option<u16>) -> Vec<QuestTarget> {
+        let mut st = lock(&self.shared);
         let player = st.player;
         let mut out: Vec<QuestTarget> = Vec::new();
-        for quest in quests {
+        'quests: for &quest in quests {
+            if !st.quests.get(&quest).is_some_and(|q| q.running) {
+                continue;
+            }
             let Some(def) = st.quest_def(quest) else {
                 continue;
             };
             for t in &def.targets {
+                if out.len() == MAX_QUEST_TARGETS {
+                    break 'quests;
+                }
+                if only.is_some_and(|o| o != t.objective) {
+                    continue;
+                }
                 let shown = st.quest_state(quest).objectives.get(&t.objective);
                 if !shown.is_some_and(|o| o.displayed && !o.completed && !o.failed) {
                     continue;
@@ -69,16 +91,22 @@ impl Runtime {
                 {
                     continue;
                 }
+                let of = (quest, t.objective);
                 match out.iter_mut().find(|o| o.reference == reference) {
-                    Some(o) => o.ignores_locks |= t.ignores_locks,
+                    Some(o) => {
+                        o.ignores_locks |= t.ignores_locks;
+                        if !o.of.contains(&of) {
+                            o.of.push(of);
+                        }
+                    }
                     None => out.push(QuestTarget {
                         reference,
                         ignores_locks: t.ignores_locks,
+                        of: vec![of],
                     }),
                 }
             }
         }
-        out.truncate(MAX_QUEST_TARGETS);
         out
     }
 }

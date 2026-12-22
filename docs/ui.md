@@ -77,26 +77,27 @@ Apocrypha and others). The local map is not done (#286).
 
 ## Quest targets
 
-The compass points at the targets (`QSTA`) of the objectives of the tracked
+The compass and the [world map](#world-map) mark the targets (`QSTA`) of the objectives of the tracked
 quests: the quest runs, the objective is displayed and neither completed nor
 failed, the alias is filled with a reference that is not disabled, and the
 target's conditions pass (run with that reference as subject, the player as
-target). It points at where the reference is now.
+target). The compass points at where the reference is now.
 
 A target in another space: the arrow with a door goes to the load door on
-the way there through the fewest doors, found from the doors' records on a
-worker (`World::door_ways`); no way, no arrow. Unless the target "ignores
-locks", a way round locked doors is taken when there is one, and else the
-way through them (the Creation Kit wiki: the path avoids them "if
-possible"). A marker behind the player
-stays at the compass's end, which the movie does itself. Nothing is saved.
+the way there, found from the doors' records on a worker
+(`World::door_ways`); no way, no arrow. A door's partner is the way back
+through it only where its own `XTEL` leads back. Unless the target "ignores
+locks", the way through the fewest locked doors is taken, then the one
+through the fewest doors (the Creation Kit wiki: the path avoids locks "if
+possible"). A marker behind the player stays at the compass's end, which
+the movie does itself. Nothing is saved.
 
-Unverified: the conditions' subject, that the markers show at any distance,
-that a key does not open the way, and that a disabled reference or one in
-an inventory has no marker. A lock picked while the player stays in one
-space is seen at the next. Not done: the marker floating over a near target
-(no public source for where the game puts it), the targets on the world
-map and the journal's "show on map" (#286).
+Unverified: the conditions' subject and target, that the markers show at any
+distance, which way is shown when every one has a lock, that a key does not
+open the way, and that a disabled reference or one in an inventory has no
+marker. A lock picked while the player stays in one space is seen at the
+next. Not done: the marker floating over a near target (no public source for
+where the game puts it) (#286).
 
 ## Fast travel
 
@@ -137,17 +138,26 @@ close it. The movie is loaded at each opening and dropped as it closes.
   outline, the name of the one under the cursor, and the player's arrow.
 - **Indoors** it shows the world outside the nearest load door that leads
   there; without one it is refused.
-
+- **Quest targets:** the [targets](#quest-targets) of the tracked quests,
+  with the movie's icons: at their place, or at the door on the way there,
+  one icon for several objectives at one place. Pointing at one names the
+  quest, with its objectives under it. A click takes the marker under it.
+- **The journal:** "Show on Map" on the quests page opens the map centred on
+  the objective's target, its quest tracked or not; an objective with no
+  target only gets the movie's cancel sound. The map's Journal button (J)
+  opens the journal over it, and closing that goes back to the map.
 - **Travel:** a click on a marker asks `sFastTravelConfirm` ("Fast travel to
   %s?", `sYes`, `sNo`) in the message box. Yes travels there and closes the
   map and the tween menu under it; no goes back to the map. A trip that is
   [refused](#fast-travel) (a marker not found, indoors, in combat...) says why
   in the box instead, since the HUD is not drawn under the map.
 
-Not done: clouds, quest targets, the player's own marker, the local map
-(#286). Unverified: the camera's units and pitch, the zoom it opens at, how
-near the cursor must be, how the game shows a refusal and whether it comes
-before the question; the game locks terrain LOD at 32 and object LOD at 16, and both are
+Not done: clouds, the player's own marker, the local map (#286).
+Unverified: the camera's units and pitch, the zoom it opens at, how near the
+cursor must be, how the game shows a refusal and whether it comes before the
+question, when the several-targets icon is used, what the box says of a
+target, and that a journal opened by J does not come back after its "Show on
+Map". The game locks terrain LOD at 32 and object LOD at 16, and both are
 drawn at 16 here.
 
 ## Item menus
@@ -212,6 +222,7 @@ Skyrim" ([Gate to Sovngarde wiki, Pausing][gts]).
 | Level up | yes | [Souls RE switches][souls] (`bLevelUpMenu`) |
 | Training | yes | [Souls RE switches][souls] (`bTrainingMenu`) |
 | Sleep and wait | yes | [Souls RE switches][souls] |
+| Race and sex | yes | TODO(unverified): no public source read; the opening waits behind it |
 | Journal | yes | [Souls RE switches][souls] (the journal) |
 | World map | yes | [Souls RE switches][souls] (the map menu) |
 | HUD | no | It is up during play |
@@ -582,6 +593,24 @@ The HUD's skill-increase notification goes through
 `QuestUpdateBaseInstance.ShowNotification` with the skill type and the
 level meter's start and end, as the game sends it.
 
+## Character creation
+
+`Game.ShowRaceMenu` (the opening calls it at stage 75), or the viewer's
+`--race-menu`, opens `racesex_menu.swf` (`sky_ui::race_sex_menu`) over the
+standing world: the playable races with their descriptions on the race tab,
+the sex on the body tab, and on Done (R) the name in the movie's own field.
+The tabs are switched with the arrows beside them (the movie names no PC key
+for that). The camera stands before the player, at the face on the race tab
+and further off on the body tab; the figure does not turn yet. The choice is
+the runtime's ([`sky_runtime::character`](../crates/runtime/src/character.rs)):
+`GetRace`, `GetIsRace` and `GetSex`, the race's attributes, skills and
+spells, the body in both views, saved in `CHAR`. A race or sex other than the
+record's takes the race's default head, hair colour and skin.
+
+Not there: presets, weight, skin tone, face parts, sliders and tints (the
+movie is given none of them), the limited menu (`ShowLimitedRaceMenu`) and
+the name in the journal, the load lists and texts.
+
 ## Journal
 
 `quest_journal.swf` (`sky_ui::journal_menu`) opens on J at its quests page
@@ -596,7 +625,8 @@ sub-page first).
   pass, the first with a text), the objectives are those displayed, with
   their done and failed marks. The movie puts the objectives under the
   whole description, and long names shrink to their fields. Enter tracks
-  or untracks a quest (saved).
+  or untracks a quest (saved). M shows the selected objective's target on
+  the [world map](#world-map).
 - **System**: quicksave, save, load and quit, through the same paths as F5
   and F9; a refused save or load says why. A load replaces the game, the
   menu included. A save's row is what it is or where it was made (the movie
@@ -683,6 +713,7 @@ which already had been. No logic of a movie was found copied into ours.
 | `tweenmenu.swf` | ActionScript, running (`sky_ui::tween_menu`) |
 | `map.swf` | ActionScript, running (`sky_ui::map_menu`) |
 | `startmenu.swf` | ActionScript, running (`sky_ui::main_menu`) |
+| `racesex_menu.swf` | ActionScript, running (`sky_ui::race_sex_menu`) |
 | `loadingmenu.swf` | ActionScript, running (`sky_ui::loading_menu`) |
 
 ## Input routing

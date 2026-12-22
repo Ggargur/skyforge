@@ -413,6 +413,7 @@ fn runtime_diff(a: &RuntimeSnapshot, b: &RuntimeSnapshot) -> Vec<String> {
         speech,
         scenes,
         story,
+        character,
     } = a;
     let sky_papyrus::VmSnapshot {
         arrays,
@@ -467,6 +468,7 @@ fn runtime_diff(a: &RuntimeSnapshot, b: &RuntimeSnapshot) -> Vec<String> {
     one("clock_real", clock_real, &b.clock_real, &mut o);
     one("clock_game", clock_game, &b.clock_game, &mut o);
     list("actors", actors, &b.actors, &mut o);
+    one("character", character, &b.character, &mut o);
     list("actor_values", actor_values, &b.actor_values, &mut o);
     list("combat_targets", combat_targets, &b.combat_targets, &mut o);
     list("reactions", reactions, &b.reactions, &mut o);

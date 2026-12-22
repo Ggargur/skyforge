@@ -13,6 +13,7 @@ mod map_menu;
 mod modded_menus;
 mod pausing;
 mod progression_menus;
+mod race_sex_menu;
 mod real_data;
 mod reopening;
 mod sleep_wait_menu;
