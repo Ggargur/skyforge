@@ -349,6 +349,28 @@ fn a_dead_actor_respawns_by_its_bases_flags() {
 }
 
 #[test]
+fn a_horse_that_respawns_is_no_longer_tied_to_its_cart() {
+    let w = world();
+    let mut rt = runtime_on(w.clone());
+    // The bandit respawns, the hermit does not.
+    for (cart, horse) in [(LAIR_BOX, LAIR_BANDIT), (LAIR_CHEST, LAIR_HERMIT)] {
+        let [cart, horse] =
+            [cart, horse].map(|r| ObjRef::new(form_handle(lid(r)), "ObjectReference"));
+        call(
+            &mut rt,
+            cart,
+            "TetherToHorse",
+            vec![sky_papyrus::Value::Object(horse)],
+        );
+    }
+    assert_eq!(rt.tethers().len(), 2);
+    lair_cleared(&mut rt);
+    come_back(&mut rt, &w, 300.0);
+    let left: Vec<_> = rt.tethers().iter().map(|(c, t)| (*c, t.horse)).collect();
+    assert_eq!(left, [(lid(LAIR_CHEST), lid(LAIR_HERMIT))]);
+}
+
+#[test]
 fn nothing_comes_back_while_the_cell_is_shown() {
     let w = world();
     let mut rt = runtime_on(w.clone());

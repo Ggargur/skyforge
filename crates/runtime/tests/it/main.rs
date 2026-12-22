@@ -51,6 +51,7 @@ mod snapshot;
 mod snapshot_checks;
 mod sound;
 mod story;
+mod tether;
 mod thievery;
 mod time_skip;
 mod training;
