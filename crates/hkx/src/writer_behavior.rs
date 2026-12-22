@@ -96,6 +96,7 @@ fn write_transitions(w: &mut DataWriter, field: u32, ts: &[Transition]) {
         w.set(e + 66, &t.flags.to_le_bytes());
         if let Some(d) = t.blend {
             let fx = w.object("hkbBlendingTransitionEffect", 96);
+            w.set(fx + 72, &[t.self_transition]);
             w.set_f32(fx + 80, d);
             w.pointer(e + 32, fx);
         }
@@ -255,6 +256,7 @@ pub fn write_behavior(g: &BehaviorGraph) -> Vec<u8> {
         match &n.kind {
             NodeKind::StateMachine(sm) => {
                 w.set_u32(at + 104, sm.start_state as u32);
+                w.set(at + 135, &[sm.self_transition]);
                 let states: Vec<u32> = sm
                     .states
                     .iter()

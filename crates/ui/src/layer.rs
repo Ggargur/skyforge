@@ -30,6 +30,7 @@ use crate::level_up_menu::{LevelUpChoice, LevelUpMenu};
 use crate::lockpicking_menu::{LockpickingEvent, LockpickingMenu};
 use crate::menu::{Menu, ScriptBudget, ScriptPeaks, ScriptStop, UiKey, UiMouse};
 use crate::message_box::{MessageAnswer, MessageBox};
+use crate::sleep_wait_menu::{SleepWaitEvent, SleepWaitMenu};
 use crate::stats_menu::{StatsEvent, StatsMenu};
 use crate::training_menu::{TrainingEvent, TrainingMenu};
 use crate::tween_menu::{TweenEvent, TweenMenu};
@@ -50,6 +51,7 @@ const CRAFTING: &str = crate::crafting_menu::PATH;
 const STATS: &str = crate::stats_menu::PATH;
 const LEVEL_UP: &str = crate::level_up_menu::PATH;
 const TRAINING: &str = crate::training_menu::PATH;
+const SLEEP_WAIT: &str = crate::sleep_wait_menu::PATH;
 const TWEEN: &str = crate::tween_menu::PATH;
 const JOURNAL: &str = crate::journal_menu::PATH;
 /// The HUD's mode under the crafting menu ([`Hud::set_mode`]).
@@ -268,6 +270,21 @@ impl Swap for TrainingMenu {
     }
 }
 
+impl Swap for SleepWaitMenu {
+    fn menu(&self) -> &Menu {
+        SleepWaitMenu::menu(self)
+    }
+    fn is_up(&self) -> bool {
+        self.is_open()
+    }
+    fn give_up(&mut self) {
+        SleepWaitMenu::give_up(self);
+    }
+    fn swap(&mut self, menu: Menu) {
+        self.replace_menu(menu);
+    }
+}
+
 impl Swap for TweenMenu {
     fn menu(&self) -> &Menu {
         TweenMenu::menu(self)
@@ -340,6 +357,7 @@ enum MouseMenu {
     LevelUp,
     Stats,
     Training,
+    SleepWait,
     Crafting,
     Item(ItemMenuKind),
     Tween,
@@ -366,6 +384,7 @@ pub struct UiLayer {
     stats: Option<Slot<StatsMenu>>,
     level_up: Option<Slot<LevelUpMenu>>,
     training: Option<Slot<TrainingMenu>>,
+    sleep_wait: Option<Slot<SleepWaitMenu>>,
     tween: Option<Slot<TweenMenu>>,
     /// The journal, loaded as it opens (its movie keeps its pages' state).
     journal: Option<Slot<JournalMenu>>,
@@ -409,6 +428,7 @@ impl UiLayer {
             stats: None,
             level_up: None,
             training: None,
+            sleep_wait: None,
             tween: None,
             journal: None,
             pages: None,
@@ -501,6 +521,13 @@ impl UiLayer {
             warned: false,
             reloaded: false,
         });
+        layer.sleep_wait = layer.open(SLEEP_WAIT).map(|(menu, texture, origin)| Slot {
+            item: SleepWaitMenu::new(menu),
+            texture,
+            origin,
+            warned: false,
+            reloaded: false,
+        });
         layer.tween = layer.open(TWEEN).map(|(menu, texture, origin)| Slot {
             item: TweenMenu::new(menu),
             texture,
@@ -509,6 +536,23 @@ impl UiLayer {
             reloaded: false,
         });
         layer
+    }
+
+    /// The sleep and wait menu, when it loaded.
+    pub fn sleep_wait(&mut self) -> Option<&mut SleepWaitMenu> {
+        self.sleep_wait.as_mut().map(|s| &mut s.item)
+    }
+
+    /// Whether the sleep and wait menu is up.
+    pub fn sleep_wait_open(&self) -> bool {
+        self.sleep_wait.as_ref().is_some_and(|s| s.item.is_open())
+    }
+
+    /// What the player did in the sleep and wait menu since the last take.
+    pub fn take_sleep_wait_events(&mut self) -> Vec<SleepWaitEvent> {
+        self.sleep_wait()
+            .map(SleepWaitMenu::take_events)
+            .unwrap_or_default()
     }
 
     /// The training menu, when it loaded.
@@ -830,7 +874,8 @@ impl UiLayer {
     /// do. The set comes from public accounts of the game, menu by menu
     /// (docs/ui.md#pausing cites them): the item menus (the favourites menu
     /// is one here), the book, lockpicking, message box, tween, skills,
-    /// level up, training and journal menus do; the dialogue and crafting menus do
+    /// level up, training, sleep and wait, and journal menus do; the dialogue and
+    /// crafting menus do
     /// not. A menu added here is one more line.
     pub fn pauses_game(&self) -> bool {
         self.message_open()
@@ -840,6 +885,7 @@ impl UiLayer {
             || self.stats_open()
             || self.level_up_open()
             || self.training_open()
+            || self.sleep_wait_open()
             || self.tween_open()
             || self.journal_open()
     }
@@ -901,6 +947,7 @@ impl UiLayer {
             status(STATS, &self.stats),
             status(LEVEL_UP, &self.level_up),
             status(TRAINING, &self.training),
+            status(SLEEP_WAIT, &self.sleep_wait),
             status(TWEEN, &self.tween),
             status(JOURNAL, &self.journal),
         ]
@@ -927,6 +974,7 @@ impl UiLayer {
             || self.stats_open()
             || self.level_up_open()
             || self.training_open()
+            || self.sleep_wait_open()
             || self.journal_open()
     }
 
@@ -941,6 +989,7 @@ impl UiLayer {
             && !self.stats_open()
             && !self.level_up_open()
             && !self.training_open()
+            && !self.sleep_wait_open()
             && !self.tween_open()
             && !self.journal_open()
     }
@@ -1024,6 +1073,10 @@ impl UiLayer {
             }
         } else if self.training_open() {
             if let Some(m) = self.training() {
+                m.key(key, down);
+            }
+        } else if self.sleep_wait_open() {
+            if let Some(m) = self.sleep_wait() {
                 m.key(key, down);
             }
         } else if self.book_open() {
@@ -1125,6 +1178,8 @@ impl UiLayer {
             MouseMenu::Stats
         } else if self.training_open() {
             MouseMenu::Training
+        } else if self.sleep_wait_open() {
+            MouseMenu::SleepWait
         } else if self.crafting_open() {
             MouseMenu::Crafting
         } else if let Some(kind) = self.open_item_menu() {
@@ -1156,6 +1211,11 @@ impl UiLayer {
             MouseMenu::Training => {
                 if let Some(t) = self.training() {
                     t.mouse(m);
+                }
+            }
+            MouseMenu::SleepWait => {
+                if let Some(s) = self.sleep_wait() {
+                    s.mouse(m);
                 }
             }
             MouseMenu::Crafting => {
@@ -1192,6 +1252,7 @@ impl UiLayer {
             MouseMenu::LevelUp => self.level_up().map(LevelUpMenu::menu_mut),
             MouseMenu::Stats => self.stats().map(StatsMenu::menu_mut),
             MouseMenu::Training => self.training().map(TrainingMenu::menu_mut),
+            MouseMenu::SleepWait => self.sleep_wait().map(SleepWaitMenu::menu_mut),
             MouseMenu::Crafting => self.crafting().map(CraftingMenu::menu_mut),
             MouseMenu::Item(kind) => self.item_menu(kind).map(ItemMenu::menu_mut),
             MouseMenu::Tween => self.tween().map(TweenMenu::menu_mut),
@@ -1238,6 +1299,9 @@ impl UiLayer {
         }
         if let Some(t) = self.training() {
             t.menu_mut().resize(width, height);
+        }
+        if let Some(m) = self.sleep_wait() {
+            m.menu_mut().resize(width, height);
         }
         if let Some(t) = self.tween() {
             t.menu_mut().resize(width, height);
@@ -1292,6 +1356,9 @@ impl UiLayer {
         if let Some(t) = self.training() {
             t.update(dt);
         }
+        if let Some(m) = self.sleep_wait() {
+            m.update(dt);
+        }
         if let Some(t) = self.tween() {
             t.update(dt);
         }
@@ -1328,6 +1395,7 @@ impl UiLayer {
         let skills = self.stats_open();
         let leveling = self.level_up_open();
         let training = self.training_open();
+        let sleep_wait = self.sleep_wait_open();
         let tween = self.tween_open();
         if let Some(t) = self.tween() {
             t.render();
@@ -1337,6 +1405,9 @@ impl UiLayer {
         }
         if let Some(t) = self.training() {
             t.render();
+        }
+        if let Some(m) = self.sleep_wait() {
+            m.render();
         }
         if let Some(l) = self.level_up() {
             l.render();
@@ -1370,6 +1441,7 @@ impl UiLayer {
                 skills,
                 leveling,
                 training,
+                sleep_wait,
                 tween,
                 journal,
                 message: open,
@@ -1390,6 +1462,7 @@ impl UiLayer {
                     Drawn::Stats => self.stats.as_ref().and_then(|s| s.texture.as_ref()),
                     Drawn::LevelUp => self.level_up.as_ref().and_then(|s| s.texture.as_ref()),
                     Drawn::Training => self.training.as_ref().and_then(|s| s.texture.as_ref()),
+                    Drawn::SleepWait => self.sleep_wait.as_ref().and_then(|s| s.texture.as_ref()),
                     Drawn::Tween => self.tween.as_ref().and_then(|s| s.texture.as_ref()),
                     Drawn::Journal => self.journal.as_ref().and_then(|s| s.texture.as_ref()),
                     Drawn::Message => self.message.as_ref().and_then(|s| s.texture.as_ref()),
@@ -1569,6 +1642,9 @@ impl UiLayer {
         let mut training = self.training.take();
         self.swap_if_stopped(&mut training, TRAINING);
         self.training = training;
+        let mut sleep_wait = self.sleep_wait.take();
+        self.swap_if_stopped(&mut sleep_wait, SLEEP_WAIT);
+        self.sleep_wait = sleep_wait;
         let mut tween = self.tween.take();
         self.swap_if_stopped(&mut tween, TWEEN);
         self.tween = tween;
@@ -1669,6 +1745,7 @@ enum Drawn {
     Stats,
     LevelUp,
     Training,
+    SleepWait,
     Tween,
     Journal,
     Message,
@@ -1691,6 +1768,8 @@ struct Shown {
     leveling: bool,
     /// The training menu.
     training: bool,
+    /// The sleep and wait menu.
+    sleep_wait: bool,
     /// The tween menu.
     tween: bool,
     journal: bool,
@@ -1736,6 +1815,9 @@ fn composite_order(s: Shown) -> Vec<Drawn> {
     }
     if s.training {
         order.push(Drawn::Training);
+    }
+    if s.sleep_wait {
+        order.push(Drawn::SleepWait);
     }
     if s.leveling {
         order.push(Drawn::LevelUp);
@@ -2046,6 +2128,23 @@ mod tests {
         l.update(Duration::from_millis(1100), &HudState::default());
         assert!(!l.book_open() && l.book_pages().is_none());
         assert_eq!(l.take_book_events(), [crate::BookEvent::Close]);
+    }
+
+    #[test]
+    fn a_sleep_menu_whose_movie_is_stopped_is_cancelled() {
+        // The movie loads, then spins a second later.
+        let mut code = Asm::default();
+        crate::runaway::define(&mut code, "runaway", &crate::runaway::spin());
+        crate::runaway::set_interval(&mut code, "runaway", 1000);
+        let spin = movie(&code);
+        let base = move |p: &str| (p == SLEEP_WAIT).then(|| spin.clone());
+        let a = UiAssets::with_vanilla(base.clone(), base);
+        let mut l = layer(a, true);
+        l.sleep_wait().unwrap().open(false, "");
+        assert!(l.pauses_game());
+        l.update(Duration::from_millis(1100), &HudState::default());
+        assert!(!l.sleep_wait_open() && !l.pauses_game());
+        assert_eq!(l.take_sleep_wait_events(), [SleepWaitEvent::Cancel]);
     }
 
     #[test]

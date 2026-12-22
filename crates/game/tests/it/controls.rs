@@ -173,13 +173,14 @@ fn the_default_keys_are_the_games() {
         (KeyCode::F7, KeyAction::DualAttack { power: false }),
         (KeyCode::F8, KeyAction::DualAttack { power: true }),
         (KeyCode::KeyQ, KeyAction::Favorites),
+        (KeyCode::KeyT, KeyAction::Wait),
         (KeyCode::Digit1, KeyAction::Hotkey(0)),
         (KeyCode::Numpad8, KeyAction::Hotkey(7)),
     ] {
         assert_eq!(press(code), action, "{code:?}");
     }
     // Their menus are not there yet.
-    for code in [KeyCode::KeyM, KeyCode::KeyT] {
+    for code in [KeyCode::KeyM] {
         assert_eq!(press(code), KeyAction::None, "{code:?}");
     }
 }

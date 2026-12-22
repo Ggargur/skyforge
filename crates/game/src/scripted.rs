@@ -66,6 +66,8 @@ pub struct Script {
     pub tween_at: Option<u64>,
     /// `--favorites-at`: Q.
     pub favorites_at: Option<u64>,
+    /// `--wait-at`: T.
+    pub wait_at: Option<u64>,
     /// `--pickpocket`.
     pub pickpocket: Option<GlobalFormId>,
     /// `--lockpick`, `--craft` and `--read`: not before the gifts are
@@ -196,6 +198,10 @@ impl ScriptedInput {
         if due(s.favorites_at) {
             s.favorites_at = None;
             input.actions.push(KeyAction::Favorites);
+        }
+        if due(s.wait_at) {
+            s.wait_at = None;
+            input.actions.push(KeyAction::Wait);
         }
         if let Some((level, xp)) = s.progression
             && session.set_progression(level, xp)

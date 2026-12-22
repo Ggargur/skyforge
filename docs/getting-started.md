@@ -89,7 +89,8 @@ when a menu opens, when the window loses the focus and on exit. Smoke runs
 | F5, F9 | Quicksave, quickload |
 | J | Journal, on its quests page (see [UI](ui.md#journal)) |
 | Esc | Journal, on its system page: save, load, quit. It waits while a door or a load is under way. Without the menus, twice within 3 seconds quits |
-| M, T | Map, wait: read, and do nothing until their menus exist |
+| T | Wait; activating a bed or bedroll sleeps (see [UI](ui.md#sleep-and-wait-menu)) |
+| M | Map: read, and does nothing until its menu exists |
 
 What only the viewer has:
 
@@ -232,6 +233,7 @@ sneaks. See [Perks, stealth and crime](perks-and-crime.md). E on a body takes ba
 | `--fly-actor <FORM ID>` | Have this placed actor (hex) take off and circle over where it stands, once the AI runs it; its race must fly (a dragon). `--cell aaaMarkers --fly-actor 10fe97` is the vanilla test cell's dragon, see [AI](ai.md#flying) |
 | `--fly-fight` | With `--fly-actor`: the actor fights the player instead of circling; its fight flies it (it circles, hovers, dives and lands to fight on foot, by its combat style's flight data), see [AI](ai.md#flying) |
 | `--favorites-at <FRAME>` | Open the favorites menu at a frame, as Q does |
+| `--wait-at <FRAME>` | Open the wait menu at a frame, as T does |
 | `--screenshot-at <N>` | Write frame N to `--screenshot` |
 | `--screenshot <FILE>` | PNG file for `--screenshot-at` |
 

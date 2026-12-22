@@ -45,6 +45,7 @@ mod screen_blood;
 mod scripting;
 mod setup;
 mod sky;
+mod sleeping;
 mod talk;
 mod travelling;
 mod ui;
@@ -559,6 +560,16 @@ pub struct Session<A: AudioOut> {
     magic_request: bool,
     /// Q pressed, and the hotkeys pressed, this frame.
     favorites_request: bool,
+    /// T was pressed: the wait menu opens.
+    wait_request: bool,
+    /// The sleep and wait menu's question or the hours passing
+    /// ([`sleeping`]).
+    rest: Option<sleeping::Rest>,
+    /// A bed or bedroll the player activated (furniture whose marker
+    /// sleeps), until its marker is looked at.
+    bed_activation: Option<GlobalFormId>,
+    /// The start date, read on first use.
+    rest_date: Option<crate::calendar::StartDate>,
     hotkey_requests: Vec<u8>,
     /// The skills and level-up menus.
     progression: crate::progression_menus::ProgressionMenus,
@@ -913,6 +924,10 @@ impl<A: AudioOut> Session<A> {
             inventory_request: false,
             magic_request: false,
             favorites_request: false,
+            wait_request: false,
+            rest: None,
+            bed_activation: None,
+            rest_date: None,
             hotkey_requests: Vec::new(),
             progression: Default::default(),
             constellation: Default::default(),
@@ -1105,6 +1120,7 @@ impl<A: AudioOut> Session<A> {
         self.update_lockpicking(dt, scene);
         self.update_crafting();
         self.update_books(dt, scene, render);
+        self.update_sleep_wait(dt);
         // A menu opened in this frame stops the rest of it; one closed in
         // it lets the world go on from the next.
         let paused = paused || self.world_paused();

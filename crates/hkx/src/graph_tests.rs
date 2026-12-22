@@ -79,6 +79,7 @@ fn on(event: i32, to_state: i32) -> Transition {
         flags: transition_flags::DISABLE_CONDITION,
         condition: None,
         blend: None,
+        self_transition: 0,
     }
 }
 
@@ -148,6 +149,7 @@ fn graph() -> BehaviorGraph {
                 to_nested_state: 0,
                 ..on(SIT_ENTER_EV, 2)
             }],
+            self_transition: 0,
         }),
     );
     root.bindings = vec![];
@@ -195,6 +197,7 @@ fn graph() -> BehaviorGraph {
                 state(2, "SitExit", 11, vec![]),
             ],
             wildcard: vec![],
+            self_transition: 0,
         }),
     );
     let end = |event| ClipTrigger {
@@ -840,6 +843,7 @@ fn triggers_of_a_synchronised_loop_fire_when_it_wraps() {
                 state(1, "Idle", 3, vec![]),
             ],
             wildcard: vec![],
+            self_transition: 0,
         }),
     );
     let p = bare(
@@ -893,6 +897,7 @@ fn a_synchronised_single_play_clip_holds_its_end_and_fires_end_triggers() {
                 state(1, "Idle", 3, vec![]),
             ],
             wildcard: vec![],
+            self_transition: 0,
         }),
     );
     let p = bare(
@@ -950,6 +955,7 @@ fn a_single_play_clip_behind_a_selector_holds_its_end_too() {
                 state(1, "Idle", 5, vec![]),
             ],
             wildcard: vec![],
+            self_transition: 0,
         }),
     );
     let standing = node(
@@ -959,6 +965,7 @@ fn a_single_play_clip_behind_a_selector_holds_its_end_too() {
             start_state: 0,
             states: vec![state(0, "Standing", 3, vec![])],
             wildcard: vec![],
+            self_transition: 0,
         }),
     );
     let selector = node(
@@ -1078,6 +1085,7 @@ fn a_paired_event_names_its_paired_clip_and_triggers() {
             state(1, "Kill", 2, Vec::new()),
         ],
         wildcard: vec![on(0, 1)],
+        self_transition: 0,
     };
     machine.wildcard[0].flags |= transition_flags::IS_GLOBAL_WILDCARD;
     let g = BehaviorGraph {
@@ -1270,6 +1278,7 @@ fn a_trigger_at_the_start_of_the_first_clip_fires_on_the_first_update() {
                 state(1, "Idle", 2, vec![]),
             ],
             wildcard: vec![],
+            self_transition: 0,
         }),
     );
     let idle = clip(
@@ -1390,6 +1399,7 @@ fn a_machine_and_a_blend_reached_by_several_layers_advance_once() {
                         state(2, "C", 4, vec![]),
                     ],
                     wildcard: Vec::new(),
+                    self_transition: 0,
                 }),
             ),
             looping("A", "Animations\\male\\Idle.hkx"),
@@ -1812,6 +1822,7 @@ fn an_is_active_modifier_sets_its_flag_while_its_state_plays() {
                 state(1, "B", 2, vec![on(1, 0)]),
             ],
             wildcard: vec![],
+            self_transition: 0,
         }),
     );
     let mut p = bare(
@@ -1879,6 +1890,7 @@ fn a_modifier_stops_with_its_generator_and_its_state_starts_over() {
                 state(1, "B", 2, vec![on(1, 0)]),
             ],
             wildcard: vec![],
+            self_transition: 0,
         }),
     );
     let idle = clip(
@@ -2166,4 +2178,175 @@ fn a_clip_joining_a_synchronised_cycle_raises_nothing_it_missed() {
     assert!(!a.raised().contains(&own), "{:?}", a.raised());
     // It comes in the next lap.
     assert_eq!(times_raised(&mut a, &p, "own", 1.0), 1);
+}
+
+/// Idle and an attack machine (a swing, then its outro). The attack fades
+/// out into idle over a second.
+fn attack_and_outro(machine: u8, effect: u8) -> Project {
+    let (attack, next, stop) = (0, 1, 2);
+    let outer = node(
+        "hkbStateMachine",
+        "Root",
+        NodeKind::StateMachine(StateMachine {
+            start_state: 0,
+            states: vec![
+                state(
+                    0,
+                    "Idle",
+                    2,
+                    vec![Transition {
+                        self_transition: effect,
+                        ..on(attack, 1)
+                    }],
+                ),
+                state(
+                    1,
+                    "Attack",
+                    1,
+                    vec![Transition {
+                        blend: Some(1.0),
+                        ..on(stop, 0)
+                    }],
+                ),
+            ],
+            wildcard: Vec::new(),
+            self_transition: 0,
+        }),
+    );
+    let inner = node(
+        "hkbStateMachine",
+        "AttackBehavior",
+        NodeKind::StateMachine(StateMachine {
+            start_state: 0,
+            states: vec![
+                state(0, "Swing", 2, vec![on(next, 1)]),
+                state(1, "Outro", 2, Vec::new()),
+            ],
+            wildcard: Vec::new(),
+            self_transition: machine,
+        }),
+    );
+    let g = BehaviorGraph {
+        name: "Root".into(),
+        root: Some(0),
+        variables: Vec::new(),
+        events: ["attack", "next", "stop"].map(String::from).to_vec(),
+        nodes: vec![
+            outer,
+            inner,
+            clip(
+                "Idle",
+                "Animations\\Idle.hkx",
+                ClipMode::Looping,
+                Vec::new(),
+            ),
+        ],
+    };
+    Project::new(character("male"), vec![("Behaviors\\Root.hkx".into(), g)])
+}
+
+/// The states after an attack into its outro, a stop, and another attack
+/// while the machine still fades out.
+fn attack_again(machine: u8, effect: u8) -> Vec<String> {
+    let p = attack_and_outro(machine, effect);
+    let mut a = Instance::new(&p);
+    a.update(&p, 0.1);
+    for event in ["attack", "next", "stop"] {
+        a.send_named(&p, event);
+        a.update(&p, 0.1);
+    }
+    a.send_named(&p, "attack");
+    a.update(&p, 0.1);
+    a.update(&p, 0.1);
+    a.active_states(&p)
+}
+
+/// A machine entered again while it fades out goes by the self transition
+/// modes of the transition's effect and then of the machine: the vanilla
+/// attack machines (force to the start state) swing again, others keep
+/// what they were playing.
+#[test]
+fn a_machine_entered_while_fading_out_starts_over_when_told_to() {
+    assert_eq!(attack_again(2, 0), ["Attack", "Swing"]);
+    assert_eq!(attack_again(0, 0), ["Attack", "Outro"]);
+    // No transition leads from the outro back to the swing.
+    assert_eq!(attack_again(1, 0), ["Attack", "Outro"]);
+    // The effect's own mode comes first.
+    assert_eq!(attack_again(0, 2), ["Attack", "Swing"]);
+    assert_eq!(attack_again(2, 1), ["Attack", "Outro"]);
+}
+
+/// A transition naming the state of a machine that is still fading out
+/// takes it there, and the clip played once in it starts over.
+#[test]
+fn a_machine_entered_while_fading_out_takes_the_nested_state_and_replays_its_clip() {
+    let p = attack_and_outro(0, 0);
+    let mut g = p.graphs[0].clone();
+    if let NodeKind::StateMachine(sm) = &mut g.nodes[0].kind {
+        let t = &mut sm.states[0].transitions[0];
+        t.flags |= transition_flags::TO_NESTED_STATE_ID_IS_VALID;
+        t.to_nested_state = 0;
+    }
+    if let NodeKind::Clip(c) = &mut g.nodes[2].kind {
+        c.mode = ClipMode::SinglePlay;
+    }
+    let mut p = Project::new(character("male"), vec![("Behaviors\\Root.hkx".into(), g)]);
+    p.set_length(0, 10.0);
+    let mut a = Instance::new(&p);
+    a.update(&p, 0.1);
+    for event in ["attack", "next", "stop"] {
+        a.send_named(&p, event);
+        a.update(&p, 0.1);
+    }
+    a.send_named(&p, "attack");
+    a.update(&p, 0.1);
+    assert_eq!(a.active_states(&p), ["Attack", "Swing"]);
+    let newest = a.clips().iter().map(|c| c.time).fold(f32::MAX, f32::min);
+    assert!(newest <= 0.1 + 1e-4, "{:?}", a.clips());
+}
+
+/// An event both levels take, the outer one back into the state it is
+/// already in (an idle's enter clip ending): the nested machine takes its
+/// own transition instead of starting over.
+#[test]
+fn a_transition_to_the_current_state_leaves_the_nested_machine_to_its_own() {
+    let p = attack_and_outro(2, 0);
+    let mut g = p.graphs[0].clone();
+    if let NodeKind::StateMachine(sm) = &mut g.nodes[0].kind {
+        sm.wildcard = vec![Transition {
+            flags: transition_flags::ALLOW_SELF_TRANSITION_BY_TRANSITION_FROM_ANY_STATE
+                | transition_flags::TO_NESTED_STATE_ID_IS_VALID,
+            to_nested_state: 0,
+            ..on(1, 1)
+        }];
+    }
+    let p = Project::new(character("male"), vec![("Behaviors\\Root.hkx".into(), g)]);
+    let mut a = Instance::new(&p);
+    a.update(&p, 0.1);
+    for event in ["attack", "next"] {
+        a.send_named(&p, event);
+        a.update(&p, 0.1);
+    }
+    a.update(&p, 0.1);
+    assert_eq!(a.active_states(&p), ["Attack", "Outro"]);
+}
+
+/// What the current states would take is told apart from what only a
+/// state fading out would.
+#[test]
+fn would_take_asks_the_current_states_only() {
+    let p = attack_and_outro(0, 0);
+    let mut a = Instance::new(&p);
+    a.update(&p, 0.1);
+    assert!(a.would_take(&p, "attack"));
+    assert!(!a.would_take(&p, "next"));
+    assert!(!a.would_take(&p, "noSuchEvent"));
+    a.send_named(&p, "attack");
+    a.update(&p, 0.1);
+    assert!(a.would_take(&p, "next"));
+    a.send_named(&p, "stop");
+    a.update(&p, 0.1);
+    assert!(a.would_take(&p, "attack"));
+    // The swing fades out: its events are no longer asked for.
+    assert!(!a.would_take(&p, "next"));
 }

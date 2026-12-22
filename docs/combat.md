@@ -192,16 +192,15 @@ An NPC's swing follows the player's rules (#305):
 
 - An attack or bash its graph has the event for and does not take is no swing:
   no hit, and its stamina is given back. After two such in a row the next ones
-  run on time-outs until the graph takes one again (ours: some creature graphs
-  stay in a state that hears no attack after a stagger, and the humans' after
-  a swing into a power attack's outro).
+  run on time-outs until the graph takes one again.
 - One no graph plays (a creature whose graph has none of its race's attacks,
   or one refused as above) is timed out: it hits after 1.5 s and ends after
   3.0 s at the weapon's speed. Without a graph: 0.4 s and 1.0 s.
   TODO(unverified): all these times.
 - The graph picks the stance a stagger or a shout ends in by `bAttached` (the
   weapon in the hand) and `currentDefaultState` (10 weapon, 11 magic; NPCs
-  are only ever told 10, their hand types not covering spells and torches). The
+  are only ever told 10, their hand types not covering spells and torches,
+  #329). The
   equip clears `bAttached` and the engine sets it, so a drawn actor's graph is
   told both until it puts the weapon away. Without it the graph went back to
   the unarmed standing state, which takes no `attackStart`. TODO(unverified):
@@ -211,7 +210,33 @@ An NPC's swing follows the player's rules (#305):
 - A shout broken off (its foe gone) ends with `shoutStop`: a graph left
   inhaling takes no attack.
 
-Creatures' swings that still play no clip are in #315.
+A creature picks its attack among those of its race that its graph takes
+from the state it is in: a race lists the attacks of every weapon (a draugr's
+greatsword swings among them), and the graph hears only its own.
+
+#### After a stagger
+
+The human graphs go back to the readied weapon by themselves. The draugr,
+skeleton, falmer, Dwarven sphere and centurion, troll and spriggan graphs
+end a stagger in their unarmed state, which takes no attack, and offer a
+way back by event (#315):
+
+- The draugr, skeleton and falmer stagger states take `weapForceEquip` into
+  the equip state, inside an initiate window that the data gives as the
+  stagger clip's `initWinBegin` to `staggerStop`. It is sent on
+  `initWinBegin`.
+- The sphere and centurion take `weapForceEquip`, and the troll and spriggan
+  `weapEquip`, from the unarmed state itself. It is sent once the graph has
+  raised `staggerStop`, only if the state takes no attack.
+
+An attack here is any of the race's, or, with a bow or crossbow in hand, the
+start of a shot (`bowAttackStart`, `crossbowAttackStart`): an archer's graph
+takes none of the race's attacks then.
+
+The fighter stays staggered until its graph ends the stagger (at most 4 s),
+then waits for the weapon to be out before it swings (at most 6 s; a
+two-handed draw takes about 4 s). TODO(unverified): when the original engine
+sends these events, and both limits.
 
 ### The player's swing
 

@@ -114,9 +114,17 @@ earlier pose plays the rest clip.
   event on the next frame and plays the enter clip.
 - Combat sends the equip and attack events. Creatures go into their combat
   stance (`combatStanceStart`) instead of drawing a weapon, and attack with
-  one of their race's attacks (`ATKE`) that their graph has, picked by the
-  attack chances. Stagger is `staggerStart` for everyone. See
+  one of their race's attacks (`ATKE`) that their graph takes where it
+  stands, picked by the attack chances. Stagger is `staggerStart` for everyone. See
   [Combat](combat.md).
+- A state entered again while it still plays (fading out) starts over as
+  the graph says: a transition naming a nested state goes there; else the
+  transition effect's and the machine's `selfTransitionMode` decide (the
+  vanilla attack machines force their start state); and what plays once
+  (a single-play clip, a synchronised blend of them) plays again unless the
+  effect says to continue. The mode names and values are
+  HKX2Library's enums. TODO(unverified): what each mode does is read from
+  its name; how Havok treats a clip that already ended is inferred.
 - The graph's own modifiers run: the expression evaluators (`turnSpeedMult =
   fabs(TurnDelta/90)` paces the turn clips, a creature's `iState = ...`
   picks its state), the damped variables (`TurnDeltaDamped`,

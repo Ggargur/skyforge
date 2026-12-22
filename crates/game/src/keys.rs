@@ -63,6 +63,8 @@ pub enum KeyAction {
     Magic,
     /// Open the favourites menu ("Favorites").
     Favorites,
+    /// Open the sleep and wait menu to wait ("Wait").
+    Wait,
     /// A hotkey ("Hotkey1" to "Hotkey8"), from 0.
     Hotkey(u8),
     /// Open the skills menu directly ("Quick Stats").
@@ -91,8 +93,8 @@ pub enum KeyAction {
     },
 }
 
-/// The gameplay events this build acts on. The rest (map, wait) are read
-/// and do nothing until their menus exist.
+/// The gameplay events this build acts on. The rest (map) are read and do
+/// nothing until their menus exist.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Event {
     Forward,
@@ -124,6 +126,7 @@ pub enum Event {
     QuickMagic,
     QuickStats,
     Favorites,
+    Wait,
     /// From 0.
     Hotkey(u8),
     /// Of the viewer's function keys.
@@ -160,6 +163,7 @@ impl Event {
             "Quick Magic" => Event::QuickMagic,
             "Quick Stats" => Event::QuickStats,
             "Favorites" => Event::Favorites,
+            "Wait" => Event::Wait,
             "Hotkey1" => Event::Hotkey(0),
             "Hotkey2" => Event::Hotkey(1),
             "Hotkey3" => Event::Hotkey(2),
@@ -388,6 +392,7 @@ fn apply(
         Event::QuickMagic => act(KeyAction::Magic),
         Event::QuickStats => act(KeyAction::Skills),
         Event::Favorites => act(KeyAction::Favorites),
+        Event::Wait => act(KeyAction::Wait),
         Event::Hotkey(n) => act(KeyAction::Hotkey(n)),
         // The wheel is the host's ([`Session`](crate::session::Session)).
         Event::Zoom { .. } => KeyAction::None,
