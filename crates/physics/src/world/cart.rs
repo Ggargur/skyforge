@@ -13,7 +13,9 @@
 
 use glam::{Affine3A, Quat, Vec2, Vec3};
 use rapier3d::parry::query::contact;
-use rapier3d::prelude::{QueryFilter, QueryFilterFlags, Ray, RigidBodyType, SharedShape, Vector};
+use rapier3d::prelude::{
+    Collider, ColliderHandle, QueryFilter, Ray, RigidBodyType, SharedShape, Vector,
+};
 use sky_nif::Nif;
 
 use super::{CollisionWorld, Promoted, draw_id, instance_of, is_solid_world};
@@ -305,13 +307,13 @@ impl CollisionWorld {
         true
     }
 
-    /// The ground under `from`, carts and whatever else moves left out.
+    /// The ground under `from`, carts and whatever else moves or could
+    /// (a placed body, which is fixed until it is touched) left out.
     pub fn still_ground_below(&self, from: Vec3, max: f32) -> Option<f32> {
         let ray = Ray::new(havok_point(from), Vector::new(0.0, 0.0, -1.0));
-        let still = QueryFilterFlags::EXCLUDE_DYNAMIC | QueryFilterFlags::EXCLUDE_KINEMATIC;
-        let filter = QueryFilter::from(still)
-            .exclude_sensors()
-            .predicate(&is_solid_world);
+        // The landscape and the fixed props are colliders of no body.
+        let still = |h: ColliderHandle, c: &Collider| c.parent().is_none() && is_solid_world(h, c);
+        let filter = QueryFilter::default().exclude_sensors().predicate(&still);
         let queries = self.physics.query_pipeline_with_filter(filter);
         let (_, toi) = queries.cast_ray(&ray, to_havok(max), true)?;
         Some(from.z - to_game(toi))

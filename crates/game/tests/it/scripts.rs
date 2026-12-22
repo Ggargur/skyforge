@@ -584,6 +584,39 @@ fn cell_events_are_spread_over_frames_but_the_cell_shows_at_once() {
     assert_eq!(host.jobs_pending(), 0);
 }
 
+/// The cell's work goes through its references by their place in its
+/// list: one carried off in the middle of it would shift the others.
+#[test]
+fn a_reference_carried_to_another_cell_leaves_the_others_their_load() {
+    let cfg = HostConfig {
+        attach_budget: Duration::ZERO,
+        ..HostConfig::default()
+    };
+    let mut host = ScriptHost::new(cfg);
+    host.set_runtime(runtime(GameLog::new(None).expect("log")));
+    let mut scene = scene();
+    let (from, to) = (CellKey::Grid((0, 0)), CellKey::Grid((1, 0)));
+    host.cell_loaded(to, Vec::new());
+    host.cell_loaded(from, cell());
+    let mut carried = false;
+    for _ in 0..60 {
+        host.frame(&mut scene, &input());
+        carried |= host.carry(gid(LEVER), to);
+    }
+    assert!(carried);
+    let rt = host.runtime().expect("runtime");
+    for r in cell() {
+        assert!(rt.is_reference_loaded(r.id), "{:?}", r.id);
+    }
+    // It stays when the cell it came from goes, and goes with its own.
+    host.cell_unloaded(from);
+    settle(&mut host, &mut scene);
+    assert_eq!(shown(&scene), ["lever"]);
+    host.cell_unloaded(to);
+    settle(&mut host, &mut scene);
+    assert!(scene.instances.is_empty());
+}
+
 #[test]
 fn unloading_a_cell_whose_work_is_still_queued_drops_that_work() {
     let cfg = HostConfig {

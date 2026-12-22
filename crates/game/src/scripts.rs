@@ -1212,8 +1212,13 @@ impl ScriptHost {
         let Some(e) = self.table.entries.get_mut(&id) else {
             return false;
         };
-        // Its events are still on their way: not yet.
-        if e.cell == cell || !e.processed {
+        // Its events are still on their way: not yet. Nor while either
+        // cell loads: that work goes by the place in the cell's list.
+        let loads = |j: &Job| {
+            matches!(j, Job::Load { cell: c, .. } | Job::Loaded { cell: c, .. }
+                if *c == cell || *c == e.cell)
+        };
+        if e.cell == cell || !e.processed || self.jobs.iter().any(loads) {
             return false;
         }
         let old = std::mem::replace(&mut e.cell, cell);

@@ -3689,6 +3689,20 @@ mod tests {
     }
 
     #[test]
+    fn a_placed_body_nothing_has_moved_yet_is_not_the_still_ground() {
+        let mut w = world();
+        floor(&mut w);
+        w.add_reference(2, "meshes/clutter.nif", at(0.0, 0.0, 0.0));
+        assert!(w.settle(Duration::from_secs(5)));
+        w.step();
+        let from = Vec3::new(0.0, 0.0, 500.0);
+        let z = w.fixed_ground_below(from, 1000.0);
+        assert!(z.is_some_and(|z| z > 1.0), "it is there: {z:?}");
+        let z = w.still_ground_below(from, 1000.0);
+        assert!(z.is_some_and(|z| z.abs() < 1.0), "{z:?}");
+    }
+
+    #[test]
     fn a_character_only_box_holds_characters_but_not_clutter() {
         let mut w = world();
         floor(&mut w);
