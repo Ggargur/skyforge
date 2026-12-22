@@ -30,6 +30,11 @@
 //!   `MRh_SpellRelease_Event` (the left hand's `bWantCastLeft`,
 //!   `BeginCastLeft`, `MLh_SpellRelease_Event`).
 //!
+//! `moveStart` is told when the movement starts, and again whenever a
+//! state the graph is in would take it while the player moves (not during
+//! a block): the states of an attack, a draw, a cast or a block end in
+//! standing ones, which would leave the player gliding in its idle.
+//!
 //! `i1stPerson` is 0 in the third-person graph. The first person view
 //! model plays the first person project (`_1stperson/firstperson.hkx`)
 //! through a second graph ([`PlayerGraph::first_person`], with
@@ -456,6 +461,11 @@ impl PlayerGraph {
             && let Some(c) = held(&self.stance, &now, blocking)
         {
             self.apply(c);
+        }
+        // Back in a standing state while it moves: an attack's, a draw's,
+        // a cast's and others end there.
+        if f.pose.is_none() && !blocking && !now.airborne && self.animator.would_take("moveStart") {
+            self.animator.resume_moving();
         }
         self.stance = now;
         if landed {

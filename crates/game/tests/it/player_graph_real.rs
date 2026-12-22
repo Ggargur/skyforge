@@ -771,9 +771,9 @@ fn heaviest(g: &mut PlayerGraph, f: &mut PlayerFrame, speed: f32, seconds: f32, 
     most
 }
 
-/// What the player does while it sneaks or sprints shows, though the graph
-/// is told the stance all the while, and the stance is back afterwards: in
-/// both views.
+/// What the player does while it sneaks, sprints, walks or runs shows,
+/// though the graph is told the stance and the movement all the while, and
+/// the stance is back afterwards: in both views.
 #[test]
 #[ignore = "needs SKYRIM_DATA"]
 fn acts_show_while_sneaking_and_sprinting_in_both_views() {
@@ -823,7 +823,13 @@ fn acts_show_while_sneaking_and_sprinting_in_both_views() {
     let mut wrong = Vec::new();
     for (view, project) in [("first", &first), ("third", &third)] {
         for &((right, left), before, act, clip, end) in &cases {
-            for (stance, speed) in [("sneak", 0.0f32), ("sneak", 80.0), ("sprint", 500.0)] {
+            for (stance, speed) in [
+                ("sneak", 0.0f32),
+                ("sneak", 80.0),
+                ("sprint", 500.0),
+                ("walk", 80.0),
+                ("run", 370.0),
+            ] {
                 // The graph takes no `attackPowerStart_Sprint`, told the
                 // stance again or not (issue #324).
                 let power = matches!(act, Some(PlayerAct::Attack { power: true, .. }));
@@ -944,4 +950,131 @@ fn a_sneaking_npc_s_graph_crouches() {
     g.set_sneaking(false);
     let up = go(&mut g, 80.0);
     assert!(!any(&up, "sneak"), "{up:?}");
+}
+
+/// How much of the clips playing walk, run or sprint.
+fn gait(g: &PlayerGraph) -> f32 {
+    g.clips()
+        .iter()
+        .zip(playing(g))
+        .filter(|(_, n)| ["walk", "run", "sprint"].iter().any(|w| n.contains(w)))
+        .map(|(c, _)| c.weight)
+        .sum()
+}
+
+/// A player that keeps moving walks on after what it did: the graph's
+/// cast, block and draw states end in standing ones, which hear nothing of
+/// a movement that started before them (issue #344).
+#[test]
+#[ignore = "needs SKYRIM_DATA"]
+fn the_player_walks_on_after_what_it_did_on_the_move() {
+    let Some((third, v)) = male() else { return };
+    let first = vfs_projects(v)(sky_world::actors::FIRST_PERSON_BEHAVIOR).expect("first person");
+    let cast = |right, on| PlayerAct::Cast { right, on };
+    let hit = |power| PlayerAct::Attack {
+        swing: Swing::Right,
+        power,
+    };
+    let block = PlayerAct::Block;
+    let bow = PlayerAct::BowDraw { crossbow: false };
+    // The hands (none: they are drawn or put away on the move), what the
+    // player does, and what ends it.
+    let cases: [((u8, u8), Option<PlayerAct>, Option<PlayerAct>); 11] = [
+        ((9, 9), Some(cast(true, true)), Some(cast(true, false))),
+        ((9, 9), Some(cast(false, true)), Some(cast(false, false))),
+        ((0, 0), Some(hit(false)), None),
+        ((0, 0), Some(hit(true)), None),
+        ((1, 0), Some(hit(true)), None),
+        ((1, 0), Some(block(true)), Some(block(false))),
+        ((1, 11), Some(block(true)), Some(block(false))),
+        ((7, 7), Some(bow), Some(PlayerAct::BowRelease)),
+        ((7, 7), Some(bow), Some(PlayerAct::BowCancel)),
+        ((1, 0), None, None),
+        ((1, 11), None, None),
+    ];
+    let mut wrong = Vec::new();
+    for (view, project) in [("first", &first), ("third", &third)] {
+        for ((right, left), act, end) in cases {
+            for (stance, speed) in [
+                ("walk", 80.0),
+                ("run", 370.0),
+                ("sneak", 80.0),
+                ("sprint", 500.0),
+            ] {
+                let mut g = match view {
+                    "first" => PlayerGraph::first_person(Arc::clone(project)),
+                    _ => PlayerGraph::new(Arc::clone(project)),
+                };
+                let hands = Some(Hands { right, left });
+                let mut f = PlayerFrame {
+                    grounded: true,
+                    drawn: hands,
+                    ..PlayerFrame::default()
+                };
+                go(&mut g, &mut f, 0.0, 2.0);
+                f.sneaking = stance == "sneak";
+                go(&mut g, &mut f, speed, 1.0);
+                f.sprinting = stance == "sprint";
+                go(&mut g, &mut f, speed, 1.0);
+                match act {
+                    Some(a) => g.act(a),
+                    None => f.drawn = None,
+                }
+                go(&mut g, &mut f, speed, 1.0);
+                match end {
+                    Some(e) => g.act(e),
+                    None => f.drawn = hands,
+                }
+                let raised = go(&mut g, &mut f, speed, 3.0);
+                // The feet step on: the walk is not started over each frame.
+                let steps = raised.iter().filter(|e| e.starts_with("Foot")).count();
+                let weight = gait(&g);
+                if weight < 0.4 || steps < 2 || (stance == "sneak" && !any(&playing(&g), "sneak")) {
+                    wrong.push(format!(
+                        "{view} person {stance} {right}/{left} {act:?}: {:?}",
+                        playing(&g)
+                    ));
+                }
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "{} of them: {wrong:#?}", wrong.len());
+}
+
+/// Telling the movement again does not cut an attack made on the move: it
+/// still raises its hit and its end.
+#[test]
+#[ignore = "needs SKYRIM_DATA"]
+fn an_attack_on_the_move_still_hits_and_ends() {
+    let Some((third, v)) = male() else { return };
+    let first = vfs_projects(v)(sky_world::actors::FIRST_PERSON_BEHAVIOR).expect("first person");
+    let mut wrong = Vec::new();
+    for (view, project) in [("first", &first), ("third", &third)] {
+        for (right, power) in [(0, false), (0, true), (1, false), (1, true), (5, false)] {
+            for speed in [80.0, 370.0] {
+                let mut g = match view {
+                    "first" => PlayerGraph::first_person(Arc::clone(project)),
+                    _ => PlayerGraph::new(Arc::clone(project)),
+                };
+                let mut f = PlayerFrame {
+                    grounded: true,
+                    drawn: Some(Hands { right, left: 0 }),
+                    ..PlayerFrame::default()
+                };
+                go(&mut g, &mut f, 0.0, 2.0);
+                go(&mut g, &mut f, speed, 2.0);
+                g.act(PlayerAct::Attack {
+                    swing: Swing::Right,
+                    power,
+                });
+                let raised = go(&mut g, &mut f, speed, 3.0);
+                for e in ["HitFrame", "attackStop"] {
+                    if !raised.iter().any(|r| r.eq_ignore_ascii_case(e)) {
+                        wrong.push(format!("{view} {right} {power} {speed}: no {e}: {raised:?}"));
+                    }
+                }
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "{wrong:#?}");
 }

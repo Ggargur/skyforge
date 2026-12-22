@@ -1209,6 +1209,26 @@ fn a_player_walks_on_after_landing() {
     }
 }
 
+/// A graph that goes back to standing under a player that keeps moving
+/// (as after an attack or a cast) is told the movement again.
+#[test]
+fn a_player_on_the_move_walks_on_when_its_graph_goes_back_to_standing() {
+    let mut g = PlayerGraph::new(project());
+    let mut f = PlayerFrame {
+        grounded: true,
+        ..PlayerFrame::default()
+    };
+    play(&mut g, &mut f, 80.0, 1.0);
+    assert!(g.send_event("moveStop"));
+    play(&mut g, &mut f, 80.0, DT);
+    assert_eq!(top(g.animator()), IDLE, "{:?}", g.states());
+    play(&mut g, &mut f, 80.0, 1.0);
+    assert_eq!(top(g.animator()), WALK, "{:?}", g.states());
+    // Standing still it is left alone.
+    play(&mut g, &mut f, 0.0, 1.0);
+    assert_eq!(top(g.animator()), IDLE, "{:?}", g.states());
+}
+
 /// A jump that never left the ground (a low ceiling) still ends.
 #[test]
 fn a_jump_that_never_left_the_ground_ends() {
