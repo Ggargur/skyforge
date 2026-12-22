@@ -62,6 +62,7 @@ mod scripted;
 mod scripts;
 mod scripts_real;
 mod session;
+mod shake_real;
 mod spell_art_real;
 mod stealth;
 mod test_layout;

@@ -90,7 +90,12 @@ fn walk(rig: &mut Rig, legs: &[Leg], mut before: impl FnMut(&mut Rig, Vec3) -> b
                 jump: jump && i == 0,
                 ..MoveInput::default()
             };
+            let waiting = Instant::now();
             loop {
+                assert!(
+                    waiting.elapsed() < Duration::from_secs(20),
+                    "held at {before_feet}: collision never became resident"
+                );
                 let ready = before(rig, before_feet);
                 let held = rig.stalls();
                 rig.frame(&input, STEP, ready);

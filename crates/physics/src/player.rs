@@ -149,29 +149,34 @@ pub struct MoveInput {
 }
 
 /// A move that got less than this share of its wish along the wish is
-/// blocked.
+/// blocked: it may be one half of a shake.
 const BLOCKED: f32 = 0.25;
 
-/// Cosine above which two wall normals are one face.
-const SAME_FACE: f32 = 0.996;
+/// A blocked player that, going on as it is for this many steps, never gets
+/// further than [`SHAKE_RADIUS`] from where it is, shakes in place.
+const SHAKE_STEPS: usize = 120;
 
-/// The vector closest to `wish` that goes into none of the faces whose
-/// horizontal normals (pointing out of the face) are `normals`: `wish`
-/// itself, its slide along one face, or nothing (a corner).
-fn clip_to_faces(wish: Vec2, normals: &[Vec2]) -> Vec2 {
-    let clear = |v: Vec2| normals.iter().all(|n| v.dot(*n) >= -1e-3 * wish.length());
-    if clear(wish) {
-        return wish;
+/// See [`SHAKE_STEPS`] (game units).
+const SHAKE_RADIUS: f32 = 5.0;
+
+/// A blocked move found to be part of a shake: where it was tried from,
+/// what was asked and what the controller answered (Havok units). While all
+/// three stay (nearly) the same, so does the finding, and the steps ahead
+/// are not tried again.
+#[derive(Debug, Clone, Copy, PartialEq)]
+struct Shake {
+    feet: Vec3,
+    asked: Vector,
+    moved: Vector,
+}
+
+impl Shake {
+    fn still_holds(&self, now: &Shake) -> bool {
+        let near = 0.05 * now.asked.length();
+        self.feet == now.feet
+            && (self.asked - now.asked).length() <= near
+            && (self.moved - now.moved).length() <= near
     }
-    normals
-        .iter()
-        .map(|&n| wish - n * wish.dot(n))
-        .filter(|&v| clear(v))
-        .min_by(|a, b| {
-            a.distance_squared(wish)
-                .total_cmp(&b.distance_squared(wish))
-        })
-        .unwrap_or(Vec2::ZERO)
 }
 
 /// The player character. See the module docs.
@@ -193,6 +198,10 @@ pub struct Player {
     knock: Vec2,
     /// Multiplies the movement speeds ([`Player::set_speed_scale`]).
     speed_scale: f32,
+    /// Whether a shaking move is held ([`Player::set_shake_hold`]).
+    hold_shakes: bool,
+    /// The shake it stands still in.
+    shake: Option<Shake>,
 }
 
 /// How fast a pushed character's slide slows on the ground (game units
@@ -234,6 +243,8 @@ impl Player {
             squeeze: false,
             knock: Vec2::ZERO,
             speed_scale: 1.0,
+            hold_shakes: true,
+            shake: None,
         }
     }
 
@@ -269,6 +280,14 @@ impl Player {
     /// aside instead.
     pub fn set_squeeze(&mut self, squeeze: bool) {
         self.squeeze = squeeze;
+    }
+
+    /// Whether a blocked character that would only shake in place stands
+    /// still instead (the default). Off, it moves as the controller says:
+    /// what tests compare against.
+    pub fn set_shake_hold(&mut self, on: bool) {
+        self.hold_shakes = on;
+        self.shake = None;
     }
 
     pub fn config(&self) -> &PlayerConfig {
@@ -332,7 +351,11 @@ impl Player {
     }
 
     fn centre(&self) -> Pose {
-        let c = havok_point(self.feet) + Vector::new(0.0, 0.0, to_havok(self.cfg.height) * 0.5);
+        self.centre_at(self.feet)
+    }
+
+    fn centre_at(&self, feet: Vec3) -> Pose {
+        let c = havok_point(feet) + Vector::new(0.0, 0.0, to_havok(self.cfg.height) * 0.5);
         Pose::from_translation(c)
     }
 
@@ -355,32 +378,52 @@ impl Player {
         (facing * f * speeds.along(f) + right * r * speeds.across(r)) * self.speed_scale
     }
 
-    /// For a move that got (almost) nowhere along `wish` (the horizontal
-    /// move asked for, Havok units) after meeting several walls: the part
-    /// of `wish` that goes into none of them. `None` when the move stands.
-    fn unwedged(
-        &self,
-        wish: Vec2,
-        moved: Vector,
-        touched: &[(ColliderHandle, Vector, Vector)],
-    ) -> Option<Vec2> {
+    /// Whether the controller, asked for `asked` from here and answering
+    /// `moved`, only shakes the character about: it is blocked, and going
+    /// on for [`SHAKE_STEPS`] never takes it [`SHAKE_RADIUS`] away. The
+    /// controller slides along one face at a time, so between two faces it
+    /// can go from one into the other and back, step after step. Trying
+    /// the steps ahead leaves every move that leads somewhere (a step
+    /// climbed, a slow way round) as it is.
+    fn shakes(&self, world: &CollisionWorld, asked: Vector, moved: Vector, dt: f32) -> bool {
+        let wish = Vec2::new(asked.x, asked.y);
         let length = wish.length();
-        if length <= 0.0 || Vec2::new(moved.x, moved.y).dot(wish / length) >= BLOCKED * length {
-            return None;
+        let across = Vec2::new(moved.x, moved.y);
+        // Going its way, or standing already.
+        if length <= 0.0
+            || across.dot(wish / length) >= BLOCKED * length
+            || across.length() <= to_havok(0.05)
+        {
+            return false;
         }
-        // The horizontal normals of what is too steep to walk on.
-        let steep = self.cfg.max_slope.cos();
-        let walls: Vec<Vec2> = touched
-            .iter()
-            .filter(|(_, n, _)| n.z < steep)
-            .filter_map(|(_, n, _)| Vec2::new(n.x, n.y).try_normalize())
-            .collect();
-        // One face alone is slid along as it is.
-        let first = *walls.first()?;
-        if walls.iter().all(|n| n.dot(first) > SAME_FACE) {
-            return None;
+        let queries = if self.squeeze {
+            world.squeeze_queries()
+        } else {
+            world.character_queries(self.capsule_key)
+        };
+        // The steps to come, each as `step` would take it: falling too,
+        // where a face leaves the ground.
+        let mut feet = self.feet;
+        let (mut translation, mut grounded) = (moved, true);
+        let mut vz = 0.0f32;
+        for _ in 0..SHAKE_STEPS {
+            feet = game_point(havok_point(feet) + translation);
+            if feet.distance(self.feet) > SHAKE_RADIUS {
+                return false;
+            }
+            if grounded && vz < 0.0 {
+                vz = 0.0;
+            }
+            let vz0 = vz;
+            vz -= GRAVITY * dt;
+            let desired = Vector::new(asked.x, asked.y, 0.5 * (vz0 + vz) * dt);
+            let pos = self.centre_at(feet);
+            let mv = self
+                .kcc
+                .move_shape(dt, &queries, &*self.shape, &pos, desired, |_| {});
+            (translation, grounded) = (mv.translation, mv.grounded);
         }
-        Some(clip_to_faces(wish, &walls))
+        true
     }
 
     /// Where the player's capsule is, for trigger volumes (game units).
@@ -418,6 +461,7 @@ impl Player {
         self.prev_feet = self.feet;
         let m = &self.cfg.movement;
         let w = self.wish_velocity(input) + self.knock;
+        let pushed = self.knock != Vec2::ZERO;
         if self.grounded && self.knock != Vec2::ZERO {
             let speed = self.knock.length();
             let slower = (speed - KNOCK_FRICTION * dt).max(0.0);
@@ -428,6 +472,9 @@ impl Player {
             };
         }
         let wish = Vec2::new(to_havok(w.x), to_havok(w.y));
+        // Only a character walking on the ground can be held in a shake:
+        // falls and pushes change from step to step.
+        let walking = self.grounded && !input.jump && !pushed;
         if self.grounded && input.jump {
             self.vz = (2.0 * GRAVITY * to_havok(m.jump_height)).sqrt();
             self.grounded = false;
@@ -451,20 +498,22 @@ impl Player {
                     touched.push((c.handle, c.hit.normal1, c.hit.witness1));
                 })
         };
-        // The controller slides along one face at a time: between two
-        // faces it goes from one into the other, back and forth, without
-        // getting anywhere. A blocked move is done again with the wish
-        // resolved against all the faces it met.
-        if let Some(clear) = self.unwedged(wish * dt, mv.translation, &touched) {
-            let queries = if self.squeeze {
-                world.squeeze_queries()
-            } else {
-                world.character_queries(self.capsule_key)
+        // A blocked character that would only shake stands instead.
+        if self.hold_shakes && walking && mv.grounded {
+            let tried = Shake {
+                feet: self.feet,
+                asked: desired,
+                moved: mv.translation,
             };
-            let desired = Vector::new(clear.x, clear.y, dz);
-            mv = self
-                .kcc
-                .move_shape(dt, &queries, &*self.shape, &self.centre(), desired, |_| {});
+            let known = self.shake.is_some_and(|s| s.still_holds(&tried));
+            if !known {
+                self.shake = self
+                    .shakes(world, desired, mv.translation, dt)
+                    .then_some(tried);
+            }
+            if self.shake.is_some() {
+                mv.translation = Vector::ZERO;
+            }
         }
         self.feet = game_point(havok_point(self.feet) + mv.translation);
         if let Some(key) = self.capsule_key {
@@ -783,17 +832,22 @@ mod tests {
     }
 
     #[test]
-    fn faces_that_leave_a_way_out_are_slid_along() {
-        // Two faces of a bent wall: the second only turns it a little.
-        let n = [Vec2::new(0.0, -1.0), Vec2::new(-0.2, -1.0).normalize()];
-        let v = clip_to_faces(Vec2::new(1.0, 1.0), &n);
-        assert!(n.iter().all(|n| v.dot(*n) > -1e-3), "{v:?}");
-        assert!(v.length() > 0.5, "{v:?}");
-        // Away from both: as asked.
-        assert_eq!(
-            clip_to_faces(Vec2::new(0.0, -1.0), &n),
-            Vec2::new(0.0, -1.0)
-        );
+    fn a_slow_slide_along_a_wall_is_not_a_shake() {
+        let mut w = empty_world();
+        floor(&mut w, 0.0);
+        face(&mut w, Vec2::new(0.0, 100.0), Vec2::new(0.0, -1.0), 90.0);
+        let mut w = settled(w);
+        let mut p = Player::new(PlayerConfig::default(), Vec3::new(0.0, 0.0, 1.0));
+        // Almost square on: a tenth of the speed is left along the wall.
+        let input = MoveInput {
+            wish: Vec2::new(0.1, 1.0).normalize(),
+            gait: Gait::Run,
+            ..Default::default()
+        };
+        run(&mut p, &mut w, input, 1.0);
+        let x = p.feet().x;
+        run(&mut p, &mut w, input, 1.0);
+        assert!(p.feet().x - x > 25.0, "slid {}", p.feet().x - x);
     }
 
     #[test]

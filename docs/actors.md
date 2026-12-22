@@ -346,8 +346,10 @@ where the camera faces. The rest comes from what the player does:
 `SneakStart` and `SprintStart` are repeated because the locomotion state
 machine that `moveStart` enters starts upright and running, as does the one
 a draw or a landing returns to; a graph already sneaking or sprinting takes
-neither event. An NPC that sneaks (`StartSneaking`) has its graph told the
-same `iIsInSneak`, `SneakStart` and `SneakStop`, whatever its movement type.
+neither event. The graph of an NPC in the AI's sneaking stance is told the
+same `iIsInSneak`, `SneakStart` and `SneakStop`; nothing puts a person in
+that stance yet (there is no `StartSneaking`, and the stance follows only
+actors whose race has a sneaking movement type).
 
 The hand types are the graph's own numbering (1 dagger, 2 sword, 9 a
 spell, 10 a shield, 12 a crossbow), which differs from the `WEAP`

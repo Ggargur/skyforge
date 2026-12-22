@@ -604,6 +604,8 @@ impl Animator {
         // Not walking, not turning: it lies, then gets up.
         self.moving = false;
         self.turning = 0;
+        // The fresh graph stands: it is to be told of a sneak again.
+        self.sneaking.1 = false;
         self.unsent = None;
         true
     }
