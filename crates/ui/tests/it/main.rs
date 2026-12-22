@@ -13,6 +13,7 @@ mod modded_menus;
 mod pausing;
 mod progression_menus;
 mod real_data;
+mod reopening;
 mod sleep_wait_menu;
 mod training_menu;
 

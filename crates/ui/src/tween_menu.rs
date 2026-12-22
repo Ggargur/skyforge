@@ -12,6 +12,10 @@
 //! - `StartCloseMenuAnim()`: plays it out, then calls `CloseMenu`.
 //! - `HideMenu()` and `ShowMenu()`: hides it, or shows it fully open,
 //!   with no animation (while a menu it opened is up).
+//! - `ResetStatsButton()`: the top entry reads "SKILLS" again.
+//!
+//! The movie serves one opening (it is kept here so that Tab does not
+//! load a file): [`TweenMenu::open`] clears what the last one left.
 //!
 //! The movie takes the keys itself (the focus is set in
 //! `InitExtensions`): the arrows highlight Skills (up), Magic (left),
@@ -130,7 +134,7 @@ impl TweenMenu {
         }
         self.open = true;
         self.drawn = None;
-        self.menu.set(&format!("{ROOT}._visible"), true.into());
+        self.reset_movie();
         self.menu.delegate(
             "StartOpenMenuAnim",
             &[
@@ -141,6 +145,20 @@ impl TweenMenu {
             ],
         );
         self.info = info;
+    }
+
+    /// Puts the movie back as it loaded, where the last opening left a
+    /// mark: it is written for one opening. Tab sets `bClosing`, after
+    /// which it takes no key or click, and nothing in it clears that; the
+    /// highlight and the "LEVEL UP" label stay too.
+    fn reset_movie(&mut self) {
+        self.menu.set(&format!("{ROOT}._visible"), true.into());
+        self.menu.set(&format!("{ROOT}.bClosing"), false.into());
+        self.menu.invoke(
+            &format!("{ROOT}.Selections_mc.gotoAndStop"),
+            &[Value::String("None".into())],
+        );
+        self.menu.delegate("ResetStatsButton", &[]);
     }
 
     /// Hides the menu while a menu it opened is up.
