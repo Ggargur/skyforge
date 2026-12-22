@@ -642,6 +642,8 @@ fn arriving_near_the_player_she_comes_through_the_door() {
     let feet = g.ai.driver.ai.actor(gid(ACTOR)).map(|a| a.feet());
     assert_eq!(feet, Some(door), "at the door, not at her bed");
     assert!(g.ai.is_visiting(gid(ACTOR)));
+    // The crosshair knows who she is, to show her prompt (#374).
+    assert!(g.host.base_of(gid(ACTOR)).is_some(), "a base");
     assert_eq!(g.cell(), Some(gid(fx::TOWN_CELL)));
     g.frame();
     assert!(g.shown());
@@ -1426,6 +1428,7 @@ fn a_summon_of_a_save_comes_back_at_its_casters_side_with_its_time_left() {
     let player = a.host.runtime().expect("runtime").player();
     a.until(|g| g.summoner(id) == Some(player));
     assert!(a.host.is_shown(id), "drawn again");
+    assert!(a.host.base_of(id).is_some(), "with a base to name it");
     assert!(a.ai.driver.ai.actor(id).is_some(), "its AI runs");
     assert_eq!(a.ai.summons_restoring(), 0);
     // A second goes by; the save keeps what is left, and the reference

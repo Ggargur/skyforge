@@ -416,6 +416,11 @@ impl Names {
         Some(text)
     }
 
+    /// Whether `base` is an actor's (`NPC_`).
+    pub fn is_actor(&self, world: &World<'_>, base: GlobalFormId) -> bool {
+        Self::signature(world, base) == Some(*b"NPC_")
+    }
+
     /// The prompt for an actor of `base` the sneaking player may
     /// pickpocket: `sPickpocket` and its name, where its prompt would
     /// otherwise be to talk. None unless `base` is an actor (`NPC_`).

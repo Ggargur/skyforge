@@ -16,10 +16,11 @@ use glam::Vec3;
 use sky_loadorder::GlobalFormId;
 use sky_records::land::WRLD_NO_FAST_TRAVEL;
 use sky_records::world::MAP_MARKER_CAN_TRAVEL;
-use sky_runtime::Runtime;
+use sky_runtime::{Placement, Runtime};
 
 use super::Session;
 use crate::audio::AudioOut;
+use crate::doors::Destination;
 use crate::fast_travel::{Conditions, Refusal, hours, is_a_place};
 use crate::physics::{Mode, PhysicsSink};
 use crate::sink::SceneSink;
@@ -34,11 +35,28 @@ impl<A: AudioOut> Session<A> {
         scene: &mut dyn SceneSink,
     ) -> Result<(), String> {
         self.may_start()?;
-        let Some(rt) = self.scripts.as_ref().and_then(|s| s.host.runtime()) else {
+        if self
+            .scripts
+            .as_ref()
+            .and_then(|s| s.host.runtime())
+            .is_none()
+        {
             return Err("scripts are not running".into());
+        }
+        let target = self
+            .travel_target(marker)
+            .map_err(|r| self.refuse_travel(r))?;
+        self.set_out(target, scene)
+    }
+
+    /// Where a trip to `marker` would lead, or what refuses it (nothing
+    /// is said): the map asks before it asks the player.
+    pub(super) fn travel_target(&mut self, marker: GlobalFormId) -> Result<GlobalFormId, Refusal> {
+        let Some(rt) = self.scripts.as_ref().and_then(|s| s.host.runtime()) else {
+            return Err(Refusal::Unavailable);
         };
         let Some(flags) = rt.map_marker(marker) else {
-            return Err(self.refuse_travel(Refusal::Unavailable));
+            return Err(Refusal::Unavailable);
         };
         let target = rt.linked_reference(marker, None).unwrap_or(marker);
         let script_off = !rt.fast_travel_enabled();
@@ -69,9 +87,12 @@ impl<A: AudioOut> Session<A> {
             undiscovered: flags & MAP_MARKER_CAN_TRAVEL == 0,
         };
         if let Some(r) = conditions.refusal() {
-            return Err(self.refuse_travel(r));
+            return Err(r);
         }
-        self.set_out(target, scene)
+        match self.destination(target) {
+            Some(_) => Ok(target),
+            None => Err(Refusal::Unavailable),
+        }
     }
 
     /// Debug (`--fast-travel`): discovers `marker` and travels there once
@@ -98,9 +119,10 @@ impl<A: AudioOut> Session<A> {
         }
     }
 
-    /// The trips asked for: `--fast-travel`'s, and a script's
+    /// The trips asked for: the map's, `--fast-travel`'s, and a script's
     /// `Game.FastTravel(destination)`.
     pub(super) fn scripted_travel(&mut self, scene: &mut dyn SceneSink) {
+        self.map_travel(scene);
         self.flagged_travel(scene);
         let Some(to) = self
             .scripts
@@ -144,20 +166,20 @@ impl<A: AudioOut> Session<A> {
         text
     }
 
+    /// Where the reference `to` stands, when that is outdoors: vanilla's
+    /// `Game.FastTravel` does not take the player indoors.
+    fn destination(&self, to: GlobalFormId) -> Option<(Destination, Placement)> {
+        let rt = self.scripts.as_ref()?.host.runtime()?;
+        let p = rt
+            .placement(to)
+            .filter(|p| is_a_place(p.position, p.angle))?;
+        let d = crate::doors::destination(&self.world, to, p.position)?;
+        matches!(d, Destination::Exterior { .. }).then_some((d, p))
+    }
+
     /// Starts the trip to where the reference `to` stands, outdoors.
     fn set_out(&mut self, to: GlobalFormId, scene: &mut dyn SceneSink) -> Result<(), String> {
-        let placed = self
-            .scripts
-            .as_ref()
-            .and_then(|s| s.host.runtime())
-            .and_then(|rt| rt.placement(to))
-            .filter(|p| is_a_place(p.position, p.angle));
-        let dest = placed.and_then(|p| {
-            let d = crate::doors::destination(&self.world, to, p.position)?;
-            Some((d, p))
-        });
-        // Vanilla's `Game.FastTravel` does not take the player indoors.
-        let Some((dest @ crate::doors::Destination::Exterior { .. }, p)) = dest else {
+        let Some((dest, p)) = self.destination(to) else {
             return Err(self.refuse_travel(Refusal::Unavailable));
         };
         let feet = self.camera.position - Vec3::Z * crate::adapt::EYE_HEIGHT;

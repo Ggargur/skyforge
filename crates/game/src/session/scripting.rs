@@ -3,6 +3,7 @@
 //! prompt.
 
 use crate::travel::SpaceKey;
+use sky_runtime::Approach;
 use std::time::{Duration, Instant};
 
 use sky_runtime::DefaultAction;
@@ -77,6 +78,12 @@ impl<A: AudioOut> Session<A> {
     /// and updates that do not count in menus, and the doors; the scripts
     /// themselves run on, so the events a menu raises are handled.
     pub(super) fn update_scripts(&mut self, dt: f32, paused: bool, scene: &mut dyn SceneSink) {
+        // The ray through the crosshair ([`crate::view::crosshair_origin`]).
+        let origin = crate::view::crosshair_origin(
+            self.view_camera().position,
+            self.camera.position,
+            self.camera.forward(),
+        );
         let Some(sc) = self.scripts.as_mut() else {
             return;
         };
@@ -162,12 +169,10 @@ impl<A: AudioOut> Session<A> {
             && !waiting
             && !self.turn.is_dead()
         {
-            match sc.host.activate_with(
-                self.camera.position,
-                self.camera.forward(),
-                scene,
-                collision,
-            ) {
+            match sc
+                .host
+                .activate_with(origin, self.camera.forward(), scene, collision)
+            {
                 Some(a) => {
                     eprintln!(
                         "activate {:08x}: {:.0} units away, {} OnActivate handlers: {}",
@@ -180,17 +185,18 @@ impl<A: AudioOut> Session<A> {
                     // the player sneaks up on is pickpocketed.
                     let rt = sc.host.runtime();
                     let body = rt.is_some_and(|rt| rt.is_dead(a.target));
-                    let pickpocket = rt.is_some_and(|rt| {
-                        let me = rt.player();
-                        rt.is_sneaking(me) && rt.combat_target(a.target) != Some(me)
-                    });
+                    // A living actor: the same choice as the prompt's.
+                    let approach = rt.and_then(|rt| rt.approach(a.target));
                     match a.action {
                         _ if body => self.item_activation = Some((a.target, a.action)),
                         DefaultAction::Teleport(t) => self.teleport = Some((t, pressed)),
-                        DefaultAction::Talk if pickpocket => {
-                            self.pickpocket_request = Some(a.target);
-                        }
-                        DefaultAction::Talk => talk_to = Some(a.target),
+                        DefaultAction::Talk => match approach {
+                            Some(Approach::Pickpocket) => {
+                                self.pickpocket_request = Some(a.target);
+                            }
+                            Some(Approach::Talk) => talk_to = Some(a.target),
+                            None => {}
+                        },
                         DefaultAction::PickUp | DefaultAction::Read | DefaultAction::Container => {
                             self.item_activation = Some((a.target, a.action));
                         }
@@ -215,7 +221,7 @@ impl<A: AudioOut> Session<A> {
         self.talk_request = self.talk_request.or(talk_to);
         // The crosshair's prompt: picked again only when the view changed
         // (or every PROMPT_REFRESH, for state such as a lock changing).
-        let view = (self.camera.position, self.camera.yaw, self.camera.pitch);
+        let view = (origin, self.camera.yaw, self.camera.pitch);
         let stale = self.prompt_view.is_none_or(|(p, y, pi, at)| {
             p.distance_squared(view.0) > 1.0
                 || (y - view.1).abs() > 1e-3
@@ -227,7 +233,7 @@ impl<A: AudioOut> Session<A> {
             && let Some(names) = &self.names {
             self.prompt_view = Some((view.0, view.1, view.2, Instant::now()));
             let target = sc.host.prompt_with(
-                self.camera.position,
+                origin,
                 self.camera.forward(),
                 scene,
                 collision,

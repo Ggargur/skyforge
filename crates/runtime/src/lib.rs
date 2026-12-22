@@ -419,7 +419,7 @@ pub mod training;
 mod weather;
 
 pub use activation::{DefaultAction, Teleport};
-pub use actors::MAX_ENTRIES;
+pub use actors::{Approach, MAX_ENTRIES};
 pub use alias_packages::AliasPackage;
 pub use anim_events::{AnimationGraph, AnimationRequest, MAX_ANIMATION_REQUESTS};
 pub use conditions::{CREATED_PLUGIN, LocationEnablePoint, LocationLists, UniqueActor};

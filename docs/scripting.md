@@ -151,8 +151,12 @@ next frame, enable parents and lights included.
 ## Activation
 
 E activates the reference the crosshair ray hits first, up to
-`fActivatePickLength` units from the camera (the player's eye): 180 when no
-plugin sets it, as in vanilla. Statics stop the ray but are never picked, and
+`fActivatePickLength` units from the player: 180 when no plugin sets it, as
+in vanilla. In third person the ray is the one through the screen's centre,
+counted from where it passes the player's eye, so nothing between the camera
+and the player is picked or stops it. A living actor is met on the bodies of
+its skeleton's ragdoll, posed as it is drawn (on its capsule when no pose is
+known), and hides what is behind it. Statics stop the ray but are never picked, and
 so do references whose base has no name (practice dummies, invisible
 activators): vanilla offers no prompt for them. Water activators (an `ACTI`
 with a water type, such as the Whiterun stream) and trigger volumes do not
@@ -164,13 +168,29 @@ In order:
    - doors open and close and keep their state;
    - a locked door or container opens with its key, else the lockpicking
      menu opens ([Items](items.md#lockpicking));
-   - a living actor activated while sneaking is pickpocketed;
+   - a living actor is pickpocketed by a sneaking player or talked to, as
+     [below](#living-actors), or neither;
    - [load doors](load-doors.md) move the player;
    - containers, actors and items are logged.
 2. `OnActivate` is sent.
 3. `OnOpen` or `OnClose` is sent.
 
 `BlockActivation` skips step 1.
+
+### Living actors
+
+The prompt and the key make the same choice (`Runtime::approach`), by the
+`DATA` flags of the actor's race (xEdit's TES5 definitions):
+
+- the player sneaks, the actor is not fighting the player and its race has
+  "Allow Pickpocket": pickpocket;
+- else the actor fights no one and its race has "Allow PC Dialogue": talk.
+  People's races have it and most beasts' have not (dogs have);
+- else neither: no prompt.
+
+`TODO(unverified)`: that the original offers no talk to an actor in combat,
+and what of an actor its activation pick meets. `Actor.AllowPCDialogue`,
+which lets scripts open a creature to talk, is not implemented.
 
 The activate prompt ("Open The Bannered Mare", "Search Chest (Locked:
 Adept)") is shown on the HUD, with names from the plugins' string tables.
