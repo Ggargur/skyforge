@@ -10,8 +10,10 @@ use sky_ai::{ActorSpec, AiConfig, GameTime};
 use sky_game::adapt::EYE_HEIGHT;
 use sky_game::ai::{AiDriver, AiFrame};
 use sky_game::boot::GameLog;
-use sky_game::combat::player_turn::{CombatFrame, PlayerTurn, PlayerTurnOutcome, player_turn};
-use sky_game::combat::{BlowKind, Gear};
+use sky_game::combat::player_turn::{
+    CombatFrame, Landed, PlayerTurn, PlayerTurnOutcome, player_turn,
+};
+use sky_game::combat::{BlowKind, Gear, SWING_HIT};
 use sky_game::crime::Notice;
 use sky_game::player::{Act, DEATH_RELOAD_TIME};
 use sky_loadorder::GlobalFormId;
@@ -122,6 +124,25 @@ impl Arena {
         self.turn_only(acts)
     }
 
+    /// Frames until the player's swing is over: the player's blows, and
+    /// the last frame's outcome with every notice gathered.
+    fn swing_out(&mut self) -> (Vec<Landed>, PlayerTurnOutcome) {
+        let me = self.rt.player();
+        let mut hits = Vec::new();
+        let mut all = PlayerTurnOutcome::default();
+        for _ in 0..240 {
+            let o = self.frame(Vec::new());
+            hits.extend(o.landed.iter().filter(|l| l.blow.attacker == me).copied());
+            all.notices.extend(o.notices);
+            all.talk = all.talk.or(o.talk);
+            all.jail = all.jail.or(o.jail);
+            if self.driver.combat.player_swinging().is_none() {
+                break;
+            }
+        }
+        (hits, all)
+    }
+
     /// The player's turn alone.
     fn turn_only(&mut self, acts: Vec<Act>) -> PlayerTurnOutcome {
         let corpses = |_: GlobalFormId| None;
@@ -208,7 +229,8 @@ fn the_players_death_runs_its_course_and_asks_for_the_reload_once() {
     // Dead: no act reaches the fight or the viewer, and nothing lands.
     let o = a.frame(vec![Act::Attack, Act::Walk, Act::Forward]);
     assert!(!o.died);
-    assert!(o.swung.is_empty() && o.landed.is_empty());
+    assert!(o.landed.is_empty());
+    assert!(a.driver.combat.player_swinging().is_none());
     assert!(o.viewer_acts.is_empty(), "{:?}", o.viewer_acts);
     // The reload is asked for once, after fPlayerDeathReloadTime (the
     // default: this world has no such setting).
@@ -232,23 +254,142 @@ fn the_players_death_runs_its_course_and_asks_for_the_reload_once() {
 #[test]
 fn hitting_a_citizen_who_sees_it_comes_back_as_a_swing_and_a_notice() {
     let (mut a, faction) = Arena::town(PI);
+    a.turn_only(vec![Act::Ready]);
     let o = a.turn_only(vec![Act::Attack]);
+    assert!(o.landed.is_empty(), "nothing lands on the press");
     // The swing: one blow, with where it came from and went.
-    assert_eq!(o.swung.len(), 1, "{:?}", o.swung);
-    let hit = &o.swung[0];
+    let (hits, o) = a.swing_out();
+    assert_eq!(hits.len(), 1, "{hits:?}");
+    let hit = &hits[0];
     assert_eq!(hit.blow.attacker, a.rt.player());
     assert_eq!(hit.blow.target, a.npc);
     assert!(matches!(hit.blow.outcome, HitOutcome::Damaged(_)));
     assert_eq!(hit.from, Some(a.player));
     assert_eq!(hit.to, Some(Vec3::new(70.0, 0.0, 0.0)));
-    assert!(o.landed.is_empty(), "the swing's blows are not the AI's");
     // The crime: seen, so the bounty and its notice; no arrest asked.
     assert_eq!(o.notices, vec![Notice::BountyAdded { faction, gold: 40 }]);
     assert_eq!(a.rt.crime_gold(faction).violent, 40);
     assert_eq!(o.talk, None);
     assert_eq!(o.jail, None);
-    // An attack draws the weapons.
+}
+
+#[test]
+fn with_the_weapons_away_the_attack_key_only_draws_them() {
+    let (mut a, _) = Arena::town(PI);
+    a.turn_only(vec![Act::Attack]);
     assert!(a.turn.drawn());
+    assert!(a.driver.combat.player_swinging().is_none());
+}
+
+/// The town's citizen before a player with its weapons out.
+fn armed() -> Arena {
+    let (mut a, _) = Arena::town(PI);
+    a.turn_only(vec![Act::Ready]);
+    a
+}
+
+#[test]
+fn a_press_during_a_swing_neither_restarts_it_nor_adds_a_hit() {
+    let mut a = armed();
+    a.turn_only(vec![Act::Attack]);
+    let mut hits = Vec::new();
+    // A key pressed every frame, for as long as one swing lasts.
+    let mut frames = 0;
+    while hits.is_empty() {
+        let o = a.frame(vec![Act::Attack]);
+        hits.extend(o.landed);
+        frames += 1;
+        assert!(frames < 120, "the swing never hit");
+    }
+    // Without a graph the hit is at SWING_HIT, not on the press.
+    let seconds = frames as f32 * DT;
+    assert!((seconds - SWING_HIT).abs() < 2.0 * DT, "{seconds} s");
+    assert_eq!(hits.len(), 1);
+}
+
+#[test]
+fn keys_pressed_fast_hit_no_more_often_than_swings_last() {
+    let mut a = armed();
+    let mut hits = 0;
+    let seconds = 4.0;
+    for _ in 0..(seconds / DT) as usize {
+        hits += a
+            .frame(vec![Act::Attack])
+            .landed
+            .iter()
+            .filter(|l| l.blow.attacker == a.rt.player())
+            .count();
+    }
+    // Chained in the window, at most one hit each SWING_HIT.
+    assert!(
+        hits >= 2 && hits <= (seconds / SWING_HIT) as usize + 1,
+        "{hits}"
+    );
+}
+
+#[test]
+fn a_power_attacks_stamina_is_paid_as_it_starts_and_once() {
+    let mut a = armed();
+    let me = a.rt.player();
+    let stamina = |a: &Arena| a.rt.actor_value(me, "stamina").unwrap_or(0.0);
+    let before = stamina(&a);
+    a.turn_only(vec![Act::Power]);
+    let paid = before - stamina(&a);
+    assert!(paid > 0.0, "{before}");
+    // Another press while it lasts costs nothing, and the hit no more.
+    a.turn_only(vec![Act::Power]);
+    assert_eq!(before - stamina(&a), paid);
+    let (hits, _) = a.swing_out();
+    assert_eq!(hits.len(), 1, "{hits:?}");
+    assert!(hits[0].blow.power);
+}
+
+#[test]
+fn the_target_is_the_one_there_at_the_hit_not_at_the_press() {
+    let mut a = armed();
+    // Out of reach as the key is pressed, in reach by the hit.
+    a.player = Vec3::new(-600.0, 0.0, 0.0);
+    a.turn_only(vec![Act::Attack]);
+    a.player = Vec3::ZERO;
+    let (hits, _) = a.swing_out();
+    assert_eq!(hits.len(), 1, "{hits:?}");
+    // And the other way round: stepped away, it misses.
+    a.turn_only(vec![Act::Attack]);
+    a.player = Vec3::new(-600.0, 0.0, 0.0);
+    let (hits, _) = a.swing_out();
+    assert!(hits.is_empty(), "{hits:?}");
+}
+
+#[test]
+fn what_ends_a_swing_early_leaves_no_hit_to_come() {
+    let ends: [(&str, fn(&mut Arena)); 3] = [
+        ("weapons put away", |a| {
+            a.turn_only(vec![Act::Ready]);
+        }),
+        ("a load", |a| a.driver.combat.loaded()),
+        ("another weapon", |a| {
+            let me = a.rt.player();
+            use sky_world::actors::ActorRecords;
+            let sword = a.world.form(id(px::BOW));
+            let Some(sky_world::actors::Form::Weapon(info)) = sword else {
+                panic!("{sword:?}")
+            };
+            let mut gear = Gear::default();
+            gear.weapon = Some(sky_world::actors::EquippedWeapon {
+                form: id(px::BOW),
+                info,
+            });
+            a.driver.combat.set_gear(me, gear);
+        }),
+    ];
+    for (what, end) in &ends {
+        let mut a = armed();
+        a.turn_only(vec![Act::Attack]);
+        assert!(a.driver.combat.player_swinging().is_some(), "{what}");
+        end(&mut a);
+        let (hits, _) = a.swing_out();
+        assert!(hits.is_empty(), "{what}: {hits:?}");
+    }
 }
 
 #[test]
@@ -341,7 +482,7 @@ fn with_a_bow_in_hand_the_attack_key_draws_in_the_same_frame() {
     // A tap: the key goes down and up within the frame. It draws; it
     // does not swing at the citizen two steps away.
     let o = a.turn_only(vec![Act::Attack]);
-    assert!(o.swung.is_empty(), "{:?}", o.swung);
+    assert!(o.landed.is_empty() && a.driver.combat.player_swinging().is_none());
     assert_eq!(a.driver.combat.player.draw, Some(0.0));
     assert!(a.turn.drawn());
 }
