@@ -1662,11 +1662,9 @@ impl Combat {
         seconds: Option<f32>,
         splash: bool,
     ) -> Applied {
-        // Whether the target fought the caster already (no crime then).
-        let hostile = self
-            .fighters
-            .get(&target)
-            .is_some_and(|f| f.target == Some(caster));
+        // Asked before the effects, as for a blow.
+        let begun = rt.was_assaulted(target);
+        let enemy = self.enemy_of_its_own(rt, target, caster, begun);
         let a = rt.apply_magic(Cast {
             item,
             target,
@@ -1693,8 +1691,8 @@ impl Combat {
         } else if matches!(outcome, HitOutcome::Damaged(_)) {
             self.provoke(rt, caster, target, splash);
         }
-        if caster == player && target != player {
-            self.player_crime(rt, target, hostile, outcome, true);
+        if caster == player && target != player && self.striking != Some(target) {
+            self.player_crime(rt, target, (enemy, begun), outcome, true);
         }
         let blow = Blow {
             attacker: caster,
