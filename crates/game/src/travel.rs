@@ -34,7 +34,8 @@
 //!
 //! # Unverified choices
 //!
-//! - The original shows a loading screen; prefetching is this engine's
+//! - The original shows a loading screen (here only a long wait does,
+//!   [`crate::loading`]); prefetching is this engine's
 //!   own optimisation (same arrival point and facing, same events). The
 //!   prefetch radius, aim cone, fade length, keep time, staged limit and
 //!   the give-up deadline are viewer choices.

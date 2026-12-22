@@ -104,7 +104,19 @@ impl<A: AudioOut> Session<A> {
 
     /// Whether the menus should be started: they run, and are not up.
     pub fn wants_ui(&self) -> bool {
-        self.ui.is_none() && self.ui_config.on
+        self.ui_config.on && self.ui.as_ref().is_none_or(|u| !u.complete())
+    }
+
+    /// The files this session's menus read.
+    pub(super) fn menu_assets(&self) -> Arc<UiAssets> {
+        let plugins: Vec<String> = self
+            .world
+            .load_order()
+            .plugins()
+            .iter()
+            .map(|p| p.name.clone())
+            .collect();
+        ui_assets(&self.vfs, &self.ui_config, &plugins)
     }
 
     /// Starts the menus once the window and the game's files are there
@@ -116,15 +128,11 @@ impl<A: AudioOut> Session<A> {
         }
         let UiTarget { gpu, format, size } = target;
         let t = Instant::now();
-        let plugins: Vec<String> = self
-            .world
-            .load_order()
-            .plugins()
-            .iter()
-            .map(|p| p.name.clone())
-            .collect();
-        let assets = ui_assets(&self.vfs, &self.ui_config, &plugins);
-        let ui = UiLayer::new(assets, Some((gpu, format)), size, self.ui_config.options);
+        let mut ui = self.ui.take().unwrap_or_else(|| {
+            let options = self.ui_config.options;
+            UiLayer::stepped(self.menu_assets(), Some((gpu, format)), size, options)
+        });
+        while !ui.load_next() {}
         let (hud, message_box) = ui.origins();
         eprintln!(
             "ui: menus loaded in {:.2?} (HUD {hud:?}, message box {message_box:?})",
@@ -150,6 +158,10 @@ impl<A: AudioOut> Session<A> {
     /// The scripts' notifications and message boxes, to the menus (or the
     /// log without them).
     pub(super) fn update_ui_messages(&mut self) {
+        // Kept by the runtime until there are menus to say them.
+        if self.ui.as_ref().is_some_and(|u| !u.complete()) {
+            return;
+        }
         let Some(rt) = self.scripts.as_mut().and_then(|s| s.host.runtime_mut()) else {
             return;
         };

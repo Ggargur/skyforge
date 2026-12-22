@@ -65,17 +65,25 @@ enum Wanted {
     Load(PathBuf),
 }
 
-/// Mounts the game's files and makes the screen: all that stands between
-/// the start and the menu. The world is read apart.
+/// The game's files, mounted for the menu (on a worker: it takes long
+/// enough to stop the picture), and the plugins' names.
+pub type Mounted = (Arc<Vfs>, Vec<String>);
+
+/// Mounts `sources`' archives.
+pub fn mount(sources: &Sources) -> Result<Mounted> {
+    Ok((Arc::new(sources.build_vfs()?), sources.plugins.clone()))
+}
+
+/// Makes the screen over the mounted files: all that stands between the
+/// start and the menu. The world is read apart.
 pub fn open<A: AudioOut>(
-    sources: &Sources,
+    (vfs, plugins): Mounted,
     config: &UiConfig,
     dir: PathBuf,
     target: Option<UiTarget>,
     audio: Option<AudioStart<A>>,
 ) -> Result<MainMenuScreen<A>> {
-    let vfs = Arc::new(sources.build_vfs()?);
-    let assets = ui_assets(&vfs, config, &sources.plugins);
+    let assets = ui_assets(&vfs, config, &plugins);
     let (gpu, size) = match target {
         Some(t) => (Some((t.gpu, t.format)), t.size),
         None => (None, (1280, 720)),

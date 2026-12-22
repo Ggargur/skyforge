@@ -36,6 +36,9 @@ A door within the same space only moves the camera.
 With `--no-prefetch`, or when E is pressed straight away, the frame fades to
 black over 120 ms until the destination is resident, then fades back in.
 
+A wait of more than half a second brings the game's
+[loading screen](ui.md#loading-screens) over the black.
+
 The frame never stays black: a cell that fails to load counts as settled, and
 a trip still waiting after 10 s is abandoned.
 

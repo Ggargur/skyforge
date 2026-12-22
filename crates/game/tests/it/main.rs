@@ -46,6 +46,7 @@ mod journal_real;
 mod launcher_real;
 mod live;
 mod live_real;
+mod loading_screen;
 mod locomotion_real;
 mod lod_real;
 mod magic;
