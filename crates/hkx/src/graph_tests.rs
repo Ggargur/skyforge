@@ -2546,11 +2546,18 @@ fn a_blend_position_that_is_no_number_does_not_stop_the_update() {
     }
 }
 
-/// A machine in sync mode on the sneak variable starts in the state it
-/// holds; on any other variable it starts in its start state.
+/// A locomotion machine in sync mode on the sneak variable starts in the
+/// state it holds; on any other variable, or another machine, it starts in
+/// its start state.
 #[test]
 fn a_machine_in_sync_with_the_sneak_starts_in_its_state() {
-    for (name, expect) in [(crate::graph::SNEAK_SYNC, "SitExit"), ("iOther", "SitLoop")] {
+    let sneak = crate::graph::SNEAK_SYNC;
+    let locomotion = "MT_LocomotionType_Behavior";
+    for (name, machine, expect) in [
+        (sneak, locomotion, "SitExit"),
+        ("iOther", locomotion, "SitLoop"),
+        (sneak, "MagicCastingRootBehavior", "SitLoop"),
+    ] {
         let mut g = graph();
         // The way in names no nested state.
         let NodeKind::StateMachine(root) = &mut g.nodes[0].kind else {
@@ -2563,6 +2570,7 @@ fn a_machine_in_sync_with_the_sneak_starts_in_its_state() {
             initial: 0.0,
         });
         let variable = i32::try_from(g.variables.len() - 1).unwrap();
+        g.nodes[6].name = machine.into();
         let NodeKind::StateMachine(sit) = &mut g.nodes[6].kind else {
             panic!("the sit machine");
         };

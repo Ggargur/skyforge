@@ -208,7 +208,7 @@ pub fn changes(was: &Stance, now: &Stance) -> Vec<Cmd> {
 
 /// The stance events told again while it lasts. A locomotion or drawn
 /// state machine entered since the edge (`moveStart`, a draw finishing)
-/// that is not in sync with `iIsInSneak` ([`sky_hkx::graph::SNEAK_SYNC`])
+/// that does not start by `iIsInSneak` ([`sky_hkx::graph::SNEAK_SYNC`])
 /// starts in its standing or running state, so it hears `SneakStart` or
 /// `SprintStart` only now; a graph already sneaking or sprinting takes
 /// neither. In the air the jump states are left alone, and so is a block

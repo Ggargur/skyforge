@@ -1061,8 +1061,8 @@ impl Animator {
                 _ => {}
             }
         }
-        // `SneakStart` each update: a state machine entered since that is
-        // not in sync with `iIsInSneak` ([`sky_hkx::graph::SNEAK_SYNC`])
+        // `SneakStart` each update: a state machine entered since that
+        // does not start by `iIsInSneak` ([`sky_hkx::graph::SNEAK_SYNC`])
         // starts standing, and a graph already sneaking takes it no
         // further.
         let (sneaking, told) = self.sneaking;

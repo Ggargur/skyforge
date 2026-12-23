@@ -14,8 +14,8 @@
 //! walks the active generators from the root and returns the clips to
 //! blend ([`ClipSample`]):
 //!
-//! * **State machines** start in their start state ([`SNEAK_SYNC`] in sync
-//!   mode, `startStateId`, or
+//! * **State machines** start in their start state (`startStateId`, the
+//!   sneak's variable for some machines in sync with it ([`SNEAK_SYNC`]), or
 //!   the variable bound to it, or the nested state a transition into
 //!   their parent asked for). Events sent since the last update are
 //!   offered to each active state machine, parents first: the current
@@ -556,13 +556,26 @@ impl PairedClip {
     }
 }
 
-/// The one sync variable followed. A sync machine (`startStateMode` 1)
-/// starts in the state its variable holds; the host sets this one with
-/// the sneak, so that a locomotion machine entered while sneaking starts
-/// sneaking. TODO(unverified): the other sync variables (`iSync*`,
-/// `currentDefaultState`...) are not followed: nobody here sets them, and
-/// the engine's writing of them on a state change is not known.
+/// The sync variable followed, in the machines of [`SNEAK_MACHINES`]. A
+/// sync machine (`startStateMode` 1) starts in the state its variable
+/// holds; the host sets this one with the sneak.
 pub const SNEAK_SYNC: &str = "iIsInSneak";
+
+/// The human graph's idle and locomotion machines in sync with
+/// [`SNEAK_SYNC`] that must start sneaking for no standing pose to show
+/// (issue #452). TODO(unverified): the data puts more machines in sync,
+/// with this variable and others; they are not followed: started sneaking,
+/// `MagicCastingRootBehavior` showed no cast and the first person's
+/// `1stP_LowerBody_*` no block here, and what the engine does on a state
+/// change (writing the variable back) is not known.
+const SNEAK_MACHINES: [&str; 6] = [
+    "MT_LocomotionType_Behavior",
+    "MTIdleTurnTypeBehavior",
+    "Melee_DirectionType_Behavior",
+    "Weap_IdleType_Behavior",
+    "H2H_Standing_ArmPoseBehavior",
+    "MagicReadyRootBehavior",
+];
 
 /// The static part of a behavior project (see the module docs).
 #[derive(Debug, Clone, Default)]
@@ -1889,11 +1902,14 @@ impl Instance {
     }
 
     /// The state the variables ask `sm` to start in: its bound
-    /// `startStateId`, else, in sync mode on [`SNEAK_SYNC`], that
-    /// variable's value.
+    /// `startStateId`, else, for one of [`SNEAK_MACHINES`] in sync mode on
+    /// [`SNEAK_SYNC`], that variable's value.
     fn asked_start(&self, p: &Project, graph: u16, node: &Node, sm: &StateMachine) -> Option<i32> {
         if let Some(v) = self.bound(p, graph, node, "startStateId") {
             return Some(v as i32);
+        }
+        if !SNEAK_MACHINES.contains(&node.name.as_str()) {
+            return None;
         }
         let vars = &p.data.get(usize::from(graph))?.vars;
         let var = *vars.get(usize::try_from(sm.sync_variable?).ok()?)?;
