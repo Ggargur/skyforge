@@ -135,6 +135,17 @@ fn the_market_empties_at_night_and_fills_while_one_waits() {
     assert_eq!(out(&town), Vec::<&str>::new(), "22 h");
     wait(&mut town, 12.0);
     assert_eq!(out(&town), TRADERS, "after waiting to 10 h");
+    // Home at night, and a load by day: the runtime has them at home.
+    wait(&mut town, 12.0);
+    assert_eq!(out(&town), Vec::<&str>::new(), "22 h again");
+    town.ai.loaded(Vec::new());
+    town.clock.game_seconds += 12.0 * 3600.0;
+    town.clock.hour = 10.0;
+    town.read_ai();
+    for _ in 0..(1.0 / DT) as usize {
+        town.frame(true);
+    }
+    assert_eq!(out(&town), TRADERS, "10 h, after a load");
 }
 
 /// Who runs in the interior `cell` at `hour`, the session starting there.

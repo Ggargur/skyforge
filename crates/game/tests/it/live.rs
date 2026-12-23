@@ -2784,3 +2784,39 @@ fn one_never_seen_goes_with_the_cell_that_listed_her_and_with_a_load() {
     assert_eq!((g.ai.unseen(), g.ai.known()), (0, 1));
     assert!(g.ai.away(gid(ACTOR)).is_none());
 }
+
+/// She came to town once and went home: the runtime, and so a save, has
+/// her there, and after a load nothing else is known of her.
+#[test]
+fn one_seen_before_a_load_comes_to_the_place_of_her_hour() {
+    let mut g = never_visited(23.0);
+    g.until(|g| g.running() && g.shown());
+    let home = BAR + Vec3::new(150.0, 0.0, 0.0);
+    for (hour, comes) in [(47.0, true), (58.0, false)] {
+        let rt = g.host.runtime_mut().expect("runtime");
+        rt.set_reference_location(gid(ACTOR), home.to_array(), [0.0; 3], gid(fx::INN));
+        g.hour = hour;
+        g.save_and_load();
+        g.until(|g| g.ai.offstage(gid(ACTOR)).is_some());
+        g.frames();
+        assert_eq!((g.running(), g.shown()), (comes, comes), "at {hour}");
+        let at = if comes { BED } else { home };
+        let off = g.position().map(|p| p.distance(at));
+        assert!(off.is_some_and(|d| d < 256.0), "at {hour}: {off:?}");
+    }
+}
+
+/// Whoever waits for the reads waits for the lone actors too.
+#[test]
+fn a_lone_actor_asked_for_is_pending() {
+    let slow: sky_game::live::ActorReader = Arc::new(|_, _| {
+        std::thread::sleep(Duration::from_millis(300));
+        Some(innkeeper())
+    });
+    let mut g = with_actors(23.0, records(), slow);
+    let rt = g.host.runtime_mut().expect("runtime");
+    rt.set_reference_location(gid(ACTOR), BED.to_array(), [0.0; 3], gid(fx::TOWN_CELL));
+    g.go_to_town();
+    g.until(|g| g.ai.pending() == 0);
+    assert_eq!(g.ai.known(), 1, "read");
+}

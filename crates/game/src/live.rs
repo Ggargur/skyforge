@@ -1257,9 +1257,11 @@ impl LiveAi {
         self.visiting.contains(&actor)
     }
 
-    /// Cells and lone actors asked for and not applied yet.
+    /// Cells, their people and lone actors asked for and not applied yet.
     pub fn pending(&self) -> usize {
-        self.pending.len() + self.asked_people.len()
+        let cells = self.pending.len() + self.held.len();
+        let people = self.asked_people.len() + self.held_people.len();
+        cells + people + self.asked.len() + self.arrived.len()
     }
 
     /// Actors whose records are kept.

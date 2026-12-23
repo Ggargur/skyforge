@@ -447,6 +447,8 @@ package of now has it.
 | Its hour comes while the player stays | It travels as any offstage actor, in through a door near the player |
 | Waiting, sleeping, fast travel | Placed with the others |
 | The last cell listing one it never told of goes | It is forgotten |
+| Seen before a load, at home in the save, its package now elsewhere | Put at its package's place, as when its own cell loads |
+| Seen before a load, elsewhere in the save | Where the save has it, until its package changes or it runs |
 
 Not covered: an actor only a quest alias's package or a script sends there,
 and actors placed as corpses.

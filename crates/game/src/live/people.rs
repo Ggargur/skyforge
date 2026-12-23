@@ -21,7 +21,7 @@ use sky_loadorder::GlobalFormId;
 use sky_physics::PlayerConfig;
 use sky_world::World;
 
-use super::{Away, LiveAi, cell_at, space_now, spread_point};
+use super::{Away, LiveAi, cell_at, space_now, spread_point, still};
 use crate::ai::{CellAi, Place, RefCache, actor_packages, place_of, space_of_cell};
 use crate::scripts::ScriptHost;
 
@@ -129,8 +129,24 @@ impl LiveAi {
                 || rt
                     .placement(id)
                     .is_some_and(|p| Vec3::from(p.position).distance(a.spec.feet) > 1.0);
+            let chosen = self
+                .known
+                .get(&id)
+                .and_then(|k| Self::chosen(k, id, Some(rt), time));
             if moved {
-                // Seen or moved before: where the runtime has it.
+                // Seen before a load, and home since: not loaded until now,
+                // it has been where its package has it all along, as when
+                // its own cell loads ([`LiveAi::add_cell`]).
+                if let Some((package, Some(place))) = chosen
+                    && Some(space) == a.home
+                    && Some(space) != self.here
+                    && place.space != space
+                    && !still(rt, id)
+                {
+                    self.move_hidden(world, h, id, place, Some(package), a.spec.yaw);
+                    continue;
+                }
+                // Else where the runtime has it.
                 let w = self.away_from_runtime(rt, id, space, time);
                 h.set_away(id, w.out);
                 self.away.insert(id, w);
@@ -145,10 +161,6 @@ impl LiveAi {
                 target: a.spec.feet,
                 package: None,
             };
-            let chosen = self
-                .known
-                .get(&id)
-                .and_then(|k| Self::chosen(k, id, Some(rt), time));
             let w = match chosen {
                 Some((package, Some(place))) => self.put_unseen(world, id, record, place, package),
                 other => Away {
