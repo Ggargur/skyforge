@@ -35,8 +35,15 @@ Packages are re-evaluated every real second, staggered, and on
 - The location and target come from the data inputs the main procedure reads
   (`PKC2`).
 
-Changes send `OnPackageEnd`, `OnPackageChange` and `OnPackageStart` to the
-actor's scripts, and `GetCurrentPackage` answers.
+A change sends `OnPackageChange` and `OnPackageStart` to the actor's
+scripts, and `GetCurrentPackage` answers. `OnPackageEnd` goes out once when a
+travel arrives (the actor stands at the package's own place, not at a door on
+the way to it nor where it gave up) or a patrol that does not repeat reaches
+the end of its chain; a package of another procedure, whose end is not told
+apart, ends when it is changed (unverified). "Once" holds while the actor is
+run: one whose cell unloads and loads again starts, and may end, its package
+again. A patrol is not followed through a load door. Each runs the package's
+[fragment](scripting.md#triggers-and-package-fragments) first.
 
 ### Packages from quest aliases
 

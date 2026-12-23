@@ -42,6 +42,12 @@ pub const MAX_REPATHS: u32 = 3;
 /// Seconds the clip blend takes to follow a speed change.
 pub const BLEND_TIME: f32 = 0.25;
 
+/// Whether feet at `at` are within `tolerance` of `goal`: that far in
+/// plan view, on its floor.
+pub(crate) fn within(at: Vec3, goal: Vec3, tolerance: f32) -> bool {
+    goal.truncate().distance(at.truncate()) <= tolerance && (goal.z - at.z).abs() < 128.0
+}
+
 /// What the mover wants this step.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum Steer {
@@ -111,8 +117,7 @@ impl Mover {
 
     /// Whether feet at `at` are within the tolerance of the goal.
     pub fn reached(&self, at: Vec3) -> bool {
-        self.goal.truncate().distance(at.truncate()) <= self.tolerance
-            && (self.goal.z - at.z).abs() < 128.0
+        within(at, self.goal, self.tolerance)
     }
 
     /// Hands the mover a path (from a search for [`Steer::Repath`]).

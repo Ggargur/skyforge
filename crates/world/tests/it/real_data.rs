@@ -83,7 +83,7 @@ fn assemble_vanilla_interiors() {
         let missing: Vec<_> = scene
             .instances
             .iter()
-            .filter(|i| !vfs.exists(&i.model))
+            .filter(|i| !i.is_primitive() && !vfs.exists(&i.model))
             .map(|i| i.model.to_string())
             .collect();
         println!(

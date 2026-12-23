@@ -270,7 +270,14 @@ fn primitive_references_without_a_model_become_primitive_instances() {
         with(0xA03, primitive([64.0, 32.0, 16.0], 3, Some(12))),
         with(0xA04, primitive([64.0, 32.0, 16.0], 1, None)),
         with(0xA05, Vec::new()),
+        // An activator's box without a layer is a trigger box.
+        Refr {
+            extra: primitive([64.0, 32.0, 16.0], 1, None),
+            ..Refr::new(0xA06, 0x804)
+        },
     ];
+    let acti = record(b"ACTI", 0, 0x804, &sub(b"EDID", &zstr("Box")));
+    f.extend(group(*b"ACTI", 0, &acti));
     f.extend(cell(0x900, "TestCell", false, &[], &refs));
     let files = [("Base.esm", f)];
     let w = build(&files);
@@ -278,7 +285,11 @@ fn primitive_references_without_a_model_become_primitive_instances() {
     let models: Vec<&str> = s.instances.iter().map(|i| &*i.model).collect();
     assert_eq!(
         models,
-        ["primitive:box:64,32,16:12", "primitive:sphere:50:15"]
+        [
+            "primitive:box:64,32,16:12",
+            "primitive:sphere:50:15",
+            "primitive:box:64,32,16:12"
+        ]
     );
     assert!(s.instances.iter().all(|i| i.is_primitive()));
     assert_eq!(s.instances[0].reference, gid(0, 0xA01));

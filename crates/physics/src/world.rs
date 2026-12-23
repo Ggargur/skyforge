@@ -976,7 +976,8 @@ impl CollisionWorld {
         for h in e.handles.drain(..) {
             self.physics.remove_collider(h);
         }
-        if let Some(h) = e.sensor.take() {
+        let sensor = e.sensor.take();
+        if let Some(h) = sensor {
             self.physics.remove_collider(h);
         }
         for j in e.joints.drain(..) {
@@ -994,22 +995,27 @@ impl CollisionWorld {
             self.dirty.remove(&id);
         }
         self.rests.retain(|r| r.key != e.key);
-        // Whoever was inside a trigger that goes away leaves it.
-        let mut occupants: Vec<u64> = self.inside.keys().copied().collect();
-        occupants.sort_unstable();
-        for occupant in occupants {
-            if self
-                .inside
-                .get_mut(&occupant)
-                .is_some_and(|inside| inside.remove(&e.key))
-            {
-                self.events.push(TriggerEvent {
-                    trigger: e.key,
-                    occupant,
-                    entered: false,
-                });
-            }
+        if sensor.is_some() {
+            self.leave_trigger(e.key);
         }
+    }
+
+    /// Whoever was inside the trigger `key`, which goes away, leaves it.
+    fn leave_trigger(&mut self, key: u64) {
+        let mut left = Vec::new();
+        self.inside.retain(|&occupant, inside| {
+            if inside.remove(&key) {
+                left.push(occupant);
+            }
+            !inside.is_empty()
+        });
+        left.sort_unstable();
+        self.events
+            .extend(left.into_iter().map(|occupant| TriggerEvent {
+                trigger: key,
+                occupant,
+                entered: false,
+            }));
     }
 
     /// The draw ids of the simulated bodies of `e` the caller was told
@@ -2294,10 +2300,14 @@ impl CollisionWorld {
             .intersect_shape(pose, &**shape, filter)
             .filter_map(|(_, c)| u64::try_from(c.user_data).ok())
             .collect();
-        let before = self.inside.entry(occupant).or_default();
-        let mut entered: Vec<u64> = now.difference(before).copied().collect();
+        // No entry for one inside nothing: every instance removed looks
+        // through them.
+        let before = self.inside.remove(&occupant).unwrap_or_default();
+        let mut entered: Vec<u64> = now.difference(&before).copied().collect();
         let mut left: Vec<u64> = before.difference(&now).copied().collect();
-        *before = now;
+        if !now.is_empty() {
+            self.inside.insert(occupant, now);
+        }
         entered.sort_unstable();
         left.sort_unstable();
         self.events
@@ -2314,13 +2324,33 @@ impl CollisionWorld {
             }));
     }
 
+    /// [`CollisionWorld::sense`] for a capsule standing at `feet` (game
+    /// units): an actor that has none in the collision world, or whose own
+    /// takes no part in triggers. Only the volumes near it are looked at.
+    pub fn sense_capsule(&mut self, occupant: u64, feet: Vec3, radius: f32, height: f32) {
+        let (shape, _) = capsule(feet, radius, height);
+        self.sense(occupant, &shape, feet + Vec3::Z * (height * 0.5));
+    }
+
+    /// Who is inside a trigger volume now.
+    pub fn occupants(&self) -> impl Iterator<Item = u64> + '_ {
+        self.inside.keys().copied()
+    }
+
+    /// Forgets who is inside what, and the events not taken, telling
+    /// nothing: they belong to a game left behind by a load.
+    pub fn forget_occupants(&mut self) {
+        self.inside.clear();
+        self.events.clear();
+    }
+
     /// `occupant` leaves every trigger it is inside (it stopped being
     /// sensed: the free camera, say), as [`TriggerEvent`]s.
     pub fn leave_all(&mut self, occupant: u64) {
-        let Some(inside) = self.inside.get_mut(&occupant) else {
+        let Some(inside) = self.inside.remove(&occupant) else {
             return;
         };
-        let mut left: Vec<u64> = inside.drain().collect();
+        let mut left: Vec<u64> = inside.into_iter().collect();
         left.sort_unstable();
         self.events
             .extend(left.into_iter().map(|trigger| TriggerEvent {
@@ -3810,6 +3840,24 @@ mod tests {
         );
         w.sense(PLAYER, &capsule, inside);
         assert!(w.take_trigger_events().is_empty());
+    }
+
+    #[test]
+    fn nothing_is_kept_of_an_occupant_that_is_inside_nothing() {
+        let mut w = world();
+        w.add_reference(21, "meshes/trigger.nif", at(0.0, 0.0, 0.0));
+        assert!(w.settle(Duration::from_secs(5)));
+        let capsule = SharedShape::capsule_z(0.4, 0.3);
+        let inside = Vec3::new(0.0, 0.0, 30.0);
+        let outside = Vec3::new(1000.0, 0.0, 30.0);
+        w.sense(50, &capsule, outside);
+        w.sense(51, &capsule, inside);
+        w.sense(51, &capsule, outside);
+        assert!(w.inside.is_empty(), "{:?}", w.inside);
+        w.sense(51, &capsule, inside);
+        w.remove_references(&[21]);
+        assert!(w.inside.is_empty(), "{:?}", w.inside);
+        assert_eq!(w.take_trigger_events().len(), 4);
     }
 
     #[test]

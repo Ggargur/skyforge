@@ -13,7 +13,7 @@ const PLUGINS: [&str; 1] = ["Test.esm"];
 
 /// The optional sections as they were listed, in order, before the table
 /// existed, with the versions they were written at.
-const EXPECTED: [([u8; 4], u32); 30] = [
+const EXPECTED: [([u8; 4], u32); 31] = [
     (*b"AVAL", 2),
     (*b"DLOG", 1),
     (*b"SKY_", 1),
@@ -44,6 +44,7 @@ const EXPECTED: [([u8; 4], u32); 30] = [
     (*b"CART", 1),
     (*b"RIDE", 1),
     (*b"CHAR", 1),
+    (*b"TRIG", 1),
 ];
 
 fn f(n: u32) -> GlobalFormId {
@@ -435,6 +436,10 @@ fn full_save() -> SaveGame {
         entries: vec![(f(37), 3), (f(38), 1)],
         travel_off: true,
     };
+    // `TRIG`
+    rt.triggers = sky_runtime::triggers::TriggerSnapshot {
+        inside: vec![(f(39), f(40)), (f(39), f(41))],
+    };
     // `BOOK`
     rt.books = sky_runtime::books::BooksSnapshot {
         read: vec![f(33), f(34)],
@@ -568,8 +573,9 @@ fn the_full_save_reads_back_whole() {
 /// favourites (17), `MARK` the map markers (17) and then the byte of fast
 /// travel turned off (1). `INFO` then appended the place and level (3 in
 /// this header); `CTRL` what scripts took from the player; `CART` the tied
-/// carts; `CHAR` the character; `RIDE` the riders.
-const GOLDEN: (usize, u64, usize, u64) = (79, 0xa52f_94a6_2902_99e9, 1397, 0x4ec0_0cb8_db61_b2db);
+/// carts; `CHAR` the character; `TRIG` who is in the trigger volumes; `RIDE` the riders; `INFO`
+/// then the character's name (1 in this header).
+const GOLDEN: (usize, u64, usize, u64) = (80, 0xf534_943e_b55e_ea87, 1418, 0x4614_6766_1ef1_c362);
 
 // --------------------------------------------------- the table itself
 

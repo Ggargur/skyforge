@@ -230,6 +230,9 @@ pub struct SaveInfo {
     pub place: String,
     /// The player's level (appended; 0 in an older save).
     pub level: u16,
+    /// The character's name (appended; empty in an older save and before
+    /// character creation).
+    pub name: String,
 }
 
 /// What the game keeps outside the runtime: the AI and the simulation.
@@ -344,6 +347,7 @@ fn write_inner(
         w.u64(save.info.saved_at);
         w.str(&save.info.place);
         w.u32(u32::from(save.info.level));
+        w.str(&save.info.name);
         section(out, b"INFO", INFO_VERSION, &w.buf);
         let mut w = Writer::new(strings);
         w.list(plugins, |w, p| w.str(p));
@@ -668,6 +672,9 @@ fn split(bytes: &[u8]) -> Result<(SaveInfo, usize, u32)> {
                     info.place = r.string()?;
                     info.level = u16::try_from(r.u32()?)
                         .map_err(|_| Error::Corrupt("level out of range".into()))?;
+                }
+                if !r.at_end() {
+                    info.name = r.string()?;
                 }
             }
             b"PLUG" => {

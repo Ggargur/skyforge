@@ -219,6 +219,23 @@ stands; the crosshair finds it on its ragdoll's bodies, where it lies.
 `TODO(unverified)`: the `(Empty)` the original may add when there is
 nothing on it.
 
+## Triggers and package fragments
+
+Trigger volumes report the player and every actor the AI runs: an actor is
+sensed with its capsule against the volumes near it, leaves them when it is
+disabled or no longer run, and enters when its cell loads around it.
+`OnTriggerEnter`, `OnTriggerLeave` and `OnTrigger` (on entering, then every
+second) go to the trigger's scripts with that actor, and
+`GetTriggerObjectCount` counts who is inside. Who is inside is saved, so a
+load does not enter again. An entry that comes before the trigger's scripts
+are attached waits for them.
+
+A package's `VMAD` fragment runs on begin, end and change, with the actor,
+before `OnPackageStart`, `OnPackageEnd` and `OnPackageChange`.
+
+What counts inside a volume, the `OnTrigger` rate and the order of fragment
+and event are unverified.
+
 ## Exit summary
 
 On exit the viewer lists script time per frame (p50, p99, max), cells and
@@ -238,5 +255,4 @@ cargo test -p sky-game --test it scripts_real:: -- --ignored --nocapture
 
 ## Not done
 
-Alias event forwarding in full, and `INFO`, `PACK` and `SCEN` fragments
-(#47); follow-ups from the viewer integration (#55) and the VM review (#45).
+Alias event forwarding in full (#47); follow-ups from the viewer integration (#55) and the VM review (#45).

@@ -1,7 +1,7 @@
 //! Character creation's race and sex: the race's gifts move to the player
 //! and back ([`sky_runtime::character`]).
 
-use crate::common::{call, call_static, world_of};
+use crate::common::{alias, call, call_static, dnam, world_of};
 use sky_esp::testutil::{group, record, sub, tes4, zstr};
 use sky_loadorder::GlobalFormId;
 use sky_papyrus::testutil::{Func, Script};
@@ -15,6 +15,8 @@ const ELF: u32 = 0x101;
 const BEAST: u32 = 0x102;
 const FROST: u32 = 0x200;
 const FURY: u32 = 0x201;
+const QUEST: u32 = 0x300;
+const PLAYER_REF: u32 = 0x14;
 /// Actor value index 6: one-handed; 9: block.
 const ONE_HANDED: u8 = 6;
 const BLOCK: u8 = 9;
@@ -45,6 +47,13 @@ fn plugin() -> Vec<u8> {
     let mut npc = sub(b"ACBS", &[0u8; 24]);
     npc.extend(sub(b"RNAM", &NORD.to_le_bytes()));
     f.extend(group(*b"NPC_", 0, &record(b"NPC_", 0, PLAYER, &npc)));
+    let mut quest = sub(b"EDID", &zstr("Q"));
+    quest.extend(sub(
+        b"DNAM",
+        &dnam(sky_records::quest::QUEST_START_GAME_ENABLED),
+    ));
+    quest.extend(alias(0, "Player", b"ALFR", PLAYER_REF));
+    f.extend(group(*b"QUST", 0, &record(b"QUST", 0, QUEST, &quest)));
     f
 }
 
@@ -175,4 +184,28 @@ fn scripts_ask_for_the_menu_and_read_the_choice() {
         call(&mut rt, base, "GetSex", vec![]),
         Value::Int(1)
     ));
+}
+
+#[test]
+fn an_alias_of_the_player_is_named_as_the_character() {
+    let mut rt = runtime();
+    assert!(rt.start_quest(g(QUEST)));
+    rt.run_ops(1_000_000);
+    // The records' name of the player, as a host's string tables give it.
+    let expand = |rt: &mut Runtime| {
+        let mut names = |form| {
+            (form == g(PLAYER)).then(|| sky_runtime::ObjectNames {
+                full: "Prisoner".into(),
+                short: None,
+            })
+        };
+        rt.expand_text_in(
+            "<Alias=Player>, <Alias.ShortName=Player>",
+            Some(g(QUEST)),
+            &mut names,
+        )
+    };
+    assert_eq!(expand(&mut rt), "Prisoner, Prisoner");
+    rt.set_player_name("Ashe");
+    assert_eq!(expand(&mut rt), "Ashe, Ashe");
 }

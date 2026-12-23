@@ -130,13 +130,15 @@ its way is moved aside, at most 12 units a frame.
 ## Triggers
 
 Volumes on the `COLL` trigger layers (`L_TRIGGER`, `L_ACTORZONE`, `L_GASTRAP`,
-`L_TRAP_TRIGGER`) are sensors. While the player walks, entering or leaving one
-sends `OnTriggerEnter` or `OnTriggerLeave` through the runtime to the
-reference and its aliases.
+`L_TRAP_TRIGGER`) are sensors. While the player walks, and for every actor
+run, entering or leaving one sends `OnTriggerEnter` or `OnTriggerLeave`
+through the runtime to the reference and its aliases (see
+[scripting](scripting.md#triggers-and-package-fragments)).
 
 `XPRM` box and sphere references with an `XTRI` layer are built without a
 model file: a sensor on trigger layers, a fixed box otherwise. Vanilla
-interiors have 2388 of them.
+interiors have 2388 of them. An activator's box or sphere with no `XTRI` is
+put on `L_TRIGGER` (unverified).
 
 ## Doors and activation
 
