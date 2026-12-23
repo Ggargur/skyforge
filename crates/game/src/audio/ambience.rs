@@ -77,6 +77,7 @@ impl Ambience {
 
     /// One frame at listener position `ear`; `here` is the cell the
     /// player is in.
+    #[allow(clippy::too_many_arguments)]
     pub fn update(
         &mut self,
         out: &mut dyn AudioOut,
