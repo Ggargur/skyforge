@@ -410,8 +410,9 @@ events, so every clip of the file counts: `2_Decapitate` cuts the head (0.765 s 
 `pa_KillMove1HMDecapSlash`) and `2_KillActor` kills it with the attacker's
 weapon. Every vanilla human-on-human killmove sends `2_KillActor`; a
 creature's side sends it from the creature's own project, so there the
-victim dies at the clip's end, as it does without a trigger; without a paired
-clip (`pa_KillMove1HMDecapKnife`, `pa_KillMoveH2HNeckBreak` and
+victim dies as the killer's side ends (its last end trigger, below; the
+werewolf's comes up to a second before the file is over), or at the clip's end
+without one; without a paired clip (`pa_KillMove1HMDecapKnife`, `pa_KillMoveH2HNeckBreak` and
 `pa_2HWKillMoveA` have none in the vanilla project) the old guesses stand in:
 70 units ahead, facing the attacker, dead after 2.5 s. Each actor plays one
 killmove at a time. The player, on either side, cannot swing, bash, block,
@@ -433,8 +434,9 @@ ends with triggers that carry its side's prefix, `NPCpairedStop` and
 `NPCPairEnd` (the dragon's `2_PairEnd`), and its graph is sent the same names
 without it: `PairedStop` and `PairEnd`. The human graph's rip of the heart
 ends with the weapon sheathed; a weapon that was out before the pair is drawn
-again. TODO(unverified): that the original passes the prefixed triggers on in
-this way, and draws the weapon again.
+again, unless its owner put it away meanwhile. TODO(unverified): that the
+original passes the prefixed triggers on in this way, and draws the weapon
+again.
 
 A pair breaks, with no blow, when either side dies, is disabled or leaves,
 when the killer is staggered, bleeding out or paralyzed, or when its graph
@@ -442,8 +444,9 @@ leaves the clip. Both graphs are then sent `PairedStop`, the way out of the
 human, werewolf and vampire lord states, and `PairEnd`, the way out of the
 dragon's, and the player is let go; a paired event no update has taken yet is
 withdrawn, and a pair already broken at its first step never tells the
-victim. A load takes every graph out of its pair the same way. (A stagger of the victim does not break it. TODO(unverified): what the
-original does about a third actor's blow on either side.)
+victim. A load takes every graph out of its pair the same way. (A stagger of
+the victim does not break it. TODO(unverified): what the original does about a
+third actor's blow on either side.)
 
 The player can be the victim too, as in the original (UESP, "Skyrim:
 Combat"): its body is held where the clip puts it, turned as it says, and it

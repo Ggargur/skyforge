@@ -40,10 +40,10 @@
 //! see `sky_hkx::paired`), holds both, sends the event to both graphs
 //! (each plays its own side of the pair: the renderer poses the victim
 //! by the `2_` tracks), beheads the victim when its clip says
-//! (`2_Decapitate`) and kills it when it says (`2_KillActor`, else at the
-//! clip's end). The paired clip is the one the event leads to in the
-//! killer's behavior project ([`Pairings`]); without one the old guesses
-//! stand in ([`Pairing::fallback`]).
+//! (`2_Decapitate`) and kills it when it says (`2_KillActor`, else as the
+//! killer's side of the clip ends). The paired clip is the one the event
+//! leads to in the killer's behavior project ([`Pairings`]); without one
+//! the old guesses stand in ([`Pairing::fallback`]).
 //!
 //! The player can be the victim, as in the original (UESP, "Skyrim:
 //! Combat": enemies perform killmoves on the player too): its body is
@@ -149,7 +149,9 @@ pub struct Pairing {
     /// The victim's turn from the killer's facing (radians,
     /// counterclockwise from above; pi faces the killer).
     pub yaw: f32,
-    /// Seconds from the start until the victim dies.
+    /// Seconds from the start until the victim dies: at [`KILL_EVENT`],
+    /// else as the killer's graph is told to leave the pair
+    /// ([`pair_end`]), else at the clip's end.
     pub kill_at: f32,
     /// Seconds from the start until the head comes off, for a beheading.
     pub decapitate_at: Option<f32>,
@@ -180,10 +182,18 @@ impl Pairing {
                 .map(|&(t, _)| t)
         };
         let length = anim.duration.max(0.0);
+        // The last one: a clip may raise them at its start too.
+        let end = || {
+            let mut ends = triggers.iter().rev().filter(|t| pair_end(&t.1).is_some());
+            ends.next().map(|t| t.0).filter(|&t| t > 0.0)
+        };
         Some(Pairing {
             offset: Vec3::from(o.translation),
             yaw: o.yaw,
-            kill_at: at(KILL_EVENT).unwrap_or(length).min(length.max(0.1)),
+            kill_at: at(KILL_EVENT)
+                .or_else(end)
+                .unwrap_or(length)
+                .min(length.max(0.1)),
             decapitate_at: at(DECAPITATE_EVENT),
         })
     }
@@ -787,7 +797,13 @@ mod tests {
         assert!((p.offset - Vec3::new(0.0, 80.0, 0.0)).length() < 1e-3);
         assert!((p.yaw.abs() - std::f32::consts::PI).abs() < 1e-3);
         assert_eq!((p.kill_at, p.decapitate_at), (2.5, Some(1.0)));
-        // Without a kill event the victim dies at the end.
+        // Without a kill event the victim dies as the killer's side ends,
+        // which the werewolf's does before the file is over.
+        let ends = [(-0.8, "NPCPairedStop"), (1.7, "NPCPairedStop")];
+        let p = Pairing::of(&ends.map(|(t, e)| (t, e.to_owned())), &file).unwrap();
+        assert_eq!(p.kill_at, 1.7);
+        let p = Pairing::of(&[(0.0, "2_PairEnd".to_owned())], &file).unwrap();
+        assert_eq!(p.kill_at, 3.0);
         let p = Pairing::of(&[], &file).unwrap();
         assert_eq!((p.kill_at, p.decapitate_at), (3.0, None));
     }

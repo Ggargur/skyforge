@@ -499,7 +499,7 @@ struct PairPlay {
     event: Option<u16>,
     /// The killer's side.
     leads: bool,
-    /// The weapon was out when it began.
+    /// Its owner has the weapon out: so when it began, or told since.
     drawn: bool,
 }
 
@@ -720,6 +720,14 @@ impl Animator {
             return false;
         }
         self.instance.send_named(p, name);
+        if let Some(pair) = &mut self.pair {
+            // Its owner puts the weapon away, or takes it out, meanwhile.
+            if name.eq_ignore_ascii_case("Unequip") {
+                pair.drawn = false;
+            } else if name.eq_ignore_ascii_case("WeapEquip") {
+                pair.drawn = true;
+            }
+        }
         if is_attack_event(name) {
             self.lunge = Some((0.0, self.playing.clone()));
             self.follower.reset();

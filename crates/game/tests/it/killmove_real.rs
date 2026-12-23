@@ -6,7 +6,7 @@ use std::sync::Arc;
 
 use glam::Vec3;
 use sky_game::animation::{Animator, vfs_projects};
-use sky_game::combat::killmove::PAIR_STOP;
+use sky_game::combat::killmove::{PAIR_SLACK, PAIR_STOP};
 use sky_game::combat::{Gear, Phase, Swing};
 use sky_game::idles::IdleTree;
 use sky_game::player_graph::{Hands, PlayerFrame, PlayerGraph};
@@ -205,6 +205,64 @@ fn every_pair_is_left_at_its_end_and_when_it_breaks() {
         }
     }
     assert!(stuck.is_empty(), "{}: {stuck:#?}", stuck.len());
+}
+
+/// The killer's graph stays on its clip until the victim dies, but for the
+/// slack the fight allows, or the pair would count as broken: also the
+/// werewolf's, whose clips name no kill and are left before their file ends.
+#[test]
+#[ignore = "needs SKYRIM_DATA"]
+fn no_killer_leaves_its_pair_before_the_kill() {
+    let Some(data) = data_dir() else { return };
+    let f = fight(&data);
+    let source = vfs_projects(Arc::clone(&f.setup.vfs));
+    let assets = sky_game::live::AiAssets::from_vfs(Arc::clone(&f.setup.vfs));
+    let pairings = assets.pairings.expect("pairings");
+    let mut early = Vec::new();
+    for (key, events) in paired_events(&f.setup.world) {
+        let path = PROJECTS.iter().find(|p| p.0 == key).expect("known").1;
+        let project = source(path).expect("project");
+        for event in &events {
+            let Some(pairing) = pairings.pairing(Some(&project), event) else {
+                continue;
+            };
+            let mut a = Animator::new(Arc::clone(&project), 0.0);
+            run(&mut a, 0.2);
+            a.play_pair(event, true);
+            run(&mut a, (pairing.kill_at - PAIR_SLACK).max(0.1));
+            if !paired_plays(&a) {
+                early.push(format!("{key} {event}: {}", pairing.kill_at));
+            }
+        }
+    }
+    assert!(early.is_empty(), "{early:#?}");
+}
+
+/// A weapon put away while the pair plays stays away after it.
+#[test]
+#[ignore = "needs SKYRIM_DATA"]
+fn a_weapon_put_away_in_a_pair_is_not_drawn_again() {
+    let Some(data) = data_dir() else { return };
+    let f = fight(&data);
+    let project = vfs_projects(Arc::clone(&f.setup.vfs))(HUMAN).expect("human");
+    for event in ["pa_KillMove1HMBackStab", "pa_KillMoveDLC02RipHeartOut"] {
+        for away in [false, true] {
+            let mut a = Animator::new(Arc::clone(&project), 0.0);
+            a.set_variable("iRightHandType", 1.0);
+            run(&mut a, 0.2);
+            a.send_event("weapEquip");
+            run(&mut a, 3.0);
+            a.play_pair(event, true);
+            run(&mut a, 0.5);
+            if away {
+                a.set_variable("iRightHandType", 0.0);
+                a.send_event("Unequip");
+            }
+            run(&mut a, 12.0);
+            let drawn = a.states().iter().any(|s| s == "Weap_Readied_State");
+            assert_eq!(drawn, !away, "{event}: {:?}", a.states());
+        }
+    }
 }
 
 /// The player in front of Embershard's bandit, with its graphs, its
