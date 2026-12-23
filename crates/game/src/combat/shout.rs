@@ -59,6 +59,12 @@ pub fn exhale_event(words: usize) -> &'static str {
     EXHALES[words.clamp(1, EXHALES.len()) - 1][0]
 }
 
+/// Whether `event` is one that ends a shout: its exhale
+/// ([`exhale_event`]), or `shoutStop`.
+pub(crate) fn ends_shout(event: &str) -> bool {
+    event == "shoutStop" || EXHALES.iter().any(|e| e[0] == event)
+}
+
 /// Sends a graph the `event` its cast owes, `drawn` when its weapons are
 /// out. An exhale ([`exhale_event`]) goes as `shoutRelease` where the
 /// graph takes that, else as the human graphs' own; one that takes

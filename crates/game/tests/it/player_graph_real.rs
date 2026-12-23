@@ -1272,10 +1272,19 @@ fn a_shout_exhales_by_its_words_and_weapon_and_a_load_ends_it() {
             ..PlayerFrame::default()
         };
         go(&mut g, &mut f, 0.0, 2.0);
+        // Before the graph has updated since `shoutStart`, or after.
+        for inhaled in [0.0, 0.5] {
+            g.send_owed("shoutStart");
+            go(&mut g, &mut f, 0.0, inhaled);
+            g.send_owed("shoutStop");
+            go(&mut g, &mut f, 0.0, 1.0);
+            assert!(!any(&playing(&g), "shout_"), "{:?}", playing(&g));
+        }
+        // Another cast's event does not take the waiting exhale's place.
         g.send_owed("shoutStart");
-        go(&mut g, &mut f, 0.0, 0.5);
-        g.send_owed("shoutStop");
-        go(&mut g, &mut f, 0.0, 1.0);
-        assert!(!any(&playing(&g), "shout_"), "{:?}", playing(&g));
+        g.send_owed(sky_game::combat::shout::exhale_event(1));
+        g.send_owed("attackStop");
+        go(&mut g, &mut f, 0.0, 0.4);
+        assert!(any(&playing(&g), "shout_exhale"), "{:?}", playing(&g));
     }
 }

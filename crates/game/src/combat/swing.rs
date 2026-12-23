@@ -173,8 +173,9 @@ impl Combat {
 
     /// The player pressed an attack key with the hands of `swing`, facing
     /// `yaw` from `feet` (the left only with a weapon in it, both only
-    /// with a weapon in each hand, else the right). Holding its block, it bashes. Without
-    /// stamina a power attack is a normal one, and a bash nothing.
+    /// with a weapon in each hand, else the right). Holding its block, it
+    /// bashes. Without stamina a power attack is a normal one, and a bash
+    /// nothing.
     pub fn player_press(
         &mut self,
         ai: &Ai,
@@ -236,7 +237,7 @@ impl Combat {
             rt.damage_actor_value(player, "stamina", cost);
         }
         if !bash {
-            let reach = self.reach(rt, player, 1.0);
+            let reach = self.player_reach(rt, swing);
             let target = Self::player_target(ai, rt, feet, yaw, reach);
             if let Some(target) = target
                 && let Some(foe) = Self::spot(ai, scales, target)
@@ -291,7 +292,7 @@ impl Combat {
         let reach = if bash {
             self.config.bash.reach
         } else {
-            self.reach(rt, player, 1.0)
+            self.player_reach(rt, swing)
         };
         let Some(target) = Self::player_target(ai, rt, feet, yaw, reach) else {
             eprintln!("attack: nobody in reach");

@@ -1998,6 +1998,14 @@ impl Combat {
         reach_of(&self.gear, &self.config, rt, actor, scale)
     }
 
+    /// How far the player's `swing` reaches: as the weapon of its hand
+    /// does, or the fist. TODO(unverified): both hands reach as the right.
+    fn player_reach(&self, rt: &Runtime, swing: Swing) -> f32 {
+        let gear = self.gear.get(&rt.player());
+        let weapon = gear.and_then(|g| g.hand(swing.hands()[0]));
+        weapon_reach(weapon, &self.config, rt, rt.player())
+    }
+
     /// Chooses what each running actor does this frame (before the AI
     /// moves them): targets, orders, and the graph events of draws,
     /// swings and blocks. Lines of sight are asked of `collision` (the
@@ -4760,15 +4768,25 @@ fn reach_of(
     actor: GlobalFormId,
     scale: f32,
 ) -> f32 {
-    let units = match gear.get(&actor).and_then(|g| g.weapon.as_ref()) {
+    let weapon = gear.get(&actor).and_then(|g| g.weapon.as_ref());
+    weapon_reach(weapon, config, rt, actor) * scale
+}
+
+/// How far `actor` reaches with `weapon`, or with its fists.
+fn weapon_reach(
+    weapon: Option<&EquippedWeapon>,
+    config: &CombatConfig,
+    rt: &Runtime,
+    actor: GlobalFormId,
+) -> f32 {
+    match weapon {
         Some(w) => w.info.reach.max(0.1) * config.combat_distance,
         // The race's unarmed reach (`UnarmedReach`), in units.
         None => rt
             .actor_value(actor, "unarmedreach")
             .filter(|r| *r > 0.0)
             .unwrap_or(0.7 * config.combat_distance),
-    };
-    units * scale
+    }
 }
 
 /// Whether a blow can kill an actor: an essential one never dies (it

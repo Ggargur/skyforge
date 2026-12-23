@@ -1138,6 +1138,47 @@ fn a_push_on_the_player_tells_its_graph_what_it_broke_off() {
 }
 
 #[test]
+fn a_shout_a_paralysis_breaks_off_is_stopped_in_the_graph() {
+    let mut a = arena(bare, Vec3::new(600.0, 0.0, 0.0));
+    let player = a.rt.player();
+    a.tick();
+    give_unrelenting_force(&mut a);
+    a.driver.combat.player_shout(&a.rt).expect("shout");
+    let paralyze = a.rt.magic_item(id(mx::PARALYZE)).expect("paralyze");
+    a.rt.apply_magic(Cast {
+        item: &paralyze,
+        target: player,
+        caster: Some(a.npc),
+        seconds: None,
+        splash: false,
+    });
+    a.driver.told = Some(Vec::new());
+    a.tick();
+    assert_eq!(a.driver.combat.player_shouting(), None);
+    let told = a.driver.told.take().expect("told");
+    assert_eq!(told, ["shoutStart", "shoutStop"]);
+}
+
+#[test]
+fn a_swing_reaches_as_far_as_the_weapon_of_its_hand() {
+    use sky_game::combat::Swing;
+    // Past the fist's reach, within the sword's.
+    let mut a = arena(bare, Vec3::new(145.0, 0.0, 0.0));
+    let player = a.rt.player();
+    a.tick();
+    let gear = Gear {
+        left: Some(weapon(&a.world, SWORD)),
+        ..Gear::default()
+    };
+    a.driver.combat.set_gear(player, gear);
+    let at = (a.player, 0.0);
+    let mut swing = |hand| a.driver.player_swing(&mut a.rt, at, hand, false);
+    assert_eq!(swing(Swing::Right), None);
+    let blow = swing(Swing::Left).expect("in reach");
+    assert_eq!(blow.source, Some(id(SWORD)));
+}
+
+#[test]
 fn a_load_tells_the_players_graph_what_was_up_and_no_more() {
     let mut a = arena(bare, Vec3::new(600.0, 0.0, 0.0));
     let player = a.rt.player();
