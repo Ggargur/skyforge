@@ -13,7 +13,7 @@
 //!
 //! Seen from under the water (#204): the under-water fog (`DNAM` 140,
 //! 144, 148), the water's image space (`INAM`, reduced to the colour
-//! grade of its `CNAM` and `TNAM`, see [`grade`]) and the related waters
+//! grade of its `CNAM` and `TNAM`, see [`color_grade`]) and the related waters
 //! (`GNAM`: daytime, nighttime, underwater; each one step deep) come with
 //! the style ([`style_of`]).
 
