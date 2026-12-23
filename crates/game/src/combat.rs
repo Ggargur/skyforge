@@ -821,6 +821,9 @@ pub struct Fighter {
     /// the last one counted.
     friend_hits: u32,
     since_friend_hit: f32,
+    /// The player has struck it: its friends may take its side. Not
+    /// saved; the helpers' targets are.
+    struck_by_player: bool,
     /// Seconds without a target.
     calm: f32,
     /// A stagger to send its graph ([`Combat::send_pending`]), and how
@@ -910,6 +913,7 @@ impl Fighter {
             look_in,
             friend_hits: 0,
             since_friend_hit: FRIEND_HIT_TIMER,
+            struck_by_player: false,
             calm: 0.0,
             stagger_owed: false,
             recovery: None,
@@ -2109,6 +2113,12 @@ impl Combat {
             .iter()
             .filter_map(|(&id, f)| f.target.map(|t| (id, t)))
             .collect();
+        // Those the player has struck: see `takes_a_side`.
+        let struck: std::collections::HashSet<GlobalFormId> = self
+            .fighters
+            .iter()
+            .filter_map(|(&id, f)| f.struck_by_player.then_some(id))
+            .collect();
         // Who was mid-swing last frame, for those who block or bash.
         let swinging: std::collections::HashSet<GlobalFormId> = self
             .fighters
@@ -2428,6 +2438,7 @@ impl Combat {
                     (player_id, player),
                     &ids,
                     &fights,
+                    &struck,
                     id,
                     me.feet,
                     spellbound.frenzied,
@@ -3123,6 +3134,7 @@ impl Combat {
         player: (GlobalFormId, Vec3),
         ids: &[GlobalFormId],
         fights: &[(GlobalFormId, GlobalFormId)],
+        struck: &std::collections::HashSet<GlobalFormId>,
         id: GlobalFormId,
         at: Vec3,
         frenzied: bool,
@@ -3189,6 +3201,7 @@ impl Combat {
                 || (team && ours(foe))
                 || !fightable(foe)
                 || rt.is_dead(friend)
+                || (foe == player.0 && !Self::takes_a_side(rt, id, friend, player.0, struck))
             {
                 continue;
             }
@@ -3209,6 +3222,26 @@ impl Combat {
             }
         }
         best.map(|(_, foe)| foe)
+    }
+
+    /// Whether `id` may help `friend` against the player: the player
+    /// struck the friend, or the friend or `id` is one that attacks the
+    /// player on sight. A friend that fights the player otherwise (a
+    /// script set it on) draws nobody in: the opening's dragon, under a
+    /// truce with Ralof, is no reason for Ralof to kill the prisoner.
+    /// TODO(unverified): the original's rule.
+    fn takes_a_side(
+        rt: &Runtime,
+        id: GlobalFormId,
+        friend: GlobalFormId,
+        player: GlobalFormId,
+        struck: &std::collections::HashSet<GlobalFormId>,
+    ) -> bool {
+        let hostile = |who: GlobalFormId| {
+            let aggression = rt.actor_value(who, "aggression").unwrap_or(0.0);
+            attacks_on_sight(aggression, rt.actor_reaction(who, player))
+        };
+        struck.contains(&friend) || rt.was_assaulted(friend) || hostile(friend) || hostile(id)
     }
 
     /// Whether the bow of `gear` is a crossbow.
@@ -4534,6 +4567,9 @@ impl Combat {
         }
         if aware {
             self.alert_to_player(rt, victim);
+        }
+        if let Some(f) = self.fighters.get_mut(&victim) {
+            f.struck_by_player = true;
         }
         if enemy || !rt.harm_is_crime(victim) {
             return;
