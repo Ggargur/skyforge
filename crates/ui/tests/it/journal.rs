@@ -410,7 +410,10 @@ fn the_stats_page_lists_the_lines_by_category() {
     // All six categories show, the last (crime) too.
     let categories: Vec<_> = (0..24)
         .filter_map(|i| {
-            match get(&mut m, &format!("{STATS}.CategoryList.Entry{i}.textField.text")) {
+            match get(
+                &mut m,
+                &format!("{STATS}.CategoryList.Entry{i}.textField.text"),
+            ) {
                 Value::String(s) if !s.trim().is_empty() => Some(s),
                 _ => None,
             }
