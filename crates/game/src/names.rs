@@ -480,8 +480,7 @@ impl Names {
         reference: GlobalFormId,
     ) -> Option<String> {
         let named = Self::named_by(world, base, reference);
-        self.full(world, named)
-            .or_else(|| self.full(world, base))
+        self.full(world, named).or_else(|| self.full(world, base))
     }
 
     /// [`Names::name_of`] for the short name (`SHRT`).

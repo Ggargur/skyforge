@@ -128,9 +128,8 @@ fn a_guards_prompt_has_its_templates_name() {
     let Some(data) = data_dir() else {
         return;
     };
-    let setup =
-        sky_game::setup::load_cell(&data, None, None, "WhiterunDragonsreachBasement")
-            .expect("cell");
+    let setup = sky_game::setup::load_cell(&data, None, None, "WhiterunDragonsreachBasement")
+        .expect("cell");
     let world = &setup.world;
     let (names, _) = Names::load(world, &setup.vfs, "english");
     let guard = setup

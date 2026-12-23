@@ -1189,20 +1189,19 @@ impl State {
                 let form = self.alias_by_name(quest?, name)?;
                 // A reference is named by its base; a location by itself.
                 let named = |st: &mut State, names: &mut NamesOf<'_>| {
-                        let base = st.reference(form).and_then(|r| r.base);
-                        // The player goes by the name it was given.
-                        let player = form == st.player
-                            || form == st.player_base
-                            || base == Some(st.player_base);
-                        if player && !st.character.name.is_empty() {
-                            return Some(ObjectNames {
-                                full: st.character.name.clone(),
-                                short: None,
-                            });
-                        }
-                        base.and_then(|b| names(b, form))
+                    let base = st.reference(form).and_then(|r| r.base);
+                    // The player goes by the name it was given.
+                    let player =
+                        form == st.player || form == st.player_base || base == Some(st.player_base);
+                    if player && !st.character.name.is_empty() {
+                        return Some(ObjectNames {
+                            full: st.character.name.clone(),
+                            short: None,
+                        });
+                    }
+                    base.and_then(|b| names(b, form))
                         .or_else(|| names(form, form))
-                    };
+                };
                 match alias.strip_prefix("alias.") {
                     None => Some(named(self, names)?.full),
                     Some("shortname") => {

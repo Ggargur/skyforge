@@ -428,7 +428,10 @@ fn a_message_box_with_crlf_breaks_once_and_keeps_the_end() {
         (h, room, shown)
     };
     let (h, room, shown) = height(text);
-    assert_eq!(height(&text.replace("\r\n", "\n")), (h.clone(), room.clone(), shown.clone()));
+    assert_eq!(
+        height(&text.replace("\r\n", "\n")),
+        (h.clone(), room.clone(), shown.clone())
+    );
     let (Value::Number(h), Value::Number(room), Value::String(shown)) = (h, room, shown) else {
         panic!("no message field");
     };

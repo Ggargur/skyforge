@@ -333,12 +333,7 @@ impl Lockpicking {
 /// From the pick model as drawn to the lock's space, the pick upright.
 fn pick_pose() -> Mat4 {
     let [x, y, z, at] = PICK_BODY_REST.map(Vec3::from);
-    let rest = Mat4::from_cols(
-        x.extend(0.0),
-        y.extend(0.0),
-        z.extend(0.0),
-        at.extend(1.0),
-    );
+    let rest = Mat4::from_cols(x.extend(0.0), y.extend(0.0), z.extend(0.0), at.extend(1.0));
     Mat4::from_translation(PICK_NODE - CORE)
         * Mat4::from_rotation_x(PICK_NODE_TURN)
         * Mat4::from_translation(PICK_BODY)

@@ -54,10 +54,7 @@ fn intro_end(nif: &Nif, name: &str) -> (Option<Vec3>, Option<Quat>) {
         && let AnimData::Transform(keys) = &**d
     {
         let s = keys.evaluate(seq.stop_time);
-        t = s
-            .translation
-            .map(|v| Vec3::from(<[f32; 3]>::from(v)))
-            .or(t);
+        t = s.translation.map(|v| Vec3::from(<[f32; 3]>::from(v))).or(t);
         r = s.rotation.and_then(|q| quat(q.into())).or(r);
     }
     (t, r)
@@ -86,9 +83,9 @@ fn the_lock_and_the_pick_lie_as_their_models_say() {
     }
     // The core under it, after the wrench's `Intro`.
     let (lock_at, _) = intro_end(&shiv, "LockPickLock01");
-    let tumbler = shiv.walk().find(|v| {
-        v.block.av_object().and_then(|a| a.name()) == Some("LockPickLockTumble")
-    });
+    let tumbler = shiv
+        .walk()
+        .find(|v| v.block.av_object().and_then(|a| a.name()) == Some("LockPickLockTumble"));
     let rest = mat(node(&shiv, "LockPickLock01")).1;
     let (_, world) = mat(tumbler.expect("core").transform);
     let core = world - rest + lock_at.expect("the lock moves");
@@ -101,7 +98,10 @@ fn the_lock_and_the_pick_lie_as_their_models_say() {
     ] {
         let (t, r) = intro_end(&pick, name);
         assert!(t.expect(name).abs_diff_eq(at, 1e-3), "{name}: {t:?}");
-        assert!(r.expect(name).dot(turn(angle)).abs() > 0.9999, "{name}: {r:?}");
+        assert!(
+            r.expect(name).dot(turn(angle)).abs() > 0.9999,
+            "{name}: {r:?}"
+        );
     }
     let (m, at) = mat(node(&pick, "LockPickBody"));
     let [x, y, z, w] = PICK_BODY_REST.map(Vec3::from);

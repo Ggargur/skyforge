@@ -327,12 +327,19 @@ fn a_sneaking_players_prompt_for_an_actor_is_spickpocket() {
     // No `sPickpocket` in the load order: the original's English.
     let w = doors_world().expect("world");
     assert_eq!(
-        n.pickpocket_text(&w, gid(fx::INNKEEPER_BASE), gid(fx::INNKEEPER)).as_deref(),
+        n.pickpocket_text(&w, gid(fx::INNKEEPER_BASE), gid(fx::INNKEEPER))
+            .as_deref(),
         Some("Pickpocket Hulda")
     );
     // Only actors are pickpocketed.
-    assert_eq!(n.pickpocket_text(&w, gid(fx::CHEST_BASE), gid(fx::INNKEEPER)), None);
-    assert_eq!(n.pickpocket_text(&w, gid(fx::WALL_BASE), gid(fx::INNKEEPER)), None);
+    assert_eq!(
+        n.pickpocket_text(&w, gid(fx::CHEST_BASE), gid(fx::INNKEEPER)),
+        None
+    );
+    assert_eq!(
+        n.pickpocket_text(&w, gid(fx::WALL_BASE), gid(fx::INNKEEPER)),
+        None
+    );
     // The load order's `sPickpocket`, read once.
     let mut doors = doors_plugin();
     let mut b = sub(b"EDID", &zstr("sPickpocket"));
@@ -343,7 +350,8 @@ fn a_sneaking_players_prompt_for_an_actor_is_spickpocket() {
     let reads = w.settings_reads();
     for _ in 0..3 {
         assert_eq!(
-            n.pickpocket_text(&w, gid(fx::INNKEEPER_BASE), gid(fx::INNKEEPER)).as_deref(),
+            n.pickpocket_text(&w, gid(fx::INNKEEPER_BASE), gid(fx::INNKEEPER))
+                .as_deref(),
             Some("Taschendiebstahl Hulda")
         );
     }

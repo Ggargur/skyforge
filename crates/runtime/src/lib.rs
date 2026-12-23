@@ -448,7 +448,8 @@ pub use anim_events::{AnimationGraph, AnimationRequest, MAX_ANIMATION_REQUESTS};
 pub use conditions::{CREATED_PLUGIN, LocationEnablePoint, LocationLists, UniqueActor};
 pub use copies::ItemCopy;
 pub use dialogue::{
-    DialogueLine, DialogueText, NamesOf, ObjectNames, SayStage, ScriptedSay, SpokenResponse, TopicChoice,
+    DialogueLine, DialogueText, NamesOf, ObjectNames, SayStage, ScriptedSay, SpokenResponse,
+    TopicChoice,
 };
 pub use error::{Error, Result};
 pub use forms::{EventKind, LeveledAddition};
