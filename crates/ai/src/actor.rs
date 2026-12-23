@@ -61,10 +61,12 @@ use sky_physics::{CollisionWorld, MoveInput, Movement, PLAYER, Player, PlayerCon
 
 use crate::flight::{FlightSpeeds, Wish};
 use crate::furniture::{FurnitureSet, MarkerUse, Seat};
-use crate::locomotion::{ClipBlend, GaitBlend, Mover, Steer, turn_toward};
+use crate::locomotion::{ClipBlend, GaitBlend, Mover, Steer, turn_toward, within};
 use crate::navmesh::{NavWorld, Path, PathError, PathLimits, PathSearch, STAND_TOLERANCE};
 use crate::package::{Choice, Location, Package, ProcedureKind, Target, select};
-use crate::procedure::{Activity, Allow, Links, MoveStatus, Order, Phase, ProcInput, Procedure};
+use crate::procedure::{
+    Activity, Allow, Links, MoveStatus, Order, Phase, ProcInput, Procedure, arrival_tolerance,
+};
 use crate::rng::Rng;
 use crate::time::GameTime;
 use sky_records::package::PackageSchedule;
@@ -144,6 +146,11 @@ pub trait AiHost {
         let _ = (actor, cell);
         None
     }
+    /// Whether `cell` is in `actor`'s space. By default it is when there
+    /// is no way into it.
+    fn cell_here(&mut self, actor: GlobalFormId, cell: GlobalFormId) -> bool {
+        self.way_into(actor, cell).is_none()
+    }
     /// Whether procedure-tree branch conditions pass, run on `actor`
     /// (see [`Package::resolve`]). By default they do.
     fn branch_conditions_pass(
@@ -160,6 +167,7 @@ pub trait AiHost {
 /// A procedure's questions about references, answered by the host.
 struct HostLinks<'a> {
     host: &'a mut dyn AiHost,
+    actor: GlobalFormId,
 }
 
 impl Links for HostLinks<'_> {
@@ -169,12 +177,22 @@ impl Links for HostLinks<'_> {
     fn position(&mut self, reference: GlobalFormId) -> Option<Vec3> {
         self.host.position_of(reference)
     }
+    fn here(&mut self, reference: GlobalFormId) -> bool {
+        is_here(self.host, self.actor, reference)
+    }
+}
+
+/// Whether the way to `reference` is the reference itself.
+fn is_here(host: &mut dyn AiHost, actor: GlobalFormId, reference: GlobalFormId) -> bool {
+    let at = host.position_of(reference);
+    at.is_some() && host.way_to(actor, reference) == at
 }
 
 /// A package change.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum AiEvent {
-    /// `OnPackageEnd(old)`.
+    /// `OnPackageEnd(old)`: the procedure got done, or, for one whose end
+    /// is not told apart, the package is taken away.
     End {
         actor: GlobalFormId,
         package: GlobalFormId,
@@ -336,6 +354,9 @@ pub struct AiActor {
     search: Option<PathSearch>,
     status: MoveStatus,
     centre: Option<Vec3>,
+    /// The centre is the package's own place, not the way out toward it
+    /// nor what stands in for a place not found.
+    at_place: bool,
     target: Option<Vec3>,
     body: Body,
     yaw: f32,
@@ -363,6 +384,8 @@ pub struct AiActor {
     /// A scene's or an alias's package that was taken away while it ran,
     /// its end not yet told.
     ended: Option<GlobalFormId>,
+    /// The end of the package that runs was told ([`AiEvent::End`]).
+    finished: bool,
     /// Root motion still to apply ([`Ai::shove`]).
     shove: Vec3,
     /// The speed the animation moves the actor at, and the seconds since
@@ -419,6 +442,35 @@ impl AiActor {
     /// it was entered from, and whether it is a bedroll.
     pub fn pose(&self) -> Option<(MarkerUse, crate::furniture::Side, bool)> {
         self.pose
+    }
+
+    /// [`Procedure::finished`] of what it runs.
+    fn finished_now(&self) -> Option<bool> {
+        let repeat = self.choice.as_ref().is_none_or(|c| c.allow.repeat);
+        self.procedure.as_ref()?.finished(repeat)
+    }
+
+    /// Whether the package's procedure got done with the actor where it is
+    /// to be. A travel that only stands (no way there, a place not found,
+    /// a door on the way) has not arrived.
+    fn done_now(&self) -> bool {
+        let travel = |p: &Procedure| p.kind == ProcedureKind::Travel;
+        self.finished_now() == Some(true)
+            && self.combat.is_none()
+            && (!self.procedure.as_ref().is_some_and(travel) || self.at_own_place())
+    }
+
+    fn at_own_place(&self) -> bool {
+        let radius = self
+            .choice
+            .as_ref()
+            .and_then(|c| c.location)
+            .map_or(0.0, |l| l.radius);
+        let feet = self.feet();
+        self.at_place
+            && self
+                .centre
+                .is_some_and(|c| within(feet, c, arrival_tolerance(radius)))
     }
 
     /// Its character controller (scaled to its size).
@@ -676,6 +728,7 @@ impl Ai {
             search: None,
             status: MoveStatus::Idle,
             centre: None,
+            at_place: false,
             target: None,
             body: Body::Kinematic(spec.feet),
             yaw: spec.yaw,
@@ -691,6 +744,7 @@ impl Ai {
             scene_package: false,
             alias_packages: 0,
             ended: None,
+            finished: false,
             shove: Vec3::ZERO,
             pace: None,
             stats: ActorStats::default(),
@@ -1131,6 +1185,17 @@ impl Ai {
                 &mut self.furniture,
                 if near { &crowd } else { &[] },
             );
+            // Once each time the package's procedure gets done.
+            if !a.finished
+                && a.done_now()
+                && let Some(package) = a.package().map(|p| p.id)
+            {
+                a.finished = true;
+                events.push(AiEvent::End {
+                    actor: a.reference,
+                    package,
+                });
+            }
         }
         stats.time = t0.elapsed();
         (events, stats)
@@ -1295,8 +1360,13 @@ fn evaluate_package(
         }
         let actor = a.reference;
         let ended = a.ended.take();
+        // A package taken away ends with its change unless its end is one
+        // the procedure tells ([`Procedure::finished`]).
+        let ends_here = a.finished_now().is_none();
         if let Some(package) = ended {
-            events.push(AiEvent::End { actor, package });
+            if ends_here {
+                events.push(AiEvent::End { actor, package });
+            }
             events.push(AiEvent::Change { actor, package });
         }
         let next = select(&a.packages, time, |p| host.conditions_pass(actor, p));
@@ -1310,10 +1380,12 @@ fn evaluate_package(
             if next != a.current
                 && let Some(old) = old
             {
-                events.push(AiEvent::End {
-                    actor,
-                    package: old,
-                });
+                if ends_here {
+                    events.push(AiEvent::End {
+                        actor,
+                        package: old,
+                    });
+                }
                 events.push(AiEvent::Change {
                     actor,
                     package: old,
@@ -1352,7 +1424,9 @@ fn evaluate_package(
                     }
                     _ => Procedure::new(choice.procedure.clone()),
                 });
-                a.centre = resolve_location(a, &choice, host);
+                let place = resolve_location(a, &choice, host);
+                a.centre = place.map(|p| p.0);
+                a.at_place = place.is_some_and(|p| p.1);
                 a.place_ref = place_reference(a, &choice, host);
                 a.target_ref = target_reference(a, &choice, host);
                 a.area = match choice.location.map(|l| l.place) {
@@ -1360,6 +1434,8 @@ fn evaluate_package(
                     _ => choice.location.map_or(0.0, |l| l.radius).max(MIN_AREA),
                 };
                 a.choice = Some(choice);
+                // One resumed from a save where it was done told it then.
+                a.finished = a.done_now();
             }
         }
     }
@@ -1404,15 +1480,18 @@ fn tick_actor(
             target_ref: a.target_ref,
             gait,
             allow,
-            // A detour's walk is not the procedure's.
-            status: if a.detour.is_some() {
+            // A detour's walk is not the procedure's, nor is a fight's.
+            status: if a.detour.is_some() || a.combat.is_some() {
                 MoveStatus::Idle
             } else {
                 a.status
             },
             nav: f.nav,
             furniture,
-            links: &mut HostLinks { host },
+            links: &mut HostLinks {
+                host,
+                actor: a.reference,
+            },
             rng: &mut a.rng,
             dt,
         }),
@@ -1705,7 +1784,10 @@ fn tick_actor(
         status: a.status,
         nav: f.nav,
         furniture,
-        links: &mut HostLinks { host },
+        links: &mut HostLinks {
+            host,
+            actor: a.reference,
+        },
         rng: &mut a.rng,
         dt: 0.0,
     });
@@ -1830,23 +1912,43 @@ fn target_reference(a: &AiActor, c: &Choice, host: &mut dyn AiHost) -> Option<Gl
     }
 }
 
-fn resolve_location(a: &AiActor, p: &Choice, host: &mut dyn AiHost) -> Option<Vec3> {
+/// Where a package's location sends the actor, and whether that is the
+/// place itself rather than the way out toward it or what stands in for a
+/// place not found.
+fn resolve_location(a: &AiActor, p: &Choice, host: &mut dyn AiHost) -> Option<(Vec3, bool)> {
     let l = p.location?;
+    let actor = a.reference;
+    let reference = |host: &mut dyn AiHost, r| {
+        let way = host.way_to(actor, r)?;
+        Some((way, is_here(host, actor, r)))
+    };
     Some(match l.place {
-        Location::NearReference(r) => host.way_to(a.reference, r)?,
-        Location::InCell(c) => match host.way_into(a.reference, c) {
-            Some(way) => way,
-            None if a.editor_cell == Some(c) => a.editor_feet,
-            None => a.feet(),
+        Location::NearReference(r) => reference(host, r)?,
+        Location::InCell(c) => match host.way_into(actor, c) {
+            Some(way) => (way, false),
+            None => {
+                let at_home = a.editor_cell == Some(c);
+                let at = if at_home { a.editor_feet } else { a.feet() };
+                (
+                    at,
+                    (at_home || a.cell == Some(c)) && host.cell_here(actor, c),
+                )
+            }
         },
-        Location::NearEditorLocation | Location::Alias(_) | Location::Other(_) => a
-            .editor_cell
-            .and_then(|c| host.way_into(a.reference, c))
-            .unwrap_or(a.editor_feet),
-        Location::NearSelf => a.feet(),
+        // An alias left here is not filled, and other kinds of place are
+        // not done: the editor location stands in for them.
+        Location::NearEditorLocation | Location::Alias(_) | Location::Other(_) => {
+            let own = l.place == Location::NearEditorLocation
+                && a.editor_cell.is_none_or(|c| host.cell_here(actor, c));
+            match a.editor_cell.and_then(|c| host.way_into(actor, c)) {
+                Some(way) => (way, false),
+                None => (a.editor_feet, own),
+            }
+        }
+        Location::NearSelf => (a.feet(), true),
         Location::NearLinkedReference(kw) => {
-            let r = host.linked_reference(a.reference, kw)?;
-            host.way_to(a.reference, r)?
+            let r = host.linked_reference(actor, kw)?;
+            reference(host, r)?
         }
     })
 }

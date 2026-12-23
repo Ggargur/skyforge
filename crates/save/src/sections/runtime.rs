@@ -559,6 +559,7 @@ pub(crate) fn read_runtime(r: &mut Reader<'_>, vm: VmSnapshot) -> Result<Runtime
         character: Default::default(),
         markers: Default::default(),
         teammates: Vec::new(),
+        triggers: Default::default(),
         // In `BOOK` ([`read_books`]).
         books: Default::default(),
         // In `PROG` ([`read_progression`]).

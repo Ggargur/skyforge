@@ -149,6 +149,7 @@ impl<A: AudioOut> Session<A> {
         sc.host.bodies_moved(&poses);
         let events = self.rig.take_trigger_events();
         sc.host.trigger_events(&events);
+        sc.host.tick_triggers(if paused { 0.0 } else { dt });
         if let Some(points) = sc.host.take_lights() {
             self.lighting.points = points;
         }

@@ -69,6 +69,7 @@ mod summons;
 mod teammates;
 mod tethers;
 mod thievery;
+mod triggers;
 mod vm;
 mod weather;
 
@@ -90,7 +91,7 @@ pub(crate) struct SavedSection {
 
 /// The optional sections, in the order they are written and read (each
 /// after `RUNT`). Older builds skip the ones they do not know.
-pub(crate) const OPTIONAL: [SavedSection; 30] = [
+pub(crate) const OPTIONAL: [SavedSection; 31] = [
     // Version 2 added the actors held down and the protected bases.
     SavedSection {
         tag: *b"AVAL",
@@ -276,6 +277,12 @@ pub(crate) const OPTIONAL: [SavedSection; 30] = [
         version: 1,
         write: character::write,
         read: character::read,
+    },
+    SavedSection {
+        tag: *b"TRIG",
+        version: 1,
+        write: triggers::write,
+        read: triggers::read,
     },
 ];
 

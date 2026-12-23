@@ -76,7 +76,9 @@
 //! [`ScriptHost::bodies_moved`] takes the poses the physics found, tells
 //! the runtime (`GetPosition` follows) and keeps the crosshair on the body.
 //! [`ScriptHost::trigger_events`] sends `OnTriggerEnter` and
-//! `OnTriggerLeave` to the trigger's scripts.
+//! `OnTriggerLeave` to the trigger's scripts, for the player and for actors
+//! ([`crate::ai::sense_actors`]); [`ScriptHost::tick_triggers`] repeats
+//! `OnTrigger`.
 //!
 //! # Not done
 //!
@@ -681,7 +683,12 @@ pub struct ScriptHost {
     menu_mode: bool,
     /// What scripts changed in the last frame ([`ScriptHost::script_changes`]).
     script_changes: Vec<GlobalFormId>,
+    /// (trigger, occupant) entries waiting for the trigger's scripts.
+    entering: Vec<(GlobalFormId, GlobalFormId)>,
 }
+
+/// Most trigger entries waiting for their trigger to load.
+const MAX_ENTERING: usize = 256;
 
 impl ScriptHost {
     /// A host with no runtime yet: cells show by their static flags until
@@ -697,6 +704,7 @@ impl ScriptHost {
             times: VecDeque::new(),
             menu_mode: false,
             script_changes: Vec::new(),
+            entering: Vec::new(),
         }
     }
 
@@ -741,6 +749,7 @@ impl ScriptHost {
         // and kept levels) before the loaded one's go in: nothing the old
         // one did while this load ran is in them.
         let old = self.runtime.replace(runtime);
+        self.entering.clear();
         if let Some(o) = &old {
             o.detach_leveling();
         }
@@ -1198,6 +1207,35 @@ impl ScriptHost {
                 cell,
                 next: self.table.cells.get(&cell).map_or(0, |v| v.len() - 1),
             });
+        }
+        true
+    }
+
+    /// The shown reference `id` moved into the loaded cell `cell`: it
+    /// loads and unloads with that one from now on. Whether it changed
+    /// cells.
+    pub fn carry(&mut self, id: GlobalFormId, cell: CellKey) -> bool {
+        if !self.table.cells.contains_key(&cell) {
+            return false;
+        }
+        let Some(e) = self.table.entries.get_mut(&id) else {
+            return false;
+        };
+        // Its events are still on their way: not yet. Nor while either
+        // cell loads: that work goes by the place in the cell's list.
+        let loads = |j: &Job| {
+            matches!(j, Job::Load { cell: c, .. } | Job::Loaded { cell: c, .. }
+                if *c == cell || *c == e.cell)
+        };
+        if e.cell == cell || !e.processed || self.jobs.iter().any(loads) {
+            return false;
+        }
+        let old = std::mem::replace(&mut e.cell, cell);
+        if let Some(v) = self.table.cells.get_mut(&old) {
+            v.retain(|x| *x != id);
+        }
+        if let Some(v) = self.table.cells.get_mut(&cell) {
+            v.push(id);
         }
         true
     }
@@ -1698,11 +1736,11 @@ impl ScriptHost {
         }
     }
 
-    /// Occupants entered or left trigger volumes: sends `OnTriggerEnter`
-    /// and `OnTriggerLeave` to the trigger reference's scripts (and its
-    /// aliases') with the occupant as the argument (the player for now;
-    /// other occupants are not reported). Returns how many handlers were
-    /// queued.
+    /// Occupants entered or left trigger volumes: tells the runtime
+    /// ([`Runtime::send_trigger`]) with the occupant, the player or an
+    /// actor. One who enters a volume whose reference has not loaded for
+    /// scripts yet is told when it has ([`ScriptHost::tick_triggers`]).
+    /// Returns how many handlers were queued.
     pub fn trigger_events(&mut self, events: &[TriggerEvent]) -> usize {
         let Some(rt) = self.runtime.as_mut() else {
             return 0;
@@ -1710,15 +1748,45 @@ impl ScriptHost {
         let mut n = 0;
         for e in events {
             let id = GlobalFormId(e.trigger);
-            // A trigger unloaded with someone inside still gets the leave
-            // (a script counting occupants would never see them go).
-            if e.entered && !self.table.entries.contains_key(&id) {
-                continue;
+            let who = if e.occupant == PLAYER {
+                rt.player()
+            } else {
+                GlobalFormId(e.occupant)
+            };
+            if !e.entered {
+                // Never told it entered: nothing to leave. A trigger
+                // unloaded with someone inside still gets the leave (a
+                // script counting occupants would never see them go).
+                match self.entering.iter().position(|&w| w == (id, who)) {
+                    Some(i) => drop(self.entering.remove(i)),
+                    None => n += rt.send_trigger(id, false, Some(who)),
+                }
+            } else if !self.table.entries.contains_key(&id) {
+            } else if rt.is_reference_loaded(id) {
+                n += rt.send_trigger(id, true, Some(who));
+            } else if self.entering.len() < MAX_ENTERING {
+                self.entering.push((id, who));
             }
-            let who = (e.occupant == PLAYER).then(|| rt.player());
-            n += rt.send_trigger(id, e.entered, who);
         }
         n
+    }
+
+    /// `dt` seconds of play: tells the entries that waited for their
+    /// trigger to load, and `OnTrigger` for whoever stays inside.
+    pub fn tick_triggers(&mut self, dt: f32) -> usize {
+        let Some(rt) = self.runtime.as_mut() else {
+            return 0;
+        };
+        let mut n = 0;
+        let table = &self.table.entries;
+        self.entering.retain(|&(id, who)| {
+            let loaded = rt.is_reference_loaded(id);
+            if loaded {
+                n += rt.send_trigger(id, true, Some(who));
+            }
+            !loaded && table.contains_key(&id)
+        });
+        n + rt.tick_triggers(dt)
     }
 
     /// A load door a script activated for the player.

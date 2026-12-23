@@ -25,11 +25,11 @@ use sky_ai::{
 use sky_conditions::Cond;
 use sky_hkx::graph::Project;
 use sky_loadorder::GlobalFormId;
-use sky_physics::{CollisionWorld, PlayerConfig};
+use sky_physics::{CollisionWorld, PLAYER, PlayerConfig};
 use sky_records::package::PackageSchedule;
 use sky_records::{FormRef, Navm, Pack, RecordView};
 use sky_render::{ActorRecipe, ClipMix};
-use sky_runtime::{DefaultAction, Runtime};
+use sky_runtime::{DefaultAction, PackagePhase, Runtime};
 use sky_world::{ActorInstance, CellSpace, Transform, World};
 
 use crate::adapt::{actor_key, actor_recipe, is_visible, model_matrix};
@@ -1016,6 +1016,11 @@ impl AiHost for GameHost<'_, '_> {
             .flatten()
     }
 
+    fn cell_here(&mut self, _actor: GlobalFormId, cell: GlobalFormId) -> bool {
+        let here = self.ways.and_then(|w| w.here);
+        here.is_none_or(|h| space_of_cell(self.world, cell) == Some(h))
+    }
+
     fn branch_conditions_pass(
         &mut self,
         actor: GlobalFormId,
@@ -1030,29 +1035,48 @@ impl AiHost for GameHost<'_, '_> {
     }
 }
 
-/// Sends package events to scripts: each actor's `End`/`Change` of the old
-/// package and `Start` of the new one become one
-/// [`Runtime::package_changed`]. Returns the handlers queued.
-pub fn send_package_events(runtime: &mut Runtime, events: &[AiEvent]) -> usize {
-    let mut ended: Vec<(GlobalFormId, GlobalFormId)> = Vec::new();
-    let mut queued = 0;
-    for e in events {
-        match *e {
-            AiEvent::End { actor, package } => ended.push((actor, package)),
-            AiEvent::Change { .. } => {}
-            AiEvent::Start { actor, package } => {
-                let old = ended
-                    .iter()
-                    .position(|(a, _)| *a == actor)
-                    .map(|i| ended.swap_remove(i).1);
-                queued += runtime.package_changed(actor, old, Some(package));
-            }
+/// The actors the AI runs are sensed against the trigger volumes near them,
+/// like the player: whoever `gone` accepts, or is no longer run, leaves
+/// what it was in. The events come out of
+/// [`CollisionWorld::take_trigger_events`].
+///
+/// TODO(unverified): that the dead still count, the disabled leave, and one
+/// standing in a volume when its cell loads enters it.
+pub fn sense_actors(ai: &Ai, world: &mut CollisionWorld, gone: impl Fn(GlobalFormId) -> bool) {
+    let mut sensed = HashSet::new();
+    for a in ai.actors() {
+        if !gone(a.reference) {
+            let c = a.capsule();
+            world.sense_capsule(a.reference.0, a.feet(), c.radius, c.height);
+            sensed.insert(a.reference.0);
         }
     }
-    for (actor, old) in ended {
-        queued += runtime.package_changed(actor, Some(old), None);
+    let left: Vec<u64> = world
+        .occupants()
+        .filter(|&o| o != PLAYER && !sensed.contains(&o))
+        .collect();
+    for o in left {
+        world.leave_all(o);
     }
-    queued
+}
+
+/// Sends package events to scripts ([`Runtime::package_event`]), in order.
+/// Returns the handlers and fragments queued.
+pub fn send_package_events(runtime: &mut Runtime, events: &[AiEvent]) -> usize {
+    events
+        .iter()
+        .map(|e| match *e {
+            AiEvent::End { actor, package } => {
+                runtime.package_event(actor, PackagePhase::End, package)
+            }
+            AiEvent::Change { actor, package } => {
+                runtime.package_event(actor, PackagePhase::Change, package)
+            }
+            AiEvent::Start { actor, package } => {
+                runtime.package_event(actor, PackagePhase::Begin, package)
+            }
+        })
+        .sum()
 }
 
 /// One frame of input for [`AiDriver::tick`].

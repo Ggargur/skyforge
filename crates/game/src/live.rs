@@ -137,7 +137,7 @@ use sky_world::{CellSpace, Transform, World};
 use crate::adapt::{CellRef, Draw, actor_key};
 use crate::ai::{
     AiDriver, AiFrame, CellActor, CellAi, Place, RefCache, WayOut, Ways, actor_matrix,
-    load_package, space_of_cell, yaw_of,
+    load_package, sense_actors, space_of_cell, yaw_of,
 };
 use crate::animation::{ProjectSource, vfs_projects};
 use crate::doors::{self, Destination};
@@ -354,6 +354,8 @@ pub struct LiveStats {
     pub away: usize,
     /// Actors the host holds back until the AI places them.
     pub held: usize,
+    /// Wall time of sensing the actors against trigger volumes.
+    pub sensing: Duration,
 }
 
 /// One frame of input for [`LiveAi::update`].
@@ -1300,6 +1302,14 @@ impl LiveAi {
                 ways: Some(&self.ways),
             });
             stats.tick = tick;
+            if let Some(w) = collision.as_deref_mut() {
+                let rt = host.as_deref().and_then(ScriptHost::runtime);
+                let sensing = Instant::now();
+                sense_actors(&self.driver.ai, w, |id| {
+                    rt.is_some_and(|rt| rt.is_disabled(id))
+                });
+                stats.sensing = sensing.elapsed();
+            }
             self.ragdolls(host.as_deref_mut(), collision.as_deref_mut(), dt);
             self.bring_summons(world, host.as_deref_mut(), here, dt);
             self.write_back(world, host.as_deref_mut());

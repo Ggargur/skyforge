@@ -32,6 +32,7 @@
 mod ai;
 mod audio;
 mod books;
+mod carts;
 mod controls;
 mod crafting;
 mod fast_travel;
@@ -446,6 +447,8 @@ pub struct Session<A: AudioOut> {
     /// The furniture the player asked for, is on or gets up from
     /// ([`crate::player_furniture`]).
     furniture: crate::player_furniture::PlayerFurniture,
+    /// Where the tied carts were put this frame.
+    carts: carts::CartPoses,
     /// Walking instead of running (Caps Lock).
     walk_toggle: bool,
     /// The collision world and the walking player.
@@ -873,6 +876,7 @@ impl<A: AudioOut> Session<A> {
             },
             camera_settings: crate::view::CameraSettings::default(),
             furniture: Default::default(),
+            carts: Default::default(),
             walk_toggle: !config.controls.always_run,
             rig,
             travel,
@@ -1162,6 +1166,9 @@ impl<A: AudioOut> Session<A> {
         self.update_lod(scene);
         self.start_wanted_opening();
         self.start_menu_load();
+        if !paused {
+            self.update_carts(dt);
+        }
         self.update_scripts(dt, paused, scene);
         self.update_ui_messages();
         self.update_map(dt);
