@@ -188,6 +188,10 @@ impl<A: AudioOut> Session<A> {
 
     /// Runs the help messages' clocks and puts the one due on the HUD.
     pub(super) fn update_help(&mut self, dt: f32) {
+        // Held, clocks and all, until there is a HUD to show it.
+        if self.ui.as_ref().is_some_and(|u| !u.complete()) {
+            return;
+        }
         let text = self.help.update(dt);
         if text != self.help_shown.as_deref() {
             self.help_shown = text.map(str::to_owned);
