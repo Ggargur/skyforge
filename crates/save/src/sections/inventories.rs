@@ -41,6 +41,12 @@ pub(super) fn write(w: &mut Writer<'_>, save: &SaveGame) {
         w.u32(n);
         w.u32(stolen);
     });
+    // Appended: what dropped references carry.
+    w.list(&items.dropped, |w, (r, used, q)| {
+        w.form(*r);
+        w.f32(*used);
+        w.list(q, |w, &q| w.u32(u32::from(q)));
+    });
 }
 
 /// Reads `INVT` into `s` (a save without it leaves every inventory
@@ -178,13 +184,53 @@ pub(super) fn read(r: &mut Reader<'_>, save: &mut SaveGame) -> Result<()> {
     if stacks.windows(2).any(|w| w[0].0 == w[1].0) {
         return Err(Error::Corrupt("a stack listed twice".into()));
     }
+    let dropped = read_dropped(r)?;
     s.items = sky_runtime::ItemsSnapshot {
         filled,
         seed,
         held,
         stacks,
+        dropped,
     };
     Ok(())
+}
+
+/// What dropped references carry (none in a save from before it).
+fn read_dropped(r: &mut Reader<'_>) -> Result<Vec<(GlobalFormId, f32, Vec<u16>)>> {
+    use sky_runtime::inventory::{MAX_COUNT, MAX_HELD};
+    if r.at_end() {
+        return Ok(Vec::new());
+    }
+    let listed = r.list(|r| {
+        let item = r.form()?;
+        let used = r.f32()?;
+        if !(used.is_finite() && used >= 0.0) {
+            return Err(Error::Corrupt(format!("charge used {used}")));
+        }
+        let q = r.list(|r| {
+            let q = r.u32()?;
+            u16::try_from(q)
+                .ok()
+                .filter(|q| *q > 0)
+                .ok_or_else(|| Error::Corrupt(format!("quality {q}")))
+        })?;
+        if q.len() > MAX_COUNT as usize {
+            return Err(Error::Corrupt(format!("{} improved items", q.len())));
+        }
+        Ok((item, used, q))
+    })?;
+    if listed.len() > MAX_HELD {
+        return Err(Error::Corrupt(format!("{} dropped items", listed.len())));
+    }
+    let mut dropped: Vec<_> = listed
+        .into_iter()
+        .filter_map(|(item, used, q)| Some((item?, used, q)))
+        .collect();
+    dropped.sort_by_key(|d| d.0);
+    if dropped.windows(2).any(|w| w[0].0 == w[1].0) {
+        return Err(Error::Corrupt("a dropped item listed twice".into()));
+    }
+    Ok(dropped)
 }
 
 #[cfg(test)]

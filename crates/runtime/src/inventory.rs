@@ -204,7 +204,7 @@ pub struct InventorySnapshot {
 }
 
 /// Items in the world ([`crate::items`]).
-#[derive(Debug, Clone, PartialEq, Eq, Default)]
+#[derive(Debug, Clone, PartialEq, Default)]
 pub struct ItemsSnapshot {
     /// Holders whose records' contents were moved in, sorted.
     pub filled: Vec<GlobalFormId>,
@@ -215,6 +215,9 @@ pub struct ItemsSnapshot {
     /// References standing for a stack: count and stolen count, by
     /// reference.
     pub stacks: Vec<(GlobalFormId, u32, u32)>,
+    /// What dropped references carry: the charge used and the improved
+    /// items' quality levels, by reference.
+    pub dropped: Vec<(GlobalFormId, f32, Vec<u16>)>,
 }
 
 /// Every inventory, and a number that changes whenever one does.
@@ -236,6 +239,9 @@ pub(crate) struct Inventories {
     /// References standing for more than one item or for stolen ones
     /// (dropped stacks): count and how many are stolen.
     pub(crate) stacks: BTreeMap<GlobalFormId, (u32, u32)>,
+    /// The used charge and the improvements of what lies dropped, to go
+    /// to whoever picks it up.
+    pub(crate) dropped: BTreeMap<GlobalFormId, (f32, Vec<u16>)>,
     /// For the runtime's next update; not saved.
     pub(crate) events: VecDeque<InventoryEvent>,
     /// For the game; not saved.
@@ -268,6 +274,7 @@ impl Inventories {
             seed,
             held,
             stacks,
+            dropped,
             // Sent at the next update, or for the game to take; a load
             // starts without them.
             events: _,
@@ -283,6 +290,10 @@ impl Inventories {
             seed: *seed,
             held: held.iter().map(|(&r, &h)| (r, h)).collect(),
             stacks: stacks.iter().map(|(&r, &(n, s))| (r, n, s)).collect(),
+            dropped: dropped
+                .iter()
+                .map(|(&r, (used, q))| (r, *used, q.clone()))
+                .collect(),
         };
         let mut inventories: Vec<_> = by_holder
             .iter()
@@ -339,6 +350,13 @@ impl Inventories {
             .filter(|s| s.1 > 0)
             .map(|&(r, n, s)| (r, (n.min(MAX_COUNT), s.min(n))))
             .take(max)
+            .collect();
+        self.dropped = items
+            .dropped
+            .iter()
+            .filter(|d| d.1.is_finite() && d.1 >= 0.0)
+            .take(max)
+            .map(|(r, used, q)| (*r, (*used, q.clone())))
             .collect();
     }
 }
@@ -433,6 +451,9 @@ impl State {
             return (0, 0);
         };
         let taken = count.min(*c);
+        // What leaves with the items, for whoever takes them.
+        self.crafting.popped.clear();
+        self.crafting.popped_charge = 0.0;
         let stolen_had = inv.stolen.get(&form).copied().unwrap_or(0);
         let clean = *c - stolen_had;
         let stolen_taken = taken.saturating_sub(clean);
@@ -448,6 +469,11 @@ impl State {
         }
         if taken > 0 {
             self.trim_tempered(holder, form, left);
+        }
+        // The used charge stays while the holder has one of the form.
+        if left == 0 {
+            let used = self.magic.charges.remove(&(holder, form));
+            self.crafting.popped_charge = used.unwrap_or(0.0);
         }
         let all = &mut self.inventories;
         let Some(inv) = all.by_holder.get_mut(&holder) else {
@@ -514,7 +540,6 @@ impl State {
                 MAX_COUNT - inv.and_then(|i| i.items.get(&form)).copied().unwrap_or(0)
             }
         };
-        self.crafting.popped.clear();
         let (taken, stolen) = self.take(
             from,
             form,
@@ -534,8 +559,8 @@ impl State {
                 stolen,
             },
         );
-        // Improved items keep their improvement.
-        self.give_popped(to, form);
+        // Improved items keep their improvement and charge.
+        self.give_popped(to, form, given);
         given
     }
 

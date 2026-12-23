@@ -1131,3 +1131,44 @@ fn an_item_made_from_a_made_form_is_not_restored() {
     }
     assert_eq!(rt.base_item(made(0x903)), g(CUIRASS));
 }
+
+#[test]
+fn a_weapon_given_away_takes_its_used_charge() {
+    let mut rt = runtime();
+    let me = rt.player();
+    rt.add_item(me, g(FIRE_SWORD), 1);
+    assert!(rt.use_charge(me, g(FIRE_SWORD), 100.0, 90.0));
+    rt.transfer(me, g(CHEST), g(FIRE_SWORD), 1);
+    assert_eq!(rt.weapon_charge(g(CHEST), g(FIRE_SWORD), 100.0), 10.0);
+    rt.add_item(me, g(FIRE_SWORD), 1);
+    assert_eq!(rt.weapon_charge(me, g(FIRE_SWORD), 100.0), 100.0);
+    // With one of its own already, the chest's stays its own.
+    rt.transfer(me, g(CHEST), g(FIRE_SWORD), 1);
+    assert_eq!(rt.weapon_charge(g(CHEST), g(FIRE_SWORD), 100.0), 10.0);
+}
+
+#[test]
+fn a_dropped_weapon_keeps_its_improvement_and_charge_on_the_ground() {
+    let mut rt = runtime();
+    let me = rt.player();
+    rt.add_item(me, g(FIRE_SWORD), 1);
+    let mut snap = rt.snapshot();
+    snap.crafting.tempered.push((me, g(FIRE_SWORD), vec![3]));
+    rt.restore(&snap);
+    assert!(rt.use_charge(me, g(FIRE_SWORD), 100.0, 90.0));
+    let dropped = rt.drop_item(me, g(FIRE_SWORD), 1).expect("dropped");
+    // Another one of the form is plain and full.
+    rt.add_item(me, g(FIRE_SWORD), 1);
+    assert_eq!(rt.best_temper(me, g(FIRE_SWORD)), 0);
+    assert_eq!(rt.weapon_charge(me, g(FIRE_SWORD), 100.0), 100.0);
+    rt.remove_item(me, g(FIRE_SWORD), 1);
+    // What lies there is saved.
+    let snap = rt.snapshot();
+    assert_eq!(snap.items.dropped, [(dropped, 90.0, vec![3])]);
+    let mut later = runtime();
+    later.restore(&snap);
+    later.pick_up(dropped, me).expect("picked up");
+    assert_eq!(later.best_temper(me, g(FIRE_SWORD)), 3);
+    assert_eq!(later.weapon_charge(me, g(FIRE_SWORD), 100.0), 10.0);
+    assert!(later.snapshot().items.dropped.is_empty());
+}

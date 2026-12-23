@@ -227,6 +227,7 @@ fn full_save() -> SaveGame {
             seed: 99,
             held: vec![(f(11), f(8))],
             stacks: vec![(f(12), 5, 2)],
+            dropped: vec![(f(12), 40.0, vec![3, 1])],
         },
         // `SOND`
         sound_plays: vec![SoundPlay {
@@ -582,7 +583,7 @@ fn the_full_save_reads_back_whole() {
 /// the player; `CART` the tied carts; `CHAR` the character; `TRIG` who is in
 /// the trigger volumes; `INFO` then the character's name (1 in this header);
 /// `CHAR` then the chosen body and head (15).
-const GOLDEN: (usize, u64, usize, u64) = (80, 0xf534_943e_b55e_ea87, 1434, 0x8f92_f5aa_a08b_731a);
+const GOLDEN: (usize, u64, usize, u64) = (80, 0xf534_943e_b55e_ea87, 1445, 0x2521_6c71_0618_7e6c);
 
 // --------------------------------------------------- the table itself
 

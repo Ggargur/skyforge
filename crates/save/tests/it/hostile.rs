@@ -409,6 +409,7 @@ fn hostile_item_state_is_refused() {
         seed: 7,
         held: vec![(gid(0x900), gid(LEVER))],
         stacks: vec![(gid(0x901), 5, 2)],
+        dropped: vec![(gid(0x901), 40.0, vec![3])],
     };
     assert_eq!(with(good.clone()).expect("fine").0.runtime.items, good);
     for (what, bad) in [
@@ -430,6 +431,27 @@ fn hostile_item_state_is_refused() {
             "stack twice",
             ItemsSnapshot {
                 stacks: vec![(gid(0x901), 1, 0), (gid(0x901), 2, 0)],
+                ..good.clone()
+            },
+        ),
+        (
+            "charge not a number",
+            ItemsSnapshot {
+                dropped: vec![(gid(0x901), f32::NAN, Vec::new())],
+                ..good.clone()
+            },
+        ),
+        (
+            "no quality",
+            ItemsSnapshot {
+                dropped: vec![(gid(0x901), 0.0, vec![0])],
+                ..good.clone()
+            },
+        ),
+        (
+            "dropped twice",
+            ItemsSnapshot {
+                dropped: vec![(gid(0x901), 1.0, Vec::new()); 2],
                 ..good.clone()
             },
         ),

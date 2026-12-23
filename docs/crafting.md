@@ -193,6 +193,9 @@ one entry per improved item, best first:
 - After those, the worst improved ones leave, and their quality goes with them.
 - The best one is the one worn, and the one the menus show. With the same
   weapon in both hands, the left hand holds the second best.
+- A dropped item keeps its quality while it lies there and gives it to whoever
+  picks it up. An inventory emptied by a vendor's restock or a cell reset
+  forgets the qualities (and used charges) of what it held.
 
 ## Alchemy
 
