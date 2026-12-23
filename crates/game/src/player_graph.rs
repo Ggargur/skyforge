@@ -208,6 +208,7 @@ pub fn changes(was: &Stance, now: &Stance) -> Vec<Cmd> {
 
 /// The stance events told again while it lasts. A locomotion or drawn
 /// state machine entered since the edge (`moveStart`, a draw finishing)
+/// that does not start by `iIsInSneak` ([`sky_hkx::graph::SNEAK_SYNC`])
 /// starts in its standing or running state, so it hears `SneakStart` or
 /// `SprintStart` only now; a graph already sneaking or sprinting takes
 /// neither. In the air the jump states are left alone, and so is a block
@@ -486,6 +487,9 @@ impl PlayerGraph {
                 self.apply(c);
             }
         }
+        // The machines in sync with it start by it, also after the graph
+        // was started over.
+        self.apply(Cmd::Var("iIsInSneak", f32::from(u8::from(now.sneaking))));
         for c in changes(&self.stance, &now) {
             self.apply(c);
         }
@@ -586,10 +590,9 @@ impl PlayerGraph {
         self.animator.take_landing()
     }
 
-    /// The clip that now holds the player on its seat or bed
-    /// ([`Animator::new_hold_clip`]).
-    pub fn new_hold_clip(&mut self) -> Option<u32> {
-        self.animator.new_hold_clip()
+    /// The graph, for what the AI reads of its furniture clips.
+    pub(crate) fn animator_mut(&mut self) -> &mut Animator {
+        &mut self.animator
     }
 
     /// The player was moved off its furniture (a load, a door): a graph

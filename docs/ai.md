@@ -199,11 +199,17 @@ A package that names its furniture (a bed as its target, a cot as its place)
 uses it wherever it stands. A `Sit` package naming a cot lies on it: the
 Temple of Kynareth's wounded rest that way.
 
+An actor on a marker keeps it when its package changes, and stays on it when
+the new package's procedure takes the same seat (the carriage driver's
+greeting package, chosen once the player sits behind him). One that goes
+elsewhere lets the seat go as it gets up.
+
 **Where the root goes.** Each furniture clip holds the body at some height
 above the root, so the root rises only by however far the marker stands above
 the height of the clip the graph plays. Before the clip is known that is the
 standard height for the use (sit 34, sleep 37.1, a census of vanilla markers).
-Once the actor holds the pose the driver measures the clip: the pelvis bone of
+As the enter clip starts the driver measures its last frame, and once the
+actor holds the pose the clip that holds it: the pelvis bone of
 the Havok skeleton, posed by the clip and composed up to the root
 (`sky-game::pelvis`, cached per clip, the skeletons read when the cell's AI is
 read). The clip holds the seat `pelvis - 5` above the root for a seat and
@@ -211,8 +217,11 @@ read). The clip holds the seat `pelvis - 5` above the root for a seat and
 16 above their markers); the marker's root is then `max(0, marker height - held)`
 above the floor (`FurnitureSet::hold_height`). The carriage driver's idle
 (`carttraveldriveridle`, pelvis 134 above the root, the cart's bench marker 132
-above the cart) needs no lift, so he sits on his bench; before this the standard
-height put him 98 up, 100 above it. The bar stool's own clip (54.7, marker 49.4)
+above the cart) needs no lift, so he sits on his bench; at the standard
+height he was drawn 98 up, through his whole enter clip. Of the human graph's
+enter events that reach a held pose from standing on a fresh graph (39 sent),
+all but one (`IdleCarryBucketFillEnter`, not a seat) end their clip within 4
+units of the pelvis height of the clip that then holds it. The bar stool's own clip (54.7, marker 49.4)
 likewise needs none (its user stood 15 up), while a chair clip on a higher
 marker (a child's, or an actor whose graph has no stool clip) is lifted by the
 difference. An actor's scale scales the height. The learned height stays with

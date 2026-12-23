@@ -1350,12 +1350,13 @@ impl AiDriver {
         let kind = self.ai.furniture.marker(seat)?.kind;
         let g = self.player.as_mut()?;
         let heights = self.pelvis.as_ref()?;
-        let clip = g.new_hold_clip()?;
-        let pelvis = heights.height(g.project(), clip)?;
+        let pelvis = seated_pelvis(heights, g.animator_mut())?;
         let scale = if scale > 0.0 { scale } else { 1.0 };
-        self.ai
-            .furniture
-            .hold_height(seat, kind.held_height(pelvis) * scale);
+        let held = kind.held_height(pelvis) * scale;
+        if let Some(z) = self.ai.furniture.held_root_z(seat, held) {
+            g.animator_mut().set_root_height(z);
+        }
+        self.ai.furniture.hold_height(seat, held);
         self.ai.furniture.marker(seat).copied()
     }
 
@@ -2331,11 +2332,14 @@ impl AiDriver {
             if due
                 && let (Some(heights), Some(seat), Some((kind, ..))) =
                     (self.pelvis.as_ref(), a.using(), a.pose())
-                && let Some(clip) = anim.new_hold_clip()
-                && let Some(pelvis) = heights.height(anim.project(), clip)
+                && let Some(pelvis) = seated_pelvis(heights, anim)
             {
                 let scale = self.scales.get(&a.reference).copied().unwrap_or(1.0);
-                holds.push((seat, kind.held_height(pelvis) * scale));
+                let held = kind.held_height(pelvis) * scale;
+                if let Some(z) = self.ai.furniture.held_root_z(seat, held) {
+                    anim.set_root_height(z);
+                }
+                holds.push((seat, held));
             }
             if due {
                 paces.push((a.reference, anim.pace()));
@@ -2386,7 +2390,7 @@ impl AiDriver {
             }
         }
         for (seat, height) in holds {
-            self.ai.furniture.hold_height(seat, height);
+            self.ai.hold_height(seat, height);
         }
         for (r, delta) in shoves {
             self.ai.shove(r, delta);
@@ -2594,6 +2598,16 @@ impl AiDriver {
             ))
         })
     }
+}
+
+/// The pelvis height of the pose the graph is getting into or holds, when
+/// its clips newly tell it: the end of the enter clip, then the clip that
+/// holds the pose.
+fn seated_pelvis(heights: &crate::pelvis::PelvisHeights, anim: &mut Animator) -> Option<f32> {
+    let p = Arc::clone(anim.project());
+    anim.new_enter_clip()
+        .and_then(|c| heights.end_height(&p, c))
+        .or_else(|| heights.height(&p, anim.new_hold_clip()?))
 }
 
 /// `IsChild`, as the runtime answers it.
