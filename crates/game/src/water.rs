@@ -146,6 +146,7 @@ pub fn grade(i: &ImageSpace) -> ColorGrade {
         contrast: finite(i.cinematic.contrast, 1.0, 16.0),
         tint: Vec3::new(r, g, b),
         tint_amount: finite(i.tint.amount, 0.0, 1.0),
+        ..ColorGrade::default()
     }
 }
 

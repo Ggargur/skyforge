@@ -393,6 +393,14 @@ fn full_save() -> SaveGame {
         }),
         seat: Some(1.5),
         turn: None,
+        modifiers: vec![sky_runtime::image_space::Modifier {
+            form: f(48),
+            strength: 0.5,
+            time: 2.0,
+            weight: 0.25,
+            rate: -0.5,
+            chain: true,
+        }],
     };
     // `CART`
     rt.tethers = vec![(
@@ -582,8 +590,9 @@ fn the_full_save_reads_back_whole() {
 /// the place and level (3 in this header); `CTRL` what scripts took from
 /// the player; `CART` the tied carts; `CHAR` the character; `TRIG` who is in
 /// the trigger volumes; `INFO` then the character's name (1 in this header);
-/// `CHAR` then the chosen body and head (15).
-const GOLDEN: (usize, u64, usize, u64) = (80, 0xf534_943e_b55e_ea87, 1445, 0x2521_6c71_0618_7e6c);
+/// `CHAR` then the chosen body and head (15); `CTRL` the image space
+/// modifiers (22).
+const GOLDEN: (usize, u64, usize, u64) = (80, 0xf534_943e_b55e_ea87, 1467, 0x05a2_a7f2_717f_38c8);
 
 // --------------------------------------------------- the table itself
 

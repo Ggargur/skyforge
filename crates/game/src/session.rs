@@ -1048,6 +1048,7 @@ impl<A: AudioOut> Session<A> {
         self.update_ui(dt);
         self.update_sky(world_dt, fade, render);
         self.update_screen_blood(world_dt, render);
+        self.update_screen_look(render);
         self.update_emittance(scene);
         self.frame_view(world_dt, fade)
     }

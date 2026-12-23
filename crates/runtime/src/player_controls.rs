@@ -20,6 +20,7 @@ use std::collections::BTreeSet;
 use sky_loadorder::GlobalFormId;
 use sky_papyrus::{NativeCall, Value};
 
+use crate::image_space::MAX_MODIFIERS;
 use crate::natives::{Native, boolean, float, int, lock, this_form};
 use crate::runtime::Runtime;
 use crate::state::State;
@@ -96,6 +97,9 @@ pub struct ControlsState {
     /// `SetSittingRotation` degrees the game has not turned the view by.
     /// Not saved: taken on the frame it is asked.
     pub turn: Option<f32>,
+    /// The image space modifiers running ([`crate::image_space`]), oldest
+    /// first.
+    pub modifiers: Vec<crate::image_space::Modifier>,
 }
 
 impl ControlsState {
@@ -118,6 +122,15 @@ impl ControlsState {
         if self.seat.is_some_and(|s| !s.is_finite()) {
             return Err("a seat's heading".into());
         }
+        let m = &self.modifiers;
+        if m.len() > MAX_MODIFIERS {
+            return Err(format!("{} modifiers", m.len()));
+        }
+        let forms: BTreeSet<_> = m.iter().map(|m| m.form).collect();
+        if forms.len() != m.len() || m.iter().filter(|m| m.chain).count() > 1 {
+            return Err("a modifier twice".into());
+        }
+        m.iter().try_for_each(crate::image_space::Modifier::check)?;
         Ok(())
     }
 }

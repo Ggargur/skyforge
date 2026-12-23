@@ -403,6 +403,7 @@ pub mod owners;
 pub mod perk_tree;
 pub mod perks;
 pub mod pickpocket;
+pub mod image_space;
 pub mod player_controls;
 pub mod progression;
 pub mod quest;

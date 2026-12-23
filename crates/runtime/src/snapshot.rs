@@ -426,6 +426,7 @@ impl Runtime {
             // Caches of records, rebuilt on demand.
             world: _,
             defs: _,
+            imads: _,
             types: _,
             unique_refs: _,
             legacy_prefixes: _,

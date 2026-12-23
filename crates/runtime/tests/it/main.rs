@@ -21,6 +21,7 @@ mod crafting_real;
 mod dialogue;
 mod dialogue_real;
 mod doors;
+mod image_space;
 mod inventory;
 mod items;
 mod items_real;
