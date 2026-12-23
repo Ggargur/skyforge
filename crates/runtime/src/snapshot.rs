@@ -514,6 +514,7 @@ impl Runtime {
             character,
             // A request the host has not taken is not saved.
             race_menu: _,
+            save_requests: _,
             triggers,
         } = &mut *guard;
         let character = character.clone();
@@ -1131,6 +1132,7 @@ impl Runtime {
         // A save naming something else than a race has the record's.
         st.character.look = st.character.look.filter(|l| st.race_info(l.race).is_some());
         st.race_menu = false;
+        st.save_requests = Default::default();
         st.triggers.restore(&snap.triggers);
         st.restore_progression(&snap.progression);
         st.restore_resets(&snap.resets);

@@ -10,6 +10,7 @@ use crate::adapt::EYE_HEIGHT;
 use crate::audio::AudioOut;
 use crate::controls::{
     Device, GAMEPLAY, ITEM_MENU, MOUSE_LEFT, MOUSE_MIDDLE, MOUSE_RIGHT, WHEEL_DOWN, WHEEL_UP,
+    scan_code,
 };
 use crate::keys::{Event, KeyAction, apply_button, apply_key};
 use crate::physics::{Mode, move_input};
@@ -290,6 +291,7 @@ impl<A: AudioOut> Session<A> {
                 {
                     map.turn(dx, dy);
                 } else if !self.menu_open() && self.player_controls().looking {
+                    self.help.performed("Look");
                     let (dx, dy, rate) = self.controls.turn(dx, dy);
                     self.camera.rotate(dx, dy, rate);
                 }
@@ -325,9 +327,28 @@ impl<A: AudioOut> Session<A> {
 
     /// A mouse button in the game.
     fn button(&mut self, code: u16, pressed: bool) {
+        if pressed {
+            self.performed(Device::Mouse, code);
+        }
         let walking = self.rig.mode() == Mode::Walk;
         let action = apply_button(&mut self.binds, &mut self.input, code, pressed, walking);
         self.action(action);
+    }
+
+    /// The gameplay event of a press ends its help message.
+    ///
+    /// TODO(unverified): that the movement keys are the `Move` of a help
+    /// message and the mouse its `Look`.
+    fn performed(&mut self, device: Device, code: u16) {
+        let map = self.binds.map();
+        let Some(event) = map.event(GAMEPLAY, device, code, &Default::default()) else {
+            return;
+        };
+        let moves = matches!(event, "Forward" | "Back" | "Strafe Left" | "Strafe Right");
+        self.help.performed(event);
+        if moves {
+            self.help.performed("Move");
+        }
     }
 
     /// The movement keys and whatever else is held are let go, and the
@@ -378,6 +399,12 @@ impl<A: AudioOut> Session<A> {
                 return;
             }
             KeyRoute::Dropped => return,
+        }
+        if k.pressed
+            && !k.repeat
+            && let Some(code) = scan_code(k.code)
+        {
+            self.performed(Device::Keyboard, code);
         }
         let walking = self.rig.mode() == Mode::Walk;
         let action = apply_key(

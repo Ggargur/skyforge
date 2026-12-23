@@ -649,6 +649,9 @@ pub struct Session<A: AudioOut> {
     read_request: Option<GlobalFormId>,
     /// Character creation ([`race_menu`]).
     race_menu: race_menu::RaceMenu,
+    /// Scripts' help messages, and the one on screen.
+    help: crate::help::HelpMessages,
+    help_shown: Option<String>,
     /// The book being read ([`crate::books`]).
     reading: Option<crate::books::Reading>,
     /// Reading's texts and the papers (a book's, a note's), read once.
@@ -1004,6 +1007,8 @@ impl<A: AudioOut> Session<A> {
                 | 1,
             read_request: None,
             race_menu: Default::default(),
+            help: Default::default(),
+            help_shown: None,
             reading: None,
             book_texts: None,
             book_paper: [None, None],
@@ -1171,6 +1176,7 @@ impl<A: AudioOut> Session<A> {
         }
         self.update_scripts(dt, paused, scene);
         self.update_ui_messages();
+        self.make_requested_save();
         self.update_map(dt);
         if !paused {
             self.discover_markers();
@@ -1192,6 +1198,7 @@ impl<A: AudioOut> Session<A> {
             self.update_ai(dt, scene);
             self.update_scene_host(dt);
         }
+        self.update_help(world_dt);
         self.update_player_controls(world_dt);
         self.update_player_body(dt, paused, scene);
         if self.turn.is_dead() {

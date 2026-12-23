@@ -101,7 +101,7 @@ impl<A: AudioOut> Session<A> {
         self.autosave(autosave);
     }
 
-    fn autosave(&mut self, wanted: bool) {
+    pub(super) fn autosave(&mut self, wanted: bool) {
         if wanted && self.saves.autosave {
             let path = saves::autosave_path(&self.saves.dir);
             self.save(path, "autosave");

@@ -1,6 +1,9 @@
 //! The menus over the frame: starting them, the HUD, the scripts'
 //! notifications and message boxes, and the display names.
 
+use sky_runtime::Message;
+
+use crate::help::with_key_names;
 use std::time::{Duration, Instant};
 
 use sky_ui::{UiAssets, UiLayer};
@@ -177,6 +180,49 @@ impl<A: AudioOut> Session<A> {
                 Some(ui) => ui.message(text, &[]),
                 None => eprintln!("message box: {text}"),
             }
+        }
+        for request in m.help {
+            self.help_request(request);
+        }
+    }
+
+    /// Runs the help messages' clocks and puts the one due on the HUD.
+    pub(super) fn update_help(&mut self, dt: f32) {
+        let text = self.help.update(dt);
+        if text != self.help_shown.as_deref() {
+            self.help_shown = text.map(str::to_owned);
+            match self.ui.as_mut() {
+                Some(ui) => ui.help(self.help_shown.as_deref()),
+                None => eprintln!("help message: {:?}", self.help_shown),
+            }
+        }
+    }
+
+    /// The help message on screen.
+    pub fn help_message(&self) -> Option<&str> {
+        self.help_shown.as_deref()
+    }
+
+    fn help_request(&mut self, request: Message) {
+        match request {
+            Message::Help {
+                message,
+                event,
+                duration,
+                interval,
+                times,
+            } => {
+                let names = self.names.as_ref();
+                let text = names.and_then(|n| n.description(&self.world, message));
+                let Some(text) = text else {
+                    eprintln!("help message: {message:?} has no text");
+                    return;
+                };
+                let text = with_key_names(&text, self.binds.map());
+                self.help.show(&event, &text, duration, interval, times);
+            }
+            Message::ResetHelp(event) => self.help.reset(&event),
+            _ => {}
         }
     }
 
