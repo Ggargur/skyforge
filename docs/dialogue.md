@@ -8,7 +8,7 @@ the top-level topics of the running quests' branches with a valid response, by q
 topic priority. Blocking and exclusive branches, links, invisible continues and one folded
 rumours line are followed. Dialogue conditions are strict: a response behind a condition
 function that is not implemented is not said. Response fragments run at the start and end
-of a response; `Topic.Add`, `ObjectReference.Say` and `Actor.IsInDialogueWithPlayer` are
+of a response; `Topic.Add`, `ObjectReference.Say` and `ObjectReference.IsInDialogueWithPlayer` are
 bound. The choices not confirmed by a public source are listed in
 `crates/runtime/src/dialogue.rs`.
 

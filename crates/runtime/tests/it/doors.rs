@@ -698,6 +698,39 @@ fn a_reference_is_in_its_records_cell_until_moved_to_another() {
     assert!(log.entries().is_empty(), "{}", log.text());
 }
 
+/// A persistent reference outdoors is, for a script, in the grid cell it
+/// stands in: `GetParentCell().IsAttached()` is how `DeleteWhenAble` waits
+/// for the player to leave.
+#[test]
+fn a_persistent_reference_outdoors_is_in_its_grid_cell() {
+    let (mut rt, _log) = runtime();
+    let gate = d(doors::TOWN_GATE);
+    let town = d(doors::TOWN_CELL);
+    let (x, y) = doors::TOWN_GRID;
+    let middle = |n: i32| (n as f32 + 0.5) * 4096.0;
+    let parent = |rt: &mut Runtime| match call(rt, gate, "GetParentCell", vec![]) {
+        Value::Object(o) => o,
+        v => panic!("{v:?}"),
+    };
+    let attached = |rt: &mut Runtime| {
+        let cell = parent(rt);
+        common::call(rt, cell, "IsAttached", vec![]).truthy()
+    };
+    assert!(rt.set_reference_placement(gate, [middle(x), middle(y), 0.0], [0.0; 3]));
+    assert_eq!(parent(&mut rt).handle, form_handle(town));
+    assert!(!attached(&mut rt));
+    rt.cell_shown(town);
+    assert!(attached(&mut rt));
+    rt.cell_hidden(town, &[]);
+    assert!(!attached(&mut rt));
+    // Where no plugin has a cell it is in the persistent one.
+    for far in [1e30, f32::NAN] {
+        assert!(rt.set_reference_placement(gate, [far, far, 0.0], [0.0; 3]));
+        let persistent = form_handle(d(doors::TOWN_PERSISTENT));
+        assert_eq!(parent(&mut rt).handle, persistent, "{far}");
+    }
+}
+
 /// The player is where the host says ([`Runtime::set_player_cell`]), for
 /// whatever a script does with it as the target.
 #[test]

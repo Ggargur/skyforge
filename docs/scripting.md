@@ -125,7 +125,9 @@ Also, by what the game's script sources say of each: `Math.abs`, `Floor`,
 `PlaceActorAtMe` (its level modifier and encounter zone are not applied),
 `GetNthLinkedRef` and `IsInDialogueWithPlayer`; `Actor.ModFactionRank` (one
 who is not in the faction stays out, unverified); and `Cell.IsAttached` (the
-cell is shown).
+cell is shown). `GetParentCell` of a reference in a worldspace's persistent
+cell is the grid cell it stands in (unverified), so that asking whether it is
+attached works outdoors too.
 
 A native that is not bound logs as unbound, returns `None` and the script goes
 on: a condition on it is false, a number 0, and nothing waits for it. The

@@ -882,6 +882,19 @@ impl State {
         moved.or_else(|| self.world.reference_cell(id))
     }
 
+    /// The cell a reference stands in: [`State::parent_cell`], but the grid
+    /// cell of its position when that is a worldspace's persistent cell
+    /// (which holds the whole world and is never shown itself).
+    pub(crate) fn standing_cell(&mut self, id: GlobalFormId) -> Option<GlobalFormId> {
+        let cell = self.parent_cell(id)?;
+        let at = self.reference(id)?.position;
+        if let Some(CellSpace::Exterior { world, grid: None }) = self.world.cell_space(cell) {
+            let (x, y) = sky_world::grid_of(at[0], at[1]);
+            return Some(self.world.exterior_id(world, x, y).unwrap_or(cell));
+        }
+        Some(cell)
+    }
+
     /// See [`crate::Runtime::moved_actor`].
     pub(crate) fn moved_actor(&mut self, id: GlobalFormId) -> Option<GlobalFormId> {
         if id == self.player {
@@ -916,17 +929,11 @@ impl State {
         if self.is_disabled(id) {
             return false;
         }
-        let Some((moved, at)) = self.reference(id).map(|r| (r.cell, r.position)) else {
-            return false;
-        };
-        let Some(mut cell) = moved else {
+        if self.reference(id).is_some_and(|r| r.cell.is_none()) {
             return self.loaded_refs.contains(&id);
-        };
-        if let Some(CellSpace::Exterior { world, grid: None }) = self.world.cell_space(cell) {
-            let (x, y) = sky_world::grid_of(at[0], at[1]);
-            cell = self.world.exterior_id(world, x, y).unwrap_or(cell);
         }
-        self.shown_cells.contains(&cell)
+        self.standing_cell(id)
+            .is_some_and(|cell| self.shown_cells.contains(&cell))
     }
 
     pub(crate) fn load_ref(&mut self, id: GlobalFormId) -> Option<RefState> {
