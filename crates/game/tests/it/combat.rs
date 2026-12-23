@@ -1077,6 +1077,27 @@ fn a_load_after_a_load_brings_the_second_saves_gear() {
     );
 }
 
+/// Arrows in the air or stuck stay in the space they are in: going to
+/// another one drops them, and the bow stays drawn.
+#[test]
+fn leaving_the_space_drops_the_arrows() {
+    let mut a = arena(Gear::default(), Vec3::new(0.0, 3000.0, 0.0));
+    a.give(BOW, 1);
+    a.give(ARROW, 5);
+    a.equip(BOW).expect("carried");
+    a.equip(ARROW).expect("carried");
+    assert_eq!(a.driver.combat.player_draw(&a.rt), Ok(()));
+    a.run(2.2, |_, _| false);
+    a.driver
+        .combat
+        .player_loose(&mut a.rt, Vec3::Z * 96.0, Vec3::X)
+        .expect("a shot");
+    let id = a.driver.combat.arrows()[0].id;
+    a.driver.combat.drop_arrows();
+    assert!(a.driver.combat.arrows().is_empty());
+    assert_eq!(a.driver.combat.take_arrows_gone(), vec![id]);
+}
+
 /// A loaded game has none of the arrows, the block or the draw of the
 /// game left behind.
 #[test]

@@ -106,11 +106,7 @@ impl<A: AudioOut> Session<A> {
         if r.textures_dirty {
             r.textures_dirty = false;
             let note = r.view.note;
-            let vfs = &self.vfs;
-            let paper: &Option<crate::books::Rgba> = self.book_paper[usize::from(note)]
-                .get_or_insert_with(|| {
-                    crate::books::load_rgba(vfs, crate::books::paper_texture(note))
-                });
+            let paper = &self.book_art.get(note).paper;
             let faces = crate::books::slot_faces(r.turning.as_ref().map(|t| t.direction));
             let n = crate::books::PAGE_PIXELS;
             let slots = if note { 1 } else { crate::books::PAGE_SLOTS };
@@ -150,9 +146,9 @@ impl<A: AudioOut> Session<A> {
     /// reading it does what it does first (a tome it teaches from the
     /// inventory is used up and opens nothing).
     fn open_book(&mut self, request: crate::item_menus::BookRequest, scene: &mut dyn SceneSink) {
-        use crate::books::{BOOK_KEY, BookClips, BookTexts, Reading, book_transform, book_view};
+        use crate::books::{BOOK_KEY, BookTexts, Reading, book_transform, book_view};
         use sky_runtime::books::ReadFrom;
-        let (world, vfs) = (self.world.clone(), self.vfs.clone());
+        let world = self.world.clone();
         let Some(view) = book_view(&world, self.names.as_ref(), request.book) else {
             return;
         };
@@ -204,7 +200,7 @@ impl<A: AudioOut> Session<A> {
             return;
         };
         eprintln!("book {:08x}: {pages} pages", request.book.0);
-        let clips = BookClips::load(&vfs, crate::books::book_project(view.note), view.note);
+        let clips = self.book_art.get(view.note).clips.clone();
         let reading = Reading::new(request, view, clips);
         let at = book_transform(
             self.camera.position,

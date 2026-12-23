@@ -754,3 +754,17 @@ fn bounties_and_crimes_survive_a_snapshot() {
     fresh.restore(&snap);
     assert_eq!(fresh.snapshot(), snap);
 }
+
+#[test]
+fn a_cleared_bounty_forgets_its_witnesses() {
+    let (mut rt, _, faction) = town();
+    let (guard, pal) = (gid(GUARD), gid(PAL));
+    rt.commit_crime(CrimeKind::Assault, pal, &[guard]);
+    // A script clears it (SetCrimeGoldViolent(0)), then a new crime.
+    rt.mod_crime_gold(faction, -40, true);
+    assert_eq!(rt.crime_gold(faction), bounty(0, 0));
+    rt.commit_crime(CrimeKind::Assault, gid(HERO), &[pal]);
+    rt.mod_crime_gold(faction, 40, true);
+    assert!(rt.kill(guard, Some(rt.player())));
+    assert_eq!(rt.crime_gold(faction), bounty(40, 0));
+}

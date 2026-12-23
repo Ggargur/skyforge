@@ -66,7 +66,8 @@ thunder sounds follows 0.4 to 3 s later.
 
 The type with the lowest `PNAM` priority number plays. On a tie the newer
 one wins: a script type, then combat, then the location. The type flags
-then decide what happens:
+then decide what happens (while the cell the player
+arrived in is still being read, the music of the place left goes on):
 
 | Flag | Effect |
 |---|---|

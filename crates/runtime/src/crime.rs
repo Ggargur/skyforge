@@ -27,7 +27,10 @@
 //! clears the bounty; jail ([`Runtime::send_player_to_jail`](crate::Runtime::send_player_to_jail)) clears it and
 //! puts the player at the faction's jail marker. Both are what the
 //! guards' dialogue calls through `Faction.PlayerPayCrimeGold` and
-//! `Faction.SendPlayerToJail`.
+//! `Faction.SendPlayerToJail`. The native `PlayerPayCrimeGold` also takes
+//! the stolen goods unless asked not to (the Creation Kit wiki's
+//! `PlayerPayCrimeGold - Faction`: `abRemoveStolenItems`, true by
+//! default).
 //!
 //! # Jail (UESP "Skyrim:Crime", the Creation Kit wiki's game settings)
 //!
@@ -917,7 +920,7 @@ impl State {
         *part = part.saturating_add_signed(amount).min(MAX_BOUNTY);
         // A script that clears the bounty settles it as paying does.
         if owed > 0 && b.total() == 0 {
-            self.forget_assaults(faction);
+            self.forget_crimes(faction);
         }
         if amount > 0 && self.crime.infamy.len() < MAX_BOUNTIES {
             let i = self.crime.infamy.entry(faction).or_default();
@@ -941,10 +944,17 @@ impl State {
 
     fn clear_bounty(&mut self, faction: GlobalFormId) -> u32 {
         let had = self.crime.bounties.remove(&faction).unwrap_or_default();
+        self.forget_crimes(faction);
+        had.total()
+    }
+
+    /// The bounty with `faction` is settled: its crimes and their witnesses
+    /// are forgotten (a later death takes nothing from a new bounty), and
+    /// so is the resisting of its arrest.
+    fn forget_crimes(&mut self, faction: GlobalFormId) {
         self.crime.crimes.retain(|c| c.faction != faction);
         self.crime.resisting.remove(&faction);
         self.forget_assaults(faction);
-        had.total()
     }
 
     /// The bounty with `faction` was settled: what the player did to its
@@ -1172,6 +1182,14 @@ impl State {
             gold: owed,
         });
         owed
+    }
+
+    /// `PlayerPayCrimeGold`'s `abRemoveStolenItems`: the player's stolen
+    /// goods go to the faction's stolen goods container (UESP
+    /// "Skyrim:Crime": paying takes them as jail does).
+    pub(crate) fn take_stolen_goods(&mut self, faction: GlobalFormId) {
+        let def = self.crime_faction_def(faction);
+        self.confiscate(def.as_deref(), false);
     }
 
     /// `SendPlayerToJail(abRemoveInventory, abRealJail)`: the bounty is
