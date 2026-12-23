@@ -48,9 +48,7 @@ impl Runtime {
     /// goes off once. One placed disabled waits for its `Enable`.
     pub fn take_blasts(&mut self) -> Vec<Blast> {
         let mut st = lock(&self.shared);
-        let waiting: Vec<_> = (st.blasts.iter().filter(|b| !b.1))
-            .map(|b| b.0)
-            .collect();
+        let waiting: Vec<_> = (st.blasts.iter().filter(|b| !b.1)).map(|b| b.0).collect();
         let mut out = Vec::new();
         for id in waiting {
             if st.is_disabled(id) {

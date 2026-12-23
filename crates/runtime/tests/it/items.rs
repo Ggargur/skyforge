@@ -625,7 +625,10 @@ fn what_is_placed_or_moved_to_the_player_stands_at_his_feet() {
         "MoveTo",
         vec![val(player, "ObjectReference")],
     );
-    assert_eq!(rt.placement(iid(ROOM_ARROWS)).expect("there").position, feet);
+    assert_eq!(
+        rt.placement(iid(ROOM_ARROWS)).expect("there").position,
+        feet
+    );
 }
 
 /// An explosion placed goes off once, one placed disabled when it is

@@ -76,10 +76,7 @@ pub(crate) fn cell_ref(rt: &Runtime, item: &LooseItem) -> CellRef {
                 .map(crate::adapt::alternate_textures),
             water: world.water_type_of(record),
         });
-    CellRef {
-        draw,
-        ..bare(item)
-    }
+    CellRef { draw, ..bare(item) }
 }
 
 /// What has nothing to draw but takes scripts.

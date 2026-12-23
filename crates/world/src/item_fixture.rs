@@ -330,7 +330,11 @@ pub fn items_plugin_with(chest_extra: &[Vec<u8>]) -> Vec<u8> {
         ]
         .concat(),
     ));
-    f.extend(group(*b"EXPL", 0, &rec(b"EXPL", 0, BOOM, "Boom", "Boom", &[])));
+    f.extend(group(
+        *b"EXPL",
+        0,
+        &rec(b"EXPL", 0, BOOM, "Boom", "Boom", &[]),
+    ));
     let mut cont_data = vec![2u8];
     cont_data.extend(0.0f32.to_le_bytes());
     f.extend(group(
