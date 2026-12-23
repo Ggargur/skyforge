@@ -539,6 +539,20 @@ fn a_held_arrow_stops_at_the_end_of_a_slider() {
     );
 }
 
+/// A click let go at once: the arrows repeat while the button is held.
+fn quick_click(m: &mut JournalMenu, clip: &str) {
+    let (x, y) = m
+        .menu_mut()
+        .clip_center(clip)
+        .unwrap_or_else(|| panic!("{clip} has no bounds"));
+    m.mouse(UiMouse::Move { x, y });
+    settle(m);
+    m.mouse(UiMouse::Down { x, y });
+    m.update(Duration::from_millis(33));
+    m.mouse(UiMouse::Up { x, y });
+    settle(m);
+}
+
 #[test]
 #[ignore = "needs SKYRIM_DATA"]
 fn the_settings_rows_take_the_mouse_and_t_resets_them() {
@@ -572,6 +586,13 @@ fn the_settings_rows_take_the_mouse_and_t_resets_them() {
     // The value's text steps forward.
     click(&mut m, "Entry1.OptionStepper_mc");
     assert_eq!(m.take_events(), [JournalEvent::Option(7, 2.0)]);
+    // The stepper's arrows step it, back first.
+    let arrow = |m: &mut JournalMenu, name: &str| {
+        quick_click(m, &format!("{list}.Entry1.OptionStepper_mc.{name}"));
+        m.take_events()
+    };
+    assert_eq!(arrow(&mut m, "prevBtn"), [JournalEvent::Option(7, 1.0)]);
+    assert_eq!(arrow(&mut m, "nextBtn"), [JournalEvent::Option(7, 2.0)]);
     // T asks, Enter answers: every row goes back to its default.
     tap(&mut m, UiKey::Letter('t'));
     assert_eq!(m.take_events(), []);
@@ -596,8 +617,21 @@ fn the_settings_rows_take_the_mouse_and_t_resets_them() {
         ],
     );
     let last = m.take_events().pop();
+    let Some(JournalEvent::Option(3, dragged)) = last else {
+        panic!("{last:?}");
+    };
+    assert!(dragged < 0.9, "{dragged}");
+    // Its arrows step it too.
+    quick_click(&mut m, &format!("{list}.Entry0.ScrollBar_mc.upArrow"));
+    let up = m.take_events().pop();
     assert!(
-        matches!(last, Some(JournalEvent::Option(3, v)) if v < 0.9),
-        "{last:?}"
+        matches!(up, Some(JournalEvent::Option(3, v)) if v < dragged),
+        "{up:?} after {dragged}"
+    );
+    quick_click(&mut m, &format!("{list}.Entry0.ScrollBar_mc.downArrow"));
+    let down = m.take_events().pop();
+    assert!(
+        matches!(down, Some(JournalEvent::Option(3, v)) if (v - dragged).abs() < 1e-3),
+        "{down:?} after {dragged}"
     );
 }

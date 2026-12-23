@@ -789,9 +789,11 @@ half and voices and footsteps at 0.8 of what a full slider gives.
 TODO(unverified): the sliders' ranges for brightness and look sensitivity
 (here up to twice the ini's default).
 
-A click on a stepper's arrow does nothing (the movie asks
-`Mouse.getTopMostEntity` for the arrow and is given the art inside it); a
-click on its value steps forward, and Left and Right step both ways.
+The movie finds what a click hit by asking `Mouse.getTopMostEntity`. It
+compares a stepper's arrow with the answer itself and a slider's arrow with
+the answer's parent, which one rule serves: what is drawn on top answers, a
+clip's own shape for the clip
+([Mouse](#the-mouse)). A held arrow repeats.
 
 ### General stats
 
