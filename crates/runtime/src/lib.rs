@@ -397,10 +397,10 @@ pub mod load_screens;
 pub mod lockpicking;
 pub mod magic;
 pub mod markers;
+mod message;
 mod natives;
 mod natives_crime;
 mod natives_items;
-mod message;
 mod natives_opening;
 mod natives_world;
 pub mod owners;
@@ -450,8 +450,8 @@ pub use handle::{
     Target, alias_handle, effect_handle, form_handle, handle_target, papyrus_type, player_base,
     player_ref,
 };
-pub use natives::IMPLEMENTED;
 pub use message::{Question, SavedQuestion, put_args};
+pub use natives::IMPLEMENTED;
 pub use natives_opening::SaveRequest;
 pub use player_marker::PlayerMarker;
 pub use quest::{ObjectiveState, QuestStatus};

@@ -165,7 +165,8 @@ fn form(st: &State, id: GlobalFormId) -> Option<Form> {
                         form.buttons.push(Vec::new());
                     }
                     Signature(sig) => {
-                        let _ = sky_records::condition::condition_field(&mut conditions, &sig, s.data);
+                        let _ =
+                            sky_records::condition::condition_field(&mut conditions, &sig, s.data);
                     }
                 }
             }
@@ -183,7 +184,10 @@ fn finish(
     resolve: &impl Fn(FormRef) -> Option<GlobalFormId>,
 ) {
     if let Some(last) = buttons.last_mut() {
-        *last = conditions.iter().map(|c| Cond::resolve(c, resolve)).collect();
+        *last = conditions
+            .iter()
+            .map(|c| Cond::resolve(c, resolve))
+            .collect();
     }
     conditions.clear();
 }
@@ -314,7 +318,10 @@ pub fn put_args(text: &str, args: &[f32; 9]) -> String {
             precision = rest[n + 1..n + 1 + d].parse().unwrap_or(0).min(6);
             n += 1 + d;
         }
-        match rest[n..].strip_prefix('f').and_then(|r| Some((r, args.next()?))) {
+        match rest[n..]
+            .strip_prefix('f')
+            .and_then(|r| Some((r, args.next()?)))
+        {
             Some((after, v)) => {
                 out.push_str(&format!("{v:.precision$}"));
                 rest = after;

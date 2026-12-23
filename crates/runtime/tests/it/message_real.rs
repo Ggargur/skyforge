@@ -146,7 +146,11 @@ fn by_edid(rt: &Runtime, edid: &str) -> GlobalFormId {
         .iter()
         .find(|&&id| {
             world
-                .with_record(id, |_, body| body.data().get(6..).is_some_and(|d| d.starts_with(want.as_bytes())))
+                .with_record(id, |_, body| {
+                    body.data()
+                        .get(6..)
+                        .is_some_and(|d| d.starts_with(want.as_bytes()))
+                })
                 .is_some_and(|r| r.is_ok_and(|b| b))
         })
         .expect("the quest")

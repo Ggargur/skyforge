@@ -2139,10 +2139,7 @@ fn a_script_waiting_on_a_message_box_is_asked_again_after_a_load() {
     let asked = copy.take_questions();
     assert!(copy.answer_message(asked[0].ticket, Some(0)));
     copy.run_ops(1000);
-    assert!(matches!(
-        copy.vm_mut().take_result(id),
-        Some(Value::Int(0))
-    ));
+    assert!(matches!(copy.vm_mut().take_result(id), Some(Value::Int(0))));
     // One stack waits on one box.
     let twice = save.runtime.questions[0];
     save.runtime.questions.push(twice);
