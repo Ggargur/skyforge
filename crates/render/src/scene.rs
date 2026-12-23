@@ -745,6 +745,10 @@ impl Scene {
         let decode_bc = Arc::new(std::sync::atomic::AtomicBool::new(false));
         let decode = Arc::clone(&decode_bc);
         let textures = AssetCache::new(threads, move |path: &str| {
+            if let Some(layers) = crate::face_tint::parse(path) {
+                let read = |p: &str| vfs.read(p).ok().map(|d| d.to_vec());
+                return crate::face_tint::upload(&layers, read).map_err(|e| e.to_string());
+            }
             let bytes = vfs.read(path).map_err(|e| e.to_string())?;
             let dds = Dds::parse(&bytes).map_err(|e| e.to_string())?;
             let up = TextureUpload::from_dds(&dds).map_err(|e| e.to_string())?;
@@ -887,14 +891,20 @@ impl Scene {
         self.budget = bytes;
     }
 
-    /// Places instances and queues their models.
-    /// Whether every model of `recipe` is resident (or failed to load);
+    /// Whether every model of `recipe` is resident (or failed to load),
+    /// and its painted face map made;
     /// requests those that are not, so that the actor it replaces can stay
     /// until this one can be drawn whole.
     pub fn actor_ready(&mut self, recipe: &ActorRecipe) -> bool {
         let recipe = recipe.normalized();
         self.awaited_heads.clear();
         let mut ready = true;
+        for (_, t) in recipe.parts.iter().flat_map(|p| &p.textures) {
+            if crate::face_tint::parse(t).is_some() {
+                let state = self.textures.request(t);
+                ready &= !matches!(state, AssetState::Pending | AssetState::Ready(_));
+            }
+        }
         for p in &recipe.parts {
             if self.resident.contains_key(&p.model) {
                 continue;
@@ -910,6 +920,7 @@ impl Scene {
         ready
     }
 
+    /// Places instances and queues their models.
     pub fn add_instances(&mut self, instances: impl IntoIterator<Item = Instance>) {
         for inst in instances {
             let key = normalize_path(&inst.model);
