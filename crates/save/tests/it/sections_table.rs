@@ -854,7 +854,10 @@ fn a_hostile_tail_of_modifiers_is_refused() {
         refused(&|m| {
             for n in 0..MAX_MODIFIERS as u32 {
                 let new = other(&m[0], 100 + n);
-                m.push(Modifier { chain: false, ..new });
+                m.push(Modifier {
+                    chain: false,
+                    ..new
+                });
             }
         }),
         "too many"

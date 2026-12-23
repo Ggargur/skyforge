@@ -605,10 +605,16 @@ mod tests {
     /// space is the identity.
     #[test]
     fn a_weather_carries_its_image_spaces() {
-        let cnam: Vec<u8> = [1.5f32, 1.1, 1.4].iter().flat_map(|f| f.to_le_bytes()).collect();
+        let cnam: Vec<u8> = [1.5f32, 1.1, 1.4]
+            .iter()
+            .flat_map(|f| f.to_le_bytes())
+            .collect();
         let mut imgs = sub(b"EDID", &zstr("Day"));
         imgs.extend(sub(b"CNAM", &cnam));
-        let imsp: Vec<u8> = [0u32, 0x700, 0x999, 0].iter().flat_map(|f| f.to_le_bytes()).collect();
+        let imsp: Vec<u8> = [0u32, 0x700, 0x999, 0]
+            .iter()
+            .flat_map(|f| f.to_le_bytes())
+            .collect();
         let mut file = tes4(0, 0, &[], None);
         file.extend(group(*b"IMGS", 0, &record(b"IMGS", 0, 0x700, &imgs)));
         let clear = wthr(0x800, "Clear", 0, &sub(b"IMSP", &imsp));

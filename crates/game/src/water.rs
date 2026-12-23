@@ -257,9 +257,9 @@ pub fn interior_plane(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use sky_world::ImageSpace;
     use sky_loadorder::GlobalFormId;
     use sky_records::water::WaterVisual;
+    use sky_world::ImageSpace;
 
     /// DNAM offsets 124.. of Update.esm's `DefaultWater`: fog amount 0.7
     /// (132), UV scales 1920, 6703, 488 (172..180), sun specular
