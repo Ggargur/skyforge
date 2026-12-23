@@ -78,7 +78,8 @@ pub enum Message {
 /// thousands of references a frame, so it does not use std's SipHash. The
 /// ids are the data files' own, a mod's included: foldhash seeds every table
 /// at random, so a plugin cannot choose ids that collide. Nothing depends on
-/// the order of the entries (a save sorts them).
+/// the order of the entries (a save sorts them). The states are boxed: with
+/// them inline every probe read a bucket of several hundred bytes.
 pub(crate) type RefMap<V> = HashMap<GlobalFormId, V, foldhash::fast::RandomState>;
 
 /// A placed reference's mutable state, loaded from its record on first use.
@@ -266,7 +267,7 @@ pub(crate) struct State {
     pub(crate) alias_index: HashMap<(GlobalFormId, u32), usize>,
     /// The alias slots and who fills them, indexed both ways.
     pub(crate) alias_table: crate::alias_packages::AliasIndex,
-    pub(crate) refs: RefMap<Option<RefState>>,
+    pub(crate) refs: RefMap<Option<Box<RefState>>>,
     /// Each cached reference as its record has it, so a save can tell what
     /// changed without decoding the record again.
     pub(crate) ref_baseline: RefMap<RefState>,
@@ -847,9 +848,9 @@ impl State {
             if let Some(r) = &r {
                 self.ref_baseline.insert(id, r.clone());
             }
-            self.refs.insert(id, r);
+            self.refs.insert(id, r.map(Box::new));
         }
-        self.refs.get_mut(&id)?.as_mut()
+        self.refs.get_mut(&id)?.as_deref_mut()
     }
 
     /// The cell a reference is in: where it was moved, else its record's.

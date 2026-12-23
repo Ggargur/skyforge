@@ -366,7 +366,7 @@ fn changed_refs(st: &mut State) -> Vec<RefSnapshot> {
             continue;
         }
         match st.ref_baseline.get(&id) {
-            Some(base) if r != base => ids.push(id),
+            Some(base) if **r != *base => ids.push(id),
             Some(_) => {}
             None => unknown.push(id),
         }
@@ -376,7 +376,7 @@ fn changed_refs(st: &mut State) -> Vec<RefSnapshot> {
         if st
             .refs
             .get(&id)
-            .is_some_and(|r| fresh.as_ref() != r.as_ref())
+            .is_some_and(|r| fresh.as_ref() != r.as_deref())
         {
             ids.push(id);
         }
@@ -944,7 +944,7 @@ impl Runtime {
             if r.id.plugin_index() == CREATED_PLUGIN {
                 let actor = r.signature == *b"ACHR";
                 st.refs
-                    .insert(r.id, Some(RefState::created(r.signature, r.base)));
+                    .insert(r.id, Some(Box::new(RefState::created(r.signature, r.base))));
                 st.types
                     .insert(r.id, if actor { "Actor" } else { "ObjectReference" });
                 st.lookups.created = st.lookups.created.max(r.id.local_id());
