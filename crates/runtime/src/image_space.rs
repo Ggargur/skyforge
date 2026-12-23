@@ -121,6 +121,24 @@ pub(crate) struct Curves {
 /// The decoded records, by form: no more than the load order has.
 pub(crate) type Loaded = HashMap<GlobalFormId, Arc<Curves>>;
 
+/// Says once that some of what a modifier asks for is not on the screen.
+fn warn_not_drawn(i: &Imad<'_>) {
+    static SAID: std::sync::Once = std::sync::Once::new();
+    let asks = |keys: &[Key]| keys.iter().any(|k| k[1] != 0.0);
+    let not_drawn = [&i.blur, &i.double_vision, &i.motion_blur]
+        .into_iter()
+        .chain([&i.radial_blur[0], &i.depth_of_field[0]])
+        .any(|k| asks(k));
+    if not_drawn {
+        SAID.call_once(|| {
+            eprintln!(
+                "image space modifier {}: blur, double vision, depth of field and HDR are not drawn",
+                i.edid
+            );
+        });
+    }
+}
+
 /// The finite keys of a curve.
 fn clean<const N: usize>(keys: &[[f32; N]]) -> Vec<[f32; N]> {
     keys.iter()
@@ -170,6 +188,7 @@ impl State {
                 return None;
             }
             let i = Imad::decode(body, false).ok()?;
+            warn_not_drawn(&i);
             let length = i.duration.is_finite().then_some(i.duration.max(0.0));
             Some(Curves {
                 duration: i.animatable.then_some(length.unwrap_or(0.0)),
