@@ -45,6 +45,7 @@ mod loading;
 mod markers;
 pub mod new_game;
 mod race_menu;
+mod rides;
 mod saving;
 mod scene_host;
 mod screen_blood;
@@ -449,6 +450,10 @@ pub struct Session<A: AudioOut> {
     furniture: crate::player_furniture::PlayerFurniture,
     /// Where the tied carts were put this frame.
     carts: carts::CartPoses,
+    /// The way the seat the player rides faces (`rides.rs`).
+    ride_heading: Option<f32>,
+    /// Where the view is from while the player rides.
+    ride_eye: Option<Vec3>,
     /// Walking instead of running (Caps Lock).
     walk_toggle: bool,
     /// The collision world and the walking player.
@@ -883,6 +888,8 @@ impl<A: AudioOut> Session<A> {
             camera_settings: crate::view::CameraSettings::default(),
             furniture: Default::default(),
             carts: Default::default(),
+            ride_heading: None,
+            ride_eye: None,
             walk_toggle: !config.controls.always_run,
             rig,
             travel,
@@ -1176,6 +1183,7 @@ impl<A: AudioOut> Session<A> {
         self.start_menu_load();
         if !paused {
             self.update_carts(dt);
+            self.update_rides();
         }
         self.update_scripts(dt, paused, scene);
         self.update_ui_messages();

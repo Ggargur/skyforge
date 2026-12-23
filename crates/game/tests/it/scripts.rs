@@ -617,6 +617,41 @@ fn a_reference_carried_to_another_cell_leaves_the_others_their_load() {
     assert!(scene.instances.is_empty());
 }
 
+/// The same when a reference is taken into another cell in the middle of
+/// the work, by a visit or by that cell's own list.
+#[test]
+fn a_reference_taken_mid_load_leaves_the_others_their_load() {
+    let cfg = HostConfig {
+        attach_budget: Duration::ZERO,
+        ..HostConfig::default()
+    };
+    for visit in [true, false] {
+        let mut host = ScriptHost::new(cfg);
+        host.set_runtime(runtime(GameLog::new(None).expect("log")));
+        let mut scene = scene();
+        let (from, to) = (CellKey::Grid((0, 0)), CellKey::Grid((1, 0)));
+        host.cell_loaded(to, Vec::new());
+        let refs = cell();
+        let first = refs[0].id;
+        host.cell_loaded(from, refs);
+        // Past the first reference's place.
+        for _ in 0..2 {
+            host.frame(&mut scene, &input());
+        }
+        let taken = cell().into_iter().find(|r| r.id == first).expect("first");
+        if visit {
+            assert!(host.visit(to, taken));
+        } else {
+            host.cell_loaded(to, vec![taken]);
+        }
+        settle(&mut host, &mut scene);
+        let rt = host.runtime().expect("runtime");
+        for r in cell() {
+            assert!(rt.is_reference_loaded(r.id), "{:?} (visit {visit})", r.id);
+        }
+    }
+}
+
 #[test]
 fn unloading_a_cell_whose_work_is_still_queued_drops_that_work() {
     let cfg = HostConfig {

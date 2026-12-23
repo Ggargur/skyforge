@@ -597,6 +597,11 @@ impl PlayerGraph {
         self.animator.send_event(name)
     }
 
+    /// [`Animator::play`].
+    pub fn play(&mut self, name: &str) -> bool {
+        self.animator.play(name)
+    }
+
     /// The events the graph raised in its last update (`FootLeft`,
     /// `weaponSwing`, `HitFrame`...).
     pub fn raised_events(&self) -> impl Iterator<Item = &str> + '_ {
