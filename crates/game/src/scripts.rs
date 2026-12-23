@@ -1888,8 +1888,9 @@ impl ScriptHost {
             }
         }
         for id in made {
-            // Out of the cell it left, listed there as a visitor still.
-            self.take_out(id);
+            // Out of the cell it left, listed there as a visitor still. It
+            // unloads unless a loaded cell shows it.
+            self.leave(id);
             self.show_loose(id, false);
         }
     }
