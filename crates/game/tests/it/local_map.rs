@@ -511,3 +511,28 @@ fn the_local_map_refuses_and_is_read_again_after_the_journal() {
     assert!(!r.session.local_map_doors().is_empty(), "still local");
     assert!(r.session.map_player_marker_on_screen().is_some());
 }
+
+/// With no door out, "Show on Map" stays on the local map and centres on
+/// the way to the target, its quest not tracked.
+#[test]
+#[ignore = "needs SKYRIM_DATA"]
+fn show_on_map_with_no_way_out_centres_the_local_map() {
+    let mut r = inside("WhiterunJorrvaskrBasement");
+    seek_the_jarl(&mut r, false);
+    tap(&mut r, KeyCode::KeyM);
+    doors(&mut r);
+    assert!(r.session.map_quest_markers().is_empty(), "not tracked");
+    tap(&mut r, KeyCode::KeyJ);
+    wait(&mut r, 30);
+    tap(&mut r, KeyCode::KeyM);
+    r.until("the target", 120, |s, _| {
+        s.map_quest_markers().iter().any(|m| m.2.is_some())
+    });
+    wait(&mut r, 3);
+    let at = r.session.map_quest_markers()[0].2.expect("shown");
+    let shot = r.step(&Input::default()).local_map.expect("a picture");
+    let [left, top, right, bottom] = shot.rect;
+    let middle = [(left + right) / 2.0, (top + bottom) / 2.0];
+    let off = (at[0] - middle[0]).hypot(at[1] - middle[1]);
+    assert!(off < 0.01, "{at:?} is not {middle:?}");
+}

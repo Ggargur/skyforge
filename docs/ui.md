@@ -191,7 +191,8 @@ frame with it; a line round the picture stands for the frame.
   [map markers](#map-markers-compass-and-discovery) of the loaded cells (out
   of doors), the tracked quests' [targets](#quest-targets) and the player's
   marker. A target or the player's marker in another space is at the door on
-  the way from here.
+  the way from here. With no door out, the journal's "Show on Map" centres
+  this map on the target.
 - **Clicks:** a map marker asks for fast travel as on the world map; one not
   found is only refused. No click or P places the player's marker here: the
   movie hides the bar's "Set Destination" while the local map is up.

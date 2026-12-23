@@ -442,7 +442,7 @@ impl<A: AudioOut> Session<A> {
             Some(view) => {
                 view.focus = Some((quest, objective));
                 view.center = true;
-                view.pins = None;
+                view.stale();
             }
             None => {
                 self.map.focus = Some((quest, objective));
