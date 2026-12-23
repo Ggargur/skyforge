@@ -82,7 +82,10 @@
 //!   instance, waits in a latent native or ends. Returning into a global
 //!   function keeps the lock; while the stack is inside another instance,
 //!   other stacks may enter the first one (the stack then waits to get
-//!   back in). The wiki only says one thread runs in a script at a time.
+//!   back in, holding nothing while it waits, so two stacks can never wait
+//!   for each other). The wiki's threading notes say one thread runs in a
+//!   script at a time and the others queue, without a promised order. Here
+//!   a waiting stack tries again on each turn of the run queue.
 //! - Event handlers resolve when the stack starts, not when sent.
 //! - `StrCat` results longer than [`MAX_STRING_LEN`] (1 MiB) are truncated
 //!   with a warning.

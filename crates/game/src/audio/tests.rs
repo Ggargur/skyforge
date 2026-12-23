@@ -660,6 +660,17 @@ fn settle(a: &mut GameAudio<Fake>, at: Vec3, cells: &[GlobalFormId], here: Globa
 }
 
 #[test]
+fn music_goes_on_through_a_door_to_a_cell_still_read() {
+    let mut a = audio();
+    settle(&mut a, Vec3::ZERO, &[gid(ROOM)], gid(ROOM));
+    let before = a.music.current();
+    assert!(before.is_some());
+    // The next cell is only asked for in this frame: not known yet.
+    a.update(frame(Vec3::ZERO, &[gid(FIELD)], Some(gid(FIELD))));
+    assert_eq!(a.music.current(), before);
+}
+
+#[test]
 fn stored_paths_map_to_the_vfs() {
     assert_eq!(sound_path("fx\\amb\\x.wav"), "sound/fx/amb/x.wav");
     assert_eq!(sound_path("Data\\Sound\\FX\\X.wav"), "sound/fx/x.wav");
@@ -1022,6 +1033,42 @@ fn music_follows_the_location_and_the_script_stack() {
     assert_eq!(a.music.current(), Some(gid(EXPLORE)));
     a.update(frame(Vec3::ZERO, &cells, Some(gid(FIELD))));
     assert_eq!(a.music.current(), Some(gid(DREAD)));
+}
+
+#[test]
+fn a_load_stops_what_scripts_played_pushed_and_changed() {
+    let mut a = audio();
+    let cells = [gid(ROOM)];
+    settle(&mut a, Vec3::ZERO, &cells, gid(ROOM));
+    a.requests(
+        vec![
+            SoundRequest::Play {
+                instance: 1,
+                sound: gid(FIRE_SOUN),
+                source: None,
+            },
+            SoundRequest::MusicAdd(gid(DREAD)),
+            SoundRequest::Category {
+                category: gid(CAT_FX),
+                volume: Some(0.5),
+                frequency: None,
+                muted: None,
+                paused: None,
+            },
+        ],
+        |_| None,
+    );
+    a.update(frame(Vec3::ZERO, &cells, Some(gid(ROOM))));
+    assert_eq!(a.music.current(), Some(gid(DREAD)));
+    let voice = a.script_voices[&1];
+    let key = a.bank.category(gid(CAT_FX)).expect("category").key;
+    let changed = a.out.categories[&key].0;
+    a.forget_game();
+    assert!(a.out.stopped.contains(&voice));
+    assert!(a.script_voices.is_empty() && a.script_instances.is_empty());
+    a.update(frame(Vec3::ZERO, &cells, Some(gid(ROOM))));
+    assert_eq!(a.music.current(), Some(gid(EXPLORE)));
+    assert_eq!(a.out.categories[&key].0, changed * 2.0);
 }
 
 #[test]

@@ -1125,3 +1125,64 @@ fn a_block_after_two_attacks_on_the_move_keeps_its_pose() {
     }
     assert!(lost.is_empty(), "{lost:#?}");
 }
+
+/// A draw the graph is not told the end of stays drawn: a bow tap and a
+/// crossbow let go early end with `attackStop`.
+#[test]
+#[ignore = "needs SKYRIM_DATA"]
+fn a_draw_let_go_early_ends_in_the_graph_only_when_told() {
+    let Some((p, _)) = male() else { return };
+    for (hand, crossbow) in [(7, false), (12, true)] {
+        for told in [false, true] {
+            let mut g = PlayerGraph::new(Arc::clone(&p));
+            let mut f = PlayerFrame {
+                grounded: true,
+                drawn: Some(Hands {
+                    right: hand,
+                    left: 0,
+                }),
+                ..PlayerFrame::default()
+            };
+            go(&mut g, &mut f, 0.0, 2.0);
+            g.act(PlayerAct::BowDraw { crossbow });
+            go(&mut g, &mut f, 0.0, 0.1);
+            if told {
+                g.act(PlayerAct::BowCancel);
+            }
+            go(&mut g, &mut f, 0.0, 4.0);
+            let after = playing(&g);
+            println!("crossbow {crossbow}, told {told}: {after:?}");
+            assert_eq!(any(&after, "idledrawn"), !told, "{after:?}");
+        }
+    }
+}
+
+/// An NPC's shout that goes: the dragon's and the draugr's graphs exhale,
+/// and every graph is out of the shout in the end.
+#[test]
+#[ignore = "needs SKYRIM_DATA"]
+fn an_npc_s_shout_exhales_and_ends_in_its_graph() {
+    let Some(data) = data() else { return };
+    let load = vfs_projects(vfs(&data));
+    for (path, exhales) in [
+        ("meshes/actors/dragon/dragonproject.hkx", true),
+        ("meshes/actors/draugr/draugrproject.hkx", true),
+        ("meshes/actors/character/defaultmale.hkx", false),
+    ] {
+        let mut a = Animator::new(load(path).expect(path), 0.0);
+        let run = |a: &mut Animator, seconds: f32, what: &str| {
+            (0..(seconds / DT) as usize).fold(false, |seen, _| {
+                a.update(Vec3::ZERO, 0.0, 0.0, None, DT);
+                let clips = a.clips().iter();
+                let mut names = clips.filter_map(|c| a.project().animation_path(c.animation));
+                seen | names.any(|n| n.to_ascii_lowercase().contains(what))
+            })
+        };
+        run(&mut a, 1.0, "");
+        a.send_event("shoutStart");
+        assert!(run(&mut a, 2.0, "inhale"), "{path}");
+        sky_game::combat::shout::send_owed(&mut a, "shoutRelease");
+        assert_eq!(run(&mut a, 4.0, "exhale"), exhales, "{path}");
+        assert!(!run(&mut a, 0.5, "hale"), "{path}: {:?}", a.states());
+    }
+}

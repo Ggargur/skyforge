@@ -150,6 +150,7 @@ pub mod style;
 pub mod summon;
 pub mod swing;
 pub use attacks::Swing;
+pub(crate) use magic::RELEASE_EVENT;
 pub use magic::{
     CAST_IN_MELEE, CLOAK_EVERY, CastReport, DEFAULT_SPELL_RANGE, HEAL_BELOW, Knockdown,
     MAX_SPELL_RANGE, NPC_CAST_TIME, NPC_STREAM, NoCast, PUSH_SPEED, RAGDOLL_PUSH, STREAM_RADIUS,
@@ -695,6 +696,14 @@ impl Gear {
         } else {
             self.weapon.as_ref()
         }
+    }
+
+    /// The weapon `form` as it is held: in either hand, or the bow.
+    pub(crate) fn held(&self, form: Option<GlobalFormId>) -> Option<&EquippedWeapon> {
+        [&self.weapon, &self.left, &self.ranged]
+            .into_iter()
+            .flatten()
+            .find(|w| Some(w.form) == form)
     }
 
     /// A one-handed weapon in each hand.
@@ -1665,7 +1674,7 @@ impl Combat {
         let Some(g) = self.gear.get(&actor) else {
             return Vec::new();
         };
-        let mut out: Vec<GlobalFormId> = [&g.weapon, &g.ranged]
+        let mut out: Vec<GlobalFormId> = [&g.weapon, &g.left, &g.ranged]
             .into_iter()
             .flatten()
             .map(|w| w.form)
@@ -1689,6 +1698,13 @@ impl Combat {
         if self.left.len() < MAX_LEFT {
             self.left.push(actor);
         }
+    }
+
+    /// Forgets who is owed an end of combat or their hands back: a load
+    /// swaps the runtime, and nothing of it is theirs.
+    pub(crate) fn forget_departed(&mut self) {
+        self.left.clear();
+        self.held_owed.clear();
     }
 
     pub fn fighter(&self, actor: GlobalFormId) -> Option<&Fighter> {
@@ -1893,6 +1909,15 @@ impl Combat {
         }
     }
 
+    /// Takes away the arrows and missiles in the air or stuck: they are in
+    /// the space, or the game, left behind. They are reported gone
+    /// ([`Combat::take_arrows_gone`]).
+    pub fn drop_arrows(&mut self) {
+        for a in std::mem::take(&mut self.arrows.list) {
+            self.arrows.drop_id(a.id);
+        }
+    }
+
     /// A saved game was loaded: arrows in the air or stuck belong to the
     /// game left behind, and so do the player's raised block and its
     /// draw. Its gear is made again at the next [`Combat::sync_player`].
@@ -1900,9 +1925,7 @@ impl Combat {
     /// The killmoves playing end with no blow (a save keeps none): their
     /// victims, beheaded or not, are as the save has them.
     pub fn loaded(&mut self) {
-        for a in std::mem::take(&mut self.arrows.list) {
-            self.arrows.drop_id(a.id);
-        }
+        self.drop_arrows();
         self.killmoves.clear();
         self.player_held = None;
         self.player_paired.clear();
@@ -2463,6 +2486,13 @@ impl Combat {
                 fighter.maneuver = None;
                 fighter.stalked = false;
                 fighter.calm += dt;
+                // A draw the foe did not wait for is over in its time
+                // (only [`Phase::Ready`] puts the weapon away).
+                if fighter.phase == Phase::Drawing && fighter.timer > DRAW_MAX {
+                    fighter.recovery = None;
+                    Self::finish_draw(fighter, id, &mut self.weapon_changes, Some(true));
+                    fighter.enter(Phase::Ready);
+                }
                 self.spells.cancel(id);
                 self.spells.forget(id);
                 if ai.combat(id).is_some() {
@@ -4235,12 +4265,7 @@ impl Combat {
             && unaware
             && matches!(s.kind, BlowKind::Melee | BlowKind::Shot)
         {
-            let weapon = self.gear.get(&player).and_then(|g| {
-                [g.weapon.as_ref(), g.ranged.as_ref()]
-                    .into_iter()
-                    .flatten()
-                    .find(|w| Some(w.form) == s.source)
-            });
+            let weapon = self.gear.get(&player).and_then(|g| g.held(s.source));
             let base = self.config.detection.sneak_attack(weapon.map(|w| &w.info));
             rt.perk_value(player, ep::MOD_SNEAK_ATTACK_MULT, base, tabs)
                 .max(1.0)
@@ -4303,7 +4328,11 @@ impl Combat {
                 BlowKind::Bash => true,
                 BlowKind::Shot | BlowKind::Spell => false,
             };
-            if staggers && !matches!(f.phase, Phase::Fleeing | Phase::Drawing) {
+            // Nothing staggers one held by a killmove or paralysis, or
+            // down. TODO(unverified): the original's rule; its graphs
+            // play no stagger from those states.
+            let held = matches!(f.phase, Phase::Paired | Phase::Paralyzed | Phase::Down);
+            if staggers && !held && !matches!(f.phase, Phase::Fleeing | Phase::Drawing) {
                 f.stagger();
                 self.spells.cancel(s.target);
             }
@@ -4383,12 +4412,7 @@ impl Combat {
         if s.attacker == player {
             match s.kind {
                 BlowKind::Melee | BlowKind::Shot => {
-                    let weapon = self.gear.get(&player).and_then(|g| {
-                        [g.weapon.as_ref(), g.left.as_ref(), g.ranged.as_ref()]
-                            .into_iter()
-                            .flatten()
-                            .find(|w| Some(w.form) == s.source)
-                    });
+                    let weapon = self.gear.get(&player).and_then(|g| g.held(s.source));
                     if let Some(w) = weapon
                         && let Some(skill) = NAMES.get(w.info.skill as usize)
                     {
@@ -4647,6 +4671,11 @@ impl Combat {
         owed
     }
 
+    /// The graph events casts and shouts owe, not sent yet.
+    pub(crate) fn owed_events(&self) -> impl Iterator<Item = &'static str> + '_ {
+        self.spells.shout_events.iter().map(|&(_, event)| event)
+    }
+
     /// Sends the graph events fighters owe (a stagger decided while
     /// resolving another's swing).
     pub fn send_pending(&mut self, animators: &mut HashMap<GlobalFormId, Animator>) {
@@ -4673,7 +4702,7 @@ impl Combat {
         }
         for (id, event) in std::mem::take(&mut self.spells.shout_events) {
             if let Some(a) = animators.get_mut(&id) {
-                a.send_event(event);
+                shout::send_owed(a, event);
             }
         }
     }

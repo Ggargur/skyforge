@@ -334,6 +334,9 @@ impl State {
             None
         };
         let (_, stolen_before) = self.inventories.stacks.remove(&r).unwrap_or((count, 0));
+        // TODO(unverified): gold is marked stolen like anything else, so
+        // jail and paying take it with the stolen goods; the original may
+        // not mark gold.
         let stolen = if owner.is_some() {
             count
         } else {
@@ -357,6 +360,11 @@ impl State {
                 stolen,
             },
         );
+        if let Some((used, popped)) = self.inventories.dropped.remove(&r) {
+            self.crafting.popped = popped;
+            self.crafting.popped_charge = used;
+            self.give_popped(taker, form, count);
+        }
         self.queue_inventory_event(InventoryEvent::ContainerChanged {
             item_ref: r,
             new: Some(taker),
@@ -420,6 +428,13 @@ impl State {
         // dropped (whose it is, see `owner_of`).
         if self.inventories.stacks.len() < MAX_HELD || self.inventories.stacks.contains_key(&r) {
             self.inventories.stacks.insert(r, (taken, stolen));
+        }
+        // Its improvements and used charge lie with it.
+        let popped = std::mem::take(&mut self.crafting.popped);
+        let used = std::mem::take(&mut self.crafting.popped_charge);
+        self.inventories.dropped.remove(&r);
+        if (used > 0.0 || !popped.is_empty()) && self.inventories.dropped.len() < MAX_HELD {
+            self.inventories.dropped.insert(r, (used, popped));
         }
         self.note_enable_flip(r);
         Some(r)

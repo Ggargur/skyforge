@@ -1764,7 +1764,7 @@ impl Instance {
             })
             .collect();
         let mut order: Vec<usize> = (0..self.out.len()).collect();
-        let by = |w: f32, v: f32| v.partial_cmp(&w).unwrap_or(std::cmp::Ordering::Equal);
+        let by = |w: f32, v: f32| v.total_cmp(&w);
         // The poses before the additive clips, which are not one.
         let added = |i: usize| p.is_additive(self.out[i].animation);
         order.sort_by(|&a, &b| {
@@ -2667,7 +2667,7 @@ impl Instance {
                 .enumerate()
                 .map(|(i, c)| (weight_of(c), i))
                 .collect();
-            order.sort_by(|a, b| a.0.partial_cmp(&b.0).unwrap_or(std::cmp::Ordering::Equal));
+            order.sort_by(|a, b| a.0.total_cmp(&b.0));
             let cyclic = b.flags & blender_flags::IS_PARAMETRIC_BLEND_CYCLIC != 0
                 && b.max_cyclic > b.min_cyclic;
             if cyclic {
@@ -2694,7 +2694,8 @@ impl Instance {
             } else {
                 let first = order[0].0;
                 let last = order[order.len() - 1].0;
-                let x = param.clamp(first, last);
+                // Not `clamp`: a position that is no number would be a bound.
+                let x = param.max(first).min(last);
                 let hi = order
                     .iter()
                     .position(|(pos, _)| *pos >= x)

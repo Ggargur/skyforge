@@ -342,3 +342,20 @@ fn restock_days_and_skill_experience_survive_a_save() {
     back.stock_vendor(&v);
     assert_eq!(back.item_count(bid(MERCHANT_CHEST), bid(SWORD)), 2);
 }
+
+#[test]
+fn a_restocked_sword_is_plain() {
+    let mut rt = runtime();
+    let m = merchant(&mut rt);
+    let me = rt.player();
+    rt.add_item(me, bid(SWORD), 1);
+    let mut snap = rt.snapshot();
+    snap.crafting.tempered.push((me, bid(SWORD), vec![6]));
+    rt.restore(&snap);
+    assert_eq!(rt.best_temper(me, bid(SWORD)), 6);
+    rt.transfer(me, bid(MERCHANT_CHEST), bid(SWORD), 1);
+    assert!(!rt.tempered(bid(MERCHANT_CHEST), bid(SWORD)).is_empty());
+    rt.advance_time(Duration::ZERO, false, 49.0);
+    rt.stock_vendor(&m);
+    assert!(rt.tempered(bid(MERCHANT_CHEST), bid(SWORD)).is_empty());
+}

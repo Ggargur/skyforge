@@ -1186,8 +1186,51 @@ pub fn game_scripts() -> Vec<Script> {
             .func("", "Fragment_1", event(&trace("fills entry 1"))),
         Script::new("LaterScript")
             .extends("Quest")
+            .var("::Mine_var", "Int", "0")
+            .auto_prop("Mine", "Int", "::Mine_var")
             .func("", "OnInit", event(&trace("later init")))
-            .func("", "Fragment_5", event(&trace("later stage 5"))),
+            .func("", "Fragment_5", event(&trace("later stage 5")))
+            .func(
+                "",
+                "StartSelf",
+                Func::new("None")
+                    .locals(&[("b", "Bool")])
+                    .code("CallMethod Start self b\nIAdd ::Mine_var ::Mine_var 5"),
+            ),
+        Script::new("Starter")
+            .func(
+                "",
+                "Story",
+                Func::new("None")
+                    .params(&[
+                        ("kw", "Keyword"),
+                        ("ref", "ObjectReference"),
+                        ("q", "LaterScript"),
+                    ])
+                    .locals(&[("b", "Bool")])
+                    .code(
+                        "CallMethod SendStoryEventAndWait kw b None ref None 0 0\nPropSet Mine q 5",
+                    )
+                    .global(),
+            )
+            .func(
+                "",
+                "Go",
+                Func::new("None")
+                    .params(&[("q", "LaterScript")])
+                    .locals(&[("::NoneVar", "None"), ("b", "Bool")])
+                    .code("CallMethod Start q b\nPropSet Mine q 5")
+                    .global(),
+            )
+            .func(
+                "",
+                "Stage",
+                Func::new("None")
+                    .params(&[("q", "LaterScript")])
+                    .locals(&[("::NoneVar", "None"), ("b", "Bool")])
+                    .code("CallMethod SetStage q b 5\nCast ::NoneVar b\nPropSet Mine q 5")
+                    .global(),
+            ),
         Script::new("LeverScript")
             .extends("ObjectReference")
             .func("", "OnAnimationEvent", anim_trace("anim"))

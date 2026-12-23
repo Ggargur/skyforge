@@ -152,10 +152,15 @@ fn can_pay_crime_gold(st: &mut State, c: &NativeCall<'_>) -> Res {
 }
 
 /// `PlayerPayCrimeGold(abRemoveStolenItems = true, abGoToJail = true)`.
-/// Stolen items are not tracked, so none are taken.
+/// The player is not moved to the jail's marker.
+// TODO(unverified): `abGoToJail` is said to move a player who pays to the
+// outside of the jail; not done here.
 fn player_pay_crime_gold(st: &mut State, c: &NativeCall<'_>) -> Res {
     let f = this_faction(st, c)?;
     st.pay_crime_gold(f);
+    if boolean(c, 0, true) {
+        st.take_stolen_goods(f);
+    }
     Ok(Value::None)
 }
 

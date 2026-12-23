@@ -754,6 +754,13 @@ impl SoundBank {
         self.dirty = true;
     }
 
+    /// Drops the script changes to the categories; the record volumes reach
+    /// the mixer again.
+    pub fn forget_category_changes(&mut self) {
+        self.dirty |= !self.states.is_empty();
+        self.states.clear();
+    }
+
     /// The volume and pause of a category with its parents': the record
     /// volumes and script changes multiply down the chain.
     pub fn effective(&self, id: GlobalFormId) -> (f32, bool) {

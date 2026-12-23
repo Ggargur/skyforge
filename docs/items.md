@@ -384,6 +384,9 @@ What a read does (UESP "Skyrim:Books", "Skill Books", "Spell Tomes"):
   only shows its text.
 - **Notes and other books** only show their text.
 
+The book's and the note's animations and paper are read on a thread started
+with the session, so opening one reads no file in the frame.
+
 Every read marks the book as read. The read books are saved in section
 `BOOK` ([Saves](saves.md)).
 

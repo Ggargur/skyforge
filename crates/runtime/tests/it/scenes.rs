@@ -350,12 +350,17 @@ fn scene_plugin() -> Vec<u8> {
 }
 
 fn fresh() -> Runtime {
+    fresh_with(&trace("scene end"))
+}
+
+/// [`fresh`] with `end` as the code of the scene's end fragment.
+fn fresh_with(end: &str) -> Runtime {
     let world = world_of(vec![("Test.esm", plugin()), ("Scene.esp", scene_plugin())]);
     let mut src = MemorySource::default();
     let sf = Script::new("SF_Scene")
         .extends("Scene")
         .func("", "Fragment_0", event(&trace("scene begin")))
-        .func("", "Fragment_1", event(&trace("scene end")))
+        .func("", "Fragment_1", event(end))
         .func("", "Fragment_2", event(&trace("phase 1 starts")))
         .func("", "OnBegin", event(&trace("OnBegin event")))
         .func("", "OnEnd", event(&trace("OnEnd event")));
@@ -528,6 +533,17 @@ fn natives_start_stop_and_ask_a_scene() {
         rt.vm_mut().take_result(id),
         Some(Value::Bool(false))
     ));
+    // Nor is one the scene does not have, however far below 1.
+    let id = call(
+        &mut rt,
+        S_LATER,
+        "IsActionComplete",
+        vec![Value::Int(i32::MIN)],
+    );
+    assert!(matches!(
+        rt.vm_mut().take_result(id),
+        Some(Value::Bool(false))
+    ));
 }
 
 #[test]
@@ -546,6 +562,34 @@ fn a_scene_ends_with_its_quest() {
     assert!(!rt.scene_playing(own(S_TALK)) && !rt.scene_playing(own(S_LATER)));
     // A scene of a quest that does not run does not start.
     assert!(!rt.start_scene(own(S_LATER), true));
+}
+
+/// A scene that stops its quest does so once its end fragment has run.
+#[test]
+fn a_scene_stops_its_quest_after_its_end_fragment() {
+    let end = format!(
+        "CallStatic Utility Wait ::NoneVar 5.0\n{}",
+        trace("scene end")
+    );
+    let mut rt = fresh_with(&end);
+    rt.start_quest(own(Q_SCENES));
+    rt.run_ops(1_000_000);
+    let running = |rt: &Runtime| rt.quest(own(Q_SCENES)).expect("state").running;
+    for _ in 0..2 {
+        secs(&mut rt, 0.1);
+        let line = rt.take_say_requests();
+        rt.say_finished(line[0].id);
+        secs(&mut rt, 0.1);
+        secs(&mut rt, 3.5);
+    }
+    secs(&mut rt, 0.1);
+    assert!(!rt.scene_playing(own(S_TALK)));
+    assert!(running(&rt), "the fragment still waits");
+    assert!(!traces(&mut rt).contains(&"scene end".to_owned()));
+    secs(&mut rt, 6.0);
+    secs(&mut rt, 0.1);
+    assert!(traces(&mut rt).contains(&"scene end".to_owned()));
+    assert!(!running(&rt));
 }
 
 #[test]

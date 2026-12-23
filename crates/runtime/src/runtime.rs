@@ -153,7 +153,7 @@ pub struct Runtime {
     pub(crate) shared: Shared,
     /// Scripts attached per handle by this runtime.
     pub(crate) attached: HashMap<Handle, Vec<String>>,
-    /// Running stage fragments; the quest to stop when one ends.
+    /// Running stage and scene fragments; the quest to stop when one ends.
     pub(crate) fragments: Vec<(StackId, Option<GlobalFormId>)>,
     /// Base object scripts, by base.
     pub(crate) base_scripts: HashMap<GlobalFormId, Vec<ScriptAttach>>,
@@ -566,8 +566,10 @@ impl Runtime {
         self.attach_scripts(form_handle(q), Some("Quest"), &def.scripts, reset);
     }
 
-    /// Attach `scripts` to `handle` (detaching what this runtime attached
-    /// before when `reset`), fill their properties and send `OnInit`.
+    /// Attach `scripts` to `handle`, fill their properties and send
+    /// `OnInit`. With `reset`, what this runtime attached before is reset in
+    /// place when it is in `scripts` (a script may be running in it, having
+    /// started its own quest) and detached otherwise.
     fn attach_scripts(
         &mut self,
         handle: Handle,
@@ -581,7 +583,11 @@ impl Runtime {
         }
         if reset {
             for name in self.attached.remove(&handle).unwrap_or_default() {
-                self.vm.detach(handle, &name);
+                if scripts.iter().any(|s| s.name.eq_ignore_ascii_case(&name)) {
+                    self.vm.reset(handle, &name);
+                } else {
+                    self.vm.detach(handle, &name);
+                }
             }
         }
         let mut attached = Vec::new();
@@ -653,12 +659,12 @@ impl Runtime {
                     self.attach_form(scene);
                     self.send_event(scene, name, vec![]);
                 }
-                SceneWork::Fragment(scene, (script, function)) => {
+                SceneWork::Fragment(scene, (script, function), stop) => {
                     self.attach_form(scene);
                     let obj = ObjRef::new(form_handle(scene), &script);
                     let id = self.vm.call_method(obj, &function, vec![]);
                     self.stats.fragments_run += 1;
-                    self.fragments.push((id, None));
+                    self.fragments.push((id, stop));
                 }
             }
         }
@@ -760,6 +766,11 @@ impl Runtime {
                     None => self.stage_set(quest, stage),
                 },
             }
+        }
+        // The quests they started are set up: their callers go on.
+        let started = std::mem::take(&mut lock(&self.shared).start_waiting);
+        for (stack, result) in started {
+            self.vm.resume(stack, result);
         }
     }
 

@@ -98,7 +98,7 @@ pub fn skin_samples(
             let random = Vec3::new(rng.unit() - 0.5, rng.unit() - 0.5, rng.unit() - 0.5);
             let out = (random - along * random.dot(along)).normalize_or(Vec3::Z);
             // A limb's girth: a share of its length.
-            let girth = ((end - start).length() * 0.2).clamp(2.0, 9.0 * scale);
+            let girth = ((end - start).length() * 0.2).clamp(2.0 * scale, 9.0 * scale);
             (point + out * (girth + offset), out)
         })
         .collect()
@@ -481,5 +481,13 @@ mod tests {
         step(&mut fx, true, 0.05);
         assert_eq!(fx.len(), MAX_SKIN_SYSTEMS);
         assert!(fx.clear().len() == MAX_SKIN_SYSTEMS && fx.is_empty());
+    }
+
+    #[test]
+    fn a_small_actor_has_samples() {
+        let (skel, bones, pose) = spine();
+        let at = Mat4::from_scale(Vec3::splat(0.2));
+        let samples = skin_samples(&skel, &bones, &pose, &at, 0.0, 4, &mut Rng::new(3));
+        assert_eq!(samples.len(), 4);
     }
 }

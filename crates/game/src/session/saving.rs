@@ -58,6 +58,16 @@ impl<A: AudioOut> Session<A> {
         if !self.player_controls().saving {
             return self.refuse_save(what, "saving is turned off for now");
         }
+        // Between a place and the next, the state and the player's position
+        // do not belong together; a save asked of the main menu is still
+        // to come.
+        // TODO(unverified): that the original takes no save on the way.
+        if self.travel.is_waiting() {
+            return self.refuse_save(what, "you are on the way somewhere");
+        }
+        if self.menu_load.is_some() {
+            return self.refuse_save(what, "a load is in progress");
+        }
         let check = self.saves.flow.check_save();
         if let saves::SaveCheck::Refuse(why) = check {
             return self.refuse_save(what, why);
@@ -219,7 +229,8 @@ impl<A: AudioOut> Session<A> {
     /// tried. Otherwise it is said, by the journal if it is up.
     fn load_failed(&mut self, why: &str) {
         eprintln!("load failed: {why}");
-        self.covered = false;
+        // Black on for the main menu's load, if that is still to come.
+        self.covered = self.menu_load.is_some();
         match self.saves.death_older.take() {
             Some(older) => {
                 if !self.load_after_death(older) {
@@ -335,10 +346,19 @@ impl<A: AudioOut> Session<A> {
     fn apply_load(&mut self, mut l: Loaded, scene: &mut dyn SceneSink) {
         let t = Instant::now();
         let covered = std::mem::take(&mut self.covered);
+        // A save that went in takes the place of the main menu's choice.
+        self.menu_load = None;
         // A save of another space: the cells shown now are left behind,
         // so they must not load into the restored game.
         let here = self.player_state().space;
         let same_space = l.player.is_none_or(|p| p.space == here);
+        // The player flies or walks as when saved (before the trip, which
+        // places the walking body).
+        if l.player
+            .is_some_and(|p| p.flying != (self.rig.mode() == Mode::Fly))
+        {
+            self.toggle_fly();
+        }
         // Spaces prefetched or just left hold bodies picked for the game
         // left behind.
         self.travel.discard_staged();
@@ -436,9 +456,17 @@ impl<A: AudioOut> Session<A> {
         );
         // Who was in which trigger is the save's to say.
         self.rig.world.forget_occupants();
+        // The music and sounds scripts asked for go with their game.
+        if let Some(audio) = self.audio.as_mut() {
+            audio.forget_game();
+        }
+        // A new game still starting, or its opening waiting for it, never
+        // comes over the loaded one.
+        self.opening_wanted = false;
         let Some(sc) = self.scripts.as_mut() else {
             return;
         };
+        sc.drop_boot();
         let old = sc
             .host
             .load_runtime(l.runtime, Some(l.info.game_days), same_space);

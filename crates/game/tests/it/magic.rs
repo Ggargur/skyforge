@@ -259,6 +259,13 @@ impl Arena {
         blows
     }
 
+    fn told(&self, what: &str) -> bool {
+        self.driver
+            .told
+            .as_ref()
+            .is_some_and(|t| t.iter().any(|e| e == what))
+    }
+
     fn av(&self, who: GlobalFormId, name: &str) -> f32 {
         self.rt.actor_value(who, name).expect(name)
     }
@@ -1106,6 +1113,7 @@ fn an_npc_with_a_shout_shouts_it_at_its_foe_and_its_voice_recovers() {
     assert!(a.rt.add_shout(a.npc, id(mx::UNRELENTING_FORCE)));
     a.driver.combat.start(a.npc, player);
     let mut aimed = false;
+    a.driver.told = Some(Vec::new());
     a.run(30.0, |a, _| {
         aimed |= a.driver.combat.casting(a.npc) == Some(id(mx::PUSH_3));
         a.rt.voice_recovery(a.npc) > 0.0
@@ -1113,6 +1121,9 @@ fn an_npc_with_a_shout_shouts_it_at_its_foe_and_its_voice_recovers() {
     assert!(aimed, "it aimed its last word's spell");
     let left = a.rt.voice_recovery(a.npc);
     assert!(left > mx::RECOVERY[2] - 1.0, "{left}");
+    // A stop at once would cut the exhale of a dragon's graph.
+    a.tick();
+    assert!(a.told("shoutRelease") && !a.told("shoutStop"));
     // Its voice recovers before it shouts again.
     a.run(10.0, |_, _| false);
     assert_ne!(a.driver.combat.casting(a.npc), Some(id(mx::PUSH_3)));
@@ -1143,8 +1154,10 @@ fn a_ward_held_in_the_left_hand_breaks_and_the_hand_lets_go() {
             splash: false,
         });
     }
+    a.driver.told = Some(Vec::new());
     a.tick();
     // 50 against 40: 10 through, and the ward is gone from the hand.
+    assert!(a.told(LEFT_OFF), "{:?}", a.driver.told);
     close(a.av(player, "Health"), health - 10.0);
     assert_eq!(a.driver.combat.player_casting(HAND_LEFT), None);
 }
@@ -1898,4 +1911,112 @@ fn the_shout_key_casts_the_power_in_the_voice_slot() {
     let after = a.rt.actor_value(player, "Health").unwrap();
     assert!(after - before > 19.0, "{before} -> {after}");
     assert!(a.driver.combat.player_shouting().is_none());
+}
+
+#[test]
+fn the_left_swords_enchantment_burns_and_it_is_worn() {
+    let mut a = arena(bare, Vec3::new(100.0, 0.0, 0.0));
+    let player = a.rt.player();
+    a.tick();
+    let gear = Gear {
+        weapon: Some(weapon(&a.world, SWORD)),
+        left: Some(weapon(&a.world, FIRE_SWORD)),
+        ..Gear::default()
+    };
+    a.driver.combat.set_gear(player, gear.clone());
+    a.driver.player_swing(
+        &mut a.rt,
+        (a.player, 0.0),
+        sky_game::combat::Swing::Left,
+        false,
+    );
+    let blows = a.driver.combat.take_blows();
+    assert_eq!(spells(&blows).len(), 1);
+    assert!(a.rt.weapon_charge(player, id(FIRE_SWORD), 35.0) < 35.0);
+    // An NPC's left weapon is kept on it, as its right one is.
+    a.driver.combat.set_gear(a.npc, gear);
+    assert!(a.driver.combat.worn(a.npc).contains(&id(FIRE_SWORD)));
+}
+
+/// What the player's graph is told when its left hand stops casting.
+const LEFT_OFF: &str = "Cast { right: false, on: false }";
+
+#[test]
+fn a_stream_that_runs_dry_ends_in_the_graph() {
+    let mut a = arena(bare, Vec3::new(300.0, 0.0, 0.0));
+    let player = a.rt.player();
+    a.tick();
+    a.spell(HAND_LEFT, mx::FLAMES);
+    a.rt.set_actor_value(player, "MagickaRate", 0.0);
+    a.have(player, "Magicka", 5.0);
+    a.driver.told = Some(Vec::new());
+    a.driver
+        .combat
+        .player_cast(&a.rt, HAND_LEFT)
+        .expect("flames");
+    a.run(5.0, |_, _| false);
+    assert_eq!(a.driver.combat.player_casting(HAND_LEFT), None, "dry");
+    assert!(a.told(LEFT_OFF), "{:?}", a.driver.told);
+}
+
+#[test]
+fn an_npcs_cast_ends_in_its_graph() {
+    let mut a = npc_mage(false, 400.0);
+    a.driver.told = Some(Vec::new());
+    a.run(20.0, |_, b| !b.is_empty());
+    assert!(a.told("MRh_SpellRelease_Event"), "{:?}", a.driver.told);
+}
+
+#[test]
+fn a_power_attack_does_not_stagger_the_paralysed() {
+    let mut a = arena(bare, Vec3::new(100.0, 0.0, 0.0));
+    let player = a.rt.player();
+    a.tick();
+    a.give_and_equip(SWORD);
+    a.rt.set_actor_value(player, "Stamina", 100.0);
+    a.driver.combat.start(a.npc, player);
+    let spell = a.rt.magic_item(id(mx::PARALYZE)).expect("paralyze");
+    a.rt.apply_magic(Cast {
+        item: &spell,
+        target: a.npc,
+        caster: Some(player),
+        seconds: None,
+        splash: false,
+    });
+    a.run(0.2, |_, _| false);
+    let phase = |a: &Arena| a.driver.combat.fighter(a.npc).map(|f| f.phase);
+    assert_eq!(phase(&a), Some(Phase::Paralyzed));
+    let hit = a.driver.player_attack(&mut a.rt, a.player, 0.0, true);
+    assert!(hit.is_some_and(|b| b.power));
+    assert_eq!(phase(&a), Some(Phase::Paralyzed));
+}
+
+#[test]
+fn a_foe_gone_within_the_draw_time_leaves_no_draw_behind() {
+    let mut a = arena(bare, Vec3::new(100.0, 0.0, 0.0));
+    let player = a.rt.player();
+    a.driver.combat.start(a.npc, player);
+    a.tick();
+    let phase = |a: &Arena| a.driver.combat.fighter(a.npc).map(|f| f.phase);
+    assert_eq!(phase(&a), Some(Phase::Drawing));
+    a.rt.set_combat_target(a.npc, None);
+    a.run(30.0, |_, _| false);
+    assert!(
+        matches!(phase(&a), None | Some(Phase::Calm)),
+        "{:?}",
+        phase(&a)
+    );
+}
+
+#[test]
+fn a_cast_broken_off_by_the_foes_going_ends_in_the_graph() {
+    let mut a = npc_mage(false, 400.0);
+    a.run(20.0, |a, _| {
+        a.driver.combat.npc_casts().any(|c| c.0 == a.npc)
+    });
+    assert!(a.driver.combat.npc_casts().any(|c| c.0 == a.npc), "casting");
+    a.driver.told = Some(Vec::new());
+    a.rt.set_combat_target(a.npc, None);
+    a.run(0.2, |_, _| false);
+    assert!(a.told("MRh_SpellRelease_Event"), "{:?}", a.driver.told);
 }

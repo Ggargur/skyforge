@@ -1212,7 +1212,7 @@ impl State {
         object: GlobalFormId,
         at: Option<GlobalFormId>,
     ) -> GlobalFormId {
-        self.lookups.created += 1;
+        self.lookups.created = self.lookups.created.saturating_add(1);
         let id = GlobalFormId::new(CREATED_PLUGIN, self.lookups.created);
         let actor = self.form_type(object) == "ActorBase";
         let position = at

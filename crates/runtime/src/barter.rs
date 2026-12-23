@@ -580,9 +580,7 @@ impl State {
         match self.barter.restocked.get(&chest) {
             Some(&at) if now - at >= days => {
                 // Empty it and roll it anew, with the day in the seed.
-                self.inventories.by_holder.remove(&chest);
-                self.inventories.filled.remove(&chest);
-                self.inventories.revision = crate::inventory::next_revision();
+                self.forget_inventory(chest);
                 let salt = hash(now.to_bits());
                 self.fill_inventory_salted(chest, salt);
                 self.barter.restocked.insert(chest, now);

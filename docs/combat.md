@@ -208,7 +208,9 @@ An NPC's swing follows the player's rules (#305):
 - An equip the graph does not take (getting up from a ragdoll or a seat) is
   asked again, and its time starts once the actor is up.
 - A shout broken off (its foe gone) ends with `shoutStop`: a graph left
-  inhaling takes no attack.
+  inhaling takes no attack. One that goes gets `shoutRelease`, on which the
+  dragon and draugr graphs exhale and end it themselves; a human graph does not
+  take it in the inhale and gets `shoutStop` instead.
 
 A creature picks its attack among those of its race that its graph takes
 from the state it is in: a race lists the attacks of every weapon (a draugr's
@@ -284,7 +286,10 @@ here; what the engine does with one is not known.
 - **Draw.** The arrow is nocked after 0.4 s and the bow is fully drawn after a
   further `1.66 s / bow speed`. Let go earlier, the shot is weaker and slower.
   Before the arrow is nocked there is no shot. A crossbow has to be loaded
-  for as long and always shoots at full power.
+  for as long and always shoots at full power. A draw that shoots nothing
+  (let go too soon) tells the graph `attackStop`, as a graph left untold stays
+  drawn. So does a spell that ends by itself (a stream out of magicka, a ward
+  broken, an NPC's cast): its release event is sent.
 - **Ammunition.** Bows shoot arrows and crossbows shoot bolts (`AMMO`). The
   player uses one up per shot; NPCs do not (UESP).
 - **Flight.** The arrow flies as its `PROJ` record says: its speed at full
@@ -294,7 +299,8 @@ here; what the engine does with one is not known.
 - **After the hit.** An arrow that hits the world stays stuck there for
   `fAttachedArrowAgeMax` (10 s). One that hits an actor goes to that actor's
   inventory `iArrowInventoryChance` percent of the time (33) and can be taken
-  back from the body.
+  back from the body. Going to another space drops the arrows and missiles
+  in the air or stuck.
 
 ## The brain
 

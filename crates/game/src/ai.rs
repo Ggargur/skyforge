@@ -34,6 +34,7 @@ use sky_world::{ActorInstance, CellSpace, Transform, World};
 
 use crate::adapt::{actor_key, actor_recipe, is_visible, model_matrix};
 use crate::animation::Animator;
+use crate::combat::RELEASE_EVENT;
 use crate::door_use::{DoorUse, InnerDoor};
 use crate::idles::{FurnitureAsk, IdleTree, project_behavior};
 use crate::player_graph::{PlayerAct, PlayerFrame, PlayerGraph};
@@ -1117,6 +1118,10 @@ pub struct AiDriver {
     footsteps: Vec<Footstep>,
     /// The fights ([`crate::combat`]); they run when a runtime is given.
     pub combat: crate::combat::Combat,
+    /// For tests: when some, what graphs are told (the player's acts and
+    /// the events casts owe) is written down, graph or not. The game
+    /// leaves it none.
+    pub told: Option<Vec<String>>,
     /// The idle tree, read on the first tick: it picks the furniture
     /// animations ([`crate::idles`]).
     idles: Option<Arc<IdleTree>>,
@@ -1182,6 +1187,7 @@ fn graph_events(
 impl AiDriver {
     pub fn new(config: AiConfig) -> AiDriver {
         AiDriver {
+            told: None,
             ai: Ai::new(config),
             nav: NavWorld::new(),
             refs: RefCache::default(),
@@ -1320,7 +1326,19 @@ impl AiDriver {
     /// Sends the graph events the fights owe ([`crate::combat::Combat::send_pending`]):
     /// the player's (`shoutStart`, `shoutRelease`) to its own graph.
     fn send_pending(&mut self, player: GlobalFormId) {
+        if let Some(told) = &mut self.told {
+            told.extend(self.combat.owed_events().map(str::to_owned));
+        }
         for event in self.combat.take_owed_events(player) {
+            // A hand's cast that ended by itself: as if its key was let go.
+            let hand = RELEASE_EVENT.iter().position(|&e| e == event);
+            if let Some(hand) = hand {
+                self.player_act(PlayerAct::Cast {
+                    right: hand == sky_runtime::magic::HAND_RIGHT,
+                    on: false,
+                });
+                continue;
+            }
             for g in self.player_graphs() {
                 g.send_event(event);
             }
@@ -1410,6 +1428,9 @@ impl AiDriver {
 
     /// Something the player did, for its graph.
     pub fn player_act(&mut self, act: PlayerAct) {
+        if let Some(told) = &mut self.told {
+            told.push(format!("{act:?}"));
+        }
         for g in self.player_graphs() {
             g.act(act);
         }
@@ -1656,6 +1677,9 @@ impl AiDriver {
         // A new runtime: it is told of the graphs again.
         self.graphs_told.clear();
         self.anim_events.clear();
+        // Who left the fight by being dropped here is the old game's: the
+        // loaded one's combat targets stay.
+        self.combat.forget_departed();
         self.ai.restore(memories);
     }
 

@@ -1077,6 +1077,27 @@ fn a_load_after_a_load_brings_the_second_saves_gear() {
     );
 }
 
+/// Arrows in the air or stuck stay in the space they are in: going to
+/// another one drops them, and the bow stays drawn.
+#[test]
+fn leaving_the_space_drops_the_arrows() {
+    let mut a = arena(Gear::default(), Vec3::new(0.0, 3000.0, 0.0));
+    a.give(BOW, 1);
+    a.give(ARROW, 5);
+    a.equip(BOW).expect("carried");
+    a.equip(ARROW).expect("carried");
+    assert_eq!(a.driver.combat.player_draw(&a.rt), Ok(()));
+    a.run(2.2, |_, _| false);
+    a.driver
+        .combat
+        .player_loose(&mut a.rt, Vec3::Z * 96.0, Vec3::X)
+        .expect("a shot");
+    let id = a.driver.combat.arrows()[0].id;
+    a.driver.combat.drop_arrows();
+    assert!(a.driver.combat.arrows().is_empty());
+    assert_eq!(a.driver.combat.take_arrows_gone(), vec![id]);
+}
+
 /// A loaded game has none of the arrows, the block or the draw of the
 /// game left behind.
 #[test]
@@ -1119,6 +1140,27 @@ fn a_load_leaves_the_arrows_and_the_players_stance_behind() {
     assert!(a.driver.combat.player_block(&a.rt, true));
     a.driver.combat.loaded();
     assert!(!a.driver.combat.player.blocking);
+}
+
+/// Dropping the actors for a load does not end, in the loaded game, the
+/// fights its save restored.
+#[test]
+fn a_load_keeps_the_restored_combat_targets() {
+    let mut a = arena(Gear::default(), Vec3::new(100.0, 0.0, 0.0));
+    let (npc, player) = (a.npc, a.rt.player());
+    a.tick();
+    a.rt.set_combat_target(npc, Some(player));
+    let snap = a.rt.snapshot();
+    a.driver.reset(Vec::new());
+    let mut loaded = Runtime::new(
+        Arc::clone(&a.world),
+        MemorySource::default(),
+        GameLog::new(None).expect("log"),
+    );
+    loaded.restore(&snap);
+    a.rt = loaded;
+    a.tick();
+    assert_eq!(a.rt.combat_target(npc), Some(player));
 }
 
 /// What skill adds to armor is the load order's setting

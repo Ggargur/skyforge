@@ -11,7 +11,7 @@ use sky_loadorder::GlobalFormId;
 use sky_papyrus::testutil::{Func, Script};
 use sky_papyrus::{MemoryLog, MemorySource, ObjRef, Value};
 use sky_runtime::crime::CrimeEvent;
-use sky_runtime::{DefaultAction, Message, Runtime, Teleport, form_handle};
+use sky_runtime::{DefaultAction, Message, Runtime, Target, Teleport, form_handle, handle_target};
 use sky_world::World;
 use sky_world::testutil::{self as doors, doors_plugin, world_of};
 
@@ -256,6 +256,24 @@ fn a_script_that_asks_for_no_inventory_loses_only_the_stolen_goods() {
     assert_eq!(rt.item_count(player, sword), 0);
     assert_eq!(rt.item_count(player, potion), 3);
     assert!(rt.sentence().expect("a sentence").taken.is_empty());
+}
+
+/// `PlayerPayCrimeGold(abRemoveStolenItems)`: the guard takes the stolen
+/// goods with the gold, unless the script says not to.
+#[test]
+fn paying_the_bounty_takes_the_stolen_goods_unless_told_not_to() {
+    for (args, kept) in [(vec![], 0), (vec![Value::Bool(false)], 1)] {
+        let (mut rt, faction, [sword, potion, gold]) = arrested();
+        let player = rt.player();
+        rt.add_item(player, gold, 500);
+        let obj = ObjRef::new(form_handle(faction), "Faction");
+        common::call(&mut rt, obj, "PlayerPayCrimeGold", args);
+        assert_eq!(rt.crime_gold(faction).total(), 0);
+        assert_eq!(rt.item_count(player, gold), 550 - 280);
+        assert_eq!(rt.item_count(player, sword), kept);
+        assert_eq!(rt.item_count(chest(STOLEN_CHEST), sword), 1 - kept);
+        assert_eq!(rt.item_count(player, potion), 3);
+    }
 }
 
 #[test]
@@ -656,4 +674,35 @@ fn a_reference_is_in_its_records_cell_until_moved_to_another() {
     // Not a reference.
     assert_eq!(rt.parent_cell(inn), None);
     assert!(log.entries().is_empty(), "{}", log.text());
+}
+
+/// The player is where the host says ([`Runtime::set_player_cell`]), for
+/// whatever a script does with it as the target.
+#[test]
+fn the_player_as_target_gives_the_players_cell() {
+    let (mut rt, _log) = runtime();
+    let keeper = d(doors::INNKEEPER);
+    let cellar = d(doors::CELLAR);
+    rt.set_player_cell(Some(cellar));
+    let player = rt.player();
+    let me = Value::Object(obj(player));
+    let at = |x: f32| Value::Float(x);
+    call(
+        &mut rt,
+        keeper,
+        "MoveTo",
+        vec![me, at(0.0), at(0.0), at(0.0), Value::Bool(true)],
+    );
+    assert_eq!(rt.parent_cell(keeper), Some(cellar));
+    let parent = call(&mut rt, player, "GetParentCell", vec![]);
+    assert!(matches!(parent, Value::Object(o) if o.handle == form_handle(cellar)));
+    let bottle = Value::Object(obj(d(doors::BOTTLE_BASE)));
+    let placed = call(&mut rt, player, "PlaceAtMe", vec![bottle]);
+    let Value::Object(placed) = placed else {
+        panic!("placed nothing: {placed:?}");
+    };
+    let Target::Form(placed) = handle_target(placed.handle) else {
+        panic!("not a form");
+    };
+    assert_eq!(rt.parent_cell(placed), Some(cellar));
 }

@@ -453,6 +453,8 @@ impl Runtime {
             unfilled_by_fill: _,
             user_logs,
             commands,
+            // Emptied by every run of the scripts, so never set when saved.
+            start_waiting: _,
             refused_quests,
             lookups,
             rng,

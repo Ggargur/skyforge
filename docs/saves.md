@@ -64,7 +64,8 @@ dropped and reported.
 - items (section `INVT`, version 3): every inventory with its equipped and
   stolen items (the player's, containers', bodies'), what each hand holds, the containers already
   filled, the seed their leveled lists roll with, the references picked up
-  and who holds them, and dropped stacks; see [Items](items.md#saves);
+  and who holds them, dropped stacks, and the improvements and used charge of
+  what lies dropped; see [Items](items.md#saves);
 - magic: the effects on actors and their time left, abilities applied, the
   spells in hands, weapon charge used and poisons on weapons (section
   `MAGI`); the summoned creatures, their casters and their time left
@@ -239,6 +240,15 @@ re-send the cells' load events, a few per frame. The AI reads its cells again
 and each actor resumes from its memory; bodies and ragdolls take their saved
 state as they come into the world. The player travels to the saved spot,
 across spaces if needed.
+
+**What a load takes away.** Nothing of the game left behind carries over:
+a new game still starting is dropped, so it never replaces the loaded one;
+items dropped since the save go, as do the music, sounds and category changes
+scripts asked for (none of them is saved, so the place's own music starts
+again); and who had left their cell is what the save says. The player flies
+or walks as saved. While a trip is under way (a door, fast travel, a script's
+move, a load's own) nothing is saved, the autosave included: the state and the
+player's place do not belong together until the arrival.
 
 ## What is not saved
 

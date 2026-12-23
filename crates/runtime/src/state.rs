@@ -9,7 +9,7 @@ use std::sync::Arc;
 
 use sky_esp::Subrecords;
 use sky_loadorder::GlobalFormId;
-use sky_papyrus::{ArrayRef, Handle, ObjRef, Value};
+use sky_papyrus::{ArrayRef, Handle, ObjRef, StackId, Value};
 use sky_records::field::decode_form_array;
 use sky_records::quest::{AliasKind, QUEST_RUN_ONCE};
 use sky_records::world::{Achr, Placed, Refr};
@@ -275,6 +275,9 @@ pub(crate) struct State {
     /// [`MAX_USER_LOGS`].
     pub user_logs: std::collections::HashSet<String>,
     pub commands: VecDeque<Command>,
+    /// Stacks suspended in a call that started a quest, with the call's
+    /// result: resumed once `commands` has run.
+    pub start_waiting: Vec<(StackId, Value)>,
     /// Records that failed to decode when first used.
     pub data_errors: Vec<String>,
     /// Non-optional aliases that could not be filled on a quest start.
@@ -438,6 +441,7 @@ impl State {
             messages_dropped: 0,
             user_logs: Default::default(),
             commands: VecDeque::new(),
+            start_waiting: Vec::new(),
             data_errors: Vec::new(),
             unfilled_aliases: 0,
             unfilled_by_fill: Default::default(),
@@ -664,6 +668,9 @@ impl State {
     }
 
     /// Stops a quest and clears its aliases. Stages done are kept.
+    // TODO(unverified): the stages done and the completed flag also stay
+    // when the quest is started again, so a stage done does not set again;
+    // no public source was reached that says `Start` clears them.
     pub fn stop_quest(&mut self, id: GlobalFormId) {
         let q = self.quest_state(id);
         q.running = false;

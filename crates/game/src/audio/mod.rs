@@ -540,11 +540,18 @@ impl<O: AudioOut> GameAudio<O> {
         here: Option<GlobalFormId>,
         worldspace: Option<GlobalFormId>,
     ) -> Option<GlobalFormId> {
-        if let Some(m) = here
-            .and_then(|h| self.ambience.cell(h))
-            .and_then(|c| c.music)
-        {
-            return Some(m);
+        if let Some(h) = here {
+            match self.ambience.cell(h) {
+                Some(c) if c.music.is_some() => return c.music,
+                Some(_) => {}
+                // Its record is still being read (a door just gone
+                // through): the music of the place left goes on.
+                None => {
+                    if let Some(m) = self.music.location_held() {
+                        return Some(m);
+                    }
+                }
+            }
         }
         self.bank.world_music(worldspace?)
     }
@@ -763,6 +770,54 @@ impl<O: AudioOut> GameAudio<O> {
             }
         }
         self.deferred.push(Deferred { request });
+    }
+
+    /// A save was loaded: what scripts of the game left behind play, pushed
+    /// and changed stops. Every field is named: a new one has to be put in
+    /// its place here.
+    // TODO(unverified): no public source says what the original keeps of a
+    // script's music or category changes across a load; none of it is in
+    // our saves.
+    pub fn forget_game(&mut self) {
+        let GameAudio {
+            out,
+            bank,
+            music,
+            script_voices,
+            script_instances,
+            ended,
+            deferred,
+            deferred_at,
+            deferred_volume,
+            queued,
+            // Of the place, the actors and the load order, not of the game.
+            ambience: _,
+            weather: _,
+            reader: _,
+            asked: _,
+            feet: _,
+            land: _,
+            worldspace: _,
+            persistent: _,
+            // Lines are cut by whoever spoke them.
+            speech: _,
+            speech_ended: _,
+            rng: _,
+            interior: _,
+            reverb: _,
+            stats: _,
+        } = self;
+        for (_, v) in script_voices.drain() {
+            out.stop(v, 0.05);
+        }
+        script_instances.clear();
+        ended.clear();
+        deferred.clear();
+        deferred_at.clear();
+        deferred_volume.clear();
+        queued.clear();
+        music.forget_game(out);
+        bank.forget_category_changes();
     }
 
     /// Stops the ambience (the player left the space).

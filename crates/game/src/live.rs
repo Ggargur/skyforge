@@ -1316,7 +1316,7 @@ impl LiveAi {
             stats.moved += self.leave_for_elsewhere(world, host.as_deref_mut(), player);
             stats.moved += self.offscreen(world, host.as_deref_mut(), &time, player);
             self.travel(world, host.as_deref_mut(), dt);
-            self.bound_away();
+            self.bound_away(host.as_deref_mut());
         }
         for (key, m, pose) in self.driver.motions() {
             scene.set_actor_motion(key, m, pose);
@@ -1998,6 +1998,14 @@ impl LiveAi {
         }
     }
 
+    /// `actor` goes from where it visits. The host is asked whether or not
+    /// the visit was started here: a load keeps visitors in it, and one of
+    /// them may run at home by now.
+    fn stop_visit(&mut self, host: &mut ScriptHost, actor: GlobalFormId) {
+        self.visiting.remove(&actor);
+        host.leave(actor);
+    }
+
     /// Moves `actor` to `place` at once, out of the AI and any cell it is
     /// shown in: away, or home when the place is in its record's space.
     /// Only for an actor the player does not see go or come (see the
@@ -2017,9 +2025,7 @@ impl LiveAi {
         self.arrive_waits.remove(&actor);
         self.trips.remove(&actor);
         self.detours.remove(&actor);
-        if self.visiting.remove(&actor) {
-            host.leave(actor);
-        }
+        self.stop_visit(host, actor);
         let home = self.known.get(&actor).and_then(|k| k.home);
         let at_home = home == Some(place.space);
         let at = if at_home {
@@ -2214,8 +2220,9 @@ impl LiveAi {
             .filter(|(id, w)| {
                 // One at home in another cell of the space than it stands
                 // in has no entry in the host: it visits too. So does a
-                // visitor that stopped (disabled) and may run again.
-                (w.out || self.visiting.contains(id) || !h.is_listed(**id))
+                // visitor that stopped (disabled) and may run again, or
+                // one a load left in the host.
+                (w.out || self.visiting.contains(id) || !h.is_listed(**id) || h.is_visitor(**id))
                     && self.driver.ai.actor(**id).is_none()
                     && !self.trips.contains_key(id)
             })
@@ -2580,9 +2587,7 @@ impl LiveAi {
                 self.driver.remove_actor(id);
                 self.written.remove(&id);
             }
-            if self.visiting.remove(&id) {
-                h.leave(id);
-            }
+            self.stop_visit(h, id);
             h.set_away(id, away.is_some_and(|w| w.out));
             match away {
                 Some(w) if w.out || !self.home_shown(h, id) => {
@@ -2799,9 +2804,7 @@ impl LiveAi {
         self.leave_waits.remove(&actor);
         self.arrive_waits.remove(&actor);
         self.detours.remove(&actor);
-        if self.visiting.remove(&actor) {
-            host.leave(actor);
-        }
+        self.stop_visit(host, actor);
         let out = home != Some(space);
         let cell = host
             .runtime_mut()
@@ -3014,8 +3017,10 @@ impl LiveAi {
     }
 
     /// Forgets away actors past [`AWAY_LIMIT`]: those of other spaces
-    /// whose own cell is not shown.
-    fn bound_away(&mut self) {
+    /// whose own cell is not shown. The host is told, or it would keep them
+    /// hidden with no one left to bring them back; the runtime still has
+    /// where they are.
+    fn bound_away(&mut self, mut host: Option<&mut ScriptHost>) {
         if self.away.len() <= AWAY_LIMIT {
             return;
         }
@@ -3031,6 +3036,9 @@ impl LiveAi {
         for id in drop {
             self.away.remove(&id);
             self.forget_known(id);
+            if let Some(h) = host.as_deref_mut() {
+                h.set_away(id, false);
+            }
         }
     }
 
@@ -3048,6 +3056,35 @@ impl LiveAi {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// An away actor forgotten past the limit is not left hidden by the
+    /// host.
+    #[test]
+    fn actors_forgotten_past_the_limit_are_told_to_the_host() {
+        let mut live = LiveAi::new(LiveConfig::default(), Arc::new(|_| None)).expect("worker");
+        let mut host = ScriptHost::new(crate::scripts::HostConfig::default());
+        let ids: Vec<GlobalFormId> = (0..=AWAY_LIMIT as u32)
+            .map(|n| GlobalFormId::new(0, 0x1000 + n))
+            .collect();
+        for &id in &ids {
+            let away = Away {
+                out: true,
+                space: SpaceKey::Interior(GlobalFormId::new(0, 1)),
+                at: Vec3::ZERO,
+                yaw: 0.0,
+                cell: None,
+                target: Vec3::ZERO,
+                package: None,
+            };
+            live.away.insert(id, away);
+            host.set_away(id, true);
+        }
+        live.bound_away(Some(&mut host));
+        assert_eq!(
+            ids.iter().filter(|id| host.is_away(**id)).count(),
+            AWAY_LIMIT
+        );
+    }
 
     /// Actors sent to one place (a jail, a bed shared by name) stand apart.
     #[test]

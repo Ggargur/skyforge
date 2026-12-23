@@ -83,7 +83,15 @@ fn is_id(npc: u32) -> Vec<u8> {
 }
 
 fn quest(id: u32, edid: &str, aliases: &[Vec<u8>]) -> Vec<u8> {
+    scripted_quest(id, edid, &[], aliases)
+}
+
+fn scripted_quest(id: u32, edid: &str, scripts: &[&str], aliases: &[Vec<u8>]) -> Vec<u8> {
     let mut b = sub(b"EDID", &zstr(edid));
+    if !scripts.is_empty() {
+        let list: Vec<_> = scripts.iter().map(|s| (*s, vec![])).collect();
+        b.extend(sub(b"VMAD", &quest_vmad(&list, "", &[], id, &[])));
+    }
     b.extend(sub(b"DNAM", &dnam(0)));
     b.extend(sub(b"NEXT", &[]));
     for a in aliases {
@@ -259,9 +267,10 @@ fn story_plugin(tree: &[Vec<u8>]) -> Vec<u8> {
             }])
             .collect::<Vec<_>>(),
     ));
-    quests.extend(quest(
+    quests.extend(scripted_quest(
         Q_SCRIPT,
         "ScriptQuest",
+        &["LaterScript"],
         &[event_alias(0, "Who", b"SCPT", Some(b"R1"), &[])],
     ));
     quests.extend(quest(
@@ -733,6 +742,40 @@ fn send_story_event_and_wait_says_whether_a_quest_started() {
     let hit = call(&mut rt, obj(KW, "Keyword"), "SendStoryEventAndWait", args());
     assert!(matches!(hit, Value::Bool(true)), "{hit:?}");
     assert!(running(&rt, Q_SCRIPT));
+}
+
+/// The quest is reset before the caller goes on, so what it writes to it
+/// next stays.
+#[test]
+fn what_is_written_after_send_story_event_and_wait_stays() {
+    let kw_cond = ctda(EQ, 1.0, GET_EVENT_DATA, 0x314B << 16, KW);
+    let tree = vec![smqn(
+        N0,
+        SCRIPT_ROOT,
+        0,
+        &[kw_cond],
+        0,
+        0,
+        0,
+        &[(Q_SCRIPT, 0.0)],
+    )];
+    let mut rt = fresh(&tree);
+    let obj = |id: u32, class: &str| Value::Object(ObjRef::new(form_handle(own(id)), class));
+    call_static(
+        &mut rt,
+        "Starter",
+        "Story",
+        vec![
+            obj(KW, "Keyword"),
+            obj(A, "ObjectReference"),
+            obj(Q_SCRIPT, "LaterScript"),
+        ],
+    );
+    assert!(running(&rt, Q_SCRIPT));
+    let mine = rt
+        .vm()
+        .get_variable(form_handle(own(Q_SCRIPT)), "LaterScript", "::Mine_var");
+    assert_eq!(mine.map(|v| v.to_int()), Some(5));
 }
 
 // -------------------------------------------------------------- social
