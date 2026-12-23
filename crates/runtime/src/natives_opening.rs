@@ -4,11 +4,10 @@
 //! The requests are for the host: it saves ([`Runtime::save_request`]) and
 //! shows help messages ([`Message::Help`]). Neither is saved.
 //!
-//! Signatures are those of the game's compiled base scripts; behaviour is
-//! the CK wiki's page of each function (`ShowAsHelpMessage`,
-//! `ResetHelpMessage`, `MoveToMyEditorLocation`, `GetDistance`,
-//! `GetWorldSpace`, `IsInterior`, `Find`, `UsingGamepad`, `RequestSave`,
-//! `RequestAutoSave`).
+//! `ShowAsHelpMessage` and `ResetHelpMessage` are as the CK wiki's pages of
+//! them describe (read as search excerpts). The others do what their names
+//! and the game's scripts' use of them say.
+//! TODO(unverified): their CK wiki pages were not read.
 
 use sky_papyrus::{NativeCall, Value};
 use sky_world::CellSpace;
