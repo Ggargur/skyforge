@@ -171,6 +171,7 @@ fn a_new_game_reaches_stage_15_of_the_opening_by_itself() {
     let off = (yaw - seat).sin().atan2((yaw - seat).cos()).abs();
     assert!(off <= limit + 1e-3, "{off} past {limit}");
 
+    riders_get_out(&mut r);
     the_arrival_and_the_block_save_and_say_how_to_move(&mut r);
 
     // Stage 160 (up from the block) gives movement back and ends the cart
@@ -195,7 +196,6 @@ fn a_new_game_reaches_stage_15_of_the_opening_by_itself() {
     r.step(&Input::press(KeyCode::KeyW));
     r.step(&Input::release(KeyCode::KeyW));
     assert_eq!(r.session.help_message(), None);
-    riders_get_out(&mut r);
 
     let summary = log.summary();
     for name in summary.unbound_natives.keys() {
