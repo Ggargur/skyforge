@@ -427,6 +427,12 @@ fn full_save() -> SaveGame {
             female: true,
         }),
         name: "Ashe".into(),
+        features: sky_runtime::character::Features {
+            weight: Some(40),
+            head_parts: vec![f(61)],
+            hair_color: Some(f(62)),
+            face_texture: Some(f(63)),
+        },
     };
     // `MARK`
     rt.markers = sky_runtime::markers::MarkerSnapshot {
@@ -571,8 +577,9 @@ fn the_full_save_reads_back_whole() {
 /// travel turned off (1). `INFO` then appended the place and level (3 in
 /// this header); `CTRL` what scripts took from the player; `CART` the tied
 /// carts; `CHAR` the character; `TRIG` who is in the trigger volumes; `INFO`
-/// then the character's name (1 in this header).
-const GOLDEN: (usize, u64, usize, u64) = (80, 0xf534_943e_b55e_ea87, 1404, 0xf4c2_d9cf_4db8_7cd6);
+/// then the character's name (1 in this header); `CHAR` then the chosen body
+/// and head (15).
+const GOLDEN: (usize, u64, usize, u64) = (80, 0xf534_943e_b55e_ea87, 1419, 0x9f8c_af9d_a822_f360);
 
 // --------------------------------------------------- the table itself
 

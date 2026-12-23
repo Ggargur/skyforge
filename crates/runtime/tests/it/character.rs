@@ -6,7 +6,8 @@ use sky_esp::testutil::{group, record, sub, tes4, zstr};
 use sky_loadorder::GlobalFormId;
 use sky_papyrus::testutil::{Func, Script};
 use sky_papyrus::{MemoryLog, MemorySource, ObjRef, Value};
-use sky_runtime::character::{Look, MAX_NAME};
+use sky_records::actors::HeadPartType;
+use sky_runtime::character::{Choices, Feature, Look, MAX_NAME};
 use sky_runtime::{Runtime, form_handle};
 
 const PLAYER: u32 = 0x7;
@@ -208,4 +209,127 @@ fn an_alias_of_the_player_is_named_as_the_character() {
     assert_eq!(expand(&mut rt), "Prisoner, Prisoner");
     rt.set_player_name("Ashe");
     assert_eq!(expand(&mut rt), "Ashe, Ashe");
+}
+
+const FEMALE_HAIR: u32 = 0x400;
+const RACE_HAIR: u32 = 0x401;
+const OTHER_HAIR: u32 = 0x402;
+const ELF_HAIR: u32 = 0x403;
+const NO_SCAR: u32 = 0x404;
+const SCAR: u32 = 0x405;
+const HAIRLINE: u32 = 0x406;
+const NORDS: u32 = 0x410;
+const ELVES: u32 = 0x411;
+const BROWN: u32 = 0x420;
+const BLOND: u32 = 0x421;
+
+fn form(tag: &[u8; 4], id: u32) -> Vec<u8> {
+    sub(tag, &id.to_le_bytes())
+}
+
+/// A head part: type, `DATA` flags, race list and whether it has a model.
+fn part(id: u32, kind: u32, flags: u8, races: u32, model: bool) -> Vec<u8> {
+    let mut body = sub(b"EDID", &zstr(&format!("Part{id}")));
+    if model {
+        body.extend(sub(b"MODL", &zstr(&format!("head{id}.nif"))));
+    }
+    body.extend(sub(b"DATA", &[flags]));
+    body.extend(form(b"PNAM", kind));
+    if id == RACE_HAIR {
+        body.extend(form(b"HNAM", HAIRLINE));
+    }
+    body.extend(form(b"RNAM", races));
+    record(b"HDPT", 0, id, &body)
+}
+
+/// A game whose Nords and elves have hair, scars and colours to choose.
+fn head_runtime() -> (Runtime, std::sync::Arc<sky_world::World<'static>>) {
+    const HAIR: u32 = 3;
+    const SCARS: u32 = 5;
+    let mut f = tes4(1, 0, &[], None);
+    let mut lists = record(b"FLST", 0, NORDS, &form(b"LNAM", NORD));
+    lists.extend(record(b"FLST", 0, ELVES, &form(b"LNAM", ELF)));
+    f.extend(group(*b"FLST", 0, &lists));
+    // Playable male 0x03, playable female 0x05, an extra 0x0B.
+    let mut parts = part(FEMALE_HAIR, HAIR, 0x05, NORDS, true);
+    parts.extend(part(RACE_HAIR, HAIR, 0x03, NORDS, true));
+    parts.extend(part(OTHER_HAIR, HAIR, 0x03, NORDS, true));
+    parts.extend(part(ELF_HAIR, HAIR, 0x03, ELVES, true));
+    parts.extend(part(NO_SCAR, SCARS, 0x03, NORDS, false));
+    parts.extend(part(SCAR, SCARS, 0x03, NORDS, true));
+    parts.extend(part(HAIRLINE, HAIR, 0x0B, NORDS, true));
+    f.extend(group(*b"HDPT", 0, &parts));
+    let color = |id| record(b"CLFM", 0, id, &form(b"CNAM", id));
+    f.extend(group(*b"CLFM", 0, &[color(BROWN), color(BLOND)].concat()));
+    let mut race = sub(b"DATA", &{
+        let mut d = [0u8; 128];
+        d[32] = 1;
+        d
+    });
+    race.extend(sub(b"MNAM", &[]));
+    race.extend(sub(b"ANAM", &zstr("skeleton.nif")));
+    race.extend(sub(b"NAM0", &[]));
+    race.extend(sub(b"MNAM", &[]));
+    race.extend(form(b"HEAD", RACE_HAIR));
+    race.extend(form(b"AHCM", BROWN));
+    race.extend(form(b"AHCM", BLOND));
+    f.extend(group(*b"RACE", 0, &record(b"RACE", 0, NORD, &race)));
+    let mut npc = sub(b"ACBS", &[0u8; 24]);
+    npc.extend(form(b"RNAM", NORD));
+    npc.extend(sub(b"NAM7", &100.0f32.to_le_bytes()));
+    f.extend(group(*b"NPC_", 0, &record(b"NPC_", 0, PLAYER, &npc)));
+    let world = world_of(vec![("Test.esm", f)]);
+    let rt = Runtime::new(world.clone(), MemorySource::default(), MemoryLog::default());
+    (rt, world)
+}
+
+/// The models of the player's head and the hair colour and weight.
+fn drawn(rt: &Runtime, world: &sky_world::World<'_>) -> (Vec<String>, Option<[f32; 3]>, f32) {
+    let opts = sky_world::actors::AppearanceOptions {
+        features: rt.player_features(),
+        ..Default::default()
+    };
+    let a = world
+        .actor_appearance_with(g(PLAYER), g(PLAYER_REF), &opts)
+        .expect("appearance");
+    let parts = a.parts.iter().filter_map(|p| p.name.clone()).collect();
+    (parts, a.hair_color, a.weight)
+}
+
+#[test]
+fn a_race_and_sex_choose_among_their_parts_and_the_body_wears_them() {
+    let (mut rt, world) = head_runtime();
+    let hair = Feature::Part(HeadPartType::Hair);
+    let scar = Feature::Part(HeadPartType::Scar);
+    let list = |feature, forms: [u32; 2], at| Choices {
+        feature,
+        forms: forms.map(g).to_vec(),
+        at,
+    };
+    // Not the other sex's, another race's or an extra; the worn hair is
+    // the race's, and no scar is the part without a model.
+    let offered = [
+        list(hair, [RACE_HAIR, OTHER_HAIR], 0),
+        list(Feature::HairColor, [BROWN, BLOND], 0),
+        list(scar, [NO_SCAR, SCAR], 0),
+    ];
+    assert_eq!(rt.character_choices(), offered);
+    assert_eq!(rt.player_weight(), 100);
+    let (parts, _, weight) = drawn(&rt, &world);
+    // Nothing chosen: the record's FaceGen head, which has no parts.
+    assert_eq!((parts, weight), (Vec::new(), 1.0));
+
+    rt.choose_feature(hair, g(OTHER_HAIR));
+    rt.choose_feature(Feature::HairColor, g(BLOND));
+    rt.set_player_weight(0);
+    let (parts, color, weight) = drawn(&rt, &world);
+    assert_eq!((parts, weight), (vec!["Part1026".into()], 0.0));
+    assert_eq!(color.expect("colour")[0], f32::from(BLOND as u8) / 255.0);
+    assert_eq!(rt.character_choices()[0].at, 1);
+
+    // What the race does not offer, or is gone, leaves the race's own.
+    for gone in [ELF_HAIR, FEMALE_HAIR, 0x999] {
+        rt.choose_feature(hair, g(gone));
+        assert_eq!(drawn(&rt, &world).0, ["Part1025", "Part1030"], "{gone:x}");
+    }
 }
