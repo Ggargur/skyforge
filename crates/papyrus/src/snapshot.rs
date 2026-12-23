@@ -98,6 +98,8 @@ pub enum SnapDest {
     StackResult,
     Local(u16),
     Var(u16),
+    /// A parent's variable: classes up and slot.
+    Inherited(u16, u16),
     State,
     Unknown,
 }
@@ -236,6 +238,7 @@ fn dest_of(d: &Dest) -> SnapDest {
         Dest::StackResult => SnapDest::StackResult,
         Dest::Operand(Operand::Local(i)) => SnapDest::Local(*i),
         Dest::Operand(Operand::Var(i)) => SnapDest::Var(*i),
+        Dest::Operand(Operand::Inherited { up, slot }) => SnapDest::Inherited(*up, *slot),
         Dest::Operand(Operand::State) => SnapDest::State,
         // Writes to these are dropped anyway.
         Dest::Operand(_) => SnapDest::Unknown,
@@ -248,6 +251,7 @@ fn dest_from(d: SnapDest) -> Dest {
         SnapDest::StackResult => Dest::StackResult,
         SnapDest::Local(i) => Dest::Operand(Operand::Local(i)),
         SnapDest::Var(i) => Dest::Operand(Operand::Var(i)),
+        SnapDest::Inherited(up, slot) => Dest::Operand(Operand::Inherited { up, slot }),
         SnapDest::State => Dest::Operand(Operand::State),
         SnapDest::Unknown => Dest::Operand(Operand::Unknown),
     }

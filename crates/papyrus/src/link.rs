@@ -50,6 +50,13 @@ pub(crate) enum Operand {
     Local(u16),
     /// Object variable slot of the function's own class.
     Var(u16),
+    /// The variable behind an auto property a parent declares (`::X_var`),
+    /// `up` classes above the function's own, which compiled children name
+    /// directly.
+    Inherited {
+        up: u16,
+        slot: u16,
+    },
     /// The compiler's `::State` pseudo-variable (the instance's state).
     State,
     SelfRef,
@@ -222,6 +229,8 @@ pub(crate) struct Linker<'a> {
     pub functions: &'a mut Vec<Arc<CompiledFn>>,
     var_index: HashMap<String, u16>,
     var_types: Vec<PType>,
+    /// The parents' auto property variables: classes up, slot and type.
+    inherited: HashMap<String, (u16, u16, PType)>,
     debug: HashMap<(String, String, u8), Vec<u16>>,
 }
 
@@ -253,14 +262,20 @@ impl<'a> Linker<'a> {
             functions,
             var_index: HashMap::new(),
             var_types: Vec::new(),
+            inherited: HashMap::new(),
             debug,
         }
     }
 
     /// Link the first object of the file into a class whose parent is
     /// already resolved.
-    pub fn link(mut self, parent: Option<ClassId>) -> Result<Class, LinkError> {
+    pub fn link(
+        mut self,
+        parent: Option<ClassId>,
+        classes: &[Class],
+    ) -> Result<Class, LinkError> {
         let pex = self.pex;
+        self.inherit(parent, classes);
         let obj = pex.objects.first().ok_or_else(|| LinkError::NoObject {
             script: self.script.clone(),
         })?;
@@ -326,6 +341,26 @@ impl<'a> Linker<'a> {
         })
     }
 
+    /// Notes the variables behind the parents' auto properties, the
+    /// nearest parent's first. Their other variables stay private.
+    fn inherit(&mut self, mut parent: Option<ClassId>, classes: &[Class]) {
+        let mut up = 0u16;
+        while let Some(class) = parent.and_then(|p| classes.get(p)) {
+            let Some(next) = up.checked_add(1) else {
+                return;
+            };
+            up = next;
+            for slot in class.props.values().filter_map(|p| p.auto_var) {
+                if let Some((name, ty, _)) = class.vars.get(slot as usize) {
+                    self.inherited
+                        .entry(lower(name))
+                        .or_insert((up, slot, ty.clone()));
+                }
+            }
+            parent = class.parent;
+        }
+    }
+
     fn too_large(&self, what: &'static str) -> LinkError {
         LinkError::TooLarge {
             script: self.script.clone(),
@@ -388,6 +423,8 @@ impl<'a> Linker<'a> {
                     Operand::State
                 } else if let Some(&s) = self.var_index.get(&n) {
                     Operand::Var(s)
+                } else if let Some(&(up, slot, _)) = self.inherited.get(&n) {
+                    Operand::Inherited { up, slot }
                 } else {
                     Operand::Unknown
                 }
@@ -413,6 +450,11 @@ impl<'a> Linker<'a> {
                 .get(*i as usize)
                 .cloned()
                 .unwrap_or(PType::None),
+            Operand::Inherited { up, slot } => self
+                .inherited
+                .values()
+                .find(|(u, s, _)| (u, s) == (up, slot))
+                .map_or(PType::None, |(_, _, ty)| ty.clone()),
             Operand::State => PType::String,
             _ => PType::None,
         }
