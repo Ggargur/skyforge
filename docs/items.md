@@ -181,7 +181,10 @@ its key or a pick opens it, or a script unlocks it (`sky_runtime::lockpicking`,
 - a lock only its key opens (level over 100): `sImpossibleLock`;
 - no lockpicks (`Lockpick`, `MISC` 0x0A): `sOutOfLockpicks`;
 - else the vanilla `LockpickingMenu` opens, with the lock and pick models
-  (`HighPolyLock`, `HighPolyLockpick`) drawn before the eye.
+  (`HighPolyLock`, `HighPolyLockpick`) drawn before the eye, placed as
+  the models say: the lock turned by its root node (keyhole's round part
+  up), the pick as its `Intro` leaves it. The tension wrench is not drawn
+  and the lock's core does not turn apart from its plate.
 
 The lock levels are Novice (up to 1), Apprentice (25), Adept (50), Expert
 (75) and Master (100). A leveled lock (flag 0x04) rises with the player's

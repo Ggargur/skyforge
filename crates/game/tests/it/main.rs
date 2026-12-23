@@ -55,6 +55,7 @@ mod live_real;
 mod loading_screen;
 mod loads;
 mod local_map;
+mod lockpicking_real;
 mod locomotion_real;
 mod lod_real;
 mod made_items_real;

@@ -399,6 +399,46 @@ fn a_message_box_shows_its_text_and_answers_the_key() {
     assert!(!mb.is_open());
 }
 
+/// The data's texts have CR LF line ends: the box must be as tall as with
+/// single breaks, and keep its last paragraph.
+#[test]
+#[ignore = "needs SKYRIM_DATA"]
+fn a_message_box_with_crlf_breaks_once_and_keeps_the_end() {
+    let a = assets();
+    let text = "Title\r\n\r\nFirst paragraph of some length, long enough to wrap \
+                in the box of the movie, with a few more words to be sure of it.\r\n\r\n\
+                (You can enable or disable it at any time.)\r\n\r\nEnable it?";
+    let height = |text: &str| {
+        let menu = Menu::load(
+            Arc::clone(&a),
+            "interface/messagebox.swf",
+            null((1280, 720)),
+            (1280, 720),
+        )
+        .expect("messagebox");
+        let mut mb = sky_ui::MessageBox::new(menu);
+        mb.show(text, &["Yes", "No"]);
+        for _ in 0..10 {
+            mb.update(Duration::from_millis(33));
+        }
+        let field = "_root.MessageMenu.MessageText";
+        let h = mb.menu_mut().get(&format!("{field}.textHeight"));
+        let shown = mb.menu_mut().get(&format!("{field}.text"));
+        let room = mb.menu_mut().get(&format!("{field}._height"));
+        (h, room, shown)
+    };
+    let (h, room, shown) = height(text);
+    assert_eq!(
+        height(&text.replace("\r\n", "\n")),
+        (h.clone(), room.clone(), shown.clone())
+    );
+    let (Value::Number(h), Value::Number(room), Value::String(shown)) = (h, room, shown) else {
+        panic!("no message field");
+    };
+    assert!(shown.ends_with("Enable it?"), "{shown:?}");
+    assert!(h <= room, "text of {h} in a field of {room}");
+}
+
 /// The layer over a 1280×720 frame for `frames` frames, waiting for the
 /// GPU each frame: (UI CPU timings, mean wall time per frame with the GPU
 /// work finished).

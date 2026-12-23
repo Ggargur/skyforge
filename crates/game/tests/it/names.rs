@@ -327,12 +327,19 @@ fn a_sneaking_players_prompt_for_an_actor_is_spickpocket() {
     // No `sPickpocket` in the load order: the original's English.
     let w = doors_world().expect("world");
     assert_eq!(
-        n.pickpocket_text(&w, gid(fx::INNKEEPER_BASE)).as_deref(),
+        n.pickpocket_text(&w, gid(fx::INNKEEPER_BASE), gid(fx::INNKEEPER))
+            .as_deref(),
         Some("Pickpocket Hulda")
     );
     // Only actors are pickpocketed.
-    assert_eq!(n.pickpocket_text(&w, gid(fx::CHEST_BASE)), None);
-    assert_eq!(n.pickpocket_text(&w, gid(fx::WALL_BASE)), None);
+    assert_eq!(
+        n.pickpocket_text(&w, gid(fx::CHEST_BASE), gid(fx::INNKEEPER)),
+        None
+    );
+    assert_eq!(
+        n.pickpocket_text(&w, gid(fx::WALL_BASE), gid(fx::INNKEEPER)),
+        None
+    );
     // The load order's `sPickpocket`, read once.
     let mut doors = doors_plugin();
     let mut b = sub(b"EDID", &zstr("sPickpocket"));
@@ -343,7 +350,8 @@ fn a_sneaking_players_prompt_for_an_actor_is_spickpocket() {
     let reads = w.settings_reads();
     for _ in 0..3 {
         assert_eq!(
-            n.pickpocket_text(&w, gid(fx::INNKEEPER_BASE)).as_deref(),
+            n.pickpocket_text(&w, gid(fx::INNKEEPER_BASE), gid(fx::INNKEEPER))
+                .as_deref(),
             Some("Taschendiebstahl Hulda")
         );
     }
@@ -467,5 +475,15 @@ fn a_corpses_prompt_is_ssearch_and_its_name_or_its_templates() {
         n.corpse_text(&w, acti(OWN_NAME), gid(fx::INNKEEPER))
             .as_deref(),
         Some("Durchsuchen Scout")
+    );
+    // The living too: the one rule.
+    let of = |base| n.name_of(&w, acti(base), gid(fx::INNKEEPER));
+    assert_eq!(of(FROM_TEMPLATE).as_deref(), Some("Bandit"));
+    assert_eq!(of(OWN_NAME).as_deref(), Some("Scout"));
+    assert_eq!(of(NAMELESS), None);
+    assert_eq!(
+        n.pickpocket_text(&w, acti(FROM_TEMPLATE), gid(fx::INNKEEPER))
+            .as_deref(),
+        Some("Pickpocket Bandit")
     );
 }

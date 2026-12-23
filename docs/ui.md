@@ -40,6 +40,21 @@ for each.
   the crosshair and its prompt, which would stand over the speaker's name,
   do not.
 
+**Texts**
+
+Every text the game hands a movie has each CR LF (the data files' line
+ends) as one LF, at the one place texts go in (`sky_ui::Menu`): a Flash
+player breaks a line at each of the two. TODO(unverified): that Scaleform
+breaks once.
+
+**Names**
+
+An actor whose record takes its base data from a template (the guards,
+for one) is named by the template, its own name when the template has
+none (`sky_game::names::Names::name_of`): in prompts, subtitles, menu
+titles, notifications and the alias tags. A notification that starts
+with a name is left out when there is none.
+
 **Message box**
 
 - `Debug.MessageBox` and `Message.Show`, with further boxes queued.
