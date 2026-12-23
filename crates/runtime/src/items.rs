@@ -334,6 +334,9 @@ impl State {
             None
         };
         let (_, stolen_before) = self.inventories.stacks.remove(&r).unwrap_or((count, 0));
+        // TODO(unverified): gold is marked stolen like anything else, so
+        // jail and paying take it with the stolen goods; the original may
+        // not mark gold.
         let stolen = if owner.is_some() {
             count
         } else {

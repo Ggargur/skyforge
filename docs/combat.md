@@ -299,7 +299,8 @@ here; what the engine does with one is not known.
 - **After the hit.** An arrow that hits the world stays stuck there for
   `fAttachedArrowAgeMax` (10 s). One that hits an actor goes to that actor's
   inventory `iArrowInventoryChance` percent of the time (33) and can be taken
-  back from the body.
+  back from the body. Going to another space drops the arrows and missiles
+  in the air or stuck.
 
 ## The brain
 

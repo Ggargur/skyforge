@@ -1909,6 +1909,15 @@ impl Combat {
         }
     }
 
+    /// Takes away the arrows and missiles in the air or stuck: they are in
+    /// the space, or the game, left behind. They are reported gone
+    /// ([`Combat::take_arrows_gone`]).
+    pub fn drop_arrows(&mut self) {
+        for a in std::mem::take(&mut self.arrows.list) {
+            self.arrows.drop_id(a.id);
+        }
+    }
+
     /// A saved game was loaded: arrows in the air or stuck belong to the
     /// game left behind, and so do the player's raised block and its
     /// draw. Its gear is made again at the next [`Combat::sync_player`].
@@ -1916,9 +1925,7 @@ impl Combat {
     /// The killmoves playing end with no blow (a save keeps none): their
     /// victims, beheaded or not, are as the save has them.
     pub fn loaded(&mut self) {
-        for a in std::mem::take(&mut self.arrows.list) {
-            self.arrows.drop_id(a.id);
-        }
+        self.drop_arrows();
         self.killmoves.clear();
         self.player_held = None;
         self.player_paired.clear();

@@ -153,7 +153,7 @@ pub struct Runtime {
     pub(crate) shared: Shared,
     /// Scripts attached per handle by this runtime.
     pub(crate) attached: HashMap<Handle, Vec<String>>,
-    /// Running stage fragments; the quest to stop when one ends.
+    /// Running stage and scene fragments; the quest to stop when one ends.
     pub(crate) fragments: Vec<(StackId, Option<GlobalFormId>)>,
     /// Base object scripts, by base.
     pub(crate) base_scripts: HashMap<GlobalFormId, Vec<ScriptAttach>>,
@@ -659,12 +659,12 @@ impl Runtime {
                     self.attach_form(scene);
                     self.send_event(scene, name, vec![]);
                 }
-                SceneWork::Fragment(scene, (script, function)) => {
+                SceneWork::Fragment(scene, (script, function), stop) => {
                     self.attach_form(scene);
                     let obj = ObjRef::new(form_handle(scene), &script);
                     let id = self.vm.call_method(obj, &function, vec![]);
                     self.stats.fragments_run += 1;
-                    self.fragments.push((id, None));
+                    self.fragments.push((id, stop));
                 }
             }
         }
