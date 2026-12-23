@@ -132,7 +132,8 @@ fn a_package_walks_the_player_and_goes_on_from_where_it_is_moved() {
     let mut driver = AiDriver::new(AiConfig::default());
     let mesh = load_navmesh(&world, gid(0x930)).expect("navmesh");
     driver.nav.add(Arc::new(mesh));
-    let start = Vec3::new(100.0, 500.0, 0.0);
+    // Above the navmesh, as a script may leave it: it walks all the same.
+    let start = Vec3::new(100.0, 500.0, 120.0);
     let mut d = Drive {
         world,
         driver,
@@ -148,7 +149,7 @@ fn a_package_walks_the_player_and_goes_on_from_where_it_is_moved() {
 
     // Moved by a script: the walk goes on from there, not from where it
     // was.
-    d.feet = Vec3::new(500.0, 100.0, 0.0);
+    d.feet = Vec3::new(500.0, 100.0, 120.0);
     let after = d.run(0.5);
     assert!(after.y < 200.0, "{after}");
     let end = d.run(20.0);
