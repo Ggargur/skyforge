@@ -127,6 +127,8 @@ dropped and reported.
   dressed);
 - the effects scripts play, with the seconds they have played (section
   `SCFX`; a save without it plays none);
+- the line of sight registrations, each with what it last saw, and the
+  waiting `HasLOS` calls (section `SGHT`; a save without it has none);
 - the player's teammates (section `TEAM`; a save without it has none) and
   who is inside which trigger volume (section `TRIG`);
 - AI packages;

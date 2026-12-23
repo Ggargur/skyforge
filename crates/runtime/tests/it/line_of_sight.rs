@@ -149,3 +149,42 @@ fn a_registration_is_saved_with_what_it_last_saw() {
     other.restore(&empty);
     assert!(other.sight_asks(4).is_empty());
 }
+
+#[test]
+fn a_load_over_a_running_game_ends_the_has_los_wait_with_false() {
+    let (mut rt, _) = booted();
+    let Value::Object(viewer) = player(&rt) else {
+        unreachable!()
+    };
+    let id = rt.vm_mut().call_method(viewer, "HasLOS", vec![actor(BOSS)]);
+    rt.run_ops(100_000);
+    let save = rt.snapshot();
+    rt.restore(&save);
+    rt.run_ops(100_000);
+    assert!(matches!(rt.vm_mut().take_result(id), Some(Value::Bool(false))));
+    assert!(rt.sight_asks(4).is_empty());
+}
+
+#[test]
+fn what_is_deleted_takes_its_registrations_with_it() {
+    let (mut rt, _) = booted();
+    let made = call(
+        &mut rt,
+        obj(LEVER, "ObjectReference"),
+        "PlaceAtMe",
+        vec![Value::Object(obj(BOSS_NPC, "ActorBase"))],
+    );
+    let Value::Object(made) = made else {
+        panic!("placed {made:?}")
+    };
+    let viewer = player(&rt);
+    call(
+        &mut rt,
+        obj(LEVER, "LeverScript"),
+        "RegisterForLOS",
+        vec![viewer, Value::Object(made)],
+    );
+    let (_, target) = rt.sight_asks(4)[0];
+    assert!(rt.delete_reference(target));
+    assert!(rt.sight_asks(4).is_empty());
+}
