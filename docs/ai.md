@@ -521,11 +521,10 @@ follows the player: vanilla's `DialogueFollower` and its
 
 TODO(unverified): that the original brings teammates this way (no public
 page gives the rule), the distance to catch up, where the follower is put,
-the speed that counts as running, and that a blow on a teammate is no
-crime, what counts as starting armor, how the original shows a forced
-inventory of one who is no teammate, and that its trade menu is the
-pickpocket menu's mode without chances. A script's `EquipItem` does not
-change what a traded follower wears, and a dead one's corpse is drawn as
-its record has it again after its cell is reloaded. Not done: favours, the
-dismissal messages (`Message.Show`), a follower drawing its weapon with the player,
-sprinting.
+the speed that counts as running, that a blow on a teammate is no crime,
+what counts as starting armor, how the original shows a forced inventory
+of one who is no teammate, and that its trade menu is the pickpocket
+menu's mode without chances. A script's `EquipItem` does not change what a
+traded follower wears, and a dead one's corpse is drawn as its record has
+it again after its cell is reloaded. Not done: favours, a follower drawing
+its weapon with the player, sprinting.
