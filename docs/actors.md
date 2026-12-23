@@ -69,7 +69,8 @@ over the colour, at 512 by 512. Painted so from their own records, ten NPCs of
 the ten playable races come within a mean of 2.8 levels of 255 of their exported
 FaceGen tint textures (`crates/game/tests/it/face_tint_real.rs`). The body's
 skin tone is the skin layer painted the same way over mid grey, which is what
-`QNAM` holds on all 1851 `NPC_` of `Skyrim.esm` that have the layer.
+`QNAM` holds on all 1851 `NPC_` of `Skyrim.esm` that have the layer and their
+own traits.
 
 Not done: tint layers on the built heads of NPCs without a FaceGen file
 (#92).

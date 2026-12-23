@@ -7,8 +7,8 @@
 //! in the race's order, each mask's red channel times the value over the
 //! colour, and `QNAM` is the skin tone layer painted so over mid grey.
 //!
-//! Measured on the game's data: every `NPC_` of `Skyrim.esm` with a skin
-//! tone layer (1851) has that `QNAM` to one level of 255, and the paint so
+//! Measured on the game's data: every `NPC_` of `Skyrim.esm` with its own
+//! traits and a skin tone layer (1851) has that `QNAM` to one level of 255, and the paint so
 //! comes out like the exported FaceGen tint textures of the ten playable
 //! races (`crates/game/tests/it/face_tint_real.rs`). A skin tone layer the
 //! record does not list is its `QNAM` at full.
