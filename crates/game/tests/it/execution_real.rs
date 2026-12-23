@@ -183,8 +183,16 @@ fn the_first_prisoner_is_beheaded_and_the_scene_goes_on() {
     r.until("the save to be written", 30, |_, _| save.exists());
     assert!(!r.session.runtime().expect("scripts").is_dead(prisoner));
 
+    // The headsman's swing is as long as the prisoner's part in it: he is
+    // still at it when the head has come off and the prisoner is dead.
+    let mut frames = 0;
+    while !r.session.runtime().expect("scripts").is_dead(prisoner) {
+        assert!(frames < MAX_FRAMES, "the prisoner lives");
+        step(&mut r);
+        frames += 1;
+    }
+    assert!(plays(&r, headsman, "executionerchop"), "no swing");
     run_to(&mut r, 90);
-    assert!(r.session.runtime().expect("scripts").is_dead(prisoner));
     // Loaded over the running game, mid-swing: the axe comes down again.
     r.step(&Input::press(KeyCode::F9));
     r.until("the save to load", 120, |s, _| {

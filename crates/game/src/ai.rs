@@ -2320,8 +2320,11 @@ impl AiDriver {
         for (r, h) in held {
             self.ai.hold(r, h);
         }
-        for (r, on, due) in seats {
-            self.watch_seat(r, on, due, dt);
+        // With no scripts there is nobody to tell, and the list would grow.
+        if runtime.is_some() {
+            for (r, on, due) in seats {
+                self.watch_seat(r, on, due, dt);
+            }
         }
         for (seat, height) in holds {
             self.ai.furniture.hold_height(seat, height);

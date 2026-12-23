@@ -9,9 +9,12 @@
 //!   read (its page refused the request). TODO(unverified): inferred from
 //!   the data, where the executioner's and the guard's graphs take
 //!   `IdleExecutionerChop` and nothing but this script sends it to them.
-//! * The graphs are not saved, so after a load they start over and the
-//!   chop would never come again: the script is past it. Each actor's part
-//!   is kept, and the host plays it once the actor is back on its marker.
+//! * The graphs are not saved, so after a load they start over. The script
+//!   takes no activation for the two seconds after it played the idle, then
+//!   forgets the victim: an actor that sits down again within them would
+//!   not count, and the chop never come again. Each actor's part is kept,
+//!   and the host plays it once the actor is back on its marker. (Later the
+//!   script starts the chop anew as well, which the clip under way ignores.)
 //!   It is forgotten when the actor that leads it dies, when the actor is
 //!   disabled, and when the host sees it leave its furniture.
 //!

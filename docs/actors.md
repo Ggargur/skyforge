@@ -168,7 +168,10 @@ FNIS and Nemesis write for SSE; it also covers the DLC creatures) gives each
 clip's root motion. Only the section of the project being loaded is
 parsed, so a section another tool wrote oddly does not stop the others from
 loading. If the file is unreadable, the project's own files under
-`meshes\animationdata` are used. The furniture enter and exit clips use it:
+`meshes\animationdata` are used. It also gives the clip's length; some 70
+human clips that stay in place (the executioner's chop, cart idles) are listed
+with no motion, and their length is read from their own files. The furniture
+enter and exit clips use the root motion:
 
 - Entering, the actor is drawn where the enter clip has it, placed so that
   the clip ends on the marker. The AI holds it still until the clip is over.

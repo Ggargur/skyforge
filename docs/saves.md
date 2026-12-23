@@ -173,9 +173,10 @@ dropped and reported.
   in any cell, with or without the ragdoll.
 
 - Idles played together (section `PIDL`): each actor's part, played again
-  once it is back on its marker, at most 64. The graphs start over on a load
-  and the script that asked for the idle is past it, so without this a save
-  made while the axe is up would leave the victim kneeling for good.
+  once it is back on its marker, at most 64. The graphs start over on a load,
+  and the block's script takes no activation in the two seconds after it
+  asked for the idle: without this a save made in them could leave the
+  victim kneeling for good.
 
 A save without these sections (one written before them) loads as before.
 

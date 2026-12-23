@@ -11,7 +11,8 @@
 //!   killer (no bounty, nobody accused), and one that raises `Decapitate`
 //!   takes its head off. In the vanilla animation data the block's chop
 //!   raises both; `KillActor` is also raised by other clips of a death
-//!   (the soup, the Snow Elf's and Miraak's ends, a tentacle).
+//!   (the soup, the Snow Elf's and Miraak's ends, a tentacle, and the
+//!   executioner's own fall at the player's execution).
 //!
 //! An actor counts as on its marker when its graph raises
 //! `IdleChairSitting` (the end of the block's and the chairs' enter
