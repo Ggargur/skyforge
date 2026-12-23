@@ -486,29 +486,29 @@ impl FurnitureSet {
     /// of at the standard seat height. Kept while the user holds the seat,
     /// also through a new reading of its cell; when the user lets go the
     /// marker is at its standard height again.
-    /// False when there is no such marker, it is not a seat or a bed, or
-    /// `held` is not a finite height. A bedroll's marker keeps the height
-    /// it was placed at: its clips (the pelvis 18.6 or 21.1 above the
-    /// root) do not hold the body 16 above the mattress as a bed's do, and
-    /// the root already goes on the ground there.
+    /// False when [`FurnitureSet::held_root_z`] has no height for it.
     pub fn hold_height(&mut self, seat: Seat, held: f32) -> bool {
-        if !held.is_finite() {
-            return false;
-        }
-        let Some(f) = self.items.get_mut(&seat.furniture) else {
+        let Some(z) = self.held_root_z(seat, held) else {
             return false;
         };
-        if f.bedroll {
-            return false;
-        }
-        let Some(m) = f.markers.get_mut(usize::from(seat.marker)) else {
-            return false;
-        };
-        if !matches!(m.kind, MarkerUse::Sit | MarkerUse::Sleep) {
-            return false;
-        }
-        m.at.z = m.root_z(held);
-        true
+        let m = self
+            .items
+            .get_mut(&seat.furniture)
+            .and_then(|f| f.markers.get_mut(usize::from(seat.marker)));
+        m.map(|m| m.at.z = z).is_some()
+    }
+
+    /// Where the root of `seat`'s user goes for a clip that holds the seat
+    /// `held` above it. None when there is no such marker, it is not a seat
+    /// or a bed, or `held` is not a finite height. None for a bedroll: its
+    /// clips (the pelvis 18.6 or 21.1 above the root) do not hold the body
+    /// 16 above the mattress as a bed's do, and the root already goes on
+    /// the ground there.
+    pub fn held_root_z(&self, seat: Seat, held: f32) -> Option<f32> {
+        let f = self.items.get(&seat.furniture).filter(|f| !f.bedroll)?;
+        let m = f.markers.get(usize::from(seat.marker))?;
+        (held.is_finite() && matches!(m.kind, MarkerUse::Sit | MarkerUse::Sleep))
+            .then(|| m.root_z(held))
     }
 
     /// Who uses `seat`.

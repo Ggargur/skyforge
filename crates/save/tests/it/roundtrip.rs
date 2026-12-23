@@ -9,7 +9,7 @@ use std::time::Duration;
 use common::*;
 use sky_esp::testutil::tes4;
 use sky_loadorder::GlobalFormId;
-use sky_papyrus::{ObjRef, StackStatus, Value};
+use sky_papyrus::{ObjRef, SnapDest, StackStatus, Value};
 use sky_runtime::{Runtime, form_handle};
 use sky_save::{PlayerState, SaveGame, SaveInfo, Space};
 use sky_world::World;
@@ -273,6 +273,19 @@ fn quests_globals_timers_and_stacks_round_trip() {
     let log = &game.quest(gid(START_QUEST)).expect("state").log;
     assert!(log.ends_with(&[(10, 0)]), "{log:?}");
     round_trip(game, world());
+}
+
+/// A call whose result goes into a parent's variable is saved with that
+/// destination.
+#[test]
+fn a_parents_variable_as_a_waiting_destination_round_trips() {
+    let mut rt = quest_game();
+    let mut save = save_of(&mut rt);
+    let stack = save.runtime.vm.stacks.first_mut().expect("a waiting stack");
+    stack.pending = Some(SnapDest::Inherited(1, 2));
+    let bytes = sky_save::write(&save, world().load_order());
+    let (back, _) = sky_save::read(&bytes, world().load_order()).expect("read");
+    assert_eq!(back.runtime.vm.stacks, save.runtime.vm.stacks);
 }
 
 #[test]

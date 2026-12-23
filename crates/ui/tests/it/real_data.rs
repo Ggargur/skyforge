@@ -936,3 +936,53 @@ fn the_discovery_notification_draws() {
         }
     }
 }
+
+/// Survival Mode's parts of the HUD: the penalty at the end of each bar and
+/// the temperature meter, and both gone when the mode is off.
+#[test]
+#[ignore = "needs SKYRIM_DATA and a GPU"]
+fn the_hud_shows_survival_penalties_until_the_mode_is_off() {
+    let a = assets();
+    let survival = sky_ui::HudState {
+        survival: Some(sky_ui::SurvivalHud {
+            temperature: 3,
+            cold: 20.0,
+            hunger: 40.0,
+            exhaustion: 30.0,
+        }),
+        ..Default::default()
+    };
+    let px = draw_hud(
+        &a,
+        std::slice::from_ref(&survival),
+        90,
+        None,
+        "hud_survival.png",
+    );
+    assert!(
+        bar_length(&px, 0, 1280) > 0,
+        "full bars with a penalty show"
+    );
+    let off = [survival.clone(), sky_ui::HudState::default()];
+    let px = draw_hud(&a, &off, 600, None, "hud_survival_off.png");
+    assert_eq!(
+        bar_length(&px, 0, 1280),
+        0,
+        "full meters hide again, as after any fill"
+    );
+    assert_eq!(bottom_pixels(&px, 0, 1280), 0, "and their penalties");
+
+    let mut h = sky_ui::Hud::new(hud(&a));
+    let mut run = |state: &sky_ui::HudState| {
+        for _ in 0..90 {
+            h.update(state);
+            h.menu_mut().advance(Duration::from_millis(16));
+        }
+        ["Health", "Stamina", "Magicka"].map(|bar| {
+            let path = format!("_root.HUDMovieBaseInstance.{bar}PenaltyPercent");
+            num(&h.menu_mut().get(&path))
+        })
+    };
+    assert_eq!(run(&survival), [20.0, 40.0, 30.0]);
+    assert_eq!(run(&sky_ui::HudState::default()), [0.0, 0.0, 0.0]);
+}

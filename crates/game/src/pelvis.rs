@@ -100,6 +100,13 @@ impl PelvisHeights {
 }
 
 impl PelvisHeights {
+    /// How high the pelvis is above the root at the end of the animation
+    /// `animation` of `project`: where an enter clip leaves the body.
+    pub fn end_height(&self, project: &Project, animation: u32) -> Option<f32> {
+        let end = self.bone(project, animation, f32::MAX, PELVIS)?.w_axis.z;
+        end.is_finite().then_some(end)
+    }
+
     /// Where the bone `name` is, from the root, `time` seconds into the
     /// animation `animation` of `project` (the clips of a seat, kept once
     /// read).

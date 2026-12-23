@@ -18,6 +18,15 @@ impl Vm {
                 .and_then(|b| b.get(*i as usize))
                 .cloned()
                 .unwrap_or_default(),
+            Operand::Inherited { up, slot } => f
+                .inst
+                .and_then(|n| {
+                    let block = f.block.checked_add(usize::from(*up))?;
+                    self.instances[n].blocks.get(block)
+                })
+                .and_then(|b| b.get(usize::from(*slot)))
+                .cloned()
+                .unwrap_or_default(),
             Operand::State => f
                 .inst
                 .map(|n| Value::String(self.instances[n].state.clone()))
@@ -40,6 +49,18 @@ impl Vm {
                     .inst
                     .and_then(|n| self.instances[n].blocks.get_mut(f.block))
                     .and_then(|b| b.get_mut(*i as usize))
+                {
+                    *s = v;
+                }
+            }
+            Operand::Inherited { up, slot } => {
+                if let Some(s) = f
+                    .inst
+                    .and_then(|n| {
+                        let block = f.block.checked_add(usize::from(*up))?;
+                        self.instances[n].blocks.get_mut(block)
+                    })
+                    .and_then(|b| b.get_mut(usize::from(*slot)))
                 {
                     *s = v;
                 }

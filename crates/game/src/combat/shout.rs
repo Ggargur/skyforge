@@ -523,6 +523,7 @@ mod tests {
                 states,
                 wildcard: Vec::new(),
                 self_transition: 0,
+                sync_variable: None,
             }),
         };
         let graph = BehaviorGraph {
