@@ -469,6 +469,8 @@ impl Runtime {
             enable_flips: _,
             // A cache of records, rebuilt on demand.
             evaluator: _,
+            // Game settings, read again on demand.
+            face_type_counts: _,
             favorites,
             // Pending OnLoad/OnUnload checks run within the frame that
             // flipped them; 3D is rebuilt when the host reloads the cells.

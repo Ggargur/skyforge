@@ -660,7 +660,7 @@ level meter's start and end, as the game sends it.
 `--race-menu`, opens `racesex_menu.swf` (`sky_ui::race_sex_menu`) over the
 standing world: the playable races with their descriptions on the race tab,
 the sex and weight on the body tab, hair, hair colour, facial hair, eyes,
-brows, scars, complexion, war paint, dirt and make-up on the head tab (skin
+brows, scars, complexion, war paint, dirt, make-up and the face sliders on the head tab (skin
 tone on the body tab), and on Done (R) the name in the
 movie's own field.
 The tabs are switched with the arrows beside them (the movie names no PC key
@@ -691,8 +691,18 @@ record's layers for its own race and sex, else the race's default colours
 (`TIND`). Another race or sex drops the tint choices: a layer's index is that
 race's and sex's own (TODO(unverified): what the original keeps).
 
-Not there: presets (the race's `RPRM`/`RPRF` `NPC_`s also carry face morphs
-and tints), face sliders (the movie is given neither) and the limited menu
+The face sliders shape the head ([actors.md](actors.md)): the 18 `NAM9`
+morphs, each from -1 to 1 in tenths (`ChangeDoubleMorph`), and the nose, eyes
+and mouth types of `NAMA` (`ChangePreset`): type 0, which is the plain face,
+those the race lists (`RACE` `MPAI`/`MPAV`) and, while it is worn, one it does
+not list. Their texts are
+the game's `sRSM*` settings. They start at the `Player` record's values for
+its own race and sex (vanilla sets none), and another race or sex starts
+plain. A slider not moved keeps the record's exact value. TODO(unverified):
+the original's step and order, and which text it puts on which value.
+
+Not there: presets (the race's `RPRM`/`RPRF` `NPC_`s: parts, hair colour,
+weight, tints and face together) and the limited menu
 (`ShowLimitedRaceMenu`).
 
 ## Journal

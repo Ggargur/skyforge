@@ -57,6 +57,13 @@ worker:
 
 Checked against the 3157 vanilla human NPCs' FaceGen heads, the built heads
 are within 0.2 game units (about 3 mm) at the worst vertex.
+This holds for both sexes of all ten playable races.
+
+The player's face sliders ([ui.md](ui.md#character-creation),
+[`sky_world::face`](../crates/world/src/face.rs)) put values over the
+record's `NAM9` and `NAMA`, so the head parts are morphed as above. Eyes,
+brows, beards and scars follow by their own chargen files; vanilla hair has
+none and stays put, as in FaceGen heads.
 
 **Tint layers.** A race lists, per sex, mask textures with the colours offered
 for each (`RACE` `TINI`, `TINT`, `TINP`, `TIND`, `TINC`, `TINV`, `TIRS`), and

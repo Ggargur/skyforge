@@ -15,6 +15,7 @@ use super::*;
 use sky_records::actors::HeadPartType;
 use sky_runtime::character::{Choices, Feature, Look, TINT_SLOTS, TintSlot};
 use sky_ui::{Choice, Control, RaceEntry, RaceSexEvent, RaceSexInfo};
+use sky_world::face::TEXT_SETTINGS;
 
 /// Distance of the camera from the player, and its height over the feet,
 /// for the face and for the whole body (game units).
@@ -102,7 +103,11 @@ impl<A: AudioOut> Session<A> {
             let tints = rt.tint_choices();
             let info = RaceSexInfo {
                 weight: rt.player_weight(),
-                choices: sliders(&choices, &tints),
+                choices: sliders(&choices, &tints, &rt.face_choices()),
+                face_texts: (names.setting_texts(world, &TEXT_SETTINGS).into_iter())
+                    .zip(TEXT_SETTINGS)
+                    .map(|(text, name)| text.unwrap_or_else(|| name.to_owned()))
+                    .collect(),
                 race: races
                     .iter()
                     .position(|r| Some(r.0) == look.map(|l| l.race))
@@ -147,6 +152,7 @@ impl<A: AudioOut> Session<A> {
                         relist = matches!(slot, TintSlot::Paint | TintSlot::Dirt);
                     }
                 }
+                RaceSexEvent::Choice(Control::Face(n), at) => relist = rt.choose_face(n, at),
                 RaceSexEvent::Choice(control, at) => {
                     let feature = feature_of(control);
                     let list = (open.choices.iter()).find(|c| Some(c.feature) == feature);
@@ -161,7 +167,8 @@ impl<A: AudioOut> Session<A> {
             if relist && ui.race_sex_open() {
                 open.choices = rt.character_choices();
                 if let Some(menu) = ui.race_sex() {
-                    menu.set_choices(sliders(&open.choices, &rt.tint_choices()));
+                    let tints = rt.tint_choices();
+                    menu.set_choices(sliders(&open.choices, &tints, &rt.face_choices()));
                 }
             }
         }
@@ -203,8 +210,12 @@ fn feature_of(control: Control) -> Option<Feature> {
     CONTROLS.iter().find(|c| c.1 == control).map(|c| c.0)
 }
 
-/// The sliders of the lists, then of the tints.
-fn sliders(choices: &[Choices], tints: &[(TintSlot, usize, usize)]) -> Vec<Choice> {
+/// The sliders of the lists, then of the tints and of the face.
+fn sliders(
+    choices: &[Choices],
+    tints: &[(TintSlot, usize, usize)],
+    face: &[(u8, usize, usize)],
+) -> Vec<Choice> {
     let control = |f| CONTROLS.iter().find(|c| c.0 == f).map(|c| c.1);
     let slider = |c: &Choices| {
         Some(Choice {
@@ -222,7 +233,13 @@ fn sliders(choices: &[Choices], tints: &[(TintSlot, usize, usize)]) -> Vec<Choic
         })
     };
     let lists = choices.iter().filter_map(slider);
-    lists.chain(tints.iter().filter_map(tint)).collect()
+    let face = face.iter().map(|&(n, count, at)| Choice {
+        control: Control::Face(n),
+        at,
+        count,
+    });
+    let tints = tints.iter().filter_map(tint);
+    lists.chain(tints).chain(face).collect()
 }
 
 /// `distance` cut short of a wall `hit` units away.

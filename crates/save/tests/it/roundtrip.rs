@@ -2132,6 +2132,36 @@ fn the_body_and_head_chosen_round_trip_and_hostile_ones_are_refused() {
         bad.runtime.character.features.tints = tints;
         assert!(read(&bad).is_err());
     }
+    // The face sliders, with and without tints before them.
+    let face = |slider, value| sky_runtime::character::FaceChoice { slider, value };
+    save.runtime.character.features.face = vec![face(0, -10), face(17, 10), face(20, 37)];
+    assert_eq!(read(&save).expect("reads"), save.runtime.character);
+    save.runtime.character.features.tints.clear();
+    assert_eq!(read(&save).expect("reads"), save.runtime.character);
+    // A slider twice, past its ends, or one no menu has.
+    for faces in [
+        vec![face(0, 1), face(0, 2)],
+        vec![face(0, 11)],
+        vec![face(18, -1)],
+        vec![face(19, 64)],
+        vec![face(21, 0)],
+    ] {
+        let mut bad = save.clone();
+        bad.runtime.character.features.face = faces;
+        assert!(read(&bad).is_err());
+    }
+    // A race whose plugin is gone takes the face's choices with it.
+    let mut gone = save.clone();
+    gone.runtime.character.features.tints = vec![tint(1, 100)];
+    gone.runtime.character.look = Some(sky_runtime::character::Look {
+        race: GlobalFormId::new(1, 0x800),
+        female: false,
+    });
+    let bytes = sky_save::write_with_plugins(&gone, &["Test.esm", "Gone.esp"]);
+    let (back, _) = sky_save::read(&bytes, w.load_order()).expect("reads");
+    let c = back.runtime.character;
+    assert_eq!(c.look, None);
+    assert!(c.features.tints.is_empty() && c.features.face.is_empty());
 }
 
 #[test]

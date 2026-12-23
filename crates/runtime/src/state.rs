@@ -325,6 +325,8 @@ pub(crate) struct State {
     pub player_base: GlobalFormId,
     /// What the player chose in character creation.
     pub(crate) character: crate::character::Character,
+    /// The nose, eye and mouth types there are, once read; not saved.
+    pub(crate) face_type_counts: Option<[u8; 3]>,
     /// `Game.ShowRaceMenu` was called and the host has not opened it; not
     /// saved.
     pub(crate) race_menu: bool,
@@ -481,6 +483,7 @@ impl State {
             player,
             player_base,
             character: Default::default(),
+            face_type_counts: None,
             race_menu: false,
             save_requests: Default::default(),
             legacy_prefixes: None,

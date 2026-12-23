@@ -59,6 +59,7 @@ fn info() -> RaceSexInfo {
             count: 3,
         }],
         weight: 50,
+        face_texts: (0..21).map(|n| format!("Face {n}")).collect(),
         races: vec![race("Argonian"), race("Breton"), race("Nord")],
         race: 2,
         female: false,
@@ -231,6 +232,44 @@ fn the_tint_sliders_report() {
     assert_eq!(press(&mut ui, UiKey::Right), chosen(1, 2));
     press(&mut ui, UiKey::Down);
     assert_eq!(press(&mut ui, UiKey::Right), chosen(2, 1));
+}
+
+/// A face morph goes by its step and a face type by its place, each with
+/// the game's text.
+#[test]
+#[ignore = "needs SKYRIM_DATA"]
+fn the_face_sliders_report() {
+    let face = |n, at, count| Choice {
+        control: Control::Face(n),
+        at,
+        count,
+    };
+    let chosen = |n, at| [RaceSexEvent::Choice(Control::Face(n), at)];
+    let mut ui = layer();
+    let mut with = info();
+    with.choices = vec![face(0, 10, 21), face(18, 0, 3)];
+    ui.race_sex().expect("the movie").open(with);
+    settle(&mut ui);
+    right_tab(&mut ui);
+    right_tab(&mut ui);
+    let text = "_SubList2.entryList.2.text";
+    assert_eq!(read(&mut ui, text), Value::String("Face 0".into()));
+    assert_eq!(press(&mut ui, UiKey::Left), chosen(0, 9));
+    press(&mut ui, UiKey::Down);
+    assert_eq!(press(&mut ui, UiKey::Right), chosen(18, 1));
+    // A type left that the race does not list: a place less, the row stays.
+    let menu = ui.race_sex().expect("menu");
+    menu.set_choices(vec![face(0, 9, 21), face(18, 1, 2)]);
+    settle(&mut ui);
+    assert_eq!(press(&mut ui, UiKey::Right), []);
+    assert_eq!(press(&mut ui, UiKey::Left), chosen(18, 0));
+    // No other type to take: the selected row itself goes.
+    let menu = ui.race_sex().expect("menu");
+    menu.set_choices(vec![face(0, 9, 21)]);
+    settle(&mut ui);
+    press(&mut ui, UiKey::Up);
+    press(&mut ui, UiKey::Down);
+    assert_eq!(press(&mut ui, UiKey::Right), chosen(0, 10));
 }
 
 /// The movie's timer for a race not rested yet goes on after Done: the menu

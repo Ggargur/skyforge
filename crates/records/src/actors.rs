@@ -612,6 +612,9 @@ pub struct RaceHeadData {
     pub face_textures: Vec<FormRef>,
     /// The tint layers, in file order: the order they are painted in.
     pub tints: Vec<RaceTint>,
+    /// `MPAI` / `MPAV`: by index (nose, brow, eyes, lip) the first 64
+    /// flags of the types offered, bit `n` for type `n`.
+    pub face_types: [u64; 4],
 }
 
 impl Race<'_> {
@@ -675,6 +678,8 @@ impl<'a> RecordView<'a> for Race<'a> {
         // Set by the head data marker `NAM0`: `HEAD` entries after it
         // belong to the sex the last `MNAM`/`FNAM` named.
         let mut in_head = false;
+        // Set by `MPAI`: what the next `MPAV` lists.
+        let mut morph_index: Option<usize> = None;
         // Set by the behavior graph marker `NAM3` (cleared by the next
         // section marker): `MODL` after a sex marker is that sex's
         // behavior project.
@@ -767,6 +772,18 @@ impl<'a> RecordView<'a> for Race<'a> {
                             Some(p) => p.index = parse(d, |c| c.u16())?,
                             None => return Ok(false),
                         },
+                    }
+                }
+                b"MPAI" if d.len() == 4 => morph_index = Some(parse(d, |c| c.u32())? as usize),
+                b"MPAV" => {
+                    let flags = morph_index.take().zip(d.first_chunk::<8>());
+                    let data = sex.filter(|_| in_head).and_then(|i| v.head_data.get_mut(i));
+                    let slot = data.zip(flags).and_then(|(h, (i, f))| {
+                        Some((h.face_types.get_mut(i)?, u64::from_le_bytes(*f)))
+                    });
+                    match slot {
+                        Some((types, flags)) => *types = flags,
+                        None => return Ok(false),
                     }
                 }
                 b"DFTM" => v.head_data[0].default_face_texture = Some(parse(d, |c| c.form())?),

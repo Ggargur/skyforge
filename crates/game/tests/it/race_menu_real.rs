@@ -334,3 +334,63 @@ fn every_tint_slider_place_is_taken_and_painted() {
     assert!(gone.is_empty(), "{gone:?}");
     assert!(off.is_empty(), "{:?}", &off[..off.len().min(10)]);
 }
+
+/// Every face slider of every race and sex: its ends are taken, the slider
+/// then stands there, and the built head is morphed by it. Another race
+/// starts with a plain face.
+#[test]
+#[ignore = "needs SKYRIM_DATA"]
+fn every_face_slider_shapes_the_head() {
+    let Some(data) = std::env::var_os("SKYRIM_DATA").map(PathBuf::from) else {
+        return;
+    };
+    let cell =
+        sky_game::setup::load_cell(&data, None, None, "WhiterunBanneredMare").expect("the Mare");
+    let world = cell.world.clone();
+    let mut rt = Runtime::new(world.clone(), MemorySource::default(), MemoryLog::default());
+    let player = sky_loadorder::GlobalFormId::new(0, 0x7);
+    let (mut ends, mut unmorphed) = (0, Vec::new());
+    for (race, female) in (rt.playable_races().iter()).flat_map(|&r| [(r, false), (r, true)]) {
+        rt.set_player_look(Look { race, female });
+        assert!(rt.player_features().face.is_empty());
+        let sliders = rt.face_choices();
+        assert_eq!(sliders.len(), 21, "{race:?} {female}: {sliders:?}");
+        for (slider, count, _) in sliders {
+            for at in [count - 1, 0] {
+                rt.choose_face(slider, at);
+                let now = rt.face_choices().into_iter().find(|s| s.0 == slider);
+                assert_eq!(now, Some((slider, count, at)));
+                let opts = AppearanceOptions {
+                    look: Some((race, female)),
+                    features: rt.player_features(),
+                    paint_face: true,
+                    ..Default::default()
+                };
+                let a = world
+                    .actor_appearance_with(player, player, &opts)
+                    .expect("appearance");
+                let morphs: Vec<_> = (a.parts.iter())
+                    .flat_map(|p| &p.morphs)
+                    .flat_map(|m| &m.weights)
+                    .map(|(name, _)| name.as_str())
+                    .collect();
+                // The plain type, place 0, has no morph.
+                if slider < 18 || at > 0 {
+                    ends += 1;
+                    let kind = ["NoseType", "EyesType", "LipType"];
+                    let moved = match usize::from(slider).checked_sub(18) {
+                        Some(k) => morphs.iter().any(|m| m.starts_with(kind[k])),
+                        None => a
+                            .face_morphs
+                            .is_some_and(|m| m[usize::from(slider)].abs() == 1.0),
+                    };
+                    if !moved {
+                        unmorphed.push((race, female, slider, at));
+                    }
+                }
+            }
+        }
+    }
+    eprintln!("{ends} slider ends");
+    assert!(unmorphed.is_empty(), "{unmorphed:?}");
+}
