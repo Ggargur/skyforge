@@ -1515,6 +1515,19 @@ impl Runtime {
         lock(&self.shared).character.features.clone()
     }
 
+    /// Each face slider's number, how many places it has and the worn one.
+    pub fn face_choices(&mut self) -> Vec<(u8, usize, usize)> {
+        let choices = lock(&self.shared).face_choices();
+        let count = |(slider, places, at): (u8, Vec<i8>, usize)| (slider, places.len(), at);
+        choices.into_iter().map(count).collect()
+    }
+
+    /// Moves the face slider `slider` to the place `at`; true when it has
+    /// other places now.
+    pub fn choose_face(&mut self, slider: u8, at: usize) -> bool {
+        lock(&self.shared).choose_face(slider, at)
+    }
+
     /// The body's weight, 0..=100.
     pub fn player_weight(&mut self) -> u8 {
         lock(&self.shared).player_weight()

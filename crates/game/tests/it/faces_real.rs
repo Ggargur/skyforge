@@ -15,7 +15,7 @@ use sky_game::adapt;
 use sky_loadorder::GlobalFormId;
 use sky_render::{FlyCamera, Gpu, Instance, Offscreen, Renderer, Scene, ShadingSpace};
 use sky_world::World;
-use sky_world::actors::{Appearance, PartKind};
+use sky_world::actors::{ActorRecords, Appearance, Form, PartKind};
 
 const MASTERS: [&str; 5] = [
     "Skyrim.esm",
@@ -124,6 +124,21 @@ fn morph_built_heads_match_facegen() {
     let mut extra: BTreeMap<String, usize> = BTreeMap::new();
     let mut textures_differ: Vec<String> = Vec::new();
     let mut unmatched: Vec<String> = Vec::new();
+    // Each NPC of a playable race, with that race and its sex.
+    let playable: Vec<(GlobalFormId, (String, bool))> = (npcs.iter())
+        .filter_map(|(id, _, _)| {
+            let Some(Form::Npc(n)) = ActorRecords::form(&shipped, *id) else {
+                return None;
+            };
+            let race = n.race?;
+            let Some(Form::Race(r)) = ActorRecords::form(&shipped, race) else {
+                return None;
+            };
+            let listed = r.data?.flags & 1 != 0;
+            listed.then_some((*id, (r.morph_race, n.female)))
+        })
+        .collect();
+    let mut per_race: BTreeMap<(String, bool), (usize, f32)> = BTreeMap::new();
     let t = Instant::now();
     for (id, facegen, a) in &npcs {
         let fg_bytes = vfs.read(facegen).expect("nif");
@@ -209,6 +224,10 @@ fn morph_built_heads_match_facegen() {
             *missing.entry(name.clone()).or_default() += 1;
         }
         head_max.push((worst, format!("{id:?}")));
+        if let Some(look) = playable.iter().find(|p| p.0 == *id) {
+            let e = per_race.entry(look.1.clone()).or_insert((0, 0.0));
+            *e = (e.0 + 1, e.1.max(worst));
+        }
     }
     let elapsed = t.elapsed();
     errors.sort_by(f32::total_cmp);
@@ -233,6 +252,7 @@ fn morph_built_heads_match_facegen() {
     );
     println!("per vertex: mean {mean:.4} {}", dist(&errors));
     println!("per head (worst vertex): {}", dist(&heads));
+    println!("by playable race and female (NPCs, worst vertex): {per_race:?}");
     println!("without morphs, per vertex: {}", dist(&unmorphed));
     println!(
         "worst heads: {:?}",
@@ -252,6 +272,8 @@ fn morph_built_heads_match_facegen() {
     );
     assert!(percentile(&errors, 0.99) < 0.02, "{}", dist(&errors));
     assert!(errors[errors.len() - 1] < 0.25, "{}", dist(&errors));
+    // The ten playable races, both sexes.
+    assert_eq!(per_race.len(), 20, "{per_race:?}");
     assert!(missing.is_empty(), "{missing:?}");
     assert!(unmatched.is_empty(), "{unmatched:?}");
     // The one exception: a Khajiit (0x105551) whose FaceGen head has no
