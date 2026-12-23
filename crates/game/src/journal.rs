@@ -348,7 +348,10 @@ mod tests {
         // An older save, and one from before character creation.
         assert_eq!(line("quicksave", ""), "Quicksave");
         assert_eq!(line("quicksave", "Ashe"), "Quicksave - Ashe");
-        assert_eq!(line("$x", &"a\n".repeat(40)), format!("x - {}", "a".repeat(26)));
+        assert_eq!(
+            line("$x", &"a\n".repeat(40)),
+            format!("x - {}", "a".repeat(26))
+        );
         assert_eq!(name(&"x".repeat(500)).len(), 64);
         assert_eq!(date(3.5), "Day 3, 12:00");
         assert_eq!(date(f64::NAN), "Day 0, 00:00");
