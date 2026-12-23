@@ -368,3 +368,32 @@ fn hostile_snapshots_never_panic() {
         let _ = b.snapshot();
     }
 }
+
+/// A call waiting with its result bound for a parent's variable keeps that
+/// destination over a snapshot.
+#[test]
+fn a_waiting_call_into_a_parents_variable_survives_a_snapshot() {
+    let ask = Script::new("Rec").func("", "Ask", Func::new("Int").native().global());
+    let parent = Script::new("Base")
+        .var("::Choice_var", "Int", "0")
+        .auto_prop("Choice", "Int", "::Choice_var")
+        .func("", "Seen", Func::new("Int").code("Return ::Choice_var"));
+    let child = Script::new("Leaf").extends("Base").func(
+        "",
+        "Ask",
+        Func::new("None").code("CallStatic Rec Ask ::Choice_var"),
+    );
+    let scripts = [ask, parent, child];
+    let (mut a, _) = vm_with(&scripts);
+    a.register_native("Rec", "Ask", |_| NativeResult::Suspend);
+    let me = a.attach(Handle(1), "Leaf").expect("attach");
+    let asking = a.call_method(me.clone(), "Ask", vec![]);
+    a.run_ops(1_000);
+    let snap = a.snapshot();
+    let (mut b, _) = vm_with(&scripts);
+    b.restore(&snap);
+    assert!(b.resume(asking, Value::Int(4)));
+    let seen = b.call_method(me, "Seen", vec![]);
+    b.run_ops(1_000);
+    assert!(matches!(b.take_result(seen), Some(Value::Int(4))));
+}

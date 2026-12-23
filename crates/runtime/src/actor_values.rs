@@ -458,6 +458,12 @@ impl State {
         Some(self.peek_values(id)?.get(&n))
     }
 
+    /// `GetActorValueMax`.
+    pub fn av_max(&mut self, id: GlobalFormId, name: &str) -> Option<f32> {
+        let n = canonical(name);
+        Some(self.peek_values(id)?.state(&n).maximum())
+    }
+
     /// `GetBaseActorValue`.
     pub fn av_base(&mut self, id: GlobalFormId, name: &str) -> Option<f32> {
         let n = canonical(name);

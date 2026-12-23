@@ -34,16 +34,22 @@
 //!   The game also asks for `CartMode` (`Game.SetHudCartMode`) and
 //!   `MovementDisabled` (the movement controls taken), both mode names the
 //!   movie has.
+//! - `ShowSurvivalElements(show, {aTemperatureLevel, aColdPenaltyPercent,
+//!   aHungerPenaltyPercent, aExhaustionPenaltyPercent}, force)`: Survival
+//!   Mode's parts. A penalty is drawn at the end of the health, stamina or
+//!   magicka bar, and the meters' percents are then of what is left of the
+//!   bar.
 //!
 //! # Sources
 //!
 //! `interface/hudmenu.swf` of the game's data: public HUD write-ups,
-//! the running movie and, for the modes of its parts, its compiled
-//! ActionScript. It was compared with this module (docs/clean-room.md,
+//! the running movie and, for the modes of its parts and Survival Mode's,
+//! its compiled ActionScript. It was compared with this module (docs/clean-room.md,
 //! "The interface movies"); nothing of the movie's code is here.
 
 use std::time::Duration;
 
+use crate::item_menu::{num, obj};
 use crate::menu::{Menu, Value};
 
 const ROOT: &str = "_root.HUDMovieBaseInstance";
@@ -106,6 +112,20 @@ pub struct HudState {
     /// The movie's mode the game wants (`ShowElements`): `CartMode`,
     /// `MovementDisabled`, or none.
     pub mode: Option<&'static str>,
+    /// Survival Mode's parts, while it runs.
+    pub survival: Option<SurvivalHud>,
+}
+
+/// What the movie's Survival Mode parts show.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct SurvivalHud {
+    /// The temperature meter's state: 0 neutral, 1 by a fire, 2 warm,
+    /// 3 cold, 4 freezing, as the movie names its frames.
+    pub temperature: u8,
+    /// Percent of the health, stamina and magicka bars the needs take.
+    pub cold: f32,
+    pub hunger: f32,
+    pub exhaustion: f32,
 }
 
 impl Default for HudState {
@@ -118,6 +138,7 @@ impl Default for HudState {
             crosshair: None,
             markers: Vec::new(),
             mode: None,
+            survival: None,
         }
     }
 }
@@ -181,6 +202,9 @@ pub struct Hud {
     shown: (bool, f32),
     /// The last help message, kept to fade out with.
     hint: String,
+    /// The Survival Mode parts as last sent; None while hidden. Kept apart
+    /// from `sent`, so that the parts of a mode gone are always taken down.
+    survival: Option<SurvivalHud>,
 }
 
 impl Hud {
@@ -210,6 +234,7 @@ impl Hud {
             subtitle: None,
             shown: (true, 1.0),
             hint: String::new(),
+            survival: None,
         }
     }
 
@@ -303,7 +328,37 @@ impl Hud {
             };
             self.call("SetCrosshairTarget", &args);
         }
+        if s.survival != self.survival {
+            self.show_survival(s.survival);
+        }
         self.sent = Some(s.clone());
+    }
+
+    /// `ShowSurvivalElements(show, data, force)` of `hudmenu.swf`: the
+    /// cold's share of the health bar, the hunger's of the stamina bar,
+    /// the exhaustion's of the magicka bar (the meters' percents are of
+    /// what is left), and the temperature by the compass. Forced, as when
+    /// they first show, they are there at once; else they move.
+    fn show_survival(&mut self, now: Option<SurvivalHud>) {
+        let force = self.survival.is_none();
+        self.survival = now;
+        let data = now.map(|v| {
+            obj(vec![
+                ("aTemperatureLevel", num(v.temperature)),
+                ("aColdPenaltyPercent", Value::Number(v.cold.into())),
+                ("aHungerPenaltyPercent", Value::Number(v.hunger.into())),
+                (
+                    "aExhaustionPenaltyPercent",
+                    Value::Number(v.exhaustion.into()),
+                ),
+            ])
+        });
+        let args = [
+            data.is_some().into(),
+            data.unwrap_or(Value::Undefined),
+            force.into(),
+        ];
+        self.call("ShowSurvivalElements", &args);
     }
 
     /// The mode the HUD shows in over the base "All" (`None`: every
