@@ -333,3 +333,43 @@ fn a_race_and_sex_choose_among_their_parts_and_the_body_wears_them() {
         assert_eq!(drawn(&rt, &world).0, ["Part1025", "Part1030"], "{gone:x}");
     }
 }
+
+/// The record's nose type 3 is not one the race lists: it is offered while
+/// it is worn, and the caller hears when its place is gone. The settings are
+/// read once, not at each step.
+#[test]
+fn a_type_the_race_does_not_list_leaves_the_slider_with_it() {
+    let mut f = tes4(1, 0, &[], None);
+    let mut race = sub(b"DATA", &{
+        let mut d = [0u8; 128];
+        d[32] = 1;
+        d
+    });
+    race.extend(sub(b"NAM0", &[]));
+    race.extend(sub(b"MNAM", &[]));
+    race.extend(form(b"MPAI", 0));
+    let mut listed = [0u8; 32];
+    listed[0] = 0b10_0010;
+    race.extend(sub(b"MPAV", &listed));
+    f.extend(group(*b"RACE", 0, &record(b"RACE", 0, NORD, &race)));
+    let mut npc = sub(b"ACBS", &[0u8; 24]);
+    npc.extend(form(b"RNAM", NORD));
+    let types = [3, u32::MAX, u32::MAX, u32::MAX].map(u32::to_le_bytes);
+    npc.extend(sub(b"NAMA", &types.concat()));
+    f.extend(group(*b"NPC_", 0, &record(b"NPC_", 0, PLAYER, &npc)));
+    let world = world_of(vec![("Test.esm", f)]);
+    let mut rt = Runtime::new(world.clone(), MemorySource::default(), MemoryLog::default());
+    let nose = |rt: &mut Runtime| rt.face_choices().into_iter().find(|c| c.0 == 18);
+    let value = |rt: &Runtime| rt.player_features().face.last().map(|f| f.value);
+
+    // The places are the types 0, 1, 3 and 5.
+    assert_eq!(nose(&mut rt), Some((18, 4, 2)));
+    let reads = world.settings_reads();
+    assert!(rt.choose_face(18, 3), "3 is gone");
+    assert_eq!(value(&rt), Some(5));
+    assert_eq!(nose(&mut rt), Some((18, 3, 2)));
+    assert!(!rt.choose_face(18, 1), "the same places");
+    assert_eq!(value(&rt), Some(1));
+    assert!(!rt.choose_face(0, 20) && !rt.choose_face(18, 3));
+    assert_eq!(world.settings_reads(), reads);
+}

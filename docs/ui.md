@@ -694,7 +694,8 @@ race's and sex's own (TODO(unverified): what the original keeps).
 The face sliders shape the head ([actors.md](actors.md)): the 18 `NAM9`
 morphs, each from -1 to 1 in tenths (`ChangeDoubleMorph`), and the nose, eyes
 and mouth types of `NAMA` (`ChangePreset`): type 0, which is the plain face,
-those the race lists (`RACE` `MPAI`/`MPAV`) and the worn one. Their texts are
+those the race lists (`RACE` `MPAI`/`MPAV`) and, while it is worn, one it does
+not list. Their texts are
 the game's `sRSM*` settings. They start at the `Player` record's values for
 its own race and sex (vanilla sets none), and another race or sex starts
 plain. A slider not moved keeps the record's exact value. TODO(unverified):

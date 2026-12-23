@@ -1522,9 +1522,10 @@ impl Runtime {
         choices.into_iter().map(count).collect()
     }
 
-    /// Moves the face slider `slider` to the place `at`.
-    pub fn choose_face(&mut self, slider: u8, at: usize) {
-        lock(&self.shared).choose_face(slider, at);
+    /// Moves the face slider `slider` to the place `at`; true when it has
+    /// other places now.
+    pub fn choose_face(&mut self, slider: u8, at: usize) -> bool {
+        lock(&self.shared).choose_face(slider, at)
     }
 
     /// The body's weight, 0..=100.

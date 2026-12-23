@@ -152,7 +152,7 @@ impl<A: AudioOut> Session<A> {
                         relist = matches!(slot, TintSlot::Paint | TintSlot::Dirt);
                     }
                 }
-                RaceSexEvent::Choice(Control::Face(n), at) => rt.choose_face(n, at),
+                RaceSexEvent::Choice(Control::Face(n), at) => relist = rt.choose_face(n, at),
                 RaceSexEvent::Choice(control, at) => {
                     let feature = feature_of(control);
                     let list = (open.choices.iter()).find(|c| Some(c.feature) == feature);

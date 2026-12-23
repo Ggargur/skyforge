@@ -257,6 +257,19 @@ fn the_face_sliders_report() {
     assert_eq!(press(&mut ui, UiKey::Left), chosen(0, 9));
     press(&mut ui, UiKey::Down);
     assert_eq!(press(&mut ui, UiKey::Right), chosen(18, 1));
+    // A type left that the race does not list: a place less, the row stays.
+    let menu = ui.race_sex().expect("menu");
+    menu.set_choices(vec![face(0, 9, 21), face(18, 1, 2)]);
+    settle(&mut ui);
+    assert_eq!(press(&mut ui, UiKey::Right), []);
+    assert_eq!(press(&mut ui, UiKey::Left), chosen(18, 0));
+    // No other type to take: the selected row itself goes.
+    let menu = ui.race_sex().expect("menu");
+    menu.set_choices(vec![face(0, 9, 21)]);
+    settle(&mut ui);
+    press(&mut ui, UiKey::Up);
+    press(&mut ui, UiKey::Down);
+    assert_eq!(press(&mut ui, UiKey::Right), chosen(0, 10));
 }
 
 /// The movie's timer for a race not rested yet goes on after Done: the menu

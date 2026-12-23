@@ -299,6 +299,21 @@ impl State {
         }
     }
 
+    /// How many nose, eye and mouth types there are (read from the load
+    /// order once).
+    fn face_type_counts(&mut self) -> [u8; 3] {
+        let world = &self.world;
+        *self.face_type_counts.get_or_insert_with(|| {
+            let names = face::TYPE_COUNT_SETTINGS.map(|s| s.0);
+            let set = sky_world::settings::raw_settings(world, &names);
+            std::array::from_fn(|k| {
+                set[k]
+                    .and_then(|v| u8::try_from(i32::from_le_bytes(v)).ok())
+                    .unwrap_or(face::TYPE_COUNT_SETTINGS[k].1)
+            })
+        })
+    }
+
     /// Each face slider with two places or more: the values it walks and
     /// the worn one's place among them.
     pub(crate) fn face_choices(&mut self) -> Vec<(u8, Vec<i8>, usize)> {
@@ -309,12 +324,7 @@ impl State {
         let own = npc.race == Some(race_id) && npc.female == female;
         let morphs = npc.face_morphs.filter(|_| own);
         let types = npc.face_presets.filter(|_| own);
-        let counts = face::TYPE_COUNT_SETTINGS.map(|(name, vanilla)| {
-            let set = sky_world::settings::raw_settings(&self.world, &[name]).pop();
-            set.flatten()
-                .and_then(|v| u8::try_from(i32::from_le_bytes(v)).ok())
-                .unwrap_or(vanilla)
-        });
+        let counts = self.face_type_counts();
         let listed = race.face_types[usize::from(female)];
         (0..face::SLIDERS)
             .filter_map(|slider| {
@@ -330,16 +340,22 @@ impl State {
 
     /// Moves the face slider `slider` to the place `at` of
     /// [`State::face_choices`]. The choice stays for the race and sex it
-    /// was made for only ([`State::set_player_look`]).
-    pub(crate) fn choose_face(&mut self, slider: u8, at: usize) {
-        let value = (self.face_choices().into_iter())
-            .find(|c| c.0 == slider)
-            .and_then(|c| c.1.get(at).copied());
-        if let Some(value) = value {
-            let face = &mut self.character.features.face;
-            face.retain(|f| f.slider != slider);
-            face.push(FaceChoice { slider, value });
-        }
+    /// was made for only ([`State::set_player_look`]). True when its places
+    /// are now others: a worn type the race does not list was left.
+    pub(crate) fn choose_face(&mut self, slider: u8, at: usize) -> bool {
+        let places = |state: &mut State| {
+            let mut all = state.face_choices().into_iter();
+            all.find(|c| c.0 == slider).map(|c| c.1)
+        };
+        let before = places(self);
+        let Some(&value) = before.as_ref().and_then(|p| p.get(at)) else {
+            return false;
+        };
+        let face = &mut self.character.features.face;
+        face.retain(|f| f.slider != slider);
+        face.push(FaceChoice { slider, value });
+        // A morph's places are always the same.
+        usize::from(slider) >= face::MORPHS && places(self) != before
     }
 
     /// Takes `form` as the player's `feature`; what the race does not offer
