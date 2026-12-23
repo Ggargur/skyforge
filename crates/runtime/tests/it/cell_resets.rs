@@ -863,7 +863,7 @@ fn a_reset_gives_a_body_back_to_the_dead_who_respawn_and_to_the_living() {
     let mut dead = runtime_on(w.clone());
     lair_cleared(&mut dead);
     whole(dead);
-    let mut alive = runtime_on(w.clone());
+    let alive = runtime_on(w.clone());
     alive.cell_shown(lid(LAIR));
     alive.cell_hidden(lid(LAIR), &lair_refs());
     whole(alive);
