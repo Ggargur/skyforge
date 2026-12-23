@@ -553,6 +553,21 @@ pub fn library() -> Vec<Script> {
             .extends("Form")
             .func("", "SendStoryEvent", story_event_native())
             .func("", "SendStoryEventAndWait", story_event_native()),
+        Script::new("EffectShader")
+            .extends("Form")
+            .func("", "Play", nat("None", &[("o", "ObjectReference"), f]))
+            .func("", "Stop", nat("None", &[("o", "ObjectReference")])),
+        Script::new("VisualEffect")
+            .extends("Form")
+            .func(
+                "",
+                "Play",
+                nat(
+                    "None",
+                    &[("o", "ObjectReference"), f, ("x", "ObjectReference")],
+                ),
+            )
+            .func("", "Stop", nat("None", &[("o", "ObjectReference")])),
         Script::new("ImageSpaceModifier")
             .extends("Form")
             .func("", "Apply", nat("None", &[f]))
