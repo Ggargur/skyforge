@@ -241,6 +241,11 @@ pub trait Links {
         let _ = reference;
         true
     }
+    /// Whether the actor has `keyword`. By default it has none.
+    fn has_keyword(&mut self, keyword: GlobalFormId) -> bool {
+        let _ = keyword;
+        false
+    }
 }
 
 /// No links (tests, procedures that need none).
@@ -596,7 +601,8 @@ impl Procedure {
         hold: Option<f32>,
         want: impl Fn(&Furniture, &Marker) -> bool,
     ) -> Option<Order> {
-        let free = i.furniture.free(i.actor, centre, radius, i.at, only, want);
+        let mut free = i.furniture.free(i.actor, centre, radius, i.at, only, want);
+        free.retain(|&(_, s)| i.furniture.suits(s, |k| i.links.has_keyword(k)));
         let seat = if hold.is_some() {
             // A sandboxing actor: any but the one it just left.
             let others: Vec<Seat> = free

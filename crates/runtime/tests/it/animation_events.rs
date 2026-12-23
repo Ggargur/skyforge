@@ -265,3 +265,62 @@ fn a_load_ends_a_play_animation_and_wait_with_false() {
         Some(Value::Bool(true))
     ));
 }
+
+/// The executioner's block: the script makes others dependents of the
+/// victim and plays the idle on the victim alone.
+#[test]
+fn an_idle_played_on_an_actor_reaches_its_dependents_and_their_parts_are_kept() {
+    let (mut rt, log) = booted();
+    let (me, other) = (gid(BOSS), gid(BARE_LEVER));
+    for who in [me, other] {
+        rt.set_animation_graph(who, graph(&["IdleWaveStart"]));
+    }
+    let lever = Value::Object(obj(BARE_LEVER, "ObjectReference"));
+    let added = |rt: &mut Runtime, name: &str| {
+        call(rt, obj(BOSS, "Actor"), name, vec![lever.clone()])
+    };
+    let wave = |rt: &mut Runtime| {
+        let idle = Value::Object(ObjRef::new(
+            form_handle(GlobalFormId::new(1, IDLE & 0xFF_FFFF)),
+            "Idle",
+        ));
+        call(rt, obj(BOSS, "Actor"), "PlayIdle", vec![idle]);
+        rt.take_animation_requests()
+            .into_iter()
+            .filter_map(|r| match r {
+                AnimationRequest::Event { reference, .. } => Some(reference),
+                _ => None,
+            })
+            .collect::<Vec<_>>()
+    };
+    let name = "AddDependentAnimatedObjectReference";
+    assert!(matches!(added(&mut rt, name), Value::Bool(true)));
+    assert_eq!(wave(&mut rt), [other, me]);
+    for who in [me, other] {
+        assert_eq!(rt.held_idle(who).as_deref(), Some("IdleWaveStart"));
+    }
+
+    // Saved and loaded, the parts stay and the dependents do not.
+    let snap = rt.snapshot();
+    rt.restore(&snap);
+    assert_eq!(rt.held_idle(other).as_deref(), Some("IdleWaveStart"));
+    for who in [me, other] {
+        rt.set_animation_graph(who, graph(&["IdleWaveStart"]));
+    }
+    assert_eq!(wave(&mut rt), [me]);
+
+    // Left its furniture, or the one that leads died: over.
+    rt.drop_held_idle(me);
+    assert_eq!(rt.held_idle(me), None);
+    assert!(matches!(added(&mut rt, name), Value::Bool(true)));
+    wave(&mut rt);
+    assert!(rt.kill_outright(me, None));
+    for who in [me, other] {
+        assert_eq!(rt.held_idle(who), None);
+    }
+    assert!(rt.snapshot().held_idles.is_empty());
+
+    let name = "RemoveDependentAnimatedObjectReference";
+    assert!(matches!(added(&mut rt, name), Value::Bool(false)));
+    assert_eq!(summarize_log(&log.entries()).errors, 0, "{}", log.text());
+}

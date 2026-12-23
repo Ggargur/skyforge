@@ -105,6 +105,11 @@ player returns) one frame after the graph raised them. A load ends every
 player have a graph, so `PlayAnimation` and `PlayAnimationAndWait` on an
 activator (a lever, a door, a trap) return false.
 
+`ObjectReference.AddDependentAnimatedObjectReference` makes another actor
+play what `PlayIdle` then plays on this one, until
+`RemoveDependentAnimatedObjectReference`. The behaviour is inferred from the
+executioner's block and unverified (`runtime/src/scene_idles.rs`).
+
 Items: `AddItem`, `RemoveItem`, `RemoveAllItems`, `GetItemCount`,
 `DropObject`, `PlaceAtMe`, `EquipItem`, `UnequipItem`, `IsEquipped`,
 `GetEquippedWeapon`, `GetEquippedArmorInSlot` and `GetEquippedShield`, with

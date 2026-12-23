@@ -1106,6 +1106,9 @@ impl Runtime {
         };
         if flipped {
             st.note_enable_flip(id);
+            if disabled {
+                st.scene_idles.forget(id);
+            }
         }
         flipped
     }

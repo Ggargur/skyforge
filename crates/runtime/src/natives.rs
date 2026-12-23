@@ -170,6 +170,9 @@ fn set_enabled(st: &mut State, c: &NativeCall<'_>, enable: bool) -> Result<Value
     };
     if flipped {
         st.note_enable_flip(id);
+        if !enable {
+            st.scene_idles.forget(id);
+        }
     }
     Ok(Value::None)
 }
@@ -657,6 +660,8 @@ pub const IMPLEMENTED: &[(&str, &str)] = &[
     ("ObjectReference", "GetParentCell"),
     ("Topic", "Add"),
     ("Scene", "Start"),
+    ("ObjectReference", "AddDependentAnimatedObjectReference"),
+    ("ObjectReference", "RemoveDependentAnimatedObjectReference"),
     ("Scene", "ForceStart"),
     ("Scene", "Stop"),
     ("Scene", "IsPlaying"),
@@ -1006,6 +1011,10 @@ fn function(class: &str, name: &str) -> Option<Native> {
         ("ObjectReference", "SetAngle") => set_angle,
         ("ObjectReference", "MoveTo") => move_to,
         ("ObjectReference", "TetherToHorse") => crate::tether::tether_to_horse,
+        ("ObjectReference", "AddDependentAnimatedObjectReference")
+        | ("ObjectReference", "RemoveDependentAnimatedObjectReference") => {
+            crate::scene_idles::function(class, name)?
+        }
         ("Actor", "SetVehicle") => crate::vehicle::set_vehicle,
         ("ObjectReference", "SetMotionType") => crate::tether::set_motion_type,
         ("ObjectReference", "GetBaseObject") => get_base_object,

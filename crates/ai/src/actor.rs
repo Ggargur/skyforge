@@ -151,6 +151,12 @@ pub trait AiHost {
     fn cell_here(&mut self, actor: GlobalFormId, cell: GlobalFormId) -> bool {
         self.way_into(actor, cell).is_none()
     }
+    /// Whether the actor (or its base or race) has `keyword`, for the
+    /// furniture markers that ask one. By default it has none.
+    fn has_keyword(&mut self, actor: GlobalFormId, keyword: GlobalFormId) -> bool {
+        let _ = (actor, keyword);
+        false
+    }
     /// Whether procedure-tree branch conditions pass, run on `actor`
     /// (see [`Package::resolve`]). By default they do.
     fn branch_conditions_pass(
@@ -179,6 +185,9 @@ impl Links for HostLinks<'_> {
     }
     fn here(&mut self, reference: GlobalFormId) -> bool {
         is_here(self.host, self.actor, reference)
+    }
+    fn has_keyword(&mut self, keyword: GlobalFormId) -> bool {
+        self.host.has_keyword(self.actor, keyword)
     }
 }
 

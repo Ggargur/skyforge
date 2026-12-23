@@ -168,6 +168,11 @@ dropped and reported.
   is beheaded is a flag of its reference (`RUNT`), so it is drawn headless
   in any cell, with or without the ragdoll.
 
+- Idles played together (section `PIDL`): each actor's part, played again
+  once it is back on its marker, at most 64. The graphs start over on a load
+  and the script that asked for the idle is past it, so without this a save
+  made while the axe is up would leave the victim kneeling for good.
+
 A save without these sections (one written before them) loads as before.
 
 ## The file format

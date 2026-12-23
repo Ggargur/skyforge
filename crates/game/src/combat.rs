@@ -1515,7 +1515,7 @@ pub struct Combat {
     player_held: Option<(Vec3, f32)>,
     /// Paired events for the player's graph, for the host.
     player_paired: Vec<String>,
-    /// Those killed by a decapitating killmove, for the host.
+    /// Those killed by a decapitating killmove or clip, for the host.
     decapitated: Vec<GlobalFormId>,
     /// NPCs whose hands the runtime is yet to be told of
     /// ([`Runtime::set_held`]: `GetEquippedItemType` reads them).
@@ -1639,6 +1639,13 @@ impl Combat {
     /// Where spells went off since the last take.
     pub fn take_impacts(&mut self) -> Vec<SpellImpact> {
         std::mem::take(&mut self.impacts)
+    }
+
+    /// The host is to take `actor`'s head off (a clip said so).
+    pub fn behead(&mut self, actor: GlobalFormId) {
+        if self.decapitated.len() < MAX_BLOWS && !self.decapitated.contains(&actor) {
+            self.decapitated.push(actor);
+        }
     }
 
     /// Those a killmove beheaded since the last take.

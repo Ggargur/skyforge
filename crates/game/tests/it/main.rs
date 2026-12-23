@@ -28,6 +28,7 @@ mod death_real;
 mod door_swing_real;
 mod doors;
 mod doors_real;
+mod execution_real;
 mod drawn_levels;
 mod exteriors;
 mod face_tint_real;

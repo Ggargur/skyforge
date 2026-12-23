@@ -278,6 +278,8 @@ pub struct RuntimeSnapshot {
     /// The player's teammates, sorted.
     pub teammates: Vec<GlobalFormId>,
     pub teleports: Vec<Teleport>,
+    /// Parts in idles played together ([`crate::scene_idles`]).
+    pub held_idles: Vec<crate::scene_idles::HeldIdle>,
     /// Carts tied to horses ([`crate::tether`]).
     pub tethers: Vec<(GlobalFormId, crate::tether::Tether)>,
     pub timers: Vec<TimerSnapshot>,
@@ -533,6 +535,7 @@ impl Runtime {
             // Left out ([`crate::created`]).
             temporary,
             tethers,
+            scene_idles,
             // Pending OnLoad/OnUnload checks run within the frame that
             // flipped them; 3D is rebuilt when the host reloads the cells.
             three_d: _,
@@ -578,6 +581,7 @@ impl Runtime {
         let speech = speech.snapshot();
         let story = story.snapshot();
         let teammates = teammates.iter().copied().collect();
+        let held_idles = scene_idles.snapshot();
         let tethers = tethers.iter().map(|(c, t)| (*c, *t)).collect();
         let triggers = triggers.snapshot();
         let crate::weather::WeatherData {
@@ -872,6 +876,7 @@ impl Runtime {
             teammates,
             teleports,
             tethers,
+            held_idles,
             timers,
             triggers,
             user_logs,
@@ -1170,6 +1175,7 @@ impl Runtime {
         st.books.restore(&snap.books);
         st.favorites.restore(&snap.favorites);
         st.controls = snap.controls.clone();
+        st.scene_idles = crate::scene_idles::SceneIdles::restore(&snap.held_idles);
         st.tethers = snap.tethers.iter().copied().collect();
         st.riders = snap.riders.iter().copied().collect();
         st.markers.restore(&snap.markers);

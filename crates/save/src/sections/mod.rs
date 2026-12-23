@@ -63,6 +63,7 @@ mod ragdolls;
 mod resets;
 mod rides;
 mod runtime;
+mod scene_idles;
 mod scenes;
 mod shouts;
 mod sounds;
@@ -134,6 +135,7 @@ pub(crate) const OPTIONAL: &[SavedSection] = &[
     section!(b"MARK", 1, markers),
     section!(b"OWNR", 1, owners),
     section!(b"PHYS", 1, bodies),
+    section!(b"PIDL", 1, scene_idles),
     section!(b"PMRK", 1, player_marker),
     section!(b"PROG", 1, progression),
     section!(b"RGDL", 1, ragdolls),

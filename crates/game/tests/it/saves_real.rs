@@ -413,6 +413,7 @@ fn runtime_diff(a: &RuntimeSnapshot, b: &RuntimeSnapshot) -> Vec<String> {
         teammates,
         teleports,
         tethers,
+        held_idles,
         timers,
         triggers,
         user_logs,
@@ -522,6 +523,7 @@ fn runtime_diff(a: &RuntimeSnapshot, b: &RuntimeSnapshot) -> Vec<String> {
     list("teammates", teammates, &b.teammates, &mut o);
     list("teleports", teleports, &b.teleports, &mut o);
     one("tethers", tethers, &b.tethers, &mut o);
+    list("held_idles", held_idles, &b.held_idles, &mut o);
     list("timers", timers, &b.timers, &mut o);
     one("triggers", triggers, &b.triggers, &mut o);
     list("user_logs", user_logs, &b.user_logs, &mut o);

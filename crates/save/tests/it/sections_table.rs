@@ -197,6 +197,12 @@ fn full_save() -> SaveGame {
             }),
         },
     )];
+    // `PIDL`
+    rt.held_idles = vec![sky_runtime::scene_idles::HeldIdle {
+        actor: f(45),
+        leader: f(46),
+        event: "IdleExecutionerChop".into(),
+    }];
     // `CHAR`
     rt.character = sky_runtime::character::Character {
         look: Some(sky_runtime::character::Look {
@@ -570,6 +576,7 @@ const PINS: &[([u8; 4], u64, usize, u64)] = &[
     (*b"MARK", 1, 12, 0x61ed6889d003a949),
     (*b"OWNR", 1, 17, 0x7c478e397b8ea53e),
     (*b"PHYS", 1, 59, 0xf2e0198dab40d162),
+    (*b"PIDL", 1, 9, 0x4176c23bf5821977),
     (*b"PLYR", 1, 25, 0x2b14bdcbdb9ea268),
     (*b"PMRK", 1, 17, 0xd7c83dd466fb8595),
     (*b"PROG", 1, 24, 0xe7bb9d167b164bc6),

@@ -404,6 +404,8 @@ pub(crate) struct State {
     pub(crate) controls: crate::player_controls::ControlsState,
     /// The image space modifiers decoded (`image_space.rs`).
     pub(crate) imads: crate::image_space::Loaded,
+    /// Idles played together ([`crate::scene_idles`]).
+    pub(crate) scene_idles: crate::scene_idles::SceneIdles,
     /// Carts tied to horses, by cart (`tether.rs`).
     pub(crate) tethers: std::collections::BTreeMap<GlobalFormId, crate::tether::Tether>,
     /// Actors tied to vehicles, by rider (`vehicle.rs`).
@@ -515,6 +517,7 @@ impl State {
             books: Default::default(),
             controls: Default::default(),
             imads: Default::default(),
+            scene_idles: Default::default(),
             tethers: Default::default(),
             riders: Default::default(),
             favorites: Default::default(),
