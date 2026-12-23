@@ -368,11 +368,22 @@ impl Spells {
     }
 
     /// `actor` stops casting (paralysed, staggered, its foe gone). Its
-    /// graph is told a shout is over: left in the inhale it would hear no
-    /// attack.
+    /// graph is told: left in a shout's inhale it would hear no attack.
     pub(super) fn cancel(&mut self, actor: GlobalFormId) {
-        if self.npc.remove(&actor).is_some_and(|c| c.shout.is_some()) {
+        if let Some(c) = self.npc.remove(&actor) {
+            self.tell_end(actor, &c);
+        }
+    }
+
+    /// Owes `actor`'s graph the end of the cast `c`.
+    fn tell_end(&mut self, actor: GlobalFormId, c: &NpcCast) {
+        if c.shout.is_some() {
             self.owe(actor, "shoutStop");
+        } else {
+            self.owe(actor, RELEASE_EVENT[HAND_RIGHT]);
+        }
+        if c.dual {
+            self.owe(actor, RELEASE_EVENT[HAND_LEFT]);
         }
     }
 
@@ -1071,15 +1082,7 @@ impl Combat {
     /// `id` is done with the cast `c`: its graph is told, and it is
     /// ready again.
     fn end_cast(&mut self, id: GlobalFormId, c: NpcCast) {
-        let release = if c.shout.is_some() {
-            "shoutStop"
-        } else {
-            RELEASE_EVENT[HAND_RIGHT]
-        };
-        self.spells.owe(id, release);
-        if c.dual {
-            self.spells.owe(id, RELEASE_EVENT[HAND_LEFT]);
-        }
+        self.spells.tell_end(id, &c);
         let pause = self.rng.range(ATTACK_PAUSE.0, ATTACK_PAUSE.1);
         if let Some(f) = self.fighters.get_mut(&id)
             && matches!(f.phase, Phase::Casting)

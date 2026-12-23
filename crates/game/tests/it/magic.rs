@@ -2003,3 +2003,16 @@ fn a_foe_gone_within_the_draw_time_leaves_no_draw_behind() {
         phase(&a)
     );
 }
+
+#[test]
+fn a_cast_broken_off_by_the_foes_going_ends_in_the_graph() {
+    let mut a = npc_mage(false, 400.0);
+    a.run(20.0, |a, _| {
+        a.driver.combat.npc_casts().any(|c| c.0 == a.npc)
+    });
+    assert!(a.driver.combat.npc_casts().any(|c| c.0 == a.npc), "casting");
+    a.driver.told = Some(Vec::new());
+    a.rt.set_combat_target(a.npc, None);
+    a.run(0.2, |_, _| false);
+    assert!(a.told("MRh_SpellRelease_Event"), "{:?}", a.driver.told);
+}
