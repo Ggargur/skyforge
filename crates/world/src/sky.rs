@@ -29,6 +29,7 @@
 
 use sky_records::weather::{ClimateTiming, Rgba, TimeOfDay, TodColors, WeatherColor};
 
+use crate::image_space::Grading;
 use crate::weather::Weather;
 
 /// Hours in a game day.
@@ -244,6 +245,9 @@ pub struct SkyState {
     pub water_multiplier: Rgb,
     pub fog: Option<FogState>,
     pub clouds: Vec<CloudState>,
+    /// The weather's image spaces for the time of day (`IMSP`), blended
+    /// with the weights of the colours.
+    pub grading: Grading,
 }
 
 impl SkyState {
@@ -324,6 +328,12 @@ pub fn sky_state(weather: &Weather, timing: &Timing, hour: f32) -> SkyState {
             .map_or([1.0; 3], |c| w.mix_colors(c)),
         fog,
         clouds,
+        grading: Grading::mix(&[
+            (weather.image_spaces[0], w.sunrise),
+            (weather.image_spaces[1], w.day),
+            (weather.image_spaces[2], w.sunset),
+            (weather.image_spaces[3], w.night),
+        ]),
     }
 }
 
@@ -414,6 +424,7 @@ pub fn blend_sky(from: &SkyState, to: &SkyState, t: f32) -> SkyState {
     SkyState {
         weights: to.weights,
         sun: to.sun,
+        grading: Grading::mix(&[(from.grading, 1.0 - t), (to.grading, t)]),
         sky_upper: rgb(from.sky_upper, to.sky_upper),
         sky_lower: rgb(from.sky_lower, to.sky_lower),
         horizon: rgb(from.horizon, to.horizon),
@@ -497,7 +508,26 @@ mod tests {
             water_multiplier: [v; 3],
             fog,
             clouds,
+            grading: Grading::default(),
         }
+    }
+
+    /// `IMSP` follows the colours' weights over the hours and a weather
+    /// change.
+    #[test]
+    fn the_image_spaces_blend_with_the_hours_and_the_weathers() {
+        let mut w = weather();
+        for (i, g) in w.image_spaces.iter_mut().enumerate() {
+            g.saturation = i as f32 + 1.0;
+        }
+        let t = Timing::default();
+        let at = |hour| sky_state(&w, &t, hour).grading.saturation;
+        assert_eq!((at(12.0), at(0.0)), (2.0, 4.0));
+        assert_eq!(at(t.sunrise_begin), 4.0);
+        assert_eq!(at((t.sunrise_begin + t.sunrise_end) / 2.0), 1.0);
+        let day = sky_state(&w, &t, 12.0);
+        let night = sky_state(&w, &t, 0.0);
+        assert_eq!(blend_sky(&day, &night, 0.25).grading.saturation, 2.5);
     }
 
     #[test]

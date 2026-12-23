@@ -32,7 +32,9 @@ fn fs_grade(in: GradeOut) -> @location(0) vec4<f32> {
     var c = src.rgb;
     let grey = dot(c, vec3<f32>(0.2126, 0.7152, 0.0722));
     c = mix(vec3<f32>(grey), c, grade.grade.x);
-    c = mix(c, grade.tint.rgb, grade.grade.w);
+    // The tint: a share of the pixel becomes its luminance in the tint's
+    // colour.
+    c = mix(c, grey * grade.tint.rgb, grade.grade.w);
     c = ((c - vec3<f32>(0.5)) * grade.grade.z + vec3<f32>(0.5)) * grade.grade.y;
     c = mix(max(c, vec3<f32>(0.0)), grade.fade.rgb, grade.fade.a);
     return vec4<f32>(c, src.a);

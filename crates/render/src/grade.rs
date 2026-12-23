@@ -1,16 +1,23 @@
 //! Colour grading of the finished frame: the cinematic and tint fields of
 //! an image space (`IMGS`), applied when the eye is under water (the
-//! water type's `INAM`), and of the running image space modifiers.
+//! water type's `INAM`), in a place with one (cell or weather) and of the
+//! running image space modifiers.
 //!
 //! Fields and layout: see `sky_records::imagespace` (xEdit's TES5
-//! definition). How the original combines them is not public; the
-//! maths here is the usual reading of the names and is UNVERIFIED
-//! (TODO(unverified)):
+//! definition). How the original combines them is not public:
+//!
+//! * Tint: the CK wiki's "ImageSpace" page (a search excerpt) says that at
+//!   full amount the whole picture is shades of the tint's colour, so the
+//!   tint is mixed in as the pixel's luminance times that colour.
+//!
+//! The rest of the maths is the usual reading of the names and is
+//! TODO(unverified). That goes for the 0.5 contrast scales around too: no
+//! public source says what the original scales around.
 //!
 //! ```text
 //! grey   = dot(colour, (0.2126, 0.7152, 0.0722))
 //! colour = mix(grey, colour, saturation)        (0 grey, 1 unchanged)
-//! colour = mix(colour, tint colour, tint amount)
+//! colour = mix(colour, grey * tint colour, tint amount)
 //! colour = (colour - 0.5) * contrast + 0.5
 //! colour = colour * brightness
 //! ```
@@ -125,7 +132,7 @@ impl ColorGrade {
     pub fn apply(&self, c: Vec3) -> Vec3 {
         let grey = c.dot(Vec3::new(0.2126, 0.7152, 0.0722));
         let c = Vec3::splat(grey).lerp(c, self.saturation);
-        let c = c.lerp(self.tint, self.tint_amount.clamp(0.0, 1.0));
+        let c = c.lerp(self.tint * grey, self.tint_amount.clamp(0.0, 1.0));
         let c = ((c - Vec3::splat(0.5)) * self.contrast + Vec3::splat(0.5)) * self.brightness;
         c.max(Vec3::ZERO)
             .lerp(self.fade, self.fade_amount.clamp(0.0, 1.0))
@@ -187,21 +194,23 @@ mod tests {
         assert!(!g.is_identity());
     }
 
+    /// The CK wiki: at full amount the picture is shades of the colour.
     #[test]
-    fn the_tint_mixes_toward_its_colour_by_its_amount() {
+    fn the_tint_mixes_toward_its_colour_at_the_pixels_luminance() {
         let teal = Vec3::new(0.48, 0.53, 0.52);
         let g = ColorGrade {
             tint: teal,
             tint_amount: 0.1,
             ..ColorGrade::default()
         };
-        let out = g.apply(Vec3::ZERO);
-        assert!(close(out, teal * 0.1));
+        assert!(close(g.apply(Vec3::ZERO), Vec3::ZERO));
+        let out = g.apply(Vec3::splat(0.4));
+        assert!(close(out, Vec3::splat(0.36) + teal * 0.04));
         let full = ColorGrade {
             tint_amount: 1.0,
             ..g
         };
-        assert!(close(full.apply(Vec3::splat(0.3)), teal));
+        assert!(close(full.apply(Vec3::splat(0.3)), teal * 0.3));
         // No amount, no tint.
         let none = ColorGrade {
             tint_amount: 0.0,

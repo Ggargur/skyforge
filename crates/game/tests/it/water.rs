@@ -733,6 +733,22 @@ fn renders_riverwood_river_from_under_water() {
     assert!(mean_color(grazing).iter().sum::<f32>() <= u.iter().sum::<f32>() + 30.0);
 }
 
+/// An interior's `XCIM` grades the frame: the scene's lighting and the one
+/// a load door brings in carry it.
+#[test]
+#[ignore = "needs the game data (SKYRIM_DATA)"]
+fn an_interiors_lighting_carries_its_image_space() {
+    let data = std::path::PathBuf::from(std::env::var("SKYRIM_DATA").expect("SKYRIM_DATA"));
+    let setup =
+        sky_game::setup::load_cell(&data, None, None, "WhiterunBanneredMare").expect("load");
+    // `WhiteRunIntIS`.
+    for lighting in [&setup.lighting, &setup.interior.lighting] {
+        let g = lighting.image_space.expect("graded");
+        // The record's contrast, 1.22, is not drawn (#421).
+        assert_eq!((g.saturation, g.contrast), (0.95, 1.0));
+    }
+}
+
 /// #204: the water types of the load order carry the under-water fog
 /// (`DNAM` 140..148) and the water's image space (`INAM`, Update.esm's
 /// `UnderwaterImageSpace`: saturation 0.8, a 10% teal tint). No vanilla or

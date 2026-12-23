@@ -81,7 +81,7 @@ pub use exterior::{
     PARENT_USE_SKY_CELL, PARENT_USE_WATER, Quadrant, TextureLayer, Worldspace, grid_of,
     normalize_texture_path,
 };
-pub use image_space::ImageSpace;
+pub use image_space::{Grading, ImageSpace};
 pub use index::{AssetProbe, ChildKind, RecordInfo, World, WorldStats};
 pub use markers::{MAX_MARKERS, MAX_RADIUS, MapMarker, MapMarkers};
 pub use scene::{
