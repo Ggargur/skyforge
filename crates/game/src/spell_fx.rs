@@ -626,6 +626,11 @@ impl SpellFx {
             } else {
                 actor_key(e.target)
             };
+            // Only on what is shown: not on an actor away in another
+            // space, nor on a disabled thing.
+            if e.target != me && thing.is_none() && !scene.has_actor(&key) {
+                continue;
+            }
             if let Some(shader) = shader {
                 if let Some((model, m)) = &thing {
                     if let Some(def) = f.art.membrane(f.world, shader)
@@ -650,7 +655,7 @@ impl SpellFx {
                     .combat
                     .player
                     .eye
-                    .filter(|_| e.target == me && flags & rfct_flags::ATTACH_TO_CAMERA != 0);
+                    .filter(|_| flags & rfct_flags::ATTACH_TO_CAMERA != 0);
                 let at = if let Some(eye) = eye {
                     // At the camera; it turns with the view when asked.
                     let aim = f.combat.player.aim.filter(|_| flags & rfct_flags::INHERIT_ROTATION != 0);

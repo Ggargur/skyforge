@@ -358,6 +358,8 @@ fn what_scripts_play_is_drawn_on_actors_and_things_and_stops() {
         effect(actor, absorb),
         effect(thing, ghost),
         effect(thing, absorb),
+        // Neither drawn nor shown: nothing is drawn for it.
+        effect(GlobalFormId(0x0001_A698), ghost),
     ];
     rt.restore(&snapshot);
 
@@ -368,6 +370,15 @@ fn what_scripts_play_is_drawn_on_actors_and_things_and_stops() {
 
     let mut combat = sky_game::combat::Combat::new(Default::default());
     let mut scene = RecordingScene::default();
+    // The actor is drawn.
+    scene.instances.push(sky_render::Instance {
+        actor: Some(Default::default()),
+        model: sky_game::adapt::actor_key(actor),
+        transform: Mat4::IDENTITY,
+        emittance: None,
+        alternate: None,
+        water: None,
+    });
     let mut fx = SpellFx::default();
     let draw = |rt: &Runtime, combat: &mut sky_game::combat::Combat,
                 art: &mut SpellArt,

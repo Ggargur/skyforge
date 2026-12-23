@@ -98,8 +98,9 @@ comments say. They are drawn as a spell's hit shader and hit art are
 particles and addon models; on a thing the membrane over its model (no
 particles or addons yet) and the art where it stands. A visual effect's art
 turns to the object named when its flags ask (TODO(unverified): that the
-art's front is +Y), and one attached to the camera, played on the player,
-follows the eye. A cell reset ends them. TODO(unverified): that death,
+art's front is +Y), and one attached to the camera follows the
+eye. Nothing is drawn on an actor or thing that is not shown.
+A cell reset ends them. TODO(unverified): that death,
 disabling and leaving the cell do not, and that playing one again starts it
 over.
 
