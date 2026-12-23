@@ -32,8 +32,31 @@ fn package(flags: u8, quest: u32) -> Vec<u8> {
     [sub(b"EDID", &zstr("Ride")), sub(b"VMAD", &d), quest].concat()
 }
 
+/// A trigger box of an activator whose interaction keyword is
+/// `PlayerKeyword` (`Skyrim.esm`, `0x99306`), around the origin.
+const PLAYER_BOX: u32 = 0xA03;
+
+fn player_box() -> (Vec<u8>, Vec<u8>) {
+    let acti = 0x803u32;
+    let knam = sub(b"KNAM", &0x9_9306u32.to_le_bytes());
+    let base = record(b"ACTI", 0, acti, &[sub(b"EDID", &zstr("Fire")), knam].concat());
+    let mut xprm: Vec<u8> = [100.0f32; 3].iter().flat_map(|v| v.to_le_bytes()).collect();
+    xprm.extend([0u8; 16]);
+    xprm.extend(1u32.to_le_bytes());
+    let at = [0.0f32; 6].map(f32::to_le_bytes).concat();
+    let body = [
+        sub(b"VMAD", &vmad(&[("Volume", vec![])])),
+        sub(b"NAME", &acti.to_le_bytes()),
+        sub(b"XPRM", &xprm),
+        sub(b"DATA", &at),
+    ];
+    (base, record(b"REFR", 0x400, PLAYER_BOX, &body.concat()))
+}
+
 fn world(flags: u8) -> Arc<World<'static>> {
     let mut f = tes4(1, 0, &[], None);
+    let (acti, player_box) = player_box();
+    f.extend(group(*b"ACTI", 0, &acti));
     let base = sub(b"EDID", &zstr("Thing"));
     f.extend(group(*b"STAT", 0, &record(b"STAT", 0, BASE, &base)));
     let quest = [sub(b"EDID", &zstr("RideQuest")), sub(b"DNAM", &dnam(0))].concat();
@@ -49,6 +72,7 @@ fn world(flags: u8) -> Arc<World<'static>> {
             placed(b"REFR", id, 0x400, BASE, [0.0; 3], None, vm)
         })
         .concat();
+    let refs = [refs, player_box].concat();
     let label = 0x900u32.to_le_bytes();
     let mut contents = record(b"CELL", 0, 0x900, &sub(b"EDID", &zstr("Cell")));
     contents.extend(group(label, 6, &group(label, 8, &refs)));
@@ -180,4 +204,18 @@ fn an_actor_in_a_trigger_is_counted_and_a_save_keeps_it_inside() {
     // One never told it entered has nothing to leave.
     assert_eq!(loaded.send_trigger(trigger, false, horse), 0);
     assert!(traces(&mut loaded).is_empty());
+}
+
+/// `Survival_HeatSourceTriggerScript.psc`: "Player filtered by Interaction
+/// Keyword on Activator". Its script takes whoever enters for the player.
+#[test]
+fn a_box_of_an_activator_with_the_player_keyword_takes_only_the_player() {
+    let mut rt = runtime(7);
+    let (trigger, horse, player) = (gid(PLAYER_BOX), gid(HORSE), rt.player());
+    rt.reference_loaded(trigger);
+    assert_eq!(rt.send_trigger(trigger, true, Some(horse)), 0);
+    assert!(rt.send_trigger(trigger, true, Some(player)) > 0);
+    // Any other trigger takes anyone.
+    rt.reference_loaded(gid(TRIGGER));
+    assert!(rt.send_trigger(gid(TRIGGER), true, Some(horse)) > 0);
 }

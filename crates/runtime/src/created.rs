@@ -23,7 +23,7 @@ use crate::handle::form_handle;
 use crate::natives::lock;
 use crate::runtime::Runtime;
 use crate::snapshot::RuntimeSnapshot;
-use crate::state::State;
+use crate::state::{RefState, State};
 
 /// Explosion references kept: the oldest goes when one more is made.
 /// The port's bound: a trap or a spell may make one at every turn.
@@ -115,7 +115,8 @@ impl Runtime {
 }
 
 /// Something lying in the world that no cell's records list where it is:
-/// an item dropped, or anything but an actor made at play ([`Runtime::loose_item`]).
+/// an item dropped, anything but an actor made at play, or a trigger box a
+/// script moved ([`Runtime::loose_item`]).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct LooseItem {
     pub id: GlobalFormId,
@@ -136,10 +137,10 @@ impl Runtime {
     /// touched so far: for a cell change or a load, not a frame.
     pub fn loose_items(&self) -> Vec<LooseItem> {
         let mut st = lock(&self.shared);
-        let made = st
-            .refs
-            .keys()
-            .filter(|id| id.plugin_index() == CREATED_PLUGIN);
+        let made = st.refs.iter().filter_map(|(id, r)| {
+            let moved = st.displaced(*id, r.as_deref()?);
+            (id.plugin_index() == CREATED_PLUGIN || moved).then_some(id)
+        });
         let mut ids: Vec<GlobalFormId> =
             made.chain(st.inventories.stacks.keys()).copied().collect();
         ids.sort_unstable();
@@ -149,12 +150,31 @@ impl Runtime {
 }
 
 impl State {
+    /// Whether `r`, a placed object, stands elsewhere than its record says.
+    fn displaced(&self, id: GlobalFormId, r: &RefState) -> bool {
+        r.signature == *b"REFR"
+            && self
+                .ref_baseline
+                .get(&id)
+                .is_some_and(|was| was.position != r.position)
+    }
+
     fn loose_item(&mut self, id: GlobalFormId) -> Option<LooseItem> {
         let made = id.plugin_index() == CREATED_PLUGIN;
         let stacked = self.inventories.stacks.contains_key(&id);
         // Asked of every reference of a loading cell: the records' own
         // are not read for it.
-        if !(made || stacked) || self.is_held(id) || self.temporary.contains(&id) {
+        // A trigger box a script moved (`MoveTo`, as Survival Mode's to a
+        // fire) is in the world where it stands now: nothing else shows it
+        // in a cell its records do not list it in.
+        let trigger = !(made || stacked)
+            && match self.refs.get(&id).and_then(Option::as_deref) {
+                Some(r) => {
+                    self.displaced(id, r) && self.world.primitive_of(id).is_some()
+                }
+                None => false,
+            };
+        if !(made || stacked || trigger) || self.is_held(id) || self.temporary.contains(&id) {
             return None;
         }
         let r = self.reference(id)?;

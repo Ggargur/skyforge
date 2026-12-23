@@ -16,11 +16,17 @@ use sky_loadorder::GlobalFormId;
 use crate::common::Headless;
 
 fn start() -> Option<Headless> {
+    start_with(None)
+}
+
+/// In the Bannered Mare, with the plugins of `plugins`.
+fn start_with(plugins: Option<&std::path::Path>) -> Option<Headless> {
     let Ok(data) = std::env::var("SKYRIM_DATA") else {
         eprintln!("SKYRIM_DATA not set; skipping");
         return None;
     };
-    let cell = sky_game::setup::load_cell(&PathBuf::from(data), None, None, "WhiterunBanneredMare")
+    let data = PathBuf::from(data);
+    let cell = sky_game::setup::load_cell(&data, plugins, None, "WhiterunBanneredMare")
         .expect("the Mare");
     let dir = tempfile::tempdir().expect("temp dir");
     let mut config = SessionConfig::<FakeAudio>::default();
@@ -156,4 +162,57 @@ fn what_a_script_places_is_seen_used_and_stays() {
     assert_eq!(rt.inventory(chest).items.len(), holds);
     assert_eq!(rt.base_of(blast), None, "a blast is not saved");
     assert!(!r.scene.keyed.contains(&gone.0), "made after the save");
+}
+
+/// Survival Mode's heat trigger, a sphere its alias script moves from a
+/// holding cell to a fire: it is sensed where it stands, also after the
+/// player leaves the cell and comes back.
+#[test]
+#[ignore = "needs SKYRIM_DATA"]
+fn a_trigger_box_a_script_moved_is_sensed_where_it_stands() {
+    const ESL: &str = "ccqdrsse001-survivalmode.esl";
+    let has = std::env::var_os("SKYRIM_DATA").is_some_and(|d| PathBuf::from(d).join(ESL).exists());
+    if !has {
+        eprintln!("{ESL} absent; skipping");
+        return;
+    }
+    let list = tempfile::NamedTempFile::new().expect("temp file");
+    std::fs::write(list.path(), format!("*{ESL}\n")).expect("plugins");
+    let Some(mut r) = start_with(Some(list.path())) else {
+        return;
+    };
+    steps(&mut r, 60);
+    let rt = r.session.runtime_mut().expect("runtime");
+    // `Survival_HeatSourceTriggerRef1`.
+    let world = rt.world();
+    let plugin = world.load_order().index_of(ESL).expect("loaded");
+    let trigger = GlobalFormId::new(plugin.try_into().expect("index"), 0x8C0);
+    let me = rt.player();
+    let inside = |r: &mut Headless| {
+        let rt = r.session.runtime_mut().expect("runtime");
+        rt.snapshot().triggers.inside.contains(&(trigger, me))
+    };
+    assert!(!inside(&mut r));
+    let rt = r.session.runtime_mut().expect("runtime");
+    let this = sky_papyrus::ObjRef::new(sky_runtime::form_handle(trigger), "ObjectReference");
+    let to = sky_papyrus::ObjRef::new(sky_runtime::form_handle(me), "ObjectReference");
+    let args = vec![sky_papyrus::Value::Object(to)];
+    rt.vm_mut().call_method(this, "MoveTo", args);
+    steps(&mut r, 30);
+    assert!(inside(&mut r), "not sensed");
+
+    // The cell it was taken to shows it again after the player was gone.
+    for leaving in [true, false] {
+        let from = r.session.space();
+        let script = Script {
+            door_at: Some(r.session.frame()),
+            ..Script::default()
+        };
+        drive(&mut r, script, 2);
+        r.until("the far side of the door", 180, |s, _| {
+            s.space() != from && s.stands()
+        });
+        steps(&mut r, 60);
+        assert_eq!(inside(&mut r), !leaving);
+    }
 }
