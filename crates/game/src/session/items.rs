@@ -61,6 +61,11 @@ impl<A: AudioOut> Session<A> {
                 worn.len(),
             );
         }
+        // `OpenInventory` (a follower's trade line).
+        for actor in cx.rt.take_inventory_requests() {
+            let opened = items.open_actor_inventory(&mut cx, self.ui.as_mut(), actor);
+            eprintln!("items: inventory of {:08x}: {opened}", actor.0);
+        }
         // `ShowBarterMenu` (a vendor's barter line).
         for vendor in cx.rt.take_barter_requests() {
             let opened = items.open_barter(&mut cx, self.ui.as_mut(), vendor);

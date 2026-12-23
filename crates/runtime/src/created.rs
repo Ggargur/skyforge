@@ -112,6 +112,7 @@ impl State {
         self.crime.assaulted.remove(&id);
         self.speech.forget(id);
         self.controls.restrained.remove(&id);
+        self.followers.dressed.remove(&id);
         self.forget_level(id);
     }
 }
@@ -155,6 +156,7 @@ impl RuntimeSnapshot {
         self.speech.bribed.retain(|a| !out(a));
         self.speech.intimidated.retain(|a| !out(a));
         self.controls.restrained.retain(|a| !out(a));
+        self.followers.dressed.retain(|a| !out(a));
         // Only references: an encounter zone is a base record, never a
         // temporary reference, so its kept level stays.
         self.progression.locks.references.retain(|r, _| !out(r));
