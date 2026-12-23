@@ -127,7 +127,7 @@ fn blow_effects<A: AudioOut>(
     impacts: &mut crate::impacts::Impacts,
     fx: &mut crate::hit_effects::HitEffects,
     screen: &mut crate::screen_blood::ScreenBlood,
-    drawn: &dyn SceneSink,
+    drawn: &mut dyn SceneSink,
     collision: Option<&CollisionWorld>,
     mut audio: Option<&mut GameAudio<A>>,
 ) {
@@ -161,9 +161,11 @@ fn blow_effects<A: AudioOut>(
             crate::adapt::actor_key(b.target)
         };
         let (chest, out) = wound(from, to);
-        let at_wound = spray_point(chest, out, b.blocked, || {
-            drawn.actor_wound(&key, from, fx.stray())
-        });
+        // A shield is not the body: a blocked blow leaves it alone.
+        let body = (!b.blocked)
+            .then(|| drawn.actor_wound(&key, from, fx.stray()))
+            .flatten();
+        let at_wound = spray_point(chest, out, body.map(|w| w.point));
         if let (Some(a), Some(sound)) = (audio.as_deref_mut(), impact.sound) {
             a.play_at(sound, at_wound);
         }
@@ -187,7 +189,7 @@ fn blow_effects<A: AudioOut>(
                 )
             });
         let surfaces = match collision {
-            Some(c) if decal.is_some() => blood_surfaces(chest, out, c, drawn),
+            Some(c) if decal.is_some() => blood_surfaces(chest, out, c, &*drawn),
             _ => Vec::new(),
         };
         if b.attacker == rt.player() || b.target == rt.player() {
@@ -197,6 +199,12 @@ fn blow_effects<A: AudioOut>(
                 spray.len(),
                 if decal.is_some() { surfaces.len() } else { 0 }
             );
+        }
+        if let (Some(w), Some((model, data))) = (&body, &decal)
+            && let Some(skeleton) = drawn.actor_skeleton(&key).map(str::to_owned)
+        {
+            let (id, size, spin) = fx.body_blood(&key, &skeleton, data);
+            drawn.add_body_blood(id, &key, model, w, size, spin);
         }
         if decal.is_some() && b.target == rt.player() {
             screen.hit();
@@ -720,8 +728,10 @@ impl<A: AudioOut> Session<A> {
         }
         // The sprays fly and fall; the blood stays a while.
         self.hit_effects.update(dt);
+        self.hit_effects.keep_bodies(&*scene);
         for key in self.hit_effects.take_gone() {
             scene.remove_moving(key);
+            scene.remove_body_blood(key);
         }
         let right = self.camera.right();
         let up = right.cross(self.camera.forward());
@@ -793,5 +803,78 @@ impl<A: AudioOut> Session<A> {
                 None => eprintln!("notification: {text}"),
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::combat::{Blow, BlowKind};
+    use crate::sink::RecordingScene;
+    use sky_render::body::ActorWound;
+
+    /// The blow's effects ask the scene where the body is and put the
+    /// blood there; a blocked blow leaves the body alone.
+    #[test]
+    #[ignore = "needs SKYRIM_DATA"]
+    fn a_blow_bloodies_the_body_where_the_scene_finds_it() {
+        let Some(data) = std::env::var_os("SKYRIM_DATA").map(std::path::PathBuf::from) else {
+            return;
+        };
+        let setup =
+            crate::setup::load_cell(&data, None, None, "WhiterunBanneredMare").expect("cell");
+        let rt = Runtime::new(
+            setup.world.clone(),
+            sky_papyrus::MemorySource::default(),
+            sky_papyrus::MemoryLog::default(),
+        );
+        let mut impacts = crate::impacts::Impacts::new(setup.world.clone());
+        let mut fx = crate::hit_effects::HitEffects::default();
+        let mut screen = crate::screen_blood::ScreenBlood::default();
+        let key = crate::player_body::PLAYER_KEY;
+        let wound = ActorWound {
+            point: Vec3::Z * 80.0,
+            normal: Vec3::X,
+            bind_point: Vec3::Z * 80.0,
+            bind_normal: Vec3::X,
+        };
+        let mut scene = RecordingScene {
+            wound: Some(wound),
+            ..RecordingScene::default()
+        };
+        scene.skeletons.insert(key.to_owned(), "skeleton".into());
+        let mut strike = |blocked: bool, scene: &mut RecordingScene| {
+            let blow = Blow {
+                attacker: rt.player(),
+                target: rt.player(),
+                raw: 1.0,
+                damage: 1.0,
+                power: false,
+                blocked,
+                kind: BlowKind::Melee,
+                outcome: sky_runtime::actor_values::HitOutcome::Damaged(50.0),
+                sneak: 1.0,
+                source: Some(GlobalFormId::new(0, 0x12EB7)),
+                blocked_with: None,
+            };
+            let from = Some(Vec3::X * 100.0);
+            let to = Some(Vec3::ZERO);
+            blow_effects::<sky_audio::Engine>(
+                &[Landed { blow, from, to }],
+                &rt,
+                &mut impacts,
+                &mut fx,
+                &mut screen,
+                scene,
+                None,
+                None,
+            );
+        };
+        strike(true, &mut scene);
+        assert!(scene.wounds.borrow().is_empty() && scene.body_blood.is_empty());
+        strike(false, &mut scene);
+        assert_eq!(*scene.wounds.borrow(), [(key.to_owned(), Vec3::X * 100.0)]);
+        assert_eq!(scene.body_blood.values().collect::<Vec<_>>(), [key]);
+        assert_eq!(fx.body_count(), 1);
     }
 }
