@@ -167,6 +167,13 @@ impl<A: AudioOut> Session<A> {
                 ai.driver.send_to_graph(rider, me, EXIT_EVENT);
             }
         }
-        ai.driver.set_rides(riding, me);
+        for rider in ai.driver.set_rides(riding) {
+            // A tie that is gone (a load, `SetVehicle(None)`) leaves no
+            // graph sitting: the player's outlive a load. A cart disabled
+            // for a while keeps its riders' idles.
+            if rt.vehicle_of(rider).is_none() {
+                ai.driver.send_to_graph(rider, me, EXIT_EVENT);
+            }
+        }
     }
 }
