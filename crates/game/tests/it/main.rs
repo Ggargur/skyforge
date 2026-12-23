@@ -79,6 +79,7 @@ mod scripts;
 mod scripts_real;
 mod session;
 mod shake_real;
+mod skin_blood_real;
 mod sleep_real;
 mod spell_art_real;
 mod stealth;

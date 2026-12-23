@@ -676,7 +676,9 @@ pub struct Scene {
     /// transform and centre of each `actor_static` item.
     skinned_local: Vec<Vec3>,
     /// The shape of each `actor_skinned` item a blow can land on.
-    skinned_body: Vec<Option<Arc<BodyMesh>>>,
+    skinned_body: Vec<Option<body::SkinnedBody>>,
+    /// Blood on bodies by id ([`Scene::add_body_blood`]).
+    body_blood: std::collections::BTreeMap<u64, body::BodyDecal>,
     static_local: Vec<StaticLocal>,
     /// A driven actor moved or changed clips since the last posing.
     motion_dirty: bool,
@@ -811,6 +813,7 @@ impl Scene {
             posed_index: HashMap::new(),
             skinned_local: Vec::new(),
             skinned_body: Vec::new(),
+            body_blood: Default::default(),
             static_local: Vec::new(),
             motion_dirty: false,
             weapons_drawn: HashMap::new(),
@@ -1153,6 +1156,7 @@ impl Scene {
             }
             None => plan.add_skinned(self.actor_skinned.iter().chain(&membranes), eye),
         }
+        plan.blood = self.blood_draws();
         plan.particles = self.fx.particles.clone();
         if self.view_model.is_none() && !plan.particles.view_model_draws.is_empty() {
             // No view model to draw them in.
@@ -1339,7 +1343,8 @@ impl Scene {
                             0
                         };
                         skinned_local.push(s.center);
-                        skinned_body.push(s.body.clone());
+                        let body = s.body.as_ref();
+                        skinned_body.push(body.map(|m| body::SkinnedBody::new(m, skin, &skel)));
                         skinned.push(SkinnedItem {
                             mesh: forked.unwrap_or(s.mesh),
                             material: s.material,
@@ -1943,6 +1948,7 @@ impl Scene {
             .filter(|p| p.variant.is_none())
             .map(|p| (&p.key, true))
             .chain(self.moving.values().map(|(k, _)| (k, true)))
+            .chain(self.body_blood.values().map(|d| (&d.model, true)))
             .chain(self.fx.effects.values().map(|e| (e.model(), true)))
             .chain(
                 self.actors
