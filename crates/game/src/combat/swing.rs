@@ -237,7 +237,7 @@ impl Combat {
             rt.damage_actor_value(player, "stamina", cost);
         }
         if !bash {
-            let reach = self.player_reach(rt, swing);
+            let reach = self.swing_reach(rt, player, swing);
             let target = Self::player_target(ai, rt, feet, yaw, reach);
             if let Some(target) = target
                 && let Some(foe) = Self::spot(ai, scales, target)
@@ -292,7 +292,7 @@ impl Combat {
         let reach = if bash {
             self.config.bash.reach
         } else {
-            self.player_reach(rt, swing)
+            self.swing_reach(rt, player, swing)
         };
         let Some(target) = Self::player_target(ai, rt, feet, yaw, reach) else {
             eprintln!("attack: nobody in reach");

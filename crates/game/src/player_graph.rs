@@ -14,7 +14,8 @@
 //! * sneaking: `iIsInSneak` 1 with `SneakStart` (told again while it lasts,
 //!   but not during a block), 0 with `SneakStop`;
 //! * sprinting (moving, not sneaking): `SprintStart` / `SprintStop`;
-//! * the weapon out: `iRightHandType` / `iLeftHandType` (the graph's
+//! * the weapon out: `iRightHandEquipped` / `iLeftHandEquipped` (0 with
+//!   it away), `iRightHandType` / `iLeftHandType` (the graph's
 //!   own numbering, not the `WEAP` animation types:
 //!   [`crate::player_body::graph_hand_type`]; 9 a spell, 10 a shield), `bEquipOK` and
 //!   `WeapEquip`; put away: `Unequip`;
@@ -190,7 +191,10 @@ pub fn changes(was: &Stance, now: &Stance) -> Vec<Cmd> {
     match (was.drawn, now.drawn) {
         (None, Some(h)) => out.extend(equip(h)),
         (Some(a), Some(b)) if a != b => out.extend(equip(b)),
-        (Some(_), None) => out.push(Cmd::Event("Unequip")),
+        (Some(_), None) => {
+            out.extend(equipped(None));
+            out.push(Cmd::Event("Unequip"));
+        }
         _ => {}
     }
     if now.airborne && !was.airborne && !now.jumped {
@@ -228,21 +232,46 @@ fn land_event(now: &Stance) -> &'static str {
     }
 }
 
-fn equip(h: Hands) -> [Cmd; 4] {
+fn equip(h: Hands) -> [Cmd; 6] {
+    let [right, left] = equipped(Some(h));
     [
         Cmd::Var("iRightHandType", f32::from(h.right)),
         Cmd::Var("iLeftHandType", f32::from(h.left)),
+        right,
+        left,
         Cmd::Var("bEquipOK", 1.0),
         Cmd::Event("WeapEquip"),
     ]
 }
 
-/// What the graph goes back to its stance by (after a landing, a stagger
-/// and the like): its conditions read `bAttached` (the weapon in the hand,
+/// `iRightHandEquipped` / `iLeftHandEquipped` with `drawn` out (0, bare
+/// hands, with the weapon away). The sprint blends an arm each from them,
+/// and the jump, landing and shout selectors read the right one. They
+/// count as the hand types do (the clips each value leads to), but a
+/// weapon that takes both hands is in both: the left arm's selector has
+/// the greatsword's, battleaxe's, bow's and crossbow's own sprints, which
+/// no left hand reaches otherwise. TODO(unverified): that the engine fills
+/// the left one so, and that it clears both when the weapon goes away.
+fn equipped(drawn: Option<Hands>) -> [Cmd; 2] {
+    let (right, left) = drawn.map_or((0, 0), |h| {
+        // Greatsword, battleaxe or warhammer, bow, crossbow.
+        let both = matches!(h.right, 5 | 6 | 7 | 12);
+        (h.right, if both { h.right } else { h.left })
+    });
+    [
+        Cmd::Var("iRightHandEquipped", f32::from(right)),
+        Cmd::Var("iLeftHandEquipped", f32::from(left)),
+    ]
+}
+
+/// What the graph picks its clips by with a weapon out, and goes back to
+/// its stance by (after a landing, a stagger and the like): [`equipped`],
+/// and its conditions read `bAttached` (the weapon in the hand,
 /// which the engine sets) and `currentDefaultState` (10 with a weapon
 /// readied, 11 with magic). The equip clears them, so an actor's are set
 /// again for as long as its weapon is out ([`crate::combat`]).
-fn drawn_state(drawn: Option<Hands>) -> [Cmd; 2] {
+fn drawn_state(drawn: Option<Hands>) -> [Cmd; 4] {
+    let [right, left] = equipped(drawn);
     let state = drawn.map_or(0.0, |h| {
         if h.right == HAND_MAGIC || h.left == HAND_MAGIC {
             11.0
@@ -251,6 +280,8 @@ fn drawn_state(drawn: Option<Hands>) -> [Cmd; 2] {
         }
     });
     [
+        right,
+        left,
         Cmd::Var("bAttached", f32::from(u8::from(drawn.is_some()))),
         Cmd::Var("currentDefaultState", state),
     ]
@@ -345,11 +376,6 @@ pub struct PlayerGraph {
     jump: Option<Jumping>,
     landing: Option<Landing>,
     last_feet: Option<Vec3>,
-    /// `shoutStart` was told and no update has passed.
-    inhaling: bool,
-    /// The exhale, or the `shoutStop`, waiting for that update
-    /// ([`PlayerGraph::send_owed`]).
-    exhale: Option<&'static str>,
 }
 
 impl PlayerGraph {
@@ -364,8 +390,6 @@ impl PlayerGraph {
             jump: None,
             landing: None,
             last_feet: None,
-            inhaling: false,
-            exhale: None,
         }
     }
 
@@ -505,11 +529,6 @@ impl PlayerGraph {
             self.apply(Cmd::Event("SprintStop"));
         }
         self.animator.update(f.feet, f.yaw, f.speed, f.pose, dt);
-        // The graph is in the inhale now: what waited for it goes.
-        self.inhaling = false;
-        if let Some(event) = self.exhale.take() {
-            self.send_owed(event);
-        }
         if let Some(l) = &mut self.landing
             && l.unsent.is_some_and(|e| self.animator.took(e))
         {
@@ -610,16 +629,8 @@ impl PlayerGraph {
     }
 
     /// Sends what a cast owes the player's graph
-    /// ([`crate::combat::shout::send_owed`]). What ends a shout (its
-    /// exhale, `shoutStop`), told with its inhale before an update, waits
-    /// for it: no state takes it yet, and the graph would inhale for good.
+    /// ([`crate::combat::shout::send_owed`]).
     pub fn send_owed(&mut self, event: &'static str) {
-        if event == "shoutStart" {
-            (self.inhaling, self.exhale) = (true, None);
-        } else if self.inhaling && crate::combat::shout::ends_shout(event) {
-            self.exhale = Some(event);
-            return;
-        }
         let drawn = self.stance.drawn.is_some();
         crate::combat::shout::send_owed(&mut self.animator, event, drawn);
     }
@@ -771,6 +782,8 @@ mod tests {
             [
                 Cmd::Var("iRightHandType", 1.0),
                 Cmd::Var("iLeftHandType", 0.0),
+                Cmd::Var("iRightHandEquipped", 1.0),
+                Cmd::Var("iLeftHandEquipped", 0.0),
                 Cmd::Var("bEquipOK", 1.0),
                 Cmd::Event("WeapEquip"),
             ]
@@ -783,7 +796,33 @@ mod tests {
             ..sheathed
         };
         assert_eq!(changes(&drawn, &shield)[1], Cmd::Var("iLeftHandType", 10.0));
-        assert_eq!(changes(&drawn, &sheathed), [Cmd::Event("Unequip")]);
+        assert_eq!(
+            changes(&drawn, &sheathed),
+            [
+                Cmd::Var("iRightHandEquipped", 0.0),
+                Cmd::Var("iLeftHandEquipped", 0.0),
+                Cmd::Event("Unequip"),
+            ]
+        );
+        // A two-handed weapon or a bow is in both hands; a weapon, a
+        // shield or a spell in each hand as it is.
+        for (right, left, want) in [
+            (5, 0, [5.0, 5.0]),
+            (6, 0, [6.0, 6.0]),
+            (7, 0, [7.0, 7.0]),
+            (12, 0, [12.0, 12.0]),
+            (2, HAND_SHIELD, [2.0, 10.0]),
+            (HAND_MAGIC, 0, [9.0, 0.0]),
+            (0, 0, [0.0, 0.0]),
+        ] {
+            assert_eq!(
+                equipped(Some(Hands { right, left })),
+                [
+                    Cmd::Var("iRightHandEquipped", want[0]),
+                    Cmd::Var("iLeftHandEquipped", want[1]),
+                ]
+            );
+        }
         let spell = Some(Hands {
             right: HAND_MAGIC,
             left: 0,
@@ -794,7 +833,7 @@ mod tests {
             (spell, 1.0, 11.0),
         ] {
             assert_eq!(
-                drawn_state(hands),
+                drawn_state(hands)[2..],
                 [
                     Cmd::Var("bAttached", attached),
                     Cmd::Var("currentDefaultState", state)

@@ -182,7 +182,9 @@ suggest 0.015 a point and a cap of 85% instead of `fBlockMax` (#127).
 
 A swing lasts as long as its clip does, for the player as for the NPCs. It
 lands on the behavior graph's `HitFrame`, on the target within the weapon's
-reach × `fCombatDistance` and inside a cone in front **at that moment**, and
+reach × `fCombatDistance` and inside a cone in front **at that moment** (a
+left-hand swing by the left weapon's reach; both hands together by the right's,
+TODO(unverified)), and
 ends on `attackStop`; a graph that raises neither is timed out. A block only
 counts against what comes from the front. A bash staggers, reaches
 `fCombatBashReach` (141 units), is not blocked and lands on its clip's
@@ -209,7 +211,9 @@ An NPC's swing follows the player's rules (#305):
   asked again, and its time starts once the actor is up.
 - A shout broken off (its foe gone) ends with `shoutStop`: a graph left
   inhaling takes no attack. One that goes gets its exhale, and the graphs end
-  it themselves ([Magic](magic.md#shouts) has the events of each graph).
+  it themselves ([Magic](magic.md#shouts) has the events of each graph). One
+  stopped or gone before the graph updated on its `shoutStart` waits for
+  that update.
 
 A creature picks its attack among those of its race that its graph takes
 from the state it is in: a race lists the attacks of every weapon (a draugr's

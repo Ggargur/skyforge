@@ -350,12 +350,23 @@ where the camera faces. The rest comes from what the player does:
 |---|---|
 | Sneaks / stops | `iIsInSneak` and `SneakStart` (every frame while it sneaks, but not during a block) / `SneakStop` |
 | Sprints while moving | `SprintStart` (the same) / `SprintStop` |
-| Draws (H, or an attack) / puts away | `iRightHandType`, `iLeftHandType`, `bEquipOK`, `WeapEquip` / `Unequip` |
+| Draws (H, or an attack) / puts away | `iRightHandType`, `iLeftHandType`, `iRightHandEquipped`, `iLeftHandEquipped`, `bEquipOK`, `WeapEquip` / `iRightHandEquipped` and `iLeftHandEquipped` 0, `Unequip` |
 | Jumps standing / moving | `JumpStandingStart` / `JumpDirectionalStart`; landing `JumpLand` / `JumpLandDirectional`; off a ledge `JumpFall` |
 | Attacks | `attackStart`, the left and dual events; a power attack while moving goes the way it moves (`attackPowerStartForward`, `...Backward`, `...Left`, `...Right`, `attackPowerStart_Sprint`) |
 | Blocks, bashes | `iWantBlock` with `blockStart` / `blockStop`; `bashStart` |
 | Draws and looses a bow | `bowAttackStart` (`crossbowAttackStart`), `attackRelease` |
 | Casts and lets go | `bWantCastRight` with `BeginCastRight`, then `MRh_SpellRelease_Event` (left: `...Left`, `MLh_...`) |
+
+NPCs' graphs are told the same hand variables as they draw and put away.
+`iRightHandEquipped` / `iLeftHandEquipped` take the hand types' numbers
+(0 fists, 1 dagger, 2 sword, 3 axe, 4 mace, 5 greatsword, 6 battleaxe, 7
+bow, 8 staff, 9 spell, 10 shield, 12 crossbow), as the clips behind each
+value in the graphs show. The sprint blends an arm from each, so a weapon
+that takes both hands is in both (TODO(unverified): that the engine does
+so; the left arm's selector has sprints for them no left hand reaches
+otherwise). The sprint and the shout inhale differ by them; the player's
+jump and landing clips are the same for every value (the crossbow adds a
+bone switch of its own), and the stagger goes by `iRightHandType`.
 
 `moveStart` is told when the player starts moving, and again whenever a
 state the graph is in would take it while the player still moves (not

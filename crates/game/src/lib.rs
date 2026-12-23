@@ -37,6 +37,7 @@ pub mod keys;
 pub mod live;
 pub mod load;
 pub mod loading;
+pub mod local_map;
 pub mod lockpicking;
 pub mod lod;
 pub mod magic_menu;

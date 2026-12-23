@@ -2300,6 +2300,30 @@ impl Scene {
     /// One draw per resident shape of every instance; instances whose
     /// model is still loading are skipped.
     pub fn draw_items(&self) -> Vec<DrawItem> {
+        let mut out = self.placed_items(self.draw_effects);
+        match &self.view_model {
+            // The view model's are drawn apart ([`Scene::frame_plan`]).
+            Some((_, statics)) => {
+                out.extend_from_slice(&self.actor_static[..statics.start]);
+                out.extend_from_slice(&self.actor_static[statics.end..]);
+            }
+            None => out.extend_from_slice(&self.actor_static),
+        }
+        out.extend_from_slice(&self.fx.draws);
+        if self.view_model.is_none() {
+            // No view model to draw them in.
+            out.extend_from_slice(&self.fx.vm_draws);
+        }
+        out
+    }
+
+    /// What the local map shows: the placed objects, with no actors and no
+    /// effect shapes (mist and light shafts would hide the floor).
+    pub fn map_plan(&self, eye: Vec3) -> FramePlan {
+        plan_frame(&self.placed_items(false), eye)
+    }
+
+    fn placed_items(&self, effects: bool) -> Vec<DrawItem> {
         let mut out = Vec::new();
         let placed = self
             .instances
@@ -2337,7 +2361,7 @@ impl Scene {
                 d.pose(graph, self.anim_time)
             });
             for s in shapes {
-                if s.effect && !self.draw_effects {
+                if s.effect && !effects {
                     continue;
                 }
                 let local = match &swing {
@@ -2355,19 +2379,6 @@ impl Scene {
                     water,
                 });
             }
-        }
-        match &self.view_model {
-            // The view model's are drawn apart ([`Scene::frame_plan`]).
-            Some((_, statics)) => {
-                out.extend_from_slice(&self.actor_static[..statics.start]);
-                out.extend_from_slice(&self.actor_static[statics.end..]);
-            }
-            None => out.extend_from_slice(&self.actor_static),
-        }
-        out.extend_from_slice(&self.fx.draws);
-        if self.view_model.is_none() {
-            // No view model to draw them in.
-            out.extend_from_slice(&self.fx.vm_draws);
         }
         out
     }

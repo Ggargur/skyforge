@@ -1942,3 +1942,40 @@ fn a_teammate_forgives_a_stray_blow_and_not_a_beating() {
     }
     assert!(!a.rt.was_assaulted(npc), "no crime");
 }
+
+#[test]
+fn an_npcs_left_swing_reaches_as_its_left_weapon_does() {
+    use sky_game::combat::Swing;
+    let w = world();
+    let mut short = weapon(&w, SWORD);
+    short.form = gear_id(CROSSBOW);
+    // 14 units: short of the player wherever the sword is in reach.
+    short.info.reach = 0.1;
+    let gear = Gear {
+        weapon: Some(weapon(&w, SWORD)),
+        left: Some(short),
+        ..Default::default()
+    };
+    let mut a = arena(gear, Vec3::new(120.0, 0.0, 0.0));
+    let player = a.rt.player();
+    a.rt.set_actor_value(player, "Health", 100_000.0);
+    a.driver.combat.start(a.npc, player);
+    // The swing each blow came from.
+    let mut swung = None;
+    let (mut lefts, mut rights, mut by_left) = (0, 0, 0);
+    for _ in 0..(120.0 / DT) as usize {
+        a.tick();
+        let now = match a.driver.combat.fighter(a.npc).map(|f| f.phase) {
+            Some(Phase::Attacking { swing, .. }) => Some(swing),
+            _ => None,
+        };
+        lefts += u32::from(now == Some(Swing::Left) && swung != now);
+        rights += u32::from(now == Some(Swing::Right) && swung != now);
+        for _ in a.driver.combat.take_blows() {
+            by_left += u32::from(now.or(swung) == Some(Swing::Left));
+        }
+        swung = now.or(swung);
+    }
+    assert!(lefts > 0 && rights > 0, "{lefts} left, {rights} right");
+    assert_eq!(by_left, 0, "a left swing landed from 120 units");
+}

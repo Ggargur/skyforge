@@ -158,6 +158,9 @@ pub fn menu_key(map: &ControlMap, menu: MenuKeys, code: KeyCode) -> Option<UiKey
             if bound(MAP_MENU, "PlacePlayerMarker") {
                 return Some(UiKey::Letter('p'));
             }
+            if bound(MAP_MENU, "LocalMap") {
+                return Some(UiKey::Letter('l'));
+            }
             if bound(GAMEPLAY, "Quick Map") {
                 return Some(UiKey::Letter('m'));
             }

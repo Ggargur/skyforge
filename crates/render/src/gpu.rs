@@ -12,6 +12,7 @@ use crate::batch::{
 use crate::camera::FlyCamera;
 use crate::error::{RenderError, Result};
 use crate::lights::{FrameUniform, Lighting, ShadingSpace};
+use crate::map_picture::{MapPicture, MapShot};
 use crate::material::{Material, PipelineKey};
 use crate::mesh::{PackedMesh, Vertex};
 use crate::skin::SkinVertex;
@@ -177,6 +178,10 @@ pub struct Renderer {
     place_grade_off: bool,
     /// The world map is drawn ([`Renderer::set_map_view`]).
     map_view: bool,
+    /// The local map's picture is being drawn: the land and what is
+    /// placed, with no sky, grass, weather or screen effects.
+    plain: bool,
+    local_map: Option<MapPicture>,
     pipelines: HashMap<PipelineKey, wgpu::RenderPipeline>,
     /// GPU skinning: pipelines, layout, bone palette and instances.
     skinned: SkinnedPass,
@@ -753,6 +758,8 @@ impl Renderer {
             world_hidden: false,
             place_grade_off: false,
             map_view: false,
+            plain: false,
+            local_map: None,
             pipelines: HashMap::new(),
             skinned,
             samplers: HashMap::new(),
@@ -1546,6 +1553,52 @@ impl Renderer {
         v
     }
 
+    /// Lays the local map's picture on `target` (`screen` pixels), drawing
+    /// it anew from `plan` only when the view or its size changed.
+    pub fn draw_map_shot(
+        &mut self,
+        target: &wgpu::TextureView,
+        screen: (u32, u32),
+        shot: &MapShot,
+        plan: impl FnOnce() -> FramePlan,
+    ) {
+        let Some(at @ [_, _, w, h]) = shot.pixels(screen) else {
+            return;
+        };
+        let drawn = self.local_map.take();
+        let fresh = drawn
+            .as_ref()
+            .is_none_or(|p| p.size != (w, h) || p.camera != shot.camera);
+        let picture = match drawn {
+            Some(mut p) if p.size == (w, h) => {
+                p.camera = shot.camera;
+                p
+            }
+            _ => MapPicture::new(&self.device, self.color_format, (w, h), shot.camera),
+        };
+        if fresh {
+            let map = std::mem::replace(&mut self.map_view, false);
+            self.plain = true;
+            let day = Lighting::default();
+            let clear = wgpu::Color::BLACK;
+            self.render(&picture.view, (w, h), &shot.camera, &day, &plan(), clear);
+            (self.map_view, self.plain) = (map, false);
+        }
+        let mut enc = self
+            .device
+            .create_command_encoder(&wgpu::CommandEncoderDescriptor {
+                label: Some("local map"),
+            });
+        picture.blit(&mut enc, target, at);
+        self.queue.submit([enc.finish()]);
+        self.local_map = Some(picture);
+    }
+
+    /// Forgets the picture: the next one is drawn anew.
+    pub fn drop_map_picture(&mut self) {
+        self.local_map = None;
+    }
+
     /// Records and submits one frame into `target` (`w`×`h`).
     pub fn render(
         &mut self,
@@ -1561,7 +1614,8 @@ impl Renderer {
         // frame's, the frame clears to its far colour, the water's image
         // space grades the result, and the related waters follow.
         let night = self.sky_is_night();
-        let world = !self.world_hidden && !self.map_view;
+        let plain = self.plain;
+        let world = !self.world_hidden && !self.map_view && !plain;
         let map = self.map_view;
         let sub = if world {
             self.water_submersion(camera.position, night)
@@ -1702,7 +1756,7 @@ impl Renderer {
             sky: self.sky_colors(),
             meshes: &water_meshes,
         };
-        let water_on = (world || map) && self.prepare_water(&water_frame);
+        let water_on = (world || map || plain) && self.prepare_water(&water_frame);
         // With water the opaque scene goes to a texture the water pass
         // samples (refraction, reflections) and copies into the target.
         let scene_view = water_on.then(|| self.water_scene_view()).flatten();
@@ -1762,10 +1816,10 @@ impl Renderer {
             // Under water the sky is not seen (and sky.wgsl has no fog):
             // the frame's clear colour, the fog's far colour, shows where
             // no geometry covers the view.
-            if world {
-                if under.is_none() {
-                    self.sky.draw(&mut pass, self);
-                }
+            if world && under.is_none() {
+                self.sky.draw(&mut pass, self);
+            }
+            if world || plain {
                 self.terrain.draw(&mut pass);
             }
             if world || map {
@@ -1930,7 +1984,9 @@ impl Renderer {
             self.draw_batches(&mut pass, &vm.blended);
             self.draw_particle_list(&mut pass, &plan.particles, &plan.particles.view_model_draws);
         }
-        self.screen_blood.draw(&mut enc, target);
+        if !plain {
+            self.screen_blood.draw(&mut enc, target);
+        }
         if let Some(g) = &grade {
             self.grade.draw(
                 &self.device,

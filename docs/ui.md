@@ -136,8 +136,8 @@ close it. The movie is loaded at each opening and dropped as it closes.
   turns, the wheel zooms and the movement keys pan.
 - **Markers:** found ones with their icon, those only visible as their
   outline, the name of the one under the cursor, and the player's arrow.
-- **Indoors** it shows the world outside the nearest load door that leads
-  there; without one it is refused.
+- **Indoors** the world map shows the world outside the nearest load door
+  that leads there. Without one there is only the [local map](#local-map).
 - **Quest targets:** the [targets](#quest-targets) of the tracked quests,
   with the movie's icons: at their place, or at the door on the way there,
   one icon for several objectives at one place. Pointing at one names the
@@ -164,7 +164,7 @@ close it. The movie is loaded at each opening and dropped as it closes.
   at the compass's ends).
 - **E** (`PlayerPosition`, the bar's "Current Location") looks at the player.
 
-Not done: clouds, the local map (#286).
+Not done: clouds (#286).
 Unverified: the camera's units and pitch, the zoom it opens at, how near the
 cursor must be, that the first marker is placed without a question, the
 order of the move question's buttons, how the game shows a refusal and whether it comes before the
@@ -172,6 +172,30 @@ question, when the several-targets icon is used, what the box says of a
 target, and that a journal opened by J does not come back after its "Show on
 Map". The game locks terrain LOD at 32 and object LOD at 16, and both are
 drawn at 16 here.
+
+### Local map
+
+L (`controlmap.txt` `LocalMap`) and the bar's button switch between the two
+(`ToggleMapCallback`); indoors the map opens on the local one, as the pages
+of the mods that stop this say. The movie asks for its picture's place
+(`SetLocalMapExtents`), and the game draws there, under the movie, the
+loaded cells from above: the land and what is placed, no actors and no
+effects, in two sepia tones, into a texture that is drawn anew only when the
+view moves. The movie's dark backdrop would cover it and is hidden, its
+frame with it; a line round the picture stands for the frame.
+
+- **North** is the cell's `NorthMarker` (the static `0x3`) indoors, +Y
+  elsewhere.
+- **Markers:** the player's arrow and the load doors with where they lead.
+- **Pan and zoom:** drag, the movement keys and the wheel, within the loaded
+  cells; E looks at the player. It does not turn.
+- A movie without the local map's clip (a mod's) only has the world map.
+
+Not done (#286): quest targets, the player's marker and map markers on it,
+and the fog over what was not yet seen. Unverified: the look,
+the zoom it opens at and its steps, the pan speed, that roofs need no cut
+(their faces point inwards), and that the map does not remember which of the
+two was up.
 
 ## Item menus
 
