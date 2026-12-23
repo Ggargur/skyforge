@@ -96,18 +96,21 @@ fn load(r: &mut Headless, name: &str, before: u16) {
     }
 }
 
-/// The dragon is on the tower, and the headsman has raised his axe at its
-/// landing (the quest's `NextClip`, which its registration for
-/// `FlightLanding` plays).
+/// The dragon lands on the tower by stage 120, and the headsman has raised
+/// his axe at its landing (the quest's `NextClip`, which its registration
+/// for `FlightLanding` plays). It may be off again by then, fighting.
 fn the_dragon_lands_and_the_headsman_hears_it(r: &mut Headless) {
     let [alduin, headsman] = [ALDUIN, HEADSMAN].map(|a| alias(r, a));
-    run_to(r, 120);
-    let at = position(r, alduin);
-    // Its touch-down slides it a way over the roof.
-    assert!(
-        at.distance(PERCH) < 1000.0 && at.z > 9000.0,
-        "not on the tower: {at}"
-    );
+    let (mut on_the_tower, mut frames) = (false, 0);
+    while !done(&r.session, 120) {
+        assert!(frames < MAX_FRAMES, "no stage 120");
+        step(r, &Input::default());
+        frames += 1;
+        // Its touch-down slides it a way over the roof.
+        let at = position(r, alduin);
+        on_the_tower |= at.distance(PERCH) < 1000.0 && at.z > 9000.0;
+    }
+    assert!(on_the_tower, "not on the tower: {}", position(r, alduin));
     let playing = r.session.playing(headsman);
     assert!(
         playing.iter().any(|c| c.contains("raiseaxe")),
