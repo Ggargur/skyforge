@@ -2472,6 +2472,13 @@ impl Combat {
                 fighter.maneuver = None;
                 fighter.stalked = false;
                 fighter.calm += dt;
+                // A draw the foe did not wait for is over in its time
+                // (only [`Phase::Ready`] puts the weapon away).
+                if fighter.phase == Phase::Drawing && fighter.timer > DRAW_MAX {
+                    fighter.recovery = None;
+                    Self::finish_draw(fighter, id, &mut self.weapon_changes, Some(true));
+                    fighter.enter(Phase::Ready);
+                }
                 self.spells.cancel(id);
                 self.spells.forget(id);
                 if ai.combat(id).is_some() {
@@ -4307,7 +4314,11 @@ impl Combat {
                 BlowKind::Bash => true,
                 BlowKind::Shot | BlowKind::Spell => false,
             };
-            if staggers && !matches!(f.phase, Phase::Fleeing | Phase::Drawing) {
+            // Nothing staggers one held by a killmove or paralysis, or
+            // down. TODO(unverified): the original's rule; its graphs
+            // play no stagger from those states.
+            let held = matches!(f.phase, Phase::Paired | Phase::Paralyzed | Phase::Down);
+            if staggers && !held && !matches!(f.phase, Phase::Fleeing | Phase::Drawing) {
                 f.stagger();
                 self.spells.cancel(s.target);
             }

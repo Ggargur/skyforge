@@ -1962,3 +1962,44 @@ fn an_npcs_cast_ends_in_its_graph() {
     a.run(20.0, |_, b| !b.is_empty());
     assert!(a.told("MRh_SpellRelease_Event"), "{:?}", a.driver.told);
 }
+
+#[test]
+fn a_power_attack_does_not_stagger_the_paralysed() {
+    let mut a = arena(bare, Vec3::new(100.0, 0.0, 0.0));
+    let player = a.rt.player();
+    a.tick();
+    a.give_and_equip(SWORD);
+    a.rt.set_actor_value(player, "Stamina", 100.0);
+    a.driver.combat.start(a.npc, player);
+    let spell = a.rt.magic_item(id(mx::PARALYZE)).expect("paralyze");
+    a.rt.apply_magic(Cast {
+        item: &spell,
+        target: a.npc,
+        caster: Some(player),
+        seconds: None,
+        splash: false,
+    });
+    a.run(0.2, |_, _| false);
+    let phase = |a: &Arena| a.driver.combat.fighter(a.npc).map(|f| f.phase);
+    assert_eq!(phase(&a), Some(Phase::Paralyzed));
+    let hit = a.driver.player_attack(&mut a.rt, a.player, 0.0, true);
+    assert!(hit.is_some_and(|b| b.power));
+    assert_eq!(phase(&a), Some(Phase::Paralyzed));
+}
+
+#[test]
+fn a_foe_gone_within_the_draw_time_leaves_no_draw_behind() {
+    let mut a = arena(bare, Vec3::new(100.0, 0.0, 0.0));
+    let player = a.rt.player();
+    a.driver.combat.start(a.npc, player);
+    a.tick();
+    let phase = |a: &Arena| a.driver.combat.fighter(a.npc).map(|f| f.phase);
+    assert_eq!(phase(&a), Some(Phase::Drawing));
+    a.rt.set_combat_target(a.npc, None);
+    a.run(30.0, |_, _| false);
+    assert!(
+        matches!(phase(&a), None | Some(Phase::Calm)),
+        "{:?}",
+        phase(&a)
+    );
+}
