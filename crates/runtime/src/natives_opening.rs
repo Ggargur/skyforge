@@ -47,6 +47,15 @@ impl Runtime {
         }
     }
 
+    /// Asks for a save, as the scripts do.
+    pub fn request_save(&mut self, request: SaveRequest) {
+        let mut st = lock(&self.shared);
+        match request {
+            SaveRequest::Save => st.save_requests.save = true,
+            SaveRequest::Auto => st.save_requests.auto = true,
+        }
+    }
+
     /// The host made (or gave up on) the save asked for.
     pub fn save_made(&mut self, request: SaveRequest) {
         let mut st = lock(&self.shared);

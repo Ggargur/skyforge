@@ -1179,7 +1179,6 @@ impl<A: AudioOut> Session<A> {
         }
         self.update_scripts(dt, paused, scene);
         self.update_ui_messages();
-        self.make_requested_save();
         self.update_map(dt);
         if !paused {
             self.discover_markers();
@@ -1220,6 +1219,7 @@ impl<A: AudioOut> Session<A> {
         }
         self.go(scene);
         self.scripted_travel(scene);
+        self.make_requested_save();
         self.poll_saves(scene);
         self.update_loading(dt, scene);
         if self.tick_times.len() == TICK_TIMES {

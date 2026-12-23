@@ -47,8 +47,8 @@ resurrect, essential, protected and bleedout, misc stats (`QueryStat`,
 music, weather, `Debug`, and update registrations.
 
 `Game.RequestSave` and `RequestAutoSave` are carried out by the viewer once
-saving is allowed and nothing is being written (the autosave setting
-applies). `Message.ShowAsHelpMessage` and `ResetHelpMessage` show on the
+saving is allowed, no load is in progress and the player has arrived where
+the scripts sent it (the autosave setting applies). `Message.ShowAsHelpMessage` and `ResetHelpMessage` show on the
 HUD's tutorial hint until their input event is performed; the text's input
 tags become key names, not button art. Also: `MoveToMyEditorLocation`,
 `GetDistance`, `GetWorldSpace`, `Cell.IsInterior`, `FormList.Find` and

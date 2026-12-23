@@ -61,9 +61,14 @@ impl HelpMessages {
         });
     }
 
-    /// `ResetHelpMessage`: the event's message may show again.
+    /// `ResetHelpMessage`: the event is free for a message again, the same
+    /// or another, so one still listed for it goes. (The game's scripts
+    /// reset an event right before they show its next message, and end a
+    /// quest's messages with a reset alone.)
     pub fn reset(&mut self, event: &str) {
-        self.done.remove(&event.to_ascii_lowercase());
+        let event = event.to_ascii_lowercase();
+        self.list.retain(|e| e.event != event);
+        self.done.remove(&event);
     }
 
     /// The player did `event`: its message goes, for good.
@@ -194,6 +199,19 @@ mod tests {
         h.reset("JUMP");
         h.show("Jump", "Jump up", 0.0, 0.0, 0);
         assert_eq!(h.update(0.0), Some("Jump up"));
+    }
+
+    #[test]
+    fn a_reset_makes_way_for_another_message_of_the_event() {
+        let mut h = HelpMessages::default();
+        h.show("Activate", "Wait", 60.0, 0.0, 1);
+        h.show("Activate", "Reel in", 60.0, 0.0, 1);
+        assert_eq!(h.update(1.0), Some("Wait"));
+        h.reset("Activate");
+        h.show("Activate", "Reel in", 60.0, 0.0, 1);
+        assert_eq!(h.update(1.0), Some("Reel in"));
+        h.reset("Activate");
+        assert_eq!(h.update(0.0), None);
     }
 
     #[test]

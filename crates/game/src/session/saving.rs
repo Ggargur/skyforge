@@ -101,12 +101,17 @@ impl<A: AudioOut> Session<A> {
     }
 
     /// Makes the save a script asked for (`Game.RequestSave`,
-    /// `RequestAutoSave`), once nothing is being written.
+    /// `RequestAutoSave`), once no load is in progress and the player is
+    /// where the scripts sent it: they move it and ask in one go, and a
+    /// save on the way would hold the place left.
     ///
     /// TODO(unverified): that a request made while saving is turned off
     /// (`SetInChargen`) is held until it is allowed again.
     pub(super) fn make_requested_save(&mut self) {
         if self.turn.is_dead() || !self.player_controls().saving {
+            return;
+        }
+        if self.travel.is_waiting() || self.teleport.is_some() {
             return;
         }
         if matches!(self.saves.flow.check_save(), saves::SaveCheck::Refuse(_)) {
