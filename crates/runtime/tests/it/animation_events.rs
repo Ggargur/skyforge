@@ -286,9 +286,8 @@ fn an_idle_played_on_an_actor_reaches_its_dependents_and_their_parts_are_kept() 
         call(rt, obj(BOSS, "Actor"), "PlayIdle", vec![idle]);
         rt.take_animation_requests()
             .into_iter()
-            .filter_map(|r| match r {
-                AnimationRequest::Event { reference, .. } => Some(reference),
-                _ => None,
+            .map(|r| match r {
+                AnimationRequest::Event { reference, .. } => reference,
             })
             .collect::<Vec<_>>()
     };
