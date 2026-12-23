@@ -269,11 +269,7 @@ impl<'a> Linker<'a> {
 
     /// Link the first object of the file into a class whose parent is
     /// already resolved.
-    pub fn link(
-        mut self,
-        parent: Option<ClassId>,
-        classes: &[Class],
-    ) -> Result<Class, LinkError> {
+    pub fn link(mut self, parent: Option<ClassId>, classes: &[Class]) -> Result<Class, LinkError> {
         let pex = self.pex;
         self.inherit(parent, classes);
         let obj = pex.objects.first().ok_or_else(|| LinkError::NoObject {

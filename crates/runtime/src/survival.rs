@@ -69,8 +69,7 @@ impl Runtime {
     /// decoded from their records again.
     pub fn survival_mode(&self) -> Option<SurvivalMode> {
         let mut st = lock(&self.shared);
-        let mut read =
-            |plugin, local| form(&st, plugin, local).and_then(|id| st.global(id));
+        let mut read = |plugin, local| form(&st, plugin, local).and_then(|id| st.global(id));
         let toggle = read(PLUGIN, TOGGLE)?;
         // A cast of NaN or of less than zero is zero.
         let temperature = read(UPDATE, TEMPERATURE).unwrap_or(0.0) as u8;

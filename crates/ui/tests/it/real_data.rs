@@ -959,10 +959,17 @@ fn the_hud_shows_survival_penalties_until_the_mode_is_off() {
         None,
         "hud_survival.png",
     );
-    assert!(bar_length(&px, 0, 1280) > 0, "full bars with a penalty show");
+    assert!(
+        bar_length(&px, 0, 1280) > 0,
+        "full bars with a penalty show"
+    );
     let off = [survival.clone(), sky_ui::HudState::default()];
     let px = draw_hud(&a, &off, 600, None, "hud_survival_off.png");
-    assert_eq!(bar_length(&px, 0, 1280), 0, "full meters hide again, as after any fill");
+    assert_eq!(
+        bar_length(&px, 0, 1280),
+        0,
+        "full meters hide again, as after any fill"
+    );
     assert_eq!(bottom_pixels(&px, 0, 1280), 0, "and their penalties");
 
     let mut h = sky_ui::Hud::new(hud(&a));

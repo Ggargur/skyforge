@@ -388,11 +388,16 @@ fn survival_mode_runs_penalises_and_switches_off() {
     assert!(mode.hunger > 5.0 && mode.exhaustion > 5.0, "{mode:?}");
     for (name, penalty) in [("Stamina", mode.hunger), ("Magicka", mode.exhaustion)] {
         let max = rt.actor_value_max(player, name).expect("value");
-        assert!((max - (100.0 - penalty)).abs() < 1.0, "{name} {max} {penalty}");
+        assert!(
+            (max - (100.0 - penalty)).abs() < 1.0,
+            "{name} {max} {penalty}"
+        );
     }
 
     let before = rt.global(hunger_need).expect("hunger");
-    let apple = rt.magic_item(GlobalFormId::new(APPLE.0, APPLE.1)).expect("apple");
+    let apple = rt
+        .magic_item(GlobalFormId::new(APPLE.0, APPLE.1))
+        .expect("apple");
     rt.apply_magic(Cast {
         item: &apple,
         target: player,
