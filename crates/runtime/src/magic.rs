@@ -1599,7 +1599,12 @@ impl State {
     }
 
     /// Sets how much of the charge of `holder`'s `weapon` is used.
-    pub(crate) fn set_charge_used(&mut self, holder: GlobalFormId, weapon: GlobalFormId, used: f32) {
+    pub(crate) fn set_charge_used(
+        &mut self,
+        holder: GlobalFormId,
+        weapon: GlobalFormId,
+        used: f32,
+    ) {
         let c = &mut self.magic.charges;
         if c.len() < MAX_CHARGES || c.contains_key(&(holder, weapon)) {
             c.insert((holder, weapon), used);

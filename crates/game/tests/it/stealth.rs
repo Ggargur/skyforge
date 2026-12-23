@@ -429,8 +429,12 @@ fn a_sneak_attack_multiplies_by_weapon_and_perks() {
     a.sneak(0.0);
     a.run(1.5);
     a.driver.combat.set_gear(p, gear);
-    a.driver
-        .player_swing(&mut a.rt, (a.player, 0.0), sky_game::combat::Swing::Left, false);
+    a.driver.player_swing(
+        &mut a.rt,
+        (a.player, 0.0),
+        sky_game::combat::Swing::Left,
+        false,
+    );
     let blows = a.driver.combat.take_blows();
     assert_eq!(blows.first().map(|b| b.sneak), Some(3.0));
 }

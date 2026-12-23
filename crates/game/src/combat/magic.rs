@@ -1742,7 +1742,10 @@ impl Combat {
         weapon: Option<GlobalFormId>,
     ) {
         let player = rt.player();
-        let held = self.gear.get(&attacker).and_then(|g| g.held(weapon).cloned());
+        let held = self
+            .gear
+            .get(&attacker)
+            .and_then(|g| g.held(weapon).cloned());
         if let Some(w) = held
             && w.info.animation_type != sky_world::actors::ANIM_STAFF
             && let Some((item, charge)) = self.spells.enchantment(rt, &w)

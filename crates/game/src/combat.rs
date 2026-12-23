@@ -149,8 +149,8 @@ pub mod shout;
 pub mod style;
 pub mod summon;
 pub mod swing;
-pub(crate) use magic::RELEASE_EVENT;
 pub use attacks::Swing;
+pub(crate) use magic::RELEASE_EVENT;
 pub use magic::{
     CAST_IN_MELEE, CLOAK_EVERY, CastReport, DEFAULT_SPELL_RANGE, HEAL_BELOW, Knockdown,
     MAX_SPELL_RANGE, NPC_CAST_TIME, NPC_STREAM, NoCast, PUSH_SPEED, RAGDOLL_PUSH, STREAM_RADIUS,
