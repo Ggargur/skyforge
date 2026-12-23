@@ -249,6 +249,8 @@ pub struct RuntimeSnapshot {
     /// When the player left each cell (they reset after the respawn
     /// hours).
     pub resets: crate::cell_resets::ResetSnapshot,
+    /// Actors tied to vehicles ([`crate::vehicle`]).
+    pub riders: Vec<(GlobalFormId, GlobalFormId)>,
     pub rng: u64,
     /// `Say` stacks: a load ends them (the lines were being said).
     pub say_waiting: Vec<u64>,
@@ -506,6 +508,7 @@ impl Runtime {
             // Saved above (`changed_refs`).
             refs: _,
             refused_quests,
+            riders,
             rng,
             save_requests: _,
             scenes,
@@ -559,6 +562,7 @@ impl Runtime {
         let pickpocket = pickpocket.snapshot();
         let progression = guard_progression;
         let resets = guard_resets;
+        let riders = riders.iter().map(|(r, v)| (*r, *v)).collect();
         let scenes = scenes.snapshot();
         let shouts = shouts.snapshot();
         let speech = speech.snapshot();
@@ -842,6 +846,7 @@ impl Runtime {
             refused_quests: refused_quests.clone(),
             registrations,
             resets,
+            riders,
             rng: *rng,
             say_waiting,
             scenes,
@@ -1153,6 +1158,7 @@ impl Runtime {
         st.favorites.restore(&snap.favorites);
         st.controls = snap.controls.clone();
         st.tethers = snap.tethers.iter().copied().collect();
+        st.riders = snap.riders.iter().copied().collect();
         st.markers.restore(&snap.markers);
         st.restore_teammates(&snap.teammates);
         st.character = snap.character.clone();

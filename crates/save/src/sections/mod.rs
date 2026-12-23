@@ -59,6 +59,7 @@ mod owners;
 mod progression;
 mod ragdolls;
 mod resets;
+mod rides;
 mod runtime;
 mod scenes;
 mod shouts;
@@ -131,6 +132,7 @@ pub(crate) const OPTIONAL: &[SavedSection] = &[
     section!(b"PHYS", 1, bodies),
     section!(b"PROG", 1, progression),
     section!(b"RGDL", 1, ragdolls),
+    section!(b"RIDE", 1, rides),
     section!(b"RSET", 1, resets),
     section!(b"SCNE", 1, scenes),
     section!(b"SHOU", 1, shouts),
@@ -152,7 +154,7 @@ const FIRST: &[&[u8; 4]] = &[
     b"AVAL", b"DLOG", b"SKY_", b"INVT", b"MAGI", b"SHOU", b"CRIM", b"BRTR",
     b"THIF", b"BOOK", b"CRFT", b"SOND", b"AIPR", b"PHYS", b"RGDL", b"STAT",
     b"PROG", b"RSET", b"SPCH", b"SCNE", b"SUMN", b"STMG", b"OWNR", b"FLYR",
-    b"FAVS", b"MARK", b"TEAM", b"CTRL", b"CART", b"CHAR", b"TRIG",
+    b"FAVS", b"MARK", b"TEAM", b"CTRL", b"CART", b"RIDE", b"CHAR", b"TRIG",
 ];
 
 /// The sections in the order they are written and read (each after

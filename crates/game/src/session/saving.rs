@@ -415,6 +415,8 @@ impl<A: AudioOut> Session<A> {
         self.forget_rest();
         // The furniture too: the player is not on the old game's chair.
         self.forget_furniture();
+        // Nor does the view turn from the old game's seat to the new one's.
+        (self.ride_heading, self.ride_eye) = (None, None);
         if self.crafting.take().is_some()
             && let Some(menu) = self.ui.as_mut().and_then(|u| u.crafting())
         {

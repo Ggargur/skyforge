@@ -1097,13 +1097,7 @@ impl ScriptHost {
                 continue;
             }
             // A reference listed by two cells belongs to the newer one.
-            if let Some(old) = self.table.entries.get(&id).map(|e| e.cell) {
-                self.table
-                    .cells
-                    .entry(old)
-                    .and_modify(|v| v.retain(|x| *x != id));
-                self.forget(id);
-            }
+            self.take_out(id);
             if let Some(p) = r.enable_parent {
                 self.table.children.entry(p).or_default().push(id);
             }
@@ -1394,13 +1388,25 @@ impl ScriptHost {
 
     /// Takes `id` out of the table and the cell that lists it.
     fn take_out(&mut self, id: GlobalFormId) {
-        if let Some(old) = self.table.entries.get(&id).map(|e| e.cell) {
-            self.table
-                .cells
-                .entry(old)
-                .and_modify(|v| v.retain(|x| *x != id));
-            self.forget(id);
+        let Some(old) = self.table.entries.get(&id).map(|e| e.cell) else {
+            return;
+        };
+        if let Some(v) = self.table.cells.get_mut(&old)
+            && let Some(at) = v.iter().position(|x| *x == id)
+        {
+            v.remove(at);
+            // The cell's work goes by the place in this list: what was
+            // behind the one taken moved down one.
+            for job in &mut self.jobs {
+                if let Job::Load { cell, next } | Job::Loaded { cell, next } = job
+                    && *cell == old
+                    && at < *next
+                {
+                    *next -= 1;
+                }
+            }
         }
+        self.forget(id);
     }
 
     /// Reads the state of `ids` in the runtime a few per frame (after other

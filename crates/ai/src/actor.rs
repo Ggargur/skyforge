@@ -368,6 +368,8 @@ pub struct AiActor {
     pending: f32,
     /// Held by the game ([`Ai::hold`]): not ticked.
     held: bool,
+    /// On a vehicle ([`Ai::ride`]).
+    riding: bool,
     /// Flying under the game's control ([`Ai::set_flying`]): its package
     /// is chosen, but nothing else is ticked.
     flying: bool,
@@ -738,6 +740,7 @@ impl Ai {
             evaluate_in: -evaluate_in,
             pending: 0.0,
             held: false,
+            riding: false,
             flying: false,
             wish: None,
             talking: None,
@@ -854,6 +857,35 @@ impl Ai {
         if let Some(a) = self.actors.iter_mut().find(|a| a.reference == reference) {
             a.held = held;
         }
+    }
+
+    /// Puts an actor on a vehicle at `feet` facing `yaw`, radians
+    /// counter-clockwise from +x (`Some`, told each frame), or lets it off
+    /// (`None`). A riding actor neither walks nor falls; its package is
+    /// still chosen. Off, it walks on from where it was last put.
+    pub fn ride(&mut self, reference: GlobalFormId, at: Option<(Vec3, f32)>) {
+        let Some(a) = self.actors.iter_mut().find(|a| a.reference == reference) else {
+            return;
+        };
+        let Some((feet, yaw)) = at.filter(|(f, y)| f.is_finite() && y.is_finite()) else {
+            if a.riding {
+                a.riding = false;
+                a.evaluate_in = 0.0;
+            }
+            return;
+        };
+        if !a.riding {
+            a.riding = true;
+            a.mover = None;
+            a.search = None;
+            a.status = MoveStatus::Idle;
+            if a.using.take().is_some() {
+                a.pose = None;
+                self.furniture.release(reference);
+            }
+        }
+        a.body = Body::Kinematic(feet);
+        a.yaw = yaw;
     }
 
     /// Hands an actor's body to the game's flight ([`Ai::fly`]), or takes
@@ -1133,10 +1165,13 @@ impl Ai {
                 a.pending = 0.0;
                 continue;
             }
-            if a.flying {
+            if a.flying || a.riding {
                 // The game steers it; only its package is still chosen,
                 // for what it asks of a flier.
                 a.pending = 0.0;
+                if a.riding {
+                    a.blend.update(0.0, f.dt);
+                }
                 evaluate_package(
                     a,
                     &f.time,

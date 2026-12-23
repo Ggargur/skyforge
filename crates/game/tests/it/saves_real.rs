@@ -397,6 +397,7 @@ fn runtime_diff(a: &RuntimeSnapshot, b: &RuntimeSnapshot) -> Vec<String> {
         refused_quests,
         registrations,
         resets,
+        riders,
         rng,
         say_waiting,
         scenes,
@@ -503,6 +504,7 @@ fn runtime_diff(a: &RuntimeSnapshot, b: &RuntimeSnapshot) -> Vec<String> {
     list("refused_quests", refused_quests, &b.refused_quests, &mut o);
     list("registrations", registrations, &b.registrations, &mut o);
     one("resets", resets, &b.resets, &mut o);
+    one("riders", riders, &b.riders, &mut o);
     one("rng", rng, &b.rng, &mut o);
     list("say_waiting", say_waiting, &b.say_waiting, &mut o);
     one("scenes", scenes, &b.scenes, &mut o);

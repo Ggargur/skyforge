@@ -374,6 +374,8 @@ fn full_save() -> SaveGame {
             l
         },
     };
+    // `RIDE`
+    rt.riders = vec![(f(45), f(43))];
     // `RSET`
     rt.resets = sky_runtime::cell_resets::ResetSnapshot {
         left: vec![(f(60), 100.5, true), (f(61), 7.0, false)],
@@ -537,6 +539,7 @@ const PINS: &[([u8; 4], u64, usize, u64)] = &[
     (*b"PROG", 1, 24, 0xe7bb9d167b164bc6),
     (*b"PVM_", 1, 30, 0x042a3110292eaa1d),
     (*b"RGDL", 1, 60, 0xd772bef4349378de),
+    (*b"RIDE", 1, 8, 0x858a978c09449802),
     (*b"RSET", 1, 27, 0x6156589b14aa6b36),
     (*b"RUNT", 1, 60, 0xbc495fdae247ff28),
     (*b"SCNE", 1, 17, 0x0a7ae385c1549ee2),
@@ -602,7 +605,7 @@ const FIRST: &[&[u8; 4]] = &[
     b"AVAL", b"DLOG", b"SKY_", b"INVT", b"MAGI", b"SHOU", b"CRIM", b"BRTR",
     b"THIF", b"BOOK", b"CRFT", b"SOND", b"AIPR", b"PHYS", b"RGDL", b"STAT",
     b"PROG", b"RSET", b"SPCH", b"SCNE", b"SUMN", b"STMG", b"OWNR", b"FLYR",
-    b"FAVS", b"MARK", b"TEAM", b"CTRL", b"CART", b"CHAR", b"TRIG",
+    b"FAVS", b"MARK", b"TEAM", b"CTRL", b"CART", b"RIDE", b"CHAR", b"TRIG",
 ];
 
 #[test]

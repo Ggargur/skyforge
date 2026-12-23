@@ -691,6 +691,16 @@ impl Animator {
         true
     }
 
+    /// [`Animator::send_event`] for an idle or event a script asked for:
+    /// one that no state takes enters the machine that has a global
+    /// wildcard for it (the cart idles, `Instance::enter_global`).
+    pub fn play(&mut self, name: &str) -> bool {
+        if !self.would_take(name) {
+            self.instance.enter_global(&self.project, name);
+        }
+        self.send_event(name)
+    }
+
     /// Whether an update since the last attack or bash event sent
     /// ([`is_attack_event`]) left it untaken: the graph would not play it
     /// (drawing, in the air, staggered). False before that update.

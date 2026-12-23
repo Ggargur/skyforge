@@ -349,7 +349,11 @@ impl<A: AudioOut> Session<A> {
                 &wall,
             )
         } else {
-            self.camera
+            let position = self.ride_eye.unwrap_or(self.camera.position);
+            FlyCamera {
+                position,
+                ..self.camera
+            }
         }
     }
 }
