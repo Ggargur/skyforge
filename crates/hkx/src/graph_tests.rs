@@ -2350,3 +2350,26 @@ fn would_take_asks_the_current_states_only() {
     // The swing fades out: its events are no longer asked for.
     assert!(!a.would_take(&p, "next"));
 }
+
+/// The sit machine is only reached through `Sit`; a global wildcard in it
+/// takes the graph there from standing.
+#[test]
+fn a_global_wildcard_enters_a_machine_the_graph_is_not_in() {
+    let mut g = graph();
+    let NodeKind::StateMachine(sit) = &mut g.nodes[6].kind else {
+        panic!("the sit machine");
+    };
+    sit.wildcard.push(Transition {
+        flags: transition_flags::DISABLE_CONDITION | transition_flags::IS_GLOBAL_WILDCARD,
+        ..on(SIT_EXIT_EV, 2)
+    });
+    let p = Project::new(character("male"), vec![("Behaviors\\Root.hkx".into(), g)]);
+    let mut a = Instance::new(&p);
+    a.update(&p, 0.1);
+    assert!(!a.would_take(&p, "sitExit"));
+    // Without a global wildcard nothing is entered.
+    assert!(!a.enter_global(&p, "moveStop"));
+    assert!(a.enter_global(&p, "sitExit"));
+    a.update(&p, 0.1);
+    assert_eq!(a.active_states(&p), ["Sit", "SitExit"]);
+}

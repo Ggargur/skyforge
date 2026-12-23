@@ -1342,6 +1342,65 @@ struct Slot {
     rt: Rt,
 }
 
+/// The first machine at or below `id` with a global wildcard for
+/// `event`: pushes `(machine, state)` for it and for each machine above.
+fn global_path(
+    p: &Project,
+    graph: u16,
+    id: NodeId,
+    event: u16,
+    depth: usize,
+    budget: &mut usize,
+    path: &mut Vec<(u64, i32)>,
+) -> bool {
+    if depth > MAX_DEPTH || *budget == 0 {
+        return false;
+    }
+    *budget -= 1;
+    let Some(node) = p.node(graph, id) else {
+        return false;
+    };
+    let mut under = |g: u16, child: Option<NodeId>, path: &mut Vec<(u64, i32)>| {
+        child.is_some_and(|c| global_path(p, g, c, event, depth + 1, budget, path))
+    };
+    match &node.kind {
+        NodeKind::StateMachine(sm) => {
+            let own = sm.wildcard.iter().find(|t| {
+                let local = usize::try_from(t.event).ok();
+                let global = local
+                    .and_then(|e| p.data.get(usize::from(graph))?.events.get(e))
+                    == Some(&event);
+                global
+                    && t.flags & transition_flags::IS_GLOBAL_WILDCARD != 0
+                    && t.flags & transition_flags::DISABLED == 0
+                    && sm.state_index(t.to_state).is_some()
+            });
+            if let Some(t) = own {
+                path.push((key(graph, id), t.to_state));
+                return true;
+            }
+            sm.states.iter().any(|s| {
+                let found = under(graph, s.generator, path);
+                if found {
+                    path.push((key(graph, id), s.id));
+                }
+                found
+            })
+        }
+        NodeKind::Wrapper { generator } | NodeKind::ModifierGenerator { generator, .. } => {
+            under(graph, *generator, path)
+        }
+        NodeKind::Selector { generators, .. } => generators.iter().any(|g| under(graph, *g, path)),
+        NodeKind::Blender(b) => b.children.iter().any(|c| under(graph, c.generator, path)),
+        NodeKind::Reference { .. } => p
+            .data
+            .get(usize::from(graph))
+            .and_then(|d| *d.references.get(id as usize)?)
+            .is_some_and(|g| under(g, p.graphs.get(usize::from(g)).and_then(|g| g.root), path)),
+        NodeKind::Clip(_) | NodeKind::Modifier(_) | NodeKind::Other => false,
+    }
+}
+
 fn key(graph: u16, node: NodeId) -> u64 {
     (u64::from(graph) << 32) | u64::from(node)
 }
@@ -1359,6 +1418,9 @@ pub struct Instance {
     taken: Vec<u16>,
     /// Nested states asked for by transitions: state machine → state.
     nested: HashMap<u64, i32>,
+    /// The states a global wildcard leads through, for the next update
+    /// ([`Instance::enter_global`]).
+    forced: HashMap<u64, i32>,
     tick: u32,
     visits: usize,
     out: Vec<ClipSample>,
@@ -1453,6 +1515,28 @@ impl Instance {
     /// The clips of the last update.
     pub fn clips(&self) -> &[ClipSample] {
         &self.out
+    }
+
+    /// Takes a global wildcard (`IS_GLOBAL_WILDCARD`) for `name` in a
+    /// machine the graph is not in: the next update puts every machine
+    /// above it in the state that holds it, and that machine in the
+    /// state the transition names. False when no machine has one.
+    ///
+    /// TODO(unverified): that a global wildcard enters its machine from
+    /// anywhere is read from the flag's name (HKX2Library); the vanilla
+    /// cart idles are reached no other way.
+    pub fn enter_global(&mut self, p: &Project, name: &str) -> bool {
+        let (Some(event), Some(root)) = (p.event(name), p.graphs.first().and_then(|g| g.root))
+        else {
+            return false;
+        };
+        let mut path = Vec::new();
+        let mut budget = MAX_VISITS;
+        if !global_path(p, 0, root, event, 0, &mut budget, &mut path) {
+            return false;
+        }
+        self.forced = path.into_iter().collect();
+        true
     }
 
     /// Whether a state machine walked in the last update is still fading
@@ -1588,6 +1672,8 @@ impl Instance {
                 depth: 0,
             };
             self.walk(p, 0, root, ctx);
+            // What the walk did not reach is not owed to a later one.
+            self.forced.clear();
         }
         self.raise_followed();
         self.run_modifiers(p);
@@ -2035,6 +2121,10 @@ impl Instance {
             self.nested.contains_key(&k) && self.is_active(k)
                 || self.restarts(p, graph, id, node, sm, effect)
         });
+        let forced = self.forced.remove(&k);
+        if let Some(state) = forced.filter(|_| !self.is_active(k)) {
+            self.nested.insert(k, state);
+        }
         let start = if self.is_active(k) && !restart {
             0
         } else {
@@ -2081,7 +2171,16 @@ impl Instance {
         // The state a transition goes to this update, and what its effect
         // says about the machines still playing there.
         let mut entered = None;
-        if active && !again && !restart {
+        if let Some(to) = forced.filter(|&to| active && !again && to != current) {
+            if let Some(i) = sm.state_index(current) {
+                self.raise(p, graph, &sm.states[i].exit_events);
+            }
+            current = to;
+            fade = None;
+            if let Some(i) = sm.state_index(current) {
+                self.raise(p, graph, &sm.states[i].enter_events);
+            }
+        } else if active && !again && !restart {
             if let Some(t) = self.pick_transition(p, graph, id, sm, current, &self.events) {
                 if let Some(&e) = usize::try_from(t.event)
                     .ok()
