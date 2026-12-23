@@ -93,9 +93,7 @@ impl LiveAi {
             let Some(d) = self.dressed.get_mut(&id) else {
                 continue;
             };
-            if self.driver.ai.actor(id).is_some()
-                && self.driver.combat.gear(id) != Some(&d.gear)
-            {
+            if self.driver.ai.actor(id).is_some() && self.driver.combat.gear(id) != Some(&d.gear) {
                 self.driver.combat.set_gear(id, d.gear.clone());
             }
             if let Some(recipe) = &mut d.recipe {

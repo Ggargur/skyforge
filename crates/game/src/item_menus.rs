@@ -391,7 +391,7 @@ impl ItemsView {
     pub fn open_actor_inventory(
         &mut self,
         cx: &mut ItemsContext<'_>,
-        mut ui: Option<&mut UiLayer>,
+        ui: Option<&mut UiLayer>,
         actor: GlobalFormId,
     ) -> bool {
         let busy = ui.as_ref().is_some_and(|ui| ui.open_item_menu().is_some());
@@ -408,7 +408,7 @@ impl ItemsView {
         self.pocket = None;
         self.trade = Some((actor, cx.rt.parent_cell(actor)));
         self.container = Some(actor);
-        let Some(ui) = ui.as_deref_mut() else {
+        let Some(ui) = ui else {
             return true;
         };
         let name = actor_name(cx, actor);
@@ -1341,25 +1341,35 @@ mod tests {
         assert!(cx.rt.inventory(her).equipped.contains(&iid(CUIRASS)));
         let (items, _) = view.lists(&mut cx, Some(her));
         assert!(items.iter().all(|i| !i.stealing));
-        let cuirass = items.iter().find(|i| i.id == u64::from(iid(CUIRASS).0));
-        assert!(cuirass.is_some_and(|i| i.in_container && i.equipped), "worn");
-        let mut send = |view: &mut ItemsView, cx: &mut ItemsContext<'_>, e| {
+        let cuirass = items.iter().find(|i| i.id == iid(CUIRASS).0);
+        assert!(
+            cuirass.is_some_and(|i| i.in_container && i.equipped),
+            "worn"
+        );
+        let send = |view: &mut ItemsView, cx: &mut ItemsContext<'_>, e| {
             let mut step = ItemsStep::default();
             view.menu_event(cx, None, ItemMenuKind::Container, e, &mut step);
         };
-        let (id, count) = (u64::from(iid(SWORD).0), 1);
+        let (id, count) = (iid(SWORD).0, 1);
         send(&mut view, &mut cx, ItemMenuEvent::Store { id, count });
         assert_eq!(cx.rt.item_count(her, iid(SWORD)), 2);
-        assert!(cx.rt.inventory(her).equipped.contains(&iid(SWORD)), "in hand");
+        assert!(
+            cx.rt.inventory(her).equipped.contains(&iid(SWORD)),
+            "in hand"
+        );
         send(&mut view, &mut cx, ItemMenuEvent::Take { id, count });
         assert_eq!(cx.rt.item_count(me, iid(SWORD)), 2);
         assert_eq!(cx.rt.inventory(me).stolen_count(iid(SWORD)), 0);
         assert_eq!(cx.rt.item_count(her, iid(SWORD)), 1);
         // The outfit's cuirass stays, and she takes no second one.
-        let armor = u64::from(iid(CUIRASS).0);
+        let armor = iid(CUIRASS).0;
         let had = cx.rt.item_count(her, iid(CUIRASS));
         send(&mut view, &mut cx, ItemMenuEvent::Take { id: armor, count });
-        send(&mut view, &mut cx, ItemMenuEvent::Store { id: armor, count });
+        send(
+            &mut view,
+            &mut cx,
+            ItemMenuEvent::Store { id: armor, count },
+        );
         assert_eq!(cx.rt.item_count(her, iid(CUIRASS)), had);
         assert_eq!(cx.rt.item_count(me, iid(CUIRASS)), 1);
         // No room for a sword of weight 9.

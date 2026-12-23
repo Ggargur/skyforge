@@ -7,7 +7,6 @@
 use std::path::PathBuf;
 
 use glam::Vec3;
-use winit::keyboard::KeyCode;
 use sky_game::audio::fake::FakeAudio;
 use sky_game::boot::GameLog;
 use sky_game::session::{Input, Session, SessionConfig};
@@ -15,6 +14,7 @@ use sky_game::sink::RecordingScene;
 use sky_loadorder::GlobalFormId;
 use sky_papyrus::{ObjRef, Value};
 use sky_runtime::form_handle;
+use winit::keyboard::KeyCode;
 
 use crate::common::Headless;
 
@@ -235,7 +235,11 @@ fn a_hireling_wears_what_a_trade_gives_her() {
     let rt = r.session.runtime_mut().expect("runtime");
     assert_eq!(rt.dressed_actors(), [jenassa], "the line opened the trade");
     let me = rt.player();
-    assert_eq!(rt.relationship_rank(jenassa, me), 3, "a follower is an ally");
+    assert_eq!(
+        rt.relationship_rank(jenassa, me),
+        3,
+        "a follower is an ally"
+    );
     let max = rt.actor_value(jenassa, "carryweight").expect("carries");
     assert!(max >= 100.0, "{max}");
     let outfit = world.npc_outfit(rt.base_of(jenassa).expect("base"), jenassa);
@@ -267,29 +271,44 @@ fn a_hireling_wears_what_a_trade_gives_her() {
     r.step(&Input::press(KeyCode::F9));
     r.step(&Input::release(KeyCode::F9));
     r.until("the load", 120, |s, _| {
-        s.stands()
-            && !s.worn_by(jenassa).is_empty()
-            && !s.worn_by(jenassa).contains(&CUIRASS)
+        s.stands() && !s.worn_by(jenassa).is_empty() && !s.worn_by(jenassa).contains(&CUIRASS)
     });
     steps(&mut r);
     let worn = r.session.worn_by(jenassa);
-    assert!(armor.iter().all(|f| worn.contains(f)), "{worn:x?} {armor:x?}");
+    assert!(
+        armor.iter().all(|f| worn.contains(f)),
+        "{worn:x?} {armor:x?}"
+    );
     give(&mut r);
     let worn = r.session.worn_by(jenassa);
-    assert!(worn.contains(&CUIRASS) && worn.contains(&SWORD), "{worn:x?}");
+    assert!(
+        worn.contains(&CUIRASS) && worn.contains(&SWORD),
+        "{worn:x?}"
+    );
     // Out of the cell and back, she still does.
     let inn = r.session.space();
     r.session.use_nearest_door();
     r.until("Whiterun", 120, |s, _| s.space() != inn && s.stands());
+    // She runs there once the AI has read her again.
+    r.until("her", 120, |s, _| !s.worn_by(jenassa).is_empty());
     steps(&mut r);
     let worn = r.session.worn_by(jenassa);
-    assert!(worn.contains(&CUIRASS) && worn.contains(&SWORD), "{worn:x?}");
+    assert!(
+        worn.contains(&CUIRASS) && worn.contains(&SWORD),
+        "{worn:x?}"
+    );
     let rt = r.session.runtime_mut().expect("runtime");
     for f in [CUIRASS, SWORD] {
         assert_eq!(rt.transfer(jenassa, me, f, 1), 1);
     }
     steps(&mut r);
     let worn = r.session.worn_by(jenassa);
-    assert!(!worn.contains(&CUIRASS) && !worn.contains(&SWORD), "{worn:x?}");
-    assert!(armor.iter().all(|f| worn.contains(f)), "{worn:x?} {armor:x?}");
+    assert!(
+        !worn.contains(&CUIRASS) && !worn.contains(&SWORD),
+        "{worn:x?}"
+    );
+    assert!(
+        armor.iter().all(|f| worn.contains(f)),
+        "{worn:x?} {armor:x?}"
+    );
 }

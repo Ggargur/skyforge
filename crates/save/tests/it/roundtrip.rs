@@ -2126,12 +2126,23 @@ fn ranks_and_dressing_round_trip_and_an_older_save_has_the_records_ranks() {
     let me = rt.player();
     let rank = |rt: &mut Runtime| {
         let other = Value::Object(ObjRef::new(form_handle(me), "Actor"));
-        call(rt, obj(common::social::GUARD, "Actor"), "GetRelationshipRank", vec![other]).to_int()
+        call(
+            rt,
+            obj(common::social::GUARD, "Actor"),
+            "GetRelationshipRank",
+            vec![other],
+        )
+        .to_int()
     };
     let set = |rt: &mut Runtime, n: i32| {
         let other = Value::Object(ObjRef::new(form_handle(me), "Actor"));
         let args = vec![other, Value::Int(n)];
-        call(rt, obj(common::social::GUARD, "Actor"), "SetRelationshipRank", args);
+        call(
+            rt,
+            obj(common::social::GUARD, "Actor"),
+            "SetRelationshipRank",
+            args,
+        );
     };
     let before = rank(&mut rt);
     set(&mut rt, 99);
@@ -2140,7 +2151,12 @@ fn ranks_and_dressing_round_trip_and_an_older_save_has_the_records_ranks() {
     // Only a teammate's inventory opens unless forced.
     let open = |rt: &mut Runtime, force: bool| {
         let args = vec![Value::Bool(force)];
-        call(rt, obj(common::social::GUARD, "Actor"), "OpenInventory", args);
+        call(
+            rt,
+            obj(common::social::GUARD, "Actor"),
+            "OpenInventory",
+            args,
+        );
         rt.take_inventory_requests()
     };
     assert!(open(&mut rt, false).is_empty());

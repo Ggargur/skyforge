@@ -19,9 +19,9 @@ use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use sky_loadorder::GlobalFormId;
 use sky_papyrus::{NativeCall, Value};
 
+use crate::Runtime;
 use crate::natives::{boolean, form_arg, int, lock, this_ref};
 use crate::state::State;
-use crate::Runtime;
 
 /// Ranks set by scripts kept at most.
 pub const MAX_RANKS: usize = 1024;
@@ -48,10 +48,18 @@ impl FollowersSnapshot {
         if self.ranks.len() > MAX_RANKS || self.dressed.len() > MAX_DRESSED {
             return Err("too many ranks or dressed actors".into());
         }
-        if self.ranks.iter().any(|r| r.0 > r.1 || !(-4..=4).contains(&r.2)) {
+        if self
+            .ranks
+            .iter()
+            .any(|r| r.0 > r.1 || !(-4..=4).contains(&r.2))
+        {
             return Err("a rank out of range".into());
         }
-        if self.ranks.windows(2).any(|w| (w[0].0, w[0].1) >= (w[1].0, w[1].1)) {
+        if self
+            .ranks
+            .windows(2)
+            .any(|w| (w[0].0, w[0].1) >= (w[1].0, w[1].1))
+        {
             return Err("a pair ranked twice".into());
         }
         if self.dressed.windows(2).any(|w| w[0] >= w[1]) {
@@ -138,15 +146,17 @@ impl Runtime {
 
     /// The actors a trade dressed, sorted; empty nearly always.
     pub fn dressed_actors(&self) -> Vec<GlobalFormId> {
-        lock(&self.shared).followers.dressed.iter().copied().collect()
+        lock(&self.shared)
+            .followers
+            .dressed
+            .iter()
+            .copied()
+            .collect()
     }
 }
 
 /// `Actor.SetRelationshipRank`.
-pub(crate) fn set_relationship_rank(
-    st: &mut State,
-    c: &NativeCall<'_>,
-) -> Result<Value, String> {
+pub(crate) fn set_relationship_rank(st: &mut State, c: &NativeCall<'_>) -> Result<Value, String> {
     let actor = this_ref(st, c)?;
     if let Some(other) = form_arg(c, 0) {
         st.set_relationship_rank(actor, other, int(c, 1, 0));

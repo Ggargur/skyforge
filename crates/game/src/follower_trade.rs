@@ -22,9 +22,9 @@ use std::collections::BTreeSet;
 
 use sky_loadorder::GlobalFormId;
 use sky_runtime::Runtime;
+use sky_world::World;
 use sky_world::actor_stats::{pick_left_weapon, pick_ranged, pick_weapon};
 use sky_world::actors::{ActorRecords, Form, NpcInfo};
-use sky_world::World;
 
 use crate::combat::Gear;
 use crate::crafting::MadeRecords;
@@ -72,7 +72,9 @@ pub fn refuses_give(
     if is_armor(world, form) && outfit(world, rt, actor).contains(&form) {
         return Some(Refusal::GiveOutfit);
     }
-    let weight = catalog.get(world, names, form).map_or(0.0, |i| i.info.weight);
+    let weight = catalog
+        .get(world, names, form)
+        .map_or(0.0, |i| i.info.weight);
     let carried = carried_weight(catalog, world, names, &rt.inventory(actor));
     // A save from before the race's was read has none: the player's.
     let max = rt
@@ -121,11 +123,12 @@ pub fn best_gear(world: &World<'_>, rt: &Runtime, actor: GlobalFormId, dual: boo
     }
     let mut gear = gear_of(&made, &inv);
     gear.weapon = pick_weapon(&made, &stock, u64::from(actor.local_id()));
-    gear.left = gear.weapon.as_ref().filter(|_| dual).and_then(|w| {
-        pick_left_weapon(&made, &stock, u64::from(actor.local_id()), w)
-    });
-    (gear.ranged, gear.ammo) =
-        pick_ranged(&made, &stock, u64::from(actor.local_id())).unzip();
+    gear.left = gear
+        .weapon
+        .as_ref()
+        .filter(|_| dual)
+        .and_then(|w| pick_left_weapon(&made, &stock, u64::from(actor.local_id()), w));
+    (gear.ranged, gear.ammo) = pick_ranged(&made, &stock, u64::from(actor.local_id())).unzip();
     gear
 }
 
