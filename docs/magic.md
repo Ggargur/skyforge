@@ -26,7 +26,8 @@ give the shout key's timing, what a ward absorbs and how summons behave.
 player learns it if it has to. A scroll given with `--give` goes in the hand
 the same way (`--give ConjureFlameAtronachScroll --spell
 ConjureFlameAtronachScroll`). `--shout EDID` puts a shout in the voice slot
-with its words learned and unlocked. For smoke runs `--act` takes `cast`,
+with its words learned and unlocked, or
+a power by its spell's editor id. For smoke runs `--act` takes `cast`,
 `release`, `castleft`, `releaseleft`, `spell`, `shout` and `shoutrelease`.
 The magicka bar is the HUD's. A scroll used from the inventory goes to the
 right hand and is read like a spell; each read uses one up.
