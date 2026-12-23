@@ -1151,6 +1151,15 @@ impl ScriptHost {
         self.table.entries.get(&id).and_then(|e| e.shown)
     }
 
+    /// The model and place of the shown reference `id` that is no actor
+    /// (where the physics has its body, once it moved).
+    pub fn shown_thing(&self, id: GlobalFormId) -> Option<(String, Mat4)> {
+        let e = self.table.entries.get(&id)?;
+        let draw = e.draw.as_ref().filter(|d| d.actor.is_none())?;
+        let at = e.shown?;
+        Some((draw.model.clone(), e.moved.unwrap_or(at)))
+    }
+
     /// References of loaded cells.
     pub fn reference_count(&self) -> usize {
         self.table.entries.len()

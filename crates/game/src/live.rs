@@ -1448,12 +1448,15 @@ impl LiveAi {
                 ai.actor(id)
                     .map(|a| (a.feet(), a.yaw(), a.capsule().height))
             };
+            let shown = host.as_deref();
+            let thing = |id| shown.and_then(|h| h.shown_thing(id));
             let frame = crate::spell_fx::FxFrame {
                 world,
                 rt: host.as_deref().and_then(ScriptHost::runtime),
                 combat: &mut self.driver.combat,
                 art: &mut self.spell_art,
                 place: &place,
+                thing: &thing,
                 clock: self.clock,
             };
             self.spell_fx.update(frame, scene);
