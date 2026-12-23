@@ -53,6 +53,7 @@ mod loading_screen;
 mod loads;
 mod local_map;
 mod locomotion_real;
+mod made_items_real;
 mod lod_real;
 mod magic;
 mod magic_menu;

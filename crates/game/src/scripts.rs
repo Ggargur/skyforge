@@ -1902,8 +1902,14 @@ impl ScriptHost {
         // What belongs to someone else: items, containers, books, beds
         // and chairs, and plants (a door's crime is the picking of its
         // lock, a person's the pickpocket's).
-        let owned = names.is_ownable(world, base) && rt.stolen_from(id, me).is_some();
-        let text = names.activate_text_for(world, base, lock, open, e.teleport.as_ref(), owned)?;
+        // A dropped item the player enchanted: its base's verb, and the
+        // name it was given.
+        let made = rt.created_item(base);
+        let record = made.as_ref().map_or(base, |m| m.base);
+        let named = made.map(|m| m.name).filter(|n| !n.is_empty());
+        let owned = names.is_ownable(world, record) && rt.stolen_from(id, me).is_some();
+        let link = e.teleport.as_ref();
+        let text = names.activate_text_named(world, record, named, lock, open, link, owned)?;
         Some(CrosshairPrompt {
             target: id,
             text,
