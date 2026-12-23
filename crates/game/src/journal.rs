@@ -62,7 +62,7 @@ pub fn help(world: &World<'_>, names: &Names, keys: &ControlMap) -> Vec<JournalH
         .take(MAX_TOPICS)
         .filter_map(|id| {
             let title = names.full(world, id)?;
-            let mut text = names.description(world, id)?.replace("\r\n", "\n");
+            let mut text = names.description(world, id)?;
             let mut end = text.len().min(MAX_TOPIC);
             while !text.is_char_boundary(end) {
                 end -= 1;
@@ -222,11 +222,11 @@ pub fn quests(
             .filter(|&index| !rt.objective_targets(id, index).is_empty())
             .collect();
         let mut expand = |text: &str| {
-            rt.expand_text_in(text.trim(), Some(id), &mut |form| {
+            rt.expand_text_in(text.trim(), Some(id), &mut |base, form| {
                 let n = names?;
                 Some(ObjectNames {
-                    full: n.full(world, form)?,
-                    short: n.short(world, form),
+                    full: n.name_of(world, base, form)?,
+                    short: n.short_of(world, base, form),
                 })
             })
         };

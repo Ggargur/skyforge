@@ -1933,6 +1933,12 @@ impl Scene {
             )
     }
 
+    /// Whether `material` is still on the fallbacks for a texture that is
+    /// on its way: bound to the white one, a particle is a flat square.
+    fn textures_to_come(&self, r: &Renderer, material: MaterialId, textures: &[String]) -> bool {
+        !r.material_complete(material) && textures.iter().any(|t| self.texture_coming(r, t))
+    }
+
     /// Marks what the current instances use; re-requests evicted models
     /// and the missing textures of incomplete materials. The prefetch set
     /// is requested only when everything drawn is resident, and only kept
@@ -2071,6 +2077,19 @@ impl Scene {
                         }
                     }
                 }
+            }
+        }
+        for (material, textures) in self.fx.own_materials() {
+            for t in textures {
+                self.lru.touch(&Res::Texture(t.clone()), self.frame);
+            }
+            if r.material_complete(material) {
+                continue;
+            }
+            for t in textures {
+                self.waiters
+                    .wait_for(&mut self.textures, t, r.has_texture(t), material);
+                drawn_pending += usize::from(self.texture_coming(r, t));
             }
         }
         self.prefetch_open = drawn_pending == 0;

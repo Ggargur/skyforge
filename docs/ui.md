@@ -40,6 +40,21 @@ for each.
   the crosshair and its prompt, which would stand over the speaker's name,
   do not.
 
+**Texts**
+
+Every text the game hands a movie has each CR LF (the data files' line
+ends) as one LF, at the one place texts go in (`sky_ui::Menu`): a Flash
+player breaks a line at each of the two. TODO(unverified): that Scaleform
+breaks once.
+
+**Names**
+
+An actor whose record takes its base data from a template (the guards,
+for one) is named by the template, its own name when the template has
+none (`sky_game::names::Names::name_of`): in prompts, subtitles, menu
+titles, notifications and the alias tags. A notification that starts
+with a name is left out when there is none.
+
 **Message box**
 
 - `Debug.MessageBox` and `Message.Show`, with further boxes queued.
@@ -444,8 +459,9 @@ vendor resets, and for each hour's seconds at the `TimeScale` the effects,
 shout recovery and regeneration (TODO(unverified): how the original treats
 those in a skip). Game-time update registrations are held to the end and
 fire once each. Then the actors the AI knows are put where their packages
-have them at the new hour. An actor whose cell was never loaded is not known
-to the AI and is not moved.
+have them at the new hour. An actor whose cell was never loaded is known
+only when a package of its own sends it into a shown cell
+([AI](ai.md#people-of-places-not-visited)).
 
 ## Book menu
 

@@ -680,6 +680,11 @@ impl<A: AudioOut> Session<A> {
             self.camera.yaw += turn;
             ai.driver.player_put(feet);
         }
+        self.package_furniture(dt);
+        let (Some(ai), Some(sc)) = (self.ai.as_mut(), self.scripts.as_mut()) else {
+            return;
+        };
+        let (world, here) = (&self.world, self.travel.current());
         let Some(rt) = sc.host.runtime_mut() else {
             self.acts.clear();
             return;

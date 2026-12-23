@@ -11,10 +11,15 @@
 //! Nothing of the walk is saved: after a load the package is chosen again
 //! from where the player stands, and its start fragment runs again.
 //!
+//! Once a package has it on a marker of furniture, the walk ends and the
+//! player takes the furniture as if it had activated it (its graph plays
+//! the enter clip), then activates it itself so the furniture's scripts
+//! hear it ([`super::seated`]). It gets up when its own graph raises
+//! `IdleFurnitureExit`.
+//!
 //! TODO(unverified): the player's own `NPC_` packages are not read, so
-//! without an alias or scene package it stands. Using furniture puts it on
-//! the marker without the clips. It does not go round other actors, and
-//! its walk follows no door into another space.
+//! without an alias or scene package it stands. It does not go round other
+//! actors, and its walk follows no door into another space.
 
 use glam::Vec3;
 use sky_ai::{ActorSpec, Ai, AiConfig, Frame, GameTime};
@@ -37,6 +42,9 @@ pub(super) struct Driven {
     left: Vec3,
     /// The heading the host was last told.
     yaw: f32,
+    /// The player took furniture itself since the walk began: the seats
+    /// it holds are not the walk's to give up.
+    pub(super) taken: bool,
 }
 
 impl AiDriver {
@@ -46,10 +54,16 @@ impl AiDriver {
         let now = self.driven.ai.actors().first().map(|a| a.reference);
         let Some(spec) = player else {
             if let Some(me) = now {
-                // Its seat is given up where it was taken.
-                std::mem::swap(&mut self.ai.furniture, &mut self.driven.ai.furniture);
+                // Its seat is given up where it was taken, unless the
+                // player is on furniture of its own by now.
+                let mine = !self.driven.taken;
+                if mine {
+                    std::mem::swap(&mut self.ai.furniture, &mut self.driven.ai.furniture);
+                }
                 self.driven.ai.remove(me);
-                std::mem::swap(&mut self.ai.furniture, &mut self.driven.ai.furniture);
+                if mine {
+                    std::mem::swap(&mut self.ai.furniture, &mut self.driven.ai.furniture);
+                }
                 self.driven = Driven::default();
                 self.aliases.remove(&me);
                 // The runtime forgets its package, as for an actor gone.
@@ -68,6 +82,7 @@ impl AiDriver {
         };
         let off = spec.feet - self.driven.left;
         if now.is_none() {
+            self.driven = Driven::default();
             self.driven.ai = Ai::new(AiConfig::default());
             self.driven.left = spec.feet;
             self.driven.yaw = spec.yaw;
@@ -95,6 +110,18 @@ impl AiDriver {
         let (feet, yaw) = (a.feet(), a.yaw());
         let turn = yaw - std::mem::replace(&mut self.driven.yaw, yaw);
         Some((feet, turn))
+    }
+
+    /// The furniture the walk has got the player onto, for the player to
+    /// take a marker of with its own graph.
+    pub fn player_package_seat(&self) -> Option<GlobalFormId> {
+        let seat = self.driven.ai.actors().first()?.using()?;
+        Some(seat.furniture)
+    }
+
+    /// The package the walk runs.
+    pub fn player_package(&self) -> Option<GlobalFormId> {
+        Some(self.driven.ai.actors().first()?.package()?.id)
     }
 
     /// The host put the player at `feet`.

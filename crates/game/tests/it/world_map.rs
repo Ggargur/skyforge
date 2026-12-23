@@ -10,6 +10,7 @@ use sky_game::keys::KeyAction;
 use sky_game::session::{Input, Pointer, PointerButton, Session, SessionConfig};
 use sky_game::setup::load_cell;
 use sky_game::sink::RecordingScene;
+use sky_game::sky::SkyClock;
 use sky_game::travel::SpaceKey;
 use sky_loadorder::GlobalFormId;
 use sky_papyrus::{ObjRef, Value};
@@ -65,11 +66,18 @@ pub(crate) fn give_menus(r: &mut Headless) {
 
 /// A session standing in Whiterun.
 pub(crate) fn whiterun() -> Headless {
+    whiterun_at(SessionConfig::<FakeAudio>::default().clock.hour)
+}
+
+/// [`whiterun`] starting at game hour `hour`.
+fn whiterun_at(hour: f32) -> Headless {
     let setup =
         open_worldspace(&data(), None, None, "WhiterunWorld", (4, -2)).expect("WhiterunWorld");
     let saves = tempfile::tempdir().expect("temp dir");
+    let mut config = config(saves.path());
+    config.clock = SkyClock::new(hour, config.clock.time_scale);
     let mut r = Headless {
-        session: Session::exterior(setup, config(saves.path())),
+        session: Session::exterior(setup, config),
         scene: RecordingScene::default(),
         dir: saves,
     };
@@ -681,7 +689,10 @@ fn a_refused_show_on_map_is_not_kept_for_the_next_map() {
 #[test]
 #[ignore = "needs SKYRIM_DATA"]
 fn two_objectives_at_one_place_share_an_icon_and_the_box() {
-    let mut r = whiterun();
+    // At 14:00 Danica, the other quest's target, is in her temple: from
+    // 07:00 to 13:00 the quest has her at the Gildergreen
+    // (`T03DanicaHangOutAtTree`), a second place.
+    let mut r = whiterun_at(14.0);
     seek_the_jarl(&mut r, true);
     let other = GlobalFormId(0x6A3D5);
     let rt = r.session.runtime_mut().expect("runtime");

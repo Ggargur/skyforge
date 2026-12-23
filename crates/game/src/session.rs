@@ -1316,6 +1316,11 @@ impl<A: AudioOut> Session<A> {
         self.turn.is_dead()
     }
 
+    /// The actors' AI, when it runs.
+    pub fn ai(&self) -> Option<&LiveAi> {
+        self.ai.as_ref()
+    }
+
     /// The space the player is in.
     pub fn space(&self) -> SpaceKey {
         self.travel.current()

@@ -26,11 +26,11 @@ impl<A: AudioOut> Session<A> {
             return text;
         };
         let world = rt.world();
-        rt.expand_text_in(&text, quest, &mut |form| {
+        rt.expand_text_in(&text, quest, &mut |base, form| {
             let n = names?;
             Some(ObjectNames {
-                full: n.full(&world, form)?,
-                short: n.short(&world, form),
+                full: n.name_of(&world, base, form)?,
+                short: n.short_of(&world, base, form),
             })
         })
     }

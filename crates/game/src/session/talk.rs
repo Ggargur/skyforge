@@ -163,7 +163,7 @@ impl<A: AudioOut> Session<A> {
             return;
         }
         let name = match (&self.names, sc.host.base_of(speaker)) {
-            (Some(n), Some(base)) => n.full(&self.world, base),
+            (Some(n), Some(base)) => n.name_of(&self.world, base, speaker),
             _ => None,
         }
         .unwrap_or_default();
@@ -311,7 +311,7 @@ impl<A: AudioOut> Session<A> {
                 continue;
             }
             let name = match (names, rt.base_of(speaker)) {
-                (Some(n), Some(base)) => n.full(&self.world, base),
+                (Some(n), Some(base)) => n.name_of(&self.world, base, speaker),
                 _ => None,
             }
             .unwrap_or_default();

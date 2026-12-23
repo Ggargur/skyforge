@@ -33,8 +33,8 @@ use sky_physics::CollisionWorld;
 use sky_world::World;
 
 const THREADS: usize = 4;
-const DT: f32 = 1.0 / 30.0;
-const TIME_SCALE: f32 = 20.0;
+pub(crate) const DT: f32 = 1.0 / 30.0;
+pub(crate) const TIME_SCALE: f32 = 20.0;
 /// How far above the floor (collision below its feet) a running actor
 /// may stand once settled: a capsule rests on its skin, a kinematic
 /// actor on the navmesh, which is drawn within about this of the floor.
@@ -42,7 +42,7 @@ const FLOAT: f32 = 48.0;
 /// The garrison's staging cell behind Dragonsreach (issue #81).
 const STAGING: (i32, i32) = (6, 0);
 
-fn data_dir() -> Option<PathBuf> {
+pub(crate) fn data_dir() -> Option<PathBuf> {
     let d = std::env::var_os("SKYRIM_DATA").map(PathBuf::from);
     if d.is_none() {
         eprintln!("SKYRIM_DATA not set; skipping");
@@ -68,7 +68,7 @@ fn edid(world: &World<'_>, id: GlobalFormId) -> String {
 }
 
 /// The Bannered Mare's door out to Whiterun: where it lets out.
-fn mare_door_outside(world: &World<'_>, setup: &sky_game::setup::CellSetup) -> Vec3 {
+pub(crate) fn mare_door_outside(world: &World<'_>, setup: &sky_game::setup::CellSetup) -> Vec3 {
     let ws = world.worldspace_id("WhiterunWorld").expect("WhiterunWorld");
     let link = setup
         .refs
@@ -84,29 +84,29 @@ fn mare_door_outside(world: &World<'_>, setup: &sky_game::setup::CellSetup) -> V
     Vec3::from(link.position)
 }
 
-struct Town<S> {
-    world: Arc<World<'static>>,
-    vfs: Arc<sky_vfs::Vfs>,
-    ws: GlobalFormId,
-    host: ScriptHost,
-    stream: ExteriorStream,
-    collision: CollisionWorld,
-    scene: S,
-    ai: LiveAi,
-    player: Vec3,
-    clock: SkyClock,
+pub(crate) struct Town<S> {
+    pub(crate) world: Arc<World<'static>>,
+    pub(crate) vfs: Arc<sky_vfs::Vfs>,
+    pub(crate) ws: GlobalFormId,
+    pub(crate) host: ScriptHost,
+    pub(crate) stream: ExteriorStream,
+    pub(crate) collision: CollisionWorld,
+    pub(crate) scene: S,
+    pub(crate) ai: LiveAi,
+    pub(crate) player: Vec3,
+    pub(crate) clock: SkyClock,
 }
 
 impl<S: SceneSink> Town<S> {
     /// Whiterun at a new game (08:00), the player outside the Mare,
     /// shown in the scene `make` gives (with the data's files).
-    fn new(make: impl FnOnce(&Arc<sky_vfs::Vfs>) -> S) -> Option<Town<S>> {
+    pub(crate) fn new(make: impl FnOnce(&Arc<sky_vfs::Vfs>) -> S) -> Option<Town<S>> {
         Town::in_space(make, "WhiterunWorld", mare_door_outside)
     }
 
     /// Worldspace `space` at a new game (08:00), the player where `place`
     /// says, shown in the scene `make` gives.
-    fn in_space(
+    pub(crate) fn in_space(
         make: impl FnOnce(&Arc<sky_vfs::Vfs>) -> S,
         space: &str,
         place: impl FnOnce(&World<'_>, &sky_game::setup::CellSetup) -> Vec3,
@@ -166,7 +166,7 @@ impl<S: SceneSink> Town<S> {
     }
 
     /// One frame as the viewer runs it: stream, collision, scripts, AI.
-    fn frame(&mut self, ai: bool) -> Duration {
+    pub(crate) fn frame(&mut self, ai: bool) -> Duration {
         self.clock.advance(DT);
         self.stream.update_scripted(
             &mut PhysicsSink {
@@ -229,7 +229,7 @@ impl<S: SceneSink> Town<S> {
 
     /// Frames until the AI's cell reads are in (frames here run faster
     /// than the worker reads).
-    fn read_ai(&mut self) {
+    pub(crate) fn read_ai(&mut self) {
         let t = Instant::now();
         self.frame(true);
         while self.ai.pending() > 0 {
@@ -241,7 +241,7 @@ impl<S: SceneSink> Town<S> {
 
     /// Frames until the cells around the player are in, the runtime runs
     /// and the collision settled; the streamed grids.
-    fn settle(&mut self) -> Vec<(i32, i32)> {
+    pub(crate) fn settle(&mut self) -> Vec<(i32, i32)> {
         let t = Instant::now();
         while !(self.stream.ready_around(self.player, 4) && self.host.is_running()) {
             self.frame(false);
