@@ -89,6 +89,8 @@ pub struct Weather {
     pub clouds: Vec<CloudLayer>,
     /// Normalised `MODL`, if the weather has its own sky model.
     pub model: Option<String>,
+    /// `IMSP`: the grade at sunrise, by day, at sunset and by night.
+    pub image_spaces: [crate::Grading; 4],
 }
 
 /// `Sky\Stars.nif` to `meshes/sky/stars.nif`.
@@ -153,6 +155,8 @@ impl Weather {
             directional_ambient: w.directional_ambient.clone(),
             clouds,
             model: w.model.as_deref().map(normalize_sky_model_path),
+            // Resolved by `World::weather`.
+            image_spaces: Default::default(),
         }
     }
 }
@@ -275,6 +279,9 @@ impl World<'_> {
                     .iter()
                     .filter_map(|&(s, kind)| Some((resolve(s)?, kind)))
                     .collect(),
+                image_spaces: w.image_spaces.map_or_else(Default::default, |four| {
+                    four.map(|f| resolve(f).and_then(|i| self.grading(i)).unwrap_or_default())
+                }),
                 ..Weather::from_record(&w)
             })
         })
@@ -592,5 +599,31 @@ mod tests {
             ..w
         };
         assert_eq!(Weather::from_record(&all).clouds.len(), 5);
+    }
+
+    /// `IMSP` resolves to the four records' grades; a slot naming no image
+    /// space is the identity.
+    #[test]
+    fn a_weather_carries_its_image_spaces() {
+        let cnam: Vec<u8> = [1.5f32, 1.1, 1.4]
+            .iter()
+            .flat_map(|f| f.to_le_bytes())
+            .collect();
+        let mut imgs = sub(b"EDID", &zstr("Day"));
+        imgs.extend(sub(b"CNAM", &cnam));
+        let imsp: Vec<u8> = [0u32, 0x700, 0x999, 0]
+            .iter()
+            .flat_map(|f| f.to_le_bytes())
+            .collect();
+        let mut file = tes4(0, 0, &[], None);
+        file.extend(group(*b"IMGS", 0, &record(b"IMGS", 0, 0x700, &imgs)));
+        let clear = wthr(0x800, "Clear", 0, &sub(b"IMSP", &imsp));
+        file.extend(group(*b"WTHR", 0, &clear));
+        let w = world_of(vec![("Test.esm", file)]).expect("world");
+        let got = w.weather(gid(0x800)).expect("clear").image_spaces;
+        assert_eq!((got[1].saturation, got[1].contrast), (1.5, 1.4));
+        for i in [0, 2, 3] {
+            assert_eq!(got[i], crate::Grading::default(), "slot {i}");
+        }
     }
 }

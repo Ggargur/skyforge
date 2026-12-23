@@ -216,6 +216,7 @@ pub fn lighting(s: &SkyState, points: Vec<PointLight>) -> Lighting {
         ambient: vec3(s.ambient()),
         ambient_cube: Some(s.ambient_cube.map(vec3)),
         points,
+        image_space: Some(crate::water::place_grade(&s.grading)),
     }
 }
 
@@ -922,6 +923,17 @@ mod tests {
             model: None,
             timing: None,
         }
+    }
+
+    /// Without its contrast, which has no sourced pivot (#421).
+    #[test]
+    fn the_sky_lights_with_the_weathers_grade() {
+        let mut w = weather();
+        w.image_spaces[1].saturation = 1.5;
+        w.image_spaces[1].contrast = 2.0;
+        let s = sky_state(&w, &Timing::default(), 12.0);
+        let got = lighting(&s, Vec::new()).image_space.expect("graded");
+        assert_eq!((got.saturation, got.contrast), (1.5, 1.0));
     }
 
     #[test]

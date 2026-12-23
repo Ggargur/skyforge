@@ -232,6 +232,8 @@ pub struct Cell<'a> {
     pub lighting: Option<CellLighting<'a>>,
     /// `LTMP`: the lighting template (`LGTM`).
     pub lighting_template: Option<FormRef>,
+    /// `XCIM`: the image space (`IMGS`).
+    pub image_space: Option<FormRef>,
     pub grid: Option<CellGrid>,
     /// `XCLW`: water height (a huge value such as `f32::MAX` means none).
     pub water_height: Option<f32>,
@@ -280,6 +282,7 @@ impl<'a> RecordView<'a> for Cell<'a> {
                     })?);
                 }
                 b"LTMP" => v.lighting_template = Some(parse(d, |c| c.form())?),
+                b"XCIM" => v.image_space = Some(parse(d, |c| c.form())?),
                 b"XCLW" => v.water_height = Some(parse(d, |c| c.f32())?),
                 b"XOWN" => v.owner = Some(parse(d, |c| c.form())?),
                 b"XCWT" => v.water_type = Some(parse(d, |c| c.form())?),

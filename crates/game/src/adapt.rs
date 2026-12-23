@@ -367,6 +367,8 @@ pub fn cell_lighting(l: Option<&CellLighting>) -> Lighting {
         ambient_cube: l.ambient_cube.map(|c| c.map(color)),
         points: Vec::new(),
         fog,
+        // Set by the scene's owner ([`crate::setup`]).
+        image_space: None,
     }
 }
 
@@ -993,6 +995,7 @@ mod tests {
             id: GlobalFormId::new(0, 9),
             edid: "Test".into(),
             lighting: None,
+            image_space: None,
             water: None,
             instances,
             lights: Vec::new(),
