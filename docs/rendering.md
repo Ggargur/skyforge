@@ -791,6 +791,13 @@ front by system, with the system's effect material. Strip systems
 (`BSStripParticleSystem`) are drawn as plain particles; colliders and mesh
 emitters' meshes are not done (#208).
 
+The materials effects bind for themselves (particle systems, animated
+shapes, membranes) keep their textures while the effect plays, whatever the
+streaming budget, and ask for them again when they are gone; a particle
+system is not drawn while a texture of its is on the way (on the white
+fallback each quad would be a flat square, #449). A texture that fails to
+load leaves the white fallback.
+
 **Soft particles.** A material with the `Soft_Effect` flag
 (`SkyrimShaderPropertyFlags1` bit 30, nif.xml) fades out where it meets
 the geometry behind it, over its `BSEffectShaderProperty`'s *Soft Falloff

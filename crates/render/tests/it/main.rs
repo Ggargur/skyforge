@@ -7,6 +7,7 @@ mod billboards_real;
 mod effects_real;
 mod headless;
 mod materials_gpu;
+mod particle_textures_real;
 mod real_data;
 mod skinning_real;
 mod soft_gpu;

@@ -203,6 +203,26 @@ pub(super) struct EffectState {
     clock: Option<f64>,
 }
 
+impl EffectState {
+    /// The materials effects bound for themselves (particle systems,
+    /// animated shapes, membranes) and their textures. No model shape
+    /// stands for them in the residency pass.
+    pub(super) fn own_materials(&self) -> impl Iterator<Item = (MaterialId, &[String])> {
+        let effects = self.effects.values().flat_map(|e| {
+            let shapes = e.materials.iter().flatten();
+            shapes
+                .map(|(m, t)| (*m, t.as_slice()))
+                .chain(e.sims.iter().map(|(_, m, t)| (*m, t.as_slice())))
+        });
+        let membranes = self
+            .membranes
+            .values()
+            .chain(self.model_membranes.values().filter_map(|m| m.bound()))
+            .map(|m| (m.material, m.textures.as_slice()));
+        effects.chain(membranes).chain(self.skin.materials())
+    }
+}
+
 /// The effect id of the `k`th addon node of the effect `parent`.
 fn addon_id(parent: u64, k: usize) -> u64 {
     (parent.rotate_left(17) ^ 0xADD0_0000_0000_0000).wrapping_add(k as u64 + 1)
@@ -819,7 +839,7 @@ impl Scene {
                 }
             }
             if let (Some(g), Some(p)) = (&graph, &pose) {
-                for (i, (sim, mat, _)) in e.sims.iter_mut().enumerate() {
+                for (i, (sim, mat, textures)) in e.sims.iter_mut().enumerate() {
                     let Some((desc, node)) = g.systems.get(i) else {
                         continue;
                     };
@@ -844,7 +864,9 @@ impl Scene {
                     }
                     sim.stopping = e.stopping;
                     sim.step(&desc_now, e.transform, dt);
-                    if frame.vertices.len() / 4 >= MAX_FRAME_PARTICLES {
+                    if frame.vertices.len() / 4 >= MAX_FRAME_PARTICLES
+                        || self.textures_to_come(r, *mat, textures)
+                    {
                         continue;
                     }
                     let start = frame.indices.len() as u32;
@@ -990,9 +1012,12 @@ impl SkinHost for SceneSkinHost<'_> {
         sim: &ParticleSim,
         desc: &crate::particles::ParticleSystemDesc,
         material: MaterialId,
+        textures: &[String],
     ) {
         let eye = self.scene.anim_eye.unwrap_or(Vec3::ZERO);
-        if self.frame.vertices.len() / 4 >= MAX_FRAME_PARTICLES {
+        if self.frame.vertices.len() / 4 >= MAX_FRAME_PARTICLES
+            || self.scene.textures_to_come(self.r, material, textures)
+        {
             return;
         }
         let start = self.frame.indices.len() as u32;
