@@ -288,3 +288,49 @@ fn everything_offered_to_every_race_and_sex_loads() {
     assert!(bad.is_empty(), "{bad:?}");
     assert!(gone.is_empty(), "{gone:?}");
 }
+
+/// Every place of every tint slider of every race and sex: it is taken, the
+/// slider then stands on it, and the mask it paints is there.
+#[test]
+#[ignore = "needs SKYRIM_DATA"]
+fn every_tint_slider_place_is_taken_and_painted() {
+    let Some(data) = std::env::var_os("SKYRIM_DATA").map(PathBuf::from) else {
+        return;
+    };
+    let cell =
+        sky_game::setup::load_cell(&data, None, None, "WhiterunBanneredMare").expect("the Mare");
+    let (world, vfs) = (cell.world.clone(), cell.vfs.clone());
+    let mut rt = Runtime::new(world.clone(), MemorySource::default(), MemoryLog::default());
+    let player = sky_loadorder::GlobalFormId::new(0, 0x7);
+    let (mut places, mut off, mut gone) = (0, Vec::new(), BTreeSet::new());
+    for (race, female) in (rt.playable_races().iter()).flat_map(|&r| [(r, false), (r, true)]) {
+        rt.set_player_look(Look { race, female });
+        for (slot, count, _) in rt.tint_choices() {
+            for at in 0..count {
+                rt.choose_tint(slot, at);
+                let now = rt.tint_choices().into_iter().find(|s| s.0 == slot);
+                if now.is_none_or(|s| s.2 != at) {
+                    off.push((race, female, slot, at, now));
+                }
+                let opts = AppearanceOptions {
+                    look: Some((race, female)),
+                    features: rt.player_features(),
+                    paint_face: true,
+                    ..Default::default()
+                };
+                let a = world
+                    .actor_appearance_with(player, player, &opts)
+                    .expect("appearance");
+                let Some((_, paint)) = a.face_paint else {
+                    panic!("no painted face: {race:?} {female} {slot:?} {at}");
+                };
+                assert!(a.skin_tone.is_some());
+                gone.extend(paint.into_iter().map(|p| p.mask).filter(|m| !vfs.exists(m)));
+                places += 1;
+            }
+        }
+    }
+    eprintln!("{places} places; off: {}; gone: {gone:?}", off.len());
+    assert!(gone.is_empty(), "{gone:?}");
+    assert!(off.is_empty(), "{:?}", &off[..off.len().min(10)]);
+}

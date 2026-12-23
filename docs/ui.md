@@ -636,7 +636,8 @@ level meter's start and end, as the game sends it.
 `--race-menu`, opens `racesex_menu.swf` (`sky_ui::race_sex_menu`) over the
 standing world: the playable races with their descriptions on the race tab,
 the sex and weight on the body tab, hair, hair colour, facial hair, eyes,
-brows, scars and complexion on the head tab, and on Done (R) the name in the
+brows, scars, complexion, war paint, dirt and make-up on the head tab (skin
+tone on the body tab), and on Done (R) the name in the
 movie's own field.
 The tabs are switched with the arrows beside them (the movie names no PC key
 for that). The camera stands before the player, at the face on the race tab
@@ -656,11 +657,18 @@ colours and complexions are the race's `AHCM`/`AHCF` and `FTSM`/`FTSF`. A
 choice the race or sex does not offer, or whose plugin is gone, leaves the
 race's own; it is kept and shows again where it fits (TODO(unverified)). Once
 something of the head is chosen the player is drawn from head parts, not from a
-FaceGen file. The old body stays drawn until the new one's models are loaded.
+FaceGen file. The old body stays drawn until the new one's models and face
+tint map are loaded.
+
+The tint sliders ([actors.md](actors.md)) walk the colours the race offers;
+the movie has no colour picker. War paint and dirt have a slider for which one
+(the first place is none) and one for its colour. The start is the `Player`
+record's layers for its own race and sex, else the race's default colours
+(`TIND`). Another race or sex drops the tint choices: a layer's index is that
+race's and sex's own (TODO(unverified): what the original keeps).
 
 Not there: presets (the race's `RPRM`/`RPRF` `NPC_`s also carry face morphs
-and tints, which need the sliders below), skin tone, face sliders and tints
-(the movie is given none of them) and the limited menu
+and tints), face sliders (the movie is given neither) and the limited menu
 (`ShowLimitedRaceMenu`).
 
 ## Journal

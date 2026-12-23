@@ -58,7 +58,21 @@ worker:
 Checked against the 3157 vanilla human NPCs' FaceGen heads, the built heads
 are within 0.2 game units (about 3 mm) at the worst vertex.
 
-Not done: tint layers such as dirt and lip colour on built heads (#92).
+**Tint layers.** A race lists, per sex, mask textures with the colours offered
+for each (`RACE` `TINI`, `TINT`, `TINP`, `TIND`, `TINC`, `TINV`, `TIRS`), and
+an `NPC_` the ones it wears (`TINI`, `TINC`, `TINV`), by xEdit's definitions
+([`sky_world::tints`](../crates/world/src/tints.rs)). The player's face tint
+map is painted from them on a worker, once per choice
+([`sky_render::face_tint`](../crates/render/src/face_tint.rs)): over mid grey,
+layer by layer in the race's order, each mask's red channel times the value
+over the colour, at 512 by 512. Painted so from their own records, ten NPCs of
+the ten playable races come within a mean of 2.8 levels of 255 of their exported
+FaceGen tint textures (`crates/game/tests/it/face_tint_real.rs`). The body's
+skin tone is the skin layer painted the same way over mid grey, which is what
+`QNAM` holds on all 1851 `NPC_` of `Skyrim.esm` that have the layer.
+
+Not done: tint layers on the built heads of NPCs without a FaceGen file
+(#92).
 
 ## Animation
 

@@ -7,7 +7,7 @@ use sky_render::face_tint::{self, Layer, SIZE};
 use sky_vfs::Vfs;
 use sky_world::World;
 use sky_world::actors::{ActorRecords, Form};
-use sky_world::tints::{Face, Record};
+use sky_world::tints::{self, Face, Record};
 
 /// One NPC of each race, by its FormID in `Skyrim.esm`.
 const NPCS: [(&str, u32); 10] = [
@@ -47,8 +47,9 @@ fn painted_maps_match_the_exported_face_tints() {
             panic!("{name} has no race");
         };
         races.insert(race_id);
+        let layers = tints::colored(&world, &race.tints[usize::from(npc.female)]);
         let face = Face {
-            layers: &race.tints[usize::from(npc.female)],
+            layers: &layers,
             own: Some(Record {
                 tints: &npc.tints,
                 qnam: npc.skin_tone,

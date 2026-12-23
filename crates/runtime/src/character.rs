@@ -255,8 +255,9 @@ impl State {
     fn with_face<T>(&mut self, f: impl FnOnce(tints::Face<'_>) -> T) -> Option<T> {
         let (npc, race, race_id, female) = self.player_traits()?;
         let own = npc.race == Some(race_id) && npc.female == female;
+        let layers = tints::colored(&*self.world, &race.tints[usize::from(female)]);
         Some(f(tints::Face {
-            layers: &race.tints[usize::from(female)],
+            layers: &layers,
             own: own.then_some(tints::Record {
                 tints: &npc.tints,
                 qnam: npc.skin_tone,

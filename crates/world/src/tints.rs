@@ -19,6 +19,8 @@
 
 use sky_loadorder::GlobalFormId;
 
+use crate::actors::{ActorRecords, Form};
+
 /// `TINP` mask types (xEdit) the menu tells apart.
 pub const NO_KIND: u16 = 0;
 pub const SKIN_TONE: u16 = 6;
@@ -100,6 +102,24 @@ fn group(kind: u16) -> u16 {
 pub struct Record<'a> {
     pub tints: &'a [NpcTint],
     pub qnam: Option<[f32; 3]>,
+}
+
+/// A race's `layers` with their colours read (`CLFM`); one that is gone is
+/// not offered. Apart from the race's record, which every actor reads:
+/// there are hundreds of colours.
+pub fn colored(db: &(impl ActorRecords + ?Sized), layers: &[TintLayer]) -> Vec<TintLayer> {
+    let rgb = |id| match db.form(id) {
+        Some(Form::Color(c)) => Some(c.map(|x| (x * 255.0).round().clamp(0.0, 255.0) as u8)),
+        _ => None,
+    };
+    let read = |p: &TintPreset| Some(TintPreset { rgb: rgb(p.color)?, ..*p });
+    (layers.iter())
+        .map(|l| TintLayer {
+            presets: l.presets.iter().filter_map(read).collect(),
+            mask: l.mask.clone(),
+            ..*l
+        })
+        .collect()
 }
 
 /// The head of one sex of a race, with what is worn on it.

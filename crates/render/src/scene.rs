@@ -2714,6 +2714,25 @@ mod tests {
         assert!(!loaded(&scene), "forgotten");
     }
 
+    /// The actor the player's replaces stays until the new face map is up.
+    #[test]
+    fn an_actor_waits_for_its_painted_face() {
+        let mut scene = Scene::new(Arc::new(Vfs::builder().build().unwrap()), 1);
+        let part = crate::ActorPart {
+            textures: vec![(6, crate::face_tint::path(&[]))],
+            model: "meshes/gone.nif".into(),
+            ..Default::default()
+        };
+        let recipe = ActorRecipe {
+            parts: vec![part],
+            ..Default::default()
+        };
+        scene.actor_ready(&recipe);
+        scene.models.wait_idle(T);
+        scene.textures.wait_idle(T);
+        assert!(!scene.actor_ready(&recipe), "painted but not uploaded");
+    }
+
     #[test]
     fn placed_emittance_sources_are_listed_once() {
         let mut scene = Scene::new(Arc::new(Vfs::builder().build().unwrap()), 1);

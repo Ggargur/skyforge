@@ -1175,8 +1175,10 @@ pub fn resolve_appearance_with(
     };
     apply_features(db, &mut traits, race_id, &race, &opts.features);
     let sex = usize::from(traits.female);
-    let tinted = opts.paint_face.then(|| tints::Face {
-        layers: &race.tints[sex],
+    let layers =
+        (opts.paint_face).then(|| tints::colored(db, &race.tints[sex]));
+    let tinted = layers.as_ref().map(|layers| tints::Face {
+        layers,
         own: own_record.then_some(tints::Record {
             tints: &traits.tints,
             qnam: traits.skin_tone,
@@ -1184,7 +1186,8 @@ pub fn resolve_appearance_with(
         chosen: &opts.features.tints,
     });
     let skin_tone = (tinted.as_ref().and_then(tints::Face::skin_tone)).or(traits.skin_tone);
-    let paint = tinted.map(|face| face.paint()).unwrap_or_default();
+    // A race without layers leaves the face set's map.
+    let paint = (tinted.filter(|face| !face.layers.is_empty())).map(|face| face.paint());
     let first_person = opts.first_person;
     let skeleton = if first_person {
         FIRST_PERSON_SKELETON.to_owned()
@@ -1336,7 +1339,7 @@ pub fn resolve_appearance_with(
             .into_iter()
             .filter_map(is_face)
             .position(|kind| kind == HeadPartType::Face);
-        face_paint = face.filter(|_| !paint.is_empty()).map(|i| (at + i, paint));
+        face_paint = face.zip(paint).map(|(i, paint)| (at + i, paint));
         let color_of = |id: Option<GlobalFormId>| match id.and_then(|c| db.form(c)) {
             Some(Form::Color(c)) => Some(c),
             _ => None,
@@ -1692,16 +1695,6 @@ impl World<'_> {
         .flatten()
     }
 
-    /// The bytes of the colour form `id`.
-    fn color_bytes(&self, id: GlobalFormId) -> Option<[u8; 4]> {
-        let color = self.with_record(id, |info, body| {
-            (info.signature.0 == *b"CLFM")
-                .then(|| decode::<Clfm>(body)?.color)
-                .flatten()
-        })?;
-        color.ok()?
-    }
-
     /// The FaceGen head path of `npc`: the plugin that defines it and its
     /// FormID without the load-order byte.
     pub fn facegen_path(&self, npc: GlobalFormId) -> Option<String> {
@@ -1861,11 +1854,10 @@ impl World<'_> {
                                 default: l.default.and_then(resolve),
                                 presets: (l.presets.iter().take(MAX_PRESETS))
                                     .filter_map(|p| {
-                                        let color = resolve(p.color)?;
-                                        let [r, g, b, _] = self.color_bytes(color)?;
                                         Some(TintPreset {
-                                            color,
-                                            rgb: [r, g, b],
+                                            color: resolve(p.color)?,
+                                            // [`tints::colored`] reads it.
+                                            rgb: [0; 3],
                                             value: (p.value.clamp(0.0, 1.0) * 100.0).round() as u8,
                                         })
                                     })
