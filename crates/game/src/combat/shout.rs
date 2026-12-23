@@ -15,9 +15,11 @@
 //! sound and art on that mark; only then is a greater power used up. Broken
 //! off before it (paralysis, death, ragdoll, a push, a killmove, a menu, a
 //! door, a load) nothing happens. Without a graph, or with one that does not
-//! take `shoutStart`, the effect goes at once. The voice is busy until the
-//! clip raises `shoutStop`. Nothing in the data tells a power on self from an
-//! aimed one.
+//! take `shoutStart`, the effect goes at once; so it does when the graph
+//! leaves the voice's states before the mark (a jump, the weapons drawn or
+//! put away): it would give none any more. The voice is busy until the clip
+//! raises `shoutStop` or is left. Nothing in the data tells a power on self
+//! from an aimed one.
 //!
 //! TODO(unverified): that the game animates a power at all, and that it does
 //! so with these events. A mod's description (an excerpt from a web search)
@@ -29,7 +31,7 @@
 //! ([`ShoutSettings::words_held`]); the shout goes when the key is let go,
 //! or at once when the hold reaches the last word it can use. While its
 //! voice recovers the key does nothing. A power in the voice slot is cast
-//! on the key, without words or recovery (see below).
+//! on the key, without words or recovery (see Powers).
 //!
 //! An NPC with a shout (one in its spell list) and its voice recovered
 //! shouts all its words at its foe when it is within reach of the shout's
@@ -83,7 +85,8 @@ pub(super) struct PowerCast {
     /// It did not take it.
     refused: bool,
     mark: bool,
-    /// `shoutStop` was raised: the clip is over.
+    /// `shoutStop` was raised, or the graph left the voice's states: the
+    /// clip is over.
     stopped: bool,
     /// The effect went; the clip still plays.
     gone: bool,
@@ -312,7 +315,11 @@ impl Combat {
         }
         let raised = |name: &str| graph.raised_events().any(|e| e.eq_ignore_ascii_case(name));
         p.mark |= raised(VOICE_MARK);
-        p.stopped |= raised("shoutStop") || graph.took("shoutStop");
+        // The voice's states take `shoutStop`; a graph where nothing does
+        // has left them (a jump, the weapons drawn or put away).
+        p.stopped |= raised("shoutStop")
+            || graph.took("shoutStop")
+            || !graph.animator().would_take("shoutStop");
     }
 
     /// What broke the player's power off: it does nothing, and is not

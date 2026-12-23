@@ -14,7 +14,7 @@ use sky_game::combat::player_turn::{CombatFrame, PlayerTurn, player_turn};
 use sky_game::combat::{Blow, BlowKind, Gear, NoCast, Phase};
 use sky_game::inventory::equip;
 use sky_game::player::Act;
-use sky_game::player_graph::{PlayerFrame, PlayerGraph};
+use sky_game::player_graph::{PlayerAct, PlayerFrame, PlayerGraph};
 use sky_hkx::behavior::{
     BehaviorGraph, CharacterData, Node, NodeKind, State, StateMachine, Transition, transition_flags,
 };
@@ -2185,13 +2185,14 @@ fn a_greater_power_is_refused_for_a_day_after_its_use_and_says_so() {
 
 /// A player graph that inhales on `shoutStart` and, when `exhales`,
 /// exhales on the short exhale's event, raising `raises` on the way in;
-/// `shoutStop` leaves it.
+/// `shoutStop` leaves it, and so does a block.
 fn voice_graph(exhales: bool, raises: &[&str]) -> PlayerGraph {
     let names = [
         "shoutStart",
         "shoutStop",
         "MT_BreathExhaleShort",
         "Voice_SpellFire_Event",
+        "blockStart",
     ];
     let index = |n: &str| names.iter().position(|e| *e == n).expect(n) as i32;
     let on = |event: &str, to_state: i32| Transition {
@@ -2228,7 +2229,7 @@ fn voice_graph(exhales: bool, raises: &[&str]) -> PlayerGraph {
             states: vec![
                 state(0, vec![on("shoutStart", 1)], &[]),
                 state(1, inhale, &[]),
-                state(2, vec![on("shoutStop", 0)], raises),
+                state(2, vec![on("shoutStop", 0), on("blockStart", 0)], raises),
             ],
             wildcard: Vec::new(),
             self_transition: 0,
@@ -2337,4 +2338,20 @@ fn a_power_whose_graph_refuses_or_gives_no_mark_still_goes_once() {
         frames(&mut a, 600);
         assert_eq!(a.av(player, "FrostResist") - before, 1.0, "{soon}");
     }
+}
+
+#[test]
+fn a_power_whose_clip_is_left_before_the_mark_goes_then_and_frees_the_voice() {
+    let mut a = with_power(mx::DAILY_POWER, voice_graph(true, &[]));
+    let player = a.rt.player();
+    let before = a.av(player, "FrostResist");
+    press_and_release(&mut a);
+    frames(&mut a, 5);
+    assert_eq!(a.av(player, "FrostResist"), before, "still cast");
+    a.driver.player_act(PlayerAct::Block(true));
+    frames(&mut a, 3);
+    assert_eq!(a.av(player, "FrostResist") - before, 1.0);
+    use sky_runtime::shouts::NoShout;
+    let after = a.driver.combat.player_shout(&a.rt);
+    assert_eq!(after, Err(NoShout::PowerUsed), "not busy");
 }

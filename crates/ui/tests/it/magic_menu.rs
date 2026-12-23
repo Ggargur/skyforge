@@ -423,8 +423,7 @@ fn a_menu_taken_down_while_it_fades_in_opens_and_closes_again() {
 }
 
 /// A greater power already used: the movie dims its line (the `enabled`
-/// of its entry), and it is chosen all the same, by the key and in the
-/// left hand's way.
+/// of its entry), and it is chosen all the same.
 #[test]
 #[ignore = "needs SKYRIM_DATA"]
 fn a_spent_power_is_dimmed_and_still_chosen() {

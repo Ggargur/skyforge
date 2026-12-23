@@ -360,8 +360,10 @@ Broken off before the mark (paralysis, death, ragdoll, a push, a killmove, a
 menu that pauses, a door, a load) it does nothing and is not used up; nothing
 of a cast is saved. Without a graph, or with one that does not take
 `shoutStart`, the effect goes at once; with one that gives no mark it goes when
-the clip raises `shoutStop`, or after 4 seconds. The voice is busy until the
-clip is over. Nothing in the data tells a power on self from an aimed one.
+the clip raises `shoutStop`, when the graph leaves the voice's states (no state
+takes `shoutStop` any more: a jump, the weapons drawn or put away), or after 4
+seconds. The voice is busy until the clip is over or left. Nothing in the data
+tells a power on self from an aimed one.
 
 TODO(unverified): that the original animates a power, and with these events. A
 web search's excerpt of a mod's description ("Powers Have Animations", Nexus

@@ -2891,6 +2891,19 @@ fn the_player_s_powers_are_cast_on_their_clip_s_mark() {
         }
     }
 
+    // The weapons drawn before the mark: the graph leaves the exhale, so
+    // the power goes then, and the voice is free.
+    let item = f.rt.find_magic_item("PowerNordBattleCry").expect("SPEL");
+    assert!(f.rt.equip_voice_power(me, item.id));
+    f.rt.advance_time(Duration::ZERO, false, 25.0);
+    power_frames(&mut f, None, 3.0);
+    f.driver.combat.player_shout(&f.rt).expect("ready");
+    power_frames(&mut f, None, 0.05);
+    assert!(f.rt.power_ready(item.id), "before the mark");
+    power_frames(&mut f, Some(Hands { right: 1, left: 0 }), 0.05);
+    let after = f.driver.combat.player_shout(&f.rt);
+    assert_eq!(after, Err(sky_runtime::shouts::NoShout::PowerUsed));
+
     // A push before the mark: nothing, and the power is kept.
     let item =
         f.rt.find_magic_item("PowerBretonAbsorbSpell")
