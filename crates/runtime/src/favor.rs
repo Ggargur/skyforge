@@ -4,7 +4,8 @@
 //! # Model
 //!
 //! - `SetPlayerTeammate(abCanDoFavor)` says whether a teammate takes
-//!   orders; a save keeps who does not (vanilla's animals).
+//!   orders; a save keeps who does not (vanilla's animals and quest
+//!   companions).
 //! - `Actor.SetDoingFavor(abDoingFavor = true)` puts such a teammate,
 //!   alive and enabled, in the state, one at a time; the vanilla
 //!   follower dialogue's lines call it. `IsDoingFavor` and the condition

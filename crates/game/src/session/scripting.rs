@@ -262,10 +262,7 @@ impl<A: AudioOut> Session<A> {
             };
             let target_id = target.as_ref().map(|p| p.target);
             let prompt = match order {
-                Some(favor::Aimed::Place(_)) => names
-                    .setting_texts(&self.world, &["sWaitHere"])
-                    .pop()
-                    .flatten(),
+                Some(favor::Aimed::Place(_)) => Some(names.wait_here_text(&self.world).to_owned()),
                 _ => target.map(|p| p.text),
             };
             // An actor the crosshair lands on has what its conversation

@@ -480,6 +480,19 @@ fn a_hireling_takes_orders_from_the_crosshair() {
     r.until("once more", 60, |s, _| {
         s.runtime().is_some_and(|rt| rt.favor().is_some()) && !s.menu_open()
     });
+    // Looking about the floor behind the player, away from her, for a
+    // place reads no settings again.
+    let eye = r.session.camera().position;
+    let away = (eye - at(&r)).with_z(0.0).normalize();
+    let reads = r.session.world().settings_reads();
+    let mut places = 0;
+    for side in [-40.0, -20.0, 0.0, 20.0, 40.0] {
+        let aside = Vec3::new(-away.y, away.x, 0.0) * side;
+        look_at(&mut r, eye + away * 60.0 + aside - Vec3::Z * 120.0);
+        places += usize::from(r.session.crosshair_prompt() == Some("Wait There"));
+    }
+    assert!(places > 1, "places in view: {places}");
+    assert_eq!(r.session.world().settings_reads(), reads);
     r.step(&Input::press(KeyCode::Tab));
     r.step(&Input::release(KeyCode::Tab));
     wait(&mut r, 5);

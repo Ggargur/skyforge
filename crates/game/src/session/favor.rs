@@ -18,8 +18,8 @@
 //! Commands: players' accounts of command mode (the UESP and Creation Kit
 //! wiki pages refused the fetch). TODO(unverified): what the three
 //! `fFavorRequest*` settings do (their names are followed; the wait timer
-//! also bounds the walk), how near is there, the lines said when, and the
-//! ordinary prompt for an item.
+//! also bounds the walk), how near is there, the lines said when, that one
+//! order ends the state, and the ordinary prompt for an item.
 
 use glam::Vec3;
 use sky_loadorder::GlobalFormId;
