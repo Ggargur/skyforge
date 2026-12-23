@@ -947,6 +947,10 @@ fn markers_follow_what_scripts_enable_and_disable() {
     assert!(a.out.stopped.contains(&fire));
     rt.set_disabled(gid(DISABLED_FIRE_REF), false);
     assert_eq!(at(&mut a, &mut rt), 1);
+    // One stopped this way plays again, not taken for a loop that died.
+    rt.set_disabled(gid(FIRE_REF), false);
+    rt.set_disabled(gid(DISABLED_FIRE_REF), true);
+    assert_eq!(at(&mut a, &mut rt), 1);
 }
 
 #[test]
