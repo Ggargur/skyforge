@@ -856,6 +856,13 @@ impl JournalMenu {
             UiKey::Escape => UiKey::Tab,
             k => k,
         };
+        // The movie is deaf from a press on a control until it takes the
+        // answer, but Flash's focus would leave the page all the same: the
+        // keys would be dead there, and the next Tab close the journal.
+        let waits = format!("{SYSTEM}.bRemapMode");
+        if down && key == UiKey::Tab && self.menu.get(&waits) == Value::Bool(true) {
+            return;
+        }
         self.menu.key(key, down);
         self.handle_calls();
     }

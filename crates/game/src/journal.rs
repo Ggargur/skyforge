@@ -37,9 +37,6 @@ const MAX_SAVES: usize = 1000;
 /// A file larger than this is listed as damaged without being read.
 const MAX_SAVE_BYTES: u64 = 64 << 20;
 
-/// The stats page's lines ([`sky_runtime::stats::PAGE`]), counted by
-/// `rt`. TODO(unverified): the favourite weapon, spell, school and shout
-/// are not kept, and show blank.
 /// `HelpManualPC`, the form list of the help topics with a keyboard
 /// (`HelpManualXBox` is the gamepad's).
 const HELP_LIST: GlobalFormId = GlobalFormId(0x163);
@@ -187,6 +184,9 @@ fn mouse_art(code: u16) -> String {
     }
 }
 
+/// The stats page's lines ([`sky_runtime::stats::PAGE`]), counted by
+/// `rt`. TODO(unverified): the favourite weapon, spell, school and shout
+/// are not kept, and show blank.
 pub fn stats(rt: &Runtime) -> Vec<JournalStat> {
     sky_runtime::stats::PAGE
         .iter()

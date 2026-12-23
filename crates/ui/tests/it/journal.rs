@@ -661,6 +661,42 @@ fn the_controls_page_shows_each_events_button() {
     assert!(!m.is_open());
 }
 
+#[test]
+#[ignore = "needs SKYRIM_DATA"]
+fn a_tab_the_controls_page_is_deaf_to_leaves_the_keys_working() {
+    let row = |event: &str| JournalControl {
+        event: event.into(),
+        button: "W".into(),
+        code: 0x11,
+    };
+    let controls = vec![row("Forward"), row("Back")];
+    let mut m = open(JournalPage::System, JournalData { controls, ..data() });
+    press_entry(&mut m, "$CONTROLS");
+    let at = |f: &str| format!("{SYSTEM}.{f}");
+    // Into the moment the movie waits for the new key.
+    m.key(UiKey::Enter, true);
+    m.key(UiKey::Enter, false);
+    for _ in 0..9 {
+        m.update(Duration::from_millis(33));
+    }
+    assert_eq!(get(&mut m, &at("bRemapMode")), Value::Bool(true));
+    tap(&mut m, UiKey::Escape);
+    tap(&mut m, UiKey::Down);
+    assert_eq!(
+        get(&mut m, &at("MappingList.selectedIndex")),
+        Value::Number(1.0)
+    );
+    // Back to the entries, then out.
+    tap(&mut m, UiKey::Escape);
+    for _ in 0..3 {
+        settle(&mut m);
+    }
+    assert!(m.is_open());
+    assert_eq!(get(&mut m, &at("iCurrentState")), Value::Number(0.0));
+    tap(&mut m, UiKey::Escape);
+    assert!(!m.is_open());
+}
+
 /// A click let go at once: the arrows repeat while the button is held.
 fn quick_click(m: &mut JournalMenu, clip: &str) {
     let (x, y) = m

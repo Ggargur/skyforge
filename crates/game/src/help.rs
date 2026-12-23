@@ -12,7 +12,7 @@
 
 use std::collections::HashSet;
 
-use crate::controls::{ControlMap, Device};
+use crate::controls::{ControlMap, Device, WHEEL_DOWN, WHEEL_UP};
 
 /// Messages waiting or showing at most (mods' scripts may ask for any).
 const MAX_MESSAGES: usize = 16;
@@ -139,6 +139,9 @@ fn bound_name(map: &ControlMap, event: &str) -> Option<String> {
     first(Device::Mouse).map(|code| match code {
         0 => "Left Mouse".into(),
         1 => "Right Mouse".into(),
+        WHEEL_UP | WHEEL_DOWN => "Mouse Wheel".into(),
+        // What the file binds looking and the cursor to: moving it.
+        0x0a => "Mouse".into(),
         _ => format!("Mouse {}", u32::from(code) + 1),
     })
 }
@@ -232,5 +235,7 @@ mod tests {
             with_key_names("[Jump], [Activate], [Nothing] [open", &map),
             "Space, E, Nothing [open"
         );
+        let map = ControlMap::parse("Turn\t0xff\t0xa\t0xff\nZoom\t0xff\t0x8\t0xff\n");
+        assert_eq!(with_key_names("[Turn], [Zoom]", &map), "Mouse, Mouse Wheel");
     }
 }

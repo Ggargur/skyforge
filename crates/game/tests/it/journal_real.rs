@@ -127,12 +127,8 @@ fn the_help_topics_are_the_pc_lists_messages_with_the_keys_bound() {
         let found = help.iter().find(|h| h.title == title);
         found.expect(title).text.clone()
     };
-    assert_eq!(
-        text("Lockpicking").find("Use "),
-        Some(0),
-        "{}",
-        text("Lockpicking")
-    );
+    let picks = text("Lockpicking");
+    assert!(picks.starts_with("Use Mouse to rotate"), "{picks}");
     assert!(text("Movement").contains("W/S/A/D"), "{}", text("Movement"));
     for h in &help {
         assert!(!h.text.contains(['[', '\r']), "{}: {}", h.title, h.text);
