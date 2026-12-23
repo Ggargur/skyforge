@@ -11,6 +11,7 @@ use std::time::{Duration, Instant};
 
 use sky_loadorder::GlobalFormId;
 use sky_papyrus::{MemoryLog, ObjRef, ScriptSource};
+use sky_runtime::magic::Cast;
 use sky_runtime::{IMPLEMENTED, Runtime, form_handle, summarize_log};
 use sky_vfs::Vfs;
 use sky_world::World;
@@ -331,4 +332,86 @@ fn a_survival_need_that_starts_its_own_quest_registers_its_update() {
             "{script} registered no game-time update"
         );
     }
+}
+
+/// Survival Mode as a player who answers Yes meets it: the needs rise, their
+/// penalties lower what the bars hold, food helps, and the switch turns it
+/// all off again.
+#[test]
+#[ignore]
+fn survival_mode_runs_penalises_and_switches_off() {
+    const ESL: &str = "ccqdrsse001-survivalmode.esl";
+    /// An apple, and the hunger need (`Survival_HungerNeedValue`).
+    const APPLE: (u32, u32) = (0, 0x64B2F);
+    let hunger_need = GlobalFormId::new(MASTERS.len() as u32, 0x81A);
+    let Some(dir) = std::env::var_os("SKYRIM_DATA").map(PathBuf::from) else {
+        eprintln!("SKYRIM_DATA not set; skipping");
+        return;
+    };
+    if !dir.join(ESL).exists() {
+        eprintln!("{ESL} absent; skipping");
+        return;
+    }
+    let plugins: Vec<&str> = MASTERS.into_iter().chain([ESL]).collect();
+    let world = Arc::new(World::open(&dir, &plugins).expect("world"));
+    let vfs = Vfs::builder()
+        .archives(
+            ["Skyrim - Misc.bsa", "ccqdrsse001-survivalmode.bsa"]
+                .iter()
+                .map(|n| dir.join(n)),
+        )
+        .build()
+        .expect("vfs");
+    let mut rt = Runtime::new(world, VfsScripts(vfs), MemoryLog::default());
+    rt.start_new_game().expect("startup");
+    let player = rt.player();
+    // Seconds of play, over which the game's clock moves `hours`; every
+    // box gets its first button (the prompt's is Yes).
+    let play = |rt: &mut Runtime, seconds: u32, hours: f64| {
+        for _ in 0..seconds * 4 {
+            let step = hours / f64::from(seconds * 4);
+            rt.advance_time(Duration::from_millis(250), false, step);
+            rt.run_ops(2_000_000);
+            for q in rt.take_questions() {
+                rt.answer_message(q.ticket, Some(0));
+            }
+        }
+    };
+    play(&mut rt, 60, 0.0);
+    let mode = rt.survival_mode().expect("mode");
+    assert!(mode.offered && mode.wanted && mode.running, "{mode:?}");
+
+    for _ in 0..8 {
+        play(&mut rt, 10, 3.0);
+    }
+    let mode = rt.survival_mode().expect("mode");
+    assert!(mode.hunger > 5.0 && mode.exhaustion > 5.0, "{mode:?}");
+    for (name, penalty) in [("Stamina", mode.hunger), ("Magicka", mode.exhaustion)] {
+        let max = rt.actor_value_max(player, name).expect("value");
+        assert!((max - (100.0 - penalty)).abs() < 1.0, "{name} {max} {penalty}");
+    }
+
+    let before = rt.global(hunger_need).expect("hunger");
+    let apple = rt.magic_item(GlobalFormId::new(APPLE.0, APPLE.1)).expect("apple");
+    rt.apply_magic(Cast {
+        item: &apple,
+        target: player,
+        caster: Some(player),
+        seconds: None,
+        splash: false,
+    });
+    play(&mut rt, 10, 0.0);
+    let after = rt.global(hunger_need).expect("hunger");
+    assert!(after < before, "{before} to {after}");
+
+    assert!(rt.set_survival_wanted(false));
+    play(&mut rt, 30, 0.0);
+    let mode = rt.survival_mode().expect("mode");
+    assert!(!mode.wanted && !mode.running, "{mode:?}");
+    for name in ["Health", "Stamina", "Magicka"] {
+        assert_eq!(rt.actor_value_max(player, name), Some(100.0), "{name}");
+    }
+    assert!(rt.set_survival_wanted(true));
+    play(&mut rt, 30, 0.0);
+    assert!(rt.survival_mode().expect("mode").running);
 }

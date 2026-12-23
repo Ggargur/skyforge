@@ -903,6 +903,7 @@ pub const IMPLEMENTED: &[(&str, &str)] = &[
     ("Actor", "HasSpell"),
     ("Actor", "GetRelationshipRank"),
     ("Actor", "GetActorValuePercentage"),
+    ("Actor", "GetActorValueMax"),
     ("Actor", "GetActorValue"),
     ("Actor", "GetBaseActorValue"),
     ("Actor", "SetActorValue"),
