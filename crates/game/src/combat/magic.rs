@@ -289,6 +289,8 @@ pub(super) struct Spells {
     cloak_in: f32,
     /// The player's shout key, held ([`super::shout`]).
     pub(super) player_shout: Option<super::shout::PlayerShout>,
+    /// The player's power being cast ([`super::shout`]).
+    pub(super) power: Option<super::shout::PowerCast>,
     /// Graph events owed by shouters and casters: the actor and the
     /// event ([`Combat::send_pending`]).
     pub(super) shout_events: Vec<(GlobalFormId, &'static str)>,
@@ -341,6 +343,7 @@ impl Spells {
     pub(super) fn clear(&mut self) {
         self.player = [None, None];
         self.player_shout = None;
+        self.power = None;
         self.npc.clear();
         self.books.clear();
         self.shout_events.clear();
@@ -639,6 +642,7 @@ impl Combat {
     pub(crate) fn drop_player_casts(&mut self) {
         self.spells.player = [None, None];
         self.spells.player_shout = None;
+        self.break_player_power();
     }
 
     /// The creatures summon effects brought since the last take, for the
@@ -1301,6 +1305,7 @@ impl Combat {
             if self.spells.player_shout.take().is_some() {
                 self.spells.owe(target, "shoutStop");
             }
+            self.break_player_power();
             return;
         }
         if push_throws_down(force) {

@@ -2793,3 +2793,145 @@ fn a_bandit_the_player_drives_off_cries_out() {
     // `FLEE` responses are drawn by chance: most flights, not all.
     assert!(cries > said.len() / 2, "{said:?}");
 }
+
+/// Frames of the player with `drawn` in hand in both graphs, and the file
+/// names of the clips each view played.
+fn power_frames(
+    f: &mut Fight,
+    drawn: Option<sky_game::player_graph::Hands>,
+    seconds: f32,
+) -> [Vec<String>; 2] {
+    let mut played = [Vec::new(), Vec::new()];
+    let me = f.rt.player();
+    for _ in 0..(seconds / DT) as usize {
+        let frame = sky_game::player_graph::PlayerFrame {
+            grounded: true,
+            feet: f.player,
+            drawn,
+            ..Default::default()
+        };
+        f.driver.animate_player(&frame, DT, me);
+        f.tick();
+        let graphs = [f.driver.player_graph(), f.driver.view_graph()];
+        for (g, seen) in graphs.into_iter().flatten().zip(&mut played) {
+            for c in g.clips() {
+                let path = g.project().animation_path(c.animation).unwrap_or_default();
+                let name = path.rsplit('/').next().unwrap_or_default();
+                seen.push(name.to_ascii_lowercase());
+            }
+        }
+    }
+    played
+}
+
+/// Each kind of power from the records, cast with the game's graphs in
+/// both views, weapons away and out: nothing on the key, its effects once
+/// on the clip's mark, the exhale played and then over; broken off by a
+/// push, nothing happens and a greater power is not used up.
+#[test]
+#[ignore = "needs SKYRIM_DATA"]
+fn the_player_s_powers_are_cast_on_their_clip_s_mark() {
+    use sky_game::player_graph::{Hands, PlayerGraph};
+    let Some(data) = data_dir() else { return };
+    let mut f = fight(&data);
+    let (guard, bandit) = (f.guard.reference, f.bandit.reference);
+    f.driver.remove_actor(guard);
+    let source = sky_game::animation::vfs_projects(Arc::clone(&f.setup.vfs));
+    let third = source("meshes/actors/character/defaultmale.hkx").expect("body");
+    let first = source(sky_world::actors::FIRST_PERSON_BEHAVIOR).expect("arms");
+    let me = f.rt.player();
+    for (edid, greater) in [
+        ("PowerNordBattleCry", true),
+        ("PowerKhajiitNightEye", false),
+        ("PowerBretonAbsorbSpell", true),
+        ("PowerDarkElfFlameCloak", true),
+        ("DLC2ConjureDremoraButler", false),
+    ] {
+        let item = f.rt.find_magic_item(edid).expect(edid);
+        assert!(f.rt.add_spell(me, item.id) || f.rt.actor_spells(me).contains(&item.id));
+        assert!(f.rt.equip_voice_power(me, item.id), "{edid}");
+        for drawn in [None, Some(Hands { right: 1, left: 0 })] {
+            f.driver
+                .set_player_graph(Some(PlayerGraph::new(Arc::clone(&third))));
+            f.driver
+                .set_view_graph(Some(PlayerGraph::first_person(Arc::clone(&first))));
+            // A day on: a greater power is ready again.
+            f.rt.advance_time(Duration::ZERO, false, 25.0);
+            f.rt.dispel_spell(me, item.id);
+            power_frames(&mut f, drawn, 2.0);
+            let count = |f: &Fight| {
+                let on = f.rt.active_effects(me);
+                on.iter().filter(|e| e.source == item.id).count()
+            };
+            let was = count(&f);
+            // Pressed twice, as a hammered key.
+            for _ in 0..2 {
+                let _ = f.driver.combat.player_shout(&f.rt);
+                let _ = f
+                    .driver
+                    .player_shout_release(&mut f.rt, None, f.player, f.player, Vec3::X);
+            }
+            assert_eq!(count(&f), was, "{edid}: not on the key");
+            assert!(f.rt.power_ready(item.id), "{edid}");
+            let played = power_frames(&mut f, drawn, 0.6);
+            let after = count(&f);
+            eprintln!("{edid} drawn {}: {was} -> {after}", drawn.is_some());
+            assert_ne!(after, was, "{edid}");
+            assert!(after <= item.effects.len(), "{edid}: {after}");
+            assert_eq!(f.rt.power_ready(item.id), !greater, "{edid}");
+            for view in &played {
+                assert!(view.iter().any(|c| c.contains("shout_exhale")), "{view:?}");
+            }
+            power_frames(&mut f, drawn, 3.0);
+            assert_eq!(count(&f), after, "{edid}: once");
+            let played = power_frames(&mut f, drawn, 0.2);
+            for view in &played {
+                assert!(!view.iter().any(|c| c.contains("shout_")), "{view:?}");
+            }
+        }
+    }
+
+    // The weapons drawn before the mark: the graph leaves the exhale, so
+    // the power goes then, and the voice is free.
+    let item = f.rt.find_magic_item("PowerNordBattleCry").expect("SPEL");
+    assert!(f.rt.equip_voice_power(me, item.id));
+    f.rt.advance_time(Duration::ZERO, false, 25.0);
+    power_frames(&mut f, None, 3.0);
+    f.driver.combat.player_shout(&f.rt).expect("ready");
+    power_frames(&mut f, None, 0.05);
+    assert!(f.rt.power_ready(item.id), "before the mark");
+    power_frames(&mut f, Some(Hands { right: 1, left: 0 }), 0.05);
+    let after = f.driver.combat.player_shout(&f.rt);
+    assert_eq!(after, Err(sky_runtime::shouts::NoShout::PowerUsed));
+
+    // A push before the mark: nothing, and the power is kept.
+    let item =
+        f.rt.find_magic_item("PowerBretonAbsorbSpell")
+            .expect("SPEL");
+    assert!(f.rt.equip_voice_power(me, item.id));
+    f.rt.advance_time(Duration::ZERO, false, 25.0);
+    f.rt.dispel_spell(me, item.id);
+    power_frames(&mut f, None, 3.0);
+    let count = |f: &Fight| {
+        let on = f.rt.active_effects(me);
+        on.iter().filter(|e| e.source == item.id).count()
+    };
+    assert_eq!(count(&f), 0);
+    f.driver.combat.player_shout(&f.rt).expect("ready");
+    let _ = f
+        .driver
+        .player_shout_release(&mut f.rt, None, f.player, f.player, Vec3::X);
+    f.rt.vm_mut().call_method(
+        ObjRef::new(form_handle(bandit), "Actor"),
+        "PushActorAway",
+        vec![
+            Value::Object(ObjRef::new(form_handle(me), "Actor")),
+            Value::Float(1.0),
+        ],
+    );
+    f.rt.run_ops(100_000);
+    power_frames(&mut f, None, 5.0);
+    assert!(f.driver.combat.take_player_knock().is_some(), "pushed");
+    assert_eq!(count(&f), 0);
+    assert!(f.rt.power_ready(item.id));
+}

@@ -684,6 +684,33 @@ impl CellAi {
         }
     }
 
+    /// Reads the actors `ids`, placed elsewhere, for [`crate::live::Census`]:
+    /// `cell` is where they are sent, each keeps its record's cell.
+    pub fn read_people(
+        world: &World<'_>,
+        cell: GlobalFormId,
+        ids: &[GlobalFormId],
+        capsule: PlayerConfig,
+    ) -> CellAi {
+        let mut reader = ActorReader::new(world, capsule);
+        let actors = ids
+            .iter()
+            .filter_map(|&id| {
+                let a = world.placed_actor(id)?;
+                Some(reader.read(&a, world.reference_home_cell(id)))
+            })
+            .collect();
+        CellAi {
+            cell,
+            navmeshes: Vec::new(),
+            actors,
+            disabled: Vec::new(),
+            doors: Vec::new(),
+            furniture: Vec::new(),
+            inner_doors: Vec::new(),
+        }
+    }
+
     /// Reads the actor `reference` of base `base` alone, for one that is
     /// not where its record has it: a placed one as its own cell lists
     /// it, or one made at play (no record: it has no home).
@@ -1523,7 +1550,8 @@ impl AiDriver {
         let drawing = self.combat.player.draw.is_some();
         let casting =
             [false, true].map(|right| self.combat.player_casting(usize::from(right)).is_some());
-        let shouting = self.combat.player_shouting().is_some();
+        let shouting =
+            self.combat.player_shouting().is_some() || self.combat.player_casting_power();
         let me = GlobalFormId::new(0, crate::player_body::PLAYER_REF);
         let paired = self.combat.in_killmove(me)
             || self.player.as_ref().is_some_and(PlayerGraph::plays_victim);
@@ -1575,6 +1603,7 @@ impl AiDriver {
             return Offset::ZERO;
         };
         g.update(frame, dt);
+        self.combat.player_power_heard(g);
         let first = self.footsteps.len();
         let told = self.anim_events.len();
         for e in g.raised_events() {
@@ -2536,6 +2565,10 @@ impl AiDriver {
             from,
             dir,
         );
+        // Without a graph a power goes here and now.
+        let graphed = self.player.is_some();
+        self.combat
+            .player_power_step(&self.ai, &self.scales, rt, feet, collision, graphed, 0.0);
         self.send_pending(rt.player());
         r
     }

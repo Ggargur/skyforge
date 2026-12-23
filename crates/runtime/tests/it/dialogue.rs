@@ -791,6 +791,9 @@ fn topic_add_say_and_is_in_dialogue_with_player() {
     assert!(!talking(&mut rt, KEEPER));
     rt.dialogue_start(own(KEEPER));
     assert!(talking(&mut rt, KEEPER) && !talking(&mut rt, GUARD));
+    let as_reference = ObjRef::new(form_handle(own(KEEPER)), "ObjectReference");
+    let v = call(&mut rt, as_reference, "IsInDialogueWithPlayer", vec![]);
+    assert!(v.truthy(), "{v:?}");
 
     // Topic.Add: a topic of a normal branch joins the list.
     let hidden = ObjRef::new(form_handle(own(T_HIDDEN)), "Topic");

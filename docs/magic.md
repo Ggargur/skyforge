@@ -20,13 +20,14 @@ give the shout key's timing, what a ward absorbs and how summons behave.
 | F4 | Put the next spell known in the right hand (the weapon goes away) |
 | R | Cast the right hand's spell, or the staff: hold to charge, let go to cast. A concentration spell goes on while held |
 | Q | The same for the left hand's spell, when there is one (otherwise the block). Both hands holding one spell, with the school's Dual Casting perk, cast it once as a dual cast (see [Dual casting](#dual-casting)) |
-| Z | Shout the shout in the voice slot: tap for one word, hold for more. A power there goes once per press, a greater one once a day |
+| Z | Shout the shout in the voice slot: tap for one word, hold for more. A power there is cast once per press, a greater one once a day |
 
 `--spell EDID` and `--spell-left EDID` put a spell in a hand at the start; the
 player learns it if it has to. A scroll given with `--give` goes in the hand
 the same way (`--give ConjureFlameAtronachScroll --spell
 ConjureFlameAtronachScroll`). `--shout EDID` puts a shout in the voice slot
-with its words learned and unlocked. For smoke runs `--act` takes `cast`,
+with its words learned and unlocked, or
+a power by its spell's editor id. For smoke runs `--act` takes `cast`,
 `release`, `castleft`, `releaseleft`, `spell`, `shout` and `shoutrelease`.
 The magicka bar is the HUD's. A scroll used from the inventory goes to the
 right hand and is read like a spell; each read uses one up.
@@ -312,7 +313,7 @@ last word. After it the voice needs the last word's recovery time ×
 `ShoutRecoveryMult` and shouts nothing before.
 
 The voice slot holds a shout or a power. A power is cast on the key without
-words or recovery. A lesser power (`SPIT` type 3, such as Night Eye) is not
+words or recovery ([Casting a power](#casting-a-power)). A lesser power (`SPIT` type 3, such as Night Eye) is not
 limited. A greater one (type 2, such as Battle Cry) is used once in 24 game
 hours from the moment it goes, and pressed again before that says
 `sMagicCastPowerUsed`; the uses are saved (`PWRS`; a save without it has
@@ -345,6 +346,32 @@ their names and the clips they lead to). A shout broken off (a push, a
 stagger, paralysis, a load) sends `shoutStop`, as does a graph that takes
 no exhale where it is. A push on the player also ends its casting hands and
 its bow's draw in the graph, and so does a load.
+
+### Casting a power
+
+The human graphs have no state, event or clip of their own for a power (third
+and first person: `0_master.hkx` and the behaviors it refers to, event, state
+and animation names searched). The voice slot's animations are the shout's
+inhale and exhales, and the exhale clips raise `Voice_SpellFire_Event`. So the
+player's power is cast as a one-word shout: `shoutStart`, the short exhale at
+once, and on that mark the power's effect, sound and art, once; only then is a
+greater power used. With the weapons out they come back as after a shout.
+Broken off before the mark (paralysis, death, ragdoll, a push, a killmove, a
+menu that pauses, a door, a load) it does nothing and is not used up; nothing
+of a cast is saved. Without a graph, or with one that does not take
+`shoutStart`, the effect goes at once; with one that gives no mark it goes when
+the clip raises `shoutStop`, when the graph leaves the voice's states (no state
+takes `shoutStop` any more: a jump, the weapons drawn or put away), or after 4
+seconds. The voice is busy until the clip is over or left. Nothing in the data
+tells a power on self from an aimed one.
+
+TODO(unverified): that the original animates a power, and with these events. A
+web search's excerpt of a mod's description ("Powers Have Animations", Nexus
+Mods) says vanilla powers have no animation; the page itself was not read.
+
+NPCs cast no power: an NPC's spell book takes spells and shouts only. In the
+five masters 8 of 6362 `NPC_` records list a power themselves (spriggans'
+healing, a vampire's mist form) and 3693 more have one through their race.
 
 ## Ragdoll pushes
 

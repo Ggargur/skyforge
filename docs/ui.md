@@ -338,8 +338,15 @@ rebuilt on opening and after a choice.
 It lists the player's spells by school, powers, the shouts with a learned word
 and the effects on the player. The card has a spell's cost at the player's
 skill and perks, its level and school, the description with its magnitudes and
-durations; a shout's learned words, which of them are unlocked, and the
-recharge; an effect's time left.
+durations after the same perks as a cast's (resistances apart); a shout's learned words, which of them are unlocked, and the
+recharge; an effect's time left. An effect with no description of its own shows
+its ability's `DESC`.
+
+A greater power already used is dimmed: its entry is not `enabled`, the
+movie's own flag for a line that cannot be had. The movie answers a choice of
+such a line with `ShowShoutFail`, and the power is chosen all the same
+(TODO(unverified): that the original marks a used power at all; read from
+`magicmenu.swf`, which has no other place for it).
 
 | Input | Action |
 |---|---|
@@ -358,9 +365,6 @@ with the rest of the magic.
 
 TODO(unverified): the categories' order, the cards of powers, that choosing a
 held spell empties the hand, and that the keyboard has no left-hand key.
-
-Not done: the perks that raise a spell's magnitude are not
-counted in its description; a greater power is not limited to once a day.
 
 ## Favourites menu
 
@@ -440,8 +444,9 @@ vendor resets, and for each hour's seconds at the `TimeScale` the effects,
 shout recovery and regeneration (TODO(unverified): how the original treats
 those in a skip). Game-time update registrations are held to the end and
 fire once each. Then the actors the AI knows are put where their packages
-have them at the new hour. An actor whose cell was never loaded is not known
-to the AI and is not moved.
+have them at the new hour. An actor whose cell was never loaded is known
+only when a package of its own sends it into a shown cell
+([AI](ai.md#people-of-places-not-visited)).
 
 ## Book menu
 

@@ -19,7 +19,11 @@
 //! ([`sky_runtime::Runtime::spell_cost`]); the level is the one the
 //! costliest effect asks for (`MGEF` minimum skill); the description is
 //! each shown effect's `DNAM` with `<mag>`, `<dur>` and `<area>` filled
-//! in. TODO: the magnitudes do not count the perks that raise them.
+//! in, with the caster's perks on them as a cast has them
+//! ([`sky_runtime::Runtime::shown_effects`]). An effect on the player
+//! with no text shows its ability's `DESC`. A greater power already used
+//! is dimmed by the movie's own flag for a line that cannot be had; it is
+//! still chosen. TODO(unverified): that the original marks it at all.
 //!
 //! # Equipping
 //!
@@ -196,7 +200,14 @@ fn spell_entry(
     }
     let me = rt.player();
     let (section, card) = match item.spell_type {
-        spell_type::POWER | spell_type::LESSER_POWER => (MagicSection::Power, MagicCard::Power),
+        spell_type::POWER | spell_type::LESSER_POWER => {
+            let card = if rt.power_ready(item.id) {
+                MagicCard::Power
+            } else {
+                MagicCard::SpentPower
+            };
+            (MagicSection::Power, card)
+        }
         spell_type::SPELL => {
             let school = item.skill().and_then(|s| Some((s, school_bit(s)?)));
             let cost = rt.spell_cost(me, item);
@@ -226,7 +237,7 @@ fn spell_entry(
         section,
         mark: mark(rt, item.id),
         favorite: rt.is_favorite(item.id),
-        description: describe(world, names, &item.effects),
+        description: describe(world, names, &rt.shown_effects(me, item)),
         card,
     })
 }
@@ -263,7 +274,7 @@ fn shout_entry(
         .filter(|d| !d.is_empty())
         .or_else(|| {
             let item = rt.magic_item(spell?)?;
-            Some(describe(world, names, &item.effects))
+            Some(describe(world, names, &rt.shown_effects(me, &item)))
         })
         .unwrap_or_default();
     let souls = rt.actor_value(me, "dragonsouls").unwrap_or(0.0).max(0.0) as u32;
@@ -330,7 +341,15 @@ fn effect_entries(rt: &Runtime, world: &World<'_>, names: Option<&Names>) -> Vec
                 section: MagicSection::Effect,
                 mark: EquipMark::None,
                 favorite: false,
-                description: effect_text(world, names, &text).unwrap_or_default(),
+                // An effect with no text of its own shows its ability's.
+                description: effect_text(world, names, &text)
+                    .or_else(|| {
+                        let source = rt.magic_item(e.source)?;
+                        (source.spell_type == spell_type::ABILITY
+                            && source.kind == MagicKind::Spell)
+                            .then(|| names?.description(world, e.source))?
+                    })
+                    .unwrap_or_default(),
                 card: MagicCard::Effect { remaining },
             })
         })

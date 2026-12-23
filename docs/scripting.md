@@ -119,8 +119,25 @@ the events `OnItemAdded`, `OnItemRemoved` (through
 [what scripts place](items.md#what-scripts-place) for `PlaceAtMe` of other
 forms.
 
-A native that is not bound logs as unbound and is counted by name. The viewer
-prints the count on exit, which is the to-do list (#47).
+Also, by what the game's script sources say of each: `Math.abs`, `Floor`,
+`sqrt`, `cos`, `sin` (degrees) and `pow`; `Utility.GetCurrentGameTime` (the
+`GameDaysPassed` global) and `GetCurrentRealTime`; on `ObjectReference`
+`PlaceActorAtMe` (its level modifier and encounter zone are not applied),
+`GetNthLinkedRef` and `IsInDialogueWithPlayer`; `Actor.ModFactionRank` (one
+who is not in the faction stays out, unverified); and `Cell.IsAttached` (the
+cell is shown). `GetParentCell` of a reference in a worldspace's persistent
+cell is the grid cell it stands in (unverified), so that asking whether it is
+attached works outdoors too.
+
+A native that is not bound logs as unbound, returns `None` and the script goes
+on: a condition on it is false, a number 0, and nothing waits for it. The
+viewer prints the count on exit (#47). The census over the five masters' scripts
+lists every native they call that is not bound, by how many quests' records
+reach it:
+
+```sh
+cargo test -p sky-runtime --test it natives_census:: -- --ignored --nocapture
+```
 
 The semantics the public docs leave open are listed in the crate docs.
 
@@ -286,6 +303,8 @@ references handled, Papyrus errors, and the unbound natives scripts called.
 ```sh
 # Boot the five masters, run 600 frames, print errors and unbound natives:
 cargo test -p sky-runtime --test it real_data:: -- --ignored --nocapture
+# Three quests with the natives the census put first, and without them:
+cargo test -p sky-runtime --test it natives_trials_real:: -- --ignored --nocapture
 # Count the condition functions and alias fill types vanilla quests use:
 cargo test -p sky-conditions --test usage -- --ignored --nocapture
 # Headless run of Whiterun's exterior, then the Bannered Mare, no GPU:

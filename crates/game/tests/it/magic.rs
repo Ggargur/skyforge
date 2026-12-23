@@ -14,6 +14,11 @@ use sky_game::combat::player_turn::{CombatFrame, PlayerTurn, player_turn};
 use sky_game::combat::{Blow, BlowKind, Gear, NoCast, Phase};
 use sky_game::inventory::equip;
 use sky_game::player::Act;
+use sky_game::player_graph::{PlayerAct, PlayerFrame, PlayerGraph};
+use sky_hkx::behavior::{
+    BehaviorGraph, CharacterData, Node, NodeKind, State, StateMachine, Transition, transition_flags,
+};
+use sky_hkx::graph::Project;
 use sky_loadorder::GlobalFormId;
 use sky_papyrus::MemorySource;
 use sky_physics::PlayerConfig;
@@ -2176,4 +2181,177 @@ fn a_greater_power_is_refused_for_a_day_after_its_use_and_says_so() {
     );
     a.rt.advance_time(std::time::Duration::ZERO, false, 24.0);
     assert!(a.driver.combat.player_shout(&a.rt).is_ok());
+}
+
+/// A player graph that inhales on `shoutStart` and, when `exhales`,
+/// exhales on the short exhale's event, raising `raises` on the way in;
+/// `shoutStop` leaves it, and so does a block.
+fn voice_graph(exhales: bool, raises: &[&str]) -> PlayerGraph {
+    let names = [
+        "shoutStart",
+        "shoutStop",
+        "MT_BreathExhaleShort",
+        "Voice_SpellFire_Event",
+        "blockStart",
+    ];
+    let index = |n: &str| names.iter().position(|e| *e == n).expect(n) as i32;
+    let on = |event: &str, to_state: i32| Transition {
+        event: index(event),
+        to_state,
+        to_nested_state: 0,
+        priority: 0,
+        flags: transition_flags::DISABLE_CONDITION,
+        condition: None,
+        blend: None,
+        self_transition: 0,
+    };
+    let state = |id: i32, transitions, enter: &[&str]| State {
+        id,
+        name: format!("S{id}"),
+        generator: None,
+        transitions,
+        enter_events: enter.iter().map(|n| index(n)).collect(),
+        exit_events: Vec::new(),
+        probability: 1.0,
+        enable: true,
+    };
+    let inhale = if exhales {
+        vec![on("MT_BreathExhaleShort", 2), on("shoutStop", 0)]
+    } else {
+        vec![on("shoutStop", 0)]
+    };
+    let root = Node {
+        class: "hkbStateMachine".into(),
+        name: "Root".into(),
+        bindings: Vec::new(),
+        kind: NodeKind::StateMachine(StateMachine {
+            start_state: 0,
+            states: vec![
+                state(0, vec![on("shoutStart", 1)], &[]),
+                state(1, inhale, &[]),
+                state(2, vec![on("shoutStop", 0), on("blockStart", 0)], raises),
+            ],
+            wildcard: Vec::new(),
+            self_transition: 0,
+        }),
+    };
+    let graph = BehaviorGraph {
+        name: "Root".into(),
+        root: Some(0),
+        variables: Vec::new(),
+        events: names.iter().map(|n| (*n).to_owned()).collect(),
+        nodes: vec![root],
+    };
+    let p = Project::new(CharacterData::default(), vec![("Root.hkx".into(), graph)]);
+    PlayerGraph::new(Arc::new(p))
+}
+
+/// Frames with the player's graph running.
+fn frames(a: &mut Arena, frames: usize) {
+    for _ in 0..frames {
+        let f = PlayerFrame {
+            grounded: true,
+            feet: a.player,
+            ..PlayerFrame::default()
+        };
+        let player = a.rt.player();
+        a.driver.animate_player(&f, DT, player);
+        a.tick();
+    }
+}
+
+/// An arena with `power` in the player's voice and `graph` on the player.
+fn with_power(power: u32, graph: PlayerGraph) -> Arena {
+    let mut a = arena(bare, Vec3::new(600.0, 0.0, 0.0));
+    let player = a.rt.player();
+    a.rt.add_spell(player, id(power));
+    sky_game::magic_menu::choose(&mut a.rt, &a.world, id(power).0, false).expect("voice");
+    a.driver.set_player_graph(Some(graph));
+    a.tick();
+    a
+}
+
+fn press_and_release(a: &mut Arena) {
+    let _ = a.driver.combat.player_shout(&a.rt);
+    let _ = shout_release(a);
+}
+
+#[test]
+fn a_power_goes_once_on_its_clip_s_mark() {
+    let mark = "Voice_SpellFire_Event";
+    let mut a = with_power(mx::DAILY_POWER, voice_graph(true, &[mark, mark]));
+    let player = a.rt.player();
+    let before = a.av(player, "FrostResist");
+    press_and_release(&mut a);
+    // Not on the key.
+    assert_eq!(a.av(player, "FrostResist"), before);
+    assert!(a.rt.power_ready(id(mx::DAILY_POWER)));
+    // Pressed again while it is cast: nothing more.
+    press_and_release(&mut a);
+    frames(&mut a, 30);
+    assert_eq!(a.av(player, "FrostResist") - before, 1.0);
+    assert!(!a.rt.power_ready(id(mx::DAILY_POWER)));
+    // The voice is busy until the clip is over (here: the wait's end).
+    use sky_runtime::shouts::NoShout;
+    let busy = a.driver.combat.player_shout(&a.rt);
+    assert_eq!(busy, Err(NoShout::Recovering));
+    frames(&mut a, 600);
+    assert_eq!(a.av(player, "FrostResist") - before, 1.0);
+    let after = a.driver.combat.player_shout(&a.rt);
+    assert_eq!(after, Err(NoShout::PowerUsed));
+}
+
+#[test]
+fn a_power_broken_off_before_its_mark_does_nothing_and_is_not_used() {
+    type Break = fn(&mut Arena);
+    let breaks: [(&str, Break); 3] = [
+        ("a menu, a door", |a| a.driver.combat.break_player_power()),
+        ("a load", |a| a.driver.forget_fights()),
+        ("death", |a| {
+            let player = a.rt.player();
+            a.rt.kill(player, None);
+        }),
+    ];
+    for (what, broken) in breaks {
+        let graph = voice_graph(true, &["Voice_SpellFire_Event"]);
+        let mut a = with_power(mx::DAILY_POWER, graph);
+        let player = a.rt.player();
+        let before = a.av(player, "FrostResist");
+        press_and_release(&mut a);
+        broken(&mut a);
+        frames(&mut a, 600);
+        assert_eq!(a.av(player, "FrostResist"), before, "{what}");
+        assert!(a.rt.power_ready(id(mx::DAILY_POWER)), "{what}");
+    }
+}
+
+#[test]
+fn a_power_whose_graph_refuses_or_gives_no_mark_still_goes_once() {
+    // Refused: at once. No mark: once the wait is over.
+    for (graph, soon) in [(voice_graph(false, &[]), 4), (voice_graph(true, &[]), 600)] {
+        let mut a = with_power(mx::DAILY_POWER, graph);
+        let player = a.rt.player();
+        let before = a.av(player, "FrostResist");
+        press_and_release(&mut a);
+        frames(&mut a, soon);
+        assert_eq!(a.av(player, "FrostResist") - before, 1.0, "{soon}");
+        frames(&mut a, 600);
+        assert_eq!(a.av(player, "FrostResist") - before, 1.0, "{soon}");
+    }
+}
+
+#[test]
+fn a_power_whose_clip_is_left_before_the_mark_goes_then_and_frees_the_voice() {
+    let mut a = with_power(mx::DAILY_POWER, voice_graph(true, &[]));
+    let player = a.rt.player();
+    let before = a.av(player, "FrostResist");
+    press_and_release(&mut a);
+    frames(&mut a, 5);
+    assert_eq!(a.av(player, "FrostResist"), before, "still cast");
+    a.driver.player_act(PlayerAct::Block(true));
+    frames(&mut a, 3);
+    assert_eq!(a.av(player, "FrostResist") - before, 1.0);
+    use sky_runtime::shouts::NoShout;
+    let after = a.driver.combat.player_shout(&a.rt);
+    assert_eq!(after, Err(NoShout::PowerUsed), "not busy");
 }

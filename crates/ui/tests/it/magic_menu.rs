@@ -421,3 +421,37 @@ fn a_menu_taken_down_while_it_fades_in_opens_and_closes_again() {
         assert!(!d.menu.is_open(), "Tab after {frames} frames");
     }
 }
+
+/// A greater power already used: the movie dims its line (the `enabled`
+/// of its entry), and it is chosen all the same.
+#[test]
+#[ignore = "needs SKYRIM_DATA"]
+fn a_spent_power_is_dimmed_and_still_chosen() {
+    let power = |id, name: &str, card| entry(id, name, MagicSection::Power, card);
+    let mut d = open(&[
+        power(1, "Battle Cry", MagicCard::SpentPower),
+        power(2, "Night Eye", MagicCard::Power),
+        power(3, "Dragonskin", MagicCard::Power),
+    ]);
+    into_list(&mut d);
+    d.select("Night Eye");
+    let list = "InventoryLists_mc.ItemsListHolder.List_mc";
+    let colour = |d: &mut Drawn, name: &str| {
+        (0..32)
+            .find_map(|i| {
+                let row = format!("_root.Menu_mc.{list}.Entry{i}.textField");
+                let m = d.menu.menu_mut();
+                matches!(m.get(&format!("{row}.text")), Value::String(s)
+                    if s.trim().eq_ignore_ascii_case(name))
+                .then(|| m.get(&format!("{row}.textColor")))
+            })
+            .expect(name)
+    };
+    let spent = colour(&mut d, "Battle Cry");
+    assert_ne!(spent, colour(&mut d, "Dragonskin"));
+    d.png("magic_spent_power.png");
+    d.select("Battle Cry");
+    d.press(UiKey::Enter);
+    let chosen = ItemMenuEvent::MagicSelect { id: 1, left: false };
+    assert_eq!(d.menu.take_events(), [chosen]);
+}
