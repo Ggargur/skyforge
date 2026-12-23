@@ -379,6 +379,7 @@ pub mod books;
 pub mod cell_resets;
 pub mod character;
 mod conditions;
+mod copies;
 pub mod crafting;
 mod created;
 pub mod crime;
@@ -437,6 +438,7 @@ pub use activation::{DefaultAction, Teleport};
 pub use actors::{Approach, MAX_ENTRIES};
 pub use alias_packages::AliasPackage;
 pub use anim_events::{AnimationGraph, AnimationRequest, MAX_ANIMATION_REQUESTS};
+pub use copies::ItemCopy;
 pub use conditions::{CREATED_PLUGIN, LocationEnablePoint, LocationLists, UniqueActor};
 pub use dialogue::{
     DialogueLine, DialogueText, ObjectNames, SayStage, ScriptedSay, SpokenResponse, TopicChoice,

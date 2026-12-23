@@ -1877,6 +1877,28 @@ impl Runtime {
     ) -> bool {
         lock(&self.shared).use_charge(holder, weapon, capacity, cost)
     }
+    pub fn hand_temper(&self, holder: GlobalFormId, form: GlobalFormId, hand: usize) -> u16 {
+        lock(&self.shared).hand_temper(holder, form, hand)
+    }
+    pub fn hand_charge(
+        &self,
+        holder: GlobalFormId,
+        hand: usize,
+        weapon: GlobalFormId,
+        capacity: f32,
+    ) -> f32 {
+        lock(&self.shared).hand_charge(holder, hand, weapon, capacity)
+    }
+    pub fn use_hand_charge(
+        &mut self,
+        holder: GlobalFormId,
+        hand: usize,
+        weapon: GlobalFormId,
+        capacity: f32,
+        cost: f32,
+    ) -> bool {
+        lock(&self.shared).use_hand_charge(holder, hand, weapon, capacity, cost)
+    }
 
     /// Puts a poison on `holder`'s weapon for its next hit.
     pub fn poison_weapon(&mut self, holder: GlobalFormId, poison: GlobalFormId) -> bool {

@@ -31,6 +31,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap, VecDeque};
 use sky_loadorder::GlobalFormId;
 use sky_world::actors::ActorRecords;
 
+use crate::copies::ItemCopy;
 pub use crate::magic::{HAND_LEFT, HAND_RIGHT};
 use crate::state::State;
 
@@ -57,7 +58,8 @@ pub struct Inventory {
     /// How many of an item are stolen (never 0, never more than
     /// `items` has).
     pub stolen: BTreeMap<GlobalFormId, u32>,
-    /// The quality level of the best improved item of a stack
+    /// The quality level of the item of a stack that is worn or in the
+    /// right hand, else of its best
     /// ([`crate::smithing`]); filled by [`Runtime::inventory`](crate::Runtime::inventory), saved
     /// with crafting.
     pub tempered: BTreeMap<GlobalFormId, u16>,
@@ -215,9 +217,9 @@ pub struct ItemsSnapshot {
     /// References standing for a stack: count and stolen count, by
     /// reference.
     pub stacks: Vec<(GlobalFormId, u32, u32)>,
-    /// What dropped references carry: the charge used and the improved
-    /// items' quality levels, by reference.
-    pub dropped: Vec<(GlobalFormId, f32, Vec<u16>)>,
+    /// What dropped references carry: the copies of their items that are
+    /// not plain ([`crate::copies`]), by reference.
+    pub dropped: Vec<(GlobalFormId, Vec<ItemCopy>)>,
 }
 
 /// Every inventory, and a number that changes whenever one does.
@@ -239,9 +241,8 @@ pub(crate) struct Inventories {
     /// References standing for more than one item or for stolen ones
     /// (dropped stacks): count and how many are stolen.
     pub(crate) stacks: BTreeMap<GlobalFormId, (u32, u32)>,
-    /// The used charge and the improvements of what lies dropped, to go
-    /// to whoever picks it up.
-    pub(crate) dropped: BTreeMap<GlobalFormId, (f32, Vec<u16>)>,
+    /// The copies of what lies dropped, to go to whoever picks it up.
+    pub(crate) dropped: BTreeMap<GlobalFormId, Vec<ItemCopy>>,
     /// For the runtime's next update; not saved.
     pub(crate) events: VecDeque<InventoryEvent>,
     /// For the game; not saved.
@@ -292,7 +293,7 @@ impl Inventories {
             stacks: stacks.iter().map(|(&r, &(n, s))| (r, n, s)).collect(),
             dropped: dropped
                 .iter()
-                .map(|(&r, (used, q))| (r, *used, q.clone()))
+                .map(|(&r, c)| (r, c.clone()))
                 .collect(),
         };
         let mut inventories: Vec<_> = by_holder
@@ -354,9 +355,8 @@ impl Inventories {
         self.dropped = items
             .dropped
             .iter()
-            .filter(|d| d.1.is_finite() && d.1 >= 0.0)
             .take(max)
-            .map(|(r, used, q)| (*r, (*used, q.clone())))
+            .map(|(r, c)| (*r, c.clone()))
             .collect();
     }
 }
@@ -446,7 +446,6 @@ impl State {
         // What leaves with the items, for whoever takes them: nothing of
         // an earlier take, even when this one finds nothing.
         self.crafting.popped.clear();
-        self.crafting.popped_charge = 0.0;
         let all = &mut self.inventories;
         let Some(inv) = all.by_holder.get_mut(&holder) else {
             return (0, 0);
@@ -469,12 +468,7 @@ impl State {
             }
         }
         if taken > 0 {
-            self.trim_tempered(holder, form, left);
-        }
-        // The used charge stays while the holder has one of the form.
-        if left == 0 {
-            let used = self.magic.charges.remove(&(holder, form));
-            self.crafting.popped_charge = used.unwrap_or(0.0);
+            self.pop_copies(holder, form, left + taken, taken);
         }
         let all = &mut self.inventories;
         let Some(inv) = all.by_holder.get_mut(&holder) else {
@@ -486,10 +480,12 @@ impl State {
             inv.stolen.remove(&form);
             unequipped = inv.equipped.remove(&form);
         }
+        let before = inv.hands;
         inv.fix_hands();
         if inv.items.is_empty() {
             all.by_holder.remove(&holder);
         }
+        self.copies_follow_hands(holder, before);
         if left == 0 && holder == self.player {
             self.forget_favorite(form);
         }
@@ -560,7 +556,7 @@ impl State {
                 stolen,
             },
         );
-        // Improved items keep their improvement and charge.
+        // Each copy keeps its improvement and charge.
         self.give_popped(to, form, given);
         given
     }
@@ -598,12 +594,18 @@ impl State {
         } else {
             inv.equipped.remove(&form)
         };
+        let before = inv.hands;
         let hands = inv.fix_hands();
         if hands && !changed {
             all.revision = next_revision();
         }
+        if hands || changed {
+            self.copies_follow_hands(holder, before);
+        }
         if changed {
-            all.revision = next_revision();
+            // One put down is in order again.
+            self.settle_copies(holder, form);
+            self.inventories.revision = next_revision();
             let item_ref = self.held_ref(holder, form);
             self.queue_inventory_event(InventoryEvent::Equipped {
                 actor: holder,
@@ -640,24 +642,28 @@ impl State {
                 if have < need {
                     return false;
                 }
-                let old = inv.hands[hand];
+                let before = inv.hands;
+                let old = before[hand];
                 if let Some(inv) = self.inventories.by_holder.get_mut(&holder) {
                     inv.hands[hand] = Some(f);
                     self.inventories.revision = next_revision();
                 }
+                self.copies_follow_hands(holder, before);
                 if let Some(o) = old.filter(|&o| o != f) {
                     self.release(holder, o);
                 }
                 self.set_equipped(holder, f, true)
             }
             None => {
-                let Some(old) = inv.hands[hand] else {
+                let before = inv.hands;
+                let Some(old) = before[hand] else {
                     return true;
                 };
                 if let Some(inv) = self.inventories.by_holder.get_mut(&holder) {
                     inv.hands[hand] = None;
                     self.inventories.revision = next_revision();
                 }
+                self.copies_follow_hands(holder, before);
                 self.release(holder, old);
                 true
             }
@@ -766,10 +772,13 @@ impl State {
             .unwrap_or_default();
         inv.tempered = self
             .crafting
-            .tempered
+            .copies
             .range((holder, GlobalFormId::NULL)..)
             .take_while(|((h, _), _)| *h == holder)
-            .filter_map(|((_, f), q)| Some((*f, *q.first()?)))
+            .filter_map(|(&(_, f), _)| {
+                let q = self.shown_temper(holder, f);
+                (q > 0).then_some((f, q))
+            })
             .collect();
         inv
     }

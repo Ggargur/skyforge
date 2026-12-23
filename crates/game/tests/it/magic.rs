@@ -2021,6 +2021,7 @@ fn the_left_swords_enchantment_burns_and_it_is_worn() {
     let mut a = arena(bare, Vec3::new(100.0, 0.0, 0.0));
     let player = a.rt.player();
     a.tick();
+    a.rt.add_item(player, id(FIRE_SWORD), 1);
     let gear = Gear {
         weapon: Some(weapon(&a.world, SWORD)),
         left: Some(weapon(&a.world, FIRE_SWORD)),
@@ -2039,6 +2040,32 @@ fn the_left_swords_enchantment_burns_and_it_is_worn() {
     // An NPC's left weapon is kept on it, as its right one is.
     a.driver.combat.set_gear(a.npc, gear);
     assert!(a.driver.combat.worn(a.npc).contains(&id(FIRE_SWORD)));
+}
+
+#[test]
+fn a_left_blow_uses_the_charge_of_the_left_hands_sword() {
+    let mut a = arena(bare, Vec3::new(100.0, 0.0, 0.0));
+    let player = a.rt.player();
+    a.tick();
+    a.rt.add_item(player, id(FIRE_SWORD), 2);
+    for hand in [HAND_RIGHT, HAND_LEFT] {
+        assert!(a.rt.set_hand(player, hand, Some(id(FIRE_SWORD))));
+    }
+    let gear = Gear {
+        weapon: Some(weapon(&a.world, FIRE_SWORD)),
+        left: Some(weapon(&a.world, FIRE_SWORD)),
+        ..Gear::default()
+    };
+    a.driver.combat.set_gear(player, gear);
+    a.driver.player_swing(
+        &mut a.rt,
+        (a.player, 0.0),
+        sky_game::combat::Swing::Left,
+        false,
+    );
+    let left = |hand| a.rt.hand_charge(player, hand, id(FIRE_SWORD), 35.0);
+    assert!(left(HAND_LEFT) < 35.0, "{}", left(HAND_LEFT));
+    close(left(HAND_RIGHT), 35.0);
 }
 
 /// What the player's graph is told when its left hand stops casting.

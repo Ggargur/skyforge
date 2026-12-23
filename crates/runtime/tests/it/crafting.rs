@@ -12,6 +12,7 @@ use sky_records::perk::entry_point as ep;
 use sky_runtime::Runtime;
 use sky_runtime::crafting::CraftingEvent;
 use sky_runtime::enchanting::EnchantBlock;
+use sky_runtime::magic::{HAND_LEFT, HAND_RIGHT};
 use sky_runtime::smithing::TemperBlock;
 use sky_world::items::ItemType;
 use sky_world::perk_fixture as px;
@@ -1172,7 +1173,7 @@ fn a_dropped_weapon_keeps_its_improvement_and_charge_on_the_ground() {
     rt.remove_item(me, g(FIRE_SWORD), 1);
     // What lies there is saved.
     let snap = rt.snapshot();
-    assert_eq!(snap.items.dropped, [(dropped, 90.0, vec![3])]);
+    assert_eq!(snap.items.dropped, [(dropped, vec![copy(3, 90.0)])]);
     let mut later = runtime();
     later.restore(&snap);
     later.pick_up(dropped, me).expect("picked up");
@@ -1219,4 +1220,180 @@ fn a_transfer_of_nothing_improves_nothing() {
     rt.remove_item(me, g(CUIRASS), 1);
     assert_eq!(rt.transfer(g(CHEST), me, g(FIRE_SWORD), 1), 0);
     assert_eq!(rt.best_temper(me, g(FIRE_SWORD)), 0);
+}
+
+fn copy(quality: u16, used: f32) -> sky_runtime::ItemCopy {
+    sky_runtime::ItemCopy { quality, used }
+}
+
+/// The player with two fire swords, one in each hand, `left` and `right`
+/// of their 100 charges used.
+fn two_swords(left: f32, right: f32) -> Runtime {
+    let mut rt = runtime();
+    let me = rt.player();
+    rt.add_item(me, g(FIRE_SWORD), 2);
+    assert!(rt.set_hand(me, HAND_RIGHT, Some(g(FIRE_SWORD))));
+    assert!(rt.set_hand(me, HAND_LEFT, Some(g(FIRE_SWORD))));
+    assert!(rt.use_hand_charge(me, HAND_LEFT, g(FIRE_SWORD), 100.0, left));
+    assert!(rt.use_hand_charge(me, HAND_RIGHT, g(FIRE_SWORD), 100.0, right));
+    rt
+}
+
+/// What the player's hands have left, left and right.
+fn charges(rt: &Runtime) -> [f32; 2] {
+    let me = rt.player();
+    [HAND_LEFT, HAND_RIGHT].map(|h| rt.hand_charge(me, h, g(FIRE_SWORD), 100.0))
+}
+
+#[test]
+fn each_hand_has_the_charge_of_its_own_copy() {
+    let mut rt = two_swords(30.0, 90.0);
+    let me = rt.player();
+    assert_eq!(charges(&rt), [70.0, 10.0]);
+    // Out of the right hand, the left one keeps its copy; back in, too.
+    rt.set_hand(me, HAND_RIGHT, None);
+    assert_eq!(charges(&rt)[HAND_LEFT], 70.0);
+    rt.set_hand(me, HAND_RIGHT, Some(g(FIRE_SWORD)));
+    assert_eq!(charges(&rt), [70.0, 10.0]);
+    // And the right one while the left is empty.
+    rt.set_hand(me, HAND_LEFT, None);
+    assert_eq!(charges(&rt)[HAND_RIGHT], 10.0);
+    rt.set_hand(me, HAND_LEFT, Some(g(FIRE_SWORD)));
+    assert_eq!(charges(&rt), [70.0, 10.0]);
+    // Saved and loaded, each stays in its hand.
+    let snap = rt.snapshot();
+    let mut later = runtime();
+    later.restore(&snap);
+    assert_eq!(charges(&later), [70.0, 10.0]);
+}
+
+#[test]
+fn a_copy_given_away_dropped_or_removed_takes_its_own_charge() {
+    // One of the two goes: the left one, the right hand keeps its own.
+    let mut rt = two_swords(30.0, 90.0);
+    let me = rt.player();
+    rt.transfer(me, g(CHEST), g(FIRE_SWORD), 1);
+    assert_eq!(rt.weapon_charge(me, g(FIRE_SWORD), 100.0), 10.0);
+    assert_eq!(rt.weapon_charge(g(CHEST), g(FIRE_SWORD), 100.0), 70.0);
+    // Back again, it is not the one the right hand holds.
+    rt.transfer(g(CHEST), me, g(FIRE_SWORD), 1);
+    rt.set_hand(me, HAND_LEFT, Some(g(FIRE_SWORD)));
+    assert_eq!(charges(&rt), [70.0, 10.0]);
+    // Dropped and picked up.
+    let dropped = rt.drop_item(me, g(FIRE_SWORD), 1).expect("dropped");
+    assert_eq!(rt.snapshot().items.dropped, [(dropped, vec![copy(0, 30.0)])]);
+    rt.pick_up(dropped, me).expect("picked up");
+    rt.set_hand(me, HAND_LEFT, Some(g(FIRE_SWORD)));
+    assert_eq!(charges(&rt), [70.0, 10.0]);
+    // Both to a container that has a full one, and back.
+    rt.add_item(g(CHEST), g(FIRE_SWORD), 1);
+    rt.transfer(me, g(CHEST), g(FIRE_SWORD), 2);
+    let saved = rt.snapshot().crafting.copies;
+    let chest = [copy(0, 90.0), copy(0, 30.0)].to_vec();
+    assert_eq!(saved, [(g(CHEST), g(FIRE_SWORD), chest)]);
+    // A full one leaves first, the used ones stay.
+    assert_eq!(rt.remove_item(g(CHEST), g(FIRE_SWORD), 1), 1);
+    assert_eq!(rt.snapshot().crafting.copies, saved);
+}
+
+#[test]
+fn a_quality_and_a_charge_stay_on_one_copy() {
+    let mut rt = runtime();
+    let me = rt.player();
+    rt.add_item(me, g(FIRE_SWORD), 2);
+    let mut snap = rt.snapshot();
+    let list = vec![copy(1, 60.0), copy(4, 20.0)];
+    snap.crafting.copies.push((me, g(FIRE_SWORD), list));
+    rt.restore(&snap);
+    // Held nowhere, the best one is next in hand.
+    rt.set_hand(me, HAND_RIGHT, Some(g(FIRE_SWORD)));
+    assert_eq!(rt.weapon_charge(me, g(FIRE_SWORD), 100.0), 80.0);
+    // The worst one leaves first, whole.
+    rt.transfer(me, g(CHEST), g(FIRE_SWORD), 1);
+    assert_eq!(rt.tempered(g(CHEST), g(FIRE_SWORD)), vec![1]);
+    assert_eq!(rt.weapon_charge(g(CHEST), g(FIRE_SWORD), 100.0), 40.0);
+    assert_eq!(rt.tempered(me, g(FIRE_SWORD)), vec![4]);
+}
+
+#[test]
+fn recharging_fills_the_most_used_copy() {
+    let mut rt = two_swords(30.0, 90.0);
+    let me = rt.player();
+    rt.add_item(me, g(PETTY_FILLED), 2);
+    assert_eq!(rt.rechargeable(), vec![g(FIRE_SWORD)]);
+    rt.recharge(g(FIRE_SWORD), g(PETTY_FILLED)).expect("charged");
+    assert_eq!(charges(&rt), [70.0, 100.0]);
+    rt.recharge(g(FIRE_SWORD), g(PETTY_FILLED)).expect("charged");
+    assert_eq!(charges(&rt), [100.0, 100.0]);
+    assert!(rt.rechargeable().is_empty());
+}
+
+#[test]
+fn a_save_from_before_the_copies_gives_its_charge_to_the_worn_one() {
+    let mut rt = two_swords(0.0, 0.0);
+    let me = rt.player();
+    let mut snap = rt.snapshot();
+    snap.crafting.tempered.push((me, g(FIRE_SWORD), vec![3]));
+    snap.magic.charges.push((me, g(FIRE_SWORD), 40.0));
+    // What is not carried has none.
+    snap.magic.charges.push((g(CHEST), g(FIRE_SWORD), 40.0));
+    rt.restore(&snap);
+    assert_eq!(charges(&rt), [100.0, 60.0]);
+    let now = rt.snapshot();
+    assert_eq!(
+        now.crafting.copies,
+        [(me, g(FIRE_SWORD), vec![copy(3, 40.0)])]
+    );
+    assert!(now.crafting.tempered.is_empty() && now.magic.charges.is_empty());
+}
+
+#[test]
+fn a_weapon_put_down_for_another_leaves_the_best_next_in_hand() {
+    let mut rt = runtime();
+    let me = rt.player();
+    rt.add_item(me, g(FIRE_SWORD), 2);
+    rt.add_item(me, g(SWORD), 1);
+    let mut snap = rt.snapshot();
+    let list = vec![copy(0, 60.0), copy(4, 0.0)];
+    snap.crafting.copies.push((me, g(FIRE_SWORD), list.clone()));
+    snap.inventories[0].equipped = vec![g(FIRE_SWORD)];
+    snap.inventories[0].hands = [None, Some(g(FIRE_SWORD))];
+    rt.restore(&snap);
+    assert_eq!(rt.snapshot().crafting.copies[0].2, list, "as saved");
+    rt.set_hand(me, HAND_RIGHT, Some(g(SWORD)));
+    rt.set_hand(me, HAND_RIGHT, Some(g(FIRE_SWORD)));
+    assert_eq!(rt.weapon_charge(me, g(FIRE_SWORD), 100.0), 100.0);
+}
+
+#[test]
+fn a_hand_keeps_its_copys_quality_when_a_better_one_comes() {
+    let mut rt = runtime();
+    let me = rt.player();
+    rt.add_item(me, g(FIRE_SWORD), 1);
+    rt.set_hand(me, HAND_RIGHT, Some(g(FIRE_SWORD)));
+    assert!(rt.use_charge(me, g(FIRE_SWORD), 100.0, 60.0));
+    let mut snap = rt.snapshot();
+    let better = vec![copy(4, 0.0)];
+    snap.crafting.copies = vec![(g(CHEST), g(FIRE_SWORD), better)];
+    snap.crafting.copies.extend(rt.snapshot().crafting.copies);
+    snap.inventories.push(sky_runtime::InventorySnapshot {
+        holder: g(CHEST),
+        items: vec![(g(FIRE_SWORD), 1)],
+        equipped: Vec::new(),
+        stolen: Vec::new(),
+        hands: [None; 2],
+    });
+    rt.restore(&snap);
+    rt.transfer(g(CHEST), me, g(FIRE_SWORD), 1);
+    // The worn one is still the plain drained one.
+    assert_eq!(rt.inventory(me).tempered.get(&g(FIRE_SWORD)), None);
+    assert_eq!(rt.weapon_charge(me, g(FIRE_SWORD), 100.0), 40.0);
+    // In the other hand, the better one with its own quality.
+    rt.set_hand(me, HAND_LEFT, Some(g(FIRE_SWORD)));
+    assert_eq!(rt.hand_temper(me, g(FIRE_SWORD), HAND_LEFT), 4);
+    assert_eq!(rt.hand_temper(me, g(FIRE_SWORD), HAND_RIGHT), 0);
+    // Both put away, it is the one shown and next in hand.
+    rt.set_hand(me, HAND_LEFT, None);
+    rt.set_hand(me, HAND_RIGHT, None);
+    assert_eq!(rt.inventory(me).tempered.get(&g(FIRE_SWORD)), Some(&4));
 }

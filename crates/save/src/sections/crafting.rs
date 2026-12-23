@@ -87,6 +87,12 @@ pub(super) fn write(w: &mut Writer<'_>, save: &SaveGame) {
         w.form(*a);
         w.list(l, |w, &e| w.form(e));
     });
+    // Appended: the copies of each holder's items.
+    w.records(&c.copies, |w, (h, f, copies)| {
+        w.form(*h);
+        w.form(*f);
+        super::inventories::write_copies(w, copies);
+    });
 }
 
 /// Reads `CRFT` into `s` (a save without it knows nothing and made
@@ -264,7 +270,27 @@ pub(super) fn read(r: &mut Reader<'_>, save: &mut SaveGame) -> Result<()> {
     if worn.windows(2).any(|w| w[0].0 == w[1].0) {
         return Err(Error::Corrupt("a wearer twice".into()));
     }
+    // A save from before them has none.
+    let mut copies = if r.at_end() {
+        Vec::new()
+    } else {
+        r.records_some(|r| {
+            let h = r.form()?;
+            let f = r.form()?;
+            let list = super::inventories::read_copies(r)?;
+            Ok(h.zip(f).map(|(h, f)| (h, f, list)))
+        })?
+    };
+    bound(copies.len(), "stacks of copies")?;
+    copies.sort_by_key(|c| (c.0, c.1));
+    if copies
+        .windows(2)
+        .any(|w| (w[0].0, w[0].1) == (w[1].0, w[1].1))
+    {
+        return Err(Error::Corrupt("a stack's copies twice".into()));
+    }
     s.crafting = CraftingSnapshot {
+        copies,
         known_effects,
         known_enchantments,
         potions,
