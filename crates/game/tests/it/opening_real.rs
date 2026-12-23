@@ -343,6 +343,20 @@ fn riders_get_out(r: &mut Headless) {
         new.iter().any(|s| [45, 46, 52, 56, 60, 64].contains(s)),
         "{new:?}"
     );
+    // A ride that ends any other way (`SetVehicle(None)`, a load) leaves no
+    // graph sitting.
+    let driver = seated[0].0;
+    let rt = r.session.runtime_mut().expect("scripts");
+    rt.leave_vehicle(driver);
+    for _ in 0..120 {
+        r.step(&Default::default());
+        std::thread::sleep(Duration::from_millis(2));
+    }
+    let playing = r.session.playing(driver);
+    assert!(
+        !playing.iter().any(|p| p.contains("cartdriver")),
+        "{playing:?}"
+    );
 }
 
 /// Each cart trails its horse along the road at the pole's length, on the

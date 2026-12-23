@@ -1245,12 +1245,15 @@ impl AiDriver {
     }
 
     /// The riders of this frame: they are put where their vehicles are,
-    /// and those no longer riding walk on.
-    pub fn set_rides(&mut self, rides: Vec<Ride>) {
-        for &r in self.rides.keys() {
-            if !rides.iter().any(|n| n.actor == r) {
-                self.ai.ride(r, None);
-            }
+    /// and those no longer riding walk on, their graphs off the seat.
+    pub fn set_rides(&mut self, rides: Vec<Ride>, player: GlobalFormId) {
+        let off: Vec<GlobalFormId> = (self.rides.keys().copied())
+            .filter(|r| !rides.iter().any(|n| n.actor == *r))
+            .collect();
+        for r in off {
+            self.ai.ride(r, None);
+            // The player's graphs outlive a load: they would sit on.
+            self.send_to_graph(r, player, "CartExit");
         }
         self.rides.clear();
         for r in rides {

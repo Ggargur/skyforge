@@ -167,6 +167,6 @@ impl<A: AudioOut> Session<A> {
                 ai.driver.send_to_graph(rider, me, EXIT_EVENT);
             }
         }
-        ai.driver.set_rides(riding);
+        ai.driver.set_rides(riding, me);
     }
 }
