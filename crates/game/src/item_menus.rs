@@ -483,8 +483,8 @@ impl ItemsView {
                 crate::inventory::unequip(cx.rt, me, form);
             }
             cx.rt.transfer(me, actor, form, count);
-        } else if cx.rt.transfer(actor, me, form, count) > 0 {
-            read_skill_book(cx, form, ReadFrom::Container(actor));
+        } else {
+            self.take(cx, actor, form, count);
         }
         wear(cx.world, cx.rt, actor);
     }
@@ -1142,6 +1142,15 @@ impl ItemsView {
         form: GlobalFormId,
         n: u32,
     ) -> u32 {
+        // A follower's things are no theft, a book's taken included.
+        if self.trading_with() == Some(container) {
+            let me = cx.rt.player();
+            let moved = cx.rt.transfer(container, me, form, n);
+            if moved > 0 {
+                read_skill_book(cx, form, ReadFrom::Container(container));
+            }
+            return moved;
+        }
         let t = take_from(cx.rt, container, form, n);
         if let Some(owner) = t.owner.filter(|_| t.count > 0) {
             let item = self.catalog.get(cx.world, cx.names, form);
