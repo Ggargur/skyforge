@@ -904,8 +904,9 @@ fn global_tags_in_text_are_replaced() {
 }
 
 /// Names for the keeper's base, as a host's string tables would give.
-fn names_of(base: GlobalFormId, _: GlobalFormId) -> Option<sky_runtime::ObjectNames> {
-    (base == own(KEEPER_NPC)).then(|| sky_runtime::ObjectNames {
+fn names_of(base: GlobalFormId, reference: GlobalFormId) -> Option<sky_runtime::ObjectNames> {
+    // The reference too: it picks the name from a leveled template.
+    (base == own(KEEPER_NPC) && reference == own(KEEPER)).then(|| sky_runtime::ObjectNames {
         full: "the innkeeper".into(),
         short: Some("Keep".into()),
     })
