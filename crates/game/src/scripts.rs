@@ -378,7 +378,7 @@ struct Table {
     /// Instances to take out: key, model and the transform they were
     /// added with.
     remove: Vec<(u64, String, Mat4)>,
-    /// References whose draw changed (an actor died): their removal is
+    /// References the scene moved and a load puts back: their removal is
     /// never cancelled by an addition at the same place.
     redrawn: HashSet<u64>,
     lights_dirty: bool,
@@ -439,7 +439,7 @@ impl Table {
             let want = visible.then(|| model_matrix(&moved(d)));
             if want != e.shown {
                 if let Some(old) = e.shown {
-                    self.remove.push((id.0, d.model.clone(), old));
+                    take_back(&mut self.add, &mut self.remove, (id.0, &d.model, old));
                 }
                 if let Some(m) = want {
                     self.add.push((
@@ -499,7 +499,6 @@ impl Table {
         std::sync::Arc::make_mut(recipe).dead = dead;
         if let Some(old) = e.shown.take() {
             take_back(&mut self.add, &mut self.remove, (id.0, &d.model, old));
-            self.redrawn.insert(id.0);
         }
     }
 
@@ -526,7 +525,6 @@ impl Table {
         *old_recipe = new;
         if let Some(old) = e.shown.take() {
             take_back(&mut self.add, &mut self.remove, (id.0, &d.model, old));
-            self.redrawn.insert(id.0);
         }
         true
     }
@@ -548,7 +546,6 @@ impl Table {
         std::sync::Arc::make_mut(recipe).decapitated = decapitated;
         if let Some(old) = e.shown.take() {
             take_back(&mut self.add, &mut self.remove, (id.0, &d.model, old));
-            self.redrawn.insert(id.0);
         }
         true
     }
@@ -573,9 +570,7 @@ impl Table {
             let Some(e) = self.entries.remove(&id) else {
                 continue;
             };
-            if let (Some(m), Some(d)) = (e.shown, &e.draw) {
-                self.remove.push((id.0, d.model.clone(), m));
-            }
+            self.take_body(id, &e);
             self.lights_dirty |= e.lit.is_some();
             self.doors.remove(&id);
             self.open_doors.remove(&id);
@@ -597,8 +592,18 @@ impl Table {
         owned
     }
 
+    /// Takes out what the forgotten entry `e` of `id` shows.
+    fn take_body(&mut self, id: GlobalFormId, e: &Entry) {
+        if let (Some(m), Some(d)) = (e.shown, &e.draw) {
+            take_back(&mut self.add, &mut self.remove, (id.0, &d.model, m));
+        }
+    }
+
     /// Hands pending additions and removals to the scene. An instance that
-    /// was added and removed before the scene ever saw it never reaches it.
+    /// was added and removed before the scene ever saw it never reaches it
+    /// ([`take_back`]), and a still one removed and added where it was stays
+    /// in it. An actor does not: its look may have changed, also while it
+    /// was hidden or out of the table.
     fn flush(&mut self, scene: &mut dyn SceneSink) {
         let mut remove = std::mem::take(&mut self.remove);
         let mut add = std::mem::take(&mut self.add);
@@ -615,7 +620,10 @@ impl Table {
                 }
                 let hit = by_key.get(k).and_then(|v| {
                     v.iter().copied().find(|&i| {
-                        !cancelled[i] && add[i].1.model == *model && add[i].1.transform == *xf
+                        !cancelled[i]
+                            && add[i].1.actor.is_none()
+                            && add[i].1.model == *model
+                            && add[i].1.transform == *xf
                     })
                 });
                 match hit {
@@ -987,7 +995,8 @@ impl ScriptHost {
         if e.moved.take().is_some()
             && let (Some(m), Some(d)) = (e.shown.take(), &e.draw)
         {
-            self.table.remove.push((id.0, d.model.clone(), m));
+            let body = (id.0, d.model.as_str(), m);
+            take_back(&mut self.table.add, &mut self.table.remove, body);
             self.table.redrawn.insert(id.0);
         }
         if e.door {
@@ -1203,9 +1212,7 @@ impl ScriptHost {
         let Some(e) = self.table.entries.remove(&id) else {
             return;
         };
-        if let (Some(m), Some(d)) = (e.shown, &e.draw) {
-            self.table.remove.push((id.0, d.model.clone(), m));
-        }
+        self.table.take_body(id, &e);
         self.table.lights_dirty |= e.lit.is_some();
         self.table.doors.remove(&id);
         self.table.open_doors.remove(&id);
@@ -2500,5 +2507,92 @@ mod tests {
             Some(id(1))
         );
         assert!(host.activate(Vec3::ZERO, Vec3::X, &scene).is_none());
+    }
+
+    fn body(n: u32, x: f32) -> CellRef {
+        let mut r = drawn(n, &format!("actors/{n}"), x);
+        r.draw.as_mut().unwrap().actor = Some(Arc::new(ActorRecipe::default()));
+        r
+    }
+
+    /// Any order of showing, hiding, drawing anew, dying, moving, unloading
+    /// and loading between two frames leaves the scene with one body for
+    /// each shown actor, drawn as asked last, and none for the others.
+    #[test]
+    fn any_order_of_redraws_and_hides_leaves_one_body_for_each_shown_actor() {
+        const ACTORS: u32 = 3;
+        for seed in 1..=2000u64 {
+            let mut state = seed.wrapping_mul(0x9E37_79B9_7F4A_7C15);
+            let mut roll = |n: u64| {
+                state ^= state << 13;
+                state ^= state >> 7;
+                state ^= state << 17;
+                state % n
+            };
+            let cell = CellKey::Interior;
+            let all = || (1..=ACTORS).map(|n| body(n, n as f32)).collect::<Vec<_>>();
+            let mut host = ScriptHost::new(HostConfig::default());
+            let mut scene = RecordingScene::default();
+            host.cell_loaded(cell, all());
+            let mut trace = Vec::new();
+            for _ in 0..40 {
+                let (op, n) = (roll(9), 1 + roll(u64::from(ACTORS)) as u32);
+                trace.push((op, n));
+                match op {
+                    0 => host.set_away(id(n), true),
+                    1 => host.set_away(id(n), false),
+                    2 => {
+                        let mut look = ActorRecipe::default();
+                        look.weight = roll(4) as f32;
+                        host.table.set_look(id(n), &Arc::new(look));
+                        host.table.apply(id(n), true, None);
+                    }
+                    3 => {
+                        host.table.set_dead(id(n), roll(2) == 0);
+                        host.table.apply(id(n), true, None);
+                    }
+                    4 => {
+                        host.table.set_decapitated(id(n), roll(2) == 0);
+                        host.table.apply(id(n), true, None);
+                    }
+                    5 => {
+                        let x = n as f32 + roll(3) as f32 * 10.0;
+                        let at = Placement {
+                            position: [x, 0.0, 0.0],
+                            angle: [0.0; 3],
+                        };
+                        host.table.apply(id(n), true, Some(at));
+                    }
+                    6 => host.cell_unloaded(cell),
+                    7 => host.cell_loaded(cell, all()),
+                    _ => host.table.flush(&mut scene),
+                }
+                if op != 8 && roll(4) != 0 {
+                    continue;
+                }
+                host.table.flush(&mut scene);
+                for n in 1..=ACTORS {
+                    let model = format!("actors/{n}");
+                    let bodies: Vec<_> =
+                        scene.instances.iter().filter(|i| i.model == model).collect();
+                    let entry = host.table.entries.get(&id(n));
+                    let shown = entry.and_then(|e| e.shown);
+                    assert_eq!(
+                        bodies.len(),
+                        usize::from(shown.is_some()),
+                        "seed {seed} actor {n}: {trace:?}"
+                    );
+                    assert_eq!(
+                        shown.is_some(),
+                        entry.is_some() && !host.is_away(id(n)),
+                        "seed {seed} actor {n}: {trace:?}"
+                    );
+                    if let Some(b) = bodies.first() {
+                        assert_eq!(Some(b.transform), shown, "seed {seed}: {trace:?}");
+                        assert_eq!(b.actor, host.table.look(id(n)), "seed {seed}: {trace:?}");
+                    }
+                }
+            }
+        }
     }
 }
