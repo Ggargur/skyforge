@@ -117,7 +117,8 @@ Bodies (`sky_runtime::actor_bodies`):
   opens the actor. `None` is `DefaultAshPile1` (TODO(unverified)); a leveled
   list is not resolved. `Actor.SetCriticalStage` 2 and 4 take the body out of
   sight and reach; the player is never removed. Coming back to life, a cell
-  reset and `Delete` give the body back and take the pile.
+  reset (of the living, and of the dead who respawn) and `Delete` give the
+  body back and take the pile.
 
 Animation events: `RegisterForAnimationEvent` and
 `UnregisterForAnimationEvent` (on a form, an alias or an active effect),

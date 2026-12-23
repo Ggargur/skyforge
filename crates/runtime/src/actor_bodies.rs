@@ -2,9 +2,9 @@
 //! `SetCriticalStage`, as `Actor.psc` in the game's `Scripts.zip` describes
 //! them.
 //!
-//! What is kept for an actor ([`Body`]) is saved. Coming back to life, a cell reset and the actor
-//! going for good take it all away, the pile with it, and so does
-//! `Delete` of the actor.
+//! What is kept for an actor ([`Body`]) is saved. Coming back to life, a
+//! cell reset (of the living, and of the dead who respawn), the actor going
+//! for good and `Delete` of it take it all away, the pile with it.
 //!
 //! - **Alpha** is clamped to 0..1; `abFade` eases to it. TODO(unverified):
 //!   how long a fade takes (here [`FADE_SECONDS`] from 0 to 1).
