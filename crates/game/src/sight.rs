@@ -18,8 +18,11 @@ use sky_physics::CollisionWorld;
 /// TODO(unverified): the window may be another shape.
 const ASPECT: f32 = 16.0 / 9.0;
 /// How near an object's point a ray has to get at least: what it stands
-/// on or hangs from is hit just short of it.
-const LEAST_SLACK: f32 = 8.0;
+/// on or hangs from is hit short of it. The markers a word wall's script
+/// looks for are up to some 24 units inside the wall in High Gate Ruins,
+/// and its word is learned only with `HasLOS` on them.
+/// TODO(unverified): the original's own slack.
+const LEAST_SLACK: f32 = 32.0;
 
 /// The camera the player looks through.
 #[derive(Debug, Clone, Copy, PartialEq)]

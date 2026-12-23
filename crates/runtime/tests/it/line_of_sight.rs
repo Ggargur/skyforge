@@ -129,6 +129,25 @@ fn has_los_waits_for_the_hosts_answer() {
 }
 
 #[test]
+fn has_los_returns_what_the_host_saw() {
+    let (mut rt, _) = booted();
+    for seen in [true, false] {
+        let Value::Object(viewer) = player(&rt) else {
+            unreachable!()
+        };
+        let id = rt.vm_mut().call_method(viewer, "HasLOS", vec![actor(BOSS)]);
+        rt.run_ops(100_000);
+        answer(&mut rt, seen);
+        rt.run_ops(100_000);
+        let got = rt.vm_mut().take_result(id);
+        assert!(
+            matches!(got, Some(Value::Bool(b)) if b == seen),
+            "{seen}: {got:?}"
+        );
+    }
+}
+
+#[test]
 fn a_registration_is_saved_with_what_it_last_saw() {
     let (mut rt, _) = booted();
     register(&mut rt, "RegisterForLOS");

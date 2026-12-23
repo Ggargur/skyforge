@@ -942,6 +942,7 @@ pub const IMPLEMENTED: &[(&str, &str)] = &[
     ("Message", "Show"),
     ("Form", "RegisterForAnimationEvent"),
     ("Form", "UnregisterForAnimationEvent"),
+    ("Actor", "HasLOS"),
     ("Form", "RegisterForLOS"),
     ("Form", "RegisterForSingleLOSGain"),
     ("Form", "RegisterForSingleLOSLost"),
