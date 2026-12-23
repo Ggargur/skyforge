@@ -545,6 +545,113 @@ fn fingerprint(bytes: &[u8]) -> u64 {
     })
 }
 
+/// The sections of the save above, each on its own: tag, version, length
+/// and fingerprint of its data and of the strings it put in the table. One
+/// line a section, by tag: a new one adds its own line and nothing else
+/// changes. A change on purpose bumps the version and updates the line.
+#[rustfmt::skip]
+const PINS: &[([u8; 4], u64, usize, u64)] = &[
+    (*b"AIPR", 2, 98, 0x5dbe47e635f35de8),
+    (*b"AVAL", 2, 44, 0x764c80677b3063da),
+    (*b"BOOK", 1, 9, 0x2042d2b38acca176),
+    (*b"BRTR", 1, 20, 0x84566352bd906ca5),
+    (*b"CART", 1, 46, 0x9c491746214c9cda),
+    (*b"CHAR", 1, 21, 0xd526c7d7bc21b53c),
+    (*b"CRFT", 1, 86, 0x8d600ae9cc9fe7f7),
+    (*b"CRIM", 1, 75, 0xdd397a0e384098d3),
+    (*b"CTRL", 1, 37, 0x4db6fdfc2b7196a2),
+    (*b"DLOG", 1, 20, 0x0de3ff711fd34e5a),
+    (*b"FAVS", 1, 11, 0x20b5feeb858f3e13),
+    (*b"FLYR", 1, 45, 0xd299d9e21c355ed6),
+    (*b"INVT", 3, 57, 0x319107540747f81f),
+    (*b"MAGI", 1, 70, 0x09d1d0ff5a92f27b),
+    (*b"MARK", 1, 12, 0x61ed6889d003a949),
+    (*b"OWNR", 1, 17, 0x7c478e397b8ea53e),
+    (*b"PHYS", 1, 59, 0xf2e0198dab40d162),
+    (*b"PLYR", 1, 25, 0x2b14bdcbdb9ea268),
+    (*b"PROG", 1, 24, 0xe7bb9d167b164bc6),
+    (*b"PVM_", 1, 30, 0x042a3110292eaa1d),
+    (*b"RGDL", 1, 60, 0xd772bef4349378de),
+    (*b"RSET", 1, 27, 0x6156589b14aa6b36),
+    (*b"RUNT", 1, 60, 0xbc495fdae247ff28),
+    (*b"SCNE", 1, 17, 0x0a7ae385c1549ee2),
+    (*b"SHOU", 1, 28, 0xedc9dd1465758319),
+    (*b"SKY_", 1, 19, 0xd2914715561265ab),
+    (*b"SOND", 1, 10, 0xc6292d69324a3600),
+    (*b"SPCH", 1, 14, 0xab8c0a52a837638d),
+    (*b"STAT", 1, 5, 0x1501c9de8c2422a2),
+    (*b"STMG", 1, 51, 0xecdd0626d72c7e90),
+    (*b"SUMN", 1, 11, 0x3c412e6e2de7ac05),
+    (*b"TEAM", 1, 9, 0x555646742c80f66a),
+    (*b"THIF", 1, 22, 0xc366afc658f44b1e),
+    (*b"TRIG", 1, 15, 0xacadd049c2830aba),
+];
+
+/// (header length, header fingerprint): `INFO` and `PLUG`.
+const HEADER: (usize, u64) = (80, 0xf534_943e_b55e_ea87);
+
+#[test]
+fn every_section_is_written_byte_for_byte_as_before() {
+    let full = full_save();
+    let (head, _) = parts(&sky_save::write_with_plugins(&full, &PLUGINS));
+    assert_eq!((head.len(), fingerprint(&head)), HEADER);
+    // What every save has, then each optional section alone beside it.
+    let (_, bare) = parts(&none());
+    let (bare_strings, bare_sections) = walk(&bare);
+    let mut got: Vec<([u8; 4], u64, usize, u64)> = Vec::new();
+    let mut pin = |body: &[u8], tag: [u8; 4], version: u64| {
+        let (_, from, to) = find_section(body, tag);
+        let mut bytes = body[from..to].to_vec();
+        for s in &walk(body).0[bare_strings.len()..] {
+            bytes.extend(leb(s.len()));
+            bytes.extend(*s);
+        }
+        got.push((tag, version, to - from, fingerprint(&bytes)));
+    };
+    for &(tag, version, _) in &bare_sections {
+        pin(&bare, tag, version);
+    }
+    for (tag, version) in sky_save::section_versions() {
+        pin(&parts(&only(tag)).1, tag, u64::from(version));
+    }
+    got.sort_unstable();
+    for (tag, version, len, hash) in &got {
+        let name = String::from_utf8_lossy(tag);
+        let line = format!("(*b\"{name}\", {version}, {len}, {hash:#018x}),");
+        let pinned = PINS.iter().find(|p| p.0 == *tag);
+        assert_eq!(pinned, Some(&(*tag, *version, *len, *hash)), "{name}: {line}");
+    }
+    // Nothing pinned that is no longer written, and by tag.
+    assert!(got.iter().map(|g| g.0).eq(PINS.iter().map(|p| p.0)));
+}
+
+/// The sections that had their place in the file before the table was kept
+/// by tag, in that order. Closed: a section added since is not listed here,
+/// it follows these, by tag.
+#[rustfmt::skip]
+const FIRST: &[&[u8; 4]] = &[
+    b"AVAL", b"DLOG", b"SKY_", b"INVT", b"MAGI", b"SHOU", b"CRIM", b"BRTR",
+    b"THIF", b"BOOK", b"CRFT", b"SOND", b"AIPR", b"PHYS", b"RGDL", b"STAT",
+    b"PROG", b"RSET", b"SPCH", b"SCNE", b"SUMN", b"STMG", b"OWNR", b"FLYR",
+    b"FAVS", b"MARK", b"TEAM", b"CTRL", b"CART", b"CHAR", b"TRIG",
+];
+
+#[test]
+fn the_file_has_its_sections_in_the_order_it_always_had() {
+    let (_, body) = parts(&sky_save::write_with_plugins(&full_save(), &PLUGINS));
+    let written: Vec<[u8; 4]> = walk(&body).1.iter().map(|s| s.0).collect();
+    let mut later: Vec<[u8; 4]> = sky_save::OPTIONAL_SECTIONS.to_vec();
+    later.retain(|t| !FIRST.contains(&t));
+    later.sort_unstable();
+    let expected: Vec<[u8; 4]> = [b"PLYR", b"PVM_", b"RUNT"]
+        .into_iter()
+        .chain(FIRST.iter().copied())
+        .copied()
+        .chain(later)
+        .collect();
+    assert_eq!(written, expected);
+}
+
 /// The save above, encoded, is these bytes: computed before the sections
 /// moved into a table, so a refactor that changes one byte of a section
 /// (or its version, or the order) fails here. The header and the body are
@@ -631,17 +738,17 @@ fn only(tag: [u8; 4]) -> Vec<u8> {
     sky_save::write_without(&full_save(), &PLUGINS, &all_but(tag))
 }
 
+/// The save above with no optional section.
+fn none() -> Vec<u8> {
+    let all: Vec<_> = sky_save::section_versions().map(|(t, _)| t).collect();
+    sky_save::write_without(&full_save(), &PLUGINS, &all)
+}
+
 /// Each section on its own writes something, reads back and writes the
 /// same again: what it writes is what it reads.
 #[test]
 fn every_section_round_trips_on_its_own() {
-    let bare = sky_save::write_without(
-        &full_save(),
-        &PLUGINS,
-        &sky_save::section_versions()
-            .map(|(t, _)| t)
-            .collect::<Vec<_>>(),
-    );
+    let bare = none();
     for (tag, _) in sky_save::section_versions() {
         let name = String::from_utf8_lossy(&tag).into_owned();
         let bytes = only(tag);
@@ -673,9 +780,10 @@ fn every_section_left_out_reads_as_older_saves_did() {
     }
 }
 
-/// The byte range of the section `tag` in a raw body, from its tag to its
-/// last byte, and where its data starts.
-fn find_section(body: &[u8], tag: [u8; 4]) -> (usize, usize, usize) {
+/// A raw body's string table and its sections: tag, version, and where
+/// the section, its data and what follows it start.
+#[allow(clippy::type_complexity)]
+fn walk(body: &[u8]) -> (Vec<&[u8]>, Vec<([u8; 4], u64, [usize; 3])>) {
     fn leb(b: &[u8], at: &mut usize) -> u64 {
         let mut v = 0u64;
         let mut shift = 0;
@@ -690,22 +798,32 @@ fn find_section(body: &[u8], tag: [u8; 4]) -> (usize, usize, usize) {
         }
     }
     let mut at = 0;
+    let mut strings = Vec::new();
     for _ in 0..leb(body, &mut at) {
         let n = leb(body, &mut at) as usize;
+        strings.push(&body[at..at + n]);
         at += n;
     }
+    let mut sections = Vec::new();
     while at < body.len() {
         let start = at;
-        let t = [body[at], body[at + 1], body[at + 2], body[at + 3]];
+        let tag = body[at..at + 4].try_into().expect("tag");
         at += 4;
-        leb(body, &mut at);
+        let version = leb(body, &mut at);
         let len = leb(body, &mut at) as usize;
-        if t == tag {
-            return (start, at, at + len);
-        }
+        sections.push((tag, version, [start, at, at + len]));
         at += len;
     }
-    panic!("no section {}", String::from_utf8_lossy(&tag));
+    (strings, sections)
+}
+
+/// Where the section `tag` starts, its data starts and it ends.
+fn find_section(body: &[u8], tag: [u8; 4]) -> (usize, usize, usize) {
+    let found = walk(body).1.into_iter().find(|s| s.0 == tag);
+    let [start, data, end] = found
+        .unwrap_or_else(|| panic!("no section {}", String::from_utf8_lossy(&tag)))
+        .2;
+    (start, data, end)
 }
 
 fn leb(mut v: usize) -> Vec<u8> {
