@@ -526,7 +526,9 @@ fn do_act(f: &mut CombatFrame<'_, '_>, act: Act, eye: &mut Vec3, out: &mut Playe
         Act::Block | Act::CastLeft if two_handed => Act::Cast,
         Act::Unblock | Act::ReleaseLeft if two_handed && casting[HAND_RIGHT] => Act::Release,
         Act::Block if left => Act::Left,
-        Act::Unblock if left => return,
+        // With no block up there is nothing to let go of; one raised
+        // before the hand was filled still comes down.
+        Act::Unblock if left && !f.driver.combat.player_blocks_now() => return,
         Act::Attack if f.driver.combat.player_casts(f.rt) => Act::Cast,
         Act::Loose if casting[HAND_RIGHT] => Act::Release,
         Act::Block if f.rt.equipped_spell(me, HAND_LEFT).is_some() => Act::CastLeft,

@@ -1994,16 +1994,13 @@ impl Combat {
         self.gear_stamp += 1;
     }
 
-    fn reach(&self, rt: &Runtime, actor: GlobalFormId, scale: f32) -> f32 {
-        reach_of(&self.gear, &self.config, rt, actor, scale)
-    }
-
-    /// How far the player's `swing` reaches: as the weapon of its hand
-    /// does, or the fist. TODO(unverified): both hands reach as the right.
-    fn player_reach(&self, rt: &Runtime, swing: Swing) -> f32 {
-        let gear = self.gear.get(&rt.player());
+    /// How far `actor`'s `swing` reaches, before its scale: as the weapon
+    /// of its hand does, or the fist. TODO(unverified): both hands reach as
+    /// the right.
+    fn swing_reach(&self, rt: &Runtime, actor: GlobalFormId, swing: Swing) -> f32 {
+        let gear = self.gear.get(&actor);
         let weapon = gear.and_then(|g| g.hand(swing.hands()[0]));
-        weapon_reach(weapon, &self.config, rt, rt.player())
+        weapon_reach(weapon, &self.config, rt, actor)
     }
 
     /// Chooses what each running actor does this frame (before the AI
@@ -3472,7 +3469,7 @@ impl Combat {
     ) -> Option<Blow> {
         let me = Self::spot(ai, scales, attacker)?;
         let foe = Self::spot_of(ai, scales, player, target)?;
-        let reach = self.reach(rt, attacker, me.scale) + foe.radius;
+        let reach = self.swing_reach(rt, attacker, swing) * me.scale + foe.radius;
         if !in_reach(me.feet, me.yaw, foe.feet, reach) {
             return None;
         }
@@ -3728,6 +3725,11 @@ impl Combat {
             g.ranged.is_none() && (g.weapon.is_some() || g.raised_shield(false).is_some())
         });
         self.player.blocking = on && can && !rt.is_dead(player) && !self.in_killmove(player);
+        self.player.blocking
+    }
+
+    /// Whether the player has its block up.
+    pub fn player_blocks_now(&self) -> bool {
         self.player.blocking
     }
 
@@ -4838,6 +4840,50 @@ mod tests {
         let h = shield.graph_hands(false);
         assert_eq!((h.right, h.left), (4, crate::player_graph::HAND_SHIELD));
         assert_eq!(Gear::default().graph_hands(false).right, 0);
+    }
+
+    #[test]
+    #[ignore = "needs SKYRIM_DATA"]
+    fn an_npcs_shout_stopped_as_it_starts_leaves_the_inhale() {
+        let Some(data) = std::env::var_os("SKYRIM_DATA").map(std::path::PathBuf::from) else {
+            return;
+        };
+        let archives = ["Skyrim - Meshes0.bsa", "Skyrim - Meshes1.bsa"]
+            .into_iter()
+            .chain(["Skyrim - Animations.bsa", "Skyrim - Misc.bsa", "Update.bsa"]);
+        let vfs = sky_vfs::Vfs::builder()
+            .archives(archives.map(|n| data.join(n)).filter(|p| p.exists()))
+            .build()
+            .expect("vfs");
+        let project = crate::animation::vfs_projects(std::sync::Arc::new(vfs))(
+            "meshes/actors/character/defaultmale.hkx",
+        )
+        .expect("the male project");
+        let npc = GlobalFormId(0x1234);
+        let mut animators = HashMap::from([(npc, Animator::new(project, 0.0))]);
+        let step = |animators: &mut HashMap<GlobalFormId, Animator>, seconds: f32| {
+            let a = animators.get_mut(&npc).expect("npc");
+            for _ in 0..(seconds * 30.0) as usize {
+                a.update(Vec3::ZERO, 0.0, 0.0, None, 1.0 / 30.0);
+            }
+            a.clips()
+                .iter()
+                .filter_map(|c| a.project().animation_path(c.animation))
+                .any(|p| p.to_ascii_lowercase().contains("shout"))
+        };
+        step(&mut animators, 1.0);
+        let mut c = Combat::default();
+        c.spells.owe(npc, "shoutStart");
+        c.send_pending(&mut animators);
+        assert!(step(&mut animators, 0.5), "it inhales");
+        c.spells.owe(npc, "shoutStop");
+        c.send_pending(&mut animators);
+        assert!(!step(&mut animators, 2.0), "a later stop");
+        // Started and stopped before its graph updated.
+        c.spells.owe(npc, "shoutStart");
+        c.spells.owe(npc, "shoutStop");
+        c.send_pending(&mut animators);
+        assert!(!step(&mut animators, 3.0), "it stays in the inhale");
     }
 
     #[test]

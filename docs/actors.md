@@ -365,8 +365,8 @@ value in the graphs show. The sprint blends an arm from each, so a weapon
 that takes both hands is in both (TODO(unverified): that the engine does
 so; the left arm's selector has sprints for them no left hand reaches
 otherwise). The sprint and the shout inhale differ by them; the player's
-jump and landing clips are the same for every value (the crossbow keeps
-its arms in place), and the stagger goes by `iRightHandType`.
+jump and landing clips are the same for every value (the crossbow adds a
+bone switch of its own), and the stagger goes by `iRightHandType`.
 
 `moveStart` is told when the player starts moving, and again whenever a
 state the graph is in would take it while the player still moves (not
