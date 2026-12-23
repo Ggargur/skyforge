@@ -69,7 +69,7 @@ pub enum Control {
     Brows,
     Scar,
     Complexion,
-    /// A tint slider, by its place in the menu's [`TINTS`].
+    /// A tint slider, by its place among them, the skin tone first.
     Tint(u8),
 }
 

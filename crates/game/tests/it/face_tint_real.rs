@@ -70,9 +70,13 @@ fn painted_maps_match_the_exported_face_tints() {
         let dds = Dds::parse(&exported).expect("dds");
         assert_eq!((dds.width(), dds.height()), (SIZE, SIZE));
         let theirs = dds.decode_rgba8(0, 0).expect("decode");
-        let total: u64 = (ours.chunks_exact(4).zip(theirs.chunks_exact(4)))
-            .flat_map(|(a, b)| (0..3).map(move |c| u64::from(a[c].abs_diff(b[c]))))
-            .sum();
+        let total: u64 = (ours
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .zip(theirs.as_chunks::<4>().0))
+        .flat_map(|(a, b)| (0..3).map(move |c| u64::from(a[c].abs_diff(b[c]))))
+        .sum();
         let mean = total as f64 / f64::from(SIZE * SIZE * 3);
         println!(
             "{name}: mean difference {mean:.2} of 255 over {} layers",
