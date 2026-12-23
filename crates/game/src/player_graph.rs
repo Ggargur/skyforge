@@ -486,6 +486,9 @@ impl PlayerGraph {
                 self.apply(c);
             }
         }
+        // The machines in sync with it start by it, also after the graph
+        // was started over.
+        self.apply(Cmd::Var("iIsInSneak", f32::from(u8::from(now.sneaking))));
         for c in changes(&self.stance, &now) {
             self.apply(c);
         }

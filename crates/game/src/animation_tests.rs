@@ -105,6 +105,7 @@ fn machine(name: &str, states: Vec<State>, wildcard: Vec<Transition>) -> Node {
             states,
             wildcard,
             self_transition: 0,
+            sync_variable: None,
         }),
     }
 }

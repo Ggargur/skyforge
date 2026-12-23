@@ -2233,6 +2233,7 @@ fn voice_graph(exhales: bool, raises: &[&str]) -> PlayerGraph {
             ],
             wildcard: Vec::new(),
             self_transition: 0,
+            sync_variable: None,
         }),
     };
     let graph = BehaviorGraph {

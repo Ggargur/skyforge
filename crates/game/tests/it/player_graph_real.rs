@@ -1442,3 +1442,162 @@ fn the_sprint_follows_a_change_of_hands_and_a_sheathe_on_the_move() {
     assert!(any(&s, "mt_sprintforward."), "{s:?}");
     assert!(!any(&s, "sword"), "{s:?}");
 }
+
+/// How high the head of the third person body the clips pose is above its
+/// root: the clips blended on the skeleton, as the renderer does.
+struct Poser {
+    v: Arc<Vfs>,
+    nif: sky_render::skin::Skeleton,
+    rig: Option<sky_render::anim::Rig>,
+    clips: std::collections::HashMap<String, Arc<sky_hkx::AnimationContainer>>,
+    scratch: sky_render::anim::PoseScratch,
+}
+
+impl Poser {
+    fn new(v: Arc<Vfs>) -> Poser {
+        let nif = v
+            .read("meshes/actors/character/character assets/skeleton.nif")
+            .expect("nif");
+        Poser {
+            nif: sky_render::skin::Skeleton::from_nif_bytes(&nif).expect("skeleton"),
+            v,
+            rig: None,
+            clips: Default::default(),
+            scratch: Default::default(),
+        }
+    }
+
+    fn head(&mut self, g: &sky_game::animation::Animator) -> f32 {
+        let v = Arc::clone(&self.v);
+        let read = |p: &str| {
+            let bytes = v.read(p).unwrap_or_else(|_| panic!("{p}"));
+            Arc::new(sky_hkx::AnimationContainer::parse(&bytes).expect("hkx"))
+        };
+        let project = g.project();
+        let clips: Vec<_> = g
+            .clips()
+            .iter()
+            .filter(|c| !project.is_additive(c.animation))
+            .map(|c| {
+                let path = project.animation_path(c.animation).expect("path");
+                let clip = self
+                    .clips
+                    .entry(path.clone())
+                    .or_insert_with(|| read(&path));
+                (Arc::clone(clip), *c)
+            })
+            .collect();
+        if self.rig.is_none() {
+            let rig = read(&project.rig_path());
+            let first = Arc::clone(&clips.first().expect("a clip").0);
+            let rig = sky_render::anim::Rig::new(&self.nif, rig, first, "pelvis");
+            self.rig = Some(rig.expect("rig binds"));
+        }
+        let layers: Vec<_> = clips
+            .iter()
+            .map(|(clip, c)| sky_render::anim::Layer {
+                clip,
+                time: c.time,
+                weight: c.weight,
+                raw_weight: c.raw_weight,
+                bones: None,
+            })
+            .collect();
+        let mut world = Vec::new();
+        let rig = self.rig.as_ref().expect("rig");
+        rig.blend(&self.nif, &layers, &mut self.scratch, &mut world);
+        world[self.nif.index["npc head [head]"]]
+            .transform_point3(Vec3::ZERO)
+            .z
+    }
+}
+
+/// Above this the head is on the way up: standing it is at 120 (110 with a
+/// sword out), sneaking between 80 and 93 (102 with bare hands or spells).
+const CROUCHED: f32 = 105.0;
+
+/// Issue #452: a sneaking body never shows a standing pose as it starts or
+/// stops walking, turns back, or draws: the graph's locomotion and idle
+/// machines start in the sneaking state they are in sync with
+/// (`iIsInSneak`), rather than standing and blending down.
+#[test]
+#[ignore = "needs SKYRIM_DATA"]
+fn a_sneaking_body_never_shows_a_standing_pose() {
+    let Some((p, v)) = male() else { return };
+    let mut poser = Poser::new(v);
+    let steps = [
+        ("starts", 80.0, 1.0),
+        ("stops", 0.0, 1.0),
+        ("goes back", 80.0, -1.0),
+        ("turns", 80.0, 1.0),
+        ("runs", 370.0, 1.0),
+        ("stops again", 0.0, 1.0),
+    ];
+    let mut wrong = Vec::new();
+    let mut check = |what: String, heads: Vec<f32>| {
+        let top = heads.iter().copied().fold(0.0, f32::max);
+        if top > CROUCHED {
+            wrong.push(format!("{what}: {heads:.0?}"));
+        }
+    };
+    for (right, left) in [None, Some((1, 0)), Some((0, 0)), Some((9, 9))]
+        .into_iter()
+        .map(|h| h.unwrap_or((255, 255)))
+    {
+        let drawn = (right != 255).then_some(Hands { right, left });
+        let mut g = PlayerGraph::new(Arc::clone(&p));
+        let mut f = PlayerFrame {
+            grounded: true,
+            drawn,
+            ..PlayerFrame::default()
+        };
+        go(&mut g, &mut f, 0.0, 2.0);
+        f.sneaking = true;
+        go(&mut g, &mut f, 0.0, 2.0);
+        for (what, speed, way) in steps {
+            let heads = (0..45).map(|_| {
+                f.feet += Vec3::X * way * speed * DT;
+                f.speed = speed;
+                g.update(&f, DT);
+                poser.head(g.animator())
+            });
+            check(format!("player {drawn:?} {what}"), heads.collect());
+        }
+        // Down from a step, moving and standing: what it shows once on
+        // the ground again (the fall itself is the jump's own pose).
+        for speed in [80.0, 0.0] {
+            f.grounded = false;
+            go(&mut g, &mut f, speed, 0.5);
+            f.grounded = true;
+            let heads = (0..45).map(|_| {
+                f.feet += Vec3::X * speed * DT;
+                f.speed = speed;
+                g.update(&f, DT);
+                poser.head(g.animator())
+            });
+            check(
+                format!("player {drawn:?} landed at {speed}"),
+                heads.skip(2).collect(),
+            );
+        }
+    }
+    // An NPC's graph, as the AI drives it.
+    let mut g = Animator::new(p, 0.0);
+    let mut feet = Vec3::ZERO;
+    for _ in 0..60 {
+        g.update(feet, 0.0, 0.0, None, DT);
+    }
+    g.set_sneaking(true);
+    for _ in 0..60 {
+        g.update(feet, 0.0, 0.0, None, DT);
+    }
+    for (what, speed, way) in steps {
+        let heads = (0..45).map(|_| {
+            feet += Vec3::X * way * speed * DT;
+            g.update(feet, 0.0, speed, None, DT);
+            poser.head(&g)
+        });
+        check(format!("npc {what}"), heads.collect());
+    }
+    assert!(wrong.is_empty(), "{wrong:#?}");
+}

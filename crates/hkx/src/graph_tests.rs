@@ -150,6 +150,7 @@ fn graph() -> BehaviorGraph {
                 ..on(SIT_ENTER_EV, 2)
             }],
             self_transition: 0,
+            sync_variable: None,
         }),
     );
     root.bindings = vec![];
@@ -198,6 +199,7 @@ fn graph() -> BehaviorGraph {
             ],
             wildcard: vec![],
             self_transition: 0,
+            sync_variable: None,
         }),
     );
     let end = |event| ClipTrigger {
@@ -864,6 +866,7 @@ fn triggers_of_a_synchronised_loop_fire_when_it_wraps() {
             ],
             wildcard: vec![],
             self_transition: 0,
+            sync_variable: None,
         }),
     );
     let p = bare(
@@ -918,6 +921,7 @@ fn a_synchronised_single_play_clip_holds_its_end_and_fires_end_triggers() {
             ],
             wildcard: vec![],
             self_transition: 0,
+            sync_variable: None,
         }),
     );
     let p = bare(
@@ -976,6 +980,7 @@ fn a_single_play_clip_behind_a_selector_holds_its_end_too() {
             ],
             wildcard: vec![],
             self_transition: 0,
+            sync_variable: None,
         }),
     );
     let standing = node(
@@ -986,6 +991,7 @@ fn a_single_play_clip_behind_a_selector_holds_its_end_too() {
             states: vec![state(0, "Standing", 3, vec![])],
             wildcard: vec![],
             self_transition: 0,
+            sync_variable: None,
         }),
     );
     let selector = node(
@@ -1106,6 +1112,7 @@ fn a_paired_event_names_its_paired_clip_and_triggers() {
         ],
         wildcard: vec![on(0, 1)],
         self_transition: 0,
+        sync_variable: None,
     };
     machine.wildcard[0].flags |= transition_flags::IS_GLOBAL_WILDCARD;
     let g = BehaviorGraph {
@@ -1299,6 +1306,7 @@ fn a_trigger_at_the_start_of_the_first_clip_fires_on_the_first_update() {
             ],
             wildcard: vec![],
             self_transition: 0,
+            sync_variable: None,
         }),
     );
     let idle = clip(
@@ -1420,6 +1428,7 @@ fn a_machine_and_a_blend_reached_by_several_layers_advance_once() {
                     ],
                     wildcard: Vec::new(),
                     self_transition: 0,
+                    sync_variable: None,
                 }),
             ),
             looping("A", "Animations\\male\\Idle.hkx"),
@@ -1843,6 +1852,7 @@ fn an_is_active_modifier_sets_its_flag_while_its_state_plays() {
             ],
             wildcard: vec![],
             self_transition: 0,
+            sync_variable: None,
         }),
     );
     let mut p = bare(
@@ -1911,6 +1921,7 @@ fn a_modifier_stops_with_its_generator_and_its_state_starts_over() {
             ],
             wildcard: vec![],
             self_transition: 0,
+            sync_variable: None,
         }),
     );
     let idle = clip(
@@ -2231,6 +2242,7 @@ fn attack_and_outro(machine: u8, effect: u8) -> Project {
             ],
             wildcard: Vec::new(),
             self_transition: 0,
+            sync_variable: None,
         }),
     );
     let inner = node(
@@ -2244,6 +2256,7 @@ fn attack_and_outro(machine: u8, effect: u8) -> Project {
             ],
             wildcard: Vec::new(),
             self_transition: machine,
+            sync_variable: None,
         }),
     );
     let g = BehaviorGraph {
@@ -2530,5 +2543,35 @@ fn a_blend_position_that_is_no_number_does_not_stop_the_update() {
                 })
                 .collect(),
         );
+    }
+}
+
+/// A machine in sync mode on the sneak variable starts in the state it
+/// holds; on any other variable it starts in its start state.
+#[test]
+fn a_machine_in_sync_with_the_sneak_starts_in_its_state() {
+    for (name, expect) in [(crate::graph::SNEAK_SYNC, "SitExit"), ("iOther", "SitLoop")] {
+        let mut g = graph();
+        // The way in names no nested state.
+        let NodeKind::StateMachine(root) = &mut g.nodes[0].kind else {
+            panic!("the root machine");
+        };
+        root.wildcard[0].flags = transition_flags::DISABLE_CONDITION;
+        g.variables.push(Variable {
+            name: name.into(),
+            kind: VariableType::Int32,
+            initial: 0.0,
+        });
+        let variable = i32::try_from(g.variables.len() - 1).unwrap();
+        let NodeKind::StateMachine(sit) = &mut g.nodes[6].kind else {
+            panic!("the sit machine");
+        };
+        sit.sync_variable = Some(variable);
+        let p = Project::new(character("male"), vec![("Behaviors\\Root.hkx".into(), g)]);
+        let mut a = Instance::new(&p);
+        a.set_named(&p, name, 2.0);
+        a.send_named(&p, "sitEnter");
+        a.update(&p, 0.0);
+        assert!(a.active_states(&p).iter().any(|s| s == expect), "{name}: {:?}", a.active_states(&p));
     }
 }

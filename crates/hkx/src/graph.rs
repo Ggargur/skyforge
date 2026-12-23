@@ -14,7 +14,8 @@
 //! walks the active generators from the root and returns the clips to
 //! blend ([`ClipSample`]):
 //!
-//! * **State machines** start in their start state (`startStateId`, or
+//! * **State machines** start in their start state ([`SNEAK_SYNC`] in sync
+//!   mode, `startStateId`, or
 //!   the variable bound to it, or the nested state a transition into
 //!   their parent asked for). Events sent since the last update are
 //!   offered to each active state machine, parents first: the current
@@ -554,6 +555,14 @@ impl PairedClip {
             .map(|&(t, _)| t)
     }
 }
+
+/// The one sync variable followed. A sync machine (`startStateMode` 1)
+/// starts in the state its variable holds; the host sets this one with
+/// the sneak, so that a locomotion machine entered while sneaking starts
+/// sneaking. TODO(unverified): the other sync variables (`iSync*`,
+/// `currentDefaultState`...) are not followed: nobody here sets them, and
+/// the engine's writing of them on a state change is not known.
+pub const SNEAK_SYNC: &str = "iIsInSneak";
 
 /// The static part of a behavior project (see the module docs).
 #[derive(Debug, Clone, Default)]
@@ -1879,6 +1888,18 @@ impl Instance {
         })
     }
 
+    /// The state the variables ask `sm` to start in: its bound
+    /// `startStateId`, else, in sync mode on [`SNEAK_SYNC`], that
+    /// variable's value.
+    fn asked_start(&self, p: &Project, graph: u16, node: &Node, sm: &StateMachine) -> Option<i32> {
+        if let Some(v) = self.bound(p, graph, node, "startStateId") {
+            return Some(v as i32);
+        }
+        let vars = &p.data.get(usize::from(graph))?.vars;
+        let var = *vars.get(usize::try_from(sm.sync_variable?).ok()?)?;
+        (Some(var) == p.variable(SNEAK_SYNC)).then(|| self.get(var) as i32)
+    }
+
     /// A clip's playback speed: the bound variable's, when it has one
     /// (`weaponSpeedMult`, `turnSpeedMult`), within bounds.
     fn playback_speed(bound: Option<f32>, authored: f32) -> f32 {
@@ -2204,7 +2225,7 @@ impl Instance {
             let asked = self
                 .nested
                 .remove(&k)
-                .or_else(|| self.bound(p, graph, node, "startStateId").map(|v| v as i32));
+                .or_else(|| self.asked_start(p, graph, node, sm));
             asked
                 .filter(|s| sm.state_index(*s).is_some())
                 .or_else(|| sm.state_index(sm.start_state).map(|_| sm.start_state))
@@ -2366,8 +2387,8 @@ impl Instance {
                 machine_self_transition::TO_START_STATE => {
                     // Only where a transition leads there.
                     let start = self
-                        .bound(p, graph, node, "startStateId")
-                        .map_or(sm.start_state, |v| v as i32);
+                        .asked_start(p, graph, node, sm)
+                        .unwrap_or(sm.start_state);
                     sm.state_index(*current).is_some_and(|i| {
                         let ts = &sm.states[i].transitions;
                         ts.iter().chain(&sm.wildcard).any(|t| t.to_state == start)
