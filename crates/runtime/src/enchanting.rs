@@ -441,14 +441,7 @@ impl State {
         let g = self.soul_gem(gem);
         if g.is_some_and(|g| g.soul == 0) {
             let reusable = g.is_some_and(|g| g.reusable);
-            if let Some(list) = self.crafting.tempered.get_mut(&(holder, gem))
-                && !list.is_empty()
-            {
-                list.remove(0);
-                if list.is_empty() {
-                    self.crafting.tempered.remove(&(holder, gem));
-                }
-            }
+            self.empty_best(holder, gem);
             if !reusable {
                 self.take(holder, gem, 1, Move::default());
                 self.crafting.popped.clear();
@@ -516,7 +509,7 @@ impl State {
         // The improvement stays with the item.
         self.crafting.popped.clear();
         self.take(p, item, 1, Move::default());
-        let quality = self.crafting.popped.pop();
+        let quality = self.crafting.popped.pop().map(|c| c.quality);
         self.crafting.popped.clear();
         self.spend_gem(p, gem);
         self.give(p, id, 1, Move::default());
@@ -545,13 +538,14 @@ impl State {
             .copied()
             .filter(|&w| {
                 let full = self.full_charge(w) as f32;
-                full > 0.0 && self.weapon_charge(p, w, full) < full
+                full > 0.0 && self.most_used(p, w).is_some()
             })
             .collect()
     }
 
-    /// Recharges `holder`'s `weapon` with one filled `gem`; returns the
-    /// charge given.
+    /// Recharges `holder`'s `weapon` with one filled `gem`, the most used
+    /// of its copies (TODO(unverified): the original recharges the one
+    /// chosen); returns the charge given.
     pub fn recharge(&mut self, weapon: GlobalFormId, gem: GlobalFormId) -> Option<f32> {
         let p = self.player;
         let soul = self.soul_in(gem);
@@ -559,10 +553,7 @@ impl State {
         if soul == 0 || full <= 0.0 || self.item_count(p, gem) == 0 {
             return None;
         }
-        let used = self.magic.charges.get(&(p, weapon)).copied().unwrap_or(0.0);
-        if used <= 0.0 {
-            return None;
-        }
+        let (place, used) = self.most_used(p, weapon)?;
         let amount = self
             .crafting_perk(
                 ep::MOD_SOUL_GEM_RECHARGE,
@@ -573,11 +564,7 @@ impl State {
             .max(0.0);
         let given = amount.min(used);
         let left = used - given;
-        if left <= 0.0 {
-            self.magic.charges.remove(&(p, weapon));
-        } else {
-            self.magic.charges.insert((p, weapon), left);
-        }
+        self.set_used(p, weapon, place, left);
         self.spend_gem(p, gem);
         let s = self.crafting_settings();
         self.advance_skill(p, ENCHANTING, s.recharge_skill_mult * amount);

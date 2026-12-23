@@ -1463,6 +1463,8 @@ struct Strike {
     target: GlobalFormId,
     /// The weapon (`WEAP`).
     source: Option<GlobalFormId>,
+    /// The hand it is held in (`sky_runtime::magic::HAND_*`).
+    hand: usize,
     raw: f32,
     power: bool,
     blocking: bool,
@@ -3420,6 +3422,7 @@ impl Combat {
                             attacker: a.shooter,
                             target,
                             source: a.weapon,
+                            hand: sky_runtime::magic::HAND_RIGHT,
                             raw: a.raw,
                             power: false,
                             blocking,
@@ -3499,6 +3502,7 @@ impl Combat {
                     attacker,
                     target,
                     source,
+                    hand,
                     raw,
                     power,
                     blocking,
@@ -3588,6 +3592,7 @@ impl Combat {
                 attacker,
                 target,
                 source,
+                hand: sky_runtime::magic::HAND_RIGHT,
                 raw,
                 power: false,
                 blocking: false,
@@ -4078,6 +4083,7 @@ impl Combat {
                     attacker: k.attacker,
                     target: k.victim,
                     source: k.weapon,
+                    hand: sky_runtime::magic::HAND_RIGHT,
                     raw: KILLMOVE_DAMAGE,
                     power: true,
                     blocking: false,
@@ -4378,7 +4384,7 @@ impl Combat {
         // What the weapon carries: its enchantment, a poison, and the
         // spells the attacker's perks put on a hit.
         if outcome != HitOutcome::Ignored && matches!(s.kind, BlowKind::Melee | BlowKind::Shot) {
-            self.weapon_magic(rt, s.attacker, s.target, s.source);
+            self.weapon_magic(rt, s.attacker, s.target, s.source, s.hand);
             for spell in rt.perk_spells(s.attacker, ep::APPLY_COMBAT_HIT_SPELL, tabs) {
                 if let Some(item) = rt.magic_item(spell) {
                     self.touch(rt, s.attacker, s.target, &item, None, false);

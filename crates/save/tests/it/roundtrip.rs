@@ -919,6 +919,7 @@ fn magic_round_trips() {
     assert!(rt.add_spell(npc, mg(fx::FROST_ABILITY)));
     assert!(rt.add_spell(player, mg(fx::FLAMES)));
     assert!(rt.equip_spell(player, HAND_RIGHT, Some(mg(fx::FLAMES))));
+    rt.add_item(player, mg(0x999), 1);
     assert!(rt.use_charge(player, mg(0x999), 100.0, 30.0));
     assert!(rt.poison_weapon(player, mg(fx::PARALYSIS_POISON)));
     rt.tick_magic(1.0);
@@ -1292,6 +1293,17 @@ fn crafting_round_trips() {
             value: 300,
         }],
         tempered: vec![(iid(ROOM_NPC), iid(SWORD), vec![4, 2])],
+        copies: vec![(
+            iid(ROOM_NPC),
+            iid(SWORD),
+            vec![
+                sky_runtime::ItemCopy::default(),
+                sky_runtime::ItemCopy {
+                    quality: 4,
+                    used: 30.0,
+                },
+            ],
+        )],
         worn: vec![(iid(ROOM_NPC), vec![made(6)])],
     };
     let bytes = sky_save::write(&save, world.load_order());

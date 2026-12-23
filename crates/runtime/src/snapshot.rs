@@ -1160,7 +1160,7 @@ impl Runtime {
         st.pickpocket.restore(&snap.pickpocket);
         st.speech.restore(&snap.speech);
         st.ambient.clear();
-        st.restore_crafting(&snap.crafting);
+        st.restore_crafting(&snap.crafting, &snap.magic.charges);
         st.books.restore(&snap.books);
         st.favorites.restore(&snap.favorites);
         st.controls = snap.controls.clone();

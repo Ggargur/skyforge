@@ -425,8 +425,8 @@ summons.
 
 A weapon's enchantment lands with each of its hits. The player's weapon pays
 the enchantment's cost from its charge and stops burning when it is empty
-(the used charge is one per holder and form: it stays while the holder has one
-of that form, then goes with the last one);
+(the used charge belongs to the copy, as its improvement does, and each hand
+uses its own: see [Crafting](crafting.md#smithing));
 NPC weapons do not run out, like their arrows.
 
 A staff casts its enchantment like a spell in the right hand, from its

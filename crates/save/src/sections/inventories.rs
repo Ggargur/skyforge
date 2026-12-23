@@ -1,6 +1,7 @@
 //! The `INVT` section: inventories.
 
 use sky_loadorder::GlobalFormId;
+use sky_runtime::ItemCopy;
 
 use crate::SaveGame;
 use crate::codec::{Reader, Writer};
@@ -42,10 +43,12 @@ pub(super) fn write(w: &mut Writer<'_>, save: &SaveGame) {
         w.u32(stolen);
     });
     // Appended: what dropped references carry.
-    w.list(&items.dropped, |w, (r, used, q)| {
+    // A save from before the copies lists quality levels and one used
+    // charge here; a new one lists nothing, and the copies after it.
+    w.list(&[(); 0], |_, ()| {});
+    w.list(&items.dropped, |w, (r, copies)| {
         w.form(*r);
-        w.f32(*used);
-        w.list(q, |w, &q| w.u32(u32::from(q)));
+        write_copies(w, copies);
     });
 }
 
@@ -195,13 +198,40 @@ pub(super) fn read(r: &mut Reader<'_>, save: &mut SaveGame) -> Result<()> {
     Ok(())
 }
 
+/// A list of copies, by place.
+pub(super) fn write_copies(w: &mut Writer<'_>, copies: &[ItemCopy]) {
+    w.list(copies, |w, c| {
+        w.u32(u32::from(c.quality));
+        w.f32(c.used);
+    });
+}
+
+/// Reads [`write_copies`]: a quality or a used charge no item can have
+/// is refused, and more copies than a stack holds.
+pub(super) fn read_copies(r: &mut Reader<'_>) -> Result<Vec<ItemCopy>> {
+    let copies = r.list(|r| {
+        let q = r.u32()?;
+        let quality = u16::try_from(q).map_err(|_| Error::Corrupt(format!("quality {q}")))?;
+        let used = r.f32()?;
+        if !(used.is_finite() && used >= 0.0) {
+            return Err(Error::Corrupt(format!("charge used {used}")));
+        }
+        Ok(ItemCopy { quality, used })
+    })?;
+    if copies.len() > sky_runtime::inventory::MAX_COUNT as usize {
+        return Err(Error::Corrupt(format!("{} copies", copies.len())));
+    }
+    Ok(copies)
+}
+
 /// What dropped references carry (none in a save from before it).
-fn read_dropped(r: &mut Reader<'_>) -> Result<Vec<(GlobalFormId, f32, Vec<u16>)>> {
+fn read_dropped(r: &mut Reader<'_>) -> Result<Vec<(GlobalFormId, Vec<ItemCopy>)>> {
     use sky_runtime::inventory::{MAX_COUNT, MAX_HELD};
     if r.at_end() {
         return Ok(Vec::new());
     }
-    let listed = r.list(|r| {
+    // From before the copies: one used charge and the quality levels.
+    let mut listed = r.list(|r| {
         let item = r.form()?;
         let used = r.f32()?;
         if !(used.is_finite() && used >= 0.0) {
@@ -217,14 +247,25 @@ fn read_dropped(r: &mut Reader<'_>) -> Result<Vec<(GlobalFormId, f32, Vec<u16>)>
         if q.len() > MAX_COUNT as usize {
             return Err(Error::Corrupt(format!("{} improved items", q.len())));
         }
-        Ok((item, used, q))
+        let mut copies: Vec<ItemCopy> = q
+            .into_iter()
+            .map(|quality| ItemCopy { quality, used: 0.0 })
+            .collect();
+        if used > 0.0 {
+            copies.resize(copies.len().max(1), ItemCopy::default());
+            copies[0].used = used;
+        }
+        Ok((item, copies))
     })?;
+    if !r.at_end() {
+        listed.extend(r.list(|r| Ok((r.form()?, read_copies(r)?)))?);
+    }
     if listed.len() > MAX_HELD {
         return Err(Error::Corrupt(format!("{} dropped items", listed.len())));
     }
     let mut dropped: Vec<_> = listed
         .into_iter()
-        .filter_map(|(item, used, q)| Some((item?, used, q)))
+        .filter_map(|(item, copies)| Some((item?, copies)))
         .collect();
     dropped.sort_by_key(|d| d.0);
     if dropped.windows(2).any(|w| w[0].0 == w[1].0) {
@@ -271,5 +312,28 @@ mod tests {
         assert!(inv.stolen.is_empty());
         assert_eq!(s.items.seed, 99, "no item state: left as it was");
         assert!(s.items.held.is_empty() && s.items.stacks.is_empty());
+    }
+
+    /// What dropped references carried before the copies, one used charge
+    /// and the quality levels: the charge is the first copy's.
+    #[test]
+    fn a_dropped_list_from_before_the_copies_reads() {
+        let mut strings = Strings::default();
+        let mut w = Writer::new(&mut strings);
+        let listed = [(0x900u32, 40.0, vec![3u32, 1]), (0x901, 5.0, Vec::new())];
+        w.list(&listed, |w, (r, used, q)| {
+            w.form(GlobalFormId::new(0, *r));
+            w.f32(*used);
+            w.list(q, |w, &q| w.u32(q));
+        });
+        let buf = w.buf;
+        let plugins = [Some(Slot {
+            index: 0,
+            max_local: 0xFF_FFFF,
+        })];
+        let dropped = read_dropped(&mut Reader::new(&buf, &[], &plugins)).expect("old");
+        let copy = |quality, used| ItemCopy { quality, used };
+        assert_eq!(dropped[0].1, [copy(3, 40.0), copy(1, 0.0)]);
+        assert_eq!(dropped[1].1, [copy(0, 5.0)]);
     }
 }
