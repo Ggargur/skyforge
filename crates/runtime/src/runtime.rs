@@ -2312,7 +2312,7 @@ impl Runtime {
         lock(&self.shared).query_stat(name)
     }
 
-    /// [`State::increment_stat`].
+    /// `Game.IncrementStat` (see [`crate::stats`]).
     pub fn increment_stat(&mut self, name: &str, by: i32) {
         lock(&self.shared).increment_stat(name, by);
     }
