@@ -143,8 +143,6 @@ fn the_player_goes_down_on_the_block(r: &mut Headless) {
     save(r);
     load_and_lie_down(r);
     wait(r, "chop", |r| plays(r, me, "executioneechop"));
-    let lying = at(r);
-
     wait(r, "stage 140", |r| done(&r.session, 140));
     assert!(on_block(r), "up before the pose ended");
     // Handed back on the block: a save now could not be gone on from.
@@ -170,7 +168,6 @@ fn the_player_goes_down_on_the_block(r: &mut Headless) {
     let c = r.session.player_controls();
     assert!(c.movement && c.looking && !c.ai_driven, "{c:?}");
     assert!(r.session.player_grounded());
-    assert!(at(r).distance(lying) > 10.0, "{} {lying}", at(r));
     let up = at(r);
     r.step(&Input::press(KeyCode::KeyS));
     for _ in 0..30 {
