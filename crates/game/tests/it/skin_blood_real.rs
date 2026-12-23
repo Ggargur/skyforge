@@ -88,12 +88,12 @@ fn shot(
 
 /// Pixels that are redder in `after` than in `before`.
 fn reddened(before: &[u8], after: &[u8]) -> usize {
-    let red = |p: &[u8]| i32::from(p[0]) * 2 - i32::from(p[1]) - i32::from(p[2]);
+    let red = |p: &[u8; 4]| i32::from(p[0]) * 2 - i32::from(p[1]) - i32::from(p[2]);
     before
         .as_chunks::<4>()
         .0
         .iter()
-        .zip(after.as_chunks::<4>().0)
+        .zip(after.as_chunks::<4>().0.iter())
         .filter(|(a, b)| a != b && red(b) > red(a))
         .count()
 }
