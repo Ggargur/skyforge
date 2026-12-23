@@ -110,7 +110,9 @@ Items: `AddItem`, `RemoveItem`, `RemoveAllItems`, `GetItemCount`,
 `GetEquippedWeapon`, `GetEquippedArmorInSlot` and `GetEquippedShield`, with
 the events `OnItemAdded`, `OnItemRemoved` (through
 `AddInventoryEventFilter`), `OnContainerChanged`, `OnEquipped` and
-`OnUnequipped`. See [Items](items.md#scripts).
+`OnUnequipped`. See [Items](items.md#scripts), and
+[what scripts place](items.md#what-scripts-place) for `PlaceAtMe` of other
+forms.
 
 A native that is not bound logs as unbound and is counted by name. The viewer
 prints the count on exit, which is the to-do list (#47).
