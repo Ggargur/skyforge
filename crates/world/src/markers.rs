@@ -174,14 +174,14 @@ impl World<'_> {
     pub fn cell_north(&self, cell: GlobalFormId) -> f32 {
         let mut refs = self.cell_refs(cell).unwrap_or_default().into_iter();
         refs.find_map(|id| {
-                self.with_record(id, |_, body| {
-                    let p = decode_placed(body).ok()?;
-                    let turn = p.placement?.rotation[2];
-                    (p.base?.raw() == NORTH_MARKER && turn.is_finite()).then_some(turn)
-                })?
-                .ok()?
-            })
-            .unwrap_or(0.0)
+            self.with_record(id, |_, body| {
+                let p = decode_placed(body).ok()?;
+                let turn = p.placement?.rotation[2];
+                (p.base?.raw() == NORTH_MARKER && turn.is_finite()).then_some(turn)
+            })?
+            .ok()?
+        })
+        .unwrap_or(0.0)
     }
 
     /// The map markers `world` shows: its own and, while the space

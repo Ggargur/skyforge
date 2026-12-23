@@ -70,7 +70,10 @@ fn doors_land_on_their_places(r: &mut Headless) -> Vec<String> {
         }
         let clip = [of("_x") / PICTURE[0], of("_y") / PICTURE[1]];
         for k in 0..2 {
-            assert!((clip[k] - drawn[k]).abs() < 0.01, "{name}: {clip:?} {drawn:?}");
+            assert!(
+                (clip[k] - drawn[k]).abs() < 0.01,
+                "{name}: {clip:?} {drawn:?}"
+            );
         }
         names.push(name.clone());
     }
@@ -129,7 +132,10 @@ fn whiterun_shows_its_doors_on_the_local_map() {
     let mut r = whiterun();
     tap(&mut r, KeyCode::KeyM);
     wait(&mut r, 10);
-    assert!(r.step(&Input::default()).local_map.is_none(), "the world first");
+    assert!(
+        r.step(&Input::default()).local_map.is_none(),
+        "the world first"
+    );
     tap(&mut r, KeyCode::KeyL);
     let names = doors_land_on_their_places(&mut r);
     assert!(names.iter().any(|n| n == "The Bannered Mare"), "{names:?}");

@@ -42,6 +42,7 @@ mod items;
 mod jail;
 mod journal;
 mod loading;
+mod local_map;
 mod markers;
 pub mod new_game;
 mod race_menu;
@@ -56,7 +57,6 @@ mod sleeping;
 mod talk;
 mod travelling;
 pub(crate) mod ui;
-mod local_map;
 mod world_map;
 
 use std::collections::{HashMap, VecDeque};

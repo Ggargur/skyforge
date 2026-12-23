@@ -78,10 +78,7 @@ impl<A: AudioOut> Session<A> {
             }
             SpaceKey::Exterior(world) => (world, None),
         };
-        let name = self
-            .names
-            .as_ref()
-            .and_then(|n| n.full(&self.world, place));
+        let name = self.names.as_ref().and_then(|n| n.full(&self.world, place));
         let Some(menu) = self.ui.as_mut().and_then(|u| u.map()) else {
             return false;
         };

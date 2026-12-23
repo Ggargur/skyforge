@@ -140,10 +140,7 @@ mod tests {
     /// Where the drawing camera puts `at`.
     fn drawn(c: &LocalCamera, at: Vec3) -> [f32; 2] {
         let clip = c.camera(ASPECT).view_projection(ASPECT) * at.extend(1.0);
-        [
-            (clip.x / clip.w + 1.0) / 2.0,
-            (1.0 - clip.y / clip.w) / 2.0,
-        ]
+        [(clip.x / clip.w + 1.0) / 2.0, (1.0 - clip.y / clip.w) / 2.0]
     }
 
     #[test]

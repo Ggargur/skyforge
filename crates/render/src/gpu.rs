@@ -6,11 +6,11 @@ use std::sync::Arc;
 
 use wgpu::util::DeviceExt;
 
-use crate::map_picture::{MapPicture, MapShot};
 use crate::batch::{FramePlan, InstanceRaw, MaterialId, MeshId, SkinnedInstanceRaw};
 use crate::camera::FlyCamera;
 use crate::error::{RenderError, Result};
 use crate::lights::{FrameUniform, Lighting, ShadingSpace};
+use crate::map_picture::{MapPicture, MapShot};
 use crate::material::{Material, PipelineKey};
 use crate::mesh::{PackedMesh, Vertex};
 use crate::skin::SkinVertex;
