@@ -71,8 +71,14 @@ fn an_alias_gives_its_spells_while_it_holds_the_actor() {
     assert!(!rt.remove_spell(me, spell));
     assert_eq!(has(&mut rt), (true, true, true));
 
-    let snap = rt.snapshot();
+    let mut snap = rt.snapshot();
     let mut loaded = runtime(world);
+    loaded.restore(&snap);
+    tick(&mut loaded);
+    assert_eq!(has(&mut loaded), (true, true, true));
+    // A save written before aliases gave spells holds no effect of them.
+    snap.magic.effects.clear();
+    snap.magic.abilities.clear();
     loaded.restore(&snap);
     tick(&mut loaded);
     assert_eq!(has(&mut loaded), (true, true, true));
