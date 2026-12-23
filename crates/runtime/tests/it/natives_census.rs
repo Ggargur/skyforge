@@ -32,6 +32,8 @@ struct Class {
 }
 
 type Calls = BTreeMap<String, usize>;
+/// A function, by its script's name and its own.
+type Name = (String, String);
 
 pub const MASTERS: [&str; 5] = [
     "Skyrim.esm",
@@ -265,7 +267,7 @@ fn natives_the_masters_call() {
     }
 
     // Per function, the natives it calls and the helpers it goes through.
-    let mut bodies: HashMap<(String, String), (Calls, Vec<(String, String)>)> = HashMap::new();
+    let mut bodies: HashMap<Name, (Calls, Vec<Name>)> = HashMap::new();
     for pex in &scripts {
         for o in &pex.objects {
             let me = text(pex, o.name);
