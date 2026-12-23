@@ -2493,15 +2493,8 @@ impl AiDriver {
         );
         // Without a graph a power goes here and now.
         let graphed = self.player.is_some();
-        self.combat.player_power_step(
-            &self.ai,
-            &self.scales,
-            rt,
-            feet,
-            collision,
-            graphed,
-            0.0,
-        );
+        self.combat
+            .player_power_step(&self.ai, &self.scales, rt, feet, collision, graphed, 0.0);
         self.send_pending(rt.player());
         r
     }
