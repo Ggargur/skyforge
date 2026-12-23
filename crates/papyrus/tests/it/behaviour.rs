@@ -857,3 +857,64 @@ fn get_variable_on_searches_the_scripts_of_a_handle() {
     assert_eq!(int(2, "y"), None);
     assert_eq!(int(3, "x"), None);
 }
+
+/// Two events on `X` that both call a long function on `Y`.
+fn calling_out() -> (Vm, Handle) {
+    let y = Script::new("Y").var("i", "Int", "0").func(
+        "",
+        "Work",
+        Func::new("None")
+            .locals(&[("c", "Bool")])
+            .code("Assign i 0\nIAdd i i 1\nCmpLt c i 300\nJmpT c -2"),
+    );
+    let x = Script::new("X")
+        .var("y", "Y", "none")
+        .var("done", "Int", "0")
+        .func(
+            "",
+            "OnPing",
+            Func::new("None")
+                .locals(&[("::NoneVar", "None")])
+                .code("CallMethod Work y ::NoneVar\nIAdd done done 1"),
+        );
+    let (mut vm, _log) = vm_with(&[x, y]);
+    vm.attach(Handle(1), "X").expect("attach");
+    let yo = vm.attach(Handle(2), "Y").expect("attach");
+    vm.set_variable(Handle(1), "X", "y", Value::Object(yo));
+    vm.send_event(Handle(1), "OnPing", vec![]);
+    vm.send_event(Handle(1), "OnPing", vec![]);
+    (vm, Handle(1))
+}
+
+fn both_finish(vm: &mut Vm, x: Handle) {
+    for _ in 0..50 {
+        vm.run_ops(100_000);
+    }
+    let done = vm.get_variable(x, "X", "done").map(|v| v.to_int());
+    assert_eq!(done, Some(2));
+}
+
+#[test]
+fn two_stacks_calling_out_do_not_deadlock() {
+    let (mut vm, x) = calling_out();
+    both_finish(&mut vm, x);
+}
+
+#[test]
+fn a_saved_deadlock_goes_on_after_a_load() {
+    let (mut vm, x) = calling_out();
+    // Until the first is in `Y` and the second waits for it.
+    vm.run_ops(400);
+    let mut snap = vm.snapshot();
+    // As a build before the fix left them: the waiting stack still holds
+    // `X`, so the one in `Y` cannot come back.
+    let waiting = snap.stacks.iter().position(|s| s.held.is_none());
+    let waiting = waiting.expect("a waiting stack");
+    let id = snap.stacks[waiting].id;
+    snap.stacks[waiting].held = Some(0);
+    snap.instances[0].lock = Some(id);
+    let (mut loaded, _) = calling_out();
+    let report = loaded.restore(&snap);
+    assert_eq!(report.stacks_dropped, 0);
+    both_finish(&mut loaded, x);
+}

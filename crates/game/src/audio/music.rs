@@ -187,6 +187,21 @@ impl Music {
         self.playing.as_ref().and(self.located)
     }
 
+    /// Stops the music and forgets the types scripts added; the next frame
+    /// picks again from where the player is.
+    pub fn forget_game(&mut self, out: &mut dyn AudioOut) {
+        for p in [self.playing.take(), self.under.take()]
+            .into_iter()
+            .flatten()
+        {
+            stop(out, &p, p.kind.fade);
+        }
+        self.stack.clear();
+        self.switch_to = None;
+        self.track = None;
+        self.located = None;
+    }
+
     /// The music type playing.
     pub fn current(&self) -> Option<GlobalFormId> {
         self.playing.as_ref().map(|p| p.kind.id)

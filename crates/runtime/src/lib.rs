@@ -57,7 +57,11 @@
 //! - `OnInit`: quest scripts get it at game start; a quest's scripts are
 //!   reset (re-attached, `OnInit` again) whenever it starts, except the
 //!   first start of a start-game-enabled quest at game start. Alias scripts
-//!   are re-attached on every start.
+//!   are re-attached on every start. A script that stays attached is reset
+//!   in place (initial variables, auto state, properties filled again), so
+//!   a function that started its own quest goes on in it, and so do the
+//!   stacks and queued events of the quest's earlier run, which then read
+//!   the reset variables.
 //! - Order at startup: quests in FormID order, then persistent
 //!   references; all `OnInit` events before any start-up stage fragment.
 //! - `SetStage` on a stopped quest starts it first. A stage that does not

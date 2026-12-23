@@ -712,3 +712,59 @@ fn the_log_takes_the_passing_entry_that_has_a_text() {
     // Stage 10 has no text anywhere: its entry is kept as it was.
     assert_eq!(rt.quest(q).expect("state").log, [(10, 0), (20, 2)]);
 }
+
+fn mine(rt: &Runtime) -> Option<i32> {
+    rt.vm()
+        .get_variable(form_handle(gid(LATER_QUEST)), "LaterScript", "::Mine_var")
+        .map(|v| v.to_int())
+}
+
+#[test]
+fn what_is_written_after_start_stays() {
+    for call in ["Go", "Stage"] {
+        let (mut rt, _log) = booted();
+        let quest = Value::Object(obj(LATER_QUEST, "LaterScript"));
+        call_static(&mut rt, "Starter", call, vec![quest]);
+        assert_eq!(mine(&rt), Some(5), "{call}");
+    }
+}
+
+/// A script that starts its own stopped quest goes on in the instance it
+/// runs in, reset, as `Survival_NeedBase.StartNeed` does.
+#[test]
+fn a_quest_script_that_starts_its_own_quest_goes_on_reset() {
+    let (mut rt, _log) = booted();
+    rt.vm_mut().set_variable(
+        form_handle(gid(LATER_QUEST)),
+        "LaterScript",
+        "::Mine_var",
+        Value::Int(100),
+    );
+    call(
+        &mut rt,
+        obj(LATER_QUEST, "LaterScript"),
+        "StartSelf",
+        vec![],
+    );
+    assert!(rt.quest(gid(LATER_QUEST)).expect("state").running);
+    assert_eq!(mine(&rt), Some(5));
+}
+
+/// Saved after any number of instructions, the caller still writes after
+/// the reset: no save point finds it waiting for the start.
+#[test]
+fn a_load_between_start_and_the_write_keeps_the_write() {
+    for ops in 1..6 {
+        let (mut rt, _log) = booted();
+        let quest = Value::Object(obj(LATER_QUEST, "LaterScript"));
+        rt.vm_mut()
+            .call_static("Starter", "Go", vec![quest])
+            .expect("starter");
+        rt.run_ops(ops);
+        let snap = rt.snapshot();
+        let (mut loaded, _log) = runtime();
+        loaded.restore(&snap);
+        loaded.run_ops(1_000_000);
+        assert_eq!(mine(&loaded), Some(5), "saved after {ops}");
+    }
+}

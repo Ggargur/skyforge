@@ -573,7 +573,7 @@ impl<A: AudioOut> Session<A> {
     }
 
     /// Switches between walking and flying.
-    fn toggle_fly(&mut self) {
+    pub(super) fn toggle_fly(&mut self) {
         let rig = &mut self.rig;
         let feet = self.camera.position - Vec3::Z * EYE_HEIGHT;
         let mode = match rig.mode() {

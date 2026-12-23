@@ -207,9 +207,11 @@ impl<A: AudioOut> Session<A> {
         if let Some(a) = arrival {
             self.arrive(a);
         }
-        // A trip given up takes no time.
+        // A trip given up takes no time, and a load's leaves the next
+        // door's arrival to autosave.
         if !self.travel.is_waiting() {
             self.journey = None;
+            self.saves.flow.load_trip_over();
         }
         // A worldspace behind a nearby door gets its sky read too.
         for ws in staged {

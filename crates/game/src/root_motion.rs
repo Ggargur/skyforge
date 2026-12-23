@@ -128,7 +128,9 @@ pub fn sample(m: &Motion, t: f32) -> Offset {
 /// second, in the clip's frame, `y` forward): its mean over a window of
 /// [`VELOCITY_WINDOW`] around `t`, within the clip.
 pub fn velocity(m: &Motion, t: f32) -> Vec3 {
-    let end = m.duration.max(m.translations.last().map_or(0.0, |k| k.0));
+    // Never below zero, so that it bounds a clamp from above.
+    let last = m.translations.last().map_or(0.0, |k| k.0);
+    let end = m.duration.max(last).max(0.0);
     let from = (t - VELOCITY_WINDOW * 0.5).clamp(0.0, end);
     let to = (t + VELOCITY_WINDOW * 0.5).clamp(0.0, end);
     if to - from < 1e-4 {
@@ -361,5 +363,15 @@ mod tests {
         let (fr, yr) = rel.place(fa, ya);
         assert!(approx(fr, fb), "{fr} {fb}");
         assert!((yr - yb).abs() < 1e-4);
+    }
+
+    #[test]
+    fn a_clip_that_ends_before_it_starts_does_not_move() {
+        let mut m = walk_and_turn();
+        m.duration = -1.0;
+        for k in &mut m.translations {
+            k.0 = -1.0;
+        }
+        assert_eq!(velocity(&m, 0.5), Vec3::ZERO);
     }
 }

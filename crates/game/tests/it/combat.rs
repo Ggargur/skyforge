@@ -1142,6 +1142,27 @@ fn a_load_leaves_the_arrows_and_the_players_stance_behind() {
     assert!(!a.driver.combat.player.blocking);
 }
 
+/// Dropping the actors for a load does not end, in the loaded game, the
+/// fights its save restored.
+#[test]
+fn a_load_keeps_the_restored_combat_targets() {
+    let mut a = arena(Gear::default(), Vec3::new(100.0, 0.0, 0.0));
+    let (npc, player) = (a.npc, a.rt.player());
+    a.tick();
+    a.rt.set_combat_target(npc, Some(player));
+    let snap = a.rt.snapshot();
+    a.driver.reset(Vec::new());
+    let mut loaded = Runtime::new(
+        Arc::clone(&a.world),
+        MemorySource::default(),
+        GameLog::new(None).expect("log"),
+    );
+    loaded.restore(&snap);
+    a.rt = loaded;
+    a.tick();
+    assert_eq!(a.rt.combat_target(npc), Some(player));
+}
+
 /// What skill adds to armor is the load order's setting
 /// (`fArmorRatingMax`, `fArmorRatingPCMax`), not a fixed number.
 #[test]

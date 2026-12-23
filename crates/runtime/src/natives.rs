@@ -1063,6 +1063,47 @@ fn function(class: &str, name: &str) -> Option<Native> {
     })
 }
 
+/// The natives that can start a quest, as latent ones: the runtime resets
+/// the started quest's scripts only between two slices of the VM, so the
+/// caller waits for that, or the reset would wipe what it writes next.
+fn register_quest_starts(vm: &mut Vm, shared: &Shared) {
+    let starting: [(&str, &str, Native); 4] = [
+        ("Quest", "Start", start),
+        ("Quest", "SetStage", set_stage),
+        ("Quest", "SetCurrentStageID", set_stage),
+        (
+            "Keyword",
+            "SendStoryEventAndWait",
+            crate::natives_world::send_story_event_and_wait,
+        ),
+    ];
+    for (class, name, f) in starting {
+        let s = shared.clone();
+        vm.register_native(class, name, move |c| {
+            let mut st = lock(&s);
+            let before = st.commands.len();
+            match f(&mut st, c) {
+                Ok(v) => {
+                    // What this call queued, or for a quest's own natives a
+                    // start of it that is still queued.
+                    let quest = this_quest(&mut st, c).ok();
+                    let pending = st.commands.iter().enumerate().any(|(i, cmd)| {
+                        matches!(cmd, Command::QuestStarted { quest: q, reset: true }
+                            if i >= before || Some(*q) == quest)
+                    });
+                    if pending {
+                        st.start_waiting.push((c.stack, v));
+                        NativeResult::Suspend
+                    } else {
+                        NativeResult::Return(v)
+                    }
+                }
+                Err(e) => NativeResult::Error(e),
+            }
+        });
+    }
+}
+
 pub(crate) fn register(vm: &mut Vm, shared: &Shared) {
     let others = crate::player_controls::NATIVES
         .iter()
@@ -1072,6 +1113,7 @@ pub(crate) fn register(vm: &mut Vm, shared: &Shared) {
             bind(vm, shared, class, name, f);
         }
     }
+    register_quest_starts(vm, shared);
     crate::sound::register_latent(vm, shared);
     crate::dialogue::register_latent(vm, shared);
     crate::anim_events::register_latent(vm, shared);

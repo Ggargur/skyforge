@@ -418,7 +418,7 @@ impl State {
     /// A new id for a form made at play.
     pub(crate) fn new_created_id(&mut self) -> GlobalFormId {
         self.crafting.revision += 1;
-        self.lookups.created += 1;
+        self.lookups.created = self.lookups.created.saturating_add(1);
         GlobalFormId::new(crate::conditions::CREATED_PLUGIN, self.lookups.created)
     }
 
