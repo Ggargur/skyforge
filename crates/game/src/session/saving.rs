@@ -229,7 +229,8 @@ impl<A: AudioOut> Session<A> {
     /// tried. Otherwise it is said, by the journal if it is up.
     fn load_failed(&mut self, why: &str) {
         eprintln!("load failed: {why}");
-        self.covered = false;
+        // Black on for the main menu's load, if that is still to come.
+        self.covered = self.menu_load.is_some();
         match self.saves.death_older.take() {
             Some(older) => {
                 if !self.load_after_death(older) {
@@ -269,9 +270,7 @@ impl<A: AudioOut> Session<A> {
             return Err("a load is in progress");
         }
         let warm = sc.host.reference_ids();
-        // A load asked for takes the place of the one after a death, and
-        // of the main menu's.
-        self.menu_load = None;
+        // A load asked for takes the place of the one after a death.
         self.saves.after_death = None;
         self.saves.death_older = None;
         self.saves.loading = Some(saves::spawn_load(path, world, vfs, sc.log.clone(), warm));
@@ -347,6 +346,8 @@ impl<A: AudioOut> Session<A> {
     fn apply_load(&mut self, mut l: Loaded, scene: &mut dyn SceneSink) {
         let t = Instant::now();
         let covered = std::mem::take(&mut self.covered);
+        // A save that went in takes the place of the main menu's choice.
+        self.menu_load = None;
         // A save of another space: the cells shown now are left behind,
         // so they must not load into the restored game.
         let here = self.player_state().space;

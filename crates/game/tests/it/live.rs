@@ -2430,3 +2430,102 @@ fn an_actor_that_left_after_the_save_is_drawn_again_by_the_load() {
     g.until(|g| g.running() && g.shown());
     assert!(!g.host.is_away(gid(ACTOR)));
 }
+
+#[test]
+fn a_corpse_of_a_visitor_stays_after_a_load() {
+    let mut g = with_actors(23.0, records(), Arc::new(|_, _| Some(innkeeper())));
+    g.until(|g| g.ai.away(gid(ACTOR)).is_some());
+    g.go_to_town();
+    g.until(|g| g.ai.is_visiting(gid(ACTOR)) && g.shown());
+    g.host.runtime_mut().expect("rt").kill(gid(ACTOR), None);
+    for _ in 0..40 {
+        g.frame();
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    assert!(g.host.runtime().expect("rt").is_dead(gid(ACTOR)));
+    assert!(g.shown(), "corpse before the save");
+    let save = g.saved();
+    g.load(save);
+    for _ in 0..200 {
+        g.frame();
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    assert!(g.host.runtime().expect("rt").is_dead(gid(ACTOR)));
+    assert!(g.shown(), "corpse after the load");
+}
+
+#[test]
+fn who_is_away_in_the_save_never_shows_at_home() {
+    let mut g = with_actors(23.0, records(), Arc::new(|_, _| Some(innkeeper())));
+    g.until(|g| g.ai.away(gid(ACTOR)).is_some());
+    for _ in 0..20 {
+        g.frame();
+    }
+    assert!(!g.shown());
+    let save = g.saved();
+    g.load(save);
+    let mut n = 0;
+    for _ in 0..200 {
+        g.frame();
+        n += usize::from(g.shown());
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    assert_eq!(n, 0, "frames shown at home while away in both games");
+}
+
+#[test]
+fn a_visitor_whose_own_cell_is_shown_too_stays_after_a_load() {
+    let record_cell = gid(0xABC);
+    let townswoman = || {
+        let mut a = innkeeper();
+        a.spec.packages.clear();
+        a.places.clear();
+        a.home = Some(SpaceKey::Exterior(gid(fx::TOWN)));
+        a
+    };
+    let empty = records_with_disabled(Vec::new());
+    let cells: CellReader = Arc::new(move |cell| {
+        let mut c = empty(cell)?;
+        if cell == record_cell {
+            c.actors.push(townswoman());
+        }
+        Some(c)
+    });
+    let mut g = with_actors(10.0, cells, Arc::new(move |_, _| Some(townswoman())));
+    g.go_to_town();
+    g.move_to(fx::TOWN_INN_DOOR, 500.0);
+    g.until(|g| g.running() && g.shown() && g.ai.is_visiting(gid(ACTOR)));
+    // The cell of her record comes in: she goes on visiting.
+    g.host
+        .cell_loaded(CellKey::Grid((50, 50)), vec![drawn_actor()]);
+    g.also = Some(record_cell);
+    g.frames();
+    assert!(g.running() && g.shown());
+    let save = g.saved();
+    g.load(save);
+    g.until(|g| g.running());
+    g.frames();
+    assert!(g.shown(), "runs, listed: {}", g.host.is_listed(gid(ACTOR)));
+}
+
+/// Someone of another grid cell of the space goes on running where she
+/// stands after a load, the cell of her record not shown.
+#[test]
+fn a_visitor_of_the_same_space_runs_again_after_a_load() {
+    let townswoman = || {
+        let mut a = innkeeper();
+        a.spec.packages.clear();
+        a.places.clear();
+        a.home = Some(SpaceKey::Exterior(gid(fx::TOWN)));
+        a
+    };
+    let mut g = with_actors(10.0, records(), Arc::new(move |_, _| Some(townswoman())));
+    g.go_to_town();
+    g.move_to(fx::TOWN_INN_DOOR, 500.0);
+    g.until(|g| g.running() && g.shown() && g.ai.is_visiting(gid(ACTOR)));
+    let save = g.saved();
+    g.load(save);
+    g.until(|g| g.running() && g.ai.is_visiting(gid(ACTOR)));
+    g.frames();
+    assert!(g.shown());
+}

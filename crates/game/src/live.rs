@@ -2214,8 +2214,9 @@ impl LiveAi {
             .filter(|(id, w)| {
                 // One at home in another cell of the space than it stands
                 // in has no entry in the host: it visits too. So does a
-                // visitor that stopped (disabled) and may run again.
-                (w.out || self.visiting.contains(id) || !h.is_listed(**id))
+                // visitor that stopped (disabled) and may run again, or
+                // one a load left in the host.
+                (w.out || self.visiting.contains(id) || !h.is_listed(**id) || h.is_visitor(**id))
                     && self.driver.ai.actor(**id).is_none()
                     && !self.trips.contains_key(id)
             })
