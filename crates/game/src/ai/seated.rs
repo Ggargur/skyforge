@@ -82,7 +82,7 @@ impl AiDriver {
         self.sits(actor, furniture, sat, busy, dt);
     }
 
-    /// The player's part of [`AiDriver::watch_seat`]: the furniture a
+    /// The player's part of watching the seats: the furniture a
     /// package sat it on (none otherwise), `dt` seconds after the last
     /// look.
     pub fn watch_player_seat(
