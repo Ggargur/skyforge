@@ -41,6 +41,8 @@ pub const MAX_STRENGTH: f32 = 100.0;
 const FADE_SECONDS: (f32, f32) = (0.001, 3600.0);
 /// Keys of a curve that are looked at.
 const MAX_KEYS: usize = 1024;
+/// A key's numbers are kept within plus and minus this.
+const MAX_VALUE: f32 = 1e6;
 
 /// A running modifier, as kept and as saved.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -139,12 +141,13 @@ fn warn_not_drawn(i: &Imad<'_>) {
     }
 }
 
-/// The finite keys of a curve.
+/// The finite keys of a curve, their numbers kept small enough that no
+/// sum or difference of them overflows.
 fn clean<const N: usize>(keys: &[[f32; N]]) -> Vec<[f32; N]> {
     keys.iter()
         .take(MAX_KEYS)
         .filter(|k| k.iter().all(|v| v.is_finite()))
-        .copied()
+        .map(|k| k.map(|v| v.clamp(-MAX_VALUE, MAX_VALUE)))
         .collect()
 }
 
@@ -273,11 +276,12 @@ fn apply_cross_fade(st: &mut State, c: &NativeCall<'_>) -> Res {
 fn pop_to(st: &mut State, c: &NativeCall<'_>) -> Res {
     let old = this_form(c)?;
     let next = form_arg(c, 0).map(|n| st.known(n)).transpose()?;
+    // The new one takes the place on the chain, or keeps its own.
     let chain = st
         .controls
         .modifiers
         .iter()
-        .any(|m| m.form == old && m.chain);
+        .any(|m| m.chain && (m.form == old || Some(m.form) == next));
     st.controls.modifiers.retain(|m| m.form != old);
     if let Some(next) = next {
         st.run_modifier(Modifier {
@@ -405,6 +409,7 @@ mod tests {
         // Two keys at one time: no division by zero.
         assert_eq!(sample(&[[0.5, 1.0], [0.5, 3.0]], 0.5, 0.0)[1], 3.0);
         assert!(clean(&[[0.0, f32::NAN], [1.0, f32::INFINITY]]).is_empty());
+        assert_eq!(clean(&[[0.0, 3e38], [1.0, -3e38]]), [[0.0, 1e6], [1.0, -1e6]]);
     }
 
     #[test]

@@ -132,6 +132,10 @@ fn pop_to_swaps_at_once_and_keeps_the_chain_place() {
     run(&mut rt, FADE_UP, "PopTo", vec![next, Value::Float(1.0)]);
     assert_eq!(forms(&rt), [BRIGHT, HOLD]);
     assert!(rt.modifiers()[0].chain && !rt.modifiers()[1].chain);
+    // Onto the one on the chain: it stays there.
+    let next = Value::Object(imod(BRIGHT));
+    run(&mut rt, HOLD, "PopTo", vec![next, Value::Float(0.5)]);
+    assert!(forms(&rt) == [BRIGHT] && rt.modifiers()[0].chain);
 }
 
 #[test]
