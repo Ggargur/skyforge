@@ -105,6 +105,9 @@ pub struct PlayerFurniture {
     /// Getting up: the marker it gets up from. The player is held until
     /// the exit clip ends ([`PlayerFurniture::rise`]).
     pub getting_up: Option<Marker>,
+    /// The furniture the player's package sits it on
+    /// ([`crate::ai`]'s player walk).
+    pub by_package: Option<GlobalFormId>,
 }
 
 /// Where getting up has got to, after a graph update.
@@ -126,6 +129,12 @@ impl PlayerFurniture {
         self.seated.is_some() || self.getting_up.is_some()
     }
 
+    /// The furniture the player is on because its package put it there.
+    pub fn package_seat(&self) -> Option<GlobalFormId> {
+        let on = self.seated?.seat.furniture;
+        (self.by_package == Some(on)).then_some(on)
+    }
+
     /// The marker the body is on, or getting off.
     pub fn marker(&self) -> Option<Marker> {
         self.seated.map(|s| s.marker).or(self.getting_up)
@@ -134,6 +143,7 @@ impl PlayerFurniture {
     /// The player gets up: returns the seat it was on, to release.
     pub fn stand_up(&mut self) -> Option<PlayerSeat> {
         let seat = self.seated.take()?;
+        self.by_package = None;
         self.getting_up = Some(seat.marker);
         Some(seat)
     }
@@ -304,10 +314,29 @@ mod tests {
     }
 
     #[test]
+    fn a_packages_seat_is_its_own_until_the_player_is_up() {
+        let seat = PlayerSeat::of(&bench(), 0).expect("seat");
+        let on = seat.seat.furniture;
+        let mut state = PlayerFurniture {
+            seated: Some(seat),
+            ..PlayerFurniture::default()
+        };
+        // Taken by activation, or a request for other furniture.
+        assert_eq!(state.package_seat(), None);
+        state.by_package = Some(GlobalFormId(0x999));
+        assert_eq!(state.package_seat(), None);
+        state.by_package = Some(on);
+        assert_eq!(state.package_seat(), Some(on));
+        state.stand_up();
+        assert_eq!((state.package_seat(), state.by_package), (None, None));
+    }
+
+    #[test]
     fn moving_away_or_dying_forgets_the_furniture() {
         let f = bench();
         let seat = PlayerSeat::of(&f, 0).expect("seat");
         let mut state = PlayerFurniture {
+            by_package: None,
             sit_request: Some((GlobalFormId(0x600), 30)),
             seated: Some(seat),
             getting_up: None,

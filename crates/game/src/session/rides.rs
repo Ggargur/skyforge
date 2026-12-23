@@ -33,6 +33,11 @@ impl<A: AudioOut> Session<A> {
         self.ai.as_ref().and_then(|a| a.driver.ride_pose(actor))
     }
 
+    /// The furniture the player is on (tests and diagnostics).
+    pub fn player_on_furniture(&self) -> Option<GlobalFormId> {
+        Some(self.furniture.seated?.seat.furniture)
+    }
+
     /// The animation files the graph of `actor` plays (tests and
     /// diagnostics).
     pub fn playing(&self, actor: GlobalFormId) -> Vec<String> {

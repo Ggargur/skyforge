@@ -211,6 +211,53 @@ fn a_player_on_its_way_to_a_seat_does_not_sit_yet() {
     assert_eq!(sitting(&mut d), 3, "at {}", d.feet);
 }
 
+/// At its seat the walk names the furniture, for the player to take with
+/// its own graph; the walk ending then keeps the player's seat, and gives
+/// it up when the player took none.
+#[test]
+fn a_walk_that_ends_on_furniture_leaves_the_players_own_seat() {
+    for takes in [true, false] {
+        let world = floor();
+        let mut driver = AiDriver::new(AiConfig::default());
+        let mesh = load_navmesh(&world, gid(0x930)).expect("navmesh");
+        driver.nav.add(Arc::new(mesh));
+        driver.ai.furniture.set_cell(
+            gid(0x920),
+            vec![Furniture {
+                reference: gid(MARKER),
+                markers: vec![Marker::new(MARK, 0.0, MarkerUse::Sit, Side::Front)],
+                bedroll: false,
+                keywords: Vec::new(),
+                wait: 0.0,
+            }],
+        );
+        let mut d = Drive {
+            world,
+            driver,
+            feet: Vec3::new(300.0, 500.0, 0.0),
+        };
+        let me = gid(ME);
+        d.driver.drive_player(Some(d.spec()));
+        let sit = Package {
+            procedure: ProcedureKind::Sit,
+            ..travel()
+        };
+        d.driver.ai_of(me, me).set_scene_package(me, Some(sit));
+        d.run(2.0);
+        assert_eq!(d.driver.player_package_seat(), None, "still walking");
+        d.run(20.0);
+        assert_eq!(d.driver.player_package_seat(), Some(gid(MARKER)));
+        assert_eq!(d.driver.player_package(), Some(gid(0x200)));
+        if takes {
+            let seat = d.driver.player_take_seat(me, gid(MARKER), d.feet);
+            assert!(seat.is_some());
+        }
+        d.driver.drive_player(None);
+        assert_eq!(d.driver.player_package_seat(), None);
+        assert_eq!(d.driver.ai.furniture.seat_of(me).is_some(), takes);
+    }
+}
+
 /// Through a session: the movement keys do nothing while the AI drives the
 /// player, and its death ends the driving.
 #[test]
