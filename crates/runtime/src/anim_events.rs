@@ -38,12 +38,14 @@
 //!   come (the save lists the waiting stacks; one from a save made before
 //!   they were listed stays suspended).
 //!
+//! Registrations are kept in saves. TODO(unverified): that the game
+//! keeps them; the opening's quest registers once, for the dragon's
+//! landings, and nothing in its scripts registers again after a load.
+//!
 //! Unverified: `PlayIdle` does not check the idle's conditions;
 //! `PlayAnimation` and `SendAnimationEvent` report success when the graph
-//! knows the event, not when a state takes it; registrations are not
-//! kept in saves (the host loads the graphs again, and scripts register
-//! again on load, as the vanilla ones do in `OnLoad`); only actors and the
-//! player get a graph, so `PlayAnimation` and `PlayAnimationAndWait` on an
+//! knows the event, not when a state takes it; only actors and the player
+//! get a graph, so `PlayAnimation` and `PlayAnimationAndWait` on an
 //! activator (a lever, a door, a trap) return false at once.
 //!
 //! [`Runtime::set_animation_graph`]: crate::Runtime::set_animation_graph
@@ -97,13 +99,16 @@ pub enum AnimationRequest {
 
 /// One `RegisterForAnimationEvent`.
 #[derive(Debug, Clone, PartialEq)]
-struct Registration {
-    owner: Handle,
-    script: String,
-    sender: GlobalFormId,
+pub struct AnimationRegistration {
+    /// The form, alias or effect whose script registered.
+    pub owner: Handle,
+    pub script: String,
+    pub sender: GlobalFormId,
     /// As registered (compared without case).
-    event: String,
+    pub event: String,
 }
+
+use AnimationRegistration as Registration;
 
 impl Registration {
     fn same(&self, o: &Registration) -> bool {
@@ -161,6 +166,24 @@ impl AnimEvents {
             event: event.to_owned(),
         });
         true
+    }
+
+    /// The registrations, in the order made (for a save).
+    pub(crate) fn registrations(&self) -> Vec<AnimationRegistration> {
+        self.registrations.clone()
+    }
+
+    /// Takes up a save's registrations (untrusted: repeats and what is
+    /// past [`MAX_ANIMATION_REGISTRATIONS`] are left out). The senders'
+    /// graphs are told again by the host; a graph that goes drops them as
+    /// ever.
+    pub(crate) fn restore_registrations(&mut self, saved: &[AnimationRegistration]) {
+        self.registrations.clear();
+        for r in saved.iter().take(MAX_ANIMATION_REGISTRATIONS) {
+            if !self.registrations.iter().any(|x| x.same(r)) {
+                self.registrations.push(r.clone());
+            }
+        }
     }
 
     /// The `PlayAnimationAndWait` stacks, sorted (for a save).

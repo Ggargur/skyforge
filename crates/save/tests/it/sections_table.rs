@@ -155,6 +155,13 @@ fn full_save() -> SaveGame {
         ..Default::default()
     };
     // The optional sections' state, by tag.
+    // `ANRG`
+    rt.anim_registrations = vec![sky_runtime::AnimationRegistration {
+        owner: sky_runtime::form_handle(f(47)),
+        script: "MQ101QuestScript".into(),
+        sender: f(48),
+        event: "FlightLanding".into(),
+    }];
     // `AVAL`
     rt.actor_values = vec![ActorValuesSnapshot {
         id: f(1),
@@ -568,6 +575,7 @@ fn fingerprint(bytes: &[u8]) -> u64 {
 #[rustfmt::skip]
 const PINS: &[([u8; 4], u64, usize, u64)] = &[
     (*b"AIPR", 3, 100, 0xd0dbf67626ccd5c3),
+    (*b"ANRG", 1, 11, 0xe96e9daa4bdd1dd8),
     (*b"ASKS", 1, 43, 0xd1495ec51d50ca26),
     (*b"AVAL", 2, 44, 0x764c80677b3063da),
     (*b"BOOK", 1, 9, 0x2042d2b38acca176),
