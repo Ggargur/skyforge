@@ -265,6 +265,8 @@ pub(crate) enum Command {
 }
 
 pub(crate) struct State {
+    /// Ranks, trades and dressing ([`crate::followers`]).
+    pub(crate) followers: crate::followers::FollowersData,
     /// The player's teammates ([`crate::teammates`]).
     pub teammates: std::collections::BTreeSet<GlobalFormId>,
     pub world: Arc<World<'static>>,
@@ -525,6 +527,7 @@ impl State {
             favorites: Default::default(),
             markers: Default::default(),
             player_marker: None,
+            followers: Default::default(),
             teammates: Default::default(),
             triggers: Default::default(),
             progression: Default::default(),

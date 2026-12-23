@@ -426,6 +426,28 @@ impl World<'_> {
         .flatten()
     }
 
+    /// What the default outfit of `reference` (of base `base`) holds, one
+    /// of each, as [`World::npc_items`] rolls it.
+    pub fn npc_outfit(&self, base: GlobalFormId, reference: GlobalFormId) -> Vec<GlobalFormId> {
+        let flags = sky_records::actors::template_flags::INVENTORY;
+        let Ok((_, npc)) = template_source(self, base, flags, reference.0) else {
+            return Vec::new();
+        };
+        let Some(Form::Outfit(list)) = npc.outfit.and_then(|o| self.form(o)) else {
+            return Vec::new();
+        };
+        let entries: Vec<_> = list.into_iter().map(|i| (i, 1)).collect();
+        resolve_items(
+            &|id| self.leveled_items(id),
+            &entries,
+            self.pick_level(reference.0),
+            reference.0,
+        )
+        .into_iter()
+        .map(|(f, _)| f)
+        .collect()
+    }
+
     /// What an NPC with base `base` placed as `reference` carries: the
     /// items of its outfit, then its `CNTO`, from the NPC its template
     /// chain gives for the inventory, rolled as its appearance is (see

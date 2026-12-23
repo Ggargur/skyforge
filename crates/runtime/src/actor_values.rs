@@ -269,6 +269,9 @@ impl ActorValues {
         put(HEALTH, s.health);
         put(MAGICKA, s.magicka);
         put(STAMINA, s.stamina);
+        if s.carry_weight.is_finite() && s.carry_weight > 0.0 {
+            put("carryweight", s.carry_weight);
+        }
         put("healrate", s.health_rate);
         put("magickarate", s.magicka_rate);
         put("staminarate", s.stamina_rate);
@@ -440,6 +443,8 @@ impl State {
         };
         let mut v = ActorValues::from_stats(&stats);
         if player {
+            // The player's carry weight is the progression's.
+            v.values.remove("carryweight");
             for n in [HEALTH, MAGICKA, STAMINA] {
                 v.values.insert(n.to_owned(), AvState::of(100.0));
             }
