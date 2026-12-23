@@ -1441,11 +1441,18 @@ fn key(graph: u16, node: NodeId) -> u64 {
     (u64::from(graph) << 32) | u64::from(node)
 }
 
+/// A table by node ([`key`]), looked up for every node every update of every
+/// actor: std's SipHash was a quarter of an animated actor's update. The
+/// keys are our own indices, at most one per node of a project's graphs, and
+/// nothing depends on the order of the entries ([`Instance::active_states`]
+/// sorts).
+type NodeMap<V> = HashMap<u64, V, foldhash::fast::RandomState>;
+
 /// One actor's behavior state (see the module docs).
 #[derive(Debug, Clone, Default)]
 pub struct Instance {
     vars: Vec<f32>,
-    slots: HashMap<u64, Slot>,
+    slots: NodeMap<Slot>,
     /// Events for the next update.
     pending: Vec<u16>,
     /// Events of this update.
@@ -1453,10 +1460,10 @@ pub struct Instance {
     /// Events of this update that made a state machine change state.
     taken: Vec<u16>,
     /// Nested states asked for by transitions: state machine → state.
-    nested: HashMap<u64, i32>,
+    nested: NodeMap<i32>,
     /// The states a global wildcard leads through, for the next update
     /// ([`Instance::enter_global`]).
-    forced: HashMap<u64, i32>,
+    forced: NodeMap<i32>,
     tick: u32,
     visits: usize,
     out: Vec<ClipSample>,
