@@ -116,10 +116,9 @@ Bodies (`sky_runtime::actor_bodies`):
 - `Actor.AttachAshPile` places the pile where the actor is; activating it
   opens the actor. `None` is `DefaultAshPile1` (TODO(unverified)); a leveled
   list is not resolved. `Actor.SetCriticalStage` 2 and 4 take the body out of
-  sight and reach; the player is never removed. Coming back to life, a cell
-  reset and `Delete` give the body back and take the pile; a reset does so
-  for the dead who respawn and for the living who would and are at home
-  (TODO(unverified) for the living).
+  sight and reach; the player is never removed. Coming back to life, by a
+  script or a cell reset, and `Delete` give the body back and take the pile.
+  The living keep theirs through a reset (TODO(unverified)).
 
 Line of sight: `Actor.HasLOS`, `RegisterForLOS`,
 `RegisterForSingleLOSGain`, `RegisterForSingleLOSLost` and

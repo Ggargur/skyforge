@@ -2,8 +2,8 @@
 //! `SetCriticalStage`, as `Actor.psc` in the game's `Scripts.zip` describes
 //! them.
 //!
-//! What is kept for an actor ([`Body`]) is saved. Coming back to life, a
-//! cell reset of an actor that respawns ([`crate::cell_resets`]), the actor
+//! What is kept for an actor ([`Body`]) is saved. Coming back to life (by
+//! a script, or as its cell resets: [`crate::cell_resets`]), the actor
 //! going for good and `Delete` of it take it all away, the pile with it.
 //!
 //! - **Alpha** is clamped to 0..1; `abFade` eases to it. TODO(unverified):

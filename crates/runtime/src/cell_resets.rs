@@ -46,15 +46,15 @@
 //!   walked out and back, or a persistent one moved to the grid cell it
 //!   stands in, is not moved: only the cell its record places it in
 //!   counts);
-//! * of a living actor that would respawn were it dead and is at home (no
-//!   teammate, not disabled, not moved to another cell), what scripts did
-//!   to its body ([`crate::actor_bodies`]; TODO(unverified)). One that
-//!   stays keeps it: `dunHalldirBossBattle2` hides its boss, who has no
-//!   Respawn flag, once, at a quest stage;
 //! * a container with the respawn flag (`CONT` `DATA`, UESP "Respawn")
 //!   that was filled: it empties and rolls its contents anew at the
 //!   player's level, with a new seed. A container without the flag keeps
 //!   what the player left in it.
+//!
+//! A living actor keeps what scripts did to its body
+//! ([`crate::actor_bodies`]; TODO(unverified)), whatever its flags:
+//! `dunHalldirBossBattle2` hides its boss once, at a quest stage, and his
+//! base data, a leveled draugr's, has the Respawn flag.
 //!
 //! A follower away from home stays the player's teammate, and one told to
 //! wait still waits; a dead one that respawns is a teammate no longer
@@ -232,9 +232,6 @@ impl State {
             self.script_effects.retain(|e| !reset.contains(&e.target));
         }
         for id in resets.contents {
-            if self.bodies.contains_key(&id) && self.comes_back_whole(id) {
-                self.forget_body(id);
-            }
             self.reset_reference(id, releveled.contains(&id));
         }
     }
@@ -304,21 +301,6 @@ impl State {
         {
             self.refill(id);
         }
-    }
-
-    /// Whether the living actor `id` is one a reset gives its body back:
-    /// it would respawn were it dead, and stands at home.
-    fn comes_back_whole(&mut self, id: GlobalFormId) -> bool {
-        let Some((dead, disabled, cell)) = self.reference(id).map(|r| (r.dead, r.disabled, r.cell))
-        else {
-            return false;
-        };
-        !dead
-            && !disabled
-            && !self.is_teammate(id)
-            && !self.moved_from_record(id, cell)
-            && self.world.reference_resets(id)
-            && self.respawns(id)
     }
 
     /// Whether an actor now in `cell` (None: where its record placed it)

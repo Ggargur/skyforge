@@ -844,55 +844,44 @@ fn a_reset_chest_forgets_its_items_improvements_and_charge() {
 }
 
 #[test]
-fn a_reset_gives_a_body_back_to_the_dead_who_respawn_and_to_the_living() {
+fn a_reset_gives_a_body_back_to_the_dead_who_respawn() {
     let w = world();
-    let whole = |mut rt: sky_runtime::Runtime| {
-        let mut snap = rt.snapshot();
-        snap.bodies = vec![sky_runtime::actor_bodies::Body {
-            actor: lid(LAIR_BANDIT),
-            alpha: 0.0,
-            target: 0.0,
-            stage: 4,
-            pile: None,
-        }];
-        rt.restore(&snap);
-        assert!(!rt.is_shown(lid(LAIR_BANDIT)));
-        come_back(&mut rt, &w, 1000.0);
-        assert!(rt.bodies().is_empty() && rt.is_shown(lid(LAIR_BANDIT)));
-    };
-    let mut dead = runtime_on(w.clone());
-    lair_cleared(&mut dead);
-    whole(dead);
-    let alive = runtime_on(w.clone());
-    alive.cell_shown(lid(LAIR));
-    alive.cell_hidden(lid(LAIR), &lair_refs());
-    whole(alive);
+    let mut rt = runtime_on(w.clone());
+    lair_cleared(&mut rt);
+    let mut snap = rt.snapshot();
+    snap.bodies = vec![sky_runtime::actor_bodies::Body {
+        actor: lid(LAIR_BANDIT),
+        alpha: 0.0,
+        target: 0.0,
+        stage: 4,
+        pile: None,
+    }];
+    rt.restore(&snap);
+    assert!(!rt.is_shown(lid(LAIR_BANDIT)));
+    come_back(&mut rt, &w, 1000.0);
+    assert!(rt.bodies().is_empty() && rt.is_shown(lid(LAIR_BANDIT)));
 }
 
-/// Only a living actor that would respawn were it dead comes back whole:
-/// a boss a script hid once (`dunHalldirBossBattle2`) stays hidden, and so
-/// does one a script moved elsewhere.
+/// The living keep what a script did to them, those who would respawn
+/// were they dead (the bandit, the guard) as well.
 #[test]
-fn a_reset_leaves_the_body_of_a_living_actor_that_stays() {
+fn a_reset_leaves_the_bodies_of_the_living() {
     let w = world();
     let mut rt = runtime_on(w.clone());
     rt.cell_shown(lid(LAIR));
-    for r in lair_refs() {
-        rt.reference_loaded(r);
-    }
-    let faded = [LAIR_BOSS, LAIR_HERMIT, LAIR_BANDIT, LAIR_GUARD];
+    let faded = [LAIR_BANDIT, LAIR_BOSS, LAIR_HERMIT, LAIR_GUARD];
     for a in faded {
+        rt.reference_loaded(lid(a));
         let actor = ObjRef::new(form_handle(lid(a)), "Actor");
-        let to = vec![
-            sky_papyrus::Value::Float(0.0),
-            sky_papyrus::Value::Bool(false),
-        ];
-        call(&mut rt, actor, "SetAlpha", to);
+        call(
+            &mut rt,
+            actor,
+            "SetAlpha",
+            vec![sky_papyrus::Value::Float(0.0)],
+        );
     }
-    rt.set_reference_location(lid(LAIR_BANDIT), [0.0; 3], [0.0; 3], lid(CAVE));
     rt.cell_hidden(lid(LAIR), &lair_refs());
     come_back(&mut rt, &w, 1000.0);
-    let mut left: Vec<_> = rt.bodies().iter().map(|b| b.actor).collect();
-    left.sort();
-    assert_eq!(left, [LAIR_BANDIT, LAIR_BOSS, LAIR_HERMIT].map(lid));
+    let left: Vec<_> = rt.bodies().iter().map(|b| b.actor).collect();
+    assert_eq!(left, faded.map(lid));
 }
