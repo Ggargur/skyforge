@@ -1390,7 +1390,10 @@ mod tests {
     fn the_spray_starts_on_the_body_unless_the_blow_is_blocked() {
         let (chest, out) = (Vec3::Z * WOUND_HEIGHT, Vec3::X);
         let seat = Vec3::new(3.0, 0.0, 60.0);
-        assert_eq!(spray_point(chest, out, false, || Some(seat)), seat + out * 2.0);
+        assert_eq!(
+            spray_point(chest, out, false, || Some(seat)),
+            seat + out * 2.0
+        );
         assert_eq!(spray_point(chest, out, true, || Some(seat)), chest);
         assert_eq!(spray_point(chest, out, false, || None), chest);
     }

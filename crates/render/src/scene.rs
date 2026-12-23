@@ -39,6 +39,7 @@ use crate::anim::{Layer, PoseScratch, Rig, RigProject};
 use crate::batch::{
     ActorTint, DrawItem, FramePlan, Instance, MaterialId, MeshId, SkinnedItem, plan_frame,
 };
+use crate::body::BodyMesh;
 use crate::cache::{AssetCache, AssetState};
 use crate::gpu::Renderer;
 use crate::material::Material;
@@ -46,7 +47,6 @@ use crate::mesh::Aabb;
 use crate::model::{Model, ModelOptions};
 use crate::pick::PickMesh;
 use crate::residency::Lru;
-use crate::body::BodyMesh;
 use crate::skin::{
     PaletteBone, Section, ShapeSkin, Skeleton, extend_palette, morph_factor, palette_bones,
     section_ranges, visible_ranges, weight_sibling,
@@ -56,13 +56,13 @@ pub use face::{FaceExpression, HeadLook};
 use sky_hkx::AnimationContainer;
 use sky_hkx::graph::{ClipSample, MAX_CLIPS};
 
+#[path = "scene_body.rs"]
+mod body;
 #[path = "scene_doors.rs"]
 mod doors;
 #[path = "scene_effects.rs"]
 mod effects;
 mod face;
-#[path = "scene_body.rs"]
-mod body;
 #[path = "scene_grass.rs"]
 mod grass;
 #[path = "scene_lod.rs"]
