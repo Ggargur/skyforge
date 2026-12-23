@@ -652,6 +652,8 @@ pub struct Session<A: AudioOut> {
     /// Scripts' help messages, and the one on screen.
     help: crate::help::HelpMessages,
     help_shown: Option<String>,
+    /// The key that opened a menu's text field, while it is held.
+    name_opener: Option<winit::keyboard::KeyCode>,
     /// The book being read ([`crate::books`]).
     reading: Option<crate::books::Reading>,
     /// Reading's texts and the papers (a book's, a note's), read once.
@@ -1009,6 +1011,7 @@ impl<A: AudioOut> Session<A> {
             race_menu: Default::default(),
             help: Default::default(),
             help_shown: None,
+            name_opener: None,
             reading: None,
             book_texts: None,
             book_paper: [None, None],

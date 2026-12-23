@@ -214,6 +214,7 @@ fn save_of(rt: &mut Runtime) -> SaveGame {
             plugins: Vec::new(),
             place: "Whiterun".into(),
             level: 12,
+            name: "Ashe".into(),
         },
         player: Some(PlayerState {
             space: Space::Interior(gid(0x900)),
@@ -246,6 +247,7 @@ fn round_trip(mut rt: Runtime, world: Arc<World<'static>>) {
     assert_eq!(info.game_days, 3.25);
     // What a save list shows of it.
     assert_eq!((info.place.as_str(), info.level), ("Whiterun", 12));
+    assert_eq!(info.name, "Ashe");
 
     let (mut copy, _) = runtime_over(world);
     let r = copy.restore(&back.runtime);

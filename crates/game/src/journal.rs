@@ -235,7 +235,7 @@ pub fn list_saves(dir: &Path) -> Vec<SaveEntry> {
                         i.saved_at
                     },
                     SaveRow {
-                        text: name(&i.description),
+                        text: line(&i.description, &i.name),
                         date: date(i.game_days),
                         number,
                         corrupt: false,
@@ -291,6 +291,23 @@ fn name(description: &str) -> String {
     }
 }
 
+/// A save's line with its character's name, which the movie cuts at 20
+/// characters: what it is comes first.
+// TODO(unverified): how the original's line puts the two together.
+fn line(description: &str, character: &str) -> String {
+    let what = name(description);
+    let who: String = character
+        .chars()
+        .filter(|c| !c.is_control())
+        .take(sky_runtime::character::MAX_NAME)
+        .collect();
+    if who.trim().is_empty() {
+        what
+    } else {
+        format!("{what} - {who}")
+    }
+}
+
 /// The game's day and hour at a save.
 fn date(game_days: f64) -> String {
     let days = if game_days.is_finite() {
@@ -328,6 +345,13 @@ mod tests {
         assert_eq!(name("a\nb"), "ab");
         assert_eq!(name("$[NEW SAVE]"), "[NEW SAVE]");
         assert_eq!(name(""), "Saved game");
+        // An older save, and one from before character creation.
+        assert_eq!(line("quicksave", ""), "Quicksave");
+        assert_eq!(line("quicksave", "Ashe"), "Quicksave - Ashe");
+        assert_eq!(
+            line("$x", &"a\n".repeat(40)),
+            format!("x - {}", "a".repeat(26))
+        );
         assert_eq!(name(&"x".repeat(500)).len(), 64);
         assert_eq!(date(3.5), "Day 3, 12:00");
         assert_eq!(date(f64::NAN), "Day 0, 00:00");
