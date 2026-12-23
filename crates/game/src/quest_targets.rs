@@ -1,4 +1,4 @@
-//! The quest markers of the compass and the world map: where the targets
+//! The quest markers of the compass and the maps: where the targets
 //! of the tracked quests ([`sky_runtime::Runtime::quest_targets`]) are;
 //! and the compass's way to the player's own marker
 //! ([`sky_runtime::Runtime::player_marker`]).
