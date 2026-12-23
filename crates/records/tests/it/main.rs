@@ -6,6 +6,7 @@ mod ai_data;
 mod avif_data;
 mod dialogue_data;
 mod idle_data;
+mod imad_data;
 mod magic_data;
 mod perk_data;
 mod quest_data;

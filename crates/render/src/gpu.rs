@@ -193,8 +193,11 @@ pub struct Renderer {
     sky: sky_pass::SkyPass,
     /// Water planes and meshes, drawn after everything opaque.
     water: water_pass::WaterPass,
-    /// The colour grade of an image space (under water).
+    /// The colour grade of an image space (under water) and of the running
+    /// modifiers.
     grade: grade_pass::GradePass,
+    /// [`Renderer::set_grade_change`].
+    grade_change: Option<crate::grade::GradeChange>,
     /// Distant LOD shapes, drawn after the landscape.
     lod: lod_pass::LodPass,
     /// Landscape grass, drawn after the opaque meshes.
@@ -722,6 +725,7 @@ impl Renderer {
             sky,
             water,
             grade,
+            grade_change: None,
             lod,
             grass,
             precipitation,
@@ -744,6 +748,13 @@ impl Renderer {
     /// ([`FramePlan::view_model`]) is drawn with; `None`: the camera's.
     pub fn set_view_model_fov(&mut self, fov_y: Option<f32>) {
         self.view_model_fov = fov_y;
+    }
+
+    /// What the running image space modifiers change on the frame's grade,
+    /// for the next frames (none clears it). The world map and a hidden
+    /// world (a menu's own scene) are drawn without it.
+    pub fn set_grade_change(&mut self, change: Option<crate::grade::GradeChange>) {
+        self.grade_change = change;
     }
 
     /// Leaves the world out of the frames: the sky, the landscape (and its
@@ -1571,10 +1582,13 @@ impl Renderer {
         let scene_view = water_on.then(|| self.water_scene_view()).flatten();
         // A grade: the frame goes to a texture and is copied to `target`
         // graded at the end.
-        let grade = under
-            .as_ref()
-            .and_then(|(style, _)| style.image_space)
-            .filter(|g| !g.is_identity());
+        let grade = under.as_ref().and_then(|(style, _)| style.image_space);
+        // The running modifiers go on top, over the world only.
+        let grade = match self.grade_change.filter(|_| world) {
+            Some(change) => Some(grade.unwrap_or_default().changed(&change)),
+            None => grade,
+        }
+        .filter(|g| !g.is_identity());
         let grade_view = grade.map(|_| {
             self.grade
                 .frame_view(&self.device, self.color_format, (w, h))

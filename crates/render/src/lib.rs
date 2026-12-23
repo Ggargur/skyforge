@@ -38,7 +38,7 @@ pub use batch::{ActorTint, Instance, SkinnedItem, plan_frame};
 pub use cache::{AssetCache, AssetState};
 pub use camera::{FlyCamera, MoveInput};
 pub use error::{RenderError, Result};
-pub use grade::ColorGrade;
+pub use grade::{ColorGrade, GradeChange};
 pub use grass::{GrassBatch, GrassFrame, GrassInstance, GrassMesh};
 pub use instances::parse_instances;
 pub use lights::{Fog, LightSelector, Lighting, PointLight, ShadingSpace};

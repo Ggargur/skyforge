@@ -17,6 +17,7 @@ pub mod error;
 pub mod field;
 pub mod grass;
 pub mod idle;
+pub mod imad;
 pub mod imagespace;
 pub mod items;
 pub mod land;
@@ -102,6 +103,7 @@ pub use error::{DecodeError, ErrorKind, Result, StringsError};
 pub use field::{Bounds, Cursor, Effect, FormRef, Keywords, RecordBody, Unknown, emit_subrecords};
 pub use grass::Gras;
 pub use idle::{Furn, Idle};
+pub use imad::Imad;
 pub use imagespace::Imgs;
 pub use items::{
     Alch, Armo, Book, BookData, BookTeaches, Cont, Glob, Gmst, Ingr, Keym, Kywd, Ligh, Misc,

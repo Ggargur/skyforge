@@ -1,12 +1,14 @@
 // Colour grade of the finished frame (`grade.rs` is the CPU twin): the
 // frame, drawn into a texture, is copied to the target with the image
-// space's saturation, tint, contrast and brightness.
+// space's saturation, tint, contrast, brightness and fade.
 
 struct Grade {
     // Saturation, brightness, contrast, tint amount.
     grade: vec4<f32>,
     // rgb tint colour.
     tint: vec4<f32>,
+    // rgb fade colour, a its share.
+    fade: vec4<f32>,
 };
 
 @group(0) @binding(0) var<uniform> grade: Grade;
@@ -32,5 +34,6 @@ fn fs_grade(in: GradeOut) -> @location(0) vec4<f32> {
     c = mix(vec3<f32>(grey), c, grade.grade.x);
     c = mix(c, grade.tint.rgb, grade.grade.w);
     c = ((c - vec3<f32>(0.5)) * grade.grade.z + vec3<f32>(0.5)) * grade.grade.y;
-    return vec4<f32>(max(c, vec3<f32>(0.0)), src.a);
+    c = mix(max(c, vec3<f32>(0.0)), grade.fade.rgb, grade.fade.a);
+    return vec4<f32>(c, src.a);
 }
