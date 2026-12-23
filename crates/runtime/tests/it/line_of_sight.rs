@@ -43,7 +43,7 @@ fn register(rt: &mut Runtime, function: &str) {
 fn answer(rt: &mut Runtime, seen: bool) -> usize {
     rt.sight_asks(4)
         .into_iter()
-        .map(|(v, t)| rt.sight_result(v, t, seen))
+        .map(|(v, t)| rt.sight_result(v, t, Some(seen)))
         .sum()
 }
 
@@ -124,7 +124,7 @@ fn has_los_waits_for_the_hosts_answer() {
     // A save ends the wait: a loaded game's script gets false.
     let snapshot = rt.snapshot();
     assert_eq!(snapshot.sight.waiting.len(), 1);
-    rt.sight_result(rt.player(), gid(BOSS), true);
+    rt.sight_result(rt.player(), gid(BOSS), None);
     assert!(rt.sight_asks(4).is_empty());
     assert_eq!(summarize_log(&log.entries()).errors, 0);
 }

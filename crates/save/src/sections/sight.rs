@@ -8,14 +8,13 @@ use crate::SaveGame;
 use crate::codec::{Reader, Writer};
 use crate::error::{Error, Result};
 
-/// The `SGHT` section: each registration (its script object, viewer,
+/// The `SGHT` section: each registration (who registered, viewer,
 /// target, what it waits for and what was last seen), then the waiting
 /// stacks.
 pub(super) fn write(w: &mut Writer<'_>, save: &SaveGame) {
     let s = &save.runtime.sight;
     w.records(&s.registrations, |w, r| {
         w.handle(r.owner);
-        w.str(&r.script);
         w.form(r.viewer);
         w.form(r.target);
         w.u8(match r.kind {
@@ -29,12 +28,11 @@ pub(super) fn write(w: &mut Writer<'_>, save: &SaveGame) {
 }
 
 /// Reads `SGHT` into `save` (a save without it has none). One whose
-/// script object, viewer or target is gone is dropped; one twice, too
+/// registrant, viewer or target is gone is dropped; one twice, too
 /// many or an unknown kind is refused.
 pub(super) fn read(r: &mut Reader<'_>, save: &mut SaveGame) -> Result<()> {
     let registrations = r.records_some(|r| {
         let owner = r.handle()?;
-        let script = r.string()?;
         let (viewer, target) = (r.form()?, r.form()?);
         let kind = match r.u8()? {
             0 => SightKind::Changes,
@@ -47,7 +45,6 @@ pub(super) fn read(r: &mut Reader<'_>, save: &mut SaveGame) -> Result<()> {
             .zip(viewer.zip(target))
             .map(|(owner, (viewer, target))| SightRegistration {
                 owner,
-                script,
                 viewer,
                 target,
                 kind,
@@ -86,7 +83,6 @@ mod tests {
     fn registrations_come_back_and_one_twice_is_refused() {
         let one = SightRegistration {
             owner: Handle(7),
-            script: "S".into(),
             viewer: GlobalFormId::new(0, 0x14),
             target: GlobalFormId::new(0, 0x900),
             kind: SightKind::Loss,

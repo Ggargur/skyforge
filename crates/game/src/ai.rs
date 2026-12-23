@@ -2097,8 +2097,9 @@ impl AiDriver {
         }
     }
 
-    /// Whether `viewer` sees `target` now: neither disabled nor in a cell
-    /// not loaded, and the viewer alive.
+    /// Whether `viewer` sees `target` now; None when one of them is not
+    /// loaded (a cell still being read is not a thing looked away from).
+    /// A dead viewer and what is disabled see and are seen by nobody.
     fn sees(
         &self,
         world: &World<'_>,
@@ -2107,14 +2108,12 @@ impl AiDriver {
         player: Vec3,
         viewer: GlobalFormId,
         target: GlobalFormId,
-    ) -> bool {
+    ) -> Option<bool> {
         let me = rt.player();
         if rt.is_dead(viewer) || rt.is_disabled(viewer) || rt.is_disabled(target) {
-            return false;
+            return Some(false);
         }
-        let Some(looked) = self.looked_at(world, rt, player, target) else {
-            return false;
-        };
+        let looked = self.looked_at(world, rt, player, target)?;
         if viewer == me {
             // Without a camera told, from the player's own eyes all round.
             let from = self.eye.map_or(
@@ -2122,11 +2121,9 @@ impl AiDriver {
                 |e| e.position,
             );
             let eye = self.eye;
-            return looked.seen_from(from, collision, |p| eye.is_none_or(|e| e.frames(p)));
+            return Some(looked.seen_from(from, collision, |p| eye.is_none_or(|e| e.frames(p))));
         }
-        let Some(a) = self.ai.actor(viewer) else {
-            return false;
-        };
+        let a = self.ai.actor(viewer)?;
         let (feet, yaw) = (a.feet(), a.yaw());
         let set = &self.combat.config.detection;
         let exterior = matches!(
@@ -2134,13 +2131,13 @@ impl AiDriver {
             Some(SpaceKey::Exterior(_))
         );
         let from = feet + Vec3::Z * a.capsule().height * crate::combat::EYES;
-        looked.seen_from(from, collision, |p| {
+        Some(looked.seen_from(from, collision, |p| {
             let to = p - feet;
             let off = (to.y.atan2(to.x) - yaw + std::f32::consts::PI)
                 .rem_euclid(std::f32::consts::TAU)
                 - std::f32::consts::PI;
             to.length() < set.reach(exterior) && off.abs() <= set.view_cone * 0.5
-        })
+        }))
     }
 
     /// The points of `target` to look at, when it is there.
