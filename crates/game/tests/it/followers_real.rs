@@ -20,6 +20,50 @@ use crate::common::Headless;
 /// `DialogueFollower` and Riverwood's map marker in `Skyrim.esm`.
 const DIALOGUE_FOLLOWER: GlobalFormId = GlobalFormId(0x750BA);
 const RIVERWOOD: GlobalFormId = GlobalFormId(0x162A4);
+/// `MQ201HiddenHoldingContainerREF`, the stand-in that holds the player's
+/// gear and that `MQ201` makes a teammate, and the cell it waits in.
+const HOLDER: GlobalFormId = GlobalFormId(0x39F1E);
+const HOLDER_CELL: GlobalFormId = GlobalFormId(0x1037E7);
+
+/// A session in the interior `cell`, its scripts running.
+fn start(cell: sky_game::setup::CellSetup) -> Headless {
+    let dir = tempfile::tempdir().expect("temp dir");
+    let mut config = SessionConfig::<FakeAudio>::default();
+    config.saves.dir = dir.path().to_path_buf();
+    config.saves.autosave = false;
+    config.scripts = Some(GameLog::new(None).expect("log"));
+    config.audio = Some(Box::new(|_| FakeAudio::default()));
+    config.ui.on = false;
+    config.lod = false;
+    let mut r = Headless {
+        session: Session::interior(cell, config),
+        scene: RecordingScene::default(),
+        dir,
+    };
+    r.until("the start", 120, |s, _| s.runtime().is_some() && s.stands());
+    r
+}
+
+#[test]
+#[ignore = "needs SKYRIM_DATA"]
+fn a_teammate_without_a_follow_package_stays_where_it_is() {
+    let Ok(data) = std::env::var("SKYRIM_DATA") else {
+        eprintln!("SKYRIM_DATA not set; skipping");
+        return;
+    };
+    let data = PathBuf::from(data);
+    let cell =
+        sky_game::setup::load_cell(&data, None, None, "WhiterunDrunkenHuntsman").expect("the inn");
+    let mut r = start(cell);
+    let rt = r.session.runtime_mut().expect("runtime");
+    assert_eq!(rt.parent_cell(HOLDER), Some(HOLDER_CELL));
+    rt.set_player_teammate(HOLDER, true);
+    for _ in 0..240 {
+        r.step(&Input::default());
+    }
+    let rt = r.session.runtime().expect("runtime");
+    assert_eq!(rt.parent_cell(HOLDER), Some(HOLDER_CELL));
+}
 
 #[test]
 #[ignore = "needs SKYRIM_DATA"]
@@ -46,20 +90,7 @@ fn a_hireling_follows_through_a_door_and_a_fast_travel() {
     let package = sky_game::ai::load_package(&world, GlobalFormId(0x5C84B)).expect("package");
     let radii = package.tree.iter().flat_map(|t| &t.choices);
     assert!(radii.map(|c| c.allow.follow).any(|f| f == Some((256, 384))));
-    let dir = tempfile::tempdir().expect("temp dir");
-    let mut config = SessionConfig::<FakeAudio>::default();
-    config.saves.dir = dir.path().to_path_buf();
-    config.saves.autosave = false;
-    config.scripts = Some(GameLog::new(None).expect("log"));
-    config.audio = Some(Box::new(|_| FakeAudio::default()));
-    config.ui.on = false;
-    config.lod = false;
-    let mut r = Headless {
-        session: Session::interior(cell, config),
-        scene: RecordingScene::default(),
-        dir,
-    };
-    r.until("the start", 120, |s, _| s.runtime().is_some() && s.stands());
+    let mut r = start(cell);
 
     let hire = |r: &mut Headless, name: &str, args: Vec<Value>| {
         let rt = r.session.runtime_mut().expect("runtime");

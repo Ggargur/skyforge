@@ -12,6 +12,10 @@
 //!   TODO(unverified): whether the original counts the dead and disabled.
 //! - A follower told to wait has the actor value `WaitingForPlayer` set
 //!   (the vanilla `DialogueFollowerScript`).
+//! - A teammate is the player's ally (CK wiki "SetPlayerTeammate", the
+//!   console function) and sneaks with the player (CK wiki
+//!   "SetPlayerTeammate - Actor"); the host does both.
+//! - A dead one that respawns is a teammate no longer. TODO(unverified).
 
 use std::collections::BTreeSet;
 
@@ -65,6 +69,7 @@ impl State {
         self.teammates = list
             .iter()
             .copied()
+            .filter(|&a| a != self.player)
             .take(MAX_TEAMMATES)
             .collect::<BTreeSet<_>>();
     }

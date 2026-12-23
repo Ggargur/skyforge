@@ -49,6 +49,9 @@
 //!   player's level, with a new seed. A container without the flag keeps
 //!   what the player left in it.
 //!
+//! A follower away from home stays the player's teammate; a dead one that
+//! respawns is one no longer ([`crate::teammates`]).
+//!
 //! Nothing here is saved on its own: the actors and containers are the
 //! saved state they are changed in (`RUNT`, `INVT`), and the timer that
 //! decides when a cell resets is [`ResetSnapshot`].
@@ -205,7 +208,6 @@ impl State {
 
     /// Drops what was worked out from the old level of `id`.
     fn forget_derived(&mut self, id: GlobalFormId) {
-        self.teammates.remove(&id);
         self.actors.states.remove(&id);
         self.actors.values.remove(&id);
         self.actors.looked_states.remove(&id);
@@ -299,6 +301,7 @@ impl State {
         self.set_dead(id, false);
         self.forget_derived(id);
         self.forget_inventory(id);
+        self.set_teammate(id, false);
         self.set_combat_target(id, None);
         self.controls.restrained.remove(&id);
         // A respawn parts a cart and its horse.

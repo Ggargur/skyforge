@@ -348,6 +348,31 @@ fn a_dead_actor_respawns_by_its_bases_flags() {
     assert!(rt.take_changed_references().contains(&lid(LAIR_BANDIT)));
 }
 
+/// A follower away from home is still one when its home cell resets; a
+/// dead one that respawns is not.
+#[test]
+fn a_reset_ends_a_teammate_only_when_it_respawns() {
+    let w = world();
+    let mut rt = runtime_on(w.clone());
+    for r in lair_refs() {
+        rt.reference_loaded(r);
+        rt.actor_level(r);
+    }
+    for a in [LAIR_BOSS, LAIR_HERMIT, LAIR_BANDIT] {
+        rt.set_player_teammate(lid(a), true);
+    }
+    for a in [LAIR_BOSS, LAIR_HERMIT] {
+        rt.set_reference_location(lid(a), [0.0; 3], [0.0; 3], lid(CAVE));
+    }
+    assert!(rt.kill(lid(LAIR_BANDIT), None));
+    rt.cell_hidden(lid(LAIR), &lair_refs());
+    come_back(&mut rt, &w, 100.0);
+    assert!(rt.is_player_teammate(lid(LAIR_BOSS)), "away, alive");
+    assert!(rt.is_player_teammate(lid(LAIR_HERMIT)), "away, alive");
+    assert!(!rt.is_dead(lid(LAIR_BANDIT)));
+    assert!(!rt.is_player_teammate(lid(LAIR_BANDIT)), "respawned");
+}
+
 #[test]
 fn a_horse_that_respawns_is_no_longer_tied_to_its_cart() {
     let w = world();

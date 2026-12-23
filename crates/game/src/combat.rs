@@ -3087,8 +3087,8 @@ impl Combat {
                 .filter(|d| o == player.0 || *d <= DETECT_RADIUS)
         };
         // A teammate takes on whoever fights the player or another
-        // teammate, and never starts on them (CK wiki, "SetPlayerTeammate
-        // - Actor": an ally of the player).
+        // teammate, and never starts on them: an ally of the player (CK wiki
+        // "SetPlayerTeammate", the console function).
         let team = rt.is_player_teammate(id) && !frenzied;
         let ours = |o: GlobalFormId| o == player.0 || (team && rt.is_player_teammate(o));
         if team {

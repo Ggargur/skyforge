@@ -76,7 +76,7 @@
 //!     faction rank (without: the owners the records give);
 //!   - `BOOK`: the books the player has read;
 //!   - `FAVS`: the player's favourites and their hotkeys;
-//!   - `TEAM`: the player's teammates.
+//!   - `TEAM`: the player's teammates;
 //!   - `MARK`: the map markers play or scripts changed, with their `FNAM`
 //!     bits (without: every marker as its record has it), and whether a
 //!     script turned fast travel off (appended; without: it is on);

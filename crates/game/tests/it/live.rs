@@ -11,6 +11,7 @@ use std::time::Duration;
 
 use glam::Vec3;
 use sky_ai::navmesh::{Edge, NavMeshData, NavTri};
+use sky_ai::package::Target;
 use sky_ai::{ActorSpec, AiConfig, GameTime, Location, Package, PackageLocation, ProcedureKind};
 use sky_game::adapt::{CellRef, Draw, actor_key};
 use sky_game::ai::{CellActor, CellAi, Place};
@@ -2277,7 +2278,7 @@ fn records_with_two_floors() -> CellReader {
 /// left far behind outdoors; one told to wait stays.
 #[test]
 fn a_teammate_comes_along_unless_told_to_wait() {
-    let mut g = Game::with(10.0, records_with_two_floors());
+    let mut g = Game::with(10.0, records_with_package(follow_player()));
     g.until(|g| g.running());
     let team = |g: &mut Game, waiting: f32| {
         let rt = g.host.runtime_mut().expect("runtime");
@@ -2311,4 +2312,107 @@ fn a_teammate_comes_along_unless_told_to_wait() {
     assert!(rt.is_sneaking(gid(ACTOR)));
     rt.set_player_teammate(gid(ACTOR), false);
     assert!(!rt.is_sneaking(gid(ACTOR)));
+}
+
+/// A package that follows the player.
+fn follow_player() -> Package {
+    Package {
+        id: gid(0x1003),
+        edid: "FollowPlayer".into(),
+        procedure: ProcedureKind::Follow,
+        schedule: schedule(-1, 0),
+        conditions: Vec::new(),
+        location: None,
+        target: Some(Target::Reference(GlobalFormId(0x14))),
+        gait: Gait::Walk,
+        allow: Default::default(),
+        tree: None,
+    }
+}
+
+/// A package that stays where the actor is.
+fn stay() -> Package {
+    Package {
+        id: gid(0x1004),
+        edid: "Stay".into(),
+        procedure: ProcedureKind::Wait,
+        location: Some(PackageLocation {
+            place: Location::NearSelf,
+            radius: 0.0,
+        }),
+        target: None,
+        ..follow_player()
+    }
+}
+
+/// The innkeeper with `package` alone.
+fn with_package(package: Package) -> CellActor {
+    let mut a = innkeeper();
+    a.spec.packages = vec![package];
+    a.places = vec![None];
+    a
+}
+
+/// [`records_with_two_floors`], the innkeeper running `package` alone.
+fn records_with_package(package: Package) -> CellReader {
+    let inner = records_with_two_floors();
+    Arc::new(move |cell: GlobalFormId| {
+        let mut read = inner(cell)?;
+        if !read.actors.is_empty() {
+            read.actors = vec![with_package(package.clone())];
+        }
+        Some(read)
+    })
+}
+
+/// A teammate whose package does not follow the player (a quest's escort,
+/// a stand-in) is neither brought through a door nor caught up.
+#[test]
+fn a_teammate_that_does_not_follow_stays_where_it_is() {
+    let mut g = Game::with(10.0, records_with_package(stay()));
+    g.until(|g| g.running());
+    let rt = g.host.runtime_mut().expect("runtime");
+    rt.set_player_teammate(gid(ACTOR), true);
+    g.go_to_town();
+    for _ in 0..60 {
+        g.frame();
+    }
+    assert_eq!(g.cell(), Some(gid(fx::INN)), "stays in the inn");
+    // Outdoors too, however far behind.
+    g.move_to(fx::TOWN_INN_DOOR, 0.0);
+    g.until(|g| g.running());
+    let far = IN_TOWN + Vec3::new(sky_game::live::CATCH_UP + 100.0, 0.0, 0.0);
+    g.ai.driver.ai.teleport(gid(ACTOR), far);
+    for _ in 0..5 {
+        g.frame();
+    }
+    let at = g.position().expect("placed");
+    assert!(at.distance(far) < 1.0, "{at}");
+}
+
+/// A teammate nothing was read about (its cell never shown) has its
+/// packages read before it is moved.
+#[test]
+fn an_unread_teammate_is_brought_only_when_it_follows() {
+    for (package, comes) in [(stay(), false), (follow_player(), true)] {
+        let mut g = Game::with(10.0, records_with_two_floors());
+        let actor = package.clone();
+        g.ai = LiveAi::with_actor_reader(
+            LiveConfig::default(),
+            records_with_two_floors(),
+            Arc::new(move |_, _| Some(with_package(actor.clone()))),
+        )
+        .expect("worker");
+        g.ai.attach(&mut g.host);
+        g.go_to_town();
+        g.until(|g| g.host.is_running());
+        let rt = g.host.runtime_mut().expect("runtime");
+        rt.set_player_teammate(gid(ACTOR), true);
+        g.until(|g| g.ai.known() > 0);
+        for _ in 0..60 {
+            g.frame();
+        }
+        let cell = if comes { fx::TOWN_CELL } else { fx::INN };
+        assert_eq!(g.cell(), Some(gid(cell)), "follows: {comes}");
+    }
 }

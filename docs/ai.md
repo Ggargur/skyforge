@@ -421,12 +421,14 @@ follows the player: vanilla's `DialogueFollower` and its
   or when the followed one is running.
 - A teammate sneaks when the player does (CK wiki "SetPlayerTeammate -
   Actor").
-- One that follows and is in another space than the player (a load door,
-  fast travel, a script's move) is put on the navmesh next to the player,
-  and so is one left more than a cell behind outdoors. One told to wait
-  (`WaitingForPlayer`) stays.
+- One whose package chosen now runs `Follow` on the player and that is in
+  another space than the player (a load door, fast travel, a script's
+  move) is put on the navmesh next to the player, and so is one left more
+  than a cell behind outdoors. One told to wait (`WaitingForPlayer`)
+  stays, and so does a teammate that does not follow (quests make some of
+  escorts and stand-ins).
 - It takes on whoever fights the player or another teammate and never
-  starts on them. The player's blows do not turn it in a fight; outside
+  starts on them (an ally of the player: CK wiki "SetPlayerTeammate"). The player's blows do not turn it in a fight; outside
   one it takes three within ten seconds (CK wiki "Friendly Fire").
 - Conditions `GetPlayerTeammate` and `GetPlayerTeammateCount` tell, which
   offers the follower's own topics.

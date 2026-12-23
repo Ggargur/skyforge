@@ -1,12 +1,16 @@
 //! The player's teammates come along. Following is their alias package
 //! (`Follow`); what a package cannot do is done here:
 //!
-//! - A following teammate that is not in the player's space (a load door,
+//! - A following teammate is one whose package chosen now runs `Follow`
+//!   on the player. One that is not in the player's space (a load door,
 //!   fast travel, a script's move of the player) is put next to the player
 //!   once the ground there is known: on the navmesh, clear of the player
-//!   and of the others, with nothing between them.
+//!   and of the others, with nothing between them. One the AI knows nothing
+//!   of has its packages read first.
 //! - One left farther than [`CATCH_UP`] behind outdoors is put there too.
-//! - It sneaks when the player does (CK wiki, "SetPlayerTeammate - Actor").
+//! - Any teammate sneaks when the player does (CK wiki,
+//!   "SetPlayerTeammate - Actor"). Quests also make teammates of actors
+//!   that do not follow (`MQ201`'s stand-in, escorts): they stay.
 //!
 //! One told to wait (`WaitingForPlayer`), dead, disabled, down or in a
 //! scene stays where it is. Without a teammate this does nothing.
@@ -15,8 +19,11 @@
 //! "Skyrim:Followers"), how far behind one must be, and where it is put.
 
 use glam::Vec3;
+use sky_ai::package::{Choice, Target};
+use sky_ai::{GameTime, ProcedureKind};
 use sky_loadorder::GlobalFormId;
 use sky_physics::CollisionWorld;
+use sky_runtime::Runtime;
 use sky_world::World;
 
 use super::{LiveAi, Place, cell_at, put, space_now, still};
@@ -34,7 +41,32 @@ const TURNS: [f32; 8] = [0.25, -0.25, 0.5, -0.5, 0.0, 0.75, -0.75, 1.0];
 /// Height above the feet the way to a spot is checked at.
 const CHEST: f32 = 80.0;
 
+/// Whether `choice`, of a package of `id`, follows the player.
+fn follows_player(rt: &Runtime, id: GlobalFormId, choice: &Choice) -> bool {
+    let target = match choice.target {
+        Some(Target::Reference(r)) => Some(r),
+        Some(Target::LinkedReference(kw)) => rt.linked_reference(id, kw),
+        _ => None,
+    };
+    choice.procedure == ProcedureKind::Follow && target == Some(rt.player())
+}
+
 impl LiveAi {
+    /// Whether the package of `id` follows the player: a running actor's
+    /// current package and branch, else what it would choose now. None
+    /// when nothing was read about it.
+    fn following(&self, rt: &Runtime, id: GlobalFormId, time: &GameTime) -> Option<bool> {
+        if let Some(a) = self.driver.ai.actor(id) {
+            return Some(a.choice().is_some_and(|c| follows_player(rt, id, c)));
+        }
+        let known = self.known.get(&id)?;
+        let chosen = Self::chosen_package(known, id, Some(rt), time);
+        Some(chosen.is_some_and(|(package, _, quest)| {
+            let mut pass = |c: &[_]| rt.package_conditions_pass(quest, id, c);
+            follows_player(rt, id, &package.resolve(&mut pass, 0))
+        }))
+    }
+
     /// See the module docs. `player` is the player's feet.
     pub(super) fn bring_followers(
         &mut self,
@@ -42,6 +74,7 @@ impl LiveAi {
         host: Option<&mut ScriptHost>,
         collision: Option<&CollisionWorld>,
         player: Vec3,
+        time: &GameTime,
         ground_ready: &dyn Fn(Vec3) -> bool,
     ) {
         let (Some(h), Some(here)) = (host, self.here) else {
@@ -77,6 +110,18 @@ impl LiveAi {
             if there && !behind {
                 taken.extend(at);
                 continue;
+            }
+            match self.following(rt, id, time) {
+                Some(true) => {}
+                Some(false) => continue,
+                None => {
+                    if !self.unreadable.contains(&id)
+                        && let Some(base) = rt.base_of(id)
+                    {
+                        self.ask(id, base);
+                    }
+                    continue;
+                }
             }
             if !ground_ready(player) {
                 return;
@@ -146,7 +191,7 @@ impl LiveAi {
             }
             self.driver.ai.teleport(id, spot);
             self.away.remove(&id);
-        } else if self.known.contains_key(&id) {
+        } else {
             let place = Place {
                 space: here,
                 at: spot,
@@ -156,11 +201,6 @@ impl LiveAi {
             self.move_hidden(world, host, id, place, None, yaw);
             // The spot itself, not spread around it.
             self.nudge(world, host, id, place, spot, yaw);
-        } else if let Some(rt) = host.runtime_mut() {
-            put(world, rt, id, here, spot, yaw, cell);
-            if let Some(base) = rt.moved_actor(id) {
-                self.ask_for(world, rt, id, base);
-            }
         }
         self.dirty = true;
     }

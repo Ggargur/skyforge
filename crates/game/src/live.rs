@@ -432,6 +432,8 @@ pub struct LiveAi {
     /// With the base asked for: an id of a game a load left behind may
     /// be given again.
     asked: HashMap<GlobalFormId, GlobalFormId>,
+    /// Those that could not be read: a teammate is not asked for again.
+    unreadable: HashSet<GlobalFormId>,
     /// Those read and not applied yet.
     arrived: Vec<CellActor>,
     /// A cell was applied: actors scripts moved into the space shown are
@@ -816,6 +818,7 @@ impl LiveAi {
             requests,
             results,
             asked: HashMap::new(),
+            unreadable: HashSet::new(),
             arrived: Vec::new(),
             scan: false,
             held: Vec::new(),
@@ -1097,6 +1100,7 @@ impl LiveAi {
         self.driver.reset(memories);
         self.held.clear();
         self.asked.clear();
+        self.unreadable.clear();
         self.arrived.clear();
         self.scan = false;
         self.active.clear();
@@ -1277,6 +1281,7 @@ impl LiveAi {
                 host.as_deref_mut(),
                 collision.as_deref(),
                 player,
+                &time,
                 ground_ready,
             );
             if std::mem::take(&mut self.dirty) {
@@ -1701,6 +1706,9 @@ impl LiveAi {
                 Answer::Actor(id, base, read) => {
                     if self.asked.get(&id) == Some(&base) {
                         self.asked.remove(&id);
+                        if read.is_none() {
+                            self.unreadable.insert(id);
+                        }
                         self.arrived.extend(read.map(|a| *a));
                     }
                     continue;
@@ -1727,8 +1735,15 @@ impl LiveAi {
             || self.driver.combat.summoner(id).is_some()
             || self.restoring.iter().any(|(s, _)| s.creature.0 == id.0)
             || space_now(world, rt, id).is_none_or(|s| Some(s) != self.here)
-            || self.asked.contains_key(&id)
         {
+            return;
+        }
+        self.ask(id, base);
+    }
+
+    /// Has the worker read the actor `id`, once.
+    fn ask(&mut self, id: GlobalFormId, base: GlobalFormId) {
+        if self.asked.contains_key(&id) {
             return;
         }
         self.asked.insert(id, base);
@@ -1796,6 +1811,17 @@ impl LiveAi {
         runtime: Option<&Runtime>,
         time: &GameTime,
     ) -> Option<(GlobalFormId, Option<Place>)> {
+        Self::chosen_package(known, actor, runtime, time).map(|(p, place, _)| (p.id, place))
+    }
+
+    /// [`LiveAi::chosen`] with the package itself and the quest whose alias
+    /// gave it.
+    fn chosen_package<'k>(
+        known: &'k Known,
+        actor: GlobalFormId,
+        runtime: Option<&Runtime>,
+        time: &GameTime,
+    ) -> Option<(&'k sky_ai::Package, Option<Place>, Option<GlobalFormId>)> {
         for a in &known.aliased {
             let passes = sky_ai::select(std::slice::from_ref(&a.package), time, |p| {
                 runtime.is_some_and(|rt| {
@@ -1803,14 +1829,14 @@ impl LiveAi {
                 })
             });
             if passes.is_some() {
-                return Some((a.package.id, a.place));
+                return Some((&a.package, a.place, Some(a.quest)));
             }
         }
         let i = sky_ai::select(&known.spec.packages, time, |p| {
             runtime.is_some_and(|rt| rt.conditions_pass(actor, &p.conditions))
         })?;
-        let id = known.spec.packages.get(i)?.id;
-        Some((id, known.places.get(i).copied().flatten()))
+        let package = known.spec.packages.get(i)?;
+        Some((package, known.places.get(i).copied().flatten(), None))
     }
 
     /// Where the runtime has an actor away, with the package chosen now.
