@@ -13,6 +13,7 @@ use sky_game::boot::GameLog;
 use sky_game::combat::{Blow, BlowKind, Difficulty, Gear, NoShot, Phase, SWING_MAX};
 use sky_game::inventory::{EquipError, equip, unequip};
 use sky_game::player_graph::PlayerAct;
+use sky_game::sight::Eye;
 use sky_hkx::behavior::{BehaviorGraph, CharacterData};
 use sky_hkx::graph::Project;
 use sky_loadorder::GlobalFormId;
@@ -20,6 +21,7 @@ use sky_papyrus::MemorySource;
 use sky_physics::PlayerConfig;
 use sky_runtime::Runtime;
 use sky_runtime::actor_values::HitOutcome;
+use sky_runtime::sight::{SightKind, SightRegistration};
 use sky_world::World;
 use sky_world::actors::{ActorRecords, EquippedAmmo, EquippedWeapon, Form, SHIELD_SLOT, WornArmor};
 use sky_world::testutil::{self as fx, doors_plugin, world_of};
@@ -2044,4 +2046,50 @@ fn an_npcs_left_swing_reaches_as_its_left_weapon_does() {
     }
     assert!(lefts > 0 && rights > 0, "{lefts} left, {rights} right");
     assert_eq!(by_left, 0, "a left swing landed from 120 units");
+}
+
+/// What scripts ask of who sees what: an actor by its view cone, the
+/// player by the camera's picture.
+#[test]
+fn line_of_sight_is_answered_by_the_actors_and_the_camera() {
+    let mut a = arena(Gear::default(), Vec3::new(300.0, 0.0, 0.0));
+    let (npc, player) = (a.npc, a.rt.player());
+    // What the next save would hold once the game has looked.
+    let looked = |a: &mut Arena, viewer, target| {
+        let mut save = a.rt.snapshot();
+        save.sight.registrations = vec![SightRegistration {
+            owner: sky_runtime::form_handle(npc),
+            viewer,
+            target,
+            kind: SightKind::Changes,
+            seen: None,
+        }];
+        a.rt.restore(&save);
+        a.tick();
+        a.rt.snapshot().sight.registrations[0].seen
+    };
+    assert_eq!(looked(&mut a, npc, player), Some(true), "facing");
+    a.player = Vec3::new(600.0, 0.0, 0.0);
+    assert_eq!(looked(&mut a, npc, player), Some(false), "behind its back");
+    a.player = Vec3::ZERO;
+    let mut eye = Eye {
+        position: Vec3::new(0.0, 0.0, 120.0),
+        forward: Vec3::X,
+        fov_y: 1.0,
+    };
+    a.driver.look_from(eye);
+    assert_eq!(looked(&mut a, player, npc), Some(true));
+    eye.forward = -Vec3::X;
+    a.driver.look_from(eye);
+    assert_eq!(looked(&mut a, player, npc), Some(false), "turned away");
+    a.driver.look_from(Eye {
+        forward: Vec3::X,
+        ..eye
+    });
+    a.rt.set_disabled(npc, true);
+    assert_eq!(looked(&mut a, player, npc), Some(false), "disabled");
+    a.rt.set_disabled(npc, false);
+    // Nothing is said of one that is not loaded.
+    a.driver.remove_actor(npc);
+    assert_eq!(looked(&mut a, player, npc), None);
 }

@@ -427,6 +427,7 @@ fn runtime_diff(a: &RuntimeSnapshot, b: &RuntimeSnapshot) -> Vec<String> {
         pc_dialogue,
         cleared,
         flying,
+        sight,
     } = a;
     let sky_papyrus::VmSnapshot {
         arrays,
@@ -483,6 +484,12 @@ fn runtime_diff(a: &RuntimeSnapshot, b: &RuntimeSnapshot) -> Vec<String> {
     list("pc_dialogue", pc_dialogue, &b.pc_dialogue, &mut o);
     list("cleared", cleared, &b.cleared, &mut o);
     list("flying", flying, &b.flying, &mut o);
+    list(
+        "sight",
+        &sight.registrations,
+        &b.sight.registrations,
+        &mut o,
+    );
     list("evaluate", evaluate, &b.evaluate, &mut o);
     one("favorites", favorites, &b.favorites, &mut o);
     list("form_lists", form_lists, &b.form_lists, &mut o);

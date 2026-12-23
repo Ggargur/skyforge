@@ -365,6 +365,8 @@
 //!   the story manager ([`story`]) and returns false;
 //!   `SendStoryEventAndWait` does the same and returns whether a quest
 //!   started.
+//! - `HasLOS` and the line of sight registrations are answered by the
+//!   host (see [`sight`]).
 //! - `RegisterForSleep`, `RegisterForTrackedStatsEvent` and
 //!   `AddInventoryEventFilter` are stored per script instance (the script
 //!   that made the call, like update registrations). The sleep events are
@@ -444,6 +446,7 @@ pub mod scenes;
 pub mod script_effects;
 pub mod scripts;
 pub mod shouts;
+pub mod sight;
 pub mod smithing;
 mod snapshot;
 mod sound;

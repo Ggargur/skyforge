@@ -581,6 +581,8 @@ impl<A: AudioOut> Session<A> {
     /// One frame of the actors' AI: the shown cells' actors move in the
     /// scene, the runtime follows them.
     pub(super) fn update_ai(&mut self, dt: f32, scene: &mut dyn SceneSink) {
+        // What scripts ask of the player's sight is the camera's.
+        let camera = self.view_camera();
         let (Some(ai), Some(sc)) = (self.ai.as_mut(), self.scripts.as_mut()) else {
             return;
         };
@@ -652,6 +654,11 @@ impl<A: AudioOut> Session<A> {
             })
         });
         ai.driver.drive_player(drive);
+        ai.driver.look_from(crate::sight::Eye {
+            position: camera.position,
+            forward: camera.forward(),
+            fov_y: camera.fov_y,
+        });
         let stats = ai.update(LiveFrame {
             world,
             host: Some(&mut sc.host),

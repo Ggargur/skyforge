@@ -322,6 +322,8 @@ pub(crate) struct State {
     /// Behavior graphs, animation event registrations and requests
     /// (`anim_events.rs`).
     pub(crate) anim: crate::anim_events::AnimEvents,
+    /// Line of sight registrations and calls (`sight.rs`).
+    pub(crate) sight: crate::sight::Sights,
     /// Dialogue: what was said, and the definitions read so far.
     pub(crate) dialogue: crate::dialogue::Dialogue,
     pub(crate) scenes: crate::scenes::Scenes,
@@ -491,6 +493,7 @@ impl State {
             sounds: Default::default(),
             questions: Default::default(),
             anim: Default::default(),
+            sight: Default::default(),
             dialogue: Default::default(),
             scenes: Default::default(),
             story: Default::default(),

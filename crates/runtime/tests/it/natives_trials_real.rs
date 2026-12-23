@@ -339,3 +339,34 @@ fn a_failed_vampire_lord_change_leaves_no_shield() {
         !ghost && !invulnerable && g.hurts(player)
     });
 }
+
+/// `MQ106`: the script waits for the player to see Alduin before stage 70.
+#[test]
+#[ignore = "needs the game: set SKYRIM_DATA"]
+fn the_dragon_rising_waits_for_the_player_to_see_alduin() {
+    let Some(dir) = data() else {
+        return;
+    };
+    let without: &[(&str, &str)] = &[("Form", "RegisterForSingleLOSGain")];
+    for (without, reached) in [(&[][..], true), (without, false)] {
+        let mut g = game(&dir, without);
+        // The host is there before the scripts ask.
+        assert!(g.rt.sight_asks(4).is_empty());
+        let quest = g.quest("MQ106");
+        g.start(quest.0);
+        g.call(quest.0, "QF_MQ106_00032926", "Fragment_45");
+        assert!(!stage_done(&g.rt, quest.0, 70), "not seen yet");
+        let asks = g.rt.sight_asks(4);
+        println!("asked {asks:?}");
+        for (viewer, target) in asks {
+            g.rt.sight_result(viewer, target, Some(true));
+        }
+        g.run();
+        assert_eq!(stage_done(&g.rt, quest.0, 70), reached);
+    }
+}
+
+fn stage_done(rt: &Runtime, quest: GlobalFormId, stage: u16) -> bool {
+    rt.quest(quest)
+        .is_some_and(|q| q.stages_done.contains(&stage))
+}
