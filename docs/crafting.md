@@ -280,7 +280,8 @@ Recharge" (entry point 49: Soul Squeezer). Experience is
 
 **Worn apparel** with a constant-effect enchantment puts that enchantment on
 the wearer while worn. Equipping and unequipping keep this in step, and a load
-restores it.
+restores it. Each worn item counts: two with one enchantment give its effects
+at the sum of their magnitudes (UESP "Skyrim:Magic Items").
 
 **Soul trap.** Vanilla Soul Trap is a script effect, `magicSoulTrapFXScript`.
 When the effect ends on a target that died under it, the script calls

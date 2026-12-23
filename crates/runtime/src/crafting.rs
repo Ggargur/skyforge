@@ -661,7 +661,6 @@ impl State {
                 && self
                     .magic_item(e)
                     .is_some_and(|m| m.casting == sky_records::magic::casting::CONSTANT_EFFECT)
-                && !now.contains(&e)
             {
                 now.push(e);
             }
@@ -671,15 +670,25 @@ impl State {
         if before == now {
             return;
         }
-        for e in &before {
-            if !now.contains(e) {
-                self.dispel_spell(actor, *e);
+        // Each item counts: one effect of their summed magnitude (UESP
+        // "Skyrim:Magic Items").
+        let count = |l: &[GlobalFormId], e| l.iter().filter(|&&x| x == e).count();
+        for &e in &before {
+            if count(&before, e) != count(&now, e) {
+                self.dispel_spell(actor, e);
             }
         }
-        for e in &now {
-            if !before.contains(e)
-                && let Some(item) = self.magic_item(*e)
+        for (i, &e) in now.iter().enumerate() {
+            let worn = count(&now, e);
+            if (i == 0 || now[i - 1] != e)
+                && count(&before, e) != worn
+                && let Some(mut item) = self.magic_item(e)
             {
+                if worn > 1 {
+                    for effect in &mut Arc::make_mut(&mut item).effects {
+                        effect.magnitude *= worn as f32;
+                    }
+                }
                 self.apply_magic(crate::magic::Cast {
                     item: &item,
                     target: actor,

@@ -33,6 +33,7 @@ const FIRE_SWORD: u32 = 0x811;
 const CUIRASS: u32 = 0x812;
 const RING: u32 = 0x813;
 const FORTIFY_RING: u32 = 0x814;
+const NECKLACE: u32 = 0x81F;
 const BOUND: u32 = 0x815;
 
 const RECIPE_SWORD: u32 = 0x820;
@@ -390,6 +391,13 @@ fn plugin() -> Vec<u8> {
                 FORTIFY_RING,
                 "GoldRingFortify",
                 1 << 6,
+                &[KW_RING],
+                Some(ENCH_FORTIFY),
+            ),
+            armo(
+                NECKLACE,
+                "NecklaceFortify",
+                1 << 5,
                 &[KW_RING],
                 Some(ENCH_FORTIFY),
             ),
@@ -1171,4 +1179,28 @@ fn a_dropped_weapon_keeps_its_improvement_and_charge_on_the_ground() {
     assert_eq!(later.best_temper(me, g(FIRE_SWORD)), 3);
     assert_eq!(later.weapon_charge(me, g(FIRE_SWORD), 100.0), 10.0);
     assert!(later.snapshot().items.dropped.is_empty());
+}
+
+#[test]
+fn two_items_of_one_enchantment_add_up() {
+    let mut rt = runtime();
+    let me = rt.player();
+    let fortified = |rt: &Runtime| -> f32 {
+        rt.active_effects(me)
+            .iter()
+            .filter(|e| e.effect == g(FORTIFY_HEALTH))
+            .map(|e| e.magnitude)
+            .sum()
+    };
+    rt.add_item(me, g(FORTIFY_RING), 1);
+    rt.set_equipped(me, g(FORTIFY_RING), true);
+    let one = fortified(&rt);
+    rt.add_item(me, g(NECKLACE), 1);
+    rt.set_equipped(me, g(NECKLACE), true);
+    assert!(one > 0.0);
+    assert_eq!(fortified(&rt), 2.0 * one);
+    let snap = rt.snapshot();
+    assert_eq!(snap.crafting.worn[0].1.len(), 2, "each item's");
+    rt.set_equipped(me, g(FORTIFY_RING), false);
+    assert_eq!(fortified(&rt), one);
 }

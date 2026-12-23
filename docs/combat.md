@@ -284,7 +284,10 @@ here; what the engine does with one is not known.
 - **Draw.** The arrow is nocked after 0.4 s and the bow is fully drawn after a
   further `1.66 s / bow speed`. Let go earlier, the shot is weaker and slower.
   Before the arrow is nocked there is no shot. A crossbow has to be loaded
-  for as long and always shoots at full power.
+  for as long and always shoots at full power. A draw that shoots nothing
+  (let go too soon) tells the graph `attackStop`, as a graph left untold stays
+  drawn. So does a spell that ends by itself (a stream out of magicka, a ward
+  broken, an NPC's cast): its release event is sent.
 - **Ammunition.** Bows shoot arrows and crossbows shoot bolts (`AMMO`). The
   player uses one up per shot; NPCs do not (UESP).
 - **Flight.** The arrow flies as its `PROJ` record says: its speed at full
