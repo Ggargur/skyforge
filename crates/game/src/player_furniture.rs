@@ -67,7 +67,8 @@ pub fn choose_marker(f: &Furniture, from: Vec3, free: impl Fn(u8) -> bool) -> Op
     f.markers
         .iter()
         .enumerate()
-        .filter(|(_, m)| m.kind != sky_ai::furniture::MarkerUse::Stand)
+        // The player has no marker keyword: not the executioner's place.
+        .filter(|(_, m)| m.kind != sky_ai::furniture::MarkerUse::Stand && m.keyword.is_none())
         .filter_map(|(i, m)| Some((u8::try_from(i).ok()?, m)))
         .filter(|(i, _)| free(*i))
         .min_by(|a, b| {

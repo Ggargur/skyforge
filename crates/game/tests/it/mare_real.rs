@@ -119,6 +119,7 @@ fn the_idle_tree_picks_the_mares_furniture_animations() {
         let base = edid(world, i.base);
         for m in &f.markers {
             let ask = FurnitureAsk {
+                actor_keywords: Vec::new(),
                 actor: mare_ref(0x19DF0),
                 furniture: f.reference,
                 keywords: f.keywords.clone(),

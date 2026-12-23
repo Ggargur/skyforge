@@ -372,6 +372,8 @@ pub(crate) struct State {
     pub(crate) shown_cells: HashSet<GlobalFormId>,
     /// References made at play that saves leave out ([`crate::created`]).
     pub(crate) temporary: HashSet<GlobalFormId>,
+    /// Explosions scripts placed. Not saved: they are temporary.
+    pub(crate) blasts: crate::created::Blasts,
     /// Objects whose cell unloaded: their update registrations wait.
     pub(crate) paused: HashSet<Handle>,
     /// Loaded references that are enabled, so have a 3D (`OnLoad` was sent).
@@ -410,6 +412,8 @@ pub(crate) struct State {
     pub(crate) controls: crate::player_controls::ControlsState,
     /// The image space modifiers decoded (`image_space.rs`).
     pub(crate) imads: crate::image_space::Loaded,
+    /// Idles played together ([`crate::scene_idles`]).
+    pub(crate) scene_idles: crate::scene_idles::SceneIdles,
     /// Carts tied to horses, by cart (`tether.rs`).
     pub(crate) tethers: std::collections::BTreeMap<GlobalFormId, crate::tether::Tether>,
     /// Actors tied to vehicles, by rider (`vehicle.rs`).
@@ -505,6 +509,7 @@ impl State {
             cell_load_due: HashSet::new(),
             shown_cells: HashSet::new(),
             temporary: HashSet::new(),
+            blasts: Default::default(),
             paused: HashSet::new(),
             three_d: HashSet::new(),
             flipped: Vec::new(),
@@ -522,6 +527,7 @@ impl State {
             books: Default::default(),
             controls: Default::default(),
             imads: Default::default(),
+            scene_idles: Default::default(),
             tethers: Default::default(),
             riders: Default::default(),
             favorites: Default::default(),

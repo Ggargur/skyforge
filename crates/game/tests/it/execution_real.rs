@@ -1,0 +1,210 @@
+//! The first execution in Helgen's square on the real data: from the
+//! line-up, `MQ101Scene4`, the alias packages, the block's script and the
+//! block's clips take the opening on to stage 95 with nothing set by hand
+//! after the line. A save made while the axe is up loads and goes on.
+
+use std::path::Path;
+
+use sky_game::audio::fake::FakeAudio;
+use sky_game::boot::GameLog;
+use sky_game::exterior::open_worldspace;
+use sky_game::session::new_game::OPENING_QUEST;
+use sky_game::session::{Input, Session, SessionConfig};
+use sky_game::sink::{NoRender, RecordingScene, SceneSink};
+use sky_loadorder::GlobalFormId;
+use sky_papyrus::{ObjRef, Value};
+use sky_runtime::form_handle;
+use winit::keyboard::KeyCode;
+
+use crate::common::Headless;
+
+/// `ExecutionerChoppingBlock` in Helgen's square.
+const BLOCK: GlobalFormId = GlobalFormId(0x000A_A7CC);
+/// Aliases of `MQ101`.
+const PRISONER: u32 = 38;
+const CAPTAIN: u32 = 36;
+const LOKIR: u32 = 14;
+const HEADSMAN: u32 = 47;
+/// `MQ101Scene4`, the execution.
+const EXECUTION_SCENE: GlobalFormId = GlobalFormId(0x000C_D68E);
+/// Over half an hour of play: the longest leg takes under 25,000.
+const MAX_FRAMES: u32 = 40_000;
+
+fn done(s: &Session<FakeAudio>, stage: u16) -> bool {
+    s.runtime()
+        .and_then(|rt| rt.quest(OPENING_QUEST))
+        .is_some_and(|q| q.stages_done.contains(&stage))
+}
+
+fn alias(r: &Headless, id: u32) -> GlobalFormId {
+    let rt = r.session.runtime().expect("scripts");
+    rt.alias_ref(OPENING_QUEST, id).expect("alias filled")
+}
+
+/// Frames of a fifteenth of a second until `stage` is done: the scene
+/// talks for minutes before the execution.
+fn run_to(r: &mut Headless, stage: u16) {
+    let mut frames = 0;
+    while !done(&r.session, stage) {
+        let rt = r.session.runtime().expect("scripts");
+        assert!(
+            frames < MAX_FRAMES,
+            "no stage {stage}: the scene is at {:?}",
+            rt.scene_phase(EXECUTION_SCENE)
+        );
+        step(r);
+        frames += 1;
+    }
+}
+
+fn step(r: &mut Headless) {
+    r.session
+        .step(1.0 / 15.0, &Default::default(), &mut r.scene, &mut NoRender);
+    r.session.presented(r.scene.load_stats());
+    std::thread::sleep(std::time::Duration::from_millis(2));
+}
+
+fn plays(r: &Headless, actor: GlobalFormId, clip: &str) -> bool {
+    let playing = r.session.playing(actor);
+    playing
+        .iter()
+        .any(|p| p.to_ascii_lowercase().contains(clip))
+}
+
+/// The opening with the ride skipped: the player off its cart and set
+/// where an unbroken run lines it up, at stage 70.
+fn lined_up(data: &Path) -> Headless {
+    let setup = open_worldspace(data, None, None, "Tamriel", (0, 0)).expect("Tamriel");
+    let dir = tempfile::tempdir().expect("temp dir");
+    let mut config = SessionConfig::<FakeAudio>::default();
+    config.saves.dir = dir.path().to_path_buf();
+    config.saves.autosave = false;
+    config.scripts = Some(GameLog::new(None).expect("log"));
+    config.audio = Some(Box::new(|_| FakeAudio::default()));
+    config.ui.on = false;
+    config.lod = false;
+    let mut r = Headless {
+        session: Session::exterior(setup, config),
+        scene: RecordingScene::default(),
+        dir,
+    };
+    r.session.start_opening_when_ready();
+    r.until("the carts to be boarded", 400, |s, _| {
+        s.runtime().is_some_and(|rt| !rt.riders().is_empty())
+    });
+    let rt = r.session.runtime_mut().expect("scripts");
+    let me = rt.player();
+    let object = |id| ObjRef::new(form_handle(id), "ObjectReference");
+    let block = glam::Vec3::from(rt.position(BLOCK).expect("the block"));
+    // Everybody off the carts, about where an unbroken run lines up.
+    let line = glam::vec3(15216.0, -81424.0, 8203.0);
+    let lokir = rt.alias_ref(OPENING_QUEST, LOKIR);
+    let riders: Vec<_> = rt.riders().iter().map(|&(rider, _)| rider).collect();
+    for (i, &rider) in riders.iter().enumerate() {
+        rt.leave_vehicle(rider);
+        let spread = glam::vec3((i % 4) as f32 * 80.0, (i / 4) as f32 * 80.0, 0.0);
+        let off = line - block
+            + if rider == me {
+                glam::Vec3::ZERO
+            } else {
+                spread
+            };
+        let args = vec![
+            Value::Object(object(BLOCK)),
+            Value::Float(off.x),
+            Value::Float(off.y),
+            Value::Float(off.z),
+            Value::Bool(false),
+        ];
+        rt.vm_mut().call_method(object(rider), "MoveTo", args);
+    }
+    r.until("the player in the square", 120, |s, _| !s.world_paused());
+    for _ in 0..120 {
+        r.step(&Default::default());
+    }
+    // A stage of the ride: the headsman takes the block from 30 on.
+    let rt = r.session.runtime_mut().expect("scripts");
+    assert!(rt.set_stage(OPENING_QUEST, 30));
+    for _ in 0..60 {
+        r.step(&Default::default());
+    }
+    // The cart idles a leg of the ride would have ended. Lokir is left as
+    // he is: he runs from the line and is shot.
+    let rt = r.session.runtime_mut().expect("scripts");
+    for &rider in riders.iter().filter(|&&a| Some(a) != lokir) {
+        let _ = rt.vm_mut().call_static(
+            "Debug",
+            "SendAnimationEvent",
+            vec![
+                Value::Object(object(rider)),
+                Value::from("IdleForceDefaultState"),
+            ],
+        );
+    }
+    let rt = r.session.runtime_mut().expect("scripts");
+    assert!(rt.set_stage(OPENING_QUEST, 70));
+    // The stage's fragment starts the arrival's scene, which would wait for
+    // the carts' stages this start skipped, the headsman held where it put
+    // him for as long.
+    for _ in 0..60 {
+        r.step(&Default::default());
+    }
+    let rt = r.session.runtime_mut().expect("scripts");
+    assert!(rt.stop_scene(GlobalFormId(0x0004_679B)));
+    r
+}
+
+#[test]
+#[ignore = "needs SKYRIM_DATA"]
+fn the_first_prisoner_is_beheaded_and_the_scene_goes_on() {
+    let Ok(data) = std::env::var("SKYRIM_DATA") else {
+        eprintln!("SKYRIM_DATA not set; skipping");
+        return;
+    };
+    let mut r = lined_up(Path::new(&data));
+    run_to(&mut r, 85);
+    let [prisoner, captain, headsman] = [PRISONER, CAPTAIN, HEADSMAN].map(|a| alias(&r, a));
+
+    // The script's one `PlayIdle` on the prisoner reaches the other two.
+    let mut frames = 0;
+    while !(plays(&r, prisoner, "executioneechop")
+        && plays(&r, headsman, "executionerchop")
+        && plays(&r, captain, "executionguardchop"))
+    {
+        assert!(frames < MAX_FRAMES, "no chop");
+        step(&mut r);
+        frames += 1;
+    }
+    // The stages were skipped, so saving is still refused.
+    let rt = r.session.runtime_mut().expect("scripts");
+    rt.edit_controls(|c| c.chargen = 0);
+    r.step(&Input::press(KeyCode::F5));
+    let save = r.save_path();
+    r.until("the save to be written", 30, |_, _| save.exists());
+    assert!(!r.session.runtime().expect("scripts").is_dead(prisoner));
+
+    // The headsman's swing is as long as the prisoner's part in it: he is
+    // still at it when the head has come off and the prisoner is dead.
+    let mut frames = 0;
+    while !r.session.runtime().expect("scripts").is_dead(prisoner) {
+        assert!(frames < MAX_FRAMES, "the prisoner lives");
+        step(&mut r);
+        frames += 1;
+    }
+    assert!(plays(&r, headsman, "executionerchop"), "no swing");
+    run_to(&mut r, 90);
+    // Loaded over the running game, mid-swing: the axe comes down again.
+    r.step(&Input::press(KeyCode::F9));
+    r.until("the save to load", 120, |s, _| {
+        s.runtime().is_some_and(|rt| !rt.is_dead(prisoner))
+    });
+    run_to(&mut r, 90);
+    let rt = r.session.runtime().expect("scripts");
+    assert!(rt.is_dead(prisoner), "the prisoner lives");
+    assert!(!rt.is_dead(captain) && !rt.is_dead(headsman));
+    run_to(&mut r, 95);
+    let rt = r.session.runtime().expect("scripts");
+    for id in [captain, headsman, rt.player()] {
+        assert_eq!(rt.combat_target(id), None, "{id:?} fights");
+    }
+}

@@ -113,3 +113,46 @@ fn running_quests_show_their_names_texts_and_objectives() {
     let (again, _) = journal::quests(&mut rt, &world, Some(&names));
     assert!(again.iter().any(|a| a.id == q.id && a.active));
 }
+
+#[test]
+#[ignore = "needs SKYRIM_DATA"]
+fn the_help_topics_are_the_pc_lists_messages_with_the_keys_bound() {
+    let (world, vfs, names, _) = game();
+    let keys = sky_game::controls::ControlMap::load(&vfs);
+    let help = journal::help(&world, &names, &keys);
+    // `HelpManualPC` has 43 with Update and Dawnguard over it.
+    assert_eq!(help.len(), 43);
+    assert!(help.is_sorted_by(|a, b| a.title <= b.title));
+    let text = |title: &str| {
+        let found = help.iter().find(|h| h.title == title);
+        found.expect(title).text.clone()
+    };
+    let picks = text("Lockpicking");
+    assert!(picks.starts_with("Use Mouse to rotate"), "{picks}");
+    assert!(text("Movement").contains("W/S/A/D"), "{}", text("Movement"));
+    for h in &help {
+        assert!(!h.text.contains(['[', '\r']), "{}: {}", h.title, h.text);
+    }
+}
+
+#[test]
+#[ignore = "needs SKYRIM_DATA"]
+fn the_controls_rows_are_the_remappable_events_with_their_art() {
+    let (_, vfs, _, _) = game();
+    let rows = journal::controls(&sky_game::controls::ControlMap::load(&vfs));
+    let art: Vec<_> = rows
+        .iter()
+        .map(|r| (r.event.as_str(), r.button.as_str()))
+        .collect();
+    assert_eq!(art[0], ("Forward", "W"));
+    for row in [
+        ("Right Attack/Block", "Mouse1"),
+        ("Jump", "Space"),
+        ("Sneak", "L-Ctrl"),
+    ] {
+        assert!(art.contains(&row), "{row:?} {art:?}");
+    }
+    // Each has art of its own.
+    assert!(art.iter().all(|r| !r.1.is_empty()), "{art:?}");
+    assert!(!art.iter().any(|r| r.0 == "Hotkey1"), "{art:?}");
+}

@@ -109,12 +109,30 @@ rests; a model without one stays where it appears. Its record's drop sound
 solver pushed it through. A brewed potion or poison has no record and lies
 there as `RestoreHealth01` (TODO(unverified)).
 
-What was dropped, or made at play with `PlaceAtMe` of an item, and is not
-held is *loose* (`Runtime::loose_item`): the script host shows it in the
-loaded cell it lies in, where it came to rest, when that cell or a save
-loads (`crates/game/src/loose.rs`). A picked-up reference dropped elsewhere
-no longer shows in its record's cell, whichever of the two loads first. Nothing new is saved: the references,
-their places and cells and the dropped stacks already were.
+What was dropped and is not held, and anything but an actor made at play
+(`PlaceAtMe`, a quest alias that creates its object), is *loose*
+(`Runtime::loose_item`): the script host shows it in the loaded cell it lies
+in when that cell or a save loads, and when it appears or a script moves it
+there (`crates/game/src/loose.rs`). A picked-up reference dropped elsewhere
+no longer shows in its record's cell, whichever of the two loads first.
+
+## What scripts place
+
+An item is drawn as its world model. Anything else is drawn as a cell would
+assemble a reference of its base: model, texture swap, collision, the light of
+a `LIGH`, its name under the crosshair; a container opens with its record's
+contents, and the base's scripts run on it. `PlaceAtMe` at the player, and
+`MoveTo` to him, put the thing at his feet, turned as he faces
+(TODO(unverified): the original's rotation).
+
+An explosion (`EXPL`) goes off where it was placed, drawn as a spell's is
+(model and light; no sound, damage or force). One placed disabled waits for
+`Enable`. It is not saved, and only the newest 64 are kept (the port's bound).
+
+Not done: trigger volumes (a primitive belongs to a placed record, not to a
+base), hazards and projectiles (not drawn), sitting on placed furniture,
+`PlayAnimation` on an activator, an activator's sounds, `DeleteWhenAble`
+(`Delete` only disables), `SetScale`, `TranslateTo`.
 
 ## Theft
 
@@ -469,8 +487,6 @@ skipped).
 - Respawning containers refill when their cell resets, not by a clock
   of their own (vendor chests have one); see
   [Progression](progression.md#resets).
-- Dropped references show where they fell, but not again after their cell
-  unloads and loads.
 
 ## Unverified
 

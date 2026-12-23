@@ -105,12 +105,19 @@ player returns) one frame after the graph raised them. A load ends every
 player have a graph, so `PlayAnimation` and `PlayAnimationAndWait` on an
 activator (a lever, a door, a trap) return false.
 
+`ObjectReference.AddDependentAnimatedObjectReference` makes another actor
+play what `PlayIdle` then plays on this one, until
+`RemoveDependentAnimatedObjectReference`. The behaviour is inferred from the
+executioner's block and unverified (`runtime/src/scene_idles.rs`).
+
 Items: `AddItem`, `RemoveItem`, `RemoveAllItems`, `GetItemCount`,
 `DropObject`, `PlaceAtMe`, `EquipItem`, `UnequipItem`, `IsEquipped`,
 `GetEquippedWeapon`, `GetEquippedArmorInSlot` and `GetEquippedShield`, with
 the events `OnItemAdded`, `OnItemRemoved` (through
 `AddInventoryEventFilter`), `OnContainerChanged`, `OnEquipped` and
-`OnUnequipped`. See [Items](items.md#scripts).
+`OnUnequipped`. See [Items](items.md#scripts), and
+[what scripts place](items.md#what-scripts-place) for `PlaceAtMe` of other
+forms.
 
 A native that is not bound logs as unbound and is counted by name. The viewer
 prints the count on exit, which is the to-do list (#47).

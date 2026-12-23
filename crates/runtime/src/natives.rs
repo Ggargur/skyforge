@@ -170,9 +170,16 @@ fn set_enabled(st: &mut State, c: &NativeCall<'_>, enable: bool) -> Result<Value
     };
     if flipped {
         st.note_enable_flip(id);
+        if !enable {
+            st.scene_idles.forget(id);
+        }
     }
     Ok(Value::None)
 }
+
+/// How far above his feet the player's position is, as the host gives it
+/// ([`crate::Runtime::set_player_placement`]).
+pub const PLAYER_EYE_HEIGHT: f32 = 120.0;
 
 fn enable(st: &mut State, c: &NativeCall<'_>) -> Result<Value, String> {
     set_enabled(st, c, true)
@@ -251,10 +258,11 @@ fn set_angle(st: &mut State, c: &NativeCall<'_>) -> Result<Value, String> {
 fn move_to(st: &mut State, c: &NativeCall<'_>) -> Result<Value, String> {
     let id = this_ref(st, c)?;
     let t = form_arg(c, 0).ok_or("MoveTo needs a target reference")?;
-    let (tp, ta) = match st.reference(t) {
-        Some(r) => (r.position, r.angle),
+    let ta = match st.reference(t) {
+        Some(r) => r.angle,
         None => return Err(format!("{t:?} is not a reference")),
     };
+    let tp = st.standing_position(t).unwrap_or_default();
     // Into the target's cell (another interior or worldspace too).
     let cell = st.parent_cell(t);
     let off = [float(c, 1, 0.0), float(c, 2, 0.0), float(c, 3, 0.0)];
@@ -272,6 +280,15 @@ fn move_to(st: &mut State, c: &NativeCall<'_>) -> Result<Value, String> {
 }
 
 impl State {
+    /// Where `id` stands: its position; for the player, whose position is
+    /// his eye, his feet.
+    pub(crate) fn standing_position(&mut self, id: GlobalFormId) -> Option<[f32; 3]> {
+        let player = id == self.player;
+        let [x, y, z] = self.reference(id)?.position;
+        let up = if player { PLAYER_EYE_HEIGHT } else { 0.0 };
+        Some([x, y, z - up])
+    }
+
     /// Puts reference `id` at a place (`cell` None keeps its cell). The
     /// player's move is the host's to carry out: it loads `destination`.
     pub(crate) fn put(
@@ -657,6 +674,8 @@ pub const IMPLEMENTED: &[(&str, &str)] = &[
     ("ObjectReference", "GetParentCell"),
     ("Topic", "Add"),
     ("Scene", "Start"),
+    ("ObjectReference", "AddDependentAnimatedObjectReference"),
+    ("ObjectReference", "RemoveDependentAnimatedObjectReference"),
     ("Scene", "ForceStart"),
     ("Scene", "Stop"),
     ("Scene", "IsPlaying"),
@@ -1010,6 +1029,10 @@ fn function(class: &str, name: &str) -> Option<Native> {
         ("ObjectReference", "SetAngle") => set_angle,
         ("ObjectReference", "MoveTo") => move_to,
         ("ObjectReference", "TetherToHorse") => crate::tether::tether_to_horse,
+        ("ObjectReference", "AddDependentAnimatedObjectReference")
+        | ("ObjectReference", "RemoveDependentAnimatedObjectReference") => {
+            crate::scene_idles::function(class, name)?
+        }
         ("Actor", "SetVehicle") => crate::vehicle::set_vehicle,
         ("ObjectReference", "SetMotionType") => crate::tether::set_motion_type,
         ("ObjectReference", "GetBaseObject") => get_base_object,

@@ -1456,6 +1456,16 @@ impl LiveAi {
             };
             self.spell_fx.update(frame, scene);
         }
+        // What scripts blew up (`PlaceAtMe` of an explosion), drawn after
+        // the update: a load has cleared the old game's by then.
+        for b in host
+            .as_deref_mut()
+            .map_or_else(Vec::new, ScriptHost::take_blasts)
+        {
+            let at = (b.base, Vec3::from(b.position));
+            self.spell_fx
+                .blast(world, &mut self.spell_art, at, self.clock, scene);
+        }
         stats.away = self.away.values().filter(|w| w.out).count();
         stats.held = host.as_deref().map_or(0, ScriptHost::held_count);
         stats.time = t0.elapsed();

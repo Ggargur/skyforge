@@ -12,7 +12,7 @@
 
 use std::collections::HashSet;
 
-use crate::controls::{ControlMap, Device};
+use crate::controls::{ControlMap, Device, WHEEL_DOWN, WHEEL_UP};
 
 /// Messages waiting or showing at most (mods' scripts may ask for any).
 const MAX_MESSAGES: usize = 16;
@@ -108,7 +108,7 @@ impl HelpMessages {
     }
 }
 
-/// `text` with each `[Event]` tag of a gameplay event replaced by the name
+/// `text` with each `[Event]` tag of a bound event replaced by the name
 /// of what is bound to it. No brackets are left around the name: the movie
 /// would read them as a tag of its own.
 pub fn with_key_names(text: &str, map: &ControlMap) -> String {
@@ -126,11 +126,12 @@ pub fn with_key_names(text: &str, map: &ControlMap) -> String {
     out
 }
 
+/// The gameplay event's key, else that of the first context that has the
+/// event bound (the menus' own, as the help topics name them).
 fn bound_name(map: &ControlMap, event: &str) -> Option<String> {
-    let binding = map
-        .context(0)
-        .iter()
-        .find(|b| b.event.eq_ignore_ascii_case(event))?;
+    let binding = map.contexts.iter().flatten().find(|b| {
+        b.event.eq_ignore_ascii_case(event) && !(b.keyboard.is_empty() && b.mouse.is_empty())
+    })?;
     let first = |d| binding.chords(d).iter().find_map(|c| c.first().copied());
     if let Some(code) = first(Device::Keyboard) {
         return key_name(code);
@@ -138,6 +139,9 @@ fn bound_name(map: &ControlMap, event: &str) -> Option<String> {
     first(Device::Mouse).map(|code| match code {
         0 => "Left Mouse".into(),
         1 => "Right Mouse".into(),
+        WHEEL_UP | WHEEL_DOWN => "Mouse Wheel".into(),
+        // What the file binds looking and the cursor to: moving it.
+        0x0a => "Mouse".into(),
         _ => format!("Mouse {}", u32::from(code) + 1),
     })
 }
@@ -231,5 +235,7 @@ mod tests {
             with_key_names("[Jump], [Activate], [Nothing] [open", &map),
             "Space, E, Nothing [open"
         );
+        let map = ControlMap::parse("Turn\t0xff\t0xa\t0xff\nZoom\t0xff\t0x8\t0xff\n");
+        assert_eq!(with_key_names("[Turn], [Zoom]", &map), "Mouse, Mouse Wheel");
     }
 }

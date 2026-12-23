@@ -19,6 +19,16 @@
 //! fields have no `hitTest` in AS2: their box (`_x`, `_width`, …) stands
 //! for them. `hitTest` counts hidden children, so a clip that covers the
 //! point only through one is passed over while anything else is there.
+//!
+//! A clip's own shapes and static text answer for the clip, and may lie
+//! over its children: the journal's stepper compares the answer with its
+//! arrow button (an arrow shape over an unnamed clip), while its slider
+//! compares the answer's parent with the scroll arrow (an unnamed clip
+//! and no shape). AS2 cannot ask what a shape covers, so a shape above
+//! counts as covering only when the answer would be an unnamed child
+//! that answered nothing below it: art no movie can name. It is looked
+//! for [`SHAPE_REACH`] depths up (`getInstanceAtDepth` answers the clip
+//! itself for a depth holding a shape).
 //! It visits at most [`MAX_VISITS`] characters and [`MAX_NESTING`] levels:
 //! mods' movies run it too. TODO(unverified): what Scaleform answers with
 //! nothing under the pointer (undefined here).
@@ -38,6 +48,9 @@ use crate::bridge::{Asm, GET_MEMBER, SET_MEMBER};
 pub const MAX_VISITS: i32 = 4096;
 /// Levels of the display list one call goes down.
 pub const MAX_NESTING: i32 = 32;
+/// Depths above a clip's unnamed child searched for the clip's own shape
+/// (the base game's button glyphs put theirs up to 11 above).
+pub const SHAPE_REACH: i32 = 16;
 
 const TOP: &str = "__skyforge_top";
 const VISIT: &str = "__skyforge_visit";
@@ -214,8 +227,9 @@ fn top_body() -> Vec<u8> {
         });
     });
     a.var("best").op(TYPE_OF).push_str("undefined").op(EQUALS2);
-    a.op(NOT).return_when(|a| {
-        a.var("best");
+    a.op(NOT).when(|a| {
+        under_shape(a);
+        a.var("best").op(RETURN);
     });
     // p.all && !(p.strict && hidden)
     a.member("p", "all").when(|a| {
@@ -228,6 +242,40 @@ fn top_body() -> Vec<u8> {
     });
     a.push_undefined().op(RETURN);
     a.0
+}
+
+/// In `top`: `return o` when `best` is an unnamed clip of `o` (Flash
+/// names those `instanceN`) and one of `o`'s shapes lies above it.
+fn under_shape(a: &mut Asm) {
+    // Only a test of everything sees shapes.
+    a.member("p", "all").when(|a| {
+        a.member("best", "_parent").var("o").op(EQUALS2).when(|a| {
+            // best._name.indexOf("instance") == 0
+            a.push_str("instance")
+                .push_int(1)
+                .member("best", "_name")
+                .push_str("indexOf")
+                .op(CALL_METHOD)
+                .push_int(0)
+                .op(EQUALS2)
+                .when(|a| {
+                    for above in 1..=SHAPE_REACH {
+                        a.var("deepest")
+                            .push_int(above)
+                            .op(ADD2)
+                            .push_int(1)
+                            .var("o")
+                            .push_str("getInstanceAtDepth")
+                            .op(CALL_METHOD)
+                            .var("o")
+                            .op(STRICT_EQUALS)
+                            .return_when(|a| {
+                                a.var("o");
+                            });
+                    }
+                });
+        });
+    });
 }
 
 /// `function visit(o, c, p, level)`: what the child `c` of `o` puts at

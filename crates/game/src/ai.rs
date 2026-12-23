@@ -13,6 +13,7 @@
 //! their unconditional packages until scripts are up.
 
 mod player_drive;
+mod seated;
 
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
@@ -1010,6 +1011,11 @@ impl GameHost<'_, '_> {
 }
 
 impl AiHost for GameHost<'_, '_> {
+    fn has_keyword(&mut self, actor: GlobalFormId, keyword: GlobalFormId) -> bool {
+        self.runtime
+            .is_some_and(|rt| rt.actor_has_keyword(actor, keyword))
+    }
+
     fn conditions_pass(&mut self, actor: GlobalFormId, package: &Package) -> bool {
         if package.conditions.is_empty() {
             return true;
@@ -1200,6 +1206,10 @@ pub struct AiDriver {
     unasked: Vec<GlobalFormId>,
     /// The player while its packages walk it ([`player_drive`]).
     driven: player_drive::Driven,
+    /// The actors on a marker, and what their graphs and seats said
+    /// ([`seated`]).
+    sitting: HashMap<GlobalFormId, seated::Sitting>,
+    seat_events: Vec<seated::SeatEvent>,
 }
 
 /// A rider put on its vehicle this frame.
@@ -1239,6 +1249,8 @@ impl AiDriver {
             nav: NavWorld::new(),
             refs: RefCache::default(),
             driven: player_drive::Driven::default(),
+            sitting: HashMap::new(),
+            seat_events: Vec::new(),
             aliases: AliasPackages::default(),
             cells: HashMap::new(),
             scales: HashMap::new(),
@@ -1448,6 +1460,7 @@ impl AiDriver {
             actor: player,
             furniture,
             keywords: f.keywords.clone(),
+            actor_keywords: Vec::new(),
             anim_type: seat.pose.0.animation_type(),
             entry: seat.pose.1.bit(),
             child: false,
@@ -1770,6 +1783,7 @@ impl AiDriver {
         // A new runtime: it is told of the graphs again.
         self.graphs_told.clear();
         self.anim_events.clear();
+        self.seat_events.clear();
         // Who left the fight by being dropped here is the old game's: the
         // loaded one's combat targets stay.
         self.combat.forget_departed();
@@ -1783,6 +1797,7 @@ impl AiDriver {
         self.scales.remove(&reference);
         self.keys.remove(&reference);
         self.animators.remove(&reference);
+        self.sitting.remove(&reference);
         self.combat.forget(reference);
         // One that leaves in the air falls from it: its corpse gets the
         // speed it flew at ([`AiDriver::take_crashes`]).
@@ -1973,6 +1988,7 @@ impl AiDriver {
         }
         if let Some(rt) = runtime {
             self.tell_furniture(rt);
+            self.settle_seats(rt);
             send_package_events(rt, &events);
             self.combat.resolve(
                 &self.ai,
@@ -2205,6 +2221,7 @@ impl AiDriver {
         let mut shoves = Vec::new();
         let mut paces = Vec::new();
         let mut holds = Vec::new();
+        let mut seats = Vec::new();
         for (i, a) in self.ai.actors().iter().enumerate() {
             let Some(anim) = self.animators.get_mut(&a.reference) else {
                 continue;
@@ -2223,12 +2240,27 @@ impl AiDriver {
                         actor: a.reference,
                         furniture: seat.furniture,
                         keywords: f.keywords.clone(),
+                        actor_keywords: f
+                            .markers
+                            .iter()
+                            .filter_map(|m| m.keyword)
+                            .filter(|&k| {
+                                runtime.is_some_and(|rt| rt.actor_has_keyword(a.reference, k))
+                            })
+                            .collect(),
                         anim_type: pose.0.animation_type(),
                         entry: pose.1.bit(),
                         child: runtime.is_some_and(|rt| is_child(rt, a.reference)),
                     };
                     let behavior = project_behavior(anim.project());
-                    let (enter, exit) = t.furniture_events(&behavior, &ask)?;
+                    // The block's victim has no idle to get up with: the
+                    // graph is told to drop what it does.
+                    // TODO(unverified): what the game plays then.
+                    let keyed = f.markers.iter().any(|m| m.keyword.is_some());
+                    let (enter, exit) = t.furniture_events(&behavior, &ask).or_else(|| {
+                        let enter = t.enter_event(&behavior, &ask).filter(|_| keyed)?;
+                        Some((enter, crate::animation::DROP_POSE.to_owned()))
+                    })?;
                     // A graph without the event cannot play it.
                     let p = anim.project();
                     let instant = t
@@ -2254,6 +2286,13 @@ impl AiDriver {
             // move at; the clips' own pace then moves it
             // ([`Animator::pace`]).
             anim.advance(a.feet(), a.yaw(), a.drive_speed(), a.pose(), dt, due);
+            // An idle marker is not furniture.
+            let on = a
+                .pose()
+                .filter(|p| p.0 != MarkerUse::Stand)
+                .and_then(|_| a.using())
+                .map(|s| s.furniture);
+            seats.push((a.reference, on, due));
             // The clip that holds it on its seat or bed puts the body at
             // some height above the root: the root goes where that puts
             // the body on the marker.
@@ -2307,6 +2346,12 @@ impl AiDriver {
         }
         for (r, h) in held {
             self.ai.hold(r, h);
+        }
+        // With no scripts there is nobody to tell, and the list would grow.
+        if runtime.is_some() {
+            for (r, on, due) in seats {
+                self.watch_seat(r, on, due, dt);
+            }
         }
         for (seat, height) in holds {
             self.ai.furniture.hold_height(seat, height);

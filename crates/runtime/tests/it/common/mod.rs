@@ -750,6 +750,16 @@ pub fn library() -> Vec<Script> {
             .func("", "PlayAnimation", nat("Bool", &[("e", "String")]))
             .func(
                 "",
+                "AddDependentAnimatedObjectReference",
+                nat("Bool", &[("o", "ObjectReference")]),
+            )
+            .func(
+                "",
+                "RemoveDependentAnimatedObjectReference",
+                nat("Bool", &[("o", "ObjectReference")]),
+            )
+            .func(
+                "",
                 "PlayAnimationAndWait",
                 nat("Bool", &[("e", "String"), ("w", "String")]),
             )

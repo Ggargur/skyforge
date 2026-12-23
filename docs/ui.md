@@ -747,8 +747,8 @@ sub-page first).
   cuts it at 20 characters), and the card of the selected one gives the
   game's day and hour; saves hold no picture. X or the bar's button
   deletes. Saving over the autosave's or the quicksave's row makes a new
-  file. [Settings](#settings) is below; installed content,
-  controls and help are greyed out. Quit, then "Main Menu", puts the game
+  file. [Settings](#settings) is below; [controls](#controls) and
+  [help](#help) too; installed content is greyed out. Quit, then "Main Menu", puts the game
   down (once a save being written is done) and opens the [main menu](#main-menu).
 
 Sources: the compiled ActionScript of the game's `quest_journal.swf`, read
@@ -790,9 +790,34 @@ half and voices and footsteps at 0.8 of what a full slider gives.
 TODO(unverified): the sliders' ranges for brightness and look sensitivity
 (here up to twice the ini's default).
 
-A click on a stepper's arrow does nothing (the movie asks
-`Mouse.getTopMostEntity` for the arrow and is given the art inside it); a
-click on its value steps forward, and Left and Right step both ways.
+The movie finds what a click hit by asking `Mouse.getTopMostEntity`. It
+compares a stepper's arrow with the answer itself and a slider's arrow with
+the answer's parent, which one rule serves: what is drawn on top answers, a
+clip's own shape for the clip
+([Mouse](#the-mouse)). A held arrow repeats.
+
+### Help
+
+The topics are the messages (`MESG`) of the form list `HelpManualPC`
+(`0x163` of `Skyrim.esm`; 43 with `Update.esm` and `Dawnguard.esm` over it;
+the gamepad's is `HelpManualXBox`), by title, their text the record's `DESC`
+with its `[Activate]` tags replaced by the names of the keys bound, taken
+from the gameplay context or, for a menu's event, the first context binding
+it. The original draws the keys' button art there; here they are named.
+The movie asks for the list and opens it at once, so it is filled as the
+system page is set up. TODO(unverified): that the lists of installed
+Creations and mods (`HelpManualInstalledContent`, `HelpManualMods`) are not
+part of this page.
+
+### Controls
+
+The rows are the gameplay events of `controlmap.txt` (the one in force, a
+mod's too) that have the keyboard or mouse "can be remapped" flag set, in
+the file's order, each with the movie's art of its first key, or of its
+mouse button. **They are only shown**: pressing a row asks for no new key
+and changes nothing (#297). The movie fills and sorts its list while the
+request is still unanswered, so it is filled ahead, as the help list is.
+TODO(unverified): that the original lists these events, in this order.
 
 ### General stats
 
@@ -1109,7 +1134,8 @@ itself.
   `Mouse.getTopMostEntity`, which every menu movie calls, is a walk down
   the display list by `hitTest`, depth and `_visible` (buttons and text
   fields by their box), bounded in characters and levels
-  (`mouse_extensions`). Without it the tween menu's entries could not be
+  (`mouse_extensions`). A clip's own shape over an unnamed child of it
+  answers for the clip, as the journal's stepper arrows need. Without it the tween menu's entries could not be
   clicked, and the CLIK lists could not tell that the wheel was over them.
 - **The mouse wheel** goes to the menu in front (`UiLayer::wheel`), whose
   lists move one row a notch: a movie moves one row per `onMouseWheel`,
@@ -1143,8 +1169,10 @@ script-guard commit, from a fork ([Modded menus](#modded-menus)).
 
 ## Not done
 
-- In the journal: controls and help, and the settings above that change
-  nothing yet (#284).
+- In the journal: remapping on the controls page (#297), help's button art,
+  Save on Rest and Save on Wait, and the settings above that change nothing
+  yet (#284). The main menu has no settings entry (`startmenu.swf` asks for
+  none); its theme does not follow the volumes yet (#284).
 - The other menus: the local map
   menu and fast travel (#286), the loading screens' models and the character
   menu (#288).

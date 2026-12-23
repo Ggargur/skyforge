@@ -95,6 +95,8 @@ pub struct FurnitureRecord {
     pub flags: u32,
     /// Entry points disabled, by marker index.
     pub disabled: Vec<(usize, u16)>,
+    /// Marker keywords (`FNMK`), by marker index.
+    pub marker_keywords: Vec<(usize, GlobalFormId)>,
 }
 
 impl FurnitureRecord {
@@ -115,6 +117,14 @@ impl FurnitureRecord {
                         .filter_map(|k| order.resolve(info.plugin, k.raw()).ok())
                         .collect(),
                     flags: f.flags,
+                    marker_keywords: f
+                        .markers
+                        .iter()
+                        .filter_map(|m| {
+                            let k = order.resolve(info.plugin, m.keyword?.raw()).ok()?;
+                            Some((usize::try_from(m.index).ok()?, k))
+                        })
+                        .collect(),
                     disabled: f
                         .markers
                         .iter()
@@ -126,6 +136,21 @@ impl FurnitureRecord {
             .flatten()
     }
 
+    /// The keyword of each marker [`FurnitureRecord::markers`] keeps of a
+    /// model with `count` markers, in order.
+    pub fn kept_keywords(&self, count: usize) -> impl Iterator<Item = Option<GlobalFormId>> + '_ {
+        (0..count).filter(|&i| self.uses(i)).map(|i| {
+            self.marker_keywords
+                .iter()
+                .find(|(k, _)| *k == i)
+                .map(|&(_, k)| k)
+        })
+    }
+
+    fn uses(&self, i: usize) -> bool {
+        i >= 24 || self.flags & (1 << i) != 0
+    }
+
     /// The model's markers as this furniture uses them: those `MNAM`
     /// leaves out are dropped, and each keeps the entry points its marker
     /// entry does not disable (all of its model's when it would keep
@@ -134,7 +159,7 @@ impl FurnitureRecord {
         model
             .iter()
             .enumerate()
-            .filter(|(i, _)| *i >= 24 || self.flags & (1 << i) != 0)
+            .filter(|(i, _)| self.uses(*i))
             .map(|(i, m)| {
                 let off = self
                     .disabled
@@ -198,6 +223,11 @@ pub fn cell_furniture(
         if f.markers.is_empty() {
             continue;
         }
+        if let Some(r) = &record {
+            for (marker, k) in f.markers.iter_mut().zip(r.kept_keywords(model.len())) {
+                marker.keyword = k;
+            }
+        }
         f.bedroll = i.model.contains("bedroll");
         f.keywords = record.map(|r| r.keywords).unwrap_or_default();
         out.push(f);
@@ -241,12 +271,14 @@ mod tests {
             keywords: Vec::new(),
             flags: 0x4000_0001,
             disabled: vec![(0, 0x07)],
+            marker_keywords: Vec::new(),
         };
         assert_eq!(chair.markers(&[marker(0.0, 0x0D)]), vec![marker(0.0, 0x08)]);
         let bench = FurnitureRecord {
             keywords: Vec::new(),
             flags: 0x2,
             disabled: Vec::new(),
+            marker_keywords: Vec::new(),
         };
         let model = [marker(-48.0, 3), marker(48.0, 3)];
         assert_eq!(bench.markers(&model), vec![marker(48.0, 3)]);
@@ -255,6 +287,7 @@ mod tests {
             keywords: Vec::new(),
             flags: 1,
             disabled: vec![(0, 0x1F)],
+            marker_keywords: Vec::new(),
         };
         assert_eq!(shut.markers(&[marker(0.0, 2)]), vec![marker(0.0, 2)]);
     }

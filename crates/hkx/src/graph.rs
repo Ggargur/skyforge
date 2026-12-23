@@ -893,7 +893,8 @@ impl Project {
     /// project's animation data ([`crate::animdata`], optional: the
     /// project's section of `meshes/animationdatasinglefile.txt`, else
     /// `meshes/animationdata/<project>.txt` and
-    /// `boundanims/anims_<project>.txt`).
+    /// `boundanims/anims_<project>.txt`; a clip it gives no motion has the
+    /// length of its file).
     /// [`Project::load`], shared: while any holder keeps the project of
     /// `path` (normalised) alive, loading it again hands out the same
     /// one (the AI and the renderer each want every actor's project).
@@ -978,6 +979,7 @@ impl Project {
             let by_name = clips.by_name();
             let mut shared: HashMap<u32, Arc<Motion>> = HashMap::new();
             let mut found = Vec::new();
+            let mut still = Vec::new();
             let mut notes = Vec::new();
             for (gi, g) in p.graphs.iter().enumerate() {
                 for (ni, n) in g.nodes.iter().enumerate() {
@@ -995,10 +997,11 @@ impl Project {
                     if !events.is_empty() {
                         notes.push((gi, ni, events));
                     }
-                    let (Some(anim), Some(m)) = (
-                        p.clip_animation(gi as u16, ni as NodeId),
-                        motion.get(&info.id),
-                    ) else {
+                    let Some(anim) = p.clip_animation(gi as u16, ni as NodeId) else {
+                        continue;
+                    };
+                    let Some(m) = motion.get(&info.id) else {
+                        still.push(anim);
                         continue;
                     };
                     let m = shared.entry(info.id).or_insert_with(|| Arc::new(m.clone()));
@@ -1016,6 +1019,7 @@ impl Project {
                 p.set_length(anim as usize, m.duration);
                 p.motions[anim as usize] = Some(m);
             }
+            p.read_lengths(still, read);
         }
         p.read_additive(read);
         Ok(p)
@@ -1106,6 +1110,28 @@ impl Project {
                 .and_then(|a| a.bindings.first().map(|b| b.blend_hint));
             if hint.is_some_and(|h| h != 0) {
                 self.set_additive(i);
+            }
+        }
+    }
+
+    /// Reads the length of `animations` from their own files: those the
+    /// animation data lists a clip of with no motion block. In the vanilla
+    /// human project they are about 70, the executioner's chop (20 s) one
+    /// of them; its trigger 0.5 s before the end came after 0.5 s without.
+    fn read_lengths(&mut self, mut animations: Vec<u32>, read: &dyn Fn(&str) -> Option<Vec<u8>>) {
+        animations.sort_unstable();
+        animations.dedup();
+        for i in animations {
+            if self.length(i) > 0.0 {
+                continue;
+            }
+            let seconds = self
+                .animation_path(i)
+                .and_then(|p| read(&p))
+                .and_then(|b| AnimationContainer::parse(&b).ok())
+                .and_then(|a| a.animations.first().map(|a| a.duration));
+            if let Some(s) = seconds.filter(|s| s.is_finite()) {
+                self.set_length(i as usize, s);
             }
         }
     }

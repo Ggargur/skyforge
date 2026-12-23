@@ -328,6 +328,9 @@ fn play_idle(st: &mut State, c: &NativeCall<'_>) -> Res {
     let Some(event) = form_arg(c, 0).and_then(|i| idle_event(st, i)) else {
         return Ok(Value::Bool(false));
     };
+    for other in st.scene_idles.play(me, &event) {
+        st.anim.send(other, &event);
+    }
     Ok(Value::Bool(st.anim.send(me, &event)))
 }
 
