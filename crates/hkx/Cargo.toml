@@ -15,6 +15,7 @@ writer = []
 
 [dependencies]
 thiserror = { workspace = true }
+foldhash = { workspace = true }
 
 [dev-dependencies]
 cpu-time = { workspace = true }

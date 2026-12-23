@@ -1222,7 +1222,7 @@ impl State {
         r.position = position;
         // Where it is made, so that a host finds and shows it.
         r.cell = at.and_then(|a| self.parent_cell(a));
-        self.refs.insert(id, Some(r));
+        self.refs.insert(id, Some(Box::new(r)));
         self.types
             .insert(id, if actor { "Actor" } else { "ObjectReference" });
         id
