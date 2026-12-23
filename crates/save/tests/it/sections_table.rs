@@ -701,7 +701,8 @@ fn the_table_lists_the_sections_as_they_were_listed_before_it_existed() {
         table, EXPECTED,
         "tags, order and versions are the file format"
     );
-    let tags: Vec<[u8; 4]> = EXPECTED.iter().map(|e| e.0).collect();
+    let mut tags: Vec<[u8; 4]> = EXPECTED.iter().map(|e| e.0).collect();
+    tags.sort_unstable();
     assert_eq!(sky_save::OPTIONAL_SECTIONS.to_vec(), tags);
 }
 

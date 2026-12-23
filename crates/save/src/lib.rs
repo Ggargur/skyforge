@@ -179,18 +179,18 @@ const PLYR_VERSION: u32 = 1;
 const PVM_VERSION: u32 = 1;
 const RUNT_VERSION: u32 = 1;
 
-/// The optional body sections, in the order they are written and read
-/// (each after `RUNT`). Older builds skip the ones they do not know; a
+/// The tags of the optional body sections, by tag (not the order in the
+/// file). Older builds skip the ones they do not know; a
 /// save without one loads with that state empty. They are the tags of the
 /// table of optional sections (`sections::OPTIONAL`), where each has its
 /// version and the functions that write and read it.
 pub const OPTIONAL_SECTIONS: [[u8; 4]; sections::OPTIONAL.len()] = sections::optional_tags();
 
-/// The optional sections and the version each is written at, in order:
-/// for tests of the table.
+/// The optional sections and the version each is written at, in the order
+/// of the file: for tests of the table.
 #[doc(hidden)]
 pub fn section_versions() -> impl Iterator<Item = ([u8; 4], u32)> {
-    sections::OPTIONAL.iter().map(|s| (s.tag, s.version))
+    sections::in_file_order().map(|s| (s.tag, s.version))
 }
 
 /// Which space the player is in.
@@ -372,7 +372,7 @@ fn write_inner(
             sections::write_runtime(&mut w, &save.runtime);
             section(out, b"RUNT", RUNT_VERSION, &w.buf);
         }
-        for s in &sections::OPTIONAL {
+        for s in sections::in_file_order() {
             for _ in 0..count(&s.tag) {
                 let mut w = Writer::new(strings);
                 (s.write)(&mut w, save);
@@ -494,7 +494,7 @@ pub fn read(bytes: &[u8], order: &LoadOrder) -> Result<(SaveGame, ReadReport)> {
         runtime: runtime.ok_or(Error::Missing("RUNT"))?,
         world: WorldState::default(),
     };
-    for s in &sections::OPTIONAL {
+    for s in sections::in_file_order() {
         if let Some((_, data)) = optional.iter().find(|(t, _)| *t == s.tag) {
             decode(data, &mut report, &mut |r| (s.read)(r, &mut save))?;
         }
