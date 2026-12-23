@@ -329,6 +329,9 @@ pub struct Material {
     pub alpha: AlphaState,
     /// Material opacity multiplier.
     pub opacity: f32,
+    /// An opaque surface blended only to fade it: its texture and vertex
+    /// alpha are no opacity, so the material's opacity alone is written.
+    pub cover: bool,
     pub emissive_color: [f32; 3],
     pub emissive_multiple: f32,
     pub glossiness: f32,
@@ -405,6 +408,7 @@ impl Default for Material {
             z_write: true,
             alpha: AlphaState::default(),
             opacity: 1.0,
+            cover: false,
             emissive_color: [0.0; 3],
             emissive_multiple: 0.0,
             glossiness: 1.0,
@@ -785,6 +789,7 @@ impl Material {
             material_flags::FACE_DETAIL,
         );
         set(self.is_blended(), material_flags::BLENDED);
+        set(self.cover, material_flags::COVER);
         set(self.decal, material_flags::DECAL);
         set(self.palette_color, material_flags::PALETTE_COLOR);
         set(self.palette_alpha, material_flags::PALETTE_ALPHA);
@@ -931,6 +936,8 @@ pub mod material_flags {
     /// threshold.
     pub const HOLES: u32 = 134217728;
     /// A multiplying blend ([`AlphaBlend::multiplies`](super::AlphaBlend::multiplies)).
+    /// [`super::Material::cover`].
+    pub const COVER: u32 = 536870912;
     pub const MODULATE: u32 = 268435456;
 }
 

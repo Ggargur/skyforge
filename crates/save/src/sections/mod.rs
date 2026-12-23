@@ -42,6 +42,7 @@ use crate::error::Result;
 mod actor_values;
 mod ai;
 mod barter;
+mod body_looks;
 mod bodies;
 mod books;
 mod character;
@@ -120,6 +121,8 @@ pub(crate) const OPTIONAL: &[SavedSection] = &[
     section!(b"ASKS", 1, questions),
     // Version 2 added the actors held down and the protected bases.
     section!(b"AVAL", 2, actor_values),
+    // What scripts did to actors' bodies: alpha, stage, ash pile.
+    section!(b"BODY", 1, body_looks),
     section!(b"BOOK", 1, books),
     section!(b"BRTR", 1, barter),
     section!(b"CART", 1, tethers),

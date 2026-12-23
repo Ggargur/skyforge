@@ -711,6 +711,7 @@ pub fn library() -> Vec<Script> {
             )
             .func("", "Enable", nat("None", &[b]))
             .func("", "Disable", nat("None", &[b]))
+            .func("", "Delete", nat("None", &[]))
             .func("", "IsDisabled", nat("Bool", &[]))
             .func("", "Is3DLoaded", nat("Bool", &[]))
             .func(
@@ -896,6 +897,9 @@ pub fn library() -> Vec<Script> {
             )
             .func("", "Resurrect", nat("None", &[]))
             .func("", "IsGhost", nat("Bool", &[]))
+            .func("", "SetAlpha", nat("None", &[f, b]))
+            .func("", "SetCriticalStage", nat("None", &[i]))
+            .func("", "AttachAshPile", nat("None", &[("b", "Form")]))
             .func("", "SetGhost", nat("None", &[b]))
             .func("", "SetAllowFlying", nat("None", &[b]))
             .func("", "IsAllowedToFly", nat("Bool", &[]))
@@ -1030,6 +1034,11 @@ pub fn library() -> Vec<Script> {
         Script::new("Game")
             .func("", "GetPlayer", nat("Actor", &[]).global())
             .func("", "DisablePlayerControls", controls_call())
+            .func(
+                "",
+                "ShakeCamera",
+                nat("None", &[("s", "ObjectReference"), ("a", "Float"), ("d", "Float")]).global(),
+            )
             .func("", "RequestSave", nat("None", &[]).global())
             .func("", "RequestAutoSave", nat("None", &[]).global())
             .func("", "UsingGamepad", nat("Bool", &[]).global())

@@ -497,6 +497,14 @@ fn full_save() -> SaveGame {
     };
     // `TEAM`
     rt.teammates = vec![f(39), f(40)];
+    // `BODY`
+    rt.bodies = vec![sky_runtime::actor_bodies::Body {
+        actor: f(43),
+        alpha: 0.5,
+        target: 0.0,
+        stage: 4,
+        pile: Some(f(44)),
+    }];
     // `SCFX`
     rt.script_effects = vec![sky_runtime::script_effects::ScriptEffect {
         target: f(41),
@@ -584,6 +592,7 @@ const PINS: &[([u8; 4], u64, usize, u64)] = &[
     (*b"AIPR", 3, 100, 0xd0dbf67626ccd5c3),
     (*b"ASKS", 1, 43, 0xd1495ec51d50ca26),
     (*b"AVAL", 2, 44, 0x764c80677b3063da),
+    (*b"BODY", 1, 18, 0x89e3d92cfc06cb8f),
     (*b"BOOK", 1, 9, 0x2042d2b38acca176),
     (*b"BRTR", 1, 20, 0x84566352bd906ca5),
     (*b"CART", 1, 46, 0x9c491746214c9cda),

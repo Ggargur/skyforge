@@ -189,6 +189,13 @@ fn disable(st: &mut State, c: &NativeCall<'_>) -> Result<Value, String> {
     set_enabled(st, c, false)
 }
 
+/// `Delete` disables; a body deleted takes its ash pile with it.
+fn delete(st: &mut State, c: &NativeCall<'_>) -> Result<Value, String> {
+    let id = this_ref(st, c)?;
+    st.forget_body(id);
+    set_enabled(st, c, false)
+}
+
 fn is_disabled(st: &mut State, c: &NativeCall<'_>) -> Result<Value, String> {
     let id = this_ref(st, c)?;
     Ok(Value::Bool(st.is_disabled(id)))
@@ -1028,7 +1035,8 @@ fn function(class: &str, name: &str) -> Option<Native> {
         ("ObjectReference", "Enable" | "EnableNoWait") => enable,
         // TODO(unverified): `Delete` (CK wiki: disables, then removes the
         // reference once nothing holds it) only disables here.
-        ("ObjectReference", "Disable" | "DisableNoWait" | "Delete") => disable,
+        ("ObjectReference", "Disable" | "DisableNoWait") => disable,
+        ("ObjectReference", "Delete") => delete,
         ("ObjectReference", "IsDisabled") => is_disabled,
         ("ObjectReference", "Is3DLoaded") => is_3d_loaded,
         ("ObjectReference", "GetPositionX") => get_position_x,
@@ -1102,6 +1110,7 @@ fn function(class: &str, name: &str) -> Option<Native> {
                 .or_else(|| crate::player_controls::function(class, name))
                 .or_else(|| crate::image_space::function(class, name))
                 .or_else(|| crate::script_effects::function(class, name))
+                .or_else(|| crate::actor_bodies::function(class, name))
                 .or_else(|| crate::natives_opening::function(class, name))
                 .or_else(|| crate::natives_basics::function(class, name));
         }
@@ -1155,6 +1164,7 @@ pub(crate) fn register(vm: &mut Vm, shared: &Shared) {
         .chain(crate::natives_opening::NATIVES)
         .chain(&crate::image_space::NATIVES)
         .chain(&crate::script_effects::NATIVES)
+        .chain(&crate::actor_bodies::NATIVES)
         .chain(&crate::natives_basics::NATIVES);
     for &(class, name) in IMPLEMENTED.iter().chain(others) {
         if let Some(f) = function(class, name) {

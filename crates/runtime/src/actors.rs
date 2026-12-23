@@ -993,7 +993,9 @@ impl State {
         if changed {
             self.note_changed(actor);
             if !dead {
-                // Alive again: a soul to trap again, and its head back.
+                // Alive again: a soul to trap again, its head back and
+                // its body whole.
+                self.forget_body(actor);
                 self.crafting.souls_taken.remove(&actor);
                 if let Some(r) = self.reference(actor) {
                     r.beheaded = false;

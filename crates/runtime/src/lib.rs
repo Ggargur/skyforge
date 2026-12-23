@@ -440,6 +440,7 @@ mod runtime;
 mod runtime_items;
 pub mod scene_idles;
 pub mod scenes;
+pub mod actor_bodies;
 pub mod script_effects;
 pub mod scripts;
 pub mod shouts;

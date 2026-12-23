@@ -38,6 +38,7 @@
 
 use glam::Vec3;
 use sky_render::FlyCamera;
+use sky_runtime::actor_bodies::CameraShake;
 use sky_world::World;
 
 /// Height of the third-person camera's pivot over the feet (units).
@@ -227,6 +228,24 @@ pub fn third_person_camera(
 /// first person.
 pub fn crosshair_origin(camera: Vec3, eye: Vec3, forward: Vec3) -> Vec3 {
     camera + forward * (eye - camera).dot(forward).max(0.0)
+}
+
+/// How far the view swings at strength 1, in radians, and how fast (Hz).
+/// TODO(unverified): no public source gives the motion of
+/// `Game.ShakeCamera`; chosen by eye.
+const SHAKE_ANGLE: f32 = 0.03;
+const SHAKE_YAW_HZ: f32 = 11.0;
+const SHAKE_PITCH_HZ: f32 = 17.0;
+
+/// `camera` as it is drawn while `shake` runs: turned to and fro about
+/// where it looks. What the player aims at does not move.
+pub fn shaken(mut camera: FlyCamera, shake: Option<CameraShake>) -> FlyCamera {
+    if let Some(s) = shake {
+        let swing = |hz: f32| (s.elapsed * hz * std::f32::consts::TAU).sin();
+        camera.yaw += SHAKE_ANGLE * s.strength * swing(SHAKE_YAW_HZ);
+        camera.pitch += SHAKE_ANGLE * s.strength * swing(SHAKE_PITCH_HZ);
+    }
+    camera
 }
 
 #[cfg(test)]

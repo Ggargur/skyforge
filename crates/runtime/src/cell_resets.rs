@@ -227,6 +227,13 @@ impl State {
             self.script_effects.retain(|e| !reset.contains(&e.target));
         }
         for id in resets.contents {
+            // A living actor comes back opaque too.
+            if self.bodies.contains_key(&id) && self.world.reference_resets(id) {
+                let dead = self.reference(id).is_some_and(|r| r.dead);
+                if !dead {
+                    self.forget_body(id);
+                }
+            }
             self.reset_reference(id, releveled.contains(&id));
         }
     }
