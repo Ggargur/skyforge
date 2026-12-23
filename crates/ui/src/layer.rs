@@ -1310,6 +1310,13 @@ impl UiLayer {
         }
     }
 
+    /// A script's message box ([`MessageBox::ask`]). False without a
+    /// message box: nobody will answer it.
+    pub fn ask(&mut self, ticket: u64, text: &str, buttons: &[&str]) -> bool {
+        let shown = self.message_box().map(|m| m.ask(ticket, text, buttons));
+        shown.is_some()
+    }
+
     /// Message box answers since the last take.
     pub fn take_answers(&mut self) -> Vec<MessageAnswer> {
         self.message_box()

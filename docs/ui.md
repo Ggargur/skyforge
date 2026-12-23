@@ -42,9 +42,23 @@ for each.
 
 **Message box**
 
-- `Debug.MessageBox`, with further boxes queued.
+- `Debug.MessageBox` and `Message.Show`, with further boxes queued.
 - Answer with the mouse, or with keys: Enter or Space click the focused
-  button, Escape the last one, Tab and the arrows move focus.
+  button, Escape the last one, Tab and the arrows move focus. Escape does
+  nothing on a `Message.Show` box of several buttons, whose last one may be
+  the "Yes" (TODO(unverified): what it does there in the original).
+- **`Message.Show`** (`sky_runtime`'s `message` module has the sources): a
+  `MESG` flagged as a message box keeps the script waiting while the world's
+  scripts go on; it returns the button's place among all the record's
+  buttons, of which only those whose conditions hold for the player are
+  shown. Another message is a notification and returns -1 at once. The text
+  is `DESC` with `%.0f` marks set to the arguments and the tags of the
+  record's quest replaced.
+- A waiting script always gets an answer: a box whose movie stopped, or
+  with no menus at all (`--no-ui`), is answered with its last button, which
+  is not the refusal in every record (`DLC2AltarSkillName*MSG`). A save
+  keeps who waits on which message, and a load asks again, evaluating the
+  buttons anew; the box left up by the game before the load answers nobody.
 
 ## Map markers
 
@@ -960,7 +974,7 @@ would keep the input, and most of them stop the world):
 
 - the menu is closed, and the game is told as if the player had left it
   (a message box is answered with its last button, the one that declines in
-  the game's own questions; the queued messages still show);
+  the questions the game itself asks; the queued messages still show);
 - the base game's movie is loaded afresh, so the menu opens again. A movie
   that was stopped while not up (the HUD, a movie stopped as it loaded) is
   loaded afresh only once, so that one that always runs away does not cost a

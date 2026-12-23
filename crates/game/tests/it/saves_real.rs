@@ -390,6 +390,7 @@ fn runtime_diff(a: &RuntimeSnapshot, b: &RuntimeSnapshot) -> Vec<String> {
         paused,
         pickpocket,
         player_marker,
+        questions,
         progression,
         protected,
         quests,
@@ -498,6 +499,7 @@ fn runtime_diff(a: &RuntimeSnapshot, b: &RuntimeSnapshot) -> Vec<String> {
     list("paused", paused, &b.paused, &mut o);
     one("pickpocket", pickpocket, &b.pickpocket, &mut o);
     one("player_marker", player_marker, &b.player_marker, &mut o);
+    list("questions", questions, &b.questions, &mut o);
     one("progression", progression, &b.progression, &mut o);
     list("protected", protected, &b.protected, &mut o);
     list("quests", quests, &b.quests, &mut o);

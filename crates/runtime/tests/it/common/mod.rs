@@ -644,6 +644,7 @@ pub fn library() -> Vec<Script> {
         Script::new("Perk").extends("Form"),
         Script::new("Message")
             .extends("Form")
+            .func("", "Show", nat("Int", &[("a", "Float"); 9]))
             .func(
                 "",
                 "ShowAsHelpMessage",

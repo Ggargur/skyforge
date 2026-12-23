@@ -191,8 +191,9 @@ next frame, enable parents and lights included.
 **Clock.** The game clock is the sky's (`--hour`, `--time-scale`) and feeds
 `GameHour`, `GameDaysPassed` and `TimeScale`. The camera is the player.
 
-**Messages.** `Debug.Notification` and `Debug.MessageBox` go to the
-[menus](ui.md), or to the log with `--no-ui`.
+**Messages.** `Debug.Notification`, `Debug.MessageBox` and `Message.Show`
+go to the [menus](ui.md), or to the log with `--no-ui`, where a
+script's question is declined at once.
 
 ## Activation
 
