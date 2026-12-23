@@ -644,3 +644,50 @@ fn order_talk_by(r: &mut Headless, actor: GlobalFormId, topic: GlobalFormId, cli
     tap(r, KeyCode::Enter);
     wait(r, 60);
 }
+
+/// An order to nowhere, an item gone before she gets there and a load
+/// door each end the favour, and none leaves her waiting.
+#[test]
+#[ignore = "needs SKYRIM_DATA"]
+fn an_order_that_cannot_be_done_is_given_up() {
+    let Ok(data) = std::env::var("SKYRIM_DATA") else {
+        eprintln!("SKYRIM_DATA not set; skipping");
+        return;
+    };
+    let data = PathBuf::from(data);
+    let cell =
+        sky_game::setup::load_cell(&data, None, None, "WhiterunDrunkenHuntsman").expect("the inn");
+    let j = hireling(&cell);
+    let mut r = start(cell);
+    wait(&mut r, 60);
+    let rt = r.session.runtime_mut().expect("runtime");
+    rt.set_player_teammate(j, true);
+    let order = |r: &mut Headless, order, frames| {
+        let rt = r.session.runtime_mut().expect("runtime");
+        rt.set_doing_favor(j, true);
+        assert!(rt.favor().is_some(), "entered");
+        rt.order_favor(order);
+        wait(r, frames);
+        let rt = r.session.runtime().expect("runtime");
+        assert!(!rt.is_waiting_for_player(j));
+        rt.favor()
+    };
+    for bad in [[f32::NAN; 3], [1e30; 3], [0.0, 0.0, -1e30]] {
+        assert_eq!(order(&mut r, FavorOrder::Go(bad), 5), None, "{bad:?}");
+    }
+    let kettle = GlobalFormId(381404);
+    let rt = r.session.runtime_mut().expect("runtime");
+    let me = rt.player();
+    rt.pick_up(kettle, me);
+    assert_eq!(order(&mut r, FavorOrder::PickUp(kettle), 5), None);
+    let z = r.session.runtime().and_then(|rt| rt.position(j)).expect("z")[2];
+    let far = FavorOrder::Go([-800.0, -1100.0, z]);
+    assert!(order(&mut r, far, 5).is_some(), "on its way");
+    let inn = r.session.space();
+    r.session.use_nearest_door();
+    r.until("Whiterun", 120, |s, _| s.space() != inn && s.stands());
+    wait(&mut r, 120);
+    let rt = r.session.runtime().expect("runtime");
+    assert_eq!(rt.favor(), None);
+    assert!(!rt.is_waiting_for_player(j));
+}
