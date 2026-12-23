@@ -9,8 +9,9 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use sky_papyrus::{MemoryLog, ScriptSource};
-use sky_runtime::{IMPLEMENTED, Runtime, summarize_log};
+use sky_loadorder::GlobalFormId;
+use sky_papyrus::{MemoryLog, ObjRef, ScriptSource};
+use sky_runtime::{IMPLEMENTED, Runtime, form_handle, summarize_log};
 use sky_vfs::Vfs;
 use sky_world::World;
 
@@ -272,5 +273,62 @@ fn vanilla_music_track_conditions_follow_the_game_hour() {
         assert!(rt.set_global(hour, h));
         assert_eq!(rt.conditions_pass(player, &day), is_day, "day at {h}");
         assert_eq!(rt.conditions_pass(player, &night), !is_day, "night at {h}");
+    }
+}
+
+/// Survival Mode's `Survival_NeedBase.StartNeed` calls `Start` on its own
+/// quest and then registers the game-time update the need advances on: the
+/// reset must leave that script running.
+#[test]
+#[ignore]
+fn a_survival_need_that_starts_its_own_quest_registers_its_update() {
+    // As the file is named in the Data folder.
+    const ESL: &str = "ccqdrsse001-survivalmode.esl";
+    let Some(dir) = std::env::var_os("SKYRIM_DATA").map(PathBuf::from) else {
+        eprintln!("SKYRIM_DATA not set; skipping");
+        return;
+    };
+    if !dir.join(ESL).exists() {
+        eprintln!("{ESL} absent; skipping");
+        return;
+    }
+    let plugins: Vec<&str> = MASTERS.into_iter().chain([ESL]).collect();
+    let world = Arc::new(World::open(&dir, &plugins).expect("world"));
+    let vfs = Vfs::builder()
+        .archives(
+            ["Skyrim - Misc.bsa", "ccqdrsse001-survivalmode.bsa"]
+                .iter()
+                .map(|n| dir.join(n)),
+        )
+        .build()
+        .expect("vfs");
+    let mut rt = Runtime::new(world, VfsScripts(vfs), MemoryLog::default());
+    rt.start_new_game().expect("startup");
+    rt.run_ops(5_000_000);
+
+    let needs = [
+        (0x894, "Survival_NeedHunger"),
+        (0x896, "Survival_NeedCold"),
+        (0x899, "Survival_NeedExhaustion"),
+    ];
+    for (local, script) in needs {
+        let quest = GlobalFormId::new(MASTERS.len() as u32, local);
+        assert!(!rt.quest(quest).expect("quest").running, "{script}");
+        let handle = form_handle(quest);
+        rt.vm_mut()
+            .call_method(ObjRef::new(handle, script), "StartNeed", vec![]);
+        // It waits on the way, in real time.
+        for _ in 0..60 {
+            rt.advance_time(Duration::from_secs(1), false, 0.0);
+            rt.run_ops(1_000_000);
+        }
+        assert!(rt.quest(quest).expect("quest").running, "{script}");
+        assert!(
+            rt.snapshot()
+                .timers
+                .iter()
+                .any(|t| t.game_time && t.handle == handle),
+            "{script} registered no game-time update"
+        );
     }
 }

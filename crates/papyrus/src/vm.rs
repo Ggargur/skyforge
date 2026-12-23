@@ -465,6 +465,37 @@ impl Vm {
             return Ok(ObjRef::new(handle, &name));
         }
         let chain = self.chain(c);
+        let id = self.instances.len();
+        self.instances.push(Instance {
+            handle,
+            class: c,
+            chain,
+            blocks: Vec::new(),
+            state: self.strings.get(""),
+            lock: None,
+        });
+        self.objects.entry(handle).or_default().instances.push(id);
+        self.begin(id);
+        Ok(ObjRef::new(handle, &name))
+    }
+
+    /// Reset the script `script` attached to `handle` in place: initial
+    /// variables and the auto state again, with `OnBeginState` queued as
+    /// [`Vm::attach`] does. The instance stays the same one, so stacks in
+    /// it and events queued for it go on with the reset variables. Returns
+    /// false when it was not attached.
+    pub fn reset(&mut self, handle: Handle, script: &str) -> bool {
+        let Some(i) = self.instance_of(handle, script) else {
+            return false;
+        };
+        self.begin(i);
+        true
+    }
+
+    /// Give instance `id` its initial variables and state.
+    fn begin(&mut self, id: InstId) {
+        let (handle, c) = (self.instances[id].handle, self.instances[id].class);
+        let chain = &self.instances[id].chain;
         let blocks = chain
             .iter()
             .map(|&k| self.classes[k].vars.iter().map(|v| v.2.clone()).collect())
@@ -476,21 +507,13 @@ impl Vm {
             .map(|&k| self.classes[k].auto_state.clone())
             .find(|s| !s.is_empty())
             .unwrap_or_else(|| self.strings.get(""));
-        let id = self.instances.len();
-        self.instances.push(Instance {
-            handle,
-            class: c,
-            chain,
-            blocks,
-            state: state.clone(),
-            lock: None,
-        });
-        self.objects.entry(handle).or_default().instances.push(id);
+        self.instances[id].blocks = blocks;
+        self.instances[id].state = state.clone();
         if !state.is_empty()
             && let Some(f) = self.lookup(c, &state, "OnBeginState")
             && !self.functions[f].code.is_empty()
         {
-            let this = Some(ObjRef::new(handle, &name));
+            let this = Some(ObjRef::new(handle, self.classes[c].name.as_ref()));
             self.spawn(
                 Target {
                     func: f,
@@ -501,7 +524,6 @@ impl Vm {
                 false,
             );
         }
-        Ok(ObjRef::new(handle, &name))
     }
 
     pub(crate) fn instance_of(&self, handle: Handle, script: &str) -> Option<InstId> {
@@ -1175,15 +1197,17 @@ impl Vm {
     }
 
     /// Take the instance lock for `st` (one stack inside a script instance
-    /// at a time); releases the lock it held on another instance.
+    /// at a time). The lock it held on another instance is released first,
+    /// also when it has to wait: a stack never holds one instance while
+    /// waiting for another, so no two can wait for each other.
     fn acquire(&mut self, st: &mut Stack, i: InstId) -> bool {
         if st.held == Some(i) {
             return true;
         }
+        self.release(st);
         match self.instances[i].lock {
             Some(other) if other != st.id => false,
             _ => {
-                self.release(st);
                 self.instances[i].lock = Some(st.id);
                 st.held = Some(i);
                 true

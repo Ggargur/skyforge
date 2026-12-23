@@ -545,7 +545,7 @@ impl Flier {
                 let want = (2.0 * DECELERATION * d)
                     .sqrt()
                     .min(self.speeds.turn * d * 0.9)
-                    .clamp(HOVER_SPEED, cruise);
+                    .clamp(HOVER_SPEED.min(cruise), cruise);
                 self.steer(dt, at, want, self.speeds.turn, ground);
                 if d <= HOVER_REACH.max(self.speed * self.speed / (2.0 * DECELERATION)) + 64.0
                     && self.speed <= cruise
@@ -1256,6 +1256,22 @@ mod tests {
             }
             assert_eq!(f.phase(), Phase::Grounded, "{clockwise} {radius}: {f:?}");
             assert!(f.pos().truncate().distance(place.truncate()) < 400.0);
+        }
+    }
+
+    #[test]
+    fn a_slow_flier_hovers() {
+        let s = FlightSpeeds {
+            cruise: 200.0,
+            fast: 400.0,
+            ..FlightSpeeds::default()
+        };
+        let mut f = Flier::new(Vec3::ZERO, 0.0, s);
+        let order = Order::Hover {
+            at: Vec3::new(3000.0, 0.0, 800.0),
+        };
+        for _ in 0..2000 {
+            f.step(0.05, &order, FLAT, None);
         }
     }
 }

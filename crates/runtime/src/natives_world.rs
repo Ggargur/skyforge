@@ -85,7 +85,7 @@ fn send_story_event(st: &mut State, c: &NativeCall<'_>) -> Res {
 }
 
 /// `SendStoryEventAndWait`: the same, and true when a quest started.
-fn send_story_event_and_wait(st: &mut State, c: &NativeCall<'_>) -> Res {
+pub(crate) fn send_story_event_and_wait(st: &mut State, c: &NativeCall<'_>) -> Res {
     story_event(st, c).map(|started| Value::Bool(!started.is_empty()))
 }
 

@@ -157,7 +157,7 @@ impl Timing {
         };
         let span = (self.stop - self.start) as f64;
         let t = seconds * f as f64 + self.phase as f64;
-        if span <= 0.0 || !t.is_finite() {
+        if span.is_nan() || span <= 0.0 || !t.is_finite() {
             return self.start;
         }
         let local = match self.cycle {
@@ -551,5 +551,17 @@ mod tests {
         // +Y (here, above it).
         assert!(up.y_axis.truncate().dot(Vec3::new(0.0, -1.0, 0.0)) > 0.999);
         assert!(long.z_axis.truncate().dot(Vec3::Z) > 0.999);
+    }
+
+    #[test]
+    fn a_controller_with_no_stop_time_stays_at_its_start() {
+        let t = Timing {
+            cycle: 2,
+            frequency: 1.0,
+            phase: 0.0,
+            start: 0.5,
+            stop: f32::NAN,
+        };
+        assert_eq!(t.local(1.0), 0.5);
     }
 }
