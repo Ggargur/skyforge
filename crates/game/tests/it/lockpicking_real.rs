@@ -221,11 +221,6 @@ fn the_view_plays_and_sounds_in_a_session_and_leaves_nothing() {
     let (me, pick) = (rt.player(), rt.lockpick_form());
     rt.add_item(me, pick, 50);
     assert!(rt.set_locked(door, true));
-    let heard = |r: &common::Headless, name: &str| {
-        let played = &r.session.audio().expect("audio").out.played;
-        let found = |p: &&(_, String)| p.1.to_lowercase().contains(name);
-        played.iter().find(found).map(|p| p.0)
-    };
     r.session.lockpick(door);
     r.until("the view and its sound", 30, |s, scene| {
         let played = &s.audio().expect("audio").out.played;
