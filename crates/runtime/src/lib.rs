@@ -404,6 +404,7 @@ pub mod perk_tree;
 pub mod perks;
 pub mod pickpocket;
 pub mod player_controls;
+pub mod player_marker;
 pub mod progression;
 pub mod quest;
 mod quest_targets;
@@ -446,6 +447,7 @@ pub use handle::{
 };
 pub use natives::IMPLEMENTED;
 pub use natives_opening::SaveRequest;
+pub use player_marker::PlayerMarker;
 pub use quest::{ObjectiveState, QuestStatus};
 pub use quest_targets::{MAX_QUEST_TARGETS, QuestTarget};
 pub use runtime::{
