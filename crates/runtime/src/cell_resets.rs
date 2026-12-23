@@ -51,6 +51,11 @@
 //!   player's level, with a new seed. A container without the flag keeps
 //!   what the player left in it.
 //!
+//! A living actor keeps what scripts did to its body
+//! ([`crate::actor_bodies`]; TODO(unverified)), whatever its flags:
+//! `dunHalldirBossBattle2` hides its boss once, at a quest stage, and his
+//! base data, a leveled draugr's, has the Respawn flag.
+//!
 //! A follower away from home stays the player's teammate, and one told to
 //! wait still waits; a dead one that respawns is a teammate no longer
 //! ([`crate::teammates`]).

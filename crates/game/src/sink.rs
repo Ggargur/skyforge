@@ -182,6 +182,10 @@ pub trait SceneSink {
     ) {
     }
 
+    /// The actors drawn see-through, by key, each with its opacity: the
+    /// whole list. Nothing by default.
+    fn set_actor_alphas(&mut self, _alphas: &[(String, f32)]) {}
+
     /// Ends the model membrane `id`. Nothing by default.
     fn remove_model_membrane(&mut self, _id: u64) {}
 
@@ -617,6 +621,10 @@ impl SceneSink for Scene {
         Scene::set_model_membrane(self, id, model, transform, view_model, material);
     }
 
+    fn set_actor_alphas(&mut self, alphas: &[(String, f32)]) {
+        Scene::set_actor_alphas(self, alphas);
+    }
+
     fn remove_model_membrane(&mut self, id: u64) {
         Scene::remove_model_membrane(self, id);
     }
@@ -761,6 +769,8 @@ pub struct RecordingScene {
     /// Calls of [`SceneSink::remove_references`] (each may scan the whole
     /// scene in the real one).
     pub removal_calls: usize,
+    /// The last [`SceneSink::set_actor_alphas`] call.
+    pub alphas: Vec<(String, f32)>,
     /// Actors holding a weapon, and which
     /// ([`SceneSink::set_actor_weapon_drawn`]).
     pub weapons_drawn: HashMap<String, u8>,
@@ -1046,6 +1056,10 @@ impl SceneSink for RecordingScene {
         self.instances
             .iter()
             .any(|i| i.actor.is_some() && i.model == key)
+    }
+
+    fn set_actor_alphas(&mut self, alphas: &[(String, f32)]) {
+        self.alphas = alphas.to_vec();
     }
 
     fn set_actor_weapon_drawn(&mut self, key: &str, hand: Option<u8>) {

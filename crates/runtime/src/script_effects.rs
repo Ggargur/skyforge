@@ -130,10 +130,13 @@ impl Runtime {
         lock(&self.shared).script_effects.clone()
     }
 
-    /// Their clock: those whose time is up are dropped.
+    /// Their clock: those whose time is up are dropped. Fades run
+    /// on it too ([`crate::actor_bodies`]).
     pub fn advance_script_effects(&mut self, dt: f32) {
         let dt = if dt.is_finite() { dt.max(0.0) } else { 0.0 };
-        lock(&self.shared).script_effects.retain_mut(|e| {
+        let mut st = lock(&self.shared);
+        st.advance_bodies(dt);
+        st.script_effects.retain_mut(|e| {
             e.elapsed = (e.elapsed + dt).min(f32::MAX);
             e.duration.is_none_or(|d| e.elapsed < d)
         });

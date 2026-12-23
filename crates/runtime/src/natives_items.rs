@@ -43,7 +43,7 @@ fn items_of(st: &mut State, form: GlobalFormId) -> Vec<GlobalFormId> {
     }
 }
 
-fn ref_value(st: &mut State, r: Option<GlobalFormId>) -> Value {
+pub(crate) fn ref_value(st: &mut State, r: Option<GlobalFormId>) -> Value {
     r.map_or(Value::None, |r| st.form_value(r))
 }
 

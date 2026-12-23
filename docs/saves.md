@@ -131,6 +131,8 @@ dropped and reported.
   dressed);
 - the effects scripts play, with the seconds they have played (section
   `SCFX`; a save without it plays none);
+- what scripts did to actors' bodies: alpha, critical stage and ash pile
+  (section `BODY`; a save without it has every body whole);
 - the line of sight registrations, each with what it last saw, and the
   waiting `HasLOS` calls (section `SGHT`; a save without it has none);
 - the player's teammates (section `TEAM`; a save without it has none) and

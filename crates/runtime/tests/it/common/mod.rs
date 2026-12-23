@@ -733,6 +733,7 @@ pub fn library() -> Vec<Script> {
             )
             .func("", "Enable", nat("None", &[b]))
             .func("", "Disable", nat("None", &[b]))
+            .func("", "Delete", nat("None", &[]))
             .func("", "IsDisabled", nat("Bool", &[]))
             .func("", "Is3DLoaded", nat("Bool", &[]))
             .func(
@@ -919,6 +920,9 @@ pub fn library() -> Vec<Script> {
             )
             .func("", "Resurrect", nat("None", &[]))
             .func("", "IsGhost", nat("Bool", &[]))
+            .func("", "SetAlpha", nat("None", &[f, b]))
+            .func("", "SetCriticalStage", nat("None", &[i]))
+            .func("", "AttachAshPile", nat("None", &[("b", "Form")]))
             .func("", "SetGhost", nat("None", &[b]))
             .func("", "SetAllowFlying", nat("None", &[b]))
             .func("", "IsAllowedToFly", nat("Bool", &[]))

@@ -404,6 +404,7 @@ pub mod copies;
 pub mod crafting;
 mod created;
 pub use created::{Blast, LooseItem};
+pub mod actor_bodies;
 pub mod crime;
 pub mod dialogue;
 pub mod enchanting;
