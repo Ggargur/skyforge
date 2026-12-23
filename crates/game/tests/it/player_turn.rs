@@ -469,17 +469,17 @@ fn with_a_bow_in_hand_the_attack_key_draws_in_the_same_frame() {
     };
     let arrow = id(0x1BF0);
     let gear = Gear {
-            ranged: Some(bow),
-            ammo: Some(EquippedAmmo {
-                form: arrow,
-                info: AmmoInfo {
-                    damage: 8.0,
-                    ..AmmoInfo::default()
-                },
-                projectile: None,
-            }),
-            ..Gear::default()
-        };
+        ranged: Some(bow),
+        ammo: Some(EquippedAmmo {
+            form: arrow,
+            info: AmmoInfo {
+                damage: 8.0,
+                ..AmmoInfo::default()
+            },
+            projectile: None,
+        }),
+        ..Gear::default()
+    };
     a.driver.combat.set_gear(me, gear.clone());
     a.rt.add_item(me, arrow, 3);
     // A tap: the key goes down and up within the frame. It draws; it

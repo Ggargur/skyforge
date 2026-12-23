@@ -1279,4 +1279,3 @@ fn a_shout_exhales_by_its_words_and_weapon_and_a_load_ends_it() {
         assert!(!any(&playing(&g), "shout_"), "{:?}", playing(&g));
     }
 }
-

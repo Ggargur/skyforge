@@ -1113,7 +1113,11 @@ fn a_push_on_the_player_tells_its_graph_what_it_broke_off() {
     a.tick();
     assert!(a.rt.add_spell(player, id(mx::FLAMES)));
     for hand in [HAND_LEFT, HAND_RIGHT] {
-        assert!(a.driver.combat.player_equip_spell(&mut a.rt, hand, id(mx::FLAMES)));
+        assert!(
+            a.driver
+                .combat
+                .player_equip_spell(&mut a.rt, hand, id(mx::FLAMES))
+        );
         a.driver.combat.player_cast(&a.rt, hand).expect("casts");
     }
     give_unrelenting_force(&mut a);
@@ -1147,13 +1151,20 @@ fn a_load_tells_the_players_graph_what_was_up_and_no_more() {
             .combat
             .player_equip_spell(&mut a.rt, HAND_LEFT, id(mx::FLAMES))
     );
-    a.driver.combat.player_cast(&a.rt, HAND_LEFT).expect("casts");
+    a.driver
+        .combat
+        .player_cast(&a.rt, HAND_LEFT)
+        .expect("casts");
     give_unrelenting_force(&mut a);
     a.driver.combat.player_shout(&a.rt).expect("shout");
     a.driver.forget_fights();
     assert_eq!(
         a.driver.told.take().unwrap(),
-        ["Block(false)", "Cast { right: false, on: false }", "shoutStop"]
+        [
+            "Block(false)",
+            "Cast { right: false, on: false }",
+            "shoutStop"
+        ]
     );
 }
 
