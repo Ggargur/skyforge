@@ -62,6 +62,8 @@ pub struct ItemCatalog {
     /// The crafting revision the made forms were read at.
     made_revision: Option<u64>,
     texts: Option<crate::crafting::CraftTexts>,
+    /// What each item made at play was made from.
+    made_from: HashMap<GlobalFormId, GlobalFormId>,
 }
 
 impl ItemCatalog {
@@ -86,6 +88,12 @@ impl ItemCatalog {
             .clone()
     }
 
+    /// The record of `id`: an item made at play's base, else itself (as
+    /// of the last [`ItemCatalog::sync_made`]).
+    pub(crate) fn record_of(&self, id: GlobalFormId) -> GlobalFormId {
+        self.made_from.get(&id).copied().unwrap_or(id)
+    }
+
     /// The crafting texts (read once).
     pub fn crafting_texts(
         &mut self,
@@ -107,6 +115,7 @@ impl ItemCatalog {
         let texts = self.crafting_texts(world, names).clone();
         let made = sky_runtime::CREATED_PLUGIN;
         self.items.retain(|id, _| id.plugin_index() != made);
+        self.made_from = rt.created_items().iter().map(|i| (i.id, i.base)).collect();
         for (id, name) in crate::crafting::made_names(rt, world, names, &texts) {
             if let Some(info) = rt.item_info(id) {
                 self.items
@@ -238,8 +247,9 @@ pub fn menu_items(
         .filter_map(|(&f, &n)| {
             let mut item = catalog.get(world, names, f)?;
             if let Some(&q) = inv.tempered.get(&f) {
+                let record = catalog.record_of(f);
                 let texts = catalog.crafting_texts(world, names);
-                item = Arc::new(improved(world, texts, f, &item, q));
+                item = Arc::new(improved(world, texts, record, &item, q));
             }
             item.info.playable.then(|| {
                 menu_item(
@@ -298,8 +308,9 @@ pub fn player_info(
     for &f in &inv.equipped {
         if let Some(mut i) = catalog.get(world, names, f) {
             if let Some(&q) = inv.tempered.get(&f) {
+                let record = catalog.record_of(f);
                 let texts = catalog.crafting_texts(world, names);
-                i = Arc::new(improved(world, texts, f, &i, q));
+                i = Arc::new(improved(world, texts, record, &i, q));
             }
             armor += i.info.armor.unwrap_or(0.0);
             if i.info.kind == ItemType::Weapon {

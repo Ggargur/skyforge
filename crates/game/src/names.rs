@@ -380,6 +380,22 @@ impl Names {
         link: Option<&DoorLink>,
         owned: bool,
     ) -> Option<String> {
+        self.activate_text_named(world, base, None, lock, open, link, owned)
+    }
+
+    /// [`Names::activate_text_for`] for something called `named` rather
+    /// than by its record (an item the player named when enchanting it).
+    #[allow(clippy::too_many_arguments)]
+    pub fn activate_text_named(
+        &self,
+        world: &World<'_>,
+        base: GlobalFormId,
+        named: Option<String>,
+        lock: Option<u8>,
+        open: bool,
+        link: Option<&DoorLink>,
+        owned: bool,
+    ) -> Option<String> {
         let sig = Self::signature(world, base)?;
         let gmst = |cell: &std::sync::OnceLock<String>, key: &str, fallback: &str| {
             cell.get_or_init(|| {
@@ -420,7 +436,7 @@ impl Names {
         };
         // A base without a name is not for the player (module docs); an
         // actor's may come from its template.
-        let own = self.full(world, base);
+        let own = named.or_else(|| self.full(world, base));
         if own.is_none() && &sig != b"NPC_" {
             return None;
         }
