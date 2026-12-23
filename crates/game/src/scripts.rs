@@ -285,6 +285,9 @@ struct Entry {
     lit: Option<PointLight>,
     /// Shown here although its record is elsewhere ([`ScriptHost::visit`]).
     visitor: bool,
+    /// To be let fall when it next goes into the scene
+    /// ([`ScriptHost::drop_in`]).
+    falls: bool,
 }
 
 /// The loaded cell that keeps the entry of `id` when the game `rt` is
@@ -355,6 +358,7 @@ impl Entry {
             moved: None,
             lit: None,
             visitor: false,
+            falls: false,
         }
     }
 
@@ -382,6 +386,8 @@ struct Table {
     /// never cancelled by an addition at the same place.
     redrawn: HashSet<u64>,
     lights_dirty: bool,
+    /// Instances in `add` to be let fall once the scene has them.
+    release: Vec<u64>,
     /// Doors that are open (their collision is off).
     open_doors: HashSet<GlobalFormId>,
     /// Door states waiting for the scene to have the instance.
@@ -442,6 +448,9 @@ impl Table {
                     take_back(&mut self.add, &mut self.remove, (id.0, &d.model, old));
                 }
                 if let Some(m) = want {
+                    if std::mem::take(&mut e.falls) {
+                        self.release.push(id.0);
+                    }
                     self.add.push((
                         id.0,
                         Instance {
@@ -657,6 +666,9 @@ impl Table {
         if !add.is_empty() {
             scene.add_references(add);
         }
+        for key in std::mem::take(&mut self.release) {
+            scene.release(key);
+        }
         for call in std::mem::take(&mut self.door_calls) {
             self.tell_door(scene, call);
         }
@@ -863,6 +875,10 @@ impl ScriptHost {
         if self.runtime.is_none() {
             return old;
         }
+        // What lies loose in the loaded game's shown cells.
+        let mut cells: Vec<CellKey> = self.table.cell_ids.keys().copied().collect();
+        cells.sort_unstable();
+        self.settle_loose(&cells);
         let mut ids: Vec<GlobalFormId> = self.table.entries.keys().copied().collect();
         ids.sort_unstable();
         for id in &ids {
@@ -921,6 +937,8 @@ impl ScriptHost {
             redrawn: _,
             lights_dirty: _,
             open_doors: _,
+            // Drained each frame, before a load can come.
+            release: _,
             door_calls: _,
             closing: _,
             doors: _,
@@ -1177,6 +1195,9 @@ impl ScriptHost {
             self.table.entries.insert(id, Entry::new(cell, r));
             ids.push(id);
         }
+        self.table.cells.insert(cell, ids);
+        self.settle_loose(&[cell]);
+        let ids = self.table.cells.get(&cell).cloned().unwrap_or_default();
         if let Some(rt) = self.runtime.as_ref() {
             // At once, not when the reference's job comes: the AI reads
             // the actors of a cell as soon as it is in.
@@ -1191,7 +1212,6 @@ impl ScriptHost {
                     self.table.apply(id, visible, rt.placement(id));
                 }
             }
-            self.table.cells.insert(cell, ids);
             self.jobs.push_back(Job::Load { cell, next: 0 });
         } else {
             // No runtime yet: show by the static flag, reconcile later.
@@ -1203,7 +1223,6 @@ impl ScriptHost {
                     .is_some_and(|e| e.static_visible);
                 self.table.apply(id, visible, None);
             }
-            self.table.cells.insert(cell, ids);
         }
     }
 
@@ -1378,6 +1397,71 @@ impl ScriptHost {
     /// [`ScriptHost::leave`]; the cell it belongs to does not take it
     /// back while it visits. False when `cell` is not loaded.
     pub fn visit(&mut self, cell: CellKey, r: CellRef) -> bool {
+        self.visit_as(cell, r, false)
+    }
+
+    /// Shows the item `id`, dropped just now, in the loaded cell it lies
+    /// in ([`sky_runtime::Runtime::loose_item`]), and lets it fall. False
+    /// when it lies in no loaded cell.
+    pub fn drop_in(&mut self, id: GlobalFormId) -> bool {
+        self.show_loose(id, true)
+    }
+
+    /// [`ScriptHost::visit`]s the loose item `id` where it lies.
+    fn show_loose(&mut self, id: GlobalFormId, falls: bool) -> bool {
+        let Some(rt) = self.runtime.as_ref() else {
+            return false;
+        };
+        let Some(item) = rt.loose_item(id) else {
+            return false;
+        };
+        let Some((&cell, _)) = self.table.cell_ids.iter().find(|c| *c.1 == item.cell) else {
+            return false;
+        };
+        let r = crate::loose::cell_ref(rt, &item);
+        self.visit_as(cell, r, falls)
+    }
+
+    /// Makes the loaded cells `cells` hold what lies loose in them: the
+    /// items dropped or made at play there join as visitors, and the
+    /// cells' own items that lie elsewhere now stay out of theirs.
+    /// Returns those that joined.
+    fn settle_loose(&mut self, cells: &[CellKey]) -> Vec<GlobalFormId> {
+        let Some(rt) = self.runtime.as_ref() else {
+            return Vec::new();
+        };
+        let mut joined = Vec::new();
+        let loose = rt.loose_items();
+        for &cell in cells {
+            let Some(&here) = self.table.cell_ids.get(&cell) else {
+                continue;
+            };
+            // Only actors are held away otherwise (by the AI).
+            for id in self.table.cells.get(&cell).into_iter().flatten() {
+                let e = self.table.entries.get(id);
+                let actor = |e: &Entry| e.draw.as_ref().is_some_and(|d| is_actor_draw(*id, d));
+                if e.is_some_and(|e| !actor(e)) {
+                    self.table.away.remove(id);
+                }
+            }
+            for item in &loose {
+                if let Some(e) = self.table.entries.get(&item.id) {
+                    if e.cell == cell && !e.visitor && item.cell != here {
+                        self.table.away.insert(item.id);
+                    }
+                } else if item.cell == here {
+                    let mut e = Entry::new(cell, crate::loose::cell_ref(rt, item));
+                    e.visitor = true;
+                    self.table.entries.insert(item.id, e);
+                    self.table.cells.entry(cell).or_default().push(item.id);
+                    joined.push(item.id);
+                }
+            }
+        }
+        joined
+    }
+
+    fn visit_as(&mut self, cell: CellKey, r: CellRef, falls: bool) -> bool {
         if !self.table.cells.contains_key(&cell) {
             return false;
         }
@@ -1385,6 +1469,7 @@ impl ScriptHost {
         self.take_out(id);
         let mut e = Entry::new(cell, r);
         e.visitor = true;
+        e.falls = falls;
         self.table.entries.insert(id, e);
         if let Some(v) = self.table.cells.get_mut(&cell) {
             v.push(id);
@@ -1753,9 +1838,14 @@ impl ScriptHost {
         self.script_changes.extend_from_slice(&changed);
         let mut queue: VecDeque<GlobalFormId> = changed.into();
         let mut seen = HashSet::new();
+        let mut made = Vec::new();
         while let Some(id) = queue.pop_front() {
             if !seen.insert(id) {
                 continue;
+            }
+            // An item made at play (`PlaceAtMe`) appears.
+            if !self.table.entries.contains_key(&id) {
+                made.push(id);
             }
             if self
                 .table
@@ -1775,6 +1865,9 @@ impl ScriptHost {
                 self.script_changes.extend(kids.iter().copied());
                 queue.extend(kids.iter().copied());
             }
+        }
+        for id in made {
+            self.show_loose(id, false);
         }
     }
 

@@ -487,6 +487,12 @@ impl SceneSink for PhysicsSink<'_> {
         }
     }
 
+    fn release(&mut self, key: u64) {
+        if let Some(w) = self.world.as_deref_mut() {
+            w.release(key);
+        }
+    }
+
     fn set_moving(&mut self, key: u64, model: &str, transform: Mat4) {
         self.scene.set_moving(key, model, transform);
     }

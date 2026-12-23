@@ -2,13 +2,33 @@
 //! containers, barter and pickpocketing ([`crate::item_menus`]), the
 //! skills and level-up menus ([`crate::progression_menus`]).
 
+use glam::Vec3;
 use sky_loadorder::GlobalFormId;
 use sky_runtime::Runtime;
 use sky_ui::UiLayer;
 
 use super::Session;
 use crate::audio::AudioOut;
-use crate::scripts::CellKey;
+
+/// A dropped item appears this far ahead of the player's feet and this
+/// high above them, clear of a wall by the margin. TODO(unverified): the
+/// original's numbers.
+const DROP_AHEAD: f32 = 60.0;
+const DROP_HEIGHT: f32 = 90.0;
+const DROP_MARGIN: f32 = 30.0;
+
+/// Where what the player drops appears: ahead of `feet` toward `heading`
+/// (radians from north, clockwise), no farther than what never moves
+/// allows.
+fn drop_point(world: &sky_physics::CollisionWorld, feet: Vec3, heading: f32) -> Vec3 {
+    let from = feet + Vec3::Z * DROP_HEIGHT;
+    let ahead = Vec3::new(heading.sin(), heading.cos(), 0.0);
+    let ahead = if ahead.is_finite() { ahead } else { Vec3::Y };
+    let reach = world
+        .camera_ray(from, ahead, DROP_AHEAD + DROP_MARGIN)
+        .map_or(DROP_AHEAD, |wall| (wall - DROP_MARGIN).clamp(0.0, DROP_AHEAD));
+    from + ahead * reach
+}
 
 /// Frames a pickpocket request waits for the AI to run its victim.
 const PICKPOCKET_WAIT_FRAMES: u64 = 1200;
@@ -118,59 +138,12 @@ impl<A: AudioOut> Session<A> {
         }
         let step = items.update(&mut cx, self.ui.as_mut());
         let caught = step.caught;
-        // Dropped references the cell does not list are shown as visitors
-        // where they lie. TODO: they are not shown again when the player
-        // comes back after the cell unloaded.
-        let mut shown = Vec::new();
         for r in step.dropped {
-            let (Some(base), Some(p)) = (cx.rt.base_of(r), cx.rt.placement(r)) else {
-                continue;
-            };
-            // An item enchanted at play lies there as its base.
-            let record = cx.rt.base_item(base);
-            let draw = world
-                .world_model_of(record)
-                .map(|model| crate::adapt::Draw {
-                    model,
-                    transform: sky_world::Transform {
-                        position: p.position,
-                        rotation: p.angle,
-                        scale: 1.0,
-                    },
-                    actor: None,
-                    emittance: None,
-                    alternate: world
-                        .instance_alternates(record)
-                        .as_deref()
-                        .map(crate::adapt::alternate_textures),
-                    water: world.water_type_of(record),
-                });
-            shown.push((r, base, draw, p.position));
+            self.place_dropped(r);
         }
-        let exterior = self.travel.exterior().is_some();
-        for (r, base, draw, at) in shown {
-            let cell = if exterior {
-                CellKey::Grid(crate::stream::grid_of(glam::Vec2::new(at[0], at[1])))
-            } else {
-                CellKey::Interior
-            };
-            let shown = sc.host.visit(
-                cell,
-                crate::adapt::CellRef {
-                    id: r,
-                    draw,
-                    light: None,
-                    enable_parent: None,
-                    initially_disabled: false,
-                    pick: crate::pick::PickRole::Activate,
-                    base: Some(base),
-                    teleport: None,
-                    door: false,
-                    level: None,
-                },
-            );
-            eprintln!("items: dropped {:08x} (shown: {shown})", r.local_id());
-        }
+        let Some(sc) = self.scripts.as_mut() else {
+            return;
+        };
         // Caught pickpocketing where no crime faction answers: the
         // victim fights.
         if let Some((victim, crime)) = caught {
@@ -184,6 +157,41 @@ impl<A: AudioOut> Session<A> {
                 }
             }
         }
+    }
+
+    /// The player drops `count` of `form` as from the inventory menu: the
+    /// reference standing for them, or None when there are none to drop.
+    pub fn drop_item(&mut self, form: GlobalFormId, count: u32) -> Option<GlobalFormId> {
+        let rt = self.scripts.as_mut()?.host.runtime_mut()?;
+        let r = rt.drop_item(rt.player(), form, count)?;
+        self.place_dropped(r);
+        Some(r)
+    }
+
+    /// Puts what was just dropped in front of the player, in sight, shows
+    /// it to fall from there and plays its drop sound.
+    fn place_dropped(&mut self, r: GlobalFormId) {
+        let Some(sc) = self.scripts.as_mut() else {
+            return;
+        };
+        let Some(rt) = sc.host.runtime_mut() else {
+            return;
+        };
+        let Some(eye) = rt.placement(rt.player()) else {
+            return;
+        };
+        // The player is placed at his eye.
+        let under = Vec3::from(eye.position) - Vec3::Z * crate::adapt::EYE_HEIGHT;
+        let at = drop_point(&self.rig.world, under, eye.angle[2]);
+        rt.set_reference_placement(r, at.into(), eye.angle);
+        let sound = rt
+            .base_of(r)
+            .and_then(|base| self.world.put_down_sound(rt.base_item(base)));
+        let shown = sc.host.drop_in(r);
+        if let (Some(a), Some(sound)) = (self.audio.as_mut(), sound) {
+            a.play_at(sound, at);
+        }
+        eprintln!("items: dropped {:08x} at {at:.0} (shown: {shown})", r.local_id());
     }
 
     /// The skills and level-up menus: K opens them.

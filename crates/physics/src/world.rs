@@ -289,6 +289,9 @@ pub const JOINT_RESTLESS_STEPS: u32 = 60 * 60;
 pub const MIN_INSERTS: usize = 4;
 /// Keys of instances added without one have this bit set.
 pub const ANONYMOUS: u64 = 1 << 63;
+/// How far above the ground a body pushed through it is put back, game
+/// units. A bound of this port.
+const RECOVER_LIFT: f32 = 2.0;
 /// Recent step times kept for [`WorldStats`].
 const STEP_SAMPLES: usize = 600;
 /// Models whose shapes are kept with no instance using them.
@@ -367,6 +370,8 @@ struct AfterStepScratch {
     /// (handle, calmed, authored damping)
     damp: Vec<(RigidBodyHandle, bool, (f32, f32))>,
     fallen: Vec<(u64, RigidBodyHandle, Pose)>,
+    /// (handle, centre of mass before and after the step) of guarded ones
+    crossed: Vec<(RigidBodyHandle, Vector, Vector)>,
 }
 
 impl AfterStepScratch {
@@ -376,6 +381,7 @@ impl AfterStepScratch {
         self.settled.clear();
         self.damp.clear();
         self.fallen.clear();
+        self.crossed.clear();
     }
 }
 
@@ -406,6 +412,9 @@ struct DynBody {
     /// Steps in a row the body has stayed near `anchor` (a body that
     /// jitters in place is fast every other step but goes nowhere).
     still_steps: u32,
+    /// Let fall by [`CollisionWorld::release`]: kept from sinking through
+    /// what never moves.
+    guarded: bool,
     /// Part of a jointed instance (settled by [`JOINT_SETTLE_ANGULAR`]).
     jointed: bool,
     /// Steps in a row a jointed body has been slower than
@@ -1362,6 +1371,7 @@ impl CollisionWorld {
                 anchor: pose,
                 still_steps: 0,
                 jointed,
+                guarded: false,
                 joint_slow_steps: 0,
                 calm_steps: 0,
                 damping: (b.params.linear_damping, b.params.angular_damping),
@@ -1619,7 +1629,7 @@ impl CollisionWorld {
                         e.release = false;
                         e.key
                     }) {
-                        self.activate(key);
+                        self.fall(key);
                     }
                     n += 1;
                 }
@@ -1943,6 +1953,7 @@ impl CollisionWorld {
             settled,
             damp,
             fallen,
+            crossed,
         } = &mut scratch;
         let mut over = false;
         let focus = havok_point(self.focus);
@@ -1971,6 +1982,14 @@ impl CollisionWorld {
             if !at.is_finite() || at.z < d.placed.translation.z - to_havok(FALL_LIMIT) {
                 fallen.push((id, h, *b.position()));
                 continue;
+            }
+            if d.guarded {
+                let com = b.center_of_mass();
+                let was = d.curr.transform_point(b.mass_properties().local_mprops.local_com);
+                // Downward only.
+                if com.z < was.z {
+                    crossed.push((h, was, com));
+                }
             }
             d.prev = d.curr;
             d.curr = *b.position();
@@ -2036,6 +2055,35 @@ impl CollisionWorld {
                 let least = if calm { JOINT_CALM_DAMPING } else { 0.0 };
                 b.set_linear_damping(linear.max(least));
                 b.set_angular_damping(angular.max(least));
+            }
+        }
+        // What the solver pushed through the ground (a thin item with
+        // others landing on it) goes back on top of it.
+        for &(h, was, com) in crossed.iter() {
+            let (from, to) = (game_point(was), game_point(com));
+            let Some((_, hit)) = self.cast_fixed(from, to - from, from.distance(to)) else {
+                continue;
+            };
+            // A floor, not the side of something it brushed past.
+            if hit.normal.z < 0.7 {
+                continue;
+            }
+            let on = havok_point(from + (to - from).normalize_or_zero() * to_game(hit.time_of_impact))
+                + hit.normal * to_havok(RECOVER_LIFT);
+            if let Some(b) = self.physics.bodies.get_mut(h) {
+                let p = *b.position();
+                b.set_position(
+                    Pose::from_parts(p.translation + (on - com), p.rotation),
+                    true,
+                );
+                b.set_linvel(Vector::ZERO, true);
+                if let Some(d) = u64::try_from(b.user_data)
+                    .ok()
+                    .and_then(|id| self.bodies.get_mut(&id))
+                {
+                    d.prev = *b.position();
+                    d.curr = *b.position();
+                }
             }
         }
         for &h in settled.iter() {
@@ -2206,7 +2254,18 @@ impl CollisionWorld {
         if e.state == EntryState::Waiting {
             e.release = true;
         } else {
-            self.activate(key);
+            self.fall(key);
+        }
+    }
+
+    /// [`CollisionWorld::activate`] with the guard of a released instance.
+    fn fall(&mut self, key: u64) {
+        self.activate(key);
+        for part in 0..REST_PART {
+            let Some(d) = self.bodies.get_mut(&draw_id(key, part)) else {
+                break;
+            };
+            d.guarded = true;
         }
     }
 
