@@ -4,12 +4,32 @@
 //! shouter's mouth along its aim like any other (the combat magic module), paid
 //! by nothing.
 //!
+//! # Powers
+//!
+//! The voice slot also holds powers. The human graphs have no state, event
+//! or clip of their own for one (`0_master.hkx` and what it refers to, third
+//! and first person, searched by name): the voice slot's only animations are
+//! the shout's inhale and exhales, and the exhale clips raise
+//! `Voice_SpellFire_Event`. So the player's power is cast as a one-word
+//! shout: `shoutStart`, the short exhale at once, and the power's effect,
+//! sound and art on that mark; only then is a greater power used up. Broken
+//! off before it (paralysis, death, ragdoll, a push, a killmove, a menu, a
+//! door, a load) nothing happens. Without a graph, or with one that does not
+//! take `shoutStart`, the effect goes at once. The voice is busy until the
+//! clip raises `shoutStop`. Nothing in the data tells a power on self from an
+//! aimed one.
+//!
+//! TODO(unverified): that the game animates a power at all, and that it does
+//! so with these events. A mod's description (an excerpt from a web search)
+//! says vanilla powers have no animation.
+//!
+//! NPCs cast no power here: their spell book takes spells and shouts only.
+//!
 //! The player holds the shout key: the longer it holds, the more words
 //! ([`ShoutSettings::words_held`]); the shout goes when the key is let go,
 //! or at once when the hold reaches the last word it can use. While its
-//! voice recovers the key does nothing. A power in the voice slot goes at
-//! once on the key, without words or recovery (TODO: a greater power's
-//! once a day).
+//! voice recovers the key does nothing. A power in the voice slot is cast
+//! on the key, without words or recovery (see below).
 //!
 //! An NPC with a shout (one in its spell list) and its voice recovered
 //! shouts all its words at its foe when it is within reach of the shout's
@@ -44,6 +64,30 @@ use super::*;
 pub const NPC_SHOUT_CHANCE: f32 = 0.5;
 /// `fAIShoutMinAimSeconds`, vanilla.
 pub const NPC_SHOUT_AIM: f32 = 2.0;
+
+/// The mark the exhale clips raise: a power's effect goes on it.
+const VOICE_MARK: &str = "Voice_SpellFire_Event";
+/// Seconds a power's cast waits for its graph at most: past the clips, it
+/// goes (or the voice is free again) without their events.
+const POWER_CAST_LIMIT: f32 = 4.0;
+
+/// The player's power being cast.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(super) struct PowerCast {
+    power: GlobalFormId,
+    /// The player, told when the cast is broken off.
+    caster: GlobalFormId,
+    age: f32,
+    /// The graph updated with `shoutStart` sent.
+    heard: bool,
+    /// It did not take it.
+    refused: bool,
+    mark: bool,
+    /// `shoutStop` was raised: the clip is over.
+    stopped: bool,
+    /// The effect went; the clip still plays.
+    gone: bool,
+}
 
 /// The events that take the human graphs' inhale to an exhale, for one,
 /// two and three words: the weapons away, then out (see the module docs).
@@ -163,6 +207,9 @@ impl Combat {
         if rt.is_dead(player) || rt.magic_flags(player).paralyzed {
             return Err(NoShout::NoShout);
         }
+        if self.spells.power.is_some() {
+            return Err(NoShout::Recovering);
+        }
         let shout = rt.equipped_shout(player).ok_or(NoShout::NoShout)?;
         if rt.voice_power(player) == Some(shout) {
             if !rt.power_ready(shout) {
@@ -209,32 +256,26 @@ impl Combat {
         let settings = rt.shout_settings();
         let player = rt.player();
         if s.words == 0 {
-            let power = Shouted {
-                shout: s.shout,
-                words: 0,
-                spell: s.shout,
-                recovery: 0.0,
-            };
-            rt.use_power(s.shout);
-            if let Some(item) = rt.magic_item(s.shout) {
-                magic::spell_sound(rt, &item, sky_records::magic::sound_type::RELEASE, player);
-                self.deliver(
-                    ai,
-                    scales,
-                    rt,
-                    (player, feet),
-                    collision,
-                    magic::Delivery {
-                        caster: player,
-                        item: &item,
-                        from,
-                        dir,
-                        aim: None,
-                        seconds: None,
-                    },
-                );
-            }
-            return Ok(ShoutReport { shout: power });
+            self.spells.power = Some(PowerCast {
+                power: s.shout,
+                caster: player,
+                age: 0.0,
+                heard: false,
+                refused: false,
+                mark: false,
+                stopped: false,
+                gone: false,
+            });
+            self.spells.owe(player, "shoutStart");
+            self.spells.owe(player, exhale_event(1));
+            return Ok(ShoutReport {
+                shout: Shouted {
+                    shout: s.shout,
+                    words: 0,
+                    spell: s.shout,
+                    recovery: 0.0,
+                },
+            });
         }
         let words = settings.words_held(s.held, s.words);
         let shouted = rt
@@ -253,6 +294,97 @@ impl Combat {
             None,
         );
         Ok(ShoutReport { shout: shouted })
+    }
+
+    /// Whether a power of the player's is being cast and has not gone.
+    pub(crate) fn player_casting_power(&self) -> bool {
+        self.spells.power.is_some_and(|p| !p.gone)
+    }
+
+    /// The player's graph updated: what its power's cast waits for.
+    pub(crate) fn player_power_heard(&mut self, graph: &PlayerGraph) {
+        let Some(p) = &mut self.spells.power else {
+            return;
+        };
+        if !std::mem::replace(&mut p.heard, true) {
+            p.refused = !graph.took("shoutStart");
+            return;
+        }
+        let raised = |name: &str| graph.raised_events().any(|e| e.eq_ignore_ascii_case(name));
+        p.mark |= raised(VOICE_MARK);
+        p.stopped |= raised("shoutStop") || graph.took("shoutStop");
+    }
+
+    /// What broke the player's power off: it does nothing, and is not
+    /// used up unless it went already.
+    pub fn break_player_power(&mut self) {
+        if let Some(p) = self.spells.power.take()
+            && !p.gone
+        {
+            self.spells.owe(p.caster, "shoutStop");
+        }
+    }
+
+    /// The player's power this frame: it goes on its clip's mark, or at
+    /// once without a graph (`graphed`) to wait for.
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn player_power_step(
+        &mut self,
+        ai: &Ai,
+        scales: &HashMap<GlobalFormId, f32>,
+        rt: &mut Runtime,
+        feet: Vec3,
+        collision: Option<&CollisionWorld>,
+        graphed: bool,
+        dt: f32,
+    ) {
+        let player = rt.player();
+        let Some(p) = &mut self.spells.power else {
+            return;
+        };
+        if rt.is_dead(player) || rt.magic_flags(player).paralyzed || rt.is_ragdolled(player) {
+            self.break_player_power();
+            return;
+        }
+        p.age += dt.max(0.0);
+        let late = !graphed || p.age >= POWER_CAST_LIMIT;
+        if p.gone {
+            if p.stopped || late {
+                self.spells.power = None;
+            }
+            return;
+        }
+        if !(late || p.mark || p.refused || p.stopped) {
+            return;
+        }
+        p.gone = true;
+        let power = p.power;
+        // No clip left to wait for.
+        if !graphed || p.refused || p.stopped {
+            self.spells.power = None;
+        }
+        rt.use_power(power);
+        let Some(item) = rt.magic_item(power) else {
+            return;
+        };
+        magic::spell_sound(rt, &item, sky_records::magic::sound_type::RELEASE, player);
+        let from = self.player_eye(feet);
+        let dir = self.player_aim();
+        self.deliver(
+            ai,
+            scales,
+            rt,
+            (player, feet),
+            collision,
+            magic::Delivery {
+                caster: player,
+                item: &item,
+                from,
+                dir,
+                aim: None,
+                seconds: None,
+            },
+        );
     }
 
     /// The player's shout key this frame: held long enough for the last

@@ -3251,6 +3251,8 @@ impl Combat {
         let t0 = Instant::now();
         let player_id = rt.player();
         self.advance_player_swing(ai, scales, rt, player, player_graph, dt);
+        let graphed = player_graph.is_some();
+        self.player_power_step(ai, scales, rt, player, collision, graphed, dt);
         let ids: Vec<GlobalFormId> = self.fighters.keys().copied().collect();
         for id in ids {
             let anim = animators.get(&id);
