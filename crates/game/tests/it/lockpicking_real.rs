@@ -17,7 +17,7 @@ fn node(nif: &Nif, name: &str) -> Transform {
 
 fn mat(t: Transform) -> (Mat3, Vec3) {
     let m = Mat3::from_cols_array_2d(&t.rotation).transpose();
-    (m, Vec3::from(<[f32; 3]>::from(t.translation)))
+    (m, Vec3::from(t.translation))
 }
 
 /// Where the sequence `Intro` leaves node `name`: its last keys, else its
@@ -45,17 +45,17 @@ fn intro_end(nif: &Nif, name: &str) -> (Option<Vec3>, Option<Quat>) {
     else {
         panic!("not a transform");
     };
-    let t = Vec3::from(<[f32; 3]>::from(*translation));
+    let t = Vec3::from(*translation);
     let mut t = (t.x > -1e30).then_some(t);
     // Stored w, x, y, z.
     let quat = |q: [f32; 4]| (q[0] > -1e30).then(|| Quat::from_xyzw(q[1], q[2], q[3], q[0]));
-    let mut r = quat((*rotation).into());
+    let mut r = quat(*rotation);
     if let Some(Block::AnimData(d)) = nif.resolve(*data)
         && let AnimData::Transform(keys) = &**d
     {
         let s = keys.evaluate(seq.stop_time);
-        t = s.translation.map(|v| Vec3::from(<[f32; 3]>::from(v))).or(t);
-        r = s.rotation.and_then(|q| quat(q.into())).or(r);
+        t = s.translation.map(|v| Vec3::from(v)).or(t);
+        r = s.rotation.and_then(|q| quat(q)).or(r);
     }
     (t, r)
 }
