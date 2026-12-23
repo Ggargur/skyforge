@@ -565,8 +565,9 @@ fn the_full_save_reads_back_whole() {
 /// favourites (17), `MARK` the map markers (17) and then the byte of fast
 /// travel turned off (1). `INFO` then appended the place and level (3 in
 /// this header); `CTRL` what scripts took from the player; `CART` the tied
-/// carts; `CHAR` the character.
-const GOLDEN: (usize, u64, usize, u64) = (79, 0xa52f_94a6_2902_99e9, 1383, 0x4100_5748_d896_b27f);
+/// carts; `CHAR` the character; `INFO` then the character's name (1 in
+/// this header).
+const GOLDEN: (usize, u64, usize, u64) = (80, 0xf534_943e_b55e_ea87, 1383, 0x4100_5748_d896_b27f);
 
 // --------------------------------------------------- the table itself
 

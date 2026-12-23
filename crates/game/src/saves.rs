@@ -170,6 +170,7 @@ pub fn capture(
                 plugins: Vec::new(),
                 place: String::new(),
                 level: rt.player_level(),
+                name: rt.character().name,
             },
             player,
             runtime,
