@@ -120,6 +120,38 @@ fn the_inn_door_is_reached_at_the_vanilla_pick_length() {
     assert_eq!(prompt(300.0), None);
 }
 
+/// #302: the jail's guards have their name from their template; their
+/// prompt says it.
+#[test]
+#[ignore = "needs SKYRIM_DATA"]
+fn a_guards_prompt_has_its_templates_name() {
+    let Some(data) = data_dir() else {
+        return;
+    };
+    let setup = sky_game::setup::load_cell(&data, None, None, "WhiterunDragonsreachBasement")
+        .expect("cell");
+    let world = &setup.world;
+    let (names, _) = Names::load(world, &setup.vfs, "english");
+    let guard = setup
+        .refs
+        .iter()
+        .find(|r| r.id == sk(0x590E0))
+        .expect("a jail guard");
+    let base = guard.base.expect("its base");
+    assert_eq!(names.full(world, base), None, "no name of its own");
+    let mut rt = Runtime::new(
+        Arc::clone(world),
+        MemorySource::default(),
+        GameLog::new(None).expect("log"),
+    );
+    rt.start_new_game().expect("startup");
+    let mut host = ScriptHost::new(HostConfig::default());
+    host.set_runtime(rt);
+    host.cell_loaded(CellKey::Interior, setup.refs.clone());
+    let prompt = host.prompt_of(guard.id, world, &names).map(|p| p.text);
+    assert_eq!(prompt.as_deref(), Some("Talk Whiterun Guard"));
+}
+
 /// Whiterun's stream and horse trough are water activators, the practice
 /// dummies and invisible activators have no name: vanilla prompts for
 /// none of them.

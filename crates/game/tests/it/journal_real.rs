@@ -131,7 +131,7 @@ fn the_help_topics_are_the_pc_lists_messages_with_the_keys_bound() {
     assert!(picks.starts_with("Use Mouse to rotate"), "{picks}");
     assert!(text("Movement").contains("W/S/A/D"), "{}", text("Movement"));
     for h in &help {
-        assert!(!h.text.contains(['[', '\r']), "{}: {}", h.title, h.text);
+        assert!(!h.text.contains('['), "{}: {}", h.title, h.text);
     }
 }
 

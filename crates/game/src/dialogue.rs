@@ -301,11 +301,11 @@ pub fn resolve_text(
     };
     let quest = rt.dialogue_topic_quest(topic);
     let world = rt.world();
-    rt.expand_text_in(raw.trim(), quest, &mut |form| {
+    rt.expand_text_in(raw.trim(), quest, &mut |base, form| {
         let n = names?;
         Some(ObjectNames {
-            full: n.full(&world, form)?,
-            short: n.short(&world, form),
+            full: n.name_of(&world, base, form)?,
+            short: n.short_of(&world, base, form),
         })
     })
 }

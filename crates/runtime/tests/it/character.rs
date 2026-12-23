@@ -194,7 +194,7 @@ fn an_alias_of_the_player_is_named_as_the_character() {
     rt.run_ops(1_000_000);
     // The records' name of the player, as a host's string tables give it.
     let expand = |rt: &mut Runtime| {
-        let mut names = |form| {
+        let mut names = |form, _| {
             (form == g(PLAYER)).then(|| sky_runtime::ObjectNames {
                 full: "Prisoner".into(),
                 short: None,

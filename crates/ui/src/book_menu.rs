@@ -378,8 +378,7 @@ impl BookPages {
         self.note = note;
         self.loaded = 0;
         self.pictures.clear();
-        let html = one_newline(html);
-        let prepared = self.prepare_pictures(&html, read);
+        let prepared = self.prepare_pictures(html, read);
         self.menu
             .delegate("SetBookText", &[Value::String(prepared.html), note.into()]);
         // The movie's own pagination finds no lines in Ruffle: stop it.
@@ -737,13 +736,6 @@ impl BookPages {
     }
 }
 
-/// `text` with each CR LF (the data files' line ends) as one LF: a Flash
-/// player breaks a line at each of the two. TODO(unverified): that
-/// Scaleform breaks once.
-pub fn one_newline(text: &str) -> String {
-    text.replace("\r\n", "\n")
-}
-
 /// Whitespace, where a line or a page may end. A no-break space is not:
 /// it holds a picture's room ([`crate::book_pictures::SPACER`]).
 fn is_space(c: u16) -> bool {
@@ -929,11 +921,6 @@ mod tests {
         let pages = paginate(&u(text), holds(4));
         assert_eq!(texts(text, &pages), ["abcdefghij ", "kl\r"]);
         assert_eq!(paginate(&u(""), holds(4)), [(0, 0)]);
-    }
-
-    #[test]
-    fn a_line_end_is_one_break() {
-        assert_eq!(one_newline("a\r\n\r\nb\nc\r"), "a\n\nb\nc\r");
     }
 
     #[test]
