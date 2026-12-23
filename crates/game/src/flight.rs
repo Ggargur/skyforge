@@ -24,6 +24,8 @@
 //! - an actor with a foe flies by its brain: [`sky_ai::dragon::Brain`],
 //!   one per fight, gives the order or lets it fight on foot;
 //! - one without a foe whose package asks to orbit or hover flies that;
+//! - one whose package is a `Patrol` of markers in the air
+//!   ([`AIR_MARKER`]), or that is already flying, flies the chain;
 //! - one without either, in the air, comes down: at the perch its package
 //!   sits at, or where it is.
 //!
@@ -64,7 +66,7 @@ use sky_records::magic::CombatStyleFlight;
 use crate::animation::{Animator, FlightFeed};
 
 /// How far down the ground is looked for under a flier.
-const GROUND_REACH: f32 = 60_000.0;
+pub(crate) const GROUND_REACH: f32 = 60_000.0;
 /// How far above the flier the ray starts, so that a flier that has
 /// sunk into the ground still finds it.
 const PROBE_LIFT: f32 = 256.0;
@@ -74,6 +76,37 @@ pub const ORBIT_HEIGHT: f32 = 1800.0;
 pub const HOVER_HEIGHT: f32 = 900.0;
 /// The radius a package's orbit gets when it names none, units.
 pub const ORBIT_RADIUS: f32 = 3000.0;
+/// A patrol marker higher than this above the ground under it is in the
+/// air: a flier flies there. TODO(unverified).
+pub const AIR_MARKER: f32 = 500.0;
+/// The most markers of a patrol chain that are followed.
+pub const MAX_PATROL_LEGS: usize = 64;
+
+/// A patrol's chain of markers, in order.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Route {
+    pub points: Vec<Vec3>,
+    /// The last marker links back to the first.
+    pub looped: bool,
+}
+
+/// What [`Flights::drive`] asks about patrols.
+pub struct Patrols<'a> {
+    /// The chain from a start marker.
+    pub route: &'a dyn Fn(GlobalFormId) -> Route,
+    /// Whether a point is in the air ([`AIR_MARKER`]).
+    pub high: &'a dyn Fn(Vec3) -> bool,
+}
+
+/// Whether the flier has got to `goal`: within a turn radius, or past it
+/// within two (it cannot turn tighter).
+fn arrived(f: &Flier, goal: Vec3) -> bool {
+    let to = (goal - f.pos()).truncate();
+    let ahead = glam::Vec2::new(f.yaw().cos(), f.yaw().sin());
+    let r = f.turn_radius();
+    f.phase() == Phase::Flying
+        && (to.length() < r || (to.length() < 2.0 * r && to.dot(ahead) < 0.0))
+}
 
 /// What the graph still has to be told of a flier restored from a save
 /// (see the module docs).
@@ -335,6 +368,7 @@ impl Flights {
         ai: &mut Ai,
         foes: &HashMap<GlobalFormId, Vec3>,
         style: &dyn Fn(GlobalFormId) -> CombatStyleFlight,
+        patrols: &Patrols<'_>,
     ) {
         let ids: Vec<GlobalFormId> = self.fliers.iter().copied().collect();
         for r in ids {
@@ -394,19 +428,64 @@ impl Flights {
                         self.fly_as(ai, r, order, Source::Package);
                     }
                 }
-                // On foot, or at a perch it is not in the air for.
-                Some(Wish::Perch { .. }) | None => {
-                    if let Some(f) = self.flights.get_mut(&r)
-                        && airborne
-                        && !matches!(f.order, Order::Land { .. })
-                    {
-                        // Comes down where it is.
-                        f.land_here = true;
-                    } else if !airborne {
-                        self.release(ai, r);
+                Some(Wish::Patrol { start }) => {
+                    if !self.patrol(ai, r, airborne, start, patrols) {
+                        self.come_down(ai, r, airborne);
                     }
                 }
+                // On foot, or at a perch it is not in the air for.
+                Some(Wish::Perch { .. }) | None => self.come_down(ai, r, airborne),
             }
+        }
+    }
+
+    /// Flies the chain from `start`, marker by marker: false when the
+    /// actor walks it (on the ground, and the chain starts there). The
+    /// marker flown to is read back from the order, so a save keeps the
+    /// place in the chain.
+    fn patrol(
+        &mut self,
+        ai: &mut Ai,
+        r: GlobalFormId,
+        airborne: bool,
+        start: GlobalFormId,
+        patrols: &Patrols<'_>,
+    ) -> bool {
+        let route = (patrols.route)(start);
+        let flight = self.flights.get(&r);
+        let leg = flight.and_then(|f| match f.order {
+            Order::FlyTo { goal } if f.source == Source::Package => {
+                route.points.iter().position(|&p| p == goal)
+            }
+            _ => None,
+        });
+        let next = match (leg, flight) {
+            (Some(k), Some(f)) => {
+                let last = k + 1 == route.points.len();
+                if !arrived(&f.flier, route.points[k]) || (last && !route.looped) {
+                    return true;
+                }
+                route.points[if last { 0 } else { k + 1 }]
+            }
+            _ => match route.points.first() {
+                Some(&first) if airborne || (patrols.high)(first) => first,
+                _ => return false,
+            },
+        };
+        self.fly_as(ai, r, Order::FlyTo { goal: next }, Source::Package);
+        true
+    }
+
+    /// A flight with nothing left to fly comes down.
+    fn come_down(&mut self, ai: &mut Ai, r: GlobalFormId, airborne: bool) {
+        if let Some(f) = self.flights.get_mut(&r)
+            && airborne
+            && !matches!(f.order, Order::Land { .. })
+        {
+            // Comes down where it is.
+            f.land_here = true;
+        } else if !airborne {
+            self.release(ai, r);
         }
     }
 
@@ -584,7 +663,7 @@ mod tests {
         let mut animators = HashMap::new();
         let foes: HashMap<GlobalFormId, Vec3> = foe.map(|f| (id(0x50), f)).into_iter().collect();
         for _ in 0..(seconds / DT) as usize {
-            fl.drive(DT, ai, &foes, &|_| style);
+            fl.drive(DT, ai, &foes, &|_| style, &no_patrols());
             fl.step(DT, ai, &mut animators, None);
         }
     }
@@ -607,6 +686,13 @@ mod tests {
             t += DT;
         }
         done(fl, ai).then_some(t)
+    }
+
+    fn no_patrols() -> Patrols<'static> {
+        Patrols {
+            route: &|_| Route::default(),
+            high: &|_| false,
+        }
     }
 
     fn circle() -> Order {
@@ -829,7 +915,8 @@ mod tests {
         let mut fl = Flights::default();
         // (A goat is never registered as a flier.)
         let foes = HashMap::from([(id(0x51), foe())]);
-        fl.drive(DT, &mut ai, &foes, &|_| CombatStyleFlight::default());
+        let style = |_| CombatStyleFlight::default();
+        fl.drive(DT, &mut ai, &foes, &style, &no_patrols());
         assert!(fl.is_empty());
         assert!(!ai.is_flying(id(0x51)));
     }
@@ -905,7 +992,7 @@ mod tests {
                 },
                 &mut Host,
             );
-            fl.drive(DT, ai, &foes, &|_| CombatStyleFlight::default());
+            fl.drive(DT, ai, &foes, &|_| CombatStyleFlight::default(), &no_patrols());
             fl.step(DT, ai, &mut animators, None);
         }
     }
@@ -968,6 +1055,93 @@ mod tests {
             down.truncate().distance(glam::Vec2::new(3000.0, 0.0)) < 600.0,
             "{down:?}"
         );
+    }
+
+    /// A dragon with a patrol package over `route`, run for `seconds`.
+    fn patrol(fl: &mut Flights, ai: &mut Ai, route: &Route, high: bool, seconds: f32) -> Vec<Vec3> {
+        let nav = sky_ai::NavWorld::new();
+        let ready = |_: Vec3| true;
+        let mut animators = HashMap::new();
+        let time = sky_ai::GameTime::from_days_since_start(0.0);
+        let foes = HashMap::new();
+        let patrols = Patrols {
+            route: &|_| route.clone(),
+            high: &|_| high,
+        };
+        let mut path = Vec::new();
+        for _ in 0..(seconds / DT) as usize {
+            ai.tick(
+                sky_ai::Frame {
+                    dt: DT,
+                    time,
+                    nav: &nav,
+                    collision: None,
+                    player: Vec3::ZERO,
+                    ground_ready: &ready,
+                },
+                &mut Host,
+            );
+            fl.drive(DT, ai, &foes, &|_| CombatStyleFlight::default(), &patrols);
+            fl.step(DT, ai, &mut animators, None);
+            path.extend(fl.flier(id(0x50)).map(Flier::pos));
+        }
+        path
+    }
+
+    fn patrolling_dragon() -> (Ai, Flights) {
+        let mut ai = Ai::new(sky_ai::AiConfig::default());
+        let packages = vec![package(0x300, sky_ai::ProcedureKind::Patrol, -1, 0)];
+        ai.add(spec(0x50, Vec3::ZERO, packages, true));
+        let mut fl = Flights::default();
+        fl.added(&mut ai, id(0x50));
+        (ai, fl)
+    }
+
+    const LEGS: [Vec3; 3] = [
+        Vec3::new(3000.0, 0.0, 3000.0),
+        Vec3::new(3000.0, 9000.0, 2500.0),
+        Vec3::new(-6000.0, 9000.0, 2000.0),
+    ];
+
+    #[test]
+    fn a_patrol_of_markers_in_the_air_is_flown_marker_by_marker() {
+        let (mut ai, mut fl) = patrolling_dragon();
+        let route = Route {
+            points: LEGS.to_vec(),
+            looped: false,
+        };
+        let path = patrol(&mut fl, &mut ai, &route, true, 60.0);
+        for leg in LEGS {
+            let near = path.iter().map(|p| p.distance(leg)).fold(f32::MAX, f32::min);
+            assert!(near < 3000.0, "{leg}: {near}");
+        }
+        // At the chain's end it stays with the last marker.
+        let f = fl.flier(id(0x50)).unwrap();
+        assert!(f.pos().distance(LEGS[2]) < 4000.0, "{}", f.pos());
+    }
+
+    #[test]
+    fn a_looped_patrol_goes_round_and_a_ground_one_is_walked() {
+        let (mut ai, mut fl) = patrolling_dragon();
+        let route = Route {
+            points: LEGS.to_vec(),
+            looped: true,
+        };
+        let path = patrol(&mut fl, &mut ai, &route, true, 90.0);
+        let near = |k: usize| {
+            let from = path.iter().position(|p| p.distance(LEGS[2]) < 3000.0);
+            let after = &path[from.expect("the last leg")..];
+            after.iter().map(|p| p.distance(LEGS[k])).fold(f32::MAX, f32::min)
+        };
+        assert!(near(0) < 3000.0, "{}", near(0));
+
+        let (mut ai, mut fl) = patrolling_dragon();
+        patrol(&mut fl, &mut ai, &route, false, 10.0);
+        assert!(fl.is_empty());
+        assert!(!ai.is_flying(id(0x50)));
+        // An empty chain is no flight either.
+        patrol(&mut fl, &mut ai, &Route::default(), true, 2.0);
+        assert!(fl.is_empty());
     }
 
     // ---- crashes and saves ----

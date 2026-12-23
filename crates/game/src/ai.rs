@@ -39,6 +39,7 @@ use crate::adapt::{actor_key, actor_recipe, is_visible, model_matrix};
 use crate::animation::Animator;
 use crate::combat::RELEASE_EVENT;
 use crate::door_use::{DoorUse, InnerDoor};
+use crate::flight::{AIR_MARKER, GROUND_REACH, MAX_PATROL_LEGS, Patrols, Route};
 use crate::idles::{FurnitureAsk, IdleTree, project_behavior};
 use crate::player_graph::{PlayerAct, PlayerFrame, PlayerGraph};
 use crate::root_motion::Offset;
@@ -1987,7 +1988,7 @@ impl AiDriver {
         );
         self.walk_player(f.world, runtime.as_deref_mut(), f.ways, f.dt, f.time);
         if let Some(rt) = runtime.as_deref() {
-            self.drive_flights(rt, f.player, f.dt);
+            self.drive_flights(rt, collision.as_deref(), f.player, f.dt);
         }
         self.flights.step(
             f.dt,
@@ -2038,7 +2039,13 @@ impl AiDriver {
     /// What the fliers do on their own ([`crate::flight::Flights::drive`]):
     /// the ones that died or were thrown down in the air leave their
     /// flight (and fall), the others fly their fight or their package.
-    fn drive_flights(&mut self, rt: &Runtime, player: Vec3, dt: f32) {
+    fn drive_flights(
+        &mut self,
+        rt: &Runtime,
+        collision: Option<&CollisionWorld>,
+        player: Vec3,
+        dt: f32,
+    ) {
         let fallen: Vec<GlobalFormId> = self
             .flights
             .flying()
@@ -2069,8 +2076,23 @@ impl AiDriver {
                 Some((r, at))
             })
             .collect();
-        self.flights
-            .drive(dt, &mut self.ai, &foes, &|r| combat.flight_style(r));
+        let patrols = Patrols {
+            route: &|start| patrol_route(rt, start),
+            // Where no ground is loaded nothing is known to be in the air.
+            high: &|p| {
+                collision.is_some_and(|w| {
+                    w.ground_below(p, AIR_MARKER).is_none()
+                        && w.ground_below(p, GROUND_REACH).is_some()
+                })
+            },
+        };
+        self.flights.drive(
+            dt,
+            &mut self.ai,
+            &foes,
+            &|r| combat.flight_style(r),
+            &patrols,
+        );
     }
 
     /// Tells the AI which actors sneak, for the movement type: only those
@@ -2550,6 +2572,26 @@ impl AiDriver {
             ))
         })
     }
+}
+
+/// The chain of linked references from the patrol marker `start`.
+fn patrol_route(rt: &Runtime, start: GlobalFormId) -> Route {
+    let mut route = Route::default();
+    let mut seen = Vec::new();
+    let mut next = Some(start);
+    while let Some(marker) = next.filter(|_| seen.len() < MAX_PATROL_LEGS) {
+        if seen.contains(&marker) {
+            route.looped = marker == start;
+            break;
+        }
+        seen.push(marker);
+        let Some(at) = rt.position(marker) else {
+            break;
+        };
+        route.points.push(Vec3::from(at));
+        next = rt.linked_reference(marker, None);
+    }
+    route
 }
 
 /// `IsChild`, as the runtime answers it.

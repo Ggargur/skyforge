@@ -1553,6 +1553,7 @@ fn wish_of(a: &AiActor) -> Option<Wish> {
             Some(Wish::Hover { at: centre })
         }
         ProcedureKind::Sit | ProcedureKind::UseIdleMarker => Some(Wish::Perch { at: centre }),
+        ProcedureKind::Patrol => a.place_ref.map(|start| Wish::Patrol { start }),
         _ => None,
     }
 }
