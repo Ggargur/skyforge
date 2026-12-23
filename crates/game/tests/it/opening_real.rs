@@ -27,6 +27,7 @@ const SITTING_ANGLE_LIMIT: GlobalFormId = GlobalFormId(0x0007_F8F0);
 const BOUND: &[&str] = &[
     "Cell.IsInterior",
     "FormList.Find",
+    "Game.SetPlayerAIDriven",
     "Game.RequestAutoSave",
     "Game.RequestSave",
     "Game.UsingGamepad",
@@ -530,4 +531,104 @@ fn a_cart_stands_without_its_horse_and_follows_from_where_it_is_put(
     let stood = at(r, cart);
     run(r, 60);
     assert!(at(r, cart).distance(stood) < 1.0);
+}
+
+/// `ExecutionerChoppingBlock`, the block of the alias package
+/// `MQ101PlayerToChoppingBlock`.
+const CHOPPING_BLOCK: GlobalFormId = GlobalFormId(0x000A_A7CC);
+
+/// Stage 70 hands the player to the AI, and from stage 95 its alias
+/// package walks it from the line to the block. The cart ride is skipped:
+/// the player is taken off the cart at 15 and put in the square.
+#[test]
+#[ignore = "needs SKYRIM_DATA"]
+fn the_player_is_walked_to_the_block() {
+    let Ok(data) = std::env::var("SKYRIM_DATA") else {
+        eprintln!("SKYRIM_DATA not set; skipping");
+        return;
+    };
+    let setup = open_worldspace(Path::new(&data), None, None, "Tamriel", (0, 0)).expect("Tamriel");
+    let dir = tempfile::tempdir().expect("temp dir");
+    let mut config = SessionConfig::<FakeAudio>::default();
+    config.saves.dir = dir.path().to_path_buf();
+    config.saves.autosave = false;
+    config.scripts = Some(GameLog::new(None).expect("log"));
+    config.audio = Some(Box::new(|_| FakeAudio::default()));
+    config.ui.on = false;
+    config.lod = false;
+    let mut r = Headless {
+        session: Session::exterior(setup, config),
+        scene: RecordingScene::default(),
+        dir,
+    };
+    r.session.start_opening_when_ready();
+    r.until("the carts to be boarded", 400, |s, _| {
+        s.runtime().is_some_and(|rt| !rt.riders().is_empty())
+    });
+    let rt = r.session.runtime_mut().expect("scripts");
+    let me = rt.player();
+    rt.leave_vehicle(me);
+    let object = |id| ObjRef::new(form_handle(id), "ObjectReference");
+    let block = glam::Vec3::from(rt.position(CHOPPING_BLOCK).expect("the block"));
+    // Where the line-up of an unbroken run leaves the player, on the
+    // ground.
+    let line = glam::vec3(15216.0, -81424.0, 8203.0);
+    let off = line - block;
+    let args = vec![
+        Value::Object(object(CHOPPING_BLOCK)),
+        Value::Float(off.x),
+        Value::Float(off.y),
+        Value::Float(off.z),
+        Value::Bool(false),
+    ];
+    rt.vm_mut().call_method(object(me), "MoveTo", args);
+    let at = |s: &Session<FakeAudio>| {
+        let rt = s.runtime().expect("scripts");
+        glam::Vec3::from(rt.position(me).expect("placed"))
+    };
+    r.until("the player in the square", 120, |s, _| {
+        at(s).truncate().distance(line.truncate()) < 200.0 && !s.world_paused()
+    });
+    assert!(r.session.runtime_mut().expect("scripts").set_stage(OPENING_QUEST, 70));
+    r.until("the AI to have the player", 60, |s, _| {
+        s.player_controls().ai_driven
+    });
+    let c = r.session.player_controls();
+    assert!(c.movement && c.looking && !c.fighting, "{c:?}");
+    // The movement keys do nothing while the AI has the player.
+    for _ in 0..30 {
+        r.step(&Default::default());
+    }
+    let stood = at(&r.session);
+    r.step(&Input::press(KeyCode::KeyS));
+    for _ in 0..60 {
+        r.step(&Default::default());
+    }
+    r.step(&Input::release(KeyCode::KeyS));
+    let now = at(&r.session);
+    assert!(now.truncate().distance(stood.truncate()) < 8.0, "{stood} {now}");
+
+    let far = now.truncate().distance(block.truncate());
+    let near =
+        |s: &Session<FakeAudio>, d| at(s).truncate().distance(block.truncate()) < d;
+    let rt = r.session.runtime_mut().expect("scripts");
+    // The stages were skipped, so saving is still refused.
+    rt.edit_controls(|c| c.chargen = 0);
+    assert!(rt.set_stage(OPENING_QUEST, 95));
+    r.until("the walk to set out", 60, |s, _| near(s, far - 40.0));
+    r.step(&Input::press(KeyCode::F5));
+    let save = r.save_path();
+    r.until("the save to be written", 30, |_, _| save.exists());
+    r.until("the player at the block", 100, |s, _| near(s, 130.0));
+    eprintln!("walked {far} units to the block, now at {}", at(&r.session));
+    assert!(far > 150.0, "{far}");
+    // Loaded over the running game: from where it saved, it walks again.
+    r.step(&Input::press(KeyCode::F9));
+    r.until("the save to load", 60, |s, _| !near(s, 200.0));
+    assert!(r.session.player_controls().ai_driven);
+    r.until("the walk to be taken up", 100, |s, _| near(s, 130.0));
+    // Stage 140 gives the player back.
+    let rt = r.session.runtime_mut().expect("scripts");
+    assert!(rt.set_stage(OPENING_QUEST, 140));
+    r.until("the player back", 60, |s, _| !s.player_controls().ai_driven);
 }

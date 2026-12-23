@@ -12,6 +12,8 @@
 //! never runs (the conditions cannot be evaluated), so actors fall back to
 //! their unconditional packages until scripts are up.
 
+mod player_drive;
+
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
@@ -1169,6 +1171,8 @@ pub struct AiDriver {
     rides: HashMap<GlobalFormId, Mat4>,
     /// Actors added since the last tick, whose horses are not read yet.
     unasked: Vec<GlobalFormId>,
+    /// The player while its packages walk it ([`player_drive`]).
+    driven: player_drive::Driven,
 }
 
 /// A rider put on its vehicle this frame.
@@ -1207,6 +1211,7 @@ impl AiDriver {
             ai: Ai::new(config),
             nav: NavWorld::new(),
             refs: RefCache::default(),
+            driven: player_drive::Driven::default(),
             aliases: AliasPackages::default(),
             cells: HashMap::new(),
             scales: HashMap::new(),
@@ -1728,6 +1733,7 @@ impl AiDriver {
             self.refs.forget(r);
         }
         self.aliases.clear();
+        self.driven = player_drive::Driven::default();
         self.departed.clear();
         self.unasked.clear();
         self.footsteps.clear();
@@ -1881,6 +1887,7 @@ impl AiDriver {
             rt.forget_actor_packages(&departed);
             for a in rt.take_package_evaluations() {
                 self.ai.evaluate_package(a);
+                self.driven.ai.evaluate_package(a);
             }
             self.sync_stances(rt);
             self.combat.sync_player(f.world, rt);
@@ -1916,6 +1923,13 @@ impl AiDriver {
                 ground_ready: f.ground_ready,
             },
             &mut host,
+        );
+        self.walk_player(
+            f.world,
+            runtime.as_deref_mut(),
+            f.ways,
+            f.dt,
+            f.time,
         );
         if let Some(rt) = runtime.as_deref() {
             self.drive_flights(rt, f.player, f.dt);

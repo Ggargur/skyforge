@@ -10,13 +10,14 @@
 use std::collections::BTreeSet;
 
 use glam::Vec3;
-use sky_ai::{Activity, Ai};
+use sky_ai::Activity;
 use sky_loadorder::GlobalFormId;
 use sky_runtime::Runtime;
 use sky_runtime::ambient::{MAX_ACTORS, Nearby};
 use sky_world::World;
 
 use super::Session;
+use crate::ai::AiDriver;
 use super::talk::SUBTITLE_RANGE;
 use crate::adapt::EYE_HEIGHT;
 use crate::audio::AudioOut;
@@ -56,7 +57,7 @@ pub struct PackageDiff {
 pub fn package_diff(
     wanted: &[(GlobalFormId, GlobalFormId)],
     held: &BTreeSet<GlobalFormId>,
-    has: impl Fn(GlobalFormId) -> Option<GlobalFormId>,
+    mut has: impl FnMut(GlobalFormId) -> Option<GlobalFormId>,
 ) -> PackageDiff {
     let mut d = PackageDiff::default();
     for &(actor, package) in wanted {
@@ -90,7 +91,7 @@ impl<A: AudioOut> Session<A> {
         let Some(rt) = sc.host.runtime_mut() else {
             return;
         };
-        self.scene_held = give_packages(rt, &mut ai.driver.ai, &self.world, &self.scene_held);
+        self.scene_held = give_packages(rt, &mut ai.driver, &self.world, &self.scene_held);
         self.ambient_clock += dt.clamp(0.0, 5.0);
         if self.ambient_clock < LOOK_EVERY {
             return;
@@ -131,7 +132,7 @@ impl<A: AudioOut> Session<A> {
 /// actors that now have one.
 fn give_packages(
     rt: &mut Runtime,
-    ai: &mut Ai,
+    driver: &mut AiDriver,
     world: &World<'_>,
     held: &BTreeSet<GlobalFormId>,
 ) -> BTreeSet<GlobalFormId> {
@@ -139,18 +140,22 @@ fn give_packages(
     if wanted.is_empty() && held.is_empty() {
         return BTreeSet::new();
     }
-    let diff = package_diff(&wanted, held, |a| ai.scene_package(a));
+    let player = rt.player();
+    let diff = package_diff(&wanted, held, |a| {
+        driver.ai_of(a, player).scene_package(a)
+    });
     for actor in diff.take {
-        ai.set_scene_package(actor, None);
+        driver.ai_of(actor, player).set_scene_package(actor, None);
     }
     for (actor, id) in diff.give {
         if let Some(p) = crate::ai::load_package(world, id) {
-            ai.set_scene_package(actor, Some(p));
+            driver.ai_of(actor, player).set_scene_package(actor, Some(p));
         }
     }
     let mut now = BTreeSet::new();
     for (actor, id) in wanted {
         // An actor not loaded has none; the scene waits and gives up.
+        let ai = driver.ai_of(actor, player);
         if ai.scene_package(actor) == Some(id) {
             now.insert(actor);
             // Only what the scene's own package makes it do counts.
