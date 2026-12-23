@@ -18,7 +18,7 @@ use rapier3d::math::{Pose, Rotation, Vector};
 use rapier3d::prelude::RigidBodyType;
 
 use super::ragdoll::{HEAD_BIT, HEAD_NODE, MAX_PENDING_PUSHES, head_key};
-use super::{ANONYMOUS, CollisionWorld, PART_SHIFT, draw_id, game_point, havok_point, quat_of};
+use super::{ANONYMOUS, CollisionWorld, draw_id, game_point, havok_point, quat_of};
 
 /// States kept at most for instances and ragdolls not in the world yet.
 pub const MAX_RESTORED: usize = 1 << 14;
@@ -132,7 +132,7 @@ impl CollisionWorld {
                 let w = b.angvel();
                 Some(BodyState {
                     key: d.key,
-                    part: ((id >> PART_SHIFT) & 0x7f) as u32,
+                    part: super::part_of(id) as u32,
                     position: game_point(p.translation),
                     rotation: quat_of(&p.rotation),
                     velocity: game_point(b.linvel()),

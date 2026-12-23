@@ -191,15 +191,30 @@ const PART_MASK: u64 = 0x7f << PART_SHIFT;
 /// moves), drawn where the instance was placed.
 pub const REST_PART: u64 = 0x7f;
 
+/// Bits every reference made at play has set (its FormID's plugin index
+/// is all ones, `sky_runtime::CREATED_PLUGIN`); they reach into the part
+/// number's bits, where such a key has [`CREATED_HIGH`].
+const CREATED_LOW: u64 = 0x00ff_ffff << 32;
+const CREATED_HIGH: u64 = 0x3f << PART_SHIFT;
+
 /// The id a part of the instance `key` is drawn by (`key` itself for
 /// part 0).
 pub fn draw_id(key: u64, part: u64) -> u64 {
-    (key & !PART_MASK) | ((part & 0x7f) << PART_SHIFT)
+    key ^ ((part & 0x7f) << PART_SHIFT)
 }
 
 /// The instance a draw id (or a collider's `user_data`) belongs to.
 pub fn instance_of(id: u64) -> u64 {
-    id & !PART_MASK
+    if id & CREATED_LOW == CREATED_LOW {
+        (id & !PART_MASK) | CREATED_HIGH
+    } else {
+        id & !PART_MASK
+    }
+}
+
+/// The part number of a draw id.
+fn part_of(id: u64) -> u64 {
+    ((id ^ instance_of(id)) & PART_MASK) >> PART_SHIFT
 }
 
 /// The model key a part of a jointed model is drawn with: the shapes of
@@ -326,6 +341,8 @@ struct Entry {
     /// Whether the fixed colliders and the sensor take part (a door's
     /// collision goes while it is open).
     enabled: bool,
+    /// To be let fall once inserted ([`CollisionWorld::release`]).
+    release: bool,
     /// The placed bodies that rested on the instance this one replaced:
     /// they wake once this one is in the world (or turns out to have no
     /// collision), not while it is still loading.
@@ -962,6 +979,7 @@ impl CollisionWorld {
             anchor: None,
             rest: None,
             enabled: true,
+            release: false,
             wake_on_insert: Vec::new(),
         });
         self.by_key.insert(key, i);
@@ -1596,6 +1614,13 @@ impl CollisionWorld {
                     let s = Arc::clone(s);
                     self.insert_entry(i, &s);
                     self.wake_waiting_on(i);
+                    let release = self.entries.get_mut(i).filter(|e| e.release);
+                    if let Some(key) = release.map(|e| {
+                        e.release = false;
+                        e.key
+                    }) {
+                        self.activate(key);
+                    }
                     n += 1;
                 }
                 Some(ModelState::Failed) | None => {
@@ -2168,6 +2193,20 @@ impl CollisionWorld {
                 true
             }
             None => false,
+        }
+    }
+
+    /// Lets the instance `key` fall: [`CollisionWorld::activate`], now or,
+    /// while its shapes are still being built, as soon as it is in. For
+    /// what is put into the world in the air (a dropped item).
+    pub fn release(&mut self, key: u64) {
+        let Some(e) = self.by_key.get(&key).and_then(|&i| self.entries.get_mut(i)) else {
+            return;
+        };
+        if e.state == EntryState::Waiting {
+            e.release = true;
+        } else {
+            self.activate(key);
         }
     }
 
@@ -3388,6 +3427,33 @@ mod tests {
         assert_eq!(w.stats().active_bodies, 0);
         let ups = w.take_pose_updates(1.0);
         assert!(ups.is_empty(), "nothing moved: {ups:?}");
+    }
+
+    /// A reference made at play has bits where the part number goes: its
+    /// body is still its own, and goes with it.
+    #[test]
+    fn a_reference_made_at_play_falls_under_its_own_key_and_goes_with_it() {
+        let made = (0x3fff_ffff_u64 << 32) | 7;
+        assert_eq!(instance_of(draw_id(made, 3)), made);
+        assert_eq!(part_of(draw_id(made, REST_PART)), REST_PART);
+        assert_eq!(draw_id(made, 0), made);
+        let mut w = world();
+        floor(&mut w);
+        w.add_reference(made, "meshes/clutter.nif", at(0.0, 0.0, 200.0));
+        // Asked before its shapes are built.
+        w.release(made);
+        assert!(w.settle(Duration::from_secs(5)));
+        steps(&mut w, 120);
+        let ups = w.take_pose_updates(1.0);
+        assert!(
+            ups.iter().any(|u| u.key == made && u.position.z < 150.0),
+            "it fell: {ups:?}"
+        );
+        assert_eq!(w.body_states().iter().map(|b| (b.key, b.part)).collect::<Vec<_>>(), [(made, 0)]);
+        assert_eq!(w.take_promoted().len(), 1);
+        assert_eq!(w.remove_references(&[made]), [made]);
+        assert_eq!(w.stats().bodies, 0);
+        assert_eq!(w.stats().instances, 0);
     }
 
     #[test]
