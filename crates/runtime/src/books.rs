@@ -141,8 +141,15 @@ impl State {
             return out;
         };
         out.first = !self.books.read.contains(&book);
-        if out.first && self.books.read.len() < MAX_READ {
+        // Counted only when it is remembered, so never twice. TODO
+        // (unverified): whether notes count as books.
+        let new = out.first && self.books.read.len() < MAX_READ;
+        if new {
             self.books.read.insert(book);
+            self.increment_stat("Books Read", 1);
+            if matches!(info.teaches, BookLesson::Skill(_)) {
+                self.increment_stat("Skill Books Read", 1);
+            }
         }
         match info.teaches {
             BookLesson::Nothing => {}
@@ -157,6 +164,7 @@ impl State {
                         out.already_known = Some(spell);
                     } else if self.add_spell(reader, spell) {
                         out.learned = Some(spell);
+                        self.increment_stat("Spells Learned", 1);
                         out.consumed = self.remove_item(reader, book, 1) > 0;
                     }
                 }

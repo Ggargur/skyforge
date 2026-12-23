@@ -226,6 +226,12 @@ fn shouting_survives_a_snapshot() {
     assert_eq!(copy.shout_words(p, uf), 1);
     assert_eq!(copy.voice_recovery(npc), 40.0);
     assert_eq!(copy.snapshot().shouts, snap.shouts);
+    // A word known or unlocked already counts once; the guard's shout
+    // is not the player's.
+    copy.unlock_word(mg(fx::WORD_FUS));
+    assert_eq!(copy.query_stat("Words Of Power Learned"), 2);
+    assert_eq!(copy.query_stat("Words Of Power Unlocked"), 1);
+    assert_eq!(copy.query_stat("Times Shouted"), 0);
 }
 
 #[test]

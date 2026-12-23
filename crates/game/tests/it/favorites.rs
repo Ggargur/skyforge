@@ -60,6 +60,7 @@ fn a_hotkey_equips_puts_away_and_drinks() {
     r.step(&Input::release(KeyCode::Digit8));
     let rt = r.session.runtime().expect("runtime");
     assert_eq!(rt.item_count(me, iid(POTION)), 1, "one drunk");
+    assert_eq!(rt.query_stat("Potions Used"), 1);
     press(&mut r, KeyCode::Digit8);
     let rt = r.session.runtime().expect("runtime");
     assert_eq!(rt.item_count(me, iid(POTION)), 0);

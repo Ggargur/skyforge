@@ -516,6 +516,7 @@ impl State {
         if let Some(q) = quality {
             self.add_temper(p, id, q);
         }
+        self.increment_stat("Magic Items Made", 1);
         self.advance_skill(p, ENCHANTING, 1.0);
         Ok(id)
     }
@@ -566,6 +567,9 @@ impl State {
         let left = used - given;
         self.set_used(p, weapon, place, left);
         self.spend_gem(p, gem);
+        // UESP "Skyrim:Statistics" (an excerpt of a web search): only
+        // recharging counts.
+        self.increment_stat("Soul Gems Used", 1);
         let s = self.crafting_settings();
         self.advance_skill(p, ENCHANTING, s.recharge_skill_mult * amount);
         Some(given)
@@ -644,6 +648,7 @@ impl State {
         }
         taken.insert(victim);
         if caster == self.player {
+            self.increment_stat("Souls Trapped", 1);
             self.crafting_event(CraftingEvent::SoulCaptured { gem: gem.id });
         }
         true

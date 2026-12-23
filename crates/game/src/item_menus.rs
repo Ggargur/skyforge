@@ -1203,7 +1203,14 @@ impl ItemsView {
                         splash: false,
                     });
                 }
-                cx.rt.remove_item(me, form, 1);
+                if cx.rt.remove_item(me, form, 1) > 0 {
+                    let stat = if item.info.kind == ItemType::Food {
+                        "Food Eaten"
+                    } else {
+                        "Potions Used"
+                    };
+                    cx.rt.increment_stat(stat, 1);
+                }
             }
             ItemType::Poison => {
                 let poison = cx
@@ -1212,6 +1219,7 @@ impl ItemsView {
                     .is_some_and(|m| m.kind == MagicKind::Poison);
                 if poison && cx.rt.poison_weapon(me, form) {
                     cx.rt.remove_item(me, form, 1);
+                    cx.rt.increment_stat("Poisons Used", 1);
                 }
             }
             // Eating one shows its first unknown effect

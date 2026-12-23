@@ -305,17 +305,25 @@ impl State {
 
     /// `Game.TeachWord`: true when the player did not know it.
     pub fn teach_word(&mut self, word: GlobalFormId) -> bool {
-        self.form_type(word) == "WordOfPower"
+        let new = self.form_type(word) == "WordOfPower"
             && self.shouts.known.len() < MAX_SHOUT_ENTRIES
-            && self.shouts.known.insert(word)
+            && self.shouts.known.insert(word);
+        if new {
+            self.increment_stat("Words Of Power Learned", 1);
+        }
+        new
     }
 
     /// `Game.UnlockWord`: the player learns the word too.
     pub fn unlock_word(&mut self, word: GlobalFormId) -> bool {
         self.teach_word(word);
-        self.form_type(word) == "WordOfPower"
+        let new = self.form_type(word) == "WordOfPower"
             && self.shouts.unlocked.len() < MAX_SHOUT_ENTRIES
-            && self.shouts.unlocked.insert(word)
+            && self.shouts.unlocked.insert(word);
+        if new {
+            self.increment_stat("Words Of Power Unlocked", 1);
+        }
+        new
     }
 
     /// Whether the player learned the word.
@@ -551,6 +559,9 @@ impl State {
             .max(0.0);
         let recovery = word.recovery * mult;
         self.set_voice_recovery(actor, recovery);
+        if actor == self.player {
+            self.increment_stat("Times Shouted", 1);
+        }
         Ok(Shouted {
             shout,
             words,

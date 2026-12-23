@@ -207,6 +207,14 @@ impl<A: AudioOut> Session<A> {
             rt.actor_value(me, "Health").is_some_and(|h| h <= 0.0)
         });
         self.pass_hour(1.0);
+        if let Some(rt) = self.runtime_in_play() {
+            let stat = if sleeping {
+                "Hours Slept"
+            } else {
+                "Hours Waiting"
+            };
+            rt.increment_stat(stat, 1);
+        }
         // The margin is for the rounding of the difference.
         let hurt = before.zip(damage(self)).is_some_and(|(a, b)| b > a + 0.01);
         let dangers = self.dangers();

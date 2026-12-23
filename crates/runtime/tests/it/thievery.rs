@@ -320,6 +320,11 @@ fn picking_breaks_picks_gives_experience_once_and_is_a_crime_when_seen() {
     assert_eq!(p.crime, None);
     assert_eq!(rt.skill_xp("lockpicking"), xp);
     assert_eq!(picks(&rt), 1);
+    // Two locks picked, though one and the same.
+    assert_eq!(rt.query_stat("Locks Picked"), 2);
+    assert_eq!(rt.query_stat("Trespasses"), 2);
+    assert_eq!(rt.query_stat("Total Lifetime Bounty"), 10);
+    assert_eq!(rt.query_stat("Largest Bounty"), 10);
 }
 
 #[test]
@@ -543,6 +548,9 @@ fn a_pickpocket_takes_stolen_items_and_teaches_by_their_value() {
     assert_eq!(taken, Some(1));
     let inv = rt.inventory(me);
     assert_eq!(inv.stolen_count(iid(SWORD)), 1);
+    for stat in ["Pockets Picked", "Items Pickpocketed", "Items Stolen"] {
+        assert_eq!(rt.query_stat(stat), 1, "{stat}");
+    }
     assert!(rt.skill_xp("pickpocket") > 0.0);
     // Planting: the player's potion goes to the victim.
     rt.add_item(me, iid(POTION), 1);

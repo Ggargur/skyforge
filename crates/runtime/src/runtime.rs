@@ -808,9 +808,10 @@ impl Runtime {
                 st.choose_log_entry(quest, stage, Some(&self.vm))
             };
             if let Some(e) = entry.and_then(|i| sd.log_entries.get(i)) {
-                let q = st.quest_state(quest);
-                q.completed |= e.completes_quest();
-                q.failed |= e.fails_quest();
+                st.quest_state(quest).failed |= e.fails_quest();
+                if e.completes_quest() {
+                    st.complete_quest(quest);
+                }
             }
             // The journal's log takes the entry chosen if it has a text,
             // else the first passing one after it that has: some stages
@@ -2309,6 +2310,11 @@ impl Runtime {
     /// A misc stat (`Game.QueryStat`; see [`crate::stats`]).
     pub fn query_stat(&self, name: &str) -> i32 {
         lock(&self.shared).query_stat(name)
+    }
+
+    /// `Game.IncrementStat` (see [`crate::stats`]).
+    pub fn increment_stat(&mut self, name: &str, by: i32) {
+        lock(&self.shared).increment_stat(name, by);
     }
 
     /// Whether a script holds `id` down (`SetNoBleedoutRecovery`).

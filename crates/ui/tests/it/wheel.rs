@@ -10,8 +10,8 @@ use ruffle_render::backend::null::NullRenderer;
 use sky_ui::{
     CraftingKind, CraftingMenu, DialogueMenu, DialogueTopic, EquipMark, FavoriteEntry, HudState,
     ItemCard, ItemKind, ItemMenu, ItemMenuKind, JournalData, JournalMenu, JournalPage,
-    JournalQuest, MagicEntry, MagicSection, MainMenu, Menu, MenuItem, PlayerInfo, SaveRow,
-    UiAssets, UiLayer, UiMouse, UiOptions, Value,
+    JournalQuest, JournalStat, MagicEntry, MagicSection, MainMenu, Menu, MenuItem, PlayerInfo,
+    SaveRow, UiAssets, UiLayer, UiMouse, UiOptions, Value,
 };
 use sky_vfs::Vfs;
 
@@ -202,6 +202,43 @@ fn the_journals_quest_and_save_lists_scroll() {
     let list = format!("{PAGE}.SystemFader.Page_mc.SaveLoadListHolder.List_mc");
     let (start, down, up) = turn!(m, &list, "scrollPosition");
     assert_eq!((down - start, up - down), (3.0, -1.0), "saves");
+}
+
+/// As many lines as the general stats have.
+const NAMES: [&str; 28] = ["Books Read"; 28];
+
+/// The general stats are longer than the list: the tab clicked from the
+/// quests page, the wheel scrolls them, and they are still there after a
+/// look at another page.
+#[test]
+#[ignore = "needs SKYRIM_DATA"]
+fn the_journals_stats_scroll_after_a_click_on_their_tab() {
+    const MENU: &str = "_root.QuestJournalFader.Menu_mc";
+    let data = JournalData {
+        stats: NAMES
+            .iter()
+            .map(|&name| JournalStat {
+                name,
+                value: Some(1),
+                category: 0,
+            })
+            .collect(),
+        ..Default::default()
+    };
+    let mut m = JournalMenu::new(load(sky_ui::journal_menu::PATH));
+    m.open(JournalPage::Quests, data);
+    settle!(m);
+    assert!(m.menu_mut().click(&format!("{MENU}.StatsTab")));
+    settle!(m);
+    let list = format!("{MENU}.StatsFader.Page_mc._StatsList");
+    let (start, down, up) = turn!(m, &list, "scrollPosition");
+    assert_eq!((down - start, up - down), (3.0, -1.0));
+    for tab in ["SystemTab", "StatsTab"] {
+        assert!(m.menu_mut().click(&format!("{MENU}.{tab}")));
+        settle!(m);
+    }
+    let count = m.menu_mut().get(&format!("{list}.EntriesA.length"));
+    assert_eq!(count, sky_ui::Value::Number(28.0));
 }
 
 #[test]
