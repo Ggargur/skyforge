@@ -1667,6 +1667,18 @@ impl ScriptHost {
         advance_clock(rt, &mut self.clock, &input.clock, input.dt, self.menu_mode);
     }
 
+    /// The hour a script set the clock to since the last call. The days
+    /// passed move by as much, the short way round, so that a save of this
+    /// game has the new hour.
+    pub fn take_hour_set(&mut self) -> Option<f32> {
+        let rt = self.runtime.as_mut()?;
+        let hour = rt.take_hour_set()?;
+        let days = f64::from(self.clock.start_hour) + self.clock.elapsed_hours;
+        let by = (f64::from(hour) - days + 12.0).rem_euclid(24.0) - 12.0;
+        self.clock.elapsed_hours += by.max(-days);
+        Some(hour)
+    }
+
     /// Gives the runtime the game time of `clock` that it has not had yet,
     /// at once (waiting, sleeping): its clocks, its cells' timers and the
     /// globals `GameHour`, `GameDaysPassed` and `TimeScale`.

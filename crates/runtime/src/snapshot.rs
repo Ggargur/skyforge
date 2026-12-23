@@ -451,8 +451,8 @@ impl Runtime {
             aliases,
             // Timers and who greeted are per session ([`crate::ambient`]).
             ambient: _,
-            // Animation event registrations are not saved (the host tells
-            // the graphs again after a load); the waits are, to end them.
+            // Animation event registrations are saved, and the waits, to
+            // end them.
             anim,
             barter,
             books,
@@ -487,6 +487,9 @@ impl Runtime {
             // Only while a time skip runs; a save has the timers due.
             game_updates_held: _,
             globals,
+            // Taken by the host within the frame; the hour is saved as the
+            // days passed.
+            hour_set: _,
             // A cache of records, rebuilt on demand.
             imads: _,
             inventories,
@@ -1203,6 +1206,7 @@ impl Runtime {
         // A save naming something else than a race has the record's.
         st.character.look = st.character.look.filter(|l| st.race_info(l.race).is_some());
         st.race_menu = false;
+        st.hour_set = None;
         st.save_requests = Default::default();
         st.triggers.restore(&snap.triggers);
         st.restore_progression(&snap.progression);

@@ -1167,6 +1167,12 @@ impl Runtime {
         }
     }
 
+    /// The hour a script set `GameHour` to since the last call, for the
+    /// host's clock to take.
+    pub fn take_hour_set(&mut self) -> Option<f32> {
+        lock(&self.shared).hour_set.take()
+    }
+
     /// Sets a global variable (the host keeps `GameHour` and friends up to
     /// date); false when `id` is not a global.
     pub fn set_global(&mut self, id: GlobalFormId, value: f32) -> bool {

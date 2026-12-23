@@ -504,7 +504,15 @@ fn global_get(st: &mut State, c: &NativeCall<'_>) -> Result<Value, String> {
 
 fn global_set(st: &mut State, c: &NativeCall<'_>) -> Result<Value, String> {
     let id = this_form(c)?;
-    if st.set_global(id, float(c, 0, 0.0)) {
+    let value = float(c, 0, 0.0);
+    if st.set_global(id, value) {
+        // The host's clock writes `GameHour` each frame: a script's hour
+        // has to reach the clock.
+        if id == GlobalFormId::new(st.player.plugin_index(), crate::conditions::GAME_HOUR)
+            && value.is_finite()
+        {
+            st.hour_set = Some(value.rem_euclid(24.0));
+        }
         Ok(Value::None)
     } else {
         Err(format!("{id:?} is not a global variable"))
