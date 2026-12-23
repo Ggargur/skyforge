@@ -23,7 +23,12 @@ struct Game {
 fn game(dir: &std::path::Path, without: &[(&str, &str)]) -> Game {
     let world = Arc::new(World::open(dir, &MASTERS).expect("world"));
     let vfs = Vfs::builder()
-        .archives(ARCHIVES.map(|n| dir.join(n)).into_iter().filter(|p| p.exists()))
+        .archives(
+            ARCHIVES
+                .map(|n| dir.join(n))
+                .into_iter()
+                .filter(|p| p.exists()),
+        )
         .build()
         .expect("vfs");
     let mut rt = Runtime::new(world.clone(), Archives(vfs), MemoryLog::default());
@@ -40,7 +45,8 @@ fn game(dir: &std::path::Path, without: &[(&str, &str)]) -> Game {
 impl Game {
     fn run(&mut self) {
         for _ in 0..600 {
-            self.rt.advance_time(std::time::Duration::from_millis(33), false, 0.0);
+            self.rt
+                .advance_time(std::time::Duration::from_millis(33), false, 0.0);
             self.rt.run_ops(100_000);
         }
     }
@@ -64,7 +70,11 @@ impl Game {
         panic!("no quest {edid}");
     }
 
-    fn alias(&self, (quest, aliases): &(GlobalFormId, Vec<(String, u32)>), name: &str) -> Option<GlobalFormId> {
+    fn alias(
+        &self,
+        (quest, aliases): &(GlobalFormId, Vec<(String, u32)>),
+        name: &str,
+    ) -> Option<GlobalFormId> {
         let (_, id) = aliases.iter().find(|(n, _)| n == name).expect(name);
         self.rt.alias_ref(*quest, *id)
     }
@@ -94,13 +104,17 @@ impl Game {
     fn form(&self, sig: &[u8; 4], edid: &str) -> GlobalFormId {
         let named = |id: &GlobalFormId| {
             let found = self.world.with_record(*id, |_, body| {
-                sky_esp::Subrecords::new(body.data())
-                    .flatten()
-                    .any(|s| s.signature.0 == *b"EDID" && s.data.strip_suffix(&[0]) == Some(edid.as_bytes()))
+                sky_esp::Subrecords::new(body.data()).flatten().any(|s| {
+                    s.signature.0 == *b"EDID" && s.data.strip_suffix(&[0]) == Some(edid.as_bytes())
+                })
             });
             matches!(found, Some(Ok(true)))
         };
-        self.world.ids_with_signature(*sig).into_iter().find(named).expect(edid)
+        self.world
+            .ids_with_signature(*sig)
+            .into_iter()
+            .find(named)
+            .expect(edid)
     }
 }
 
@@ -168,10 +182,9 @@ fn the_companions_raise_the_player_s_rank() {
         let player = ObjRef::new(form_handle(g.rt.player()), "Actor");
         let faction = Value::Object(ObjRef::new(form_handle(companions), "Faction"));
         let ask = |g: &mut Game, name: &str| {
-            let id = g
-                .rt
-                .vm_mut()
-                .call_method(player.clone(), name, vec![faction.clone()]);
+            let id =
+                g.rt.vm_mut()
+                    .call_method(player.clone(), name, vec![faction.clone()]);
             g.run();
             g.rt.vm_mut().take_result(id).expect("finished")
         };

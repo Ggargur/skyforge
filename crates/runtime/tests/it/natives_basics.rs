@@ -1,7 +1,7 @@
 //! The natives the census put first (`natives_census`).
 
-use crate::common::*;
 use crate::common::fills;
+use crate::common::*;
 use sky_papyrus::{ObjRef, Value};
 use sky_runtime::{Runtime, form_handle, summarize_log};
 
@@ -117,10 +117,20 @@ fn a_member_s_rank_is_moved() {
     let guard = || object(fills::GUARD_A, "Actor");
     let faction = || Value::Object(object(fills::FACT, "Faction"));
     let modify = |rt: &mut Runtime, by| {
-        call(rt, guard(), "ModFactionRank", vec![faction(), Value::Int(by)]);
+        call(
+            rt,
+            guard(),
+            "ModFactionRank",
+            vec![faction(), Value::Int(by)],
+        );
         call(rt, guard(), "GetFactionRank", vec![faction()]).to_int()
     };
-    call(&mut rt, guard(), "SetFactionRank", vec![faction(), Value::Int(1)]);
+    call(
+        &mut rt,
+        guard(),
+        "SetFactionRank",
+        vec![faction(), Value::Int(1)],
+    );
     assert_eq!(modify(&mut rt, 2), 3);
     assert_eq!(modify(&mut rt, i32::MAX), 127);
     assert_eq!(modify(&mut rt, -125), 2);

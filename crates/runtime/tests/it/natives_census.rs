@@ -113,15 +113,17 @@ fn calls(
             Opcode::CallParent => word(i.args.first())
                 .zip(classes.get(me))
                 .and_then(|(method, c)| declaring(classes, &c.parent, &method)),
-            Opcode::CallMethod => word(i.args.first()).zip(word(i.args.get(1))).and_then(
-                |(method, object)| {
-                    let class = match object.as_str() {
-                        "self" => me,
-                        o => locals.get(o).or_else(|| members.get(o))?,
-                    };
-                    declaring(classes, class, &method)
-                },
-            ),
+            Opcode::CallMethod => {
+                word(i.args.first())
+                    .zip(word(i.args.get(1)))
+                    .and_then(|(method, object)| {
+                        let class = match object.as_str() {
+                            "self" => me,
+                            o => locals.get(o).or_else(|| members.get(o))?,
+                        };
+                        declaring(classes, class, &method)
+                    })
+            }
             _ => None,
         };
         match found {
@@ -220,7 +222,12 @@ fn natives_the_masters_call() {
     };
     let world = Arc::new(World::open(&dir, &MASTERS).expect("world"));
     let vfs = Vfs::builder()
-        .archives(ARCHIVES.map(|n| dir.join(n)).into_iter().filter(|p| p.exists()))
+        .archives(
+            ARCHIVES
+                .map(|n| dir.join(n))
+                .into_iter()
+                .filter(|p| p.exists()),
+        )
         .build()
         .expect("vfs");
     let names: Vec<String> = vfs
@@ -268,9 +275,8 @@ fn natives_the_masters_call() {
                 .map(|v| (text(pex, v.name), text(pex, v.type_name)))
                 .collect();
             let states = o.states.iter().flat_map(|s| &s.functions);
-            let mut functions: Vec<(String, &Function)> = states
-                .map(|f| (text(pex, f.name), &f.function))
-                .collect();
+            let mut functions: Vec<(String, &Function)> =
+                states.map(|f| (text(pex, f.name), &f.function)).collect();
             for p in &o.properties {
                 if let sky_pex::PropertyBody::Functions { getter, setter } = &p.body {
                     let both = getter.iter().chain(setter);
@@ -309,7 +315,8 @@ fn natives_the_masters_call() {
     let reached = |name: &str| {
         let mut seen = BTreeSet::new();
         let mut at = name.to_owned();
-        while classes.get(&at).is_some_and(|c| at == name || !engine(c)) && seen.insert(at.clone()) {
+        while classes.get(&at).is_some_and(|c| at == name || !engine(c)) && seen.insert(at.clone())
+        {
             at = classes.get(&at).map_or(String::new(), |c| c.parent.clone());
         }
         seen
