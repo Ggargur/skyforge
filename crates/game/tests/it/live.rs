@@ -2508,6 +2508,54 @@ fn a_visitor_whose_own_cell_is_shown_too_stays_after_a_load() {
     assert!(g.shown(), "runs, listed: {}", g.host.is_listed(gid(ACTOR)));
 }
 
+/// A visitor a load left in the host goes from the picture when she goes
+/// elsewhere: moved by a script, or, by her package, before she runs.
+#[test]
+fn a_visitor_kept_by_a_load_leaves_no_figure_behind() {
+    let record_cell = gid(0xABC);
+    for by_package in [false, true] {
+        let to_the_inn = Arc::new(AtomicBool::new(false));
+        let goes = Arc::clone(&to_the_inn);
+        let townswoman = move || {
+            let mut a = innkeeper();
+            a.home = Some(SpaceKey::Exterior(gid(fx::TOWN)));
+            if !goes.load(Ordering::SeqCst) {
+                a.spec.packages.clear();
+                a.places.clear();
+            }
+            a
+        };
+        let (empty, hers) = (records(), townswoman.clone());
+        let cells: CellReader = Arc::new(move |cell| {
+            let mut c = empty(cell)?;
+            c.actors.clear();
+            if cell == record_cell {
+                c.actors.push(hers());
+            }
+            Some(c)
+        });
+        let mut g = with_actors(10.0, cells, Arc::new(move |_, _| Some(townswoman())));
+        g.go_to_town();
+        g.move_to(fx::TOWN_INN_DOOR, 500.0);
+        g.until(|g| g.running() && g.shown() && g.ai.is_visiting(gid(ACTOR)));
+        g.host
+            .cell_loaded(CellKey::Grid((50, 50)), vec![drawn_actor()]);
+        g.also = Some(record_cell);
+        g.frames();
+        let save = g.saved();
+        to_the_inn.store(by_package, Ordering::SeqCst);
+        g.load(save);
+        if !by_package {
+            g.until(|g| g.running() && g.shown());
+            g.move_to(fx::INN_FRONT_DOOR, -150.0);
+        }
+        g.until(|g| g.cell() == Some(gid(fx::INN)));
+        g.frames();
+        assert!(!g.running());
+        assert!(!g.shown(), "in the inn, drawn in town ({by_package})");
+    }
+}
+
 /// Someone of another grid cell of the space goes on running where she
 /// stands after a load, the cell of her record not shown.
 #[test]

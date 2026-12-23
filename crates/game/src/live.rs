@@ -1998,6 +1998,14 @@ impl LiveAi {
         }
     }
 
+    /// `actor` goes from where it visits. The host is asked whether or not
+    /// the visit was started here: a load keeps visitors in it, and one of
+    /// them may run at home by now.
+    fn stop_visit(&mut self, host: &mut ScriptHost, actor: GlobalFormId) {
+        self.visiting.remove(&actor);
+        host.leave(actor);
+    }
+
     /// Moves `actor` to `place` at once, out of the AI and any cell it is
     /// shown in: away, or home when the place is in its record's space.
     /// Only for an actor the player does not see go or come (see the
@@ -2017,9 +2025,7 @@ impl LiveAi {
         self.arrive_waits.remove(&actor);
         self.trips.remove(&actor);
         self.detours.remove(&actor);
-        if self.visiting.remove(&actor) {
-            host.leave(actor);
-        }
+        self.stop_visit(host, actor);
         let home = self.known.get(&actor).and_then(|k| k.home);
         let at_home = home == Some(place.space);
         let at = if at_home {
@@ -2581,9 +2587,7 @@ impl LiveAi {
                 self.driver.remove_actor(id);
                 self.written.remove(&id);
             }
-            if self.visiting.remove(&id) {
-                h.leave(id);
-            }
+            self.stop_visit(h, id);
             h.set_away(id, away.is_some_and(|w| w.out));
             match away {
                 Some(w) if w.out || !self.home_shown(h, id) => {
@@ -2800,9 +2804,7 @@ impl LiveAi {
         self.leave_waits.remove(&actor);
         self.arrive_waits.remove(&actor);
         self.detours.remove(&actor);
-        if self.visiting.remove(&actor) {
-            host.leave(actor);
-        }
+        self.stop_visit(host, actor);
         let out = home != Some(space);
         let cell = host
             .runtime_mut()
