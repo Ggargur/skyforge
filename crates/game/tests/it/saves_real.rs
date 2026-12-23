@@ -403,6 +403,7 @@ fn runtime_diff(a: &RuntimeSnapshot, b: &RuntimeSnapshot) -> Vec<String> {
         rng,
         say_waiting,
         scenes,
+        script_effects,
         shouts,
         powers_used,
         sound_plays,
@@ -421,6 +422,11 @@ fn runtime_diff(a: &RuntimeSnapshot, b: &RuntimeSnapshot) -> Vec<String> {
         user_logs,
         vm,
         weather,
+        ghosts,
+        invulnerable,
+        pc_dialogue,
+        cleared,
+        flying,
     } = a;
     let sky_papyrus::VmSnapshot {
         arrays,
@@ -472,6 +478,11 @@ fn runtime_diff(a: &RuntimeSnapshot, b: &RuntimeSnapshot) -> Vec<String> {
         &mut o,
     );
     list("essential", essential, &b.essential, &mut o);
+    list("ghosts", ghosts, &b.ghosts, &mut o);
+    list("invulnerable", invulnerable, &b.invulnerable, &mut o);
+    list("pc_dialogue", pc_dialogue, &b.pc_dialogue, &mut o);
+    list("cleared", cleared, &b.cleared, &mut o);
+    list("flying", flying, &b.flying, &mut o);
     list("evaluate", evaluate, &b.evaluate, &mut o);
     one("favorites", favorites, &b.favorites, &mut o);
     list("form_lists", form_lists, &b.form_lists, &mut o);
@@ -527,6 +538,7 @@ fn runtime_diff(a: &RuntimeSnapshot, b: &RuntimeSnapshot) -> Vec<String> {
         o.push("followers".into());
     }
     list("teammates", teammates, &b.teammates, &mut o);
+    list("script_effects", script_effects, &b.script_effects, &mut o);
     list("teleports", teleports, &b.teleports, &mut o);
     one("tethers", tethers, &b.tethers, &mut o);
     list("held_idles", held_idles, &b.held_idles, &mut o);

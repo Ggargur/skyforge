@@ -90,6 +90,21 @@ actor, and the faction's bounty functions (`GetCrimeGold`, `ModCrimeGold`,
 `IsGuard` and `GetCrimeGold` are evaluated. See
 [Perks, stealth and crime](perks-and-crime.md#scripts-and-conditions).
 
+Effects scripts play: `EffectShader.Play`/`Stop` (an `EFSH`) and
+`VisualEffect.Play`/`Stop` (an `RFCT`: an art object, a shader and flags),
+for the seconds asked, negative for until stopped, as the shipped scripts'
+comments say. They are drawn as a spell's hit shader and hit art are
+([Spell effects](magic.md#spell-effects)): on an actor the membrane, skin
+particles and addon models; on a thing the membrane over its model (no
+particles or addons yet) and the art where it stands. A visual effect's art
+turns to the object named when its flags ask (TODO(unverified): that the
+art's front is +Y), and one attached to the camera follows the
+eye. Nothing is drawn on an actor or thing that is not shown.
+A cell reset ends them, and so does the end of a reference made at play (a
+summoned creature sent away). TODO(unverified): that death,
+disabling and leaving the cell do not, and that playing one again starts it
+over.
+
 Animation events: `RegisterForAnimationEvent` and
 `UnregisterForAnimationEvent` (on a form, an alias or an active effect),
 `OnAnimationEvent` and `OnAnimationEventUnregistered`,

@@ -679,6 +679,9 @@ impl Runtime {
             match cmd {
                 Command::QuestStarted { quest, reset } => self.quest_started(quest, reset),
                 Command::PlayerMoved(t) => self.queue_teleport(t),
+                Command::RaceSwitched { actor } => {
+                    self.send_event(actor, "OnRaceSwitchComplete", vec![]);
+                }
                 Command::Died { actor, killer } => {
                     let arg = self.activator_value(killer);
                     self.send_event(actor, "OnDying", vec![arg.clone()]);
@@ -2466,6 +2469,44 @@ impl Runtime {
     /// Whether an actor is protected: only the player can kill it.
     pub fn is_protected(&self, actor: GlobalFormId) -> bool {
         lock(&self.shared).is_protected(actor).unwrap_or(false)
+    }
+
+    /// Whether an actor is a ghost (`Actor.SetGhost`, or its record):
+    /// blows and arrows go through it.
+    pub fn is_ghost(&self, actor: GlobalFormId) -> bool {
+        lock(&self.shared).is_ghost(actor).unwrap_or(false)
+    }
+
+    /// Whether an actor is invulnerable (`ActorBase.SetInvulnerable`, or
+    /// its record).
+    pub fn is_invulnerable(&self, actor: GlobalFormId) -> bool {
+        lock(&self.shared).is_invulnerable(actor)
+    }
+
+    /// `Actor.AllowPCDialogue`.
+    pub fn allow_pc_dialogue(&mut self, actor: GlobalFormId, on: bool) {
+        lock(&self.shared).actors.pc_dialogue.insert(actor, on);
+    }
+
+    /// Whether a script marked the location cleared.
+    pub fn location_cleared(&self, location: GlobalFormId) -> bool {
+        lock(&self.shared).location_cleared(location)
+    }
+
+    /// `Actor.SetGhost`.
+    pub fn set_ghost(&mut self, actor: GlobalFormId, on: bool) {
+        lock(&self.shared).actors.ghosts.insert(actor, on);
+    }
+
+    /// `ActorBase.SetInvulnerable` for the base of `actor`; false when it
+    /// is no actor.
+    pub fn set_invulnerable(&mut self, actor: GlobalFormId, on: bool) -> bool {
+        let mut st = lock(&self.shared);
+        let base = st.actor_base(actor);
+        if let Some(base) = base {
+            st.actors.invulnerable.insert(base, on);
+        }
+        base.is_some()
     }
 
     /// Sets the essential flag of an actor's base, as `SetEssential` on

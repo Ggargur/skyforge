@@ -262,11 +262,16 @@ pub(crate) enum Command {
     /// A reference's lock was locked or unlocked: `OnLockStateChanged`
     /// to its scripts.
     LockChanged { target: GlobalFormId },
+    /// `SetRace` on the player: `OnRaceSwitchComplete`.
+    /// Not saved: applied in the update that queued it.
+    RaceSwitched { actor: GlobalFormId },
 }
 
 pub(crate) struct State {
     /// Ranks, trades and dressing ([`crate::followers`]).
     pub(crate) followers: crate::followers::FollowersData,
+    /// What scripts play ([`crate::script_effects`]).
+    pub(crate) script_effects: Vec<crate::script_effects::ScriptEffect>,
     /// The player's teammates ([`crate::teammates`]).
     pub teammates: std::collections::BTreeSet<GlobalFormId>,
     pub world: Arc<World<'static>>,
@@ -534,6 +539,7 @@ impl State {
             markers: Default::default(),
             player_marker: None,
             followers: Default::default(),
+            script_effects: Default::default(),
             teammates: Default::default(),
             triggers: Default::default(),
             progression: Default::default(),

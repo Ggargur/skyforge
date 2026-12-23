@@ -56,6 +56,7 @@ mod followers;
 mod inventories;
 mod magic;
 mod markers;
+mod natives;
 mod owners;
 mod player_marker;
 mod powers;
@@ -67,6 +68,7 @@ mod rides;
 mod runtime;
 mod scene_idles;
 mod scenes;
+mod script_effects;
 mod shouts;
 mod sounds;
 mod speech;
@@ -137,6 +139,7 @@ pub(crate) const OPTIONAL: &[SavedSection] = &[
     section!(b"INVT", 3, inventories),
     section!(b"MAGI", 1, magic),
     section!(b"MARK", 1, markers),
+    section!(b"NATV", 1, natives),
     section!(b"OWNR", 1, owners),
     section!(b"PHYS", 1, bodies),
     section!(b"PIDL", 1, scene_idles),
@@ -146,6 +149,7 @@ pub(crate) const OPTIONAL: &[SavedSection] = &[
     section!(b"RGDL", 1, ragdolls),
     section!(b"RIDE", 1, rides),
     section!(b"RSET", 1, resets),
+    section!(b"SCFX", 1, script_effects),
     section!(b"SCNE", 1, scenes),
     section!(b"SHOU", 1, shouts),
     section!(b"SKY_", 1, weather),

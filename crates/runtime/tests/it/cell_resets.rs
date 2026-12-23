@@ -123,6 +123,44 @@ fn a_cell_with_hostile_actors_all_dead_is_cleared_and_waits_longer() {
 }
 
 #[test]
+fn a_location_set_cleared_keeps_its_cells_cleared_and_is_saved() {
+    let w = world();
+    let mut rt = runtime_on(w.clone());
+    let cave = || ObjRef::new(form_handle(lid(CAVE_LOCATION)), "Location");
+    let set = |rt: &mut Runtime, on| {
+        call(rt, cave(), "SetCleared", vec![sky_papyrus::Value::Bool(on)]);
+    };
+    let cleared = |w: &World<'_>| w.leveling().cells()[&lid(CAVE)].cleared;
+    // Left with its actors alive, then marked: the longer wait.
+    rt.cell_shown(lid(CAVE));
+    rt.cell_hidden(lid(CAVE), &cave_refs());
+    set(&mut rt, true);
+    assert!(cleared(&w));
+    assert!(call(&mut rt, cave(), "IsCleared", vec![]).truthy());
+    // Left while marked, as cleared as one whose hostiles are dead.
+    rt.cell_shown(lid(CAVE));
+    rt.cell_hidden(lid(CAVE), &cave_refs());
+    assert!(cleared(&w));
+    // Saved with the cell on screen: cleared by the mark there too.
+    rt.cell_shown(lid(CAVE));
+    let snapshot = rt.snapshot();
+    let other = world();
+    let mut copy = runtime_on(other.clone());
+    copy.restore(&snapshot);
+    assert!(call(&mut copy, cave(), "IsCleared", vec![]).truthy());
+    assert!(
+        snapshot
+            .resets
+            .left
+            .iter()
+            .any(|&(c, _, k)| c == lid(CAVE) && k)
+    );
+    set(&mut copy, false);
+    assert!(!cleared(&other));
+    assert!(!call(&mut copy, cave(), "IsCleared", vec![]).truthy());
+}
+
+#[test]
 fn the_timers_and_the_zones_levels_survive_a_save() {
     let w = world();
     let mut rt = runtime_on(w.clone());
@@ -328,6 +366,8 @@ fn a_dead_actor_respawns_by_its_bases_flags() {
     let mut rt = runtime_on(w.clone());
     rt.set_player_level(15);
     lair_cleared(&mut rt);
+    // A ghost by script is none once it comes back as new.
+    rt.set_ghost(lid(LAIR_BANDIT), true);
     // A body the physics moved.
     rt.set_reference_placement(lid(LAIR_BANDIT), [500.0, 0.0, 0.0], [0.0, 0.0, 1.0]);
     // The lair is cleared (all four dead): 300 hours, not 100.
@@ -340,6 +380,7 @@ fn a_dead_actor_respawns_by_its_bases_flags() {
     assert_eq!(rt.placement(lid(LAIR_BANDIT)).unwrap().angle, [0.0; 3]);
     let health = rt.actor_value(lid(LAIR_BANDIT), "health").unwrap();
     assert!(health > 0.0, "alive again with health: {health}");
+    assert!(!rt.is_ghost(lid(LAIR_BANDIT)));
     // Unique, essential and without the flag stay dead.
     assert!(rt.is_dead(lid(LAIR_BOSS)), "unique");
     assert!(rt.is_dead(lid(LAIR_WARDEN)), "essential");
@@ -468,10 +509,23 @@ fn a_container_with_the_respawn_flag_refills_and_one_without_keeps_its_contents(
     rt.add_item(lid(LAIR_BOX), lid(LOOT_HIGH), 3);
     rt.set_player_level(25);
     rt.cell_hidden(lid(LAIR), &lair_refs());
+    // A script plays on what resets and on the player.
+    let effect = |target| sky_runtime::script_effects::ScriptEffect {
+        target,
+        form: lid(LOOT_LOW),
+        facing: None,
+        elapsed: 0.0,
+        duration: None,
+    };
+    let mut snap = rt.snapshot();
+    snap.script_effects = vec![effect(lid(LAIR_CHEST)), effect(rt.player())];
+    rt.restore(&snap);
     // Not due: as the player left them.
     come_back(&mut rt, &w, 99.0);
     assert_eq!(rt.item_count(lid(LAIR_CHEST), lid(LOOT_LOW)), 0);
+    assert_eq!(rt.script_effects().len(), 2);
     come_back(&mut rt, &w, 1.0);
+    assert_eq!(rt.script_effects(), [effect(rt.player())]);
     // The chest rolled anew at level 25; the box is as it was left.
     assert_eq!(rt.item_count(lid(LAIR_CHEST), lid(LOOT_LOW)), 0);
     assert_eq!(rt.item_count(lid(LAIR_CHEST), lid(LOOT_HIGH)), 1);

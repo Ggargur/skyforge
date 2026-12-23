@@ -476,6 +476,7 @@ mod tests {
                 combat,
                 art,
                 place: &|_| None,
+                thing: &|_| None,
                 clock,
             }
         }
@@ -548,6 +549,7 @@ mod tests {
             combat: &mut combat,
             art: &mut art,
             place: &place,
+            thing: &|_| None,
             clock: 0.0,
         };
         fx.update(&mut f, &rt, &mut scene);

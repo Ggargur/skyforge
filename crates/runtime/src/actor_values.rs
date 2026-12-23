@@ -569,6 +569,11 @@ impl State {
         if self.reference(id).is_some_and(|r| r.dead) {
             return HitOutcome::Ignored;
         }
+        // A ghost and the invulnerable keep what they have.
+        if amount > 0.0 && self.unharmed(id) {
+            let left = self.av_get(id, HEALTH);
+            return left.map_or(HitOutcome::Ignored, HitOutcome::Damaged);
+        }
         let Some(v) = self.actor_values(id) else {
             return HitOutcome::Ignored;
         };
@@ -640,7 +645,10 @@ impl State {
 
     /// A melee hit: `OnHit` to the target's scripts, then the damage.
     pub fn hit(&mut self, h: Hit) -> HitOutcome {
-        if self.reference(h.target).is_some_and(|r| r.dead) {
+        // A blow goes through a ghost: no `OnHit`.
+        if self.reference(h.target).is_some_and(|r| r.dead)
+            || self.is_ghost(h.target).unwrap_or(false)
+        {
             return HitOutcome::Ignored;
         }
         self.commands.push_back(Command::Hit {

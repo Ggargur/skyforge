@@ -213,6 +213,10 @@ impl State {
             r.remove(&id);
         }
         a.essential.remove(&id);
+        a.ghosts.remove(&id);
+        a.pc_dialogue.remove(&id);
+        a.flying.remove(&id);
+        a.leveled_asked.retain(|_, r| *r != id);
         a.packages.remove(&id);
         a.evaluate.retain(|&x| x != id);
         a.values.remove(&id);
@@ -234,6 +238,7 @@ impl State {
         self.speech.forget(id);
         self.controls.restrained.remove(&id);
         self.followers.dressed.remove(&id);
+        crate::script_effects::leave_out(&mut self.script_effects, |&x| x == id);
         self.forget_level(id);
     }
 }
@@ -255,6 +260,9 @@ impl RuntimeSnapshot {
         self.combat_targets.retain(|(a, b)| !out(a) && !out(b));
         self.reactions.retain(|(a, b, _)| !out(a) && !out(b));
         self.essential.retain(|(a, _)| !out(a));
+        self.ghosts.retain(|(a, _)| !out(a));
+        self.pc_dialogue.retain(|(a, _)| !out(a));
+        self.flying.retain(|(a, _)| !out(a));
         self.packages.retain(|(a, _)| !out(a));
         self.evaluate.retain(|a| !out(a));
         self.registrations.retain(|(h, _, _)| !handles.contains(h));
@@ -278,6 +286,7 @@ impl RuntimeSnapshot {
         self.speech.intimidated.retain(|a| !out(a));
         self.controls.restrained.retain(|a| !out(a));
         self.followers.dressed.retain(|a| !out(a));
+        crate::script_effects::leave_out(&mut self.script_effects, out);
         // Only references: an encounter zone is a base record, never a
         // temporary reference, so its kept level stays.
         self.progression.locks.references.retain(|r, _| !out(r));

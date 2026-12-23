@@ -53,6 +53,7 @@ mod real_data;
 mod respawn_real;
 mod runtime;
 mod scenes;
+mod script_effects;
 mod services;
 mod shouts;
 mod snapshot;

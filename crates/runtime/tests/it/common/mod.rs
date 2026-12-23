@@ -553,6 +553,21 @@ pub fn library() -> Vec<Script> {
             .extends("Form")
             .func("", "SendStoryEvent", story_event_native())
             .func("", "SendStoryEventAndWait", story_event_native()),
+        Script::new("EffectShader")
+            .extends("Form")
+            .func("", "Play", nat("None", &[("o", "ObjectReference"), f]))
+            .func("", "Stop", nat("None", &[("o", "ObjectReference")])),
+        Script::new("VisualEffect")
+            .extends("Form")
+            .func(
+                "",
+                "Play",
+                nat(
+                    "None",
+                    &[("o", "ObjectReference"), f, ("x", "ObjectReference")],
+                ),
+            )
+            .func("", "Stop", nat("None", &[("o", "ObjectReference")])),
         Script::new("ImageSpaceModifier")
             .extends("Form")
             .func("", "Apply", nat("None", &[f]))
@@ -564,7 +579,9 @@ pub fn library() -> Vec<Script> {
             .extends("Form")
             .func("", "SetKeywordData", nat("None", &[("k", "Keyword"), f]))
             .func("", "GetKeywordData", nat("Float", &[("k", "Keyword")]))
-            .func("", "IsChild", nat("Bool", &[("o", "Location")])),
+            .func("", "IsChild", nat("Bool", &[("o", "Location")]))
+            .func("", "SetCleared", nat("None", &[b]))
+            .func("", "IsCleared", nat("Bool", &[])),
         Script::new("Faction")
             .extends("Form")
             .func(
@@ -819,7 +836,9 @@ pub fn library() -> Vec<Script> {
             .func("", "SetEssential", nat("None", &[b]))
             .func("", "SetProtected", nat("None", &[b]))
             .func("", "IsEssential", nat("Bool", &[]))
-            .func("", "IsProtected", nat("Bool", &[])),
+            .func("", "IsProtected", nat("Bool", &[]))
+            .func("", "SetInvulnerable", nat("None", &[b]))
+            .func("", "IsInvulnerable", nat("Bool", &[])),
         Script::new("Idle").extends("Form"),
         Script::new("Actor")
             .extends("ObjectReference")
@@ -879,6 +898,10 @@ pub fn library() -> Vec<Script> {
             )
             .func("", "Resurrect", nat("None", &[]))
             .func("", "IsGhost", nat("Bool", &[]))
+            .func("", "SetGhost", nat("None", &[b]))
+            .func("", "SetAllowFlying", nat("None", &[b]))
+            .func("", "IsAllowedToFly", nat("Bool", &[]))
+            .func("", "AllowPCDialogue", nat("None", &[b]))
             .func("", "IsInCombat", nat("Bool", &[]))
             .func("", "IsCommandedActor", nat("Bool", &[]))
             .func("", "DamageActorValue", nat("None", &[("s", "String"), f]))

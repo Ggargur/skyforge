@@ -1992,6 +1992,22 @@ impl State {
         }
     }
 
+    /// Whether an effect on `actor` changes the actor value `name`.
+    pub(crate) fn has_effect_on(&mut self, actor: GlobalFormId, name: &str) -> bool {
+        let mut i = 0;
+        while let Some(e) = self.magic.active.get(&actor).and_then(|l| l.get(i)) {
+            let (source, index) = (e.source, usize::from(e.index));
+            i += 1;
+            let value = self
+                .magic_item(source)
+                .and_then(|m| m.effects.get(index).and_then(|e| e.def.actor_value));
+            if value == Some(name) {
+                return true;
+            }
+        }
+        false
+    }
+
     /// Checks the conditions of the effects on everyone again: those that
     /// no longer hold end their effect, and the abilities of the living
     /// are put back where they are missing (a condition that holds again,
@@ -2083,6 +2099,29 @@ impl State {
                 continue;
             }
             if def.level_capped() && self.level_for_magic(c.target) as f32 > e.magnitude {
+                out.kept_off += 1;
+                continue;
+            }
+            // Nobody else's harm lands on a ghost or the invulnerable;
+            // a hostile spell still strikes the latter.
+            if c.caster != Some(c.target)
+                && (def.hostile() || def.detrimental())
+                && self.unharmed(c.target)
+            {
+                if def.hostile()
+                    && !hit_sent
+                    && def.flags & MGEF_NO_HIT_EVENT == 0
+                    && !self.is_ghost(c.target).unwrap_or(false)
+                {
+                    hit_sent = true;
+                    self.commands.push_back(Command::Hit {
+                        target: c.target,
+                        attacker: c.caster,
+                        source: Some(c.item.id),
+                        power: false,
+                        blocked: false,
+                    });
+                }
                 out.kept_off += 1;
                 continue;
             }
@@ -2448,6 +2487,10 @@ impl State {
         amount: f32,
     ) -> (f32, Option<HitOutcome>) {
         if !amount.is_finite() || amount <= 0.0 {
+            return (0.0, None);
+        }
+        // What was on it before it could not be harmed takes nothing.
+        if def.detrimental() && caster != Some(target) && self.unharmed(target) {
             return (0.0, None);
         }
         let mut values = vec![(def.actor_value, 1.0)];

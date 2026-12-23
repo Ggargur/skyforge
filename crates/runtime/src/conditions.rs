@@ -512,6 +512,9 @@ impl Queries for StateQueries<'_> {
         let name = actor_value_name(value)?;
         self.st.av_percentage(actor, name)
     }
+    fn allowed_to_fly(&mut self, actor: GlobalFormId) -> Option<bool> {
+        Some(self.st.allowed_to_fly(actor))
+    }
     fn is_guard(&mut self, actor: GlobalFormId) -> bool {
         self.st.is_guard(actor)
     }

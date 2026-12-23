@@ -11,6 +11,7 @@
 //! is only equipped (vanilla's `mIdle`).
 
 use std::collections::{HashMap, HashSet};
+use std::sync::Arc;
 
 use glam::{Mat4, Quat, Vec3};
 use sky_loadorder::GlobalFormId;
@@ -23,12 +24,14 @@ use crate::combat::Combat;
 use crate::player_body::{PLAYER_KEY, VIEW_MODEL_KEY};
 use crate::sink::SceneSink;
 use crate::spell_art::{self, SpellArt};
+use sky_records::shout::rfct_flags;
 
 /// Effect keys: a tag in the top byte, the rest hashed from what it is.
 const TAG_HAND: u64 = 0xA4;
 const TAG_STREAM: u64 = 0xA6;
 const TAG_HIT: u64 = 0xA7;
 const TAG_EXPLOSION: u64 = 0xA8;
+const TAG_SCRIPT: u64 = 0xAB;
 
 /// The effect key of `tag` for `a` and `b`.
 pub(crate) fn fx_key(tag: u64, a: u64, b: u64) -> u64 {
@@ -92,6 +95,8 @@ pub struct FxFrame<'a, 'w> {
     /// An actor's feet, yaw and height, for those whose skeleton is not
     /// posed.
     pub place: &'a dyn Fn(GlobalFormId) -> Option<(Vec3, f32, f32)>,
+    /// The model and transform of a shown reference that is no actor.
+    pub thing: &'a dyn Fn(GlobalFormId) -> Option<(String, Mat4)>,
     /// Seconds of play.
     pub clock: f32,
 }
@@ -113,6 +118,8 @@ pub struct SpellFx {
     enchant: crate::enchant_fx::EnchantFx,
     /// Hit art drawn.
     hit_art: HashSet<u64>,
+    /// The addon pieces of the shaders scripts play, by target and `EFSH`.
+    script_pieces: HashMap<(GlobalFormId, GlobalFormId), Arc<[String]>>,
     explosions: Vec<Explosion>,
     /// Spell missiles drawn as effects.
     missiles: HashSet<u64>,
@@ -325,6 +332,7 @@ impl SpellFx {
         }
         self.enchant.clear(scene);
         self.shown.clear();
+        self.script_pieces.clear();
         self.player_hands = [None; 2];
     }
 
@@ -520,10 +528,7 @@ impl SpellFx {
     fn draw_hits(&mut self, f: &mut FxFrame<'_, '_>, rt: &Runtime, scene: &mut dyn SceneSink) {
         let me = rt.player();
         let clock = f.clock;
-        let mut membranes = HashSet::new();
-        let mut particles = HashSet::new();
-        let mut addons = HashSet::new();
-        let mut arts = HashSet::new();
+        let mut drawn = Drawn::default();
         let mut gone = Vec::new();
         for (&(target, effect), s) in &mut self.shown {
             // An effect kept on its target keeps showing, and one the
@@ -551,72 +556,33 @@ impl SpellFx {
                 actor_key(target)
             };
             let t = clock - s.started;
-            if let Some(def) = s.shader.and_then(|id| f.art.membrane(f.world, id)) {
-                let slot = slot_of(effect);
-                let m = spell_art::membrane_material(&def, t, Some(left));
-                let shows = m.is_some();
-                scene.set_membrane(&key, slot, m);
-                if shows {
-                    membranes.insert((key.clone(), slot));
-                }
-            }
-            if let Some(def) = s.shader.and_then(|id| f.art.particles(f.world, id)) {
-                let slot = slot_of(effect);
-                let rate = spell_art::birth_rate(&def.birth, t);
-                if rate > 0.0 {
-                    scene.set_skin_particles(
-                        &key,
-                        slot,
-                        Some(sky_render::SkinParticles {
-                            desc: std::sync::Arc::clone(&def.desc),
-                            rate,
-                            offset: def.offset,
-                        }),
-                    );
-                    particles.insert((key.clone(), slot));
-                }
-            }
-            if let Some(def) = s.shader.and_then(|id| f.art.addons(f.world, id)) {
-                let pieces = s.pieces.get_or_insert_with(|| {
-                    spell_art::addon_pieces(&def, target.0 ^ effect.0.rotate_left(32))
-                });
-                let fade = spell_art::addon_fade(&def, t, Some(left));
-                if !pieces.is_empty() && fade > 0.0 {
-                    let slot = slot_of(effect);
-                    scene.set_skin_addons(
-                        &key,
-                        slot,
-                        Some(sky_render::SkinAddons {
-                            models: std::sync::Arc::clone(pieces),
-                            scale: spell_art::addon_scale(&def, t, Some(left)),
-                            fade,
-                        }),
-                    );
-                    addons.insert((key.clone(), slot));
-                }
+            if let Some(shader) = s.shader {
+                let seed = target.0 ^ effect.0.rotate_left(32);
+                let at = (&*key, slot_of(effect), shader);
+                drawn.shader(f, scene, at, (t, Some(left)), (seed, &mut s.pieces));
             }
             if let Some(model) = s.art.and_then(|id| f.art.model(f.world, id)) {
                 let node = scene
                     .effect_attach_node(model)
                     .unwrap_or_else(|| spell_art::HIT_ART_NODE.to_owned());
-                let m = scene.actor_node_world(&key, &node).or_else(|| {
-                    (f.place)(target).map(|(feet, yaw, h)| {
-                        Mat4::from_rotation_translation(
-                            Quat::from_rotation_z(yaw),
-                            feet + Vec3::Z * h * 0.6,
-                        )
-                    })
-                });
+                let m = actor_spot(f.place, &*scene, target, &key, &node);
                 if let Some(m) = m {
                     let k = fx_key(TAG_HIT, target.0, effect.0);
                     scene.set_effect(k, model, scaled_art(m, s.art_scale), None);
-                    arts.insert(k);
+                    drawn.arts.insert(k);
                 }
             }
         }
         for k in gone {
             self.shown.remove(&k);
         }
+        self.draw_scripted(f, rt, scene, &mut drawn);
+        let Drawn {
+            membranes,
+            particles,
+            addons,
+            arts,
+        } = drawn;
         for (key, slot) in self.membranes.difference(&membranes) {
             scene.set_membrane(key, *slot, None);
         }
@@ -633,6 +599,176 @@ impl SpellFx {
             scene.remove_effect(*k, true);
         }
         self.hit_art = arts;
+    }
+
+    /// The effect shaders and visual effects scripts play: on an actor as
+    /// a spell's on whom it hits; on a thing, its art where it stands and
+    /// its shader over its model.
+    fn draw_scripted(
+        &mut self,
+        f: &mut FxFrame<'_, '_>,
+        rt: &Runtime,
+        scene: &mut dyn SceneSink,
+        drawn: &mut Drawn,
+    ) {
+        let me = rt.player();
+        let mut pieces = std::mem::take(&mut self.script_pieces);
+        let mut kept = HashMap::new();
+        for e in rt.script_effects() {
+            let visual = f.art.visual(f.world, e.form);
+            let shader = visual.map_or(Some(e.form), |v| v.shader);
+            let art = visual.and_then(|v| v.art);
+            let flags = visual.map_or(0, |v| v.flags);
+            let left = e.duration.map(|d| d - e.elapsed);
+            let thing = (f.thing)(e.target);
+            let key = if e.target == me {
+                PLAYER_KEY.to_owned()
+            } else {
+                actor_key(e.target)
+            };
+            // Only on what is shown: not on an actor away in another
+            // space, nor on a disabled thing.
+            if e.target != me && thing.is_none() && !scene.has_actor(&key) {
+                continue;
+            }
+            if let Some(shader) = shader {
+                if let Some((model, m)) = &thing {
+                    if let Some(def) = f.art.membrane(f.world, shader)
+                        && let Some(mat) = spell_art::membrane_material(&def, e.elapsed, left)
+                    {
+                        let id = fx_key(TAG_SCRIPT, e.target.0, shader.0);
+                        scene.set_model_membrane(id, model, *m, false, mat);
+                    }
+                } else {
+                    let k = (e.target, shader);
+                    let mut p = pieces.remove(&k);
+                    let at = (&*key, slot_of(shader), shader);
+                    let seed = e.target.0 ^ shader.0.rotate_left(32);
+                    drawn.shader(f, scene, at, (e.elapsed, left), (seed, &mut p));
+                    if let Some(p) = p {
+                        kept.insert(k, p);
+                    }
+                }
+            }
+            if let Some(model) = art.and_then(|id| f.art.model(f.world, id)) {
+                let eye = f
+                    .combat
+                    .player
+                    .eye
+                    .filter(|_| flags & rfct_flags::ATTACH_TO_CAMERA != 0);
+                let at = if let Some(eye) = eye {
+                    // At the camera; it turns with the view when asked.
+                    let aim = f
+                        .combat
+                        .player
+                        .aim
+                        .filter(|_| flags & rfct_flags::INHERIT_ROTATION != 0);
+                    Some(aim.map_or(Mat4::from_translation(eye), |a| along(eye, a)))
+                } else if let Some((_, m)) = &thing {
+                    Some(*m)
+                } else {
+                    let node = scene
+                        .effect_attach_node(model)
+                        .unwrap_or_else(|| spell_art::HIT_ART_NODE.to_owned());
+                    actor_spot(f.place, &*scene, e.target, &key, &node)
+                };
+                // Turned to face what the script named. TODO(unverified):
+                // that the art's front is +Y.
+                let toward = e
+                    .facing
+                    .filter(|_| flags & rfct_flags::ROTATE_TO_FACE_TARGET != 0)
+                    .and_then(|t| rt.position(t));
+                let at = at.map(|m| match toward {
+                    Some(to) => along(m.w_axis.truncate(), Vec3::from(to) - m.w_axis.truncate()),
+                    None => m,
+                });
+                if let Some(m) = at.filter(|m| m.is_finite()) {
+                    let k = fx_key(TAG_SCRIPT, e.target.0, e.form.0);
+                    scene.set_effect(k, model, m, None);
+                    drawn.arts.insert(k);
+                }
+            }
+        }
+        self.script_pieces = kept;
+    }
+}
+
+/// Where hit art hangs on an actor: its node `node` as drawn, else a spot
+/// before its chest.
+fn actor_spot(
+    place: &dyn Fn(GlobalFormId) -> Option<(Vec3, f32, f32)>,
+    scene: &dyn SceneSink,
+    actor: GlobalFormId,
+    key: &str,
+    node: &str,
+) -> Option<Mat4> {
+    scene.actor_node_world(key, node).or_else(|| {
+        place(actor).map(|(feet, yaw, h)| {
+            Mat4::from_rotation_translation(Quat::from_rotation_z(yaw), feet + Vec3::Z * h * 0.6)
+        })
+    })
+}
+
+/// What a frame draws over actors and hangs on them.
+#[derive(Default)]
+struct Drawn {
+    membranes: HashSet<(String, u32)>,
+    particles: HashSet<(String, u32)>,
+    addons: HashSet<(String, u32)>,
+    arts: HashSet<u64>,
+}
+
+impl Drawn {
+    /// The `EFSH` `shader` over the actor `key` in `slot`, `t` seconds in
+    /// with `left` to go (None: without end): membrane, skin particles and
+    /// addon models, the latter drawn by `seed` once into `pieces`.
+    fn shader(
+        &mut self,
+        f: &mut FxFrame<'_, '_>,
+        scene: &mut dyn SceneSink,
+        (key, slot, shader): (&str, u32, GlobalFormId),
+        (t, left): (f32, Option<f32>),
+        (seed, pieces): (u64, &mut Option<Arc<[String]>>),
+    ) {
+        if let Some(def) = f.art.membrane(f.world, shader) {
+            let m = spell_art::membrane_material(&def, t, left);
+            let shows = m.is_some();
+            scene.set_membrane(key, slot, m);
+            if shows {
+                self.membranes.insert((key.to_owned(), slot));
+            }
+        }
+        if let Some(def) = f.art.particles(f.world, shader) {
+            let rate = spell_art::birth_rate(&def.birth, t);
+            if rate > 0.0 {
+                scene.set_skin_particles(
+                    key,
+                    slot,
+                    Some(sky_render::SkinParticles {
+                        desc: Arc::clone(&def.desc),
+                        rate,
+                        offset: def.offset,
+                    }),
+                );
+                self.particles.insert((key.to_owned(), slot));
+            }
+        }
+        if let Some(def) = f.art.addons(f.world, shader) {
+            let pieces = pieces.get_or_insert_with(|| spell_art::addon_pieces(&def, seed));
+            let fade = spell_art::addon_fade(&def, t, left);
+            if !pieces.is_empty() && fade > 0.0 {
+                scene.set_skin_addons(
+                    key,
+                    slot,
+                    Some(sky_render::SkinAddons {
+                        models: Arc::clone(pieces),
+                        scale: spell_art::addon_scale(&def, t, left),
+                        fade,
+                    }),
+                );
+                self.addons.insert((key.to_owned(), slot));
+            }
+        }
     }
 }
 
@@ -684,6 +820,7 @@ mod tests {
             combat,
             art,
             place: &|_| None,
+            thing: &|_| None,
             clock,
         }
     }

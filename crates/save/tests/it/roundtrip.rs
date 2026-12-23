@@ -2358,3 +2358,51 @@ fn a_teammate_without_favours_round_trips_and_a_load_ends_the_favour_state() {
         Err(sky_save::Error::Corrupt(_))
     ));
 }
+
+#[test]
+fn script_effects_round_trip_and_bad_ones_are_refused() {
+    use sky_runtime::script_effects::ScriptEffect;
+    let mut game = quest_game();
+    let world = common::social::world();
+    let mut save = save_of(&mut game);
+    let names: Vec<&str> = world
+        .load_order()
+        .plugins()
+        .iter()
+        .map(|p| p.name.as_str())
+        .collect();
+    let guard = gid(common::social::GUARD);
+    let endless = ScriptEffect {
+        target: guard,
+        form: guard,
+        facing: None,
+        elapsed: 3.0,
+        duration: None,
+    };
+    save.runtime.script_effects = vec![endless];
+    let bytes = sky_save::write(&save, world.load_order());
+    let (back, _) = sky_save::read(&bytes, world.load_order()).expect("read");
+    assert_eq!(back.runtime.script_effects, vec![endless]);
+    let without = sky_save::write_without(&save, &names, &[*b"SCFX"]);
+    let (old, _) = sky_save::read(&without, world.load_order()).expect("read");
+    assert!(old.runtime.script_effects.is_empty());
+    let (mut copy, _) = runtime_over(world.clone());
+    copy.restore(&back.runtime);
+    assert_eq!(copy.script_effects(), vec![endless]);
+    let nan = ScriptEffect {
+        elapsed: f32::NAN,
+        ..endless
+    };
+    let negative = ScriptEffect {
+        duration: Some(-1.0),
+        ..endless
+    };
+    for bad in [vec![endless, endless], vec![nan], vec![negative]] {
+        save.runtime.script_effects = bad;
+        let bytes = sky_save::write(&save, world.load_order());
+        assert!(matches!(
+            sky_save::read(&bytes, world.load_order()),
+            Err(sky_save::Error::Corrupt(_))
+        ));
+    }
+}

@@ -129,6 +129,8 @@ dropped and reported.
 - the relationship ranks scripts set and the followers a trade dressed
   (section `FLWR`; a save without it has the records' ranks and nobody
   dressed);
+- the effects scripts play, with the seconds they have played (section
+  `SCFX`; a save without it plays none);
 - the player's teammates (section `TEAM`; a save without it has none) and
   who is inside which trigger volume (section `TRIG`);
 - AI packages;

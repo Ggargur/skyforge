@@ -371,6 +371,12 @@ fn full_save() -> SaveGame {
         entries: vec![(f(37), 3), (f(38), 1)],
         travel_off: true,
     };
+    // `NATV`
+    rt.ghosts = vec![(f(74), true)];
+    rt.invulnerable = vec![(f(75), false)];
+    rt.pc_dialogue = vec![(f(76), false)];
+    rt.cleared = vec![(f(77), true)];
+    rt.flying = vec![(f(78), false)];
     // `OWNR`
     rt.owners = sky_runtime::owners::OwnerSnapshot {
         refs: vec![
@@ -491,6 +497,14 @@ fn full_save() -> SaveGame {
     };
     // `TEAM`
     rt.teammates = vec![f(39), f(40)];
+    // `SCFX`
+    rt.script_effects = vec![sky_runtime::script_effects::ScriptEffect {
+        target: f(41),
+        form: f(42),
+        facing: Some(f(2)),
+        elapsed: 1.5,
+        duration: Some(8.0),
+    }];
     // `THIF`
     rt.lockpicking = LockpickSnapshot {
         health: 0.5,
@@ -584,6 +598,7 @@ const PINS: &[([u8; 4], u64, usize, u64)] = &[
     (*b"INVT", 3, 62, 0x737f32aa3316d803),
     (*b"MAGI", 1, 70, 0x09d1d0ff5a92f27b),
     (*b"MARK", 1, 12, 0x61ed6889d003a949),
+    (*b"NATV", 1, 25, 0x93fcc5154aa19ee2),
     (*b"OWNR", 1, 17, 0x7c478e397b8ea53e),
     (*b"PHYS", 1, 59, 0xf2e0198dab40d162),
     (*b"PIDL", 1, 9, 0x4176c23bf5821977),
@@ -596,6 +611,7 @@ const PINS: &[([u8; 4], u64, usize, u64)] = &[
     (*b"RIDE", 1, 8, 0x858a978c09449802),
     (*b"RSET", 1, 27, 0x6156589b14aa6b36),
     (*b"RUNT", 1, 60, 0xbc495fdae247ff28),
+    (*b"SCFX", 1, 21, 0x46d22876e5a10084),
     (*b"SCNE", 1, 17, 0x0a7ae385c1549ee2),
     (*b"SHOU", 1, 28, 0xedc9dd1465758319),
     (*b"SKY_", 1, 19, 0xd2914715561265ab),
