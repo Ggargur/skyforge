@@ -95,17 +95,16 @@ fn a_load_puts_the_player_back_to_flying_or_walking() {
         let (s, _) = sky_save::read(&bytes, world.load_order()).expect("reads");
         s.player.expect("player").flying
     };
-    let mut r = saved(|_| {});
+    let mut r = saved_in_the_inn();
     let was = flying(&r);
     r.step(&Input::press(KeyCode::F1));
-    r.step(&Input::press(KeyCode::F9));
-    // The load clears the runtime's mark below.
     let me = r.session.runtime().expect("runtime").player();
     r.session
         .runtime_mut()
         .expect("runtime")
         .set_actor_value(me, "Health", 7.0);
-    r.until("the save to load", 60, |s, _| health(s) != Some(7.0));
+    r.step(&Input::press(KeyCode::F9));
+    r.until("the save to load", 60, |s, _| health(s) == Some(321.0));
     std::fs::remove_file(r.save_path()).expect("remove");
     r.step(&Input::press(KeyCode::F5));
     let path = r.save_path();
