@@ -261,6 +261,8 @@ pub struct RuntimeSnapshot {
     pub controls: crate::player_controls::ControlsState,
     /// Carts tied to horses ([`crate::tether`]).
     pub tethers: Vec<(GlobalFormId, crate::tether::Tether)>,
+    /// Actors tied to vehicles ([`crate::vehicle`]).
+    pub riders: Vec<(GlobalFormId, GlobalFormId)>,
     /// What the player chose in character creation.
     pub character: crate::character::Character,
     /// Map markers whose flags differ from their records'.
@@ -492,6 +494,7 @@ impl Runtime {
             books,
             controls,
             tethers,
+            riders,
             favorites,
             markers,
             progression: _,
@@ -524,6 +527,7 @@ impl Runtime {
         let books = books.snapshot();
         let favorites = favorites.snapshot();
         let tethers = tethers.iter().map(|(c, t)| (*c, *t)).collect();
+        let riders = riders.iter().map(|(r, v)| (*r, *v)).collect();
         let controls = crate::player_controls::ControlsState {
             turn: None,
             ..controls.clone()
@@ -822,6 +826,7 @@ impl Runtime {
             books,
             controls,
             tethers,
+            riders,
             favorites,
             character,
             markers,
@@ -1121,6 +1126,7 @@ impl Runtime {
         st.favorites.restore(&snap.favorites);
         st.controls = snap.controls.clone();
         st.tethers = snap.tethers.iter().copied().collect();
+        st.riders = snap.riders.iter().copied().collect();
         st.markers.restore(&snap.markers);
         st.character = snap.character.clone();
         // A save naming something else than a race has the record's.

@@ -33,6 +33,7 @@ mod ai;
 mod audio;
 mod books;
 mod carts;
+mod rides;
 mod controls;
 mod crafting;
 mod fast_travel;
@@ -449,6 +450,8 @@ pub struct Session<A: AudioOut> {
     furniture: crate::player_furniture::PlayerFurniture,
     /// Where the tied carts were put this frame.
     carts: carts::CartPoses,
+    /// The way the seat the player rides faces (`rides.rs`).
+    ride_heading: Option<f32>,
     /// Walking instead of running (Caps Lock).
     walk_toggle: bool,
     /// The collision world and the walking player.
@@ -877,6 +880,7 @@ impl<A: AudioOut> Session<A> {
             camera_settings: crate::view::CameraSettings::default(),
             furniture: Default::default(),
             carts: Default::default(),
+            ride_heading: None,
             walk_toggle: !config.controls.always_run,
             rig,
             travel,
@@ -1168,6 +1172,7 @@ impl<A: AudioOut> Session<A> {
         self.start_menu_load();
         if !paused {
             self.update_carts(dt);
+            self.update_rides();
         }
         self.update_scripts(dt, paused, scene);
         self.update_ui_messages();

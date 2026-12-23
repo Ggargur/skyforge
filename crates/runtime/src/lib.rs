@@ -417,6 +417,7 @@ pub mod stats;
 pub mod story;
 mod summary;
 pub mod tether;
+pub mod vehicle;
 pub mod text_tags;
 mod time_skip;
 pub mod training;

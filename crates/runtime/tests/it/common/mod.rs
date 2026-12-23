@@ -772,6 +772,7 @@ pub fn library() -> Vec<Script> {
             .extends("ObjectReference")
             .func("", "PlayIdle", nat("Bool", &[("i", "Idle")]))
             .func("", "SetRestrained", nat("None", &[b]))
+            .func("", "SetVehicle", nat("None", &[("v", "ObjectReference")]))
             .func(
                 "",
                 "EquipItem",

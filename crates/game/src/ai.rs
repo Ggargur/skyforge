@@ -1106,6 +1106,18 @@ pub struct AiDriver {
     /// the velocity they flew at, until the host gives it to their
     /// corpses ([`AiDriver::take_crashes`]).
     crashes: Vec<(GlobalFormId, Vec3)>,
+    /// The riders of the last frame, and where they are drawn.
+    rides: HashMap<GlobalFormId, Mat4>,
+}
+
+/// A rider put on its vehicle this frame.
+#[derive(Debug, Clone, Copy)]
+pub struct Ride {
+    pub actor: GlobalFormId,
+    pub feet: Vec3,
+    pub yaw: f32,
+    /// Model to world, tilted as the vehicle is.
+    pub pose: Mat4,
 }
 
 /// The most crashes kept for the host.
@@ -1151,6 +1163,7 @@ impl AiDriver {
             pelvis: None,
             flight_prune_in: 0.0,
             crashes: Vec::new(),
+            rides: HashMap::new(),
         }
     }
 
@@ -1205,6 +1218,43 @@ impl AiDriver {
             .furniture
             .hold_height(seat, kind.held_height(pelvis) * scale);
         self.ai.furniture.marker(seat).copied()
+    }
+
+    /// The riders of this frame: they are put where their vehicles are,
+    /// and those no longer riding walk on.
+    pub fn set_rides(&mut self, rides: Vec<Ride>) {
+        for &r in self.rides.keys() {
+            if !rides.iter().any(|n| n.actor == r) {
+                self.ai.ride(r, None);
+            }
+        }
+        self.rides.clear();
+        for r in rides {
+            self.ai.ride(r.actor, Some((r.feet, r.yaw)));
+            self.rides.insert(r.actor, r.pose);
+        }
+    }
+
+    /// Where the rider `actor` is drawn.
+    pub fn ride_pose(&self, actor: GlobalFormId) -> Option<Mat4> {
+        self.rides.get(&actor).copied()
+    }
+
+    /// Sends `event` to the graph of `actor` (`player`: its graphs).
+    pub fn send_to_graph(&mut self, actor: GlobalFormId, player: GlobalFormId, event: &str) {
+        if actor == player {
+            for g in self.player_graphs() {
+                g.send_event(event);
+            }
+        } else if let Some(a) = self.animators.get_mut(&actor) {
+            a.send_event(event);
+        }
+    }
+
+    /// Where a bone of `animation` is, from the root
+    /// ([`crate::pelvis::PelvisHeights::bone`]).
+    pub fn bone(&self, project: &Project, animation: u32, time: f32, name: &str) -> Option<Mat4> {
+        self.pelvis.as_ref()?.bone(project, animation, time, name)
     }
 
     /// Plays the first person view model through `graph`, or not.
@@ -1423,10 +1473,10 @@ impl AiDriver {
             let sky_runtime::AnimationRequest::Event { reference, event } = req;
             if reference == player {
                 for g in self.player_graphs() {
-                    g.send_event(&event);
+                    g.play(&event);
                 }
             } else if let Some(a) = self.animators.get_mut(&reference) {
-                a.send_event(&event);
+                a.play(&event);
             }
         }
     }
@@ -2258,9 +2308,13 @@ impl AiDriver {
             let (feet, yaw) = anim
                 .and_then(Animator::placement)
                 .unwrap_or((a.feet(), a.yaw()));
+            let place = match self.rides.get(&a.reference) {
+                Some(&ride) => ride * Mat4::from_scale(Vec3::splat(scale)),
+                None => actor_matrix(feet, yaw, scale),
+            };
             Some((
                 self.keys.get(&a.reference)?.as_str(),
-                actor_matrix(feet, yaw, scale),
+                place,
                 // A killmove's victim plays the second side of the pair.
                 anim.map(|m| m.mix().with_support(self.combat.is_victim(a.reference))),
             ))

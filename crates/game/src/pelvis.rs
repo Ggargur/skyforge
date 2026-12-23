@@ -30,6 +30,8 @@ pub type ClipFiles = Arc<dyn Fn(&str) -> Option<Arc<AnimationContainer>> + Send 
 
 #[derive(Default)]
 struct Cache {
+    /// The clips read for [`PelvisHeights::bone`].
+    clips: HashMap<String, Option<Arc<AnimationContainer>>>,
     /// Skeletons by rig path.
     rigs: HashMap<String, Option<Arc<AnimationContainer>>>,
     /// Heights by rig path and clip path.
@@ -97,6 +99,33 @@ impl PelvisHeights {
     }
 }
 
+impl PelvisHeights {
+    /// Where the bone `name` is, from the root, `time` seconds into the
+    /// animation `animation` of `project` (the clips of a seat, kept once
+    /// read).
+    pub fn bone(&self, project: &Project, animation: u32, time: f32, name: &str) -> Option<Mat4> {
+        let rig = self.rig(&project.rig_path())?;
+        let path = project.animation_path(animation)?;
+        let cached = self.cache.lock().ok()?.clips.get(&path).cloned();
+        let clip = cached.unwrap_or_else(|| {
+            let clip = (self.files)(&path);
+            if let Ok(mut c) = self.cache.lock() {
+                c.clips.insert(path, clip.clone());
+            }
+            clip
+        })?;
+        let hk = rig.skeletons.first()?;
+        let anim = clip.animations.first()?;
+        let bone = hk.bones.iter().position(|b| b.name.eq_ignore_ascii_case(name))?;
+        let identity = sky_hkx::Binding::default();
+        let binding = clip.bindings.first().unwrap_or(&identity);
+        let (mut tracks, mut pose) = (Vec::new(), Vec::new());
+        let t = time.clamp(0.0, anim.duration.max(0.0));
+        hk.pose(anim, binding, t, &mut tracks, &mut pose);
+        bone_at(&hk.bones, &pose, bone)
+    }
+}
+
 /// The pelvis height of `clip` on the first skeleton of `rig`.
 pub fn pelvis_height(rig: &AnimationContainer, clip: &AnimationContainer) -> Option<f32> {
     let hk = rig.skeletons.first()?;
@@ -112,21 +141,21 @@ pub fn pelvis_height(rig: &AnimationContainer, clip: &AnimationContainer) -> Opt
     for k in 0..SAMPLES {
         let t = anim.duration.max(0.0) * k as f32 / SAMPLES as f32;
         hk.pose(anim, binding, t, &mut tracks, &mut pose);
-        sum += bone_at(&hk.bones, &pose, pelvis)?.z;
+        sum += bone_at(&hk.bones, &pose, pelvis)?.w_axis.z;
     }
     let mean = sum / SAMPLES as f32;
     mean.is_finite().then_some(mean)
 }
 
-/// Where `bone` is relative to its skeleton's root in `pose` (each bone
-/// relative to its parent).
-fn bone_at(bones: &[sky_hkx::Bone], pose: &[QsTransform], bone: usize) -> Option<Vec3> {
+/// `bone` relative to its skeleton's root in `pose` (each bone relative to
+/// its parent).
+fn bone_at(bones: &[sky_hkx::Bone], pose: &[QsTransform], bone: usize) -> Option<Mat4> {
     let mut m = Mat4::IDENTITY;
     let mut at = Some(bone);
     // Parents come before children: a longer chain is a cycle.
     for _ in 0..=bones.len() {
         let Some(i) = at else {
-            return Some(m.transform_point3(Vec3::ZERO));
+            return Some(m);
         };
         m = to_mat4(pose.get(i)?) * m;
         at = bones.get(i)?.parent;

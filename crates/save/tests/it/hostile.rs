@@ -1391,6 +1391,24 @@ fn a_cart_tied_twice_or_nowhere_is_refused() {
 }
 
 #[test]
+fn riders_twice_on_themselves_or_too_many_are_refused() {
+    use sky_runtime::vehicle::MAX_RIDERS;
+    let order = world();
+    let ride = |rider: u32| (gid(rider), gid(MARKER));
+    for riders in [
+        vec![ride(0x900), ride(0x900)],
+        vec![(gid(0x900), gid(0x900))],
+        (0..=MAX_RIDERS as u32).map(|n| ride(0x1000 + n)).collect(),
+    ] {
+        let mut save = SaveGame::default();
+        save.runtime.riders = riders;
+        let bytes = sky_save::write(&save, order.load_order());
+        let r = sky_save::read(&bytes, order.load_order());
+        assert!(matches!(r, Err(Error::Corrupt(_))), "{r:?}");
+    }
+}
+
+#[test]
 fn every_section_listed_twice_is_refused() {
     let order = world();
     let mut save = SaveGame {

@@ -13,7 +13,7 @@ const PLUGINS: [&str; 1] = ["Test.esm"];
 
 /// The optional sections as they were listed, in order, before the table
 /// existed, with the versions they were written at.
-const EXPECTED: [([u8; 4], u32); 29] = [
+const EXPECTED: [([u8; 4], u32); 30] = [
     (*b"AVAL", 2),
     (*b"DLOG", 1),
     (*b"SKY_", 1),
@@ -42,6 +42,7 @@ const EXPECTED: [([u8; 4], u32); 29] = [
     (*b"MARK", 1),
     (*b"CTRL", 1),
     (*b"CART", 1),
+    (*b"RIDE", 1),
     (*b"CHAR", 1),
 ];
 
@@ -406,6 +407,8 @@ fn full_save() -> SaveGame {
             }),
         },
     )];
+    // `RIDE`
+    rt.riders = vec![(f(45), f(43))];
     // `FAVS`
     rt.favorites = sky_runtime::favorites::FavoritesSnapshot {
         entries: vec![
@@ -565,8 +568,8 @@ fn the_full_save_reads_back_whole() {
 /// favourites (17), `MARK` the map markers (17) and then the byte of fast
 /// travel turned off (1). `INFO` then appended the place and level (3 in
 /// this header); `CTRL` what scripts took from the player; `CART` the tied
-/// carts; `CHAR` the character.
-const GOLDEN: (usize, u64, usize, u64) = (79, 0xa52f_94a6_2902_99e9, 1383, 0x4100_5748_d896_b27f);
+/// carts; `CHAR` the character; `RIDE` the riders.
+const GOLDEN: (usize, u64, usize, u64) = (79, 0xa52f_94a6_2902_99e9, 1397, 0x4ec0_0cb8_db61_b2db);
 
 // --------------------------------------------------- the table itself
 

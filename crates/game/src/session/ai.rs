@@ -339,11 +339,17 @@ impl<A: AudioOut> Session<A> {
             }
         }
         let walking = rig.mode() == Mode::Walk;
+        let ride = self.ride_pose(GlobalFormId::new(0, PLAYER_REF));
         // On furniture: on its marker, facing its heading.
         let (feet, yaw) = match self.furniture.seated {
             Some(s) => (s.marker.at, s.marker.yaw),
             None => (self.camera.position - Vec3::Z * EYE_HEIGHT, self.camera.yaw),
         };
+        // On a vehicle: where it is, facing its way.
+        let (feet, yaw) = ride.map_or((feet, yaw), |m| {
+            let ahead = m.transform_vector3(Vec3::Y);
+            (m.w_axis.truncate(), ahead.y.atan2(ahead.x))
+        });
         // Character creation shows the new body standing.
         if !paused || creating {
             self.animate_player_body(dt, gear.as_ref(), feet, yaw);
@@ -361,8 +367,15 @@ impl<A: AudioOut> Session<A> {
         // the body is shown whatever the view.
         let third = self.view.third_person || self.furniture.busy() || creating;
         let show = third && walking && ai.driver.player_graph().is_some();
+        // TODO(unverified): the original shows the body from a seat in first
+        // person too; its head would fill the view here.
         if show {
-            let place = |scale: f32| crate::ai::actor_matrix(feet, yaw, scale);
+            let place = |scale: f32| {
+                ride.map_or_else(
+                    || crate::ai::actor_matrix(feet, yaw, scale),
+                    |m| m * glam::Mat4::from_scale(Vec3::splat(scale)),
+                )
+            };
             if self.player_body.shown.as_ref() != Some(&gear) || !scene.has_actor(PLAYER_KEY) {
                 scene.retain_instances(&mut |k, _| k != PLAYER_KEY);
                 if let Some(a) = player_appearance(world, gear.as_ref(), chosen) {
@@ -448,7 +461,7 @@ impl<A: AudioOut> Session<A> {
         let me = GlobalFormId::new(0, crate::player_body::PLAYER_REF);
         let walking = rig.mode() == Mode::Walk;
         // Getting up, the exit clip moves it: it does not walk.
-        let held = self.furniture.busy();
+        let held = self.furniture.busy() || ai.driver.ride_pose(me).is_some();
         let speed = match self.player_body.last_feet.replace(feet) {
             Some(l) if dt > 0.0 && walking && !held => (feet - l).truncate().length() / dt,
             _ => 0.0,

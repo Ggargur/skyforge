@@ -555,6 +555,8 @@ pub(crate) fn read_runtime(r: &mut Reader<'_>, vm: VmSnapshot) -> Result<Runtime
         controls: Default::default(),
         // In `CART` (`tethers.rs`).
         tethers: Default::default(),
+        // In `RIDE` (`rides.rs`).
+        riders: Default::default(),
         // Section `CHAR`.
         character: Default::default(),
         markers: Default::default(),
