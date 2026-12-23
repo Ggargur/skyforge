@@ -157,7 +157,7 @@ is read: put the lines in it.
 | `--grass-size <units>` | 20 | Grass grid spacing (`iMinGrassSize`) |
 | `--fly` | off | Start flying (F1 toggles) |
 | `--third-person` | off | Start in third person: the player's body is drawn and the camera sits behind it (F and the mouse wheel switch). First person, with the arms and what they hold drawn, is the default |
-| `--race-menu` | off | Open character creation (race, sex, name) once the world is up ([Character creation](ui.md#character-creation)) |
+| `--race-menu` | off | Open character creation (race, sex, body, head, name) once the world is up ([Character creation](ui.md#character-creation)) |
 | `--camera-zoom <Z>` | 0.5 | The third-person camera's zoom at the start: 0 nearest, 1 farthest (the mouse wheel changes it) |
 | `--sit <FORMID>` | none | Take a marker of this furniture reference (a chair, a bed, a woodchopping block; 0: the nearest chair) once its cell's furniture is known; moving gets up |
 | `--threads <N>` | 4 | Loader threads per asset kind |

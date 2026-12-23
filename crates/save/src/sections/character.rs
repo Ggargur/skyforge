@@ -1,13 +1,15 @@
 //! The `CHAR` section: what the player chose in character creation.
 
-use sky_runtime::character::{Character, Look};
+use sky_runtime::character::{Character, Features, Look};
 
 use crate::SaveGame;
 use crate::codec::{Reader, Writer};
 use crate::error::{Error, Result};
 
 /// The `CHAR` section: the name, then whether a race and sex were chosen
-/// and, if so, the race and whether female.
+/// and, if so, the race and whether female; then, only when something of
+/// the body or head was chosen, the weight, hair colour, complexion and
+/// head parts.
 pub(super) fn write(w: &mut Writer<'_>, save: &SaveGame) {
     let c = &save.runtime.character;
     w.str(&c.name);
@@ -15,6 +17,13 @@ pub(super) fn write(w: &mut Writer<'_>, save: &SaveGame) {
         w.form(l.race);
         w.bool(l.female);
     });
+    let f = &c.features;
+    if *f != Features::default() {
+        w.opt(&f.weight, |w, &v| w.u8(v));
+        w.opt(&f.hair_color, |w, &c| w.form(c));
+        w.opt(&f.face_texture, |w, &t| w.form(t));
+        w.records(&f.head_parts, |w, &p| w.form(p));
+    }
 }
 
 /// Reads `CHAR` into `save` (a save without it has the records' player).
@@ -23,7 +32,16 @@ pub(super) fn write(w: &mut Writer<'_>, save: &SaveGame) {
 pub(super) fn read(r: &mut Reader<'_>, save: &mut SaveGame) -> Result<()> {
     let name = r.string()?;
     let look = r.opt(|r| Ok((r.form()?, r.bool()?)))?;
+    // A save from before the body and head could be chosen ends here.
+    let mut features = Features::default();
+    if !r.at_end() {
+        features.weight = r.opt(Reader::u8)?;
+        features.hair_color = r.opt(Reader::form)?.flatten();
+        features.face_texture = r.opt(Reader::form)?.flatten();
+        features.head_parts = r.records_some(Reader::form)?;
+    }
     let character = Character {
+        features,
         name,
         look: look.and_then(|(race, female)| race.map(|race| Look { race, female })),
     };

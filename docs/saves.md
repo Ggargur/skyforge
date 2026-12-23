@@ -259,8 +259,8 @@ across spaces if needed.
   (The favourites and their hotkeys are saved, `FAVS`; the map markers play
   or scripts changed and whether a script turned fast travel off, `MARK`.
   A fast travel under way is not saved: a load waits for trips to end.
-  Character creation's race, sex and name are saved, `CHAR`; a save without
-  it has the records' player.)
+  Character creation's race, sex, name, weight and head choices are saved,
+  `CHAR`; a save without them has the records' player.)
 - How old an AI memory is. A memory not taken yet (an actor of the save the
   AI has not added since the load, or one removed before it resumed) is kept
   until that actor is added again, however late, at most 16384 of them. The

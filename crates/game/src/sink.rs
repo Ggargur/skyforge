@@ -60,6 +60,11 @@ pub trait SceneSink {
     /// Whether [`SceneSink::ray_hit`] knows `model`'s triangles (so a
     /// `None` from it is a miss).
     fn has_triangles(&self, model: &str) -> bool;
+    /// Whether every model of `recipe` is loaded (or cannot be); asks for
+    /// them otherwise. True where nothing is drawn.
+    fn actor_ready(&mut self, _recipe: &sky_render::ActorRecipe) -> bool {
+        true
+    }
     /// Models and textures to load ahead of being drawn (replaces the
     /// previous set).
     fn set_prefetch(&mut self, models: Vec<String>, textures: Vec<String>);
@@ -413,6 +418,10 @@ pub fn matrix_bits(m: &Mat4) -> [u32; 16] {
 }
 
 impl SceneSink for Scene {
+    fn actor_ready(&mut self, recipe: &sky_render::ActorRecipe) -> bool {
+        Scene::actor_ready(self, recipe)
+    }
+
     fn add_instances(&mut self, instances: Vec<Instance>) {
         Scene::add_instances(self, instances);
     }

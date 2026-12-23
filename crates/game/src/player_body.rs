@@ -19,7 +19,7 @@ use glam::{Mat4, Vec3};
 use sky_loadorder::GlobalFormId;
 use sky_runtime::character::Look;
 use sky_world::World;
-use sky_world::actors::{Appearance, AppearanceOptions, EquippedAmmo};
+use sky_world::actors::{Appearance, AppearanceOptions, EquippedAmmo, Features};
 
 use crate::combat::Gear;
 use crate::player_graph::{HAND_MAGIC, HAND_SHIELD, Hands};
@@ -113,6 +113,7 @@ pub fn appearance_options(gear: Option<&Gear>, first_person: bool) -> Appearance
         look: None,
         worn: gear.map(|g| g.armor.iter().filter_map(|a| a.form).collect()),
         first_person,
+        features: Features::default(),
     }
 }
 
@@ -123,8 +124,9 @@ pub fn player_appearance(
     world: &World<'_>,
     gear: Option<&Gear>,
     chosen: Option<Look>,
+    features: &Features,
 ) -> Option<Appearance> {
-    look(world, gear, chosen, false)
+    look(world, gear, chosen, features, false)
 }
 
 /// The first person view model of the player (see the module docs).
@@ -132,14 +134,16 @@ pub fn first_person_appearance(
     world: &World<'_>,
     gear: Option<&Gear>,
     chosen: Option<Look>,
+    features: &Features,
 ) -> Option<Appearance> {
-    look(world, gear, chosen, true)
+    look(world, gear, chosen, features, true)
 }
 
 fn look(
     world: &World<'_>,
     gear: Option<&Gear>,
     chosen: Option<Look>,
+    features: &Features,
     first_person: bool,
 ) -> Option<Appearance> {
     let mut a = world
@@ -148,6 +152,7 @@ fn look(
             GlobalFormId::new(0, PLAYER_REF),
             &AppearanceOptions {
                 look: chosen.map(|l| (l.race, l.female)),
+                features: features.clone(),
                 ..appearance_options(gear, first_person)
             },
         )

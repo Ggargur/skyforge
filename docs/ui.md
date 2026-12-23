@@ -598,7 +598,9 @@ level meter's start and end, as the game sends it.
 `Game.ShowRaceMenu` (the opening calls it at stage 75), or the viewer's
 `--race-menu`, opens `racesex_menu.swf` (`sky_ui::race_sex_menu`) over the
 standing world: the playable races with their descriptions on the race tab,
-the sex on the body tab, and on Done (R) the name in the movie's own field.
+the sex and weight on the body tab, hair, hair colour, facial hair, eyes,
+brows, scars and complexion on the head tab, and on Done (R) the name in the
+movie's own field.
 The tabs are switched with the arrows beside them (the movie names no PC key
 for that). The camera stands before the player, at the face on the race tab
 and further off on the body tab, short of any wall. Dragging with the right
@@ -611,8 +613,18 @@ the runtime's ([`sky_runtime::character`](../crates/runtime/src/character.rs)):
 spells, the body in both views, saved in `CHAR`. A race or sex other than the
 record's takes the race's default head, hair colour and skin.
 
-Not there: presets, weight, skin tone, face parts, sliders and tints (the
-movie is given none of them) and the limited menu (`ShowLimitedRaceMenu`).
+A head part is offered when it is playable, not an extra, flagged for the sex
+and lists the race (`HDPT` `DATA` and `RNAM`, xEdit's definitions); hair
+colours and complexions are the race's `AHCM`/`AHCF` and `FTSM`/`FTSF`. A
+choice the race or sex does not offer, or whose plugin is gone, leaves the
+race's own; it is kept and shows again where it fits (TODO(unverified)). Once
+something of the head is chosen the player is drawn from head parts, not from a
+FaceGen file. The old body stays drawn until the new one's models are loaded.
+
+Not there: presets (the race's `RPRM`/`RPRF` `NPC_`s also carry face morphs
+and tints, which need the sliders below), skin tone, face sliders and tints
+(the movie is given none of them) and the limited menu
+(`ShowLimitedRaceMenu`).
 
 ## Journal
 
