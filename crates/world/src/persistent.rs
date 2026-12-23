@@ -1,6 +1,6 @@
 //! The persistent actors of the load order: the `ACHR`s whose winning
-//! record stands in a persistent child group of a cell (UESP "Skyrim
-//! Mod:Mod File Format", group types 8 "Cell Persistent Children").
+//! record stands in a persistent child group of a cell
+//! ([`ChildKind::Persistent`]).
 
 use std::collections::HashSet;
 
