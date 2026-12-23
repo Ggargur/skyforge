@@ -172,6 +172,14 @@ impl<A: AudioOut> Session<A> {
             self.furniture.by_package = Some(target);
             self.furniture.sit_request = Some((target, SIT_WAIT));
         }
+        // With no walk on it and nothing taken, none is asked for: the same
+        // furniture taken later by hand is the player's own.
+        if ai.driver.player_package_seat().is_none()
+            && !self.furniture.busy()
+            && self.furniture.sit_request.is_none()
+        {
+            self.furniture.by_package = None;
+        }
         let on = self.furniture.package_seat();
         ai.driver.watch_player_seat(me, on, dt);
         let over = ai

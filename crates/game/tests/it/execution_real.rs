@@ -121,10 +121,11 @@ fn wait(r: &mut Headless, name: &str, what: impl Fn(&Headless) -> bool) {
     }
 }
 
-/// From stage 95: the player's package has it take the block, its clips
-/// and the block's script set 98, and the scene 100. The dragon's flight,
-/// which sets 99 to 140, is not there yet, so 140 is set by hand; 145 and
-/// 160 come from the events of the player's own clips.
+/// From stage 95, no stage set by hand: the player's package has it take
+/// the block, its clips and the block's script set 98, the scene 100.
+/// Alduin then stays where he was enabled (#288); after a load he flies,
+/// the next scene sets 120 to 150 and the events of the player's own
+/// clips 145 and 160.
 fn the_player_goes_down_on_the_block(r: &mut Headless) {
     wait(r, "player on the block", on_block);
     let me = r.session.runtime().expect("scripts").player();
@@ -144,9 +145,8 @@ fn the_player_goes_down_on_the_block(r: &mut Headless) {
     wait(r, "chop", |r| plays(r, me, "executioneechop"));
     let lying = at(r);
 
-    let rt = r.session.runtime_mut().expect("scripts");
-    assert!(rt.set_stage(OPENING_QUEST, 140));
-    step(r);
+    wait(r, "stage 140", |r| done(&r.session, 140));
+    assert!(on_block(r), "up before the pose ended");
     // Handed back on the block: a save now could not be gone on from.
     let saved = std::fs::metadata(r.save_path()).and_then(|m| m.modified()).ok();
     r.step(&Input::press(KeyCode::F5));
