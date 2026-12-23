@@ -25,9 +25,9 @@ use sky_loadorder::GlobalFormId;
 use sky_records::actors::{HeadPartType, head_part_flags};
 use sky_world::actor_stats::FIRST_SKILL_AV;
 pub use sky_world::actors::Features;
-pub use sky_world::tints::{TintChoice, TintSlot};
 use sky_world::actors::{ActorRecords, Form, NpcInfo, RaceInfo, offered_part};
 use sky_world::tints::{self, SKIN_TONE};
+pub use sky_world::tints::{TintChoice, TintSlot};
 
 use crate::actor_values::{HEALTH, MAGICKA, NAMES, STAMINA};
 use crate::state::State;
@@ -128,7 +128,9 @@ impl Character {
         }
         let tints = &self.features.tints;
         let twice = |i: usize| tints[..i].iter().any(|t| t.layer == tints[i].layer);
-        if tints.len() > MAX_TINTS || tints.iter().any(|t| t.value > 100) || (1..tints.len()).any(twice)
+        if tints.len() > MAX_TINTS
+            || tints.iter().any(|t| t.value > 100)
+            || (1..tints.len()).any(twice)
         {
             return Err("tint layers that no menu chooses");
         }

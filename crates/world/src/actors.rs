@@ -126,8 +126,10 @@ use sky_records::{
 };
 
 use crate::index::World;
-use crate::tints::{self, MAX_LAYERS, MAX_PRESETS, NpcTint, Paint, TintChoice, TintLayer, TintPreset};
 use crate::scene::normalize_model_path;
+use crate::tints::{
+    self, MAX_LAYERS, MAX_PRESETS, NpcTint, Paint, TintChoice, TintLayer, TintPreset,
+};
 
 /// The level leveled lists are evaluated at without a player: a new
 /// game's player level ([`ActorRecords::pick_level`]).
@@ -1175,8 +1177,7 @@ pub fn resolve_appearance_with(
     };
     apply_features(db, &mut traits, race_id, &race, &opts.features);
     let sex = usize::from(traits.female);
-    let layers =
-        (opts.paint_face).then(|| tints::colored(db, &race.tints[sex]));
+    let layers = (opts.paint_face).then(|| tints::colored(db, &race.tints[sex]));
     let tinted = layers.as_ref().map(|layers| tints::Face {
         layers,
         own: own_record.then_some(tints::Record {

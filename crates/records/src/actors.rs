@@ -315,7 +315,9 @@ impl<'a> RecordView<'a> for Npc<'a> {
                         return Ok(false);
                     };
                     match sig {
-                        b"TINC" => t.color = parse(d, |c| Ok([c.u8()?, c.u8()?, c.u8()?, c.u8()?]))?,
+                        b"TINC" => {
+                            t.color = parse(d, |c| Ok([c.u8()?, c.u8()?, c.u8()?, c.u8()?]))?
+                        }
                         b"TINV" => t.value = parse(d, |c| c.u32())?,
                         _ => t.preset = parse(d, |c| c.i16())?,
                     }

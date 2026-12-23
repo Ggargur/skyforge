@@ -112,7 +112,12 @@ pub fn colored(db: &(impl ActorRecords + ?Sized), layers: &[TintLayer]) -> Vec<T
         Some(Form::Color(c)) => Some(c.map(|x| (x * 255.0).round().clamp(0.0, 255.0) as u8)),
         _ => None,
     };
-    let read = |p: &TintPreset| Some(TintPreset { rgb: rgb(p.color)?, ..*p });
+    let read = |p: &TintPreset| {
+        Some(TintPreset {
+            rgb: rgb(p.color)?,
+            ..*p
+        })
+    };
     (layers.iter())
         .map(|l| TintLayer {
             presets: l.presets.iter().filter_map(read).collect(),
@@ -153,9 +158,10 @@ impl Face<'_> {
         }
         // Another paint or dirt chosen takes this one off.
         let replaced = matches!(group(layer.kind), WAR_PAINT | DIRT)
-            && self.layers.iter().any(|l| {
-                group(l.kind) == group(layer.kind) && self.chosen_for(l).is_some()
-            });
+            && self
+                .layers
+                .iter()
+                .any(|l| group(l.kind) == group(layer.kind) && self.chosen_for(l).is_some());
         if replaced {
             return ([0; 3], 0);
         }
@@ -198,7 +204,11 @@ impl Face<'_> {
 
     /// The paint or dirt layers, and the worn one's place after "none".
     fn masks(&self, kind: u16) -> (Vec<&TintLayer>, usize) {
-        let layers: Vec<_> = self.layers.iter().filter(|l| group(l.kind) == kind).collect();
+        let layers: Vec<_> = self
+            .layers
+            .iter()
+            .filter(|l| group(l.kind) == kind)
+            .collect();
         let at = layers.iter().position(|l| self.worn(l).1 > 0);
         (layers, at.map_or(0, |i| i + 1))
     }
@@ -226,7 +236,11 @@ impl Face<'_> {
     pub fn slider(&self, slot: TintSlot) -> Option<(usize, usize)> {
         match slot {
             TintSlot::Paint | TintSlot::Dirt => {
-                let kind = if slot == TintSlot::Dirt { DIRT } else { WAR_PAINT };
+                let kind = if slot == TintSlot::Dirt {
+                    DIRT
+                } else {
+                    WAR_PAINT
+                };
                 let (layers, at) = self.masks(kind);
                 (!layers.is_empty()).then_some((layers.len() + 1, at))
             }
@@ -248,14 +262,18 @@ impl Face<'_> {
     pub fn choose(&self, slot: TintSlot, at: usize) -> Option<Vec<TintChoice>> {
         let (layer, preset, value) = match slot {
             TintSlot::Paint | TintSlot::Dirt => {
-                let kind = if slot == TintSlot::Dirt { DIRT } else { WAR_PAINT };
+                let kind = if slot == TintSlot::Dirt {
+                    DIRT
+                } else {
+                    WAR_PAINT
+                };
                 let (layers, was) = self.masks(kind);
                 let layer = *layers.get(at.saturating_sub(1))?;
                 // The colour stays through a change of paint where it can.
                 let had = (was.checked_sub(1)).map(|i| self.worn(layers[i]).0);
                 let offered = || layer.presets.iter().filter(|p| p.value > 0);
-                let preset = (offered().find(|p| Some(p.rgb) == had))
-                    .or_else(|| offered().next())?;
+                let preset =
+                    (offered().find(|p| Some(p.rgb) == had)).or_else(|| offered().next())?;
                 let value = if at == 0 { 0 } else { preset.value };
                 (layer, *preset, value)
             }

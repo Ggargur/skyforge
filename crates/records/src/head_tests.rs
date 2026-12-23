@@ -3,8 +3,8 @@
 
 use super::actor_tests::{body, f, id, rec, sub, zs};
 use super::*;
-use crate::actors::{NpcTint, TintPreset};
 use crate::actors::{HeadPartType, TriKind};
+use crate::actors::{NpcTint, TintPreset};
 
 #[test]
 fn hdpt_fields_extra_parts_and_tri_files() {

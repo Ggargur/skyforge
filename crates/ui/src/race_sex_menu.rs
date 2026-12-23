@@ -302,15 +302,7 @@ impl RaceSexMenu {
             } else {
                 HEAD_TAB
             };
-            add(
-                name,
-                tab,
-                call,
-                (c.count - 1) as f64,
-                c.at as f64,
-                1.0,
-                id,
-            );
+            add(name, tab, call, (c.count - 1) as f64, c.at as f64, 1.0, id);
         }
         // The movie registers this one under a method it does not have:
         // the function itself is called.

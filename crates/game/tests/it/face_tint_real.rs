@@ -64,7 +64,8 @@ fn painted_maps_match_the_exported_face_tints() {
             })
             .collect();
         let ours = face_tint::compose(&layers, read);
-        let path = format!("textures/actors/character/facegendata/facetint/skyrim.esm/{id:08x}.dds");
+        let path =
+            format!("textures/actors/character/facegendata/facetint/skyrim.esm/{id:08x}.dds");
         let exported = read(&path).unwrap_or_else(|| panic!("{name}: no {path}"));
         let dds = Dds::parse(&exported).expect("dds");
         assert_eq!((dds.width(), dds.height()), (SIZE, SIZE));
@@ -73,7 +74,10 @@ fn painted_maps_match_the_exported_face_tints() {
             .flat_map(|(a, b)| (0..3).map(move |c| u64::from(a[c].abs_diff(b[c]))))
             .sum();
         let mean = total as f64 / f64::from(SIZE * SIZE * 3);
-        println!("{name}: mean difference {mean:.2} of 255 over {} layers", layers.len());
+        println!(
+            "{name}: mean difference {mean:.2} of 255 over {} layers",
+            layers.len()
+        );
         far.push((name, mean));
     }
     assert_eq!(races.len(), 10, "one of each race");

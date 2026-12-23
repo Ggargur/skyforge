@@ -69,7 +69,9 @@ fn a_paint_replaces_the_other_and_keeps_its_colour() {
     assert_eq!(none.slider(TintSlot::Paint), Some((3, 0)));
     assert_eq!(none.slider(TintSlot::PaintColor), None);
     let first = none.choose(TintSlot::Paint, 1).expect("paint");
-    let second = face(&l, &first).choose(TintSlot::PaintColor, 1).expect("colour");
+    let second = face(&l, &first)
+        .choose(TintSlot::PaintColor, 1)
+        .expect("colour");
     let third = face(&l, &second).choose(TintSlot::Paint, 2).expect("paint");
     let painted = face(&l, &third);
     assert_eq!(painted.paint()[1].mask, "textures/3.dds");
@@ -83,10 +85,15 @@ fn a_paint_replaces_the_other_and_keeps_its_colour() {
 #[test]
 fn the_skin_tone_is_greyed_by_its_value_and_a_gone_colour_falls_back() {
     let l = layers();
-    let dark = face(&l, &[]).choose(TintSlot::Color(SKIN_TONE), 1).expect("tone");
+    let dark = face(&l, &[])
+        .choose(TintSlot::Color(SKIN_TONE), 1)
+        .expect("tone");
     let want = (BASE + (100.0 - BASE) * 0.5) / 255.0;
     assert_eq!(face(&l, &dark).skin_tone(), Some([want; 3]));
-    assert_eq!(face(&l, &dark).slider(TintSlot::Color(SKIN_TONE)), Some((2, 1)));
+    assert_eq!(
+        face(&l, &dark).slider(TintSlot::Color(SKIN_TONE)),
+        Some((2, 1))
+    );
     let gone = [TintChoice {
         color: form(77),
         ..dark[0]

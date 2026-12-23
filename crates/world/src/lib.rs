@@ -62,9 +62,9 @@ pub mod perk_fixture;
 mod scene;
 pub mod settings;
 pub mod sky;
-pub mod tints;
 #[cfg(any(test, feature = "testutil"))]
 pub mod testutil;
+pub mod tints;
 pub mod water;
 pub mod weather;
 pub mod weather_state;
