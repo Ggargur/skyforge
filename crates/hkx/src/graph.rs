@@ -1344,9 +1344,11 @@ struct Slot {
 
 /// The first machine at or below `id` with a global wildcard for
 /// `event` whose condition holds: pushes `(machine, state)` for the nested
-/// state it names, for it and for each machine above.
+/// state it names, for it and for each machine above. The flag of `of`
+/// says whether the graph is in the states that lead to `id`: a machine
+/// it is in takes a wildcard to its own state only if that allows it.
 fn global_path(
-    of: (&Project, &Instance),
+    of: (&Project, &Instance, bool),
     graph: u16,
     id: NodeId,
     event: u16,
@@ -1354,7 +1356,7 @@ fn global_path(
     seen: &mut HashSet<u64>,
     path: &mut Vec<(u64, i32)>,
 ) -> bool {
-    let (p, a) = of;
+    let (p, a, here) = of;
     // Each node once: shared subtrees and cycles cost nothing more.
     if depth > MAX_DEPTH || !seen.insert(key(graph, id)) {
         return false;
@@ -1362,11 +1364,16 @@ fn global_path(
     let Some(node) = p.node(graph, id) else {
         return false;
     };
-    let mut under = |g: u16, child: Option<NodeId>, path: &mut Vec<(u64, i32)>| {
-        child.is_some_and(|c| global_path(of, g, c, event, depth + 1, seen, path))
+    let mut enter = |here: bool, g: u16, child: Option<NodeId>, path: &mut Vec<(u64, i32)>| {
+        child.is_some_and(|c| global_path((p, a, here), g, c, event, depth + 1, seen, path))
     };
+    let mut under = |g, child, path: &mut _| enter(here, g, child, path);
     match &node.kind {
         NodeKind::StateMachine(sm) => {
+            let current = match a.slots.get(&key(graph, id)).map(|s| s.rt) {
+                Some(Rt::Machine { current, .. }) if here => Some(current),
+                _ => None,
+            };
             let conds = p.data.get(usize::from(graph));
             let conds = conds.and_then(|d| d.conditions.get(id as usize)?.last());
             let own = sm.wildcard.iter().enumerate().find(|(i, t)| {
@@ -1375,8 +1382,7 @@ fn global_path(
                     == Some(&event);
                 global
                     && t.flags & transition_flags::IS_GLOBAL_WILDCARD != 0
-                    && t.flags & transition_flags::DISABLED == 0
-                    && sm.state_index(t.to_state).is_some()
+                    && leads_on(sm, t, current)
                     && a.holds(t, conds.and_then(|c| c.get(*i)))
             });
             if let Some((_, t)) = own {
@@ -1391,7 +1397,7 @@ fn global_path(
                 return true;
             }
             sm.states.iter().any(|s| {
-                let found = under(graph, s.generator, path);
+                let found = enter(current == Some(s.id), graph, s.generator, path);
                 if found {
                     path.push((key(graph, id), s.id));
                 }
@@ -1410,6 +1416,16 @@ fn global_path(
             .is_some_and(|g| under(g, p.graphs.get(usize::from(g)).and_then(|g| g.root), path)),
         NodeKind::Clip(_) | NodeKind::Modifier(_) | NodeKind::Other => false,
     }
+}
+
+/// Whether `t` may take the machine on from its state `current` (`None`:
+/// the graph is not in it): to a state it has, and to the same one only
+/// if `t` allows that.
+fn leads_on(sm: &StateMachine, t: &Transition, current: Option<i32>) -> bool {
+    let same = transition_flags::ALLOW_SELF_TRANSITION_BY_TRANSITION_FROM_ANY_STATE;
+    t.flags & transition_flags::DISABLED == 0
+        && sm.state_index(t.to_state).is_some()
+        && (current != Some(t.to_state) || t.flags & same != 0)
 }
 
 fn key(graph: u16, node: NodeId) -> u64 {
@@ -1532,7 +1548,9 @@ impl Instance {
     /// machine the graph is not in: the next update puts every machine
     /// above it in the state that holds it, and that machine in the
     /// state the transition names (and the nested one, if it names one).
-    /// False when no machine has one whose condition holds.
+    /// False when no machine has one that it may take: its condition
+    /// holds, and it does not lead to the state the machine is in, unless
+    /// it allows that.
     ///
     /// TODO(unverified): that a global wildcard enters its machine from
     /// anywhere is read from the flag's name (HKX2Library); the vanilla
@@ -1544,7 +1562,7 @@ impl Instance {
         };
         let mut path = Vec::new();
         let mut seen = HashSet::new();
-        if !global_path((p, self), 0, root, event, 0, &mut seen, &mut path) {
+        if !global_path((p, self, true), 0, root, event, 0, &mut seen, &mut path) {
             return false;
         }
         self.forced = path.into_iter().collect();
@@ -2342,14 +2360,7 @@ impl Instance {
             (&sm.states[si].transitions, conds.get(si)),
             (&sm.wildcard, conds.last()),
         ];
-        let ok = |t: &Transition| {
-            t.flags & transition_flags::DISABLED == 0
-                && sm.state_index(t.to_state).is_some()
-                && (t.to_state != current
-                    || t.flags
-                        & transition_flags::ALLOW_SELF_TRANSITION_BY_TRANSITION_FROM_ANY_STATE
-                        != 0)
-        };
+        let ok = |t: &Transition| leads_on(sm, t, Some(current));
         for &ev in events {
             for (list, c) in lists {
                 for (i, t) in list.iter().enumerate() {

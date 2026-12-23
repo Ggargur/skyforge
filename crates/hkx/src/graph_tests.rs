@@ -2402,3 +2402,40 @@ fn a_global_wildcard_keeps_its_nested_state_and_its_condition() {
     assert_eq!(entered("1 == 1", 9), (true, "Attack Swing".into()));
     assert_eq!(entered("1 == 0", 1), (false, "Idle".into()));
 }
+
+/// A global wildcard to the state its machine is in is refused unless it
+/// allows that (the vanilla `FurnitureState` idles do not, the drinking
+/// ones do), nested state or not. A machine that only fades out is not
+/// one the graph is in.
+#[test]
+fn a_global_wildcard_to_the_current_state_needs_its_flag() {
+    let entered = |machine: usize, extra: u16, events: &[&str]| {
+        let mut g = attack_and_outro(0, 0).graphs[0].clone();
+        if let NodeKind::StateMachine(sm) = &mut g.nodes[machine].kind {
+            sm.wildcard = vec![Transition {
+                flags: transition_flags::IS_GLOBAL_WILDCARD | extra,
+                to_nested_state: 1,
+                ..on(1, 1 - machine as i32)
+            }];
+        }
+        let p = Project::new(character("male"), vec![("Behaviors\\Root.hkx".into(), g)]);
+        let mut a = Instance::new(&p);
+        a.update(&p, 0.1);
+        for e in events {
+            a.send_named(&p, e);
+            a.update(&p, 0.1);
+        }
+        let took = a.enter_global(&p, "next");
+        a.update(&p, 0.1);
+        (took, a.active_states(&p).join(" "))
+    };
+    let nested = transition_flags::TO_NESTED_STATE_ID_IS_VALID;
+    let same = transition_flags::ALLOW_SELF_TRANSITION_BY_TRANSITION_FROM_ANY_STATE;
+    let swing = "Attack Swing".to_string();
+    assert_eq!(entered(0, nested, &["attack"]), (false, swing.clone()));
+    let outro = "Attack Outro".to_string();
+    assert_eq!(entered(0, nested | same, &["attack"]), (true, outro));
+    // The machine below: in it, then fading out of it.
+    assert_eq!(entered(1, 0, &["attack"]), (false, swing.clone()));
+    assert_eq!(entered(1, 0, &["attack", "stop"]), (true, swing));
+}
