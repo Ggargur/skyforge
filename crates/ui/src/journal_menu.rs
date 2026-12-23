@@ -84,12 +84,7 @@ const SAVES: &str =
     "_root.QuestJournalFader.Menu_mc.SystemFader.Page_mc.SaveLoadListHolder.List_mc";
 
 /// The entries of the system page the game has nothing behind yet.
-const UNAVAILABLE: [&str; 4] = [
-    "$INSTALLED CONTENT",
-    "$CREATIONS",
-    "$CONTROLS",
-    "$HELP",
-];
+const UNAVAILABLE: [&str; 4] = ["$INSTALLED CONTENT", "$CREATIONS", "$CONTROLS", "$HELP"];
 /// Clips of the quest list looked at for a name to fit.
 const LIST_CLIPS: usize = 32;
 /// Height added to the system list and the stats categories: the last

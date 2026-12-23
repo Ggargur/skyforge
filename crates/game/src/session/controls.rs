@@ -17,10 +17,10 @@ use std::f32::consts::{PI, TAU};
 use sky_loadorder::GlobalFormId;
 use sky_runtime::player_controls::PlayerControls;
 
-use crate::settings::BRIGHTNESS;
 use super::Session;
 use crate::audio::AudioOut;
 use crate::keys::KeyAction;
+use crate::settings::BRIGHTNESS;
 
 /// `SittingAngleLimit` in `Skyrim.esm`.
 pub const SITTING_ANGLE_LIMIT: GlobalFormId = GlobalFormId(0x0007_F8F0);

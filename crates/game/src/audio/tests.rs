@@ -1,7 +1,7 @@
 //! The game audio over a synthetic plugin and a recording output.
 
 use super::bank::{Answer, Ask};
-use super::bank::{MUSIC_CATEGORY, VOICE_CATEGORY, SingleTrack, TrackKind, sound_path};
+use super::bank::{MUSIC_CATEGORY, SingleTrack, TrackKind, VOICE_CATEGORY, sound_path};
 use super::fake::FakeAudio;
 use super::read::{GAIT_RUN, Volume, read_cell_sounds, read_foot_sounds, reading};
 use super::*;

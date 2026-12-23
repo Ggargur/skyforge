@@ -33,11 +33,11 @@ use sky_runtime::{Runtime, SayStage, ScriptedSay};
 use sky_ui::{DialogueEvent, UiLayer};
 use sky_vfs::Vfs;
 
-use crate::settings::{DIALOGUE_SUBTITLES, GENERAL_SUBTITLES};
 use super::Session;
 use crate::adapt::{EYE_HEIGHT, actor_key};
 use crate::audio::{AudioOut, GameAudio};
 use crate::dialogue::{self, Conversation, Step};
+use crate::settings::{DIALOGUE_SUBTITLES, GENERAL_SUBTITLES};
 use crate::sink::SceneSink;
 use crate::speech_face;
 use crate::travel::SpaceKey;

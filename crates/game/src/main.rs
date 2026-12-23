@@ -74,11 +74,11 @@ use sky_game::keys::{Binds, KeyAction, apply_key};
 use sky_game::load;
 use sky_game::main_menu::{Choice, LOGO, MainMenuScreen, logo_camera};
 use sky_game::scripted::{Script, ScriptedInput};
-use sky_game::settings::{self, Settings};
 use sky_game::session::{
     ActTarget, FrameView, Input, Key, Pointer, PointerButton, SavesConfig, Session, SessionConfig,
     UiConfig, WeatherConfig, torch_light,
 };
+use sky_game::settings::{self, Settings};
 use sky_game::setup::CellSetup;
 use sky_game::sink::{SceneSink, UiTarget};
 use sky_game::sky::{DEFAULT_TIME_SCALE, SkyClock};

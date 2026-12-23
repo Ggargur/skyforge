@@ -3,7 +3,7 @@
 //! A value is, in order: the command line's, the player's (the
 //! preferences file), the ini text's, else the default. The file is the
 //! port's own, `preferences.txt` in the folder the launcher already keeps
-//! ([`sky_launcher::home::platform_dir`]): `key = value` lines, only the
+//! ([`sky_launcher::platform_dir`]): `key = value` lines, only the
 //! values that differ from the ini's and the default's. It is read once, as
 //! the game starts, and written by renaming a temporary file over it, with
 //! the keys this run changed laid over what it holds then (another copy of
@@ -105,8 +105,7 @@ fn number(text: &str, low: f32, high: f32) -> Option<f32> {
 /// The file's `key = value` lines.
 fn read_file(path: &Path) -> BTreeMap<String, String> {
     let mut bytes = Vec::new();
-    let read =
-        std::fs::File::open(path).and_then(|f| f.take(MAX_FILE + 1).read_to_end(&mut bytes));
+    let read = std::fs::File::open(path).and_then(|f| f.take(MAX_FILE + 1).read_to_end(&mut bytes));
     match read {
         Ok(_) if bytes.len() as u64 > MAX_FILE => {
             eprintln!("preferences: {} is too large", path.display());

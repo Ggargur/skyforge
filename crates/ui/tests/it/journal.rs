@@ -7,9 +7,10 @@ use std::time::Duration;
 use ruffle_render::backend::ViewportDimensions;
 use ruffle_render::backend::null::NullRenderer;
 use sky_ui::journal_menu::{MAX_QUESTS, MAX_SAVE_ROWS};
-use sky_ui::{UiMouse, JournalOption, JournalWidget, 
-    JournalData, JournalEvent, JournalMenu, JournalObjective, JournalPage, JournalQuest,
-    JournalStat, Menu, SaveRow, ScriptBudget, UiAssets, UiKey, Value,
+use sky_ui::{
+    JournalData, JournalEvent, JournalMenu, JournalObjective, JournalOption, JournalPage,
+    JournalQuest, JournalStat, JournalWidget, Menu, SaveRow, ScriptBudget, UiAssets, UiKey,
+    UiMouse, Value,
 };
 use sky_vfs::Vfs;
 
@@ -183,10 +184,7 @@ fn the_system_page_lists_200_saves_and_backs_out_of_a_load() {
             off.push(text(&mut m, &category(i, "text")));
         }
     }
-    assert_eq!(
-        off,
-        ["$INSTALLED CONTENT", "$CONTROLS", "$HELP"]
-    );
+    assert_eq!(off, ["$INSTALLED CONTENT", "$CONTROLS", "$HELP"]);
     // LOAD.
     tap(&mut m, UiKey::Down);
     tap(&mut m, UiKey::Down);
@@ -461,10 +459,7 @@ fn settings() -> JournalData {
         option(1, 3, "$HUD Opacity", JournalWidget::Slider, 1.0),
     ];
     options[1].default = 0.0;
-    JournalData {
-        options,
-        ..data()
-    }
+    JournalData { options, ..data() }
 }
 
 /// Presses the settings entry, then the category `down` places below
@@ -531,9 +526,15 @@ fn a_held_arrow_stops_at_the_end_of_a_slider() {
     }
     m.key(UiKey::Left, false);
     let events = m.take_events();
-    assert_eq!(events.last(), Some(&JournalEvent::Option(3, 0.0)), "{events:?}");
+    assert_eq!(
+        events.last(),
+        Some(&JournalEvent::Option(3, 0.0)),
+        "{events:?}"
+    );
     assert!(
-        events.iter().all(|e| matches!(e, JournalEvent::Option(3, v) if (0.0..=1.0).contains(v))),
+        events
+            .iter()
+            .all(|e| matches!(e, JournalEvent::Option(3, v) if (0.0..=1.0).contains(v))),
         "{events:?}"
     );
 }
