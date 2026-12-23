@@ -14,13 +14,16 @@ use sky_loadorder::GlobalFormId;
 use sky_papyrus::{ObjRef, Value};
 use sky_records::world::MAP_MARKER_VISIBLE;
 use sky_runtime::form_handle;
-use sky_ui::{UiAssets, UiLayer, UiOptions};
+use sky_ui::{QUEST_DOOR_ICON, QUEST_ICON, UiAssets, UiLayer, UiOptions};
 use sky_vfs::Vfs;
 use winit::keyboard::KeyCode;
 
 use crate::common::Headless;
 
 const RIVERWOOD: u32 = 0x162A4;
+/// "Before the Storm" and its objective "Talk to the Jarl of Whiterun".
+const MQ102: GlobalFormId = GlobalFormId(0x4E50D);
+const JARL: u16 = 30;
 
 fn tap(r: &mut Headless, code: KeyCode) {
     r.step(&Input::press(code));
@@ -303,4 +306,202 @@ fn indoors_the_map_opens_and_refuses_the_trip() {
     wait(&mut r, 5);
     assert!(r.session.map_marker_on_screen(riverwood).is_some());
     assert_eq!(r.session.fast_travels().0, 0);
+}
+
+/// Starts "Before the Storm" at its Jarl objective, tracked or not.
+fn seek_the_jarl(r: &mut Headless, tracked: bool) {
+    let rt = r.session.runtime_mut().expect("runtime");
+    rt.start_quest(MQ102);
+    let quest = ObjRef::new(form_handle(MQ102), "Quest");
+    let args = vec![Value::Int(JARL.into()), Value::Bool(true)];
+    rt.vm_mut()
+        .call_method(quest, "SetObjectiveDisplayed", args);
+    r.until("the Jarl's alias", 120, |s, _| {
+        !s.runtime_mut()
+            .expect("runtime")
+            .objective_targets(MQ102, JARL)
+            .is_empty()
+    });
+    if tracked {
+        let rt = r.session.runtime_mut().expect("runtime");
+        assert!(rt.set_quest_active(MQ102, true));
+    }
+}
+
+/// The map's quest markers once it has them: each one's icon and whether
+/// it is on the screen.
+fn quest_markers(r: &mut Headless) -> Vec<(u8, bool)> {
+    r.until("the quest markers", 120, |s, _| {
+        !s.map_quest_markers().is_empty()
+    });
+    let marked = r.session.map_quest_markers();
+    marked
+        .iter()
+        .map(|(of, icon, at)| {
+            assert!(of.contains(&(MQ102, JARL)), "{of:?}");
+            let on = at.is_some_and(|a| a.iter().all(|v| (0.0..=1.0).contains(v)));
+            (*icon, on)
+        })
+        .collect()
+}
+
+/// A tracked target indoors is marked at the way to it, one outdoors at
+/// its place; an untracked quest's is not marked.
+#[test]
+#[ignore = "needs SKYRIM_DATA"]
+fn the_map_marks_a_target_indoors_at_its_door_and_outdoors_at_its_place() {
+    let mut r = whiterun();
+    seek_the_jarl(&mut r, false);
+    tap(&mut r, KeyCode::KeyM);
+    r.until("the map", 60, |s, _| s.world_paused());
+    wait(&mut r, 30);
+    assert!(r.session.map_quest_markers().is_empty(), "not tracked");
+    tap(&mut r, KeyCode::KeyM);
+    wait(&mut r, 5);
+
+    let rt = r.session.runtime_mut().expect("runtime");
+    assert!(rt.set_quest_active(MQ102, true));
+    tap(&mut r, KeyCode::KeyM);
+    let marked = quest_markers(&mut r);
+    assert_eq!(marked.len(), 1);
+    assert_eq!(marked[0].0, QUEST_DOOR_ICON, "Whiterun's gate");
+    tap(&mut r, KeyCode::KeyM);
+    wait(&mut r, 5);
+
+    // The Jarl goes to Riverwood's marker.
+    let rt = r.session.runtime_mut().expect("runtime");
+    let jarl = rt.objective_targets(MQ102, JARL)[0].reference;
+    let jarl = ObjRef::new(form_handle(jarl), "ObjectReference");
+    let riverwood = GlobalFormId::new(0, RIVERWOOD);
+    let to = ObjRef::new(form_handle(riverwood), "ObjectReference");
+    let args = vec![
+        Value::Object(to),
+        Value::Float(0.0),
+        Value::Float(0.0),
+        Value::Float(0.0),
+        Value::Bool(false),
+    ];
+    rt.vm_mut().call_method(jarl, "MoveTo", args);
+    wait(&mut r, 30);
+    discover(&mut r, riverwood);
+    tap(&mut r, KeyCode::KeyM);
+    let marked = quest_markers(&mut r);
+    assert_eq!(marked.len(), 1);
+    assert_eq!(marked[0].0, QUEST_ICON);
+    // Pointing there names the quest; a click is for the marker under it.
+    click(&mut r, riverwood);
+    let menu = r.session.ui_mut().and_then(|u| u.map()).expect("map");
+    let text = |path: &str| {
+        let path = format!("_root.WorldMap.MarkerDescriptionObj.{path}.text");
+        format!("{:?}", menu.menu_mut().get(&path))
+    };
+    let mut text = text;
+    assert!(
+        text("Title").contains("Before the Storm"),
+        "{}",
+        text("Title")
+    );
+    let line = text("DescriptionList.0.Value");
+    assert!(line.contains("Talk to the Jarl"), "{line}");
+    assert_eq!(asked(&mut r).as_deref(), Some("Fast travel to Riverwood?"));
+}
+
+/// The journal's "Show on Map" opens the map on the target of a quest not
+/// even tracked; the map's journal button opens the journal over it, and
+/// closing that goes back to the map.
+#[test]
+#[ignore = "needs SKYRIM_DATA"]
+fn show_on_map_from_the_journal_and_the_journal_from_the_map() {
+    let mut r = whiterun();
+    seek_the_jarl(&mut r, false);
+    tap(&mut r, KeyCode::KeyJ);
+    assert!(r.session.journal_open());
+    wait(&mut r, 30);
+    // The movie's key for it.
+    tap(&mut r, KeyCode::KeyM);
+    r.until("the journal to close", 30, |s, _| !s.journal_open());
+    let marked = quest_markers(&mut r);
+    assert_eq!(marked, [(QUEST_DOOR_ICON, true)]);
+    let at = r.session.map_quest_markers()[0].2.expect("on screen");
+    assert!((at[0] - 0.5).abs() < 0.1, "the map is on it: {at:?}");
+
+    // The bar's button, as the movie's click on it.
+    let menu = r.session.ui_mut().and_then(|u| u.map()).expect("map");
+    menu.menu_mut()
+        .invoke("_root.WorldMap.OnJournalButtonClick", &[]);
+    r.until("the journal", 30, |s, _| s.journal_open());
+    wait(&mut r, 20);
+    tap(&mut r, KeyCode::KeyJ);
+    r.until("the journal to close", 30, |s, _| !s.journal_open());
+    assert!(r.session.world_paused(), "back on the map");
+    assert_eq!(quest_markers(&mut r).len(), 1);
+    // The bar's key for it.
+    tap(&mut r, KeyCode::KeyJ);
+    r.until("the journal", 30, |s, _| s.journal_open());
+    tap(&mut r, KeyCode::KeyJ);
+    r.until("the journal to close", 30, |s, _| !s.journal_open());
+    wait(&mut r, 5);
+    tap(&mut r, KeyCode::KeyM);
+    wait(&mut r, 5);
+    assert!(!r.session.world_paused());
+}
+
+/// A load drops the ways to quest targets found before it.
+#[test]
+#[ignore = "needs SKYRIM_DATA"]
+fn a_load_drops_the_ways_to_the_targets() {
+    let mut r = whiterun();
+    let act = |r: &mut Headless, action| {
+        r.step(&Input {
+            actions: vec![action],
+            ..Input::default()
+        });
+    };
+    act(&mut r, KeyAction::QuickSave);
+    let path = r.save_path();
+    r.until("the save", 30, |_, _| path.exists());
+    seek_the_jarl(&mut r, true);
+    r.until("the way", 60, |s, _| s.quest_ways_known() == 1);
+    act(&mut r, KeyAction::QuickLoad);
+    // The save is from before the quest: nothing is looked for again.
+    r.until("the load", 60, |s, _| s.quest_ways_known() == 0);
+}
+
+/// A "Show on Map" where no map opens is over: the next map, opened
+/// somewhere else by its key, is on the player and marks no untracked
+/// quest.
+#[test]
+#[ignore = "needs SKYRIM_DATA"]
+fn a_refused_show_on_map_is_not_kept_for_the_next_map() {
+    // A cell with no door to the outside.
+    let hall = load_cell(&data(), None, None, "QASmoke").expect("QASmoke");
+    let saves = tempfile::tempdir().expect("temp dir");
+    let mut r = Headless {
+        session: Session::interior(hall, config(saves.path())),
+        scene: RecordingScene::default(),
+        dir: saves,
+    };
+    give_menus(&mut r);
+    seek_the_jarl(&mut r, false);
+    tap(&mut r, KeyCode::KeyJ);
+    wait(&mut r, 30);
+    tap(&mut r, KeyCode::KeyM);
+    r.until("the journal to close", 30, |s, _| !s.journal_open());
+    wait(&mut r, 5);
+    assert!(!r.session.world_paused(), "no map from here");
+
+    let riverwood = GlobalFormId::new(0, RIVERWOOD);
+    let to = ObjRef::new(form_handle(riverwood), "ObjectReference");
+    let rt = r.session.runtime_mut().expect("runtime");
+    let player = ObjRef::new(form_handle(rt.player()), "ObjectReference");
+    let mut args = vec![Value::Object(to)];
+    args.extend([Value::Float(0.0), Value::Float(0.0), Value::Float(0.0)]);
+    args.push(Value::Bool(false));
+    rt.vm_mut().call_method(player, "MoveTo", args);
+    let from = r.session.space();
+    r.until("Riverwood", 120, |s, _| s.space() != from && s.stands());
+    discover(&mut r, riverwood);
+    tap(&mut r, KeyCode::KeyM);
+    placed(&mut r, riverwood);
+    assert!(r.session.map_quest_markers().is_empty());
 }

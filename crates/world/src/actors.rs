@@ -1004,6 +1004,10 @@ pub struct AppearanceOptions {
     /// shields have none) wears its third-person model; any other addon
     /// without one is not drawn. TODO(unverified): that fallback.
     pub first_person: bool,
+    /// A race and sex (female) in place of the record's: character
+    /// creation's. When either differs from the record's, the record's
+    /// face, hair, skin and tone go with it, for the race's defaults.
+    pub look: Option<(GlobalFormId, bool)>,
 }
 
 /// Assembles the appearance of the actor with base `base`; `seed` (the
@@ -1024,7 +1028,24 @@ pub fn resolve_appearance_with(
     seed: u64,
     opts: &AppearanceOptions,
 ) -> Result<Appearance, AppearanceError> {
-    let (traits_id, traits) = template_source(db, base, template_flags::TRAITS, seed)?;
+    let (traits_id, mut traits) = template_source(db, base, template_flags::TRAITS, seed)?;
+    if let Some((race, female)) = opts.look
+        && (traits.race, traits.female) != (Some(race), female)
+    {
+        traits = NpcInfo {
+            race: Some(race),
+            female,
+            skin: None,
+            facegen: Vec::new(),
+            head_parts: Vec::new(),
+            hair_color: None,
+            skin_tone: None,
+            face_morphs: None,
+            face_presets: None,
+            face_texture: None,
+            ..traits
+        };
+    }
     let (_, stock) = template_source(db, base, template_flags::INVENTORY, seed)?;
     let race_id = traits.race.ok_or(AppearanceError::NoRace(traits_id))?;
     let race = match db.form(race_id) {

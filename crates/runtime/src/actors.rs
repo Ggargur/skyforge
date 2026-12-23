@@ -618,6 +618,15 @@ impl State {
     /// templated base's own race is a placeholder. A chain that gives
     /// none leaves the base's own.
     fn actor_traits(&mut self, actor: GlobalFormId) -> Option<Traits> {
+        if actor == self.player
+            && let Some(look) = self.character.look
+        {
+            return Some(Traits {
+                level: 0,
+                race: Some(look.race),
+                female: look.female,
+            });
+        }
         let base = self.npc_base(actor)?;
         let level = if actor == self.player {
             0
@@ -650,6 +659,18 @@ impl State {
         };
         self.actors.traits.insert(actor, traits);
         Some(traits)
+    }
+
+    /// The race an `NPC_` base names (`RNAM`).
+    pub(crate) fn base_race(&mut self, base: GlobalFormId) -> Option<GlobalFormId> {
+        self.npc_info(base).race
+    }
+
+    /// Whether an `NPC_` base is female.
+    pub(crate) fn base_female(&mut self, base: GlobalFormId) -> bool {
+        self.npc_info(base)
+            .acbs
+            .is_some_and(|a| a.flags & ACBS_FEMALE != 0)
     }
 
     /// The race of an actor (its traits' `RNAM`).

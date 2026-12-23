@@ -1474,6 +1474,57 @@ impl Runtime {
         lock(&self.shared).av_restore(id, name, amount)
     }
 
+    /// The races the player may choose in character creation.
+    pub fn playable_races(&self) -> Vec<GlobalFormId> {
+        lock(&self.shared).playable_races()
+    }
+
+    /// The player's race and whether she is female.
+    pub fn player_look(&mut self) -> Option<crate::character::Look> {
+        let mut st = lock(&self.shared);
+        let player = st.player;
+        Some(crate::character::Look {
+            race: st.actor_race(player)?,
+            female: st.actor_is_female(player)?,
+        })
+    }
+
+    /// What the player chose in character creation.
+    pub fn character(&self) -> crate::character::Character {
+        lock(&self.shared).character.clone()
+    }
+
+    /// The race and sex character creation chose, if it did.
+    pub fn chosen_look(&self) -> Option<crate::character::Look> {
+        lock(&self.shared).character.look
+    }
+
+    /// Character creation's race and sex ([`crate::character`]); true when
+    /// either changed, after `OnRaceSwitchComplete` for a new race.
+    pub fn set_player_look(&mut self, look: crate::character::Look) -> bool {
+        let was = self.player_look();
+        let player = self.player();
+        let changed = lock(&self.shared).set_player_look(look);
+        if changed && was.map(|w| w.race) != Some(look.race) {
+            self.send_event(player, "OnRaceSwitchComplete", Vec::new());
+        }
+        changed
+    }
+
+    /// The name of the player's character, cut to what the menu takes.
+    pub fn set_player_name(&mut self, name: &str) {
+        lock(&self.shared).character.name = name
+            .chars()
+            .filter(|c| !c.is_control())
+            .take(crate::character::MAX_NAME)
+            .collect();
+    }
+
+    /// Whether `Game.ShowRaceMenu` asked for the menu since the last take.
+    pub fn take_race_menu_request(&mut self) -> bool {
+        std::mem::take(&mut lock(&self.shared).race_menu)
+    }
+
     /// The actor values of `id`, copied (for saving or inspection).
     pub fn actor_values(&self, id: GlobalFormId) -> Option<crate::actor_values::ActorValues> {
         lock(&self.shared).peek_values(id).cloned()

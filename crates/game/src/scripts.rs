@@ -1211,6 +1211,35 @@ impl ScriptHost {
         true
     }
 
+    /// The shown reference `id` moved into the loaded cell `cell`: it
+    /// loads and unloads with that one from now on. Whether it changed
+    /// cells.
+    pub fn carry(&mut self, id: GlobalFormId, cell: CellKey) -> bool {
+        if !self.table.cells.contains_key(&cell) {
+            return false;
+        }
+        let Some(e) = self.table.entries.get_mut(&id) else {
+            return false;
+        };
+        // Its events are still on their way: not yet. Nor while either
+        // cell loads: that work goes by the place in the cell's list.
+        let loads = |j: &Job| {
+            matches!(j, Job::Load { cell: c, .. } | Job::Loaded { cell: c, .. }
+                if *c == cell || *c == e.cell)
+        };
+        if e.cell == cell || !e.processed || self.jobs.iter().any(loads) {
+            return false;
+        }
+        let old = std::mem::replace(&mut e.cell, cell);
+        if let Some(v) = self.table.cells.get_mut(&old) {
+            v.retain(|x| *x != id);
+        }
+        if let Some(v) = self.table.cells.get_mut(&cell) {
+            v.push(id);
+        }
+        true
+    }
+
     /// A visitor ([`ScriptHost::visit`]) left: its instance goes at the
     /// next frame and it gets the unload events. Nothing for a reference
     /// that is not visiting.

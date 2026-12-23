@@ -15,6 +15,7 @@
 //! completed miscellaneous quests are not listed, and that a quest whose
 //! latest entry has no text shows the one before.
 
+use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, UNIX_EPOCH};
 
@@ -46,6 +47,14 @@ pub fn quests(
         let Some(record) = read(world, names, id, &state) else {
             continue;
         };
+        // Which objectives the map can be asked for.
+        let on_map: HashSet<u16> = record
+            .objectives
+            .iter()
+            .filter(|(_, flags, _)| !flags.completed && !flags.failed)
+            .map(|&(index, ..)| index)
+            .filter(|&index| !rt.objective_targets(id, index).is_empty())
+            .collect();
         let mut expand = |text: &str| {
             rt.expand_text_in(text.trim(), Some(id), &mut |form| {
                 let n = names?;
@@ -59,8 +68,10 @@ pub fn quests(
         let objectives: Vec<_> = record
             .objectives
             .iter()
-            .map(|(flags, text)| JournalObjective {
+            .map(|(index, flags, text)| JournalObjective {
                 quest: id.0,
+                index: *index,
+                on_map: on_map.contains(index),
                 text: expand(text),
                 // The movie marks a tracked objective before it looks
                 // whether it is over.
@@ -101,7 +112,7 @@ struct Record {
     kind: u32,
     log: Option<String>,
     /// The displayed objectives, in the record's order.
-    objectives: Vec<(sky_runtime::quest::ObjectiveState, String)>,
+    objectives: Vec<(u16, sky_runtime::quest::ObjectiveState, String)>,
 }
 
 fn read(
@@ -143,7 +154,7 @@ fn read(
                 .filter_map(|o| {
                     let flags = *state.objectives.get(&o.index).filter(|f| f.displayed)?;
                     let t = o.text.as_ref().and_then(text)?;
-                    Some((flags, t))
+                    Some((o.index, flags, t))
                 })
                 .collect();
             Some(Record {

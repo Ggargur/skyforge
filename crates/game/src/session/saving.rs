@@ -340,6 +340,7 @@ impl<A: AudioOut> Session<A> {
         self.favorites_request = false;
         self.hotkey_requests.clear();
         self.close_book(scene);
+        self.close_race_menu();
         self.lock_activation = None;
         self.bench_activation = None;
         // The skills, training and tween menus show the old game's

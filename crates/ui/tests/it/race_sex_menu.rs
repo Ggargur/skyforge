@@ -1,0 +1,130 @@
+//! Character creation on the game's `racesex_menu.swf`, through the UI
+//! layer. Needs SKYRIM_DATA (a Skyrim SE Data dir).
+
+use std::path::PathBuf;
+use std::sync::Arc;
+use std::time::Duration;
+
+use sky_ui::{
+    HudState, RaceEntry, RaceSexEvent, RaceSexInfo, UiAssets, UiKey, UiLayer, UiOptions, Value,
+};
+use sky_vfs::Vfs;
+
+const PANELS: &str = "_root.RaceSexMenuBaseInstance.RaceSexPanelsInstance";
+
+fn layer() -> UiLayer {
+    let dir = PathBuf::from(std::env::var("SKYRIM_DATA").expect("SKYRIM_DATA"));
+    let vfs = Vfs::builder()
+        .archive(dir.join("Skyrim - Interface.bsa"))
+        .build()
+        .expect("vfs");
+    UiLayer::new(
+        UiAssets::from_vfs(Arc::new(vfs)),
+        None,
+        (1280, 720),
+        UiOptions::default(),
+    )
+}
+
+fn settle(ui: &mut UiLayer) {
+    for _ in 0..60 {
+        ui.update(Duration::from_millis(33), &HudState::default());
+    }
+}
+
+fn press(ui: &mut UiLayer, key: UiKey) -> Vec<RaceSexEvent> {
+    ui.key(key, true);
+    ui.key(key, false);
+    settle(ui);
+    let mut events = ui.take_race_sex_events();
+    events.retain(|e| !matches!(e, RaceSexEvent::Sound(_)));
+    events
+}
+
+fn read(ui: &mut UiLayer, path: &str) -> Value {
+    let m = ui.race_sex().expect("menu").menu_mut();
+    m.get(&format!("{PANELS}.{path}"))
+}
+
+fn info() -> RaceSexInfo {
+    let race = |n: &str| RaceEntry {
+        name: n.into(),
+        description: format!("About the {n}."),
+    };
+    RaceSexInfo {
+        races: vec![race("Argonian"), race("Breton"), race("Nord")],
+        race: 2,
+        female: false,
+        name: String::new(),
+    }
+}
+
+#[test]
+#[ignore = "needs SKYRIM_DATA"]
+fn a_race_the_other_sex_and_a_name_are_chosen() {
+    let mut ui = layer();
+    ui.race_sex().expect("the movie").open(info());
+    settle(&mut ui);
+    assert!(ui.pauses_game() && ui.wants_input());
+    // The worn race is the one selected, with its description.
+    assert_eq!(read(&mut ui, "_SubList1.selectedIndex"), Value::Number(2.0));
+    assert_eq!(
+        read(&mut ui, "RaceDescriptionInstance.RaceTextInstance.text"),
+        Value::String("About the Nord.".into())
+    );
+    assert_eq!(press(&mut ui, UiKey::Up), [RaceSexEvent::Race(1)]);
+    // The body tab, by the arrow beside the tabs as on a PC: the camera
+    // leaves the face, and the sex slider goes to female.
+    let m = ui.race_sex().expect("menu").menu_mut();
+    assert!(m.click("_root.RaceSexMenuBaseInstance.RightClickInstance"));
+    settle(&mut ui);
+    let mut events = ui.take_race_sex_events();
+    events.retain(|e| !matches!(e, RaceSexEvent::Sound(_)));
+    assert_eq!(events, [RaceSexEvent::Zoom(false)]);
+    assert_eq!(press(&mut ui, UiKey::Right), [RaceSexEvent::Female(true)]);
+    assert!(!ui.wants_text());
+    assert_eq!(press(&mut ui, UiKey::Letter('r')), []);
+    assert!(ui.wants_text(), "the name is asked");
+    // Escape gives the name up and the menu stays.
+    settle(&mut ui);
+    assert_eq!(press(&mut ui, UiKey::Escape), []);
+    assert!(ui.race_sex_open() && !ui.wants_text());
+    assert_eq!(press(&mut ui, UiKey::Letter('r')), []);
+    assert!(ui.wants_text());
+    settle(&mut ui);
+    for c in "Ashe".chars() {
+        ui.text_input(c);
+    }
+    assert_eq!(
+        press(&mut ui, UiKey::Enter),
+        [RaceSexEvent::Done("Ashe".into())]
+    );
+    assert!(!ui.race_sex_open() && !ui.pauses_game());
+}
+
+/// The arrows still choose after the name was given up, on either tab and
+/// whatever was typed, and after a Tab that had nothing to give up.
+#[test]
+#[ignore = "needs SKYRIM_DATA"]
+fn the_arrows_choose_on_after_the_name_is_given_up() {
+    let mut ui = layer();
+    ui.race_sex().expect("the movie").open(info());
+    settle(&mut ui);
+    assert_eq!(press(&mut ui, UiKey::Tab), []);
+    assert_eq!(press(&mut ui, UiKey::Up), [RaceSexEvent::Race(1)]);
+    for (typed, key, race) in [("", UiKey::Down, 2), ("Ashe", UiKey::Up, 1)] {
+        press(&mut ui, UiKey::Letter('r'));
+        for c in typed.chars() {
+            ui.text_input(c);
+        }
+        assert_eq!(press(&mut ui, UiKey::Escape), []);
+        assert_eq!(press(&mut ui, key), [RaceSexEvent::Race(race)], "{typed}");
+    }
+    let m = ui.race_sex().expect("menu").menu_mut();
+    assert!(m.click("_root.RaceSexMenuBaseInstance.RightClickInstance"));
+    settle(&mut ui);
+    press(&mut ui, UiKey::Letter('r'));
+    press(&mut ui, UiKey::Escape);
+    assert_eq!(press(&mut ui, UiKey::Right), [RaceSexEvent::Female(true)]);
+    assert!(ui.race_sex_open() && !ui.wants_text());
+}

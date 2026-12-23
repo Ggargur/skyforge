@@ -102,8 +102,10 @@ use rapier3d::prelude::{
     SpringCoefficients,
 };
 
+mod cart;
 mod ragdoll;
 mod saved;
+pub use cart::{CartRig, CartWheel};
 pub use ragdoll::{
     BoneAt, HEAD_NODE, PlacedBone, RagdollBone, capsule_chain, capsule_of_bound, head_key,
     placed_pose,
@@ -3714,6 +3716,20 @@ mod tests {
         );
         assert!(all.is_some_and(|z| z > 1.0), "{all:?}");
         assert!(fixed.is_some_and(|z| z.abs() < 1.0), "{fixed:?}");
+    }
+
+    #[test]
+    fn a_placed_body_nothing_has_moved_yet_is_not_the_still_ground() {
+        let mut w = world();
+        floor(&mut w);
+        w.add_reference(2, "meshes/clutter.nif", at(0.0, 0.0, 0.0));
+        assert!(w.settle(Duration::from_secs(5)));
+        w.step();
+        let from = Vec3::new(0.0, 0.0, 500.0);
+        let z = w.fixed_ground_below(from, 1000.0);
+        assert!(z.is_some_and(|z| z > 1.0), "it is there: {z:?}");
+        let z = w.still_ground_below(from, 1000.0);
+        assert!(z.is_some_and(|z| z.abs() < 1.0), "{z:?}");
     }
 
     #[test]

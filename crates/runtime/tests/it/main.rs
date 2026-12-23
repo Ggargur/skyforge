@@ -13,6 +13,7 @@ mod barter_real;
 mod books;
 mod cell_events;
 mod cell_resets;
+mod character;
 mod common;
 mod conditions;
 mod crafting;

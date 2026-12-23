@@ -32,6 +32,7 @@
 mod ai;
 mod audio;
 mod books;
+mod carts;
 mod controls;
 mod crafting;
 mod fast_travel;
@@ -43,6 +44,7 @@ mod journal;
 mod loading;
 mod markers;
 pub mod new_game;
+mod race_menu;
 mod saving;
 mod scene_host;
 mod screen_blood;
@@ -445,6 +447,8 @@ pub struct Session<A: AudioOut> {
     /// The furniture the player asked for, is on or gets up from
     /// ([`crate::player_furniture`]).
     furniture: crate::player_furniture::PlayerFurniture,
+    /// Where the tied carts were put this frame.
+    carts: carts::CartPoses,
     /// Walking instead of running (Caps Lock).
     walk_toggle: bool,
     /// The collision world and the walking player.
@@ -643,6 +647,8 @@ pub struct Session<A: AudioOut> {
     lock_random: u64,
     /// A book to read once the menus are up ([`Session::read_book`]).
     read_request: Option<GlobalFormId>,
+    /// Character creation ([`race_menu`]).
+    race_menu: race_menu::RaceMenu,
     /// The book being read ([`crate::books`]).
     reading: Option<crate::books::Reading>,
     /// Reading's texts and the papers (a book's, a note's), read once.
@@ -870,6 +876,7 @@ impl<A: AudioOut> Session<A> {
             },
             camera_settings: crate::view::CameraSettings::default(),
             furniture: Default::default(),
+            carts: Default::default(),
             walk_toggle: !config.controls.always_run,
             rig,
             travel,
@@ -996,6 +1003,7 @@ impl<A: AudioOut> Session<A> {
                 .map_or(0x9E37_79B9_7F4A_7C15, |d| d.as_nanos() as u64)
                 | 1,
             read_request: None,
+            race_menu: Default::default(),
             reading: None,
             book_texts: None,
             book_paper: [None, None],
@@ -1158,6 +1166,9 @@ impl<A: AudioOut> Session<A> {
         self.update_lod(scene);
         self.start_wanted_opening();
         self.start_menu_load();
+        if !paused {
+            self.update_carts(dt);
+        }
         self.update_scripts(dt, paused, scene);
         self.update_ui_messages();
         self.update_map(dt);
@@ -1170,6 +1181,7 @@ impl<A: AudioOut> Session<A> {
         self.update_crafting();
         self.update_books(dt, scene, render);
         self.update_sleep_wait(dt);
+        self.update_race_menu();
         // A menu opened in this frame stops the rest of it; one closed in
         // it lets the world go on from the next.
         let paused = paused || self.world_paused();
