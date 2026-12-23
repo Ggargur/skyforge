@@ -10,11 +10,11 @@ use sky_game::keys::KeyAction;
 use sky_game::session::{Input, Pointer, PointerButton, Session, SessionConfig};
 use sky_game::setup::load_cell;
 use sky_game::sink::RecordingScene;
+use sky_game::travel::SpaceKey;
 use sky_loadorder::GlobalFormId;
 use sky_papyrus::{ObjRef, Value};
 use sky_records::world::MAP_MARKER_VISIBLE;
 use sky_runtime::form_handle;
-use sky_game::travel::SpaceKey;
 use sky_ui::{
     PLAYER_SET_FRAME, QUEST_DOOR_ICON, QUEST_ICON, SEVERAL_TARGETS_ICON, UiAssets, UiLayer,
     UiOptions,
@@ -714,6 +714,9 @@ fn two_objectives_at_one_place_share_an_icon_and_the_box() {
         text("DescriptionList.1.Value"),
     ];
     assert!(lines[0].contains("Talk to the Jarl"), "{lines:?}");
-    assert!(lines[1].starts_with("String(\"") && lines[1].len() > 12, "{lines:?}");
+    assert!(
+        lines[1].starts_with("String(\"") && lines[1].len() > 12,
+        "{lines:?}"
+    );
     assert_ne!(lines[0], lines[1]);
 }

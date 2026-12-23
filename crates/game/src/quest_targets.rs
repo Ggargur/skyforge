@@ -17,10 +17,11 @@
 //! and no public source says where the game puts it.
 //!
 //! The player's marker is pointed at where it is when the player is in its
-//! worldspace, or within the bounds of one that shares its map (a walled
-//! city); elsewhere it shows the door on the way, as a quest target does.
+//! worldspace; elsewhere it shows the door on the way, as a quest target
+//! does.
 //!
-//! TODO(unverified): that the game treats the player's marker so.
+//! TODO(unverified): that the game treats the player's marker so, also from
+//! a walled city whose ground the marker stands on in the map outside.
 //!
 //! TODO(unverified): quest markers show at any distance and at full
 //! strength; which of the ways through locks is shown when every way has
@@ -41,7 +42,7 @@ use std::sync::mpsc::{Receiver, TryRecvError, channel};
 
 use glam::Vec3;
 use sky_loadorder::GlobalFormId;
-use sky_runtime::{PlayerMarker, QuestTarget, Runtime};
+use sky_runtime::{QuestTarget, Runtime};
 use sky_ui::{CompassMarker, PLAYER_SET_FRAME, QUEST_DOOR_FRAME, QUEST_FRAME};
 use sky_world::{DoorWay, World};
 
@@ -59,12 +60,7 @@ pub struct QuestMarkers {
     from: Option<GlobalFormId>,
     /// By the target's space and whether locks are ignored.
     ways: HashMap<(GlobalFormId, bool), Way>,
-    /// The worldspace whose map shows `from`, and `from`'s bounds (none
-    /// indoors).
-    around: Option<(GlobalFormId, Bounds)>,
 }
-
-type Bounds = ([f32; 2], [f32; 2]);
 
 /// A place to mark for the targets.
 #[derive(Debug, Clone, PartialEq)]
@@ -143,19 +139,6 @@ impl QuestMarkers {
         }
     }
 
-    /// Moves to the viewer's space, dropping the ways of the one left.
-    fn stand_in(&mut self, world: &World<'_>, from: GlobalFormId) {
-        if self.from == Some(from) {
-            return;
-        }
-        self.from = Some(from);
-        self.ways.clear();
-        self.around = world.map_worldspace(from).ok().and_then(|map| {
-            let bounds = world.worldspace(from).ok()?.bounds?;
-            Some((map.id, bounds))
-        });
-    }
-
     /// The door to go through from `from` for `to`, the nearest to `at`;
     /// None while the way is searched, or where there is none.
     fn door(
@@ -193,7 +176,10 @@ impl QuestMarkers {
         (from, at): (GlobalFormId, Vec3),
         map: bool,
     ) -> Vec<QuestPlace> {
-        self.stand_in(world, from);
+        if self.from != Some(from) {
+            self.from = Some(from);
+            self.ways.clear();
+        }
         self.collect(world, rt);
         let mut shown: Vec<QuestPlace> = Vec::new();
         for target in targets {
@@ -230,25 +216,6 @@ impl QuestMarkers {
         shown
     }
 
-    /// Where the compass points for the player's marker.
-    fn to_marker(
-        &mut self,
-        world: &Arc<World<'static>>,
-        marker: PlayerMarker,
-        (from, at): (GlobalFormId, Vec3),
-    ) -> Option<Vec3> {
-        let place = Vec3::from(marker.position);
-        let inside = self.around.is_some_and(|(map, (lo, hi))| {
-            map == marker.space
-                && (lo[0]..=hi[0]).contains(&place.x)
-                && (lo[1]..=hi[1]).contains(&place.y)
-        });
-        if from == marker.space || inside {
-            return Some(place);
-        }
-        self.door(world, (from, marker.space), false, at)
-    }
-
     /// The quest markers and the player's own for a player at `at` (feet)
     /// in space `from`.
     pub fn compass(
@@ -280,7 +247,14 @@ impl QuestMarkers {
             })
             .collect();
         let marker = rt.player_marker();
-        if let Some(to) = marker.and_then(|m| self.to_marker(world, m, (from, at))) {
+        let to = marker.and_then(|m| {
+            if m.space == from {
+                Some(Vec3::from(m.position))
+            } else {
+                self.door(world, (from, m.space), false, at)
+            }
+        });
+        if let Some(to) = to {
             shown.push(pointing(to, PLAYER_SET_FRAME));
         }
         shown
@@ -322,7 +296,7 @@ mod tests {
         let spaces = (id(TOWN), id(CELLAR));
         let mut markers = QuestMarkers::default();
         let mut settled = |ignores| loop {
-            markers.stand_in(&world, spaces.0);
+            markers.from = Some(spaces.0);
             markers.collect(&world, &rt);
             let door = markers.door(&world, spaces, ignores, Vec3::ZERO);
             if !markers.searching() {
