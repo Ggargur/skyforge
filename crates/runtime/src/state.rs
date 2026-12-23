@@ -46,6 +46,17 @@ pub enum Message {
     Notification(String),
     /// `Debug.MessageBox`.
     MessageBox(String),
+    /// `Message.ShowAsHelpMessage`: the text of `message`, until the input
+    /// event `event` is performed.
+    Help {
+        message: GlobalFormId,
+        event: String,
+        duration: f32,
+        interval: f32,
+        times: i32,
+    },
+    /// `Message.ResetHelpMessage`.
+    ResetHelp(String),
     /// `Debug.TraceUser(log, text, severity)` to an open user log.
     UserTrace {
         log: String,
@@ -296,6 +307,8 @@ pub(crate) struct State {
     /// `Game.ShowRaceMenu` was called and the host has not opened it; not
     /// saved.
     pub(crate) race_menu: bool,
+    /// The saves scripts asked for; not saved.
+    pub(crate) save_requests: crate::natives_opening::SaveRequests,
     /// Vanilla FormID prefix (load-order byte, or 0xFE + light index) to
     /// plugin position, built on first use.
     pub(crate) legacy_prefixes: Option<HashMap<u32, usize>>,
@@ -440,6 +453,7 @@ impl State {
             player_base,
             character: Default::default(),
             race_menu: false,
+            save_requests: Default::default(),
             legacy_prefixes: None,
             keywords: HashMap::new(),
             timers: Vec::new(),

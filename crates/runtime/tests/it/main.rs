@@ -34,6 +34,7 @@ mod magic_real;
 mod many_plugins;
 mod markers;
 mod natives_state;
+mod opening_natives;
 mod ownership;
 mod perks;
 mod perks_real;
