@@ -263,9 +263,13 @@ fn mesh_points(nif: &Nif, meshes: &[Ref]) -> Vec<Vec3> {
 
 impl ParticleSystemDesc {
     /// Reads the system at block `index` of `nif`; None when it is not
-    /// one or has no emitter.
+    /// one, has no emitter, or names no shader property: with the default
+    /// material its quads are solid black squares (#461; six systems in
+    /// the game's archives, three of them `NiMeshParticleSystem`s).
+    /// TODO(unverified): what the original shows for them.
     pub fn from_nif(nif: &Nif, index: u32) -> Option<ParticleSystemDesc> {
         let sys = nif.get::<ParticleSystem>(index)?;
+        nif.resolve(sys.shader_property)?;
         let frame = nif
             .transform_of(index)
             .map_or(Mat4::IDENTITY, |t| transform_to_mat4(&t));
