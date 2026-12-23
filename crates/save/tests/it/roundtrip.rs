@@ -2150,9 +2150,15 @@ fn the_body_and_head_chosen_round_trip_and_hostile_ones_are_refused() {
         bad.runtime.character.features.face = faces;
         assert!(read(&bad).is_err());
     }
+    // The preset head, with and without the lists before it.
+    save.runtime.character.features.preset = Some(gid(0x903));
+    assert_eq!(read(&save).expect("reads"), save.runtime.character);
+    save.runtime.character.features.face.clear();
+    assert_eq!(read(&save).expect("reads"), save.runtime.character);
     // A race whose plugin is gone takes the face's choices with it.
     let mut gone = save.clone();
     gone.runtime.character.features.tints = vec![tint(1, 100)];
+    gone.runtime.character.features.preset = Some(gid(0x903));
     gone.runtime.character.look = Some(sky_runtime::character::Look {
         race: GlobalFormId::new(1, 0x800),
         female: false,
@@ -2162,6 +2168,7 @@ fn the_body_and_head_chosen_round_trip_and_hostile_ones_are_refused() {
     let c = back.runtime.character;
     assert_eq!(c.look, None);
     assert!(c.features.tints.is_empty() && c.features.face.is_empty());
+    assert_eq!(c.features.preset, None);
 }
 
 #[test]

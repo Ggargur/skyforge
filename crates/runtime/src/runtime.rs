@@ -1528,6 +1528,16 @@ impl Runtime {
         lock(&self.shared).choose_face(slider, at)
     }
 
+    /// The preset slider's places and the worn one's.
+    pub fn preset_choice(&mut self) -> (usize, usize) {
+        lock(&self.shared).preset_choice()
+    }
+
+    /// Takes a place of [`Runtime::preset_choice`].
+    pub fn choose_preset(&mut self, at: usize) {
+        lock(&self.shared).choose_preset(at)
+    }
+
     /// The body's weight, 0..=100.
     pub fn player_weight(&mut self) -> u8 {
         lock(&self.shared).player_weight()

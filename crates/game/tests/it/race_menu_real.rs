@@ -23,8 +23,16 @@ use sky_records::actors::HeadPartType;
 use sky_render::Model;
 use sky_runtime::Runtime;
 use sky_runtime::character::{Feature, Look};
-use sky_world::actors::AppearanceOptions;
+use sky_world::actors::{AppearanceOptions, PartKind};
 use winit::keyboard::KeyCode;
+
+const MASTERS: [&str; 5] = [
+    "Skyrim.esm",
+    "Update.esm",
+    "Dawnguard.esm",
+    "HearthFires.esm",
+    "Dragonborn.esm",
+];
 
 /// A key that types `c`, pressed (`repeat` for the system's) or let go.
 fn typed(code: KeyCode, c: char, pressed: bool, repeat: bool) -> Input {
@@ -162,6 +170,13 @@ fn the_scripts_call_makes_a_character_and_a_load_takes_the_menu_down() {
     }
     assert_eq!(features(&mut r).tints.len(), 1);
     r.until("the other skin", 60, |_, scene| body_of(scene) != shown);
+    // The preset under that: what was chosen goes, and its head shows.
+    let shown = body(&r);
+    press(&mut r, KeyCode::ArrowDown);
+    press(&mut r, KeyCode::ArrowRight);
+    let taken = features(&mut r);
+    assert!(taken.preset.is_some() && taken.weight.is_none() && taken.tints.is_empty());
+    r.until("the preset's head", 600, |_, scene| body_of(scene) != shown);
     tab(&mut r);
     let shown = body(&r);
     // Either way: the worn hair may be at an end of the list.
@@ -221,6 +236,21 @@ fn the_scripts_call_makes_a_character_and_a_load_takes_the_menu_down() {
                 .is_some_and(|rt| rt.character() == Default::default())
     });
     assert_eq!(race(&mut r), was);
+
+    // A save made after a preset loads with the same face.
+    let rt = r.session.runtime_mut().expect("runtime");
+    rt.choose_preset(2);
+    let chosen = rt.player_features();
+    assert!(chosen.preset.is_some());
+    run(&mut r, 60);
+    r.step(&Input::action(KeyAction::QuickSave));
+    run(&mut r, 60);
+    r.session.runtime_mut().expect("runtime").choose_preset(0);
+    r.step(&Input::action(KeyAction::QuickLoad));
+    r.until("the saved face", 120, |s, _| {
+        let loaded = s.runtime().map(|rt| rt.player_features());
+        loaded.as_ref() == Some(&chosen)
+    });
 }
 
 /// Every part, colour and complexion character creation offers to every
@@ -393,4 +423,70 @@ fn every_face_slider_shapes_the_head() {
     }
     eprintln!("{ends} slider ends");
     assert!(unmorphed.is_empty(), "{unmorphed:?}");
+}
+
+/// Every preset of every playable race and sex: the head built for the
+/// player is the one built for that `NPC_` from its parts, and the sliders
+/// stand on what it wears.
+#[test]
+#[ignore = "needs SKYRIM_DATA"]
+fn every_preset_builds_its_npcs_head() {
+    let Some(data) = std::env::var_os("SKYRIM_DATA").map(PathBuf::from) else {
+        return;
+    };
+    let cell =
+        sky_game::setup::load_cell(&data, None, None, "WhiterunBanneredMare").expect("the Mare");
+    let (world, vfs) = (cell.world.clone(), cell.vfs.clone());
+    // The same world with no FaceGen heads: NPCs' are built from parts.
+    let probe = vfs.clone();
+    let built = sky_world::World::open(&data, &MASTERS)
+        .expect("world")
+        .with_asset_probe(std::sync::Arc::new(move |p: &str| {
+            probe.exists(p) && !p.contains("/facegeom/")
+        }));
+    let mut rt = Runtime::new(world.clone(), MemorySource::default(), MemoryLog::default());
+    let player = sky_loadorder::GlobalFormId::new(0, 0x7);
+    let head = |a: &sky_world::actors::Appearance| {
+        let parts: Vec<_> = (a.parts.iter())
+            .filter(|p| p.kind == PartKind::Head)
+            .map(|p| format!("{p:?}"))
+            .collect();
+        let paint = a.face_paint.as_ref().map(|p| format!("{:?}", p.1));
+        (parts, a.hair_color, a.skin_tone, a.weight, paint)
+    };
+    let (mut tried, mut wrong) = (0, Vec::new());
+    for (race, female) in (rt.playable_races().iter()).flat_map(|&r| [(r, false), (r, true)]) {
+        rt.set_player_look(Look { race, female });
+        let (places, at) = rt.preset_choice();
+        assert!(places > 1 && at == 0, "{race:?} {female}: {places}");
+        for at in 1..places {
+            rt.choose_preset(at);
+            assert_eq!(rt.preset_choice(), (places, at));
+            let features = rt.player_features();
+            let preset = features.preset.expect("a preset");
+            let opts = |features| AppearanceOptions {
+                look: Some((race, female)),
+                features,
+                paint_face: true,
+                // Neither's gear hides a part of the head.
+                worn: Some(Vec::new()),
+                ..Default::default()
+            };
+            let mine = world
+                .actor_appearance_with(player, player, &opts(features))
+                .expect("appearance");
+            let theirs = built
+                .actor_appearance_with(preset, preset, &opts(Default::default()))
+                .expect("the preset");
+            if head(&mine) != head(&theirs) {
+                wrong.push((race, female, preset));
+            }
+            let sliders = rt.face_choices();
+            assert_eq!(sliders.len(), 21, "{preset:?}");
+            tried += 1;
+        }
+    }
+    eprintln!("{tried} presets");
+    assert_eq!(tried, 200);
+    assert!(wrong.is_empty(), "{wrong:?}");
 }

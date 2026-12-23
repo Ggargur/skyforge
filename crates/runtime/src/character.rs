@@ -11,6 +11,10 @@
 //! and reach move by the difference, so that what the player gained since
 //! stays; the old race's spells go and the new one's come.
 //!
+//! A preset (`RACE` `RPRM`/`RPRF`, an `NPC_`) is kept by its form, and its
+//! record stands where the `Player`'s did for the head and build: the choices
+//! made after it go over it.
+//!
 //! `Game.ShowRaceMenu` asks the host for the menu
 //! ([`crate::Runtime::take_race_menu_request`]) and returns at once; the
 //! menu pauses the world, so a script's `Utility.Wait` after the call
@@ -25,7 +29,7 @@ use sky_loadorder::GlobalFormId;
 use sky_records::actors::{HeadPartType, head_part_flags};
 use sky_world::actor_stats::FIRST_SKILL_AV;
 pub use sky_world::actors::Features;
-use sky_world::actors::{ActorRecords, Form, NpcInfo, RaceInfo, offered_part};
+use sky_world::actors::{ActorRecords, Form, NpcInfo, RaceInfo, offered_part, preset_head};
 use sky_world::face;
 pub use sky_world::face::FaceChoice;
 use sky_world::tints::{self, SKIN_TONE};
@@ -167,7 +171,8 @@ impl State {
         races
     }
 
-    /// The player's `NPC_` and its race and sex as they now stand.
+    /// The `NPC_` the player's head starts from (the chosen preset, else the
+    /// `Player` record), and the race and sex as they now stand.
     fn player_traits(&mut self) -> Option<(NpcInfo, RaceInfo, GlobalFormId, bool)> {
         let player = self.player;
         let Form::Npc(npc) = ActorRecords::form(&*self.world, GlobalFormId::new(0, 0x7))? else {
@@ -175,7 +180,45 @@ impl State {
         };
         let race_id = self.actor_race(player)?;
         let female = self.actor_is_female(player)?;
-        Some((npc, self.race_info(race_id)?, race_id, female))
+        let race = self.race_info(race_id)?;
+        let preset = (self.character.features.preset)
+            .and_then(|p| preset_head(&*self.world, p, race_id, &race, female));
+        Some((preset.unwrap_or(npc), race, race_id, female))
+    }
+
+    /// The presets of the player's race and sex.
+    fn presets(&mut self) -> Vec<GlobalFormId> {
+        let Some((_, race, race_id, female)) = self.player_traits() else {
+            return Vec::new();
+        };
+        let listed = race.presets[usize::from(female)].iter().copied();
+        listed
+            .filter(|&p| preset_head(&*self.world, p, race_id, &race, female).is_some())
+            .take(MAX_CHOICES)
+            .collect()
+    }
+
+    /// The places of the preset slider and the worn one's: place 0 is the
+    /// head the race starts with, the presets follow in the race's order.
+    /// TODO(unverified): which preset, if any, the original starts a race
+    /// with, and so whether it has that first place.
+    pub(crate) fn preset_choice(&mut self) -> (usize, usize) {
+        let presets = self.presets();
+        let worn = self.character.features.preset;
+        let at = presets.iter().position(|&p| Some(p) == worn);
+        (presets.len() + 1, at.map_or(0, |i| i + 1))
+    }
+
+    /// Moves the preset slider to `at`. Every choice made of the body and
+    /// head before goes; what is chosen after stands over the preset.
+    pub(crate) fn choose_preset(&mut self, at: usize) {
+        let presets = self.presets();
+        if at <= presets.len() {
+            self.character.features = Features {
+                preset: at.checked_sub(1).map(|i| presets[i]),
+                ..Features::default()
+            };
+        }
     }
 
     /// The body's weight, 0..=100: the chosen one, else the record's.
@@ -401,6 +444,7 @@ impl State {
         self.character.features.tints.clear();
         // Another face starts plain, or at the record's own.
         self.character.features.face.clear();
+        self.character.features.preset = None;
         if was == Some(look.race) {
             return true;
         }
