@@ -1757,6 +1757,7 @@ impl Combat {
         attacker: GlobalFormId,
         target: GlobalFormId,
         weapon: Option<GlobalFormId>,
+        hand: usize,
     ) {
         let player = rt.player();
         let held = self
@@ -1772,7 +1773,7 @@ impl Combat {
             // charges per use), worked out at each hit.
             let cost = item.base_cost()
                 * enchanting_discount(rt.actor_value(attacker, "enchanting").unwrap_or(0.0));
-            if attacker != player || rt.use_charge(attacker, w.form, charge, cost) {
+            if attacker != player || rt.use_hand_charge(attacker, hand, w.form, charge, cost) {
                 self.touch(rt, attacker, target, &item, None, false);
             }
         }

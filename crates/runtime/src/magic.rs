@@ -759,7 +759,6 @@ pub(crate) struct MagicData {
     /// The spells in an actor's hands: left, right.
     pub(crate) hands: HashMap<GlobalFormId, [Option<GlobalFormId>; 2]>,
     /// Charge used up, by holder and weapon.
-    pub(crate) charges: BTreeMap<(GlobalFormId, GlobalFormId), f32>,
     /// The poison on a holder's weapon.
     pub(crate) poisons: BTreeMap<GlobalFormId, GlobalFormId>,
     /// Script objects of effects, by effect id.
@@ -841,7 +840,8 @@ pub struct MagicSnapshot {
     pub abilities: Vec<GlobalFormId>,
     /// Spells in hands (left, right) by actor, sorted.
     pub hands: Vec<(GlobalFormId, [Option<GlobalFormId>; 2])>,
-    /// Charge used up: holder, weapon, amount.
+    /// Charge used up: holder, weapon, amount. Read from a save from
+    /// before the copies ([`crate::copies`]); a new one holds none.
     pub charges: Vec<(GlobalFormId, GlobalFormId, f32)>,
     /// Poisoned weapons: holder, poison.
     pub poisons: Vec<(GlobalFormId, GlobalFormId)>,
@@ -881,7 +881,6 @@ impl MagicData {
             next_id,
             abilities,
             hands,
-            charges,
             poisons,
             dual_effects,
             // Made again from the effects.
@@ -918,7 +917,7 @@ impl MagicData {
             effects,
             abilities,
             hands,
-            charges: charges.iter().map(|(&(h, w), &c)| (h, w, c)).collect(),
+            charges: Vec::new(),
             poisons: poisons.iter().map(|(&h, &p)| (h, p)).collect(),
             dual_effects: {
                 let mut d: Vec<u32> = dual_effects.iter().copied().collect();
@@ -939,7 +938,6 @@ impl State {
         m.active.clear();
         m.abilities.clear();
         m.hands.clear();
-        m.charges.clear();
         m.poisons.clear();
         m.objects.clear();
         m.to_start.clear();
@@ -1013,11 +1011,6 @@ impl State {
                 if spell.is_some() {
                     self.equip_spell(actor, hand, spell);
                 }
-            }
-        }
-        for &(holder, weapon, used) in snap.charges.iter().take(MAX_CHARGES) {
-            if used.is_finite() && used > 0.0 {
-                self.magic.charges.insert((holder, weapon), used);
             }
         }
         for &(holder, poison) in snap.poisons.iter().take(MAX_CHARGES) {
@@ -1565,50 +1558,6 @@ impl State {
     /// Whether `actor`'s magicka waits before it comes back.
     pub(crate) fn magicka_waits(&self, actor: GlobalFormId) -> bool {
         self.magic.regen_wait.contains_key(&actor)
-    }
-
-    // -------------------------------------------------------- charges
-
-    /// The charge left in `holder`'s `weapon` of `capacity`.
-    pub fn weapon_charge(&self, holder: GlobalFormId, weapon: GlobalFormId, capacity: f32) -> f32 {
-        let used = self.magic.charges.get(&(holder, weapon)).copied();
-        (capacity - used.unwrap_or(0.0)).max(0.0)
-    }
-
-    /// Takes `cost` from the charge of `holder`'s `weapon` of `capacity`;
-    /// false (and nothing taken) when it holds less.
-    pub fn use_charge(
-        &mut self,
-        holder: GlobalFormId,
-        weapon: GlobalFormId,
-        capacity: f32,
-        cost: f32,
-    ) -> bool {
-        let cost = cost.max(0.0);
-        if self.weapon_charge(holder, weapon, capacity) < cost {
-            return false;
-        }
-        if cost > 0.0 {
-            let c = &mut self.magic.charges;
-            if c.len() >= MAX_CHARGES && !c.contains_key(&(holder, weapon)) {
-                return true;
-            }
-            *c.entry((holder, weapon)).or_insert(0.0) += cost;
-        }
-        true
-    }
-
-    /// Sets how much of the charge of `holder`'s `weapon` is used.
-    pub(crate) fn set_charge_used(
-        &mut self,
-        holder: GlobalFormId,
-        weapon: GlobalFormId,
-        used: f32,
-    ) {
-        let c = &mut self.magic.charges;
-        if c.len() < MAX_CHARGES || c.contains_key(&(holder, weapon)) {
-            c.insert((holder, weapon), used);
-        }
     }
 
     /// Puts `poison` (an `ALCH` poison) on `holder`'s weapon: its next

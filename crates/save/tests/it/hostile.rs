@@ -392,6 +392,10 @@ fn hostile_inventories_are_refused() {
     }
 }
 
+fn copy(quality: u16, used: f32) -> sky_runtime::ItemCopy {
+    sky_runtime::ItemCopy { quality, used }
+}
+
 /// Item state a hostile `INVT` gives: an empty stack, more stolen than
 /// in it, a stack or held reference listed twice are refused.
 #[test]
@@ -409,7 +413,7 @@ fn hostile_item_state_is_refused() {
         seed: 7,
         held: vec![(gid(0x900), gid(LEVER))],
         stacks: vec![(gid(0x901), 5, 2)],
-        dropped: vec![(gid(0x901), 40.0, vec![3])],
+        dropped: vec![(gid(0x901), vec![copy(3, 40.0)])],
     };
     assert_eq!(with(good.clone()).expect("fine").0.runtime.items, good);
     for (what, bad) in [
@@ -437,21 +441,21 @@ fn hostile_item_state_is_refused() {
         (
             "charge not a number",
             ItemsSnapshot {
-                dropped: vec![(gid(0x901), f32::NAN, Vec::new())],
+                dropped: vec![(gid(0x901), vec![copy(0, f32::NAN)])],
                 ..good.clone()
             },
         ),
         (
-            "no quality",
+            "a charge below nothing",
             ItemsSnapshot {
-                dropped: vec![(gid(0x901), 0.0, vec![0])],
+                dropped: vec![(gid(0x901), vec![copy(0, -1.0)])],
                 ..good.clone()
             },
         ),
         (
             "dropped twice",
             ItemsSnapshot {
-                dropped: vec![(gid(0x901), 1.0, Vec::new()); 2],
+                dropped: vec![(gid(0x901), vec![copy(0, 1.0)]); 2],
                 ..good.clone()
             },
         ),
@@ -1062,6 +1066,20 @@ fn hostile_crafting_is_refused() {
             "quality 0",
             CraftingSnapshot {
                 tempered: vec![(gid(LEVER), gid(LEVER), vec![0])],
+                ..Default::default()
+            },
+        ),
+        (
+            "a stack's copies twice",
+            CraftingSnapshot {
+                copies: vec![(gid(LEVER), gid(LEVER), vec![copy(1, 0.0)]); 2],
+                ..Default::default()
+            },
+        ),
+        (
+            "a copy's charge of no number",
+            CraftingSnapshot {
+                copies: vec![(gid(LEVER), gid(LEVER), vec![copy(0, f32::INFINITY)])],
                 ..Default::default()
             },
         ),

@@ -306,6 +306,7 @@ impl Combat {
                     attacker: player,
                     target,
                     source,
+                    hand: sky_runtime::magic::HAND_RIGHT,
                     raw,
                     power: false,
                     blocking: false,

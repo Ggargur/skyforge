@@ -119,6 +119,10 @@ fn world_state() -> sky_save::WorldState {
     }
 }
 
+fn copy(quality: u16, used: f32) -> sky_runtime::ItemCopy {
+    sky_runtime::ItemCopy { quality, used }
+}
+
 /// A save with something in every optional section, listed the way a
 /// read gives it back (sorted, nothing twice).
 fn full_save() -> SaveGame {
@@ -234,6 +238,7 @@ fn full_save() -> SaveGame {
             value: 300,
         }],
         tempered: vec![(f(2), f(42), vec![4, 2])],
+        copies: vec![(f(2), f(42), vec![copy(4, 30.0)])],
         worn: vec![(f(2), vec![made(6)])],
     };
     // `CRIM`
@@ -322,7 +327,7 @@ fn full_save() -> SaveGame {
         seed: 99,
         held: vec![(f(11), f(8))],
         stacks: vec![(f(12), 5, 2)],
-        dropped: vec![(f(12), 40.0, vec![3, 1])],
+        dropped: vec![(f(12), vec![copy(3, 40.0), copy(1, 0.0)])],
     };
     // `MAGI`
     rt.magic = sky_runtime::magic::MagicSnapshot {
@@ -539,13 +544,13 @@ const PINS: &[([u8; 4], u64, usize, u64)] = &[
     (*b"BRTR", 1, 20, 0x84566352bd906ca5),
     (*b"CART", 1, 46, 0x9c491746214c9cda),
     (*b"CHAR", 1, 21, 0xd526c7d7bc21b53c),
-    (*b"CRFT", 1, 86, 0x8d600ae9cc9fe7f7),
+    (*b"CRFT", 1, 100, 0x41834ead0cdd3646),
     (*b"CRIM", 1, 75, 0xdd397a0e384098d3),
     (*b"CTRL", 1, 59, 0x22051d88f5759658),
     (*b"DLOG", 1, 20, 0x0de3ff711fd34e5a),
     (*b"FAVS", 1, 11, 0x20b5feeb858f3e13),
     (*b"FLYR", 1, 45, 0xd299d9e21c355ed6),
-    (*b"INVT", 3, 57, 0x319107540747f81f),
+    (*b"INVT", 3, 62, 0x737f32aa3316d803),
     (*b"MAGI", 1, 70, 0x09d1d0ff5a92f27b),
     (*b"MARK", 1, 12, 0x61ed6889d003a949),
     (*b"OWNR", 1, 17, 0x7c478e397b8ea53e),

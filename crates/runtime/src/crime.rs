@@ -1358,7 +1358,8 @@ impl State {
             back += self.transfer(chest, me, form, n.min(have));
         }
         for &form in &s.worn {
-            let hands: Vec<usize> = [HAND_LEFT, HAND_RIGHT]
+            // The right first: the first copy back is the one it held.
+            let hands: Vec<usize> = [HAND_RIGHT, HAND_LEFT]
                 .into_iter()
                 .filter(|&h| s.hands[h] == Some(form))
                 .collect();

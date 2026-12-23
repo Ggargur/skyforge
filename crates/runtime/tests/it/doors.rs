@@ -249,6 +249,24 @@ fn jail_takes_the_players_things_to_the_chests_and_sentences_by_the_bounty() {
 }
 
 #[test]
+fn jail_gives_each_hand_back_the_copy_it_held() {
+    let (mut rt, faction, [sword, ..]) = arrested();
+    let player = rt.player();
+    // Two of the player's own, one in each hand, used unlike.
+    rt.remove_item(player, sword, 1);
+    rt.add_item(player, sword, 2);
+    let charges = |rt: &Runtime| [0, 1].map(|h| rt.hand_charge(player, h, sword, 100.0));
+    for hand in [1, 0] {
+        assert!(rt.set_hand(player, hand, Some(sword)));
+    }
+    assert!(rt.use_hand_charge(player, 0, sword, 100.0, 30.0));
+    assert!(rt.use_hand_charge(player, 1, sword, 100.0, 90.0));
+    rt.send_player_to_jail(faction, true, false);
+    assert_eq!(rt.item_count(player, sword), 2, "served at once");
+    assert_eq!(charges(&rt), [70.0, 10.0]);
+}
+
+#[test]
 fn a_script_that_asks_for_no_inventory_loses_only_the_stolen_goods() {
     let (mut rt, faction, [sword, potion, _]) = arrested();
     let player = rt.player();
