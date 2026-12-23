@@ -234,13 +234,13 @@ fn allow_of(
             continue;
         };
         let name = name.to_ascii_lowercase();
-        // "Ride Horse if possible?" and "RideHorseIfPossible", as the
-        // templates spell it.
-        if name.replace(' ', "").starts_with("ridehorse") {
-            allow.ride = value;
+        if name.contains("delete") {
             continue;
         }
-        if name.contains("delete") {
+        // "Ride Horse if possible?", "RideHorseIfPossible" or "Patrol:
+        // Ride Horse if Possible?", as the templates spell it.
+        if name.replace(' ', "").contains("ridehorse") {
+            allow.ride = value;
             continue;
         }
         if name.starts_with("allow sleeping") {
