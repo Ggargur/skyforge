@@ -40,6 +40,12 @@ pub(super) struct ModelMembrane {
     fresh: bool,
 }
 
+impl ModelMembrane {
+    pub(super) fn bound(&self) -> Option<&MembraneInst> {
+        self.bound.as_ref()
+    }
+}
+
 /// What an effect shader hangs over an actor.
 #[derive(Debug, Clone, PartialEq)]
 pub struct SkinAddons {

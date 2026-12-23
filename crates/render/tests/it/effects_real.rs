@@ -21,7 +21,7 @@ const CLEAR: wgpu::Color = wgpu::Color {
     a: 1.0,
 };
 
-fn vanilla_vfs() -> Arc<Vfs> {
+pub(crate) fn vanilla_vfs() -> Arc<Vfs> {
     let data = PathBuf::from(std::env::var("SKYRIM_DATA").expect("SKYRIM_DATA not set"));
     let mut archives: Vec<PathBuf> = std::fs::read_dir(&data)
         .expect("Data dir")
