@@ -76,7 +76,8 @@ impl<A: AudioOut> Session<A> {
         let (Some(ui), Some(names)) = (self.ui.as_mut(), self.names.as_ref()) else {
             return;
         };
-        if self.race_menu.wanted && !ui.wants_input() {
+        // The window reads one movie a frame: the request waits for this one.
+        if self.race_menu.wanted && !ui.wants_input() && ui.race_sex().is_some() {
             self.race_menu.wanted = false;
             let world = &self.world;
             let mut races: Vec<(GlobalFormId, RaceEntry)> = rt

@@ -50,12 +50,19 @@ fn race(r: &mut Headless) -> Option<sky_loadorder::GlobalFormId> {
     rt.player_look().map(|l| l.race)
 }
 
-#[test]
-#[ignore = "needs a GPU and SKYRIM_DATA"]
-fn the_scripts_call_makes_a_character_and_a_load_takes_the_menu_down() {
+fn target(gpu: &sky_render::Gpu) -> UiTarget {
+    UiTarget {
+        gpu: sky_ui::UiGpu::new(&gpu.instance, &gpu.adapter, &gpu.device, &gpu.queue),
+        format: wgpu::TextureFormat::Rgba8Unorm,
+        size: (1280, 720),
+    }
+}
+
+/// The player in the Bannered Mare, with no menus yet.
+fn in_the_mare() -> Option<Headless> {
     let Some(data) = std::env::var_os("SKYRIM_DATA").map(PathBuf::from) else {
         eprintln!("SKYRIM_DATA not set; skipping");
-        return;
+        return None;
     };
     let dir = tempfile::tempdir().expect("temp dir");
     let cell =
@@ -67,17 +74,35 @@ fn the_scripts_call_makes_a_character_and_a_load_takes_the_menu_down() {
     c.audio = Some(Box::new(|_| FakeAudio::default()));
     c.ui.data_dir = data.clone();
     c.lod = false;
-    let mut r = Headless {
+    let r = Headless {
         session: Session::interior(cell, c),
         scene: RecordingScene::default(),
         dir,
     };
+    Some(r)
+}
+
+/// `--race-menu` asks before the movies are in, which the window reads one
+/// a frame: the menu waits for its own.
+#[test]
+#[ignore = "needs a GPU and SKYRIM_DATA"]
+fn the_menu_asked_before_its_movie_is_in_opens_later() {
+    let Some(mut r) = in_the_mare() else { return };
     let gpu = pollster::block_on(sky_render::Gpu::headless()).expect("gpu");
-    r.session.start_ui(UiTarget {
-        gpu: sky_ui::UiGpu::new(&gpu.instance, &gpu.adapter, &gpu.device, &gpu.queue),
-        format: wgpu::TextureFormat::Rgba8Unorm,
-        size: (1280, 720),
+    r.until("the scripts to start", 120, |s, _| s.runtime().is_some());
+    r.session.ask_race_menu();
+    r.until("the menu", 60, |s, _| {
+        s.step_ui(target(&gpu));
+        s.menu_open()
     });
+}
+
+#[test]
+#[ignore = "needs a GPU and SKYRIM_DATA"]
+fn the_scripts_call_makes_a_character_and_a_load_takes_the_menu_down() {
+    let Some(mut r) = in_the_mare() else { return };
+    let gpu = pollster::block_on(sky_render::Gpu::headless()).expect("gpu");
+    r.session.start_ui(target(&gpu));
     r.until("the scripts to start", 120, |s, _| s.runtime().is_some());
     run(&mut r, 200);
     r.step(&Input::action(KeyAction::QuickSave));
