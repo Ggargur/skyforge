@@ -1,0 +1,282 @@
+//! A rider and its horse: a package that asks for the horse is walked by
+//! it, and every way off.
+
+use std::collections::HashMap;
+
+use glam::Vec3;
+use sky_ai::navmesh::NavWorld;
+use sky_ai::procedure::Allow;
+use sky_ai::{
+    ActorSpec, Ai, AiConfig, AiEvent, AiHost, Frame, GameTime, Location, Order, Package,
+    PackageLocation, ProcedureKind,
+};
+use sky_loadorder::GlobalFormId;
+use sky_physics::{Gait, PlayerConfig};
+
+use crate::actors::{floor_nav, gid, schedule};
+
+const RIDER: u32 = 0x50;
+const HORSE: u32 = 0x51;
+const MARKER: u32 = 0x100;
+const RIDE: u32 = 0x200;
+const AFOOT: u32 = 0x201;
+const STAY: u32 = 0x202;
+
+struct Host {
+    refs: HashMap<GlobalFormId, Vec3>,
+}
+
+impl AiHost for Host {
+    fn conditions_pass(&mut self, _: GlobalFormId, _: &Package) -> bool {
+        true
+    }
+    fn position_of(&mut self, r: GlobalFormId) -> Option<Vec3> {
+        self.refs.get(&r).copied()
+    }
+    fn linked_reference(
+        &mut self,
+        _: GlobalFormId,
+        _: Option<GlobalFormId>,
+    ) -> Option<GlobalFormId> {
+        None
+    }
+}
+
+fn travel(id: u32, ride: bool) -> Package {
+    Package {
+        id: gid(id),
+        edid: format!("Travel{id:x}"),
+        procedure: ProcedureKind::Travel,
+        schedule: schedule(-1, 0),
+        conditions: Vec::new(),
+        location: (id != STAY).then(|| PackageLocation {
+            place: Location::NearReference(gid(MARKER)),
+            radius: 0.0,
+        }),
+        target: None,
+        gait: Gait::Walk,
+        allow: Allow {
+            ride,
+            ..Allow::default()
+        },
+        tree: None,
+    }
+}
+
+struct World {
+    ai: Ai,
+    nav: NavWorld,
+    host: Host,
+}
+
+impl World {
+    fn new() -> World {
+        let mut ai = Ai::new(AiConfig::default());
+        for (r, packages, x) in [
+            (RIDER, vec![travel(RIDE, true)], 500.0),
+            (HORSE, vec![travel(STAY, false)], 600.0),
+        ] {
+            ai.add(ActorSpec {
+                reference: gid(r),
+                packages,
+                feet: Vec3::new(x, 500.0, 0.0),
+                yaw: 0.0,
+                editor_cell: None,
+                cell: None,
+                capsule: PlayerConfig::default(),
+                modes: Default::default(),
+            });
+        }
+        ai.set_horse(gid(RIDER), Some(gid(HORSE)));
+        World {
+            ai,
+            nav: floor_nav(),
+            host: Host {
+                refs: HashMap::from([(gid(MARKER), Vec3::new(2400.0, 500.0, 0.0))]),
+            },
+        }
+    }
+
+    fn tick(&mut self, seconds: f32) -> Vec<AiEvent> {
+        let mut events = Vec::new();
+        for _ in 0..(seconds * 30.0) as usize {
+            let (e, _) = self.ai.tick(
+                Frame {
+                    dt: 1.0 / 30.0,
+                    time: GameTime::from_days_since_start(0.5),
+                    nav: &self.nav,
+                    collision: None,
+                    player: Vec3::new(1500.0, 500.0, 0.0),
+                    ground_ready: &|_| true,
+                },
+                &mut self.host,
+            );
+            events.extend(e);
+        }
+        events
+    }
+
+    /// A scene gives the rider a package without the ride, or takes it
+    /// back.
+    fn on_foot(&mut self, yes: bool) {
+        let package = yes.then(|| travel(AFOOT, false));
+        assert!(self.ai.set_scene_package(gid(RIDER), package));
+    }
+
+    fn feet(&self, r: u32) -> Vec3 {
+        self.ai.actor(gid(r)).expect("run").feet()
+    }
+
+    fn mounted(&self) -> bool {
+        let on = self.ai.actor(gid(RIDER)).expect("rider").mount();
+        let ridden = self.ai.actor(gid(HORSE)).is_some_and(|h| h.is_ridden());
+        assert_eq!(on.is_some(), ridden);
+        on == Some(gid(HORSE))
+    }
+}
+
+#[test]
+fn the_horse_walks_the_riders_package_and_the_rider_hears_its_end() {
+    let mut w = World::new();
+    w.tick(3.0);
+    assert!(w.mounted());
+    assert_eq!(w.feet(RIDER), w.feet(HORSE));
+    assert!(w.feet(HORSE).x > 650.0, "{}", w.feet(HORSE));
+    let events = w.tick(40.0);
+    assert!(w.feet(HORSE).x > 2300.0, "{}", w.feet(HORSE));
+    assert_eq!(w.feet(RIDER), w.feet(HORSE));
+    let ended = AiEvent::End {
+        actor: gid(RIDER),
+        package: gid(RIDE),
+    };
+    assert_eq!(
+        events.iter().filter(|e| **e == ended).count(),
+        1,
+        "{events:?}"
+    );
+}
+
+#[test]
+fn a_package_that_does_not_ask_puts_the_rider_down_beside_its_horse() {
+    let mut w = World::new();
+    w.tick(3.0);
+    w.on_foot(true);
+    w.tick(0.1);
+    assert!(!w.mounted());
+    let (rider, horse) = (w.feet(RIDER), w.feet(HORSE));
+    assert!(rider.truncate().distance(horse.truncate()) > 20.0);
+    // It walks on by itself, and the horse stays.
+    w.tick(3.0);
+    assert!(w.feet(RIDER).x > rider.x + 50.0);
+    assert_eq!(w.feet(HORSE), horse);
+}
+
+#[test]
+fn a_fight_a_vehicle_a_script_or_a_horse_gone_take_the_rider_off() {
+    type Way = fn(&mut World);
+    let ways: [(&str, Way); 6] = [
+        ("the rider fights", |w| {
+            w.ai.set_combat(gid(RIDER), Some(Order::Stand));
+        }),
+        ("the horse fights", |w| {
+            w.ai.set_combat(gid(HORSE), Some(Order::Stand));
+        }),
+        ("the rider on a vehicle", |w| {
+            w.ai.ride(gid(RIDER), Some((Vec3::new(100.0, 100.0, 0.0), 0.0)));
+        }),
+        ("the horse on a vehicle", |w| {
+            w.ai.ride(gid(HORSE), Some((Vec3::new(100.0, 100.0, 0.0), 0.0)));
+        }),
+        ("a script moves the rider", |w| {
+            w.ai.unseat(gid(RIDER));
+            w.ai.teleport(gid(RIDER), Vec3::new(100.0, 100.0, 0.0));
+        }),
+        ("a script moves the horse", |w| {
+            w.ai.unseat(gid(HORSE));
+            w.ai.teleport(gid(HORSE), Vec3::new(100.0, 100.0, 0.0));
+        }),
+    ];
+    for (name, way) in ways {
+        let mut w = World::new();
+        w.tick(3.0);
+        assert!(w.mounted(), "{name}");
+        way(&mut w);
+        w.tick(2.0);
+        assert!(!w.mounted(), "{name}");
+    }
+    let mut w = World::new();
+    w.tick(3.0);
+    w.ai.remove(gid(HORSE));
+    let at = w.feet(RIDER);
+    w.tick(2.0);
+    assert!(w.ai.actor(gid(RIDER)).expect("rider").mount().is_none());
+    // Left where the horse was, on foot.
+    assert!(w.feet(RIDER).x > at.x + 50.0);
+}
+
+#[test]
+fn a_script_s_move_holds_until_another_package_runs() {
+    let mut w = World::new();
+    w.tick(3.0);
+    w.ai.unseat(gid(RIDER));
+    w.tick(2.0);
+    assert!(!w.mounted());
+    w.on_foot(true);
+    w.tick(0.5);
+    w.on_foot(false);
+    w.tick(0.5);
+    assert!(w.mounted());
+}
+
+#[test]
+fn a_load_puts_the_rider_back_and_its_package_goes_on() {
+    let mut w = World::new();
+    w.tick(10.0);
+    let memories = w.ai.memories();
+    let (at, horse) = (w.feet(RIDER), w.feet(HORSE));
+    let mut again = World::new();
+    again.ai.restore(memories);
+    for (r, feet) in [(RIDER, at), (HORSE, horse)] {
+        again.ai.teleport(gid(r), feet);
+    }
+    let events = again.tick(1.5);
+    assert!(again.mounted());
+    let restarted = events
+        .iter()
+        .any(|e| matches!(e, AiEvent::Start { actor, .. } if *actor == gid(RIDER)));
+    assert!(!restarted, "{events:?}");
+    assert!(again.feet(HORSE).x > horse.x);
+}
+
+/// Data a mod could hold: two riders of one horse, riders of each other,
+/// a horse that is its own rider, one that is not run.
+#[test]
+fn a_horse_takes_one_rider_and_a_rider_is_no_horse() {
+    let mut w = World::new();
+    w.ai.add(ActorSpec {
+        reference: gid(0x52),
+        packages: vec![travel(RIDE, true)],
+        feet: Vec3::new(700.0, 500.0, 0.0),
+        yaw: 0.0,
+        editor_cell: None,
+        cell: None,
+        capsule: PlayerConfig::default(),
+        modes: Default::default(),
+    });
+    w.host.refs.insert(gid(0x52), Vec3::ZERO);
+    let count = |w: &World| {
+        let on = w.ai.actors().iter().filter(|a| a.mount().is_some());
+        (
+            on.count(),
+            w.ai.actors().iter().filter(|a| a.is_ridden()).count(),
+        )
+    };
+    for (second, horse) in [(0x52, HORSE), (HORSE, RIDER), (0x52, 0x52), (0x52, 0x999)] {
+        w.ai.set_horse(gid(second), Some(gid(horse)));
+        for _ in 0..10 {
+            w.tick(0.2);
+            assert_eq!(count(&w), (1, 1), "{second:x} on {horse:x}");
+        }
+        w.ai.set_horse(gid(second), None);
+    }
+}

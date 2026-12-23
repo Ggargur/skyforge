@@ -210,6 +210,9 @@ pub struct Allow {
     /// A patrol's "Static Pathing?" input: it walks straight from marker
     /// to marker, without the navmesh, and is there in plan view.
     pub static_path: bool,
+    /// The "Ride Horse if possible?" input: its actor does the package on
+    /// its horse ([`crate::Ai::set_horse`]).
+    pub ride: bool,
 }
 
 impl Default for Allow {
@@ -221,6 +224,7 @@ impl Default for Allow {
             repeat: true,
             follow: None,
             static_path: false,
+            ride: false,
         }
     }
 }
