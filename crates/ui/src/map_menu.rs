@@ -135,9 +135,10 @@ pub struct MapMenu {
     date: String,
     spots: Vec<MapSpot>,
     selected: Option<usize>,
-    /// The local map is up, and where the movie wants its picture.
+    /// The local map is up, and where the movie wants its picture, in
+    /// stage coordinates (told once, whatever the window becomes).
     local: bool,
-    extents: Option<[f32; 4]>,
+    extents: Option<[f64; 4]>,
     input: MapInput,
     /// Where the button went down, while it is held, and whether it moved.
     press: Option<([f32; 2], bool)>,
@@ -246,7 +247,10 @@ impl MapMenu {
     /// Where the local map's picture goes, in shares of the screen (left,
     /// top, right, bottom); while it is up.
     pub fn local_rect(&self) -> Option<[f32; 4]> {
-        self.extents.filter(|_| self.local)
+        let [left, top, right, bottom] = self.extents.filter(|_| self.local)?;
+        let [left, top] = self.menu.stage_share(left, top);
+        let [right, bottom] = self.menu.stage_share(right, bottom);
+        Some([left, top, right, bottom])
     }
 
     /// The local map's title: the place's name.
@@ -422,9 +426,7 @@ impl MapMenu {
                         && right > left
                         && bottom > top
                     {
-                        let a = self.menu.stage_share(left, top);
-                        let b = self.menu.stage_share(right, bottom);
-                        self.extents = Some([a[0], a[1], b[0], b[1]]);
+                        self.extents = Some([left, top, right, bottom]);
                     }
                 }
                 _ => {}

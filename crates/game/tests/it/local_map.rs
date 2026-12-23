@@ -175,3 +175,91 @@ fn show_on_map_leaves_the_local_map() {
     tap(&mut r, KeyCode::KeyL);
     doors(&mut r);
 }
+
+/// The window's shape changes under the open map: the picture stays under
+/// the movie's doors.
+#[test]
+#[ignore = "needs SKYRIM_DATA"]
+fn the_picture_follows_the_windows_size() {
+    let mut r = whiterun();
+    tap(&mut r, KeyCode::KeyM);
+    wait(&mut r, 10);
+    tap(&mut r, KeyCode::KeyL);
+    let count = doors(&mut r).len();
+    for size in [(1280, 1000), (2000, 720), (1280, 720)] {
+        r.session.ui_mut().expect("ui").resize(size.0, size.1);
+        wait(&mut r, 3);
+        let shot = r.step(&Input::default()).local_map.expect("a picture");
+        let [left, top, right, bottom] = shot.rect.map(f64::from);
+        let menu = r.session.ui_mut().expect("ui").map().expect("map");
+        let menu = menu.menu_mut();
+        let mut shown = 0;
+        for i in 0..count {
+            let clip = format!("{LIST}.{i}");
+            if menu.get(&format!("{clip}._visible")) != Value::Bool(true) {
+                continue;
+            }
+            let (Value::Number(x), Value::Number(y)) = (
+                menu.get(&format!("{clip}._x")),
+                menu.get(&format!("{clip}._y")),
+            ) else {
+                panic!("{clip} has no place");
+            };
+            let on_picture = (
+                (left + x / PICTURE[0] * (right - left)) * f64::from(size.0),
+                (top + y / PICTURE[1] * (bottom - top)) * f64::from(size.1),
+            );
+            let drawn = menu.clip_center(&clip).expect("its bounds");
+            let off = (drawn.0 - on_picture.0).hypot(drawn.1 - on_picture.1);
+            assert!(off < 6.0, "{size:?}, {clip}: {drawn:?} on {on_picture:?}");
+            shown += 1;
+        }
+        assert!(shown > 0, "{size:?}: no door on the picture");
+    }
+}
+
+/// A door past the picture's edge is hidden: the cursor beside the picture
+/// does not name it.
+#[test]
+#[ignore = "needs SKYRIM_DATA"]
+fn only_doors_on_the_picture_are_under_the_cursor() {
+    let mut r = whiterun();
+    tap(&mut r, KeyCode::KeyM);
+    wait(&mut r, 10);
+    tap(&mut r, KeyCode::KeyL);
+    doors(&mut r);
+    wheel(&mut r, 8.0);
+    wait(&mut r, 3);
+    let shot = r.step(&Input::default()).local_map.expect("a picture");
+    let [left, top, right, bottom] = shot.rect;
+    let aspect = ((right - left) * 1280.0) / ((bottom - top) * 720.0);
+    let on = |share: [f32; 2]| share.iter().all(|v| (0.0..=1.0).contains(v));
+    let (mut named, mut hidden) = (0, 0);
+    for (name, at) in r.session.local_map_doors() {
+        let clip = shot.camera.view_projection(aspect) * at.extend(1.0);
+        let share = [(clip.x / clip.w + 1.0) / 2.0, (1.0 - clip.y / clip.w) / 2.0];
+        let screen = [
+            left + share[0] * (right - left),
+            top + share[1] * (bottom - top),
+        ];
+        // Off the screen, or too near the edge for the test to tell.
+        let edge = share
+            .iter()
+            .any(|v| v.abs() < 0.05 || (v - 1.0).abs() < 0.05);
+        if !on(screen) || edge {
+            continue;
+        }
+        r.step(&Input {
+            pointer: vec![Pointer::Cursor {
+                x: f64::from(screen[0]) * 1280.0,
+                y: f64::from(screen[1]) * 720.0,
+            }],
+            ..Input::default()
+        });
+        wait(&mut r, 2);
+        let menu = r.session.ui_mut().expect("ui").map().expect("map");
+        assert_eq!(menu.selected().is_some(), on(share), "{name} at {share:?}");
+        *(if on(share) { &mut named } else { &mut hidden }) += 1;
+    }
+    assert!(named > 0 && hidden > 0, "{named} named, {hidden} hidden");
+}

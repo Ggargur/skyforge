@@ -140,10 +140,11 @@ impl<A: AudioOut> Session<A> {
         }
         local.camera.drive(&input, aspect, dt);
         let camera = local.camera;
+        let on_picture = |share: &[f32; 2]| share.iter().all(|v| (0.0..=1.0).contains(v));
         let spot = |at: Vec3, rotation: f32| {
             let share = camera.project(at, aspect);
             MapSpot {
-                shown: share.iter().all(|v| (0.0..=1.0).contains(v)),
+                shown: on_picture(&share),
                 at: share,
                 rotation,
             }
@@ -159,13 +160,11 @@ impl<A: AudioOut> Session<A> {
             let c = (Vec2::from(c) - Vec2::new(left, top)) / size;
             let doors = local.doors.iter().enumerate();
             doors
-                .map(|(i, d)| {
-                    (
-                        ((Vec2::from(camera.project(d.0, aspect)) - c) * screen).length(),
-                        i,
-                    )
+                .filter_map(|(i, d)| {
+                    let at = camera.project(d.0, aspect);
+                    let far = ((Vec2::from(at) - c) * screen).length();
+                    (on_picture(&at) && far <= REACH).then_some((far, i))
                 })
-                .filter(|&(d, _)| d <= REACH)
                 .min_by(|a, b| a.0.total_cmp(&b.0))
                 .map(|(_, i)| i)
         });

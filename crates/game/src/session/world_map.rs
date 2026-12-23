@@ -31,7 +31,8 @@
 //! TODO(unverified): a marker is under the cursor within [`REACH`]
 //! (`fMaxMarkerSelectionDist` has no known unit); indoors the map shows
 //! the world outside the nearest load door that leads there, and where no
-//! door does, is refused with `sNoFastTravelCell`; that a refusal is told
+//! door does, only the local map ([`super::local_map`]), or is refused with
+//! `sNoFastTravelCell` if its movie has none; that a refusal is told
 //! in the message box, and before the question; which objectives have the
 //! several-targets icon (here those that share a place), what the box says
 //! of a target, that a click on one does no more than on the marker under
