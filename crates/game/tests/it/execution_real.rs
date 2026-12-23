@@ -47,11 +47,16 @@ fn run_to(r: &mut Headless, stage: u16) {
     let mut frames = 0;
     while !done(&r.session, stage) {
         let rt = r.session.runtime().expect("scripts");
-        assert!(
-            frames < MAX_FRAMES,
-            "no stage {stage}: the scene is at {:?}",
-            rt.scene_phase(EXECUTION_SCENE)
-        );
+        if frames >= MAX_FRAMES {
+            let lokir = alias(r, LOKIR);
+            panic!(
+                "no stage {stage}: the scene is at {:?}; Lokir dead {} at {:?} plays {:?}",
+                rt.scene_phase(EXECUTION_SCENE),
+                rt.is_dead(lokir),
+                rt.position(lokir),
+                r.session.playing(lokir)
+            );
+        }
         step(r);
         frames += 1;
     }
@@ -109,6 +114,10 @@ fn load_and_lie_down(r: &mut Headless) {
 fn at(r: &Headless) -> glam::Vec3 {
     let rt = r.session.runtime().expect("scripts");
     rt.position(rt.player()).expect("placed").into()
+}
+
+fn at_of(r: &Headless, id: GlobalFormId) -> Option<[f32; 3]> {
+    r.session.runtime().and_then(|rt| rt.position(id))
 }
 
 /// Frames until `what`.
@@ -295,7 +304,11 @@ fn the_first_prisoner_is_beheaded_and_the_scene_goes_on() {
         && plays(&r, headsman, "executionerchop")
         && plays(&r, captain, "executionguardchop"))
     {
-        assert!(frames < MAX_FRAMES, "no chop");
+        assert!(
+            frames < MAX_FRAMES,
+            "no chop: {:?}",
+            [prisoner, headsman, captain].map(|a| (r.session.playing(a), at_of(&r, a)))
+        );
         step(&mut r);
         frames += 1;
     }

@@ -353,6 +353,7 @@ fn runtime_diff(a: &RuntimeSnapshot, b: &RuntimeSnapshot) -> Vec<String> {
         actor_values,
         actors,
         aliases,
+        anim_registrations,
         anim_waiting,
         attached,
         barter,
@@ -450,6 +451,12 @@ fn runtime_diff(a: &RuntimeSnapshot, b: &RuntimeSnapshot) -> Vec<String> {
     list("actor_values", actor_values, &b.actor_values, &mut o);
     list("actors", actors, &b.actors, &mut o);
     list("aliases", aliases, &b.aliases, &mut o);
+    list(
+        "anim_registrations",
+        anim_registrations,
+        &b.anim_registrations,
+        &mut o,
+    );
     list("anim_waiting", anim_waiting, &b.anim_waiting, &mut o);
     list("attached", attached, &b.attached, &mut o);
     one("barter", barter, &b.barter, &mut o);
