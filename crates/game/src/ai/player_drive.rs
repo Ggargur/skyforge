@@ -106,7 +106,7 @@ impl AiDriver {
     pub(super) fn walk_player(
         &mut self,
         world: &World<'_>,
-        mut runtime: Option<&mut Runtime>,
+        runtime: Option<&mut Runtime>,
         ways: Option<&Ways>,
         dt: f32,
         time: GameTime,
@@ -154,7 +154,7 @@ impl AiDriver {
             &mut host,
         );
         std::mem::swap(&mut self.ai.furniture, &mut self.driven.ai.furniture);
-        if let Some(rt) = runtime.as_deref_mut() {
+        if let Some(rt) = runtime {
             send_package_events(rt, &events);
         }
     }
