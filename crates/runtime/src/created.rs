@@ -13,7 +13,7 @@
 //! as it is, temporary ones counted, so that a deleted or unsaved id never
 //! names a reference of a later game.
 
-use std::collections::HashSet;
+use std::collections::{HashSet, VecDeque};
 
 use sky_loadorder::GlobalFormId;
 use sky_world::CellSpace;
@@ -25,7 +25,56 @@ use crate::runtime::Runtime;
 use crate::snapshot::RuntimeSnapshot;
 use crate::state::State;
 
+/// Explosion references kept: the oldest goes when one more is made.
+/// The port's bound: a trap or a spell may make one at every turn.
+pub(crate) const MAX_BLASTS: usize = 64;
+
+/// The explosions a script placed (`PlaceAtMe` of an `EXPL`), oldest
+/// first, and whether each went off. Temporary references: not saved.
+pub(crate) type Blasts = VecDeque<(GlobalFormId, bool)>;
+
+/// An explosion going off where a script placed it.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Blast {
+    /// The `EXPL`.
+    pub base: GlobalFormId,
+    pub position: [f32; 3],
+    /// The cell it goes off in.
+    pub cell: GlobalFormId,
+}
+
 impl Runtime {
+    /// The explosions placed since the last call that are enabled: each
+    /// goes off once. One placed disabled waits for its `Enable`.
+    pub fn take_blasts(&mut self) -> Vec<Blast> {
+        let mut st = lock(&self.shared);
+        let waiting: Vec<_> = (st.blasts.iter().filter(|b| !b.1))
+            .map(|b| b.0)
+            .collect();
+        let mut out = Vec::new();
+        for id in waiting {
+            if st.is_disabled(id) {
+                continue;
+            }
+            if let Some(b) = st.blasts.iter_mut().find(|b| b.0 == id) {
+                b.1 = true;
+            }
+            let Some((base, position)) =
+                (st.reference(id)).and_then(|r| Some((r.base?, r.position)))
+            else {
+                continue;
+            };
+            if let Some(cell) = st.standing_in(id, position) {
+                out.push(Blast {
+                    base,
+                    position,
+                    cell,
+                });
+            }
+        }
+        out
+    }
+
     /// A new reference to `form` at `at`, like [`Runtime::place_at`]
     /// (one of it), that saves leave out.
     pub fn place_temporary(
@@ -67,8 +116,8 @@ impl Runtime {
     }
 }
 
-/// An item lying in the world that no cell's records list where it is:
-/// dropped, or made at play ([`Runtime::loose_item`]).
+/// Something lying in the world that no cell's records list where it is:
+/// an item dropped, or anything but an actor made at play ([`Runtime::loose_item`]).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct LooseItem {
     pub id: GlobalFormId,
@@ -78,8 +127,9 @@ pub struct LooseItem {
 }
 
 impl Runtime {
-    /// The item `id` as one lying loose: dropped by someone (a picked-up
-    /// reference put back included) or made at play, and not held again.
+    /// `id` as one lying loose: an item dropped by someone (a picked-up
+    /// reference put back included), or anything but an actor made at
+    /// play, and not held.
     pub fn loose_item(&self, id: GlobalFormId) -> Option<LooseItem> {
         lock(&self.shared).loose_item(id)
     }
@@ -112,15 +162,31 @@ impl State {
         let r = self.reference(id)?;
         let at = r.position;
         let base = r.base.filter(|_| r.signature == *b"REFR")?;
-        if !stacked && self.item_info(base).is_none() {
-            return None;
-        }
-        let mut cell = self.parent_cell(id)?;
-        if let Some(CellSpace::Exterior { world, .. }) = self.world.cell_space(cell) {
-            let (x, y) = sky_world::grid_of(at[0], at[1]);
-            cell = self.world.exterior_id(world, x, y).unwrap_or(cell);
-        }
+        let cell = self.standing_in(id, at)?;
         Some(LooseItem { id, base, cell })
+    }
+
+    /// The cell `id`, standing at `at`, is in: outdoors, the grid cell
+    /// under it.
+    fn standing_in(&mut self, id: GlobalFormId, at: [f32; 3]) -> Option<GlobalFormId> {
+        let cell = self.parent_cell(id)?;
+        let Some(CellSpace::Exterior { world, .. }) = self.world.cell_space(cell) else {
+            return Some(cell);
+        };
+        let (x, y) = sky_world::grid_of(at[0], at[1]);
+        Some(self.world.exterior_id(world, x, y).unwrap_or(cell))
+    }
+
+    /// Notes the explosion just placed at `id`: temporary, and only the
+    /// newest [`MAX_BLASTS`] are kept.
+    pub(crate) fn add_blast(&mut self, id: GlobalFormId) {
+        self.temporary.insert(id);
+        self.blasts.push_back((id, false));
+        while self.blasts.len() > MAX_BLASTS {
+            if let Some((old, _)) = self.blasts.pop_front() {
+                self.forget_reference(old);
+            }
+        }
     }
 
     /// Drops everything kept for the reference `id`.
@@ -130,6 +196,7 @@ impl State {
         self.ref_baseline.remove(&id);
         self.types.remove(&id);
         self.temporary.remove(&id);
+        self.blasts.retain(|b| b.0 != id);
         self.loaded_refs.remove(&id);
         self.cell_load_due.remove(&id);
         self.three_d.remove(&id);

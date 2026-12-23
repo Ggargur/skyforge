@@ -175,6 +175,78 @@ impl LightInstance {
     }
 }
 
+/// Where and how one reference of a base stands.
+struct BasePlace {
+    reference: GlobalFormId,
+    base_id: GlobalFormId,
+    transform: Transform,
+    flags: RefFlags,
+    teleport: Option<DoorLink>,
+    emittance: Option<GlobalFormId>,
+    radius_override: Option<f32>,
+}
+
+/// Adds what `base` is, standing `at`, to `scene`.
+fn place_base(scene: &mut CellScene, base: &Base, at: BasePlace) {
+    let BasePlace {
+        reference,
+        base_id,
+        transform,
+        flags,
+        teleport,
+        emittance,
+        radius_override,
+    } = at;
+    match base {
+        Base::Model(sig, model, base_flags, alternate, water) => scene.instances.push(Instance {
+            reference,
+            base: base_id,
+            base_type: *sig,
+            model: model.clone(),
+            base_flags: *base_flags,
+            transform,
+            flags,
+            teleport,
+            emittance,
+            alternate: alternate.clone(),
+            water_type: *water,
+        }),
+        Base::Light { data, fade, model } => {
+            if let Some(model) = model {
+                scene.instances.push(Instance {
+                    reference,
+                    base: base_id,
+                    base_type: Signature(*b"LIGH"),
+                    model: model.clone(),
+                    base_flags: 0,
+                    transform,
+                    flags,
+                    teleport,
+                    emittance,
+                    alternate: None,
+                    water_type: None,
+                });
+            }
+            match data {
+                Some(data) => scene.lights.push(LightInstance {
+                    reference,
+                    base: base_id,
+                    data: *data,
+                    fade: *fade,
+                    radius_override,
+                    model: model.clone(),
+                    transform,
+                    flags,
+                }),
+                None => scene.skip(reference, Some(base_id), SkipReason::NoLightData),
+            }
+        }
+        Base::NoModel(sig) => scene.skip(reference, Some(base_id), SkipReason::NoModel(*sig)),
+        Base::Unresolved => scene.skip(reference, Some(base_id), SkipReason::UnresolvedBase),
+        Base::Failed(msg) => scene.skip(reference, Some(base_id), SkipReason::Decode(msg.clone())),
+    }
+}
+
 /// Why a reference produced no instance.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum SkipReason {
@@ -221,6 +293,21 @@ pub struct CellScene {
 }
 
 impl CellScene {
+    /// Nothing, under `id`.
+    fn empty(id: GlobalFormId) -> CellScene {
+        CellScene {
+            id,
+            edid: String::new(),
+            lighting: None,
+            image_space: None,
+            water: None,
+            instances: Vec::new(),
+            lights: Vec::new(),
+            actors: Vec::new(),
+            skipped: Vec::new(),
+        }
+    }
+
     /// References whose base could not be found or decoded (as opposed to
     /// bases that simply have no model).
     pub fn problems(&self) -> impl Iterator<Item = &Skipped> {
@@ -529,17 +616,7 @@ impl World<'_> {
     pub fn placed_actor(&self, reference: GlobalFormId) -> Option<crate::actors::ActorInstance> {
         let loc = *self.records.get(&reference)?;
         let span = (loc.plugin, loc.offset, loc.offset + 1);
-        let mut scene = CellScene {
-            id: reference,
-            edid: String::new(),
-            lighting: None,
-            image_space: None,
-            water: None,
-            instances: Vec::new(),
-            lights: Vec::new(),
-            actors: Vec::new(),
-            skipped: Vec::new(),
-        };
+        let mut scene = CellScene::empty(reference);
         self.place_refs(&mut scene, vec![reference], &[span]).ok()?;
         scene.actors.pop()
     }
@@ -580,55 +657,19 @@ impl World<'_> {
             .filter(|e| !e.is_null())
             .and_then(|e| self.order.resolve(plugin, e.raw()).ok());
 
+        let at = BasePlace {
+            reference,
+            base_id,
+            transform,
+            flags,
+            teleport,
+            emittance,
+            radius_override: radius_override(placed),
+        };
         match base {
-            Base::Model(sig, model, base_flags, alternate, water) => {
+            // A trigger box: the reference is its own volume.
+            Base::NoModel(sig) if let Some(model) = primitive_model(placed, *sig) => {
                 scene.instances.push(Instance {
-                    reference,
-                    base: base_id,
-                    base_type: *sig,
-                    model: model.clone(),
-                    base_flags: *base_flags,
-                    transform,
-                    flags,
-                    teleport,
-                    emittance,
-                    alternate: alternate.clone(),
-                    water_type: *water,
-                })
-            }
-            Base::Light { data, fade, model } => {
-                if let Some(model) = model {
-                    scene.instances.push(Instance {
-                        reference,
-                        base: base_id,
-                        base_type: Signature(*b"LIGH"),
-                        model: model.clone(),
-                        base_flags: 0,
-                        transform,
-                        flags,
-                        teleport,
-                        emittance,
-                        alternate: None,
-                        water_type: None,
-                    });
-                }
-                match data {
-                    Some(data) => scene.lights.push(LightInstance {
-                        reference,
-                        base: base_id,
-                        data: *data,
-                        fade: *fade,
-                        radius_override: radius_override(placed),
-                        model: model.clone(),
-                        transform,
-                        flags,
-                    }),
-                    None => scene.skip(reference, Some(base_id), SkipReason::NoLightData),
-                }
-            }
-            Base::NoModel(sig) => match primitive_model(placed, *sig) {
-                // A trigger box: the reference is its own volume.
-                Some(model) => scene.instances.push(Instance {
                     reference,
                     base: base_id,
                     base_type: *sig,
@@ -640,14 +681,34 @@ impl World<'_> {
                     emittance,
                     alternate: None,
                     water_type: None,
-                }),
-                None => scene.skip(reference, Some(base_id), SkipReason::NoModel(*sig)),
-            },
-            Base::Unresolved => scene.skip(reference, Some(base_id), SkipReason::UnresolvedBase),
-            Base::Failed(msg) => {
-                scene.skip(reference, Some(base_id), SkipReason::Decode(msg.clone()))
+                })
             }
+            base => place_base(scene, base, at),
         }
+    }
+
+    /// The object `base` standing at `transform` as `reference`, which no
+    /// record places (one made at play): what a cell's assembly would
+    /// make of a `REFR` of it. Actors are not made here; a base with no
+    /// model gives a skipped entry.
+    pub fn base_scene(
+        &self,
+        reference: GlobalFormId,
+        base: GlobalFormId,
+        transform: Transform,
+    ) -> CellScene {
+        let mut scene = CellScene::empty(reference);
+        let at = BasePlace {
+            reference,
+            base_id: base,
+            transform,
+            flags: RefFlags::default(),
+            teleport: None,
+            emittance: None,
+            radius_override: None,
+        };
+        place_base(&mut scene, &self.load_base(base), at);
+        scene
     }
 
     /// Places an `ACHR`: its appearance is assembled from the records

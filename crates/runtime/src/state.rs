@@ -372,6 +372,8 @@ pub(crate) struct State {
     pub(crate) shown_cells: HashSet<GlobalFormId>,
     /// References made at play that saves leave out ([`crate::created`]).
     pub(crate) temporary: HashSet<GlobalFormId>,
+    /// Explosions scripts placed. Not saved: they are temporary.
+    pub(crate) blasts: crate::created::Blasts,
     /// Objects whose cell unloaded: their update registrations wait.
     pub(crate) paused: HashSet<Handle>,
     /// Loaded references that are enabled, so have a 3D (`OnLoad` was sent).
@@ -505,6 +507,7 @@ impl State {
             cell_load_due: HashSet::new(),
             shown_cells: HashSet::new(),
             temporary: HashSet::new(),
+            blasts: Default::default(),
             paused: HashSet::new(),
             three_d: HashSet::new(),
             flipped: Vec::new(),

@@ -1,0 +1,142 @@
+//! What scripts make with `PlaceAtMe`, on the game's own records, in the
+//! Bannered Mare: a treasure map quest's chest (`dunTreasMapScript`), a
+//! trap's fire blast (`db10FireTrigger`) and the summoning light of a quest
+//! fight (`dlc2_qf_DLC2dunKarstaagQST`). Needs SKYRIM_DATA.
+
+use std::path::PathBuf;
+
+use glam::Vec3;
+use sky_game::audio::fake::FakeAudio;
+use sky_game::boot::GameLog;
+use sky_game::scripted::Script;
+use sky_game::session::{Input, Session, SessionConfig};
+use sky_game::sink::RecordingScene;
+use sky_loadorder::GlobalFormId;
+
+use crate::common::Headless;
+
+fn start() -> Option<Headless> {
+    let Ok(data) = std::env::var("SKYRIM_DATA") else {
+        eprintln!("SKYRIM_DATA not set; skipping");
+        return None;
+    };
+    let cell = sky_game::setup::load_cell(&PathBuf::from(data), None, None, "WhiterunBanneredMare")
+        .expect("the Mare");
+    let dir = tempfile::tempdir().expect("temp dir");
+    let mut config = SessionConfig::<FakeAudio>::default();
+    config.saves.dir = dir.path().to_path_buf();
+    config.saves.autosave = false;
+    config.scripts = Some(GameLog::new(None).expect("log"));
+    config.audio = Some(Box::new(|_| FakeAudio::default()));
+    config.ui.on = false;
+    config.lod = false;
+    let mut r = Headless {
+        session: Session::interior(cell, config),
+        scene: RecordingScene::default(),
+        dir,
+    };
+    r.until("the start", 180, |s, _| s.runtime().is_some() && s.stands());
+    Some(r)
+}
+
+fn steps(r: &mut Headless, n: u32) {
+    for _ in 0..n {
+        r.step(&Input::default());
+    }
+}
+
+fn made(r: &mut Headless, edid: &str) -> (GlobalFormId, GlobalFormId) {
+    let rt = r.session.runtime_mut().expect("runtime");
+    let world = rt.world();
+    let base = [b"CONT", b"EXPL", b"ACTI"]
+        .iter()
+        .flat_map(|sig| world.ids_with_signature(**sig))
+        .find(|&id| world.edid_of(id).as_deref() == Some(edid))
+        .expect("the base");
+    let me = rt.player();
+    (rt.place_at(base, me, 1).expect("made"), base)
+}
+
+fn drive(r: &mut Headless, script: Script, frames: u32) {
+    let mut input = sky_game::scripted::ScriptedInput::new(script);
+    for _ in 0..frames {
+        let i = input.drive(&mut r.session);
+        r.step(&i);
+    }
+}
+
+#[test]
+#[ignore = "needs SKYRIM_DATA"]
+fn what_a_script_places_is_seen_used_and_stays() {
+    let Some(mut r) = start() else { return };
+    steps(&mut r, 60);
+    let feet = r.session.camera().position - Vec3::Z * sky_game::adapt::EYE_HEIGHT;
+
+    let (chest, _) = made(&mut r, "dunTreasMapTreasChest");
+    let (light, _) = made(&mut r, "SummonTargetFXActivator");
+    let (blast, _) = made(&mut r, "DB10TrapFireTriggerExplosion01");
+    let effects = r.scene.effects.len();
+    steps(&mut r, 3);
+    assert!(r.scene.keyed.contains(&chest.0), "the chest is shown");
+    assert!(r.scene.keyed.contains(&light.0), "the light is shown");
+    assert!(!r.scene.keyed.contains(&blast.0), "a blast is no object");
+    assert!(r.scene.effects.len() > effects, "the blast is drawn");
+    let rt = r.session.runtime().expect("runtime");
+    let at = Vec3::from(rt.placement(chest).expect("placed").position);
+    assert!(at.distance(feet) < 2.0, "at his feet: {at} {feet}");
+
+    // Opened: the chest has its record's contents.
+    let rt = r.session.runtime_mut().expect("runtime");
+    let me = rt.player();
+    rt.activate(chest, Some(me));
+    rt.fill_inventory(chest);
+    let holds = rt.inventory(chest).items.len();
+    assert!(holds > 0, "a treasure chest holds something");
+
+    // Out and in, then a save and a load: one of each.
+    let door = |r: &mut Headless| {
+        let from = r.session.space();
+        let script = Script {
+            door_at: Some(r.session.frame()),
+            ..Script::default()
+        };
+        drive(r, script, 2);
+        r.until("the far side of the door", 180, |s, _| {
+            s.space() != from && s.stands()
+        });
+        steps(r, 60);
+    };
+    door(&mut r);
+    assert!(!r.scene.keyed.contains(&chest.0), "not in the street");
+    door(&mut r);
+    assert!(r.scene.keyed.contains(&chest.0), "shown again");
+
+    let quick = r.save_path();
+    let save = Script {
+        quicksave_at: Some(r.session.frame()),
+        ..Script::default()
+    };
+    drive(&mut r, save, 2);
+    r.until("the quicksave", 60, |_, _| quick.exists());
+    // A mark the load must undo.
+    let gone = made(&mut r, "dunTreasMapTreasChest").0;
+    steps(&mut r, 3);
+    let load = Script {
+        quickload_at: Some(r.session.frame()),
+        ..Script::default()
+    };
+    drive(&mut r, load, 2);
+    r.until("the load", 180, |s, _| {
+        s.stands() && s.runtime().is_some_and(|rt| rt.base_of(gone).is_none())
+    });
+    steps(&mut r, 120);
+    assert!(r.scene.keyed.contains(&chest.0), "the chest after the load");
+    // The light's own script has run on it and put it out.
+    let rt = r.session.runtime().expect("runtime");
+    assert!(rt.is_disabled(light), "put out by its script");
+    assert!(!r.scene.keyed.contains(&light.0), "and gone from sight");
+    let rt = r.session.runtime().expect("runtime");
+    assert_eq!(rt.inventory(chest).items.len(), holds);
+    assert_eq!(rt.base_of(blast), None, "a blast is not saved");
+    assert!(!r.scene.keyed.contains(&gone.0), "made after the save");
+}

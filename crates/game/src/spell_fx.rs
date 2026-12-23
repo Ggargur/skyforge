@@ -468,7 +468,34 @@ impl SpellFx {
                 None,
             ),
         };
-        if model.is_none() && light.is_none() {
+        let scale = item.main_effect().map_or(1.0, |e| e.def.explosion_scale);
+        self.go_off(at, (model, light), scale, f.clock, scene);
+    }
+
+    /// The `EXPL` `id` going off at `at`, placed by a script.
+    pub fn blast(
+        &mut self,
+        world: &World<'_>,
+        art: &mut SpellArt,
+        (id, at): (GlobalFormId, Vec3),
+        clock: f32,
+        scene: &mut dyn SceneSink,
+    ) {
+        if let Some(d) = art.explosion(world, id) {
+            self.go_off(at, (d.model, d.light), 1.0, clock, scene);
+        }
+    }
+
+    /// Draws an explosion of `model` and `light` at `at` for a while.
+    fn go_off(
+        &mut self,
+        at: Vec3,
+        (model, light): (Option<String>, Option<GlobalFormId>),
+        scale: f32,
+        clock: f32,
+        scene: &mut dyn SceneSink,
+    ) {
+        if (model.is_none() && light.is_none()) || !at.is_finite() {
             return;
         }
         if self.explosions.len() >= MAX_EXPLOSIONS {
@@ -478,7 +505,6 @@ impl SpellFx {
         self.count += 1;
         let key = fx_key(TAG_EXPLOSION, self.count, 0);
         if let Some(model) = &model {
-            let scale = item.main_effect().map_or(1.0, |e| e.def.explosion_scale);
             let m = Mat4::from_scale_rotation_translation(Vec3::splat(scale), Quat::IDENTITY, at);
             scene.set_effect(key, model, m, None);
         }
@@ -486,7 +512,7 @@ impl SpellFx {
             key,
             at,
             light,
-            until: f.clock + EXPLOSION_SECONDS,
+            until: clock + EXPLOSION_SECONDS,
         });
     }
 

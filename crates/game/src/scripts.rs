@@ -489,6 +489,18 @@ impl Table {
         changed
     }
 
+    /// Whether the visitor `id` lies loose in another cell than the one
+    /// that shows it.
+    fn left_its_cell(&self, rt: &Runtime, id: GlobalFormId) -> bool {
+        let Some(e) = self.entries.get(&id).filter(|e| e.visitor) else {
+            return false;
+        };
+        let (Some(&shown_in), Some(item)) = (self.cell_ids.get(&e.cell), rt.loose_item(id)) else {
+            return false;
+        };
+        item.cell != shown_in
+    }
+
     /// Draws the actor `id` dead or alive (its recipe's
     /// [`ActorRecipe::dead`](sky_render::ActorRecipe::dead)); a living
     /// actor thrown to the ground is drawn dead too, as the ragdoll it
@@ -1577,6 +1589,7 @@ impl ScriptHost {
             |j| !matches!(j, Job::Load { cell: c, .. } | Job::Loaded { cell: c, .. } if *c == cell),
         );
         let ids = self.table.remove_cell(cell);
+        let unloaded = ids.clone();
         if let Some(id) = self.table.cell_ids.remove(&cell)
             && let Some(rt) = self.runtime.as_ref()
         {
@@ -1585,6 +1598,10 @@ impl ScriptHost {
         self.stats.cells_unloaded += 1;
         if self.runtime.is_some() {
             self.jobs.push_back(Job::Unload { ids, next: 0 });
+        }
+        // What rolled into a cell that stays is seen there.
+        for id in unloaded {
+            self.show_loose(id, false);
         }
     }
 
@@ -1846,8 +1863,9 @@ impl ScriptHost {
             if !seen.insert(id) {
                 continue;
             }
-            // An item made at play (`PlaceAtMe`) appears.
-            if !self.table.entries.contains_key(&id) {
+            // What is made at play (`PlaceAtMe`) appears, and what a
+            // script moved to another cell goes there.
+            if !self.table.entries.contains_key(&id) || self.table.left_its_cell(rt, id) {
                 made.push(id);
             }
             if self
@@ -1870,8 +1888,21 @@ impl ScriptHost {
             }
         }
         for id in made {
+            // Out of the cell it left, listed there as a visitor still.
+            self.take_out(id);
             self.show_loose(id, false);
         }
+    }
+
+    /// The explosions scripts placed in loaded cells since the last call
+    /// ([`Runtime::take_blasts`]).
+    pub fn take_blasts(&mut self) -> Vec<sky_runtime::Blast> {
+        let Some(rt) = self.runtime.as_mut() else {
+            return Vec::new();
+        };
+        let mut blasts = rt.take_blasts();
+        blasts.retain(|b| self.table.cell_ids.values().any(|&c| c == b.cell));
+        blasts
     }
 
     /// The reference the crosshair ray reaches first within
