@@ -438,7 +438,6 @@ fn survival_mode_runs_penalises_and_switches_off() {
         play(rt, 3, 0.0);
         rt.warmth_rating(player) - before
     };
-    // A fur armor (warm), an iron helmet (normal), a torch.
     // A fur armor (warm) and an iron helmet (normal).
     assert_eq!(warmth_of(&mut rt, 0x10594F), 54.0);
     assert_eq!(warmth_of(&mut rt, 0x12E4D), 18.0);

@@ -21,10 +21,13 @@
 //! TODO(unverified): that an actor keeps a spell another alias it still
 //! fills gives too.
 //!
-//! Nothing of this is saved: the saved aliases rebuild it.
+//! Nothing of this is saved: the saved aliases rebuild it. An alias left
+//! since the last magic tick has its abilities ended before a save is made
+//! ([`Runtime::snapshot`]): nothing in the save would tell them from those
+//! the actor should keep.
 
 use std::cmp::Reverse;
-use std::collections::{BTreeSet, HashMap};
+use std::collections::{BTreeSet, HashMap, HashSet};
 
 use sky_loadorder::GlobalFormId;
 
@@ -35,6 +38,8 @@ use crate::state::State;
 /// Alias packages one actor is given at most: hostile data cannot make the
 /// list, or finding repeats in it, grow without bound.
 const MAX_ALIAS_PACKAGES: usize = 256;
+/// The same for the spells.
+const MAX_ALIAS_SPELLS: usize = 256;
 
 /// One package an alias gives.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -108,7 +113,8 @@ impl State {
         index.changed_quests.insert(quest);
     }
 
-    /// The spells the running quests' aliases holding `actor` give it.
+    /// The spells the running quests' aliases holding `actor` give it, each
+    /// once and [`MAX_ALIAS_SPELLS`] at most.
     pub(crate) fn alias_spells(&mut self, actor: GlobalFormId) -> Vec<GlobalFormId> {
         let mut out = Vec::new();
         for slot in self.aliases_holding(actor) {
@@ -119,7 +125,11 @@ impl State {
             if let Some(d) = self.quest_def(quest)
                 && let Some(a) = d.aliases.iter().find(|a| a.id == id)
             {
-                out.extend_from_slice(&a.spells);
+                for &spell in &a.spells {
+                    if out.len() < MAX_ALIAS_SPELLS && !out.contains(&spell) {
+                        out.push(spell);
+                    }
+                }
             }
         }
         out
@@ -129,20 +139,43 @@ impl State {
     /// of an alias left.
     pub(crate) fn sync_alias_spells(&mut self) {
         for (actor, quest) in std::mem::take(&mut self.alias_table.respell) {
-            let Some(def) = self.quest_def(quest) else {
-                continue;
-            };
-            let mut given = def.aliases.iter().flat_map(|a| &a.spells).peekable();
-            if given.peek().is_none() || !self.is_living_kind(actor) {
-                continue;
-            }
-            for &spell in given {
-                if self.has_spell(actor, spell) == Some(true) {
+            self.respell(actor, quest, true);
+        }
+    }
+
+    /// Ends the abilities of the aliases left, for a save. Those to come
+    /// wait for the magic tick: a load has them wait again.
+    pub(crate) fn end_left_alias_spells(&mut self) {
+        for (actor, quest) in self.alias_table.respell.clone() {
+            self.respell(actor, quest, false);
+        }
+    }
+
+    /// Ends the abilities of `quest`'s aliases that `actor` no longer has,
+    /// and with `apply` puts those it has on it.
+    fn respell(&mut self, actor: GlobalFormId, quest: GlobalFormId, apply: bool) {
+        let Some(def) = self.quest_def(quest) else {
+            return;
+        };
+        // One listed twice is looked at once.
+        let given: BTreeSet<GlobalFormId> = def
+            .aliases
+            .iter()
+            .flat_map(|a| &a.spells)
+            .copied()
+            .collect();
+        if given.is_empty() || !self.is_living_kind(actor) {
+            return;
+        }
+        let has: HashSet<GlobalFormId> = self.actor_spells(actor).into_iter().collect();
+        for spell in given {
+            if has.contains(&spell) {
+                if apply {
                     self.ensure_abilities(actor);
                     self.apply_ability(actor, spell);
-                } else if self.magic_item(spell).is_some_and(|i| i.is_ability()) {
-                    self.dispel_where(actor, |e| e.source == spell && e.caster == Some(actor));
                 }
+            } else if self.magic_item(spell).is_some_and(|i| i.is_ability()) {
+                self.dispel_where(actor, |e| e.source == spell && e.caster == Some(actor));
             }
         }
     }

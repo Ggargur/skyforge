@@ -14,12 +14,16 @@ use sky_world::magic_fixture as fx;
 
 const QUEST: u32 = 0xD10;
 
-/// A quest whose alias, forced to the player, gives the frost ability.
-fn plugin() -> Vec<u8> {
+/// A quest whose alias, forced to the player, gives the frost ability and
+/// `more` spells that do not exist.
+fn plugin(more: u32) -> Vec<u8> {
     let mut a = alias(0, "A", b"ALFR", 0x14);
     a.truncate(a.len() - sub(b"ALED", &[]).len());
     // The first master's records: the magic plugin's.
     a.extend(sub(b"ALSP", &fx::FROST_ABILITY.to_le_bytes()));
+    for i in 0..more {
+        a.extend(sub(b"ALSP", &(0x0100_1000 + i).to_le_bytes()));
+    }
     a.extend(sub(b"ALED", &[]));
     let data = dnam(sky_records::quest::QUEST_START_GAME_ENABLED);
     let body = [sub(b"EDID", &zstr("Q")), sub(b"DNAM", &data), a].concat();
@@ -52,7 +56,7 @@ fn quest_call(rt: &mut Runtime, name: &str) {
 fn an_alias_gives_its_spells_while_it_holds_the_actor() {
     let world = world_of(vec![
         ("Magic.esp", fx::magic_plugin(None)),
-        ("Alias.esp", plugin()),
+        ("Alias.esp", plugin(0)),
     ]);
     let mut rt = runtime(world.clone());
     rt.start_new_game().expect("startup");
@@ -92,4 +96,28 @@ fn an_alias_gives_its_spells_while_it_holds_the_actor() {
     assert!(loaded.add_spell(me, spell));
     quest_call(&mut loaded, "Stop");
     assert_eq!(has(&mut loaded), (true, true, true));
+}
+
+/// Under a menu or a loading screen scripts run and magic does not: a quest
+/// stopped there and then saved leaves no ability behind in the save. The
+/// alias lists far more spells than any would, and gives the first of them.
+#[test]
+fn a_save_before_the_next_magic_tick_follows_the_alias() {
+    let world = world_of(vec![
+        ("Magic.esp", fx::magic_plugin(None)),
+        ("Alias.esp", plugin(5000)),
+    ]);
+    let mut rt = runtime(world.clone());
+    rt.start_new_game().expect("startup");
+    tick(&mut rt);
+    let me = rt.player();
+    assert_eq!(rt.active_effects(me).len(), 1);
+    assert!(rt.actor_spells(me).len() < 1000);
+    let quest = ObjRef::new(form_handle(GlobalFormId::new(1, QUEST)), "Quest");
+    call(&mut rt, quest, "Stop", vec![]);
+    let mut loaded = runtime(world);
+    loaded.restore(&rt.snapshot());
+    tick(&mut loaded);
+    assert!(loaded.active_effects(me).is_empty());
+    assert_eq!(loaded.actor_value(me, "FrostResist"), Some(0.0));
 }
