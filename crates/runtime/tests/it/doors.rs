@@ -11,9 +11,7 @@ use sky_loadorder::GlobalFormId;
 use sky_papyrus::testutil::{Func, Script};
 use sky_papyrus::{MemoryLog, MemorySource, ObjRef, Value};
 use sky_runtime::crime::CrimeEvent;
-use sky_runtime::{
-    DefaultAction, Message, Runtime, Target, Teleport, form_handle, handle_target,
-};
+use sky_runtime::{DefaultAction, Message, Runtime, Target, Teleport, form_handle, handle_target};
 use sky_world::World;
 use sky_world::testutil::{self as doors, doors_plugin, world_of};
 
