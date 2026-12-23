@@ -500,4 +500,24 @@ fn survival_mode_runs_penalises_and_switches_off() {
     assert!(rt.set_survival_wanted(true));
     play(&mut rt, 30, 0.0);
     assert!(rt.survival_mode().expect("mode").running);
+
+    // Low down, a cell of one of the freezing regions is cold too.
+    let w = rt.world();
+    let has = |rt: &Runtime| {
+        let effect = GlobalFormId::new(MASTERS.len() as u32, 0x83E);
+        rt.active_effects(player).iter().any(|e| e.effect == effect)
+    };
+    let skyrim = form(0x3C);
+    let region = form(0xC5852);
+    let cold_cell = (-40..40)
+        .flat_map(|x| (-40..40).map(move |y| (x, y)))
+        .filter_map(|(x, y)| w.exterior_id(skyrim, x, y))
+        .find(|&c| w.cell_regions(c).contains(&region))
+        .expect("a freezing cell");
+    rt.set_player_cell(Some(cold_cell));
+    play(&mut rt, 3, 0.0);
+    assert!(has(&rt));
+    rt.set_player_cell(w.interior_id("WhiterunBanneredMare"));
+    play(&mut rt, 3, 0.0);
+    assert!(!has(&rt));
 }
