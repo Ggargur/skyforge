@@ -93,3 +93,34 @@ fn particles_wait_for_their_textures() {
     scene.update(&mut r, usize::MAX);
     assert!(!scene.frame_plan(camera.position).particles.draws.is_empty());
 }
+
+/// The hold is the effect's: with it gone, over the budget its textures
+/// are evicted like any other.
+#[test]
+#[ignore = "needs a GPU and SKYRIM_DATA"]
+fn the_textures_of_an_effect_that_ended_are_evicted() {
+    let gpu = pollster::block_on(Gpu::headless()).expect("gpu");
+    let mut r = Renderer::new(&gpu, Offscreen::FORMAT, ShadingSpace::default());
+    let mut scene = Scene::new(vanilla_vfs(), 4);
+    scene.set_gpu_budget(0);
+    scene.set_animation_view(Some(camera().position));
+    scene.set_effect(1, SPLASH, Mat4::IDENTITY, None);
+    let mut frame = 0u32;
+    let mut run = |scene: &mut Scene, r: &mut Renderer, frames: u32| {
+        for _ in 0..frames {
+            frame += 1;
+            scene.set_animation_time(f64::from(frame) / 30.0);
+            scene.update(r, usize::MAX);
+            scene.wait_idle(r, Duration::from_secs(10));
+        }
+    };
+    run(&mut scene, &mut r, 30);
+    assert!(scene.stats().textures_resident > 0);
+    // Stopping: the particles still alive are drawn, so they are held.
+    scene.remove_effect(1, true);
+    run(&mut scene, &mut r, 3);
+    assert!(scene.stats().textures_resident > 0, "held while it stops");
+    scene.remove_effect(1, false);
+    run(&mut scene, &mut r, 3);
+    assert_eq!(scene.stats().textures_resident, 0);
+}
