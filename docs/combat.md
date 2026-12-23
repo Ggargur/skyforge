@@ -390,6 +390,15 @@ graph plays its own side: the renderer binds the clip's tracks to the
 skeleton by name, the `2_` tracks for the victim and the others for the
 attacker, the roots left out.
 
+Most paired events are global wildcards of the behavior graphs: a plain send
+leaves all but one human event and the dragon's untaken, whatever the actor
+is doing, so the killer's
+graph is made to enter the state (`Animator::play`). No killmove starts that
+the killer's graph would not play (the swing goes instead). Of the paired
+events the attack trees name, 137 are the human graph's, four the werewolf's,
+two the vampire lord's and one the dragon's; draugr and the other creatures
+have none of their own (measured on the vanilla plugins and graphs).
+
 The paired clip is found in the attacker's behavior project: the event leads
 to a state whose generator holds clip generators naming a `paired` file (the
 third-person one before the `_1stperson` one; `..` in the path resolves). Its
@@ -418,10 +427,21 @@ dies all the same, and that death throws its corpse as a killing blow does.
 A victim that can no longer die when `2_Decapitate` comes (made essential
 since the pair began) keeps its head.
 
+A pair breaks, with no blow, when either side dies, is disabled or leaves,
+when the killer is staggered, downed or paralyzed, or when its graph leaves
+the clip. Both graphs are then sent `PairedStop`, the human graph's way out of
+its killmove state, and the player is let go. A load ends every pair the same
+way. (A stagger of the victim does not break it. TODO(unverified): what the
+original does about a third actor's blow on either side.)
+
 The player can be the victim too, as in the original (UESP, "Skyrim:
 Combat"): its body is held where the clip puts it, turned as it says, and it
-dies when the clip says. The player has no drawn body, so nothing plays on
-its side.
+dies when the clip says. Its side plays on the third-person body and on the
+first-person arms (the `2_` tracks of the `_1stperson` file), and as the
+killer the player's graphs play the other side. A creature's pair on the
+player plays on the creature alone: the human graph has no event for the
+werewolf's and the vampire lord's, and another file behind the dragon's
+(TODO(unverified): how the original plays the player's side of those).
 
 A decapitation draws the victim beheaded: the race's decapitation armor
 (`RACE` `DNAM`, `DecapitatedHead` for the humans) has two addons, the neck's
