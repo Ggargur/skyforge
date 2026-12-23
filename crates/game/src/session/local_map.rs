@@ -216,7 +216,11 @@ impl<A: AudioOut> Session<A> {
             // Asked for where there is no world map to show it on.
             if view.center && !view.outside {
                 view.center = false;
-                if let Some(p) = local.pins.iter().find(|p| focus.is_some_and(|f| p.of.contains(&f))) {
+                if let Some(p) = local
+                    .pins
+                    .iter()
+                    .find(|p| focus.is_some_and(|f| p.of.contains(&f)))
+                {
                     local.camera.look_at(p.at.truncate());
                 }
             }

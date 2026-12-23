@@ -4,14 +4,14 @@ use glam::Vec3;
 use sky_game::audio::fake::FakeAudio;
 use sky_game::keys::KeyAction;
 use sky_game::session::{Input, Pointer, PointerButton, Session};
+use sky_game::setup::load_cell;
+use sky_game::sink::RecordingScene;
 use sky_game::travel::SpaceKey;
 use sky_loadorder::GlobalFormId;
 use sky_papyrus::{ObjRef, Value as Arg};
 use sky_runtime::{PlayerMarker, form_handle};
-use sky_ui::{PLAYER_SET_FRAME, QUEST_DOOR_ICON, QUEST_ICON};
-use sky_game::setup::load_cell;
-use sky_game::sink::RecordingScene;
 use sky_ui::Value;
+use sky_ui::{PLAYER_SET_FRAME, QUEST_DOOR_ICON, QUEST_ICON};
 use winit::keyboard::KeyCode;
 
 use crate::common::Headless;
@@ -385,7 +385,12 @@ fn bleak_falls_barrow_marks_a_target_and_the_players_marker() {
         wait(&mut r, 5);
         assert!(r.session.map_quest_markers().is_empty());
     }
-    assert!(r.session.hud_compass().iter().any(|m| m.frame == PLAYER_SET_FRAME));
+    assert!(
+        r.session
+            .hud_compass()
+            .iter()
+            .any(|m| m.frame == PLAYER_SET_FRAME)
+    );
 }
 
 /// Out of doors the map markers of the loaded cells are on it and ask for

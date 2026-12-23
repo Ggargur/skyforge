@@ -51,8 +51,8 @@ use sky_loadorder::GlobalFormId;
 use sky_records::world::{MAP_MARKER_CAN_TRAVEL, MAP_MARKER_VISIBLE};
 use sky_ui::item_menu::printf;
 use sky_ui::{
-    DOOR_ICON, JournalPage, MapEvent, MapIcon, MapSpot, PLAYER_ICON, PLAYER_MARKER_ICON, QUEST_DOOR_ICON,
-    QUEST_ICON, SEVERAL_TARGETS_ICON, UiLayer,
+    DOOR_ICON, JournalPage, MapEvent, MapIcon, MapSpot, PLAYER_ICON, PLAYER_MARKER_ICON,
+    QUEST_DOOR_ICON, QUEST_ICON, SEVERAL_TARGETS_ICON, UiLayer,
 };
 
 use super::Session;
