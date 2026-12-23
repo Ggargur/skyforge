@@ -325,12 +325,15 @@ fn riders_get_out(r: &mut Headless) {
             if rider == rt.player() {
                 at.z -= sky_game::adapt::EYE_HEIGHT;
             }
+            // On the ground (the cart's own frame tilts with the road).
+            let ground = r.session.cart_ground(at + glam::Vec3::Z * 100.0);
+            let above = at.z - ground.expect("ground");
+            assert!(above.abs() < 10.0, "{rider:?} is {above} above the ground");
             let cart = r.session.cart_pose(cart).expect("driven");
             let at = cart.inverse().transform_point3(at);
             eprintln!("{rider:?} got out at {at}");
             // The exit clips walk 288 to 385 units back.
             assert!(at.y < -270.0 && at.y > -420.0 && at.x.abs() < 60.0, "{at}");
-            assert!(at.z.abs() < 40.0, "{at}");
         }
         seated = now;
     }
