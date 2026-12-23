@@ -40,7 +40,9 @@ under 1e-9 relative error on the sampled files.
 **Ambience**
 
 - Looping sound markers play near the listener, with hysteresis. Outdoors
-  the worldspace's persistent cell's markers count too.
+  the worldspace's persistent cell's markers count too. A marker that is
+  disabled (by its record, a script or its enable parent) is silent, and
+  plays once enabled: a word wall ends its chant this way.
 - The acoustic space plays its ambient loop and sets the reverb: a placed
   box or sphere first, else the cell's `XCAS` (`ASPC` `BNAM` names the
   `REVB`).
