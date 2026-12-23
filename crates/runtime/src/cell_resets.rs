@@ -213,6 +213,11 @@ impl State {
             return;
         }
         let releveled: BTreeSet<GlobalFormId> = resets.references.into_iter().collect();
+        if !self.script_effects.is_empty() {
+            // What comes back comes back without what scripts played on it.
+            let reset: BTreeSet<GlobalFormId> = resets.contents.iter().copied().collect();
+            self.script_effects.retain(|e| !reset.contains(&e.target));
+        }
         for id in resets.contents {
             self.reset_reference(id, releveled.contains(&id));
         }

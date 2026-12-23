@@ -468,10 +468,23 @@ fn a_container_with_the_respawn_flag_refills_and_one_without_keeps_its_contents(
     rt.add_item(lid(LAIR_BOX), lid(LOOT_HIGH), 3);
     rt.set_player_level(25);
     rt.cell_hidden(lid(LAIR), &lair_refs());
+    // A script plays on what resets and on the player.
+    let effect = |target| sky_runtime::script_effects::ScriptEffect {
+        target,
+        form: lid(LOOT_LOW),
+        facing: None,
+        elapsed: 0.0,
+        duration: None,
+    };
+    let mut snap = rt.snapshot();
+    snap.script_effects = vec![effect(lid(LAIR_CHEST)), effect(rt.player())];
+    rt.restore(&snap);
     // Not due: as the player left them.
     come_back(&mut rt, &w, 99.0);
     assert_eq!(rt.item_count(lid(LAIR_CHEST), lid(LOOT_LOW)), 0);
+    assert_eq!(rt.script_effects().len(), 2);
     come_back(&mut rt, &w, 1.0);
+    assert_eq!(rt.script_effects(), [effect(rt.player())]);
     // The chest rolled anew at level 25; the box is as it was left.
     assert_eq!(rt.item_count(lid(LAIR_CHEST), lid(LOOT_LOW)), 0);
     assert_eq!(rt.item_count(lid(LAIR_CHEST), lid(LOOT_HIGH)), 1);

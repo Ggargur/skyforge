@@ -106,6 +106,7 @@ impl<A: AudioOut> Session<A> {
         };
         rt.advance_fade(dt);
         rt.advance_modifiers(dt);
+        rt.advance_script_effects(dt);
         let limit = rt
             .global(SITTING_ANGLE_LIMIT)
             .filter(|l| l.is_finite() && *l > 0.0);

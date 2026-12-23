@@ -27,7 +27,7 @@ use sky_loadorder::GlobalFormId;
 use sky_records::shout::{
     AlphaCurve, EffectShaderData, ParticleShaderData, efsh_blend, efsh_flags,
 };
-use sky_records::{Arto, Debr, Efsh, Ench, Expl, Mgef, RecordView};
+use sky_records::{Arto, Debr, Efsh, Ench, Expl, Mgef, RecordView, Rfct};
 use sky_render::material::{AlphaBlend, AlphaState, BlendFactor, Membrane, Shading, TextureSlots};
 use sky_render::particles::{
     EmitterDesc, Force, ParticleSystemDesc, SimpleColor, SubTex, Track, Volume,
@@ -51,6 +51,16 @@ pub struct SpellArt {
     enchants: HashMap<GlobalFormId, (Option<GlobalFormId>, Option<GlobalFormId>)>,
     /// The art model of each weapon base on the ground.
     ground: HashMap<GlobalFormId, Option<Arc<str>>>,
+    visuals: HashMap<GlobalFormId, Option<VisualDef>>,
+}
+
+/// What an `RFCT` shows.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct VisualDef {
+    pub art: Option<GlobalFormId>,
+    pub shader: Option<GlobalFormId>,
+    /// See [`rfct_flags`](sky_records::shout::rfct_flags).
+    pub flags: u32,
 }
 
 /// An `EFSH` reduced to its membrane: textures (normalised) and data.
@@ -351,6 +361,38 @@ impl SpellArt {
             self.ground.insert(weapon, art.clone());
         }
         art
+    }
+
+    /// The art, shader and flags of the `RFCT` `id` (a script's
+    /// visual effect); None for another record (an effect shader).
+    pub fn visual(&mut self, world: &World<'_>, id: GlobalFormId) -> Option<VisualDef> {
+        if let Some(v) = self.visuals.get(&id) {
+            return *v;
+        }
+        let v = world
+            .with_record(id, |info, body| {
+                if info.signature.0 != *b"RFCT" {
+                    return None;
+                }
+                let r = Rfct::decode(body, info.localized).ok()?;
+                let form = |raw: u32| {
+                    (raw != 0)
+                        .then(|| world.load_order().resolve(info.plugin, raw).ok())
+                        .flatten()
+                        .filter(|g| *g != GlobalFormId::NULL)
+                };
+                Some(VisualDef {
+                    art: form(r.art),
+                    shader: form(r.shader),
+                    flags: r.flags,
+                })
+            })
+            .and_then(Result::ok)
+            .flatten();
+        if self.visuals.len() < MAX_ENTRIES {
+            self.visuals.insert(id, v);
+        }
+        v
     }
 
     /// The `EXPL` `id`.

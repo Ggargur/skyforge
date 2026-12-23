@@ -67,6 +67,7 @@ mod rides;
 mod runtime;
 mod scene_idles;
 mod scenes;
+mod script_effects;
 mod shouts;
 mod sounds;
 mod speech;
@@ -146,6 +147,7 @@ pub(crate) const OPTIONAL: &[SavedSection] = &[
     section!(b"RGDL", 1, ragdolls),
     section!(b"RIDE", 1, rides),
     section!(b"RSET", 1, resets),
+    section!(b"SCFX", 1, script_effects),
     section!(b"SCNE", 1, scenes),
     section!(b"SHOU", 1, shouts),
     section!(b"SKY_", 1, weather),
