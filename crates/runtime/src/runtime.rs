@@ -1877,8 +1877,8 @@ impl Runtime {
     ) -> bool {
         lock(&self.shared).use_charge(holder, weapon, capacity, cost)
     }
-    pub fn hand_temper(&self, holder: GlobalFormId, form: GlobalFormId, hand: usize) -> u16 {
-        lock(&self.shared).hand_temper(holder, form, hand)
+    pub fn second_tempers(&self, holder: GlobalFormId) -> BTreeMap<GlobalFormId, u16> {
+        lock(&self.shared).second_tempers(holder)
     }
     pub fn hand_charge(
         &self,

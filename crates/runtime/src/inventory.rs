@@ -291,10 +291,7 @@ impl Inventories {
             seed: *seed,
             held: held.iter().map(|(&r, &h)| (r, h)).collect(),
             stacks: stacks.iter().map(|(&r, &(n, s))| (r, n, s)).collect(),
-            dropped: dropped
-                .iter()
-                .map(|(&r, c)| (r, c.clone()))
-                .collect(),
+            dropped: dropped.iter().map(|(&r, c)| (r, c.clone())).collect(),
         };
         let mut inventories: Vec<_> = by_holder
             .iter()

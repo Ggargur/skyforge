@@ -33,7 +33,6 @@
 use std::collections::{BTreeMap, HashMap};
 
 use sky_loadorder::GlobalFormId;
-use sky_runtime::magic::HAND_LEFT;
 use sky_runtime::Runtime;
 use sky_runtime::crafting::{CraftingEvent, CreatedItem};
 use sky_runtime::smithing::{BODY_SLOT, NAMED_QUALITIES, temper_bonus};
@@ -326,14 +325,7 @@ impl<'a, D: ActorRecords + ?Sized> MadeRecords<'a, D> {
     /// `db` with `rt`'s made items and `holder`'s improvements.
     pub fn new(db: &'a D, rt: &Runtime, holder: GlobalFormId) -> MadeRecords<'a, D> {
         let tempered = rt.inventory(holder).tempered;
-        let inv = rt.inventory(holder);
-        let second = inv
-            .items
-            .keys()
-            // Every stack: the left hand's copy may be a plain one beside
-            // an improved one, or the other way round.
-            .map(|&f| (f, rt.hand_temper(holder, f, HAND_LEFT)))
-            .collect();
+        let second = rt.second_tempers(holder);
         MadeRecords::of(db, rt.created_items(), tempered).with_second(second)
     }
 

@@ -1281,7 +1281,10 @@ fn a_copy_given_away_dropped_or_removed_takes_its_own_charge() {
     assert_eq!(charges(&rt), [70.0, 10.0]);
     // Dropped and picked up.
     let dropped = rt.drop_item(me, g(FIRE_SWORD), 1).expect("dropped");
-    assert_eq!(rt.snapshot().items.dropped, [(dropped, vec![copy(0, 30.0)])]);
+    assert_eq!(
+        rt.snapshot().items.dropped,
+        [(dropped, vec![copy(0, 30.0)])]
+    );
     rt.pick_up(dropped, me).expect("picked up");
     rt.set_hand(me, HAND_LEFT, Some(g(FIRE_SWORD)));
     assert_eq!(charges(&rt), [70.0, 10.0]);
@@ -1321,9 +1324,11 @@ fn recharging_fills_the_most_used_copy() {
     let me = rt.player();
     rt.add_item(me, g(PETTY_FILLED), 2);
     assert_eq!(rt.rechargeable(), vec![g(FIRE_SWORD)]);
-    rt.recharge(g(FIRE_SWORD), g(PETTY_FILLED)).expect("charged");
+    rt.recharge(g(FIRE_SWORD), g(PETTY_FILLED))
+        .expect("charged");
     assert_eq!(charges(&rt), [70.0, 100.0]);
-    rt.recharge(g(FIRE_SWORD), g(PETTY_FILLED)).expect("charged");
+    rt.recharge(g(FIRE_SWORD), g(PETTY_FILLED))
+        .expect("charged");
     assert_eq!(charges(&rt), [100.0, 100.0]);
     assert!(rt.rechargeable().is_empty());
 }
@@ -1390,8 +1395,8 @@ fn a_hand_keeps_its_copys_quality_when_a_better_one_comes() {
     assert_eq!(rt.weapon_charge(me, g(FIRE_SWORD), 100.0), 40.0);
     // In the other hand, the better one with its own quality.
     rt.set_hand(me, HAND_LEFT, Some(g(FIRE_SWORD)));
-    assert_eq!(rt.hand_temper(me, g(FIRE_SWORD), HAND_LEFT), 4);
-    assert_eq!(rt.hand_temper(me, g(FIRE_SWORD), HAND_RIGHT), 0);
+    assert_eq!(rt.second_tempers(me).get(&g(FIRE_SWORD)), Some(&4));
+    assert_eq!(rt.inventory(me).tempered.get(&g(FIRE_SWORD)), None);
     // Both put away, it is the one shown and next in hand.
     rt.set_hand(me, HAND_LEFT, None);
     rt.set_hand(me, HAND_RIGHT, None);

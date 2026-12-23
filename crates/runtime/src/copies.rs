@@ -14,6 +14,7 @@
 //! scripts take).
 
 use std::cmp::Reverse;
+use std::collections::BTreeMap;
 
 use sky_loadorder::GlobalFormId;
 
@@ -62,10 +63,15 @@ impl State {
         copies.map(|c| c.quality).max().unwrap_or(0)
     }
 
-    /// The quality of the copy of `form` in `holder`'s `hand`.
-    pub fn hand_temper(&self, holder: GlobalFormId, form: GlobalFormId, hand: usize) -> u16 {
-        let place = self.place_in(holder, form, hand);
-        self.copies(holder, form).get(place).map_or(0, |c| c.quality)
+    /// The quality of the second copy of each of `holder`'s stacks: what
+    /// a left hand takes while the right one holds the form.
+    pub fn second_tempers(&self, holder: GlobalFormId) -> BTreeMap<GlobalFormId, u16> {
+        self.crafting
+            .copies
+            .range((holder, GlobalFormId::NULL)..)
+            .take_while(|((h, _), _)| *h == holder)
+            .filter_map(|(&(_, f), c)| Some((f, c.get(1)?.quality)))
+            .collect()
     }
 
     /// The quality `holder`'s row of `form` shows: of the copy worn or in
@@ -216,9 +222,8 @@ impl State {
             gone[i] = true;
         }
         let mut gone = gone.into_iter();
-        let (out, kept): (Vec<_>, Vec<_>) = list
-            .into_iter()
-            .partition(|_| gone.next().unwrap_or(false));
+        let (out, kept): (Vec<_>, Vec<_>) =
+            list.into_iter().partition(|_| gone.next().unwrap_or(false));
         let popped = out.into_iter().filter(|c| *c != ItemCopy::default());
         self.crafting.popped.extend(popped);
         self.edit_copies(holder, form, |list| *list = kept);
@@ -310,7 +315,10 @@ impl State {
         capacity: f32,
     ) -> f32 {
         let place = self.place_in(holder, weapon, hand);
-        let used = self.copies(holder, weapon).get(place).map_or(0.0, |c| c.used);
+        let used = self
+            .copies(holder, weapon)
+            .get(place)
+            .map_or(0.0, |c| c.used);
         (capacity - used).max(0.0)
     }
 
