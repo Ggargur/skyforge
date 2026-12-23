@@ -468,11 +468,60 @@ impl Names {
         Self::signature(world, base) == Some(*b"NPC_")
     }
 
+    /// The name of `reference`, of `base`: the one rule for every place
+    /// that names an actor or another thing by its reference. An actor
+    /// that takes its base data from a template has the template's name
+    /// (picked as the reference picks it from a leveled list), its own
+    /// when the template gives none. None when neither has one.
+    pub fn name_of(
+        &self,
+        world: &World<'_>,
+        base: GlobalFormId,
+        reference: GlobalFormId,
+    ) -> Option<String> {
+        let named = Self::named_by(world, base, reference);
+        self.full(world, named)
+            .or_else(|| self.full(world, base))
+    }
+
+    /// [`Names::name_of`] for the short name (`SHRT`).
+    pub fn short_of(
+        &self,
+        world: &World<'_>,
+        base: GlobalFormId,
+        reference: GlobalFormId,
+    ) -> Option<String> {
+        let named = Self::named_by(world, base, reference);
+        // A template's full name goes with the template's short name, not
+        // with the one the actor's own record has.
+        match self.full(world, named) {
+            Some(_) => self.short(world, named),
+            None => self.short(world, base),
+        }
+    }
+
+    /// The record that names `reference`: `base`, or the end of its chain
+    /// of templates for base data.
+    fn named_by(world: &World<'_>, base: GlobalFormId, reference: GlobalFormId) -> GlobalFormId {
+        sky_world::actors::template_source(
+            world,
+            base,
+            sky_records::actors::template_flags::BASE_DATA,
+            reference.0,
+        )
+        .map_or(base, |(npc, _)| npc)
+    }
+
     /// The prompt for an actor of `base` the sneaking player may
     /// pickpocket: `sPickpocket` and its name, where its prompt would
     /// otherwise be to talk. None unless `base` is an actor (`NPC_`).
-    pub fn pickpocket_text(&self, world: &World<'_>, base: GlobalFormId) -> Option<String> {
-        let name = self.full(world, base);
+    pub fn pickpocket_text(
+        &self,
+        world: &World<'_>,
+        base: GlobalFormId,
+        reference: GlobalFormId,
+    ) -> Option<String> {
+        let name = self.name_of(world, base, reference);
         self.actor_text(
             world,
             base,
@@ -484,26 +533,15 @@ impl Names {
     }
 
     /// The prompt for the dead actor (or creature) `reference` of `base`:
-    /// `sSearch` and its name, its template's when it takes its base data
-    /// from one. None unless `base` is an actor (`NPC_`).
+    /// `sSearch` and its name ([`Names::name_of`]). None unless `base` is
+    /// an actor (`NPC_`).
     pub fn corpse_text(
         &self,
         world: &World<'_>,
         base: GlobalFormId,
         reference: GlobalFormId,
     ) -> Option<String> {
-        let named = sky_world::actors::template_source(
-            world,
-            base,
-            sky_records::actors::template_flags::BASE_DATA,
-            reference.0,
-        )
-        .map_or(base, |(npc, _)| npc);
-        // Its own name when the template gives none.
-        let name = self
-            .full(world, named)
-            .filter(|n| !n.is_empty())
-            .or_else(|| self.full(world, base));
+        let name = self.name_of(world, base, reference);
         self.actor_text(world, base, name, &self.search, "sSearch", "Search")
     }
 

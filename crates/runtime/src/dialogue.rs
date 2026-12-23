@@ -1104,6 +1104,11 @@ impl State {
     }
 }
 
+/// The host's names for the alias tags: of the `base` record of a
+/// reference, which may take its name from a template it picks by the
+/// `reference`; of a location, which is both.
+pub type NamesOf<'a> = dyn FnMut(GlobalFormId, GlobalFormId) -> Option<ObjectNames> + 'a;
+
 /// A form's names, for the alias tags of a text
 /// ([`crate::Runtime::expand_text_in`]).
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -1159,7 +1164,7 @@ impl State {
         &mut self,
         tag: &crate::text_tags::Tag<'_>,
         quest: Option<GlobalFormId>,
-        names: &mut dyn FnMut(GlobalFormId) -> Option<ObjectNames>,
+        names: &mut NamesOf<'_>,
     ) -> Option<String> {
         use crate::text_tags::{Pronoun, capitalise};
         match (tag.name.as_str(), tag.arg) {
@@ -1183,8 +1188,7 @@ impl State {
             (alias, Some(name)) if alias == "alias" || alias.starts_with("alias.") => {
                 let form = self.alias_by_name(quest?, name)?;
                 // A reference is named by its base; a location by itself.
-                let named =
-                    |st: &mut State, names: &mut dyn FnMut(GlobalFormId) -> Option<ObjectNames>| {
+                let named = |st: &mut State, names: &mut NamesOf<'_>| {
                         let base = st.reference(form).and_then(|r| r.base);
                         // The player goes by the name it was given.
                         let player = form == st.player
@@ -1196,7 +1200,8 @@ impl State {
                                 short: None,
                             });
                         }
-                        base.and_then(&mut *names).or_else(|| names(form))
+                        base.and_then(|b| names(b, form))
+                        .or_else(|| names(form, form))
                     };
                 match alias.strip_prefix("alias.") {
                     None => Some(named(self, names)?.full),
@@ -1411,7 +1416,7 @@ impl crate::Runtime {
     /// `text` with its tags replaced where no name is needed: see
     /// [`crate::Runtime::expand_text_in`].
     pub fn expand_text(&mut self, text: &str) -> String {
-        self.expand_text_in(text, None, &mut |_| None)
+        self.expand_text_in(text, None, &mut |_, _| None)
     }
 
     /// `text` with its tags replaced (see [`crate::text_tags`]):
@@ -1430,7 +1435,7 @@ impl crate::Runtime {
         &mut self,
         text: &str,
         quest: Option<GlobalFormId>,
-        names: &mut dyn FnMut(GlobalFormId) -> Option<ObjectNames>,
+        names: &mut NamesOf<'_>,
     ) -> String {
         if !text.contains('<') {
             return text.to_owned();

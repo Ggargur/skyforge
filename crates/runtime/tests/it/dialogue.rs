@@ -904,8 +904,8 @@ fn global_tags_in_text_are_replaced() {
 }
 
 /// Names for the keeper's base, as a host's string tables would give.
-fn names_of(form: GlobalFormId) -> Option<sky_runtime::ObjectNames> {
-    (form == own(KEEPER_NPC)).then(|| sky_runtime::ObjectNames {
+fn names_of(base: GlobalFormId, _: GlobalFormId) -> Option<sky_runtime::ObjectNames> {
+    (base == own(KEEPER_NPC)).then(|| sky_runtime::ObjectNames {
         full: "the innkeeper".into(),
         short: Some("Keep".into()),
     })
@@ -947,7 +947,7 @@ fn alias_tags_name_what_fills_the_alias_of_the_quest() {
     assert_eq!(expand(&mut rt, "<Alias=Keeper>", None), "<Alias=Keeper>");
     // Without names (a host without string tables) the tag stays too.
     assert_eq!(
-        rt.expand_text_in("<Alias=Keeper>", q, &mut |_| None),
+        rt.expand_text_in("<Alias=Keeper>", q, &mut |_, _| None),
         "<Alias=Keeper>"
     );
 }
