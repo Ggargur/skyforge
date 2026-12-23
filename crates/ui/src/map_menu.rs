@@ -28,6 +28,23 @@
 //!   `OpenJournalCallback`;
 //!   `ShowJournal(shown)` hides the bar while the journal is over the map.
 //!
+//! The local map is `_root.WorldMap.LocalMapMenu` (the clip in
+//! `LocalMapFader`), which the engine calls itself:
+//!
+//! - `InitMap()` once: the movie loads `img://Local_Map` (800×450, not
+//!   given here) and answers `SetLocalMapExtents(left, top, right,
+//!   bottom)` in stage coordinates. The game draws its picture there, under
+//!   the movie ([`MapMenu::local_rect`]).
+//! - `Show(shown)` fades it in or out, hides the bar's "Set Destination"
+//!   and renames the bar's local map button. `SetTitle(name, cleared)`.
+//! - Its `IconDisplay` is a second marker list like the world's, placed in
+//!   shares of the picture. The world's callbacks by name are the world
+//!   list's, so these are called on the clip.
+//! - The bar's button calls `ToggleMapCallback`; the key is L
+//!   (`controlmap.txt` `LocalMap`).
+//!
+//! A movie without that clip (a mod's) has no local map.
+//!
 //! A movie serves one opening: the layer drops it when it closes, so
 //! nothing is kept for the next (compare #350).
 
@@ -47,7 +64,11 @@ pub const SEVERAL_TARGETS_ICON: u8 = 64;
 /// The icon of the player's own marker.
 pub const PLAYER_MARKER_ICON: u8 = 65;
 
+/// The icon of a load door (`DoorMarker`).
+pub const DOOR_ICON: u8 = 61;
+
 const ROOT: &str = "_root.WorldMap";
+const LOCAL: &str = "_root.WorldMap.LocalMapMenu";
 /// A press that moves less than this share of the screen is a click.
 const CLICK: f32 = 0.005;
 
@@ -98,6 +119,8 @@ pub enum MapEvent {
     Place([f32; 2]),
     /// The bar's "current location".
     CurrentLocation,
+    /// The bar's button or key between the world map and the local map.
+    ToggleLocal,
     /// The bar's "journal".
     Journal,
     Closed,
@@ -112,6 +135,9 @@ pub struct MapMenu {
     date: String,
     spots: Vec<MapSpot>,
     selected: Option<usize>,
+    /// The local map is up, and where the movie wants its picture.
+    local: bool,
+    extents: Option<[f32; 4]>,
     input: MapInput,
     /// Where the button went down, while it is held, and whether it moved.
     press: Option<([f32; 2], bool)>,
@@ -136,6 +162,8 @@ impl MapMenu {
             date: String::new(),
             spots: Vec::new(),
             selected: None,
+            local: false,
+            extents: None,
             input: MapInput::default(),
             press: None,
             outside: false,
@@ -158,6 +186,8 @@ impl MapMenu {
         let fresh = MapMenu::new(menu);
         self.menu = fresh.menu;
         self.selected = None;
+        // The new movie shows the world; the game asks again.
+        (self.local, self.extents) = (false, None);
         let date = std::mem::take(&mut self.date);
         self.set_date(&date);
         self.set_markers(icons);
@@ -181,6 +211,69 @@ impl MapMenu {
         self.menu.delegate("ShowJournal", &[shown.into()]);
     }
 
+    /// Shows the local map or goes back to the world's; false for a movie
+    /// without one. The markers are then to be set again.
+    pub fn show_local(&mut self, on: bool) -> bool {
+        if on && self.extents.is_none() {
+            self.menu.invoke(&format!("{LOCAL}.InitMap"), &[]);
+            self.handle_calls();
+        }
+        if self.extents.is_none() {
+            return false;
+        }
+        // The other list's clips are not to stay over the picture.
+        let hidden = vec![MapSpot::default(); self.icons.len()];
+        self.select(None);
+        self.place(&hidden);
+        self.local = on;
+        self.icons.clear();
+        self.spots.clear();
+        self.menu.invoke(&format!("{LOCAL}.Show"), &[on.into()]);
+        // The picture goes over the clip's backdrop, as the holder's
+        // content; here it is drawn under the movie, so the backdrop (the
+        // unnamed clips, `instanceN` to the movie) is put away.
+        for n in 1..=16 {
+            self.menu
+                .set(&format!("{LOCAL}.instance{n}._visible"), false.into());
+        }
+        true
+    }
+
+    pub fn is_local(&self) -> bool {
+        self.local
+    }
+
+    /// Where the local map's picture goes, in shares of the screen (left,
+    /// top, right, bottom); while it is up.
+    pub fn local_rect(&self) -> Option<[f32; 4]> {
+        self.extents.filter(|_| self.local)
+    }
+
+    /// The local map's title: the place's name.
+    pub fn set_title(&mut self, name: &str) {
+        self.menu.invoke(
+            &format!("{LOCAL}.SetTitle"),
+            &[Value::String(name.to_owned())],
+        );
+    }
+
+    /// The clip that holds the list of markers shown.
+    fn list(&self) -> String {
+        match self.local {
+            true => format!("{LOCAL}.IconDisplay"),
+            false => ROOT.to_owned(),
+        }
+    }
+
+    /// A callback of the list shown: by name they are the world's.
+    fn call_list(&mut self, name: &str, args: &[Value]) {
+        if self.local {
+            self.menu.invoke(&format!("{}.{name}", self.list()), args);
+        } else {
+            self.menu.delegate(name, args);
+        }
+    }
+
     /// Makes a clip per icon; [`MapMenu::place`] then puts them.
     pub fn set_markers(&mut self, icons: Vec<MapIcon>) {
         let data = icons
@@ -193,16 +286,17 @@ impl MapMenu {
                 ]
             })
             .collect();
+        let list = self.list();
         self.menu
-            .set(&format!("{ROOT}.MarkerData"), Value::List(data));
+            .set(&format!("{list}.MarkerData"), Value::List(data));
         self.selected = None;
         self.menu.invoke(
-            &format!("{ROOT}.SetNumMarkers"),
+            &format!("{list}.SetNumMarkers"),
             &[(icons.len() as f64).into()],
         );
         // Ten a call; a mod's movie that never ends is given up on.
         for _ in 0..=icons.len() / 10 + 1 {
-            self.menu.invoke(&format!("{ROOT}.CreateMarkers"), &[]);
+            self.menu.invoke(&format!("{list}.CreateMarkers"), &[]);
         }
         self.icons = icons;
     }
@@ -221,9 +315,10 @@ impl MapMenu {
                 ]
             })
             .collect();
+        let list = self.list();
         self.menu
-            .set(&format!("{ROOT}.MarkerData"), Value::List(data));
-        self.menu.delegate("RefreshMarkers", &[]);
+            .set(&format!("{list}.MarkerData"), Value::List(data));
+        self.call_list("RefreshMarkers", &[]);
     }
 
     /// The marker under the cursor: rolled over, with its name shown.
@@ -232,7 +327,7 @@ impl MapMenu {
             return;
         }
         self.selected = index;
-        self.menu.delegate(
+        self.call_list(
             "SetSelectedMarker",
             &[index.map_or(-1.0, |i| i as f64).into()],
         );
@@ -246,7 +341,7 @@ impl MapMenu {
             });
             let lines = Value::List(lines.collect());
             self.menu.invoke(
-                &format!("{ROOT}.MarkerDescriptionObj.SetDescription"),
+                &format!("{}.MarkerDescriptionObj.SetDescription", self.list()),
                 &[title, lines],
             );
         }
@@ -315,6 +410,23 @@ impl MapMenu {
                 "CurrentLocationCallback" => self.events.push(MapEvent::CurrentLocation),
                 "ClickCallback" => self.outside = true,
                 "OpenJournalCallback" => self.events.push(MapEvent::Journal),
+                "ToggleMapCallback" => self.events.push(MapEvent::ToggleLocal),
+                "SetLocalMapExtents" => {
+                    let number = |v: &Value| match v {
+                        Value::Number(n) if n.is_finite() => Some(*n),
+                        _ => None,
+                    };
+                    let at: Vec<f64> = call.args.iter().filter_map(number).collect();
+                    // The bridge's request number comes first.
+                    if let [.., left, top, right, bottom] = at[..]
+                        && right > left
+                        && bottom > top
+                    {
+                        let a = self.menu.stage_share(left, top);
+                        let b = self.menu.stage_share(right, bottom);
+                        self.extents = Some([a[0], a[1], b[0], b[1]]);
+                    }
+                }
                 _ => {}
             }
         }
@@ -345,12 +457,13 @@ impl MapMenu {
             UiKey::Tab | UiKey::Escape | UiKey::Letter('m') if down => self.close(),
             UiKey::Letter('j') if down => self.events.push(MapEvent::Journal),
             UiKey::Letter('e') if down => self.events.push(MapEvent::CurrentLocation),
+            UiKey::Letter('l') if down => self.events.push(MapEvent::ToggleLocal),
             UiKey::Letter('p') if down => {
                 let at = self.input.cursor.unwrap_or([0.5, 0.5]);
                 self.events.push(MapEvent::Place(at));
             }
             UiKey::Enter if down => {
-                self.menu.delegate("ClickSelectedMarker", &[]);
+                self.call_list("ClickSelectedMarker", &[]);
                 self.handle_calls();
             }
             _ => {}
@@ -395,7 +508,7 @@ impl MapMenu {
                 if let Some((from, false)) = self.press.take() {
                     self.handle_calls();
                     if self.selected.is_some() {
-                        self.menu.delegate("ClickSelectedMarker", &[]);
+                        self.call_list("ClickSelectedMarker", &[]);
                     } else if self.outside {
                         self.events.push(MapEvent::Clicked(from));
                     }
@@ -454,5 +567,15 @@ mod tests {
         m.replace_menu(map());
         assert_eq!(m.menu.get(&data), placed);
         assert_eq!(m.date, "Sundas, 17th of Last Seed");
+    }
+
+    #[test]
+    fn a_movie_without_the_local_clip_stays_on_the_world_map() {
+        let mut m = MapMenu::new(map());
+        assert!(!m.show_local(true));
+        assert!(!m.is_local());
+        assert_eq!(m.local_rect(), None);
+        m.key(UiKey::Letter('l'), true);
+        assert_eq!(m.take_events(), [MapEvent::ToggleLocal]);
     }
 }
