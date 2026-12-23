@@ -680,7 +680,11 @@ fn an_order_that_cannot_be_done_is_given_up() {
     let me = rt.player();
     rt.pick_up(kettle, me);
     assert_eq!(order(&mut r, FavorOrder::PickUp(kettle), 5), None);
-    let z = r.session.runtime().and_then(|rt| rt.position(j)).expect("z")[2];
+    let z = r
+        .session
+        .runtime()
+        .and_then(|rt| rt.position(j))
+        .expect("z")[2];
     let far = FavorOrder::Go([-800.0, -1100.0, z]);
     assert!(order(&mut r, far, 5).is_some(), "on its way");
     let inn = r.session.space();

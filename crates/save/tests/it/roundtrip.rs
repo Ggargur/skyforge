@@ -2290,7 +2290,8 @@ fn a_teammate_without_favours_round_trips_and_a_load_ends_the_favour_state() {
     let native = |rt: &mut Runtime, name: &str, args: Vec<Value>| {
         call(rt, obj(common::social::GUARD, "Actor"), name, args)
     };
-    let doing = |rt: &mut Runtime| matches!(native(rt, "IsDoingFavor", Vec::new()), Value::Bool(true));
+    let doing =
+        |rt: &mut Runtime| matches!(native(rt, "IsDoingFavor", Vec::new()), Value::Bool(true));
     let team = |rt: &mut Runtime, favors: bool| {
         let args = vec![Value::Bool(true), Value::Bool(favors)];
         native(rt, "SetPlayerTeammate", args);

@@ -250,8 +250,9 @@ impl<A: AudioOut> Session<A> {
                 _ => return Some(End::Cannot),
             },
         };
-        let near =
-            |p: Vec3| p.truncate().distance(target.truncate()) < NEAR && (p.z - target.z).abs() < NEAR_UP;
+        let near = |p: Vec3| {
+            p.truncate().distance(target.truncate()) < NEAR && (p.z - target.z).abs() < NEAR_UP
+        };
         let ai = self.ai.as_mut()?;
         let Some(body) = ai.driver.ai.actor(actor).map(|a| a.feet()) else {
             return Some(End::Cannot);
