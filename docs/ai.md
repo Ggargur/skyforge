@@ -389,6 +389,14 @@ brings a dragon in the air down where it is. A `Sit` (or an idle marker)
 lands it at the place the package names; on the ground the AI walks it to
 the marker. The graph's perch events (`FlyStopPerch`) are not used.
 
+A `Patrol` whose first marker is in the air (more than 500 units above the
+ground under it; TODO(unverified)) is flown marker by marker, and so is any
+patrol an actor gets while flying; at the end of a chain that does not link
+back it circles the last marker. A patrol on the ground is walked. A marker
+where no ground is loaded counts as on the ground. The opening's
+`MQ101AlduinApproachPatrol` takes Alduin over Helgen this way. Not done: a
+patrol's end fragment from the air, and walking a repeatable chain back.
+
 **Fights.** An actor that flies and has a foe flies a fight
 (`sky_ai::dragon::Brain`), by its combat style's flight data (`CSFL`: hover
 chance, dive bomb chance, ground attack chance, hover time, ground attack

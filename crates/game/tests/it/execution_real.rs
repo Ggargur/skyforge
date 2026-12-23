@@ -1,7 +1,7 @@
 //! The first execution in Helgen's square on the real data: from the
 //! line-up, `MQ101Scene4`, the alias packages, the block's script and the
-//! block's clips take the opening on to stage 95 with nothing set by hand
-//! after the line. A save made while the axe is up loads and goes on.
+//! block's clips take the opening on to stage 160 with nothing set by hand
+//! after the line. Saves made on the way load and go on.
 
 use std::path::Path;
 
@@ -132,9 +132,8 @@ fn wait(r: &mut Headless, name: &str, what: impl Fn(&Headless) -> bool) {
 
 /// From stage 95, no stage set by hand: the player's package has it take
 /// the block, its clips and the block's script set 98, the scene 100.
-/// Alduin then stays where he was enabled (#288); after a load he flies,
-/// the next scene sets 120 to 150 and the events of the player's own
-/// clips 145 and 160.
+/// Alduin flies over (#288), the next scene sets 120 to 150 and the events
+/// of the player's own clips 145 and 160.
 fn the_player_goes_down_on_the_block(r: &mut Headless) {
     wait(r, "player on the block", on_block);
     let me = r.session.runtime().expect("scripts").player();
@@ -195,6 +194,23 @@ fn the_player_goes_down_on_the_block(r: &mut Headless) {
     assert!(r.session.player_controls().movement);
 
     // Death on the block lets go of it.
+    // The dragon's shouts may have thrown the player well away by now:
+    // it starts beside the block again.
+    let rt = r.session.runtime_mut().expect("scripts");
+    let block = rt.position(BLOCK).expect("the block");
+    let off = |i: usize| Value::Float(up[i] - block[i]);
+    let object = |id| ObjRef::new(form_handle(id), "ObjectReference");
+    let args = vec![
+        Value::Object(object(BLOCK)),
+        off(0),
+        off(1),
+        off(2),
+        Value::Bool(false),
+    ];
+    rt.vm_mut().call_method(object(me), "MoveTo", args);
+    for _ in 0..90 {
+        step(r);
+    }
     let rt = r.session.runtime_mut().expect("scripts");
     rt.edit_controls(|c| c.ai_driven = true);
     wait(r, "player on the block", on_block);
