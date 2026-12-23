@@ -661,6 +661,9 @@ impl State {
     }
 
     /// Stops a quest and clears its aliases. Stages done are kept.
+    // TODO(unverified): the stages done and the completed flag also stay
+    // when the quest is started again, so a stage done does not set again;
+    // no public source was reached that says `Start` clears them.
     pub fn stop_quest(&mut self, id: GlobalFormId) {
         let q = self.quest_state(id);
         q.running = false;
