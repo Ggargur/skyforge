@@ -11,8 +11,9 @@ use sky_render::batch::{Batch, FramePlan, InstanceRaw, SkinnedBatch, SkinnedInst
 use sky_render::material::{AlphaBlend, AlphaState, BlendFactor, Material};
 use sky_render::skin::SkinVertex;
 use sky_render::{
-    ColorGrade, GradeChange, FlyCamera, Gpu, Indices, Lighting, Offscreen, PackedMesh, PrecipitationFrame,
-    RelatedWaters, Renderer, ShadingSpace, SkyFrame, UnderFog, Vertex, WaterPlane, WaterStyle,
+    ColorGrade, FlyCamera, Gpu, GradeChange, Indices, Lighting, Offscreen, PackedMesh,
+    PrecipitationFrame, RelatedWaters, Renderer, ShadingSpace, SkyFrame, UnderFog, Vertex,
+    WaterPlane, WaterStyle,
 };
 
 const SIZE: u32 = 64;

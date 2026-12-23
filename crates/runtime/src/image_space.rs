@@ -386,7 +386,10 @@ impl Runtime {
                 value[0] *= 1.0 + (sample(mult, t, 1.0)[1] - 1.0) * w;
                 value[1] += sample(add, t, 0.0)[1] * w;
             }
-            for (under, keys) in [(&mut look.tint, &curves.tint), (&mut look.fade, &curves.fade)] {
+            for (under, keys) in [
+                (&mut look.tint, &curves.tint),
+                (&mut look.fade, &curves.fade),
+            ] {
                 let k = sample(keys, t, 0.0);
                 *under = composite(*under, [k[1], k[2], k[3], k[4] * w]);
             }
@@ -409,7 +412,10 @@ mod tests {
         // Two keys at one time: no division by zero.
         assert_eq!(sample(&[[0.5, 1.0], [0.5, 3.0]], 0.5, 0.0)[1], 3.0);
         assert!(clean(&[[0.0, f32::NAN], [1.0, f32::INFINITY]]).is_empty());
-        assert_eq!(clean(&[[0.0, 3e38], [1.0, -3e38]]), [[0.0, 1e6], [1.0, -1e6]]);
+        assert_eq!(
+            clean(&[[0.0, 3e38], [1.0, -3e38]]),
+            [[0.0, 1e6], [1.0, -1e6]]
+        );
     }
 
     #[test]

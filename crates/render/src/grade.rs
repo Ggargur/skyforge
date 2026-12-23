@@ -95,7 +95,13 @@ impl ColorGrade {
                 base
             }
         };
-        let alpha = |a: f32| if a.is_finite() { a.clamp(0.0, 1.0) } else { 0.0 };
+        let alpha = |a: f32| {
+            if a.is_finite() {
+                a.clamp(0.0, 1.0)
+            } else {
+                0.0
+            }
+        };
         let colour = |c: [f32; 4]| Vec3::from_array([c[0], c[1], c[2]].map(alpha));
         let (under, over) = (alpha(self.tint_amount), alpha(change.tint[3]));
         let tint_amount = over + under * (1.0 - over);

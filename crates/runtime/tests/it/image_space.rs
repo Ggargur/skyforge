@@ -16,7 +16,10 @@ const FADE_UP: u32 = 0x802;
 const BRIGHT: u32 = 0x803;
 
 fn floats(sig: &[u8; 4], f: &[f32]) -> Vec<u8> {
-    sub(sig, &f.iter().flat_map(|v| v.to_le_bytes()).collect::<Vec<_>>())
+    sub(
+        sig,
+        &f.iter().flat_map(|v| v.to_le_bytes()).collect::<Vec<_>>(),
+    )
 }
 
 fn imad(id: u32, animatable: bool, curves: &[Vec<u8>]) -> Vec<u8> {
@@ -37,7 +40,10 @@ fn booted() -> Runtime {
     records.extend(imad(
         FADE_UP,
         true,
-        &[floats(b"NAM3", &[0.0, 0.0, 0.0, 0.0, 1.0, 1.0, 0.0, 0.0, 0.0, 0.0])],
+        &[floats(
+            b"NAM3",
+            &[0.0, 0.0, 0.0, 0.0, 1.0, 1.0, 0.0, 0.0, 0.0, 0.0],
+        )],
     ));
     records.extend(imad(
         BRIGHT,
@@ -168,7 +174,12 @@ fn a_save_keeps_the_running_ones_and_a_load_clears_the_others() {
     rt.advance_modifiers(1.0);
     let snap = rt.snapshot();
     let mut other = booted();
-    run(&mut other, BRIGHT, "ApplyCrossFade", vec![Value::Float(9.0)]);
+    run(
+        &mut other,
+        BRIGHT,
+        "ApplyCrossFade",
+        vec![Value::Float(9.0)],
+    );
     other.restore(&snap);
     assert_eq!(other.modifiers(), rt.modifiers());
     assert_eq!(other.screen_look(), rt.screen_look());
