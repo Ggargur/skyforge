@@ -568,3 +568,33 @@ fn a_dropped_item_lies_in_the_players_cell() {
     let dropped = rt.drop_item(player, iid(POTION), 1).expect("dropped");
     assert_eq!(rt.parent_cell(dropped), Some(elsewhere));
 }
+
+/// What lies loose is what was dropped or made at play and is not held:
+/// the cells' own items are not, a dropped one is until taken again, and
+/// a save keeps it so.
+#[test]
+fn a_dropped_item_lies_loose_until_it_is_taken() {
+    let (mut rt, _) = booted();
+    let player = rt.player();
+    assert!(rt.loose_items().is_empty());
+    let potion = iid(ROOM_POTION);
+    let cell = rt.parent_cell(potion).expect("cell");
+    rt.set_player_cell(Some(cell));
+    rt.pick_up(potion, player);
+    assert_eq!(rt.loose_item(potion), None, "held");
+    rt.drop_item(player, iid(POTION), 1);
+    rt.pick_up(iid(ROOM_ARROWS), player);
+    let stack = rt.drop_item(player, iid(ARROW), 5).expect("dropped");
+    let made = rt.place_at(iid(SWORD), potion, 1).expect("made");
+    let lying: Vec<_> = rt.loose_items().iter().map(|l| (l.id, l.cell)).collect();
+    assert_eq!(lying, [(potion, cell), (stack, cell), (made, cell)]);
+
+    let snap = rt.snapshot();
+    let (mut copy, _) = runtime_over(world());
+    copy.restore(&snap);
+    assert_eq!(copy.loose_items(), rt.loose_items());
+
+    rt.pick_up(stack, player);
+    assert_eq!(rt.loose_item(stack), None, "taken");
+    assert_eq!(rt.loose_items().len(), 2);
+}
