@@ -26,6 +26,8 @@ use sky_records::actors::{HeadPartType, head_part_flags};
 use sky_world::actor_stats::FIRST_SKILL_AV;
 pub use sky_world::actors::Features;
 use sky_world::actors::{ActorRecords, Form, NpcInfo, RaceInfo, offered_part};
+use sky_world::tints::{self, SKIN_TONE};
+pub use sky_world::tints::{TintChoice, TintSlot};
 
 use crate::actor_values::{HEALTH, MAGICKA, NAMES, STAMINA};
 use crate::state::State;
@@ -68,6 +70,31 @@ pub const FEATURES: [Feature; 7] = [
     Feature::Complexion,
 ];
 
+/// Tint choices kept at most: one for each mask type and no more.
+const MAX_TINTS: usize = 32;
+
+/// The tint sliders, in the menu's order: the skin tone, the paints, then
+/// the make-up by xEdit's mask types (lips, cheeks, eyeliner, the eye
+/// sockets, lower cheeks, laugh lines, nose, chin, neck, forehead).
+pub const TINT_SLOTS: [TintSlot; 16] = [
+    TintSlot::Color(SKIN_TONE),
+    TintSlot::Paint,
+    TintSlot::PaintColor,
+    TintSlot::Dirt,
+    TintSlot::DirtColor,
+    TintSlot::Color(1),
+    TintSlot::Color(2),
+    TintSlot::Color(3),
+    TintSlot::Color(4),
+    TintSlot::Color(5),
+    TintSlot::Color(9),
+    TintSlot::Color(8),
+    TintSlot::Color(10),
+    TintSlot::Color(11),
+    TintSlot::Color(12),
+    TintSlot::Color(13),
+];
+
 /// The forms a race and sex may choose for one [`Feature`].
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Choices {
@@ -98,6 +125,14 @@ impl Character {
         if parts.len() > FEATURES.len() || (1..parts.len()).any(|i| parts[..i].contains(&parts[i]))
         {
             return Err("head parts that no menu chooses");
+        }
+        let tints = &self.features.tints;
+        let twice = |i: usize| tints[..i].iter().any(|t| t.layer == tints[i].layer);
+        if tints.len() > MAX_TINTS
+            || tints.iter().any(|t| t.value > 100)
+            || (1..tints.len()).any(twice)
+        {
+            return Err("tint layers that no menu chooses");
         }
         Ok(())
     }
@@ -217,6 +252,43 @@ impl State {
             .collect()
     }
 
+    /// The player's tint layers as the race lists them, with what of the
+    /// record and of the choices is worn on them.
+    fn with_face<T>(&mut self, f: impl FnOnce(tints::Face<'_>) -> T) -> Option<T> {
+        let (npc, race, race_id, female) = self.player_traits()?;
+        let own = npc.race == Some(race_id) && npc.female == female;
+        let layers = tints::colored(&*self.world, &race.tints[usize::from(female)]);
+        Some(f(tints::Face {
+            layers: &layers,
+            own: own.then_some(tints::Record {
+                tints: &npc.tints,
+                qnam: npc.skin_tone,
+            }),
+            chosen: &self.character.features.tints,
+        }))
+    }
+
+    /// Per [`TINT_SLOTS`] entry with two places or more: the places and
+    /// the worn one's.
+    pub(crate) fn tint_choices(&mut self) -> Vec<(TintSlot, usize, usize)> {
+        let sliders = |face: tints::Face<'_>| {
+            (TINT_SLOTS.iter())
+                .filter_map(|&s| face.slider(s).map(|(count, at)| (s, count, at)))
+                .filter(|s| s.1 > 1)
+                .collect()
+        };
+        self.with_face(sliders).unwrap_or_default()
+    }
+
+    /// Moves `slot` to the place `at`. A choice stays for the race and sex
+    /// it was made for only ([`State::set_player_look`]).
+    pub(crate) fn choose_tint(&mut self, slot: TintSlot, at: usize) {
+        if let Some(mut chosen) = self.with_face(|face| face.choose(slot, at)).flatten() {
+            chosen.truncate(MAX_TINTS);
+            self.character.features.tints = chosen;
+        }
+    }
+
     /// Takes `form` as the player's `feature`; what the race does not offer
     /// is ignored when the body is made. Choices stay through a change of
     /// race or sex and show again where they fit (TODO(unverified): the
@@ -255,6 +327,9 @@ impl State {
         self.actor_state(player);
         self.actor_values(player);
         self.character.look = Some(look);
+        // The layers' indices are the race's and sex's own: the new ones
+        // start at theirs (TODO(unverified): what the original keeps).
+        self.character.features.tints.clear();
         if was == Some(look.race) {
             return true;
         }

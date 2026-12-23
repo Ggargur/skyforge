@@ -114,6 +114,7 @@ pub fn appearance_options(gear: Option<&Gear>, first_person: bool) -> Appearance
         worn: gear.map(|g| g.armor.iter().filter_map(|a| a.form).collect()),
         first_person,
         features: Features::default(),
+        paint_face: true,
     }
 }
 

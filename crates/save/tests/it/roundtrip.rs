@@ -2101,7 +2101,13 @@ fn the_body_and_head_chosen_round_trip_and_hostile_ones_are_refused() {
     let hair = sky_runtime::character::Feature::Part(part);
     game.choose_feature(hair, gid(0x900));
     game.choose_feature(sky_runtime::character::Feature::HairColor, gid(0x901));
-    let save = save_of(&mut game);
+    let mut save = save_of(&mut game);
+    let tint = |layer, value| sky_runtime::character::TintChoice {
+        layer,
+        color: gid(0x902),
+        value,
+    };
+    save.runtime.character.features.tints = vec![tint(1, 100), tint(9, 0)];
     let w = world();
     let read = |save: &SaveGame| {
         let bytes = sky_save::write(save, w.load_order());
@@ -2116,6 +2122,45 @@ fn the_body_and_head_chosen_round_trip_and_hostile_ones_are_refused() {
     let mut heavy = save.clone();
     heavy.runtime.character.features.weight = Some(101);
     assert!(read(&heavy).is_err());
+    // A layer chosen twice, a value above 100, or more than any menu keeps.
+    for tints in [
+        vec![tint(1, 100), tint(1, 5)],
+        vec![tint(1, 101)],
+        (0..33).map(|i| tint(i, 1)).collect(),
+    ] {
+        let mut bad = save.clone();
+        bad.runtime.character.features.tints = tints;
+        assert!(read(&bad).is_err());
+    }
+}
+
+#[test]
+fn a_script_waiting_on_a_message_box_is_asked_again_after_a_load() {
+    use sky_esp::testutil::{group, record, sub};
+    let mut f = tes4(0, 0, &["Test.esm"], None);
+    let mesg = sub(b"DNAM", &1u32.to_le_bytes());
+    f.extend(group(*b"MESG", 0, &record(b"MESG", 0, 0x0100_0800, &mesg)));
+    let world = world_of(vec![("Test.esm", plugin()), ("Msg.esp", f)]);
+    let (mut rt, _) = runtime_over(world.clone());
+    rt.start_new_game().expect("startup");
+    rt.run_ops(1_000_000);
+    let message = ObjRef::new(form_handle(GlobalFormId::new(1, 0x800)), "Message");
+    let id = rt.vm_mut().call_method(message, "Show", Vec::new());
+    rt.run_ops(1000);
+    let mut save = save_of(&mut rt);
+    let bytes = sky_save::write(&save, world.load_order());
+    let (back, _) = sky_save::read(&bytes, world.load_order()).expect("read");
+    let (mut copy, _) = runtime_over(world.clone());
+    copy.restore(&back.runtime);
+    let asked = copy.take_questions();
+    assert!(copy.answer_message(asked[0].ticket, Some(0)));
+    copy.run_ops(1000);
+    assert!(matches!(copy.vm_mut().take_result(id), Some(Value::Int(0))));
+    // One stack waits on one box.
+    let twice = save.runtime.questions[0];
+    save.runtime.questions.push(twice);
+    let bytes = sky_save::write(&save, world.load_order());
+    assert!(sky_save::read(&bytes, world.load_order()).is_err());
 }
 
 #[test]

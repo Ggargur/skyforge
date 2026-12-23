@@ -45,6 +45,7 @@ mod loading;
 mod local_map;
 mod markers;
 pub mod new_game;
+mod questions;
 mod race_menu;
 mod rides;
 mod saving;
@@ -1258,6 +1259,12 @@ impl<A: AudioOut> Session<A> {
     /// The player's eye, yaw and pitch.
     pub fn camera(&self) -> &FlyCamera {
         &self.camera
+    }
+
+    /// Whether the player stands on something: off the ground its body
+    /// falls and its steps are not heard.
+    pub fn player_grounded(&self) -> bool {
+        self.rig.player().grounded()
     }
 
     /// The loaded world.

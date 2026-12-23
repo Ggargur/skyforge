@@ -644,6 +644,7 @@ pub fn library() -> Vec<Script> {
         Script::new("Perk").extends("Form"),
         Script::new("Message")
             .extends("Form")
+            .func("", "Show", nat("Int", &[("a", "Float"); 9]))
             .func(
                 "",
                 "ShowAsHelpMessage",
@@ -1003,6 +1004,7 @@ pub fn library() -> Vec<Script> {
             .func("", "ShowFirstPersonGeometry", nat("None", &[b]).global())
             .func("", "SetSittingRotation", nat("None", &[f]).global())
             .func("", "SetHudCartMode", nat("None", &[b]).global())
+            .func("", "SetPlayerAIDriven", nat("None", &[b]).global())
             .func(
                 "",
                 "FadeOutGame",

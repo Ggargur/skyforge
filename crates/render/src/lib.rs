@@ -11,6 +11,7 @@ pub mod decal;
 pub mod effect;
 pub mod effect_model;
 mod error;
+pub mod face_tint;
 pub mod grade;
 pub mod grass;
 pub mod instances;

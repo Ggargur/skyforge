@@ -64,6 +64,7 @@ pub mod settings;
 pub mod sky;
 #[cfg(any(test, feature = "testutil"))]
 pub mod testutil;
+pub mod tints;
 pub mod water;
 pub mod weather;
 pub mod weather_state;

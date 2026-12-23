@@ -4,6 +4,7 @@
 use super::actor_tests::{body, f, id, rec, sub, zs};
 use super::*;
 use crate::actors::{HeadPartType, TriKind};
+use crate::actors::{NpcTint, TintPreset};
 
 #[test]
 fn hdpt_fields_extra_parts_and_tri_files() {
@@ -248,4 +249,60 @@ fn race_morph_race() {
     assert_eq!(r.subrecords_raw(), b.data());
     let bad = rec(b"RACE", 1, &[sub(b"NAM8", &[0; 2])]);
     assert!(Race::decode(body(&bad), false).is_err());
+}
+
+#[test]
+fn race_and_npc_tint_layers() {
+    let value = |v: f32| sub(b"TINV", &f(v));
+    let r = rec(
+        b"RACE",
+        1,
+        &[
+            sub(b"NAM0", &[]),
+            sub(b"MNAM", &[]),
+            sub(b"TINI", &7u16.to_le_bytes()),
+            sub(b"TINT", &zs("Actors\\x.dds")),
+            sub(b"TINP", &6u16.to_le_bytes()),
+            sub(b"TIND", &id(0x20)),
+            sub(b"TINC", &id(0x20)),
+            value(0.5),
+            sub(b"TIRS", &9u16.to_le_bytes()),
+            sub(b"NAM0", &[]),
+            sub(b"FNAM", &[]),
+            sub(b"TINI", &8u16.to_le_bytes()),
+        ],
+    );
+    let b = body(&r);
+    let r = Race::decode(b, false).unwrap();
+    let male = &r.head_data[0].tints;
+    assert_eq!((male[0].index, male[0].mask), (7, 6));
+    assert_eq!(male[0].default, Some(FormRef(0x20)));
+    assert_eq!(male[0].file, "Actors\\x.dds");
+    let preset = TintPreset {
+        color: FormRef(0x20),
+        value: 0.5,
+        index: 9,
+    };
+    assert_eq!(male[0].presets, [preset]);
+    assert_eq!(r.head_data[1].tints[0].index, 8);
+    assert_eq!(r.subrecords_raw(), b.data());
+
+    let n = rec(
+        b"NPC_",
+        1,
+        &[
+            sub(b"TINI", &7u16.to_le_bytes()),
+            sub(b"TINC", &[1, 2, 3, 0]),
+            sub(b"TINV", &id(40)),
+            sub(b"TIAS", &5i16.to_le_bytes()),
+        ],
+    );
+    let n = Npc::decode(body(&n), false).unwrap();
+    let tint = NpcTint {
+        index: 7,
+        color: [1, 2, 3, 0],
+        value: 40,
+        preset: 5,
+    };
+    assert_eq!(n.tints, [tint]);
 }

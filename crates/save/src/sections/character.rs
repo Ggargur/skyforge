@@ -1,6 +1,6 @@
 //! The `CHAR` section: what the player chose in character creation.
 
-use sky_runtime::character::{Character, Features, Look};
+use sky_runtime::character::{Character, Features, Look, TintChoice};
 
 use crate::SaveGame;
 use crate::codec::{Reader, Writer};
@@ -9,7 +9,8 @@ use crate::error::{Error, Result};
 /// The `CHAR` section: the name, then whether a race and sex were chosen
 /// and, if so, the race and whether female; then, only when something of
 /// the body or head was chosen, the weight, hair colour, complexion and
-/// head parts.
+/// head parts, and after those the tint layers when one was chosen: each
+/// layer's index, colour and percent.
 pub(super) fn write(w: &mut Writer<'_>, save: &SaveGame) {
     let c = &save.runtime.character;
     w.str(&c.name);
@@ -23,6 +24,13 @@ pub(super) fn write(w: &mut Writer<'_>, save: &SaveGame) {
         w.opt(&f.hair_color, |w, &c| w.form(c));
         w.opt(&f.face_texture, |w, &t| w.form(t));
         w.records(&f.head_parts, |w, &p| w.form(p));
+        if !f.tints.is_empty() {
+            w.records(&f.tints, |w, t| {
+                w.u32(u32::from(t.layer));
+                w.form(t.color);
+                w.u8(t.value);
+            });
+        }
     }
 }
 
@@ -39,6 +47,19 @@ pub(super) fn read(r: &mut Reader<'_>, save: &mut SaveGame) -> Result<()> {
         features.hair_color = r.opt(Reader::form)?.flatten();
         features.face_texture = r.opt(Reader::form)?.flatten();
         features.head_parts = r.records_some(Reader::form)?;
+    }
+    // A colour whose plugin is gone leaves the race's own.
+    if !r.at_end() {
+        features.tints = r.records_some(|r| {
+            let (layer, color, value) = (r.u32()?, r.form()?, r.u8()?);
+            let layer = u16::try_from(layer)
+                .map_err(|_| Error::Corrupt("a tint layer no race has".into()))?;
+            Ok(color.map(|color| TintChoice {
+                layer,
+                color,
+                value,
+            }))
+        })?;
     }
     let character = Character {
         features,

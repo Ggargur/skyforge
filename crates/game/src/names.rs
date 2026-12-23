@@ -290,6 +290,26 @@ impl Names {
             .flatten()
     }
 
+    /// The texts of every `sig` field of the winning record of `id`, in
+    /// order, an unreadable one empty: a message's buttons (`ITXT`).
+    pub fn all_texts(&self, world: &World<'_>, id: GlobalFormId, sig: [u8; 4]) -> Vec<String> {
+        let texts = world.with_record(id, |info, body| {
+            let empty = StringTables::default();
+            let tables = self.tables.get(&info.plugin).unwrap_or(&empty);
+            Subrecords::new(body.data())
+                .map_while(Result::ok)
+                .filter(|s| s.signature == Signature(sig))
+                .map(|s| {
+                    decode_lstring(s.data, info.localized, StringTable::Strings)
+                        .ok()
+                        .and_then(|t| t.resolve(tables).map(str::to_owned))
+                        .unwrap_or_default()
+                })
+                .collect()
+        });
+        texts.and_then(Result::ok).unwrap_or_default()
+    }
+
     /// The signature of the winning record of `id`.
     fn signature(world: &World<'_>, id: GlobalFormId) -> Option<[u8; 4]> {
         world.with_record(id, |info, _| info.signature.0)?.ok()

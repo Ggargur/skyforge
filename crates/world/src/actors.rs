@@ -127,6 +127,9 @@ use sky_records::{
 
 use crate::index::World;
 use crate::scene::normalize_model_path;
+use crate::tints::{
+    self, MAX_LAYERS, MAX_PRESETS, NpcTint, Paint, TintChoice, TintLayer, TintPreset,
+};
 
 /// The level leveled lists are evaluated at without a player: a new
 /// game's player level ([`ActorRecords::pick_level`]).
@@ -188,6 +191,8 @@ pub struct NpcInfo {
     pub perks: Vec<(GlobalFormId, u8)>,
     /// `CRIF`: its crime faction.
     pub crime_faction: Option<GlobalFormId>,
+    /// The tint layers it wears.
+    pub tints: Vec<NpcTint>,
 }
 
 /// A `RACE`, reduced.
@@ -230,6 +235,8 @@ pub struct RaceInfo {
     pub decapitate_armor: [Option<GlobalFormId>; 2],
     /// `GNAM`: its body part data (`BPTD`).
     pub body_parts: Option<GlobalFormId>,
+    /// The tint layers, male then female.
+    pub tints: [Vec<TintLayer>; 2],
 }
 
 /// One of a race's attacks (`ATKD` + `ATKE`), resolved.
@@ -561,6 +568,9 @@ pub struct Appearance {
     pub face_tris: Vec<String>,
     /// The NPC's skin tone (`QNAM`), RGB 0..=1.
     pub skin_tone: Option<[f32; 3]>,
+    /// The face's place in `parts` and what is painted on its tint map:
+    /// only for a head-part head with [`AppearanceOptions::paint_face`].
+    pub face_paint: Option<(usize, Vec<Paint>)>,
     /// Hair colour for head-part heads (`None` with a FaceGen head, which
     /// carries it).
     pub hair_color: Option<[f32; 3]>,
@@ -1018,6 +1028,9 @@ pub struct AppearanceOptions {
     pub look: Option<(GlobalFormId, bool)>,
     /// What character creation chose of the body and head.
     pub features: Features,
+    /// Paint the face's tint layers and take the skin tone from them: the
+    /// player, who has no FaceGen export.
+    pub paint_face: bool,
 }
 
 /// What character creation chose over what the records give. A form the
@@ -1033,6 +1046,8 @@ pub struct Features {
     pub hair_color: Option<GlobalFormId>,
     /// The complexion: a `TXST` of the race's `FTSM`/`FTSF`.
     pub face_texture: Option<GlobalFormId>,
+    /// Skin tone, war paint, dirt and make-up.
+    pub tints: Vec<TintChoice>,
 }
 
 /// The type of head part `id` when character creation offers it to `race`
@@ -1109,6 +1124,7 @@ fn apply_features(
         traits.face_texture = Some(t);
         head = true;
     }
+    head |= !chosen.tints.is_empty();
     if head {
         traits.facegen.clear();
     }
@@ -1133,9 +1149,11 @@ pub fn resolve_appearance_with(
     opts: &AppearanceOptions,
 ) -> Result<Appearance, AppearanceError> {
     let (traits_id, mut traits) = template_source(db, base, template_flags::TRAITS, seed)?;
+    let mut own_record = true;
     if let Some((race, female)) = opts.look
         && (traits.race, traits.female) != (Some(race), female)
     {
+        own_record = false;
         traits = NpcInfo {
             race: Some(race),
             female,
@@ -1147,6 +1165,7 @@ pub fn resolve_appearance_with(
             face_morphs: None,
             face_presets: None,
             face_texture: None,
+            tints: Vec::new(),
             ..traits
         };
     }
@@ -1158,6 +1177,18 @@ pub fn resolve_appearance_with(
     };
     apply_features(db, &mut traits, race_id, &race, &opts.features);
     let sex = usize::from(traits.female);
+    let layers = (opts.paint_face).then(|| tints::colored(db, &race.tints[sex]));
+    let tinted = layers.as_ref().map(|layers| tints::Face {
+        layers,
+        own: own_record.then_some(tints::Record {
+            tints: &traits.tints,
+            qnam: traits.skin_tone,
+        }),
+        chosen: &opts.features.tints,
+    });
+    let skin_tone = (tinted.as_ref().and_then(tints::Face::skin_tone)).or(traits.skin_tone);
+    // A race without layers leaves the face set's map.
+    let paint = (tinted.filter(|face| !face.layers.is_empty())).map(|face| face.paint());
     let first_person = opts.first_person;
     let skeleton = if first_person {
         FIRST_PERSON_SKELETON.to_owned()
@@ -1286,6 +1317,7 @@ pub fn resolve_appearance_with(
     let facegen = traits.facegen.iter().find(|p| db.exists(p)).cloned();
     let mut hair_color = None;
     let mut face_morphs = None;
+    let mut face_paint = None;
     if first_person {
         // No head in first person.
     } else if let Some(head) = facegen {
@@ -1301,7 +1333,14 @@ pub fn resolve_appearance_with(
             morphs: Vec::new(),
         });
     } else {
+        let at = parts.len();
         parts.extend(head_parts(db, &traits, &race, sex, worn_slots));
+        let is_face = |h: HeadPartInfo| h.model.is_some().then_some(h.part_type);
+        let face = head_part_list(db, &traits, &race, sex)
+            .into_iter()
+            .filter_map(is_face)
+            .position(|kind| kind == HeadPartType::Face);
+        face_paint = face.zip(paint).map(|(i, paint)| (at + i, paint));
         let color_of = |id: Option<GlobalFormId>| match id.and_then(|c| db.form(c)) {
             Some(Form::Color(c)) => Some(c),
             _ => None,
@@ -1319,8 +1358,9 @@ pub fn resolve_appearance_with(
         height: traits.height * race.height[sex],
         parts,
         face_tris: face_tri_files(db, &traits, &race, sex),
-        skin_tone: traits.skin_tone,
+        skin_tone,
         hair_color,
+        face_paint,
         face_morphs,
         weapon,
         left,
@@ -1750,6 +1790,13 @@ impl World<'_> {
                             .filter_map(|&(p, rank)| Some((resolve(p)?, rank)))
                             .collect(),
                         crime_faction: n.crime_faction.and_then(resolve),
+                        tints: (n.tints.iter().take(MAX_LAYERS))
+                            .map(|t| NpcTint {
+                                index: t.index,
+                                rgb: [t.color[0], t.color[1], t.color[2]],
+                                value: t.value.min(100) as u8,
+                            })
+                            .collect(),
                     })
                 }
                 b"HDPT" => {
@@ -1796,7 +1843,31 @@ impl World<'_> {
                 }
                 b"RACE" => {
                     let r = decode::<Race>(body)?;
+                    let tints = r.head_data.each_ref().map(|h| {
+                        (h.tints.iter().take(MAX_LAYERS))
+                            .map(|l| TintLayer {
+                                index: l.index,
+                                kind: l.mask,
+                                mask: match l.file.trim() {
+                                    "" => String::new(),
+                                    file => normalize_texture_path(file),
+                                },
+                                default: l.default.and_then(resolve),
+                                presets: (l.presets.iter().take(MAX_PRESETS))
+                                    .filter_map(|p| {
+                                        Some(TintPreset {
+                                            color: resolve(p.color)?,
+                                            // [`tints::colored`] reads it.
+                                            rgb: [0; 3],
+                                            value: (p.value.clamp(0.0, 1.0) * 100.0).round() as u8,
+                                        })
+                                    })
+                                    .collect(),
+                            })
+                            .collect()
+                    });
                     Form::Race(RaceInfo {
+                        tints,
                         skin: r.skin.and_then(resolve),
                         armor_race: r.armor_race.and_then(resolve),
                         skeletons: [model(&r.skeletons[0]), model(&r.skeletons[1])],

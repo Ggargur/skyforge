@@ -12,18 +12,20 @@
 //! `ShowTextEntryField` and `HideLoadingIcon`. The movie calls back with
 //! `ChangeRace` (the race's place; a little after the choice rests, its loading icon up until the game hides it), a slider's own
 //! call (position, id; the movie's names for them are `ChangeSex`,
-//! `ChangeWeight`, `ChangeHeadPart`, `ChangeHairColorPreset` and
-//! `ChangeFaceDetails`), `ZoomPC` (the face or the body), `ConfirmDone`,
+//! `ChangeWeight`, `ChangeHeadPart`, `ChangeHairColorPreset`,
+//! `ChangeFaceDetails` and `ChangeTintingMask`), `ZoomPC` (the face or the body), `ConfirmDone`,
 //! `ChangeName` (the name, or nothing when it was given up),
 //! `SetAllowTextInput` and `PlaySound`.
 //!
-//! A slider of a list goes by place in it, one step each. The movie also
-//! offers presets, face morphs and tints; the game gives it none of those,
-//! so they are not there.
+//! A slider of a list goes by place in it, one step each. The movie has no
+//! colour picker: a tint's colour is such a slider over the colours the race
+//! offers. It also offers presets and face morphs; the game gives it none
+//! of those, so they are not there.
 //!
 //! TODO(unverified): the tabs and which slider is on which, their texts
 //! (`$RACE` is the interface translation's; the rest are written here),
-//! the weight's step, that the original asks for no confirmation before the name, and the keys: R is
+//! the weight's step, which tint sliders the original has and their
+//! texts, that the original asks for no confirmation before the name, and the keys: R is
 //! the movie's Done button, Escape gives the name up (the movie's Tab).
 //!
 //! # Sources
@@ -67,7 +69,31 @@ pub enum Control {
     Brows,
     Scar,
     Complexion,
+    /// A tint slider, by its place among them, the skin tone first.
+    Tint(u8),
 }
+
+/// The tint sliders' texts, the skin tone first.
+const TINTS: [&str; 16] = [
+    "Skin tone",
+    "War paint",
+    "War paint color",
+    "Dirt",
+    "Dirt color",
+    "Lip color",
+    "Cheek color",
+    "Eyeliner",
+    "Eye shadow",
+    "Under eye color",
+    "Lower cheek color",
+    "Laugh lines",
+    "Nose color",
+    "Chin color",
+    "Neck color",
+    "Forehead color",
+];
+/// The ids of the tint sliders start here; those of the lists at 2.
+const TINT_IDS: u8 = 16;
 
 impl Control {
     const ALL: [Control; 7] = [
@@ -80,6 +106,23 @@ impl Control {
         Control::Complexion,
     ];
 
+    /// The id its slider goes by.
+    fn id(self) -> u8 {
+        match self {
+            Control::Tint(n) => TINT_IDS.saturating_add(n),
+            list => 2 + Control::ALL.iter().position(|&c| c == list).unwrap_or(0) as u8,
+        }
+    }
+
+    fn from_id(id: f64) -> Option<Control> {
+        let tints = f64::from(TINT_IDS);
+        if id >= tints {
+            let n = (id - tints) as usize;
+            return (n < TINTS.len()).then_some(Control::Tint(n as u8));
+        }
+        (id >= 2.0).then(|| Control::ALL.get((id - 2.0) as usize).copied())?
+    }
+
     /// Its text and the movie's call for it.
     fn slider(self) -> (&'static str, &'static str) {
         match self {
@@ -90,6 +133,10 @@ impl Control {
             Control::Brows => ("Brow", "ChangeHeadPart"),
             Control::Scar => ("Scar", "ChangeHeadPart"),
             Control::Complexion => ("Complexion", "ChangeFaceDetails"),
+            Control::Tint(n) => (
+                TINTS.get(usize::from(n)).copied().unwrap_or_default(),
+                "ChangeTintingMask",
+            ),
         }
     }
 }
@@ -248,16 +295,14 @@ impl RaceSexMenu {
         add("Weight", BODY_TAB, WEIGHT, places, weight, 1.0, 1.0);
         for c in info.choices.iter().filter(|c| c.count > 1) {
             let (name, call) = c.control.slider();
-            let id = 2.0 + f64::from(c.control as u8);
-            add(
-                name,
-                HEAD_TAB,
-                call,
-                (c.count - 1) as f64,
-                c.at as f64,
-                1.0,
-                id,
-            );
+            let id = f64::from(c.control.id());
+            // The skin tone colors the whole body.
+            let tab = if c.control == Control::Tint(0) {
+                BODY_TAB
+            } else {
+                HEAD_TAB
+            };
+            add(name, tab, call, (c.count - 1) as f64, c.at as f64, 1.0, id);
         }
         // The movie registers this one under a method it does not have:
         // the function itself is called.
@@ -399,10 +444,11 @@ impl RaceSexMenu {
                     self.events.push(RaceSexEvent::Weight(self.info.weight));
                 }
             }
-            "ChangeHeadPart" | "ChangeHairColorPreset" | "ChangeFaceDetails" => {
-                let control = number(1)
-                    .filter(|n| *n >= 2.0)
-                    .and_then(|n| Control::ALL.get((n - 2.0) as usize).copied());
+            "ChangeHeadPart"
+            | "ChangeHairColorPreset"
+            | "ChangeFaceDetails"
+            | "ChangeTintingMask" => {
+                let control = number(1).and_then(Control::from_id);
                 let choice = self
                     .info
                     .choices

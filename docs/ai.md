@@ -135,6 +135,28 @@ talks); the side it gets off on. Not done: the player on a horse, mounting by
 activation, mounted combat. A mounted actor has no capsule in the collision
 world.
 
+## The player, driven
+
+`Game.SetPlayerAIDriven` flags the player as run by the AI, so that packages
+run on it (the Creation Kit wiki's page, read as a web search's excerpt).
+The player is then run by an AI of its own (`game/src/ai/player_drive.rs`),
+with the packages of its quest aliases and of scenes, their conditions and
+their start, change and end fragments. It shares the navmeshes and the
+furniture with the actors' AI, and is not one of its actors: it is drawn,
+fought and sensed as before. The camera turns with the body as it walks and
+the look stays free. A script's move carries the walk along; a vehicle, the
+player's own use of furniture, flying (F1) or death stop it, and death
+clears the flag. The walk is not saved: after a load the package is chosen
+again from where the player stands, so its start fragment runs again.
+
+`MQ101` is the case this was built on: its scene walks the player into the
+line, and from stage 95 `MQ101PlayerToChoppingBlock` walks it to the block.
+
+TODO(unverified), and not done: the player's own `NPC_` packages are not
+read, so with no alias or scene package it stands; a package that uses
+furniture puts it on the marker without the clips; it walks through other
+actors; its walk follows no door into another space.
+
 ## Furniture
 
 `FURN` markers come from the model's `BSFurnitureMarkerNode`: offset, heading,

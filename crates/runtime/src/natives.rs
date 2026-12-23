@@ -908,6 +908,7 @@ pub const IMPLEMENTED: &[(&str, &str)] = &[
     ("LeveledSpell", "AddForm"),
     ("Sound", "Play"),
     ("Sound", "PlayAndWait"),
+    ("Message", "Show"),
     ("Form", "RegisterForAnimationEvent"),
     ("Form", "UnregisterForAnimationEvent"),
     ("Alias", "RegisterForAnimationEvent"),
@@ -1121,6 +1122,7 @@ pub(crate) fn register(vm: &mut Vm, shared: &Shared) {
     }
     register_quest_starts(vm, shared);
     crate::sound::register_latent(vm, shared);
+    crate::message::register_latent(vm, shared);
     crate::dialogue::register_latent(vm, shared);
     crate::anim_events::register_latent(vm, shared);
 }

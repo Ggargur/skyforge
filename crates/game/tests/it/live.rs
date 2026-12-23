@@ -1168,6 +1168,7 @@ fn records_dead_innkeeper() -> CellReader {
                     face_tris: Vec::new(),
                     skin_tone: None,
                     hair_color: None,
+                    face_paint: None,
                     face_morphs: None,
                     weapon: None,
                     ranged: None,

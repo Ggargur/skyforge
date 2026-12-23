@@ -45,6 +45,8 @@ pub struct UiMessages {
     pub message_boxes: Vec<String>,
     /// The help messages asked for and reset, in order.
     pub help: Vec<Message>,
+    /// `Message.Show` of messages that are not boxes, in order.
+    pub shown: Vec<Message>,
 }
 
 /// Splits the runtime's `Debug` messages into what the menus show;
@@ -55,6 +57,7 @@ pub fn ui_messages(messages: Vec<Message>) -> UiMessages {
         match m {
             Message::Notification(t) => out.notifications.push(t),
             Message::MessageBox(t) => out.message_boxes.push(t),
+            m @ Message::Shown { .. } => out.shown.push(m),
             m @ (Message::Help { .. } | Message::ResetHelp(_)) => out.help.push(m),
             _ => {}
         }

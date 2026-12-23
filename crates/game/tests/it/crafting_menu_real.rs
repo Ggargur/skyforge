@@ -222,6 +222,7 @@ fn answered(text: &str, button: usize) -> MessageAnswer {
         request: MessageRequest {
             text: text.into(),
             buttons: vec!["Yes".into(), "No".into()],
+            ticket: None,
         },
         button,
     }

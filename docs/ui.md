@@ -42,9 +42,23 @@ for each.
 
 **Message box**
 
-- `Debug.MessageBox`, with further boxes queued.
+- `Debug.MessageBox` and `Message.Show`, with further boxes queued.
 - Answer with the mouse, or with keys: Enter or Space click the focused
-  button, Escape the last one, Tab and the arrows move focus.
+  button, Escape the last one, Tab and the arrows move focus. Escape does
+  nothing on a `Message.Show` box of several buttons, whose last one may be
+  the "Yes" (TODO(unverified): what it does there in the original).
+- **`Message.Show`** (`sky_runtime`'s `message` module has the sources): a
+  `MESG` flagged as a message box keeps the script waiting while the world's
+  scripts go on; it returns the button's place among all the record's
+  buttons, of which only those whose conditions hold for the player are
+  shown. Another message is a notification and returns -1 at once. The text
+  is `DESC` with `%.0f` marks set to the arguments and the tags of the
+  record's quest replaced.
+- A waiting script always gets an answer: a box whose movie stopped, or
+  with no menus at all (`--no-ui`), is answered with its last button, which
+  is not the refusal in every record (`DLC2AltarSkillName*MSG`). A save
+  keeps who waits on which message, and a load asks again, evaluating the
+  buttons anew; the box left up by the game before the load answers nobody.
 
 ## Map markers
 
@@ -646,7 +660,8 @@ level meter's start and end, as the game sends it.
 `--race-menu`, opens `racesex_menu.swf` (`sky_ui::race_sex_menu`) over the
 standing world: the playable races with their descriptions on the race tab,
 the sex and weight on the body tab, hair, hair colour, facial hair, eyes,
-brows, scars and complexion on the head tab, and on Done (R) the name in the
+brows, scars, complexion, war paint, dirt and make-up on the head tab (skin
+tone on the body tab), and on Done (R) the name in the
 movie's own field.
 The tabs are switched with the arrows beside them (the movie names no PC key
 for that). The camera stands before the player, at the face on the race tab
@@ -666,11 +681,18 @@ colours and complexions are the race's `AHCM`/`AHCF` and `FTSM`/`FTSF`. A
 choice the race or sex does not offer, or whose plugin is gone, leaves the
 race's own; it is kept and shows again where it fits (TODO(unverified)). Once
 something of the head is chosen the player is drawn from head parts, not from a
-FaceGen file. The old body stays drawn until the new one's models are loaded.
+FaceGen file. The old body stays drawn until the new one's models and face
+tint map are loaded.
+
+The tint sliders ([actors.md](actors.md)) walk the colours the race offers;
+the movie has no colour picker. War paint and dirt have a slider for which one
+(the first place is none) and one for its colour. The start is the `Player`
+record's layers for its own race and sex, else the race's default colours
+(`TIND`). Another race or sex drops the tint choices: a layer's index is that
+race's and sex's own (TODO(unverified): what the original keeps).
 
 Not there: presets (the race's `RPRM`/`RPRF` `NPC_`s also carry face morphs
-and tints, which need the sliders below), skin tone, face sliders and tints
-(the movie is given none of them) and the limited menu
+and tints), face sliders (the movie is given neither) and the limited menu
 (`ShowLimitedRaceMenu`).
 
 ## Journal
@@ -952,7 +974,7 @@ would keep the input, and most of them stop the world):
 
 - the menu is closed, and the game is told as if the player had left it
   (a message box is answered with its last button, the one that declines in
-  the game's own questions; the queued messages still show);
+  the questions the game itself asks; the queued messages still show);
 - the base game's movie is loaded afresh, so the menu opens again. A movie
   that was stopped while not up (the HUD, a movie stopped as it loaded) is
   loaded afresh only once, so that one that always runs away does not cost a

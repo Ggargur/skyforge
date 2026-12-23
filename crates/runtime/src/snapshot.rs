@@ -256,6 +256,9 @@ pub struct RuntimeSnapshot {
     pub rng: u64,
     /// `Say` stacks: a load ends them (the lines were being said).
     pub say_waiting: Vec<u64>,
+    /// The `Message.Show` calls waiting for an answer, by stack: a load
+    /// asks them again.
+    pub questions: Vec<crate::SavedQuestion>,
     /// The scenes that play.
     pub scenes: crate::scenes::SceneSnapshot,
     /// Words of power, voice slots and recovery.
@@ -523,6 +526,7 @@ impl Runtime {
             shouts,
             shown_cells: _,
             sounds,
+            questions,
             speech,
             // Emptied by every run of the scripts, so never set when saved.
             start_waiting: _,
@@ -851,6 +855,7 @@ impl Runtime {
             player_marker,
             progression,
             protected,
+            questions: questions.save(&self.vm),
             quests,
             reactions,
             refs,
@@ -993,6 +998,7 @@ impl Runtime {
             .collect();
         st.refused_quests = snap.refused_quests.clone();
         st.rng = snap.rng;
+        st.questions.restore(&snap.questions, &self.vm);
         st.sounds.next_instance = snap.next_sound_instance;
         st.sounds.waiting = snap
             .sound_waiting

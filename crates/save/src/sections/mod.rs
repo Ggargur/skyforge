@@ -59,6 +59,7 @@ mod markers;
 mod owners;
 mod player_marker;
 mod progression;
+mod questions;
 mod ragdolls;
 mod resets;
 mod rides;
@@ -112,6 +113,7 @@ pub(crate) const OPTIONAL: &[SavedSection] = &[
     // Version 2 added the side a marker is entered from, 3 whether a
     // script's move keeps a rider off its horse.
     section!(b"AIPR", 3, ai),
+    section!(b"ASKS", 1, questions),
     // Version 2 added the actors held down and the protected bases.
     section!(b"AVAL", 2, actor_values),
     section!(b"BOOK", 1, books),
