@@ -285,6 +285,8 @@ pub(super) fn write(w: &mut Writer<'_>, save: &SaveGame) {
         w.f32(m.evaluate_in);
         // Version 2: the side the marker is entered from.
         w.opt(&m.side, |w, s| w.u8(side(*s)));
+        // Version 3: a script's move keeps it off its horse.
+        w.bool(m.unseated);
     });
 }
 
@@ -303,6 +305,8 @@ pub(super) fn read(r: &mut Reader<'_>, save: &mut SaveGame) -> Result<()> {
         // Version 2: the side the marker is entered from (the marker's
         // default in a version 1 record).
         let side = if r.at_end() { None } else { r.opt(read_side)? };
+        // Version 3: absent from an older record.
+        let unseated = !r.at_end() && r.bool()?;
         Ok((|| {
             Some(ActorMemory {
                 reference: reference?,
@@ -313,6 +317,7 @@ pub(super) fn read(r: &mut Reader<'_>, save: &mut SaveGame) -> Result<()> {
                 rng,
                 evaluate_in,
                 side,
+                unseated,
             })
         })())
     })?;
@@ -325,4 +330,39 @@ pub(super) fn read(r: &mut Reader<'_>, save: &mut SaveGame) -> Result<()> {
     }
     s.ai = ai;
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::codec::{Slot, Strings};
+    use sky_loadorder::GlobalFormId;
+
+    #[test]
+    fn a_version_2_record_reads_with_no_script_s_move() {
+        let mut strings = Strings::default();
+        let mut w = Writer::new(&mut strings);
+        let form = GlobalFormId::new(0, 0x30);
+        // As version 2 wrote it: nothing after the side.
+        w.records(&[form], |w, &form| {
+            w.form(form);
+            w.form(form);
+            w.u32(7);
+            procedure(w, &Procedure::new(ProcedureKind::Travel));
+            w.f32(0.0);
+            w.u64(1);
+            w.f32(0.5);
+            w.opt(&Some(Side::Left), |w, s| w.u8(side(*s)));
+        });
+        let plugins = [Some(Slot {
+            index: 0,
+            max_local: 0xFF_FFFF,
+        })];
+        let mut save = SaveGame::default();
+        read(&mut Reader::new(&w.buf, &[], &plugins), &mut save).expect("an old AIPR");
+        let [m] = &save.world.ai[..] else {
+            panic!("{:?}", save.world.ai);
+        };
+        assert_eq!((m.side, m.unseated), (Some(Side::Left), false));
+    }
 }

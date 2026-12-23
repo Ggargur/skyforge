@@ -1011,6 +1011,12 @@ impl LiveAi {
         }
         let mut ids: Vec<GlobalFormId> = self.known.keys().copied().collect();
         ids.sort_unstable();
+        // Who rides what: a ridden horse goes where its rider goes, not
+        // after its own package.
+        let mounts: HashMap<GlobalFormId, GlobalFormId> = (self.driver.ai.actors().iter())
+            .filter_map(|a| Some((a.reference, a.mount()?)))
+            .collect();
+        let ridden: HashSet<GlobalFormId> = mounts.values().copied().collect();
         let mut moved = 0;
         // Where the player and those moved stand in the space shown.
         let mut taken = vec![self.player];
@@ -1021,6 +1027,7 @@ impl LiveAi {
             // Those a scene directs stay with it, and those in a fight
             // where it is.
             if still(rt, id)
+                || ridden.contains(&id)
                 || rt.combat_target(id).is_some()
                 || self.driver.ai.scene_package(id).is_some()
             {
@@ -1084,6 +1091,19 @@ impl LiveAi {
             self.move_hidden(world, h, id, place, Some(package), yaw);
             if let Some(at) = spot {
                 self.nudge(world, h, id, place, at, yaw);
+            }
+            // Its horse comes, within the space they share (it takes no
+            // load door).
+            if let Some(&horse) = mounts.get(&id)
+                && space == Some(place.space)
+            {
+                let own = (self.known.get(&horse))
+                    .and_then(|k| Self::chosen(k, horse, h.runtime(), time))
+                    .map(|c| c.0);
+                self.move_hidden(world, h, horse, place, own, yaw);
+                if let Some(at) = spot {
+                    self.nudge(world, h, horse, place, at, yaw);
+                }
             }
         }
         self.dirty = true;
@@ -2565,6 +2585,12 @@ impl LiveAi {
                 // Moved within the space shown.
                 let was = self.written.get(&id).map(|w| w.0);
                 if was.is_none_or(|w| w.distance(at) > 1.0) {
+                    // A script moved it: off its horse, or its rider off.
+                    // (A load reports references that stand where they are.)
+                    let away = |a: &sky_ai::AiActor| a.feet().distance(at) > 1.0;
+                    if self.driver.ai.actor(id).is_some_and(away) {
+                        self.driver.ai.unseat(id);
+                    }
                     self.driver.ai.teleport(id, at);
                     self.written.insert(id, (at, yaw_of(p.angle), None));
                 }
@@ -2661,6 +2687,10 @@ impl LiveAi {
         };
         let mut bound = Vec::new();
         for a in self.driver.ai.actors() {
+            // A ridden horse walks for its rider.
+            if a.is_ridden() {
+                continue;
+            }
             if let Some((package, place)) = self.elsewhere(a) {
                 bound.push((a.reference, package, place, a.feet(), a.yaw()));
             }

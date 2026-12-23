@@ -2577,3 +2577,124 @@ fn a_visitor_of_the_same_space_runs_again_after_a_load() {
     g.frames();
     assert!(g.shown());
 }
+
+/// A reference of the fixture to stand for a horse.
+const HORSE: u32 = fx::INN_BOTTLE;
+
+/// The innkeeper on a horse in the town: her package asks for it and,
+/// from 22:00, has its place far off; from then on the horse's own
+/// package is in the inn.
+fn mounted_in_town() -> Game {
+    let far = Vec3::new(9000.0, 9000.0, 0.0);
+    let reader: CellReader = Arc::new(move |cell: GlobalFormId| {
+        let actors = (cell == gid(fx::TOWN_CELL)).then(|| {
+            let town = |at| {
+                Some(Place {
+                    space: SpaceKey::Exterior(gid(fx::TOWN)),
+                    at,
+                    cell: Some(gid(fx::TOWN_CELL)),
+                    radius: 100.0,
+                })
+            };
+            let package = |id: u32, hour: i8, ride: bool| {
+                let mut p = packages().remove(1);
+                p.id = gid(id);
+                p.schedule = schedule(hour, if hour < 0 { 0 } else { 8 * 60 });
+                p.allow.ride = ride;
+                p
+            };
+            let actor = |id: u32| {
+                let mut a = innkeeper();
+                a.spec.reference = gid(id);
+                a.spec.feet = BED;
+                a.spec.cell = Some(gid(fx::TOWN_CELL));
+                a.spec.editor_cell = Some(gid(fx::TOWN_CELL));
+                a.home = Some(SpaceKey::Exterior(gid(fx::TOWN)));
+                a
+            };
+            let mut rider = actor(ACTOR);
+            rider.spec.packages = vec![package(0x1003, 22, true), package(0x1004, -1, true)];
+            rider.places = vec![town(far), town(BED)];
+            let mut horse = actor(HORSE);
+            horse.spec.packages = vec![package(0x1005, 22, false), package(0x1006, -1, false)];
+            let inn = Place {
+                space: SpaceKey::Interior(gid(fx::INN)),
+                at: BAR,
+                cell: Some(gid(fx::INN)),
+                radius: 0.0,
+            };
+            horse.places = vec![Some(inn), town(BED)];
+            vec![rider, horse]
+        });
+        Some(CellAi {
+            cell,
+            navmeshes: Vec::new(),
+            actors: actors.unwrap_or_default(),
+            furniture: Vec::new(),
+            disabled: Vec::new(),
+            doors: Vec::new(),
+            inner_doors: Vec::new(),
+        })
+    });
+    let mut g = Game::with(10.0, reader);
+    let rt = g.host.runtime_mut().expect("runtime");
+    for id in [ACTOR, HORSE] {
+        rt.set_reference_location(gid(id), BED.to_array(), [0.0; 3], gid(fx::TOWN_CELL));
+    }
+    g.go_to_town();
+    g.until(|g| g.running() && g.ai.driver.ai.actor(gid(HORSE)).is_some());
+    g.frame();
+    g.ai.driver.ai.set_horse(gid(ACTOR), Some(gid(HORSE)));
+    g
+}
+
+fn ridden(g: &Game) -> bool {
+    g.ai.driver
+        .ai
+        .actor(gid(HORSE))
+        .is_some_and(|h| h.is_ridden())
+}
+
+/// A ridden horse is not sent after its own package, however far.
+#[test]
+fn a_ridden_horse_is_not_taken_from_under_its_rider() {
+    let mut g = mounted_in_town();
+    for _ in 0..60 {
+        g.frame();
+    }
+    g.hour = 22.5;
+    g.player = Vec3::new(20_000.0, 0.0, 0.0);
+    for _ in 0..60 {
+        g.frame();
+    }
+    assert!(ridden(&g));
+    assert!(g.ai.away(gid(HORSE)).is_none());
+    g.ai.skip_time(
+        &g.world,
+        Some(&mut g.host),
+        &GameTime::from_days_since_start(22.6 / 24.0),
+    );
+    // It went where its rider was put, not to its own place indoors.
+    assert_eq!(g.at(HORSE), g.position());
+}
+
+/// Hours passing at once take a rider's horse where they take the rider,
+/// also out of the cells shown.
+#[test]
+fn time_passing_at_once_moves_the_horse_with_its_rider() {
+    let mut g = mounted_in_town();
+    for _ in 0..60 {
+        g.frame();
+    }
+    assert!(ridden(&g));
+    g.hour = 23.0;
+    g.ai.skip_time(
+        &g.world,
+        Some(&mut g.host),
+        &GameTime::from_days_since_start(23.0 / 24.0),
+    );
+    // Both are far off, out of the cells shown.
+    let rider = g.position().expect("rider");
+    assert!(rider.distance(BED) > 1000.0, "{rider}");
+    assert_eq!(g.at(HORSE), Some(rider));
+}

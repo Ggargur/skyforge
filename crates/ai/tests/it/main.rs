@@ -4,3 +4,4 @@
 
 mod actors;
 mod navmesh;
+mod riding;
