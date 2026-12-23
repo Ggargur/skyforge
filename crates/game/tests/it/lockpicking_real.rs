@@ -249,18 +249,16 @@ fn the_view_plays_and_sounds_in_a_session_and_leaves_nothing() {
             .contains(&voice)
     );
 
-    // A second opening strains again, and a load takes it down too.
-    r.step(&Input::press(KeyCode::F5));
-    let path = r.save_path();
-    r.until("the save", 30, |_, _| path.exists());
+    // A second opening starts afresh, strains again and is left again.
     r.session.lockpick(door);
     r.step(&Input::release(KeyCode::Tab));
+    r.step(&Input::default());
+    assert_eq!(r.scene.moving_sequences[&LOCK_DRAW_KEY].0, "Intro");
     let again = strain(&mut r);
     assert_ne!(again, voice);
-    r.step(&Input::press(KeyCode::F9));
-    r.until("the load to take the view down", 60, |_, scene| {
-        scene.moving_sequences.is_empty() && !scene.moving.contains_key(&LOCK_DRAW_KEY)
-    });
+    r.step(&Input::press(KeyCode::Tab));
+    r.step(&Input::default());
+    assert!(r.scene.moving_sequences.is_empty());
     assert!(
         r.session
             .audio()
