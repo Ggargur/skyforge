@@ -24,15 +24,25 @@
 //! The vanilla lock and pick (`HighPolyLock` and `HighPolyLockpick`,
 //! `Skyrim.esm` statics whose models are in `Interface\Lockpicking`) are
 //! drawn a little before the eye, scaled down, the lock's face to the
-//! player; the pick turns about the keyhole by its angle, and with the
-//! lock as the lock turns. TODO(unverified): the original draws them in
-//! a scene of their own (camera and light its own), places the pick by
-//! means the models do not say (here: its tip on the keyhole, from the
-//! model's bounds), and turns the lock's core and the tension wrench
-//! (`HighPolyShiv`, whose model holds a whole lock): one model is one
-//! instance here, so the shiv is not drawn.
+//! player. How they lie comes from the models themselves (the constants
+//! below, checked against the files by a test):
+//!
+//! - the lock's root node turns it half round about Y, the line into the
+//!   lock: the keyhole's round part is up and the hinge is on the left.
+//!   The tension wrench's model (`HighPolyShiv`, a whole lock with it)
+//!   has the same turn on its lock node;
+//! - the pick's `Intro` animation ends with its handle upright over the
+//!   keyhole, toward the player, in the space of the wrench's lock, whose
+//!   core is where the lock model has its origin;
+//! - the core turns the handle of an upright pick to the right (the
+//!   wrench model's `Rotate`), and the mouse to the right does the same.
+//!
+//! TODO(unverified): the original draws them in a scene of their own
+//! (camera and light its own); that the pick turns about its node's
+//! origin with the mouse; and the lock's core and the tension wrench are
+//! not drawn turning: one model is one instance here.
 
-use glam::{Mat4, Quat, Vec3};
+use glam::{Mat4, Vec3};
 use sky_loadorder::GlobalFormId;
 use sky_runtime::Runtime;
 use sky_runtime::lockpicking::{LOCKPICKING, LockAttempt, LockLevel, LockpickGame, PickStep};
@@ -53,13 +63,30 @@ pub const PICK_DRAW_KEY: u64 = 0xFFFF_FFF0_0000_0002;
 /// How far before the eye the keyhole is, and the models' scale there.
 pub const VIEW_DISTANCE: f32 = 12.0;
 pub const VIEW_SCALE: f32 = 0.07;
-/// Where the pick's tip is in its model (from the model's bounds): put
-/// on the keyhole.
-const PICK_TIP: Vec3 = Vec3::new(-8.0, 0.0, 89.0);
-/// How far the model's pick leans left of upright, degrees (its handle
-/// runs from the tip 51 units left and 37 up): turned back so that the
-/// pick at 0° stands upright.
-const PICK_LEAN: f32 = 54.0;
+/// The lock model's root rotation, which drawing a model leaves out:
+/// half a turn about Y.
+pub const LOCK_ROOT_TURN: f32 = std::f32::consts::PI;
+/// The lock's core (the lock model's origin) in the wrench model's space,
+/// where its `Intro` leaves it: `LockPickLockTumble` under
+/// `LockPickLock01`.
+pub const CORE: Vec3 = Vec3::new(14.520_947, -16.009_783, 1.482_047);
+/// Where the pick model's `Intro` leaves its `LockPick01` node, the pick's
+/// pivot, turned -90° about X.
+pub const PICK_NODE: Vec3 = Vec3::new(14.520_95, -15.988_874, 7.362_07);
+pub const PICK_NODE_TURN: f32 = -std::f32::consts::FRAC_PI_2;
+/// And `LockPickBody`, which holds the whole pick, under it: turned 45°
+/// about X.
+pub const PICK_BODY: Vec3 = Vec3::new(0.0, -27.606_285, -27.592_474);
+pub const PICK_BODY_TURN: f32 = std::f32::consts::FRAC_PI_4;
+/// `LockPickBody` as the file stores it (the start of `Intro`): the pick's
+/// shapes are drawn there unless moved. Columns of its rotation, then its
+/// place.
+pub const PICK_BODY_REST: [[f32; 3]; 4] = [
+    [0.944_765_27, -0.316_552_88, -0.084_928_825],
+    [0.296_526_73, 0.935_950_3, -0.189_918_58],
+    [0.139_608_44, 0.154_244_81, 0.978_119_7],
+    [-11.799_063, -73.350_28, 91.274_47],
+];
 /// Degrees the pick turns per pixel of mouse movement, and per second
 /// with an arrow key held.
 pub const MOUSE_DEGREES: f32 = 0.25;
@@ -278,7 +305,7 @@ impl Lockpicking {
         let f = forward.try_normalize().unwrap_or(Vec3::X);
         let right = f.cross(Vec3::Z).try_normalize().unwrap_or(Vec3::Y);
         let up = right.cross(f);
-        // The models' X is right, Y into the lock, Z up.
+        // The lock's space: X right, Y into the lock, Z up.
         let basis = Mat4::from_cols(
             right.extend(0.0),
             f.extend(0.0),
@@ -288,14 +315,35 @@ impl Lockpicking {
         let place = Mat4::from_translation(eye + f * VIEW_DISTANCE)
             * basis
             * Mat4::from_scale(Vec3::splat(VIEW_SCALE));
+        let lock = place * Mat4::from_rotation_y(LOCK_ROOT_TURN);
         // A positive angle turns clockwise as the player sees it: about
-        // the axis that points away from it.
-        let pick_turn = (self.game.pick + self.game.lock + PICK_LEAN).to_radians();
+        // the axis that points away from it. The core carries the pick,
+        // which turns about its own pivot.
+        let pivot = PICK_NODE - CORE;
         let pick = place
-            * Mat4::from_quat(Quat::from_rotation_y(pick_turn))
-            * Mat4::from_translation(-PICK_TIP);
-        (place, pick)
+            * Mat4::from_rotation_y(self.game.lock.to_radians())
+            * Mat4::from_translation(pivot)
+            * Mat4::from_rotation_y(self.game.pick.to_radians())
+            * Mat4::from_translation(-pivot)
+            * pick_pose();
+        (lock, pick)
     }
+}
+
+/// From the pick model as drawn to the lock's space, the pick upright.
+fn pick_pose() -> Mat4 {
+    let [x, y, z, at] = PICK_BODY_REST.map(Vec3::from);
+    let rest = Mat4::from_cols(
+        x.extend(0.0),
+        y.extend(0.0),
+        z.extend(0.0),
+        at.extend(1.0),
+    );
+    Mat4::from_translation(PICK_NODE - CORE)
+        * Mat4::from_rotation_x(PICK_NODE_TURN)
+        * Mat4::from_translation(PICK_BODY)
+        * Mat4::from_rotation_x(PICK_BODY_TURN)
+        * rest.inverse()
 }
 
 /// The lock's and the pick's models: their statics' in the load order,
@@ -329,35 +377,44 @@ mod tests {
         }
     }
 
+    /// The pick's tip and a point up its handle, in its model as drawn
+    /// (vertices of `LockPick01:1` and `LockPickBody:1`, posed back).
+    fn pick_point(in_lock: Vec3) -> Vec3 {
+        pick_pose().inverse().transform_point3(in_lock)
+    }
+
     #[test]
-    fn the_lock_faces_the_eye_and_the_pick_turns_about_the_keyhole() {
+    fn the_lock_faces_the_eye_and_the_pick_turns_about_its_pivot() {
         let eye = Vec3::new(100.0, 200.0, 50.0);
         let forward = Vec3::new(0.0, 1.0, 0.0);
         let (lock, pick) = session(0.0, 0.0).transforms(eye, forward);
-        // The keyhole (the lock model's origin) is straight ahead.
-        let keyhole = lock.transform_point3(Vec3::ZERO);
-        assert!(keyhole.abs_diff_eq(eye + forward * VIEW_DISTANCE, 1e-4));
-        // The model's Z is up, its X to the right of the view.
-        let up = lock.transform_vector3(Vec3::Z).normalize();
-        assert!(up.abs_diff_eq(Vec3::Z, 1e-5));
-        let right = lock.transform_vector3(Vec3::X).normalize();
-        assert!(right.abs_diff_eq(Vec3::X, 1e-5), "{right}");
-        // The pick's tip sits on the keyhole however it turns.
+        // The lock model's origin (the core) is straight ahead.
+        let core = lock.transform_point3(Vec3::ZERO);
+        assert!(core.abs_diff_eq(eye + forward * VIEW_DISTANCE, 1e-4));
+        // The lock model is half a turn about the view: its own X is left
+        // and its own Z down, its face still to the eye.
+        let axis = |v| lock.transform_vector3(v).normalize();
+        assert!(axis(Vec3::X).abs_diff_eq(-Vec3::X, 1e-5));
+        assert!(axis(Vec3::Z).abs_diff_eq(-Vec3::Z, 1e-5));
+        assert!(axis(Vec3::Y).abs_diff_eq(Vec3::Y, 1e-5));
+        // The pivot stays put however the pick turns.
+        let pivot = PICK_NODE - CORE;
+        let at = core + pivot * VIEW_SCALE;
         for angle in [-90.0, 0.0, 45.0] {
             let (_, pick) = session(angle, 0.0).transforms(eye, forward);
-            assert!(pick.transform_point3(PICK_TIP).abs_diff_eq(keyhole, 1e-3));
+            let p = pick.transform_point3(pick_point(pivot));
+            assert!(p.abs_diff_eq(at, 1e-3), "{angle}: {p} {at}");
         }
-        // At 0° the handle stands upright over the keyhole.
-        let handle = pick.transform_point3(Vec3::new(-59.0, -215.0, 126.0)) - keyhole;
-        assert!(handle.x.abs() < 0.1 && handle.z > 0.0, "{handle}");
-        // Turned right, a point above the keyhole moves right (clockwise).
-        let above = PICK_TIP + Vec3::Z * 10.0;
+        // Turned right, a point above the pivot moves right (clockwise).
+        let above = pick_point(pivot + Vec3::Z * 100.0);
+        assert!((pick.transform_point3(above) - at).x.abs() < 1e-3);
         let (_, turned) = session(45.0, 0.0).transforms(eye, forward);
-        let moved = turned.transform_point3(above) - pick.transform_point3(above);
-        assert!(moved.x > 0.0, "{moved}");
-        // The lock turning carries the pick with it.
-        let (_, carried) = session(0.0, 45.0).transforms(eye, forward);
-        assert!(carried.abs_diff_eq(turned, 1e-4));
+        assert!((turned.transform_point3(above) - at).x > 1.0);
+        // The core turning carries the pick about the core, the same way.
+        let (_, carried) = session(0.0, 90.0).transforms(eye, forward);
+        let moved = carried.transform_point3(pick_point(pivot)) - core;
+        let expect = Vec3::new(pivot.z, pivot.y, -pivot.x) * VIEW_SCALE;
+        assert!(moved.abs_diff_eq(expect, 1e-3), "{moved}");
     }
 
     #[test]
