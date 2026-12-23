@@ -16,7 +16,7 @@ files and the game settings in the load order (`GMST`).
 | Key | Action |
 |---|---|
 | Left button | Attack the actor in front; held for `fInitialPowerAttackDelay`, a power attack. With a bow: hold to draw, let go to shoot |
-| Right button | Block (shield, two-handed weapon, or nothing in the left hand); with a weapon in each hand, swing the left. The left button while blocking is a bash |
+| Right button | Block (shield, two-handed weapon, or nothing in the left hand); with a weapon in the left hand, swing it. The left button while blocking is a bash |
 | Both buttons | With a weapon in each hand: swing both, or held, the dual power attack |
 | R | Draw the weapons or put them away |
 | F3 | Change to the next weapon carried, then bare hands |
@@ -31,7 +31,7 @@ a menu opens or the window loses the focus (a swing not thrown yet is
 dropped), and forgotten when a save loads.
 
 TODO(unverified): the left hand's own power attack with a weapon in each hand
-is not done; a torch is not yet a thing the left hand holds; a button held
+or in the left only is not done; a torch is not yet a thing the left hand holds; a button held
 when a menu opens ends a draw by shooting it.
 
 There is no inventory menu yet. `--give EDID[:N]`, `--equip EDID` and
@@ -59,8 +59,8 @@ What the turn does, in this order:
 3. Steps the player's death: dead for `fPlayerDeathReloadTime`, then the
    reload is asked for once. A dead or paralysed player does no act.
 4. Does the acts, in order, each rewritten by what the player holds: with a
-   bow the attack key draws, with a weapon in each hand the block key swings
-   the left, with a spell in the hand (or a staff) the attack key casts.
+   bow the attack key draws, with a weapon in the left hand the block key swings
+   it, with a spell in the hand (or a staff) the attack key casts.
 5. Reports the sneaking state and runs the law: trespass, alarms, arrests
    and the jail.
 
@@ -208,9 +208,8 @@ An NPC's swing follows the player's rules (#305):
 - An equip the graph does not take (getting up from a ragdoll or a seat) is
   asked again, and its time starts once the actor is up.
 - A shout broken off (its foe gone) ends with `shoutStop`: a graph left
-  inhaling takes no attack. One that goes gets `shoutRelease`, on which the
-  dragon and draugr graphs exhale and end it themselves; a human graph does not
-  take it in the inhale and gets `shoutStop` instead.
+  inhaling takes no attack. One that goes gets its exhale, and the graphs end
+  it themselves ([Magic](magic.md#shouts) has the events of each graph).
 
 A creature picks its attack among those of its race that its graph takes
 from the state it is in: a race lists the attacks of every weapon (a draugr's
