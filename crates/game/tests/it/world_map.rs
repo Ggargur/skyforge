@@ -345,6 +345,7 @@ fn the_players_marker_is_placed_moved_removed_and_saved() {
     r.until("the question", 120, |s, _| {
         s.ui_mut().is_some_and(|u| u.message_open())
     });
+    wait(&mut r, 20);
     tap(&mut r, KeyCode::Enter);
     wait(&mut r, 5);
     let second = players_marker(&r).expect("set");
