@@ -586,10 +586,9 @@ impl PlayerGraph {
         self.animator.take_landing()
     }
 
-    /// The clip that now holds the player on its seat or bed
-    /// ([`Animator::new_hold_clip`]).
-    pub fn new_hold_clip(&mut self) -> Option<u32> {
-        self.animator.new_hold_clip()
+    /// The graph, for what the AI reads of its furniture clips.
+    pub(crate) fn animator_mut(&mut self) -> &mut Animator {
+        &mut self.animator
     }
 
     /// The player was moved off its furniture (a load, a door): a graph

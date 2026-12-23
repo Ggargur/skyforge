@@ -384,6 +384,8 @@ struct Rooted {
     elapsed: f32,
     /// The clip has ended (an exit keeps its end).
     over: bool,
+    /// The AI was given the enter's clip ([`Animator::new_enter_clip`]).
+    told: bool,
 }
 
 /// Getting up from a ragdoll: the graph is sent into its ragdoll state,
@@ -897,6 +899,7 @@ impl Animator {
                         offset: Offset::ZERO,
                         elapsed: 0.0,
                         over: false,
+                        told: false,
                     });
                 }
             } else {
@@ -1415,6 +1418,7 @@ impl Animator {
             offset: Offset::ZERO,
             elapsed: 0.0,
             over: false,
+            told: false,
         });
     }
 
@@ -1464,6 +1468,33 @@ impl Animator {
         }
         self.told_clip = Some(first);
         Some(first)
+    }
+
+    /// The clip that moves the actor into its seat or bed, once, when it
+    /// starts to play. It ends in the pose, so its last frame says where
+    /// the root goes ([`Animator::set_root_height`]) before the clip that
+    /// holds the pose plays ([`Animator::new_hold_clip`]).
+    pub fn new_enter_clip(&mut self) -> Option<u32> {
+        if !self
+            .pose
+            .is_some_and(|(k, ..)| matches!(k, MarkerUse::Sit | MarkerUse::Sleep))
+        {
+            return None;
+        }
+        let r = self.rooted.as_mut()?;
+        if r.kind != Rooting::Enter || r.told {
+            return None;
+        }
+        r.told = r.clip.is_some();
+        r.clip
+    }
+
+    /// The marker's root is at height `z` after all: what an enter or
+    /// exit under way is drawn from.
+    pub fn set_root_height(&mut self, z: f32) {
+        if let Some(r) = self.rooted.as_mut().filter(|_| z.is_finite()) {
+            r.anchor.0.z = z;
+        }
     }
 
     /// The clips the graph plays, heaviest first.

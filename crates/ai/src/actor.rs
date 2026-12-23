@@ -833,6 +833,21 @@ impl Ai {
         });
     }
 
+    /// [`FurnitureSet::hold_height`] for the seat an actor is on, moving
+    /// it with its marker at once: one held by its enter clip is not
+    /// ticked, and would stand a frame at the old height when let go.
+    pub fn hold_height(&mut self, seat: Seat, held: f32) {
+        if !self.furniture.hold_height(seat, held) {
+            return;
+        }
+        let Some(at) = self.furniture.marker(seat).map(|m| m.at) else {
+            return;
+        };
+        for a in self.actors.iter_mut().filter(|a| a.using == Some(seat)) {
+            a.body = Body::Kinematic(at);
+        }
+    }
+
     /// `EvaluatePackage`: re-evaluate on the next tick.
     pub fn evaluate_package(&mut self, reference: GlobalFormId) {
         if let Some(a) = self.actors.iter_mut().find(|a| a.reference == reference) {
@@ -1619,7 +1634,12 @@ fn evaluate_package(
             a.status = MoveStatus::Idle;
             a.procedure = None;
             a.choice = None;
-            furniture.release(actor);
+            // One on its marker keeps it while the package is chosen:
+            // the new one may sit there too, and if it does not, the
+            // tick lets go as it gets up.
+            if a.using.is_none() {
+                furniture.release(actor);
+            }
             if let Some(p) = next.and_then(|i| a.packages.get(i)) {
                 let seed = match &memory {
                     Some(m) => m.seed,
@@ -1708,6 +1728,13 @@ fn tick_actor(a: &mut AiActor, t: &mut Tick<'_, '_>) {
         && order != Order::Use(seat)
     {
         a.using = None;
+        // Let go, unless its procedure still holds it (a fight, after
+        // which it sits again) or has taken another.
+        if t.furniture.seat_of(a.reference) == Some(seat)
+            && a.procedure.as_ref().and_then(Procedure::seat) != Some(seat)
+        {
+            t.furniture.release(a.reference);
+        }
         // Out where it came in: the side it held the pose from.
         let side = a.pose.take().map(|p| p.1);
         if let Some(m) = t.furniture.marker(seat) {

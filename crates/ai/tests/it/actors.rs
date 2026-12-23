@@ -5,6 +5,7 @@ use std::collections::HashMap;
 use std::sync::Arc;
 
 use glam::Vec3;
+use sky_ai::furniture::Seat;
 use sky_ai::navmesh::{Edge, NavMeshData, NavTri, NavWorld};
 use sky_ai::{
     Activity, ActorSpec, Ai, AiConfig, AiEvent, AiHost, Frame, GameTime, Location, Package,
@@ -2584,4 +2585,64 @@ fn a_static_patrol_walks_from_marker_to_marker_off_the_navmesh() {
         let at = patrol_the_road(true, nowhere, None);
         assert!(at.is_finite(), "{at}");
     }
+}
+
+/// Issue #450: a package change to one that sits on the same furniture
+/// leaves the actor on it (the carriage driver's forcegreet, when the
+/// player climbs on), its root where its clip put it: it neither gets up
+/// nor walks round to the entry point to sit again.
+#[test]
+fn a_new_package_for_the_same_seat_leaves_the_actor_on_it() {
+    let nav = floor_nav();
+    let (mut ai, s, chair) = chair_ai();
+    // A marker high above its floor, as the driver's bench is: the clip
+    // learned at play moves its root far from the standard height.
+    let seat = Seat {
+        furniture: gid(0x300),
+        marker: 0,
+    };
+    let mut m = *ai.furniture.marker(seat).expect("marker");
+    m.height = 132.0;
+    m.at.z += 98.0;
+    m.standard_z = m.at.z;
+    ai.furniture.set_cell(
+        gid(0x10),
+        vec![sky_ai::furniture::Furniture {
+            reference: gid(0x300),
+            markers: vec![m],
+            bedroll: false,
+            keywords: Vec::new(),
+            wait: 0.0,
+        }],
+    );
+    let mut greet = s.packages[0].clone();
+    greet.id = gid(0x204);
+    ai.add(s);
+    let mut ticks = 0;
+    while ai.actors()[0].using().is_none() {
+        tick_noon(&mut ai, &nav, chair, 1);
+        ticks += 1;
+        assert!(ticks < 60 * 60, "never sat");
+    }
+    assert!(ai.furniture.hold_height(seat, 129.0));
+    tick_noon(&mut ai, &nav, chair, 1);
+    let feet = ai.actors()[0].feet();
+
+    assert!(ai.set_scene_package(gid(0x50), Some(greet)));
+    for _ in 0..120 {
+        tick_noon(&mut ai, &nav, chair, 1);
+        let a = &ai.actors()[0];
+        assert_eq!(a.using(), Some(seat), "got off");
+        assert_eq!(a.feet(), feet);
+    }
+    assert_eq!(ai.actors()[0].package().map(|p| p.id), Some(gid(0x204)));
+
+    // One that goes elsewhere lets the seat go.
+    let mut away = travel_to(BAR).remove(0);
+    away.id = gid(0x205);
+    assert!(ai.set_scene_package(gid(0x50), Some(away)));
+    tick_noon(&mut ai, &nav, chair, 2);
+    assert_eq!(ai.actors()[0].using(), None);
+    assert_eq!(ai.furniture.user(seat), None);
+    assert_eq!(ai.furniture.seat_of(gid(0x50)), None);
 }

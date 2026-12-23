@@ -433,6 +433,29 @@ fn the_clip_that_holds_the_pose_is_told_once() {
     assert_eq!(b.new_hold_clip(), None);
 }
 
+/// Issue #271: the enter clip is told as it starts, once, and the marker's
+/// height found from it moves what is drawn at once; the exit that follows
+/// starts from that height.
+#[test]
+fn the_enter_clip_is_told_as_it_starts_and_the_root_height_follows() {
+    let chair = Some((MarkerUse::Sit, Side::Front, false));
+    let mut a = Animator::new(project_with_root_motion(), 0.0);
+    assert_eq!(a.new_enter_clip(), None, "standing");
+    a.update(Vec3::X * -40.0, 0.0, 0.0, None, DT);
+    a.update(Vec3::Z * 98.0, 0.0, 0.0, chair, DT);
+    assert_eq!(a.new_enter_clip(), Some(ENTER));
+    assert_eq!(a.new_enter_clip(), None, "told");
+    a.set_root_height(f32::NAN);
+    assert_eq!(a.placement().expect("placed").0.z, 98.0);
+    a.set_root_height(3.0);
+    assert_eq!(a.placement().expect("placed").0.z, 3.0);
+    sit_through_the_enter(&mut a, chair);
+    a.update(Vec3::Z * 3.0, 0.0, 0.0, chair, DT);
+    a.update(Vec3::Z * 3.0, 0.0, 0.0, None, DT);
+    assert_eq!(a.new_enter_clip(), None, "getting up");
+    assert_eq!(a.placement().expect("placed").0.z, 3.0);
+}
+
 /// Issue #140: the idle tree's events for the marker replace the table:
 /// a counter lean marker (a "sit" marker) leans on the counter instead of
 /// sitting down on nothing, and gets up with the counter's exit.
