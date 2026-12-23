@@ -649,6 +649,8 @@ pub struct Session<A: AudioOut> {
     read_request: Option<GlobalFormId>,
     /// Character creation ([`race_menu`]).
     race_menu: race_menu::RaceMenu,
+    /// The key that opened a menu's text field, while it is held.
+    name_opener: Option<winit::keyboard::KeyCode>,
     /// The book being read ([`crate::books`]).
     reading: Option<crate::books::Reading>,
     /// Reading's texts and the papers (a book's, a note's), read once.
@@ -1004,6 +1006,7 @@ impl<A: AudioOut> Session<A> {
                 | 1,
             read_request: None,
             race_menu: Default::default(),
+            name_opener: None,
             reading: None,
             book_texts: None,
             book_paper: [None, None],

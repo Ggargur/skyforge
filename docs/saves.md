@@ -166,7 +166,7 @@ A save without these sections (one written before them) loads as before.
 
 ```
 magic, version
-header (CRC)        INFO (with the place's name and the level), PLUG
+header (CRC)        INFO (with the place's name, level, character), PLUG
 body (LZ4, CRC)     tagged, versioned sections
 ```
 

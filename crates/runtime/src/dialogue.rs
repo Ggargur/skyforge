@@ -1187,10 +1187,18 @@ impl State {
                 // A reference is named by its base; a location by itself.
                 let named =
                     |st: &mut State, names: &mut dyn FnMut(GlobalFormId) -> Option<ObjectNames>| {
-                        st.reference(form)
-                            .and_then(|r| r.base)
-                            .and_then(&mut *names)
-                            .or_else(|| names(form))
+                        let base = st.reference(form).and_then(|r| r.base);
+                        // The player goes by the name it was given.
+                        let player = form == st.player
+                            || form == st.player_base
+                            || base == Some(st.player_base);
+                        if player && !st.character.name.is_empty() {
+                            return Some(ObjectNames {
+                                full: st.character.name.clone(),
+                                short: None,
+                            });
+                        }
+                        base.and_then(&mut *names).or_else(|| names(form))
                     };
                 match alias.strip_prefix("alias.") {
                     None => Some(named(self, names)?.full),

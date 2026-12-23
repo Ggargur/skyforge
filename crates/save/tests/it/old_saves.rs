@@ -108,6 +108,7 @@ fn loads(bytes: &[u8]) -> SaveGame {
     let (save, report) = sky_save::read(bytes, w.load_order()).expect("read");
     assert_eq!(report, sky_save::ReadReport::default());
     assert_eq!(save.info.description, "fixture");
+    assert_eq!(save.info.name, "", "from before the character's name");
     assert_eq!(save.info.game_days, 3.25);
     let p = save.player.expect("player");
     assert_eq!(p.space, Space::Interior(gid(0x900)));
