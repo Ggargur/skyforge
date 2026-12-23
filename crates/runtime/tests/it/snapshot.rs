@@ -367,6 +367,16 @@ impl AsObj for Value {
     }
 }
 
+/// A damaged save's counter of made references stops at its end.
+#[test]
+fn a_counter_at_its_highest_does_not_overflow() {
+    let (mut a, _) = runtime();
+    let mut snap = a.snapshot();
+    snap.created_refs = u32::MAX;
+    a.restore(&snap);
+    assert!(a.place_at(gid(MARKER_BASE), gid(MARKER), 1).is_some());
+}
+
 #[test]
 fn temporary_references_are_left_out_of_saves_and_deleted_ones_go() {
     let (mut a, _) = runtime();
