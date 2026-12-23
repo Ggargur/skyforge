@@ -656,9 +656,9 @@ pub struct Session<A: AudioOut> {
     name_opener: Option<winit::keyboard::KeyCode>,
     /// The book being read ([`crate::books`]).
     reading: Option<crate::books::Reading>,
-    /// Reading's texts and the papers (a book's, a note's), read once.
+    /// Reading's texts, read once, and the books' animations and paper.
     book_texts: Option<crate::books::BookTexts>,
-    book_paper: [Option<Option<crate::books::Rgba>>; 2],
+    book_art: crate::books::BookArt,
     /// A living actor the player activated sneaking: its pockets open.
     pickpocket_request: Option<GlobalFormId>,
     /// Who the debug acts are about.
@@ -850,6 +850,7 @@ impl<A: AudioOut> Session<A> {
         let started = config.started;
         Session {
             world,
+            book_art: crate::books::BookArt::read(Arc::clone(&vfs)),
             vfs,
             started,
             threads: config.threads,
@@ -1014,7 +1015,6 @@ impl<A: AudioOut> Session<A> {
             name_opener: None,
             reading: None,
             book_texts: None,
-            book_paper: [None, None],
             pickpocket_request: None,
             act_target: config.act_target,
         }

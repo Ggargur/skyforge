@@ -17,6 +17,7 @@
 //!   waits on a load.
 
 use std::collections::HashSet;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{Receiver, Sender, channel};
 use std::sync::{Arc, Mutex};
 use std::thread::JoinHandle;
@@ -164,6 +165,8 @@ pub struct CellStreamer<T: Send + 'static> {
     jobs: Option<Sender<Grid>>,
     done: Receiver<(Grid, T)>,
     workers: Vec<JoinHandle<()>>,
+    /// The streamer is going: what is still queued is not loaded.
+    stop: Arc<AtomicBool>,
     loaded: HashSet<Grid>,
     in_flight: HashSet<Grid>,
     last_pos: Option<Vec2>,
@@ -180,11 +183,13 @@ impl<T: Send + 'static> CellStreamer<T> {
         let (done_tx, done_rx) = channel();
         let job_rx = Arc::new(Mutex::new(job_rx));
         let loader = Arc::new(loader);
+        let stop = Arc::new(AtomicBool::new(false));
         let workers = (0..threads.max(1))
             .map(|_| {
                 let rx = Arc::clone(&job_rx);
                 let tx = done_tx.clone();
                 let loader = Arc::clone(&loader);
+                let stop = Arc::clone(&stop);
                 std::thread::spawn(move || {
                     loop {
                         let job = match rx.lock() {
@@ -192,6 +197,9 @@ impl<T: Send + 'static> CellStreamer<T> {
                             Err(_) => return,
                         };
                         let Ok(g) = job else { return };
+                        if stop.load(Ordering::Relaxed) {
+                            return;
+                        }
                         if tx.send((g, loader(g.0, g.1))).is_err() {
                             return;
                         }
@@ -204,6 +212,7 @@ impl<T: Send + 'static> CellStreamer<T> {
             jobs: Some(job_tx),
             done: done_rx,
             workers,
+            stop,
             loaded: HashSet::new(),
             in_flight: HashSet::new(),
             last_pos: None,
@@ -271,7 +280,9 @@ impl<T: Send + 'static> CellStreamer<T> {
 }
 
 impl<T: Send + 'static> Drop for CellStreamer<T> {
+    /// Waits for the loads under way only.
     fn drop(&mut self) {
+        self.stop.store(true, Ordering::Relaxed);
         self.jobs = None;
         for w in self.workers.drain(..) {
             let _ = w.join();
@@ -282,7 +293,6 @@ impl<T: Send + 'static> Drop for CellStreamer<T> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::sync::atomic::{AtomicBool, Ordering};
     use std::time::{Duration, Instant};
 
     fn at(x: f32, y: f32) -> Vec2 {
@@ -469,5 +479,24 @@ mod tests {
         let far = at(100.0 * 4096.0, 2048.0);
         let ev = s.update(far, 0.016);
         assert_eq!(ev.unloaded.len(), 25);
+    }
+
+    /// Dropping the streamer does not load the cells still queued.
+    #[test]
+    fn a_dropped_streamer_leaves_its_queue() {
+        use std::sync::atomic::AtomicUsize;
+        let loads = Arc::new(AtomicUsize::new(0));
+        let (started, gate) = channel::<()>();
+        let count = Arc::clone(&loads);
+        let mut s = CellStreamer::new(StreamConfig::default(), 1, move |_, _| {
+            count.fetch_add(1, Ordering::SeqCst);
+            let _ = started.send(());
+            std::thread::sleep(Duration::from_millis(50));
+        });
+        s.update(at(0.0, 0.0), 0.1);
+        gate.recv().expect("a load under way");
+        assert!(s.in_flight() > 2);
+        drop(s);
+        assert_eq!(loads.load(Ordering::SeqCst), 1);
     }
 }
