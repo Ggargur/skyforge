@@ -20,7 +20,8 @@ use crate::state::State;
 const ACBS_PC_LEVEL_MULT: u32 = 0x80;
 /// `ACBS` flag: ghost.
 const ACBS_IS_GHOST: u32 = 0x2000_0000;
-/// `ACBS` flag: nothing harms the actor (UESP "Mod File Format/NPC_").
+/// `ACBS` flag: nothing harms the actor (UESP "Mod File Format/NPC_",
+/// read from a web search's excerpt).
 const ACBS_INVULNERABLE: u32 = 0x8000_0000;
 /// `ACBS` flag: the actor does not bleed (no blood where it is struck).
 const ACBS_DOESNT_BLEED: u32 = 0x0001_0000;
