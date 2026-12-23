@@ -103,7 +103,7 @@ impl<A: AudioOut> Session<A> {
             let tints = rt.tint_choices();
             let info = RaceSexInfo {
                 weight: rt.player_weight(),
-                choices: sliders(&choices, &tints, &rt.face_choices()),
+                choices: sliders(&choices, &tints, &rt.face_choices(), rt.preset_choice()),
                 face_texts: (names.setting_texts(world, &TEXT_SETTINGS).into_iter())
                     .zip(TEXT_SETTINGS)
                     .map(|(text, name)| text.unwrap_or_else(|| name.to_owned()))
@@ -153,6 +153,11 @@ impl<A: AudioOut> Session<A> {
                     }
                 }
                 RaceSexEvent::Choice(Control::Face(n), at) => relist = rt.choose_face(n, at),
+                // Every other slider goes where the preset puts it.
+                RaceSexEvent::Choice(Control::Preset, at) => {
+                    rt.choose_preset(at);
+                    relist = true;
+                }
                 RaceSexEvent::Choice(control, at) => {
                     let feature = feature_of(control);
                     let list = (open.choices.iter()).find(|c| Some(c.feature) == feature);
@@ -168,7 +173,9 @@ impl<A: AudioOut> Session<A> {
                 open.choices = rt.character_choices();
                 if let Some(menu) = ui.race_sex() {
                     let tints = rt.tint_choices();
-                    menu.set_choices(sliders(&open.choices, &tints, &rt.face_choices()));
+                    let (faces, preset) = (rt.face_choices(), rt.preset_choice());
+                    let sliders = sliders(&open.choices, &tints, &faces, preset);
+                    menu.set_choices(rt.player_weight(), sliders);
                 }
             }
         }
@@ -210,11 +217,13 @@ fn feature_of(control: Control) -> Option<Feature> {
     CONTROLS.iter().find(|c| c.1 == control).map(|c| c.0)
 }
 
-/// The sliders of the lists, then of the tints and of the face.
+/// The sliders of the lists, then of the tints, of the face and of the
+/// presets.
 fn sliders(
     choices: &[Choices],
     tints: &[(TintSlot, usize, usize)],
     face: &[(u8, usize, usize)],
+    (presets, preset): (usize, usize),
 ) -> Vec<Choice> {
     let control = |f| CONTROLS.iter().find(|c| c.0 == f).map(|c| c.1);
     let slider = |c: &Choices| {
@@ -239,7 +248,12 @@ fn sliders(
         count,
     });
     let tints = tints.iter().filter_map(tint);
-    lists.chain(tints).chain(face).collect()
+    let preset = Choice {
+        control: Control::Preset,
+        at: preset,
+        count: presets,
+    };
+    lists.chain(tints).chain(face).chain([preset]).collect()
 }
 
 /// `distance` cut short of a wall `hit` units away.

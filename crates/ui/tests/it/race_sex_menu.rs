@@ -188,11 +188,14 @@ fn the_weight_and_the_head_sliders_report() {
     assert_eq!(press(&mut ui, UiKey::Right), hair(2));
     assert_eq!(press(&mut ui, UiKey::Right), []);
     let menu = ui.race_sex().expect("menu");
-    menu.set_choices(vec![Choice {
-        control: Control::Eyes,
-        at: 1,
-        count: 2,
-    }]);
+    menu.set_choices(
+        0,
+        vec![Choice {
+            control: Control::Eyes,
+            at: 1,
+            count: 2,
+        }],
+    );
     settle(&mut ui);
     assert_eq!(
         press(&mut ui, UiKey::Left),
@@ -227,7 +230,7 @@ fn the_tint_sliders_report() {
         at: 1,
         ..tint(1, 4)
     };
-    menu.set_choices(vec![tint(0, 3), paint, tint(2, 2)]);
+    menu.set_choices(0, vec![tint(0, 3), paint, tint(2, 2)]);
     settle(&mut ui);
     assert_eq!(press(&mut ui, UiKey::Right), chosen(1, 2));
     press(&mut ui, UiKey::Down);
@@ -259,13 +262,13 @@ fn the_face_sliders_report() {
     assert_eq!(press(&mut ui, UiKey::Right), chosen(18, 1));
     // A type left that the race does not list: a place less, the row stays.
     let menu = ui.race_sex().expect("menu");
-    menu.set_choices(vec![face(0, 9, 21), face(18, 1, 2)]);
+    menu.set_choices(0, vec![face(0, 9, 21), face(18, 1, 2)]);
     settle(&mut ui);
     assert_eq!(press(&mut ui, UiKey::Right), []);
     assert_eq!(press(&mut ui, UiKey::Left), chosen(18, 0));
     // No other type to take: the selected row itself goes.
     let menu = ui.race_sex().expect("menu");
-    menu.set_choices(vec![face(0, 9, 21)]);
+    menu.set_choices(0, vec![face(0, 9, 21)]);
     settle(&mut ui);
     press(&mut ui, UiKey::Up);
     press(&mut ui, UiKey::Down);
@@ -293,4 +296,32 @@ fn a_race_left_resting_is_not_reported_to_the_next_menu() {
     let mut events = ui.take_race_sex_events();
     events.retain(|e| !matches!(e, RaceSexEvent::Sound(_)));
     assert_eq!(events, []);
+}
+
+/// The preset is a slider of the body tab, after the sex and weight, and the
+/// sliders sent again after it stand at its weight.
+#[test]
+#[ignore = "needs SKYRIM_DATA"]
+fn the_preset_slider_reports() {
+    let preset = |at| Choice {
+        control: Control::Preset,
+        at,
+        count: 3,
+    };
+    let chosen = |at| [RaceSexEvent::Choice(Control::Preset, at)];
+    let mut ui = layer();
+    let mut with = info();
+    with.choices = vec![preset(0)];
+    ui.race_sex().expect("the movie").open(with);
+    settle(&mut ui);
+    right_tab(&mut ui);
+    press(&mut ui, UiKey::Down);
+    press(&mut ui, UiKey::Down);
+    assert_eq!(press(&mut ui, UiKey::Right), chosen(1));
+    let menu = ui.race_sex().expect("menu");
+    menu.set_choices(20, vec![preset(1)]);
+    settle(&mut ui);
+    assert_eq!(press(&mut ui, UiKey::Right), chosen(2));
+    press(&mut ui, UiKey::Up);
+    assert_eq!(press(&mut ui, UiKey::Right), [RaceSexEvent::Weight(25)]);
 }

@@ -206,6 +206,7 @@ fn full_save() -> SaveGame {
         name: "Ashe".into(),
         features: sky_runtime::character::Features {
             face: Vec::new(),
+            preset: Some(f(65)),
             weight: Some(40),
             head_parts: vec![f(61)],
             hair_color: Some(f(62)),
@@ -565,7 +566,7 @@ const PINS: &[([u8; 4], u64, usize, u64)] = &[
     (*b"BOOK", 1, 9, 0x2042d2b38acca176),
     (*b"BRTR", 1, 20, 0x84566352bd906ca5),
     (*b"CART", 1, 46, 0x9c491746214c9cda),
-    (*b"CHAR", 1, 28, 0xd309762d54ad554c),
+    (*b"CHAR", 1, 32, 0xf9c5930ce15273ad),
     (*b"CRFT", 1, 100, 0x41834ead0cdd3646),
     (*b"CRIM", 1, 75, 0xdd397a0e384098d3),
     (*b"CTRL", 1, 59, 0x22051d88f5759658),

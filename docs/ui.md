@@ -659,7 +659,7 @@ level meter's start and end, as the game sends it.
 `Game.ShowRaceMenu` (the opening calls it at stage 75), or the viewer's
 `--race-menu`, opens `racesex_menu.swf` (`sky_ui::race_sex_menu`) over the
 standing world: the playable races with their descriptions on the race tab,
-the sex and weight on the body tab, hair, hair colour, facial hair, eyes,
+the sex, weight and preset on the body tab, hair, hair colour, facial hair, eyes,
 brows, scars, complexion, war paint, dirt, make-up and the face sliders on the head tab (skin
 tone on the body tab), and on Done (R) the name in the
 movie's own field.
@@ -701,9 +701,23 @@ its own race and sex (vanilla sets none), and another race or sex starts
 plain. A slider not moved keeps the record's exact value. TODO(unverified):
 the original's step and order, and which text it puts on which value.
 
-Not there: presets (the race's `RPRM`/`RPRF` `NPC_`s: parts, hair colour,
-weight, tints and face together) and the limited menu
-(`ShowLimitedRaceMenu`).
+The preset slider (`ChangeHeadPreset`) walks the `NPC_`s the race lists for
+the sex (`RACE` head data `RPRM`/`RPRF`, ten for each of the ten playable
+races and sexes). A preset replaces everything chosen of the body and head
+with that `NPC_`'s head parts, hair colour, complexion, weight, tint layers
+and `NAM9`/`NAMA`: the head is the one built for the `NPC_` from its parts,
+with its exact values. What is moved afterwards goes over it, and the other
+sliders stand where it put them (a morph slider at the nearest tenth). Two
+presets wear more than one war paint (an Orc woman two, a Khajiit woman
+three): a new paint colour changes the first and leaves the others; the paint
+slider takes them all off for none or another paint, and back on the first
+one's place they show again (TODO(unverified)). The preset slider's first
+place is the head the race starts with, which is where another race or sex
+puts it. TODO(unverified): which preset, if any, the original starts a race
+with, whether it has that first place, and the slider's tab.
+
+Not there: the limited menu (`ShowLimitedRaceMenu`; the masters call it from
+`DLC1SurgeryScript` only, the face sculptor) and the menu's sounds.
 
 ## Journal
 
