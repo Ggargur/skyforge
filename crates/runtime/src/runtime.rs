@@ -761,6 +761,11 @@ impl Runtime {
                 },
             }
         }
+        // The quests they started are set up: their callers go on.
+        let started = std::mem::take(&mut lock(&self.shared).start_waiting);
+        for (stack, result) in started {
+            self.vm.resume(stack, result);
+        }
     }
 
     /// Sends event `name` to the scripts of `form`, then to the scripts of

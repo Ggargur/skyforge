@@ -712,3 +712,19 @@ fn the_log_takes_the_passing_entry_that_has_a_text() {
     // Stage 10 has no text anywhere: its entry is kept as it was.
     assert_eq!(rt.quest(q).expect("state").log, [(10, 0), (20, 2)]);
 }
+
+fn mine(rt: &Runtime) -> Option<i32> {
+    rt.vm()
+        .get_variable(form_handle(gid(LATER_QUEST)), "LaterScript", "::Mine_var")
+        .map(|v| v.to_int())
+}
+
+#[test]
+fn what_is_written_after_start_stays() {
+    for call in ["Go", "Stage"] {
+        let (mut rt, _log) = booted();
+        let quest = Value::Object(obj(LATER_QUEST, "LaterScript"));
+        call_static(&mut rt, "Starter", call, vec![quest]);
+        assert_eq!(mine(&rt), Some(5), "{call}");
+    }
+}

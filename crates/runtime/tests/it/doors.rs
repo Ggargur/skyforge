@@ -11,7 +11,9 @@ use sky_loadorder::GlobalFormId;
 use sky_papyrus::testutil::{Func, Script};
 use sky_papyrus::{MemoryLog, MemorySource, ObjRef, Value};
 use sky_runtime::crime::CrimeEvent;
-use sky_runtime::{DefaultAction, Message, Runtime, Teleport, form_handle};
+use sky_runtime::{
+    DefaultAction, Message, Runtime, Target, Teleport, form_handle, handle_target,
+};
 use sky_world::World;
 use sky_world::testutil::{self as doors, doors_plugin, world_of};
 
@@ -656,4 +658,35 @@ fn a_reference_is_in_its_records_cell_until_moved_to_another() {
     // Not a reference.
     assert_eq!(rt.parent_cell(inn), None);
     assert!(log.entries().is_empty(), "{}", log.text());
+}
+
+/// The player is where the host says ([`Runtime::set_player_cell`]), for
+/// whatever a script does with it as the target.
+#[test]
+fn the_player_as_target_gives_the_players_cell() {
+    let (mut rt, _log) = runtime();
+    let keeper = d(doors::INNKEEPER);
+    let cellar = d(doors::CELLAR);
+    rt.set_player_cell(Some(cellar));
+    let player = rt.player();
+    let me = Value::Object(obj(player));
+    let at = |x: f32| Value::Float(x);
+    call(
+        &mut rt,
+        keeper,
+        "MoveTo",
+        vec![me, at(0.0), at(0.0), at(0.0), Value::Bool(true)],
+    );
+    assert_eq!(rt.parent_cell(keeper), Some(cellar));
+    let parent = call(&mut rt, player, "GetParentCell", vec![]);
+    assert!(matches!(parent, Value::Object(o) if o.handle == form_handle(cellar)));
+    let bottle = Value::Object(obj(d(doors::BOTTLE_BASE)));
+    let placed = call(&mut rt, player, "PlaceAtMe", vec![bottle]);
+    let Value::Object(placed) = placed else {
+        panic!("placed nothing: {placed:?}");
+    };
+    let Target::Form(placed) = handle_target(placed.handle) else {
+        panic!("not a form");
+    };
+    assert_eq!(rt.parent_cell(placed), Some(cellar));
 }

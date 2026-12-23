@@ -1185,8 +1185,29 @@ pub fn game_scripts() -> Vec<Script> {
             .func("", "Fragment_1", event(&trace("fills entry 1"))),
         Script::new("LaterScript")
             .extends("Quest")
+            .var("::Mine_var", "Int", "0")
+            .auto_prop("Mine", "Int", "::Mine_var")
             .func("", "OnInit", event(&trace("later init")))
             .func("", "Fragment_5", event(&trace("later stage 5"))),
+        Script::new("Starter")
+            .func(
+                "",
+                "Go",
+                Func::new("None")
+                    .params(&[("q", "LaterScript")])
+                    .locals(&[("::NoneVar", "None"), ("b", "Bool")])
+                    .code("CallMethod Start q b\nPropSet Mine q 5")
+                    .global(),
+            )
+            .func(
+                "",
+                "Stage",
+                Func::new("None")
+                    .params(&[("q", "LaterScript")])
+                    .locals(&[("::NoneVar", "None"), ("b", "Bool")])
+                    .code("CallMethod SetStage q b 5\nCast ::NoneVar b\nPropSet Mine q 5")
+                    .global(),
+            ),
         Script::new("LeverScript")
             .extends("ObjectReference")
             .func("", "OnAnimationEvent", anim_trace("anim"))

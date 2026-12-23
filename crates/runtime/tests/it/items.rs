@@ -552,3 +552,14 @@ fn a_favourite_spell_is_forgotten_when_a_script_removes_it() {
     assert!(!rt.is_favorite(iid(FLAMES)));
     assert_eq!(rt.hotkey_form(0), None);
 }
+
+#[test]
+fn a_dropped_item_lies_in_the_players_cell() {
+    let (mut rt, _) = booted();
+    let player = rt.player();
+    let elsewhere = iid(0xEEE);
+    rt.pick_up(iid(ROOM_POTION), player);
+    rt.set_player_cell(Some(elsewhere));
+    let dropped = rt.drop_item(player, iid(POTION), 1).expect("dropped");
+    assert_eq!(rt.parent_cell(dropped), Some(elsewhere));
+}
