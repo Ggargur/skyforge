@@ -47,11 +47,11 @@
 //! played.
 //!
 //! TODO(unverified): the original draws the view in a scene of its own.
-//! No record, game setting, movie or model of the data found says where
-//! its camera and lights are, so the world's are used. Also unverified:
-//! that the pick turns about its node's origin with the mouse; that
-//! `PickDamage` starts again while the strain lasts; that the pick takes
-//! no input until `PickBreak` has played.
+//! Nothing found in the four models, or in `Skyrim.esm`'s records and game
+//! settings by their editor IDs, says where its camera and lights are, so
+//! the world's are used. Also unverified: that the pick turns about its
+//! node's origin with the mouse; that `PickDamage` starts again while the
+//! strain lasts; that the pick takes no input until `PickBreak` has played.
 
 use glam::{Mat4, Vec3};
 use sky_loadorder::GlobalFormId;
