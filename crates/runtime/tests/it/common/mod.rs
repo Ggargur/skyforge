@@ -821,6 +821,8 @@ pub fn library() -> Vec<Script> {
             .func("", "GetEquippedArmorInSlot", nat("Form", &[i]))
             .func("", "GetEquippedShield", nat("Form", &[]))
             .func("", "ShowBarterMenu", nat("None", &[]))
+            .func("", "OpenInventory", nat("None", &[b]))
+            .func("", "SetRelationshipRank", nat("None", &[("a", "Actor"), i]))
             .func("", "IsInDialogueWithPlayer", nat("Bool", &[]))
             .func("", "IsInFaction", nat("Bool", &[("a", "Faction")]))
             .func("", "GetFactionRank", nat("Int", &[("a", "Faction")]))

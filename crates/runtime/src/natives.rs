@@ -948,6 +948,8 @@ pub const IMPLEMENTED: &[(&str, &str)] = &[
     ("Actor", "SendAssaultAlarm"),
     ("Actor", "SendTrespassAlarm"),
     ("Actor", "SetPlayerResistingArrest"),
+    ("Actor", "OpenInventory"),
+    ("Actor", "SetRelationshipRank"),
     ("Actor", "SetPlayerTeammate"),
     ("Actor", "IsPlayerTeammate"),
     ("Actor", "IsArrested"),

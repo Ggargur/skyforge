@@ -267,7 +267,11 @@ impl State {
                 if !starts_dead && self.respawns(id) {
                     self.respawn(id);
                 }
-            } else if releveled && !self.moved_from_record(id, cell) && self.respawns(id) {
+            } else if releveled
+                && !self.is_teammate(id)
+                && !self.moved_from_record(id, cell)
+                && self.respawns(id)
+            {
                 // The rule of the dead: an actor that stays (unique,
                 // essential, one a script or the AI moved out of its
                 // cell) keeps what it carries, with what it was given.
@@ -303,6 +307,7 @@ impl State {
     /// the next time anything asks what it holds.
     pub(crate) fn forget_inventory(&mut self, holder: GlobalFormId) {
         self.forget_item_state(holder);
+        self.followers.dressed.remove(&holder);
         self.inventories.by_holder.remove(&holder);
         self.inventories.filled.remove(&holder);
         self.inventories.revision = crate::inventory::next_revision();

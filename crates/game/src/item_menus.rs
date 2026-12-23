@@ -147,6 +147,8 @@ pub struct ItemsView {
     container: Option<GlobalFormId>,
     /// The actor the container menu pickpockets.
     pocket: Option<Pocket>,
+    /// The follower the container menu trades with, and the cell it was in.
+    trade: Option<(GlobalFormId, Option<GlobalFormId>)>,
     /// The vendor the barter menu is open on, and its name.
     vendor: Option<(Vendor, String)>,
     /// The barter texts, read once.
@@ -366,12 +368,9 @@ impl ItemsView {
         if ui.open_item_menu().is_some() {
             return;
         }
-        let title = cx
-            .rt
-            .base_of(container)
-            .and_then(|b| cx.names.and_then(|n| n.full(cx.world, b)))
-            .unwrap_or_default();
+        let title = actor_name(cx, container);
         self.pocket = None;
+        self.trade = None;
         let (items, info) = self.lists(cx, Some(container));
         if let Some(m) = ui.item_menu(ItemMenuKind::Container) {
             m.set_npc_mode(false);
@@ -379,6 +378,115 @@ impl ItemsView {
             self.container = Some(container);
             self.last_open = Some(t.elapsed());
         }
+    }
+
+    /// The follower the container menu trades with.
+    pub fn trading_with(&self) -> Option<GlobalFormId> {
+        self.trade.map(|t| t.0)
+    }
+
+    /// Opens what `Actor.OpenInventory` asked for: a teammate's things to
+    /// trade ([`crate::follower_trade`]), anyone else's (forced) as a
+    /// container's. TODO(unverified): how the original shows the latter.
+    pub fn open_actor_inventory(
+        &mut self,
+        cx: &mut ItemsContext<'_>,
+        mut ui: Option<&mut UiLayer>,
+        actor: GlobalFormId,
+    ) -> bool {
+        let busy = ui.as_ref().is_some_and(|ui| ui.open_item_menu().is_some());
+        if busy || cx.rt.is_dead(actor) || cx.rt.is_disabled(actor) {
+            return false;
+        }
+        if !cx.rt.is_player_teammate(actor) {
+            self.open_container(cx, ui, actor);
+            return true;
+        }
+        cx.rt.fill_inventory(actor);
+        cx.rt.set_dressed(actor);
+        crate::follower_trade::wear(cx.world, cx.rt, actor);
+        self.pocket = None;
+        self.trade = Some((actor, cx.rt.parent_cell(actor)));
+        self.container = Some(actor);
+        let Some(ui) = ui.as_deref_mut() else {
+            return true;
+        };
+        let name = actor_name(cx, actor);
+        let (items, info) = self.lists(cx, Some(actor));
+        let Some(m) = ui.item_menu(ItemMenuKind::Container) else {
+            (self.trade, self.container) = (None, None);
+            return false;
+        };
+        m.set_npc_mode(true);
+        m.open(&name, &items, &info);
+        true
+    }
+
+    /// A follower that died, was disabled or dismissed, or left the cell
+    /// takes its menu with it.
+    fn end_lost_trade(&mut self, cx: &ItemsContext<'_>, ui: Option<&mut UiLayer>) {
+        let Some((actor, cell)) = self.trade else {
+            return;
+        };
+        let lost = cx.rt.is_dead(actor)
+            || cx.rt.is_disabled(actor)
+            || !cx.rt.is_player_teammate(actor)
+            || cx.rt.parent_cell(actor) != cell;
+        if lost {
+            if let Some(m) = ui.and_then(|ui| ui.item_menu(ItemMenuKind::Container)) {
+                m.close();
+            }
+            (self.trade, self.container) = (None, None);
+        }
+    }
+
+    /// Takes from or gives to the follower: what it refuses is said.
+    fn trade(
+        &mut self,
+        cx: &mut ItemsContext<'_>,
+        ui: Option<&mut UiLayer>,
+        (form, count): (GlobalFormId, u32),
+        giving: bool,
+    ) {
+        use crate::follower_trade::{Refusal, refuses_give, refuses_take, wear};
+        let Some((actor, _)) = self.trade else {
+            return;
+        };
+        let me = cx.rt.player();
+        let refusal = if giving {
+            let it = (form, count);
+            refuses_give(cx.world, cx.names, &mut self.catalog, cx.rt, actor, it)
+        } else {
+            refuses_take(cx.world, cx.rt, actor, form)
+        };
+        if let Some(refusal) = refusal {
+            let setting = match refusal {
+                Refusal::TakeOutfit => "sTeammateCantTakeOutfit",
+                Refusal::GiveOutfit => "sTeammateCantGiveOutfit",
+                Refusal::Overencumbered => "sTeammateOverencumbered",
+            };
+            let mut text = cx
+                .names
+                .and_then(|n| n.setting_texts(cx.world, &[setting]).pop().flatten())
+                .unwrap_or_default();
+            if refusal == Refusal::Overencumbered {
+                text = format!("{} {text}", actor_name(cx, actor));
+            }
+            match ui {
+                Some(ui) => ui.notify(&text),
+                None => eprintln!("notification: {text}"),
+            }
+            return;
+        }
+        if giving {
+            if cx.rt.inventory(me).equipped.contains(&form) && cx.rt.item_count(me, form) <= count {
+                crate::inventory::unequip(cx.rt, me, form);
+            }
+            cx.rt.transfer(me, actor, form, count);
+        } else if cx.rt.transfer(actor, me, form, count) > 0 {
+            read_skill_book(cx, form, ReadFrom::Container(actor));
+        }
+        wear(cx.world, cx.rt, actor);
     }
 
     /// The actor the container menu pickpockets.
@@ -425,6 +533,7 @@ impl ItemsView {
             return false;
         }
         self.pocket = Some(pocket);
+        self.trade = None;
         let (items, info) = self.lists(cx, Some(victim));
         let Some(m) = ui.item_menu(ItemMenuKind::Container) else {
             self.pocket = None;
@@ -644,7 +753,9 @@ impl ItemsView {
             return self.pocket_lists(cx, &p);
         }
         if let Some(c) = container {
-            let stealing = !cx.rt.is_dead(c) && cx.rt.stolen_from(c, me).is_some();
+            let stealing = self.trading_with() != Some(c)
+                && !cx.rt.is_dead(c)
+                && cx.rt.stolen_from(c, me).is_some();
             let theirs = cx.rt.inventory(c);
             items = menu_items(
                 &mut self.catalog,
@@ -736,6 +847,7 @@ impl ItemsView {
     /// player's carry weight.
     pub fn update(&mut self, cx: &mut ItemsContext<'_>, mut ui: Option<&mut UiLayer>) -> ItemsStep {
         let mut step = ItemsStep::default();
+        self.end_lost_trade(cx, ui.as_deref_mut());
         self.catalog.sync_made(cx.world, cx.names, cx.rt);
         let events = ui.as_deref_mut().map(UiLayer::take_item_events);
         for (kind, e) in events.into_iter().flatten() {
@@ -894,6 +1006,14 @@ impl ItemsView {
             }
             // Not from a person's pockets (the movie sends none either).
             ItemMenuEvent::TakeAll if self.pocket.is_some() => {}
+            ItemMenuEvent::Take { id, count } if self.trade.is_some() => {
+                self.trade(cx, ui, (GlobalFormId(id), count), false);
+            }
+            ItemMenuEvent::Store { id, count } if self.trade.is_some() => {
+                self.trade(cx, ui, (GlobalFormId(id), count), true);
+            }
+            // The movie's NPC mode has no "Take All".
+            ItemMenuEvent::TakeAll if self.trade.is_some() => {}
             ItemMenuEvent::Take { id, count } => {
                 if let Some(c) = self.container {
                     self.take(cx, c, GlobalFormId(id), count);
@@ -1000,6 +1120,7 @@ impl ItemsView {
                 ItemMenuKind::Container => {
                     self.container = None;
                     self.pocket = None;
+                    self.trade = None;
                 }
                 ItemMenuKind::Barter => self.vendor = None,
                 ItemMenuKind::Inventory | ItemMenuKind::Magic | ItemMenuKind::Favorites => {}
@@ -1085,6 +1206,14 @@ impl ItemsView {
             _ => eprintln!("use {:08x}: not yet", form.0),
         }
     }
+}
+
+/// The name of `r`'s base.
+fn actor_name(cx: &ItemsContext<'_>, r: GlobalFormId) -> String {
+    cx.rt
+        .base_of(r)
+        .and_then(|b| cx.names.and_then(|n| n.full(cx.world, b)))
+        .unwrap_or_default()
 }
 
 /// The forms the player marked, for the item lists.
@@ -1177,6 +1306,65 @@ mod tests {
         let inv = cx.rt.inventory(me);
         assert_eq!(inv.items.get(&iid(SWORD)), Some(&1));
         assert_eq!(inv.stolen_count(iid(SWORD)), 1);
+    }
+
+    /// A teammate's things change hands with no theft, it wears what it
+    /// is given, and keeps its outfit and what it cannot carry is not
+    /// taken.
+    #[test]
+    fn a_follower_trades_keeps_its_outfit_and_wears_what_it_is_given() {
+        let world: Arc<World<'static>> = items_world().expect("world");
+        let mut rt = Runtime::new(world.clone(), MemorySource::default(), MemoryLog::default());
+        let me = rt.player();
+        let her = iid(ROOM_NPC);
+        rt.set_player_teammate(her, true);
+        rt.set_actor_value(her, "CarryWeight", 300.0);
+        rt.add_item(me, iid(SWORD), 2);
+        rt.add_item(me, iid(CUIRASS), 1);
+        let nobody = |_: &Runtime| Vec::new();
+        let mut cx = ItemsContext {
+            rt: &mut rt,
+            world: &world,
+            names: None,
+            witnesses: &nobody,
+        };
+        let mut view = ItemsView::default();
+        assert!(view.open_actor_inventory(&mut cx, None, her));
+        assert_eq!(view.trading_with(), Some(her));
+        assert_eq!(cx.rt.dressed_actors(), [her]);
+        assert!(cx.rt.inventory(her).equipped.contains(&iid(CUIRASS)));
+        let (items, _) = view.lists(&mut cx, Some(her));
+        assert!(items.iter().all(|i| !i.stealing));
+        let mut send = |view: &mut ItemsView, cx: &mut ItemsContext<'_>, e| {
+            let mut step = ItemsStep::default();
+            view.menu_event(cx, None, ItemMenuKind::Container, e, &mut step);
+        };
+        let (id, count) = (u64::from(iid(SWORD).0), 1);
+        send(&mut view, &mut cx, ItemMenuEvent::Store { id, count });
+        assert_eq!(cx.rt.item_count(her, iid(SWORD)), 2);
+        assert!(cx.rt.inventory(her).equipped.contains(&iid(SWORD)), "in hand");
+        send(&mut view, &mut cx, ItemMenuEvent::Take { id, count });
+        assert_eq!(cx.rt.item_count(me, iid(SWORD)), 2);
+        assert_eq!(cx.rt.inventory(me).stolen_count(iid(SWORD)), 0);
+        assert_eq!(cx.rt.item_count(her, iid(SWORD)), 1);
+        // The outfit's cuirass stays, and she takes no second one.
+        let armor = u64::from(iid(CUIRASS).0);
+        let had = cx.rt.item_count(her, iid(CUIRASS));
+        send(&mut view, &mut cx, ItemMenuEvent::Take { id: armor, count });
+        send(&mut view, &mut cx, ItemMenuEvent::Store { id: armor, count });
+        assert_eq!(cx.rt.item_count(her, iid(CUIRASS)), had);
+        assert_eq!(cx.rt.item_count(me, iid(CUIRASS)), 1);
+        // No room for a sword of weight 9.
+        cx.rt.set_actor_value(her, "CarryWeight", 1.0);
+        send(&mut view, &mut cx, ItemMenuEvent::Store { id, count });
+        assert_eq!(cx.rt.item_count(her, iid(SWORD)), 1);
+        // Dismissed, the menu is no longer a trade.
+        cx.rt.set_player_teammate(her, false);
+        view.update(&mut cx, None);
+        assert_eq!((view.trading_with(), view.container()), (None, None));
+        // Not a teammate: only a forced one asks, as for a container.
+        assert!(view.open_actor_inventory(&mut cx, None, her));
+        assert_eq!(view.trading_with(), None);
     }
 
     /// A script's `EquipItem` of a weapon (the runtime marks it equipped

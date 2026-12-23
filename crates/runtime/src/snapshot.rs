@@ -272,6 +272,8 @@ pub struct RuntimeSnapshot {
     pub stats: Vec<(String, i32)>,
     /// What the story manager remembers.
     pub story: crate::story::StorySnapshot,
+    /// Ranks and dressing ([`crate::followers`]).
+    pub followers: crate::followers::FollowersSnapshot,
     /// The player's teammates, sorted.
     pub teammates: Vec<GlobalFormId>,
     pub teleports: Vec<Teleport>,
@@ -517,6 +519,7 @@ impl Runtime {
             rng,
             save_requests: _,
             scenes,
+            followers,
             shouts,
             shown_cells: _,
             sounds,
@@ -559,6 +562,7 @@ impl Runtime {
         let crafting = crafting.snapshot();
         let crime = crime.snapshot();
         let favorites = favorites.snapshot();
+        let followers = followers.snapshot();
         let (inventories, items) = inventories.snapshot();
         let lockpicking = lockpicking.snapshot();
         let magic = magic.snapshot();
@@ -864,6 +868,7 @@ impl Runtime {
             started_once,
             stats,
             story,
+            followers,
             teammates,
             teleports,
             tethers,
@@ -1168,6 +1173,7 @@ impl Runtime {
         st.riders = snap.riders.iter().copied().collect();
         st.markers.restore(&snap.markers);
         st.player_marker = snap.player_marker;
+        st.followers.restore(&snap.followers);
         st.restore_teammates(&snap.teammates);
         st.character = snap.character.clone();
         // A save naming something else than a race has the record's.

@@ -52,6 +52,7 @@ mod crime;
 mod dialogue;
 mod favorites;
 mod flights;
+mod followers;
 mod inventories;
 mod magic;
 mod markers;
@@ -125,6 +126,8 @@ pub(crate) const OPTIONAL: &[SavedSection] = &[
     section!(b"CTRL", 1, controls),
     section!(b"DLOG", 1, dialogue),
     section!(b"FAVS", 1, favorites),
+    // Ranks scripts set and the actors trades dressed.
+    section!(b"FLWR", 1, followers),
     section!(b"FLYR", 1, flights),
     // Version 2 added the stolen counts and the item state, 3 the hands.
     section!(b"INVT", 3, inventories),

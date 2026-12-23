@@ -425,6 +425,7 @@ mod state;
 pub mod stats;
 pub mod story;
 mod summary;
+pub mod followers;
 pub mod teammates;
 pub mod tether;
 pub mod text_tags;

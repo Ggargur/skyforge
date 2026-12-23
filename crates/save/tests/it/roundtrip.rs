@@ -2117,3 +2117,68 @@ fn the_body_and_head_chosen_round_trip_and_hostile_ones_are_refused() {
     heavy.runtime.character.features.weight = Some(101);
     assert!(read(&heavy).is_err());
 }
+
+#[test]
+fn ranks_and_dressing_round_trip_and_an_older_save_has_the_records_ranks() {
+    let mut rt = social_game();
+    let world = common::social::world();
+    let guard = gid(common::social::GUARD);
+    let me = rt.player();
+    let rank = |rt: &mut Runtime| {
+        let other = Value::Object(ObjRef::new(form_handle(me), "Actor"));
+        call(rt, obj(common::social::GUARD, "Actor"), "GetRelationshipRank", vec![other]).to_int()
+    };
+    let set = |rt: &mut Runtime, n: i32| {
+        let other = Value::Object(ObjRef::new(form_handle(me), "Actor"));
+        let args = vec![other, Value::Int(n)];
+        call(rt, obj(common::social::GUARD, "Actor"), "SetRelationshipRank", args);
+    };
+    let before = rank(&mut rt);
+    set(&mut rt, 99);
+    assert_eq!(rank(&mut rt), 4, "clamped");
+    set(&mut rt, 3);
+    // Only a teammate's inventory opens unless forced.
+    let open = |rt: &mut Runtime, force: bool| {
+        let args = vec![Value::Bool(force)];
+        call(rt, obj(common::social::GUARD, "Actor"), "OpenInventory", args);
+        rt.take_inventory_requests()
+    };
+    assert!(open(&mut rt, false).is_empty());
+    assert_eq!(open(&mut rt, true), [guard]);
+    rt.set_player_teammate(guard, true);
+    assert_eq!(open(&mut rt, false), [guard]);
+    rt.set_dressed(guard);
+
+    let mut save = save_of(&mut rt);
+    let names: Vec<&str> = world
+        .load_order()
+        .plugins()
+        .iter()
+        .map(|p| p.name.as_str())
+        .collect();
+    let bytes = sky_save::write(&save, world.load_order());
+    let (back, _) = sky_save::read(&bytes, world.load_order()).expect("read");
+    let (mut copy, _) = runtime_over(world.clone());
+    copy.restore(&back.runtime);
+    assert_eq!(rank(&mut copy), 3);
+    assert_eq!(copy.dressed_actors(), [guard]);
+    // A save without the section, loaded over that game.
+    let without = sky_save::write_without(&save, &names, &[*b"FLWR"]);
+    let (older, _) = sky_save::read(&without, world.load_order()).expect("read");
+    copy.restore(&older.runtime);
+    assert_eq!(rank(&mut copy), before);
+    assert!(copy.dressed_actors().is_empty());
+
+    let ranks = save.runtime.followers.ranks.clone();
+    for hostile in [
+        [ranks.clone(), ranks.clone()].concat(),
+        ranks.iter().map(|r| (r.0, r.1, 5)).collect(),
+    ] {
+        save.runtime.followers.ranks = hostile;
+        let bytes = sky_save::write(&save, world.load_order());
+        assert!(matches!(
+            sky_save::read(&bytes, world.load_order()),
+            Err(sky_save::Error::Corrupt(_))
+        ));
+    }
+}

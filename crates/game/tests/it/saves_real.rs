@@ -409,6 +409,7 @@ fn runtime_diff(a: &RuntimeSnapshot, b: &RuntimeSnapshot) -> Vec<String> {
         started_once,
         stats,
         story,
+        followers,
         teammates,
         teleports,
         tethers,
@@ -517,6 +518,9 @@ fn runtime_diff(a: &RuntimeSnapshot, b: &RuntimeSnapshot) -> Vec<String> {
     list("started_once", started_once, &b.started_once, &mut o);
     list("stats", stats, &b.stats, &mut o);
     one("story", story, &b.story, &mut o);
+    if followers != &b.followers {
+        o.push("followers".into());
+    }
     list("teammates", teammates, &b.teammates, &mut o);
     list("teleports", teleports, &b.teleports, &mut o);
     one("tethers", tethers, &b.tethers, &mut o);

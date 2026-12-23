@@ -24,6 +24,7 @@ pub mod exterior;
 pub mod fast_travel;
 pub mod favorites;
 pub mod flight;
+pub mod follower_trade;
 pub mod furniture;
 pub mod help;
 pub mod hit_effects;
