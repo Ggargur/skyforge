@@ -452,6 +452,8 @@ pub struct Session<A: AudioOut> {
     carts: carts::CartPoses,
     /// The way the seat the player rides faces (`rides.rs`).
     ride_heading: Option<f32>,
+    /// Where the view is from while the player rides.
+    ride_eye: Option<Vec3>,
     /// Walking instead of running (Caps Lock).
     walk_toggle: bool,
     /// The collision world and the walking player.
@@ -881,6 +883,7 @@ impl<A: AudioOut> Session<A> {
             furniture: Default::default(),
             carts: Default::default(),
             ride_heading: None,
+            ride_eye: None,
             walk_toggle: !config.controls.always_run,
             rig,
             travel,

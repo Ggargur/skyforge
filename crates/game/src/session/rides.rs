@@ -15,6 +15,7 @@ use glam::{Mat4, Vec3};
 use sky_loadorder::GlobalFormId;
 
 use super::Session;
+use crate::adapt::EYE_HEIGHT;
 use crate::ai::Ride;
 use crate::audio::AudioOut;
 use crate::root_motion;
@@ -32,8 +33,29 @@ impl<A: AudioOut> Session<A> {
         self.ai.as_ref().and_then(|a| a.driver.ride_pose(actor))
     }
 
+    /// The animation files the graph of `actor` plays (tests and
+    /// diagnostics).
+    pub fn playing(&self, actor: GlobalFormId) -> Vec<String> {
+        let Some(ai) = self.ai.as_ref() else {
+            return Vec::new();
+        };
+        let me = self.runtime().is_some_and(|rt| rt.player() == actor);
+        let graph = if me {
+            ai.driver.player_graph().map(|g| g.animator())
+        } else {
+            ai.driver.animator(actor)
+        };
+        graph.map_or_else(Vec::new, |g| {
+            let clips = g.clips().iter();
+            clips
+                .filter_map(|c| g.project().animation_path(c.animation))
+                .collect()
+        })
+    }
+
     pub(super) fn update_rides(&mut self) {
         let turned_to = self.ride_heading.take();
+        self.ride_eye = None;
         let (Some(ai), Some(sc)) = (self.ai.as_mut(), self.scripts.as_mut()) else {
             return;
         };
@@ -43,8 +65,12 @@ impl<A: AudioOut> Session<A> {
         let me = rt.player();
         let mut riding = Vec::new();
         for (rider, vehicle) in rt.riders() {
-            if rt.is_dead(rider) || rt.is_disabled(rider) || rt.is_disabled(vehicle) {
+            if rt.is_dead(rider) || rt.is_disabled(rider) {
                 rt.leave_vehicle(rider);
+                continue;
+            }
+            // A vehicle that is gone carries no one until it is back.
+            if rt.is_disabled(vehicle) {
                 continue;
             }
             let Some(cart) = self.carts.get(&vehicle).copied().or_else(|| {
@@ -110,10 +136,12 @@ impl<A: AudioOut> Session<A> {
                     let way = pose.transform_vector3(body.transform_vector3(Vec3::Y));
                     way.y.atan2(way.x)
                 });
+                // The player stands (for the scripts, the streaming and
+                // the saves) at the root; only the view is from the seat.
                 if self.rig.mode() == crate::physics::Mode::Walk {
                     self.rig.hold_at(feet);
-                    self.camera.position =
-                        eye.unwrap_or(feet + Vec3::Z * crate::adapt::EYE_HEIGHT);
+                    self.camera.position = feet + Vec3::Z * EYE_HEIGHT;
+                    self.ride_eye = eye;
                 }
                 self.ride_heading = Some(face.unwrap_or(yaw));
                 // The view turns with the seat.

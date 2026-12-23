@@ -80,7 +80,7 @@
 //! ragdoll and the Bethesda generators' own behaviour beyond handing on
 //! their generator (bone switches play their default generator).
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
 use crate::animdata::Motion;
@@ -1350,18 +1350,18 @@ fn global_path(
     id: NodeId,
     event: u16,
     depth: usize,
-    budget: &mut usize,
+    seen: &mut HashSet<u64>,
     path: &mut Vec<(u64, i32)>,
 ) -> bool {
-    if depth > MAX_DEPTH || *budget == 0 {
+    // Each node once: shared subtrees and cycles cost nothing more.
+    if depth > MAX_DEPTH || !seen.insert(key(graph, id)) {
         return false;
     }
-    *budget -= 1;
     let Some(node) = p.node(graph, id) else {
         return false;
     };
     let mut under = |g: u16, child: Option<NodeId>, path: &mut Vec<(u64, i32)>| {
-        child.is_some_and(|c| global_path(p, g, c, event, depth + 1, budget, path))
+        child.is_some_and(|c| global_path(p, g, c, event, depth + 1, seen, path))
     };
     match &node.kind {
         NodeKind::StateMachine(sm) => {
@@ -1531,8 +1531,8 @@ impl Instance {
             return false;
         };
         let mut path = Vec::new();
-        let mut budget = MAX_VISITS;
-        if !global_path(p, 0, root, event, 0, &mut budget, &mut path) {
+        let mut seen = HashSet::new();
+        if !global_path(p, 0, root, event, 0, &mut seen, &mut path) {
             return false;
         }
         self.forced = path.into_iter().collect();
