@@ -7,6 +7,7 @@
 //!     --test it race_menu_real:: -- --ignored --nocapture
 //! ```
 
+use std::collections::BTreeSet;
 use std::path::PathBuf;
 
 use crate::common::Headless;
@@ -17,6 +18,12 @@ use sky_game::keys::KeyAction;
 use sky_game::player_body::PLAYER_KEY;
 use sky_game::session::{Input, Key, Pointer, PointerButton, Session, SessionConfig};
 use sky_game::sink::{RecordingScene, UiTarget};
+use sky_papyrus::{MemoryLog, MemorySource};
+use sky_records::actors::HeadPartType;
+use sky_render::Model;
+use sky_runtime::Runtime;
+use sky_runtime::character::{Feature, Look};
+use sky_world::actors::AppearanceOptions;
 use winit::keyboard::KeyCode;
 
 /// A key that types `c`, pressed (`repeat` for the system's) or let go.
@@ -48,6 +55,11 @@ fn press(r: &mut Headless, code: KeyCode) {
 fn race(r: &mut Headless) -> Option<sky_loadorder::GlobalFormId> {
     let rt = r.session.runtime_mut().expect("runtime");
     rt.player_look().map(|l| l.race)
+}
+
+fn body_of(scene: &RecordingScene) -> String {
+    let player = scene.instances.iter().find(|i| i.model == PLAYER_KEY);
+    format!("{:?}", player.and_then(|i| i.actor.as_ref()))
 }
 
 fn target(gpu: &sky_render::Gpu) -> UiTarget {
@@ -118,14 +130,34 @@ fn the_scripts_call_makes_a_character_and_a_load_takes_the_menu_down() {
     run(&mut r, 60);
 
     // Another race: the script hears of it and the body is made again.
-    let body = |r: &Headless| {
-        let player = r.scene.instances.iter().find(|i| i.model == PLAYER_KEY);
-        format!("{:?}", player.and_then(|i| i.actor.as_ref()))
-    };
+    let body = |r: &Headless| body_of(&r.scene);
     let shown = body(&r);
     press(&mut r, KeyCode::ArrowUp);
     assert_ne!(race(&mut r), was);
     assert_ne!(body(&r), shown, "the body was not made again");
+
+    // The weight on the body tab and the hair on the head tab, by the
+    // arrow beside the tabs: the body is made again for each.
+    let tab = |r: &mut Headless| {
+        let ui = r.session.ui_mut().expect("ui");
+        let menu = ui.race_sex().expect("menu").menu_mut();
+        assert!(menu.click("_root.RaceSexMenuBaseInstance.RightClickInstance"));
+        run(r, 60);
+    };
+    let features = |r: &mut Headless| r.session.runtime_mut().expect("runtime").player_features();
+    tab(&mut r);
+    let shown = body(&r);
+    press(&mut r, KeyCode::ArrowDown);
+    press(&mut r, KeyCode::ArrowLeft);
+    assert_eq!(features(&mut r).weight, Some(95));
+    r.until("the lighter body", 600, |_, scene| body_of(scene) != shown);
+    tab(&mut r);
+    let shown = body(&r);
+    // Either way: the worn hair may be at an end of the list.
+    press(&mut r, KeyCode::ArrowRight);
+    press(&mut r, KeyCode::ArrowLeft);
+    assert_eq!(features(&mut r).head_parts.len(), 1);
+    r.until("the other hair", 600, |_, scene| body_of(scene) != shown);
 
     // Dragging with the right button turns the figure, not the camera.
     let button = |pressed| Input {
@@ -178,4 +210,70 @@ fn the_scripts_call_makes_a_character_and_a_load_takes_the_menu_down() {
                 .is_some_and(|rt| rt.character() == Default::default())
     });
     assert_eq!(race(&mut r), was);
+}
+
+/// Every part, colour and complexion character creation offers to every
+/// race and sex: the body wears it, its models parse and its textures are
+/// there.
+#[test]
+#[ignore = "needs SKYRIM_DATA"]
+fn everything_offered_to_every_race_and_sex_loads() {
+    let Some(data) = std::env::var_os("SKYRIM_DATA").map(PathBuf::from) else {
+        eprintln!("SKYRIM_DATA not set; skipping");
+        return;
+    };
+    let cell =
+        sky_game::setup::load_cell(&data, None, None, "WhiterunBanneredMare").expect("the Mare");
+    let (world, vfs) = (cell.world.clone(), cell.vfs.clone());
+    let mut rt = Runtime::new(world.clone(), MemorySource::default(), MemoryLog::default());
+    let player = sky_loadorder::GlobalFormId::new(0, 0x7);
+    let mut models = BTreeSet::new();
+    let mut textures = BTreeSet::new();
+    let mut tried = 0;
+    let races = rt.playable_races();
+    assert_eq!(races.len(), 10);
+    for (race, female) in races.iter().flat_map(|&r| [(r, false), (r, true)]) {
+        rt.set_player_look(Look { race, female });
+        let choices = rt.character_choices();
+        for wanted in [Feature::Part(HeadPartType::Hair), Feature::HairColor] {
+            let listed = choices.iter().any(|c| c.feature == wanted);
+            assert!(listed, "{race:?} {female}: {wanted:?}");
+        }
+        for list in &choices {
+            for &form in &list.forms {
+                rt.choose_feature(list.feature, form);
+                let opts = AppearanceOptions {
+                    look: Some((race, female)),
+                    features: rt.player_features(),
+                    ..Default::default()
+                };
+                let a = world
+                    .actor_appearance_with(player, player, &opts)
+                    .expect("appearance");
+                if list.feature == Feature::HairColor {
+                    assert!(a.hair_color.is_some(), "{form:?}");
+                }
+                for part in &a.parts {
+                    models.insert(part.model.clone());
+                    textures.extend(part.textures.iter().map(|t| t.1.clone()));
+                }
+                tried += 1;
+            }
+        }
+    }
+    let bad: Vec<&String> = models
+        .iter()
+        .filter(|m| {
+            let model = vfs.read(m).ok().map(|b| Model::from_nif_bytes(&b));
+            !matches!(model, Some(Ok(_)))
+        })
+        .collect();
+    let gone: Vec<&String> = textures.iter().filter(|t| !vfs.exists(t)).collect();
+    eprintln!(
+        "{tried} choices, {} models, {} textures; missing textures: {gone:?}",
+        models.len(),
+        textures.len()
+    );
+    assert!(bad.is_empty(), "{bad:?}");
+    assert!(gone.is_empty(), "{gone:?}");
 }

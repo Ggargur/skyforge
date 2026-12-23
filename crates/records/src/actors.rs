@@ -550,6 +550,12 @@ pub struct RaceHeadData {
     pub parts: Vec<FormRef>,
     /// `DFTM` / `DFTF`: default face texture set (`TXST`).
     pub default_face_texture: Option<FormRef>,
+    /// `AHCM` / `AHCF`: the hair colours (`CLFM`) offered in character
+    /// creation.
+    pub hair_colors: Vec<FormRef>,
+    /// `FTSM` / `FTSF`: the face texture sets (`TXST`) offered as the
+    /// complexion.
+    pub face_textures: Vec<FormRef>,
 }
 
 impl Race<'_> {
@@ -664,6 +670,18 @@ impl<'a> RecordView<'a> for Race<'a> {
                         Some(h) => h.parts.push(part),
                         None => return Ok(false),
                     }
+                }
+                b"AHCM" | b"AHCF" => {
+                    let color = parse(d, |c| c.form())?;
+                    v.head_data[usize::from(sig == b"AHCF")]
+                        .hair_colors
+                        .push(color);
+                }
+                b"FTSM" | b"FTSF" => {
+                    let set = parse(d, |c| c.form())?;
+                    v.head_data[usize::from(sig == b"FTSF")]
+                        .face_textures
+                        .push(set);
                 }
                 b"DFTM" => v.head_data[0].default_face_texture = Some(parse(d, |c| c.form())?),
                 b"DFTF" => v.head_data[1].default_face_texture = Some(parse(d, |c| c.form())?),

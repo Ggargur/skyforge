@@ -3,6 +3,7 @@
 //! acts, blows, death and the law ([`crate::combat::player_turn`]); the
 //! player's own body and graph.
 
+use sky_world::actors::Features;
 use std::sync::Arc;
 use std::sync::mpsc::Receiver;
 use std::time::{Duration, Instant};
@@ -92,6 +93,10 @@ pub(super) struct PlayerBodyView {
     pub(super) tried: bool,
     /// Its body weight, 0..=1, as its record says (for its graph).
     pub(super) weight: Option<f32>,
+    /// What character creation chose, and whether the body in the scene
+    /// was made before it.
+    pub(super) features: Features,
+    pub(super) stale: bool,
     pub(super) shown: Option<Option<crate::combat::Gear>>,
     pub(super) scale: f32,
     pub(super) last_feet: Option<Vec3>,
@@ -243,6 +248,9 @@ impl<A: AudioOut> Session<A> {
         let chosen = (self.scripts.as_mut())
             .and_then(|s| s.host.runtime_mut())
             .and_then(|rt| rt.chosen_look());
+        let features = (self.scripts.as_mut())
+            .and_then(|s| s.host.runtime_mut())
+            .map_or_else(Features::default, |rt| rt.player_features());
         let Some(ai) = self.ai.as_mut() else {
             return;
         };
@@ -255,6 +263,19 @@ impl<A: AudioOut> Session<A> {
                 look: chosen,
                 ..Default::default()
             };
+        }
+        // Another weight or head: the body is made again, the graph stays.
+        if features != self.player_body.features {
+            self.player_body.features = features.clone();
+            self.player_body.stale = true;
+            self.player_body.view_shown = None;
+            scene.retain_instances(&mut |k, _| k != VIEW_MODEL_KEY);
+            // The graph is told the new build whatever the view.
+            if let Some(graph) = ai.driver.player_graph_mut()
+                && let Some(a) = player_appearance(&self.world, None, chosen, &features)
+            {
+                graph.set_body_weight(a.weight);
+            }
         }
         let (world, vfs, rig) = (&self.world, &self.vfs, &mut self.rig);
         let me = GlobalFormId::new(0, PLAYER_REF);
@@ -286,7 +307,7 @@ impl<A: AudioOut> Session<A> {
                 Some(Err(std::sync::mpsc::TryRecvError::Empty)) => {}
                 None if !body.tried => {
                     body.tried = true;
-                    let appearance = player_appearance(world, gear.as_ref(), chosen);
+                    let appearance = player_appearance(world, gear.as_ref(), chosen, &features);
                     body.weight = appearance.as_ref().map(|a| a.weight);
                     match appearance.and_then(|a| a.behavior) {
                         Some(path) => {
@@ -368,20 +389,31 @@ impl<A: AudioOut> Session<A> {
         let show = third && walking && ai.driver.player_graph().is_some();
         if show {
             let place = |scale: f32| crate::ai::actor_matrix(feet, yaw, scale);
-            if self.player_body.shown.as_ref() != Some(&gear) || !scene.has_actor(PLAYER_KEY) {
-                scene.retain_instances(&mut |k, _| k != PLAYER_KEY);
-                if let Some(a) = player_appearance(world, gear.as_ref(), chosen) {
-                    self.player_body.scale = a.height;
-                    scene.add_instances(vec![Instance {
-                        model: PLAYER_KEY.to_owned(),
-                        transform: place(a.height),
-                        actor: Some(Arc::new(crate::adapt::actor_recipe(&a))),
-                        emittance: None,
-                        alternate: None,
-                        water: None,
-                    }]);
+            let present = scene.has_actor(PLAYER_KEY);
+            if self.player_body.shown.as_ref() != Some(&gear) || !present || self.player_body.stale
+            {
+                let a = player_appearance(world, gear.as_ref(), chosen, &features);
+                let recipe = a.as_ref().map(crate::adapt::actor_recipe);
+                // The old body stays until the new one's models are in.
+                let wait = self.player_body.stale
+                    && present
+                    && recipe.as_ref().is_some_and(|r| !scene.actor_ready(r));
+                if !wait {
+                    scene.retain_instances(&mut |k, _| k != PLAYER_KEY);
+                    if let (Some(a), Some(recipe)) = (a, recipe) {
+                        self.player_body.scale = a.height;
+                        scene.add_instances(vec![Instance {
+                            model: PLAYER_KEY.to_owned(),
+                            transform: place(a.height),
+                            actor: Some(Arc::new(recipe)),
+                            emittance: None,
+                            alternate: None,
+                            water: None,
+                        }]);
+                    }
+                    self.player_body.shown = Some(gear.clone());
+                    self.player_body.stale = false;
                 }
-                self.player_body.shown = Some(gear.clone());
             }
             let mix = ai.driver.player_graph().map(PlayerGraph::mix);
             scene.set_actor_motion(PLAYER_KEY, place(self.player_body.scale), mix);
@@ -408,7 +440,7 @@ impl<A: AudioOut> Session<A> {
                 || !scene.has_actor(VIEW_MODEL_KEY)
             {
                 scene.retain_instances(&mut |k, _| k != VIEW_MODEL_KEY);
-                if let Some(a) = first_person_appearance(world, gear.as_ref(), chosen) {
+                if let Some(a) = first_person_appearance(world, gear.as_ref(), chosen, &features) {
                     eprintln!(
                         "player: first person view model: {}",
                         a.parts

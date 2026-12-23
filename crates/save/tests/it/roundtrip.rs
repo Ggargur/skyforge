@@ -2080,3 +2080,28 @@ fn a_teammate_listed_twice_is_refused_and_a_save_without_them_loads() {
         Err(sky_save::Error::Corrupt(_))
     ));
 }
+
+#[test]
+fn the_body_and_head_chosen_round_trip_and_hostile_ones_are_refused() {
+    let mut game = quest_game();
+    game.set_player_weight(30);
+    let part = sky_records::actors::HeadPartType::Hair;
+    let hair = sky_runtime::character::Feature::Part(part);
+    game.choose_feature(hair, gid(0x900));
+    game.choose_feature(sky_runtime::character::Feature::HairColor, gid(0x901));
+    let save = save_of(&mut game);
+    let w = world();
+    let read = |save: &SaveGame| {
+        let bytes = sky_save::write(save, w.load_order());
+        sky_save::read(&bytes, w.load_order()).map(|(back, _)| back.runtime.character)
+    };
+    assert_eq!(read(&save).expect("reads"), save.runtime.character);
+    assert_eq!(save.runtime.character.features.weight, Some(30));
+    // A head part saved twice, or a weight above 100.
+    let mut twice = save.clone();
+    twice.runtime.character.features.head_parts = vec![gid(0x900); 2];
+    assert!(read(&twice).is_err());
+    let mut heavy = save.clone();
+    heavy.runtime.character.features.weight = Some(101);
+    assert!(read(&heavy).is_err());
+}

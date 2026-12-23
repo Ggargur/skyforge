@@ -1504,6 +1504,30 @@ impl Runtime {
         lock(&self.shared).character.look
     }
 
+    /// What character creation chose of the body and head.
+    pub fn player_features(&self) -> sky_world::actors::Features {
+        lock(&self.shared).character.features.clone()
+    }
+
+    /// The body's weight, 0..=100.
+    pub fn player_weight(&mut self) -> u8 {
+        lock(&self.shared).player_weight()
+    }
+
+    pub fn set_player_weight(&mut self, weight: u8) {
+        lock(&self.shared).character.features.weight = Some(weight.min(100));
+    }
+
+    /// What character creation offers the player's race and sex.
+    pub fn character_choices(&mut self) -> Vec<crate::character::Choices> {
+        lock(&self.shared).character_choices()
+    }
+
+    /// Takes one of [`Runtime::character_choices`].
+    pub fn choose_feature(&mut self, feature: crate::character::Feature, form: GlobalFormId) {
+        lock(&self.shared).choose_feature(feature, form)
+    }
+
     /// Character creation's race and sex ([`crate::character`]); true when
     /// either changed, after `OnRaceSwitchComplete` for a new race.
     pub fn set_player_look(&mut self, look: crate::character::Look) -> bool {

@@ -6,7 +6,8 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use sky_ui::{
-    HudState, RaceEntry, RaceSexEvent, RaceSexInfo, UiAssets, UiKey, UiLayer, UiOptions, Value,
+    Choice, Control, HudState, RaceEntry, RaceSexEvent, RaceSexInfo, UiAssets, UiKey, UiLayer,
+    UiOptions, Value,
 };
 use sky_vfs::Vfs;
 
@@ -52,6 +53,12 @@ fn info() -> RaceSexInfo {
         description: format!("About the {n}."),
     };
     RaceSexInfo {
+        choices: vec![Choice {
+            control: Control::Hair,
+            at: 0,
+            count: 3,
+        }],
+        weight: 50,
         races: vec![race("Argonian"), race("Breton"), race("Nord")],
         race: 2,
         female: false,
@@ -154,4 +161,63 @@ fn a_race_chosen_just_before_done_is_not_lost() {
         events,
         [RaceSexEvent::Race(1), RaceSexEvent::Done("Ashe".into())]
     );
+}
+
+fn right_tab(ui: &mut UiLayer) {
+    let m = ui.race_sex().expect("menu").menu_mut();
+    assert!(m.click("_root.RaceSexMenuBaseInstance.RightClickInstance"));
+    settle(ui);
+    ui.take_race_sex_events();
+}
+
+/// The weight on the body tab, the list sliders on the head tab, and new
+/// lists for another race.
+#[test]
+#[ignore = "needs SKYRIM_DATA"]
+fn the_weight_and_the_head_sliders_report() {
+    let mut ui = layer();
+    ui.race_sex().expect("the movie").open(info());
+    settle(&mut ui);
+    right_tab(&mut ui);
+    assert_eq!(press(&mut ui, UiKey::Down), []);
+    assert_eq!(press(&mut ui, UiKey::Right), [RaceSexEvent::Weight(55)]);
+    right_tab(&mut ui);
+    let hair = |at| [RaceSexEvent::Choice(Control::Hair, at)];
+    assert_eq!(press(&mut ui, UiKey::Right), hair(1));
+    assert_eq!(press(&mut ui, UiKey::Right), hair(2));
+    assert_eq!(press(&mut ui, UiKey::Right), []);
+    let menu = ui.race_sex().expect("menu");
+    menu.set_choices(vec![Choice {
+        control: Control::Eyes,
+        at: 1,
+        count: 2,
+    }]);
+    settle(&mut ui);
+    assert_eq!(
+        press(&mut ui, UiKey::Left),
+        [RaceSexEvent::Choice(Control::Eyes, 0)]
+    );
+}
+
+/// The movie's timer for a race not rested yet goes on after Done: the menu
+/// opened again with another race does not take it.
+#[test]
+#[ignore = "needs SKYRIM_DATA"]
+fn a_race_left_resting_is_not_reported_to_the_next_menu() {
+    let mut ui = layer();
+    ui.race_sex().expect("the movie").open(info());
+    settle(&mut ui);
+    for key in [UiKey::Up, UiKey::Letter('r')] {
+        ui.key(key, true);
+        ui.key(key, false);
+    }
+    ui.text_input('A');
+    ui.key(UiKey::Enter, true);
+    ui.key(UiKey::Enter, false);
+    ui.take_race_sex_events();
+    ui.race_sex().expect("menu").open(info());
+    settle(&mut ui);
+    let mut events = ui.take_race_sex_events();
+    events.retain(|e| !matches!(e, RaceSexEvent::Sound(_)));
+    assert_eq!(events, []);
 }
