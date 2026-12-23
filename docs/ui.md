@@ -746,7 +746,7 @@ sub-page first).
   cuts it at 20 characters), and the card of the selected one gives the
   game's day and hour; saves hold no picture. X or the bar's button
   deletes. Saving over the autosave's or the quicksave's row makes a new
-  file. Installed content, settings,
+  file. [Settings](#settings) is below; installed content,
   controls and help are greyed out. Quit, then "Main Menu", puts the game
   down (once a save being written is done) and opens the [main menu](#main-menu).
 
@@ -759,6 +759,39 @@ first): the movie's work grows with the square of the list. TODO(unverified): th
 of a save's line.
 
 Not done: an alias tag of an empty alias stays as written, as in dialogue.
+
+### Settings
+
+The movie's three lists, with the rows something in the port answers to (it
+drops the rest). A change works at once; T asks to reset the list to the
+ini's values and the defaults, which forgets the player's. The values are
+written a moment after the list is left, or as the journal closes
+([where](getting-started.md)).
+
+| Row (ini key) | What it changes | Offered |
+|---|---|---|
+| Invert Y, Look Sensitivity (`[Controls]`) | the mouse | yes |
+| Difficulty (`iDifficulty`) | damage dealt and taken | yes |
+| Save on Travel (`bSaveOnTravel`) | the autosave after a load door or fast travel | yes |
+| Save on Wait, Rest, Pause | the port does not save then | no |
+| Show Floating Markers, Vibration, 360 Controller, Kinect, Survival Mode, missing Creations check | nothing in the port | no |
+| Brightness | the colour grade's brightness, half to one and a half | yes |
+| HUD Opacity (`fHUDOpacity`) | the HUD's `_alpha` | yes |
+| Crosshair (`bCrosshairEnabled`) | the HUD's `SetCrosshairEnabled` | yes |
+| Dialogue Subtitles, General Subtitles (`[Interface]`) | the conversation's line, the lines said in the world; on unless turned off | yes |
+| Tree, Specularity, Light, Shadow, Grass, Object, Item and Actor Fade, depth of field | nothing in the port | no |
+| Master and the `SNCT` categories with the menu flag (vanilla: effects, footsteps, voice, music) | their volume; the default is the record's `UNAM`, or the `[AudioMenu]` value | yes |
+
+A category's slider multiplies its record's volume and its children's. Music
+and spoken lines are under no record's category in the port and take the
+music and voice sliders directly: with the records' defaults, music plays at
+half and voices and footsteps at 0.8 of what a full slider gives.
+TODO(unverified): the sliders' ranges for brightness and look sensitivity
+(here up to twice the ini's default).
+
+A click on a stepper's arrow does nothing (the movie asks
+`Mouse.getTopMostEntity` for the arrow and is given the art inside it); a
+click on its value steps forward, and Left and Right step both ways.
 
 ### General stats
 
@@ -1109,7 +1142,8 @@ script-guard commit, from a fork ([Modded menus](#modded-menus)).
 
 ## Not done
 
-- In the journal: settings, controls and help (#284).
+- In the journal: controls and help, and the settings above that change
+  nothing yet (#284).
 - The other menus: the local map
   menu and fast travel (#286), the loading screens' models and the character
   menu (#288).

@@ -1279,6 +1279,13 @@ impl UiLayer {
         }
     }
 
+    /// The player's HUD settings ([`Hud::settings`]).
+    pub fn hud_settings(&mut self, crosshair: bool, opacity: f32) {
+        if let Some(h) = self.hud() {
+            h.settings(crosshair, opacity);
+        }
+    }
+
     /// The subtitle of a line said in the world ([`Hud::subtitle`]; none
     /// without a HUD).
     pub fn subtitle(&mut self, text: Option<&str>) {

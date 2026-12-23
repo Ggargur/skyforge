@@ -127,6 +127,14 @@ power attack, 0.3 s).
 The game keeps the mouse settings in `SkyrimPrefs.ini`, but only that one file
 is read: put the lines in it.
 
+What is changed in the journal's [settings](ui.md#settings) is kept in the
+port's own `preferences.txt`, in the folder the launcher keeps
+(`~/.local/share/skyforge-launcher` on Linux, `%LOCALAPPDATA%` on Windows);
+`--preferences <FILE>` names another. The game's folder and ini files are
+never written. A run with `--max-frames` or `--screenshot-at` uses no file
+unless one is named. The command line wins over the file, the file over the
+ini.
+
 ## Flags
 
 ### What to load
@@ -189,7 +197,7 @@ is read: put the lines in it.
 
 | Flag | Default | Meaning |
 |---|---|---|
-| `--difficulty <LEVEL>` | `adept` | `novice`, `apprentice`, `adept`, `expert`, `master` or `legendary` |
+| `--difficulty <LEVEL>` | the settings', else `adept` | `novice`, `apprentice`, `adept`, `expert`, `master` or `legendary` |
 | `--give <EDID[:N]>` | none | Put a weapon, armor, ammunition or other item in the inventory (repeatable), e.g. `--give IronArrow:40` or `--give Gold001:100` |
 | `--equip <EDID>` | none | Equip it at the start (repeatable). Given first when not carried |
 | `--equip-left <EDID>` | none | Equip this one-handed weapon in the left hand at the start. Given first when not carried |
