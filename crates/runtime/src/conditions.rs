@@ -615,8 +615,13 @@ impl Queries for StateQueries<'_> {
         // pickpocketed or robbed one was not assaulted).
         Some(self.st.was_assaulted(actor) || self.st.dialogue.crime_victim == Some(actor))
     }
-    // Nothing follows the player or befriends it yet (as
-    // `GetPlayerTeammate`).
+    fn is_player_teammate(&mut self, actor: GlobalFormId) -> bool {
+        self.st.is_teammate(actor)
+    }
+    fn teammate_count(&mut self) -> usize {
+        self.st.teammate_count()
+    }
+    // Nobody befriends the player yet.
     fn in_friend_state_with_player(&mut self, _: GlobalFormId) -> Option<bool> {
         Some(false)
     }

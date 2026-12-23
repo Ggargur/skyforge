@@ -237,6 +237,8 @@ pub(crate) enum Command {
 }
 
 pub(crate) struct State {
+    /// The player's teammates ([`crate::teammates`]).
+    pub teammates: std::collections::BTreeSet<GlobalFormId>,
     pub world: Arc<World<'static>>,
     pub(crate) defs: HashMap<GlobalFormId, Option<Arc<QuestDef>>>,
     pub quests: HashMap<GlobalFormId, QuestState>,
@@ -474,6 +476,7 @@ impl State {
             tethers: Default::default(),
             favorites: Default::default(),
             markers: Default::default(),
+            teammates: Default::default(),
             triggers: Default::default(),
             progression: Default::default(),
             training: Default::default(),

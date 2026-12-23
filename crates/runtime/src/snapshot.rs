@@ -259,6 +259,8 @@ pub struct RuntimeSnapshot {
     pub favorites: crate::favorites::FavoritesSnapshot,
     /// What scripts took from the player ([`crate::player_controls`]).
     pub controls: crate::player_controls::ControlsState,
+    /// The player's teammates, sorted.
+    pub teammates: Vec<GlobalFormId>,
     /// Carts tied to horses ([`crate::tether`]).
     pub tethers: Vec<(GlobalFormId, crate::tether::Tether)>,
     /// What the player chose in character creation.
@@ -496,6 +498,7 @@ impl Runtime {
             tethers,
             favorites,
             markers,
+            teammates,
             progression: _,
             // Saved with the progression.
             training: _,
@@ -532,6 +535,7 @@ impl Runtime {
             ..controls.clone()
         };
         let markers = markers.snapshot();
+        let teammates = teammates.iter().copied().collect();
         let triggers = triggers.snapshot();
         let progression = guard_progression;
         let resets = guard_resets;
@@ -829,6 +833,7 @@ impl Runtime {
             favorites,
             character,
             markers,
+            teammates,
             triggers,
             progression,
             resets,
@@ -1127,6 +1132,7 @@ impl Runtime {
         st.controls = snap.controls.clone();
         st.tethers = snap.tethers.iter().copied().collect();
         st.markers.restore(&snap.markers);
+        st.restore_teammates(&snap.teammates);
         st.character = snap.character.clone();
         // A save naming something else than a race has the record's.
         st.character.look = st.character.look.filter(|l| st.race_info(l.race).is_some());

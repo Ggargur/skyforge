@@ -7,8 +7,8 @@
 //! `OnPlayerFastTravelEnd` is sent and the game autosaves.
 //!
 //! Only the hours of a trip under way are kept, not saved: loads wait for
-//! trips to end, and a load forgets them. Teammates do not come along yet
-//! (there are none).
+//! trips to end, and a load forgets them. Teammates that follow are put next
+//! to the player once it stands at the other end ([`crate::live`]).
 
 use std::time::Instant;
 

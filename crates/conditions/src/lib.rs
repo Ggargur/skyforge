@@ -63,9 +63,9 @@
 //!   `GetEquipped` takes the item or a form list holding it.
 //! - `GetDaysInJail` is the days of the sentence served last (the host
 //!   says, [`Queries::days_in_jail`]).
-//! - `GetPlayerTeammate`, `GetCrimeGold`, `IsInScene` and
-//!   `IsCommandedActor` are 0: nothing follows the player, owes a
-//!   bounty, plays a scene or is summoned yet.
+//! - `GetPlayerTeammate` and `GetPlayerTeammateCount` are the host's
+//!   (none by default). `GetCrimeGold`, `IsInScene` and
+//!   `IsCommandedActor` are 0.
 //! - `GetIsVoiceType` and `IsInList` take the form itself or a form list
 //!   holding it; `IsInList` also matches the subject's base object.
 //! - `GetDistance` is unknown (see above) while either position is, and
