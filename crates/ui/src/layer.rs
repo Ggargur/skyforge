@@ -1489,8 +1489,12 @@ impl UiLayer {
         self.check_overruns();
     }
 
+    /// The menu in front, None while the game has the input. The main menu
+    /// is in a layer of its own, which [`UiLayer::wants_input`] does not
+    /// speak of.
     fn wheel_menu(&self) -> Option<MouseMenu> {
-        self.mouse_menu().filter(|_| self.wants_input())
+        self.mouse_menu()
+            .filter(|&m| m == MouseMenu::Main || self.wants_input())
     }
 
     fn mouse_menu(&self) -> Option<MouseMenu> {
