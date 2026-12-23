@@ -1431,6 +1431,16 @@ impl App {
                 faded_color(view.clear, fade)
             },
         );
+        // The local map's picture, under the movie.
+        match &view.local_map {
+            Some(shot) => gfx.renderer.draw_map_shot(
+                &texture,
+                (gfx.config.width, gfx.config.height),
+                shot,
+                || scene.map_plan(shot.camera.position),
+            ),
+            None => gfx.renderer.drop_map_picture(),
+        }
         if fade >= 1.0 && !view.map_view {
             // Terrain and water are drawn whatever the plan: cover them.
             black_out(&gfx.gpu, &texture);

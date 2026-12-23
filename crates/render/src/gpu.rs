@@ -6,10 +6,13 @@ use std::sync::Arc;
 
 use wgpu::util::DeviceExt;
 
-use crate::batch::{FramePlan, InstanceRaw, MaterialId, MeshId, SkinnedInstanceRaw};
+use crate::batch::{
+    BloodInstanceRaw, FramePlan, InstanceRaw, MaterialId, MeshId, SkinnedInstanceRaw,
+};
 use crate::camera::FlyCamera;
 use crate::error::{RenderError, Result};
 use crate::lights::{FrameUniform, Lighting, ShadingSpace};
+use crate::map_picture::{MapPicture, MapShot};
 use crate::material::{Material, PipelineKey};
 use crate::mesh::{PackedMesh, Vertex};
 use crate::skin::SkinVertex;
@@ -175,6 +178,10 @@ pub struct Renderer {
     place_grade_off: bool,
     /// The world map is drawn ([`Renderer::set_map_view`]).
     map_view: bool,
+    /// The local map's picture is being drawn: the land and what is
+    /// placed, with no sky, grass, weather or screen effects.
+    plain: bool,
+    local_map: Option<MapPicture>,
     pipelines: HashMap<PipelineKey, wgpu::RenderPipeline>,
     /// GPU skinning: pipelines, layout, bone palette and instances.
     skinned: SkinnedPass,
@@ -417,13 +424,17 @@ fn create_pipeline(
         depth_stencil: Some(wgpu::DepthStencilState {
             format: DEPTH_FORMAT,
             depth_write_enabled: Some(key.depth_write),
-            depth_compare: Some(if key.depth_test {
+            // Blood lies exactly on the skin drawn before it: where the
+            // skin was cut out (an alpha test) there is no blood either.
+            depth_compare: Some(if entry == "vs_blood" {
+                wgpu::CompareFunction::Equal
+            } else if key.depth_test {
                 wgpu::CompareFunction::GreaterEqual
             } else {
                 wgpu::CompareFunction::Always
             }),
             stencil: wgpu::StencilState::default(),
-            bias: if key.decal {
+            bias: if key.decal && entry != "vs_blood" {
                 wgpu::DepthBiasState {
                     constant: 2,
                     slope_scale: 1.0,
@@ -461,6 +472,10 @@ struct SkinnedPass {
     palette_group: wgpu::BindGroup,
     instances: wgpu::Buffer,
     instance_capacity: u64,
+    /// Blood over the skinned shapes: pipelines and instances.
+    blood_pipelines: HashMap<PipelineKey, wgpu::RenderPipeline>,
+    blood: wgpu::Buffer,
+    blood_capacity: u64,
 }
 
 impl SkinnedPass {
@@ -500,6 +515,35 @@ impl SkinnedPass {
             palette_layout,
             instances: Self::instance_buffer(device, instance_capacity),
             instance_capacity,
+            blood_pipelines: HashMap::new(),
+            blood: Self::blood_buffer(device, 16),
+            blood_capacity: 16,
+        }
+    }
+
+    fn blood_buffer(device: &wgpu::Device, capacity: u64) -> wgpu::Buffer {
+        device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("blood instances"),
+            size: capacity * size_of::<BloodInstanceRaw>() as u64,
+            usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        })
+    }
+
+    fn write_blood(
+        &mut self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        draws: &[crate::batch::BloodDraw],
+    ) {
+        let raw: Vec<BloodInstanceRaw> = draws.iter().map(|d| d.instance).collect();
+        let need = raw.len() as u64;
+        if need > self.blood_capacity {
+            self.blood_capacity = need.next_power_of_two();
+            self.blood = Self::blood_buffer(device, self.blood_capacity);
+        }
+        if need > 0 {
+            queue.write_buffer(&self.blood, 0, bytemuck::cast_slice(&raw));
         }
     }
 
@@ -714,6 +758,8 @@ impl Renderer {
             world_hidden: false,
             place_grade_off: false,
             map_view: false,
+            plain: false,
+            local_map: None,
             pipelines: HashMap::new(),
             skinned,
             samplers: HashMap::new(),
@@ -1231,6 +1277,76 @@ impl Renderer {
         })
     }
 
+    fn blood_pipeline(&mut self, key: PipelineKey) {
+        let (device, layout, shader, color_format) = (
+            &self.device,
+            &self.skinned.layout,
+            &self.shader,
+            self.color_format,
+        );
+        self.skinned.blood_pipelines.entry(key).or_insert_with(|| {
+            // Only what `vs_blood` reads: all the streams together would
+            // be past the attribute limit.
+            let vertex = wgpu::vertex_attr_array![0 => Float32x3, 1 => Float32x3];
+            let skin = wgpu::vertex_attr_array![9 => Uint8x4, 10 => Float32x4, 11 => Float32x3];
+            let buffers = [
+                Some(wgpu::VertexBufferLayout {
+                    attributes: &vertex,
+                    ..Vertex::layout()
+                }),
+                Some(BloodInstanceRaw::layout()),
+                Some(wgpu::VertexBufferLayout {
+                    attributes: &skin,
+                    ..SkinVertex::layout()
+                }),
+            ];
+            create_pipeline(
+                device,
+                layout,
+                shader,
+                color_format,
+                key,
+                "vs_blood",
+                "fs_blood",
+                &buffers,
+            )
+        });
+    }
+
+    /// Draws the blood over the skinned shapes.
+    fn draw_blood(&self, pass: &mut wgpu::RenderPass<'_>, draws: &[crate::batch::BloodDraw]) {
+        if draws.is_empty() {
+            return;
+        }
+        pass.set_bind_group(2, &self.skinned.palette_group, &[]);
+        pass.set_vertex_buffer(1, self.skinned.blood.slice(..));
+        for (i, d) in (0u32..).zip(draws) {
+            let (Some(mesh), Some(mat)) = (
+                self.meshes.get(d.mesh.0 as usize).and_then(Option::as_ref),
+                self.material(d.material),
+            ) else {
+                continue;
+            };
+            let (Some(skin), Some(pipe)) = (
+                mesh.skin.as_ref(),
+                self.skinned
+                    .blood_pipelines
+                    .get(&mat.material.pipeline_key()),
+            ) else {
+                continue;
+            };
+            pass.set_pipeline(pipe);
+            pass.set_bind_group(1, &mat.bind_group, &[]);
+            pass.set_vertex_buffer(0, mesh.vertices.slice(..));
+            pass.set_vertex_buffer(2, skin.slice(..));
+            pass.set_index_buffer(mesh.indices.slice(..), mesh.format);
+            for r in &d.ranges {
+                let r = r.start.min(mesh.index_count)..r.end.min(mesh.index_count);
+                pass.draw_indexed(r, 0, i..i + 1);
+            }
+        }
+    }
+
     /// Uploads a skinned mesh: its vertices plus the skinning stream
     /// (`skin` must have one entry per vertex).
     pub fn upload_skinned_mesh(&mut self, mesh: &PackedMesh, skin: &[SkinVertex]) -> MeshId {
@@ -1437,6 +1553,52 @@ impl Renderer {
         v
     }
 
+    /// Lays the local map's picture on `target` (`screen` pixels), drawing
+    /// it anew from `plan` only when the view or its size changed.
+    pub fn draw_map_shot(
+        &mut self,
+        target: &wgpu::TextureView,
+        screen: (u32, u32),
+        shot: &MapShot,
+        plan: impl FnOnce() -> FramePlan,
+    ) {
+        let Some(at @ [_, _, w, h]) = shot.pixels(screen) else {
+            return;
+        };
+        let drawn = self.local_map.take();
+        let fresh = drawn
+            .as_ref()
+            .is_none_or(|p| p.size != (w, h) || p.camera != shot.camera);
+        let picture = match drawn {
+            Some(mut p) if p.size == (w, h) => {
+                p.camera = shot.camera;
+                p
+            }
+            _ => MapPicture::new(&self.device, self.color_format, (w, h), shot.camera),
+        };
+        if fresh {
+            let map = std::mem::replace(&mut self.map_view, false);
+            self.plain = true;
+            let day = Lighting::default();
+            let clear = wgpu::Color::BLACK;
+            self.render(&picture.view, (w, h), &shot.camera, &day, &plan(), clear);
+            (self.map_view, self.plain) = (map, false);
+        }
+        let mut enc = self
+            .device
+            .create_command_encoder(&wgpu::CommandEncoderDescriptor {
+                label: Some("local map"),
+            });
+        picture.blit(&mut enc, target, at);
+        self.queue.submit([enc.finish()]);
+        self.local_map = Some(picture);
+    }
+
+    /// Forgets the picture: the next one is drawn anew.
+    pub fn drop_map_picture(&mut self) {
+        self.local_map = None;
+    }
+
     /// Records and submits one frame into `target` (`w`×`h`).
     pub fn render(
         &mut self,
@@ -1452,7 +1614,8 @@ impl Renderer {
         // frame's, the frame clears to its far colour, the water's image
         // space grades the result, and the related waters follow.
         let night = self.sky_is_night();
-        let world = !self.world_hidden && !self.map_view;
+        let plain = self.plain;
+        let world = !self.world_hidden && !self.map_view && !plain;
         let map = self.map_view;
         let sub = if world {
             self.water_submersion(camera.position, night)
@@ -1540,6 +1703,12 @@ impl Renderer {
                 self.skinned_pipeline(key);
             }
         }
+        for d in &plan.blood {
+            if let Some(m) = self.material(d.material) {
+                let key = m.material.pipeline_key();
+                self.blood_pipeline(key);
+            }
+        }
         for d in plan
             .particles
             .draws
@@ -1562,6 +1731,8 @@ impl Renderer {
             .write(&self.device, &self.queue, &plan.particles);
         self.skinned
             .write_instances(&self.device, &self.queue, &plan.skinned_instances);
+        self.skinned
+            .write_blood(&self.device, &self.queue, &plan.blood);
         if self.lod.live() {
             self.lod.ensure_pipeline(&self.device, self.color_format);
         }
@@ -1585,7 +1756,7 @@ impl Renderer {
             sky: self.sky_colors(),
             meshes: &water_meshes,
         };
-        let water_on = (world || map) && self.prepare_water(&water_frame);
+        let water_on = (world || map || plain) && self.prepare_water(&water_frame);
         // With water the opaque scene goes to a texture the water pass
         // samples (refraction, reflections) and copies into the target.
         let scene_view = water_on.then(|| self.water_scene_view()).flatten();
@@ -1645,10 +1816,10 @@ impl Renderer {
             // Under water the sky is not seen (and sky.wgsl has no fog):
             // the frame's clear colour, the fog's far colour, shows where
             // no geometry covers the view.
-            if world {
-                if under.is_none() {
-                    self.sky.draw(&mut pass, self);
-                }
+            if world && under.is_none() {
+                self.sky.draw(&mut pass, self);
+            }
+            if world || plain {
                 self.terrain.draw(&mut pass);
             }
             if world || map {
@@ -1659,6 +1830,7 @@ impl Renderer {
             // blended far to near (after the water when it shows).
             self.draw_batches(&mut pass, &plan.opaque);
             self.draw_skinned(&mut pass, &plan.skinned);
+            self.draw_blood(&mut pass, &plan.blood);
             if world {
                 self.grass.draw(&mut pass);
             }
@@ -1812,7 +1984,9 @@ impl Renderer {
             self.draw_batches(&mut pass, &vm.blended);
             self.draw_particle_list(&mut pass, &plan.particles, &plan.particles.view_model_draws);
         }
-        self.screen_blood.draw(&mut enc, target);
+        if !plain {
+            self.screen_blood.draw(&mut enc, target);
+        }
         if let Some(g) = &grade {
             self.grade.draw(
                 &self.device,
