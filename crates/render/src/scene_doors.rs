@@ -113,7 +113,11 @@ impl DoorPose {
         // Short of the very end: a looping sequence is at its start there.
         let last = (graph.duration(seq) - 1e-4).max(0.0);
         let seconds = if seconds.is_nan() { 0.0 } else { seconds };
-        Some(DoorPose::of(graph, seq, f64::from(seconds.clamp(0.0, last))))
+        Some(DoorPose::of(
+            graph,
+            seq,
+            f64::from(seconds.clamp(0.0, last)),
+        ))
     }
 }
 

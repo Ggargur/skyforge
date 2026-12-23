@@ -374,7 +374,14 @@ impl<O: AudioOut> GameAudio<O> {
     /// loop by; None while its descriptor is still being read.
     pub fn start_ui(&mut self, id: GlobalFormId) -> Option<VoiceId> {
         let def = self.bank.sound(id)?;
-        play(&mut self.out, &mut self.bank, &mut self.rng, &def, None, 0.0)
+        play(
+            &mut self.out,
+            &mut self.bank,
+            &mut self.rng,
+            &def,
+            None,
+            0.0,
+        )
     }
 
     /// The queued one-shots whose descriptor came.
@@ -382,14 +389,7 @@ impl<O: AudioOut> GameAudio<O> {
         let mut queued = std::mem::take(&mut self.queued);
         queued.retain_mut(|(id, at, waited)| {
             if let Some(def) = self.bank.sound(*id) {
-                play(
-                    &mut self.out,
-                    &mut self.bank,
-                    &mut self.rng,
-                    &def,
-                    *at,
-                    0.0,
-                );
+                play(&mut self.out, &mut self.bank, &mut self.rng, &def, *at, 0.0);
                 return false;
             }
             *waited += dt;

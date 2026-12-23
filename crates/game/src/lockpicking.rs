@@ -98,7 +98,11 @@ pub const ROTATE_CORE: [f32; 17] = [
 pub fn rotate_seconds(degrees: f32) -> f32 {
     let step = ROTATE_SECONDS / (ROTATE_CORE.len() - 1) as f32;
     let Some(i) = ROTATE_CORE.iter().position(|a| *a >= degrees) else {
-        return if degrees.is_nan() { 0.0 } else { ROTATE_SECONDS };
+        return if degrees.is_nan() {
+            0.0
+        } else {
+            ROTATE_SECONDS
+        };
     };
     let Some(before) = i.checked_sub(1) else {
         return 0.0;

@@ -76,9 +76,8 @@ fn the_lock_and_the_pick_lie_and_move_as_their_models_say() {
             .expect(node);
         pose.world[i]
     };
-    let end = |g, node| {
-        at(g, node, "Intro", PICK_INTRO_SECONDS.max(1.333)).transform_point3(Vec3::ZERO)
-    };
+    let end =
+        |g, node| at(g, node, "Intro", PICK_INTRO_SECONDS.max(1.333)).transform_point3(Vec3::ZERO);
     let core = end(&wrench_graph, "LockPickLockTumble");
     assert!(core.abs_diff_eq(CORE, 1e-3), "{core}");
     let pivot = end(&pick_graph, "LockPick01");
@@ -163,7 +162,8 @@ fn by_edid(world: &sky_world::World<'_>, edid: &str) -> sky_loadorder::GlobalFor
     let named = |id| {
         let found = world.with_record(id, |_, body| {
             let d = body.data();
-            d.get(6..).is_some_and(|d| d.starts_with(edid.as_bytes()) && d.get(edid.len()) == Some(&0))
+            d.get(6..)
+                .is_some_and(|d| d.starts_with(edid.as_bytes()) && d.get(edid.len()) == Some(&0))
         });
         found.and_then(Result::ok) == Some(true)
     };
@@ -230,7 +230,9 @@ fn the_view_plays_and_sounds_in_a_session_and_leaves_nothing() {
     r.until("the view and its sound", 30, |s, scene| {
         let played = &s.audio().expect("audio").out.played;
         scene.moving_sequences.contains_key(&LOCK_DRAW_KEY)
-            && played.iter().any(|p| p.1.to_lowercase().contains("lockpicking_enter"))
+            && played
+                .iter()
+                .any(|p| p.1.to_lowercase().contains("lockpicking_enter"))
     });
     let norm = sky_vfs::normalize_path;
     assert_eq!(norm(&r.scene.moving[&LOCK_DRAW_KEY].0), norm(WRENCH_MODEL));
@@ -243,7 +245,14 @@ fn the_view_plays_and_sounds_in_a_session_and_leaves_nothing() {
     r.step(&Input::default());
     assert!(!r.scene.moving.contains_key(&LOCK_DRAW_KEY));
     assert!(r.scene.moving_sequences.is_empty());
-    assert!(r.session.audio().expect("audio").out.stopped.contains(&voice));
+    assert!(
+        r.session
+            .audio()
+            .expect("audio")
+            .out
+            .stopped
+            .contains(&voice)
+    );
 
     // A second opening strains again, and a load takes it down too.
     r.step(&Input::press(KeyCode::F5));
@@ -257,5 +266,12 @@ fn the_view_plays_and_sounds_in_a_session_and_leaves_nothing() {
     r.until("the load to take the view down", 60, |_, scene| {
         scene.moving_sequences.is_empty() && !scene.moving.contains_key(&LOCK_DRAW_KEY)
     });
-    assert!(r.session.audio().expect("audio").out.stopped.contains(&again));
+    assert!(
+        r.session
+            .audio()
+            .expect("audio")
+            .out
+            .stopped
+            .contains(&again)
+    );
 }
