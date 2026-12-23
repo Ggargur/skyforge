@@ -472,6 +472,8 @@ impl Runtime {
             // Only while a time skip runs; a save has the timers due.
             game_updates_held: _,
             globals,
+            // A cache of records, rebuilt on demand.
+            imads: _,
             inventories,
             // A cache of records, rebuilt on demand.
             keywords: _,

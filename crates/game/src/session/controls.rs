@@ -9,6 +9,9 @@
 //! global is set (the player cannot be tied to a seat yet), that it is to
 //! each side of the heading the player had, and that the pitch is free.
 
+use sky_render::GradeChange;
+
+use crate::sink::RenderSink;
 use std::f32::consts::{PI, TAU};
 
 use sky_loadorder::GlobalFormId;
@@ -61,6 +64,20 @@ impl<A: AudioOut> Session<A> {
         rt.map_or(0.0, |rt| rt.fade_level())
     }
 
+    /// Shows the running image space modifiers: every frame, so that none
+    /// is left of a game that is gone.
+    pub(super) fn update_screen_look(&self, render: &mut dyn RenderSink) {
+        let rt = self.scripts.as_ref().and_then(|s| s.host.runtime());
+        let change = rt.and_then(|rt| rt.screen_look()).map(|l| GradeChange {
+            saturation: l.saturation,
+            brightness: l.brightness,
+            contrast: l.contrast,
+            tint: l.tint,
+            fade: l.fade,
+        });
+        render.set_grade_change(change);
+    }
+
     /// The frame's part: what was just taken is let go, the fade goes on
     /// and the view stays within the seat's limit.
     pub(super) fn update_player_controls(&mut self, dt: f32) {
@@ -87,6 +104,7 @@ impl<A: AudioOut> Session<A> {
             return;
         };
         rt.advance_fade(dt);
+        rt.advance_modifiers(dt);
         let limit = rt
             .global(SITTING_ANGLE_LIMIT)
             .filter(|l| l.is_finite() && *l > 0.0);

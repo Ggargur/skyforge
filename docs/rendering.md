@@ -438,6 +438,14 @@ surface; with several, the lowest one over the eye):
   the water alone. Vanilla near planes are often negative (-1400 for
   rivers): the view is already misty at the eye. The frame clears to the far
   colour.
+- **Image space modifiers.** While scripts run some (`IMAD`), their
+  saturation, brightness, contrast, tint and fade colour change the same
+  grade pass, above the water and under it, over the world only: not the
+  world map nor a menu's own scene, and under the menus and the scripts'
+  fade. Their blur, radial blur, double vision, depth of field, motion blur
+  and HDR values are not drawn. The image space of a cell or weather is not
+  drawn either, so a modifier works on the plain frame. With none running
+  there is no extra pass.
 - **Image space.** The water's `INAM` (Update.esm's
   `UnderwaterImageSpace` on the vanilla waters: saturation 0.8, a 10% teal
   tint) grades the finished frame through a copy pass

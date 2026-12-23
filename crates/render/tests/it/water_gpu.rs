@@ -11,8 +11,9 @@ use sky_render::batch::{Batch, FramePlan, InstanceRaw, SkinnedBatch, SkinnedInst
 use sky_render::material::{AlphaBlend, AlphaState, BlendFactor, Material};
 use sky_render::skin::SkinVertex;
 use sky_render::{
-    ColorGrade, FlyCamera, Gpu, Indices, Lighting, Offscreen, PackedMesh, PrecipitationFrame,
-    RelatedWaters, Renderer, ShadingSpace, SkyFrame, UnderFog, Vertex, WaterPlane, WaterStyle,
+    ColorGrade, FlyCamera, Gpu, GradeChange, Indices, Lighting, Offscreen, PackedMesh,
+    PrecipitationFrame, RelatedWaters, Renderer, ShadingSpace, SkyFrame, UnderFog, Vertex,
+    WaterPlane, WaterStyle,
 };
 
 const SIZE: u32 = 64;
@@ -325,6 +326,46 @@ fn above_the_water_nothing_changes() {
     // The water's body colour shows from above: blue, not grey.
     let c = middle(&above);
     assert!(c[2] > c[0].saturating_add(40), "graded from above: {c:?}");
+}
+
+/// Running image space modifiers grade, tint and cover the world's frame,
+/// above the water too; a hidden world is drawn without them.
+#[test]
+#[ignore = "needs a GPU"]
+fn a_modifier_greys_tints_and_covers_the_frame() {
+    let none = GradeChange {
+        saturation: [1.0, 0.0],
+        brightness: [1.0, 0.0],
+        contrast: [1.0, 0.0],
+        tint: [0.0; 4],
+        fade: [0.0; 4],
+    };
+    let with = |change: GradeChange, hidden: bool| {
+        middle(&view_with(water("Blue", BLUE), 600.0, None, |r| {
+            r.set_grade_change(Some(change));
+            r.set_world_hidden(hidden);
+        }))
+    };
+    let grey = GradeChange {
+        saturation: [0.0, 0.0],
+        ..none
+    };
+    let c = with(grey, false);
+    assert!(
+        c[0].abs_diff(c[1]) <= 2 && c[1].abs_diff(c[2]) <= 2,
+        "{c:?}"
+    );
+    let red = GradeChange {
+        tint: [1.0, 0.0, 0.0, 1.0],
+        ..none
+    };
+    assert_eq!(with(red, false)[..3], [255, 0, 0]);
+    let black = GradeChange {
+        fade: [0.0, 0.0, 0.0, 1.0],
+        ..red
+    };
+    assert_eq!(with(black, false)[..3], [0, 0, 0]);
+    assert_ne!(with(black, true)[..3], [0, 0, 0], "a menu's scene");
 }
 
 /// `GNAM`: when submerged the underwater water's fog colour is used; the
