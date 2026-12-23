@@ -13,7 +13,7 @@ use std::time::Instant;
 use sky_ai::GameTime;
 use sky_game::ai::CellAi;
 use sky_game::audio::fake::FakeAudio;
-use sky_game::boot::{GameLog, boot};
+use sky_game::boot::GameLog;
 use sky_game::live::Census;
 use sky_game::session::{Input, Session, SessionConfig};
 use sky_game::sink::RecordingScene;
