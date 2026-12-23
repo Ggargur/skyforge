@@ -1067,21 +1067,29 @@ fn function(class: &str, name: &str) -> Option<Native> {
 /// the started quest's scripts only between two slices of the VM, so the
 /// caller waits for that, or the reset would wipe what it writes next.
 fn register_quest_starts(vm: &mut Vm, shared: &Shared) {
-    let starting: [(&str, Native); 3] = [
-        ("Start", start),
-        ("SetStage", set_stage),
-        ("SetCurrentStageID", set_stage),
+    let starting: [(&str, &str, Native); 4] = [
+        ("Quest", "Start", start),
+        ("Quest", "SetStage", set_stage),
+        ("Quest", "SetCurrentStageID", set_stage),
+        (
+            "Keyword",
+            "SendStoryEventAndWait",
+            crate::natives_world::send_story_event_and_wait,
+        ),
     ];
-    for (name, f) in starting {
+    for (class, name, f) in starting {
         let s = shared.clone();
-        vm.register_native("Quest", name, move |c| {
+        vm.register_native(class, name, move |c| {
             let mut st = lock(&s);
+            let before = st.commands.len();
             match f(&mut st, c) {
                 Ok(v) => {
+                    // What this call queued, or for a quest's own natives a
+                    // start of it that is still queued.
                     let quest = this_quest(&mut st, c).ok();
-                    let pending = st.commands.iter().any(|cmd| {
+                    let pending = st.commands.iter().enumerate().any(|(i, cmd)| {
                         matches!(cmd, Command::QuestStarted { quest: q, reset: true }
-                            if Some(*q) == quest)
+                            if i >= before || Some(*q) == quest)
                     });
                     if pending {
                         st.start_waiting.push((c.stack, v));

@@ -2353,15 +2353,32 @@ fn would_take_asks_the_current_states_only() {
 
 #[test]
 fn a_blend_position_that_is_no_number_does_not_stop_the_update() {
-    let mut blend = sync_blender(vec![child(1, f32::NAN), child(1, 1.0)]);
-    if let NodeKind::Blender(b) = &mut blend.kind {
-        b.flags = blender_flags::PARAMETRIC_BLEND;
-    }
     let idle = "Animations\\male\\Idle.hkx";
-    let p = bare(
-        vec![blend, clip("Idle", idle, ClipMode::Looping, vec![])],
-        vec![],
-        vec![],
-    );
-    Instance::new(&p).update(&p, 0.1);
+    let update = |weights: Vec<f32>| {
+        let mut blend = sync_blender(weights.into_iter().map(|w| child(1, w)).collect());
+        if let NodeKind::Blender(b) = &mut blend.kind {
+            b.flags = blender_flags::PARAMETRIC_BLEND;
+        }
+        let p = bare(
+            vec![blend, clip("Idle", idle, ClipMode::Looping, vec![])],
+            vec![],
+            vec![],
+        );
+        Instance::new(&p).update(&p, 0.1);
+    };
+    update(vec![f32::NAN, 1.0]);
+    // Past 20 children a sort checks that its order is a total one.
+    for n in 21..120u16 {
+        update(
+            (0..n)
+                .map(|i| {
+                    if i * 7 % 3 == 0 {
+                        f32::NAN
+                    } else {
+                        f32::from(i * 37 % 101)
+                    }
+                })
+                .collect(),
+        );
+    }
 }

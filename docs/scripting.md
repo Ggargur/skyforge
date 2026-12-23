@@ -46,9 +46,12 @@ resurrect, essential, protected and bleedout, misc stats (`QueryStat`,
 `IncrementStat`), map markers ([UI](ui.md#map-markers)), form and leveled lists, locations, linked refs, globals, sound and
 music, weather, `Debug`, and update registrations.
 
-`Quest.Start()`, and a `SetStage` that starts its quest, return once the
-quest's scripts and alias scripts have been reset: the calling stack is
-suspended until then, so what it writes to the quest next stays.
+`Quest.Start()`, a `SetStage` that starts its quest and a
+`SendStoryEventAndWait` that starts one return once the quest's scripts and
+alias scripts have been reset: the calling stack is suspended until then,
+so what it writes to the quest next stays. The reset is in place, so a
+script that starts its own quest goes on with the initial variables and its
+properties filled.
 
 `Game.RequestSave` and `RequestAutoSave` are carried out by the viewer once
 saving is allowed, no load is in progress and the player has arrived where

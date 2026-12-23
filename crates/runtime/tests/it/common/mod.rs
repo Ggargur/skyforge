@@ -1188,8 +1188,30 @@ pub fn game_scripts() -> Vec<Script> {
             .var("::Mine_var", "Int", "0")
             .auto_prop("Mine", "Int", "::Mine_var")
             .func("", "OnInit", event(&trace("later init")))
-            .func("", "Fragment_5", event(&trace("later stage 5"))),
+            .func("", "Fragment_5", event(&trace("later stage 5")))
+            .func(
+                "",
+                "StartSelf",
+                Func::new("None")
+                    .locals(&[("b", "Bool")])
+                    .code("CallMethod Start self b\nIAdd ::Mine_var ::Mine_var 5"),
+            ),
         Script::new("Starter")
+            .func(
+                "",
+                "Story",
+                Func::new("None")
+                    .params(&[
+                        ("kw", "Keyword"),
+                        ("ref", "ObjectReference"),
+                        ("q", "LaterScript"),
+                    ])
+                    .locals(&[("b", "Bool")])
+                    .code(
+                        "CallMethod SendStoryEventAndWait kw b None ref None 0 0\nPropSet Mine q 5",
+                    )
+                    .global(),
+            )
             .func(
                 "",
                 "Go",

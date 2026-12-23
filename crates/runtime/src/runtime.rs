@@ -566,8 +566,10 @@ impl Runtime {
         self.attach_scripts(form_handle(q), Some("Quest"), &def.scripts, reset);
     }
 
-    /// Attach `scripts` to `handle` (detaching what this runtime attached
-    /// before when `reset`), fill their properties and send `OnInit`.
+    /// Attach `scripts` to `handle`, fill their properties and send
+    /// `OnInit`. With `reset`, what this runtime attached before is reset in
+    /// place when it is in `scripts` (a script may be running in it, having
+    /// started its own quest) and detached otherwise.
     fn attach_scripts(
         &mut self,
         handle: Handle,
@@ -581,7 +583,11 @@ impl Runtime {
         }
         if reset {
             for name in self.attached.remove(&handle).unwrap_or_default() {
-                self.vm.detach(handle, &name);
+                if scripts.iter().any(|s| s.name.eq_ignore_ascii_case(&name)) {
+                    self.vm.reset(handle, &name);
+                } else {
+                    self.vm.detach(handle, &name);
+                }
             }
         }
         let mut attached = Vec::new();

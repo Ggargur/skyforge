@@ -729,6 +729,27 @@ fn what_is_written_after_start_stays() {
     }
 }
 
+/// A script that starts its own stopped quest goes on in the instance it
+/// runs in, reset, as `Survival_NeedBase.StartNeed` does.
+#[test]
+fn a_quest_script_that_starts_its_own_quest_goes_on_reset() {
+    let (mut rt, _log) = booted();
+    rt.vm_mut().set_variable(
+        form_handle(gid(LATER_QUEST)),
+        "LaterScript",
+        "::Mine_var",
+        Value::Int(100),
+    );
+    call(
+        &mut rt,
+        obj(LATER_QUEST, "LaterScript"),
+        "StartSelf",
+        vec![],
+    );
+    assert!(rt.quest(gid(LATER_QUEST)).expect("state").running);
+    assert_eq!(mine(&rt), Some(5));
+}
+
 /// Saved after any number of instructions, the caller still writes after
 /// the reset: no save point finds it waiting for the start.
 #[test]
