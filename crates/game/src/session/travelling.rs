@@ -50,10 +50,11 @@ impl<A: AudioOut> Session<A> {
         self.await_ground(a.spawn.position);
         // The blood and sprays stay with the space left behind.
         self.hit_effects.arrived(a.switched);
-        // So do the spell art and hit shaders.
+        // So do the arrows, the spell art and the hit shaders.
         if a.switched
             && let Some(ai) = self.ai.as_mut()
         {
+            ai.driver.combat.drop_arrows();
             ai.spell_fx.forget();
         }
         if !a.switched {

@@ -540,11 +540,18 @@ impl<O: AudioOut> GameAudio<O> {
         here: Option<GlobalFormId>,
         worldspace: Option<GlobalFormId>,
     ) -> Option<GlobalFormId> {
-        if let Some(m) = here
-            .and_then(|h| self.ambience.cell(h))
-            .and_then(|c| c.music)
-        {
-            return Some(m);
+        if let Some(h) = here {
+            match self.ambience.cell(h) {
+                Some(c) if c.music.is_some() => return c.music,
+                Some(_) => {}
+                // Its record is still being read (a door just gone
+                // through): the music of the place left goes on.
+                None => {
+                    if let Some(m) = self.music.location_held() {
+                        return Some(m);
+                    }
+                }
+            }
         }
         self.bank.world_music(worldspace?)
     }

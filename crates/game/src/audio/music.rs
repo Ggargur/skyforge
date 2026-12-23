@@ -157,6 +157,8 @@ pub struct Music {
     under: Option<Playing>,
     /// The type that takes over at the playing track's next cue point.
     switch_to: Option<GlobalFormId>,
+    /// The location's music of the last frame.
+    located: Option<GlobalFormId>,
     /// The file of the track playing, for the exit report and tests.
     pub track: Option<String>,
     pub tracks_started: usize,
@@ -177,6 +179,12 @@ impl Music {
 
     pub fn remove(&mut self, kind: GlobalFormId) {
         self.stack.retain(|k| k.id != kind);
+    }
+
+    /// The last frame's location music, while anything still plays: what
+    /// goes on while the next place is being read.
+    pub(crate) fn location_held(&self) -> Option<GlobalFormId> {
+        self.playing.as_ref().and(self.located)
     }
 
     /// The music type playing.
@@ -243,6 +251,7 @@ impl Music {
         input: &MusicInput<'_>,
     ) {
         let want = self.choose(bank, input);
+        self.located = input.location;
         // A ducked type that may no longer play stops.
         let may = |id: GlobalFormId| {
             input.location == Some(id)

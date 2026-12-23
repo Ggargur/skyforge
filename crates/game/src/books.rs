@@ -357,6 +357,52 @@ pub fn load_rgba(vfs: &sky_vfs::Vfs, path: &str) -> Option<Rgba> {
     })
 }
 
+/// What a book or a note is drawn with that comes from files.
+#[derive(Default)]
+pub struct BookKind {
+    pub clips: BookClips,
+    pub paper: Option<Rgba>,
+}
+
+/// The animations and paper of the book and the note, read and decoded on a
+/// thread of their own, started with the session, so that opening a book
+/// reads no file on the frame's.
+pub struct BookArt {
+    reading: Option<std::thread::JoinHandle<[BookKind; 2]>>,
+    kinds: [BookKind; 2],
+}
+
+impl BookArt {
+    /// Starts reading.
+    pub fn read(vfs: std::sync::Arc<sky_vfs::Vfs>) -> BookArt {
+        let reading = std::thread::spawn(move || {
+            [false, true].map(|note| BookKind {
+                clips: BookClips::load(&vfs, book_project(note), note),
+                paper: load_rgba(&vfs, paper_texture(note)),
+            })
+        });
+        BookArt {
+            reading: Some(reading),
+            kinds: Default::default(),
+        }
+    }
+
+    /// Whether the thread is done.
+    pub fn is_read(&self) -> bool {
+        self.reading.as_ref().is_none_or(|t| t.is_finished())
+    }
+
+    /// The book's or the note's, waiting for the thread if a book is opened
+    /// before it is done (in the session's first moments).
+    pub fn get(&mut self, note: bool) -> &BookKind {
+        if let Some(t) = self.reading.take() {
+            // A reader that panicked leaves the book without them.
+            self.kinds = t.join().unwrap_or_default();
+        }
+        &self.kinds[usize::from(note)]
+    }
+}
+
 /// The behavior project a book (or a note) is drawn with.
 pub fn book_project(note: bool) -> &'static str {
     if note { NOTE_PROJECT } else { BOOK_PROJECT }
@@ -797,5 +843,30 @@ mod tests {
             BookMotion::PageForward.file(true),
             "animations/noteopen.hkx"
         );
+    }
+
+    /// The paper is read before a book asks for it.
+    #[test]
+    fn book_art_is_read_before_a_book_is_opened() {
+        let dir = tempfile::tempdir().expect("temp dir");
+        let path = dir.path().join(paper_texture(false));
+        std::fs::create_dir_all(path.parent().expect("a folder")).expect("folders");
+        // A 1x1 uncompressed DDS.
+        let mut dds = b"DDS ".to_vec();
+        let header = [124u32, 0x100f, 1, 1, 4, 0, 0];
+        let format = [32u32, 0x41, 0, 32, 0x00ff_0000, 0xff00, 0xff, 0xff00_0000];
+        let words = header.iter().chain(&[0; 11]).chain(&format);
+        dds.extend(words.chain(&[0x1000, 0, 0, 0, 0]).flat_map(|w| w.to_le_bytes()));
+        dds.extend([1, 2, 3, 4]);
+        std::fs::write(&path, dds).expect("paper");
+        let vfs = sky_vfs::Vfs::builder().loose_dir(dir.path()).build();
+        let mut art = BookArt::read(std::sync::Arc::new(vfs.expect("vfs")));
+        while !art.is_read() {
+            std::thread::yield_now();
+        }
+        std::fs::remove_file(&path).expect("removed");
+        let paper = art.get(false).paper.as_ref().expect("read already");
+        assert_eq!(paper.pixels, [3, 2, 1, 4]);
+        assert!(art.get(true).paper.is_none());
     }
 }

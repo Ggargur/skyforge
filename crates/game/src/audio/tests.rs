@@ -660,6 +660,17 @@ fn settle(a: &mut GameAudio<Fake>, at: Vec3, cells: &[GlobalFormId], here: Globa
 }
 
 #[test]
+fn music_goes_on_through_a_door_to_a_cell_still_read() {
+    let mut a = audio();
+    settle(&mut a, Vec3::ZERO, &[gid(ROOM)], gid(ROOM));
+    let before = a.music.current();
+    assert!(before.is_some());
+    // The next cell is only asked for in this frame: not known yet.
+    a.update(frame(Vec3::ZERO, &[gid(FIELD)], Some(gid(FIELD))));
+    assert_eq!(a.music.current(), before);
+}
+
+#[test]
 fn stored_paths_map_to_the_vfs() {
     assert_eq!(sound_path("fx\\amb\\x.wav"), "sound/fx/amb/x.wav");
     assert_eq!(sound_path("Data\\Sound\\FX\\X.wav"), "sound/fx/x.wav");
