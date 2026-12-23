@@ -440,6 +440,8 @@ impl Runtime {
         let guard_owners = guard.owners_snapshot();
         let State {
             actors,
+            // Temporary references: not saved.
+            blasts: _,
             // Rebuilt from `aliases` on restore.
             alias_index: _,
             // Rebuilt from the aliases.

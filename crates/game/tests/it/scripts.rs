@@ -221,7 +221,8 @@ fn scripts() -> Vec<Script> {
                 "",
                 "SetPosition",
                 nat("None", &[f, ("g", "Float"), ("h", "Float")]),
-            ),
+            )
+            .func("", "MoveTo", nat("None", &[("t", "ObjectReference")])),
         Script::new("Actor").extends("ObjectReference"),
         Script::new("Debug").func(
             "",
@@ -1100,4 +1101,54 @@ fn a_save_of_another_space_does_not_load_the_cells_shown_now() {
     host.cell_unloaded(CellKey::Interior);
     settle(&mut host, &mut scene);
     assert_eq!(log.summary().errors, 0, "{:?}", log.summary());
+}
+
+/// Something made at play goes with the cell it lies in: when its old cell
+/// unloads it is kept by the loaded one it rolled into, and when a script
+/// moves it to a cell that is not loaded it unloads (its scripts are told,
+/// and it loads again with that cell).
+#[test]
+fn a_made_thing_that_changes_cells_is_kept_or_unloaded() {
+    use sky_world::testutil as fx;
+    let mut src = MemorySource::default();
+    for s in scripts() {
+        src.insert(s.name(), s.build());
+    }
+    let world = fx::doors_world().expect("world");
+    let mut rt = Runtime::new(world, src, GameLog::new(None).expect("log"));
+    let (inn, town, next) = (gid(fx::INN), gid(fx::TOWN_CELL), gid(fx::BROKEN_CELL));
+    let (town_key, next_key) = (CellKey::Grid(fx::TOWN_GRID), CellKey::Grid(fx::BROKEN_GRID));
+    let me = rt.player();
+    let made = rt.place_at(gid(fx::BOTTLE_BASE), me, 1).expect("placed");
+    // Just over the border between the two, then over it.
+    let border = fx::BROKEN_GRID.0 as f32 * 4096.0;
+    rt.set_reference_location(made, [border + 5.0, 9000.0, 0.0], [0.0; 3], next);
+    let mut host = ScriptHost::new(HostConfig::default());
+    let mut scene = RecordingScene::default();
+    host.set_runtime(rt);
+    host.cell_loaded_in(next_key, Some(next), Vec::new());
+    host.cell_loaded_in(town_key, Some(town), Vec::new());
+    settle(&mut host, &mut scene);
+    let state = |host: &ScriptHost| {
+        let rt = host.runtime().expect("runtime");
+        (host.is_listed(made), rt.is_reference_loaded(made))
+    };
+    assert_eq!(state(&host), (true, true));
+    let rt = host.runtime_mut().expect("runtime");
+    rt.set_reference_placement(made, [border - 5.0, 9000.0, 0.0], [0.0; 3]);
+    host.cell_unloaded(next_key);
+    settle(&mut host, &mut scene);
+    assert_eq!(state(&host), (true, true), "in the town now");
+
+    let rt = host.runtime_mut().expect("runtime");
+    let obj = |id| sky_papyrus::ObjRef::new(sky_runtime::form_handle(id), "ObjectReference");
+    let to = vec![sky_papyrus::Value::Object(obj(gid(fx::INN_BOTTLE)))];
+    rt.vm_mut().call_method(obj(made), "MoveTo", to);
+    settle(&mut host, &mut scene);
+    let rt = host.runtime().expect("runtime");
+    assert_eq!(rt.loose_item(made).map(|l| l.cell), Some(inn));
+    assert_eq!(state(&host), (false, false), "it left the loaded cells");
+    host.cell_loaded_in(CellKey::Interior, Some(inn), Vec::new());
+    settle(&mut host, &mut scene);
+    assert_eq!(state(&host), (true, true), "it loads with the inn");
 }

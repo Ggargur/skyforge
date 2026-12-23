@@ -39,7 +39,7 @@ use sky_world::{
 };
 
 /// Eye height of the player above a spawn marker, in units.
-pub const EYE_HEIGHT: f32 = 120.0;
+pub const EYE_HEIGHT: f32 = sky_runtime::PLAYER_EYE_HEIGHT;
 
 /// `COCMarkerHeading` and `XMarkerHeading` base objects in `Skyrim.esm`.
 const SPAWN_MARKER_BASES: [u32; 2] = [0x0000_0032, 0x0000_0034];
