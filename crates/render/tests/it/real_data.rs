@@ -863,3 +863,53 @@ fn refraction_census() {
     assert!(c.1 > 0, "no pure distortion shapes found");
     assert_eq!(c.0 - c.1, c.3, "coloured refraction shapes must all draw");
 }
+
+/// #461: the `CurrentPlane` sheets across the tall waterfall have no shader
+/// property and are not drawn; an emitter mesh without one still emits.
+#[test]
+#[ignore = "needs SKYRIM_DATA"]
+fn shapes_with_no_shader_are_not_drawn_and_still_emit() {
+    let vfs = vanilla_with_dlc();
+    let read = |p: &str| vfs.read(p).expect(p);
+    let fall = Model::from_nif_bytes(&read("meshes/effects/fxwaterfallbodytall.nif")).unwrap();
+    assert!(!fall.shapes.is_empty());
+    let named = |s: &[sky_render::model::ModelShape]| {
+        s.iter()
+            .filter(|s| {
+                s.name
+                    .as_deref()
+                    .is_some_and(|n| n.starts_with("CurrentPlane"))
+            })
+            .count()
+    };
+    assert_eq!(named(&fall.shapes), 0);
+    assert!(named(&fall.unshaded) > 0);
+
+    let nif = Nif::parse(&read("meshes/dlc01/effects/powerwordgaan.nif")).unwrap();
+    let emitting = (0..nif.blocks().len() as u32)
+        .filter_map(|i| sky_render::particles::ParticleSystemDesc::from_nif(&nif, i))
+        .flat_map(|d| d.emitters)
+        .filter(|e| matches!(&e.volume, sky_render::particles::Volume::Points(p) if !p.is_empty()))
+        .count();
+    assert!(emitting > 0);
+}
+
+/// #461: a particle system with no shader property came out as black
+/// squares; one with a shader and no texture still plays.
+#[test]
+#[ignore = "needs SKYRIM_DATA"]
+fn a_particle_system_with_no_shader_is_not_drawn() {
+    let vfs = vanilla_with_dlc();
+    let systems = |p: &str| {
+        let nif = Nif::parse(&vfs.read(p).expect(p)).unwrap();
+        (0..nif.blocks().len() as u32)
+            .filter_map(|i| sky_render::particles::ParticleSystemDesc::from_nif(&nif, i))
+            .filter_map(|d| d.name)
+            .collect::<Vec<_>>()
+    };
+    let gol = systems("meshes/dlc02/dungeons/nordic/powerwordgol.nif");
+    assert!(!gol.is_empty());
+    assert!(!gol.iter().any(|n| n == "STREAKSARRAY09"), "{gol:?}");
+    let rune = systems("meshes/dlc02/effects/runefrenzyprojectile.nif");
+    assert!(rune.iter().any(|n| n == "particleSparks01"), "{rune:?}");
+}

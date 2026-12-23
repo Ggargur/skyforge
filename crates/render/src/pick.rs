@@ -28,12 +28,14 @@ fn index_list(i: &Indices) -> Vec<u32> {
 }
 
 impl PickMesh {
-    /// Every triangle of every shape of `model`; effect shapes only with
+    /// Every triangle of every shape of `model`, the ones with no shader
+    /// ([`Model::unshaded`]) too; effect shapes only with
     /// `draw_effects` (placed references do not draw them, so a ray must
     /// not stop on them either).
     pub fn from_model(model: &Model, draw_effects: bool) -> PickMesh {
         let mut out = PickMesh::default();
-        for s in model.shapes.iter().filter(|s| draw_effects || !s.effect) {
+        let shapes = model.shapes.iter().chain(&model.unshaded);
+        for s in shapes.filter(|s| draw_effects || !s.effect) {
             let base = out.positions.len() as u32;
             let m = s.mesh.transform;
             out.positions.extend(
@@ -249,6 +251,7 @@ mod tests {
                 block: u32::MAX,
                 effect: false,
             }],
+            unshaded: Vec::new(),
             bounds: None,
             weight_heavy: None,
             root: None,

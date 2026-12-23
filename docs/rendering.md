@@ -87,6 +87,14 @@ With `--no-scripts` only the initially-disabled flag hides a reference.
 
 Markers are hidden by their record flag.
 
+A shape of a model with no shader property is not drawn (#461): nothing can
+texture it (none of the game's has texture coordinates), and drawn with the
+default material it is a flat white solid, such as the sheets across the
+waterfalls. The crosshair still meets such shapes, and they count in the
+model's box, as before: some activators have nothing else. Particle mesh
+emitters read their meshes from the NIF, so they keep theirs.
+TODO(unverified): that the original draws none of them.
+
 A primitive reference (`XPRM`: a trigger box or sphere, a collision box)
 has collision and nothing to draw. It goes to the collision world only, both
 when its cell is shown and when the cell is prefetched behind a load door;
@@ -790,6 +798,10 @@ are camera-facing quads drawn after the blended geometry, sorted back to
 front by system, with the system's effect material. Strip systems
 (`BSStripParticleSystem`) are drawn as plain particles; colliders and mesh
 emitters' meshes are not done (#208).
+A system with no shader property is not drawn (black squares otherwise,
+#461); one with a shader and no texture plays on the white fallback, as
+the two rune projectiles' additive sparks do. TODO(unverified): what the
+original shows for either.
 
 The materials effects bind for themselves (particle systems, animated
 shapes, membranes) keep their textures while the effect plays, whatever the
