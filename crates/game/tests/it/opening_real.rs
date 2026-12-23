@@ -268,7 +268,6 @@ fn riders_stay_in_their_seats(r: &mut Headless, ties: &[(GlobalFormId, Tether)])
         );
     }
     // The eye is on the seat at the cart's back right, not at its origin.
-    let cart = r.session.ride_pose(me).expect("riding");
     let view = r.step(&Default::default()).camera;
     let cart = r.session.ride_pose(me).expect("seated");
     let eye = cart.inverse().transform_point3(view.position);
