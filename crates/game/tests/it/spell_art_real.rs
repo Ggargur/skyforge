@@ -322,3 +322,100 @@ fn shader_addons_and_enchantment_art_resolve_and_load() {
     println!("{ground} weapon bases play enchant art on the ground");
     assert!(ground > 10, "{ground}");
 }
+
+/// The ghost's shader and a visual effect with art and shader (the absorb
+/// spells'), played by a script on an actor and on a thing.
+#[test]
+#[ignore = "needs SKYRIM_DATA"]
+fn what_scripts_play_is_drawn_on_actors_and_things_and_stops() {
+    use glam::{Mat4, Vec3};
+    use sky_game::sink::RecordingScene;
+    use sky_game::spell_art::SpellArt;
+    use sky_game::spell_fx::{FxFrame, SpellFx};
+    use sky_loadorder::GlobalFormId;
+    use sky_runtime::Runtime;
+    use sky_runtime::script_effects::ScriptEffect;
+
+    let (world, _) = open();
+    let world = Arc::new(world);
+    let mut rt = Runtime::new(
+        world.clone(),
+        sky_papyrus::MemorySource::default(),
+        sky_papyrus::MemoryLog::default(),
+    );
+    let (ghost, absorb) = (GlobalFormId(0x0003_B6CB), GlobalFormId(0x000A_BEFB));
+    let (actor, thing) = (GlobalFormId(0x0001_A696), GlobalFormId(0x0001_A697));
+    let effect = |target, form| ScriptEffect {
+        target,
+        form,
+        facing: None,
+        elapsed: 3.0,
+        duration: None,
+    };
+    let mut snapshot = rt.snapshot();
+    snapshot.script_effects = vec![
+        effect(actor, ghost),
+        effect(actor, absorb),
+        effect(thing, ghost),
+        effect(thing, absorb),
+        // Neither drawn nor shown: nothing is drawn for it.
+        effect(GlobalFormId(0x0001_A698), ghost),
+    ];
+    rt.restore(&snapshot);
+
+    let mut art = SpellArt::default();
+    let visual = art.visual(&world, absorb).expect("an RFCT");
+    assert!(
+        visual.art.is_some() && visual.shader.is_some(),
+        "{visual:?}"
+    );
+    assert!(art.visual(&world, ghost).is_none(), "an EFSH");
+
+    let mut combat = sky_game::combat::Combat::new(Default::default());
+    let mut scene = RecordingScene::default();
+    // The actor is drawn.
+    scene.instances.push(sky_render::Instance {
+        actor: Some(Default::default()),
+        model: sky_game::adapt::actor_key(actor),
+        transform: Mat4::IDENTITY,
+        emittance: None,
+        alternate: None,
+        water: None,
+    });
+    let mut fx = SpellFx::default();
+    let draw = |rt: &Runtime,
+                combat: &mut sky_game::combat::Combat,
+                art: &mut SpellArt,
+                fx: &mut SpellFx,
+                scene: &mut RecordingScene| {
+        let at = Mat4::from_translation(Vec3::new(10.0, 20.0, 30.0));
+        let frame = FxFrame {
+            world: &world,
+            rt: Some(rt),
+            combat,
+            art,
+            place: &|id| (id == actor).then_some((Vec3::ZERO, 0.0, 128.0)),
+            thing: &move |id| (id == thing).then(|| ("meshes/clutter/bucket02a.nif".into(), at)),
+            clock: 1.0,
+        };
+        fx.update(frame, scene);
+    };
+    draw(&rt, &mut combat, &mut art, &mut fx, &mut scene);
+    // The actor: a membrane for each shader; the thing: over its model.
+    assert_eq!(scene.membranes.len(), 2, "{:?}", scene.membranes.keys());
+    assert_eq!(scene.model_membranes.len(), 2);
+    assert_eq!(scene.effects.len(), 2, "the visual effect's art, twice");
+    let there = Vec3::new(10.0, 20.0, 30.0);
+    assert!(
+        scene
+            .effects
+            .values()
+            .any(|(_, m, _)| m.w_axis.truncate() == there)
+    );
+
+    let mut snapshot = rt.snapshot();
+    snapshot.script_effects.clear();
+    rt.restore(&snapshot);
+    draw(&rt, &mut combat, &mut art, &mut fx, &mut scene);
+    assert!(scene.membranes.is_empty() && scene.effects.is_empty());
+}

@@ -403,6 +403,7 @@ fn runtime_diff(a: &RuntimeSnapshot, b: &RuntimeSnapshot) -> Vec<String> {
         rng,
         say_waiting,
         scenes,
+        script_effects,
         shouts,
         powers_used,
         sound_plays,
@@ -527,6 +528,7 @@ fn runtime_diff(a: &RuntimeSnapshot, b: &RuntimeSnapshot) -> Vec<String> {
         o.push("followers".into());
     }
     list("teammates", teammates, &b.teammates, &mut o);
+    list("script_effects", script_effects, &b.script_effects, &mut o);
     list("teleports", teleports, &b.teleports, &mut o);
     one("tethers", tethers, &b.tethers, &mut o);
     list("held_idles", held_idles, &b.held_idles, &mut o);

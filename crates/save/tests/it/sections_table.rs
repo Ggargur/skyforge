@@ -491,6 +491,14 @@ fn full_save() -> SaveGame {
     };
     // `TEAM`
     rt.teammates = vec![f(39), f(40)];
+    // `SCFX`
+    rt.script_effects = vec![sky_runtime::script_effects::ScriptEffect {
+        target: f(41),
+        form: f(42),
+        facing: Some(f(2)),
+        elapsed: 1.5,
+        duration: Some(8.0),
+    }];
     // `THIF`
     rt.lockpicking = LockpickSnapshot {
         health: 0.5,
@@ -596,6 +604,7 @@ const PINS: &[([u8; 4], u64, usize, u64)] = &[
     (*b"RIDE", 1, 8, 0x858a978c09449802),
     (*b"RSET", 1, 27, 0x6156589b14aa6b36),
     (*b"RUNT", 1, 60, 0xbc495fdae247ff28),
+    (*b"SCFX", 1, 21, 0x46d22876e5a10084),
     (*b"SCNE", 1, 17, 0x0a7ae385c1549ee2),
     (*b"SHOU", 1, 28, 0xedc9dd1465758319),
     (*b"SKY_", 1, 19, 0xd2914715561265ab),

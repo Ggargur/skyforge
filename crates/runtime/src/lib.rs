@@ -422,6 +422,7 @@ mod runtime;
 mod runtime_items;
 pub mod scene_idles;
 pub mod scenes;
+pub mod script_effects;
 pub mod scripts;
 pub mod shouts;
 pub mod smithing;

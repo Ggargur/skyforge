@@ -279,6 +279,8 @@ pub struct RuntimeSnapshot {
     pub story: crate::story::StorySnapshot,
     /// Ranks and dressing ([`crate::followers`]).
     pub followers: crate::followers::FollowersSnapshot,
+    /// What scripts play, the oldest first.
+    pub script_effects: Vec<crate::script_effects::ScriptEffect>,
     /// The player's teammates, sorted.
     pub teammates: Vec<GlobalFormId>,
     pub teleports: Vec<Teleport>,
@@ -530,6 +532,7 @@ impl Runtime {
             rng,
             save_requests: _,
             scenes,
+            script_effects,
             followers,
             shouts,
             shown_cells: _,
@@ -591,6 +594,7 @@ impl Runtime {
         let shouts = shouts.snapshot();
         let speech = speech.snapshot();
         let story = story.snapshot();
+        let script_effects = script_effects.clone();
         let teammates = teammates.iter().copied().collect();
         let held_idles = scene_idles.snapshot();
         let tethers = tethers.iter().map(|(c, t)| (*c, *t)).collect();
@@ -886,6 +890,7 @@ impl Runtime {
             stats,
             story,
             followers,
+            script_effects,
             teammates,
             teleports,
             tethers,
@@ -1196,6 +1201,7 @@ impl Runtime {
         st.player_marker = snap.player_marker;
         st.followers.restore(&snap.followers);
         st.restore_teammates(&snap.teammates);
+        st.script_effects = snap.script_effects.clone();
         st.character = snap.character.clone();
         // A save naming something else than a race has the record's.
         st.character.look = st.character.look.filter(|l| st.race_info(l.race).is_some());

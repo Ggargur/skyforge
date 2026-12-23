@@ -136,6 +136,50 @@ impl<'a> RecordView<'a> for Arto<'a> {
     }
 }
 
+/// Flags of a visual effect ([`Rfct::flags`]).
+pub mod rfct_flags {
+    /// The art turns to face the object the script names.
+    pub const ROTATE_TO_FACE_TARGET: u32 = 1;
+    /// The art is at the camera and follows it.
+    pub const ATTACH_TO_CAMERA: u32 = 2;
+    /// An art at the camera turns with the view.
+    pub const INHERIT_ROTATION: u32 = 4;
+}
+
+/// A visual effect (`RFCT`, a script's `VisualEffect`): an art object and
+/// an effect shader, either may be none. `DATA` is the art (`ARTO`), the
+/// shader (`EFSH`) and the flags, four bytes each (UESP, "Mod File
+/// Format/RFCT", read as a web search's excerpt; all 168 in the five masters
+/// have a `DATA` of 12 bytes).
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct Rfct<'a> {
+    pub form_id: u32,
+    pub edid: Cow<'a, str>,
+    pub art: u32,
+    pub shader: u32,
+    /// See [`rfct_flags`].
+    pub flags: u32,
+    pub subrecords: Vec<Subrecord<'a>>,
+    pub unknown: Vec<Unknown<'a>>,
+}
+
+impl<'a> RecordView<'a> for Rfct<'a> {
+    const SIGNATURE: [u8; 4] = *b"RFCT";
+    view_accessors!();
+    fn decode(body: &'a RecordBody<'_>, _loc: bool) -> Result<Self> {
+        decode_with!(Rfct, b"RFCT", body, v, |sig, d| {
+            match sig {
+                b"EDID" => v.edid = text(d),
+                b"DATA" => {
+                    (v.art, v.shader, v.flags) = parse(d, |c| Ok((c.u32()?, c.u32()?, c.u32()?)))?;
+                }
+                _ => return Ok(false),
+            }
+            Ok(true)
+        })
+    }
+}
+
 /// An alpha (or particle birth) curve of an effect shader: it ramps up
 /// from 0 to `full_ratio` in `fade_in` seconds, stays there `full`
 /// seconds, falls to `persistent_ratio` in `fade_out` seconds and stays
