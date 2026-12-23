@@ -1534,6 +1534,16 @@ impl Runtime {
         lock(&self.shared).choose_feature(feature, form)
     }
 
+    /// The tint sliders: each with its places and the worn one's.
+    pub fn tint_choices(&mut self) -> Vec<(crate::character::TintSlot, usize, usize)> {
+        lock(&self.shared).tint_choices()
+    }
+
+    /// Takes a place of one of [`Runtime::tint_choices`].
+    pub fn choose_tint(&mut self, slot: crate::character::TintSlot, at: usize) {
+        lock(&self.shared).choose_tint(slot, at)
+    }
+
     /// Character creation's race and sex ([`crate::character`]); true when
     /// either changed, after `OnRaceSwitchComplete` for a new race.
     pub fn set_player_look(&mut self, look: crate::character::Look) -> bool {
