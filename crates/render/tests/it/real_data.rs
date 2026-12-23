@@ -3,7 +3,6 @@
 
 use std::collections::BTreeMap;
 use std::path::PathBuf;
-use std::sync::Mutex;
 use std::time::Instant;
 
 use sky_dds::Dds;
@@ -66,30 +65,27 @@ fn par_check<S: Default + Send>(
     f: impl Fn(&str, &[u8], &mut S) -> Result<(), String> + Sync,
     merge: impl Fn(&mut S, S) + Sync,
 ) -> (S, Vec<(String, String)>) {
-    let total = Mutex::new((S::default(), Vec::new()));
-    let threads = std::thread::available_parallelism().map_or(4, |n| n.get());
-    std::thread::scope(|s| {
-        for part in paths.chunks(paths.len().div_ceil(threads).max(1)) {
-            let (f, merge, total) = (&f, &merge, &total);
-            s.spawn(move || {
-                let mut st = S::default();
-                let mut fails = Vec::new();
-                for p in part {
-                    let r = vfs
-                        .read(p)
-                        .map_err(|e| e.to_string())
-                        .and_then(|b| f(p, &b, &mut st));
-                    if let Err(e) = r {
-                        fails.push((p.to_string(), e));
-                    }
-                }
-                let mut t = total.lock().expect("lock");
-                merge(&mut t.0, st);
-                t.1.extend(fails);
-            });
+    // Small blocks, so no core is left with all the large files at the end.
+    let parts = crate::par_blocks(paths, 32, |block| {
+        let mut st = S::default();
+        let mut fails = Vec::new();
+        for p in block {
+            let r = vfs
+                .read(p)
+                .map_err(|e| e.to_string())
+                .and_then(|b| f(p, &b, &mut st));
+            if let Err(e) = r {
+                fails.push((p.to_string(), e));
+            }
         }
+        (st, fails)
     });
-    total.into_inner().expect("lock")
+    let mut total = (S::default(), Vec::new());
+    for (st, fails) in parts {
+        merge(&mut total.0, st);
+        total.1.extend(fails);
+    }
+    total
 }
 
 fn report(fails: &[(String, String)]) {

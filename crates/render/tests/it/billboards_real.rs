@@ -68,17 +68,42 @@ fn lie(pts: &[Vec3]) -> Lie {
     }
 }
 
-/// Per billboard mode, how many cards lie each way (per node, its
-/// meshes' vertices together), and their files.
-fn scan(vfs: &Vfs) -> BTreeMap<u16, BTreeMap<Lie, (usize, Vec<String>)>> {
-    let mut out: BTreeMap<u16, BTreeMap<Lie, (usize, Vec<String>)>> = BTreeMap::new();
+/// Per billboard mode, how many cards lie each way, and their files.
+type Lies = BTreeMap<u16, BTreeMap<Lie, (usize, Vec<String>)>>;
+
+/// How many files are listed for each way of lying.
+const LISTED: usize = 80;
+
+/// The [`Lies`] of every vanilla mesh (per node, its meshes' vertices
+/// together).
+fn scan(vfs: &Vfs) -> Lies {
     let paths: Vec<String> = vfs
         .list("meshes/")
         .filter(|p| p.ends_with(".nif"))
         .map(str::to_owned)
         .collect();
+    let mut out = Lies::new();
+    // Merged in the order of the paths: the files listed are the first ones.
+    for part in crate::par_blocks(&paths, 64, |block| scan_files(vfs, block)) {
+        for (mode, lies) in part {
+            for (lie, (n, files)) in lies {
+                let entry = out.entry(mode).or_default().entry(lie).or_default();
+                entry.0 += n;
+                for file in files {
+                    if entry.1.len() < LISTED && !entry.1.contains(&file) {
+                        entry.1.push(file);
+                    }
+                }
+            }
+        }
+    }
+    out
+}
+
+fn scan_files(vfs: &Vfs, paths: &[String]) -> Lies {
+    let mut out = Lies::new();
     for path in paths {
-        let Ok(bytes) = vfs.read(&path) else { continue };
+        let Ok(bytes) = vfs.read(path) else { continue };
         let Ok(nif) = Nif::parse(&bytes) else {
             continue;
         };
@@ -135,7 +160,7 @@ fn scan(vfs: &Vfs) -> BTreeMap<u16, BTreeMap<Lie, (usize, Vec<String>)>> {
                 .entry(lie(&pts))
                 .or_default();
             entry.0 += 1;
-            if entry.1.len() < 80 && !entry.1.contains(&path) {
+            if entry.1.len() < LISTED && !entry.1.contains(path) {
                 entry.1.push(path.clone());
             }
         }
