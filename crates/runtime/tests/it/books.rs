@@ -161,4 +161,7 @@ fn the_read_books_are_saved() {
         copy.read_book(player, iid(SKILL_BOOK), ReadFrom::Inventory),
         BookRead::default()
     );
+    // The counts come back, and what was read does not count again.
+    assert_eq!(copy.query_stat("Books Read"), 2);
+    assert_eq!(copy.query_stat("Skill Books Read"), 1);
 }
