@@ -146,7 +146,9 @@ fn blow_effects<A: AudioOut>(
         if matches!(b.outcome, sky_runtime::actor_values::HitOutcome::Ignored) {
             continue;
         }
-        let striker = match (b.kind, b.source) {
+        // An item enchanted at play strikes and blocks as its base.
+        let source = b.source.map(|f| rt.base_item(f));
+        let striker = match (b.kind, source) {
             (BlowKind::Melee | BlowKind::Shot, Some(w)) => Striker::Weapon(w),
             (BlowKind::Melee, None) => Striker::Unarmed,
             (BlowKind::Bash, Some(w)) => Striker::Bash(w),
@@ -159,7 +161,7 @@ fn blow_effects<A: AudioOut>(
             striker,
             rt.actor_race(b.attacker),
             rt.actor_race(b.target),
-            b.blocked_with,
+            b.blocked_with.map(|f| rt.base_item(f)),
         ) else {
             continue;
         };
@@ -308,7 +310,11 @@ impl<A: AudioOut> Session<A> {
         if paused && let Some(rt) = self.scripts.as_mut().and_then(|s| s.host.runtime_mut()) {
             ai.sync_player_gear(&**world, rt);
         }
-        let gear = ai.gear_of(me).cloned();
+        let rt = self.scripts.as_ref().and_then(|s| s.host.runtime());
+        // What the body and the view model are drawn from.
+        let gear = ai
+            .gear_of(me)
+            .map(|g| rt.map_or_else(|| g.clone(), |rt| g.as_drawn(rt)));
         if ai.driver.player_graph().is_none() {
             let body = &mut self.player_body;
             match body.loading.as_ref().map(Receiver::try_recv) {

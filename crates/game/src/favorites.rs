@@ -119,8 +119,9 @@ pub fn entries(
             };
             let mut text = match inv.tempered.get(&f.form) {
                 Some(&q) => {
+                    let record = view.catalog.record_of(f.form);
                     let texts = view.catalog.crafting_texts(world, names);
-                    improved(world, texts, f.form, &item, q).name
+                    improved(world, texts, record, &item, q).name
                 }
                 None => item.name.clone(),
             };

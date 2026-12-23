@@ -272,6 +272,26 @@ fn race_face_types() {
 }
 
 #[test]
+fn race_presets() {
+    let r = rec(
+        b"RACE",
+        1,
+        &[
+            sub(b"NAM0", &[]),
+            sub(b"MNAM", &[]),
+            sub(b"RPRM", &id(0x40)),
+            sub(b"RPRM", &id(0x41)),
+            sub(b"NAM0", &[]),
+            sub(b"FNAM", &[]),
+            sub(b"RPRF", &id(0x50)),
+        ],
+    );
+    let r = Race::decode(body(&r), false).unwrap();
+    assert_eq!(r.head_data[0].presets, [FormRef(0x40), FormRef(0x41)]);
+    assert_eq!(r.head_data[1].presets, [FormRef(0x50)]);
+}
+
+#[test]
 fn race_and_npc_tint_layers() {
     let value = |v: f32| sub(b"TINV", &f(v));
     let r = rec(

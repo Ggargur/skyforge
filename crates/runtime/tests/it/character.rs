@@ -7,7 +7,7 @@ use sky_loadorder::GlobalFormId;
 use sky_papyrus::testutil::{Func, Script};
 use sky_papyrus::{MemoryLog, MemorySource, ObjRef, Value};
 use sky_records::actors::HeadPartType;
-use sky_runtime::character::{Choices, Feature, Look, MAX_NAME};
+use sky_runtime::character::{Choices, Feature, Features, Look, MAX_NAME};
 use sky_runtime::{Runtime, form_handle};
 
 const PLAYER: u32 = 0x7;
@@ -222,6 +222,10 @@ const NORDS: u32 = 0x410;
 const ELVES: u32 = 0x411;
 const BROWN: u32 = 0x420;
 const BLOND: u32 = 0x421;
+/// Listed twice: one place of the slider.
+const PRESET: u32 = 0x430;
+/// Listed, but of another race: no place of the slider.
+const ELF_PRESET: u32 = 0x431;
 
 fn form(tag: &[u8; 4], id: u32) -> Vec<u8> {
     sub(tag, &id.to_le_bytes())
@@ -273,11 +277,26 @@ fn head_runtime() -> (Runtime, std::sync::Arc<sky_world::World<'static>>) {
     race.extend(form(b"HEAD", RACE_HAIR));
     race.extend(form(b"AHCM", BROWN));
     race.extend(form(b"AHCM", BLOND));
+    race.extend(form(b"RPRM", PRESET));
+    race.extend(form(b"RPRM", PRESET));
+    race.extend(form(b"RPRM", ELF_PRESET));
     f.extend(group(*b"RACE", 0, &record(b"RACE", 0, NORD, &race)));
     let mut npc = sub(b"ACBS", &[0u8; 24]);
     npc.extend(form(b"RNAM", NORD));
     npc.extend(sub(b"NAM7", &100.0f32.to_le_bytes()));
-    f.extend(group(*b"NPC_", 0, &record(b"NPC_", 0, PLAYER, &npc)));
+    let mut preset = sub(b"ACBS", &[0u8; 24]);
+    preset.extend(form(b"RNAM", NORD));
+    preset.extend(form(b"PNAM", OTHER_HAIR));
+    preset.extend(form(b"HCLF", BLOND));
+    preset.extend(sub(b"NAM7", &33.3f32.to_le_bytes()));
+    let morphs = [0.35f32; 19].map(f32::to_le_bytes).concat();
+    preset.extend(sub(b"NAM9", &morphs));
+    let mut elf = sub(b"ACBS", &[0u8; 24]);
+    elf.extend(form(b"RNAM", ELF));
+    let mut npcs = record(b"NPC_", 0, PLAYER, &npc);
+    npcs.extend(record(b"NPC_", 0, PRESET, &preset));
+    npcs.extend(record(b"NPC_", 0, ELF_PRESET, &elf));
+    f.extend(group(*b"NPC_", 0, &npcs));
     let world = world_of(vec![("Test.esm", f)]);
     let rt = Runtime::new(world.clone(), MemorySource::default(), MemoryLog::default());
     (rt, world)
@@ -372,4 +391,69 @@ fn a_type_the_race_does_not_list_leaves_the_slider_with_it() {
     assert_eq!(value(&rt), Some(1));
     assert!(!rt.choose_face(0, 20) && !rt.choose_face(18, 3));
     assert_eq!(world.settings_reads(), reads);
+}
+
+/// A preset replaces what was chosen and every slider stands where it puts
+/// it, with its own fine values; a slider moved after changes only itself.
+#[test]
+fn a_preset_replaces_the_choices_and_later_sliders_go_over_it() {
+    let (mut rt, world) = head_runtime();
+    let hair = Feature::Part(HeadPartType::Hair);
+    rt.set_player_weight(70);
+    rt.choose_feature(hair, g(RACE_HAIR));
+    rt.choose_face(0, 0);
+    assert_eq!(rt.preset_choice(), (2, 0), "the start and one preset");
+    rt.choose_preset(1);
+    assert_eq!(rt.preset_choice(), (2, 1));
+    assert_eq!(rt.player_features().head_parts, []);
+    assert_eq!(rt.player_weight(), 33);
+    let (parts, color, weight) = drawn(&rt, &world);
+    assert_eq!((parts, weight), (vec!["Part1026".into()], 0.333));
+    assert_eq!(color.expect("colour")[0], f32::from(BLOND as u8) / 255.0);
+    let choices = rt.character_choices();
+    assert_eq!((choices[0].at, choices[1].at), (1, 1), "hair and colour");
+    // 0.35 stands at the tenth 4: place 14 of -10..=10.
+    let morph = rt.face_choices().into_iter().find(|c| c.0 == 0);
+    assert_eq!(morph, Some((0, 21, 14)));
+
+    rt.choose_feature(hair, g(RACE_HAIR));
+    let (parts, color, weight) = drawn(&rt, &world);
+    assert_eq!(
+        (parts, weight),
+        (vec!["Part1025".into(), "Part1030".into()], 0.333)
+    );
+    assert!(color.is_some(), "the preset's colour stays");
+
+    let mut snap = rt.snapshot();
+    let (mut loaded, _) = head_runtime();
+    loaded.restore(&snap);
+    assert_eq!(loaded.preset_choice(), (2, 1));
+    // A save naming no preset of the race: the record's head stands.
+    for hostile in [ELF_PRESET, BROWN, 0x999] {
+        snap.character.features = Features {
+            preset: Some(g(hostile)),
+            ..Features::default()
+        };
+        loaded.restore(&snap);
+        assert_eq!(loaded.preset_choice(), (2, 0), "{hostile:x}");
+        assert_eq!(drawn(&loaded, &world).2, 1.0, "{hostile:x}");
+    }
+
+    // Another sex has its own presets; place 0 is the start again.
+    rt.choose_preset(9);
+    assert_eq!(rt.preset_choice(), (2, 1), "no such place");
+    rt.set_player_look(Look {
+        race: g(NORD),
+        female: true,
+    });
+    assert_eq!(rt.player_features().preset, None);
+    assert_eq!(rt.preset_choice(), (1, 0));
+    rt.set_player_look(Look {
+        race: g(NORD),
+        female: false,
+    });
+    rt.choose_preset(1);
+    rt.choose_preset(0);
+    assert_eq!(rt.player_features(), Default::default());
+    assert_eq!(rt.player_weight(), 100);
 }

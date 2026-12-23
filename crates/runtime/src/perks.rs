@@ -574,6 +574,8 @@ impl State {
 
     /// The skill (actor value index) of a weapon; None for anything else.
     pub(crate) fn weapon_skill(&mut self, weapon: GlobalFormId) -> Option<i32> {
+        // One enchanted at play is the weapon it was made from.
+        let weapon = self.base_item(weapon);
         if let Some(s) = self.perks.weapon_skills.get(&weapon) {
             return *s;
         }

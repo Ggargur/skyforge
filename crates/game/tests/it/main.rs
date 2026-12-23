@@ -54,6 +54,7 @@ mod loads;
 mod local_map;
 mod locomotion_real;
 mod lod_real;
+mod made_items_real;
 mod magic;
 mod magic_menu;
 mod magic_menu_real;

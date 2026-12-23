@@ -124,3 +124,55 @@ fn a_layer_index_listed_twice_keeps_one_choice() {
     let both = face(&l, &lips).choose(TintSlot::Color(2), 0);
     assert_eq!(both.expect("cheeks").len(), 2);
 }
+
+/// An Orc preset wears two paints and a Khajiit one three: a new colour for
+/// the first leaves the others.
+#[test]
+fn a_colour_for_one_of_two_worn_paints_leaves_the_other() {
+    let l = layers();
+    let tint = |index| NpcTint {
+        index,
+        rgb: [10; 3],
+        value: 100,
+    };
+    let own = [tint(2), tint(3)];
+    let record = Some(Record {
+        tints: &own,
+        qnam: None,
+    });
+    fn worn<'a>(
+        layers: &'a [TintLayer],
+        chosen: &'a [TintChoice],
+        own: Option<Record<'a>>,
+    ) -> Face<'a> {
+        Face {
+            own,
+            ..face(layers, chosen)
+        }
+    }
+    let painted = |chosen: &[TintChoice]| {
+        let paint = worn(&l, chosen, record).paint();
+        // Past the skin tone.
+        let greys = paint.iter().skip(1).map(|p| (p.mask.clone(), p.rgb[0]));
+        greys.collect::<Vec<_>>()
+    };
+    let colour = worn(&l, &[], record)
+        .choose(TintSlot::PaintColor, 1)
+        .expect("colour");
+    assert_eq!(
+        painted(&colour),
+        [("textures/2.dds".into(), 20), ("textures/3.dds".into(), 10)]
+    );
+    // The paint slider still takes both off, for none or another.
+    for at in [0, 2] {
+        let chosen = worn(&l, &colour, record)
+            .choose(TintSlot::Paint, at)
+            .expect("paint");
+        assert_eq!(painted(&chosen).len(), at.min(1), "{at}");
+        // Back on the first one's place both show again.
+        let back = worn(&l, &chosen, record)
+            .choose(TintSlot::Paint, 1)
+            .expect("paint");
+        assert_eq!(painted(&back).len(), 2, "{at}");
+    }
+}

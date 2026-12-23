@@ -156,12 +156,17 @@ impl Face<'_> {
         if let Some(p) = self.chosen_for(layer) {
             return (p.rgb, p.value);
         }
-        // Another paint or dirt chosen takes this one off.
-        let replaced = matches!(group(layer.kind), WAR_PAINT | DIRT)
-            && self
-                .layers
-                .iter()
-                .any(|l| group(l.kind) == group(layer.kind) && self.chosen_for(l).is_some());
+        // Another paint or dirt chosen takes this one off. A new colour for
+        // the first the record wears is not another: some presets wear more.
+        let same = || (self.layers.iter()).filter(|l| group(l.kind) == group(layer.kind));
+        let replaced = matches!(group(layer.kind), WAR_PAINT | DIRT) && {
+            let worn =
+                |i| (self.own).is_some_and(|o| o.tints.iter().any(|t| t.index == i && t.value > 0));
+            let first = same().map(|l| l.index).find(|&i| worn(i));
+            same().any(|l| {
+                (self.chosen_for(l)).is_some_and(|p| p.value == 0 || first != Some(l.index))
+            })
+        };
         if replaced {
             return ([0; 3], 0);
         }
