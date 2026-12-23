@@ -65,12 +65,43 @@ pub(crate) fn ends_shout(event: &str) -> bool {
     event == "shoutStop" || EXHALES.iter().any(|e| e[0] == event)
 }
 
+/// A graph told `shoutStart` and not updated since, and what ends that
+/// shout, waiting for the update (with whether the weapons were out).
+#[derive(Debug, Clone, Copy, Default)]
+pub(crate) struct Inhale {
+    started: bool,
+    end: Option<(&'static str, bool)>,
+}
+
 /// Sends a graph the `event` its cast owes, `drawn` when its weapons are
-/// out. An exhale ([`exhale_event`]) goes as `shoutRelease` where the
+/// out. What ends a shout (its exhale, `shoutStop`), told with its
+/// `shoutStart` before an update, waits for it (`after_update`): no
+/// state takes it yet, and the graph would inhale for good.
+pub fn send_owed(a: &mut Animator, event: &'static str, drawn: bool) {
+    if event == "shoutStart" {
+        a.inhale = Inhale {
+            started: true,
+            end: None,
+        };
+    } else if a.inhale.started && ends_shout(event) {
+        a.inhale.end = Some((event, drawn));
+        return;
+    }
+    say(a, event, drawn);
+}
+
+/// The graph updated: what waited for it goes.
+pub(crate) fn after_update(a: &mut Animator) {
+    if let Some((event, drawn)) = std::mem::take(&mut a.inhale).end {
+        say(a, event, drawn);
+    }
+}
+
+/// `event` in the graph's terms. An exhale ([`exhale_event`]) goes as `shoutRelease` where the
 /// graph takes that, else as the human graphs' own; one that takes
 /// neither would inhale for good, and take no attack: its shout is
 /// stopped.
-pub fn send_owed(a: &mut Animator, event: &str, drawn: bool) {
+fn say(a: &mut Animator, event: &str, drawn: bool) {
     let event = match EXHALES.iter().find(|e| e[0] == event) {
         None => event,
         Some(_) if a.would_take("shoutRelease") => "shoutRelease",

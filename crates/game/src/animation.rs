@@ -428,6 +428,9 @@ pub struct Animator {
     /// Whether an enter event is sent until a state takes it
     /// ([`Animator::insist_on_enter`]), and the one not taken yet.
     insists: bool,
+    /// A shout's events that wait for an update
+    /// ([`crate::combat::shout::send_owed`]).
+    pub(crate) inhale: crate::combat::shout::Inhale,
     /// Whether it sneaks, and whether the graph was last told it does.
     sneaking: (bool, bool),
     owed_enter: Option<u16>,
@@ -530,6 +533,7 @@ impl Animator {
             settle: None,
             unsent: None,
             insists: false,
+            inhale: Default::default(),
             owed_enter: None,
             gait: Vec::new(),
             running: false,
@@ -1058,6 +1062,7 @@ impl Animator {
         }
         self.sneaking.1 = sneaking;
         self.instance.update(p, dt);
+        crate::combat::shout::after_update(self);
         if let Some(e) = self.attack_sent.take() {
             self.attack_taken = Some(self.instance.taken().contains(&e));
         }

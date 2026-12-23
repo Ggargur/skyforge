@@ -327,11 +327,18 @@ fn a_guard_and_a_bandit_fight_until_one_dies() {
     let mut blows = Vec::new();
     let mut times = Vec::new();
     let mut drawn = false;
+    // The sword each draws reaches its graph.
+    let mut in_hand = [false; 2];
     // Game settings were read at boot: never in a frame.
     let reads = f.setup.world.settings_reads();
     for _ in 0..(120.0 / DT) as usize {
         times.push(f.tick());
         drawn |= f.driver.take_weapon_changes().iter().any(|c| c.1.is_some());
+        for (seen, id) in in_hand.iter_mut().zip([guard, bandit]) {
+            let var = |name| f.driver.animator(id).and_then(|a| a.variable(name));
+            let right = var("iRightHandEquipped");
+            *seen |= right.is_some_and(|r| r > 0.0) && right == var("iRightHandType");
+        }
         for b in f.driver.combat.take_blows() {
             let (attacker, target) = if b.attacker == guard {
                 (&f.guard, &f.bandit)
@@ -376,6 +383,7 @@ fn a_guard_and_a_bandit_fight_until_one_dies() {
             break;
         }
     }
+    assert_eq!(in_hand, [true; 2], "the guard and the bandit hold weapons");
     let mean = times.iter().sum::<Duration>() / times.len().max(1) as u32;
     let max = times.iter().max().copied().unwrap_or_default();
     eprintln!(

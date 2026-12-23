@@ -614,3 +614,29 @@ fn a_weapon_only_in_the_left_hand_is_swung_by_the_left_button() {
     let swing = a.driver.combat.player_swinging().map(|s| s.swing);
     assert_eq!(swing, Some(Swing::Left));
 }
+
+#[test]
+fn a_weapon_put_in_the_left_hand_leaves_the_block_to_come_down() {
+    use sky_world::actors::{ActorRecords, EquippedWeapon, Form};
+    let (mut a, _) = Arena::town(PI);
+    let me = a.rt.player();
+    let Some(Form::Weapon(info)) = a.world.form(id(px::BOW)) else {
+        panic!("a weapon record");
+    };
+    let held = EquippedWeapon {
+        form: id(px::BOW),
+        info,
+    };
+    let mut gear = Gear {
+        weapon: Some(held),
+        ..Gear::default()
+    };
+    a.driver.combat.set_gear(me, gear.clone());
+    a.turn_only(vec![Act::Ready]);
+    a.turn_only(vec![Act::Block]);
+    // A script fills the left hand while the key is held.
+    gear.left = gear.weapon.clone();
+    a.driver.combat.set_gear(me, gear);
+    a.turn_only(vec![Act::Unblock]);
+    assert!(!a.driver.combat.player_drop().0, "the block stayed up");
+}
