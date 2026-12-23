@@ -24,3 +24,4 @@ mod training_menu;
 static HEAP: sky_ui::CountingAlloc = sky_ui::CountingAlloc;
 mod menu_clicks;
 mod menu_releases;
+mod wheel;

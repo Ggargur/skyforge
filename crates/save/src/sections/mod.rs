@@ -57,6 +57,7 @@ mod magic;
 mod markers;
 mod owners;
 mod player_marker;
+mod powers;
 mod progression;
 mod questions;
 mod ragdolls;
@@ -136,6 +137,7 @@ pub(crate) const OPTIONAL: &[SavedSection] = &[
     section!(b"PHYS", 1, bodies),
     section!(b"PMRK", 1, player_marker),
     section!(b"PROG", 1, progression),
+    section!(b"PWRS", 1, powers),
     section!(b"RGDL", 1, ragdolls),
     section!(b"RIDE", 1, rides),
     section!(b"RSET", 1, resets),

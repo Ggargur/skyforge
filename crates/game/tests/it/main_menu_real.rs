@@ -10,9 +10,9 @@ use sky_game::boot::GameLog;
 use sky_game::exterior::open_worldspace_from;
 use sky_game::load::Sources;
 use sky_game::main_menu::{Choice, MainMenuScreen, mount, open};
-use sky_game::session::{Input, Session, SessionConfig, UiConfig};
+use sky_game::session::{Input, Pointer, Session, SessionConfig, UiConfig};
 use sky_game::sink::{NoRender, RecordingScene};
-use sky_ui::{UiKey, UiLayer};
+use sky_ui::{SaveRow, UiKey, UiLayer, Value};
 use sky_world::World;
 use winit::keyboard::KeyCode;
 
@@ -227,6 +227,62 @@ fn the_keys_still_work_after_a_question_is_declined_and_a_held_one_answers_nothi
     tap(&mut s, UiKey::Up);
     tap(&mut s, UiKey::Enter);
     assert!(s.waiting(), "New is chosen");
+}
+
+/// The wheel through the screen's own input: the list of saves takes it,
+/// and none of it while a message box is over the menu.
+#[test]
+#[ignore = "needs the game (SKYRIM_DATA)"]
+fn the_wheel_scrolls_the_list_of_saves() {
+    const LIST: &str = "_root.MenuHolder.Menu_mc.SaveLoadListHolder.List_mc";
+    let dir = tempfile::tempdir().expect("dir");
+    let mut s = screen(dir.path());
+    s.ui_mut().main_menu().expect("menu").show(true);
+    steps(&mut s, None, 30);
+    // Continue, New, Load.
+    for key in [UiKey::Down, UiKey::Down, UiKey::Enter] {
+        tap(&mut s, key);
+    }
+    let rows: Vec<SaveRow> = (0..60)
+        .map(|n| SaveRow {
+            text: format!("save {n}"),
+            ..Default::default()
+        })
+        .collect();
+    let menu = s.ui_mut().main_menu().expect("menu");
+    menu.set_saves(&rows);
+    steps(&mut s, None, 30);
+    let menu = s.ui_mut().main_menu().expect("menu").menu_mut();
+    let (x, y) = menu.clip_center(LIST).expect("list");
+    let at = |s: &mut MainMenuScreen<FakeAudio>| {
+        let menu = s.ui_mut().main_menu().expect("menu").menu_mut();
+        match menu.get(&format!("{LIST}.scrollPosition")) {
+            Value::Number(n) => n,
+            v => panic!("not a number: {v:?}"),
+        }
+    };
+    let point = |s: &mut MainMenuScreen<FakeAudio>, p: Pointer| {
+        let pointer = vec![p];
+        s.step(
+            DT,
+            &Input {
+                pointer,
+                ..Input::default()
+            },
+            None,
+        );
+        steps(s, None, 20);
+    };
+    point(&mut s, Pointer::Cursor { x, y });
+    let start = at(&mut s);
+    point(&mut s, Pointer::Wheel { notches: -3.0 });
+    assert_eq!(at(&mut s) - start, 3.0);
+    point(&mut s, Pointer::Wheel { notches: 1.0 });
+    assert_eq!(at(&mut s) - start, 2.0);
+    s.ui_mut().message("A question", &["Ok"]);
+    steps(&mut s, None, 30);
+    point(&mut s, Pointer::Wheel { notches: -3.0 });
+    assert_eq!(at(&mut s) - start, 2.0);
 }
 
 /// The game's `loadingmenu.swf` through [`UiLayer`]: it takes the tip and

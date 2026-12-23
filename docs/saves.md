@@ -75,6 +75,7 @@ dropped and reported.
   (section `SUMN`, the creatures themselves are references made at play; a
   save without it has no summons); shouts: the words of power learned and unlocked, the shout in
   each voice slot and the time each voice still needs (section `SHOU`);
+- the greater powers used, with the game hour of each (section `PWRS`);
 - crime: the player's bounty with each faction, the crimes and their
   witnesses, the arrests it resists and the sentence it serves, with what
   the guards put in the evidence chest for it, what of it was worn, the

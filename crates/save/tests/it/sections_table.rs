@@ -424,6 +424,7 @@ fn full_save() -> SaveGame {
         equipped: vec![(f(20), f(22))],
         recovery: vec![(f(21), 3.0)],
     };
+    rt.powers_used = vec![(f(68), 30.5)];
     // `SKY_`
     rt.weather = WeatherState {
         current: Some(f(6)),
@@ -574,6 +575,7 @@ const PINS: &[([u8; 4], u64, usize, u64)] = &[
     (*b"PMRK", 1, 17, 0xd7c83dd466fb8595),
     (*b"PROG", 1, 24, 0xe7bb9d167b164bc6),
     (*b"PVM_", 1, 30, 0x042a3110292eaa1d),
+    (*b"PWRS", 1, 13, 0x1667882ddc1be187),
     (*b"RGDL", 1, 60, 0xd772bef4349378de),
     (*b"RIDE", 1, 8, 0x858a978c09449802),
     (*b"RSET", 1, 27, 0x6156589b14aa6b36),

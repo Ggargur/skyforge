@@ -19,6 +19,14 @@
 //! ([`ShoutSettings::words_held`]). The shout goes when the key is let
 //! go, or as soon as the hold reaches the last word the shouter has.
 //!
+//! # Powers
+//!
+//! The voice slot also holds a power. A lesser one (`SPIT` type 3) is used
+//! as often as wished; a greater one (type 2) once a day ([`power_ready`],
+//! the type's names as xEdit's definitions give them).
+//!
+//! [`power_ready`]: crate::Runtime::power_ready
+//!
 //! # Recovery
 //!
 //! After a shout the voice needs the recovery time of the last word
@@ -44,6 +52,12 @@ const DRAGON_SOULS: &str = "dragonsouls";
 /// Shouts kept at most per actor in a voice slot, and recoveries, and
 /// words known: past it new ones are ignored.
 pub const MAX_SHOUT_ENTRIES: usize = 65_536;
+
+/// Game hours after its use in which a greater power is spent. From search
+/// excerpts of UESP "Skyrim:Powers" ("once per game day") and of the
+/// Fextralife wiki (24 in-game hours). TODO(unverified): that the day
+/// counts from the use and not from midnight.
+const POWER_HOURS: f64 = 24.0;
 
 /// One word of a [`ShoutDef`].
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -132,6 +146,8 @@ pub enum NoShout {
     NoWords,
     /// The voice is still recovering.
     Recovering,
+    /// The greater power was used less than a day ago.
+    PowerUsed,
 }
 
 /// A shout that went.
@@ -158,6 +174,8 @@ pub(crate) struct ShoutData {
     pub(crate) equipped: BTreeMap<GlobalFormId, GlobalFormId>,
     /// Seconds each actor's voice still needs.
     pub(crate) recovery: BTreeMap<GlobalFormId, f32>,
+    /// Greater powers the player used, by the game hour of the use.
+    pub(crate) powers_used: BTreeMap<GlobalFormId, f64>,
     pub(crate) settings: ShoutSettings,
 }
 
@@ -188,6 +206,8 @@ impl ShoutData {
             unlocked,
             equipped,
             recovery,
+            // Saved apart ([`State::powers_snapshot`]).
+            powers_used: _,
             // Read from the load order.
             settings: _,
         } = self;
@@ -345,6 +365,44 @@ impl State {
             i.kind == MagicKind::Spell
                 && matches!(i.spell_type, spell_type::POWER | spell_type::LESSER_POWER)
         })
+    }
+
+    /// Whether the player can use `power` now: a greater power (`SPIT`
+    /// type 2) once in 24 game hours, anything else always. A use later
+    /// than the clock does not count, so no jump locks a power for good.
+    pub fn power_ready(&self, power: GlobalFormId) -> bool {
+        self.shouts
+            .powers_used
+            .get(&power)
+            .is_none_or(|&at| !(0.0..POWER_HOURS).contains(&(self.clock_game - at)))
+    }
+
+    /// The player used `power`: a greater one is spent for a day.
+    pub fn use_power(&mut self, power: GlobalFormId) {
+        let greater = self
+            .magic_item(power)
+            .is_some_and(|i| i.kind == MagicKind::Spell && i.spell_type == spell_type::POWER);
+        if !greater {
+            return;
+        }
+        let now = self.clock_game;
+        // What is over is not kept.
+        self.shouts
+            .powers_used
+            .retain(|_, at| (0.0..POWER_HOURS).contains(&(now - *at)));
+        if self.shouts.powers_used.len() < MAX_SHOUT_ENTRIES {
+            self.shouts.powers_used.insert(power, now);
+        }
+    }
+
+    /// Puts a save's powers back; what is not a time is dropped.
+    pub(crate) fn restore_powers(&mut self, used: &[(GlobalFormId, f64)]) {
+        self.shouts.powers_used = used
+            .iter()
+            .copied()
+            .filter(|(_, at)| at.is_finite() && *at >= 0.0)
+            .take(MAX_SHOUT_ENTRIES)
+            .collect();
     }
 
     /// `Game.IsWordUnlocked`.

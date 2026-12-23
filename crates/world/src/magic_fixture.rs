@@ -71,6 +71,8 @@ pub const STONEFLESH: u32 = 0x1846;
 pub const FROST_ABILITY: u32 = 0x1847;
 /// A lesser power: it goes in the voice slot.
 pub const BATTLE_CRY: u32 = 0x1873;
+/// A greater power: once a day.
+pub const DAILY_POWER: u32 = 0x1874;
 /// Aimed: paralysis for 10 seconds.
 pub const PARALYZE: u32 = 0x1848;
 /// Aimed: calms up to level 6 for 30 seconds.
@@ -675,6 +677,15 @@ pub fn magic_groups(script: Option<&[u8]>) -> Vec<u8> {
                 ..spit(0, 0)
             },
             &[effect(RESIST_FROST_EFFECT, 50.0, 0, 0, &[])],
+        ),
+        spel(
+            DAILY_POWER,
+            "DailyPower",
+            Spit {
+                kind: 2,
+                ..spit(0, 0)
+            },
+            &[effect(RESIST_FROST_EFFECT, 1.0, 0, 30, &[])],
         ),
         spel(
             BATTLE_CRY,

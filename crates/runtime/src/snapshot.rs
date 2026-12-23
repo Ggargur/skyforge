@@ -263,6 +263,8 @@ pub struct RuntimeSnapshot {
     pub scenes: crate::scenes::SceneSnapshot,
     /// Words of power, voice slots and recovery.
     pub shouts: crate::shouts::ShoutSnapshot,
+    /// Greater powers used, with the game hour of the use.
+    pub powers_used: Vec<(GlobalFormId, f64)>,
     /// What the waited-on instances play, by instance: a load plays them
     /// again (a save without them has each wait return at once).
     pub sound_plays: Vec<crate::sound::SoundPlay>,
@@ -574,6 +576,7 @@ impl Runtime {
         let resets = guard_resets;
         let riders = riders.iter().map(|(r, v)| (*r, *v)).collect();
         let scenes = scenes.snapshot();
+        let powers_used = shouts.powers_used.iter().map(|(&p, &t)| (p, t)).collect();
         let shouts = shouts.snapshot();
         let speech = speech.snapshot();
         let story = story.snapshot();
@@ -863,6 +866,7 @@ impl Runtime {
             say_waiting,
             scenes,
             shouts,
+            powers_used,
             sound_plays,
             sound_waiting,
             speech,
@@ -1160,6 +1164,7 @@ impl Runtime {
         // when it was saved stands where it lay.
         st.ragdoll.clear();
         st.restore_shouts(&snap.shouts);
+        st.restore_powers(&snap.powers_used);
         st.restore_crime(&snap.crime);
         st.restore_barter(&snap.barter);
         st.lockpicking.restore(&snap.lockpicking);

@@ -262,6 +262,7 @@ impl<A: AudioOut> MainMenuScreen<A> {
                         UiMouse::Up { x, y }
                     });
                 }
+                Pointer::Wheel { notches } => self.ui.wheel(notches),
                 _ => {}
             }
         }

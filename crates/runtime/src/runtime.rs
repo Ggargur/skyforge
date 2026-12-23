@@ -1734,6 +1734,21 @@ impl Runtime {
         lock(&self.shared).voice_power(actor)
     }
 
+    /// Whether the player can use `power` now (a greater one once a day).
+    pub fn power_ready(&self, power: GlobalFormId) -> bool {
+        lock(&self.shared).power_ready(power)
+    }
+
+    /// The player used `power`.
+    pub fn use_power(&mut self, power: GlobalFormId) {
+        lock(&self.shared).use_power(power)
+    }
+
+    /// Shows the player the text of the game setting `name`.
+    pub fn notify_setting(&mut self, name: &'static str) {
+        lock(&self.shared).push_message(crate::state::Message::Setting(name))
+    }
+
     /// Empties the voice slot when it holds `held`.
     pub fn unequip_voice(&mut self, actor: GlobalFormId, held: GlobalFormId) -> bool {
         lock(&self.shared).unequip_shout(actor, held)

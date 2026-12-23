@@ -726,7 +726,12 @@ fn do_act(f: &mut CombatFrame<'_, '_>, act: Act, eye: &mut Vec3, out: &mut Playe
         }
         Act::Shout => match f.driver.combat.player_shout(f.rt) {
             Ok(s) => eprintln!("shout: {:08x} starts", s.local_id()),
-            Err(e) => eprintln!("shout: {e:?}"),
+            Err(e) => {
+                if e == sky_runtime::shouts::NoShout::PowerUsed {
+                    f.rt.notify_setting("sMagicCastPowerUsed");
+                }
+                eprintln!("shout: {e:?}");
+            }
         },
         Act::ShoutRelease => {
             let r = f

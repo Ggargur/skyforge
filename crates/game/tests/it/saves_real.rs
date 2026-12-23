@@ -404,6 +404,7 @@ fn runtime_diff(a: &RuntimeSnapshot, b: &RuntimeSnapshot) -> Vec<String> {
         say_waiting,
         scenes,
         shouts,
+        powers_used,
         sound_plays,
         sound_waiting,
         speech,
@@ -513,6 +514,7 @@ fn runtime_diff(a: &RuntimeSnapshot, b: &RuntimeSnapshot) -> Vec<String> {
     list("say_waiting", say_waiting, &b.say_waiting, &mut o);
     one("scenes", scenes, &b.scenes, &mut o);
     one("shouts", shouts, &b.shouts, &mut o);
+    list("powers_used", powers_used, &b.powers_used, &mut o);
     list("sound_plays", sound_plays, &b.sound_plays, &mut o);
     list("sound_waiting", sound_waiting, &b.sound_waiting, &mut o);
     one("speech", speech, &b.speech, &mut o);
