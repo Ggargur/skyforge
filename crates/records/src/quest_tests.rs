@@ -369,6 +369,7 @@ fn dialogue_conditions_end_at_next_and_aliases_list_factions_and_packages() {
             sub(b"ALFC", &u32s(0x0BBB)),
             sub(b"ALPC", &u32s(0x0CCC)),
             sub(b"ALPC", &u32s(0x0DDD)),
+            sub(b"ALSP", &u32s(0x0EEE)),
             sub(b"ALED", &[]),
         ],
     );

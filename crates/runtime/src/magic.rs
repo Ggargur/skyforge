@@ -486,6 +486,10 @@ pub struct MagicItem {
 pub const CREATED_ITEM_WEIGHT: f32 = 0.5;
 
 impl MagicItem {
+    pub(crate) fn is_ability(&self) -> bool {
+        self.kind == MagicKind::Spell && self.spell_type == spell_type::ABILITY
+    }
+
     /// An item of `kind` with no effects, fired and forgotten on self.
     pub(crate) fn blank(id: GlobalFormId, kind: MagicKind) -> MagicItem {
         MagicItem {
@@ -1685,11 +1689,19 @@ impl State {
         had
     }
 
-    /// The spells `actor` has (its base's, its race's and those added).
+    /// The spells `actor` has (its base's, its race's, those added and
+    /// its aliases').
     pub fn actor_spells(&mut self, actor: GlobalFormId) -> Vec<GlobalFormId> {
-        self.peek_state(actor)
+        let mut spells: Vec<GlobalFormId> = self
+            .peek_state(actor)
             .map(|a| a.spells.iter().copied().collect())
-            .unwrap_or_default()
+            .unwrap_or_default();
+        for spell in self.alias_spells(actor) {
+            if !spells.contains(&spell) {
+                spells.push(spell);
+            }
+        }
+        spells
     }
 
     /// Applies the abilities `actor` has, once (see the module docs).
@@ -1727,7 +1739,7 @@ impl State {
         let Some(item) = self.magic_item(spell) else {
             return;
         };
-        if item.kind == MagicKind::Spell && item.spell_type == spell_type::ABILITY {
+        if item.is_ability() {
             self.apply_magic(Cast {
                 item: &item,
                 target: actor,
@@ -2610,6 +2622,7 @@ impl State {
         if dt.is_nan() || dt <= 0.0 {
             return;
         }
+        self.sync_alias_spells();
         self.magic.regen_wait.retain(|_, t| {
             *t -= dt;
             *t > 0.0

@@ -1,5 +1,5 @@
-//! The AI packages quest aliases give their actors (`ALPC`), and the index
-//! of who fills which alias.
+//! The AI packages (`ALPC`) and spells (`ALSP`) quest aliases give their
+//! actors, and the index of who fills which alias.
 //!
 //! An actor filling an alias of a running quest has the alias's packages
 //! above its own and below a scene's, those of the quest with the higher
@@ -11,6 +11,15 @@
 //! Their conditions and alias places name the aliases of the quest that
 //! gave them (TODO(unverified): the package's own `QNAM` owner quest is not
 //! read).
+//!
+//! An actor also has the spells of the aliases it fills, and loses them on
+//! leaving (CK wiki, "Quest Alias Tab", read as a web search's excerpt:
+//! the page refuses the fetch). They are not added to its own spell list:
+//! `HasSpell` and the list asked for them see the aliases, so `RemoveSpell`
+//! does not take them and leaving takes nothing the actor had itself. Their
+//! abilities are applied, and ended, on the next magic tick.
+//! TODO(unverified): that an actor keeps a spell another alias it still
+//! fills gives too.
 //!
 //! Nothing of this is saved: the saved aliases rebuild it.
 
@@ -47,6 +56,9 @@ pub(crate) struct AliasIndex {
     /// Quests whose aliases changed since the host asked: their other
     /// actors' packages may name the alias.
     changed_quests: BTreeSet<GlobalFormId>,
+    /// Who entered or left an alias of which quest since its spells were
+    /// last looked at.
+    respell: BTreeSet<(GlobalFormId, GlobalFormId)>,
 }
 
 impl AliasIndex {
@@ -83,6 +95,7 @@ impl State {
                 index.holders.remove(&old);
             }
             index.changed.insert(old);
+            index.respell.insert((old, quest));
         }
         if let Some(form) = form {
             let held = index.holders.entry(form).or_default();
@@ -90,8 +103,48 @@ impl State {
                 held.insert(at, slot);
             }
             index.changed.insert(form);
+            index.respell.insert((form, quest));
         }
         index.changed_quests.insert(quest);
+    }
+
+    /// The spells the running quests' aliases holding `actor` give it.
+    pub(crate) fn alias_spells(&mut self, actor: GlobalFormId) -> Vec<GlobalFormId> {
+        let mut out = Vec::new();
+        for slot in self.aliases_holding(actor) {
+            let (quest, id) = (self.aliases[slot].quest, self.aliases[slot].id);
+            if !self.quests.get(&quest).is_some_and(|q| q.running) {
+                continue;
+            }
+            if let Some(d) = self.quest_def(quest)
+                && let Some(a) = d.aliases.iter().find(|a| a.id == id)
+            {
+                out.extend_from_slice(&a.spells);
+            }
+        }
+        out
+    }
+
+    /// Applies the abilities the aliases have come to give, and ends those
+    /// of an alias left.
+    pub(crate) fn sync_alias_spells(&mut self) {
+        for (actor, quest) in std::mem::take(&mut self.alias_table.respell) {
+            let Some(def) = self.quest_def(quest) else {
+                continue;
+            };
+            let mut given = def.aliases.iter().flat_map(|a| &a.spells).peekable();
+            if given.peek().is_none() || !self.is_living_kind(actor) {
+                continue;
+            }
+            for &spell in given {
+                if self.has_spell(actor, spell) == Some(true) {
+                    self.ensure_abilities(actor);
+                    self.apply_ability(actor, spell);
+                } else if self.magic_item(spell).is_some_and(|i| i.is_ability()) {
+                    self.dispel_where(actor, |e| e.source == spell && e.caster == Some(actor));
+                }
+            }
+        }
     }
 
     fn alias_packages(&mut self, actor: GlobalFormId) -> Vec<AliasPackage> {

@@ -87,6 +87,8 @@ pub struct AliasDef {
     pub force_into: Option<i32>,
     /// `ALFC`: factions the alias's reference is in while it holds it.
     pub factions: Vec<GlobalFormId>,
+    /// `ALSP`: spells its actor has while it holds it.
+    pub spells: Vec<GlobalFormId>,
     /// `ALPC`: the packages the alias gives its actor, in order.
     pub packages: Vec<GlobalFormId>,
     /// Match conditions.
@@ -223,6 +225,7 @@ impl QuestDef {
                     force_into: a.force_into,
                     factions: a.factions.iter().filter_map(|f| res(*f)).collect(),
                     packages: a.packages.iter().filter_map(|p| res(*p)).collect(),
+                    spells: a.spells.iter().filter_map(|p| res(*p)).collect(),
                     conditions: conds(&a.conditions),
                 })
                 .collect();

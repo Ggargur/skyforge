@@ -608,6 +608,7 @@ impl Runtime {
             all_locations: _,
             locations: _,
             cells: _,
+            regions: _,
             created,
         } = lookups;
         let crate::sound::Sounds {
@@ -1134,6 +1135,7 @@ impl Runtime {
                 )
             })
             .collect();
+        st.restore_carry_weight();
         st.actors.combat = CombatData {
             targets: snap.combat_targets.iter().copied().collect(),
             requests: Vec::new(),

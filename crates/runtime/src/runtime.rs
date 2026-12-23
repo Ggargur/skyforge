@@ -1890,6 +1890,21 @@ impl Runtime {
         lock(&self.shared).take_cast_requests()
     }
 
+    /// `IsOverEncumbered`.
+    pub fn is_over_encumbered(&mut self, actor: GlobalFormId) -> bool {
+        lock(&self.shared).is_over_encumbered(actor)
+    }
+
+    /// `HasSpell`.
+    pub fn has_spell(&mut self, actor: GlobalFormId, spell: GlobalFormId) -> Option<bool> {
+        lock(&self.shared).has_spell(actor, spell)
+    }
+
+    /// `RemoveSpell`.
+    pub fn remove_spell(&mut self, actor: GlobalFormId, spell: GlobalFormId) -> bool {
+        lock(&self.shared).remove_spell(actor, spell)
+    }
+
     /// `AddSpell`.
     pub fn add_spell(&mut self, actor: GlobalFormId, spell: GlobalFormId) -> bool {
         lock(&self.shared).add_spell(actor, spell)
