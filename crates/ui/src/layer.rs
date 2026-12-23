@@ -32,6 +32,7 @@ use crate::lockpicking_menu::{LockpickingEvent, LockpickingMenu};
 use crate::main_menu::MainMenu;
 use crate::map_menu::{MapEvent, MapMenu};
 use crate::menu::{Menu, ScriptBudget, ScriptPeaks, ScriptStop, UiKey, UiMouse};
+use crate::wheel::Wheel;
 use crate::message_box::{MessageAnswer, MessageBox};
 use crate::race_sex_menu::{RaceSexEvent, RaceSexMenu};
 use crate::sleep_wait_menu::{SleepWaitEvent, SleepWaitMenu};
@@ -479,6 +480,8 @@ pub struct UiLayer {
     pages: Option<(BookPages, Option<UiTexture>)>,
     /// The menu that took the mouse button's press, until its release.
     pressed: Option<MouseMenu>,
+    /// The mouse wheel's turns not yet sent to the menu in front.
+    wheel: Wheel<MouseMenu>,
     gpu: Option<(UiGpu, UiCompositor)>,
     times: std::collections::VecDeque<Duration>,
 }
@@ -606,6 +609,7 @@ impl UiLayer {
             loaded: 0,
             pages: None,
             pressed: None,
+            wheel: Wheel::default(),
             gpu,
             times: Default::default(),
         }
@@ -1452,13 +1456,41 @@ impl UiLayer {
                     }
                 }
             },
-            UiMouse::Move { .. } => {
+            UiMouse::Move { .. } | UiMouse::Wheel { .. } => {
                 if let Some(to) = front {
                     self.send_mouse(to, m);
                 }
             }
         }
         self.check_overruns();
+    }
+
+    /// The wheel turned by `notches` (positive away from the player), for
+    /// the menu in front: its list under the pointer moves a row a notch.
+    /// The map zooms by the turn itself; a book takes none.
+    pub fn wheel(&mut self, notches: f32) {
+        let front = self.wheel_menu();
+        if front == Some(MouseMenu::Map) {
+            if let Some(map) = self.map() {
+                map.wheel(notches);
+            }
+        } else {
+            let steps = self.wheel.turn(front, notches);
+            for _ in 0..steps.unsigned_abs() {
+                let lines = f64::from(steps.signum());
+                // Looked up again: a row may have closed the menu.
+                if self.wheel_menu() == front
+                    && let Some(to) = front
+                {
+                    self.send_mouse(to, UiMouse::Wheel { lines });
+                }
+            }
+        }
+        self.check_overruns();
+    }
+
+    fn wheel_menu(&self) -> Option<MouseMenu> {
+        self.mouse_menu().filter(|_| self.wants_input())
     }
 
     fn mouse_menu(&self) -> Option<MouseMenu> {
@@ -1646,6 +1678,8 @@ impl UiLayer {
     /// Advances the menus by `dt` with the game's `state`.
     pub fn update(&mut self, dt: Duration, state: &HudState) {
         let t = Instant::now();
+        let front = self.wheel_menu();
+        self.wheel.frame(front);
         // Under the crafting menu the HUD shows only its notifications
         // (what crafting tells the player, the skill increases); the
         // movie has no crafting mode, and its inventory mode is the one

@@ -16,7 +16,7 @@ use ruffle_core::backend::navigator::{
 use ruffle_core::config::Letterbox;
 use ruffle_core::context::UpdateContext;
 use ruffle_core::events::{
-    KeyDescriptor, KeyLocation, LogicalKey, MouseButton, NamedKey, PhysicalKey, TextControlCode,
+    KeyDescriptor, KeyLocation, LogicalKey, MouseButton, MouseWheelDelta, NamedKey, PhysicalKey, TextControlCode,
 };
 use ruffle_core::external::{ExternalInterfaceProvider, FsCommandProvider};
 use ruffle_core::indexmap::IndexMap;
@@ -290,6 +290,9 @@ pub enum UiMouse {
     Move { x: f64, y: f64 },
     Down { x: f64, y: f64 },
     Up { x: f64, y: f64 },
+    /// The wheel turned by `lines` (positive away from the player), over
+    /// where the pointer was last.
+    Wheel { lines: f64 },
 }
 
 type Shared<T> = Rc<RefCell<T>>;
@@ -1074,7 +1077,7 @@ impl Menu {
         match m {
             UiMouse::Down { .. } => self.held = true,
             UiMouse::Up { .. } => self.held = false,
-            UiMouse::Move { .. } => {}
+            UiMouse::Move { .. } | UiMouse::Wheel { .. } => {}
         }
         let event = match m {
             UiMouse::Move { x, y } => PlayerEvent::MouseMove { x, y },
@@ -1088,6 +1091,9 @@ impl Menu {
                 x,
                 y,
                 button: MouseButton::Left,
+            },
+            UiMouse::Wheel { lines } => PlayerEvent::MouseWheel {
+                delta: MouseWheelDelta::Lines(lines),
             },
         };
         self.run(|p| p.handle_event(event));

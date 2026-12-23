@@ -57,6 +57,7 @@ pub mod stats_menu;
 pub mod training_menu;
 pub mod translations;
 pub mod tween_menu;
+mod wheel;
 
 pub use assets::UiAssets;
 pub use book_menu::{BookClick, BookEvent, BookMenu, BookPages};

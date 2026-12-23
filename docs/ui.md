@@ -1008,8 +1008,14 @@ itself.
   the display list by `hitTest`, depth and `_visible` (buttons and text
   fields by their box), bounded in characters and levels
   (`mouse_extensions`). Without it the tween menu's entries could not be
-  clicked, and the CLIK lists could not tell that the wheel was over them
-  (the game does not send menus the wheel yet, #177).
+  clicked, and the CLIK lists could not tell that the wheel was over them.
+- **The mouse wheel** goes to the menu in front (`UiLayer::wheel`), whose
+  lists move one row a notch: a movie moves one row per `onMouseWheel`,
+  whatever its delta. A touchpad's fractions of a notch add up, a frame
+  moves 8 rows at most (our own limit) and what is left of a turn is
+  forgotten when another menu comes in front. The camera does not zoom
+  under a menu. The world and local maps zoom by the turn itself; books and
+  the skills menu take no wheel.
 - **Fonts.** The menus import fonts from `gfxfontlib.swf`, which the game
   assembles from `Interface/fontconfig.txt`. `sky-ui` builds that stand-in
   from fontconfig and the `fonts_*.swf` libraries, and serves each movie only
