@@ -45,8 +45,8 @@ impl Scene {
         if new == self.alphas.of {
             return;
         }
-        let same = new.len() == self.alphas.of.len()
-            && new.keys().all(|k| self.alphas.of.contains_key(k));
+        let same =
+            new.len() == self.alphas.of.len() && new.keys().all(|k| self.alphas.of.contains_key(k));
         // Others are faded: the draws start over from their own materials.
         self.actors_dirty |= !same;
         self.alphas.of = new;

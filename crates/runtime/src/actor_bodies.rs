@@ -227,7 +227,6 @@ impl Runtime {
         let mut bodies = st.bodies.values();
         bodies.find(|b| b.pile == Some(id)).map_or(id, |b| b.actor)
     }
-
 }
 
 /// Bodies of a save without the references `gone`.
