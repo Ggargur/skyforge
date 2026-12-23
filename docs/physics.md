@@ -101,6 +101,32 @@ breakable joint is removed past its threshold.
 
 Skinned constrained models are not simulated (#95). Dead actors become ragdolls (see [Combat](combat.md#ragdolls)), falling from the pose they died in and thrown by the killing blow; a severed head is a ball of its own. Pre-placed corpses fall from the skeleton's rest pose where they are placed, because their `XRGD` pose is not decoded (#90). The crosshair's ray is cast against a ragdoll's bodies, so a corpse is picked where it lies.
 
+## Carts
+
+A cart tied to a horse is kinematic: nothing pushes it and it has no joints.
+The tip of its pole is where the horse is, and the front axle and then the
+back axle trail the path it took, followed in steps of 4 units so the frame
+time does not change the way. The axles, wheels and pole come from the mesh
+(`WheelFrontLeft`, `WheelBackLeft` and so on, and `FrontBar`); the body lies
+with each wheel on the ground under it, the front wheels turn with the pole
+and all roll by the distance gone. Its collision goes with it, and a player in
+its way is moved aside, at most 12 units a frame.
+
+- A horse that dies or is disabled leaves the cart standing (the opening's
+  carts have their horses as enable parents, so those go with them).
+- A horse moved more than 512 units at once takes the cart straight behind it.
+- A tied cart that a script moves trails on from where it was put (more than
+  64 units from where its trail left it).
+- A cart cannot be tied to a horse that it pulls, itself or through others.
+- A cart whose collision is not loaded waits; it follows the horse again when
+  it loads. A cart that drives into another exterior cell is unloaded with
+  that cell.
+- A save holds the tie and the trail (`CART`) and the cart's placement. A
+  cart is shown after a load only if the cell its record places it in is
+  among those loaded.
+- The horse does not move to the pole when tied, as the original moves it
+  into place: the cart comes to the horse.
+
 ## Triggers
 
 Volumes on the `COLL` trigger layers (`L_TRIGGER`, `L_ACTORZONE`, `L_GASTRAP`,

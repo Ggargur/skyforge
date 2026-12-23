@@ -96,6 +96,14 @@ fn a_trail_a_save_may_hold_is_followed_to_its_end() {
     assert_eq!(lost, t);
 }
 
+#[test]
+fn a_cart_put_elsewhere_is_no_longer_where_its_trail_left_it() {
+    let t = walk(&[[0.0, 0.0], [0.0, 500.0]], 6.0);
+    let left = t.drawn(&G).front;
+    assert!(!t.moved([left[0] + 3.0, left[1]], &G), "{left:?}");
+    assert!(t.moved([left[0] + 200.0, left[1]], &G));
+}
+
 fn booted() -> Runtime {
     let (mut rt, _log) = common::social::runtime();
     rt.start_new_game().expect("startup");
@@ -133,6 +141,12 @@ fn tether_to_horse_and_set_motion_type_tie_hold_and_are_saved() {
 
     call(&mut rt, "SetMotionType", vec![Value::Int(1)]);
     assert_eq!(tied(&rt), Some((cart, horse, false)));
+    // Two carts cannot pull each other round.
+    let guard = ObjRef::new(form_handle(horse), "ObjectReference");
+    let door = Value::Object(ObjRef::new(form_handle(cart), "ObjectReference"));
+    rt.vm_mut().call_method(guard, "TetherToHorse", vec![door]);
+    rt.run_ops(1_000_000);
+    assert_eq!(rt.tethers().len(), 1);
     // Tying it to nothing unties it.
     call(&mut rt, "TetherToHorse", vec![Value::None]);
     assert_eq!(rt.tethers(), []);
