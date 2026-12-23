@@ -54,8 +54,8 @@ fn intro_end(nif: &Nif, name: &str) -> (Option<Vec3>, Option<Quat>) {
         && let AnimData::Transform(keys) = &**d
     {
         let s = keys.evaluate(seq.stop_time);
-        t = s.translation.map(|v| Vec3::from(v)).or(t);
-        r = s.rotation.and_then(|q| quat(q)).or(r);
+        t = s.translation.map(Vec3::from).or(t);
+        r = s.rotation.and_then(quat).or(r);
     }
     (t, r)
 }
