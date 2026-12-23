@@ -1353,6 +1353,10 @@ fn a_ghost_takes_nothing_from_others_and_is_one_after_a_load() {
     apply(&mut rt, fx::PARALYZE, npc, player);
     assert!(!rt.magic_flags(npc).paralyzed);
     assert_eq!(health(&rt, npc), full);
+    // Help still lands, and so does its own magic.
+    assert!(apply(&mut rt, fx::FAST_HEALING, npc, player).effects > 0);
+    assert!(apply(&mut rt, fx::BURNING, npc, npc).effects > 0);
+    rt.dispel_spell(npc, mg(fx::BURNING));
 
     let (mut copy, _) = booted();
     copy.restore(&rt.snapshot());

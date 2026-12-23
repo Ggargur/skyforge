@@ -809,10 +809,7 @@ impl Runtime {
         protected.sort_unstable();
         let mut ghosts: Vec<_> = ghosts.iter().map(|(&k, &v)| (k, v)).collect();
         ghosts.sort_unstable();
-        let mut invulnerable: Vec<_> = invulnerable
-            .iter()
-            .map(|(&k, &v)| (k, v))
-            .collect();
+        let mut invulnerable: Vec<_> = invulnerable.iter().map(|(&k, &v)| (k, v)).collect();
         invulnerable.sort_unstable();
         let mut pc_dialogue: Vec<_> = pc_dialogue.iter().map(|(&k, &v)| (k, v)).collect();
         pc_dialogue.sort_unstable();

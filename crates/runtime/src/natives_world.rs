@@ -508,7 +508,9 @@ fn set_cleared(st: &mut State, c: &NativeCall<'_>) -> Res {
     let on = boolean(c, 0, true);
     st.actors.cleared.insert(loc, on);
     st.attach_leveling();
-    st.world.cells_of_location_cleared(loc, on);
+    if st.level_hold_attached() {
+        st.world.cells_of_location_cleared(loc, on);
+    }
     Ok(Value::None)
 }
 

@@ -356,6 +356,8 @@ fn a_dead_actor_respawns_by_its_bases_flags() {
     let mut rt = runtime_on(w.clone());
     rt.set_player_level(15);
     lair_cleared(&mut rt);
+    // A ghost by script is none once it comes back as new.
+    rt.set_ghost(lid(LAIR_BANDIT), true);
     // A body the physics moved.
     rt.set_reference_placement(lid(LAIR_BANDIT), [500.0, 0.0, 0.0], [0.0, 0.0, 1.0]);
     // The lair is cleared (all four dead): 300 hours, not 100.
@@ -368,6 +370,7 @@ fn a_dead_actor_respawns_by_its_bases_flags() {
     assert_eq!(rt.placement(lid(LAIR_BANDIT)).unwrap().angle, [0.0; 3]);
     let health = rt.actor_value(lid(LAIR_BANDIT), "health").unwrap();
     assert!(health > 0.0, "alive again with health: {health}");
+    assert!(!rt.is_ghost(lid(LAIR_BANDIT)));
     // Unique, essential and without the flag stay dead.
     assert!(rt.is_dead(lid(LAIR_BOSS)), "unique");
     assert!(rt.is_dead(lid(LAIR_WARDEN)), "essential");

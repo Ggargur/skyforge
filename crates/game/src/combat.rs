@@ -3413,8 +3413,10 @@ impl Combat {
                     radius + a.flight.radius,
                     height,
                 );
+                // Arrows and missiles fly through a ghost.
                 if let Some(t) = t
                     && best.is_none_or(|(b, _)| t < b)
+                    && !rt.is_ghost(id)
                 {
                     best = Some((t, id));
                 }
@@ -3425,12 +3427,9 @@ impl Combat {
                     continue;
                 }
                 let c = actor.capsule();
-                // Arrows and missiles fly through a ghost.
-                if !rt.is_ghost(id) {
-                    consider(id, actor.feet(), c.radius, c.height);
-                }
+                consider(id, actor.feet(), c.radius, c.height);
             }
-            if a.shooter != player.0 && player_alive && !rt.is_ghost(player.0) {
+            if a.shooter != player.0 && player_alive {
                 consider(player.0, player.1, PLAYER_RADIUS, PLAYER_HEIGHT);
             }
             match (best, wall) {
@@ -4241,8 +4240,8 @@ impl Combat {
         ai.actors()
             .iter()
             .filter(|a| !rt.is_dead(a.reference) && !rt.is_disabled(a.reference))
-            .filter(|a| !rt.is_ghost(a.reference))
             .filter(|a| in_reach(feet, yaw, a.feet(), reach + a.capsule().radius))
+            .filter(|a| !rt.is_ghost(a.reference))
             .min_by(|a, b| a.feet().distance(feet).total_cmp(&b.feet().distance(feet)))
             .map(|a| a.reference)
     }

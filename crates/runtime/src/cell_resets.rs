@@ -12,7 +12,9 @@
 //!   (hostile: it would attack the player on sight, by its aggression and
 //!   its factions' reaction as the game's combat has it;
 //!   TODO(unverified): the original flags the location as cleared by its
-//!   own rules),
+//!   own rules). A cell whose location `Location.SetCleared` marked is
+//!   cleared too, and stays marked when it resets (TODO(unverified):
+//!   whether the original takes the mark off then),
 //! * drops what it worked out from the old level of a reference that
 //!   levels anew: the actor values, the actor's spells, factions and
 //!   perks (read again from its record at the new level) and the effects
