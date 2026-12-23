@@ -23,7 +23,7 @@ use crate::handle::form_handle;
 use crate::natives::lock;
 use crate::runtime::Runtime;
 use crate::snapshot::RuntimeSnapshot;
-use crate::state::{RefState, State};
+use crate::state::State;
 
 /// Explosion references kept: the oldest goes when one more is made.
 /// The port's bound: a trap or a spell may make one at every turn.
@@ -137,12 +137,15 @@ impl Runtime {
     /// touched so far: for a cell change or a load, not a frame.
     pub fn loose_items(&self) -> Vec<LooseItem> {
         let mut st = lock(&self.shared);
-        let made = st.refs.iter().filter_map(|(id, r)| {
-            let moved = st.displaced(*id, r.as_deref()?);
-            (id.plugin_index() == CREATED_PLUGIN || moved).then_some(id)
-        });
-        let mut ids: Vec<GlobalFormId> =
-            made.chain(st.inventories.stacks.keys()).copied().collect();
+        let made = st
+            .refs
+            .keys()
+            .filter(|id| id.plugin_index() == CREATED_PLUGIN);
+        let mut ids: Vec<GlobalFormId> = made
+            .chain(st.inventories.stacks.keys())
+            .chain(&st.moved_boxes)
+            .copied()
+            .collect();
         ids.sort_unstable();
         ids.dedup();
         ids.into_iter().filter_map(|id| st.loose_item(id)).collect()
@@ -151,12 +154,20 @@ impl Runtime {
 
 impl State {
     /// Whether `r`, a placed object, stands elsewhere than its record says.
-    fn displaced(&self, id: GlobalFormId, r: &RefState) -> bool {
-        r.signature == *b"REFR"
-            && self
-                .ref_baseline
-                .get(&id)
-                .is_some_and(|was| was.position != r.position)
+    fn displaced(&self, id: GlobalFormId) -> bool {
+        let now = self.refs.get(&id).and_then(Option::as_deref);
+        now.zip(self.ref_baseline.get(&id))
+            .is_some_and(|(r, was)| r.signature == *b"REFR" && r.position != was.position)
+    }
+
+    /// Notes `id` as a moved trigger box when it is one.
+    pub(crate) fn note_box(&mut self, id: GlobalFormId) {
+        if !self.moved_boxes.contains(&id)
+            && self.displaced(id)
+            && self.world.primitive_of(id).is_some()
+        {
+            self.moved_boxes.insert(id);
+        }
     }
 
     fn loose_item(&mut self, id: GlobalFormId) -> Option<LooseItem> {
@@ -167,13 +178,7 @@ impl State {
         // A trigger box a script moved (`MoveTo`, as Survival Mode's to a
         // fire) is in the world where it stands now: nothing else shows it
         // in a cell its records do not list it in.
-        let trigger = !(made || stacked)
-            && match self.refs.get(&id).and_then(Option::as_deref) {
-                Some(r) => {
-                    self.displaced(id, r) && self.world.primitive_of(id).is_some()
-                }
-                None => false,
-            };
+        let trigger = self.moved_boxes.contains(&id) && self.displaced(id);
         if !(made || stacked || trigger) || self.is_held(id) || self.temporary.contains(&id) {
             return None;
         }

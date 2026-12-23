@@ -559,6 +559,7 @@ impl Runtime {
             teammates,
             // Left out ([`crate::created`]).
             temporary,
+            moved_boxes: _,
             tethers,
             scene_idles,
             // Pending OnLoad/OnUnload checks run within the frame that
@@ -1023,6 +1024,7 @@ impl Runtime {
             }
             st.changed.insert(r.id);
             st.open_changed.insert(r.id);
+            st.note_box(r.id);
         }
 
         for &(id, v) in &snap.globals {

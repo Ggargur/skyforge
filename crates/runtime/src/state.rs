@@ -375,6 +375,10 @@ pub(crate) struct State {
     pub(crate) cell_load_due: HashSet<GlobalFormId>,
     /// The cells the host shows now. Not saved: the host shows them anew.
     pub(crate) shown_cells: HashSet<GlobalFormId>,
+    /// Trigger boxes scripts have moved ([`crate::created`]), so that a
+    /// cell's load need not look through every reference for them. Not
+    /// saved: a load notes them again from the references it restores.
+    pub(crate) moved_boxes: BTreeSet<GlobalFormId>,
     /// References made at play that saves leave out ([`crate::created`]).
     pub(crate) temporary: HashSet<GlobalFormId>,
     /// Explosions scripts placed. Not saved: they are temporary.
@@ -514,6 +518,7 @@ impl State {
             cell_load_due: HashSet::new(),
             shown_cells: HashSet::new(),
             temporary: HashSet::new(),
+            moved_boxes: BTreeSet::new(),
             blasts: Default::default(),
             paused: HashSet::new(),
             three_d: HashSet::new(),
@@ -554,6 +559,7 @@ impl State {
     /// Notes that scripts changed a reference's visibility or placement.
     pub fn note_changed(&mut self, id: GlobalFormId) {
         self.changed.insert(id);
+        self.note_box(id);
     }
 
     /// Notes an Enable/Disable that flipped `id`.
