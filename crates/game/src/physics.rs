@@ -758,6 +758,18 @@ impl Rig {
     /// stays where it was: a killmove holds it in place).
     pub fn hold_at(&mut self, feet: Vec3) {
         self.player.teleport(feet);
+        self.follow_player(feet);
+    }
+
+    /// As [`Rig::hold_at`], with the feet on the ground: the AI walks
+    /// the player, which does not fall.
+    pub fn stand_at(&mut self, feet: Vec3) {
+        self.player.stand_at(feet);
+        self.follow_player(feet);
+    }
+
+    /// The walking player's capsule goes to `feet`.
+    fn follow_player(&mut self, feet: Vec3) {
         if self.mode == Mode::Walk {
             let c = self.player.config();
             self.world.set_actor(PLAYER, feet, c.radius, c.height);
