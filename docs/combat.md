@@ -208,7 +208,9 @@ An NPC's swing follows the player's rules (#305):
 - An equip the graph does not take (getting up from a ragdoll or a seat) is
   asked again, and its time starts once the actor is up.
 - A shout broken off (its foe gone) ends with `shoutStop`: a graph left
-  inhaling takes no attack.
+  inhaling takes no attack. One that goes gets `shoutRelease`, on which the
+  dragon and draugr graphs exhale and end it themselves; a human graph does not
+  take it in the inhale and gets `shoutStop` instead.
 
 A creature picks its attack among those of its race that its graph takes
 from the state it is in: a race lists the attacks of every weapon (a draugr's

@@ -1156,3 +1156,33 @@ fn a_draw_let_go_early_ends_in_the_graph_only_when_told() {
         }
     }
 }
+
+/// An NPC's shout that goes: the dragon's and the draugr's graphs exhale,
+/// and every graph is out of the shout in the end.
+#[test]
+#[ignore = "needs SKYRIM_DATA"]
+fn an_npc_s_shout_exhales_and_ends_in_its_graph() {
+    let Some(data) = data() else { return };
+    let load = vfs_projects(vfs(&data));
+    for (path, exhales) in [
+        ("meshes/actors/dragon/dragonproject.hkx", true),
+        ("meshes/actors/draugr/draugrproject.hkx", true),
+        ("meshes/actors/character/defaultmale.hkx", false),
+    ] {
+        let mut a = Animator::new(load(path).expect(path), 0.0);
+        let run = |a: &mut Animator, seconds: f32, what: &str| {
+            (0..(seconds / DT) as usize).fold(false, |seen, _| {
+                a.update(Vec3::ZERO, 0.0, 0.0, None, DT);
+                let clips = a.clips().iter();
+                let mut names = clips.filter_map(|c| a.project().animation_path(c.animation));
+                seen | names.any(|n| n.to_ascii_lowercase().contains(what))
+            })
+        };
+        run(&mut a, 1.0, "");
+        a.send_event("shoutStart");
+        assert!(run(&mut a, 2.0, "inhale"), "{path}");
+        sky_game::combat::shout::send_owed(&mut a, "shoutRelease");
+        assert_eq!(run(&mut a, 4.0, "exhale"), exhales, "{path}");
+        assert!(!run(&mut a, 0.5, "hale"), "{path}: {:?}", a.states());
+    }
+}

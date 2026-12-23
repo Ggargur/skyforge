@@ -4688,7 +4688,7 @@ impl Combat {
         }
         for (id, event) in std::mem::take(&mut self.spells.shout_events) {
             if let Some(a) = animators.get_mut(&id) {
-                a.send_event(event);
+                shout::send_owed(a, event);
             }
         }
     }

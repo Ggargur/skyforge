@@ -1113,6 +1113,7 @@ fn an_npc_with_a_shout_shouts_it_at_its_foe_and_its_voice_recovers() {
     assert!(a.rt.add_shout(a.npc, id(mx::UNRELENTING_FORCE)));
     a.driver.combat.start(a.npc, player);
     let mut aimed = false;
+    a.driver.told = Some(Vec::new());
     a.run(30.0, |a, _| {
         aimed |= a.driver.combat.casting(a.npc) == Some(id(mx::PUSH_3));
         a.rt.voice_recovery(a.npc) > 0.0
@@ -1120,6 +1121,9 @@ fn an_npc_with_a_shout_shouts_it_at_its_foe_and_its_voice_recovers() {
     assert!(aimed, "it aimed its last word's spell");
     let left = a.rt.voice_recovery(a.npc);
     assert!(left > mx::RECOVERY[2] - 1.0, "{left}");
+    // A stop at once would cut the exhale of a dragon's graph.
+    a.tick();
+    assert!(a.told("shoutRelease") && !a.told("shoutStop"));
     // Its voice recovers before it shouts again.
     a.run(10.0, |_, _| false);
     assert_ne!(a.driver.combat.casting(a.npc), Some(id(mx::PUSH_3)));

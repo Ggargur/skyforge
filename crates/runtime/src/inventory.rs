@@ -443,6 +443,10 @@ impl State {
         count: u32,
         how: Move,
     ) -> (u32, u32) {
+        // What leaves with the items, for whoever takes them: nothing of
+        // an earlier take, even when this one finds nothing.
+        self.crafting.popped.clear();
+        self.crafting.popped_charge = 0.0;
         let all = &mut self.inventories;
         let Some(inv) = all.by_holder.get_mut(&holder) else {
             return (0, 0);
@@ -451,9 +455,6 @@ impl State {
             return (0, 0);
         };
         let taken = count.min(*c);
-        // What leaves with the items, for whoever takes them.
-        self.crafting.popped.clear();
-        self.crafting.popped_charge = 0.0;
         let stolen_had = inv.stolen.get(&form).copied().unwrap_or(0);
         let clean = *c - stolen_had;
         let stolen_taken = taken.saturating_sub(clean);

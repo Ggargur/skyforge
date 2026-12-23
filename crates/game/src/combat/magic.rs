@@ -1037,8 +1037,11 @@ impl Combat {
                     self.shout_goes(
                         ai, scales, rt, player, collision, id, shouted, from, dir, target,
                     );
+                    // Its graph ends it ([`shout::send_owed`]).
+                    self.cast_over(id);
+                } else {
+                    self.end_cast(id, c);
                 }
-                self.end_cast(id, c);
                 continue;
             }
             let stream = c.item.concentration();
@@ -1083,6 +1086,11 @@ impl Combat {
     /// ready again.
     fn end_cast(&mut self, id: GlobalFormId, c: NpcCast) {
         self.spells.tell_end(id, &c);
+        self.cast_over(id);
+    }
+
+    /// `id`, done casting, is ready again.
+    fn cast_over(&mut self, id: GlobalFormId) {
         let pause = self.rng.range(ATTACK_PAUSE.0, ATTACK_PAUSE.1);
         if let Some(f) = self.fighters.get_mut(&id)
             && matches!(f.phase, Phase::Casting)

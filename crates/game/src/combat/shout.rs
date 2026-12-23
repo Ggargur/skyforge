@@ -17,8 +17,11 @@
 //! ([`NPC_SHOUT_CHANCE`] of the times it could).
 //!
 //! Its graph is sent `shoutStart` when it begins and `shoutRelease` when
-//! the shout goes, and `shoutStop` when it is done (events of both the
-//! dragon project and the human one).
+//! the shout goes. The dragon and draugr graphs exhale on that and end the
+//! shout themselves; the human ones leave the inhale by other events only
+//! (`MT_BreathExhaleShort` and the like), so they get `shoutStop`
+//! ([`send_owed`]), as does any graph whose shout is broken off.
+//! TODO(unverified): when the original sends the human exhale's events.
 //!
 //! TODO(unverified): how often an NPC shouts when it can, and that its
 //! aim is `fAIShoutMinAimSeconds` long (the setting's name says it is the
@@ -35,6 +38,14 @@ use super::*;
 pub const NPC_SHOUT_CHANCE: f32 = 0.5;
 /// `fAIShoutMinAimSeconds`, vanilla.
 pub const NPC_SHOUT_AIM: f32 = 2.0;
+
+/// Sends an NPC's graph the `event` its cast owes. A graph that does not
+/// take `shoutRelease` where it is would inhale for good, and take no
+/// attack: its shout is stopped.
+pub fn send_owed(a: &mut Animator, event: &str) {
+    let stuck = event == "shoutRelease" && !a.would_take(event);
+    a.send_event(if stuck { "shoutStop" } else { event });
+}
 
 /// The player's shout key, held.
 #[derive(Debug, Clone, Copy, PartialEq)]

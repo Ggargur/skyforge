@@ -1204,3 +1204,19 @@ fn two_items_of_one_enchantment_add_up() {
     rt.set_equipped(me, g(FORTIFY_RING), false);
     assert_eq!(fortified(&rt), one);
 }
+
+#[test]
+fn a_transfer_of_nothing_improves_nothing() {
+    let mut rt = runtime();
+    let me = rt.player();
+    rt.add_item(me, g(CUIRASS), 1);
+    rt.add_item(me, g(FIRE_SWORD), 1);
+    let mut snap = rt.snapshot();
+    snap.crafting.tempered.push((me, g(CUIRASS), vec![6]));
+    rt.restore(&snap);
+    // An improved item goes for good, then a chest is asked for a sword
+    // it does not have.
+    rt.remove_item(me, g(CUIRASS), 1);
+    assert_eq!(rt.transfer(g(CHEST), me, g(FIRE_SWORD), 1), 0);
+    assert_eq!(rt.best_temper(me, g(FIRE_SWORD)), 0);
+}
