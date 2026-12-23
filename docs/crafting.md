@@ -332,7 +332,8 @@ impacts, the menu's armor rating, and the change-weapon key. `IsEquipped`,
 
 `GetItemCount`, `RemoveItem`, `EquipItem` and `GetEquippedWeapon`, the form
 in the inventory events and form-list filters still see the made form.
-A brewed potion has no record to draw: dropped, it shows nothing.
+A brewed potion has no record to draw: dropped, it lies there as another
+potion ([items.md](items.md)).
 
 ## Experience
 

@@ -91,6 +91,10 @@ pub trait SceneSink {
     /// Draws `model` at `transform` for the reference `key` (a simulated
     /// body), whatever else is drawn for it. Nothing by default.
     fn set_moving(&mut self, _key: u64, _model: &str, _transform: Mat4) {}
+
+    /// The reference `key`, just added, was put in the air: its body
+    /// falls ([`sky_physics::CollisionWorld::release`]).
+    fn release(&mut self, _key: u64) {}
     /// Where a blow from `from` lands on the posed actor `key`
     /// (`Scene::actor_wound`); `None` where nothing of it is drawn.
     fn actor_wound(&self, _key: &str, _from: Vec3, _stray: (f32, f32)) -> Option<ActorWound> {
@@ -786,6 +790,8 @@ pub struct RecordingScene {
     pub faces: HashMap<String, FaceExpression>,
     /// The heads turned ([`SceneSink::set_actor_look`]).
     pub looks: HashMap<String, HeadLook>,
+    /// The references let fall ([`SceneSink::release`]).
+    pub released: Vec<u64>,
 }
 
 impl RecordingScene {
@@ -920,6 +926,10 @@ impl SceneSink for RecordingScene {
             self.keyed.remove(k);
         }
         remove_by_transform(self, refs);
+    }
+
+    fn release(&mut self, key: u64) {
+        self.released.push(key);
     }
 
     fn set_moving(&mut self, key: u64, model: &str, transform: Mat4) {
