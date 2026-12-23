@@ -66,6 +66,7 @@ impl<A: AudioOut> Session<A> {
             }
         }
         data.options = self.journal_options();
+        data.controls = journal::controls(self.binds.map());
         if let Some(names) = self.names.as_ref() {
             data.help = journal::help(&self.world, names, self.binds.map());
         }

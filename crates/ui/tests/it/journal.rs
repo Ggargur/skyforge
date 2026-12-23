@@ -8,9 +8,9 @@ use ruffle_render::backend::ViewportDimensions;
 use ruffle_render::backend::null::NullRenderer;
 use sky_ui::journal_menu::{MAX_QUESTS, MAX_SAVE_ROWS};
 use sky_ui::{
-    JournalData, JournalEvent, JournalHelp, JournalMenu, JournalObjective, JournalOption, JournalPage,
-    JournalQuest, JournalStat, JournalWidget, Menu, SaveRow, ScriptBudget, UiAssets, UiKey,
-    UiMouse, Value,
+    JournalControl, JournalData, JournalEvent, JournalHelp, JournalMenu, JournalObjective,
+    JournalOption, JournalPage, JournalQuest, JournalStat, JournalWidget, Menu, SaveRow,
+    ScriptBudget, UiAssets, UiKey, UiMouse, Value,
 };
 use sky_vfs::Vfs;
 
@@ -184,7 +184,7 @@ fn the_system_page_lists_200_saves_and_backs_out_of_a_load() {
             off.push(text(&mut m, &category(i, "text")));
         }
     }
-    assert_eq!(off, ["$INSTALLED CONTENT", "$CONTROLS"]);
+    assert_eq!(off, ["$INSTALLED CONTENT"]);
     // LOAD.
     tap(&mut m, UiKey::Down);
     tap(&mut m, UiKey::Down);
@@ -572,8 +572,14 @@ fn the_help_page_lists_the_topics_and_shows_a_topics_text() {
         (1, "Barter", "Press E to buy.\nAnd E to sell."),
     ] {
         press_entry(&mut m, "$HELP");
-        assert_eq!(get(&mut m, &format!("{list}.EntriesA.length")), Value::Number(2.0));
-        assert_eq!(text(&mut m, &format!("{list}.Entry0.textField.text")), "Alchemy");
+        assert_eq!(
+            get(&mut m, &format!("{list}.EntriesA.length")),
+            Value::Number(2.0)
+        );
+        assert_eq!(
+            text(&mut m, &format!("{list}.Entry0.textField.text")),
+            "Alchemy"
+        );
         // The list opens where it was left.
         if down > 0 {
             tap(&mut m, UiKey::Down);
@@ -587,6 +593,69 @@ fn the_help_page_lists_the_topics_and_shows_a_topics_text() {
         tap(&mut m, UiKey::Escape);
         assert!(m.is_open());
         assert_eq!(m.take_events(), []);
+    }
+    tap(&mut m, UiKey::Tab);
+    assert!(!m.is_open());
+}
+
+#[test]
+#[ignore = "needs SKYRIM_DATA"]
+fn the_controls_page_shows_each_events_button() {
+    let row = |event: &str, button: &str, code| JournalControl {
+        event: event.into(),
+        button: button.into(),
+        code,
+    };
+    let controls = vec![
+        row("Forward", "W", 0x11),
+        row("Activate", "E", 0x12),
+        row("Jump", "", 0x70),
+    ];
+    let mut m = open(JournalPage::System, JournalData { controls, ..data() });
+    let list = format!("{SYSTEM}.MappingList");
+    for _ in 0..2 {
+        press_entry(&mut m, "$CONTROLS");
+        assert_eq!(
+            get(&mut m, &format!("{list}.EntriesA.length")),
+            Value::Number(3.0)
+        );
+        for (i, name, art) in [
+            (0, "Forward", "W"),
+            (1, "Activate", "E"),
+            (2, "Jump", "UnknownKey"),
+        ] {
+            let entry = format!("{list}.Entry{i}");
+            assert_eq!(text(&mut m, &format!("{entry}.textField.text")), name);
+            assert!(
+                m.menu_mut()
+                    .clip_center(&format!("{entry}.ButtonArt"))
+                    .is_some(),
+                "{art}"
+            );
+        }
+        // A press asks for a new key, which is not built: the keys go on
+        // working, and T and Enter refill the list.
+        tap(&mut m, UiKey::Enter);
+        settle(&mut m);
+        let selected = |m: &mut JournalMenu| get(m, &format!("{list}.selectedIndex"));
+        let before = selected(&mut m);
+        tap(&mut m, UiKey::Down);
+        assert_ne!(selected(&mut m), before);
+        tap(&mut m, UiKey::Letter('t'));
+        tap(&mut m, UiKey::Enter);
+        assert_eq!(
+            get(&mut m, &format!("{list}.EntriesA.length")),
+            Value::Number(3.0)
+        );
+        // Back to the entries.
+        tap(&mut m, UiKey::Escape);
+        // "Saving..." stands a second.
+        for _ in 0..3 {
+            settle(&mut m);
+        }
+        assert!(m.is_open());
+        let state = get(&mut m, &format!("{SYSTEM}.iCurrentState"));
+        assert_eq!(state, Value::Number(0.0));
     }
     tap(&mut m, UiKey::Tab);
     assert!(!m.is_open());

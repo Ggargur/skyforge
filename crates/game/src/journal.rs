@@ -21,12 +21,12 @@ use std::time::{Duration, UNIX_EPOCH};
 
 use sky_loadorder::GlobalFormId;
 use sky_records::quest::Qust;
-use sky_records::{FormRef, Flst, LString, RecordView};
+use sky_records::{Flst, FormRef, LString, RecordView};
 use sky_runtime::{ObjectNames, QuestStatus, Runtime};
-use sky_ui::{JournalHelp, JournalObjective, JournalQuest, JournalStat, SaveRow};
+use sky_ui::{JournalControl, JournalHelp, JournalObjective, JournalQuest, JournalStat, SaveRow};
 use sky_world::World;
 
-use crate::controls::ControlMap;
+use crate::controls::{ControlMap, GAMEPLAY};
 use crate::help::with_key_names;
 use crate::names::Names;
 
@@ -77,6 +77,114 @@ pub fn help(world: &World<'_>, names: &Names, keys: &ControlMap) -> Vec<JournalH
         .collect();
     out.sort_by(|a, b| a.title.cmp(&b.title));
     out
+}
+
+/// The rows of the controls page: the gameplay events the file lets a key
+/// or a mouse button be changed for, in its order, each with what is bound.
+/// TODO(unverified): that the original lists these, in this order.
+pub fn controls(keys: &ControlMap) -> Vec<JournalControl> {
+    keys.context(GAMEPLAY)
+        .iter()
+        .filter(|b| b.remappable[0] || b.remappable[1])
+        .map(|b| {
+            let last = |c: &[Vec<u16>]| c.first().and_then(|c| c.last().copied());
+            let (button, code) = match (last(&b.keyboard), last(&b.mouse)) {
+                (Some(code), _) => (key_art(code), code),
+                (None, Some(code)) => (mouse_art(code), code),
+                (None, None) => (String::new(), 0xff),
+            };
+            JournalControl {
+                event: b.event.clone(),
+                button,
+                code,
+            }
+        })
+        .collect()
+}
+
+/// The name the movie's art of a key is exported under, by its DirectInput
+/// scan code; empty for a key it has none for.
+fn key_art(code: u16) -> String {
+    const ROWS: [(u16, &str); 4] = [
+        (0x02, "1234567890"),
+        (0x10, "QWERTYUIOP"),
+        (0x1e, "ASDFGHJKL"),
+        (0x2c, "ZXCVBNM"),
+    ];
+    for (start, row) in ROWS {
+        let at = code.checked_sub(start).map(usize::from);
+        if let Some(c) = at.and_then(|i| row.chars().nth(i)) {
+            return c.to_string();
+        }
+    }
+    if (0x3b..=0x44).contains(&code) {
+        return format!("F{}", code - 0x3a);
+    }
+    match code {
+        0x01 => "Esc",
+        0x0c => "Hyphen",
+        0x0d => "Equal",
+        0x0e => "Backspace",
+        0x0f => "Tab",
+        0x1a => "Bracketleft",
+        0x1b => "Bracketright",
+        0x1c => "Enter",
+        0x1d => "L-Ctrl",
+        0x27 => "Semicolon",
+        0x28 => "Quotesingle",
+        0x29 => "Tilde",
+        0x2a => "L-Shift",
+        0x2b => "Backslash",
+        0x33 => "Comma",
+        0x34 => "Period",
+        0x35 => "Slash",
+        0x36 => "R-Shift",
+        0x37 => "NumPadMult",
+        0x38 => "L-Alt",
+        0x39 => "Space",
+        0x3a => "CapsLock",
+        0x46 => "ScrollLock",
+        0x47 => "NumPad7",
+        0x48 => "NumPad8",
+        0x49 => "NumPad9",
+        0x4a => "NumPadMinus",
+        0x4b => "NumPad4",
+        0x4c => "NumPad5",
+        0x4d => "NumPad6",
+        0x4e => "NumPadPlus",
+        0x4f => "NumPad1",
+        0x50 => "NumPad2",
+        0x51 => "NumPad3",
+        0x52 => "NumPad0",
+        0x53 => "NumPadDec",
+        0x57 => "F11",
+        0x58 => "F12",
+        0x9d => "R-Ctrl",
+        0xb5 => "NumPadDivide",
+        0xb8 => "R-Alt",
+        0xc5 => "Pause",
+        0xc7 => "Home",
+        0xc8 => "Up",
+        0xc9 => "PgUp",
+        0xcb => "Left",
+        0xcd => "Right",
+        0xcf => "End",
+        0xd0 => "Down",
+        0xd1 => "PgDn",
+        0xd2 => "Insert",
+        0xd3 => "Delete",
+        _ => "",
+    }
+    .into()
+}
+
+/// The same for a mouse button of `controlmap.txt` (8 and 9: the wheel).
+fn mouse_art(code: u16) -> String {
+    match code {
+        0..=7 => format!("Mouse{}", code + 1),
+        8 | 9 => "Wheel".into(),
+        _ => String::new(),
+    }
 }
 
 pub fn stats(rt: &Runtime) -> Vec<JournalStat> {

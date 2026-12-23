@@ -83,11 +83,12 @@ const OPTIONS: &str =
 const HELP_LIST: &str = "_root.QuestJournalFader.Menu_mc.SystemFader.Page_mc.HelpList";
 const HELP_PAGE: &str =
     "_root.QuestJournalFader.Menu_mc.SystemFader.Page_mc.HelpTextPanel.HelpTextHolder";
+const MAPPINGS: &str = "_root.QuestJournalFader.Menu_mc.SystemFader.Page_mc.MappingList";
 const SAVES: &str =
     "_root.QuestJournalFader.Menu_mc.SystemFader.Page_mc.SaveLoadListHolder.List_mc";
 
 /// The entries of the system page the game has nothing behind yet.
-const UNAVAILABLE: [&str; 3] = ["$INSTALLED CONTENT", "$CREATIONS", "$CONTROLS"];
+const UNAVAILABLE: [&str; 2] = ["$INSTALLED CONTENT", "$CREATIONS"];
 /// Clips of the quest list looked at for a name to fit.
 const LIST_CLIPS: usize = 32;
 /// Height added to the system list and the stats categories: the last
@@ -211,8 +212,22 @@ pub struct JournalData {
     pub stats: Vec<JournalStat>,
     /// The settings rows, in the order listed.
     pub options: Vec<JournalOption>,
+    /// The rows of the controls page, in the order listed.
+    pub controls: Vec<JournalControl>,
     /// The help topics, by title.
     pub help: Vec<JournalHelp>,
+}
+
+/// A row of the controls page.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct JournalControl {
+    /// The event's name; the movie shows the translation of `$name`.
+    pub event: String,
+    /// The movie's art of the button bound (an exported symbol such as
+    /// `E` or `Mouse1`; empty or unknown: its "unknown key" art).
+    pub button: String,
+    /// The button's scan code, written in the unknown art.
+    pub code: u16,
 }
 
 /// A topic of the help page.
@@ -560,6 +575,25 @@ impl JournalMenu {
         self.menu.invoke(&format!("{OPTIONS}.InvalidateData"), &[]);
     }
 
+    /// Puts the rows in the controls list, filled ahead as the help list
+    /// is ([`Self::send_help`]): the movie sorts what it asked for before
+    /// a call is answered.
+    fn send_controls(&mut self) {
+        let entries: Vec<Value> = (0u32..)
+            .zip(&self.data.controls)
+            .map(|(i, c)| {
+                obj(vec![
+                    ("text", Value::String(c.event.clone())),
+                    ("buttonName", Value::String(c.button.clone())),
+                    ("buttonID", num(c.code)),
+                    ("sortIndex", num(i)),
+                ])
+            })
+            .collect();
+        self.fill(MAPPINGS, &entries);
+        self.menu.invoke(&format!("{MAPPINGS}.InvalidateData"), &[]);
+    }
+
     /// Puts the topics in the help list. The movie asks for them
     /// (`PopulateHelpTopics`) as the entry is pressed and opens the list in
     /// the same breath, before a call is answered, so a list already filled
@@ -575,7 +609,8 @@ impl JournalMenu {
             })
             .collect();
         self.fill(HELP_LIST, &entries);
-        self.menu.invoke(&format!("{HELP_LIST}.InvalidateData"), &[]);
+        self.menu
+            .invoke(&format!("{HELP_LIST}.InvalidateData"), &[]);
     }
 
     /// Greys the system page's entries with nothing behind them, and only
@@ -676,18 +711,37 @@ impl JournalMenu {
             "SetSaveDisabled" => {
                 self.disable_unavailable();
                 self.send_help();
+                self.send_controls();
             }
+            // Remapping is not built: the movie swallows every key until
+            // it is told the press is over, here with nothing changed.
+            "StartRemapMode" => {
+                self.menu.delegate("FinishRemapMode", &[true.into()]);
+            }
+            // Leaving the page after a press or a reset: it waits, deaf,
+            // for the word that they are saved. Nothing was changed.
+            "SaveControls" => {
+                self.menu.delegate("SettingsSaved", &[]);
+            }
+            // The movie empties the list after asking.
+            "ResetControlsToDefaults" => self.send_controls(),
             "RequestHelpText" => {
-                let topic = index(1).and_then(|i| self.data.help.get(i as usize)).cloned();
+                let topic = index(1)
+                    .and_then(|i| self.data.help.get(i as usize))
+                    .cloned();
                 if let Some(h) = topic {
-                    self.menu
-                        .set(&format!("{HELP_PAGE}.TitleText.text"), Value::String(h.title));
+                    self.menu.set(
+                        &format!("{HELP_PAGE}.TitleText.text"),
+                        Value::String(h.title),
+                    );
                     let body = format!("{HELP_PAGE}.HelpText");
-                    self.menu.set(&format!("{body}.text"), Value::String(h.text));
+                    self.menu
+                        .set(&format!("{body}.text"), Value::String(h.text));
                     // Scaleform gives Flash's own focus to what CLIK
                     // focuses; without it the text swallows the first key,
                     // the way back with it.
-                    self.menu.invoke("Selection.setFocus", &[Value::String(body)]);
+                    self.menu
+                        .invoke("Selection.setFocus", &[Value::String(body)]);
                 }
             }
             "RequestGameplayOptions" => self.send_options(0),

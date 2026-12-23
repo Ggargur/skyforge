@@ -808,6 +808,16 @@ system page is set up. TODO(unverified): that the lists of installed
 Creations and mods (`HelpManualInstalledContent`, `HelpManualMods`) are not
 part of this page.
 
+### Controls
+
+The rows are the gameplay events of `controlmap.txt` (the one in force, a
+mod's too) that have the keyboard or mouse "can be remapped" flag set, in
+the file's order, each with the movie's art of its first key, or of its
+mouse button. **They are only shown**: pressing a row asks for no new key
+and changes nothing (#297). The movie fills and sorts its list while the
+request is still unanswered, so it is filled ahead, as the help list is.
+TODO(unverified): that the original lists these events, in this order.
+
 ### General stats
 
 The names of the 104 lines are those of `interface/translate_english.txt`
