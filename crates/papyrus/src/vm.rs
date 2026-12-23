@@ -1175,15 +1175,17 @@ impl Vm {
     }
 
     /// Take the instance lock for `st` (one stack inside a script instance
-    /// at a time); releases the lock it held on another instance.
+    /// at a time). The lock it held on another instance is released first,
+    /// also when it has to wait: a stack never holds one instance while
+    /// waiting for another, so no two can wait for each other.
     fn acquire(&mut self, st: &mut Stack, i: InstId) -> bool {
         if st.held == Some(i) {
             return true;
         }
+        self.release(st);
         match self.instances[i].lock {
             Some(other) if other != st.id => false,
             _ => {
-                self.release(st);
                 self.instances[i].lock = Some(st.id);
                 st.held = Some(i);
                 true
