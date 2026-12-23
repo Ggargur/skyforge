@@ -2565,6 +2565,8 @@ impl LiveAi {
                 // Moved within the space shown.
                 let was = self.written.get(&id).map(|w| w.0);
                 if was.is_none_or(|w| w.distance(at) > 1.0) {
+                    // A script moved it: off its horse, or its rider off.
+                    self.driver.ai.unseat(id);
                     self.driver.ai.teleport(id, at);
                     self.written.insert(id, (at, yaw_of(p.angle), None));
                 }

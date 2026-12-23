@@ -234,6 +234,12 @@ fn allow_of(
             continue;
         };
         let name = name.to_ascii_lowercase();
+        // "Ride Horse if possible?" and "RideHorseIfPossible", as the
+        // templates spell it.
+        if name.replace(' ', "").starts_with("ridehorse") {
+            allow.ride = value;
+            continue;
+        }
         if name.contains("delete") {
             continue;
         }
@@ -864,6 +870,8 @@ struct Placed {
     linked: Vec<(Option<GlobalFormId>, GlobalFormId)>,
     /// `XTEL`: the linked door and where it lets out.
     teleport: Option<(GlobalFormId, Vec3)>,
+    /// `XHOR`: the horse of a placed actor.
+    horse: Option<GlobalFormId>,
 }
 
 impl RefCache {
@@ -916,6 +924,7 @@ fn read_placed(world: &World<'_>, id: GlobalFormId) -> Option<Placed> {
                     .teleport
                     .and_then(|t| Some((resolve(t.destination)?, Vec3::from(t.position)))),
                 position: Vec3::from(p.placement?.position),
+                horse: p.horse.and_then(resolve),
                 linked: p
                     .linked_refs
                     .iter()
@@ -1158,6 +1167,8 @@ pub struct AiDriver {
     crashes: Vec<(GlobalFormId, Vec3)>,
     /// The riders of the last frame, and where they are drawn.
     rides: HashMap<GlobalFormId, Mat4>,
+    /// Actors added since the last tick, whose horses are not read yet.
+    unasked: Vec<GlobalFormId>,
 }
 
 /// A rider put on its vehicle this frame.
@@ -1169,6 +1180,9 @@ pub struct Ride {
     /// Model to world, tilted as the vehicle is.
     pub pose: Mat4,
 }
+
+/// The bone of the horse skeleton a rider sits at.
+const SADDLE: &str = "SaddleBone";
 
 /// The most crashes kept for the host.
 const MAX_CRASHES: usize = 64;
@@ -1215,6 +1229,7 @@ impl AiDriver {
             flight_prune_in: 0.0,
             crashes: Vec::new(),
             rides: HashMap::new(),
+            unasked: Vec::new(),
         }
     }
 
@@ -1286,6 +1301,24 @@ impl AiDriver {
             self.rides.insert(r.actor, r.pose);
         }
         off
+    }
+
+    /// Where a rider of `horse` has its root, and faces: the skeleton's
+    /// `SaddleBone` as the clip the horse plays has it now (the rider's
+    /// clips hold its body at the root). None without the clip or bone.
+    pub fn saddle(&self, horse: GlobalFormId) -> Option<(Vec3, f32)> {
+        let a = self.ai.actor(horse)?;
+        let anim = self.animators.get(&horse)?;
+        let project = anim.project();
+        let clip = anim
+            .clips()
+            .iter()
+            .filter(|c| !project.is_additive(c.animation))
+            .max_by(|a, b| a.weight.total_cmp(&b.weight))?;
+        let bone = self.bone(project, clip.animation, clip.time, SADDLE)?;
+        let scale = self.scales.get(&horse).copied().unwrap_or(1.0);
+        let at = actor_matrix(a.feet(), a.yaw(), scale).transform_point3(bone.w_axis.truncate());
+        at.is_finite().then(|| (at, a.yaw()))
     }
 
     /// Where the rider `actor` is drawn.
@@ -1620,6 +1653,7 @@ impl AiDriver {
         if self.ai.actor(reference).is_none() {
             let flies = spec.modes.flight.is_some();
             self.ai.add(spec);
+            self.unasked.push(reference);
             self.give_alias_packages(reference);
             if flies {
                 self.flights.added(&mut self.ai, reference);
@@ -1672,6 +1706,7 @@ impl AiDriver {
         }
         self.aliases.clear();
         self.departed.clear();
+        self.unasked.clear();
         self.footsteps.clear();
         self.sleepers.clear();
         self.flights.clear(&mut self.ai);
@@ -1835,6 +1870,10 @@ impl AiDriver {
                 collision.as_deref(),
                 f.dt,
             );
+        }
+        for r in std::mem::take(&mut self.unasked) {
+            let horse = self.refs.get(f.world, r).and_then(|p| p.horse);
+            self.ai.set_horse(r, horse);
         }
         let mut host = GameHost {
             world: f.world,
@@ -2149,6 +2188,7 @@ impl AiDriver {
                 || (self.animate_frame + i as u64).is_multiple_of(FAR_ANIMATE_EVERY)
                 || a.pose().is_some() != anim.posed();
             anim.set_sneaking(a.stance() == sky_ai::Stance::Sneaking);
+            anim.set_mounted(a.mount().is_some());
             // The graph picks its clips by the speed the actor is asked to
             // move at; the clips' own pace then moves it
             // ([`Animator::pace`]).
@@ -2387,7 +2427,10 @@ impl AiDriver {
                 .unwrap_or((a.feet(), a.yaw()));
             let place = match self.rides.get(&a.reference) {
                 Some(&ride) => ride * Mat4::from_scale(Vec3::splat(scale)),
-                None => actor_matrix(feet, yaw, scale),
+                None => match a.mount().and_then(|h| self.saddle(h)) {
+                    Some((seat, yaw)) => actor_matrix(seat, yaw, scale),
+                    None => actor_matrix(feet, yaw, scale),
+                },
             };
             Some((
                 self.keys.get(&a.reference)?.as_str(),
