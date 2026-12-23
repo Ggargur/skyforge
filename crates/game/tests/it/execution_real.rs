@@ -24,6 +24,7 @@ const BLOCK: GlobalFormId = GlobalFormId(0x000A_A7CC);
 const PRISONER: u32 = 38;
 const CAPTAIN: u32 = 36;
 const LOKIR: u32 = 14;
+const ALDUIN: u32 = 30;
 const HEADSMAN: u32 = 47;
 /// `MQ101Scene4`, the execution.
 const EXECUTION_SCENE: GlobalFormId = GlobalFormId(0x000C_D68E);
@@ -175,7 +176,8 @@ fn the_player_goes_down_on_the_block(r: &mut Headless) {
     }
     let c = r.session.player_controls();
     assert!(c.movement && c.looking && !c.ai_driven, "{c:?}");
-    assert!(r.session.player_grounded());
+    // A shout of the dragon's may have him in the air just now.
+    wait(r, "player on the ground", |r| r.session.player_grounded());
     let up = at(r);
     r.step(&Input::press(KeyCode::KeyS));
     for _ in 0..30 {
@@ -194,8 +196,9 @@ fn the_player_goes_down_on_the_block(r: &mut Headless) {
     assert!(r.session.player_controls().movement);
 
     // Death on the block lets go of it.
-    // The dragon's shouts may have thrown the player well away by now:
-    // it starts beside the block again.
+    // The dragon's shouts may throw the player well away: it goes, and
+    // the player starts beside the block again.
+    let alduin = alias(r, ALDUIN);
     let rt = r.session.runtime_mut().expect("scripts");
     let block = rt.position(BLOCK).expect("the block");
     let off = |i: usize| Value::Float(up[i] - block[i]);
@@ -207,6 +210,8 @@ fn the_player_goes_down_on_the_block(r: &mut Headless) {
         off(2),
         Value::Bool(false),
     ];
+    rt.vm_mut()
+        .call_method(object(alduin), "Disable", vec![Value::Bool(false)]);
     rt.vm_mut().call_method(object(me), "MoveTo", args);
     for _ in 0..90 {
         step(r);
