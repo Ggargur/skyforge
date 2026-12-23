@@ -379,6 +379,36 @@ fn a_reset_ends_a_teammate_only_when_it_respawns() {
     assert!(!rt.is_waiting_for_player(lid(LAIR_BANDIT)), "respawned");
 }
 
+/// What the player gave a follower, and that it was dressed by the trade,
+/// outlasts a reset of the cell it stands in at home.
+#[test]
+fn a_teammate_at_home_keeps_what_it_was_given_through_a_reset() {
+    let w = world();
+    let mut rt = runtime_on(w.clone());
+    rt.set_player_level(10);
+    rt.cell_shown(lid(LAIR));
+    for r in lair_refs() {
+        rt.reference_loaded(r);
+    }
+    let bandit = lid(LAIR_BANDIT);
+    rt.set_player_teammate(bandit, true);
+    rt.fill_inventory(bandit);
+    rt.add_item(bandit, lid(LOOT_HIGH), 5);
+    rt.set_dressed(bandit);
+    rt.set_player_level(25);
+    rt.cell_hidden(lid(LAIR), &lair_refs());
+    come_back(&mut rt, &w, 100.0);
+    assert_eq!(rt.item_count(bandit, lid(LOOT_HIGH)), 5);
+    assert_eq!(rt.dressed_actors(), [bandit]);
+    // Dead, it respawns a stranger: undressed.
+    assert!(rt.kill(bandit, None));
+    rt.cell_shown(lid(LAIR));
+    rt.cell_hidden(lid(LAIR), &lair_refs());
+    come_back(&mut rt, &w, 100.0);
+    assert!(!rt.is_dead(bandit));
+    assert!(rt.dressed_actors().is_empty());
+}
+
 #[test]
 fn a_horse_that_respawns_is_no_longer_tied_to_its_cart() {
     let w = world();

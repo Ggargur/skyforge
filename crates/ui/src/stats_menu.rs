@@ -478,6 +478,10 @@ impl StatsMenu {
         if !self.open {
             return;
         }
+        // The wheel does nothing here.
+        if let UiMouse::Wheel { .. } = m {
+            return;
+        }
         self.menu.mouse(m);
         self.menu.take_calls();
         let (w, h) = self.menu.size();
@@ -505,6 +509,7 @@ impl StatsMenu {
                     self.click(at);
                 }
             }
+            UiMouse::Wheel { .. } => {}
         }
     }
 

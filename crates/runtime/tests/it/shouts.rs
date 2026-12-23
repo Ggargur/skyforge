@@ -4,6 +4,7 @@
 use crate::common;
 
 use std::sync::Arc;
+use std::time::Duration;
 
 use common::social::*;
 use common::*;
@@ -225,6 +226,54 @@ fn shouting_survives_a_snapshot() {
     assert_eq!(copy.shout_words(p, uf), 1);
     assert_eq!(copy.voice_recovery(npc), 40.0);
     assert_eq!(copy.snapshot().shouts, snap.shouts);
+    // A word known or unlocked already counts once; the guard's shout
+    // is not the player's.
+    copy.unlock_word(mg(fx::WORD_FUS));
+    assert_eq!(copy.query_stat("Words Of Power Learned"), 2);
+    assert_eq!(copy.query_stat("Words Of Power Unlocked"), 1);
+    assert_eq!(copy.query_stat("Times Shouted"), 0);
+}
+
+#[test]
+fn a_greater_power_is_ready_once_a_day_and_a_lesser_one_always() {
+    let (mut rt, log) = booted();
+    let (day, lesser) = (mg(fx::DAILY_POWER), mg(fx::BATTLE_CRY));
+    let hours = |rt: &mut Runtime, h: f64| rt.advance_time(Duration::ZERO, false, h);
+    assert!(rt.power_ready(day));
+    for p in [day, lesser] {
+        rt.use_power(p);
+    }
+    assert!(!rt.power_ready(day));
+    assert!(rt.power_ready(lesser));
+    hours(&mut rt, 23.5);
+    assert!(!rt.power_ready(day));
+
+    // The use is saved, and a save without it has every power ready.
+    let snap = rt.snapshot();
+    assert_eq!(snap.powers_used, [(day, 0.0)]);
+    let (mut copy, _) = booted();
+    copy.restore(&snap);
+    assert!(!copy.power_ready(day));
+    hours(&mut copy, 0.5);
+    assert!(copy.power_ready(day));
+    copy.restore(&Default::default());
+    assert!(copy.power_ready(day));
+
+    // A clock behind the use (a hand-made save) does not lock it, and
+    // what a save cannot hold is dropped.
+    let mut odd = snap.clone();
+    for at in [1e30, f64::NAN, f64::INFINITY, -5.0] {
+        odd.powers_used = vec![(day, at)];
+        copy.restore(&odd);
+        assert!(copy.power_ready(day), "{at}");
+    }
+
+    // Uses that are over are not kept.
+    hours(&mut rt, 1.0);
+    assert!(rt.power_ready(day));
+    rt.use_power(day);
+    assert_eq!(rt.snapshot().powers_used, [(day, 24.5)]);
+    assert_eq!(errors(&log), 0, "{}", log.text());
 }
 
 #[test]

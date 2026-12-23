@@ -1105,6 +1105,15 @@ impl State {
         if !self.mod_crime_gold(faction, gold as i32, kind.violent()) {
             return None;
         }
+        // TODO(unverified): the original may also count a crime no one
+        // saw, or one that costs nothing.
+        match kind {
+            CrimeKind::Assault => self.increment_stat("Assaults", 1),
+            CrimeKind::Murder => self.increment_stat("Murders", 1),
+            CrimeKind::Trespass => self.increment_stat("Trespasses", 1),
+            _ => {}
+        }
+        self.count_bounty(faction, gold);
         if self.crime.crimes.len() >= MAX_CRIMES {
             // The oldest crime can no longer be undone.
             self.crime.crimes.remove(0);
@@ -1203,6 +1212,7 @@ impl State {
         let marker = def.as_ref().and_then(|f| f.jail_marker);
         let bounty = self.crime_gold(faction);
         self.clear_bounty(faction);
+        self.increment_stat("Times Jailed", 1);
         // One sentence at a time: arrested again in the cell, the new
         // one is served at once.
         if self.crime.sentence.is_some() {
@@ -1400,6 +1410,8 @@ impl State {
     pub fn serve_sentence(&mut self) -> bool {
         match self.crime.sentence.take() {
             Some(s) => {
+                let days = i32::try_from(s.days).unwrap_or(i32::MAX);
+                self.increment_stat("Days Jailed", days);
                 self.end_sentence(s);
                 true
             }
@@ -1420,17 +1432,32 @@ impl State {
             .and_then(|f| f.gold)
             .unwrap_or(self.crime.settings)
             .of(CrimeKind::Escape);
+        self.increment_stat("Jail Escapes", 1);
         self.mod_crime_gold(s.faction, s.bounty.violent as i32, true);
         self.mod_crime_gold(
             s.faction,
             s.bounty.nonviolent.saturating_add(gold) as i32,
             false,
         );
+        // The old bounty was counted as it came; only the escape is new.
+        self.count_bounty(s.faction, gold);
         self.push_crime_event(CrimeEvent::Escaped {
             faction: s.faction,
             gold,
         });
         true
+    }
+
+    /// The stats of `gold` newly owed to `faction`.
+    fn count_bounty(&mut self, faction: GlobalFormId, gold: u32) {
+        let added = i32::try_from(gold).unwrap_or(i32::MAX);
+        self.increment_stat("Total Lifetime Bounty", added);
+        let owed = self.crime_gold(faction).total();
+        let owed = i32::try_from(owed).unwrap_or(i32::MAX);
+        let more = owed.saturating_sub(self.query_stat("Largest Bounty"));
+        if more > 0 {
+            self.increment_stat("Largest Bounty", more);
+        }
     }
 
     /// The sentence being served.

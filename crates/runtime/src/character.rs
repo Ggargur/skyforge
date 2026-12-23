@@ -11,6 +11,10 @@
 //! and reach move by the difference, so that what the player gained since
 //! stays; the old race's spells go and the new one's come.
 //!
+//! A preset (`RACE` `RPRM`/`RPRF`, an `NPC_`) is kept by its form, and its
+//! record stands where the `Player`'s did for the head and build: the choices
+//! made after it go over it.
+//!
 //! `Game.ShowRaceMenu` asks the host for the menu
 //! ([`crate::Runtime::take_race_menu_request`]) and returns at once; the
 //! menu pauses the world, so a script's `Utility.Wait` after the call
@@ -25,7 +29,9 @@ use sky_loadorder::GlobalFormId;
 use sky_records::actors::{HeadPartType, head_part_flags};
 use sky_world::actor_stats::FIRST_SKILL_AV;
 pub use sky_world::actors::Features;
-use sky_world::actors::{ActorRecords, Form, NpcInfo, RaceInfo, offered_part};
+use sky_world::actors::{ActorRecords, Form, NpcInfo, RaceInfo, offered_part, preset_head};
+use sky_world::face;
+pub use sky_world::face::FaceChoice;
 use sky_world::tints::{self, SKIN_TONE};
 pub use sky_world::tints::{TintChoice, TintSlot};
 
@@ -134,6 +140,14 @@ impl Character {
         {
             return Err("tint layers that no menu chooses");
         }
+        let face = &self.features.face;
+        let twice = |i: usize| face[..i].iter().any(|f| f.slider == face[i].slider);
+        if face.len() > face::SLIDERS
+            || face.iter().any(|f| !f.valid())
+            || (1..face.len()).any(twice)
+        {
+            return Err("face sliders that no menu holds");
+        }
         Ok(())
     }
 }
@@ -157,7 +171,8 @@ impl State {
         races
     }
 
-    /// The player's `NPC_` and its race and sex as they now stand.
+    /// The `NPC_` the player's head starts from (the chosen preset, else the
+    /// `Player` record), and the race and sex as they now stand.
     fn player_traits(&mut self) -> Option<(NpcInfo, RaceInfo, GlobalFormId, bool)> {
         let player = self.player;
         let Form::Npc(npc) = ActorRecords::form(&*self.world, GlobalFormId::new(0, 0x7))? else {
@@ -165,7 +180,50 @@ impl State {
         };
         let race_id = self.actor_race(player)?;
         let female = self.actor_is_female(player)?;
-        Some((npc, self.race_info(race_id)?, race_id, female))
+        let race = self.race_info(race_id)?;
+        let preset = (self.character.features.preset)
+            .and_then(|p| preset_head(&*self.world, p, race_id, &race, female));
+        Some((preset.unwrap_or(npc), race, race_id, female))
+    }
+
+    /// The presets of the player's race and sex, each once: the slider finds
+    /// its place by the form.
+    fn presets(&mut self) -> Vec<GlobalFormId> {
+        let Some((_, race, race_id, female)) = self.player_traits() else {
+            return Vec::new();
+        };
+        let mut presets = Vec::new();
+        for &p in race.presets[usize::from(female)].iter().take(MAX_CHOICES) {
+            if !presets.contains(&p)
+                && preset_head(&*self.world, p, race_id, &race, female).is_some()
+            {
+                presets.push(p);
+            }
+        }
+        presets
+    }
+
+    /// The places of the preset slider and the worn one's: place 0 is the
+    /// head the race starts with, the presets follow in the race's order.
+    /// TODO(unverified): which preset, if any, the original starts a race
+    /// with, and so whether it has that first place.
+    pub(crate) fn preset_choice(&mut self) -> (usize, usize) {
+        let presets = self.presets();
+        let worn = self.character.features.preset;
+        let at = presets.iter().position(|&p| Some(p) == worn);
+        (presets.len() + 1, at.map_or(0, |i| i + 1))
+    }
+
+    /// Moves the preset slider to `at`. Every choice made of the body and
+    /// head before goes; what is chosen after stands over the preset.
+    pub(crate) fn choose_preset(&mut self, at: usize) {
+        let presets = self.presets();
+        if at <= presets.len() {
+            self.character.features = Features {
+                preset: at.checked_sub(1).map(|i| presets[i]),
+                ..Features::default()
+            };
+        }
     }
 
     /// The body's weight, 0..=100: the chosen one, else the record's.
@@ -289,6 +347,65 @@ impl State {
         }
     }
 
+    /// How many nose, eye and mouth types there are (read from the load
+    /// order once).
+    fn face_type_counts(&mut self) -> [u8; 3] {
+        let world = &self.world;
+        *self.face_type_counts.get_or_insert_with(|| {
+            let names = face::TYPE_COUNT_SETTINGS.map(|s| s.0);
+            let set = sky_world::settings::raw_settings(world, &names);
+            std::array::from_fn(|k| {
+                set[k]
+                    .and_then(|v| u8::try_from(i32::from_le_bytes(v)).ok())
+                    .unwrap_or(face::TYPE_COUNT_SETTINGS[k].1)
+            })
+        })
+    }
+
+    /// Each face slider with two places or more: the values it walks and
+    /// the worn one's place among them.
+    pub(crate) fn face_choices(&mut self) -> Vec<(u8, Vec<i8>, usize)> {
+        let Some((npc, race, race_id, female)) = self.player_traits() else {
+            return Vec::new();
+        };
+        // The record's own face stands only for its own race and sex.
+        let own = npc.race == Some(race_id) && npc.female == female;
+        let morphs = npc.face_morphs.filter(|_| own);
+        let types = npc.face_presets.filter(|_| own);
+        let counts = self.face_type_counts();
+        let listed = race.face_types[usize::from(female)];
+        (0..face::SLIDERS)
+            .filter_map(|slider| {
+                let worn = face::worn(slider, &self.character.features.face, morphs, types);
+                let kind = slider.checked_sub(face::MORPHS);
+                let count = kind.map_or(0, |k| counts[k]);
+                let places = face::places(slider, listed, count, worn);
+                let at = places.iter().position(|&v| v == worn).unwrap_or(0);
+                (places.len() > 1).then_some((slider as u8, places, at))
+            })
+            .collect()
+    }
+
+    /// Moves the face slider `slider` to the place `at` of
+    /// [`State::face_choices`]. The choice stays for the race and sex it
+    /// was made for only ([`State::set_player_look`]). True when its places
+    /// are now others: a worn type the race does not list was left.
+    pub(crate) fn choose_face(&mut self, slider: u8, at: usize) -> bool {
+        let places = |state: &mut State| {
+            let mut all = state.face_choices().into_iter();
+            all.find(|c| c.0 == slider).map(|c| c.1)
+        };
+        let before = places(self);
+        let Some(&value) = before.as_ref().and_then(|p| p.get(at)) else {
+            return false;
+        };
+        let face = &mut self.character.features.face;
+        face.retain(|f| f.slider != slider);
+        face.push(FaceChoice { slider, value });
+        // A morph's places are always the same.
+        usize::from(slider) >= face::MORPHS && places(self) != before
+    }
+
     /// Takes `form` as the player's `feature`; what the race does not offer
     /// is ignored when the body is made. Choices stay through a change of
     /// race or sex and show again where they fit (TODO(unverified): the
@@ -330,6 +447,9 @@ impl State {
         // The layers' indices are the race's and sex's own: the new ones
         // start at theirs (TODO(unverified): what the original keeps).
         self.character.features.tints.clear();
+        // Another face starts plain, or at the record's own.
+        self.character.features.face.clear();
+        self.character.features.preset = None;
         if was == Some(look.race) {
             return true;
         }

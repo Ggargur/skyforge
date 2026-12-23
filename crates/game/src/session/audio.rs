@@ -39,6 +39,8 @@ impl<A: AudioOut> Session<A> {
         };
         let out = start(&self.vfs);
         self.audio = Some(GameAudio::new(out, Arc::clone(&self.world)));
+        self.load_sound_sliders();
+        self.apply_volumes();
     }
 
     /// One frame of sound, heard from the camera. `world_dt` is the time

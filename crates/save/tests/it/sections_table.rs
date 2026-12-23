@@ -211,6 +211,8 @@ fn full_save() -> SaveGame {
         }),
         name: "Ashe".into(),
         features: sky_runtime::character::Features {
+            face: Vec::new(),
+            preset: Some(f(65)),
             weight: Some(40),
             head_parts: vec![f(61)],
             hair_color: Some(f(62)),
@@ -430,6 +432,7 @@ fn full_save() -> SaveGame {
         equipped: vec![(f(20), f(22))],
         recovery: vec![(f(21), 3.0)],
     };
+    rt.powers_used = vec![(f(68), 30.5)];
     // `SKY_`
     rt.weather = WeatherState {
         current: Some(f(6)),
@@ -479,6 +482,11 @@ fn full_save() -> SaveGame {
                 values: [1, 2],
             },
         )],
+    };
+    // `FLWR`
+    rt.followers = sky_runtime::followers::FollowersSnapshot {
+        ranks: vec![(f(39), f(40), -2)],
+        dressed: vec![f(39)],
     };
     // `TEAM`
     rt.teammates = vec![f(39), f(40)];
@@ -564,12 +572,13 @@ const PINS: &[([u8; 4], u64, usize, u64)] = &[
     (*b"BOOK", 1, 9, 0x2042d2b38acca176),
     (*b"BRTR", 1, 20, 0x84566352bd906ca5),
     (*b"CART", 1, 46, 0x9c491746214c9cda),
-    (*b"CHAR", 1, 28, 0xd309762d54ad554c),
+    (*b"CHAR", 1, 32, 0xf9c5930ce15273ad),
     (*b"CRFT", 1, 100, 0x41834ead0cdd3646),
     (*b"CRIM", 1, 75, 0xdd397a0e384098d3),
     (*b"CTRL", 1, 59, 0x22051d88f5759658),
     (*b"DLOG", 1, 20, 0x0de3ff711fd34e5a),
     (*b"FAVS", 1, 11, 0x20b5feeb858f3e13),
+    (*b"FLWR", 1, 14, 0x3c557d30642ec6bf),
     (*b"FLYR", 1, 45, 0xd299d9e21c355ed6),
     (*b"INVT", 3, 62, 0x737f32aa3316d803),
     (*b"MAGI", 1, 70, 0x09d1d0ff5a92f27b),
@@ -581,6 +590,7 @@ const PINS: &[([u8; 4], u64, usize, u64)] = &[
     (*b"PMRK", 1, 17, 0xd7c83dd466fb8595),
     (*b"PROG", 1, 24, 0xe7bb9d167b164bc6),
     (*b"PVM_", 1, 30, 0x042a3110292eaa1d),
+    (*b"PWRS", 1, 13, 0x1667882ddc1be187),
     (*b"RGDL", 1, 60, 0xd772bef4349378de),
     (*b"RIDE", 1, 8, 0x858a978c09449802),
     (*b"RSET", 1, 27, 0x6156589b14aa6b36),

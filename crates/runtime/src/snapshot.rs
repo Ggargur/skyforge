@@ -263,6 +263,8 @@ pub struct RuntimeSnapshot {
     pub scenes: crate::scenes::SceneSnapshot,
     /// Words of power, voice slots and recovery.
     pub shouts: crate::shouts::ShoutSnapshot,
+    /// Greater powers used, with the game hour of the use.
+    pub powers_used: Vec<(GlobalFormId, f64)>,
     /// What the waited-on instances play, by instance: a load plays them
     /// again (a save without them has each wait return at once).
     pub sound_plays: Vec<crate::sound::SoundPlay>,
@@ -275,6 +277,8 @@ pub struct RuntimeSnapshot {
     pub stats: Vec<(String, i32)>,
     /// What the story manager remembers.
     pub story: crate::story::StorySnapshot,
+    /// Ranks and dressing ([`crate::followers`]).
+    pub followers: crate::followers::FollowersSnapshot,
     /// The player's teammates, sorted.
     pub teammates: Vec<GlobalFormId>,
     pub teleports: Vec<Teleport>,
@@ -469,6 +473,8 @@ impl Runtime {
             enable_flips: _,
             // A cache of records, rebuilt on demand.
             evaluator: _,
+            // Game settings, read again on demand.
+            face_type_counts: _,
             favorites,
             // Pending OnLoad/OnUnload checks run within the frame that
             // flipped them; 3D is rebuilt when the host reloads the cells.
@@ -522,6 +528,7 @@ impl Runtime {
             rng,
             save_requests: _,
             scenes,
+            followers,
             shouts,
             shown_cells: _,
             sounds,
@@ -566,6 +573,7 @@ impl Runtime {
         let crafting = crafting.snapshot();
         let crime = crime.snapshot();
         let favorites = favorites.snapshot();
+        let followers = followers.snapshot();
         let (inventories, items) = inventories.snapshot();
         let lockpicking = lockpicking.snapshot();
         let magic = magic.snapshot();
@@ -577,6 +585,7 @@ impl Runtime {
         let resets = guard_resets;
         let riders = riders.iter().map(|(r, v)| (*r, *v)).collect();
         let scenes = scenes.snapshot();
+        let powers_used = shouts.powers_used.iter().map(|(&p, &t)| (p, t)).collect();
         let shouts = shouts.snapshot();
         let speech = speech.snapshot();
         let story = story.snapshot();
@@ -867,12 +876,14 @@ impl Runtime {
             say_waiting,
             scenes,
             shouts,
+            powers_used,
             sound_plays,
             sound_waiting,
             speech,
             started_once,
             stats,
             story,
+            followers,
             teammates,
             teleports,
             tethers,
@@ -1165,6 +1176,7 @@ impl Runtime {
         // when it was saved stands where it lay.
         st.ragdoll.clear();
         st.restore_shouts(&snap.shouts);
+        st.restore_powers(&snap.powers_used);
         st.restore_crime(&snap.crime);
         st.restore_barter(&snap.barter);
         st.lockpicking.restore(&snap.lockpicking);
@@ -1180,6 +1192,7 @@ impl Runtime {
         st.riders = snap.riders.iter().copied().collect();
         st.markers.restore(&snap.markers);
         st.player_marker = snap.player_marker;
+        st.followers.restore(&snap.followers);
         st.restore_teammates(&snap.teammates);
         st.character = snap.character.clone();
         // A save naming something else than a race has the record's.

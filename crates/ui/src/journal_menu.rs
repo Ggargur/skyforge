@@ -1,5 +1,5 @@
-//! The journal (`interface/quest_journal.swf`): the quests page and the
-//! system page (save, load, quit).
+//! The journal (`interface/quest_journal.swf`): the quests page, the
+//! general stats and the system page (save, load, quit).
 //!
 //! Sources: the compiled ActionScript of the game's own
 //! `quest_journal.swf`, read for how the movie behaves and what it expects
@@ -42,18 +42,29 @@
 //! - `IsOKtoLoad(i)`: the `ConfirmOKToLoad` callback. `SaveGame(i)`,
 //!   `LoadGame(i)`, `DeleteSave(i)`, `QuickSave`, `QuitToDesktop`,
 //!   `QuitToMainMenu`.
+//! - `updateStats`, as the stats page is first shown:
+//!   `StatsPage.PopulateStatsList(name, value, category, unused, …)`. The
+//!   movie has the six categories itself and shows `$name`'s translation
+//!   and the value's text.
+//! - Settings: as a category is pressed the movie builds its own rows and
+//!   calls `RequestGameplayOptions`, `RequestDisplayOptions` or
+//!   `RequestAudioOptions`, then drops every row with no `ID`; the answer
+//!   comes too late for that, so the rows are filled here again (`text`,
+//!   `movieType` 0 slider, 1 stepper with `options`, 2 checkbox, `ID`,
+//!   `value`, `defaultVal`). A row changed sends `OptionChange(ID, value)`,
+//!   reset to defaults one for each row. A moment after the list is left,
+//!   `SaveSettings`, answered by the `SettingsSaved` callback.
 //! - `RequestIsOnPC`: `SystemPage.populateQuitList(true)`.
 //! - `PrepSaveGameScreenshot(i)`, a moment after a save is selected: the
 //!   `ScreenshotReady` callback, and the movie fills the save's card from
 //!   the entry's `name`, `dateString` and `corrupt`.
 //! - `SetVersionText(field)`: the game writes its version there.
 //! - `SetSaveDisabled(entries…)`: the game greys the entries it has
-//!   nothing behind (settings, controls, help).
+//!   nothing behind (controls, help).
 //! - `CloseMenu(tab, quest, instance)`: the journal closes.
 //!
 //! Tab is the movie's back key (it leaves a sub-page first), Escape is sent
-//! as Tab, and J closes at once. The stats page is not filled
-//! (its tab is off).
+//! as Tab, and J closes at once.
 
 use crate::item_menu::{num, obj};
 use crate::menu::{Menu, UiCall, UiKey, UiMouse, Value};
@@ -64,23 +75,21 @@ pub const PATH: &str = "interface/quest_journal.swf";
 const ROOT: &str = "_root.QuestJournalFader.Menu_mc";
 const QUESTS: &str = "_root.QuestJournalFader.Menu_mc.QuestsFader.Page_mc";
 const TITLES: &str = "_root.QuestJournalFader.Menu_mc.QuestsFader.Page_mc.TitleList";
+const STATS: &str = "_root.QuestJournalFader.Menu_mc.StatsFader.Page_mc";
 const SYSTEM: &str = "_root.QuestJournalFader.Menu_mc.SystemFader.Page_mc";
 const CATEGORIES: &str = "_root.QuestJournalFader.Menu_mc.SystemFader.Page_mc.CategoryList";
+const OPTIONS: &str =
+    "_root.QuestJournalFader.Menu_mc.SystemFader.Page_mc.OptionsListsPanel.OptionsLists.List_mc";
 const SAVES: &str =
     "_root.QuestJournalFader.Menu_mc.SystemFader.Page_mc.SaveLoadListHolder.List_mc";
 
 /// The entries of the system page the game has nothing behind yet.
-const UNAVAILABLE: [&str; 5] = [
-    "$INSTALLED CONTENT",
-    "$CREATIONS",
-    "$SETTINGS",
-    "$CONTROLS",
-    "$HELP",
-];
+const UNAVAILABLE: [&str; 4] = ["$INSTALLED CONTENT", "$CREATIONS", "$CONTROLS", "$HELP"];
 /// Clips of the quest list looked at for a name to fit.
 const LIST_CLIPS: usize = 32;
-/// Rows of height added to the system list: the last entry (quit) is
-/// otherwise left out while the first is selected, a few pixels short.
+/// Height added to the system list and the stats categories: the last
+/// entry is otherwise left out while the first is selected, a few pixels
+/// short.
 const EXTRA_LIST_HEIGHT: f64 = 60.0;
 /// Saves listed at most.
 pub const MAX_SAVE_ROWS: usize = 1000;
@@ -145,7 +154,45 @@ pub struct JournalQuest {
     pub objectives: Vec<JournalObjective>,
 }
 
-/// What the quests page and the bottom bar show.
+/// A line of the stats page.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct JournalStat {
+    /// Its name: the movie shows the translation of `$name`.
+    pub name: &'static str,
+    /// None for a line with nothing to show.
+    pub value: Option<i32>,
+    /// Which of the movie's six categories lists it, from 0 (general,
+    /// quest, combat, magic, crafting, crime).
+    pub category: u8,
+}
+
+/// The widget of a settings row.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub enum JournalWidget {
+    /// From 0 to 1.
+    #[default]
+    Slider,
+    /// The value is a place in these.
+    Stepper(&'static [&'static str]),
+    Checkbox,
+}
+
+/// A row of a settings category.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct JournalOption {
+    /// 0 gameplay, 1 display, 2 audio.
+    pub category: u8,
+    /// Its own among all the rows: the movie tells rows apart by it.
+    pub id: u16,
+    /// A `$` key the movie translates, or the text itself.
+    pub text: String,
+    pub widget: JournalWidget,
+    pub value: f32,
+    /// What "reset to defaults" gives.
+    pub default: f32,
+}
+
+/// What the pages and the bottom bar show.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct JournalData {
     pub quests: Vec<JournalQuest>,
@@ -157,6 +204,10 @@ pub struct JournalData {
     pub progress: f32,
     /// The quest to select (the last one looked at).
     pub selected: Option<u64>,
+    /// The stats page's lines, in the order listed.
+    pub stats: Vec<JournalStat>,
+    /// The settings rows, in the order listed.
+    pub options: Vec<JournalOption>,
 }
 
 /// A save in the list.
@@ -177,8 +228,12 @@ pub struct SaveRow {
 }
 
 /// What the player did in the journal.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq)]
 pub enum JournalEvent {
+    /// The player changed the settings row of this id to this.
+    Option(u16, f32),
+    /// The settings are to be kept.
+    SaveSettings,
     /// Show the target of the quest's objective on the map (the journal
     /// has closed).
     ShowOnMap(u64, u16),
@@ -268,8 +323,6 @@ impl JournalMenu {
             .invoke("_root.SetPlatform", &[num(0), false.into()]);
         self.menu
             .delegate("RestoreSavedSettings", &[num(page.tab()), false.into()]);
-        self.menu
-            .set(&format!("{ROOT}.StatsTab.disabled"), true.into());
         self.handle_calls();
     }
 
@@ -357,6 +410,7 @@ impl JournalMenu {
         self.menu.fit_text(&format!("{QUESTS}.questTitleText"));
         for i in 0..LIST_CLIPS {
             self.menu.fit_text(&format!("{TITLES}.Entry{i}.textField"));
+            self.menu.fit_text(&format!("{OPTIONS}.Entry{i}.textField"));
         }
     }
 
@@ -461,6 +515,38 @@ impl JournalMenu {
         );
     }
 
+    /// Fills the list of a settings category.
+    fn send_options(&mut self, category: u8) {
+        let rows: Vec<Value> = self
+            .data
+            .options
+            .iter()
+            .filter(|o| o.category == category)
+            .map(|o| {
+                let widget = match o.widget {
+                    JournalWidget::Slider => 0u8,
+                    JournalWidget::Stepper(_) => 1,
+                    JournalWidget::Checkbox => 2,
+                };
+                let mut fields = vec![
+                    ("text", Value::String(o.text.clone())),
+                    ("movieType", num(widget)),
+                    ("ID", num(o.id)),
+                    ("value", Value::Number(o.value.into())),
+                    ("defaultVal", Value::Number(o.default.into())),
+                ];
+                if let JournalWidget::Stepper(names) = o.widget {
+                    let names = names.iter().map(|n| Value::String((*n).into()));
+                    fields.push(("options", Value::List(names.collect())));
+                }
+                obj(fields)
+            })
+            .collect();
+        self.fill(OPTIONS, &rows);
+        self.menu.set(&format!("{OPTIONS}.selectedIndex"), num(0));
+        self.menu.invoke(&format!("{OPTIONS}.InvalidateData"), &[]);
+    }
+
     /// Greys the system page's entries with nothing behind them, and only
     /// those: a clip keeps the grey of the last entry that had no
     /// `disabled` of its own.
@@ -475,13 +561,18 @@ impl JournalMenu {
                 self.menu.set(&format!("{path}.disabled"), off.into());
             }
         }
-        if let Value::Number(h) = self.menu.get(&format!("{CATEGORIES}.border._height")) {
+        self.lengthen(CATEGORIES);
+    }
+
+    /// Gives the list at `path` room for its last entry, and redraws it.
+    fn lengthen(&mut self, path: &str) {
+        if let Value::Number(h) = self.menu.get(&format!("{path}.border._height")) {
             self.menu.set(
-                &format!("{CATEGORIES}.fListHeight"),
+                &format!("{path}.fListHeight"),
                 Value::Number(h + EXTRA_LIST_HEIGHT),
             );
         }
-        self.menu.invoke(&format!("{CATEGORIES}.UpdateList"), &[]);
+        self.menu.invoke(&format!("{path}.UpdateList"), &[]);
     }
 
     fn handle_calls(&mut self) {
@@ -516,6 +607,32 @@ impl JournalMenu {
                     .invoke(&format!("{ROOT}.BottomBar_mc.SetPlayerInfo"), &args);
             }
             "RequestQuestsData" => self.send_quests(),
+            // Asked once, as the stats page is first shown. Four values a
+            // line: name, value, category and one the movie does not read.
+            "updateStats" => {
+                let args: Vec<Value> = self
+                    .data
+                    .stats
+                    .iter()
+                    .flat_map(|s| {
+                        let value = s.value.map_or_else(
+                            || Value::String(String::new()),
+                            |v| Value::Number(v.into()),
+                        );
+                        [
+                            Value::String(s.name.into()),
+                            value,
+                            num(s.category),
+                            num(0u8),
+                        ]
+                    })
+                    .collect();
+                self.menu
+                    .invoke(&format!("{STATS}.PopulateStatsList"), &args);
+                // The last category (crime) is otherwise left out, as
+                // the system page's last entry is.
+                self.lengthen(&format!("{STATS}.CategoryList"));
+            }
             "ToggleQuestActiveStatus" => {
                 if let Some(q) = index(1).filter(|&q| q != 0) {
                     self.events.push(JournalEvent::Toggle(q));
@@ -526,6 +643,30 @@ impl JournalMenu {
                     .invoke(&format!("{SYSTEM}.populateQuitList"), &[true.into()]);
             }
             "SetSaveDisabled" => self.disable_unavailable(),
+            "RequestGameplayOptions" => self.send_options(0),
+            "RequestDisplayOptions" => self.send_options(1),
+            "RequestAudioOptions" => self.send_options(2),
+            "OptionChange" => {
+                let value = match c.args.get(2) {
+                    Some(Value::Number(n)) if n.is_finite() => *n as f32,
+                    Some(Value::Bool(b)) => f32::from(u8::from(*b)),
+                    _ => return,
+                };
+                let id = index(1);
+                if let Some(o) = self
+                    .data
+                    .options
+                    .iter_mut()
+                    .find(|o| id == Some(u64::from(o.id)))
+                {
+                    o.value = value;
+                    self.events.push(JournalEvent::Option(o.id, value));
+                }
+            }
+            "SaveSettings" => {
+                self.events.push(JournalEvent::SaveSettings);
+                self.menu.delegate("SettingsSaved", &[]);
+            }
             // Saves hold no picture: the card shows without one.
             "PrepSaveGameScreenshot" => {
                 self.menu.delegate("ScreenshotReady", &[]);

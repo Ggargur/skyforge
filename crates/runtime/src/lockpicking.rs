@@ -758,6 +758,7 @@ impl State {
         let level = self.lock_level_of(r);
         let player = self.player;
         self.set_locked(r, false);
+        self.increment_stat("Locks Picked", 1);
         self.lockpicking.picked_open = Some(r);
         let mut out = Picked::default();
         let first = !self.lockpicking.picked.contains(&r);

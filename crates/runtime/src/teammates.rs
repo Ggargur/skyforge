@@ -6,7 +6,8 @@
 //!
 //! - `Actor.SetPlayerTeammate(abPlayerTeammate = true, abCanDoFavor =
 //!   true)` and `IsPlayerTeammate()` (the vanilla `Actor` script).
-//!   `abCanDoFavor` is not kept yet: favours are not done.
+//!   `abCanDoFavor` is not kept yet: favours are not done. Trading with a
+//!   teammate is [`crate::followers`]'s.
 //! - Condition `GetPlayerTeammate` is 1 for a teammate;
 //!   `GetPlayerTeammateCount` counts the teammates alive and enabled.
 //!   TODO(unverified): whether the original counts the dead and disabled.

@@ -600,12 +600,13 @@ impl CraftingSession {
             }
             let now = inv.tempered.get(&f).copied().unwrap_or(0);
             let texts = cx.catalog.crafting_texts(cx.world, cx.names).clone();
-            let shown = crate::items::improved(cx.world, &texts, f, &item, now);
+            let record = cx.rt.base_item(f);
+            let shown = crate::items::improved(cx.world, &texts, record, &item, now);
             let mut line = line_of(&shown, inv.items.get(&f).copied().unwrap_or(1), 1);
             let reach = cx.rt.can_temper(&self.keywords, f);
             line.enabled = reach.is_ok();
             let q = cx.rt.temper_quality(f).max(now);
-            let after = crate::items::improved(cx.world, &texts, f, &item, q);
+            let after = crate::items::improved(cx.world, &texts, record, &item, q);
             line.card = card_of(&after);
             if let Some(r) = cx.rt.temper_recipe(&self.keywords, f) {
                 line.requirements = r

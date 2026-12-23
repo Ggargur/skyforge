@@ -5,13 +5,15 @@
 //! vanilla ones (one plugin without masters).
 use crate::common;
 
-use common::{runtime_over, world_of};
+use common::{call, runtime_over, world_of};
 use sky_esp::testutil::{group, record, sub, tes4, zstr};
 use sky_loadorder::GlobalFormId;
+use sky_papyrus::{ObjRef, Value};
 use sky_records::perk::entry_point as ep;
 use sky_runtime::Runtime;
 use sky_runtime::crafting::CraftingEvent;
 use sky_runtime::enchanting::EnchantBlock;
+use sky_runtime::form_handle;
 use sky_runtime::magic::{HAND_LEFT, HAND_RIGHT};
 use sky_runtime::smithing::TemperBlock;
 use sky_world::items::ItemType;
@@ -544,6 +546,8 @@ fn recipes_follow_their_perks_and_components() {
     // Out of leather: listed (an ingot is carried), not makeable.
     assert!(!rt.has_components(&recipe));
     assert_eq!(rt.craft(&recipe), 0);
+    // One sword made; the refusal makes none.
+    assert_eq!(rt.query_stat("Weapons Made"), 1);
 }
 
 #[test]
@@ -561,6 +565,7 @@ fn improving_follows_the_skill_the_perks_and_fortify_smithing() {
     // (50 − 13.29) × 2 + 13.29 = 86.71: Exquisite.
     assert_eq!(rt.temper_quality(g(SWORD)), 3);
     assert_eq!(rt.temper(&grindstone, g(SWORD)), Some(3));
+    assert_eq!(rt.query_stat("Weapons Improved"), 1);
     assert_eq!(rt.tempered(me, g(SWORD)), vec![3]);
     assert!(rt.skill_xp("smithing") > 0.0);
     // The other sword, then no better.
@@ -708,6 +713,8 @@ fn mixing_makes_potions_and_poisons_by_the_formula() {
     assert_eq!(plan.name_effect, g(DAMAGE_HEALTH));
     let (poison, _) = rt.mix(&[g(NIGHTSHADE), g(MIXED)]).unwrap();
     assert_eq!(rt.item_info(poison).unwrap().kind, ItemType::Poison);
+    assert_eq!(rt.query_stat("Potions Mixed"), 2);
+    assert_eq!(rt.query_stat("Poisons Mixed"), 1);
     // Damage Health and Restore Health together: a poison with both,
     // until Purity takes the restore out.
     let plan = rt.mix_plan(&[g(BLUE), g(NIGHTSHADE), g(MIXED)]).unwrap();
@@ -899,6 +906,8 @@ fn enchanting_weapons_and_apparel_and_recharging() {
     assert_eq!(rt.weapon_charge(me, new, 250.0), 250.0);
     assert_eq!(rt.item_count(me, g(PETTY_FILLED)), 1);
     assert!(rt.recharge(new, g(PETTY_FILLED)).is_none(), "full");
+    assert_eq!(rt.query_stat("Magic Items Made"), 1);
+    assert_eq!(rt.query_stat("Soul Gems Used"), 1);
 
     // Azura's Star empties instead of going.
     let armor = rt
@@ -1401,4 +1410,51 @@ fn a_hand_keeps_its_copys_quality_when_a_better_one_comes() {
     rt.set_hand(me, HAND_LEFT, None);
     rt.set_hand(me, HAND_RIGHT, None);
     assert_eq!(rt.inventory(me).tempered.get(&g(FIRE_SWORD)), Some(&4));
+}
+
+/// What the player enchanted is still the weapon or armor it was made
+/// from: the hands, the script natives and `GetEquipped`.
+#[test]
+fn an_enchanted_item_answers_as_what_it_was_made_from() {
+    let mut rt = runtime();
+    let me = rt.player();
+    rt.set_actor_value(me, "enchanting", 15.0);
+    for f in [FIRE_SWORD, FORTIFY_RING, SWORD, CUIRASS] {
+        rt.add_item(me, g(f), 1);
+    }
+    rt.add_item(me, g(PETTY_FILLED), 2);
+    rt.disenchant(g(FIRE_SWORD)).unwrap();
+    rt.disenchant(g(FORTIFY_RING)).unwrap();
+    let sword = rt
+        .enchant(g(SWORD), &[g(ENCH_FIRE)], g(PETTY_FILLED), 1.0, "")
+        .unwrap();
+    let cuirass = rt
+        .enchant(g(CUIRASS), &[g(ENCH_FORTIFY)], g(PETTY_FILLED), 1.0, "")
+        .unwrap();
+    // A script's `EquipItem`: no hand named.
+    assert!(rt.set_equipped(me, sword, true));
+    assert!(rt.set_equipped(me, cuirass, true));
+    assert_eq!(rt.hands_of(me), [None, Some(sword)]);
+    assert_eq!(rt.equipped_item_type(me, HAND_RIGHT), 1);
+
+    let player = || ObjRef::new(form_handle(me), "Actor");
+    let form = |f| Value::Object(ObjRef::new(form_handle(g(f)), "Form"));
+    let worn = call(
+        &mut rt,
+        player(),
+        "GetEquippedArmorInSlot",
+        vec![Value::Int(32)],
+    );
+    assert!(
+        matches!(&worn, Value::Object(o) if o.handle == form_handle(cuirass)),
+        "{worn:?}"
+    );
+    for f in [SWORD, CUIRASS] {
+        let is = call(&mut rt, player(), "IsEquipped", vec![form(f)]);
+        assert!(matches!(is, Value::Bool(true)), "{f:#x}: {is:?}");
+    }
+    call(&mut rt, player(), "UnequipItem", vec![form(CUIRASS)]);
+    assert!(!rt.inventory(me).equipped.contains(&cuirass));
+    let is = call(&mut rt, player(), "IsEquipped", vec![form(CUIRASS)]);
+    assert!(matches!(is, Value::Bool(false)), "{is:?}");
 }

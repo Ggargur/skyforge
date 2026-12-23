@@ -506,6 +506,7 @@ impl MapMenu {
                 self.input.cursor = Some(at);
                 self.press = Some((at, false));
             }
+            UiMouse::Wheel { .. } => {}
             UiMouse::Up { .. } => {
                 if let Some((from, false)) = self.press.take() {
                     self.handle_calls();

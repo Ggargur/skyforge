@@ -2150,3 +2150,30 @@ fn a_cast_broken_off_by_the_foes_going_ends_in_the_graph() {
     a.run(0.2, |_, _| false);
     assert!(a.told("MRh_SpellRelease_Event"), "{:?}", a.driver.told);
 }
+
+#[test]
+fn a_greater_power_is_refused_for_a_day_after_its_use_and_says_so() {
+    use sky_runtime::Message;
+    use sky_runtime::shouts::NoShout;
+    let mut a = arena(bare, Vec3::new(400.0, 0.0, 0.0));
+    let (player, power) = (a.rt.player(), id(mx::DAILY_POWER));
+    a.rt.add_spell(player, power);
+    sky_game::magic_menu::choose(&mut a.rt, &a.world, power.0, false).expect("voice");
+    let mut turn = PlayerTurn::default();
+    // Pressed is not yet used: it is once it goes.
+    acts(&mut a, &mut turn, vec![Act::Shout]);
+    assert!(a.rt.power_ready(power));
+    acts(&mut a, &mut turn, vec![Act::ShoutRelease]);
+    assert!(!a.rt.power_ready(power));
+    a.rt.take_messages();
+    assert_eq!(a.driver.combat.player_shout(&a.rt), Err(NoShout::PowerUsed));
+    acts(&mut a, &mut turn, vec![Act::Shout]);
+    assert!(a.driver.combat.player_shouting().is_none());
+    let said = a.rt.take_messages();
+    assert!(
+        said.contains(&Message::Setting("sMagicCastPowerUsed")),
+        "{said:?}"
+    );
+    a.rt.advance_time(std::time::Duration::ZERO, false, 24.0);
+    assert!(a.driver.combat.player_shout(&a.rt).is_ok());
+}

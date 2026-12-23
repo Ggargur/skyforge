@@ -600,12 +600,14 @@ fn do_act(f: &mut CombatFrame<'_, '_>, act: Act, eye: &mut Vec3, out: &mut Playe
         },
         Act::Weapon => {
             let inv = f.rt.inventory(me);
-            match crate::player::next_weapon(f.world, &inv) {
+            // With the weapons the player enchanted.
+            let db = crate::crafting::MadeRecords::new(f.world, f.rt, me);
+            match crate::player::next_weapon(&db, &inv) {
                 None => eprintln!("weapon: none carried"),
                 Some(None) => {
                     for w in inv.equipped {
                         if matches!(
-                            sky_world::actors::ActorRecords::form(f.world, w),
+                            sky_world::actors::ActorRecords::form(f.world, f.rt.base_item(w)),
                             Some(sky_world::actors::Form::Weapon(_))
                         ) {
                             crate::inventory::unequip(f.rt, me, w);
@@ -614,8 +616,7 @@ fn do_act(f: &mut CombatFrame<'_, '_>, act: Act, eye: &mut Vec3, out: &mut Playe
                     eprintln!("weapon: bare hands");
                 }
                 Some(Some(w)) => {
-                    let ammo = crate::player::ammo_for(f.world, &inv, w);
-                    let db = crate::crafting::MadeRecords::new(f.world, f.rt, me);
+                    let ammo = crate::player::ammo_for(&db, &inv, w);
                     let r = crate::inventory::equip(&db, f.rt, me, w).and_then(|_| {
                         ammo.map_or(Ok(Vec::new()), |a| {
                             crate::inventory::equip(&db, f.rt, me, a)
@@ -726,7 +727,12 @@ fn do_act(f: &mut CombatFrame<'_, '_>, act: Act, eye: &mut Vec3, out: &mut Playe
         }
         Act::Shout => match f.driver.combat.player_shout(f.rt) {
             Ok(s) => eprintln!("shout: {:08x} starts", s.local_id()),
-            Err(e) => eprintln!("shout: {e:?}"),
+            Err(e) => {
+                if e == sky_runtime::shouts::NoShout::PowerUsed {
+                    f.rt.notify_setting("sMagicCastPowerUsed");
+                }
+                eprintln!("shout: {e:?}");
+            }
         },
         Act::ShoutRelease => {
             let r = f

@@ -1581,6 +1581,33 @@ fn shouts_round_trip_and_a_hostile_shou_is_refused() {
     });
 }
 
+/// Powers used (`PWRS`) round trip; a save without the section has every
+/// power ready; one listed twice or at no hour is refused.
+#[test]
+fn powers_used_round_trip_and_a_hostile_pwrs_is_refused() {
+    let order = world();
+    let mut save = SaveGame::default();
+    save.runtime.powers_used = vec![(gid(KEYWORD), 30.5)];
+    let bytes = sky_save::write(&save, order.load_order());
+    let (back, _) = sky_save::read(&bytes, order.load_order()).expect("reads");
+    assert_eq!(back.runtime.powers_used, save.runtime.powers_used);
+
+    let old = sky_save::write_without(&save, &["Test.esm"], &[*b"PWRS"]);
+    let (back, _) = sky_save::read(&old, order.load_order()).expect("an older save");
+    assert!(back.runtime.powers_used.is_empty());
+
+    for bad in [
+        vec![(gid(KEYWORD), 1.0), (gid(KEYWORD), 2.0)],
+        vec![(gid(KEYWORD), f64::NAN)],
+        vec![(gid(KEYWORD), -1.0)],
+    ] {
+        save.runtime.powers_used = bad;
+        let bytes = sky_save::write(&save, order.load_order());
+        let r = sky_save::read(&bytes, order.load_order());
+        assert!(matches!(r, Err(Error::Corrupt(_))), "{r:?}");
+    }
+}
+
 /// A hostile `SPCH`: an actor twice in a list is refused (a list is
 /// read in any order, so the duplicate is what shows).
 #[test]

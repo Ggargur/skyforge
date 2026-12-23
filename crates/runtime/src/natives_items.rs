@@ -222,11 +222,12 @@ fn equip_item(st: &mut State, c: &NativeCall<'_>) -> Res {
 /// `UnequipItem(akItem, abPreventEquip = false, abSilent = false)`.
 fn unequip_item(st: &mut State, c: &NativeCall<'_>) -> Res {
     let actor = this_actor(st, c)?;
-    if let Some(form) = form_arg(c, 0)
-        && st.inventory(actor).equipped.contains(&form)
-    {
-        st.set_equipped(actor, form, false);
-        st.request_equip(actor, form, false);
+    if let Some(form) = form_arg(c, 0) {
+        let worn: Vec<GlobalFormId> = st.equipped_as(actor, form).collect();
+        for f in worn {
+            st.set_equipped(actor, f, false);
+            st.request_equip(actor, f, false);
+        }
     }
     Ok(Value::None)
 }
@@ -237,9 +238,10 @@ fn is_equipped(st: &mut State, c: &NativeCall<'_>) -> Res {
     let Some(form) = form_arg(c, 0) else {
         return Ok(Value::Bool(false));
     };
-    let inv = st.inventory(actor);
     Ok(Value::Bool(
-        items_of(st, form).iter().any(|f| inv.equipped.contains(f)),
+        items_of(st, form)
+            .iter()
+            .any(|&f| st.is_item_equipped(actor, f)),
     ))
 }
 
@@ -266,8 +268,9 @@ fn get_equipped_item_type(st: &mut State, c: &NativeCall<'_>) -> Res {
 
 /// The biped slots (bit `n` is slot `30 + n`) of armor `form`.
 fn armor_slots(st: &State, form: GlobalFormId) -> u32 {
+    let record = st.base_item(form);
     st.world
-        .with_record(form, |info, body| {
+        .with_record(record, |info, body| {
             (info.signature.0 == *b"ARMO")
                 .then(|| sky_records::Armo::decode(body, info.localized).ok())
                 .flatten()

@@ -570,10 +570,21 @@ impl State {
 
     /// Whether `holder` has `form` equipped.
     pub fn is_item_equipped(&self, holder: GlobalFormId, form: GlobalFormId) -> bool {
-        self.inventories
-            .by_holder
-            .get(&holder)
-            .is_some_and(|i| i.equipped.contains(&form))
+        self.equipped_as(holder, form).next().is_some()
+    }
+
+    /// The equipped forms that are `form`: itself, and what the player
+    /// enchanted from it. TODO(unverified): that the original has one the
+    /// player enchanted as the same object as its base.
+    pub(crate) fn equipped_as(
+        &self,
+        holder: GlobalFormId,
+        form: GlobalFormId,
+    ) -> impl Iterator<Item = GlobalFormId> + '_ {
+        let inv = self.inventories.by_holder.get(&holder);
+        inv.into_iter()
+            .flat_map(|i| i.equipped.iter().copied())
+            .filter(move |&f| f == form || self.base_item(f) == form)
     }
 
     /// Equips (or takes off) `form`; false when `holder` has none of it.
@@ -686,10 +697,13 @@ impl State {
             if inv.hands != [None; 2] {
                 return inv.hands;
             }
-            let weapon =
-                inv.equipped.iter().copied().find(|&f| {
-                    matches!(self.world.form(f), Some(sky_world::actors::Form::Weapon(_)))
-                });
+            let weapon = inv.equipped.iter().copied().find(|&f| {
+                let record = self.base_item(f);
+                matches!(
+                    self.world.form(record),
+                    Some(sky_world::actors::Form::Weapon(_))
+                )
+            });
             if weapon.is_some() {
                 return [None, weapon];
             }
@@ -712,7 +726,8 @@ impl State {
             return 0;
         }
         if let Some(f) = self.hands_of(actor)[hand] {
-            match self.world.form(f) {
+            let record = self.base_item(f);
+            match self.world.form(record) {
                 Some(Form::Weapon(w)) => {
                     return match w.animation_type {
                         t @ 0..=8 => i32::from(t),
@@ -725,7 +740,7 @@ impl State {
             }
             if self
                 .world
-                .item_info(f)
+                .item_info(record)
                 .is_some_and(|i| i.kind == sky_world::items::ItemType::Light)
             {
                 return 11;
@@ -737,7 +752,8 @@ impl State {
         if hand == HAND_LEFT {
             let shield = self.inventories.by_holder.get(&actor).is_some_and(|inv| {
                 inv.equipped.iter().any(|&f| {
-                    matches!(self.world.form(f), Some(Form::Armor(a)) if a.slots & SHIELD_SLOT != 0)
+                    let record = self.base_item(f);
+                    matches!(self.world.form(record), Some(Form::Armor(a)) if a.slots & SHIELD_SLOT != 0)
                 })
             });
             if shield {

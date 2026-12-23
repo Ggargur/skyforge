@@ -120,6 +120,24 @@ fn after_waiting_whiteruns_traders_are_where_their_schedules_have_them() {
             "{name} is {} from the stall",
             again.1.distance(market.1)
         );
+
+        // Each hour waited counts once; none of them slept.
+        let rt = r.session.runtime().expect("runtime");
+        let lines = sky_game::journal::stats(rt);
+        assert_eq!(lines.len(), 104);
+        let value = |name| {
+            lines
+                .iter()
+                .find(|l| l.name == name)
+                .map(|l| (l.value, l.category))
+        };
+        assert_eq!(value("Hours Waiting"), Some((Some(48), 0)));
+        assert_eq!(value("Hours Slept"), Some((Some(0), 0)));
+        assert_eq!(
+            value("Days Passed"),
+            Some((Some(rt.query_stat("Days Passed")), 0))
+        );
+        assert_eq!(value("Favorite Spell"), Some((None, 3)));
     }
 }
 

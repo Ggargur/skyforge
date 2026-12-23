@@ -1,7 +1,7 @@
 //! The game audio over a synthetic plugin and a recording output.
 
 use super::bank::{Answer, Ask};
-use super::bank::{MUSIC_CATEGORY, SingleTrack, TrackKind, sound_path};
+use super::bank::{MUSIC_CATEGORY, SingleTrack, TrackKind, VOICE_CATEGORY, sound_path};
 use super::fake::FakeAudio;
 use super::read::{GAIT_RUN, Volume, read_cell_sounds, read_foot_sounds, reading};
 use super::*;
@@ -1418,6 +1418,26 @@ fn engine_output_mixes_a_game_sound() {
     assert!(mixed.iter().any(|s| s.abs() > 0.01));
     a.update(frame(Vec3::ZERO, &[], None));
     assert_eq!(a.ended, vec![7]);
+}
+
+#[test]
+fn the_players_volumes_reach_categories_music_and_speech_at_once() {
+    let mut a = audio();
+    let fx = gid(CAT_FX);
+    let key = a.bank.category(fx).expect("category").key;
+    let before = a.bank.effective(fx).0;
+    let sliders = [
+        (fx, ("AudioCategorySFX", 0.5)),
+        (gid(0x900), ("AudioCategoryMUS", 0.25)),
+    ];
+    a.set_user_volumes(0.5, &sliders.into_iter().collect());
+    let heard = |a: &GameAudio<Fake>, key| a.out.categories[&key].0;
+    assert!((heard(&a, key) - before * 0.25).abs() < 1e-6);
+    assert_eq!(heard(&a, 0), 0.5);
+    assert_eq!(heard(&a, MUSIC_CATEGORY), 0.125);
+    assert_eq!(heard(&a, VOICE_CATEGORY), 0.5);
+    let said = a.speak("sound/voice/a.fuz", [0.0; 3]);
+    assert_eq!(a.out.playing[&said].1.category, VOICE_CATEGORY);
 }
 
 #[test]

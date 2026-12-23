@@ -961,6 +961,9 @@ impl State {
     /// relates them), -1 rival, -2 foe, -3 enemy, -4 archnemesis.
     pub fn relationship_rank(&mut self, a: GlobalFormId, b: GlobalFormId) -> Option<i32> {
         let (ba, bb) = (self.npc_base(a)?, self.npc_base(b)?);
+        if let Some(rank) = self.followers.rank(ba, bb) {
+            return Some(rank);
+        }
         self.ensure_relationships();
         let map = self.actors.relationships.as_ref()?;
         let code = map.get(&(ba, bb)).or_else(|| map.get(&(bb, ba)));

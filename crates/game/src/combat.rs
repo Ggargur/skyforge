@@ -689,6 +689,16 @@ impl Gear {
         }
     }
 
+    /// This gear as its records have it, for drawing: armor enchanted at
+    /// play is the armor it was made from ([`Runtime::base_item`]).
+    pub fn as_drawn(&self, rt: &Runtime) -> Gear {
+        let mut out = self.clone();
+        for a in &mut out.armor {
+            a.form = a.form.map(|f| rt.base_item(f));
+        }
+        out
+    }
+
     /// The melee weapon in `hand` (`sky_runtime::magic::HAND_*`).
     pub fn hand(&self, hand: usize) -> Option<&EquippedWeapon> {
         if hand == sky_runtime::magic::HAND_LEFT {

@@ -320,6 +320,20 @@ gem's stack, by holder and form, in the same list of copies as improvements:
 - A gem filled in the load order (`SoulGemPettyFilled`) holds its record's
   soul.
 
+## Made items as records
+
+An enchanted item is a form of its own, which no plugin has. Wherever its
+record is asked for, `Runtime::base_item` gives the weapon or armor it was
+made from: the player's body and view model (`Gear::as_drawn`), a dropped
+one's model and crosshair prompt (with the name the player gave it), its
+keywords, form type, equipped item type and biped slots, weapon-skill perks,
+impacts, the menu's armor rating, and the change-weapon key. `IsEquipped`,
+`GetEquipped` and `UnequipItem` of the base count it too (Unverified).
+
+`GetItemCount`, `RemoveItem`, `EquipItem` and `GetEquippedWeapon`, the form
+in the inventory events and form-list filters still see the made form.
+A brewed potion has no record to draw: dropped, it shows nothing.
+
 ## Experience
 
 Experience goes through each skill's `AVSK` record (use multiplier,
@@ -376,6 +390,8 @@ is left.
 - The black soul gem is identified by its editor id, not a `DATA` flag. A
   creature's soul goes to a black gem only when no other fits.
 - The value of an enchanted item.
+- That the original has an enchanted item as the same object as its base, so
+  that `IsEquipped` and `GetEquipped` of the base count it.
 - In the enchanting flow: the name box's default (the base item's name), the
   name's limit (64 characters), the slider's range (the strongest effect's
   magnitude, from 1), the card's charge meter (`usedCharge`: the share of the

@@ -140,6 +140,7 @@ impl State {
             return false;
         }
         self.take(p, ingredient, 1, Move::default());
+        self.increment_stat("Ingredients Eaten", 1);
         self.crafting.popped.clear();
         if let Some(first) = i.effects.first()
             && let Some(def) = self.magic_effect(first.effect)
@@ -334,6 +335,14 @@ impl State {
             }
         };
         let made = self.give(p, id, plan.count, Move::default());
+        if made > 0 {
+            let stat = if plan.poison {
+                "Poisons Mixed"
+            } else {
+                "Potions Mixed"
+            };
+            self.increment_stat(stat, 1);
+        }
         self.advance_skill(p, ALCHEMY, plan.value as f32);
         Some((id, made))
     }

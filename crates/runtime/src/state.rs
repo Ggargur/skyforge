@@ -46,6 +46,8 @@ pub enum Message {
     Notification(String),
     /// `Debug.MessageBox`.
     MessageBox(String),
+    /// A line of the game's own: the text of the game setting.
+    Setting(&'static str),
     /// `Message.Show` of a message that is not a box.
     Shown {
         message: GlobalFormId,
@@ -263,6 +265,8 @@ pub(crate) enum Command {
 }
 
 pub(crate) struct State {
+    /// Ranks, trades and dressing ([`crate::followers`]).
+    pub(crate) followers: crate::followers::FollowersData,
     /// The player's teammates ([`crate::teammates`]).
     pub teammates: std::collections::BTreeSet<GlobalFormId>,
     pub world: Arc<World<'static>>,
@@ -323,6 +327,8 @@ pub(crate) struct State {
     pub player_base: GlobalFormId,
     /// What the player chose in character creation.
     pub(crate) character: crate::character::Character,
+    /// The nose, eye and mouth types there are, once read; not saved.
+    pub(crate) face_type_counts: Option<[u8; 3]>,
     /// `Game.ShowRaceMenu` was called and the host has not opened it; not
     /// saved.
     pub(crate) race_menu: bool,
@@ -481,6 +487,7 @@ impl State {
             player,
             player_base,
             character: Default::default(),
+            face_type_counts: None,
             race_menu: false,
             save_requests: Default::default(),
             legacy_prefixes: None,
@@ -523,6 +530,7 @@ impl State {
             favorites: Default::default(),
             markers: Default::default(),
             player_marker: None,
+            followers: Default::default(),
             teammates: Default::default(),
             triggers: Default::default(),
             progression: Default::default(),

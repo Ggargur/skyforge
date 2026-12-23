@@ -43,6 +43,7 @@ mod door_ways;
 pub mod emittance;
 mod error;
 mod exterior;
+pub mod face;
 pub mod grass;
 pub mod image_space;
 mod index;

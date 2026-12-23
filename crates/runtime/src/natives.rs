@@ -411,7 +411,7 @@ fn is_completed(st: &mut State, c: &NativeCall<'_>) -> Result<Value, String> {
 
 fn complete_quest(st: &mut State, c: &NativeCall<'_>) -> Result<Value, String> {
     let id = this_quest(st, c)?;
-    st.quest_state(id).completed = true;
+    st.complete_quest(id);
     Ok(Value::None)
 }
 
@@ -954,6 +954,8 @@ pub const IMPLEMENTED: &[(&str, &str)] = &[
     ("Actor", "SendAssaultAlarm"),
     ("Actor", "SendTrespassAlarm"),
     ("Actor", "SetPlayerResistingArrest"),
+    ("Actor", "OpenInventory"),
+    ("Actor", "SetRelationshipRank"),
     ("Actor", "SetPlayerTeammate"),
     ("Actor", "IsPlayerTeammate"),
     ("Actor", "IsArrested"),

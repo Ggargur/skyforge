@@ -43,6 +43,8 @@ pub struct UiMessages {
     pub notifications: Vec<String>,
     /// `Debug.MessageBox` texts, in order.
     pub message_boxes: Vec<String>,
+    /// Game settings whose text is to be shown, in order.
+    pub settings: Vec<&'static str>,
     /// The help messages asked for and reset, in order.
     pub help: Vec<Message>,
     /// `Message.Show` of messages that are not boxes, in order.
@@ -57,6 +59,7 @@ pub fn ui_messages(messages: Vec<Message>) -> UiMessages {
         match m {
             Message::Notification(t) => out.notifications.push(t),
             Message::MessageBox(t) => out.message_boxes.push(t),
+            Message::Setting(name) => out.settings.push(name),
             m @ Message::Shown { .. } => out.shown.push(m),
             m @ (Message::Help { .. } | Message::ResetHelp(_)) => out.help.push(m),
             _ => {}

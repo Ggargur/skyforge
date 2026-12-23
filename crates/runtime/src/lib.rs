@@ -387,6 +387,7 @@ pub mod dialogue;
 pub mod enchanting;
 mod error;
 pub mod favorites;
+pub mod followers;
 mod forms;
 mod handle;
 pub mod image_space;

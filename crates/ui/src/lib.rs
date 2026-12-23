@@ -57,6 +57,7 @@ pub mod stats_menu;
 pub mod training_menu;
 pub mod translations;
 pub mod tween_menu;
+mod wheel;
 
 pub use assets::UiAssets;
 pub use book_menu::{BookClick, BookEvent, BookMenu, BookPages};
@@ -78,7 +79,8 @@ pub use item_menu::{
     EquipMark, MagicCard, MagicEntry, MagicSection, MagicWord, section as magic_section,
 };
 pub use journal_menu::{
-    JournalData, JournalEvent, JournalMenu, JournalObjective, JournalPage, JournalQuest, SaveRow,
+    JournalData, JournalEvent, JournalMenu, JournalObjective, JournalOption, JournalPage,
+    JournalQuest, JournalStat, JournalWidget, SaveRow,
 };
 pub use layer::{
     HUD_CRAFTING_MODE, HUD_DIALOGUE_MODE, MenuOrigin, MenuStatus, UiLayer, UiOptions, UiTimings,

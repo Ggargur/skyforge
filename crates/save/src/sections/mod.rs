@@ -52,11 +52,13 @@ mod crime;
 mod dialogue;
 mod favorites;
 mod flights;
+mod followers;
 mod inventories;
 mod magic;
 mod markers;
 mod owners;
 mod player_marker;
+mod powers;
 mod progression;
 mod questions;
 mod ragdolls;
@@ -128,6 +130,8 @@ pub(crate) const OPTIONAL: &[SavedSection] = &[
     section!(b"CTRL", 1, controls),
     section!(b"DLOG", 1, dialogue),
     section!(b"FAVS", 1, favorites),
+    // Ranks scripts set and the actors trades dressed.
+    section!(b"FLWR", 1, followers),
     section!(b"FLYR", 1, flights),
     // Version 2 added the stolen counts and the item state, 3 the hands.
     section!(b"INVT", 3, inventories),
@@ -138,6 +142,7 @@ pub(crate) const OPTIONAL: &[SavedSection] = &[
     section!(b"PIDL", 1, scene_idles),
     section!(b"PMRK", 1, player_marker),
     section!(b"PROG", 1, progression),
+    section!(b"PWRS", 1, powers),
     section!(b"RGDL", 1, ragdolls),
     section!(b"RIDE", 1, rides),
     section!(b"RSET", 1, resets),

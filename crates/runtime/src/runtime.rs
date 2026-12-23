@@ -808,9 +808,10 @@ impl Runtime {
                 st.choose_log_entry(quest, stage, Some(&self.vm))
             };
             if let Some(e) = entry.and_then(|i| sd.log_entries.get(i)) {
-                let q = st.quest_state(quest);
-                q.completed |= e.completes_quest();
-                q.failed |= e.fails_quest();
+                st.quest_state(quest).failed |= e.fails_quest();
+                if e.completes_quest() {
+                    st.complete_quest(quest);
+                }
             }
             // The journal's log takes the entry chosen if it has a text,
             // else the first passing one after it that has: some stages
@@ -1518,6 +1519,29 @@ impl Runtime {
         lock(&self.shared).character.features.clone()
     }
 
+    /// Each face slider's number, how many places it has and the worn one.
+    pub fn face_choices(&mut self) -> Vec<(u8, usize, usize)> {
+        let choices = lock(&self.shared).face_choices();
+        let count = |(slider, places, at): (u8, Vec<i8>, usize)| (slider, places.len(), at);
+        choices.into_iter().map(count).collect()
+    }
+
+    /// Moves the face slider `slider` to the place `at`; true when it has
+    /// other places now.
+    pub fn choose_face(&mut self, slider: u8, at: usize) -> bool {
+        lock(&self.shared).choose_face(slider, at)
+    }
+
+    /// The preset slider's places and the worn one's.
+    pub fn preset_choice(&mut self) -> (usize, usize) {
+        lock(&self.shared).preset_choice()
+    }
+
+    /// Takes a place of [`Runtime::preset_choice`].
+    pub fn choose_preset(&mut self, at: usize) {
+        lock(&self.shared).choose_preset(at)
+    }
+
     /// The body's weight, 0..=100.
     pub fn player_weight(&mut self) -> u8 {
         lock(&self.shared).player_weight()
@@ -1735,6 +1759,21 @@ impl Runtime {
     /// The power in the voice slot, when it holds one.
     pub fn voice_power(&self, actor: GlobalFormId) -> Option<GlobalFormId> {
         lock(&self.shared).voice_power(actor)
+    }
+
+    /// Whether the player can use `power` now (a greater one once a day).
+    pub fn power_ready(&self, power: GlobalFormId) -> bool {
+        lock(&self.shared).power_ready(power)
+    }
+
+    /// The player used `power`.
+    pub fn use_power(&mut self, power: GlobalFormId) {
+        lock(&self.shared).use_power(power)
+    }
+
+    /// Shows the player the text of the game setting `name`.
+    pub fn notify_setting(&mut self, name: &'static str) {
+        lock(&self.shared).push_message(crate::state::Message::Setting(name))
     }
 
     /// Empties the voice slot when it holds `held`.
@@ -2284,6 +2323,11 @@ impl Runtime {
     /// A misc stat (`Game.QueryStat`; see [`crate::stats`]).
     pub fn query_stat(&self, name: &str) -> i32 {
         lock(&self.shared).query_stat(name)
+    }
+
+    /// `Game.IncrementStat` (see [`crate::stats`]).
+    pub fn increment_stat(&mut self, name: &str, by: i32) {
+        lock(&self.shared).increment_stat(name, by);
     }
 
     /// Whether a script holds `id` down (`SetNoBleedoutRecovery`).

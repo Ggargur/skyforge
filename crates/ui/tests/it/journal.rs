@@ -8,8 +8,9 @@ use ruffle_render::backend::ViewportDimensions;
 use ruffle_render::backend::null::NullRenderer;
 use sky_ui::journal_menu::{MAX_QUESTS, MAX_SAVE_ROWS};
 use sky_ui::{
-    JournalData, JournalEvent, JournalMenu, JournalObjective, JournalPage, JournalQuest, Menu,
-    SaveRow, ScriptBudget, UiAssets, UiKey, Value,
+    JournalData, JournalEvent, JournalMenu, JournalObjective, JournalOption, JournalPage,
+    JournalQuest, JournalStat, JournalWidget, Menu, SaveRow, ScriptBudget, UiAssets, UiKey,
+    UiMouse, Value,
 };
 use sky_vfs::Vfs;
 
@@ -102,6 +103,7 @@ fn data() -> JournalData {
         level: 12,
         progress: 0.5,
         selected: None,
+        ..Default::default()
     }
 }
 
@@ -182,10 +184,7 @@ fn the_system_page_lists_200_saves_and_backs_out_of_a_load() {
             off.push(text(&mut m, &category(i, "text")));
         }
     }
-    assert_eq!(
-        off,
-        ["$INSTALLED CONTENT", "$SETTINGS", "$CONTROLS", "$HELP"]
-    );
+    assert_eq!(off, ["$INSTALLED CONTENT", "$CONTROLS", "$HELP"]);
     // LOAD.
     tap(&mut m, UiKey::Down);
     tap(&mut m, UiKey::Down);
@@ -351,10 +350,20 @@ fn the_longest_lists_stay_well_under_the_script_budget() {
             ..Default::default()
         })
         .collect();
+    let line = |i: usize| JournalStat {
+        name: "Murders",
+        value: Some(i32::MAX),
+        category: (i % 6) as u8,
+    };
     let data = JournalData {
         quests,
+        stats: (0..104).map(line).collect(),
         ..Default::default()
     };
+    let mut st = open(JournalPage::Stats, data.clone());
+    settle(&mut st);
+    assert_eq!(st.menu().stopped(), None);
+    let stats_peak = st.menu().script_peaks();
     let mut m = open(JournalPage::Quests, data.clone());
     let quests_peak = m.menu().script_peaks();
     assert_eq!(m.menu().stopped(), None);
@@ -372,9 +381,223 @@ fn the_longest_lists_stay_well_under_the_script_budget() {
     settle(&mut s);
     tap(&mut m, UiKey::Down);
     assert_eq!(s.menu().stopped(), None);
-    for peaks in [quests_peak, s.menu().script_peaks()] {
+    for peaks in [stats_peak, quests_peak, s.menu().script_peaks()] {
         eprintln!("journal, the longest lists: {peaks:?}");
         assert!(peaks.actions * 3 < ScriptBudget::GAME.actions, "{peaks:?}");
         assert!(peaks.heap * 4 < ScriptBudget::GAME.heap as i64, "{peaks:?}");
     }
+}
+
+#[test]
+#[ignore = "needs SKYRIM_DATA"]
+fn the_stats_page_lists_the_lines_by_category() {
+    let line = |name, value, category| JournalStat {
+        name,
+        value,
+        category,
+    };
+    let data = JournalData {
+        stats: vec![
+            line("Locations Discovered", Some(3), 0),
+            line("Days Passed", Some(12), 0),
+            line("Quests Completed", Some(2), 1),
+            line("Favorite Weapon", None, 2),
+            line("Murders", Some(1), 5),
+        ],
+        ..data()
+    };
+    let mut m = open(JournalPage::Stats, data);
+    const STATS: &str = "_root.QuestJournalFader.Menu_mc.StatsFader.Page_mc";
+    let list = format!("{STATS}._StatsList");
+    let shown =
+        |m: &mut JournalMenu, i: usize, f: &str| text(m, &format!("{list}.Entry{i}.{f}.text"));
+    let count = |m: &mut JournalMenu| get(m, &format!("{list}.EntriesA.length"));
+    assert_eq!(count(&mut m), Value::Number(2.0));
+    assert_eq!(shown(&mut m, 0, "textField"), "Locations Discovered");
+    assert_eq!(shown(&mut m, 0, "valueText"), "3");
+    // All six categories show, the last (crime) too.
+    let categories: Vec<_> = (0..24)
+        .filter_map(|i| {
+            match get(
+                &mut m,
+                &format!("{STATS}.CategoryList.Entry{i}.textField.text"),
+            ) {
+                Value::String(s) if !s.trim().is_empty() => Some(s),
+                _ => None,
+            }
+        })
+        .collect();
+    assert!(categories.contains(&"CRIME".to_string()), "{categories:?}");
+    // Down to the next category.
+    tap(&mut m, UiKey::Down);
+    assert_eq!(count(&mut m), Value::Number(1.0));
+    assert_eq!(shown(&mut m, 0, "textField"), "Quests Completed");
+    assert_eq!(shown(&mut m, 0, "valueText"), "2");
+    tap(&mut m, UiKey::Down);
+    assert_eq!(shown(&mut m, 0, "textField"), "Favorite Weapon");
+    // Tab closes from here.
+    tap(&mut m, UiKey::Tab);
+    assert!(!m.is_open());
+}
+
+fn option(category: u8, id: u16, text: &str, widget: JournalWidget, value: f32) -> JournalOption {
+    JournalOption {
+        category,
+        id,
+        text: text.into(),
+        widget,
+        value,
+        default: value,
+    }
+}
+
+fn settings() -> JournalData {
+    let steps = JournalWidget::Stepper(&["$Easy", "$Normal", "$Hard"]);
+    let mut options = vec![
+        option(0, 1, "$Invert Y", JournalWidget::Checkbox, 0.0),
+        option(0, 7, "$Difficulty", steps, 1.0),
+        option(1, 3, "$HUD Opacity", JournalWidget::Slider, 1.0),
+    ];
+    options[1].default = 0.0;
+    JournalData { options, ..data() }
+}
+
+/// Presses the settings entry, then the category `down` places below
+/// gameplay.
+fn open_category(m: &mut JournalMenu, down: usize) {
+    for _ in 0..4 {
+        tap(m, UiKey::Down);
+    }
+    tap(m, UiKey::Enter);
+    for _ in 0..down {
+        tap(m, UiKey::Down);
+    }
+    tap(m, UiKey::Enter);
+}
+
+#[test]
+#[ignore = "needs SKYRIM_DATA"]
+fn the_settings_lists_show_the_rows_and_answer_changes() {
+    let list = format!("{SYSTEM}.OptionsListsPanel.OptionsLists.List_mc");
+    let mut m = open(JournalPage::System, settings());
+    open_category(&mut m, 0);
+    let row = |i: usize, f: &str| format!("{list}.EntriesA.{i}.{f}");
+    assert_eq!(
+        get(&mut m, &format!("{list}.EntriesA.length")),
+        Value::Number(2.0)
+    );
+    assert_eq!(text(&mut m, &row(1, "text")), "$Difficulty");
+    assert_eq!(get(&mut m, &row(1, "value")), Value::Number(1.0));
+    assert_eq!(m.take_events(), []);
+    // Enter ticks the checkbox; Down and Right step the difficulty.
+    tap(&mut m, UiKey::Enter);
+    assert_eq!(m.take_events(), [JournalEvent::Option(1, 1.0)]);
+    tap(&mut m, UiKey::Down);
+    tap(&mut m, UiKey::Right);
+    assert_eq!(m.take_events(), [JournalEvent::Option(7, 2.0)]);
+    // Back out to the entries: kept a moment later, and the rows come
+    // back as changed.
+    tap(&mut m, UiKey::Tab);
+    assert_eq!(m.take_events(), []);
+    tap(&mut m, UiKey::Escape);
+    for _ in 0..3 {
+        settle(&mut m);
+    }
+    assert_eq!(m.take_events(), [JournalEvent::SaveSettings]);
+    tap(&mut m, UiKey::Enter);
+    tap(&mut m, UiKey::Enter);
+    assert_eq!(get(&mut m, &row(0, "value")), Value::Number(1.0));
+    assert_eq!(get(&mut m, &row(1, "value")), Value::Number(2.0));
+    // Escape twice more and the journal is still up, then closes.
+    for _ in 0..3 {
+        tap(&mut m, UiKey::Escape);
+    }
+    assert!(!m.is_open());
+}
+
+#[test]
+#[ignore = "needs SKYRIM_DATA"]
+fn a_held_arrow_stops_at_the_end_of_a_slider() {
+    let mut m = open(JournalPage::System, settings());
+    open_category(&mut m, 1);
+    for _ in 0..30 {
+        m.key(UiKey::Left, true);
+        settle(&mut m);
+    }
+    m.key(UiKey::Left, false);
+    let events = m.take_events();
+    assert_eq!(
+        events.last(),
+        Some(&JournalEvent::Option(3, 0.0)),
+        "{events:?}"
+    );
+    assert!(
+        events
+            .iter()
+            .all(|e| matches!(e, JournalEvent::Option(3, v) if (0.0..=1.0).contains(v))),
+        "{events:?}"
+    );
+}
+
+#[test]
+#[ignore = "needs SKYRIM_DATA"]
+fn the_settings_rows_take_the_mouse_and_t_resets_them() {
+    let list = format!("{SYSTEM}.OptionsListsPanel.OptionsLists.List_mc");
+    let at = |m: &mut JournalMenu, clip: &str| {
+        m.menu_mut()
+            .clip_center(&format!("{list}.{clip}"))
+            .unwrap_or_else(|| panic!("{clip} has no bounds"))
+    };
+    let send = |m: &mut JournalMenu, events: &[UiMouse]| {
+        for &event in events {
+            m.mouse(event);
+            settle(m);
+        }
+    };
+    let click = |m: &mut JournalMenu, clip: &str| {
+        let (x, y) = at(m, clip);
+        send(
+            m,
+            &[
+                UiMouse::Move { x, y },
+                UiMouse::Down { x, y },
+                UiMouse::Up { x, y },
+            ],
+        );
+    };
+    let mut m = open(JournalPage::System, settings());
+    open_category(&mut m, 0);
+    click(&mut m, "Entry0.CheckBox_mc");
+    assert_eq!(m.take_events(), [JournalEvent::Option(1, 1.0)]);
+    // The value's text steps forward.
+    click(&mut m, "Entry1.OptionStepper_mc");
+    assert_eq!(m.take_events(), [JournalEvent::Option(7, 2.0)]);
+    // T asks, Enter answers: every row goes back to its default.
+    tap(&mut m, UiKey::Letter('t'));
+    assert_eq!(m.take_events(), []);
+    tap(&mut m, UiKey::Enter);
+    assert_eq!(
+        m.take_events(),
+        [JournalEvent::Option(7, 0.0), JournalEvent::Option(1, 0.0)]
+    );
+    // The slider's thumb drags, here to the left.
+    let mut m = open(JournalPage::System, settings());
+    open_category(&mut m, 1);
+    let (x, y) = at(&mut m, "Entry0.ScrollBar_mc.thumb");
+    let left = x - 80.0;
+    send(
+        &mut m,
+        &[
+            UiMouse::Move { x, y },
+            UiMouse::Down { x, y },
+            UiMouse::Move { x: left + 40.0, y },
+            UiMouse::Move { x: left, y },
+            UiMouse::Up { x: left, y },
+        ],
+    );
+    let last = m.take_events().pop();
+    assert!(
+        matches!(last, Some(JournalEvent::Option(3, v)) if v < 0.9),
+        "{last:?}"
+    );
 }

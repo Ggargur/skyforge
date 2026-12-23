@@ -404,12 +404,14 @@ fn runtime_diff(a: &RuntimeSnapshot, b: &RuntimeSnapshot) -> Vec<String> {
         say_waiting,
         scenes,
         shouts,
+        powers_used,
         sound_plays,
         sound_waiting,
         speech,
         started_once,
         stats,
         story,
+        followers,
         teammates,
         teleports,
         tethers,
@@ -514,12 +516,16 @@ fn runtime_diff(a: &RuntimeSnapshot, b: &RuntimeSnapshot) -> Vec<String> {
     list("say_waiting", say_waiting, &b.say_waiting, &mut o);
     one("scenes", scenes, &b.scenes, &mut o);
     one("shouts", shouts, &b.shouts, &mut o);
+    list("powers_used", powers_used, &b.powers_used, &mut o);
     list("sound_plays", sound_plays, &b.sound_plays, &mut o);
     list("sound_waiting", sound_waiting, &b.sound_waiting, &mut o);
     one("speech", speech, &b.speech, &mut o);
     list("started_once", started_once, &b.started_once, &mut o);
     list("stats", stats, &b.stats, &mut o);
     one("story", story, &b.story, &mut o);
+    if followers != &b.followers {
+        o.push("followers".into());
+    }
     list("teammates", teammates, &b.teammates, &mut o);
     list("teleports", teleports, &b.teleports, &mut o);
     one("tethers", tethers, &b.tethers, &mut o);

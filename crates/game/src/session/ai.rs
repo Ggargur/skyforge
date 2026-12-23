@@ -97,6 +97,8 @@ pub(super) struct PlayerBodyView {
     /// was made before it.
     pub(super) features: Features,
     pub(super) stale: bool,
+    /// The gear, height and recipe of the body whose models are awaited.
+    waiting: Option<Awaited>,
     pub(super) shown: Option<Option<crate::combat::Gear>>,
     pub(super) scale: f32,
     pub(super) last_feet: Option<Vec3>,
@@ -108,6 +110,12 @@ pub(super) struct PlayerBodyView {
     /// The first person skeleton's camera node at rest (model space).
     pub(super) view_camera: Vec3,
 }
+
+/// A body made and not yet drawn.
+type Awaited = (
+    Option<crate::combat::Gear>,
+    Option<(f32, Arc<sky_render::ActorRecipe>)>,
+);
 
 /// What the view model needs read: the first person project and its
 /// skeleton's camera node at rest.
@@ -138,7 +146,9 @@ fn blow_effects<A: AudioOut>(
         if matches!(b.outcome, sky_runtime::actor_values::HitOutcome::Ignored) {
             continue;
         }
-        let striker = match (b.kind, b.source) {
+        // An item enchanted at play strikes and blocks as its base.
+        let source = b.source.map(|f| rt.base_item(f));
+        let striker = match (b.kind, source) {
             (BlowKind::Melee | BlowKind::Shot, Some(w)) => Striker::Weapon(w),
             (BlowKind::Melee, None) => Striker::Unarmed,
             (BlowKind::Bash, Some(w)) => Striker::Bash(w),
@@ -151,7 +161,7 @@ fn blow_effects<A: AudioOut>(
             striker,
             rt.actor_race(b.attacker),
             rt.actor_race(b.target),
-            b.blocked_with,
+            b.blocked_with.map(|f| rt.base_item(f)),
         ) else {
             continue;
         };
@@ -284,6 +294,7 @@ impl<A: AudioOut> Session<A> {
         if features != self.player_body.features {
             self.player_body.features = features.clone();
             self.player_body.stale = true;
+            self.player_body.waiting = None;
             self.player_body.view_shown = None;
             scene.retain_instances(&mut |k, _| k != VIEW_MODEL_KEY);
             // The graph is told the new build whatever the view.
@@ -299,7 +310,11 @@ impl<A: AudioOut> Session<A> {
         if paused && let Some(rt) = self.scripts.as_mut().and_then(|s| s.host.runtime_mut()) {
             ai.sync_player_gear(&**world, rt);
         }
-        let gear = ai.gear_of(me).cloned();
+        let rt = self.scripts.as_ref().and_then(|s| s.host.runtime());
+        // What the body and the view model are drawn from.
+        let gear = ai
+            .gear_of(me)
+            .map(|g| rt.map_or_else(|| g.clone(), |rt| g.as_drawn(rt)));
         if ai.driver.player_graph().is_none() {
             let body = &mut self.player_body;
             match body.loading.as_ref().map(Receiver::try_recv) {
@@ -421,20 +436,30 @@ impl<A: AudioOut> Session<A> {
             let present = scene.has_actor(PLAYER_KEY);
             if self.player_body.shown.as_ref() != Some(&gear) || !present || self.player_body.stale
             {
-                let a = player_appearance(world, gear.as_ref(), chosen, &features);
-                let recipe = a.as_ref().map(crate::adapt::actor_recipe);
+                // Made once while its models load, not each frame.
+                let made = (self.player_body.waiting.take())
+                    .filter(|w| w.0 == gear)
+                    .map_or_else(
+                        || {
+                            let a = player_appearance(world, gear.as_ref(), chosen, &features);
+                            a.map(|a| (a.height, Arc::new(crate::adapt::actor_recipe(&a))))
+                        },
+                        |w| w.1,
+                    );
                 // The old body stays until the new one's models are in.
                 let wait = self.player_body.stale
                     && present
-                    && recipe.as_ref().is_some_and(|r| !scene.actor_ready(r));
-                if !wait {
+                    && made.as_ref().is_some_and(|m| !scene.actor_ready(&m.1));
+                if wait {
+                    self.player_body.waiting = Some((gear.clone(), made));
+                } else {
                     scene.retain_instances(&mut |k, _| k != PLAYER_KEY);
-                    if let (Some(a), Some(recipe)) = (a, recipe) {
-                        self.player_body.scale = a.height;
+                    if let Some((height, recipe)) = made {
+                        self.player_body.scale = height;
                         scene.add_instances(vec![Instance {
                             model: PLAYER_KEY.to_owned(),
-                            transform: place(a.height),
-                            actor: Some(Arc::new(recipe)),
+                            transform: place(height),
+                            actor: Some(recipe),
                             emittance: None,
                             alternate: None,
                             water: None,

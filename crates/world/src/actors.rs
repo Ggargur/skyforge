@@ -125,6 +125,7 @@ use sky_records::{
     RecordView, Txst, Weap,
 };
 
+use crate::face::{self, FaceChoice};
 use crate::index::World;
 use crate::scene::normalize_model_path;
 use crate::tints::{
@@ -218,6 +219,8 @@ pub struct RaceInfo {
     pub hair_colors: [Vec<GlobalFormId>; 2],
     /// Complexions (`TXST`) offered there, male then female.
     pub face_textures: [Vec<GlobalFormId>; 2],
+    /// Preset heads (`NPC_`) offered there, male then female.
+    pub presets: [Vec<GlobalFormId>; 2],
     /// Name of the race morph its head parts use: the `EDID` of the morph
     /// race (`NAM8`), else the race's own.
     pub morph_race: String,
@@ -237,6 +240,9 @@ pub struct RaceInfo {
     pub body_parts: Option<GlobalFormId>,
     /// The tint layers, male then female.
     pub tints: [Vec<TintLayer>; 2],
+    /// The nose, eye and mouth types listed ([`face::places`]), male then
+    /// female.
+    pub face_types: [[u64; 3]; 2],
 }
 
 /// One of a race's attacks (`ATKD` + `ATKE`), resolved.
@@ -1048,6 +1054,26 @@ pub struct Features {
     pub face_texture: Option<GlobalFormId>,
     /// Skin tone, war paint, dirt and make-up.
     pub tints: Vec<TintChoice>,
+    /// The face sliders that were moved.
+    pub face: Vec<FaceChoice>,
+    /// The preset head (`NPC_`, of the race's `RPRM`/`RPRF`) the choices
+    /// above are made over, in place of the record's.
+    pub preset: Option<GlobalFormId>,
+}
+
+/// The preset `id` when `race` lists it for the sex and it is of them.
+pub fn preset_head(
+    db: &(impl ActorRecords + ?Sized),
+    id: GlobalFormId,
+    race_id: GlobalFormId,
+    race: &RaceInfo,
+    female: bool,
+) -> Option<NpcInfo> {
+    let listed = race.presets[usize::from(female)].contains(&id);
+    match db.form(id).filter(|_| listed)? {
+        Form::Npc(p) if p.race == Some(race_id) && p.female == female => Some(p),
+        _ => None,
+    }
 }
 
 /// The type of head part `id` when character creation offers it to `race`
@@ -1124,7 +1150,12 @@ fn apply_features(
         traits.face_texture = Some(t);
         head = true;
     }
-    head |= !chosen.tints.is_empty();
+    face::apply(
+        &chosen.face,
+        &mut traits.face_morphs,
+        &mut traits.face_presets,
+    );
+    head |= !chosen.tints.is_empty() || !chosen.face.is_empty();
     if head {
         traits.facegen.clear();
     }
@@ -1175,6 +1206,26 @@ pub fn resolve_appearance_with(
         Some(Form::Race(r)) => r,
         _ => return Err(AppearanceError::NoRace(traits_id)),
     };
+    let preset = opts
+        .features
+        .preset
+        .and_then(|p| preset_head(db, p, race_id, &race, traits.female));
+    if let Some(p) = preset {
+        // The preset's head and build stand where the record's did.
+        own_record = true;
+        traits = NpcInfo {
+            weight: p.weight,
+            facegen: Vec::new(),
+            head_parts: p.head_parts,
+            hair_color: p.hair_color,
+            skin_tone: p.skin_tone,
+            face_morphs: p.face_morphs,
+            face_presets: p.face_presets,
+            face_texture: p.face_texture,
+            tints: p.tints,
+            ..traits
+        };
+    }
     apply_features(db, &mut traits, race_id, &race, &opts.features);
     let sex = usize::from(traits.female);
     let layers = (opts.paint_face).then(|| tints::colored(db, &race.tints[sex]));
@@ -1890,10 +1941,15 @@ impl World<'_> {
                             .head_data
                             .each_ref()
                             .map(|h| resolve_all(&h.face_textures)),
+                        presets: r.head_data.each_ref().map(|h| resolve_all(&h.presets)),
                         morph_race: match r.morph_race.and_then(resolve) {
                             Some(m) => self.edid_of(m).unwrap_or_default(),
                             None => r.edid.to_string(),
                         },
+                        face_types: r
+                            .head_data
+                            .each_ref()
+                            .map(|h| [h.face_types[0], h.face_types[2], h.face_types[3]]),
                         vampire: r.keywords.forms.iter().any(|&k| {
                             resolve(k).and_then(|k| self.edid_of(k)).as_deref() == Some("Vampire")
                         }),

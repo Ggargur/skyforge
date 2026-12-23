@@ -61,6 +61,11 @@ impl<A: AudioOut> Session<A> {
                 worn.len(),
             );
         }
+        // `OpenInventory` (a follower's trade line).
+        for actor in cx.rt.take_inventory_requests() {
+            let opened = items.open_actor_inventory(&mut cx, self.ui.as_mut(), actor);
+            eprintln!("items: inventory of {:08x}: {opened}", actor.0);
+        }
         // `ShowBarterMenu` (a vendor's barter line).
         for vendor in cx.rt.take_barter_requests() {
             let opened = items.open_barter(&mut cx, self.ui.as_mut(), vendor);
@@ -121,21 +126,25 @@ impl<A: AudioOut> Session<A> {
             let (Some(base), Some(p)) = (cx.rt.base_of(r), cx.rt.placement(r)) else {
                 continue;
             };
-            let draw = world.world_model_of(base).map(|model| crate::adapt::Draw {
-                model,
-                transform: sky_world::Transform {
-                    position: p.position,
-                    rotation: p.angle,
-                    scale: 1.0,
-                },
-                actor: None,
-                emittance: None,
-                alternate: world
-                    .instance_alternates(base)
-                    .as_deref()
-                    .map(crate::adapt::alternate_textures),
-                water: world.water_type_of(base),
-            });
+            // An item enchanted at play lies there as its base.
+            let record = cx.rt.base_item(base);
+            let draw = world
+                .world_model_of(record)
+                .map(|model| crate::adapt::Draw {
+                    model,
+                    transform: sky_world::Transform {
+                        position: p.position,
+                        rotation: p.angle,
+                        scale: 1.0,
+                    },
+                    actor: None,
+                    emittance: None,
+                    alternate: world
+                        .instance_alternates(record)
+                        .as_deref()
+                        .map(crate::adapt::alternate_textures),
+                    water: world.water_type_of(record),
+                });
             shown.push((r, base, draw, p.position));
         }
         let exterior = self.travel.exterior().is_some();

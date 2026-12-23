@@ -251,6 +251,46 @@ fn race_morph_race() {
     assert!(Race::decode(body(&bad), false).is_err());
 }
 
+/// `MPAV`'s first eight bytes are the flags of the list `MPAI` names.
+#[test]
+fn race_face_types() {
+    let list = |i: u32, flags: u64| {
+        let mut data = flags.to_le_bytes().to_vec();
+        data.resize(32, 0xFF);
+        [sub(b"MPAI", &i.to_le_bytes()), sub(b"MPAV", &data)]
+    };
+    let mut subs = vec![sub(b"NAM0", &[]), sub(b"MNAM", &[])];
+    subs.extend(list(0, 0b110));
+    subs.extend(list(2, 1 << 37));
+    subs.extend(list(9, 1));
+    subs.extend([sub(b"NAM0", &[]), sub(b"FNAM", &[])]);
+    subs.extend(list(3, 8));
+    let r = rec(b"RACE", 1, &subs);
+    let r = Race::decode(body(&r), false).unwrap();
+    assert_eq!(r.head_data[0].face_types, [0b110, 0, 1 << 37, 0]);
+    assert_eq!(r.head_data[1].face_types, [0, 0, 0, 8]);
+}
+
+#[test]
+fn race_presets() {
+    let r = rec(
+        b"RACE",
+        1,
+        &[
+            sub(b"NAM0", &[]),
+            sub(b"MNAM", &[]),
+            sub(b"RPRM", &id(0x40)),
+            sub(b"RPRM", &id(0x41)),
+            sub(b"NAM0", &[]),
+            sub(b"FNAM", &[]),
+            sub(b"RPRF", &id(0x50)),
+        ],
+    );
+    let r = Race::decode(body(&r), false).unwrap();
+    assert_eq!(r.head_data[0].presets, [FormRef(0x40), FormRef(0x41)]);
+    assert_eq!(r.head_data[1].presets, [FormRef(0x50)]);
+}
+
 #[test]
 fn race_and_npc_tint_layers() {
     let value = |v: f32| sub(b"TINV", &f(v));

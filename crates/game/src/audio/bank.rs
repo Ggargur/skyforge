@@ -28,6 +28,8 @@ use super::read::Job;
 
 /// The mixer category of music (no `SNCT` behind it).
 pub const MUSIC_CATEGORY: u32 = u32::MAX;
+/// The mixer category of spoken lines (none either).
+pub const VOICE_CATEGORY: u32 = u32::MAX - 1;
 
 /// `Data\Sound\FX\x.wav` -> `sound/fx/x.wav`: lowercase with `/`, the
 /// `Data\` prefix dropped. Paths without one are relative to
@@ -579,6 +581,9 @@ pub struct SoundBank {
     materials: Option<Arc<Materials>>,
     /// Category changes from scripts.
     states: HashMap<GlobalFormId, CategoryState>,
+    /// The player's volumes ([`SoundBank::set_user_volumes`]).
+    master: f32,
+    user: HashMap<GlobalFormId, f32>,
     /// Categories whose mixer volume changed since the last
     /// [`SoundBank::take_category_changes`].
     dirty: bool,
@@ -600,6 +605,8 @@ impl SoundBank {
             defaults: None,
             materials: None,
             states: HashMap::new(),
+            master: 1.0,
+            user: HashMap::new(),
             dirty: false,
             reads: None,
             asked: HashSet::new(),
@@ -761,10 +768,17 @@ impl SoundBank {
         self.states.clear();
     }
 
+    /// The player's volumes: of everything, and of categories.
+    pub fn set_user_volumes(&mut self, master: f32, categories: HashMap<GlobalFormId, f32>) {
+        self.master = master;
+        self.user = categories;
+        self.dirty = true;
+    }
+
     /// The volume and pause of a category with its parents': the record
-    /// volumes and script changes multiply down the chain.
+    /// volumes, script changes and the player's multiply down the chain.
     pub fn effective(&self, id: GlobalFormId) -> (f32, bool) {
-        let (mut volume, mut paused) = (1.0, false);
+        let (mut volume, mut paused) = (self.master, false);
         let mut at = Some(id);
         for _ in 0..16 {
             let Some(c) = at else { break };
@@ -773,6 +787,7 @@ impl SoundBank {
             };
             let s = self.states.get(&c).copied().unwrap_or_default();
             volume *= cat.volume * s.volume * if s.muted { 0.0 } else { 1.0 };
+            volume *= self.user.get(&c).copied().unwrap_or(1.0);
             paused |= s.paused;
             at = cat.parent;
         }

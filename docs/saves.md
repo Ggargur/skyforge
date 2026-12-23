@@ -75,6 +75,7 @@ dropped and reported.
   (section `SUMN`, the creatures themselves are references made at play; a
   save without it has no summons); shouts: the words of power learned and unlocked, the shout in
   each voice slot and the time each voice still needs (section `SHOU`);
+- the greater powers used, with the game hour of each (section `PWRS`);
 - crime: the player's bounty with each faction, the crimes and their
   witnesses, the arrests it resists and the sentence it serves, with what
   the guards put in the evidence chest for it, what of it was worn, the
@@ -121,6 +122,9 @@ dropped and reported.
   started (section `STMG`); a save without it remembers nothing, so
   every quest may start again at once; see
   [Dialogue](dialogue.md#story-manager);
+- the relationship ranks scripts set and the followers a trade dressed
+  (section `FLWR`; a save without it has the records' ranks and nobody
+  dressed);
 - the player's teammates (section `TEAM`; a save without it has none) and
   who is inside which trigger volume (section `TRIG`);
 - AI packages;
@@ -285,7 +289,7 @@ player's place do not belong together until the arrival.
   (The favourites and their hotkeys are saved, `FAVS`; the map markers play
   or scripts changed and whether a script turned fast travel off, `MARK`.
   A fast travel under way is not saved: a load waits for trips to end.
-  Character creation's race, sex, name, weight, head and tint choices are
+  Character creation's race, sex, name, weight, head, tint, face and preset choices are
   saved, `CHAR`; a save without them has the records' player.)
 - How old an AI memory is. A memory not taken yet (an actor of the save the
   AI has not added since the load, or one removed before it resumed) is kept

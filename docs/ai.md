@@ -525,10 +525,24 @@ follows the player: vanilla's `DialogueFollower` and its
   one it takes three within ten seconds (CK wiki "Friendly Fire").
 - Conditions `GetPlayerTeammate` and `GetPlayerTeammateCount` tell, which
   offers the follower's own topics.
+- **Trading.** "I need to trade some things with you" calls
+  `Actor.OpenInventory`, which opens the container menu on a teammate's
+  things (and on anyone's when forced, as a container). Nothing of a
+  teammate's is theft. It keeps its default outfit, is not given a second
+  of a piece of it, and is not given what would take it over its
+  `CarryWeight`, which starts at its race's starting carry weight; the
+  words are the game settings `sTeammate*`. Once traded it wears and
+  fights with the best of what it carries, over cell changes and saves
+  ([`follower_trade`](../crates/game/src/follower_trade.rs)).
+- `Actor.SetRelationshipRank` (`SetFollower` makes an ally, 3) is saved
+  and read before `RELA` by `GetRelationshipRank`.
 
 TODO(unverified): that the original brings teammates this way (no public
 page gives the rule), the distance to catch up, where the follower is put,
-the speed that counts as running, and that a blow on a teammate is no
-crime. Not done: favours and trading, `SetRelationshipRank`, the dismissal
-messages (`Message.Show`), a follower drawing its weapon with the player,
-sprinting.
+the speed that counts as running, that a blow on a teammate is no crime,
+what counts as starting armor, how the original shows a forced inventory
+of one who is no teammate, and that its trade menu is the pickpocket
+menu's mode without chances. A script's `EquipItem` does not change what a
+traded follower wears, and a dead one's corpse is drawn as its record has
+it again after its cell is reloaded. Not done: favours, a follower drawing
+its weapon with the player, sprinting.

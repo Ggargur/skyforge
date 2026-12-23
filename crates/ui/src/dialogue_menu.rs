@@ -321,7 +321,7 @@ impl DialogueMenu {
                 }
                 return;
             }
-            UiMouse::Move { .. } => {}
+            UiMouse::Move { .. } | UiMouse::Wheel { .. } => {}
             _ => self.exit_pressed = false,
         }
         self.menu.mouse(m);

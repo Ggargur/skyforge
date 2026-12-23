@@ -2132,6 +2132,43 @@ fn the_body_and_head_chosen_round_trip_and_hostile_ones_are_refused() {
         bad.runtime.character.features.tints = tints;
         assert!(read(&bad).is_err());
     }
+    // The face sliders, with and without tints before them.
+    let face = |slider, value| sky_runtime::character::FaceChoice { slider, value };
+    save.runtime.character.features.face = vec![face(0, -10), face(17, 10), face(20, 37)];
+    assert_eq!(read(&save).expect("reads"), save.runtime.character);
+    save.runtime.character.features.tints.clear();
+    assert_eq!(read(&save).expect("reads"), save.runtime.character);
+    // A slider twice, past its ends, or one no menu has.
+    for faces in [
+        vec![face(0, 1), face(0, 2)],
+        vec![face(0, 11)],
+        vec![face(18, -1)],
+        vec![face(19, 64)],
+        vec![face(21, 0)],
+    ] {
+        let mut bad = save.clone();
+        bad.runtime.character.features.face = faces;
+        assert!(read(&bad).is_err());
+    }
+    // The preset head, with and without the lists before it.
+    save.runtime.character.features.preset = Some(gid(0x903));
+    assert_eq!(read(&save).expect("reads"), save.runtime.character);
+    save.runtime.character.features.face.clear();
+    assert_eq!(read(&save).expect("reads"), save.runtime.character);
+    // A race whose plugin is gone takes the face's choices with it.
+    let mut gone = save.clone();
+    gone.runtime.character.features.tints = vec![tint(1, 100)];
+    gone.runtime.character.features.preset = Some(gid(0x903));
+    gone.runtime.character.look = Some(sky_runtime::character::Look {
+        race: GlobalFormId::new(1, 0x800),
+        female: false,
+    });
+    let bytes = sky_save::write_with_plugins(&gone, &["Test.esm", "Gone.esp"]);
+    let (back, _) = sky_save::read(&bytes, w.load_order()).expect("reads");
+    let c = back.runtime.character;
+    assert_eq!(c.look, None);
+    assert!(c.features.tints.is_empty() && c.features.face.is_empty());
+    assert_eq!(c.features.preset, None);
 }
 
 #[test]
@@ -2161,4 +2198,85 @@ fn a_script_waiting_on_a_message_box_is_asked_again_after_a_load() {
     save.runtime.questions.push(twice);
     let bytes = sky_save::write(&save, world.load_order());
     assert!(sky_save::read(&bytes, world.load_order()).is_err());
+}
+
+#[test]
+fn ranks_and_dressing_round_trip_and_an_older_save_has_the_records_ranks() {
+    let mut rt = social_game();
+    let world = common::social::world();
+    let guard = gid(common::social::GUARD);
+    let me = rt.player();
+    let rank = |rt: &mut Runtime| {
+        let other = Value::Object(ObjRef::new(form_handle(me), "Actor"));
+        call(
+            rt,
+            obj(common::social::GUARD, "Actor"),
+            "GetRelationshipRank",
+            vec![other],
+        )
+        .to_int()
+    };
+    let set = |rt: &mut Runtime, n: i32| {
+        let other = Value::Object(ObjRef::new(form_handle(me), "Actor"));
+        let args = vec![other, Value::Int(n)];
+        call(
+            rt,
+            obj(common::social::GUARD, "Actor"),
+            "SetRelationshipRank",
+            args,
+        );
+    };
+    let before = rank(&mut rt);
+    set(&mut rt, 99);
+    assert_eq!(rank(&mut rt), 4, "clamped");
+    set(&mut rt, 3);
+    // Only a teammate's inventory opens unless forced.
+    let open = |rt: &mut Runtime, force: bool| {
+        let args = vec![Value::Bool(force)];
+        call(
+            rt,
+            obj(common::social::GUARD, "Actor"),
+            "OpenInventory",
+            args,
+        );
+        rt.take_inventory_requests()
+    };
+    assert!(open(&mut rt, false).is_empty());
+    assert_eq!(open(&mut rt, true), [guard]);
+    rt.set_player_teammate(guard, true);
+    assert_eq!(open(&mut rt, false), [guard]);
+    rt.set_dressed(guard);
+
+    let mut save = save_of(&mut rt);
+    let names: Vec<&str> = world
+        .load_order()
+        .plugins()
+        .iter()
+        .map(|p| p.name.as_str())
+        .collect();
+    let bytes = sky_save::write(&save, world.load_order());
+    let (back, _) = sky_save::read(&bytes, world.load_order()).expect("read");
+    let (mut copy, _) = runtime_over(world.clone());
+    copy.restore(&back.runtime);
+    assert_eq!(rank(&mut copy), 3);
+    assert_eq!(copy.dressed_actors(), [guard]);
+    // A save without the section, loaded over that game.
+    let without = sky_save::write_without(&save, &names, &[*b"FLWR"]);
+    let (older, _) = sky_save::read(&without, world.load_order()).expect("read");
+    copy.restore(&older.runtime);
+    assert_eq!(rank(&mut copy), before);
+    assert!(copy.dressed_actors().is_empty());
+
+    let ranks = save.runtime.followers.ranks.clone();
+    for hostile in [
+        [ranks.clone(), ranks.clone()].concat(),
+        ranks.iter().map(|r| (r.0, r.1, 5)).collect(),
+    ] {
+        save.runtime.followers.ranks = hostile;
+        let bytes = sky_save::write(&save, world.load_order());
+        assert!(matches!(
+            sky_save::read(&bytes, world.load_order()),
+            Err(sky_save::Error::Corrupt(_))
+        ));
+    }
 }
