@@ -619,7 +619,7 @@ impl World<'_> {
                     None => scene.skip(reference, Some(base_id), SkipReason::NoLightData),
                 }
             }
-            Base::NoModel(sig) => match primitive_model(placed) {
+            Base::NoModel(sig) => match primitive_model(placed, *sig) {
                 // A trigger box: the reference is its own volume.
                 Some(model) => scene.instances.push(Instance {
                     reference,
@@ -813,6 +813,9 @@ pub(crate) fn in_spans(spans: &[(u32, u32, u32)], loc: Loc) -> bool {
     }
 }
 
+/// `L_TRIGGER` (its `COLL` `BNAM`).
+const TRIGGER_LAYER: u32 = 12;
+
 /// The model key prefix of a primitive instance ([`Instance::is_primitive`]).
 pub const PRIMITIVE_PREFIX: &str = "primitive:";
 
@@ -820,11 +823,17 @@ pub const PRIMITIVE_PREFIX: &str = "primitive:";
 /// 2, with its `XTRI` layer): `primitive:box:hx,hy,hz:layer` or
 /// `primitive:sphere:r:layer`, sizes in game units (read by
 /// `sky_physics::collision::primitive_collision`). Portal boxes and other
-/// types, and primitives without a layer, have none.
-fn primitive_model(placed: &Placed<'_>) -> Option<String> {
+/// types have none, nor has a primitive without a layer, unless it is an
+/// activator's: that one is a trigger box on `L_TRIGGER` (the trigger boxes
+/// that set the stages of the opening's ride carry no `XTRI`).
+///
+/// TODO(unverified): the layer the game gives such a box.
+fn primitive_model(placed: &Placed<'_>, base_type: Signature) -> Option<String> {
     use sky_records::world::PrimitiveKind;
     let p = placed.primitive?;
-    let layer = placed.collision_layer?;
+    let layer = placed
+        .collision_layer
+        .or((&base_type.0 == b"ACTI").then_some(TRIGGER_LAYER))?;
     let [x, y, z] = p.half_extents;
     match p.kind {
         PrimitiveKind::Box => Some(format!("{PRIMITIVE_PREFIX}box:{x},{y},{z}:{layer}")),

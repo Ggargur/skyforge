@@ -739,6 +739,27 @@ fn a_trigger_unloaded_with_the_player_inside_still_hears_them_leave() {
 }
 
 #[test]
+fn an_entry_before_the_trigger_has_loaded_is_told_when_it_has() {
+    let log = GameLog::new(None).expect("log");
+    let mut host = ScriptHost::new(HostConfig::default());
+    host.set_runtime(runtime(log));
+    let mut scene = scene();
+    host.cell_loaded(CellKey::Interior, cell());
+    // The volume is sensed before the reference's load events went out.
+    let enter = TriggerEvent {
+        trigger: gid(WATCHED).0,
+        occupant: gid(TARGET).0,
+        entered: true,
+    };
+    assert_eq!(host.trigger_events(&[enter]), 0);
+    settle(&mut host, &mut scene);
+    traces(&mut host);
+    assert_eq!(host.tick_triggers(0.0), 1);
+    settle(&mut host, &mut scene);
+    assert_eq!(traces(&mut host), ["enter"]);
+}
+
+#[test]
 fn a_simulated_reference_tells_the_runtime_where_it_is() {
     let (mut host, mut scene, _) = started();
     let at = Vec3::new(10.0, 20.0, 30.0);

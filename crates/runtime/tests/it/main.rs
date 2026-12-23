@@ -55,4 +55,5 @@ mod tether;
 mod thievery;
 mod time_skip;
 mod training;
+mod triggers;
 mod weather;
