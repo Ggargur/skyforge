@@ -27,21 +27,24 @@ pub(crate) fn cell_ref(rt: &Runtime, item: &LooseItem) -> CellRef {
             .unwrap_or(record);
     }
     let placement = rt.placement(item.id);
-    let draw = world.world_model_of(record).zip(placement).map(|(model, p)| Draw {
-        model,
-        transform: sky_world::Transform {
-            position: p.position,
-            rotation: p.angle,
-            scale: 1.0,
-        },
-        actor: None,
-        emittance: None,
-        alternate: world
-            .instance_alternates(record)
-            .as_deref()
-            .map(crate::adapt::alternate_textures),
-        water: world.water_type_of(record),
-    });
+    let draw = world
+        .world_model_of(record)
+        .zip(placement)
+        .map(|(model, p)| Draw {
+            model,
+            transform: sky_world::Transform {
+                position: p.position,
+                rotation: p.angle,
+                scale: 1.0,
+            },
+            actor: None,
+            emittance: None,
+            alternate: world
+                .instance_alternates(record)
+                .as_deref()
+                .map(crate::adapt::alternate_textures),
+            water: world.water_type_of(record),
+        });
     CellRef {
         id: item.id,
         draw,

@@ -346,10 +346,14 @@ impl World<'_> {
                 return None;
             }
             let rec = self.record(id)?.ok()?;
-            let raw = rec.subrecords().ok()?.filter_map(Result::ok).find_map(|s| {
-                let v = s.data.get(..4)?.try_into().ok()?;
-                (s.signature.0 == *b"ZNAM").then(|| u32::from_le_bytes(v))
-            })?;
+            let raw = rec
+                .subrecords()
+                .ok()?
+                .filter_map(Result::ok)
+                .find_map(|s| {
+                    let v = s.data.get(..4)?.try_into().ok()?;
+                    (s.signature.0 == *b"ZNAM").then(|| u32::from_le_bytes(v))
+                })?;
             self.load_order().resolve(info.plugin, raw).ok()
         })?
         .ok()

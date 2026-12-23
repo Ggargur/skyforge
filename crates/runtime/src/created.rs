@@ -88,11 +88,12 @@ impl Runtime {
     /// touched so far: for a cell change or a load, not a frame.
     pub fn loose_items(&self) -> Vec<LooseItem> {
         let mut st = lock(&self.shared);
-        let made = st.refs.keys().filter(|id| id.plugin_index() == CREATED_PLUGIN);
-        let mut ids: Vec<GlobalFormId> = made
-            .chain(st.inventories.stacks.keys())
-            .copied()
-            .collect();
+        let made = st
+            .refs
+            .keys()
+            .filter(|id| id.plugin_index() == CREATED_PLUGIN);
+        let mut ids: Vec<GlobalFormId> =
+            made.chain(st.inventories.stacks.keys()).copied().collect();
         ids.sort_unstable();
         ids.dedup();
         ids.into_iter().filter_map(|id| st.loose_item(id)).collect()

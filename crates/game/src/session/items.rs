@@ -26,7 +26,9 @@ fn drop_point(world: &sky_physics::CollisionWorld, feet: Vec3, heading: f32) -> 
     let ahead = if ahead.is_finite() { ahead } else { Vec3::Y };
     let reach = world
         .camera_ray(from, ahead, DROP_AHEAD + DROP_MARGIN)
-        .map_or(DROP_AHEAD, |wall| (wall - DROP_MARGIN).clamp(0.0, DROP_AHEAD));
+        .map_or(DROP_AHEAD, |wall| {
+            (wall - DROP_MARGIN).clamp(0.0, DROP_AHEAD)
+        });
     from + ahead * reach
 }
 
@@ -191,7 +193,10 @@ impl<A: AudioOut> Session<A> {
         if let (Some(a), Some(sound)) = (self.audio.as_mut(), sound) {
             a.play_at(sound, at);
         }
-        eprintln!("items: dropped {:08x} at {at:.0} (shown: {shown})", r.local_id());
+        eprintln!(
+            "items: dropped {:08x} at {at:.0} (shown: {shown})",
+            r.local_id()
+        );
     }
 
     /// The skills and level-up menus: K opens them.

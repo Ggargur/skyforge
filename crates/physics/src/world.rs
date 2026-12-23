@@ -1985,7 +1985,9 @@ impl CollisionWorld {
             }
             if d.guarded {
                 let com = b.center_of_mass();
-                let was = d.curr.transform_point(b.mass_properties().local_mprops.local_com);
+                let was = d
+                    .curr
+                    .transform_point(b.mass_properties().local_mprops.local_com);
                 // Downward only.
                 if com.z < was.z {
                     crossed.push((h, was, com));
@@ -2068,8 +2070,9 @@ impl CollisionWorld {
             if hit.normal.z < 0.7 {
                 continue;
             }
-            let on = havok_point(from + (to - from).normalize_or_zero() * to_game(hit.time_of_impact))
-                + hit.normal * to_havok(RECOVER_LIFT);
+            let on =
+                havok_point(from + (to - from).normalize_or_zero() * to_game(hit.time_of_impact))
+                    + hit.normal * to_havok(RECOVER_LIFT);
             if let Some(b) = self.physics.bodies.get_mut(h) {
                 let p = *b.position();
                 b.set_position(
@@ -3508,7 +3511,13 @@ mod tests {
             ups.iter().any(|u| u.key == made && u.position.z < 150.0),
             "it fell: {ups:?}"
         );
-        assert_eq!(w.body_states().iter().map(|b| (b.key, b.part)).collect::<Vec<_>>(), [(made, 0)]);
+        assert_eq!(
+            w.body_states()
+                .iter()
+                .map(|b| (b.key, b.part))
+                .collect::<Vec<_>>(),
+            [(made, 0)]
+        );
         assert_eq!(w.take_promoted().len(), 1);
         assert_eq!(w.remove_references(&[made]), [made]);
         assert_eq!(w.stats().bodies, 0);

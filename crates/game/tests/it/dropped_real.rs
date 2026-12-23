@@ -25,9 +25,8 @@ fn start() -> Option<Headless> {
         eprintln!("SKYRIM_DATA not set; skipping");
         return None;
     };
-    let cell =
-        sky_game::setup::load_cell(&PathBuf::from(data), None, None, "WhiterunBanneredMare")
-            .expect("the Mare");
+    let cell = sky_game::setup::load_cell(&PathBuf::from(data), None, None, "WhiterunBanneredMare")
+        .expect("the Mare");
     let dir = tempfile::tempdir().expect("temp dir");
     let mut config = SessionConfig::<FakeAudio>::default();
     config.saves.dir = dir.path().to_path_buf();
@@ -41,9 +40,7 @@ fn start() -> Option<Headless> {
         scene: RecordingScene::default(),
         dir,
     };
-    r.until("the start", 180, |s, _| {
-        s.runtime().is_some() && s.stands()
-    });
+    r.until("the start", 180, |s, _| s.runtime().is_some() && s.stands());
     Some(r)
 }
 
@@ -126,7 +123,10 @@ fn what_is_dropped_falls_rests_and_stays() {
     let resting = rest(&mut r, first);
     eprintln!("menu drop {first:?}: rests at {resting}, feet {ahead}");
     assert!(resting.truncate().distance(ahead.truncate()) > 10.0);
-    assert!((resting.z - ahead.z).abs() < 30.0, "on the floor: {resting}");
+    assert!(
+        (resting.z - ahead.z).abs() < 30.0,
+        "on the floor: {resting}"
+    );
 
     // Ten in one spot and a stack: they neither fly apart nor sink.
     let mut ids = vec![first];
@@ -166,7 +166,10 @@ fn what_is_dropped_falls_rests_and_stays() {
     for (&id, &p) in ids.iter().zip(&rested) {
         assert!(r.scene.keyed.contains(&id.0), "{id:?} shown again");
         let now = at(&r, id);
-        assert!(now.distance(p) < 8.0, "where it came to rest: {p} now {now}");
+        assert!(
+            now.distance(p) < 8.0,
+            "where it came to rest: {p} now {now}"
+        );
     }
     // The street: dropped, left, found again, saved and loaded.
     door(&mut r);
@@ -181,7 +184,10 @@ fn what_is_dropped_falls_rests_and_stays() {
     let street = r.session.drop_item(SWORD, 1).expect("the sword again");
     let lies = rest(&mut r, street);
     eprintln!("street: {street:?} rests at {lies}, feet {outside}");
-    assert!(lies.truncate().distance(outside.truncate()) < 600.0 && lies.z > outside.z - 300.0, "{lies}");
+    assert!(
+        lies.truncate().distance(outside.truncate()) < 600.0 && lies.z > outside.z - 300.0,
+        "{lies}"
+    );
     door(&mut r);
     assert!(!r.scene.keyed.contains(&street.0));
     door(&mut r);
@@ -229,5 +235,8 @@ fn what_is_dropped_falls_rests_and_stays() {
     let rt = r.session.runtime().expect("runtime");
     let left = rt.loose_items();
     assert!(ids.iter().all(|&id| left.iter().all(|l| l.id != id)));
-    assert!(left.iter().any(|l| l.id == street), "the sword in the street");
+    assert!(
+        left.iter().any(|l| l.id == street),
+        "the sword in the street"
+    );
 }
