@@ -403,6 +403,7 @@ pub mod magic;
 pub mod markers;
 mod message;
 mod natives;
+mod natives_basics;
 mod natives_crime;
 mod natives_items;
 mod natives_opening;

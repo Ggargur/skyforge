@@ -181,10 +181,12 @@ fn get_linked_ref(st: &mut State, c: &NativeCall<'_>) -> Res {
 }
 
 /// `GetParentCell()`: the cell the reference is in (where `MoveTo` or the
-/// AI took it, else its record's).
+/// AI took it, else its record's). TODO(unverified): one of a worldspace's
+/// persistent cell is in the grid cell it stands in, which is what
+/// `GetParentCell().IsAttached()` (`DeleteWhenAble`) needs outdoors.
 fn get_parent_cell(st: &mut State, c: &NativeCall<'_>) -> Res {
     let id = this_ref(st, c)?;
-    let cell = st.parent_cell(id);
+    let cell = st.standing_cell(id);
     Ok(cell.map_or(Value::None, |cell| st.form_value(cell)))
 }
 

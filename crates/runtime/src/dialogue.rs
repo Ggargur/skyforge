@@ -1640,7 +1640,7 @@ pub(crate) fn register_latent(vm: &mut Vm, shared: &Shared) {
     });
 }
 
-/// `Actor.IsInDialogueWithPlayer()`.
+/// `ObjectReference.IsInDialogueWithPlayer()`.
 pub(crate) fn is_in_dialogue_with_player(
     st: &mut State,
     c: &NativeCall<'_>,
