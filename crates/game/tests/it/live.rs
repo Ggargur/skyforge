@@ -2416,3 +2416,17 @@ fn an_unread_teammate_is_brought_only_when_it_follows() {
         assert_eq!(g.cell(), Some(gid(cell)), "follows: {comes}");
     }
 }
+
+/// An actor gone from its cell since the save is back, and drawn, once the
+/// save is loaded.
+#[test]
+fn an_actor_that_left_after_the_save_is_drawn_again_by_the_load() {
+    let mut g = Game::new(12.0);
+    g.until(|g| g.running() && g.shown());
+    let save = g.saved();
+    g.move_to(fx::TOWN_INN_DOOR, 500.0);
+    g.until(|g| g.host.is_away(gid(ACTOR)));
+    g.load(save);
+    g.until(|g| g.running() && g.shown());
+    assert!(!g.host.is_away(gid(ACTOR)));
+}

@@ -3077,7 +3077,10 @@ mod tests {
             host.set_away(id, true);
         }
         live.bound_away(Some(&mut host));
-        assert_eq!(ids.iter().filter(|id| host.is_away(**id)).count(), AWAY_LIMIT);
+        assert_eq!(
+            ids.iter().filter(|id| host.is_away(**id)).count(),
+            AWAY_LIMIT
+        );
     }
 
     /// Actors sent to one place (a jail, a bed shared by name) stand apart.

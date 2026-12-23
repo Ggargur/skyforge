@@ -182,7 +182,10 @@ impl Music {
     /// Stops the music and forgets the types scripts added; the next frame
     /// picks again from where the player is.
     pub fn forget_game(&mut self, out: &mut dyn AudioOut) {
-        for p in [self.playing.take(), self.under.take()].into_iter().flatten() {
+        for p in [self.playing.take(), self.under.take()]
+            .into_iter()
+            .flatten()
+        {
             stop(out, &p, p.kind.fade);
         }
         self.stack.clear();

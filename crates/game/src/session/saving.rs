@@ -319,7 +319,9 @@ impl<A: AudioOut> Session<A> {
         let same_space = l.player.is_none_or(|p| p.space == here);
         // The player flies or walks as when saved (before the trip, which
         // places the walking body).
-        if l.player.is_some_and(|p| p.flying != (self.rig.mode() == Mode::Fly)) {
+        if l.player
+            .is_some_and(|p| p.flying != (self.rig.mode() == Mode::Fly))
+        {
             self.toggle_fly();
         }
         // Spaces prefetched or just left hold bodies picked for the game
