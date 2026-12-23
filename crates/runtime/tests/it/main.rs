@@ -25,6 +25,7 @@ mod image_space;
 mod inventory;
 mod items;
 mod items_real;
+mod line_of_sight;
 mod level_decisions;
 mod level_decisions_real;
 mod load_screens;

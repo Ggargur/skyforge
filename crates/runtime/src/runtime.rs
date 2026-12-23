@@ -946,6 +946,7 @@ impl Runtime {
                     st.timers.retain(|t| t.handle != h);
                     st.forms.registrations.retain(|r| r.0 != h);
                     st.anim.drop_owner(h);
+                    st.sight.drop_owner(h);
                 }
             }
             let mut drops = Vec::new();
@@ -956,6 +957,7 @@ impl Runtime {
                     st.timers.retain(|t| t.handle != h);
                     st.forms.registrations.retain(|r| r.0 != h);
                     st.anim.drop_owner(h);
+                    st.sight.drop_owner(h);
                     drops.push(h);
                 }
             }

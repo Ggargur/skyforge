@@ -187,6 +187,9 @@ pub const ARREST_EVERY: f32 = 12.0;
 pub const AIM_CHECK_EVERY: f32 = 0.5;
 /// Share of an actor's height its eyes are at.
 pub const EYES: f32 = 0.9;
+/// What scripts ask of who sees what ([`crate::sight`]) that is answered a
+/// frame at most, three rays each.
+pub(crate) const SIGHT_ASKS: usize = 4;
 /// Past this a target is lost.
 pub const LOSE_RADIUS: f32 = 4096.0;
 /// How many times further a flier keeps its target.

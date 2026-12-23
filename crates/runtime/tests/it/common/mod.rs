@@ -548,6 +548,10 @@ pub fn library() -> Vec<Script> {
                 "UnregisterForAnimationEvent",
                 nat("None", &[("r", "ObjectReference"), ("e", "String")]),
             )
+            .func("", "RegisterForLOS", nat("None", &[("v", "Actor"), ("t", "ObjectReference")]))
+            .func("", "RegisterForSingleLOSGain", nat("None", &[("v", "Actor"), ("t", "ObjectReference")]))
+            .func("", "RegisterForSingleLOSLost", nat("None", &[("v", "Actor"), ("t", "ObjectReference")]))
+            .func("", "UnregisterForLOS", nat("None", &[("v", "Actor"), ("t", "ObjectReference")]))
             .func("", "RegisterForTrackedStatsEvent", nat("None", &[])),
         Script::new("Keyword")
             .extends("Form")
@@ -840,6 +844,7 @@ pub fn library() -> Vec<Script> {
         Script::new("Idle").extends("Form"),
         Script::new("Actor")
             .extends("ObjectReference")
+            .func("", "HasLOS", nat("Bool", &[("t", "ObjectReference")]))
             .func("", "PlayIdle", nat("Bool", &[("i", "Idle")]))
             .func("", "SetRestrained", nat("None", &[b]))
             .func("", "SetVehicle", nat("None", &[("v", "ObjectReference")]))
@@ -1299,6 +1304,8 @@ pub fn game_scripts() -> Vec<Script> {
             ),
         Script::new("LeverScript")
             .extends("ObjectReference")
+            .func("", "OnGainLOS", event(&trace("gain")).params(&[("v", "Actor"), ("t", "ObjectReference")]))
+            .func("", "OnLostLOS", event(&trace("lost")).params(&[("v", "Actor"), ("t", "ObjectReference")]))
             .func("", "OnAnimationEvent", anim_trace("anim"))
             .func(
                 "",

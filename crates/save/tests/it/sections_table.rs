@@ -431,6 +431,18 @@ fn full_save() -> SaveGame {
             timers: vec![(1, 2.5)],
         }],
     };
+    // `SGHT`
+    rt.sight = sky_runtime::sight::SightSnapshot {
+        registrations: vec![sky_runtime::sight::SightRegistration {
+            owner: sky_runtime::form_handle(f(41)),
+            script: "S".into(),
+            viewer: f(2),
+            target: f(42),
+            kind: sky_runtime::sight::SightKind::Gain,
+            seen: Some(false),
+        }],
+        waiting: vec![9],
+    };
     // `SHOU`
     rt.shouts = sky_runtime::shouts::ShoutSnapshot {
         known: vec![f(20), f(21)],
@@ -613,6 +625,7 @@ const PINS: &[([u8; 4], u64, usize, u64)] = &[
     (*b"RUNT", 1, 60, 0xbc495fdae247ff28),
     (*b"SCFX", 1, 21, 0x46d22876e5a10084),
     (*b"SCNE", 1, 17, 0x0a7ae385c1549ee2),
+    (*b"SGHT", 1, 18, 0x640ab5f963650dd8),
     (*b"SHOU", 1, 28, 0xedc9dd1465758319),
     (*b"SKY_", 1, 19, 0xd2914715561265ab),
     (*b"SOND", 1, 10, 0xc6292d69324a3600),
