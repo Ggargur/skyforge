@@ -39,7 +39,12 @@ const PLAYER_BOX: u32 = 0xA03;
 fn player_box() -> (Vec<u8>, Vec<u8>) {
     let acti = 0x803u32;
     let knam = sub(b"KNAM", &0x9_9306u32.to_le_bytes());
-    let base = record(b"ACTI", 0, acti, &[sub(b"EDID", &zstr("Fire")), knam].concat());
+    let base = record(
+        b"ACTI",
+        0,
+        acti,
+        &[sub(b"EDID", &zstr("Fire")), knam].concat(),
+    );
     let mut xprm: Vec<u8> = [100.0f32; 3].iter().flat_map(|v| v.to_le_bytes()).collect();
     xprm.extend([0u8; 16]);
     xprm.extend(1u32.to_le_bytes());

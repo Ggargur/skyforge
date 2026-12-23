@@ -719,7 +719,7 @@ impl World<'_> {
                 let placed = decode_placed(body).ok()?;
                 placed.primitive?;
                 let base = placed.base.filter(|b| !b.is_null())?;
-                let plugin = usize::from(info.plugin);
+                let plugin = info.plugin;
                 self.order.resolve(plugin, base.raw()).ok()
             })?
             .ok()??;
@@ -746,7 +746,7 @@ impl World<'_> {
                 .filter_map(std::result::Result::ok)
                 .find(|s| s.signature.0 == *b"KNAM")
                 .and_then(|s| s.data.try_into().ok())?;
-            let plugin = usize::from(info.plugin);
+            let plugin = info.plugin;
             self.order.resolve(plugin, u32::from_le_bytes(raw)).ok()
         });
         keyword.and_then(Result::ok).flatten() == Some(wanted)

@@ -26,8 +26,8 @@ fn start_with(plugins: Option<&std::path::Path>) -> Option<Headless> {
         return None;
     };
     let data = PathBuf::from(data);
-    let cell = sky_game::setup::load_cell(&data, plugins, None, "WhiterunBanneredMare")
-        .expect("the Mare");
+    let cell =
+        sky_game::setup::load_cell(&data, plugins, None, "WhiterunBanneredMare").expect("the Mare");
     let dir = tempfile::tempdir().expect("temp dir");
     let mut config = SessionConfig::<FakeAudio>::default();
     config.saves.dir = dir.path().to_path_buf();

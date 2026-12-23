@@ -119,7 +119,10 @@ fn a_loaded_area_alias_takes_the_loaded_references_nearest_first() {
     let (_, filled) = run(&ALL);
     // The disabled fire and the rock are passed over, and there is no
     // fourth fire.
-    assert_eq!(filled, [Some(NEAR), Some(MID), Some(FAR), None, Some(GUARD)]);
+    assert_eq!(
+        filled,
+        [Some(NEAR), Some(MID), Some(FAR), None, Some(GUARD)]
+    );
 }
 
 #[test]

@@ -62,7 +62,7 @@ pub(crate) fn cell_ref(rt: &Runtime, item: &LooseItem) -> CellRef {
     // A trigger box a script moved: its volume is the reference's own.
     if let Some((model, scale)) = world.primitive_of(item.id) {
         let draw = transform.map(|t| Draw {
-            model: model.into(),
+            model,
             transform: sky_world::Transform { scale, ..t },
             actor: None,
             emittance: None,

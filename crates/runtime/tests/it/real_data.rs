@@ -558,7 +558,11 @@ fn loaded_area_aliases_find_guards_and_fires() {
         .flat_map(|x| (-5..=-1).map(move |y| (x, y)))
         .filter_map(|(x, y)| world.exterior_id(skyrim, x, y))
         .collect();
-    for (name, cells) in [("Whiterun", outside), ("the Bannered Mare", mare), ("wild", wild)] {
+    for (name, cells) in [
+        ("Whiterun", outside),
+        ("the Bannered Mare", mare),
+        ("wild", wild),
+    ] {
         let refs: Vec<_> = cells
             .iter()
             .flat_map(|&c| world.cell_refs(c).expect("refs"))
