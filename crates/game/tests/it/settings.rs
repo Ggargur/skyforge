@@ -53,11 +53,55 @@ fn a_damaged_file_gives_defaults_and_keeps_what_it_does_not_know() {
     s.save();
     let text = std::fs::read_to_string(&path).unwrap();
     assert!(text.contains("later_thing = yes") && text.contains("brightness = 1\n"));
-    // A file of noise, or one too large, is as none.
+    // A file of noise, or one too large, is as none, and is left as it is.
     for noise in [vec![0xff; 100], vec![b'a'; 100_000]] {
-        std::fs::write(&path, noise).unwrap();
-        assert!(Settings::load(Some(path.clone()), None).on(CROSSHAIR));
+        std::fs::write(&path, &noise).unwrap();
+        let mut s = Settings::load(Some(path.clone()), None);
+        assert!(s.on(CROSSHAIR) && s.set(CROSSHAIR, 0.0));
+        s.save();
+        drop(s);
+        assert_eq!(std::fs::read(&path).unwrap(), noise);
     }
+}
+
+#[test]
+fn comments_stay_where_they_are() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join(FILE_NAME);
+    let text = "# mine\ncrosshair = 0\n  # about = this\nhud_opacity = 0.5\ncrosshair = 1\n";
+    std::fs::write(&path, text).unwrap();
+    let mut s = Settings::load(Some(path.clone()), None);
+    s.set(CROSSHAIR, 0.0);
+    s.set(HUD_OPACITY, 1.0);
+    s.set(INVERT_Y, 1.0);
+    s.save();
+    let text = std::fs::read_to_string(&path).unwrap();
+    assert_eq!(
+        text,
+        "# mine\ncrosshair = 0\n  # about = this\ninvert_y = 1\n"
+    );
+}
+
+#[test]
+fn changes_that_could_not_be_written_are_kept_for_the_next_time() {
+    let dir = tempfile::tempdir().unwrap();
+    // A file where the folder should be.
+    let folder = dir.path().join("folder");
+    std::fs::write(&folder, "").unwrap();
+    let path = folder.join(FILE_NAME);
+    let mut s = Settings::load(Some(path.clone()), None);
+    s.set(INVERT_Y, 1.0);
+    s.save();
+    std::fs::remove_file(&folder).unwrap();
+    s.save();
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), "invert_y = 1\n");
+}
+
+#[test]
+fn an_ini_flag_other_than_0_or_1_is_on() {
+    let ini = "[Controls]\nbInvertYValues=2\n[MAIN]\nbCrosshairEnabled=0\n";
+    let s = Settings::load(None, Some(ini));
+    assert!(s.on(INVERT_Y) && !s.on(CROSSHAIR));
 }
 
 #[test]

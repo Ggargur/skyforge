@@ -193,8 +193,7 @@ impl Hud {
             &[Value::String("All".into()), true.into()],
         );
         menu.invoke(&format!("{ROOT}.SetCrosshairEnabled"), &[true.into()]);
-        // TODO(unverified): the game's `bGeneralSubtitles` setting; the
-        // lines actors say in the world are always subtitled here.
+        // On for good: a line the settings turn off is not sent.
         menu.invoke(&format!("{ROOT}.SetSubtitlesEnabled"), &[true.into()]);
         // The movie opens with a short animation by the compass (a gold
         // emblem for about two seconds). The game loads the HUD behind

@@ -7,7 +7,9 @@
 //! values that differ from the ini's and the default's. It is read once, as
 //! the game starts, and written by renaming a temporary file over it, with
 //! the keys this run changed laid over what it holds then (another copy of
-//! the game may have written). Keys it does not know are kept.
+//! the game may have written). Every other line is kept: keys it does not
+//! know, `#` lines. A file that cannot be read (too large, not text) is
+//! never replaced, and changes a write failed on are tried again.
 //!
 //! The ini's names are those of the `SkyrimPrefs.ini` the game writes:
 //! `[GamePlay] iDifficulty`, `[Controls] fMouseHeadingSensitivity` and
@@ -102,27 +104,56 @@ fn number(text: &str, low: f32, high: f32) -> Option<f32> {
     (low..=high).contains(&v).then_some(v)
 }
 
-/// The file's `key = value` lines.
-fn read_file(path: &Path) -> BTreeMap<String, String> {
+/// The file's text, empty when there is none. None: it is there and could
+/// not be read as ours, so it is not to be written over.
+fn read_text(path: &Path) -> Option<String> {
     let mut bytes = Vec::new();
     let read = std::fs::File::open(path).and_then(|f| f.take(MAX_FILE + 1).read_to_end(&mut bytes));
-    match read {
-        Ok(_) if bytes.len() as u64 > MAX_FILE => {
-            eprintln!("preferences: {} is too large", path.display());
-            bytes.clear();
+    let why = match read {
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Some(String::new()),
+        Err(e) => e.to_string(),
+        Ok(_) if bytes.len() as u64 > MAX_FILE => "it is too large".into(),
+        Ok(_) => match String::from_utf8(bytes) {
+            Ok(text) => return Some(text),
+            Err(e) => e.to_string(),
+        },
+    };
+    eprintln!("preferences: {}: {why}", path.display());
+    None
+}
+
+/// The key and value of a line of the file; none of a `#` line.
+fn entry(line: &str) -> Option<(&str, &str)> {
+    let (k, v) = line
+        .split_once('=')
+        .filter(|_| !line.trim_start().starts_with('#'))?;
+    Some((k.trim(), v.trim())).filter(|(k, _)| !k.is_empty())
+}
+
+/// `text` with `changes` made in place; every other line stays.
+fn changed(text: &str, changes: &BTreeMap<String, Option<f32>>) -> String {
+    let mut left = changes.clone();
+    let mut out = String::new();
+    for line in text.lines() {
+        match entry(line).map(|(k, _)| k) {
+            Some(key) if changes.contains_key(key) => {
+                // A second line of the key goes.
+                if let Some(Some(v)) = left.remove(key) {
+                    out.push_str(&format!("{key} = {v}\n"));
+                }
+            }
+            _ => {
+                out.push_str(line);
+                out.push('\n');
+            }
         }
-        Err(e) if e.kind() != std::io::ErrorKind::NotFound => {
-            eprintln!("preferences: {}: {e}", path.display());
-        }
-        _ => {}
     }
-    String::from_utf8_lossy(&bytes)
-        .lines()
-        .filter(|l| !l.trim_start().starts_with('#'))
-        .filter_map(|l| l.split_once('='))
-        .map(|(k, v)| (k.trim().to_owned(), v.trim().to_owned()))
-        .filter(|(k, _)| !k.is_empty())
-        .collect()
+    for (key, value) in left {
+        if let Some(v) = value {
+            out.push_str(&format!("{key} = {v}\n"));
+        }
+    }
+    out
 }
 
 /// The settings of a run.
@@ -145,7 +176,14 @@ impl Settings {
     pub fn load(path: Option<PathBuf>, ini_text: Option<&str>) -> Settings {
         let mut s = Settings {
             ini: ini_text.map(ini_values).unwrap_or_default(),
-            file: path.as_deref().map(read_file).unwrap_or_default(),
+            file: path
+                .as_deref()
+                .and_then(read_text)
+                .unwrap_or_default()
+                .lines()
+                .filter_map(entry)
+                .map(|(k, v)| (k.to_owned(), v.to_owned()))
+                .collect(),
             path,
             base: BTreeMap::new(),
             values: BTreeMap::new(),
@@ -153,7 +191,11 @@ impl Settings {
         };
         for (key, section, name, default, low, high) in OPTIONS {
             let ini = format!("{section}/{name}").to_ascii_lowercase();
-            let base = s.ini.get(&ini).and_then(|v| number(v, low, high));
+            let base = s.ini.get(&ini).and_then(|v| match name.starts_with('b') {
+                // A flag is on unless it is 0.
+                true => number(v, f32::MIN, f32::MAX).map(|n| f32::from(u8::from(n != 0.0))),
+                false => number(v, low, high),
+            });
             s.add(key, base.unwrap_or(default), low, high);
         }
         s
@@ -250,15 +292,13 @@ impl Settings {
         if self.changes.is_empty() {
             return;
         }
-        let mut lines = read_file(path);
-        for (key, value) in std::mem::take(&mut self.changes) {
-            match value {
-                Some(v) => lines.insert(key, v.to_string()),
-                None => lines.remove(&key),
-            };
-        }
-        if let Err(e) = write_file(path, &lines) {
-            eprintln!("preferences: {} not written: {e}", path.display());
+        // What cannot be read or written keeps the changes for later.
+        let Some(text) = read_text(path) else {
+            return;
+        };
+        match write_file(path, &changed(&text, &self.changes)) {
+            Ok(()) => self.changes.clear(),
+            Err(e) => eprintln!("preferences: {} not written: {e}", path.display()),
         }
     }
 }
@@ -269,12 +309,11 @@ impl Drop for Settings {
     }
 }
 
-fn write_file(path: &Path, lines: &BTreeMap<String, String>) -> std::io::Result<()> {
+fn write_file(path: &Path, text: &str) -> std::io::Result<()> {
     if let Some(dir) = path.parent() {
         std::fs::create_dir_all(dir)?;
     }
     let temp = path.with_extension(format!("tmp{}", std::process::id()));
-    let text: String = lines.iter().map(|(k, v)| format!("{k} = {v}\n")).collect();
     let mut file = std::fs::File::create(&temp)?;
     file.write_all(text.as_bytes())?;
     file.sync_all()?;
