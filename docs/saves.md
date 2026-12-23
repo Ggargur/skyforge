@@ -45,7 +45,11 @@ dropped and reported.
 - globals and game time;
 - changed and created references: position, cell, flags, open state,
   lock state and level;
-- factions, spells, reactions, essential and protected flags;
+- factions, spells, reactions, essential and protected flags (the spells
+  quest aliases give are not saved: the saved aliases give them again);
+- the player's carry weight with its race's part noted (`carrybase` among its
+  actor values): a save without it held the level-ups' gains alone, and gets
+  the race's part back on load;
 - perks: the changes against the actor's records (perks added and
   removed); the records' perks are read again on load;
 - actor values (section `AVAL`, version 2: with the actors scripts hold
