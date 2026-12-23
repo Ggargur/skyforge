@@ -5,10 +5,7 @@ use std::sync::Arc;
 
 use glam::Vec3;
 use sky_ai::procedure::Allow;
-use sky_ai::{
-    ActorSpec, AiConfig, GameTime, Location, Package, PackageLocation,
-    ProcedureKind,
-};
+use sky_ai::{ActorSpec, AiConfig, GameTime, Location, Package, PackageLocation, ProcedureKind};
 use sky_esp::testutil::{group, record, sub, tes4};
 use sky_game::ai::{AiDriver, AiFrame, load_navmesh};
 use sky_game::session::Input;

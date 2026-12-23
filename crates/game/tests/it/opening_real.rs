@@ -589,7 +589,12 @@ fn the_player_is_walked_to_the_block() {
     r.until("the player in the square", 120, |s, _| {
         at(s).truncate().distance(line.truncate()) < 200.0 && !s.world_paused()
     });
-    assert!(r.session.runtime_mut().expect("scripts").set_stage(OPENING_QUEST, 70));
+    assert!(
+        r.session
+            .runtime_mut()
+            .expect("scripts")
+            .set_stage(OPENING_QUEST, 70)
+    );
     r.until("the AI to have the player", 60, |s, _| {
         s.player_controls().ai_driven
     });
@@ -606,11 +611,13 @@ fn the_player_is_walked_to_the_block() {
     }
     r.step(&Input::release(KeyCode::KeyS));
     let now = at(&r.session);
-    assert!(now.truncate().distance(stood.truncate()) < 8.0, "{stood} {now}");
+    assert!(
+        now.truncate().distance(stood.truncate()) < 8.0,
+        "{stood} {now}"
+    );
 
     let far = now.truncate().distance(block.truncate());
-    let near =
-        |s: &Session<FakeAudio>, d| at(s).truncate().distance(block.truncate()) < d;
+    let near = |s: &Session<FakeAudio>, d| at(s).truncate().distance(block.truncate()) < d;
     let rt = r.session.runtime_mut().expect("scripts");
     // The stages were skipped, so saving is still refused.
     rt.edit_controls(|c| c.chargen = 0);

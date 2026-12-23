@@ -1924,13 +1924,7 @@ impl AiDriver {
             },
             &mut host,
         );
-        self.walk_player(
-            f.world,
-            runtime.as_deref_mut(),
-            f.ways,
-            f.dt,
-            f.time,
-        );
+        self.walk_player(f.world, runtime.as_deref_mut(), f.ways, f.dt, f.time);
         if let Some(rt) = runtime.as_deref() {
             self.drive_flights(rt, f.player, f.dt);
         }

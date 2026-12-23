@@ -17,9 +17,9 @@ use sky_runtime::ambient::{MAX_ACTORS, Nearby};
 use sky_world::World;
 
 use super::Session;
-use crate::ai::AiDriver;
 use super::talk::SUBTITLE_RANGE;
 use crate::adapt::EYE_HEIGHT;
+use crate::ai::AiDriver;
 use crate::audio::AudioOut;
 
 /// Seconds between looks at who is near (4 Hz).
@@ -141,15 +141,15 @@ fn give_packages(
         return BTreeSet::new();
     }
     let player = rt.player();
-    let diff = package_diff(&wanted, held, |a| {
-        driver.ai_of(a, player).scene_package(a)
-    });
+    let diff = package_diff(&wanted, held, |a| driver.ai_of(a, player).scene_package(a));
     for actor in diff.take {
         driver.ai_of(actor, player).set_scene_package(actor, None);
     }
     for (actor, id) in diff.give {
         if let Some(p) = crate::ai::load_package(world, id) {
-            driver.ai_of(actor, player).set_scene_package(actor, Some(p));
+            driver
+                .ai_of(actor, player)
+                .set_scene_package(actor, Some(p));
         }
     }
     let mut now = BTreeSet::new();
