@@ -13,7 +13,10 @@
 //! Sources: the Creation Kit wiki's pages for each function
 //! (`DisablePlayerControls`, `EnablePlayerControls`, `SetInChargen`,
 //! `SetRestrained`, `SetHudCartMode`, `FadeOutGame`,
-//! `SetSittingRotation`), the shipped script sources.
+//! `SetSittingRotation`), the shipped script sources. `SetPlayerAIDriven`
+//! (`abAIDriven`, true by default) flags the player as run by the AI, so
+//! that packages can run on it (the wiki's page, read as a web search's
+//! excerpt).
 
 use std::collections::BTreeSet;
 
@@ -94,6 +97,8 @@ pub struct ControlsState {
     /// The heading (the camera's yaw, radians) the seat faces, as the
     /// game first saw it.
     pub seat: Option<f32>,
+    /// `SetPlayerAIDriven`: the player is run by its packages.
+    pub ai_driven: bool,
     /// `SetSittingRotation` degrees the game has not turned the view by.
     /// Not saved: taken on the frame it is asked.
     pub turn: Option<f32>,
@@ -151,6 +156,8 @@ pub struct PlayerControls {
     /// Say so when a control taken is tried.
     pub say_disabled: bool,
     pub arms: bool,
+    /// The AI walks the player; its movement keys do nothing.
+    pub ai_driven: bool,
     pub hud_mode: Option<&'static str>,
 }
 
@@ -184,6 +191,7 @@ impl ControlsState {
             waiting: self.chargen & NO_WAITING == 0,
             say_disabled: self.chargen & SHOW_DISABLED != 0,
             arms: !self.hide_arms,
+            ai_driven: self.ai_driven,
             hud_mode,
         }
     }
@@ -320,6 +328,11 @@ fn set_in_chargen(st: &mut State, c: &NativeCall<'_>) -> Res {
     Ok(Value::None)
 }
 
+fn set_player_ai_driven(st: &mut State, c: &NativeCall<'_>) -> Res {
+    st.controls.ai_driven = boolean(c, 0, true);
+    Ok(Value::None)
+}
+
 fn show_arms(st: &mut State, c: &NativeCall<'_>) -> Res {
     st.controls.hide_arms = !boolean(c, 0, true);
     Ok(Value::None)
@@ -386,7 +399,7 @@ is_enabled!(menu_enabled, menu);
 is_enabled!(activate_enabled, activate);
 is_enabled!(journal_enabled, journal_tabs);
 
-pub(crate) const NATIVES: [(&str, &str); 16] = [
+pub(crate) const NATIVES: [(&str, &str); 17] = [
     ("Game", "DisablePlayerControls"),
     ("Game", "EnablePlayerControls"),
     ("Game", "IsMovementControlsEnabled"),
@@ -403,6 +416,7 @@ pub(crate) const NATIVES: [(&str, &str); 16] = [
     ("Game", "SetHudCartMode"),
     ("Game", "FadeOutGame"),
     ("Actor", "SetRestrained"),
+    ("Game", "SetPlayerAIDriven"),
 ];
 
 pub(crate) fn function(class: &str, name: &str) -> Option<Native> {
@@ -423,6 +437,7 @@ pub(crate) fn function(class: &str, name: &str) -> Option<Native> {
         ("Game", "SetHudCartMode") => set_hud_cart_mode,
         ("Game", "FadeOutGame") => fade_out_game,
         ("Actor", "SetRestrained") => set_restrained,
+        ("Game", "SetPlayerAIDriven") => set_player_ai_driven,
         _ => return None,
     })
 }

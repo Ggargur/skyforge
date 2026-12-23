@@ -184,6 +184,18 @@ impl<A: AudioOut> Session<A> {
         for request in m.help {
             self.help_request(request);
         }
+        for shown in m.shown {
+            if let Message::Shown {
+                message,
+                args,
+                quest,
+            } = shown
+            {
+                let text = self.message_text(message, &args, quest);
+                self.notify(&text);
+            }
+        }
+        self.update_questions();
     }
 
     /// Runs the help messages' clocks and puts the one due on the HUD.
@@ -298,6 +310,12 @@ impl<A: AudioOut> Session<A> {
         state.mode = runtime.and_then(|rt| rt.player_controls().hud_mode);
         ui.update(Duration::from_secs_f32(dt), &state);
         for a in ui.take_answers() {
+            if let Some(ticket) = a.request.ticket {
+                if let Some(rt) = self.scripts.as_mut().and_then(|s| s.host.runtime_mut()) {
+                    rt.answer_message(ticket, Some(a.button));
+                }
+                continue;
+            }
             eprintln!(
                 "message box: {:?} answered {:?}",
                 a.request.text,

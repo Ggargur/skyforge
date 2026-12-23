@@ -86,7 +86,7 @@ impl<A: AudioOut> Session<A> {
         if had.fighting && !now.fighting {
             self.let_go();
         }
-        if !now.movement {
+        if !now.movement || now.ai_driven {
             self.auto_move = false;
         }
         if !now.sneaking && self.sneaking {
@@ -133,7 +133,7 @@ impl<A: AudioOut> Session<A> {
 fn allows(c: &PlayerControls, action: KeyAction) -> bool {
     use KeyAction as K;
     match action {
-        K::Jump | K::ToggleWalk | K::AutoMove | K::Steer => c.movement,
+        K::Jump | K::ToggleWalk | K::AutoMove | K::Steer => c.movement && !c.ai_driven,
         K::Button { down: true, .. }
         | K::PowerAttack
         | K::DualAttack { .. }

@@ -188,3 +188,15 @@ fn a_save_keeps_it_all() {
     assert_eq!(other.player_controls(), PlayerControls::default());
     assert_eq!(other.fade_level(), 0.0);
 }
+
+#[test]
+fn the_ai_drives_the_player_until_told_otherwise() {
+    let mut rt = booted();
+    assert!(!rt.player_controls().ai_driven);
+    // `abAIDriven` is true by default; no control is taken by it.
+    game(&mut rt, "SetPlayerAIDriven", vec![]);
+    assert!(rt.player_controls().ai_driven);
+    assert_eq!(allowed(rt.player_controls()), [true; 8]);
+    game(&mut rt, "SetPlayerAIDriven", vec![Value::Bool(false)]);
+    assert!(!rt.player_controls().ai_driven);
+}

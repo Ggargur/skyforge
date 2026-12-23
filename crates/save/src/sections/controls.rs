@@ -28,8 +28,9 @@ pub(super) fn write(w: &mut Writer<'_>, save: &SaveGame) {
     });
     let seat: Vec<_> = c.seat.into_iter().collect();
     w.records(&seat, |w, s| w.f32(*s));
-    // Appended, and only when one runs: the image space modifiers.
-    if !c.modifiers.is_empty() {
+    // Appended, and only when needed: the image space modifiers, then
+    // whether the AI runs the player.
+    if !c.modifiers.is_empty() || c.ai_driven {
         w.records(&c.modifiers, |w, m| {
             w.form(m.form);
             w.f32(m.strength);
@@ -38,6 +39,9 @@ pub(super) fn write(w: &mut Writer<'_>, save: &SaveGame) {
             w.f32(m.rate);
             w.u8(u8::from(m.chain));
         });
+    }
+    if c.ai_driven {
+        w.u8(1);
     }
 }
 
@@ -92,6 +96,12 @@ pub(super) fn read(r: &mut Reader<'_>, save: &mut SaveGame) -> Result<()> {
                 chain,
             }))
         })?;
+    }
+    if !r.at_end() {
+        if r.u8()? != 1 {
+            return Err(Error::Corrupt("the player's driving".into()));
+        }
+        c.ai_driven = true;
     }
     c.check().map_err(Error::Corrupt)?;
     save.runtime.controls = c;

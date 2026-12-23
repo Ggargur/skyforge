@@ -53,8 +53,9 @@ dropped and reported.
 - misc stats, the kill counters among them (section `STAT`);
 - what scripts took from the player: the controls, character generation's
   locks, restraint, the first person arms, the cart HUD, the screen fade and
-  the heading of the seat, and the image space modifiers running (section
-  `CTRL`; a save without it has every control);
+  the heading of the seat, the image space modifiers running and whether
+  the AI drives the player (section `CTRL`; a save without it has every
+  control);
 - the player's own marker on the world map (section `PMRK`; a save without
   it has none);
 - the carts scripts tied to horses, with the path each has followed (section
@@ -130,6 +131,8 @@ dropped and reported.
 - sounds a script waits on (`Sound.PlayAndWait`, section `SOND`): a load
   plays each again from the start and the script waits for its end. A save
   without them lets the call return at once;
+- scripts waiting on a message box (`Message.Show`, section `ASKS`): a load
+  asks again; a save without it has no script waiting on one;
 - scripts waiting in `PlayAnimationAndWait` (end of section `RUNT`): the
   behavior graphs start over on a load, so each call returns false;
 - scripts waiting in `ObjectReference.Say` (end of section `RUNT`, after the

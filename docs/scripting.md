@@ -36,7 +36,9 @@ reaches stage 15, and the ride goes on from there by itself: the lead riders
 are on their horses ([Riders and horses](ai.md#riders-and-horses)), whose
 passing sets stages 20 and 22, and the cart horses' patrols and triggers take
 the quest to stage 41, about four minutes after 15
-([#288](https://github.com/Ggargur/skyforge/issues/288)).
+([#288](https://github.com/Ggargur/skyforge/issues/288)). In Helgen's square
+the AI takes the player at stage 70 and walks it into the line. The quest
+stops at stage 85: the first prisoner's execution does not happen yet.
 
 ## Natives
 
@@ -135,8 +137,10 @@ body is not drawn from there in first person.
 
 `DisablePlayerControls`, `EnablePlayerControls`, the `Is...ControlsEnabled`
 functions, `SetInChargen`, `SetRestrained` on the player,
-`ShowFirstPersonGeometry`, `SetSittingRotation`, `SetHudCartMode` and
-`FadeOutGame` are bound. All of it is saved (section `CTRL`).
+`ShowFirstPersonGeometry`, `SetSittingRotation`, `SetHudCartMode`,
+`FadeOutGame` and `SetPlayerAIDriven` are bound. All of it is saved (section
+`CTRL`). While the AI drives the player, its packages walk it and the
+movement keys do nothing ([The player, driven](ai.md#the-player-driven)).
 
 `ImageSpaceModifier`'s `Apply`, `ApplyCrossFade`, `PopTo`, `Remove` and
 `RemoveCrossFade` run `IMAD` records (`runtime/src/image_space.rs` says
@@ -191,8 +195,9 @@ next frame, enable parents and lights included.
 **Clock.** The game clock is the sky's (`--hour`, `--time-scale`) and feeds
 `GameHour`, `GameDaysPassed` and `TimeScale`. The camera is the player.
 
-**Messages.** `Debug.Notification` and `Debug.MessageBox` go to the
-[menus](ui.md), or to the log with `--no-ui`.
+**Messages.** `Debug.Notification`, `Debug.MessageBox` and `Message.Show`
+go to the [menus](ui.md), or to the log with `--no-ui`, where a
+script's question is declined at once.
 
 ## Activation
 

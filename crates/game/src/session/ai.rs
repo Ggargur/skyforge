@@ -25,7 +25,7 @@ use crate::player::Act;
 use crate::scripts::CellKey;
 use crate::sink::SceneSink;
 use crate::travel::SpaceKey;
-use sky_ai::GameTime;
+use sky_ai::{ActorSpec, GameTime};
 use sky_runtime::magic::{HAND_LEFT, HAND_RIGHT};
 
 /// The light of a spell in flight or held, and of a light spell.
@@ -628,6 +628,24 @@ impl<A: AudioOut> Session<A> {
                 self.act_target.fly = None;
             }
         }
+        let drive = sc.host.runtime().and_then(|rt| {
+            let me = rt.player();
+            let free = rt.player_controls().ai_driven
+                && rt.vehicle_of(me).is_none()
+                && !self.furniture.busy()
+                && self.rig.mode() == Mode::Walk;
+            (free && !self.turn.is_dead()).then(|| ActorSpec {
+                reference: me,
+                packages: Vec::new(),
+                feet: player,
+                yaw: self.camera.yaw,
+                editor_cell: None,
+                cell: None,
+                capsule: *self.rig.player().config(),
+                modes: Default::default(),
+            })
+        });
+        ai.driver.drive_player(drive);
         let stats = ai.update(LiveFrame {
             world,
             host: Some(&mut sc.host),
@@ -642,10 +660,28 @@ impl<A: AudioOut> Session<A> {
             ground_ready: &ready,
         });
         self.ai_perf.add(&stats);
+        // The walk moves the player; the view turns with the body and
+        // the look stays free.
+        if !self.travel.is_waiting()
+            && let Some((mut feet, turn)) = ai.driver.player_walked()
+        {
+            let above = feet + Vec3::Z * 64.0;
+            if let Some(z) = self.rig.world.still_ground_below(above, 256.0) {
+                feet.z = z;
+            }
+            self.rig.stand_at(feet);
+            self.camera.position = feet + Vec3::Z * EYE_HEIGHT;
+            self.camera.yaw += turn;
+            ai.driver.player_put(feet);
+        }
         let Some(rt) = sc.host.runtime_mut() else {
             self.acts.clear();
             return;
         };
+        // Death ends the driving.
+        if self.turn.is_dead() {
+            rt.edit_controls(|c| c.ai_driven = false);
+        }
         if self.furniture.busy() {
             self.acts
                 .retain(|&a| crate::player_furniture::allowed_on_furniture(a));

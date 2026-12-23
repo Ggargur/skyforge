@@ -2163,3 +2163,32 @@ fn the_body_and_head_chosen_round_trip_and_hostile_ones_are_refused() {
     assert_eq!(c.look, None);
     assert!(c.features.tints.is_empty() && c.features.face.is_empty());
 }
+
+#[test]
+fn a_script_waiting_on_a_message_box_is_asked_again_after_a_load() {
+    use sky_esp::testutil::{group, record, sub};
+    let mut f = tes4(0, 0, &["Test.esm"], None);
+    let mesg = sub(b"DNAM", &1u32.to_le_bytes());
+    f.extend(group(*b"MESG", 0, &record(b"MESG", 0, 0x0100_0800, &mesg)));
+    let world = world_of(vec![("Test.esm", plugin()), ("Msg.esp", f)]);
+    let (mut rt, _) = runtime_over(world.clone());
+    rt.start_new_game().expect("startup");
+    rt.run_ops(1_000_000);
+    let message = ObjRef::new(form_handle(GlobalFormId::new(1, 0x800)), "Message");
+    let id = rt.vm_mut().call_method(message, "Show", Vec::new());
+    rt.run_ops(1000);
+    let mut save = save_of(&mut rt);
+    let bytes = sky_save::write(&save, world.load_order());
+    let (back, _) = sky_save::read(&bytes, world.load_order()).expect("read");
+    let (mut copy, _) = runtime_over(world.clone());
+    copy.restore(&back.runtime);
+    let asked = copy.take_questions();
+    assert!(copy.answer_message(asked[0].ticket, Some(0)));
+    copy.run_ops(1000);
+    assert!(matches!(copy.vm_mut().take_result(id), Some(Value::Int(0))));
+    // One stack waits on one box.
+    let twice = save.runtime.questions[0];
+    save.runtime.questions.push(twice);
+    let bytes = sky_save::write(&save, world.load_order());
+    assert!(sky_save::read(&bytes, world.load_order()).is_err());
+}

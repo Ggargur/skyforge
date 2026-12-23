@@ -278,6 +278,7 @@ fn full_save() -> SaveGame {
     };
     // `CTRL`
     rt.controls = sky_runtime::player_controls::ControlsState {
+        ai_driven: false,
         disabled: 0b101,
         pov_off: 2,
         chargen: 7,
@@ -434,6 +435,14 @@ fn full_save() -> SaveGame {
         hours_to_change: 2.0,
         rng: 77,
     };
+    // `ASKS`
+    let mut args = [0.0; 9];
+    args[1] = 2.5;
+    rt.questions = vec![sky_runtime::SavedQuestion {
+        stack: 7,
+        message: Some(f(13)),
+        args,
+    }];
     // `SOND`
     rt.sound_plays = vec![SoundPlay {
         instance: 1,
@@ -545,6 +554,7 @@ fn fingerprint(bytes: &[u8]) -> u64 {
 #[rustfmt::skip]
 const PINS: &[([u8; 4], u64, usize, u64)] = &[
     (*b"AIPR", 3, 100, 0xd0dbf67626ccd5c3),
+    (*b"ASKS", 1, 43, 0xd1495ec51d50ca26),
     (*b"AVAL", 2, 44, 0x764c80677b3063da),
     (*b"BOOK", 1, 9, 0x2042d2b38acca176),
     (*b"BRTR", 1, 20, 0x84566352bd906ca5),
@@ -852,6 +862,18 @@ fn every_section_survives_truncation_and_mutation() {
         // has anything to say first (every section here does).
         let bytes = wrap(&head, &with_data(&body, tag, &[]));
         assert!(read(&bytes).is_err(), "{name}: an empty section");
+    }
+}
+
+/// The driving follows the modifiers' list, empty or not.
+#[test]
+fn the_players_driving_is_saved_with_no_modifier_running() {
+    for ai_driven in [false, true] {
+        let mut save = full_save();
+        save.runtime.controls.modifiers.clear();
+        save.runtime.controls.ai_driven = ai_driven;
+        let got = read(&sky_save::write_without(&save, &PLUGINS, &[])).expect("read");
+        assert_eq!(got.0.runtime.controls, save.runtime.controls);
     }
 }
 
