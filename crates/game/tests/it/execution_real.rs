@@ -58,19 +58,17 @@ fn run_to(r: &mut Headless, stage: u16) {
 }
 
 fn step(r: &mut Headless) {
-    r.session.step(
-        1.0 / 15.0,
-        &Default::default(),
-        &mut r.scene,
-        &mut NoRender,
-    );
+    r.session
+        .step(1.0 / 15.0, &Default::default(), &mut r.scene, &mut NoRender);
     r.session.presented(r.scene.load_stats());
     std::thread::sleep(std::time::Duration::from_millis(2));
 }
 
 fn plays(r: &Headless, actor: GlobalFormId, clip: &str) -> bool {
     let playing = r.session.playing(actor);
-    playing.iter().any(|p| p.to_ascii_lowercase().contains(clip))
+    playing
+        .iter()
+        .any(|p| p.to_ascii_lowercase().contains(clip))
 }
 
 /// The opening with the ride skipped: the player off its cart and set
@@ -105,7 +103,12 @@ fn lined_up(data: &Path) -> Headless {
     for (i, &rider) in riders.iter().enumerate() {
         rt.leave_vehicle(rider);
         let spread = glam::vec3((i % 4) as f32 * 80.0, (i / 4) as f32 * 80.0, 0.0);
-        let off = line - block + if rider == me { glam::Vec3::ZERO } else { spread };
+        let off = line - block
+            + if rider == me {
+                glam::Vec3::ZERO
+            } else {
+                spread
+            };
         let args = vec![
             Value::Object(object(BLOCK)),
             Value::Float(off.x),

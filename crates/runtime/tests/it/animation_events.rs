@@ -276,9 +276,8 @@ fn an_idle_played_on_an_actor_reaches_its_dependents_and_their_parts_are_kept() 
         rt.set_animation_graph(who, graph(&["IdleWaveStart"]));
     }
     let lever = Value::Object(obj(BARE_LEVER, "ObjectReference"));
-    let added = |rt: &mut Runtime, name: &str| {
-        call(rt, obj(BOSS, "Actor"), name, vec![lever.clone()])
-    };
+    let added =
+        |rt: &mut Runtime, name: &str| call(rt, obj(BOSS, "Actor"), name, vec![lever.clone()]);
     let wave = |rt: &mut Runtime| {
         let idle = Value::Object(ObjRef::new(
             form_handle(GlobalFormId::new(1, IDLE & 0xFF_FFFF)),

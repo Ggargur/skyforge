@@ -611,7 +611,12 @@ mod tests {
     /// has no way out of it.
     #[test]
     fn an_actor_s_keyword_picks_an_enter_with_no_exit() {
-        let victim = cond(560, sky_conditions::Param::Form(Some(g(SPECIAL))), 1.0, false);
+        let victim = cond(
+            560,
+            sky_conditions::Param::Form(Some(g(SPECIAL))),
+            1.0,
+            false,
+        );
         let entering = cond(159, sky_conditions::Param::None, 2.0, false);
         let kneel = node(0x400, "Kneel", "IdleKneel", HUMAN, vec![victim, entering]);
         let actions = HashMap::from([("ActionActivate".to_owned(), g(ACTIVATE))]);
