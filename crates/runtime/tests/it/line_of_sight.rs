@@ -117,8 +117,7 @@ fn has_los_waits_for_the_hosts_answer() {
     let Value::Object(viewer) = viewer else {
         unreachable!()
     };
-    rt.vm_mut()
-        .call_method(viewer, "HasLOS", vec![actor(BOSS)]);
+    rt.vm_mut().call_method(viewer, "HasLOS", vec![actor(BOSS)]);
     rt.run_ops(100_000);
     assert_eq!(rt.sight_asks(4), [(rt.player(), gid(BOSS))]);
     // A save ends the wait: a loaded game's script gets false.
@@ -161,7 +160,10 @@ fn a_load_over_a_running_game_ends_the_has_los_wait_with_false() {
     let save = rt.snapshot();
     rt.restore(&save);
     rt.run_ops(100_000);
-    assert!(matches!(rt.vm_mut().take_result(id), Some(Value::Bool(false))));
+    assert!(matches!(
+        rt.vm_mut().take_result(id),
+        Some(Value::Bool(false))
+    ));
     assert!(rt.sight_asks(4).is_empty());
 }
 

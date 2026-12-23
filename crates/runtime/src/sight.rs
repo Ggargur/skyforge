@@ -77,8 +77,8 @@ pub struct SightSnapshot {
 }
 
 impl SightSnapshot {
-    /// Whether a save may hold this: no registration twice, no more than
-    /// [`MAX_SIGHT_REGISTRATIONS`].
+    /// Whether a save may hold this: no registration and no stack twice,
+    /// and no more than [`MAX_SIGHT_REGISTRATIONS`] of either.
     pub fn check(&self) -> Result<(), String> {
         let list = &self.registrations;
         if list.len() > MAX_SIGHT_REGISTRATIONS {
@@ -91,6 +91,11 @@ impl SightSnapshot {
         keys.sort_unstable();
         if keys.windows(2).any(|w| w[0] == w[1]) {
             return Err("a line of sight registration twice".into());
+        }
+        let mut waiting = self.waiting.clone();
+        waiting.sort_unstable();
+        if waiting.len() > MAX_SIGHT_REGISTRATIONS || waiting.windows(2).any(|w| w[0] == w[1]) {
+            return Err("a HasLOS stack twice or too many".into());
         }
         Ok(())
     }
@@ -203,11 +208,9 @@ fn register_loss(st: &mut State, c: &NativeCall<'_>) -> Result<Value, String> {
 fn unregister(st: &mut State, c: &NativeCall<'_>) -> Result<Value, String> {
     let (owner, _) = this_script(c)?;
     let (viewer, target) = (form_arg(c, 0), form_arg(c, 1));
-    st.sight.registrations.retain(|r| {
-        !(r.owner == owner
-            && Some(r.viewer) == viewer
-            && Some(r.target) == target)
-    });
+    st.sight
+        .registrations
+        .retain(|r| !(r.owner == owner && Some(r.viewer) == viewer && Some(r.target) == target));
     Ok(Value::None)
 }
 
@@ -237,9 +240,7 @@ pub(crate) fn register_latent(vm: &mut Vm, shared: &Shared) {
         match pair {
             // Oneself is in one's sight.
             Some((v, t)) if v == t => NativeResult::Return(Value::Bool(true)),
-            Some((v, t))
-                if st.sight.hosted && st.sight.queries.len() < MAX_SIGHT_REGISTRATIONS =>
-            {
+            Some((v, t)) if st.sight.hosted && st.sight.queries.len() < MAX_SIGHT_REGISTRATIONS => {
                 st.sight.queries.push((c.stack, v, t));
                 NativeResult::Suspend
             }

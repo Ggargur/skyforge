@@ -91,8 +91,14 @@ mod tests {
         let mut save = SaveGame::default();
         save.runtime.sight.registrations = vec![one.clone()];
         save.runtime.sight.waiting = vec![3];
-        assert_eq!(back(&save).expect("reads").runtime.sight, save.runtime.sight);
+        assert_eq!(
+            back(&save).expect("reads").runtime.sight,
+            save.runtime.sight
+        );
         save.runtime.sight.registrations.push(one);
+        assert!(back(&save).is_err());
+        save.runtime.sight.registrations.pop();
+        save.runtime.sight.waiting = vec![3, 3];
         assert!(back(&save).is_err());
     }
 }

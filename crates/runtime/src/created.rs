@@ -267,9 +267,9 @@ impl RuntimeSnapshot {
         self.packages.retain(|(a, _)| !out(a));
         self.evaluate.retain(|a| !out(a));
         self.registrations.retain(|(h, _, _)| !handles.contains(h));
-        self.sight.registrations.retain(|r| {
-            !(out(&r.viewer) || out(&r.target) || handles.contains(&r.owner))
-        });
+        self.sight
+            .registrations
+            .retain(|r| !(out(&r.viewer) || out(&r.target) || handles.contains(&r.owner)));
         self.inventory_filters
             .retain(|(h, _, _)| !handles.contains(h));
         self.loaded.retain(|a| !out(a));

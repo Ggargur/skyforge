@@ -548,10 +548,26 @@ pub fn library() -> Vec<Script> {
                 "UnregisterForAnimationEvent",
                 nat("None", &[("r", "ObjectReference"), ("e", "String")]),
             )
-            .func("", "RegisterForLOS", nat("None", &[("v", "Actor"), ("t", "ObjectReference")]))
-            .func("", "RegisterForSingleLOSGain", nat("None", &[("v", "Actor"), ("t", "ObjectReference")]))
-            .func("", "RegisterForSingleLOSLost", nat("None", &[("v", "Actor"), ("t", "ObjectReference")]))
-            .func("", "UnregisterForLOS", nat("None", &[("v", "Actor"), ("t", "ObjectReference")]))
+            .func(
+                "",
+                "RegisterForLOS",
+                nat("None", &[("v", "Actor"), ("t", "ObjectReference")]),
+            )
+            .func(
+                "",
+                "RegisterForSingleLOSGain",
+                nat("None", &[("v", "Actor"), ("t", "ObjectReference")]),
+            )
+            .func(
+                "",
+                "RegisterForSingleLOSLost",
+                nat("None", &[("v", "Actor"), ("t", "ObjectReference")]),
+            )
+            .func(
+                "",
+                "UnregisterForLOS",
+                nat("None", &[("v", "Actor"), ("t", "ObjectReference")]),
+            )
             .func("", "RegisterForTrackedStatsEvent", nat("None", &[])),
         Script::new("Keyword")
             .extends("Form")
@@ -1304,8 +1320,16 @@ pub fn game_scripts() -> Vec<Script> {
             ),
         Script::new("LeverScript")
             .extends("ObjectReference")
-            .func("", "OnGainLOS", event(&trace("gain")).params(&[("v", "Actor"), ("t", "ObjectReference")]))
-            .func("", "OnLostLOS", event(&trace("lost")).params(&[("v", "Actor"), ("t", "ObjectReference")]))
+            .func(
+                "",
+                "OnGainLOS",
+                event(&trace("gain")).params(&[("v", "Actor"), ("t", "ObjectReference")]),
+            )
+            .func(
+                "",
+                "OnLostLOS",
+                event(&trace("lost")).params(&[("v", "Actor"), ("t", "ObjectReference")]),
+            )
             .func("", "OnAnimationEvent", anim_trace("anim"))
             .func(
                 "",

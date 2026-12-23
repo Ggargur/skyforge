@@ -40,11 +40,11 @@ use crate::animation::Animator;
 use crate::combat::RELEASE_EVENT;
 use crate::combat::killmove;
 use crate::combat::{PLAYER_HEIGHT, SIGHT_ASKS};
-use crate::sight::{Eye, Looked};
 use crate::door_use::{DoorUse, InnerDoor};
 use crate::idles::{FurnitureAsk, IdleTree, project_behavior};
 use crate::player_graph::{PlayerAct, PlayerFrame, PlayerGraph};
 use crate::root_motion::Offset;
+use crate::sight::{Eye, Looked};
 use crate::stream::grid_of;
 use crate::travel::SpaceKey;
 
