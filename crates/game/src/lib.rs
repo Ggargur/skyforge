@@ -41,6 +41,7 @@ pub mod loading;
 pub mod local_map;
 pub mod lockpicking;
 pub mod lod;
+mod loose;
 pub mod magic_menu;
 pub mod main_menu;
 pub mod map_markers;

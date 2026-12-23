@@ -333,6 +333,34 @@ impl World<'_> {
         .filter(|m| !m.is_empty())
     }
 
+    /// The sound of putting the item `id` down: its `ZNAM` ("drop sound",
+    /// UESP's record pages for `WEAP`, `ARMO`, `MISC` and `AMMO`); None
+    /// when its record names none.
+    pub fn put_down_sound(&self, id: GlobalFormId) -> Option<GlobalFormId> {
+        self.with_record(id, |info, _| {
+            let items = [
+                *b"ALCH", *b"AMMO", *b"ARMO", *b"BOOK", *b"INGR", *b"KEYM", *b"MISC", *b"SCRL",
+                *b"SLGM", *b"WEAP",
+            ];
+            if !items.contains(&info.signature.0) {
+                return None;
+            }
+            let rec = self.record(id)?.ok()?;
+            let raw = rec
+                .subrecords()
+                .ok()?
+                .filter_map(Result::ok)
+                .find_map(|s| {
+                    let v = s.data.get(..4)?.try_into().ok()?;
+                    (s.signature.0 == *b"ZNAM").then(|| u32::from_le_bytes(v))
+                })?;
+            self.load_order().resolve(info.plugin, raw).ok()
+        })?
+        .ok()
+        .flatten()
+        .filter(|g| *g != GlobalFormId::NULL)
+    }
+
     /// What reading the book `id` does and what it shows; None when it is
     /// no `BOOK`.
     pub fn book_info(&self, id: GlobalFormId) -> Option<BookInfo> {

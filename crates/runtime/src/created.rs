@@ -16,6 +16,7 @@
 use std::collections::HashSet;
 
 use sky_loadorder::GlobalFormId;
+use sky_world::CellSpace;
 
 use crate::conditions::CREATED_PLUGIN;
 use crate::handle::form_handle;
@@ -66,7 +67,62 @@ impl Runtime {
     }
 }
 
+/// An item lying in the world that no cell's records list where it is:
+/// dropped, or made at play ([`Runtime::loose_item`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct LooseItem {
+    pub id: GlobalFormId,
+    pub base: GlobalFormId,
+    /// The cell it lies in: outdoors, the grid cell under its position.
+    pub cell: GlobalFormId,
+}
+
+impl Runtime {
+    /// The item `id` as one lying loose: dropped by someone (a picked-up
+    /// reference put back included) or made at play, and not held again.
+    pub fn loose_item(&self, id: GlobalFormId) -> Option<LooseItem> {
+        lock(&self.shared).loose_item(id)
+    }
+
+    /// Every [`Runtime::loose_item`], in id order. Walks the references
+    /// touched so far: for a cell change or a load, not a frame.
+    pub fn loose_items(&self) -> Vec<LooseItem> {
+        let mut st = lock(&self.shared);
+        let made = st
+            .refs
+            .keys()
+            .filter(|id| id.plugin_index() == CREATED_PLUGIN);
+        let mut ids: Vec<GlobalFormId> =
+            made.chain(st.inventories.stacks.keys()).copied().collect();
+        ids.sort_unstable();
+        ids.dedup();
+        ids.into_iter().filter_map(|id| st.loose_item(id)).collect()
+    }
+}
+
 impl State {
+    fn loose_item(&mut self, id: GlobalFormId) -> Option<LooseItem> {
+        let made = id.plugin_index() == CREATED_PLUGIN;
+        let stacked = self.inventories.stacks.contains_key(&id);
+        // Asked of every reference of a loading cell: the records' own
+        // are not read for it.
+        if !(made || stacked) || self.is_held(id) || self.temporary.contains(&id) {
+            return None;
+        }
+        let r = self.reference(id)?;
+        let at = r.position;
+        let base = r.base.filter(|_| r.signature == *b"REFR")?;
+        if !stacked && self.item_info(base).is_none() {
+            return None;
+        }
+        let mut cell = self.parent_cell(id)?;
+        if let Some(CellSpace::Exterior { world, .. }) = self.world.cell_space(cell) {
+            let (x, y) = sky_world::grid_of(at[0], at[1]);
+            cell = self.world.exterior_id(world, x, y).unwrap_or(cell);
+        }
+        Some(LooseItem { id, base, cell })
+    }
+
     /// Drops everything kept for the reference `id`.
     fn forget_reference(&mut self, id: GlobalFormId) {
         let h = form_handle(id);

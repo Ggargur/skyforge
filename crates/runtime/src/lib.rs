@@ -382,6 +382,7 @@ mod conditions;
 pub mod copies;
 pub mod crafting;
 mod created;
+pub use created::LooseItem;
 pub mod crime;
 pub mod dialogue;
 pub mod enchanting;
