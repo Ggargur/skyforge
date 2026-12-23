@@ -29,18 +29,18 @@ const RIVERWOOD: u32 = 0x162A4;
 const MQ102: GlobalFormId = GlobalFormId(0x4E50D);
 const JARL: u16 = 30;
 
-fn tap(r: &mut Headless, code: KeyCode) {
+pub(crate) fn tap(r: &mut Headless, code: KeyCode) {
     r.step(&Input::press(code));
     r.step(&Input::release(code));
 }
 
-const SIZE: (u32, u32) = (1280, 720);
+pub(crate) const SIZE: (u32, u32) = (1280, 720);
 
-fn data() -> PathBuf {
+pub(crate) fn data() -> PathBuf {
     PathBuf::from(std::env::var("SKYRIM_DATA").expect("SKYRIM_DATA"))
 }
 
-fn config(saves: &Path) -> SessionConfig<FakeAudio> {
+pub(crate) fn config(saves: &Path) -> SessionConfig<FakeAudio> {
     let mut config = SessionConfig::<FakeAudio>::default();
     config.saves.dir = saves.to_path_buf();
     config.saves.autosave = false;
@@ -52,7 +52,7 @@ fn config(saves: &Path) -> SessionConfig<FakeAudio> {
 }
 
 /// The game's menus on `r`, once its scripts are up.
-fn give_menus(r: &mut Headless) {
+pub(crate) fn give_menus(r: &mut Headless) {
     r.until("the start", 120, |s, _| s.runtime().is_some());
     let vfs = Vfs::builder()
         .archive(data().join("Skyrim - Interface.bsa"))
@@ -64,7 +64,7 @@ fn give_menus(r: &mut Headless) {
 }
 
 /// A session standing in Whiterun.
-fn whiterun() -> Headless {
+pub(crate) fn whiterun() -> Headless {
     let setup =
         open_worldspace(&data(), None, None, "WhiterunWorld", (4, -2)).expect("WhiterunWorld");
     let saves = tempfile::tempdir().expect("temp dir");
@@ -134,7 +134,7 @@ fn asked(r: &mut Headless) -> Option<String> {
     open.then_some(text)
 }
 
-fn wait(r: &mut Headless, frames: u32) {
+pub(crate) fn wait(r: &mut Headless, frames: u32) {
     for _ in 0..frames {
         r.step(&Input::default());
     }
@@ -454,6 +454,9 @@ fn indoors_the_map_opens_and_refuses_the_trip() {
     let riverwood = GlobalFormId::new(0, RIVERWOOD);
     discover(&mut r, riverwood);
     tap(&mut r, KeyCode::KeyM);
+    // Indoors the local map is first.
+    wait(&mut r, 5);
+    tap(&mut r, KeyCode::KeyL);
     click(&mut r, riverwood);
     let said = asked(&mut r).expect("told");
     assert!(said.contains("from this location"), "{said}");
@@ -464,7 +467,7 @@ fn indoors_the_map_opens_and_refuses_the_trip() {
 }
 
 /// Starts "Before the Storm" at its Jarl objective, tracked or not.
-fn seek_the_jarl(r: &mut Headless, tracked: bool) {
+pub(crate) fn seek_the_jarl(r: &mut Headless, tracked: bool) {
     let rt = r.session.runtime_mut().expect("runtime");
     rt.start_quest(MQ102);
     let quest = ObjRef::new(form_handle(MQ102), "Quest");
@@ -643,7 +646,15 @@ fn a_refused_show_on_map_is_not_kept_for_the_next_map() {
     tap(&mut r, KeyCode::KeyM);
     r.until("the journal to close", 30, |s, _| !s.journal_open());
     wait(&mut r, 5);
-    assert!(!r.session.world_paused(), "no map from here");
+    // No world map from here: the local one opens, and L stays on it.
+    r.until("the map", 30, |s, _| s.world_paused());
+    assert!(r.step(&Input::default()).local_map.is_some());
+    tap(&mut r, KeyCode::KeyL);
+    wait(&mut r, 3);
+    assert!(r.step(&Input::default()).local_map.is_some());
+    tap(&mut r, KeyCode::KeyM);
+    wait(&mut r, 5);
+    assert!(!r.session.world_paused(), "closed");
 
     let riverwood = GlobalFormId::new(0, RIVERWOOD);
     let to = ObjRef::new(form_handle(riverwood), "ObjectReference");

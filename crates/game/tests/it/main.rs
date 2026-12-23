@@ -50,6 +50,7 @@ mod live;
 mod live_real;
 mod loading_screen;
 mod loads;
+mod local_map;
 mod locomotion_real;
 mod lod_real;
 mod magic;

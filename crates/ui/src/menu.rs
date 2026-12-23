@@ -755,6 +755,12 @@ impl Menu {
         self.set("Stage.safeRect", rect(SAFE_INSET.0, SAFE_INSET.1, 0.0, 0.0));
     }
 
+    /// Where the stage point is, in shares of the window from the top left.
+    pub fn stage_share(&self, x: f64, y: f64) -> [f32; 2] {
+        let (vx, vy, vw, vh) = self.visible;
+        [((x - vx) / vw) as f32, ((y - vy) / vh) as f32]
+    }
+
     /// Window position of the centre of the clip at `path` (its bounds
     /// in `_root` space, mapped through the visible rectangle).
     pub fn clip_center(&mut self, path: &str) -> Option<(f64, f64)> {

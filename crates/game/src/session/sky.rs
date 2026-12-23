@@ -311,8 +311,10 @@ impl<A: AudioOut> Session<A> {
             Some(_) => sky_render::Lighting::default(),
             None => lighting,
         };
+        let local_map = self.map_shot();
         FrameView {
             dt,
+            local_map,
             fade,
             map_view: map.is_some(),
             camera: map.unwrap_or_else(|| self.view_camera()),
