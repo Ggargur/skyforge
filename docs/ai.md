@@ -412,6 +412,27 @@ after 60 s it walks out of view first, then goes.
 An actor away from its own cell is hidden there and shows in the cell it is
 in when that cell is shown.
 
+### People of places not visited
+
+A persistent reference stays in memory when its cell is not loaded (CK wiki,
+"Persistence", excerpt only); TODO(unverified): that the original runs the
+packages of those whose cell was never loaded, and of no others. A census
+reads the load order's persistent actors once, on a thread of its own, and
+lists for each cell those a package sends there from another one. A shown
+cell's list is read on the AI's worker, and each actor stands where its
+package of now has it.
+
+| Case | What happens |
+|---|---|
+| Its package is in a shown cell | It is there, a visitor like any other |
+| Its package is elsewhere | Known to the AI only: the runtime and a save are not told |
+| Its hour comes while the player stays | It travels as any offstage actor, in through a door near the player |
+| Waiting, sleeping, fast travel | Placed with the others |
+| The last cell listing one it never told of goes | It is forgotten |
+
+Not covered: an actor only a quest alias's package or a script sends there,
+and actors placed as corpses.
+
 ### Actors scripts bring in
 
 | Case | How the AI learns of it |

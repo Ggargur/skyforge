@@ -23,7 +23,7 @@ const FLAG_INITIALLY_DISABLED: u32 = 0x0000_0800;
 const FLAG_PERSISTENT: u32 = 0x0000_0400;
 /// Record header flag of an `ACHR`: the actor starts dead (UESP "Record
 /// flags", xEdit "Starts Dead").
-const FLAG_STARTS_DEAD: u32 = 0x0000_0200;
+pub(crate) const FLAG_STARTS_DEAD: u32 = 0x0000_0200;
 /// `XESP` flag: set enable state to the opposite of the parent's.
 const XESP_OPPOSITE: u8 = 0x01;
 

@@ -2699,3 +2699,88 @@ fn time_passing_at_once_moves_the_horse_with_its_rider() {
     assert!(rider.distance(BED) > 1000.0, "{rider}");
     assert_eq!(g.at(HORSE), Some(rider));
 }
+
+/// The innkeeper as one of a place never visited: sent into the town's
+/// cell by her sleep package, her own cell (the inn) not yet read.
+fn never_visited(hour: f64) -> Game {
+    let mut g = Game::new(hour);
+    let people: CellReader = Arc::new(|cell: GlobalFormId| {
+        (cell == gid(fx::TOWN_CELL)).then(|| CellAi {
+            cell,
+            navmeshes: Vec::new(),
+            actors: vec![innkeeper()],
+            disabled: Vec::new(),
+            doors: Vec::new(),
+            furniture: Vec::new(),
+            inner_doors: Vec::new(),
+        })
+    });
+    let cfg = LiveConfig::default();
+    g.ai = LiveAi::with_readers(cfg, records(), Arc::new(|_, _| None), people).expect("worker");
+    g.ai.attach(&mut g.host);
+    g.go_to_town();
+    g
+}
+
+#[test]
+fn a_first_visit_finds_who_a_package_sends_there() {
+    let mut g = never_visited(23.0);
+    g.until(|g| g.running() && g.shown());
+    assert_eq!(g.drawn(), Some(BED));
+    assert_eq!(g.ai.unseen(), 0, "seen now: the runtime has her");
+    assert_eq!(g.position(), Some(BED));
+}
+
+#[test]
+fn one_who_is_elsewhere_stays_out_of_the_runtime_until_her_hour() {
+    let mut g = never_visited(10.0);
+    let record = g.position();
+    g.until(|g| g.ai.pending() == 0);
+    for _ in 0..5 {
+        g.frame();
+    }
+    let rt = g.host.runtime().expect("runtime");
+    assert_eq!(rt.moved_actor(gid(ACTOR)), None, "nothing a save holds");
+    assert_eq!(g.position(), record);
+    assert!(g.ai.is_unseen(gid(ACTOR)) && !g.running());
+    // A script that changes her without moving her leaves her where her
+    // package has her.
+    g.script("Disable", vec![Value::Bool(false)]);
+    g.script("Enable", vec![Value::Bool(false)]);
+    assert!(g.ai.is_unseen(gid(ACTOR)));
+    assert_eq!(g.ai.offstage(gid(ACTOR)).map(|w| w.at), Some(BAR));
+    // Time passing within the day writes nothing either.
+    let time = GameTime::from_days_since_start(12.0 / 24.0);
+    g.ai.skip_time(&g.world, Some(&mut g.host), &time);
+    assert!(g.ai.is_unseen(gid(ACTOR)));
+    assert_eq!(g.position(), record);
+    // Her hour comes while the player is there: she comes.
+    g.hour = 22.0;
+    g.until(|g| g.running() && g.shown());
+    assert_eq!(g.ai.unseen(), 0);
+}
+
+#[test]
+fn waiting_brings_her_to_the_shown_cell() {
+    let mut g = never_visited(10.0);
+    g.until(|g| g.ai.is_unseen(gid(ACTOR)));
+    g.hour = 22.5;
+    let time = GameTime::from_days_since_start(g.hour / 24.0);
+    assert_eq!(g.ai.skip_time(&g.world, Some(&mut g.host), &time), 1);
+    g.until(|g| g.running() && g.shown());
+    assert!(g.drawn().is_some_and(|at| at.distance(BED) < 1.0));
+}
+
+#[test]
+fn one_never_seen_goes_with_the_cell_that_listed_her_and_with_a_load() {
+    let mut g = never_visited(10.0);
+    g.until(|g| g.ai.is_unseen(gid(ACTOR)));
+    g.ai.loaded(Vec::new());
+    assert_eq!((g.ai.unseen(), g.ai.known()), (0, 0));
+    g.until(|g| g.ai.is_unseen(gid(ACTOR)));
+    // Her own cell is shown: it is read as ever.
+    g.go_to_inn();
+    g.until(|g| g.running());
+    assert_eq!((g.ai.unseen(), g.ai.known()), (0, 1));
+    assert!(g.ai.away(gid(ACTOR)).is_none());
+}
