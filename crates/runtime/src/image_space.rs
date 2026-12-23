@@ -137,7 +137,7 @@ fn warn_not_drawn(i: &Imad<'_>) {
     if not_drawn {
         SAID.call_once(|| {
             eprintln!(
-                "image space modifier {}: blur, double vision, depth of field and HDR are not drawn",
+                "image space modifier {}: blur, double vision and depth of field are not drawn",
                 i.edid
             );
         });

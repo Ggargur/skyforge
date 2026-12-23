@@ -695,3 +695,20 @@ fn the_bannered_mare_is_lit_by_its_lighting_template() {
     );
     assert_eq!((l.fog_near, l.fog_far), (128.0, 2000.0));
 }
+
+/// The interiors' `XCIM` and the weathers' `IMSP` reach the scene and the
+/// weather.
+#[test]
+#[ignore = "needs the game data (SKYRIM_DATA)"]
+fn cells_and_weathers_carry_their_image_spaces() {
+    let w = World::open(data_dir(), &MASTERS).expect("world");
+    // `WhiteRunIntIS`.
+    let inn = w.interior("WhiterunBanneredMare").expect("cell");
+    let g = inn.image_space.expect("an image space");
+    assert_eq!((g.saturation, g.brightness, g.contrast), (0.95, 0.95, 1.22));
+    // `ISSkyrimClear*`.
+    let id = w.weather_id("SkyrimClear").expect("weather");
+    let got = w.weather(id).expect("decodes").image_spaces;
+    assert_eq!(got.map(|g| g.tint_amount), [0.42, 0.42, 0.45, 0.8]);
+    assert_eq!(got[1].brightness, 1.135);
+}

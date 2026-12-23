@@ -150,6 +150,8 @@ pub struct Lighting {
     /// the colours by the squared normal instead of using the flat `ambient`.
     pub ambient_cube: Option<[Vec3; 6]>,
     pub points: Vec<PointLight>,
+    /// The place's image space, grading the finished frame (none: as is).
+    pub image_space: Option<crate::grade::ColorGrade>,
 }
 
 impl Default for Lighting {
@@ -162,6 +164,7 @@ impl Default for Lighting {
             ambient_cube: None,
             points: Vec::new(),
             fog: None,
+            image_space: None,
         }
     }
 }
