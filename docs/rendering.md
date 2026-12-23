@@ -443,9 +443,9 @@ surface; with several, the lowest one over the eye):
   grade pass, above the water and under it, over the world only: not the
   world map nor a menu's own scene, and under the menus and the scripts'
   fade. Their blur, radial blur, double vision, depth of field, motion blur
-  and HDR values are not drawn. The image space of a cell or weather is not
-  drawn either, so a modifier works on the plain frame. With none running
-  there is no extra pass.
+  and HDR values are not drawn. They work on top of the grade of the place
+  (below). With no modifier and an image space that changes nothing there is
+  no extra pass.
 - **Image space.** The water's `INAM` (Update.esm's
   `UnderwaterImageSpace` on the vanilla waters: saturation 0.8, a 10% teal
   tint) grades the finished frame through a copy pass
@@ -478,6 +478,31 @@ The original renders its reflections from a mirrored camera into a
 texture (the `bReflect*` ini settings pick what it holds); screen-space
 reflections cannot show what is off screen or hidden, so banks close to
 the camera reflect the sky instead.
+
+**Image spaces of places**
+
+The grade pass also draws the image space of the place the eye is in; under
+water the water's own goes first.
+
+- **Which.** Interiors: the cell's `XCIM` (the CK wiki's "ImageSpace" page,
+  a search excerpt: set per cell); 33 of the 759 vanilla interior cells have
+  none and are drawn plain (TODO(unverified): what the original shows
+  there). Outdoors: the weather's `IMSP` for sunrise, day, sunset and night
+  (UESP `WTHR`; all 108 vanilla weathers have it), blended with the weights
+  and the weather transition of its colours. The `XCIM` of exterior cells
+  (cave worldspaces mostly) is not read (TODO(unverified): which of the two
+  holds there).
+- **How.** Saturation; then the tint, mixed in as the pixel's luminance in
+  the tint's colour (the same wiki excerpt: at full amount the picture is
+  shades of the colour); then contrast around the frame's mean luminance
+  (xEdit's Fallout: New Vegas `IMGS` has an "Avg Lum Value" beside the
+  contrast; Skyrim's has none, so TODO(unverified) that it is the frame's
+  mean); then brightness. The mean comes from 32 by 18 texels, read in the
+  vertex stage.
+- **Not drawn.** The `HNAM` HDR values (eye adaptation, bloom, white,
+  sunlight and sky scale) and depth of field. The world map and a menu's own
+  scene are drawn without any of it. `--no-image-space` leaves the places'
+  out, to compare.
 
 Screenshots before and after (`--test it renders_water_and_terrain_views`,
 `WEATHERS=SkyrimClear,SkyrimOvercastRain,SkyrimFog`, `HOUR=21` for night),

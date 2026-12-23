@@ -836,6 +836,35 @@ fn every_section_survives_truncation_and_mutation() {
     }
 }
 
+/// A tail of modifiers no game holds is refused.
+#[test]
+fn a_hostile_tail_of_modifiers_is_refused() {
+    use sky_runtime::image_space::{MAX_MODIFIERS, Modifier};
+    let refused = |spoil: &dyn Fn(&mut Vec<Modifier>)| {
+        let mut save = full_save();
+        spoil(&mut save.runtime.controls.modifiers);
+        let only = all_but(*b"CTRL");
+        read(&sky_save::write_without(&save, &PLUGINS, &only)).is_err()
+    };
+    assert!(!refused(&|_| {}));
+    let other = |m: &Modifier, n| Modifier { form: f(n), ..*m };
+    assert!(refused(&|m| m.push(m[0])), "one record twice");
+    assert!(refused(&|m| m.push(other(&m[0], 49))), "two on the chain");
+    assert!(
+        refused(&|m| {
+            for n in 0..MAX_MODIFIERS as u32 {
+                let new = other(&m[0], 100 + n);
+                m.push(Modifier { chain: false, ..new });
+            }
+        }),
+        "too many"
+    );
+    assert!(refused(&|m| m[0].strength = f32::NAN), "strength");
+    assert!(refused(&|m| m[0].time = -1.0), "time");
+    assert!(refused(&|m| m[0].weight = 2.0), "weight");
+    assert!(refused(&|m| m[0].rate = f32::INFINITY), "rate");
+}
+
 /// A section written by a build that is ahead of this one is refused.
 #[test]
 fn every_section_of_a_newer_version_is_refused() {

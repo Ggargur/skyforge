@@ -53,8 +53,8 @@ dropped and reported.
 - misc stats, the kill counters among them (section `STAT`);
 - what scripts took from the player: the controls, character generation's
   locks, restraint, the first person arms, the cart HUD, the screen fade and
-  the heading of the seat (section `CTRL`; a save without it has every
-  control);
+  the heading of the seat, and the image space modifiers running (section
+  `CTRL`; a save without it has every control);
 - the carts scripts tied to horses, with the path each has followed (section
   `CART`; a save without it has none);
 - the actors tied to vehicles (section `RIDE`; a save without it has none).
