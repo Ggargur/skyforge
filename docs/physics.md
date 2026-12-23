@@ -81,7 +81,7 @@ A `bhkRigidBody` with dynamic motion becomes a simulated body.
 **Sleeping.** Bodies farther than 2048 units are created asleep. A body
 settles after 4 s near where it was, after 10 s of slow movement, or (not
 jointed) after 10 s within 0.3 m of one place, however much it turns or
-shakes. Rapier sleeps touching bodies only together, so without that last rule
+shakes, as long as it is slower than 1 m/s. Rapier sleeps touching bodies only together, so without that last rule
 one dagger rocking in a dropped heap kept the whole heap awake and creeping.
 With more than 128 awake, the slow ones farthest from the player are put to
 sleep, but a moving body is never frozen. The settling rules look at 1024
