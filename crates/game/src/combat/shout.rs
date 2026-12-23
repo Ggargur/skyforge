@@ -165,6 +165,9 @@ impl Combat {
         }
         let shout = rt.equipped_shout(player).ok_or(NoShout::NoShout)?;
         if rt.voice_power(player) == Some(shout) {
+            if !rt.power_ready(shout) {
+                return Err(NoShout::PowerUsed);
+            }
             // It goes at the next tick ([`Combat::player_shout_tick`]).
             self.spells.player_shout = Some(PlayerShout {
                 shout,
@@ -212,6 +215,7 @@ impl Combat {
                 spell: s.shout,
                 recovery: 0.0,
             };
+            rt.use_power(s.shout);
             if let Some(item) = rt.magic_item(s.shout) {
                 magic::spell_sound(rt, &item, sky_records::magic::sound_type::RELEASE, player);
                 self.deliver(

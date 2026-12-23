@@ -181,6 +181,14 @@ impl<A: AudioOut> Session<A> {
                 None => eprintln!("message box: {text}"),
             }
         }
+        for name in m.settings {
+            let text = self
+                .names
+                .as_ref()
+                .and_then(|n| n.setting_texts(&self.world, &[name]).pop().flatten());
+            // Without string tables, the setting's name.
+            self.notify(text.as_deref().unwrap_or(name));
+        }
         for request in m.help {
             self.help_request(request);
         }

@@ -46,6 +46,8 @@ pub enum Message {
     Notification(String),
     /// `Debug.MessageBox`.
     MessageBox(String),
+    /// A line of the game's own: the text of the game setting.
+    Setting(&'static str),
     /// `Message.Show` of a message that is not a box.
     Shown {
         message: GlobalFormId,

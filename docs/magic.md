@@ -20,7 +20,7 @@ give the shout key's timing, what a ward absorbs and how summons behave.
 | F4 | Put the next spell known in the right hand (the weapon goes away) |
 | R | Cast the right hand's spell, or the staff: hold to charge, let go to cast. A concentration spell goes on while held |
 | Q | The same for the left hand's spell, when there is one (otherwise the block). Both hands holding one spell, with the school's Dual Casting perk, cast it once as a dual cast (see [Dual casting](#dual-casting)) |
-| Z | Shout the shout in the voice slot: tap for one word, hold for more. A power there is used once per press |
+| Z | Shout the shout in the voice slot: tap for one word, hold for more. A power there goes once per press, a greater one once a day |
 
 `--spell EDID` and `--spell-left EDID` put a spell in a hand at the start; the
 player learns it if it has to. A scroll given with `--give` goes in the hand
@@ -312,8 +312,15 @@ last word. After it the voice needs the last word's recovery time ×
 `ShoutRecoveryMult` and shouts nothing before.
 
 The voice slot holds a shout or a power. A power is cast on the key without
-words or recovery (TODO: a greater power's once a day). A dragon soul unlocks
-a learned word from the magic menu.
+words or recovery. A lesser power (`SPIT` type 3, such as Night Eye) is not
+limited. A greater one (type 2, such as Battle Cry) is used once in 24 game
+hours from the moment it goes, and pressed again before that says
+`sMagicCastPowerUsed`; the uses are saved (`PWRS`; a save without it has
+every power ready). The clock the hours count on only goes forward, and a
+use later than it does not count. Sources: excerpts from a web search of UESP
+"Skyrim:Powers" (once per game day) and the Fextralife wiki (24 in-game
+hours). TODO(unverified): that the day counts from the use and not from
+midnight. A dragon soul unlocks a learned word from the magic menu.
 
 The spell goes from the shouter's mouth along its aim like any other and costs
 nothing. A cone `PROJ` (Unrelenting Force) reaches everyone within its range

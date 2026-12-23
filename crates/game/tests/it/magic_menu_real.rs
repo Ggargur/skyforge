@@ -201,3 +201,34 @@ fn a_new_characters_magic_is_listed_and_equipped_from_the_games_records() {
     view.hotkey(&mut cx, None, 1);
     assert_eq!(cx.rt.equipped_shout(me), Some(force));
 }
+
+/// The Nord's Battle Cry is a greater power and Night Eye a lesser one by
+/// their records, and the refusal has its text.
+#[test]
+#[ignore = "needs SKYRIM_DATA"]
+fn the_games_greater_powers_are_once_a_day_and_its_lesser_ones_are_not() {
+    let dir = std::env::var("SKYRIM_DATA").expect("SKYRIM_DATA");
+    let world = Arc::new(World::open(&dir, &["Skyrim.esm"]).expect("world"));
+    let vfs = Vfs::builder()
+        .archive(format!("{dir}/Skyrim - Interface.bsa"))
+        .loose_dir(&dir)
+        .build()
+        .expect("vfs");
+    let (names, _) = Names::load(&world, &vfs, "english");
+    let log = GameLog::new(None).expect("log");
+    let mut rt = Runtime::new(Arc::clone(&world), MemorySource::default(), log);
+    let power = |edid: &str| {
+        world
+            .ids_with_signature(*b"SPEL")
+            .into_iter()
+            .find(|&id| world.edid_of(id).is_some_and(|e| e == edid))
+            .unwrap_or_else(|| panic!("no {edid}"))
+    };
+    for (edid, ready) in [("PowerNordBattleCry", false), ("PowerKhajiitNightEye", true)] {
+        let id = power(edid);
+        rt.use_power(id);
+        assert_eq!(rt.power_ready(id), ready, "{edid}");
+    }
+    let said = names.setting_texts(&world, &["sMagicCastPowerUsed"]).pop();
+    assert!(said.flatten().is_some_and(|t| !t.is_empty()));
+}
