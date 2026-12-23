@@ -232,9 +232,15 @@ impl MessageBox {
     /// focused button), Escape (the last button) and Tab/Left/Right (focus)
     /// are then done on the movie's buttons the way the mouse would,
     /// since its keyboard path relies on the game's own input routing.
+    ///
+    /// Escape leaves a script's question of several buttons up: its last
+    /// button is often no way out ("No", "Yes" of `Dragonborn.esm`'s
+    /// `DLC2AltarSkillName*MSG`, which costs perks and a dragon soul).
+    /// TODO(unverified): what Escape does there in the original.
     pub fn key(&mut self, key: UiKey, down: bool) {
         let Some(open) = &self.open else { return };
         let count = open.buttons.len();
+        let must_choose = open.ticket.is_some() && count > 1;
         self.menu.key(key, down);
         // A movie whose own keyboard handling works answered already.
         if self.handle_calls() || !down {
@@ -246,6 +252,7 @@ impl MessageBox {
                 self.menu.click(&button(focused));
                 self.handle_calls();
             }
+            UiKey::Escape if must_choose => {}
             UiKey::Escape => {
                 self.menu.click(&button(count.saturating_sub(1)));
                 self.handle_calls();

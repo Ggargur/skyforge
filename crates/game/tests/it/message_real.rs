@@ -20,6 +20,8 @@ use crate::common;
 const NAMES_MENU: u32 = 0x075AD4;
 /// `doomLordMSG`: "Accept Sign" and "Cancel".
 const DOOM_LORD: u32 = 0x016838;
+/// "Leave." and "Eat.".
+const VERULUS: &str = "DA11CorpseofVerulusMessage";
 
 /// The Bannered Mare with its scripts running, with the menus or none.
 fn boot(menus: bool) -> Option<(common::Headless, Arc<sky_world::World<'static>>)> {
@@ -146,4 +148,43 @@ fn without_menus_a_box_is_declined_at_once() {
     // "Cancel", the second of two.
     let result = rt.vm_mut().take_result(stack);
     assert!(matches!(result, Some(Value::Int(1))), "{result:?}");
+}
+
+/// The last button is not always the one that declines: Escape must not
+/// choose it for the player.
+#[test]
+#[ignore = "needs a GPU and SKYRIM_DATA"]
+fn escape_does_not_take_the_last_button_of_a_scripts_box() {
+    let Some((mut r, world)) = boot(true) else {
+        return;
+    };
+    let edid = format!("{VERULUS}\0");
+    let named = |id: &GlobalFormId| {
+        let found = world.with_record(*id, |_, body| {
+            let edid_at = body.data().get(6..);
+            edid_at.is_some_and(|d| d.starts_with(edid.as_bytes()))
+        });
+        found.is_some_and(|f| f.is_ok_and(|b| b))
+    };
+    let messages = world.ids_with_signature(*b"MESG");
+    let message = *messages.iter().find(|id| named(id)).expect("the message");
+    let rt = r.session.runtime_mut().expect("runtime");
+    let form = ObjRef::new(form_handle(message), "Message");
+    let stack = rt.vm_mut().call_method(form, "Show", Vec::new());
+    r.until("the box", 60, |s, _| {
+        s.ui_mut().is_some_and(|u| u.message_open())
+    });
+    let mut tap = |code| {
+        for input in [Input::press(code), Input::release(code)] {
+            r.step(&input);
+        }
+        for _ in 0..30 {
+            r.step(&Input::default());
+        }
+        let rt = r.session.runtime_mut().expect("runtime");
+        rt.vm_mut().take_result(stack)
+    };
+    assert!(tap(KeyCode::Escape).is_none(), "the box stays");
+    let result = tap(KeyCode::Enter);
+    assert!(matches!(result, Some(Value::Int(0))), "{result:?}");
 }

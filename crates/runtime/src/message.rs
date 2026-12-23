@@ -241,7 +241,8 @@ impl Runtime {
     }
 
     /// The player chose the button at `position` among those shown (None,
-    /// or past the end: the last one, the box's way out). The script's
+    /// or past the end: the last one, though some records have their
+    /// refusal first). The script's
     /// `Show` returns. False when nothing waits on `ticket`.
     pub fn answer_message(&mut self, ticket: u64, position: Option<usize>) -> bool {
         let (stack, value) = {
