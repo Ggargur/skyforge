@@ -15,6 +15,7 @@ use sky_game::session::{Input, Session, SessionConfig};
 use sky_game::sink::RecordingScene;
 use sky_game::travel::SpaceKey;
 use sky_papyrus::{ObjRef, Value};
+use sky_records::world::MAP_MARKER_CAN_TRAVEL;
 use sky_runtime::form_handle;
 use sky_vfs::Vfs;
 use sky_world::marker_fixture::*;
@@ -93,7 +94,14 @@ fn a_trip_takes_the_way_s_hours_and_ends_at_the_marker_s_heading() {
 #[test]
 fn a_marker_that_is_no_way_to_go_is_refused() {
     let mut r = boot(SKYRIM, false);
-    refused(&mut r, TOWN, "discovered");
+    // The town, where the player stands, is discovered as soon as the
+    // markers are read, on a thread; the cave is far away.
+    r.until("the town's discovery", 30, |s, _| {
+        s.runtime()
+            .and_then(|rt| rt.map_marker(gid(TOWN)))
+            .is_some_and(|flags| flags & MAP_MARKER_CAN_TRAVEL != 0)
+    });
+    refused(&mut r, CAVE, "discovered");
     refused(&mut r, RUIN, "at this time");
     refused(&mut r, ROCK, "at this time");
 }
