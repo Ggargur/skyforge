@@ -21,11 +21,13 @@ use std::time::{Duration, UNIX_EPOCH};
 
 use sky_loadorder::GlobalFormId;
 use sky_records::quest::Qust;
-use sky_records::{LString, RecordView};
+use sky_records::{FormRef, Flst, LString, RecordView};
 use sky_runtime::{ObjectNames, QuestStatus, Runtime};
-use sky_ui::{JournalObjective, JournalQuest, JournalStat, SaveRow};
+use sky_ui::{JournalHelp, JournalObjective, JournalQuest, JournalStat, SaveRow};
 use sky_world::World;
 
+use crate::controls::ControlMap;
+use crate::help::with_key_names;
 use crate::names::Names;
 
 /// The `QUST` type of miscellaneous quests.
@@ -38,6 +40,45 @@ const MAX_SAVE_BYTES: u64 = 64 << 20;
 /// The stats page's lines ([`sky_runtime::stats::PAGE`]), counted by
 /// `rt`. TODO(unverified): the favourite weapon, spell, school and shout
 /// are not kept, and show blank.
+/// `HelpManualPC`, the form list of the help topics with a keyboard
+/// (`HelpManualXBox` is the gamepad's).
+const HELP_LIST: GlobalFormId = GlobalFormId(0x163);
+/// Topics listed, and the length of one's text, at most (mods add to the
+/// list): vanilla has 43 of under 2 KiB.
+const MAX_TOPICS: usize = 256;
+const MAX_TOPIC: usize = 8 * 1024;
+
+/// The help topics: the messages of [`HELP_LIST`], their title and text,
+/// the input tags as the keys bound, sorted by title as the movie sorts.
+pub fn help(world: &World<'_>, names: &Names, keys: &ControlMap) -> Vec<JournalHelp> {
+    let order = world.load_order();
+    let forms = world.with_record(HELP_LIST, |info, body| {
+        let list = Flst::decode(body, info.localized).ok()?;
+        let resolve = |f: &FormRef| f.resolve(order, info.plugin).ok();
+        Some(list.forms.iter().filter_map(resolve).collect::<Vec<_>>())
+    });
+    let Some(Ok(Some(forms))) = forms else {
+        return Vec::new();
+    };
+    let mut out: Vec<JournalHelp> = forms
+        .into_iter()
+        .take(MAX_TOPICS)
+        .filter_map(|id| {
+            let title = names.full(world, id)?;
+            let mut text = names.description(world, id)?.replace("\r\n", "\n");
+            let mut end = text.len().min(MAX_TOPIC);
+            while !text.is_char_boundary(end) {
+                end -= 1;
+            }
+            text.truncate(end);
+            let text = with_key_names(&text, keys);
+            Some(JournalHelp { title, text })
+        })
+        .collect();
+    out.sort_by(|a, b| a.title.cmp(&b.title));
+    out
+}
+
 pub fn stats(rt: &Runtime) -> Vec<JournalStat> {
     sky_runtime::stats::PAGE
         .iter()

@@ -108,7 +108,7 @@ impl HelpMessages {
     }
 }
 
-/// `text` with each `[Event]` tag of a gameplay event replaced by the name
+/// `text` with each `[Event]` tag of a bound event replaced by the name
 /// of what is bound to it. No brackets are left around the name: the movie
 /// would read them as a tag of its own.
 pub fn with_key_names(text: &str, map: &ControlMap) -> String {
@@ -126,11 +126,12 @@ pub fn with_key_names(text: &str, map: &ControlMap) -> String {
     out
 }
 
+/// The gameplay event's key, else that of the first context that has the
+/// event bound (the menus' own, as the help topics name them).
 fn bound_name(map: &ControlMap, event: &str) -> Option<String> {
-    let binding = map
-        .context(0)
-        .iter()
-        .find(|b| b.event.eq_ignore_ascii_case(event))?;
+    let binding = map.contexts.iter().flatten().find(|b| {
+        b.event.eq_ignore_ascii_case(event) && !(b.keyboard.is_empty() && b.mouse.is_empty())
+    })?;
     let first = |d| binding.chords(d).iter().find_map(|c| c.first().copied());
     if let Some(code) = first(Device::Keyboard) {
         return key_name(code);

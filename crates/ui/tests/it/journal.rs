@@ -8,7 +8,7 @@ use ruffle_render::backend::ViewportDimensions;
 use ruffle_render::backend::null::NullRenderer;
 use sky_ui::journal_menu::{MAX_QUESTS, MAX_SAVE_ROWS};
 use sky_ui::{
-    JournalData, JournalEvent, JournalMenu, JournalObjective, JournalOption, JournalPage,
+    JournalData, JournalEvent, JournalHelp, JournalMenu, JournalObjective, JournalOption, JournalPage,
     JournalQuest, JournalStat, JournalWidget, Menu, SaveRow, ScriptBudget, UiAssets, UiKey,
     UiMouse, Value,
 };
@@ -184,7 +184,7 @@ fn the_system_page_lists_200_saves_and_backs_out_of_a_load() {
             off.push(text(&mut m, &category(i, "text")));
         }
     }
-    assert_eq!(off, ["$INSTALLED CONTENT", "$CONTROLS", "$HELP"]);
+    assert_eq!(off, ["$INSTALLED CONTENT", "$CONTROLS"]);
     // LOAD.
     tap(&mut m, UiKey::Down);
     tap(&mut m, UiKey::Down);
@@ -537,6 +537,59 @@ fn a_held_arrow_stops_at_the_end_of_a_slider() {
             .all(|e| matches!(e, JournalEvent::Option(3, v) if (0.0..=1.0).contains(v))),
         "{events:?}"
     );
+}
+
+/// Presses the system page's entry `text`.
+fn press_entry(m: &mut JournalMenu, entry: &str) {
+    for _ in 0..16 {
+        let at = format!("{SYSTEM}.CategoryList.selectedEntry.text");
+        if text(m, &at) == entry {
+            tap(m, UiKey::Enter);
+            return;
+        }
+        tap(m, UiKey::Down);
+    }
+    panic!("no entry {entry}");
+}
+
+#[test]
+#[ignore = "needs SKYRIM_DATA"]
+fn the_help_page_lists_the_topics_and_shows_a_topics_text() {
+    let topic = |title: &str, text: &str| JournalHelp {
+        title: title.into(),
+        text: text.into(),
+    };
+    let help = vec![
+        topic("Alchemy", "Mix things."),
+        topic("Barter", "Press E to buy.\nAnd E to sell."),
+    ];
+    let mut m = open(JournalPage::System, JournalData { help, ..data() });
+    let list = format!("{SYSTEM}.HelpList");
+    let page = format!("{SYSTEM}.HelpTextPanel.HelpTextHolder");
+    let shown = |m: &mut JournalMenu, f: &str| text(m, &format!("{page}.{f}.text"));
+    for (down, title, body) in [
+        (0, "Alchemy", "Mix things."),
+        (1, "Barter", "Press E to buy.\nAnd E to sell."),
+    ] {
+        press_entry(&mut m, "$HELP");
+        assert_eq!(get(&mut m, &format!("{list}.EntriesA.length")), Value::Number(2.0));
+        assert_eq!(text(&mut m, &format!("{list}.Entry0.textField.text")), "Alchemy");
+        // The list opens where it was left.
+        if down > 0 {
+            tap(&mut m, UiKey::Down);
+        }
+        tap(&mut m, UiKey::Enter);
+        assert_eq!(shown(&mut m, "TitleText"), title);
+        assert_eq!(shown(&mut m, "HelpText").trim_end(), body);
+        // Back to the list, then to the entries.
+        tap(&mut m, UiKey::Tab);
+        assert!(m.is_open());
+        tap(&mut m, UiKey::Escape);
+        assert!(m.is_open());
+        assert_eq!(m.take_events(), []);
+    }
+    tap(&mut m, UiKey::Tab);
+    assert!(!m.is_open());
 }
 
 /// A click let go at once: the arrows repeat while the button is held.

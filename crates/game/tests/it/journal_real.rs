@@ -113,3 +113,28 @@ fn running_quests_show_their_names_texts_and_objectives() {
     let (again, _) = journal::quests(&mut rt, &world, Some(&names));
     assert!(again.iter().any(|a| a.id == q.id && a.active));
 }
+
+#[test]
+#[ignore = "needs SKYRIM_DATA"]
+fn the_help_topics_are_the_pc_lists_messages_with_the_keys_bound() {
+    let (world, vfs, names, _) = game();
+    let keys = sky_game::controls::ControlMap::load(&vfs);
+    let help = journal::help(&world, &names, &keys);
+    // `HelpManualPC` has 43 with Update and Dawnguard over it.
+    assert_eq!(help.len(), 43);
+    assert!(help.is_sorted_by(|a, b| a.title <= b.title));
+    let text = |title: &str| {
+        let found = help.iter().find(|h| h.title == title);
+        found.expect(title).text.clone()
+    };
+    assert_eq!(
+        text("Lockpicking").find("Use "),
+        Some(0),
+        "{}",
+        text("Lockpicking")
+    );
+    assert!(text("Movement").contains("W/S/A/D"), "{}", text("Movement"));
+    for h in &help {
+        assert!(!h.text.contains(['[', '\r']), "{}: {}", h.title, h.text);
+    }
+}

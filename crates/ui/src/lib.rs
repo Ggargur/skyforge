@@ -79,7 +79,7 @@ pub use item_menu::{
     EquipMark, MagicCard, MagicEntry, MagicSection, MagicWord, section as magic_section,
 };
 pub use journal_menu::{
-    JournalData, JournalEvent, JournalMenu, JournalObjective, JournalOption, JournalPage,
+    JournalData, JournalEvent, JournalHelp, JournalMenu, JournalObjective, JournalOption, JournalPage,
     JournalQuest, JournalStat, JournalWidget, SaveRow,
 };
 pub use layer::{

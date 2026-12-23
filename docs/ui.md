@@ -795,6 +795,19 @@ the answer's parent, which one rule serves: what is drawn on top answers, a
 clip's own shape for the clip
 ([Mouse](#the-mouse)). A held arrow repeats.
 
+### Help
+
+The topics are the messages (`MESG`) of the form list `HelpManualPC`
+(`0x163` of `Skyrim.esm`; 43 with `Update.esm` and `Dawnguard.esm` over it;
+the gamepad's is `HelpManualXBox`), by title, their text the record's `DESC`
+with its `[Activate]` tags replaced by the names of the keys bound, taken
+from the gameplay context or, for a menu's event, the first context binding
+it. The original draws the keys' button art there; here they are named.
+The movie asks for the list and opens it at once, so it is filled as the
+system page is set up. TODO(unverified): that the lists of installed
+Creations and mods (`HelpManualInstalledContent`, `HelpManualMods`) are not
+part of this page.
+
 ### General stats
 
 The names of the 104 lines are those of `interface/translate_english.txt`

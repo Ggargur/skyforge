@@ -66,6 +66,9 @@ impl<A: AudioOut> Session<A> {
             }
         }
         data.options = self.journal_options();
+        if let Some(names) = self.names.as_ref() {
+            data.help = journal::help(&self.world, names, self.binds.map());
+        }
         let quests = data.quests.len();
         let opened = self
             .ui
