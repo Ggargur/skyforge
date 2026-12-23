@@ -24,15 +24,26 @@
 //! `Decap`) needs the Savage Strike or Devastating Blow perk and a roll
 //! under `DecapitationChance` (40), as the vanilla tree asks.
 //!
+//! No pair starts that the killer's graph would not play
+//! ([`crate::animation::Animator::would_play`]; the paired events are
+//! global wildcards, which a plain send leaves untaken): the swing goes
+//! instead. The pair breaks, with no blow, when either side dies or
+//! leaves, or the killer is staggered, bleeding out or paralyzed, or its
+//! graph leaves the clip; both graphs are then taken out of it
+//! ([`crate::animation::Animator::stop_pair`]) and the player is let go. A
+//! pair broken before its first step never tells the victim. When a pair
+//! runs its course, the killer's graph leaves by the triggers its clip
+//! ends with ([`pair_end`]), after the killmove is over.
+//!
 //! A killmove lines the victim up where the paired animation puts it
 //! ([`Pairing`]: the paired file's `2_` root relative to the killer's,
 //! see `sky_hkx::paired`), holds both, sends the event to both graphs
 //! (each plays its own side of the pair: the renderer poses the victim
 //! by the `2_` tracks), beheads the victim when its clip says
-//! (`2_Decapitate`) and kills it when it says (`2_KillActor`, else at the
-//! clip's end). The paired clip is the one the event leads to in the
-//! killer's behavior project ([`Pairings`]); without one the old guesses
-//! stand in ([`Pairing::fallback`]).
+//! (`2_Decapitate`) and kills it when it says (`2_KillActor`, else as the
+//! killer's side of the clip ends). The paired clip is the one the event
+//! leads to in the killer's behavior project ([`Pairings`]); without one
+//! the old guesses stand in ([`Pairing::fallback`]).
 //!
 //! The player can be the victim, as in the original (UESP, "Skyrim:
 //! Combat": enemies perform killmoves on the player too): its body is
@@ -40,11 +51,14 @@
 //! ([`crate::combat::Combat::player_held`]) and the player dies when the
 //! clip says.
 //!
+//! The player's side goes to both its graphs, third and first person
+//! ([`crate::ai::AiDriver::play_player_pair`]).
+//!
 //! TODO(unverified): both graphs are sent the attacker's event (the
 //! victim's side is picked by the renderer, not by the graph's
-//! synchronized clip generator), the victim is placed once (by the root
-//! at the clip's start: in all but a few vanilla files the `2_` root holds
-//! still), and the player's own graph plays nothing (it has no body).
+//! synchronized clip generator), and the victim is placed once (by the
+//! root at the clip's start: in all but a few vanilla files the `2_` root
+//! holds still).
 
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
@@ -75,6 +89,57 @@ pub const KILL_EVENT: &str = "2_KillActor";
 /// The event of a paired clip at which the victim's head comes off.
 pub const DECAPITATE_EVENT: &str = "2_Decapitate";
 
+/// The graph event that ends a paired animation before its clip does:
+/// the human graphs' `PairedStop`, which takes them out of their killmove
+/// state (tried on the vanilla project). Sent to both sides of a pair
+/// that breaks.
+pub const PAIR_STOP: &str = "PairedStop";
+/// The graph event the dragon's graph leaves its pair by.
+pub const PAIR_END: &str = "PairEnd";
+/// A killer's graph has this long to show the pair's clip, and may leave
+/// it this long before the victim dies, before the pair counts as broken
+/// (seconds; a choice).
+pub const PAIR_SLACK: f32 = 0.5;
+
+/// The event a killer's graph is sent for a trigger its paired clip
+/// raises: the triggers that end a pair carry the side's prefix (`NPC`;
+/// the dragon's clip has `2_PairEnd`), and the graph's states listen for
+/// them without it. Read from the vanilla clips' triggers.
+pub fn pair_end(raised: &str) -> Option<&'static str> {
+    let is = |n: &str| raised.eq_ignore_ascii_case(n);
+    if is("NPCPairedStop") {
+        Some(PAIR_STOP)
+    } else if is("NPCPairEnd") || is("2_PairEnd") {
+        Some(PAIR_END)
+    } else {
+        None
+    }
+}
+
+/// The paired clip `event` plays on a graph of `project`: its index and
+/// file name (lowercase); `None` when the project has none for it.
+pub fn paired_file(project: &Project, event: &str) -> Option<(u32, String)> {
+    let clip = *project.paired_clips(event).first()?;
+    let path = project.animation_path(clip)?;
+    let name = path.rsplit(['/', '\\']).next()?.to_ascii_lowercase();
+    Some((clip, name))
+}
+
+/// Has the victim's graph play its side of a pair whose killer plays the
+/// file `killer`. Both sides are one paired file: a victim whose graph
+/// plays another for `event` is left as it is. TODO(unverified): the
+/// original picks the victim's clip by its graph's synchronized clip
+/// generator, not by the file's name.
+pub fn play_victim(a: &mut crate::animation::Animator, event: &str, killer: Option<&str>) {
+    match paired_file(a.project(), event) {
+        Some((_, own)) if killer.is_none_or(|k| k == own) => a.play_pair(event, false),
+        Some(_) => {}
+        None => {
+            a.send_event(event);
+        }
+    }
+}
+
 /// What the paired animation of a killmove says of it.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Pairing {
@@ -84,7 +149,9 @@ pub struct Pairing {
     /// The victim's turn from the killer's facing (radians,
     /// counterclockwise from above; pi faces the killer).
     pub yaw: f32,
-    /// Seconds from the start until the victim dies.
+    /// Seconds from the start until the victim dies: at [`KILL_EVENT`],
+    /// else as the killer's graph is told to leave the pair
+    /// ([`pair_end`]), else at the clip's end.
     pub kill_at: f32,
     /// Seconds from the start until the head comes off, for a beheading.
     pub decapitate_at: Option<f32>,
@@ -115,10 +182,18 @@ impl Pairing {
                 .map(|&(t, _)| t)
         };
         let length = anim.duration.max(0.0);
+        // The last one: a clip may raise them at its start too.
+        let end = || {
+            let mut ends = triggers.iter().rev().filter(|t| pair_end(&t.1).is_some());
+            ends.next().map(|t| t.0).filter(|&t| t > 0.0)
+        };
         Some(Pairing {
             offset: Vec3::from(o.translation),
             yaw: o.yaw,
-            kill_at: at(KILL_EVENT).unwrap_or(length).min(length.max(0.1)),
+            kill_at: at(KILL_EVENT)
+                .or_else(end)
+                .unwrap_or(length)
+                .min(length.max(0.1)),
             decapitate_at: at(DECAPITATE_EVENT),
         })
     }
@@ -339,6 +414,9 @@ pub struct Killmove {
     pub weapon: Option<GlobalFormId>,
     /// Where the victim stands and when it dies.
     pub pairing: Pairing,
+    /// The paired clip the killer's graph plays ([`paired_file`]); `None`
+    /// for a killer without a graph.
+    pub clip: Option<(u32, String)>,
     /// Seconds it has played.
     pub timer: f32,
     /// The victim stands where the pair wants it.
@@ -719,7 +797,13 @@ mod tests {
         assert!((p.offset - Vec3::new(0.0, 80.0, 0.0)).length() < 1e-3);
         assert!((p.yaw.abs() - std::f32::consts::PI).abs() < 1e-3);
         assert_eq!((p.kill_at, p.decapitate_at), (2.5, Some(1.0)));
-        // Without a kill event the victim dies at the end.
+        // Without a kill event the victim dies as the killer's side ends,
+        // which the werewolf's does before the file is over.
+        let ends = [(-0.8, "NPCPairedStop"), (1.7, "NPCPairedStop")];
+        let p = Pairing::of(&ends.map(|(t, e)| (t, e.to_owned())), &file).unwrap();
+        assert_eq!(p.kill_at, 1.7);
+        let p = Pairing::of(&[(0.0, "2_PairEnd".to_owned())], &file).unwrap();
+        assert_eq!(p.kill_at, 3.0);
         let p = Pairing::of(&[], &file).unwrap();
         assert_eq!((p.kill_at, p.decapitate_at), (3.0, None));
     }

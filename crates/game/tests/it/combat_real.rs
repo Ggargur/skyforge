@@ -18,9 +18,9 @@ use sky_runtime::actor_values::{HitOutcome, NAMES};
 use sky_runtime::{Runtime, form_handle};
 use sky_world::{ActorInstance, World};
 
-const DT: f32 = 1.0 / 60.0;
+pub(crate) const DT: f32 = 1.0 / 60.0;
 
-fn data_dir() -> Option<PathBuf> {
+pub(crate) fn data_dir() -> Option<PathBuf> {
     let d = std::env::var_os("SKYRIM_DATA").map(PathBuf::from);
     if d.is_none() {
         eprintln!("SKYRIM_DATA not set; skipping");
@@ -45,16 +45,16 @@ fn edid(world: &World<'_>, id: GlobalFormId) -> String {
         .unwrap_or_else(|| format!("{id:?}"))
 }
 
-struct Fight {
-    setup: sky_game::setup::CellSetup,
-    driver: AiDriver,
-    rt: Runtime,
-    guard: ActorInstance,
-    bandit: ActorInstance,
+pub(crate) struct Fight {
+    pub(crate) setup: sky_game::setup::CellSetup,
+    pub(crate) driver: AiDriver,
+    pub(crate) rt: Runtime,
+    pub(crate) guard: ActorInstance,
+    pub(crate) bandit: ActorInstance,
     /// Where the player stands: above the fight, out of the bandit's
     /// sight, near enough for the actors to run every frame.
-    player: Vec3,
-    hour: f64,
+    pub(crate) player: Vec3,
+    pub(crate) hour: f64,
     /// The vanilla block settings, read here independently:
     /// `fBlockWeaponBase`, `fBlockWeaponScaling`, `fBlockSkillMult`,
     /// `fBlockPowerAttackMult`, `fBlockMax`.
@@ -62,7 +62,7 @@ struct Fight {
 }
 
 /// Embershard Mine with one bandit, and a Falkreath guard placed near it.
-fn fight(data: &Path) -> Fight {
+pub(crate) fn fight(data: &Path) -> Fight {
     fight_with(data, None)
 }
 
@@ -179,7 +179,7 @@ fn fight_of(data: &Path, placed: Option<u32>, foe: Option<u32>) -> Fight {
 }
 
 impl Fight {
-    fn tick(&mut self) -> Duration {
+    pub(crate) fn tick(&mut self) -> Duration {
         self.hour += f64::from(DT) / 3600.0;
         let ready = |_: Vec3| true;
         let t = Instant::now();

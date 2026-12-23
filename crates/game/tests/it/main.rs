@@ -49,6 +49,7 @@ mod jail;
 mod jail_real;
 mod journal;
 mod journal_real;
+mod killmove_real;
 mod launcher_real;
 mod live;
 mod live_real;

@@ -635,6 +635,21 @@ impl PlayerGraph {
         crate::combat::shout::send_owed(&mut self.animator, event, drawn);
     }
 
+    /// Plays the player's side of a killmove's pair: the killer's
+    /// (`victim` `None`), or the victim's, its killer's graph playing the
+    /// paired file given ([`crate::combat::killmove::play_victim`]).
+    pub fn play_pair(&mut self, event: &str, victim: Option<Option<&str>>) {
+        match victim {
+            Some(file) => crate::combat::killmove::play_victim(&mut self.animator, event, file),
+            None => self.animator.play_pair(event, true),
+        }
+    }
+
+    /// [`Animator::stop_pair`].
+    pub fn stop_pair(&mut self) {
+        self.animator.stop_pair();
+    }
+
     /// [`Animator::play`].
     pub fn play(&mut self, name: &str) -> bool {
         self.animator.play(name)
@@ -674,7 +689,9 @@ impl PlayerGraph {
 
     /// The clips for the renderer.
     pub fn mix(&self) -> ClipMix {
-        self.animator.mix()
+        self.animator
+            .mix()
+            .with_support(self.animator.plays_victim())
     }
 
     /// The graph's active states (for diagnostics).

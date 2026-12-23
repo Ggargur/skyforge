@@ -1714,6 +1714,9 @@ impl Combat {
         self.spells.forget(actor);
         self.tactics.remove(&actor);
         self.race_attacks.remove(&actor);
+        if self.killmoves.iter().any(|k| k.attacker == actor) {
+            self.player_held = None;
+        }
         if self.left.len() < MAX_LEFT {
             self.left.push(actor);
         }
@@ -2964,6 +2967,7 @@ impl Combat {
                 (target, foe.feet, foe_yaw),
                 (swing, power),
                 project.as_ref(),
+                anim.as_deref(),
             );
             let Some(fighter) = self.fighters.get_mut(&id) else {
                 continue;
@@ -2971,7 +2975,7 @@ impl Combat {
             if let Some(event) = started {
                 fighter.enter(Phase::Paired);
                 if let Some(a) = anim {
-                    a.send_event(&event);
+                    a.play_pair(&event, true);
                 }
                 continue;
             }
@@ -3780,12 +3784,13 @@ impl Combat {
         yaw: f32,
         power: bool,
     ) -> Option<Blow> {
-        self.player_swing(ai, scales, rt, (feet, yaw), Swing::Right, power)
+        self.player_swing(ai, scales, rt, (feet, yaw), Swing::Right, power, None)
     }
 
     /// Like [`Combat::player_attack`], with the hands that swing: a whole
     /// swing at once, pressed and hit now (the game presses
     /// [`Combat::player_press`] and lets the graph say when it hits).
+    #[allow(clippy::too_many_arguments)]
     pub fn player_swing(
         &mut self,
         ai: &Ai,
@@ -3794,9 +3799,10 @@ impl Combat {
         at: (Vec3, f32),
         swing: Swing,
         power: bool,
+        graph: Option<&Animator>,
     ) -> Option<Blow> {
         self.player_end_swing();
-        if self.player_press(ai, scales, rt, at, swing, power) != swing::Press::Started {
+        if self.player_press(ai, scales, rt, at, swing, power, graph) != swing::Press::Started {
             return None;
         }
         let blow = self.land_player_swing(ai, scales, rt, at);
@@ -3808,7 +3814,9 @@ impl Combat {
     /// (see [`killmove`]); returns the attacker's paired event. The
     /// victim is lined up and its graph told at the next think.
     /// `project` is the attacker's behavior project (the human one
-    /// without).
+    /// without) and `graph` its graph: no pair starts that it would not
+    /// play.
+    #[allow(clippy::too_many_arguments)]
     fn start_killmove(
         &mut self,
         ai: &Ai,
@@ -3817,6 +3825,7 @@ impl Combat {
         (target, foe_feet, foe_yaw): (GlobalFormId, Vec3, f32),
         (swing, power): (Swing, bool),
         project: Option<&Arc<sky_hkx::graph::Project>>,
+        graph: Option<&Animator>,
     ) -> Option<String> {
         let tree = self.idles.clone()?;
         let player = rt.player();
@@ -3872,6 +3881,13 @@ impl Combat {
         let node = rt.with_queries(|q| {
             killmove::pick(&tree, behavior, &ask, (swing, power), q, rng).cloned()
         })?;
+        let clip = match graph {
+            Some(a) if a.would_play(&node.event) => {
+                Some(killmove::paired_file(a.project(), &node.event)?)
+            }
+            Some(_) => return None,
+            None => None,
+        };
         let weapon = self.gear.get(&attacker).and_then(|g| {
             let hand = swing.hands()[0];
             g.hand(hand).map(|w| w.form)
@@ -3889,6 +3905,7 @@ impl Combat {
             decapitation: killmove::decapitates(&node),
             weapon,
             pairing,
+            clip,
             timer: 0.0,
             aligned: false,
             beheaded: false,
@@ -4018,7 +4035,34 @@ impl Combat {
             } else {
                 Self::spot(ai, scales, k.attacker).map(|s| (s.feet, s.yaw))
             };
+            // Broken: a side died or left, or the killer no longer plays it.
+            let away =
+                |id| id != player.0 && (rt.is_disabled(id) || Self::spot(ai, scales, id).is_none());
+            let shaken = k.attacker != player.0
+                && self
+                    .fighters
+                    .get(&k.attacker)
+                    .is_none_or(|f| f.phase != Phase::Paired);
+            let mid = k.timer > killmove::PAIR_SLACK
+                && k.timer < k.pairing.kill_at - killmove::PAIR_SLACK;
+            let left = mid
+                && k.clip.as_ref().is_some_and(|(clip, _)| {
+                    animators
+                        .get(&k.attacker)
+                        .is_some_and(|a| a.clips().iter().all(|c| c.animation != *clip))
+                });
+            let gone = killer.is_none()
+                || away(k.attacker)
+                || away(k.victim)
+                || rt.is_dead(k.attacker)
+                || rt.is_dead(k.victim)
+                || rt.is_bleeding_out(k.attacker)
+                || rt.magic_flags(k.attacker).paralyzed
+                || shaken
+                || left;
+            // A pair already broken does not tell the victim.
             if !k.aligned
+                && !gone
                 && let Some((feet, yaw)) = killer
             {
                 k.aligned = true;
@@ -4033,15 +4077,17 @@ impl Combat {
                 if k.attacker != player.0 {
                     ai.hold(k.attacker, true);
                 }
+                let file = k.clip.as_ref().map(|c| c.1.as_str());
                 if let Some(a) = animators.get_mut(&k.victim) {
-                    a.send_event(&k.event);
+                    killmove::play_victim(a, &k.event, file);
+                } else if k.victim == player.0 && self.player_paired.len() < MAX_BLOWS {
+                    self.player_paired.push(k.event.clone());
                 }
             } else if k.victim == player.0
                 && let Some((feet, yaw)) = killer
             {
                 held = Some(killmove::align(feet, yaw, &k.pairing));
             }
-            let gone = killer.is_none() || rt.is_dead(k.attacker) || rt.is_dead(k.victim);
             if k.decapitation
                 && !k.beheaded
                 && !gone
@@ -4064,7 +4110,7 @@ impl Combat {
                 }
             }
             if k.timer >= k.pairing.kill_at || gone {
-                done.push(i);
+                done.push((i, gone));
                 // The player's pair ends: it is no longer held.
                 if k.victim == player.0 {
                     held = None;
@@ -4072,7 +4118,7 @@ impl Combat {
             }
         }
         self.player_held = held;
-        for i in done.into_iter().rev() {
+        for (i, broken) in done.into_iter().rev() {
             let k = self.killmoves.remove(i);
             ai.hold(k.victim, false);
             ai.hold(k.attacker, false);
@@ -4083,13 +4129,20 @@ impl Combat {
                     f.enter(Phase::Ready);
                 }
             }
+            if broken {
+                for id in [k.attacker, k.victim] {
+                    if !rt.is_dead(id) {
+                        self.stop_pair(animators, id, player.0);
+                    }
+                }
+            }
             if rt.is_dead(k.victim) {
                 continue;
             }
             let killer_there = !rt.is_dead(k.attacker)
                 && (k.attacker == player.0 || Self::spot(ai, scales, k.attacker).is_some());
-            if !killer_there {
-                // The killer died (or left) before the blow: a victim
+            if !killer_there || broken {
+                // Broken before the blow: a victim
                 // whose head is off dies all the same; the others live.
                 if k.beheaded {
                     self.kill_headless(rt, k.victim, k.attacker);
@@ -4118,10 +4171,30 @@ impl Combat {
             {
                 self.decapitated.push(k.victim);
             }
+            // One the blow did not kill gets out of the pair.
+            if blow.outcome != HitOutcome::Killed {
+                self.stop_pair(animators, k.victim, player.0);
+            }
             // A victim without its head does not walk away.
             if k.beheaded && blow.outcome != HitOutcome::Killed {
                 self.kill_headless(rt, k.victim, k.attacker);
             }
+        }
+    }
+
+    /// Takes `id` out of the pair: its graph ([`Animator::stop_pair`]),
+    /// or the player's graphs, which the host tells
+    /// ([`Combat::take_player_paired`]).
+    fn stop_pair(
+        &mut self,
+        animators: &mut HashMap<GlobalFormId, Animator>,
+        id: GlobalFormId,
+        player: GlobalFormId,
+    ) {
+        if let Some(a) = animators.get_mut(&id) {
+            a.stop_pair();
+        } else if id == player && self.player_paired.len() < MAX_BLOWS {
+            self.player_paired.push(killmove::PAIR_STOP.to_owned());
         }
     }
 
@@ -4180,7 +4253,7 @@ impl Combat {
         yaw: f32,
     ) -> Option<Blow> {
         let blocking = std::mem::replace(&mut self.player.blocking, true);
-        let blow = self.player_swing(ai, scales, rt, (feet, yaw), Swing::Right, false);
+        let blow = self.player_swing(ai, scales, rt, (feet, yaw), Swing::Right, false, None);
         self.player.blocking = blocking;
         blow
     }
