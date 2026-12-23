@@ -2561,7 +2561,8 @@ impl Instance {
             } else {
                 let first = order[0].0;
                 let last = order[order.len() - 1].0;
-                let x = param.clamp(first, last);
+                // Not `clamp`: a weight that is no number breaks the sort.
+                let x = param.max(first).min(last);
                 let hi = order
                     .iter()
                     .position(|(pos, _)| *pos >= x)

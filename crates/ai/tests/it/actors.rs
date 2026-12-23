@@ -1682,12 +1682,21 @@ fn a_scene_package_whose_conditions_fail_never_counts() {
 /// distance, its measured and its driven speed at the end.
 fn walk_told(
     seconds: f32,
+    told: impl FnMut(&mut Ai, f32),
+    capsule: Option<&mut CollisionWorld>,
+) -> (f32, f32, f32) {
+    walk_as(spec(Vec3::new(1500.0, 1500.0, 0.0)), seconds, told, capsule)
+}
+
+fn walk_as(
+    spec: ActorSpec,
+    seconds: f32,
     mut told: impl FnMut(&mut Ai, f32),
     capsule: Option<&mut CollisionWorld>,
 ) -> (f32, f32, f32) {
     let nav = floor_nav();
     let mut ai = Ai::new(AiConfig::default());
-    ai.add(spec(Vec3::new(1500.0, 1500.0, 0.0)));
+    ai.add(spec);
     let mut host = Host {
         refs: HashMap::from([
             (gid(BAR), Vec3::new(2400.0, 2400.0, 0.0)),
@@ -2487,4 +2496,15 @@ fn a_one_way_patrol_ends_at_the_end_of_its_chain_in_its_own_space() {
         far: Some(gid(0x601)),
     };
     only_started(&noon_events(&mut ai, &nav, &mut host, 1500));
+}
+
+/// A movement type with a negative walk speed puts the bounds of the
+/// pace the wrong way round.
+#[test]
+fn a_negative_walk_speed_takes_a_pace() {
+    let mut s = spec(Vec3::new(1500.0, 1500.0, 0.0));
+    s.capsule.movement.walk.forward = -80.0;
+    let r = gid(0x50);
+    let (walked, ..) = walk_as(s, 2.0, |ai, _| ai.set_pace(r, Some(70.0)), None);
+    assert!(walked.is_finite(), "{walked}");
 }

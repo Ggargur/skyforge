@@ -1655,7 +1655,11 @@ fn tick_actor(
     let pace = a
         .pace
         .filter(|(_, age)| *age <= PACE_TTL)
-        .map(|(p, _)| p.clamp(gait_speed * PACE_SLACK.0, gait_speed * PACE_SLACK.1));
+        // A movement type's speed may be negative or no number.
+        .map(|(p, _)| {
+            let gait = gait_speed.max(0.0);
+            p.clamp(gait * PACE_SLACK.0, gait * PACE_SLACK.1)
+        });
     let speed = pace.unwrap_or(gait_speed);
     match (&mut a.body, use_physics) {
         (Body::Physics(p), true) => {

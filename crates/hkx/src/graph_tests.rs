@@ -2350,3 +2350,18 @@ fn would_take_asks_the_current_states_only() {
     // The swing fades out: its events are no longer asked for.
     assert!(!a.would_take(&p, "next"));
 }
+
+#[test]
+fn a_blend_position_that_is_no_number_does_not_stop_the_update() {
+    let mut blend = sync_blender(vec![child(1, f32::NAN), child(1, 1.0)]);
+    if let NodeKind::Blender(b) = &mut blend.kind {
+        b.flags = blender_flags::PARAMETRIC_BLEND;
+    }
+    let idle = "Animations\\male\\Idle.hkx";
+    let p = bare(
+        vec![blend, clip("Idle", idle, ClipMode::Looping, vec![])],
+        vec![],
+        vec![],
+    );
+    Instance::new(&p).update(&p, 0.1);
+}
