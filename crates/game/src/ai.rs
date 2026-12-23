@@ -245,6 +245,8 @@ fn allow_of(
             allow.furniture = value;
         } else if name.starts_with("repeatable") {
             allow.repeat = value;
+        } else if name.starts_with("static pathing") {
+            allow.static_path = value;
         }
     }
     // A follow's radii, in whole units within a cell. They are found by

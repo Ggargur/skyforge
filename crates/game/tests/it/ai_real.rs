@@ -28,7 +28,7 @@ use sky_game::sink::{RecordingScene, SceneSink};
 use sky_hkx::AnimationContainer;
 use sky_loadorder::GlobalFormId;
 use sky_physics::CollisionWorld;
-use sky_runtime::{PackagePhase, Runtime};
+use sky_runtime::Runtime;
 use sky_vfs::Vfs;
 use sky_world::World;
 
@@ -1334,24 +1334,16 @@ fn bases_name(world: &World<'_>, scene: &sky_world::CellScene, r: GlobalFormId) 
         .map_or_else(String::new, |a| edid(world, a.base))
 }
 
-/// What the cart horses' triggers and fragments set, **with help**: this is
-/// not the ride running by itself (issue #288). The horses walk their alias
-/// packages on the navmesh, and the test then does what the port does not:
-///
-/// - sets 20 and 22 by hand: their triggers want the lead horse
-///   (`MQ101Horse`), which only its rider moves;
-/// - carries the cart horses into the triggers of 30, 32, 37 and 40: they
-///   stop short of the first on their third patrol;
-/// - ends their fifth patrol itself: neither gets to its last marker.
-///
-/// What it holds is that the actors' trigger events set 30 to 40, and that
-/// the `On End` fragments of the last patrols set 39 and 41 when run.
+/// The cart horses alone take the ride from stage 22 to 41: their
+/// patrols are static paths (straight from marker to marker, over the
+/// holes of the road's navmesh), their triggers set 30 to 40 and the `On
+/// End` fragments of the last ones 39 and 41. Stages 20 and 22 are set by
+/// hand: their triggers want the lead horse (`MQ101Horse`), which only
+/// its rider moves (issue #288).
 #[test]
 #[ignore = "needs SKYRIM_DATA"]
-fn the_cart_horses_triggers_and_fragments_set_their_stages_with_help() {
+fn the_cart_horses_patrols_take_the_ride_from_stage_22_to_41() {
     const HORSES: [u32; 2] = [93, 94];
-    /// The stages the cart horses' own triggers set, and the triggers.
-    const HOPS: [(u16, u32); 4] = [(30, 0xC1F83), (32, 0xF7B4D), (37, 0x10_0CD9), (40, 0x72A01)];
     let Some(data) = data_dir() else { return };
     let setup =
         sky_game::setup::load_cell(&data, None, None, "WhiterunBanneredMare").expect("load");
@@ -1434,66 +1426,21 @@ fn the_cart_horses_triggers_and_fragments_set_their_stages_with_help() {
             done = now;
             eprintln!("{:>6.1} s: stages {done:?}", k as f32 / 30.0);
         }
-        if done.contains(&40) {
+        if done.contains(&39) && done.contains(&41) {
             break;
         }
-        // Every half minute, what the port does not do yet.
+        // The lead horse's part: its stages once these horses wait.
         if k % 900 == 899 {
             let at = driver.ai.actor(horses[0]).expect("horse").feet();
             let before = last.replace(at);
             let waits = before.is_some_and(|l| l.truncate().distance(at.truncate()) < 8.0);
-            if let Some(stage) = [20u16, 22].into_iter().find(|s| !done.contains(s)) {
-                if waits {
-                    assert!(runtime.set_stage(mq101, stage.into()));
-                    last = None;
-                }
-            } else if k > 4 * 60 * 30
-                && let Some(&(stage, trigger)) = HOPS.iter().find(|h| !done.contains(&h.0))
-            {
-                eprintln!("horses carried to the trigger of {stage}");
-                let to = position(&world, GlobalFormId::new(0, trigger));
-                for h in horses {
-                    driver.ai.teleport(h, to - Vec3::Z * 100.0);
-                }
+            if waits && let Some(stage) = [20u16, 22].into_iter().find(|s| !done.contains(s)) {
+                assert!(runtime.set_stage(mq101, stage.into()));
+                last = None;
             }
         }
     }
-    for (i, &h) in horses.iter().enumerate() {
-        let a = driver.ai.actor(h).expect("horse");
-        let package = a.package().map(|p| p.edid.clone());
-        eprintln!(
-            "horse {}: {package:?} at {:.0?} {:?} {:?} {:?}",
-            i + 1,
-            a.feet(),
-            a.activity(),
-            a.package().map(|p| (p.allow, p.procedure.clone())),
-            a.stats
-        );
-    }
-    for &horse in &horses {
-        let package = driver
-            .ai
-            .actor(horse)
-            .and_then(|a| a.package())
-            .map(|p| p.id);
-        runtime.package_event(horse, PackagePhase::End, package.expect("a package"));
-    }
-    runtime.run_ops(1_000_000);
-    let done = runtime.quest(mq101).expect("MQ101").stages_done;
     for stage in [30u16, 32, 37, 39, 40, 41] {
         assert!(done.contains(&stage), "stage {stage} missing: {done:?}");
     }
-}
-
-/// Where a placed reference is.
-fn position(world: &World<'_>, id: GlobalFormId) -> Vec3 {
-    use sky_records::RecordView;
-    world
-        .with_record(id, |_, body| {
-            let r = sky_records::Refr::decode(body, false).ok()?;
-            Some(Vec3::from(r.0.placement?.position))
-        })
-        .and_then(Result::ok)
-        .flatten()
-        .expect("a placed reference")
 }

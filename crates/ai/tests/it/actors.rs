@@ -2508,3 +2508,84 @@ fn a_negative_walk_speed_takes_a_pace() {
     let (walked, ..) = walk_as(s, 2.0, |ai, _| ai.set_pace(r, Some(70.0)), None);
     assert!(walked.is_finite(), "{walked}");
 }
+
+/// Two patrol markers on a floor with a hole in its navmesh under the
+/// first, which also hangs above the ground, as markers of the opening's
+/// road do.
+struct Road {
+    first: Vec3,
+}
+
+impl AiHost for Road {
+    fn conditions_pass(&mut self, _: GlobalFormId, _: &Package) -> bool {
+        true
+    }
+    fn position_of(&mut self, r: GlobalFormId) -> Option<Vec3> {
+        match r.local_id() {
+            0x60 => Some(self.first),
+            0x61 => Some(Vec3::new(2500.0, 1050.0, 0.0)),
+            _ => None,
+        }
+    }
+    fn linked_reference(
+        &mut self,
+        r: GlobalFormId,
+        _: Option<GlobalFormId>,
+    ) -> Option<GlobalFormId> {
+        (r == gid(0x60)).then(|| gid(0x61))
+    }
+}
+
+/// Where a patrol from [`Road`] has got after a minute.
+fn patrol_the_road(
+    static_path: bool,
+    first: Vec3,
+    collision: Option<&mut CollisionWorld>,
+) -> Vec3 {
+    let mut road = Road { first };
+    let nav = floor_nav_with(|x, y| (12..18).contains(&x) && (8..13).contains(&y));
+    let mut ai = Ai::new(AiConfig::default());
+    let mut package = travel_to(0x60);
+    package[0].procedure = ProcedureKind::Patrol;
+    package[0].allow.static_path = static_path;
+    package[0].allow.repeat = false;
+    let mut s = spec(Vec3::new(500.0, 1050.0, 0.0));
+    s.packages = package;
+    ai.add(s);
+    let ready = |_: Vec3| true;
+    let mut collision = collision;
+    for _ in 0..60 * 60 {
+        ai.tick(
+            Frame {
+                dt: 1.0 / 60.0,
+                time: GameTime::from_days_since_start(0.5),
+                nav: &nav,
+                collision: collision.as_deref_mut(),
+                player: Vec3::new(1500.0, 1500.0, 0.0),
+                ground_ready: &ready,
+            },
+            &mut road,
+        );
+    }
+    ai.actors()[0].feet()
+}
+
+#[test]
+fn a_static_patrol_walks_from_marker_to_marker_off_the_navmesh() {
+    let first = Vec3::new(1500.0, 1050.0, 150.0);
+    let end = Vec3::new(2500.0, 1050.0, 0.0);
+    let there = |at: Vec3| at.truncate().distance(end.truncate()) <= 48.0;
+    // Over the navmesh alone it never gets past the hole.
+    let held = patrol_the_road(false, first, None);
+    assert!(held.distance(end) > 500.0, "{held}");
+    // Without collision, and as a capsule.
+    let walked = patrol_the_road(true, first, None);
+    assert!(there(walked), "{walked}");
+    let capsule = patrol_the_road(true, first, Some(&mut physics_floor()));
+    assert!(there(capsule), "{capsule}");
+    // A marker that is nowhere leaves the walker somewhere.
+    for nowhere in [Vec3::splat(f32::NAN), Vec3::splat(f32::INFINITY)] {
+        let at = patrol_the_road(true, nowhere, None);
+        assert!(at.is_finite(), "{at}");
+    }
+}
