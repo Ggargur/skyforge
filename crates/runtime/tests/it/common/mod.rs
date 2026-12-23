@@ -1001,6 +1001,7 @@ pub fn library() -> Vec<Script> {
             .func("", "ShowFirstPersonGeometry", nat("None", &[b]).global())
             .func("", "SetSittingRotation", nat("None", &[f]).global())
             .func("", "SetHudCartMode", nat("None", &[b]).global())
+            .func("", "SetPlayerAIDriven", nat("None", &[b]).global())
             .func(
                 "",
                 "FadeOutGame",
