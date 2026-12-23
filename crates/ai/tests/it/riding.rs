@@ -280,3 +280,128 @@ fn a_horse_takes_one_rider_and_a_rider_is_no_horse() {
         w.ai.set_horse(gid(second), None);
     }
 }
+
+fn rides_ended(events: &[AiEvent]) -> usize {
+    let ended = AiEvent::End {
+        actor: gid(RIDER),
+        package: gid(RIDE),
+    };
+    events.iter().filter(|e| **e == ended).count()
+}
+
+#[test]
+fn a_mounted_rider_s_detour_ends_and_its_package_goes_on() {
+    let mut w = World::new();
+    w.tick(3.0);
+    let aside = w.feet(HORSE) + Vec3::new(0.0, 300.0, 0.0);
+    w.ai.detour(gid(RIDER), Some(aside));
+    let events = w.tick(20.0);
+    assert!(!w.ai.on_detour(gid(RIDER)));
+    assert_eq!(rides_ended(&events), 0, "{events:?}");
+    let events = w.tick(40.0);
+    assert!(w.mounted());
+    assert!(w.feet(HORSE).x > 2300.0, "{}", w.feet(HORSE));
+    assert_eq!(rides_ended(&events), 1, "{events:?}");
+}
+
+#[test]
+fn a_save_keeps_a_script_s_move() {
+    let mut w = World::new();
+    w.tick(3.0);
+    w.ai.unseat(gid(RIDER));
+    w.ai.teleport(gid(RIDER), Vec3::new(2000.0, 900.0, 0.0));
+    w.tick(1.0);
+    let memories = w.ai.memories();
+    let (at, horse) = (w.feet(RIDER), w.feet(HORSE));
+    let mut again = World::new();
+    again.ai.restore(memories);
+    for (r, feet) in [(RIDER, at), (HORSE, horse)] {
+        again.ai.teleport(gid(r), feet);
+    }
+    again.tick(1.5);
+    assert!(!again.mounted());
+    assert!(
+        again.feet(RIDER).distance(at) < 200.0,
+        "{}",
+        again.feet(RIDER)
+    );
+    // A save of the loaded game keeps it too.
+    assert!(again.ai.memories().iter().any(|m| m.unseated));
+}
+
+#[test]
+fn a_script_s_move_of_a_rider_off_its_horse_holds_too() {
+    let mut w = World::new();
+    w.tick(3.0);
+    w.ai.set_combat(gid(RIDER), Some(Order::Stand));
+    w.tick(1.0);
+    assert!(!w.mounted());
+    w.ai.unseat(gid(RIDER));
+    w.ai.teleport(gid(RIDER), Vec3::new(2000.0, 2000.0, 0.0));
+    w.ai.set_combat(gid(RIDER), None);
+    w.tick(1.0);
+    assert!(!w.mounted());
+}
+
+#[test]
+fn a_move_by_the_game_takes_the_horse_with_its_rider() {
+    let mut w = World::new();
+    w.tick(3.0);
+    let to = Vec3::new(2000.0, 900.0, 0.0);
+    w.ai.teleport(gid(RIDER), to);
+    assert_eq!(w.feet(HORSE), to);
+    w.tick(0.1);
+    assert!(w.mounted());
+    assert!(w.feet(RIDER).distance(to) < 50.0, "{}", w.feet(RIDER));
+}
+
+#[test]
+fn a_horse_taken_from_its_marker_stays_where_its_rider_left_it() {
+    use sky_ai::furniture::{Furniture, Marker, MarkerUse, Side};
+    let mut w = World::new();
+    let at = Vec3::new(700.0, 500.0, 0.0);
+    w.ai.furniture.set_cell(
+        gid(0x10),
+        vec![Furniture {
+            reference: gid(0x300),
+            markers: vec![Marker::new(at, 0.0, MarkerUse::Sit, Side::Front)],
+            bedroll: false,
+            keywords: Vec::new(),
+            wait: 0.0,
+        }],
+    );
+    w.host.refs.insert(gid(0x300), at);
+    let mut graze = travel(STAY, false);
+    graze.procedure = ProcedureKind::Sit;
+    graze.location = Some(PackageLocation {
+        place: Location::NearReference(gid(0x300)),
+        radius: 300.0,
+    });
+    w.ai.add(ActorSpec {
+        reference: gid(HORSE),
+        packages: vec![graze],
+        feet: Vec3::new(600.0, 500.0, 0.0),
+        yaw: 0.0,
+        editor_cell: None,
+        cell: None,
+        capsule: PlayerConfig::default(),
+        modes: Default::default(),
+    });
+    w.on_foot(true);
+    w.tick(5.0);
+    let using = |w: &World| {
+        let h = w.ai.actor(gid(HORSE)).expect("horse");
+        (h.using().is_some(), h.pose().is_some())
+    };
+    assert_eq!(using(&w), (true, true));
+    w.on_foot(false);
+    w.tick(8.0);
+    assert!(w.mounted());
+    assert_eq!(using(&w), (false, false));
+    let left = w.feet(HORSE);
+    assert!(left.x > 900.0, "{left}");
+    w.on_foot(true);
+    w.tick(0.1);
+    assert!(!w.mounted());
+    assert!(w.feet(HORSE).distance(left) < 50.0, "{}", w.feet(HORSE));
+}

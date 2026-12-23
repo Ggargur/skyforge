@@ -112,9 +112,14 @@ package, the package's conditions, events and fragments stay the rider's, and
 the rider stands where the horse stands, so both set off the same triggers.
 The rider gets off, on the horse's left, when its package stops asking. Either
 one fighting, riding a vehicle (`SetVehicle`), getting up, gone (disabled,
-dead, unloaded) or moved by a script also ends it; after a script's move it
-stays off until the rider's package changes. All of it follows from the
-package and the reference, so a save keeps nothing of it.
+dead, unloaded) or moved by a script also ends it. Once it can ride again it
+is on the horse at once, from any distance (after a fight, say). A script's
+move of either one, while the rider's package asks for the horse, keeps the
+rider off until that package changes, whether it was in the saddle then or
+not; a save keeps that (`AIPR` version 3), and the rest follows from the
+package and the reference. A move by the game itself (hours passing at once)
+takes the horse with its rider, within one space, and a ridden horse is not
+sent after its own package. A horse ridden off a furniture marker gives it up.
 
 The rider's root is drawn at the `SaddleBone` of the horse skeleton, as the
 clip the horse plays has it, facing as the horse does: the rider clips hold

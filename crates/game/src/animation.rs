@@ -752,8 +752,6 @@ impl Animator {
         std::mem::take(&mut self.root_step)
     }
 
-    /// Whether the actor sneaks, told to the graph by the next update.
-    /// (The player's graph is told by [`crate::player_graph`].)
     /// Puts the graph in the saddle, or takes it off, at once
     /// (`HorseEnterInstant`; `HorseExit`, then `HorseExitOut`). A graph
     /// without the events stays as it is. TODO(unverified): that the
@@ -778,6 +776,8 @@ impl Animator {
         self.gait.clear();
     }
 
+    /// Whether the actor sneaks, told to the graph by the next update.
+    /// (The player's graph is told by [`crate::player_graph`].)
     pub fn set_sneaking(&mut self, sneaking: bool) {
         self.sneaking.0 = sneaking;
     }

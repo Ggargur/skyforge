@@ -299,6 +299,9 @@ pub struct ActorMemory {
     /// The side it enters the marker its procedure holds or heads for
     /// from (None: the marker's default, or no marker).
     pub side: Option<crate::furniture::Side>,
+    /// A script moved it or its horse during that package: it stays off
+    /// the horse ([`Ai::unseat`]).
+    pub unseated: bool,
 }
 
 /// Counters of one actor.
@@ -683,6 +686,7 @@ impl Ai {
                         .as_ref()
                         .and_then(Procedure::seat)
                         .and_then(|s| self.furniture.side(s)),
+                    unseated: a.unseated == Some(a.package()?.id),
                 })
             })
             .chain(
@@ -901,8 +905,8 @@ impl Ai {
     /// ([`Allow::ride`]) and both are run, free of a fight, a vehicle and
     /// the like, the horse walks the rider's procedure in place of its
     /// own package and the rider is where the horse is
-    /// ([`AiActor::mount`]). This follows from the package each tick, so
-    /// nothing of it is saved.
+    /// ([`AiActor::mount`]). This follows from the package each tick; a
+    /// save keeps only a script's move ([`Ai::unseat`]).
     pub fn set_horse(&mut self, rider: GlobalFormId, horse: Option<GlobalFormId>) {
         if let Some(a) = self.actors.iter_mut().find(|a| a.reference == rider) {
             a.horse = horse.filter(|&h| h != rider);
@@ -910,11 +914,17 @@ impl Ai {
     }
 
     /// A script moved `reference`: it and its rider, or its horse, part
-    /// until the rider's package changes.
+    /// until the rider's package changes, whether it was on the horse at
+    /// that moment or not.
     pub fn unseat(&mut self, reference: GlobalFormId) {
         for a in &mut self.actors {
-            if a.mounted && (a.reference == reference || a.horse == Some(reference)) {
+            if a.horse.is_none() || (a.reference != reference && a.horse != Some(reference)) {
+                continue;
+            }
+            if a.choice.as_ref().is_some_and(|c| c.allow.ride) {
                 a.unseated = a.package().map(|p| p.id);
+            }
+            if a.mounted {
                 // Where it was put is where it stays.
                 a.mounted = false;
                 a.halt();
@@ -958,6 +968,12 @@ impl Ai {
             };
             if on {
                 h.ridden = true;
+                // Ridden off its marker: it holds none, nor goes back to
+                // the one it was on when the rider gets off. Each tick,
+                // for a save's memory it takes while ridden.
+                if h.using.is_some() || h.procedure.as_ref().and_then(Procedure::seat).is_some() {
+                    leave_marker(h, &mut self.furniture);
+                }
                 if !was {
                     a.halt();
                     a.pose = None;
@@ -983,7 +999,12 @@ impl Ai {
                 a.body = Body::Kinematic(at);
                 a.blend = h.blend.clone();
                 a.halt();
-                h.rein = None;
+            }
+        }
+        // A horse no longer ridden, however its rider got off (or went):
+        // the walk it did for the rider ends.
+        for h in &mut self.actors {
+            if !h.ridden && h.rein.take().is_some() {
                 h.halt();
             }
         }
@@ -1167,8 +1188,17 @@ impl Ai {
         self.actor(reference).is_some_and(|a| a.held)
     }
 
-    /// Moves an actor (a script `MoveTo`, a teleport).
+    /// Moves an actor (a script `MoveTo`, a teleport). A rider takes its
+    /// horse along; a script's move parts them first ([`Ai::unseat`]).
     pub fn teleport(&mut self, reference: GlobalFormId, feet: Vec3) {
+        let horse = self.actor(reference).and_then(AiActor::mount);
+        self.put_at(reference, feet);
+        if let Some(horse) = horse {
+            self.put_at(horse, feet);
+        }
+    }
+
+    fn put_at(&mut self, reference: GlobalFormId, feet: Vec3) {
         if let Some(a) = self.actors.iter_mut().find(|a| a.reference == reference) {
             a.body = Body::Kinematic(feet);
             a.mover = None;
@@ -1178,13 +1208,8 @@ impl Ai {
             // tells too: one restored from a save and not ticked yet is
             // on its marker before the actor is.
             let on_marker = |p: &Procedure| matches!(p.phase, Phase::Using { .. });
-            let posed = a.using.take().is_some();
-            if posed || a.procedure.as_ref().is_some_and(on_marker) {
-                a.pose = None;
-                self.furniture.release(reference);
-                if let Some(p) = a.procedure.as_mut() {
-                    *p = Procedure::new(p.kind.clone());
-                }
+            if a.using.is_some() || a.procedure.as_ref().is_some_and(on_marker) {
+                leave_marker(a, &mut self.furniture);
             }
             if let Some(m) = a.memory.as_mut()
                 && on_marker(&m.procedure)
@@ -1466,6 +1491,17 @@ pub fn avoid(
     }
 }
 
+/// Takes `a` off the marker it holds or heads for: its procedure starts
+/// again.
+fn leave_marker(a: &mut AiActor, furniture: &mut FurnitureSet) {
+    a.using = None;
+    a.pose = None;
+    furniture.release(a.reference);
+    if let Some(p) = a.procedure.as_mut() {
+        *p = Procedure::new(p.kind.clone());
+    }
+}
+
 /// Takes back what `a` was doing in a save (see [`ActorMemory`]): its
 /// heading, random generator and next evaluation, and the furniture
 /// marker its procedure holds or heads for (when still free).
@@ -1474,6 +1510,7 @@ fn resume(a: &mut AiActor, m: &ActorMemory, furniture: &mut FurnitureSet) {
         a.yaw = m.yaw;
     }
     a.rng = Rng::new(m.rng);
+    a.unseated = m.unseated.then_some(m.package);
     if m.evaluate_in.is_finite() && m.evaluate_in > 0.0 {
         a.evaluate_in = m.evaluate_in;
     }
@@ -1709,8 +1746,11 @@ fn tick_mounted(rider: &mut AiActor, horse: &mut AiActor, t: &mut Tick<'_, '_>) 
             Order::Use(_) => Order::Stand,
             order => order,
         };
+        // A detour is the rider's, walked and ended by the horse.
+        let own = std::mem::replace(&mut horse.detour, rider.detour);
         walk(horse, order, how.allow, t);
-        if matches!(order, Order::Go { .. }) {
+        rider.detour = std::mem::replace(&mut horse.detour, own);
+        if rider.detour.is_none() && matches!(order, Order::Go { .. }) {
             arrive(horse);
             let (at, status) = (horse.feet(), horse.status);
             // Its own feet for what asks whether it is at its place.
