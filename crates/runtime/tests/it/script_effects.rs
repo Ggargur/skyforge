@@ -53,7 +53,7 @@ fn playing_again_starts_over_and_the_list_does_not_grow_without_end() {
     assert_eq!(rt.script_effects().len(), 1);
     assert_eq!(rt.script_effects()[0].elapsed, 0.0);
     // No reference, or no number: nothing plays.
-    play(&mut rt, 0x102, "EffectShader", 0xDEAD_00, 1.0);
+    play(&mut rt, 0x102, "EffectShader", 0x00DE_AD00, 1.0);
     play(&mut rt, 0x103, "EffectShader", BOSS, f32::NAN);
     assert_eq!(rt.script_effects().len(), 1);
     for i in 0..MAX_SCRIPT_EFFECTS as u32 + 3 {
