@@ -48,7 +48,7 @@ const HELP_LIST: GlobalFormId = GlobalFormId(0x163);
 const MAX_TOPICS: usize = 256;
 const MAX_TOPIC: usize = 8 * 1024;
 
-/// The help topics: the messages of [`HELP_LIST`], their title and text,
+/// The help topics: the messages of `HelpManualPC`, their title and text,
 /// the input tags as the keys bound, sorted by title as the movie sorts.
 pub fn help(world: &World<'_>, names: &Names, keys: &ControlMap) -> Vec<JournalHelp> {
     let order = world.load_order();
