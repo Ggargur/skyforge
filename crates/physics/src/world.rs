@@ -177,12 +177,12 @@ pub const MAX_SUPPORT_WAKE: usize = 64;
 /// otherwise cost its first steps all together. TODO(unverified): a
 /// bound of this port.
 pub const ACTIVATIONS_PER_STEP: usize = 16;
-/// Of a step, the time the bookkeeping after it ([`CollisionWorld::step`]:
-/// poses, settling, the cap, fallen bodies) may take before the rest of
-/// that work waits for the next step. Poses and the fall check of moving
-/// bodies are never skipped (they are what is drawn); only the settling
-/// rule and the cap wait. TODO(unverified): a bound of this port.
-pub const AFTER_STEP_BUDGET: Duration = Duration::from_micros(1500);
+/// Awake bodies the settling bookkeeping after a step
+/// ([`CollisionWorld::step`]) looks at; the rest wait for a later step.
+/// Poses, the fall check and the cap are never skipped. A count and not a
+/// time: by the clock, what came to rest where depended on how busy the
+/// machine was. TODO(unverified): a bound of this port.
+pub const AFTER_STEP_BODIES: usize = 1024;
 /// Bits of a [`PoseUpdate::draw`] id (and of a body's `user_data`) that
 /// number the part of a jointed instance; 0 for the instance's first body.
 pub const PART_SHIFT: u32 = 56;
@@ -249,6 +249,16 @@ pub const SETTLE_DISTANCE: f32 = 0.05;
 /// the previous 0.1 never counted as settled, so it kept its whole pile
 /// awake.
 pub const SETTLE_TURN: f32 = 0.3;
+/// A body not jointed that stays within this distance (Havok metres) of
+/// one place for [`SLOW_SETTLE_STEPS`] counts as settled, however fast it
+/// turns or shakes: a dropped dagger rocking among others never met the
+/// tighter rules, and its whole heap stayed awake with it (rapier sleeps
+/// touching bodies only together). TODO(unverified): a bound of this port.
+pub const SETTLE_REACH: f32 = 0.3;
+/// A body faster than this (Havok units per second) is not put to sleep by
+/// [`SETTLE_REACH`]: it was struck or falls, and is going somewhere.
+/// TODO(unverified): a bound of this port.
+pub const SETTLE_REACH_SPEED: f32 = 1.0;
 /// How far below a fallen body [`CollisionWorld::step`] looks for ground
 /// (Havok metres).
 const GROUND_SEARCH: f32 = 100_000.0;
@@ -412,6 +422,10 @@ struct DynBody {
     /// Steps in a row the body has stayed near `anchor` (a body that
     /// jitters in place is fast every other step but goes nowhere).
     still_steps: u32,
+    /// The place the body has stayed within [`SETTLE_REACH`] of, and for
+    /// how many awake steps.
+    place: Vector,
+    place_steps: u32,
     /// Let fall by [`CollisionWorld::release`]: kept from sinking through
     /// what never moves.
     guarded: bool,
@@ -437,6 +451,15 @@ impl DynBody {
     /// Steps in a row the body has been at rest, by speed or by place.
     fn resting(&self) -> u32 {
         self.slow_steps.max(self.still_steps)
+    }
+
+    /// Forgets how long the body has been at rest: something struck or
+    /// woke it, and the settling rules must not put it straight back to
+    /// sleep, which takes its velocity away.
+    fn stir(&mut self) {
+        self.anchor = self.curr;
+        self.place = self.curr.translation;
+        (self.slow_steps, self.still_steps, self.place_steps) = (0, 0, 0);
     }
 }
 
@@ -620,8 +643,8 @@ pub struct CollisionWorld {
     rests: Vec<PoseUpdate>,
     /// Breakable joints and the force (newtons) past which they break.
     breakers: Vec<(ImpulseJointHandle, f32)>,
-    /// [`AFTER_STEP_BUDGET`] (tests shrink it).
-    after_step_budget: Duration,
+    /// [`AFTER_STEP_BODIES`] (tests shrink it).
+    after_step_bodies: usize,
     /// Lists [`CollisionWorld::after_step`] fills every step, kept so as
     /// not to allocate them anew.
     after_step_scratch: AfterStepScratch,
@@ -892,7 +915,7 @@ impl CollisionWorld {
             activations: VecDeque::new(),
             rests: Vec::new(),
             breakers: Vec::new(),
-            after_step_budget: AFTER_STEP_BUDGET,
+            after_step_bodies: AFTER_STEP_BODIES,
             after_step_scratch: AfterStepScratch::default(),
             ragdolls: HashMap::new(),
             restored_bodies: HashMap::new(),
@@ -950,9 +973,24 @@ impl CollisionWorld {
         for h in handles {
             match self.physics.bodies.get_mut(h) {
                 Some(b) if b.is_fixed() => self.activate_handle(h),
-                Some(b) => b.wake_up(true),
+                Some(b) => {
+                    b.wake_up(true);
+                    self.stir(h);
+                }
                 None => {}
             }
+        }
+    }
+
+    /// [`DynBody::stir`] of the body `h`.
+    fn stir(&mut self, h: RigidBodyHandle) {
+        let id = self.physics.bodies.get(h).map(|b| b.user_data);
+        if let Some(d) = id
+            .and_then(|id| u64::try_from(id).ok())
+            .and_then(|id| self.bodies.get_mut(&id))
+            .filter(|d| d.handle == h)
+        {
+            d.stir();
         }
     }
 
@@ -1370,6 +1408,8 @@ impl CollisionWorld {
                 slow_steps: 0,
                 anchor: pose,
                 still_steps: 0,
+                place: pose.translation,
+                place_steps: 0,
                 jointed,
                 guarded: false,
                 joint_slow_steps: 0,
@@ -1939,12 +1979,11 @@ impl CollisionWorld {
 
     /// Records the poses of the bodies that moved, puts the settled ones
     /// to sleep and keeps the awake ones within [`MAX_ACTIVE_BODIES`].
-    /// Past [`AFTER_STEP_BUDGET`] the settling bookkeeping of the rest of
+    /// Past [`AFTER_STEP_BODIES`] the settling bookkeeping of the rest of
     /// the bodies waits for a later step (each step starts at another
     /// body, so every one gets its turn); poses, falls and the cap are
     /// always seen to (nothing is frozen for lack of time).
     fn after_step(&mut self) {
-        let t = Instant::now();
         let mut scratch = std::mem::take(&mut self.after_step_scratch);
         scratch.clear();
         let AfterStepScratch {
@@ -1955,7 +1994,6 @@ impl CollisionWorld {
             fallen,
             crossed,
         } = &mut scratch;
-        let mut over = false;
         let focus = havok_point(self.focus);
         order.extend(self.physics.active_bodies().map(|(h, _)| h));
         if !order.is_empty() {
@@ -2000,10 +2038,7 @@ impl CollisionWorld {
                 d.woke = self.steps;
             }
             d.seen = self.steps;
-            if n % 32 == 31 && !over {
-                over = t.elapsed() > self.after_step_budget;
-            }
-            if over {
+            if n >= self.after_step_bodies {
                 let idle = d.resting() >= CAP_SLOW_STEPS;
                 active.push(((at - focus).length_squared(), h, idle));
                 continue;
@@ -2038,12 +2073,22 @@ impl CollisionWorld {
                 d.anchor = d.curr;
                 d.still_steps = 0;
             }
+            if (d.curr.translation - d.place).length() < SETTLE_REACH {
+                d.place_steps += 1;
+            } else {
+                d.place = d.curr.translation;
+                d.place_steps = 0;
+            }
             // Settled by place, or slow for a long while: a slow slide (an
             // item creeping down a slope near its friction angle) goes on.
             let settles = if tight {
                 d.still_steps >= SETTLE_STEPS || d.joint_slow_steps >= JOINT_SLOW_STEPS
             } else {
-                d.still_steps >= SETTLE_STEPS || d.slow_steps >= SLOW_SETTLE_STEPS
+                d.still_steps >= SETTLE_STEPS
+                    || d.slow_steps >= SLOW_SETTLE_STEPS
+                    || (!d.jointed
+                        && d.place_steps >= SLOW_SETTLE_STEPS
+                        && linvel < SETTLE_REACH_SPEED)
             };
             if settles {
                 settled.push(h);
@@ -2142,6 +2187,8 @@ impl CollisionWorld {
             d.anchor = d.placed;
             d.slow_steps = 0;
             d.still_steps = 0;
+            d.place = d.placed.translation;
+            d.place_steps = 0;
             d.joint_slow_steps = 0;
             d.calm_steps = 0;
             d.calmed = false;
@@ -2215,6 +2262,15 @@ impl CollisionWorld {
         out
     }
 
+    /// Whether the body drawn by `draw` ([`PoseUpdate::draw`]) is at
+    /// rest: fixed or asleep. What has no body counts as at rest.
+    pub fn is_asleep(&self, draw: u64) -> bool {
+        self.bodies
+            .get(&draw)
+            .and_then(|d| self.physics.bodies.get(d.handle))
+            .is_none_or(|b| b.is_sleeping() || !b.is_dynamic())
+    }
+
     /// Activates the body drawn by `draw` ([`PoseUpdate::draw`]; a
     /// reference's key for its first body) and sets its velocity to
     /// `velocity` (game units per second): a hit, a gust. Returns whether
@@ -2224,6 +2280,7 @@ impl CollisionWorld {
             return false;
         };
         self.activate_handle(h);
+        self.stir(h);
         let v = havok_point(velocity);
         match self.physics.bodies.get_mut(h) {
             Some(b) if b.is_dynamic() && v.is_finite() => {
@@ -3587,6 +3644,49 @@ mod tests {
     }
 
     #[test]
+    fn a_body_that_shakes_about_one_place_is_put_to_sleep_too() {
+        let mut w = world();
+        // No gravity, no damping: only the pushes move it, to and fro over
+        // more than SETTLE_DISTANCE, always faster than SETTLE_LINEAR.
+        w.add_reference(1, "meshes/drifter.nif", at(0.0, 0.0, 500.0));
+        assert!(w.settle(Duration::from_secs(5)));
+        let h = w.physics.colliders.iter().next().map(|(h, _)| h).unwrap();
+        wake_all(&mut w);
+        let mut awake = SLOW_SETTLE_STEPS + 120;
+        for i in 0..awake {
+            // 0.5 m/s for half a second each way: 0.25 m.
+            let dir = if (i / 30) % 2 == 0 { 0.5 } else { -0.5 };
+            let body = w.physics.colliders.get(h).and_then(|c| c.parent()).unwrap();
+            w.physics.bodies[body].set_linvel(Vector::new(dir, 0.0, 0.0), false);
+            steps(&mut w, 1);
+            if w.physics.bodies[body].is_sleeping() {
+                awake = i;
+                break;
+            }
+        }
+        assert!(
+            (SLOW_SETTLE_STEPS - 2..SLOW_SETTLE_STEPS + 60).contains(&awake),
+            "asleep after {awake} steps"
+        );
+    }
+
+    #[test]
+    fn a_blow_on_a_settled_body_is_not_taken_away_again() {
+        let mut w = world();
+        w.add_reference(1, "meshes/drifter.nif", at(0.0, 0.0, 500.0));
+        assert!(w.settle(Duration::from_secs(5)));
+        wake_all(&mut w);
+        steps(&mut w, 2);
+        // As one slept on its own among awake ones: its counts stand.
+        let d = w.bodies.get_mut(&1).unwrap();
+        (d.still_steps, d.place_steps) = (SETTLE_STEPS, SLOW_SETTLE_STEPS);
+        assert!(w.kick(1, Vec3::new(35.0, 0.0, 0.0)));
+        steps(&mut w, 60);
+        let x = w.take_pose_updates(1.0)[0].position.x;
+        assert!((x - 35.0).abs() < 3.0, "{x}");
+    }
+
+    #[test]
     fn settling_inserts_in_the_order_things_were_added_whatever_builds_first() {
         // The first model builds slowly, the others at once, on four
         // workers: the bodies still come into being in the order added.
@@ -3788,9 +3888,9 @@ mod tests {
     }
 
     #[test]
-    fn over_the_after_step_budget_the_cap_still_holds() {
+    fn over_the_after_step_bound_the_cap_still_holds() {
         let mut w = world();
-        w.after_step_budget = Duration::ZERO;
+        w.after_step_bodies = 32;
         w.set_max_active(4);
         for k in 1..=40u64 {
             w.add_reference(k, "meshes/drifter.nif", at(0.0, 100.0 * k as f32, 500.0));
