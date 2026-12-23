@@ -346,6 +346,11 @@ impl State {
             return Pickpocketed::Placed { count: moved };
         }
         let moved = self.transfer_stolen(t.victim, player, t.form, t.count);
+        if moved > 0 {
+            // TODO(unverified): whether a pocket counts each take or once.
+            self.increment_stat("Pockets Picked", 1);
+            self.increment_stat("Items Pickpocketed", count_stat(moved));
+        }
         let value = self.item_info(t.form).map_or(0, |i| i.value.max(0));
         // TODO(unverified): Skyrim.esm has `fPickpocketSkillUsesCurve`
         // (0.8), likely an exponent on the value; not read until checked
@@ -377,6 +382,11 @@ impl State {
         let crime = self.commit_crime(crate::crime::CrimeKind::Pickpocket, victim, &seen);
         Pickpocketed::Caught { crime }
     }
+}
+
+/// A count as a stat takes it.
+fn count_stat(n: u32) -> i32 {
+    i32::try_from(n).unwrap_or(i32::MAX)
 }
 
 impl crate::Runtime {

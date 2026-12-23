@@ -23,7 +23,7 @@ use sky_loadorder::GlobalFormId;
 use sky_records::quest::Qust;
 use sky_records::{LString, RecordView};
 use sky_runtime::{ObjectNames, QuestStatus, Runtime};
-use sky_ui::{JournalObjective, JournalQuest, SaveRow};
+use sky_ui::{JournalObjective, JournalQuest, JournalStat, SaveRow};
 use sky_world::World;
 
 use crate::names::Names;
@@ -34,6 +34,23 @@ const MISCELLANEOUS: u32 = 6;
 const MAX_SAVES: usize = 1000;
 /// A file larger than this is listed as damaged without being read.
 const MAX_SAVE_BYTES: u64 = 64 << 20;
+
+/// The stats page's lines ([`sky_runtime::stats::PAGE`]), counted by
+/// `rt`. TODO(unverified): the favourite weapon, spell, school and shout
+/// are not kept, and show blank.
+pub fn stats(rt: &Runtime) -> Vec<JournalStat> {
+    sky_runtime::stats::PAGE
+        .iter()
+        .zip(0u8..)
+        .flat_map(|(names, category)| {
+            names.iter().map(move |&name| JournalStat {
+                name,
+                value: (!name.starts_with("Favorite ")).then(|| rt.query_stat(name)),
+                category,
+            })
+        })
+        .collect()
+}
 
 /// The quests of the journal and the miscellaneous objectives.
 pub fn quests(

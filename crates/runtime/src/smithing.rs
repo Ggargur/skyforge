@@ -162,9 +162,21 @@ impl State {
         }
         self.crafting.popped.clear();
         let made = self.give(p, recipe.created, recipe.count, Move::default());
+        if made > 0 {
+            self.count_smithed(recipe.created, "Weapons Made", "Armor Made");
+        }
         let value = self.item_info(recipe.created).map_or(0, |i| i.value.max(0));
         self.advance_skill(p, SMITHING, craft_xp(value as f32 * made as f32));
         made
+    }
+
+    /// One more `weapon` or `armor` stat, by what `item` is.
+    fn count_smithed(&mut self, item: GlobalFormId, weapon: &str, armor: &str) {
+        match self.item_info(item).map(|i| i.kind) {
+            Some(ItemType::Weapon) => self.increment_stat(weapon, 1),
+            Some(ItemType::Armor) => self.increment_stat(armor, 1),
+            _ => {}
+        }
     }
 
     /// The quality level the player would improve `item` to now.
@@ -294,6 +306,7 @@ impl State {
         self.crafting.popped.clear();
         let was = self.worst_temper(p, item);
         self.add_temper(p, item, q);
+        self.count_smithed(item, "Weapons Improved", "Armor Improved");
         let value = self.item_info(item).map_or(0.0, |i| i.value.max(0) as f32);
         let delta = value * (temper_value_mult(q) - temper_value_mult(was));
         self.advance_skill(p, SMITHING, temper_xp(delta, q - was));

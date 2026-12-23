@@ -62,6 +62,7 @@ impl<A: AudioOut> Session<A> {
                 data.date = crate::calendar::StartDate::from_world(&self.world).date_text(days);
                 data.level = rt.player_level();
                 data.progress = rt.level_meter().min(1.0);
+                data.stats = journal::stats(rt);
             }
         }
         let quests = data.quests.len();

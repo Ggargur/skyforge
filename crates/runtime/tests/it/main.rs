@@ -54,6 +54,7 @@ mod shouts;
 mod snapshot;
 mod snapshot_checks;
 mod sound;
+mod stats;
 mod story;
 mod tether;
 mod thievery;

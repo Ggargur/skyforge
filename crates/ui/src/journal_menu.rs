@@ -1,5 +1,5 @@
-//! The journal (`interface/quest_journal.swf`): the quests page and the
-//! system page (save, load, quit).
+//! The journal (`interface/quest_journal.swf`): the quests page, the
+//! general stats and the system page (save, load, quit).
 //!
 //! Sources: the compiled ActionScript of the game's own
 //! `quest_journal.swf`, read for how the movie behaves and what it expects
@@ -42,6 +42,10 @@
 //! - `IsOKtoLoad(i)`: the `ConfirmOKToLoad` callback. `SaveGame(i)`,
 //!   `LoadGame(i)`, `DeleteSave(i)`, `QuickSave`, `QuitToDesktop`,
 //!   `QuitToMainMenu`.
+//! - `updateStats`, as the stats page is first shown:
+//!   `StatsPage.PopulateStatsList(name, value, category, unused, …)`. The
+//!   movie has the six categories itself and shows `$name`'s translation
+//!   and the value's text.
 //! - `RequestIsOnPC`: `SystemPage.populateQuitList(true)`.
 //! - `PrepSaveGameScreenshot(i)`, a moment after a save is selected: the
 //!   `ScreenshotReady` callback, and the movie fills the save's card from
@@ -52,8 +56,7 @@
 //! - `CloseMenu(tab, quest, instance)`: the journal closes.
 //!
 //! Tab is the movie's back key (it leaves a sub-page first), Escape is sent
-//! as Tab, and J closes at once. The stats page is not filled
-//! (its tab is off).
+//! as Tab, and J closes at once.
 
 use crate::item_menu::{num, obj};
 use crate::menu::{Menu, UiCall, UiKey, UiMouse, Value};
@@ -64,6 +67,7 @@ pub const PATH: &str = "interface/quest_journal.swf";
 const ROOT: &str = "_root.QuestJournalFader.Menu_mc";
 const QUESTS: &str = "_root.QuestJournalFader.Menu_mc.QuestsFader.Page_mc";
 const TITLES: &str = "_root.QuestJournalFader.Menu_mc.QuestsFader.Page_mc.TitleList";
+const STATS: &str = "_root.QuestJournalFader.Menu_mc.StatsFader.Page_mc";
 const SYSTEM: &str = "_root.QuestJournalFader.Menu_mc.SystemFader.Page_mc";
 const CATEGORIES: &str = "_root.QuestJournalFader.Menu_mc.SystemFader.Page_mc.CategoryList";
 const SAVES: &str =
@@ -145,7 +149,19 @@ pub struct JournalQuest {
     pub objectives: Vec<JournalObjective>,
 }
 
-/// What the quests page and the bottom bar show.
+/// A line of the stats page.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct JournalStat {
+    /// Its name: the movie shows the translation of `$name`.
+    pub name: &'static str,
+    /// None for a line with nothing to show.
+    pub value: Option<i32>,
+    /// Which of the movie's six categories lists it, from 0 (general,
+    /// quest, combat, magic, crafting, crime).
+    pub category: u8,
+}
+
+/// What the pages and the bottom bar show.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct JournalData {
     pub quests: Vec<JournalQuest>,
@@ -157,6 +173,8 @@ pub struct JournalData {
     pub progress: f32,
     /// The quest to select (the last one looked at).
     pub selected: Option<u64>,
+    /// The stats page's lines, in the order listed.
+    pub stats: Vec<JournalStat>,
 }
 
 /// A save in the list.
@@ -268,8 +286,6 @@ impl JournalMenu {
             .invoke("_root.SetPlatform", &[num(0), false.into()]);
         self.menu
             .delegate("RestoreSavedSettings", &[num(page.tab()), false.into()]);
-        self.menu
-            .set(&format!("{ROOT}.StatsTab.disabled"), true.into());
         self.handle_calls();
     }
 
@@ -516,6 +532,29 @@ impl JournalMenu {
                     .invoke(&format!("{ROOT}.BottomBar_mc.SetPlayerInfo"), &args);
             }
             "RequestQuestsData" => self.send_quests(),
+            // Asked once, as the stats page is first shown. Four values a
+            // line: name, value, category and one the movie does not read.
+            "updateStats" => {
+                let args: Vec<Value> = self
+                    .data
+                    .stats
+                    .iter()
+                    .flat_map(|s| {
+                        let value = s.value.map_or_else(
+                            || Value::String(String::new()),
+                            |v| Value::Number(v.into()),
+                        );
+                        [
+                            Value::String(s.name.into()),
+                            value,
+                            num(s.category),
+                            num(0u8),
+                        ]
+                    })
+                    .collect();
+                self.menu
+                    .invoke(&format!("{STATS}.PopulateStatsList"), &args);
+            }
             "ToggleQuestActiveStatus" => {
                 if let Some(q) = index(1).filter(|&q| q != 0) {
                     self.events.push(JournalEvent::Toggle(q));

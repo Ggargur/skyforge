@@ -544,6 +544,8 @@ fn recipes_follow_their_perks_and_components() {
     // Out of leather: listed (an ingot is carried), not makeable.
     assert!(!rt.has_components(&recipe));
     assert_eq!(rt.craft(&recipe), 0);
+    // One sword made; the refusal makes none.
+    assert_eq!(rt.query_stat("Weapons Made"), 1);
 }
 
 #[test]
@@ -561,6 +563,7 @@ fn improving_follows_the_skill_the_perks_and_fortify_smithing() {
     // (50 − 13.29) × 2 + 13.29 = 86.71: Exquisite.
     assert_eq!(rt.temper_quality(g(SWORD)), 3);
     assert_eq!(rt.temper(&grindstone, g(SWORD)), Some(3));
+    assert_eq!(rt.query_stat("Weapons Improved"), 1);
     assert_eq!(rt.tempered(me, g(SWORD)), vec![3]);
     assert!(rt.skill_xp("smithing") > 0.0);
     // The other sword, then no better.
@@ -708,6 +711,8 @@ fn mixing_makes_potions_and_poisons_by_the_formula() {
     assert_eq!(plan.name_effect, g(DAMAGE_HEALTH));
     let (poison, _) = rt.mix(&[g(NIGHTSHADE), g(MIXED)]).unwrap();
     assert_eq!(rt.item_info(poison).unwrap().kind, ItemType::Poison);
+    assert_eq!(rt.query_stat("Potions Mixed"), 2);
+    assert_eq!(rt.query_stat("Poisons Mixed"), 1);
     // Damage Health and Restore Health together: a poison with both,
     // until Purity takes the restore out.
     let plan = rt.mix_plan(&[g(BLUE), g(NIGHTSHADE), g(MIXED)]).unwrap();
@@ -899,6 +904,8 @@ fn enchanting_weapons_and_apparel_and_recharging() {
     assert_eq!(rt.weapon_charge(me, new, 250.0), 250.0);
     assert_eq!(rt.item_count(me, g(PETTY_FILLED)), 1);
     assert!(rt.recharge(new, g(PETTY_FILLED)).is_none(), "full");
+    assert_eq!(rt.query_stat("Magic Items Made"), 1);
+    assert_eq!(rt.query_stat("Soul Gems Used"), 1);
 
     // Azura's Star empties instead of going.
     let armor = rt

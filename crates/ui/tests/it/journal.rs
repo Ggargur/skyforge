@@ -8,8 +8,8 @@ use ruffle_render::backend::ViewportDimensions;
 use ruffle_render::backend::null::NullRenderer;
 use sky_ui::journal_menu::{MAX_QUESTS, MAX_SAVE_ROWS};
 use sky_ui::{
-    JournalData, JournalEvent, JournalMenu, JournalObjective, JournalPage, JournalQuest, Menu,
-    SaveRow, ScriptBudget, UiAssets, UiKey, Value,
+    JournalData, JournalEvent, JournalMenu, JournalObjective, JournalPage, JournalQuest,
+    JournalStat, Menu, SaveRow, ScriptBudget, UiAssets, UiKey, Value,
 };
 use sky_vfs::Vfs;
 
@@ -102,6 +102,7 @@ fn data() -> JournalData {
         level: 12,
         progress: 0.5,
         selected: None,
+        ..Default::default()
     }
 }
 
@@ -377,4 +378,43 @@ fn the_longest_lists_stay_well_under_the_script_budget() {
         assert!(peaks.actions * 3 < ScriptBudget::GAME.actions, "{peaks:?}");
         assert!(peaks.heap * 4 < ScriptBudget::GAME.heap as i64, "{peaks:?}");
     }
+}
+
+#[test]
+#[ignore = "needs SKYRIM_DATA"]
+fn the_stats_page_lists_the_lines_by_category() {
+    let line = |name, value, category| JournalStat {
+        name,
+        value,
+        category,
+    };
+    let data = JournalData {
+        stats: vec![
+            line("Locations Discovered", Some(3), 0),
+            line("Days Passed", Some(12), 0),
+            line("Quests Completed", Some(2), 1),
+            line("Favorite Weapon", None, 2),
+            line("Murders", Some(1), 5),
+        ],
+        ..data()
+    };
+    let mut m = open(JournalPage::Stats, data);
+    const STATS: &str = "_root.QuestJournalFader.Menu_mc.StatsFader.Page_mc";
+    let list = format!("{STATS}._StatsList");
+    let shown =
+        |m: &mut JournalMenu, i: usize, f: &str| text(m, &format!("{list}.Entry{i}.{f}.text"));
+    let count = |m: &mut JournalMenu| get(m, &format!("{list}.EntriesA.length"));
+    assert_eq!(count(&mut m), Value::Number(2.0));
+    assert_eq!(shown(&mut m, 0, "textField"), "Locations Discovered");
+    assert_eq!(shown(&mut m, 0, "valueText"), "3");
+    // Down to the next category.
+    tap(&mut m, UiKey::Down);
+    assert_eq!(count(&mut m), Value::Number(1.0));
+    assert_eq!(shown(&mut m, 0, "textField"), "Quests Completed");
+    assert_eq!(shown(&mut m, 0, "valueText"), "2");
+    tap(&mut m, UiKey::Down);
+    assert_eq!(shown(&mut m, 0, "textField"), "Favorite Weapon");
+    // Tab closes from here.
+    tap(&mut m, UiKey::Tab);
+    assert!(!m.is_open());
 }

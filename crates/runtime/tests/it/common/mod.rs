@@ -927,6 +927,7 @@ pub fn library() -> Vec<Script> {
             .func("", "StopCombat", nat("None", &[])),
         Script::new("Quest")
             .extends("Form")
+            .func("", "CompleteQuest", nat("None", &[]))
             .func("", "GetCurrentStageID", nat("Int", &[]))
             .func("", "SetCurrentStageID", nat("Bool", &[i]))
             .func("", "IsStageDone", nat("Bool", &[i]))

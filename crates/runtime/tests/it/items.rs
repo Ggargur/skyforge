@@ -144,6 +144,11 @@ fn picking_up_hides_the_reference_and_an_owned_item_is_stolen() {
 
     let sword = rt.pick_up(iid(ROOM_SWORD), player).expect("sword");
     assert_eq!(sword.owner, Some(iid(NPC)), "the NPC owns it");
+    assert_eq!(
+        rt.query_stat("Items Stolen"),
+        1,
+        "the sword, not the potion"
+    );
     assert_eq!(sword.stolen, 1);
     assert_eq!(rt.inventory(player).stolen_count(iid(SWORD)), 1);
 

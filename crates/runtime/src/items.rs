@@ -342,6 +342,9 @@ impl State {
         } else {
             stolen_before
         };
+        if owner.is_some() && taker == self.player {
+            self.increment_stat("Items Stolen", i32::try_from(count).unwrap_or(i32::MAX));
+        }
         if self.inventories.held.len() < MAX_HELD {
             self.inventories.held.insert(r, taker);
         } else if let Some(s) = self.reference(r) {
@@ -483,6 +486,9 @@ impl State {
         count: u32,
     ) -> u32 {
         let moved = self.transfer(from, to, form, count);
+        if moved > 0 && to == self.player {
+            self.increment_stat("Items Stolen", i32::try_from(moved).unwrap_or(i32::MAX));
+        }
         if moved > 0
             && let Some(inv) = self.inventories.by_holder.get_mut(&to)
         {

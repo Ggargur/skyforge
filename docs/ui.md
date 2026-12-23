@@ -711,6 +711,11 @@ sub-page first).
   whole description, and long names shrink to their fields. Enter tracks
   or untracks a quest (saved). M shows the selected objective's target on
   the [world map](#world-map).
+- **General stats**: the movie's six categories (general, quest, combat,
+  magic, crafting, crime) and the lines the game gives them, each the
+  number `Game.QueryStat` answers ([what is counted](#general-stats)).
+  Up and down change the category, the wheel scrolls the lines. The
+  favourite weapon, spell, school and shout show blank.
 - **System**: quicksave, save, load and quit, through the same paths as F5
   and F9; a refused save or load says why. A load replaces the game, the
   menu included. A save's row is what it is or where it was made (the movie
@@ -729,8 +734,47 @@ first): the movie's work grows with the square of the list. TODO(unverified): th
 (by type, then name), whether a quicksave closes the menu, and the wording
 of a save's line.
 
-Not done: the stats page (its tab is off), and an alias tag of an empty alias stays as
-written, as in dialogue.
+Not done: an alias tag of an empty alias stays as written, as in dialogue.
+
+### General stats
+
+The names of the 104 lines are those of `interface/translate_english.txt`
+and of the Creation Kit wiki's `QueryStat` list (read through
+papyrus.bellcube.dev). TODO(unverified): which category each line is in
+(web search excerpts place only some), and the rules below: what the
+original counts as one of each is not known.
+
+| Counted by the port | When |
+|---|---|
+| People, Animals, Creatures, Undead, Daedra, Automatons Killed | the player's kill, by the actor's type keyword |
+| Locations Discovered | a map marker found |
+| Days Passed | whole days of the game clock |
+| Hours Slept, Hours Waiting | each hour of the menu |
+| Skill Increases, Training Sessions | a skill goes up, a trainer's lesson |
+| Books Read, Skill Books Read, Spells Learned | a book read for the first time, a tome learned from |
+| Food Eaten, Potions Used, Poisons Used, Ingredients Eaten | used from the inventory or a hotkey |
+| Potions Mixed, Poisons Mixed, Magic Items Made, Soul Gems Used, Souls Trapped | the alchemy lab, the enchanter, a recharge, a soul taken |
+| Weapons and Armor Made and Improved | each craft or improvement, not each item of one |
+| Words Of Power Learned and Unlocked, Times Shouted | the player's |
+| Quests Completed and the line of its type | once, a quest with objectives of type main, college, thieves, brotherhood, companions, daedric, side, civil war, Dawnguard or Dragonborn |
+| Locks Picked, Pockets Picked, Items Pickpocketed, Items Stolen | each lock opened by the pick, each take |
+| Assaults, Murders, Trespasses, Total Lifetime Bounty, Largest Bounty | a witnessed crime that adds gold (Largest: the most owed to one hold) |
+| Times Jailed, Days Jailed, Jail Escapes | sent to jail, a sentence served, an escape |
+
+The game's own scripts count, through `IncrementStat`, among others: Horses
+and Houses Owned, Persuasions, Bribes, Intimidations, Necks Bitten,
+Werewolf Transformations, Standing Stones Found, Nirnroots Found, Wings
+Plucked, Stores Invested In, Questlines Completed and Brawls Won, as far as
+the port runs those scripts.
+
+Stay at 0 (nothing counts them): Dungeons Cleared, Gold Found, Most Gold
+Carried, Chests Looted, Barters, Days as a Vampire and as a Werewolf,
+Vampirism Cures, Mauls, Misc Objectives Completed, Critical Strikes, Sneak
+Attacks, Backstabs, Weapons Disarmed, Bunnies Slaughtered, Dragon Souls
+Collected, Shouts Learned, Unlocked and Mastered, Ingredients Harvested,
+Fines Paid, Horses Stolen and the nine holds' bounties. A save from before
+this counted only kills, locations, skills, levels, training and what
+scripts counted; the rest starts at 0.
 
 ## Main menu
 
@@ -1041,7 +1085,7 @@ script-guard commit, from a fork ([Modded menus](#modded-menus)).
 
 ## Not done
 
-- In the journal: the stats page, settings, controls and help (#284).
+- In the journal: settings, controls and help (#284).
 - The other menus: the local map
   menu and fast travel (#286), the loading screens' models and the character
   menu (#288).

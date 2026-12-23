@@ -84,6 +84,10 @@ fn a_skill_book_raises_its_skill_once() {
     assert_eq!(rt.item_count(player, iid(SKILL_BOOK)), 1);
     let again = rt.read_book(player, iid(SKILL_BOOK), ReadFrom::Inventory);
     assert_eq!(again, BookRead::default());
+    // One book, one skill book, however often it is opened.
+    for stat in ["Books Read", "Skill Books Read"] {
+        assert_eq!(rt.query_stat(stat), 1, "{stat}");
+    }
     assert_eq!(rt.actor_value(player, "Destruction"), Some(21.0));
 }
 
@@ -117,6 +121,8 @@ fn a_spell_tome_teaches_its_spell_from_the_inventory_and_is_used_up() {
     let again = rt.read_book(player, iid(TOME), ReadFrom::Inventory);
     assert_eq!(again.already_known, Some(iid(FLAMES)));
     assert!(!again.consumed);
+    assert_eq!(rt.query_stat("Spells Learned"), 1);
+    assert_eq!(rt.query_stat("Books Read"), 1);
     assert_eq!(rt.item_count(player, iid(TOME)), 1);
 }
 
