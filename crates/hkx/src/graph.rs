@@ -1343,9 +1343,10 @@ struct Slot {
 }
 
 /// The first machine at or below `id` with a global wildcard for
-/// `event`: pushes `(machine, state)` for it and for each machine above.
+/// `event` whose condition holds: pushes `(machine, state)` for the nested
+/// state it names, for it and for each machine above.
 fn global_path(
-    p: &Project,
+    of: (&Project, &Instance),
     graph: u16,
     id: NodeId,
     event: u16,
@@ -1353,6 +1354,7 @@ fn global_path(
     seen: &mut HashSet<u64>,
     path: &mut Vec<(u64, i32)>,
 ) -> bool {
+    let (p, a) = of;
     // Each node once: shared subtrees and cycles cost nothing more.
     if depth > MAX_DEPTH || !seen.insert(key(graph, id)) {
         return false;
@@ -1361,11 +1363,13 @@ fn global_path(
         return false;
     };
     let mut under = |g: u16, child: Option<NodeId>, path: &mut Vec<(u64, i32)>| {
-        child.is_some_and(|c| global_path(p, g, c, event, depth + 1, seen, path))
+        child.is_some_and(|c| global_path(of, g, c, event, depth + 1, seen, path))
     };
     match &node.kind {
         NodeKind::StateMachine(sm) => {
-            let own = sm.wildcard.iter().find(|t| {
+            let conds = p.data.get(usize::from(graph));
+            let conds = conds.and_then(|d| d.conditions.get(id as usize)?.last());
+            let own = sm.wildcard.iter().enumerate().find(|(i, t)| {
                 let local = usize::try_from(t.event).ok();
                 let global = local.and_then(|e| p.data.get(usize::from(graph))?.events.get(e))
                     == Some(&event);
@@ -1373,8 +1377,16 @@ fn global_path(
                     && t.flags & transition_flags::IS_GLOBAL_WILDCARD != 0
                     && t.flags & transition_flags::DISABLED == 0
                     && sm.state_index(t.to_state).is_some()
+                    && a.holds(t, conds.and_then(|c| c.get(*i)))
             });
-            if let Some(t) = own {
+            if let Some((_, t)) = own {
+                if t.flags & transition_flags::TO_NESTED_STATE_ID_IS_VALID != 0
+                    && let Some(i) = sm.state_index(t.to_state)
+                    && let Some(g) = sm.states[i].generator
+                    && let Some(inner) = a.first_machine(p, graph, g)
+                {
+                    path.push((inner, t.to_nested_state));
+                }
                 path.push((key(graph, id), t.to_state));
                 return true;
             }
@@ -1519,7 +1531,8 @@ impl Instance {
     /// Takes a global wildcard (`IS_GLOBAL_WILDCARD`) for `name` in a
     /// machine the graph is not in: the next update puts every machine
     /// above it in the state that holds it, and that machine in the
-    /// state the transition names. False when no machine has one.
+    /// state the transition names (and the nested one, if it names one).
+    /// False when no machine has one whose condition holds.
     ///
     /// TODO(unverified): that a global wildcard enters its machine from
     /// anywhere is read from the flag's name (HKX2Library); the vanilla
@@ -1531,7 +1544,7 @@ impl Instance {
         };
         let mut path = Vec::new();
         let mut seen = HashSet::new();
-        if !global_path(p, 0, root, event, 0, &mut seen, &mut path) {
+        if !global_path((p, self), 0, root, event, 0, &mut seen, &mut path) {
             return false;
         }
         self.forced = path.into_iter().collect();
@@ -2120,7 +2133,7 @@ impl Instance {
             self.nested.contains_key(&k) && self.is_active(k)
                 || self.restarts(p, graph, id, node, sm, effect)
         });
-        let forced = self.forced.remove(&k);
+        let forced = (self.forced.remove(&k)).filter(|&s| sm.state_index(s).is_some());
         if let Some(state) = forced.filter(|_| !self.is_active(k)) {
             self.nested.insert(k, state);
         }
@@ -2304,6 +2317,14 @@ impl Instance {
         }
     }
 
+    /// Whether the condition of `t`, parsed in `c`, lets it be taken.
+    fn holds(&self, t: &Transition, c: Option<&Option<Arc<Expr>>>) -> bool {
+        t.flags & transition_flags::DISABLE_CONDITION != 0
+            || t.condition.is_none()
+            || c.and_then(|c| c.as_ref())
+                .is_some_and(|e| e.eval(&self.vars) != 0.0)
+    }
+
     /// The transition the current state takes this update, if any.
     fn pick_transition<'s>(
         &self,
@@ -2321,13 +2342,6 @@ impl Instance {
             (&sm.states[si].transitions, conds.get(si)),
             (&sm.wildcard, conds.last()),
         ];
-        let holds = |t: &Transition, c: Option<&Option<Arc<Expr>>>| {
-            if t.flags & transition_flags::DISABLE_CONDITION != 0 || t.condition.is_none() {
-                return true;
-            }
-            c.and_then(|c| c.as_ref())
-                .is_some_and(|e| e.eval(&self.vars) != 0.0)
-        };
         let ok = |t: &Transition| {
             t.flags & transition_flags::DISABLED == 0
                 && sm.state_index(t.to_state).is_some()
@@ -2341,7 +2355,7 @@ impl Instance {
                 for (i, t) in list.iter().enumerate() {
                     let local = usize::try_from(t.event).ok();
                     let matches = local.and_then(|l| data.events.get(l)) == Some(&ev);
-                    if matches && ok(t) && holds(t, c.and_then(|c| c.get(i))) {
+                    if matches && ok(t) && self.holds(t, c.and_then(|c| c.get(i))) {
                         return Some(t);
                     }
                 }
@@ -2354,7 +2368,7 @@ impl Instance {
                     && t.condition.is_some()
                     && t.flags & transition_flags::DISABLE_CONDITION == 0
                     && ok(t)
-                    && holds(t, c.and_then(|c| c.get(i)))
+                    && self.holds(t, c.and_then(|c| c.get(i)))
                 {
                     return Some(t);
                 }

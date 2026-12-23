@@ -2373,3 +2373,32 @@ fn a_global_wildcard_enters_a_machine_the_graph_is_not_in() {
     a.update(&p, 0.1);
     assert_eq!(a.active_states(&p), ["Sit", "SitExit"]);
 }
+
+/// Forced through a global wildcard, the machine below goes to the nested
+/// state it names (the vanilla `FurnitureState` idles), and its condition
+/// counts.
+#[test]
+fn a_global_wildcard_keeps_its_nested_state_and_its_condition() {
+    let entered = |condition: &str, nested| {
+        let mut g = attack_and_outro(0, 0).graphs[0].clone();
+        if let NodeKind::StateMachine(sm) = &mut g.nodes[0].kind {
+            sm.wildcard = vec![Transition {
+                flags: transition_flags::IS_GLOBAL_WILDCARD
+                    | transition_flags::TO_NESTED_STATE_ID_IS_VALID,
+                condition: Some(condition.into()),
+                to_nested_state: nested,
+                ..on(1, 1)
+            }];
+        }
+        let p = Project::new(character("male"), vec![("Behaviors\\Root.hkx".into(), g)]);
+        let mut a = Instance::new(&p);
+        a.update(&p, 0.1);
+        let took = a.enter_global(&p, "next");
+        a.update(&p, 0.1);
+        (took, a.active_states(&p).join(" "))
+    };
+    assert_eq!(entered("1 == 1", 1), (true, "Attack Outro".into()));
+    // A nested state that is not there leaves the machine to its start.
+    assert_eq!(entered("1 == 1", 9), (true, "Attack Swing".into()));
+    assert_eq!(entered("1 == 0", 1), (false, "Idle".into()));
+}
