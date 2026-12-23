@@ -30,6 +30,9 @@ use crate::state::State;
 /// quest escorts).
 pub const MAX_TEAMMATES: usize = 64;
 
+/// The actor value of a follower told to wait.
+pub(crate) const WAITING: &str = "waitingforplayer";
+
 /// Whether a save may hold `list` as the teammates: what a decoder
 /// refuses (more than [`MAX_TEAMMATES`], or one twice; it is sorted).
 pub fn check(list: &[GlobalFormId]) -> Result<(), String> {
@@ -92,8 +95,7 @@ impl Runtime {
 
     /// Whether `actor` was told to wait (`WaitingForPlayer`).
     pub fn is_waiting_for_player(&self, actor: GlobalFormId) -> bool {
-        self.actor_value(actor, "waitingforplayer")
-            .is_some_and(|v| v != 0.0)
+        self.actor_value(actor, WAITING).is_some_and(|v| v != 0.0)
     }
 
     /// Whether blows of the player are not to count for `actor`

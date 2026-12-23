@@ -49,8 +49,9 @@
 //!   player's level, with a new seed. A container without the flag keeps
 //!   what the player left in it.
 //!
-//! A follower away from home stays the player's teammate; a dead one that
-//! respawns is one no longer ([`crate::teammates`]).
+//! A follower away from home stays the player's teammate, and one told to
+//! wait still waits; a dead one that respawns is a teammate no longer
+//! ([`crate::teammates`]).
 //!
 //! Nothing here is saved on its own: the actors and containers are the
 //! saved state they are changed in (`RUNT`, `INVT`), and the timer that
@@ -70,6 +71,7 @@ use sky_world::leveling::{CellLeft, MAX_LOCKS};
 use crate::natives::lock;
 use crate::runtime::Runtime;
 use crate::state::State;
+use crate::teammates::WAITING;
 
 /// Saved cell timers ([`crate::RuntimeSnapshot::resets`]).
 #[derive(Debug, Clone, PartialEq, Default)]
@@ -195,7 +197,17 @@ impl State {
         }
         let resets = self.world.leveling().take_resets();
         for &id in &resets.references {
+            // A follower told to wait elsewhere still waits; a dead one
+            // that respawns below does not.
+            let waits = self
+                .is_teammate(id)
+                .then(|| self.av_get(id, WAITING))
+                .flatten()
+                .filter(|&v| v != 0.0);
             self.forget_derived(id);
+            if let Some(v) = waits {
+                self.av_set_base(id, WAITING, v);
+            }
         }
         if resets.contents.is_empty() {
             return;

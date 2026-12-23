@@ -348,8 +348,8 @@ fn a_dead_actor_respawns_by_its_bases_flags() {
     assert!(rt.take_changed_references().contains(&lid(LAIR_BANDIT)));
 }
 
-/// A follower away from home is still one when its home cell resets; a
-/// dead one that respawns is not.
+/// A follower away from home is still one when its home cell resets, and
+/// still waits when told to; a dead one that respawns is and does neither.
 #[test]
 fn a_reset_ends_a_teammate_only_when_it_respawns() {
     let w = world();
@@ -364,13 +364,19 @@ fn a_reset_ends_a_teammate_only_when_it_respawns() {
     for a in [LAIR_BOSS, LAIR_HERMIT] {
         rt.set_reference_location(lid(a), [0.0; 3], [0.0; 3], lid(CAVE));
     }
+    for a in [LAIR_BOSS, LAIR_BANDIT] {
+        rt.set_actor_value(lid(a), "WaitingForPlayer", 1.0);
+    }
     assert!(rt.kill(lid(LAIR_BANDIT), None));
     rt.cell_hidden(lid(LAIR), &lair_refs());
     come_back(&mut rt, &w, 100.0);
     assert!(rt.is_player_teammate(lid(LAIR_BOSS)), "away, alive");
+    assert!(rt.is_waiting_for_player(lid(LAIR_BOSS)), "told to wait");
+    assert!(!rt.is_waiting_for_player(lid(LAIR_HERMIT)));
     assert!(rt.is_player_teammate(lid(LAIR_HERMIT)), "away, alive");
     assert!(!rt.is_dead(lid(LAIR_BANDIT)));
     assert!(!rt.is_player_teammate(lid(LAIR_BANDIT)), "respawned");
+    assert!(!rt.is_waiting_for_player(lid(LAIR_BANDIT)), "respawned");
 }
 
 #[test]
