@@ -371,6 +371,39 @@ fn the_places_image_space_grades_the_world() {
     assert!(!shot(-100.0, own, false, false), "water's own first");
 }
 
+/// Contrast scales around 0.5 in the pass itself, whatever the frame holds:
+/// a flat dark frame goes black under contrast 2.
+#[test]
+#[ignore = "needs a GPU"]
+fn the_pass_scales_contrast_around_mid_grey() {
+    let gpu = pollster::block_on(Gpu::headless()).expect("gpu");
+    let mut r = Renderer::new(&gpu, Offscreen::FORMAT, ShadingSpace::default());
+    let target = Offscreen::new(&gpu.device, SIZE, SIZE, r.color_format());
+    let mut frame = |contrast| {
+        let lighting = Lighting {
+            image_space: Some(ColorGrade {
+                contrast,
+                ..ColorGrade::default()
+            }),
+            ..Lighting::default()
+        };
+        let dark = wgpu::Color {
+            r: 0.1,
+            g: 0.1,
+            b: 0.1,
+            a: 1.0,
+        };
+        let (camera, plan) = (FlyCamera::default(), FramePlan::default());
+        r.render(&target.view, (SIZE, SIZE), &camera, &lighting, &plan, dark);
+        let px = target
+            .read_rgba8(&gpu.device, &gpu.queue)
+            .expect("readback");
+        middle(px.as_chunks::<4>().0)
+    };
+    assert!(frame(1.0)[0] > 0, "the frame is dark, not black");
+    assert_eq!(frame(2.0)[..3], [0, 0, 0]);
+}
+
 /// Running image space modifiers grade, tint and cover the world's frame,
 /// above the water too; a hidden world is drawn without them.
 #[test]

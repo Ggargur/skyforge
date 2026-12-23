@@ -12,7 +12,7 @@
 //!   size says how many keys it has.
 //! * A key is a time and a value (two floats); a colour key (`TNAM` tint,
 //!   `NAM3` fade) is a time and red, green, blue, alpha (five floats).
-//!   Times are a share of the duration, 0 to 1 (eight records that are not
+//!   Times are a share of the duration, 0 to 1 (eleven records that are not
 //!   animatable have later keys, up to 10).
 //! * `BNAM` blur radius, `VNAM` double vision strength, `RNAM` `SNAM`
 //!   `UNAM` `NAM1` `NAM2` radial blur (strength, ramp up, start, ramp down,

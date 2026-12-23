@@ -494,11 +494,11 @@ water the water's own goes first.
   holds there).
 - **How.** Saturation; then the tint, mixed in as the pixel's luminance in
   the tint's colour (the same wiki excerpt: at full amount the picture is
-  shades of the colour); then contrast around the frame's mean luminance
-  (xEdit's Fallout: New Vegas `IMGS` has an "Avg Lum Value" beside the
-  contrast; Skyrim's has none, so TODO(unverified) that it is the frame's
-  mean); then brightness. The mean comes from 32 by 18 texels, read in the
-  vertex stage.
+  shades of the colour); then brightness.
+- **Contrast is not drawn** for places. No public source says what the
+  original scales it around (TODO(unverified), #421), and around the 0.5
+  the pass uses for water and modifiers the vanilla contrasts (1 to 2)
+  turn nights outdoors black.
 - **Not drawn.** The `HNAM` HDR values (eye adaptation, bloom, white,
   sunlight and sky scale) and depth of field. The world map and a menu's own
   scene are drawn without any of it. `--no-image-space` leaves the places'

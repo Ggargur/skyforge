@@ -98,7 +98,7 @@ pub fn assemble_interior(
         .interior_cell(cell)
         .with_context(|| format!("assembling cell {cell:?}"))?;
     let lighting = Lighting {
-        image_space: scene.image_space.map(|g| crate::water::color_grade(&g)),
+        image_space: scene.image_space.map(|g| crate::water::place_grade(&g)),
         ..adapt::cell_lighting(scene.lighting.as_ref())
     };
     let lights = adapt::point_lights(&scene);

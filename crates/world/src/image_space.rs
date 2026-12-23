@@ -7,6 +7,12 @@
 //! excerpt: a worldspace gets one only through its weather). A cell without
 //! `XCIM` has none: neither `LGTM` nor the default objects of xEdit's
 //! definitions name one (TODO(unverified): what the original shows there).
+//!
+//! `DefaultImageSpaceInterior` and `DefaultImageSpaceExterior` have no
+//! `CNAM` or `TNAM`: their values are in the older `ENAM` layout of xEdit's
+//! definitions, which is not decoded, so they grade nothing here. By its
+//! name the first is the likeliest one for a cell without `XCIM`
+//! (TODO(unverified)).
 
 use sky_esp::Signature;
 use sky_loadorder::GlobalFormId;

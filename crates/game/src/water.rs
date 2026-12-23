@@ -140,6 +140,17 @@ pub fn color_grade(g: &Grading) -> ColorGrade {
     }
 }
 
+/// [`color_grade`] of a cell's or a weather's image space, its contrast
+/// left out: no public source says what the original scales around
+/// (TODO(unverified), #421), and around the grade pass's 0.5 the vanilla
+/// contrasts turn nights outdoors black.
+pub fn place_grade(g: &Grading) -> ColorGrade {
+    ColorGrade {
+        contrast: 1.0,
+        ..color_grade(g)
+    }
+}
+
 /// The style of water type `id` with its image space but without its
 /// related waters; `None` when it cannot be read.
 fn plain_style_of(
