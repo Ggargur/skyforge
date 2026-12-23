@@ -1,7 +1,8 @@
 //! Character creation in a running game: the movie
 //! ([`sky_ui::race_sex_menu`]) opened for `Game.ShowRaceMenu` (or
 //! `--race-menu`), its choices handed to the runtime
-//! ([`sky_runtime::character`]) and the camera before the player.
+//! ([`sky_runtime::character`]) and the camera before the player. Another
+//! race or sex sends the movie that one's lists.
 //!
 //! The figure turns when the mouse is dragged with the right button held;
 //! the camera stays, and stops short of a wall behind it.
@@ -11,8 +12,9 @@
 //! and the speed are chosen here.
 
 use super::*;
-use sky_runtime::character::Look;
-use sky_ui::{RaceEntry, RaceSexEvent, RaceSexInfo};
+use sky_records::actors::HeadPartType;
+use sky_runtime::character::{Choices, Feature, Look};
+use sky_ui::{Choice, Control, RaceEntry, RaceSexEvent, RaceSexInfo};
 
 /// Distance of the camera from the player, and its height over the feet,
 /// for the face and for the whole body (game units).
@@ -32,6 +34,8 @@ pub(super) struct RaceMenu {
 struct Open {
     /// The races listed, in the menu's order.
     races: Vec<GlobalFormId>,
+    /// What the list sliders walk.
+    choices: Vec<Choices>,
     face: bool,
     /// The figure's heading away from the camera (radians).
     turn: f32,
@@ -94,7 +98,10 @@ impl<A: AudioOut> Session<A> {
             // TODO(unverified): that the original lists them by name.
             races.sort_by(|a, b| a.1.name.cmp(&b.1.name));
             let look = rt.player_look();
+            let choices = rt.character_choices();
             let info = RaceSexInfo {
+                weight: rt.player_weight(),
+                choices: sliders(&choices),
                 race: races
                     .iter()
                     .position(|r| Some(r.0) == look.map(|l| l.race))
@@ -107,6 +114,7 @@ impl<A: AudioOut> Session<A> {
                 menu.open(info);
                 self.race_menu.open = Some(Open {
                     races: races.iter().map(|r| r.0).collect(),
+                    choices,
                     face: true,
                     turn: 0.0,
                 });
@@ -118,6 +126,7 @@ impl<A: AudioOut> Session<A> {
         };
         for event in events {
             let was = rt.player_look();
+            let relist = matches!(event, RaceSexEvent::Race(_) | RaceSexEvent::Female(_));
             match event {
                 RaceSexEvent::Race(i) => {
                     if let (Some(&race), Some(was)) = (open.races.get(i), was) {
@@ -129,9 +138,22 @@ impl<A: AudioOut> Session<A> {
                         rt.set_player_look(Look { female, ..was });
                     }
                 }
+                RaceSexEvent::Weight(weight) => rt.set_player_weight(weight),
+                RaceSexEvent::Choice(control, at) => {
+                    let list = (open.choices.iter()).find(|c| c.feature == feature_of(control));
+                    if let Some((c, &form)) = list.and_then(|c| Some((c, c.forms.get(at)?))) {
+                        rt.choose_feature(c.feature, form);
+                    }
+                }
                 RaceSexEvent::Zoom(face) => open.face = face,
                 RaceSexEvent::Done(name) => rt.set_player_name(&name),
                 RaceSexEvent::Sound(_) => {}
+            }
+            if relist && ui.race_sex_open() {
+                open.choices = rt.character_choices();
+                if let Some(menu) = ui.race_sex() {
+                    menu.set_choices(sliders(&open.choices));
+                }
             }
         }
         if !ui.race_sex_open() {
@@ -155,6 +177,33 @@ impl<A: AudioOut> Session<A> {
             ..self.camera
         })
     }
+}
+
+/// The menu's slider for each kind of choice.
+const CONTROLS: [(Feature, Control); 7] = [
+    (Feature::Part(HeadPartType::Hair), Control::Hair),
+    (Feature::HairColor, Control::HairColor),
+    (Feature::Part(HeadPartType::FacialHair), Control::FacialHair),
+    (Feature::Part(HeadPartType::Eyes), Control::Eyes),
+    (Feature::Part(HeadPartType::Eyebrows), Control::Brows),
+    (Feature::Part(HeadPartType::Scar), Control::Scar),
+    (Feature::Complexion, Control::Complexion),
+];
+
+fn feature_of(control: Control) -> Feature {
+    CONTROLS[control as usize].0
+}
+
+fn sliders(choices: &[Choices]) -> Vec<Choice> {
+    let control = |f| CONTROLS.iter().find(|c| c.0 == f).map(|c| c.1);
+    let slider = |c: &Choices| {
+        Some(Choice {
+            control: control(c.feature)?,
+            at: c.at,
+            count: c.forms.len(),
+        })
+    };
+    choices.iter().filter_map(slider).collect()
 }
 
 /// `distance` cut short of a wall `hit` units away.

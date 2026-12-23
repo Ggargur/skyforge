@@ -601,6 +601,9 @@ pub struct Scene {
     /// Texture → resident materials that bind it.
     users: HashMap<String, Vec<MaterialId>>,
     ready_models: VecDeque<String>,
+    /// Head models asked for before their actor is added: their vertices
+    /// are kept, as an actor's head's are.
+    awaited_heads: HashSet<String>,
     ready_textures: VecDeque<String>,
     lru: Lru<Res>,
     budget: u64,
@@ -759,6 +762,7 @@ impl Scene {
             waiters: TextureWaiters::default(),
             users: HashMap::new(),
             ready_models: VecDeque::new(),
+            awaited_heads: HashSet::new(),
             ready_textures: VecDeque::new(),
             lru: Lru::default(),
             budget: DEFAULT_GPU_BUDGET,
@@ -876,6 +880,28 @@ impl Scene {
     }
 
     /// Places instances and queues their models.
+    /// Whether every model of `recipe` is resident (or failed to load);
+    /// requests those that are not, so that the actor it replaces can stay
+    /// until this one can be drawn whole.
+    pub fn actor_ready(&mut self, recipe: &ActorRecipe) -> bool {
+        let recipe = recipe.normalized();
+        self.awaited_heads.clear();
+        let mut ready = true;
+        for p in &recipe.parts {
+            if self.resident.contains_key(&p.model) {
+                continue;
+            }
+            self.models.request(&p.model);
+            if !matches!(self.models.get(&p.model), AssetState::Failed(_)) {
+                ready = false;
+                if p.head {
+                    self.awaited_heads.insert(p.model.clone());
+                }
+            }
+        }
+        ready
+    }
+
     pub fn add_instances(&mut self, instances: impl IntoIterator<Item = Instance>) {
         for inst in instances {
             let key = normalize_path(&inst.model);
@@ -2190,7 +2216,8 @@ impl Scene {
         let head = self
             .actors
             .iter()
-            .any(|(_, _, r)| r.parts.iter().any(|p| p.head && p.model == key));
+            .any(|(_, _, r)| r.parts.iter().any(|p| p.head && p.model == key))
+            || self.awaited_heads.contains(key);
         for s in &model.shapes {
             let mesh = match &s.skin {
                 Some(skin) => r.upload_skinned_mesh(&s.mesh, &skin.vertices),
