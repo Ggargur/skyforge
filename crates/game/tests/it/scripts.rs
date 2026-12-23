@@ -927,6 +927,45 @@ fn loading_a_save_draws_a_beheaded_actor_whole_again() {
     );
 }
 
+/// An actor given another look before the scene was handed the first is
+/// drawn once, with the new one.
+#[test]
+fn a_look_changed_as_its_cell_is_shown_is_drawn_once() {
+    let mut host = ScriptHost::new(HostConfig::default());
+    host.set_runtime(runtime(GameLog::new(None).expect("log")));
+    let mut scene = scene();
+    let mut refs = cell();
+    let target = refs.iter_mut().find(|r| r.id == gid(TARGET));
+    let target = target.and_then(|r| r.draw.as_mut()).expect("target");
+    target.actor = Some(Default::default());
+    host.cell_loaded(CellKey::Interior, refs);
+    let dressed = sky_render::ActorRecipe {
+        weight: 0.75,
+        ..Default::default()
+    };
+    host.set_look(gid(TARGET), std::sync::Arc::new(dressed));
+    settle(&mut host, &mut scene);
+    let drawn = scene.instances.iter().filter_map(|i| i.actor.as_ref());
+    assert_eq!(drawn.map(|a| a.weight).collect::<Vec<_>>(), [0.75]);
+}
+
+/// The same of a head cut off as its cell is shown.
+#[test]
+fn a_head_cut_as_its_cell_is_shown_is_drawn_once() {
+    let mut host = ScriptHost::new(HostConfig::default());
+    host.set_runtime(runtime(GameLog::new(None).expect("log")));
+    let mut scene = scene();
+    let mut refs = cell();
+    let target = refs.iter_mut().find(|r| r.id == gid(TARGET));
+    let target = target.and_then(|r| r.draw.as_mut()).expect("target");
+    target.actor = Some(Default::default());
+    host.cell_loaded(CellKey::Interior, refs);
+    assert!(host.behead(gid(TARGET)));
+    settle(&mut host, &mut scene);
+    let drawn = scene.instances.iter().filter_map(|i| i.actor.as_ref());
+    assert_eq!(drawn.map(|a| a.decapitated).collect::<Vec<_>>(), [true]);
+}
+
 /// A head cut off a corpse is cut again wherever the actor is shown:
 /// in the cell shown again after it was left, and after a save and a
 /// load.

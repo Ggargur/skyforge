@@ -173,7 +173,7 @@ impl<A: AudioOut> Session<A> {
             _ if view.cant_be_taken => None,
             ReadFrom::Inventory => None,
             ReadFrom::World(r) => Some(rt.stolen_from(r, me).is_some()),
-            ReadFrom::Container(c) => Some(!rt.is_dead(c) && rt.stolen_from(c, me).is_some()),
+            ReadFrom::Container(c) => Some(self.items.steals_from(rt, c)),
         };
         let names = self.names.as_ref();
         let notes = texts.notes(&read, |s| {

@@ -116,6 +116,7 @@
 //! - Actors sent to one place offstage stand on a spiral around it; the
 //!   cell's beds and markers are used once it runs.
 
+mod dress;
 mod followers;
 
 pub use followers::CATCH_UP;
@@ -450,6 +451,8 @@ pub struct LiveAi {
     /// The actors each shown cell's records place there.
     cell_actors: HashMap<GlobalFormId, Vec<GlobalFormId>>,
     known: HashMap<GlobalFormId, Known>,
+    /// What the actors a trade dressed were given ([`dress`]).
+    dressed: HashMap<GlobalFormId, dress::Dressed>,
     away: BTreeMap<GlobalFormId, Away>,
     /// Actors shown in a cell they visit.
     visiting: HashSet<GlobalFormId>,
@@ -828,6 +831,7 @@ impl LiveAi {
             pending: HashSet::new(),
             cell_actors: HashMap::new(),
             known: HashMap::new(),
+            dressed: Default::default(),
             away: BTreeMap::new(),
             visiting: HashSet::new(),
             written: HashMap::new(),
@@ -1310,6 +1314,7 @@ impl LiveAi {
                 stats.visits = self.start_visits(world, host.as_deref_mut());
                 self.recheck(host.as_deref());
             }
+            self.dress_actors(world, host.as_deref_mut());
             let runtime = host.as_deref_mut().and_then(ScriptHost::runtime_mut);
             let (_, tick) = self.driver.tick(AiFrame {
                 world,

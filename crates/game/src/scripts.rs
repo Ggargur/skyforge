@@ -96,8 +96,10 @@
 //! whose references were warmed ([`ScriptHost::warm`], done while a load
 //! door's destination is prefetched) shows without reading records.
 
+use sky_render::ActorRecipe;
 use sky_runtime::Approach;
 use std::collections::{HashMap, HashSet, VecDeque};
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use glam::{Mat4, Vec3};
@@ -401,6 +403,20 @@ struct Table {
     doors_version: u64,
 }
 
+/// Takes out an instance to draw it anew: one the scene was not handed
+/// yet just never goes there.
+fn take_back(
+    add: &mut Vec<(u64, Instance)>,
+    remove: &mut Vec<(u64, String, Mat4)>,
+    (key, model, transform): (u64, &str, Mat4),
+) {
+    let waits = |a: &(u64, Instance)| a.0 == key && a.1.transform == transform;
+    match add.iter().position(waits) {
+        Some(i) => drop(add.remove(i)),
+        None => remove.push((key, model.to_owned(), transform)),
+    }
+}
+
 impl Table {
     /// Makes the scene show `id` as asked: enabled or not, at `placement`
     /// (the record's when None). Returns whether anything changed.
@@ -482,9 +498,37 @@ impl Table {
         };
         std::sync::Arc::make_mut(recipe).dead = dead;
         if let Some(old) = e.shown.take() {
-            self.remove.push((id.0, d.model.clone(), old));
+            take_back(&mut self.add, &mut self.remove, (id.0, &d.model, old));
             self.redrawn.insert(id.0);
         }
+    }
+
+    fn look(&self, id: GlobalFormId) -> Option<Arc<ActorRecipe>> {
+        self.entries.get(&id)?.draw.as_ref()?.actor.clone()
+    }
+
+    /// Whether the look of the actor `id` changed to `recipe`.
+    fn set_look(&mut self, id: GlobalFormId, recipe: &Arc<ActorRecipe>) -> bool {
+        let Some(e) = self.entries.get_mut(&id) else {
+            return false;
+        };
+        let Some(d) = e.draw.as_mut() else {
+            return false;
+        };
+        let Some(old_recipe) = d.actor.as_mut().filter(|r| !Arc::ptr_eq(r, recipe)) else {
+            return false;
+        };
+        let mut new = recipe.clone();
+        if (new.dead, new.decapitated) != (old_recipe.dead, old_recipe.decapitated) {
+            let r = Arc::make_mut(&mut new);
+            (r.dead, r.decapitated) = (old_recipe.dead, old_recipe.decapitated);
+        }
+        *old_recipe = new;
+        if let Some(old) = e.shown.take() {
+            take_back(&mut self.add, &mut self.remove, (id.0, &d.model, old));
+            self.redrawn.insert(id.0);
+        }
+        true
     }
 
     /// Draws the actor `id` beheaded or (`false`) whole
@@ -503,7 +547,7 @@ impl Table {
         };
         std::sync::Arc::make_mut(recipe).decapitated = decapitated;
         if let Some(old) = e.shown.take() {
-            self.remove.push((id.0, d.model.clone(), old));
+            take_back(&mut self.add, &mut self.remove, (id.0, &d.model, old));
             self.redrawn.insert(id.0);
         }
         true
@@ -990,6 +1034,19 @@ impl ScriptHost {
 
     pub fn runtime(&self) -> Option<&Runtime> {
         self.runtime.as_ref()
+    }
+
+    /// Draws the actor `id` with `recipe` from now on, dead or beheaded
+    /// as it is drawn now: taken out and added again when that changes.
+    /// The recipe it is left with.
+    pub fn set_look(&mut self, id: GlobalFormId, recipe: Arc<ActorRecipe>) -> Arc<ActorRecipe> {
+        if !self.table.set_look(id, &recipe) {
+            return recipe;
+        }
+        if let Some(rt) = self.runtime.as_ref() {
+            self.table.apply(id, !rt.is_disabled(id), rt.placement(id));
+        }
+        self.table.look(id).unwrap_or(recipe)
     }
 
     /// Whether the actor `id` is drawn beheaded ([`ScriptHost::behead`]).

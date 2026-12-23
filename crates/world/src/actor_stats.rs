@@ -67,6 +67,8 @@ pub struct BaseStats {
     pub health: f32,
     pub magicka: f32,
     pub stamina: f32,
+    /// The race's starting carry weight (`RACE` `DATA`).
+    pub carry_weight: f32,
     /// In the `DNAM` / [`SKILL_COUNT`] order.
     pub skills: [f32; SKILL_COUNT],
     /// Percent of the maximum regenerated per second.
@@ -248,6 +250,7 @@ pub fn base_stats_with(
         health: health.max(1.0),
         magicka: magicka.max(0.0),
         stamina: stamina.max(0.0),
+        carry_weight: rd.carry_weight,
         skills,
         health_rate: rd.health_regen,
         magicka_rate: rd.magicka_regen,

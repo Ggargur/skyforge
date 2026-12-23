@@ -388,6 +388,7 @@ fn temporary_references_are_left_out_of_saves_and_deleted_ones_go() {
     assert!(a.is_temporary(summon));
     a.set_actor_value(summon, "Health", 40.0);
     a.add_item(summon, gid(LEVER_BASE), 2);
+    a.set_dressed(summon);
     a.edit_controls(|c| {
         c.restrained.insert(summon);
     });
@@ -400,6 +401,7 @@ fn temporary_references_are_left_out_of_saves_and_deleted_ones_go() {
     assert!(snap.actor_values.iter().all(|v| v.id != summon));
     assert!(snap.inventories.iter().all(|i| i.holder != summon));
     assert!(snap.controls.restrained.is_empty());
+    assert!(snap.followers.dressed.is_empty());
     // Its id is counted: a later game never gives it again.
     assert!(snap.created_refs >= summon.local_id());
     let (b, _) = runtime();
@@ -411,6 +413,7 @@ fn temporary_references_are_left_out_of_saves_and_deleted_ones_go() {
     assert!(a.delete_reference(summon));
     assert!(a.base_of(summon).is_none());
     assert!(!a.is_temporary(summon));
+    assert!(a.dressed_actors().is_empty());
     assert_eq!(a.snapshot(), snap);
     a.edit_controls(|c| {
         assert!(c.restrained.is_empty());

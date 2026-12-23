@@ -234,6 +234,11 @@ impl<A: AudioOut> Session<A> {
         .is_some()
     }
 
+    /// What `actor` wears and holds now.
+    pub fn worn_by(&self, actor: GlobalFormId) -> Vec<GlobalFormId> {
+        self.ai.as_ref().map_or_else(Vec::new, |ai| ai.worn(actor))
+    }
+
     /// Opens the barter menu with this vendor. `false`: the scripts or
     /// the menus are not up yet.
     pub fn open_barter(&mut self, vendor: GlobalFormId) -> bool {

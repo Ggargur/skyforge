@@ -386,6 +386,14 @@ impl<A: AudioOut> Session<A> {
             ui.clear_messages();
         }
         // So do the item menus (the favourites are the runtime's).
+        if self.items.trading_with().is_some()
+            && let Some(m) = self
+                .ui
+                .as_mut()
+                .and_then(|ui| ui.item_menu(sky_ui::ItemMenuKind::Container))
+        {
+            m.close();
+        }
         self.items = Default::default();
         self.item_activation = None;
         self.pickpocket_request = None;

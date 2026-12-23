@@ -14,6 +14,7 @@ use sky_game::sink::RecordingScene;
 use sky_loadorder::GlobalFormId;
 use sky_papyrus::{ObjRef, Value};
 use sky_runtime::form_handle;
+use winit::keyboard::KeyCode;
 
 use crate::common::Headless;
 
@@ -182,4 +183,185 @@ fn a_hireling_follows_through_a_door_and_a_fast_travel() {
     let rt = r.session.runtime().expect("runtime");
     assert!(!rt.is_player_teammate(jenassa), "dismissed");
     assert_eq!(rt.alias_ref(DIALOGUE_FOLLOWER, 0), None);
+}
+
+/// The trade line of the vanilla dialogue opens her things; she wears the
+/// armor and holds the sword she is given, over a cell left and entered,
+/// and takes off what is taken back. She keeps her own armor.
+#[test]
+#[ignore = "needs SKYRIM_DATA"]
+fn a_hireling_wears_what_a_trade_gives_her() {
+    const TRADE: GlobalFormId = GlobalFormId(0x60020);
+    const CUIRASS: GlobalFormId = GlobalFormId(0x1396B);
+    const SWORD: GlobalFormId = GlobalFormId(0x139B9);
+    let Ok(data) = std::env::var("SKYRIM_DATA") else {
+        eprintln!("SKYRIM_DATA not set; skipping");
+        return;
+    };
+    let data = PathBuf::from(data);
+    let cell =
+        sky_game::setup::load_cell(&data, None, None, "WhiterunDrunkenHuntsman").expect("the inn");
+    let world = cell.world.clone();
+    let jenassa = cell
+        .refs
+        .iter()
+        .find(|r| {
+            r.base
+                .and_then(|b| world.edid_of(b))
+                .is_some_and(|e| e.eq_ignore_ascii_case("HirelingJenassa"))
+        })
+        .expect("Jenassa")
+        .id;
+    let mut r = start(cell);
+    let steps = |r: &mut Headless| {
+        for _ in 0..60 {
+            r.step(&Input::default());
+        }
+        let key = sky_game::adapt::actor_key(jenassa);
+        assert_eq!(r.scene.count(&key), 1, "drawn once");
+    };
+    steps(&mut r);
+    let own = r.session.worn_by(jenassa);
+    let rt = r.session.runtime_mut().expect("runtime");
+    let quest = ObjRef::new(form_handle(DIALOGUE_FOLLOWER), "DialogueFollowerScript");
+    let her = ObjRef::new(form_handle(jenassa), "Actor");
+    rt.vm_mut()
+        .call_method(quest, "SetFollower", vec![Value::Object(her)]);
+    steps(&mut r);
+    let rt = r.session.runtime_mut().expect("runtime");
+    let lines = rt.dialogue_choose(jenassa, TRADE);
+    for line in &lines {
+        rt.dialogue_line_ended(line);
+    }
+    steps(&mut r);
+    let rt = r.session.runtime_mut().expect("runtime");
+    assert_eq!(rt.dressed_actors(), [jenassa], "the line opened the trade");
+    let me = rt.player();
+    assert_eq!(
+        rt.relationship_rank(jenassa, me),
+        3,
+        "a follower is an ally"
+    );
+    let max = rt.actor_value(jenassa, "carryweight").expect("carries");
+    assert!(max >= 100.0, "{max}");
+    let outfit = world.npc_outfit(rt.base_of(jenassa).expect("base"), jenassa);
+    let armor: Vec<_> = own.iter().filter(|f| outfit.contains(f)).copied().collect();
+    assert!(!armor.is_empty(), "{own:x?} {outfit:x?}");
+    for &f in &armor {
+        let refused = sky_game::follower_trade::refuses_take(&world, rt, jenassa, f);
+        assert!(refused.is_some());
+    }
+    for f in [CUIRASS, SWORD] {
+        rt.add_item(me, f, 1);
+    }
+    r.step(&Input::press(KeyCode::F5));
+    r.step(&Input::release(KeyCode::F5));
+    let quick = r.save_path();
+    r.until("the quicksave", 60, |_, _| quick.exists());
+    let give = |r: &mut Headless| {
+        let rt = r.session.runtime_mut().expect("runtime");
+        for f in [CUIRASS, SWORD] {
+            assert_eq!(rt.transfer(me, jenassa, f, 1), 1);
+        }
+        for _ in 0..60 {
+            r.step(&Input::default());
+        }
+    };
+    // A load over that game takes it off again.
+    give(&mut r);
+    assert!(r.session.worn_by(jenassa).contains(&CUIRASS));
+    r.step(&Input::press(KeyCode::F9));
+    r.step(&Input::release(KeyCode::F9));
+    r.until("the load", 120, |s, _| {
+        s.stands() && !s.worn_by(jenassa).is_empty() && !s.worn_by(jenassa).contains(&CUIRASS)
+    });
+    steps(&mut r);
+    let worn = r.session.worn_by(jenassa);
+    assert!(
+        armor.iter().all(|f| worn.contains(f)),
+        "{worn:x?} {armor:x?}"
+    );
+    give(&mut r);
+    let worn = r.session.worn_by(jenassa);
+    assert!(
+        worn.contains(&CUIRASS) && worn.contains(&SWORD),
+        "{worn:x?}"
+    );
+    // Out of the cell and back, she still does.
+    let inn = r.session.space();
+    r.session.use_nearest_door();
+    r.until("Whiterun", 120, |s, _| s.space() != inn && s.stands());
+    // She runs there once the AI has read her again.
+    r.until("her", 120, |s, _| !s.worn_by(jenassa).is_empty());
+    steps(&mut r);
+    let worn = r.session.worn_by(jenassa);
+    assert!(
+        worn.contains(&CUIRASS) && worn.contains(&SWORD),
+        "{worn:x?}"
+    );
+    let rt = r.session.runtime_mut().expect("runtime");
+    for f in [CUIRASS, SWORD] {
+        assert_eq!(rt.transfer(jenassa, me, f, 1), 1);
+    }
+    steps(&mut r);
+    let worn = r.session.worn_by(jenassa);
+    assert!(
+        !worn.contains(&CUIRASS) && !worn.contains(&SWORD),
+        "{worn:x?}"
+    );
+    assert!(
+        armor.iter().all(|f| worn.contains(f)),
+        "{worn:x?} {armor:x?}"
+    );
+}
+
+/// A trade opened leaves on a follower what its record gives it that no
+/// one can carry (Ahtar's executioner's clothes, a riekling's spear), and
+/// armor the player enchanted is drawn as the armor it was.
+#[test]
+#[ignore = "needs SKYRIM_DATA"]
+fn a_trade_leaves_on_what_no_one_can_carry() {
+    use sky_game::follower_trade::best_gear;
+    let Ok(data) = std::env::var("SKYRIM_DATA") else {
+        eprintln!("SKYRIM_DATA not set; skipping");
+        return;
+    };
+    let data = PathBuf::from(data);
+    let cell =
+        sky_game::setup::load_cell(&data, None, None, "WhiterunDrunkenHuntsman").expect("the inn");
+    let world = cell.world.clone();
+    let log = GameLog::new(None).expect("log");
+    let mut rt =
+        sky_runtime::Runtime::new(world.clone(), sky_papyrus::MemorySource::default(), log);
+    let robes = GlobalFormId(0xCF8B3);
+    let spear = GlobalFormId::new(4, 0x1B935);
+    for (actor, form) in [
+        (GlobalFormId(0x198B0), robes),
+        (GlobalFormId::new(4, 0x38C09), spear),
+    ] {
+        rt.fill_inventory(actor);
+        assert_eq!(rt.item_count(actor, form), 0, "not to be carried");
+        let gear = best_gear(&world, &rt, actor, false);
+        let armor = gear.armor.iter().filter_map(|a| a.form);
+        let mut worn = armor.chain(gear.weapon.iter().map(|w| w.form));
+        assert!(worn.any(|f| f == form), "{actor:?} {gear:?}");
+    }
+    let made = GlobalFormId::new(sky_runtime::CREATED_PLUGIN, 0x900);
+    let cuirass = GlobalFormId(0x1396B);
+    let mut snap = rt.snapshot();
+    snap.crafting.items = vec![sky_runtime::crafting::CreatedItem {
+        id: made,
+        base: cuirass,
+        enchantment: GlobalFormId(0x7A0F9),
+        charge: 0,
+        name: String::new(),
+        value: 1,
+    }];
+    rt.restore(&snap);
+    let ahtar = GlobalFormId(0x198B0);
+    rt.add_item(ahtar, made, 1);
+    let gear = best_gear(&world, &rt, ahtar, false);
+    assert!(gear.armor.iter().any(|a| a.form == Some(made)), "{gear:?}");
+    let drawn = sky_game::follower_trade::armor_records(&rt, &gear);
+    assert!(drawn.contains(&cuirass) && !drawn.contains(&made));
 }
