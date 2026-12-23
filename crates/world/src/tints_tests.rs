@@ -125,8 +125,8 @@ fn a_layer_index_listed_twice_keeps_one_choice() {
     assert_eq!(both.expect("cheeks").len(), 2);
 }
 
-/// Two of the Khajiit and Orc presets wear two paints: a new colour for the
-/// first leaves the second.
+/// An Orc preset wears two paints and a Khajiit one three: a new colour for
+/// the first leaves the others.
 #[test]
 fn a_colour_for_one_of_two_worn_paints_leaves_the_other() {
     let l = layers();
@@ -169,5 +169,10 @@ fn a_colour_for_one_of_two_worn_paints_leaves_the_other() {
             .choose(TintSlot::Paint, at)
             .expect("paint");
         assert_eq!(painted(&chosen).len(), at.min(1), "{at}");
+        // Back on the first one's place both show again.
+        let back = worn(&l, &chosen, record)
+            .choose(TintSlot::Paint, 1)
+            .expect("paint");
+        assert_eq!(painted(&back).len(), 2, "{at}");
     }
 }

@@ -186,16 +186,21 @@ impl State {
         Some((preset.unwrap_or(npc), race, race_id, female))
     }
 
-    /// The presets of the player's race and sex.
+    /// The presets of the player's race and sex, each once: the slider finds
+    /// its place by the form.
     fn presets(&mut self) -> Vec<GlobalFormId> {
         let Some((_, race, race_id, female)) = self.player_traits() else {
             return Vec::new();
         };
-        let listed = race.presets[usize::from(female)].iter().copied();
-        listed
-            .filter(|&p| preset_head(&*self.world, p, race_id, &race, female).is_some())
-            .take(MAX_CHOICES)
-            .collect()
+        let mut presets = Vec::new();
+        for &p in race.presets[usize::from(female)].iter().take(MAX_CHOICES) {
+            if !presets.contains(&p)
+                && preset_head(&*self.world, p, race_id, &race, female).is_some()
+            {
+                presets.push(p);
+            }
+        }
+        presets
     }
 
     /// The places of the preset slider and the worn one's: place 0 is the

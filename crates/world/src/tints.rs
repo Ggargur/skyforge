@@ -157,7 +157,7 @@ impl Face<'_> {
             return (p.rgb, p.value);
         }
         // Another paint or dirt chosen takes this one off. A new colour for
-        // the first the record wears is not another: some presets wear two.
+        // the first the record wears is not another: some presets wear more.
         let same = || (self.layers.iter()).filter(|l| group(l.kind) == group(layer.kind));
         let replaced = matches!(group(layer.kind), WAR_PAINT | DIRT) && {
             let worn =

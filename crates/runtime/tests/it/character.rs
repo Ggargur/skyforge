@@ -222,6 +222,7 @@ const NORDS: u32 = 0x410;
 const ELVES: u32 = 0x411;
 const BROWN: u32 = 0x420;
 const BLOND: u32 = 0x421;
+/// Listed twice: one place of the slider.
 const PRESET: u32 = 0x430;
 /// Listed, but of another race: no place of the slider.
 const ELF_PRESET: u32 = 0x431;
@@ -276,6 +277,7 @@ fn head_runtime() -> (Runtime, std::sync::Arc<sky_world::World<'static>>) {
     race.extend(form(b"HEAD", RACE_HAIR));
     race.extend(form(b"AHCM", BROWN));
     race.extend(form(b"AHCM", BLOND));
+    race.extend(form(b"RPRM", PRESET));
     race.extend(form(b"RPRM", PRESET));
     race.extend(form(b"RPRM", ELF_PRESET));
     f.extend(group(*b"RACE", 0, &record(b"RACE", 0, NORD, &race)));

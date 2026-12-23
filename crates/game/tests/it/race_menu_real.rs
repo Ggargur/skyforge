@@ -426,8 +426,8 @@ fn every_face_slider_shapes_the_head() {
 }
 
 /// Every preset of every playable race and sex: the head built for the
-/// player is the one built for that `NPC_` from its parts, and the sliders
-/// stand on what it wears.
+/// player is the one built for that `NPC_` from its parts, and the preset
+/// slider stands on it.
 #[test]
 #[ignore = "needs SKYRIM_DATA"]
 fn every_preset_builds_its_npcs_head() {
