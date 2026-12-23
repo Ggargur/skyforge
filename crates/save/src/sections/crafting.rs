@@ -255,8 +255,8 @@ pub(super) fn read(r: &mut Reader<'_>, save: &mut SaveGame) -> Result<()> {
         if l.len() > MAX_MADE_EFFECTS {
             return Err(Error::Corrupt(format!("{} worn enchantments", l.len())));
         }
+        // One entry per worn item: two may share an enchantment.
         l.sort_unstable();
-        l.dedup();
         Ok(a.map(|a| (a, l)))
     })?;
     bound(worn.len(), "wearers")?;

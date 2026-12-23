@@ -588,7 +588,12 @@ fn do_act(f: &mut CombatFrame<'_, '_>, act: Act, eye: &mut Vec3, out: &mut Playe
             }
             // Released without a draw (a melee swing's key).
             Err(crate::combat::NoShot::NotDrawn) => {}
-            Err(e) => eprintln!("bow: {e:?}"),
+            // The draw is over all the same (a tap, a crossbow not yet
+            // loaded): the graph leaves it.
+            Err(e) => {
+                f.driver.player_act(PlayerAct::BowCancel);
+                eprintln!("bow: {e:?}")
+            }
         },
         Act::Weapon => {
             let inv = f.rt.inventory(me);

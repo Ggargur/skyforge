@@ -741,3 +741,20 @@ fn an_actor_that_stands_in_its_record_cell_levels_anew_with_its_inventory() {
         assert_eq!(rt.item_count(r, lid(LOOT_LOW)), 0);
     }
 }
+
+#[test]
+fn a_reset_chest_forgets_its_items_improvements_and_charge() {
+    let w = world();
+    let mut rt = runtime_on(w.clone());
+    lair_cleared(&mut rt);
+    let chest = lid(LAIR_CHEST);
+    let form = lid(LAIR_BOX);
+    rt.add_item(chest, form, 1);
+    let mut snap = rt.snapshot();
+    snap.crafting.tempered.push((chest, form, vec![4]));
+    snap.magic.charges.push((chest, form, 5.0));
+    rt.restore(&snap);
+    come_back(&mut rt, &w, 24.0 * 40.0);
+    assert!(rt.tempered(chest, form).is_empty());
+    assert_eq!(rt.weapon_charge(chest, form, 100.0), 100.0);
+}

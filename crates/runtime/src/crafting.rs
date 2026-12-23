@@ -295,6 +295,8 @@ pub(crate) struct CraftingData {
     /// The improvements of the items that just left a holder (moved
     /// with them by `transfer`).
     pub(crate) popped: Vec<u16>,
+    /// The charge used of the last of a form that just left a holder.
+    pub(crate) popped_charge: f32,
     pub(crate) worn: BTreeMap<GlobalFormId, Vec<GlobalFormId>>,
     /// The dead whose soul was trapped: one body gives one soul (until
     /// it lives again).
@@ -324,6 +326,7 @@ impl CraftingData {
             tempered,
             // Within a call.
             popped: _,
+            popped_charge: _,
             worn,
             // TODO(unverified): not saved; a body trapped before a load
             // can be trapped again after it.
@@ -386,6 +389,7 @@ impl State {
             .collect();
         c.worn = s.worn.iter().cloned().collect();
         c.popped.clear();
+        c.popped_charge = 0.0;
         c.souls_taken.clear();
         c.ep = None;
         c.events.clear();
@@ -618,13 +622,25 @@ impl State {
         }
     }
 
-    /// Gives the improvements popped by the last `take` to `holder`'s
-    /// `form`.
-    pub(crate) fn give_popped(&mut self, holder: GlobalFormId, form: GlobalFormId) {
+    /// Gives what the last `take` popped to `holder`'s `form`, `given`
+    /// of which it just got. The used charge is one per holder and form:
+    /// a holder that had the form keeps its own.
+    pub(crate) fn give_popped(&mut self, holder: GlobalFormId, form: GlobalFormId, given: u32) {
         let popped = std::mem::take(&mut self.crafting.popped);
         for q in popped {
             self.add_temper(holder, form, q);
         }
+        let used = std::mem::take(&mut self.crafting.popped_charge);
+        if used > 0.0 && given > 0 && self.item_count(holder, form) == given {
+            self.set_charge_used(holder, form, used);
+        }
+    }
+
+    /// Forgets the improvements and used charge of all `holder` has (its
+    /// inventory is emptied).
+    pub(crate) fn forget_item_state(&mut self, holder: GlobalFormId) {
+        self.crafting.tempered.retain(|&(h, _), _| h != holder);
+        self.magic.charges.retain(|&(h, _), _| h != holder);
     }
 
     // --------------------------------------------------- worn magic
@@ -645,7 +661,6 @@ impl State {
                 && self
                     .magic_item(e)
                     .is_some_and(|m| m.casting == sky_records::magic::casting::CONSTANT_EFFECT)
-                && !now.contains(&e)
             {
                 now.push(e);
             }
@@ -655,15 +670,25 @@ impl State {
         if before == now {
             return;
         }
-        for e in &before {
-            if !now.contains(e) {
-                self.dispel_spell(actor, *e);
+        // Each item counts: one effect of their summed magnitude (UESP
+        // "Skyrim:Magic Items").
+        let count = |l: &[GlobalFormId], e| l.iter().filter(|&&x| x == e).count();
+        for &e in &before {
+            if count(&before, e) != count(&now, e) {
+                self.dispel_spell(actor, e);
             }
         }
-        for e in &now {
-            if !before.contains(e)
-                && let Some(item) = self.magic_item(*e)
+        for (i, &e) in now.iter().enumerate() {
+            let worn = count(&now, e);
+            if (i == 0 || now[i - 1] != e)
+                && count(&before, e) != worn
+                && let Some(mut item) = self.magic_item(e)
             {
+                if worn > 1 {
+                    for effect in &mut Arc::make_mut(&mut item).effects {
+                        effect.magnitude *= worn as f32;
+                    }
+                }
                 self.apply_magic(crate::magic::Cast {
                     item: &item,
                     target: actor,

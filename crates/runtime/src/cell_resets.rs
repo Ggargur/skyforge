@@ -301,7 +301,8 @@ impl State {
 
     /// Empties `holder`'s inventory; it is filled from its record again
     /// the next time anything asks what it holds.
-    fn forget_inventory(&mut self, holder: GlobalFormId) {
+    pub(crate) fn forget_inventory(&mut self, holder: GlobalFormId) {
+        self.forget_item_state(holder);
         self.inventories.by_holder.remove(&holder);
         self.inventories.filled.remove(&holder);
         self.inventories.revision = crate::inventory::next_revision();

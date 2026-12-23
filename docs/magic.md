@@ -412,7 +412,9 @@ summons.
 ## Enchanted weapons, staves and poisons
 
 A weapon's enchantment lands with each of its hits. The player's weapon pays
-the enchantment's cost from its charge and stops burning when it is empty;
+the enchantment's cost from its charge and stops burning when it is empty
+(the used charge is one per holder and form: it stays while the holder has one
+of that form, then goes with the last one);
 NPC weapons do not run out, like their arrows.
 
 A staff casts its enchantment like a spell in the right hand, from its

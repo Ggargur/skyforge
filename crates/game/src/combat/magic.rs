@@ -186,6 +186,9 @@ struct PlayerCast {
     spent: f32,
 }
 
+/// What tells a graph that the spell of a hand (left, right) is over.
+pub(crate) const RELEASE_EVENT: [&str; 2] = ["MLh_SpellRelease_Event", "MRh_SpellRelease_Event"];
+
 /// A spell an NPC is casting.
 #[derive(Debug, Clone)]
 struct NpcCast {
@@ -365,11 +368,22 @@ impl Spells {
     }
 
     /// `actor` stops casting (paralysed, staggered, its foe gone). Its
-    /// graph is told a shout is over: left in the inhale it would hear no
-    /// attack.
+    /// graph is told: left in a shout's inhale it would hear no attack.
     pub(super) fn cancel(&mut self, actor: GlobalFormId) {
-        if self.npc.remove(&actor).is_some_and(|c| c.shout.is_some()) {
+        if let Some(c) = self.npc.remove(&actor) {
+            self.tell_end(actor, &c);
+        }
+    }
+
+    /// Owes `actor`'s graph the end of the cast `c`.
+    fn tell_end(&mut self, actor: GlobalFormId, c: &NpcCast) {
+        if c.shout.is_some() {
             self.owe(actor, "shoutStop");
+        } else {
+            self.owe(actor, RELEASE_EVENT[HAND_RIGHT]);
+        }
+        if c.dual {
+            self.owe(actor, RELEASE_EVENT[HAND_LEFT]);
         }
     }
 
@@ -886,7 +900,8 @@ impl Combat {
         }
         let player = rt.player();
         if rt.is_dead(player) || rt.magic_flags(player).paralyzed {
-            self.spells.player = [None, None];
+            self.end_player_cast(player, HAND_LEFT);
+            self.end_player_cast(player, HAND_RIGHT);
             return;
         }
         let from = self.player_eye(feet);
@@ -925,10 +940,11 @@ impl Combat {
             if !pay(rt, player, c.purse, cost) {
                 // A dual stream that cannot be paid ends in both hands.
                 if dual.is_some() {
-                    self.spells.player = [None, None];
+                    self.end_player_cast(player, HAND_LEFT);
+                    self.end_player_cast(player, HAND_RIGHT);
                     return;
                 }
-                self.spells.player[hand] = None;
+                self.end_player_cast(player, hand);
                 continue;
             }
             c.spent += cost;
@@ -947,6 +963,14 @@ impl Combat {
                     seconds: Some(dt),
                 },
             );
+        }
+    }
+
+    /// The player's cast in `hand` ends without its key: its graph is
+    /// told, as the key will not be taken for that hand any more.
+    fn end_player_cast(&mut self, player: GlobalFormId, hand: usize) {
+        if self.spells.player[hand].take().is_some() {
+            self.spells.owe(player, RELEASE_EVENT[hand]);
         }
     }
 
@@ -990,7 +1014,7 @@ impl Combat {
             };
             let me = Self::spot(ai, scales, id);
             let (Some(me), true) = (me, casting && !rt.is_dead(id)) else {
-                self.end_cast(id);
+                self.end_cast(id, c);
                 continue;
             };
             c.time -= dt;
@@ -1001,7 +1025,7 @@ impl Combat {
                 _ => Vec3::new(me.yaw.cos(), me.yaw.sin(), 0.0),
             };
             if !c.heal && foe.is_none() {
-                self.end_cast(id);
+                self.end_cast(id, c);
                 continue;
             }
             if let Some((shout, words)) = c.shout {
@@ -1013,8 +1037,11 @@ impl Combat {
                     self.shout_goes(
                         ai, scales, rt, player, collision, id, shouted, from, dir, target,
                     );
+                    // Its graph ends it ([`shout::send_owed`]).
+                    self.cast_over(id);
+                } else {
+                    self.end_cast(id, c);
                 }
-                self.end_cast(id);
                 continue;
             }
             let stream = c.item.concentration();
@@ -1024,7 +1051,7 @@ impl Combat {
             }
             let cost = cost_of(rt, id, &c.item, c.purse) * if stream { dt } else { 1.0 };
             if !pay(rt, id, c.purse, cost) {
-                self.end_cast(id);
+                self.end_cast(id, c);
                 continue;
             }
             let item = Arc::clone(&c.item);
@@ -1050,26 +1077,20 @@ impl Combat {
             if stream && c.time > 0.0 && !healed {
                 self.spells.npc.insert(id, c);
             } else {
-                self.end_cast(id);
+                self.end_cast(id, c);
             }
         }
     }
 
-    /// `id` is done casting: it is ready again.
-    fn end_cast(&mut self, id: GlobalFormId) {
-        if let Some(c) = self.spells.npc.remove(&id) {
-            self.spells.owe(
-                id,
-                if c.shout.is_some() {
-                    "shoutStop"
-                } else {
-                    "MRh_SpellRelease_Event"
-                },
-            );
-            if c.dual {
-                self.spells.owe(id, "MLh_SpellRelease_Event");
-            }
-        }
+    /// `id` is done with the cast `c`: its graph is told, and it is
+    /// ready again.
+    fn end_cast(&mut self, id: GlobalFormId, c: NpcCast) {
+        self.spells.tell_end(id, &c);
+        self.cast_over(id);
+    }
+
+    /// `id`, done casting, is ready again.
+    fn cast_over(&mut self, id: GlobalFormId) {
         let pause = self.rng.range(ATTACK_PAUSE.0, ATTACK_PAUSE.1);
         if let Some(f) = self.fighters.get_mut(&id)
             && matches!(f.phase, Phase::Casting)
@@ -1376,13 +1397,18 @@ impl Combat {
     /// `target`'s ward broke: the hands that held it let go.
     fn ward_broken(&mut self, rt: &Runtime, target: GlobalFormId) {
         if target == rt.player() {
-            for c in &mut self.spells.player {
-                if c.as_ref().is_some_and(|c| c.item.ward()) {
-                    *c = None;
+            for hand in [HAND_LEFT, HAND_RIGHT] {
+                if self.spells.player[hand]
+                    .as_ref()
+                    .is_some_and(|c| c.item.ward())
+                {
+                    self.end_player_cast(target, hand);
                 }
             }
-        } else if self.spells.npc.get(&target).is_some_and(|c| c.item.ward()) {
-            self.end_cast(target);
+        } else if self.spells.npc.get(&target).is_some_and(|c| c.item.ward())
+            && let Some(c) = self.spells.npc.remove(&target)
+        {
+            self.end_cast(target, c);
         }
     }
 
@@ -1727,13 +1753,10 @@ impl Combat {
         weapon: Option<GlobalFormId>,
     ) {
         let player = rt.player();
-        let held = self.gear.get(&attacker).and_then(|g| {
-            [g.weapon.as_ref(), g.ranged.as_ref()]
-                .into_iter()
-                .flatten()
-                .find(|w| Some(w.form) == weapon)
-                .cloned()
-        });
+        let held = self
+            .gear
+            .get(&attacker)
+            .and_then(|g| g.held(weapon).cloned());
         if let Some(w) = held
             && w.info.animation_type != sky_world::actors::ANIM_STAFF
             && let Some((item, charge)) = self.spells.enchantment(rt, &w)
@@ -1854,10 +1877,10 @@ impl Arrows {
 mod tests {
     use super::*;
 
-    /// A shout broken off ends in the graph too: left inhaling, it would
-    /// take no attack (#305).
+    /// A cast broken off ends in the graph too: left inhaling a shout, it
+    /// would take no attack (#305); a spell would stay up (#366).
     #[test]
-    fn a_broken_off_shout_is_stopped_in_the_graph() {
+    fn a_broken_off_cast_is_ended_in_the_graph() {
         let item = MagicItem {
             id: GlobalFormId(1),
             edid: String::new(),
@@ -1880,7 +1903,7 @@ mod tests {
         let actor = GlobalFormId(2);
         for (shout, owed) in [
             (Some((GlobalFormId(3), 0)), vec![(actor, "shoutStop")]),
-            (None, Vec::new()),
+            (None, vec![(actor, "MRh_SpellRelease_Event")]),
         ] {
             let mut spells = Spells::default();
             let cast = NpcCast {

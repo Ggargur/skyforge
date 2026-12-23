@@ -809,7 +809,6 @@ impl MagicData {
         self.dual_casting.remove(&id);
         self.abilities.remove(&id);
         self.hands.remove(&id);
-        self.charges.retain(|&(h, _), _| h != id);
         self.poisons.remove(&id);
         self.regen_wait.remove(&id);
     }
@@ -1597,6 +1596,19 @@ impl State {
             *c.entry((holder, weapon)).or_insert(0.0) += cost;
         }
         true
+    }
+
+    /// Sets how much of the charge of `holder`'s `weapon` is used.
+    pub(crate) fn set_charge_used(
+        &mut self,
+        holder: GlobalFormId,
+        weapon: GlobalFormId,
+        used: f32,
+    ) {
+        let c = &mut self.magic.charges;
+        if c.len() < MAX_CHARGES || c.contains_key(&(holder, weapon)) {
+            c.insert((holder, weapon), used);
+        }
     }
 
     /// Puts `poison` (an `ALCH` poison) on `holder`'s weapon: its next

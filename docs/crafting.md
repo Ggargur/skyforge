@@ -193,6 +193,9 @@ one entry per improved item, best first:
 - After those, the worst improved ones leave, and their quality goes with them.
 - The best one is the one worn, and the one the menus show. With the same
   weapon in both hands, the left hand holds the second best.
+- A dropped item keeps its quality while it lies there and gives it to whoever
+  picks it up. An inventory emptied by a vendor's restock or a cell reset
+  forgets the qualities (and used charges) of what it held.
 
 ## Alchemy
 
@@ -277,7 +280,8 @@ Recharge" (entry point 49: Soul Squeezer). Experience is
 
 **Worn apparel** with a constant-effect enchantment puts that enchantment on
 the wearer while worn. Equipping and unequipping keep this in step, and a load
-restores it.
+restores it. Each worn item counts: two with one enchantment give its effects
+at the sum of their magnitudes (UESP "Skyrim:Magic Items").
 
 **Soul trap.** Vanilla Soul Trap is a script effect, `magicSoulTrapFXScript`.
 When the effect ends on a target that died under it, the script calls
