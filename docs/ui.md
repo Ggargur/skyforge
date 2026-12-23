@@ -84,11 +84,12 @@ record's position.
 Unverified: which distance setting does what, the discovery music per type,
 the notification's look, and what the game shows in the children that use map
 data but do not pass the test above (Blackreach, the Soul Cairn, Sovngarde,
-Apocrypha and others). The local map is not done (#286).
+Apocrypha and others).
 
 ## Quest targets
 
-The compass and the [world map](#world-map) mark the targets (`QSTA`) of the
+The compass, the [world map](#world-map) and the [local map](#local-map) mark
+the targets (`QSTA`) of the
 objectives of the tracked quests: the quest runs, the objective is displayed and neither completed nor
 failed, the alias is filled with a reference that is not disabled, and the
 target's conditions pass (run with that reference as subject, the player as
@@ -197,16 +198,25 @@ frame with it; a line round the picture stands for the frame.
 
 - **North** is the cell's `NorthMarker` (the static `0x3`) indoors, +Y
   elsewhere.
-- **Markers:** the player's arrow and the load doors with where they lead.
+- **Markers:** the player's arrow, the load doors with where they lead, the
+  [map markers](#map-markers-compass-and-discovery) of the loaded cells (out
+  of doors), the tracked quests' [targets](#quest-targets) and the player's
+  marker. A target or the player's marker in another space is at the door on
+  the way from here. With no door out, the journal's "Show on Map" centres
+  this map on the target.
+- **Clicks:** a map marker asks for fast travel as on the world map; one not
+  found is only refused. No click or P places the player's marker here: the
+  movie hides the bar's "Set Destination" while the local map is up.
 - **Pan and zoom:** drag, the movement keys and the wheel, within the loaded
   cells; E looks at the player. It does not turn.
 - A movie without the local map's clip (a mod's) only has the world map.
 
-Not done (#286): quest targets, the player's marker and map markers on it,
-and the fog over what was not yet seen. Unverified: the look,
-the zoom it opens at and its steps, the pan speed, that roofs need no cut
-(their faces point inwards), and that the map does not remember which of the
-two was up.
+Not done (#286): the fog over what was not yet seen, "Cleared" under the
+title (the port does not know when a location is cleared) and the movie's
+frame. Unverified: that the game places no marker here either, that a marker
+or target past the loaded cells is not shown, the look, the zoom it opens at
+and its steps, the pan speed, that roofs need no cut (their faces point
+inwards), and that the map does not remember which of the two was up.
 
 ## Item menus
 

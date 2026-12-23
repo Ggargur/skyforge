@@ -1,4 +1,4 @@
-//! The quest markers of the compass and the world map: where the targets
+//! The quest markers of the compass and the maps: where the targets
 //! of the tracked quests ([`sky_runtime::Runtime::quest_targets`]) are;
 //! and the compass's way to the player's own marker
 //! ([`sky_runtime::Runtime::player_marker`]).
@@ -216,6 +216,26 @@ impl QuestMarkers {
         shown
     }
 
+    /// Where the player's own marker is pointed at from space `from`: its
+    /// place there, else the door on the way; None without one, while
+    /// the way is searched or where there is none. Call after
+    /// [`QuestMarkers::places`], which takes what the searches found.
+    pub fn player_marker_place(
+        &mut self,
+        world: &Arc<World<'static>>,
+        rt: &Runtime,
+        from: GlobalFormId,
+        at: Vec3,
+    ) -> Option<Vec3> {
+        let marker = rt.player_marker()?;
+        let to = if marker.space == from {
+            Some(Vec3::from(marker.position))
+        } else {
+            self.door(world, (from, marker.space), false, at)
+        };
+        to.filter(|p| p.is_finite())
+    }
+
     /// The quest markers and the player's own for a player at `at` (feet)
     /// in space `from`.
     pub fn compass(
@@ -246,15 +266,7 @@ impl QuestMarkers {
                 pointing(p.at, frame)
             })
             .collect();
-        let marker = rt.player_marker();
-        let to = marker.and_then(|m| {
-            if m.space == from {
-                Some(Vec3::from(m.position))
-            } else {
-                self.door(world, (from, m.space), false, at)
-            }
-        });
-        if let Some(to) = to {
+        if let Some(to) = self.player_marker_place(world, rt, from, at) {
             shown.push(pointing(to, PLAYER_SET_FRAME));
         }
         shown

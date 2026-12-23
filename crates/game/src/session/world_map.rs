@@ -51,8 +51,8 @@ use sky_loadorder::GlobalFormId;
 use sky_records::world::{MAP_MARKER_CAN_TRAVEL, MAP_MARKER_VISIBLE};
 use sky_ui::item_menu::printf;
 use sky_ui::{
-    JournalPage, MapEvent, MapIcon, MapSpot, PLAYER_ICON, PLAYER_MARKER_ICON, QUEST_DOOR_ICON,
-    QUEST_ICON, SEVERAL_TARGETS_ICON, UiLayer,
+    DOOR_ICON, JournalPage, MapEvent, MapIcon, MapSpot, PLAYER_ICON, PLAYER_MARKER_ICON,
+    QUEST_DOOR_ICON, QUEST_ICON, SEVERAL_TARGETS_ICON, UiLayer,
 };
 
 use super::Session;
@@ -60,11 +60,13 @@ use super::local_map::LocalView;
 use crate::audio::AudioOut;
 use crate::doors::{self, Destination};
 use crate::fast_travel::Refusal;
-use crate::quest_targets::QuestMarkers;
+use crate::names::Names;
+use crate::quest_targets::{QuestMarkers, QuestPlace};
 use crate::sink::SceneSink;
 use crate::travel::SpaceKey;
 use crate::world_map::{MapCamera, ground_hit, land_height};
-use sky_runtime::PlayerMarker;
+use sky_runtime::{PlayerMarker, QuestTarget, Runtime};
+use sky_world::{MapMarkers, World};
 
 /// `Tamriel`.
 const TAMRIEL: u64 = 0x3C;
@@ -103,12 +105,12 @@ pub(super) struct MapView {
     /// The local map, while it is shown instead.
     pub(super) local: Option<LocalView>,
     /// Whether there is a world map to show (not indoors with no door out).
-    outside: bool,
+    pub(super) outside: bool,
     /// The ways to the quests' targets.
     ways: QuestMarkers,
     /// The objective to show, and whether to centre on it once marked.
-    focus: Option<(GlobalFormId, u16)>,
-    center: bool,
+    pub(super) focus: Option<(GlobalFormId, u16)>,
+    pub(super) center: bool,
     /// The journal is over the map.
     under_journal: bool,
     /// What was asked and the question's text.
@@ -126,6 +128,177 @@ impl MapView {
         self.pins = None;
         self.placed = None;
     }
+
+    /// What is marked is to be read again.
+    fn stale(&mut self) {
+        self.pins = None;
+        if let Some(local) = &mut self.local {
+            local.stale();
+        }
+    }
+
+    /// The markers of the map that is up.
+    fn shown(&self) -> &[Pin] {
+        match &self.local {
+            Some(local) => &local.pins,
+            None => self.pins.as_deref().unwrap_or_default(),
+        }
+    }
+
+    /// Where the map that is up draws `at`, in shares of a screen of
+    /// `size` pixels; None off the local map's picture.
+    pub(super) fn on_screen(&self, at: Vec3, size: (u32, u32)) -> Option<[f32; 2]> {
+        match &self.local {
+            Some(local) => local.on_screen(at, size),
+            None => {
+                let aspect = size.0.max(1) as f32 / size.1.max(1) as f32;
+                self.camera.project(at, aspect)
+            }
+        }
+    }
+}
+
+/// The quests' targets to mark: the tracked quests' and the objective the
+/// journal asked for.
+pub(super) fn shown_targets(
+    rt: &mut Runtime,
+    focus: Option<(GlobalFormId, u16)>,
+) -> Vec<QuestTarget> {
+    let mut targets = rt.quest_targets();
+    if let Some(focus) = focus
+        && !targets.iter().any(|t| t.of.contains(&focus))
+    {
+        for more in rt.objective_targets(focus.0, focus.1) {
+            match targets.iter_mut().find(|t| t.reference == more.reference) {
+                Some(t) => t.of.push(focus),
+                None => targets.push(more),
+            }
+        }
+    }
+    targets
+}
+
+/// The map markers the player sees, on the map or not.
+pub(super) fn marker_pins(
+    rt: &Runtime,
+    world: &World<'static>,
+    names: Option<&Names>,
+    markers: &MapMarkers,
+) -> Vec<Pin> {
+    let states = rt.map_marker_states(markers.all().iter().map(|m| (m.id, m.flags)));
+    let pins = markers.all().iter().zip(states).filter_map(|(m, flags)| {
+        let flags = flags?;
+        let name = names.and_then(|n| n.full(world, m.id)).unwrap_or_default();
+        Some(Pin {
+            id: Some(m.id),
+            at: m.position.into(),
+            icon: m.kind,
+            visible: flags & MAP_MARKER_VISIBLE != 0 && m.kind != 0,
+            found: flags & MAP_MARKER_CAN_TRAVEL != 0,
+            name,
+            ..Pin::default()
+        })
+    });
+    pins.collect()
+}
+
+/// The places of the quests' targets, named as the journal names them.
+pub(super) fn target_pins(
+    rt: &mut Runtime,
+    world: &Arc<World<'static>>,
+    names_of: Option<&Names>,
+    places: Vec<QuestPlace>,
+) -> Vec<Pin> {
+    let (quests, misc) = crate::journal::quests(rt, world, names_of);
+    let names: HashMap<u64, &str> = quests.iter().map(|q| (q.id, q.name.as_str())).collect();
+    let texts: HashMap<(u64, u16), &str> = quests
+        .iter()
+        .flat_map(|q| &q.objectives)
+        .chain(&misc)
+        .map(|o| ((o.quest, o.index), o.text.as_str()))
+        .collect();
+    let pins = places.into_iter().map(|place| {
+        let name = place.of.first().and_then(|o| names.get(&o.0.0));
+        let mut lines: Vec<String> = place
+            .of
+            .iter()
+            .filter_map(|o| Some((*texts.get(&(o.0.0, o.1))?).to_owned()))
+            .collect();
+        // A miscellaneous objective has no quest to name it.
+        let name = match name {
+            Some(n) => (*n).to_owned(),
+            None if lines.is_empty() => String::new(),
+            None => lines.remove(0),
+        };
+        let icon = match (place.of.len(), place.door) {
+            (2.., _) => SEVERAL_TARGETS_ICON,
+            (_, true) => QUEST_DOOR_ICON,
+            (_, false) => QUEST_ICON,
+        };
+        Pin {
+            of: place.of,
+            lines,
+            at: place.at,
+            icon,
+            visible: true,
+            found: true,
+            name,
+            ..Pin::default()
+        }
+    });
+    pins.collect()
+}
+
+/// The player's own marker, drawn at `at`.
+pub(super) fn own_pin(at: Vec3, name: String) -> Pin {
+    Pin {
+        at,
+        icon: PLAYER_MARKER_ICON,
+        visible: true,
+        found: true,
+        name,
+        own: true,
+        ..Pin::default()
+    }
+}
+
+/// A clip for each of `pins`, and the player's arrow after them.
+pub(super) fn icons(pins: &[Pin]) -> Vec<MapIcon> {
+    let arrow = MapIcon {
+        name: String::new(),
+        icon: PLAYER_ICON,
+        undiscovered: false,
+        lines: Vec::new(),
+    };
+    let icons = pins.iter().map(|p| MapIcon {
+        name: p.name.clone(),
+        icon: p.icon,
+        undiscovered: !p.found,
+        lines: p.lines.clone(),
+    });
+    icons.chain([arrow]).collect()
+}
+
+/// The marker of `pins` under `cursor`; `on_screen` is where each is
+/// drawn, on a screen `aspect` wide. The later ones are drawn over.
+pub(super) fn under_cursor(
+    pins: &[Pin],
+    cursor: [f32; 2],
+    aspect: f32,
+    on_screen: impl Fn(Vec3) -> Option<[f32; 2]>,
+) -> Option<usize> {
+    let screen = Vec2::new(aspect, 1.0);
+    pins.iter()
+        .enumerate()
+        .rev()
+        .filter(|(_, p)| p.visible)
+        .filter_map(|(i, p)| {
+            let at = Vec2::from(on_screen(p.at)?);
+            let d = ((at - Vec2::from(cursor)) * screen).length();
+            (d <= REACH).then_some((d, i))
+        })
+        .min_by(|a, b| a.0.total_cmp(&b.0))
+        .map(|(_, i)| i)
 }
 
 /// What a box over the map asks about.
@@ -138,19 +311,27 @@ enum Ask {
     Place(Vec3),
 }
 
-struct Pin {
-    /// The map marker; none for a quest's target.
-    id: Option<GlobalFormId>,
+#[derive(Default)]
+pub(super) struct Pin {
+    /// The map marker; none for a quest's target or a door.
+    pub(super) id: Option<GlobalFormId>,
     /// The objectives marked here.
-    of: Vec<(GlobalFormId, u16)>,
-    lines: Vec<String>,
-    at: Vec3,
-    icon: u8,
-    visible: bool,
-    found: bool,
-    name: String,
+    pub(super) of: Vec<(GlobalFormId, u16)>,
+    pub(super) lines: Vec<String>,
+    pub(super) at: Vec3,
+    pub(super) icon: u8,
+    pub(super) visible: bool,
+    pub(super) found: bool,
+    pub(super) name: String,
     /// The player's own marker.
-    own: bool,
+    pub(super) own: bool,
+}
+
+impl Pin {
+    /// A load door of the local map.
+    pub(super) fn is_door(&self) -> bool {
+        self.id.is_none() && self.of.is_empty() && !self.own && self.icon == DOOR_ICON
+    }
 }
 
 impl<A: AudioOut> Session<A> {
@@ -261,7 +442,7 @@ impl<A: AudioOut> Session<A> {
             Some(view) => {
                 view.focus = Some((quest, objective));
                 view.center = true;
-                view.pins = None;
+                view.stale();
             }
             None => {
                 self.map.focus = Some((quest, objective));
@@ -273,101 +454,28 @@ impl<A: AudioOut> Session<A> {
     /// The markers of the map, once the reader has them, the scripts are
     /// up and the ways to the targets are found.
     fn map_pins(&mut self, view: &mut MapView) -> Option<Vec<Pin>> {
-        let markers = self.world.map_markers_ready(view.here)?;
+        let markers = Arc::clone(self.world.map_markers_ready(view.here)?);
         let rt = self.scripts.as_mut()?.host.runtime_mut()?;
-        let mut targets = rt.quest_targets();
-        if let Some(focus) = view.focus
-            && !targets.iter().any(|t| t.of.contains(&focus))
-        {
-            for more in rt.objective_targets(focus.0, focus.1) {
-                match targets.iter_mut().find(|t| t.reference == more.reference) {
-                    Some(t) => t.of.push(focus),
-                    None => targets.push(more),
-                }
-            }
-        }
+        let targets = shown_targets(rt, view.focus);
         let from = (view.space, view.player);
         let places = view.ways.places(&self.world, rt, &targets, from, true);
         if view.ways.searching() {
             return None;
         }
-        let states = rt.map_marker_states(markers.all().iter().map(|m| (m.id, m.flags)));
-        let pins = markers.all().iter().zip(states).filter_map(|(m, flags)| {
-            let flags = flags?;
-            let name = self
-                .names
-                .as_ref()
-                .and_then(|n| n.full(&self.world, m.id))
-                .unwrap_or_default();
-            Some(Pin {
-                id: Some(m.id),
-                of: Vec::new(),
-                lines: Vec::new(),
-                at: m.position.into(),
-                icon: m.kind,
-                visible: flags & MAP_MARKER_VISIBLE != 0 && m.kind != 0,
-                found: flags & MAP_MARKER_CAN_TRAVEL != 0,
-                name,
-                own: false,
-            })
-        });
-        let mut pins: Vec<Pin> = pins.collect();
+        let names = self.names.as_ref();
+        let mut pins = marker_pins(rt, &self.world, names, &markers);
         let marker = rt.player_marker().filter(|m| m.space == view.space);
-        // The quests' names and objectives' texts, as the journal has them.
-        let (quests, misc) = crate::journal::quests(rt, &self.world, self.names.as_ref());
-        let names: HashMap<u64, &str> = quests.iter().map(|q| (q.id, q.name.as_str())).collect();
-        let texts: HashMap<(u64, u16), &str> = quests
-            .iter()
-            .flat_map(|q| &q.objectives)
-            .chain(&misc)
-            .map(|o| ((o.quest, o.index), o.text.as_str()))
-            .collect();
-        pins.extend(places.into_iter().map(|place| {
-            let name = place.of.first().and_then(|o| names.get(&o.0.0));
-            let mut lines: Vec<String> = place
-                .of
-                .iter()
-                .filter_map(|o| Some((*texts.get(&(o.0.0, o.1))?).to_owned()))
-                .collect();
-            // A miscellaneous objective has no quest to name it.
-            let name = match name {
-                Some(n) => (*n).to_owned(),
-                None if lines.is_empty() => String::new(),
-                None => lines.remove(0),
-            };
-            let icon = match (place.of.len(), place.door) {
-                (2.., _) => SEVERAL_TARGETS_ICON,
-                (_, true) => QUEST_DOOR_ICON,
-                (_, false) => QUEST_ICON,
-            };
-            Pin {
-                id: None,
-                of: place.of,
-                lines,
-                at: place.at,
-                icon,
-                visible: true,
-                found: true,
-                name,
-                own: false,
-            }
-        }));
+        pins.extend(target_pins(rt, &self.world, names, places));
         // Last, so it is over the rest.
         if let Some(marker) = marker {
-            let [name] = self.map_texts(["sPlayerSetMarkerName"], ["Custom Destination"]);
-            pins.push(Pin {
-                id: None,
-                of: Vec::new(),
-                lines: Vec::new(),
-                at: marker.position.into(),
-                icon: PLAYER_MARKER_ICON,
-                visible: true,
-                found: true,
-                name,
-                own: true,
-            });
+            pins.push(own_pin(marker.position.into(), self.own_marker_name()));
         }
         Some(pins)
+    }
+
+    pub(super) fn own_marker_name(&self) -> String {
+        let [name] = self.map_texts(["sPlayerSetMarkerName"], ["Custom Destination"]);
+        name
     }
 
     /// One frame of the map.
@@ -397,9 +505,24 @@ impl<A: AudioOut> Session<A> {
         if view.under_journal && !self.journal_open() {
             view.under_journal = false;
             // What was tracked there is marked now.
-            view.pins = None;
+            view.stale();
             if let Some(menu) = self.ui.as_mut().and_then(|u| u.map()) {
                 menu.show_journal(false);
+            }
+        }
+        // Another movie took over (the base game's, for a mod's): it
+        // shows the world, which is no map where there is no way out.
+        if view.local.is_some()
+            && let Some(ui) = self.ui.as_mut()
+            && ui.map().is_some_and(|m| m.local_rect().is_none())
+        {
+            view.forget_markers();
+            if !view.outside && !self.show_local(&mut view, scene) {
+                if let Some(ui) = self.ui.as_mut() {
+                    ui.drop_map();
+                }
+                self.refuse_place();
+                return;
             }
         }
         // A target asked for is shown on the world map.
@@ -425,19 +548,7 @@ impl<A: AudioOut> Session<A> {
             return;
         };
         if let Some(pins) = pins {
-            let arrow = MapIcon {
-                name: String::new(),
-                icon: PLAYER_ICON,
-                undiscovered: false,
-                lines: Vec::new(),
-            };
-            let icons = pins.iter().map(|p| MapIcon {
-                name: p.name.clone(),
-                icon: p.icon,
-                undiscovered: !p.found,
-                lines: p.lines.clone(),
-            });
-            menu.set_markers(icons.chain([arrow]).collect());
+            menu.set_markers(icons(&pins));
             if let Some(focus) = view.focus.filter(|_| view.center) {
                 view.center = false;
                 if let Some(p) = pins.iter().find(|p| p.of.contains(&focus)) {
@@ -473,20 +584,8 @@ impl<A: AudioOut> Session<A> {
                     menu.place(&spots);
                     view.placed = Some((view.camera, aspect));
                 }
-                let screen = Vec2::new(aspect, 1.0);
                 let under = input.cursor.and_then(|c| {
-                    // Quests' targets are drawn over the markers.
-                    pins.iter()
-                        .enumerate()
-                        .rev()
-                        .filter(|(_, p)| p.visible)
-                        .filter_map(|(i, p)| {
-                            let at = Vec2::from(view.camera.project(p.at, aspect)?);
-                            let d = ((at - Vec2::from(c)) * screen).length();
-                            (d <= REACH).then_some((d, i))
-                        })
-                        .min_by(|a, b| a.0.total_cmp(&b.0))
-                        .map(|(_, i)| i)
+                    under_cursor(pins, c, aspect, |at| view.camera.project(at, aspect))
                 });
                 menu.select(under);
             }
@@ -511,9 +610,8 @@ impl<A: AudioOut> Session<A> {
                     self.local_to_player(&mut view);
                 }
                 MapEvent::CurrentLocation => view.camera.look_at(view.player.truncate()),
-                // Doors only there: nothing to pick, no destination to set.
-                MapEvent::Picked(_) | MapEvent::Clicked(_) | MapEvent::Place(_)
-                    if view.local.is_some() => {}
+                // The movie hides "Set Destination" there.
+                MapEvent::Clicked(_) | MapEvent::Place(_) if view.local.is_some() => {}
                 MapEvent::Picked(i) => self.pick_marker(&mut view, i, input.cursor),
                 MapEvent::Clicked(at) => self.aim(&mut view, at),
                 MapEvent::Place(at) => {
@@ -624,7 +722,7 @@ impl<A: AudioOut> Session<A> {
         if let Some(rt) = self.scripts.as_mut().and_then(|s| s.host.runtime_mut()) {
             rt.set_player_marker(marker);
         }
-        view.pins = None;
+        view.stale();
     }
 
     fn map_asks(&mut self, view: &mut MapView, ask: Ask, question: String, buttons: &[&str]) {
@@ -645,17 +743,20 @@ impl<A: AudioOut> Session<A> {
         if self.ui.as_ref().is_none_or(UiLayer::message_open) {
             return;
         }
-        let Some((ui, pins)) = self.ui.as_ref().zip(view.pins.as_ref()) else {
+        let Some(size) = self.ui.as_ref().map(UiLayer::size) else {
             return;
         };
-        let (w, h) = ui.size();
-        let aspect = w.max(1) as f32 / h.max(1) as f32;
-        let at = |p: &Pin| view.camera.project(p.at, aspect).map(Vec2::from);
+        let aspect = size.0.max(1) as f32 / size.1.max(1) as f32;
+        let at = |p: &Pin| view.on_screen(p.at, size).map(Vec2::from);
+        let pins = view.shown();
         let Some(picked) = pins.get(i).filter(|p| p.visible) else {
             return;
         };
         let pin = if picked.id.is_some() {
             Some(picked)
+        } else if picked.is_door() {
+            // Nothing to do.
+            None
         } else {
             // A quest's target or the player's marker: the map marker under
             // it, if there is one (a found one, for the player's).
@@ -671,7 +772,7 @@ impl<A: AudioOut> Session<A> {
         };
         let Some((marker, name, place)) = pin.and_then(|p| Some((p.id?, p.name.clone(), p.at)))
         else {
-            if picked.own {
+            if picked.own && view.local.is_none() {
                 let share = cursor.or_else(|| at(picked).map(Into::into));
                 if let Some(share) = share {
                     self.aim(view, share);
@@ -680,7 +781,7 @@ impl<A: AudioOut> Session<A> {
             return;
         };
         if let Err(refusal) = self.travel_target(marker) {
-            if refusal == Refusal::Undiscovered {
+            if refusal == Refusal::Undiscovered && view.local.is_none() {
                 let [question, yes, no] = self.map_texts(
                     ["sPlaceMarkerUndiscovered", "sYes", "sNo"],
                     [
@@ -736,27 +837,21 @@ impl<A: AudioOut> Session<A> {
         }
     }
 
+    fn drawn(&self, find: impl Fn(&Pin) -> bool) -> Option<[f32; 2]> {
+        let view = self.map.view.as_ref()?;
+        let pin = view.shown().iter().find(|p| p.visible && find(p))?;
+        view.on_screen(pin.at, self.ui.as_ref()?.size())
+    }
+
     /// Where the open map draws the marker `id`, in shares of the screen.
     pub fn map_marker_on_screen(&self, id: GlobalFormId) -> Option<[f32; 2]> {
-        let view = self.map.view.as_ref()?;
-        let pin = view
-            .pins
-            .as_ref()?
-            .iter()
-            .find(|p| p.id == Some(id) && p.visible)?;
-        let (w, h) = self.ui.as_ref()?.size();
-        view.camera
-            .project(pin.at, w.max(1) as f32 / h.max(1) as f32)
+        self.drawn(|p| p.id == Some(id))
     }
 
     /// Where the open map draws the player's marker, in shares of the
     /// screen.
     pub fn map_player_marker_on_screen(&self) -> Option<[f32; 2]> {
-        let view = self.map.view.as_ref()?;
-        let pin = view.pins.as_ref()?.iter().find(|p| p.own)?;
-        let (w, h) = self.ui.as_ref()?.size();
-        view.camera
-            .project(pin.at, w.max(1) as f32 / h.max(1) as f32)
+        self.drawn(|p| p.own)
     }
 
     /// The quest targets the open map marks: each one's objectives, icon
@@ -766,11 +861,9 @@ impl<A: AudioOut> Session<A> {
         let (Some(view), Some(ui)) = (self.map.view.as_ref(), self.ui.as_ref()) else {
             return Vec::new();
         };
-        let (w, h) = ui.size();
-        let aspect = w.max(1) as f32 / h.max(1) as f32;
-        let pins = view.pins.iter().flatten();
-        let pins = pins.filter(|p| p.id.is_none() && !p.own);
-        pins.map(|p| (p.of.clone(), p.icon, view.camera.project(p.at, aspect)))
+        let size = ui.size();
+        let pins = view.shown().iter().filter(|p| !p.of.is_empty());
+        pins.map(|p| (p.of.clone(), p.icon, view.on_screen(p.at, size)))
             .collect()
     }
 }
