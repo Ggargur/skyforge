@@ -116,6 +116,7 @@ impl C {
 
 #[derive(Default)]
 struct Mock {
+    team: HashSet<GlobalFormId>,
     globals: HashMap<GlobalFormId, f32>,
     hour: Option<f32>,
     weather: Option<GlobalFormId>,
@@ -207,6 +208,12 @@ struct Mock {
 }
 
 impl Queries for Mock {
+    fn is_player_teammate(&mut self, actor: GlobalFormId) -> bool {
+        self.team.contains(&actor)
+    }
+    fn teammate_count(&mut self) -> usize {
+        self.team.len()
+    }
     fn global_value(&mut self, global: GlobalFormId) -> Option<f32> {
         self.globals.get(&global).copied()
     }
@@ -623,6 +630,15 @@ fn actor_functions_on_the_subject() {
     assert!(eval(&mut m, None, &[c(46, EQ, 0.0), c(80, EQ, 0.0)]));
     assert!(eval(&mut m, None, &[c(73, EQ, -1.0).p1(faction)]));
     assert!(eval(&mut m, None, &[c(72, EQ, 0.0).p1(npc)]));
+}
+
+#[test]
+fn teammates_are_the_hosts() {
+    let mut m = Mock::default();
+    let s = Some(ACTOR);
+    assert!(eval(&mut m, s, &[c(453, EQ, 0.0), c(454, EQ, 0.0)]));
+    m.team.insert(g(ACTOR));
+    assert!(eval(&mut m, s, &[c(453, EQ, 1.0), c(454, EQ, 1.0)]));
 }
 
 #[test]
