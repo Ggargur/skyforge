@@ -64,20 +64,23 @@ fn percent(v: f32) -> f32 {
 }
 
 impl Runtime {
-    /// Survival Mode's state; None without its plugin. Read without
-    /// remembering the globals: it is asked every frame.
+    /// Survival Mode's state; None without its plugin. Asked every frame,
+    /// so the globals are remembered as those a condition reads are, not
+    /// decoded from their records again.
     pub fn survival_mode(&self) -> Option<SurvivalMode> {
-        let st = lock(&self.shared);
-        let read = |plugin, local| form(&st, plugin, local).and_then(|id| st.global_peek(id));
+        let mut st = lock(&self.shared);
+        let mut read =
+            |plugin, local| form(&st, plugin, local).and_then(|id| st.global(id));
         let toggle = read(PLUGIN, TOGGLE)?;
-        let ours = |local| read(PLUGIN, local) == Some(1.0);
-        let penalty = |local| percent(read(UPDATE, local).unwrap_or(0.0));
         // A cast of NaN or of less than zero is zero.
         let temperature = read(UPDATE, TEMPERATURE).unwrap_or(0.0) as u8;
+        let offered = read(PLUGIN, CAN_BE_ENABLED) == Some(1.0);
+        let running = read(PLUGIN, ENABLED) == Some(1.0);
+        let mut penalty = |local| percent(read(UPDATE, local).unwrap_or(0.0));
         Some(SurvivalMode {
-            offered: ours(CAN_BE_ENABLED),
+            offered,
             wanted: toggle == 1.0,
-            running: ours(ENABLED),
+            running,
             temperature: temperature.min(TEMPERATURES - 1),
             cold: penalty(COLD_PENALTY),
             hunger: penalty(HUNGER_PENALTY),

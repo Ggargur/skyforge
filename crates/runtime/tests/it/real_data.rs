@@ -354,15 +354,15 @@ fn survival_mode_runs_penalises_and_switches_off() {
     }
     let plugins: Vec<&str> = MASTERS.into_iter().chain([ESL]).collect();
     let world = Arc::new(World::open(&dir, &plugins).expect("world"));
-    let vfs = Vfs::builder()
-        .archives(
-            ["Skyrim - Misc.bsa", "ccqdrsse001-survivalmode.bsa"]
-                .iter()
-                .map(|n| dir.join(n)),
-        )
-        .build()
-        .expect("vfs");
-    let mut rt = Runtime::new(world, VfsScripts(vfs), MemoryLog::default());
+    let fresh = || {
+        let archives = ["Skyrim - Misc.bsa", "ccqdrsse001-survivalmode.bsa"];
+        let vfs = Vfs::builder()
+            .archives(archives.iter().map(|n| dir.join(n)))
+            .build()
+            .expect("vfs");
+        Runtime::new(world.clone(), VfsScripts(vfs), MemoryLog::default())
+    };
+    let mut rt = fresh();
     rt.start_new_game().expect("startup");
     let player = rt.player();
     // Seconds of play, over which the game's clock moves `hours`; every
@@ -403,6 +403,16 @@ fn survival_mode_runs_penalises_and_switches_off() {
     play(&mut rt, 10, 0.0);
     let after = rt.global(hunger_need).expect("hunger");
     assert!(after < before, "{before} to {after}");
+
+    // A save keeps the mode, and it goes on in a game started anew.
+    let saved = rt.snapshot();
+    let mode = rt.survival_mode().expect("mode");
+    let mut rt = fresh();
+    rt.restore(&saved);
+    assert_eq!(rt.survival_mode(), Some(mode));
+    play(&mut rt, 20, 6.0);
+    let later = rt.global(hunger_need).expect("hunger");
+    assert!(later > after, "{after} to {later}");
 
     assert!(rt.set_survival_wanted(false));
     play(&mut rt, 30, 0.0);
