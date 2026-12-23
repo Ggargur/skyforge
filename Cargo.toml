@@ -10,9 +10,10 @@ license = "GPL-3.0-or-later"
 thiserror = "2"
 flate2 = { version = "1", default-features = false, features = ["zlib-rs"] }
 lz4_flex = "0.11"
-# The hasher of the tables looked up thousands of times a frame: several
-# times faster than std's SipHash on small keys, and seeded per table, so
-# a mod cannot choose ids that collide.
+# The hasher of the tables looked up thousands of times a frame: faster
+# than std's SipHash on small keys, and seeded at random, so a mod cannot
+# choose ids ahead of time that collide ("minimally DoS-resistant", its
+# documentation says).
 foldhash = "0.2"
 memmap2 = "0.9"
 # Tests only: time limits are on the CPU time of the test's thread, which a

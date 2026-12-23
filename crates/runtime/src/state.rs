@@ -76,10 +76,10 @@ pub enum Message {
 
 /// A table by reference. Alias filling, conditions and the AI look up
 /// thousands of references a frame, so it does not use std's SipHash. The
-/// ids are the data files' own, a mod's included: foldhash seeds every table
-/// at random, so a plugin cannot choose ids that collide. Nothing depends on
-/// the order of the entries (a save sorts them). The states are boxed: with
-/// them inline every probe read a bucket of several hundred bytes.
+/// ids are the data files' own, a mod's included: foldhash is seeded at
+/// random, so a plugin cannot choose ids ahead of time that collide. Nothing
+/// depends on the order of the entries (a save sorts them). The states are
+/// boxed: inline, a bucket was several hundred bytes wide.
 pub(crate) type RefMap<V> = HashMap<GlobalFormId, V, foldhash::fast::RandomState>;
 
 /// A placed reference's mutable state, loaded from its record on first use.
