@@ -147,6 +147,7 @@ pub(crate) const OPTIONAL: &[SavedSection] = &[
 
 /// The sections that had their place in the file before the table was kept
 /// by tag, in that order. Closed: a section added since is not listed here.
+#[rustfmt::skip]
 const FIRST: &[&[u8; 4]] = &[
     b"AVAL", b"DLOG", b"SKY_", b"INVT", b"MAGI", b"SHOU", b"CRIM", b"BRTR",
     b"THIF", b"BOOK", b"CRFT", b"SOND", b"AIPR", b"PHYS", b"RGDL", b"STAT",

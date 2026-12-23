@@ -584,7 +584,11 @@ fn every_section_is_written_byte_for_byte_as_before() {
         let name = String::from_utf8_lossy(tag);
         let line = format!("(*b\"{name}\", {version}, {len}, {hash:#018x}),");
         let pinned = PINS.iter().find(|p| p.0 == *tag);
-        assert_eq!(pinned, Some(&(*tag, *version, *len, *hash)), "{name}: {line}");
+        assert_eq!(
+            pinned,
+            Some(&(*tag, *version, *len, *hash)),
+            "{name}: {line}"
+        );
     }
     // Nothing pinned that is no longer written, and by tag.
     assert!(got.iter().map(|g| g.0).eq(PINS.iter().map(|p| p.0)));
