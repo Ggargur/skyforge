@@ -1,5 +1,4 @@
-//! `Actor.SetAlpha`, `AttachAshPile`, `SetCriticalStage` and
-//! `Game.ShakeCamera`.
+//! `Actor.SetAlpha`, `AttachAshPile` and `SetCriticalStage`.
 
 use crate::common::*;
 use sky_papyrus::{ObjRef, Value};
@@ -61,12 +60,8 @@ fn an_ash_pile_stands_for_the_body_until_it_comes_back() {
     // A save keeps all of it, over a running game too.
     let snap = rt.snapshot();
     let (mut other, _) = runtime();
-    let args = vec![Value::None, Value::Float(1.0), Value::Float(9.0)];
-    call_static(&mut other, "Game", "ShakeCamera", args);
-    assert!(other.camera_shake().is_some());
     other.restore(&snap);
     assert_eq!(other.bodies(), rt.bodies());
-    assert!(other.camera_shake().is_none());
 
     boss(&mut rt, "Delete", vec![]);
     assert!(rt.bodies().is_empty() && rt.is_disabled(pile));
@@ -88,32 +83,4 @@ fn coming_back_to_life_takes_the_pile_and_the_player_stays() {
     let p = ObjRef::new(form_handle(player), "Actor");
     call(&mut rt, p, "SetCriticalStage", vec![Value::Int(4)]);
     assert!(rt.is_shown(player));
-}
-
-#[test]
-fn a_shake_takes_the_settings_time_and_falls_with_the_distance() {
-    let (mut rt, log) = runtime();
-    let shake = |rt: &mut Runtime, source: Value, strength: f32, seconds: f32| {
-        let args = vec![source, Value::Float(strength), Value::Float(seconds)];
-        call_static(rt, "Game", "ShakeCamera", args);
-        rt.camera_shake().map(|s| (s.strength, s.duration))
-    };
-    assert_eq!(shake(&mut rt, Value::None, f32::NAN, 0.0), None);
-    assert_eq!(shake(&mut rt, Value::None, 0.0, 0.0), None);
-    assert_eq!(shake(&mut rt, Value::None, 7.0, 0.0), Some((1.0, 1.25)));
-    let marker = ObjRef::new(form_handle(gid(MARKER)), "ObjectReference");
-    let me = rt.player();
-    let at = rt.position(gid(MARKER)).expect("placed");
-    let angle = [0.0; 3];
-    rt.set_player_cell(Some(gid(TEST_CELL)));
-    for (away, want) in [(100.0, 1.0), (3250.0, 0.5)] {
-        rt.set_reference_placement(me, [at[0] + away, at[1], at[2]], angle);
-        let got = shake(&mut rt, Value::Object(marker.clone()), 1.0, 2.0);
-        let (strength, seconds) = got.expect("a shake");
-        assert!((strength - want).abs() < 0.01, "{away}: {strength}");
-        assert_eq!(seconds, 2.0);
-    }
-    rt.advance_script_effects(2.0);
-    assert!(rt.camera_shake().is_none());
-    assert_eq!(summarize_log(&log.entries()).errors, 0, "{}", log.text());
 }

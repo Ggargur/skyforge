@@ -546,7 +546,6 @@ impl Runtime {
             scenes,
             script_effects,
             bodies,
-            shake: _,
             followers,
             shouts,
             shown_cells: _,
@@ -1248,7 +1247,6 @@ impl Runtime {
         st.restore_teammates(&snap.teammates);
         st.script_effects = snap.script_effects.clone();
         st.bodies = snap.bodies.iter().map(|b| (b.actor, *b)).collect();
-        st.shake = None;
         st.character = snap.character.clone();
         // A save naming something else than a race has the record's.
         st.character.look = st.character.look.filter(|l| st.race_info(l.race).is_some());

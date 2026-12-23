@@ -105,7 +105,7 @@ summoned creature sent away). TODO(unverified): that death,
 disabling and leaving the cell do not, and that playing one again starts it
 over.
 
-Bodies and the view (`sky_runtime::actor_bodies`):
+Bodies (`sky_runtime::actor_bodies`):
 
 - `Actor.SetAlpha` draws an actor see-through, what it wears and holds with
   it (copies of its materials, blended, the alpha test's threshold scaled so
@@ -118,12 +118,6 @@ Bodies and the view (`sky_runtime::actor_bodies`):
   list is not resolved. `Actor.SetCriticalStage` 2 and 4 take the body out of
   sight and reach; the player is never removed. Coming back to life, a cell
   reset and `Delete` give the body back and take the pile.
-- `Game.ShakeCamera` turns the view to and fro (angle and rate chosen by
-  eye, TODO(unverified)) for `fCameraShakeTime` (1.25 s) when no time is
-  given. With a source, full up to 2000 units and nothing past 4500
-  (`fCameraShakeDistFadeStart` and `...FadeDelta`, the falloff
-  TODO(unverified)), and nothing from another space. What the player aims at
-  does not move.
 
 Animation events: `RegisterForAnimationEvent` and
 `UnregisterForAnimationEvent` (on a form, an alias or an active effect),

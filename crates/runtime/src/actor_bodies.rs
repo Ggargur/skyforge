@@ -1,9 +1,8 @@
-//! What scripts do to a body and to the view: `Actor.SetAlpha`,
-//! `AttachAshPile`, `SetCriticalStage` and `Game.ShakeCamera`, as
-//! `Actor.psc` and `Game.psc` in the game's `Scripts.zip` describe them.
+//! What scripts do to a body: `Actor.SetAlpha`, `AttachAshPile` and
+//! `SetCriticalStage`, as `Actor.psc` in the game's `Scripts.zip` describes
+//! them.
 //!
-//! What is kept for an actor ([`Body`]) is saved; a camera shake is not (it
-//! lasts about a second). Coming back to life, a cell reset and the actor
+//! What is kept for an actor ([`Body`]) is saved. Coming back to life, a cell reset and the actor
 //! going for good take it all away, the pile with it, and so does
 //! `Delete` of the actor.
 //!
@@ -18,20 +17,11 @@
 //!   taken to be `DefaultAshPile1` of Skyrim.esm (TODO(unverified): the
 //!   master also has `DefaultAshPile2`, of the same model). A leveled list
 //!   as the base is not resolved.
-//! - **Shake**: strength 0..1; no source is the player; a duration of 0 is
-//!   the game setting `fCameraShakeTime`. The settings' values are the CK
-//!   wiki's ("Category:Settings"), read from a search excerpt. The
-//!   falloff is this module's own reading of two of their names,
-//!   TODO(unverified): full up to `fCameraShakeDistFadeStart`, then down
-//!   in a line to `fCameraShakeMultMin` (0) over
-//!   `fCameraShakeDistFadeDelta`. `fCameraShakeDistMin` is not used, nor
-//!   is a plugin's override of any of them.
 
 use std::collections::BTreeMap;
 
 use sky_loadorder::GlobalFormId;
 use sky_papyrus::{NativeCall, Value};
-use sky_world::CellSpace;
 
 use crate::Runtime;
 use crate::natives::{Native, boolean, float, form_arg, int, lock, this_ref};
@@ -44,10 +34,6 @@ pub const MAX_BODIES: usize = 1024;
 pub const FADE_SECONDS: f32 = 1.0;
 /// `DefaultAshPile1`, the local id of the form in Skyrim.esm.
 pub const DEFAULT_ASH_PILE: u32 = 0x1B;
-
-const SHAKE_SECONDS: f32 = 1.25;
-const SHAKE_FADE_START: f32 = 2000.0;
-const SHAKE_FADE_DELTA: f32 = 2500.0;
 
 /// What scripts did to one actor's body.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -80,14 +66,6 @@ impl Body {
     pub fn gone(&self) -> bool {
         matches!(self.stage, 2 | 4)
     }
-}
-
-/// A camera shake under way.
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub struct CameraShake {
-    pub strength: f32,
-    pub duration: f32,
-    pub elapsed: f32,
 }
 
 /// Whether a save may hold `list`.
@@ -148,58 +126,13 @@ impl State {
         self.bodies.retain(|_, b| !b.untouched());
     }
 
-    /// Whether the two stand in one interior or one worldspace.
-    fn same_space(&mut self, a: GlobalFormId, b: GlobalFormId) -> bool {
-        let (a, b) = (self.parent_cell(a), self.parent_cell(b));
-        let space = |c: Option<GlobalFormId>| match c.and_then(|c| self.world.cell_space(c)) {
-            Some(CellSpace::Exterior { world, .. }) => Some(world),
-            _ => c,
-        };
-        space(a) == space(b)
-    }
-
-    fn shake(&mut self, source: Option<GlobalFormId>, strength: f32, seconds: f32) {
-        if !strength.is_finite() || !seconds.is_finite() {
-            return;
-        }
-        let mut strength = strength.clamp(0.0, 1.0);
-        if let Some(source) = source {
-            let me = self.player;
-            if !self.same_space(source, me) {
-                return;
-            }
-            let (Some(a), Some(b)) = (
-                self.standing_position(source),
-                self.standing_position(me),
-            ) else {
-                return;
-            };
-            let far = (0..3).map(|i| (a[i] - b[i]).powi(2)).sum::<f32>().sqrt();
-            strength *= (1.0 - (far - SHAKE_FADE_START) / SHAKE_FADE_DELTA).clamp(0.0, 1.0);
-        }
-        // Not a number (a modded position) shakes nothing.
-        if strength > 0.0 {
-            self.shake = Some(CameraShake {
-                strength,
-                duration: if seconds > 0.0 { seconds } else { SHAKE_SECONDS },
-                elapsed: 0.0,
-            });
-        }
-    }
-
-    /// The clock of fades and shakes.
+    /// The clock of fades.
     pub(crate) fn advance_bodies(&mut self, dt: f32) {
         let step = dt / FADE_SECONDS;
         self.bodies.retain(|_, b| {
             b.alpha += (b.target - b.alpha).clamp(-step, step);
             !b.untouched()
         });
-        if let Some(s) = &mut self.shake {
-            s.elapsed += dt;
-            if s.elapsed >= s.duration {
-                self.shake = None;
-            }
-        }
     }
 }
 
@@ -260,18 +193,10 @@ fn attach_ash_pile(st: &mut State, c: &NativeCall<'_>) -> Result<Value, String> 
     Ok(ref_value(st, pile))
 }
 
-/// `Game.ShakeCamera(akSource = None, afStrength = 0.5, afDuration = 0)`.
-fn shake_camera(st: &mut State, c: &NativeCall<'_>) -> Result<Value, String> {
-    let source = form_arg(c, 0);
-    st.shake(source, float(c, 1, 0.5), float(c, 2, 0.0));
-    Ok(Value::None)
-}
-
-pub(crate) const NATIVES: [(&str, &str); 4] = [
+pub(crate) const NATIVES: [(&str, &str); 3] = [
     ("Actor", "AttachAshPile"),
     ("Actor", "SetAlpha"),
     ("Actor", "SetCriticalStage"),
-    ("Game", "ShakeCamera"),
 ];
 
 pub(crate) fn function(class: &str, name: &str) -> Option<Native> {
@@ -279,7 +204,6 @@ pub(crate) fn function(class: &str, name: &str) -> Option<Native> {
         ("Actor", "AttachAshPile") => attach_ash_pile,
         ("Actor", "SetAlpha") => set_alpha,
         ("Actor", "SetCriticalStage") => set_critical_stage,
-        ("Game", "ShakeCamera") => shake_camera,
         _ => return None,
     })
 }
@@ -304,9 +228,6 @@ impl Runtime {
         bodies.find(|b| b.pile == Some(id)).map_or(id, |b| b.actor)
     }
 
-    pub fn camera_shake(&self) -> Option<CameraShake> {
-        lock(&self.shared).shake
-    }
 }
 
 /// Bodies of a save without the references `gone`.

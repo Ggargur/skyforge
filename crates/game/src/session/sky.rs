@@ -317,11 +317,7 @@ impl<A: AudioOut> Session<A> {
             local_map,
             fade,
             map_view: map.is_some(),
-            camera: map.unwrap_or_else(|| {
-                let rt = self.scripts.as_ref().and_then(|s| s.host.runtime());
-                let shake = rt.and_then(|rt| rt.camera_shake());
-                crate::view::shaken(self.view_camera(), shake)
-            }),
+            camera: map.unwrap_or_else(|| self.view_camera()),
             eye: self.camera.position,
             anim_time: self.anim_clock,
             menu_time: self.menu_clock,
