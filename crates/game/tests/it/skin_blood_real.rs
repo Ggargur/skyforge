@@ -90,8 +90,10 @@ fn shot(
 fn reddened(before: &[u8], after: &[u8]) -> usize {
     let red = |p: &[u8]| i32::from(p[0]) * 2 - i32::from(p[1]) - i32::from(p[2]);
     before
-        .chunks_exact(4)
-        .zip(after.chunks_exact(4))
+        .as_chunks::<4>()
+        .0
+        .iter()
+        .zip(after.as_chunks::<4>().0)
         .filter(|(a, b)| a != b && red(b) > red(a))
         .count()
 }
@@ -144,7 +146,7 @@ fn blood_shows_where_the_blow_lands_on_a_body() {
     let setup = load_cell(&data, None, None, "WhiterunBanneredMare").expect("cell");
     let (world, vfs) = (setup.world, setup.vfs);
     let impact = Impacts::new(world.clone())
-        .impact(find(&*world, *b"IPCT", "WPNBlade1HandVsFleshImpact"))
+        .impact(find(&world, *b"IPCT", "WPNBlade1HandVsFleshImpact"))
         .expect("impact");
     let decal = impact.decal.as_ref().expect("a decal");
     let model = sky_render::decal::decal_key(&decal.diffuse, decal.normal.as_deref());
