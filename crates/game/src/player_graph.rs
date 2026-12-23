@@ -376,6 +376,8 @@ pub struct PlayerGraph {
     jump: Option<Jumping>,
     landing: Option<Landing>,
     last_feet: Option<Vec3>,
+    /// It plays the victim's side of a pair, until no clip of one plays.
+    support: bool,
 }
 
 impl PlayerGraph {
@@ -390,6 +392,7 @@ impl PlayerGraph {
             jump: None,
             landing: None,
             last_feet: None,
+            support: false,
         }
     }
 
@@ -529,6 +532,14 @@ impl PlayerGraph {
             self.apply(Cmd::Event("SprintStop"));
         }
         self.animator.update(f.feet, f.yaw, f.speed, f.pose, dt);
+        if self.support {
+            let p = self.animator.project();
+            let paired = |c: &ClipSample| {
+                p.animation_path(c.animation)
+                    .is_some_and(|f| f.to_ascii_lowercase().contains("paired"))
+            };
+            self.support = self.animator.clips().iter().any(paired);
+        }
         if let Some(l) = &mut self.landing
             && l.unsent.is_some_and(|e| self.animator.took(e))
         {
@@ -635,6 +646,24 @@ impl PlayerGraph {
         crate::combat::shout::send_owed(&mut self.animator, event, drawn);
     }
 
+    /// Whether it still plays the victim's side of a pair.
+    pub fn plays_victim(&self) -> bool {
+        self.support
+    }
+
+    /// Plays the player's side of a killmove's pair: the killer's
+    /// (`victim` `None`), or the victim's, its killer's graph playing the
+    /// paired file given ([`crate::combat::killmove::play_victim`]).
+    pub fn play_pair(&mut self, event: &str, victim: Option<Option<&str>>) {
+        self.support = victim.is_some();
+        match victim {
+            Some(file) => crate::combat::killmove::play_victim(&mut self.animator, event, file),
+            None => {
+                self.animator.play(event);
+            }
+        }
+    }
+
     /// [`Animator::play`].
     pub fn play(&mut self, name: &str) -> bool {
         self.animator.play(name)
@@ -674,7 +703,7 @@ impl PlayerGraph {
 
     /// The clips for the renderer.
     pub fn mix(&self) -> ClipMix {
-        self.animator.mix()
+        self.animator.mix().with_support(self.support)
     }
 
     /// The graph's active states (for diagnostics).

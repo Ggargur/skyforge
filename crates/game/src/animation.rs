@@ -719,6 +719,11 @@ impl Animator {
         self.send_event(name)
     }
 
+    /// Whether [`Animator::play`] of `name` would be played now.
+    pub fn would_play(&self, name: &str) -> bool {
+        self.would_take(name) || self.instance.can_enter_global(&self.project, name)
+    }
+
     /// Whether an update since the last attack or bash event sent
     /// ([`is_attack_event`]) left it untaken: the graph would not play it
     /// (drawing, in the air, staggered). False before that update.

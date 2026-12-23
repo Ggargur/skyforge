@@ -257,6 +257,7 @@ pub fn player_turn(acts: Vec<Act>, f: &mut CombatFrame<'_, '_>) -> PlayerTurnOut
     // A queued swing of the last tick may have started a killmove.
     for event in f.driver.combat.take_player_paired() {
         eprintln!("killmove: {event}");
+        f.driver.play_player_pair(&event);
     }
     out.landed = landed(f, &blows);
     for l in &out.landed {
@@ -551,6 +552,7 @@ fn do_act(f: &mut CombatFrame<'_, '_>, act: Act, eye: &mut Vec3, out: &mut Playe
             let press = f.driver.player_press(f.rt, (player, yaw), swing, power);
             for event in f.driver.combat.take_player_paired() {
                 eprintln!("killmove: {event}");
+                f.driver.play_player_pair(&event);
             }
             if press == Press::Queued {
                 eprintln!("attack: the next swing waits for its window");

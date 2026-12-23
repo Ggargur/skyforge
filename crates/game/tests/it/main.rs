@@ -46,6 +46,7 @@ mod grass_real;
 mod holes_real;
 mod interaction_real;
 mod jail;
+mod killmove_real;
 mod jail_real;
 mod journal;
 mod journal_real;

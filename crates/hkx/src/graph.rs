@@ -1599,17 +1599,24 @@ impl Instance {
     /// anywhere is read from the flag's name (HKX2Library); the vanilla
     /// cart idles are reached no other way.
     pub fn enter_global(&mut self, p: &Project, name: &str) -> bool {
-        let (Some(event), Some(root)) = (p.event(name), p.graphs.first().and_then(|g| g.root))
-        else {
+        let Some(path) = self.global_way(p, name) else {
             return false;
         };
-        let mut path = Vec::new();
-        let mut seen = HashSet::new();
-        if global_path((p, self, true), 0, root, event, 0, &mut seen, &mut path) != Some(true) {
-            return false;
-        }
         self.forced = path.into_iter().collect();
         true
+    }
+
+    /// Whether [`Instance::enter_global`] would take `name` now.
+    pub fn can_enter_global(&self, p: &Project, name: &str) -> bool {
+        self.global_way(p, name).is_some()
+    }
+
+    fn global_way(&self, p: &Project, name: &str) -> Option<Vec<(u64, i32)>> {
+        let (event, root) = (p.event(name)?, p.graphs.first().and_then(|g| g.root)?);
+        let mut path = Vec::new();
+        let mut seen = HashSet::new();
+        let found = global_path((p, self, true), 0, root, event, 0, &mut seen, &mut path);
+        (found == Some(true)).then_some(path)
     }
 
     /// Whether a state machine walked in the last update is still fading

@@ -24,6 +24,14 @@
 //! `Decap`) needs the Savage Strike or Devastating Blow perk and a roll
 //! under `DecapitationChance` (40), as the vanilla tree asks.
 //!
+//! No pair starts that the killer's graph would not play
+//! ([`crate::animation::Animator::would_play`]; the paired events are
+//! global wildcards, which a plain send leaves untaken): the swing goes
+//! instead. The pair breaks, with no blow, when either side dies or
+//! leaves, or the killer is staggered, downed or paralyzed, or its graph
+//! leaves the clip; both graphs are then sent [`PAIR_STOP`] and the
+//! player is let go.
+//!
 //! A killmove lines the victim up where the paired animation puts it
 //! ([`Pairing`]: the paired file's `2_` root relative to the killer's,
 //! see `sky_hkx::paired`), holds both, sends the event to both graphs
@@ -40,11 +48,14 @@
 //! ([`crate::combat::Combat::player_held`]) and the player dies when the
 //! clip says.
 //!
+//! The player's side goes to both its graphs, third and first person
+//! ([`crate::ai::AiDriver::play_player_pair`]).
+//!
 //! TODO(unverified): both graphs are sent the attacker's event (the
 //! victim's side is picked by the renderer, not by the graph's
-//! synchronized clip generator), the victim is placed once (by the root
-//! at the clip's start: in all but a few vanilla files the `2_` root holds
-//! still), and the player's own graph plays nothing (it has no body).
+//! synchronized clip generator), and the victim is placed once (by the
+//! root at the clip's start: in all but a few vanilla files the `2_` root
+//! holds still).
 
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
@@ -74,6 +85,42 @@ pub const KILLMOVE_TIME: f32 = 2.5;
 pub const KILL_EVENT: &str = "2_KillActor";
 /// The event of a paired clip at which the victim's head comes off.
 pub const DECAPITATE_EVENT: &str = "2_Decapitate";
+
+/// The graph event that ends a paired animation before its clip does:
+/// the human graphs' `PairedStop`, which takes them out of their killmove
+/// state (tried on the vanilla project). Sent to both sides of a pair
+/// that breaks.
+pub const PAIR_STOP: &str = "PairedStop";
+/// A killer's graph has this long to show the pair's clip, and may leave
+/// it this long before the victim dies, before the pair counts as broken
+/// (seconds; a choice).
+pub const PAIR_SLACK: f32 = 0.5;
+
+/// The paired clip `event` plays on a graph of `project`: its index and
+/// file name (lowercase); `None` when the project has none for it.
+pub fn paired_file(project: &Project, event: &str) -> Option<(u32, String)> {
+    let clip = *project.paired_clips(event).first()?;
+    let path = project.animation_path(clip)?;
+    let name = path.rsplit(['/', '\\']).next()?.to_ascii_lowercase();
+    Some((clip, name))
+}
+
+/// Has the victim's graph play its side of a pair whose killer plays the
+/// file `killer`. Both sides are one paired file: a victim whose graph
+/// plays another for `event` is left as it is. TODO(unverified): the
+/// original picks the victim's clip by its graph's synchronized clip
+/// generator, not by the file's name.
+pub fn play_victim(a: &mut crate::animation::Animator, event: &str, killer: Option<&str>) {
+    match paired_file(a.project(), event) {
+        Some((_, own)) if killer.is_none_or(|k| k == own) => {
+            a.play(event);
+        }
+        Some(_) => {}
+        None => {
+            a.send_event(event);
+        }
+    }
+}
 
 /// What the paired animation of a killmove says of it.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -339,6 +386,9 @@ pub struct Killmove {
     pub weapon: Option<GlobalFormId>,
     /// Where the victim stands and when it dies.
     pub pairing: Pairing,
+    /// The paired clip the killer's graph plays ([`paired_file`]); `None`
+    /// for a killer without a graph.
+    pub clip: Option<(u32, String)>,
     /// Seconds it has played.
     pub timer: f32,
     /// The victim stands where the pair wants it.
