@@ -139,11 +139,6 @@ fn what_is_dropped_falls_rests_and_stays() {
     for &id in &ids {
         rest(&mut r, id);
     }
-    // A script's `PlaceAtMe` of an item appears too.
-    let rt = r.session.runtime_mut().expect("runtime");
-    let made = rt.place_at(DAGGER, rt.player(), 1).expect("made");
-    steps(&mut r, 2);
-    assert!(r.scene.keyed.contains(&made.0), "made at play");
     // All of them: a later one's rest may have nudged an earlier one.
     steps(&mut r, 120);
     // A script's `PlaceAtMe` of an item appears too.

@@ -1423,14 +1423,14 @@ impl ScriptHost {
     }
 
     /// Makes the loaded cells `cells` hold what lies loose in them: the
-    /// items dropped or made at play there join as visitors, and the
-    /// cells' own items that lie elsewhere now stay out of theirs.
-    /// Returns those that joined.
-    fn settle_loose(&mut self, cells: &[CellKey]) -> Vec<GlobalFormId> {
+    /// items dropped or made at play there join as visitors (out of the
+    /// loaded cell whose own they are, if any), and the cells' own items
+    /// that lie elsewhere now stay out of theirs.
+    fn settle_loose(&mut self, cells: &[CellKey]) {
         let Some(rt) = self.runtime.as_ref() else {
-            return Vec::new();
+            return;
         };
-        let mut joined = Vec::new();
+        let mut joining = Vec::new();
         let loose = rt.loose_items();
         for &cell in cells {
             let Some(&here) = self.table.cell_ids.get(&cell) else {
@@ -1444,20 +1444,24 @@ impl ScriptHost {
                 }
             }
             for item in &loose {
-                if let Some(e) = self.table.entries.get(&item.id) {
-                    if e.cell == cell && !e.visitor && item.cell != here {
-                        self.table.away.insert(item.id);
+                let listed = self.table.entries.get(&item.id);
+                if item.cell == here {
+                    if listed.is_none_or(|e| !e.visitor && e.cell != cell) {
+                        joining.push((cell, crate::loose::cell_ref(rt, item)));
                     }
-                } else if item.cell == here {
-                    let mut e = Entry::new(cell, crate::loose::cell_ref(rt, item));
-                    e.visitor = true;
-                    self.table.entries.insert(item.id, e);
-                    self.table.cells.entry(cell).or_default().push(item.id);
-                    joined.push(item.id);
+                } else if listed.is_some_and(|e| !e.visitor && e.cell == cell) {
+                    self.table.away.insert(item.id);
                 }
             }
         }
-        joined
+        for (cell, r) in joining {
+            let id = r.id;
+            self.take_out(id);
+            let mut e = Entry::new(cell, r);
+            e.visitor = true;
+            self.table.entries.insert(id, e);
+            self.table.cells.entry(cell).or_default().push(id);
+        }
     }
 
     fn visit_as(&mut self, cell: CellKey, r: CellRef, falls: bool) -> bool {
@@ -2384,6 +2388,47 @@ mod tests {
         assert!(!host.is_listed(elsewhere));
         host.cell_unloaded(CellKey::Interior);
         assert!(host.is_listed(there) && !host.is_listed(here));
+    }
+
+    /// A cell's own item dropped in the next one shows there also when its
+    /// own cell loads first, and when a save is loaded that has it there.
+    #[test]
+    fn an_item_dropped_in_the_next_cell_shows_there_when_its_own_loads_first() {
+        use sky_world::testutil as fx;
+        let world = fx::doors_world().expect("world");
+        let log = || crate::boot::GameLog::new(None).expect("log");
+        let new_rt = || Runtime::new(world.clone(), sky_papyrus::MemorySource::default(), log());
+        let (bottle, base) = (fx::gid(fx::INN_BOTTLE), fx::gid(fx::BOTTLE_BASE));
+        let (town, next) = (fx::gid(fx::TOWN_CELL), fx::gid(fx::BROKEN_CELL));
+        let mut rt = new_rt();
+        let me = rt.player();
+        assert!(rt.pick_up(bottle, me).is_some());
+        assert_eq!(rt.drop_item(me, base, 1), Some(bottle));
+        rt.set_reference_location(bottle, [5000.0, 9000.0, 0.0], [0.0; 3], town);
+        let mut saved = new_rt();
+        saved.restore(&rt.snapshot());
+        // Walked up to; then loaded from a game that has it at home.
+        for (first, load) in [(rt, None), (new_rt(), Some(saved))] {
+            let mut host = ScriptHost::new(HostConfig::default());
+            let mut scene = RecordingScene::default();
+            host.set_runtime(first);
+            let mut own = drawn(0, "meshes/bottle.nif", 9000.0);
+            (own.id, own.base) = (bottle, Some(base));
+            host.cell_loaded_in(CellKey::Grid(fx::BROKEN_GRID), Some(next), vec![own]);
+            host.frame(&mut scene, &input());
+            assert_eq!(host.is_shown(bottle), load.is_some(), "home alone");
+            host.cell_loaded_in(CellKey::Grid(fx::TOWN_GRID), Some(town), Vec::new());
+            if let Some(saved) = load {
+                host.load_runtime(saved, None, true);
+            }
+            for _ in 0..20 {
+                host.frame(&mut scene, &input());
+            }
+            assert!(host.is_shown(bottle));
+            assert_eq!(scene.instances.len(), 1);
+            host.cell_unloaded(CellKey::Grid(fx::TOWN_GRID));
+            assert!(!host.is_listed(bottle), "it goes with the cell it lies in");
+        }
     }
 
     #[test]

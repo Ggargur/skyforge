@@ -113,7 +113,7 @@ What was dropped, or made at play with `PlaceAtMe` of an item, and is not
 held is *loose* (`Runtime::loose_item`): the script host shows it in the
 loaded cell it lies in, where it came to rest, when that cell or a save
 loads (`crates/game/src/loose.rs`). A picked-up reference dropped elsewhere
-no longer shows in its record's cell. Nothing new is saved: the references,
+no longer shows in its record's cell, whichever of the two loads first. Nothing new is saved: the references,
 their places and cells and the dropped stacks already were.
 
 ## Theft
