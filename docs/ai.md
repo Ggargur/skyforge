@@ -100,6 +100,41 @@ TODO(unverified): that this is what the input does (the CK wiki's "Patrol
 (Procedure)" lists it without a description), and what a blocked one does in
 the original.
 
+## Riders and horses
+
+A placed actor's `XHOR` link is its horse (xEdit names it "Horse"; three of
+`Skyrim.esm`'s have one: General Tullius, Hadvar and Elenwen). Package
+templates such as `Travel` and `PatrolStaticPathing` have a bool input "Ride
+Horse if possible?" (spelled `RideHorseIfPossible` in some). While the running
+package sets it and both actors are run, the rider is on the horse at once: the
+horse walks the rider's procedure at its own speeds in place of its own
+package, the package's conditions, events and fragments stay the rider's, and
+the rider stands where the horse stands, so both set off the same triggers.
+The rider gets off, on the horse's left, when its package stops asking. Either
+one fighting, riding a vehicle (`SetVehicle`), getting up, gone (disabled,
+dead, unloaded) or moved by a script also ends it. Once it can ride again it
+is on the horse at once, from any distance (after a fight, say). A script's
+move of either one, while the rider's package asks for the horse, keeps the
+rider off until that package changes, whether it was in the saddle then or
+not; a save keeps that (`AIPR` version 3), and the rest follows from the
+package and the reference. A move by the game itself (hours passing at once)
+takes the horse with its rider, within one space, and a ridden horse is not
+sent after its own package. A horse ridden off a furniture marker gives it up.
+
+The rider's root is drawn at the `SaddleBone` of the horse skeleton, as the
+clip the horse plays has it, facing as the horse does: the rider clips hold
+the body at the root. The human graph's `HorseEnterInstant` puts it into
+`HorseRider_State`, whose gaits (`horse_rider/walkforward.hkx` and so on) pair
+with the horse's clips of the same names, each pair of one length; getting off
+is `HorseExit` then `HorseExitOut`.
+
+TODO(unverified), none compared with the running game: that the original puts a
+rider in the saddle without a mounting animation; that the horse takes the
+whole package (a rider takes no furniture from the saddle, and stands while it
+talks); the side it gets off on. Not done: the player on a horse, mounting by
+activation, mounted combat. A mounted actor has no capsule in the collision
+world.
+
 ## Furniture
 
 `FURN` markers come from the model's `BSFurnitureMarkerNode`: offset, heading,

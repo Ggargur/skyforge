@@ -14,12 +14,12 @@ use sky_loadorder::GlobalFormId;
 use sky_physics::{CollisionWorld, Gait, LayerMask, PlayerConfig};
 use sky_records::package::PackageSchedule;
 
-fn gid(n: u32) -> GlobalFormId {
+pub(crate) fn gid(n: u32) -> GlobalFormId {
     GlobalFormId::new(0, n)
 }
 
 /// A 3000 × 3000 floor at z = 0 in 100-unit cells.
-fn floor_nav() -> NavWorld {
+pub(crate) fn floor_nav() -> NavWorld {
     floor_nav_with(|_, _| false)
 }
 
@@ -120,7 +120,7 @@ impl AiHost for Host {
     }
 }
 
-fn schedule(hour: i8, duration: i32) -> PackageSchedule {
+pub(crate) fn schedule(hour: i8, duration: i32) -> PackageSchedule {
     PackageSchedule {
         month: -1,
         day_of_week: -1,

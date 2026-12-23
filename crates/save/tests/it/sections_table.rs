@@ -60,6 +60,7 @@ fn world_state() -> sky_save::WorldState {
                 rng: 3,
                 evaluate_in: 0.5,
                 side: Some(sky_ai::furniture::Side::Left),
+                unseated: false,
             },
             ActorMemory {
                 reference: gid(BOSS),
@@ -70,6 +71,7 @@ fn world_state() -> sky_save::WorldState {
                 rng: 0xDEAD_BEEF,
                 evaluate_in: 0.25,
                 side: None,
+                unseated: true,
             },
         ],
         bodies: vec![BodyState {
@@ -531,7 +533,7 @@ fn fingerprint(bytes: &[u8]) -> u64 {
 /// changes. A change on purpose bumps the version and updates the line.
 #[rustfmt::skip]
 const PINS: &[([u8; 4], u64, usize, u64)] = &[
-    (*b"AIPR", 2, 98, 0x5dbe47e635f35de8),
+    (*b"AIPR", 3, 100, 0xd0dbf67626ccd5c3),
     (*b"AVAL", 2, 44, 0x764c80677b3063da),
     (*b"BOOK", 1, 9, 0x2042d2b38acca176),
     (*b"BRTR", 1, 20, 0x84566352bd906ca5),

@@ -475,7 +475,15 @@ pub struct Animator {
     flight: Option<FlightFeed>,
     /// The body build the graph is told ([`Animator::set_body_weight`]).
     body_weight: f32,
+    /// In the saddle ([`Animator::set_mounted`]); just put in or out of
+    /// it; and the seconds it is still told to finish getting off.
+    mounted: bool,
+    seating: bool,
+    leaving_saddle: f32,
 }
+
+/// Seconds a graph is told `HorseExitOut` after `HorseExit`.
+const SADDLE_EXIT_WINDOW: f32 = 0.5;
 
 impl Animator {
     /// A standing actor; `phase` seconds into its idle so that actors side
@@ -541,6 +549,9 @@ impl Animator {
             pace_times: Vec::new(),
             pace_last: Vec::new(),
             flight: None,
+            mounted: false,
+            seating: false,
+            leaving_saddle: 0.0,
             body_weight: DEFAULT_BODY_WEIGHT,
         };
         a.set_weapon_speeds();
@@ -741,6 +752,30 @@ impl Animator {
         std::mem::take(&mut self.root_step)
     }
 
+    /// Puts the graph in the saddle, or takes it off, at once
+    /// (`HorseEnterInstant`; `HorseExit`, then `HorseExitOut`). A graph
+    /// without the events stays as it is. TODO(unverified): that the
+    /// original plays no mounting animation when a package puts an actor
+    /// on its horse.
+    pub fn set_mounted(&mut self, on: bool) {
+        if on == self.mounted {
+            return;
+        }
+        self.mounted = on;
+        let p = &*self.project;
+        let sent = if on { "HorseEnterInstant" } else { "HorseExit" };
+        if p.event(sent).is_none() {
+            return;
+        }
+        self.instance.send_named(p, sent);
+        self.leaving_saddle = if on { 0.0 } else { SADDLE_EXIT_WINDOW };
+        // The new states stand: they are told to move afresh, once in.
+        self.seating = true;
+        self.moving = false;
+        self.unsent = None;
+        self.gait.clear();
+    }
+
     /// Whether the actor sneaks, told to the graph by the next update.
     /// (The player's graph is told by [`crate::player_graph`].)
     pub fn set_sneaking(&mut self, sneaking: bool) {
@@ -912,7 +947,12 @@ impl Animator {
             }
         }
 
-        let speed = if posed { 0.0 } else { speed };
+        if self.leaving_saddle > 0.0 {
+            self.leaving_saddle -= dt;
+            self.instance.send_named(p, "HorseExitOut");
+        }
+        let seating = std::mem::take(&mut self.seating);
+        let speed = if posed || seating { 0.0 } else { speed };
         if let Some(f) = self.flight {
             self.feed_flight(f);
         } else {

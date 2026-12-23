@@ -491,6 +491,9 @@ pub struct Placed<'a> {
     /// `XLKR`: linked references as (keyword, reference); the keyword is
     /// absent in the 4-byte form.
     pub linked_refs: Vec<(Option<FormRef>, FormRef)>,
+    /// `XHOR`: the horse a placed actor rides when its package asks (xEdit
+    /// "Horse").
+    pub horse: Option<FormRef>,
     /// `XLRT`: location ref types.
     pub location_ref_types: Vec<FormRef>,
     /// `XPRM`: the reference is a primitive volume (trigger boxes).
@@ -610,6 +613,7 @@ fn decode_placed<'a>(body: &'a RecordBody<'_>, sig4: &[u8; 4]) -> Result<Placed<
                     Ok(f)
                 })?);
             }
+            b"XHOR" => v.horse = Some(parse(d, |c| c.form())?),
             b"XRNK" => v.owner_rank = Some(parse(d, |c| c.i32())?),
             b"XCNT" => v.item_count = Some(parse(d, |c| c.i32())?),
             b"XEMI" => v.emittance = Some(parse(d, |c| c.form())?),

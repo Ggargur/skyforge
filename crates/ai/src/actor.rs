@@ -299,6 +299,9 @@ pub struct ActorMemory {
     /// The side it enters the marker its procedure holds or heads for
     /// from (None: the marker's default, or no marker).
     pub side: Option<crate::furniture::Side>,
+    /// A script moved it or its horse during that package: it stays off
+    /// the horse ([`Ai::unseat`]).
+    pub unseated: bool,
 }
 
 /// Counters of one actor.
@@ -368,6 +371,16 @@ pub struct AiActor {
     pending: f32,
     /// Held by the game ([`Ai::hold`]): not ticked.
     held: bool,
+    /// The horse of its reference ([`Ai::set_horse`]).
+    horse: Option<GlobalFormId>,
+    /// On that horse now ([`Ai::seat_riders`]), and one some rider is on.
+    mounted: bool,
+    ridden: bool,
+    /// The package during which a script moved it or its horse: it stays
+    /// off until another runs.
+    unseated: Option<GlobalFormId>,
+    /// The rider's package a ridden horse walks for.
+    rein: Option<GlobalFormId>,
     /// On a vehicle ([`Ai::ride`]).
     riding: bool,
     /// Flying under the game's control ([`Ai::set_flying`]): its package
@@ -514,6 +527,28 @@ impl AiActor {
         .unwrap_or(self.capsule.movement)
     }
 
+    /// The horse it is on.
+    pub fn mount(&self) -> Option<GlobalFormId> {
+        self.horse.filter(|_| self.mounted)
+    }
+
+    /// Whether a rider is on it.
+    pub fn is_ridden(&self) -> bool {
+        self.ridden
+    }
+
+    /// Whether it can be on a horse, or be one that is ridden.
+    fn free_to_ride(&self) -> bool {
+        !self.held && !self.riding && !self.flying && self.combat.is_none()
+    }
+
+    /// Ends the walk under way.
+    fn halt(&mut self) {
+        self.mover = None;
+        self.search = None;
+        self.status = MoveStatus::Idle;
+    }
+
     pub fn has_capsule(&self) -> bool {
         matches!(self.body, Body::Physics(_))
     }
@@ -651,6 +686,7 @@ impl Ai {
                         .as_ref()
                         .and_then(Procedure::seat)
                         .and_then(|s| self.furniture.side(s)),
+                    unseated: a.unseated == Some(a.package()?.id),
                 })
             })
             .chain(
@@ -740,6 +776,11 @@ impl Ai {
             evaluate_in: -evaluate_in,
             pending: 0.0,
             held: false,
+            horse: None,
+            mounted: false,
+            ridden: false,
+            unseated: None,
+            rein: None,
             riding: false,
             flying: false,
             wish: None,
@@ -856,6 +897,116 @@ impl Ai {
     pub fn hold(&mut self, reference: GlobalFormId, held: bool) {
         if let Some(a) = self.actors.iter_mut().find(|a| a.reference == reference) {
             a.held = held;
+        }
+    }
+
+    /// The horse `rider` rides when its package asks it to, from its
+    /// reference (`XHOR`). While the running package asks
+    /// ([`Allow::ride`]) and both are run, free of a fight, a vehicle and
+    /// the like, the horse walks the rider's procedure in place of its
+    /// own package and the rider is where the horse is
+    /// ([`AiActor::mount`]). This follows from the package each tick; a
+    /// save keeps only a script's move ([`Ai::unseat`]).
+    pub fn set_horse(&mut self, rider: GlobalFormId, horse: Option<GlobalFormId>) {
+        if let Some(a) = self.actors.iter_mut().find(|a| a.reference == rider) {
+            a.horse = horse.filter(|&h| h != rider);
+        }
+    }
+
+    /// A script moved `reference`: it and its rider, or its horse, part
+    /// until the rider's package changes, whether it was on the horse at
+    /// that moment or not.
+    pub fn unseat(&mut self, reference: GlobalFormId) {
+        for a in &mut self.actors {
+            if a.horse.is_none() || (a.reference != reference && a.horse != Some(reference)) {
+                continue;
+            }
+            if a.choice.as_ref().is_some_and(|c| c.allow.ride) {
+                a.unseated = a.package().map(|p| p.id);
+            }
+            if a.mounted {
+                // Where it was put is where it stays.
+                a.mounted = false;
+                a.halt();
+            }
+        }
+    }
+
+    /// Who is on a horse this tick.
+    fn seat_riders(&mut self, mut collision: Option<&mut CollisionWorld>) {
+        for a in &mut self.actors {
+            a.ridden = false;
+        }
+        for i in 0..self.actors.len() {
+            let Some(horse) = self.actors[i].horse else {
+                continue;
+            };
+            let h = self.actors.iter().position(|a| a.reference == horse);
+            let a = &self.actors[i];
+            let package = a.package().map(|p| p.id);
+            let asks = a.choice.as_ref().is_some_and(|c| c.allow.ride);
+            let unseated = a.unseated.filter(|&p| Some(p) == package);
+            let on = asks
+                && unseated.is_none()
+                && a.free_to_ride()
+                && !a.ridden
+                && h.is_some_and(|h| {
+                    let h = &self.actors[h];
+                    h.free_to_ride() && !h.ridden && !h.mounted
+                });
+            let was = a.mounted;
+            self.actors[i].unseated = unseated;
+            self.actors[i].mounted = on;
+            let Some(h) = h else {
+                if was {
+                    self.actors[i].halt();
+                }
+                continue;
+            };
+            let Ok([a, h]) = self.actors.get_disjoint_mut([i, h]) else {
+                continue;
+            };
+            if on {
+                h.ridden = true;
+                // Ridden off its marker: it holds none, nor goes back to
+                // the one it was on when the rider gets off. Each tick,
+                // for a save's memory it takes while ridden.
+                if h.using.is_some() || h.procedure.as_ref().and_then(Procedure::seat).is_some() {
+                    leave_marker(h, &mut self.furniture);
+                }
+                if !was {
+                    a.halt();
+                    a.pose = None;
+                    if a.using.take().is_some() {
+                        self.furniture.release(a.reference);
+                    }
+                    // Its capsule would stand in the horse's way.
+                    if let Some(w) = collision.as_deref_mut() {
+                        w.remove_actor(a.reference.0);
+                    }
+                    h.rein = None;
+                }
+                if h.rein != package {
+                    h.rein = package;
+                    h.halt();
+                }
+                a.body = Body::Kinematic(h.feet());
+                a.yaw = h.yaw;
+            } else if was && !a.riding && !a.flying {
+                // Off on the horse's left (TODO(unverified): the side).
+                let left = Vec3::new(-h.yaw.sin(), h.yaw.cos(), 0.0);
+                let at = h.feet() + left * (h.capsule.radius + a.capsule.radius);
+                a.body = Body::Kinematic(at);
+                a.blend = h.blend.clone();
+                a.halt();
+            }
+        }
+        // A horse no longer ridden, however its rider got off (or went):
+        // the walk it did for the rider ends.
+        for h in &mut self.actors {
+            if !h.ridden && h.rein.take().is_some() {
+                h.halt();
+            }
         }
     }
 
@@ -1037,8 +1188,17 @@ impl Ai {
         self.actor(reference).is_some_and(|a| a.held)
     }
 
-    /// Moves an actor (a script `MoveTo`, a teleport).
+    /// Moves an actor (a script `MoveTo`, a teleport). A rider takes its
+    /// horse along; a script's move parts them first ([`Ai::unseat`]).
     pub fn teleport(&mut self, reference: GlobalFormId, feet: Vec3) {
+        let horse = self.actor(reference).and_then(AiActor::mount);
+        self.put_at(reference, feet);
+        if let Some(horse) = horse {
+            self.put_at(horse, feet);
+        }
+    }
+
+    fn put_at(&mut self, reference: GlobalFormId, feet: Vec3) {
         if let Some(a) = self.actors.iter_mut().find(|a| a.reference == reference) {
             a.body = Body::Kinematic(feet);
             a.mover = None;
@@ -1048,13 +1208,8 @@ impl Ai {
             // tells too: one restored from a save and not ticked yet is
             // on its marker before the actor is.
             let on_marker = |p: &Procedure| matches!(p.phase, Phase::Using { .. });
-            let posed = a.using.take().is_some();
-            if posed || a.procedure.as_ref().is_some_and(on_marker) {
-                a.pose = None;
-                self.furniture.release(reference);
-                if let Some(p) = a.procedure.as_mut() {
-                    *p = Procedure::new(p.kind.clone());
-                }
+            if a.using.is_some() || a.procedure.as_ref().is_some_and(on_marker) {
+                leave_marker(a, &mut self.furniture);
             }
             if let Some(m) = a.memory.as_mut()
                 && on_marker(&m.procedure)
@@ -1137,13 +1292,14 @@ impl Ai {
             searches: self.config.paths_per_tick,
             nodes: self.config.path_nodes_per_tick,
         };
+        self.seat_riders(f.collision.as_deref_mut());
         let n = self.actors.len();
         // Where the actors near the player stand, for steering around one
         // another.
         let mut crowd: Vec<(GlobalFormId, Vec2, f32)> = self
             .actors
             .iter()
-            .filter(|a| a.feet().distance(f.player) <= self.config.full_radius)
+            .filter(|a| !a.mounted && a.feet().distance(f.player) <= self.config.full_radius)
             .map(|a| (a.reference, a.feet().truncate(), a.capsule.radius))
             .collect();
         // The player, when it walks in the collision world.
@@ -1165,7 +1321,8 @@ impl Ai {
                 a.pending = 0.0;
                 continue;
             }
-            if a.flying || a.riding {
+            // A ridden horse is walked at its rider's turn.
+            if a.flying || a.riding || a.ridden {
                 // The game steers it; only its package is still chosen,
                 // for what it asks of a flier.
                 a.pending = 0.0;
@@ -1183,7 +1340,7 @@ impl Ai {
                 );
                 continue;
             }
-            if let Some(heading) = a.talking {
+            if let Some(heading) = a.talking.filter(|_| !a.mounted) {
                 // Stands (the walk clips wind down) and turns to the
                 // player; the package waits.
                 a.pending = 0.0;
@@ -1207,19 +1364,25 @@ impl Ai {
             } else {
                 stats.far += 1;
             }
-            tick_actor(
-                a,
-                &mut f,
+            let horse = a.mount();
+            let horse = horse.and_then(|h| self.actors.iter().position(|a| a.reference == h));
+            let mut world = Tick {
+                f: &mut f,
                 dt,
                 near,
-                &cfg,
-                &mut budget,
+                cfg: &cfg,
+                budget: &mut budget,
                 host,
-                &mut events,
-                &mut stats,
-                &mut self.furniture,
-                if near { &crowd } else { &[] },
-            );
+                events: &mut events,
+                stats: &mut stats,
+                furniture: &mut self.furniture,
+                crowd: if near { &crowd } else { &[] },
+            };
+            match horse.and_then(|h| self.actors.get_disjoint_mut([idx, h]).ok()) {
+                Some([rider, horse]) => tick_mounted(rider, horse, &mut world),
+                None => tick_actor(&mut self.actors[idx], &mut world),
+            }
+            let a = &mut self.actors[idx];
             // Once each time the package's procedure gets done.
             if !a.finished
                 && a.done_now()
@@ -1328,6 +1491,17 @@ pub fn avoid(
     }
 }
 
+/// Takes `a` off the marker it holds or heads for: its procedure starts
+/// again.
+fn leave_marker(a: &mut AiActor, furniture: &mut FurnitureSet) {
+    a.using = None;
+    a.pose = None;
+    furniture.release(a.reference);
+    if let Some(p) = a.procedure.as_mut() {
+        *p = Procedure::new(p.kind.clone());
+    }
+}
+
 /// Takes back what `a` was doing in a save (see [`ActorMemory`]): its
 /// heading, random generator and next evaluation, and the furniture
 /// marker its procedure holds or heads for (when still free).
@@ -1336,6 +1510,7 @@ fn resume(a: &mut AiActor, m: &ActorMemory, furniture: &mut FurnitureSet) {
         a.yaw = m.yaw;
     }
     a.rng = Rng::new(m.rng);
+    a.unseated = m.unseated.then_some(m.package);
     if m.evaluate_in.is_finite() && m.evaluate_in > 0.0 {
         a.evaluate_in = m.evaluate_in;
     }
@@ -1477,36 +1652,143 @@ fn evaluate_package(
     a.wish = wish_of(a);
 }
 
-#[allow(clippy::too_many_arguments)]
-fn tick_actor(
-    a: &mut AiActor,
-    f: &mut Frame<'_>,
+/// What the package gives the procedure besides its place and target.
+#[derive(Clone, Copy)]
+struct How {
+    radius: f32,
+    gait: sky_physics::Gait,
+    allow: Allow,
+}
+
+/// One actor's turn of a tick.
+struct Tick<'a, 'f> {
+    f: &'a mut Frame<'f>,
     dt: f32,
     near: bool,
-    cfg: &AiConfig,
-    budget: &mut PathBudget,
-    host: &mut dyn AiHost,
-    events: &mut Vec<AiEvent>,
-    stats: &mut TickStats,
-    furniture: &mut FurnitureSet,
-    crowd: &[(GlobalFormId, Vec2, f32)],
-) {
+    cfg: &'a AiConfig,
+    budget: &'a mut PathBudget,
+    host: &'a mut dyn AiHost,
+    events: &'a mut Vec<AiEvent>,
+    stats: &'a mut TickStats,
+    furniture: &'a mut FurnitureSet,
+    crowd: &'a [(GlobalFormId, Vec2, f32)],
+}
+
+impl Tick<'_, '_> {
+    fn evaluate(&mut self, a: &mut AiActor) {
+        let time = &self.f.time;
+        evaluate_package(
+            a,
+            time,
+            self.dt,
+            self.cfg,
+            self.host,
+            self.events,
+            self.furniture,
+        );
+    }
+}
+
+fn tick_actor(a: &mut AiActor, t: &mut Tick<'_, '_>) {
     // 1. Package.
-    evaluate_package(a, &f.time, dt, cfg, host, events, furniture);
+    t.evaluate(a);
+    let (at, status) = (a.feet(), a.status);
+    let (order, how) = decide(a, at, status, t);
+    // Leaving a marker: back to its entry point.
+    if let Some(seat) = a.using
+        && order != Order::Use(seat)
+    {
+        a.using = None;
+        // Out where it came in: the side it held the pose from.
+        let side = a.pose.take().map(|p| p.1);
+        if let Some(m) = t.furniture.marker(seat) {
+            a.body = Body::Kinematic(
+                side.filter(|s| m.allows(*s))
+                    .map_or(m.entry, |s| m.entry_for(s)),
+            );
+        }
+    }
+    walk(a, order, how.allow, t);
+
+    // 4. A walk of the procedure's that ended (the body got there, or
+    // there is no way) is taken now, not at the next tick: the steer of
+    // section 2 judged the feet from before the move, and a far actor's
+    // next tick is frames away (issue #300).
+    if a.combat.is_some() || a.detour.is_some() || !matches!(order, Order::Go { .. }) {
+        return;
+    }
+    arrive(a);
+    let (at, status) = (a.feet(), a.status);
+    if let Some(next) = walk_ended(a, at, status, how, t) {
+        // The status was that walk's: the next one starts afresh.
+        a.halt();
+        // A marker reached is held at once, as its phase says.
+        if let Order::Use(seat) = next {
+            take_pose(a, t.furniture, seat);
+        }
+    }
+}
+
+/// A rider's turn: its own package and procedure, walked by its horse.
+/// TODO(unverified): that the original hands the horse the whole package;
+/// the rider only stands while it talks, and takes no furniture from the
+/// saddle.
+fn tick_mounted(rider: &mut AiActor, horse: &mut AiActor, t: &mut Tick<'_, '_>) {
+    t.evaluate(rider);
+    // A package that does not ask: it gets off at the next tick.
+    if !rider.choice.as_ref().is_some_and(|c| c.allow.ride) {
+        horse.halt();
+    } else {
+        let (at, status) = (horse.feet(), horse.status);
+        let (order, how) = decide(rider, at, status, t);
+        let order = match order {
+            _ if rider.talking.is_some() => Order::Stand,
+            Order::Use(_) => Order::Stand,
+            order => order,
+        };
+        // A detour is the rider's, walked and ended by the horse.
+        let own = std::mem::replace(&mut horse.detour, rider.detour);
+        walk(horse, order, how.allow, t);
+        rider.detour = std::mem::replace(&mut horse.detour, own);
+        if rider.detour.is_none() && matches!(order, Order::Go { .. }) {
+            arrive(horse);
+            let (at, status) = (horse.feet(), horse.status);
+            // Its own feet for what asks whether it is at its place.
+            rider.body = Body::Kinematic(at);
+            if walk_ended(rider, at, status, how, t).is_some() {
+                horse.halt();
+            }
+        }
+    }
+    rider.body = Body::Kinematic(horse.feet());
+    rider.yaw = horse.yaw;
+    rider.blend = horse.blend.clone();
+}
+
+/// A walk whose body got to its goal in this tick's move.
+fn arrive(a: &mut AiActor) {
+    let feet = a.feet();
+    if a.status == MoveStatus::Moving && a.mover.as_ref().is_some_and(|m| m.reached(feet)) {
+        a.status = MoveStatus::Arrived;
+    }
+}
+
+/// What the procedure of `a`, standing `at` with its walk at `status`,
+/// orders now.
+fn decide(a: &mut AiActor, at: Vec3, status: MoveStatus, t: &mut Tick<'_, '_>) -> (Order, How) {
     // Follow targets move: keep them current.
     let (radius, gait, allow) = match (a.choice.as_ref(), a.package()) {
         (Some(c), Some(p)) => (c.location.map_or(0.0, |l| l.radius), p.gait, c.allow),
         _ => (0.0, sky_physics::Gait::Walk, Allow::default()),
     };
     let target = a.choice.as_ref().and_then(|c| c.target);
-    a.target = target.and_then(|t| resolve_target(a, t, host));
+    a.target = target.and_then(|target| resolve_target(a, target, t.host));
 
     // 2. Procedure.
-    let feet = a.feet();
     let order = match a.procedure.as_mut() {
         Some(proc_) => proc_.update(&mut ProcInput {
             actor: a.reference,
-            at: feet,
+            at,
             centre: a.centre,
             radius,
             area: a.area,
@@ -1519,16 +1801,16 @@ fn tick_actor(
             status: if a.detour.is_some() || a.combat.is_some() {
                 MoveStatus::Idle
             } else {
-                a.status
+                status
             },
-            nav: f.nav,
-            furniture,
+            nav: t.f.nav,
+            furniture: t.furniture,
             links: &mut HostLinks {
-                host,
+                host: t.host,
                 actor: a.reference,
             },
             rng: &mut a.rng,
-            dt,
+            dt: t.dt,
         }),
         None => Order::Stand,
     };
@@ -1541,20 +1823,30 @@ fn tick_actor(
         },
         (None, None) => order,
     };
-    // Leaving a marker: back to its entry point.
-    if let Some(seat) = a.using
-        && order != Order::Use(seat)
-    {
-        a.using = None;
-        // Out where it came in: the side it held the pose from.
-        let side = a.pose.take().map(|p| p.1);
-        if let Some(m) = furniture.marker(seat) {
-            a.body = Body::Kinematic(
-                side.filter(|s| m.allows(*s))
-                    .map_or(m.entry, |s| m.entry_for(s)),
-            );
-        }
-    }
+    (
+        order,
+        How {
+            radius,
+            gait,
+            allow,
+        },
+    )
+}
+
+/// Moves the body of `a` as `order` says.
+fn walk(a: &mut AiActor, order: Order, allow: Allow, t: &mut Tick<'_, '_>) {
+    let Tick {
+        f,
+        dt,
+        near,
+        cfg,
+        budget,
+        stats,
+        furniture,
+        crowd,
+        ..
+    } = t;
+    let (dt, near) = (*dt, *near);
     let feet = a.feet();
     let mut wish = Vec2::ZERO;
     let mut want_gait = sky_physics::Gait::Walk;
@@ -1812,24 +2104,24 @@ fn tick_actor(
     };
     a.blend
         .update_driven(measured, along.length() * gait_speed * share, dt);
+}
 
-    // 4. A walk of the procedure's that ended (the body got there, or
-    // there is no way) is taken now, not at the next tick: the steer of
-    // section 2 judged the feet from before the move, and a far actor's
-    // next tick is frames away (issue #300).
-    if a.combat.is_some() || a.detour.is_some() || !matches!(order, Order::Go { .. }) {
-        return;
-    }
-    let feet = a.feet();
-    if a.status == MoveStatus::Moving && a.mover.as_ref().is_some_and(|m| m.reached(feet)) {
-        a.status = MoveStatus::Arrived;
-    }
-    let Some(proc_) = a.procedure.as_mut() else {
-        return;
-    };
-    let ended = proc_.end_walk(&mut ProcInput {
+/// The order that follows a walk that ended, from the procedure of `a`.
+fn walk_ended(
+    a: &mut AiActor,
+    at: Vec3,
+    status: MoveStatus,
+    how: How,
+    t: &mut Tick<'_, '_>,
+) -> Option<Order> {
+    let How {
+        radius,
+        gait,
+        allow,
+    } = how;
+    a.procedure.as_mut()?.end_walk(&mut ProcInput {
         actor: a.reference,
-        at: feet,
+        at,
         centre: a.centre,
         radius,
         area: a.area,
@@ -1838,26 +2130,16 @@ fn tick_actor(
         target_ref: a.target_ref,
         gait,
         allow,
-        status: a.status,
-        nav: f.nav,
-        furniture,
+        status,
+        nav: t.f.nav,
+        furniture: t.furniture,
         links: &mut HostLinks {
-            host,
+            host: t.host,
             actor: a.reference,
         },
         rng: &mut a.rng,
         dt: 0.0,
-    });
-    if let Some(next) = ended {
-        // The status was that walk's: the next one starts afresh.
-        a.mover = None;
-        a.search = None;
-        a.status = MoveStatus::Idle;
-        // A marker reached is held at once, as its phase says.
-        if let Order::Use(seat) = next {
-            take_pose(a, furniture, seat);
-        }
-    }
+    })
 }
 
 /// Whether this walk is a static path's: its package's own walk (no
