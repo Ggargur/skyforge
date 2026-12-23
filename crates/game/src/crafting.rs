@@ -19,9 +19,10 @@
 //! [`MadeRecords`] reads an item enchanted at play as its base with the
 //! enchantment and charge made, and adds an improved item's bonus to
 //! its damage or armor rating (rounded to the nearest for a weapon, up
-//! for armor, as UESP says the game shows them). A stack's best item is
-//! the one worn; with one of a weapon in each hand, the left holds the
-//! second best.
+//! for armor, as UESP says the game shows them). A stack stands for its
+//! copy worn or in the right hand, else its best
+//! ([`sky_runtime::ItemCopy`]); with one of a weapon in each hand, the
+//! left has its own copy's quality.
 //!
 //! # Workbenches
 //!
@@ -316,7 +317,7 @@ pub struct MadeRecords<'a, D: ?Sized> {
     db: &'a D,
     items: HashMap<GlobalFormId, CreatedItem>,
     tempered: BTreeMap<GlobalFormId, u16>,
-    /// The second best of each stack (0: not improved).
+    /// The left hand's of each stack (0: not improved).
     second: BTreeMap<GlobalFormId, u16>,
 }
 
@@ -324,10 +325,7 @@ impl<'a, D: ActorRecords + ?Sized> MadeRecords<'a, D> {
     /// `db` with `rt`'s made items and `holder`'s improvements.
     pub fn new(db: &'a D, rt: &Runtime, holder: GlobalFormId) -> MadeRecords<'a, D> {
         let tempered = rt.inventory(holder).tempered;
-        let second = tempered
-            .keys()
-            .map(|&f| (f, rt.tempered(holder, f).get(1).copied().unwrap_or(0)))
-            .collect();
+        let second = rt.second_tempers(holder);
         MadeRecords::of(db, rt.created_items(), tempered).with_second(second)
     }
 
@@ -345,8 +343,8 @@ impl<'a, D: ActorRecords + ?Sized> MadeRecords<'a, D> {
         }
     }
 
-    /// With the quality of the second best item of each stack (what
-    /// the left hand holds when both hold one of it).
+    /// With the quality of the second item of each stack (what the left
+    /// hand holds when both hold one of it).
     pub fn with_second(mut self, second: BTreeMap<GlobalFormId, u16>) -> Self {
         self.second = second;
         self
@@ -383,8 +381,7 @@ impl<D: ActorRecords + ?Sized> ActorRecords for MadeRecords<'_, D> {
         self.made_form(id, self.tempered.get(&id).copied().unwrap_or(0))
     }
 
-    /// The stack's second best: held in the left hand when both hands
-    /// hold one.
+    /// The one held in the left hand when both hands hold one.
     fn second_of_stack(&self, id: GlobalFormId) -> Option<Form> {
         self.made_form(id, self.second.get(&id).copied().unwrap_or(0))
     }

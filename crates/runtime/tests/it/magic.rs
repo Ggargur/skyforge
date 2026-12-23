@@ -587,6 +587,7 @@ fn a_weapons_charge_runs_out() {
     let (mut rt, _) = booted();
     let player = rt.player();
     let sword = mg(0x999);
+    rt.add_item(player, sword, 1);
     assert_eq!(rt.weapon_charge(player, sword, 25.0), 25.0);
     assert!(rt.use_charge(player, sword, 25.0, 10.0));
     assert!(rt.use_charge(player, sword, 25.0, 10.0));
@@ -846,6 +847,7 @@ fn effects_hands_and_charges_survive_a_snapshot() {
     rt.add_spell(npc, mg(fx::FROST_ABILITY));
     rt.add_spell(player, mg(fx::FLAMES));
     rt.equip_spell(player, HAND_RIGHT, Some(mg(fx::FLAMES)));
+    rt.add_item(player, mg(0x999), 1);
     rt.use_charge(player, mg(0x999), 100.0, 30.0);
     rt.poison_weapon(player, mg(fx::PARALYSIS_POISON));
     rt.tick_magic(1.0);
@@ -907,6 +909,9 @@ fn a_hostile_snapshot_is_put_right() {
     let (mut rt, log) = booted();
     let (player, npc) = (rt.player(), gid(GUARD));
     apply(&mut rt, fx::WEAKNESS, npc, player);
+    for weapon in 1..=3 {
+        rt.add_item(player, mg(weapon), 1);
+    }
     let snap = rt.snapshot();
     let good = snap.magic.effects[0].1[0].clone();
     let with = |f: &dyn Fn(&mut ActiveEffect)| {
