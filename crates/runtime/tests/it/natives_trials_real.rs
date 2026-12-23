@@ -8,7 +8,7 @@ use std::sync::Arc;
 use sky_loadorder::GlobalFormId;
 use sky_papyrus::{MemoryLog, NativeResult, ObjRef, Value};
 use sky_records::RecordView;
-use sky_runtime::{Approach, Runtime, form_handle};
+use sky_runtime::{Runtime, form_handle};
 use sky_vfs::Vfs;
 use sky_world::World;
 
