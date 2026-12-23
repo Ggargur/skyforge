@@ -349,6 +349,13 @@ impl Player {
         self.shake = None;
     }
 
+    /// As [`Player::teleport`], for feet that are on the ground there (a
+    /// walk run elsewhere): it is no fall.
+    pub fn stand_at(&mut self, feet: Vec3) {
+        self.teleport(feet);
+        self.grounded = true;
+    }
+
     /// Pushes the character with `velocity` (game units per second): it
     /// is thrown up by the upward part and slides along the ground with
     /// the rest, slowing by [`KNOCK_FRICTION`] while it touches the

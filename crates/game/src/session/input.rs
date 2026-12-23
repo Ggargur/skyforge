@@ -529,7 +529,8 @@ impl<A: AudioOut> Session<A> {
         let mut jump = std::mem::take(&mut self.jump);
         let mut held = self.input;
         held.forward |= self.auto_move;
-        if !self.player_controls().movement {
+        let controls = self.player_controls();
+        if !controls.movement || controls.ai_driven {
             held = MoveInput::default();
             jump = false;
         }

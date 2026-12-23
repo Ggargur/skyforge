@@ -277,6 +277,7 @@ fn full_save() -> SaveGame {
     };
     // `CTRL`
     rt.controls = sky_runtime::player_controls::ControlsState {
+        ai_driven: false,
         disabled: 0b101,
         pov_off: 2,
         chargen: 7,
@@ -860,6 +861,18 @@ fn every_section_survives_truncation_and_mutation() {
         // has anything to say first (every section here does).
         let bytes = wrap(&head, &with_data(&body, tag, &[]));
         assert!(read(&bytes).is_err(), "{name}: an empty section");
+    }
+}
+
+/// The driving follows the modifiers' list, empty or not.
+#[test]
+fn the_players_driving_is_saved_with_no_modifier_running() {
+    for ai_driven in [false, true] {
+        let mut save = full_save();
+        save.runtime.controls.modifiers.clear();
+        save.runtime.controls.ai_driven = ai_driven;
+        let got = read(&sky_save::write_without(&save, &PLUGINS, &[])).expect("read");
+        assert_eq!(got.0.runtime.controls, save.runtime.controls);
     }
 }
 
