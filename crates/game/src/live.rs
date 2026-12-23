@@ -52,7 +52,7 @@
 //!
 //! A persistent actor of a cell never read, which a package of its own
 //! sends into a shown cell, is read with that cell and stands where its
-//! package has it: see [`people`] ([`Census`]).
+//! package has it (`live/people.rs`, [`Census`]).
 //!
 //! # Places in another space
 //!
