@@ -135,3 +135,14 @@ fn only_what_is_loaded_is_offered() {
     assert!(rt.start_quest(gid(QUEST)));
     assert_eq!(rt.alias_ref(gid(QUEST), 0), Some(gid(MID)));
 }
+
+#[test]
+fn a_reference_nowhere_is_not_the_nearest() {
+    let (mut rt, _) = run(&ALL);
+    for bad in [-f32::NAN, f32::INFINITY] {
+        assert!(rt.set_reference_placement(gid(NEAR), [bad, 0.0, 0.0], [0.0; 3]));
+        rt.stop_quest(gid(QUEST));
+        assert!(rt.start_quest(gid(QUEST)));
+        assert_eq!(rt.alias_ref(gid(QUEST), 0), Some(gid(MID)), "{bad}");
+    }
+}

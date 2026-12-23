@@ -82,9 +82,15 @@ impl State {
             {
                 continue;
             }
-            let distance = match origin {
+            let distance: f32 = match origin {
                 Some(o) if closest => (0..3).map(|i| (r.position[i] - o[i]).powi(2)).sum(),
-                _ => 0.0f32,
+                _ => 0.0,
+            };
+            // A position that is no number (a hostile save) is far.
+            let distance = if distance.is_nan() {
+                f32::INFINITY
+            } else {
+                distance
             };
             found.push((distance, id));
         }
