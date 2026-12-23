@@ -2573,6 +2573,10 @@ fn a_machine_in_sync_with_the_sneak_starts_in_its_state() {
         a.set_named(&p, name, 2.0);
         a.send_named(&p, "sitEnter");
         a.update(&p, 0.0);
-        assert!(a.active_states(&p).iter().any(|s| s == expect), "{name}: {:?}", a.active_states(&p));
+        assert!(
+            a.active_states(&p).iter().any(|s| s == expect),
+            "{name}: {:?}",
+            a.active_states(&p)
+        );
     }
 }

@@ -826,7 +826,11 @@ fn the_carriage_driver_climbs_on_and_stays_when_the_player_does() {
     let before = running(&town, driver);
     for _ in 0..(15.0 / DT) as usize {
         town.frame(true);
-        assert!(on_cart(&town), "he got off, running {:?}", running(&town, driver));
+        assert!(
+            on_cart(&town),
+            "he got off, running {:?}",
+            running(&town, driver)
+        );
     }
     // The test means nothing if he took no other package.
     assert_ne!(running(&town, driver), before);
