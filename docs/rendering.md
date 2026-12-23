@@ -798,6 +798,10 @@ are camera-facing quads drawn after the blended geometry, sorted back to
 front by system, with the system's effect material. Strip systems
 (`BSStripParticleSystem`) are drawn as plain particles; colliders and mesh
 emitters' meshes are not done (#208).
+A system with no shader property is not drawn (black squares otherwise,
+#461); one with a shader and no texture plays on the white fallback, as
+the two rune projectiles' additive sparks do. TODO(unverified): what the
+original shows for either.
 
 The materials effects bind for themselves (particle systems, animated
 shapes, membranes) keep their textures while the effect plays, whatever the

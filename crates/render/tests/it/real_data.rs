@@ -895,3 +895,23 @@ fn shapes_with_no_shader_are_not_drawn_and_still_emit() {
         .count();
     assert!(emitting > 0);
 }
+
+/// #461: a particle system with no shader property came out as black
+/// squares; one with a shader and no texture still plays.
+#[test]
+#[ignore = "needs SKYRIM_DATA"]
+fn a_particle_system_with_no_shader_is_not_drawn() {
+    let vfs = vanilla_with_dlc();
+    let systems = |p: &str| {
+        let nif = Nif::parse(&vfs.read(p).expect(p)).unwrap();
+        (0..nif.blocks().len() as u32)
+            .filter_map(|i| sky_render::particles::ParticleSystemDesc::from_nif(&nif, i))
+            .filter_map(|d| d.name)
+            .collect::<Vec<_>>()
+    };
+    let gol = systems("meshes/dlc02/dungeons/nordic/powerwordgol.nif");
+    assert!(!gol.is_empty());
+    assert!(!gol.iter().any(|n| n == "STREAKSARRAY09"), "{gol:?}");
+    let rune = systems("meshes/dlc02/effects/runefrenzyprojectile.nif");
+    assert!(rune.iter().any(|n| n == "particleSparks01"), "{rune:?}");
+}
