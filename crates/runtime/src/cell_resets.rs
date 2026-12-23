@@ -125,9 +125,15 @@ pub(crate) fn attacks_on_sight(aggression: f32, reaction: u32) -> bool {
 }
 
 impl State {
-    /// Whether the cell's `refs` (the ones the runtime knows) hold hostile
-    /// actors, all dead (see the module docs).
-    pub(crate) fn cell_cleared(&mut self, refs: &[GlobalFormId]) -> bool {
+    /// Whether `cell` is cleared: its location is marked so, or `refs` (the
+    /// ones the runtime knows) hold hostile actors, all dead (see the
+    /// module docs).
+    pub(crate) fn cell_cleared(&mut self, cell: GlobalFormId, refs: &[GlobalFormId]) -> bool {
+        if let Some(location) = self.world.cell_location(cell)
+            && self.location_cleared(location)
+        {
+            return true;
+        }
         let player = self.player;
         let mut hostile = false;
         for &r in refs {
@@ -161,7 +167,7 @@ impl State {
         let world = self.world.clone();
         for cell in self.cells_shown() {
             let refs = world.cell_residents(cell);
-            let cleared = self.cell_cleared(&refs);
+            let cleared = self.cell_cleared(cell, &refs);
             left.insert(cell, (now, cleared));
         }
         let mut left: Vec<(GlobalFormId, f64, bool)> =
@@ -326,6 +332,7 @@ impl State {
         self.controls.restrained.remove(&id);
         self.actors.ghosts.remove(&id);
         self.actors.pc_dialogue.remove(&id);
+        self.actors.flying.remove(&id);
         // A respawn parts a cart and its horse.
         self.tethers.retain(|&cart, t| cart != id && t.horse != id);
         self.riders.retain(|&r, v| r != id && *v != id);
@@ -382,11 +389,7 @@ impl Runtime {
         st.shown_cells.remove(&cell);
         st.attach_leveling();
         if st.level_hold_attached() {
-            let marked = st
-                .world
-                .cell_location(cell)
-                .is_some_and(|l| st.location_cleared(l));
-            let cleared = marked || st.cell_cleared(refs);
+            let cleared = st.cell_cleared(cell, refs);
             st.world.cell_hidden(cell, cleared);
         }
     }

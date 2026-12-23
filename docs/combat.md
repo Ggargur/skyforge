@@ -500,6 +500,12 @@ loses nothing. Neither is picked for a killmove. Essential and protected
 actors are different: they are hurt and only do not die. Its own effects
 (a ghost's abilities) stay on a ghost.
 
+Alduin's ability holds him invulnerable while `IsAllowedToFly` is true:
+`SetAllowFlying` says so, and no effect on the Dragonrend actor value is
+on him. `Actor.SetRace` changes no race yet: it sends the player
+`OnRaceSwitchComplete`, so a transformation that does not happen is shut
+down by its script and leaves no shield on the player.
+
 ## Bleedout
 
 An essential actor (or a protected one brought down by anybody but the

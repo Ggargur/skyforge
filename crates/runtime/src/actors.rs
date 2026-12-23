@@ -117,6 +117,12 @@ pub(crate) struct ActorData {
     pub(crate) pc_dialogue: HashMap<GlobalFormId, bool>,
     /// Locations `Location.SetCleared` changed.
     pub(crate) cleared: HashMap<GlobalFormId, bool>,
+    /// References `Actor.SetAllowFlying` changed.
+    pub(crate) flying: HashMap<GlobalFormId, bool>,
+    /// The reference each base was last asked of
+    /// (`Actor.GetLeveledActorBase`): whose race and sex the base answers
+    /// with. Not saved: the scripts ask again each time.
+    pub(crate) leveled_asked: HashMap<GlobalFormId, GlobalFormId>,
     /// The misc stats (`Game.QueryStat`), by lowercase name (see
     /// `stats.rs`).
     pub(crate) stats: std::collections::BTreeMap<String, i32>,
@@ -766,12 +772,12 @@ impl State {
     /// and the activate key both ask this. Sneaking, its pocket is picked
     /// when its race allows that and it is not fighting the player;
     /// otherwise it is talked to when it fights no one and its race has
-    /// "Allow PC Dialogue" (most creatures' have not). A race that cannot
+    /// "Allow PC Dialogue" (most creatures' have not), unless
+    /// `Actor.AllowPCDialogue` said otherwise. A race that cannot
     /// be read forbids neither.
     ///
     /// TODO(unverified): that the original offers no talk to an actor in
-    /// combat; the script override `Actor.AllowPCDialogue` is not read
-    /// (the native is not implemented).
+    /// combat.
     pub fn approach(&mut self, actor: GlobalFormId) -> Option<Approach> {
         let flags = self.race_data_flags(actor).unwrap_or(u32::MAX);
         let target = self.combat_target(actor);
@@ -790,6 +796,19 @@ impl State {
     fn may_talk_to_player(&self, actor: GlobalFormId, race: u32) -> bool {
         let said = self.actors.pc_dialogue.get(&actor).copied();
         said.unwrap_or(race & RACE_ALLOW_PC_DIALOGUE != 0)
+    }
+
+    /// `IsAllowedToFly`: unless `SetAllowFlying` said no, or Dragonrend
+    /// is on the actor (the vanilla `DragonrendEffectScript`, which no
+    /// record of the masters attaches: "Dragonrend actor value now
+    /// prevents flying"). The shout's effect on that value has no
+    /// magnitude, so an effect on it counts whatever the value reads
+    /// (TODO(unverified)). TODO(unverified) too: what an actor that cannot
+    /// fly at all answers; here it is allowed to.
+    pub fn allowed_to_fly(&mut self, actor: GlobalFormId) -> bool {
+        self.actors.flying.get(&actor) != Some(&false)
+            && self.av_get(actor, "dragonrend").is_none_or(|v| v <= 0.0)
+            && !self.has_effect_on(actor, "dragonrend")
     }
 
     /// Whether a script marked the location cleared.

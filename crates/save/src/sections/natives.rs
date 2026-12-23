@@ -9,11 +9,17 @@ use crate::codec::{Reader, Writer};
 use crate::error::Result;
 
 /// Ghosts (by reference), invulnerable bases, who may or may not talk to
-/// the player (by reference) and cleared locations, each a form and what
-/// was last said of it.
+/// the player (by reference), cleared locations and who may fly (by
+/// reference), each a form and what was last said of it.
 pub(super) fn write(w: &mut Writer<'_>, save: &SaveGame) {
     let s = &save.runtime;
-    for list in [&s.ghosts, &s.invulnerable, &s.pc_dialogue, &s.cleared] {
+    for list in [
+        &s.ghosts,
+        &s.invulnerable,
+        &s.pc_dialogue,
+        &s.cleared,
+        &s.flying,
+    ] {
         w.list(list, |w, &(id, on)| {
             w.form(id);
             w.bool(on);
@@ -30,6 +36,7 @@ pub(super) fn read(r: &mut Reader<'_>, save: &mut SaveGame) -> Result<()> {
         &mut s.invulnerable,
         &mut s.pc_dialogue,
         &mut s.cleared,
+        &mut s.flying,
     ] {
         *list = r.list_some(|r| {
             let id = r.form()?;

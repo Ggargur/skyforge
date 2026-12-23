@@ -679,6 +679,9 @@ impl Runtime {
             match cmd {
                 Command::QuestStarted { quest, reset } => self.quest_started(quest, reset),
                 Command::PlayerMoved(t) => self.queue_teleport(t),
+                Command::RaceSwitched { actor } => {
+                    self.send_event(actor, "OnRaceSwitchComplete", vec![]);
+                }
                 Command::Died { actor, killer } => {
                     let arg = self.activator_value(killer);
                     self.send_event(actor, "OnDying", vec![arg.clone()]);

@@ -490,6 +490,46 @@ fn base_is_invulnerable(st: &mut State, c: &NativeCall<'_>) -> Res {
     Ok(Value::Bool(st.base_invulnerable(base)))
 }
 
+/// `Actor.GetLeveledActorBase`: the reference's own base, the one whose
+/// invulnerable flag the reference reads. The engine makes no base of its
+/// own for a leveled actor, so the base answers race and sex as the
+/// reference it was last asked of (TODO(unverified): the original gives a
+/// form made for that actor, `Actor.psc`).
+fn get_leveled_actor_base(st: &mut State, c: &NativeCall<'_>) -> Res {
+    let id = this_actor(st, c)?;
+    let base = st.npc_base(id);
+    if let Some(base) = base.filter(|_| id != st.player) {
+        st.actors.leveled_asked.insert(base, id);
+    }
+    Ok(base.map_or(Value::None, |b| st.form_value(b)))
+}
+
+/// `Actor.SetAllowFlying` and `SetAllowFlyingEx` (`abAllowed` defaults to
+/// true). Landing is not done: nothing flies yet.
+fn set_allow_flying(st: &mut State, c: &NativeCall<'_>) -> Res {
+    let id = this_actor(st, c)?;
+    let on = boolean(c, 0, true);
+    st.actors.flying.insert(id, on);
+    Ok(Value::None)
+}
+
+fn is_allowed_to_fly(st: &mut State, c: &NativeCall<'_>) -> Res {
+    let id = this_actor(st, c)?;
+    Ok(Value::Bool(st.allowed_to_fly(id)))
+}
+
+/// `Actor.SetRace`: no actor changes race yet. The player is still told
+/// the switch is over (`OnRaceSwitchComplete`): the transformation scripts
+/// shield the player until then, and on finding the race unchanged they
+/// shut the change down.
+fn set_race(st: &mut State, c: &NativeCall<'_>) -> Res {
+    let actor = this_actor(st, c)?;
+    if actor == st.player {
+        st.commands.push_back(Command::RaceSwitched { actor });
+    }
+    Ok(Value::None)
+}
+
 /// `Actor.AllowPCDialogue`: "overrides the race flag on an actor and
 /// determines if he can talk to the player in dialogue menu"
 /// (`Actor.psc`).
@@ -536,7 +576,12 @@ fn base_race(st: &mut State, c: &NativeCall<'_>) -> Res {
     let base = this_npc(st, c)?;
     let race = match st.character.look {
         Some(look) if base == st.player_base => Some(look.race),
-        _ => st.base_race(base),
+        _ => {
+            let asked = st.actors.leveled_asked.get(&base).copied();
+            asked
+                .and_then(|a| st.actor_race(a))
+                .or_else(|| st.base_race(base))
+        }
     };
     Ok(race.map_or(Value::None, |r| st.form_value(r)))
 }
@@ -546,7 +591,12 @@ fn base_sex(st: &mut State, c: &NativeCall<'_>) -> Res {
     let base = this_npc(st, c)?;
     let female = match st.character.look {
         Some(look) if base == st.player_base => look.female,
-        _ => st.base_female(base),
+        _ => {
+            let asked = st.actors.leveled_asked.get(&base).copied();
+            asked
+                .and_then(|a| st.actor_is_female(a))
+                .unwrap_or_else(|| st.base_female(base))
+        }
     };
     Ok(Value::Int(i32::from(female)))
 }
@@ -1125,6 +1175,10 @@ pub(crate) fn function(class: &str, name: &str) -> Option<Native> {
         ("Actor", "IsEssential") => actor_is_essential,
         ("Actor", "Resurrect") => resurrect,
         ("Actor", "IsGhost") => is_ghost,
+        ("Actor", "GetLeveledActorBase") => get_leveled_actor_base,
+        ("Actor", "SetAllowFlying") | ("Actor", "SetAllowFlyingEx") => set_allow_flying,
+        ("Actor", "IsAllowedToFly") => is_allowed_to_fly,
+        ("Actor", "SetRace") => set_race,
         ("Actor", "SetGhost") => set_ghost,
         ("Actor", "AllowPCDialogue") => allow_pc_dialogue,
         ("Location", "SetCleared") => set_cleared,

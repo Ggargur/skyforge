@@ -1,5 +1,6 @@
-//! Three quests that call a native the census put first, over the vanilla
-//! masters, each with the native and without it. Run with
+//! Quests that call a native the census put first, and the places where the
+//! invulnerable and ghost flags must be lifted, over the vanilla masters,
+//! each with the native and without it. Run with
 //! `SKYRIM_DATA="<Skyrim>/Data" cargo test -p sky-runtime --test it natives_trials_real:: -- --ignored --nocapture`.
 
 use std::path::PathBuf;
@@ -8,6 +9,7 @@ use std::sync::Arc;
 use sky_loadorder::GlobalFormId;
 use sky_papyrus::{MemoryLog, NativeResult, ObjRef, Value};
 use sky_records::RecordView;
+use sky_runtime::magic::Cast;
 use sky_runtime::{Runtime, form_handle};
 use sky_vfs::Vfs;
 use sky_world::World;
@@ -44,11 +46,36 @@ fn game(dir: &std::path::Path, without: &[(&str, &str)]) -> Game {
 
 impl Game {
     fn run(&mut self) {
-        for _ in 0..600 {
+        self.seconds(20);
+    }
+
+    /// Lets the scripts and the effects run.
+    fn seconds(&mut self, seconds: u32) {
+        for _ in 0..seconds * 30 {
             self.rt
                 .advance_time(std::time::Duration::from_millis(33), false, 0.0);
+            self.rt.tick_magic(0.033);
             self.rt.run_ops(100_000);
         }
+    }
+
+    /// `Spell.Cast(source, target)`.
+    fn cast(&mut self, spell: GlobalFormId, source: GlobalFormId, target: GlobalFormId) {
+        let this = ObjRef::new(form_handle(spell), "Spell");
+        let on = |id| Value::Object(ObjRef::new(form_handle(id), "Actor"));
+        self.rt
+            .vm_mut()
+            .call_method(this, "Cast", vec![on(source), on(target)]);
+    }
+
+    /// Whether `actor` loses health to the player's damage.
+    fn hurts(&mut self, actor: GlobalFormId) -> bool {
+        let before = self.rt.actor_value(actor, "Health").expect("health");
+        let player = self.rt.player();
+        self.rt.damage_health(actor, Some(player), 50.0);
+        let after = self.rt.actor_value(actor, "Health").expect("health");
+        println!("health {before} -> {after}");
+        after < before
     }
 
     /// The quest `edid`, and its alias ids by name.
@@ -234,5 +261,81 @@ fn the_dead_bard_is_not_talked_to() {
         let approach = g.rt.approach(bard);
         println!("MS05: the bard: {approach:?}");
         approach.is_none()
+    });
+}
+
+/// March of the Dead: the ash spawn at the Bulwark are invulnerable by their
+/// record until the first hit on one of them.
+#[test]
+#[ignore]
+fn the_ash_spawn_can_be_killed_once_struck() {
+    let Some(dir) = data() else { return };
+    let natives = [("Actor", "GetLeveledActorBase")];
+    both(&dir, &natives, |g| {
+        let q = g.quest("DLC2RR01");
+        g.start(q.0);
+        let spawn = GlobalFormId::new(4, 0x01A565);
+        assert!(!g.hurts(spawn), "unharmed before the first hit");
+        g.call(q.0, "DLC2RR01QuestScript", "ToggleInvulnerable");
+        g.hurts(spawn)
+    });
+}
+
+/// The Throat of the World: Alduin is invulnerable while he may fly, and
+/// Dragonrend takes that from him for as long as it lasts.
+#[test]
+#[ignore]
+fn alduin_is_hurt_under_dragonrend_only() {
+    let Some(dir) = data() else { return };
+    let mut g = game(&dir, &[]);
+    let alduin = GlobalFormId::new(0, 0x04424B);
+    let player = g.rt.player();
+    g.rt.ensure_abilities(alduin);
+    g.seconds(3);
+    assert!(!g.hurts(alduin), "unharmed in the air");
+    // The shout's spell is aimed: the game flies it to him.
+    let dragonrend = g.rt.magic_item(GlobalFormId::new(0, 0x028345));
+    let dragonrend = dragonrend.expect("VoiceDragonrend3");
+    let applied = g.rt.apply_magic(Cast {
+        item: &dragonrend,
+        target: alduin,
+        caster: Some(player),
+        seconds: None,
+        splash: false,
+    });
+    println!("applied {applied:?}");
+    for e in g.rt.active_effects(alduin) {
+        println!("after: {e:?}");
+    }
+    g.seconds(3);
+    println!(
+        "dragonrend {:?} invulnerable {}",
+        g.rt.actor_value(alduin, "dragonrend"),
+        g.rt.is_invulnerable(alduin)
+    );
+    for e in g.rt.active_effects(alduin) {
+        println!("later: {e:?}");
+    }
+    assert!(g.hurts(alduin), "hurt under Dragonrend");
+    g.seconds(60);
+    assert!(!g.hurts(alduin), "unharmed again after it");
+}
+
+/// Turning into a Vampire Lord shields the player for the change of race
+/// only, and this engine has no change of race yet.
+#[test]
+#[ignore]
+fn a_failed_vampire_lord_change_leaves_no_shield() {
+    let Some(dir) = data() else { return };
+    let natives = [("Actor", "SetRace")];
+    both(&dir, &natives, |g| {
+        let player = g.rt.player();
+        let change = GlobalFormId::new(2, 0x00283B);
+        g.cast(change, player, player);
+        g.seconds(30);
+        let ghost = g.rt.is_ghost(player);
+        let invulnerable = g.rt.is_invulnerable(player);
+        println!("Vampire Lord: ghost {ghost}, invulnerable {invulnerable}");
+        !ghost && !invulnerable && g.hurts(player)
     });
 }

@@ -141,10 +141,20 @@ fn a_location_set_cleared_keeps_its_cells_cleared_and_is_saved() {
     rt.cell_shown(lid(CAVE));
     rt.cell_hidden(lid(CAVE), &cave_refs());
     assert!(cleared(&w));
+    // Saved with the cell on screen: cleared by the mark there too.
+    rt.cell_shown(lid(CAVE));
+    let snapshot = rt.snapshot();
     let other = world();
     let mut copy = runtime_on(other.clone());
-    copy.restore(&rt.snapshot());
+    copy.restore(&snapshot);
     assert!(call(&mut copy, cave(), "IsCleared", vec![]).truthy());
+    assert!(
+        snapshot
+            .resets
+            .left
+            .iter()
+            .any(|&(c, _, k)| c == lid(CAVE) && k)
+    );
     set(&mut copy, false);
     assert!(!cleared(&other));
     assert!(!call(&mut copy, cave(), "IsCleared", vec![]).truthy());

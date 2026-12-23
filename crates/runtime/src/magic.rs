@@ -1980,6 +1980,22 @@ impl State {
         }
     }
 
+    /// Whether an effect on `actor` changes the actor value `name`.
+    pub(crate) fn has_effect_on(&mut self, actor: GlobalFormId, name: &str) -> bool {
+        let mut i = 0;
+        while let Some(e) = self.magic.active.get(&actor).and_then(|l| l.get(i)) {
+            let (source, index) = (e.source, usize::from(e.index));
+            i += 1;
+            let value = self
+                .magic_item(source)
+                .and_then(|m| m.effects.get(index).and_then(|e| e.def.actor_value));
+            if value == Some(name) {
+                return true;
+            }
+        }
+        false
+    }
+
     /// Checks the conditions of the effects on everyone again: those that
     /// no longer hold end their effect, and the abilities of the living
     /// are put back where they are missing (a condition that holds again,

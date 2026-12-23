@@ -1388,3 +1388,21 @@ fn an_invulnerable_base_is_struck_and_not_hurt() {
     blow(&mut copy, npc, 10.0);
     assert!(near(health(&copy, npc), full - 10.0));
 }
+
+#[test]
+fn flight_a_script_forbade_stays_forbidden_after_a_load() {
+    let (mut rt, _) = booted();
+    let npc = gid(GUARD);
+    let allowed = |rt: &mut Runtime| {
+        let id = rt
+            .vm_mut()
+            .call_method(obj(npc, "Actor"), "IsAllowedToFly", vec![]);
+        rt.run_ops(10_000);
+        rt.vm_mut().take_result(id).expect("finished").truthy()
+    };
+    assert!(allowed(&mut rt));
+    native(&mut rt, npc, "Actor", "SetAllowFlying", false);
+    let (mut copy, _) = booted();
+    copy.restore(&rt.snapshot());
+    assert!(!allowed(&mut copy));
+}
