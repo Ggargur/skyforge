@@ -399,10 +399,9 @@ impl Model {
             });
         }
         place_skinned(&mut shapes);
-        let (unshaded, shapes): (Vec<_>, Vec<_>) =
-            shapes.into_iter().partition(|s| {
-                nif.is_some_and(|n| is_unshaded(n, s.block))
-            });
+        let (unshaded, shapes): (Vec<_>, Vec<_>) = shapes
+            .into_iter()
+            .partition(|s| nif.is_some_and(|n| is_unshaded(n, s.block)));
         let bounds = shapes
             .iter()
             .chain(&unshaded)

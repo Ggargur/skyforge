@@ -889,9 +889,7 @@ fn shapes_with_no_shader_are_not_drawn_and_still_emit() {
     let emitting = (0..nif.blocks().len() as u32)
         .filter_map(|i| sky_render::particles::ParticleSystemDesc::from_nif(&nif, i))
         .flat_map(|d| d.emitters)
-        .filter(
-            |e| matches!(&e.volume, sky_render::particles::Volume::Points(p) if !p.is_empty()),
-        )
+        .filter(|e| matches!(&e.volume, sky_render::particles::Volume::Points(p) if !p.is_empty()))
         .count();
     assert!(emitting > 0);
 }
