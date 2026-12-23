@@ -768,3 +768,15 @@ fn a_load_between_start_and_the_write_keeps_the_write() {
         assert_eq!(mine(&loaded), Some(5), "saved after {ops}");
     }
 }
+
+#[test]
+fn get_stage_stays_at_the_highest_stage_done() {
+    let (mut rt, _log) = booted();
+    let q = gid(START_QUEST);
+    assert!(rt.set_stage(q, 20));
+    // A lower stage runs and is done, and the quest stays where it was.
+    assert!(rt.set_stage(q, 10));
+    let s = rt.quest(q).expect("state");
+    assert_eq!(s.stage, 20);
+    assert!(s.stages_done.contains(&10), "{:?}", s.stages_done);
+}

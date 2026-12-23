@@ -740,8 +740,14 @@ impl State {
         if st.stages_done.contains(&index) && !def.data.allow_repeated_stages() {
             return false;
         }
-        st.stage = stage;
+        // The current stage is the highest one done (the shipped
+        // `Quest.psc` on `GetCurrentStageID`): a lower stage set later
+        // runs without moving the quest back.
         st.stages_done.insert(index);
+        st.stage = st
+            .stages_done
+            .last()
+            .map_or(stage, |&highest| highest.into());
         self.commands.push_back(Command::StageSet {
             quest: id,
             stage: index,
