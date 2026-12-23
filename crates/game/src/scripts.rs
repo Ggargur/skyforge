@@ -105,8 +105,8 @@ use sky_loadorder::GlobalFormId;
 use sky_papyrus::DEFAULT_UPDATE_BUDGET;
 use sky_physics::{PLAYER, PoseUpdate, TriggerEvent};
 use sky_render::{Instance, PointLight};
-use sky_runtime::{DefaultAction, Placement, Runtime, Teleport};
-use sky_world::{DoorLink, Transform, World};
+use sky_runtime::{CREATED_PLUGIN, DefaultAction, Placement, Runtime, Teleport};
+use sky_world::{CellSpace, DoorLink, Transform, World};
 
 use crate::adapt::{CellRef, Draw, angle_of, is_actor_draw, model_matrix};
 use crate::names::Names;
@@ -283,6 +283,50 @@ struct Entry {
     lit: Option<PointLight>,
     /// Shown here although its record is elsewhere ([`ScriptHost::visit`]).
     visitor: bool,
+}
+
+/// The loaded cell that keeps the entry of `id` when the game `rt` is
+/// loaded: None when `rt` has it in none of them. The cells' own
+/// references stay; one made at play or visiting may be of the game left
+/// behind only.
+fn kept_in(
+    rt: &Runtime,
+    cell_ids: &HashMap<CellKey, GlobalFormId>,
+    id: GlobalFormId,
+    e: &Entry,
+) -> Option<CellKey> {
+    if id.plugin_index() != CREATED_PLUGIN && !e.visitor {
+        return Some(e.cell);
+    }
+    if e.base.is_none() || rt.base_of(id) != e.base || rt.is_held(id) {
+        return None;
+    }
+    // A cell whose record was not named cannot be compared.
+    let Some(&own) = cell_ids.get(&e.cell) else {
+        return Some(e.cell);
+    };
+    let at = standing_cell(rt, id)?;
+    if at == own {
+        return Some(e.cell);
+    }
+    cell_ids.iter().find(|&(_, &c)| c == at).map(|(&k, _)| k)
+}
+
+/// [`Runtime::parent_cell`], but for a reference of a worldspace's
+/// persistent cell the grid cell it stands in.
+fn standing_cell(rt: &Runtime, id: GlobalFormId) -> Option<GlobalFormId> {
+    let cell = rt.parent_cell(id)?;
+    let world = rt.world();
+    let Some(CellSpace::Exterior {
+        world: space,
+        grid: None,
+    }) = world.cell_space(cell)
+    else {
+        return Some(cell);
+    };
+    let at = rt.placement(id)?.position;
+    let (x, y) = sky_world::grid_of(at[0], at[1]);
+    world.exterior_id(space, x, y)
 }
 
 impl Entry {
@@ -739,6 +783,10 @@ impl ScriptHost {
     /// events (their scripts must not run in the loaded game); they stay
     /// on screen until the arrival unloads them, and the arrival's cells
     /// load as usual.
+    ///
+    /// A reference made at play or visiting stays when the restored
+    /// runtime has it in a shown cell, and unloads with that one; the
+    /// others are taken out.
     pub fn load_runtime(
         &mut self,
         runtime: Runtime,
@@ -749,22 +797,13 @@ impl ScriptHost {
         // and kept levels) before the loaded one's go in: nothing the old
         // one did while this load ran is in them.
         let old = self.runtime.replace(runtime);
-        self.entering.clear();
+        self.forget_old_game(reload_cells);
         if let Some(o) = &old {
             o.detach_leveling();
         }
         if let Some(n) = &self.runtime {
             n.attach_leveling();
         }
-        if !reload_cells {
-            // The cells shown now belong to the game that was left: the
-            // loaded one never visited them, so it never counts them as
-            // left when the arrival unloads them.
-            self.table.cell_ids.clear();
-        }
-        // Work queued for the old runtime: loads are redone below (or not
-        // at all), unloads concern references the new one never loaded.
-        self.jobs.clear();
         if let Some(days) = game_days.filter(|d| d.is_finite()) {
             let c = &mut self.clock;
             c.elapsed_hours = days * 24.0 - f64::from(c.start_hour);
@@ -799,6 +838,98 @@ impl ScriptHost {
             }
         }
         old
+    }
+
+    /// Clears what the host holds of the game left behind, the new runtime
+    /// being in. Every field is named: a new one has to be put in its
+    /// place here.
+    fn forget_old_game(&mut self, reload_cells: bool) {
+        let ScriptHost {
+            // Settings and what was measured.
+            cfg: _,
+            stats: _,
+            times: _,
+            // Set by the caller, and each frame.
+            runtime,
+            menu_mode: _,
+            clock: _,
+            table,
+            jobs,
+            script_changes,
+            entering,
+        } = self;
+        let Table {
+            // What the loaded cells list and the scene shows of it, shown
+            // again as the new runtime says.
+            entries,
+            cells: _,
+            children: _,
+            add: _,
+            remove: _,
+            redrawn: _,
+            lights_dirty: _,
+            open_doors: _,
+            door_calls: _,
+            closing: _,
+            doors: _,
+            doors_version: _,
+            // Actors waiting for the AI to place them.
+            hold_actors,
+            held,
+            cell_ids,
+            away,
+        } = table;
+        // Who left their cell is the save's to say (the AI marks them as it
+        // reads the cells again). Until it has, those who are to be held
+        // back are: one away in both games would show at home meanwhile.
+        for id in away.drain() {
+            let actor = entries.get(&id).is_some_and(|e| {
+                !e.visitor && e.draw.as_ref().is_some_and(|d| is_actor_draw(id, d))
+            });
+            if *hold_actors && actor {
+                held.insert(id, Duration::ZERO);
+            }
+        }
+        // Work queued for the old runtime: loads are redone (or not at
+        // all), unloads concern references the new one never loaded.
+        jobs.clear();
+        script_changes.clear();
+        entering.clear();
+        let mut kept: Vec<(GlobalFormId, Option<CellKey>)> = match runtime {
+            Some(rt) => entries
+                .iter()
+                .map(|(&id, e)| (id, kept_in(rt, cell_ids, id, e)))
+                .filter(|&(id, k)| k != entries.get(&id).map(|e| e.cell))
+                .collect(),
+            None => Vec::new(),
+        };
+        if !reload_cells {
+            // The cells shown now belong to the game that was left: the
+            // loaded one never visited them, so it never counts them as
+            // left when the arrival unloads them.
+            cell_ids.clear();
+        }
+        kept.sort_unstable_by_key(|&(id, _)| id);
+        for (id, cell) in kept {
+            match cell {
+                Some(cell) => self.rehome(id, cell),
+                None => self.take_out(id),
+            }
+        }
+    }
+
+    /// Lists `id` under the loaded cell `cell`: it unloads with that one.
+    fn rehome(&mut self, id: GlobalFormId, cell: CellKey) {
+        let Some(e) = self.table.entries.get_mut(&id) else {
+            return;
+        };
+        let old = std::mem::replace(&mut e.cell, cell);
+        if let Some(v) = self.table.cells.get_mut(&old) {
+            v.retain(|x| *x != id);
+        }
+        if let Some(v) = self.table.cells.get_mut(&cell) {
+            v.push(id);
+        }
     }
 
     /// Shows `id` as the runtime has it (see [`ScriptHost::load_runtime`]).
@@ -1254,6 +1385,11 @@ impl ScriptHost {
                 next: 0,
             });
         }
+    }
+
+    /// Whether `id` is listed as a visitor ([`ScriptHost::visit`]).
+    pub fn is_visitor(&self, id: GlobalFormId) -> bool {
+        self.table.entries.get(&id).is_some_and(|e| e.visitor)
     }
 
     /// Takes `id` out of the table and the cell that lists it.
@@ -1865,6 +2001,221 @@ mod tests {
             player: Vec3::ZERO,
             yaw: 0.0,
         }
+    }
+
+    /// A load forgets who had left their cell, and drops what was
+    /// visiting it in the game left behind.
+    #[test]
+    fn a_load_brings_back_who_was_away_and_drops_visitors() {
+        use sky_papyrus::MemorySource;
+        let world = sky_world::testutil::doors_world().expect("world");
+        let rt = || {
+            Runtime::new(
+                world.clone(),
+                MemorySource::default(),
+                crate::boot::GameLog::new(None).expect("log"),
+            )
+        };
+        let mut host = ScriptHost::new(HostConfig::default());
+        let mut scene = RecordingScene::default();
+        let frames = |host: &mut ScriptHost, scene: &mut RecordingScene| {
+            for _ in 0..20 {
+                host.frame(scene, &input());
+            }
+        };
+        host.set_runtime(rt());
+        host.cell_loaded(CellKey::Interior, vec![drawn(1, "meshes/a.nif", 1.0)]);
+        frames(&mut host, &mut scene);
+        host.set_away(id(1), true);
+        assert!(host.visit(CellKey::Interior, drawn(9, "meshes/dropped.nif", 5.0)));
+        frames(&mut host, &mut scene);
+        host.load_runtime(rt(), None, true);
+        frames(&mut host, &mut scene);
+        assert!(host.is_shown(id(1)) && !host.is_shown(id(9)));
+        assert!(!host.is_listed(id(9)));
+    }
+
+    /// An item dropped before the save is still on the floor after it.
+    #[test]
+    fn a_load_keeps_the_dropped_items_the_save_has() {
+        use sky_papyrus::MemorySource;
+        use sky_world::testutil as fx;
+        let world = fx::doors_world().expect("world");
+        let mut old = Runtime::new(
+            world.clone(),
+            MemorySource::default(),
+            crate::boot::GameLog::new(None).expect("log"),
+        );
+        let base = fx::gid(fx::BOTTLE_BASE);
+        let player = old.player();
+        let made = old.place_at(base, player, 1).expect("placed");
+        let snap = old.snapshot();
+        let later = old.place_at(base, player, 1).expect("placed");
+        let mut new = Runtime::new(
+            world.clone(),
+            MemorySource::default(),
+            crate::boot::GameLog::new(None).expect("log"),
+        );
+        new.restore(&snap);
+        let mut host = ScriptHost::new(HostConfig::default());
+        let mut scene = RecordingScene::default();
+        host.set_runtime(old);
+        host.cell_loaded(CellKey::Interior, Vec::new());
+        for r in [made, later] {
+            let mut item = drawn(0, "meshes/item.nif", 0.0);
+            item.id = r;
+            item.base = Some(base);
+            assert!(host.visit(CellKey::Interior, item));
+        }
+        host.load_runtime(new, None, true);
+        for _ in 0..20 {
+            host.frame(&mut scene, &input());
+        }
+        assert!(host.is_shown(made) && !host.is_shown(later));
+    }
+
+    #[test]
+    fn an_item_picked_up_and_dropped_after_the_save_is_back_in_its_place() {
+        use sky_papyrus::MemorySource;
+        use sky_world::testutil as fx;
+        let world = fx::doors_world().expect("world");
+        let new_rt = || {
+            Runtime::new(
+                world.clone(),
+                MemorySource::default(),
+                crate::boot::GameLog::new(None).expect("log"),
+            )
+        };
+        let mut old = new_rt();
+        let (bottle, base) = (fx::gid(fx::INN_BOTTLE), fx::gid(fx::BOTTLE_BASE));
+        assert_eq!(old.base_of(bottle), Some(base));
+        let table = Vec3::from(old.placement(bottle).expect("placed").position);
+        let snap = old.snapshot();
+        let mut host = ScriptHost::new(HostConfig::default());
+        let mut scene = RecordingScene::default();
+        host.set_runtime(old);
+        let listed = |at: Vec3| {
+            let mut r = drawn(0, "meshes/bottle.nif", 0.0);
+            r.id = bottle;
+            r.base = Some(base);
+            if let Some(d) = r.draw.as_mut() {
+                d.transform.position = at.to_array();
+            }
+            r
+        };
+        host.cell_loaded_in(
+            CellKey::Interior,
+            Some(fx::gid(fx::INN)),
+            vec![listed(table)],
+        );
+        for _ in 0..20 {
+            host.frame(&mut scene, &input());
+        }
+        assert!(host.is_shown(bottle));
+        let rt = host.runtime_mut().expect("rt");
+        let me = rt.player();
+        rt.set_player_placement([300.0, 0.0, 0.0], [0.0; 3]);
+        assert!(rt.pick_up(bottle, me).is_some());
+        assert_eq!(rt.drop_item(me, base, 1), Some(bottle), "the very same");
+        let p = Vec3::from(rt.placement(bottle).expect("p").position);
+        assert_ne!(p, table);
+        assert!(host.visit(CellKey::Interior, listed(p)));
+        for _ in 0..20 {
+            host.frame(&mut scene, &input());
+        }
+        assert!(host.is_shown(bottle));
+        let mut new = new_rt();
+        new.restore(&snap);
+        host.load_runtime(new, None, true);
+        for _ in 0..20 {
+            host.frame(&mut scene, &input());
+        }
+        assert!(host.is_shown(bottle), "back on the table");
+        let at = host.shown_transform(bottle).expect("m").w_axis.truncate();
+        assert_eq!(at, table);
+    }
+
+    /// With actors held back for the AI, one that was away waits for it
+    /// too: it may be away in the loaded game as well.
+    #[test]
+    fn a_load_holds_back_who_was_away_until_the_ai_places_them() {
+        use sky_papyrus::MemorySource;
+        let world = sky_world::testutil::doors_world().expect("world");
+        let rt = || {
+            Runtime::new(
+                world.clone(),
+                MemorySource::default(),
+                crate::boot::GameLog::new(None).expect("log"),
+            )
+        };
+        let mut host = ScriptHost::new(HostConfig::default());
+        let mut scene = RecordingScene::default();
+        host.set_runtime(rt());
+        let mut actor = drawn(1, "meshes/actor.nif", 1.0);
+        actor.draw.as_mut().expect("draw").model = crate::adapt::actor_key(id(1));
+        host.cell_loaded(CellKey::Interior, vec![actor]);
+        host.set_hold_actors(true);
+        host.set_away(id(1), true);
+        host.load_runtime(rt(), None, true);
+        for _ in 0..5 {
+            host.frame(&mut scene, &input());
+        }
+        assert!(!host.is_shown(id(1)));
+        host.release(id(1));
+        assert!(host.is_shown(id(1)));
+    }
+
+    /// With the cells' records named, a reference stays when the save has
+    /// it in a shown one, and goes with that one from then on.
+    #[test]
+    fn a_load_keeps_what_the_save_has_in_a_shown_cell() {
+        use sky_papyrus::MemorySource;
+        use sky_world::testutil as fx;
+        let world = fx::doors_world().expect("world");
+        let new_rt = || {
+            Runtime::new(
+                world.clone(),
+                MemorySource::default(),
+                crate::boot::GameLog::new(None).expect("log"),
+            )
+        };
+        let base = fx::gid(fx::BOTTLE_BASE);
+        let (inn, town) = (fx::gid(fx::INN), fx::gid(fx::TOWN_CELL));
+        let grid = CellKey::Grid(fx::TOWN_GRID);
+        let mut old = new_rt();
+        let player = old.player();
+        let place = |rt: &mut Runtime, at: [f32; 3], cell| {
+            let r = rt.place_at(base, player, 1).expect("placed");
+            rt.set_reference_location(r, at, [0.0; 3], cell);
+            r
+        };
+        let in_town = [5000.0, 9000.0, 0.0];
+        let here = place(&mut old, [0.0; 3], inn);
+        let there = place(&mut old, in_town, town);
+        let elsewhere = place(&mut old, [0.0; 3], fx::gid(fx::CELLAR));
+        let snap = old.snapshot();
+        let mut host = ScriptHost::new(HostConfig::default());
+        let mut scene = RecordingScene::default();
+        host.set_runtime(old);
+        host.cell_loaded_in(CellKey::Interior, Some(inn), Vec::new());
+        host.cell_loaded_in(grid, Some(town), Vec::new());
+        // All three are in the inn in the game left behind.
+        for r in [here, there, elsewhere] {
+            let mut item = drawn(0, "meshes/item.nif", 0.0);
+            item.id = r;
+            item.base = Some(base);
+            assert!(host.visit(CellKey::Interior, item));
+        }
+        let mut new = new_rt();
+        new.restore(&snap);
+        host.load_runtime(new, None, true);
+        for _ in 0..20 {
+            host.frame(&mut scene, &input());
+        }
+        assert!(host.is_shown(here) && host.is_shown(there));
+        assert!(!host.is_listed(elsewhere));
+        host.cell_unloaded(CellKey::Interior);
+        assert!(host.is_listed(there) && !host.is_listed(here));
     }
 
     #[test]

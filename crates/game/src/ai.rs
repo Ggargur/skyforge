@@ -1625,6 +1625,9 @@ impl AiDriver {
         // A new runtime: it is told of the graphs again.
         self.graphs_told.clear();
         self.anim_events.clear();
+        // Who left the fight by being dropped here is the old game's: the
+        // loaded one's combat targets stay.
+        self.combat.forget_departed();
         self.ai.restore(memories);
     }
 

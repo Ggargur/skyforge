@@ -1700,6 +1700,13 @@ impl Combat {
         }
     }
 
+    /// Forgets who is owed an end of combat or their hands back: a load
+    /// swaps the runtime, and nothing of it is theirs.
+    pub(crate) fn forget_departed(&mut self) {
+        self.left.clear();
+        self.held_owed.clear();
+    }
+
     pub fn fighter(&self, actor: GlobalFormId) -> Option<&Fighter> {
         self.fighters.get(&actor)
     }

@@ -151,6 +151,14 @@ pub fn boot(world: Arc<World<'static>>, vfs: Arc<Vfs>, log: GameLog) -> Result<B
     })
 }
 
+thread_local! {
+    /// How long the next [`spawn_boot`] of this thread waits before it
+    /// starts, so that a test can act on a session whose scripts are not
+    /// up yet.
+    #[doc(hidden)]
+    pub static TEST_DELAY_MS: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+}
+
 /// [`boot`] on a worker thread; the receiver gets the result (and sees a
 /// disconnect if the thread dies).
 pub fn spawn_boot(
@@ -159,7 +167,9 @@ pub fn spawn_boot(
     log: GameLog,
 ) -> Receiver<Result<Booted, String>> {
     let (tx, rx) = channel();
+    let delay = std::time::Duration::from_millis(TEST_DELAY_MS.take());
     std::thread::spawn(move || {
+        std::thread::sleep(delay);
         let r = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| boot(world, vfs, log)))
             .unwrap_or_else(|_| Err("script startup panicked".to_owned()));
         let _ = tx.send(r);
