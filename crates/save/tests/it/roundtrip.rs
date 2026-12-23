@@ -2280,3 +2280,68 @@ fn ranks_and_dressing_round_trip_and_an_older_save_has_the_records_ranks() {
         ));
     }
 }
+
+#[test]
+fn a_teammate_without_favours_round_trips_and_a_load_ends_the_favour_state() {
+    use sky_runtime::favor::FavorOrder;
+    let mut rt = social_game();
+    let world = common::social::world();
+    let guard = gid(common::social::GUARD);
+    let native = |rt: &mut Runtime, name: &str, args: Vec<Value>| {
+        call(rt, obj(common::social::GUARD, "Actor"), name, args)
+    };
+    let doing =
+        |rt: &mut Runtime| matches!(native(rt, "IsDoingFavor", Vec::new()), Value::Bool(true));
+    let team = |rt: &mut Runtime, favors: bool| {
+        let args = vec![Value::Bool(true), Value::Bool(favors)];
+        native(rt, "SetPlayerTeammate", args);
+    };
+    // No teammate, no favours.
+    native(&mut rt, "SetDoingFavor", vec![Value::Bool(true)]);
+    assert!(!doing(&mut rt));
+    team(&mut rt, false);
+    native(&mut rt, "SetDoingFavor", vec![Value::Bool(true)]);
+    assert!(!doing(&mut rt), "takes no orders");
+
+    let save = save_of(&mut rt);
+    assert_eq!(save.runtime.followers.no_favor, [guard]);
+    let bytes = sky_save::write(&save, world.load_order());
+    let (back, _) = sky_save::read(&bytes, world.load_order()).expect("read");
+
+    // Over a game where it takes them and awaits one.
+    team(&mut rt, true);
+    native(&mut rt, "SetDoingFavor", vec![Value::Bool(true)]);
+    assert!(doing(&mut rt));
+    rt.order_favor(FavorOrder::Go([1.0, 2.0, 3.0]));
+    rt.order_favor(FavorOrder::Go([9.0, 9.0, 9.0]));
+    let order = rt.favor().and_then(|f| f.order);
+    assert_eq!(order, Some(FavorOrder::Go([1.0, 2.0, 3.0])), "the first");
+    // A dismissal ends it.
+    native(&mut rt, "SetPlayerTeammate", vec![Value::Bool(false)]);
+    assert!(rt.favor().is_none());
+    team(&mut rt, true);
+    native(&mut rt, "SetDoingFavor", vec![Value::Bool(true)]);
+    rt.restore(&back.runtime);
+    assert!(rt.favor().is_none(), "the load ends it");
+    native(&mut rt, "SetDoingFavor", vec![Value::Bool(true)]);
+    assert!(!doing(&mut rt), "and keeps who takes none");
+
+    // A save from before: everyone takes orders.
+    let names: Vec<&str> = world
+        .load_order()
+        .plugins()
+        .iter()
+        .map(|p| p.name.as_str())
+        .collect();
+    let without = sky_save::write_without(&save, &names, &[*b"FLWR"]);
+    let (older, _) = sky_save::read(&without, world.load_order()).expect("read");
+    assert!(older.runtime.followers.no_favor.is_empty());
+
+    let mut hostile = save;
+    hostile.runtime.followers.no_favor = vec![guard, guard];
+    let bytes = sky_save::write(&hostile, world.load_order());
+    assert!(matches!(
+        sky_save::read(&bytes, world.load_order()),
+        Err(sky_save::Error::Corrupt(_))
+    ));
+}

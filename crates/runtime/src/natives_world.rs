@@ -1024,6 +1024,8 @@ pub(crate) fn function(class: &str, name: &str) -> Option<Native> {
         ("Actor", "SetRelationshipRank") => crate::followers::set_relationship_rank,
         ("Actor", "SetPlayerTeammate") => crate::teammates::set_player_teammate,
         ("Actor", "IsPlayerTeammate") => crate::teammates::is_player_teammate,
+        ("Actor", "SetDoingFavor") => crate::favor::set_doing_favor,
+        ("Actor", "IsDoingFavor") => crate::favor::is_doing_favor,
         ("Location", "IsChild") => location_is_child,
         ("ObjectReference", "Lock") => lock,
         ("ObjectReference", "SetLockLevel") => set_lock_level,

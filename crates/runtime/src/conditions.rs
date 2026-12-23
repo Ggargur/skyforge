@@ -618,6 +618,9 @@ impl Queries for StateQueries<'_> {
     fn is_player_teammate(&mut self, actor: GlobalFormId) -> bool {
         self.st.is_teammate(actor)
     }
+    fn is_in_favor_state(&mut self, actor: GlobalFormId) -> bool {
+        self.st.is_doing_favor(actor)
+    }
     fn teammate_count(&mut self) -> usize {
         self.st.teammate_count()
     }

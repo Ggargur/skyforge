@@ -353,7 +353,8 @@
 //!   sent ([`Runtime::send_sleep_start`]), the tracked stats one never is.
 //!   Filters are kept once each.
 //! - `SetNoFavorAllowed` and `IgnoreFriendlyHits` are only stored
-//!   ([`RefInfo`]).
+//!   ([`RefInfo`]); the host refuses a follower's order on the former's
+//!   ([`favor`]).
 //! - `Quest.IsActive`/`SetActive`: a quest is active when set so; only a
 //!   running quest can become active (`SetActive(true)` returns false
 //!   otherwise) and stopping a quest clears it. `IsStopped` is simply
@@ -387,6 +388,7 @@ pub mod crime;
 pub mod dialogue;
 pub mod enchanting;
 mod error;
+pub mod favor;
 pub mod favorites;
 pub mod followers;
 mod forms;

@@ -14,6 +14,8 @@ pub(super) fn write(w: &mut Writer<'_>, save: &SaveGame) {
         w.u8(rank as u8);
     });
     w.records(&f.dressed, |w, &id| w.form(id));
+    // Appended: a build before it skips it.
+    w.records(&f.no_favor, |w, &id| w.form(id));
 }
 
 /// Reads `FLWR` into `save` (a save without it has the records' ranks).
@@ -27,7 +29,16 @@ pub(super) fn read(r: &mut Reader<'_>, save: &mut SaveGame) -> Result<()> {
     ranks.sort_unstable();
     let mut dressed = r.records_some(|r| r.form())?;
     dressed.sort_unstable();
-    let followers = sky_runtime::followers::FollowersSnapshot { ranks, dressed };
+    let mut no_favor = Vec::new();
+    if !r.at_end() {
+        no_favor = r.records_some(|r| r.form())?;
+        no_favor.sort_unstable();
+    }
+    let followers = sky_runtime::followers::FollowersSnapshot {
+        ranks,
+        dressed,
+        no_favor,
+    };
     followers.check().map_err(Error::Corrupt)?;
     save.runtime.followers = followers;
     Ok(())

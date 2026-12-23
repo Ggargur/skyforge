@@ -57,7 +57,7 @@ impl Runtime {
             }
         }
         self.reference_unloaded(id);
-        lock(&self.shared).set_teammate(id, false);
+        lock(&self.shared).set_teammate(id, false, true);
         // Effects end as they would, their scripts told.
         lock(&self.shared).dispel_where(id, |_| true);
         let h = form_handle(id);
