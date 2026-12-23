@@ -2548,8 +2548,10 @@ mod tests {
                     0 => host.set_away(id(n), true),
                     1 => host.set_away(id(n), false),
                     2 => {
-                        let mut look = ActorRecipe::default();
-                        look.weight = roll(4) as f32;
+                        let look = ActorRecipe {
+                            weight: roll(4) as f32,
+                            ..ActorRecipe::default()
+                        };
                         host.table.set_look(id(n), &Arc::new(look));
                         host.table.apply(id(n), true, None);
                     }
