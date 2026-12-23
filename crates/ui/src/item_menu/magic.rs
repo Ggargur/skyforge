@@ -161,6 +161,8 @@ pub enum MagicCard {
     Effect { remaining: Option<f32> },
     #[default]
     Power,
+    /// A greater power already used: its line is dimmed.
+    SpentPower,
 }
 
 /// One line of the magic menu's list.
@@ -208,7 +210,7 @@ impl ItemMenu {
                         num(e.section.flag() | if e.favorite { section::FAVORITES } else { 0 }),
                     ),
                     ("favorite", e.favorite.into()),
-                    ("enabled", true.into()),
+                    ("enabled", (e.card != MagicCard::SpentPower).into()),
                     ("skyforgeIndex", num(i as u32)),
                 ])
             })
@@ -243,6 +245,12 @@ impl ItemMenu {
             );
             self.handle_calls();
         }
+    }
+
+    /// Whether the highlighted entry is a spent power.
+    pub(super) fn selected_spent(&mut self) -> bool {
+        self.selected()
+            .is_some_and(|i| self.magic[i].card == MagicCard::SpentPower)
     }
 
     /// The word-unlock key on the highlighted shout.
@@ -363,7 +371,7 @@ fn magic_card_info(e: &MagicEntry) -> Value {
             fields.push(("type", num(CARD_EFFECT)));
             fields.push(("timeRemaining", num(remaining.unwrap_or(0.0).ceil())));
         }
-        MagicCard::Power => {
+        MagicCard::Power | MagicCard::SpentPower => {
             fields.push(("type", num(CARD_EFFECT)));
             fields.push(("timeRemaining", num(0)));
         }

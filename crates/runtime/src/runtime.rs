@@ -1689,6 +1689,16 @@ impl Runtime {
         lock(&self.shared).warm_magic()
     }
 
+    /// The effects of `item` with `caster`'s perks on them, as its card
+    /// shows them.
+    pub fn shown_effects(
+        &self,
+        caster: GlobalFormId,
+        item: &crate::magic::MagicItem,
+    ) -> Vec<crate::magic::ItemEffect> {
+        lock(&self.shared).shown_effects(caster, item)
+    }
+
     /// What casting `item` costs `caster` (per second for a concentration
     /// spell).
     pub fn spell_cost(&self, caster: GlobalFormId, item: &crate::magic::MagicItem) -> f32 {
