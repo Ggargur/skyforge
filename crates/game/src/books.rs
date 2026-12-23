@@ -856,7 +856,11 @@ mod tests {
         let header = [124u32, 0x100f, 1, 1, 4, 0, 0];
         let format = [32u32, 0x41, 0, 32, 0x00ff_0000, 0xff00, 0xff, 0xff00_0000];
         let words = header.iter().chain(&[0; 11]).chain(&format);
-        dds.extend(words.chain(&[0x1000, 0, 0, 0, 0]).flat_map(|w| w.to_le_bytes()));
+        dds.extend(
+            words
+                .chain(&[0x1000, 0, 0, 0, 0])
+                .flat_map(|w| w.to_le_bytes()),
+        );
         dds.extend([1, 2, 3, 4]);
         std::fs::write(&path, dds).expect("paper");
         let vfs = sky_vfs::Vfs::builder().loose_dir(dir.path()).build();

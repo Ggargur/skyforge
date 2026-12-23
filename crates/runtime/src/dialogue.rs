@@ -874,9 +874,7 @@ impl State {
         let keys: HashMap<GlobalFormId, (u8, f32)> = topics.iter().map(|t| (*t, key(t))).collect();
         topics.sort_by(|a, b| {
             let (ka, kb) = (keys[a], keys[b]);
-            kb.0.cmp(&ka.0)
-                .then(kb.1.total_cmp(&ka.1))
-                .then(a.cmp(b))
+            kb.0.cmp(&ka.0).then(kb.1.total_cmp(&ka.1)).then(a.cmp(b))
         });
     }
 
