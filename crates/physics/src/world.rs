@@ -191,15 +191,30 @@ const PART_MASK: u64 = 0x7f << PART_SHIFT;
 /// moves), drawn where the instance was placed.
 pub const REST_PART: u64 = 0x7f;
 
+/// Bits every reference made at play has set (its FormID's plugin index
+/// is all ones, `sky_runtime::CREATED_PLUGIN`); they reach into the part
+/// number's bits, where such a key has [`CREATED_HIGH`].
+const CREATED_LOW: u64 = 0x00ff_ffff << 32;
+const CREATED_HIGH: u64 = 0x3f << PART_SHIFT;
+
 /// The id a part of the instance `key` is drawn by (`key` itself for
 /// part 0).
 pub fn draw_id(key: u64, part: u64) -> u64 {
-    (key & !PART_MASK) | ((part & 0x7f) << PART_SHIFT)
+    key ^ ((part & 0x7f) << PART_SHIFT)
 }
 
 /// The instance a draw id (or a collider's `user_data`) belongs to.
 pub fn instance_of(id: u64) -> u64 {
-    id & !PART_MASK
+    if id & CREATED_LOW == CREATED_LOW {
+        (id & !PART_MASK) | CREATED_HIGH
+    } else {
+        id & !PART_MASK
+    }
+}
+
+/// The part number of a draw id.
+fn part_of(id: u64) -> u64 {
+    ((id ^ instance_of(id)) & PART_MASK) >> PART_SHIFT
 }
 
 /// The model key a part of a jointed model is drawn with: the shapes of
@@ -274,6 +289,9 @@ pub const JOINT_RESTLESS_STEPS: u32 = 60 * 60;
 pub const MIN_INSERTS: usize = 4;
 /// Keys of instances added without one have this bit set.
 pub const ANONYMOUS: u64 = 1 << 63;
+/// How far above the ground a body pushed through it is put back, game
+/// units. A bound of this port.
+const RECOVER_LIFT: f32 = 2.0;
 /// Recent step times kept for [`WorldStats`].
 const STEP_SAMPLES: usize = 600;
 /// Models whose shapes are kept with no instance using them.
@@ -326,6 +344,8 @@ struct Entry {
     /// Whether the fixed colliders and the sensor take part (a door's
     /// collision goes while it is open).
     enabled: bool,
+    /// To be let fall once inserted ([`CollisionWorld::release`]).
+    release: bool,
     /// The placed bodies that rested on the instance this one replaced:
     /// they wake once this one is in the world (or turns out to have no
     /// collision), not while it is still loading.
@@ -350,6 +370,8 @@ struct AfterStepScratch {
     /// (handle, calmed, authored damping)
     damp: Vec<(RigidBodyHandle, bool, (f32, f32))>,
     fallen: Vec<(u64, RigidBodyHandle, Pose)>,
+    /// (handle, centre of mass before and after the step) of guarded ones
+    crossed: Vec<(RigidBodyHandle, Vector, Vector)>,
 }
 
 impl AfterStepScratch {
@@ -359,6 +381,7 @@ impl AfterStepScratch {
         self.settled.clear();
         self.damp.clear();
         self.fallen.clear();
+        self.crossed.clear();
     }
 }
 
@@ -389,6 +412,9 @@ struct DynBody {
     /// Steps in a row the body has stayed near `anchor` (a body that
     /// jitters in place is fast every other step but goes nowhere).
     still_steps: u32,
+    /// Let fall by [`CollisionWorld::release`]: kept from sinking through
+    /// what never moves.
+    guarded: bool,
     /// Part of a jointed instance (settled by [`JOINT_SETTLE_ANGULAR`]).
     jointed: bool,
     /// Steps in a row a jointed body has been slower than
@@ -962,6 +988,7 @@ impl CollisionWorld {
             anchor: None,
             rest: None,
             enabled: true,
+            release: false,
             wake_on_insert: Vec::new(),
         });
         self.by_key.insert(key, i);
@@ -1344,6 +1371,7 @@ impl CollisionWorld {
                 anchor: pose,
                 still_steps: 0,
                 jointed,
+                guarded: false,
                 joint_slow_steps: 0,
                 calm_steps: 0,
                 damping: (b.params.linear_damping, b.params.angular_damping),
@@ -1596,6 +1624,13 @@ impl CollisionWorld {
                     let s = Arc::clone(s);
                     self.insert_entry(i, &s);
                     self.wake_waiting_on(i);
+                    let release = self.entries.get_mut(i).filter(|e| e.release);
+                    if let Some(key) = release.map(|e| {
+                        e.release = false;
+                        e.key
+                    }) {
+                        self.fall(key);
+                    }
                     n += 1;
                 }
                 Some(ModelState::Failed) | None => {
@@ -1918,6 +1953,7 @@ impl CollisionWorld {
             settled,
             damp,
             fallen,
+            crossed,
         } = &mut scratch;
         let mut over = false;
         let focus = havok_point(self.focus);
@@ -1946,6 +1982,16 @@ impl CollisionWorld {
             if !at.is_finite() || at.z < d.placed.translation.z - to_havok(FALL_LIMIT) {
                 fallen.push((id, h, *b.position()));
                 continue;
+            }
+            if d.guarded {
+                let com = b.center_of_mass();
+                let was = d
+                    .curr
+                    .transform_point(b.mass_properties().local_mprops.local_com);
+                // Downward only.
+                if com.z < was.z {
+                    crossed.push((h, was, com));
+                }
             }
             d.prev = d.curr;
             d.curr = *b.position();
@@ -2011,6 +2057,36 @@ impl CollisionWorld {
                 let least = if calm { JOINT_CALM_DAMPING } else { 0.0 };
                 b.set_linear_damping(linear.max(least));
                 b.set_angular_damping(angular.max(least));
+            }
+        }
+        // What the solver pushed through the ground (a thin item with
+        // others landing on it) goes back on top of it.
+        for &(h, was, com) in crossed.iter() {
+            let (from, to) = (game_point(was), game_point(com));
+            let Some((_, hit)) = self.cast_fixed(from, to - from, from.distance(to)) else {
+                continue;
+            };
+            // A floor, not the side of something it brushed past.
+            if hit.normal.z < 0.7 {
+                continue;
+            }
+            let on =
+                havok_point(from + (to - from).normalize_or_zero() * to_game(hit.time_of_impact))
+                    + hit.normal * to_havok(RECOVER_LIFT);
+            if let Some(b) = self.physics.bodies.get_mut(h) {
+                let p = *b.position();
+                b.set_position(
+                    Pose::from_parts(p.translation + (on - com), p.rotation),
+                    true,
+                );
+                b.set_linvel(Vector::ZERO, true);
+                if let Some(d) = u64::try_from(b.user_data)
+                    .ok()
+                    .and_then(|id| self.bodies.get_mut(&id))
+                {
+                    d.prev = *b.position();
+                    d.curr = *b.position();
+                }
             }
         }
         for &h in settled.iter() {
@@ -2168,6 +2244,31 @@ impl CollisionWorld {
                 true
             }
             None => false,
+        }
+    }
+
+    /// Lets the instance `key` fall: [`CollisionWorld::activate`], now or,
+    /// while its shapes are still being built, as soon as it is in. For
+    /// what is put into the world in the air (a dropped item).
+    pub fn release(&mut self, key: u64) {
+        let Some(e) = self.by_key.get(&key).and_then(|&i| self.entries.get_mut(i)) else {
+            return;
+        };
+        if e.state == EntryState::Waiting {
+            e.release = true;
+        } else {
+            self.fall(key);
+        }
+    }
+
+    /// [`CollisionWorld::activate`] with the guard of a released instance.
+    fn fall(&mut self, key: u64) {
+        self.activate(key);
+        for part in 0..REST_PART {
+            let Some(d) = self.bodies.get_mut(&draw_id(key, part)) else {
+                break;
+            };
+            d.guarded = true;
         }
     }
 
@@ -3388,6 +3489,39 @@ mod tests {
         assert_eq!(w.stats().active_bodies, 0);
         let ups = w.take_pose_updates(1.0);
         assert!(ups.is_empty(), "nothing moved: {ups:?}");
+    }
+
+    /// A reference made at play has bits where the part number goes: its
+    /// body is still its own, and goes with it.
+    #[test]
+    fn a_reference_made_at_play_falls_under_its_own_key_and_goes_with_it() {
+        let made = (0x3fff_ffff_u64 << 32) | 7;
+        assert_eq!(instance_of(draw_id(made, 3)), made);
+        assert_eq!(part_of(draw_id(made, REST_PART)), REST_PART);
+        assert_eq!(draw_id(made, 0), made);
+        let mut w = world();
+        floor(&mut w);
+        w.add_reference(made, "meshes/clutter.nif", at(0.0, 0.0, 200.0));
+        // Asked before its shapes are built.
+        w.release(made);
+        assert!(w.settle(Duration::from_secs(5)));
+        steps(&mut w, 120);
+        let ups = w.take_pose_updates(1.0);
+        assert!(
+            ups.iter().any(|u| u.key == made && u.position.z < 150.0),
+            "it fell: {ups:?}"
+        );
+        assert_eq!(
+            w.body_states()
+                .iter()
+                .map(|b| (b.key, b.part))
+                .collect::<Vec<_>>(),
+            [(made, 0)]
+        );
+        assert_eq!(w.take_promoted().len(), 1);
+        assert_eq!(w.remove_references(&[made]), [made]);
+        assert_eq!(w.stats().bodies, 0);
+        assert_eq!(w.stats().instances, 0);
     }
 
     #[test]
