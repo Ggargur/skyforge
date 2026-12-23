@@ -2537,11 +2537,7 @@ impl AiHost for Road {
 }
 
 /// Where a patrol from [`Road`] has got after a minute.
-fn patrol_the_road(
-    static_path: bool,
-    first: Vec3,
-    collision: Option<&mut CollisionWorld>,
-) -> Vec3 {
+fn patrol_the_road(static_path: bool, first: Vec3, collision: Option<&mut CollisionWorld>) -> Vec3 {
     let mut road = Road { first };
     let nav = floor_nav_with(|x, y| (12..18).contains(&x) && (8..13).contains(&y));
     let mut ai = Ai::new(AiConfig::default());
