@@ -9,8 +9,8 @@ use sky_runtime::stats::PAGE;
 use sky_runtime::{Runtime, form_handle};
 
 /// Quests of each sort: a side quest with an objective, one without (a
-/// helper), and a miscellaneous one with an objective.
-fn quests() -> (Runtime, [GlobalFormId; 3]) {
+/// helper), a miscellaneous one and a Daedric one with an objective.
+fn quests() -> (Runtime, [GlobalFormId; 4]) {
     let quest = |id: u32, kind: u32, objective: bool| {
         let mut dnam = common::dnam(0);
         dnam[8..12].copy_from_slice(&kind.to_le_bytes());
@@ -28,10 +28,11 @@ fn quests() -> (Runtime, [GlobalFormId; 3]) {
     let mut all = quest(0x801, 8, true);
     all.extend(quest(0x802, 8, false));
     all.extend(quest(0x803, 6, true));
+    all.extend(quest(0x804, 7, true));
     let mut f = tes4(1, 0, &[], None);
     f.extend(group(*b"QUST", 0, &all));
     let world = world_of(vec![("Stats.esm", f)]);
-    let ids = [gid(0x801), gid(0x802), gid(0x803)];
+    let ids = [gid(0x801), gid(0x802), gid(0x803), gid(0x804)];
     let mut src = MemorySource::default();
     for script in common::library() {
         src.insert(script.name(), script.build());
@@ -47,20 +48,23 @@ fn complete(rt: &mut Runtime, quest: GlobalFormId) {
 
 #[test]
 fn a_quest_counts_once_and_helpers_not_at_all() {
-    let (mut rt, [side, helper, misc]) = quests();
+    let (mut rt, [side, helper, misc, daedric]) = quests();
     for _ in 0..2 {
         complete(&mut rt, side);
         complete(&mut rt, helper);
         complete(&mut rt, misc);
+        complete(&mut rt, daedric);
     }
-    assert_eq!(rt.query_stat("Quests Completed"), 1);
-    assert_eq!(rt.query_stat("Side Quests Completed"), 1);
+    assert_eq!(rt.query_stat("Quests Completed"), 2);
+    assert_eq!(rt.query_stat("Daedric Quests Completed"), 1);
+    // The game's scripts count this line, not the port.
+    assert_eq!(rt.query_stat("Side Quests Completed"), 0);
     // And after a load, which brings the completed quest back as it was.
     let snap = rt.snapshot();
     let (mut again, _) = quests();
     again.restore(&snap);
     complete(&mut again, side);
-    assert_eq!(again.query_stat("Quests Completed"), 1);
+    assert_eq!(again.query_stat("Quests Completed"), 2);
 }
 
 #[test]

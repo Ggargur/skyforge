@@ -766,23 +766,23 @@ original counts as one of each is not known.
 | Potions Mixed, Poisons Mixed, Magic Items Made, Soul Gems Used, Souls Trapped | the alchemy lab, the enchanter, a recharge, a soul taken |
 | Weapons and Armor Made and Improved | each craft or improvement, not each item of one |
 | Words Of Power Learned and Unlocked, Times Shouted | the player's |
-| Quests Completed and the line of its type | once, a quest with objectives of type main, college, thieves, brotherhood, companions, daedric, side, civil war, Dawnguard or Dragonborn |
+| Quests Completed and the line of its type | once, a quest with objectives of type main, college, thieves, brotherhood, companions, daedric, side, civil war, Dawnguard or Dragonborn (the side quests' line is left to the scripts) |
 | Locks Picked, Pockets Picked, Items Pickpocketed, Items Stolen | each lock opened by the pick, each take |
 | Assaults, Murders, Trespasses, Total Lifetime Bounty, Largest Bounty | a witnessed crime that adds gold (Largest: the most owed to one hold) |
 | Times Jailed, Days Jailed, Jail Escapes | sent to jail, a sentence served, an escape |
 
 The game's own scripts count, through `IncrementStat`, among others: Horses
-and Houses Owned, Persuasions, Bribes, Intimidations, Necks Bitten,
-Werewolf Transformations, Standing Stones Found, Nirnroots Found, Wings
-Plucked, Stores Invested In, Questlines Completed and Brawls Won, as far as
-the port runs those scripts.
+and Houses Owned, Side Quests Completed, Persuasions, Bribes,
+Intimidations, Necks Bitten, Vampirism Cures, Werewolf Transformations,
+Standing Stones Found, Nirnroots Found, Wings Plucked, Stores Invested In,
+Questlines Completed and Brawls Won, as far as the port runs those scripts.
 
 Stay at 0 (nothing counts them): Dungeons Cleared, Gold Found, Most Gold
-Carried, Chests Looted, Barters, Days as a Vampire and as a Werewolf,
-Vampirism Cures, Mauls, Misc Objectives Completed, Critical Strikes, Sneak
+Carried, Chests Looted, Barters, Diseases Contracted, Days as a Vampire
+and as a Werewolf, Mauls, Misc Objectives Completed, Critical Strikes, Sneak
 Attacks, Backstabs, Weapons Disarmed, Bunnies Slaughtered, Dragon Souls
 Collected, Shouts Learned, Unlocked and Mastered, Ingredients Harvested,
-Fines Paid, Horses Stolen and the nine holds' bounties. A save from before
+Fines Paid, Horses Stolen and the bounties by hold (the Tribal Orcs' too). A save from before
 this counted only kills, locations, skills, levels, training and what
 scripts counted; the rest starts at 0.
 

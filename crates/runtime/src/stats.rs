@@ -48,6 +48,10 @@ pub const TRAINING_SESSIONS: &str = "Training Sessions";
 /// The stat each level-up of the player's adds to.
 pub const LEVEL_INCREASES: &str = "Level Increases";
 
+/// Counted by the game's scripts: `AchievementsScript.IncSideQuests`,
+/// which the stage fragments of most side quests call.
+const SIDE_QUESTS: &str = "Side Quests Completed";
+
 /// Computed from the clock, not counted.
 pub const DAYS_PASSED: &str = "Days Passed";
 
@@ -188,7 +192,7 @@ fn quest_stat(kind: u32) -> Option<&'static str> {
         4 => "The Dark Brotherhood Quests Completed",
         5 => "The Companions Quests Completed",
         7 => "Daedric Quests Completed",
-        8 => "Side Quests Completed",
+        8 => SIDE_QUESTS,
         9 => "Civil War Quests Completed",
         10 => "Dawnguard Quests Completed",
         11 => "Dragonborn Quests Completed",
@@ -238,8 +242,9 @@ impl State {
 
     /// Completes `quest`, counting it the first time: only one with
     /// objectives (the Civil War has two dozen controller quests with
-    /// none) and a type with a stat of its own. TODO(unverified): what
-    /// the original counts as a quest.
+    /// none) and a type with a stat of its own ([`SIDE_QUESTS`] is left
+    /// to the scripts). TODO(unverified): what the original counts as a
+    /// quest.
     pub(crate) fn complete_quest(&mut self, quest: GlobalFormId) {
         let state = self.quest_state(quest);
         if std::mem::replace(&mut state.completed, true) {
@@ -251,7 +256,9 @@ impl State {
             .and_then(|d| quest_stat(d.data.quest_type));
         if let Some(stat) = kind {
             self.increment_stat("Quests Completed", 1);
-            self.increment_stat(stat, 1);
+            if stat != SIDE_QUESTS {
+                self.increment_stat(stat, 1);
+            }
         }
     }
 

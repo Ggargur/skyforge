@@ -373,6 +373,27 @@ fn a_cleared_cell_resets_after_the_respawn_hours() {
     );
 }
 
+/// The side quests' own scripts count "Side Quests Completed"
+/// (`AchievementsScript`), so each is one there and one quest.
+#[test]
+#[ignore = "needs SKYRIM_DATA"]
+fn a_side_quest_counts_once_in_each_stat() {
+    let Some((world, vfs)) = open() else { return };
+    let mut rt = new_game(&world, &vfs);
+    for (n, (name, stage)) in (1..).zip([("NN01", 200), ("MS10", 100)]) {
+        let quest = by_edid(&world, *b"QUST", name);
+        rt.start_quest(quest);
+        assert!(rt.set_stage(quest, stage), "{name}");
+        for _ in 0..60 {
+            rt.advance_time(Duration::from_millis(16), false, 0.0001);
+            rt.run_ops(200_000);
+        }
+        for stat in ["Quests Completed", "Side Quests Completed"] {
+            assert_eq!(rt.query_stat(stat), n, "{stat} after {name}");
+        }
+    }
+}
+
 fn is_actor(world: &World<'_>, r: GlobalFormId) -> bool {
     world
         .with_record(r, |i, _| i.signature.0 == *b"ACHR")
