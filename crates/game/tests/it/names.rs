@@ -351,6 +351,24 @@ fn a_sneaking_players_prompt_for_an_actor_is_spickpocket() {
 }
 
 #[test]
+fn the_prompt_of_a_place_to_wait_at_is_read_once() {
+    // No `sWaitHere` in the load order: the original's English.
+    let w = doors_world().expect("world");
+    assert_eq!(Names::default().wait_here_text(&w), "Wait There");
+    let mut doors = doors_plugin();
+    let mut b = sub(b"EDID", &zstr("sWaitHere"));
+    b.extend(sub(b"DATA", &zstr("Dort warten")));
+    doors.extend(group(*b"GMST", 0, &record(b"GMST", 0, 0x902, &b)));
+    let w = world_of(vec![("Doors.esm", doors)]).expect("world");
+    let n = Names::default();
+    let reads = w.settings_reads();
+    for _ in 0..3 {
+        assert_eq!(n.wait_here_text(&w), "Dort warten");
+    }
+    assert_eq!(w.settings_reads(), reads + 1);
+}
+
+#[test]
 fn string_tables_load_from_the_vfs() {
     let dir = std::env::temp_dir().join(format!("sky-names-{}", std::process::id()));
     let strings = dir.join("strings");

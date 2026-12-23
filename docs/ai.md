@@ -519,6 +519,18 @@ follows the player: vanilla's `DialogueFollower` and its
 - `Actor.SetRelationshipRank` (`SetFollower` makes an ally, 3) is saved
   and read before `RELA` by `GetRelationshipRank`.
 
+- **Favours.** "I need you to do something" calls `Actor.SetDoingFavor`
+  on a teammate that takes orders (`SetPlayerTeammate`'s `abCanDoFavor`,
+  saved). While it awaits an order the activate key on an item sends it to
+  pick the thing up (theft as if the player took it; refused on what a
+  script barred with `SetNoFavorAllowed`), and on a place to go
+  there and wait; on anything else the key does what it always does. It
+  says its own line when it sets out, cannot, or leaves. Tab or Escape, a
+  fight, a load door, distance, time, death, dismissal and a load end it
+  ([`favor`](../crates/game/src/session/favor.rs)). Not yet: containers,
+  doors, people, furniture and beds as targets, holding the activate key
+  on the follower.
+
 TODO(unverified): that the original brings teammates this way (no public
 page gives the rule), the distance to catch up, where the follower is put,
 the speed that counts as running, that a blow on a teammate is no crime,
@@ -526,5 +538,8 @@ what counts as starting armor, how the original shows a forced inventory
 of one who is no teammate, and that its trade menu is the pickpocket
 menu's mode without chances. A script's `EquipItem` does not change what a
 traded follower wears, and a dead one's corpse is drawn as its record has
-it again after its cell is reloaded. Not done: favours, a follower drawing
-its weapon with the player, sprinting.
+it again after its cell is reloaded. For favours, from players' accounts
+only (the wiki pages refused the fetch): what the `fFavorRequest*`
+settings do, when a line is said, the item prompt, and that a save does
+not keep the state. Not done: a follower drawing its weapon with the
+player, sprinting.

@@ -306,20 +306,28 @@ impl State {
     /// when this was stealing). None when `r` is no enabled reference to
     /// an item, or is held already.
     pub fn pick_up(&mut self, r: GlobalFormId, taker: GlobalFormId) -> Option<PickedUp> {
-        self.take_reference(r, taker, true)
+        self.take_reference(r, taker, Some(taker))
     }
 
     /// Like [`State::pick_up`], but a script moving it (`AddItem` of a
     /// reference): nothing is stolen on the way, what was stays so.
     pub fn move_reference(&mut self, r: GlobalFormId, taker: GlobalFormId) -> Option<PickedUp> {
-        self.take_reference(r, taker, false)
+        self.take_reference(r, taker, None)
     }
 
+    /// [`Runtime::fetch_item`]: taken by `taker`, stolen when the player
+    /// taking it would be stealing.
+    pub(crate) fn fetch(&mut self, r: GlobalFormId, taker: GlobalFormId) -> Option<PickedUp> {
+        self.take_reference(r, taker, Some(self.player))
+    }
+
+    /// `judged`: whose taking decides whether it is theft (none: it is
+    /// only moved).
     fn take_reference(
         &mut self,
         r: GlobalFormId,
         taker: GlobalFormId,
-        steal: bool,
+        judged: Option<GlobalFormId>,
     ) -> Option<PickedUp> {
         if self.is_held(r) || self.is_disabled(r) {
             return None;
@@ -328,11 +336,7 @@ impl State {
         self.item_info(form)?;
         let count = self.stack_size(r);
         // Whose it is, before the drop's mark goes.
-        let owner = if steal {
-            self.stolen_from(r, taker)
-        } else {
-            None
-        };
+        let owner = judged.and_then(|who| self.stolen_from(r, who));
         let (_, stolen_before) = self.inventories.stacks.remove(&r).unwrap_or((count, 0));
         // TODO(unverified): gold is marked stolen like anything else, so
         // jail and paying take it with the stolen goods; the original may

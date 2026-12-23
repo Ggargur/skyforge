@@ -125,6 +125,8 @@ pub struct Names {
     /// `sSteal` and `sStealFrom`, read once ([`Names::activate_text_for`]).
     steal: std::sync::OnceLock<String>,
     steal_from: std::sync::OnceLock<String>,
+    /// `sWaitHere`, for a follower sent to a place.
+    wait_here: std::sync::OnceLock<String>,
 }
 
 impl Names {
@@ -136,6 +138,7 @@ impl Names {
             search: Default::default(),
             steal: Default::default(),
             steal_from: Default::default(),
+            wait_here: Default::default(),
         }
     }
 
@@ -173,6 +176,7 @@ impl Names {
                 search: Default::default(),
                 steal: Default::default(),
                 steal_from: Default::default(),
+                wait_here: Default::default(),
             },
             problems,
         )
@@ -501,6 +505,18 @@ impl Names {
             .filter(|n| !n.is_empty())
             .or_else(|| self.full(world, base));
         self.actor_text(world, base, name, &self.search, "sSearch", "Search")
+    }
+
+    /// The prompt of a place a follower may be sent to: `sWaitHere`, read
+    /// once.
+    pub fn wait_here_text(&self, world: &World<'_>) -> &str {
+        self.wait_here.get_or_init(|| {
+            self.setting_texts(world, &["sWaitHere"])
+                .pop()
+                .flatten()
+                .filter(|t| !t.is_empty())
+                .unwrap_or_else(|| "Wait There".to_owned())
+        })
     }
 
     /// The text of setting `key` (read once into `cell`, `fallback`
