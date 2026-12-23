@@ -193,7 +193,7 @@ pub fn u32s(x: u32) -> Vec<u8> {
     x.to_le_bytes().to_vec()
 }
 
-fn indx(stage: u16, flags: u8) -> Vec<u8> {
+pub fn indx(stage: u16, flags: u8) -> Vec<u8> {
     let mut v = stage.to_le_bytes().to_vec();
     v.extend([flags, 0]);
     v

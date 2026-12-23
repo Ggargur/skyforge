@@ -1593,6 +1593,12 @@ fn tick_actor(
             }
             if let Some(m) = a.mover.as_mut() {
                 let mut steer = m.steer(feet, dt);
+                // A static path is the line to the marker: no search.
+                let straight = walks_straight(allow, a.combat, a.detour, m);
+                if steer == Steer::Repath && straight {
+                    m.go_straight();
+                    steer = m.steer(feet, 0.0);
+                }
                 if steer == Steer::Repath {
                     let t = Instant::now();
                     let r = run_search(&mut a.search, f.nav, feet, m.goal, cfg, budget, stats);
@@ -1728,10 +1734,22 @@ fn tick_actor(
         (Body::Kinematic(at), false) => {
             let step = along * speed * dt + shove.truncate();
             let next = *at + step.extend(0.0);
-            // Stay on the navmesh: snap to its plane, refuse to leave it
-            // or to drop to a floor far from the feet (an actor placed
+            // A static path leaves the navmesh: its height is that of
+            // the line to the marker.
+            let line = a
+                .mover
+                .as_ref()
+                .filter(|m| walks_straight(allow, a.combat, a.detour, m));
+            // Else: stay on the navmesh: snap to its plane, refuse to leave
+            // it or to drop to a floor far from the feet (an actor placed
             // where no navmesh is stays put).
             match f.nav.locate(next + Vec3::Z * 32.0) {
+                _ if line.is_some() => {
+                    let goal = line.map_or(*at, |m| m.goal);
+                    let left = goal.truncate().distance(at.truncate());
+                    let share = (step.length() / left.max(1.0)).clamp(0.0, 1.0);
+                    *at = next.with_z(at.z + (goal.z - at.z) * share);
+                }
                 Some((t, p)) if p.truncate().distance(next.truncate()) < 1.0 => {
                     let z = f.nav.height_on(t, next.truncate()).unwrap_or(p.z);
                     if (z - at.z).abs() <= STAND_TOLERANCE {
@@ -1840,6 +1858,15 @@ fn tick_actor(
             take_pose(a, furniture, seat);
         }
     }
+}
+
+/// Whether this walk is a static path's: its package's own walk (no
+/// fight, no detour) to a place that is a place.
+/// TODO(unverified): that "Static Pathing?" means the straight line from
+/// marker to marker; the CK wiki lists the input without a description,
+/// and the opening's road markers stand in holes of the navmesh.
+fn walks_straight(allow: Allow, fight: Option<Order>, detour: Option<Vec3>, m: &Mover) -> bool {
+    allow.static_path && fight.is_none() && detour.is_none() && m.goal.is_finite()
 }
 
 /// Puts `a` on the marker of `seat`, in its pose: facing its way (the

@@ -33,9 +33,10 @@ pass, and are counted by name.
 `--new-game` also starts the opening quest, `MQ101`, whose script moves the
 player to where it begins, takes the controls and fades in from black. It
 reaches stage 15 and stays there: the riders sit in the carts and the horses
-set out with the carts behind them. Actors set triggers off, but the
-triggers of stages 20 and 22 want the lead horse, which its rider has to
-move ([#288](https://github.com/Ggargur/skyforge/issues/288)).
+set out with the carts behind them. The triggers of stages 20 and 22 want
+the lead horse, which its rider has to move; once those are set, the cart
+horses' patrols and triggers take the quest to stage 41
+([#288](https://github.com/Ggargur/skyforge/issues/288)).
 
 ## Natives
 
@@ -44,6 +45,12 @@ open state, factions, actors, actor values and combat state, kill and
 resurrect, essential, protected and bleedout, misc stats (`QueryStat`,
 `IncrementStat`), map markers ([UI](ui.md#map-markers)), form and leveled lists, locations, linked refs, globals, sound and
 music, weather, `Debug`, and update registrations.
+
+`GetStage` and `GetCurrentStageID` answer the highest stage done, as the
+shipped `Quest.psc` says: a lower stage set later runs its fragment without
+moving the quest back. A stopped quest with "allow repeated stages" counts from
+0 again when it starts, or the second job of the Thieves Guild would begin at
+the stage the first one ended with (TODO(unverified): that the original does).
 
 `Quest.Start()`, a `SetStage` that starts its quest and a
 `SendStoryEventAndWait` that starts one return once the quest's scripts and

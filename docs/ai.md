@@ -85,9 +85,20 @@ the space they are in has been read).
 | Travel | Go there |
 | Sleep, Sit, Eat, UseIdleMarker | Take a free marker (the furniture the package names, as its place or its target, wherever it stands and whatever its marker; else the nearest within the radius), walk to its entry, take the pose |
 | Follow | Follow the target |
-| Patrol | Walk linked-ref chains: wait at idle markers, go round loops, walk back from the end when repeatable |
+| Patrol | Walk linked-ref chains: wait at idle markers, go round loops, walk back from the end when repeatable. With "Static Pathing?", straight from marker to marker (below) |
 | Wait and others | Go to the location and stand |
 | Escort, Flee, UseItemAt, Dialogue | Minimal |
+
+A patrol whose "Static Pathing?" input is set (the template
+`PatrolStaticPathing`; 30 packages of `Skyrim.esm`, the opening's cart horses
+and riders among them) is not searched on the navmesh: it walks the line from
+marker to marker, a walker without collision taking its height from that line,
+and it is at a marker in plan view. Blocked, it keeps walking into the way
+until that is free. The road's markers call for it: several of the opening's
+stand in holes of the navmesh, and one hangs 150 units above the ground.
+TODO(unverified): that this is what the input does (the CK wiki's "Patrol
+(Procedure)" lists it without a description), and what a blocked one does in
+the original.
 
 ## Furniture
 

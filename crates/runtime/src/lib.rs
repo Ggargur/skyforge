@@ -67,7 +67,8 @@
 //! - `SetStage` on a stopped quest starts it first. A stage that does not
 //!   exist in the `QUST`, or one already done without the "allow repeated
 //!   stages" flag, is refused (returns false). The current stage is the
-//!   last one set.
+//!   highest one set, counted afresh when a quest with that flag starts
+//!   again.
 //! - Log entries: the first entry of a stage whose `CTDA` conditions
 //!   pass gives the complete/fail flags and the VMAD fragment with that
 //!   entry's index; no passing entry means no flags and no fragment. A

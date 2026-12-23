@@ -575,8 +575,8 @@ impl NavWorld {
         let r = (LOCATE_REACH / LOCATE_CELL).ceil() as i32;
         let (cx, cy) = cell_of(q);
         let mut near: Option<(f32, TriRef, Vec3)> = best;
-        for x in cx - r..=cx + r {
-            for y in cy - r..=cy + r {
+        for x in cx.saturating_sub(r)..=cx.saturating_add(r) {
+            for y in cy.saturating_sub(r)..=cy.saturating_add(r) {
                 let Some(list) = self.grid.get(&(x, y)) else {
                     continue;
                 };
