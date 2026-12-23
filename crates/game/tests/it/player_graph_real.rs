@@ -1363,15 +1363,41 @@ fn what_is_in_the_hands_picks_the_sprint_and_shout_clips() {
     // (hands, the sprint's clips, the inhale's, the stagger's).
     let cases = [
         ("sheathed", None, "mt_sprintforward.", "mt_shout_inhale", ""),
-        ("fists", hands(0, 0), "mt_sprintforward.", "mt_shout_inhale", ""),
-        ("sword", hands(2, 0), "mt_sprintforwardsword", "1hm_shout_inhale", "1hm"),
-        ("greatsword", hands(5, 0), "2hm_sprintforwardsword", "1hm_shout_inhale", "2hm"),
+        (
+            "fists",
+            hands(0, 0),
+            "mt_sprintforward.",
+            "mt_shout_inhale",
+            "",
+        ),
+        (
+            "sword",
+            hands(2, 0),
+            "mt_sprintforwardsword",
+            "1hm_shout_inhale",
+            "1hm",
+        ),
+        (
+            "greatsword",
+            hands(5, 0),
+            "2hm_sprintforwardsword",
+            "1hm_shout_inhale",
+            "2hm",
+        ),
         ("bow", hands(7, 0), "bow_sprint", "1hm_shout_inhale", "bow"),
-        ("spells", hands(9, 9), "magic_sprintforward", "1hm_shout_inhale", ""),
+        (
+            "spells",
+            hands(9, 9),
+            "magic_sprintforward",
+            "1hm_shout_inhale",
+            "",
+        ),
     ];
     for (name, drawn, sprint, inhale, stagger) in cases {
         let [s, jump, land, hit, shout] = clips_with(&p, drawn);
-        println!("{name}: sprint {s:?}\n  jump {jump:?}\n  land {land:?}\n  stagger {hit:?}\n  shout {shout:?}");
+        println!(
+            "{name}: sprint {s:?}\n  jump {jump:?}\n  land {land:?}\n  stagger {hit:?}\n  shout {shout:?}"
+        );
         assert!(any(&s, sprint), "{name} sprints with {s:?}");
         assert!(any(&shout, inhale), "{name} inhales with {shout:?}");
         assert!(any(&hit, stagger), "{name} staggers with {hit:?}");
@@ -1381,7 +1407,10 @@ fn what_is_in_the_hands_picks_the_sprint_and_shout_clips() {
         // A two-handed weapon or a bow takes the left arm too.
         // (An empty left hand beside a sword stays unarmed.)
         if matches!(name, "greatsword" | "bow") {
-            assert!(!any(&s, "mt_sprintforward."), "{name}: the left arm is unarmed: {s:?}");
+            assert!(
+                !any(&s, "mt_sprintforward."),
+                "{name}: the left arm is unarmed: {s:?}"
+            );
         }
     }
 }
