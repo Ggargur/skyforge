@@ -918,3 +918,39 @@ fn a_saved_deadlock_goes_on_after_a_load() {
     assert_eq!(report.stacks_dropped, 0);
     both_finish(&mut loaded, x);
 }
+
+/// A child's code names the variable behind a parent's auto property
+/// directly (`::Name_var`), as Survival Mode's needs do with
+/// `Survival_NeedBase`'s: it is the parent's, not an unknown name. A
+/// parent's other variables stay its own.
+#[test]
+fn a_child_reads_and_writes_the_variable_behind_a_parents_auto_property() {
+    let parent = Script::new("Base")
+        .var("::Count_var", "Int", "3")
+        .auto_prop("Count", "Int", "::Count_var")
+        .var("hidden", "Int", "7")
+        .func("", "Seen", Func::new("Int").code("Return ::Count_var"));
+    let middle = Script::new("Middle").extends("Base").var("own", "Int", "1");
+    let child = Script::new("Leaf")
+        .extends("Middle")
+        .var("first", "Int", "11")
+        .func(
+            "",
+            "Bump",
+            Func::new("Int").code("IAdd ::Count_var ::Count_var 2\nReturn ::Count_var"),
+        )
+        .func("", "Peek", Func::new("Int").code("Return hidden"));
+    let (mut vm, log) = vm_with(&[parent, middle, child]);
+    let me = vm.attach(Handle(1), "Leaf").expect("attach");
+    let bumped = vm.call_method(me.clone(), "Bump", vec![]);
+    let seen = vm.call_method(me.clone(), "Seen", vec![]);
+    let peek = vm.call_method(me, "Peek", vec![]);
+    vm.run_ops(10_000);
+    assert!(
+        matches!(vm.take_result(bumped), Some(Value::Int(5))),
+        "{}",
+        log.text()
+    );
+    assert!(matches!(vm.take_result(seen), Some(Value::Int(5))));
+    assert!(matches!(vm.take_result(peek), Some(Value::None)));
+}

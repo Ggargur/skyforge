@@ -2052,8 +2052,11 @@ impl ScriptHost {
         let me = rt.player();
         if !rt.is_dead(id) && names.is_actor(world, base) {
             let text = match rt.approach(id)? {
-                Approach::Pickpocket => names.pickpocket_text(world, base),
-                Approach::Talk => names.activate_text_for(world, base, None, false, None, false),
+                Approach::Pickpocket => names.pickpocket_text(world, base, id),
+                Approach::Talk => {
+                    let name = names.name_of(world, base, id);
+                    names.activate_text_named(world, base, name, None, false, None, false)
+                }
             }?;
             return Some(CrosshairPrompt {
                 target: id,

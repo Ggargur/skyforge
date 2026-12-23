@@ -180,8 +180,14 @@ its key or a pick opens it, or a script unlocks it (`sky_runtime::lockpicking`,
 - with its key in the inventory: it unlocks and opens;
 - a lock only its key opens (level over 100): `sImpossibleLock`;
 - no lockpicks (`Lockpick`, `MISC` 0x0A): `sOutOfLockpicks`;
-- else the vanilla `LockpickingMenu` opens, with the lock and pick models
-  (`HighPolyLock`, `HighPolyLockpick`) drawn before the eye.
+- else the vanilla `LockpickingMenu` opens, with the tension wrench
+  (`HighPolyShiv`, a whole lock: plate, core and wrench) and the pick
+  (`HighPolyLockpick`) drawn before the eye, placed and moved as their
+  models say: the models' `Intro` as the view opens, the core and the wrench
+  by `Rotate` as far as the lock is round, the pick's `PickDamage` while it
+  strains and `PickBreak` when it breaks (it takes no input till that has
+  played). The `UILockpicking...` sounds play with them. When each sound
+  plays, and the world's camera and light, are unverified.
 
 The lock levels are Novice (up to 1), Apprentice (25), Adept (50), Expert
 (75) and Master (100). A leveled lock (flag 0x04) rises with the player's
@@ -472,8 +478,9 @@ skipped).
   an item (no game setting holds one; the trade just does not happen).
   Skill experience and the player's level are in
   [Progression](progression.md).
-- Lockpicking and pickpocketing follow-ups (#150): the shiv and the lock
-  core's turn, guards' crime alert, the player's level, sleeping NPCs.
+- Lockpicking and pickpocketing follow-ups (#150): the Skeleton Key's model,
+  the view's own camera and light, guards' crime alert, the player's level,
+  sleeping NPCs.
 - Crafting menu follow-ups (#173): naming an enchanted item, the power
   slider, the 3D preview, confirmations, and recharging from the inventory
   ([Crafting](crafting.md)).

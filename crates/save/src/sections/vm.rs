@@ -105,6 +105,11 @@ fn dest(w: &mut Writer<'_>, d: SnapDest) {
         }
         SnapDest::State => w.u8(4),
         SnapDest::Unknown => w.u8(5),
+        SnapDest::Inherited(up, slot) => {
+            w.u8(6);
+            w.u32(u32::from(up));
+            w.u32(u32::from(slot));
+        }
     }
 }
 
@@ -116,6 +121,7 @@ fn read_dest(r: &mut Reader<'_>) -> Result<SnapDest> {
         3 => SnapDest::Var(r.u16()?),
         4 => SnapDest::State,
         5 => SnapDest::Unknown,
+        6 => SnapDest::Inherited(r.u16()?, r.u16()?),
         t => return Err(Error::Corrupt(format!("destination tag {t}"))),
     })
 }

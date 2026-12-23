@@ -309,6 +309,24 @@ pub enum UiMouse {
 
 type Shared<T> = Rc<RefCell<T>>;
 
+/// Every text the game hands a movie, with each CR LF (the data files'
+/// line ends) as one LF: a Flash player breaks a line at each of the two.
+/// The one place for it: [`Menu::invoke`], [`Menu::set`] and
+/// [`Menu::delegate`] all pass here. TODO(unverified): that Scaleform
+/// breaks once.
+fn one_newline(value: &mut Value) {
+    match value {
+        Value::String(s) => {
+            if s.contains("\r\n") {
+                *s = s.replace("\r\n", "\n");
+            }
+        }
+        Value::List(list) => list.iter_mut().for_each(one_newline),
+        Value::Object(object) => object.values_mut().for_each(one_newline),
+        _ => {}
+    }
+}
+
 /// The movie's calls to the game; [`bridge::TRANSLATE`] and
 /// [`bridge::IMAGE_SPACES`] are answered
 /// here from the `$` string tables.
@@ -919,13 +937,15 @@ impl Menu {
     /// as Scaleform's `Invoke` does. `Value::Undefined` when it is missing.
     pub fn invoke(&mut self, path: &str, args: &[Value]) -> Value {
         let (object, method) = path.rsplit_once('.').unwrap_or(("_root", path));
+        let mut args = Value::List(args.to_vec());
+        one_newline(&mut args);
         self.run(|p| {
             p.call_internal_interface(
                 bridge::INVOKE,
                 [
                     Value::String(object.to_string()),
                     Value::String(method.to_string()),
-                    Value::List(args.to_vec()),
+                    args,
                 ],
             )
         })
@@ -937,7 +957,8 @@ impl Menu {
     }
 
     /// Sets the variable at `path` (`_root.A.b`).
-    pub fn set(&mut self, path: &str, value: Value) {
+    pub fn set(&mut self, path: &str, mut value: Value) {
+        one_newline(&mut value);
         let (object, member) = path.rsplit_once('.').unwrap_or(("_root", path));
         self.run(|p| {
             p.call_internal_interface(
@@ -1036,6 +1057,7 @@ impl Menu {
     pub fn delegate(&mut self, name: &str, args: &[Value]) -> Value {
         let mut all = vec![Value::String(name.to_string())];
         all.extend_from_slice(args);
+        all.iter_mut().for_each(one_newline);
         self.run(|p| p.call_internal_interface("call", all))
     }
 
@@ -1137,6 +1159,20 @@ mod tests {
     use super::*;
     use crate::bridge::{Asm, GET_MEMBER, SET_MEMBER};
     use crate::patch::{TAG_DO_ACTION, build_movie, tag};
+
+    #[test]
+    fn a_line_end_reaches_a_movie_as_one_break() {
+        let mut m = synthetic(&Asm::default());
+        m.set("_root.x", Value::String("a\r\n\r\nb\nc\r".into()));
+        assert_eq!(m.get("_root.x"), Value::String("a\n\nb\nc\r".into()));
+        // Inside the lists and objects of a call too.
+        let entry = [("text".to_owned(), Value::String("d\r\ne".into()))];
+        m.set(
+            "_root.list",
+            Value::List(vec![Value::Object(entry.into_iter().collect())]),
+        );
+        assert_eq!(m.get("_root.list.0.text"), Value::String("d\ne".into()));
+    }
 
     /// A 640×480 movie whose frame 1 runs `code` (AVM1, end flag added),
     /// loaded headless as `interface/test.swf`.

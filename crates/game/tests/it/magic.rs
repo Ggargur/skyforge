@@ -2233,6 +2233,7 @@ fn voice_graph(exhales: bool, raises: &[&str]) -> PlayerGraph {
             ],
             wildcard: Vec::new(),
             self_transition: 0,
+            sync_variable: None,
         }),
     };
     let graph = BehaviorGraph {
@@ -2354,4 +2355,56 @@ fn a_power_whose_clip_is_left_before_the_mark_goes_then_and_frees_the_voice() {
     use sky_runtime::shouts::NoShout;
     let after = a.driver.combat.player_shout(&a.rt);
     assert_eq!(after, Err(NoShout::PowerUsed), "not busy");
+}
+
+/// Paralysis on the killer breaks its pair, the NPC's or the player's:
+/// nobody is held and the victim lives.
+#[test]
+fn a_paralysed_killer_s_pair_breaks() {
+    for npc_kills in [true, false] {
+        let mut a = arena(
+            |w| Gear {
+                weapon: Some(weapon(w, SWORD)),
+                ..Gear::default()
+            },
+            Vec3::new(100.0, 0.0, 0.0),
+        );
+        let player = a.rt.player();
+        a.tick();
+        a.driver.set_idles(Arc::new(crate::combat::killmove_tree()));
+        let (killer, victim) = if npc_kills {
+            (a.npc, player)
+        } else {
+            a.give_and_equip(SWORD);
+            (player, a.npc)
+        };
+        let health = a.rt.actor_value(victim, "Health").expect("health");
+        a.rt.damage_actor_value(victim, "Health", health - 1.0);
+        if npc_kills {
+            a.driver.combat.start(a.npc, player);
+            a.run(30.0, |a, _| !a.driver.combat.killmoves().is_empty());
+        } else {
+            a.driver.player_attack(&mut a.rt, a.player, 0.0, false);
+        }
+        assert_eq!(a.driver.combat.killmoves()[0].attacker, killer);
+        a.run(0.3, |_, _| false);
+        let paralyze = a.rt.magic_item(id(mx::PARALYZE)).expect("paralyze");
+        a.rt.apply_magic(Cast {
+            item: &paralyze,
+            target: killer,
+            caster: Some(victim),
+            seconds: None,
+            splash: false,
+        });
+        assert!(a.rt.magic_flags(killer).paralyzed);
+        a.tick();
+        assert!(a.driver.combat.killmoves().is_empty(), "{npc_kills}");
+        assert!(a.driver.combat.player_held().is_none());
+        if npc_kills {
+            let phase = a.driver.combat.fighter(a.npc).expect("fighter").phase;
+            assert_eq!(phase, Phase::Paralyzed);
+        }
+        a.run(4.0, |_, _| false);
+        assert!(!a.rt.is_dead(victim), "{npc_kills}");
+    }
 }

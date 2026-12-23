@@ -1465,9 +1465,7 @@ impl Runtime {
 
     /// The maximum of an actor value (no damage).
     pub fn actor_value_max(&self, id: GlobalFormId, name: &str) -> Option<f32> {
-        let mut st = lock(&self.shared);
-        let n = crate::actor_values::canonical(name);
-        Some(st.peek_values(id)?.state(&n).maximum())
+        lock(&self.shared).av_max(id, name)
     }
 
     /// `GetActorValuePercentage`.

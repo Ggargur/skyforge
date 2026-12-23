@@ -497,6 +497,10 @@ impl SceneSink for PhysicsSink<'_> {
         self.scene.set_moving(key, model, transform);
     }
 
+    fn set_moving_sequence(&mut self, key: u64, name: &'static str, seconds: f32) {
+        self.scene.set_moving_sequence(key, name, seconds);
+    }
+
     fn remove_moving(&mut self, key: u64) {
         self.scene.remove_moving(key);
     }

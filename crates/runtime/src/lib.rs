@@ -432,6 +432,7 @@ mod state;
 pub mod stats;
 pub mod story;
 mod summary;
+pub mod survival;
 pub mod teammates;
 pub mod tether;
 pub mod text_tags;
@@ -448,7 +449,8 @@ pub use anim_events::{AnimationRegistration, AnimationGraph, AnimationRequest, M
 pub use conditions::{CREATED_PLUGIN, LocationEnablePoint, LocationLists, UniqueActor};
 pub use copies::ItemCopy;
 pub use dialogue::{
-    DialogueLine, DialogueText, ObjectNames, SayStage, ScriptedSay, SpokenResponse, TopicChoice,
+    DialogueLine, DialogueText, NamesOf, ObjectNames, SayStage, ScriptedSay, SpokenResponse,
+    TopicChoice,
 };
 pub use error::{Error, Result};
 pub use forms::{EventKind, LeveledAddition};

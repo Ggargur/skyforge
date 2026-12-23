@@ -504,7 +504,10 @@ impl ItemsView {
                 .and_then(|n| n.setting_texts(cx.world, &[setting]).pop().flatten())
                 .unwrap_or_default();
             if refusal == Refusal::Overencumbered {
-                text = format!("{} {text}", actor_name(cx, actor));
+                text = after_name(&actor_name(cx, actor), &format!(" {text}")).unwrap_or_default();
+            }
+            if text.is_empty() {
+                return;
             }
             match ui {
                 Some(ui) => ui.notify(&text),
@@ -539,17 +542,14 @@ impl ItemsView {
         worn: &[GlobalFormId],
     ) -> bool {
         let t = Instant::now();
-        let name = cx
-            .rt
-            .base_of(victim)
-            .and_then(|b| cx.names.and_then(|n| n.full(cx.world, b)))
-            .unwrap_or_default();
+        let name = actor_name(cx, victim);
         if cx.rt.pickpocket_refused(victim) {
             let again = self.texts(cx).caught_already.clone();
-            let text = format!("{name}{again}");
-            match ui {
-                Some(ui) => ui.notify(&text),
-                None => eprintln!("notification: {text}"),
+            if let Some(text) = after_name(&name, &again) {
+                match ui {
+                    Some(ui) => ui.notify(&text),
+                    None => eprintln!("notification: {text}"),
+                }
             }
             return false;
         }
@@ -653,11 +653,7 @@ impl ItemsView {
             );
             return true;
         };
-        let name = cx
-            .rt
-            .base_of(actor)
-            .and_then(|b| cx.names.and_then(|n| n.full(cx.world, b)))
-            .unwrap_or_default();
+        let name = actor_name(cx, actor);
         self.vendor = Some((vendor, name.clone()));
         let (items, info, barter) = self.barter_lists(cx);
         let Some(m) = ui.item_menu(ItemMenuKind::Barter) else {
@@ -1263,12 +1259,19 @@ impl ItemsView {
     }
 }
 
-/// The name of `r`'s base.
+/// The name of the actor or container `r` ([`Names::name_of`]).
 fn actor_name(cx: &ItemsContext<'_>, r: GlobalFormId) -> String {
     cx.rt
         .base_of(r)
-        .and_then(|b| cx.names.and_then(|n| n.full(cx.world, b)))
+        .and_then(|b| cx.names.and_then(|n| n.name_of(cx.world, b, r)))
         .unwrap_or_default()
+}
+
+/// A notification that starts with a name (`<name> has already caught
+/// you.`): none without the name, rather than one that starts with a gap.
+/// TODO(unverified): what the original shows for an actor with no name.
+fn after_name(name: &str, rest: &str) -> Option<String> {
+    (!name.is_empty()).then(|| format!("{name}{rest}"))
 }
 
 /// The forms the player marked, for the item lists.
@@ -1811,5 +1814,13 @@ mod tests {
         assert_eq!(cx.rt.item_count(me, iid(POTION)), 0);
         assert_eq!(list(&mut view, &mut cx).len(), 1);
         assert!(!cx.rt.is_favorite(iid(POTION)));
+    }
+    #[test]
+    fn a_notification_that_starts_with_a_name_is_left_out_without_one() {
+        assert_eq!(
+            after_name("Whiterun Guard", " has already caught you.").as_deref(),
+            Some("Whiterun Guard has already caught you.")
+        );
+        assert_eq!(after_name("", " has already caught you."), None);
     }
 }

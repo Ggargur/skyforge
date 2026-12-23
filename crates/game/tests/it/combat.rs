@@ -1248,7 +1248,7 @@ fn the_player_dual_wields_and_swings_either_hand_or_both() {
 
 /// A killmove tree as vanilla's: under the right attack (and its power
 /// attack), a paired idle for a blow that kills the last enemy.
-fn killmove_tree() -> sky_game::idles::IdleTree {
+pub(crate) fn killmove_tree() -> sky_game::idles::IdleTree {
     killmove_tree_of("KillMoveShortB", "pa_KillMoveShortB")
 }
 
@@ -1581,6 +1581,50 @@ fn an_npc_killmove_holds_the_player_and_kills_it_at_the_end() {
     assert!(a.rt.is_dead(player));
     assert!(a.driver.combat.player_held().is_none());
     assert!(a.driver.combat.killmoves().is_empty());
+}
+
+/// A killer beaten down to bleeding out during its pair breaks it: the
+/// player is let go and lives.
+#[test]
+fn a_killer_that_bleeds_out_lets_the_player_go() {
+    let sword = weapon(&world(), SWORD);
+    let mut a = arena(
+        Gear {
+            weapon: Some(sword),
+            ..Gear::default()
+        },
+        Vec3::new(100.0, 0.0, 0.0),
+    );
+    let (npc, player) = (a.npc, a.rt.player());
+    assert!(a.rt.set_essential(npc, true));
+    a.driver.set_idles(Arc::new(killmove_tree()));
+    let health = a.av(player, "Health");
+    a.rt.damage_actor_value(player, "Health", health - 1.0);
+    a.driver.combat.start(npc, player);
+    a.run(30.0, |a, _| !a.driver.combat.killmoves().is_empty());
+    a.run(0.3, |_, _| false);
+    assert!(a.driver.combat.player_held().is_some());
+    let left = a.av(npc, "Health");
+    assert_eq!(
+        a.rt.hit(sky_runtime::actor_values::Hit {
+            target: npc,
+            attacker: Some(player),
+            source: None,
+            damage: left + 10.0,
+            power: false,
+            blocked: false,
+        }),
+        HitOutcome::BleedingOut
+    );
+    a.tick();
+    assert!(a.driver.combat.killmoves().is_empty());
+    assert!(a.driver.combat.player_held().is_none());
+    assert_eq!(
+        a.driver.combat.fighter(npc).expect("fighter").phase,
+        Phase::Down
+    );
+    a.run(4.0, |_, _| false);
+    assert!(!a.rt.is_dead(player));
 }
 
 /// A player's beheading of the innkeeper, the head coming off before

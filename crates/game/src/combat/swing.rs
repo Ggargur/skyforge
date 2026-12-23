@@ -176,6 +176,7 @@ impl Combat {
     /// with a weapon in each hand, else the right). Holding its block, it
     /// bashes. Without stamina a power attack is a normal one, and a bash
     /// nothing.
+    #[allow(clippy::too_many_arguments)]
     pub fn player_press(
         &mut self,
         ai: &Ai,
@@ -184,6 +185,7 @@ impl Combat {
         at: (Vec3, f32),
         swing: Swing,
         power: bool,
+        graph: Option<&crate::animation::Animator>,
     ) -> Press {
         let player = rt.player();
         let gear = self.gear.get(&player);
@@ -207,9 +209,10 @@ impl Combat {
             // The blow of the one left behind is not lost.
             self.land_player_swing(ai, scales, rt, at);
         }
-        self.begin_player_swing(ai, scales, rt, at, (swing, power), bash)
+        self.begin_player_swing(ai, scales, rt, at, (swing, power), bash, graph)
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn begin_player_swing(
         &mut self,
         ai: &Ai,
@@ -218,6 +221,7 @@ impl Combat {
         (feet, yaw): (Vec3, f32),
         (swing, power): (Swing, bool),
         bash: bool,
+        graph: Option<&crate::animation::Animator>,
     ) -> Press {
         let player = rt.player();
         let stamina = rt.actor_value(player, "stamina").unwrap_or(0.0);
@@ -248,6 +252,7 @@ impl Combat {
                     (target, foe.feet, foe.yaw),
                     (swing, power),
                     None,
+                    graph,
                 )
             {
                 if self.player_paired.len() < super::MAX_BLOWS {
@@ -388,8 +393,10 @@ impl Combat {
             && s.hit
         {
             self.player.swing = None;
-            self.player.chained =
-                self.begin_player_swing(ai, scales, rt, at, next, false) == Press::Started;
+            self.player.chained = {
+                let graph = graph.map(PlayerGraph::animator);
+                self.begin_player_swing(ai, scales, rt, at, next, false, graph)
+            } == Press::Started;
         } else if over {
             self.player.swing = None;
         }

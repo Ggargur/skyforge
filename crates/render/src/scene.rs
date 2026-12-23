@@ -597,6 +597,8 @@ pub struct Scene {
     emittance: HashMap<u64, [f32; 3]>,
     /// Instances a simulation moves every frame, by caller-chosen id.
     moving: HashMap<u64, (String, Mat4)>,
+    /// The sequence and the seconds into it some of them are held at.
+    moving_sequences: HashMap<u64, (&'static str, f32)>,
     resident: HashMap<String, Vec<ResidentShape>>,
     /// Textured variants of resident actor parts, by
     /// [`crate::actor::ActorPart::variant_key`].
@@ -769,6 +771,7 @@ impl Scene {
             variants_dirty: false,
             emittance: HashMap::new(),
             moving: HashMap::new(),
+            moving_sequences: HashMap::new(),
             resident: HashMap::new(),
             variants: HashMap::new(),
             model_bounds: HashMap::new(),
@@ -1807,6 +1810,7 @@ impl Scene {
     /// Removes the instance `id` (does nothing for an unknown id).
     pub fn remove_moving(&mut self, id: u64) {
         self.moving.remove(&id);
+        self.moving_sequences.remove(&id);
     }
 
     /// Instances placed through [`Scene::set_moving`].
@@ -1931,6 +1935,12 @@ impl Scene {
                 self.textures.get(t),
                 AssetState::Unknown | AssetState::Pending | AssetState::Ready(_)
             )
+    }
+
+    /// Whether `material` is still on the fallbacks for a texture that is
+    /// on its way: bound to the white one, a particle is a flat square.
+    fn textures_to_come(&self, r: &Renderer, material: MaterialId, textures: &[String]) -> bool {
+        !r.material_complete(material) && textures.iter().any(|t| self.texture_coming(r, t))
     }
 
     /// Marks what the current instances use; re-requests evicted models
@@ -2071,6 +2081,19 @@ impl Scene {
                         }
                     }
                 }
+            }
+        }
+        for (material, textures) in self.fx.own_materials() {
+            for t in textures {
+                self.lru.touch(&Res::Texture(t.clone()), self.frame);
+            }
+            if r.material_complete(material) {
+                continue;
+            }
+            for t in textures {
+                self.waiters
+                    .wait_for(&mut self.textures, t, r.has_texture(t), material);
+                drawn_pending += usize::from(self.texture_coming(r, t));
             }
         }
         self.prefetch_open = drawn_pending == 0;
@@ -2347,14 +2370,14 @@ impl Scene {
                     p.variant.as_deref(),
                     p.water,
                     p.door.as_ref(),
+                    None,
                 )
             })
-            .chain(
-                self.moving
-                    .values()
-                    .map(|(k, xf)| (k, xf, None, None, None, None)),
-            );
-        for (key, xf, source, variant, water, door) in placed {
+            .chain(self.moving.iter().map(|(id, (k, xf))| {
+                let held = self.moving_sequences.get(id);
+                (k, xf, None, None, None, None, held)
+            }));
+        for (key, xf, source, variant, water, door, held) in placed {
             // An instance with alternate textures waits for its variant:
             // its model's own textures are not what it shows.
             let shapes = match variant {
@@ -2366,11 +2389,15 @@ impl Scene {
             };
             let emittance = source.and_then(|s| self.emittance.get(&s).copied());
             let water = water.and_then(|w| self.water_slot(w));
-            // A door swinging, or standing open, has its leaves moved.
-            let swing = door.and_then(|d| {
-                let graph = self.effect_graphs.get(key)?.as_ref()?;
-                d.pose(graph, self.anim_time)
-            });
+            // A door swinging, or standing open, has its leaves moved, and
+            // a moving model held in a sequence its nodes.
+            let graph = || self.effect_graphs.get(key)?.as_ref();
+            let swing = door
+                .and_then(|d| d.pose(graph()?, self.anim_time))
+                .or_else(|| {
+                    let (name, seconds) = *held?;
+                    doors::DoorPose::held(graph()?, name, seconds)
+                });
             for s in shapes {
                 if s.effect && !effects {
                     continue;

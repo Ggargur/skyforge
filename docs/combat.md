@@ -393,6 +393,15 @@ graph plays its own side: the renderer binds the clip's tracks to the
 skeleton by name, the `2_` tracks for the victim and the others for the
 attacker, the roots left out.
 
+Most paired events are global wildcards of the behavior graphs: a plain send
+leaves all but one human event and the dragon's untaken, whatever the actor
+is doing, so the killer's
+graph is made to enter the state (`Animator::play`). No killmove starts that
+the killer's graph would not play (the swing goes instead). Of the paired
+events the attack trees name, 137 are the human graph's, four the werewolf's,
+two the vampire lord's and one the dragon's; draugr and the other creatures
+have none of their own (measured on the vanilla plugins and graphs).
+
 The paired clip is found in the attacker's behavior project: the event leads
 to a state whose generator holds clip generators naming a `paired` file (the
 third-person one before the `_1stperson` one; `..` in the path resolves). Its
@@ -404,8 +413,9 @@ events, so every clip of the file counts: `2_Decapitate` cuts the head (0.765 s 
 `pa_KillMove1HMDecapSlash`) and `2_KillActor` kills it with the attacker's
 weapon. Every vanilla human-on-human killmove sends `2_KillActor`; a
 creature's side sends it from the creature's own project, so there the
-victim dies at the clip's end, as it does without a trigger; without a paired
-clip (`pa_KillMove1HMDecapKnife`, `pa_KillMoveH2HNeckBreak` and
+victim dies as the killer's side ends (its last end trigger, below; the
+werewolf's comes up to a second before the file is over), or at the clip's end
+without one; without a paired clip (`pa_KillMove1HMDecapKnife`, `pa_KillMoveH2HNeckBreak` and
 `pa_2HWKillMoveA` have none in the vanilla project) the old guesses stand in:
 70 units ahead, facing the attacker, dead after 2.5 s. Each actor plays one
 killmove at a time. The player, on either side, cannot swing, bash, block,
@@ -421,10 +431,34 @@ dies all the same, and that death throws its corpse as a killing blow does.
 A victim that can no longer die when `2_Decapitate` comes (made essential
 since the pair began) keeps its head.
 
+Not every pair's state is left by itself (`pa_KillMoveDLC02RipHeartOut`, the
+werewolf's, the vampire lord's and the dragon's are not). The killer's clip
+ends with triggers that carry its side's prefix, `NPCpairedStop` and
+`NPCPairEnd` (the dragon's `2_PairEnd`), and its graph is sent the same names
+without it: `PairedStop` and `PairEnd`. The human graph's rip of the heart
+ends with the weapon sheathed; a weapon that was out before the pair is drawn
+again, unless its owner put it away meanwhile. TODO(unverified): that the
+original passes the prefixed triggers on in this way, and draws the weapon
+again.
+
+A pair breaks, with no blow, when either side dies, is disabled or leaves,
+when the killer is staggered, bleeding out or paralyzed, or when its graph
+leaves the clip. Both graphs are then sent `PairedStop`, the way out of the
+human, werewolf and vampire lord states, and `PairEnd`, the way out of the
+dragon's, and the player is let go; a paired event no update has taken yet is
+withdrawn, and a pair already broken at its first step never tells the
+victim. A load takes every graph out of its pair the same way. (A stagger of
+the victim does not break it. TODO(unverified): what the original does about a
+third actor's blow on either side.)
+
 The player can be the victim too, as in the original (UESP, "Skyrim:
 Combat"): its body is held where the clip puts it, turned as it says, and it
-dies when the clip says. The player has no drawn body, so nothing plays on
-its side.
+dies when the clip says. Its side plays on the third-person body and on the
+first-person arms (the `2_` tracks of the `_1stperson` file), and as the
+killer the player's graphs play the other side. A creature's pair on the
+player plays on the creature alone: the human graph has no event for the
+werewolf's and the vampire lord's, and another file behind the dragon's
+(TODO(unverified): how the original plays the player's side of those).
 
 A decapitation draws the victim beheaded: the race's decapitation armor
 (`RACE` `DNAM`, `DecapitatedHead` for the humans) has two addons, the neck's

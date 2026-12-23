@@ -42,6 +42,11 @@ stops at stage 85: the first prisoner's execution does not happen yet.
 
 ## Natives
 
+A script's code may name the variable behind a parent's auto property
+(`::Name_var`) as if it were its own; the VM finds it in the parent. 117 of
+the 15162 scripts in the game's archives do (Survival Mode's needs, the trap
+scripts, the Companions' radiant quests).
+
 Bound natives cover quests, stages, objectives, aliases, references, locks and
 open state, factions, actors, actor values and combat state, kill and
 resurrect, essential, protected and bleedout, misc stats (`QueryStat`,
@@ -227,6 +232,34 @@ camera is the player.
 **Messages.** `Debug.Notification`, `Debug.MessageBox` and `Message.Show`
 go to the [menus](ui.md), or to the log with `--no-ui`, where a
 script's question is declined at once.
+
+## Survival Mode
+
+Survival Mode is the Creation Club plugin `ccqdrsse001-survivalmode.esl`: its
+quests and scripts run it, and a new game's box asks for it. The engine shares
+a few globals with them (`sky_runtime::survival`, from the scripts' property
+descriptions and the records):
+
+| Global | Who writes it | What the engine does |
+|---|---|---|
+| `Survival_ModeToggle` | the box's Yes, the settings row | writes it from the row; the mode's main script starts or stops the mode within 5 s of play |
+| `Survival_ModeCanBeEnabled` | the main script | offers the settings row when 1 |
+| `Survival_ModeEnabled` | the main script | shows the HUD's parts while 1 |
+| `Update.esm`'s `Survival_TemperatureLevel`, `Survival_Cold`, `Hunger` and `ExhaustionAttributePenaltyPercent` | the needs' scripts | `hudmenu.swf`'s `ShowSurvivalElements` takes them |
+
+What the bars lose is the scripts' and the records' own work: a need writes
+the lost points to `Variable02` to `04` and casts an ability whose magnitude
+the perk `Survival_NeedsDamageAttributes` takes from them.
+
+Works (a real-data test and viewer runs): the needs rise with game time, their
+messages, the penalties on the bars and their dark part on the HUD, the
+temperature icon by the compass, eating lowers hunger, the settings row, a
+save. Not yet ([#464](https://github.com/Ggargur/skyforge/issues/464)):
+warmth of armor (`Actor.GetWarmthRating`), so the cold ignores what is worn;
+`Actor.IsOverEncumbered`; `LeveledItem.Revert`;
+`Game.FindClosestReferenceOfAnyTypeInList` (the needs after a boat or
+carriage); no fast travel, less carry weight and levelling up only asleep are
+not checked; fire, sleep and cold water are not checked.
 
 ## Activation
 

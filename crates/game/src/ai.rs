@@ -38,6 +38,7 @@ use sky_world::{ActorInstance, CellSpace, Transform, World};
 use crate::adapt::{actor_key, actor_recipe, is_visible, model_matrix};
 use crate::animation::Animator;
 use crate::combat::RELEASE_EVENT;
+use crate::combat::killmove;
 use crate::door_use::{DoorUse, InnerDoor};
 use crate::flight::{AIR_MARKER, GROUND_REACH, MAX_PATROL_LEGS, Patrols, Route};
 use crate::idles::{FurnitureAsk, IdleTree, project_behavior};
@@ -1350,12 +1351,13 @@ impl AiDriver {
         let kind = self.ai.furniture.marker(seat)?.kind;
         let g = self.player.as_mut()?;
         let heights = self.pelvis.as_ref()?;
-        let clip = g.new_hold_clip()?;
-        let pelvis = heights.height(g.project(), clip)?;
+        let pelvis = seated_pelvis(heights, g.animator_mut())?;
         let scale = if scale > 0.0 { scale } else { 1.0 };
-        self.ai
-            .furniture
-            .hold_height(seat, kind.held_height(pelvis) * scale);
+        let held = kind.held_height(pelvis) * scale;
+        if let Some(z) = self.ai.furniture.held_root_z(seat, held) {
+            g.animator_mut().set_root_height(z);
+        }
+        self.ai.furniture.hold_height(seat, held);
         self.ai.furniture.marker(seat).copied()
     }
 
@@ -1539,6 +1541,24 @@ impl AiDriver {
         }
     }
 
+    /// The player's side of a killmove, or its break
+    /// ([`killmove::PAIR_STOP`]), for both its graphs: the killer's tracks
+    /// of the pair when it kills, the victim's when it is killed
+    /// ([`crate::combat::Combat::take_player_paired`]).
+    pub fn play_player_pair(&mut self, event: &str) {
+        let me = GlobalFormId::new(0, crate::player_body::PLAYER_REF);
+        let file = (self.combat.killmoves().iter())
+            .find(|k| k.victim == me)
+            .map(|k| k.clip.as_ref().map(|c| c.1.clone()));
+        for g in self.player.iter_mut().chain(self.view_graph.iter_mut()) {
+            if event == killmove::PAIR_STOP {
+                g.stop_pair();
+            } else {
+                g.play_pair(event, file.as_ref().map(Option::as_deref));
+            }
+        }
+    }
+
     /// A save loaded ([`crate::combat::Combat::loaded`]). The player's graphs
     /// outlive the game left behind: a block still up in them (raised at the
     /// load, or when the player died) comes down, or they would not hear the
@@ -1550,6 +1570,19 @@ impl AiDriver {
             [false, true].map(|right| self.combat.player_casting(usize::from(right)).is_some());
         let shouting =
             self.combat.player_shouting().is_some() || self.combat.player_casting_power();
+        // The pairs end with the game left behind: nothing of theirs
+        // stays held, and every graph still playing one leaves it, also
+        // that of a killer whose clip outlasts its killmove.
+        for k in self.combat.killmoves() {
+            self.ai.hold(k.attacker, false);
+            self.ai.hold(k.victim, false);
+        }
+        for a in self.animators.values_mut() {
+            a.stop_pair();
+        }
+        for g in self.player_graphs() {
+            g.stop_pair();
+        }
         self.combat.loaded();
         self.player_act(PlayerAct::Block(false));
         if drawing {
@@ -2321,11 +2354,14 @@ impl AiDriver {
             if due
                 && let (Some(heights), Some(seat), Some((kind, ..))) =
                     (self.pelvis.as_ref(), a.using(), a.pose())
-                && let Some(clip) = anim.new_hold_clip()
-                && let Some(pelvis) = heights.height(anim.project(), clip)
+                && let Some(pelvis) = seated_pelvis(heights, anim)
             {
                 let scale = self.scales.get(&a.reference).copied().unwrap_or(1.0);
-                holds.push((seat, kind.held_height(pelvis) * scale));
+                let held = kind.held_height(pelvis) * scale;
+                if let Some(z) = self.ai.furniture.held_root_z(seat, held) {
+                    anim.set_root_height(z);
+                }
+                holds.push((seat, held));
             }
             if due {
                 paces.push((a.reference, anim.pace()));
@@ -2376,7 +2412,7 @@ impl AiDriver {
             }
         }
         for (seat, height) in holds {
-            self.ai.furniture.hold_height(seat, height);
+            self.ai.hold_height(seat, height);
         }
         for (r, delta) in shoves {
             self.ai.shove(r, delta);
@@ -2437,9 +2473,15 @@ impl AiDriver {
         swing: crate::combat::Swing,
         power: bool,
     ) -> crate::combat::swing::Press {
-        let press = self
-            .combat
-            .player_press(&self.ai, &self.scales, rt, at, swing, power);
+        let press = self.combat.player_press(
+            &self.ai,
+            &self.scales,
+            rt,
+            at,
+            swing,
+            power,
+            self.player.as_ref().map(PlayerGraph::animator),
+        );
         // A combo's press inside its window also ends the swing before.
         if press == crate::combat::swing::Press::Started {
             self.tell_player_swing(rt);
@@ -2489,9 +2531,15 @@ impl AiDriver {
         swing: crate::combat::Swing,
         power: bool,
     ) -> Option<crate::combat::Blow> {
-        let blow = self
-            .combat
-            .player_swing(&self.ai, &self.scales, rt, at, swing, power);
+        let blow = self.combat.player_swing(
+            &self.ai,
+            &self.scales,
+            rt,
+            at,
+            swing,
+            power,
+            self.player.as_ref().map(PlayerGraph::animator),
+        );
         self.send_pending(rt.player());
         blow
     }
@@ -2585,13 +2633,27 @@ fn patrol_route(rt: &Runtime, start: GlobalFormId) -> Route {
             break;
         }
         seen.push(marker);
-        let Some(at) = rt.position(marker) else {
+        let Some(at) = rt.position(marker).map(Vec3::from).filter(|p| p.is_finite()) else {
             break;
         };
-        route.points.push(Vec3::from(at));
+        // A leg is known by where it goes: two markers in one place are
+        // one.
+        if route.points.last() != Some(&at) {
+            route.points.push(at);
+        }
         next = rt.linked_reference(marker, None);
     }
     route
+}
+
+/// The pelvis height of the pose the graph is getting into or holds, when
+/// its clips newly tell it: the end of the enter clip, then the clip that
+/// holds the pose.
+fn seated_pelvis(heights: &crate::pelvis::PelvisHeights, anim: &mut Animator) -> Option<f32> {
+    let p = Arc::clone(anim.project());
+    anim.new_enter_clip()
+        .and_then(|c| heights.end_height(&p, c))
+        .or_else(|| heights.height(&p, anim.new_hold_clip()?))
 }
 
 /// `IsChild`, as the runtime answers it.

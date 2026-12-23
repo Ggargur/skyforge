@@ -21,18 +21,39 @@
 //!
 //! # The view
 //!
-//! The vanilla lock and pick (`HighPolyLock` and `HighPolyLockpick`,
-//! `Skyrim.esm` statics whose models are in `Interface\Lockpicking`) are
-//! drawn a little before the eye, scaled down, the lock's face to the
-//! player; the pick turns about the keyhole by its angle, and with the
-//! lock as the lock turns. TODO(unverified): the original draws them in
-//! a scene of their own (camera and light its own), places the pick by
-//! means the models do not say (here: its tip on the keyhole, from the
-//! model's bounds), and turns the lock's core and the tension wrench
-//! (`HighPolyShiv`, whose model holds a whole lock): one model is one
-//! instance here, so the shiv is not drawn.
+//! The vanilla tension wrench (`HighPolyShiv`) and pick
+//! (`HighPolyLockpick`, `Skyrim.esm` statics whose models are in
+//! `Interface\Lockpicking`) are drawn a little before the eye, scaled
+//! down. The wrench's model is a whole lock: the plate, the core
+//! (`LockPickLockTumble`) and the wrench. How they lie and move comes
+//! from the models (the constants below, checked against the files by a
+//! test):
+//!
+//! - the models' sequences are played: `Intro` of both as the view
+//!   opens; the wrench's `Rotate` held where its core is as far round as
+//!   the lock; the pick's `PickDamage` while it strains and its
+//!   `PickBreak` when it breaks;
+//! - the pick's `Intro` ends with its handle upright over the keyhole,
+//!   toward the player, in the space of the wrench's lock, whose core is
+//!   put straight ahead;
+//! - the core turns the handle of an upright pick to the right
+//!   (`Rotate`), and the mouse to the right does the same.
+//!
+//! # Sounds
+//!
+//! The `UILockpicking...` sound descriptors of `Skyrim.esm`. Which moment
+//! each is for is read from its editor ID (TODO(unverified));
+//! `UILockpickingCylinderSqueakA` and `B` name no moment and are not
+//! played.
+//!
+//! TODO(unverified): the original draws the view in a scene of its own.
+//! Nothing found in the four models, or in `Skyrim.esm`'s records and game
+//! settings by their editor IDs, says where its camera and lights are, so
+//! the world's are used. Also unverified: that the pick turns about its
+//! node's origin with the mouse; that `PickDamage` starts again while the
+//! strain lasts; that the pick takes no input until `PickBreak` has played.
 
-use glam::{Mat4, Quat, Vec3};
+use glam::{Mat4, Vec3};
 use sky_loadorder::GlobalFormId;
 use sky_runtime::Runtime;
 use sky_runtime::lockpicking::{LOCKPICKING, LockAttempt, LockLevel, LockpickGame, PickStep};
@@ -41,11 +62,11 @@ use sky_world::World;
 
 use crate::names::Names;
 
-/// `HighPolyLock` and `HighPolyLockpick` (`Skyrim.esm` statics).
-pub const HIGH_POLY_LOCK: u32 = 0x000A_848B;
+/// `HighPolyShiv` and `HighPolyLockpick` (`Skyrim.esm` statics).
+pub const HIGH_POLY_SHIV: u32 = 0x000A_8489;
 pub const HIGH_POLY_LOCKPICK: u32 = 0x000A_8484;
 /// Their models when the records cannot be read.
-pub const LOCK_MODEL: &str = "meshes\\interface\\lockpicking\\lockpicklock01.nif";
+pub const WRENCH_MODEL: &str = "meshes\\interface\\lockpicking\\lockpickshiv01.nif";
 pub const PICK_MODEL: &str = "meshes\\interface\\lockpicking\\lockpick01.nif";
 /// The ids the lock and the pick are drawn under (no reference's).
 pub const LOCK_DRAW_KEY: u64 = 0xFFFF_FFF0_0000_0001;
@@ -53,13 +74,75 @@ pub const PICK_DRAW_KEY: u64 = 0xFFFF_FFF0_0000_0002;
 /// How far before the eye the keyhole is, and the models' scale there.
 pub const VIEW_DISTANCE: f32 = 12.0;
 pub const VIEW_SCALE: f32 = 0.07;
-/// Where the pick's tip is in its model (from the model's bounds): put
-/// on the keyhole.
-const PICK_TIP: Vec3 = Vec3::new(-8.0, 0.0, 89.0);
-/// How far the model's pick leans left of upright, degrees (its handle
-/// runs from the tip 51 units left and 37 up): turned back so that the
-/// pick at 0° stands upright.
-const PICK_LEAN: f32 = 54.0;
+/// The lock's core in the wrench model's space, where its `Intro` leaves
+/// it: `LockPickLockTumble` under `LockPickLock01`.
+pub const CORE: Vec3 = Vec3::new(14.520_947, -16.009_783, 1.482_047);
+/// Where the pick model's `Intro` leaves its `LockPick01` node, the pick's
+/// pivot, in the same space.
+pub const PICK_NODE: Vec3 = Vec3::new(14.520_95, -15.988_874, 7.362_07);
+/// How long the sequences last, seconds: the wrench's `Intro` and
+/// `Rotate`, the pick's `Intro`, `PickDamage` and `PickBreak`.
+pub const WRENCH_INTRO_SECONDS: f32 = 4.0 / 3.0;
+pub const ROTATE_SECONDS: f32 = 89.0 / 30.0;
+pub const PICK_INTRO_SECONDS: f32 = 1.0;
+pub const PICK_DAMAGE_SECONDS: f32 = 29.0 / 30.0;
+pub const PICK_BREAK_SECONDS: f32 = 1.7;
+/// Degrees `Rotate` has turned the core at 17 even steps of its length.
+pub const ROTATE_CORE: [f32; 17] = [
+    0.0, 1.01, 3.85, 8.27, 14.01, 20.79, 28.36, 36.49, 44.83, 53.16, 61.25, 68.82, 75.61, 81.34,
+    85.76, 88.6, 89.61,
+];
+
+/// The time in `Rotate` at which the core is `degrees` round: at its start
+/// or end past them.
+pub fn rotate_seconds(degrees: f32) -> f32 {
+    let step = ROTATE_SECONDS / (ROTATE_CORE.len() - 1) as f32;
+    let Some(i) = ROTATE_CORE.iter().position(|a| *a >= degrees) else {
+        return if degrees.is_nan() {
+            0.0
+        } else {
+            ROTATE_SECONDS
+        };
+    };
+    let Some(before) = i.checked_sub(1) else {
+        return 0.0;
+    };
+    let (a, b) = (ROTATE_CORE[before], ROTATE_CORE[i]);
+    (before as f32 + (degrees - a) / (b - a)) * step
+}
+
+/// Seconds the pick rests before its next movement is heard.
+/// TODO(unverified).
+pub const PICK_SOUND_REST: f32 = 0.2;
+
+/// A sound of the view, to be played once.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Cue {
+    Enter,
+    PickMovement,
+    CylinderTurn,
+    CylinderStop,
+    PickBreak,
+    Unlock,
+}
+
+impl Cue {
+    /// Its `SNDR` in `Skyrim.esm`, `UILockpicking` and its own name.
+    pub fn sound(self) -> u32 {
+        match self {
+            Cue::Enter => 0x000C_1910,
+            Cue::PickMovement => 0x000C_1911,
+            Cue::CylinderStop => 0x000C_1912,
+            Cue::PickBreak => 0x000C_1916,
+            Cue::Unlock => 0x000C_1917,
+            Cue::CylinderTurn => 0x000C_1919,
+        }
+    }
+}
+
+/// `UILockpickingPickTensionLPM`: the loop while the pick strains.
+pub const TENSION_SOUND: u32 = 0x000C_1918;
+
 /// Degrees the pick turns per pixel of mouse movement, and per second
 /// with an arrow key held.
 pub const MOUSE_DEGREES: f32 = 0.25;
@@ -174,6 +257,26 @@ pub struct Lockpicking {
     pub target: GlobalFormId,
     pub game: LockpickGame,
     level: String,
+    /// The view, none of it saved (a load closes the menu): seconds it has
+    /// been up, seconds the pick has strained, the pick that just broke,
+    /// and what the sounds need of the frames before.
+    shown_for: f32,
+    strain: Option<f32>,
+    broken: Option<BrokenPick>,
+    pick_rest: f32,
+    core_rising: bool,
+    cues: Vec<Cue>,
+    /// The tension loop's voice, the session's to stop.
+    pub tension: Option<sky_audio::VoiceId>,
+}
+
+/// A broken pick still being drawn: where the pick and the core were, and
+/// the seconds since.
+#[derive(Debug, Clone, Copy)]
+struct BrokenPick {
+    pick: f32,
+    lock: f32,
+    seconds: f32,
 }
 
 impl Lockpicking {
@@ -193,12 +296,55 @@ impl Lockpicking {
             LockAttempt::OpenedWithKey(k) => Begin::OpenedWithKey(k),
             LockAttempt::NeedsKey => Begin::Refused(texts.impossible.clone()),
             LockAttempt::NoLockpicks => Begin::Refused(texts.out_of_picks.clone()),
-            LockAttempt::Pick(game) => Begin::Picking(Lockpicking {
+            LockAttempt::Pick(game) => Begin::Picking(Lockpicking::new(
                 target,
                 game,
-                level: texts.level(level.unwrap_or(game.geometry.level)).to_owned(),
-            }),
+                texts.level(level.unwrap_or(game.geometry.level)).to_owned(),
+            )),
         }
+    }
+
+    fn new(target: GlobalFormId, game: LockpickGame, level: String) -> Lockpicking {
+        Lockpicking {
+            target,
+            game,
+            level,
+            shown_for: 0.0,
+            strain: None,
+            broken: None,
+            pick_rest: PICK_SOUND_REST,
+            core_rising: false,
+            cues: vec![Cue::Enter],
+            tension: None,
+        }
+    }
+
+    /// The sounds since the last take.
+    pub fn take_cues(&mut self) -> Vec<Cue> {
+        std::mem::take(&mut self.cues)
+    }
+
+    /// Whether the pick strains: the tension loop plays.
+    pub fn straining(&self) -> bool {
+        self.strain.is_some()
+    }
+
+    /// The sequences the wrench's and the pick's models are held in, and
+    /// the seconds into them.
+    pub fn poses(&self) -> [(&'static str, f32); 2] {
+        let wrench = if self.shown_for < WRENCH_INTRO_SECONDS && self.game.lock <= 0.0 {
+            ("Intro", self.shown_for)
+        } else {
+            ("Rotate", rotate_seconds(self.game.lock))
+        };
+        let pick = if let Some(b) = self.broken {
+            ("PickBreak", b.seconds)
+        } else if let Some(t) = self.strain {
+            ("PickDamage", t % PICK_DAMAGE_SECONDS)
+        } else {
+            ("Intro", self.shown_for.min(PICK_INTRO_SECONDS))
+        };
+        [wrench, pick]
     }
 
     /// What the menu's bar shows.
@@ -237,8 +383,7 @@ impl Lockpicking {
             0.0
         };
         let turn = input.mouse_dx * MOUSE_DEGREES + input.arrows * ARROW_DEGREES * dt;
-        self.game.move_pick(turn);
-        let step = self.game.step(dt, input.turning);
+        let step = self.advance(dt, turn, input.turning);
         rt.set_lockpick_health(self.game.health);
         match step {
             PickStep::Resting | PickStep::Turning | PickStep::Straining => LockStep::Picking,
@@ -272,13 +417,66 @@ impl Lockpicking {
         }
     }
 
+    /// The game and the view `dt` seconds on: the pick turned by `turn`
+    /// degrees, the lock turned or let go. A pick breaking is shown
+    /// first; the next takes no input till then.
+    fn advance(&mut self, dt: f32, mut turn: f32, mut turning: bool) -> PickStep {
+        self.shown_for = (self.shown_for + dt).min(1.0e3);
+        if let Some(b) = &mut self.broken {
+            b.seconds += dt;
+            if b.seconds < PICK_BREAK_SECONDS {
+                (turn, turning) = (0.0, false);
+            } else {
+                self.broken = None;
+            }
+        }
+        let pick = self.game.pick;
+        self.game.move_pick(turn);
+        let (moved, lock) = (self.game.pick, self.game.lock);
+        if moved != pick {
+            if self.pick_rest >= PICK_SOUND_REST {
+                self.cues.push(Cue::PickMovement);
+            }
+            self.pick_rest = 0.0;
+        } else {
+            self.pick_rest = (self.pick_rest + dt).min(PICK_SOUND_REST);
+        }
+        let step = self.game.step(dt, turning);
+        let rising = self.game.lock > lock;
+        if rising && !self.core_rising {
+            self.cues.push(Cue::CylinderTurn);
+        }
+        self.core_rising = rising;
+        if step == PickStep::Straining {
+            if self.strain.is_none() {
+                self.cues.push(Cue::CylinderStop);
+            }
+            self.strain = Some(self.strain.map_or(0.0, |t| (t + dt) % PICK_DAMAGE_SECONDS));
+        } else {
+            self.strain = None;
+        }
+        match step {
+            PickStep::Broke => {
+                self.cues.push(Cue::PickBreak);
+                self.broken = Some(BrokenPick {
+                    pick: moved,
+                    lock,
+                    seconds: 0.0,
+                });
+            }
+            PickStep::Opened => self.cues.push(Cue::Unlock),
+            _ => {}
+        }
+        step
+    }
+
     /// Where the lock and the pick are drawn for an eye at `eye` looking
     /// along `forward` (see the module docs).
     pub fn transforms(&self, eye: Vec3, forward: Vec3) -> (Mat4, Mat4) {
         let f = forward.try_normalize().unwrap_or(Vec3::X);
         let right = f.cross(Vec3::Z).try_normalize().unwrap_or(Vec3::Y);
         let up = right.cross(f);
-        // The models' X is right, Y into the lock, Z up.
+        // The lock's space: X right, Y into the lock, Z up.
         let basis = Mat4::from_cols(
             right.extend(0.0),
             f.extend(0.0),
@@ -288,17 +486,26 @@ impl Lockpicking {
         let place = Mat4::from_translation(eye + f * VIEW_DISTANCE)
             * basis
             * Mat4::from_scale(Vec3::splat(VIEW_SCALE));
+        // The models' space, its core at the keyhole's place.
+        let core = Mat4::from_translation(-CORE);
         // A positive angle turns clockwise as the player sees it: about
-        // the axis that points away from it.
-        let pick_turn = (self.game.pick + self.game.lock + PICK_LEAN).to_radians();
+        // the axis that points away from it. The core carries the pick,
+        // which turns about its own pivot.
+        let pivot = PICK_NODE - CORE;
+        let (angle, lock) = self
+            .broken
+            .map_or((self.game.pick, self.game.lock), |b| (b.pick, b.lock));
         let pick = place
-            * Mat4::from_quat(Quat::from_rotation_y(pick_turn))
-            * Mat4::from_translation(-PICK_TIP);
-        (place, pick)
+            * Mat4::from_rotation_y(lock.to_radians())
+            * Mat4::from_translation(pivot)
+            * Mat4::from_rotation_y(angle.to_radians())
+            * Mat4::from_translation(-pivot)
+            * core;
+        (place * core, pick)
     }
 }
 
-/// The lock's and the pick's models: their statics' in the load order,
+/// The wrench's and the pick's models: their statics' in the load order,
 /// else the vanilla paths.
 pub fn models(world: &World<'_>) -> (String, String) {
     let model = |local: u32, fallback: &str| {
@@ -307,7 +514,7 @@ pub fn models(world: &World<'_>) -> (String, String) {
             .unwrap_or_else(|| fallback.to_owned())
     };
     (
-        model(HIGH_POLY_LOCK, LOCK_MODEL),
+        model(HIGH_POLY_SHIV, WRENCH_MODEL),
         model(HIGH_POLY_LOCKPICK, PICK_MODEL),
     )
 }
@@ -322,42 +529,91 @@ mod tests {
             .expect("pickable");
         let mut game = LockpickGame::new(g, 0.0, pick, 1.0, false);
         game.lock = lock;
-        Lockpicking {
-            target: GlobalFormId::new(0, 1),
-            game,
-            level: "Novice".into(),
-        }
+        Lockpicking::new(GlobalFormId::new(0, 1), game, "Novice".into())
     }
 
     #[test]
-    fn the_lock_faces_the_eye_and_the_pick_turns_about_the_keyhole() {
+    fn the_core_is_ahead_of_the_eye_and_the_pick_turns_about_its_pivot() {
         let eye = Vec3::new(100.0, 200.0, 50.0);
         let forward = Vec3::new(0.0, 1.0, 0.0);
         let (lock, pick) = session(0.0, 0.0).transforms(eye, forward);
-        // The keyhole (the lock model's origin) is straight ahead.
-        let keyhole = lock.transform_point3(Vec3::ZERO);
-        assert!(keyhole.abs_diff_eq(eye + forward * VIEW_DISTANCE, 1e-4));
-        // The model's Z is up, its X to the right of the view.
-        let up = lock.transform_vector3(Vec3::Z).normalize();
-        assert!(up.abs_diff_eq(Vec3::Z, 1e-5));
-        let right = lock.transform_vector3(Vec3::X).normalize();
-        assert!(right.abs_diff_eq(Vec3::X, 1e-5), "{right}");
-        // The pick's tip sits on the keyhole however it turns.
+        let core = lock.transform_point3(CORE);
+        assert!(core.abs_diff_eq(eye + forward * VIEW_DISTANCE, 1e-4));
+        // The models' X is right, Y into the lock, Z up.
+        let axis = |v| pick.transform_vector3(v).normalize();
+        assert!(axis(Vec3::X).abs_diff_eq(Vec3::X, 1e-5));
+        assert!(axis(Vec3::Z).abs_diff_eq(Vec3::Z, 1e-5));
+        let at = core + (PICK_NODE - CORE) * VIEW_SCALE;
+        let above = PICK_NODE + Vec3::Z * 100.0;
         for angle in [-90.0, 0.0, 45.0] {
             let (_, pick) = session(angle, 0.0).transforms(eye, forward);
-            assert!(pick.transform_point3(PICK_TIP).abs_diff_eq(keyhole, 1e-3));
+            let p = pick.transform_point3(PICK_NODE);
+            assert!(p.abs_diff_eq(at, 1e-3), "{angle}: {p} {at}");
         }
-        // At 0° the handle stands upright over the keyhole.
-        let handle = pick.transform_point3(Vec3::new(-59.0, -215.0, 126.0)) - keyhole;
-        assert!(handle.x.abs() < 0.1 && handle.z > 0.0, "{handle}");
-        // Turned right, a point above the keyhole moves right (clockwise).
-        let above = PICK_TIP + Vec3::Z * 10.0;
         let (_, turned) = session(45.0, 0.0).transforms(eye, forward);
-        let moved = turned.transform_point3(above) - pick.transform_point3(above);
-        assert!(moved.x > 0.0, "{moved}");
-        // The lock turning carries the pick with it.
-        let (_, carried) = session(0.0, 45.0).transforms(eye, forward);
-        assert!(carried.abs_diff_eq(turned, 1e-4));
+        assert!((turned.transform_point3(above) - at).x > 1.0);
+        // The core turning carries the pick about the core, the same way.
+        let (_, carried) = session(0.0, 90.0).transforms(eye, forward);
+        let moved = carried.transform_point3(PICK_NODE) - core;
+        let pivot = PICK_NODE - CORE;
+        let expect = Vec3::new(pivot.z, pivot.y, -pivot.x) * VIEW_SCALE;
+        assert!(moved.abs_diff_eq(expect, 1e-3), "{moved}");
+    }
+
+    #[test]
+    fn the_rotate_time_follows_the_core() {
+        assert_eq!(rotate_seconds(0.0), 0.0);
+        assert!((rotate_seconds(44.83) - ROTATE_SECONDS / 2.0).abs() < 1e-3);
+        assert_eq!(rotate_seconds(90.0), ROTATE_SECONDS);
+        assert_eq!(rotate_seconds(f32::INFINITY), ROTATE_SECONDS);
+        assert_eq!(rotate_seconds(-5.0), 0.0);
+        assert_eq!(rotate_seconds(f32::NAN), 0.0);
+    }
+
+    #[test]
+    fn the_view_opens_strains_and_breaks_with_the_models_sequences() {
+        let mut l = session(90.0, 0.0);
+        // The next pick goes in upright.
+        l.game.start = 0.0;
+        assert_eq!(l.take_cues(), [Cue::Enter]);
+        assert_eq!(l.poses(), [("Intro", 0.0), ("Intro", 0.0)]);
+        for _ in 0..8 {
+            l.advance(0.25, 0.0, false);
+        }
+        assert_eq!(l.poses(), [("Rotate", 0.0), ("Intro", 1.0)]);
+        // Far from the sweet spot: the pick strains at once, then breaks.
+        assert_eq!(l.advance(0.1, 0.0, true), PickStep::Straining);
+        assert_eq!(l.poses()[1], ("PickDamage", 0.0));
+        assert!(l.straining());
+        assert_eq!(l.take_cues(), [Cue::CylinderStop]);
+        while l.advance(0.1, 0.0, true) != PickStep::Broke {}
+        assert_eq!(l.poses()[1], ("PickBreak", 0.0));
+        assert!(!l.straining());
+        assert_eq!(l.take_cues(), [Cue::PickBreak]);
+        // The broken pick stays where it broke; the next waits.
+        assert_eq!(l.game.pick, 0.0);
+        let (_, pick) = l.transforms(Vec3::ZERO, Vec3::Y);
+        let (_, at_break) = session(90.0, 0.0).transforms(Vec3::ZERO, Vec3::Y);
+        assert!(pick.abs_diff_eq(at_break, 1e-5));
+        assert_eq!(l.advance(1.0, -30.0, true), PickStep::Resting);
+        assert_eq!(l.game.pick, 0.0);
+        assert!(l.take_cues().is_empty());
+        l.advance(1.0, -30.0, false);
+        assert_eq!(l.poses()[1], ("Intro", 1.0));
+        assert_eq!(l.game.pick, -30.0);
+        assert_eq!(l.take_cues(), [Cue::PickMovement]);
+    }
+
+    #[test]
+    fn turning_the_lock_and_opening_it_are_heard_once() {
+        let mut l = session(0.0, 0.0);
+        l.take_cues();
+        assert_eq!(l.advance(0.1, 0.0, true), PickStep::Turning);
+        assert_eq!(l.advance(0.1, 0.0, true), PickStep::Turning);
+        assert_eq!(l.take_cues(), [Cue::CylinderTurn]);
+        assert_eq!(l.poses()[0], ("Rotate", rotate_seconds(36.0)));
+        while l.advance(0.1, 0.0, true) != PickStep::Opened {}
+        assert_eq!(l.take_cues(), [Cue::Unlock]);
     }
 
     #[test]

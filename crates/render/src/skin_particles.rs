@@ -130,7 +130,13 @@ pub trait SkinHost {
     /// Points of the body of actor `key` ([`skin_samples`]).
     fn samples(&mut self, key: &str, offset: f32, rng: &mut Rng) -> Vec<(Vec3, Vec3)>;
     /// Draws a system's particles this frame.
-    fn draw(&mut self, sim: &ParticleSim, desc: &ParticleSystemDesc, material: MaterialId);
+    fn draw(
+        &mut self,
+        sim: &ParticleSim,
+        desc: &ParticleSystemDesc,
+        material: MaterialId,
+        textures: &[String],
+    );
 }
 
 /// The skin particle systems of a scene, by actor key and slot.
@@ -160,6 +166,13 @@ impl SkinFx {
 
     pub fn is_empty(&self) -> bool {
         self.systems.is_empty()
+    }
+
+    /// The material and textures of each system.
+    pub(crate) fn materials(&self) -> impl Iterator<Item = (MaterialId, &[String])> {
+        self.systems
+            .values()
+            .map(|s| (s.material, s.textures.as_slice()))
     }
 
     /// The slots playing on actor `key`.
@@ -234,7 +247,7 @@ impl SkinFx {
                 }
                 s.sim.stopping = s.stopping;
                 s.sim.step(&s.desc, Mat4::IDENTITY, dt);
-                host.draw(&s.sim, &s.desc, s.material);
+                host.draw(&s.sim, &s.desc, s.material, &s.textures);
                 (s.stopping && s.sim.particles.is_empty()).then(|| k.clone())
             })
             .collect();
@@ -388,7 +401,7 @@ mod tests {
         fn samples(&mut self, _: &str, _: f32, _: &mut Rng) -> Vec<(Vec3, Vec3)> {
             vec![(Vec3::new(0.0, 0.0, 50.0), Vec3::X)]
         }
-        fn draw(&mut self, sim: &ParticleSim, _: &ParticleSystemDesc, m: MaterialId) {
+        fn draw(&mut self, sim: &ParticleSim, _: &ParticleSystemDesc, m: MaterialId, _: &[String]) {
             assert_eq!(m, MaterialId(7));
             self.drawn += sim.particles.len();
         }

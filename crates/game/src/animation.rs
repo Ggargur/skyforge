@@ -131,6 +131,7 @@ use glam::Vec3;
 use sky_ai::furniture::{MarkerUse, Side};
 use sky_hkx::graph::{ClipSample, Instance, Project};
 
+use crate::combat::killmove::{PAIR_END, PAIR_STOP, pair_end};
 use crate::root_motion::{self, Follower, Offset};
 use sky_render::ClipMix;
 use sky_vfs::Vfs;
@@ -384,6 +385,8 @@ struct Rooted {
     elapsed: f32,
     /// The clip has ended (an exit keeps its end).
     over: bool,
+    /// The AI was given the enter's clip ([`Animator::new_enter_clip`]).
+    told: bool,
 }
 
 /// Getting up from a ragdoll: the graph is sent into its ragdoll state,
@@ -466,6 +469,9 @@ pub struct Animator {
     follower: Follower,
     /// Getting up from a ragdoll ([`Animator::get_up`]).
     getting_up: Option<GettingUp>,
+    /// Its side of a killmove's pair ([`Animator::play_pair`]), while a
+    /// paired clip plays.
+    pair: Option<PairPlay>,
     /// Root motion not yet taken ([`Animator::take_root_motion`]).
     root_step: Offset,
     /// How fast the clips move the actor forward ([`Animator::pace`]).
@@ -487,6 +493,21 @@ pub struct Animator {
     seating: bool,
     leaving_saddle: f32,
 }
+
+/// A graph's side of a pair.
+#[derive(Debug, Clone, Copy)]
+struct PairPlay {
+    /// The paired event it was told.
+    event: Option<u16>,
+    /// The killer's side.
+    leads: bool,
+    /// Its owner has the weapon out: so when it began, or told since.
+    drawn: bool,
+}
+
+/// The state of the human graphs that holds everything done with the
+/// weapon out.
+const DRAWN_STATE: &str = "Weap_Readied_State";
 
 /// Seconds a graph is told `HorseExitOut` after `HorseExit`.
 const SADDLE_EXIT_WINDOW: f32 = 0.5;
@@ -550,6 +571,7 @@ impl Animator {
             attack_taken: None,
             follower: Follower::default(),
             getting_up: None,
+            pair: None,
             root_step: Offset::ZERO,
             pace: None,
             pace_still: 0.0,
@@ -700,6 +722,14 @@ impl Animator {
             return false;
         }
         self.instance.send_named(p, name);
+        if let Some(pair) = &mut self.pair {
+            // Its owner puts the weapon away, or takes it out, meanwhile.
+            if name.eq_ignore_ascii_case("Unequip") {
+                pair.drawn = false;
+            } else if name.eq_ignore_ascii_case("WeapEquip") {
+                pair.drawn = true;
+            }
+        }
         if is_attack_event(name) {
             self.lunge = Some((0.0, self.playing.clone()));
             self.follower.reset();
@@ -717,6 +747,79 @@ impl Animator {
             self.instance.enter_global(&self.project, name);
         }
         self.send_event(name)
+    }
+
+    /// [`Animator::play`] of a killmove's paired event, on the killer's
+    /// side (`leads`) or the victim's. The killer's graph is told to leave
+    /// the pair by the triggers its clips end with ([`pair_end`]), as not
+    /// every state leaves by itself; a victim keeps the clip's last pose.
+    pub fn play_pair(&mut self, event: &str, leads: bool) {
+        self.pair = Some(PairPlay {
+            event: self.project.event(event),
+            leads,
+            drawn: self.drawn_state(),
+        });
+        self.play(event);
+    }
+
+    /// Takes a graph playing its side of a pair out of it: the pair broke,
+    /// or a save was loaded. A paired event that no update has taken yet
+    /// is not played at all.
+    pub fn stop_pair(&mut self) {
+        let Some(pair) = self.pair else {
+            return;
+        };
+        if let Some(event) = pair.event {
+            self.instance.withdraw(event);
+        }
+        // The dragon's graph leaves by the second, the others by the first.
+        self.send_event(PAIR_STOP);
+        self.send_event(PAIR_END);
+    }
+
+    /// Whether it plays the victim's side of a pair.
+    pub fn plays_victim(&self) -> bool {
+        self.pair.is_some_and(|p| !p.leads)
+    }
+
+    fn drawn_state(&self) -> bool {
+        self.states().iter().any(|s| s == DRAWN_STATE)
+    }
+
+    /// After an update of a graph in a pair: the killer's side hears the
+    /// end its clips tell, and the pair is over once no paired clip plays.
+    /// A weapon that was out and that the pair left sheathed (the rip of
+    /// Ildari's heart does) is drawn again: its owner still has it out.
+    fn follow_pair(&mut self) {
+        let Some(pair) = self.pair else {
+            return;
+        };
+        if pair.leads {
+            let ends = [PAIR_STOP, PAIR_END].map(|end| {
+                self.raised_events()
+                    .any(|e| pair_end(e) == Some(end))
+                    .then_some(end)
+            });
+            for end in ends.into_iter().flatten() {
+                self.send_event(end);
+            }
+        }
+        let p = &*self.project;
+        let paired = self.clips().iter().any(|c| {
+            p.animation_path(c.animation)
+                .is_some_and(|f| f.to_ascii_lowercase().contains("paired"))
+        });
+        if !paired {
+            self.pair = None;
+            if pair.drawn && !self.drawn_state() {
+                self.send_event("weapEquip");
+            }
+        }
+    }
+
+    /// Whether [`Animator::play`] of `name` would be played now.
+    pub fn would_play(&self, name: &str) -> bool {
+        self.would_take(name) || self.instance.can_enter_global(&self.project, name)
     }
 
     /// Whether an update since the last attack or bash event sent
@@ -897,6 +1000,7 @@ impl Animator {
                         offset: Offset::ZERO,
                         elapsed: 0.0,
                         over: false,
+                        told: false,
                     });
                 }
             } else {
@@ -1058,9 +1162,10 @@ impl Animator {
                 _ => {}
             }
         }
-        // `SneakStart` each update: a state machine entered since (it
-        // starts moving) starts standing, and a graph already sneaking
-        // takes it no further.
+        // `SneakStart` each update: a state machine entered since that
+        // does not start by `iIsInSneak` ([`sky_hkx::graph::SNEAK_SYNC`])
+        // starts standing, and a graph already sneaking takes it no
+        // further.
         let (sneaking, told) = self.sneaking;
         if sneaking != told {
             self.set_variable("iIsInSneak", f32::from(u8::from(sneaking)));
@@ -1157,6 +1262,7 @@ impl Animator {
         self.follow_root(dt);
         self.follow_lunge(dt);
         self.follow_pace(dt, posed);
+        self.follow_pair();
         self.playing.clear();
         self.playing
             .extend(self.instance.clips().iter().map(|c| c.animation));
@@ -1415,6 +1521,7 @@ impl Animator {
             offset: Offset::ZERO,
             elapsed: 0.0,
             over: false,
+            told: false,
         });
     }
 
@@ -1464,6 +1571,33 @@ impl Animator {
         }
         self.told_clip = Some(first);
         Some(first)
+    }
+
+    /// The clip that moves the actor into its seat or bed, once, when it
+    /// starts to play. It ends in the pose, so its last frame says where
+    /// the root goes ([`Animator::set_root_height`]) before the clip that
+    /// holds the pose plays ([`Animator::new_hold_clip`]).
+    pub fn new_enter_clip(&mut self) -> Option<u32> {
+        if !self
+            .pose
+            .is_some_and(|(k, ..)| matches!(k, MarkerUse::Sit | MarkerUse::Sleep))
+        {
+            return None;
+        }
+        let r = self.rooted.as_mut()?;
+        if r.kind != Rooting::Enter || r.told {
+            return None;
+        }
+        r.told = r.clip.is_some();
+        r.clip
+    }
+
+    /// The marker's root is at height `z` after all: what an enter or
+    /// exit under way is drawn from.
+    pub fn set_root_height(&mut self, z: f32) {
+        if let Some(r) = self.rooted.as_mut().filter(|_| z.is_finite()) {
+            r.anchor.0.z = z;
+        }
     }
 
     /// The clips the graph plays, heaviest first.
