@@ -387,6 +387,7 @@ mod error;
 pub mod favorites;
 mod forms;
 mod handle;
+pub mod image_space;
 pub mod inventory;
 pub mod items;
 mod level_hold;

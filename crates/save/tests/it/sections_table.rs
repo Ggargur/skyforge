@@ -281,6 +281,14 @@ fn full_save() -> SaveGame {
         }),
         seat: Some(1.5),
         turn: None,
+        modifiers: vec![sky_runtime::image_space::Modifier {
+            form: f(48),
+            strength: 0.5,
+            time: 2.0,
+            weight: 0.25,
+            rate: -0.5,
+            chain: true,
+        }],
     };
     // `DLOG`
     rt.dialogue_said = vec![(f(4), 13.5)];
@@ -526,7 +534,7 @@ const PINS: &[([u8; 4], u64, usize, u64)] = &[
     (*b"CHAR", 1, 21, 0xd526c7d7bc21b53c),
     (*b"CRFT", 1, 86, 0x8d600ae9cc9fe7f7),
     (*b"CRIM", 1, 75, 0xdd397a0e384098d3),
-    (*b"CTRL", 1, 37, 0x4db6fdfc2b7196a2),
+    (*b"CTRL", 1, 59, 0x22051d88f5759658),
     (*b"DLOG", 1, 20, 0x0de3ff711fd34e5a),
     (*b"FAVS", 1, 11, 0x20b5feeb858f3e13),
     (*b"FLYR", 1, 45, 0xd299d9e21c355ed6),

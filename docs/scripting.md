@@ -131,6 +131,11 @@ functions, `SetInChargen`, `SetRestrained` on the player,
 `ShowFirstPersonGeometry`, `SetSittingRotation`, `SetHudCartMode` and
 `FadeOutGame` are bound. All of it is saved (section `CTRL`).
 
+`ImageSpaceModifier`'s `Apply`, `ApplyCrossFade`, `PopTo`, `Remove` and
+`RemoveCrossFade` run `IMAD` records (`runtime/src/image_space.rs` says
+how, and what of it is unverified). The running ones are saved at the end
+of the `CTRL` section.
+
 - There is one set of flags, not one per script: any `EnablePlayerControls`
   gives a control back. `false` for a control leaves it as it is. Camera
   switching alone is held per system (`aiDisablePOVType`).

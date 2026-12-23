@@ -1060,6 +1060,7 @@ fn function(class: &str, name: &str) -> Option<Native> {
                 .or_else(|| crate::natives_world::function(class, name))
                 .or_else(|| crate::markers::native(class, name))
                 .or_else(|| crate::player_controls::function(class, name))
+                .or_else(|| crate::image_space::function(class, name))
                 .or_else(|| crate::natives_opening::function(class, name));
         }
     })
@@ -1109,7 +1110,8 @@ fn register_quest_starts(vm: &mut Vm, shared: &Shared) {
 pub(crate) fn register(vm: &mut Vm, shared: &Shared) {
     let others = crate::player_controls::NATIVES
         .iter()
-        .chain(crate::natives_opening::NATIVES);
+        .chain(crate::natives_opening::NATIVES)
+        .chain(&crate::image_space::NATIVES);
     for &(class, name) in IMPLEMENTED.iter().chain(others) {
         if let Some(f) = function(class, name) {
             bind(vm, shared, class, name, f);

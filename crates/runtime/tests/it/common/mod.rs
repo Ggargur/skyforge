@@ -553,6 +553,13 @@ pub fn library() -> Vec<Script> {
             .extends("Form")
             .func("", "SendStoryEvent", story_event_native())
             .func("", "SendStoryEventAndWait", story_event_native()),
+        Script::new("ImageSpaceModifier")
+            .extends("Form")
+            .func("", "Apply", nat("None", &[f]))
+            .func("", "ApplyCrossFade", nat("None", &[f]))
+            .func("", "PopTo", nat("None", &[("m", "ImageSpaceModifier"), f]))
+            .func("", "Remove", nat("None", &[]))
+            .func("", "RemoveCrossFade", nat("None", &[f]).global()),
         Script::new("Location")
             .extends("Form")
             .func("", "SetKeywordData", nat("None", &[("k", "Keyword"), f]))

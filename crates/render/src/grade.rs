@@ -1,6 +1,6 @@
 //! Colour grading of the finished frame: the cinematic and tint fields of
 //! an image space (`IMGS`), applied when the eye is under water (the
-//! water type's `INAM`).
+//! water type's `INAM`), and of the running image space modifiers.
 //!
 //! Fields and layout: see `sky_records::imagespace` (xEdit's TES5
 //! definition). How the original combines them is not public; the
@@ -14,6 +14,10 @@
 //! colour = (colour - 0.5) * contrast + 0.5
 //! colour = colour * brightness
 //! ```
+//!
+//! Image space modifiers (`IMAD`) change the grade with
+//! [`ColorGrade::changed`], and their fade colour covers the result last
+//! (TODO(unverified), like the rest of the maths).
 //!
 //! [`ColorGrade::apply`] is the CPU twin of `grade.wgsl`, for tests. The
 //! HDR (eye adaptation, bloom) and depth of field parts of an image space
@@ -37,6 +41,22 @@ pub struct ColorGrade {
     pub tint: Vec3,
     /// Share of the tint in the result, 0..1.
     pub tint_amount: f32,
+    /// A colour covering the graded picture.
+    pub fade: Vec3,
+    /// Share of the fade colour, 0..1.
+    pub fade_amount: f32,
+}
+
+/// What running image space modifiers change on a grade: `[multiplier,
+/// addend]` for the cinematic values, a tint over the grade's and a fade
+/// over the picture, each a colour with its alpha.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct GradeChange {
+    pub saturation: [f32; 2],
+    pub brightness: [f32; 2],
+    pub contrast: [f32; 2],
+    pub tint: [f32; 4],
+    pub fade: [f32; 4],
 }
 
 impl Default for ColorGrade {
@@ -48,6 +68,8 @@ impl Default for ColorGrade {
             contrast: 1.0,
             tint: Vec3::ZERO,
             tint_amount: 0.0,
+            fade: Vec3::ZERO,
+            fade_amount: 0.0,
         }
     }
 }
@@ -59,6 +81,44 @@ impl ColorGrade {
             && self.brightness == 1.0
             && self.contrast == 1.0
             && self.tint_amount <= 0.0
+            && self.fade_amount <= 0.0
+    }
+
+    /// This grade with `change` on it. Values that are not numbers leave
+    /// theirs alone, and the rest stay in a range the frame survives.
+    pub fn changed(&self, change: &GradeChange) -> ColorGrade {
+        let value = |base: f32, [mult, add]: [f32; 2], max: f32| {
+            let v = base * mult + add;
+            if v.is_finite() {
+                v.clamp(0.0, max)
+            } else {
+                base
+            }
+        };
+        let alpha = |a: f32| {
+            if a.is_finite() {
+                a.clamp(0.0, 1.0)
+            } else {
+                0.0
+            }
+        };
+        let colour = |c: [f32; 4]| Vec3::from_array([c[0], c[1], c[2]].map(alpha));
+        let (under, over) = (alpha(self.tint_amount), alpha(change.tint[3]));
+        let tint_amount = over + under * (1.0 - over);
+        let tint = if tint_amount > 0.0 {
+            (colour(change.tint) * over + self.tint * under * (1.0 - over)) / tint_amount
+        } else {
+            self.tint
+        };
+        ColorGrade {
+            saturation: value(self.saturation, change.saturation, 8.0),
+            brightness: value(self.brightness, change.brightness, 16.0),
+            contrast: value(self.contrast, change.contrast, 16.0),
+            tint,
+            tint_amount,
+            fade: colour(change.fade),
+            fade_amount: alpha(change.fade[3]),
+        }
     }
 
     /// The grade of colour `c` (0..1 per channel).
@@ -66,7 +126,9 @@ impl ColorGrade {
         let grey = c.dot(Vec3::new(0.2126, 0.7152, 0.0722));
         let c = Vec3::splat(grey).lerp(c, self.saturation);
         let c = c.lerp(self.tint, self.tint_amount.clamp(0.0, 1.0));
-        ((c - Vec3::splat(0.5)) * self.contrast + Vec3::splat(0.5)) * self.brightness
+        let c = ((c - Vec3::splat(0.5)) * self.contrast + Vec3::splat(0.5)) * self.brightness;
+        c.max(Vec3::ZERO)
+            .lerp(self.fade, self.fade_amount.clamp(0.0, 1.0))
     }
 
     pub(crate) fn uniform(&self, space: ShadingSpace) -> GradeUniform {
@@ -78,6 +140,10 @@ impl ColorGrade {
                 self.tint_amount.clamp(0.0, 1.0),
             ],
             tint: space.color(self.tint).extend(0.0).to_array(),
+            fade: space
+                .color(self.fade)
+                .extend(self.fade_amount.clamp(0.0, 1.0))
+                .to_array(),
         }
     }
 }
@@ -90,6 +156,8 @@ pub(crate) struct GradeUniform {
     pub grade: [f32; 4],
     /// rgb tint colour in the shading space.
     pub tint: [f32; 4],
+    /// rgb fade colour in the shading space, a its share.
+    pub fade: [f32; 4],
 }
 
 #[cfg(test)]
@@ -155,6 +223,42 @@ mod tests {
             ..ColorGrade::default()
         };
         assert!(close(b.apply(Vec3::splat(0.8)), Vec3::splat(0.4)));
+    }
+
+    #[test]
+    fn a_change_scales_adds_tints_and_covers() {
+        let change = GradeChange {
+            saturation: [0.0, 0.0],
+            brightness: [2.0, 0.5],
+            contrast: [1.0, 0.0],
+            tint: [1.0, 0.0, 0.0, 0.5],
+            fade: [0.0, 0.0, 0.0, 0.5],
+        };
+        let base = ColorGrade {
+            tint: Vec3::Z,
+            tint_amount: 0.5,
+            ..ColorGrade::default()
+        };
+        let g = base.changed(&change);
+        assert_eq!((g.saturation, g.brightness, g.contrast), (0.0, 2.5, 1.0));
+        assert_eq!(g.tint_amount, 0.75);
+        assert!(close(g.tint, Vec3::new(2.0 / 3.0, 0.0, 1.0 / 3.0)));
+        let plain = ColorGrade {
+            fade_amount: 0.5,
+            ..ColorGrade::default()
+        };
+        assert!(!plain.is_identity());
+        assert!(close(plain.apply(Vec3::ONE), Vec3::splat(0.5)));
+        let bad = GradeChange {
+            saturation: [f32::NAN, 0.0],
+            brightness: [1e30, 1e30],
+            contrast: [-1.0, 0.0],
+            tint: [f32::INFINITY; 4],
+            fade: [f32::NAN; 4],
+        };
+        let g = ColorGrade::default().changed(&bad);
+        assert_eq!((g.saturation, g.brightness, g.contrast), (1.0, 16.0, 0.0));
+        assert_eq!((g.tint_amount, g.fade_amount), (0.0, 0.0));
     }
 
     #[test]
