@@ -217,6 +217,11 @@ impl<A: AudioOut> Session<A> {
                             target.0, l.game.geometry.sweet, l.game.center
                         );
                         menu.open(&l.info(rt));
+                        // Read ahead: the loop is wanted the frame it starts.
+                        if let Some(audio) = self.audio.as_mut() {
+                            let id = GlobalFormId::new(0, crate::lockpicking::TENSION_SOUND);
+                            audio.bank.sound(id);
+                        }
                         self.lockpicking = Some(l);
                     }
                     None => eprintln!("lock {:08x}: no lockpicking menu", target.0),
@@ -281,6 +286,20 @@ impl<A: AudioOut> Session<A> {
             if let (Some(text), Some(ui)) = (message, self.ui.as_mut()) {
                 ui.notify(&text);
             }
+            let cues = l.take_cues();
+            if let Some(audio) = self.audio.as_mut() {
+                for cue in cues {
+                    audio.play_ui(GlobalFormId::new(0, cue.sound()));
+                }
+                if done || !l.straining() {
+                    if let Some(voice) = l.tension.take() {
+                        audio.out.stop(voice, 0.05);
+                    }
+                } else if l.tension.is_none() {
+                    let id = GlobalFormId::new(0, crate::lockpicking::TENSION_SOUND);
+                    l.tension = audio.start_ui(id);
+                }
+            }
             {
                 use crate::lockpicking::{LOCK_DRAW_KEY, PICK_DRAW_KEY};
                 if done {
@@ -293,6 +312,9 @@ impl<A: AudioOut> Session<A> {
                     let (lock, pick) = l.transforms(self.camera.position, self.camera.forward());
                     scene.set_moving(LOCK_DRAW_KEY, lock_model, lock);
                     scene.set_moving(PICK_DRAW_KEY, pick_model, pick);
+                    let [(a, at), (b, bt)] = l.poses();
+                    scene.set_moving_sequence(LOCK_DRAW_KEY, a, at);
+                    scene.set_moving_sequence(PICK_DRAW_KEY, b, bt);
                 }
             }
         }
