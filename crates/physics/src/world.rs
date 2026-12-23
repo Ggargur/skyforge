@@ -2135,6 +2135,9 @@ impl CollisionWorld {
             }
         }
         for &h in settled.iter() {
+            if self.hangs(h) {
+                continue;
+            }
             if let Some(b) = self.physics.bodies.get_mut(h) {
                 b.sleep();
             }
@@ -2160,6 +2163,9 @@ impl CollisionWorld {
             active.retain(|a| a.2);
             active.sort_by(|a, b| b.0.total_cmp(&a.0));
             for &(_, h, _) in active.iter().take(awake - self.max_active) {
+                if self.hangs(h) {
+                    continue;
+                }
                 if let Some(b) = self.physics.bodies.get_mut(h) {
                     b.sleep();
                     awake -= 1;
@@ -2168,6 +2174,40 @@ impl CollisionWorld {
         }
         self.active_now = awake;
         self.after_step_scratch = scratch;
+    }
+
+    /// Whether the body `h` falls if left to it: it has gravity and no
+    /// joint, and touches nothing that stays (something fixed, or a body no
+    /// faster than [`SETTLE_REACH_SPEED`]). Asleep, it would hang where it
+    /// is: it keeps its rest counts when it is woken, and what held it may
+    /// be on its way out.
+    fn hangs(&self, h: RigidBodyHandle) -> bool {
+        let Some(b) = self.physics.bodies.get(h) else {
+            return false;
+        };
+        let jointed = u64::try_from(b.user_data)
+            .ok()
+            .and_then(|id| self.bodies.get(&id))
+            .is_some_and(|d| d.jointed);
+        if jointed || b.gravity_scale() == 0.0 {
+            return false;
+        }
+        let stays = |c: ColliderHandle| {
+            let parent = self.physics.colliders.get(c).and_then(|c| c.parent());
+            let other = parent.and_then(|p| self.physics.bodies.get(p));
+            other.is_none_or(|o| o.linvel().length() < SETTLE_REACH_SPEED)
+        };
+        !b.colliders().iter().any(|&mine| {
+            let mut pairs = self.physics.narrow_phase.contact_pairs_with(mine);
+            pairs.any(|p| {
+                let other = if p.collider1 == mine {
+                    p.collider2
+                } else {
+                    p.collider1
+                };
+                p.has_any_active_contact() && stays(other)
+            })
+        })
     }
 
     /// Puts every body of the instance `key` back where it was placed,
@@ -3684,6 +3724,31 @@ mod tests {
         steps(&mut w, 60);
         let x = w.take_pose_updates(1.0)[0].position.x;
         assert!((x - 35.0).abs() < 3.0, "{x}");
+    }
+
+    #[test]
+    fn a_body_whose_support_is_kicked_away_does_not_sleep_in_the_air() {
+        let mut w = world();
+        floor(&mut w);
+        w.add_reference(1, "meshes/clutter.nif", at(0.0, 0.0, 17.6));
+        w.add_reference(2, "meshes/clutter.nif", at(0.0, 0.0, 53.0));
+        assert!(w.settle(Duration::from_secs(5)));
+        wake_all(&mut w);
+        // Both settle by their counts.
+        steps(&mut w, (SLOW_SETTLE_STEPS + 60) as usize);
+        assert!(w.take_pose_updates(1.0).iter().all(|u| u.asleep));
+        // As after a long rest: its counts stand.
+        let d = w.bodies.get_mut(&2).unwrap();
+        (d.still_steps, d.place_steps) = (SETTLE_STEPS, SLOW_SETTLE_STEPS);
+        assert!(w.kick(1, Vec3::new(700.0, 0.0, 0.0)));
+        let mut at = Vec::new();
+        for _ in 0..180 {
+            w.step();
+            for u in w.take_pose_updates(1.0).into_iter().filter(|u| u.key == 2) {
+                at.push(u.position.z);
+            }
+        }
+        assert!(at.last().is_some_and(|&z| z < 25.0), "fell: {:?}", at.last());
     }
 
     #[test]
