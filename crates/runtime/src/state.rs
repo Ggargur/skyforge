@@ -660,7 +660,16 @@ impl State {
             return false;
         }
         self.started_once.insert(id);
-        self.quest_state(id).running = true;
+        let q = self.quest_state(id);
+        q.running = true;
+        // A quest that repeats its stages runs through them again, so its
+        // current stage does too: the Thieves Guild's jobs stop at 200 and
+        // the next one asks for `GetStage() < 50` (`TGRNTQuestScript.psc`).
+        // TODO(unverified): that the original starts it at 0 (see
+        // [`State::stop_quest`] for the stages done).
+        if def.data.allow_repeated_stages() {
+            q.stage = 0;
+        }
         self.commands
             .push_back(Command::QuestStarted { quest: id, reset });
         if let Some(stage) = def.start_up_stage() {
@@ -745,12 +754,10 @@ impl State {
         }
         // The current stage is the highest one done (the shipped
         // `Quest.psc` on `GetCurrentStageID`): a lower stage set later
-        // runs without moving the quest back.
+        // runs without moving the quest back. Not the highest of
+        // `stages_done`, which outlives a stop and a new start.
         st.stages_done.insert(index);
-        st.stage = st
-            .stages_done
-            .last()
-            .map_or(stage, |&highest| highest.into());
+        st.stage = st.stage.max(stage);
         self.commands.push_back(Command::StageSet {
             quest: id,
             stage: index,

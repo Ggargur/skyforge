@@ -334,7 +334,8 @@ pub struct ObjectiveState {
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct QuestState {
     pub running: bool,
-    /// The last stage set (0 before any).
+    /// The highest stage set (0 before any), counted afresh when a quest
+    /// that repeats its stages starts again.
     pub stage: i32,
     pub stages_done: BTreeSet<u16>,
     pub objectives: BTreeMap<u16, ObjectiveState>,

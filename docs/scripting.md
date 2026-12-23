@@ -48,7 +48,9 @@ music, weather, `Debug`, and update registrations.
 
 `GetStage` and `GetCurrentStageID` answer the highest stage done, as the
 shipped `Quest.psc` says: a lower stage set later runs its fragment without
-moving the quest back.
+moving the quest back. A stopped quest with "allow repeated stages" counts from
+0 again when it starts, or the second job of the Thieves Guild would begin at
+the stage the first one ended with (TODO(unverified): that the original does).
 
 `Quest.Start()`, a `SetStage` that starts its quest and a
 `SendStoryEventAndWait` that starts one return once the quest's scripts and
