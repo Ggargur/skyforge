@@ -149,8 +149,8 @@ pub mod rfct_flags {
 /// A visual effect (`RFCT`, a script's `VisualEffect`): an art object and
 /// an effect shader, either may be none. `DATA` is the art (`ARTO`), the
 /// shader (`EFSH`) and the flags, four bytes each (UESP, "Mod File
-/// Format/RFCT", read as a web search's excerpt; every one of the 168 in the
-/// five masters is 12 bytes naming records of those two types).
+/// Format/RFCT", read as a web search's excerpt; all 168 in the five masters
+/// have a `DATA` of 12 bytes).
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct Rfct<'a> {
     pub form_id: u32,
