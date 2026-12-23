@@ -23,6 +23,9 @@
 //! - `SetCrosshairTarget(activate, name, showButton, textOnly, favorMode,
 //!   showCrosshair, weight, cost, fieldValue, fieldText)`.
 //! - `SetCrosshairEnabled(flag)`, `ShowMessage(text)` (notifications).
+//! - `ShowTutorialHintText(text, show)`: the help message, in the movie's
+//!   own place (read from its ActionScript; an `[event]` in the text would
+//!   ask the engine for button art, so the game puts key names instead).
 //! - `ShowElements(mode, show)`: pushes (or pops) a mode on the movie's
 //!   mode stack. Each of its parts (`HudElements`) has a flag per mode it
 //!   shows in, read from the movie: in `InventoryMode` only the
@@ -172,6 +175,8 @@ pub struct Hud {
     mode: Option<&'static str>,
     /// The subtitle up now ([`Hud::subtitle`]).
     subtitle: Option<String>,
+    /// The last help message, kept to fade out with.
+    hint: String,
 }
 
 impl Hud {
@@ -200,6 +205,7 @@ impl Hud {
             sent: None,
             mode: None,
             subtitle: None,
+            hint: String::new(),
         }
     }
 
@@ -329,6 +335,16 @@ impl Hud {
             None => self.call("HideSubtitle", &[]),
         };
         self.subtitle = text.map(str::to_owned);
+    }
+
+    /// A help message (`ShowTutorialHintText`: the hint's text, and
+    /// whether it fades in or out); `None` fades the last one out.
+    pub fn help(&mut self, text: Option<&str>) {
+        if let Some(t) = text {
+            self.hint = t.to_owned();
+        }
+        let args = [Value::String(self.hint.clone()), text.is_some().into()];
+        self.call("ShowTutorialHintText", &args);
     }
 
     /// A `Debug.Notification` line (top left, fades out on its own).

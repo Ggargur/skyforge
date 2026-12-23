@@ -33,9 +33,10 @@ pass, and are counted by name.
 `--new-game` also starts the opening quest, `MQ101`, whose script moves the
 player to where it begins, takes the controls and fades in from black. It
 reaches stage 15 and stays there: the riders stand by the carts (nothing seats
-them yet) and the horses set out with the carts behind them, but the later
-stages wait on triggers that riders and horses do not fire yet
-([#288](https://github.com/Ggargur/skyforge/issues/288)).
+them yet) and the horses set out with the carts behind them. Actors set
+triggers off, but the triggers of stages 20 and 22 want the lead horse,
+which its rider has to move (`SetVehicle`,
+[#288](https://github.com/Ggargur/skyforge/issues/288)).
 
 ## Natives
 
@@ -44,6 +45,14 @@ open state, factions, actors, actor values and combat state, kill and
 resurrect, essential, protected and bleedout, misc stats (`QueryStat`,
 `IncrementStat`), map markers ([UI](ui.md#map-markers)), form and leveled lists, locations, linked refs, globals, sound and
 music, weather, `Debug`, and update registrations.
+
+`Game.RequestSave` and `RequestAutoSave` are carried out by the viewer once
+saving is allowed, no load is in progress and the player has arrived where
+the scripts sent it (the autosave setting applies). `Message.ShowAsHelpMessage` and `ResetHelpMessage` show on the
+HUD's tutorial hint until their input event is performed; the text's input
+tags become key names, not button art. Also: `MoveToMyEditorLocation`,
+`GetDistance`, `GetWorldSpace`, `Cell.IsInterior`, `FormList.Find` and
+`Game.UsingGamepad` (no gamepad is read).
 
 Magic: `Spell.Cast`, `RemoteCast` and `IsHostile`, `Scroll.Cast`, the actor's
 `AddSpell`, `RemoveSpell`, `HasSpell`, `DispelSpell`, `DispelAllSpells`,

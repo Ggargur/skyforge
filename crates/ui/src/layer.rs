@@ -1268,6 +1268,13 @@ impl UiLayer {
         }
     }
 
+    /// The help message on the HUD ([`Hud::help`]).
+    pub fn help(&mut self, text: Option<&str>) {
+        if let Some(h) = self.hud() {
+            h.help(text);
+        }
+    }
+
     /// The subtitle of a line said in the world ([`Hud::subtitle`]; none
     /// without a HUD).
     pub fn subtitle(&mut self, text: Option<&str>) {

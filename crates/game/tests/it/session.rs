@@ -11,7 +11,9 @@ use common::{DT, boot, boot_from, boot_in};
 use sky_game::controls::ControlSettings;
 use sky_game::session::Input;
 use sky_game::session::Pointer;
+use sky_game::travel::SpaceKey;
 use sky_loadorder::GlobalFormId;
+use sky_runtime::SaveRequest;
 use sky_runtime::magic::Cast;
 use sky_runtime::player_controls::{JOURNAL_TABS, MOVEMENT, NO_SAVING, PlayerControls};
 use sky_world::magic_fixture as mx;
@@ -108,6 +110,29 @@ fn a_quicksave_and_a_quickload_put_the_game_back() {
             .and_then(|rt| rt.actor_value(me, "Health"))
             .is_some_and(|h| (h - 321.0).abs() < 1e-3)
     });
+}
+
+/// A script sends the player off and asks for a save in one go.
+#[test]
+fn a_save_asked_for_on_the_way_holds_the_place_arrived_at() {
+    let mut r = boot();
+    r.until("the scripts to start", 60, |s, _| s.runtime().is_some());
+    // The door is known once it is shown.
+    r.step(&Input::default());
+    let rt = r.session.runtime_mut().expect("runtime");
+    rt.request_save(SaveRequest::Save);
+    r.session.use_nearest_door();
+    let path = r.dir.path().join("save-1.skysave");
+    r.until("the save", 60, |_, _| path.exists());
+    let bytes = std::fs::read(&path).expect("save");
+    let order = r.session.world().load_order().clone();
+    let (save, _) = sky_save::read(&bytes, &order).expect("decodes");
+    let space = save.player.expect("a player").space;
+    // The nearest door leads outdoors.
+    let SpaceKey::Exterior(outdoors) = r.session.space() else {
+        panic!("still in {:?}", r.session.space());
+    };
+    assert_eq!(space, sky_save::Space::Exterior(outdoors));
 }
 
 #[test]

@@ -37,12 +37,14 @@ pub fn hud_state(runtime: Option<&Runtime>, yaw: f32, prompt: Option<&str>) -> H
 }
 
 /// What scripts asked the menus to show.
-#[derive(Debug, Default, Clone, PartialEq, Eq)]
+#[derive(Debug, Default, Clone, PartialEq)]
 pub struct UiMessages {
     /// `Debug.Notification` lines, in order.
     pub notifications: Vec<String>,
     /// `Debug.MessageBox` texts, in order.
     pub message_boxes: Vec<String>,
+    /// The help messages asked for and reset, in order.
+    pub help: Vec<Message>,
 }
 
 /// Splits the runtime's `Debug` messages into what the menus show;
@@ -53,6 +55,7 @@ pub fn ui_messages(messages: Vec<Message>) -> UiMessages {
         match m {
             Message::Notification(t) => out.notifications.push(t),
             Message::MessageBox(t) => out.message_boxes.push(t),
+            m @ (Message::Help { .. } | Message::ResetHelp(_)) => out.help.push(m),
             _ => {}
         }
     }
