@@ -1,18 +1,28 @@
 //! Colour grading of the finished frame: the cinematic and tint fields of
 //! an image space (`IMGS`), applied when the eye is under water (the
-//! water type's `INAM`), and of the running image space modifiers.
+//! water type's `INAM`), in a place with one (cell or weather) and of the
+//! running image space modifiers.
 //!
 //! Fields and layout: see `sky_records::imagespace` (xEdit's TES5
-//! definition). How the original combines them is not public; the
-//! maths here is the usual reading of the names and is UNVERIFIED
-//! (TODO(unverified)):
+//! definition). How the original combines them is not public:
+//!
+//! * Tint: the CK wiki's "ImageSpace" page (a search excerpt) says that at
+//!   full amount the whole picture is shades of the tint's colour, so the
+//!   tint is mixed in as the pixel's luminance times that colour.
+//! * Contrast: xEdit's Fallout: New Vegas definition of `IMGS` has an
+//!   "Avg Lum Value" beside the contrast, a luminance to scale around.
+//!   Skyrim's records have no such field; TODO(unverified) that it takes
+//!   the frame's own mean, as here (from a grid of texels).
+//!
+//! The rest of the maths is the usual reading of the names and is
+//! TODO(unverified):
 //!
 //! ```text
 //! grey   = dot(colour, (0.2126, 0.7152, 0.0722))
 //! colour = mix(grey, colour, saturation)        (0 grey, 1 unchanged)
-//! colour = mix(colour, tint colour, tint amount)
-//! colour = (colour - 0.5) * contrast + 0.5
-//! colour = colour * brightness
+//! colour = mix(colour, grey * tint colour, tint amount)
+//! colour = (colour - pivot) * contrast + pivot  (pivot: the mean's luminance,
+//! colour = colour * brightness                   saturated and tinted alike)
 //! ```
 //!
 //! Image space modifiers (`IMAD`) change the grade with
@@ -121,12 +131,17 @@ impl ColorGrade {
         }
     }
 
-    /// The grade of colour `c` (0..1 per channel).
-    pub fn apply(&self, c: Vec3) -> Vec3 {
-        let grey = c.dot(Vec3::new(0.2126, 0.7152, 0.0722));
-        let c = Vec3::splat(grey).lerp(c, self.saturation);
-        let c = c.lerp(self.tint, self.tint_amount.clamp(0.0, 1.0));
-        let c = ((c - Vec3::splat(0.5)) * self.contrast + Vec3::splat(0.5)) * self.brightness;
+    /// The grade of colour `c` (0..1 per channel) in a frame whose mean
+    /// colour is `mean`.
+    pub fn apply(&self, c: Vec3, mean: Vec3) -> Vec3 {
+        let luma = Vec3::new(0.2126, 0.7152, 0.0722);
+        let coloured = |c: Vec3| {
+            let grey = c.dot(luma);
+            let c = Vec3::splat(grey).lerp(c, self.saturation);
+            c.lerp(self.tint * grey, self.tint_amount.clamp(0.0, 1.0))
+        };
+        let pivot = Vec3::splat(coloured(mean).dot(luma));
+        let c = ((coloured(c) - pivot) * self.contrast + pivot) * self.brightness;
         c.max(Vec3::ZERO)
             .lerp(self.fade, self.fade_amount.clamp(0.0, 1.0))
     }
@@ -168,12 +183,14 @@ mod tests {
         (a - b).abs().max_element() < 1e-5
     }
 
+    const MID: Vec3 = Vec3::splat(0.5);
+
     #[test]
     fn the_default_grade_is_the_identity() {
         let g = ColorGrade::default();
         assert!(g.is_identity());
         let c = Vec3::new(0.2, 0.5, 0.9);
-        assert!(close(g.apply(c), c));
+        assert!(close(g.apply(c, MID), c));
     }
 
     #[test]
@@ -182,26 +199,28 @@ mod tests {
             saturation: 0.0,
             ..ColorGrade::default()
         };
-        let out = g.apply(Vec3::new(1.0, 0.0, 0.0));
+        let out = g.apply(Vec3::new(1.0, 0.0, 0.0), MID);
         assert!(close(out, Vec3::splat(0.2126)));
         assert!(!g.is_identity());
     }
 
+    /// The CK wiki: at full amount the picture is shades of the colour.
     #[test]
-    fn the_tint_mixes_toward_its_colour_by_its_amount() {
+    fn the_tint_mixes_toward_its_colour_at_the_pixels_luminance() {
         let teal = Vec3::new(0.48, 0.53, 0.52);
         let g = ColorGrade {
             tint: teal,
             tint_amount: 0.1,
             ..ColorGrade::default()
         };
-        let out = g.apply(Vec3::ZERO);
-        assert!(close(out, teal * 0.1));
+        assert!(close(g.apply(Vec3::ZERO, MID), Vec3::ZERO));
+        let out = g.apply(Vec3::splat(0.4), MID);
+        assert!(close(out, Vec3::splat(0.36) + teal * 0.04));
         let full = ColorGrade {
             tint_amount: 1.0,
             ..g
         };
-        assert!(close(full.apply(Vec3::splat(0.3)), teal));
+        assert!(close(full.apply(Vec3::splat(0.3), MID), teal * 0.3));
         // No amount, no tint.
         let none = ColorGrade {
             tint_amount: 0.0,
@@ -211,18 +230,19 @@ mod tests {
     }
 
     #[test]
-    fn contrast_scales_around_mid_grey_and_brightness_multiplies() {
+    fn contrast_scales_around_the_frames_mean_and_brightness_multiplies() {
         let g = ColorGrade {
             contrast: 2.0,
             ..ColorGrade::default()
         };
-        assert!(close(g.apply(Vec3::splat(0.5)), Vec3::splat(0.5)));
-        assert!(close(g.apply(Vec3::splat(0.6)), Vec3::splat(0.7)));
+        let night = Vec3::splat(0.1);
+        assert!(close(g.apply(night, night), night));
+        assert!(close(g.apply(Vec3::splat(0.2), night), Vec3::splat(0.3)));
         let b = ColorGrade {
             brightness: 0.5,
             ..ColorGrade::default()
         };
-        assert!(close(b.apply(Vec3::splat(0.8)), Vec3::splat(0.4)));
+        assert!(close(b.apply(Vec3::splat(0.8), MID), Vec3::splat(0.4)));
     }
 
     #[test]
@@ -248,7 +268,7 @@ mod tests {
             ..ColorGrade::default()
         };
         assert!(!plain.is_identity());
-        assert!(close(plain.apply(Vec3::ONE), Vec3::splat(0.5)));
+        assert!(close(plain.apply(Vec3::ONE, MID), Vec3::splat(0.5)));
         let bad = GradeChange {
             saturation: [f32::NAN, 0.0],
             brightness: [1e30, 1e30],

@@ -25,7 +25,11 @@ impl GradePass {
             label: Some("grade"),
             entries: &[
                 super::uniform_entry(0, wgpu::ShaderStages::FRAGMENT),
-                super::texture_entry(1),
+                // Also read by the vertex stage, for the frame's mean.
+                wgpu::BindGroupLayoutEntry {
+                    visibility: wgpu::ShaderStages::VERTEX_FRAGMENT,
+                    ..super::texture_entry(1)
+                },
             ],
         });
         let pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {

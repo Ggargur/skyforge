@@ -23,7 +23,7 @@ use glam::{Vec2, Vec3};
 use sky_render::{
     ColorGrade, DepthProperties, RelatedWaters, UnderFog, WaterLayer, WaterPlane, WaterStyle,
 };
-use sky_world::{CELL_SIZE, ImageSpace, Related, WaterType, World};
+use sky_world::{CELL_SIZE, Grading, Related, WaterType, World};
 
 /// Water features and their defaults: NIF water meshes are drawn, interior
 /// planes are opt-in. Every vanilla interior with the has-water flag has
@@ -126,26 +126,16 @@ pub fn style(w: &WaterType) -> WaterStyle {
     }
 }
 
-/// The colour grade of an image space: saturation, brightness and
-/// contrast of its `CNAM`, the tint of its `TNAM`.
-///
-/// Modded records can hold anything: a value that is not a number is the
-/// identity's, and the others stay in a range the frame survives.
-pub fn grade(i: &ImageSpace) -> ColorGrade {
-    let finite = |v: f32, identity: f32, max: f32| {
-        if v.is_finite() {
-            v.clamp(0.0, max)
-        } else {
-            identity
-        }
-    };
-    let [r, g, b] = i.tint.color.map(|c| finite(c, 0.0, 1.0));
+/// The colour grade of a place's or a water's image space: saturation,
+/// brightness and contrast of its `CNAM`, the tint of its `TNAM`
+/// ([`Grading`] keeps them in range).
+pub fn color_grade(g: &Grading) -> ColorGrade {
     ColorGrade {
-        saturation: finite(i.cinematic.saturation, 1.0, 8.0),
-        brightness: finite(i.cinematic.brightness, 1.0, 16.0),
-        contrast: finite(i.cinematic.contrast, 1.0, 16.0),
-        tint: Vec3::new(r, g, b),
-        tint_amount: finite(i.tint.amount, 0.0, 1.0),
+        saturation: g.saturation,
+        brightness: g.brightness,
+        contrast: g.contrast,
+        tint: Vec3::from_array(g.tint),
+        tint_amount: g.tint_amount,
         ..ColorGrade::default()
     }
 }
@@ -161,7 +151,7 @@ fn plain_style_of(
     st.image_space = w
         .image_space
         .and_then(|i| world.image_space(i).ok())
-        .map(|i| grade(&i));
+        .map(|i| color_grade(&Grading::from(&i)));
     Some((st, w))
 }
 
@@ -267,6 +257,7 @@ pub fn interior_plane(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use sky_world::ImageSpace;
     use sky_loadorder::GlobalFormId;
     use sky_records::water::WaterVisual;
 
@@ -471,13 +462,13 @@ mod tests {
                 color: [f32::NAN, 7.0, -1.0],
             },
         };
-        let g = grade(&i);
+        let g = color_grade(&Grading::from(&i));
         assert_eq!(g.saturation, 1.0);
         assert_eq!(g.brightness, 1.0);
         assert_eq!(g.contrast, 0.0);
         assert_eq!((g.tint, g.tint_amount), (Vec3::new(0.0, 1.0, 0.0), 0.0));
         i.cinematic.brightness = 1.0e9;
-        assert_eq!(grade(&i).brightness, 16.0);
+        assert_eq!(color_grade(&Grading::from(&i)).brightness, 16.0);
     }
 
     #[test]
@@ -495,7 +486,7 @@ mod tests {
                 color: [0.48, 0.53, 0.52],
             },
         };
-        let g = grade(&i);
+        let g = color_grade(&Grading::from(&i));
         assert_eq!((g.saturation, g.brightness, g.contrast), (0.8, 1.0, 1.0));
         assert_eq!(g.tint, Vec3::new(0.48, 0.53, 0.52));
         assert_eq!(g.tint_amount, 0.1);

@@ -171,6 +171,8 @@ pub struct Renderer {
     /// A menu's own scene is drawn: the world's sky, landscape, grass,
     /// precipitation and water are left out ([`Renderer::set_world_hidden`]).
     world_hidden: bool,
+    /// [`Renderer::set_place_grade_off`].
+    place_grade_off: bool,
     /// The world map is drawn ([`Renderer::set_map_view`]).
     map_view: bool,
     pipelines: HashMap<PipelineKey, wgpu::RenderPipeline>,
@@ -710,6 +712,7 @@ impl Renderer {
             view_model_group,
             view_model_fov: None,
             world_hidden: false,
+            place_grade_off: false,
             map_view: false,
             pipelines: HashMap::new(),
             skinned,
@@ -755,6 +758,12 @@ impl Renderer {
     /// world (a menu's own scene) are drawn without it.
     pub fn set_grade_change(&mut self, change: Option<crate::grade::GradeChange>) {
         self.grade_change = change;
+    }
+
+    /// Draws the world without the image space of its cell or weather
+    /// ([`Lighting::image_space`]), to compare.
+    pub fn set_place_grade_off(&mut self, off: bool) {
+        self.place_grade_off = off;
     }
 
     /// Leaves the world out of the frames: the sky, the landscape (and its
@@ -1582,7 +1591,13 @@ impl Renderer {
         let scene_view = water_on.then(|| self.water_scene_view()).flatten();
         // A grade: the frame goes to a texture and is copied to `target`
         // graded at the end.
+        // Under water the water's own, else the place's (not over a
+        // menu's scene or the world map).
         let grade = under.as_ref().and_then(|(style, _)| style.image_space);
+        let place = lighting
+            .image_space
+            .filter(|_| world && !self.place_grade_off);
+        let grade = grade.or(place);
         // The running modifiers go on top, over the world only.
         let grade = match self.grade_change.filter(|_| world) {
             Some(change) => Some(grade.unwrap_or_default().changed(&change)),
