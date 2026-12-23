@@ -164,6 +164,51 @@ fn what_a_script_places_is_seen_used_and_stays() {
     assert!(!r.scene.keyed.contains(&gone.0), "made after the save");
 }
 
+/// What the disintegrate scripts do to a body (`magicAttachAshPileOnDeath`),
+/// on an actor of the Mare: see-through, then the default ash pile in its
+/// place, searched as the body.
+#[test]
+#[ignore = "needs SKYRIM_DATA"]
+fn a_body_turned_to_ash_leaves_a_pile_that_is_searched() {
+    use sky_papyrus::{ObjRef, Value};
+    let Some(mut r) = start() else { return };
+    steps(&mut r, 60);
+    let rt = r.session.runtime().expect("runtime");
+    let world = rt.world();
+    let named = |edid: &str| {
+        world
+            .ids_with_signature(*b"ACHR")
+            .into_iter()
+            .find(|&a| rt.base_of(a).and_then(|b| world.edid_of(b)).as_deref() == Some(edid))
+            .expect("placed")
+    };
+    let hulda = named("Hulda");
+    let key = sky_game::adapt::actor_key(hulda);
+    assert!(r.scene.keyed.contains(&hulda.0), "she is there");
+    let call = |r: &mut Headless, name: &str, args: Vec<Value>| {
+        let rt = r.session.runtime_mut().expect("runtime");
+        let this = ObjRef::new(sky_runtime::form_handle(hulda), "Actor");
+        rt.vm_mut().call_method(this, name, args);
+        steps(r, 3);
+    };
+    call(&mut r, "SetAlpha", vec![Value::Float(0.5)]);
+    assert_eq!(r.scene.alphas, [(key, 0.5)]);
+    call(&mut r, "Kill", vec![Value::None]);
+    call(&mut r, "AttachAshPile", vec![]);
+    call(&mut r, "SetCriticalStage", vec![Value::Int(4)]);
+    let rt = r.session.runtime().expect("runtime");
+    let pile = rt.bodies()[0].pile.expect("a pile");
+    let base = rt.base_of(pile).and_then(|b| rt.world().edid_of(b));
+    assert_eq!(base.as_deref(), Some("DefaultAshPile1"));
+    assert!(r.scene.keyed.contains(&pile.0), "the pile is shown");
+    assert!(!r.scene.keyed.contains(&hulda.0), "and the body is not");
+    let rt = r.session.runtime_mut().expect("runtime");
+    let (me, body) = (rt.player(), rt.behind_pile(pile));
+    assert_eq!(body, hulda);
+    let found = rt.activate(body, Some(me)).action;
+    assert_eq!(found, sky_runtime::DefaultAction::Container);
+}
+
 /// Survival Mode's heat trigger, a sphere its alias script moves from a
 /// holding cell to a fire: it is sensed where it stands, also after the
 /// player leaves the cell and comes back.

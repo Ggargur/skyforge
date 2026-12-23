@@ -79,8 +79,10 @@ fn addon_piece_id(key: &str, slot: u32, index: usize) -> u64 {
 }
 
 /// `m` at opacity `fade` (0 to 1): its opacity scaled, and blended when
-/// it was not, so an opaque model fades too.
-pub(super) fn faded(mut m: Material, fade: f32) -> Material {
+/// it was not, so an opaque model fades too. The shader multiplies the
+/// opacity in before the alpha test, so the threshold is scaled with it:
+/// what was cut stays cut, and nothing more.
+pub(in crate::scene) fn faded(mut m: Material, fade: f32) -> Material {
     let fade = if fade.is_finite() {
         fade.clamp(0.0, 1.0)
     } else {
@@ -90,7 +92,11 @@ pub(super) fn faded(mut m: Material, fade: f32) -> Material {
         return m;
     }
     m.opacity *= fade;
+    if let Some(test) = &mut m.alpha.test {
+        test.threshold *= fade;
+    }
     if m.alpha.blend.is_none() {
+        m.cover = true;
         m.alpha.blend = Some(AlphaBlend {
             src: BlendFactor::SrcAlpha,
             dst: BlendFactor::OneMinusSrcAlpha,
@@ -364,6 +370,13 @@ mod tests {
         assert!(opaque.alpha.blend.is_none());
         let half = faded(opaque.clone(), 0.5);
         assert_eq!(half.opacity, 0.5);
+        assert!(half.cover, "its own alpha is no opacity");
+        let mut cut = Material::default();
+        cut.alpha.test = Some(crate::material::AlphaTest {
+            func: crate::material::AlphaCompare::Greater,
+            threshold: 0.5,
+        });
+        assert_eq!(faded(cut, 0.5).alpha.test.unwrap().threshold, 0.25);
         assert_eq!(
             half.alpha.blend,
             Some(AlphaBlend {
@@ -386,6 +399,7 @@ mod tests {
         additive.opacity = 0.8;
         let m = faded(additive, 0.5);
         assert!((m.opacity - 0.4).abs() < 1e-6);
+        assert!(!m.cover);
         assert_eq!(m.alpha.blend.unwrap().src, BlendFactor::One);
     }
 

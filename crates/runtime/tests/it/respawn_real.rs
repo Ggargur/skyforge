@@ -356,3 +356,45 @@ fn a_persistent_actor_of_the_open_world_respawns_with_its_grid_cell() {
     }
     panic!("no persistent actor of Tamriel respawns ({tried} tried)");
 }
+
+/// `dunHalldirBossBattle2` hides Halldir once, at a quest stage: he stays
+/// hidden through a reset of his cell before the fight, though he would
+/// respawn were he dead (his base data is a leveled draugr's, with the
+/// Respawn flag).
+#[test]
+#[ignore = "needs SKYRIM_DATA"]
+fn a_boss_a_quest_hid_stays_hidden_through_a_reset() {
+    let Some((world, vfs)) = open() else { return };
+    let mut rt = new_game(&world, &vfs);
+    let cell = world.interior_id("HalldirsCairn01").expect("the cairn");
+    let refs = world.cell_residents(cell);
+    let boss = refs
+        .iter()
+        .copied()
+        .find(|&r| {
+            rt.base_of(r)
+                .is_some_and(|b| edid(&world, b) == "dunHalldirsBoss")
+        })
+        .expect("Halldir");
+    rt.cell_shown(cell);
+    rt.reference_loaded(boss);
+    assert!(rt.actor_respawns(boss) && !rt.is_dead(boss) && !rt.is_disabled(boss));
+    let hidden = sky_runtime::actor_bodies::Body {
+        actor: boss,
+        alpha: 0.0,
+        target: 0.0,
+        stage: 0,
+        pile: None,
+    };
+    let mut snap = rt.snapshot();
+    snap.bodies = vec![hidden];
+    rt.restore(&snap);
+    rt.cell_shown(cell);
+    rt.cell_hidden(cell, &refs);
+    step(&mut rt, 1000.0);
+    world.cell_assembled(cell);
+    step(&mut rt, 0.0);
+    let left = world.leveling().cells()[&cell];
+    assert_eq!(left.hours, world.leveling().clock(), "it reset just now");
+    assert_eq!(rt.bodies(), [hidden]);
+}

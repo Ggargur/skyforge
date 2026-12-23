@@ -265,6 +265,7 @@ impl State {
         self.controls.restrained.remove(&id);
         self.followers.dressed.remove(&id);
         crate::script_effects::leave_out(&mut self.script_effects, |&x| x == id);
+        self.forget_body_reference(id);
         self.forget_level(id);
     }
 }
@@ -316,6 +317,11 @@ impl RuntimeSnapshot {
         self.controls.restrained.retain(|a| !out(a));
         self.followers.dressed.retain(|a| !out(a));
         crate::script_effects::leave_out(&mut self.script_effects, out);
+        // A pile whose actor is not saved is taken away.
+        let piles = crate::actor_bodies::leave_out(&mut self.bodies, out);
+        for r in &mut self.refs {
+            r.disabled |= piles.contains_key(&r.id);
+        }
         // Only references: an encounter zone is a base record, never a
         // temporary reference, so its kept level stays.
         self.progression.locks.references.retain(|r, _| !out(r));

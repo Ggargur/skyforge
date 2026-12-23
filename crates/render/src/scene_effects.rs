@@ -15,7 +15,7 @@ use super::ResidentShape;
 use super::Scene;
 
 #[path = "scene_shaded.rs"]
-mod shaded;
+pub(super) mod shaded;
 use crate::batch::{DrawItem, MaterialId, ParticleDraw, ParticleFrame, SkinnedItem};
 use crate::effect_model::EffectGraph;
 use crate::gpu::Renderer;

@@ -113,6 +113,21 @@ summoned creature sent away). TODO(unverified): that death,
 disabling and leaving the cell do not, and that playing one again starts it
 over.
 
+Bodies (`sky_runtime::actor_bodies`):
+
+- `Actor.SetAlpha` draws an actor see-through, what it wears and holds with
+  it (copies of its materials, blended, the alpha test's threshold scaled so
+  the cut-outs keep their shape). A fade takes one second over the whole
+  range and the player never goes under 0.1 (both TODO(unverified)). Spell
+  effects, membranes and addon models on a faded actor are not faded.
+  Blended draws write no depth, so a see-through body shows its far parts.
+- `Actor.AttachAshPile` places the pile where the actor is; activating it
+  opens the actor. `None` is `DefaultAshPile1` (TODO(unverified)); a leveled
+  list is not resolved. `Actor.SetCriticalStage` 2 and 4 take the body out of
+  sight and reach; the player is never removed. Coming back to life, by a
+  script or a cell reset, and `Delete` give the body back and take the pile.
+  The living keep theirs through a reset (TODO(unverified)).
+
 Line of sight: `Actor.HasLOS`, `RegisterForLOS`,
 `RegisterForSingleLOSGain`, `RegisterForSingleLOSLost` and
 `UnregisterForLOS` (on a form, an alias or an active effect), with

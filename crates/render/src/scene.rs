@@ -56,6 +56,8 @@ pub use face::{FaceExpression, HeadLook};
 use sky_hkx::AnimationContainer;
 use sky_hkx::graph::{ClipSample, MAX_CLIPS};
 
+#[path = "scene_alpha.rs"]
+mod alpha;
 #[path = "scene_body.rs"]
 mod body;
 #[path = "scene_doors.rs"]
@@ -694,6 +696,8 @@ pub struct Scene {
     face_tris: TriCache,
     face_vfs: Arc<Vfs>,
     dead_forks: Vec<MeshId>,
+    /// Actors drawn see-through ([`Scene::set_actor_alphas`]).
+    alphas: alpha::Alphas,
     /// Heads turned ([`Scene::set_actor_look`]).
     looks: HashMap<String, HeadLook>,
     /// The view model's draws in `actor_skinned` and `actor_static`
@@ -801,6 +805,7 @@ impl Scene {
             empty_clip: Arc::default(),
             actor_skinned: Vec::new(),
             actor_static: Vec::new(),
+            alphas: Default::default(),
             actors_dirty: false,
             unused_rigs: Vec::new(),
             posed: Vec::new(),
@@ -1235,6 +1240,8 @@ impl Scene {
     fn rebuild_actors(&mut self) {
         let t0 = Instant::now();
         self.request_rigs();
+        self.alphas.spans.clear();
+        self.alphas.rebuilt = true;
         let mut base = 0u32;
         let mut skinned = Vec::new();
         let mut statics = Vec::new();
@@ -1374,6 +1381,10 @@ impl Scene {
                 }
             }
             drawn += usize::from(any);
+            if self.alphas.of.contains_key(key) {
+                let spans = (skinned_start..skinned.len(), statics_start..statics.len());
+                self.alphas.spans.push((key.clone(), spans.0, spans.1));
+            }
             if recipe.view_model {
                 view_model = Some((skinned_start..skinned.len(), statics_start..statics.len()));
             }
@@ -1887,6 +1898,7 @@ impl Scene {
         if self.actors_dirty {
             self.rebuild_actors();
         }
+        self.fade_actors(r);
         match self.posed_at {
             None => self.pose_actors(r, true),
             Some(t)
