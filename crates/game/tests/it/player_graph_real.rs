@@ -1385,3 +1385,30 @@ fn what_is_in_the_hands_picks_the_sprint_and_shout_clips() {
         }
     }
 }
+
+#[test]
+#[ignore = "needs SKYRIM_DATA"]
+fn the_sprint_follows_a_change_of_hands_and_a_sheathe_on_the_move() {
+    let Some((p, _)) = male() else { return };
+    let mut g = PlayerGraph::new(p);
+    let mut f = PlayerFrame {
+        grounded: true,
+        drawn: Some(Hands { right: 5, left: 0 }),
+        ..PlayerFrame::default()
+    };
+    go(&mut g, &mut f, 0.0, 3.0);
+    f.sprinting = true;
+    go(&mut g, &mut f, 500.0, 2.0);
+    // A sword for the greatsword: the left arm is empty again.
+    f.drawn = Some(Hands { right: 2, left: 0 });
+    go(&mut g, &mut f, 500.0, 3.0);
+    let s = playing(&g);
+    assert!(any(&s, "mt_sprintforwardsword"), "{s:?}");
+    assert!(any(&s, "mt_sprintforward."), "{s:?}");
+    assert!(!any(&s, "2hm"), "{s:?}");
+    f.drawn = None;
+    go(&mut g, &mut f, 500.0, 3.0);
+    let s = playing(&g);
+    assert!(any(&s, "mt_sprintforward."), "{s:?}");
+    assert!(!any(&s, "sword"), "{s:?}");
+}
