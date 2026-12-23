@@ -102,8 +102,8 @@ impl State {
         inv.held.retain(|&r, &mut h| r != id && h != id);
         inv.stacks.remove(&id);
         inv.dropped.remove(&id);
-        self.magic.charges.retain(|&(h, _), _| h != id);
         inv.gear_hands.remove(&id);
+        self.forget_item_state(id);
         self.magic.forget_actor(id);
         self.ragdoll.forget_actor(id);
         self.shouts.equipped.remove(&id);
@@ -144,8 +144,10 @@ impl RuntimeSnapshot {
         self.items.filled.retain(|a| !out(a));
         self.items.held.retain(|(r, h)| !out(r) && !out(h));
         self.items.stacks.retain(|(r, _, _)| !out(r));
-        self.items.dropped.retain(|(r, _, _)| !out(r));
+        self.items.dropped.retain(|(r, _)| !out(r));
         self.magic.leave_out(gone);
+        self.crafting.copies.retain(|(h, _, _)| !out(h));
+        self.crafting.tempered.retain(|(h, _, _)| !out(h));
         self.shouts.equipped.retain(|(a, _)| !out(a));
         self.shouts.recovery.retain(|(a, _)| !out(a));
         self.crime.resisting.retain(|a| !out(a));

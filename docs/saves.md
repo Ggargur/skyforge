@@ -67,10 +67,10 @@ dropped and reported.
 - items (section `INVT`, version 3): every inventory with its equipped and
   stolen items (the player's, containers', bodies'), what each hand holds, the containers already
   filled, the seed their leveled lists roll with, the references picked up
-  and who holds them, dropped stacks, and the improvements and used charge of
-  what lies dropped; see [Items](items.md#saves);
+  and who holds them, dropped stacks, and the copies (quality and used charge)
+  of what lies dropped; see [Items](items.md#saves);
 - magic: the effects on actors and their time left, abilities applied, the
-  spells in hands, weapon charge used and poisons on weapons (section
+  spells in hands and poisons on weapons (section
   `MAGI`); the summoned creatures, their casters and their time left
   (section `SUMN`, the creatures themselves are references made at play; a
   save without it has no summons); shouts: the words of power learned and unlocked, the shout in
@@ -99,8 +99,8 @@ dropped and reported.
   no cell left, so none resets until the player leaves it; see
   [Progression](progression.md#resets);
 - crafting: the effects known of each ingredient, the enchantments known,
-  the potions, enchantments and items made, the improvements and trapped
-  souls of each stack, and the enchantments worn apparel applied (section
+  the potions, enchantments and items made, the copies of each stack (quality
+  or trapped soul, and used charge), and the enchantments worn apparel applied (section
   `CRFT`); a save without it knows nothing; see
   [Crafting](crafting.md#saves);
 - thievery: the strain on the lockpick in hand, the locks picked (each

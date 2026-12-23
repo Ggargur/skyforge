@@ -191,11 +191,17 @@ one entry per improved item, best first:
 - The items not improved leave a stack first: when taken, sold, dropped or
   moved to a container.
 - After those, the worst improved ones leave, and their quality goes with them.
-- The best one is the one worn, and the one the menus show. With the same
-  weapon in both hands, the left hand holds the second best.
-- A dropped item keeps its quality while it lies there and gives it to whoever
-  picks it up. An inventory emptied by a vendor's restock or a cell reset
-  forgets the qualities (and used charges) of what it held.
+- Each copy keeps its quality and the used charge of its enchantment
+  together, wherever it goes: given, sold, dropped and picked up, taken by the
+  guards and given back.
+- What is equipped is the best copy at that moment, and it stays that copy
+  while equipped, even when a better one arrives. The menus show the copy worn
+  or in the right hand, else the best. With the same weapon in both hands, each
+  hand has its own copy.
+- An inventory emptied by a vendor's restock or a cell reset forgets the
+  qualities and used charges of what it held.
+- TODO(unverified): the original lists the copies apart and the player picks
+  one. The port shows one row per form.
 
 ## Alchemy
 
@@ -275,7 +281,9 @@ base's name), and is worth the base's value plus the effects' costs.
 Experience is 1 per item.
 
 **Recharging** gives a weapon its soul's charge through "Mod Soul Gem
-Recharge" (entry point 49: Soul Squeezer). Experience is
+Recharge" (entry point 49: Soul Squeezer). Of several copies of a weapon
+the most used one is filled (TODO(unverified): the original fills the one
+chosen). Experience is
 `fSkillUsageRechargeMult` (0.0002) × the charge given.
 
 **Worn apparel** with a constant-effect enchantment puts that enchantment on
@@ -304,7 +312,7 @@ hold.
 The soul goes to the smallest empty gem of the caster's that holds it, and the
 HUD says `sSoulCaptured`. Vanilla empty gems do not name a filled form, since
 the game keeps the soul on the inventory entry. So the soul is kept on the
-gem's stack, by holder and form, in the same per-stack list as improvements:
+gem's stack, by holder and form, in the same list of copies as improvements:
 
 - The soul moves with the gem and is saved.
 - A gem's best soul is the one used.
@@ -331,7 +339,9 @@ Section `CRFT` (version 1) holds:
 - the effects known of each ingredient;
 - the enchantments known;
 - the potions, enchantments and items made, each with its effects;
-- the per-stack levels: improvements and trapped souls;
+- the copies of each stack that are not plain: quality (or trapped soul) and
+  used charge, by place (the hands hold the first places). A save from before
+  lists levels only, with the used charge in `MAGI`;
 - the enchantments applied by worn apparel.
 
 A save without the section loads knowing nothing. If a plugin is gone, what it

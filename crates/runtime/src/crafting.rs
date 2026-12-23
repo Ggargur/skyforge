@@ -24,18 +24,12 @@
 //! # Improvements
 //!
 //! An improved (tempered) weapon or armor keeps its form; the quality
-//! level ([`crate::smithing`]) is kept by holder and form, one entry per
-//! improved item. The ones not improved go first when some of a stack
-//! leave. Moved to another holder (sold, bought, given, put in a
-//! container, pickpocketed) the improvement goes with them; otherwise
-//! (dropped in the world, removed by a script, used up) it is lost.
-//! The stack shows its best.
-//! TODO(unverified): the game keeps each improved item apart in the
-//! inventory, and a dropped one keeps its improvement on the reference.
-//!
+//! level ([`crate::smithing`]) and the charge used of its enchantment are
+//! kept together per copy ([`crate::copies`]) and go where the copy goes.
 //! A soul trapped in an empty soul gem is kept the same way, its soul
 //! size (1 petty .. 5 grand) as the level ([`crate::enchanting`]):
 //! soul gems are never improved.
+//! TODO(unverified): the original lists the copies apart in the inventory.
 //!
 //! # Worn enchantments
 //!
@@ -57,6 +51,7 @@ use sky_records::RecordView;
 use sky_records::items::{Ingr, Slgm};
 use sky_world::items::{ItemInfo, ItemType};
 
+use crate::copies::ItemCopy;
 use crate::magic::{CREATED_ITEM_WEIGHT, ItemEffect, MagicItem, MagicKind};
 use crate::natives::lock;
 use crate::state::State;
@@ -213,7 +208,11 @@ pub struct CraftingSnapshot {
     pub items: Vec<CreatedItem>,
     /// Holder, form, the quality levels of its improved items (best
     /// first).
+    /// first). Read from a save from before `copies`; a new one holds
+    /// none.
     pub tempered: Vec<(GlobalFormId, GlobalFormId, Vec<u16>)>,
+    /// Holder, form, its copies by place ([`crate::copies`]).
+    pub copies: Vec<(GlobalFormId, GlobalFormId, Vec<ItemCopy>)>,
     /// The worn enchantments applied to an actor, sorted.
     pub worn: Vec<(GlobalFormId, Vec<GlobalFormId>)>,
 }
@@ -291,12 +290,10 @@ pub(crate) struct CraftingData {
     pub(crate) potions: BTreeMap<GlobalFormId, CreatedPotion>,
     pub(crate) enchantments: BTreeMap<GlobalFormId, CreatedEnchantment>,
     pub(crate) items: BTreeMap<GlobalFormId, CreatedItem>,
-    pub(crate) tempered: BTreeMap<(GlobalFormId, GlobalFormId), Vec<u16>>,
-    /// The improvements of the items that just left a holder (moved
-    /// with them by `transfer`).
-    pub(crate) popped: Vec<u16>,
-    /// The charge used of the last of a form that just left a holder.
-    pub(crate) popped_charge: f32,
+    pub(crate) copies: BTreeMap<(GlobalFormId, GlobalFormId), Vec<ItemCopy>>,
+    /// The copies that just left a holder (moved with their items by
+    /// `transfer`).
+    pub(crate) popped: Vec<ItemCopy>,
     pub(crate) worn: BTreeMap<GlobalFormId, Vec<GlobalFormId>>,
     /// The dead whose soul was trapped: one body gives one soul (until
     /// it lives again).
@@ -323,10 +320,9 @@ impl CraftingData {
             potions,
             enchantments,
             items,
-            tempered,
+            copies,
             // Within a call.
             popped: _,
-            popped_charge: _,
             worn,
             // TODO(unverified): not saved; a body trapped before a load
             // can be trapped again after it.
@@ -342,9 +338,10 @@ impl CraftingData {
             potions: potions.values().cloned().collect(),
             enchantments: enchantments.values().cloned().collect(),
             items: items.values().cloned().collect(),
-            tempered: tempered
+            tempered: Vec::new(),
+            copies: copies
                 .iter()
-                .map(|(&(h, f), q)| (h, f, q.clone()))
+                .map(|(&(h, f), c)| (h, f, c.clone()))
                 .collect(),
             worn: worn.iter().map(|(&a, l)| (a, l.clone())).collect(),
         }
@@ -363,7 +360,12 @@ impl State {
         s
     }
 
-    pub(crate) fn restore_crafting(&mut self, s: &CraftingSnapshot) {
+    pub(crate) fn restore_crafting(
+        &mut self,
+        s: &CraftingSnapshot,
+        charges: &[(GlobalFormId, GlobalFormId, f32)],
+    ) {
+        self.restore_copies(&s.copies, &s.tempered, charges);
         let c = &mut self.crafting;
         c.known_effects = s.known_effects.iter().copied().collect();
         c.known_enchantments = s.known_enchantments.iter().copied().collect();
@@ -382,14 +384,8 @@ impl State {
                 (i.id, CreatedItem { name, ..i.clone() })
             })
             .collect();
-        c.tempered = s
-            .tempered
-            .iter()
-            .map(|(h, f, q)| ((*h, *f), q.clone()))
-            .collect();
         c.worn = s.worn.iter().cloned().collect();
         c.popped.clear();
-        c.popped_charge = 0.0;
         c.souls_taken.clear();
         c.ep = None;
         c.events.clear();
@@ -567,80 +563,6 @@ impl State {
     /// The enchantment `item` carries (its `EITM`, or the one made).
     pub fn item_enchantment(&self, item: GlobalFormId) -> Option<GlobalFormId> {
         self.item_info(item).and_then(|i| i.enchantment)
-    }
-
-    // --------------------------------------------------- improvements
-
-    /// The quality levels of `holder`'s improved `form`s, best first.
-    pub fn tempered(&self, holder: GlobalFormId, form: GlobalFormId) -> &[u16] {
-        self.crafting
-            .tempered
-            .get(&(holder, form))
-            .map_or(&[], Vec::as_slice)
-    }
-
-    /// The quality level of `holder`'s best `form` (0: not improved).
-    pub fn best_temper(&self, holder: GlobalFormId, form: GlobalFormId) -> u16 {
-        self.tempered(holder, form).first().copied().unwrap_or(0)
-    }
-
-    /// Sets the quality of one of `holder`'s `form`s: the worst one
-    /// below `quality` (one not improved first).
-    pub(crate) fn add_temper(&mut self, holder: GlobalFormId, form: GlobalFormId, quality: u16) {
-        let count = self.item_count(holder, form) as usize;
-        if count == 0 || quality == 0 {
-            return;
-        }
-        let c = &mut self.crafting;
-        if c.tempered.len() >= MAX_CREATED && !c.tempered.contains_key(&(holder, form)) {
-            return;
-        }
-        let list = c.tempered.entry((holder, form)).or_default();
-        if list.len() >= count {
-            // All are improved: the worst is improved again.
-            list.pop();
-        }
-        list.push(quality);
-        list.sort_unstable_by(|a, b| b.cmp(a));
-        list.truncate(count);
-    }
-
-    /// `holder` has `left` of `form` now: the improvements beyond go (the
-    /// worst first) into `popped`.
-    pub(crate) fn trim_tempered(&mut self, holder: GlobalFormId, form: GlobalFormId, left: u32) {
-        let c = &mut self.crafting;
-        let Some(list) = c.tempered.get_mut(&(holder, form)) else {
-            return;
-        };
-        while list.len() > left as usize {
-            if let Some(q) = list.pop() {
-                c.popped.push(q);
-            }
-        }
-        if list.is_empty() {
-            c.tempered.remove(&(holder, form));
-        }
-    }
-
-    /// Gives what the last `take` popped to `holder`'s `form`, `given`
-    /// of which it just got. The used charge is one per holder and form:
-    /// a holder that had the form keeps its own.
-    pub(crate) fn give_popped(&mut self, holder: GlobalFormId, form: GlobalFormId, given: u32) {
-        let popped = std::mem::take(&mut self.crafting.popped);
-        for q in popped {
-            self.add_temper(holder, form, q);
-        }
-        let used = std::mem::take(&mut self.crafting.popped_charge);
-        if used > 0.0 && given > 0 && self.item_count(holder, form) == given {
-            self.set_charge_used(holder, form, used);
-        }
-    }
-
-    /// Forgets the improvements and used charge of all `holder` has (its
-    /// inventory is emptied).
-    pub(crate) fn forget_item_state(&mut self, holder: GlobalFormId) {
-        self.crafting.tempered.retain(|&(h, _), _| h != holder);
-        self.magic.charges.retain(|&(h, _), _| h != holder);
     }
 
     // --------------------------------------------------- worn magic
@@ -863,7 +785,7 @@ impl crate::Runtime {
         lock(&self.shared).item_enchantment(item)
     }
     pub fn tempered(&self, holder: GlobalFormId, form: GlobalFormId) -> Vec<u16> {
-        lock(&self.shared).tempered(holder, form).to_vec()
+        lock(&self.shared).tempered(holder, form)
     }
     pub fn best_temper(&self, holder: GlobalFormId, form: GlobalFormId) -> u16 {
         lock(&self.shared).best_temper(holder, form)
