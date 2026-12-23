@@ -2166,10 +2166,7 @@ fn a_greater_power_is_refused_for_a_day_after_its_use_and_says_so() {
     acts(&mut a, &mut turn, vec![Act::ShoutRelease]);
     assert!(!a.rt.power_ready(power));
     a.rt.take_messages();
-    assert_eq!(
-        a.driver.combat.player_shout(&a.rt),
-        Err(NoShout::PowerUsed)
-    );
+    assert_eq!(a.driver.combat.player_shout(&a.rt), Err(NoShout::PowerUsed));
     acts(&mut a, &mut turn, vec![Act::Shout]);
     assert!(a.driver.combat.player_shouting().is_none());
     let said = a.rt.take_messages();

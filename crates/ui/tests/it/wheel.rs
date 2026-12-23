@@ -8,7 +8,7 @@ use std::time::Duration;
 use ruffle_render::backend::ViewportDimensions;
 use ruffle_render::backend::null::NullRenderer;
 use sky_ui::{
-    CraftingKind, CraftingMenu, DialogueMenu, DialogueTopic, FavoriteEntry, EquipMark, HudState,
+    CraftingKind, CraftingMenu, DialogueMenu, DialogueTopic, EquipMark, FavoriteEntry, HudState,
     ItemCard, ItemKind, ItemMenu, ItemMenuKind, JournalData, JournalMenu, JournalPage,
     JournalQuest, MagicEntry, MagicSection, MainMenu, Menu, MenuItem, PlayerInfo, SaveRow,
     UiAssets, UiLayer, UiMouse, UiOptions, Value,
@@ -182,7 +182,11 @@ fn the_journals_quest_and_save_lists_scroll() {
     m.open(JournalPage::System, JournalData::default());
     settle!(m);
     // LOAD.
-    for key in [sky_ui::UiKey::Down, sky_ui::UiKey::Down, sky_ui::UiKey::Enter] {
+    for key in [
+        sky_ui::UiKey::Down,
+        sky_ui::UiKey::Down,
+        sky_ui::UiKey::Enter,
+    ] {
         m.key(key, true);
         m.key(key, false);
         settle!(m);
@@ -207,7 +211,11 @@ fn the_main_menus_save_list_scrolls() {
     m.show(true);
     settle!(m);
     // Continue, New, Load: the list of saves.
-    for key in [sky_ui::UiKey::Down, sky_ui::UiKey::Down, sky_ui::UiKey::Enter] {
+    for key in [
+        sky_ui::UiKey::Down,
+        sky_ui::UiKey::Down,
+        sky_ui::UiKey::Enter,
+    ] {
         m.key(key, true);
         m.key(key, false);
         settle!(m);
@@ -271,7 +279,12 @@ fn the_layer_sends_the_wheel_to_the_menu_in_front() {
     run!();
     let list = "_root.Menu_mc.InventoryLists_mc.ItemsListHolder.List_mc";
     let at = |ui: &mut UiLayer, path: &str| {
-        number(ui.item_menu(kind).unwrap().menu_mut().get(&format!("{path}.scrollPosition")))
+        number(
+            ui.item_menu(kind)
+                .unwrap()
+                .menu_mut()
+                .get(&format!("{path}.scrollPosition")),
+        )
     };
     let (x, y) = ui
         .item_menu(kind)

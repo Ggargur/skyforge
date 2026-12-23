@@ -224,7 +224,10 @@ fn the_games_greater_powers_are_once_a_day_and_its_lesser_ones_are_not() {
             .find(|&id| world.edid_of(id).is_some_and(|e| e == edid))
             .unwrap_or_else(|| panic!("no {edid}"))
     };
-    for (edid, ready) in [("PowerNordBattleCry", false), ("PowerKhajiitNightEye", true)] {
+    for (edid, ready) in [
+        ("PowerNordBattleCry", false),
+        ("PowerKhajiitNightEye", true),
+    ] {
         let id = power(edid);
         rt.use_power(id);
         assert_eq!(rt.power_ready(id), ready, "{edid}");

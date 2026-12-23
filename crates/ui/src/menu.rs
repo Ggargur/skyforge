@@ -16,7 +16,8 @@ use ruffle_core::backend::navigator::{
 use ruffle_core::config::Letterbox;
 use ruffle_core::context::UpdateContext;
 use ruffle_core::events::{
-    KeyDescriptor, KeyLocation, LogicalKey, MouseButton, MouseWheelDelta, NamedKey, PhysicalKey, TextControlCode,
+    KeyDescriptor, KeyLocation, LogicalKey, MouseButton, MouseWheelDelta, NamedKey, PhysicalKey,
+    TextControlCode,
 };
 use ruffle_core::external::{ExternalInterfaceProvider, FsCommandProvider};
 use ruffle_core::indexmap::IndexMap;
@@ -287,12 +288,23 @@ fn letter_key(c: char) -> PhysicalKey {
 /// Mouse input in window pixels.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum UiMouse {
-    Move { x: f64, y: f64 },
-    Down { x: f64, y: f64 },
-    Up { x: f64, y: f64 },
+    Move {
+        x: f64,
+        y: f64,
+    },
+    Down {
+        x: f64,
+        y: f64,
+    },
+    Up {
+        x: f64,
+        y: f64,
+    },
     /// The wheel turned by `lines` (positive away from the player), over
     /// where the pointer was last.
-    Wheel { lines: f64 },
+    Wheel {
+        lines: f64,
+    },
 }
 
 type Shared<T> = Rc<RefCell<T>>;

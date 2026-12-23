@@ -379,9 +379,9 @@ impl State {
 
     /// The player used `power`: a greater one is spent for a day.
     pub fn use_power(&mut self, power: GlobalFormId) {
-        let greater = self.magic_item(power).is_some_and(|i| {
-            i.kind == MagicKind::Spell && i.spell_type == spell_type::POWER
-        });
+        let greater = self
+            .magic_item(power)
+            .is_some_and(|i| i.kind == MagicKind::Spell && i.spell_type == spell_type::POWER);
         if !greater {
             return;
         }
