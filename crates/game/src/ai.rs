@@ -39,10 +39,12 @@ use crate::adapt::{actor_key, actor_recipe, is_visible, model_matrix};
 use crate::animation::Animator;
 use crate::combat::RELEASE_EVENT;
 use crate::combat::killmove;
+use crate::combat::{PLAYER_HEIGHT, SIGHT_ASKS};
 use crate::door_use::{DoorUse, InnerDoor};
 use crate::idles::{FurnitureAsk, IdleTree, project_behavior};
 use crate::player_graph::{PlayerAct, PlayerFrame, PlayerGraph};
 use crate::root_motion::Offset;
+use crate::sight::{Eye, Looked};
 use crate::stream::grid_of;
 use crate::travel::SpaceKey;
 
@@ -1217,6 +1219,8 @@ pub struct AiDriver {
     /// Animation events raised since the last tick that scripts wait on
     /// (`None`: the player's), in order.
     anim_events: Vec<(Option<GlobalFormId>, String)>,
+    /// The camera, for what a script asks of the player's sight.
+    eye: Option<Eye>,
     /// The actors that fly ([`crate::flight`]).
     flights: crate::flight::Flights,
     /// How high the furniture clips hold the pelvis, to put the root of
@@ -1297,6 +1301,7 @@ impl AiDriver {
             graphs_told: HashMap::new(),
             graph_events: HashMap::new(),
             anim_events: Vec::new(),
+            eye: None,
             flights: crate::flight::Flights::default(),
             pelvis: None,
             flight_prune_in: 0.0,
@@ -1977,6 +1982,7 @@ impl AiDriver {
             self.idles = Some(tree);
         }
         let departed = std::mem::take(&mut self.departed);
+        let ground = (f.ground_ready)(f.player);
         if let Some(rt) = runtime.as_deref_mut() {
             rt.forget_actor_packages(&departed);
             for a in rt.take_package_evaluations() {
@@ -2064,8 +2070,107 @@ impl AiDriver {
                 self.tell_player_swing(rt);
             }
             self.send_pending(rt.player());
+            // Not while the ground is loading: nothing would be in the way.
+            if ground {
+                self.answer_sight(f.world, rt, collision.as_deref(), f.player);
+            }
         }
         (events, stats)
+    }
+
+    /// The camera the player looks through from now on.
+    pub fn look_from(&mut self, eye: Eye) {
+        self.eye = Some(eye);
+    }
+
+    /// Answers what scripts ask of who sees what ([`crate::sight`]).
+    fn answer_sight(
+        &mut self,
+        world: &World<'_>,
+        rt: &mut Runtime,
+        collision: Option<&CollisionWorld>,
+        player: Vec3,
+    ) {
+        for (viewer, target) in rt.sight_asks(SIGHT_ASKS) {
+            let seen = self.sees(world, rt, collision, player, viewer, target);
+            rt.sight_result(viewer, target, seen);
+        }
+    }
+
+    /// Whether `viewer` sees `target` now; None when one of them is not
+    /// loaded (a cell still being read is not a thing looked away from).
+    /// A dead viewer and what is disabled see and are seen by nobody.
+    fn sees(
+        &self,
+        world: &World<'_>,
+        rt: &Runtime,
+        collision: Option<&CollisionWorld>,
+        player: Vec3,
+        viewer: GlobalFormId,
+        target: GlobalFormId,
+    ) -> Option<bool> {
+        let me = rt.player();
+        if rt.is_dead(viewer) || rt.is_disabled(viewer) || rt.is_disabled(target) {
+            return Some(false);
+        }
+        let looked = self.looked_at(world, rt, player, target)?;
+        if viewer == me {
+            // Without a camera told, from the player's own eyes all round.
+            let from = self.eye.map_or(
+                player + Vec3::Z * PLAYER_HEIGHT * crate::combat::EYES,
+                |e| e.position,
+            );
+            let eye = self.eye;
+            return Some(looked.seen_from(from, collision, |p| eye.is_none_or(|e| e.frames(p))));
+        }
+        let a = self.ai.actor(viewer)?;
+        let (feet, yaw) = (a.feet(), a.yaw());
+        let set = &self.combat.config.detection;
+        let exterior = matches!(
+            rt.parent_cell(viewer).and_then(|c| space_of_cell(world, c)),
+            Some(SpaceKey::Exterior(_))
+        );
+        let from = feet + Vec3::Z * a.capsule().height * crate::combat::EYES;
+        Some(looked.seen_from(from, collision, |p| {
+            let to = p - feet;
+            let off = (to.y.atan2(to.x) - yaw + std::f32::consts::PI)
+                .rem_euclid(std::f32::consts::TAU)
+                - std::f32::consts::PI;
+            to.length() < set.reach(exterior) && off.abs() <= set.view_cone * 0.5
+        }))
+    }
+
+    /// The points of `target` to look at, when it is there.
+    fn looked_at(
+        &self,
+        world: &World<'_>,
+        rt: &Runtime,
+        player: Vec3,
+        target: GlobalFormId,
+    ) -> Option<Looked> {
+        if target == rt.player() {
+            return Some(Looked::actor(player, PLAYER_HEIGHT));
+        }
+        if let Some(a) = self.ai.actor(target) {
+            return Some(Looked::actor(a.feet(), a.capsule().height));
+        }
+        cell_holding(world, rt, target).filter(|c| self.cells.contains_key(c))?;
+        let at = Vec3::from(rt.position(target)?);
+        let bounds = rt
+            .reference_base(target)
+            .and_then(|base| {
+                world.with_record(base, |_, body| {
+                    sky_esp::Subrecords::new(body.data())
+                        .filter_map(Result::ok)
+                        .find(|s| &s.signature.0 == b"OBND")
+                        .and_then(|s| sky_records::field::decode_bounds(s.data).ok())
+                })
+            })
+            .and_then(Result::ok)
+            .flatten()
+            .unwrap_or_default();
+        let corner = |c: [i16; 3]| Vec3::from(c.map(f32::from));
+        Some(Looked::object(at, corner(bounds.min), corner(bounds.max)))
     }
 
     /// What the fliers do on their own ([`crate::flight::Flights::drive`]):

@@ -548,6 +548,26 @@ pub fn library() -> Vec<Script> {
                 "UnregisterForAnimationEvent",
                 nat("None", &[("r", "ObjectReference"), ("e", "String")]),
             )
+            .func(
+                "",
+                "RegisterForLOS",
+                nat("None", &[("v", "Actor"), ("t", "ObjectReference")]),
+            )
+            .func(
+                "",
+                "RegisterForSingleLOSGain",
+                nat("None", &[("v", "Actor"), ("t", "ObjectReference")]),
+            )
+            .func(
+                "",
+                "RegisterForSingleLOSLost",
+                nat("None", &[("v", "Actor"), ("t", "ObjectReference")]),
+            )
+            .func(
+                "",
+                "UnregisterForLOS",
+                nat("None", &[("v", "Actor"), ("t", "ObjectReference")]),
+            )
             .func("", "RegisterForTrackedStatsEvent", nat("None", &[])),
         Script::new("Keyword")
             .extends("Form")
@@ -683,16 +703,18 @@ pub fn library() -> Vec<Script> {
             .func("", "GetSize", nat("Int", &[]))
             .func("", "GetAt", nat("Form", &[i]))
             .func("", "HasForm", nat("Bool", &[("a", "Form")])),
-        Script::new("LeveledItem").extends("Form").func(
-            "",
-            "AddForm",
-            nat("None", &[("a", "Form"), i, ("n", "Int")]),
-        ),
-        Script::new("LeveledActor").extends("Form").func(
-            "",
-            "AddForm",
-            nat("None", &[("a", "Actor"), i]),
-        ),
+        Script::new("LeveledItem")
+            .extends("Form")
+            .func(
+                "",
+                "AddForm",
+                nat("None", &[("a", "Form"), i, ("n", "Int")]),
+            )
+            .func("", "Revert", nat("None", &[])),
+        Script::new("LeveledActor")
+            .extends("Form")
+            .func("", "AddForm", nat("None", &[("a", "Actor"), i]))
+            .func("", "Revert", nat("None", &[])),
         Script::new("Topic")
             .extends("Form")
             .func("", "Add", nat("None", &[])),
@@ -841,6 +863,7 @@ pub fn library() -> Vec<Script> {
         Script::new("Idle").extends("Form"),
         Script::new("Actor")
             .extends("ObjectReference")
+            .func("", "HasLOS", nat("Bool", &[("t", "ObjectReference")]))
             .func("", "PlayIdle", nat("Bool", &[("i", "Idle")]))
             .func("", "SetRestrained", nat("None", &[b]))
             .func("", "SetVehicle", nat("None", &[("v", "ObjectReference")]))
@@ -1303,6 +1326,16 @@ pub fn game_scripts() -> Vec<Script> {
             ),
         Script::new("LeverScript")
             .extends("ObjectReference")
+            .func(
+                "",
+                "OnGainLOS",
+                event(&trace("gain")).params(&[("v", "Actor"), ("t", "ObjectReference")]),
+            )
+            .func(
+                "",
+                "OnLostLOS",
+                event(&trace("lost")).params(&[("v", "Actor"), ("t", "ObjectReference")]),
+            )
             .func("", "OnAnimationEvent", anim_trace("anim"))
             .func(
                 "",

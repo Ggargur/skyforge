@@ -66,6 +66,7 @@ pub mod scripts;
 pub mod session;
 pub mod settings;
 pub mod setup;
+pub mod sight;
 pub mod sink;
 pub mod sky;
 pub mod sleep_wait;

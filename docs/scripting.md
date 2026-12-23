@@ -120,6 +120,21 @@ Bodies (`sky_runtime::actor_bodies`):
   reset (of the living, and of the dead who respawn) and `Delete` give the
   body back and take the pile.
 
+Line of sight: `Actor.HasLOS`, `RegisterForLOS`,
+`RegisterForSingleLOSGain`, `RegisterForSingleLOSLost` and
+`UnregisterForLOS` (on a form, an alias or an active effect), with
+`OnGainLOS` and `OnLostLOS`. The runtime keeps what is asked and the game
+answers it in its AI tick, four pairs a frame of at most three rays each:
+the `HasLOS` calls first, then the registrations in turn, so with many
+registrations each is looked at less often. The player sees what is in
+the camera's picture, an actor what is in its view cone and reach (the
+senses' settings), and both only where a ray to the target's top, middle
+or bottom is clear. `HasLOS` returns a frame later; where no game has
+asked for pairs yet it returns false at once. While one of the two is in
+a cell not loaded, a call returns false and a registration hears nothing.
+The registrations are saved; a load ends a waiting `HasLOS` with false.
+See `sky_runtime::sight` for what is unverified.
+
 Animation events: `RegisterForAnimationEvent` and
 `UnregisterForAnimationEvent` (on a form, an alias or an active effect),
 `OnAnimationEvent` and `OnAnimationEventUnregistered`,
@@ -276,15 +291,32 @@ What the bars lose is the scripts' and the records' own work: a need writes
 the lost points to `Variable02` to `04` and casts an ability whose magnitude
 the perk `Survival_NeedsDamageAttributes` takes from them.
 
-Works (a real-data test and viewer runs): the needs rise with game time, their
-messages, the penalties on the bars and their dark part on the HUD, the
-temperature icon by the compass, eating lowers hunger, the settings row, a
-save. Not yet ([#464](https://github.com/Ggargur/skyforge/issues/464)):
-warmth of armor (`Actor.GetWarmthRating`), so the cold ignores what is worn;
-`Actor.IsOverEncumbered`; `LeveledItem.Revert`;
-`Game.FindClosestReferenceOfAnyTypeInList` (the needs after a boat or
-carriage); no fast travel, less carry weight and levelling up only asleep are
-not checked; fire, sleep and cold water are not checked.
+Most of the mode's own abilities are spells of the player's quest alias
+(`ALSP`): an actor has an alias's spells while it fills it
+(`sky_runtime`'s `alias_packages`). Among them the lower carry weight (150 in
+place of 300), the warm and cold areas by region and height, the warm races'
+and the torch's warmth. Their conditions ask `GetPos`, `IsPlayerInRegion`,
+`IsSwimming` (the player here does not swim), `IsOnFlyingMount` (nothing
+rides a dragon) and `IsOverEncumbered`; a condition function the engine does
+not know passes, so these had to be answered for the abilities not to run
+everywhere.
+
+Works (real-data tests): the needs rise with game time, their messages, the
+penalties on the bars and their dark part on the HUD, the temperature icon by
+the compass, eating lowers hunger, sleeping lowers exhaustion, the warmth of
+worn armor and of a torch, the lower carry weight, fast travel switched off by
+the mode's script (the map then says `sNoFastTravelScriptBlock`), the settings
+row, a save.
+
+Not yet ([#464](https://github.com/Ggargur/skyforge/issues/464)): the warmth
+in the inventory; levelling up only asleep; swimming, so the freezing water;
+`IsMoving` (the standing detector takes the player to stand);
+`Game.FindClosestReferenceOfAnyTypeInList`, which the fast travel check asks
+for an Apocrypha Black Book near the player. Fire and other heat sources do
+not warm: the mode's `Survival_HeatSourceLocatorQuest` fills its aliases by
+"find matching in loaded area", for which the engine offers no loaded
+reference but the player. Raw meat against cooked works (a probe: raw beef
+took 18 of the hunger need, cooked 380).
 
 ## Activation
 

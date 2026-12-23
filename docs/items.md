@@ -260,7 +260,9 @@ remember the player are saved in section `THIF` ([Saves](saves.md)).
 ## Carry weight
 
 What the player carries weighs the sum of its items' weights. It may carry
-its `CarryWeight` actor value (300 without one). Past that it is
+its `CarryWeight` actor value (300 without one): for the player its race's
+starting carry weight (300), 5 more for each level-up into stamina, and what
+effects add or take. Past that it is
 over-encumbered: it walks, and the HUD says so once. The weight is worked out
 again only when an inventory changes (the runtime's inventory revision), never
 per frame.

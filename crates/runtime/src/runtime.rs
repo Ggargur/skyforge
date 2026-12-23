@@ -946,6 +946,7 @@ impl Runtime {
                     st.timers.retain(|t| t.handle != h);
                     st.forms.registrations.retain(|r| r.0 != h);
                     st.anim.drop_owner(h);
+                    st.sight.drop_owner(h);
                 }
             }
             let mut drops = Vec::new();
@@ -956,6 +957,7 @@ impl Runtime {
                     st.timers.retain(|t| t.handle != h);
                     st.forms.registrations.retain(|r| r.0 != h);
                     st.anim.drop_owner(h);
+                    st.sight.drop_owner(h);
                     drops.push(h);
                 }
             }
@@ -1891,6 +1893,21 @@ impl Runtime {
     /// Casts scripts asked for that are not on the caster itself.
     pub fn take_cast_requests(&mut self) -> Vec<crate::magic::CastRequest> {
         lock(&self.shared).take_cast_requests()
+    }
+
+    /// `IsOverEncumbered`.
+    pub fn is_over_encumbered(&mut self, actor: GlobalFormId) -> bool {
+        lock(&self.shared).is_over_encumbered(actor)
+    }
+
+    /// `HasSpell`.
+    pub fn has_spell(&mut self, actor: GlobalFormId, spell: GlobalFormId) -> Option<bool> {
+        lock(&self.shared).has_spell(actor, spell)
+    }
+
+    /// `RemoveSpell`.
+    pub fn remove_spell(&mut self, actor: GlobalFormId, spell: GlobalFormId) -> bool {
+        lock(&self.shared).remove_spell(actor, spell)
     }
 
     /// `AddSpell`.

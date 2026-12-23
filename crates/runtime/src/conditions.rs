@@ -109,6 +109,8 @@ pub(crate) struct Lookups {
     pub(crate) all_locations: Option<Arc<Vec<GlobalFormId>>>,
     pub(crate) locations: HashMap<GlobalFormId, Arc<LocationLists>>,
     pub(crate) cells: HashMap<GlobalFormId, Arc<HashSet<GlobalFormId>>>,
+    /// The regions of the last cell asked about.
+    pub(crate) regions: Option<(GlobalFormId, Arc<Vec<GlobalFormId>>)>,
     /// References created so far.
     pub(crate) created: u32,
 }
@@ -433,6 +435,17 @@ impl Queries for StateQueries<'_> {
     }
     fn position(&mut self, reference: GlobalFormId) -> Option<[f32; 3]> {
         self.st.reference(reference).map(|r| r.position)
+    }
+    fn player_in_region(&mut self, region: GlobalFormId) -> Option<bool> {
+        let cell = self.st.parent_cell(self.st.player);
+        Some(cell.is_some_and(|c| self.st.regions_of(c).contains(&region)))
+    }
+    fn is_swimming(&mut self, actor: GlobalFormId) -> Option<bool> {
+        // TODO(unverified): the player here does not swim yet.
+        (actor == self.st.player).then_some(false)
+    }
+    fn is_over_encumbered(&mut self, actor: GlobalFormId) -> Option<bool> {
+        Some(self.st.is_over_encumbered(actor))
     }
     fn talked_to_player(&mut self, actor: GlobalFormId) -> bool {
         self.st.dialogue.talked.contains(&actor)
@@ -801,6 +814,19 @@ impl State {
         let set = Arc::new(set);
         self.lookups.cells.insert(cell, set.clone());
         set
+    }
+
+    /// The regions `cell` is in; one cell's are remembered (the player's,
+    /// asked about by every region condition).
+    fn regions_of(&mut self, cell: GlobalFormId) -> Arc<Vec<GlobalFormId>> {
+        match &self.lookups.regions {
+            Some((at, regions)) if *at == cell => regions.clone(),
+            _ => {
+                let regions = Arc::new(self.world.cell_regions(cell));
+                self.lookups.regions = Some((cell, regions.clone()));
+                regions
+            }
+        }
     }
 
     fn persistent_refs(&mut self) -> Arc<Vec<GlobalFormId>> {

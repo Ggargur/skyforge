@@ -307,6 +307,25 @@ impl World<'_> {
         })
     }
 
+    /// The regions `cell` is in (`XCLR`); none for what is no cell.
+    pub fn cell_regions(&self, cell: GlobalFormId) -> Vec<GlobalFormId> {
+        self.with_record(cell, |info, body| {
+            if info.signature.0 != *b"CELL" {
+                return Vec::new();
+            }
+            let Ok(c) = Cell::decode(body, info.localized) else {
+                return Vec::new();
+            };
+            c.regions
+                .iter()
+                .filter(|r| !r.is_null())
+                .filter_map(|r| self.order.resolve(info.plugin, r.raw()).ok())
+                .collect()
+        })
+        .and_then(Result::ok)
+        .unwrap_or_default()
+    }
+
     /// The weather list of the regions `cell` is in (`XCLR`): the list of
     /// its highest priority region that has one (`RDAT` type 3 with
     /// `RDWT`). `None` when no region of the cell sets the weather, so
@@ -314,23 +333,8 @@ impl World<'_> {
     /// picks the region (the override flag is set on all but the vanilla
     /// effect regions).
     pub fn cell_weathers(&self, cell: GlobalFormId) -> Option<Vec<ClimateWeather>> {
-        let regions: Vec<GlobalFormId> = self
-            .with_record(cell, |info, body| {
-                if info.signature.0 != *b"CELL" {
-                    return Vec::new();
-                }
-                let Ok(c) = Cell::decode(body, info.localized) else {
-                    return Vec::new();
-                };
-                c.regions
-                    .iter()
-                    .filter(|r| !r.is_null())
-                    .filter_map(|r| self.order.resolve(info.plugin, r.raw()).ok())
-                    .collect()
-            })?
-            .ok()?;
         let mut best: Option<(u8, Vec<ClimateWeather>)> = None;
-        for region in regions {
+        for region in self.cell_regions(cell) {
             if let Some((priority, list)) = self.region_weathers(region)
                 && best.as_ref().is_none_or(|(p, _)| priority > *p)
             {

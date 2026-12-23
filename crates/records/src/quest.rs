@@ -186,6 +186,8 @@ pub struct QuestAlias<'a> {
     pub factions: Vec<FormRef>,
     /// `ALPC`: the AI packages of the actor the alias holds, in order.
     pub packages: Vec<FormRef>,
+    /// `ALSP`: spells the actor the alias holds has while it holds it.
+    pub spells: Vec<FormRef>,
     /// Match conditions.
     pub conditions: Vec<Condition<'a>>,
 }
@@ -365,6 +367,7 @@ fn alias_field<'a>(a: &mut QuestAlias<'a>, sig: &[u8; 4], d: &'a [u8]) -> Result
         b"ALFD" => a.event_data = Some(parse(d, |c| c.u32())?),
         b"ALFC" => a.factions.push(parse(d, |c| c.form())?),
         b"ALPC" => a.packages.push(parse(d, |c| c.form())?),
+        b"ALSP" => a.spells.push(parse(d, |c| c.form())?),
         _ => return condition_field(&mut a.conditions, sig, d),
     }
     Ok(true)

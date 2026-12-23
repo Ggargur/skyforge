@@ -253,6 +253,12 @@ fn leveled_lists_record_added_forms() {
     );
     assert_eq!(errors(&log), 1, "{}", log.text());
     assert_eq!(rt.leveled_additions(gid(LVLI)).len(), 1);
+    // `Revert` takes back the additions of the list it is called on.
+    call(&mut rt, obj(LVLI, "LeveledItem"), "Revert", vec![]);
+    assert!(rt.leveled_additions(gid(LVLI)).is_empty());
+    assert_eq!(rt.leveled_additions(gid(LVLN)).len(), 1);
+    call(&mut rt, obj(LVLN, "LeveledActor"), "Revert", vec![]);
+    assert!(rt.leveled_additions(gid(LVLN)).is_empty());
 }
 
 #[test]
