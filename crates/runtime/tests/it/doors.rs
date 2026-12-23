@@ -363,8 +363,12 @@ fn leaving_the_jail_gives_the_bounty_back_with_the_escape_gold() {
     let player = rt.player();
     rt.send_player_to_jail(faction, true, true);
     rt.take_crime_events();
+    let lifetime = rt.query_stat("Total Lifetime Bounty");
     assert!(rt.escape_jail());
     assert!(!rt.escape_jail() && rt.sentence().is_none());
+    // The escape's gold is new; the rest was counted as it came.
+    assert_eq!(rt.query_stat("Total Lifetime Bounty"), lifetime + 100);
+    assert_eq!(rt.query_stat("Largest Bounty"), 380);
     // 250 violent, 30 and the escape's 100 not.
     assert_eq!(
         rt.crime_gold(faction),

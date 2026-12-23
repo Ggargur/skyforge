@@ -65,6 +65,7 @@ impl<A: AudioOut> Session<A> {
                 data.stats = journal::stats(rt);
             }
         }
+        data.options = self.journal_options();
         let quests = data.quests.len();
         let opened = self
             .ui
@@ -212,6 +213,8 @@ impl<A: AudioOut> Session<A> {
                     }
                 }
             }
+            JournalEvent::Option(id, value) => self.set_option(id, value),
+            JournalEvent::SaveSettings => self.settings.save(),
             JournalEvent::Quit => self.quit = true,
             JournalEvent::MainMenu => {
                 self.close_journal();
@@ -221,6 +224,8 @@ impl<A: AudioOut> Session<A> {
                 self.journal.selected = quest.or(self.journal.selected);
                 self.journal.rows.clear();
                 self.journal.listing = None;
+                // J closes before the movie asks for it.
+                self.settings.save();
             }
         }
     }

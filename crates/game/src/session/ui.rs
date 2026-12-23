@@ -15,6 +15,7 @@ use crate::audio::AudioOut;
 use crate::keys::apply_key;
 use crate::names::Names;
 use crate::physics::Mode;
+use crate::settings::{CROSSHAIR, HUD_OPACITY};
 use crate::sink::UiTarget;
 use crate::ui::{hud_state, ui_messages};
 
@@ -335,6 +336,7 @@ impl<A: AudioOut> Session<A> {
         let Some(ui) = self.ui.as_mut() else {
             return;
         };
+        ui.hud_settings(self.settings.on(CROSSHAIR), self.settings.get(HUD_OPACITY));
         if ui.wants_input() {
             // Movement keys and the buttons held when the menu opened
             // are let go.

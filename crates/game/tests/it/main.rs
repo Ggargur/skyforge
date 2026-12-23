@@ -84,6 +84,7 @@ mod scripted;
 mod scripts;
 mod scripts_real;
 mod session;
+mod settings;
 mod shake_real;
 mod skin_blood_real;
 mod sleep_real;
