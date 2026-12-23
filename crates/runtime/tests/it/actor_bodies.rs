@@ -2,7 +2,7 @@
 
 use crate::common::*;
 use sky_papyrus::{ObjRef, Value};
-use sky_runtime::actor_bodies::Body;
+use sky_runtime::actor_bodies::{Body, MAX_BODIES, check};
 use sky_runtime::{Runtime, form_handle, summarize_log};
 
 fn boss(rt: &mut Runtime, name: &str, args: Vec<Value>) {
@@ -83,4 +83,23 @@ fn coming_back_to_life_takes_the_pile_and_the_player_stays() {
     let p = ObjRef::new(form_handle(player), "Actor");
     call(&mut rt, p, "SetCriticalStage", vec![Value::Int(4)]);
     assert!(rt.is_shown(player));
+}
+
+#[test]
+fn a_save_refuses_what_the_game_cannot_hold() {
+    let body = |actor: u32, alpha: f32, stage: u8| Body {
+        actor: gid(actor),
+        alpha,
+        target: 1.0,
+        stage,
+        pile: None,
+    };
+    assert!(check(&[body(1, 0.0, 4)]).is_ok());
+    for bad in [f32::NAN, f32::INFINITY, -0.1, 1.5] {
+        assert!(check(&[body(1, bad, 0)]).is_err(), "{bad}");
+    }
+    assert!(check(&[body(1, 0.5, 5)]).is_err());
+    assert!(check(&[body(1, 0.5, 0), body(1, 0.5, 0)]).is_err());
+    let many: Vec<Body> = (0..=MAX_BODIES as u32).map(|i| body(i, 0.5, 0)).collect();
+    assert!(check(&many).is_err());
 }

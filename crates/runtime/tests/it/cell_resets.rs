@@ -842,3 +842,29 @@ fn a_reset_chest_forgets_its_items_improvements_and_charge() {
     assert!(rt.tempered(chest, form).is_empty());
     assert_eq!(rt.weapon_charge(chest, form, 100.0), 100.0);
 }
+
+#[test]
+fn a_reset_gives_a_body_back_to_the_dead_who_respawn_and_to_the_living() {
+    let w = world();
+    let whole = |mut rt: sky_runtime::Runtime| {
+        let mut snap = rt.snapshot();
+        snap.bodies = vec![sky_runtime::actor_bodies::Body {
+            actor: lid(LAIR_BANDIT),
+            alpha: 0.0,
+            target: 0.0,
+            stage: 4,
+            pile: None,
+        }];
+        rt.restore(&snap);
+        assert!(!rt.is_shown(lid(LAIR_BANDIT)));
+        come_back(&mut rt, &w, 1000.0);
+        assert!(rt.bodies().is_empty() && rt.is_shown(lid(LAIR_BANDIT)));
+    };
+    let mut dead = runtime_on(w.clone());
+    lair_cleared(&mut dead);
+    whole(dead);
+    let mut alive = runtime_on(w.clone());
+    alive.cell_shown(lid(LAIR));
+    alive.cell_hidden(lid(LAIR), &lair_refs());
+    whole(alive);
+}
