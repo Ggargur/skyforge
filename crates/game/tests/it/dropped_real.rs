@@ -68,18 +68,25 @@ fn at(r: &Headless, id: GlobalFormId) -> Vec3 {
     rt.placement(id).expect("placed").position.into()
 }
 
-/// Waits until `id` has not moved for half a second.
-fn rest(r: &mut Headless, id: GlobalFormId) -> Vec3 {
-    let mut last = at(r, id);
-    for _ in 0..40 {
-        steps(r, 30);
-        let now = at(r, id);
-        if now.distance(last) < 0.5 {
-            return now;
+/// Waits until all of `ids` have lain asleep for a second: not only
+/// hardly moved between two looks, which a rocking dagger passes and then
+/// goes on. A dropped heap takes some seconds (the longest of 48 runs:
+/// about ten after the last drop).
+fn rest(r: &mut Headless, ids: &[GlobalFormId]) {
+    let mut still = 0;
+    for _ in 0..30 * 60 {
+        r.step(&Input::default());
+        still = if ids.iter().all(|&id| r.session.lies_still(id)) {
+            still + 1
+        } else {
+            0
+        };
+        if still == 60 {
+            return;
         }
-        last = now;
     }
-    panic!("never rests: {last}");
+    let lies: Vec<Vec3> = ids.iter().map(|&id| at(r, id)).collect();
+    panic!("never rests: {lies:?}");
 }
 
 /// Through the nearest load door, until the player stands on the far side.
@@ -120,7 +127,8 @@ fn what_is_dropped_falls_rests_and_stays() {
     assert_eq!(count(&r, SWORD), 0);
     steps(&mut r, 2);
     let ahead = feet(&r);
-    let resting = rest(&mut r, first);
+    rest(&mut r, &[first]);
+    let resting = at(&r, first);
     eprintln!("menu drop {first:?}: rests at {resting}, feet {ahead}");
     assert!(resting.truncate().distance(ahead.truncate()) > 10.0);
     assert!(
@@ -136,18 +144,15 @@ fn what_is_dropped_falls_rests_and_stays() {
     }
     ids.push(r.session.drop_item(ARROW, 20).expect("arrows"));
     let mine = feet(&r);
-    for &id in &ids {
-        rest(&mut r, id);
-    }
-    // All of them: a later one's rest may have nudged an earlier one.
-    steps(&mut r, 120);
+    rest(&mut r, &ids);
     // A script's `PlaceAtMe` of an item appears too.
     let rt = r.session.runtime_mut().expect("runtime");
     let me = rt.player();
     let made = rt.place_at(DAGGER, me, 1).expect("made");
     steps(&mut r, 2);
     assert!(r.scene.keyed.contains(&made.0), "made at play");
-    // A heap of weapons creeps a little for as long as it is watched.
+    // The thing just made may have nudged the heap.
+    rest(&mut r, &ids);
     let rested: Vec<Vec3> = ids.iter().map(|&id| at(&r, id)).collect();
     for (id, p) in ids.iter().zip(&rested) {
         eprintln!("{id:?} rests at {p}");
@@ -177,7 +182,8 @@ fn what_is_dropped_falls_rests_and_stays() {
     let me = rt.player();
     rt.pick_up(taken, me);
     let street = r.session.drop_item(SWORD, 1).expect("the sword again");
-    let lies = rest(&mut r, street);
+    rest(&mut r, &[street]);
+    let lies = at(&r, street);
     eprintln!("street: {street:?} rests at {lies}, feet {outside}");
     assert!(
         lies.truncate().distance(outside.truncate()) < 600.0 && lies.z > outside.z - 300.0,

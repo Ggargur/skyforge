@@ -1303,6 +1303,12 @@ impl<A: AudioOut> Session<A> {
     }
 
     /// The script runtime, once it has started.
+    /// Whether the loose thing or clutter `id` lies still
+    /// ([`sky_physics::CollisionWorld::is_asleep`]).
+    pub fn lies_still(&self, id: GlobalFormId) -> bool {
+        self.rig.world.is_asleep(id.0)
+    }
+
     pub fn runtime(&self) -> Option<&Runtime> {
         self.scripts.as_ref().and_then(|s| s.host.runtime())
     }
