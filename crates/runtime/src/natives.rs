@@ -947,6 +947,19 @@ pub const IMPLEMENTED: &[(&str, &str)] = &[
     ("Message", "Show"),
     ("Form", "RegisterForAnimationEvent"),
     ("Form", "UnregisterForAnimationEvent"),
+    ("Actor", "HasLOS"),
+    ("Form", "RegisterForLOS"),
+    ("Form", "RegisterForSingleLOSGain"),
+    ("Form", "RegisterForSingleLOSLost"),
+    ("Form", "UnregisterForLOS"),
+    ("Alias", "RegisterForLOS"),
+    ("Alias", "RegisterForSingleLOSGain"),
+    ("Alias", "RegisterForSingleLOSLost"),
+    ("Alias", "UnregisterForLOS"),
+    ("ActiveMagicEffect", "RegisterForLOS"),
+    ("ActiveMagicEffect", "RegisterForSingleLOSGain"),
+    ("ActiveMagicEffect", "RegisterForSingleLOSLost"),
+    ("ActiveMagicEffect", "UnregisterForLOS"),
     ("Alias", "RegisterForAnimationEvent"),
     ("Alias", "UnregisterForAnimationEvent"),
     ("ActiveMagicEffect", "RegisterForAnimationEvent"),
@@ -1102,6 +1115,7 @@ fn function(class: &str, name: &str) -> Option<Native> {
         ("Utility", "RandomFloat") => random_float,
         _ => {
             return crate::anim_events::function(class, name)
+                .or_else(|| crate::sight::function(class, name))
                 .or_else(|| crate::natives_world::function(class, name))
                 .or_else(|| crate::markers::native(class, name))
                 .or_else(|| crate::player_controls::function(class, name))
@@ -1171,4 +1185,5 @@ pub(crate) fn register(vm: &mut Vm, shared: &Shared) {
     crate::message::register_latent(vm, shared);
     crate::dialogue::register_latent(vm, shared);
     crate::anim_events::register_latent(vm, shared);
+    crate::sight::register_latent(vm, shared);
 }

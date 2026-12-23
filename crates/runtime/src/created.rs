@@ -202,6 +202,7 @@ impl State {
         self.enable_flipped.remove(&id);
         self.timers.retain(|t| t.handle != h);
         self.forms.registrations.retain(|r| r.0 != h);
+        self.sight.forget(id);
         self.forms.inventory_filters.retain(|k, _| k.0 != h);
         let a = &mut self.actors;
         a.states.remove(&id);
@@ -266,6 +267,9 @@ impl RuntimeSnapshot {
         self.packages.retain(|(a, _)| !out(a));
         self.evaluate.retain(|a| !out(a));
         self.registrations.retain(|(h, _, _)| !handles.contains(h));
+        self.sight
+            .registrations
+            .retain(|r| !(out(&r.viewer) || out(&r.target) || handles.contains(&r.owner)));
         self.inventory_filters
             .retain(|(h, _, _)| !handles.contains(h));
         self.loaded.retain(|a| !out(a));

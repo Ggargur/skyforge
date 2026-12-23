@@ -28,6 +28,7 @@ mod items;
 mod items_real;
 mod level_decisions;
 mod level_decisions_real;
+mod line_of_sight;
 mod load_screens;
 mod load_screens_real;
 mod location_merge;

@@ -105,6 +105,21 @@ summoned creature sent away). TODO(unverified): that death,
 disabling and leaving the cell do not, and that playing one again starts it
 over.
 
+Line of sight: `Actor.HasLOS`, `RegisterForLOS`,
+`RegisterForSingleLOSGain`, `RegisterForSingleLOSLost` and
+`UnregisterForLOS` (on a form, an alias or an active effect), with
+`OnGainLOS` and `OnLostLOS`. The runtime keeps what is asked and the game
+answers it in its AI tick, four pairs a frame of at most three rays each:
+the `HasLOS` calls first, then the registrations in turn, so with many
+registrations each is looked at less often. The player sees what is in
+the camera's picture, an actor what is in its view cone and reach (the
+senses' settings), and both only where a ray to the target's top, middle
+or bottom is clear. `HasLOS` returns a frame later; where no game has
+asked for pairs yet it returns false at once. While one of the two is in
+a cell not loaded, a call returns false and a registration hears nothing.
+The registrations are saved; a load ends a waiting `HasLOS` with false.
+See `sky_runtime::sight` for what is unverified.
+
 Animation events: `RegisterForAnimationEvent` and
 `UnregisterForAnimationEvent` (on a form, an alias or an active effect),
 `OnAnimationEvent` and `OnAnimationEventUnregistered`,

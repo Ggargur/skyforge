@@ -291,6 +291,8 @@ pub struct RuntimeSnapshot {
     pub followers: crate::followers::FollowersSnapshot,
     /// What scripts play, the oldest first.
     pub script_effects: Vec<crate::script_effects::ScriptEffect>,
+    /// Line of sight registrations and `HasLOS` calls.
+    pub sight: crate::sight::SightSnapshot,
     /// The player's teammates, sorted.
     pub teammates: Vec<GlobalFormId>,
     pub teleports: Vec<Teleport>,
@@ -467,6 +469,7 @@ impl Runtime {
             // Animation event registrations are not saved (the host tells
             // the graphs again after a load); the waits are, to end them.
             anim,
+            sight,
             barter,
             books,
             cell_load_due: _,
@@ -918,6 +921,7 @@ impl Runtime {
             rng: *rng,
             say_waiting,
             scenes,
+            sight: sight.snapshot(),
             shouts,
             powers_used,
             sound_plays,
@@ -961,6 +965,10 @@ impl Runtime {
         for &s in &snap.say_waiting {
             self.vm_mut().resume(StackId(s), sky_papyrus::Value::None);
         }
+        for &s in &snap.sight.waiting {
+            self.vm_mut()
+                .resume(StackId(s), sky_papyrus::Value::Bool(false));
+        }
         self.attached = snap.attached.iter().cloned().collect();
         self.fragments = snap
             .fragments
@@ -974,6 +982,7 @@ impl Runtime {
         // Registrations and waits of the stacks just replaced; the host
         // tells the graphs again.
         st.anim = Default::default();
+        st.sight.restore(&snap.sight);
         st.dialogue.restore(
             &snap.dialogue_said,
             &snap.dialogue_added,

@@ -70,6 +70,7 @@ mod scene_idles;
 mod scenes;
 mod script_effects;
 mod shouts;
+mod sight;
 mod sounds;
 mod speech;
 mod stats;
@@ -151,6 +152,7 @@ pub(crate) const OPTIONAL: &[SavedSection] = &[
     section!(b"RSET", 1, resets),
     section!(b"SCFX", 1, script_effects),
     section!(b"SCNE", 1, scenes),
+    section!(b"SGHT", 1, sight),
     section!(b"SHOU", 1, shouts),
     section!(b"SKY_", 1, weather),
     section!(b"SOND", 1, sounds),

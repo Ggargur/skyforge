@@ -505,7 +505,8 @@ fn get_leveled_actor_base(st: &mut State, c: &NativeCall<'_>) -> Res {
 }
 
 /// `Actor.SetAllowFlying` and `SetAllowFlyingEx` (`abAllowed` defaults to
-/// true). Landing is not done: nothing flies yet.
+/// true). TODO: a flier in the air does not land for it (the game's
+/// `Flights::drive` does not ask `allowed_to_fly`, issue #448).
 fn set_allow_flying(st: &mut State, c: &NativeCall<'_>) -> Res {
     let id = this_actor(st, c)?;
     let on = boolean(c, 0, true);
