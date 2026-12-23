@@ -116,6 +116,8 @@ dropped and reported.
   started (section `STMG`); a save without it remembers nothing, so
   every quest may start again at once; see
   [Dialogue](dialogue.md#story-manager);
+- the player's teammates (section `TEAM`; a save without it has none) and
+  who is inside which trigger volume (section `TRIG`);
 - AI packages;
 - registrations for updates and events, and timers;
 - form lists, leveled lists and keyword data;
@@ -190,9 +192,9 @@ in new sections.
 
 ## Adding a saved feature
 
-Each optional section is one file in `crates/save/src/sections/` and one entry
-in the table there (`sections::OPTIONAL`): its tag, its version, and the
-`write` and `read` functions. Writing, reading, the list of tags
+Each optional section is one file in `crates/save/src/sections/` and one line
+in the table there (`sections::OPTIONAL`): its tag, its version and its file,
+which has the `write` and `read` functions. Writing, reading, the list of tags
 (`OPTIONAL_SECTIONS`) and the section version check all come from the table, so
 a new saved feature is:
 
@@ -205,16 +207,20 @@ a new saved feature is:
 2. **In `runtime/src/snapshot.rs`,** a field on `RuntimeSnapshot` and one line
    each in `Runtime::snapshot` and `Runtime::restore`. Both destructure `State`
    exhaustively: a new `State` field does not compile until someone decides
-   whether it is saved.
+   whether it is saved. The field lists (there, in `RuntimeSnapshot` and in
+   `saves_real`'s comparison) are by name: a new line goes where its name
+   sorts, never at the end, so that two branches adding one each merge.
 3. **In `sky-save`,** `sections/<feature>.rs` with
    `write(&mut Writer, &SaveGame)` and
    `read(&mut Reader, &mut SaveGame) -> Result<()>` (drop entries whose form is
    gone, then `check()` the snapshot and map its error to `Error::Corrupt`),
-   and one entry at the end of `OPTIONAL`.
+   and one line in `OPTIONAL` where the tag sorts. In the file, the sections
+   that were there before the table was sorted keep their places (`FIRST`,
+   which is closed) and the later ones follow them by tag.
 4. **In `crates/save/tests/it/sections_table.rs`,** something in the section in
-   `full_save()`, and the new golden numbers for that save. The tests there run
-   every table entry through round-trips, truncation, mutation and the
-   newer-version refusal.
+   `full_save()` and one line in `PINS` (the failing test prints it), each
+   where the tag sorts. The tests there run every table entry through
+   round-trips, truncation, mutation and the newer-version refusal.
 
 State of the same feature that an existing section already holds stays there
 (skill experience travels in `BRTR`, the tempered flag in `CRFT`): a layout
@@ -334,6 +340,7 @@ systemd-run --user --scope -p MemoryMax=6G \
 A save written by main at 958d63f (`sky-save/tests/fixtures`) must keep
 loading (`old_saves`). Hostile and duplicated sections are refused
 (`hostile`). `sections_table` needs no game data: a save with something in every
-section is written byte for byte as it always was (a golden fingerprint, so a
-section's layout cannot change by accident), and each entry of the table
+section is written byte for byte as it always was (a fingerprint per section, so
+a section's layout cannot change by accident, and the failure names it) and in
+the order it always had, and each entry of the table
 round-trips on its own and survives being cut short or mutated at every byte.

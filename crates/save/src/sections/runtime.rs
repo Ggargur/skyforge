@@ -497,20 +497,12 @@ pub(crate) fn read_runtime(r: &mut Reader<'_>, vm: VmSnapshot) -> Result<Runtime
         rng,
         next_sound_instance,
         sound_waiting,
-        // Section `SOND`.
-        sound_plays: Vec::new(),
         anim_waiting,
         say_waiting,
         timers,
         clock_real,
         clock_game,
         actors,
-        // In `AVAL` ([`read_actor_values`]).
-        actor_values: Vec::new(),
-        combat_targets: Vec::new(),
-        protected: Vec::new(),
-        // In `STAT` ([`read_stats`]).
-        stats: Vec::new(),
         reactions,
         essential,
         packages,
@@ -522,51 +514,8 @@ pub(crate) fn read_runtime(r: &mut Reader<'_>, vm: VmSnapshot) -> Result<Runtime
         inventory_filters,
         loaded,
         paused,
-        // In `DLOG` ([`read_dialogue`]).
-        dialogue_said: Vec::new(),
-        dialogue_added: Vec::new(),
-        dialogue_talked: Vec::new(),
-        // In `SKY_` ([`read_weather`]).
-        weather: Default::default(),
-        // In `INVT` ([`read_inventories`]).
-        inventories: Vec::new(),
-        items: Default::default(),
-        // In `MAGI` ([`read_magic`]).
-        magic: Default::default(),
-        // In `SHOU` ([`read_shouts`]).
-        shouts: Default::default(),
-        // In `CRIM` ([`read_crime`]).
-        crime: Default::default(),
-        // In `BRTR` ([`read_barter`]).
-        barter: Default::default(),
-        // In `THIF` ([`read_thievery`]).
-        lockpicking: Default::default(),
-        crafting: Default::default(),
-        pickpocket: Default::default(),
-        // In `SPCH` ([`read_speech`]).
-        speech: Default::default(),
-        // In `SCNE` ([`read_scenes`]).
-        scenes: Default::default(),
-        // In `STMG` ([`read_story`]).
-        story: Default::default(),
-        // In `FAVS` ([`read_favorites`]).
-        favorites: Default::default(),
-        // In `CTRL` (`controls.rs`).
-        controls: Default::default(),
-        // In `CART` (`tethers.rs`).
-        tethers: Default::default(),
-        // Section `CHAR`.
-        character: Default::default(),
-        markers: Default::default(),
-        teammates: Vec::new(),
-        triggers: Default::default(),
-        // In `BOOK` ([`read_books`]).
-        books: Default::default(),
-        // In `PROG` ([`read_progression`]).
-        progression: Default::default(),
-        // In `RSET` ([`read_resets`]).
-        resets: Default::default(),
-        // In `OWNR` ([`read_owners`]).
-        owners: Default::default(),
+        // The rest is read by the optional sections that hold it
+        // (`OPTIONAL`), so a new one adds nothing here.
+        ..Default::default()
     })
 }

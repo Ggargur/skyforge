@@ -350,71 +350,71 @@ fn runtime_diff(a: &RuntimeSnapshot, b: &RuntimeSnapshot) -> Vec<String> {
     // Every field, by destructuring: a field added later fails to compile
     // here until the audit compares it.
     let RuntimeSnapshot {
-        vm,
-        attached,
-        fragments,
-        teleports,
-        quests,
-        started_once,
-        aliases,
-        refs,
-        created_refs,
-        globals,
-        user_logs,
-        commands,
-        refused_quests,
-        rng,
-        next_sound_instance,
-        sound_waiting,
-        sound_plays,
-        anim_waiting,
-        say_waiting,
-        timers,
-        clock_real,
-        clock_game,
-        actors,
         actor_values,
-        combat_targets,
-        protected,
-        stats,
-        reactions,
-        essential,
-        packages,
-        evaluate,
-        form_lists,
-        leveled,
-        keyword_data,
-        registrations,
-        inventory_filters,
-        loaded,
-        paused,
-        dialogue_said,
-        dialogue_added,
-        dialogue_talked,
-        weather,
-        inventories,
-        items,
-        magic,
-        shouts,
-        crime,
+        actors,
+        aliases,
+        anim_waiting,
+        attached,
         barter,
-        progression,
-        lockpicking,
-        pickpocket,
-        crafting,
         books,
-        controls,
-        tethers,
-        favorites,
-        markers,
-        teammates,
-        resets,
-        owners,
-        speech,
-        scenes,
-        story,
         character,
+        clock_game,
+        clock_real,
+        combat_targets,
+        commands,
+        controls,
+        crafting,
+        created_refs,
+        crime,
+        dialogue_added,
+        dialogue_said,
+        dialogue_talked,
+        essential,
+        evaluate,
+        favorites,
+        form_lists,
+        fragments,
+        globals,
+        inventories,
+        inventory_filters,
+        items,
+        keyword_data,
+        leveled,
+        loaded,
+        lockpicking,
+        magic,
+        markers,
+        next_sound_instance,
+        owners,
+        packages,
+        paused,
+        pickpocket,
+        progression,
+        protected,
+        quests,
+        reactions,
+        refs,
+        refused_quests,
+        registrations,
+        resets,
+        rng,
+        say_waiting,
+        scenes,
+        shouts,
+        sound_plays,
+        sound_waiting,
+        speech,
+        started_once,
+        stats,
+        story,
+        teammates,
+        teleports,
+        tethers,
+        timers,
         triggers,
+        user_logs,
+        vm,
+        weather,
     } = a;
     let sky_papyrus::VmSnapshot {
         arrays,
@@ -441,85 +441,85 @@ fn runtime_diff(a: &RuntimeSnapshot, b: &RuntimeSnapshot) -> Vec<String> {
         ));
     }
     one("vm.clock", clock, &b.vm.clock, &mut o);
-    list("attached", attached, &b.attached, &mut o);
-    list("fragments", fragments, &b.fragments, &mut o);
-    list("teleports", teleports, &b.teleports, &mut o);
-    list("quests", quests, &b.quests, &mut o);
-    list("started_once", started_once, &b.started_once, &mut o);
-    list("aliases", aliases, &b.aliases, &mut o);
-    list("refs", refs, &b.refs, &mut o);
-    one("created_refs", created_refs, &b.created_refs, &mut o);
-    list("globals", globals, &b.globals, &mut o);
-    list("user_logs", user_logs, &b.user_logs, &mut o);
-    list("commands", commands, &b.commands, &mut o);
-    list("teammates", teammates, &b.teammates, &mut o);
-    list("refused_quests", refused_quests, &b.refused_quests, &mut o);
-    one("rng", rng, &b.rng, &mut o);
-    one(
-        "next_sound_instance",
-        next_sound_instance,
-        &b.next_sound_instance,
-        &mut o,
-    );
-    list("sound_waiting", sound_waiting, &b.sound_waiting, &mut o);
-    list("sound_plays", sound_plays, &b.sound_plays, &mut o);
-    list("anim_waiting", anim_waiting, &b.anim_waiting, &mut o);
-    list("say_waiting", say_waiting, &b.say_waiting, &mut o);
-    list("timers", timers, &b.timers, &mut o);
-    one("clock_real", clock_real, &b.clock_real, &mut o);
-    one("clock_game", clock_game, &b.clock_game, &mut o);
-    list("actors", actors, &b.actors, &mut o);
-    one("character", character, &b.character, &mut o);
     list("actor_values", actor_values, &b.actor_values, &mut o);
+    list("actors", actors, &b.actors, &mut o);
+    list("aliases", aliases, &b.aliases, &mut o);
+    list("anim_waiting", anim_waiting, &b.anim_waiting, &mut o);
+    list("attached", attached, &b.attached, &mut o);
+    one("barter", barter, &b.barter, &mut o);
+    one("books", books, &b.books, &mut o);
+    one("character", character, &b.character, &mut o);
+    one("clock_game", clock_game, &b.clock_game, &mut o);
+    one("clock_real", clock_real, &b.clock_real, &mut o);
     list("combat_targets", combat_targets, &b.combat_targets, &mut o);
-    list("reactions", reactions, &b.reactions, &mut o);
-    list("essential", essential, &b.essential, &mut o);
-    list("protected", protected, &b.protected, &mut o);
-    list("stats", stats, &b.stats, &mut o);
-    list("packages", packages, &b.packages, &mut o);
-    list("evaluate", evaluate, &b.evaluate, &mut o);
-    list("form_lists", form_lists, &b.form_lists, &mut o);
-    list("leveled", leveled, &b.leveled, &mut o);
-    list("keyword_data", keyword_data, &b.keyword_data, &mut o);
-    list("registrations", registrations, &b.registrations, &mut o);
-    list(
-        "inventory_filters",
-        inventory_filters,
-        &b.inventory_filters,
-        &mut o,
-    );
-    list("loaded", loaded, &b.loaded, &mut o);
-    list("paused", paused, &b.paused, &mut o);
-    list("dialogue_said", dialogue_said, &b.dialogue_said, &mut o);
+    list("commands", commands, &b.commands, &mut o);
+    one("controls", controls, &b.controls, &mut o);
+    one("crafting", crafting, &b.crafting, &mut o);
+    one("created_refs", created_refs, &b.created_refs, &mut o);
+    one("crime", crime, &b.crime, &mut o);
     list("dialogue_added", dialogue_added, &b.dialogue_added, &mut o);
+    list("dialogue_said", dialogue_said, &b.dialogue_said, &mut o);
     list(
         "dialogue_talked",
         dialogue_talked,
         &b.dialogue_talked,
         &mut o,
     );
-    one("weather", weather, &b.weather, &mut o);
-    list("inventories", inventories, &b.inventories, &mut o);
-    one("items", items, &b.items, &mut o);
-    one("magic", magic, &b.magic, &mut o);
-    one("shouts", shouts, &b.shouts, &mut o);
-    one("crime", crime, &b.crime, &mut o);
-    one("barter", barter, &b.barter, &mut o);
-    one("progression", progression, &b.progression, &mut o);
-    one("lockpicking", lockpicking, &b.lockpicking, &mut o);
-    one("pickpocket", pickpocket, &b.pickpocket, &mut o);
-    one("crafting", crafting, &b.crafting, &mut o);
-    one("books", books, &b.books, &mut o);
-    one("controls", controls, &b.controls, &mut o);
-    one("tethers", tethers, &b.tethers, &mut o);
+    list("essential", essential, &b.essential, &mut o);
+    list("evaluate", evaluate, &b.evaluate, &mut o);
     one("favorites", favorites, &b.favorites, &mut o);
+    list("form_lists", form_lists, &b.form_lists, &mut o);
+    list("fragments", fragments, &b.fragments, &mut o);
+    list("globals", globals, &b.globals, &mut o);
+    list("inventories", inventories, &b.inventories, &mut o);
+    list(
+        "inventory_filters",
+        inventory_filters,
+        &b.inventory_filters,
+        &mut o,
+    );
+    one("items", items, &b.items, &mut o);
+    list("keyword_data", keyword_data, &b.keyword_data, &mut o);
+    list("leveled", leveled, &b.leveled, &mut o);
+    list("loaded", loaded, &b.loaded, &mut o);
+    one("lockpicking", lockpicking, &b.lockpicking, &mut o);
+    one("magic", magic, &b.magic, &mut o);
     one("markers", markers, &b.markers, &mut o);
-    one("triggers", triggers, &b.triggers, &mut o);
-    one("resets", resets, &b.resets, &mut o);
+    one(
+        "next_sound_instance",
+        next_sound_instance,
+        &b.next_sound_instance,
+        &mut o,
+    );
     one("owners", owners, &b.owners, &mut o);
-    one("speech", speech, &b.speech, &mut o);
+    list("packages", packages, &b.packages, &mut o);
+    list("paused", paused, &b.paused, &mut o);
+    one("pickpocket", pickpocket, &b.pickpocket, &mut o);
+    one("progression", progression, &b.progression, &mut o);
+    list("protected", protected, &b.protected, &mut o);
+    list("quests", quests, &b.quests, &mut o);
+    list("reactions", reactions, &b.reactions, &mut o);
+    list("refs", refs, &b.refs, &mut o);
+    list("refused_quests", refused_quests, &b.refused_quests, &mut o);
+    list("registrations", registrations, &b.registrations, &mut o);
+    one("resets", resets, &b.resets, &mut o);
+    one("rng", rng, &b.rng, &mut o);
+    list("say_waiting", say_waiting, &b.say_waiting, &mut o);
     one("scenes", scenes, &b.scenes, &mut o);
+    one("shouts", shouts, &b.shouts, &mut o);
+    list("sound_plays", sound_plays, &b.sound_plays, &mut o);
+    list("sound_waiting", sound_waiting, &b.sound_waiting, &mut o);
+    one("speech", speech, &b.speech, &mut o);
+    list("started_once", started_once, &b.started_once, &mut o);
+    list("stats", stats, &b.stats, &mut o);
     one("story", story, &b.story, &mut o);
+    list("teammates", teammates, &b.teammates, &mut o);
+    list("teleports", teleports, &b.teleports, &mut o);
+    one("tethers", tethers, &b.tethers, &mut o);
+    list("timers", timers, &b.timers, &mut o);
+    one("triggers", triggers, &b.triggers, &mut o);
+    list("user_logs", user_logs, &b.user_logs, &mut o);
+    one("weather", weather, &b.weather, &mut o);
     o
 }
 

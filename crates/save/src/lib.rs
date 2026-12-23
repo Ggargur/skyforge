@@ -41,63 +41,8 @@
 //! - Body sections: `PLYR` ([`PlayerState`]), `PVM_` (the VM), `RUNT`
 //!   (the runtime), and the optional ones ([`OPTIONAL_SECTIONS`]), each
 //!   of which a save may lack (an older build's) and then loads with that
-//!   state empty:
-//!   - `AVAL`: actor values and combat targets (without: every actor's
-//!     values made from its records);
-//!   - `DLOG`: dialogue: responses said, topics added, actors talked with;
-//!   - `SKY_`: the current and outgoing weather, the transition and the
-//!     override (without: the place picks a weather);
-//!   - `INVT`: inventories: the player's items and what it has equipped,
-//!     and items the game gave other references;
-//!   - `MAGI`: the effects on actors, spells in hands, weapon charges and
-//!     poisons;
-//!   - `SHOU`: the words of power learned and unlocked, the shouts in
-//!     voice slots and the voices recovering;
-//!   - `CRIM`: the player's bounty with each faction, the crimes behind
-//!     it with their witnesses, whose arrest it resists, whom it
-//!     attacked first, the sentence it serves (with the gear taken and
-//!     worn, and the jail clothes given) and the days it last served;
-//!   - `BRTR`: when each vendor chest was last filled and the player's
-//!     skill experience (without: every restock clock restarts);
-//!   - `THIF`: the strain on the lockpick in hand, the locks the player
-//!     picked and who caught it pickpocketing;
-//!   - `SPCH`: the actors the player bribed and the ones it intimidated;
-//!   - `SCNE`: the scenes that play, with their phase, the actions done
-//!     and the timers' seconds left (without: none plays);
-//!   - `SUMN`: the creatures summoned, their casters and their time left
-//!     (without: no summons; their references are in `RUNT`);
-//!   - `FLYR`: the actors that fly (dragons in the air), with how their
-//!     flier moves, its order and who gave it (without: an actor in the
-//!     air falls and walks);
-//!   - `STMG`: what the story manager remembers: when it started each
-//!     quest, the quests each node ran in its round and the event of each
-//!     running quest it started (without: nothing);
-//!   - `OWNR`: the owners scripts gave references (a rented bed), with the
-//!     faction rank (without: the owners the records give);
-//!   - `BOOK`: the books the player has read;
-//!   - `FAVS`: the player's favourites and their hotkeys;
-//!   - `TEAM`: the player's teammates;
-//!   - `MARK`: the map markers play or scripts changed, with their `FNAM`
-//!     bits (without: every marker as its record has it), and whether a
-//!     script turned fast travel off (appended; without: it is on);
-//!   - `STAT`: the misc stats (`QueryStat`: the kill counters);
-//!   - `CRFT`: the ingredient effects and enchantments the player
-//!     learned, the potions, enchantments and items it made, the improved
-//!     items and the worn enchantments applied;
-//!   - `SOND`: what each sound a `PlayAndWait` waits on plays (without:
-//!     each such wait returns at once after the load);
-//!   - `AIPR`: what each running actor's AI was doing
-//!     ([`sky_ai::ActorMemory`]: package, procedure phase, patrol trail;
-//!     without: every actor starts its package afresh);
-//!   - `PHYS`: the simulated bodies something moved, with pose, velocity
-//!     and sleep (without: moved clutter rests where the runtime has it);
-//!   - `RGDL`: the corpses' ragdolls, body by body (without: a corpse
-//!     falls again from its rest pose);
-//!   - `PROG`: the player's level, its experience towards the next and
-//!     its perk points, and the level each encounter zone and leveled
-//!     reference keeps (without: level 1, nothing leveled yet);
-//!   - `RSET`: the game hour each cell the player left was left at, and
-//!     whether it was cleared (without: no cell left, none resets).
+//!   state empty. What each one holds, and what a save without it loads
+//!   as, is in `docs/saves.md`.
 //!
 //!   An actor's perks are part of its entry in `RUNT`, as the changes
 //!   against its records' perks: those added, then (appended, so a save
@@ -243,12 +188,12 @@ pub struct WorldState {
     pub ai: Vec<sky_ai::ActorMemory>,
     /// The simulated bodies something moved, by key and part (`PHYS`).
     pub bodies: Vec<sky_physics::BodyState>,
+    /// The flights under way: dragons in the air (`FLYR`).
+    pub flights: Vec<sky_ai::FlightMemory>,
     /// The corpses' ragdolls, by key (`RGDL`).
     pub ragdolls: Vec<sky_physics::RagdollState>,
     /// The creatures summoned and at their casters' side (`SUMN`).
     pub summons: Vec<SummonState>,
-    /// The flights under way: dragons in the air (`FLYR`).
-    pub flights: Vec<sky_ai::FlightMemory>,
 }
 
 /// Summons kept at most (what the game keeps at once).

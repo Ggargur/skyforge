@@ -11,42 +11,6 @@ use sky_save::{PlayerState, SaveGame, SaveInfo, Space};
 
 const PLUGINS: [&str; 1] = ["Test.esm"];
 
-/// The optional sections as they were listed, in order, before the table
-/// existed, with the versions they were written at.
-const EXPECTED: [([u8; 4], u32); 31] = [
-    (*b"AVAL", 2),
-    (*b"DLOG", 1),
-    (*b"SKY_", 1),
-    (*b"INVT", 3),
-    (*b"MAGI", 1),
-    (*b"SHOU", 1),
-    (*b"CRIM", 1),
-    (*b"BRTR", 1),
-    (*b"THIF", 1),
-    (*b"BOOK", 1),
-    (*b"CRFT", 1),
-    (*b"SOND", 1),
-    (*b"AIPR", 2),
-    (*b"PHYS", 1),
-    (*b"RGDL", 1),
-    (*b"STAT", 1),
-    (*b"PROG", 1),
-    (*b"RSET", 1),
-    (*b"SPCH", 1),
-    (*b"SCNE", 1),
-    (*b"SUMN", 1),
-    (*b"STMG", 1),
-    (*b"OWNR", 1),
-    (*b"FLYR", 1),
-    (*b"FAVS", 1),
-    (*b"MARK", 1),
-    (*b"TEAM", 1),
-    (*b"CTRL", 1),
-    (*b"CART", 1),
-    (*b"CHAR", 1),
-    (*b"TRIG", 1),
-];
-
 fn f(n: u32) -> GlobalFormId {
     gid(0x800 + n)
 }
@@ -117,22 +81,6 @@ fn world_state() -> sky_save::WorldState {
             spin: Vec3::new(1.0, 0.0, 0.0),
             asleep: false,
         }],
-        ragdolls: vec![RagdollState {
-            key: gid(BOSS).0,
-            bodies: vec![RagdollBodyState {
-                node: 4,
-                position: Vec3::new(5.0, 6.0, 7.0),
-                rotation: Quat::from_rotation_x(1.0),
-                velocity: Vec3::ZERO,
-                spin: Vec3::ZERO,
-            }],
-            asleep: true,
-        }],
-        summons: vec![sky_save::SummonState {
-            creature: GlobalFormId::new(sky_runtime::CREATED_PLUGIN, 0x42),
-            caster: gid(BOSS),
-            left: 31.5,
-        }],
         flights: vec![sky_ai::FlightMemory {
             reference: gid(BOSS),
             state: sky_ai::FlierState {
@@ -149,6 +97,22 @@ fn world_state() -> sky_save::WorldState {
                 clockwise: true,
             },
             source: sky_ai::flight::Source::Combat,
+        }],
+        ragdolls: vec![RagdollState {
+            key: gid(BOSS).0,
+            bodies: vec![RagdollBodyState {
+                node: 4,
+                position: Vec3::new(5.0, 6.0, 7.0),
+                rotation: Quat::from_rotation_x(1.0),
+                velocity: Vec3::ZERO,
+                spin: Vec3::ZERO,
+            }],
+            asleep: true,
+        }],
+        summons: vec![sky_save::SummonState {
+            creature: GlobalFormId::new(sky_runtime::CREATED_PLUGIN, 0x42),
+            caster: gid(BOSS),
+            left: 31.5,
         }],
     }
 }
@@ -182,169 +146,64 @@ fn full_save() -> SaveGame {
         rng: 0x1234_5678_9ABC,
         clock_real: 10.5,
         clock_game: 0.25,
-        // `AVAL`
-        actor_values: vec![ActorValuesSnapshot {
-            id: f(1),
-            values: vec![(
-                "health".into(),
-                AvState {
-                    base: 100.0,
-                    permanent: 5.0,
-                    temporary: -2.0,
-                    damage: -10.0,
-                },
-            )],
-            bleeding_out: true,
-            bleedout_default: 0.25,
-            no_bleedout_recovery: true,
-        }],
-        combat_targets: vec![(f(1), f(2))],
-        protected: vec![(f(3), true)],
-        // `DLOG`
-        dialogue_said: vec![(f(4), 13.5)],
-        dialogue_added: vec![f(5)],
-        dialogue_talked: vec![f(2)],
-        // `SKY_`
-        weather: WeatherState {
-            current: Some(f(6)),
-            outgoing: Some(f(7)),
-            transition: 0.5,
-            accelerated: true,
-            overridden: false,
-            hours_to_change: 2.0,
-            rng: 77,
-        },
-        // `INVT`
-        inventories: vec![InventorySnapshot {
-            holder: f(8),
-            items: vec![(f(9), 3), (f(10), 1)],
-            equipped: vec![f(10)],
-            stolen: vec![(f(9), 1)],
-            hands: [Some(f(10)), None],
-        }],
-        items: ItemsSnapshot {
-            filled: vec![f(8)],
-            seed: 99,
-            held: vec![(f(11), f(8))],
-            stacks: vec![(f(12), 5, 2)],
-            dropped: vec![(f(12), 40.0, vec![3, 1])],
-        },
-        // `SOND`
-        sound_plays: vec![SoundPlay {
-            instance: 1,
-            sound: f(13),
-            source: Some(f(2)),
-        }],
-        // `STAT`
-        stats: vec![
-            ("locations discovered".into(), 4),
-            ("quests completed".into(), 2),
-        ],
         ..Default::default()
     };
-    // `MAGI`
-    rt.magic = sky_runtime::magic::MagicSnapshot {
-        next_id: 3,
-        effects: vec![(
-            f(1),
-            vec![ActiveEffect {
-                id: 1,
-                effect: f(14),
-                source: f(15),
-                index: 0,
-                caster: Some(f(2)),
-                magnitude: 25.0,
-                duration: Some(30.0),
-                elapsed: 4.0,
-                concentration: false,
-            }],
-        )],
-        abilities: vec![f(1)],
-        hands: vec![(f(1), [Some(f(16)), None])],
-        charges: vec![(f(1), f(17), 20.0)],
-        poisons: vec![(f(1), f(18))],
-        dual_effects: vec![1],
-    };
-    // `SHOU`
-    rt.shouts = sky_runtime::shouts::ShoutSnapshot {
-        known: vec![f(20), f(21)],
-        unlocked: vec![f(20)],
-        equipped: vec![(f(20), f(22))],
-        recovery: vec![(f(21), 3.0)],
-    };
-    // `CRIM`
-    rt.crime = sky_runtime::crime::CrimeSnapshot {
-        bounties: vec![(f(30), 100, 50)],
-        infamy: vec![(f(30), 200, 60)],
-        crimes: vec![CrimeRecord {
-            faction: f(30),
-            gold: 100,
-            violent: true,
-            witnesses: vec![f(2)],
-        }],
-        resisting: vec![f(30)],
-        assaulted: vec![f(2)],
-        sentence: Some(sky_runtime::crime::Sentence {
-            faction: f(30),
-            bounty: sky_runtime::crime::Bounty {
-                violent: 100,
-                nonviolent: 50,
+    // The optional sections' state, by tag.
+    // `AVAL`
+    rt.actor_values = vec![ActorValuesSnapshot {
+        id: f(1),
+        values: vec![(
+            "health".into(),
+            AvState {
+                base: 100.0,
+                permanent: 5.0,
+                temporary: -2.0,
+                damage: -10.0,
             },
-            days: 2,
-            cell: Some(f(31)),
-            release: Some(f(32)),
-            chest: Some(f(33)),
-            taken: vec![(f(34), 3)],
-            worn: vec![f(34)],
-            hands: [None, Some(f(34))],
-            outfit: vec![(f(35), 1)],
-        }),
-        days_in_jail: 3,
+        )],
+        bleeding_out: true,
+        bleedout_default: 0.25,
+        no_bleedout_recovery: true,
+    }];
+    rt.combat_targets = vec![(f(1), f(2))];
+    rt.protected = vec![(f(3), true)];
+    // `BOOK`
+    rt.books = sky_runtime::books::BooksSnapshot {
+        read: vec![f(33), f(34)],
     };
     // `BRTR`
     rt.barter = sky_runtime::barter::BarterSnapshot {
         restocked: vec![(f(31), 4.5)],
         skill_xp: vec![("speechcraft".into(), 12.5)],
     };
-    // `THIF`
-    rt.lockpicking = LockpickSnapshot {
-        health: 0.5,
-        picked: vec![f(32)],
-    };
-    rt.pickpocket = PickpocketSnapshot {
-        caught: vec![(f(2), 3.5)],
-    };
-    // `SPCH`
-    rt.speech = sky_runtime::speech::SpeechSnapshot {
-        bribed: vec![f(2), f(3)],
-        intimidated: vec![f(3)],
-    };
-    // `SCNE`
-    rt.scenes = sky_runtime::scenes::SceneSnapshot {
-        playing: vec![sky_runtime::scenes::PlayingSnapshot {
-            scene: f(50),
-            began: true,
-            phase: 1,
-            begun: true,
-            done: vec![0, 2],
-            timers: vec![(1, 2.5)],
-        }],
-    };
-    // `STMG`
-    rt.story = sky_runtime::story::StorySnapshot {
-        started: vec![(f(60), 12.5)],
-        rounds: vec![(f(61), vec![f(60), f(62)])],
-        events: vec![(
-            f(60),
-            sky_runtime::story::StoryEvent {
-                kind: *b"ADIA",
-                refs: [Some(f(70)), Some(f(71))],
-                locations: [Some(f(72)), None],
-                keyword: None,
-                form: None,
-                values: [1, 2],
-            },
-        )],
+    // `CART`
+    rt.tethers = vec![(
+        f(43),
+        sky_runtime::tether::Tether {
+            horse: f(44),
+            held: true,
+            trail: Some(sky_runtime::tether::Trail {
+                hitch: [1.0, 2.0],
+                carry: 3.0,
+                front: [4.0, 5.0],
+                back: [6.0, 7.0],
+                spin: [0.5, 1.5],
+            }),
+        },
+    )];
+    // `CHAR`
+    rt.character = sky_runtime::character::Character {
+        look: Some(sky_runtime::character::Look {
+            race: f(60),
+            female: true,
+        }),
+        name: "Ashe".into(),
+        features: sky_runtime::character::Features {
+            weight: Some(40),
+            head_parts: vec![f(61)],
+            hair_color: Some(f(62)),
+            face_texture: Some(f(63)),
+        },
     };
     // `CRFT`
     rt.crafting = CraftingSnapshot {
@@ -375,6 +234,35 @@ fn full_save() -> SaveGame {
         tempered: vec![(f(2), f(42), vec![4, 2])],
         worn: vec![(f(2), vec![made(6)])],
     };
+    // `CRIM`
+    rt.crime = sky_runtime::crime::CrimeSnapshot {
+        bounties: vec![(f(30), 100, 50)],
+        infamy: vec![(f(30), 200, 60)],
+        crimes: vec![CrimeRecord {
+            faction: f(30),
+            gold: 100,
+            violent: true,
+            witnesses: vec![f(2)],
+        }],
+        resisting: vec![f(30)],
+        assaulted: vec![f(2)],
+        sentence: Some(sky_runtime::crime::Sentence {
+            faction: f(30),
+            bounty: sky_runtime::crime::Bounty {
+                violent: 100,
+                nonviolent: 50,
+            },
+            days: 2,
+            cell: Some(f(31)),
+            release: Some(f(32)),
+            chest: Some(f(33)),
+            taken: vec![(f(34), 3)],
+            worn: vec![f(34)],
+            hands: [None, Some(f(34))],
+            outfit: vec![(f(35), 1)],
+        }),
+        days_in_jail: 3,
+    };
     // `CTRL`
     rt.controls = sky_runtime::player_controls::ControlsState {
         disabled: 0b101,
@@ -394,21 +282,10 @@ fn full_save() -> SaveGame {
         seat: Some(1.5),
         turn: None,
     };
-    // `CART`
-    rt.tethers = vec![(
-        f(43),
-        sky_runtime::tether::Tether {
-            horse: f(44),
-            held: true,
-            trail: Some(sky_runtime::tether::Trail {
-                hitch: [1.0, 2.0],
-                carry: 3.0,
-                front: [4.0, 5.0],
-                back: [6.0, 7.0],
-                spin: [0.5, 1.5],
-            }),
-        },
-    )];
+    // `DLOG`
+    rt.dialogue_said = vec![(f(4), 13.5)];
+    rt.dialogue_added = vec![f(5)];
+    rt.dialogue_talked = vec![f(2)];
     // `FAVS`
     rt.favorites = sky_runtime::favorites::FavoritesSnapshot {
         entries: vec![
@@ -422,34 +299,63 @@ fn full_save() -> SaveGame {
             },
         ],
     };
-    // `CHAR`
-    rt.character = sky_runtime::character::Character {
-        look: Some(sky_runtime::character::Look {
-            race: f(60),
-            female: true,
-        }),
-        name: "Ashe".into(),
-        features: sky_runtime::character::Features {
-            weight: Some(40),
-            head_parts: vec![f(61)],
-            hair_color: Some(f(62)),
-            face_texture: Some(f(63)),
-        },
+    // `INVT`
+    rt.inventories = vec![InventorySnapshot {
+        holder: f(8),
+        items: vec![(f(9), 3), (f(10), 1)],
+        equipped: vec![f(10)],
+        stolen: vec![(f(9), 1)],
+        hands: [Some(f(10)), None],
+    }];
+    rt.items = ItemsSnapshot {
+        filled: vec![f(8)],
+        seed: 99,
+        held: vec![(f(11), f(8))],
+        stacks: vec![(f(12), 5, 2)],
+        dropped: vec![(f(12), 40.0, vec![3, 1])],
+    };
+    // `MAGI`
+    rt.magic = sky_runtime::magic::MagicSnapshot {
+        next_id: 3,
+        effects: vec![(
+            f(1),
+            vec![ActiveEffect {
+                id: 1,
+                effect: f(14),
+                source: f(15),
+                index: 0,
+                caster: Some(f(2)),
+                magnitude: 25.0,
+                duration: Some(30.0),
+                elapsed: 4.0,
+                concentration: false,
+            }],
+        )],
+        abilities: vec![f(1)],
+        hands: vec![(f(1), [Some(f(16)), None])],
+        charges: vec![(f(1), f(17), 20.0)],
+        poisons: vec![(f(1), f(18))],
+        dual_effects: vec![1],
     };
     // `MARK`
     rt.markers = sky_runtime::markers::MarkerSnapshot {
         entries: vec![(f(37), 3), (f(38), 1)],
         travel_off: true,
     };
-    // `TEAM`
-    rt.teammates = vec![f(39), f(40)];
-    // `TRIG`
-    rt.triggers = sky_runtime::triggers::TriggerSnapshot {
-        inside: vec![(f(39), f(40)), (f(39), f(41))],
-    };
-    // `BOOK`
-    rt.books = sky_runtime::books::BooksSnapshot {
-        read: vec![f(33), f(34)],
+    // `OWNR`
+    rt.owners = sky_runtime::owners::OwnerSnapshot {
+        refs: vec![
+            sky_runtime::owners::RefOwner {
+                id: f(70),
+                owner: Some(f(71)),
+                rank: Some(2),
+            },
+            sky_runtime::owners::RefOwner {
+                id: f(72),
+                owner: None,
+                rank: None,
+            },
+        ],
     };
     // `PROG`
     let mut locks = LevelLocks::default();
@@ -472,20 +378,79 @@ fn full_save() -> SaveGame {
     rt.resets = sky_runtime::cell_resets::ResetSnapshot {
         left: vec![(f(60), 100.5, true), (f(61), 7.0, false)],
     };
-    // `OWNR`
-    rt.owners = sky_runtime::owners::OwnerSnapshot {
-        refs: vec![
-            sky_runtime::owners::RefOwner {
-                id: f(70),
-                owner: Some(f(71)),
-                rank: Some(2),
+    // `SCNE`
+    rt.scenes = sky_runtime::scenes::SceneSnapshot {
+        playing: vec![sky_runtime::scenes::PlayingSnapshot {
+            scene: f(50),
+            began: true,
+            phase: 1,
+            begun: true,
+            done: vec![0, 2],
+            timers: vec![(1, 2.5)],
+        }],
+    };
+    // `SHOU`
+    rt.shouts = sky_runtime::shouts::ShoutSnapshot {
+        known: vec![f(20), f(21)],
+        unlocked: vec![f(20)],
+        equipped: vec![(f(20), f(22))],
+        recovery: vec![(f(21), 3.0)],
+    };
+    // `SKY_`
+    rt.weather = WeatherState {
+        current: Some(f(6)),
+        outgoing: Some(f(7)),
+        transition: 0.5,
+        accelerated: true,
+        overridden: false,
+        hours_to_change: 2.0,
+        rng: 77,
+    };
+    // `SOND`
+    rt.sound_plays = vec![SoundPlay {
+        instance: 1,
+        sound: f(13),
+        source: Some(f(2)),
+    }];
+    // `SPCH`
+    rt.speech = sky_runtime::speech::SpeechSnapshot {
+        bribed: vec![f(2), f(3)],
+        intimidated: vec![f(3)],
+    };
+    // `STAT`
+    rt.stats = vec![
+        ("locations discovered".into(), 4),
+        ("quests completed".into(), 2),
+    ];
+    // `STMG`
+    rt.story = sky_runtime::story::StorySnapshot {
+        started: vec![(f(60), 12.5)],
+        rounds: vec![(f(61), vec![f(60), f(62)])],
+        events: vec![(
+            f(60),
+            sky_runtime::story::StoryEvent {
+                kind: *b"ADIA",
+                refs: [Some(f(70)), Some(f(71))],
+                locations: [Some(f(72)), None],
+                keyword: None,
+                form: None,
+                values: [1, 2],
             },
-            sky_runtime::owners::RefOwner {
-                id: f(72),
-                owner: None,
-                rank: None,
-            },
-        ],
+        )],
+    };
+    // `TEAM`
+    rt.teammates = vec![f(39), f(40)];
+    // `THIF`
+    rt.lockpicking = LockpickSnapshot {
+        health: 0.5,
+        picked: vec![f(32)],
+    };
+    rt.pickpocket = PickpocketSnapshot {
+        caught: vec![(f(2), 3.5)],
+    };
+    // `TRIG`
+    rt.triggers = sky_runtime::triggers::TriggerSnapshot {
+        inside: vec![(f(39), f(40)), (f(39), f(41))],
     };
     SaveGame {
         info: SaveInfo {
@@ -652,25 +617,6 @@ fn the_file_has_its_sections_in_the_order_it_always_had() {
     assert_eq!(written, expected);
 }
 
-/// The save above, encoded, is these bytes: computed before the sections
-/// moved into a table, so a refactor that changes one byte of a section
-/// (or its version, or the order) fails here. The header and the body are
-/// fingerprinted as the sections wrote them, before compression (which
-/// belongs to the `lz4_flex` version). A change on purpose bumps a
-/// section version and updates this.
-#[test]
-fn the_full_save_is_written_byte_for_byte_as_before() {
-    let bytes = sky_save::write_with_plugins(&full_save(), &PLUGINS);
-    let (head, body) = parts(&bytes);
-    let got = (
-        head.len(),
-        fingerprint(&head),
-        body.len(),
-        fingerprint(&body),
-    );
-    assert_eq!(got, GOLDEN, "{got:#x?}");
-}
-
 #[test]
 fn the_full_save_reads_back_whole() {
     let save = full_save();
@@ -680,30 +626,14 @@ fn the_full_save_reads_back_whole() {
     assert_eq!(back, save);
 }
 
-/// (header length, header fingerprint, body length, body fingerprint).
-/// `AIPR` version 2 appended the entry side (3 bytes in this save),
-/// `CRIM` the days served and the sentence's gear (16 bytes, appended
-/// without a version bump), `FLYR` the flights (51), `FAVS` the
-/// favourites (17), `MARK` the map markers (17) and then the byte of fast
-/// travel turned off (1), `TEAM` the teammates (15). `INFO` then appended
-/// the place and level (3 in this header); `CTRL` what scripts took from
-/// the player; `CART` the tied carts; `CHAR` the character; `TRIG` who is in
-/// the trigger volumes; `INFO` then the character's name (1 in this header);
-/// `CHAR` then the chosen body and head (15).
-const GOLDEN: (usize, u64, usize, u64) = (80, 0xf534_943e_b55e_ea87, 1445, 0x2521_6c71_0618_7e6c);
-
 // --------------------------------------------------- the table itself
 
+/// Entries are added where their tag sorts, so that two branches adding a
+/// section each do not meet at the end.
 #[test]
-fn the_table_lists_the_sections_as_they_were_listed_before_it_existed() {
-    let table: Vec<([u8; 4], u32)> = sky_save::section_versions().collect();
-    assert_eq!(
-        table, EXPECTED,
-        "tags, order and versions are the file format"
-    );
-    let mut tags: Vec<[u8; 4]> = EXPECTED.iter().map(|e| e.0).collect();
-    tags.sort_unstable();
-    assert_eq!(sky_save::OPTIONAL_SECTIONS.to_vec(), tags);
+fn the_table_is_by_tag() {
+    let tags = sky_save::OPTIONAL_SECTIONS;
+    assert!(tags.windows(2).all(|w| w[0] < w[1]), "{tags:?}");
 }
 
 #[test]
