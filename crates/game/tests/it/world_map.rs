@@ -720,3 +720,37 @@ fn two_objectives_at_one_place_share_an_icon_and_the_box() {
     );
     assert_ne!(lines[0], lines[1]);
 }
+
+/// On a found marker the player's one is put by P, a click there is still
+/// for travel, and the question answered with the mouse places no second.
+#[test]
+#[ignore = "needs SKYRIM_DATA"]
+fn the_players_marker_leaves_the_marker_under_it_to_travel() {
+    let mut r = whiterun();
+    let riverwood = GlobalFormId::new(0, RIVERWOOD);
+    discover(&mut r, riverwood);
+    tap(&mut r, KeyCode::KeyM);
+    let at = placed(&mut r, riverwood);
+    let (x, y) = (at[0] * SIZE.0 as f32, at[1] * SIZE.1 as f32);
+    let (x, y) = (f64::from(x), f64::from(y));
+    pointer(&mut r, Pointer::Cursor { x, y });
+    wait(&mut r, 3);
+    tap(&mut r, KeyCode::KeyP);
+    wait(&mut r, 5);
+    let there = r.session.runtime().and_then(|rt| rt.placement(riverwood));
+    assert_eq!(players_marker(&r), there.map(|p| p.position));
+    click_at(&mut r, at);
+    assert_eq!(asked(&mut r).as_deref(), Some("Fast travel to Riverwood?"));
+    tap(&mut r, KeyCode::Escape);
+    wait(&mut r, 5);
+
+    // Away from it: the question, "Remove It" under the mouse.
+    click_at(&mut r, [0.3, 0.3]);
+    r.until("the question", 120, |s, _| {
+        s.ui_mut().is_some_and(|u| u.message_open())
+    });
+    wait(&mut r, 20);
+    click_at(&mut r, [637.0 / 1280.0, 395.0 / 720.0]);
+    wait(&mut r, 30);
+    assert_eq!((players_marker(&r), asked(&mut r)), (None, None));
+}
