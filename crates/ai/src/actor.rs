@@ -410,6 +410,12 @@ impl AiActor {
         self.packages.get(self.current?)
     }
 
+    /// The procedure and target of the running package, as its tree's
+    /// branches chose them; None before the first evaluation.
+    pub fn choice(&self) -> Option<&Choice> {
+        self.choice.as_ref()
+    }
+
     pub fn activity(&self) -> Option<Activity> {
         self.procedure.as_ref().map(Procedure::activity)
     }

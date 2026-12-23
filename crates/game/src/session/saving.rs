@@ -2,6 +2,7 @@
 //! worker, saves read on a worker and swapped in on a frame, and the one
 //! method that lists everything a load resets.
 
+use sky_runtime::SaveRequest;
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::mpsc::{TryRecvError, channel};
@@ -97,6 +98,38 @@ impl<A: AudioOut> Session<A> {
     fn write_save(&mut self, p: PendingSave, world: Arc<sky_world::World<'static>>) {
         self.saves.writing = Some(saves::spawn_write(p.save, world, p.path, p.snapshot));
         self.saves.flow.writing_started();
+    }
+
+    /// Makes the save a script asked for (`Game.RequestSave`,
+    /// `RequestAutoSave`), once no load is in progress and the player is
+    /// where the scripts sent it: they move it and ask in one go, and a
+    /// save on the way would hold the place left.
+    ///
+    /// TODO(unverified): that a request made while saving is turned off
+    /// (`SetInChargen`) is held until it is allowed again.
+    pub(super) fn make_requested_save(&mut self) {
+        if self.turn.is_dead() || !self.player_controls().saving {
+            return;
+        }
+        if self.travel.is_waiting() || self.teleport.is_some() {
+            return;
+        }
+        if matches!(self.saves.flow.check_save(), saves::SaveCheck::Refuse(_)) {
+            return;
+        }
+        let Some(rt) = self.scripts.as_mut().and_then(|s| s.host.runtime_mut()) else {
+            return;
+        };
+        let Some(request) = rt.save_request() else {
+            return;
+        };
+        rt.save_made(request);
+        match request {
+            SaveRequest::Save => {
+                self.save(journal::new_save_path(&self.saves.dir), "requested save");
+            }
+            SaveRequest::Auto => self.autosave(true),
+        }
     }
 
     /// Starts loading the quicksave on a worker.
@@ -341,6 +374,8 @@ impl<A: AudioOut> Session<A> {
         self.hotkey_requests.clear();
         self.close_book(scene);
         self.close_race_menu();
+        self.help = Default::default();
+        self.update_help(0.0);
         self.lock_activation = None;
         self.bench_activation = None;
         // The skills, training and tween menus show the old game's

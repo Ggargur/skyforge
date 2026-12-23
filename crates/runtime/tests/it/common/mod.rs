@@ -30,6 +30,8 @@ pub const START_QUEST: u32 = 0xD00;
 pub const LATER_QUEST: u32 = 0xD01;
 pub const ONCE_QUEST: u32 = 0xD02;
 pub const BARE_LEVER: u32 = 0xA06;
+pub const LIST: u32 = 0x805;
+pub const TEST_CELL: u32 = 0x900;
 
 const PERSISTENT: u32 = 0x400;
 const DISABLED: u32 = 0x800;
@@ -247,6 +249,10 @@ pub fn plugin() -> Vec<u8> {
         0,
         &record(b"KYWD", 0, KEYWORD, &sub(b"EDID", &zstr("IsMarker"))),
     ));
+    let mut list = sub(b"EDID", &zstr("List"));
+    list.extend(sub(b"LNAM", &u32s(MARKER_BASE)));
+    list.extend(sub(b"LNAM", &u32s(KEYWORD)));
+    f.extend(group(*b"FLST", 0, &record(b"FLST", 0, LIST, &list)));
     let mut acti = sub(b"EDID", &zstr("Lever"));
     acti.extend(sub(
         b"VMAD",
@@ -629,8 +635,24 @@ pub fn library() -> Vec<Script> {
             .func("", "GetTargetActor", nat("Actor", &[]))
             .func("", "GetCasterActor", nat("Actor", &[])),
         Script::new("Perk").extends("Form"),
+        Script::new("Message")
+            .extends("Form")
+            .func(
+                "",
+                "ShowAsHelpMessage",
+                nat("None", &[("e", "String"), f, ("g", "Float"), i]),
+            )
+            .func(
+                "",
+                "ResetHelpMessage",
+                nat("None", &[("e", "String")]).global(),
+            ),
+        Script::new("Cell")
+            .extends("Form")
+            .func("", "IsInterior", nat("Bool", &[])),
         Script::new("FormList")
             .extends("Form")
+            .func("", "Find", nat("Int", &[("a", "Form")]))
             .func("", "AddForm", nat("None", &[("a", "Form")]))
             .func("", "GetSize", nat("Int", &[]))
             .func("", "GetAt", nat("Form", &[i]))
@@ -653,6 +675,9 @@ pub fn library() -> Vec<Script> {
             .func("", "GetOwningQuest", nat("Quest", &[])),
         Script::new("ObjectReference")
             .extends("Form")
+            .func("", "MoveToMyEditorLocation", nat("None", &[]))
+            .func("", "GetDistance", nat("Float", &[("o", "ObjectReference")]))
+            .func("", "GetWorldSpace", nat("WorldSpace", &[]))
             .func(
                 "",
                 "Say",
@@ -949,6 +974,9 @@ pub fn library() -> Vec<Script> {
         Script::new("Game")
             .func("", "GetPlayer", nat("Actor", &[]).global())
             .func("", "DisablePlayerControls", controls_call())
+            .func("", "RequestSave", nat("None", &[]).global())
+            .func("", "RequestAutoSave", nat("None", &[]).global())
+            .func("", "UsingGamepad", nat("Bool", &[]).global())
             .func("", "EnablePlayerControls", controls_call())
             .func("", "IsMovementControlsEnabled", nat("Bool", &[]).global())
             .func("", "IsFightingControlsEnabled", nat("Bool", &[]).global())

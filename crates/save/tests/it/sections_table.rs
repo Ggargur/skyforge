@@ -13,7 +13,7 @@ const PLUGINS: [&str; 1] = ["Test.esm"];
 
 /// The optional sections as they were listed, in order, before the table
 /// existed, with the versions they were written at.
-const EXPECTED: [([u8; 4], u32); 31] = [
+const EXPECTED: [([u8; 4], u32); 32] = [
     (*b"AVAL", 2),
     (*b"DLOG", 1),
     (*b"SKY_", 1),
@@ -40,6 +40,7 @@ const EXPECTED: [([u8; 4], u32); 31] = [
     (*b"FLYR", 1),
     (*b"FAVS", 1),
     (*b"MARK", 1),
+    (*b"TEAM", 1),
     (*b"CTRL", 1),
     (*b"CART", 1),
     (*b"RIDE", 1),
@@ -436,6 +437,8 @@ fn full_save() -> SaveGame {
         entries: vec![(f(37), 3), (f(38), 1)],
         travel_off: true,
     };
+    // `TEAM`
+    rt.teammates = vec![f(39), f(40)];
     // `TRIG`
     rt.triggers = sky_runtime::triggers::TriggerSnapshot {
         inside: vec![(f(39), f(40)), (f(39), f(41))],
@@ -571,11 +574,12 @@ fn the_full_save_reads_back_whole() {
 /// `CRIM` the days served and the sentence's gear (16 bytes, appended
 /// without a version bump), `FLYR` the flights (51), `FAVS` the
 /// favourites (17), `MARK` the map markers (17) and then the byte of fast
-/// travel turned off (1). `INFO` then appended the place and level (3 in
-/// this header); `CTRL` what scripts took from the player; `CART` the tied
-/// carts; `CHAR` the character; `TRIG` who is in the trigger volumes; `RIDE` the riders; `INFO`
-/// then the character's name (1 in this header).
-const GOLDEN: (usize, u64, usize, u64) = (80, 0xf534_943e_b55e_ea87, 1418, 0x4614_6766_1ef1_c362);
+/// travel turned off (1), `TEAM` the teammates (15). `INFO` then appended
+/// the place and level (3 in this header); `CTRL` what scripts took from
+/// the player; `CART` the tied carts; `RIDE` the riders;
+/// `CHAR` the character; `TRIG` who is in
+/// the trigger volumes; `INFO` then the character's name (1 in this header).
+const GOLDEN: (usize, u64, usize, u64) = (80, 0xf534_943e_b55e_ea87, 1433, 0xe99f_28d0_e3b3_a728);
 
 // --------------------------------------------------- the table itself
 

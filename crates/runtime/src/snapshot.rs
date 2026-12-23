@@ -259,6 +259,8 @@ pub struct RuntimeSnapshot {
     pub favorites: crate::favorites::FavoritesSnapshot,
     /// What scripts took from the player ([`crate::player_controls`]).
     pub controls: crate::player_controls::ControlsState,
+    /// The player's teammates, sorted.
+    pub teammates: Vec<GlobalFormId>,
     /// Carts tied to horses ([`crate::tether`]).
     pub tethers: Vec<(GlobalFormId, crate::tether::Tether)>,
     /// Actors tied to vehicles ([`crate::vehicle`]).
@@ -499,6 +501,7 @@ impl Runtime {
             riders,
             favorites,
             markers,
+            teammates,
             progression: _,
             // Saved with the progression.
             training: _,
@@ -517,6 +520,7 @@ impl Runtime {
             character,
             // A request the host has not taken is not saved.
             race_menu: _,
+            save_requests: _,
             triggers,
         } = &mut *guard;
         let character = character.clone();
@@ -536,6 +540,7 @@ impl Runtime {
             ..controls.clone()
         };
         let markers = markers.snapshot();
+        let teammates = teammates.iter().copied().collect();
         let triggers = triggers.snapshot();
         let progression = guard_progression;
         let resets = guard_resets;
@@ -834,6 +839,7 @@ impl Runtime {
             favorites,
             character,
             markers,
+            teammates,
             triggers,
             progression,
             resets,
@@ -1133,10 +1139,12 @@ impl Runtime {
         st.tethers = snap.tethers.iter().copied().collect();
         st.riders = snap.riders.iter().copied().collect();
         st.markers.restore(&snap.markers);
+        st.restore_teammates(&snap.teammates);
         st.character = snap.character.clone();
         // A save naming something else than a race has the record's.
         st.character.look = st.character.look.filter(|l| st.race_info(l.race).is_some());
         st.race_menu = false;
+        st.save_requests = Default::default();
         st.triggers.restore(&snap.triggers);
         st.restore_progression(&snap.progression);
         st.restore_resets(&snap.resets);

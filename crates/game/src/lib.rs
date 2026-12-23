@@ -25,6 +25,7 @@ pub mod fast_travel;
 pub mod favorites;
 pub mod flight;
 pub mod furniture;
+pub mod help;
 pub mod hit_effects;
 pub mod idles;
 pub mod impacts;

@@ -23,6 +23,39 @@ use crate::common::Headless;
 /// `SittingAngleLimit` in `Skyrim.esm`.
 const SITTING_ANGLE_LIMIT: GlobalFormId = GlobalFormId(0x0007_F8F0);
 
+/// Natives the opening's scripts call from stage 15 to 160 that are bound.
+const BOUND: &[&str] = &[
+    "Cell.IsInterior",
+    "FormList.Find",
+    "Game.RequestAutoSave",
+    "Game.RequestSave",
+    "Game.UsingGamepad",
+    "Message.ShowAsHelpMessage",
+    "ObjectReference.GetWorldSpace",
+    "ObjectReference.MoveToMyEditorLocation",
+    "ObjectReference.getDistance",
+];
+
+/// The stages from the ride to the block, forced one after another, and
+/// the save the scripts ask for on the way.
+fn the_arrival_and_the_block_save_and_say_how_to_move(r: &mut Headless) {
+    let stages = [
+        20, 22, 30, 32, 35, 37, 40, 41, 42, 45, 50, 54, 55, 58, 60, 62, 65, 70, 75, 80, 85, 90, 95,
+        100, 120, 130, 140, 145, 150,
+    ];
+    for stage in stages {
+        let rt = r.session.runtime_mut().expect("scripts");
+        // 55 is not a stage of the quest; the others are.
+        rt.set_stage(OPENING_QUEST, stage);
+        for _ in 0..90 {
+            r.step(&Default::default());
+            std::thread::sleep(Duration::from_millis(4));
+        }
+    }
+    let save = r.dir.path().join("save-1.skysave");
+    r.until("the save the script asks for", 60, |_, _| save.exists());
+}
+
 /// Stage 10 moves the player to the opening's start, stage 12 comes from
 /// the horses' `OnCellLoad` once that cell is in, and the ride's scene
 /// sets 15.
@@ -138,6 +171,8 @@ fn a_new_game_reaches_stage_15_of_the_opening_by_itself() {
     let off = (yaw - seat).sin().atan2((yaw - seat).cos()).abs();
     assert!(off <= limit + 1e-3, "{off} past {limit}");
 
+    the_arrival_and_the_block_save_and_say_how_to_move(&mut r);
+
     // Stage 160 (up from the block) gives movement back and ends the cart
     // HUD; stage 240 (hands cut free) gives everything.
     let rt = r.session.runtime_mut().expect("scripts");
@@ -153,12 +188,22 @@ fn a_new_game_reaches_stage_15_of_the_opening_by_itself() {
         c.movement && c.fighting && c.cam_switch && c.menu && c.activate && c.journal_tabs && c.arms
     });
 
+    r.until("the help message", 60, |s, _| {
+        s.help_message() == Some("Use WASD to move.")
+    });
+    // Its key ends it.
+    r.step(&Input::press(KeyCode::KeyW));
+    r.step(&Input::release(KeyCode::KeyW));
+    assert_eq!(r.session.help_message(), None);
     riders_get_out(&mut r);
 
     let summary = log.summary();
     for name in summary.unbound_natives.keys() {
+        let lower = name.to_ascii_lowercase();
         assert!(
-            !name.contains("Controls") && !name.contains("FadeOutGame"),
+            !name.contains("Controls")
+                && !name.contains("FadeOutGame")
+                && !BOUND.iter().any(|b| b.to_ascii_lowercase() == lower),
             "{name}"
         );
     }

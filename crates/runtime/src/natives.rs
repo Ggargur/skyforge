@@ -259,36 +259,53 @@ fn move_to(st: &mut State, c: &NativeCall<'_>) -> Result<Value, String> {
     let cell = st.parent_cell(t);
     let off = [float(c, 1, 0.0), float(c, 2, 0.0), float(c, 3, 0.0)];
     let match_rotation = boolean(c, 4, true);
-    let player = id == st.player;
     // The cell, not the target: its record may place it elsewhere, or it
     // was made at run time.
-    let destination = cell.unwrap_or(t);
-    let mut trip = None;
-    let changed = st.reference(id).is_some_and(|r| {
-        let (old_p, old_a, old_c) = (r.position, r.angle, r.cell);
-        r.position = [tp[0] + off[0], tp[1] + off[1], tp[2] + off[2]];
-        if cell.is_some() {
-            r.cell = cell;
-        }
-        if match_rotation {
-            r.angle = ta;
-        }
-        // The host's to carry out: it moves the player and loads the place.
-        trip = player.then_some(Teleport {
-            door: GlobalFormId::NULL,
-            destination,
-            position: r.position,
-            rotation: r.angle,
-        });
-        (old_p, old_a, old_c) != (r.position, r.angle, r.cell)
-    });
-    if let Some(trip) = trip {
-        st.commands.push_back(Command::PlayerMoved(trip));
-    }
-    if changed {
-        st.note_changed(id);
-    }
+    let position = [tp[0] + off[0], tp[1] + off[1], tp[2] + off[2]];
+    let angle = if match_rotation {
+        ta
+    } else {
+        st.reference(id).map_or(ta, |r| r.angle)
+    };
+    st.put(id, position, angle, cell, cell.unwrap_or(t));
     Ok(Value::None)
+}
+
+impl State {
+    /// Puts reference `id` at a place (`cell` None keeps its cell). The
+    /// player's move is the host's to carry out: it loads `destination`.
+    pub(crate) fn put(
+        &mut self,
+        id: GlobalFormId,
+        position: [f32; 3],
+        angle: [f32; 3],
+        cell: Option<GlobalFormId>,
+        destination: GlobalFormId,
+    ) {
+        let player = id == self.player;
+        let mut trip = None;
+        let changed = self.reference(id).is_some_and(|r| {
+            let old = (r.position, r.angle, r.cell);
+            r.position = position;
+            r.angle = angle;
+            if cell.is_some() {
+                r.cell = cell;
+            }
+            trip = player.then_some(Teleport {
+                door: GlobalFormId::NULL,
+                destination,
+                position,
+                rotation: angle,
+            });
+            old != (r.position, r.angle, r.cell)
+        });
+        if let Some(trip) = trip {
+            self.commands.push_back(Command::PlayerMoved(trip));
+        }
+        if changed {
+            self.note_changed(id);
+        }
+    }
 }
 
 fn block_activation(st: &mut State, c: &NativeCall<'_>) -> Result<Value, String> {
@@ -931,6 +948,8 @@ pub const IMPLEMENTED: &[(&str, &str)] = &[
     ("Actor", "SendAssaultAlarm"),
     ("Actor", "SendTrespassAlarm"),
     ("Actor", "SetPlayerResistingArrest"),
+    ("Actor", "SetPlayerTeammate"),
+    ("Actor", "IsPlayerTeammate"),
     ("Actor", "IsArrested"),
     ("Actor", "IsArrestingTarget"),
     ("Faction", "GetCrimeGold"),
@@ -1040,14 +1059,17 @@ fn function(class: &str, name: &str) -> Option<Native> {
             return crate::anim_events::function(class, name)
                 .or_else(|| crate::natives_world::function(class, name))
                 .or_else(|| crate::markers::native(class, name))
-                .or_else(|| crate::player_controls::function(class, name));
+                .or_else(|| crate::player_controls::function(class, name))
+                .or_else(|| crate::natives_opening::function(class, name));
         }
     })
 }
 
 pub(crate) fn register(vm: &mut Vm, shared: &Shared) {
-    let controls = crate::player_controls::NATIVES.iter();
-    for &(class, name) in IMPLEMENTED.iter().chain(controls) {
+    let others = crate::player_controls::NATIVES
+        .iter()
+        .chain(crate::natives_opening::NATIVES);
+    for &(class, name) in IMPLEMENTED.iter().chain(others) {
         if let Some(f) = function(class, name) {
             bind(vm, shared, class, name, f);
         }

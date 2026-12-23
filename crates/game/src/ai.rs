@@ -65,6 +65,7 @@ struct RawValue {
     location: Option<sky_ai::PackageLocation>,
     target: Option<sky_ai::Target>,
     flag: Option<bool>,
+    number: Option<f32>,
 }
 
 /// One branch of a procedure tree, owned.
@@ -121,6 +122,10 @@ fn read_raw(world: &World<'_>, id: GlobalFormId) -> Option<RawPackage> {
                         target,
                         flag: match v.value {
                             sky_records::package::InputValue::Bool(b) => Some(b),
+                            _ => None,
+                        },
+                        number: match v.value {
+                            sky_records::package::InputValue::Float(f) => Some(f),
                             _ => None,
                         },
                     }
@@ -214,16 +219,17 @@ fn allow_of(
     names: &[(u8, String)],
     chain: &[&[RawValue]],
 ) -> sky_ai::procedure::Allow {
+    let value_of = |i: u8| {
+        chain
+            .iter()
+            .find_map(|values| values.iter().rev().find(|v| v.index == Some(i)))
+    };
     let mut allow = sky_ai::procedure::Allow::default();
     for &i in reads.iter().filter(|&&i| i != NO_INPUT) {
         let Some((_, name)) = names.iter().find(|(n, _)| *n == i) else {
             continue;
         };
-        let Some(value) = chain
-            .iter()
-            .find_map(|values| values.iter().rev().find(|v| v.index == Some(i)))
-            .and_then(|v| v.flag)
-        else {
+        let Some(value) = value_of(i).and_then(|v| v.flag) else {
             continue;
         };
         let name = name.to_ascii_lowercase();
@@ -240,6 +246,19 @@ fn allow_of(
             allow.repeat = value;
         }
     }
+    // A follow's radii, in whole units within a cell. They are found by
+    // name: the vanilla follow lists its minimum twice and no maximum.
+    let radius = |wanted: &str| {
+        let (i, _) = names
+            .iter()
+            .find(|(_, n)| n.to_ascii_lowercase().starts_with(wanted))?;
+        let n = value_of(*i)?.number?;
+        (0.0..=4096.0).contains(&n).then_some((*i, n as u16))
+    };
+    allow.follow = radius("min radius")
+        .zip(radius("max radius"))
+        .filter(|((i, near), (_, far))| reads.contains(i) && near <= far)
+        .map(|((_, near), (_, far))| (near, far));
     allow
 }
 
@@ -1904,7 +1923,13 @@ impl AiDriver {
             .ai
             .actors()
             .iter()
-            .filter(|a| a.modes().sneak.is_some())
+            // A teammate sneaks with the player, with a sneaking movement
+            // type or not; one that sneaks is asked until it stands.
+            .filter(|a| {
+                a.modes().sneak.is_some()
+                    || a.stance() == sky_ai::Stance::Sneaking
+                    || rt.is_player_teammate(a.reference)
+            })
             .map(|a| {
                 (
                     a.reference,

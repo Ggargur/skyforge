@@ -654,6 +654,9 @@ pub struct Session<A: AudioOut> {
     read_request: Option<GlobalFormId>,
     /// Character creation ([`race_menu`]).
     race_menu: race_menu::RaceMenu,
+    /// Scripts' help messages, and the one on screen.
+    help: crate::help::HelpMessages,
+    help_shown: Option<String>,
     /// The key that opened a menu's text field, while it is held.
     name_opener: Option<winit::keyboard::KeyCode>,
     /// The book being read ([`crate::books`]).
@@ -1013,6 +1016,8 @@ impl<A: AudioOut> Session<A> {
                 | 1,
             read_request: None,
             race_menu: Default::default(),
+            help: Default::default(),
+            help_shown: None,
             name_opener: None,
             reading: None,
             book_texts: None,
@@ -1203,6 +1208,7 @@ impl<A: AudioOut> Session<A> {
             self.update_ai(dt, scene);
             self.update_scene_host(dt);
         }
+        self.update_help(world_dt);
         self.update_player_controls(world_dt);
         self.update_player_body(dt, paused, scene);
         if self.turn.is_dead() {
@@ -1221,6 +1227,7 @@ impl<A: AudioOut> Session<A> {
         }
         self.go(scene);
         self.scripted_travel(scene);
+        self.make_requested_save();
         self.poll_saves(scene);
         self.update_loading(dt, scene);
         if self.tick_times.len() == TICK_TIMES {

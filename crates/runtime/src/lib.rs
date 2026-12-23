@@ -393,6 +393,7 @@ pub mod markers;
 mod natives;
 mod natives_crime;
 mod natives_items;
+mod natives_opening;
 mod natives_world;
 pub mod owners;
 pub mod perk_tree;
@@ -416,6 +417,7 @@ mod state;
 pub mod stats;
 pub mod story;
 mod summary;
+pub mod teammates;
 pub mod tether;
 pub mod text_tags;
 mod time_skip;
@@ -439,6 +441,7 @@ pub use handle::{
     player_ref,
 };
 pub use natives::IMPLEMENTED;
+pub use natives_opening::SaveRequest;
 pub use quest::{ObjectiveState, QuestStatus};
 pub use quest_targets::{MAX_QUEST_TARGETS, QuestTarget};
 pub use runtime::{
