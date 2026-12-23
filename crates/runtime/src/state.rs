@@ -74,6 +74,13 @@ pub enum Message {
     },
 }
 
+/// A table by reference. Alias filling, conditions and the AI look up
+/// thousands of references a frame, so it does not use std's SipHash. The
+/// ids are the data files' own, a mod's included: foldhash seeds every table
+/// at random, so a plugin cannot choose ids that collide. Nothing depends on
+/// the order of the entries (a save sorts them).
+pub(crate) type RefMap<V> = HashMap<GlobalFormId, V, foldhash::fast::RandomState>;
+
 /// A placed reference's mutable state, loaded from its record on first use.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct RefState {
@@ -259,10 +266,10 @@ pub(crate) struct State {
     pub(crate) alias_index: HashMap<(GlobalFormId, u32), usize>,
     /// The alias slots and who fills them, indexed both ways.
     pub(crate) alias_table: crate::alias_packages::AliasIndex,
-    pub(crate) refs: HashMap<GlobalFormId, Option<RefState>>,
+    pub(crate) refs: RefMap<Option<RefState>>,
     /// Each cached reference as its record has it, so a save can tell what
     /// changed without decoding the record again.
-    pub(crate) ref_baseline: HashMap<GlobalFormId, RefState>,
+    pub(crate) ref_baseline: RefMap<RefState>,
     pub(crate) globals: HashMap<GlobalFormId, Option<f32>>,
     pub(crate) types: HashMap<GlobalFormId, &'static str>,
     /// Unique actor base to its placed reference, built on first use.
@@ -436,8 +443,8 @@ impl State {
             aliases: Vec::new(),
             alias_index: HashMap::new(),
             alias_table: Default::default(),
-            refs: HashMap::new(),
-            ref_baseline: HashMap::new(),
+            refs: RefMap::default(),
+            ref_baseline: RefMap::default(),
             globals: HashMap::new(),
             types: HashMap::new(),
             unique_refs: None,
