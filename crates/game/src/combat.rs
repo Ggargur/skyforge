@@ -697,6 +697,14 @@ impl Gear {
         }
     }
 
+    /// The weapon `form` as it is held: in either hand, or the bow.
+    pub(crate) fn held(&self, form: Option<GlobalFormId>) -> Option<&EquippedWeapon> {
+        [&self.weapon, &self.left, &self.ranged]
+            .into_iter()
+            .flatten()
+            .find(|w| Some(w.form) == form)
+    }
+
     /// A one-handed weapon in each hand.
     pub fn dual(&self) -> bool {
         self.left.is_some() && self.weapon.as_ref().is_some_and(|w| !w.info.two_handed())
@@ -1665,7 +1673,7 @@ impl Combat {
         let Some(g) = self.gear.get(&actor) else {
             return Vec::new();
         };
-        let mut out: Vec<GlobalFormId> = [&g.weapon, &g.ranged]
+        let mut out: Vec<GlobalFormId> = [&g.weapon, &g.left, &g.ranged]
             .into_iter()
             .flatten()
             .map(|w| w.form)
@@ -4235,12 +4243,7 @@ impl Combat {
             && unaware
             && matches!(s.kind, BlowKind::Melee | BlowKind::Shot)
         {
-            let weapon = self.gear.get(&player).and_then(|g| {
-                [g.weapon.as_ref(), g.ranged.as_ref()]
-                    .into_iter()
-                    .flatten()
-                    .find(|w| Some(w.form) == s.source)
-            });
+            let weapon = self.gear.get(&player).and_then(|g| g.held(s.source));
             let base = self.config.detection.sneak_attack(weapon.map(|w| &w.info));
             rt.perk_value(player, ep::MOD_SNEAK_ATTACK_MULT, base, tabs)
                 .max(1.0)
@@ -4383,12 +4386,7 @@ impl Combat {
         if s.attacker == player {
             match s.kind {
                 BlowKind::Melee | BlowKind::Shot => {
-                    let weapon = self.gear.get(&player).and_then(|g| {
-                        [g.weapon.as_ref(), g.left.as_ref(), g.ranged.as_ref()]
-                            .into_iter()
-                            .flatten()
-                            .find(|w| Some(w.form) == s.source)
-                    });
+                    let weapon = self.gear.get(&player).and_then(|g| g.held(s.source));
                     if let Some(w) = weapon
                         && let Some(skill) = NAMES.get(w.info.skill as usize)
                     {

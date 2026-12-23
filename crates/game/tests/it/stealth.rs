@@ -23,7 +23,7 @@ use sky_runtime::actor_values::HitOutcome;
 use sky_runtime::ambient::Mood;
 use sky_runtime::crime::{Bounty, CrimeEvent, CrimeKind};
 use sky_world::World;
-use sky_world::actors::{ActorRecords, Form, WornArmor};
+use sky_world::actors::{ActorRecords, EquippedWeapon, Form, WornArmor};
 use sky_world::perk_fixture as px;
 use sky_world::testutil::{self as fx, doors_plugin, world_of};
 
@@ -411,6 +411,28 @@ fn a_sneak_attack_multiplies_by_weapon_and_perks() {
     a.run(1.5);
     assert!(a.detected());
     assert_eq!(a.swing().expect("in reach").sneak, 1.0);
+
+    // The left hand's dagger is a weapon, not a fist.
+    let mut a = arena(near, 0.0);
+    let held = |item| match a.world.form(id(item)) {
+        Some(Form::Weapon(info)) => EquippedWeapon {
+            form: id(item),
+            info,
+        },
+        other => panic!("{other:?}"),
+    };
+    let gear = Gear {
+        weapon: Some(held(px::SWORD)),
+        left: Some(held(px::DAGGER)),
+        ..Gear::default()
+    };
+    a.sneak(0.0);
+    a.run(1.5);
+    a.driver.combat.set_gear(p, gear);
+    a.driver
+        .player_swing(&mut a.rt, (a.player, 0.0), sky_game::combat::Swing::Left, false);
+    let blows = a.driver.combat.take_blows();
+    assert_eq!(blows.first().map(|b| b.sneak), Some(3.0));
 }
 
 // ----------------------------------------------------------------- perks

@@ -1899,3 +1899,28 @@ fn the_shout_key_casts_the_power_in_the_voice_slot() {
     assert!(after - before > 19.0, "{before} -> {after}");
     assert!(a.driver.combat.player_shouting().is_none());
 }
+
+#[test]
+fn the_left_swords_enchantment_burns_and_it_is_worn() {
+    let mut a = arena(bare, Vec3::new(100.0, 0.0, 0.0));
+    let player = a.rt.player();
+    a.tick();
+    let gear = Gear {
+        weapon: Some(weapon(&a.world, SWORD)),
+        left: Some(weapon(&a.world, FIRE_SWORD)),
+        ..Gear::default()
+    };
+    a.driver.combat.set_gear(player, gear.clone());
+    a.driver.player_swing(
+        &mut a.rt,
+        (a.player, 0.0),
+        sky_game::combat::Swing::Left,
+        false,
+    );
+    let blows = a.driver.combat.take_blows();
+    assert_eq!(spells(&blows).len(), 1);
+    assert!(a.rt.weapon_charge(player, id(FIRE_SWORD), 35.0) < 35.0);
+    // An NPC's left weapon is kept on it, as its right one is.
+    a.driver.combat.set_gear(a.npc, gear);
+    assert!(a.driver.combat.worn(a.npc).contains(&id(FIRE_SWORD)));
+}
