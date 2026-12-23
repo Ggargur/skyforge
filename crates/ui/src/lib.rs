@@ -67,8 +67,8 @@ pub use crafting_menu::{
 pub use dialogue_menu::{DialogueEvent, DialogueMenu, DialogueTopic};
 pub use fonts::{FontConfig, FontLibrary};
 pub use hud::{
-    CompassMarker, CrosshairTarget, Hud, HudState, MARKER_TYPES, QUEST_DOOR_FRAME, QUEST_FRAME,
-    heading_from_yaw, marker_frame,
+    CompassMarker, CrosshairTarget, Hud, HudState, MARKER_TYPES, PLAYER_SET_FRAME,
+    QUEST_DOOR_FRAME, QUEST_FRAME, heading_from_yaw, marker_frame,
 };
 pub use item_menu::{
     BarterInfo, FavoriteEntry, ItemCard, ItemKind, ItemMenu, ItemMenuEvent, ItemMenuKind, MenuItem,
@@ -88,8 +88,8 @@ pub use loading_menu::LoadingMenu;
 pub use lockpicking_menu::{LockInfo, LockpickingEvent, LockpickingMenu};
 pub use main_menu::{MainMenu, MainMenuEvent};
 pub use map_menu::{
-    MapEvent, MapIcon, MapInput, MapMenu, MapSpot, PLAYER_ICON, QUEST_DOOR_ICON, QUEST_ICON,
-    SEVERAL_TARGETS_ICON,
+    MapEvent, MapIcon, MapInput, MapMenu, MapSpot, PLAYER_ICON, PLAYER_MARKER_ICON,
+    QUEST_DOOR_ICON, QUEST_ICON, SEVERAL_TARGETS_ICON,
 };
 pub use message_box::{MessageAnswer, MessageBox, MessageRequest};
 pub use race_sex_menu::{Choice, Control, RaceEntry, RaceSexEvent, RaceSexInfo, RaceSexMenu};

@@ -396,6 +396,8 @@ pub(crate) struct State {
     pub(crate) favorites: crate::favorites::FavoritesData,
     /// Map markers whose flags play or scripts changed (`markers.rs`).
     pub(crate) markers: crate::markers::MarkerData,
+    /// The player's own marker on the world map (`player_marker.rs`).
+    pub(crate) player_marker: Option<crate::player_marker::PlayerMarker>,
     pub(crate) triggers: crate::triggers::TriggerData,
     /// The player's level, experience and perk points (`progression.rs`).
     pub(crate) progression: crate::progression::ProgressionData,
@@ -500,6 +502,7 @@ impl State {
             riders: Default::default(),
             favorites: Default::default(),
             markers: Default::default(),
+            player_marker: None,
             teammates: Default::default(),
             triggers: Default::default(),
             progression: Default::default(),

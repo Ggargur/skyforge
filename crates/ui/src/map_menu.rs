@@ -21,6 +21,9 @@
 //!   colon follows an `Item` that is not empty.
 //! - `ClickSelectedMarker()` makes the movie call `MarkerClick(i)`.
 //!   `CurrentLocationCallback` asks for the player's place.
+//! - A press outside the bar calls `ClickCallback`, with no place: the
+//!   game knows the cursor's. The bar's "Set Destination" shows the left
+//!   mouse button (`Mouse1`), and its "Current Location" the E key.
 //! - The bar's Journal button (shown with the J key) calls
 //!   `OpenJournalCallback`;
 //!   `ShowJournal(shown)` hides the bar while the journal is over the map.
@@ -41,6 +44,8 @@ pub const PLAYER_ICON: u8 = 66;
 pub const QUEST_ICON: u8 = 62;
 pub const QUEST_DOOR_ICON: u8 = 63;
 pub const SEVERAL_TARGETS_ICON: u8 = 64;
+/// The icon of the player's own marker.
+pub const PLAYER_MARKER_ICON: u8 = 65;
 
 const ROOT: &str = "_root.WorldMap";
 /// A press that moves less than this share of the screen is a click.
@@ -82,10 +87,15 @@ pub struct MapInput {
 }
 
 /// What the player asked of the menu.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq)]
 pub enum MapEvent {
     /// The marker of this index was clicked.
     Picked(usize),
+    /// The map was clicked away from every marker, at this share of the
+    /// screen.
+    Clicked([f32; 2]),
+    /// The key that places the player's marker, at the cursor.
+    Place([f32; 2]),
     /// The bar's "current location".
     CurrentLocation,
     /// The bar's "journal".
@@ -105,6 +115,8 @@ pub struct MapMenu {
     input: MapInput,
     /// Where the button went down, while it is held, and whether it moved.
     press: Option<([f32; 2], bool)>,
+    /// The movie said the press was outside its bar.
+    outside: bool,
     events: Vec<MapEvent>,
     drawn: Option<std::time::Instant>,
 }
@@ -126,6 +138,7 @@ impl MapMenu {
             selected: None,
             input: MapInput::default(),
             press: None,
+            outside: false,
             events: Vec::new(),
             drawn: None,
         }
@@ -300,6 +313,7 @@ impl MapMenu {
                     }
                 }
                 "CurrentLocationCallback" => self.events.push(MapEvent::CurrentLocation),
+                "ClickCallback" => self.outside = true,
                 "OpenJournalCallback" => self.events.push(MapEvent::Journal),
                 _ => {}
             }
@@ -316,8 +330,9 @@ impl MapMenu {
         self.menu.render();
     }
 
-    /// Tab, Escape and the map key (`m`) close; `j` asks for the journal;
-    /// the arrows move the view; Enter clicks the marker rolled over.
+    /// Tab, Escape and the map key (`m`) close; `j` asks for the journal,
+    /// `e` for the player's place and `p` places the player's marker; the
+    /// arrows move the view; Enter clicks the marker rolled over.
     pub fn key(&mut self, key: UiKey, down: bool) {
         if !self.open {
             return;
@@ -329,6 +344,11 @@ impl MapMenu {
             UiKey::Right => self.input.held[3] = down,
             UiKey::Tab | UiKey::Escape | UiKey::Letter('m') if down => self.close(),
             UiKey::Letter('j') if down => self.events.push(MapEvent::Journal),
+            UiKey::Letter('e') if down => self.events.push(MapEvent::CurrentLocation),
+            UiKey::Letter('p') if down => {
+                let at = self.input.cursor.unwrap_or([0.5, 0.5]);
+                self.events.push(MapEvent::Place(at));
+            }
             UiKey::Enter if down => {
                 self.menu.delegate("ClickSelectedMarker", &[]);
                 self.handle_calls();
@@ -350,6 +370,9 @@ impl MapMenu {
                 (y / f64::from(h.max(1))) as f32,
             ]
         };
+        if matches!(m, UiMouse::Down { .. }) {
+            self.outside = false;
+        }
         self.menu.mouse(m);
         match m {
             UiMouse::Move { x, y } => {
@@ -369,8 +392,13 @@ impl MapMenu {
                 self.press = Some((at, false));
             }
             UiMouse::Up { .. } => {
-                if let Some((_, false)) = self.press.take() {
-                    self.menu.delegate("ClickSelectedMarker", &[]);
+                if let Some((from, false)) = self.press.take() {
+                    self.handle_calls();
+                    if self.selected.is_some() {
+                        self.menu.delegate("ClickSelectedMarker", &[]);
+                    } else if self.outside {
+                        self.events.push(MapEvent::Clicked(from));
+                    }
                 }
             }
         }

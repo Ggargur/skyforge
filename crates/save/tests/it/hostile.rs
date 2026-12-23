@@ -1127,6 +1127,27 @@ fn hostile_owners_are_refused() {
     assert!(matches!(with(vec![one, one]), Err(Error::Corrupt(_))));
 }
 
+#[test]
+fn hostile_player_markers_are_refused() {
+    let order = world();
+    let with = |position| {
+        let marker = sky_runtime::PlayerMarker {
+            space: gid(MARKER),
+            position,
+        };
+        let mut save = SaveGame::default();
+        save.runtime.player_marker = Some(marker);
+        let bytes = sky_save::write(&save, order.load_order());
+        let loaded = sky_save::read(&bytes, order.load_order());
+        loaded.map(|(s, _)| (s.runtime.player_marker, marker))
+    };
+    let (back, marker) = with([1.0, -2.0e6, 3.0]).expect("fine");
+    assert_eq!(back, Some(marker));
+    for bad in [f32::NAN, f32::INFINITY, 1e30] {
+        assert!(matches!(with([0.0, bad, 0.0]), Err(Error::Corrupt(_))));
+    }
+}
+
 /// What the game keeps outside the runtime, for the tests below: an
 /// actor sitting, a body in flight and a corpse.
 fn world_state() -> sky_save::WorldState {

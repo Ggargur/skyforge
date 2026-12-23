@@ -81,6 +81,14 @@ impl<A: AudioOut> Session<A> {
         self.quest_markers.compass(&self.world, rt, here, at)
     }
 
+    /// Everything on the compass now: the places near, then over them the
+    /// quests' markers and the player's own.
+    pub fn hud_compass(&mut self) -> Vec<CompassMarker> {
+        let mut markers = self.compass_markers();
+        markers.extend(self.quest_compass());
+        markers
+    }
+
     /// The ways to quest targets the compass keeps.
     pub fn quest_ways_known(&self) -> usize {
         self.quest_markers.known()

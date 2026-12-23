@@ -1,5 +1,6 @@
 //! The way from one space to another through load doors, by the doors'
-//! records (`XTEL`), for the compass's quest targets.
+//! records (`XTEL`), for the quest targets of the compass and the world map
+//! and the player's marker on the compass.
 //!
 //! A space is an interior cell or a worldspace. A worldspace's load doors
 //! are those of its persistent cells (the game's doors with `XTEL` are

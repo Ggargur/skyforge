@@ -12,11 +12,13 @@
 //! wheel notch and the turn a pixel, the zoom the map opens at, and the
 //! whole map for a worldspace without `MNAM`.
 
+use std::collections::HashMap;
+
 use glam::{Vec2, Vec3, Vec4};
 use sky_render::FlyCamera;
 use sky_render::lod::CELL_SIZE;
 use sky_ui::MapInput;
-use sky_world::Worldspace;
+use sky_world::{World, Worldspace, grid_of};
 
 /// `fMapWorldMinPitch` and `fMapWorldMaxPitch`, degrees from straight down.
 const PITCH: [f32; 2] = [15.0, 75.0];
@@ -110,14 +112,21 @@ impl MapCamera {
         camera
     }
 
-    /// Where the ground point under `share` of a screen of `aspect` is.
-    fn ground(&self, share: Vec2, aspect: f32) -> Option<Vec2> {
+    /// The ray from the camera through `share` of a screen of `aspect`:
+    /// its start and direction.
+    pub fn ray(&self, share: Vec2, aspect: f32) -> (Vec3, Vec3) {
         let camera = self.camera();
         let inverse = camera.view_projection(aspect).inverse();
         let ndc = Vec2::new(share.x * 2.0 - 1.0, 1.0 - share.y * 2.0);
         let near = inverse * Vec4::new(ndc.x, ndc.y, 1.0, 1.0);
-        let ray = near.truncate() / near.w - camera.position;
-        (ray.z < 0.0).then(|| (camera.position - ray * (camera.position.z / ray.z)).truncate())
+        let way = near.truncate() / near.w - camera.position;
+        (camera.position, way.normalize_or_zero())
+    }
+
+    /// Where the ground point under `share` of a screen of `aspect` is.
+    fn ground(&self, share: Vec2, aspect: f32) -> Option<Vec2> {
+        let (from, way) = self.ray(share, aspect);
+        (way.z < 0.0).then(|| (from - way * (from.z / way.z)).truncate())
     }
 
     /// One frame of the player's input over a screen of `aspect`: the drag
@@ -155,6 +164,70 @@ impl MapCamera {
             [(ndc.x + 1.0) / 2.0, (1.0 - ndc.y) / 2.0]
         })
     }
+}
+
+/// The height no land is above, and the one none is below.
+const LAND_HEIGHTS: [f32; 2] = [-100_000.0, 100_000.0];
+/// How far apart the ray is compared with the land, twice the spacing of
+/// its points, and how often at most.
+const MARCH: f32 = 256.0;
+const MARCH_STEPS: u32 = 8192;
+
+/// Where the ray from `from` along `way` first meets the land of `height`;
+/// None for one that does not come down to it.
+pub fn ground_hit(from: Vec3, way: Vec3, mut height: impl FnMut(Vec2) -> f32) -> Option<Vec3> {
+    if !from.is_finite() || !way.is_finite() || way.z >= 0.0 {
+        return None;
+    }
+    let [low, high] = LAND_HEIGHTS;
+    let start = from + way * ((high - from.z) / way.z).max(0.0);
+    let mut above: Option<(Vec3, f32)> = None;
+    for step in 0..MARCH_STEPS {
+        let at = start + way * (MARCH * step as f32);
+        let over = at.z - height(at.truncate());
+        if over <= 0.0 {
+            // Between the last point above and this one below.
+            return Some(match above {
+                Some((a, was)) => a.lerp(at, was / (was - over)),
+                None => at,
+            });
+        }
+        if at.z < low {
+            break;
+        }
+        above = Some((at, over));
+    }
+    None
+}
+
+/// The land's height at `at` of worldspace `space`, between the points of
+/// its `LAND`; the cells read are kept in `cells`.
+pub fn land_height(
+    world: &World<'_>,
+    space: &Worldspace,
+    cells: &mut HashMap<(i32, i32), Option<Vec<f32>>>,
+    at: Vec2,
+) -> f32 {
+    let (x, y) = grid_of(at.x, at.y);
+    let cell = cells.entry((x, y)).or_insert_with(|| {
+        let land = world.exterior_land(space.id, x, y).ok().flatten();
+        land.and_then(|l| l.heights).filter(|h| h.len() == 33 * 33)
+    });
+    let water = space.default_water_height;
+    let ground = match cell {
+        Some(h) => {
+            let corner = Vec2::new(x as f32, y as f32) * CELL_SIZE;
+            let p = ((at - corner) / CELL_SIZE * 32.0).clamp(Vec2::ZERO, Vec2::splat(31.999));
+            let (i, f) = (p.floor(), p.fract());
+            let v = |dx: usize, dy: usize| h[(i.y as usize + dy) * 33 + i.x as usize + dx];
+            let south = v(0, 0) + (v(1, 0) - v(0, 0)) * f.x;
+            let north = v(0, 1) + (v(1, 1) - v(0, 1)) * f.x;
+            south + (north - south) * f.y
+        }
+        None => space.default_land_height.unwrap_or(0.0),
+    };
+    // What the map shows there is the water over it.
+    water.map_or(ground, |w| ground.max(w))
 }
 
 #[cfg(test)]
@@ -205,6 +278,23 @@ mod tests {
             0.0,
         );
         assert!((c.camera().position.z - 50_000.0).abs() < 1.0);
+    }
+
+    #[test]
+    fn a_click_lands_on_the_land_not_on_height_zero() {
+        let c = MapCamera::new(&space(), Vec2::ZERO);
+        let (from, way) = c.ray(Vec2::new(0.5, 0.5), 1.6);
+        let flat = ground_hit(from, way, |_| 0.0).unwrap();
+        assert!(flat.truncate().length() < 10.0, "{flat}");
+        // Higher land is met sooner, short of the point looked at.
+        let high = ground_hit(from, way, |_| 20_000.0).unwrap();
+        assert!(
+            (high.z - 20_000.0).abs() < 1.0 && high.y < -5_000.0,
+            "{high}"
+        );
+        assert_eq!(ground_hit(from, Vec3::Z, |_| 0.0), None);
+        assert_eq!(ground_hit(from, Vec3::NAN, |_| 0.0), None);
+        assert_eq!(ground_hit(from, way, |_| -2.0e6), None);
     }
 
     #[test]

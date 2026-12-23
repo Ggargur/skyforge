@@ -28,6 +28,7 @@ pub const GAMEPLAY: usize = 0;
 pub const MENU_MODE: usize = 1;
 pub const ITEM_MENU: usize = 3;
 pub const FAVORITES_MENU: usize = 6;
+pub const MAP_MENU: usize = 7;
 pub const BOOK: usize = 10;
 pub const LOCKPICKING: usize = 15;
 

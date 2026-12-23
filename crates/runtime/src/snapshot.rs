@@ -235,6 +235,8 @@ pub struct RuntimeSnapshot {
     pub paused: Vec<Handle>,
     /// Who caught the player pickpocketing, and when.
     pub pickpocket: crate::pickpocket::PickpocketSnapshot,
+    /// The player's own marker on the world map.
+    pub player_marker: Option<crate::player_marker::PlayerMarker>,
     /// The player's level, experience and perk points, and the levels
     /// leveled things keep.
     pub progression: crate::progression::ProgressionSnapshot,
@@ -498,6 +500,7 @@ impl Runtime {
             player: _,
             player_base: _,
             player_cell: _,
+            player_marker,
             progression: _,
             quests,
             // A request the host has not taken is not saved.
@@ -561,6 +564,7 @@ impl Runtime {
         let magic = magic.snapshot();
         let markers = markers.snapshot();
         let owners = guard_owners;
+        let player_marker = *player_marker;
         let pickpocket = pickpocket.snapshot();
         let progression = guard_progression;
         let resets = guard_resets;
@@ -840,6 +844,7 @@ impl Runtime {
             packages,
             paused,
             pickpocket,
+            player_marker,
             progression,
             protected,
             quests,
@@ -1162,6 +1167,7 @@ impl Runtime {
         st.tethers = snap.tethers.iter().copied().collect();
         st.riders = snap.riders.iter().copied().collect();
         st.markers.restore(&snap.markers);
+        st.player_marker = snap.player_marker;
         st.restore_teammates(&snap.teammates);
         st.character = snap.character.clone();
         // A save naming something else than a race has the record's.

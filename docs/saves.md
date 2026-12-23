@@ -55,6 +55,8 @@ dropped and reported.
   locks, restraint, the first person arms, the cart HUD, the screen fade and
   the heading of the seat (section `CTRL`; a save without it has every
   control);
+- the player's own marker on the world map (section `PMRK`; a save without
+  it has none);
 - the carts scripts tied to horses, with the path each has followed (section
   `CART`; a save without it has none);
 - the actors tied to vehicles (section `RIDE`; a save without it has none).
