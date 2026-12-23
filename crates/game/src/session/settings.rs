@@ -80,7 +80,8 @@ fn from_row(key: &str, value: f32, base: f32) -> f32 {
 
 /// The Survival Mode row, when the mode's script offers the switch. Not a
 /// preference: the value is the game's global, kept by its saves. It has no
-/// default of its own, so a reset of the page leaves it as it is.
+/// default of its own: a reset of the page puts back what it was as the
+/// journal opened.
 /// TODO(unverified): what the original's reset does to it.
 fn survival_row(mode: Option<SurvivalMode>) -> Option<JournalOption> {
     let wanted = f32::from(u8::from(mode.filter(|m| m.offered)?.wanted));
@@ -222,7 +223,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn the_survival_row_is_there_when_offered_and_a_reset_leaves_it() {
+    fn the_survival_row_is_there_when_offered_and_has_no_default_of_its_own() {
         let mode = |offered, wanted| {
             Some(SurvivalMode {
                 offered,

@@ -787,8 +787,9 @@ Not done: an alias tag of an empty alias stays as written, as in dialogue.
 
 The movie's three lists, with the rows something in the port answers to (it
 drops the rest). A change works at once; T asks to reset the list to the
-ini's values and the defaults, which forgets the player's (Survival Mode stays
-as it is; TODO(unverified): what the original does to it). The values are
+ini's values and the defaults, which forgets the player's (Survival Mode goes
+back to what it was as the journal opened; TODO(unverified): what the original
+does to it). The values are
 written a moment after the list is left, or as the journal closes
 ([where](getting-started.md)).
 
