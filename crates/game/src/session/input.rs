@@ -181,6 +181,11 @@ impl<A: AudioOut> Session<A> {
     fn pointer(&mut self, p: Pointer) {
         match p {
             Pointer::Cursor { x, y } => {
+                // The right button drags the figure of character creation.
+                // (The window gives no raw motion while a menu is up.)
+                if self.map.turning && self.creating_character() {
+                    self.turn_figure(x - self.cursor.0);
+                }
                 self.cursor = (x, y);
                 if let Some(ui) = self.ui.as_mut().filter(|u| u.wants_input()) {
                     ui.mouse(UiMouse::Move { x, y });
@@ -345,6 +350,14 @@ impl<A: AudioOut> Session<A> {
     /// A key: to the menu that has the input, or the game's held keys and
     /// one-shot actions.
     fn key(&mut self, k: Key) {
+        // A key held since before it opened the name field (R, Done) does
+        // not type into it.
+        if self.name_opener == Some(k.code) {
+            if k.pressed && k.repeat {
+                return;
+            }
+            self.name_opener = None;
+        }
         // A menu with a text field in focus (naming an enchanted item)
         // takes what the keys type, repeats included, before any key's
         // meaning in the menu (E is a letter there, not Enter).
@@ -374,6 +387,9 @@ impl<A: AudioOut> Session<A> {
             KeyRoute::Menu(m) => {
                 if let Some(ui) = self.ui.as_mut() {
                     ui.key(m, k.pressed);
+                    if k.pressed && ui.wants_text() {
+                        self.name_opener = Some(k.code);
+                    }
                 }
                 return;
             }

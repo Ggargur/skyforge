@@ -128,3 +128,30 @@ fn the_arrows_choose_on_after_the_name_is_given_up() {
     assert_eq!(press(&mut ui, UiKey::Right), [RaceSexEvent::Female(true)]);
     assert!(ui.race_sex_open() && !ui.wants_text());
 }
+
+/// The movie reports a race once the choice has rested: Done before that
+/// still takes it.
+#[test]
+#[ignore = "needs SKYRIM_DATA"]
+fn a_race_chosen_just_before_done_is_not_lost() {
+    let mut ui = layer();
+    ui.race_sex().expect("the movie").open(info());
+    settle(&mut ui);
+    for key in [UiKey::Up, UiKey::Letter('r')] {
+        ui.key(key, true);
+        ui.key(key, false);
+    }
+    assert!(ui.wants_text());
+    for c in "Ashe".chars() {
+        ui.text_input(c);
+    }
+    ui.key(UiKey::Enter, true);
+    ui.key(UiKey::Enter, false);
+    assert!(!ui.race_sex_open());
+    let mut events = ui.take_race_sex_events();
+    events.retain(|e| !matches!(e, RaceSexEvent::Sound(_)));
+    assert_eq!(
+        events,
+        [RaceSexEvent::Race(1), RaceSexEvent::Done("Ashe".into())]
+    );
+}
