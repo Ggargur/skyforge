@@ -262,6 +262,9 @@ pub(crate) enum Command {
     /// A reference's lock was locked or unlocked: `OnLockStateChanged`
     /// to its scripts.
     LockChanged { target: GlobalFormId },
+    /// `SetRace` on the player: `OnRaceSwitchComplete`.
+    /// Not saved: applied in the update that queued it.
+    RaceSwitched { actor: GlobalFormId },
 }
 
 pub(crate) struct State {

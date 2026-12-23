@@ -371,6 +371,12 @@ fn full_save() -> SaveGame {
         entries: vec![(f(37), 3), (f(38), 1)],
         travel_off: true,
     };
+    // `NATV`
+    rt.ghosts = vec![(f(74), true)];
+    rt.invulnerable = vec![(f(75), false)];
+    rt.pc_dialogue = vec![(f(76), false)];
+    rt.cleared = vec![(f(77), true)];
+    rt.flying = vec![(f(78), false)];
     // `OWNR`
     rt.owners = sky_runtime::owners::OwnerSnapshot {
         refs: vec![
@@ -592,6 +598,7 @@ const PINS: &[([u8; 4], u64, usize, u64)] = &[
     (*b"INVT", 3, 62, 0x737f32aa3316d803),
     (*b"MAGI", 1, 70, 0x09d1d0ff5a92f27b),
     (*b"MARK", 1, 12, 0x61ed6889d003a949),
+    (*b"NATV", 1, 25, 0x93fcc5154aa19ee2),
     (*b"OWNR", 1, 17, 0x7c478e397b8ea53e),
     (*b"PHYS", 1, 59, 0xf2e0198dab40d162),
     (*b"PIDL", 1, 9, 0x4176c23bf5821977),

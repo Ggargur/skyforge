@@ -307,6 +307,10 @@ pub trait Queries {
     fn is_guard(&mut self, actor: GlobalFormId) -> bool {
         false
     }
+    /// `IsAllowedToFly`.
+    fn allowed_to_fly(&mut self, actor: GlobalFormId) -> Option<bool> {
+        None
+    }
     /// The player's bounty with `faction`: all of it (`kind` 0), for
     /// violent crimes (1) or for the others (2).
     fn crime_gold(&mut self, faction: GlobalFormId, kind: u8) -> f32 {
@@ -806,6 +810,10 @@ fn function(
             (Some(s), Some(f)) => q.faction_rank(s, f).is_some_and(|r| r >= 0),
             _ => false,
         }),
+        698 => match on {
+            Some(s) => b(q.allowed_to_fly(s)?),
+            None => 0.0,
+        },
         // GetIsID: the subject's base object (or the subject itself).
         72 => b(match (on, form(p1)) {
             (Some(s), Some(id)) => s == id || q.base_object(s) == Some(id),

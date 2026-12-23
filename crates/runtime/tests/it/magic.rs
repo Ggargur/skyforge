@@ -1313,3 +1313,96 @@ fn a_ward_does_not_stop_a_poison_or_a_weapons_enchantment() {
     assert!(health(&rt, player) < before);
     assert!(near(ward_power(&rt), fx::WARD_STRENGTH));
 }
+
+// ------------------------------------------------- ghosts, invulnerable
+
+use sky_runtime::actor_values::{Hit, HitOutcome};
+
+fn native(rt: &mut Runtime, id: GlobalFormId, class: &str, name: &str, on: bool) {
+    rt.vm_mut()
+        .call_method(obj(id, class), name, vec![Value::Bool(on)]);
+    rt.run_ops(10_000);
+}
+
+fn blow(rt: &mut Runtime, target: GlobalFormId, damage: f32) -> HitOutcome {
+    let attacker = Some(rt.player());
+    rt.hit(Hit {
+        target,
+        attacker,
+        source: None,
+        damage,
+        power: false,
+        blocked: false,
+    })
+}
+
+#[test]
+fn a_ghost_takes_nothing_from_others_and_is_one_after_a_load() {
+    let (mut rt, _) = booted();
+    let (player, npc) = (rt.player(), gid(GUARD));
+    let full = f32::from(GUARD_HEALTH);
+    apply(&mut rt, fx::BURNING, npc, player);
+    native(&mut rt, npc, "Actor", "SetGhost", true);
+    assert!(rt.is_ghost(npc) && !rt.is_invulnerable(npc));
+    // What was on it deals nothing, and nothing new lands.
+    rt.tick_magic(1.0);
+    assert_eq!(blow(&mut rt, npc, 1e30), HitOutcome::Ignored);
+    rt.damage_actor_value(npc, "Health", 1e30);
+    let a = apply(&mut rt, fx::FIREBOLT, npc, player);
+    assert_eq!((a.effects, a.damage), (0, 0.0));
+    apply(&mut rt, fx::PARALYZE, npc, player);
+    assert!(!rt.magic_flags(npc).paralyzed);
+    assert_eq!(health(&rt, npc), full);
+    // Help still lands, and so does its own magic.
+    assert!(apply(&mut rt, fx::FAST_HEALING, npc, player).effects > 0);
+    assert!(apply(&mut rt, fx::BURNING, npc, npc).effects > 0);
+    rt.dispel_spell(npc, mg(fx::BURNING));
+
+    let (mut copy, _) = booted();
+    copy.restore(&rt.snapshot());
+    assert!(copy.is_ghost(npc));
+    native(&mut copy, npc, "Actor", "SetGhost", false);
+    assert!(!copy.is_ghost(npc));
+    blow(&mut copy, npc, 10.0);
+    assert!(near(health(&copy, npc), full - 10.0));
+}
+
+#[test]
+fn an_invulnerable_base_is_struck_and_not_hurt() {
+    let (mut rt, _) = booted();
+    let (player, npc) = (rt.player(), gid(GUARD));
+    let full = f32::from(GUARD_HEALTH);
+    let base = rt.base_of(npc).expect("a base");
+    native(&mut rt, base, "ActorBase", "SetInvulnerable", true);
+    assert!(rt.is_invulnerable(npc) && !rt.is_ghost(npc));
+    // Struck: the fight goes on as after a hit that took nothing.
+    assert_eq!(blow(&mut rt, npc, 1e30), HitOutcome::Damaged(full));
+    assert_eq!(apply(&mut rt, fx::FIREBOLT, npc, player).damage, 0.0);
+    rt.damage_actor_value(npc, "Health", f32::INFINITY);
+    assert_eq!(health(&rt, npc), full);
+
+    let (mut copy, _) = booted();
+    copy.restore(&rt.snapshot());
+    assert!(copy.is_invulnerable(npc));
+    native(&mut copy, base, "ActorBase", "SetInvulnerable", false);
+    blow(&mut copy, npc, 10.0);
+    assert!(near(health(&copy, npc), full - 10.0));
+}
+
+#[test]
+fn flight_a_script_forbade_stays_forbidden_after_a_load() {
+    let (mut rt, _) = booted();
+    let npc = gid(GUARD);
+    let allowed = |rt: &mut Runtime| {
+        let id = rt
+            .vm_mut()
+            .call_method(obj(npc, "Actor"), "IsAllowedToFly", vec![]);
+        rt.run_ops(10_000);
+        rt.vm_mut().take_result(id).expect("finished").truthy()
+    };
+    assert!(allowed(&mut rt));
+    native(&mut rt, npc, "Actor", "SetAllowFlying", false);
+    let (mut copy, _) = booted();
+    copy.restore(&rt.snapshot());
+    assert!(!allowed(&mut copy));
+}

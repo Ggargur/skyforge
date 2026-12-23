@@ -653,6 +653,10 @@ fn creatures_keep_swinging_after_a_stagger() {
         let (foe, bandit) = (f.guard.reference, f.bandit.reference);
         let of = f.rt.actor_race(foe).expect("race");
         assert_eq!(edid(&f.setup.world, of), race);
+        // The centurion is MS04's vision, a ghost by its record: blows
+        // would go through it.
+        f.rt.set_ghost(foe, false);
+        f.rt.set_invulnerable(foe, false);
         hardy(&mut f, foe);
         hardy(&mut f, bandit);
         f.driver.combat.start(foe, bandit);

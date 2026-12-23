@@ -1344,6 +1344,28 @@ fn an_essential_actor_gets_no_killmove() {
     assert!(!a.rt.is_dead(npc));
 }
 
+/// Swings and killmoves pass a ghost by, and an invulnerable actor is
+/// struck but neither hurt nor killed by a pair.
+#[test]
+fn a_ghost_is_not_struck_and_the_invulnerable_get_no_killmove() {
+    let mut a = arena(Gear::default(), Vec3::new(100.0, 0.0, 0.0));
+    let npc = a.npc;
+    a.give(SWORD, 1);
+    a.equip(SWORD).expect("carried");
+    a.driver.set_idles(Arc::new(killmove_tree()));
+    let left = a.av(npc, "Health");
+    a.rt.damage_actor_value(npc, "Health", left - 1.0);
+    a.rt.set_ghost(npc, true);
+    assert!(a.swing(false).is_none(), "nobody to hit");
+    a.rt.set_ghost(npc, false);
+    assert!(a.rt.set_invulnerable(npc, true));
+    let blow = a.swing(false).expect("a blow, not a pair");
+    assert_eq!(blow.target, npc);
+    assert!(a.driver.combat.take_player_paired().is_empty());
+    assert_eq!(a.av(npc, "Health"), 1.0);
+    assert!(!a.rt.is_dead(npc));
+}
+
 /// An essential NPC beaten down bleeds out and drops its foe; once up
 /// again it fights the same foe (its own aggression would pick nobody).
 #[test]

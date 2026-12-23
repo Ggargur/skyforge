@@ -56,6 +56,7 @@ mod followers;
 mod inventories;
 mod magic;
 mod markers;
+mod natives;
 mod owners;
 mod player_marker;
 mod powers;
@@ -138,6 +139,7 @@ pub(crate) const OPTIONAL: &[SavedSection] = &[
     section!(b"INVT", 3, inventories),
     section!(b"MAGI", 1, magic),
     section!(b"MARK", 1, markers),
+    section!(b"NATV", 1, natives),
     section!(b"OWNR", 1, owners),
     section!(b"PHYS", 1, bodies),
     section!(b"PIDL", 1, scene_idles),
