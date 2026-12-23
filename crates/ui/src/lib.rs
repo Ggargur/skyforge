@@ -92,7 +92,7 @@ pub use map_menu::{
     SEVERAL_TARGETS_ICON,
 };
 pub use message_box::{MessageAnswer, MessageBox, MessageRequest};
-pub use race_sex_menu::{RaceEntry, RaceSexEvent, RaceSexInfo, RaceSexMenu};
+pub use race_sex_menu::{Choice, Control, RaceEntry, RaceSexEvent, RaceSexInfo, RaceSexMenu};
 pub use sleep_wait_menu::{SleepWaitEvent, SleepWaitMenu};
 pub use stats_menu::{StatsEvent, StatsMenu, StatsPerk, StatsPlayer, StatsSkill};
 pub use training_menu::{TrainingEvent, TrainingInfo, TrainingMenu};

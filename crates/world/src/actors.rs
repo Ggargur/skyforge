@@ -121,7 +121,7 @@ use sky_records::actors::{HeadPartType, TriKind, head_part_flags, template_flags
 use sky_records::armature::WEIGHT_SLIDER_ENABLED;
 use sky_records::lists::{LVL_FROM_ALL_LEVELS, LVL_USE_ALL};
 use sky_records::{
-    Arma, Armo, Clas, Clfm, FormRef, Hdpt, Lvli, Lvln, Lvsp, Npc, Otft, Race, RecordBody,
+    Arma, Armo, Clas, Clfm, Flst, FormRef, Hdpt, Lvli, Lvln, Lvsp, Npc, Otft, Race, RecordBody,
     RecordView, Txst, Weap,
 };
 
@@ -209,6 +209,10 @@ pub struct RaceInfo {
     pub face_texture: [Option<GlobalFormId>; 2],
     /// Default hair colour (`CLFM`), male then female.
     pub hair_color: [Option<GlobalFormId>; 2],
+    /// Hair colours offered in character creation, male then female.
+    pub hair_colors: [Vec<GlobalFormId>; 2],
+    /// Complexions (`TXST`) offered there, male then female.
+    pub face_textures: [Vec<GlobalFormId>; 2],
     /// Name of the race morph its head parts use: the `EDID` of the morph
     /// race (`NAM8`), else the race's own.
     pub morph_race: String,
@@ -320,6 +324,8 @@ pub enum Form {
     Projectile(ProjectileInfo),
     /// A `CSTY`'s general data.
     CombatStyle(sky_records::magic::CombatStyle),
+    /// An `FLST`'s forms.
+    List(Vec<GlobalFormId>),
 }
 
 /// A `WEAP`, reduced to what equipping and fighting with it need.
@@ -437,6 +443,8 @@ pub struct HeadPartInfo {
     pub flags: u8,
     pub extra_parts: Vec<GlobalFormId>,
     pub texture_set: Option<GlobalFormId>,
+    /// `RNAM`: the `FLST` of the races that may use it.
+    pub valid_races: Option<GlobalFormId>,
     /// Normalised race morph file (`.tri`, `meshes/...`).
     pub race_tri: Option<String>,
     /// Normalised base morph file.
@@ -1008,6 +1016,102 @@ pub struct AppearanceOptions {
     /// creation's. When either differs from the record's, the record's
     /// face, hair, skin and tone go with it, for the race's defaults.
     pub look: Option<(GlobalFormId, bool)>,
+    /// What character creation chose of the body and head.
+    pub features: Features,
+}
+
+/// What character creation chose over what the records give. A form the
+/// race and sex do not offer (or that is gone from the load order) leaves
+/// the record's or the race's own.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct Features {
+    /// The body's weight, 0..=100 as `NPC_` `NAM7`.
+    pub weight: Option<u8>,
+    /// Head parts (`HDPT`), one of a type at most.
+    pub head_parts: Vec<GlobalFormId>,
+    /// `CLFM`, of the race's `AHCM`/`AHCF`.
+    pub hair_color: Option<GlobalFormId>,
+    /// The complexion: a `TXST` of the race's `FTSM`/`FTSF`.
+    pub face_texture: Option<GlobalFormId>,
+}
+
+/// The type of head part `id` when character creation offers it to `race`
+/// and the sex: `DATA` playable and not an extra part, flagged for the sex,
+/// with the race in its `RNAM` list (flag and field names: xEdit).
+/// TODO(unverified): that the original offers nothing without the list, and
+/// a part flagged for neither sex to both.
+pub fn offered_part(
+    db: &impl ActorRecords,
+    id: GlobalFormId,
+    race: GlobalFormId,
+    female: bool,
+) -> Option<HeadPartType> {
+    let Some(Form::HeadPart(h)) = db.form(id) else {
+        return None;
+    };
+    let sexes = h.flags & (head_part_flags::MALE | head_part_flags::FEMALE);
+    let sex = if female {
+        head_part_flags::FEMALE
+    } else {
+        head_part_flags::MALE
+    };
+    let fits = h.flags & head_part_flags::PLAYABLE != 0
+        && h.flags & head_part_flags::EXTRA == 0
+        && (sexes == 0 || sexes & sex != 0)
+        && matches!(h.valid_races.and_then(|l| db.form(l)), Some(Form::List(l)) if l.contains(&race));
+    fits.then_some(h.part_type)
+}
+
+/// Puts `chosen` over the record's `traits`. A changed head is built from
+/// its parts: the record's FaceGen file has the old one baked in.
+fn apply_features(
+    db: &impl ActorRecords,
+    traits: &mut NpcInfo,
+    race_id: GlobalFormId,
+    race: &RaceInfo,
+    chosen: &Features,
+) {
+    if let Some(weight) = chosen.weight {
+        traits.weight = f32::from(weight.min(100));
+    }
+    let sex = usize::from(traits.female);
+    let mut head = false;
+    for &id in &chosen.head_parts {
+        let Some(kind) = offered_part(db, id, race_id, traits.female) else {
+            continue;
+        };
+        // The record's part of the type goes, with the extras it lists.
+        let mut gone = Vec::new();
+        for &own in &traits.head_parts {
+            if let Some(Form::HeadPart(h)) = db.form(own)
+                && h.part_type == kind
+                && h.flags & head_part_flags::EXTRA == 0
+            {
+                gone.push(own);
+                gone.extend(h.extra_parts);
+            }
+        }
+        traits.head_parts.retain(|p| !gone.contains(p));
+        traits.head_parts.push(id);
+        head = true;
+    }
+    if let Some(c) = chosen
+        .hair_color
+        .filter(|c| race.hair_colors[sex].contains(c))
+    {
+        traits.hair_color = Some(c);
+        head = true;
+    }
+    if let Some(t) = chosen
+        .face_texture
+        .filter(|t| race.face_textures[sex].contains(t))
+    {
+        traits.face_texture = Some(t);
+        head = true;
+    }
+    if head {
+        traits.facegen.clear();
+    }
 }
 
 /// Assembles the appearance of the actor with base `base`; `seed` (the
@@ -1052,6 +1156,7 @@ pub fn resolve_appearance_with(
         Some(Form::Race(r)) => r,
         _ => return Err(AppearanceError::NoRace(traits_id)),
     };
+    apply_features(db, &mut traits, race_id, &race, &opts.features);
     let sex = usize::from(traits.female);
     let first_person = opts.first_person;
     let skeleton = if first_person {
@@ -1657,11 +1762,13 @@ impl World<'_> {
                         flags: h.flags.unwrap_or(0),
                         extra_parts: resolve_all(&h.extra_parts),
                         texture_set: h.texture_set.and_then(resolve),
+                        valid_races: h.valid_races.and_then(resolve),
                         race_tri: tri(TriKind::Race),
                         tri: tri(TriKind::Tri),
                         chargen_tri: tri(TriKind::Chargen),
                     })
                 }
+                b"FLST" => Form::List(resolve_all(&decode::<Flst>(body)?.forms)),
                 b"TXST" => {
                     let t = decode::<Txst>(body)?;
                     let path = |i: usize| {
@@ -1707,6 +1814,11 @@ impl World<'_> {
                             r.hair_color(false).and_then(resolve),
                             r.hair_color(true).and_then(resolve),
                         ],
+                        hair_colors: r.head_data.each_ref().map(|h| resolve_all(&h.hair_colors)),
+                        face_textures: r
+                            .head_data
+                            .each_ref()
+                            .map(|h| resolve_all(&h.face_textures)),
                         morph_race: match r.morph_race.and_then(resolve) {
                             Some(m) => self.edid_of(m).unwrap_or_default(),
                             None => r.edid.to_string(),

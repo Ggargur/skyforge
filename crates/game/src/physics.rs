@@ -338,6 +338,10 @@ pub struct PhysicsSink<'a> {
 }
 
 impl SceneSink for PhysicsSink<'_> {
+    fn actor_ready(&mut self, recipe: &sky_render::ActorRecipe) -> bool {
+        self.scene.actor_ready(recipe)
+    }
+
     fn add_instances(&mut self, instances: Vec<Instance>) {
         if let Some(w) = self.world.as_deref_mut() {
             for i in instances.iter().filter(|i| i.actor.is_none()) {

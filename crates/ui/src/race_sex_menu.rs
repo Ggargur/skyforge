@@ -1,6 +1,6 @@
 //! Character creation's movie (`interface/racesex_menu.swf`): the race
-//! tab with its list and the race's description, the body tab with the sex,
-//! and the name asked at the end in the movie's own field.
+//! tab with its list and the race's description, the body tab with the sex
+//! and weight, the head tab with its sliders, and the name asked at the end in the movie's own field.
 //!
 //! The panels are `_root.RaceSexMenuBaseInstance.RaceSexPanelsInstance`.
 //! The game calls, through `GameDelegate`, `SetCategoriesList` (a text and
@@ -11,15 +11,19 @@
 //! `ShowTextEntry` (the movie's field rather than a console's keyboard),
 //! `ShowTextEntryField` and `HideLoadingIcon`. The movie calls back with
 //! `ChangeRace` (the race's place; a little after the choice rests, its loading icon up until the game hides it), a slider's own
-//! call (position, id), `ZoomPC` (the face or the body), `ConfirmDone`,
+//! call (position, id; the movie's names for them are `ChangeSex`,
+//! `ChangeWeight`, `ChangeHeadPart`, `ChangeHairColorPreset` and
+//! `ChangeFaceDetails`), `ZoomPC` (the face or the body), `ConfirmDone`,
 //! `ChangeName` (the name, or nothing when it was given up),
 //! `SetAllowTextInput` and `PlaySound`.
 //!
-//! The movie also offers presets, skin and weight sliders, face parts and
-//! tints; the game gives it none of those lists, so those tabs are not
-//! there. TODO(unverified): the tab and slider texts (`$RACE` is the
-//! interface translation's; `BODY` and `Sex` are written here), that the
-//! original asks for no confirmation before the name, and the keys: R is
+//! A slider of a list goes by place in it, one step each. The movie also
+//! offers presets, face morphs and tints; the game gives it none of those,
+//! so they are not there.
+//!
+//! TODO(unverified): the tabs and which slider is on which, their texts
+//! (`$RACE` is the interface translation's; the rest are written here),
+//! the weight's step, that the original asks for no confirmation before the name, and the keys: R is
 //! the movie's Done button, Escape gives the name up (the movie's Tab).
 //!
 //! # Sources
@@ -37,6 +41,12 @@ const ROOT: &str = "_root.RaceSexMenuBaseInstance.RaceSexPanelsInstance";
 /// The tabs' flags, which a slider names its tab with.
 const RACE_TAB: f64 = 1.0;
 const BODY_TAB: f64 = 2.0;
+const HEAD_TAB: f64 = 4.0;
+const WEIGHT: &str = "ChangeWeight";
+/// The weight slider's places. Every slider steps by one: the movie sets a
+/// slider's position before its step, so a clip reused after a coarser one
+/// would round it.
+const WEIGHT_PLACES: u8 = 20;
 const SEX: &str = "ChangeSex";
 
 /// A race the menu lists.
@@ -47,9 +57,57 @@ pub struct RaceEntry {
     pub description: String,
 }
 
+/// A slider that walks a list of the game's.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Control {
+    Hair,
+    HairColor,
+    FacialHair,
+    Eyes,
+    Brows,
+    Scar,
+    Complexion,
+}
+
+impl Control {
+    const ALL: [Control; 7] = [
+        Control::Hair,
+        Control::HairColor,
+        Control::FacialHair,
+        Control::Eyes,
+        Control::Brows,
+        Control::Scar,
+        Control::Complexion,
+    ];
+
+    /// Its text and the movie's call for it.
+    fn slider(self) -> (&'static str, &'static str) {
+        match self {
+            Control::Hair => ("Hair", "ChangeHeadPart"),
+            Control::HairColor => ("Hair color", "ChangeHairColorPreset"),
+            Control::FacialHair => ("Facial hair", "ChangeHeadPart"),
+            Control::Eyes => ("Eyes", "ChangeHeadPart"),
+            Control::Brows => ("Brow", "ChangeHeadPart"),
+            Control::Scar => ("Scar", "ChangeHeadPart"),
+            Control::Complexion => ("Complexion", "ChangeFaceDetails"),
+        }
+    }
+}
+
+/// What a list slider holds: the worn one's place among `count`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Choice {
+    pub control: Control,
+    pub at: usize,
+    pub count: usize,
+}
+
 /// What the menu opens with.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct RaceSexInfo {
+    /// The body's weight, 0..=100.
+    pub weight: u8,
+    pub choices: Vec<Choice>,
     pub races: Vec<RaceEntry>,
     /// The worn one's place in `races`.
     pub race: usize,
@@ -63,6 +121,10 @@ pub enum RaceSexEvent {
     /// The race at this place of the list.
     Race(usize),
     Female(bool),
+    /// The body's weight, 0..=100.
+    Weight(u8),
+    /// The place chosen on a list slider.
+    Choice(Control, usize),
     /// The face (true) or the body is looked at.
     Zoom(bool),
     /// Character creation ends with this name; the menu has closed.
@@ -136,21 +198,11 @@ impl RaceSexMenu {
             Value::Number(RACE_TAB),
             text("BODY"),
             Value::Number(BODY_TAB),
+            text("HEAD"),
+            Value::Number(HEAD_TAB),
         ];
         self.menu.delegate("SetCategoriesList", &tabs);
-        let sex = [
-            text("Sex"),
-            Value::Number(BODY_TAB),
-            text(SEX),
-            Value::Number(0.0),
-            Value::Number(1.0),
-            Value::Number(f64::from(u8::from(info.female))),
-            Value::Number(1.0),
-            Value::Number(0.0),
-        ];
-        // The movie registers this one under a method it does not have:
-        // the function itself is called.
-        self.menu.invoke(&format!("{ROOT}.SetSliders"), &sex);
+        self.send_sliders(&info);
         let races: Vec<Value> = info
             .races
             .iter()
@@ -171,6 +223,55 @@ impl RaceSexMenu {
         self.open = true;
         self.naming = false;
         self.drawn = None;
+    }
+
+    /// Every slider: text, tab, the movie's call, minimum, maximum,
+    /// position, step and id.
+    fn send_sliders(&mut self, info: &RaceSexInfo) {
+        let mut sliders = Vec::new();
+        let mut add = |name: &str, tab, call: &str, max, at, step, id| {
+            sliders.extend([
+                Value::String(name.to_owned()),
+                Value::Number(tab),
+                Value::String(call.to_owned()),
+                Value::Number(0.0),
+                Value::Number(max),
+                Value::Number(at),
+                Value::Number(step),
+                Value::Number(id),
+            ]);
+        };
+        let female = f64::from(u8::from(info.female));
+        add("Sex", BODY_TAB, SEX, 1.0, female, 1.0, 0.0);
+        let places = f64::from(WEIGHT_PLACES);
+        let weight = (f64::from(info.weight) * places / 100.0).round();
+        add("Weight", BODY_TAB, WEIGHT, places, weight, 1.0, 1.0);
+        for c in info.choices.iter().filter(|c| c.count > 1) {
+            let (name, call) = c.control.slider();
+            let id = 2.0 + f64::from(c.control as u8);
+            add(
+                name,
+                HEAD_TAB,
+                call,
+                (c.count - 1) as f64,
+                c.at as f64,
+                1.0,
+                id,
+            );
+        }
+        // The movie registers this one under a method it does not have:
+        // the function itself is called.
+        self.menu.invoke(&format!("{ROOT}.SetSliders"), &sliders);
+    }
+
+    /// Other lists for the sliders: another race or sex was chosen.
+    pub fn set_choices(&mut self, choices: Vec<Choice>) {
+        if self.open {
+            let mut info = std::mem::take(&mut self.info);
+            info.choices = choices;
+            self.send_sliders(&info);
+            self.info = info;
+        }
     }
 
     pub fn close(&mut self) {
@@ -273,6 +374,10 @@ impl RaceSexMenu {
         match call.name.as_str() {
             "ChangeRace" => {
                 let at = number(0).filter(|n| *n >= 0.0).map(|n| n as usize);
+                // The movie's timer for a race not rested yet outlives the
+                // menu: a call for another than the selected one is stale.
+                let selected = self.menu.get(&format!("{ROOT}._SubList1.selectedIndex"));
+                let at = at.filter(|&a| selected == Value::Number(a as f64));
                 if let Some(at) = at.filter(|&a| a < self.info.races.len()) {
                     self.info.race = at;
                     self.events.push(RaceSexEvent::Race(at));
@@ -285,6 +390,30 @@ impl RaceSexMenu {
                 if let Some(n) = number(0) {
                     self.info.female = n >= 0.5;
                     self.events.push(RaceSexEvent::Female(self.info.female));
+                }
+            }
+            WEIGHT => {
+                if let Some(n) = number(0).filter(|n| n.is_finite()) {
+                    let places = f64::from(WEIGHT_PLACES);
+                    self.info.weight = (n.clamp(0.0, places) * 100.0 / places).round() as u8;
+                    self.events.push(RaceSexEvent::Weight(self.info.weight));
+                }
+            }
+            "ChangeHeadPart" | "ChangeHairColorPreset" | "ChangeFaceDetails" => {
+                let control = number(1)
+                    .filter(|n| *n >= 2.0)
+                    .and_then(|n| Control::ALL.get((n - 2.0) as usize).copied());
+                let choice = self
+                    .info
+                    .choices
+                    .iter_mut()
+                    .find(|c| Some(c.control) == control);
+                if let (Some(n), Some(choice)) = (number(0).filter(|n| *n >= 0.0), choice) {
+                    let at = n.round() as usize;
+                    if at < choice.count && at != choice.at {
+                        choice.at = at;
+                        self.events.push(RaceSexEvent::Choice(choice.control, at));
+                    }
                 }
             }
             "ZoomPC" => {
