@@ -485,6 +485,16 @@ fn a_hireling_takes_orders_from_the_crosshair() {
     wait(&mut r, 5);
     assert_eq!(favor(&r), None);
     assert!(!r.session.menu_open(), "no menu opened");
+
+    // "Wait here." and "Follow me." by the same way.
+    let waits = |s: &sky_game::session::Session<FakeAudio>| {
+        s.runtime()
+            .is_some_and(|rt| rt.is_waiting_for_player(jenassa))
+    };
+    order_talk(&mut r, jenassa, GlobalFormId(0x75084));
+    r.until("she waits", 60, |s, _| waits(s) && !s.menu_open());
+    order_talk(&mut r, jenassa, GlobalFormId(0x75083));
+    r.until("she follows", 60, |s, _| !waits(s) && !s.menu_open());
 }
 
 /// `--talk-to` from across the inn stands the player by the speaker: the
