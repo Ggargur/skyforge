@@ -846,6 +846,14 @@ fn get_actor_value(st: &mut State, c: &NativeCall<'_>) -> Res {
     Ok(Value::Float(st.av_get(id, &av_name(c)).unwrap_or(0.0)))
 }
 
+/// `GetActorValueMax`: the value without its damage.
+fn get_actor_value_max(st: &mut State, c: &NativeCall<'_>) -> Res {
+    let id = this_living(st, c)?;
+    st.ensure_abilities(id);
+    let max = st.av_max(id, &av_name(c)).unwrap_or(0.0);
+    Ok(Value::Float(max))
+}
+
 fn get_base_actor_value(st: &mut State, c: &NativeCall<'_>) -> Res {
     let id = this_living(st, c)?;
     Ok(Value::Float(st.av_base(id, &av_name(c)).unwrap_or(0.0)))
@@ -1100,6 +1108,7 @@ pub(crate) fn function(class: &str, name: &str) -> Option<Native> {
         ("Actor", "GetRelationshipRank") => get_relationship_rank,
         ("Actor", "GetActorValuePercentage") => get_actor_value_percentage,
         ("Actor", "GetActorValue") => get_actor_value,
+        ("Actor", "GetActorValueMax") => get_actor_value_max,
         ("Actor", "GetBaseActorValue") => get_base_actor_value,
         ("Actor", "SetActorValue") => set_actor_value,
         ("Actor", "ModActorValue") => mod_actor_value,

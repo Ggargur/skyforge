@@ -683,6 +683,7 @@ fn the_player_sits_on_the_seat_and_gets_up_free_of_it() {
         };
         driver.animate_player(&frame, DT, me);
         frame.pose = Some(seat.pose);
+        let floor = seat.marker.entry.z;
         let mut marker = seat.marker;
         for _ in 0..(20.0 / DT) as usize {
             frame.feet = marker.at;
@@ -691,8 +692,13 @@ fn the_player_sits_on_the_seat_and_gets_up_free_of_it() {
                 marker = m;
                 state.seated = state.seated.map(|s| PlayerSeat { marker, ..s });
             }
+            // Nor through the enter clip (issue #271: a bar stool's user
+            // was drawn 15 up until it was over).
+            if let Some((at, _)) = driver.player_graph().and_then(|g| g.placement()) {
+                let up = at.z - floor;
+                assert!(up < 2.0, "{model}: drawn {up:.1} up getting on");
+            }
         }
-        let floor = seat.marker.entry.z;
         let root = marker.at.z - floor;
         assert!(root.abs() < 2.0, "{model}: root {root:.1} above the floor");
         state.stand_up().expect("seated");

@@ -11,6 +11,8 @@ use std::collections::HashMap;
 use sky_loadorder::GlobalFormId;
 use sky_records::RecordView;
 use sky_records::sound::{SNCT_ON_MENU, Snct};
+use sky_runtime::Runtime;
+use sky_runtime::survival::SurvivalMode;
 use sky_ui::{JournalOption, JournalWidget};
 
 use super::Session;
@@ -24,7 +26,10 @@ const SENSITIVITY_TOP: f32 = 0.025;
 /// Sound categories listed at most (vanilla: 4).
 const MAX_CATEGORIES: usize = 32;
 const MASTER_ID: u16 = 99;
+const SURVIVAL_ID: u16 = 98;
 const FIRST_CATEGORY_ID: u16 = 100;
+/// [`ROWS`]'s id of the difficulty, after which the Survival Mode row goes.
+const DIFFICULTY_ID: u16 = 3;
 
 /// The stepper's places, as the movie names them.
 const DIFFICULTIES: [&str; 6] = [
@@ -71,6 +76,23 @@ fn from_row(key: &str, value: f32, base: f32) -> f32 {
     } else {
         value
     }
+}
+
+/// The Survival Mode row, when the mode's script offers the switch. Not a
+/// preference: the value is the game's global, kept by its saves. It has no
+/// default of its own: a reset of the page puts back what it was as the
+/// journal opened.
+/// TODO(unverified): what the original's reset does to it.
+fn survival_row(mode: Option<SurvivalMode>) -> Option<JournalOption> {
+    let wanted = f32::from(u8::from(mode.filter(|m| m.offered)?.wanted));
+    Some(JournalOption {
+        category: 0,
+        id: SURVIVAL_ID,
+        text: "$Survival Mode".to_owned(),
+        widget: JournalWidget::Checkbox,
+        value: wanted,
+        default: wanted,
+    })
 }
 
 impl<A: AudioOut> Session<A> {
@@ -123,6 +145,11 @@ impl<A: AudioOut> Session<A> {
             .iter()
             .map(|&(c, id, key, text)| row(c, id, key, text, widget(key)))
             .collect();
+        let runtime = self.scripts.as_ref().and_then(|s| s.host.runtime());
+        if let Some(survival) = survival_row(runtime.and_then(Runtime::survival_mode)) {
+            let at = out.iter().position(|o| o.id == DIFFICULTY_ID);
+            out.insert(at.map_or(out.len(), |i| i + 1), survival);
+        }
         let slider = JournalWidget::Slider;
         out.push(row(2, MASTER_ID, MASTER_VOLUME, "$Master", slider.clone()));
         for (i, c) in self.sound_sliders.iter().flatten().enumerate() {
@@ -139,6 +166,13 @@ impl<A: AudioOut> Session<A> {
 
     /// The player moved the row `id` to `value`: it works at once.
     pub(super) fn set_option(&mut self, id: u16, value: f32) {
+        if id == SURVIVAL_ID {
+            let runtime = self.scripts.as_mut().and_then(|s| s.host.runtime_mut());
+            if let Some(rt) = runtime {
+                rt.set_survival_wanted(value == 1.0);
+            }
+            return;
+        }
         let key = match ROWS.iter().find(|r| r.1 == id) {
             Some(r) => r.2.to_owned(),
             None if id == MASTER_ID => MASTER_VOLUME.to_owned(),
@@ -187,6 +221,24 @@ impl<A: AudioOut> Session<A> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_survival_row_is_there_when_offered_and_has_no_default_of_its_own() {
+        let mode = |offered, wanted| {
+            Some(SurvivalMode {
+                offered,
+                wanted,
+                ..SurvivalMode::default()
+            })
+        };
+        assert_eq!(survival_row(None), None);
+        assert_eq!(survival_row(mode(false, true)), None);
+        for wanted in [false, true] {
+            let row = survival_row(mode(true, wanted)).expect("offered");
+            assert_eq!(row.value == 1.0, wanted);
+            assert_eq!(row.default, row.value);
+        }
+    }
 
     #[test]
     fn a_reset_gives_a_small_ini_sensitivity_back() {

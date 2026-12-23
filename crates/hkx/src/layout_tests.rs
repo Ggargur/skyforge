@@ -288,7 +288,7 @@ impl Walk<'_, '_> {
     }
 
     fn state_machine(&mut self, at: u32) {
-        self.plain(at, &[104, 135]);
+        self.plain(at, &[104, 124, 134, 135]);
         let is_state: Expect = |c| c == "hkbStateMachineStateInfo";
         let is_transitions: Expect = |c| c == "hkbStateMachineTransitionInfoArray";
         let is_events: Expect = |c| c == "hkbStateMachineEventPropertyArray";

@@ -26,6 +26,9 @@ for each.
 - Compass heading, from the camera yaw, the [map markers](#map-markers)
   near the player and the [quest targets](#quest-targets).
 - Health, magicka and stamina meters, from the runtime's actor values.
+- While [Survival Mode](scripting.md#survival-mode) runs: each need's dark
+  part at the end of its bar and the temperature icon by the compass
+  (`ShowSurvivalElements`).
 - Crosshair and activate prompt.
 - `Debug.Notification` lines, and "Iron Sword added" when the player gets
   an item.
@@ -784,7 +787,9 @@ Not done: an alias tag of an empty alias stays as written, as in dialogue.
 
 The movie's three lists, with the rows something in the port answers to (it
 drops the rest). A change works at once; T asks to reset the list to the
-ini's values and the defaults, which forgets the player's. The values are
+ini's values and the defaults, which forgets the player's (Survival Mode goes
+back to what it was as the journal opened; TODO(unverified): what the original
+does to it). The values are
 written a moment after the list is left, or as the journal closes
 ([where](getting-started.md)).
 
@@ -793,8 +798,9 @@ written a moment after the list is left, or as the journal closes
 | Invert Y, Look Sensitivity (`[Controls]`) | the mouse | yes |
 | Difficulty (`iDifficulty`) | damage dealt and taken | yes |
 | Save on Travel (`bSaveOnTravel`) | the autosave after a load door or fast travel | yes |
+| Survival Mode (no ini key: the global `Survival_ModeToggle`) | [the mode](scripting.md#survival-mode), kept by the save | when `Survival_ModeCanBeEnabled` is 1 |
 | Save on Wait, Rest, Pause | the port does not save then | no |
-| Show Floating Markers, Vibration, 360 Controller, Kinect, Survival Mode, missing Creations check | nothing in the port | no |
+| Show Floating Markers, Vibration, 360 Controller, Kinect, missing Creations check | nothing in the port | no |
 | Brightness | the colour grade's brightness, half to one and a half | yes |
 | HUD Opacity (`fHUDOpacity`) | the HUD's `_alpha` | yes |
 | Crosshair (`bCrosshairEnabled`) | the HUD's `SetCrosshairEnabled` | yes |
@@ -930,7 +936,7 @@ which already had been. No logic of a movie was found copied into ours.
 
 | Movie | The module was written from |
 |---|---|
-| `hudmenu.swf` | HUD write-ups, running, ActionScript (the modes) |
+| `hudmenu.swf` | HUD write-ups, running, ActionScript (the modes, Survival Mode's parts) |
 | `messagebox.swf` | SkyUI, SKSE docs, running |
 | `dialoguemenu.swf` | running |
 | `inventorymenu.swf`, `containermenu.swf`, `bartermenu.swf` | SkyUI, running, the movies' code (clicks) |

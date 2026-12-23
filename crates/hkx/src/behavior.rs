@@ -60,6 +60,7 @@
 //! | `BSInterpValueModifier` | `source` 76, `target` 80, `result` 84, `gain` 88 |
 //! | `hkbBehaviorReferenceGenerator` | `behaviorName` 72 |
 //! | `BSiStateTaggingGenerator`, `BSCyclicBlendTransitionGenerator`, `BSBoneSwitchGenerator`, `BSSynchronizedClipGenerator`, `BSOffsetAnimationGenerator` | the wrapped generator 80 |
+//! | `hkbStateMachine` (sync) | `syncVariableIndex` 124, `startStateMode` 134 |
 //! | `hkbStateMachineEventPropertyArray` | `events` 16 (16 bytes: id 0, payload 8) |
 //!
 //! Member lists are those of HKX2Library (see the crate docs);
@@ -330,6 +331,10 @@ pub struct StateMachine {
     pub wildcard: Vec<Transition>,
     /// [`machine_self_transition`].
     pub self_transition: u8,
+    /// `syncVariableIndex` of a machine in sync mode (`startStateMode` 1):
+    /// the variable whose value is the state it starts in (see
+    /// [`crate::graph`]).
+    pub sync_variable: Option<i32>,
 }
 
 impl StateMachine {
@@ -813,7 +818,11 @@ impl GraphReader<'_, '_> {
                 enable: pf.u8(field(s, 112)?, "enable")? != 0,
             });
         }
+        // `START_STATE_MODE_SYNC` (HKX2Library's `StartStateMode`).
+        let sync = pf.u8(field(at, 134)?, "startStateMode")? == 1;
+        let variable = pf.i32(field(at, 124)?, "syncVariableIndex")?;
         Ok(StateMachine {
+            sync_variable: (sync && variable >= 0).then_some(variable),
             start_state,
             states,
             wildcard: transitions(pf, pf.ptr(field(at, 160)?))?,

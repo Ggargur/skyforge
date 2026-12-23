@@ -119,6 +119,10 @@ pub trait SceneSink {
     /// Takes it off (`Scene::remove_body_blood`).
     fn remove_body_blood(&mut self, _id: u64) {}
 
+    /// Holds that model `seconds` into its sequence `name`
+    /// (`Scene::set_moving_sequence`). Nothing by default.
+    fn set_moving_sequence(&mut self, _key: u64, _name: &'static str, _seconds: f32) {}
+
     /// Stops drawing what [`SceneSink::set_moving`] drew for `key`.
     fn remove_moving(&mut self, _key: u64) {}
 
@@ -551,6 +555,10 @@ impl SceneSink for Scene {
         Scene::set_moving(self, key, model, transform);
     }
 
+    fn set_moving_sequence(&mut self, key: u64, name: &'static str, seconds: f32) {
+        Scene::set_moving_sequence(self, key, name, seconds);
+    }
+
     fn remove_moving(&mut self, key: u64) {
         Scene::remove_moving(self, key);
     }
@@ -744,6 +752,7 @@ pub struct RecordingScene {
     pub removed: usize,
     /// Instances drawn by the id of the reference that moves them.
     pub moving: HashMap<u64, (String, Mat4)>,
+    pub moving_sequences: HashMap<u64, (&'static str, f32)>,
     /// Collision switches, last value per reference.
     pub collision: HashMap<u64, bool>,
     /// The keys of references added through [`SceneSink::add_references`]
@@ -936,8 +945,13 @@ impl SceneSink for RecordingScene {
         self.moving.insert(key, (model.to_owned(), transform));
     }
 
+    fn set_moving_sequence(&mut self, key: u64, name: &'static str, seconds: f32) {
+        self.moving_sequences.insert(key, (name, seconds));
+    }
+
     fn remove_moving(&mut self, key: u64) {
         self.moving.remove(&key);
+        self.moving_sequences.remove(&key);
     }
 
     fn set_effect(&mut self, key: u64, model: &str, transform: Mat4, sequence: Option<&str>) {

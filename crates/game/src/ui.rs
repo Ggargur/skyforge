@@ -6,7 +6,7 @@ use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
 use sky_runtime::{Message, Runtime};
-use sky_ui::{CrosshairTarget, HudState, UiKey, heading_from_yaw};
+use sky_ui::{CrosshairTarget, HudState, SurvivalHud, UiKey, heading_from_yaw};
 use winit::keyboard::KeyCode;
 
 use crate::controls::{
@@ -33,6 +33,15 @@ pub fn hud_state(runtime: Option<&Runtime>, yaw: f32, prompt: Option<&str>) -> H
         }),
         markers: Vec::new(),
         mode: None,
+        survival: runtime
+            .and_then(Runtime::survival_mode)
+            .filter(|m| m.running)
+            .map(|m| SurvivalHud {
+                temperature: m.temperature,
+                cold: m.cold,
+                hunger: m.hunger,
+                exhaustion: m.exhaustion,
+            }),
     }
 }
 

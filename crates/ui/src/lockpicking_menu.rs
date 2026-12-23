@@ -1,7 +1,7 @@
 //! The lockpicking menu (`interface/lockpickingmenu.swf`): the bottom
 //! bar with the lock's level, the lockpicks left, the Lockpicking skill
 //! and its meter, and the controls. The lock itself is not in the movie:
-//! the game draws the lock, the pick and the screwdriver as models
+//! the game draws the lock, the pick and the tension wrench as models
 //! (`sky_game::lockpicking`).
 //!
 //! The movie's root clip is `LockpickingMenu_mc`, a `LockpickingMenu`.

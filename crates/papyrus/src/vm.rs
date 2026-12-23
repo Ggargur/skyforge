@@ -325,7 +325,7 @@ impl Vm {
         let id = self.classes.len();
         let fn_mark = self.functions.len();
         let class = Linker::new(&pex, id, &mut self.strings, &mut self.functions)
-            .link(parent)
+            .link(parent, &self.classes)
             .inspect_err(|_| self.functions.truncate(fn_mark))?;
         self.classes.push(class);
         self.fn_base.push(fn_mark);

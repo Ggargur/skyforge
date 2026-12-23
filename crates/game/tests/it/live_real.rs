@@ -761,6 +761,81 @@ fn the_carriage_driver_sits_on_his_bench() {
     }
 }
 
+/// Issues #450 and #271: the stables' carriage driver, walked onto his
+/// bench, is drawn on the cart's floor through his whole enter clip (which
+/// holds the pelvis 134 up by its end; drawn at the standard height he
+/// stood 98 units in the air), and stays on it when the player takes the
+/// passenger seat, whose package of his then greets from the same seat.
+#[test]
+#[ignore = "needs SKYRIM_DATA"]
+fn the_carriage_driver_climbs_on_and_stays_when_the_player_does() {
+    let Some(mut town) = Town::in_space(
+        |_| RecordingScene::default(),
+        "Tamriel",
+        |world, _| stables_cart(world),
+    ) else {
+        return;
+    };
+    town.settle();
+    town.read_ai();
+    town.warm_up();
+    let driver = town
+        .ai
+        .driver
+        .ai
+        .actors()
+        .iter()
+        .map(|a| a.reference)
+        .find(|&r| edid(&town.world, r) == "WhiterunCarriageDriver")
+        .expect("the carriage driver");
+    // The stables' driver cart and passenger seat.
+    let (cart, passenger) = (
+        GlobalFormId::new(0, 0x0010_70f1),
+        GlobalFormId::new(0, 0x0010_70f0),
+    );
+    let on_cart = |t: &Town<RecordingScene>| {
+        let a = t.ai.driver.ai.actor(driver).expect("driver");
+        a.using().is_some_and(|s| s.furniture == cart)
+    };
+    let mut off = town.ai.driver.ai.actor(driver).expect("driver").feet();
+    let floor = off.z;
+    off.x -= 250.0;
+    town.ai.driver.ai.teleport(driver, off);
+    let mut climbed = false;
+    for _ in 0..(30.0 / DT) as usize {
+        town.frame(true);
+        let a = town.ai.driver.ai.actor(driver).expect("driver");
+        let anim = town.ai.driver.animator(driver).expect("graph");
+        let drawn = anim.placement().map_or(a.feet().z, |p| p.0.z);
+        assert!((drawn - floor).abs() < 12.0, "drawn {} up", drawn - floor);
+        climbed |= anim.busy() && on_cart(&town);
+        if climbed && !anim.busy() {
+            break;
+        }
+    }
+    assert!(climbed && on_cart(&town), "he never climbed on");
+    let entry = town.ai.driver.ai.furniture.get(passenger).expect("seat");
+    let entry = entry.markers[0].entry;
+    let me = GlobalFormId::new(0, 0x14);
+    assert!(
+        town.ai
+            .driver
+            .player_take_seat(me, passenger, entry)
+            .is_some()
+    );
+    let before = running(&town, driver);
+    for _ in 0..(15.0 / DT) as usize {
+        town.frame(true);
+        assert!(
+            on_cart(&town),
+            "he got off, running {:?}",
+            running(&town, driver)
+        );
+    }
+    // The test means nothing if he took no other package.
+    assert_ne!(running(&town, driver), before);
+}
+
 fn quest(world: &World<'_>, name: &str) -> GlobalFormId {
     let mut quests = world.ids_with_signature(*b"QUST").into_iter();
     quests.find(|&q| edid(world, q) == name).expect("quest")
