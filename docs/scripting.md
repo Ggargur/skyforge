@@ -32,9 +32,9 @@ pass, and are counted by name.
 
 `--new-game` also starts the opening quest, `MQ101`, whose script moves the
 player to where it begins, takes the controls and fades in from black. It
-reaches stage 15 and stays there: the riders stand by the carts (nothing seats
-them yet) and the horses set out with the carts behind them, but the later
-stages wait on triggers that riders and horses do not fire yet
+reaches stage 15 and stays there: the riders sit in the carts and the horses
+set out with the carts behind them, but the later stages wait on triggers
+that riders and horses do not fire yet
 ([#288](https://github.com/Ggargur/skyforge/issues/288)).
 
 ## Natives
@@ -97,6 +97,17 @@ Carts: `ObjectReference.TetherToHorse` ties a cart to a horse (`None` unties
 it) and `SetMotionType` holds a tied cart (keyframed or fixed) or lets it
 follow; on other references it does nothing yet. The ties are saved. See
 [Physics](physics.md#carts).
+
+Riders: `Actor.SetVehicle` ties an actor, the player included, to a vehicle
+(`None` or the actor itself lets it go). Each frame, after the carts have
+moved, the rider's root is the vehicle's origin, tilted as it is: the cart
+idles hold the body at its seat from there. It neither walks nor falls.
+`PlayIdle` with those idles works from standing, because their events are
+global wildcards of the behavior graph's cart machine. An exit idle walks
+the root out by the clip's root motion; when the clip is over the ride ends
+on the ground, the scripts get `ExitCartEnd` and the packages go on. The
+player's view is from the head of the idle, turns with the cart, and the
+body is not drawn from there in first person.
 
 ## The player's controls
 
