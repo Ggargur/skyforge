@@ -105,7 +105,10 @@ fn a_first_visit_to_whiterun_has_its_people() {
         let id = actor(&town.world, name);
         let feet = town.ai.driver.ai.actor(id).expect("runs").feet();
         let stall = town.ai.offstage(id).expect("a visitor").target;
-        eprintln!("{name}: {:.0} from the stall at {stall}", feet.distance(stall));
+        eprintln!(
+            "{name}: {:.0} from the stall at {stall}",
+            feet.distance(stall)
+        );
         assert!(feet.distance(stall) < 768.0, "{name}: {feet} {stall}");
     }
     // The same people the second time.
