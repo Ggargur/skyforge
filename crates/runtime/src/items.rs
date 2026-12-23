@@ -449,6 +449,11 @@ impl State {
     /// reference standing for all `count`, anything else `count` of them
     /// (at most [`MAX_PLACED`]). Returns the last. TODO(unverified): the
     /// original may place items one by one.
+    ///
+    /// At the player they stand at his feet, turned as he faces
+    /// (TODO(unverified): which rotation the original gives them). An
+    /// explosion goes off ([`crate::Runtime::take_blasts`]) and is not
+    /// saved.
     pub fn place_at(
         &mut self,
         form: GlobalFormId,
@@ -463,10 +468,15 @@ impl State {
         let refs = if item { 1 } else { count.clamp(1, MAX_PLACED) };
         let cell = self.parent_cell(at);
         let angle = self.reference(at).map_or([0.0; 3], |s| s.angle);
+        let position = self.standing_position(at);
+        let blast = self.form_type(form) == "Explosion";
         let mut last = None;
         for _ in 0..refs {
             let r = self.create_ref(form, Some(at));
             if let Some(s) = self.reference(r) {
+                if let Some(p) = position {
+                    s.position = p;
+                }
                 s.cell = cell;
                 s.angle = angle;
                 s.disabled = disabled;
@@ -475,6 +485,9 @@ impl State {
                 self.inventories.stacks.insert(r, (count, 0));
             }
             self.note_enable_flip(r);
+            if blast {
+                self.add_blast(r);
+            }
             last = Some(r);
         }
         last

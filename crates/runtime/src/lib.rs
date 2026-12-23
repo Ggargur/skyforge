@@ -383,7 +383,7 @@ mod conditions;
 pub mod copies;
 pub mod crafting;
 mod created;
-pub use created::LooseItem;
+pub use created::{Blast, LooseItem};
 pub mod crime;
 pub mod dialogue;
 pub mod enchanting;
@@ -419,6 +419,7 @@ mod quest_targets;
 pub mod ragdoll;
 mod runtime;
 mod runtime_items;
+pub mod scene_idles;
 pub mod scenes;
 pub mod scripts;
 pub mod shouts;
@@ -455,7 +456,7 @@ pub use handle::{
     player_ref,
 };
 pub use message::{Question, SavedQuestion, put_args};
-pub use natives::IMPLEMENTED;
+pub use natives::{IMPLEMENTED, PLAYER_EYE_HEIGHT};
 pub use natives_opening::SaveRequest;
 pub use player_marker::PlayerMarker;
 pub use quest::{ObjectiveState, QuestStatus};

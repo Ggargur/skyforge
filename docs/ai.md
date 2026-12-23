@@ -154,7 +154,8 @@ line, and from stage 95 `MQ101PlayerToChoppingBlock` walks it to the block.
 
 TODO(unverified), and not done: the player's own `NPC_` packages are not
 read, so with no alias or scene package it stands; a package that uses
-furniture puts it on the marker without the clips; it walks through other
+furniture puts it on the marker without the clips and does not activate it,
+so the opening stops at stage 95, the player at the block (#288); it walks through other
 actors; its walk follows no door into another space.
 
 ## Furniture
@@ -246,6 +247,23 @@ are unverified.
 An actor asked to sit again while its getting-up animation is still fading
 out waits for the fade to end, at most 1 s. Otherwise the furniture state
 machine would resume in its exit state.
+
+**Markers that ask a keyword.** A marker entry's `FNMK` names a keyword.
+Such a marker takes only an actor that has it (on itself or its race), and
+an actor that has it takes no other marker of that furniture
+(`FurnitureSet::suits`). In the masters only the two executioner's blocks
+have one, and the idle tree asks the same keywords, so the rule is read from
+the data and unverified. The victim's idle has an enter and no exit; such a
+pose is left with `IdleForceDefaultState`. The player takes no marker that
+asks a keyword.
+
+**Sitting down does things.** An actor on its marker activates the furniture,
+so its scripts get `OnActivate`. A clip that raises `KillActor` kills the
+actor playing it, with no killer, and one that raises `Decapitate` takes its
+head off unless the actor is essential or protected (`ai/seated.rs`). That is
+how Helgen's first execution runs: the headsman, the captain and the prisoner
+sit on the block, its script makes the first two dependents of the prisoner
+and plays `IdleExecutionerChop` on him, and his clip cuts off his head.
 
 ## Locomotion
 

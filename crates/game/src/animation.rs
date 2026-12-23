@@ -184,6 +184,9 @@ pub const EXIT_DONE: &str = "IdleFurnitureExit";
 /// longest vanilla exit, a bedroll's, raises it after about 8 s); twice
 /// this from the exit asked for. Past it the graph starts over standing.
 pub const EXIT_TIMEOUT: f32 = 12.0;
+/// Takes a graph out of a pose at once, with no exit clip: the way out of
+/// furniture the idle tree has no exit for (the executionee's block).
+pub const DROP_POSE: &str = "IdleForceDefaultState";
 /// How far from its marker a furniture clip's root motion may place the
 /// body: one exterior cell. Most vanilla clips stay within 200, but
 /// Dragonborn's Tel Mithryn float furniture (`idletelvannitower_floatup`
@@ -875,20 +878,27 @@ impl Animator {
                 && let Some(e) = p.event(exit)
                 && self.vars.exit_done.is_some()
             {
-                self.exit = Some(Exit {
-                    unsent: Some(e),
-                    elapsed: 0.0,
-                    asked: 0.0,
-                    done: false,
-                });
-                self.rooted = held_at.map(|anchor| Rooted {
-                    kind: Rooting::Exit,
-                    anchor,
-                    clip: None,
-                    offset: Offset::ZERO,
-                    elapsed: 0.0,
-                    over: false,
-                });
+                if exit == DROP_POSE {
+                    // No clip leads out, so nothing would end a wait for one.
+                    self.instance.send(e);
+                    self.rooted = None;
+                    self.settle = Some(0.0);
+                } else {
+                    self.exit = Some(Exit {
+                        unsent: Some(e),
+                        elapsed: 0.0,
+                        asked: 0.0,
+                        done: false,
+                    });
+                    self.rooted = held_at.map(|anchor| Rooted {
+                        kind: Rooting::Exit,
+                        anchor,
+                        clip: None,
+                        offset: Offset::ZERO,
+                        elapsed: 0.0,
+                        over: false,
+                    });
+                }
             } else {
                 self.rooted = None;
             }
