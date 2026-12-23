@@ -258,6 +258,24 @@ fn a_script_that_asks_for_no_inventory_loses_only_the_stolen_goods() {
     assert!(rt.sentence().expect("a sentence").taken.is_empty());
 }
 
+/// `PlayerPayCrimeGold(abRemoveStolenItems)`: the guard takes the stolen
+/// goods with the gold, unless the script says not to.
+#[test]
+fn paying_the_bounty_takes_the_stolen_goods_unless_told_not_to() {
+    for (args, kept) in [(vec![], 0), (vec![Value::Bool(false)], 1)] {
+        let (mut rt, faction, [sword, potion, gold]) = arrested();
+        let player = rt.player();
+        rt.add_item(player, gold, 500);
+        let obj = ObjRef::new(form_handle(faction), "Faction");
+        common::call(&mut rt, obj, "PlayerPayCrimeGold", args);
+        assert_eq!(rt.crime_gold(faction).total(), 0);
+        assert_eq!(rt.item_count(player, gold), 550 - 280);
+        assert_eq!(rt.item_count(player, sword), kept);
+        assert_eq!(rt.item_count(chest(STOLEN_CHEST), sword), 1 - kept);
+        assert_eq!(rt.item_count(player, potion), 3);
+    }
+}
+
 #[test]
 fn sleeping_the_sentence_away_gives_things_back_and_costs_skill_progress() {
     let (mut rt, faction, [sword, potion, _]) = arrested();
