@@ -71,6 +71,127 @@ fn plays(r: &Headless, actor: GlobalFormId, clip: &str) -> bool {
         .any(|p| p.to_ascii_lowercase().contains(clip))
 }
 
+fn on_block(r: &Headless) -> bool {
+    r.session.player_on_furniture() == Some(BLOCK)
+}
+
+fn save(r: &mut Headless) -> std::time::SystemTime {
+    let path = r.save_path();
+    let before = std::fs::metadata(&path).and_then(|m| m.modified()).ok();
+    r.step(&Input::press(KeyCode::F5));
+    r.until("the save to be written", 30, |_, _| {
+        std::fs::metadata(&path)
+            .and_then(|m| m.modified())
+            .ok()
+            .is_some_and(|t| Some(t) != before)
+    });
+    std::fs::metadata(&path)
+        .expect("saved")
+        .modified()
+        .expect("time")
+}
+
+/// Loads over the running game, and waits for the walk to have put the
+/// player back on the block.
+fn load_and_lie_down(r: &mut Headless) {
+    r.step(&Input::press(KeyCode::F9));
+    r.until("the load to take the player off", 60, |s, _| {
+        s.player_on_furniture().is_none()
+    });
+    let mut frames = 0;
+    while !on_block(r) {
+        assert!(frames < 3000, "not on the block again: {}", at(r));
+        step(r);
+        frames += 1;
+    }
+}
+
+fn at(r: &Headless) -> glam::Vec3 {
+    let rt = r.session.runtime().expect("scripts");
+    rt.position(rt.player()).expect("placed").into()
+}
+
+/// Frames until `what`.
+fn wait(r: &mut Headless, name: &str, what: impl Fn(&Headless) -> bool) {
+    let mut frames = 0;
+    while !what(r) {
+        assert!(frames < 6000, "no {name}: {}", at(r));
+        step(r);
+        frames += 1;
+    }
+}
+
+/// From stage 95: the player's package has it take the block, its clips
+/// and the block's script set 98, and the scene 100. The dragon's flight,
+/// which sets 99 to 140, is not there yet, so 140 is set by hand; 145 and
+/// 160 come from the events of the player's own clips.
+fn the_player_goes_down_on_the_block(r: &mut Headless) {
+    wait(r, "player on the block", on_block);
+    let me = r.session.runtime().expect("scripts").player();
+    // Going down, before the scripts have 98: a load lies down again.
+    assert!(!done(&r.session, 98));
+    save(r);
+    wait(r, "stage 98", |r| done(&r.session, 98));
+    load_and_lie_down(r);
+    assert!(!done(&r.session, 98), "the load is from before");
+    wait(r, "chop", |r| plays(r, me, "executioneechop"));
+    wait(r, "stage 100", |r| done(&r.session, 100));
+    assert!(plays(r, me, "executioneechop"));
+
+    // Lying there, the AI still driving.
+    save(r);
+    load_and_lie_down(r);
+    wait(r, "chop", |r| plays(r, me, "executioneechop"));
+    let lying = at(r);
+
+    let rt = r.session.runtime_mut().expect("scripts");
+    assert!(rt.set_stage(OPENING_QUEST, 140));
+    step(r);
+    // Handed back on the block: a save now could not be gone on from.
+    let saved = std::fs::metadata(r.save_path()).and_then(|m| m.modified()).ok();
+    r.step(&Input::press(KeyCode::F5));
+    for _ in 0..30 {
+        step(r);
+    }
+    let now = std::fs::metadata(r.save_path()).and_then(|m| m.modified()).ok();
+    assert_eq!(saved, now, "saved on the block");
+    wait(r, "stage 145", |r| done(&r.session, 145));
+    wait(r, "stage 160", |r| done(&r.session, 160));
+    wait(r, "player up", |r| r.session.player_on_furniture().is_none());
+    for _ in 0..90 {
+        step(r);
+    }
+    let c = r.session.player_controls();
+    assert!(c.movement && c.looking && !c.ai_driven, "{c:?}");
+    assert!(r.session.player_grounded());
+    assert!(at(r).distance(lying) > 10.0, "{} {lying}", at(r));
+    let up = at(r);
+    r.step(&Input::press(KeyCode::KeyS));
+    for _ in 0..30 {
+        step(r);
+    }
+    r.step(&Input::release(KeyCode::KeyS));
+    assert!(at(r).distance(up) > 20.0, "stuck at {up}");
+
+    // Just after 160.
+    save(r);
+    r.step(&Input::press(KeyCode::F9));
+    for _ in 0..300 {
+        step(r);
+    }
+    assert!(done(&r.session, 160) && r.session.player_on_furniture().is_none());
+    assert!(r.session.player_controls().movement);
+
+    // Death on the block lets go of it.
+    let rt = r.session.runtime_mut().expect("scripts");
+    rt.edit_controls(|c| c.ai_driven = true);
+    wait(r, "player on the block", on_block);
+    r.session.runtime_mut().expect("scripts").kill(me, None);
+    wait(r, "the dead off it", |r| {
+        r.session.player_on_furniture().is_none() && !r.session.player_controls().ai_driven
+    });
+}
+
 /// The opening with the ride skipped: the player off its cart and set
 /// where an unbroken run lines it up, at stage 70.
 fn lined_up(data: &Path) -> Headless {
@@ -207,4 +328,5 @@ fn the_first_prisoner_is_beheaded_and_the_scene_goes_on() {
     for id in [captain, headsman, rt.player()] {
         assert_eq!(rt.combat_target(id), None, "{id:?} fights");
     }
+    the_player_goes_down_on_the_block(&mut r);
 }

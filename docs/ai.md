@@ -152,11 +152,26 @@ again from where the player stands, so its start fragment runs again.
 `MQ101` is the case this was built on: its scene walks the player into the
 line, and from stage 95 `MQ101PlayerToChoppingBlock` walks it to the block.
 
-TODO(unverified), and not done: the player's own `NPC_` packages are not
-read, so with no alias or scene package it stands; a package that uses
-furniture puts it on the marker without the clips and does not activate it,
-so the opening stops at stage 95, the player at the block (#288); it walks through other
-actors; its walk follows no door into another space.
+**Furniture.** Once a package has the player on a marker, the walk ends and
+the player takes the furniture as if it had activated it: its graph plays
+the enter clip, the package's end fragment runs, and when it has sat down
+(as for the actors) it activates the furniture, so the furniture's scripts
+hear it. It gets up when its own graph raises `IdleFurnitureExit`. While
+such a seat holds the player after the scripts handed it back (the opening,
+stages 140 to 160), saving is refused: neither the pose nor the animation
+events the scripts wait for are saved. A load before that walks the player
+there again. On the block the chain is: stage 95, the block's script (98),
+the scene (100). The dragon's flight, which sets 99 to 140, is not there
+yet (#288); with 140 set, the player's clips set 145 and 160 and it stands
+up beside the block.
+
+TODO(unverified): that the walk's package counts as ended when the player
+takes the furniture, that the original saves in the window above, and the
+view from a lying body (the camera stays at standing eye height). Not done:
+the player's own `NPC_` packages are not read, so with no alias or scene
+package it stands; a package that changes while the player is on furniture
+does not get it up; it walks through other actors; its walk follows no door
+into another space.
 
 ## Furniture
 

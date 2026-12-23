@@ -1114,6 +1114,34 @@ pub struct AiFrame<'a, 'w> {
     pub ways: Option<&'a Ways>,
 }
 
+/// The idle tree's events for `ask` in the graph of `project`, `keyed`
+/// when the furniture has markers that ask a keyword. The executioner's
+/// block has no idle to get up with for its victim: the graph is then
+/// told to drop what it does. TODO(unverified): what the game plays then.
+fn pose_events(
+    tree: &IdleTree,
+    project: &Project,
+    ask: &FurnitureAsk,
+    keyed: bool,
+) -> Option<crate::animation::PoseEvents> {
+    let behavior = project_behavior(project);
+    let (enter, exit) = tree.furniture_events(&behavior, ask).or_else(|| {
+        let enter = tree.enter_event(&behavior, ask).filter(|_| keyed)?;
+        Some((enter, crate::animation::DROP_POSE.to_owned()))
+    })?;
+    let instant = tree
+        .instant_event(&behavior, ask)
+        .filter(|e| project.event(e).is_some());
+    // A graph without the event cannot play it.
+    (project.event(&enter).is_some() && project.event(&exit).is_some()).then_some(
+        crate::animation::PoseEvents {
+            enter,
+            exit,
+            instant,
+        },
+    )
+}
+
 /// The AI of the loaded cells.
 pub struct AiDriver {
     pub ai: Ai,
@@ -1438,29 +1466,17 @@ impl AiDriver {
             entry: seat.pose.1.bit(),
             child: false,
         };
+        let keyed = f.markers.iter().any(|m| m.keyword.is_some());
         if !self.ai.furniture.reserve(seat.seat, player) {
             return None;
         }
         self.combat.player_end_swing();
         if let (Some(tree), Some(g)) = (self.idles.as_deref(), self.player.as_mut()) {
-            let behavior = project_behavior(g.project());
-            let events = tree
-                .furniture_events(&behavior, &ask)
-                .and_then(|(enter, exit)| {
-                    let p = g.project();
-                    let instant = tree
-                        .instant_event(&behavior, &ask)
-                        .filter(|e| p.event(e).is_some());
-                    (p.event(&enter).is_some() && p.event(&exit).is_some()).then_some(
-                        crate::animation::PoseEvents {
-                            enter,
-                            exit,
-                            instant,
-                        },
-                    )
-                });
+            let events = pose_events(tree, g.project(), &ask, keyed);
             g.set_pose_events(events);
         }
+        // A walk ending for it leaves the furniture alone.
+        self.driven.taken = true;
         Some(seat)
     }
 
@@ -1757,6 +1773,7 @@ impl AiDriver {
         self.graphs_told.clear();
         self.anim_events.clear();
         self.seat_events.clear();
+        self.sitting.clear();
         // Who left the fight by being dropped here is the old game's: the
         // loaded one's combat targets stay.
         self.combat.forget_departed();
@@ -2225,27 +2242,8 @@ impl AiDriver {
                         entry: pose.1.bit(),
                         child: runtime.is_some_and(|rt| is_child(rt, a.reference)),
                     };
-                    let behavior = project_behavior(anim.project());
-                    // The block's victim has no idle to get up with: the
-                    // graph is told to drop what it does.
-                    // TODO(unverified): what the game plays then.
                     let keyed = f.markers.iter().any(|m| m.keyword.is_some());
-                    let (enter, exit) = t.furniture_events(&behavior, &ask).or_else(|| {
-                        let enter = t.enter_event(&behavior, &ask).filter(|_| keyed)?;
-                        Some((enter, crate::animation::DROP_POSE.to_owned()))
-                    })?;
-                    // A graph without the event cannot play it.
-                    let p = anim.project();
-                    let instant = t
-                        .instant_event(&behavior, &ask)
-                        .filter(|e| p.event(e).is_some());
-                    (p.event(&enter).is_some() && p.event(&exit).is_some()).then_some(
-                        crate::animation::PoseEvents {
-                            enter,
-                            exit,
-                            instant,
-                        },
-                    )
+                    pose_events(t, anim.project(), &ask, keyed)
                 });
                 anim.set_pose_events(events);
             }

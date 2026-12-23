@@ -77,6 +77,36 @@ impl AiDriver {
                 }
             }
         }
+        let sat = updated && anim.raised(SAT);
+        let busy = anim.busy();
+        self.sits(actor, furniture, sat, busy, dt);
+    }
+
+    /// The player's part of [`AiDriver::watch_seat`]: the furniture a
+    /// package sat it on (none otherwise), `dt` seconds after the last
+    /// look.
+    pub fn watch_player_seat(
+        &mut self,
+        player: GlobalFormId,
+        furniture: Option<GlobalFormId>,
+        dt: f32,
+    ) {
+        let graph = self.player.as_ref();
+        let sat = graph.is_some_and(|g| g.raised_events().any(|e| e == SAT));
+        let busy = graph.is_some_and(|g| g.busy());
+        self.sits(player, furniture, sat, busy, dt);
+    }
+
+    /// `actor` is on `furniture` (none when it stands); its graph raised
+    /// that it sat down (`sat`) or still gets on or off (`busy`).
+    fn sits(
+        &mut self,
+        actor: GlobalFormId,
+        furniture: Option<GlobalFormId>,
+        sat: bool,
+        busy: bool,
+        dt: f32,
+    ) {
         // Up, or onto something else without standing in between.
         if self
             .sitting
@@ -89,8 +119,6 @@ impl AiDriver {
         let Some(furniture) = furniture else {
             return;
         };
-        let sat = updated && anim.raised(SAT);
-        let busy = anim.busy();
         let s = self.sitting.entry(actor).or_insert(Sitting {
             furniture,
             seconds: 0.0,
@@ -108,10 +136,14 @@ impl AiDriver {
         for event in std::mem::take(&mut self.seat_events) {
             match event {
                 SeatEvent::Sat { actor, furniture } => {
-                    if let Some(idle) = rt.held_idle(actor)
-                        && let Some(a) = self.animators.get_mut(&actor)
-                    {
-                        a.play(&idle);
+                    if let Some(idle) = rt.held_idle(actor) {
+                        if actor == rt.player() {
+                            for g in self.player_graphs() {
+                                g.play(&idle);
+                            }
+                        } else if let Some(a) = self.animators.get_mut(&actor) {
+                            a.play(&idle);
+                        }
                     }
                     rt.activate(furniture, Some(actor));
                 }
