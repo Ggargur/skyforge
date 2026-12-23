@@ -2154,14 +2154,12 @@ fn the_body_and_head_chosen_round_trip_and_hostile_ones_are_refused() {
     let mut gone = save.clone();
     gone.runtime.character.features.tints = vec![tint(1, 100)];
     gone.runtime.character.look = Some(sky_runtime::character::Look {
-        race: GlobalFormId::new(200, 0x800),
+        race: GlobalFormId::new(1, 0x800),
         female: false,
     });
-    let bytes = sky_save::write(&gone, w.load_order());
-    let back = sky_save::read(&bytes, w.load_order());
-    if let Ok((back, _)) = back {
-        let c = back.runtime.character;
-        assert_eq!(c.look, None);
-        assert!(c.features.tints.is_empty() && c.features.face.is_empty());
-    }
+    let bytes = sky_save::write_with_plugins(&gone, &["Test.esm", "Gone.esp"]);
+    let (back, _) = sky_save::read(&bytes, w.load_order()).expect("reads");
+    let c = back.runtime.character;
+    assert_eq!(c.look, None);
+    assert!(c.features.tints.is_empty() && c.features.face.is_empty());
 }
