@@ -1,9 +1,20 @@
 //! A NIF file decoded into GPU-ready shapes (CPU side, runs on workers).
+//!
+//! A shape with no shader property is not drawn ([`Model::unshaded`]). nif.xml
+//! (NifTools) has `Shader Property` as a reference, which may be none, and
+//! says nothing of how such a shape is drawn. In the masters' archives and the
+//! Creation Club's, none of them has texture coordinates or an alpha property,
+//! and most carry the NIF's hidden bit. Those without the bit are mostly
+//! collision and trigger volumes, bone markers, particle emitter meshes and
+//! the `CurrentPlane` sheets across waterfalls; a few are whole untextured
+//! meshes (morph targets and a plane in load screen models, a hand in the
+//! knuckles').
+//! TODO(unverified): that the original draws none of them.
 
 use std::collections::HashMap;
 
 use glam::Mat4;
-use sky_nif::{BSSkyShaderProperty, BSWaterShaderProperty, Mesh, Nif};
+use sky_nif::{BSSkyShaderProperty, BSWaterShaderProperty, Block, Mesh, Nif};
 
 use crate::error::Result;
 use crate::material::{Material, Shading};
@@ -291,6 +302,17 @@ fn scabbard_blocks(nif: &Nif) -> Vec<bool> {
     out
 }
 
+/// Whether the shape at `block` names no shader property (a null or
+/// dangling reference). One of a type unknown here still counts as named.
+fn is_unshaded(nif: &Nif, block: u32) -> bool {
+    let shader = match nif.block(block) {
+        Some(Block::TriShape(s)) => s.shader_property,
+        Some(Block::Geometry(g)) => g.shader_property,
+        _ => return false,
+    };
+    nif.resolve(shader).is_none()
+}
+
 /// Puts a model's skinned shapes where their bones do
 /// ([`ShapeSkin::rest_placement`]): all of them, or none when one has no
 /// single place. The pieces of a model fit together by their nodes or by
@@ -310,7 +332,11 @@ fn place_skinned(shapes: &mut [ModelShape]) {
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct Model {
     pub shapes: Vec<ModelShape>,
-    /// Model-space bounds of every shape.
+    /// The NIF's shapes with no shader property: collision and trigger
+    /// volumes, bone markers, particle emitter meshes. Nothing draws them
+    /// (see the module docs); the crosshair's ray and the bounds take them.
+    pub unshaded: Vec<ModelShape>,
+    /// Model-space bounds of every shape, those of `unshaded` included.
     pub bounds: Option<Aabb>,
     /// Set once [`Model::set_weight_sibling`] attached a weight morph:
     /// whether this file is the heavy (`_1`) one.
@@ -373,8 +399,13 @@ impl Model {
             });
         }
         place_skinned(&mut shapes);
+        let (unshaded, shapes): (Vec<_>, Vec<_>) =
+            shapes.into_iter().partition(|s| {
+                nif.is_some_and(|n| is_unshaded(n, s.block))
+            });
         let bounds = shapes
             .iter()
+            .chain(&unshaded)
             .filter(|s| draw_effects || !s.effect)
             .filter_map(|s| Some(s.mesh.bounds?.transformed(&s.mesh.transform)))
             .reduce(|a, b| a.union(&b));
@@ -389,6 +420,7 @@ impl Model {
             .map(std::sync::Arc::new);
         Ok(Model {
             shapes,
+            unshaded,
             bounds,
             weight_heavy: None,
             root,
@@ -800,6 +832,85 @@ mod tests {
         assert_eq!(model([[5.0; 2], [9.0; 2]]), [up(5.0), up(9.0), stay]);
         // The second bends: the first stays with it.
         assert_eq!(model([[5.0; 2], [9.0, 40.0]]), [stay; 3]);
+    }
+
+    /// A NIF of one node over two triangles: the first with no shader
+    /// property, the second with one (a block of a type unknown here).
+    fn nif_with_an_unshaded_shape() -> Vec<u8> {
+        fn av(children: Option<&[i32]>, shader: i32, x: f32) -> Vec<u8> {
+            let mut b = Vec::new();
+            // Name, extra data, controller, flags; transform; collision.
+            for v in [-1i32, 0, -1, 14] {
+                b.extend(v.to_le_bytes());
+            }
+            for v in [0., 0., 0., 1., 0., 0., 0., 1., 0., 0., 0., 1., 1f32] {
+                b.extend(v.to_le_bytes());
+            }
+            b.extend((-1i32).to_le_bytes());
+            if let Some(c) = children {
+                b.extend((c.len() as u32).to_le_bytes());
+                c.iter().for_each(|c| b.extend(c.to_le_bytes()));
+                b.extend(0u32.to_le_bytes()); // effects
+                return b;
+            }
+            b.extend([0; 16]); // bounding sphere
+            for v in [-1i32, shader, -1] {
+                b.extend(v.to_le_bytes());
+            }
+            // Positions only, 4 words a vertex.
+            b.extend(((1u64 << 44) | 4).to_le_bytes());
+            b.extend(1u16.to_le_bytes());
+            b.extend(3u16.to_le_bytes());
+            b.extend((3 * 16 + 6u32).to_le_bytes());
+            for p in [[x, 0., 0.], [x + 1., 0., 0.], [x, 1., 0.]] {
+                p.iter().for_each(|v: &f32| b.extend(v.to_le_bytes()));
+                b.extend([0; 4]);
+            }
+            [0u16, 1, 2].iter().for_each(|i| b.extend(i.to_le_bytes()));
+            b.extend(0u32.to_le_bytes()); // particle data
+            b
+        }
+        let blocks = [
+            (0u16, av(Some(&[1, 2]), 0, 0.)),
+            (1, av(None, -1, 10.)),
+            (1, av(None, 3, 0.)),
+            (2, Vec::new()),
+        ];
+        let mut f = b"Gamebryo File Format, Version 20.2.0.7\n".to_vec();
+        f.extend(0x1402_0007u32.to_le_bytes());
+        f.push(1);
+        for v in [12u32, blocks.len() as u32, 100] {
+            f.extend(v.to_le_bytes());
+        }
+        f.extend([1, 0, 1, 0, 1, 0]); // three empty export strings
+        f.extend(3u16.to_le_bytes());
+        for t in ["NiNode", "BSTriShape", "TestShaderProperty"] {
+            f.extend((t.len() as u32).to_le_bytes());
+            f.extend(t.as_bytes());
+        }
+        blocks.iter().for_each(|b| f.extend(b.0.to_le_bytes()));
+        blocks
+            .iter()
+            .for_each(|b| f.extend((b.1.len() as u32).to_le_bytes()));
+        f.extend([0; 12]); // no strings, longest 0, no groups
+        blocks.iter().for_each(|b| f.extend(&b.1));
+        for v in [1u32, 0] {
+            f.extend(v.to_le_bytes());
+        }
+        f
+    }
+
+    #[test]
+    fn a_shape_with_no_shader_is_not_drawn_but_is_still_met() {
+        let m = Model::from_nif_bytes(&nif_with_an_unshaded_shape()).unwrap();
+        assert_eq!(m.shapes.len(), 1);
+        assert_eq!(m.shapes[0].index, 1, "the 3D index counts both");
+        assert_eq!(m.unshaded.len(), 1);
+        assert_eq!(m.unshaded[0].index, 0);
+        // The box and the crosshair's triangles are those of both.
+        assert_eq!(m.bounds.unwrap().max, Vec3::new(11.0, 1.0, 0.0));
+        let pick = crate::PickMesh::from_model(&m, false);
+        assert_eq!(pick.triangle_count(), 2);
     }
 
     fn effect_and_solid() -> Vec<(Mesh, Material, Option<SkyShape>)> {

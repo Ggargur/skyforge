@@ -87,6 +87,14 @@ With `--no-scripts` only the initially-disabled flag hides a reference.
 
 Markers are hidden by their record flag.
 
+A shape of a model with no shader property is not drawn (#461): nothing can
+texture it (none of the game's has texture coordinates), and drawn with the
+default material it is a flat white solid, such as the sheets across the
+waterfalls. The crosshair still meets such shapes, and they count in the
+model's box, as before: some activators have nothing else. Particle mesh
+emitters read their meshes from the NIF, so they keep theirs.
+TODO(unverified): that the original draws none of them.
+
 A primitive reference (`XPRM`: a trigger box or sphere, a collision box)
 has collision and nothing to draw. It goes to the collision world only, both
 when its cell is shown and when the cell is prefetched behind a load door;
