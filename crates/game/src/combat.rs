@@ -149,6 +149,7 @@ pub mod shout;
 pub mod style;
 pub mod summon;
 pub mod swing;
+pub(crate) use magic::RELEASE_EVENT;
 pub use attacks::Swing;
 pub use magic::{
     CAST_IN_MELEE, CLOAK_EVERY, CastReport, DEFAULT_SPELL_RANGE, HEAL_BELOW, Knockdown,
@@ -4643,6 +4644,11 @@ impl Combat {
             id != actor
         });
         owed
+    }
+
+    /// The graph events casts and shouts owe, not sent yet.
+    pub(crate) fn owed_events(&self) -> impl Iterator<Item = &'static str> + '_ {
+        self.spells.shout_events.iter().map(|&(_, event)| event)
     }
 
     /// Sends the graph events fighters owe (a stagger decided while

@@ -1125,3 +1125,34 @@ fn a_block_after_two_attacks_on_the_move_keeps_its_pose() {
     }
     assert!(lost.is_empty(), "{lost:#?}");
 }
+
+/// A draw the graph is not told the end of stays drawn: a bow tap and a
+/// crossbow let go early end with `attackStop`.
+#[test]
+#[ignore = "needs SKYRIM_DATA"]
+fn a_draw_let_go_early_ends_in_the_graph_only_when_told() {
+    let Some((p, _)) = male() else { return };
+    for (hand, crossbow) in [(7, false), (12, true)] {
+        for told in [false, true] {
+            let mut g = PlayerGraph::new(Arc::clone(&p));
+            let mut f = PlayerFrame {
+                grounded: true,
+                drawn: Some(Hands {
+                    right: hand,
+                    left: 0,
+                }),
+                ..PlayerFrame::default()
+            };
+            go(&mut g, &mut f, 0.0, 2.0);
+            g.act(PlayerAct::BowDraw { crossbow });
+            go(&mut g, &mut f, 0.0, 0.1);
+            if told {
+                g.act(PlayerAct::BowCancel);
+            }
+            go(&mut g, &mut f, 0.0, 4.0);
+            let after = playing(&g);
+            println!("crossbow {crossbow}, told {told}: {after:?}");
+            assert_eq!(any(&after, "idledrawn"), !told, "{after:?}");
+        }
+    }
+}

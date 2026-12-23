@@ -490,6 +490,11 @@ fn with_a_bow_in_hand_the_attack_key_draws_in_the_same_frame() {
     assert!(o.landed.is_empty() && a.driver.combat.player_swinging().is_none());
     assert_eq!(a.driver.combat.player.draw, Some(0.0));
     assert!(a.turn.drawn());
+    // Let go at once it shoots nothing, and the graph leaves the draw.
+    a.driver.told = Some(Vec::new());
+    a.turn_only(vec![Act::Loose]);
+    assert_eq!(a.driver.combat.player.draw, None);
+    assert_eq!(a.driver.told.take(), Some(vec!["BowCancel".to_owned()]));
 }
 
 const RIGHT_DOWN: Act = Act::Button {

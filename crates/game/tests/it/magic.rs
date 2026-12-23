@@ -259,6 +259,13 @@ impl Arena {
         blows
     }
 
+    fn told(&self, what: &str) -> bool {
+        self.driver
+            .told
+            .as_ref()
+            .is_some_and(|t| t.iter().any(|e| e == what))
+    }
+
     fn av(&self, who: GlobalFormId, name: &str) -> f32 {
         self.rt.actor_value(who, name).expect(name)
     }
@@ -1143,8 +1150,10 @@ fn a_ward_held_in_the_left_hand_breaks_and_the_hand_lets_go() {
             splash: false,
         });
     }
+    a.driver.told = Some(Vec::new());
     a.tick();
     // 50 against 40: 10 through, and the ward is gone from the hand.
+    assert!(a.told(LEFT_OFF), "{:?}", a.driver.told);
     close(a.av(player, "Health"), health - 10.0);
     assert_eq!(a.driver.combat.player_casting(HAND_LEFT), None);
 }
@@ -1923,4 +1932,33 @@ fn the_left_swords_enchantment_burns_and_it_is_worn() {
     // An NPC's left weapon is kept on it, as its right one is.
     a.driver.combat.set_gear(a.npc, gear);
     assert!(a.driver.combat.worn(a.npc).contains(&id(FIRE_SWORD)));
+}
+
+/// What the player's graph is told when its left hand stops casting.
+const LEFT_OFF: &str = "Cast { right: false, on: false }";
+
+#[test]
+fn a_stream_that_runs_dry_ends_in_the_graph() {
+    let mut a = arena(bare, Vec3::new(300.0, 0.0, 0.0));
+    let player = a.rt.player();
+    a.tick();
+    a.spell(HAND_LEFT, mx::FLAMES);
+    a.rt.set_actor_value(player, "MagickaRate", 0.0);
+    a.have(player, "Magicka", 5.0);
+    a.driver.told = Some(Vec::new());
+    a.driver
+        .combat
+        .player_cast(&a.rt, HAND_LEFT)
+        .expect("flames");
+    a.run(5.0, |_, _| false);
+    assert_eq!(a.driver.combat.player_casting(HAND_LEFT), None, "dry");
+    assert!(a.told(LEFT_OFF), "{:?}", a.driver.told);
+}
+
+#[test]
+fn an_npcs_cast_ends_in_its_graph() {
+    let mut a = npc_mage(false, 400.0);
+    a.driver.told = Some(Vec::new());
+    a.run(20.0, |_, b| !b.is_empty());
+    assert!(a.told("MRh_SpellRelease_Event"), "{:?}", a.driver.told);
 }
