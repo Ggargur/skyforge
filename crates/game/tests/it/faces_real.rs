@@ -135,7 +135,7 @@ fn morph_built_heads_match_facegen() {
                 return None;
             };
             let listed = r.data?.flags & 1 != 0;
-            listed.then(|| (*id, (r.morph_race, n.female)))
+            listed.then_some((*id, (r.morph_race, n.female)))
         })
         .collect();
     let mut per_race: BTreeMap<(String, bool), (usize, f32)> = BTreeMap::new();

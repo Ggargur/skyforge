@@ -73,7 +73,7 @@ pub enum Control {
     Complexion,
     /// A tint slider, by its place among them, the skin tone first.
     Tint(u8),
-    /// A face slider by number: a morph below [`FACE_MORPHS`], else a type.
+    /// A face slider by number: a morph below 18, else a type.
     Face(u8),
 }
 
