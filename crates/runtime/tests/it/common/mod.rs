@@ -657,7 +657,8 @@ pub fn library() -> Vec<Script> {
             ),
         Script::new("Cell")
             .extends("Form")
-            .func("", "IsInterior", nat("Bool", &[])),
+            .func("", "IsInterior", nat("Bool", &[]))
+            .func("", "IsAttached", nat("Bool", &[])),
         Script::new("FormList")
             .extends("Form")
             .func("", "Find", nat("Int", &[("a", "Form")]))
@@ -793,6 +794,13 @@ pub fn library() -> Vec<Script> {
                 "DropObject",
                 nat("ObjectReference", &[("a", "Form"), i]),
             )
+            .func("", "IsInDialogueWithPlayer", nat("Bool", &[]))
+            .func("", "GetNthLinkedRef", nat("ObjectReference", &[i]))
+            .func(
+                "",
+                "PlaceActorAtMe",
+                nat("Actor", &[("a", "ActorBase"), i, ("z", "EncounterZone")]),
+            )
             .func(
                 "",
                 "PlaceAtMe",
@@ -837,6 +845,7 @@ pub fn library() -> Vec<Script> {
             .func("", "SetPlayerTeammate", nat("None", &[b, b]))
             .func("", "SetDoingFavor", nat("None", &[b]))
             .func("", "IsDoingFavor", nat("Bool", &[]))
+            .func("", "ModFactionRank", nat("None", &[("g", "Faction"), i]))
             .func("", "IsInDialogueWithPlayer", nat("Bool", &[]))
             .func("", "IsInFaction", nat("Bool", &[("a", "Faction")]))
             .func("", "GetFactionRank", nat("Int", &[("a", "Faction")]))
@@ -1074,7 +1083,16 @@ pub fn library() -> Vec<Script> {
                 "TraceUser",
                 nat("Bool", &[("l", "String"), ("s", "String"), i]).global(),
             ),
+        Script::new("Math")
+            .func("", "abs", nat("Float", &[f]).global())
+            .func("", "Floor", nat("Int", &[f]).global())
+            .func("", "sqrt", nat("Float", &[f]).global())
+            .func("", "cos", nat("Float", &[f]).global())
+            .func("", "sin", nat("Float", &[f]).global())
+            .func("", "pow", nat("Float", &[f, ("g", "Float")]).global()),
         Script::new("Utility")
+            .func("", "GetCurrentGameTime", nat("Float", &[]).global())
+            .func("", "GetCurrentRealTime", nat("Float", &[]).global())
             .func("", "Unbound", nat("None", &[]).global())
             .func("", "Wait", nat("None", &[("s", "Float")]).global())
             .func("", "WaitGameTime", nat("None", &[("h", "Float")]).global()),
