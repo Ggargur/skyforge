@@ -83,8 +83,9 @@ const UNAVAILABLE: [&str; 5] = [
 ];
 /// Clips of the quest list looked at for a name to fit.
 const LIST_CLIPS: usize = 32;
-/// Rows of height added to the system list: the last entry (quit) is
-/// otherwise left out while the first is selected, a few pixels short.
+/// Height added to the system list and the stats categories: the last
+/// entry is otherwise left out while the first is selected, a few pixels
+/// short.
 const EXTRA_LIST_HEIGHT: f64 = 60.0;
 /// Saves listed at most.
 pub const MAX_SAVE_ROWS: usize = 1000;
@@ -491,13 +492,18 @@ impl JournalMenu {
                 self.menu.set(&format!("{path}.disabled"), off.into());
             }
         }
-        if let Value::Number(h) = self.menu.get(&format!("{CATEGORIES}.border._height")) {
+        self.lengthen(CATEGORIES);
+    }
+
+    /// Gives the list at `path` room for its last entry, and redraws it.
+    fn lengthen(&mut self, path: &str) {
+        if let Value::Number(h) = self.menu.get(&format!("{path}.border._height")) {
             self.menu.set(
-                &format!("{CATEGORIES}.fListHeight"),
+                &format!("{path}.fListHeight"),
                 Value::Number(h + EXTRA_LIST_HEIGHT),
             );
         }
-        self.menu.invoke(&format!("{CATEGORIES}.UpdateList"), &[]);
+        self.menu.invoke(&format!("{path}.UpdateList"), &[]);
     }
 
     fn handle_calls(&mut self) {
@@ -554,6 +560,9 @@ impl JournalMenu {
                     .collect();
                 self.menu
                     .invoke(&format!("{STATS}.PopulateStatsList"), &args);
+                // The last category (crime) is otherwise left out, as
+                // the system page's last entry is.
+                self.lengthen(&format!("{STATS}.CategoryList"));
             }
             "ToggleQuestActiveStatus" => {
                 if let Some(q) = index(1).filter(|&q| q != 0) {

@@ -407,6 +407,16 @@ fn the_stats_page_lists_the_lines_by_category() {
     assert_eq!(count(&mut m), Value::Number(2.0));
     assert_eq!(shown(&mut m, 0, "textField"), "Locations Discovered");
     assert_eq!(shown(&mut m, 0, "valueText"), "3");
+    // All six categories show, the last (crime) too.
+    let categories: Vec<_> = (0..24)
+        .filter_map(|i| {
+            match get(&mut m, &format!("{STATS}.CategoryList.Entry{i}.textField.text")) {
+                Value::String(s) if !s.trim().is_empty() => Some(s),
+                _ => None,
+            }
+        })
+        .collect();
+    assert!(categories.contains(&"CRIME".to_string()), "{categories:?}");
     // Down to the next category.
     tap(&mut m, UiKey::Down);
     assert_eq!(count(&mut m), Value::Number(1.0));
