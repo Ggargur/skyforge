@@ -56,6 +56,7 @@ mod sleeping;
 mod talk;
 mod travelling;
 pub(crate) mod ui;
+mod local_map;
 mod world_map;
 
 use std::collections::{HashMap, VecDeque};
@@ -315,6 +316,8 @@ pub struct FrameView {
     pub clear: wgpu::Color,
     /// The crosshair's activate prompt.
     pub prompt: Option<String>,
+    /// The local map's picture, while the map shows it.
+    pub local_map: Option<sky_render::MapShot>,
     /// Sway amplitude of the grass under the weather.
     pub grass_wind: f32,
     /// The player asked to quit.
@@ -345,6 +348,7 @@ impl FrameView {
             lighting: Lighting::default(),
             clear: CLEAR,
             prompt: None,
+            local_map: None,
             grass_wind: 1.0,
             quit: false,
             view_model_fov: crate::view::vertical_fov(crate::view::DEFAULT_VIEW_MODEL_FOV),
@@ -1188,7 +1192,7 @@ impl<A: AudioOut> Session<A> {
         }
         self.update_scripts(dt, paused, scene);
         self.update_ui_messages();
-        self.update_map(dt);
+        self.update_map(dt, scene);
         if !paused {
             self.discover_markers();
         }

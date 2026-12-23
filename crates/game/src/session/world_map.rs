@@ -55,6 +55,7 @@ use sky_ui::{
 };
 
 use super::Session;
+use super::local_map::LocalView;
 use crate::audio::AudioOut;
 use crate::doors::{self, Destination};
 use crate::fast_travel::Refusal;
@@ -64,8 +65,11 @@ use crate::travel::SpaceKey;
 use crate::world_map::{MapCamera, ground_hit, land_height};
 use sky_runtime::PlayerMarker;
 
+/// `Tamriel`.
+const TAMRIEL: u64 = 0x3C;
+
 /// How near the cursor must be to a marker, in screen heights.
-const REACH: f32 = 0.025;
+pub(super) const REACH: f32 = 0.025;
 
 #[derive(Default)]
 pub(super) struct MapState {
@@ -91,10 +95,14 @@ pub(super) struct MapView {
     pub(super) camera: MapCamera,
     /// The player's place in it, and heading (degrees from north).
     player: Vec3,
-    heading: f32,
+    pub(super) heading: f32,
     /// The markers, once read (the movie's clips follow them in order, the
     /// player's arrow last).
     pins: Option<Vec<Pin>>,
+    /// The local map, while it is shown instead.
+    pub(super) local: Option<LocalView>,
+    /// Whether there is a world map to show (not indoors with no door out).
+    outside: bool,
     /// The ways to the quests' targets.
     ways: QuestMarkers,
     /// The objective to show, and whether to centre on it once marked.
@@ -108,6 +116,15 @@ pub(super) struct MapView {
     landing: Option<Receiver<Option<Vec3>>>,
     /// The view the clips were last placed for.
     placed: Option<(MapCamera, f32)>,
+}
+
+impl MapView {
+    /// Leaves the local map: the world's markers are to be given again.
+    pub(super) fn forget_markers(&mut self) {
+        self.local = None;
+        self.pins = None;
+        self.placed = None;
+    }
 }
 
 /// What a box over the map asks about.
@@ -159,7 +176,7 @@ impl<A: AudioOut> Session<A> {
         }
     }
 
-    fn open_map(&mut self) {
+    fn open_map(&mut self, scene: &dyn SceneSink) {
         // One refused is not kept for the next opening.
         let focus = self.map.focus.take();
         if self.ui.as_ref().is_none_or(|u| u.wants_input_over_tween())
@@ -173,9 +190,16 @@ impl<A: AudioOut> Session<A> {
             let space = self.world.map_worldspace(here).ok()?;
             Some((here, player, space))
         });
+        let indoors = matches!(self.travel.current(), SpaceKey::Interior(_));
+        let outside = place.is_some();
+        // With no way out there is still the local map, over Tamriel's.
+        let place = place.or_else(|| {
+            let tamriel = GlobalFormId(TAMRIEL);
+            let space = self.world.map_worldspace(tamriel).ok()?;
+            indoors.then_some((tamriel, Vec3::ZERO, space))
+        });
         let Some((here, player, space)) = place else {
-            let text = Refusal::Place.text(&self.world, self.names.as_ref());
-            self.notify(&text);
+            self.refuse_place();
             return;
         };
         let days = self.scripts.as_ref().and_then(|s| s.host.game_days());
@@ -193,7 +217,9 @@ impl<A: AudioOut> Session<A> {
             world.map_markers(here);
         });
         let yaw = self.camera.yaw.to_degrees();
-        self.map.view = Some(MapView {
+        let mut view = MapView {
+            local: None,
+            outside,
             ways: QuestMarkers::default(),
             focus,
             center: focus.is_some(),
@@ -208,8 +234,23 @@ impl<A: AudioOut> Session<A> {
             asked: None,
             landing: None,
             placed: None,
-        });
+        };
+        // Indoors the local map comes first, unless a target is asked for.
+        let local = indoors && (focus.is_none() || !outside) && self.show_local(&mut view, scene);
+        if !local && !outside {
+            if let Some(ui) = self.ui.as_mut() {
+                ui.drop_map();
+            }
+            self.refuse_place();
+            return;
+        }
+        self.map.view = Some(view);
         eprintln!("map: {} opened", space.edid);
+    }
+
+    fn refuse_place(&mut self) {
+        let text = Refusal::Place.text(&self.world, self.names.as_ref());
+        self.notify(&text);
     }
 
     /// Opens the map on an objective's target, or shows it on the one
@@ -329,9 +370,9 @@ impl<A: AudioOut> Session<A> {
     }
 
     /// One frame of the map.
-    pub(super) fn update_map(&mut self, dt: f32) {
+    pub(super) fn update_map(&mut self, dt: f32, scene: &dyn SceneSink) {
         if std::mem::take(&mut self.map.request) && self.map.view.is_none() {
-            self.open_map();
+            self.open_map(scene);
         }
         let Some(mut view) = self.map.view.take() else {
             return;
@@ -360,6 +401,10 @@ impl<A: AudioOut> Session<A> {
                 menu.show_journal(false);
             }
         }
+        // A target asked for is shown on the world map.
+        if view.local.is_some() && view.center && view.outside {
+            self.hide_local(&mut view);
+        }
         let Some(ui) = self.ui.as_mut() else {
             return;
         };
@@ -371,8 +416,8 @@ impl<A: AudioOut> Session<A> {
         let aspect = w.max(1) as f32 / h.max(1) as f32;
         let mut events = ui.take_map_events();
         let pins = match &view.pins {
-            Some(_) => None,
-            None => self.map_pins(&mut view),
+            None if view.local.is_none() => self.map_pins(&mut view),
+            _ => None,
         };
         let Some(menu) = self.ui.as_mut().and_then(|u| u.map()) else {
             eprintln!("map: closed");
@@ -403,43 +448,47 @@ impl<A: AudioOut> Session<A> {
         }
         events.extend(menu.take_events());
         let input = menu.take_input();
-        view.camera.drive(&input, aspect, dt);
-        if let Some(pins) = &view.pins {
-            let spot = |at: Vec3, shown: bool, rotation: f32| {
-                let share = view.camera.project(at, aspect);
-                MapSpot {
-                    shown: shown
-                        && share.is_some_and(|s| s.iter().all(|v| (0.0..=1.0).contains(v))),
-                    at: share.unwrap_or_default(),
-                    rotation,
+        if view.local.is_some() {
+            self.local_frame(&mut view, input, dt);
+        } else {
+            view.camera.drive(&input, aspect, dt);
+            if let Some(pins) = &view.pins {
+                let spot = |at: Vec3, shown: bool, rotation: f32| {
+                    let share = view.camera.project(at, aspect);
+                    MapSpot {
+                        shown: shown
+                            && share.is_some_and(|s| s.iter().all(|v| (0.0..=1.0).contains(v))),
+                        at: share.unwrap_or_default(),
+                        rotation,
+                    }
+                };
+                if view.placed != Some((view.camera, aspect)) {
+                    let arrow = spot(view.player, true, view.heading - view.camera.heading());
+                    let spots: Vec<MapSpot> = pins
+                        .iter()
+                        .map(|p| spot(p.at, p.visible, 0.0))
+                        .chain([arrow])
+                        .collect();
+                    menu.place(&spots);
+                    view.placed = Some((view.camera, aspect));
                 }
-            };
-            if view.placed != Some((view.camera, aspect)) {
-                let arrow = spot(view.player, true, view.heading - view.camera.heading());
-                let spots: Vec<MapSpot> = pins
-                    .iter()
-                    .map(|p| spot(p.at, p.visible, 0.0))
-                    .chain([arrow])
-                    .collect();
-                menu.place(&spots);
-                view.placed = Some((view.camera, aspect));
+                let screen = Vec2::new(aspect, 1.0);
+                let under = input.cursor.and_then(|c| {
+                    // Quests' targets are drawn over the markers.
+                    pins.iter()
+                        .enumerate()
+                        .rev()
+                        .filter(|(_, p)| p.visible)
+                        .filter_map(|(i, p)| {
+                            let at = Vec2::from(view.camera.project(p.at, aspect)?);
+                            let d = ((at - Vec2::from(c)) * screen).length();
+                            (d <= REACH).then_some((d, i))
+                        })
+                        .min_by(|a, b| a.0.total_cmp(&b.0))
+                        .map(|(_, i)| i)
+                });
+                menu.select(under);
             }
-            let screen = Vec2::new(aspect, 1.0);
-            let under = input.cursor.and_then(|c| {
-                // Quests' targets are drawn over the markers.
-                pins.iter()
-                    .enumerate()
-                    .rev()
-                    .filter(|(_, p)| p.visible)
-                    .filter_map(|(i, p)| {
-                        let at = Vec2::from(view.camera.project(p.at, aspect)?);
-                        let d = ((at - Vec2::from(c)) * screen).length();
-                        (d <= REACH).then_some((d, i))
-                    })
-                    .min_by(|a, b| a.0.total_cmp(&b.0))
-                    .map(|(_, i)| i)
-            });
-            menu.select(under);
         }
         for event in events {
             match event {
@@ -452,7 +501,18 @@ impl<A: AudioOut> Session<A> {
                     eprintln!("map: closed");
                     return;
                 }
+                MapEvent::ToggleLocal if view.local.is_none() => {
+                    self.show_local(&mut view, scene);
+                }
+                MapEvent::ToggleLocal if view.outside => self.hide_local(&mut view),
+                MapEvent::ToggleLocal => {}
+                MapEvent::CurrentLocation if view.local.is_some() => {
+                    self.local_to_player(&mut view);
+                }
                 MapEvent::CurrentLocation => view.camera.look_at(view.player.truncate()),
+                // Doors only there: nothing to pick, no destination to set.
+                MapEvent::Picked(_) | MapEvent::Clicked(_) | MapEvent::Place(_)
+                    if view.local.is_some() => {}
                 MapEvent::Picked(i) => self.pick_marker(&mut view, i, input.cursor),
                 MapEvent::Clicked(at) => self.aim(&mut view, at),
                 MapEvent::Place(at) => {

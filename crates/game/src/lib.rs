@@ -38,6 +38,7 @@ pub mod live;
 pub mod load;
 pub mod loading;
 pub mod lockpicking;
+pub mod local_map;
 pub mod lod;
 pub mod magic_menu;
 pub mod main_menu;

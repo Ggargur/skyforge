@@ -47,6 +47,10 @@ pub trait SceneSink {
     fn add_grass(&mut self, _key: u64, _grass: GrassMesh) {}
     /// Stops drawing the grass under `key`.
     fn remove_grass(&mut self, _key: u64) {}
+    /// The box of what is shown, where it is known.
+    fn bounds(&self) -> Option<Aabb> {
+        None
+    }
     /// Local bounds of a model, once known.
     fn model_bounds(&self, model: &str) -> Option<Aabb>;
     /// Where the ray `origin + t * dir` first crosses a triangle of `model`
@@ -463,6 +467,10 @@ impl SceneSink for Scene {
         Scene::remove_grass(self, key);
     }
 
+    fn bounds(&self) -> Option<Aabb> {
+        Scene::bounds(self)
+    }
+
     fn model_bounds(&self, model: &str) -> Option<Aabb> {
         self.model_aabb(model)
     }
@@ -783,6 +791,13 @@ impl SceneSink for RecordingScene {
 
     fn remove_grass(&mut self, key: u64) {
         self.grass.remove(&key);
+    }
+
+    /// The box of the instances' places.
+    fn bounds(&self) -> Option<Aabb> {
+        let at = self.instances.iter().map(|i| i.transform.w_axis.truncate());
+        let points = at.map(|p| Aabb { min: p, max: p });
+        points.reduce(|a, b| a.union(&b))
     }
 
     fn model_bounds(&self, _: &str) -> Option<Aabb> {

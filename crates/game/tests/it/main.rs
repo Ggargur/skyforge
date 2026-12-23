@@ -48,6 +48,7 @@ mod journal_real;
 mod launcher_real;
 mod live;
 mod live_real;
+mod local_map;
 mod loading_screen;
 mod loads;
 mod locomotion_real;
