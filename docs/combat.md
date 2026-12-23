@@ -182,7 +182,9 @@ suggest 0.015 a point and a cap of 85% instead of `fBlockMax` (#127).
 
 A swing lasts as long as its clip does, for the player as for the NPCs. It
 lands on the behavior graph's `HitFrame`, on the target within the weapon's
-reach × `fCombatDistance` and inside a cone in front **at that moment**, and
+reach × `fCombatDistance` and inside a cone in front **at that moment** (a
+left-hand swing by the left weapon's reach; both hands together by the right's,
+TODO(unverified)), and
 ends on `attackStop`; a graph that raises neither is timed out. A block only
 counts against what comes from the front. A bash staggers, reaches
 `fCombatBashReach` (141 units), is not blocked and lands on its clip's
@@ -209,7 +211,9 @@ An NPC's swing follows the player's rules (#305):
   asked again, and its time starts once the actor is up.
 - A shout broken off (its foe gone) ends with `shoutStop`: a graph left
   inhaling takes no attack. One that goes gets its exhale, and the graphs end
-  it themselves ([Magic](magic.md#shouts) has the events of each graph).
+  it themselves ([Magic](magic.md#shouts) has the events of each graph). One
+  stopped or gone before the graph updated on its `shoutStart` waits for
+  that update.
 
 A creature picks its attack among those of its race that its graph takes
 from the state it is in: a race lists the attacks of every weapon (a draugr's
@@ -521,6 +525,40 @@ struck and the material (`MATT`) of what was struck (`sky_game::impacts`):
   material, and so on. The iron sword on a Nord is
   `WPNBlade1HandVsFleshImpact`.
 
+The wound is on the struck body as it is posed (`sky_render::body`): the
+skinned shapes are posed on the CPU once for the blow, and a ray from the
+striker's side toward the torso (the mean of the body's surface, a quarter
+of the way up to its top, strayed a little from blow to blow) meets them,
+so that someone seated or a wolf is hit where it is, and a tail or a wing
+does not pull the aim aside. The first surface past the striker counts: a
+large creature's mesh can reach behind the one who struck. No blow reaches
+the dead. A blocked blow, an actor not drawn (the player in first person)
+and one without a solid skinned shape (in the vanilla data the ice wraith
+and the wisp) keep the chest of a standing actor, 90 units over the feet, as
+does the blood that lands on the ground and walls.
+
+### Blood on the body
+
+The impact's decal goes on the struck actor too, at the wound. It is held as
+a box in the space of the skeleton's rest pose, and each posed shape the box
+reaches is drawn a second time with the decal's material, at exactly the
+depth of the skin (so cut-out holes stay holes). It follows every pose, the
+corpse and its ragdoll, and armour takes it as skin does. Blended shapes,
+effects and rigid parts hung from a node (weapons, shields) take none.
+
+At most `uMaxSkinDecals` (100 in `High.ini` and `Ultra.ini`, `[Decals]`; 35
+in `Medium.ini`, none in `Low.ini`) lie at once, and `uMaxSkinDecalPerActor`
+(60, `Skyrim_Default.ini`) on one actor, the oldest giving way; we use the
+High counts. They go after the decals' two minutes, on a load, on a trip to
+another space, when their actor leaves the scene and when it is drawn with
+another skeleton; they are not saved. The player's body keeps its blood in
+first person, where it is not drawn, and takes none there.
+
+TODO(unverified): where on the body the original puts it, how deep the decal
+reaches (ours: its mean width), how long it lasts, what else takes it off,
+and that the INI counts mean what their names say
+(`iMaxSkinDecalsPerFrame` is not used).
+
 The impact's sound (`SNAM`) plays at the wound. Its effect model
 (`BloodSprayImpact01.nif`) sprays particles from the wound. The model holds
 addon nodes (`AddOnNode41`) that stand for the models of addon records
@@ -545,14 +583,13 @@ once. Before this every system's pool left at once at full size (a dense
 cloud), rose instead of falling, and the first blow parsed the files on the
 frame. Its decal
 (`DODT` size, the texture set's blood texture) lands on the ground past the
-target and on a wall behind it; none for a blocked blow or an actor that
-does not bleed (`ACBS` 0x10000). The decals and sprites are quads the
+target and on a wall behind it, and on the struck body (above); none for a
+blocked blow or an actor that does not bleed (`ACBS` 0x10000). The decals and sprites are quads the
 renderer builds from model keys (`sky_render::decal`).
 
 TODO(unverified): a sprite takes one colour from its palette rather than
-mapping each texel's grey through it; the wound is the chest on the side
-facing the striker,
-not where the weapon met the body; decals last two minutes; the colour modifier's
+mapping each texel's grey through it; the wound is a point of the body facing
+the striker, not where the weapon or arrow met it; decals last two minutes; the colour modifier's
 `fade_in` and `fade_out` are read as shares of a particle's life (the
 vanilla values fit that or seconds), its colour start and end fields and the
 LOD modifier are unused, and the particles' rotation, drag and the
@@ -589,16 +626,13 @@ Blood in the world lands on the ground past the target and on a wall behind
 it (`sky_game::hit_effects::blood_surfaces`), only on triangles that are
 drawn and do not move: not on collision that draws nothing, not on clutter
 that can be pushed away, not on a door that swings open, not on an actor.
-Nothing is put on the struck body: the flat quad that stood for blood on the
-skin hung in the air.
 
 TODO(unverified): no public page read here gives these settings' meanings
 beyond their names (a splat per bleeding blow, `OpacityChance` choosing the
 dimmer range, the size as a share of the screen's width, a random place); the
 flare (`fBloodSplatterFlare*`, `FXBloodFlare.dds`) is not drawn; the pictures'
-paths are the masters' (they are string settings). The original paints blood
-on the struck actor's skin; we do not yet. A decal near an edge can hang over
-it.
+paths are the masters' (they are string settings). A decal on the ground near
+an edge can hang over it.
 
 ## Ragdolls
 

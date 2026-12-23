@@ -39,6 +39,7 @@ use crate::anim::{Layer, PoseScratch, Rig, RigProject};
 use crate::batch::{
     ActorTint, DrawItem, FramePlan, Instance, MaterialId, MeshId, SkinnedItem, plan_frame,
 };
+use crate::body::BodyMesh;
 use crate::cache::{AssetCache, AssetState};
 use crate::gpu::Renderer;
 use crate::material::Material;
@@ -55,6 +56,8 @@ pub use face::{FaceExpression, HeadLook};
 use sky_hkx::AnimationContainer;
 use sky_hkx::graph::{ClipSample, MAX_CLIPS};
 
+#[path = "scene_body.rs"]
+mod body;
 #[path = "scene_doors.rs"]
 mod doors;
 #[path = "scene_effects.rs"]
@@ -102,6 +105,8 @@ struct ResidentShape {
     textures: Vec<String>,
     /// Skinned shapes: bones, bind and partitions (no vertices).
     skin: Option<Arc<ShapeSkin>>,
+    /// A skinned shape a blow can land on: solid (not blended, no effect).
+    body: Option<Arc<BodyMesh>>,
     index_count: u32,
     /// The model's weight morph: whether it is the heavy (`_1`) file.
     heavy: Option<bool>,
@@ -670,6 +675,10 @@ pub struct Scene {
     /// Model-space centre of each `actor_skinned` item, and local
     /// transform and centre of each `actor_static` item.
     skinned_local: Vec<Vec3>,
+    /// The shape of each `actor_skinned` item a blow can land on.
+    skinned_body: Vec<Option<body::SkinnedBody>>,
+    /// Blood on bodies by id ([`Scene::add_body_blood`]).
+    body_blood: std::collections::BTreeMap<u64, body::BodyDecal>,
     static_local: Vec<StaticLocal>,
     /// A driven actor moved or changed clips since the last posing.
     motion_dirty: bool,
@@ -803,6 +812,8 @@ impl Scene {
             motion: HashMap::new(),
             posed_index: HashMap::new(),
             skinned_local: Vec::new(),
+            skinned_body: Vec::new(),
+            body_blood: Default::default(),
             static_local: Vec::new(),
             motion_dirty: false,
             weapons_drawn: HashMap::new(),
@@ -1145,6 +1156,7 @@ impl Scene {
             }
             None => plan.add_skinned(self.actor_skinned.iter().chain(&membranes), eye),
         }
+        plan.blood = self.blood_draws();
         plan.particles = self.fx.particles.clone();
         if self.view_model.is_none() && !plan.particles.view_model_draws.is_empty() {
             // No view model to draw them in.
@@ -1215,6 +1227,7 @@ impl Scene {
         let mut posed = Vec::new();
         let mut drawn = 0;
         let mut skinned_local = Vec::new();
+        let mut skinned_body = Vec::new();
         let mut static_local = Vec::new();
         let mut view_model = None;
         for (key, xf, recipe) in &self.actors {
@@ -1330,6 +1343,8 @@ impl Scene {
                             0
                         };
                         skinned_local.push(s.center);
+                        let body = s.body.as_ref();
+                        skinned_body.push(body.map(|m| body::SkinnedBody::new(m, skin, &skel)));
                         skinned.push(SkinnedItem {
                             mesh: forked.unwrap_or(s.mesh),
                             material: s.material,
@@ -1391,6 +1406,7 @@ impl Scene {
         self.actor_static = statics;
         self.view_model = view_model;
         self.skinned_local = skinned_local;
+        self.skinned_body = skinned_body;
         self.static_local = static_local;
         self.posed_index = posed
             .iter()
@@ -1932,6 +1948,7 @@ impl Scene {
             .filter(|p| p.variant.is_none())
             .map(|p| (&p.key, true))
             .chain(self.moving.values().map(|(k, _)| (k, true)))
+            .chain(self.body_blood.values().map(|d| (&d.model, true)))
             .chain(self.fx.effects.values().map(|e| (e.model(), true)))
             .chain(
                 self.actors
@@ -2245,6 +2262,12 @@ impl Scene {
                         ..k.clone()
                     })
                 }),
+                body: s
+                    .skin
+                    .as_ref()
+                    .filter(|_| !s.effect && !s.material.is_blended())
+                    .and_then(|k| BodyMesh::new(&s.mesh, &k.vertices))
+                    .map(Arc::new),
                 index_count: s.mesh.indices.len() as u32,
                 heavy: model.weight_heavy,
                 source: Arc::new(s.material.clone()),
@@ -2277,6 +2300,30 @@ impl Scene {
     /// One draw per resident shape of every instance; instances whose
     /// model is still loading are skipped.
     pub fn draw_items(&self) -> Vec<DrawItem> {
+        let mut out = self.placed_items(self.draw_effects);
+        match &self.view_model {
+            // The view model's are drawn apart ([`Scene::frame_plan`]).
+            Some((_, statics)) => {
+                out.extend_from_slice(&self.actor_static[..statics.start]);
+                out.extend_from_slice(&self.actor_static[statics.end..]);
+            }
+            None => out.extend_from_slice(&self.actor_static),
+        }
+        out.extend_from_slice(&self.fx.draws);
+        if self.view_model.is_none() {
+            // No view model to draw them in.
+            out.extend_from_slice(&self.fx.vm_draws);
+        }
+        out
+    }
+
+    /// What the local map shows: the placed objects, with no actors and no
+    /// effect shapes (mist and light shafts would hide the floor).
+    pub fn map_plan(&self, eye: Vec3) -> FramePlan {
+        plan_frame(&self.placed_items(false), eye)
+    }
+
+    fn placed_items(&self, effects: bool) -> Vec<DrawItem> {
         let mut out = Vec::new();
         let placed = self
             .instances
@@ -2314,7 +2361,7 @@ impl Scene {
                 d.pose(graph, self.anim_time)
             });
             for s in shapes {
-                if s.effect && !self.draw_effects {
+                if s.effect && !effects {
                     continue;
                 }
                 let local = match &swing {
@@ -2332,19 +2379,6 @@ impl Scene {
                     water,
                 });
             }
-        }
-        match &self.view_model {
-            // The view model's are drawn apart ([`Scene::frame_plan`]).
-            Some((_, statics)) => {
-                out.extend_from_slice(&self.actor_static[..statics.start]);
-                out.extend_from_slice(&self.actor_static[statics.end..]);
-            }
-            None => out.extend_from_slice(&self.actor_static),
-        }
-        out.extend_from_slice(&self.fx.draws);
-        if self.view_model.is_none() {
-            // No view model to draw them in.
-            out.extend_from_slice(&self.fx.vm_draws);
         }
         out
     }

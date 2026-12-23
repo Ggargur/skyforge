@@ -4,6 +4,7 @@
 //! [`RecordingScene`] implements it without a GPU, for tests and for
 //! headless runs.
 
+use sky_render::body::ActorWound;
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
@@ -47,6 +48,10 @@ pub trait SceneSink {
     fn add_grass(&mut self, _key: u64, _grass: GrassMesh) {}
     /// Stops drawing the grass under `key`.
     fn remove_grass(&mut self, _key: u64) {}
+    /// The box of what is shown, where it is known.
+    fn bounds(&self) -> Option<Aabb> {
+        None
+    }
     /// Local bounds of a model, once known.
     fn model_bounds(&self, model: &str) -> Option<Aabb>;
     /// Where the ray `origin + t * dir` first crosses a triangle of `model`
@@ -86,6 +91,29 @@ pub trait SceneSink {
     /// Draws `model` at `transform` for the reference `key` (a simulated
     /// body), whatever else is drawn for it. Nothing by default.
     fn set_moving(&mut self, _key: u64, _model: &str, _transform: Mat4) {}
+    /// Where a blow from `from` lands on the posed actor `key`
+    /// (`Scene::actor_wound`); `None` where nothing of it is drawn.
+    fn actor_wound(&self, _key: &str, _from: Vec3, _stray: (f32, f32)) -> Option<ActorWound> {
+        None
+    }
+    /// The skeleton of the actor drawn under `key`
+    /// (`Scene::actor_skeleton`).
+    fn actor_skeleton(&self, _key: &str) -> Option<&str> {
+        None
+    }
+    /// Blood on an actor's body (`Scene::add_body_blood`).
+    fn add_body_blood(
+        &mut self,
+        _id: u64,
+        _key: &str,
+        _model: &str,
+        _wound: &ActorWound,
+        _size: (f32, f32),
+        _spin: f32,
+    ) {
+    }
+    /// Takes it off (`Scene::remove_body_blood`).
+    fn remove_body_blood(&mut self, _id: u64) {}
 
     /// Stops drawing what [`SceneSink::set_moving`] drew for `key`.
     fn remove_moving(&mut self, _key: u64) {}
@@ -463,6 +491,10 @@ impl SceneSink for Scene {
         Scene::remove_grass(self, key);
     }
 
+    fn bounds(&self) -> Option<Aabb> {
+        Scene::bounds(self)
+    }
+
     fn model_bounds(&self, model: &str) -> Option<Aabb> {
         self.model_aabb(model)
     }
@@ -473,6 +505,30 @@ impl SceneSink for Scene {
 
     fn surface_hit(&self, model: &str, xf: &Mat4, origin: Vec3, dir: Vec3) -> Option<(f32, Vec3)> {
         Scene::surface_hit(self, model, xf, origin, dir)
+    }
+
+    fn actor_wound(&self, key: &str, from: Vec3, stray: (f32, f32)) -> Option<ActorWound> {
+        Scene::actor_wound(self, key, from, stray)
+    }
+
+    fn actor_skeleton(&self, key: &str) -> Option<&str> {
+        Scene::actor_skeleton(self, key)
+    }
+
+    fn add_body_blood(
+        &mut self,
+        id: u64,
+        key: &str,
+        model: &str,
+        wound: &ActorWound,
+        size: (f32, f32),
+        spin: f32,
+    ) {
+        Scene::add_body_blood(self, id, key, model, wound, size, spin);
+    }
+
+    fn remove_body_blood(&mut self, id: u64) {
+        Scene::remove_body_blood(self, id);
     }
 
     fn has_triangles(&self, model: &str) -> bool {
@@ -701,6 +757,14 @@ pub struct RecordingScene {
     pub door_swing: Option<f32>,
     /// The last [`SceneSink::set_actor_motion`] of each actor.
     pub motions: HashMap<String, (Mat4, Option<ClipMix>)>,
+    /// What [`SceneSink::actor_wound`] answers, and every question asked
+    /// (actor, the striker's place).
+    pub wound: Option<ActorWound>,
+    pub wounds: std::cell::RefCell<Vec<(String, Vec3)>>,
+    /// The skeleton of each actor drawn.
+    pub skeletons: HashMap<String, String>,
+    /// Blood on bodies: its id and actor.
+    pub body_blood: HashMap<u64, String>,
     /// The last [`SceneSink::set_severed_head`] of each actor.
     pub severed_heads: HashMap<String, Option<Mat4>>,
     /// Effects playing: model, transform and sequence.
@@ -732,6 +796,31 @@ impl RecordingScene {
 }
 
 impl SceneSink for RecordingScene {
+    fn actor_wound(&self, key: &str, from: Vec3, _stray: (f32, f32)) -> Option<ActorWound> {
+        self.wounds.borrow_mut().push((key.to_owned(), from));
+        self.wound
+    }
+
+    fn actor_skeleton(&self, key: &str) -> Option<&str> {
+        self.skeletons.get(key).map(String::as_str)
+    }
+
+    fn add_body_blood(
+        &mut self,
+        id: u64,
+        key: &str,
+        _model: &str,
+        _wound: &ActorWound,
+        _size: (f32, f32),
+        _spin: f32,
+    ) {
+        self.body_blood.insert(id, key.to_owned());
+    }
+
+    fn remove_body_blood(&mut self, id: u64) {
+        self.body_blood.remove(&id);
+    }
+
     fn set_severed_head(&mut self, key: &str, world: Option<Mat4>) {
         self.severed_heads.insert(key.to_owned(), world);
     }
@@ -783,6 +872,13 @@ impl SceneSink for RecordingScene {
 
     fn remove_grass(&mut self, key: u64) {
         self.grass.remove(&key);
+    }
+
+    /// The box of the instances' places.
+    fn bounds(&self) -> Option<Aabb> {
+        let at = self.instances.iter().map(|i| i.transform.w_axis.truncate());
+        let points = at.map(|p| Aabb { min: p, max: p });
+        points.reduce(|a, b| a.union(&b))
     }
 
     fn model_bounds(&self, _: &str) -> Option<Aabb> {

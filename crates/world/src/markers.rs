@@ -32,6 +32,7 @@ use sky_records::land::WRLD_SMALL_WORLD;
 use sky_records::world::MapMarkerData;
 
 use crate::exterior::PARENT_USE_MAP;
+use crate::scene::decode_placed;
 use crate::{World, Worldspace, grid_of};
 
 /// Markers kept per worldspace (vanilla Skyrim has 347; mods add some
@@ -41,6 +42,9 @@ pub const MAX_MARKERS: usize = 8192;
 pub const MAX_RADIUS: f32 = 100_000.0;
 /// Parents followed.
 const MAX_PARENTS: usize = 8;
+
+/// The base of an interior's north marker.
+const NORTH_MARKER: u32 = 0x3;
 
 /// `ONAM` of a space whose coordinates are its parent's.
 const SAME_COORDINATES: [f32; 4] = [1.0, 0.0, 0.0, 0.0];
@@ -158,6 +162,26 @@ impl World<'_> {
             ws = p;
         }
         Ok(ws)
+    }
+
+    /// The heading of the interior `cell`'s `NorthMarker` (the hardcoded
+    /// static 0x3 of `Skyrim.esm`): radians clockwise from +Y, 0 without
+    /// one. Reads the cell's references, so not for the frame thread.
+    ///
+    /// Vanilla: 333 of 759 interiors have one, none two. North is the
+    /// marker's +Y: of 435 doors from those cells outdoors, the turn
+    /// between the two sides of 342 agrees with it within 15°.
+    pub fn cell_north(&self, cell: GlobalFormId) -> f32 {
+        let mut refs = self.cell_refs(cell).unwrap_or_default().into_iter();
+        refs.find_map(|id| {
+            self.with_record(id, |_, body| {
+                let p = decode_placed(body).ok()?;
+                let turn = p.placement?.rotation[2];
+                (p.base?.raw() == NORTH_MARKER && turn.is_finite()).then_some(turn)
+            })?
+            .ok()?
+        })
+        .unwrap_or(0.0)
     }
 
     /// The map markers `world` shows: its own and, while the space

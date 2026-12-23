@@ -200,6 +200,49 @@ impl SkinnedInstanceRaw {
     }
 }
 
+/// Per-instance data of a blood draw (`vs_blood`): the actor's transform,
+/// the rows taking the shape's vertices into the decal's box, and the
+/// shape's palette and weight morph.
+#[repr(C)]
+#[derive(Debug, Clone, Copy, PartialEq, Pod, Zeroable)]
+pub struct BloodInstanceRaw {
+    pub model: [[f32; 4]; 4],
+    pub rows: [[f32; 4]; 3],
+    pub palette: u32,
+    pub morph: f32,
+}
+
+impl BloodInstanceRaw {
+    pub const ATTRIBUTES: [wgpu::VertexAttribute; 9] = wgpu::vertex_attr_array![
+        5 => Float32x4,
+        6 => Float32x4,
+        7 => Float32x4,
+        8 => Float32x4,
+        2 => Float32x4,
+        3 => Float32x4,
+        4 => Float32x4,
+        12 => Uint32,
+        13 => Float32,
+    ];
+
+    pub fn layout() -> wgpu::VertexBufferLayout<'static> {
+        wgpu::VertexBufferLayout {
+            array_stride: size_of::<BloodInstanceRaw>() as u64,
+            step_mode: wgpu::VertexStepMode::Instance,
+            attributes: &Self::ATTRIBUTES,
+        }
+    }
+}
+
+/// One decal over one skinned shape.
+#[derive(Debug, Clone, PartialEq)]
+pub struct BloodDraw {
+    pub mesh: MeshId,
+    pub material: MaterialId,
+    pub ranges: Vec<Range<u32>>,
+    pub instance: BloodInstanceRaw,
+}
+
 /// One skinned draw: `instance` indexes [`FramePlan::skinned_instances`].
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SkinnedBatch {
@@ -232,6 +275,8 @@ pub struct FramePlan {
     /// Drawn after the opaque batches, before the blended ones: opaque
     /// shapes grouped by material, then blended ones far to near.
     pub skinned: Vec<SkinnedBatch>,
+    /// Blood on the skinned shapes, drawn right after them.
+    pub blood: Vec<BloodDraw>,
     /// The first person view model ([`crate::ActorRecipe::view_model`]):
     /// drawn last, after a depth clear, with the view model's camera.
     /// Its instances follow the others' in [`FramePlan::instances`] and
