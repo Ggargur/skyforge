@@ -4,15 +4,18 @@
 //!
 //! Sources: the shipped `ImageSpaceModifier.psc` (the five functions;
 //! "afStrength (which is not clamped)"; what `PopTo` and the cross-fade
-//! chain are for), the Creation Kit wiki's pages of them (web search
-//! excerpts only) and the records themselves.
+//! chain are for), Creation Kit wiki pages of them (Skyrim's and Fallout
+//! 4's, web search excerpts only) and the records themselves.
 //!
 //! * An animatable modifier plays its curves once over its duration and
 //!   then ends. TODO(unverified): that it does not hold its last values;
 //!   the shipped scripts `PopTo` a "hold" modifier before a fade to black
 //!   ends, which reads so.
-//! * One that is not animatable shows its first keys until removed. In
-//!   the game's records their keys at time 1 are the neutral values.
+//! * One that is not animatable shows its first keys until removed. Most
+//!   of the game's have nothing else but keys at time 1; some have curves
+//!   that change (`FXTimeTravelImodStatic`, `NMCoffinBlackIS`,
+//!   `TG05BlackFrame`, whose first fade key covers nothing).
+//!   TODO(unverified): that the original does not play those.
 //! * TODO(unverified): the strength scales each value's difference from
 //!   neutral, and the tint's and the fade's alpha; a value is the base
 //!   times every running multiplier plus every addend; a colour's alpha is
