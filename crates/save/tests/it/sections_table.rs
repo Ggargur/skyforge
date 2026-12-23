@@ -205,6 +205,7 @@ fn full_save() -> SaveGame {
         }),
         name: "Ashe".into(),
         features: sky_runtime::character::Features {
+            face: Vec::new(),
             weight: Some(40),
             head_parts: vec![f(61)],
             hair_color: Some(f(62)),

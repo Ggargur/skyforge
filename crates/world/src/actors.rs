@@ -125,6 +125,7 @@ use sky_records::{
     RecordView, Txst, Weap,
 };
 
+use crate::face::{self, FaceChoice};
 use crate::index::World;
 use crate::scene::normalize_model_path;
 use crate::tints::{
@@ -237,6 +238,9 @@ pub struct RaceInfo {
     pub body_parts: Option<GlobalFormId>,
     /// The tint layers, male then female.
     pub tints: [Vec<TintLayer>; 2],
+    /// The nose, eye and mouth types listed ([`face::places`]), male then
+    /// female.
+    pub face_types: [[u64; 3]; 2],
 }
 
 /// One of a race's attacks (`ATKD` + `ATKE`), resolved.
@@ -1048,6 +1052,8 @@ pub struct Features {
     pub face_texture: Option<GlobalFormId>,
     /// Skin tone, war paint, dirt and make-up.
     pub tints: Vec<TintChoice>,
+    /// The face sliders that were moved.
+    pub face: Vec<FaceChoice>,
 }
 
 /// The type of head part `id` when character creation offers it to `race`
@@ -1124,7 +1130,12 @@ fn apply_features(
         traits.face_texture = Some(t);
         head = true;
     }
-    head |= !chosen.tints.is_empty();
+    face::apply(
+        &chosen.face,
+        &mut traits.face_morphs,
+        &mut traits.face_presets,
+    );
+    head |= !chosen.tints.is_empty() || !chosen.face.is_empty();
     if head {
         traits.facegen.clear();
     }
@@ -1894,6 +1905,9 @@ impl World<'_> {
                             Some(m) => self.edid_of(m).unwrap_or_default(),
                             None => r.edid.to_string(),
                         },
+                        face_types: r.head_data.each_ref().map(|h| {
+                            [h.face_types[0], h.face_types[2], h.face_types[3]]
+                        }),
                         vampire: r.keywords.forms.iter().any(|&k| {
                             resolve(k).and_then(|k| self.edid_of(k)).as_deref() == Some("Vampire")
                         }),

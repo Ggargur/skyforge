@@ -41,6 +41,7 @@ pub mod barter_fixture;
 mod cells;
 mod door_ways;
 pub mod emittance;
+pub mod face;
 mod error;
 mod exterior;
 pub mod grass;

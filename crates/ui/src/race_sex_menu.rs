@@ -13,14 +13,16 @@
 //! `ChangeRace` (the race's place; a little after the choice rests, its loading icon up until the game hides it), a slider's own
 //! call (position, id; the movie's names for them are `ChangeSex`,
 //! `ChangeWeight`, `ChangeHeadPart`, `ChangeHairColorPreset`,
-//! `ChangeFaceDetails` and `ChangeTintingMask`), `ZoomPC` (the face or the body), `ConfirmDone`,
+//! `ChangeFaceDetails`, `ChangeTintingMask`, `ChangePreset` for a face
+//! type and `ChangeDoubleMorph` for a face morph), `ZoomPC` (the face or the body), `ConfirmDone`,
 //! `ChangeName` (the name, or nothing when it was given up),
 //! `SetAllowTextInput` and `PlaySound`.
 //!
 //! A slider of a list goes by place in it, one step each. The movie has no
 //! colour picker: a tint's colour is such a slider over the colours the race
-//! offers. It also offers presets and face morphs; the game gives it none
-//! of those, so they are not there.
+//! offers, and a face morph one over its steps. It also offers head
+//! presets (`ChangeHeadPreset`); the game gives it none, so they are not
+//! there.
 //!
 //! TODO(unverified): the tabs and which slider is on which, their texts
 //! (`$RACE` is the interface translation's; the rest are written here),
@@ -71,7 +73,13 @@ pub enum Control {
     Complexion,
     /// A tint slider, by its place among them, the skin tone first.
     Tint(u8),
+    /// A face slider by number: a morph below [`FACE_MORPHS`], else a type.
+    Face(u8),
 }
+
+/// The face sliders' numbers that are morphs, and all of them.
+const FACE_MORPHS: u8 = 18;
+const FACES: u8 = 21;
 
 /// The tint sliders' texts, the skin tone first.
 const TINTS: [&str; 16] = [
@@ -92,6 +100,8 @@ const TINTS: [&str; 16] = [
     "Neck color",
     "Forehead color",
 ];
+/// The ids of the face sliders start here, past the tints'.
+const FACE_IDS: u8 = 32;
 /// The ids of the tint sliders start here; those of the lists at 2.
 const TINT_IDS: u8 = 16;
 
@@ -110,11 +120,17 @@ impl Control {
     fn id(self) -> u8 {
         match self {
             Control::Tint(n) => TINT_IDS.saturating_add(n),
+            Control::Face(n) => FACE_IDS.saturating_add(n),
             list => 2 + Control::ALL.iter().position(|&c| c == list).unwrap_or(0) as u8,
         }
     }
 
     fn from_id(id: f64) -> Option<Control> {
+        let faces = f64::from(FACE_IDS);
+        if id >= faces {
+            let n = (id - faces) as u8;
+            return (n < FACES).then_some(Control::Face(n));
+        }
         let tints = f64::from(TINT_IDS);
         if id >= tints {
             let n = (id - tints) as usize;
@@ -137,6 +153,9 @@ impl Control {
                 TINTS.get(usize::from(n)).copied().unwrap_or_default(),
                 "ChangeTintingMask",
             ),
+            // Its text is the game's ([`RaceSexInfo::face_texts`]).
+            Control::Face(n) if n < FACE_MORPHS => ("", "ChangeDoubleMorph"),
+            Control::Face(_) => ("", "ChangePreset"),
         }
     }
 }
@@ -155,6 +174,8 @@ pub struct RaceSexInfo {
     /// The body's weight, 0..=100.
     pub weight: u8,
     pub choices: Vec<Choice>,
+    /// The face sliders' texts, by number.
+    pub face_texts: Vec<String>,
     pub races: Vec<RaceEntry>,
     /// The worn one's place in `races`.
     pub race: usize,
@@ -294,7 +315,10 @@ impl RaceSexMenu {
         let weight = (f64::from(info.weight) * places / 100.0).round();
         add("Weight", BODY_TAB, WEIGHT, places, weight, 1.0, 1.0);
         for c in info.choices.iter().filter(|c| c.count > 1) {
-            let (name, call) = c.control.slider();
+            let (mut name, call) = c.control.slider();
+            if let Control::Face(n) = c.control {
+                name = info.face_texts.get(usize::from(n)).map_or("", String::as_str);
+            }
             let id = f64::from(c.control.id());
             // The skin tone colors the whole body.
             let tab = if c.control == Control::Tint(0) {
@@ -447,7 +471,9 @@ impl RaceSexMenu {
             "ChangeHeadPart"
             | "ChangeHairColorPreset"
             | "ChangeFaceDetails"
-            | "ChangeTintingMask" => {
+            | "ChangeTintingMask"
+            | "ChangePreset"
+            | "ChangeDoubleMorph" => {
                 let control = number(1).and_then(Control::from_id);
                 let choice = self
                     .info
