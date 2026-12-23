@@ -102,6 +102,20 @@ theft, even in an owned cell; an item that was stolen and dropped stays its
 owner's. Items a script moves (`AddItem` of a reference) are never stolen on
 the way.
 
+A dropped item appears in front of the player, above the ground, and short
+of a wall (the distances are TODO(unverified)). Its Havok body falls and
+rests; a model without one stays where it appears. Its record's drop sound
+(`ZNAM`) plays. A thin body that others land on is put back on the floor the
+solver pushed it through. A brewed potion or poison has no record and lies
+there as `RestoreHealth01` (TODO(unverified)).
+
+What was dropped, or made at play with `PlaceAtMe` of an item, and is not
+held is *loose* (`Runtime::loose_item`): the script host shows it in the
+loaded cell it lies in, where it came to rest, when that cell or a save
+loads (`crates/game/src/loose.rs`). A picked-up reference dropped elsewhere
+no longer shows in its record's cell. Nothing new is saved: the references,
+their places and cells and the dropped stacks already were.
+
 ## Theft
 
 A placed item or a container is owned by its `XOWN`, else by its cell's

@@ -409,8 +409,8 @@ struct Table {
     doors_version: u64,
 }
 
-/// Takes out an instance to draw it anew: one the scene was not handed
-/// yet just never goes there.
+/// Takes an instance out, gone for good or to be drawn anew: one the
+/// scene was not handed yet just never goes there.
 fn take_back(
     add: &mut Vec<(u64, Instance)>,
     remove: &mut Vec<(u64, String, Mat4)>,
@@ -1438,9 +1438,8 @@ impl ScriptHost {
             };
             // Only actors are held away otherwise (by the AI).
             for id in self.table.cells.get(&cell).into_iter().flatten() {
-                let e = self.table.entries.get(id);
-                let actor = |e: &Entry| e.draw.as_ref().is_some_and(|d| is_actor_draw(*id, d));
-                if e.is_some_and(|e| !actor(e)) {
+                let draw = self.table.entries.get(id).and_then(|e| e.draw.as_ref());
+                if draw.is_some_and(|d| !is_actor_draw(*id, d)) {
                     self.table.away.remove(id);
                 }
             }
