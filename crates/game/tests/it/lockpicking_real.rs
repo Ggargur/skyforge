@@ -171,6 +171,29 @@ fn by_edid(world: &sky_world::World<'_>, edid: &str) -> sky_loadorder::GlobalFor
     cells.into_iter().find(|id| named(*id)).expect(edid)
 }
 
+/// Turns the pick far to one side and the lock with it held there, until
+/// the tension loop starts: its voice.
+fn strain(r: &mut common::Headless) -> sky_audio::VoiceId {
+    let loops = |r: &common::Headless| {
+        let played = &r.session.audio().expect("audio").out.played;
+        let found = |p: &&(_, String)| p.1.to_lowercase().contains("picktension");
+        played.iter().filter(found).map(|p| p.0).collect::<Vec<_>>()
+    };
+    let before = loops(r).len();
+    for _ in 0..90 {
+        r.step(&Input::press(KeyCode::ArrowLeft));
+    }
+    r.step(&Input::release(KeyCode::ArrowLeft));
+    r.step(&Input::press(KeyCode::KeyD));
+    for _ in 0..600 {
+        r.step(&Input::default());
+        if let Some(v) = loops(r).get(before) {
+            return *v;
+        }
+    }
+    panic!("no tension loop");
+}
+
 /// In a session: the view's models are held in their sequences, its sounds
 /// play, and leaving takes all of it down, the tension loop with it.
 #[test]
@@ -213,21 +236,7 @@ fn the_view_plays_and_sounds_in_a_session_and_leaves_nothing() {
     assert_eq!(norm(&r.scene.moving[&LOCK_DRAW_KEY].0), norm(WRENCH_MODEL));
     assert_eq!(r.scene.moving_sequences[&LOCK_DRAW_KEY].0, "Intro");
     assert_eq!(r.scene.moving_sequences[&PICK_DRAW_KEY].0, "Intro");
-    // The pick far to one side and the lock held turned: it strains.
-    for _ in 0..90 {
-        r.step(&Input::press(KeyCode::ArrowLeft));
-    }
-    r.step(&Input::release(KeyCode::ArrowLeft));
-    r.step(&Input::press(KeyCode::KeyD));
-    let mut straining = None;
-    for _ in 0..600 {
-        r.step(&Input::default());
-        straining = heard(&r, "picktension");
-        if straining.is_some() {
-            break;
-        }
-    }
-    let voice = straining.expect("the tension loop");
+    let voice = strain(&mut r);
     assert_eq!(r.scene.moving_sequences[&PICK_DRAW_KEY].0, "PickDamage");
     assert_eq!(r.scene.moving_sequences[&LOCK_DRAW_KEY].0, "Rotate");
     r.step(&Input::press(KeyCode::Tab));
@@ -235,4 +244,18 @@ fn the_view_plays_and_sounds_in_a_session_and_leaves_nothing() {
     assert!(!r.scene.moving.contains_key(&LOCK_DRAW_KEY));
     assert!(r.scene.moving_sequences.is_empty());
     assert!(r.session.audio().expect("audio").out.stopped.contains(&voice));
+
+    // A second opening strains again, and a load takes it down too.
+    r.step(&Input::press(KeyCode::F5));
+    let path = r.save_path();
+    r.until("the save", 30, |_, _| path.exists());
+    r.session.lockpick(door);
+    r.step(&Input::release(KeyCode::Tab));
+    let again = strain(&mut r);
+    assert_ne!(again, voice);
+    r.step(&Input::press(KeyCode::F9));
+    r.until("the load to take the view down", 60, |_, scene| {
+        scene.moving_sequences.is_empty() && !scene.moving.contains_key(&LOCK_DRAW_KEY)
+    });
+    assert!(r.session.audio().expect("audio").out.stopped.contains(&again));
 }
