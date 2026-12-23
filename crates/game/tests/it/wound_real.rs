@@ -57,7 +57,8 @@ fn a_blow_lands_on_the_body_as_it_is_posed() {
             let from = Vec3::new(1000.0, 300.0, 0.0);
             let wound = scene
                 .actor_wound("actor", from, (0.5, 0.5))
-                .expect("a wound on the body");
+                .expect("a wound on the body")
+                .point;
             println!("{edid}, dead {is_dead}: {wound}");
             assert!(height.contains(&wound.z), "{edid}, dead {is_dead}: {wound}");
             assert!((wound.x - 1000.0).abs() < 80.0, "where it is placed");

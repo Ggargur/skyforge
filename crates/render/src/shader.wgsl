@@ -128,7 +128,8 @@ struct VsIn {
 };
 
 struct VsOut {
-    @builtin(position) clip: vec4<f32>,
+    // Invariant: the blood pass is drawn at exactly the depth of the skin.
+    @invariant @builtin(position) clip: vec4<f32>,
     @location(0) world: vec3<f32>,
     @location(1) normal: vec3<f32>,
     @location(2) tangent: vec4<f32>,
@@ -143,6 +144,9 @@ struct VsOut {
     @location(9) @interpolate(flat) hair: vec4<f32>,
     // The instance's external emittance colour, alpha 1 when set.
     @location(10) @interpolate(flat) emittance: vec4<f32>,
+    // Blood only: the place in the decal's box, and how far the surface
+    // faces the way the decal does.
+    @location(11) blood: vec4<f32>,
 };
 
 fn srgb_to_linear(c: vec3<f32>) -> vec3<f32> {
@@ -216,6 +220,7 @@ fn shade_vertex(model: mat4x4<f32>, position: vec3<f32>, normal: vec3<f32>, tang
     o.skin = tint_color(skin);
     o.hair = tint_color(hair);
     o.emittance = vec4<f32>(0.0);
+    o.blood = vec4<f32>(0.0);
     return o;
 }
 
@@ -253,20 +258,26 @@ struct VsSkinnedIn {
     @location(15) morph_dirs: vec3<u32>,
 };
 
-@vertex
-fn vs_skinned(v: VsSkinnedIn) -> VsOut {
+// The blended bone matrix of a skinned vertex.
+fn skin_matrix(ids: vec4<u32>, weights: vec4<f32>, palette: u32) -> mat4x4<f32> {
     var skin = mat4x4<f32>(vec4<f32>(0.0), vec4<f32>(0.0), vec4<f32>(0.0), vec4<f32>(0.0));
     var total = 0.0;
     for (var i = 0u; i < 4u; i++) {
-        let w = v.weights[i];
+        let w = weights[i];
         if w > 0.0 {
-            skin += bones[v.palette + v.bone_ids[i]] * w;
+            skin += bones[palette + ids[i]] * w;
             total += w;
         }
     }
     if total <= 0.0 {
-        skin = bones[v.palette];
+        skin = bones[palette];
     }
+    return skin;
+}
+
+@vertex
+fn vs_skinned(v: VsSkinnedIn) -> VsOut {
+    let skin = skin_matrix(v.bone_ids, v.weights, v.palette);
     let model = mat4x4<f32>(v.m0, v.m1, v.m2, v.m3) * skin;
     let position = v.position + v.morph * v.morph_factor;
     var normal = v.normal;
@@ -282,6 +293,53 @@ fn vs_skinned(v: VsSkinnedIn) -> VsOut {
         tangent = vec4<f32>(select(v.tangent.xyz, normalize(t), dot(t, t) > 1e-8), v.tangent.w);
     }
     return shade_vertex(model, position, normal, tangent, v.uv, v.color, v.tints.x, v.tints.y);
+}
+
+// Blood over a skinned shape: the shape posed as `vs_skinned` does it,
+// textured by where each vertex lies in the decal's box in the rest pose
+// (see body.rs). `p0` to `p2` are the rows taking a vertex into the box.
+struct VsBloodIn {
+    @location(0) position: vec3<f32>,
+    @location(1) normal: vec3<f32>,
+    @location(2) p0: vec4<f32>,
+    @location(3) p1: vec4<f32>,
+    @location(4) p2: vec4<f32>,
+    @location(5) m0: vec4<f32>,
+    @location(6) m1: vec4<f32>,
+    @location(7) m2: vec4<f32>,
+    @location(8) m3: vec4<f32>,
+    @location(9) bone_ids: vec4<u32>,
+    @location(10) weights: vec4<f32>,
+    @location(11) morph: vec3<f32>,
+    @location(12) palette: u32,
+    @location(13) morph_factor: f32,
+};
+
+@vertex
+fn vs_blood(v: VsBloodIn) -> VsOut {
+    let skin = skin_matrix(v.bone_ids, v.weights, v.palette);
+    let model = mat4x4<f32>(v.m0, v.m1, v.m2, v.m3) * skin;
+    let position = v.position + v.morph * v.morph_factor;
+    let at = vec4<f32>(position, 1.0);
+    let local = vec3<f32>(dot(v.p0, at), dot(v.p1, at), dot(v.p2, at));
+    let n = normalize(v.normal);
+    // The decal's u and v run along its x and against its y.
+    let t = normalize(v.p0.xyz - n * dot(n, v.p0.xyz));
+    let w = select(-1.0, 1.0, dot(cross(n, t), v.p1.xyz) >= 0.0);
+    let uv = vec2<f32>(local.x + 0.5, 0.5 - local.y);
+    var o = shade_vertex(model, position, v.normal, vec4<f32>(t, w), uv, vec4<f32>(1.0), 0u, 0u);
+    o.blood = vec4<f32>(local, dot(n, normalize(v.p2.xyz)));
+    return o;
+}
+
+// Outside the box, or on a surface turned away from the decal, nothing.
+@fragment
+fn fs_blood(in: VsOut, @builtin(front_facing) front: bool) -> @location(0) vec4<f32> {
+    let c = shade_fragment(in, front);
+    if any(abs(in.blood.xyz) > vec3<f32>(0.5)) || in.blood.w < 0.2 {
+        discard;
+    }
+    return c;
 }
 
 fn alpha_passes(func: u32, a: f32, t: f32) -> bool {

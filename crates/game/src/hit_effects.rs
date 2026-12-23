@@ -33,9 +33,10 @@
 //!   is random within the `DODT` width and height, the turn random.
 //!   Decals stay [`DECAL_LIFE`] seconds; at most [`MAX_DECALS`] at once,
 //!   the oldest giving way.
-//!
-//! - **No blood on actors.** The original paints the blood on the skin.
-//!   A flat quad before the body hung in the air (#345), so none is drawn.
+//! - **Blood on the body.** The same decal goes on the struck actor,
+//!   following its pose (`sky_render::body`), at most [`MAX_SKIN_DECALS`]
+//!   at once and [`MAX_SKIN_DECALS_PER_ACTOR`] on one, for the same
+//!   seconds. It is not saved.
 //!
 //! TODO(unverified): the fade's `fade_in` and `fade_out` as shares of the
 //! life (see [`Fade`]), the decal lifetime and its fade (it goes at
@@ -61,6 +62,12 @@ pub const DRAW_KEY_BASE: u64 = 0xFFFF_FFF1_0000_0000;
 const DRAW_KEY_MASK: u64 = 0x00FF_FFFF;
 /// Most decals at once.
 pub const MAX_DECALS: usize = 64;
+/// Most blood decals on bodies at once, and on one body: `[Decals]`
+/// `uMaxSkinDecals` (the game's `High.ini` and `Ultra.ini`; 35 in
+/// `Medium.ini`) and `uMaxSkinDecalPerActor` (`Skyrim_Default.ini`).
+/// TODO(unverified): that they count what their names say.
+pub const MAX_SKIN_DECALS: usize = 100;
+pub const MAX_SKIN_DECALS_PER_ACTOR: usize = 60;
 /// Most particles at once.
 pub const MAX_PARTICLES: usize = 512;
 /// Most particles one system emits on a blow.
@@ -483,7 +490,7 @@ pub fn blood_surfaces(
 /// TODO(unverified): the game puts the impact where the weapon's
 /// collision met the body; here it is the chest, on the side facing the
 /// striker, for every race and scale. A body that is drawn gives its own
-/// surface for the spray and the sound (`Scene::actor_wound`); this point
+/// surface for the spray, sound and decal (`Scene::actor_wound`); this point
 /// takes a blocked blow and an actor not drawn, and places the blood on
 /// the ground and the walls.
 pub fn wound(from: Vec3, to: Vec3) -> (Vec3, Vec3) {
@@ -497,18 +504,9 @@ pub fn wound(from: Vec3, to: Vec3) -> (Vec3, Vec3) {
 
 /// Where a blow's spray and sound start: the struck body's surface (what
 /// `body` finds, a little off it along `out` so that the spray is not born
-/// inside), else `chest` ([`wound`]). A blocked blow keeps the chest: a
-/// shield is not the body.
-pub fn spray_point(
-    chest: Vec3,
-    out: Vec3,
-    blocked: bool,
-    body: impl FnOnce() -> Option<Vec3>,
-) -> Vec3 {
-    (!blocked)
-        .then(body)
-        .flatten()
-        .map_or(chest, |p| p + out * 2.0)
+/// inside), else `chest` ([`wound`]).
+pub fn spray_point(chest: Vec3, out: Vec3, body: Option<Vec3>) -> Vec3 {
+    body.map_or(chest, |p| p + out * 2.0)
 }
 
 /// A blow for [`HitEffects::spawn`].
@@ -572,12 +570,25 @@ struct PlacedDecal {
     age: f32,
 }
 
+/// A decal on an actor's body (the scene holds where).
+#[derive(Debug, Clone)]
+struct SkinDecal {
+    key: u64,
+    /// The actor's scene key.
+    actor: String,
+    /// The skeleton whose rest pose it was put on.
+    skeleton: String,
+    age: f32,
+}
+
 /// The sprays and decals blows left (see the module docs).
 #[derive(Debug)]
 pub struct HitEffects {
     particles: Vec<Particle>,
     emissions: Vec<Emission>,
     decals: Vec<PlacedDecal>,
+    /// Blood on bodies, oldest first. Not saved.
+    bodies: Vec<SkinDecal>,
     /// Draw keys to take out of the scene.
     gone: Vec<u64>,
     next: u64,
@@ -652,6 +663,7 @@ impl Default for HitEffects {
             particles: Vec::new(),
             emissions: Vec::new(),
             decals: Vec::new(),
+            bodies: Vec::new(),
             gone: Vec::new(),
             next: 0,
             rng: 0x9E37_79B9_7F4A_7C15,
@@ -848,6 +860,74 @@ impl HitEffects {
         (self.unit(), self.unit())
     }
 
+    /// Takes in a decal of `data` on the actor drawn as `actor` with
+    /// `skeleton`: its draw key, size and turn, for the scene. The oldest
+    /// make room ([`HitEffects::take_gone`]).
+    pub fn body_blood(
+        &mut self,
+        actor: &str,
+        skeleton: &str,
+        data: &DecalData,
+    ) -> (u64, (f32, f32), f32) {
+        if self.bodies.iter().filter(|b| b.actor == actor).count() >= MAX_SKIN_DECALS_PER_ACTOR
+            && let Some(i) = self.bodies.iter().position(|b| b.actor == actor)
+        {
+            self.gone.push(self.bodies.remove(i).key);
+        }
+        if self.bodies.len() >= MAX_SKIN_DECALS {
+            self.gone.push(self.bodies.remove(0).key);
+        }
+        let size = decal_size(data, (self.unit(), self.unit()));
+        let spin = self.unit() * std::f32::consts::TAU;
+        let key = self.key();
+        self.bodies.push(SkinDecal {
+            key,
+            actor: actor.to_owned(),
+            skeleton: skeleton.to_owned(),
+            age: 0.0,
+        });
+        (key, size, spin)
+    }
+
+    /// Takes off the blood of actors no longer drawn, or drawn with
+    /// another skeleton. The player's body is not drawn in first person:
+    /// it keeps its blood.
+    pub fn keep_bodies(&mut self, scene: &dyn crate::sink::SceneSink) {
+        // Each actor is looked up once.
+        let mut asked: Vec<(&str, Option<&str>)> = Vec::new();
+        let gone = &mut self.gone;
+        let kept: Vec<bool> = self
+            .bodies
+            .iter()
+            .map(|b| {
+                let now = match asked.iter().find(|a| a.0 == b.actor) {
+                    Some(a) => a.1,
+                    None => {
+                        let now = scene.actor_skeleton(&b.actor);
+                        asked.push((&b.actor, now));
+                        now
+                    }
+                };
+                now.map_or(b.actor == crate::player_body::PLAYER_KEY, |s| {
+                    s == b.skeleton
+                })
+            })
+            .collect();
+        let mut kept = kept.into_iter();
+        self.bodies.retain(|b| {
+            let keep = kept.next().unwrap_or(true);
+            if !keep {
+                gone.push(b.key);
+            }
+            keep
+        });
+    }
+
+    /// Decals on bodies.
+    pub fn body_count(&self) -> usize {
+        self.bodies.len()
+    }
+
     /// The effects of one blow.
     pub fn spawn(&mut self, hit: &HitSpot) {
         let duration = if hit.duration > 0.0 {
@@ -952,6 +1032,14 @@ impl HitEffects {
             }
             keep
         });
+        self.bodies.retain_mut(|b| {
+            b.age += dt;
+            let keep = b.age < DECAL_LIFE;
+            if !keep {
+                gone.push(b.key);
+            }
+            keep
+        });
     }
 
     /// Everything to draw: draw key, model key and transform; sprites
@@ -991,6 +1079,7 @@ impl HitEffects {
         self.emissions.clear();
         self.gone.extend(self.particles.drain(..).map(|p| p.key));
         self.gone.extend(self.decals.drain(..).map(|d| d.key));
+        self.gone.extend(self.bodies.drain(..).map(|d| d.key));
     }
 
     /// The player arrived through a load door: in another space
@@ -1387,14 +1476,48 @@ mod tests {
     }
 
     #[test]
-    fn the_spray_starts_on_the_body_unless_the_blow_is_blocked() {
+    fn blood_on_bodies_is_capped_aged_and_goes_with_its_actor() {
+        let mut fx = HitEffects::default();
+        let first = fx.body_blood("a", "s", &data()).0;
+        for _ in 0..MAX_SKIN_DECALS_PER_ACTOR {
+            fx.body_blood("a", "s", &data());
+        }
+        assert_eq!(fx.take_gone(), vec![first], "the oldest of the actor");
+        for _ in 0..MAX_SKIN_DECALS - MAX_SKIN_DECALS_PER_ACTOR {
+            fx.body_blood("b", "s", &data());
+        }
+        assert!(fx.take_gone().is_empty());
+        fx.body_blood("c", "s", &data());
+        assert_eq!(fx.take_gone().len(), 1, "the oldest of all");
+        // "a" has left, "b" wears another skeleton, "c" stays.
+        let mut scene = crate::sink::RecordingScene::default();
+        scene.skeletons.insert("b".into(), "other".into());
+        scene.skeletons.insert("c".into(), "s".into());
+        fx.keep_bodies(&scene);
+        assert_eq!(fx.take_gone().len(), MAX_SKIN_DECALS - 1);
+        assert_eq!(fx.body_count(), 1);
+        // The player's body is not drawn in first person.
+        let player = crate::player_body::PLAYER_KEY;
+        fx.body_blood(player, "s", &data());
+        fx.keep_bodies(&scene);
+        assert_eq!(fx.body_count(), 2);
+        scene.skeletons.insert(player.into(), "wolf".into());
+        fx.keep_bodies(&scene);
+        assert_eq!((fx.body_count(), fx.take_gone().len()), (1, 1));
+        fx.update(DECAL_LIFE + 1.0);
+        assert_eq!(fx.take_gone().len(), 1);
+        fx.body_blood("a", "s", &data());
+        fx.arrived(false);
+        assert_eq!(fx.body_count(), 1);
+        fx.arrived(true);
+        assert_eq!((fx.body_count(), fx.take_gone().len()), (0, 1));
+    }
+
+    #[test]
+    fn the_spray_starts_on_the_body_where_one_is_found() {
         let (chest, out) = (Vec3::Z * WOUND_HEIGHT, Vec3::X);
         let seat = Vec3::new(3.0, 0.0, 60.0);
-        assert_eq!(
-            spray_point(chest, out, false, || Some(seat)),
-            seat + out * 2.0
-        );
-        assert_eq!(spray_point(chest, out, true, || Some(seat)), chest);
-        assert_eq!(spray_point(chest, out, false, || None), chest);
+        assert_eq!(spray_point(chest, out, Some(seat)), seat + out * 2.0);
+        assert_eq!(spray_point(chest, out, None), chest);
     }
 }
