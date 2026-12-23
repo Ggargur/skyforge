@@ -345,6 +345,10 @@ pub struct PlayerGraph {
     jump: Option<Jumping>,
     landing: Option<Landing>,
     last_feet: Option<Vec3>,
+    /// `shoutStart` was told and no update has passed.
+    inhaling: bool,
+    /// The exhale waiting for that update ([`PlayerGraph::send_owed`]).
+    exhale: Option<&'static str>,
 }
 
 impl PlayerGraph {
@@ -359,6 +363,8 @@ impl PlayerGraph {
             jump: None,
             landing: None,
             last_feet: None,
+            inhaling: false,
+            exhale: None,
         }
     }
 
@@ -498,6 +504,11 @@ impl PlayerGraph {
             self.apply(Cmd::Event("SprintStop"));
         }
         self.animator.update(f.feet, f.yaw, f.speed, f.pose, dt);
+        // The graph is in the inhale now: what waited for it goes.
+        self.inhaling = false;
+        if let Some(event) = self.exhale.take() {
+            self.send_owed(event);
+        }
         if let Some(l) = &mut self.landing
             && l.unsent.is_some_and(|e| self.animator.took(e))
         {
@@ -595,6 +606,23 @@ impl PlayerGraph {
     /// Sends a graph event by name (a script's `SendAnimationEvent`).
     pub fn send_event(&mut self, name: &str) -> bool {
         self.animator.send_event(name)
+    }
+
+    /// Sends what a cast owes the player's graph
+    /// ([`crate::combat::shout::send_owed`]). An exhale told with its
+    /// inhale, before an update, waits for it: no state takes it yet.
+    pub fn send_owed(&mut self, event: &'static str) {
+        match event {
+            "shoutStart" => self.inhaling = true,
+            "shoutStop" => (self.inhaling, self.exhale) = (false, None),
+            _ if self.inhaling && !self.animator.would_take(event) => {
+                self.exhale = Some(event);
+                return;
+            }
+            _ => {}
+        }
+        let drawn = self.stance.drawn.is_some();
+        crate::combat::shout::send_owed(&mut self.animator, event, drawn);
     }
 
     /// [`Animator::play`].

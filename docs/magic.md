@@ -324,8 +324,20 @@ staggered if it cannot be. The player is pushed the same way (it slides).
 
 An NPC with a shout in its spell list (dragons, Draugr) and a recovered voice
 shouts all its words at a foe within the spell's reach, half the times it
-would cast: it aims for `fAIShoutMinAimSeconds` (2 s), its graph gets
-`shoutStart`, then `shoutRelease` as the shout goes.
+would cast: it aims for `fAIShoutMinAimSeconds` (2 s) and then the shout goes.
+
+A shout's graph gets `shoutStart`, the inhale, and an exhale as it goes, the
+player's graphs (third and first person) and an NPC's alike. The dragon and
+draugr graphs exhale on `shoutRelease`. The human graphs take one of six events
+of their own (`shout_behavior.hkx`): `MT_BreathExhaleShort`,
+`MT_BreathExhaleMedium` and `MT_BreathExhaleLong` with the weapons away,
+`CombatReady_BreathExhaleShort`, `CombatReady_ShoutExhaleMedium` and
+`CombatReady_BreathExhaleLong` with them out, for one, two and three words.
+TODO(unverified): that the engine sends these, and which for what (read from
+their names and the clips they lead to). A shout broken off (a push, a
+stagger, paralysis, a load) sends `shoutStop`, as does a graph that takes
+no exhale where it is. A push on the player also ends its casting hands and
+its bow's draw in the graph, and so does a load.
 
 ## Ragdoll pushes
 

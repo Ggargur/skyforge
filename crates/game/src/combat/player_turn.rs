@@ -491,6 +491,7 @@ fn hands_hold(f: &mut CombatFrame<'_, '_>) -> Held {
         weapon: weapon.is_some(),
         two_handed: weapon.is_some_and(|w| w.info.two_handed()),
         dual: gear.is_some_and(|g| g.dual()),
+        left_only: gear.is_some_and(|g| g.weapon.is_none() && g.left.is_some()),
         shield: gear.is_some_and(|g| g.shield().is_some()),
         torch: false,
         casts_right,
@@ -514,8 +515,8 @@ fn do_act(f: &mut CombatFrame<'_, '_>, act: Act, eye: &mut Vec3, out: &mut Playe
     };
     // With a spell in the hand (or a staff) the hand's key casts.
     let casting = [HAND_LEFT, HAND_RIGHT].map(|h| f.driver.combat.player_casting(h).is_some());
-    // A weapon in each hand: the block key swings the left.
-    let dual = f.driver.combat.gear(me).is_some_and(|g| g.dual());
+    // A weapon in the left hand: the block key swings it.
+    let left = f.driver.combat.gear(me).is_some_and(|g| g.left.is_some());
     // A spell held in both hands is one cast, by either key.
     let two_handed =
         f.rt.equipped_spell(me, HAND_RIGHT)
@@ -524,8 +525,8 @@ fn do_act(f: &mut CombatFrame<'_, '_>, act: Act, eye: &mut Vec3, out: &mut Playe
     let act = match act {
         Act::Block | Act::CastLeft if two_handed => Act::Cast,
         Act::Unblock | Act::ReleaseLeft if two_handed && casting[HAND_RIGHT] => Act::Release,
-        Act::Block if dual => Act::Left,
-        Act::Unblock if dual => return,
+        Act::Block if left => Act::Left,
+        Act::Unblock if left => return,
         Act::Attack if f.driver.combat.player_casts(f.rt) => Act::Cast,
         Act::Loose if casting[HAND_RIGHT] => Act::Release,
         Act::Block if f.rt.equipped_spell(me, HAND_LEFT).is_some() => Act::CastLeft,

@@ -468,9 +468,7 @@ fn with_a_bow_in_hand_the_attack_key_draws_in_the_same_frame() {
         other => panic!("{other:?}"),
     };
     let arrow = id(0x1BF0);
-    a.driver.combat.set_gear(
-        me,
-        Gear {
+    let gear = Gear {
             ranged: Some(bow),
             ammo: Some(EquippedAmmo {
                 form: arrow,
@@ -481,8 +479,8 @@ fn with_a_bow_in_hand_the_attack_key_draws_in_the_same_frame() {
                 projectile: None,
             }),
             ..Gear::default()
-        },
-    );
+        };
+    a.driver.combat.set_gear(me, gear.clone());
     a.rt.add_item(me, arrow, 3);
     // A tap: the key goes down and up within the frame. It draws; it
     // does not swing at the citizen two steps away.
@@ -495,6 +493,23 @@ fn with_a_bow_in_hand_the_attack_key_draws_in_the_same_frame() {
     a.turn_only(vec![Act::Loose]);
     assert_eq!(a.driver.combat.player.draw, None);
     assert_eq!(a.driver.told.take(), Some(vec!["BowCancel".to_owned()]));
+    // A push breaks a draw off, and a load forgets one: the graph is told.
+    // The frame before reads the inventory, which has no bow.
+    a.frame(Vec::new());
+    a.driver.combat.set_gear(me, gear);
+    a.turn_only(vec![Act::Attack]);
+    assert!(a.driver.combat.player.draw.is_some());
+    a.driver.told = Some(Vec::new());
+    a.rt.push_actor_away(a.npc, me, 10.0);
+    a.frame(Vec::new());
+    assert_eq!(a.driver.combat.player.draw, None);
+    let told = a.driver.told.take().expect("told");
+    assert!(told.iter().any(|t| t == "attackStop"), "{told:?}");
+    a.turn_only(vec![Act::Attack]);
+    a.driver.told = Some(Vec::new());
+    a.driver.forget_fights();
+    let told = a.driver.told.take().expect("told");
+    assert!(told.iter().any(|t| t == "BowCancel"), "{told:?}");
 }
 
 const RIGHT_DOWN: Act = Act::Button {
@@ -559,4 +574,43 @@ fn a_menu_or_a_load_drops_the_button_held() {
         }
         assert_eq!(swings, 0, "load: {drop}");
     }
+}
+
+#[test]
+fn a_weapon_only_in_the_left_hand_is_swung_by_the_left_button() {
+    use sky_game::combat::Swing;
+    use sky_world::actors::{ActorRecords, EquippedWeapon, Form};
+    let (mut a, _) = Arena::town(PI);
+    let me = a.rt.player();
+    let Some(Form::Weapon(info)) = a.world.form(id(px::BOW)) else {
+        panic!("a weapon record");
+    };
+    // Its record stands in for a one-handed weapon: only the hand counts.
+    let left = EquippedWeapon {
+        form: id(px::BOW),
+        info,
+    };
+    a.driver.combat.set_gear(
+        me,
+        Gear {
+            left: Some(left),
+            ..Gear::default()
+        },
+    );
+    a.turn_only(vec![Act::Ready]);
+    let swung = |a: &mut Arena, left| {
+        let down = |down| Act::Button { left, down };
+        a.turn_only(vec![down(true)]);
+        a.turn_only(vec![down(false)]);
+        let swing = a.driver.combat.player_swinging().map(|s| s.swing);
+        a.driver.combat.player_end_swing();
+        swing
+    };
+    assert_eq!(swung(&mut a, true), Some(Swing::Left));
+    // The right button swings the empty right hand.
+    assert_eq!(swung(&mut a, false), Some(Swing::Right));
+    // The block key has no block to give: it swings the left too.
+    a.turn_only(vec![Act::Block]);
+    let swing = a.driver.combat.player_swinging().map(|s| s.swing);
+    assert_eq!(swing, Some(Swing::Left));
 }

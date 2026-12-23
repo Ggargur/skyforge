@@ -16,12 +16,18 @@
 //! spell: it aims for `fAIShoutMinAimSeconds` (2 s), then the shout goes
 //! ([`NPC_SHOUT_CHANCE`] of the times it could).
 //!
-//! Its graph is sent `shoutStart` when it begins and `shoutRelease` when
-//! the shout goes. The dragon and draugr graphs exhale on that and end the
-//! shout themselves; the human ones leave the inhale by other events only
-//! (`MT_BreathExhaleShort` and the like), so they get `shoutStop`
-//! ([`send_owed`]), as does any graph whose shout is broken off.
-//! TODO(unverified): when the original sends the human exhale's events.
+//! Its graph is sent `shoutStart` when it begins and an exhale when the
+//! shout goes. The dragon and draugr graphs exhale on `shoutRelease` and
+//! end the shout themselves. The human graphs, the player's in both views
+//! and an NPC's, leave the inhale by six events of their own
+//! (`MT_BreathExhaleShort` and the like, read from the game's
+//! `shout_behavior.hkx`), one for each length of clip, with the weapons
+//! away (`MT_`) or out (`CombatReady_`); [`send_owed`] picks it. A shout
+//! broken off, or a graph that takes none of them, gets `shoutStop`.
+//! TODO(unverified): that the engine sends these events, that the short,
+//! medium and long ones are for one, two and three words, and that
+//! `CombatReady_` is for weapons out (their names and the clips they lead
+//! to say so).
 //!
 //! TODO(unverified): how often an NPC shouts when it can, and that its
 //! aim is `fAIShoutMinAimSeconds` long (the setting's name says it is the
@@ -39,12 +45,33 @@ pub const NPC_SHOUT_CHANCE: f32 = 0.5;
 /// `fAIShoutMinAimSeconds`, vanilla.
 pub const NPC_SHOUT_AIM: f32 = 2.0;
 
-/// Sends an NPC's graph the `event` its cast owes. A graph that does not
-/// take `shoutRelease` where it is would inhale for good, and take no
-/// attack: its shout is stopped.
-pub fn send_owed(a: &mut Animator, event: &str) {
-    let stuck = event == "shoutRelease" && !a.would_take(event);
-    a.send_event(if stuck { "shoutStop" } else { event });
+/// The events that take the human graphs' inhale to an exhale, for one,
+/// two and three words: the weapons away, then out (see the module docs).
+const EXHALES: [[&str; 2]; 3] = [
+    ["MT_BreathExhaleShort", "CombatReady_BreathExhaleShort"],
+    ["MT_BreathExhaleMedium", "CombatReady_ShoutExhaleMedium"],
+    ["MT_BreathExhaleLong", "CombatReady_BreathExhaleLong"],
+];
+
+/// What a shout of `words` that goes owes its shouter's graph
+/// ([`send_owed`] says it in that graph's terms).
+pub fn exhale_event(words: usize) -> &'static str {
+    EXHALES[words.clamp(1, EXHALES.len()) - 1][0]
+}
+
+/// Sends a graph the `event` its cast owes, `drawn` when its weapons are
+/// out. An exhale ([`exhale_event`]) goes as `shoutRelease` where the
+/// graph takes that, else as the human graphs' own; one that takes
+/// neither would inhale for good, and take no attack: its shout is
+/// stopped.
+pub fn send_owed(a: &mut Animator, event: &str, drawn: bool) {
+    let event = match EXHALES.iter().find(|e| e[0] == event) {
+        None => event,
+        Some(_) if a.would_take("shoutRelease") => "shoutRelease",
+        Some(e) if a.would_take(e[usize::from(drawn)]) => e[usize::from(drawn)],
+        Some(_) => "shoutStop",
+    };
+    a.send_event(event);
 }
 
 /// The player's shout key, held.
@@ -169,7 +196,9 @@ impl Combat {
             return Ok(ShoutReport { shout: power });
         }
         let words = settings.words_held(s.held, s.words);
-        let shouted = rt.shout(player, s.shout, words)?;
+        let shouted = rt
+            .shout(player, s.shout, words)
+            .inspect_err(|_| self.spells.owe(player, "shoutStop"))?;
         self.shout_goes(
             ai,
             scales,
@@ -202,6 +231,7 @@ impl Combat {
         let player = rt.player();
         if rt.is_dead(player) || rt.magic_flags(player).paralyzed {
             self.spells.player_shout = None;
+            self.spells.owe(player, "shoutStop");
             return;
         }
         s.held += dt;
@@ -230,7 +260,7 @@ impl Combat {
         dir: Vec3,
         aim: Option<GlobalFormId>,
     ) {
-        self.spells.owe(shouter, "shoutRelease");
+        self.spells.owe(shouter, exhale_event(shouted.words));
         let Some(item) = rt.magic_item(shouted.spell) else {
             return;
         };
@@ -250,5 +280,109 @@ impl Combat {
                 seconds: None,
             },
         );
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use sky_hkx::behavior::{
+        BehaviorGraph, CharacterData, Node, NodeKind, State, StateMachine, Transition,
+        transition_flags,
+    };
+    use sky_hkx::graph::Project;
+
+    /// Idle, an inhale, and a state for each exhale event in `events`,
+    /// which `shoutStop` leaves.
+    fn graph(events: &[&str]) -> Animator {
+        let names: Vec<String> = ["shoutStart", "shoutStop"]
+            .iter()
+            .chain(events)
+            .map(|e| (*e).to_owned())
+            .collect();
+        let on = |event: i32, to_state: i32| Transition {
+            event,
+            to_state,
+            to_nested_state: 0,
+            priority: 0,
+            flags: transition_flags::DISABLE_CONDITION,
+            condition: None,
+            blend: None,
+            self_transition: 0,
+        };
+        let state = |id: i32, name: &str, transitions| State {
+            id,
+            name: name.into(),
+            generator: None,
+            transitions,
+            enter_events: Vec::new(),
+            exit_events: Vec::new(),
+            probability: 1.0,
+            enable: true,
+        };
+        let exhales = 2..names.len() as i32;
+        let mut states = vec![
+            state(0, "Idle", vec![on(0, 1)]),
+            state(
+                1,
+                "Inhale",
+                exhales
+                    .clone()
+                    .map(|e| on(e, e))
+                    .chain([on(1, 0)])
+                    .collect(),
+            ),
+        ];
+        states.extend(exhales.map(|e| state(e, &names[e as usize], vec![on(1, 0)])));
+        let root = Node {
+            class: "hkbStateMachine".into(),
+            name: "Root".into(),
+            bindings: Vec::new(),
+            kind: NodeKind::StateMachine(StateMachine {
+                start_state: 0,
+                states,
+                wildcard: Vec::new(),
+                self_transition: 0,
+            }),
+        };
+        let graph = BehaviorGraph {
+            name: "Root".into(),
+            root: Some(0),
+            variables: Vec::new(),
+            events: names,
+            nodes: vec![root],
+        };
+        let p = Project::new(CharacterData::default(), vec![("Root.hkx".into(), graph)]);
+        Animator::new(Arc::new(p), 0.0)
+    }
+
+    /// The state `a` is in after an inhale and the exhale of `words`.
+    fn exhaled(a: &mut Animator, words: usize, drawn: bool) -> String {
+        a.send_event("shoutStart");
+        a.update(Vec3::ZERO, 0.0, 0.0, None, 0.1);
+        send_owed(a, exhale_event(words), drawn);
+        a.update(Vec3::ZERO, 0.0, 0.0, None, 0.1);
+        a.states().join(" ")
+    }
+
+    #[test]
+    fn a_graph_exhales_by_the_events_it_takes() {
+        let human: Vec<&str> = EXHALES.iter().flatten().copied().collect();
+        for (words, pair) in (1..).zip(EXHALES) {
+            for drawn in [false, true] {
+                let state = exhaled(&mut graph(&human), words, drawn);
+                let want = pair[usize::from(drawn)];
+                assert!(state.contains(want), "{words} {drawn}: {state}");
+            }
+        }
+        // A creature's graph, whatever the words.
+        let state = exhaled(&mut graph(&["shoutRelease"]), 2, false);
+        assert!(state.contains("shoutRelease"), "{state}");
+        // One with neither is stopped, not left inhaling.
+        let state = exhaled(&mut graph(&[]), 3, true);
+        assert!(state.contains("Idle"), "{state}");
+        // Words out of range: the shortest and the longest.
+        assert_eq!(exhale_event(0), EXHALES[0][0]);
+        assert_eq!(exhale_event(usize::MAX), EXHALES[2][0]);
     }
 }

@@ -4658,7 +4658,7 @@ impl Combat {
     }
 
     /// Takes the graph events `actor` owes (a shout's `shoutStart` and
-    /// `shoutRelease`), in order: the player's go to its own graph, not to
+    /// exhale), in order: the player's go to its own graph, not to
     /// an [`Animator`] of [`Combat::send_pending`].
     pub fn take_owed_events(&mut self, actor: GlobalFormId) -> Vec<&'static str> {
         let mut owed = Vec::new();
@@ -4702,7 +4702,8 @@ impl Combat {
         }
         for (id, event) in std::mem::take(&mut self.spells.shout_events) {
             if let Some(a) = animators.get_mut(&id) {
-                shout::send_owed(a, event);
+                let drawn = self.fighters.get(&id).is_some_and(|f| f.drawn);
+                shout::send_owed(a, event, drawn);
             }
         }
     }

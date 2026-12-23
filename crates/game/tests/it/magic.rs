@@ -1107,6 +1107,57 @@ fn a_push_slides_its_target_away_staggered() {
 }
 
 #[test]
+fn a_push_on_the_player_tells_its_graph_what_it_broke_off() {
+    let mut a = arena(bare, Vec3::new(200.0, 0.0, 0.0));
+    let player = a.rt.player();
+    a.tick();
+    assert!(a.rt.add_spell(player, id(mx::FLAMES)));
+    for hand in [HAND_LEFT, HAND_RIGHT] {
+        assert!(a.driver.combat.player_equip_spell(&mut a.rt, hand, id(mx::FLAMES)));
+        a.driver.combat.player_cast(&a.rt, hand).expect("casts");
+    }
+    give_unrelenting_force(&mut a);
+    a.driver.combat.player_shout(&a.rt).expect("shout");
+    a.tick();
+    a.driver.told = Some(Vec::new());
+    a.rt.push_actor_away(a.npc, player, 10.0);
+    a.tick();
+    assert_eq!(a.driver.combat.player_casting(HAND_LEFT), None);
+    let told = a.driver.told.take().expect("told");
+    for event in [
+        "MLh_SpellRelease_Event",
+        "MRh_SpellRelease_Event",
+        "shoutStop",
+    ] {
+        assert!(told.iter().any(|t| t == event), "{event}: {told:?}");
+    }
+}
+
+#[test]
+fn a_load_tells_the_players_graph_what_was_up_and_no_more() {
+    let mut a = arena(bare, Vec3::new(600.0, 0.0, 0.0));
+    let player = a.rt.player();
+    a.tick();
+    a.driver.told = Some(Vec::new());
+    a.driver.forget_fights();
+    assert_eq!(a.driver.told.replace(Vec::new()).unwrap(), ["Block(false)"]);
+    assert!(a.rt.add_spell(player, id(mx::FLAMES)));
+    assert!(
+        a.driver
+            .combat
+            .player_equip_spell(&mut a.rt, HAND_LEFT, id(mx::FLAMES))
+    );
+    a.driver.combat.player_cast(&a.rt, HAND_LEFT).expect("casts");
+    give_unrelenting_force(&mut a);
+    a.driver.combat.player_shout(&a.rt).expect("shout");
+    a.driver.forget_fights();
+    assert_eq!(
+        a.driver.told.take().unwrap(),
+        ["Block(false)", "Cast { right: false, on: false }", "shoutStop"]
+    );
+}
+
+#[test]
 fn an_npc_with_a_shout_shouts_it_at_its_foe_and_its_voice_recovers() {
     let mut a = arena(bare, Vec3::new(600.0, 0.0, 0.0));
     let player = a.rt.player();
@@ -1123,7 +1174,7 @@ fn an_npc_with_a_shout_shouts_it_at_its_foe_and_its_voice_recovers() {
     assert!(left > mx::RECOVERY[2] - 1.0, "{left}");
     // A stop at once would cut the exhale of a dragon's graph.
     a.tick();
-    assert!(a.told("shoutRelease") && !a.told("shoutStop"));
+    assert!(a.told("MT_BreathExhaleLong") && !a.told("shoutStop"));
     // Its voice recovers before it shouts again.
     a.run(10.0, |_, _| false);
     assert_ne!(a.driver.combat.casting(a.npc), Some(id(mx::PUSH_3)));

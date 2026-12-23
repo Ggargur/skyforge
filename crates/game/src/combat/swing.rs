@@ -172,8 +172,8 @@ impl Combat {
     }
 
     /// The player pressed an attack key with the hands of `swing`, facing
-    /// `yaw` from `feet` (the left or both only with a weapon in each
-    /// hand, else the right). Holding its block, it bashes. Without
+    /// `yaw` from `feet` (the left only with a weapon in it, both only
+    /// with a weapon in each hand, else the right). Holding its block, it bashes. Without
     /// stamina a power attack is a normal one, and a bash nothing.
     pub fn player_press(
         &mut self,
@@ -185,8 +185,12 @@ impl Combat {
         power: bool,
     ) -> Press {
         let player = rt.player();
-        let dual = self.gear.get(&player).is_some_and(|g| g.dual());
-        let swing = if dual { swing } else { Swing::Right };
+        let gear = self.gear.get(&player);
+        let swing = match swing {
+            Swing::Left if gear.is_some_and(|g| g.left.is_some()) => Swing::Left,
+            Swing::Dual if gear.is_some_and(|g| g.dual()) => Swing::Dual,
+            _ => Swing::Right,
+        };
         if !self.player_can_swing(rt) {
             return Press::Ignored;
         }
