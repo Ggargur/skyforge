@@ -344,6 +344,7 @@ fn survival_mode_runs_penalises_and_switches_off() {
     /// An apple, and the hunger need (`Survival_HungerNeedValue`).
     const APPLE: (u32, u32) = (0, 0x64B2F);
     let hunger_need = GlobalFormId::new(MASTERS.len() as u32, 0x81A);
+    let cold_need = GlobalFormId::new(MASTERS.len() as u32, 0x81B);
     let Some(dir) = std::env::var_os("SKYRIM_DATA").map(PathBuf::from) else {
         eprintln!("SKYRIM_DATA not set; skipping");
         return;
@@ -372,6 +373,10 @@ fn survival_mode_runs_penalises_and_switches_off() {
             let step = hours / f64::from(seconds * 4);
             rt.advance_time(Duration::from_millis(250), false, step);
             rt.run_ops(2_000_000);
+            rt.tick_magic(0.25);
+            // With no weather and no place the cold climbs until it kills
+            // the player: held down here.
+            rt.set_global(cold_need, 0.0);
             for q in rt.take_questions() {
                 rt.answer_message(q.ticket, Some(0));
             }
@@ -380,6 +385,8 @@ fn survival_mode_runs_penalises_and_switches_off() {
     play(&mut rt, 60, 0.0);
     let mode = rt.survival_mode().expect("mode");
     assert!(mode.offered && mode.wanted && mode.running, "{mode:?}");
+    // The player's alias gives the mode's ability: half the carry weight.
+    assert_eq!(rt.actor_value(player, "CarryWeight"), Some(150.0));
 
     for _ in 0..8 {
         play(&mut rt, 10, 3.0);
@@ -419,8 +426,72 @@ fn survival_mode_runs_penalises_and_switches_off() {
     let later = rt.global(hunger_need).expect("hunger");
     assert!(later > after, "{after} to {later}");
 
+    assert!(!rt.fast_travel_enabled());
+
+    // What is worn against the cold, on top of the race's own warmth.
+    let form = |local| GlobalFormId::new(0, local);
+    let bare = rt.warmth_rating(player);
+    let warmth_of = |rt: &mut Runtime, local| {
+        let before = rt.warmth_rating(player);
+        assert!(rt.add_item(player, form(local), 1) > 0);
+        assert!(rt.set_equipped(player, form(local), true));
+        play(rt, 3, 0.0);
+        rt.warmth_rating(player) - before
+    };
+    // A fur armor (warm), an iron helmet (normal), a torch.
+    // A fur armor (warm) and an iron helmet (normal).
+    assert_eq!(warmth_of(&mut rt, 0x10594F), 54.0);
+    assert_eq!(warmth_of(&mut rt, 0x12E4D), 18.0);
+    // A torch in hand: the alias's ability counts it.
+    let torch = form(0x1D4EC);
+    let before = rt.warmth_rating(player);
+    assert!(rt.add_item(player, torch, 1) > 0);
+    assert!(rt.set_hand(player, 0, Some(torch)));
+    play(&mut rt, 3, 0.0);
+    assert_eq!(rt.warmth_rating(player) - before, 50.0);
+    assert!(rt.warmth_rating(player) >= bare + 122.0);
+
+    // Over the mode's 150, not the 300 of before: the exhaustion script and
+    // the alias's slowing ability read it.
+    assert!(!rt.is_over_encumbered(player));
+    let ingot = form(0x5ACE4);
+    assert!(rt.add_item(player, ingot, 180) > 0);
+    assert!(rt.is_over_encumbered(player));
+    assert!(rt.remove_item(player, ingot, 180) > 0);
+
+    // The alias's other abilities hold by where the player is and what it
+    // does: dry and on foot, none of the water's or the dragon's, and the
+    // cold areas by height and region.
+    let has = |rt: &Runtime, local| {
+        let effect = GlobalFormId::new(MASTERS.len() as u32, local);
+        rt.active_effects(player).iter().any(|e| e.effect == effect)
+    };
+    let (warm, freezing) = (0x83C, 0x83E);
+    let (water, dragon) = (0x843, 0x856);
+    assert!(!has(&rt, water) && !has(&rt, dragon));
+    for (height, cold) in [(25_000.0, true), (0.0, false)] {
+        rt.set_player_placement([0.0, 0.0, height], [0.0; 3]);
+        play(&mut rt, 3, 0.0);
+        assert_eq!(has(&rt, freezing), cold, "at {height}");
+        assert!(!has(&rt, warm), "at {height}");
+    }
+
+    // A night's sleep takes the tiredness off.
+    let tired = GlobalFormId::new(MASTERS.len() as u32, 0x816);
+    let tiredness = rt.global(tired).expect("exhaustion");
+    let days = form(0x39);
+    let now = rt.global(days).expect("GameDaysPassed");
+    rt.send_sleep_start(now, now + 8.0 / 24.0);
+    play(&mut rt, 3, 0.0);
+    assert!(rt.set_global(days, now + 8.0 / 24.0));
+    rt.send_sleep_stop(false);
+    play(&mut rt, 10, 0.0);
+    let after = rt.global(tired).expect("exhaustion");
+    assert!(after < tiredness, "{tiredness} to {after}");
+
     assert!(rt.set_survival_wanted(false));
     play(&mut rt, 30, 0.0);
+    assert_eq!(rt.actor_value(player, "CarryWeight"), Some(300.0));
     let mode = rt.survival_mode().expect("mode");
     assert!(!mode.wanted && !mode.running, "{mode:?}");
     for name in ["Health", "Stamina", "Magicka"] {
