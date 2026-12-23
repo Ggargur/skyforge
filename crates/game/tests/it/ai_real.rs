@@ -1334,15 +1334,26 @@ fn bases_name(world: &World<'_>, scene: &sky_world::CellScene, r: GlobalFormId) 
         .map_or_else(String::new, |a| edid(world, a.base))
 }
 
-/// The cart horses alone take the ride from stage 22 to 41: their
-/// patrols are static paths (straight from marker to marker, over the
-/// holes of the road's navmesh), their triggers set 30 to 40 and the `On
-/// End` fragments of the last ones 39 and 41. Stages 20 and 22 are set by
-/// hand: their triggers want the lead horse (`MQ101Horse`), which only
-/// its rider moves (issue #288).
+/// The horse `XHOR` gives the placed actor `reference`.
+fn horse_of(world: &World<'_>, reference: GlobalFormId) -> Option<GlobalFormId> {
+    world
+        .with_record(reference, |info, body| {
+            use sky_records::RecordView as _;
+            let p = sky_records::Achr::decode(body, false).ok()?.0;
+            let horse = p.horse?;
+            world.load_order().resolve(info.plugin, horse.raw()).ok()
+        })?
+        .ok()
+        .flatten()
+}
+
+/// The ride from stage 15 to 41 with nothing set by hand: the lead
+/// riders (`MQ101Horse`'s, placed with `XHOR`) are put on their horses
+/// by their packages, the horses walk the riders' patrols, whose triggers
+/// set 20 and 22, and the cart horses take the rest (issue #288).
 #[test]
 #[ignore = "needs SKYRIM_DATA"]
-fn the_cart_horses_patrols_take_the_ride_from_stage_22_to_41() {
+fn the_lead_riders_and_the_cart_horses_take_the_ride_from_stage_15_to_41() {
     const HORSES: [u32; 2] = [93, 94];
     let Some(data) = data_dir() else { return };
     let setup =
@@ -1362,6 +1373,20 @@ fn the_cart_horses_patrols_take_the_ride_from_stage_22_to_41() {
     let tamriel = world.worldspace_id("Tamriel").expect("Tamriel");
     let capsule = PhysicsData::read(&world).player();
     let mut driver = AiDriver::new(AiConfig::default());
+    // The graphs and the clips, for the saddle and what the two play.
+    let assets = sky_game::live::AiAssets::from_vfs(Arc::clone(&setup.vfs));
+    driver.set_pelvis_heights(Some(sky_game::pelvis::PelvisHeights::from_vfs(Arc::clone(
+        &setup.vfs,
+    ))));
+    // Who the data puts on a horse (`XHOR`), and the horses.
+    // Elenwen's horse stands elsewhere.
+    let riders: Vec<(GlobalFormId, GlobalFormId)> = (world.ids_with_signature(*b"ACHR"))
+        .into_iter()
+        .filter_map(|r| Some((r, horse_of(&world, r)?)))
+        .filter(|(_, h)| [0x0006_54E1, 0x000A_9DE7].contains(&h.local_id()))
+        .collect();
+    assert_eq!(riders.len(), 2, "{riders:?}");
+    let mut actors = Vec::new();
     // The trigger volumes alone: the horses walk on the navmesh.
     let layers = collision_layers(&world).unwrap_or_default();
     let mut volumes = CollisionWorld::with_layers(vfs_source(Arc::clone(&setup.vfs)), 2, layers);
@@ -1376,29 +1401,54 @@ fn the_cart_horses_patrols_take_the_ride_from_stage_22_to_41() {
             runtime.reference_loaded(i.reference);
             triggers.push(i.reference);
         }
-        ext.scene.actors.retain(|a| horses.contains(&a.reference));
-        for a in &mut ext.scene.actors {
-            a.flags.initially_disabled = false;
-        }
         let id = world.exterior_id(tamriel, x, y).expect("cell");
-        driver.add_cell(CellAi::read(&world, id, &ext.scene.actors, capsule));
+        ext.scene.actors.iter_mut().for_each(|a| {
+            a.flags.initially_disabled = false;
+        });
+        actors.push((id, ext.scene));
+    }
+    let run: Vec<GlobalFormId> = (horses.iter().copied())
+        .chain(riders.iter().flat_map(|&(r, h)| [r, h]))
+        .collect();
+    // Some are persistent references, in no cell's own list.
+    let listed: Vec<GlobalFormId> = (actors.iter())
+        .flat_map(|(_, s)| s.actors.iter().map(|a| a.reference))
+        .collect();
+    for &r in run.iter().filter(|r| !listed.contains(r)) {
+        let mut a = world.placed_actor(r).expect("a placed actor");
+        a.flags.initially_disabled = false;
+        actors[0].1.actors.push(a);
+    }
+    for (id, mut scene) in actors {
+        scene.actors.retain(|a| run.contains(&a.reference));
+        let mut c = CellAi::read(&world, id, &scene.actors, capsule);
+        assets.fill(&world, &scene, &mut c);
+        driver.add_cell(c);
     }
     assert!(volumes.settle(Duration::from_secs(60)));
     volumes.step();
 
+    const GAITS: [&str; 4] = [
+        "walkforward.hkx",
+        "trotforward.hkx",
+        "runforward.hkx",
+        "sprintforward.hkx",
+    ];
     let mut done = Vec::new();
-    let mut last: Option<Vec3> = None;
+    let mut mounted = std::collections::BTreeSet::new();
+    let mut seen = std::collections::BTreeSet::new();
+    let mut paired = BTreeMap::new();
     // Twenty minutes of play at most.
     for k in 0..20 * 60 * 30_usize {
         let player = driver.ai.actor(horses[0]).expect("horse").feet();
         if k % 30 == 0 {
-            for &horse in &horses {
+            for &actor in &run {
                 let given = runtime
-                    .alias_packages(horse)
+                    .alias_packages(actor)
                     .into_iter()
                     .filter_map(|g| Some((g.quest, sky_game::ai::load_package(&world, g.package)?)))
                     .collect();
-                driver.set_alias_packages(horse, given);
+                driver.set_alias_packages(actor, given);
             }
             for &t in &triggers {
                 volumes.set_collision_enabled(t.0, !runtime.is_disabled(t));
@@ -1429,18 +1479,44 @@ fn the_cart_horses_patrols_take_the_ride_from_stage_22_to_41() {
         if done.contains(&39) && done.contains(&41) {
             break;
         }
-        // The lead horse's part: its stages once these horses wait.
-        if k % 900 == 899 {
-            let at = driver.ai.actor(horses[0]).expect("horse").feet();
-            let before = last.replace(at);
-            let waits = before.is_some_and(|l| l.truncate().distance(at.truncate()) < 8.0);
-            if waits && let Some(stage) = [20u16, 22].into_iter().find(|s| !done.contains(s)) {
-                assert!(runtime.set_stage(mq101, stage.into()));
-                last = None;
+        for &(rider, horse) in &riders {
+            let r = driver.ai.actor(rider).expect("rider");
+            let h = driver.ai.actor(horse).expect("horse");
+            if r.mount().is_none() {
+                continue;
             }
+            assert_eq!(r.mount(), Some(horse));
+            assert!(h.is_ridden());
+            assert_eq!((r.feet(), r.yaw()), (h.feet(), h.yaw()));
+            // In the saddle, above its horse, both at the same gait.
+            let (seat, _) = driver.saddle(horse).expect("a saddle");
+            let up = seat.z - h.feet().z;
+            assert!((90.0..180.0).contains(&up), "{up}");
+            let gaits = |a: GlobalFormId| -> Vec<String> {
+                let g = driver.animator(a).expect("a graph");
+                let paths = (g.clips().iter())
+                    .filter(|c| c.weight > 0.4)
+                    .filter_map(|c| g.project().animation_path(c.animation));
+                paths
+                    .filter_map(|p| Some(p.rsplit_once('/')?.1.to_owned()))
+                    .filter(|n| GAITS.contains(&n.as_str()))
+                    .collect()
+            };
+            let (a, b) = (gaits(rider), gaits(horse));
+            if let (Some(a), Some(b)) = (a.first(), b.first()) {
+                *paired.entry(a == b).or_insert(0_usize) += 1;
+                seen.insert(a.clone());
+            }
+            mounted.insert(rider);
         }
     }
-    for stage in [30u16, 32, 37, 39, 40, 41] {
+    eprintln!("gaits {seen:?}, steps the pair matched or not: {paired:?}");
+    assert_eq!(mounted.len(), 2, "{mounted:?}");
+    assert!(seen.contains("walkforward.hkx"), "{seen:?}");
+    // But for the steps of a change of gait.
+    let (same, other) = (paired[&true], paired.get(&false).copied().unwrap_or(0));
+    assert!(other * 10 < same, "{paired:?}");
+    for stage in [20u16, 22, 30, 32, 37, 39, 40, 41] {
         assert!(done.contains(&stage), "stage {stage} missing: {done:?}");
     }
 }

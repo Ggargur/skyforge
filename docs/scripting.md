@@ -32,10 +32,10 @@ pass, and are counted by name.
 
 `--new-game` also starts the opening quest, `MQ101`, whose script moves the
 player to where it begins, takes the controls and fades in from black. It
-reaches stage 15 and stays there: the riders sit in the carts and the horses
-set out with the carts behind them. The triggers of stages 20 and 22 want
-the lead horse, which its rider has to move; once those are set, the cart
-horses' patrols and triggers take the quest to stage 41
+reaches stage 15, and the ride goes on from there by itself: the lead riders
+are on their horses ([Riders and horses](ai.md#riders-and-horses)), whose
+passing sets stages 20 and 22, and the cart horses' patrols and triggers take
+the quest to stage 41, about four minutes after 15
 ([#288](https://github.com/Ggargur/skyforge/issues/288)).
 
 ## Natives

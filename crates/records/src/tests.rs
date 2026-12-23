@@ -1089,3 +1089,12 @@ fn achr_reads_its_ragdoll_pose() {
             .is_empty()
     );
 }
+
+#[test]
+fn a_placed_actor_reads_its_horse() {
+    let bytes = rec(b"ACHR", 0x2bfa2, &[sub(b"XHOR", &le(&[0x654e1]))]);
+    let b = body(&bytes);
+    let a = Achr::decode(&b, false).unwrap();
+    assert_eq!(a.0.horse.map(|h| h.raw()), Some(0x654e1));
+    assert_eq!(a.subrecords_raw(), b.data());
+}

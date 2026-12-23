@@ -196,3 +196,54 @@ fn the_human_graph_gets_up_from_a_ragdoll_and_lets_go_by_itself() {
     );
     assert!(busy > 1.0 && busy < 8.0, "{busy}");
 }
+
+/// Into the saddle and out of it, at once: the rider's gait clips while
+/// on the horse, the graph's own walk after (also with a graph made while
+/// moving, as after a load).
+#[test]
+#[ignore = "needs SKYRIM_DATA"]
+fn a_graph_rides_and_walks_again() {
+    let Some(data) = std::env::var_os("SKYRIM_DATA") else {
+        return;
+    };
+    let data = std::path::PathBuf::from(data);
+    let vfs = sky_vfs::Vfs::builder()
+        .archive(data.join("Skyrim - Meshes0.bsa"))
+        .archive(data.join("Skyrim - Meshes1.bsa"))
+        .archive(data.join("Skyrim - Animations.bsa"))
+        .build()
+        .expect("vfs");
+    let project = vfs_projects(Arc::new(vfs))("meshes/actors/character/defaultmale.hkx")
+        .expect("the human project");
+    for standing in [true, false] {
+        let mut a = sky_game::animation::Animator::new(Arc::clone(&project), 0.0);
+        let mut x = 0.0;
+        let mut walk = |a: &mut sky_game::animation::Animator, speed: f32| {
+            for _ in 0..60 {
+                x += speed / 30.0;
+                a.update(glam::Vec3::new(x, 0.0, 0.0), 0.0, speed, None, 1.0 / 30.0);
+            }
+            // The pose under the graph's saddle offset.
+            let clips = a.clips().iter().filter_map(|c| {
+                let path = a.project().animation_path(c.animation)?;
+                (!path.ends_with("saddle_offset.hkx")).then_some((c.weight, path))
+            });
+            let clip = clips.max_by(|a, b| a.0.total_cmp(&b.0));
+            clip.expect("a clip").1
+        };
+        if standing {
+            walk(&mut a, 0.0);
+        }
+        a.set_mounted(true);
+        let riding = walk(&mut a, 80.0);
+        assert!(riding.ends_with("horse_rider/walkforward.hkx"), "{riding}");
+        a.set_mounted(false);
+        let afoot = walk(&mut a, 80.0);
+        assert!(
+            !afoot.contains("horse_rider") && afoot.contains("walk"),
+            "{afoot}"
+        );
+        let stood = walk(&mut a, 0.0);
+        assert!(stood.contains("idle"), "{stood}");
+    }
+}
