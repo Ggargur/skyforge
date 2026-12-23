@@ -261,7 +261,9 @@ fn riders_stay_in_their_seats(r: &mut Headless, ties: &[(GlobalFormId, Tether)])
         assert!(apart < 1.0, "{rider:?} is {apart} from its cart");
         let playing = r.session.playing(rider);
         assert!(
-            playing.iter().any(|p| p.contains("cartprisoner") || p.contains("cartdriver")),
+            playing
+                .iter()
+                .any(|p| p.contains("cartprisoner") || p.contains("cartdriver")),
             "{rider:?} plays {playing:?}"
         );
     }
@@ -274,7 +276,11 @@ fn riders_stay_in_their_seats(r: &mut Headless, ties: &[(GlobalFormId, Tether)])
     assert!(eye.y < -60.0 && eye.y > -160.0 && eye.z > 150.0, "{eye}");
     // The view turns with the cart.
     let turned = |r: &Headless| {
-        let way = r.session.ride_pose(me).expect("seated").transform_vector3(glam::Vec3::Y);
+        let way = r
+            .session
+            .ride_pose(me)
+            .expect("seated")
+            .transform_vector3(glam::Vec3::Y);
         r.session.camera().yaw - way.y.atan2(way.x)
     };
     let before = turned(r);
@@ -297,7 +303,12 @@ fn riders_get_out(r: &mut Headless) {
     };
     let before = done(r);
     for stage in [50, 54] {
-        assert!(r.session.runtime_mut().expect("scripts").set_stage(OPENING_QUEST, stage));
+        assert!(
+            r.session
+                .runtime_mut()
+                .expect("scripts")
+                .set_stage(OPENING_QUEST, stage)
+        );
     }
     // The drivers stay until the carts stop (another stage). Each passenger
     // is measured in the frame its ride ends: behind its cart, on the ground.
@@ -324,9 +335,15 @@ fn riders_get_out(r: &mut Headless) {
         }
         seated = now;
     }
-    let new: Vec<u16> = done(r).into_iter().filter(|s| !before.contains(s)).collect();
+    let new: Vec<u16> = done(r)
+        .into_iter()
+        .filter(|s| !before.contains(s))
+        .collect();
     eprintln!("stages after the exits {new:?}");
-    assert!(new.iter().any(|s| [45, 46, 52, 56, 60, 64].contains(s)), "{new:?}");
+    assert!(
+        new.iter().any(|s| [45, 46, 52, 56, 60, 64].contains(s)),
+        "{new:?}"
+    );
 }
 
 /// Each cart trails its horse along the road at the pole's length, on the

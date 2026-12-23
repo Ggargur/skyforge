@@ -1367,8 +1367,7 @@ fn global_path(
         NodeKind::StateMachine(sm) => {
             let own = sm.wildcard.iter().find(|t| {
                 let local = usize::try_from(t.event).ok();
-                let global = local
-                    .and_then(|e| p.data.get(usize::from(graph))?.events.get(e))
+                let global = local.and_then(|e| p.data.get(usize::from(graph))?.events.get(e))
                     == Some(&event);
                 global
                     && t.flags & transition_flags::IS_GLOBAL_WILDCARD != 0

@@ -116,7 +116,10 @@ impl PelvisHeights {
         })?;
         let hk = rig.skeletons.first()?;
         let anim = clip.animations.first()?;
-        let bone = hk.bones.iter().position(|b| b.name.eq_ignore_ascii_case(name))?;
+        let bone = hk
+            .bones
+            .iter()
+            .position(|b| b.name.eq_ignore_ascii_case(name))?;
         let identity = sky_hkx::Binding::default();
         let binding = clip.bindings.first().unwrap_or(&identity);
         let (mut tracks, mut pose) = (Vec::new(), Vec::new());
