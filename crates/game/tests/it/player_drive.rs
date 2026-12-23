@@ -4,14 +4,18 @@
 use std::sync::Arc;
 
 use glam::Vec3;
+use sky_ai::furniture::{Furniture, Marker, MarkerUse, Side};
 use sky_ai::procedure::Allow;
 use sky_ai::{ActorSpec, AiConfig, GameTime, Location, Package, PackageLocation, ProcedureKind};
 use sky_esp::testutil::{group, record, sub, tes4};
 use sky_game::ai::{AiDriver, AiFrame, load_navmesh};
+use sky_game::boot::GameLog;
 use sky_game::session::Input;
+use sky_papyrus::MemorySource;
 use sky_physics::{Gait, PlayerConfig};
 use sky_records::navmesh::{NavTriangle, encode_nvnm};
 use sky_records::package::PackageSchedule;
+use sky_runtime::Runtime;
 use sky_world::World;
 use sky_world::testutil::{gid, world_of};
 use winit::keyboard::KeyCode;
@@ -162,6 +166,51 @@ fn a_package_walks_the_player_and_goes_on_from_where_it_is_moved() {
     assert_eq!(d.driver.player_walked(), None);
 }
 
+/// The seat is reserved for the whole walk there; the player is on it only
+/// once it has got to it.
+#[test]
+fn a_player_on_its_way_to_a_seat_does_not_sit_yet() {
+    let world = floor();
+    let log = GameLog::new(None).expect("log");
+    let mut rt = Runtime::new(Arc::clone(&world), MemorySource::default(), log);
+    rt.start_new_game().expect("startup");
+    let mut driver = AiDriver::new(AiConfig::default());
+    let mesh = load_navmesh(&world, gid(0x930)).expect("navmesh");
+    driver.nav.add(Arc::new(mesh));
+    driver.ai.furniture.set_cell(
+        gid(0x920),
+        vec![Furniture {
+            reference: gid(MARKER),
+            markers: vec![Marker::new(MARK, 0.0, MarkerUse::Sit, Side::Front)],
+            bedroll: false,
+            keywords: Vec::new(),
+            wait: 0.0,
+        }],
+    );
+    let mut d = Drive {
+        world,
+        driver,
+        feet: Vec3::new(300.0, 500.0, 0.0),
+    };
+    let me = gid(ME);
+    d.driver.drive_player(Some(d.spec()));
+    let sit = Package {
+        procedure: ProcedureKind::Sit,
+        ..travel()
+    };
+    d.driver.ai_of(me, me).set_scene_package(me, Some(sit));
+    let mut sitting = |d: &mut Drive| {
+        d.driver.tell_furniture(&mut rt);
+        let used = rt.with_queries(|q| q.furniture_use(me));
+        used.expect("told").sitting
+    };
+    d.run(2.0);
+    assert!(d.driver.ai.furniture.seat_of(me).is_some(), "reserved");
+    assert_eq!(sitting(&mut d), 0, "walking at {}", d.feet);
+    d.run(20.0);
+    assert_eq!(sitting(&mut d), 3, "at {}", d.feet);
+}
+
 /// Through a session: the movement keys do nothing while the AI drives the
 /// player, and its death ends the driving.
 #[test]
@@ -183,6 +232,8 @@ fn a_session_holds_a_driven_players_keys_and_death_ends_the_driving() {
     };
     drive(&mut r, true);
     assert!(travel(&mut r) < 1.0);
+    // Put where the walk has it every frame, it is not falling.
+    assert!(r.session.player_grounded());
     drive(&mut r, false);
     assert!(travel(&mut r) > 1.0);
     drive(&mut r, true);

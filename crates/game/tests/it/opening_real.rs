@@ -623,6 +623,7 @@ fn the_player_is_walked_to_the_block() {
     rt.edit_controls(|c| c.chargen = 0);
     assert!(rt.set_stage(OPENING_QUEST, 95));
     r.until("the walk to set out", 60, |s, _| near(s, far - 40.0));
+    assert!(r.session.player_grounded(), "it walks, it does not fall");
     r.step(&Input::press(KeyCode::F5));
     let save = r.save_path();
     r.until("the save to be written", 30, |_, _| save.exists());

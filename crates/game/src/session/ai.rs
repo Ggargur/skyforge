@@ -650,7 +650,7 @@ impl<A: AudioOut> Session<A> {
             if let Some(z) = self.rig.world.still_ground_below(above, 256.0) {
                 feet.z = z;
             }
-            self.rig.hold_at(feet);
+            self.rig.stand_at(feet);
             self.camera.position = feet + Vec3::Z * EYE_HEIGHT;
             self.camera.yaw += turn;
             ai.driver.player_put(feet);

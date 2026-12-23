@@ -1260,6 +1260,12 @@ impl<A: AudioOut> Session<A> {
         &self.camera
     }
 
+    /// Whether the player stands on something: off the ground its body
+    /// falls and its steps are not heard.
+    pub fn player_grounded(&self) -> bool {
+        self.rig.player().grounded()
+    }
+
     /// The loaded world.
     pub fn world(&self) -> &Arc<World<'static>> {
         &self.world

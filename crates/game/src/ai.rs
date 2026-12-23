@@ -2066,9 +2066,12 @@ impl AiDriver {
                 (kind != MarkerUse::Stand).then(|| (a.reference, in_use(kind, side)))
             })
             .collect();
-        // The player, on the marker the driver reserved for it.
+        // The player, on the marker the driver reserved for it. Walked by
+        // its packages it has one from the walk there on.
         let me = GlobalFormId::new(0, crate::player_body::PLAYER_REF);
-        if let Some(seat) = self.ai.furniture.seat_of(me)
+        let driven = self.driven.ai.actors().first();
+        if driven.is_none_or(|a| a.pose().is_some())
+            && let Some(seat) = self.ai.furniture.seat_of(me)
             && let (Some(m), Some(side)) =
                 (self.ai.furniture.marker(seat), self.ai.furniture.side(seat))
             && m.kind != MarkerUse::Stand
