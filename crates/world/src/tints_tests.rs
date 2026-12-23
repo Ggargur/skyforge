@@ -102,3 +102,25 @@ fn the_skin_tone_is_greyed_by_its_value_and_a_gone_colour_falls_back() {
     assert_eq!(face(&l, &[]).choose(TintSlot::Color(SKIN_TONE), 2), None);
     assert_eq!(face(&[], &[]).slider(TintSlot::Paint), None);
 }
+
+/// Two layers of one index (a modded race): a second choice for the index
+/// replaces the first, as a save with two of them is refused.
+#[test]
+fn a_layer_index_listed_twice_keeps_one_choice() {
+    let presets = [(5, 200, 100), (6, 100, 50)];
+    let l = [layer(5, 1, &presets), layer(5, 2, &presets)];
+    let lips = face(&l, &[]).choose(TintSlot::Color(1), 1).expect("lips");
+    let cheeks = face(&l, &lips)
+        .choose(TintSlot::Color(2), 0)
+        .expect("cheeks");
+    let want = TintChoice {
+        layer: 5,
+        color: form(5),
+        value: 100,
+    };
+    assert_eq!(cheeks, [want]);
+    // Another index stays.
+    let l = [layer(5, 1, &presets), layer(6, 2, &presets)];
+    let both = face(&l, &lips).choose(TintSlot::Color(2), 0);
+    assert_eq!(both.expect("cheeks").len(), 2);
+}

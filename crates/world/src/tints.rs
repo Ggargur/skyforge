@@ -283,10 +283,12 @@ impl Face<'_> {
                 (layer, preset, preset.value)
             }
         };
+        // One choice per layer index, also where a modded race has an index
+        // twice: a save refuses two.
         let kept = |c: &&TintChoice| {
-            self.layers
-                .iter()
-                .any(|l| l.index == c.layer && group(l.kind) != group(layer.kind))
+            c.layer != layer.index
+                && (self.layers.iter())
+                    .any(|l| l.index == c.layer && group(l.kind) != group(layer.kind))
         };
         let mut chosen: Vec<_> = self.chosen.iter().filter(kept).copied().collect();
         chosen.push(TintChoice {
