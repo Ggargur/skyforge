@@ -1288,3 +1288,100 @@ fn a_shout_exhales_by_its_words_and_weapon_and_a_load_ends_it() {
         assert!(any(&playing(&g), "shout_exhale"), "{:?}", playing(&g));
     }
 }
+
+/// The clips the graph plays in the sprint, jump, landing, stagger and
+/// shout inhale with `drawn` in the hands.
+fn clips_with(p: &Arc<sky_hkx::graph::Project>, drawn: Option<Hands>) -> [Vec<String>; 5] {
+    let mut f = PlayerFrame {
+        grounded: true,
+        yaw: std::f32::consts::FRAC_PI_2,
+        drawn,
+        ..PlayerFrame::default()
+    };
+    let start = |f: &mut PlayerFrame| {
+        let mut g = PlayerGraph::new(Arc::clone(p));
+        go(&mut g, f, 0.0, 3.0);
+        g
+    };
+    let mut g = start(&mut f);
+    go(&mut g, &mut f, 370.0, 1.0);
+    f.sprinting = true;
+    go(&mut g, &mut f, 500.0, 2.0);
+    let sprint = playing(&g);
+    f.sprinting = false;
+
+    // Every clip that plays over the frames, not only the last one's.
+    let seen = |g: &mut PlayerGraph, f: &mut PlayerFrame, seconds: f32| {
+        let mut all = Vec::new();
+        for _ in 0..(seconds / DT) as usize {
+            go(g, f, 0.0, DT * 1.5);
+            all.extend(playing(g));
+        }
+        all.sort();
+        all.dedup();
+        all
+    };
+    let mut g = start(&mut f);
+    g.act(PlayerAct::Jump);
+    f.grounded = false;
+    let jump = seen(&mut g, &mut f, 1.5);
+    f.grounded = true;
+    let land = seen(&mut g, &mut f, 0.5);
+
+    let mut g = start(&mut f);
+    g.send_event("staggerStart");
+    go(&mut g, &mut f, 0.0, 0.3);
+    let stagger = playing(&g);
+
+    let mut g = start(&mut f);
+    g.send_event("shoutStart");
+    go(&mut g, &mut f, 0.0, 0.3);
+    let shout = playing(&g);
+    [sprint, jump, land, stagger, shout]
+}
+
+#[test]
+#[ignore = "needs SKYRIM_DATA"]
+fn what_is_in_the_hands_picks_the_sprint_and_shout_clips() {
+    let Some((p, v)) = male() else { return };
+    // The view model's sprint goes by the same.
+    let path = "meshes/actors/character/_1stperson/firstperson.hkx";
+    let mut g = PlayerGraph::first_person(vfs_projects(v)(path).expect("first person"));
+    let mut f = PlayerFrame {
+        grounded: true,
+        drawn: Some(Hands { right: 5, left: 0 }),
+        ..PlayerFrame::default()
+    };
+    go(&mut g, &mut f, 0.0, 3.0);
+    go(&mut g, &mut f, 370.0, 1.0);
+    f.sprinting = true;
+    go(&mut g, &mut f, 500.0, 2.0);
+    let s = playing(&g);
+    println!("first person greatsword sprint {s:?}");
+    assert!(any(&s, "2hm_sprint"), "{s:?}");
+    let hands = |right, left| Some(Hands { right, left });
+    // (hands, the sprint's clips, the inhale's, the stagger's).
+    let cases = [
+        ("sheathed", None, "mt_sprintforward.", "mt_shout_inhale", ""),
+        ("fists", hands(0, 0), "mt_sprintforward.", "mt_shout_inhale", ""),
+        ("sword", hands(2, 0), "mt_sprintforwardsword", "1hm_shout_inhale", "1hm"),
+        ("greatsword", hands(5, 0), "2hm_sprintforwardsword", "1hm_shout_inhale", "2hm"),
+        ("bow", hands(7, 0), "bow_sprint", "1hm_shout_inhale", "bow"),
+        ("spells", hands(9, 9), "magic_sprintforward", "1hm_shout_inhale", ""),
+    ];
+    for (name, drawn, sprint, inhale, stagger) in cases {
+        let [s, jump, land, hit, shout] = clips_with(&p, drawn);
+        println!("{name}: sprint {s:?}\n  jump {jump:?}\n  land {land:?}\n  stagger {hit:?}\n  shout {shout:?}");
+        assert!(any(&s, sprint), "{name} sprints with {s:?}");
+        assert!(any(&shout, inhale), "{name} inhales with {shout:?}");
+        assert!(any(&hit, stagger), "{name} staggers with {hit:?}");
+        // These are the same clips whatever is in the hands.
+        assert!(any(&jump, "mt_jump"), "{name} jumps with {jump:?}");
+        assert!(any(&land, "mt_jumpland"), "{name} lands with {land:?}");
+        // A two-handed weapon or a bow takes the left arm too.
+        // (An empty left hand beside a sword stays unarmed.)
+        if matches!(name, "greatsword" | "bow") {
+            assert!(!any(&s, "mt_sprintforward."), "{name}: the left arm is unarmed: {s:?}");
+        }
+    }
+}
