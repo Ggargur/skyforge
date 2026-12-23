@@ -63,10 +63,11 @@ fn to_row(key: &str, value: f32) -> f32 {
     }
 }
 
-fn from_row(key: &str, value: f32) -> f32 {
+/// `base` is the ini's value or the default.
+fn from_row(key: &str, value: f32, base: f32) -> f32 {
     if key == SENSITIVITY {
-        // Never so low that the mouse is dead.
-        value.max(0.05) * SENSITIVITY_TOP
+        // Never so low that the mouse is dead, unless the ini had it so.
+        value.max((base / SENSITIVITY_TOP).min(0.05)) * SENSITIVITY_TOP
     } else {
         value
     }
@@ -150,7 +151,8 @@ impl<A: AudioOut> Session<A> {
                 format!("{VOLUME_PREFIX}{}", c.editor_id)
             }
         };
-        if !self.settings.set(&key, from_row(&key, value)) {
+        let value = from_row(&key, value, self.settings.base(&key));
+        if !self.settings.set(&key, value) {
             return;
         }
         match key.as_str() {
@@ -179,5 +181,18 @@ impl<A: AudioOut> Session<A> {
             })
             .collect();
         audio.set_user_volumes(self.settings.get(MASTER_VOLUME), &volumes);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_reset_gives_a_small_ini_sensitivity_back() {
+        let reset = |base| from_row(SENSITIVITY, to_row(SENSITIVITY, base), base);
+        assert!((reset(0.0005) - 0.0005).abs() < 1e-7);
+        // A slider dragged to its end still moves the view.
+        assert!((from_row(SENSITIVITY, 0.0, 0.0125) - 0.00125).abs() < 1e-7);
     }
 }

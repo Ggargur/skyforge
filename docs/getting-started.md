@@ -131,7 +131,7 @@ What is changed in the journal's [settings](ui.md#settings) is kept in the
 port's own `preferences.txt`, in the folder the launcher keeps
 (`~/.local/share/skyforge-launcher` on Linux, `%LOCALAPPDATA%` on Windows);
 `--preferences <FILE>` names another. The game's folder and ini files are
-never written. A run with `--max-frames` or `--screenshot-at` uses no file
+never written; `#` lines you add to the file are kept. A run with `--max-frames` or `--screenshot-at` uses no file
 unless one is named. The command line wins over the file, the file over the
 ini.
 
