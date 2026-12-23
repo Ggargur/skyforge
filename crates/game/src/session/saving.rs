@@ -397,6 +397,8 @@ impl<A: AudioOut> Session<A> {
             self.ai.as_mut(),
             Some(&mut self.rig.world),
         );
+        // Who was in which trigger is the save's to say.
+        self.rig.world.forget_occupants();
         let Some(sc) = self.scripts.as_mut() else {
             return;
         };

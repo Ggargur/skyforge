@@ -265,6 +265,8 @@ pub struct RuntimeSnapshot {
     pub character: crate::character::Character,
     /// Map markers whose flags differ from their records'.
     pub markers: crate::markers::MarkerSnapshot,
+    /// Who is inside which trigger volume.
+    pub triggers: crate::triggers::TriggerSnapshot,
     /// The player's level, experience and perk points, and the levels
     /// leveled things keep.
     pub progression: crate::progression::ProgressionSnapshot,
@@ -512,6 +514,7 @@ impl Runtime {
             character,
             // A request the host has not taken is not saved.
             race_menu: _,
+            triggers,
         } = &mut *guard;
         let character = character.clone();
         let scenes = scenes.snapshot();
@@ -529,6 +532,7 @@ impl Runtime {
             ..controls.clone()
         };
         let markers = markers.snapshot();
+        let triggers = triggers.snapshot();
         let progression = guard_progression;
         let resets = guard_resets;
         let owners = guard_owners;
@@ -825,6 +829,7 @@ impl Runtime {
             favorites,
             character,
             markers,
+            triggers,
             progression,
             resets,
             owners,
@@ -1126,6 +1131,7 @@ impl Runtime {
         // A save naming something else than a race has the record's.
         st.character.look = st.character.look.filter(|l| st.race_info(l.race).is_some());
         st.race_menu = false;
+        st.triggers.restore(&snap.triggers);
         st.restore_progression(&snap.progression);
         st.restore_resets(&snap.resets);
         st.restore_owners(&snap.owners);

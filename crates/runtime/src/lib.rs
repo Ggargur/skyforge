@@ -420,6 +420,7 @@ pub mod tether;
 pub mod text_tags;
 mod time_skip;
 pub mod training;
+pub mod triggers;
 mod weather;
 
 pub use activation::{DefaultAction, Teleport};
@@ -440,8 +441,8 @@ pub use natives::IMPLEMENTED;
 pub use quest::{ObjectiveState, QuestStatus};
 pub use quest_targets::{MAX_QUEST_TARGETS, QuestTarget};
 pub use runtime::{
-    Activated, EnableChanges, LoadedRef, MAX_QUEUED_TELEPORTS, Placement, RefInfo, Runtime,
-    RuntimeStats, StartupReport,
+    Activated, EnableChanges, LoadedRef, MAX_QUEUED_TELEPORTS, PackagePhase, Placement, RefInfo,
+    Runtime, RuntimeStats, StartupReport,
 };
 pub use snapshot::{
     ActorSnapshot, ActorValuesSnapshot, AliasSnapshot, CommandSnapshot, InventorySnapshot,

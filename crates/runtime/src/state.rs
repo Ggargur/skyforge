@@ -374,6 +374,7 @@ pub(crate) struct State {
     pub(crate) favorites: crate::favorites::FavoritesData,
     /// Map markers whose flags play or scripts changed (`markers.rs`).
     pub(crate) markers: crate::markers::MarkerData,
+    pub(crate) triggers: crate::triggers::TriggerData,
     /// The player's level, experience and perk points (`progression.rs`).
     pub(crate) progression: crate::progression::ProgressionData,
     /// Trainings taken, legendary skills and the training menu's requests
@@ -473,6 +474,7 @@ impl State {
             tethers: Default::default(),
             favorites: Default::default(),
             markers: Default::default(),
+            triggers: Default::default(),
             progression: Default::default(),
             training: Default::default(),
             level_hold: Default::default(),

@@ -43,6 +43,7 @@ pub(super) struct AiPerf {
     moved: usize,
     visits: usize,
     away: usize,
+    sensing: Duration,
 }
 
 impl AiPerf {
@@ -56,13 +57,16 @@ impl AiPerf {
         self.moved += s.moved;
         self.visits += s.visits;
         self.away = s.away;
+        self.sensing += s.sensing;
     }
 
     pub(super) fn report(&self) -> String {
         let mean = self.total.as_secs_f64() * 1e3 / self.frames.max(1) as f64;
+        let sensing = self.sensing.as_secs_f64() * 1e3 / self.frames.max(1) as f64;
         format!(
             "ai: {} frames, {mean:.3} ms mean, {:.3} ms worst; {} actors at exit ({} most), \
-             {} paths, {} moved to another space, {} visits, {} away",
+             {} paths, {} moved to another space, {} visits, {} away; {sensing:.4} ms a frame \
+             sensing triggers",
             self.frames,
             self.worst.as_secs_f64() * 1e3,
             self.actors,
