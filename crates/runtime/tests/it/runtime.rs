@@ -728,3 +728,22 @@ fn what_is_written_after_start_stays() {
         assert_eq!(mine(&rt), Some(5), "{call}");
     }
 }
+
+/// Saved after any number of instructions, the caller still writes after
+/// the reset: no save point finds it waiting for the start.
+#[test]
+fn a_load_between_start_and_the_write_keeps_the_write() {
+    for ops in 1..6 {
+        let (mut rt, _log) = booted();
+        let quest = Value::Object(obj(LATER_QUEST, "LaterScript"));
+        rt.vm_mut()
+            .call_static("Starter", "Go", vec![quest])
+            .expect("starter");
+        rt.run_ops(ops);
+        let snap = rt.snapshot();
+        let (mut loaded, _log) = runtime();
+        loaded.restore(&snap);
+        loaded.run_ops(1_000_000);
+        assert_eq!(mine(&loaded), Some(5), "saved after {ops}");
+    }
+}
