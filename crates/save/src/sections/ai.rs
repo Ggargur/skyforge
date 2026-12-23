@@ -261,6 +261,7 @@ fn read_procedure(r: &mut Reader<'_>) -> Result<Option<Procedure>> {
     let tries = r.u8()?;
     let seek_again = r.bool()?;
     Ok(phase.map(|phase| Procedure {
+        unread: false,
         kind,
         phase,
         patrol,

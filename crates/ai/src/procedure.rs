@@ -315,6 +315,9 @@ pub struct Procedure {
     pub seek_again: bool,
     /// Where the followed target was at the last tick (not saved).
     pub last_target: Option<Vec3>,
+    /// The furniture the package names was not there to be taken when it
+    /// was looked for (not saved).
+    pub unread: bool,
 }
 
 /// Failed walks to a marker before a procedure does without.
@@ -353,6 +356,7 @@ impl Procedure {
             tries: 0,
             seek_again: false,
             last_target: None,
+            unread: false,
         }
     }
 
@@ -781,12 +785,21 @@ impl Procedure {
 
     /// Sit, UseIdleMarker: hold a marker of `uses` until the package ends.
     fn sit(&mut self, i: &mut ProcInput<'_>, uses: &[MarkerUse]) -> Order {
+        // A cell's furniture is read on a worker, and may come after the
+        // package was chosen (the player's, after a load): then it is
+        // looked for again.
+        let names = [i.place_ref, i.target_ref];
+        let there = names.iter().flatten().any(|r| i.furniture.get(*r).is_some());
+        if there && std::mem::take(&mut self.unread) {
+            self.phase = Phase::Start;
+        }
         if let Some(o) = self.retry(i) {
             return o;
         }
         if self.seeking()
             && let Some(centre) = i.centre.or(i.target)
         {
+            self.unread = !there && names.iter().any(Option::is_some);
             let area = i.area;
             // A package that names its furniture takes whatever marker it
             // has: a cot's (the Temple's wounded rest on them) is a bed's.
@@ -1682,6 +1695,24 @@ mod tests {
         let mut p = Procedure::new(ProcedureKind::Sit);
         let o = sim.tick(&mut p, Some(at), 0.0, None);
         assert!(matches!(o, Order::Go { .. }), "{o:?}");
+    }
+
+    #[test]
+    fn a_seat_read_after_the_package_was_chosen_is_still_taken() {
+        let at = Vec3::new(300.0, 0.0, 0.0);
+        let mut sim = Sim::new(at + Vec3::new(0.0, 40.0, 0.0));
+        sim.frozen = true;
+        sim.place_ref = Some(gid(1));
+        let mut p = Procedure::new(ProcedureKind::Sit);
+        for _ in 0..3 {
+            let o = sim.tick(&mut p, Some(at), 0.0, None);
+            assert!(!matches!(o, Order::Use(_)), "{o:?}");
+        }
+        sim.furniture
+            .set_cell(gid(0x100), vec![chair(1, at, MarkerUse::Sit)]);
+        let o = sim.tick(&mut p, Some(at), 0.0, None);
+        assert!(matches!(o, Order::Go { .. } | Order::Use(_)), "{o:?}");
+        assert!(sim.furniture.seat_of(gid(0x77)).is_some(), "{o:?}");
     }
 
     /// A walk that fails now and then (crowds, doors) does not end a
