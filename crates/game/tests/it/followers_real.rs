@@ -675,6 +675,24 @@ fn an_order_that_cannot_be_done_is_given_up() {
     for bad in [[f32::NAN; 3], [1e30; 3], [0.0, 0.0, -1e30]] {
         assert_eq!(order(&mut r, FavorOrder::Go(bad), 5), None, "{bad:?}");
     }
+    // A book is fetched like anything else, unless it bars favours.
+    let book = GlobalFormId(381418);
+    let base = r.session.runtime().and_then(|rt| rt.base_of(book));
+    let base = base.expect("a book");
+    let bar = |r: &mut Headless, on: bool| {
+        let rt = r.session.runtime_mut().expect("runtime");
+        let it = ObjRef::new(form_handle(book), "ObjectReference");
+        rt.vm_mut()
+            .call_method(it, "SetNoFavorAllowed", vec![Value::Bool(on)]);
+        wait(r, 10);
+    };
+    bar(&mut r, true);
+    assert_eq!(order(&mut r, FavorOrder::PickUp(book), 600), None);
+    let has = |r: &Headless| r.session.runtime().expect("runtime").item_count(j, base);
+    assert_eq!(has(&r), 0, "refused");
+    bar(&mut r, false);
+    assert_eq!(order(&mut r, FavorOrder::PickUp(book), 2600), None);
+    assert_eq!(has(&r), 1, "fetched");
     let kettle = GlobalFormId(381404);
     let rt = r.session.runtime_mut().expect("runtime");
     let me = rt.player();

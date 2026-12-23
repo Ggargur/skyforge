@@ -522,7 +522,8 @@ follows the player: vanilla's `DialogueFollower` and its
 - **Favours.** "I need you to do something" calls `Actor.SetDoingFavor`
   on a teammate that takes orders (`SetPlayerTeammate`'s `abCanDoFavor`,
   saved). While it awaits an order the activate key on an item sends it to
-  pick the thing up (theft as if the player took it), and on a place to go
+  pick the thing up (theft as if the player took it; refused on what a
+  script barred with `SetNoFavorAllowed`), and on a place to go
   there and wait; on anything else the key does what it always does. It
   says its own line when it sets out, cannot, or leaves. Tab or Escape, a
   fight, a load door, distance, time, death, dismissal and a load end it

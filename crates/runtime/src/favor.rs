@@ -9,6 +9,8 @@
 //!   alive and enabled, in the state, one at a time; the vanilla
 //!   follower dialogue's lines call it. `IsDoingFavor` and the condition
 //!   `IsInFavorState` answer it.
+//! - The host refuses an order on a reference a script barred
+//!   (`ObjectReference.SetNoFavorAllowed`).
 //! - The state and its order are not saved: a load ends them.
 //!   TODO(unverified): whether the original's save keeps them.
 

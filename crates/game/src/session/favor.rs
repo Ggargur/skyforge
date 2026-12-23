@@ -183,7 +183,9 @@ impl<A: AudioOut> Session<A> {
         if let End::Done(FavorOrder::PickUp(item)) = end {
             let taken = self.with_items(|items, cx, _| {
                 let sent = cx.rt.activate(item, Some(actor));
-                sent.action == sky_runtime::DefaultAction::PickUp && items.fetch(cx, item, actor)
+                // A book would open for the player: it is taken too.
+                use sky_runtime::DefaultAction::{PickUp, Read};
+                matches!(sent.action, PickUp | Read) && items.fetch(cx, item, actor)
             });
             eprintln!("favor: {:08x} fetched {taken:?}", actor.0);
         }
@@ -245,6 +247,12 @@ impl<A: AudioOut> Session<A> {
         };
         let target = match order {
             FavorOrder::Go(p) => Vec3::from(p),
+            // A quest's thing no teammate fetches (`SetNoFavorAllowed`).
+            FavorOrder::PickUp(item)
+                if rt.reference_info(item).is_some_and(|i| i.no_favor_allowed) =>
+            {
+                return Some(End::Cannot);
+            }
             FavorOrder::PickUp(item) => match rt.position(item) {
                 Some(p) if !rt.is_disabled(item) && !rt.is_held(item) => Vec3::from(p),
                 _ => return Some(End::Cannot),
