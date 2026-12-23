@@ -3425,9 +3425,12 @@ impl Combat {
                     continue;
                 }
                 let c = actor.capsule();
-                consider(id, actor.feet(), c.radius, c.height);
+                // Arrows and missiles fly through a ghost.
+                if !rt.is_ghost(id) {
+                    consider(id, actor.feet(), c.radius, c.height);
+                }
             }
-            if a.shooter != player.0 && player_alive {
+            if a.shooter != player.0 && player_alive && !rt.is_ghost(player.0) {
                 consider(player.0, player.1, PLAYER_RADIUS, PLAYER_HEIGHT);
             }
             match (best, wall) {
@@ -3838,11 +3841,14 @@ impl Combat {
         // `ShouldAttackKill`: the blow takes the last of its health and
         // the blow can kill it (an essential actor bleeds out, a
         // protected one too unless the player strikes).
-        let can_die = may_be_killed(
-            rt.is_essential(target),
-            rt.is_protected(target),
-            attacker == rt.player(),
-        );
+        // Nor does a killmove play on a ghost or the invulnerable.
+        let can_die = !rt.is_ghost(target)
+            && !rt.is_invulnerable(target)
+            && may_be_killed(
+                rt.is_essential(target),
+                rt.is_protected(target),
+                attacker == rt.player(),
+            );
         let would_kill = can_die
             && health > 0.0
             && self.blow_estimate(rt, attacker, target, swing, power) >= health;
@@ -4235,6 +4241,7 @@ impl Combat {
         ai.actors()
             .iter()
             .filter(|a| !rt.is_dead(a.reference) && !rt.is_disabled(a.reference))
+            .filter(|a| !rt.is_ghost(a.reference))
             .filter(|a| in_reach(feet, yaw, a.feet(), reach + a.capsule().radius))
             .min_by(|a, b| a.feet().distance(feet).total_cmp(&b.feet().distance(feet)))
             .map(|a| a.reference)
@@ -4338,6 +4345,22 @@ impl Combat {
     fn apply(&mut self, rt: &mut Runtime, s: Strike) -> Blow {
         use sky_records::perk::entry_point as ep;
         let player = rt.player();
+        // A blow goes through a ghost: no perks, no crime, no effects.
+        if rt.is_ghost(s.target) {
+            return Blow {
+                attacker: s.attacker,
+                target: s.target,
+                raw: s.raw,
+                damage: 0.0,
+                power: s.power,
+                blocked: false,
+                kind: s.kind,
+                outcome: HitOutcome::Ignored,
+                sneak: 1.0,
+                source: s.source,
+                blocked_with: None,
+            };
+        }
         // The perks of the one who hits, then of the one hit.
         let tabs = [s.source, Some(s.target)];
         let mut raw = s.raw;

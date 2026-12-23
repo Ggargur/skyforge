@@ -242,6 +242,14 @@ pub struct RuntimeSnapshot {
     pub progression: crate::progression::ProgressionSnapshot,
     /// Bases whose protected flag scripts set.
     pub protected: Vec<(GlobalFormId, bool)>,
+    /// References `Actor.SetGhost` changed.
+    pub ghosts: Vec<(GlobalFormId, bool)>,
+    /// Bases `ActorBase.SetInvulnerable` changed.
+    pub invulnerable: Vec<(GlobalFormId, bool)>,
+    /// References `Actor.AllowPCDialogue` changed.
+    pub pc_dialogue: Vec<(GlobalFormId, bool)>,
+    /// Locations `Location.SetCleared` changed.
+    pub cleared: Vec<(GlobalFormId, bool)>,
     pub quests: Vec<(GlobalFormId, QuestState)>,
     /// Faction, other faction, reaction.
     pub reactions: Vec<(GlobalFormId, GlobalFormId, u32)>,
@@ -642,6 +650,10 @@ impl Runtime {
             // Caches of looks, never saved.
             looked_states: _,
             looked_values: _,
+            ghosts,
+            invulnerable,
+            pc_dialogue,
+            cleared,
         } = actors;
         let crate::actor_values::CombatData {
             targets,
@@ -795,6 +807,17 @@ impl Runtime {
         essential.sort_unstable();
         let mut protected: Vec<_> = protected.iter().map(|(&k, &v)| (k, v)).collect();
         protected.sort_unstable();
+        let mut ghosts: Vec<_> = ghosts.iter().map(|(&k, &v)| (k, v)).collect();
+        ghosts.sort_unstable();
+        let mut invulnerable: Vec<_> = invulnerable
+            .iter()
+            .map(|(&k, &v)| (k, v))
+            .collect();
+        invulnerable.sort_unstable();
+        let mut pc_dialogue: Vec<_> = pc_dialogue.iter().map(|(&k, &v)| (k, v)).collect();
+        pc_dialogue.sort_unstable();
+        let mut cleared: Vec<_> = cleared.iter().map(|(&k, &v)| (k, v)).collect();
+        cleared.sort_unstable();
         let stats: Vec<_> = stats.iter().map(|(k, &v)| (k.clone(), v)).collect();
         let mut packages: Vec<_> = packages.iter().map(|(&k, &v)| (k, v)).collect();
         packages.sort_unstable();
@@ -866,6 +889,10 @@ impl Runtime {
             player_marker,
             progression,
             protected,
+            ghosts,
+            invulnerable,
+            pc_dialogue,
+            cleared,
             questions: questions.save(&self.vm),
             quests,
             reactions,
@@ -1144,6 +1171,12 @@ impl Runtime {
         }
         st.actors.essential = snap.essential.iter().copied().collect();
         st.actors.protected = snap.protected.iter().copied().collect();
+        st.actors.ghosts = snap.ghosts.iter().copied().collect();
+        st.actors.invulnerable = snap.invulnerable.iter().copied().collect();
+        st.actors.pc_dialogue = snap.pc_dialogue.iter().copied().collect();
+        st.actors.cleared = snap.cleared.iter().copied().collect();
+        st.actors.pc_dialogue = snap.pc_dialogue.iter().copied().collect();
+        st.actors.cleared = snap.cleared.iter().copied().collect();
         st.actors.stats = snap
             .stats
             .iter()

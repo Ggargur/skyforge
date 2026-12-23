@@ -421,6 +421,10 @@ fn runtime_diff(a: &RuntimeSnapshot, b: &RuntimeSnapshot) -> Vec<String> {
         user_logs,
         vm,
         weather,
+        ghosts,
+        invulnerable,
+        pc_dialogue,
+        cleared,
     } = a;
     let sky_papyrus::VmSnapshot {
         arrays,
@@ -472,6 +476,10 @@ fn runtime_diff(a: &RuntimeSnapshot, b: &RuntimeSnapshot) -> Vec<String> {
         &mut o,
     );
     list("essential", essential, &b.essential, &mut o);
+    list("ghosts", ghosts, &b.ghosts, &mut o);
+    list("invulnerable", invulnerable, &b.invulnerable, &mut o);
+    list("pc_dialogue", pc_dialogue, &b.pc_dialogue, &mut o);
+    list("cleared", cleared, &b.cleared, &mut o);
     list("evaluate", evaluate, &b.evaluate, &mut o);
     one("favorites", favorites, &b.favorites, &mut o);
     list("form_lists", form_lists, &b.form_lists, &mut o);

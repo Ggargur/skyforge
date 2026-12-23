@@ -8,7 +8,7 @@ use std::sync::Arc;
 use sky_loadorder::GlobalFormId;
 use sky_papyrus::{MemoryLog, NativeResult, ObjRef, Value};
 use sky_records::RecordView;
-use sky_runtime::{Runtime, form_handle};
+use sky_runtime::{Approach, Runtime, form_handle};
 use sky_vfs::Vfs;
 use sky_world::World;
 
@@ -196,5 +196,43 @@ fn the_companions_raise_the_player_s_rank() {
         let after = ask(g, "GetFactionRank").to_int();
         println!("C03: rank {before} -> {after}");
         after == before + 1
+    });
+}
+
+/// Waking Nightmare: once the confrontation is over, Erandur is made
+/// invulnerable while the player speaks to him.
+#[test]
+#[ignore]
+fn erandur_takes_no_harm_after_the_confrontation() {
+    let Some(dir) = data() else { return };
+    let natives = [("ActorBase", "SetInvulnerable")];
+    both(&dir, &natives, |g| {
+        let q = g.quest("DA16");
+        g.start(q.0);
+        g.call(q.0, "QF_DA16_000242AF", "Fragment_122");
+        let erandur = g.alias(&q, "ErandurAlias").expect("Erandur");
+        let full = g.rt.actor_value(erandur, "Health").expect("health");
+        g.rt.damage_health(erandur, None, full / 2.0);
+        let left = g.rt.actor_value(erandur, "Health").expect("health");
+        println!("DA16: Erandur {full} -> {left}");
+        left == full
+    });
+}
+
+/// Dead Men's Respite: the ghost of the bard is not to be spoken to until
+/// the quest says so.
+#[test]
+#[ignore]
+fn the_dead_bard_is_not_talked_to() {
+    let Some(dir) = data() else { return };
+    let natives = [("Actor", "AllowPCDialogue")];
+    both(&dir, &natives, |g| {
+        let q = g.quest("MS05_dunDeadMensRespiteQST");
+        g.start(q.0);
+        g.call(q.0, "QF_MS05_dunDeadMensRespiteQST_00016C8D", "Fragment_18");
+        let bard = g.alias(&q, "Bard").expect("Bard");
+        let approach = g.rt.approach(bard);
+        println!("MS05: the bard: {approach:?}");
+        approach.is_none()
     });
 }

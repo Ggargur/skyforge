@@ -20,6 +20,8 @@ use crate::state::State;
 const ACBS_PC_LEVEL_MULT: u32 = 0x80;
 /// `ACBS` flag: ghost.
 const ACBS_IS_GHOST: u32 = 0x2000_0000;
+/// `ACBS` flag: nothing harms the actor (UESP "Mod File Format/NPC_").
+const ACBS_INVULNERABLE: u32 = 0x8000_0000;
 /// `ACBS` flag: the actor does not bleed (no blood where it is struck).
 const ACBS_DOESNT_BLEED: u32 = 0x0001_0000;
 /// `ACBS` flag: the actor is essential (it does not die, it bleeds out).
@@ -106,6 +108,14 @@ pub(crate) struct ActorData {
     /// Bases whose protected flag scripts set (`ActorBase.SetProtected`,
     /// or `SetEssential(true)`, which clears it).
     pub(crate) protected: HashMap<GlobalFormId, bool>,
+    /// References `Actor.SetGhost` changed: what it said last.
+    pub(crate) ghosts: HashMap<GlobalFormId, bool>,
+    /// Bases `ActorBase.SetInvulnerable` changed.
+    pub(crate) invulnerable: HashMap<GlobalFormId, bool>,
+    /// References `Actor.AllowPCDialogue` changed.
+    pub(crate) pc_dialogue: HashMap<GlobalFormId, bool>,
+    /// Locations `Location.SetCleared` changed.
+    pub(crate) cleared: HashMap<GlobalFormId, bool>,
     /// The misc stats (`Game.QueryStat`), by lowercase name (see
     /// `stats.rs`).
     pub(crate) stats: std::collections::BTreeMap<String, i32>,
@@ -591,14 +601,45 @@ impl State {
         }
     }
 
-    /// `IsGhost`: the base's `ACBS` ghost flag.
+    /// Whether an actor is a ghost: as `SetGhost` last said of the
+    /// reference, else its base's `ACBS` flag. Blows and arrows go
+    /// through a ghost and nobody else's harmful magic lands on it
+    /// (the Creation Kit wiki's "Is Ghost": no damage, weapons pass
+    /// through without hit effects or hit events; read from a web
+    /// search's excerpt).
     pub fn is_ghost(&mut self, actor: GlobalFormId) -> Option<bool> {
-        let base = self.actor_base(actor)?;
-        Some(
-            self.npc_info(base)
-                .acbs
-                .is_some_and(|a| a.flags & ACBS_IS_GHOST != 0),
-        )
+        self.actor_base(actor)?;
+        Some(match self.actors.ghosts.get(&actor) {
+            Some(&set) => set,
+            None => {
+                let base = self.actor_base(actor)?;
+                self.base_flag(base, ACBS_IS_GHOST)
+            }
+        })
+    }
+
+    /// Whether an `NPC_` base is invulnerable: as scripts last set it,
+    /// else its `ACBS` flag.
+    pub fn base_invulnerable(&mut self, base: GlobalFormId) -> bool {
+        match self.actors.invulnerable.get(&base) {
+            Some(&set) => set,
+            None => self.base_flag(base, ACBS_INVULNERABLE),
+        }
+    }
+
+    /// Whether an actor is invulnerable: it is struck as anyone is, but
+    /// takes no damage and no harmful effect (UESP "Creation Kit
+    /// Usage", read from a web search's excerpt). `Kill` still kills it
+    /// (TODO(unverified); essential and protected are what hold off a
+    /// death).
+    pub fn is_invulnerable(&mut self, actor: GlobalFormId) -> bool {
+        self.actor_base(actor)
+            .is_some_and(|base| self.base_invulnerable(base))
+    }
+
+    /// Whether nothing harms `actor`: a ghost or invulnerable.
+    pub(crate) fn unharmed(&mut self, actor: GlobalFormId) -> bool {
+        self.is_ghost(actor).unwrap_or(false) || self.is_invulnerable(actor)
     }
 
     /// Whether an actor bleeds: its base lacks the `ACBS` "doesn't
@@ -736,11 +777,23 @@ impl State {
         let me = self.player;
         if self.is_sneaking(me) && target != Some(me) && flags & RACE_ALLOW_PICKPOCKET != 0 {
             Some(Approach::Pickpocket)
-        } else if target.is_none() && flags & RACE_ALLOW_PC_DIALOGUE != 0 {
+        } else if target.is_none() && self.may_talk_to_player(actor, flags) {
             Some(Approach::Talk)
         } else {
             None
         }
+    }
+
+    /// Whether the player may talk to `actor`: what `AllowPCDialogue`
+    /// last said of it, else its race's flag (`race`).
+    fn may_talk_to_player(&self, actor: GlobalFormId, race: u32) -> bool {
+        let said = self.actors.pc_dialogue.get(&actor).copied();
+        said.unwrap_or(race & RACE_ALLOW_PC_DIALOGUE != 0)
+    }
+
+    /// Whether a script marked the location cleared.
+    pub fn location_cleared(&self, location: GlobalFormId) -> bool {
+        self.actors.cleared.get(&location) == Some(&true)
     }
 
     /// `IsDead`: started dead or killed by a script (there is no health

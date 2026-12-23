@@ -2074,6 +2074,29 @@ impl State {
                 out.kept_off += 1;
                 continue;
             }
+            // Nobody else's harm lands on a ghost or the invulnerable;
+            // a hostile spell still strikes the latter.
+            if c.caster != Some(c.target)
+                && (def.hostile() || def.detrimental())
+                && self.unharmed(c.target)
+            {
+                if def.hostile()
+                    && !hit_sent
+                    && def.flags & MGEF_NO_HIT_EVENT == 0
+                    && !self.is_ghost(c.target).unwrap_or(false)
+                {
+                    hit_sent = true;
+                    self.commands.push_back(Command::Hit {
+                        target: c.target,
+                        attacker: c.caster,
+                        source: Some(c.item.id),
+                        power: false,
+                        blocked: false,
+                    });
+                }
+                out.kept_off += 1;
+                continue;
+            }
             let factor = self.resistance_factor(c.target, def, c.item);
             if factor <= 0.0 {
                 out.kept_off += 1;
@@ -2436,6 +2459,10 @@ impl State {
         amount: f32,
     ) -> (f32, Option<HitOutcome>) {
         if !amount.is_finite() || amount <= 0.0 {
+            return (0.0, None);
+        }
+        // What was on it before it could not be harmed takes nothing.
+        if def.detrimental() && caster != Some(target) && self.unharmed(target) {
             return (0.0, None);
         }
         let mut values = vec![(def.actor_value, 1.0)];

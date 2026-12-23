@@ -468,6 +468,55 @@ fn set_protected(st: &mut State, c: &NativeCall<'_>) -> Res {
     Ok(Value::None)
 }
 
+/// `Actor.SetGhost` (`abIsGhost` defaults to true).
+fn set_ghost(st: &mut State, c: &NativeCall<'_>) -> Res {
+    let id = this_actor(st, c)?;
+    let on = boolean(c, 0, true);
+    st.actors.ghosts.insert(id, on);
+    Ok(Value::None)
+}
+
+/// `ActorBase.SetInvulnerable` (`abInvulnerable` defaults to true): for
+/// every actor of the base.
+fn set_invulnerable(st: &mut State, c: &NativeCall<'_>) -> Res {
+    let base = this_npc(st, c)?;
+    let on = boolean(c, 0, true);
+    st.actors.invulnerable.insert(base, on);
+    Ok(Value::None)
+}
+
+fn base_is_invulnerable(st: &mut State, c: &NativeCall<'_>) -> Res {
+    let base = this_npc(st, c)?;
+    Ok(Value::Bool(st.base_invulnerable(base)))
+}
+
+/// `Actor.AllowPCDialogue`: "overrides the race flag on an actor and
+/// determines if he can talk to the player in dialogue menu"
+/// (`Actor.psc`).
+fn allow_pc_dialogue(st: &mut State, c: &NativeCall<'_>) -> Res {
+    let id = this_actor(st, c)?;
+    let on = boolean(c, 0, true);
+    st.actors.pc_dialogue.insert(id, on);
+    Ok(Value::None)
+}
+
+/// `Location.SetCleared` (`abCleared` defaults to true). The cells of the
+/// location left so far wait the time of a cleared cell before they
+/// reset, or the usual one again.
+fn set_cleared(st: &mut State, c: &NativeCall<'_>) -> Res {
+    let loc = this_typed(st, c, "Location")?;
+    let on = boolean(c, 0, true);
+    st.actors.cleared.insert(loc, on);
+    st.attach_leveling();
+    st.world.cells_of_location_cleared(loc, on);
+    Ok(Value::None)
+}
+
+fn is_cleared(st: &mut State, c: &NativeCall<'_>) -> Res {
+    let loc = this_typed(st, c, "Location")?;
+    Ok(Value::Bool(st.location_cleared(loc)))
+}
+
 /// `ActorBase.IsEssential`: the base's flag as scripts last set it.
 fn base_is_essential(st: &mut State, c: &NativeCall<'_>) -> Res {
     let base = this_npc(st, c)?;
@@ -1074,6 +1123,12 @@ pub(crate) fn function(class: &str, name: &str) -> Option<Native> {
         ("Actor", "IsEssential") => actor_is_essential,
         ("Actor", "Resurrect") => resurrect,
         ("Actor", "IsGhost") => is_ghost,
+        ("Actor", "SetGhost") => set_ghost,
+        ("Actor", "AllowPCDialogue") => allow_pc_dialogue,
+        ("Location", "SetCleared") => set_cleared,
+        ("Location", "IsCleared") => is_cleared,
+        ("ActorBase", "SetInvulnerable") => set_invulnerable,
+        ("ActorBase", "IsInvulnerable") => base_is_invulnerable,
         ("Actor", "GetLevel") => get_level,
         ("Actor", "AddPerk") => add_perk,
         ("Actor", "AddSpell") => add_spell,

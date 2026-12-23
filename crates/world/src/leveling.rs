@@ -707,6 +707,23 @@ impl World<'_> {
         }
     }
 
+    /// `Location.SetCleared`: the cells of `location` left so far were
+    /// cleared, or not.
+    pub fn cells_of_location_cleared(&self, location: GlobalFormId, cleared: bool) {
+        // The locations are read with no lock held.
+        let left: Vec<GlobalFormId> = self.leveling.cell_lock().left.keys().copied().collect();
+        let mine: Vec<GlobalFormId> = left
+            .into_iter()
+            .filter(|&c| self.cell_location(c) == Some(location))
+            .collect();
+        let mut cells = self.leveling.cell_lock();
+        for cell in mine {
+            if let Some(l) = cells.left.get_mut(&cell) {
+                l.cleared = cleared;
+            }
+        }
+    }
+
     /// Drops the levels kept for the references of `cell` and its zone's
     /// lock, as the module docs say, and lists them.
     fn reset_cell(&self, cell: GlobalFormId) {

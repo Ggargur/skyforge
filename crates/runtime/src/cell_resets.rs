@@ -322,6 +322,8 @@ impl State {
         self.set_teammate(id, false, true);
         self.set_combat_target(id, None);
         self.controls.restrained.remove(&id);
+        self.actors.ghosts.remove(&id);
+        self.actors.pc_dialogue.remove(&id);
         // A respawn parts a cart and its horse.
         self.tethers.retain(|&cart, t| cart != id && t.horse != id);
         self.riders.retain(|&r, v| r != id && *v != id);
@@ -378,7 +380,11 @@ impl Runtime {
         st.shown_cells.remove(&cell);
         st.attach_leveling();
         if st.level_hold_attached() {
-            let cleared = st.cell_cleared(refs);
+            let marked = st
+                .world
+                .cell_location(cell)
+                .is_some_and(|l| st.location_cleared(l));
+            let cleared = marked || st.cell_cleared(refs);
             st.world.cell_hidden(cell, cleared);
         }
     }

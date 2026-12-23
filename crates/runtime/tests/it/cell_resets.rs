@@ -123,6 +123,34 @@ fn a_cell_with_hostile_actors_all_dead_is_cleared_and_waits_longer() {
 }
 
 #[test]
+fn a_location_set_cleared_keeps_its_cells_cleared_and_is_saved() {
+    let w = world();
+    let mut rt = runtime_on(w.clone());
+    let cave = || ObjRef::new(form_handle(lid(CAVE_LOCATION)), "Location");
+    let set = |rt: &mut Runtime, on| {
+        call(rt, cave(), "SetCleared", vec![sky_papyrus::Value::Bool(on)]);
+    };
+    let cleared = |w: &World<'_>| w.leveling().cells()[&lid(CAVE)].cleared;
+    // Left with its actors alive, then marked: the longer wait.
+    rt.cell_shown(lid(CAVE));
+    rt.cell_hidden(lid(CAVE), &cave_refs());
+    set(&mut rt, true);
+    assert!(cleared(&w));
+    assert!(call(&mut rt, cave(), "IsCleared", vec![]).truthy());
+    // Left while marked, as cleared as one whose hostiles are dead.
+    rt.cell_shown(lid(CAVE));
+    rt.cell_hidden(lid(CAVE), &cave_refs());
+    assert!(cleared(&w));
+    let other = world();
+    let mut copy = runtime_on(other.clone());
+    copy.restore(&rt.snapshot());
+    assert!(call(&mut copy, cave(), "IsCleared", vec![]).truthy());
+    set(&mut copy, false);
+    assert!(!cleared(&other));
+    assert!(!call(&mut copy, cave(), "IsCleared", vec![]).truthy());
+}
+
+#[test]
 fn the_timers_and_the_zones_levels_survive_a_save() {
     let w = world();
     let mut rt = runtime_on(w.clone());

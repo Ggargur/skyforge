@@ -253,12 +253,13 @@ impl MapMenu {
         Some([left, top, right, bottom])
     }
 
-    /// The local map's title: the place's name.
-    pub fn set_title(&mut self, name: &str) {
-        self.menu.invoke(
-            &format!("{LOCAL}.SetTitle"),
-            &[Value::String(name.to_owned())],
-        );
+    /// The local map's title: the place's name, and `cleared`, the word
+    /// for a cleared one (the movie puts it in brackets; left out, it
+    /// shows none).
+    pub fn set_title(&mut self, name: &str, cleared: Option<&str>) {
+        let mut args = vec![Value::String(name.to_owned())];
+        args.extend(cleared.map(|c| Value::String(c.to_owned())));
+        self.menu.invoke(&format!("{LOCAL}.SetTitle"), &args);
     }
 
     /// The clip that holds the list of markers shown.

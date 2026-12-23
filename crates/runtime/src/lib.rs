@@ -245,12 +245,25 @@
 //!   unique base's (`ACBS` `0x20`, `ActorBase.IsUnique`) essential flag
 //!   for good and calls `Kill`. Both natives send `OnDying` then
 //!   `OnDeath(killer)` (unverified for `KillSilent`, see its native); a
-//!   death or resurrection is reported with the changed references. `IsGhost` is the base's
-//!   `ACBS` flag `0x20000000`. `GetLevel` is the `ACBS` level; with the
+//!   death or resurrection is reported with the changed references. `GetLevel` is the `ACBS` level; with the
 //!   "PC level mult" flag (`0x80`) it is the multiplier (stored times
 //!   1000) times a player level fixed at 1, truncated, raised to the
 //!   calculated minimum, capped at the maximum when that is not 0, and at
 //!   least 1; 1 without `ACBS`.
+//! - A **ghost** (`Actor.SetGhost` of the reference, else `ACBS`
+//!   `0x20000000`): no blow or arrow touches it (no `OnHit`), and nobody
+//!   else's harmful or hostile effect lands on it or takes anything, nor
+//!   does a script's damage to its health. An **invulnerable** actor
+//!   (`ActorBase.SetInvulnerable`, else `ACBS` `0x80000000`) is struck
+//!   (`OnHit`, the fight goes on) and as unharmed. Neither gets a
+//!   killmove; `Kill` still kills both (TODO(unverified)). Unlike these,
+//!   essential and protected actors lose health and only do not die.
+//!   Falls and traps deal no damage here yet.
+//! - `AllowPCDialogue` overrides the race's "Allow PC Dialogue" flag for
+//!   one reference ([`Runtime::approach`]). `Location.SetCleared` and
+//!   `IsCleared`: the flag, under which the location's cells wait a
+//!   cleared cell's time to reset, and the local map says "cleared" (the
+//!   player killing everyone does not set it).
 //! - `HasSpell` is the base's `SPLO` list plus runtime additions;
 //!   `AddSpell` returns whether it added the spell (false for a form that
 //!   is not a `SPEL`, or one already known). An actor's perks are

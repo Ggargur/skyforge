@@ -122,13 +122,22 @@ impl<A: AudioOut> Session<A> {
             SpaceKey::Exterior(world) => (world, None),
         };
         let name = self.names.as_ref().and_then(|n| n.full(&self.world, place));
+        // `sCleared` beside the name of a cell whose location a script
+        // marked cleared.
+        let rt = self.scripts.as_ref().and_then(|s| s.host.runtime());
+        let cleared = self
+            .world
+            .cell_location(place)
+            .filter(|&l| rt.is_some_and(|rt| rt.location_cleared(l)))
+            .and(self.names.as_ref())
+            .and_then(|n| n.setting_texts(&self.world, &["sCleared"]).pop()?);
         let Some(menu) = self.ui.as_mut().and_then(|u| u.map()) else {
             return false;
         };
         if !menu.show_local(true) {
             return false;
         }
-        menu.set_title(&name.unwrap_or_default());
+        menu.set_title(&name.unwrap_or_default(), cleared.as_deref());
         let pins: Vec<Pin> = doors
             .into_iter()
             .map(|(at, name)| Pin {

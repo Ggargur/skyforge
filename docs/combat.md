@@ -490,6 +490,16 @@ loaded again (the corpse's ragdoll is too; the corpse stays headless).
 Whether a helmet goes with the head is not
 checked: partitions on its biped slots (30 to 43) stay with the body (#190).
 
+## Ghosts and the invulnerable
+
+A ghost (`Actor.SetGhost`, or the base's "Is Ghost" flag) is passed by:
+swings, arrows and missiles go through it, no `OnHit` comes, and nobody
+else's harmful magic takes hold. An invulnerable actor
+(`ActorBase.SetInvulnerable`, or the base's flag) is hit, fights back and
+loses nothing. Neither is picked for a killmove. Essential and protected
+actors are different: they are hurt and only do not die. Its own effects
+(a ghost's abilities) stay on a ghost.
+
 ## Bleedout
 
 An essential actor (or a protected one brought down by anybody but the
