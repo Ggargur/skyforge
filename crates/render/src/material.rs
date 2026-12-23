@@ -936,9 +936,9 @@ pub mod material_flags {
     /// threshold.
     pub const HOLES: u32 = 134217728;
     /// A multiplying blend ([`AlphaBlend::multiplies`](super::AlphaBlend::multiplies)).
+    pub const MODULATE: u32 = 268435456;
     /// [`super::Material::cover`].
     pub const COVER: u32 = 536870912;
-    pub const MODULATE: u32 = 268435456;
 }
 
 /// How a surface's height map moves its texture coordinates.

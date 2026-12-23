@@ -868,3 +868,31 @@ fn a_reset_gives_a_body_back_to_the_dead_who_respawn_and_to_the_living() {
     alive.cell_hidden(lid(LAIR), &lair_refs());
     whole(alive);
 }
+
+/// Only a living actor that would respawn were it dead comes back whole:
+/// a boss a script hid once (`dunHalldirBossBattle2`) stays hidden, and so
+/// does one a script moved elsewhere.
+#[test]
+fn a_reset_leaves_the_body_of_a_living_actor_that_stays() {
+    let w = world();
+    let mut rt = runtime_on(w.clone());
+    rt.cell_shown(lid(LAIR));
+    for r in lair_refs() {
+        rt.reference_loaded(r);
+    }
+    let faded = [LAIR_BOSS, LAIR_HERMIT, LAIR_BANDIT, LAIR_GUARD];
+    for a in faded {
+        let actor = ObjRef::new(form_handle(lid(a)), "Actor");
+        let to = vec![
+            sky_papyrus::Value::Float(0.0),
+            sky_papyrus::Value::Bool(false),
+        ];
+        call(&mut rt, actor, "SetAlpha", to);
+    }
+    rt.set_reference_location(lid(LAIR_BANDIT), [0.0; 3], [0.0; 3], lid(CAVE));
+    rt.cell_hidden(lid(LAIR), &lair_refs());
+    come_back(&mut rt, &w, 1000.0);
+    let mut left: Vec<_> = rt.bodies().iter().map(|b| b.actor).collect();
+    left.sort();
+    assert_eq!(left, [LAIR_BANDIT, LAIR_BOSS, LAIR_HERMIT].map(lid));
+}
