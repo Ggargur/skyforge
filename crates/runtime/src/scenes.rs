@@ -797,7 +797,7 @@ impl State {
                     if def.stops_quest_on_end
                         && let Some(q) = def.quest
                     {
-                        self.stop_quest_after_end(id, &def, q);
+                        self.stop_quest_after_end(id, def, q);
                     }
                 }
             }
