@@ -151,6 +151,17 @@ fn the_scripts_call_makes_a_character_and_a_load_takes_the_menu_down() {
     press(&mut r, KeyCode::ArrowLeft);
     assert_eq!(features(&mut r).weight, Some(95));
     r.until("the lighter body", 600, |_, scene| body_of(scene) != shown);
+    // The skin tone under it paints the face again and tints the body.
+    let shown = body(&r);
+    assert!(shown.contains("textures/facetint:"), "no painted face");
+    press(&mut r, KeyCode::ArrowDown);
+    // One way or the other: the worn tone may be at an end of the list.
+    press(&mut r, KeyCode::ArrowLeft);
+    if features(&mut r).tints.is_empty() {
+        press(&mut r, KeyCode::ArrowRight);
+    }
+    assert_eq!(features(&mut r).tints.len(), 1);
+    r.until("the other skin", 60, |_, scene| body_of(scene) != shown);
     tab(&mut r);
     let shown = body(&r);
     // Either way: the worn hair may be at an end of the list.
