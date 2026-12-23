@@ -68,6 +68,9 @@ impl<A: AudioOut> Session<A> {
         if self.menu_load.is_some() {
             return self.refuse_save(what, "a load is in progress");
         }
+        if self.holds_an_unsaved_pose() {
+            return self.refuse_save(what, "you cannot get up yet");
+        }
         let check = self.saves.flow.check_save();
         if let saves::SaveCheck::Refuse(why) = check {
             return self.refuse_save(what, why);
@@ -99,6 +102,17 @@ impl<A: AudioOut> Session<A> {
         self.write_save(pending, world);
     }
 
+    /// Whether a package's furniture still holds the player after the
+    /// scripts handed it back. Neither the pose nor the animation events
+    /// the scripts wait for are saved, so a load there would leave the
+    /// quest waiting for good; while the package drives, a load walks the
+    /// player there again.
+    ///
+    /// TODO(unverified): the original saves there; this is the port's.
+    fn holds_an_unsaved_pose(&self) -> bool {
+        self.furniture.package_seat().is_some() && !self.player_controls().ai_driven
+    }
+
     /// Says why nothing was saved.
     fn refuse_save(&mut self, what: &str, why: &str) {
         eprintln!("save: no {what}: {why}");
@@ -121,7 +135,7 @@ impl<A: AudioOut> Session<A> {
         if self.turn.is_dead() || !self.player_controls().saving {
             return;
         }
-        if self.travel.is_waiting() || self.teleport.is_some() {
+        if self.travel.is_waiting() || self.teleport.is_some() || self.holds_an_unsaved_pose() {
             return;
         }
         if matches!(self.saves.flow.check_save(), saves::SaveCheck::Refuse(_)) {

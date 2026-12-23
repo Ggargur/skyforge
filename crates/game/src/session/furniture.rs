@@ -8,9 +8,11 @@ use sky_loadorder::GlobalFormId;
 
 use super::Session;
 use crate::adapt::EYE_HEIGHT;
+use crate::animation::EXIT_DONE;
 use crate::audio::AudioOut;
 use crate::physics::Mode;
 use crate::player_furniture::Rise;
+use sky_runtime::PackagePhase;
 
 /// Frames an activated furniture's marker is waited for (its cell's
 /// furniture is read on the AI's worker).
@@ -103,6 +105,21 @@ impl<A: AudioOut> Session<A> {
                             target.0, seat.seat.marker, seat.pose
                         );
                         self.furniture.seated = Some(seat);
+                        // TODO(unverified): the view starts along the
+                        // marker; looking is as the scripts left it.
+                        if self.furniture.by_package == Some(target) {
+                            self.camera.yaw = seat.marker.yaw;
+                            // TODO(unverified): the package counts as
+                            // ended here, the walk being over (its end
+                            // fragment stops the walk's camera and sets
+                            // the guard's stage).
+                            if let Some(package) = ai.driver.player_package()
+                                && let Some(rt) =
+                                    self.scripts.as_mut().and_then(|s| s.host.runtime_mut())
+                            {
+                                rt.package_event(me, PackagePhase::End, package);
+                            }
+                        }
                         // Sitting down puts the weapons away, and
                         // stands the player up from its crouch.
                         self.turn.sheathe();
@@ -135,6 +152,42 @@ impl<A: AudioOut> Session<A> {
         // Held until the exit clip ends ([`Session::rise`]).
         if self.furniture.getting_up.is_some() {
             *input = sky_physics::MoveInput::default();
+        }
+    }
+
+    /// The part of a package's furniture: the player takes what its walk
+    /// got it onto, its scripts hear it once it is on, and it gets up when
+    /// its own graph ends the pose.
+    pub(super) fn package_furniture(&mut self, dt: f32) {
+        let Some(ai) = self.ai.as_mut() else {
+            return;
+        };
+        let me = GlobalFormId::new(0, crate::player_body::PLAYER_REF);
+        // Asked once: a marker that could not be taken is not asked again.
+        if let Some(target) = ai.driver.player_package_seat()
+            && self.furniture.by_package != Some(target)
+            && !self.furniture.busy()
+            && self.furniture.sit_request.is_none()
+        {
+            self.furniture.by_package = Some(target);
+            self.furniture.sit_request = Some((target, SIT_WAIT));
+        }
+        // With no walk on it and nothing taken, none is asked for: the same
+        // furniture taken later by hand is the player's own.
+        if ai.driver.player_package_seat().is_none()
+            && !self.furniture.busy()
+            && self.furniture.sit_request.is_none()
+        {
+            self.furniture.by_package = None;
+        }
+        let on = self.furniture.package_seat();
+        ai.driver.watch_player_seat(me, on, dt);
+        let over = ai
+            .driver
+            .player_graph()
+            .is_some_and(|g| g.raised_events().any(|e| e == EXIT_DONE));
+        if on.is_some() && over {
+            self.stand_up();
         }
     }
 

@@ -1226,6 +1226,12 @@ impl<A: AudioOut> Session<A> {
         // it lets the world go on from the next.
         let paused = paused || self.world_paused();
         let world_dt = if paused { 0.0 } else { dt };
+        // A menu or a loading screen breaks off a power being cast.
+        if (self.loading.up || self.ui.as_ref().is_some_and(UiLayer::pauses_game))
+            && let Some(ai) = self.ai.as_mut()
+        {
+            ai.driver.combat.break_player_power();
+        }
         self.anim_clock += f64::from(world_dt);
         if !paused {
             self.update_dialogue(dt, scene);
@@ -1308,6 +1314,11 @@ impl<A: AudioOut> Session<A> {
     /// The player is dead (the last save loads after a wait).
     pub fn is_dead(&self) -> bool {
         self.turn.is_dead()
+    }
+
+    /// The actors' AI, when it runs.
+    pub fn ai(&self) -> Option<&LiveAi> {
+        self.ai.as_ref()
     }
 
     /// The space the player is in.

@@ -152,11 +152,27 @@ again from where the player stands, so its start fragment runs again.
 `MQ101` is the case this was built on: its scene walks the player into the
 line, and from stage 95 `MQ101PlayerToChoppingBlock` walks it to the block.
 
-TODO(unverified), and not done: the player's own `NPC_` packages are not
-read, so with no alias or scene package it stands; a package that uses
-furniture puts it on the marker without the clips and does not activate it,
-so the opening stops at stage 95, the player at the block (#288); it walks through other
-actors; its walk follows no door into another space.
+**Furniture.** Once a package has the player on a marker, the walk ends and
+the player takes the furniture as if it had activated it: its graph plays
+the enter clip, the package's end fragment runs, and when it has sat down
+(as for the actors) it activates the furniture, so the furniture's scripts
+hear it. It gets up when its own graph raises `IdleFurnitureExit`. While
+such a seat holds the player after the scripts handed it back (the opening,
+stages 140 to 160), saving is refused: neither the pose nor the animation
+events the scripts wait for are saved. A load before that walks the player
+there again. On the block the chain is: stage 95, the block's script (98),
+the scene (100). Alduin, enabled then, does not take off (#288). After a
+load of a save made lying there he does, and the chain runs on by itself:
+the next scene sets 120 to 150, the player's clips 145 and 160, and it
+stands up beside the block.
+
+TODO(unverified): that the walk's package counts as ended when the player
+takes the furniture, that the original saves in the window above, and the
+view from a lying body (the camera stays at standing eye height). Not done:
+the player's own `NPC_` packages are not read, so with no alias or scene
+package it stands; a package that changes while the player is on furniture
+does not get it up; it walks through other actors; its walk follows no door
+into another space.
 
 ## Furniture
 
@@ -429,6 +445,29 @@ after 60 s it walks out of view first, then goes.
 
 An actor away from its own cell is hidden there and shows in the cell it is
 in when that cell is shown.
+
+### People of places not visited
+
+A persistent reference stays in memory when its cell is not loaded (CK wiki,
+"Persistence", excerpt only); TODO(unverified): that the original runs the
+packages of those whose cell was never loaded, and of no others. A census
+reads the load order's persistent actors once, on a thread of its own, and
+lists for each cell those a package sends there from another one. A shown
+cell's list is read on the AI's worker, and each actor stands where its
+package of now has it.
+
+| Case | What happens |
+|---|---|
+| Its package is in a shown cell | It is there, a visitor like any other |
+| Its package is elsewhere | Known to the AI only: the runtime and a save are not told |
+| Its hour comes while the player stays | It travels as any offstage actor, in through a door near the player |
+| Waiting, sleeping, fast travel | Placed with the others |
+| The last cell listing one it never told of goes | It is forgotten |
+| Seen before a load, at home in the save, its package now elsewhere | Put at its package's place, as when its own cell loads |
+| Seen before a load, elsewhere in the save | Where the save has it, until its package changes or it runs |
+
+Not covered: an actor only a quest alias's package or a script sends there,
+and actors placed as corpses.
 
 ### Actors scripts bring in
 

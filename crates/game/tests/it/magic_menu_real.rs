@@ -235,3 +235,58 @@ fn the_games_greater_powers_are_once_a_day_and_its_lesser_ones_are_not() {
     let said = names.setting_texts(&world, &["sMagicCastPowerUsed"]).pop();
     assert!(said.flatten().is_some_and(|t| !t.is_empty()));
 }
+
+/// The spell card counts the perks as the cast does, a used greater power
+/// is marked, and an effect without a text shows its ability's.
+#[test]
+#[ignore = "needs SKYRIM_DATA"]
+fn the_card_counts_the_perks_and_a_used_power_is_marked() {
+    let dir = std::env::var("SKYRIM_DATA").expect("SKYRIM_DATA");
+    let masters = [
+        "Skyrim.esm",
+        "Update.esm",
+        "Dawnguard.esm",
+        "HearthFires.esm",
+        "Dragonborn.esm",
+    ];
+    let world = Arc::new(World::open(&dir, &masters).expect("world"));
+    let vfs = Vfs::builder()
+        .archive(format!("{dir}/Skyrim - Interface.bsa"))
+        .loose_dir(&dir)
+        .build()
+        .expect("vfs");
+    let (names, _) = Names::load(&world, &vfs, "english");
+    let mut rt = Runtime::new(
+        Arc::clone(&world),
+        MemorySource::default(),
+        GameLog::new(None).expect("log"),
+    );
+    rt.start_new_game().expect("startup");
+    let me = rt.player();
+    let texts = MagicTexts::read(&world, Some(&names));
+    let cry = rt.find_magic_item("PowerNordBattleCry").expect("SPEL");
+    let flames = rt.find_magic_item("Flames").expect("SPEL");
+    rt.add_spell(me, flames.id);
+    rt.add_spell(me, cry.id);
+    let card = |rt: &mut Runtime, id: GlobalFormId| {
+        let all = magic_menu::entries(rt, &world, Some(&names), &texts);
+        all.into_iter().find(|e| e.id == id.0).expect("listed")
+    };
+    let plain = card(&mut rt, flames.id).description;
+    assert!(plain.contains(" 8 "), "{plain}");
+    assert_eq!(card(&mut rt, cry.id).card, MagicCard::Power);
+    // Augmented Flames: a quarter more, the text and the cast alike.
+    let perk = rt.find_perk("AugmentedFlames").expect("Augmented Flames");
+    rt.add_perk(me, perk);
+    let perked = card(&mut rt, flames.id).description;
+    assert!(perked.contains(" 10 "), "{perked}");
+    assert_eq!(rt.shown_effects(me, &flames)[0].magnitude, 10.0);
+    rt.use_power(cry.id);
+    assert_eq!(card(&mut rt, cry.id).card, MagicCard::SpentPower);
+    let effects: Vec<MagicEntry> = magic_menu::entries(&mut rt, &world, Some(&names), &texts)
+        .into_iter()
+        .filter(|e| e.section == MagicSection::Effect)
+        .collect();
+    let resist = find(&effects, "Resist Frost");
+    assert!(!resist.description.is_empty(), "{resist:?}");
+}

@@ -1863,23 +1863,64 @@ impl State {
         duration: f32,
         ability: bool,
     ) -> (f32, f32) {
-        use sky_records::perk::entry_point as ep;
         if ability || c.item.kind != MagicKind::Spell {
             return (magnitude, duration);
         }
+        self.perked_figures(c.item.id, c.caster, Some(c.target), magnitude, duration)
+    }
+
+    /// The perks' part of [`State::perked_effect`], for the spell `spell`:
+    /// the caster's, and the target's when there is one.
+    fn perked_figures(
+        &mut self,
+        spell: GlobalFormId,
+        caster: Option<GlobalFormId>,
+        target: Option<GlobalFormId>,
+        magnitude: f32,
+        duration: f32,
+    ) -> (f32, f32) {
+        use sky_records::perk::entry_point as ep;
         let (mut m, mut d) = (magnitude, duration);
-        let spell = Some(c.item.id);
-        if let Some(caster) = c.caster {
-            let tabs = [spell, Some(c.target)];
+        let spell = Some(spell);
+        if let Some(caster) = caster {
+            let tabs = [spell, target];
             m = self.perk_value(caster, ep::MOD_SPELL_MAGNITUDE, m, tabs);
             d = self.perk_value(caster, ep::MOD_SPELL_DURATION, d, tabs);
         }
         // The target's perks: the spell is on tab 1 (Elemental
         // Protection's `HasKeyword MagicDamageFire`).
-        let tabs = [spell, None];
-        m = self.perk_value(c.target, ep::MOD_INCOMING_SPELL_MAGNITUDE, m, tabs);
-        d = self.perk_value(c.target, ep::MOD_INCOMING_SPELL_DURATION, d, tabs);
+        if let Some(target) = target {
+            let tabs = [spell, None];
+            m = self.perk_value(target, ep::MOD_INCOMING_SPELL_MAGNITUDE, m, tabs);
+            d = self.perk_value(target, ep::MOD_INCOMING_SPELL_DURATION, d, tabs);
+        }
         (m.max(0.0), d.max(0.0))
+    }
+
+    /// The effects of the spell `item` as a card shows them: magnitude and
+    /// duration after the perks, as a cast has them
+    /// ([`State::perked_effect`]). A spell on self has its target, the
+    /// caster; another's is not known yet, and only the caster's perks
+    /// count. Resistances do not.
+    pub fn shown_effects(&mut self, caster: GlobalFormId, item: &MagicItem) -> Vec<ItemEffect> {
+        let mut effects = item.effects.clone();
+        if item.kind != MagicKind::Spell || item.spell_type == spell_type::ABILITY {
+            return effects;
+        }
+        let target = (item.delivery == sky_records::magic::delivery::SELF).then_some(caster);
+        for e in &mut effects {
+            let (m, d) = self.perked_figures(
+                item.id,
+                Some(caster),
+                target,
+                e.magnitude,
+                e.duration as f32,
+            );
+            e.magnitude = m;
+            // Whole seconds, as the records give them.
+            e.duration = d.round() as u32;
+        }
+        effects
     }
 
     /// Whether `conds` hold for an effect on `target` by `caster`.

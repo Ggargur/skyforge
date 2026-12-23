@@ -165,7 +165,15 @@ impl<A: AudioOut> Session<A> {
                         rt.shout_words(me, def.id)
                     );
                 }
-                None => eprintln!("shout: no shout named {name}"),
+                // A power goes in the voice slot the same way.
+                None => match rt.find_magic_item(name) {
+                    Some(power) => {
+                        rt.add_spell(me, power.id);
+                        let held = rt.equip_voice_power(me, power.id);
+                        eprintln!("shout: power {name} in the voice slot: {held}");
+                    }
+                    None => eprintln!("shout: no shout or power named {name}"),
+                },
             }
         }
         true
