@@ -2579,8 +2579,11 @@ mod tests {
                 host.table.flush(&mut scene);
                 for n in 1..=ACTORS {
                     let model = format!("actors/{n}");
-                    let bodies: Vec<_> =
-                        scene.instances.iter().filter(|i| i.model == model).collect();
+                    let bodies: Vec<_> = scene
+                        .instances
+                        .iter()
+                        .filter(|i| i.model == model)
+                        .collect();
                     let entry = host.table.entries.get(&id(n));
                     let shown = entry.and_then(|e| e.shown);
                     assert_eq!(

@@ -11,9 +11,9 @@ use sky_loadorder::GlobalFormId;
 use sky_papyrus::{ObjRef, Value};
 use sky_records::perk::entry_point as ep;
 use sky_runtime::Runtime;
-use sky_runtime::form_handle;
 use sky_runtime::crafting::CraftingEvent;
 use sky_runtime::enchanting::EnchantBlock;
+use sky_runtime::form_handle;
 use sky_runtime::magic::{HAND_LEFT, HAND_RIGHT};
 use sky_runtime::smithing::TemperBlock;
 use sky_world::items::ItemType;
@@ -1432,8 +1432,16 @@ fn an_enchanted_item_answers_as_what_it_was_made_from() {
 
     let player = || ObjRef::new(form_handle(me), "Actor");
     let form = |f| Value::Object(ObjRef::new(form_handle(g(f)), "Form"));
-    let worn = call(&mut rt, player(), "GetEquippedArmorInSlot", vec![Value::Int(32)]);
-    assert!(matches!(&worn, Value::Object(o) if o.handle == form_handle(cuirass)), "{worn:?}");
+    let worn = call(
+        &mut rt,
+        player(),
+        "GetEquippedArmorInSlot",
+        vec![Value::Int(32)],
+    );
+    assert!(
+        matches!(&worn, Value::Object(o) if o.handle == form_handle(cuirass)),
+        "{worn:?}"
+    );
     for f in [SWORD, CUIRASS] {
         let is = call(&mut rt, player(), "IsEquipped", vec![form(f)]);
         assert!(matches!(is, Value::Bool(true)), "{f:#x}: {is:?}");
