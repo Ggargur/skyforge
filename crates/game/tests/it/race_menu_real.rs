@@ -380,7 +380,9 @@ fn every_face_slider_shapes_the_head() {
                     let kind = ["NoseType", "EyesType", "LipType"];
                     let moved = match usize::from(slider).checked_sub(18) {
                         Some(k) => morphs.iter().any(|m| m.starts_with(kind[k])),
-                        None => a.face_morphs.is_some_and(|m| m[usize::from(slider)].abs() == 1.0),
+                        None => a
+                            .face_morphs
+                            .is_some_and(|m| m[usize::from(slider)].abs() == 1.0),
                     };
                     if !moved {
                         unmorphed.push((race, female, slider, at));

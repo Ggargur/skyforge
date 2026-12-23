@@ -1905,9 +1905,10 @@ impl World<'_> {
                             Some(m) => self.edid_of(m).unwrap_or_default(),
                             None => r.edid.to_string(),
                         },
-                        face_types: r.head_data.each_ref().map(|h| {
-                            [h.face_types[0], h.face_types[2], h.face_types[3]]
-                        }),
+                        face_types: r
+                            .head_data
+                            .each_ref()
+                            .map(|h| [h.face_types[0], h.face_types[2], h.face_types[3]]),
                         vampire: r.keywords.forms.iter().any(|&k| {
                             resolve(k).and_then(|k| self.edid_of(k)).as_deref() == Some("Vampire")
                         }),

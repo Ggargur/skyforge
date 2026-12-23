@@ -317,7 +317,10 @@ impl RaceSexMenu {
         for c in info.choices.iter().filter(|c| c.count > 1) {
             let (mut name, call) = c.control.slider();
             if let Control::Face(n) = c.control {
-                name = info.face_texts.get(usize::from(n)).map_or("", String::as_str);
+                name = info
+                    .face_texts
+                    .get(usize::from(n))
+                    .map_or("", String::as_str);
             }
             let id = f64::from(c.control.id());
             // The skin tone colors the whole body.

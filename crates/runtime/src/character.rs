@@ -23,11 +23,11 @@
 
 use sky_loadorder::GlobalFormId;
 use sky_records::actors::{HeadPartType, head_part_flags};
-use sky_world::face;
-pub use sky_world::face::FaceChoice;
 use sky_world::actor_stats::FIRST_SKILL_AV;
 pub use sky_world::actors::Features;
 use sky_world::actors::{ActorRecords, Form, NpcInfo, RaceInfo, offered_part};
+use sky_world::face;
+pub use sky_world::face::FaceChoice;
 use sky_world::tints::{self, SKIN_TONE};
 pub use sky_world::tints::{TintChoice, TintSlot};
 
