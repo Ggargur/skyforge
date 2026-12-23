@@ -2,7 +2,7 @@
 
 use crate::common::*;
 use sky_papyrus::{ObjRef, Value};
-use sky_runtime::script_effects::MAX_SCRIPT_EFFECTS;
+use sky_runtime::script_effects::{MAX_SCRIPT_EFFECTS, ScriptEffect};
 use sky_runtime::{Runtime, form_handle, summarize_log};
 
 fn object(id: u32, class: &str) -> ObjRef {
@@ -72,4 +72,40 @@ fn a_save_keeps_what_plays() {
     play(&mut copy, 0x101, "EffectShader", BOSS, -1.0);
     copy.restore(&rt.snapshot());
     assert_eq!(copy.script_effects(), rt.script_effects());
+}
+
+#[test]
+fn what_plays_on_a_reference_that_goes_goes_with_it() {
+    let (mut rt, _) = runtime();
+    let summon = rt
+        .place_temporary(gid(BOSS_NPC), gid(MARKER))
+        .expect("temporary");
+    let placed = rt.place_at(gid(BOSS_NPC), gid(MARKER), 1).expect("placed");
+    let on = |target, facing| ScriptEffect {
+        target,
+        form: gid(0x100),
+        facing,
+        elapsed: 0.0,
+        duration: None,
+    };
+    let all = [
+        on(summon, None),
+        on(placed, None),
+        on(gid(BOSS), Some(summon)),
+    ];
+    let object = |id| Value::Object(ObjRef::new(form_handle(id), "ObjectReference"));
+    for e in &all {
+        let facing = e.facing.map_or(Value::None, object);
+        let args = vec![object(e.target), Value::Float(-1.0), facing];
+        let effect = ObjRef::new(form_handle(e.form), "VisualEffect");
+        call(&mut rt, effect, "Play", args);
+    }
+    assert_eq!(rt.script_effects(), all);
+    // A save leaves the temporary one out.
+    let left = [on(placed, None), on(gid(BOSS), None)];
+    assert_eq!(rt.snapshot().script_effects, left);
+    assert!(rt.delete_reference(summon));
+    assert_eq!(rt.script_effects(), left);
+    assert!(rt.delete_reference(placed));
+    assert_eq!(rt.script_effects(), left[1..]);
 }

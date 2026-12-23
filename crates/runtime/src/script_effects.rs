@@ -5,8 +5,10 @@
 //! object). The runtime keeps what plays and how long it has; the game
 //! draws it.
 //!
-//! An entry ends when its time is up, on `Stop`, and when its target's
-//! cell resets. TODO(unverified): that death, disabling and leaving the
+//! An entry ends when its time is up, on `Stop`, when its target's cell
+//! resets and when its target goes for good (a summoned creature sent
+//! away: the frost atronach's own script plays a shader without end on
+//! it). TODO(unverified): that death, disabling and leaving the
 //! cell end none in the original (they are not drawn while the target is
 //! not shown), and that `Play` of what already plays starts it again
 //! rather than adding a second.
@@ -51,6 +53,14 @@ pub fn check(list: &[ScriptEffect]) -> Result<(), String> {
         }
     }
     Ok(())
+}
+
+/// Drops the effects on references that are `gone`, and faces none of them.
+pub(crate) fn leave_out(list: &mut Vec<ScriptEffect>, gone: impl Fn(&GlobalFormId) -> bool) {
+    list.retain_mut(|e| {
+        e.facing = e.facing.filter(|f| !gone(f));
+        !gone(&e.target)
+    });
 }
 
 impl State {
