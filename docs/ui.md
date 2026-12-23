@@ -707,7 +707,9 @@ races and sexes). A preset replaces everything chosen of the body and head
 with that `NPC_`'s head parts, hair colour, complexion, weight, tint layers
 and `NAM9`/`NAMA`: the head is the one built for the `NPC_` from its parts,
 with its exact values. What is moved afterwards goes over it, and the other
-sliders stand where it put them (a morph slider at the nearest tenth). The
+sliders stand where it put them (a morph slider at the nearest tenth). Two
+presets (a Khajiit and an Orc woman) wear two war paints: a new paint colour
+changes the first and leaves the other, the paint slider takes both off. The
 slider's first place is the head the race starts with, which is where another
 race or sex puts it. TODO(unverified): which preset, if any, the original
 starts a race with, whether it has that first place, and the slider's tab.

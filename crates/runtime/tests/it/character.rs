@@ -7,7 +7,7 @@ use sky_loadorder::GlobalFormId;
 use sky_papyrus::testutil::{Func, Script};
 use sky_papyrus::{MemoryLog, MemorySource, ObjRef, Value};
 use sky_records::actors::HeadPartType;
-use sky_runtime::character::{Choices, Feature, Look, MAX_NAME};
+use sky_runtime::character::{Choices, Feature, Features, Look, MAX_NAME};
 use sky_runtime::{Runtime, form_handle};
 
 const PLAYER: u32 = 0x7;
@@ -422,10 +422,20 @@ fn a_preset_replaces_the_choices_and_later_sliders_go_over_it() {
     );
     assert!(color.is_some(), "the preset's colour stays");
 
-    let snap = rt.snapshot();
+    let mut snap = rt.snapshot();
     let (mut loaded, _) = head_runtime();
     loaded.restore(&snap);
     assert_eq!(loaded.preset_choice(), (2, 1));
+    // A save naming no preset of the race: the record's head stands.
+    for hostile in [ELF_PRESET, BROWN, 0x999] {
+        snap.character.features = Features {
+            preset: Some(g(hostile)),
+            ..Features::default()
+        };
+        loaded.restore(&snap);
+        assert_eq!(loaded.preset_choice(), (2, 0), "{hostile:x}");
+        assert_eq!(drawn(&loaded, &world).2, 1.0, "{hostile:x}");
+    }
 
     // Another sex has its own presets; place 0 is the start again.
     rt.choose_preset(9);
