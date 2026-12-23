@@ -970,7 +970,11 @@ fn a_property_of_an_engine_type_needs_no_attached_script() {
                     .locals(&[("r", "Int")])
                     .code("CallMethod GetIt self r\nReturn r"),
             ),
-            Some(Func::new("None").params(&[("v", "Int")]).code("Return none")),
+            Some(
+                Func::new("None")
+                    .params(&[("v", "Int")])
+                    .code("Return none"),
+            ),
         )
         .auto_prop("Held", "Int", "held");
     let child = Script::new("User").func(
@@ -994,9 +998,16 @@ fn a_property_of_an_engine_type_needs_no_attached_script() {
     let (mut vm, log) = vm_with(&[global, child, stored]);
     vm.set_native_type(Handle(9), "Global").expect("type");
     let g = Value::Object(ObjRef::new(Handle(9), "Global"));
-    let id = vm.call_static("User", "Run", vec![g.clone()]).expect("call");
+    let id = vm
+        .call_static("User", "Run", vec![g.clone()])
+        .expect("call");
     vm.run_ops(10_000);
-    assert_eq!(vm.take_result(id).map(|v| v.to_int()), Some(42), "{}", log.text());
+    assert_eq!(
+        vm.take_result(id).map(|v| v.to_int()),
+        Some(42),
+        "{}",
+        log.text()
+    );
     assert_eq!(log.entries().len(), 0, "{}", log.text());
     // An auto property has its value in a script's own variables: with
     // none attached there is nothing to read.
