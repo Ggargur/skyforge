@@ -27,6 +27,8 @@ pub struct MessageRequest {
     pub text: String,
     /// Button labels; at least one (`Ok` when empty).
     pub buttons: Vec<String>,
+    /// The `Message.Show` that waits for this box's answer, and takes it.
+    pub ticket: Option<u64>,
 }
 
 /// The button the player chose for a shown message.
@@ -69,6 +71,16 @@ impl MessageBox {
 
     /// Shows `text` with `buttons` now, or after the open ones.
     pub fn show(&mut self, text: &str, buttons: &[&str]) {
+        self.push(None, text, buttons);
+    }
+
+    /// [`MessageBox::show`] for the question `ticket`: its answer carries
+    /// it.
+    pub fn ask(&mut self, ticket: u64, text: &str, buttons: &[&str]) {
+        self.push(Some(ticket), text, buttons);
+    }
+
+    fn push(&mut self, ticket: Option<u64>, text: &str, buttons: &[&str]) {
         let mut buttons: Vec<String> = buttons.iter().map(|b| b.to_string()).collect();
         if buttons.is_empty() {
             buttons.push("Ok".into());
@@ -76,6 +88,7 @@ impl MessageBox {
         self.queue.push_back(MessageRequest {
             text: text.to_string(),
             buttons,
+            ticket,
         });
         if self.open.is_none() {
             self.open_next();

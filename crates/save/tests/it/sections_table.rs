@@ -428,6 +428,14 @@ fn full_save() -> SaveGame {
         hours_to_change: 2.0,
         rng: 77,
     };
+    // `ASKS`
+    let mut args = [0.0; 9];
+    args[1] = 2.5;
+    rt.questions = vec![sky_runtime::SavedQuestion {
+        stack: 7,
+        message: Some(f(13)),
+        args,
+    }];
     // `SOND`
     rt.sound_plays = vec![SoundPlay {
         instance: 1,
@@ -539,6 +547,7 @@ fn fingerprint(bytes: &[u8]) -> u64 {
 #[rustfmt::skip]
 const PINS: &[([u8; 4], u64, usize, u64)] = &[
     (*b"AIPR", 3, 100, 0xd0dbf67626ccd5c3),
+    (*b"ASKS", 1, 43, 0xd1495ec51d50ca26),
     (*b"AVAL", 2, 44, 0x764c80677b3063da),
     (*b"BOOK", 1, 9, 0x2042d2b38acca176),
     (*b"BRTR", 1, 20, 0x84566352bd906ca5),

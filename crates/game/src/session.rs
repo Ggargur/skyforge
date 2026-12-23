@@ -45,6 +45,7 @@ mod loading;
 mod local_map;
 mod markers;
 pub mod new_game;
+mod questions;
 mod race_menu;
 mod rides;
 mod saving;
