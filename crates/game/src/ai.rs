@@ -1504,7 +1504,8 @@ impl AiDriver {
         let drawing = self.combat.player.draw.is_some();
         let casting =
             [false, true].map(|right| self.combat.player_casting(usize::from(right)).is_some());
-        let shouting = self.combat.player_shouting().is_some();
+        let shouting =
+            self.combat.player_shouting().is_some() || self.combat.player_casting_power();
         self.combat.loaded();
         self.player_act(PlayerAct::Block(false));
         if drawing {
@@ -1540,6 +1541,7 @@ impl AiDriver {
             return Offset::ZERO;
         };
         g.update(frame, dt);
+        self.combat.player_power_heard(g);
         let first = self.footsteps.len();
         let told = self.anim_events.len();
         for e in g.raised_events() {
@@ -2489,6 +2491,10 @@ impl AiDriver {
             from,
             dir,
         );
+        // Without a graph a power goes here and now.
+        let graphed = self.player.is_some();
+        self.combat
+            .player_power_step(&self.ai, &self.scales, rt, feet, collision, graphed, 0.0);
         self.send_pending(rt.player());
         r
     }

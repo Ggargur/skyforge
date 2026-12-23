@@ -781,7 +781,11 @@ impl ItemMenu {
 
     fn handle_calls(&mut self) {
         for c in self.menu.take_calls() {
-            if self.kind == ItemMenuKind::Magic && c.name == "ItemSelect" {
+            // The movie answers the choice of a dimmed line with
+            // `ShowShoutFail`: a spent power is chosen all the same.
+            if self.kind == ItemMenuKind::Magic
+                && (c.name == "ItemSelect" || c.name == "ShowShoutFail" && self.selected_spent())
+            {
                 self.select_magic(&c);
                 continue;
             }

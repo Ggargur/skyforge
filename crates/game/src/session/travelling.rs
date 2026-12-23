@@ -41,6 +41,7 @@ impl<A: AudioOut> Session<A> {
         // A swing under way does not reach through the door.
         if let Some(ai) = self.ai.as_mut() {
             ai.driver.combat.player_end_swing();
+            ai.driver.combat.break_player_power();
         }
         self.camera.position = a.spawn.position;
         self.camera.yaw = a.spawn.yaw;
