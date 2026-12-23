@@ -44,6 +44,8 @@ const WAR: u32 = 0xD03;
 const FIGHT: u32 = 0xD04;
 const CROWD: u32 = 0xF04;
 const BRAWL: u32 = 0xF05;
+const NPC: u32 = 0x803;
+const ARCHER: u32 = 0xA03;
 
 /// A faction regarding `other` with `reaction` (`XNAM`).
 fn faction(id: u32, other: u32, reaction: u32) -> Vec<u8> {
@@ -68,6 +70,13 @@ fn plugin() -> Vec<u8> {
         *b"STAT",
         0,
         &record(b"STAT", 0, BASE, &sub(b"EDID", &zstr("Thing"))),
+    ));
+    // A man of the red side who is in the truce by his own record.
+    let in_record = [RED, TRUCE].map(|f| sub(b"SNAM", &[f.to_le_bytes(), [0; 4]].concat()));
+    f.extend(group(
+        *b"NPC_",
+        0,
+        &record(b"NPC_", 0, NPC, &in_record.concat()),
     ));
     let quests = [
         quest(LOW, 10, &[with_packages(0, ACTOR, &[0x901, 0x902])]),
@@ -103,6 +112,7 @@ fn plugin() -> Vec<u8> {
     let refs = [ACTOR, OTHER]
         .map(|id| placed(b"REFR", id, 0x400, BASE, [0.0; 3], None, None))
         .concat();
+    let refs = [refs, placed(b"ACHR", ARCHER, 0x400, NPC, [0.0; 3], None, None)].concat();
     let label = 0x900u32.to_le_bytes();
     let mut contents = record(b"CELL", 0, 0x900, &sub(b"EDID", &zstr("Cell")));
     contents.extend(group(label, 6, &group(label, 8, &refs)));
@@ -251,4 +261,23 @@ fn alias_factions_count_and_their_truce_wins() {
     assert_eq!(regard(&rt), neutral);
     call(&mut rt, quest_ref(FIGHT), "Start", Vec::new());
     assert_eq!(regard(&rt), enemy);
+}
+
+/// The opening's archers hold the truce faction themselves, its
+/// prisoners get it from their aliases: the truce stands all the same.
+#[test]
+fn a_truce_an_alias_gives_holds_with_one_who_is_in_it_already() {
+    let (_, mut rt) = start();
+    let (enemy, friend) = (1, 3);
+    let both = |rt: &Runtime| {
+        (
+            rt.actor_reaction(gid(ACTOR), gid(ARCHER)),
+            rt.actor_reaction(gid(ARCHER), gid(ACTOR)),
+        )
+    };
+    call(&mut rt, quest_ref(FIGHT), "Stop", Vec::new());
+    assert_eq!(both(&rt), (friend, friend));
+    // Without the alias's truce the sides are at it.
+    call(&mut rt, quest_ref(PEACE), "Stop", Vec::new());
+    assert_eq!(both(&rt), (enemy, enemy));
 }

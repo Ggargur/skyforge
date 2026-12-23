@@ -59,7 +59,9 @@ An alias also puts its actor in factions (`ALFC`), which count for membership
 and for who fights whom. Factions that aliases gave two actors and that hold
 each other as ally or friend win over an enemy pair of their own factions: the
 opening's `MQ101TemporaryFriendsFaction` keeps the Imperial and Stormcloak
-riders from fighting. This precedence is read off the data's intent
+riders from fighting. So does such a faction that an alias gave one of them
+and the other holds itself, if it is its own ally or friend (Helgen's archers
+have the truce from their base records, Ralof from his alias). This precedence is read off the data's intent
 (TODO(unverified)).
 
 The runtime keeps who fills which alias, so `ForceRefTo`, `Clear`, quest start
