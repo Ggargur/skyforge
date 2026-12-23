@@ -331,6 +331,7 @@ mod tests {
             center: Vec3::ZERO,
             textures: Vec::new(),
             skin: None,
+            body: None,
             index_count: 3,
             heavy: None,
             source: Arc::new(crate::Material::default()),

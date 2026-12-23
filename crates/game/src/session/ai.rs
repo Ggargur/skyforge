@@ -115,7 +115,7 @@ type ViewModelAssets = Option<(Arc<sky_hkx::graph::Project>, Vec3)>;
 
 /// The sound, spray and blood of each blow that landed: its impact
 /// (`crate::impacts`) from what struck and what was struck, placed at
-/// the wound (`crate::hit_effects`). Blood lands on the ground past the
+/// the wound: on the struck body as `drawn` poses it. Blood lands on the ground past the
 /// target and on a wall behind it, on what `drawn` draws there; a
 /// blow that bloodies the player splashes its screen
 /// (`crate::screen_blood`). None for a blocked blow or one on an actor
@@ -132,7 +132,7 @@ fn blow_effects<A: AudioOut>(
     mut audio: Option<&mut GameAudio<A>>,
 ) {
     use crate::combat::BlowKind;
-    use crate::hit_effects::{HitSpot, blood_surfaces, wound};
+    use crate::hit_effects::{HitSpot, blood_surfaces, spray_point, wound};
     use crate::impacts::Striker;
     for &Landed { blow: b, from, to } in blows {
         if matches!(b.outcome, sky_runtime::actor_values::HitOutcome::Ignored) {
@@ -155,7 +155,15 @@ fn blow_effects<A: AudioOut>(
         ) else {
             continue;
         };
-        let (at_wound, out) = wound(from, to);
+        let key = if b.target == rt.player() {
+            crate::player_body::PLAYER_KEY.to_owned()
+        } else {
+            crate::adapt::actor_key(b.target)
+        };
+        let (chest, out) = wound(from, to);
+        let at_wound = spray_point(chest, out, b.blocked, || {
+            drawn.actor_wound(&key, from, fx.stray())
+        });
         if let (Some(a), Some(sound)) = (audio.as_deref_mut(), impact.sound) {
             a.play_at(sound, at_wound);
         }
@@ -179,7 +187,7 @@ fn blow_effects<A: AudioOut>(
                 )
             });
         let surfaces = match collision {
-            Some(c) if decal.is_some() => blood_surfaces(at_wound, out, c, drawn),
+            Some(c) if decal.is_some() => blood_surfaces(chest, out, c, drawn),
             _ => Vec::new(),
         };
         if b.attacker == rt.player() || b.target == rt.player() {

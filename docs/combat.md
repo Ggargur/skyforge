@@ -521,6 +521,14 @@ struck and the material (`MATT`) of what was struck (`sky_game::impacts`):
   material, and so on. The iron sword on a Nord is
   `WPNBlade1HandVsFleshImpact`.
 
+The wound is on the struck body as it is posed (`sky_render::body`): the
+skinned shapes are posed on the CPU once for the blow, and a ray from the
+striker's side toward a point of the body (65% of its posed height, strayed a
+little from blow to blow) meets them, so that someone seated, a wolf or a
+corpse is hit where it is. A blocked blow and an actor not drawn (the player in
+first person) keep the chest of a standing actor, 90 units over the feet, as
+does the blood that lands on the ground and walls.
+
 The impact's sound (`SNAM`) plays at the wound. Its effect model
 (`BloodSprayImpact01.nif`) sprays particles from the wound. The model holds
 addon nodes (`AddOnNode41`) that stand for the models of addon records
@@ -550,9 +558,8 @@ does not bleed (`ACBS` 0x10000). The decals and sprites are quads the
 renderer builds from model keys (`sky_render::decal`).
 
 TODO(unverified): a sprite takes one colour from its palette rather than
-mapping each texel's grey through it; the wound is the chest on the side
-facing the striker,
-not where the weapon met the body; decals last two minutes; the colour modifier's
+mapping each texel's grey through it; the wound is a point of the body facing
+the striker, not where the weapon or arrow met it; decals last two minutes; the colour modifier's
 `fade_in` and `fade_out` are read as shares of a particle's life (the
 vanilla values fit that or seconds), its colour start and end fields and the
 LOD modifier are unused, and the particles' rotation, drag and the

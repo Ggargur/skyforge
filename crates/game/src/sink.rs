@@ -86,6 +86,11 @@ pub trait SceneSink {
     /// Draws `model` at `transform` for the reference `key` (a simulated
     /// body), whatever else is drawn for it. Nothing by default.
     fn set_moving(&mut self, _key: u64, _model: &str, _transform: Mat4) {}
+    /// Where a blow from `from` lands on the posed actor `key`
+    /// (`Scene::actor_wound`); `None` where nothing of it is drawn.
+    fn actor_wound(&self, _key: &str, _from: Vec3, _stray: (f32, f32)) -> Option<Vec3> {
+        None
+    }
 
     /// Stops drawing what [`SceneSink::set_moving`] drew for `key`.
     fn remove_moving(&mut self, _key: u64) {}
@@ -473,6 +478,10 @@ impl SceneSink for Scene {
 
     fn surface_hit(&self, model: &str, xf: &Mat4, origin: Vec3, dir: Vec3) -> Option<(f32, Vec3)> {
         Scene::surface_hit(self, model, xf, origin, dir)
+    }
+
+    fn actor_wound(&self, key: &str, from: Vec3, stray: (f32, f32)) -> Option<Vec3> {
+        Scene::actor_wound(self, key, from, stray)
     }
 
     fn has_triangles(&self, model: &str) -> bool {
