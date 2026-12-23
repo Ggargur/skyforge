@@ -139,13 +139,14 @@
 //! - the active-body bound ([`world::MAX_ACTIVE_BODIES`]), the fall limit
 //!   ([`world::FALL_LIMIT`]) and the character's mass for pushes
 //!   ([`player::PlayerConfig::mass`]);
-//! - the settling rule ([`world::SETTLE_STEPS`], [`world::SETTLE_DISTANCE`]);
+//! - the settling rules ([`world::SETTLE_STEPS`], [`world::SETTLE_DISTANCE`],
+//!   [`world::SETTLE_REACH`], [`world::SETTLE_REACH_SPEED`]);
 //! - the constraint mapping: limit angle signs, a ragdoll's cone as two
 //!   swing limits, friction as a velocity motor, malleable strength as
 //!   joint softness and a breakable threshold as a force
 //!   ([`world::CollisionWorld::step`]);
 //! - the bounds of [`world::SUPPORT_REACH`], [`world::ACTIVATIONS_PER_STEP`]
-//!   and [`world::AFTER_STEP_BUDGET`];
+//!   and [`world::AFTER_STEP_BODIES`];
 //! - the friction and restitution of terrain (the vanilla defaults) and the
 //!   mean of a model's fixed parts for its fixed colliders;
 //! - the inertia of a body comes from its shape at uniform density, around
