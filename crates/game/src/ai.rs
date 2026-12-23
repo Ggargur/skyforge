@@ -2423,17 +2423,15 @@ impl AiDriver {
         swing: crate::combat::Swing,
         power: bool,
     ) -> crate::combat::swing::Press {
-        let press = self
-            .combat
-            .player_press(
-                &self.ai,
-                &self.scales,
-                rt,
-                at,
-                swing,
-                power,
-                self.player.as_ref().map(PlayerGraph::animator),
-            );
+        let press = self.combat.player_press(
+            &self.ai,
+            &self.scales,
+            rt,
+            at,
+            swing,
+            power,
+            self.player.as_ref().map(PlayerGraph::animator),
+        );
         // A combo's press inside its window also ends the swing before.
         if press == crate::combat::swing::Press::Started {
             self.tell_player_swing(rt);
@@ -2483,17 +2481,15 @@ impl AiDriver {
         swing: crate::combat::Swing,
         power: bool,
     ) -> Option<crate::combat::Blow> {
-        let blow = self
-            .combat
-            .player_swing(
-                &self.ai,
-                &self.scales,
-                rt,
-                at,
-                swing,
-                power,
-                self.player.as_ref().map(PlayerGraph::animator),
-            );
+        let blow = self.combat.player_swing(
+            &self.ai,
+            &self.scales,
+            rt,
+            at,
+            swing,
+            power,
+            self.player.as_ref().map(PlayerGraph::animator),
+        );
         self.send_pending(rt.player());
         blow
     }

@@ -391,8 +391,7 @@ impl Combat {
             && s.hit
         {
             self.player.swing = None;
-            self.player.chained =
-                {
+            self.player.chained = {
                 let graph = graph.map(PlayerGraph::animator);
                 self.begin_player_swing(ai, scales, rt, at, next, false, graph)
             } == Press::Started;

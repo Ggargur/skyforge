@@ -4058,9 +4058,8 @@ impl Combat {
                 held = Some(killmove::align(feet, yaw, &k.pairing));
             }
             // Broken: a side died or left, or the killer no longer plays it.
-            let away = |id| {
-                id != player.0 && (rt.is_disabled(id) || Self::spot(ai, scales, id).is_none())
-            };
+            let away =
+                |id| id != player.0 && (rt.is_disabled(id) || Self::spot(ai, scales, id).is_none());
             let shaken = k.attacker != player.0
                 && self
                     .fighters

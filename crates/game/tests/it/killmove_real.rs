@@ -36,7 +36,10 @@ fn every_paired_attack_plays_on_its_killer_s_graph() {
     let source = vfs_projects(Arc::clone(&f.setup.vfs));
     let projects = [
         ("0_master", HUMAN),
-        ("werewolf", "meshes/actors/werewolfbeast/werewolfbeastproject.hkx"),
+        (
+            "werewolf",
+            "meshes/actors/werewolfbeast/werewolfbeastproject.hkx",
+        ),
         ("vampirelord", "meshes/actors/vampirelord/vampirelord.hkx"),
         ("dragon", "meshes/actors/dragon/dragonproject.hkx"),
     ];
@@ -336,7 +339,8 @@ fn no_killmove_starts_that_the_killer_s_graph_does_not_play() {
         let mut started = false;
         for _ in 0..40 {
             d.f.driver.combat.loaded();
-            d.f.driver.set_player_graph(Some(PlayerGraph::new(Arc::clone(&project))));
+            d.f.driver
+                .set_player_graph(Some(PlayerGraph::new(Arc::clone(&project))));
             let hp = d.f.rt.actor_value(bandit, "Health").expect("health");
             d.f.rt.damage_actor_value(bandit, "Health", hp - 1.0);
             let at = d.f.driver.ai.actor(bandit).expect("bandit").feet();
