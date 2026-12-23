@@ -1113,14 +1113,7 @@ impl State {
             CrimeKind::Trespass => self.increment_stat("Trespasses", 1),
             _ => {}
         }
-        let added = i32::try_from(gold).unwrap_or(i32::MAX);
-        self.increment_stat("Total Lifetime Bounty", added);
-        let owed = self.crime_gold(faction).total();
-        let owed = i32::try_from(owed).unwrap_or(i32::MAX);
-        let more = owed.saturating_sub(self.query_stat("Largest Bounty"));
-        if more > 0 {
-            self.increment_stat("Largest Bounty", more);
-        }
+        self.count_bounty(faction, gold);
         if self.crime.crimes.len() >= MAX_CRIMES {
             // The oldest crime can no longer be undone.
             self.crime.crimes.remove(0);
@@ -1446,11 +1439,25 @@ impl State {
             s.bounty.nonviolent.saturating_add(gold) as i32,
             false,
         );
+        // The old bounty was counted as it came; only the escape is new.
+        self.count_bounty(s.faction, gold);
         self.push_crime_event(CrimeEvent::Escaped {
             faction: s.faction,
             gold,
         });
         true
+    }
+
+    /// The stats of `gold` newly owed to `faction`.
+    fn count_bounty(&mut self, faction: GlobalFormId, gold: u32) {
+        let added = i32::try_from(gold).unwrap_or(i32::MAX);
+        self.increment_stat("Total Lifetime Bounty", added);
+        let owed = self.crime_gold(faction).total();
+        let owed = i32::try_from(owed).unwrap_or(i32::MAX);
+        let more = owed.saturating_sub(self.query_stat("Largest Bounty"));
+        if more > 0 {
+            self.increment_stat("Largest Bounty", more);
+        }
     }
 
     /// The sentence being served.

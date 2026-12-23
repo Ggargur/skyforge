@@ -33,6 +33,7 @@ use sky_runtime::{Runtime, SayStage, ScriptedSay};
 use sky_ui::{DialogueEvent, UiLayer};
 use sky_vfs::Vfs;
 
+use crate::settings::{DIALOGUE_SUBTITLES, GENERAL_SUBTITLES};
 use super::Session;
 use crate::adapt::{EYE_HEIGHT, actor_key};
 use crate::audio::{AudioOut, GameAudio};
@@ -466,7 +467,7 @@ impl<A: AudioOut> Session<A> {
             })
             .min_by(|a, b| a.0.total_cmp(&b.0))
             .map(|(_, t)| t.as_str())
-            .filter(|_| self.talk.is_none());
+            .filter(|_| self.talk.is_none() && self.settings.on(GENERAL_SUBTITLES));
         if let Some(ui) = self.ui.as_mut() {
             ui.subtitle(nearest);
         }
@@ -570,7 +571,8 @@ impl<A: AudioOut> Session<A> {
                         "dialogue: {text:?} ({})",
                         voice.as_deref().unwrap_or("no voice")
                     );
-                    menu.subtitle(&text);
+                    let shown = self.settings.on(DIALOGUE_SUBTITLES);
+                    menu.subtitle(if shown { &text } else { "" });
                     talk.voice = match (self.audio.as_mut(), &voice, mouth(rt, speaker)) {
                         (Some(audio), Some(v), Some(at)) => Some(audio.speak(v, at)),
                         _ => None,

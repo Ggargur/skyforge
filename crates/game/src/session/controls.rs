@@ -17,6 +17,7 @@ use std::f32::consts::{PI, TAU};
 use sky_loadorder::GlobalFormId;
 use sky_runtime::player_controls::PlayerControls;
 
+use crate::settings::BRIGHTNESS;
 use super::Session;
 use crate::audio::AudioOut;
 use crate::keys::KeyAction;
@@ -75,7 +76,7 @@ impl<A: AudioOut> Session<A> {
             tint: l.tint,
             fade: l.fade,
         });
-        render.set_grade_change(change);
+        render.set_grade_change(brightened(change, self.settings.get(BRIGHTNESS)));
     }
 
     /// The frame's part: what was just taken is let go, the fade goes on
@@ -169,9 +170,40 @@ fn within(yaw: f32, seat: f32, limit: f32) -> f32 {
     }
 }
 
+/// The modifiers' change with the player's brightness on it: the middle of
+/// the slider leaves the picture as it is.
+fn brightened(change: Option<GradeChange>, slider: f32) -> Option<GradeChange> {
+    let factor = 0.5 + slider;
+    if factor == 1.0 {
+        return change;
+    }
+    let mut change = change.unwrap_or(GradeChange {
+        saturation: [1.0, 0.0],
+        brightness: [1.0, 0.0],
+        contrast: [1.0, 0.0],
+        tint: [0.0; 4],
+        fade: [0.0; 4],
+    });
+    change.brightness = change.brightness.map(|v| v * factor);
+    Some(change)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn brightness_multiplies_the_modifiers_and_the_middle_changes_nothing() {
+        assert_eq!(brightened(None, 0.5), None);
+        let change = brightened(None, 1.0).expect("a change");
+        assert_eq!(change.brightness, [1.5, 0.0]);
+        let under = GradeChange {
+            brightness: [2.0, 0.5],
+            ..change
+        };
+        let dim = brightened(Some(under), 0.0).expect("a change");
+        assert_eq!(dim.brightness, [1.0, 0.25]);
+    }
 
     #[test]
     fn each_control_stops_its_keys_and_leaves_the_rest() {

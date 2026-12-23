@@ -119,6 +119,21 @@ fn notifications_reach_the_hud_message_queue() {
 
 #[test]
 #[ignore = "needs SKYRIM_DATA"]
+fn the_players_hud_settings_reach_the_movie() {
+    let a = assets();
+    let mut h = sky_ui::Hud::new(hud(&a));
+    h.update(&sky_ui::HudState::default());
+    let alpha = |h: &mut sky_ui::Hud| h.menu_mut().get("_root.HUDMovieBaseInstance._alpha");
+    h.settings(false, 0.5);
+    assert_eq!(alpha(&mut h), Value::Number(50.0));
+    h.settings(true, f32::NAN);
+    assert_eq!(alpha(&mut h), Value::Number(100.0));
+    let log = h.menu_mut().take_log();
+    assert!(!log.iter().any(|l| l.contains("Error")), "{log:?}");
+}
+
+#[test]
+#[ignore = "needs SKYRIM_DATA"]
 fn a_subtitle_reaches_the_hud_text_and_goes_again() {
     let a = assets();
     let mut h = sky_ui::Hud::new(hud(&a));

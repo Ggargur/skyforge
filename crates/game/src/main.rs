@@ -67,12 +67,14 @@ use glam::{Mat4, Vec3};
 use sky_audio::{Backend, Engine, EngineConfig};
 use sky_game::audio::vfs_reader;
 use sky_game::boot::GameLog;
+use sky_game::combat::Difficulty;
 use sky_game::controls::{ControlSettings, PointerGrab, wants_pointer};
 use sky_game::exterior::{ExteriorSetup, open_worldspace, open_worldspace_from};
 use sky_game::keys::{Binds, KeyAction, apply_key};
 use sky_game::load;
 use sky_game::main_menu::{Choice, LOGO, MainMenuScreen, logo_camera};
 use sky_game::scripted::{Script, ScriptedInput};
+use sky_game::settings::{self, Settings};
 use sky_game::session::{
     ActTarget, FrameView, Input, Key, Pointer, PointerButton, SavesConfig, Session, SessionConfig,
     UiConfig, WeatherConfig, torch_light,
@@ -303,9 +305,15 @@ struct Args {
     talk_topic: Option<usize>,
     /// How hard fights are: novice, apprentice, adept, expert, master or
     /// legendary (what the player deals and takes, as the original's
-    /// setting).
-    #[arg(long, default_value = "adept")]
-    difficulty: sky_game::combat::Difficulty,
+    /// setting). Without it, the journal's settings, then the ini's
+    /// `iDifficulty`, then adept.
+    #[arg(long)]
+    difficulty: Option<sky_game::combat::Difficulty>,
+    /// The file the journal's settings are kept in (default:
+    /// `preferences.txt` in the launcher's per-user folder; none in a run
+    /// with `--max-frames` or `--screenshot-at`).
+    #[arg(long)]
+    preferences: Option<PathBuf>,
     /// Put this in the player's inventory at the start: a weapon, armor,
     /// ammunition, ingredient, soul gem or potion by editor id,
     /// `EDID[:COUNT]` (repeatable), e.g. `--give IronArrow:40`.
@@ -1692,9 +1700,26 @@ fn session_config(
     } else {
         Backend::Device
     };
-    let controls = ini_text
+    let mut controls = ini_text
         .as_deref()
         .map_or_else(ControlSettings::default, ControlSettings::from_ini);
+    // A smoke run is not the player's: it leaves the real file alone.
+    let scripted = args.max_frames.is_some() || !args.screenshot_at.is_empty();
+    let path = args.preferences.clone().or_else(|| {
+        let folder = sky_launcher::platform_dir().filter(|_| !scripted)?;
+        Some(folder.join(settings::FILE_NAME))
+    });
+    let mut settings = Settings::load(path, ini_text.as_deref());
+    if let Some(d) = args.difficulty {
+        settings.force(settings::DIFFICULTY, d.index() as f32);
+    }
+    if args.no_autosave {
+        settings.force(settings::SAVE_ON_TRAVEL, 0.0);
+    }
+    controls.invert_y = settings.on(settings::INVERT_Y);
+    controls.sensitivity = settings.get(settings::SENSITIVITY);
+    let difficulty = Difficulty::ALL[settings.get(settings::DIFFICULTY).round() as usize];
+    let autosave = settings.on(settings::SAVE_ON_TRAVEL);
     Ok(SessionConfig::<Engine> {
         threads: args.threads,
         stream: stream_config,
@@ -1703,7 +1728,7 @@ fn session_config(
         nif_water: !args.no_nif_water,
         scripts: (!args.no_scripts).then_some(log),
         ai: !args.no_ai,
-        difficulty: args.difficulty,
+        difficulty,
         clock: SkyClock::new(args.hour, args.time_scale),
         weather: WeatherConfig {
             start: args.weather.clone(),
@@ -1721,6 +1746,7 @@ fn session_config(
         third_person: args.third_person,
         camera_zoom: args.camera_zoom,
         controls,
+        settings,
         lod: !args.no_lod,
         audio: Some(Box::new(move |vfs: &Arc<Vfs>| {
             let engine = Engine::new(
@@ -1753,7 +1779,7 @@ fn session_config(
         },
         saves: SavesConfig {
             dir: save_dir.to_path_buf(),
-            autosave: !args.no_autosave,
+            autosave,
         },
         started,
         cell: args.cell.is_some(),

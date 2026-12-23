@@ -77,6 +77,7 @@ mod player_turn;
 mod quest_targets_real;
 mod race_menu_real;
 mod saves;
+mod settings;
 mod saves_real;
 mod scripted;
 mod scripts;

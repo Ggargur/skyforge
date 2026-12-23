@@ -60,6 +60,7 @@ pub mod root_motion;
 pub mod routes;
 pub mod saves;
 pub mod screen_blood;
+pub mod settings;
 pub mod scripted;
 pub mod scripts;
 pub mod session;

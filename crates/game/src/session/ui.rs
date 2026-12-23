@@ -10,6 +10,7 @@ use sky_ui::{UiAssets, UiLayer};
 use sky_vfs::Vfs;
 use std::sync::Arc;
 
+use crate::settings::{CROSSHAIR, HUD_OPACITY};
 use super::{Session, UiConfig};
 use crate::audio::AudioOut;
 use crate::keys::apply_key;
@@ -335,6 +336,10 @@ impl<A: AudioOut> Session<A> {
         let Some(ui) = self.ui.as_mut() else {
             return;
         };
+        ui.hud_settings(
+            self.settings.on(CROSSHAIR),
+            self.settings.get(HUD_OPACITY),
+        );
         if ui.wants_input() {
             // Movement keys and the buttons held when the menu opened
             // are let go.

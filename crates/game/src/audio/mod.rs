@@ -504,11 +504,37 @@ impl<O: AudioOut> GameAudio<O> {
             PlayParams {
                 position: Some(position),
                 attenuation: SPEECH_ATTENUATION,
+                category: bank::VOICE_CATEGORY,
                 ..PlayParams::default()
             },
         );
         self.speech.insert(id);
         id
+    }
+
+    /// The player's volumes: of everything, and of the settings' sound
+    /// categories by form id and editor id. Heard at once. Music and
+    /// spoken lines are under none of the records' categories here: they
+    /// take those of `AudioCategoryMUS` and `AudioCategoryVOCGeneral`.
+    pub fn set_user_volumes(
+        &mut self,
+        master: f32,
+        categories: &HashMap<GlobalFormId, (&str, f32)>,
+    ) {
+        let of = |editor_id: &str| {
+            let found = categories.values().find(|c| c.0 == editor_id);
+            master * found.map_or(1.0, |c| c.1)
+        };
+        self.out.set_category(0, master, false);
+        self.out
+            .set_category(bank::MUSIC_CATEGORY, of("AudioCategoryMUS"), false);
+        self.out
+            .set_category(bank::VOICE_CATEGORY, of("AudioCategoryVOCGeneral"), false);
+        let by_id = categories.iter().map(|(&id, c)| (id, c.1)).collect();
+        self.bank.set_user_volumes(master, by_id);
+        for (key, volume, paused) in self.bank.take_category_changes() {
+            self.out.set_category(key, volume, paused);
+        }
     }
 
     /// Seconds into the line of the spoken voice `id` (`None` while it
