@@ -6,6 +6,7 @@ license.workspace = true
 description = "Mutable game state over the record index, VMAD script attachment, quest startup and the core Papyrus natives"
 
 [dependencies]
+foldhash = { workspace = true }
 sky-esp = { path = "../esp" }
 sky-loadorder = { path = "../loadorder" }
 sky-papyrus = { path = "../papyrus" }

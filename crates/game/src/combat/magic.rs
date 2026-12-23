@@ -1291,10 +1291,16 @@ impl Combat {
         if target == player.0 {
             *self.spells.player_knock.get_or_insert(Vec3::ZERO) += v;
             self.player.blocking = false;
-            self.player.draw = None;
+            // Its graph is told what broke off: no key will.
+            if self.player.draw.take().is_some() {
+                self.spells.owe(target, "attackStop");
+            }
             self.player_end_swing();
-            self.spells.player = [None, None];
-            self.spells.player_shout = None;
+            self.end_player_cast(target, HAND_LEFT);
+            self.end_player_cast(target, HAND_RIGHT);
+            if self.spells.player_shout.take().is_some() {
+                self.spells.owe(target, "shoutStop");
+            }
             return;
         }
         if push_throws_down(force) {

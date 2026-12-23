@@ -1326,7 +1326,7 @@ impl AiDriver {
     }
 
     /// Sends the graph events the fights owe ([`crate::combat::Combat::send_pending`]):
-    /// the player's (`shoutStart`, `shoutRelease`) to its own graph.
+    /// the player's (`shoutStart`, its exhale) to its own graph.
     fn send_pending(&mut self, player: GlobalFormId) {
         if let Some(told) = &mut self.told {
             told.extend(self.combat.owed_events().map(str::to_owned));
@@ -1341,11 +1341,17 @@ impl AiDriver {
                 });
                 continue;
             }
-            for g in self.player_graphs() {
-                g.send_event(event);
-            }
+            self.player_graph_owed(event);
         }
         self.combat.send_pending(&mut self.animators);
+    }
+
+    /// Sends the player's graphs what a cast owes them
+    /// ([`PlayerGraph::send_owed`]).
+    pub fn player_graph_owed(&mut self, event: &'static str) {
+        for g in self.player_graphs() {
+            g.send_owed(event);
+        }
     }
 
     /// The player (`player`, its reference) at `from` takes a marker of
@@ -1441,10 +1447,27 @@ impl AiDriver {
     /// A save loaded ([`crate::combat::Combat::loaded`]). The player's graphs
     /// outlive the game left behind: a block still up in them (raised at the
     /// load, or when the player died) comes down, or they would not hear the
-    /// stance again until the next one.
+    /// stance again until the next one; so do a draw, a cast and a shout.
     pub fn forget_fights(&mut self) {
+        // What the load is about to forget, told below.
+        let drawing = self.combat.player.draw.is_some();
+        let casting =
+            [false, true].map(|right| self.combat.player_casting(usize::from(right)).is_some());
+        let shouting = self.combat.player_shouting().is_some();
         self.combat.loaded();
         self.player_act(PlayerAct::Block(false));
+        if drawing {
+            self.player_act(PlayerAct::BowCancel);
+        }
+        for (right, _) in [false, true].into_iter().zip(casting).filter(|(_, up)| *up) {
+            self.player_act(PlayerAct::Cast { right, on: false });
+        }
+        if shouting {
+            if let Some(told) = &mut self.told {
+                told.push("shoutStop".to_owned());
+            }
+            self.player_graph_owed("shoutStop");
+        }
     }
 
     /// Advances the player's graph `dt` seconds for the player as in

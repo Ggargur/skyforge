@@ -1157,17 +1157,18 @@ fn a_draw_let_go_early_ends_in_the_graph_only_when_told() {
     }
 }
 
-/// An NPC's shout that goes: the dragon's and the draugr's graphs exhale,
-/// and every graph is out of the shout in the end.
+/// An NPC's shout that goes: the dragon's, the draugr's and the human
+/// graphs exhale, and every graph is out of the shout in the end.
 #[test]
 #[ignore = "needs SKYRIM_DATA"]
 fn an_npc_s_shout_exhales_and_ends_in_its_graph() {
     let Some(data) = data() else { return };
     let load = vfs_projects(vfs(&data));
-    for (path, exhales) in [
-        ("meshes/actors/dragon/dragonproject.hkx", true),
-        ("meshes/actors/draugr/draugrproject.hkx", true),
-        ("meshes/actors/character/defaultmale.hkx", false),
+    let exhale = sky_game::combat::shout::exhale_event(3);
+    for path in [
+        "meshes/actors/dragon/dragonproject.hkx",
+        "meshes/actors/draugr/draugrproject.hkx",
+        "meshes/actors/character/defaultmale.hkx",
     ] {
         let mut a = Animator::new(load(path).expect(path), 0.0);
         let run = |a: &mut Animator, seconds: f32, what: &str| {
@@ -1181,8 +1182,109 @@ fn an_npc_s_shout_exhales_and_ends_in_its_graph() {
         run(&mut a, 1.0, "");
         a.send_event("shoutStart");
         assert!(run(&mut a, 2.0, "inhale"), "{path}");
-        sky_game::combat::shout::send_owed(&mut a, "shoutRelease");
-        assert_eq!(run(&mut a, 4.0, "exhale"), exhales, "{path}");
+        sky_game::combat::shout::send_owed(&mut a, exhale, false);
+        assert!(run(&mut a, 6.0, "exhale"), "{path}");
         assert!(!run(&mut a, 0.5, "hale"), "{path}: {:?}", a.states());
+    }
+}
+
+/// With a sword in the left hand only, the left attack's event swings
+/// that hand; the right's swings the fist.
+#[test]
+#[ignore = "needs SKYRIM_DATA"]
+fn a_left_hand_weapon_alone_is_swung_by_the_left_attack() {
+    let Some((third, v)) = male() else { return };
+    let first = vfs_projects(v)(sky_world::actors::FIRST_PERSON_BEHAVIOR).expect("first person");
+    for mut g in [PlayerGraph::new(third), PlayerGraph::first_person(first)] {
+        let mut f = PlayerFrame {
+            grounded: true,
+            drawn: Some(Hands { right: 0, left: 2 }),
+            ..PlayerFrame::default()
+        };
+        go(&mut g, &mut f, 0.0, 2.0);
+        g.act(PlayerAct::Attack {
+            swing: Swing::Left,
+            power: false,
+        });
+        let mut raised = go(&mut g, &mut f, 0.0, 0.4);
+        let clips = playing(&g);
+        raised.extend(go(&mut g, &mut f, 0.0, 1.5));
+        println!("left: {clips:?} raised {raised:?}");
+        let heard =
+            |raised: &[String], event: &str| raised.iter().any(|e| e.eq_ignore_ascii_case(event));
+        assert!(heard(&raised, "weaponLeftSwing"), "{raised:?}");
+        assert!(!heard(&raised, "weaponSwing"), "{raised:?}");
+        g.act(PlayerAct::Attack {
+            swing: Swing::Right,
+            power: false,
+        });
+        let raised = go(&mut g, &mut f, 0.0, 2.0);
+        println!("right: raised {raised:?}");
+        assert!(heard(&raised, "weaponSwing"), "{raised:?}");
+    }
+}
+
+/// A shout's exhale in the player's graphs, third and first person, and
+/// in an NPC's: by the words said, weapons away and out. And what a load
+/// ends: an inhale, a charge.
+#[test]
+#[ignore = "needs SKYRIM_DATA"]
+fn a_shout_exhales_by_its_words_and_weapon_and_a_load_ends_it() {
+    let Some((third, v)) = male() else { return };
+    let first = vfs_projects(v)(sky_world::actors::FIRST_PERSON_BEHAVIOR).expect("first person");
+    let sword = Some(Hands { right: 1, left: 0 });
+    for (p, fp) in [(third, false), (first, true)] {
+        for drawn in [None, sword] {
+            for words in 1..=3 {
+                let mut g = if fp {
+                    PlayerGraph::first_person(Arc::clone(&p))
+                } else {
+                    PlayerGraph::new(Arc::clone(&p))
+                };
+                let mut f = PlayerFrame {
+                    grounded: true,
+                    drawn,
+                    ..PlayerFrame::default()
+                };
+                go(&mut g, &mut f, 0.0, 2.0);
+                g.send_owed("shoutStart");
+                // A tap: the exhale is told before the graph has updated.
+                let tap = words == 1;
+                if !tap {
+                    go(&mut g, &mut f, 0.0, 0.5);
+                }
+                g.send_owed(sky_game::combat::shout::exhale_event(words));
+                go(&mut g, &mut f, 0.0, 0.4);
+                let clips = playing(&g);
+                println!("fp {fp}, drawn {drawn:?}, {words} words: {clips:?}");
+                assert!(any(&clips, "shout_exhale"), "{clips:?}");
+                assert_eq!(any(&clips, "medium"), words == 2, "{clips:?}");
+                assert_eq!(any(&clips, "long"), words == 3, "{clips:?}");
+                go(&mut g, &mut f, 0.0, 6.0);
+                let clips = playing(&g);
+                assert!(!any(&clips, "shout_"), "{clips:?}");
+            }
+        }
+        // Broken off (a push, a load), the inhale ends.
+        let mut g = PlayerGraph::new(Arc::clone(&p));
+        let mut f = PlayerFrame {
+            grounded: true,
+            ..PlayerFrame::default()
+        };
+        go(&mut g, &mut f, 0.0, 2.0);
+        // Before the graph has updated since `shoutStart`, or after.
+        for inhaled in [0.0, 0.5] {
+            g.send_owed("shoutStart");
+            go(&mut g, &mut f, 0.0, inhaled);
+            g.send_owed("shoutStop");
+            go(&mut g, &mut f, 0.0, 1.0);
+            assert!(!any(&playing(&g), "shout_"), "{:?}", playing(&g));
+        }
+        // Another cast's event does not take the waiting exhale's place.
+        g.send_owed("shoutStart");
+        g.send_owed(sky_game::combat::shout::exhale_event(1));
+        g.send_owed("attackStop");
+        go(&mut g, &mut f, 0.0, 0.4);
+        assert!(any(&playing(&g), "shout_exhale"), "{:?}", playing(&g));
     }
 }

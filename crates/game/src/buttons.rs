@@ -17,6 +17,8 @@ pub struct Held {
     pub two_handed: bool,
     /// A weapon in each hand.
     pub dual: bool,
+    /// A weapon in the left hand and none in the right.
+    pub left_only: bool,
     pub shield: bool,
     /// TODO(unverified): torches are not held yet (`inventory`).
     pub torch: bool,
@@ -61,7 +63,7 @@ pub fn hand_use(left: bool, held: Held) -> Use {
     }
     if held.spell_left {
         hold(Act::CastLeft, Act::ReleaseLeft)
-    } else if held.dual {
+    } else if held.dual || held.left_only {
         // TODO(unverified): the left hand's own power attack is not done.
         Use::Swing {
             tap: Act::Left,
