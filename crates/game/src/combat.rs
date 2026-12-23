@@ -2975,7 +2975,7 @@ impl Combat {
             if let Some(event) = started {
                 fighter.enter(Phase::Paired);
                 if let Some(a) = anim {
-                    a.play(&event);
+                    a.play_pair(&event, true);
                 }
                 continue;
             }
@@ -4035,7 +4035,34 @@ impl Combat {
             } else {
                 Self::spot(ai, scales, k.attacker).map(|s| (s.feet, s.yaw))
             };
+            // Broken: a side died or left, or the killer no longer plays it.
+            let away =
+                |id| id != player.0 && (rt.is_disabled(id) || Self::spot(ai, scales, id).is_none());
+            let shaken = k.attacker != player.0
+                && self
+                    .fighters
+                    .get(&k.attacker)
+                    .is_none_or(|f| f.phase != Phase::Paired);
+            let mid = k.timer > killmove::PAIR_SLACK
+                && k.timer < k.pairing.kill_at - killmove::PAIR_SLACK;
+            let left = mid
+                && k.clip.as_ref().is_some_and(|(clip, _)| {
+                    animators
+                        .get(&k.attacker)
+                        .is_some_and(|a| a.clips().iter().all(|c| c.animation != *clip))
+                });
+            let gone = killer.is_none()
+                || away(k.attacker)
+                || away(k.victim)
+                || rt.is_dead(k.attacker)
+                || rt.is_dead(k.victim)
+                || rt.is_bleeding_out(k.attacker)
+                || rt.magic_flags(k.attacker).paralyzed
+                || shaken
+                || left;
+            // A pair already broken does not tell the victim.
             if !k.aligned
+                && !gone
                 && let Some((feet, yaw)) = killer
             {
                 k.aligned = true;
@@ -4061,29 +4088,6 @@ impl Combat {
             {
                 held = Some(killmove::align(feet, yaw, &k.pairing));
             }
-            // Broken: a side died or left, or the killer no longer plays it.
-            let away =
-                |id| id != player.0 && (rt.is_disabled(id) || Self::spot(ai, scales, id).is_none());
-            let shaken = k.attacker != player.0
-                && self
-                    .fighters
-                    .get(&k.attacker)
-                    .is_none_or(|f| f.phase != Phase::Paired);
-            let mid = k.timer > killmove::PAIR_SLACK
-                && k.timer < k.pairing.kill_at - killmove::PAIR_SLACK;
-            let left = mid
-                && k.clip.as_ref().is_some_and(|(clip, _)| {
-                    animators
-                        .get(&k.attacker)
-                        .is_some_and(|a| a.clips().iter().all(|c| c.animation != *clip))
-                });
-            let gone = killer.is_none()
-                || away(k.attacker)
-                || away(k.victim)
-                || rt.is_dead(k.attacker)
-                || rt.is_dead(k.victim)
-                || shaken
-                || left;
             if k.decapitation
                 && !k.beheaded
                 && !gone
@@ -4127,13 +4131,8 @@ impl Combat {
             }
             if broken {
                 for id in [k.attacker, k.victim] {
-                    if rt.is_dead(id) {
-                        continue;
-                    }
-                    if let Some(a) = animators.get_mut(&id) {
-                        a.send_event(killmove::PAIR_STOP);
-                    } else if id == player.0 && self.player_paired.len() < MAX_BLOWS {
-                        self.player_paired.push(killmove::PAIR_STOP.to_owned());
+                    if !rt.is_dead(id) {
+                        self.stop_pair(animators, id, player.0);
                     }
                 }
             }
@@ -4172,10 +4171,30 @@ impl Combat {
             {
                 self.decapitated.push(k.victim);
             }
+            // One the blow did not kill gets out of the pair.
+            if blow.outcome != HitOutcome::Killed {
+                self.stop_pair(animators, k.victim, player.0);
+            }
             // A victim without its head does not walk away.
             if k.beheaded && blow.outcome != HitOutcome::Killed {
                 self.kill_headless(rt, k.victim, k.attacker);
             }
+        }
+    }
+
+    /// Takes `id` out of the pair: its graph ([`Animator::stop_pair`]),
+    /// or the player's graphs, which the host tells
+    /// ([`Combat::take_player_paired`]).
+    fn stop_pair(
+        &mut self,
+        animators: &mut HashMap<GlobalFormId, Animator>,
+        id: GlobalFormId,
+        player: GlobalFormId,
+    ) {
+        if let Some(a) = animators.get_mut(&id) {
+            a.stop_pair();
+        } else if id == player && self.player_paired.len() < MAX_BLOWS {
+            self.player_paired.push(killmove::PAIR_STOP.to_owned());
         }
     }
 

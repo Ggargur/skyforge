@@ -427,11 +427,22 @@ dies all the same, and that death throws its corpse as a killing blow does.
 A victim that can no longer die when `2_Decapitate` comes (made essential
 since the pair began) keeps its head.
 
+Not every pair's state is left by itself (`pa_KillMoveDLC02RipHeartOut`, the
+werewolf's, the vampire lord's and the dragon's are not). The killer's clip
+ends with triggers that carry its side's prefix, `NPCpairedStop` and
+`NPCPairEnd` (the dragon's `2_PairEnd`), and its graph is sent the same names
+without it: `PairedStop` and `PairEnd`. The human graph's rip of the heart
+ends with the weapon sheathed; a weapon that was out before the pair is drawn
+again. TODO(unverified): that the original passes the prefixed triggers on in
+this way, and draws the weapon again.
+
 A pair breaks, with no blow, when either side dies, is disabled or leaves,
-when the killer is staggered, downed or paralyzed, or when its graph leaves
-the clip. Both graphs are then sent `PairedStop`, the human graph's way out of
-its killmove state, and the player is let go. A load ends every pair the same
-way. (A stagger of the victim does not break it. TODO(unverified): what the
+when the killer is staggered, bleeding out or paralyzed, or when its graph
+leaves the clip. Both graphs are then sent `PairedStop`, the way out of the
+human, werewolf and vampire lord states, and `PairEnd`, the way out of the
+dragon's, and the player is let go; a paired event no update has taken yet is
+withdrawn, and a pair already broken at its first step never tells the
+victim. A load takes every graph out of its pair the same way. (A stagger of the victim does not break it. TODO(unverified): what the
 original does about a third actor's blow on either side.)
 
 The player can be the victim too, as in the original (UESP, "Skyrim:

@@ -1,6 +1,7 @@
 //! Killmoves on the vanilla graphs: the pair the fight starts is the
 //! pair both sides play (issue #451).
 
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
 use glam::Vec3;
@@ -24,26 +25,21 @@ fn run(a: &mut Animator, seconds: f32) {
     }
 }
 
-/// Every paired event of the attack trees plays from rest, drawn,
-/// swinging, staggered and blocking; a plain send leaves all but one or
-/// two of them where they were, which held both and played nothing.
-#[test]
-#[ignore = "needs SKYRIM_DATA"]
-fn every_paired_attack_plays_on_its_killer_s_graph() {
-    let Some(data) = data_dir() else { return };
-    let f = fight(&data);
-    let tree = IdleTree::read(&f.setup.world);
-    let source = vfs_projects(Arc::clone(&f.setup.vfs));
-    let projects = [
-        ("0_master", HUMAN),
-        (
-            "werewolf",
-            "meshes/actors/werewolfbeast/werewolfbeastproject.hkx",
-        ),
-        ("vampirelord", "meshes/actors/vampirelord/vampirelord.hkx"),
-        ("dragon", "meshes/actors/dragon/dragonproject.hkx"),
-    ];
-    let mut found = std::collections::BTreeMap::<&str, std::collections::BTreeSet<String>>::new();
+/// The human, werewolf, vampire lord and dragon graphs.
+const PROJECTS: [(&str, &str); 4] = [
+    ("0_master", HUMAN),
+    (
+        "werewolf",
+        "meshes/actors/werewolfbeast/werewolfbeastproject.hkx",
+    ),
+    ("vampirelord", "meshes/actors/vampirelord/vampirelord.hkx"),
+    ("dragon", "meshes/actors/dragon/dragonproject.hkx"),
+];
+
+/// The paired events the vanilla attack trees name, by graph.
+fn paired_events(world: &sky_world::World<'_>) -> BTreeMap<&'static str, BTreeSet<String>> {
+    let tree = IdleTree::read(world);
+    let mut found = BTreeMap::<&str, BTreeSet<String>>::new();
     for action in [
         "ActionRightAttack",
         "ActionRightPowerAttack",
@@ -61,7 +57,7 @@ fn every_paired_attack_plays_on_its_killer_s_graph() {
             while let Some(n) = stack.pop() {
                 if n.event.starts_with("pa_") {
                     // No paired attack is outside these four graphs.
-                    let key = projects.iter().find(|p| behavior.contains(p.0));
+                    let key = PROJECTS.iter().find(|p| behavior.contains(p.0));
                     let key = key.unwrap_or_else(|| panic!("{} of {behavior}", n.event)).0;
                     found.entry(key).or_default().insert(n.event.clone());
                 }
@@ -69,7 +65,20 @@ fn every_paired_attack_plays_on_its_killer_s_graph() {
             }
         }
     }
-    assert_eq!(found.len(), projects.len());
+    assert_eq!(found.len(), PROJECTS.len());
+    found
+}
+
+/// Every paired event of the attack trees plays from rest, drawn,
+/// swinging, staggered and blocking; a plain send leaves all but one or
+/// two of them where they were, which held both and played nothing.
+#[test]
+#[ignore = "needs SKYRIM_DATA"]
+fn every_paired_attack_plays_on_its_killer_s_graph() {
+    let Some(data) = data_dir() else { return };
+    let f = fight(&data);
+    let source = vfs_projects(Arc::clone(&f.setup.vfs));
+    let found = paired_events(&f.setup.world);
     let states: [&[&str]; 5] = [
         &[],
         &["weapEquip"],
@@ -78,7 +87,7 @@ fn every_paired_attack_plays_on_its_killer_s_graph() {
         &["weapEquip", "blockStart"],
     ];
     for (key, events) in found {
-        let path = projects.iter().find(|p| p.0 == key).expect("known").1;
+        let path = PROJECTS.iter().find(|p| p.0 == key).expect("known").1;
         let project = source(path).expect("project");
         let mut plain = 0;
         for event in &events {
@@ -108,6 +117,94 @@ fn every_paired_attack_plays_on_its_killer_s_graph() {
             events.len() * states.len()
         );
     }
+}
+
+/// Whether a clip of a paired file plays.
+fn paired_plays(a: &Animator) -> bool {
+    a.clips().iter().any(|c| {
+        a.project()
+            .animation_path(c.animation)
+            .is_some_and(|p| p.to_ascii_lowercase().contains("paired"))
+    })
+}
+
+/// Every paired event of the four graphs leaves its pair: a killer's once
+/// its clip has ended, and either side's when the pair breaks, at once or
+/// before the graph has taken it. The human graphs then take an attack.
+#[test]
+#[ignore = "needs SKYRIM_DATA"]
+fn every_pair_is_left_at_its_end_and_when_it_breaks() {
+    let Some(data) = data_dir() else { return };
+    let f = fight(&data);
+    let source = vfs_projects(Arc::clone(&f.setup.vfs));
+    let mut stuck = Vec::new();
+    for (key, events) in paired_events(&f.setup.world) {
+        let path = PROJECTS.iter().find(|p| p.0 == key).expect("known").1;
+        let human = key == "0_master";
+        let mut graphs = vec![("third", source(path).expect("project"))];
+        if human {
+            let first = source(FIRST_PERSON_BEHAVIOR).expect("first person");
+            graphs.push(("first", first));
+        }
+        for ((view, project), event) in graphs
+            .iter()
+            .flat_map(|g| events.iter().map(move |e| (g, e)))
+        {
+            // The break's time (seconds after the start), or none.
+            for (leads, broken) in [
+                (true, None),
+                (true, Some(0.6)),
+                (true, Some(0.0)),
+                (false, Some(0.6)),
+                (false, Some(0.0)),
+            ] {
+                let mut a = if *view == "first" {
+                    PlayerGraph::first_person(Arc::clone(project))
+                        .animator()
+                        .clone()
+                } else {
+                    Animator::new(Arc::clone(project), 0.0)
+                };
+                a.set_variable("iRightHandType", 1.0);
+                run(&mut a, 0.2);
+                if human {
+                    a.send_event("weapEquip");
+                    run(&mut a, 3.0);
+                }
+                a.play_pair(event, leads);
+                if let Some(at) = broken {
+                    run(&mut a, at);
+                    a.stop_pair();
+                    run(&mut a, 1.0);
+                } else {
+                    // To the end of its clip, and a second more.
+                    let (mut last, mut still, mut t) = (Vec::new(), 0.0, 0.0);
+                    while still < 1.0 && t < 40.0 {
+                        run(&mut a, 0.1);
+                        t += 0.1;
+                        let now: Vec<_> = a.clips().iter().map(|c| c.time).collect();
+                        still = if paired_plays(&a) && now != last {
+                            0.0
+                        } else {
+                            still + 0.1
+                        };
+                        last = now;
+                    }
+                }
+                let gone = !paired_plays(&a);
+                // A weapon the pair put away is drawn again.
+                run(&mut a, 2.0);
+                let left = gone && (!human || a.would_take("attackStart"));
+                if !left {
+                    stuck.push(format!(
+                        "{view} {event} leads {leads} broken {broken:?}: {:?}",
+                        a.states()
+                    ));
+                }
+            }
+        }
+    }
+    assert!(stuck.is_empty(), "{}: {stuck:#?}", stuck.len());
 }
 
 /// The player in front of Embershard's bandit, with its graphs, its
@@ -325,6 +422,32 @@ fn a_broken_pair_lets_the_player_go() {
     }
 }
 
+/// A killer dead before the pair's first step: nobody plays the pair, not
+/// the player, who is let go and can fight on.
+#[test]
+#[ignore = "needs SKYRIM_DATA"]
+fn a_pair_broken_before_its_first_step_is_not_played() {
+    let Some(data) = data_dir() else { return };
+    let mut d = Duel::new(&data, Some("IronSword"));
+    d.drawn = Some(Hands { right: 1, left: 0 });
+    d.seconds(3.0);
+    d.until_pair();
+    d.f.rt.restore_actor_value(ME, "Health", 1.0e4);
+    assert!(d.f.rt.kill_outright(d.f.bandit.reference, None));
+    for _ in 0..(2.5 / DT) as usize {
+        d.tick();
+        assert!(d.f.driver.combat.player_held().is_none());
+        for graph in [d.f.driver.player_graph(), d.f.driver.view_graph()] {
+            let g = graph.expect("graph");
+            assert!(!paired_plays(g.animator()), "{:?}", g.states());
+        }
+    }
+    assert!(!d.f.rt.is_dead(ME));
+    for graph in [d.f.driver.player_graph(), d.f.driver.view_graph()] {
+        assert!(graph.expect("graph").animator().would_take("attackStart"));
+    }
+}
+
 /// A killer whose graph does not play the pair swings instead: here the
 /// player's body plays a dragon's graph, which has no human killmove.
 #[test]
@@ -421,4 +544,14 @@ fn the_player_s_killmove_plays_on_both_sides() {
     assert!(plays, "{}: {:?}", k.event, victim.states());
     d.seconds(k.pairing.kill_at - looked + 0.1);
     assert!(d.f.rt.is_dead(bandit), "{}", k.event);
+    // A load while the clip still plays, the killmove over, takes the
+    // player's graphs out of it.
+    let body = d.f.driver.player_graph().expect("body");
+    assert!(paired_plays(body.animator()), "{}", k.event);
+    d.f.driver.forget_fights();
+    d.seconds(0.5);
+    for graph in [d.f.driver.player_graph(), d.f.driver.view_graph()] {
+        let g = graph.expect("graph");
+        assert!(!paired_plays(g.animator()), "{:?}", g.states());
+    }
 }

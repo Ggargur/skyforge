@@ -131,6 +131,7 @@ use glam::Vec3;
 use sky_ai::furniture::{MarkerUse, Side};
 use sky_hkx::graph::{ClipSample, Instance, Project};
 
+use crate::combat::killmove::{PAIR_END, PAIR_STOP, pair_end};
 use crate::root_motion::{self, Follower, Offset};
 use sky_render::ClipMix;
 use sky_vfs::Vfs;
@@ -466,6 +467,9 @@ pub struct Animator {
     follower: Follower,
     /// Getting up from a ragdoll ([`Animator::get_up`]).
     getting_up: Option<GettingUp>,
+    /// Its side of a killmove's pair ([`Animator::play_pair`]), while a
+    /// paired clip plays.
+    pair: Option<PairPlay>,
     /// Root motion not yet taken ([`Animator::take_root_motion`]).
     root_step: Offset,
     /// How fast the clips move the actor forward ([`Animator::pace`]).
@@ -487,6 +491,21 @@ pub struct Animator {
     seating: bool,
     leaving_saddle: f32,
 }
+
+/// A graph's side of a pair.
+#[derive(Debug, Clone, Copy)]
+struct PairPlay {
+    /// The paired event it was told.
+    event: Option<u16>,
+    /// The killer's side.
+    leads: bool,
+    /// The weapon was out when it began.
+    drawn: bool,
+}
+
+/// The state of the human graphs that holds everything done with the
+/// weapon out.
+const DRAWN_STATE: &str = "Weap_Readied_State";
 
 /// Seconds a graph is told `HorseExitOut` after `HorseExit`.
 const SADDLE_EXIT_WINDOW: f32 = 0.5;
@@ -550,6 +569,7 @@ impl Animator {
             attack_taken: None,
             follower: Follower::default(),
             getting_up: None,
+            pair: None,
             root_step: Offset::ZERO,
             pace: None,
             pace_still: 0.0,
@@ -717,6 +737,74 @@ impl Animator {
             self.instance.enter_global(&self.project, name);
         }
         self.send_event(name)
+    }
+
+    /// [`Animator::play`] of a killmove's paired event, on the killer's
+    /// side (`leads`) or the victim's. The killer's graph is told to leave
+    /// the pair by the triggers its clips end with ([`pair_end`]), as not
+    /// every state leaves by itself; a victim keeps the clip's last pose.
+    pub fn play_pair(&mut self, event: &str, leads: bool) {
+        self.pair = Some(PairPlay {
+            event: self.project.event(event),
+            leads,
+            drawn: self.drawn_state(),
+        });
+        self.play(event);
+    }
+
+    /// Takes a graph playing its side of a pair out of it: the pair broke,
+    /// or a save was loaded. A paired event that no update has taken yet
+    /// is not played at all.
+    pub fn stop_pair(&mut self) {
+        let Some(pair) = self.pair else {
+            return;
+        };
+        if let Some(event) = pair.event {
+            self.instance.withdraw(event);
+        }
+        // The dragon's graph leaves by the second, the others by the first.
+        self.send_event(PAIR_STOP);
+        self.send_event(PAIR_END);
+    }
+
+    /// Whether it plays the victim's side of a pair.
+    pub fn plays_victim(&self) -> bool {
+        self.pair.is_some_and(|p| !p.leads)
+    }
+
+    fn drawn_state(&self) -> bool {
+        self.states().iter().any(|s| s == DRAWN_STATE)
+    }
+
+    /// After an update of a graph in a pair: the killer's side hears the
+    /// end its clips tell, and the pair is over once no paired clip plays.
+    /// A weapon that was out and that the pair left sheathed (the rip of
+    /// Ildari's heart does) is drawn again: its owner still has it out.
+    fn follow_pair(&mut self) {
+        let Some(pair) = self.pair else {
+            return;
+        };
+        if pair.leads {
+            let ends = [PAIR_STOP, PAIR_END].map(|end| {
+                self.raised_events()
+                    .any(|e| pair_end(e) == Some(end))
+                    .then_some(end)
+            });
+            for end in ends.into_iter().flatten() {
+                self.send_event(end);
+            }
+        }
+        let p = &*self.project;
+        let paired = self.clips().iter().any(|c| {
+            p.animation_path(c.animation)
+                .is_some_and(|f| f.to_ascii_lowercase().contains("paired"))
+        });
+        if !paired {
+            self.pair = None;
+            if pair.drawn && !self.drawn_state() {
+                self.send_event("weapEquip");
+            }
+        }
     }
 
     /// Whether [`Animator::play`] of `name` would be played now.
@@ -1162,6 +1250,7 @@ impl Animator {
         self.follow_root(dt);
         self.follow_lunge(dt);
         self.follow_pace(dt, posed);
+        self.follow_pair();
         self.playing.clear();
         self.playing
             .extend(self.instance.clips().iter().map(|c| c.animation));

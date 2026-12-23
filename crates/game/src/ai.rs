@@ -1534,7 +1534,7 @@ impl AiDriver {
             .map(|k| k.clip.as_ref().map(|c| c.1.clone()));
         for g in self.player.iter_mut().chain(self.view_graph.iter_mut()) {
             if event == killmove::PAIR_STOP {
-                g.send_event(event);
+                g.stop_pair();
             } else {
                 g.play_pair(event, file.as_ref().map(Option::as_deref));
             }
@@ -1552,21 +1552,18 @@ impl AiDriver {
             [false, true].map(|right| self.combat.player_casting(usize::from(right)).is_some());
         let shouting =
             self.combat.player_shouting().is_some() || self.combat.player_casting_power();
-        let me = GlobalFormId::new(0, crate::player_body::PLAYER_REF);
-        let paired = self.combat.in_killmove(me)
-            || self.player.as_ref().is_some_and(PlayerGraph::plays_victim);
-        // The pairs playing end with the game left behind: nothing of
-        // theirs stays held, and every graph leaves the pair.
+        // The pairs end with the game left behind: nothing of theirs
+        // stays held, and every graph still playing one leaves it, also
+        // that of a killer whose clip outlasts its killmove.
         for k in self.combat.killmoves() {
-            for id in [k.attacker, k.victim] {
-                self.ai.hold(id, false);
-                if let Some(a) = self.animators.get_mut(&id) {
-                    a.send_event(killmove::PAIR_STOP);
-                }
-            }
+            self.ai.hold(k.attacker, false);
+            self.ai.hold(k.victim, false);
         }
-        if paired {
-            self.play_player_pair(killmove::PAIR_STOP);
+        for a in self.animators.values_mut() {
+            a.stop_pair();
+        }
+        for g in self.player_graphs() {
+            g.stop_pair();
         }
         self.combat.loaded();
         self.player_act(PlayerAct::Block(false));

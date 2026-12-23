@@ -28,9 +28,12 @@
 //! ([`crate::animation::Animator::would_play`]; the paired events are
 //! global wildcards, which a plain send leaves untaken): the swing goes
 //! instead. The pair breaks, with no blow, when either side dies or
-//! leaves, or the killer is staggered, downed or paralyzed, or its graph
-//! leaves the clip; both graphs are then sent [`PAIR_STOP`] and the
-//! player is let go.
+//! leaves, or the killer is staggered, bleeding out or paralyzed, or its
+//! graph leaves the clip; both graphs are then taken out of it
+//! ([`crate::animation::Animator::stop_pair`]) and the player is let go. A
+//! pair broken before its first step never tells the victim. When a pair
+//! runs its course, the killer's graph leaves by the triggers its clip
+//! ends with ([`pair_end`]), after the killmove is over.
 //!
 //! A killmove lines the victim up where the paired animation puts it
 //! ([`Pairing`]: the paired file's `2_` root relative to the killer's,
@@ -91,10 +94,27 @@ pub const DECAPITATE_EVENT: &str = "2_Decapitate";
 /// state (tried on the vanilla project). Sent to both sides of a pair
 /// that breaks.
 pub const PAIR_STOP: &str = "PairedStop";
+/// The graph event the dragon's graph leaves its pair by.
+pub const PAIR_END: &str = "PairEnd";
 /// A killer's graph has this long to show the pair's clip, and may leave
 /// it this long before the victim dies, before the pair counts as broken
 /// (seconds; a choice).
 pub const PAIR_SLACK: f32 = 0.5;
+
+/// The event a killer's graph is sent for a trigger its paired clip
+/// raises: the triggers that end a pair carry the side's prefix (`NPC`;
+/// the dragon's clip has `2_PairEnd`), and the graph's states listen for
+/// them without it. Read from the vanilla clips' triggers.
+pub fn pair_end(raised: &str) -> Option<&'static str> {
+    let is = |n: &str| raised.eq_ignore_ascii_case(n);
+    if is("NPCPairedStop") {
+        Some(PAIR_STOP)
+    } else if is("NPCPairEnd") || is("2_PairEnd") {
+        Some(PAIR_END)
+    } else {
+        None
+    }
+}
 
 /// The paired clip `event` plays on a graph of `project`: its index and
 /// file name (lowercase); `None` when the project has none for it.
@@ -112,9 +132,7 @@ pub fn paired_file(project: &Project, event: &str) -> Option<(u32, String)> {
 /// generator, not by the file's name.
 pub fn play_victim(a: &mut crate::animation::Animator, event: &str, killer: Option<&str>) {
     match paired_file(a.project(), event) {
-        Some((_, own)) if killer.is_none_or(|k| k == own) => {
-            a.play(event);
-        }
+        Some((_, own)) if killer.is_none_or(|k| k == own) => a.play_pair(event, false),
         Some(_) => {}
         None => {
             a.send_event(event);

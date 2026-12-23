@@ -1562,6 +1562,16 @@ impl Instance {
         }
     }
 
+    /// Takes back an `event` sent that no update has delivered yet, with
+    /// the states it was to enter ([`Instance::enter_global`]).
+    pub fn withdraw(&mut self, event: u16) {
+        let sent = self.pending.len();
+        self.pending.retain(|&e| e != event);
+        if self.pending.len() < sent {
+            self.forced.clear();
+        }
+    }
+
     /// Sends the event `name` if the project has it; false otherwise.
     pub fn send_named(&mut self, p: &Project, name: &str) -> bool {
         p.event(name).map(|e| self.send(e)).is_some()
