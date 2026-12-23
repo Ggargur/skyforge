@@ -75,7 +75,7 @@ pub(crate) struct Inhale {
 
 /// Sends a graph the `event` its cast owes, `drawn` when its weapons are
 /// out. What ends a shout (its exhale, `shoutStop`), told with its
-/// `shoutStart` before an update, waits for it ([`after_update`]): no
+/// `shoutStart` before an update, waits for it (`after_update`): no
 /// state takes it yet, and the graph would inhale for good.
 pub fn send_owed(a: &mut Animator, event: &'static str, drawn: bool) {
     if event == "shoutStart" {
