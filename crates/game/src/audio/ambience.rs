@@ -10,7 +10,7 @@ use sky_audio::{ReverbParams, VoiceId};
 use sky_loadorder::GlobalFormId;
 
 use super::bank::SoundBank;
-use super::read::CellSounds;
+use super::read::{CellSounds, Emitter};
 use super::{AudioOut, Rng, play};
 
 /// A marker starts this far inside its sound's audible range and stops
@@ -85,8 +85,9 @@ impl Ambience {
         ear: Vec3,
         here: Option<GlobalFormId>,
         dt: f32,
+        off: &dyn Fn(&Emitter) -> bool,
     ) {
-        self.update_markers(out, bank, rng, ear);
+        self.update_markers(out, bank, rng, ear, off);
         // The acoustic space: a placed one around the listener, else the
         // cell's.
         let here_sounds = here.and_then(|h| self.cells.get(&h)).cloned();
@@ -122,6 +123,7 @@ impl Ambience {
         bank: &mut SoundBank,
         rng: &mut Rng,
         ear: Vec3,
+        off: &dyn Fn(&Emitter) -> bool,
     ) {
         let mut near: HashSet<GlobalFormId> = HashSet::new();
         for e in self.cells.values().flat_map(|c| &c.emitters) {
@@ -143,7 +145,8 @@ impl Ambience {
                 Some(_) => d <= range + HYSTERESIS,
                 None => d <= range - HYSTERESIS.min(range * 0.5),
             };
-            if !keep {
+            // Asked of those in range only.
+            if !keep || off(e) {
                 continue;
             }
             near.insert(e.reference);
