@@ -176,6 +176,7 @@ impl Combat {
     /// with a weapon in each hand, else the right). Holding its block, it
     /// bashes. Without stamina a power attack is a normal one, and a bash
     /// nothing.
+    #[allow(clippy::too_many_arguments)]
     pub fn player_press(
         &mut self,
         ai: &Ai,
@@ -211,6 +212,7 @@ impl Combat {
         self.begin_player_swing(ai, scales, rt, at, (swing, power), bash, graph)
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn begin_player_swing(
         &mut self,
         ai: &Ai,

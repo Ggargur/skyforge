@@ -3790,6 +3790,7 @@ impl Combat {
     /// Like [`Combat::player_attack`], with the hands that swing: a whole
     /// swing at once, pressed and hit now (the game presses
     /// [`Combat::player_press`] and lets the graph say when it hits).
+    #[allow(clippy::too_many_arguments)]
     pub fn player_swing(
         &mut self,
         ai: &Ai,
@@ -3815,6 +3816,7 @@ impl Combat {
     /// `project` is the attacker's behavior project (the human one
     /// without) and `graph` its graph: no pair starts that it would not
     /// play.
+    #[allow(clippy::too_many_arguments)]
     fn start_killmove(
         &mut self,
         ai: &Ai,
