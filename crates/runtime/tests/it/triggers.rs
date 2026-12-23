@@ -219,3 +219,22 @@ fn a_box_of_an_activator_with_the_player_keyword_takes_only_the_player() {
     rt.reference_loaded(gid(TRIGGER));
     assert!(rt.send_trigger(gid(TRIGGER), true, Some(horse)) > 0);
 }
+
+#[test]
+fn a_moved_trigger_box_lies_loose_where_it_stands_and_a_save_keeps_it() {
+    let mut rt = runtime(7);
+    let (trigger, volume) = (gid(PLAYER_BOX), gid(TRIGGER));
+    assert!(rt.loose_items().is_empty());
+    // A box, and a plain object: only the box is shown where it was taken.
+    for id in [trigger, volume] {
+        assert!(rt.set_reference_placement(id, [50.0, 0.0, 0.0], [0.0; 3]));
+    }
+    let loose = |rt: &Runtime| rt.loose_items().iter().map(|i| i.id).collect::<Vec<_>>();
+    assert_eq!(loose(&rt), [trigger]);
+    assert!(rt.loose_item(volume).is_none());
+
+    let saved = rt.snapshot();
+    let mut loaded = runtime(7);
+    loaded.restore(&saved);
+    assert_eq!(loose(&loaded), [trigger]);
+}
