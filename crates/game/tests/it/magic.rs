@@ -2290,8 +2290,14 @@ fn a_power_goes_once_on_its_clip_s_mark() {
     frames(&mut a, 30);
     assert_eq!(a.av(player, "FrostResist") - before, 1.0);
     assert!(!a.rt.power_ready(id(mx::DAILY_POWER)));
+    // The voice is busy until the clip is over (here: the wait's end).
+    use sky_runtime::shouts::NoShout;
+    let busy = a.driver.combat.player_shout(&a.rt);
+    assert_eq!(busy, Err(NoShout::Recovering));
     frames(&mut a, 600);
     assert_eq!(a.av(player, "FrostResist") - before, 1.0);
+    let after = a.driver.combat.player_shout(&a.rt);
+    assert_eq!(after, Err(NoShout::PowerUsed));
 }
 
 #[test]

@@ -23,6 +23,10 @@
 //!   labels it `$Unlock` (`SetButtonText`) on a shout with a word to
 //!   unlock. `DragonSoulSpent` is the movie's callback after one.
 //!
+//! An entry that is not `enabled` is drawn dimmed, and choosing it sends
+//! `ShowShoutFail` instead of `ItemSelect` (read in the movie's
+//! ActionScript, `magicmenu.swf`); a spent greater power is such an entry.
+//!
 //! TODO(unverified): the categories' order, and that `ICT_SPELL_DEFAULT`
 //! and `ICT_ACTIVE_EFFECT` are the cards of powers as the original uses
 //! them.
