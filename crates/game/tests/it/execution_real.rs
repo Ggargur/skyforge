@@ -24,7 +24,6 @@ const BLOCK: GlobalFormId = GlobalFormId(0x000A_A7CC);
 const PRISONER: u32 = 38;
 const CAPTAIN: u32 = 36;
 const LOKIR: u32 = 14;
-const ALDUIN: u32 = 30;
 const HEADSMAN: u32 = 47;
 /// `MQ101Scene4`, the execution.
 const EXECUTION_SCENE: GlobalFormId = GlobalFormId(0x000C_D68E);
@@ -150,6 +149,8 @@ fn the_player_goes_down_on_the_block(r: &mut Headless) {
 
     // Lying there, the AI still driving.
     save(r);
+    let lying = r.dir.path().join("lying");
+    std::fs::copy(r.save_path(), &lying).expect("kept");
     load_and_lie_down(r);
     wait(r, "chop", |r| plays(r, me, "executioneechop"));
     wait(r, "stage 140", |r| done(&r.session, 140));
@@ -195,30 +196,10 @@ fn the_player_goes_down_on_the_block(r: &mut Headless) {
     assert!(done(&r.session, 160) && r.session.player_on_furniture().is_none());
     assert!(r.session.player_controls().movement);
 
-    // Death on the block lets go of it.
-    // The dragon's shouts may throw the player well away: it goes, and
-    // the player starts beside the block again.
-    let alduin = alias(r, ALDUIN);
-    let rt = r.session.runtime_mut().expect("scripts");
-    let block = rt.position(BLOCK).expect("the block");
-    let off = |i: usize| Value::Float(up[i] - block[i]);
-    let object = |id| ObjRef::new(form_handle(id), "ObjectReference");
-    let args = vec![
-        Value::Object(object(BLOCK)),
-        off(0),
-        off(1),
-        off(2),
-        Value::Bool(false),
-    ];
-    rt.vm_mut()
-        .call_method(object(alduin), "Disable", vec![Value::Bool(false)]);
-    rt.vm_mut().call_method(object(me), "MoveTo", args);
-    for _ in 0..90 {
-        step(r);
-    }
-    let rt = r.session.runtime_mut().expect("scripts");
-    rt.edit_controls(|c| c.ai_driven = true);
-    wait(r, "player on the block", on_block);
+    // Death on the block lets go of it. From the save lying there: by now
+    // the dragon's shouts may have thrown the player well away.
+    std::fs::copy(&lying, r.save_path()).expect("copied");
+    load_and_lie_down(r);
     r.session.runtime_mut().expect("scripts").kill(me, None);
     wait(r, "the dead off it", |r| {
         r.session.player_on_furniture().is_none() && !r.session.player_controls().ai_driven
