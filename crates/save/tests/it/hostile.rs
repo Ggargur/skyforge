@@ -1829,3 +1829,39 @@ fn a_hostile_quest_log_is_refused() {
         assert!(matches!(with(bad), Err(Error::Corrupt(_))));
     }
 }
+
+/// `PIDL`: an actor's part in an idle played together comes back, and a
+/// list the game could not have written is refused.
+#[test]
+fn held_idles_round_trip_and_hostile_ones_are_refused() {
+    use sky_runtime::scene_idles::{HeldIdle, MAX_HELD_IDLES, MAX_IDLE_EVENT};
+    let order = world();
+    let part = |actor, event: &str| HeldIdle {
+        actor,
+        leader: gid(BOSS),
+        event: event.into(),
+    };
+    let with = |held_idles: Vec<HeldIdle>| {
+        let mut save = SaveGame::default();
+        save.runtime.held_idles = held_idles;
+        let bytes = sky_save::write(&save, order.load_order());
+        sky_save::read(&bytes, order.load_order())
+    };
+    let fine = vec![part(gid(LEVER), "IdleWave"), part(gid(BOSS), "IdleWave")];
+    let back = with(fine.clone()).expect("fine").0.runtime;
+    assert_eq!(back.held_idles.len(), 2);
+    assert!(fine.iter().all(|p| back.held_idles.contains(p)));
+
+    let long = "x".repeat(MAX_IDLE_EVENT + 1);
+    let many = (0..=MAX_HELD_IDLES as u32)
+        .map(|i| part(gid(0x900 + i), "IdleWave"))
+        .collect();
+    for hostile in [
+        vec![part(gid(LEVER), "a"), part(gid(LEVER), "b")],
+        vec![part(gid(LEVER), &long)],
+        many,
+    ] {
+        let r = with(hostile);
+        assert!(matches!(r, Err(Error::Corrupt(_))), "{r:?}");
+    }
+}

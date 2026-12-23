@@ -114,6 +114,7 @@ fn no_furniture_clip_goes_past_the_root_motion_limit() {
         let behavior = project_behavior(&project);
         for (keywords, anim_type, entry, bedroll) in &furniture {
             let ask = FurnitureAsk {
+                actor_keywords: Vec::new(),
                 actor,
                 furniture: GlobalFormId::new(0, 0x800),
                 keywords: keywords.clone(),

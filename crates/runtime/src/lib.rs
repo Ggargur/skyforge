@@ -419,6 +419,7 @@ mod quest_targets;
 pub mod ragdoll;
 mod runtime;
 mod runtime_items;
+pub mod scene_idles;
 pub mod scenes;
 pub mod scripts;
 pub mod shouts;

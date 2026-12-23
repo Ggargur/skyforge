@@ -293,6 +293,23 @@ impl IdleTree {
         Some((pick(2)?, pick(4)?))
     }
 
+    /// The enter event alone, for furniture whose tree has no way out
+    /// (the victim's on the executioner's block).
+    pub fn enter_event(&self, behavior: &str, ask: &FurnitureAsk) -> Option<String> {
+        let root = self.action("ActionActivate")?;
+        let who = Subjects {
+            subject: Some(ask.actor),
+            target: Some(ask.furniture),
+        };
+        let mut q = FurnitureQueries {
+            ask,
+            sitting: 2,
+            quick: false,
+        };
+        self.pick(root, behavior, who, &mut q)
+            .map(|n| n.event.clone())
+    }
+
     /// The event that puts an actor of `behavior` onto the marker at once
     /// (`IsEnteringInteractionQuick`: it loads already there), when the
     /// tree has one other than the plain enter.
@@ -324,6 +341,9 @@ pub struct FurnitureAsk {
     pub furniture: GlobalFormId,
     /// The furniture's base object's keywords.
     pub keywords: Vec<GlobalFormId>,
+    /// The furniture's marker keywords the actor has (the block's idles
+    /// ask `HasKeyword` of the executioner and the guard).
+    pub actor_keywords: Vec<GlobalFormId>,
     /// The marker's animation type (1 sit, 2 sleep, 4 lean).
     pub anim_type: u16,
     /// The entry point (bits: 1 front, 2 behind, 4 right, 8 left, 16 up).
@@ -341,7 +361,8 @@ struct FurnitureQueries<'a> {
 
 impl Queries for FurnitureQueries<'_> {
     fn has_keyword(&mut self, form: GlobalFormId, keyword: GlobalFormId) -> bool {
-        form == self.ask.furniture && self.ask.keywords.contains(&keyword)
+        (form == self.ask.furniture && self.ask.keywords.contains(&keyword))
+            || (form == self.ask.actor && self.ask.actor_keywords.contains(&keyword))
     }
     fn is_child(&mut self, actor: GlobalFormId) -> bool {
         actor == self.ask.actor && self.ask.child
@@ -551,6 +572,7 @@ mod tests {
 
     fn ask(keywords: Vec<GlobalFormId>, entry: u16) -> FurnitureAsk {
         FurnitureAsk {
+            actor_keywords: Vec::new(),
             actor: g(0xA),
             furniture: g(0xF),
             keywords,
@@ -583,6 +605,28 @@ mod tests {
             t.furniture_events(&behavior_key(HUMAN), &ask(vec![g(COUNTER)], 2)),
             Some(("IdleCounterStart".into(), "IdleChairExitStart".into()))
         );
+    }
+
+    /// The executionee's idle: the actor's keyword picks it, and the tree
+    /// has no way out of it.
+    #[test]
+    fn an_actor_s_keyword_picks_an_enter_with_no_exit() {
+        let victim = cond(
+            560,
+            sky_conditions::Param::Form(Some(g(SPECIAL))),
+            1.0,
+            false,
+        );
+        let entering = cond(159, sky_conditions::Param::None, 2.0, false);
+        let kneel = node(0x400, "Kneel", "IdleKneel", HUMAN, vec![victim, entering]);
+        let actions = HashMap::from([("ActionActivate".to_owned(), g(ACTIVATE))]);
+        let t = IdleTree::from_nodes(vec![(kneel, g(ACTIVATE), None)], actions);
+        let human = behavior_key(HUMAN);
+        let mut asked = ask(vec![], 1);
+        assert_eq!(t.enter_event(&human, &asked), None);
+        asked.actor_keywords = vec![g(SPECIAL)];
+        assert_eq!(t.enter_event(&human, &asked), Some("IdleKneel".into()));
+        assert_eq!(t.furniture_events(&human, &asked), None);
     }
 
     #[test]

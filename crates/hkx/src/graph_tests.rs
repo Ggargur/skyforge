@@ -713,6 +713,26 @@ fn a_project_loads_from_its_files() {
     a.update(&p, 0.2);
     a.update(&p, 0.0);
     assert_eq!(a.active_states(&p), ["Sit", "SitEnter"]);
+    // A clip listed with no motion block is as long as its file, and a
+    // block goes before the file.
+    let seconds = |duration| {
+        let still = crate::writer::EncodedAnimation::Interleaved {
+            duration,
+            tracks: 1,
+            transforms: vec![crate::QsTransform::IDENTITY],
+        };
+        crate::writer::write_animations(&[], &[still], &[])
+    };
+    files.insert(format!("{dir}animations/male/idle.hkx"), seconds(6.5));
+    files.insert(format!("{dir}animations/male/walk.hkx"), seconds(9.0));
+    files.insert(
+        "meshes/animationdata/boundanims/anims_man.txt".into(),
+        b"3\n1.25\n1\n1.25 0 100 0\n1\n1.25 0 0 0 1\n".to_vec(),
+    );
+    let read = |p: &str| files.get(p).cloned();
+    let p = Project::load("meshes/actors/man/man.hkx", &read).unwrap();
+    assert_eq!((p.length(WALK), p.length(IDLE)), (1.25, 6.5));
+    assert!(p.motion(IDLE).is_none());
     // Without animation data the lengths stay unknown.
     files.remove("meshes/animationdata/man.txt");
     let read = |p: &str| files.get(p).cloned();

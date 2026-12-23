@@ -389,6 +389,7 @@ fn the_player_s_graph_chops_wood_on_a_woodchopping_block() {
     'find: for anim_type in [1u16, 4, 2] {
         for side in [Side::Front, Side::Left, Side::Right, Side::Behind] {
             let ask = FurnitureAsk {
+                actor_keywords: Vec::new(),
                 actor: GlobalFormId::new(0, 0x14),
                 furniture: block,
                 keywords: keywords.clone(),

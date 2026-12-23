@@ -178,6 +178,8 @@ pub struct Marker {
     /// ([`FurnitureSet::hold_height`]); what it returns to when the user
     /// lets go.
     pub standard_z: f32,
+    /// The keyword a user must have (the `FURN` marker entry's `FNMK`).
+    pub keyword: Option<GlobalFormId>,
 }
 
 impl Marker {
@@ -194,6 +196,7 @@ impl Marker {
             sides: side.bit(),
             height: 0.0,
             standard_z: at.z,
+            keyword: None,
         }
     }
 
@@ -551,6 +554,23 @@ impl FurnitureSet {
         }
     }
 
+    /// Whether `seat` is for an actor that has the keywords `has` says
+    /// yes to. A marker naming a keyword takes only actors with it, and
+    /// an actor with one of the furniture's marker keywords takes only
+    /// such a marker (the executioner does not lie down on the block).
+    /// TODO(unverified): read from the data, the two blocks that name
+    /// marker keywords and the idle tree's roots for them.
+    pub fn suits(&self, seat: Seat, mut has: impl FnMut(GlobalFormId) -> bool) -> bool {
+        let Some(f) = self.items.get(&seat.furniture) else {
+            return false;
+        };
+        match f.markers.get(usize::from(seat.marker)).map(|m| m.keyword) {
+            Some(Some(k)) => has(k),
+            Some(None) => !f.markers.iter().filter_map(|m| m.keyword).any(has),
+            None => false,
+        }
+    }
+
     /// Says which side `actor`, who holds `seat`, enters it from. False
     /// (and nothing changes) when it does not hold it or the marker does
     /// not allow that side.
@@ -687,6 +707,37 @@ mod tests {
 
     fn gid(n: u32) -> GlobalFormId {
         GlobalFormId::new(0, n)
+    }
+
+    /// The executioner's block: a marker that asks a keyword takes only
+    /// who has it, and who has one takes no other's marker.
+    #[test]
+    fn a_marker_s_keyword_picks_who_sits_on_it() {
+        let marker = |keyword| Marker {
+            keyword,
+            ..Marker::new(Vec3::ZERO, 0.0, MarkerUse::Sit, Side::Front)
+        };
+        let mut set = FurnitureSet::new();
+        let block = Furniture {
+            reference: gid(1),
+            markers: vec![marker(Some(gid(10))), marker(None), marker(Some(gid(11)))],
+            bedroll: false,
+            keywords: Vec::new(),
+            wait: 0.0,
+        };
+        set.set_cell(gid(0x100), vec![block]);
+        let suits = |marker, has: Option<u32>| {
+            let seat = Seat {
+                furniture: gid(1),
+                marker,
+            };
+            set.suits(seat, |k| Some(k) == has.map(gid))
+        };
+        assert!(suits(0, Some(10)) && !suits(0, None) && !suits(0, Some(11)));
+        assert!(suits(1, None) && !suits(1, Some(10)) && !suits(1, Some(11)));
+        assert!(suits(2, Some(11)));
+        // A keyword no marker asks says nothing.
+        assert!(suits(1, Some(12)));
     }
 
     #[test]
