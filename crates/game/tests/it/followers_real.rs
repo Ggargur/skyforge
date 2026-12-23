@@ -7,6 +7,7 @@
 use std::path::PathBuf;
 
 use glam::Vec3;
+use winit::keyboard::KeyCode;
 use sky_game::audio::fake::FakeAudio;
 use sky_game::boot::GameLog;
 use sky_game::session::{Input, Session, SessionConfig};
@@ -246,9 +247,34 @@ fn a_hireling_wears_what_a_trade_gives_her() {
     }
     for f in [CUIRASS, SWORD] {
         rt.add_item(me, f, 1);
-        assert_eq!(rt.transfer(me, jenassa, f, 1), 1);
     }
+    r.step(&Input::press(KeyCode::F5));
+    r.step(&Input::release(KeyCode::F5));
+    let quick = r.save_path();
+    r.until("the quicksave", 60, |_, _| quick.exists());
+    let give = |r: &mut Headless| {
+        let rt = r.session.runtime_mut().expect("runtime");
+        for f in [CUIRASS, SWORD] {
+            assert_eq!(rt.transfer(me, jenassa, f, 1), 1);
+        }
+        for _ in 0..60 {
+            r.step(&Input::default());
+        }
+    };
+    // A load over that game takes it off again.
+    give(&mut r);
+    assert!(r.session.worn_by(jenassa).contains(&CUIRASS));
+    r.step(&Input::press(KeyCode::F9));
+    r.step(&Input::release(KeyCode::F9));
+    r.until("the load", 120, |s, _| {
+        s.stands()
+            && !s.worn_by(jenassa).is_empty()
+            && !s.worn_by(jenassa).contains(&CUIRASS)
+    });
     steps(&mut r);
+    let worn = r.session.worn_by(jenassa);
+    assert!(armor.iter().all(|f| worn.contains(f)), "{worn:x?} {armor:x?}");
+    give(&mut r);
     let worn = r.session.worn_by(jenassa);
     assert!(worn.contains(&CUIRASS) && worn.contains(&SWORD), "{worn:x?}");
     // Out of the cell and back, she still does.

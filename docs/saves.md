@@ -120,6 +120,9 @@ dropped and reported.
   started (section `STMG`); a save without it remembers nothing, so
   every quest may start again at once; see
   [Dialogue](dialogue.md#story-manager);
+- the relationship ranks scripts set and the followers a trade dressed
+  (section `FLWR`; a save without it has the records' ranks and nobody
+  dressed);
 - the player's teammates (section `TEAM`; a save without it has none) and
   who is inside which trigger volume (section `TRIG`);
 - AI packages;

@@ -767,6 +767,12 @@ impl ItemsView {
                 gold,
                 &marked,
             );
+            // What a follower wears shows as worn.
+            if self.trading_with() == Some(c) {
+                for i in &mut items {
+                    i.equipped = theirs.equipped.contains(&GlobalFormId(i.id));
+                }
+            }
         }
         items.extend(menu_items(
             &mut self.catalog,
@@ -1335,6 +1341,8 @@ mod tests {
         assert!(cx.rt.inventory(her).equipped.contains(&iid(CUIRASS)));
         let (items, _) = view.lists(&mut cx, Some(her));
         assert!(items.iter().all(|i| !i.stealing));
+        let cuirass = items.iter().find(|i| i.id == u64::from(iid(CUIRASS).0));
+        assert!(cuirass.is_some_and(|i| i.in_container && i.equipped), "worn");
         let mut send = |view: &mut ItemsView, cx: &mut ItemsContext<'_>, e| {
             let mut step = ItemsStep::default();
             view.menu_event(cx, None, ItemMenuKind::Container, e, &mut step);
