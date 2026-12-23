@@ -45,7 +45,7 @@ pub struct SurvivalMode {
     pub wanted: bool,
     /// The scripts run the mode.
     pub running: bool,
-    /// The temperature meter's state, below [`TEMPERATURES`].
+    /// The temperature meter's state, below 5.
     pub temperature: u8,
     /// Percent of health, stamina and magicka the needs take: 0 to 100.
     pub cold: f32,
