@@ -14,7 +14,11 @@ use sky_loadorder::GlobalFormId;
 use sky_papyrus::{ObjRef, Value};
 use sky_records::world::MAP_MARKER_VISIBLE;
 use sky_runtime::form_handle;
-use sky_ui::{QUEST_DOOR_ICON, QUEST_ICON, UiAssets, UiLayer, UiOptions};
+use sky_game::travel::SpaceKey;
+use sky_ui::{
+    PLAYER_SET_FRAME, QUEST_DOOR_ICON, QUEST_ICON, SEVERAL_TARGETS_ICON, UiAssets, UiLayer,
+    UiOptions,
+};
 use sky_vfs::Vfs;
 use winit::keyboard::KeyCode;
 
@@ -106,15 +110,20 @@ fn click(r: &mut Headless, marker: GlobalFormId) {
     pointer(r, Pointer::Wheel { notches: -10.0 });
     let at = placed(r, marker);
     assert!(at.iter().all(|v| (0.0..=1.0).contains(v)), "{at:?}");
+    click_at(r, at);
+}
+
+/// A left click at `share` of the screen.
+fn click_at(r: &mut Headless, share: [f32; 2]) {
     let (x, y) = (
-        f64::from(at[0] * SIZE.0 as f32),
-        f64::from(at[1] * SIZE.1 as f32),
+        f64::from(share[0] * SIZE.0 as f32),
+        f64::from(share[1] * SIZE.1 as f32),
     );
     pointer(r, Pointer::Cursor { x, y });
     r.step(&Input::default());
     button(r, PointerButton::Left, true);
     button(r, PointerButton::Left, false);
-    r.step(&Input::default());
+    wait(r, 3);
 }
 
 /// The message box's text, if one is up.
@@ -232,7 +241,7 @@ fn a_click_on_riverwood_asks_and_yes_travels_there() {
     );
 }
 
-/// An unfound marker says so, with no question.
+/// An unfound marker says so and offers the player's marker there.
 #[test]
 #[ignore = "needs SKYRIM_DATA"]
 fn an_unfound_marker_is_not_asked_about() {
@@ -252,11 +261,156 @@ fn an_unfound_marker_is_not_asked_about() {
     click(&mut r, riverwood);
     let said = asked(&mut r).expect("told");
     assert!(said.contains("not discovered"), "{said}");
-    tap(&mut r, KeyCode::Enter);
+    assert!(said.contains("Place marker?"), "{said}");
+    // No.
+    tap(&mut r, KeyCode::Escape);
     wait(&mut r, 5);
     assert_eq!(asked(&mut r), None);
-    assert!(r.session.map_marker_on_screen(riverwood).is_some());
+    assert_eq!(players_marker(&r), None);
+    click(&mut r, riverwood);
+    // Yes.
+    tap(&mut r, KeyCode::Enter);
+    wait(&mut r, 5);
+    let at = players_marker(&r).expect("placed");
+    let there = r.session.runtime().and_then(|rt| rt.placement(riverwood));
+    assert_eq!(at, there.expect("its place").position);
     assert_eq!(r.session.fast_travels().0, 0);
+    // A click on it now asks of the player's marker, not of the place.
+    click(&mut r, riverwood);
+    let said = asked(&mut r).expect("asked");
+    assert!(said.contains("move your marker"), "{said}");
+}
+
+fn players_marker(r: &Headless) -> Option<[f32; 3]> {
+    Some(r.session.runtime()?.player_marker()?.position)
+}
+
+/// The player's marker is placed by a click, moved, left and removed by
+/// the question, placed by the P key, saved and pointed at by the compass,
+/// from indoors too; E looks at the player again.
+#[test]
+#[ignore = "needs SKYRIM_DATA"]
+fn the_players_marker_is_placed_moved_removed_and_saved() {
+    let mut r = whiterun();
+    let riverwood = GlobalFormId::new(0, RIVERWOOD);
+    discover(&mut r, riverwood);
+    tap(&mut r, KeyCode::KeyM);
+    placed(&mut r, riverwood);
+    // The bar is not the map.
+    for x in [0.1, 0.3, 0.5, 0.7, 0.9] {
+        click_at(&mut r, [x, 0.96]);
+    }
+    wait(&mut r, 30);
+    assert_eq!(players_marker(&r), None);
+    let spot = [0.7, 0.3];
+    click_at(&mut r, spot);
+    assert_eq!(asked(&mut r), None, "the first needs no question");
+    r.until("the marker", 120, |s, _| {
+        s.map_player_marker_on_screen().is_some()
+    });
+    let drawn = r.session.map_player_marker_on_screen().expect("drawn");
+    assert!(
+        (drawn[0] - spot[0]).abs() < 0.01 && (drawn[1] - spot[1]).abs() < 0.01,
+        "where it was clicked: {drawn:?}"
+    );
+    let first = players_marker(&r).expect("set");
+    assert!(first[2].abs() > 1.0, "on the land: {first:?}");
+
+    // E: back over the player.
+    button(&mut r, PointerButton::Left, true);
+    pointer(&mut r, Pointer::Cursor { x: 100.0, y: 100.0 });
+    button(&mut r, PointerButton::Left, false);
+    wait(&mut r, 3);
+    assert_eq!(players_marker(&r), Some(first), "a drag places nothing");
+    let dragged = r.session.map_player_marker_on_screen().expect("drawn");
+    assert_ne!(dragged, drawn);
+    tap(&mut r, KeyCode::KeyE);
+    wait(&mut r, 3);
+    let back = r.session.map_player_marker_on_screen().expect("drawn");
+    assert!((back[0] - drawn[0]).abs() < 1e-3, "{back:?} {drawn:?}");
+    assert_eq!(asked(&mut r), None, "E is not the accept key here");
+
+    let question = "Do you want to move your marker or remove it?";
+    // Leave It.
+    click_at(&mut r, [0.3, 0.4]);
+    r.until("the question", 120, |s, _| {
+        s.ui_mut().is_some_and(|u| u.message_open())
+    });
+    assert_eq!(asked(&mut r).as_deref(), Some(question));
+    tap(&mut r, KeyCode::Escape);
+    wait(&mut r, 5);
+    assert_eq!(players_marker(&r), Some(first));
+    // Move It.
+    tap(&mut r, KeyCode::KeyP);
+    r.until("the question", 120, |s, _| {
+        s.ui_mut().is_some_and(|u| u.message_open())
+    });
+    tap(&mut r, KeyCode::Enter);
+    wait(&mut r, 5);
+    let second = players_marker(&r).expect("set");
+    assert_ne!(second, first);
+
+    let act = |r: &mut Headless, action| {
+        r.step(&Input {
+            actions: vec![action],
+            ..Input::default()
+        });
+    };
+    tap(&mut r, KeyCode::KeyM);
+    wait(&mut r, 5);
+    let points = |r: &mut Headless| {
+        let hud = r.session.hud_compass();
+        hud.iter().any(|m| m.frame == PLAYER_SET_FRAME)
+    };
+    r.until("the compass", 60, |s, _| {
+        s.hud_compass().iter().any(|m| m.frame == PLAYER_SET_FRAME)
+    });
+    act(&mut r, KeyAction::QuickSave);
+    let path = r.save_path();
+    r.until("the save", 30, |_, _| path.exists());
+
+    // Remove It: the second button.
+    tap(&mut r, KeyCode::KeyM);
+    placed(&mut r, riverwood);
+    click_at(&mut r, [0.5, 0.2]);
+    r.until("the question", 120, |s, _| {
+        s.ui_mut().is_some_and(|u| u.message_open())
+    });
+    wait(&mut r, 20);
+    tap(&mut r, KeyCode::ArrowRight);
+    wait(&mut r, 5);
+    tap(&mut r, KeyCode::Enter);
+    wait(&mut r, 5);
+    assert_eq!(players_marker(&r), None);
+    assert_eq!(r.session.map_player_marker_on_screen(), None);
+    tap(&mut r, KeyCode::KeyM);
+    wait(&mut r, 5);
+    assert!(!points(&mut r));
+
+    act(&mut r, KeyAction::QuickLoad);
+    r.until("the load", 60, |s, _| {
+        s.runtime().and_then(|rt| rt.player_marker()).is_some() && s.stands()
+    });
+    assert_eq!(players_marker(&r), Some(second));
+    r.until("the compass", 60, |s, _| {
+        s.hud_compass().iter().any(|m| m.frame == PLAYER_SET_FRAME)
+    });
+
+    // Indoors the compass shows the way out.
+    let rt = r.session.runtime_mut().expect("runtime");
+    let inn = rt.parent_cell(GlobalFormId(108151)).expect("Dragonsreach");
+    let jarl = ObjRef::new(form_handle(GlobalFormId(108151)), "ObjectReference");
+    let player = ObjRef::new(form_handle(rt.player()), "ObjectReference");
+    let mut args = vec![Value::Object(jarl)];
+    args.extend([Value::Float(0.0), Value::Float(0.0), Value::Float(0.0)]);
+    args.push(Value::Bool(false));
+    rt.vm_mut().call_method(player, "MoveTo", args);
+    r.until("indoors", 240, |s, _| {
+        s.space() == SpaceKey::Interior(inn) && s.stands()
+    });
+    r.until("the way out", 120, |s, _| {
+        s.hud_compass().iter().any(|m| m.frame == PLAYER_SET_FRAME)
+    });
 }
 
 /// The wheel zooms, the right button turns, and a lost focus lets go of
@@ -504,4 +658,62 @@ fn a_refused_show_on_map_is_not_kept_for_the_next_map() {
     tap(&mut r, KeyCode::KeyM);
     placed(&mut r, riverwood);
     assert!(r.session.map_quest_markers().is_empty());
+}
+
+/// Two quests' targets behind one gate are one marker of the several
+/// targets icon, the box listing what there is to do.
+#[test]
+#[ignore = "needs SKYRIM_DATA"]
+fn two_objectives_at_one_place_share_an_icon_and_the_box() {
+    let mut r = whiterun();
+    seek_the_jarl(&mut r, true);
+    let other = GlobalFormId(0x6A3D5);
+    let rt = r.session.runtime_mut().expect("runtime");
+    rt.start_quest(other);
+    let quest = ObjRef::new(form_handle(other), "Quest");
+    let args = vec![Value::Int(10), Value::Bool(true)];
+    rt.vm_mut()
+        .call_method(quest, "SetObjectiveDisplayed", args);
+    r.until("the other alias", 120, |s, _| {
+        !s.runtime_mut()
+            .expect("runtime")
+            .objective_targets(other, 10)
+            .is_empty()
+    });
+    let rt = r.session.runtime_mut().expect("runtime");
+    assert!(rt.set_quest_active(other, true));
+    tap(&mut r, KeyCode::KeyM);
+    r.until("the quest markers", 120, |s, _| {
+        !s.map_quest_markers().is_empty()
+    });
+    let marked = r.session.map_quest_markers();
+    assert_eq!(marked.len(), 1, "{marked:?}");
+    assert_eq!(marked[0].1, SEVERAL_TARGETS_ICON);
+    assert_eq!(marked[0].0.len(), 2);
+    pointer(&mut r, Pointer::Wheel { notches: -10.0 });
+    wait(&mut r, 3);
+    let at = r.session.map_quest_markers()[0].2.expect("on screen");
+    let (x, y) = (
+        f64::from(at[0] * SIZE.0 as f32),
+        f64::from(at[1] * SIZE.1 as f32),
+    );
+    pointer(&mut r, Pointer::Cursor { x, y });
+    wait(&mut r, 3);
+    let menu = r.session.ui_mut().and_then(|u| u.map()).expect("map");
+    let mut text = |path: &str| {
+        let path = format!("_root.WorldMap.MarkerDescriptionObj.{path}.text");
+        format!("{:?}", menu.menu_mut().get(&path))
+    };
+    assert!(
+        text("Title").contains("Before the Storm"),
+        "{}",
+        text("Title")
+    );
+    let lines = [
+        text("DescriptionList.0.Value"),
+        text("DescriptionList.1.Value"),
+    ];
+    assert!(lines[0].contains("Talk to the Jarl"), "{lines:?}");
+    assert!(lines[1].starts_with("String(\"") && lines[1].len() > 12, "{lines:?}");
+    assert_ne!(lines[0], lines[1]);
 }
