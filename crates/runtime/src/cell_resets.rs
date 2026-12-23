@@ -319,7 +319,7 @@ impl State {
         self.set_dead(id, false);
         self.forget_derived(id);
         self.forget_inventory(id);
-        self.set_teammate(id, false);
+        self.set_teammate(id, false, true);
         self.set_combat_target(id, None);
         self.controls.restrained.remove(&id);
         // A respawn parts a cart and its horse.

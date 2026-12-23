@@ -217,7 +217,7 @@ impl ItemsView {
                 });
                 Activated::Reading { book }
             }
-            DefaultAction::PickUp => self.pick_up(cx, ui, target),
+            DefaultAction::PickUp => self.pick_up(cx, ui, target, cx.rt.player()),
             _ => Activated::Nothing,
         }
     }
@@ -229,9 +229,15 @@ impl ItemsView {
         cx: &mut ItemsContext<'_>,
         ui: Option<&mut UiLayer>,
         target: GlobalFormId,
+        taker: GlobalFormId,
     ) -> Activated {
-        let me = cx.rt.player();
-        let Some(p) = cx.rt.pick_up(target, me) else {
+        let own = taker == cx.rt.player();
+        let got = if own {
+            cx.rt.pick_up(target, taker)
+        } else {
+            cx.rt.fetch_item(target, taker)
+        };
+        let Some(p) = got else {
             return Activated::Nothing;
         };
         let item = self.catalog.get(cx.world, cx.names, p.form);
@@ -240,16 +246,32 @@ impl ItemsView {
             let seen = (cx.witnesses)(cx.rt);
             cx.rt.report_theft(owner, value, &seen)
         });
-        if let Some(ui) = ui {
-            let name = item.as_ref().map_or("", |i| i.name.as_str());
-            ui.notify(&note_text(name, p.count, true));
+        if own {
+            if let Some(ui) = ui {
+                let name = item.as_ref().map_or("", |i| i.name.as_str());
+                ui.notify(&note_text(name, p.count, true));
+            }
+            read_skill_book(cx, p.form, ReadFrom::World(target));
         }
-        read_skill_book(cx, p.form, ReadFrom::World(target));
         Activated::PickedUp {
             form: p.form,
             count: p.count,
             theft,
         }
+    }
+
+    /// A follower picks `target` up on the player's order: theft is the
+    /// player's.
+    pub fn fetch(
+        &mut self,
+        cx: &mut ItemsContext<'_>,
+        target: GlobalFormId,
+        taker: GlobalFormId,
+    ) -> bool {
+        matches!(
+            self.pick_up(cx, None, target, taker),
+            Activated::PickedUp { .. }
+        )
     }
 
     /// Books the player asked to read since the last take.
@@ -268,7 +290,10 @@ impl ItemsView {
     ) -> bool {
         match request.from {
             ReadFrom::Inventory => false,
-            ReadFrom::World(r) => matches!(self.pick_up(cx, ui, r), Activated::PickedUp { .. }),
+            ReadFrom::World(r) => {
+                let me = cx.rt.player();
+                matches!(self.pick_up(cx, ui, r, me), Activated::PickedUp { .. })
+            }
             // Taking from a person's pockets is a pickpocket's try, not
             // the book menu's (which is never opened on one).
             ReadFrom::Container(_) if self.pocket.is_some() => false,

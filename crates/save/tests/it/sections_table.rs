@@ -481,6 +481,7 @@ fn full_save() -> SaveGame {
     rt.followers = sky_runtime::followers::FollowersSnapshot {
         ranks: vec![(f(39), f(40), -2)],
         dressed: vec![f(39)],
+        no_favor: vec![f(40)],
     };
     // `TEAM`
     rt.teammates = vec![f(39), f(40)];

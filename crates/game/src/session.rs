@@ -36,6 +36,7 @@ mod carts;
 mod controls;
 mod crafting;
 mod fast_travel;
+mod favor;
 mod furniture;
 mod input;
 mod items;
@@ -56,6 +57,7 @@ mod setup;
 mod sky;
 mod sleeping;
 mod talk;
+pub use talk::TALK_RANGE;
 mod travelling;
 pub(crate) mod ui;
 mod world_map;
@@ -578,6 +580,10 @@ pub struct Session<A: AudioOut> {
     prepared_talk: Option<GlobalFormId>,
     /// The actor the player activated this frame, to talk to.
     talk_request: Option<GlobalFormId>,
+    /// The follower's favour as the host carries it out (`favor`).
+    favor_run: Option<favor::Run>,
+    /// The `fFavorRequest*` settings, read once.
+    favor_limits: Option<favor::Limits>,
     /// The player's items: pickups, the item menus, carry weight.
     items: crate::item_menus::ItemsView,
     /// What the player activated this frame that is an item, a
@@ -976,6 +982,8 @@ impl<A: AudioOut> Session<A> {
             ui_config: config.ui,
             talk: None,
             talk_request: None,
+            favor_run: None,
+            favor_limits: None,
             scripted: Vec::new(),
             face_keys: Default::default(),
             prepared_talk: None,
@@ -1211,6 +1219,7 @@ impl<A: AudioOut> Session<A> {
         self.anim_clock += f64::from(world_dt);
         if !paused {
             self.update_dialogue(dt, scene);
+            self.update_favor(dt);
             self.update_ai(dt, scene);
             self.update_scene_host(dt);
         }

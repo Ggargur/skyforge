@@ -8,11 +8,13 @@
 //! menus) does nothing and returns `false`: the caller asks again on a
 //! later frame.
 
+use glam::Vec3;
 use sky_loadorder::GlobalFormId;
 use sky_runtime::Runtime;
 use sky_runtime::magic::HAND_RIGHT;
 
 use super::Session;
+use crate::adapt::EYE_HEIGHT;
 use crate::audio::AudioOut;
 use crate::item_menus::ItemsContext;
 
@@ -255,7 +257,7 @@ impl<A: AudioOut> Session<A> {
 
     /// Runs `f` on the items, the runtime and the menus; none while the
     /// scripts or the menus are not up.
-    fn with_items<R>(
+    pub(super) fn with_items<R>(
         &mut self,
         f: impl FnOnce(
             &mut crate::item_menus::ItemsView,
@@ -288,9 +290,30 @@ impl<A: AudioOut> Session<A> {
                 .as_ref()
                 .is_some_and(|s| s.host.runtime().is_some() && s.host.base_of(speaker).is_some());
         if ready {
+            self.stand_by(speaker);
             self.start_dialogue(speaker);
         }
         ready
+    }
+
+    /// Puts a player too far from `speaker` to talk in front of it: the
+    /// conversation would end as walked away from.
+    fn stand_by(&mut self, speaker: GlobalFormId) {
+        let rt = self.scripts.as_ref().and_then(|s| s.host.runtime());
+        let Some(p) = rt.and_then(|rt| rt.placement(speaker)) else {
+            return;
+        };
+        let at = Vec3::from(p.position);
+        let feet = self.camera.position - Vec3::Z * EYE_HEIGHT;
+        if !super::talk::out_of_range(feet, at) || !at.is_finite() || !p.angle[2].is_finite() {
+            return;
+        }
+        let ahead = Vec3::new(p.angle[2].sin(), p.angle[2].cos(), 0.0);
+        let feet = at + ahead * 100.0;
+        self.rig.teleport(feet);
+        self.camera.position = feet + Vec3::Z * EYE_HEIGHT;
+        self.camera.yaw = (-ahead.y).atan2(-ahead.x);
+        self.camera.pitch = 0.0;
     }
 
     /// Chooses topic `index` (from 0, the last when there are fewer) of

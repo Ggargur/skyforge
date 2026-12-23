@@ -222,6 +222,11 @@ impl<A: AudioOut> Session<A> {
         }
     }
 
+    /// The prompt of what the crosshair is on.
+    pub fn crosshair_prompt(&self) -> Option<&str> {
+        self.prompt.as_deref()
+    }
+
     /// The help message on screen.
     pub fn help_message(&self) -> Option<&str> {
         self.help_shown.as_deref()

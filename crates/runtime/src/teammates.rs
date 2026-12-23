@@ -6,8 +6,8 @@
 //!
 //! - `Actor.SetPlayerTeammate(abPlayerTeammate = true, abCanDoFavor =
 //!   true)` and `IsPlayerTeammate()` (the vanilla `Actor` script).
-//!   `abCanDoFavor` is not kept yet: favours are not done. Trading with a
-//!   teammate is [`crate::followers`]'s.
+//!   Favours are [`crate::favor`]'s, trading with a teammate is
+//!   [`crate::followers`]'s.
 //! - Condition `GetPlayerTeammate` is 1 for a teammate;
 //!   `GetPlayerTeammateCount` counts the teammates alive and enabled.
 //!   TODO(unverified): whether the original counts the dead and disabled.
@@ -47,7 +47,16 @@ pub fn check(list: &[GlobalFormId]) -> Result<(), String> {
 }
 
 impl State {
-    pub(crate) fn set_teammate(&mut self, actor: GlobalFormId, on: bool) {
+    pub(crate) fn set_teammate(&mut self, actor: GlobalFormId, on: bool, favors: bool) {
+        // One that takes no orders any more awaits none.
+        if !on || !favors {
+            self.set_doing_favor(actor, false);
+        }
+        if on && !favors && self.followers.no_favor.len() < MAX_TEAMMATES {
+            self.followers.no_favor.insert(actor);
+        } else {
+            self.followers.no_favor.remove(&actor);
+        }
         if !on {
             // It stops copying the player's sneaking.
             if self.teammates.remove(&actor) {
@@ -82,7 +91,7 @@ impl State {
 impl Runtime {
     /// Makes `actor` the player's teammate, or no longer.
     pub fn set_player_teammate(&mut self, actor: GlobalFormId, on: bool) {
-        lock(&self.shared).set_teammate(actor, on)
+        lock(&self.shared).set_teammate(actor, on, true)
     }
 
     pub fn is_player_teammate(&self, actor: GlobalFormId) -> bool {
@@ -112,7 +121,8 @@ impl Runtime {
 pub(crate) fn set_player_teammate(st: &mut State, c: &NativeCall<'_>) -> Result<Value, String> {
     let actor = this_ref(st, c)?;
     let on = boolean(c, 0, true);
-    st.set_teammate(actor, on);
+    let favors = boolean(c, 1, true);
+    st.set_teammate(actor, on, favors);
     Ok(Value::None)
 }
 

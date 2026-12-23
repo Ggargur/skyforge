@@ -239,6 +239,11 @@ pub trait Queries {
         let _ = actor;
         false
     }
+    /// `IsInFavorState`.
+    fn is_in_favor_state(&mut self, actor: GlobalFormId) -> bool {
+        let _ = actor;
+        false
+    }
     /// `GetPlayerTeammateCount`.
     fn teammate_count(&mut self) -> usize {
         0
@@ -958,6 +963,7 @@ fn function(
             None => 0.0,
         },
         453 => on_ref(q, &|q, s| b(q.is_player_teammate(s))),
+        635 => on_ref(q, &|q, s| b(q.is_in_favor_state(s))),
         454 => q.teammate_count() as f32,
         // No scenes or summons yet.
         590 | 700 => 0.0,

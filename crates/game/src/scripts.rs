@@ -1791,6 +1791,19 @@ impl ScriptHost {
         scene: &dyn SceneSink,
         collision: &dyn CollisionRays,
     ) -> Option<(GlobalFormId, f32)> {
+        let reach = self.cfg.activate_reach;
+        self.pick_reaching(reach, origin, dir, scene, collision)
+    }
+
+    /// [`ScriptHost::pick_with`] as far as `reach`.
+    pub fn pick_reaching(
+        &self,
+        reach: f32,
+        origin: Vec3,
+        dir: Vec3,
+        scene: &dyn SceneSink,
+        collision: &dyn CollisionRays,
+    ) -> Option<(GlobalFormId, f32)> {
         let shown = self.table.entries.iter().filter_map(|(&id, e)| {
             let (m, d) = (e.shown?, e.draw.as_ref()?);
             Some(pick::Candidate {
@@ -1800,7 +1813,6 @@ impl ScriptHost {
                 role: e.pick,
             })
         });
-        let reach = self.cfg.activate_reach;
         pick::first(origin, dir, reach, shown, scene, collision)
     }
 
@@ -1869,6 +1881,16 @@ impl ScriptHost {
         names: &Names,
     ) -> Option<CrosshairPrompt> {
         let (id, _) = self.pick_with(origin, dir, scene, collision)?;
+        self.prompt_of(id, world, names)
+    }
+
+    /// The activate prompt of `id` ([`ScriptHost::prompt_with`]).
+    pub fn prompt_of(
+        &self,
+        id: GlobalFormId,
+        world: &World<'_>,
+        names: &Names,
+    ) -> Option<CrosshairPrompt> {
         let e = self.table.entries.get(&id)?;
         let rt = self.runtime.as_ref()?;
         let info = rt.reference_info(id);

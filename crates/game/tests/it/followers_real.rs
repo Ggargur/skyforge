@@ -9,10 +9,12 @@ use std::path::PathBuf;
 use glam::Vec3;
 use sky_game::audio::fake::FakeAudio;
 use sky_game::boot::GameLog;
-use sky_game::session::{Input, Session, SessionConfig};
+use sky_game::player::Act;
+use sky_game::session::{Input, Pointer, PointerButton, Session, SessionConfig};
 use sky_game::sink::RecordingScene;
 use sky_loadorder::GlobalFormId;
 use sky_papyrus::{ObjRef, Value};
+use sky_runtime::favor::FavorOrder;
 use sky_runtime::form_handle;
 use winit::keyboard::KeyCode;
 
@@ -364,4 +366,281 @@ fn a_trade_leaves_on_what_no_one_can_carry() {
     assert!(gear.armor.iter().any(|a| a.form == Some(made)), "{gear:?}");
     let drawn = sky_game::follower_trade::armor_records(&rt, &gear);
     assert!(drawn.contains(&cuirass) && !drawn.contains(&made));
+}
+
+/// A hired follower, reached and talked to as a player does it: the
+/// activate key and the dialogue menu's keys. It stands and faces the
+/// player, its favour state is entered by its line, the crosshair sends
+/// it to a spot and has it pick a thing up, and a load ends the state.
+#[test]
+#[ignore = "needs a GPU and SKYRIM_DATA"]
+fn a_hireling_takes_orders_from_the_crosshair() {
+    const DO_SOMETHING: GlobalFormId = GlobalFormId(0x26E0E);
+    const KETTLE: GlobalFormId = GlobalFormId(381404);
+    let Ok(data) = std::env::var("SKYRIM_DATA") else {
+        eprintln!("SKYRIM_DATA not set; skipping");
+        return;
+    };
+    let data = PathBuf::from(data);
+    let cell =
+        sky_game::setup::load_cell(&data, None, None, "WhiterunDrunkenHuntsman").expect("the inn");
+    let jenassa = hireling(&cell);
+    let mut r = start_with_menus(cell, &data, jenassa);
+    wait(&mut r, 60);
+    let rt = r.session.runtime_mut().expect("runtime");
+    let quest = ObjRef::new(form_handle(DIALOGUE_FOLLOWER), "DialogueFollowerScript");
+    let her = ObjRef::new(form_handle(jenassa), "Actor");
+    rt.vm_mut()
+        .call_method(quest, "SetFollower", vec![Value::Object(her)]);
+    wait(&mut r, 60);
+
+    // "I need you to do something."
+    order_talk(&mut r, jenassa, DO_SOMETHING);
+    let favor = |r: &Headless| r.session.runtime().expect("runtime").favor();
+    r.until("the favour state", 60, |s, _| {
+        s.runtime().is_some_and(|rt| rt.favor().is_some()) && !s.menu_open()
+    });
+    assert_eq!(favor(&r).expect("state").actor, jenassa);
+
+    // A spot of floor away from her: she walks there and waits.
+    let at = |r: &Headless| {
+        let rt = r.session.runtime().expect("runtime");
+        Vec3::from(rt.position(jenassa).expect("placed"))
+    };
+    let from = at(&r);
+    let player = r.session.camera().position;
+    let feet = player - Vec3::Z * sky_game::adapt::EYE_HEIGHT;
+    let spot = feet + (feet - from).with_z(0.0).normalize() * 220.0;
+    look_at(&mut r, spot);
+    r.step(&Input::press(KeyCode::KeyE));
+    r.step(&Input::release(KeyCode::KeyE));
+    let order = favor(&r).and_then(|f| f.order);
+    let Some(FavorOrder::Go(sent)) = order else {
+        panic!("sent to a place: {order:?}");
+    };
+    r.until("her there", 120, |s, _| {
+        s.runtime().is_some_and(|rt| rt.favor().is_none())
+    });
+    let rt = r.session.runtime().expect("runtime");
+    assert!(rt.is_waiting_for_player(jenassa), "arrived, not refused");
+    let there = at(&r);
+    assert!(there.distance(Vec3::from(sent)) < 170.0, "{there} {sent:?}");
+    assert!(there.distance(from) > 60.0, "she walked");
+
+    // A kettle on the inn's floor, the inn's own: she picks it up.
+    let rt = r.session.runtime_mut().expect("runtime");
+    rt.set_actor_value(jenassa, "waitingforplayer", 0.0);
+    wait(&mut r, 120);
+    let rt = r.session.runtime().expect("runtime");
+    let kettle = rt.base_of(KETTLE).expect("a kettle");
+    let had = rt.item_count(jenassa, kettle);
+    assert!(rt.stolen_from(KETTLE, rt.player()).is_some(), "owned");
+    order_talk(&mut r, jenassa, DO_SOMETHING);
+    r.until("the favour state again", 60, |s, _| {
+        s.runtime().is_some_and(|rt| rt.favor().is_some()) && !s.menu_open()
+    });
+    // Saved and loaded while she awaits the order: the load ends it.
+    r.step(&Input::press(KeyCode::F5));
+    r.step(&Input::release(KeyCode::F5));
+    let quick = r.save_path();
+    r.until("the quicksave", 60, |_, _| quick.exists());
+    wait(&mut r, 30);
+    r.step(&Input::press(KeyCode::F9));
+    r.step(&Input::release(KeyCode::F9));
+    r.until("the load", 120, |s, _| {
+        s.stands() && s.runtime().is_some_and(|rt| rt.favor().is_none())
+    });
+    wait(&mut r, 120);
+    order_talk(&mut r, jenassa, DO_SOMETHING);
+    r.until("after the load", 60, |s, _| {
+        s.runtime().is_some_and(|rt| rt.favor().is_some()) && !s.menu_open()
+    });
+    let lies = r.session.runtime().expect("runtime").position(KETTLE);
+    let lies = Vec3::from(lies.expect("it lies there"));
+    look_at(&mut r, lies + Vec3::Z * 8.0);
+    wait(&mut r, 40);
+    let prompt = r.session.crosshair_prompt().expect("a prompt");
+    assert!(prompt.contains("Kettle"), "{prompt}");
+    r.step(&Input::press(KeyCode::KeyE));
+    r.step(&Input::release(KeyCode::KeyE));
+    assert_eq!(
+        favor(&r).and_then(|f| f.order),
+        Some(FavorOrder::PickUp(KETTLE))
+    );
+    r.until("the kettle", 120, |s, _| {
+        s.runtime().is_some_and(|rt| rt.favor().is_none())
+    });
+    let rt = r.session.runtime().expect("runtime");
+    assert_eq!(rt.item_count(jenassa, kettle), had + 1, "into her things");
+    assert_eq!(rt.item_count(rt.player(), kettle), 0);
+    assert!(rt.is_held(KETTLE), "gone from the floor");
+
+    // Tab lets her go without an order.
+    order_talk_by(&mut r, jenassa, DO_SOMETHING, true);
+    r.until("once more", 60, |s, _| {
+        s.runtime().is_some_and(|rt| rt.favor().is_some()) && !s.menu_open()
+    });
+    r.step(&Input::press(KeyCode::Tab));
+    r.step(&Input::release(KeyCode::Tab));
+    wait(&mut r, 5);
+    assert_eq!(favor(&r), None);
+    assert!(!r.session.menu_open(), "no menu opened");
+}
+
+/// `--talk-to` from across the inn stands the player by the speaker: the
+/// conversation stays.
+#[test]
+#[ignore = "needs a GPU and SKYRIM_DATA"]
+fn talking_to_a_far_actor_does_not_end_as_walked_away() {
+    let Ok(data) = std::env::var("SKYRIM_DATA") else {
+        eprintln!("SKYRIM_DATA not set; skipping");
+        return;
+    };
+    let data = PathBuf::from(data);
+    let cell =
+        sky_game::setup::load_cell(&data, None, None, "WhiterunDrunkenHuntsman").expect("the inn");
+    let jenassa = hireling(&cell);
+    let mut r = start_with_menus(cell, &data, jenassa);
+    wait(&mut r, 60);
+    let far = |r: &Headless| {
+        let rt = r.session.runtime().expect("runtime");
+        let at = Vec3::from(rt.position(jenassa).expect("placed"));
+        at.distance(r.session.camera().position)
+    };
+    assert!(far(&r) > sky_game::session::TALK_RANGE, "{}", far(&r));
+    assert!(r.session.talk_to(jenassa));
+    wait(&mut r, 120);
+    assert!(r.session.menu_open(), "still talking");
+    assert!(far(&r) < 200.0, "{}", far(&r));
+}
+
+fn hireling(cell: &sky_game::setup::CellSetup) -> GlobalFormId {
+    let world = &cell.world;
+    let is_her = |b| {
+        world
+            .edid_of(b)
+            .is_some_and(|e| e.eq_ignore_ascii_case("HirelingJenassa"))
+    };
+    let her = cell.refs.iter().find(|r| r.base.is_some_and(is_her));
+    her.expect("Jenassa").id
+}
+
+/// [`start`] with the game's menus; `Act::Meet` and `Face` pick `actor`.
+fn start_with_menus(
+    cell: sky_game::setup::CellSetup,
+    data: &std::path::Path,
+    actor: GlobalFormId,
+) -> Headless {
+    let dir = tempfile::tempdir().expect("temp dir");
+    let mut config = SessionConfig::<FakeAudio>::default();
+    config.saves.dir = dir.path().to_path_buf();
+    config.saves.autosave = false;
+    config.scripts = Some(GameLog::new(None).expect("log"));
+    config.audio = Some(Box::new(|_| FakeAudio::default()));
+    config.ui.data_dir = data.to_path_buf();
+    config.lod = false;
+    config.act_target.actor = Some(actor);
+    config.act_target.distance = 120.0;
+    let mut r = Headless {
+        session: Session::interior(cell, config),
+        scene: RecordingScene::default(),
+        dir,
+    };
+    let gpu = pollster::block_on(sky_render::Gpu::headless()).expect("gpu");
+    r.session.start_ui(sky_game::sink::UiTarget {
+        gpu: sky_ui::UiGpu::new(&gpu.instance, &gpu.adapter, &gpu.device, &gpu.queue),
+        format: wgpu::TextureFormat::Rgba8Unorm,
+        size: (1280, 720),
+    });
+    r.until("the start", 120, |s, _| s.runtime().is_some() && s.stands());
+    r
+}
+
+/// Frames at a pace the workers and movies keep up with.
+fn wait(r: &mut Headless, frames: usize) {
+    for _ in 0..frames {
+        r.step(&Input::default());
+        std::thread::sleep(std::time::Duration::from_millis(2));
+    }
+}
+
+/// Turns the player's eye to `point` with the mouse.
+fn look_at(r: &mut Headless, point: Vec3) {
+    let motion = |dx, dy| Input {
+        pointer: vec![Pointer::Motion { dx, dy }],
+        ..Input::default()
+    };
+    let yaw = r.session.camera().yaw;
+    r.step(&motion(10.0, 0.0));
+    let per = (yaw - r.session.camera().yaw) / 10.0;
+    for _ in 0..3 {
+        let eye = r.session.camera();
+        let to = point - eye.position;
+        let turn = to.y.atan2(to.x) - eye.yaw;
+        let turn = turn.sin().atan2(turn.cos());
+        let tilt = to.z.atan2(to.truncate().length()) - eye.pitch;
+        r.step(&motion(-turn / per, -tilt / per));
+    }
+}
+
+/// Walks up to `actor`, faces it, activates it and chooses `topic` with
+/// the menu's keys; while the menu is up it stands and faces the player.
+fn order_talk(r: &mut Headless, actor: GlobalFormId, topic: GlobalFormId) {
+    order_talk_by(r, actor, topic, false)
+}
+
+/// [`order_talk`], the topic chosen with a click when `click`.
+fn order_talk_by(r: &mut Headless, actor: GlobalFormId, topic: GlobalFormId, click: bool) {
+    let tap = |r: &mut Headless, key| {
+        r.step(&Input::press(key));
+        r.step(&Input::release(key));
+        wait(r, 3);
+    };
+    r.step(&Input::act(Act::Meet));
+    wait(r, 30);
+    r.step(&Input::act(Act::Face));
+    wait(r, 3);
+    tap(r, KeyCode::KeyE);
+    wait(r, 30);
+    assert!(r.session.menu_open(), "talking");
+    let at = |r: &Headless| {
+        let rt = r.session.runtime().expect("runtime");
+        Vec3::from(rt.position(actor).expect("placed"))
+    };
+    let stood = at(r);
+    // The greeting is skipped.
+    tap(r, KeyCode::Enter);
+    wait(r, 120);
+    let rt = r.session.runtime_mut().expect("runtime");
+    let topics = rt.dialogue_topics(actor);
+    let index = topics.iter().position(|t| t.topic == topic);
+    for _ in 0..index.expect("the topic") {
+        tap(r, KeyCode::ArrowDown);
+    }
+    let eye = r.session.camera().position;
+    let rt = r.session.runtime().expect("runtime");
+    let facing = rt.placement(actor).expect("placed").angle[2];
+    let to = eye - at(r);
+    let off = to.x.atan2(to.y) - facing;
+    assert!(off.sin().atan2(off.cos()).abs() < 0.35, "faces: {off}");
+    assert!(at(r).distance(stood) < 8.0, "stands");
+    assert!(r.session.menu_open(), "not walked away");
+    if click {
+        // A click anywhere but on "Exit" chooses the selected topic.
+        for pressed in [true, false] {
+            let button = PointerButton::Left;
+            r.step(&Input {
+                pointer: vec![
+                    Pointer::Cursor { x: 200.0, y: 200.0 },
+                    Pointer::Button { button, pressed },
+                ],
+                ..Input::default()
+            });
+        }
+    } else {
+        tap(r, KeyCode::Enter);
+    }
+    wait(r, 30);
+    tap(r, KeyCode::Enter);
+    wait(r, 60);
 }

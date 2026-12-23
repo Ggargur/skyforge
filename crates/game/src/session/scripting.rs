@@ -8,6 +8,7 @@ use std::time::{Duration, Instant};
 
 use sky_runtime::DefaultAction;
 
+use super::favor;
 use super::furniture::SIT_WAIT;
 use super::{ScriptState, Session};
 use crate::audio::AudioOut;
@@ -171,10 +172,16 @@ impl<A: AudioOut> Session<A> {
             self.prompt = None;
             self.prompt_view = None;
         }
+        // A follower awaiting an order takes it from the crosshair.
+        let aim = (origin, self.camera.forward());
+        let limits = *self
+            .favor_limits
+            .get_or_insert_with(|| favor::Limits::of(&self.world));
         if let Some(pressed) = self.activate.take()
             && !paused
             && !waiting
             && !self.turn.is_dead()
+            && !favor::command(&mut sc.host, limits, aim, scene, &self.rig.world)
         {
             match sc
                 .host
@@ -240,16 +247,27 @@ impl<A: AudioOut> Session<A> {
             && let Some(names) = &self.names
         {
             self.prompt_view = Some((view.0, view.1, view.2, Instant::now()));
-            let target = sc.host.prompt_with(
-                origin,
-                self.camera.forward(),
-                scene,
-                collision,
-                &self.world,
-                names,
-            );
+            let order = favor::aimed(&sc.host, limits, aim, scene, &self.rig.world);
+            let target = match order {
+                Some(favor::Aimed::Place(_)) => None,
+                Some(favor::Aimed::Item(id)) => sc.host.prompt_of(id, &self.world, names),
+                None => sc.host.prompt_with(
+                    origin,
+                    self.camera.forward(),
+                    scene,
+                    collision,
+                    &self.world,
+                    names,
+                ),
+            };
             let target_id = target.as_ref().map(|p| p.target);
-            let prompt = target.map(|p| p.text);
+            let prompt = match order {
+                Some(favor::Aimed::Place(_)) => names
+                    .setting_texts(&self.world, &["sWaitHere"])
+                    .pop()
+                    .flatten(),
+                _ => target.map(|p| p.text),
+            };
             // An actor the crosshair lands on has what its conversation
             // reads built now (its dialogue, its face's morph files), not
             // in the frame it is activated.

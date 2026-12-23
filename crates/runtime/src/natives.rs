@@ -953,6 +953,8 @@ pub const IMPLEMENTED: &[(&str, &str)] = &[
     ("Actor", "SetRelationshipRank"),
     ("Actor", "SetPlayerTeammate"),
     ("Actor", "IsPlayerTeammate"),
+    ("Actor", "SetDoingFavor"),
+    ("Actor", "IsDoingFavor"),
     ("Actor", "IsArrested"),
     ("Actor", "IsArrestingTarget"),
     ("Faction", "GetCrimeGold"),

@@ -439,6 +439,10 @@ impl<A: AudioOut> Session<A> {
         if self.stopped(action) {
             return;
         }
+        // A follower waiting for an order is let go, no menu opens.
+        if matches!(action, KeyAction::Tween | KeyAction::Pause) && self.cancel_favor() {
+            return;
+        }
         match action {
             KeyAction::None => {}
             KeyAction::Jump => self.jump = true,
