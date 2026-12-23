@@ -2633,7 +2633,11 @@ fn patrol_route(rt: &Runtime, start: GlobalFormId) -> Route {
             break;
         }
         seen.push(marker);
-        let Some(at) = rt.position(marker).map(Vec3::from).filter(|p| p.is_finite()) else {
+        let Some(at) = rt
+            .position(marker)
+            .map(Vec3::from)
+            .filter(|p| p.is_finite())
+        else {
             break;
         };
         // A leg is known by where it goes: two markers in one place are

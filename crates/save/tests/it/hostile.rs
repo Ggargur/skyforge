@@ -1886,7 +1886,14 @@ fn animation_registrations_round_trip_and_hostile_ones_are_refused() {
         sky_save::read(&bytes, order.load_order())
     };
     let fine = vec![one("FlightLanding"), one("TowerLandImpact")];
-    assert_eq!(with(fine.clone()).expect("fine").0.runtime.anim_registrations, fine);
+    assert_eq!(
+        with(fine.clone())
+            .expect("fine")
+            .0
+            .runtime
+            .anim_registrations,
+        fine
+    );
     // A name too long to read is not written.
     let long = "x".repeat(600);
     let back = with(vec![one(&long)]).expect("skipped").0.runtime;

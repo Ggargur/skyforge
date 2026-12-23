@@ -992,7 +992,13 @@ mod tests {
                 },
                 &mut Host,
             );
-            fl.drive(DT, ai, &foes, &|_| CombatStyleFlight::default(), &no_patrols());
+            fl.drive(
+                DT,
+                ai,
+                &foes,
+                &|_| CombatStyleFlight::default(),
+                &no_patrols(),
+            );
             fl.step(DT, ai, &mut animators, None);
         }
     }
@@ -1112,7 +1118,10 @@ mod tests {
         };
         let path = patrol(&mut fl, &mut ai, &route, true, 60.0);
         for leg in LEGS {
-            let near = path.iter().map(|p| p.distance(leg)).fold(f32::MAX, f32::min);
+            let near = path
+                .iter()
+                .map(|p| p.distance(leg))
+                .fold(f32::MAX, f32::min);
             assert!(near < 3000.0, "{leg}: {near}");
         }
         // At the chain's end it stays with the last marker.
@@ -1131,7 +1140,10 @@ mod tests {
         let near = |k: usize| {
             let from = path.iter().position(|p| p.distance(LEGS[2]) < 3000.0);
             let after = &path[from.expect("the last leg")..];
-            after.iter().map(|p| p.distance(LEGS[k])).fold(f32::MAX, f32::min)
+            after
+                .iter()
+                .map(|p| p.distance(LEGS[k]))
+                .fold(f32::MAX, f32::min)
         };
         assert!(near(0) < 3000.0, "{}", near(0));
 

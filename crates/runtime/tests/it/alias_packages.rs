@@ -112,7 +112,11 @@ fn plugin() -> Vec<u8> {
     let refs = [ACTOR, OTHER]
         .map(|id| placed(b"REFR", id, 0x400, BASE, [0.0; 3], None, None))
         .concat();
-    let refs = [refs, placed(b"ACHR", ARCHER, 0x400, NPC, [0.0; 3], None, None)].concat();
+    let refs = [
+        refs,
+        placed(b"ACHR", ARCHER, 0x400, NPC, [0.0; 3], None, None),
+    ]
+    .concat();
     let label = 0x900u32.to_le_bytes();
     let mut contents = record(b"CELL", 0, 0x900, &sub(b"EDID", &zstr("Cell")));
     contents.extend(group(label, 6, &group(label, 8, &refs)));
