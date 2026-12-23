@@ -242,6 +242,18 @@ impl RaceSexMenu {
         self.menu.invoke("Selection.setFocus", &[path]);
     }
 
+    fn take_selected_race(&mut self) {
+        let path = format!("{ROOT}._SubList1.selectedIndex");
+        if let Value::Number(n) = self.menu.get(&path)
+            && n >= 0.0
+            && (n as usize) < self.info.races.len()
+            && n as usize != self.info.race
+        {
+            self.info.race = n as usize;
+            self.events.push(RaceSexEvent::Race(self.info.race));
+        }
+    }
+
     fn handle_calls(&mut self) {
         for call in self.menu.take_calls() {
             self.handle(&call);
@@ -290,6 +302,9 @@ impl RaceSexMenu {
             "ChangeName" => match args.first() {
                 Some(Value::String(name)) if !name.trim().is_empty() => {
                     let name = name.trim().to_owned();
+                    // The movie reports a race only once the choice has
+                    // rested: one chosen just before is read from the list.
+                    self.take_selected_race();
                     self.events.push(RaceSexEvent::Done(name));
                     self.close();
                 }

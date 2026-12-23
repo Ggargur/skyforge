@@ -348,6 +348,7 @@ impl<A: AudioOut> Session<A> {
             Some(s) => (s.marker.at, s.marker.yaw),
             None => (self.camera.position - Vec3::Z * EYE_HEIGHT, self.camera.yaw),
         };
+        let yaw = yaw + self.race_menu_turn();
         // Character creation shows the new body standing.
         if !paused || creating {
             self.animate_player_body(dt, gear.as_ref(), feet, yaw);

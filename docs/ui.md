@@ -601,15 +601,18 @@ standing world: the playable races with their descriptions on the race tab,
 the sex on the body tab, and on Done (R) the name in the movie's own field.
 The tabs are switched with the arrows beside them (the movie names no PC key
 for that). The camera stands before the player, at the face on the race tab
-and further off on the body tab; the figure does not turn yet. The choice is
+and further off on the body tab, short of any wall. Dragging with the right
+button turns the figure (TODO(unverified): the movie has no call for it).
+The name asked stands for the player in the save lists and in the alias tags
+of the vanilla texts (`<Alias=Player>`). Vanilla's scripts have no `GetName`
+or `GetDisplayName` (they are SKSE's), so none is bound. The choice is
 the runtime's ([`sky_runtime::character`](../crates/runtime/src/character.rs)):
 `GetRace`, `GetIsRace` and `GetSex`, the race's attributes, skills and
 spells, the body in both views, saved in `CHAR`. A race or sex other than the
 record's takes the race's default head, hair colour and skin.
 
 Not there: presets, weight, skin tone, face parts, sliders and tints (the
-movie is given none of them), the limited menu (`ShowLimitedRaceMenu`) and
-the name in the journal, the load lists and texts.
+movie is given none of them) and the limited menu (`ShowLimitedRaceMenu`).
 
 ## Journal
 
