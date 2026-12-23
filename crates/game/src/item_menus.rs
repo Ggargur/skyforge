@@ -385,6 +385,15 @@ impl ItemsView {
         self.trade.map(|t| t.0)
     }
 
+    /// Whether taking from `container` is theft: not from the dead, nor
+    /// from the follower traded with.
+    pub fn steals_from(&self, rt: &mut Runtime, container: GlobalFormId) -> bool {
+        let me = rt.player();
+        self.trading_with() != Some(container)
+            && !rt.is_dead(container)
+            && rt.stolen_from(container, me).is_some()
+    }
+
     /// Opens what `Actor.OpenInventory` asked for: a teammate's things to
     /// trade ([`crate::follower_trade`]), anyone else's (forced) as a
     /// container's. TODO(unverified): how the original shows the latter.
@@ -753,9 +762,7 @@ impl ItemsView {
             return self.pocket_lists(cx, &p);
         }
         if let Some(c) = container {
-            let stealing = self.trading_with() != Some(c)
-                && !cx.rt.is_dead(c)
-                && cx.rt.stolen_from(c, me).is_some();
+            let stealing = self.steals_from(cx.rt, c);
             let theirs = cx.rt.inventory(c);
             items = menu_items(
                 &mut self.catalog,
@@ -1344,7 +1351,10 @@ mod tests {
             witnesses: &nobody,
         };
         let mut view = ItemsView::default();
+        cx.rt.give_reference(her, Some(iid(NPC)));
+        assert!(view.steals_from(cx.rt, her), "someone's");
         assert!(view.open_actor_inventory(&mut cx, None, her));
+        assert!(!view.steals_from(cx.rt, her), "a trade");
         assert_eq!(view.trading_with(), Some(her));
         assert_eq!(cx.rt.dressed_actors(), [her]);
         assert!(cx.rt.inventory(her).equipped.contains(&iid(CUIRASS)));
@@ -1381,6 +1391,26 @@ mod tests {
         );
         assert_eq!(cx.rt.item_count(her, iid(CUIRASS)), had);
         assert_eq!(cx.rt.item_count(me, iid(CUIRASS)), 1);
+        // Nor one the player enchanted.
+        let made = GlobalFormId::new(sky_runtime::CREATED_PLUGIN, 0x900);
+        let mut snap = cx.rt.snapshot();
+        snap.crafting.items = vec![sky_runtime::crafting::CreatedItem {
+            id: made,
+            base: iid(CUIRASS),
+            enchantment: iid(CUIRASS),
+            charge: 0,
+            name: String::new(),
+            value: 1,
+        }];
+        cx.rt.restore(&snap);
+        cx.rt.add_item(me, made, 1);
+        let id_made = made.0;
+        send(
+            &mut view,
+            &mut cx,
+            ItemMenuEvent::Store { id: id_made, count },
+        );
+        assert_eq!(cx.rt.item_count(her, made), 0);
         // No room for a sword of weight 9.
         cx.rt.set_actor_value(her, "CarryWeight", 1.0);
         send(&mut view, &mut cx, ItemMenuEvent::Store { id, count });

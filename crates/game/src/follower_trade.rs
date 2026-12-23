@@ -69,7 +69,9 @@ pub fn refuses_give(
     actor: GlobalFormId,
     (form, count): (GlobalFormId, u32),
 ) -> Option<Refusal> {
-    if is_armor(world, form) && outfit(world, rt, actor).contains(&form) {
+    // One the player enchanted is still a piece of it.
+    let record = rt.base_item(form);
+    if is_armor(world, record) && outfit(world, rt, actor).contains(&record) {
         return Some(Refusal::GiveOutfit);
     }
     let weight = catalog
@@ -90,6 +92,15 @@ pub fn refuses_give(
 pub fn best_gear(world: &World<'_>, rt: &Runtime, actor: GlobalFormId, dual: bool) -> Gear {
     let made = MadeRecords::new(world, rt, actor);
     let mut inv = rt.inventory(actor);
+    // What its record gives that no one can carry, which an inventory
+    // never holds, stays on it.
+    if let Some(base) = rt.base_of(actor) {
+        for (f, n) in world.npc_items(base, actor) {
+            if rt.item_info(f).is_some_and(|i| !i.playable) {
+                inv.items.entry(f).or_insert(n);
+            }
+        }
+    }
     let stock = NpcInfo {
         inventory: inv
             .items
@@ -98,19 +109,13 @@ pub fn best_gear(world: &World<'_>, rt: &Runtime, actor: GlobalFormId, dual: boo
             .collect(),
         ..NpcInfo::default()
     };
-    // What the outfit wears that no one can carry stays on it.
     let mut armors: Vec<_> = inv
         .items
         .keys()
-        .copied()
-        .chain(outfit(world, rt, actor))
-        .collect::<BTreeSet<_>>()
-        .into_iter()
-        .filter_map(|f| match made.form(f) {
+        .filter_map(|&f| match made.form(f) {
             Some(Form::Armor(a)) => Some((f, a)),
             _ => None,
         })
-        .filter(|(f, _)| inv.items.contains_key(f) || !rt.item_info(*f).is_some_and(|i| i.playable))
         .collect();
     armors.sort_by_key(|(_, a)| std::cmp::Reverse((a.rating, a.value)));
     let mut slots = 0;
@@ -130,6 +135,13 @@ pub fn best_gear(world: &World<'_>, rt: &Runtime, actor: GlobalFormId, dual: boo
         .and_then(|w| pick_left_weapon(&made, &stock, u64::from(actor.local_id()), w));
     (gear.ranged, gear.ammo) = pick_ranged(&made, &stock, u64::from(actor.local_id())).unzip();
     gear
+}
+
+/// The records of the armor in `gear`: of what was made at play, what it
+/// was made from.
+pub fn armor_records(rt: &Runtime, gear: &Gear) -> Vec<GlobalFormId> {
+    let forms = gear.armor.iter().filter_map(|a| a.form);
+    forms.map(|f| rt.base_item(f)).collect()
 }
 
 /// Marks what `actor` wears as worn in its inventory.

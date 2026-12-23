@@ -217,6 +217,8 @@ fn a_hireling_wears_what_a_trade_gives_her() {
         for _ in 0..60 {
             r.step(&Input::default());
         }
+        let key = sky_game::adapt::actor_key(jenassa);
+        assert_eq!(r.scene.count(&key), 1, "drawn once");
     };
     steps(&mut r);
     let own = r.session.worn_by(jenassa);
@@ -311,4 +313,55 @@ fn a_hireling_wears_what_a_trade_gives_her() {
         armor.iter().all(|f| worn.contains(f)),
         "{worn:x?} {armor:x?}"
     );
+}
+
+/// A trade opened leaves on a follower what its record gives it that no
+/// one can carry (Ahtar's executioner's clothes, a riekling's spear), and
+/// armor the player enchanted is drawn as the armor it was.
+#[test]
+#[ignore = "needs SKYRIM_DATA"]
+fn a_trade_leaves_on_what_no_one_can_carry() {
+    use sky_game::follower_trade::best_gear;
+    let Ok(data) = std::env::var("SKYRIM_DATA") else {
+        eprintln!("SKYRIM_DATA not set; skipping");
+        return;
+    };
+    let data = PathBuf::from(data);
+    let cell =
+        sky_game::setup::load_cell(&data, None, None, "WhiterunDrunkenHuntsman").expect("the inn");
+    let world = cell.world.clone();
+    let log = GameLog::new(None).expect("log");
+    let mut rt =
+        sky_runtime::Runtime::new(world.clone(), sky_papyrus::MemorySource::default(), log);
+    let robes = GlobalFormId(0xCF8B3);
+    let spear = GlobalFormId::new(4, 0x1B935);
+    for (actor, form) in [
+        (GlobalFormId(0x198B0), robes),
+        (GlobalFormId::new(4, 0x38C09), spear),
+    ] {
+        rt.fill_inventory(actor);
+        assert_eq!(rt.item_count(actor, form), 0, "not to be carried");
+        let gear = best_gear(&world, &rt, actor, false);
+        let armor = gear.armor.iter().filter_map(|a| a.form);
+        let mut worn = armor.chain(gear.weapon.iter().map(|w| w.form));
+        assert!(worn.any(|f| f == form), "{actor:?} {gear:?}");
+    }
+    let made = GlobalFormId::new(sky_runtime::CREATED_PLUGIN, 0x900);
+    let cuirass = GlobalFormId(0x1396B);
+    let mut snap = rt.snapshot();
+    snap.crafting.items = vec![sky_runtime::crafting::CreatedItem {
+        id: made,
+        base: cuirass,
+        enchantment: GlobalFormId(0x7A0F9),
+        charge: 0,
+        name: String::new(),
+        value: 1,
+    }];
+    rt.restore(&snap);
+    let ahtar = GlobalFormId(0x198B0);
+    rt.add_item(ahtar, made, 1);
+    let gear = best_gear(&world, &rt, ahtar, false);
+    assert!(gear.armor.iter().any(|a| a.form == Some(made)), "{gear:?}");
+    let drawn = sky_game::follower_trade::armor_records(&rt, &gear);
+    assert!(drawn.contains(&cuirass) && !drawn.contains(&made));
 }

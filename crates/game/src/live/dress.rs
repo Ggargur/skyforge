@@ -7,6 +7,7 @@ use std::sync::Arc;
 
 use sky_loadorder::GlobalFormId;
 use sky_render::ActorRecipe;
+use sky_runtime::Runtime;
 use sky_world::World;
 use sky_world::actors::AppearanceOptions;
 
@@ -24,13 +25,13 @@ pub(super) struct Dressed {
 
 fn recipe_of(
     world: &World<'_>,
+    rt: &Runtime,
     base: GlobalFormId,
     id: GlobalFormId,
     gear: &Gear,
 ) -> Option<Arc<ActorRecipe>> {
-    let worn = gear.armor.iter().filter_map(|a| a.form).collect();
     let options = AppearanceOptions {
-        worn: Some(worn),
+        worn: Some(crate::follower_trade::armor_records(rt, gear)),
         ..AppearanceOptions::default()
     };
     let mut a = world.actor_appearance_with(base, id, &options).ok()?;
@@ -78,7 +79,7 @@ impl LiveAi {
                 match self.dressed.get_mut(&id) {
                     Some(d) if d.gear == gear => d.revision = revision,
                     _ => {
-                        let recipe = recipe_of(world, base, id, &gear);
+                        let recipe = recipe_of(world, rt, base, id, &gear);
                         self.dressed.insert(
                             id,
                             Dressed {

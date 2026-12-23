@@ -403,6 +403,20 @@ struct Table {
     doors_version: u64,
 }
 
+/// Takes out an instance to draw it anew: one the scene was not handed
+/// yet just never goes there.
+fn take_back(
+    add: &mut Vec<(u64, Instance)>,
+    remove: &mut Vec<(u64, String, Mat4)>,
+    (key, model, transform): (u64, &str, Mat4),
+) {
+    let waits = |a: &(u64, Instance)| a.0 == key && a.1.transform == transform;
+    match add.iter().position(waits) {
+        Some(i) => drop(add.remove(i)),
+        None => remove.push((key, model.to_owned(), transform)),
+    }
+}
+
 impl Table {
     /// Makes the scene show `id` as asked: enabled or not, at `placement`
     /// (the record's when None). Returns whether anything changed.
@@ -484,7 +498,7 @@ impl Table {
         };
         std::sync::Arc::make_mut(recipe).dead = dead;
         if let Some(old) = e.shown.take() {
-            self.remove.push((id.0, d.model.clone(), old));
+            take_back(&mut self.add, &mut self.remove, (id.0, &d.model, old));
             self.redrawn.insert(id.0);
         }
     }
@@ -511,7 +525,7 @@ impl Table {
         }
         *old_recipe = new;
         if let Some(old) = e.shown.take() {
-            self.remove.push((id.0, d.model.clone(), old));
+            take_back(&mut self.add, &mut self.remove, (id.0, &d.model, old));
             self.redrawn.insert(id.0);
         }
         true
@@ -533,7 +547,7 @@ impl Table {
         };
         std::sync::Arc::make_mut(recipe).decapitated = decapitated;
         if let Some(old) = e.shown.take() {
-            self.remove.push((id.0, d.model.clone(), old));
+            take_back(&mut self.add, &mut self.remove, (id.0, &d.model, old));
             self.redrawn.insert(id.0);
         }
         true
