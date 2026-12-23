@@ -598,3 +598,68 @@ fn a_dropped_item_lies_loose_until_it_is_taken() {
     assert_eq!(rt.loose_item(stack), None, "taken");
     assert_eq!(rt.loose_items().len(), 2);
 }
+
+/// Anything but an actor made at play lies loose too, at the feet of a
+/// player it was placed at or moved to (his position is his eye).
+#[test]
+fn what_is_placed_or_moved_to_the_player_stands_at_his_feet() {
+    let (mut rt, _) = booted();
+    rt.set_player_cell(Some(iid(ROOM)));
+    rt.set_player_placement([500.0, 0.0, 200.0], [0.0, 0.0, 1.0]);
+    let feet = [500.0, 0.0, 200.0 - sky_runtime::PLAYER_EYE_HEIGHT];
+    let player = rt.player();
+    let made = rt.place_at(iid(CHEST), player, 1).expect("made");
+    assert_eq!(rt.placement(made).expect("there").position, feet);
+    assert_eq!(rt.loose_item(made).map(|l| l.cell), Some(iid(ROOM)));
+    // A new game's inventory of it, and both through a save.
+    rt.fill_inventory(made);
+    let (mut copy, _) = runtime_over(world());
+    copy.restore(&rt.snapshot());
+    assert_eq!(copy.loose_items(), rt.loose_items());
+    assert_eq!(copy.inventory(made).items, rt.inventory(made).items);
+
+    let arrows = obj(iid(ROOM_ARROWS), "ObjectReference");
+    call(
+        &mut rt,
+        arrows,
+        "MoveTo",
+        vec![val(player, "ObjectReference")],
+    );
+    assert_eq!(rt.placement(iid(ROOM_ARROWS)).expect("there").position, feet);
+}
+
+/// An explosion placed goes off once, one placed disabled when it is
+/// enabled; none is saved, and only the newest are kept.
+#[test]
+fn a_placed_explosion_goes_off_once_and_is_not_saved() {
+    let (mut rt, _) = booted();
+    let chest = iid(ROOM_CHEST);
+    let boom = rt.place_at(iid(BOOM), chest, 1).expect("made");
+    assert_eq!(rt.loose_item(boom), None, "no object");
+    let gone = rt.take_blasts();
+    assert_eq!(gone.len(), 1);
+    assert_eq!((gone[0].base, gone[0].cell), (iid(BOOM), iid(ROOM)));
+    assert_eq!(gone[0].position, CHEST_AT);
+    assert!(rt.take_blasts().is_empty(), "once");
+
+    let args = vec![val(iid(BOOM), "Form"), Value::Int(1)];
+    let args = [args, vec![Value::Bool(false), Value::Bool(true)]].concat();
+    let this = obj(chest, "ObjectReference");
+    let Value::Object(late) = call(&mut rt, this, "PlaceAtMe", args) else {
+        panic!("nothing placed");
+    };
+    assert!(rt.take_blasts().is_empty(), "disabled");
+    call(&mut rt, late, "Enable", Vec::new());
+    assert_eq!(rt.take_blasts().len(), 1);
+
+    let (mut copy, _) = runtime_over(world());
+    copy.restore(&rt.snapshot());
+    assert_eq!(copy.base_of(boom), None);
+    assert!(copy.take_blasts().is_empty());
+
+    for _ in 0..200 {
+        rt.place_at(iid(BOOM), chest, 1);
+    }
+    assert_eq!(rt.base_of(boom), None, "the oldest are gone");
+    assert_eq!(rt.take_blasts().len(), 64);
+}

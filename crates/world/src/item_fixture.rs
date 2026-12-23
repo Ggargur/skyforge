@@ -50,6 +50,8 @@ pub const LVL_NOTHING: u32 = 0x823;
 pub const CHEST: u32 = 0x830;
 pub const NPC: u32 = 0x840;
 pub const OUTFIT: u32 = 0x841;
+/// An explosion.
+pub const BOOM: u32 = 0x850;
 
 pub const ROOM: u32 = 0x900;
 /// [`SWORD`], owned by [`NPC`].
@@ -328,6 +330,7 @@ pub fn items_plugin_with(chest_extra: &[Vec<u8>]) -> Vec<u8> {
         ]
         .concat(),
     ));
+    f.extend(group(*b"EXPL", 0, &rec(b"EXPL", 0, BOOM, "Boom", "Boom", &[])));
     let mut cont_data = vec![2u8];
     cont_data.extend(0.0f32.to_le_bytes());
     f.extend(group(

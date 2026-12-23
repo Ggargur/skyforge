@@ -1,6 +1,6 @@
 //! What scripts make with `PlaceAtMe`, on the game's own records, in the
 //! Bannered Mare: a treasure map quest's chest (`dunTreasMapScript`), a
-//! trap's fire blast (`db10FireTrigger`) and the summoning light of a quest
+//! civil war catapult's blast (`CWCatapultStrikeScript`) and the summoning light of a quest
 //! fight (`dlc2_qf_DLC2dunKarstaagQST`). Needs SKYRIM_DATA.
 
 use std::path::PathBuf;
@@ -74,7 +74,7 @@ fn what_a_script_places_is_seen_used_and_stays() {
 
     let (chest, _) = made(&mut r, "dunTreasMapTreasChest");
     let (light, _) = made(&mut r, "SummonTargetFXActivator");
-    let (blast, _) = made(&mut r, "DB10TrapFireTriggerExplosion01");
+    let (blast, _) = made(&mut r, "CWCatapultExp");
     let effects = r.scene.effects.len();
     steps(&mut r, 3);
     assert!(r.scene.keyed.contains(&chest.0), "the chest is shown");
@@ -104,12 +104,29 @@ fn what_a_script_places_is_seen_used_and_stays() {
         r.until("the far side of the door", 180, |s, _| {
             s.space() != from && s.stands()
         });
-        steps(r, 60);
+        steps(r, 120);
     };
     door(&mut r);
     assert!(!r.scene.keyed.contains(&chest.0), "not in the street");
     door(&mut r);
     assert!(r.scene.keyed.contains(&chest.0), "shown again");
+    // Moved by a script: it shows where it was taken to.
+    door(&mut r);
+    let outside = r.session.camera().position - Vec3::Z * sky_game::adapt::EYE_HEIGHT;
+    let rt = r.session.runtime_mut().expect("runtime");
+    let me = sky_papyrus::ObjRef::new(sky_runtime::form_handle(me), "ObjectReference");
+    let this = sky_papyrus::ObjRef::new(sky_runtime::form_handle(chest), "ObjectReference");
+    let to = vec![sky_papyrus::Value::Object(me)];
+    rt.vm_mut().call_method(this, "MoveTo", to);
+    steps(&mut r, 10);
+    assert!(r.scene.keyed.contains(&chest.0), "shown in the street");
+    let rt = r.session.runtime().expect("runtime");
+    let at = Vec3::from(rt.placement(chest).expect("placed").position);
+    assert!(at.distance(outside) < 100.0, "{at} {outside}");
+    door(&mut r);
+    assert!(!r.scene.keyed.contains(&chest.0), "gone from the Mare");
+    door(&mut r);
+    assert!(r.scene.keyed.contains(&chest.0), "still in the street");
 
     let quick = r.save_path();
     let save = Script {
