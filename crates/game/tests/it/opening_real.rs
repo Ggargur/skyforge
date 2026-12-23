@@ -143,14 +143,20 @@ fn a_new_game_reaches_stage_15_of_the_opening_by_itself() {
     }
     assert!(levels.iter().any(|&l| l > 0.2 && l < 0.8), "no fade in");
 
-    // The movement keys do nothing.
-    let feet = r.step(&Default::default()).camera.position.truncate();
-    r.step(&Input::press(KeyCode::KeyW));
+    // The movement keys do nothing: the player stays where it sits.
+    let me = r.session.runtime().expect("scripts").player();
+    let seat_of = |r: &mut Headless, input: Input| {
+        let at = r.step(&input).camera.position;
+        let cart = r.session.ride_pose(me).expect("riding");
+        cart.inverse().transform_point3(at)
+    };
+    let feet = seat_of(&mut r, Input::default());
+    seat_of(&mut r, Input::press(KeyCode::KeyW));
     for _ in 0..60 {
-        r.step(&Default::default());
+        seat_of(&mut r, Input::default());
     }
-    let after = r.step(&Input::release(KeyCode::KeyW)).camera.position;
-    assert!(after.truncate().distance(feet) < 1.0, "{after}");
+    let after = seat_of(&mut r, Input::release(KeyCode::KeyW));
+    assert!(after.distance(feet) < 3.0, "{feet} {after}");
     // The look stops at the limit.
     let seat = r.session.runtime().and_then(|rt| rt.seat_heading());
     let seat = seat.expect("a seat");
@@ -165,6 +171,7 @@ fn a_new_game_reaches_stage_15_of_the_opening_by_itself() {
     let off = (yaw - seat).sin().atan2((yaw - seat).cos()).abs();
     assert!(off <= limit + 1e-3, "{off} past {limit}");
 
+    riders_get_out(&mut r);
     the_arrival_and_the_block_save_and_say_how_to_move(&mut r);
 
     // Stage 160 (up from the block) gives movement back and ends the cart
@@ -281,6 +288,125 @@ fn riders_and_horses_are_run_and_drawn(r: &mut Headless, end: Instant) {
     }
 }
 
+/// The ten riders sit on their carts' origins, playing the cart idles,
+/// whose clips hold each body at its seat; the player sees from its own.
+fn riders_stay_in_their_seats(r: &mut Headless, ties: &[(GlobalFormId, Tether)]) {
+    for _ in 0..60 {
+        r.step(&Default::default());
+        std::thread::sleep(Duration::from_millis(2));
+    }
+    let riders = r.session.runtime().expect("scripts").riders();
+    assert_eq!(riders.len(), 10, "{riders:?}");
+    let me = r.session.runtime().expect("scripts").player();
+    for &(rider, cart) in &riders {
+        assert!(ties.iter().any(|(c, _)| *c == cart), "{cart:?}");
+        let cart = r.session.cart_pose(cart).expect("driven");
+        let seat = r.session.ride_pose(rider).expect("seated");
+        let apart = seat.w_axis.distance(cart.w_axis);
+        assert!(apart < 1.0, "{rider:?} is {apart} from its cart");
+        let playing = r.session.playing(rider);
+        assert!(
+            playing
+                .iter()
+                .any(|p| p.contains("cartprisoner") || p.contains("cartdriver")),
+            "{rider:?} plays {playing:?}"
+        );
+    }
+    // The eye is on the seat at the cart's back right, not at its origin.
+    let view = r.step(&Default::default()).camera;
+    let cart = r.session.ride_pose(me).expect("seated");
+    let eye = cart.inverse().transform_point3(view.position);
+    eprintln!("eye on the cart at {eye}, yaw {}", r.session.camera().yaw);
+    assert!(eye.y < -60.0 && eye.y > -160.0 && eye.z > 150.0, "{eye}");
+    // The view turns with the cart.
+    let turned = |r: &Headless| {
+        let way = r
+            .session
+            .ride_pose(me)
+            .expect("seated")
+            .transform_vector3(glam::Vec3::Y);
+        r.session.camera().yaw - way.y.atan2(way.x)
+    };
+    let before = turned(r);
+    for _ in 0..300 {
+        r.step(&Default::default());
+        std::thread::sleep(Duration::from_millis(2));
+    }
+    let off = turned(r) - before;
+    assert!(off.sin().atan2(off.cos()).abs() < 0.05, "{off}");
+}
+
+/// Stages 50 and 54 play the exit idles: each passenger walks out behind
+/// its cart, the ride ends on the ground and the quest counts it.
+fn riders_get_out(r: &mut Headless) {
+    let riders = r.session.runtime().expect("scripts").riders();
+    assert_eq!(riders.len(), 10, "{riders:?}");
+    let done = |r: &Headless| {
+        let rt = r.session.runtime().expect("scripts");
+        rt.quest(OPENING_QUEST).expect("MQ101").stages_done
+    };
+    let before = done(r);
+    for stage in [50, 54] {
+        assert!(
+            r.session
+                .runtime_mut()
+                .expect("scripts")
+                .set_stage(OPENING_QUEST, stage)
+        );
+    }
+    // The drivers stay until the carts stop (another stage). Each passenger
+    // is measured in the frame its ride ends: behind its cart, on the ground.
+    let end = Instant::now() + Duration::from_secs(300);
+    let mut seated = riders.clone();
+    while seated.len() > 2 {
+        assert!(Instant::now() < end, "{seated:?}");
+        r.step(&Default::default());
+        std::thread::sleep(Duration::from_millis(2));
+        let now = r.session.runtime().expect("scripts").riders();
+        for &(rider, cart) in seated.iter().filter(|x| !now.contains(x)) {
+            let rt = r.session.runtime().expect("scripts");
+            let mut at = glam::Vec3::from(rt.position(rider).expect("placed"));
+            // The runtime has the player at its eye.
+            if rider == rt.player() {
+                at.z -= sky_game::adapt::EYE_HEIGHT;
+            }
+            // On the ground (the cart's own frame tilts with the road).
+            let ground = r.session.cart_ground(at + glam::Vec3::Z * 100.0);
+            let above = at.z - ground.expect("ground");
+            assert!(above.abs() < 10.0, "{rider:?} is {above} above the ground");
+            let cart = r.session.cart_pose(cart).expect("driven");
+            let at = cart.inverse().transform_point3(at);
+            eprintln!("{rider:?} got out at {at}");
+            // The exit clips walk 288 to 385 units back.
+            assert!(at.y < -270.0 && at.y > -420.0 && at.x.abs() < 60.0, "{at}");
+        }
+        seated = now;
+    }
+    let new: Vec<u16> = done(r)
+        .into_iter()
+        .filter(|s| !before.contains(s))
+        .collect();
+    eprintln!("stages after the exits {new:?}");
+    assert!(
+        new.iter().any(|s| [45, 46, 52, 56, 60, 64].contains(s)),
+        "{new:?}"
+    );
+    // A ride that ends any other way (`SetVehicle(None)`, a load) leaves no
+    // graph sitting.
+    let driver = seated[0].0;
+    let rt = r.session.runtime_mut().expect("scripts");
+    rt.leave_vehicle(driver);
+    for _ in 0..120 {
+        r.step(&Default::default());
+        std::thread::sleep(Duration::from_millis(2));
+    }
+    let playing = r.session.playing(driver);
+    assert!(
+        !playing.iter().any(|p| p.contains("cartdriver")),
+        "{playing:?}"
+    );
+}
+
 /// Each cart trails its horse along the road at the pole's length, on the
 /// ground and turned the way it goes; a disabled horse leaves it standing.
 fn the_carts_follow_the_horses(r: &mut Headless, end: Instant) {
@@ -330,6 +456,7 @@ fn the_carts_follow_the_horses(r: &mut Headless, end: Instant) {
         assert!(gaps.iter().all(|g| g.abs() < 20.0), "{gaps:?}");
         assert!(at(&r.session, cart).distance(origin) < 8.0);
     }
+    riders_stay_in_their_seats(r, &ties);
     a_cart_stands_without_its_horse_and_follows_from_where_it_is_put(r, ties[0]);
 }
 

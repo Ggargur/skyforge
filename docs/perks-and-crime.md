@@ -191,7 +191,8 @@ assault nobody saw is reported later, once someone has the player detected
 unseen costs nothing. The gold of each
 crime is the faction's own or the game settings' (40 for assault, 1000 for
 murder, 5 for trespass). When the last witness of a crime dies, its gold
-comes off the bounty.
+comes off the bounty. A bounty that is paid, or that a script brings to zero,
+forgets its crimes and their witnesses.
 
 The HUD announces both with the game settings' words and the crime faction's
 name: "5 bounty added to Whiterun" (`sAddCrimeGold`) and "Last witness
@@ -203,7 +204,10 @@ runs up and starts the arrest dialogue. This is the vanilla dialogue of
 `DialogueCrimeGuards`: its scripts pay the fine, send the player to jail or
 have it resist.
 
-- **Pay.** The gold leaves the player and the bounty is cleared.
+- **Pay.** The gold leaves the player and the bounty is cleared. The stolen
+  goods go to the faction's stolen goods container, unless the script passes
+  `abRemoveStolenItems = false`. The player is not moved outside the jail
+  (`abGoToJail`; TODO(unverified)).
 - **Jail.** The bounty is put aside and the player goes to jail. The
   faction's jail marker (`JAIL`) is the prison marker outside; like a load
   door, it is linked (`XTEL`) to the prison marker in the jail cell, and the

@@ -552,7 +552,8 @@ pub(crate) struct Scenes {
 /// Scripts of a scene to run.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) enum SceneWork {
-    Fragment(GlobalFormId, Fragment),
+    /// The fragment, and the quest to stop when it ends.
+    Fragment(GlobalFormId, Fragment, Option<GlobalFormId>),
     Event(GlobalFormId, &'static str),
 }
 
@@ -788,7 +789,7 @@ impl State {
                         .packages
                         .retain(|_, (s, a, _)| !(*s == id && *a == action));
                 }
-                Effect::Fragment(f) => self.scenes.work.push(SceneWork::Fragment(id, f)),
+                Effect::Fragment(f) => self.scenes.work.push(SceneWork::Fragment(id, f, None)),
                 Effect::Event(name) => self.scenes.work.push(SceneWork::Event(id, name)),
                 Effect::Ended => {
                     self.scenes.playing.remove(&id);
@@ -796,10 +797,27 @@ impl State {
                     if def.stops_quest_on_end
                         && let Some(q) = def.quest
                     {
-                        self.stop_quest(q);
+                        self.stop_quest_after_end(id, def, q);
                     }
                 }
             }
+        }
+    }
+
+    /// Stops scene `id`'s quest `q` once the end fragment just queued has
+    /// run (at once without one), as a shut-down stage does: stopped
+    /// before, the fragment would find no aliases, and a `SetStage` in it
+    /// would start the quest again.
+    fn stop_quest_after_end(&mut self, id: GlobalFormId, def: &SceneDef, q: GlobalFormId) {
+        let end = self.scenes.work.iter_mut().rev().find_map(|w| match w {
+            SceneWork::Fragment(s, f, stop) if *s == id && Some(&*f) == def.end.as_ref() => {
+                Some(stop)
+            }
+            _ => None,
+        });
+        match end {
+            Some(stop) => *stop = Some(q),
+            None => self.stop_quest(q),
         }
     }
 
@@ -1006,8 +1024,9 @@ pub(crate) fn scene_is_action_complete(
         Some(Value::Int(n)) => *n,
         _ => return Ok(Value::Bool(false)),
     };
-    let done = usize::try_from(n - 1)
-        .ok()
+    let done = n
+        .checked_sub(1)
+        .and_then(|i| usize::try_from(i).ok())
         .and_then(|i| st.scenes.playing.get(&id)?.acts.get(i).copied())
         .is_some_and(|a| a == Act::Done);
     Ok(Value::Bool(done))

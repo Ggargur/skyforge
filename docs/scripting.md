@@ -32,11 +32,10 @@ pass, and are counted by name.
 
 `--new-game` also starts the opening quest, `MQ101`, whose script moves the
 player to where it begins, takes the controls and fades in from black. It
-reaches stage 15 and stays there: the riders stand by the carts (nothing seats
-them yet) and the horses set out with the carts behind them. Actors set
-triggers off, but the triggers of stages 20 and 22 want the lead horse,
-which its rider has to move (`SetVehicle`,
-[#288](https://github.com/Ggargur/skyforge/issues/288)).
+reaches stage 15 and stays there: the riders sit in the carts and the horses
+set out with the carts behind them. Actors set triggers off, but the
+triggers of stages 20 and 22 want the lead horse, which its rider has to
+move ([#288](https://github.com/Ggargur/skyforge/issues/288)).
 
 ## Natives
 
@@ -114,12 +113,28 @@ it) and `SetMotionType` holds a tied cart (keyframed or fixed) or lets it
 follow; on other references it does nothing yet. The ties are saved. See
 [Physics](physics.md#carts).
 
+Riders: `Actor.SetVehicle` ties an actor, the player included, to a vehicle
+(`None` or the actor itself lets it go). Each frame, after the carts have
+moved, the rider's root is the vehicle's origin, tilted as it is: the cart
+idles hold the body at its seat from there. It neither walks nor falls.
+`PlayIdle` with those idles works from standing, because their events are
+global wildcards of the behavior graph's cart machine. An exit idle walks
+the root out by the clip's root motion; when the clip is over the ride ends
+on the ground, the scripts get `ExitCartEnd` and the packages go on. The
+player's view is from the head of the idle, turns with the cart, and the
+body is not drawn from there in first person.
+
 ## The player's controls
 
 `DisablePlayerControls`, `EnablePlayerControls`, the `Is...ControlsEnabled`
 functions, `SetInChargen`, `SetRestrained` on the player,
 `ShowFirstPersonGeometry`, `SetSittingRotation`, `SetHudCartMode` and
 `FadeOutGame` are bound. All of it is saved (section `CTRL`).
+
+`ImageSpaceModifier`'s `Apply`, `ApplyCrossFade`, `PopTo`, `Remove` and
+`RemoveCrossFade` run `IMAD` records (`runtime/src/image_space.rs` says
+how, and what of it is unverified). The running ones are saved at the end
+of the `CTRL` section.
 
 - There is one set of flags, not one per script: any `EnablePlayerControls`
   gives a control back. `false` for a control leaves it as it is. Camera

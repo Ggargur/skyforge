@@ -30,6 +30,12 @@ impl ScriptState {
         self.boot = Some(spawn_boot(world, vfs, self.log.clone()));
     }
 
+    /// A save was loaded before the new game was up: the startup under way
+    /// is dropped, so it never replaces the loaded game.
+    pub(super) fn drop_boot(&mut self) {
+        self.boot = None;
+    }
+
     /// Takes the started runtime from the worker, if it is ready.
     pub(super) fn poll_boot(&mut self) {
         let Some(rx) = &self.boot else { return };

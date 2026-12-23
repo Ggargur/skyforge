@@ -38,7 +38,9 @@ impl<A: AudioOut> Session<A> {
     }
 
     pub(super) fn start_menu_load(&mut self) {
-        if self.scripts.as_ref().is_some_and(|s| s.boot.is_some()) {
+        // A load asked for meanwhile goes first: this one still comes if
+        // that one fails.
+        if self.scripts.as_ref().is_some_and(|s| s.boot.is_some()) || self.saves.flow.is_loading() {
             return;
         }
         if let Some(path) = self.menu_load.take()

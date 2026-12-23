@@ -386,8 +386,12 @@ pub(crate) struct State {
     pub(crate) books: crate::books::BooksData,
     /// What scripts took from the player (`player_controls.rs`).
     pub(crate) controls: crate::player_controls::ControlsState,
+    /// The image space modifiers decoded (`image_space.rs`).
+    pub(crate) imads: crate::image_space::Loaded,
     /// Carts tied to horses, by cart (`tether.rs`).
     pub(crate) tethers: std::collections::BTreeMap<GlobalFormId, crate::tether::Tether>,
+    /// Actors tied to vehicles, by rider (`vehicle.rs`).
+    pub(crate) riders: std::collections::BTreeMap<GlobalFormId, GlobalFormId>,
     /// The player's favourites and hotkeys (`favorites.rs`).
     pub(crate) favorites: crate::favorites::FavoritesData,
     /// Map markers whose flags play or scripts changed (`markers.rs`).
@@ -491,7 +495,9 @@ impl State {
             crafting: Default::default(),
             books: Default::default(),
             controls: Default::default(),
+            imads: Default::default(),
             tethers: Default::default(),
+            riders: Default::default(),
             favorites: Default::default(),
             markers: Default::default(),
             teammates: Default::default(),
@@ -665,6 +671,9 @@ impl State {
     }
 
     /// Stops a quest and clears its aliases. Stages done are kept.
+    // TODO(unverified): the stages done and the completed flag also stay
+    // when the quest is started again, so a stage done does not set again;
+    // no public source was reached that says `Start` clears them.
     pub fn stop_quest(&mut self, id: GlobalFormId) {
         let q = self.quest_state(id);
         q.running = false;

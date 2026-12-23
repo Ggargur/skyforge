@@ -1,6 +1,7 @@
 //! The `CTRL` section: what scripts took from the player and the screen
 //! fade ([`sky_runtime::player_controls`]).
 
+use sky_runtime::image_space::Modifier;
 use sky_runtime::player_controls::{ControlsState, Fade, MAX_RESTRAINED};
 
 use crate::SaveGame;
@@ -27,6 +28,17 @@ pub(super) fn write(w: &mut Writer<'_>, save: &SaveGame) {
     });
     let seat: Vec<_> = c.seat.into_iter().collect();
     w.records(&seat, |w, s| w.f32(*s));
+    // Appended, and only when one runs: the image space modifiers.
+    if !c.modifiers.is_empty() {
+        w.records(&c.modifiers, |w, m| {
+            w.form(m.form);
+            w.f32(m.strength);
+            w.f32(m.time);
+            w.f32(m.weight);
+            w.f32(m.rate);
+            w.u8(u8::from(m.chain));
+        });
+    }
 }
 
 /// Reads `CTRL` into `save` (a save without it has every control). A
@@ -65,6 +77,22 @@ pub(super) fn read(r: &mut Reader<'_>, save: &mut SaveGame) -> Result<()> {
     }
     c.fade = fade.first().copied();
     c.seat = seat.first().copied();
+    if !r.at_end() {
+        // One of a plugin that is gone is dropped.
+        c.modifiers = r.records_some(|r| {
+            let form = r.form()?;
+            let (strength, time, weight, rate) = (r.f32()?, r.f32()?, r.f32()?, r.f32()?);
+            let chain = r.u8()? != 0;
+            Ok(form.map(|form| Modifier {
+                form,
+                strength,
+                time,
+                weight,
+                rate,
+                chain,
+            }))
+        })?;
+    }
     c.check().map_err(Error::Corrupt)?;
     save.runtime.controls = c;
     Ok(())

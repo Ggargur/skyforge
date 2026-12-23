@@ -50,10 +50,11 @@ impl<A: AudioOut> Session<A> {
         self.await_ground(a.spawn.position);
         // The blood and sprays stay with the space left behind.
         self.hit_effects.arrived(a.switched);
-        // So do the spell art and hit shaders.
+        // So do the arrows, the spell art and the hit shaders.
         if a.switched
             && let Some(ai) = self.ai.as_mut()
         {
+            ai.driver.combat.drop_arrows();
             ai.spell_fx.forget();
         }
         if !a.switched {
@@ -206,9 +207,11 @@ impl<A: AudioOut> Session<A> {
         if let Some(a) = arrival {
             self.arrive(a);
         }
-        // A trip given up takes no time.
+        // A trip given up takes no time, and a load's leaves the next
+        // door's arrival to autosave.
         if !self.travel.is_waiting() {
             self.journey = None;
+            self.saves.flow.load_trip_over();
         }
         // A worldspace behind a nearby door gets its sky read too.
         for ws in staged {

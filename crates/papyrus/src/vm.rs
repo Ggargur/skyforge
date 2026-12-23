@@ -806,7 +806,7 @@ impl Vm {
 
     fn spawn(&mut self, target: Target, args: Vec<Value>, keep_result: bool) -> StackId {
         let id = StackId(self.next_stack);
-        self.next_stack += 1;
+        self.next_stack = self.next_stack.saturating_add(1);
         self.stacks.insert(
             id,
             Stack {
@@ -829,7 +829,7 @@ impl Vm {
 
     fn finished_stack(&mut self, value: Value) -> StackId {
         let id = StackId(self.next_stack);
-        self.next_stack += 1;
+        self.next_stack = self.next_stack.saturating_add(1);
         self.stacks.insert(
             id,
             Stack {

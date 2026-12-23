@@ -158,6 +158,17 @@ fn restored_vm_continues_exactly_like_the_original() {
     assert_eq!(a.snapshot(), b.snapshot());
 }
 
+/// A damaged save's stack counter stops at its end.
+#[test]
+fn a_stack_counter_at_its_highest_does_not_overflow() {
+    let (a, _, _) = started();
+    let mut snap = a.snapshot();
+    snap.next_stack = u64::MAX;
+    let (mut b, _) = fresh(false);
+    b.restore(&snap);
+    b.call_static("Ticker", "Run", vec![]).expect("run");
+}
+
 #[test]
 fn shared_arrays_stay_shared() {
     let (a, _, _) = started();

@@ -387,6 +387,7 @@ mod error;
 pub mod favorites;
 mod forms;
 mod handle;
+pub mod image_space;
 pub mod inventory;
 pub mod items;
 mod level_hold;
@@ -427,6 +428,7 @@ pub mod text_tags;
 mod time_skip;
 pub mod training;
 pub mod triggers;
+pub mod vehicle;
 mod weather;
 
 pub use activation::{DefaultAction, Teleport};
