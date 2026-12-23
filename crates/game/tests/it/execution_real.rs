@@ -148,16 +148,22 @@ fn the_player_goes_down_on_the_block(r: &mut Headless) {
     wait(r, "stage 140", |r| done(&r.session, 140));
     assert!(on_block(r), "up before the pose ended");
     // Handed back on the block: a save now could not be gone on from.
-    let saved = std::fs::metadata(r.save_path()).and_then(|m| m.modified()).ok();
+    let saved = std::fs::metadata(r.save_path())
+        .and_then(|m| m.modified())
+        .ok();
     r.step(&Input::press(KeyCode::F5));
     for _ in 0..30 {
         step(r);
     }
-    let now = std::fs::metadata(r.save_path()).and_then(|m| m.modified()).ok();
+    let now = std::fs::metadata(r.save_path())
+        .and_then(|m| m.modified())
+        .ok();
     assert_eq!(saved, now, "saved on the block");
     wait(r, "stage 145", |r| done(&r.session, 145));
     wait(r, "stage 160", |r| done(&r.session, 160));
-    wait(r, "player up", |r| r.session.player_on_furniture().is_none());
+    wait(r, "player up", |r| {
+        r.session.player_on_furniture().is_none()
+    });
     for _ in 0..90 {
         step(r);
     }

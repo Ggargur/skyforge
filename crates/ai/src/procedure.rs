@@ -789,7 +789,10 @@ impl Procedure {
         // package was chosen (the player's, after a load): then it is
         // looked for again.
         let names = [i.place_ref, i.target_ref];
-        let there = names.iter().flatten().any(|r| i.furniture.get(*r).is_some());
+        let there = names
+            .iter()
+            .flatten()
+            .any(|r| i.furniture.get(*r).is_some());
         if there && std::mem::take(&mut self.unread) {
             self.phase = Phase::Start;
         }
