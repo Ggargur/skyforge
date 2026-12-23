@@ -60,7 +60,15 @@
 //!   the entry's `name`, `dateString` and `corrupt`.
 //! - `SetVersionText(field)`: the game writes its version there.
 //! - `SetSaveDisabled(entries…)`: the game greys the entries it has
-//!   nothing behind (controls, help).
+//!   nothing behind (installed content). The controls and help lists are
+//!   filled then: the movie asks for them (`RequestInputMappings`,
+//!   `PopulateHelpTopics`) as their entry is pressed and goes on at once.
+//! - `RequestHelpText(index, title field, text field)`: the topic's texts.
+//! - `StartRemapMode(entries, entry)`: a press on a control; answered by the
+//!   `FinishRemapMode` callback, with nothing changed (remapping is not
+//!   built). `ResetControlsToDefaults` empties the list, to be filled again,
+//!   and leaving after either calls `SaveControls`, answered by
+//!   `SettingsSaved`.
 //! - `CloseMenu(tab, quest, instance)`: the journal closes.
 //!
 //! Tab is the movie's back key (it leaves a sub-page first), Escape is sent

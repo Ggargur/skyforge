@@ -746,8 +746,8 @@ sub-page first).
   cuts it at 20 characters), and the card of the selected one gives the
   game's day and hour; saves hold no picture. X or the bar's button
   deletes. Saving over the autosave's or the quicksave's row makes a new
-  file. [Settings](#settings) is below; installed content,
-  controls and help are greyed out. Quit, then "Main Menu", puts the game
+  file. [Settings](#settings) is below; [controls](#controls) and
+  [help](#help) too; installed content is greyed out. Quit, then "Main Menu", puts the game
   down (once a save being written is done) and opens the [main menu](#main-menu).
 
 Sources: the compiled ActionScript of the game's `quest_journal.swf`, read
@@ -1133,7 +1133,8 @@ itself.
   `Mouse.getTopMostEntity`, which every menu movie calls, is a walk down
   the display list by `hitTest`, depth and `_visible` (buttons and text
   fields by their box), bounded in characters and levels
-  (`mouse_extensions`). Without it the tween menu's entries could not be
+  (`mouse_extensions`). A clip's own shape over an unnamed child of it
+  answers for the clip, as the journal's stepper arrows need. Without it the tween menu's entries could not be
   clicked, and the CLIK lists could not tell that the wheel was over them.
 - **The mouse wheel** goes to the menu in front (`UiLayer::wheel`), whose
   lists move one row a notch: a movie moves one row per `onMouseWheel`,
@@ -1167,8 +1168,10 @@ script-guard commit, from a fork ([Modded menus](#modded-menus)).
 
 ## Not done
 
-- In the journal: controls and help, and the settings above that change
-  nothing yet (#284).
+- In the journal: remapping on the controls page (#297), help's button art,
+  Save on Rest and Save on Wait, and the settings above that change nothing
+  yet (#284). The main menu has no settings entry (`startmenu.swf` asks for
+  none); its theme does not follow the volumes yet (#284).
 - The other menus: the local map
   menu and fast travel (#286), the loading screens' models and the character
   menu (#288).
