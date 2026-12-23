@@ -400,3 +400,36 @@ fn is_actor(world: &World<'_>, r: GlobalFormId) -> bool {
         .and_then(Result::ok)
         == Some(true)
 }
+
+/// The player carries its race's 300 and 5 more for each level-up into
+/// stamina, and a save holding only the gains gets the 300 back.
+#[test]
+#[ignore = "needs SKYRIM_DATA"]
+fn a_level_up_adds_to_the_races_carry_weight() {
+    let Some((world, vfs)) = open() else { return };
+    let mut rt = new_game(&world, &vfs);
+    let me = rt.player();
+    let carry = |rt: &Runtime| rt.actor_value(me, "CarryWeight");
+    assert_eq!(carry(&rt), Some(300.0));
+    rt.add_player_xp(1000.0);
+    assert!(rt.level_up(sky_runtime::progression::Attribute::Stamina));
+    assert_eq!(carry(&rt), Some(305.0));
+
+    let mut snap = rt.snapshot();
+    let mut loaded = new_game(&world, &vfs);
+    loaded.restore(&snap);
+    assert_eq!(carry(&loaded), Some(305.0));
+    // As saves were written before: the gains alone.
+    let player = snap.actor_values.iter_mut().find(|a| a.id == me);
+    let values = &mut player.expect("player's values").values;
+    values.retain(|(n, _)| n != "carrybase");
+    for (n, v) in values.iter_mut() {
+        if n == "carryweight" {
+            v.base -= 300.0;
+        }
+    }
+    for _ in 0..2 {
+        loaded.restore(&snap);
+        assert_eq!(carry(&loaded), Some(305.0));
+    }
+}

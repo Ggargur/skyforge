@@ -683,16 +683,18 @@ pub fn library() -> Vec<Script> {
             .func("", "GetSize", nat("Int", &[]))
             .func("", "GetAt", nat("Form", &[i]))
             .func("", "HasForm", nat("Bool", &[("a", "Form")])),
-        Script::new("LeveledItem").extends("Form").func(
-            "",
-            "AddForm",
-            nat("None", &[("a", "Form"), i, ("n", "Int")]),
-        ),
-        Script::new("LeveledActor").extends("Form").func(
-            "",
-            "AddForm",
-            nat("None", &[("a", "Actor"), i]),
-        ),
+        Script::new("LeveledItem")
+            .extends("Form")
+            .func(
+                "",
+                "AddForm",
+                nat("None", &[("a", "Form"), i, ("n", "Int")]),
+            )
+            .func("", "Revert", nat("None", &[])),
+        Script::new("LeveledActor")
+            .extends("Form")
+            .func("", "AddForm", nat("None", &[("a", "Actor"), i]))
+            .func("", "Revert", nat("None", &[])),
         Script::new("Topic")
             .extends("Form")
             .func("", "Add", nat("None", &[])),

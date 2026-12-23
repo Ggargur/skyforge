@@ -418,6 +418,9 @@ impl Runtime {
     /// added later fails to compile until it is saved or marked as not
     /// needing it.
     pub fn snapshot(&mut self) -> RuntimeSnapshot {
+        // An alias left since the last magic tick (a quest stopped under a
+        // menu or a loading screen): its abilities would stay for good.
+        lock(&self.shared).end_left_alias_spells();
         // Effects that started or ended since the scripts last ran: their
         // events go to the VM now, so that the save has them.
         self.sync_effects();
@@ -622,6 +625,7 @@ impl Runtime {
             all_locations: _,
             locations: _,
             cells: _,
+            regions: _,
             created,
         } = lookups;
         let crate::sound::Sounds {
@@ -1172,6 +1176,7 @@ impl Runtime {
                 )
             })
             .collect();
+        st.restore_carry_weight();
         st.actors.combat = CombatData {
             targets: snap.combat_targets.iter().copied().collect(),
             requests: Vec::new(),

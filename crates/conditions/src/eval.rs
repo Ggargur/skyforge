@@ -258,6 +258,22 @@ pub trait Queries {
     fn is_blocking(&mut self, actor: GlobalFormId) -> bool {
         false
     }
+    /// `IsPlayerInRegion`: whether the player's cell is in `region`. None:
+    /// unknown.
+    fn player_in_region(&mut self, region: GlobalFormId) -> Option<bool> {
+        let _ = region;
+        None
+    }
+    /// `IsSwimming`. None: unknown.
+    fn is_swimming(&mut self, actor: GlobalFormId) -> Option<bool> {
+        let _ = actor;
+        None
+    }
+    /// `IsOverEncumbered`. None: unknown.
+    fn is_over_encumbered(&mut self, actor: GlobalFormId) -> Option<bool> {
+        let _ = actor;
+        None
+    }
     /// `IsDualCasting`: whether the actor is casting a spell with both
     /// hands at once.
     fn is_dual_casting(&mut self, actor: GlobalFormId) -> bool {
@@ -862,6 +878,16 @@ fn function(
         // Drawing a weapon is not modelled apart from fighting.
         263 => on_ref(q, &|q, s| b(q.in_combat(s))),
         286 => on_ref(q, &|q, s| b(q.is_sneaking(s))),
+        // GetPos: the axis is its letter.
+        6 => {
+            let axis = usize::try_from(number(p1).checked_sub(i32::from(b'X'))?).ok()?;
+            *q.position(on?)?.get(axis)?
+        }
+        117 => b(q.player_in_region(form(p1)?)?),
+        185 => b(q.is_swimming(on?)?),
+        // IsOnFlyingMount: nothing here rides a dragon.
+        730 => 0.0,
+        734 => b(q.is_over_encumbered(on?)?),
         569 => on_ref(q, &|q, s| b(q.is_blocking(s))),
         // IsDualCasting (the subject) and EffectWasDualCast (the effect
         // the condition is part of: its `MGEF`'s or its spell's).

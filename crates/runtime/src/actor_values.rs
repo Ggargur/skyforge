@@ -242,6 +242,10 @@ impl AvState {
     }
 }
 
+/// The part of the player's `CarryWeight` base that is its race's, kept
+/// among its values: a save without it holds only the level-ups' gains.
+pub(crate) const CARRY_BASE: &str = "carrybase";
+
 /// An actor's values: plain data, kept per reference.
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct ActorValues {
@@ -443,13 +447,34 @@ impl State {
         };
         let mut v = ActorValues::from_stats(&stats);
         if player {
-            // The player's carry weight is the progression's.
-            v.values.remove("carryweight");
+            // The race's carry weight (300 for the playable ones) is the
+            // player's too; level-ups add to it.
+            let race = v.state("carryweight").base;
+            v.values.insert(CARRY_BASE.to_owned(), AvState::of(race));
             for n in [HEALTH, MAGICKA, STAMINA] {
                 v.values.insert(n.to_owned(), AvState::of(100.0));
             }
         }
         Some(v)
+    }
+
+    /// Gives the player of a loaded save the race's carry weight, when the
+    /// save was written without it.
+    pub(crate) fn restore_carry_weight(&mut self) {
+        let player = self.player;
+        let lacks = |v: &ActorValues| !v.values.contains_key(CARRY_BASE);
+        if !self.actors.values.get(&player).is_some_and(lacks) {
+            return;
+        }
+        let Some(race) = self.initial_values(player).map(|v| v.state(CARRY_BASE)) else {
+            return;
+        };
+        if let Some(v) = self.actors.values.get_mut(&player) {
+            let mut carry = v.state("carryweight");
+            carry.base += race.base;
+            v.values.insert("carryweight".to_owned(), carry);
+            v.values.insert(CARRY_BASE.to_owned(), race);
+        }
     }
 
     /// `GetActorValue`.

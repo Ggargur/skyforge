@@ -548,9 +548,10 @@ impl State {
 
     // ----------------------------------------------------- spells, perks
 
-    /// `HasSpell`: the base's spell list or a runtime addition.
+    /// `HasSpell`: the base's spell list, a runtime addition or an alias's.
     pub fn has_spell(&mut self, actor: GlobalFormId, spell: GlobalFormId) -> Option<bool> {
-        Some(self.peek_state(actor)?.spells.contains(&spell))
+        let own = self.peek_state(actor)?.spells.contains(&spell);
+        Some(own || self.alias_spells(actor).contains(&spell))
     }
 
     /// `AddSpell`: true when newly added. False for a form that is not a
