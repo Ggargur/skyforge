@@ -410,6 +410,7 @@ impl JournalMenu {
         self.menu.fit_text(&format!("{QUESTS}.questTitleText"));
         for i in 0..LIST_CLIPS {
             self.menu.fit_text(&format!("{TITLES}.Entry{i}.textField"));
+            self.menu.fit_text(&format!("{OPTIONS}.Entry{i}.textField"));
         }
     }
 

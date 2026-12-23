@@ -53,7 +53,6 @@ const ROWS: [(u8, u16, &str, &str); 9] = [
 pub(super) struct SoundSlider {
     id: GlobalFormId,
     editor_id: String,
-    name: String,
 }
 
 fn to_row(key: &str, value: f32) -> f32 {
@@ -97,12 +96,7 @@ impl<A: AudioOut> Session<A> {
                 continue;
             };
             self.settings.add_volume(&editor_id, id.0, default);
-            let name = self.names.as_ref().and_then(|n| n.full(&self.world, id));
-            out.push(SoundSlider {
-                id,
-                name: name.unwrap_or_else(|| editor_id.clone()),
-                editor_id,
-            });
+            out.push(SoundSlider { id, editor_id });
         }
         self.sound_sliders = Some(out);
     }
@@ -133,7 +127,11 @@ impl<A: AudioOut> Session<A> {
         for (i, c) in self.sound_sliders.iter().flatten().enumerate() {
             let key = format!("{VOLUME_PREFIX}{}", c.editor_id);
             let id = FIRST_CATEGORY_ID + i as u16;
-            out.push(row(2, id, &key, &c.name, slider.clone()));
+            // Named here: the string tables are read after the sound
+            // starts.
+            let name = self.names.as_ref().and_then(|n| n.full(&self.world, c.id));
+            let name = name.as_deref().unwrap_or(&c.editor_id);
+            out.push(row(2, id, &key, name, slider.clone()));
         }
         out
     }
