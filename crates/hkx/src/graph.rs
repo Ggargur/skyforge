@@ -556,7 +556,7 @@ impl PairedClip {
     }
 }
 
-/// The sync variable followed, in the machines of [`SNEAK_MACHINES`]. A
+/// The sync variable followed, in a few machines of the human graph. A
 /// sync machine (`startStateMode` 1) starts in the state its variable
 /// holds; the host sets this one with the sneak.
 pub const SNEAK_SYNC: &str = "iIsInSneak";
