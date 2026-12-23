@@ -610,6 +610,9 @@ pub struct RaceHeadData {
     /// `FTSM` / `FTSF`: the face texture sets (`TXST`) offered as the
     /// complexion.
     pub face_textures: Vec<FormRef>,
+    /// `RPRM` / `RPRF`: the preset heads (`NPC_`) offered in character
+    /// creation.
+    pub presets: Vec<FormRef>,
     /// The tint layers, in file order: the order they are painted in.
     pub tints: Vec<RaceTint>,
     /// `MPAI` / `MPAV`: by index (nose, brow, eyes, lip) the first 64
@@ -743,6 +746,10 @@ impl<'a> RecordView<'a> for Race<'a> {
                     v.head_data[usize::from(sig == b"FTSF")]
                         .face_textures
                         .push(set);
+                }
+                b"RPRM" | b"RPRF" => {
+                    let npc = parse(d, |c| c.form())?;
+                    v.head_data[usize::from(sig == b"RPRF")].presets.push(npc);
                 }
                 b"TINI" => match sex.filter(|_| in_head).and_then(|i| v.head_data.get_mut(i)) {
                     Some(h) => h.tints.push(RaceTint {
