@@ -256,7 +256,7 @@ pub struct GameAudio<O: AudioOut> {
     reverb: Option<ReverbParams>,
     /// One-shot sounds asked by the game (a blow's impact) whose
     /// descriptor is being read, with the seconds they have waited.
-    queued: Vec<(GlobalFormId, Vec3, f32)>,
+    queued: Vec<(GlobalFormId, Option<Vec3>, f32)>,
     pub stats: AudioStats,
 }
 
@@ -359,8 +359,22 @@ impl<O: AudioOut> GameAudio<O> {
                 0.0,
             );
         } else if self.queued.len() < MAX_QUEUED {
-            self.queued.push((id, position, 0.0));
+            self.queued.push((id, Some(position), 0.0));
         }
+    }
+
+    /// [`play_at`](Self::play_at) for a sound with no place: a menu's.
+    pub fn play_ui(&mut self, id: GlobalFormId) {
+        if self.start_ui(id).is_none() && self.queued.len() < MAX_QUEUED {
+            self.queued.push((id, None, 0.0));
+        }
+    }
+
+    /// Starts the placeless sound `id` and returns its voice, to stop a
+    /// loop by; None while its descriptor is still being read.
+    pub fn start_ui(&mut self, id: GlobalFormId) -> Option<VoiceId> {
+        let def = self.bank.sound(id)?;
+        play(&mut self.out, &mut self.bank, &mut self.rng, &def, None, 0.0)
     }
 
     /// The queued one-shots whose descriptor came.
@@ -373,7 +387,7 @@ impl<O: AudioOut> GameAudio<O> {
                     &mut self.bank,
                     &mut self.rng,
                     &def,
-                    Some(*at),
+                    *at,
                     0.0,
                 );
                 return false;

@@ -444,7 +444,10 @@ impl<A: AudioOut> Session<A> {
         {
             menu.close();
         }
-        if self.lockpicking.take().is_some() {
+        if let Some(l) = self.lockpicking.take() {
+            if let (Some(voice), Some(audio)) = (l.tension, self.audio.as_mut()) {
+                audio.out.stop(voice, 0.0);
+            }
             if let Some(menu) = self.ui.as_mut().and_then(|u| u.lockpicking()) {
                 menu.close();
             }

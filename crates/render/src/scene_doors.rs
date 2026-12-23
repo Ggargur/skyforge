@@ -84,6 +84,13 @@ impl Door {
         let (seq, elapsed) = self.sequence(graph, now)?;
         // `INFINITY` seconds clamp to the end of the sequence.
         let seconds = if elapsed.is_finite() { elapsed } else { 1e9 };
+        Some(DoorPose::of(graph, seq, seconds))
+    }
+}
+
+impl DoorPose {
+    /// The pose `seconds` into sequence `seq` of `graph`.
+    fn of(graph: &Arc<EffectGraph>, seq: usize, seconds: f64) -> DoorPose {
         let rest = graph.pose(None, 0.0, Mat4::IDENTITY, glam::Vec3::ZERO);
         let posed = graph.pose(Some(seq), seconds, Mat4::IDENTITY, glam::Vec3::ZERO);
         let delta = posed
@@ -92,10 +99,21 @@ impl Door {
             .zip(&rest.world)
             .map(|(p, r)| *p * r.inverse())
             .collect();
-        Some(DoorPose {
+        DoorPose {
             graph: Arc::clone(graph),
             delta,
-        })
+        }
+    }
+
+    /// The pose of a moving instance held `seconds` into the sequence
+    /// `name`: past its ends it stays at them, whatever its cycle type.
+    /// None for a model without the sequence (it is drawn at rest).
+    pub(super) fn held(graph: &Arc<EffectGraph>, name: &str, seconds: f32) -> Option<DoorPose> {
+        let seq = graph.sequence(name)?;
+        // Short of the very end: a looping sequence is at its start there.
+        let last = (graph.duration(seq) - 1e-4).max(0.0);
+        let seconds = if seconds.is_nan() { 0.0 } else { seconds };
+        Some(DoorPose::of(graph, seq, f64::from(seconds.clamp(0.0, last))))
     }
 }
 
@@ -128,6 +146,15 @@ impl Scene {
         let graph = self.effect_graphs.get(&key)?.as_ref()?;
         let seq = graph.sequence(if open { OPEN } else { CLOSE })?;
         Some(graph.duration(seq))
+    }
+
+    /// Holds the moving instance `id` ([`Scene::set_moving`]) `seconds`
+    /// into its model's sequence `name`, until told otherwise or
+    /// removed. Set it again each frame to play it.
+    pub fn set_moving_sequence(&mut self, id: u64, name: &'static str, seconds: f32) {
+        if self.moving.contains_key(&id) {
+            self.moving_sequences.insert(id, (name, seconds));
+        }
     }
 
     /// Whether the model `key` (normalized) has an `Open` sequence: its
@@ -219,6 +246,44 @@ mod tests {
 
     fn x_of(pose: Option<DoorPose>) -> f32 {
         pose.map_or(0.0, |p| p.shape(7, Mat4::IDENTITY).w_axis.x)
+    }
+
+    #[test]
+    fn a_moving_model_is_held_in_its_sequence_and_stops_at_its_ends() {
+        let graph = Arc::new(EffectGraph {
+            nodes: (0..2)
+                .map(|i| EffectNode {
+                    name: None,
+                    block: i,
+                    parent: None,
+                    translation: Vec3::ZERO,
+                    rotation: glam::Quat::IDENTITY,
+                    scale: 1.0,
+                    billboard: None,
+                })
+                .collect(),
+            sequences: vec![slide("Intro", 0.0, 100.0)],
+            ..EffectGraph::default()
+        });
+        let x = |name, seconds| {
+            DoorPose::held(&graph, name, seconds)
+                .map(|p| p.shape(1, Mat4::IDENTITY).transform_point3(Vec3::ZERO).x)
+        };
+        assert_eq!(x("Intro", 0.5), Some(50.0));
+        assert_eq!(x("Intro", -3.0), Some(0.0));
+        assert_eq!(x("Intro", f32::NAN), Some(0.0));
+        let end = x("Intro", f32::INFINITY).unwrap();
+        assert!(end > 99.9, "{end}");
+        assert_eq!(x("Rotate", 0.5), None);
+        // Only a moving instance takes one, and removing it forgets it.
+        let mut scene = scene();
+        scene.set_moving_sequence(1, "Intro", 0.5);
+        assert!(scene.moving_sequences.is_empty());
+        scene.set_moving(1, "a.nif", Mat4::IDENTITY);
+        scene.set_moving_sequence(1, "Intro", 0.5);
+        assert_eq!(scene.moving_sequences.len(), 1);
+        scene.remove_moving(1);
+        assert!(scene.moving_sequences.is_empty());
     }
 
     #[test]
