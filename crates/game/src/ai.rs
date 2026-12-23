@@ -683,6 +683,33 @@ impl CellAi {
         }
     }
 
+    /// Reads the actors `ids`, placed elsewhere, for [`crate::live::Census`]:
+    /// `cell` is where they are sent, each keeps its record's cell.
+    pub fn read_people(
+        world: &World<'_>,
+        cell: GlobalFormId,
+        ids: &[GlobalFormId],
+        capsule: PlayerConfig,
+    ) -> CellAi {
+        let mut reader = ActorReader::new(world, capsule);
+        let actors = ids
+            .iter()
+            .filter_map(|&id| {
+                let a = world.placed_actor(id)?;
+                Some(reader.read(&a, world.reference_home_cell(id)))
+            })
+            .collect();
+        CellAi {
+            cell,
+            navmeshes: Vec::new(),
+            actors,
+            disabled: Vec::new(),
+            doors: Vec::new(),
+            furniture: Vec::new(),
+            inner_doors: Vec::new(),
+        }
+    }
+
     /// Reads the actor `reference` of base `base` alone, for one that is
     /// not where its record has it: a placed one as its own cell lists
     /// it, or one made at play (no record: it has no home).

@@ -444,8 +444,9 @@ vendor resets, and for each hour's seconds at the `TimeScale` the effects,
 shout recovery and regeneration (TODO(unverified): how the original treats
 those in a skip). Game-time update registrations are held to the end and
 fire once each. Then the actors the AI knows are put where their packages
-have them at the new hour. An actor whose cell was never loaded is not known
-to the AI and is not moved.
+have them at the new hour. An actor whose cell was never loaded is known
+only when a package of its own sends it into a shown cell
+([AI](ai.md#people-of-places-not-visited)).
 
 ## Book menu
 

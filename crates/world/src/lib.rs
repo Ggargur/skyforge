@@ -60,6 +60,7 @@ pub mod marker_fixture;
 mod markers;
 #[cfg(any(test, feature = "testutil"))]
 pub mod perk_fixture;
+mod persistent;
 mod scene;
 pub mod settings;
 pub mod sky;
@@ -86,6 +87,7 @@ pub use exterior::{
 pub use image_space::{Grading, ImageSpace};
 pub use index::{AssetProbe, ChildKind, RecordInfo, World, WorldStats};
 pub use markers::{MAX_MARKERS, MAX_RADIUS, MapMarker, MapMarkers};
+pub use persistent::PersistentActor;
 pub use scene::{
     CellLighting, CellScene, DoorLink, EnableParent, Instance, LightInstance, PRIMITIVE_PREFIX,
     RECORD_IS_MARKER, RefFlags, SkipReason, Skipped, Transform, is_primitive_model,
