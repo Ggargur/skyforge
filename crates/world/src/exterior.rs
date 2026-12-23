@@ -401,6 +401,8 @@ impl World<'_> {
             id: cell_id,
             edid: cell.edid.to_string(),
             lighting,
+            // Outdoors the weather's holds.
+            image_space: None,
             water: self.cell_water(
                 &cell,
                 cell_loc.plugin as usize,

@@ -177,6 +177,10 @@ struct Args {
     /// decoding instead of the original's gamma-space shading.
     #[arg(long)]
     linear_lighting: bool,
+    /// Draw the world without the image spaces of its cells and weathers
+    /// (to compare).
+    #[arg(long)]
+    no_image_space: bool,
     /// Debug: draw the effect shapes (`BSEffectShaderProperty`) of placed
     /// references and actors, unanimated, without their particles. Off by
     /// default: their controllers and particle systems are not played
@@ -841,6 +845,8 @@ struct App {
     threads: usize,
     model_options: ModelOptions,
     space: ShadingSpace,
+    /// `--no-image-space`.
+    no_image_space: bool,
     started: Instant,
     gfx: Option<Gfx>,
     scene: Option<Scene>,
@@ -933,7 +939,8 @@ impl App {
             config.usage |= wgpu::TextureUsages::COPY_SRC;
         }
         surface.configure(&gpu.device, &config);
-        let renderer = Renderer::new(&gpu, view_format, self.space);
+        let mut renderer = Renderer::new(&gpu, view_format, self.space);
+        renderer.set_place_grade_off(self.no_image_space);
         if !renderer.bc_supported {
             eprintln!("warning: adapter lacks BC textures; decoding them on the CPU");
         }
@@ -1226,6 +1233,7 @@ impl App {
         self.failures_logged = 0;
         if let Some(gfx) = self.gfx.as_mut() {
             gfx.renderer = Renderer::new(&gfx.gpu, gfx.view_format, self.space);
+            gfx.renderer.set_place_grade_off(self.no_image_space);
         }
     }
 
@@ -1983,6 +1991,7 @@ fn main() -> Result<()> {
         } else {
             ShadingSpace::Gamma
         },
+        no_image_space: args.no_image_space,
         started,
         gfx: None,
         scene: None,

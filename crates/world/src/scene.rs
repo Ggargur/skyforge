@@ -209,6 +209,8 @@ pub struct CellScene {
     pub id: GlobalFormId,
     pub edid: String,
     pub lighting: Option<CellLighting>,
+    /// `XCIM`, the grade of an interior.
+    pub image_space: Option<crate::Grading>,
     /// The cell's water plane, if it has water.
     pub water: Option<crate::water::CellWater>,
     pub instances: Vec<Instance>,
@@ -338,6 +340,10 @@ impl World<'_> {
             id: cell_id,
             edid: cell.edid.to_string(),
             lighting,
+            image_space: cell
+                .image_space
+                .and_then(|i| self.order.resolve(cell_loc.plugin as usize, i.raw()).ok())
+                .and_then(|i| self.grading(i)),
             water: self.cell_water(&cell, cell_loc.plugin as usize, None),
             instances: Vec::new(),
             lights: Vec::new(),
@@ -527,6 +533,7 @@ impl World<'_> {
             id: reference,
             edid: String::new(),
             lighting: None,
+            image_space: None,
             water: None,
             instances: Vec::new(),
             lights: Vec::new(),
