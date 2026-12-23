@@ -105,7 +105,7 @@ summoned creature sent away). TODO(unverified): that death,
 disabling and leaving the cell do not, and that playing one again starts it
 over.
 
-Bodies (`sky_runtime::actor_bodies`):
+Bodies and the view (`sky_runtime::actor_bodies`):
 
 - `Actor.SetAlpha` draws an actor see-through, what it wears and holds with
   it (copies of its materials, blended, the alpha test's threshold scaled so
@@ -119,6 +119,20 @@ Bodies (`sky_runtime::actor_bodies`):
   sight and reach; the player is never removed. Coming back to life, by a
   script or a cell reset, and `Delete` give the body back and take the pile.
   The living keep theirs through a reset (TODO(unverified)).
+- `Game.ForceFirstPerson` and `ForceThirdPerson` switch the view once; the
+  player's own switch and wheel go on as before. No third person while the
+  player rides a vehicle, is in a killmove, is down or dead
+  (TODO(unverified)). On furniture the view stays third person; the switch
+  shows once the player is up.
+- `Game.ShakeCamera` turns the view to and fro (angle and rate chosen by
+  eye, TODO(unverified)) for `fCameraShakeTime` (1.25 s) when no time is
+  given. With a source, full up to 2000 units and nothing past 4500
+  (`fCameraShakeDistFadeStart` and `...FadeDelta`, the falloff
+  TODO(unverified)), and nothing from another space. What the player aims at
+  does not move. A new shake takes the place of the one under way; none lasts
+  past a minute. It stands still with a paused game, goes on in dialogue, and
+  ends when a save loads or the player is put somewhere else (a load door,
+  fast travel, `MoveTo`).
 
 Line of sight: `Actor.HasLOS`, `RegisterForLOS`,
 `RegisterForSingleLOSGain`, `RegisterForSingleLOSLost` and

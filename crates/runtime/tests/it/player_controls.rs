@@ -200,3 +200,18 @@ fn the_ai_drives_the_player_until_told_otherwise() {
     game(&mut rt, "SetPlayerAIDriven", vec![Value::Bool(false)]);
     assert!(!rt.player_controls().ai_driven);
 }
+
+#[test]
+fn scripts_ask_for_a_view_once_and_a_load_drops_what_was_not_taken() {
+    let mut rt = booted();
+    game(&mut rt, "ForceThirdPerson", vec![]);
+    assert_eq!(rt.take_forced_view(), Some(true));
+    assert_eq!(rt.take_forced_view(), None);
+    let saved = rt.snapshot();
+    game(&mut rt, "ForceThirdPerson", vec![]);
+    game(&mut rt, "ForceFirstPerson", vec![]);
+    rt.restore(&saved);
+    assert_eq!(rt.take_forced_view(), None, "not the old session's");
+    game(&mut rt, "ForceFirstPerson", vec![]);
+    assert_eq!(rt.take_forced_view(), Some(false));
+}

@@ -270,8 +270,10 @@ pub(crate) enum Command {
 pub(crate) struct State {
     /// Ranks, trades and dressing ([`crate::followers`]).
     pub(crate) followers: crate::followers::FollowersData,
-    /// What scripts did to bodies ([`crate::actor_bodies`]).
+    /// What scripts did to bodies and the camera shake under way
+    /// ([`crate::actor_bodies`]).
     pub(crate) bodies: std::collections::BTreeMap<GlobalFormId, crate::actor_bodies::Body>,
+    pub(crate) shake: Option<crate::actor_bodies::CameraShake>,
     /// What scripts play ([`crate::script_effects`]).
     pub(crate) script_effects: Vec<crate::script_effects::ScriptEffect>,
     /// The player's teammates ([`crate::teammates`]).
@@ -545,6 +547,7 @@ impl State {
             player_marker: None,
             followers: Default::default(),
             bodies: Default::default(),
+            shake: None,
             script_effects: Default::default(),
             teammates: Default::default(),
             triggers: Default::default(),

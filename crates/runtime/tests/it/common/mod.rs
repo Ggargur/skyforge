@@ -1057,6 +1057,11 @@ pub fn library() -> Vec<Script> {
         Script::new("Game")
             .func("", "GetPlayer", nat("Actor", &[]).global())
             .func("", "DisablePlayerControls", controls_call())
+            .func(
+                "",
+                "ShakeCamera",
+                nat("None", &[("s", "ObjectReference"), ("a", "Float"), ("d", "Float")]).global(),
+            )
             .func("", "RequestSave", nat("None", &[]).global())
             .func("", "RequestAutoSave", nat("None", &[]).global())
             .func("", "UsingGamepad", nat("Bool", &[]).global())
@@ -1077,6 +1082,8 @@ pub fn library() -> Vec<Script> {
             .func("", "ShowFirstPersonGeometry", nat("None", &[b]).global())
             .func("", "SetSittingRotation", nat("None", &[f]).global())
             .func("", "SetHudCartMode", nat("None", &[b]).global())
+            .func("", "ForceFirstPerson", nat("None", &[]).global())
+            .func("", "ForceThirdPerson", nat("None", &[]).global())
             .func("", "SetPlayerAIDriven", nat("None", &[b]).global())
             .func(
                 "",

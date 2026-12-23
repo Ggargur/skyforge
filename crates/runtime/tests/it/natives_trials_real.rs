@@ -370,3 +370,75 @@ fn stage_done(rt: &Runtime, quest: GlobalFormId, stage: u16) -> bool {
     rt.quest(quest)
         .is_some_and(|q| q.stages_done.contains(&stage))
 }
+
+/// A reference whose base carries `script`, or which carries it itself.
+fn scripted(world: &World<'_>, script: &str) -> GlobalFormId {
+    let has = |id| {
+        world
+            .with_record(id, |_, body| {
+                body.data().windows(script.len()).any(|w| w == script.as_bytes())
+            })
+            .is_some_and(|found| found.unwrap_or(false))
+    };
+    let bases: Vec<GlobalFormId> = world
+        .ids_with_signature(*b"ACTI")
+        .into_iter()
+        .filter(|&id| has(id))
+        .collect();
+    let order = world.load_order();
+    let base = |id| {
+        let found = world.with_record(id, |info, body| {
+            let r = sky_records::world::Refr::decode(body, false).ok()?;
+            r.0.base?.resolve(order, info.plugin).ok()
+        });
+        found.and_then(Result::ok).flatten()
+    };
+    let mut refs = world.ids_with_signature(*b"REFR").into_iter();
+    refs.find(|&id| has(id) || base(id).is_some_and(|b| bases.contains(&b)))
+        .unwrap_or_else(|| panic!("no {script}"))
+}
+
+/// `function` of `script` on one of its references, with the player by it:
+/// the shake it brings, within ten seconds.
+fn shake_of(g: &mut Game, script: &str, function: &str) -> Option<(f32, f32)> {
+    let at = scripted(&g.world, script);
+    let me = g.rt.player();
+    let place = g.rt.position(at).expect("placed");
+    let cell = g.rt.parent_cell(at).expect("in a cell");
+    g.rt.set_player_cell(Some(cell));
+    g.rt.set_reference_placement(me, place, [0.0; 3]);
+    let this = ObjRef::new(form_handle(at), script);
+    let player = Value::Object(ObjRef::new(form_handle(me), "Actor"));
+    let args = if function == "OnActivate" {
+        vec![player]
+    } else {
+        vec![]
+    };
+    g.rt.vm_mut().call_method(this, function, args);
+    for _ in 0..300 {
+        g.rt.advance_time(std::time::Duration::from_millis(33), false, 0.0);
+        g.rt.run_ops(100_000);
+        if let Some(s) = g.rt.camera_shake() {
+            println!("{script}.{function}: {s:?}");
+            return Some((s.strength, s.left));
+        }
+    }
+    None
+}
+
+#[test]
+#[ignore = "needs SKYRIM_DATA"]
+fn the_masters_shake_the_camera() {
+    let dir = PathBuf::from(std::env::var_os("SKYRIM_DATA").expect("SKYRIM_DATA"));
+    let calls = [
+        ("dunUstengravRumbleScript", "OnActivate"),
+        ("HelgenHallCollapseScript", "TriggerCollapse"),
+    ];
+    for (script, function) in calls {
+        let mut g = game(&dir, &[("Game", "ShakeCamera")]);
+        assert_eq!(shake_of(&mut g, script, function), None);
+        let mut g = game(&dir, &[]);
+        let shake = shake_of(&mut g, script, function);
+        assert!(shake.is_some_and(|s| s.0 > 0.0), "{script}: {shake:?}");
+    }
+}
