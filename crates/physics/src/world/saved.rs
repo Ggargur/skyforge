@@ -214,6 +214,8 @@ impl CollisionWorld {
             d.anchor = pose;
             d.slow_steps = 0;
             d.still_steps = 0;
+            d.place = pose.translation;
+            d.place_steps = 0;
             if let Some(b) = self.physics.bodies.get_mut(d.handle) {
                 if b.body_type() != RigidBodyType::Dynamic {
                     b.set_body_type(RigidBodyType::Dynamic, true);

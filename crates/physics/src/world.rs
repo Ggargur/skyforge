@@ -249,6 +249,12 @@ pub const SETTLE_DISTANCE: f32 = 0.05;
 /// the previous 0.1 never counted as settled, so it kept its whole pile
 /// awake.
 pub const SETTLE_TURN: f32 = 0.3;
+/// A body not jointed that stays within this distance (Havok metres) of
+/// one place for [`SLOW_SETTLE_STEPS`] counts as settled, however fast it
+/// turns or shakes: a dropped dagger rocking among others never met the
+/// tighter rules, and its whole heap stayed awake with it (rapier sleeps
+/// touching bodies only together). TODO(unverified): a bound of this port.
+pub const SETTLE_REACH: f32 = 0.3;
 /// How far below a fallen body [`CollisionWorld::step`] looks for ground
 /// (Havok metres).
 const GROUND_SEARCH: f32 = 100_000.0;
@@ -412,6 +418,10 @@ struct DynBody {
     /// Steps in a row the body has stayed near `anchor` (a body that
     /// jitters in place is fast every other step but goes nowhere).
     still_steps: u32,
+    /// The place the body has stayed within [`SETTLE_REACH`] of, and for
+    /// how many awake steps.
+    place: Vector,
+    place_steps: u32,
     /// Let fall by [`CollisionWorld::release`]: kept from sinking through
     /// what never moves.
     guarded: bool,
@@ -1370,6 +1380,8 @@ impl CollisionWorld {
                 slow_steps: 0,
                 anchor: pose,
                 still_steps: 0,
+                place: pose.translation,
+                place_steps: 0,
                 jointed,
                 guarded: false,
                 joint_slow_steps: 0,
@@ -2038,12 +2050,20 @@ impl CollisionWorld {
                 d.anchor = d.curr;
                 d.still_steps = 0;
             }
+            if (d.curr.translation - d.place).length() < SETTLE_REACH {
+                d.place_steps += 1;
+            } else {
+                d.place = d.curr.translation;
+                d.place_steps = 0;
+            }
             // Settled by place, or slow for a long while: a slow slide (an
             // item creeping down a slope near its friction angle) goes on.
             let settles = if tight {
                 d.still_steps >= SETTLE_STEPS || d.joint_slow_steps >= JOINT_SLOW_STEPS
             } else {
-                d.still_steps >= SETTLE_STEPS || d.slow_steps >= SLOW_SETTLE_STEPS
+                d.still_steps >= SETTLE_STEPS
+                    || d.slow_steps >= SLOW_SETTLE_STEPS
+                    || (!d.jointed && d.place_steps >= SLOW_SETTLE_STEPS)
             };
             if settles {
                 settled.push(h);
@@ -2142,6 +2162,8 @@ impl CollisionWorld {
             d.anchor = d.placed;
             d.slow_steps = 0;
             d.still_steps = 0;
+            d.place = d.placed.translation;
+            d.place_steps = 0;
             d.joint_slow_steps = 0;
             d.calm_steps = 0;
             d.calmed = false;
@@ -3583,6 +3605,33 @@ mod tests {
         assert!(
             u.iter().all(|u| u.asleep && u.position.x.abs() < 3.0),
             "{u:?}"
+        );
+    }
+
+    #[test]
+    fn a_body_that_shakes_about_one_place_is_put_to_sleep_too() {
+        let mut w = world();
+        // No gravity, no damping: only the pushes move it, to and fro over
+        // more than SETTLE_DISTANCE, always faster than SETTLE_LINEAR.
+        w.add_reference(1, "meshes/drifter.nif", at(0.0, 0.0, 500.0));
+        assert!(w.settle(Duration::from_secs(5)));
+        let h = w.physics.colliders.iter().next().map(|(h, _)| h).unwrap();
+        wake_all(&mut w);
+        let mut awake = SLOW_SETTLE_STEPS + 120;
+        for i in 0..awake {
+            // 0.5 m/s for half a second each way: 0.25 m.
+            let dir = if (i / 30) % 2 == 0 { 0.5 } else { -0.5 };
+            let body = w.physics.colliders.get(h).and_then(|c| c.parent()).unwrap();
+            w.physics.bodies[body].set_linvel(Vector::new(dir, 0.0, 0.0), false);
+            steps(&mut w, 1);
+            if w.physics.bodies[body].is_sleeping() {
+                awake = i;
+                break;
+            }
+        }
+        assert!(
+            (SLOW_SETTLE_STEPS - 2..SLOW_SETTLE_STEPS + 60).contains(&awake),
+            "asleep after {awake} steps"
         );
     }
 
