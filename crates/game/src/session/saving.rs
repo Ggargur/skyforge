@@ -61,6 +61,7 @@ impl<A: AudioOut> Session<A> {
         // Between a place and the next, the state and the player's position
         // do not belong together; a save asked of the main menu is still
         // to come.
+        // TODO(unverified): that the original takes no save on the way.
         if self.travel.is_waiting() {
             return self.refuse_save(what, "you are on the way somewhere");
         }
