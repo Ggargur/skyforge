@@ -3,6 +3,7 @@
 //! line here. One file's tests: `cargo test -p sky-runtime --test it <file>::`.
 
 mod actor_traits;
+mod alias_area;
 mod alias_events;
 mod alias_packages;
 mod alias_spells;
