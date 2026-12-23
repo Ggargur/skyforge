@@ -244,7 +244,7 @@ fn a_click_on_riverwood_asks_and_yes_travels_there() {
 /// An unfound marker says so and offers the player's marker there.
 #[test]
 #[ignore = "needs SKYRIM_DATA"]
-fn an_unfound_marker_is_not_asked_about() {
+fn an_unfound_marker_offers_the_players_marker_there() {
     let mut r = whiterun();
     let riverwood = GlobalFormId::new(0, RIVERWOOD);
     let rt = r.session.runtime_mut().expect("runtime");
@@ -277,6 +277,10 @@ fn an_unfound_marker_is_not_asked_about() {
     assert_eq!(r.session.fast_travels().0, 0);
     // A click on it now asks of the player's marker, not of the place.
     click(&mut r, riverwood);
+    // The box asks once the land under the click is found, on a worker.
+    r.until("the question", 120, |s, _| {
+        s.ui_mut().is_some_and(|u| u.message_open())
+    });
     let said = asked(&mut r).expect("asked");
     assert!(said.contains("move your marker"), "{said}");
 }
