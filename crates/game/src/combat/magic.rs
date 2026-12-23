@@ -1869,10 +1869,10 @@ impl Arrows {
 mod tests {
     use super::*;
 
-    /// A shout broken off ends in the graph too: left inhaling, it would
-    /// take no attack (#305).
+    /// A cast broken off ends in the graph too: left inhaling a shout, it
+    /// would take no attack (#305); a spell would stay up (#366).
     #[test]
-    fn a_broken_off_shout_is_stopped_in_the_graph() {
+    fn a_broken_off_cast_is_ended_in_the_graph() {
         let item = MagicItem {
             id: GlobalFormId(1),
             edid: String::new(),
@@ -1895,7 +1895,7 @@ mod tests {
         let actor = GlobalFormId(2);
         for (shout, owed) in [
             (Some((GlobalFormId(3), 0)), vec![(actor, "shoutStop")]),
-            (None, Vec::new()),
+            (None, vec![(actor, "MRh_SpellRelease_Event")]),
         ] {
             let mut spells = Spells::default();
             let cast = NpcCast {
