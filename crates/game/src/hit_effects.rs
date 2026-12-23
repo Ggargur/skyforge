@@ -482,7 +482,10 @@ pub fn blood_surfaces(
 ///
 /// TODO(unverified): the game puts the impact where the weapon's
 /// collision met the body; here it is the chest, on the side facing the
-/// striker, for every race and scale.
+/// striker, for every race and scale. A body that is drawn gives its own
+/// surface for the spray and the sound (`Scene::actor_wound`); this point
+/// takes a blocked blow and an actor not drawn, and places the blood on
+/// the ground and the walls.
 pub fn wound(from: Vec3, to: Vec3) -> (Vec3, Vec3) {
     let dir = (to - from)
         .truncate()
@@ -490,6 +493,22 @@ pub fn wound(from: Vec3, to: Vec3) -> (Vec3, Vec3) {
         .unwrap_or(glam::Vec2::X)
         .extend(0.0);
     (to + Vec3::Z * WOUND_HEIGHT - dir * WOUND_DEPTH, -dir)
+}
+
+/// Where a blow's spray and sound start: the struck body's surface (what
+/// `body` finds, a little off it along `out` so that the spray is not born
+/// inside), else `chest` ([`wound`]). A blocked blow keeps the chest: a
+/// shield is not the body.
+pub fn spray_point(
+    chest: Vec3,
+    out: Vec3,
+    blocked: bool,
+    body: impl FnOnce() -> Option<Vec3>,
+) -> Vec3 {
+    (!blocked)
+        .then(body)
+        .flatten()
+        .map_or(chest, |p| p + out * 2.0)
 }
 
 /// A blow for [`HitEffects::spawn`].
@@ -822,6 +841,11 @@ impl HitEffects {
             system,
             cell,
         });
+    }
+
+    /// Two numbers in 0..1 for where on a body a blow strays to.
+    pub fn stray(&mut self) -> (f32, f32) {
+        (self.unit(), self.unit())
     }
 
     /// The effects of one blow.
@@ -1360,5 +1384,14 @@ mod tests {
         fx.clear();
         assert_eq!(fx.counts(), (0, 0));
         assert_eq!(fx.take_gone().len(), MAX_PARTICLES + MAX_DECALS);
+    }
+
+    #[test]
+    fn the_spray_starts_on_the_body_unless_the_blow_is_blocked() {
+        let (chest, out) = (Vec3::Z * WOUND_HEIGHT, Vec3::X);
+        let seat = Vec3::new(3.0, 0.0, 60.0);
+        assert_eq!(spray_point(chest, out, false, || Some(seat)), seat + out * 2.0);
+        assert_eq!(spray_point(chest, out, true, || Some(seat)), chest);
+        assert_eq!(spray_point(chest, out, false, || None), chest);
     }
 }

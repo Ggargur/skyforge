@@ -89,3 +89,4 @@ mod triggers;
 mod viewer_saves_real;
 mod water;
 mod world_map;
+mod wound_real;

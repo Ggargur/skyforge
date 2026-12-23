@@ -4,6 +4,7 @@ pub mod actor;
 pub mod alternate;
 pub mod anim;
 pub mod batch;
+pub mod body;
 pub mod cache;
 pub mod camera;
 pub mod decal;

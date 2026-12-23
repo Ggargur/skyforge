@@ -46,6 +46,7 @@ use crate::mesh::Aabb;
 use crate::model::{Model, ModelOptions};
 use crate::pick::PickMesh;
 use crate::residency::Lru;
+use crate::body::BodyMesh;
 use crate::skin::{
     PaletteBone, Section, ShapeSkin, Skeleton, extend_palette, morph_factor, palette_bones,
     section_ranges, visible_ranges, weight_sibling,
@@ -60,6 +61,8 @@ mod doors;
 #[path = "scene_effects.rs"]
 mod effects;
 mod face;
+#[path = "scene_body.rs"]
+mod body;
 #[path = "scene_grass.rs"]
 mod grass;
 #[path = "scene_lod.rs"]
@@ -102,6 +105,8 @@ struct ResidentShape {
     textures: Vec<String>,
     /// Skinned shapes: bones, bind and partitions (no vertices).
     skin: Option<Arc<ShapeSkin>>,
+    /// A skinned shape a blow can land on: solid (not blended, no effect).
+    body: Option<Arc<BodyMesh>>,
     index_count: u32,
     /// The model's weight morph: whether it is the heavy (`_1`) file.
     heavy: Option<bool>,
@@ -670,6 +675,8 @@ pub struct Scene {
     /// Model-space centre of each `actor_skinned` item, and local
     /// transform and centre of each `actor_static` item.
     skinned_local: Vec<Vec3>,
+    /// The shape of each `actor_skinned` item a blow can land on.
+    skinned_body: Vec<Option<Arc<BodyMesh>>>,
     static_local: Vec<StaticLocal>,
     /// A driven actor moved or changed clips since the last posing.
     motion_dirty: bool,
@@ -803,6 +810,7 @@ impl Scene {
             motion: HashMap::new(),
             posed_index: HashMap::new(),
             skinned_local: Vec::new(),
+            skinned_body: Vec::new(),
             static_local: Vec::new(),
             motion_dirty: false,
             weapons_drawn: HashMap::new(),
@@ -1215,6 +1223,7 @@ impl Scene {
         let mut posed = Vec::new();
         let mut drawn = 0;
         let mut skinned_local = Vec::new();
+        let mut skinned_body = Vec::new();
         let mut static_local = Vec::new();
         let mut view_model = None;
         for (key, xf, recipe) in &self.actors {
@@ -1330,6 +1339,7 @@ impl Scene {
                             0
                         };
                         skinned_local.push(s.center);
+                        skinned_body.push(s.body.clone());
                         skinned.push(SkinnedItem {
                             mesh: forked.unwrap_or(s.mesh),
                             material: s.material,
@@ -1391,6 +1401,7 @@ impl Scene {
         self.actor_static = statics;
         self.view_model = view_model;
         self.skinned_local = skinned_local;
+        self.skinned_body = skinned_body;
         self.static_local = static_local;
         self.posed_index = posed
             .iter()
@@ -2245,6 +2256,12 @@ impl Scene {
                         ..k.clone()
                     })
                 }),
+                body: s
+                    .skin
+                    .as_ref()
+                    .filter(|_| !s.effect && !s.material.is_blended())
+                    .and_then(|k| BodyMesh::new(&s.mesh, &k.vertices))
+                    .map(Arc::new),
                 index_count: s.mesh.indices.len() as u32,
                 heavy: model.weight_heavy,
                 source: Arc::new(s.material.clone()),
