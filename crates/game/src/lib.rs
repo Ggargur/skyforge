@@ -63,6 +63,7 @@ pub mod screen_blood;
 pub mod scripted;
 pub mod scripts;
 pub mod session;
+pub mod settings;
 pub mod setup;
 pub mod sink;
 pub mod sky;

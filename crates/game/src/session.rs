@@ -52,6 +52,7 @@ mod saving;
 mod scene_host;
 mod screen_blood;
 mod scripting;
+mod settings;
 mod setup;
 mod sky;
 mod sleeping;
@@ -196,6 +197,9 @@ pub struct SessionConfig<A: AudioOut> {
     /// Whether the actors' AI runs (with scripts).
     pub ai: bool,
     pub difficulty: Difficulty,
+    /// What the journal's settings show and keep. The difficulty, the
+    /// controls and the autosave above are taken as they are.
+    pub settings: crate::settings::Settings,
     /// The game clock's start.
     pub clock: SkyClock,
     pub weather: WeatherConfig,
@@ -243,6 +247,7 @@ impl<A: AudioOut> Default for SessionConfig<A> {
             scripts: None,
             ai: true,
             difficulty: Difficulty::default(),
+            settings: Default::default(),
             clock: SkyClock::new(8.0, crate::sky::DEFAULT_TIME_SCALE),
             weather: WeatherConfig::default(),
             look: None,
@@ -503,6 +508,9 @@ pub struct Session<A: AudioOut> {
     /// its death, its weapons out ([`crate::combat::player_turn`]).
     turn: PlayerTurn,
     difficulty: Difficulty,
+    settings: crate::settings::Settings,
+    /// The sound categories of the settings, once read.
+    sound_sliders: Option<Vec<settings::SoundSlider>>,
     /// When the activate key was pressed, until handled.
     activate: Option<Instant>,
     /// What the fight keys (and a scripted run's acts) asked for, until
@@ -924,6 +932,8 @@ impl<A: AudioOut> Session<A> {
             ambient_clock: 0.0,
             turn,
             difficulty: config.difficulty,
+            settings: config.settings,
+            sound_sliders: None,
             activate: None,
             acts: Vec::new(),
             reload_after_death: false,

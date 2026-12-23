@@ -177,6 +177,8 @@ pub struct Hud {
     mode: Option<&'static str>,
     /// The subtitle up now ([`Hud::subtitle`]).
     subtitle: Option<String>,
+    /// The crosshair and opacity last set ([`Hud::settings`]).
+    shown: (bool, f32),
     /// The last help message, kept to fade out with.
     hint: String,
 }
@@ -207,6 +209,7 @@ impl Hud {
             sent: None,
             mode: None,
             subtitle: None,
+            shown: (true, 1.0),
             hint: String::new(),
         }
     }
@@ -323,6 +326,23 @@ impl Hud {
     /// The mode set with [`Hud::set_mode`].
     pub fn mode(&self) -> Option<&'static str> {
         self.mode
+    }
+
+    /// Whether the crosshair shows and how opaque the HUD is (0 to 1).
+    pub fn settings(&mut self, crosshair: bool, opacity: f32) {
+        let opacity = if opacity.is_finite() {
+            opacity.clamp(0.0, 1.0)
+        } else {
+            1.0
+        };
+        if self.shown.0 != crosshair {
+            self.call("SetCrosshairEnabled", &[crosshair.into()]);
+        }
+        if self.shown.1 != opacity {
+            let alpha = Value::Number(f64::from(opacity) * 100.0);
+            self.menu.set(&format!("{ROOT}._alpha"), alpha);
+        }
+        self.shown = (crosshair, opacity);
     }
 
     /// The subtitle of a line said in the world (`ShowSubtitle` of the
