@@ -365,7 +365,10 @@ fn what_scripts_play_is_drawn_on_actors_and_things_and_stops() {
 
     let mut art = SpellArt::default();
     let visual = art.visual(&world, absorb).expect("an RFCT");
-    assert!(visual.art.is_some() && visual.shader.is_some(), "{visual:?}");
+    assert!(
+        visual.art.is_some() && visual.shader.is_some(),
+        "{visual:?}"
+    );
     assert!(art.visual(&world, ghost).is_none(), "an EFSH");
 
     let mut combat = sky_game::combat::Combat::new(Default::default());
@@ -380,7 +383,8 @@ fn what_scripts_play_is_drawn_on_actors_and_things_and_stops() {
         water: None,
     });
     let mut fx = SpellFx::default();
-    let draw = |rt: &Runtime, combat: &mut sky_game::combat::Combat,
+    let draw = |rt: &Runtime,
+                combat: &mut sky_game::combat::Combat,
                 art: &mut SpellArt,
                 fx: &mut SpellFx,
                 scene: &mut RecordingScene| {

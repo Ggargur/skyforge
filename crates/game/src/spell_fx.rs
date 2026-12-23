@@ -658,7 +658,11 @@ impl SpellFx {
                     .filter(|_| flags & rfct_flags::ATTACH_TO_CAMERA != 0);
                 let at = if let Some(eye) = eye {
                     // At the camera; it turns with the view when asked.
-                    let aim = f.combat.player.aim.filter(|_| flags & rfct_flags::INHERIT_ROTATION != 0);
+                    let aim = f
+                        .combat
+                        .player
+                        .aim
+                        .filter(|_| flags & rfct_flags::INHERIT_ROTATION != 0);
                     Some(aim.map_or(Mat4::from_translation(eye), |a| along(eye, a)))
                 } else if let Some((_, m)) = &thing {
                     Some(*m)
