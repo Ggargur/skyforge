@@ -2439,3 +2439,44 @@ fn a_global_wildcard_to_the_current_state_needs_its_flag() {
     assert_eq!(entered(1, 0, &["attack"]), (false, swing.clone()));
     assert_eq!(entered(1, 0, &["attack", "stop"]), (true, swing));
 }
+
+/// An event refused so ends there: another machine with a global wildcard
+/// for it is not entered, in whatever order they come (the vanilla
+/// `IdleExecutionGuardIdleEnterInstant` sent twice, which made the guard
+/// kneel at the block).
+#[test]
+fn a_refused_global_wildcard_enters_no_other_machine() {
+    let global = |to| Transition {
+        flags: transition_flags::IS_GLOBAL_WILDCARD,
+        ..on(1, to)
+    };
+    // The machine of "Attack" goes to its state `to`; "Idle" holds a copy
+    // that goes to the other.
+    let refused = |to| {
+        let mut g = attack_and_outro(0, 0).graphs[0].clone();
+        let mut copy = g.nodes[1].clone();
+        for (n, to) in [(&mut g.nodes[1], to), (&mut copy, 1 - to)] {
+            if let NodeKind::StateMachine(sm) = &mut n.kind {
+                sm.wildcard = vec![global(to)];
+            }
+        }
+        g.nodes.push(copy);
+        if let NodeKind::StateMachine(sm) = &mut g.nodes[0].kind {
+            sm.states[0].generator = Some(3);
+        }
+        let p = Project::new(character("male"), vec![("Behaviors\\Root.hkx".into(), g)]);
+        let mut a = Instance::new(&p);
+        a.update(&p, 0.1);
+        if to == 0 {
+            a.send_named(&p, "attack");
+            a.update(&p, 0.1);
+        }
+        let before = a.active_states(&p);
+        let took = a.enter_global(&p, "next");
+        a.update(&p, 0.1);
+        (!took && a.active_states(&p) == before, before.join(" "))
+    };
+    // In the later machine, then in the earlier one.
+    assert_eq!(refused(0), (true, "Attack Swing".into()));
+    assert_eq!(refused(1), (true, "Idle Swing".into()));
+}

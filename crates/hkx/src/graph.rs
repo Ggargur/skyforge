@@ -1346,7 +1346,9 @@ struct Slot {
 /// `event` whose condition holds: pushes `(machine, state)` for the nested
 /// state it names, for it and for each machine above. The flag of `of`
 /// says whether the graph is in the states that lead to `id`: a machine
-/// it is in takes a wildcard to its own state only if that allows it.
+/// it is in takes a wildcard to its own state only if that allows it, and
+/// else refuses the event for the whole graph (`Some(false)`; `None`: no
+/// machine has such a wildcard).
 fn global_path(
     of: (&Project, &Instance, bool),
     graph: u16,
@@ -1355,17 +1357,15 @@ fn global_path(
     depth: usize,
     seen: &mut HashSet<u64>,
     path: &mut Vec<(u64, i32)>,
-) -> bool {
+) -> Option<bool> {
     let (p, a, here) = of;
     // Each node once: shared subtrees and cycles cost nothing more.
     if depth > MAX_DEPTH || !seen.insert(key(graph, id)) {
-        return false;
+        return None;
     }
-    let Some(node) = p.node(graph, id) else {
-        return false;
-    };
+    let node = p.node(graph, id)?;
     let mut enter = |here: bool, g: u16, child: Option<NodeId>, path: &mut Vec<(u64, i32)>| {
-        child.is_some_and(|c| global_path((p, a, here), g, c, event, depth + 1, seen, path))
+        global_path((p, a, here), g, child?, event, depth + 1, seen, path)
     };
     let mut under = |g, child, path: &mut _| enter(here, g, child, path);
     match &node.kind {
@@ -1376,16 +1376,20 @@ fn global_path(
             };
             let conds = p.data.get(usize::from(graph));
             let conds = conds.and_then(|d| d.conditions.get(id as usize)?.last());
-            let own = sm.wildcard.iter().enumerate().find(|(i, t)| {
+            let own = sm.wildcard.iter().enumerate().filter(|(i, t)| {
                 let local = usize::try_from(t.event).ok();
                 let global = local.and_then(|e| p.data.get(usize::from(graph))?.events.get(e))
                     == Some(&event);
                 global
                     && t.flags & transition_flags::IS_GLOBAL_WILDCARD != 0
-                    && leads_on(sm, t, current)
+                    && leads_on(sm, t, None)
                     && a.holds(t, conds.and_then(|c| c.get(*i)))
             });
-            if let Some((_, t)) = own {
+            let mut own = own.map(|(_, t)| t).peekable();
+            if own.peek().is_some() {
+                let Some(t) = own.find(|t| leads_on(sm, t, current)) else {
+                    return Some(false);
+                };
                 if t.flags & transition_flags::TO_NESTED_STATE_ID_IS_VALID != 0
                     && let Some(i) = sm.state_index(t.to_state)
                     && let Some(g) = sm.states[i].generator
@@ -1394,11 +1398,14 @@ fn global_path(
                     path.push((inner, t.to_nested_state));
                 }
                 path.push((key(graph, id), t.to_state));
-                return true;
+                return Some(true);
             }
-            sm.states.iter().any(|s| {
+            // The state it is in first: what refuses the event is there.
+            let in_it = sm.states.iter().filter(|s| current == Some(s.id));
+            let others = sm.states.iter().filter(|s| current != Some(s.id));
+            in_it.chain(others).find_map(|s| {
                 let found = enter(current == Some(s.id), graph, s.generator, path);
-                if found {
+                if found == Some(true) {
                     path.push((key(graph, id), s.id));
                 }
                 found
@@ -1407,14 +1414,16 @@ fn global_path(
         NodeKind::Wrapper { generator } | NodeKind::ModifierGenerator { generator, .. } => {
             under(graph, *generator, path)
         }
-        NodeKind::Selector { generators, .. } => generators.iter().any(|g| under(graph, *g, path)),
-        NodeKind::Blender(b) => b.children.iter().any(|c| under(graph, c.generator, path)),
+        NodeKind::Selector { generators, .. } => {
+            generators.iter().find_map(|g| under(graph, *g, path))
+        }
+        NodeKind::Blender(b) => (b.children.iter()).find_map(|c| under(graph, c.generator, path)),
         NodeKind::Reference { .. } => p
             .data
             .get(usize::from(graph))
             .and_then(|d| *d.references.get(id as usize)?)
-            .is_some_and(|g| under(g, p.graphs.get(usize::from(g)).and_then(|g| g.root), path)),
-        NodeKind::Clip(_) | NodeKind::Modifier(_) | NodeKind::Other => false,
+            .and_then(|g| under(g, p.graphs.get(usize::from(g)).and_then(|g| g.root), path)),
+        NodeKind::Clip(_) | NodeKind::Modifier(_) | NodeKind::Other => None,
     }
 }
 
@@ -1550,7 +1559,8 @@ impl Instance {
     /// state the transition names (and the nested one, if it names one).
     /// False when no machine has one that it may take: its condition
     /// holds, and it does not lead to the state the machine is in, unless
-    /// it allows that.
+    /// it allows that. Such a refusal ends the search: no other machine
+    /// is entered for an event the graph is already in the state of.
     ///
     /// TODO(unverified): that a global wildcard enters its machine from
     /// anywhere is read from the flag's name (HKX2Library); the vanilla
@@ -1562,7 +1572,7 @@ impl Instance {
         };
         let mut path = Vec::new();
         let mut seen = HashSet::new();
-        if !global_path((p, self, true), 0, root, event, 0, &mut seen, &mut path) {
+        if global_path((p, self, true), 0, root, event, 0, &mut seen, &mut path) != Some(true) {
             return false;
         }
         self.forced = path.into_iter().collect();
