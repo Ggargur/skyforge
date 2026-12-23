@@ -67,6 +67,7 @@ pub struct Mover {
     pub goal: Vec3,
     pub gait: Gait,
     pub tolerance: f32,
+    straight: bool,
     path: Option<Path>,
     next: usize,
     /// Distance to the next corner at the start of the stuck window.
@@ -85,6 +86,7 @@ impl Mover {
             goal,
             gait,
             tolerance,
+            straight: false,
             path: None,
             next: 0,
             window_start: f32::MAX,
@@ -117,6 +119,12 @@ impl Mover {
 
     /// Whether feet at `at` are within the tolerance of the goal.
     pub fn reached(&self, at: Vec3) -> bool {
+        // A static path's marker may hang above the ground, with no
+        // navmesh to say where the floor is: there the plan view alone
+        // counts.
+        if self.straight {
+            return self.goal.truncate().distance(at.truncate()) <= self.tolerance;
+        }
         within(at, self.goal, self.tolerance)
     }
 
@@ -126,6 +134,20 @@ impl Mover {
         self.next = 0;
         self.window = 0.0;
         self.window_start = f32::MAX;
+    }
+
+    /// Takes the line to the goal as its path (a static path). Blocked
+    /// on it there is nothing else to try, so the walk never fails: it
+    /// goes on when the way is free.
+    /// TODO(unverified): what the original does with one that is blocked.
+    pub fn go_straight(&mut self) {
+        self.straight = true;
+        self.repaths = 0;
+        self.set_path(Path {
+            points: vec![self.goal],
+            triangles: 0,
+            expanded: 0,
+        });
     }
 
     /// No path could be found: counts as a failed try.

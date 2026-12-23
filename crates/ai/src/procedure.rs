@@ -207,6 +207,9 @@ pub struct Allow {
     /// (Procedure)": inside the first it stays, beyond the second it
     /// runs).
     pub follow: Option<(u16, u16)>,
+    /// A patrol's "Static Pathing?" input: it walks straight from marker
+    /// to marker, without the navmesh, and is there in plan view.
+    pub static_path: bool,
 }
 
 impl Default for Allow {
@@ -217,6 +220,7 @@ impl Default for Allow {
             sleeping: false,
             repeat: true,
             follow: None,
+            static_path: false,
         }
     }
 }

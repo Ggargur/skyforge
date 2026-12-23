@@ -67,7 +67,8 @@
 //! - `SetStage` on a stopped quest starts it first. A stage that does not
 //!   exist in the `QUST`, or one already done without the "allow repeated
 //!   stages" flag, is refused (returns false). The current stage is the
-//!   last one set.
+//!   highest one set, counted afresh when a quest with that flag starts
+//!   again.
 //! - Log entries: the first entry of a stage whose `CTDA` conditions
 //!   pass gives the complete/fail flags and the VMAD fragment with that
 //!   entry's index; no passing entry means no flags and no fragment. A
@@ -405,6 +406,7 @@ pub mod perk_tree;
 pub mod perks;
 pub mod pickpocket;
 pub mod player_controls;
+pub mod player_marker;
 pub mod progression;
 pub mod quest;
 mod quest_targets;
@@ -447,6 +449,7 @@ pub use handle::{
 };
 pub use natives::IMPLEMENTED;
 pub use natives_opening::SaveRequest;
+pub use player_marker::PlayerMarker;
 pub use quest::{ObjectiveState, QuestStatus};
 pub use quest_targets::{MAX_QUEST_TARGETS, QuestTarget};
 pub use runtime::{

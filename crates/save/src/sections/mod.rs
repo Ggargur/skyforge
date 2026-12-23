@@ -56,6 +56,7 @@ mod inventories;
 mod magic;
 mod markers;
 mod owners;
+mod player_marker;
 mod progression;
 mod ragdolls;
 mod resets;
@@ -130,6 +131,7 @@ pub(crate) const OPTIONAL: &[SavedSection] = &[
     section!(b"MARK", 1, markers),
     section!(b"OWNR", 1, owners),
     section!(b"PHYS", 1, bodies),
+    section!(b"PMRK", 1, player_marker),
     section!(b"PROG", 1, progression),
     section!(b"RGDL", 1, ragdolls),
     section!(b"RIDE", 1, rides),

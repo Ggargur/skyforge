@@ -389,6 +389,8 @@ impl<A: AudioOut> Session<A> {
                 MenuKeys::Book
             } else if ui.open_item_menu() == Some(ItemMenuKind::Favorites) && !ui.message_open() {
                 MenuKeys::Favorites
+            } else if ui.map_open() && !ui.message_open() && !ui.journal_open() {
+                MenuKeys::Map
             } else {
                 MenuKeys::Plain
             });

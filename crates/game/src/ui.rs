@@ -10,8 +10,8 @@ use sky_ui::{CrosshairTarget, HudState, UiKey, heading_from_yaw};
 use winit::keyboard::KeyCode;
 
 use crate::controls::{
-    BOOK, ControlMap, Device, FAVORITES_MENU, GAMEPLAY, ITEM_MENU, LOCKPICKING, MENU_MODE,
-    scan_code,
+    BOOK, ControlMap, Device, FAVORITES_MENU, GAMEPLAY, ITEM_MENU, LOCKPICKING, MAP_MENU,
+    MENU_MODE, scan_code,
 };
 
 /// The HUD's state: the player's health, magicka and stamina from the
@@ -71,6 +71,7 @@ pub enum MenuKeys {
     Book,
     Lockpicking,
     Favorites,
+    Map,
 }
 
 /// The menu key for a keyboard key, when a menu takes the keyboard: the
@@ -148,6 +149,21 @@ pub fn menu_key(map: &ControlMap, menu: MenuKeys, code: KeyCode) -> Option<UiKey
             ]
             .into_iter()
             .find_map(|(event, key)| bound(FAVORITES_MENU, event).then_some(key));
+        }
+        MenuKeys::Map => {
+            // E goes to the player, P places the marker.
+            if bound(MAP_MENU, "PlayerPosition") {
+                return Some(UiKey::Letter('e'));
+            }
+            if bound(MAP_MENU, "PlacePlayerMarker") {
+                return Some(UiKey::Letter('p'));
+            }
+            if bound(GAMEPLAY, "Quick Map") {
+                return Some(UiKey::Letter('m'));
+            }
+            if bound(GAMEPLAY, "Journal") {
+                return Some(UiKey::Letter('j'));
+            }
         }
         MenuKeys::Plain => {
             // The item menus': drop or take all, favourite, leave.

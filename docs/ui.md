@@ -77,8 +77,8 @@ Apocrypha and others). The local map is not done (#286).
 
 ## Quest targets
 
-The compass and the [world map](#world-map) mark the targets (`QSTA`) of the objectives of the tracked
-quests: the quest runs, the objective is displayed and neither completed nor
+The compass and the [world map](#world-map) mark the targets (`QSTA`) of the
+objectives of the tracked quests: the quest runs, the objective is displayed and neither completed nor
 failed, the alias is filled with a reference that is not disabled, and the
 target's conditions pass (run with that reference as subject, the player as
 target). The compass points at where the reference is now.
@@ -152,9 +152,22 @@ close it. The movie is loaded at each opening and dropped as it closes.
   [refused](#fast-travel) (a marker not found, indoors, in combat...) says why
   in the box instead, since the HUD is not drawn under the map.
 
-Not done: clouds, the player's own marker, the local map (#286).
+- **The player's marker** (one, saved): a click away from every marker, or
+  P (`controlmap.txt` `PlacePlayerMarker`), puts it on the land under the
+  cursor, found on a worker. With one up, the box asks
+  `sMoveMarkerQuestion`: `sMoveMarker`, `sRemoveMarker`, `sLeaveMarker`
+  (Escape leaves it). A click on a map marker that is not found asks
+  `sPlaceMarkerUndiscovered`. It is drawn with icon 65, named
+  `sPlayerSetMarkerName`, and the compass points at it with the marker
+  clip's `PlayerSet` frame: from another space, at the door on the way, as
+  for a quest target (no frame for the door, and the movie does not hold it
+  at the compass's ends).
+- **E** (`PlayerPosition`, the bar's "Current Location") looks at the player.
+
+Not done: clouds, the local map (#286).
 Unverified: the camera's units and pitch, the zoom it opens at, how near the
-cursor must be, how the game shows a refusal and whether it comes before the
+cursor must be, that the first marker is placed without a question, the
+order of the move question's buttons, how the game shows a refusal and whether it comes before the
 question, when the several-targets icon is used, what the box says of a
 target, and that a journal opened by J does not come back after its "Show on
 Map". The game locks terrain LOD at 32 and object LOD at 16, and both are

@@ -365,6 +365,11 @@ fn full_save() -> SaveGame {
             },
         ],
     };
+    // `PMRK`
+    rt.player_marker = Some(sky_runtime::PlayerMarker {
+        space: f(73),
+        position: [1.0, -2.0, 3.0],
+    });
     // `PROG`
     let mut locks = LevelLocks::default();
     locks.zones.insert(f(50), 9);
@@ -544,6 +549,7 @@ const PINS: &[([u8; 4], u64, usize, u64)] = &[
     (*b"OWNR", 1, 17, 0x7c478e397b8ea53e),
     (*b"PHYS", 1, 59, 0xf2e0198dab40d162),
     (*b"PLYR", 1, 25, 0x2b14bdcbdb9ea268),
+    (*b"PMRK", 1, 17, 0xd7c83dd466fb8595),
     (*b"PROG", 1, 24, 0xe7bb9d167b164bc6),
     (*b"PVM_", 1, 30, 0x042a3110292eaa1d),
     (*b"RGDL", 1, 60, 0xd772bef4349378de),

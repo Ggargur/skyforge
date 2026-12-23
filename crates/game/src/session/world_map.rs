@@ -12,9 +12,17 @@
 //! the objective's target, tracked or not; the map's Journal button opens
 //! the journal over it, and closing that goes back to the map.
 //!
+//! The player's own marker ([`sky_runtime::Runtime::player_marker`]): a
+//! click away from every marker, or the movie's placing key (P), puts it
+//! on the land under the cursor (found on a worker), at once when there is
+//! none, else after `sMoveMarkerQuestion` (`sMoveMarker`, `sRemoveMarker`,
+//! `sLeaveMarker`). A click on an unfound map marker asks
+//! `sPlaceMarkerUndiscovered` and yes puts it there.
+//!
 //! The world stands still under it, so the markers are read once an
-//! opening, and again after its journal closes. Nothing is saved; a load
-//! or a move to another space drops it.
+//! opening, and again after its journal closes or the player's marker
+//! changes. The map itself is not saved; a load or a move to another space
+//! drops it.
 //!
 //! From reading `map.swf` and `quest_journal.swf` (see `docs/clean-room.md`):
 //! the icon numbers, the calls, and `ShowJournal`, which hides the map's bar
@@ -28,18 +36,22 @@
 //! several-targets icon (here those that share a place), what the box says
 //! of a target, that a click on one does no more than on the marker under
 //! it, that one with no way shown leaves the map on the player, and that
-//! closing a journal opened by J leaves the map closed.
+//! closing a journal opened by J leaves the map closed; of the player's
+//! marker, that the first is placed without a question, the order of the
+//! buttons, that a click on it over a found marker is for that marker, and
+//! that `sPlaceMarker` belongs to no box here.
 
 use std::collections::HashMap;
 use std::sync::Arc;
+use std::sync::mpsc::{Receiver, TryRecvError, channel};
 
 use glam::{Vec2, Vec3};
 use sky_loadorder::GlobalFormId;
 use sky_records::world::{MAP_MARKER_CAN_TRAVEL, MAP_MARKER_VISIBLE};
 use sky_ui::item_menu::printf;
 use sky_ui::{
-    JournalPage, MapEvent, MapIcon, MapSpot, PLAYER_ICON, QUEST_DOOR_ICON, QUEST_ICON,
-    SEVERAL_TARGETS_ICON, UiLayer,
+    JournalPage, MapEvent, MapIcon, MapSpot, PLAYER_ICON, PLAYER_MARKER_ICON, QUEST_DOOR_ICON,
+    QUEST_ICON, SEVERAL_TARGETS_ICON, UiLayer,
 };
 
 use super::Session;
@@ -49,7 +61,8 @@ use crate::fast_travel::Refusal;
 use crate::quest_targets::QuestMarkers;
 use crate::sink::SceneSink;
 use crate::travel::SpaceKey;
-use crate::world_map::MapCamera;
+use crate::world_map::{MapCamera, ground_hit, land_height};
+use sky_runtime::PlayerMarker;
 
 /// How near the cursor must be to a marker, in screen heights.
 const REACH: f32 = 0.025;
@@ -89,10 +102,22 @@ pub(super) struct MapView {
     center: bool,
     /// The journal is over the map.
     under_journal: bool,
-    /// The marker asked about and the question's text.
-    asked: Option<(GlobalFormId, String)>,
+    /// What was asked and the question's text.
+    asked: Option<(Ask, String)>,
+    /// The land under a click, being looked for.
+    landing: Option<Receiver<Option<Vec3>>>,
     /// The view the clips were last placed for.
     placed: Option<(MapCamera, f32)>,
+}
+
+/// What a box over the map asks about.
+enum Ask {
+    /// Fast travel to this map marker.
+    Travel(GlobalFormId),
+    /// Move the player's marker there, remove it or leave it.
+    Move(Vec3),
+    /// Put the player's marker on an unfound map marker.
+    Place(Vec3),
 }
 
 struct Pin {
@@ -106,6 +131,8 @@ struct Pin {
     visible: bool,
     found: bool,
     name: String,
+    /// The player's own marker.
+    own: bool,
 }
 
 impl<A: AudioOut> Session<A> {
@@ -179,6 +206,7 @@ impl<A: AudioOut> Session<A> {
             heading: 90.0 - yaw,
             pins: None,
             asked: None,
+            landing: None,
             placed: None,
         });
         eprintln!("map: {} opened", space.edid);
@@ -238,12 +266,11 @@ impl<A: AudioOut> Session<A> {
                 visible: flags & MAP_MARKER_VISIBLE != 0 && m.kind != 0,
                 found: flags & MAP_MARKER_CAN_TRAVEL != 0,
                 name,
+                own: false,
             })
         });
         let mut pins: Vec<Pin> = pins.collect();
-        if places.is_empty() {
-            return Some(pins);
-        }
+        let marker = rt.player_marker().filter(|m| m.space == view.space);
         // The quests' names and objectives' texts, as the journal has them.
         let (quests, misc) = crate::journal::quests(rt, &self.world, self.names.as_ref());
         let names: HashMap<u64, &str> = quests.iter().map(|q| (q.id, q.name.as_str())).collect();
@@ -280,8 +307,24 @@ impl<A: AudioOut> Session<A> {
                 visible: true,
                 found: true,
                 name,
+                own: false,
             }
         }));
+        // Last, so it is over the rest.
+        if let Some(marker) = marker {
+            let [name] = self.map_texts(["sPlayerSetMarkerName"], ["Custom Destination"]);
+            pins.push(Pin {
+                id: None,
+                of: Vec::new(),
+                lines: Vec::new(),
+                at: marker.position.into(),
+                icon: PLAYER_MARKER_ICON,
+                visible: true,
+                found: true,
+                name,
+                own: true,
+            });
+        }
         Some(pins)
     }
 
@@ -293,17 +336,22 @@ impl<A: AudioOut> Session<A> {
         let Some(mut view) = self.map.view.take() else {
             return;
         };
-        if let Some((marker, question)) = &view.asked
+        if let Some((_, question)) = &view.asked
             && let Some(i) = self
                 .answers
                 .iter()
                 .position(|a| a.request.text == *question)
+            && let Some((ask, _)) = view.asked.take()
         {
-            if self.answers.remove(i).button == 0 {
-                self.map.go = Some(*marker);
+            let button = self.answers.remove(i).button;
+            match (ask, button) {
+                (Ask::Travel(marker), 0) => self.map.go = Some(marker),
+                (Ask::Move(at) | Ask::Place(at), 0) => self.set_marker(&mut view, Some(at)),
+                (Ask::Move(_), 1) => self.set_marker(&mut view, None),
+                _ => {}
             }
-            view.asked = None;
         }
+        self.land(&mut view);
         if view.under_journal && !self.journal_open() {
             view.under_journal = false;
             // What was tracked there is marked now.
@@ -405,7 +453,16 @@ impl<A: AudioOut> Session<A> {
                     return;
                 }
                 MapEvent::CurrentLocation => view.camera.look_at(view.player.truncate()),
-                MapEvent::Picked(i) => self.pick_marker(&mut view, i),
+                MapEvent::Picked(i) => self.pick_marker(&mut view, i, input.cursor),
+                MapEvent::Clicked(at) => self.aim(&mut view, at),
+                MapEvent::Place(at) => {
+                    let under = self.ui.as_mut().and_then(|u| u.map()?.selected());
+                    let pin = under.zip(view.pins.as_ref()).and_then(|(i, p)| p.get(i));
+                    match pin.filter(|p| !p.own).map(|p| p.at) {
+                        Some(point) => self.put_marker(&mut view, point),
+                        None => self.aim(&mut view, at),
+                    }
+                }
                 MapEvent::Journal => {
                     if self.open_journal(JournalPage::Quests) {
                         view.under_journal = true;
@@ -421,8 +478,108 @@ impl<A: AudioOut> Session<A> {
         self.map.view = Some(view);
     }
 
-    /// A click on the marker of index `i`: the question, or why not.
-    fn pick_marker(&mut self, view: &mut MapView, i: usize) {
+    /// The setting texts of `keys`, `english` where the data has none.
+    fn map_texts<const N: usize>(&self, keys: [&str; N], english: [&str; N]) -> [String; N] {
+        let names = self.names.as_ref();
+        let found = names.map(|n| n.setting_texts(&self.world, &keys));
+        let mut found = found.unwrap_or_default().into_iter();
+        english.map(|e| found.next().flatten().unwrap_or_else(|| e.to_owned()))
+    }
+
+    /// Looks for the land under `share` of the screen, on a worker.
+    fn aim(&mut self, view: &mut MapView, share: [f32; 2]) {
+        let Some(ui) = self.ui.as_ref().filter(|u| !u.message_open()) else {
+            return;
+        };
+        if view.landing.is_some() {
+            return;
+        }
+        let (w, h) = ui.size();
+        let aspect = w.max(1) as f32 / h.max(1) as f32;
+        let (from, way) = view.camera.ray(Vec2::from(share), aspect);
+        let (world, space) = (Arc::clone(&self.world), view.space);
+        let (tx, rx) = channel();
+        std::thread::spawn(move || {
+            let point = world.worldspace(space).ok().and_then(|space| {
+                let mut cells = HashMap::new();
+                ground_hit(from, way, |at| land_height(&world, &space, &mut cells, at))
+            });
+            let _ = tx.send(point);
+        });
+        view.landing = Some(rx);
+    }
+
+    /// Takes the land found under a click.
+    fn land(&mut self, view: &mut MapView) {
+        if view.under_journal || self.ui.as_ref().is_none_or(UiLayer::message_open) {
+            return;
+        }
+        let Some(found) = view.landing.as_ref().map(Receiver::try_recv) else {
+            return;
+        };
+        if matches!(found, Err(TryRecvError::Empty)) {
+            return;
+        }
+        view.landing = None;
+        if let Ok(Some(point)) = found {
+            self.put_marker(view, point);
+        }
+    }
+
+    /// The player's marker goes to `point`: at once when there is none,
+    /// else it is asked.
+    fn put_marker(&mut self, view: &mut MapView, point: Vec3) {
+        if self.ui.as_ref().is_none_or(UiLayer::message_open) {
+            return;
+        }
+        let rt = self.scripts.as_ref().and_then(|s| s.host.runtime());
+        if rt.and_then(|rt| rt.player_marker()).is_none() {
+            self.set_marker(view, Some(point));
+            return;
+        }
+        let [question, go, remove, leave] = self.map_texts(
+            [
+                "sMoveMarkerQuestion",
+                "sMoveMarker",
+                "sRemoveMarker",
+                "sLeaveMarker",
+            ],
+            [
+                "Do you want to move your marker or remove it?",
+                "Move It",
+                "Remove It",
+                "Leave It",
+            ],
+        );
+        self.map_asks(view, Ask::Move(point), question, &[&go, &remove, &leave]);
+    }
+
+    /// Sets (or removes) the player's marker on the map shown.
+    fn set_marker(&mut self, view: &mut MapView, at: Option<Vec3>) {
+        let marker = at.map(|at| PlayerMarker {
+            space: view.space,
+            position: at.to_array(),
+        });
+        if let Some(rt) = self.scripts.as_mut().and_then(|s| s.host.runtime_mut()) {
+            rt.set_player_marker(marker);
+        }
+        view.pins = None;
+    }
+
+    fn map_asks(&mut self, view: &mut MapView, ask: Ask, question: String, buttons: &[&str]) {
+        let Some(ui) = self.ui.as_mut() else {
+            return;
+        };
+        if let Some(menu) = ui.map() {
+            menu.let_go();
+        }
+        ui.message(&question, buttons);
+        view.asked = Some((ask, question));
+    }
+
+    /// A click on the marker of index `i`, the cursor at `cursor`: the
+    /// question, or why not.
+    fn pick_marker(&mut self, view: &mut MapView, i: usize, cursor: Option<[f32; 2]>) {
         // One box at a time: a movie may report a click twice.
         if self.ui.as_ref().is_none_or(UiLayer::message_open) {
             return;
@@ -433,46 +590,58 @@ impl<A: AudioOut> Session<A> {
         let (w, h) = ui.size();
         let aspect = w.max(1) as f32 / h.max(1) as f32;
         let at = |p: &Pin| view.camera.project(p.at, aspect).map(Vec2::from);
-        let pin = pins.get(i).filter(|p| p.visible).and_then(|picked| {
-            if picked.id.is_some() {
-                return Some(picked);
+        let Some(picked) = pins.get(i).filter(|p| p.visible) else {
+            return;
+        };
+        let pin = if picked.id.is_some() {
+            Some(picked)
+        } else {
+            // A quest's target or the player's marker: the map marker under
+            // it, if there is one (a found one, for the player's).
+            at(picked).and_then(|from| {
+                let near = pins
+                    .iter()
+                    .filter(|p| p.id.is_some() && p.visible && (p.found || !picked.own));
+                near.filter_map(|p| Some((((at(p)? - from) * Vec2::new(aspect, 1.0)).length(), p)))
+                    .filter(|(d, _)| *d <= REACH)
+                    .min_by(|a, b| a.0.total_cmp(&b.0))
+                    .map(|(_, p)| p)
+            })
+        };
+        let Some((marker, name, place)) = pin.and_then(|p| Some((p.id?, p.name.clone(), p.at)))
+        else {
+            if picked.own {
+                let share = cursor.or_else(|| at(picked).map(Into::into));
+                if let Some(share) = share {
+                    self.aim(view, share);
+                }
             }
-            // A quest's target: the marker under it, if there is one.
-            let from = at(picked)?;
-            let near = pins.iter().filter(|p| p.id.is_some() && p.visible);
-            near.filter_map(|p| Some((((at(p)? - from) * Vec2::new(aspect, 1.0)).length(), p)))
-                .filter(|(d, _)| *d <= REACH)
-                .min_by(|a, b| a.0.total_cmp(&b.0))
-                .map(|(_, p)| p)
-        });
-        let Some((marker, name)) = pin.and_then(|p| Some((p.id?, p.name.clone()))) else {
             return;
         };
         if let Err(refusal) = self.travel_target(marker) {
+            if refusal == Refusal::Undiscovered {
+                let [question, yes, no] = self.map_texts(
+                    ["sPlaceMarkerUndiscovered", "sYes", "sNo"],
+                    [
+                        "You have not discovered this location yet.\nPlace marker?",
+                        "Yes",
+                        "No",
+                    ],
+                );
+                self.map_asks(view, Ask::Place(place), question, &[&yes, &no]);
+                return;
+            }
             let text = refusal.text(&self.world, self.names.as_ref());
             eprintln!("map: fast travel refused: {text}");
             self.map_says(&text);
             return;
         }
-        let keys = ["sFastTravelConfirm", "sYes", "sNo"];
-        let texts = self
-            .names
-            .as_ref()
-            .map(|n| n.setting_texts(&self.world, &keys))
-            .unwrap_or_default();
-        let text = |i: usize, english: &str| {
-            let found = texts.get(i).cloned().flatten();
-            found.unwrap_or_else(|| english.to_owned())
-        };
-        let question = printf(&text(0, "Fast travel to %s?"), &[name]);
-        let Some(ui) = self.ui.as_mut() else {
-            return;
-        };
-        if let Some(menu) = ui.map() {
-            menu.let_go();
-        }
-        ui.message(&question, &[&text(1, "Yes"), &text(2, "No")]);
-        view.asked = Some((marker, question));
+        let [question, yes, no] = self.map_texts(
+            ["sFastTravelConfirm", "sYes", "sNo"],
+            ["Fast travel to %s?", "Yes", "No"],
+        );
+        let question = printf(&question, &[name]);
+        self.map_asks(view, Ask::Travel(marker), question, &[&yes, &no]);
     }
 
     /// Shows `text` over the map (the HUD is not drawn under it).
@@ -519,6 +688,16 @@ impl<A: AudioOut> Session<A> {
             .project(pin.at, w.max(1) as f32 / h.max(1) as f32)
     }
 
+    /// Where the open map draws the player's marker, in shares of the
+    /// screen.
+    pub fn map_player_marker_on_screen(&self) -> Option<[f32; 2]> {
+        let view = self.map.view.as_ref()?;
+        let pin = view.pins.as_ref()?.iter().find(|p| p.own)?;
+        let (w, h) = self.ui.as_ref()?.size();
+        view.camera
+            .project(pin.at, w.max(1) as f32 / h.max(1) as f32)
+    }
+
     /// The quest targets the open map marks: each one's objectives, icon
     /// and place on the screen.
     #[allow(clippy::type_complexity)]
@@ -528,7 +707,8 @@ impl<A: AudioOut> Session<A> {
         };
         let (w, h) = ui.size();
         let aspect = w.max(1) as f32 / h.max(1) as f32;
-        let pins = view.pins.iter().flatten().filter(|p| p.id.is_none());
+        let pins = view.pins.iter().flatten();
+        let pins = pins.filter(|p| p.id.is_none() && !p.own);
         pins.map(|p| (p.of.clone(), p.icon, view.camera.project(p.at, aspect)))
             .collect()
     }

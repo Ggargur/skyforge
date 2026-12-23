@@ -14,8 +14,10 @@ use std::time::{Duration, Instant};
 use glam::{Vec2, Vec3};
 use sky_game::exterior::ExteriorStream;
 use sky_game::physics::{PhysicsSink, collision_layers, movement, vfs_source};
+use sky_game::setup::{CellSetup, assemble_interior};
 use sky_game::sink::RecordingScene;
 use sky_game::stream::StreamConfig;
+use sky_game::water::WaterOptions;
 use sky_physics::{CollisionWorld, Gait, MoveInput, Player, PlayerConfig, STEP};
 use sky_world::World;
 
@@ -36,23 +38,20 @@ fn collision(world: &World<'_>, vfs: Arc<sky_vfs::Vfs>) -> CollisionWorld {
     )
 }
 
+/// The load order and the archives, opened once for every place of a test:
+/// nothing here writes to them.
+type Game = (Arc<World<'static>>, Arc<sky_vfs::Vfs>);
+
+fn game(data: &Path) -> Game {
+    let setup = sky_game::setup::load_cell(data, None, None, "WhiterunBanneredMare").expect("load");
+    (setup.world, setup.vfs)
+}
+
 /// The collision around `at` in a worldspace.
-fn outside(
-    data: &Path,
-    worldspace: &str,
-    grid: (i32, i32),
-    at: Vec3,
-) -> (CollisionWorld, PlayerConfig) {
-    let setup = sky_game::exterior::open_worldspace(data, None, None, worldspace, grid)
-        .expect("open worldspace");
-    let world = Arc::clone(&setup.world);
-    let mut stream = ExteriorStream::new(
-        Arc::clone(&world),
-        setup.worldspace,
-        StreamConfig::default(),
-        4,
-    );
-    let mut cw = collision(&world, Arc::clone(&setup.vfs));
+fn outside((world, vfs): &Game, worldspace: &str, at: Vec3) -> (CollisionWorld, PlayerConfig) {
+    let ws = world.worldspace_id(worldspace).expect("worldspace");
+    let mut stream = ExteriorStream::new(Arc::clone(world), ws, StreamConfig::default(), 4);
+    let mut cw = collision(world, Arc::clone(vfs));
     let mut scene = RecordingScene::default();
     let t = Instant::now();
     loop {
@@ -72,25 +71,27 @@ fn outside(
         std::thread::sleep(Duration::from_millis(2));
     }
     cw.step();
-    (cw, config(&world))
+    (cw, config(world))
 }
 
 /// The collision of an interior cell.
-fn inside(data: &Path, cell: &str) -> (CollisionWorld, PlayerConfig) {
-    let setup = sky_game::setup::load_cell(data, None, None, cell).expect("load cell");
-    let mut cw = collision(&setup.world, Arc::clone(&setup.vfs));
+fn inside((world, vfs): &Game, cell: &str) -> (CollisionWorld, PlayerConfig) {
+    let id = world.interior_id(cell).expect("cell");
+    let data = assemble_interior(world, id, WaterOptions::default()).expect("load cell");
+    let setup = CellSetup::from_interior(Arc::clone(world), Arc::clone(vfs), data, Duration::ZERO);
+    let mut cw = collision(world, Arc::clone(vfs));
     let mut scene = RecordingScene::default();
     sky_game::sink::SceneSink::add_instances(
         &mut PhysicsSink {
             scene: &mut scene,
             world: Some(&mut cw),
         },
-        setup.instances.clone(),
+        setup.instances,
     );
     assert!(cw.settle(Duration::from_secs(120)), "no collision");
     // A step puts what was loaded where the queries see it.
     cw.step();
-    (cw, config(&setup.world))
+    (cw, config(world))
 }
 
 /// A run of `secs` from `start` at `heading`: where the feet are at each
@@ -187,39 +188,57 @@ fn holding_a_shake_stops_nobody_who_would_walk_on() {
         return;
     };
     let v = Vec3::new;
-    let results = [
-        compare(
-            "Bannered Mare",
-            inside(&data, "WhiterunBanneredMare"),
-            &[(v(-470.27, -1011.73, 70.53), 0.39)],
-        ),
-        compare(
-            "Bleak Falls Barrow",
-            inside(&data, "BleakFallsBarrow01"),
-            &[
-                (v(6053.4, -3644.3, -1773.8), 9.66),
-                (v(7648.4, -6625.2, -2310.7), 18.99),
-            ],
-        ),
-        compare(
-            "Whiterun",
-            outside(&data, "WhiterunWorld", (6, 0), v(26771.8, 2270.2, -1618.9)),
-            &[
-                (v(26771.8, 2270.2, -1618.9), 4.41),
-                (v(26184.9, 1528.1, -1728.8), 3.94),
-            ],
-        ),
-        compare(
-            "Riverwood",
-            outside(&data, "Tamriel", (4, -12), v(18653.6, -47343.2, -139.9)),
-            &[(v(18653.6, -47343.2, -139.9), 0.46)],
-        ),
-        compare(
-            "hills",
-            outside(&data, "Tamriel", (4, -3), v(18240.3, -9853.5, -4614.8)),
-            &[(v(18240.3, -9853.5, -4614.8), 5.05)],
-        ),
-    ];
+    let game = &game(&data);
+    // Each place has a collision world of its own, so they are walked at once.
+    let results: Vec<(usize, usize)> = std::thread::scope(|s| {
+        let places = [
+            s.spawn(move || {
+                compare(
+                    "Bannered Mare",
+                    inside(game, "WhiterunBanneredMare"),
+                    &[(v(-470.27, -1011.73, 70.53), 0.39)],
+                )
+            }),
+            s.spawn(move || {
+                compare(
+                    "Bleak Falls Barrow",
+                    inside(game, "BleakFallsBarrow01"),
+                    &[
+                        (v(6053.4, -3644.3, -1773.8), 9.66),
+                        (v(7648.4, -6625.2, -2310.7), 18.99),
+                    ],
+                )
+            }),
+            s.spawn(move || {
+                compare(
+                    "Whiterun",
+                    outside(game, "WhiterunWorld", v(26771.8, 2270.2, -1618.9)),
+                    &[
+                        (v(26771.8, 2270.2, -1618.9), 4.41),
+                        (v(26184.9, 1528.1, -1728.8), 3.94),
+                    ],
+                )
+            }),
+            s.spawn(move || {
+                compare(
+                    "Riverwood",
+                    outside(game, "Tamriel", v(18653.6, -47343.2, -139.9)),
+                    &[(v(18653.6, -47343.2, -139.9), 0.46)],
+                )
+            }),
+            s.spawn(move || {
+                compare(
+                    "hills",
+                    outside(game, "Tamriel", v(18240.3, -9853.5, -4614.8)),
+                    &[(v(18240.3, -9853.5, -4614.8), 5.05)],
+                )
+            }),
+        ];
+        places
+            .into_iter()
+            .map(|p| p.join().unwrap_or_else(|e| std::panic::resume_unwind(e)))
+            .collect()
+    });
     let walks: usize = results.iter().map(|r| r.0).sum();
     let worse: usize = results.iter().map(|r| r.1).sum();
     assert!(worse * 100 <= walks, "{worse} of {walks} walks cut short");
@@ -235,12 +254,13 @@ fn holding_a_shake_does_not_make_a_slow_way_round_stutter() {
     };
     let v = Vec3::new;
     let places = [
-        ("Riverwood", (4, -12), v(17641.9, -47097.1, -143.2), 6.0),
-        ("hills", (4, -3), v(18855.6, -9649.1, -4519.7), 5.0),
+        ("Riverwood", v(17641.9, -47097.1, -143.2), 6.0),
+        ("hills", v(18855.6, -9649.1, -4519.7), 5.0),
     ];
+    let game = game(&data);
     let mut wrong = Vec::new();
-    for (name, grid, start, sixteenths) in places {
-        let (mut cw, cfg) = outside(&data, "Tamriel", grid, start);
+    for (name, start, sixteenths) in places {
+        let (mut cw, cfg) = outside(&game, "Tamriel", start);
         let heading = sixteenths * std::f32::consts::TAU / 16.0;
         let [on, off] = [true, false].map(|hold| {
             let feet = track(&mut cw, &cfg, start, heading, 3.0, hold);

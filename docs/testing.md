@@ -129,6 +129,11 @@ Pull requests that could change frame cost report these numbers.
   the same bytes.
 - **Real-data tests assert, not just print.** Counts such as "every vanilla
   NIF parses" are assertions.
+- **A long scan uses the cores.** A run waits for its slowest
+  test, so a test that reads every file of a kind, or walks places that
+  share nothing it writes to, does them on several threads (`par_blocks` in
+  `sky-render`'s tests). Mind the memory: every mapped archive that is read
+  counts.
 - **No short time by the clock.** A busy machine stretches it, and a false
   failure costs another run of the suite. In order of preference:
   - count the work: actions, lookups, bytes loaded, path triangles;

@@ -4,6 +4,7 @@
 //! `SKYRIM_DATA=/path/to/Data cargo test -p sky-bsa -- --ignored --nocapture`
 
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Instant;
 
 use sky_bsa::{Archive, Version, hash};
@@ -135,14 +136,33 @@ fn all_vanilla_archives() {
         .collect();
     names.sort();
     assert!(!names.is_empty());
+    // The largest first, two at a time: each one read is mapped whole.
+    names.sort_by_key(|n| {
+        std::cmp::Reverse(std::fs::metadata(data_dir().join(n)).map_or(0, |m| m.len()))
+    });
     let t = Instant::now();
-    let (mut files, mut stored, mut out) = (0, 0, 0);
-    for n in &names {
-        let (f, s, o) = verify_archive(n);
-        files += f;
-        stored += s;
-        out += o;
-    }
+    let next = AtomicUsize::new(0);
+    let totals: Vec<(usize, u64, u64)> = std::thread::scope(|s| {
+        let workers: Vec<_> = (0..2)
+            .map(|_| {
+                s.spawn(|| {
+                    let mut sum = (0, 0, 0);
+                    while let Some(n) = names.get(next.fetch_add(1, Ordering::Relaxed)) {
+                        let (f, st, o) = verify_archive(n);
+                        sum = (sum.0 + f, sum.1 + st, sum.2 + o);
+                    }
+                    sum
+                })
+            })
+            .collect();
+        workers
+            .into_iter()
+            .map(|w| w.join().unwrap_or_else(|e| std::panic::resume_unwind(e)))
+            .collect()
+    });
+    let (files, stored, out) = totals
+        .iter()
+        .fold((0, 0, 0), |a, b| (a.0 + b.0, a.1 + b.1, a.2 + b.2));
     let secs = t.elapsed().as_secs_f64();
     println!(
         "TOTAL {} archives, {files} files, {:.1} MiB stored -> {:.1} MiB in {:.1} s ({:.0} MiB/s out)",

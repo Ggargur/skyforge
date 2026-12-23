@@ -5,7 +5,7 @@ use crate::common;
 use common::*;
 use std::time::Duration;
 
-use sky_esp::testutil::tes4;
+use sky_esp::testutil::{group, record, sub, tes4, zstr};
 use sky_loadorder::GlobalFormId;
 use sky_papyrus::{Handle, LogEntry, ObjRef, Severity, Value};
 use sky_runtime::quest::QuestDef;
@@ -766,5 +766,60 @@ fn a_load_between_start_and_the_write_keeps_the_write() {
         loaded.restore(&snap);
         loaded.run_ops(1_000_000);
         assert_eq!(mine(&loaded), Some(5), "saved after {ops}");
+    }
+}
+
+#[test]
+fn get_stage_stays_at_the_highest_stage_done() {
+    let (mut rt, _log) = booted();
+    let q = gid(START_QUEST);
+    assert!(rt.set_stage(q, 20));
+    // A lower stage runs and is done, and the quest stays where it was.
+    assert!(rt.set_stage(q, 10));
+    let s = rt.quest(q).expect("state");
+    assert_eq!(s.stage, 20);
+    assert!(s.stages_done.contains(&10), "{:?}", s.stages_done);
+}
+
+/// A job taken again (as `TGRNT` is) starts at its first stages, not at
+/// the one the last run ended with; a save keeps where it is.
+#[test]
+fn a_repeatable_quest_started_again_counts_its_stage_afresh() {
+    let q = gid(0xD10);
+    let mut body = [
+        sub(b"EDID", &zstr("Job")),
+        sub(
+            b"DNAM",
+            &dnam(sky_records::quest::QUEST_ALLOW_REPEATED_STAGES),
+        ),
+    ]
+    .concat();
+    for stage in [10, 50, 200] {
+        body.extend(sub(b"INDX", &indx(stage, 0)));
+    }
+    let mut file = tes4(1, 0, &[], None);
+    file.extend(group(*b"QUST", 0, &record(b"QUST", 0, 0xD10, &body)));
+    let world = world_of(vec![("Test.esm", file)]);
+    let new = || {
+        Runtime::new(
+            world.clone(),
+            sky_papyrus::MemorySource::default(),
+            sky_papyrus::MemoryLog::default(),
+        )
+    };
+    let stage = |rt: &Runtime| rt.quest(q).expect("state").stage;
+    let mut rt = new();
+    for run in 0..2 {
+        assert!(rt.start_quest(q));
+        assert_eq!(stage(&rt), 0, "run {run}");
+        assert!(rt.set_stage(q, 50) && rt.set_stage(q, 10));
+        assert_eq!(stage(&rt), 50, "run {run}");
+        let mut loaded = new();
+        loaded.restore(&rt.snapshot());
+        assert!(loaded.set_stage(q, 10));
+        assert_eq!(stage(&loaded), 50, "run {run}, loaded");
+        assert!(rt.set_stage(q, 200));
+        rt.stop_quest(q);
+        assert_eq!(stage(&rt), 200, "run {run}, stopped");
     }
 }

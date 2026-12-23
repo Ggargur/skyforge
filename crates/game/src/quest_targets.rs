@@ -1,5 +1,7 @@
 //! The quest markers of the compass and the world map: where the targets
-//! of the tracked quests ([`sky_runtime::Runtime::quest_targets`]) are.
+//! of the tracked quests ([`sky_runtime::Runtime::quest_targets`]) are;
+//! and the compass's way to the player's own marker
+//! ([`sky_runtime::Runtime::player_marker`]).
 //!
 //! A target in the player's space is pointed at where its reference is now.
 //! One in another space: the door on the way there through the fewest load
@@ -14,6 +16,13 @@
 //! `hudmenu.swf`) is not drawn: the movie only shows and hides it by mode,
 //! and no public source says where the game puts it.
 //!
+//! The player's marker is pointed at where it is when the player is in its
+//! worldspace; elsewhere it shows the door on the way, as a quest target
+//! does.
+//!
+//! TODO(unverified): that the game treats the player's marker so, also from
+//! a walled city whose ground the marker stands on in the map outside.
+//!
 //! TODO(unverified): quest markers show at any distance and at full
 //! strength; which of the ways through locks is shown when every way has
 //! one; a key in the player's pockets does not open the way.
@@ -21,8 +30,8 @@
 //! # Sources
 //!
 //! `interface/hudmenu.swf`, its compiled ActionScript (docs/clean-room.md,
-//! "The interface movies"): the marker clip's frames for a quest target and
-//! for the door to one, and that the movie holds these at the compass's
+//! "The interface movies"): the marker clip's frames for a quest target, for
+//! the door to one and for the player's marker (`PlayerSet`), and that the movie holds these at the compass's
 //! ends. xEdit's record definitions for `QSTA`. The Creation Kit wiki,
 //! "Quest Objectives Tab" (read in a web search's extract): without
 //! "Compass Markers Ignore Locks" the path avoids locked doors "if possible".
@@ -34,7 +43,7 @@ use std::sync::mpsc::{Receiver, TryRecvError, channel};
 use glam::Vec3;
 use sky_loadorder::GlobalFormId;
 use sky_runtime::{QuestTarget, Runtime};
-use sky_ui::{CompassMarker, QUEST_DOOR_FRAME, QUEST_FRAME};
+use sky_ui::{CompassMarker, PLAYER_SET_FRAME, QUEST_DOOR_FRAME, QUEST_FRAME};
 use sky_world::{DoorWay, World};
 
 #[derive(Default)]
@@ -109,12 +118,32 @@ impl QuestMarkers {
         self.ways.values().any(|w| w.search.is_some())
     }
 
+    /// Takes what the searches have found. Once a call, before any target
+    /// is looked at: a search that ends between two would show one of them.
+    fn collect(&mut self, world: &Arc<World<'static>>, rt: &Runtime) {
+        let Some(from) = self.from else {
+            return;
+        };
+        for (&(to, ignores_locks), way) in &mut self.ways {
+            match way.search.as_ref().map(Receiver::try_recv) {
+                Some(Ok(found)) => {
+                    way.search = None;
+                    if way.take(found, |d| !ignores_locks && rt.lock_level_of(d).is_some()) {
+                        way.search = Some(search(world, from, to, way.locked.clone()));
+                    }
+                }
+                // The worker died: there is no way to show.
+                Some(Err(TryRecvError::Disconnected)) => way.search = None,
+                Some(Err(TryRecvError::Empty)) | None => {}
+            }
+        }
+    }
+
     /// The door to go through from `from` for `to`, the nearest to `at`;
     /// None while the way is searched, or where there is none.
     fn door(
         &mut self,
         world: &Arc<World<'static>>,
-        rt: &Runtime,
         (from, to): (GlobalFormId, GlobalFormId),
         ignores_locks: bool,
         at: Vec3,
@@ -123,17 +152,6 @@ impl QuestMarkers {
             search: Some(search(world, from, to, HashSet::new())),
             ..Way::default()
         });
-        match way.search.as_ref().map(Receiver::try_recv) {
-            Some(Ok(found)) => {
-                way.search = None;
-                if way.take(found, |d| !ignores_locks && rt.lock_level_of(d).is_some()) {
-                    way.search = Some(search(world, from, to, way.locked.clone()));
-                }
-            }
-            // The worker died: there is no way to show.
-            Some(Err(TryRecvError::Disconnected)) => way.search = None,
-            Some(Err(TryRecvError::Empty)) | None => {}
-        }
         way.found
             .iter()
             .map(|w| Vec3::from(w.position))
@@ -162,6 +180,7 @@ impl QuestMarkers {
             self.from = Some(from);
             self.ways.clear();
         }
+        self.collect(world, rt);
         let mut shown: Vec<QuestPlace> = Vec::new();
         for target in targets {
             let id = target.reference;
@@ -172,7 +191,7 @@ impl QuestMarkers {
             let (place, door) = if Self::in_view(world, from, space, map) {
                 (rt.position(id).map(Vec3::from), false)
             } else {
-                let door = self.door(world, rt, (from, space), target.ignores_locks, at);
+                let door = self.door(world, (from, space), target.ignores_locks, at);
                 (door, true)
             };
             let Some(place) = place.filter(|p| p.is_finite()) else {
@@ -197,7 +216,8 @@ impl QuestMarkers {
         shown
     }
 
-    /// The quest markers for a player at `at` (feet) in space `from`.
+    /// The quest markers and the player's own for a player at `at` (feet)
+    /// in space `from`.
     pub fn compass(
         &mut self,
         world: &Arc<World<'static>>,
@@ -207,21 +227,37 @@ impl QuestMarkers {
     ) -> Vec<CompassMarker> {
         let targets = rt.quest_targets();
         let places = self.places(world, rt, &targets, (from, at), false);
-        places
+        let pointing = |to: Vec3, frame: u16| {
+            let d = to - at;
+            CompassMarker {
+                bearing: d.x.atan2(d.y).to_degrees().rem_euclid(360.0),
+                alpha: 1.0,
+                frame,
+            }
+        };
+        let mut shown: Vec<CompassMarker> = places
             .iter()
             .map(|p| {
-                let d = p.at - at;
-                CompassMarker {
-                    bearing: d.x.atan2(d.y).to_degrees().rem_euclid(360.0),
-                    alpha: 1.0,
-                    frame: if p.door {
-                        QUEST_DOOR_FRAME
-                    } else {
-                        QUEST_FRAME
-                    },
-                }
+                let frame = if p.door {
+                    QUEST_DOOR_FRAME
+                } else {
+                    QUEST_FRAME
+                };
+                pointing(p.at, frame)
             })
-            .collect()
+            .collect();
+        let marker = rt.player_marker();
+        let to = marker.and_then(|m| {
+            if m.space == from {
+                Some(Vec3::from(m.position))
+            } else {
+                self.door(world, (from, m.space), false, at)
+            }
+        });
+        if let Some(to) = to {
+            shown.push(pointing(to, PLAYER_SET_FRAME));
+        }
+        shown
     }
 }
 
@@ -260,7 +296,9 @@ mod tests {
         let spaces = (id(TOWN), id(CELLAR));
         let mut markers = QuestMarkers::default();
         let mut settled = |ignores| loop {
-            let door = markers.door(&world, &rt, spaces, ignores, Vec3::ZERO);
+            markers.from = Some(spaces.0);
+            markers.collect(&world, &rt);
+            let door = markers.door(&world, spaces, ignores, Vec3::ZERO);
             if !markers.searching() {
                 return door;
             }
@@ -309,5 +347,35 @@ mod tests {
         // Another quest's objective there is one more.
         targets[1].of.push((other, 10));
         assert_eq!(settled(&targets)[0].of, [(quest, 10), (other, 10)]);
+    }
+
+    /// A search that ends while the targets are gone over shows them all
+    /// or none, so a list that is no longer searching is whole.
+    #[test]
+    fn a_search_that_ends_between_two_targets_leaves_neither_out() {
+        let world = doors_world().unwrap();
+        let source = sky_papyrus::MemorySource::default();
+        let log = sky_papyrus::MemoryLog::default();
+        let rt = Runtime::new(Arc::clone(&world), source, log);
+        let id = |local| GlobalFormId::new(0, local);
+        let target = |local, quest| QuestTarget {
+            reference: id(local),
+            ignores_locks: false,
+            of: vec![(id(quest), 10)],
+        };
+        let targets = [target(INN_FRONT_DOOR, 0x900), target(INN_SWING_DOOR, 0x901)];
+        for round in 0..1000 {
+            let mut markers = QuestMarkers::default();
+            let from = (id(TOWN), Vec3::ZERO);
+            let places = loop {
+                let places = markers.places(&world, &rt, &targets, from, true);
+                if !markers.searching() {
+                    break places;
+                }
+                std::thread::yield_now();
+            };
+            let of: Vec<_> = places.iter().flat_map(|p| &p.of).collect();
+            assert_eq!(of.len(), 2, "round {round}");
+        }
     }
 }
