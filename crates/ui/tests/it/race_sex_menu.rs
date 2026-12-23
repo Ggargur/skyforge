@@ -199,6 +199,40 @@ fn the_weight_and_the_head_sliders_report() {
     );
 }
 
+/// The skin tone is on the body tab, the other tint sliders on the head tab;
+/// a paint's colours arrive under it and the row stays.
+#[test]
+#[ignore = "needs SKYRIM_DATA"]
+fn the_tint_sliders_report() {
+    let tint = |n, count| Choice {
+        control: Control::Tint(n),
+        at: 0,
+        count,
+    };
+    let chosen = |n, at| [RaceSexEvent::Choice(Control::Tint(n), at)];
+    let mut ui = layer();
+    let mut with = info();
+    with.choices = vec![tint(0, 3), tint(1, 4)];
+    ui.race_sex().expect("the movie").open(with);
+    settle(&mut ui);
+    right_tab(&mut ui);
+    press(&mut ui, UiKey::Down);
+    press(&mut ui, UiKey::Down);
+    assert_eq!(press(&mut ui, UiKey::Right), chosen(0, 1));
+    right_tab(&mut ui);
+    assert_eq!(press(&mut ui, UiKey::Right), chosen(1, 1));
+    let menu = ui.race_sex().expect("menu");
+    let paint = Choice {
+        at: 1,
+        ..tint(1, 4)
+    };
+    menu.set_choices(vec![tint(0, 3), paint, tint(2, 2)]);
+    settle(&mut ui);
+    assert_eq!(press(&mut ui, UiKey::Right), chosen(1, 2));
+    press(&mut ui, UiKey::Down);
+    assert_eq!(press(&mut ui, UiKey::Right), chosen(2, 1));
+}
+
 /// The movie's timer for a race not rested yet goes on after Done: the menu
 /// opened again with another race does not take it.
 #[test]

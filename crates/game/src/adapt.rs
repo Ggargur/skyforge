@@ -26,6 +26,7 @@ use glam::{Mat4, Vec3};
 use sky_loadorder::GlobalFormId;
 use std::sync::Arc;
 
+use sky_render::face_tint;
 use sky_render::{
     ActorAnimation, ActorPart, ActorRecipe, AlternateTextures, Fog, Instance, Lighting, PartMorph,
     PointLight, ShapeTextureSet,
@@ -178,7 +179,7 @@ pub fn model_files(model: &str, actor: Option<&ActorRecipe>) -> Vec<String> {
 
 /// The renderer's recipe for an appearance.
 pub fn actor_recipe(a: &Appearance) -> ActorRecipe {
-    ActorRecipe {
+    let mut recipe = ActorRecipe {
         skeleton: a.skeleton.clone(),
         parts: a
             .parts
@@ -213,8 +214,27 @@ pub fn actor_recipe(a: &Appearance) -> ActorRecipe {
         beheaded: beheaded_parts(a),
         view_model: false,
         placed_pose: None,
+    };
+    // A head without a FaceGen export has its tint map painted.
+    if let Some((at, paint)) = &a.face_paint
+        && let Some(face) = recipe.parts.get_mut(*at)
+    {
+        let layers: Vec<_> = (paint.iter())
+            .map(|p| face_tint::Layer {
+                mask: p.mask.clone(),
+                rgb: p.rgb,
+                value: p.value,
+            })
+            .collect();
+        face.textures.retain(|(slot, _)| *slot != FACE_TINT_SLOT);
+        face.textures
+            .push((FACE_TINT_SLOT, face_tint::path(&layers)));
     }
+    recipe
 }
+
+/// The texture slot of a face shader's tint map.
+const FACE_TINT_SLOT: u8 = 6;
 
 /// A corpse's placed ragdoll pose (`XRGD`) as the physics takes it: each
 /// entry's offset and its Euler angles turned into a rotation with the
@@ -703,6 +723,7 @@ mod tests {
             face_tris: Vec::new(),
             skin_tone: Some([0.4, 0.3, 0.2]),
             hair_color: Some([0.9, 0.8, 0.1]),
+            face_paint: None,
             face_morphs: None,
             left: None,
             weapon: Some(sky_world::actors::EquippedWeapon {

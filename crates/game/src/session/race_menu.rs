@@ -13,7 +13,7 @@
 
 use super::*;
 use sky_records::actors::HeadPartType;
-use sky_runtime::character::{Choices, Feature, Look};
+use sky_runtime::character::{Choices, Feature, Look, TINT_SLOTS, TintSlot};
 use sky_ui::{Choice, Control, RaceEntry, RaceSexEvent, RaceSexInfo};
 
 /// Distance of the camera from the player, and its height over the feet,
@@ -99,9 +99,10 @@ impl<A: AudioOut> Session<A> {
             races.sort_by(|a, b| a.1.name.cmp(&b.1.name));
             let look = rt.player_look();
             let choices = rt.character_choices();
+            let tints = rt.tint_choices();
             let info = RaceSexInfo {
                 weight: rt.player_weight(),
-                choices: sliders(&choices),
+                choices: sliders(&choices, &tints),
                 race: races
                     .iter()
                     .position(|r| Some(r.0) == look.map(|l| l.race))
@@ -126,7 +127,7 @@ impl<A: AudioOut> Session<A> {
         };
         for event in events {
             let was = rt.player_look();
-            let relist = matches!(event, RaceSexEvent::Race(_) | RaceSexEvent::Female(_));
+            let mut relist = matches!(event, RaceSexEvent::Race(_) | RaceSexEvent::Female(_));
             match event {
                 RaceSexEvent::Race(i) => {
                     if let (Some(&race), Some(was)) = (open.races.get(i), was) {
@@ -139,8 +140,16 @@ impl<A: AudioOut> Session<A> {
                     }
                 }
                 RaceSexEvent::Weight(weight) => rt.set_player_weight(weight),
+                RaceSexEvent::Choice(Control::Tint(n), at) => {
+                    if let Some(&slot) = TINT_SLOTS.get(usize::from(n)) {
+                        rt.choose_tint(slot, at);
+                        // Another paint or dirt has other colors.
+                        relist = matches!(slot, TintSlot::Paint | TintSlot::Dirt);
+                    }
+                }
                 RaceSexEvent::Choice(control, at) => {
-                    let list = (open.choices.iter()).find(|c| c.feature == feature_of(control));
+                    let feature = feature_of(control);
+                    let list = (open.choices.iter()).find(|c| Some(c.feature) == feature);
                     if let Some((c, &form)) = list.and_then(|c| Some((c, c.forms.get(at)?))) {
                         rt.choose_feature(c.feature, form);
                     }
@@ -152,7 +161,7 @@ impl<A: AudioOut> Session<A> {
             if relist && ui.race_sex_open() {
                 open.choices = rt.character_choices();
                 if let Some(menu) = ui.race_sex() {
-                    menu.set_choices(sliders(&open.choices));
+                    menu.set_choices(sliders(&open.choices, &rt.tint_choices()));
                 }
             }
         }
@@ -190,11 +199,12 @@ const CONTROLS: [(Feature, Control); 7] = [
     (Feature::Complexion, Control::Complexion),
 ];
 
-fn feature_of(control: Control) -> Feature {
-    CONTROLS[control as usize].0
+fn feature_of(control: Control) -> Option<Feature> {
+    CONTROLS.iter().find(|c| c.1 == control).map(|c| c.0)
 }
 
-fn sliders(choices: &[Choices]) -> Vec<Choice> {
+/// The sliders of the lists, then of the tints.
+fn sliders(choices: &[Choices], tints: &[(TintSlot, usize, usize)]) -> Vec<Choice> {
     let control = |f| CONTROLS.iter().find(|c| c.0 == f).map(|c| c.1);
     let slider = |c: &Choices| {
         Some(Choice {
@@ -203,7 +213,16 @@ fn sliders(choices: &[Choices]) -> Vec<Choice> {
             count: c.forms.len(),
         })
     };
-    choices.iter().filter_map(slider).collect()
+    let tint = |&(slot, count, at): &(TintSlot, usize, usize)| {
+        let n = TINT_SLOTS.iter().position(|&s| s == slot)?;
+        Some(Choice {
+            control: Control::Tint(u8::try_from(n).ok()?),
+            at,
+            count,
+        })
+    };
+    let lists = choices.iter().filter_map(slider);
+    lists.chain(tints.iter().filter_map(tint)).collect()
 }
 
 /// `distance` cut short of a wall `hit` units away.

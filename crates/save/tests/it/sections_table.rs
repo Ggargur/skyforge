@@ -209,6 +209,11 @@ fn full_save() -> SaveGame {
             head_parts: vec![f(61)],
             hair_color: Some(f(62)),
             face_texture: Some(f(63)),
+            tints: vec![sky_runtime::character::TintChoice {
+                layer: 14,
+                color: f(64),
+                value: 80,
+            }],
         },
     };
     // `CRFT`
@@ -543,7 +548,7 @@ const PINS: &[([u8; 4], u64, usize, u64)] = &[
     (*b"BOOK", 1, 9, 0x2042d2b38acca176),
     (*b"BRTR", 1, 20, 0x84566352bd906ca5),
     (*b"CART", 1, 46, 0x9c491746214c9cda),
-    (*b"CHAR", 1, 21, 0xd526c7d7bc21b53c),
+    (*b"CHAR", 1, 28, 0xd309762d54ad554c),
     (*b"CRFT", 1, 100, 0x41834ead0cdd3646),
     (*b"CRIM", 1, 75, 0xdd397a0e384098d3),
     (*b"CTRL", 1, 59, 0x22051d88f5759658),
