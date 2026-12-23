@@ -20,19 +20,20 @@
 //!    What a decoder refuses goes through the snapshot's own `check`
 //!    in `sky-runtime` (see `ProgressionSnapshot::check`), not rules
 //!    written out a second time here.
-//! 2. One entry in [`OPTIONAL`]: its tag, its version and the two
-//!    functions. The order is the order they are written and read in
-//!    (append new ones at the end). Reading, writing, the list of tags
+//! 2. One line in [`OPTIONAL`], where its tag sorts: its tag, its version
+//!    and its file. Reading, writing, the list of tags
 //!    ([`crate::OPTIONAL_SECTIONS`]) and the version check all come from
-//!    the table.
+//!    the table. In the file it follows the sections there were before the
+//!    table was sorted, by tag.
 //! 3. The state itself in `sky-runtime`: a `*Snapshot` type and how it is
 //!    taken and restored in the feature's own file, a field on
 //!    `RuntimeSnapshot` and one line each in `Runtime::snapshot` and
-//!    `Runtime::restore`.
+//!    `Runtime::restore`. The field lists are by name: put each line where
+//!    the name sorts, not at the end.
 //!
 //! `tests/it/sections_table.rs` runs every entry of the table through
 //! round-trips, truncation and mutation: add something to the section in
-//! its `full_save()` and its golden bytes.
+//! its `full_save()` and a line with its bytes to `PINS`.
 
 use crate::SaveGame;
 use crate::codec::{Reader, Writer};
@@ -58,6 +59,7 @@ mod owners;
 mod progression;
 mod ragdolls;
 mod resets;
+mod rides;
 mod runtime;
 mod scenes;
 mod shouts;
@@ -89,204 +91,80 @@ pub(crate) struct SavedSection {
     pub read: fn(&mut Reader<'_>, &mut SaveGame) -> Result<()>,
 }
 
-/// The optional sections, in the order they are written and read (each
-/// after `RUNT`). Older builds skip the ones they do not know.
-pub(crate) const OPTIONAL: [SavedSection; 31] = [
+/// An entry of [`OPTIONAL`], whose file is `$file`.
+macro_rules! section {
+    ($tag:literal, $version:literal, $file:ident) => {
+        SavedSection {
+            tag: *$tag,
+            version: $version,
+            write: $file::write,
+            read: $file::read,
+        }
+    };
+}
+
+/// The optional sections, by tag: a new one goes where its tag sorts, so
+/// that two branches adding one each do not meet. Older builds skip the
+/// ones they do not know. Their order in the file is [`in_file_order`]'s.
+pub(crate) const OPTIONAL: &[SavedSection] = &[
+    // Version 2 added the side a marker is entered from.
+    section!(b"AIPR", 2, ai),
     // Version 2 added the actors held down and the protected bases.
-    SavedSection {
-        tag: *b"AVAL",
-        version: 2,
-        write: actor_values::write,
-        read: actor_values::read,
-    },
-    SavedSection {
-        tag: *b"DLOG",
-        version: 1,
-        write: dialogue::write,
-        read: dialogue::read,
-    },
-    SavedSection {
-        tag: *b"SKY_",
-        version: 1,
-        write: weather::write,
-        read: weather::read,
-    },
-    // Version 2 added the stolen counts and the item state, 3 the hands.
-    SavedSection {
-        tag: *b"INVT",
-        version: 3,
-        write: inventories::write,
-        read: inventories::read,
-    },
-    SavedSection {
-        tag: *b"MAGI",
-        version: 1,
-        write: magic::write,
-        read: magic::read,
-    },
-    SavedSection {
-        tag: *b"SHOU",
-        version: 1,
-        write: shouts::write,
-        read: shouts::read,
-    },
+    section!(b"AVAL", 2, actor_values),
+    section!(b"BOOK", 1, books),
+    section!(b"BRTR", 1, barter),
+    section!(b"CART", 1, tethers),
+    // Character creation: race, sex and name.
+    section!(b"CHAR", 1, character),
+    section!(b"CRFT", 1, crafting),
     // The days served and the gear of the sentence are appended at the
     // end: a build before them reads what it knew and skips the rest.
-    SavedSection {
-        tag: *b"CRIM",
-        version: 1,
-        write: crime::write,
-        read: crime::read,
-    },
-    SavedSection {
-        tag: *b"BRTR",
-        version: 1,
-        write: barter::write,
-        read: barter::read,
-    },
-    SavedSection {
-        tag: *b"THIF",
-        version: 1,
-        write: thievery::write,
-        read: thievery::read,
-    },
-    SavedSection {
-        tag: *b"BOOK",
-        version: 1,
-        write: books::write,
-        read: books::read,
-    },
-    SavedSection {
-        tag: *b"CRFT",
-        version: 1,
-        write: crafting::write,
-        read: crafting::read,
-    },
-    SavedSection {
-        tag: *b"SOND",
-        version: 1,
-        write: sounds::write,
-        read: sounds::read,
-    },
-    // Version 2 added the side a marker is entered from.
-    SavedSection {
-        tag: *b"AIPR",
-        version: 2,
-        write: ai::write,
-        read: ai::read,
-    },
-    SavedSection {
-        tag: *b"PHYS",
-        version: 1,
-        write: bodies::write,
-        read: bodies::read,
-    },
-    SavedSection {
-        tag: *b"RGDL",
-        version: 1,
-        write: ragdolls::write,
-        read: ragdolls::read,
-    },
-    SavedSection {
-        tag: *b"STAT",
-        version: 1,
-        write: stats::write,
-        read: stats::read,
-    },
-    SavedSection {
-        tag: *b"PROG",
-        version: 1,
-        write: progression::write,
-        read: progression::read,
-    },
-    SavedSection {
-        tag: *b"RSET",
-        version: 1,
-        write: resets::write,
-        read: resets::read,
-    },
-    SavedSection {
-        tag: *b"SPCH",
-        version: 1,
-        write: speech::write,
-        read: speech::read,
-    },
-    SavedSection {
-        tag: *b"SCNE",
-        version: 1,
-        write: scenes::write,
-        read: scenes::read,
-    },
-    SavedSection {
-        tag: *b"SUMN",
-        version: 1,
-        write: summons::write,
-        read: summons::read,
-    },
-    SavedSection {
-        tag: *b"STMG",
-        version: 1,
-        write: story::write,
-        read: story::read,
-    },
-    SavedSection {
-        tag: *b"OWNR",
-        version: 1,
-        write: owners::write,
-        read: owners::read,
-    },
-    SavedSection {
-        tag: *b"FLYR",
-        version: 1,
-        write: flights::write,
-        read: flights::read,
-    },
-    SavedSection {
-        tag: *b"FAVS",
-        version: 1,
-        write: favorites::write,
-        read: favorites::read,
-    },
-    SavedSection {
-        tag: *b"MARK",
-        version: 1,
-        write: markers::write,
-        read: markers::read,
-    },
-    SavedSection {
-        tag: *b"TEAM",
-        version: 1,
-        write: teammates::write,
-        read: teammates::read,
-    },
-    SavedSection {
-        tag: *b"CTRL",
-        version: 1,
-        write: controls::write,
-        read: controls::read,
-    },
-    SavedSection {
-        tag: *b"CART",
-        version: 1,
-        write: tethers::write,
-        read: tethers::read,
-    },
-    // Character creation: race, sex and name.
-    SavedSection {
-        tag: *b"CHAR",
-        version: 1,
-        write: character::write,
-        read: character::read,
-    },
-    SavedSection {
-        tag: *b"TRIG",
-        version: 1,
-        write: triggers::write,
-        read: triggers::read,
-    },
+    section!(b"CRIM", 1, crime),
+    section!(b"CTRL", 1, controls),
+    section!(b"DLOG", 1, dialogue),
+    section!(b"FAVS", 1, favorites),
+    section!(b"FLYR", 1, flights),
+    // Version 2 added the stolen counts and the item state, 3 the hands.
+    section!(b"INVT", 3, inventories),
+    section!(b"MAGI", 1, magic),
+    section!(b"MARK", 1, markers),
+    section!(b"OWNR", 1, owners),
+    section!(b"PHYS", 1, bodies),
+    section!(b"PROG", 1, progression),
+    section!(b"RGDL", 1, ragdolls),
+    section!(b"RIDE", 1, rides),
+    section!(b"RSET", 1, resets),
+    section!(b"SCNE", 1, scenes),
+    section!(b"SHOU", 1, shouts),
+    section!(b"SKY_", 1, weather),
+    section!(b"SOND", 1, sounds),
+    section!(b"SPCH", 1, speech),
+    section!(b"STAT", 1, stats),
+    section!(b"STMG", 1, story),
+    section!(b"SUMN", 1, summons),
+    section!(b"TEAM", 1, teammates),
+    section!(b"THIF", 1, thievery),
+    section!(b"TRIG", 1, triggers),
 ];
 
-/// The tags of [`OPTIONAL`], in order.
+/// The sections that had their place in the file before the table was kept
+/// by tag, in that order. Closed: a section added since is not listed here.
+#[rustfmt::skip]
+const FIRST: &[&[u8; 4]] = &[
+    b"AVAL", b"DLOG", b"SKY_", b"INVT", b"MAGI", b"SHOU", b"CRIM", b"BRTR",
+    b"THIF", b"BOOK", b"CRFT", b"SOND", b"AIPR", b"PHYS", b"RGDL", b"STAT",
+    b"PROG", b"RSET", b"SPCH", b"SCNE", b"SUMN", b"STMG", b"OWNR", b"FLYR",
+    b"FAVS", b"MARK", b"TEAM", b"CTRL", b"CART", b"RIDE", b"CHAR", b"TRIG",
+];
+
+/// The sections in the order they are written and read (each after
+/// `RUNT`): those of [`FIRST`], then the others by tag.
+pub(crate) fn in_file_order() -> impl Iterator<Item = &'static SavedSection> {
+    let later = OPTIONAL.iter().filter(|s| !FIRST.contains(&&s.tag));
+    FIRST.iter().filter_map(|tag| optional(tag)).chain(later)
+}
+
+/// The tags of [`OPTIONAL`], by tag.
 pub(crate) const fn optional_tags() -> [[u8; 4]; OPTIONAL.len()] {
     let mut tags = [[0; 4]; OPTIONAL.len()];
     let mut i = 0;

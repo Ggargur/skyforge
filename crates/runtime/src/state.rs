@@ -390,6 +390,8 @@ pub(crate) struct State {
     pub(crate) imads: crate::image_space::Loaded,
     /// Carts tied to horses, by cart (`tether.rs`).
     pub(crate) tethers: std::collections::BTreeMap<GlobalFormId, crate::tether::Tether>,
+    /// Actors tied to vehicles, by rider (`vehicle.rs`).
+    pub(crate) riders: std::collections::BTreeMap<GlobalFormId, GlobalFormId>,
     /// The player's favourites and hotkeys (`favorites.rs`).
     pub(crate) favorites: crate::favorites::FavoritesData,
     /// Map markers whose flags play or scripts changed (`markers.rs`).
@@ -495,6 +497,7 @@ impl State {
             controls: Default::default(),
             imads: Default::default(),
             tethers: Default::default(),
+            riders: Default::default(),
             favorites: Default::default(),
             markers: Default::default(),
             teammates: Default::default(),

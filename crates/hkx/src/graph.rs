@@ -80,7 +80,7 @@
 //! ragdoll and the Bethesda generators' own behaviour beyond handing on
 //! their generator (bone switches play their default generator).
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
 use crate::animdata::Motion;
@@ -1342,6 +1342,101 @@ struct Slot {
     rt: Rt,
 }
 
+/// The first machine at or below `id` with a global wildcard for
+/// `event` whose condition holds: pushes `(machine, state)` for the nested
+/// state it names, for it and for each machine above. The flag of `of`
+/// says whether the graph is in the states that lead to `id`: a machine
+/// it is in takes a wildcard to its own state only if that allows it, and
+/// else refuses the event for the whole graph (`Some(false)`; `None`: no
+/// machine has such a wildcard).
+fn global_path(
+    of: (&Project, &Instance, bool),
+    graph: u16,
+    id: NodeId,
+    event: u16,
+    depth: usize,
+    seen: &mut HashSet<u64>,
+    path: &mut Vec<(u64, i32)>,
+) -> Option<bool> {
+    let (p, a, here) = of;
+    // Each node once: shared subtrees and cycles cost nothing more.
+    if depth > MAX_DEPTH || !seen.insert(key(graph, id)) {
+        return None;
+    }
+    let node = p.node(graph, id)?;
+    let mut enter = |here: bool, g: u16, child: Option<NodeId>, path: &mut Vec<(u64, i32)>| {
+        global_path((p, a, here), g, child?, event, depth + 1, seen, path)
+    };
+    let mut under = |g, child, path: &mut _| enter(here, g, child, path);
+    match &node.kind {
+        NodeKind::StateMachine(sm) => {
+            let current = match a.slots.get(&key(graph, id)).map(|s| s.rt) {
+                Some(Rt::Machine { current, .. }) if here => Some(current),
+                _ => None,
+            };
+            let conds = p.data.get(usize::from(graph));
+            let conds = conds.and_then(|d| d.conditions.get(id as usize)?.last());
+            let own = sm.wildcard.iter().enumerate().filter(|(i, t)| {
+                let local = usize::try_from(t.event).ok();
+                let global = local.and_then(|e| p.data.get(usize::from(graph))?.events.get(e))
+                    == Some(&event);
+                global
+                    && t.flags & transition_flags::IS_GLOBAL_WILDCARD != 0
+                    && leads_on(sm, t, None)
+                    && a.holds(t, conds.and_then(|c| c.get(*i)))
+            });
+            let mut own = own.map(|(_, t)| t).peekable();
+            if own.peek().is_some() {
+                let Some(t) = own.find(|t| leads_on(sm, t, current)) else {
+                    return Some(false);
+                };
+                if t.flags & transition_flags::TO_NESTED_STATE_ID_IS_VALID != 0
+                    && let Some(i) = sm.state_index(t.to_state)
+                    && let Some(g) = sm.states[i].generator
+                    && let Some(inner) = a.first_machine(p, graph, g)
+                {
+                    path.push((inner, t.to_nested_state));
+                }
+                path.push((key(graph, id), t.to_state));
+                return Some(true);
+            }
+            // The state it is in first: what refuses the event is there.
+            let in_it = sm.states.iter().filter(|s| current == Some(s.id));
+            let others = sm.states.iter().filter(|s| current != Some(s.id));
+            in_it.chain(others).find_map(|s| {
+                let found = enter(current == Some(s.id), graph, s.generator, path);
+                if found == Some(true) {
+                    path.push((key(graph, id), s.id));
+                }
+                found
+            })
+        }
+        NodeKind::Wrapper { generator } | NodeKind::ModifierGenerator { generator, .. } => {
+            under(graph, *generator, path)
+        }
+        NodeKind::Selector { generators, .. } => {
+            generators.iter().find_map(|g| under(graph, *g, path))
+        }
+        NodeKind::Blender(b) => (b.children.iter()).find_map(|c| under(graph, c.generator, path)),
+        NodeKind::Reference { .. } => p
+            .data
+            .get(usize::from(graph))
+            .and_then(|d| *d.references.get(id as usize)?)
+            .and_then(|g| under(g, p.graphs.get(usize::from(g)).and_then(|g| g.root), path)),
+        NodeKind::Clip(_) | NodeKind::Modifier(_) | NodeKind::Other => None,
+    }
+}
+
+/// Whether `t` may take the machine on from its state `current` (`None`:
+/// the graph is not in it): to a state it has, and to the same one only
+/// if `t` allows that.
+fn leads_on(sm: &StateMachine, t: &Transition, current: Option<i32>) -> bool {
+    let same = transition_flags::ALLOW_SELF_TRANSITION_BY_TRANSITION_FROM_ANY_STATE;
+    t.flags & transition_flags::DISABLED == 0
+        && sm.state_index(t.to_state).is_some()
+        && (current != Some(t.to_state) || t.flags & same != 0)
+}
+
 fn key(graph: u16, node: NodeId) -> u64 {
     (u64::from(graph) << 32) | u64::from(node)
 }
@@ -1359,6 +1454,9 @@ pub struct Instance {
     taken: Vec<u16>,
     /// Nested states asked for by transitions: state machine → state.
     nested: HashMap<u64, i32>,
+    /// The states a global wildcard leads through, for the next update
+    /// ([`Instance::enter_global`]).
+    forced: HashMap<u64, i32>,
     tick: u32,
     visits: usize,
     out: Vec<ClipSample>,
@@ -1453,6 +1551,32 @@ impl Instance {
     /// The clips of the last update.
     pub fn clips(&self) -> &[ClipSample] {
         &self.out
+    }
+
+    /// Takes a global wildcard (`IS_GLOBAL_WILDCARD`) for `name` in a
+    /// machine the graph is not in: the next update puts every machine
+    /// above it in the state that holds it, and that machine in the
+    /// state the transition names (and the nested one, if it names one).
+    /// False when no machine has one that it may take: its condition
+    /// holds, and it does not lead to the state the machine is in, unless
+    /// it allows that. Such a refusal ends the search: no other machine
+    /// is entered for an event the graph is already in the state of.
+    ///
+    /// TODO(unverified): that a global wildcard enters its machine from
+    /// anywhere is read from the flag's name (HKX2Library); the vanilla
+    /// cart idles are reached no other way.
+    pub fn enter_global(&mut self, p: &Project, name: &str) -> bool {
+        let (Some(event), Some(root)) = (p.event(name), p.graphs.first().and_then(|g| g.root))
+        else {
+            return false;
+        };
+        let mut path = Vec::new();
+        let mut seen = HashSet::new();
+        if global_path((p, self, true), 0, root, event, 0, &mut seen, &mut path) != Some(true) {
+            return false;
+        }
+        self.forced = path.into_iter().collect();
+        true
     }
 
     /// Whether a state machine walked in the last update is still fading
@@ -1588,6 +1712,8 @@ impl Instance {
                 depth: 0,
             };
             self.walk(p, 0, root, ctx);
+            // What the walk did not reach is not owed to a later one.
+            self.forced.clear();
         }
         self.raise_followed();
         self.run_modifiers(p);
@@ -2035,6 +2161,10 @@ impl Instance {
             self.nested.contains_key(&k) && self.is_active(k)
                 || self.restarts(p, graph, id, node, sm, effect)
         });
+        let forced = (self.forced.remove(&k)).filter(|&s| sm.state_index(s).is_some());
+        if let Some(state) = forced.filter(|_| !self.is_active(k)) {
+            self.nested.insert(k, state);
+        }
         let start = if self.is_active(k) && !restart {
             0
         } else {
@@ -2081,7 +2211,16 @@ impl Instance {
         // The state a transition goes to this update, and what its effect
         // says about the machines still playing there.
         let mut entered = None;
-        if active && !again && !restart {
+        if let Some(to) = forced.filter(|&to| active && !again && to != current) {
+            if let Some(i) = sm.state_index(current) {
+                self.raise(p, graph, &sm.states[i].exit_events);
+            }
+            current = to;
+            fade = None;
+            if let Some(i) = sm.state_index(current) {
+                self.raise(p, graph, &sm.states[i].enter_events);
+            }
+        } else if active && !again && !restart {
             if let Some(t) = self.pick_transition(p, graph, id, sm, current, &self.events) {
                 if let Some(&e) = usize::try_from(t.event)
                     .ok()
@@ -2206,6 +2345,14 @@ impl Instance {
         }
     }
 
+    /// Whether the condition of `t`, parsed in `c`, lets it be taken.
+    fn holds(&self, t: &Transition, c: Option<&Option<Arc<Expr>>>) -> bool {
+        t.flags & transition_flags::DISABLE_CONDITION != 0
+            || t.condition.is_none()
+            || c.and_then(|c| c.as_ref())
+                .is_some_and(|e| e.eval(&self.vars) != 0.0)
+    }
+
     /// The transition the current state takes this update, if any.
     fn pick_transition<'s>(
         &self,
@@ -2223,27 +2370,13 @@ impl Instance {
             (&sm.states[si].transitions, conds.get(si)),
             (&sm.wildcard, conds.last()),
         ];
-        let holds = |t: &Transition, c: Option<&Option<Arc<Expr>>>| {
-            if t.flags & transition_flags::DISABLE_CONDITION != 0 || t.condition.is_none() {
-                return true;
-            }
-            c.and_then(|c| c.as_ref())
-                .is_some_and(|e| e.eval(&self.vars) != 0.0)
-        };
-        let ok = |t: &Transition| {
-            t.flags & transition_flags::DISABLED == 0
-                && sm.state_index(t.to_state).is_some()
-                && (t.to_state != current
-                    || t.flags
-                        & transition_flags::ALLOW_SELF_TRANSITION_BY_TRANSITION_FROM_ANY_STATE
-                        != 0)
-        };
+        let ok = |t: &Transition| leads_on(sm, t, Some(current));
         for &ev in events {
             for (list, c) in lists {
                 for (i, t) in list.iter().enumerate() {
                     let local = usize::try_from(t.event).ok();
                     let matches = local.and_then(|l| data.events.get(l)) == Some(&ev);
-                    if matches && ok(t) && holds(t, c.and_then(|c| c.get(i))) {
+                    if matches && ok(t) && self.holds(t, c.and_then(|c| c.get(i))) {
                         return Some(t);
                     }
                 }
@@ -2256,7 +2389,7 @@ impl Instance {
                     && t.condition.is_some()
                     && t.flags & transition_flags::DISABLE_CONDITION == 0
                     && ok(t)
-                    && holds(t, c.and_then(|c| c.get(i)))
+                    && self.holds(t, c.and_then(|c| c.get(i)))
                 {
                     return Some(t);
                 }

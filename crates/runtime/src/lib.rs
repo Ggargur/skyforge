@@ -428,6 +428,7 @@ pub mod text_tags;
 mod time_skip;
 pub mod training;
 pub mod triggers;
+pub mod vehicle;
 mod weather;
 
 pub use activation::{DefaultAction, Teleport};

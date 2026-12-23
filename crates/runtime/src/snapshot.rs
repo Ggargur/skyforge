@@ -161,122 +161,127 @@ pub enum CommandSnapshot {
 }
 
 /// Everything [`Runtime::restore`] needs. See the module docs.
+///
+/// The fields are by name, here and wherever they are all listed: a new
+/// one goes where it sorts, so that two branches adding one each merge.
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct RuntimeSnapshot {
-    pub vm: VmSnapshot,
-    /// Scripts attached by this runtime, per handle, in attach order.
-    pub attached: Vec<(Handle, Vec<String>)>,
-    /// Running stage fragments and the quest each stops when it ends.
-    pub fragments: Vec<(u64, Option<GlobalFormId>)>,
-    pub teleports: Vec<Teleport>,
-    pub quests: Vec<(GlobalFormId, QuestState)>,
-    pub started_once: Vec<GlobalFormId>,
-    pub aliases: Vec<AliasSnapshot>,
-    pub refs: Vec<RefSnapshot>,
-    /// Created references so far (their ids count up from 1).
-    pub created_refs: u32,
-    pub globals: Vec<(GlobalFormId, f32)>,
-    pub user_logs: Vec<String>,
-    pub commands: Vec<CommandSnapshot>,
-    pub refused_quests: Vec<GlobalFormId>,
-    pub rng: u64,
-    pub next_sound_instance: i32,
-    /// `PlayAndWait` stacks by sound instance.
-    pub sound_waiting: Vec<(i32, u64)>,
-    /// What the waited-on instances play, by instance: a load plays them
-    /// again (a save without them has each wait return at once).
-    pub sound_plays: Vec<crate::sound::SoundPlay>,
-    /// `PlayAnimationAndWait` stacks: a load ends them with false.
-    pub anim_waiting: Vec<u64>,
-    /// `Say` stacks: a load ends them (the lines were being said).
-    pub say_waiting: Vec<u64>,
-    pub timers: Vec<TimerSnapshot>,
-    /// Unpaused real seconds and game hours update registrations count on.
-    pub clock_real: f64,
-    pub clock_game: f64,
-    pub actors: Vec<ActorSnapshot>,
     /// Actor values of every actor that has them.
     pub actor_values: Vec<ActorValuesSnapshot>,
+    pub actors: Vec<ActorSnapshot>,
+    pub aliases: Vec<AliasSnapshot>,
+    /// `PlayAnimationAndWait` stacks: a load ends them with false.
+    pub anim_waiting: Vec<u64>,
+    /// Scripts attached by this runtime, per handle, in attach order.
+    pub attached: Vec<(Handle, Vec<String>)>,
+    /// Vendor chests' fill days and the player's skill experience.
+    pub barter: crate::barter::BarterSnapshot,
+    /// The books the player has read.
+    pub books: crate::books::BooksSnapshot,
+    /// What the player chose in character creation.
+    pub character: crate::character::Character,
+    pub clock_game: f64,
+    /// Unpaused real seconds and game hours update registrations count on.
+    pub clock_real: f64,
     /// Actor and its combat target.
     pub combat_targets: Vec<(GlobalFormId, GlobalFormId)>,
-    /// Faction, other faction, reaction.
-    pub reactions: Vec<(GlobalFormId, GlobalFormId, u32)>,
-    /// Bases whose essential flag scripts set.
-    pub essential: Vec<(GlobalFormId, bool)>,
-    /// Bases whose protected flag scripts set.
-    pub protected: Vec<(GlobalFormId, bool)>,
-    /// The misc stats counted ([`crate::stats`]), by lowercase name.
-    pub stats: Vec<(String, i32)>,
-    /// Actor and the package it runs.
-    pub packages: Vec<(GlobalFormId, GlobalFormId)>,
-    pub evaluate: Vec<GlobalFormId>,
-    pub form_lists: Vec<(GlobalFormId, Vec<GlobalFormId>)>,
-    pub leveled: Vec<(GlobalFormId, Vec<LeveledAddition>)>,
-    /// Location, keyword, value.
-    pub keyword_data: Vec<(GlobalFormId, GlobalFormId, f32)>,
-    pub registrations: Vec<(Handle, String, EventKind)>,
-    pub inventory_filters: Vec<(Handle, String, Vec<GlobalFormId>)>,
-    /// References loaded when the snapshot was taken.
-    pub loaded: Vec<GlobalFormId>,
-    /// Objects whose update registrations wait for a reload.
-    pub paused: Vec<Handle>,
-    /// Dialogue responses said, with the game hour of the last time.
-    pub dialogue_said: Vec<(GlobalFormId, f64)>,
+    pub commands: Vec<CommandSnapshot>,
+    /// What scripts took from the player ([`crate::player_controls`]).
+    pub controls: crate::player_controls::ControlsState,
+    /// What the player made and learned crafting.
+    pub crafting: crate::crafting::CraftingSnapshot,
+    /// Created references so far (their ids count up from 1).
+    pub created_refs: u32,
+    /// The player's bounties and the crimes behind them.
+    pub crime: crate::crime::CrimeSnapshot,
     /// Topics scripts added to the player's list (`Topic.Add`).
     pub dialogue_added: Vec<GlobalFormId>,
+    /// Dialogue responses said, with the game hour of the last time.
+    pub dialogue_said: Vec<(GlobalFormId, f64)>,
     /// Actors the player talked with.
     pub dialogue_talked: Vec<GlobalFormId>,
-    /// The sky's weather: current, outgoing, transition, override.
-    pub weather: crate::weather::WeatherState,
+    /// Bases whose essential flag scripts set.
+    pub essential: Vec<(GlobalFormId, bool)>,
+    pub evaluate: Vec<GlobalFormId>,
+    /// The player's favourites and hotkeys.
+    pub favorites: crate::favorites::FavoritesSnapshot,
+    pub form_lists: Vec<(GlobalFormId, Vec<GlobalFormId>)>,
+    /// Running stage fragments and the quest each stops when it ends.
+    pub fragments: Vec<(u64, Option<GlobalFormId>)>,
+    pub globals: Vec<(GlobalFormId, f32)>,
     /// What the player carries and wears, and what the game gave other
     /// references, by holder.
     pub inventories: Vec<InventorySnapshot>,
+    pub inventory_filters: Vec<(Handle, String, Vec<GlobalFormId>)>,
     /// Containers filled, picked-up and dropped references.
     pub items: ItemsSnapshot,
-    /// The effects on actors, spells in hands, weapon charges.
-    pub magic: crate::magic::MagicSnapshot,
-    /// Words of power, voice slots and recovery.
-    pub shouts: crate::shouts::ShoutSnapshot,
-    /// The player's bounties and the crimes behind them.
-    pub crime: crate::crime::CrimeSnapshot,
-    /// Vendor chests' fill days and the player's skill experience.
-    pub barter: crate::barter::BarterSnapshot,
+    /// Location, keyword, value.
+    pub keyword_data: Vec<(GlobalFormId, GlobalFormId, f32)>,
+    pub leveled: Vec<(GlobalFormId, Vec<LeveledAddition>)>,
+    /// References loaded when the snapshot was taken.
+    pub loaded: Vec<GlobalFormId>,
     /// The pick in hand and the locks the player picked.
     pub lockpicking: crate::lockpicking::LockpickSnapshot,
-    /// Who caught the player pickpocketing, and when.
-    pub pickpocket: crate::pickpocket::PickpocketSnapshot,
-    /// Who the player bribed or intimidated.
-    pub speech: crate::speech::SpeechSnapshot,
-    /// The scenes that play.
-    pub scenes: crate::scenes::SceneSnapshot,
-    /// What the story manager remembers.
-    pub story: crate::story::StorySnapshot,
-    /// What the player made and learned crafting.
-    pub crafting: crate::crafting::CraftingSnapshot,
-    /// The books the player has read.
-    pub books: crate::books::BooksSnapshot,
-    /// The player's favourites and hotkeys.
-    pub favorites: crate::favorites::FavoritesSnapshot,
-    /// What scripts took from the player ([`crate::player_controls`]).
-    pub controls: crate::player_controls::ControlsState,
-    /// The player's teammates, sorted.
-    pub teammates: Vec<GlobalFormId>,
-    /// Carts tied to horses ([`crate::tether`]).
-    pub tethers: Vec<(GlobalFormId, crate::tether::Tether)>,
-    /// What the player chose in character creation.
-    pub character: crate::character::Character,
+    /// The effects on actors, spells in hands, weapon charges.
+    pub magic: crate::magic::MagicSnapshot,
     /// Map markers whose flags differ from their records'.
     pub markers: crate::markers::MarkerSnapshot,
-    /// Who is inside which trigger volume.
-    pub triggers: crate::triggers::TriggerSnapshot,
+    pub next_sound_instance: i32,
+    /// The owners scripts gave references.
+    pub owners: crate::owners::OwnerSnapshot,
+    /// Actor and the package it runs.
+    pub packages: Vec<(GlobalFormId, GlobalFormId)>,
+    /// Objects whose update registrations wait for a reload.
+    pub paused: Vec<Handle>,
+    /// Who caught the player pickpocketing, and when.
+    pub pickpocket: crate::pickpocket::PickpocketSnapshot,
     /// The player's level, experience and perk points, and the levels
     /// leveled things keep.
     pub progression: crate::progression::ProgressionSnapshot,
+    /// Bases whose protected flag scripts set.
+    pub protected: Vec<(GlobalFormId, bool)>,
+    pub quests: Vec<(GlobalFormId, QuestState)>,
+    /// Faction, other faction, reaction.
+    pub reactions: Vec<(GlobalFormId, GlobalFormId, u32)>,
+    pub refs: Vec<RefSnapshot>,
+    pub refused_quests: Vec<GlobalFormId>,
+    pub registrations: Vec<(Handle, String, EventKind)>,
     /// When the player left each cell (they reset after the respawn
     /// hours).
     pub resets: crate::cell_resets::ResetSnapshot,
-    /// The owners scripts gave references.
-    pub owners: crate::owners::OwnerSnapshot,
+    /// Actors tied to vehicles ([`crate::vehicle`]).
+    pub riders: Vec<(GlobalFormId, GlobalFormId)>,
+    pub rng: u64,
+    /// `Say` stacks: a load ends them (the lines were being said).
+    pub say_waiting: Vec<u64>,
+    /// The scenes that play.
+    pub scenes: crate::scenes::SceneSnapshot,
+    /// Words of power, voice slots and recovery.
+    pub shouts: crate::shouts::ShoutSnapshot,
+    /// What the waited-on instances play, by instance: a load plays them
+    /// again (a save without them has each wait return at once).
+    pub sound_plays: Vec<crate::sound::SoundPlay>,
+    /// `PlayAndWait` stacks by sound instance.
+    pub sound_waiting: Vec<(i32, u64)>,
+    /// Who the player bribed or intimidated.
+    pub speech: crate::speech::SpeechSnapshot,
+    pub started_once: Vec<GlobalFormId>,
+    /// The misc stats counted ([`crate::stats`]), by lowercase name.
+    pub stats: Vec<(String, i32)>,
+    /// What the story manager remembers.
+    pub story: crate::story::StorySnapshot,
+    /// The player's teammates, sorted.
+    pub teammates: Vec<GlobalFormId>,
+    pub teleports: Vec<Teleport>,
+    /// Carts tied to horses ([`crate::tether`]).
+    pub tethers: Vec<(GlobalFormId, crate::tether::Tether)>,
+    pub timers: Vec<TimerSnapshot>,
+    /// Who is inside which trigger volume.
+    pub triggers: crate::triggers::TriggerSnapshot,
+    pub user_logs: Vec<String>,
+    pub vm: VmSnapshot,
+    /// The sky's weather: current, outgoing, transition, override.
+    pub weather: crate::weather::WeatherState,
 }
 
 /// What [`Runtime::restore`] could not bring back.
@@ -423,131 +428,150 @@ impl Runtime {
         let guard_resets = guard.resets_snapshot();
         let guard_owners = guard.owners_snapshot();
         let State {
-            // Caches of records, rebuilt on demand.
-            world: _,
-            defs: _,
-            imads: _,
-            types: _,
-            unique_refs: _,
-            legacy_prefixes: _,
-            keywords: _,
-            evaluator: _,
-            ref_baseline: _,
-            quests,
-            started_once,
-            aliases,
+            actors,
             // Rebuilt from `aliases` on restore.
             alias_index: _,
-            // Saved above (`changed_refs`).
-            refs: _,
-            globals,
+            // Rebuilt from the aliases.
+            alias_table: _,
+            aliases,
+            // Timers and who greeted are per session ([`crate::ambient`]).
+            ambient: _,
             // Animation event registrations are not saved (the host tells
             // the graphs again after a load); the waits are, to end them.
             anim,
-            // Debug output and diagnostics, not game state.
-            messages: _,
-            messages_dropped: _,
-            data_errors: _,
-            unfilled_aliases: _,
-            unfilled_by_fill: _,
-            user_logs,
-            commands,
-            // Emptied by every run of the scripts, so never set when saved.
-            start_waiting: _,
-            refused_quests,
-            lookups,
-            rng,
-            sounds,
-            dialogue,
-            // The player's ids come from Skyrim.esm.
-            player: _,
-            player_base: _,
-            timers,
-            clock_real,
-            clock_game,
-            actors,
-            forms,
-            // Change journals for the host: a load re-shows everything.
+            barter,
+            books,
+            cell_load_due: _,
+            // A change journal for the host: a load re-shows everything.
             changed: _,
-            open_changed: _,
-            enable_flips: _,
+            character,
+            clock_game,
+            clock_real,
+            commands,
+            controls,
+            crafting,
+            crime,
+            // Debug output and diagnostics, not game state.
+            data_errors: _,
+            // A cache of records, rebuilt on demand.
+            defs: _,
+            dialogue,
+            // A change journal for the host: a load re-shows everything.
             enable_flipped: _,
+            // A change journal for the host: a load re-shows everything.
+            enable_flips: _,
+            // A cache of records, rebuilt on demand.
+            evaluator: _,
+            favorites,
             // Pending OnLoad/OnUnload checks run within the frame that
             // flipped them; 3D is rebuilt when the host reloads the cells.
             flipped: _,
-            three_d: _,
-            loaded_refs,
-            // Left out ([`crate::created`]).
-            temporary,
-            paused,
-            weather,
+            forms,
+            // Only while a time skip runs; a save has the timers due.
+            game_updates_held: _,
+            globals,
+            // A cache of records, rebuilt on demand.
+            imads: _,
             inventories,
+            // A cache of records, rebuilt on demand.
+            keywords: _,
+            // A cache of records, rebuilt on demand.
+            legacy_prefixes: _,
+            level_hold: _,
+            loaded_refs,
+            lockpicking,
+            lookups,
             magic,
-            // Who lies thrown down is not saved: a save stands them up
-            // where they lie ([`crate::ragdoll`]).
-            ragdoll: _,
-            shouts,
+            markers,
+            // Debug output and diagnostics, not game state.
+            messages: _,
+            // Debug output and diagnostics, not game state.
+            messages_dropped: _,
+            // A change journal for the host: a load re-shows everything.
+            open_changed: _,
+            paused,
             // Records, and what is worked out from the actors' perks
             // (the perks themselves are saved with the actors).
             perks: _,
-            crime,
-            barter,
-            lockpicking,
             pickpocket,
-            speech,
-            crafting,
-            books,
-            controls,
-            tethers,
-            favorites,
-            markers,
-            teammates,
-            progression: _,
-            // Saved with the progression.
-            training: _,
-            level_hold: _,
-            scenes,
-            story,
-            // Timers and who greeted are per session ([`crate::ambient`]).
-            ambient: _,
-            // Only while a time skip runs; a save has the timers due.
-            game_updates_held: _,
+            // The player's ids come from Skyrim.esm.
+            player: _,
+            player_base: _,
             player_cell: _,
-            cell_load_due: _,
-            shown_cells: _,
-            // Rebuilt from the aliases.
-            alias_table: _,
-            character,
+            progression: _,
+            quests,
             // A request the host has not taken is not saved.
             race_menu: _,
+            // Who lies thrown down is not saved: a save stands them up
+            // where they lie ([`crate::ragdoll`]).
+            ragdoll: _,
+            // A cache of records, rebuilt on demand.
+            ref_baseline: _,
+            // Saved above (`changed_refs`).
+            refs: _,
+            refused_quests,
+            riders,
+            rng,
             save_requests: _,
+            scenes,
+            shouts,
+            shown_cells: _,
+            sounds,
+            speech,
+            // Emptied by every run of the scripts, so never set when saved.
+            start_waiting: _,
+            started_once,
+            story,
+            teammates,
+            // Left out ([`crate::created`]).
+            temporary,
+            tethers,
+            // Pending OnLoad/OnUnload checks run within the frame that
+            // flipped them; 3D is rebuilt when the host reloads the cells.
+            three_d: _,
+            timers,
+            // Saved with the progression.
+            training: _,
             triggers,
+            // A cache of records, rebuilt on demand.
+            types: _,
+            // Debug output and diagnostics, not game state.
+            unfilled_aliases: _,
+            // Debug output and diagnostics, not game state.
+            unfilled_by_fill: _,
+            // A cache of records, rebuilt on demand.
+            unique_refs: _,
+            user_logs,
+            weather,
+            // A cache of records, rebuilt on demand.
+            world: _,
         } = &mut *guard;
-        let character = character.clone();
-        let scenes = scenes.snapshot();
-        let story = story.snapshot();
-        let crafting = crafting.snapshot();
         let barter = barter.snapshot();
-        let lockpicking = lockpicking.snapshot();
-        let pickpocket = pickpocket.snapshot();
-        let speech = speech.snapshot();
         let books = books.snapshot();
-        let favorites = favorites.snapshot();
-        let tethers = tethers.iter().map(|(c, t)| (*c, *t)).collect();
+        let character = character.clone();
         let controls = crate::player_controls::ControlsState {
             turn: None,
             ..controls.clone()
         };
+        let crafting = crafting.snapshot();
+        let crime = crime.snapshot();
+        let favorites = favorites.snapshot();
+        let (inventories, items) = inventories.snapshot();
+        let lockpicking = lockpicking.snapshot();
+        let magic = magic.snapshot();
         let markers = markers.snapshot();
-        let teammates = teammates.iter().copied().collect();
-        let triggers = triggers.snapshot();
+        let owners = guard_owners;
+        let pickpocket = pickpocket.snapshot();
         let progression = guard_progression;
         let resets = guard_resets;
-        let owners = guard_owners;
-        let magic = magic.snapshot();
+        let riders = riders.iter().map(|(r, v)| (*r, *v)).collect();
+        let scenes = scenes.snapshot();
         let shouts = shouts.snapshot();
-        let crime = crime.snapshot();
-        let (inventories, items) = inventories.snapshot();
+        let speech = speech.snapshot();
+        let story = story.snapshot();
+        let teammates = teammates.iter().copied().collect();
+        let tethers = tethers.iter().map(|(c, t)| (*c, *t)).collect();
+        let triggers = triggers.snapshot();
         let crate::weather::WeatherData {
             state: weather,
             // The host reports where the player is every frame.
@@ -777,71 +801,72 @@ impl Runtime {
 
         let temporary = temporary.clone();
         let mut snap = RuntimeSnapshot {
-            vm,
-            attached,
-            fragments,
-            teleports,
-            quests,
-            started_once,
-            aliases,
-            refs,
-            created_refs: *created,
-            globals,
-            user_logs,
-            commands,
-            refused_quests: refused_quests.clone(),
-            rng: *rng,
-            next_sound_instance: *next_instance,
-            sound_waiting,
-            sound_plays,
-            anim_waiting: anim.waiting_stacks(),
-            say_waiting,
-            timers,
-            clock_real: *clock_real,
-            clock_game: *clock_game,
-            actors,
             actor_values,
-            combat_targets,
-            reactions,
-            essential,
-            protected,
-            stats,
-            packages,
-            evaluate: evaluate.clone(),
-            form_lists,
-            leveled,
-            keyword_data,
-            registrations,
-            inventory_filters,
-            loaded,
-            paused,
-            dialogue_said,
-            dialogue_added,
-            dialogue_talked,
-            weather: *weather,
-            inventories,
-            items,
-            magic,
-            shouts,
-            crime,
+            actors,
+            aliases,
+            anim_waiting: anim.waiting_stacks(),
+            attached,
             barter,
-            lockpicking,
-            pickpocket,
-            speech,
-            scenes,
-            story,
-            crafting,
             books,
-            controls,
-            tethers,
-            favorites,
             character,
+            clock_game: *clock_game,
+            clock_real: *clock_real,
+            combat_targets,
+            commands,
+            controls,
+            crafting,
+            created_refs: *created,
+            crime,
+            dialogue_added,
+            dialogue_said,
+            dialogue_talked,
+            essential,
+            evaluate: evaluate.clone(),
+            favorites,
+            form_lists,
+            fragments,
+            globals,
+            inventories,
+            inventory_filters,
+            items,
+            keyword_data,
+            leveled,
+            loaded,
+            lockpicking,
+            magic,
             markers,
-            teammates,
-            triggers,
-            progression,
-            resets,
+            next_sound_instance: *next_instance,
             owners,
+            packages,
+            paused,
+            pickpocket,
+            progression,
+            protected,
+            quests,
+            reactions,
+            refs,
+            refused_quests: refused_quests.clone(),
+            registrations,
+            resets,
+            riders,
+            rng: *rng,
+            say_waiting,
+            scenes,
+            shouts,
+            sound_plays,
+            sound_waiting,
+            speech,
+            started_once,
+            stats,
+            story,
+            teammates,
+            teleports,
+            tethers,
+            timers,
+            triggers,
+            user_logs,
+            vm,
+            weather: *weather,
         };
         snap.leave_out(&temporary);
         snap
@@ -1135,6 +1160,7 @@ impl Runtime {
         st.favorites.restore(&snap.favorites);
         st.controls = snap.controls.clone();
         st.tethers = snap.tethers.iter().copied().collect();
+        st.riders = snap.riders.iter().copied().collect();
         st.markers.restore(&snap.markers);
         st.restore_teammates(&snap.teammates);
         st.character = snap.character.clone();
