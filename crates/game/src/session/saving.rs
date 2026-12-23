@@ -57,6 +57,15 @@ impl<A: AudioOut> Session<A> {
         if !self.player_controls().saving {
             return self.refuse_save(what, "saving is turned off for now");
         }
+        // Between a place and the next, the state and the player's position
+        // do not belong together; a save asked of the main menu is still
+        // to come.
+        if self.travel.is_waiting() {
+            return self.refuse_save(what, "you are on the way somewhere");
+        }
+        if self.menu_load.is_some() {
+            return self.refuse_save(what, "a load is in progress");
+        }
         let check = self.saves.flow.check_save();
         if let saves::SaveCheck::Refuse(why) = check {
             return self.refuse_save(what, why);
@@ -226,7 +235,9 @@ impl<A: AudioOut> Session<A> {
             return Err("a load is in progress");
         }
         let warm = sc.host.reference_ids();
-        // A load asked for takes the place of the one after a death.
+        // A load asked for takes the place of the one after a death, and
+        // of the main menu's.
+        self.menu_load = None;
         self.saves.after_death = None;
         self.saves.death_older = None;
         self.saves.loading = Some(saves::spawn_load(path, world, vfs, sc.log.clone(), warm));
@@ -306,6 +317,11 @@ impl<A: AudioOut> Session<A> {
         // so they must not load into the restored game.
         let here = self.player_state().space;
         let same_space = l.player.is_none_or(|p| p.space == here);
+        // The player flies or walks as when saved (before the trip, which
+        // places the walking body).
+        if l.player.is_some_and(|p| p.flying != (self.rig.mode() == Mode::Fly)) {
+            self.toggle_fly();
+        }
         // Spaces prefetched or just left hold bodies picked for the game
         // left behind.
         self.travel.discard_staged();
@@ -399,9 +415,17 @@ impl<A: AudioOut> Session<A> {
         );
         // Who was in which trigger is the save's to say.
         self.rig.world.forget_occupants();
+        // The music and sounds scripts asked for go with their game.
+        if let Some(audio) = self.audio.as_mut() {
+            audio.forget_game();
+        }
+        // A new game still starting, or its opening waiting for it, never
+        // comes over the loaded one.
+        self.opening_wanted = false;
         let Some(sc) = self.scripts.as_mut() else {
             return;
         };
+        sc.drop_boot();
         let old = sc
             .host
             .load_runtime(l.runtime, Some(l.info.game_days), same_space);

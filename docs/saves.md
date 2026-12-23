@@ -238,6 +238,15 @@ and each actor resumes from its memory; bodies and ragdolls take their saved
 state as they come into the world. The player travels to the saved spot,
 across spaces if needed.
 
+**What a load takes away.** Nothing of the game left behind carries over:
+a new game still starting is dropped, so it never replaces the loaded one;
+items dropped since the save go, as do the music, sounds and category changes
+scripts asked for (none of them is saved, so the place's own music starts
+again); and who had left their cell is what the save says. The player flies
+or walks as saved. While a trip is under way (a door, fast travel, a script's
+move, a load's own) nothing is saved, the autosave included: the state and the
+player's place do not belong together until the arrival.
+
 ## What is not saved
 
 - An actor's trip between cells while away from the player: it re-routes

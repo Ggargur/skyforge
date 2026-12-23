@@ -1025,6 +1025,42 @@ fn music_follows_the_location_and_the_script_stack() {
 }
 
 #[test]
+fn a_load_stops_what_scripts_played_pushed_and_changed() {
+    let mut a = audio();
+    let cells = [gid(ROOM)];
+    settle(&mut a, Vec3::ZERO, &cells, gid(ROOM));
+    a.requests(
+        vec![
+            SoundRequest::Play {
+                instance: 1,
+                sound: gid(FIRE_SOUN),
+                source: None,
+            },
+            SoundRequest::MusicAdd(gid(DREAD)),
+            SoundRequest::Category {
+                category: gid(CAT_FX),
+                volume: Some(0.5),
+                frequency: None,
+                muted: None,
+                paused: None,
+            },
+        ],
+        |_| None,
+    );
+    a.update(frame(Vec3::ZERO, &cells, Some(gid(ROOM))));
+    assert_eq!(a.music.current(), Some(gid(DREAD)));
+    let voice = a.script_voices[&1];
+    let key = a.bank.category(gid(CAT_FX)).expect("category").key;
+    let changed = a.out.categories[&key].0;
+    a.forget_game();
+    assert!(a.out.stopped.contains(&voice));
+    assert!(a.script_voices.is_empty() && a.script_instances.is_empty());
+    a.update(frame(Vec3::ZERO, &cells, Some(gid(ROOM))));
+    assert_eq!(a.music.current(), Some(gid(EXPLORE)));
+    assert_eq!(a.out.categories[&key].0, changed * 2.0);
+}
+
+#[test]
 fn footsteps_play_at_the_feet_from_the_actors_set() {
     let mut a = audio();
     let actor = gid(0xB00);

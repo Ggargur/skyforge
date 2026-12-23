@@ -449,6 +449,11 @@ impl<S, L> Flow<S, L> {
         self.load_trip = true;
     }
 
+    /// No trip is under way: one a load started arrived or was given up.
+    pub fn load_trip_over(&mut self) {
+        self.load_trip = false;
+    }
+
     /// The player arrived somewhere through a door or a load's trip:
     /// whether to autosave.
     pub fn arrived(&mut self) -> bool {
