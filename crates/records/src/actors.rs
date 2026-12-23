@@ -118,6 +118,8 @@ pub struct Npc<'a> {
     pub perks: Vec<(FormRef, u8)>,
     /// `CRIF`: the faction that takes its crimes, and crimes against it.
     pub crime_faction: Option<FormRef>,
+    /// Its tint layers, in file order.
+    pub tints: Vec<NpcTint>,
     pub subrecords: Vec<Subrecord<'a>>,
     pub unknown: Vec<Unknown<'a>>,
 }
@@ -303,6 +305,21 @@ impl<'a> RecordView<'a> for Npc<'a> {
                         Some(parse(d, |c| Ok([c.u32()?, c.u32()?, c.u32()?, c.u32()?]))?)
                 }
                 b"FTST" => v.face_texture = Some(parse(d, |c| c.form())?),
+                b"TINI" => v.tints.push(NpcTint {
+                    index: parse(d, |c| c.u16())?,
+                    preset: -1,
+                    ..NpcTint::default()
+                }),
+                b"TINC" | b"TINV" | b"TIAS" => {
+                    let Some(t) = v.tints.last_mut() else {
+                        return Ok(false);
+                    };
+                    match sig {
+                        b"TINC" => t.color = parse(d, |c| Ok([c.u8()?, c.u8()?, c.u8()?, c.u8()?]))?,
+                        b"TINV" => t.value = parse(d, |c| c.u32())?,
+                        _ => t.preset = parse(d, |c| c.i16())?,
+                    }
+                }
                 b"FMRI" => v.face_parts.push((parse(d, |c| c.u32())?, Vec::new())),
                 b"FMRS" => {
                     if d.len() % 4 != 0 {
@@ -542,8 +559,43 @@ impl AttackData {
     }
 }
 
+/// A tint layer of a race's head (`TINI`, `TINT`, `TINP`, `TIND`, then
+/// its presets; xEdit "Tint Assets").
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct RaceTint {
+    pub index: u16,
+    /// `TINT`: the mask texture, as stored (under `textures/`).
+    pub file: String,
+    /// `TINP`: what it paints (xEdit "Mask Type": 6 the skin tone, 7 war
+    /// paint, 14 dirt); 0 without one.
+    pub mask: u16,
+    /// `TIND`: the default preset's colour (`CLFM`).
+    pub default: Option<FormRef>,
+    pub presets: Vec<TintPreset>,
+}
+
+/// A colour offered for a [`RaceTint`]: `TINC`, `TINV`, `TIRS`.
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+pub struct TintPreset {
+    pub color: FormRef,
+    /// How strongly it covers, 0..=1.
+    pub value: f32,
+    pub index: u16,
+}
+
+/// A tint layer of an `NPC_`: `TINI`, `TINC`, `TINV`, `TIAS`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct NpcTint {
+    pub index: u16,
+    pub color: [u8; 4],
+    /// How strongly it covers, in percent.
+    pub value: u32,
+    /// The race preset it came from, -1 none.
+    pub preset: i16,
+}
+
 /// A race's head data for one sex.
-#[derive(Debug, Clone, PartialEq, Eq, Default)]
+#[derive(Debug, Clone, PartialEq, Default)]
 pub struct RaceHeadData {
     /// `HEAD`: the default head parts (`HDPT`), in file order (xEdit lists
     /// them under `INDX` 0..: hair, face, mouth, eyes, eyebrows).
@@ -556,6 +608,8 @@ pub struct RaceHeadData {
     /// `FTSM` / `FTSF`: the face texture sets (`TXST`) offered as the
     /// complexion.
     pub face_textures: Vec<FormRef>,
+    /// The tint layers, in file order: the order they are painted in.
+    pub tints: Vec<RaceTint>,
 }
 
 impl Race<'_> {
@@ -682,6 +736,36 @@ impl<'a> RecordView<'a> for Race<'a> {
                     v.head_data[usize::from(sig == b"FTSF")]
                         .face_textures
                         .push(set);
+                }
+                b"TINI" => match sex.filter(|_| in_head).and_then(|i| v.head_data.get_mut(i)) {
+                    Some(h) => h.tints.push(RaceTint {
+                        index: parse(d, |c| c.u16())?,
+                        ..RaceTint::default()
+                    }),
+                    None => return Ok(false),
+                },
+                b"TINT" | b"TINP" | b"TIND" | b"TINC" | b"TINV" | b"TIRS" => {
+                    let layer = sex
+                        .filter(|_| in_head)
+                        .and_then(|i| v.head_data.get_mut(i))
+                        .and_then(|h| h.tints.last_mut());
+                    let Some(layer) = layer else {
+                        return Ok(false);
+                    };
+                    match sig {
+                        b"TINT" => layer.file = text(d).into_owned(),
+                        b"TINP" => layer.mask = parse(d, |c| c.u16())?,
+                        b"TIND" => layer.default = Some(parse(d, |c| c.form())?),
+                        b"TINC" => layer.presets.push(TintPreset {
+                            color: parse(d, |c| c.form())?,
+                            ..TintPreset::default()
+                        }),
+                        _ => match layer.presets.last_mut() {
+                            Some(p) if sig == b"TINV" => p.value = parse(d, |c| c.f32())?,
+                            Some(p) => p.index = parse(d, |c| c.u16())?,
+                            None => return Ok(false),
+                        },
+                    }
                 }
                 b"DFTM" => v.head_data[0].default_face_texture = Some(parse(d, |c| c.form())?),
                 b"DFTF" => v.head_data[1].default_face_texture = Some(parse(d, |c| c.form())?),
