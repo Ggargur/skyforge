@@ -185,8 +185,13 @@ impl<A: AudioOut> Session<A> {
             self.help_request(request);
         }
         for shown in m.shown {
-            if let Message::Shown { message, args } = shown {
-                let text = self.message_text(message, &args, None);
+            if let Message::Shown {
+                message,
+                args,
+                quest,
+            } = shown
+            {
+                let text = self.message_text(message, &args, quest);
                 self.notify(&text);
             }
         }

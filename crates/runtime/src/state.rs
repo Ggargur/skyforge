@@ -50,6 +50,8 @@ pub enum Message {
     Shown {
         message: GlobalFormId,
         args: [f32; 9],
+        /// The record's owner quest, for the text's alias tags.
+        quest: Option<GlobalFormId>,
     },
     /// `Message.ShowAsHelpMessage`: the text of `message`, until the input
     /// event `event` is performed.

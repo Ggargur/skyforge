@@ -6,7 +6,7 @@
 //! ([`Message::Shown`]) and `Show` returns -1 at once.
 //!
 //! The number returned is the button's place among all the record's
-//! buttons, shown or not: `PortalGemSocket01Script` of the game's data
+//! buttons, shown or not: `PortalGemSocket01SCRIPT` of the game's data
 //! removes the blue gem for 0, the green for 1 and so on, while its
 //! message (`PortalGemPlaceMessage`) shows only the gems the player has.
 //! The same data has the buttons' conditions count the player's items on
@@ -14,12 +14,16 @@
 //!
 //! # Sources
 //!
-//! The CK wiki's "Show - Message" page, read as a web search's excerpt (the
-//! page itself refuses automated readers): a message box returns the button
-//! pressed, 0 for the `Ok` of a box without buttons, and -1 at once for a
-//! message that is not a box. The scripts and records named above.
-//! TODO(unverified): what a box whose buttons are all hidden returns (none
-//! of the game's can be), and whether the original shows the title.
+//! `Source/Scripts/Message.psc` in the game data's `Scripts.zip` (the
+//! Creation Kit's script sources): a message box waits until it is closed
+//! and returns the button hit; any other message, or one that went wrong,
+//! returns -1. The CK wiki's "Show - Message" page, read as a web search's
+//! excerpt (the page refuses automated readers): a box without buttons has
+//! an `Ok` that returns 0. The scripts and records named above.
+//! TODO(unverified): what a box whose buttons are all hidden returns (each
+//! of the game's has one without conditions), whether the original shows
+//! the title (`FULL`, not shown here), and whether a button's text takes
+//! arguments or tags (not here; none of the game's has any).
 
 use std::sync::atomic::{AtomicU64, Ordering};
 
@@ -278,7 +282,11 @@ pub(crate) fn register_latent(vm: &mut Vm, shared: &Shared) {
             st.questions.ask(c.stack, Some(id), args);
             NativeResult::Suspend
         } else {
-            st.push_message(Message::Shown { message: id, args });
+            st.push_message(Message::Shown {
+                message: id,
+                args,
+                quest: form.quest,
+            });
             NativeResult::Return(Value::Int(-1))
         }
     });

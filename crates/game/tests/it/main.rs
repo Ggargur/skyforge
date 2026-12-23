@@ -58,6 +58,7 @@ mod magic_menu;
 mod magic_menu_real;
 mod main_menu_real;
 mod map_markers;
+mod message_real;
 mod mare_real;
 mod materials_real;
 mod models_real;
