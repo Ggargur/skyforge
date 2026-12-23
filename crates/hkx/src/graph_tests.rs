@@ -2569,6 +2569,7 @@ fn a_machine_in_sync_with_the_sneak_starts_in_its_state() {
         sit.sync_variable = Some(variable);
         let p = Project::new(character("male"), vec![("Behaviors\\Root.hkx".into(), g)]);
         let mut a = Instance::new(&p);
+        a.update(&p, 0.0);
         a.set_named(&p, name, 2.0);
         a.send_named(&p, "sitEnter");
         a.update(&p, 0.0);

@@ -399,10 +399,15 @@ during a block). The states of an attack, a draw or a sheathe, a block, a
 bow shot and a cast end in standing ones, so without this the player
 glided in its idle afterwards.
 
-`SneakStart` and `SprintStart` are repeated because the locomotion state
-machine that `moveStart` enters starts upright and running, as does the one
-a draw or a landing returns to; a graph already sneaking or sprinting takes
-neither event. A block is the exception: in first person it takes
+The human graph's locomotion, standing idle and several weapon machines are
+in sync mode (`startStateMode` 1) with `iIsInSneak`: entered while sneaking
+they start in their sneaking state, so no frame shows the standing pose
+(before, the body stood up for about 0.2 s as it started or stopped walking,
+#452). `SneakStart` and `SprintStart` are still repeated for the machines that
+are not, which start upright or running (the one `moveStart` enters for a
+sprint, or a draw or a landing returns to); a graph already sneaking or
+sprinting takes neither event. Other sync variables are not followed
+(TODO(unverified): when the engine writes them). A block is the exception: in first person it takes
 `SneakStart` and gives up its pose for the sneaking idle, so the events wait
 until the block ends. The graph of an NPC in the AI's sneaking stance is told the
 same `iIsInSneak`, `SneakStart` and `SneakStop`; nothing puts a person in
