@@ -9,8 +9,10 @@
 //!
 //! Nothing here is saved: it follows from the quests and aliases.
 //!
-//! TODO(unverified): the subject and target of the conditions, that a
-//! disabled reference has no marker, and what the game shows for a
+//! The conditions are the target reference's (CK wiki "Quest Objectives
+//! Tab", which also has none run on a Target).
+//!
+//! TODO(unverified): that a disabled reference has no marker, and what the game shows for a
 //! reference carried by an actor or a container (here nothing).
 
 use sky_conditions::Subjects;
