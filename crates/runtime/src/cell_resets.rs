@@ -62,7 +62,11 @@
 //! properties as the plugin gives them, the old run's waits, latent calls
 //! and queued events ended, registrations gone, `OnInit` queued, and
 //! `OnReset` after the reference's next `OnCellAttach` (CK wiki "OnReset -
-//! ObjectReference").
+//! ObjectReference"). A reference whose "Respawn" flag is off keeps
+//! everything, an actor too.
+//!
+//! Scripts ask for one reference's reset with `ObjectReference.Reset`
+//! ([`crate::reset_natives`]).
 //!
 //! A follower away from home stays the player's teammate, and one told to
 //! wait still waits; a dead one that respawns is a teammate no longer
@@ -277,6 +281,9 @@ impl State {
         }
         match self.reference(id).map(|s| (s.signature, s.cell)) {
             // An actor that stays as it is keeps what its scripts know of it.
+            // TODO(unverified): an actor moved out of its record's cell
+            // keeps its scripts (it keeps what it carries), another object
+            // a script moved away does not.
             Some((signature, cell)) if signature == *b"ACHR" => {
                 !self.is_teammate(id) && !self.moved_from_record(id, cell) && self.respawns(id)
             }
@@ -321,6 +328,7 @@ impl State {
         if id == self.player
             || !(actor_to_reset || self.holds_inventory(id))
             || !self.world.reference_resets(id)
+            || !self.respawn_flagged(id)
         {
             return;
         }
@@ -377,7 +385,7 @@ impl State {
     }
 
     /// Whether `holder` has an inventory to reset.
-    fn holds_inventory(&self, holder: GlobalFormId) -> bool {
+    pub(crate) fn holds_inventory(&self, holder: GlobalFormId) -> bool {
         self.inventories.filled.contains(&holder)
             || self.inventories.by_holder.contains_key(&holder)
     }
@@ -399,14 +407,7 @@ impl State {
         self.forget_derived(id);
         self.forget_inventory(id);
         self.set_teammate(id, false, true);
-        self.set_combat_target(id, None);
-        self.controls.restrained.remove(&id);
-        self.actors.ghosts.remove(&id);
-        self.actors.pc_dialogue.remove(&id);
-        self.actors.flying.remove(&id);
-        // A respawn parts a cart and its horse.
-        self.tethers.retain(|&cart, t| cart != id && t.horse != id);
-        self.riders.retain(|&r, v| r != id && *v != id);
+        self.end_ordeal(id);
         let home = self.ref_baseline.get(&id).map(|b| (b.position, b.angle));
         if let (Some((position, angle)), Some(Some(s))) = (home, self.refs.get_mut(&id)) {
             s.position = position;
@@ -416,10 +417,22 @@ impl State {
         self.note_changed(id);
     }
 
+    /// What a fight and the scripts put an actor in ends with a reset.
+    pub(crate) fn end_ordeal(&mut self, id: GlobalFormId) {
+        self.set_combat_target(id, None);
+        self.controls.restrained.remove(&id);
+        self.actors.ghosts.remove(&id);
+        self.actors.pc_dialogue.remove(&id);
+        self.actors.flying.remove(&id);
+        // A reset parts a cart and its horse.
+        self.tethers.retain(|&cart, t| cart != id && t.horse != id);
+        self.riders.retain(|&r, v| r != id && *v != id);
+    }
+
     /// A container that respawns empties and rolls its contents anew (a
     /// new seed from the game clock; a roll at the player's level, as the
     /// reference levels anew).
-    fn refill(&mut self, id: GlobalFormId) {
+    pub(crate) fn refill(&mut self, id: GlobalFormId) {
         let was_filled = self.inventories.filled.contains(&id);
         self.forget_inventory(id);
         if was_filled {

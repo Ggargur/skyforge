@@ -327,8 +327,9 @@ left alone):
   Essential flag, or a script that made it so) stands alive again where
   its record placed it, with its actor values, effects and inventory as
   new (CK "Actor Data", UESP "Mod File Format/NPC_"). An actor of a
-  leveled list is the `NPC_` the list gives. One that starts dead, or is
-  disabled, stays as it is. The flags are the base data's: an NPC that
+  leveled list is the `NPC_` the list gives. One that starts dead, is
+  disabled or is flagged "No Respawn" stays as it is (the flag keeps a
+  container's contents too). The flags are the base data's: an NPC that
   uses a template's base data has the template's (`TODO(unverified)`
   that "Use Base Data" covers them; the vanilla bandits, draugr and
   skeevers respawn read so).
@@ -376,8 +377,22 @@ cells that reset (7017 persistent, 239 forced into an alias). 692 scripts
 are on those, 367 of which keep a variable or a state (14534 references)
 and 68 of which have `OnReset` (6809 references).
 
-`ObjectReference.Reset` and `Cell.Reset` are not implemented (#448): the
-`Reset()` many `OnReset` handlers call on themselves does nothing but log.
+#### `ObjectReference.Reset`
+
+A script asks for one reference's reset (`sky_runtime::reset_natives`; CK
+wiki "Reset - ObjectReference",
+<https://ck.uesp.net/wiki/Reset_-_ObjectReference>): back to its editor
+place, or to the target when the reference is loaded; its inventory as
+new, whatever a container's Respawn flag; an actor alive again, with full
+values and no effects but its abilities', its factions kept. A door or
+container gets its record's lock and open state back. The enable state
+stays. A reference made at play has no editor place and stays where it
+is.
+
+It does not start the reference's scripts over or send `OnReset`: shipped
+traps call `self.Reset()` in `OnReset` and go on (`TODO(unverified)` for
+the native; CK wiki "ResetReference" says the console command leaves
+script variables). `Cell.Reset` is not implemented (#448).
 
 None of this has a save section of its own: the dead flag, the actor's
 place, the inventories and the scripts' variables are in the sections they

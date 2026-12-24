@@ -731,6 +731,7 @@ pub fn library() -> Vec<Script> {
                 p.extend([("m", "Int"), f]);
                 nat("None", &p)
             })
+            .func("", "Reset", nat("None", &[("t", "ObjectReference")]))
             .func("", "GetDistance", nat("Float", &[("o", "ObjectReference")]))
             .func("", "GetWorldSpace", nat("WorldSpace", &[]))
             .func(
