@@ -14,6 +14,7 @@ mod blood;
 mod books_real;
 mod calendar_real;
 mod carts_real;
+mod claw_doors_real;
 mod cells;
 mod collision_vs_render;
 mod combat;

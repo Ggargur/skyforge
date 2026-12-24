@@ -1,0 +1,210 @@
+//! Every claw door of the masters (`HallofStoriesKeyholeScript`) on the
+//! game data: with the claw, its rings turned as often as their scripts
+//! ask and then the keyhole, all by call, its base goes down. The one with
+//! no claw is opened by its back activator. Never runs in CI:
+//!
+//! ```text
+//! SKYRIM_DATA="<Skyrim>/Data" cargo test -p sky-game \
+//!     --test it claw_doors_real:: -- --ignored --nocapture
+//! ```
+
+use std::collections::BTreeMap;
+use std::path::PathBuf;
+use std::sync::Arc;
+use std::time::Duration;
+
+use glam::Vec3;
+use sky_game::boot::{GameLog, VfsScripts};
+use sky_game::scripts::{CellKey, FrameInput, HostConfig, ScriptHost};
+use sky_game::setup::load_cell;
+use sky_game::sink::RecordingScene;
+use sky_game::sky::SkyClock;
+use sky_loadorder::GlobalFormId;
+use sky_papyrus::Value;
+use sky_records::vmad::{PropertyValue, vmad_of};
+use sky_runtime::{Runtime, form_handle};
+use sky_world::World;
+
+/// What the door's scripts were given.
+struct Door {
+    keyhole: GlobalFormId,
+    base: GlobalFormId,
+    /// `None` for a door with no claw: its back activator opens it.
+    claw: Option<GlobalFormId>,
+    back: Option<GlobalFormId>,
+    /// Each ring and how many turns it is from its solved state.
+    rings: Vec<(GlobalFormId, i32)>,
+}
+
+/// The properties of the script `name` on `id`'s record.
+fn properties(world: &World<'_>, id: GlobalFormId, name: &str) -> Option<Vec<(String, i64)>> {
+    let plugin = world.winner(id)?;
+    world
+        .with_record(id, |_, body| {
+            let vmad = vmad_of(body).ok()??;
+            let script = vmad
+                .scripts
+                .iter()
+                .find(|s| s.name.0.eq_ignore_ascii_case(name.as_bytes()))?;
+            let value = |v: &PropertyValue<'_>| match v {
+                PropertyValue::Int(n) => Some(i64::from(*n)),
+                PropertyValue::Object(o) => world
+                    .load_order()
+                    .resolve(plugin, o.form.0)
+                    .ok()
+                    .and_then(|g| i64::try_from(g.0).ok()),
+                _ => None,
+            };
+            Some(
+                script
+                    .properties
+                    .iter()
+                    .filter_map(|p| {
+                        let key = String::from_utf8_lossy(p.name.0).to_ascii_lowercase();
+                        Some((key, value(&p.value)?))
+                    })
+                    .collect(),
+            )
+        })?
+        .ok()?
+}
+
+fn doors(world: &World<'_>) -> Vec<Door> {
+    let mut out = Vec::new();
+    for keyhole in world.ids_with_signature(*b"REFR") {
+        let Some(props) = properties(world, keyhole, "HallofStoriesKeyholeScript") else {
+            continue;
+        };
+        let id = |n: i64| GlobalFormId(n.unsigned_abs());
+        let of = |key: &str| props.iter().find(|p| p.0 == key).map(|p| p.1);
+        let rings = ["largering", "mediumring", "smallring"]
+            .iter()
+            .filter_map(|k| of(k))
+            .map(|n| {
+                let ring = properties(world, id(n), "HallofStoriesDiskScript").expect("a ring");
+                let state = |key: &str| ring.iter().find(|p| p.0 == key).map_or(0, |p| p.1);
+                let turns = (state("solvestate") - state("initialstate")).rem_euclid(3);
+                (id(n), turns as i32)
+            })
+            .collect();
+        let Some(base) = of("doorbase") else {
+            println!("{keyhole:?}: no door");
+            continue;
+        };
+        out.push(Door {
+            keyhole,
+            base: id(base),
+            claw: of("mymiscobject").map(id),
+            back: of("backdooractivator").map(id),
+            rings,
+        });
+    }
+    out
+}
+
+fn run(host: &mut ScriptHost, scene: &mut RecordingScene, seconds: f32) {
+    let dt = 1.0 / 30.0;
+    for i in 0..(seconds / dt) as u32 {
+        host.frame(
+            scene,
+            &FrameInput {
+                dt: Duration::from_secs_f32(dt),
+                clock: SkyClock::new(12.0, i as f32 * dt),
+                player: Vec3::ZERO,
+                yaw: 0.0,
+            },
+        );
+    }
+}
+
+/// Plays `door` in its cell; what did not happen.
+fn play(host: &mut ScriptHost, door: &Door) -> Vec<String> {
+    let mut scene = RecordingScene::default();
+    let mut wrong = Vec::new();
+    let activate = |host: &mut ScriptHost, scene: &mut RecordingScene, id| {
+        let rt = host.runtime_mut().expect("runtime");
+        let player = rt.player();
+        rt.activate(id, Some(player));
+        run(host, scene, 7.0);
+    };
+    run(host, &mut scene, 2.0);
+    let rt = host.runtime_mut().expect("runtime");
+    let player = rt.player();
+    if let Some(claw) = door.claw {
+        rt.add_item(player, claw, 1);
+        for &(ring, turns) in &door.rings {
+            for _ in 0..turns {
+                let before = host.object_pose(ring);
+                activate(host, &mut scene, ring);
+                if host.object_pose(ring) == before {
+                    wrong.push(format!("ring {ring:?} did not turn"));
+                }
+            }
+        }
+    }
+    let shut = host.object_pose(door.base);
+    let used = door.claw.map_or(door.back, |_| Some(door.keyhole));
+    activate(host, &mut scene, used.expect("a claw or a back activator"));
+    run(host, &mut scene, 20.0);
+    if door.claw.is_some() {
+        let vm = host.runtime().expect("runtime").vm();
+        let solved = vm.get_variable_on(form_handle(door.keyhole), "::puzzleSolved_var");
+        if !matches!(solved, Some(Value::Bool(true))) {
+            wrong.push("not solved".into());
+        }
+    }
+    if host.object_pose(door.base) == shut {
+        wrong.push("the door did not move".into());
+    }
+    wrong
+}
+
+#[test]
+#[ignore = "needs SKYRIM_DATA"]
+fn every_claw_door_opens_to_its_combination() {
+    let Some(data) = std::env::var_os("SKYRIM_DATA").map(PathBuf::from) else {
+        return;
+    };
+    let first = load_cell(&data, None, None, "BleakFallsBarrow02").expect("the barrow");
+    let world = Arc::clone(&first.world);
+    let mut cells: BTreeMap<String, Vec<Door>> = BTreeMap::new();
+    for door in doors(&world) {
+        let cell = world.reference_cell(door.keyhole);
+        let name = cell.and_then(|c| {
+            world
+                .interior_edids()
+                .find(|e| world.interior_id(e) == Some(c))
+                .map(str::to_string)
+        });
+        match name {
+            Some(name) => cells.entry(name).or_default().push(door),
+            None => println!("{:?}: in no interior", door.keyhole),
+        }
+    }
+    let mut failed = Vec::new();
+    let mut played = 0;
+    for (cell, doors) in &cells {
+        let setup = load_cell(&data, None, None, cell).expect("a cell");
+        // Each door in a new game: one opens others of its cell.
+        for door in doors {
+            let mut rt = Runtime::new(
+                Arc::clone(&setup.world),
+                VfsScripts(Arc::clone(&setup.vfs)),
+                GameLog::new(None).expect("log"),
+            );
+            rt.start_new_game().expect("startup");
+            let mut host = ScriptHost::new(HostConfig::default());
+            host.set_runtime(rt);
+            host.cell_loaded(CellKey::Interior, setup.refs.clone());
+            let wrong = play(&mut host, door);
+            println!("{cell} {:?}: {wrong:?}", door.keyhole);
+            played += 1;
+            if !wrong.is_empty() {
+                failed.push((cell.clone(), door.keyhole, wrong));
+            }
+        }
+    }
+    println!("{played} claw doors played");
+    assert!(played >= 17, "{played}");
+    assert!(failed.is_empty(), "{failed:#?}");
+}
