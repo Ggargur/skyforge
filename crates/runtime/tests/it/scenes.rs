@@ -37,6 +37,10 @@ const Q_VARS: u32 = 0x0100_0D22;
 const S_WAITS: u32 = 0x0100_0E05;
 const S_READY: u32 = 0x0100_0E06;
 const GET_VM_QUEST_VARIABLE: u16 = 629;
+/// A phase that ends once its first action is complete, its second still
+/// running.
+const S_FIRST: u32 = 0x0100_0E07;
+const IS_SCENE_ACTION_COMPLETE: u16 = 550;
 const T_A: u32 = 0x0100_1100;
 const T_B: u32 = 0x0100_1101;
 const T_HIT: u32 = 0x0100_1102;
@@ -413,10 +417,23 @@ fn scene_plugin() -> Vec<u8> {
         None,
         &[go_is_set()],
     );
+    let first = scene(
+        S_FIRST,
+        Q_VARS,
+        0,
+        &[(
+            vec![],
+            vec![ctda(EQ, 1.0, IS_SCENE_ACTION_COMPLETE, S_FIRST, 1)],
+        )],
+        &[0],
+        &[timer(0, 1.0), timer(0, 100.0)],
+        None,
+        &[],
+    );
     f.extend(group(
         *b"SCEN",
         0,
-        &[talk, gated, later, staged, after, waits, ready].concat(),
+        &[talk, gated, later, staged, after, waits, ready, first].concat(),
     ));
 
     let refs = [
@@ -615,6 +632,18 @@ fn a_phase_waits_for_a_script_variable() {
     set_go(&mut rt);
     secs(&mut rt, 0.1);
     assert!(!rt.scene_playing(own(S_WAITS)));
+}
+
+#[test]
+fn a_phase_ends_on_an_action_being_complete_whatever_the_others_do() {
+    let mut rt = fresh();
+    rt.start_quest(own(Q_VARS));
+    rt.run_ops(1_000_000);
+    assert!(rt.start_scene(own(S_FIRST), true));
+    secs(&mut rt, 0.5);
+    assert!(rt.scene_playing(own(S_FIRST)));
+    secs(&mut rt, 1.0);
+    assert!(!rt.scene_playing(own(S_FIRST)));
 }
 
 #[test]

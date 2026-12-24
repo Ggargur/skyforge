@@ -258,9 +258,11 @@ has run). The conditions read the scripts' variables (`GetVMQuestVariable`,
 `GetVMScriptVariable`: 80 scenes' phases wait on them, 5 scenes' own conditions). A script's
 `Start` of one of those 5 is answered after that call, when the VM is to hand. A phase whose start
 conditions fail is skipped, and they are read only once the completion fragment of the phase
-before has finished, also across a save. A phase ends when
-every action that ends in it is done and its completion conditions pass; a dialogue action is
-done when the line was said (the host's `say_finished`, or after 120 s), a timer when its
+before has finished, also across a save. A phase ends when every action that ends in it is
+complete, or, if it has completion conditions, when those are true whatever its actions do (CK
+wiki "Scenes Tab"; `IsSceneActionComplete` is how most of them name an action). Where one of the
+conditions cannot be answered, the actions are waited for as well. A dialogue action is complete
+when the line was said (the host's `say_finished`, or after 120 s), a timer when its
 seconds ran out, a package action when the actor arrived (or after 60 s). The packages are put
 first in the actor's list and taken away when the scene lets go of them
 ([`scene_host.rs`](../crates/game/src/session/scene_host.rs)). Scripts on the scene get
