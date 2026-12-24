@@ -4,16 +4,19 @@
 //! with
 //! `SKYRIM_DATA="<Skyrim>/Data" cargo test -p sky-runtime --test it barter_real:: -- --ignored --nocapture`.
 
+use crate::common;
+
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
 
 use sky_esp::Subrecords;
 use sky_loadorder::GlobalFormId;
-use sky_papyrus::{MemoryLog, ScriptSource};
-use sky_runtime::barter::{BYPASS_KEYWORDS, SPEECH, Trade};
+use sky_papyrus::{MemoryLog, ObjRef, ScriptSource, Value};
+use sky_runtime::PackagePhase;
+use sky_runtime::barter::{BYPASS_KEYWORDS, BYPASS_STOLEN, SPEECH, Trade, VendorPlace};
 use sky_runtime::magic::Cast;
-use sky_runtime::{DialogueLine, Runtime};
+use sky_runtime::{DialogueLine, Runtime, form_handle};
 use sky_vfs::Vfs;
 use sky_world::World;
 
@@ -309,4 +312,195 @@ fn night_thief_adds_to_the_chance_on_a_sleeping_victim() {
     assert!((asleep - awake - 25.0).abs() < 1e-3, "{awake} -> {asleep}");
     rt.set_sleeping(belethor, false);
     assert!((rt.pickpocket_chance(&gold) - awake).abs() < 1e-3);
+}
+
+/// The placed actor whose base is `base`, wherever it is.
+fn placed(world: &World<'_>, rt: &Runtime, base: &str) -> GlobalFormId {
+    world
+        .ids_with_signature(*b"ACHR")
+        .into_iter()
+        .find(|&r| rt.base_of(r).is_some_and(|b| edid(world, b) == base))
+        .unwrap_or_else(|| panic!("{base}"))
+}
+
+/// The record of type `sig` named `name`.
+fn form(world: &World<'_>, sig: &[u8; 4], name: &str) -> GlobalFormId {
+    world
+        .ids_with_signature(*sig)
+        .into_iter()
+        .find(|&id| edid(world, id) == name)
+        .unwrap_or_else(|| panic!("{name}"))
+}
+
+/// #487: a merchant chest holds more than its vendor sells. UESP
+/// "Skyrim:Merchants" (the Merchant perk: a dozen ingredients apothecaries
+/// "normally are unable to sell") and "Skyrim:Orgnar" (his chest's recipes
+/// are not on his list, so he does not offer them).
+#[test]
+#[ignore = "needs SKYRIM_DATA"]
+fn vanilla_vendors_sell_what_is_on_their_list() {
+    let Some((world, vfs)) = open() else { return };
+    let mut rt = new_game(&world, &vfs);
+    let me = rt.player();
+    // Every chest is rolled at the highest level, so that the rare lists
+    // give something too.
+    rt.set_actor_value(me, "Level", 81.0);
+    let names = |rt: &mut Runtime, base: &str| {
+        let who = placed(&world, rt, base);
+        let v = rt.vendor_of(who).expect("a vendor");
+        let chest = rt.stock_vendor(&v).expect("a chest");
+        // What the leveled lists might not roll this time.
+        for (sig, name) in [
+            (b"BOOK", "SpellTomeFlames"),
+            (b"INGR", "BearClaws"),
+            (b"WEAP", "IronSword"),
+        ] {
+            rt.add_item(chest, form(&world, sig, name), 1);
+        }
+        let stock = rt.inventory(chest).items;
+        let sold = rt.for_sale(&v);
+        let held: Vec<String> = stock
+            .keys()
+            .filter(|f| !sold.contains_key(f))
+            .map(|&f| edid(&world, f))
+            .collect();
+        eprintln!("{base}: {} kinds, not for sale: {held:?}", stock.len());
+        let sold: Vec<String> = sold.keys().map(|&f| edid(&world, f)).collect();
+        (held, sold)
+    };
+    let has = |v: &[String], n: &str| v.iter().any(|x| x == n);
+    let (held, sold) = names(&mut rt, "Alvor");
+    assert!(has(&held, "SpellTomeFlames") && has(&held, "BearClaws"));
+    assert!(has(&sold, "IronSword") && !has(&sold, "Gold001"));
+    let (held, sold) = names(&mut rt, "Arcadia");
+    assert!(has(&held, "BearClaws") && has(&held, "IronSword"));
+    assert!(sold.len() > 10, "{sold:?}");
+    let (held, sold) = names(&mut rt, "Belethor");
+    assert_eq!(held, ["Gold001"]);
+    assert!(has(&sold, "SpellTomeFlames") && has(&sold, "IronSword"));
+    // Every vendor of a dozen has something to sell, the two of the
+    // Bannered Mare through the faction with a list.
+    for base in DOZEN.iter().chain(&["Saadia"]) {
+        let (_, sold) = names(&mut rt, base);
+        assert!(!sold.is_empty(), "{base} sells nothing");
+    }
+    // The Merchant perk: the whole chest but the gold.
+    let merchant = rt.find_perk("Merchant").expect("Merchant");
+    assert!(rt.add_perk(me, merchant));
+    let (held, _) = names(&mut rt, "Arcadia");
+    assert_eq!(held, ["Gold001"]);
+}
+
+/// Merchants of different kinds: general goods, smith, apothecary, inn,
+/// court wizard, fence, caravan, street stall, a trainer who sells, a
+/// fletcher's shop, a village store, a clothier.
+const DOZEN: [&str; 12] = [
+    "Belethor",
+    "Alvor",
+    "Arcadia",
+    "Hulda",
+    "FarengarSecretFire",
+    "Tonilia",
+    "Risaad",
+    "CarlottaValentia",
+    "EorlundGrayMane",
+    "Elrindir",
+    "LucanValerius",
+    "Endarie",
+];
+
+/// #487: most vanilla merchants have no package that offers services, so
+/// their faction's hours and place count; each of a dozen trades at some
+/// hour. UESP: Belethor, Arcadia and Endarie 8am to 8pm, Carlotta from
+/// 8am, Elrindir "all day and night".
+#[test]
+#[ignore = "needs SKYRIM_DATA"]
+fn each_of_a_dozen_merchants_trades_at_some_hour() {
+    let Some((world, vfs)) = open() else { return };
+    let mut rt = new_game(&world, &vfs);
+    let hour = GlobalFormId::new(0, 0x38);
+    let hours = |rt: &mut Runtime, base: &str| {
+        let who = placed(&world, rt, base);
+        // Outdoor stalls and forges: the game places them elsewhere (at
+        // home) and their packages walk them there, which no AI does here.
+        let v = rt.vendor_of(who).expect("a vendor");
+        if let VendorPlace::Near { reference, .. } = v.faction.place {
+            let object = |id| ObjRef::new(form_handle(id), "ObjectReference");
+            let to = Value::Object(object(reference));
+            common::call(rt, object(who), "MoveTo", vec![to]);
+        }
+        let open: Vec<u32> = (0..24)
+            .filter(|&h| {
+                assert!(rt.set_global(hour, h as f32 + 0.5));
+                rt.offers_services_now(who) == Some(true)
+            })
+            .collect();
+        eprintln!("{base} trades in the hours {open:?}");
+        open
+    };
+    for base in DOZEN {
+        assert!(!hours(&mut rt, base).is_empty(), "{base} never trades");
+    }
+    let day: Vec<u32> = (8..20).collect();
+    for base in ["Belethor", "Arcadia", "Endarie", "CarlottaValentia"] {
+        assert_eq!(hours(&mut rt, base), day, "{base}");
+    }
+    assert_eq!(hours(&mut rt, "Elrindir").len(), 24);
+}
+
+/// Delphine lets rooms and is in no vendor faction: her package at the inn
+/// is one that offers services (CK wiki "GetOffersServicesNow").
+#[test]
+#[ignore = "needs SKYRIM_DATA"]
+fn delphine_offers_services_by_her_package() {
+    let Some((world, vfs)) = open() else { return };
+    let mut rt = new_game(&world, &vfs);
+    let delphine = placed(&world, &rt, "Delphine");
+    assert!(rt.vendor_of(delphine).is_none());
+    assert_eq!(rt.offers_services_now(delphine), Some(false));
+    let package = form(&world, b"PACK", "DelphineInnServices6x18");
+    rt.package_event(delphine, PackagePhase::Begin, package);
+    assert_eq!(rt.offers_services_now(delphine), Some(true));
+}
+
+/// The Fence perk sets the value that lifts the stolen check, and what the
+/// Investor line gives a merchant counts in its purse.
+#[test]
+#[ignore = "needs SKYRIM_DATA"]
+fn the_fence_and_investor_perks() {
+    /// The invest line whose fragment is `TIF__000AF18E`.
+    const INVEST_INFO: u32 = 0x000A_F18E;
+    let Some((world, vfs)) = open() else { return };
+    let mut rt = new_game(&world, &vfs);
+    let me = rt.player();
+    let g = |local: u32| GlobalFormId::new(0, local);
+    let belethor = placed(&world, &rt, "Belethor");
+    let v = rt.vendor_of(belethor).expect("Belethor trades");
+    assert!(!rt.vendor_buys(&v, g(IRON_SWORD), true));
+    let fence = rt.find_perk("Fence").expect("Fence");
+    assert!(rt.add_perk(me, fence));
+    assert!(rt.actor_value(me, BYPASS_STOLEN).unwrap_or(0.0) > 0.0);
+    assert!(rt.vendor_buys(&v, g(IRON_SWORD), true));
+
+    rt.stock_vendor(&v).expect("a chest");
+    let before = rt.vendor_gold(&v);
+    rt.add_item(me, g(GOLD), 500);
+    let info = g(INVEST_INFO);
+    let topic = world
+        .topics_with_infos()
+        .find(|&t| world.topic_infos(t).contains(&info))
+        .expect("the invest line's topic");
+    rt.dialogue_line_ended(&DialogueLine {
+        info,
+        topic,
+        speaker: belethor,
+        responses: Vec::new(),
+        goodbye: false,
+    });
+    for _ in 0..10 {
+        rt.run_ops(1_000_000);
+    }
+    let after = rt.vendor_gold(&v);
+    eprintln!("Belethor's purse {before} -> {after}");
+    assert_eq!(after, before + 500);
 }

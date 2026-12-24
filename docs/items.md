@@ -328,25 +328,46 @@ vendor faction with a chest. A `FACT` record's vendor fields (xEdit):
 |---|---|
 | `DATA` flag `0x4000` | A vendor faction |
 | `VEND` | A form list of the keywords the vendor buys and sells |
-| `VENC` | The vendor's chest (a placed container): its wares and its gold |
+| `VENC` | The vendor's chest (a placed container): what it holds for sale, and its gold |
 | `VENV` | Hours, radius, then "only buys stolen items" (byte 8, set on the nine Thieves Guild fences) and "not in list" (byte 9: anything without the list's keywords) |
 
-What the vendor buys: an item with a keyword of the list (or without one,
-inverted), never gold. Stolen items only a fence buys (it buys clean ones
-too); a merchant is not offered the player's stolen items. An item bought
-from a fence stays stolen here; whether it does in the original is not
-verified.
+**What is traded.** An item with a keyword of the list (or without one,
+inverted), never gold. The same rule says what of the chest is for sale (CK
+wiki "Faction": the vendor "will not sell items in this container unless
+they also match the vendor's buy/sell list"). "This container" is the chest:
+what the vendor carries is not offered. Over the five masters' leveled lists
+that leaves out, among others, spell tomes (25 blacksmith factions),
+enchanted rings, necklaces and circlets (22), 15 ingredients and potions
+without a keyword (apothecaries), Orgnar's recipes, eight master scrolls
+(spell vendors) and Elrindir's leather, leather strips, iron ingots and
+torches. UESP "Skyrim:Merchants" speaks of bugged chest items the player can
+buy only with the Merchant perk, and "Skyrim:Orgnar" of his recipes; its
+merchandise tables list what a chest holds, these among it, not what is
+offered. A vendor faction with no list, not inverted, sells nothing
+(vanilla's second Bannered Mare faction, whose members that are innkeepers
+trade through the first).
+Stolen items only a fence buys (it buys clean ones too); a merchant is not
+offered the player's stolen items. An item bought from a fence stays stolen
+here; whether it does in the original is not verified.
 
-**Hours and place** (`GetOffersServicesNow`). The service topics (barter,
-training, repair, rent a room...) are behind this condition, which is true
-for an actor in a vendor faction that is open: the game hour is within the
-`VENV` start and end hour (the end excluded; start after end runs through
-midnight; equal hours mean all day), and the actor is where the faction's
-`PLVD` says: in the cell it names, or within the `VENV` radius of the
-reference it names. Other location kinds are not checked, and a dead actor
-serves no one. Not done (#487): the CK wiki's "GetOffersServicesNow" asks
-whether the actor's current package offers services. Not verified against a
-public source: the open end, and equal hours as all day.
+**Services** (`GetOffersServicesNow`). The service topics (barter, training,
+repair, rent a room...) are behind this condition. It is true for an actor
+whose current package has the "Offers Services" flag (`PKDT` 0x1; CK wiki
+"GetOffersServicesNow"), and for one in a vendor faction that is open: the
+game hour is within the `VENV` start and end hour (the end excluded; start
+after end runs through midnight; equal hours mean all day), and the actor is
+where the faction's `PLVD` says: in the cell it names, or within the `VENV`
+radius of the reference it names. Other location kinds are not checked, and
+a dead actor serves no one.
+
+The faction rule is needed: 85 vanilla packages carry the flag, and of the
+NPC records in vendor factions (the followers' faction aside) only 30 of 187 list one;
+Belethor, Arcadia and Hulda list none, while their "what have you got for
+sale" topics ask the condition. The flag is what lets Delphine, in no vendor
+faction, rent a room. Stall and forge vendors serve only at their stall (the
+faction's reference). Not verified
+against a public source: that a flagged package also counts outside a
+member's faction hours, the open end, and equal hours as all day.
 
 **Prices** (UESP "Skyrim:Speech"). With the player's Speech `s` (capped at
 100) the factor is `fBarterMax − (fBarterMax − fBarterMin) × s / 100`
@@ -368,8 +389,17 @@ Haggling (10%) at buying 10% cheaper and selling 10% dearer.
 **The Merchant perk** ("Can sell any type of item to any kind of
 merchant") gives the player an ability whose effect sets the actor value
 `BypassVendorKeywordCheck`: while it is above 0 every vendor buys any
-playable item, whatever its list says. Gold is still not traded, and a
-vendor that does not buy stolen goods still refuses them.
+playable item, whatever its list says, and its whole chest but the gold is
+for sale (UESP "Skyrim:Merchants"). Gold is still not traded, and a vendor
+that does not buy stolen goods still refuses them.
+
+**The Fence perk** sets `BypassVendorStolenCheck`: every vendor then buys
+stolen goods its list allows. The perk's description says the vendor must be
+invested in; UESP "Skyrim:Speech" reports any merchant, as a confirmed bug.
+
+**The Investor perk**'s dialogue moves 500 gold to the vendor itself and sets
+a global that makes its chest's lists add 500 at later restocks. The first
+counts because a vendor's gold includes what it carries (below).
 
 **The Master Trader perk** ("Every merchant in the world gains 1000 gold
 for bartering") sets a global (`PerkMasterTrader`) through its quest
@@ -381,7 +411,9 @@ perk gets it only at its next restock.
 **Trades.** Buying takes as many as the player can pay for. Selling pays
 what the vendor has when it cannot pay in full (a "raw deal"): the menu asks
 first with `sNotEnoughVendorGold`. The vendor's gold is the gold in its
-chest.
+chest and its own (UESP "Skyrim:Merchants": pocket change "is added to the
+merchant-specific gold"); it pays its own first. TODO(unverified): the
+order.
 
 **Restocking.** A vendor's chest fills from its record when trading first
 opens it, and again (emptied first, leveled lists rolled anew) once
@@ -474,10 +506,10 @@ skipped).
 
 ## Not done
 
-- Barter follow-ups (#278): the Fence perk (`BypassVendorStolenCheck`;
-  its description asks the vendor to be invested in), the Investor perk
-  (a quest and its dialogue), and a message when the player cannot afford
-  an item (no game setting holds one; the trade just does not happen).
+- Barter follow-ups (#278): goods a vendor carries (UESP "Skyrim:Merchants":
+  sold with the Merchant perk; hunters and peddlers trade without a filled
+  chest), and a message when the player cannot afford an item (no game
+  setting holds one; the trade just does not happen).
   Skill experience and the player's level are in
   [Progression](progression.md).
 - Lockpicking and pickpocketing follow-ups (#150): the Skeleton Key's model,
