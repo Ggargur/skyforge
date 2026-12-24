@@ -16,8 +16,22 @@ use crate::travel::SpaceKey;
 
 /// What is under `feet` for a footstep's sound: the landscape, or a
 /// placed object's Havok material.
-fn ground_under(world: &sky_physics::CollisionWorld, feet: Vec3) -> crate::audio::Ground {
+fn ground_under(
+    world: &sky_physics::CollisionWorld,
+    feet: Vec3,
+    height: f32,
+) -> crate::audio::Ground {
     use crate::audio::Ground;
+    // Feet in water no deeper than one wades: the splashing step.
+    // TODO(unverified): no public source says from which depth on a step
+    // sounds wet, nor when the puddle material is used.
+    let wade = height * sky_physics::player::SWIM_DEPTH;
+    if world
+        .water_surface(feet)
+        .is_some_and(|s| s > feet.z && s - feet.z <= wade)
+    {
+        return Ground::Water;
+    }
     match world.ground_hit_below(feet + Vec3::Z * 40.0, 120.0) {
         Some(h) => match (h.surface, h.material) {
             (sky_physics::HitSurface::Terrain(_), _) => Ground::Land,
@@ -89,8 +103,9 @@ impl<A: AudioOut> Session<A> {
             footsteps.extend(self.strides.update(me, p.feet(), p.grounded(), world_dt));
         }
         // What each foot came down on: a ray into the collision.
+        let height = rig.player().config().height;
         for s in &mut footsteps {
-            s.ground = ground_under(&rig.world, s.feet);
+            s.ground = ground_under(&rig.world, s.feet, height);
         }
         let runtime = self.scripts.as_mut().and_then(|s| s.host.runtime_mut());
         // The weather is heard outdoors only.
