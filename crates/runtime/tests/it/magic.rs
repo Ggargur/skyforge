@@ -1305,7 +1305,13 @@ fn a_ward_stops_only_what_comes_from_the_front() {
     let (player, npc) = (rt.player(), gid(GUARD));
     // The player faces east (90 degrees); the caster stands round it.
     stand(&mut rt, player, [0.0, 0.0, 0.0], 90.0);
-    for (off, warded) in [(0.0, true), (40.0, true), (-40.0, true), (50.0, false), (180.0, false)] {
+    for (off, warded) in [
+        (0.0, true),
+        (40.0, true),
+        (-40.0, true),
+        (50.0, false),
+        (180.0, false),
+    ] {
         let (sin, cos) = (90.0f32 + off).to_radians().sin_cos();
         stand(&mut rt, npc, [sin * 300.0, cos * 300.0, 0.0], 0.0);
         hold_ward(&mut rt, 1.0, 0.1);
