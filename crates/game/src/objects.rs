@@ -45,8 +45,12 @@ const SETTLE_STEP: f32 = 0.5;
 /// frame of a slow machine.
 const STRIKING_SECONDS: f32 = 0.2;
 
-/// Events kept for a graph to take later; more in one frame are lost.
+/// Events kept for a graph to take later; more are lost.
 const MOST_HELD: usize = 8;
+
+/// Updates a held event waits for a graph to raise nothing: one that
+/// raises events every update gets it anyway.
+const MOST_WAITED: u8 = 8;
 
 /// A model's behavior project and what poses its nodes.
 pub struct ObjectModel {
@@ -207,6 +211,8 @@ struct Object {
     /// sends the next before the graph has moved on the others of that
     /// update (a spike wall's `180Back` after `Done` and `Trans`).
     held: Vec<String>,
+    /// Updates the held events have waited.
+    waited: u8,
 }
 
 impl Object {
@@ -278,6 +284,7 @@ impl ObjectGraphs {
             unmoved: f32::INFINITY,
             owes: false,
             held: Vec::new(),
+            waited: 0,
         };
         o.graph.hold_user_controlled();
         if let Some(kept) = kept {
@@ -336,7 +343,8 @@ impl ObjectGraphs {
             return true;
         };
         let p = &o.model.project;
-        if o.owes && p.event(event).is_some() {
+        // Behind those already held, whatever the graph owes now.
+        if (o.owes || !o.held.is_empty()) && p.event(event).is_some() {
             if o.held.len() < MOST_HELD {
                 o.held.push(event.to_owned());
             }
@@ -401,9 +409,19 @@ impl ObjectGraphs {
             });
             let events = o.raised();
             o.owes = !o.graph.raised().is_empty();
-            // Behind what the graph raised itself, which it takes first.
-            for event in std::mem::take(&mut o.held) {
-                o.graph.send_named(&o.model.project, &event);
+            // Held while the graph has its own still to take: behind one
+            // its state takes, this one would be lost.
+            if !o.held.is_empty() {
+                o.waited += 1;
+                if o.owes && o.waited < MOST_WAITED {
+                    o.still = 0.0;
+                    self.active.insert(id);
+                } else {
+                    o.waited = 0;
+                    for event in std::mem::take(&mut o.held) {
+                        o.graph.send_named(&o.model.project, &event);
+                    }
+                }
             }
             out.push(Stepped {
                 states,
@@ -414,5 +432,106 @@ impl ObjectGraphs {
             });
         }
         out
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use sky_hkx::behavior::{
+        BehaviorGraph, CharacterData, Node, NodeKind, State, StateMachine, Transition,
+        transition_flags,
+    };
+
+    const EVENTS: [&str; 4] = ["Go", "Done", "Trans", "Back"];
+
+    /// A spike wall's shape: `Go` leads to a state that raises `Done` as it
+    /// is entered, whose next raises `Trans`, and only the one after takes
+    /// `Back`.
+    fn wall() -> ObjectModel {
+        let state = |id: i32, on: i32, enter: Vec<i32>| State {
+            id,
+            name: format!("S{id}"),
+            generator: None,
+            transitions: vec![Transition {
+                event: on,
+                to_state: (id + 1) % 4,
+                to_nested_state: 0,
+                priority: 0,
+                flags: transition_flags::DISABLE_CONDITION,
+                condition: None,
+                blend: None,
+                self_transition: 0,
+            }],
+            enter_events: enter,
+            exit_events: Vec::new(),
+            probability: 1.0,
+            enable: true,
+        };
+        let machine = Node {
+            class: "hkbStateMachine".into(),
+            name: "wall".into(),
+            bindings: Vec::new(),
+            kind: NodeKind::StateMachine(StateMachine {
+                start_state: 0,
+                states: vec![
+                    state(0, 0, vec![]),
+                    state(1, 1, vec![1]),
+                    state(2, 2, vec![2]),
+                    state(3, 3, vec![]),
+                ],
+                wildcard: Vec::new(),
+                self_transition: 0,
+                sync_variable: None,
+            }),
+        };
+        let graph = BehaviorGraph {
+            name: "Wall.hkb".into(),
+            root: Some(0),
+            variables: Vec::new(),
+            events: EVENTS.map(String::from).to_vec(),
+            nodes: vec![machine],
+        };
+        let character = CharacterData {
+            name: "Wall".into(),
+            rig: "skeleton.hkx".into(),
+            behavior: "Wall.hkx".into(),
+            animations: Vec::new(),
+            scale: 1.0,
+        };
+        let project = Arc::new(Project::new(character, vec![("Wall.hkx".into(), graph)]));
+        let mut first = Instance::new(&project);
+        first.update(&project, 0.0);
+        ObjectModel {
+            start: first.machine_states(),
+            events: Arc::new(AnimationGraph::new(EVENTS)),
+            project,
+            skeleton: Skeleton::default(),
+            rig: None,
+            clips: Vec::new(),
+            blocks: Vec::new(),
+        }
+    }
+
+    #[test]
+    fn an_event_sent_while_the_graph_owes_waits_until_it_owes_nothing() {
+        let id = GlobalFormId(1);
+        let mut graphs = ObjectGraphs::default();
+        graphs.insert(id, Arc::new(wall()), None);
+        let step = |graphs: &mut ObjectGraphs| {
+            let out = graphs.step(0.1);
+            out.into_iter().flat_map(|s| s.events).collect::<Vec<_>>()
+        };
+        graphs.send(id, "Go");
+        assert_eq!(step(&mut graphs), ["Done"]);
+        // Sent by the script that `Done` wakes: the graph has yet to take
+        // `Done`, and then `Trans`.
+        graphs.send(id, "Back");
+        assert_eq!(step(&mut graphs), ["Trans"]);
+        for _ in 0..3 {
+            step(&mut graphs);
+        }
+        let o = &graphs.objects[&id];
+        assert_eq!(o.states, o.model.start, "the wall is back");
     }
 }
