@@ -149,6 +149,7 @@ pub mod attacks;
 pub mod detection;
 pub mod killmove;
 mod magic;
+mod object_magic;
 pub mod player_turn;
 pub mod shout;
 pub mod style;
@@ -3521,9 +3522,10 @@ impl Combat {
             let seg = to - from;
             let len = seg.length();
             let wall = collision
-                .and_then(|c| match a.trap {
-                    Some(_) => c.world_ray_past(a.shooter.0, from, seg, len),
-                    None => c.world_ray(from, seg, len),
+                // Not stopped by the object it left, nor what that is in.
+                .and_then(|c| match a.trap.is_some() || !rt.is_living_kind(a.shooter) {
+                    true => c.world_ray_past(a.shooter.0, from, seg, len),
+                    false => c.world_ray(from, seg, len),
                 })
                 .map(|d| (d / len.max(1e-6)).clamp(0.0, 1.0));
             let mut best: Option<(f32, GlobalFormId)> = None;

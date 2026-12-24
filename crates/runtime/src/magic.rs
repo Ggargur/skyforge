@@ -2810,7 +2810,9 @@ impl State {
         let Some(def) = self.magic_item(item) else {
             return;
         };
-        if def.delivery == sky_records::magic::delivery::SELF {
+        if def.delivery != sky_records::magic::delivery::SELF && !self.is_living_kind(source) {
+            self.object_cast(item, source, caster, target);
+        } else if def.delivery == sky_records::magic::delivery::SELF {
             self.apply_magic(Cast {
                 item: &def,
                 target: source,

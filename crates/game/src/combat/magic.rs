@@ -301,6 +301,8 @@ pub(super) struct Spells {
     /// A push on the player, for the host.
     pub(super) player_knock: Option<Vec3>,
     /// Actors thrown to the ground, for the host ([`Combat::take_knockdowns`]).
+    /// What objects cast ([`super::object_magic`]).
+    pub(super) objects: super::object_magic::ObjectSpells,
     pub(super) knockdowns: Vec<Knockdown>,
     /// Summons for the host to bring ([`Combat::take_summons`]).
     pub(super) summons: Vec<Summon>,
@@ -351,6 +353,7 @@ impl Spells {
         self.knockdowns.clear();
         self.player_knock = None;
         self.summons.clear();
+        self.objects.clear();
         // `dual_on` stays: the next frame tells the runtime that nobody
         // casts now ([`Combat::sync_dual`]).
     }
@@ -1173,6 +1176,7 @@ impl Combat {
             }
         }
         self.spells.landed.clear();
+        self.object_magic(ai, scales, rt, player, collision, dt);
         for r in rt.take_cast_requests() {
             let Some(item) = rt.magic_item(r.item) else {
                 continue;
@@ -1467,9 +1471,10 @@ impl Combat {
         dir: Vec3,
         range: f32,
         except: GlobalFormId,
+        object: Option<GlobalFormId>,
     ) -> (Option<GlobalFormId>, Vec3) {
         let dir = dir.normalize_or(Vec3::X);
-        let wall = collision.and_then(|c| c.world_ray(from, dir, range));
+        let wall = collision.and_then(|c| wall_ahead(c, object, from, dir, range));
         let reach = wall.unwrap_or(range).min(range);
         let to = from + dir * reach;
         // Every frame for a stream: nothing is collected.
@@ -1518,6 +1523,7 @@ impl Combat {
             self.spells.dual_on.insert(d.caster);
         }
         let range = reach_of_spell(rt, item);
+        let object = (!rt.is_living_kind(d.caster)).then_some(d.caster);
         match item.delivery {
             delivery::SELF => {
                 let at = Self::spot_of(ai, scales, player, d.caster).map_or(d.from, |s| s.chest());
@@ -1550,7 +1556,9 @@ impl Combat {
                         _ => (None, d.from),
                     },
                     None => {
-                        Self::first_along(ai, rt, player, collision, d.from, d.dir, range, d.caster)
+                        Self::first_along(
+                            ai, rt, player, collision, d.from, d.dir, range, d.caster, object,
+                        )
                     }
                 };
                 if hit.is_some() {
@@ -1560,7 +1568,7 @@ impl Combat {
             delivery::TARGET_LOCATION => {
                 let dir = d.dir.normalize_or(Vec3::X);
                 let reach = collision
-                    .and_then(|c| c.world_ray(d.from, dir, range))
+                    .and_then(|c| wall_ahead(c, object, d.from, dir, range))
                     .unwrap_or(range);
                 // Effects without an area land on nobody here; a summon
                 // is the caster's own.
@@ -1592,7 +1600,7 @@ impl Combat {
                     let half = cone_half_angle(p.cone_spread);
                     let dir = d.dir.normalize_or(Vec3::X);
                     let wall = collision
-                        .and_then(|c| c.world_ray(d.from, dir, range))
+                        .and_then(|c| wall_ahead(c, object, d.from, dir, range))
                         .unwrap_or(range);
                     for (id, feet, radius, height) in Self::bodies(ai, rt, player) {
                         let chest = feet + Vec3::Z * height * CHEST;
@@ -1608,8 +1616,9 @@ impl Combat {
                     }
                     return;
                 }
-                let (hit, at) =
-                    Self::first_along(ai, rt, player, collision, d.from, d.dir, range, d.caster);
+                let (hit, at) = Self::first_along(
+                    ai, rt, player, collision, d.from, d.dir, range, d.caster, object,
+                );
                 if hit.is_some() || (d.seconds.is_none() && item.area() > 0) {
                     self.land(ai, rt, player, &d, hit, at);
                 }
@@ -1712,6 +1721,24 @@ impl Combat {
         seconds: Option<f32>,
         splash: bool,
     ) -> Applied {
+        let caster = match self.spells.objects.blames.get(&caster) {
+            Some(&actor) if !rt.is_living_kind(caster) => actor,
+            // An object's spell that nobody is blamed for: its effects,
+            // and nothing anyone did.
+            None if !rt.is_living_kind(caster) => {
+                if seconds.is_none() {
+                    spell_sound(rt, item, sound_type::ON_HIT, target);
+                }
+                return rt.apply_magic(Cast {
+                    item,
+                    target,
+                    caster: Some(caster),
+                    seconds,
+                    splash,
+                });
+            }
+            _ => caster,
+        };
         // Asked before the effects, as for a blow.
         let begun = rt.was_assaulted(target);
         let enemy = self.enemy_of_its_own(rt, target, caster, begun);
@@ -1797,6 +1824,21 @@ impl Combat {
         {
             self.touch(rt, attacker, target, &item, None, false);
         }
+    }
+}
+
+/// How far off the world stops a spell going from `from`; what `object`
+/// casts is not stopped by the object, nor by what it is set into.
+fn wall_ahead(
+    world: &CollisionWorld,
+    object: Option<GlobalFormId>,
+    from: Vec3,
+    dir: Vec3,
+    range: f32,
+) -> Option<f32> {
+    match object {
+        Some(o) => world.world_ray_past(o.0, from, dir, range),
+        None => world.world_ray(from, dir, range),
     }
 }
 

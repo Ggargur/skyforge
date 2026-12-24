@@ -433,6 +433,15 @@ fn spell_lights(f: &CombatFrame<'_, '_>) -> Vec<LightSource> {
             });
         }
     }
+    for (_, item, from, dir) in f.driver.combat.object_streams() {
+        if lights.len() < 8 {
+            lights.push(LightSource {
+                position: from + dir * 120.0,
+                hand: None,
+                light: item.casting_light(),
+            });
+        }
+    }
     for h in [HAND_LEFT, HAND_RIGHT] {
         if let Some(item) = f
             .driver

@@ -21,7 +21,7 @@ use sky_hkx::behavior::{
 use sky_hkx::graph::Project;
 use sky_loadorder::GlobalFormId;
 use sky_papyrus::MemorySource;
-use sky_physics::PlayerConfig;
+use sky_physics::{CollisionWorld, PlayerConfig};
 use sky_runtime::Runtime;
 use sky_runtime::actor_values::HitOutcome;
 use sky_runtime::magic::{Cast, FEET, HAND_LEFT, HAND_RIGHT};
@@ -161,6 +161,7 @@ struct Arena {
     player: Vec3,
     npc: GlobalFormId,
     hour: f64,
+    collision: Option<CollisionWorld>,
 }
 
 /// The innkeeper with `gear` at `at`, the player at the origin facing +x
@@ -219,6 +220,7 @@ fn arena(gear: impl FnOnce(&World<'_>) -> Gear, at: Vec3) -> Arena {
         player: Vec3::ZERO,
         npc,
         hour: 12.0,
+        collision: None,
     }
 }
 
@@ -243,7 +245,7 @@ impl Arena {
         self.driver.tick(AiFrame {
             world: &self.world,
             runtime: Some(&mut self.rt),
-            collision: None,
+            collision: self.collision.as_mut(),
             player: self.player,
             dt: DT,
             time: GameTime::from_days_since_start(self.hour / 24.0),
@@ -2458,4 +2460,101 @@ fn a_shot_of_an_object_brings_its_enchantment() {
     let took = health - a.av(npc, "Health");
     assert!(took > 11.0 && took <= 15.0, "{took}");
     assert_eq!(a.rt.combat_target(npc), None);
+}
+
+/// The inn's wall stands at x = 100 and faces +y: the object that casts.
+fn statue(a: &mut Arena) -> GlobalFormId {
+    let statue = fx::gid(fx::INN_WALL);
+    a.rt.reference_loaded(statue);
+    statue
+}
+
+#[test]
+fn an_objects_stream_burns_who_it_faces_and_nobody_is_blamed() {
+    let mut a = arena(bare, Vec3::new(100.0, 300.0, 0.0));
+    let (player, npc) = (a.rt.player(), a.npc);
+    a.tick();
+    let statue = statue(&mut a);
+    a.rt.cast_from(id(mx::FLAMES), statue, None, None);
+    let blows = a.run(1.0, |_, _| false);
+    close(a.av(npc, "Health"), 500.0 - 8.0);
+    close(a.av(player, "Magicka"), 200.0);
+    assert!(spells(&blows).is_empty(), "nobody struck: {blows:?}");
+    assert_eq!(a.rt.combat_target(npc), None);
+    assert_eq!(a.driver.combat.object_streams().count(), 1);
+
+    // Interrupted, it ends.
+    a.rt.interrupt_cast(statue);
+    a.tick();
+    assert_eq!(a.driver.combat.object_streams().count(), 0);
+    let health = a.av(npc, "Health");
+    a.run(1.0, |_, _| false);
+    assert!(a.av(npc, "Health") >= health - 0.2);
+
+    // So it does when its object goes, or a game is loaded.
+    a.rt.cast_from(id(mx::FLAMES), statue, None, None);
+    a.tick();
+    assert_eq!(a.driver.combat.object_streams().count(), 1);
+    a.rt.set_disabled(statue, true);
+    a.tick();
+    assert_eq!(a.driver.combat.object_streams().count(), 0);
+    a.rt.set_disabled(statue, false);
+    a.rt.cast_from(id(mx::FLAMES), statue, None, None);
+    a.tick();
+    a.driver.combat.loaded();
+    assert_eq!(a.driver.combat.object_streams().count(), 0);
+}
+
+#[test]
+fn an_objects_stream_does_not_burn_who_stands_behind_it() {
+    let mut a = arena(bare, Vec3::new(100.0, -300.0, 0.0));
+    let npc = a.npc;
+    a.tick();
+    let statue = statue(&mut a);
+    a.rt.cast_from(id(mx::FLAMES), statue, None, None);
+    a.run(1.0, |_, _| false);
+    close(a.av(npc, "Health"), 500.0);
+}
+
+#[test]
+fn a_remote_cast_blames_its_actor() {
+    let mut a = arena(bare, Vec3::new(100.0, 300.0, 0.0));
+    let (player, npc) = (a.rt.player(), a.npc);
+    a.tick();
+    let statue = statue(&mut a);
+    a.rt.cast_from(id(mx::FLAMES), statue, Some(player), None);
+    let blows = a.run(1.0, |_, _| false);
+    assert!(
+        spells(&blows).iter().all(|b| b.attacker == player) && !spells(&blows).is_empty(),
+        "{blows:?}"
+    );
+    assert_eq!(a.rt.combat_target(npc), Some(player));
+}
+
+/// A ridge of ground across the way along +y, at y = 512.
+fn ridge_along_x() -> CollisionWorld {
+    let source: sky_physics::ModelSource = Arc::new(|p: &str| Err(format!("{p}: not found")));
+    let mut w = CollisionWorld::new(source, 1, sky_physics::LayerMask::CHARACTER_DEFAULT);
+    let mut heights = vec![-200.0f32; 33 * 33];
+    for col in 0..33 {
+        heights[12 * 33 + col] = 600.0;
+    }
+    w.add_terrain(1, glam::Vec2::new(-2048.0, -1024.0), heights, [false; 4]);
+    assert!(w.settle(std::time::Duration::from_secs(5)));
+    w
+}
+
+#[test]
+fn a_wall_stops_what_an_object_casts() {
+    for wall in [false, true] {
+        let mut a = arena(bare, Vec3::new(100.0, 900.0, 0.0));
+        let npc = a.npc;
+        a.collision = wall.then(ridge_along_x);
+        a.tick();
+        let statue = statue(&mut a);
+        a.rt.reference_loaded(npc);
+        a.rt.cast_from(id(mx::FIREBOLT), statue, None, Some(npc));
+        a.run(1.5, |_, _| false);
+        assert_eq!(a.av(npc, "Health") < 500.0, !wall, "{wall}");
+    }
 }

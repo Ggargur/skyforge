@@ -280,6 +280,7 @@ pub(crate) struct State {
     /// Trap hits to be dealt this frame ([`crate::traps`]); not saved.
     pub(crate) trap_hits: Vec<crate::traps::TrapHit>,
     pub(crate) shots: Vec<crate::traps::ObjectShot>,
+    pub(crate) object_magic: crate::traps::ObjectMagic,
     /// `fLeveledActorMult*`, once read.
     pub(crate) level_mults: Option<[f32; 4]>,
     /// What scripts play ([`crate::script_effects`]).
@@ -588,6 +589,7 @@ impl State {
             shake: None,
             trap_hits: Vec::new(),
             shots: Vec::new(),
+            object_magic: Default::default(),
             level_mults: None,
             script_effects: Default::default(),
             teammates: Default::default(),

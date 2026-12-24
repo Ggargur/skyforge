@@ -701,6 +701,7 @@ fn the_spell_natives_cast_dispel_and_equip() {
         "Cast",
         vec![form_value(npc, "Actor"), form_value(player, "Actor")],
     );
+    rt.reference_loaded(gid(CHEST));
     call(
         &mut rt,
         spell_obj(fx::FIREBOLT),
@@ -720,13 +721,13 @@ fn the_spell_natives_cast_dispel_and_equip() {
                 caster: Some(npc),
                 target: Some(player),
             },
-            CastRequest {
-                item: mg(fx::FIREBOLT),
-                source: gid(CHEST),
-                caster: Some(npc),
-                target: Some(player),
-            },
         ]
+    );
+    // An object's goes its own way.
+    let casts = rt.take_object_magic().casts;
+    assert_eq!(
+        (casts[0].source, casts[0].blame, casts[0].target),
+        (gid(CHEST), Some(npc), Some(player))
     );
     assert!(matches!(
         call(&mut rt, spell_obj(fx::FIREBOLT), "IsHostile", vec![]),
@@ -1523,4 +1524,67 @@ fn flight_a_script_forbade_stays_forbidden_after_a_load() {
     let (mut copy, _) = booted();
     copy.restore(&rt.snapshot());
     assert!(!allowed(&mut copy));
+}
+
+#[test]
+fn a_spell_cast_by_an_object_leaves_along_it_until_it_is_interrupted() {
+    let (mut rt, log) = booted();
+    let player = rt.player();
+    let object = gid(STATIC_REF);
+    let spell_obj = |id: u32| sky_papyrus::ObjRef::new(form_handle(mg(id)), "Spell");
+    let cast = |rt: &mut Runtime, target: Value| {
+        let source = form_value(object, "ObjectReference");
+        call(rt, spell_obj(fx::FLAMES), "Cast", vec![source, target]);
+    };
+    let interrupt = |rt: &mut Runtime| {
+        let it = sky_papyrus::ObjRef::new(form_handle(object), "ObjectReference");
+        call(rt, it, "InterruptCast", vec![]);
+    };
+    // Not loaded: it casts nothing.
+    cast(&mut rt, Value::None);
+    assert!(rt.take_object_magic().casts.is_empty());
+
+    rt.reference_loaded(object);
+    cast(&mut rt, Value::None);
+    let asked = rt.take_object_magic();
+    assert_eq!(asked.casts.len(), 1, "{}", log.text());
+    let c = &asked.casts[0];
+    assert_eq!(
+        (c.source, c.item, c.blame, c.target),
+        (object, mg(fx::FLAMES), None, None)
+    );
+    let length = c.forward.iter().map(|v| v * v).sum::<f32>();
+    assert!(near(length, 1.0), "{c:?}");
+    assert!(rt.take_cast_requests().is_empty(), "not an actor's cast");
+
+    // At a target that is not there, nothing.
+    rt.set_disabled(gid(PLAIN_DOOR), true);
+    cast(&mut rt, form_value(gid(PLAIN_DOOR), "ObjectReference"));
+    assert!(rt.take_object_magic().casts.is_empty());
+
+    // `RemoteCast` blames its actor.
+    let source = form_value(object, "ObjectReference");
+    let args = vec![source, form_value(player, "Actor"), Value::None];
+    call(&mut rt, spell_obj(fx::FLAMES), "RemoteCast", args);
+    assert_eq!(rt.take_object_magic().casts[0].blame, Some(player));
+
+    // An interrupt takes back the cast not yet sent, and tells the game.
+    cast(&mut rt, Value::None);
+    interrupt(&mut rt);
+    let asked = rt.take_object_magic();
+    assert!(asked.casts.is_empty());
+    assert_eq!(asked.interrupts, [object]);
+    // A cast after it goes.
+    interrupt(&mut rt);
+    cast(&mut rt, Value::None);
+    let asked = rt.take_object_magic();
+    assert_eq!((asked.interrupts.len(), asked.casts.len()), (1, 1));
+
+    // Neither grows without end, and a loaded save has none waiting.
+    for _ in 0..200 {
+        cast(&mut rt, Value::None);
+    }
+    let snap = rt.snapshot();
+    rt.restore(&snap);
+    assert_eq!(rt.take_object_magic(), Default::default());
 }

@@ -420,6 +420,17 @@ impl SpellFx {
                 drawn.insert(k);
             }
         }
+        // The streams of objects, from where they cast.
+        for (id, item, from, dir) in f.combat.object_streams() {
+            if let Some(proj) = item.projectile().and_then(|p| rt.spell_projectile(p))
+                && proj.kind & PROJ_STREAM != 0
+                && let Some(model) = proj.model.as_deref()
+            {
+                let k = fx_key(TAG_STREAM, id.0, 2);
+                scene.set_effect(k, model, along(from, dir), None);
+                drawn.insert(k);
+            }
+        }
         for k in self.hands.difference(&drawn) {
             scene.remove_effect(*k, true);
         }

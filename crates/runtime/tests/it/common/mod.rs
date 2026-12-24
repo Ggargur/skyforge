@@ -766,6 +766,7 @@ pub fn library() -> Vec<Script> {
             .func("", "GetOwningQuest", nat("Quest", &[])),
         Script::new("ObjectReference")
             .extends("Form")
+            .func("", "InterruptCast", nat("None", &[]))
             .func("", "MoveToMyEditorLocation", nat("None", &[]))
             .func("", "ProcessTrapHit", {
                 let f = ("f", "Float");
