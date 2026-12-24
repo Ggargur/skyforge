@@ -121,6 +121,12 @@ impl<A: AudioOut> Session<A> {
                 at: at.to_array(),
                 sees_player: rt.detects(actor, player),
                 mood: ai.driver.combat.mood(rt, actor),
+                overrides: ai
+                    .driver
+                    .ai
+                    .actor(actor)
+                    .and_then(|a| a.choice())
+                    .map_or_else(Default::default, |c| c.allow.interrupts),
             })
             .collect();
         rt.ambient_update(elapsed, &list);

@@ -772,6 +772,7 @@ fn nearby(actor: GlobalFormId, mood: sky_runtime::ambient::Mood) -> sky_runtime:
         sees_player: false,
         mood,
         at: [400.0, 0.0, 0.0],
+        overrides: Default::default(),
     }
 }
 

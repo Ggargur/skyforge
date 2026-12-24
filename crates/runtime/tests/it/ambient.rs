@@ -5,9 +5,12 @@ use crate::common;
 use std::time::Duration;
 
 use common::*;
+use sky_conditions::{Against, Cond, Param};
 use sky_esp::testutil::{group, record, sub, tes4, zstr};
 use sky_loadorder::GlobalFormId;
 use sky_papyrus::{MemoryLog, MemorySource};
+use sky_records::condition::{Operator, RunOn};
+use sky_records::package::{InterruptOverride, interrupt};
 use sky_runtime::actor_values::{Hit, HitOutcome};
 use sky_runtime::ambient::{MAX_ACTORS, MAX_LINES, Mood, Nearby};
 use sky_runtime::crime::CrimeKind;
@@ -20,6 +23,15 @@ const FIRST_ACTOR: u32 = 0x0100_0A40;
 const ACTORS: u32 = 6;
 /// A crime faction that keeps a bounty with the game settings' values.
 const CRIME_FACTION: u32 = 0x0100_0B00;
+/// Packages: every interrupt flag, and none.
+const ALL_FLAGS: u32 = 0x0100_0C00;
+const NO_FLAGS: u32 = 0x0100_0C01;
+/// Two of one faction who are foes of each other; the first is a friend
+/// of the player, by relationship alone.
+const FRIEND_NPC: u32 = 0x0100_0821;
+const FOE_NPC: u32 = 0x0100_0822;
+const FRIEND: u32 = 0x0100_0A50;
+const FOE: u32 = 0x0100_0A51;
 
 fn own(local: u32) -> GlobalFormId {
     GlobalFormId::new(1, local & 0xFF_FFFF)
@@ -64,16 +76,25 @@ fn plugin_with_actors() -> Vec<u8> {
         0,
         &record(b"VTYP", 0, VOICE, &sub(b"EDID", &zstr("MaleNord"))),
     ));
-    f.extend(group(
-        *b"NPC_",
-        0,
-        &record(
-            b"NPC_",
-            0,
-            NPC,
-            &[sub(b"EDID", &zstr("Citizen")), sub(b"VTCK", &u32b(VOICE))].concat(),
-        ),
-    ));
+    let citizen = [sub(b"EDID", &zstr("Citizen")), sub(b"VTCK", &u32b(VOICE))].concat();
+    let member = sub(b"SNAM", &[u32b(CRIME_FACTION), vec![0; 4]].concat());
+    let member = [member, citizen.clone()].concat();
+    let npcs = [
+        record(b"NPC_", 0, NPC, &citizen),
+        record(b"NPC_", 0, FRIEND_NPC, &member),
+        record(b"NPC_", 0, FOE_NPC, &member),
+    ];
+    f.extend(group(*b"NPC_", 0, &npcs.concat()));
+    // `RELA` ranks: 3 friend, 6 foe.
+    let rela = |id, a, b, rank: u8| {
+        let data = [u32b(a), u32b(b), vec![rank, 0, 0, 0], u32b(0)].concat();
+        record(b"RELA", 0, id, &sub(b"DATA", &data))
+    };
+    let relations = [
+        rela(0x0100_0C10, FRIEND_NPC, 0x7, 3),
+        rela(0x0100_0C11, FOE_NPC, FRIEND_NPC, 6),
+    ];
+    f.extend(group(*b"RELA", 0, &relations.concat()));
     let mut q = sub(b"EDID", &zstr("Ambient"));
     q.extend(sub(b"DNAM", &dnam(sge)));
     q.extend(sub(b"NEXT", &[]));
@@ -112,18 +133,22 @@ fn plugin_with_actors() -> Vec<u8> {
         &sky_world::perk_fixture::crime_faction(CRIME_FACTION, "TownCrime", 0x1040, None),
     ));
     let refs: Vec<u8> = (0..ACTORS)
-        .flat_map(|i| {
-            placed(
-                b"ACHR",
-                FIRST_ACTOR + i,
-                0x400,
-                NPC,
-                [i as f32 * 40.0, 0.0, 0.0],
-                None,
-                None,
-            )
-        })
+        .map(|i| (FIRST_ACTOR + i, NPC, i as f32 * 40.0))
+        .chain([(FRIEND, FRIEND_NPC, 400.0), (FOE, FOE_NPC, 440.0)])
+        .flat_map(|(id, base, x)| placed(b"ACHR", id, 0x400, base, [x, 0.0, 0.0], None, None))
         .collect();
+    let packages = [(ALL_FLAGS, 0x2FFu16), (NO_FLAGS, 0)]
+        .map(|(id, flags)| {
+            let pkdt = [
+                &[0, 0, 0, 0, 18, 0, 0, 0][..],
+                &flags.to_le_bytes(),
+                &[0, 0],
+            ]
+            .concat();
+            record(b"PACK", 0, id, &sub(b"PKDT", &pkdt))
+        })
+        .concat();
+    f.extend(group(*b"PACK", 0, &packages));
     let label = 0x0100_0900u32.to_le_bytes();
     let mut contents = record(b"CELL", 0, 0x0100_0900, &sub(b"EDID", &zstr("Square")));
     contents.extend(group(label, 6, &group(label, 8, &refs)));
@@ -162,6 +187,7 @@ fn near(i: u32, distance: f32, mood: Mood) -> Nearby {
         sees_player: true,
         mood,
         at: [distance, 0.0, 0.0],
+        overrides: Default::default(),
     }
 }
 
@@ -311,6 +337,7 @@ fn the_number_of_tracked_actors_is_bounded() {
             sees_player: false,
             mood: Mood::Calm,
             at: [900.0, 0.0, 0.0],
+            overrides: Default::default(),
         })
         .collect();
     rt.ambient_update(0.25, &many);
@@ -336,6 +363,135 @@ fn a_load_starts_the_timers_over_and_hostile_values_do_nothing() {
 }
 
 // ------------------------------------------------------ barks of events
+
+fn runs(rt: &mut Runtime, i: u32, package: u32) {
+    rt.package_changed(actor(i), None, Some(own(package)));
+}
+
+#[test]
+fn a_package_without_the_flags_keeps_its_actor_from_greeting_and_chattering() {
+    let mut rt = fresh();
+    runs(&mut rt, 0, NO_FLAGS);
+    runs(&mut rt, 1, ALL_FLAGS);
+    let both = [near(0, 100.0, Mood::Calm), near(1, 100.0, Mood::Calm)];
+    let mut all = Vec::new();
+    for _ in 0..120 {
+        rt.ambient_update(0.25, &both);
+        all.extend(heard(&mut rt));
+    }
+    assert!(all.iter().all(|(a, _)| *a == actor(1)), "{all:?}");
+    assert!(all.iter().any(|(_, t)| t == "Well met."), "{all:?}");
+    assert!(all.iter().any(|(_, t)| t == "Quiet day."), "{all:?}");
+    // The package changes: no greeting for a player already there, and
+    // the next idle comment waits out a new timer.
+    rt.package_changed(actor(0), Some(own(NO_FLAGS)), Some(own(ALL_FLAGS)));
+    rt.ambient_update(0.25, &[near(0, 100.0, Mood::Calm)]);
+    assert!(heard(&mut rt).is_empty());
+}
+
+#[test]
+fn the_running_procedures_override_wins_over_the_package() {
+    let mut rt = fresh();
+    runs(&mut rt, 0, NO_FLAGS);
+    runs(&mut rt, 1, ALL_FLAGS);
+    let set = InterruptOverride {
+        set: interrupt::HELLOS_TO_PLAYER,
+        clear: 0,
+    };
+    let clear = InterruptOverride {
+        set: 0,
+        clear: interrupt::HELLOS_TO_PLAYER,
+    };
+    rt.ambient_update(
+        0.25,
+        &[
+            Nearby {
+                overrides: set,
+                ..near(0, 100.0, Mood::Calm)
+            },
+            Nearby {
+                overrides: clear,
+                ..near(1, 100.0, Mood::Calm)
+            },
+        ],
+    );
+    assert_eq!(heard(&mut rt), [(actor(0), "Well met.".to_owned())]);
+}
+
+#[test]
+fn a_load_keeps_the_rule_of_the_package_and_drops_the_override() {
+    let mut rt = fresh();
+    runs(&mut rt, 0, NO_FLAGS);
+    let snap = rt.snapshot();
+    rt.package_changed(actor(0), Some(own(NO_FLAGS)), Some(own(ALL_FLAGS)));
+    rt.restore(&snap);
+    rt.ambient_update(0.25, &[near(0, 100.0, Mood::Calm)]);
+    assert!(heard(&mut rt).is_empty());
+}
+
+#[test]
+fn a_friends_blow_is_commented_only_as_the_package_allows() {
+    for (package, said) in [(NO_FLAGS, false), (ALL_FLAGS, true)] {
+        let mut rt = fresh();
+        runs(&mut rt, 0, package);
+        rt.set_player_teammate(actor(0), true);
+        rt.hit(blow(&rt, 0, 0.1));
+        let lines = heard(&mut rt);
+        assert_eq!(
+            lines.contains(&(actor(0), "Ow!".to_owned())),
+            said,
+            "{lines:?}"
+        );
+    }
+    // One who is no friend says it whatever the package.
+    let mut rt = fresh();
+    runs(&mut rt, 0, NO_FLAGS);
+    rt.hit(blow(&rt, 0, 0.1));
+    assert_eq!(heard(&mut rt), [(actor(0), "Ow!".to_owned())]);
+}
+
+#[test]
+fn a_relationship_makes_a_friend_and_wins_over_a_shared_faction() {
+    let blow_of = |attacker: Option<GlobalFormId>| {
+        let mut rt = fresh();
+        rt.package_changed(own(FRIEND), None, Some(own(NO_FLAGS)));
+        let h = Hit {
+            target: own(FRIEND),
+            attacker: Some(attacker.unwrap_or(rt.player())),
+            ..blow(&rt, 0, 0.1)
+        };
+        rt.hit(h);
+        heard(&mut rt)
+    };
+    // The player, a friend by `RELA` and no teammate: the package forbids.
+    assert_eq!(blow_of(None), []);
+    // A foe of the same faction is no friend.
+    assert_eq!(blow_of(Some(own(FOE))), [(own(FRIEND), "Ow!".to_owned())]);
+}
+
+#[test]
+fn world_interactions_are_answered_from_the_package() {
+    let mut rt = fresh();
+    let asks = |rt: &Runtime, i, value: f32| {
+        let c = Cond {
+            function: 503,
+            operator: Some(Operator::Equal),
+            or: false,
+            swap_subject_target: false,
+            against: Against::Float(value),
+            params: [Param::Number(0), Param::Number(0)],
+            run_on: RunOn::Subject,
+            reference: None,
+            param3: -1,
+            link_keyword: None,
+        };
+        rt.conditions_pass(actor(i), &[c])
+    };
+    runs(&mut rt, 0, NO_FLAGS);
+    runs(&mut rt, 1, ALL_FLAGS);
+    assert!(asks(&rt, 0, 0.0) && !asks(&rt, 0, 1.0));
+    assert!(asks(&rt, 1, 1.0) && !asks(&rt, 1, 0.0));
+}
 
 fn blow(rt: &Runtime, target: u32, damage: f32) -> Hit {
     Hit {

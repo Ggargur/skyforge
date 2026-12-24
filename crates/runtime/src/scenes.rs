@@ -1184,6 +1184,18 @@ impl crate::Runtime {
     pub fn ambient_tracked(&self) -> usize {
         crate::natives::lock(&self.shared).ambient.tracked()
     }
+
+    /// The package `actor` runs, as `GetCurrentPackage` has it.
+    pub fn current_package(&self, actor: GlobalFormId) -> Option<GlobalFormId> {
+        let st = crate::natives::lock(&self.shared);
+        st.actors.packages.get(&actor).copied()
+    }
+
+    /// The actors saying a line of their own (ambient or a bark) now.
+    pub fn ambient_speaking(&self) -> Vec<GlobalFormId> {
+        let st = crate::natives::lock(&self.shared);
+        st.ambient.speaking.iter().copied().collect()
+    }
 }
 
 #[cfg(test)]
