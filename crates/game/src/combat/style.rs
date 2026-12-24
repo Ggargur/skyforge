@@ -1,7 +1,8 @@
 //! How an NPC's combat style (`CSTY`) weighs what it does in a fight.
 //!
-//! The fields are documented (the CK wiki "CombatStyle", UESP "CSTY");
-//! how the engine turns them into decisions is not. Here each one scales
+//! The fields are documented (the CK wiki "Combat Style", UESP "CSTY"),
+//! and the wiki says which way most of them push; by how much is not
+//! said. Here each one scales
 //! the brain's own rhythm ([`super::ATTACK_PAUSE`], [`super::BLOCK_CHANCE`],
 //! [`super::POWER_CHANCE`], [`super::BASH_CHANCE`]) so that the default
 //! style (offensive and defensive 0.5, every melee multiplier 1) fights
@@ -34,7 +35,10 @@
 //! There is no flee field: an NPC flees by its `Confidence`
 //! ([`super::flee_below`]).
 //!
-//! TODO(unverified): every mapping above.
+//! TODO(unverified): every number of the mappings above, and avoid threat
+//! chance (the CK wiki knows no use of it). Not done, though that page has
+//! them: the offensive multiplier on power attacks, the defensive one on
+//! how long a block is held and on bashes, and bash recoiled.
 
 use sky_records::magic::{CombatStyle, CombatStyleFlight};
 

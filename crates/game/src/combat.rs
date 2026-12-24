@@ -113,9 +113,12 @@
 //! guard comes before it speaks, and that an assault counts once a
 //! victim.
 //! TODO(unverified): the detection radius between NPCs (no line of
-//! sight is asked of them), the hit cone, the flee
-//! thresholds, the attack and block rhythm, and the stagger rule (a power
-//! attack, or one breaking a block, staggers) are not documented.
+//! sight is asked of them), the hit cone (UESP "Skyrim:Block" names a
+//! hidden `fCombatHitConeAngle` of 35 degrees, not whether that is the
+//! half [`HIT_CONE`] is), the flee thresholds, the attack and block
+//! rhythm, and the stagger rule (a power attack, or one breaking a block,
+//! always staggers; UESP "Skyrim:Combat" says a power attack has a chance
+//! to, and gives none).
 //! TODO(unverified): when an NPC bashes ([`BASH_CHANCE`] of the times it
 //! would block), the distances it changes weapon at, how long it holds a
 //! drawn bow, that a block takes off an arrow's damage as it does a
@@ -593,7 +596,10 @@ pub fn power_attack_cost(weight: f32) -> f32 {
 }
 
 /// Health fraction under which an actor of `confidence` (0 cowardly .. 4
-/// foolhardy) flees. TODO(unverified).
+/// foolhardy) flees. The CK wiki "AI Data Tab" has the ends (a cowardly
+/// one always flees, a foolhardy one never) and weighs the others by how
+/// the threat compares. TODO(unverified): the health fractions standing
+/// for that.
 pub fn flee_below(confidence: f32) -> f32 {
     match confidence as i32 {
         i32::MIN..=0 => 1.01,

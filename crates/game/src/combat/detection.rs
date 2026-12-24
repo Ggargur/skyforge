@@ -329,8 +329,9 @@ pub fn rest_level(set: &DetectionSettings, t: &Sneaker, s: &Sight) -> f32 {
 
 /// The share of the way from the rest level to detection that light,
 /// noise and sight have to cover for one to have noticed something.
-/// TODO(unverified): the original's alert state is not documented; half
-/// of the way is this build's reading.
+/// TODO(unverified): the CK wiki "Category:Detection" puts the alert
+/// state at a detection above 0 that its stealth points still absorb;
+/// there are no stealth points here, and half of the way stands in.
 pub const ALERT_SHARE: f32 = 0.5;
 
 /// Whether what `t` shows and sounds like lifts the detector's `level`
