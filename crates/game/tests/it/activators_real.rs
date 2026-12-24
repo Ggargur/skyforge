@@ -17,6 +17,7 @@ use std::time::{Duration, Instant};
 use glam::{Vec2, Vec3};
 use sky_game::adapt::model_matrix;
 use sky_game::boot::{GameLog, VfsScripts};
+use sky_game::objects::ObjectGraphs;
 use sky_game::physics::{PhysicsSink, Rig, collision_layers, movement, vfs_source};
 use sky_game::scripts::{CellKey, FrameInput, HostConfig, ScriptHost};
 use sky_game::setup::load_cell;
@@ -103,6 +104,13 @@ fn a_lever_in_bleak_falls_barrow_opens_its_portcullis() {
     assert!(found(lever).object.is_some(), "the lever has a graph");
     assert!(found(gate).object.is_some(), "the gate has a graph");
     let draw = found(gate).draw.clone().expect("a model");
+    // A step that is no time at all does nothing (an endless one would not
+    // come back).
+    let mut graphs = ObjectGraphs::default();
+    graphs.insert(lever, found(lever).object.clone().expect("a graph"));
+    graphs.send(lever, "FullPull");
+    assert_eq!(graphs.active(), 1, "the lever is on its way");
+    assert!(graphs.step(f32::INFINITY).is_empty() && graphs.step(f32::NAN).is_empty());
 
     let gpu = pollster::block_on(Gpu::new(wgpu::Instance::default(), None)).expect("gpu");
     let mut renderer = Renderer::new(&gpu, Offscreen::FORMAT, ShadingSpace::Gamma);

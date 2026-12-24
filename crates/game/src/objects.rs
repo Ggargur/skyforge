@@ -280,7 +280,7 @@ impl ObjectGraphs {
     /// Advances the graphs on their way by `dt` seconds.
     pub fn step(&mut self, dt: f32) -> Vec<Stepped> {
         let mut out = Vec::new();
-        if dt <= 0.0 || self.active.is_empty() {
+        if !(dt > 0.0 && dt.is_finite()) || self.active.is_empty() {
             return out;
         }
         for id in self.active.clone() {
