@@ -96,11 +96,10 @@ fn load(r: &mut Headless, name: &str, before: u16) {
     }
 }
 
-/// The dragon lands on the tower by stage 120, and the headsman has raised
-/// his axe at its landing (the quest's `NextClip`, which its registration
-/// for `FlightLanding` plays). It may be off again by then, fighting.
-fn the_dragon_lands_and_the_headsman_hears_it(r: &mut Headless) {
-    let [alduin, headsman] = [ALDUIN, HEADSMAN].map(|a| alias(r, a));
+/// The dragon lands on the tower by stage 120. It may be off again by then,
+/// fighting.
+fn the_dragon_lands(r: &mut Headless) {
+    let alduin = alias(r, ALDUIN);
     let (mut on_the_tower, mut frames) = (false, 0);
     while !done(&r.session, 120) {
         assert!(frames < MAX_FRAMES, "no stage 120");
@@ -111,6 +110,14 @@ fn the_dragon_lands_and_the_headsman_hears_it(r: &mut Headless) {
         on_the_tower |= at.distance(PERCH) < 1000.0 && at.z > 9000.0;
     }
     assert!(on_the_tower, "not on the tower: {}", position(r, alduin));
+}
+
+/// [`the_dragon_lands`], and the headsman has raised his axe at its
+/// landing: the quest's `NextClip`, which its registration for
+/// `FlightLanding` plays.
+fn the_dragon_lands_and_the_headsman_hears_it(r: &mut Headless) {
+    the_dragon_lands(r);
+    let headsman = alias(r, HEADSMAN);
     let playing = r.session.playing(headsman);
     assert!(
         playing.iter().any(|c| c.contains("raiseaxe")),
@@ -174,7 +181,13 @@ fn a_new_game_reaches_stage_160_with_no_load_and_from_saves_on_the_way() {
     up(&mut r);
 
     load(&mut r, "flying", 120);
-    the_dragon_lands_and_the_headsman_hears_it(&mut r);
+    // The save keeps the quest's registration for the landing. The clip is
+    // not looked at: the headsman's graph is not saved, and may not be back
+    // in its wait by the time the dragon lands.
+    let alduin = alias(&r, ALDUIN);
+    let rt = r.session.runtime().expect("scripts");
+    assert!(rt.wants_animation_events(alduin), "registration lost");
+    the_dragon_lands(&mut r);
     up(&mut r);
     load(&mut r, "on-the-tower", 130);
     up(&mut r);
