@@ -15,6 +15,7 @@ mod books_real;
 mod calendar_real;
 mod carts_real;
 mod cells;
+mod claw_doors_real;
 mod collision_vs_render;
 mod combat;
 mod combat_real;

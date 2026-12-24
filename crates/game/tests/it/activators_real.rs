@@ -15,8 +15,10 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use glam::{Vec2, Vec3};
+use sky_game::adapt::EYE_HEIGHT;
 use sky_game::adapt::model_matrix;
 use sky_game::boot::{GameLog, VfsScripts};
+use sky_game::names::Names;
 use sky_game::objects::{ObjectGraphs, ObjectModel};
 use sky_game::physics::{PhysicsSink, Rig, collision_layers, movement, vfs_source};
 use sky_game::scripts::{CellKey, FrameInput, HostConfig, ScriptHost};
@@ -25,7 +27,7 @@ use sky_game::sky::SkyClock;
 use sky_loadorder::GlobalFormId;
 use sky_papyrus::Value;
 use sky_physics::{CollisionWorld, Gait, MoveInput, PlayerConfig, STEP};
-use sky_render::{FlyCamera, Gpu, NodePoses, Offscreen, Renderer, Scene, ShadingSpace};
+use sky_render::{FlyCamera, Gpu, Lighting, NodePoses, Offscreen, Renderer, Scene, ShadingSpace};
 use sky_runtime::Runtime;
 
 const SIZE: (u32, u32) = (960, 540);
@@ -84,6 +86,77 @@ impl Barrow {
             self.frame(feet, &input);
         }
         (self.rig.player().feet() - from).truncate().dot(way)
+    }
+}
+
+/// The GPU side of a test that looks at what it does.
+struct Camera {
+    gpu: Gpu,
+    renderer: Renderer,
+    target: Offscreen,
+    shots: Option<PathBuf>,
+}
+
+impl Camera {
+    fn new() -> Camera {
+        let gpu = pollster::block_on(Gpu::new(wgpu::Instance::default(), None)).expect("gpu");
+        let renderer = Renderer::new(&gpu, Offscreen::FORMAT, ShadingSpace::Gamma);
+        let target = Offscreen::new(&gpu.device, SIZE.0, SIZE.1, renderer.color_format());
+        let shots = std::env::var_os("ACTIVATOR_SHOTS").map(PathBuf::from);
+        Camera {
+            gpu,
+            renderer,
+            target,
+            shots,
+        }
+    }
+
+    /// Frames with the player at `at` until the cell's models, textures
+    /// and collision are there.
+    fn load(&mut self, b: &mut Barrow, at: Vec3) {
+        let deadline = Instant::now() + Duration::from_secs(120);
+        loop {
+            b.frame(at, &MoveInput::default());
+            b.scene.update(&mut self.renderer, 64 << 20);
+            let s = b.scene.stats();
+            let w = b.rig.world.stats();
+            if s.models_pending == 0 && s.textures_pending == 0 && w.waiting == 0 {
+                break;
+            }
+            assert!(Instant::now() < deadline, "the cell did not load");
+            std::thread::sleep(Duration::from_millis(1));
+        }
+    }
+
+    /// With `ACTIVATOR_SHOTS`, writes `<name>.png` there: from `from`,
+    /// looking at `at`.
+    fn shot(&mut self, b: &mut Barrow, lighting: &Lighting, from: Vec3, at: Vec3, name: &str) {
+        let dir = (at - from).normalize();
+        let camera = FlyCamera {
+            position: from,
+            yaw: dir.y.atan2(dir.x),
+            pitch: dir.z.asin(),
+            ..FlyCamera::default()
+        };
+        b.scene.update(&mut self.renderer, 64 << 20);
+        let plan = b.scene.frame_plan(camera.position);
+        let view = &self.target.view;
+        let black = wgpu::Color::BLACK;
+        self.renderer
+            .render(view, SIZE, &camera, lighting, &plan, black);
+        let px = self
+            .target
+            .read_rgba8(&self.gpu.device, &self.gpu.queue)
+            .expect("readback");
+        if let Some(dir) = &self.shots {
+            let file = std::fs::File::create(dir.join(format!("{name}.png"))).expect("file");
+            let mut enc = png::Encoder::new(std::io::BufWriter::new(file), SIZE.0, SIZE.1);
+            enc.set_color(png::ColorType::Rgba);
+            enc.set_depth(png::BitDepth::Eight);
+            enc.write_header()
+                .and_then(|mut w| w.write_image_data(&px))
+                .expect("png");
+        }
     }
 }
 
@@ -154,9 +227,7 @@ fn a_lever_in_bleak_falls_barrow_opens_its_portcullis() {
 
     left_open_stands_open(gate, &found(gate).object.clone().expect("a graph"));
 
-    let gpu = pollster::block_on(Gpu::new(wgpu::Instance::default(), None)).expect("gpu");
-    let mut renderer = Renderer::new(&gpu, Offscreen::FORMAT, ShadingSpace::Gamma);
-    let target = Offscreen::new(&gpu.device, SIZE.0, SIZE.1, renderer.color_format());
+    let mut camera = Camera::new();
     let mut rt = Runtime::new(
         Arc::clone(&setup.world),
         VfsScripts(Arc::clone(&setup.vfs)),
@@ -184,18 +255,7 @@ fn a_lever_in_bleak_falls_barrow_opens_its_portcullis() {
         rig: Rig::new(world, cfg, near),
         t: 0.0,
     };
-    let deadline = Instant::now() + Duration::from_secs(120);
-    loop {
-        b.frame(near, &MoveInput::default());
-        b.scene.update(&mut renderer, 64 << 20);
-        let s = b.scene.stats();
-        let w = b.rig.world.stats();
-        if s.models_pending == 0 && s.textures_pending == 0 && w.waiting == 0 {
-            break;
-        }
-        assert!(Instant::now() < deadline, "the cell did not load");
-        std::thread::sleep(Duration::from_millis(1));
-    }
+    camera.load(&mut b, near);
 
     // The gate's model is not centred on its origin.
     let bounds = b.scene.model_aabb(&draw.model).expect("bounds");
@@ -205,43 +265,15 @@ fn a_lever_in_bleak_falls_barrow_opens_its_portcullis() {
     println!("gate {:?} bounds {bounds:?} foot {foot}", draw.transform);
     let sides = [1.0f32, -1.0].map(|s| foot + across * (REACH * s) + Vec3::Z * 40.0);
 
-    let shots = std::env::var_os("ACTIVATOR_SHOTS").map(PathBuf::from);
-    let mut shot = |scene: &mut Scene, name: &str| {
-        let from = sides[0] + Vec3::Z * 80.0 + across * 80.0;
-        let dir = (foot + Vec3::Z * 100.0 - from).normalize();
-        let camera = FlyCamera {
-            position: from,
-            yaw: dir.y.atan2(dir.x),
-            pitch: dir.z.asin(),
-            ..FlyCamera::default()
-        };
-        scene.update(&mut renderer, 64 << 20);
-        let plan = scene.frame_plan(camera.position);
-        renderer.render(
-            &target.view,
-            SIZE,
-            &camera,
-            &setup.lighting,
-            &plan,
-            wgpu::Color::BLACK,
-        );
-        let px = target
-            .read_rgba8(&gpu.device, &gpu.queue)
-            .expect("readback");
-        if let Some(dir) = &shots {
-            let file = std::fs::File::create(dir.join(format!("gate-{name}.png"))).expect("file");
-            let mut enc = png::Encoder::new(std::io::BufWriter::new(file), SIZE.0, SIZE.1);
-            enc.set_color(png::ColorType::Rgba);
-            enc.set_depth(png::BitDepth::Eight);
-            enc.write_header()
-                .and_then(|mut w| w.write_image_data(&px))
-                .expect("png");
-        }
+    let from = sides[0] + Vec3::Z * 80.0 + across * 80.0;
+    let mut shot = |b: &mut Barrow, name: &str| {
+        let at = foot + Vec3::Z * 100.0;
+        camera.shot(b, &setup.lighting, from, at, &format!("gate-{name}"));
     };
 
     let way = Vec2::new(across.x, across.y);
     let shut = b.walk(sides[0], sides[1]);
-    shot(&mut b.scene, "shut");
+    shot(&mut b, "shut");
     println!("shut: walked {shut:.0} of {:.0} ({way:?})", 2.0 * REACH);
     assert!(
         shut < REACH,
@@ -280,7 +312,7 @@ fn a_lever_in_bleak_falls_barrow_opens_its_portcullis() {
         worst = worst.max(t.elapsed());
     }
     let open = b.walk(sides[0], sides[1]);
-    shot(&mut b.scene, "open");
+    shot(&mut b, "open");
     println!("open: walked {open:.0}; worst frame while it opened {worst:?}");
     assert!(
         open > REACH + 80.0,
@@ -413,4 +445,181 @@ fn the_pillar_puzzle_of_bleak_falls_barrow_opens_its_portcullis() {
 
     pull(&mut b, PUZZLE_LEVER);
     assert!(open(&b), "the solved puzzle");
+}
+
+/// The claw door of Bleak Falls Barrow (`HallofStoriesKeyholeScript`): its
+/// base, keyhole and three rings, all placed at [`DOOR`], facing +X.
+const DOOR_BASE: u32 = 0x0004_e2b8;
+const KEYHOLE: u32 = 0x0004_e2b9;
+/// Outer, middle and inner ring, each two turns from where its script
+/// wants it (3 to 2, 1 to 3, 2 to 1).
+const RINGS: [u32; 3] = [0x0004_e2ba, 0x0004_e2bb, 0x0004_e2bc];
+const GOLDEN_CLAW: u32 = 0x0003_9647;
+const DOOR: Vec3 = Vec3::new(128.0, -320.0, -256.0);
+/// Where the player stands, before the door and behind it.
+const BEFORE: Vec3 = Vec3::new(298.0, -320.0, -240.0);
+const BEHIND: Vec3 = Vec3::new(-42.0, -320.0, -240.0);
+/// How high above [`DOOR`] the crosshair is put for the keyhole and each
+/// ring.
+const AIM_KEYHOLE: f32 = 80.0;
+const AIM_RINGS: [f32; 3] = [164.0, 138.0, 108.0];
+
+#[test]
+#[ignore = "needs SKYRIM_DATA and a GPU"]
+fn the_claw_door_of_bleak_falls_barrow_opens_to_the_right_combination() {
+    let Some(data) = std::env::var_os("SKYRIM_DATA").map(PathBuf::from) else {
+        return;
+    };
+    let setup = load_cell(&data, None, None, "BleakFallsBarrow02").expect("the barrow");
+    let esm = setup.world.load_order().index_of("Skyrim.esm");
+    let id = |local| GlobalFormId::new(u32::try_from(esm.expect("esm")).expect("index"), local);
+    let (names, _) = Names::load(&setup.world, &setup.vfs, "english");
+    let runtime = || {
+        Runtime::new(
+            Arc::clone(&setup.world),
+            VfsScripts(Arc::clone(&setup.vfs)),
+            GameLog::new(None).expect("log"),
+        )
+    };
+    let mut rt = runtime();
+    rt.start_new_game().expect("startup");
+    let mut host = ScriptHost::new(HostConfig::default());
+    host.set_runtime(rt);
+    host.cell_loaded(CellKey::Interior, setup.refs.clone());
+    let cfg = PlayerConfig {
+        movement: movement(&setup.world),
+        ..PlayerConfig::default()
+    };
+    let layers = collision_layers(&setup.world).unwrap_or_default();
+    let world = CollisionWorld::with_layers(vfs_source(Arc::clone(&setup.vfs)), 4, layers);
+    let mut b = Barrow {
+        host,
+        scene: Scene::new(Arc::clone(&setup.vfs), 4),
+        rig: Rig::new(world, cfg, BEFORE),
+        t: 0.0,
+    };
+    let mut camera = Camera::new();
+    camera.load(&mut b, BEFORE);
+    let mut shot = |b: &mut Barrow, name: &str| {
+        let from = DOOR + Vec3::new(230.0, 0.0, 120.0);
+        camera.shot(b, &setup.lighting, from, DOOR + Vec3::Z * 100.0, name);
+    };
+    let stand = |b: &mut Barrow| {
+        b.rig.teleport(BEFORE);
+        for _ in 0..120 {
+            let feet = b.rig.player().feet();
+            b.frame(feet, &MoveInput::default());
+        }
+    };
+    // What the player's eye sees at `height` on the door.
+    let aim = |b: &Barrow, height: f32| {
+        let eye = b.rig.player().feet() + Vec3::Z * EYE_HEIGHT;
+        (eye, (DOOR + Vec3::Z * height - eye).normalize())
+    };
+    // The activate key with the crosshair there, then what follows.
+    let use_at = |b: &mut Barrow, height: f32, local: u32, prompt: &str| {
+        stand(b);
+        let (eye, dir) = aim(b, height);
+        let seen = b
+            .host
+            .prompt_with(eye, dir, &b.scene, &b.rig.world, &setup.world, &names)
+            .expect("a prompt");
+        assert_eq!((seen.target, seen.text.as_str()), (id(local), prompt));
+        let a = b.host.activate_with(eye, dir, &b.scene, &b.rig.world);
+        assert_eq!(a.map(|a| a.target), Some(id(local)));
+        let feet = b.rig.player().feet();
+        let mut worst = Duration::ZERO;
+        for _ in 0..(7.0 / STEP) as usize {
+            let start = Instant::now();
+            b.frame(feet, &MoveInput::default());
+            worst = worst.max(start.elapsed());
+        }
+        worst
+    };
+    let var = |b: &Barrow, name: &str| {
+        let vm = b.host.runtime().expect("runtime").vm();
+        vm.get_variable_on(sky_runtime::form_handle(id(KEYHOLE)), name)
+    };
+    let solved = |b: &Barrow| matches!(var(b, "::puzzleSolved_var"), Some(Value::Bool(true)));
+    let through = |b: &mut Barrow| b.walk(BEFORE, BEHIND);
+    let shut = BEFORE.x - DOOR.x;
+
+    assert!(through(&mut b) < shut, "the shut door lets through");
+    stand(&mut b);
+    shot(&mut b, "claw-rings-start");
+
+    // Without the claw: a message, and nothing else.
+    b.host.runtime_mut().expect("runtime").take_messages();
+    use_at(&mut b, AIM_KEYHOLE, KEYHOLE, "Activate Keyhole");
+    let said = b.host.runtime_mut().expect("runtime").take_messages();
+    assert_eq!(said.len(), 1, "{said:?}");
+
+    // With it, and the rings as they are: the claw turns and the door
+    // stays.
+    let rt = b.host.runtime_mut().expect("runtime");
+    let player = rt.player();
+    rt.add_item(player, id(GOLDEN_CLAW), 1);
+    use_at(&mut b, AIM_KEYHOLE, KEYHOLE, "Activate Keyhole");
+    assert!(!solved(&b));
+    assert!(through(&mut b) < shut, "a wrong combination opened it");
+
+    // Two turns of each ring; the first is pictured.
+    let ring_prompts = [
+        "Activate Outer Ring",
+        "Activate Middle Ring",
+        "Activate Inner Ring",
+    ];
+    for turn in 0..2 {
+        for ((ring, height), prompt) in RINGS.into_iter().zip(AIM_RINGS).zip(ring_prompts) {
+            let pose = b.host.object_pose(id(ring)).expect("a graph");
+            use_at(&mut b, height, ring, prompt);
+            let turned = b.host.object_pose(id(ring)).expect("a graph");
+            assert!(!same(&pose, &turned), "{ring:06x} did not turn");
+        }
+        shot(&mut b, &format!("claw-rings-turn{}", turn + 1));
+    }
+    assert!(matches!(
+        var(&b, "::numRingsSolved_var"),
+        Some(Value::Int(3))
+    ));
+
+    let mut worst = use_at(&mut b, AIM_KEYHOLE, KEYHOLE, "Activate Keyhole");
+    assert!(solved(&b));
+    // The door takes its time to go down.
+    let feet = b.rig.player().feet();
+    for _ in 0..(20.0 / STEP) as usize {
+        let start = Instant::now();
+        b.frame(feet, &MoveInput::default());
+        worst = worst.max(start.elapsed());
+    }
+    println!("worst frame while the door opened {worst:?}");
+    shot(&mut b, "claw-door-open");
+    let went = through(&mut b);
+    assert!(went > shut + 60.0, "the open door stops the player: {went}");
+
+    // Saved and loaded into a new host: the door is still open.
+    let save = b.host.runtime_mut().expect("runtime").snapshot();
+    let parts: Vec<u32> = [DOOR_BASE, KEYHOLE].into_iter().chain(RINGS).collect();
+    let left: Vec<_> = parts.iter().map(|&p| b.host.object_pose(id(p))).collect();
+    let mut loaded = runtime();
+    loaded.restore(&save);
+    let mut host = ScriptHost::new(HostConfig::default());
+    host.set_runtime(loaded);
+    host.cell_loaded(CellKey::Interior, setup.refs.clone());
+    b.host = host;
+    b.scene = Scene::new(Arc::clone(&setup.vfs), 4);
+    let layers = collision_layers(&setup.world).unwrap_or_default();
+    let world = CollisionWorld::with_layers(vfs_source(Arc::clone(&setup.vfs)), 4, layers);
+    b.rig = Rig::new(world, cfg, BEFORE);
+    camera.load(&mut b, BEFORE);
+    for (&p, left) in parts.iter().zip(&left) {
+        let pose = b.host.object_pose(id(p));
+        let kept = match (&pose, left) {
+            (Some(a), Some(b)) => same(a, b),
+            (a, b) => a.is_none() == b.is_none(),
+        };
+        assert!(kept, "{p:06x} is not as it was left");
+    }
+    assert!(solved(&b));
+    assert!(b.walk(BEFORE, BEHIND) > shut + 60.0, "shut by the load");
 }
