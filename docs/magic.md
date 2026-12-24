@@ -331,10 +331,10 @@ limited. A greater one (type 2, such as Battle Cry) is used once in 24 game
 hours from the moment it goes, and pressed again before that says
 `sMagicCastPowerUsed`; the uses are saved (`PWRS`; a save without it has
 every power ready). The clock the hours count on only goes forward, and a
-use later than it does not count. Sources: excerpts from a web search of UESP
-"Skyrim:Powers" (once per game day) and the Fextralife wiki (24 in-game
-hours). TODO(unverified): that the day counts from the use and not from
-midnight. A dragon soul unlocks a learned word from the magic menu.
+use later than it does not count. Sources: UESP "Skyrim:Powers" (a greater
+power once per game day) and an excerpt from a web search of the Fextralife
+wiki (24 in-game hours). TODO(unverified): that the day counts from the use
+and not from midnight. A dragon soul unlocks a learned word from the magic menu.
 
 The spell goes from the shouter's mouth along its aim like any other and costs
 nothing. A cone `PROJ` (Unrelenting Force) reaches everyone within its range
