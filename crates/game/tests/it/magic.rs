@@ -2985,6 +2985,19 @@ fn an_explosions_enchantment_starts_no_fight_among_friends_and_allies() {
         let npc = a.npc;
         let other = a.rt.place_at(fx::gid(fx::INNKEEPER_BASE), npc, 1);
         let other = other.expect("placed");
+        // Running, or nobody could fight it.
+        let spec = ActorSpec {
+            reference: other,
+            packages: Vec::new(),
+            feet: Vec3::new(0.0, 600.0, 0.0),
+            yaw: 0.0,
+            editor_cell: Some(fx::gid(fx::INN)),
+            cell: Some(fx::gid(fx::INN)),
+            capsule: PlayerConfig::default(),
+            modes: Default::default(),
+        };
+        a.driver.add_actor(spec, 1.0, None, Gear::default());
+        a.rt.set_actor_value(other, "Health", 500.0);
         if let Some(side) = side {
             assert!(a.rt.add_to_faction(other, id(THEIRS)));
             assert!(a.rt.add_to_faction(npc, id(side)));
