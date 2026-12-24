@@ -19,7 +19,9 @@
 //! `iAllyHit...`; a blow is forgotten after `fFriendHitTimer` seconds,
 //! one within `fFriendMinimumLastHitTime` of the last is not counted, and
 //! 1000 or more allowed is any number. `IgnoreFriendlyHits` takes them
-//! all. The count is not saved: it lives seconds.
+//! all. The load order's settings win over the page's values
+//! (`Skyrim.esm` sets `iFriendHitCombatAllowed` to 4, and none of the
+//! other five). The count is not saved: it lives seconds.
 //! TODO(unverified): that being "in combat" is having a combat target
 //! other than the player, and that the blow counts for the limit of the
 //! state the friend is in when it lands.
@@ -73,7 +75,7 @@ pub struct FriendHitSettings {
 }
 
 impl Default for FriendHitSettings {
-    /// The CK wiki "Friendly Fire" defaults.
+    /// The CK wiki "Friendly Fire" values, for what the load order lacks.
     fn default() -> Self {
         FriendHitSettings {
             timer: 10.0,
