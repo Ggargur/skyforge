@@ -1042,12 +1042,12 @@ impl Project {
                 p.motions[anim as usize] = Some(m);
             }
             p.read_lengths(still, read);
-        }
-        // A project that moves nothing by root motion (the objects') does
-        // not have its clips listed: a clip ends, and its triggers fire,
-        // by its file's own length.
-        if p.motions.iter().all(Option::is_none) {
-            p.read_lengths((0..p.character.animations.len() as u32).collect(), read);
+            // A project that moves nothing by root motion (the objects')
+            // does not have its clips listed: a clip ends, and its triggers
+            // fire, by its file's own length.
+            if p.motions.iter().all(Option::is_none) {
+                p.read_lengths((0..p.character.animations.len() as u32).collect(), read);
+            }
         }
         p.read_additive(read);
         Ok(p)
