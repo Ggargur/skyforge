@@ -704,6 +704,10 @@ impl State {
             blocked: h.blocked,
         });
         let outcome = self.damage_health(h.target, h.attacker, h.damage);
+        // Before the lines: theirs ask `GetFriendHit`.
+        if let Some(attacker) = h.attacker {
+            self.count_friend_hit(attacker, h.target);
+        }
         self.hit_barks(&h, outcome);
         outcome
     }

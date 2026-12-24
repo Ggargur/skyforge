@@ -2271,3 +2271,175 @@ fn a_trap_does_not_break_a_killmove() {
     a.tick();
     assert_eq!(a.driver.combat.killmoves().len(), 1);
 }
+
+/// Swings at the npc a second apart, `n` times: the blow that turned it
+/// on the player, if one did. `rank` is its relationship with the player.
+fn turns_at(rank: i32, in_fight: bool, n: u32) -> Option<u32> {
+    let (mut a, other) = with_teammate();
+    let (npc, player) = (a.npc, a.rt.player());
+    a.rt.set_player_teammate(npc, false);
+    a.rt.set_actor_value(npc, "Health", 10_000.0);
+    a.rt.set_relationship_rank(npc, player, rank);
+    if in_fight {
+        a.driver.combat.start(npc, other);
+        a.tick();
+    }
+    (1..=n).find(|_| {
+        a.swing(false).expect("in reach");
+        let turned = a.driver.combat.fighter(npc).and_then(|f| f.target) == Some(player);
+        a.run(1.0, |_, _| false);
+        turned
+    })
+}
+
+/// CK wiki "Friendly Fire", by each group of ranks of "Relationship".
+#[test]
+fn friendly_fire_follows_the_relationship() {
+    // Lover and ally: any number in a fight, three outside one.
+    for rank in [4, 3] {
+        assert_eq!(turns_at(rank, true, 6), None, "rank {rank}");
+        assert_eq!(turns_at(rank, false, 6), Some(4), "rank {rank}");
+    }
+    // Confidant and friend: three in a fight, none outside one.
+    for rank in [2, 1] {
+        assert_eq!(turns_at(rank, true, 6), Some(4), "rank {rank}");
+        assert_eq!(turns_at(rank, false, 6), Some(1), "rank {rank}");
+    }
+    // Neutral and enemy: none; a neutral one leaves its own fight too.
+    for rank in [0, -1] {
+        assert_eq!(turns_at(rank, false, 1), Some(1), "rank {rank}");
+        assert_eq!(turns_at(rank, true, 1), Some(1), "rank {rank}");
+    }
+    assert_eq!(turns_at(-3, false, 1), Some(1));
+}
+
+#[test]
+fn a_rank_a_script_changes_in_a_fight_counts_at_the_next_blow() {
+    let (mut a, other) = with_teammate();
+    let (npc, player) = (a.npc, a.rt.player());
+    a.rt.set_player_teammate(npc, false);
+    a.rt.set_actor_value(npc, "Health", 10_000.0);
+    a.rt.set_relationship_rank(npc, player, 1);
+    a.driver.combat.start(npc, other);
+    a.tick();
+    for _ in 0..2 {
+        a.swing(false).expect("in reach");
+        a.run(1.0, |_, _| false);
+    }
+    assert_eq!(a.rt.forgives(npc, player), Some(true));
+    a.rt.set_relationship_rank(npc, player, 0);
+    a.swing(false).expect("in reach");
+    assert_eq!(a.driver.combat.fighter(npc).unwrap().target, Some(player));
+}
+
+/// Whether the npc, of `assistance` and `rank` with `other`, joins it
+/// against the player, who struck it.
+fn helps_the_other(rank: i32, assistance: f32) -> bool {
+    let (mut a, other) = with_teammate();
+    let (npc, player) = (a.npc, a.rt.player());
+    a.rt.set_player_teammate(npc, false);
+    a.rt.set_actor_value(npc, "Assistance", assistance);
+    a.rt.set_actor_value(npc, "Aggression", 0.0);
+    a.rt.set_relationship_rank(npc, other, rank);
+    // No friend of the player (one base: set after).
+    let third =
+        a.rt.place_temporary(fx::gid(fx::INNKEEPER_BASE), a.npc)
+            .expect("placed");
+    assert_eq!(a.rt.regard(npc, third), a.rt.regard(npc, other));
+    a.driver.combat.start(other, player);
+    a.rt.note_assaulted(other);
+    a.run(3.0, |a, _| a.rt.combat_target(npc).is_some());
+    a.rt.combat_target(npc) == Some(player)
+}
+
+/// CK wiki "AI Data Tab": whom each `Assistance` helps.
+#[test]
+fn a_relationship_decides_whom_an_actor_helps() {
+    for (rank, friends, allies) in [
+        (4, true, true),
+        (3, true, true),
+        (2, true, false),
+        (1, true, false),
+        (0, false, false),
+        (-1, false, false),
+        (-3, false, false),
+    ] {
+        assert_eq!(helps_the_other(rank, 2.0), friends, "rank {rank}");
+        assert_eq!(helps_the_other(rank, 1.0), allies, "rank {rank}");
+        assert!(!helps_the_other(rank, 0.0), "rank {rank}");
+    }
+}
+
+/// An enemy by relationship is attacked on sight by an aggressive actor, a
+/// neutral one by a very aggressive one, a friend or an ally only by a
+/// frenzied one.
+#[test]
+fn a_relationship_decides_whom_an_actor_attacks() {
+    for (rank, aggression, attacks) in [
+        (-4, 1.0, true),
+        (-3, 1.0, true),
+        (-2, 1.0, false),
+        (-2, 2.0, true),
+        (1, 2.0, false),
+        (3, 2.0, false),
+        (3, 3.0, true),
+    ] {
+        let (mut a, other) = with_teammate();
+        let npc = a.npc;
+        a.rt.set_player_teammate(npc, false);
+        a.rt.set_actor_value(npc, "Aggression", aggression);
+        a.rt.set_actor_value(npc, "Assistance", 0.0);
+        a.rt.set_relationship_rank(npc, other, rank);
+        let player = a.rt.player();
+        // An ally of the player, whom nothing but frenzy attacks.
+        a.rt.set_relationship_rank(npc, player, 3);
+        // The same whichever of the two asks.
+        assert_eq!(a.rt.regard(npc, other), a.rt.regard(other, npc));
+        a.run(3.0, |a, _| a.rt.combat_target(npc).is_some());
+        // A frenzied one takes the nearest: the player.
+        let got = match aggression {
+            3.0 => a.rt.combat_target(npc) == Some(player),
+            _ => a.rt.combat_target(npc) == Some(other),
+        };
+        assert_eq!(got, attacks, "rank {rank}, aggression {aggression}");
+    }
+}
+
+/// The ranks are saved; the counted blows are not, and a load over a
+/// running game drops them.
+#[test]
+fn a_load_keeps_the_ranks_and_drops_the_blows() {
+    let (mut a, _) = with_teammate();
+    let (npc, player) = (a.npc, a.rt.player());
+    a.rt.set_player_teammate(npc, false);
+    a.rt.set_actor_value(npc, "Health", 10_000.0);
+    a.rt.set_relationship_rank(npc, player, 3);
+    let snap = a.rt.snapshot();
+    for _ in 0..4 {
+        a.swing(false).expect("in reach");
+        a.run(1.0, |_, _| false);
+    }
+    assert_eq!(a.rt.forgives(npc, player), Some(false));
+    let count = |a: &Arena| a.rt.with_queries(|q| q.friend_hits(npc));
+    assert_eq!(count(&a), 4);
+    a.rt.restore(&snap);
+    assert_eq!(count(&a), 0);
+    assert_eq!(a.rt.relationship_rank(npc, player), 3);
+    assert_eq!(a.rt.forgives(npc, player), Some(true));
+}
+
+/// CK wiki "Friendly Fire": `GetFriendHit` never passes 1 where any number
+/// is allowed, and `IgnoreFriendlyHits` is not needed there.
+#[test]
+fn an_allys_count_stays_at_one_in_a_fight() {
+    let (mut a, other) = with_teammate();
+    let npc = a.npc;
+    a.rt.set_actor_value(npc, "Health", 10_000.0);
+    a.driver.combat.start(npc, other);
+    a.tick();
+    for _ in 0..6 {
+        a.swing(false).expect("in reach");
+        a.run(1.0, |_, _| false);
+    }
+    assert_eq!(a.rt.with_queries(|q| q.friend_hits(npc)), 1);
+}

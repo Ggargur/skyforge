@@ -86,13 +86,13 @@ use std::collections::{BTreeMap, BTreeSet, HashSet};
 
 use sky_loadorder::GlobalFormId;
 use sky_papyrus::Handle;
-use sky_records::social::{REACTION_ALLY, REACTION_ENEMY, REACTION_FRIEND, REACTION_NEUTRAL};
 use sky_world::leveling::{CellLeft, MAX_LOCKS};
 
 use crate::handle::form_handle;
 use crate::natives::lock;
 use crate::runtime::Runtime;
 use crate::state::State;
+use crate::regard::attacks_on_sight;
 use crate::teammates::WAITING;
 
 /// The most references kept that wait for their `OnReset`.
@@ -145,19 +145,6 @@ impl ResetSnapshot {
     }
 }
 
-/// Whether an actor of `aggression` attacks on sight one it regards with
-/// `reaction` (CK: 1 aggressive, enemies; 2 very aggressive, enemies and
-/// neutrals; 3 frenzied, anyone but allies and friends): the rule the
-/// game's combat follows.
-pub(crate) fn attacks_on_sight(aggression: f32, reaction: u32) -> bool {
-    match aggression as i32 {
-        i32::MIN..=0 => false,
-        1 => reaction == REACTION_ENEMY,
-        2 => matches!(reaction, REACTION_ENEMY | REACTION_NEUTRAL),
-        _ => !matches!(reaction, REACTION_ALLY | REACTION_FRIEND),
-    }
-}
-
 impl State {
     /// Whether `cell` is cleared: its location is marked so, or `refs` (the
     /// ones the runtime knows) hold hostile actors, all dead (see the
@@ -178,7 +165,7 @@ impl State {
                 _ => continue,
             };
             let aggression = self.av_base(r, "aggression").unwrap_or(0.0);
-            if !attacks_on_sight(aggression, self.actor_reaction(r, player)) {
+            if !attacks_on_sight(aggression, self.regard(r, player)) {
                 continue;
             }
             if alive {
@@ -559,6 +546,7 @@ impl Runtime {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use sky_records::social::{REACTION_ALLY, REACTION_ENEMY, REACTION_FRIEND, REACTION_NEUTRAL};
 
     #[test]
     fn hostile_is_what_attacks_the_player_on_sight() {
@@ -570,7 +558,7 @@ mod tests {
         assert!(attacks_on_sight(2.0, REACTION_NEUTRAL));
         assert!(!attacks_on_sight(2.0, REACTION_FRIEND));
         assert!(attacks_on_sight(3.0, REACTION_NEUTRAL));
-        assert!(!attacks_on_sight(3.0, REACTION_ALLY));
+        assert!(attacks_on_sight(3.0, REACTION_ALLY));
     }
 
     #[test]

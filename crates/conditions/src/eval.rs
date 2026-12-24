@@ -221,6 +221,11 @@ pub trait Queries {
         let _ = (a, b);
         0
     }
+    /// `GetFriendHit`: the friendly blows the player has dealt `actor`.
+    fn friend_hits(&mut self, actor: GlobalFormId) -> u32 {
+        let _ = actor;
+        0
+    }
     fn voice_type(&mut self, actor: GlobalFormId) -> Option<GlobalFormId> {
         let _ = actor;
         None
@@ -988,6 +993,8 @@ fn function(
             }
             _ => false,
         }),
+        // The masters' conditions name no one: the blows are the player's.
+        288 => on_ref(q, &|q, s| q.friend_hits(s) as f32),
         403 => match (on, reference(p1, q)) {
             (Some(s), Some(r)) => q.relationship_rank(s, r) as f32,
             _ => 0.0,

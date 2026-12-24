@@ -578,6 +578,9 @@ impl Queries for StateQueries<'_> {
     fn relationship_rank(&mut self, a: GlobalFormId, b: GlobalFormId) -> i32 {
         self.st.relationship_rank(a, b).unwrap_or(0)
     }
+    fn friend_hits(&mut self, actor: GlobalFormId) -> u32 {
+        self.st.friend_hit_count(actor)
+    }
     fn voice_type(&mut self, actor: GlobalFormId) -> Option<GlobalFormId> {
         self.st.voice_type(actor)
     }

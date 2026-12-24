@@ -83,7 +83,7 @@
 //! does not link into a cell (or the script's `abRealJail = false`) is
 //! served at once; that all but the gold goes to the evidence chest.
 
-use crate::cell_resets::attacks_on_sight;
+use crate::regard::attacks_on_sight;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::sync::Arc;
 
@@ -984,7 +984,7 @@ impl State {
         let aggression = self.av_get(actor, "aggression").unwrap_or(0.0);
         aggression >= 1.0
             && !self.magic_flags(actor).calmed
-            && attacks_on_sight(aggression, self.actor_reaction(actor, self.player))
+            && attacks_on_sight(aggression, self.regard(actor, self.player))
     }
 
     fn push_crime_event(&mut self, e: CrimeEvent) {
