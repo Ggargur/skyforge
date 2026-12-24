@@ -203,6 +203,8 @@ pub struct Clip {
     pub crop_end: f32,
     pub start_time: f32,
     pub enforced_duration: f32,
+    /// Where a `UserControlled` clip stands, as a part of its length.
+    pub time_fraction: f32,
     pub flags: u8,
     pub triggers: Vec<ClipTrigger>,
 }
@@ -906,6 +908,7 @@ fn clip(pf: &Packfile<'_>, at: u32) -> Result<Clip> {
         crop_end: pf.f32(field(at, 92)?, "cropEndAmountLocalTime")?,
         start_time: pf.f32(field(at, 96)?, "startTime")?,
         enforced_duration: pf.f32(field(at, 104)?, "enforcedDuration")?,
+        time_fraction: pf.f32(field(at, 108)?, "userControlledTimeFraction")?,
         flags: pf.u8(field(at, 115)?, "flags")?,
         triggers,
     })
