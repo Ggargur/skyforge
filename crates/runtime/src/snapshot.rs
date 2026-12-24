@@ -60,7 +60,7 @@ use crate::forms::{EventKind, LeveledAddition};
 use crate::handle::form_handle;
 pub use crate::inventory::{InventorySnapshot, ItemsSnapshot};
 use crate::natives::lock;
-use crate::quest::QuestState;
+use crate::quest::{EarlierRun, QuestState};
 use crate::runtime::Runtime;
 use crate::state::{AliasSlot, Command, RefState, State, Timer};
 
@@ -258,6 +258,8 @@ pub struct RuntimeSnapshot {
     /// References `Actor.SetAllowFlying` changed.
     pub flying: Vec<(GlobalFormId, bool)>,
     pub quests: Vec<(GlobalFormId, QuestState)>,
+    /// The last finished run of each quest reset since, by quest.
+    pub earlier_runs: Vec<(GlobalFormId, EarlierRun)>,
     /// Faction, other faction, reaction.
     pub reactions: Vec<(GlobalFormId, GlobalFormId, u32)>,
     pub refs: Vec<RefSnapshot>,
@@ -590,6 +592,7 @@ impl Runtime {
             // Emptied by every run of the scripts, so never set when saved.
             start_waiting: _,
             started_once,
+            earlier_runs,
             story,
             teammates,
             // Left out ([`crate::created`]).
@@ -721,6 +724,7 @@ impl Runtime {
 
         let mut quests: Vec<_> = quests.iter().map(|(&k, v)| (k, v.clone())).collect();
         quests.sort_unstable_by_key(|q| q.0);
+        let earlier_runs = earlier_runs.iter().map(|(&q, r)| (q, r.clone())).collect();
         let mut started_once: Vec<_> = started_once.iter().copied().collect();
         started_once.sort_unstable();
         let aliases = aliases
@@ -950,6 +954,7 @@ impl Runtime {
             flying,
             questions: questions.save(&self.vm),
             quests,
+            earlier_runs,
             reactions,
             refs,
             refused_quests: refused_quests.clone(),
@@ -1033,6 +1038,7 @@ impl Runtime {
         // Off the frame, as on a new game.
         st.warm_dialogue();
         st.quests = snap.quests.iter().cloned().collect();
+        st.earlier_runs = snap.earlier_runs.iter().cloned().collect();
         st.started_once = snap.started_once.iter().copied().collect();
         st.aliases.clear();
         st.alias_index.clear();

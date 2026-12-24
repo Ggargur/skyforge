@@ -493,6 +493,25 @@ fn full_save() -> SaveGame {
         ("locations discovered".into(), 4),
         ("quests completed".into(), 2),
     ];
+    // `QRUN`
+    rt.earlier_runs = vec![(
+        GlobalFormId::new(0, 0x701),
+        sky_runtime::EarlierRun {
+            counted: true,
+            completed: true,
+            failed: false,
+            objectives: [(
+                10,
+                sky_runtime::ObjectiveState {
+                    displayed: true,
+                    completed: true,
+                    failed: false,
+                },
+            )]
+            .into(),
+            log: vec![(10, 0), (200, 0)],
+        },
+    )];
     // `STMG`
     rt.story = sky_runtime::story::StorySnapshot {
         started: vec![(f(60), 12.5)],
@@ -644,6 +663,7 @@ const PINS: &[([u8; 4], u64, usize, u64)] = &[
     (*b"PROG", 1, 24, 0xe7bb9d167b164bc6),
     (*b"PVM_", 1, 30, 0x042a3110292eaa1d),
     (*b"PWRS", 1, 13, 0x1667882ddc1be187),
+    (*b"QRUN", 1, 19, 0x07ba8c09cc5df6e4),
     (*b"RGDL", 1, 60, 0xd772bef4349378de),
     (*b"RIDE", 1, 8, 0x858a978c09449802),
     (*b"RSET", 1, 36, 0xaf5c10ea6c3dd989),

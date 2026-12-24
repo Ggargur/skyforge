@@ -147,6 +147,8 @@ pub struct QuestDef {
     pub data: QuestData,
     /// The quest's dialogue conditions (run on the speaker).
     pub dialogue_conditions: Vec<Cond>,
+    /// What the story manager asks of the event before it starts the quest.
+    pub story_conditions: Vec<Cond>,
     pub stages: Vec<StageDef>,
     pub objectives: Vec<u16>,
     /// The objectives' targets (`QSTA`), in record order.
@@ -265,6 +267,12 @@ impl QuestDef {
                 edid: q.edid.to_string(),
                 data: q.data.unwrap_or_default(),
                 dialogue_conditions: conds(&q.dialogue_conditions),
+                // TODO(unverified): the story manager has no VM here, so
+                // `GetVMQuestVariable` (629) is left out, as if it passed.
+                story_conditions: conds(&q.story_conditions)
+                    .into_iter()
+                    .filter(|c| c.function != 629)
+                    .collect(),
                 stages: q
                     .stages
                     .iter()
@@ -363,6 +371,43 @@ impl QuestState {
             self.log.remove(0);
         }
         self.log.push((stage, entry));
+    }
+}
+
+/// What is kept of a finished run of a quest that was reset since: the
+/// journal goes on listing it until a later run is over.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct EarlierRun {
+    /// Some earlier run was completed: the stats count a quest once.
+    pub counted: bool,
+    pub completed: bool,
+    pub failed: bool,
+    pub objectives: BTreeMap<u16, ObjectiveState>,
+    pub log: Vec<(u16, u16)>,
+}
+
+impl EarlierRun {
+    /// What the save's decoder refuses of the runs of all quests.
+    pub fn check(runs: &[(GlobalFormId, EarlierRun)]) -> Result<(), String> {
+        if runs.windows(2).any(|w| w[0].0 >= w[1].0) {
+            return Err("an earlier run of a quest twice or out of order".into());
+        }
+        if runs.iter().any(|(_, r)| r.log.len() > MAX_LOG) {
+            return Err("an earlier run with too long a log".into());
+        }
+        Ok(())
+    }
+}
+
+impl From<&EarlierRun> for QuestStatus {
+    fn from(run: &EarlierRun) -> Self {
+        QuestStatus::from(&QuestState {
+            completed: run.completed,
+            failed: run.failed,
+            objectives: run.objectives.clone(),
+            log: run.log.clone(),
+            ..Default::default()
+        })
     }
 }
 

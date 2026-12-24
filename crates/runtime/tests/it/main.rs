@@ -57,6 +57,7 @@ mod perks_real;
 mod player_controls;
 mod progression;
 mod progression_real;
+mod quest_restart;
 mod ragdoll;
 mod real_data;
 mod reset_natives;
