@@ -489,7 +489,8 @@ in a volume when the game starts or its cell loads enters it (CK wiki
 "OnTriggerEnter - ObjectReference": a volume's 3D loading may send it). The
 entry waits until the trigger's cell has loaded all its references, or a
 save's have been shown again: a plate told earlier would activate a trap
-that has no graph yet.
+that has no graph yet. One who leaves before that is told to a trigger that
+has loaded itself, in and out; one the save has inside leaves it.
 
 The trap triggers' script (`TrapTriggerBase.psc`) decides who sets one off:
 the plate released in Bleak Falls Barrow takes any actor, and spares who

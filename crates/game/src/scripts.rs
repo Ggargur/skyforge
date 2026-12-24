@@ -2284,7 +2284,7 @@ impl ScriptHost {
     /// ([`Runtime::send_trigger`]) with the occupant, the player or an
     /// actor. One who enters a volume whose cell is still loading for
     /// scripts, or before the game has started, is told when it has
-    /// ([`ScriptHost::tick_triggers`]).
+    /// ([`ScriptHost::tick_triggers`]), or as they leave.
     /// Returns how many handlers were queued.
     pub fn trigger_events(&mut self, events: &[TriggerEvent]) -> usize {
         let mut n = 0;
@@ -2292,17 +2292,28 @@ impl ScriptHost {
             let id = GlobalFormId(e.trigger);
             let entry = (id, e.occupant);
             if !e.entered {
-                // Never told it entered: nothing to leave. A trigger
-                // unloaded with someone inside still gets the leave (a
-                // script counting occupants would never see them go).
-                match self.entering.iter().position(|&w| w == entry) {
-                    Some(i) => drop(self.entering.remove(i)),
-                    None => {
-                        if let Some(rt) = self.runtime.as_mut() {
-                            n += rt.send_trigger(id, false, Some(occupant(rt, e.occupant)));
-                        }
-                    }
+                let waited = self.entering.iter().position(|&w| w == entry);
+                if let Some(i) = waited {
+                    self.entering.remove(i);
                 }
+                let Some(rt) = self.runtime.as_mut() else {
+                    continue;
+                };
+                let who = Some(occupant(rt, e.occupant));
+                // Gone before the rest of the cell was in: a loaded
+                // trigger still hears of who passed through.
+                if waited.is_some()
+                    && self.table.entries.contains_key(&id)
+                    && rt.is_reference_loaded(id)
+                {
+                    n += rt.send_trigger(id, true, who);
+                }
+                // The runtime drops the leave of one it does not hold as
+                // inside, and one whose entry waited may be: a save has
+                // them there. A trigger unloaded with someone inside still
+                // gets the leave (a script counting occupants would never
+                // see them go).
+                n += rt.send_trigger(id, false, who);
                 continue;
             }
             let Some(cell) = self.table.entries.get(&id).map(|e| e.cell) else {

@@ -825,6 +825,45 @@ fn whoever_is_in_a_trigger_while_the_game_starts_is_told_once_it_has() {
     assert_eq!(traces(&mut host), ["enter"]);
 }
 
+/// Of one who steps off before the rest of the cell is in, a loaded trigger
+/// hears both; one a save has inside (`saved`) leaves, or a plate would stay
+/// down for good.
+#[test]
+fn who_leaves_a_loaded_trigger_while_its_cell_loads_is_told() {
+    for (saved, told) in [(false, &["enter", "leave"][..]), (true, &["leave"])] {
+        let mut host = ScriptHost::new(HostConfig {
+            attach_budget: Duration::ZERO,
+            ..HostConfig::default()
+        });
+        let mut scene = scene();
+        host.cell_loaded(CellKey::Interior, cell());
+        let mut rt = runtime(GameLog::new(None).expect("log"));
+        let player = rt.player();
+        if saved {
+            rt.send_trigger(gid(WATCHED), true, Some(player));
+        }
+        host.load_runtime(rt, None, true);
+        while !host.runtime().unwrap().is_reference_loaded(gid(WATCHED)) {
+            assert!(host.jobs_pending() > 0);
+            host.frame(&mut scene, &input());
+        }
+        let event = |entered| TriggerEvent {
+            trigger: gid(WATCHED).0,
+            occupant: PLAYER,
+            entered,
+        };
+        assert_eq!(host.trigger_events(&[event(true)]), 0);
+        assert_eq!(host.tick_triggers(0.0), 0, "the cell is still loading");
+        assert_eq!(host.trigger_events(&[event(false)]), told.len());
+        settle(&mut host, &mut scene);
+        let mut t = traces(&mut host);
+        t.retain(|t| t == "enter" || t == "leave");
+        assert_eq!(t, told);
+        // Nobody is held as inside: the next to come enters.
+        assert_eq!(host.trigger_events(&[event(true)]), 1);
+    }
+}
+
 #[test]
 fn a_simulated_reference_tells_the_runtime_where_it_is() {
     let (mut host, mut scene, _) = started();
