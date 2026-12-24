@@ -175,7 +175,12 @@ fn a_dead_actor_is_brought_back_to_its_editor_place() {
     let mut rt = runtime(world());
     show(&mut rt, CELL, &YARD);
     let (soldier, faction) = (object(SOLDIER, "Actor"), object(FACTION, "Faction"));
-    call(&mut rt, soldier.clone(), "AddToFaction", vec![Value::Object(faction.clone())]);
+    call(
+        &mut rt,
+        soldier.clone(),
+        "AddToFaction",
+        vec![Value::Object(faction.clone())],
+    );
     rt.set_reference_placement(gid(SOLDIER), AWAY, [0.0; 3]);
     assert!(rt.kill(gid(SOLDIER), None));
     reset(&mut rt, SOLDIER, None);
@@ -183,7 +188,12 @@ fn a_dead_actor_is_brought_back_to_its_editor_place() {
     assert_eq!(position(&rt, SOLDIER), HOME);
     assert!(rt.actor_value(gid(SOLDIER), "health") > Some(0.0));
     // Factions are not reset.
-    let member = call(&mut rt, soldier, "IsInFaction", vec![Value::Object(faction)]);
+    let member = call(
+        &mut rt,
+        soldier,
+        "IsInFaction",
+        vec![Value::Object(faction)],
+    );
     assert!(matches!(member, Value::Bool(true)));
     // One placed dead is dead again.
     let corpse = object(CORPSE, "Actor");
@@ -197,13 +207,22 @@ fn a_loaded_reference_goes_to_the_target_and_one_that_is_not_goes_home() {
     let mut rt = runtime(world());
     show(&mut rt, CELL, &YARD);
     // A disabled one stays disabled.
-    call(&mut rt, object(SOLDIER, "Actor"), "Disable", vec![Value::Bool(false)]);
+    call(
+        &mut rt,
+        object(SOLDIER, "Actor"),
+        "Disable",
+        vec![Value::Bool(false)],
+    );
     reset(&mut rt, SOLDIER, Some(POST));
     assert_eq!(position(&rt, SOLDIER), AWAY);
     assert!(rt.is_disabled(gid(SOLDIER)));
     hide(&mut rt, CELL, &YARD);
     reset(&mut rt, SOLDIER, Some(POST));
-    assert_eq!(position(&rt, SOLDIER), HOME, "not loaded: the target is left");
+    assert_eq!(
+        position(&rt, SOLDIER),
+        HOME,
+        "not loaded: the target is left"
+    );
 }
 
 #[test]
