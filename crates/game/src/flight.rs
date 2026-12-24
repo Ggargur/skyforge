@@ -919,7 +919,7 @@ mod tests {
         let foes: HashMap<GlobalFormId, Vec3> = foe.map(|f| (id(0x50), f)).into_iter().collect();
         let s = style(0.0, 0.0, 0.0);
         for _ in 0..(seconds / DT) as usize {
-            fl.drive(DT, ai, &foes, &|_| s, &|_| false);
+            fl.drive(DT, ai, &foes, &|_| s, &no_patrols(), &|_| false);
             fl.step(DT, ai, &mut animators, None);
         }
     }
