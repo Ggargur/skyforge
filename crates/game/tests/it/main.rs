@@ -35,6 +35,7 @@ mod doors_real;
 mod drawn_levels;
 mod dropped_real;
 mod execution_real;
+mod explosions_real;
 mod exteriors;
 mod face_tint_real;
 mod faces_real;

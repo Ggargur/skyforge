@@ -127,7 +127,50 @@ fn plugin() -> Vec<u8> {
         ]
         .concat(),
     ));
+    f.extend(group(
+        *b"EXPL",
+        0,
+        &[
+            expl(BOOM, 40.0, 200.0, 0.0, 0, None),
+            expl(BOOM_THROUGH, 40.0, 2000.0, 0.0, 0x10, None),
+            expl(BOOM_WIDE, 40.0, 2000.0, 0.0, 0, None),
+            expl(BOOM_FIRE, 0.0, 200.0, 0.0, 0, Some(mx::FIRE_ENCHANTMENT)),
+            expl(BOOM_DOWN, 1.0, 200.0, 500.0, 0x4, None),
+            expl(BOOM_NAN, f32::NAN, f32::NAN, f32::NAN, 0x4, None),
+            expl(BOOM_HUGE, 1.0, 1e30, 1e30, 0, None),
+        ]
+        .concat(),
+    ));
     f
+}
+
+const BOOM: u32 = 0x1a00;
+const BOOM_THROUGH: u32 = 0x1a01;
+const BOOM_WIDE: u32 = 0x1a02;
+const BOOM_FIRE: u32 = 0x1a03;
+const BOOM_DOWN: u32 = 0x1a04;
+const BOOM_NAN: u32 = 0x1a05;
+const BOOM_HUGE: u32 = 0x1a06;
+
+fn expl(
+    form: u32,
+    damage: f32,
+    radius: f32,
+    force: f32,
+    flags: u32,
+    enchantment: Option<u32>,
+) -> Vec<u8> {
+    let mut data = vec![0u8; 52];
+    data[24..28].copy_from_slice(&force.to_le_bytes());
+    data[28..32].copy_from_slice(&damage.to_le_bytes());
+    data[32..36].copy_from_slice(&radius.to_le_bytes());
+    data[44..48].copy_from_slice(&flags.to_le_bytes());
+    let mut body = sub(b"EDID", &zstr("Boom"));
+    if let Some(e) = enchantment {
+        body.extend(sub(b"EITM", &e.to_le_bytes()));
+    }
+    body.extend(sub(b"DATA", &data));
+    record(b"EXPL", 0, form, &body)
 }
 
 const BOTH_HANDS: u32 = 0x900;
@@ -2605,4 +2648,110 @@ fn a_stream_goes_from_where_its_object_is_moved_to() {
     (a.rt).set_reference_placement(statue, [2100.0, 0.0, 0.0], [0.0; 3]);
     a.run(1.0, |_, _| false);
     close(a.av(npc, "Health"), 500.0 - 8.0);
+}
+
+/// Sets off `expl` at `at`, by the player when `blamed`, and runs a frame
+/// past it; returns what the innkeeper lost.
+fn goes_off(a: &mut Arena, expl: u32, at: Vec3, blamed: bool) -> f32 {
+    let (player, npc) = (a.rt.player(), a.npc);
+    let before = a.av(npc, "Health");
+    a.driver
+        .combat
+        .set_off(id(expl), at, blamed.then_some(player));
+    a.tick();
+    before - a.av(npc, "Health")
+}
+
+#[test]
+fn an_explosion_reaches_who_stands_within_its_radius() {
+    for (x, lost) in [(199.0, 40.0), (201.0, 0.0)] {
+        let mut a = arena(bare, Vec3::new(x, 0.0, 0.0));
+        a.tick();
+        close(goes_off(&mut a, BOOM, Vec3::ZERO, false), lost);
+        assert_eq!(a.driver.combat.take_went_off().len(), 1);
+    }
+}
+
+#[test]
+fn what_stands_between_shields_from_an_explosion_unless_it_ignores_that() {
+    for (expl, lost) in [(BOOM_WIDE, 0.0), (BOOM_THROUGH, 40.0)] {
+        let mut a = arena(bare, Vec3::new(100.0, 900.0, 0.0));
+        a.collision = Some(ridge_along_x());
+        a.tick();
+        close(
+            goes_off(&mut a, expl, Vec3::new(100.0, 200.0, 0.0), false),
+            lost,
+        );
+    }
+}
+
+#[test]
+fn an_explosion_is_blamed_on_who_did_it_and_on_nobody_else() {
+    for blamed in [false, true] {
+        let mut a = arena(bare, Vec3::new(100.0, 0.0, 0.0));
+        let (player, npc) = (a.rt.player(), a.npc);
+        a.tick();
+        assert!(goes_off(&mut a, BOOM, Vec3::ZERO, blamed) > 0.0);
+        let blows = a.driver.combat.take_blows();
+        assert_eq!(blows.iter().any(|b| b.attacker == player), blamed);
+        a.tick();
+        assert_eq!(a.rt.combat_target(npc) == Some(player), blamed);
+        // The player stood at its middle.
+        assert!(a.av(player, "Health") < 10_000.0);
+    }
+}
+
+#[test]
+fn an_explosions_enchantment_goes_on_who_it_reaches() {
+    let mut a = arena(bare, Vec3::new(100.0, 0.0, 0.0));
+    let npc = a.npc;
+    a.tick();
+    goes_off(&mut a, BOOM_FIRE, Vec3::ZERO, false);
+    assert!(a.av(npc, "Health") < 500.0);
+}
+
+#[test]
+fn an_explosion_that_knocks_down_throws_who_it_reaches() {
+    let mut a = arena(bare, Vec3::new(100.0, 0.0, 0.0));
+    let npc = a.npc;
+    a.tick();
+    goes_off(&mut a, BOOM_DOWN, Vec3::ZERO, false);
+    let thrown = a.driver.combat.take_knockdowns();
+    assert_eq!(thrown.len(), 1);
+    assert_eq!(thrown[0].actor, npc);
+    // Away from it, no faster than the port's cap.
+    let v = thrown[0].velocity;
+    assert!(v.x > 0.0 && v.y == 0.0 && v.z > 0.0 && v.x <= 1000.0, "{v}");
+}
+
+#[test]
+fn a_load_drops_the_explosion_about_to_go_off() {
+    let mut a = arena(bare, Vec3::new(100.0, 0.0, 0.0));
+    let npc = a.npc;
+    a.tick();
+    a.driver.combat.set_off(id(BOOM), Vec3::ZERO, None);
+    a.driver.combat.loaded();
+    a.tick();
+    close(a.av(npc, "Health"), 500.0);
+    assert!(a.driver.combat.take_went_off().is_empty());
+}
+
+#[test]
+fn hostile_explosions_stay_finite_and_bounded() {
+    let mut a = arena(bare, Vec3::new(100.0, 0.0, 0.0));
+    let npc = a.npc;
+    a.tick();
+    close(goes_off(&mut a, BOOM_NAN, Vec3::ZERO, false), 0.0);
+    close(
+        goes_off(&mut a, BOOM, Vec3::new(f32::NAN, 0.0, 0.0), false),
+        0.0,
+    );
+    close(goes_off(&mut a, BOOM_HUGE, Vec3::ZERO, false), 1.0);
+    for _ in 0..100 {
+        a.driver.combat.set_off(id(BOOM_HUGE), Vec3::ZERO, None);
+    }
+    a.tick();
+    // No more than 32 wait at once.
+    close(a.av(npc, "Health"), 500.0 - 1.0 - 32.0);
+    assert!(a.driver.ai.actor(npc).unwrap().feet().is_finite());
 }

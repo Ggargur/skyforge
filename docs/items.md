@@ -125,8 +125,9 @@ contents, and the base's scripts run on it. `PlaceAtMe` at the player, and
 `MoveTo` to him, put the thing at his feet, turned as he faces
 (TODO(unverified): the original's rotation).
 
-An explosion (`EXPL`) goes off where it was placed, drawn as a spell's is
-(model and light; no sound, damage or force). One placed disabled waits for
+An explosion (`EXPL`) goes off where it was placed, hurting whom it reaches
+([explosions](combat.md#explosions)) and drawn as a spell's is
+(model and light). One placed disabled waits for
 `Enable`. It is not saved, and only the newest 64 are kept (the port's bound).
 
 Not done: trigger volumes (a primitive belongs to a placed record, not to a

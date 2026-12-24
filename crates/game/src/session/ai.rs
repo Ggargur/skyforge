@@ -739,6 +739,19 @@ impl<A: AudioOut> Session<A> {
                 },
             )
         };
+        // The explosions of this frame: seen and heard where they went off.
+        for b in ai.driver.combat.take_went_off() {
+            if b.draw {
+                let at = (b.expl, b.at);
+                ai.spell_fx
+                    .blast(world, &mut ai.spell_art, at, ai.clock, scene);
+            }
+            if let Some(a) = self.audio.as_mut() {
+                for sound in b.sounds.into_iter().flatten() {
+                    a.play_at(sound, b.at);
+                }
+            }
+        }
         let rt = &*rt;
         if let Some(v) = o.knock {
             self.rig.knock(v);

@@ -62,7 +62,8 @@ controller sequences, billboards, animated effect shaders and particles
 - **Missiles.** A spell in flight is its projectile's model played as an
   effect; when it lands its particles die out where they are.
 - **Impacts.** Where a fire-and-forget spell lands (a target or a wall), its
-  effect's explosion (`MGEF` explosion, else the projectile's, `EXPL`) plays
+  effect's explosion (`MGEF` explosion, else the projectile's, `EXPL`; what
+  it does there: [explosions](combat.md#explosions)) plays
   for 3 s and lights the spot with the explosion's `LIGH`. Without one, the
   impact data set (`IPDS`) of the effect plays its impact's (`IPCT`) model:
   Firebolt's `FireballImpact01.nif`, whose addon node 9 plays the `ADDN`

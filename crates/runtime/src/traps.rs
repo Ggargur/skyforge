@@ -12,7 +12,8 @@
 //!   placed dart ports of Bleak Falls Barrow are turned) with the damage of
 //!   the weapon and the ammo, and the weapon's enchantment (the darts'
 //!   poison). A shot that would do nothing (the dust traps and pressure
-//!   plates drop) is not queued. Not done: fire from an actor.
+//!   plates drop) is not queued; one whose `PROJ` explodes (ballistae,
+//!   catapults) does its harm by that. Not done: fire from an actor.
 //! - `Spell.Cast` and `RemoteCast` from an object (CK wiki, "Cast - Spell"
 //!   and "RemoteCast - Spell") queue an [`ObjectCast`]: the spell leaves
 //!   the object, at the target if one is given, else along its +Y axis as
@@ -147,12 +148,8 @@ fn calculate_encounter_level(st: &mut State, c: &NativeCall<'_>) -> Result<Value
 /// `Fire(akSource, akAmmo = None)` on a weapon.
 fn fire(st: &mut State, c: &NativeCall<'_>) -> Result<Value, String> {
     let weapon = this_form(c)?;
-    if let (Some(source), Some(ammo)) = (form_arg(c, 0), form_arg(c, 1))
-        && st.shots.len() < MAX_SHOTS
-        && !st.is_living_kind(source)
-        && let Some(shot) = st.shot(weapon, source, ammo)
-    {
-        st.shots.push(shot);
+    if let (Some(source), Some(ammo)) = (form_arg(c, 0), form_arg(c, 1)) {
+        st.fire(weapon, source, ammo);
     }
     Ok(Value::None)
 }
@@ -217,6 +214,15 @@ impl State {
         }
     }
 
+    fn fire(&mut self, weapon: GlobalFormId, source: GlobalFormId, ammo: GlobalFormId) {
+        if self.shots.len() < MAX_SHOTS
+            && !self.is_living_kind(source)
+            && let Some(shot) = self.shot(weapon, source, ammo)
+        {
+            self.shots.push(shot);
+        }
+    }
+
     fn shot(
         &mut self,
         weapon: GlobalFormId,
@@ -235,12 +241,8 @@ impl State {
         };
         let damage = finite(f32::from(w.damage) + info.damage).max(0.0);
         let enchantment = w.enchantment.and_then(|e| self.magic_item(e));
-        if damage <= 0.0 && enchantment.is_none() {
-            return None;
-        }
-        // Explosions of projectiles are not done: a fireball of a
-        // catapult would stick in the ground like an arrow.
-        if projectile.as_ref().is_some_and(|p| p.explodes) {
+        let bursts = projectile.as_ref().is_some_and(|p| p.explodes);
+        if damage <= 0.0 && enchantment.is_none() && !bursts {
             return None;
         }
         let (from, direction) = muzzle(self, source)?;
@@ -342,6 +344,12 @@ impl Runtime {
     /// The hits scripts ordered since the last call.
     pub fn take_trap_hits(&mut self) -> Vec<TrapHit> {
         std::mem::take(&mut lock(&self.shared).trap_hits)
+    }
+
+    /// What `weapon.Fire(source, ammo)` does from an object (for tools
+    /// and tests).
+    pub fn fire_from(&mut self, weapon: GlobalFormId, source: GlobalFormId, ammo: GlobalFormId) {
+        lock(&self.shared).fire(weapon, source, ammo);
     }
 
     /// What objects fired since the last call.

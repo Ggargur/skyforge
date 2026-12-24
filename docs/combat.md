@@ -819,3 +819,24 @@ third needs `SKYRIM_DATA`.
 
 The damage of vanilla actors includes their perks: a bandit's blows are
 halved by `crNerfDamage05`, and a guard's are a quarter harder on the player.
+
+## Explosions
+
+An explosion (`EXPL`) goes off where a script places it (`PlaceAtMe`), where
+a fire-and-forget spell lands, and where an arrow, bolt or shot whose `PROJ`
+has the explosion flag lands; such a shot does not stick. By the CK wiki
+("Explosion") it reaches who has its location, for an actor the feet, within
+its radius, and unless it has "Ignore LOS Check" only who it can see. Its
+damage, its enchantment and its knock down flag go on those reached, its
+force pushes them, its sounds play there and its image space modifier shows
+to a player within its image space radius. Whoever shot or cast it is
+blamed; one placed by a script or fired by an object is nobody's doing. A
+spell's explosion spares the caster, a weapon's does not. The opening's three
+`dunCGfakeForceBall` explosions do nothing to anyone.
+
+TODO(unverified), in `sky_game::combat`, `blast.rs`: damage does not fall
+off with distance; armour and difficulty scale it; the force is taken as a
+speed; "Knock Down - By Formula" knocks nobody down.
+
+Not done (issue #478): the push of loose things and corpses, the object an
+explosion leaves (catapults' fire, oil), chains, the vertical offset.

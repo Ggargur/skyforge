@@ -146,6 +146,8 @@ use crate::player_graph::{PlayerAct, PlayerGraph};
 use sky_runtime::magic::{HAND_LEFT, HAND_RIGHT};
 
 pub mod attacks;
+mod blast;
+pub use blast::WentOff;
 pub mod detection;
 pub mod killmove;
 mod magic;
@@ -1144,6 +1146,13 @@ pub struct SpellImpact {
     pub item: std::sync::Arc<sky_runtime::magic::MagicItem>,
 }
 
+/// How far a bursting shot of an object goes before the world stops it.
+/// TODO(unverified): the original fires from the weapon's fire node
+/// (`WEAP` `NNAM`), which is not read.
+const MUZZLE_CLEAR: f32 = 32.0;
+/// How far off a surface a shot that bursts on it goes off.
+const BACK_OFF: f32 = 4.0;
+
 /// Spell hits and impacts kept at most until taken.
 const MAX_SPELL_EVENTS: usize = 64;
 
@@ -1487,6 +1496,7 @@ impl Arrows {
             stuck: None,
             spell: None,
             trap: None,
+            burst: (ammo.projectile.as_ref()).and_then(|p| p.explosion.filter(|_| p.explodes)),
         });
         speed
     }
@@ -1969,6 +1979,8 @@ impl Combat {
         for a in std::mem::take(&mut self.arrows.list) {
             self.arrows.drop_id(a.id);
         }
+        // What was about to go off stays where it was.
+        self.spells.blasts.clear();
     }
 
     /// A saved game was loaded: arrows in the air or stuck belong to the
@@ -3435,6 +3447,7 @@ impl Combat {
         }
         self.magic(ai, scales, rt, (player_id, player), collision, dt);
         self.fly(ai, scales, rt, (player_id, player), collision, dt);
+        self.explosions(ai, scales, rt, (player_id, player), collision);
         self.last_time += t0.elapsed();
     }
 
@@ -3496,6 +3509,21 @@ impl Combat {
         }
     }
 
+    /// Sets off what `a` bursts into at `at`; a shot of an object is
+    /// nobody's doing.
+    fn burst(&mut self, a: &Arrow, at: Vec3) {
+        let Some(expl) = a.burst else {
+            return;
+        };
+        self.spells.blasts.add(blast::SetOff {
+            expl,
+            at,
+            blame: a.trap.is_none().then_some(a.shooter),
+            spare: None,
+            draw: true,
+        });
+    }
+
     /// Flies the arrows `dt` seconds: one hits the first living actor on
     /// its way (never its shooter) unless the world is nearer, where it
     /// sticks for a while.
@@ -3527,15 +3555,22 @@ impl Combat {
             let (from, to) = a.step(dt);
             let seg = to - from;
             let len = seg.length();
+            // A ballista's bolt leaves from its origin, on the floor: one
+            // that bursts is not set off within [`MUZZLE_CLEAR`] of it.
+            let skip = match a.trap.is_some() && a.burst.is_some() {
+                true => (MUZZLE_CLEAR - (a.flown - len)).clamp(0.0, len),
+                false => 0.0,
+            };
+            let start = from + seg.normalize_or_zero() * skip;
             let wall = collision
                 // Not stopped by the object it left, nor what that is in.
                 .and_then(
                     |c| match a.trap.is_some() || !rt.is_living_kind(a.shooter) {
-                        true => c.world_ray_past(a.shooter.0, from, seg, len),
-                        false => c.world_ray(from, seg, len),
+                        true => c.world_ray_past(a.shooter.0, start, seg, len - skip),
+                        false => c.world_ray(start, seg, len - skip),
                     },
                 )
-                .map(|d| (d / len.max(1e-6)).clamp(0.0, 1.0));
+                .map(|d| ((skip + d) / len.max(1e-6)).clamp(0.0, 1.0));
             let mut best: Option<(f32, GlobalFormId)> = None;
             let mut consider = |id: GlobalFormId, feet: Vec3, radius: f32, height: f32| {
                 let t = archery::segment_hits_cylinder(
@@ -3568,6 +3603,7 @@ impl Combat {
                 (Some((t, target)), wall) if wall.is_none_or(|w| t <= w) => {
                     if let Some(trap) = a.trap.clone() {
                         self.trap_arrow_lands(rt, &a, target, trap.enchantment.as_deref());
+                        self.burst(&a, from + seg * t);
                         self.arrows.drop_id(a.id);
                         continue;
                     }
@@ -3597,6 +3633,12 @@ impl Combat {
                     {
                         rt.add_item(target, a.ammo, 1);
                     }
+                    self.burst(&a, from + seg * t);
+                    self.arrows.drop_id(a.id);
+                }
+                (_, Some(w)) if a.burst.is_some() => {
+                    // It goes off just off the surface: nothing is left.
+                    self.burst(&a, from + seg * w - a.direction() * BACK_OFF);
                     self.arrows.drop_id(a.id);
                 }
                 (_, Some(w)) if a.spell.is_some() => {

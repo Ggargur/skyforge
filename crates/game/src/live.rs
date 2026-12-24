@@ -513,7 +513,7 @@ pub struct LiveAi {
     dirty: bool,
     stats: LiveStats,
     /// Real seconds since start, the player and where they look.
-    clock: f32,
+    pub(crate) clock: f32,
     player: Vec3,
     view: Vec3,
     /// When running actors began waiting for a door out, and offstage
@@ -1492,6 +1492,8 @@ impl LiveAi {
             .map_or_else(Vec::new, ScriptHost::take_blasts)
         {
             let at = (b.base, Vec3::from(b.position));
+            // It hurts whom it reaches in the next frame's combat.
+            self.driver.combat.set_off(at.0, at.1, None);
             self.spell_fx
                 .blast(world, &mut self.spell_art, at, self.clock, scene);
         }
