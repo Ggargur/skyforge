@@ -119,6 +119,42 @@ for what is sourced), the damage, the refill and the drowning voice.
 - Nothing for leaving, going under or coming up, and no ripples while
   swimming: the data names none that was found.
 
+## Falling
+
+A fall is measured where the body is stepped
+([`sky-physics`](../crates/physics/src/fall.rs)), so the frame rate does
+not change it, and paid for in the runtime
+([`sky_runtime::fall`](../crates/runtime/src/fall.rs)):
+
+- damage = ((height - `fJumpFallHeightMin`) x `fJumpFallHeightMult`) ^
+  `fJumpFallHeightExponent`, then the "Mod Falling Damage" perks
+  (Cushioned); the player's settings are 600, 0.1 and 1.45, everybody
+  else's (ending in `NPC`) 450, 0.1 and 1.65 (UESP
+  [Skyrim:Damage](https://en.uesp.net/wiki/Skyrim:Damage));
+- the player's is less on the difficulties below Adept and no more on
+  those above (the same page; TODO(unverified): by `fDiffMultHPToPC*`);
+- none in water deep enough to swim in, for the ethereal or for one
+  paralysed as it lands; ghosts and the invulnerable keep their health,
+  the essential and protected go down;
+- the player and the actors walking in the collision world by their
+  capsules; those thrown down (a shout) by their ragdolls;
+- the height is from the top of the way down (TODO(unverified): or from
+  where the ground was left);
+- nothing falls that was put somewhere and has not stood since (a door,
+  fast travel, `MoveTo`, a load, a killmove), is carried (the cart,
+  furniture, a scene's walk), flies (the free camera, a race with a flying
+  type) or goes down less than half as fast as gravity asks (a lift, a
+  wedge);
+- a ragdoll tells only a fall higher than any since its push, so its
+  bounces cost nothing.
+
+A fall under way is not saved, and a load ends it.
+
+Not done: who a death by falling is charged to (nobody is named as the
+killer), falls of the ridden horse's rider
+(`fJumpFallRiderMult`), and the pain of a landing as a sound (the data
+names none).
+
 ## Clutter
 
 A `bhkRigidBody` with dynamic motion becomes a simulated body.

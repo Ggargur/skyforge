@@ -416,6 +416,7 @@ pub mod crime;
 pub mod dialogue;
 pub mod enchanting;
 mod error;
+pub mod fall;
 pub mod favor;
 pub mod favorites;
 pub mod followers;

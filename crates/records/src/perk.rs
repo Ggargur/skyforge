@@ -68,6 +68,7 @@ pub mod entry_point {
     pub const APPLY_COMBAT_HIT_SPELL: u8 = 51;
     pub const APPLY_BASHING_SPELL: u8 = 52;
     pub const MOD_DETECTION_SNEAK_SKILL: u8 = 57;
+    pub const MOD_FALLING_DAMAGE: u8 = 58;
     pub const MOD_PICKPOCKET_CHANCE: u8 = 56;
     pub const MOD_LOCKPICK_SWEET_SPOT: u8 = 59;
     pub const MOD_SELL_PRICES: u8 = 60;
