@@ -202,6 +202,13 @@ pub(crate) struct Dialogue {
     /// Who says each line the host has not finished (scripted, scene's or
     /// own), by request number: a bark does not cut one of these off.
     say_speakers: BTreeMap<u32, GlobalFormId>,
+    /// Who the line of each unfinished request is said to, when it is a
+    /// scene's line with a target.
+    say_targets: BTreeMap<u32, GlobalFormId>,
+    /// Speaker and target of each line whose fragment has not finished
+    /// running: a goodbye's end fragment asks after the conversation is
+    /// over. Not saved.
+    pub(crate) fragment_targets: Vec<(StackId, GlobalFormId, GlobalFormId)>,
     /// Requests whose speaker is the victim of the crime it speaks of.
     pub(crate) victim_requests: BTreeSet<u32>,
     /// The victim of the crime whose lines are being chosen
@@ -293,6 +300,8 @@ impl Dialogue {
             next_say: _,
             say_for: _,
             say_speakers: _,
+            say_targets: _,
+            fragment_targets: _,
             victim_requests: _,
             crime_victim: _,
             // Read from the records again.
@@ -322,6 +331,8 @@ impl Dialogue {
         self.say_waiting.clear();
         self.say_for.clear();
         self.say_speakers.clear();
+        self.say_targets.clear();
+        self.fragment_targets.clear();
         self.victim_requests.clear();
         self.crime_victim = None;
         self.speakers.clear();
@@ -346,8 +357,31 @@ impl Dialogue {
         for id in dropped {
             self.say_for.remove(&id);
             self.say_speakers.remove(&id);
+            self.say_targets.remove(&id);
             self.victim_requests.remove(&id);
         }
+    }
+
+    /// The line of `request` is no more said to anyone.
+    pub(crate) fn drop_say_target(&mut self, request: u32) {
+        self.say_targets.remove(&request);
+    }
+
+    /// Who `speaker` talks to: in the conversation with the player, else
+    /// in the line it has not finished, else in the line whose fragment
+    /// still runs.
+    fn target_of(&self, speaker: GlobalFormId, player: GlobalFormId) -> Option<GlobalFormId> {
+        if self.with == Some(speaker) {
+            return Some(player);
+        }
+        let said = self.say_targets.iter().rev();
+        said.filter(|(id, _)| self.say_speakers.get(id) == Some(&speaker))
+            .map(|(_, &t)| t)
+            .next()
+            .or_else(|| {
+                let run = self.fragment_targets.iter().rev();
+                run.filter(|f| f.1 == speaker).map(|f| f.2).next()
+            })
     }
 
     /// `actor` is saying a line of its own (not a scene's or a script's)
@@ -379,6 +413,9 @@ pub struct DialogueLine {
     pub responses: Vec<SpokenResponse>,
     /// The conversation ends after this response.
     pub goodbye: bool,
+    /// Who it is said to (`Actor.GetDialogueTarget` in its fragments):
+    /// the player in a conversation, a scene line's target.
+    pub to: Option<GlobalFormId>,
 }
 
 /// One line of a [`DialogueLine`].
@@ -1023,7 +1060,9 @@ impl State {
                 emotion_value: r.emotion_value,
             })
             .collect();
+        let to = (self.dialogue.with == Some(speaker)).then_some(self.player);
         Some(DialogueLine {
+            to,
             info,
             topic,
             speaker,
@@ -1155,6 +1194,9 @@ impl State {
         });
         self.dialogue.say_for.insert(id, who);
         self.dialogue.say_speakers.insert(id, speaker);
+        if let Some(target) = stage.target {
+            self.dialogue.say_targets.insert(id, target);
+        }
         Some(id)
     }
 
@@ -1497,10 +1539,13 @@ impl crate::Runtime {
                     .victim_requests
                     .remove(&r.id)
                     .then_some(r.speaker);
-                let lines = match st.valid_info(r.topic, r.speaker, Some(&self.vm)) {
+                let mut lines = match st.valid_info(r.topic, r.speaker, Some(&self.vm)) {
                     Some(i) => st.say_info(r.topic, i, r.speaker, Some(&self.vm)),
                     None => Vec::new(),
                 };
+                if let Some(target) = r.stage.target {
+                    lines.iter_mut().for_each(|l| l.to = Some(target));
+                }
                 if lines.is_empty() {
                     empty.push(r.id);
                 } else {
@@ -1532,6 +1577,7 @@ impl crate::Runtime {
         let stack = {
             let mut st = lock(&self.shared);
             st.dialogue.say_speakers.remove(&id);
+            st.dialogue.drop_say_target(id);
             match st.dialogue.say_for.remove(&id) {
                 Some(SayFor::Scene) => st.scene_line_over(id),
                 Some(SayFor::Ambient(a)) => st.ambient_line_over(a),
@@ -1577,6 +1623,10 @@ impl crate::Runtime {
         let id = self.vm.call_method(obj, &fragment.1, vec![speaker]);
         self.stats.fragments_run += 1;
         self.fragments.push((id, None));
+        if let Some(to) = line.to {
+            let mut st = lock(&self.shared);
+            st.dialogue.fragment_targets.push((id, line.speaker, to));
+        }
     }
 }
 
@@ -1648,6 +1698,20 @@ pub(crate) fn register_latent(vm: &mut Vm, shared: &Shared) {
         st.dialogue.say_speakers.insert(request, speaker);
         NativeResult::Suspend
     });
+}
+
+/// `Actor.GetDialogueTarget()`: "the actor this actor is currently in
+/// dialogue with", always None on the player (CK wiki "GetDialogueTarget -
+/// Actor", <https://ck.uesp.net/wiki/GetDialogueTarget_-_Actor>). Had for
+/// the player's conversation and for a scene's line with a target, on the
+/// speaker, while the line and its fragments run. TODO(unverified):
+/// whether a scene line's target answers with the speaker, and whom an
+/// actor's own lines (hellos, idle chatter) are said to; both None here.
+pub(crate) fn get_dialogue_target(st: &mut State, c: &NativeCall<'_>) -> Result<Value, String> {
+    let id = this_form(c)?;
+    let player = st.player;
+    let target = st.dialogue.target_of(id, player).filter(|_| id != player);
+    Ok(target.map_or(Value::None, |t| st.form_value(t)))
 }
 
 /// `ObjectReference.IsInDialogueWithPlayer()`.

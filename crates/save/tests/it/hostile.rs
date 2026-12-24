@@ -638,6 +638,7 @@ fn hostile_crime_is_refused() {
             outfit: vec![(gid(0x904), 1)],
         }),
         days_in_jail: 4,
+        publics: vec![(gid(0x900), true)],
     };
     let ok = with(fine.clone()).expect("fine");
     assert_eq!(ok.0.runtime.crime, fine);
@@ -677,6 +678,13 @@ fn hostile_crime_is_refused() {
                     gold: MAX_BOUNTY + 1,
                     ..crime(vec![gid(LEVER)])
                 }],
+                ..Default::default()
+            },
+        ),
+        (
+            "a cell made public twice",
+            CrimeSnapshot {
+                publics: vec![(gid(0x900), true), (gid(0x900), false)],
                 ..Default::default()
             },
         ),

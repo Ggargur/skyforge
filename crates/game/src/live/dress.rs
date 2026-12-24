@@ -1,8 +1,8 @@
 //! What an actor a trade ([`crate::follower_trade`]) or a script's outfit
 //! ([`sky_runtime::outfits`]) dressed wears and fights with: put on it
 //! whenever the records' look is back (a cell or a save loaded), and taken
-//! off when a load forgets it. Without one this does nothing. A dead one a
-//! trade dressed is left as it is.
+//! off when a load forgets it. Without one this does nothing. A dead one that
+//! only a trade dressed is left as it is.
 
 use std::sync::Arc;
 

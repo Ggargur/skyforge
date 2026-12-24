@@ -478,11 +478,19 @@ fn fresh() -> (Runtime, MemoryLog) {
             "Fragment_1",
             // The body of most vanilla fragments.
             event(&format!(
-                "{}\nCallMethod GetOwningQuest self q\nCallMethod SetStage q r 20",
+                "{}\nCallMethod GetOwningQuest self q\nCallMethod SetStage q r 20\n\
+                 CallMethod GetDialogueTarget akSpeakerRef t\nCast s t\n\
+                 CallStatic Debug Trace ::NoneVar s 0",
                 trace("end")
             ))
             .params(&[("akSpeakerRef", "ObjectReference")])
-            .locals(&[("::NoneVar", "None"), ("q", "Quest"), ("r", "Bool")]),
+            .locals(&[
+                ("::NoneVar", "None"),
+                ("q", "Quest"),
+                ("r", "Bool"),
+                ("t", "Actor"),
+                ("s", "String"),
+            ]),
         );
     for s in library().iter().chain(game_scripts().iter()).chain([&tif]) {
         src.insert(s.name(), s.build());
@@ -765,9 +773,21 @@ fn begin_and_end_fragments_run_with_the_speaker() {
     rt.run_ops(1_000_000);
     assert_eq!(traces(&mut rt), ["begin"]);
     assert_eq!(stage(&mut rt), 0);
+    // The conversation is over before the end fragment runs, as after a
+    // goodbye: it still asks whom the speaker talked to.
+    rt.dialogue_end(own(KEEPER));
+    rt.run_ops(1_000_000);
+    traces(&mut rt);
     rt.dialogue_line_ended(&yes[0]);
     rt.run_ops(1_000_000);
-    assert_eq!(traces(&mut rt), ["end"]);
+    let heard = traces(&mut rt);
+    assert_eq!(heard[0], "end");
+    let player = format!("{:08X}", rt.player().0);
+    assert!(heard[1].to_ascii_uppercase().contains(&player), "{heard:?}");
+    // Once it has run, nobody.
+    let keeper = ObjRef::new(form_handle(own(KEEPER)), "Actor");
+    let v = call(&mut rt, keeper, "GetDialogueTarget", vec![]);
+    assert!(matches!(v, Value::None), "{v:?}");
     // `GetOwningQuest().SetStage(20)`: the quest of the response's topic.
     assert_eq!(stage(&mut rt), 20);
     // A response without fragments runs nothing.
