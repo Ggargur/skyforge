@@ -307,14 +307,16 @@ here; what the engine does with one is not known.
 
 ## The brain
 
-1. **Who fights.** Aggressive actors fight the nearest enemy by faction
-   reaction. The player counts once the actor has detected it: by sight,
-   light, sound and Sneak skill, not by distance alone (see
+1. **Who fights.** Aggressive actors fight the nearest enemy, by
+   relationship or else faction ([Who fights whom](ai.md#who-fights-whom)).
+   The player counts once the actor has detected it: by sight, light, sound
+   and Sneak skill, not by distance alone (see
    [Detection](perks-and-crime.md#detection-and-sneaking)). Anyone who is hit
-   fights back. Allies assist, but against the player only when the player
-   struck the friend, or the friend or the helper attacks the player on
-   sight (TODO(unverified)): a script's fight draws nobody else in. A guard
-   arrests a player with a bounty.
+   fights back, [friendly fire](ai.md#who-fights-whom) aside. Allies assist,
+   but against the player only when the player struck the friend, or the
+   friend or the helper attacks the player on sight (TODO(unverified)): a
+   script's fight draws nobody else in. A guard arrests a player with a
+   bounty.
 2. **Fighting.** A fighter draws its weapon, runs within reach, faces its
    target and swings. Sometimes it blocks, or bashes instead. Power attacks
    and bashes stagger.

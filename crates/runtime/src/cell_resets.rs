@@ -10,7 +10,7 @@
 //!   ([`Runtime::cell_shown`], [`Runtime::cell_hidden`]); a cell hidden
 //!   is *cleared* when it had hostile actors and all of them were dead
 //!   (hostile: it would attack the player on sight, by its aggression and
-//!   its factions' reaction as the game's combat has it;
+//!   how it regards the player, as the game's combat has it;
 //!   TODO(unverified): the original flags the location as cleared by its
 //!   own rules). A cell whose location `Location.SetCleared` marked is
 //!   cleared too, and stays marked when it resets (TODO(unverified):
@@ -551,7 +551,7 @@ mod tests {
     #[test]
     fn hostile_is_what_attacks_the_player_on_sight() {
         // Unaggressive: never. Aggressive: enemies. Very aggressive:
-        // enemies and neutrals. Frenzied: anyone but allies and friends.
+        // enemies and neutrals. Frenzied: anyone.
         assert!(!attacks_on_sight(0.0, REACTION_ENEMY));
         assert!(attacks_on_sight(1.0, REACTION_ENEMY));
         assert!(!attacks_on_sight(1.0, REACTION_NEUTRAL));

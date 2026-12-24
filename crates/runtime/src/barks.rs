@@ -23,7 +23,7 @@
 //! relationship rank ("Friendly Fire",
 //! <https://ck.uesp.net/wiki/Friendly_Fire>, for the player), which wins
 //! over the factions ("Relationship",
-//! <https://ck.uesp.net/wiki/Relationship>); at rank 0, one by faction.
+//! <https://ck.uesp.net/wiki/Relationship>); without one, by faction.
 //! TODO(unverified): that the flag works the same between others, for
 //! friends by faction, and for the player's teammates. "Package Flags"'s
 //! "Reaction to player actions"

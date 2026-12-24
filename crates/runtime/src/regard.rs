@@ -18,13 +18,14 @@
 //! `iFriendHitNonCombatAllowed` outside one, an ally (a teammate too)
 //! `iAllyHit...`; a blow is forgotten after `fFriendHitTimer` seconds,
 //! one within `fFriendMinimumLastHitTime` of the last is not counted, and
-//! 1000 or more allowed is any number. `IgnoreFriendlyHits` takes them
-//! all. The load order's settings win over the page's values
-//! (`Skyrim.esm` sets `iFriendHitCombatAllowed` to 4, and none of the
-//! other five). The count is not saved: it lives seconds.
+//! 1000 or more allowed is any number. The count never passes 1 there, so
+//! a fight's stray blows do not turn an ally on the player after it.
+//! `IgnoreFriendlyHits` takes them all. The load order's settings win over
+//! the page's values (`Skyrim.esm` sets `iFriendHitCombatAllowed` to 4,
+//! and none of the other five). The count is not saved: it lives seconds.
 //! TODO(unverified): that being "in combat" is having a combat target
-//! other than the player, and that the blow counts for the limit of the
-//! state the friend is in when it lands.
+//! other than the player, that the blow counts for the limit of the state
+//! the friend is in when it lands, and that the 1 outlasts the fight.
 
 use std::collections::HashMap;
 
@@ -129,11 +130,15 @@ pub(crate) struct FriendHits {
 }
 
 impl FriendHits {
-    fn add(&mut self, victim: GlobalFormId) {
+    /// Counts a blow on `victim`: alone where `any` number is allowed.
+    fn add(&mut self, victim: GlobalFormId, any: bool) {
         let gap = self.settings.gap;
         let ages = self.hits.entry(victim).or_default();
         if ages.last().is_some_and(|&a| a < gap) {
             return;
+        }
+        if any {
+            ages.clear();
         }
         // Past the largest finite limit another blow says nothing.
         let s = self.settings;
@@ -203,9 +208,9 @@ impl State {
         if attacker == self.player
             && victim != self.player
             && self.combat_target(victim) != Some(attacker)
-            && self.allowed_hits(victim).is_some()
+            && let Some(allowed) = self.allowed_now(victim)
         {
-            self.actors.friend_hits.add(victim);
+            self.actors.friend_hits.add(victim, allowed >= ANY_HITS);
         }
     }
 
@@ -286,10 +291,12 @@ mod tests {
         let mut h = FriendHits::default();
         let v = GlobalFormId(1);
         for _ in 0..5000 {
-            h.add(v);
+            h.add(v, false);
             h.age(0.5);
         }
         assert_eq!(h.hits[&v].len(), 4);
+        h.add(v, true);
+        assert_eq!(h.hits[&v], [0.0], "one where any number is allowed");
         h.age(100.0);
         assert!(h.hits.is_empty());
     }

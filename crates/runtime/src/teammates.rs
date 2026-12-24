@@ -107,14 +107,6 @@ impl Runtime {
     pub fn is_waiting_for_player(&self, actor: GlobalFormId) -> bool {
         self.actor_value(actor, WAITING).is_some_and(|v| v != 0.0)
     }
-
-    /// Whether blows of the player are not to count for `actor`
-    /// (`ObjectReference.IgnoreFriendlyHits`).
-    pub fn ignores_friendly_hits(&self, actor: GlobalFormId) -> bool {
-        lock(&self.shared)
-            .reference(actor)
-            .is_some_and(|r| r.ignores_friendly_hits)
-    }
 }
 
 /// `Actor.SetPlayerTeammate`.

@@ -591,9 +591,10 @@ A friend or ally of the player takes its blows as CK wiki
 order's six settings: in the masters an ally any number in a fight and 3
 outside one, a friend 4 in a fight (the page's default is 3) and none
 outside one, each blow forgotten after 10 s and at most one counted in
-0.5 s. `IgnoreFriendlyHits` takes them all, `GetFriendHit` reads the count,
-and the count is not saved. A neutral one that would not have attacked the
-player turns on it at once, even from another foe.
+0.5 s. Of the blows a fight lets an ally take only the last counts, during
+the fight and after it. `IgnoreFriendlyHits` takes them all, `GetFriendHit`
+reads the count, and the count is not saved. A neutral one that would not have
+attacked the player turns on it at once, even from another foe.
 
 ## Followers
 
@@ -615,7 +616,7 @@ follows the player: vanilla's `DialogueFollower` and its
   escorts and stand-ins).
 - It takes on whoever fights the player or another teammate and never
   starts on them (an ally of the player: CK wiki "SetPlayerTeammate"), and
-  takes the player's blows as an ally does (below).
+  takes the player's blows as an ally does ([above](#who-fights-whom)).
 - Conditions `GetPlayerTeammate` and `GetPlayerTeammateCount` tell, which
   offers the follower's own topics.
 - **Trading.** "I need to trade some things with you" calls

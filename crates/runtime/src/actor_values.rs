@@ -704,8 +704,9 @@ impl State {
             blocked: h.blocked,
         });
         let outcome = self.damage_health(h.target, h.attacker, h.damage);
-        // Before the lines: theirs ask `GetFriendHit`.
-        if let Some(attacker) = h.attacker {
+        // Before the lines: theirs ask `GetFriendHit`. A blow that leaves
+        // it down does not count: the fight that excused it is dropped.
+        if let (Some(attacker), HitOutcome::Damaged(_)) = (h.attacker, outcome) {
             self.count_friend_hit(attacker, h.target);
         }
         self.hit_barks(&h, outcome);
