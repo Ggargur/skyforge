@@ -4555,6 +4555,12 @@ mod tests {
         assert_eq!(w.world_ray_past(4, from, -Vec3::Z, 1000.0), Some(cube));
     }
 
+        // From inside it, as a flame statue set into a wall, it is passed.
+        let inside = from - Vec3::Z * (cube + 5.0);
+        let out = w.world_ray_past(4, inside, -Vec3::Z, 1000.0);
+        let floor = w.world_ray_past(3, inside, -Vec3::Z, 1000.0);
+        assert_eq!(out, floor);
+        assert!(w.world_ray(inside, -Vec3::Z, 1000.0) < floor);
     #[test]
     fn a_camera_ray_passes_clutter_but_not_what_never_moves() {
         let mut w = world();

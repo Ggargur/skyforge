@@ -137,7 +137,8 @@ dropped and reported.
   `SCFX`; a save without it plays none);
 - what scripts did to actors' bodies: alpha, critical stage and ash pile
   (section `BODY`; a save without it has every body whole); a camera shake
-  is not saved;
+  is not saved; nor is what objects are casting (streams of flame) or whom a
+  `RemoteCast` of one blames;
 - the line of sight registrations, each with what it last saw, and the
   waiting `HasLOS` calls (section `SGHT`; a save without it has none);
 - the seconds the player has held its breath (section `BRTH`; a save
