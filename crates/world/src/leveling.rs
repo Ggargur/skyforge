@@ -1181,7 +1181,9 @@ mod tests {
         );
         assert_eq!(w.leveling().shown_cells(), [lid(CRYPT)]);
         let other = world();
-        other.leveling().restore_cells(left.clone(), BTreeMap::new());
+        other
+            .leveling()
+            .restore_cells(left.clone(), BTreeMap::new());
         assert_eq!(other.leveling().cells(), left);
         assert!(other.leveling().shown_cells().is_empty());
         assert_eq!(other.leveling().take_resets(), Resets::default());

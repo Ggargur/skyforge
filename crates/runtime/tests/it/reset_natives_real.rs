@@ -89,7 +89,10 @@ fn missing_in_action_resets_northwatch_keep_before_the_player_gets_there() {
     let quest_id = GlobalFormId(0x0001_CF26);
     let script = "QF_MS09_0001CF26";
     let property = "::NorthwatchKeepInterior_var";
-    let cell = match rt.vm().get_variable(form_handle(quest_id), script, property) {
+    let cell = match rt
+        .vm()
+        .get_variable(form_handle(quest_id), script, property)
+    {
         Some(Value::Object(o)) => GlobalFormId(o.handle.0),
         other => panic!("{other:?}"),
     };
