@@ -96,33 +96,48 @@ fn load(r: &mut Headless, name: &str, before: u16) {
     }
 }
 
-/// The dragon lands on the tower by stage 120. It may be off again by then,
-/// fighting.
-fn the_dragon_lands(r: &mut Headless) {
-    let alduin = alias(r, ALDUIN);
-    let (mut on_the_tower, mut frames) = (false, 0);
-    while !done(&r.session, 120) {
-        assert!(frames < MAX_FRAMES, "no stage 120");
-        step(r, &Input::default());
-        frames += 1;
-        // Its touch-down slides it a way over the roof.
-        let at = position(r, alduin);
-        on_the_tower |= at.distance(PERCH) < 1000.0 && at.z > 9000.0;
-    }
-    assert!(on_the_tower, "not on the tower: {}", position(r, alduin));
+/// Whether the dragon is at its perch. Its touch-down slides it a way over
+/// the roof.
+fn on_the_tower(r: &Headless) -> bool {
+    let at = position(r, alias(r, ALDUIN));
+    at.distance(PERCH) < 1000.0 && at.z > 9000.0
 }
 
-/// [`the_dragon_lands`], and the headsman has raised his axe at its
-/// landing: the quest's `NextClip`, which its registration for
-/// `FlightLanding` plays.
-fn the_dragon_lands_and_the_headsman_hears_it(r: &mut Headless) {
-    the_dragon_lands(r);
-    let headsman = alias(r, HEADSMAN);
-    let playing = r.session.playing(headsman);
+/// The dragon is on the tower by stage 140, where the reactions to it
+/// begin. Stage 120 is only the sight of it.
+fn the_dragon_lands(r: &mut Headless) {
+    let (mut landed, mut frames) = (false, 0);
+    while !done(&r.session, 140) {
+        assert!(frames < MAX_FRAMES, "no stage 140");
+        step(r, &Input::default());
+        landed |= on_the_tower(r);
+        frames += 1;
+    }
     assert!(
-        playing.iter().any(|c| c.contains("raiseaxe")),
-        "{playing:?}"
+        landed,
+        "not on the tower: {}",
+        position(r, alias(r, ALDUIN))
     );
+}
+
+/// The headsman raises his axe at the dragon's landing: the quest's
+/// `NextClip`, which its registration for `FlightLanding` plays.
+fn the_dragon_lands_and_the_headsman_hears_it(r: &mut Headless) {
+    let headsman = alias(r, HEADSMAN);
+    let raised = |r: &Headless| {
+        let playing = r.session.playing(headsman);
+        playing.iter().any(|c| c.contains("raiseaxe"))
+    };
+    let mut frames = 0;
+    while !(raised(r) && on_the_tower(r)) {
+        assert!(
+            frames < MAX_FRAMES && !done(&r.session, 140),
+            "no axe raised on the tower: {:?}",
+            r.session.playing(headsman)
+        );
+        step(r, &Input::default());
+        frames += 1;
+    }
 }
 
 #[test]
@@ -138,7 +153,7 @@ fn a_new_game_reaches_stage_160_with_no_load_and_from_saves_on_the_way() {
     config.saves.dir = dir.path().to_path_buf();
     config.saves.autosave = false;
     config.scripts = Some(GameLog::new(None).expect("log"));
-    config.audio = Some(Box::new(|_| FakeAudio::default()));
+    config.audio = Some(Box::new(FakeAudio::timed));
     config.ui.on = false;
     config.lod = false;
     let mut r = Headless {
@@ -189,7 +204,7 @@ fn a_new_game_reaches_stage_160_with_no_load_and_from_saves_on_the_way() {
     assert!(rt.wants_animation_events(alduin), "registration lost");
     the_dragon_lands(&mut r);
     up(&mut r);
-    load(&mut r, "on-the-tower", 130);
+    load(&mut r, "on-the-tower", 140);
     up(&mut r);
     load(&mut r, "walking", 99);
     the_dragon_lands_and_the_headsman_hears_it(&mut r);
