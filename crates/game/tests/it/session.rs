@@ -750,7 +750,7 @@ fn a_session_under_water_drowns() {
     h.step(&key(KeyCode::F5));
     let path = h.save_path();
     h.until("the save to be written", 30, |_, _| path.exists());
-    // Flying, the breath is as it was; the load brings the saved one.
+    // Three seconds more are held; the load brings the saved ones back.
     for _ in 0..(3.0 / DT) as usize {
         h.step(&Input::default());
     }

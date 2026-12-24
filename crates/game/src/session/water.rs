@@ -18,6 +18,7 @@ use sky_loadorder::GlobalFormId;
 use super::Session;
 use crate::adapt::EYE_HEIGHT;
 use crate::audio::AudioOut;
+use crate::physics::Rig;
 use crate::sink::SceneSink;
 
 /// `IPCT` `PHYWaterSplashImpact` of `Skyrim.esm`.
@@ -41,7 +42,7 @@ const MOVED: f32 = 500.0;
 /// What is kept between frames; a load drops it.
 #[derive(Default)]
 pub(super) struct Water {
-    /// Where the feet were the frame before.
+    /// Where the feet were drawn the frame before.
     last_feet: Option<Vec3>,
     /// Seconds to the next drowning sound.
     gasp: f32,
@@ -78,14 +79,11 @@ impl<A: AudioOut> Session<A> {
             (self.water.last_feet, self.water.splash) = (None, None);
             return;
         }
-        let feet = self.rig.player().feet();
-        let surface = self.rig.world.water_surface(feet);
-        let last = self.water.last_feet.replace(feet);
-        if let (Some(last), Some(surface)) = (last, surface)
-            && let Some(at) = splash_at(last, feet, surface, dt)
-        {
+        if let Some(at) = self.water.fell_in(&self.rig, dt) {
             self.splash(at);
         }
+        let feet = self.rig.player().feet();
+        let surface = self.rig.world.water_surface(feet);
         if self.talk.is_some() {
             return;
         }
@@ -155,6 +153,15 @@ impl<A: AudioOut> Session<A> {
 }
 
 impl Water {
+    /// Where the player fell into water in this frame of `dt` seconds, if
+    /// it did. By the feet as drawn: the player's own move a whole physics
+    /// step in one frame, which at 144 frames a second is 2.4 times as fast.
+    fn fell_in(&mut self, rig: &Rig, dt: f32) -> Option<Vec3> {
+        let feet = rig.drawn_feet();
+        let last = self.last_feet.replace(feet)?;
+        splash_at(last, feet, rig.world.water_surface(feet)?, dt)
+    }
+
     /// A load: the splash of the game left behind ends.
     pub(super) fn forget(&mut self) {
         *self = Water {
@@ -179,5 +186,32 @@ mod tests {
         assert_eq!(into(-10.0, -90.0), None);
         assert_eq!(into(900.0, -30.0), None);
         assert_eq!(splash_at(at(f32::NAN), at(-1.0), 0.0, 0.1), None);
+    }
+
+    /// Whether a fall splashes goes by its speed, not by the frame rate.
+    #[test]
+    fn the_splash_is_the_same_at_every_frame_rate() {
+        use sky_physics::{CollisionWorld, LayerMask, MoveInput};
+        for hz in [60.0f32, 75.0, 144.0, 240.0] {
+            // About 90 and 230 units/s at the surface.
+            for (drop, splashes) in [(5.0, 0), (40.0, 1)] {
+                let mut world = CollisionWorld::new(
+                    std::sync::Arc::new(|p: &str| Err(format!("{p}: none"))),
+                    1,
+                    LayerMask::CHARACTER_DEFAULT,
+                );
+                let far = glam::Vec2::splat(900.0);
+                world.set_water(1, -far, far, -drop);
+                let mut rig = Rig::new(world, Default::default(), Vec3::ZERO);
+                let mut water = Water::default();
+                let n = (0..hz as usize)
+                    .filter(|_| {
+                        rig.frame(&MoveInput::default(), 1.0 / hz, true);
+                        water.fell_in(&rig, 1.0 / hz).is_some()
+                    })
+                    .count();
+                assert_eq!(n, splashes, "{hz} frames a second from {drop}");
+            }
+        }
     }
 }
