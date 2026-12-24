@@ -1609,7 +1609,10 @@ fn wish_of(a: &AiActor) -> Option<Wish> {
         ProcedureKind::Other(n) if n.eq_ignore_ascii_case("hover") => {
             Some(Wish::Hover { at: centre })
         }
-        ProcedureKind::Sit | ProcedureKind::UseIdleMarker => Some(Wish::Perch { at: centre }),
+        ProcedureKind::Sit | ProcedureKind::UseIdleMarker => Some(Wish::Perch {
+            at: centre,
+            on: a.place_ref,
+        }),
         ProcedureKind::Patrol if !a.procedure.as_ref()?.patrol_over() => {
             a.place_ref.map(|start| Wish::Patrol { start })
         }

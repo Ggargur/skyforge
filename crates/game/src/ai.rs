@@ -1250,6 +1250,8 @@ pub struct AiDriver {
     eye: Option<Eye>,
     /// The actors that fly ([`crate::flight`]).
     flights: crate::flight::Flights,
+    /// The perches flown to this tick that are to open.
+    opened: Vec<GlobalFormId>,
     /// How high the furniture clips hold the pelvis, to put the root of
     /// whoever uses a seat or bed where its clip puts the body on the
     /// marker ([`crate::pelvis`]); without it the standard heights stand.
@@ -1331,6 +1333,7 @@ impl AiDriver {
             view_events: Vec::new(),
             eye: None,
             flights: crate::flight::Flights::default(),
+            opened: Vec::new(),
             pelvis: None,
             flight_prune_in: 0.0,
             crashes: Vec::new(),
@@ -1742,6 +1745,10 @@ impl AiDriver {
                 a.play(&event);
             }
         }
+        // Only now: the requests above are all taken, an object's too.
+        for perch in std::mem::take(&mut self.opened) {
+            rt.send_to_graph(perch, "Open");
+        }
     }
 
     /// Uses `idles` for the furniture animations instead of reading the
@@ -1873,6 +1880,7 @@ impl AiDriver {
         self.footsteps.clear();
         self.sleepers.clear();
         self.flights.clear(&mut self.ai);
+        self.opened.clear();
         self.crashes.clear();
         // A new runtime: it is told of the graphs again.
         self.graphs_told.clear();
@@ -2067,12 +2075,13 @@ impl AiDriver {
         if let Some(rt) = runtime.as_deref() {
             self.drive_flights(rt, collision.as_deref(), f.player, f.dt);
         }
-        self.flights.step(
+        let opened = self.flights.step(
             f.dt,
             &mut self.ai,
             &mut self.animators,
             collision.as_deref_mut(),
         );
+        self.opened = opened;
         self.use_doors(
             f.dt,
             f.player,
@@ -2261,6 +2270,7 @@ impl AiDriver {
                 }
                 w.ground_below(p, GROUND_REACH).map(|_| true)
             },
+            opens: &|r| rt.graph_knows(r, "Open"),
         };
         self.flights.drive(
             dt,
@@ -2270,6 +2280,11 @@ impl AiDriver {
             &patrols,
             &|r| rt.allowed_to_fly(r),
         );
+    }
+
+    /// Whether `actor` sits on a perch it flew to.
+    pub(crate) fn on_perch(&self, actor: GlobalFormId) -> bool {
+        self.flights.on_perch(actor)
     }
 
     /// Tells the AI which actors sneak, for the movement type: only those

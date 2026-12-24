@@ -141,6 +141,11 @@ fn give_packages(
         return BTreeSet::new();
     }
     let player = rt.player();
+    let perched: BTreeSet<GlobalFormId> = wanted
+        .iter()
+        .map(|&(actor, _)| actor)
+        .filter(|&actor| driver.on_perch(actor))
+        .collect();
     let diff = package_diff(&wanted, held, |a| driver.ai_of(a, player).scene_package(a));
     for actor in diff.take {
         driver.ai_of(actor, player).set_scene_package(actor, None);
@@ -159,7 +164,7 @@ fn give_packages(
         if ai.scene_package(actor) == Some(id) {
             now.insert(actor);
             // Only what the scene's own package makes it do counts.
-            if arrived(ai.scene_package_activity(actor)) {
+            if arrived(ai.scene_package_activity(actor)) || perched.contains(&actor) {
                 rt.scene_package_arrived(actor);
             }
         }
