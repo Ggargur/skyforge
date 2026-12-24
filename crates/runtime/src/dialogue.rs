@@ -25,11 +25,13 @@
 //!   links (`TCLT`), the linked topics with a valid response instead.
 //!   The line shown is the response's prompt (`RNAM`), else the topic's
 //!   text.
+//! - A blocking branch with a valid response is said in place of the
+//!   greeting, whether or not it is also top-level (CK wiki "Dialogue
+//!   Branch", <https://ck.uesp.net/wiki/Dialogue_Branch>).
 //!
 //! # Unverified choices
 //!
-//! - A blocking branch with a valid response is said in place of the
-//!   greeting, and an exclusive branch in the list hides the others.
+//! - An exclusive branch in the list hides the others.
 //! - Among a random group, responses not said yet are preferred (then the
 //!   ones said longest ago), which is also how "do all before repeating"
 //!   is met.
@@ -165,7 +167,7 @@ pub(crate) struct DialogueIndex {
     topics: HashMap<GlobalFormId, TopicDef>,
     /// Topics by subtype (`HELO`, `GBYE`, ...), in FormID order.
     by_subtype: HashMap<[u8; 4], Vec<GlobalFormId>>,
-    /// Top-level player branches, in FormID order.
+    /// Top-level and blocking player branches, in FormID order.
     top_level: Vec<BranchDef>,
     /// The topic of each `INFO`.
     info_topic: HashMap<GlobalFormId, GlobalFormId>,
@@ -499,7 +501,7 @@ impl DialogueIndex {
                 })
             });
             if let Some(Ok(Some(b))) = b
-                && b.flags & BRANCH_TOP_LEVEL != 0
+                && b.flags & (BRANCH_TOP_LEVEL | BRANCH_BLOCKING) != 0
             {
                 out.top_level.push(b);
             }
