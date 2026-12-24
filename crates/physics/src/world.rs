@@ -104,8 +104,8 @@ use rapier3d::prelude::{
 
 mod cart;
 mod ragdoll;
-mod traps;
 mod saved;
+mod traps;
 pub use cart::{CartRig, CartWheel};
 pub use ragdoll::{
     BoneAt, HEAD_NODE, PlacedBone, RagdollBone, capsule_chain, capsule_of_bound, head_key,

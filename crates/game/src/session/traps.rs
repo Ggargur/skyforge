@@ -32,7 +32,9 @@ impl<A: AudioOut> Session<A> {
                 .map(|c| (GlobalFormId(c.trap), GlobalFormId(c.actor))),
         );
         for (trap, who, touch) in self.trap_contacts.step(dt, &pairs) {
-            let at = contacts.iter().find(|c| (c.trap, c.actor) == (trap.0, who.0));
+            let at = contacts
+                .iter()
+                .find(|c| (c.trap, c.actor) == (trap.0, who.0));
             let velocity = at.map_or_else(Default::default, |c| c.motion / dt);
             let point = at.map_or_else(Default::default, |c| c.point);
             rt.trap_touch(trap, who, touch, velocity.to_array(), point.to_array());

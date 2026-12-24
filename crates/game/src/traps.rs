@@ -116,6 +116,9 @@ mod tests {
         }
         assert_eq!(contacts.step(0.1, &[PAIR]).len(), 1);
         contacts.clear();
-        assert_eq!(contacts.step(0.1, &[PAIR]), [(PAIR.0, PAIR.1, Touch::Start)]);
+        assert_eq!(
+            contacts.step(0.1, &[PAIR]),
+            [(PAIR.0, PAIR.1, Touch::Start)]
+        );
     }
 }
