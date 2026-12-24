@@ -41,6 +41,13 @@ const REST_SECONDS: f32 = 10.0;
 const SETTLE_UPDATES: usize = 100;
 const SETTLE_STEP: f32 = 0.5;
 
+/// A part that stood still this long no longer strikes: longer than a
+/// frame of a slow machine.
+const STRIKING_SECONDS: f32 = 0.2;
+
+/// Events kept for a graph to take later; more in one frame are lost.
+const MOST_HELD: usize = 8;
+
 /// A model's behavior project and what poses its nodes.
 pub struct ObjectModel {
     project: Arc<Project>,
@@ -191,6 +198,15 @@ struct Object {
     pose: NodePoses,
     /// Seconds nothing changed.
     still: f32,
+    /// Seconds since a node last moved.
+    unmoved: f32,
+    /// Whether the last step raised events the graph has yet to take.
+    owes: bool,
+    /// Events sent while it did:
+    /// it takes one transition an update, and a script woken by an event
+    /// sends the next before the graph has moved on the others of that
+    /// update (a spike wall's `180Back` after `Done` and `Trans`).
+    held: Vec<String>,
 }
 
 impl Object {
@@ -259,6 +275,9 @@ impl ObjectGraphs {
             states: Vec::new(),
             pose: NodePoses::default(),
             still: 0.0,
+            unmoved: f32::INFINITY,
+            owes: false,
+            held: Vec::new(),
         };
         o.graph.hold_user_controlled();
         if let Some(kept) = kept {
@@ -317,6 +336,14 @@ impl ObjectGraphs {
             return true;
         };
         let p = &o.model.project;
+        if o.owes && p.event(event).is_some() {
+            if o.held.len() < MOST_HELD {
+                o.held.push(event.to_owned());
+            }
+            o.still = 0.0;
+            self.active.insert(id);
+            return true;
+        }
         let ignored = p.event(event).is_some() && !o.graph.would_take(p, event);
         if o.graph.send_named(p, event) {
             o.still = 0.0;
@@ -328,6 +355,15 @@ impl ObjectGraphs {
     /// Whether the graph of `id` is on its way.
     pub fn is_active(&self, id: GlobalFormId) -> bool {
         self.active.contains(&id)
+    }
+
+    /// The objects whose nodes are moving: only these strike.
+    pub fn moving(&self) -> impl Iterator<Item = GlobalFormId> + '_ {
+        let moves = |id: &GlobalFormId| {
+            let unmoved = self.objects.get(id).map_or(f32::INFINITY, |o| o.unmoved);
+            unmoved < STRIKING_SECONDS
+        };
+        self.active.iter().copied().filter(move |id| moves(id))
     }
 
     /// How many graphs are on their way.
@@ -354,6 +390,7 @@ impl ObjectGraphs {
             let pose = o.model.pose(&o.clips, &mut self.scratch);
             let moved = pose != o.pose;
             o.pose = pose;
+            o.unmoved = if moved { 0.0 } else { o.unmoved + dt };
             let states = (o.states != o.kept).then(|| {
                 o.kept.clone_from(&o.states);
                 if o.states == o.model.start {
@@ -362,11 +399,17 @@ impl ObjectGraphs {
                     o.states.clone()
                 }
             });
+            let events = o.raised();
+            o.owes = !o.graph.raised().is_empty();
+            // Behind what the graph raised itself, which it takes first.
+            for event in std::mem::take(&mut o.held) {
+                o.graph.send_named(&o.model.project, &event);
+            }
             out.push(Stepped {
                 states,
                 id,
                 pose: moved.then(|| Arc::clone(&o.pose)),
-                events: o.raised(),
+                events,
                 rested,
             });
         }

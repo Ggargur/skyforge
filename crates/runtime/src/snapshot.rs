@@ -576,6 +576,9 @@ impl Runtime {
             script_effects,
             bodies,
             shake: _,
+            // Dealt within the frame; the game settings.
+            trap_hits: _,
+            level_mults: _,
             followers,
             delayed: _,
             object_states,
@@ -1306,6 +1309,7 @@ impl Runtime {
         st.script_effects = snap.script_effects.clone();
         st.bodies = snap.bodies.iter().map(|b| (b.actor, *b)).collect();
         st.shake = None;
+        st.trap_hits.clear();
         st.character = snap.character.clone();
         // A save naming something else than a race has the record's.
         st.character.look = st.character.look.filter(|l| st.race_info(l.race).is_some());

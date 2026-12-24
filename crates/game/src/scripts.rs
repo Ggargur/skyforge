@@ -2254,6 +2254,11 @@ impl ScriptHost {
         }
     }
 
+    /// The loaded objects whose parts are moving.
+    pub fn moving_objects(&self) -> Vec<GlobalFormId> {
+        self.table.objects.moving().collect()
+    }
+
     /// Occupants entered or left trigger volumes: tells the runtime
     /// ([`Runtime::send_trigger`]) with the occupant, the player or an
     /// actor. One who enters a volume whose reference has not loaded for

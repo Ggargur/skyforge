@@ -58,6 +58,7 @@ mod setup;
 mod sky;
 mod sleeping;
 mod talk;
+mod traps;
 pub use talk::TALK_RANGE;
 mod travelling;
 pub(crate) mod ui;
@@ -407,6 +408,8 @@ struct Saves {
 
 /// The running game (see the module docs).
 pub struct Session<A: AudioOut> {
+    /// The traps touching someone.
+    trap_contacts: crate::traps::TrapContacts,
     world: Arc<World<'static>>,
     vfs: Arc<Vfs>,
     started: Instant,
@@ -912,6 +915,7 @@ impl<A: AudioOut> Session<A> {
             ride_heading: None,
             ride_eye: None,
             walk_toggle: !config.controls.always_run,
+            trap_contacts: Default::default(),
             rig,
             travel,
             teleport: None,
@@ -1244,6 +1248,7 @@ impl<A: AudioOut> Session<A> {
             self.update_dialogue(dt, scene);
             self.update_favor(dt);
             self.update_ai(dt, scene);
+            self.update_traps(world_dt);
             self.update_scene_host(dt);
         }
         self.update_help(world_dt);
