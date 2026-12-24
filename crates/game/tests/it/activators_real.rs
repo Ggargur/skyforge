@@ -62,7 +62,7 @@ impl Barrow {
     }
 
     /// Walks from `from` towards `to` for six seconds and returns how far
-
+    /// it came.
     fn walk(&mut self, from: Vec3, to: Vec3) -> f32 {
         self.rig.teleport(from);
         let waiting = Instant::now();

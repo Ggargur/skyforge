@@ -3,7 +3,7 @@
 //!
 //! Their models name a behavior project (`BSBehaviorGraphExtraData`)
 //! with a Havok skeleton and animations, the kind actors have
-//! ([`sky_hkx::graph`]). [`attach`] reads it on the thread that reads a
+//! ([`sky_hkx::graph`]). `attach` reads it on the thread that reads a
 //! cell; [`ObjectGraphs`] runs one graph per loaded reference, takes the
 //! events scripts send (`PlayAnimation`) and gives back the events the
 //! graph raised and how far its nodes moved. Only graphs on the way
