@@ -154,9 +154,11 @@ impl<A: AudioOut> Session<A> {
             eprintln!("door: still going through another door");
             return;
         }
-        // A seat faces where the trip puts the player, not where it left.
+        // A seat faces where the trip puts the player, not where it left,
+        // and a camera shake stays behind.
         if let Some(rt) = self.scripts.as_mut().and_then(|s| s.host.runtime_mut()) {
             rt.set_seat_heading(None);
+            rt.end_camera_shake();
         }
         let travel = &mut self.travel;
         let now = Instant::now();

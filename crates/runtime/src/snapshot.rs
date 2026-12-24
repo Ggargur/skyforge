@@ -557,6 +557,7 @@ impl Runtime {
             scenes,
             script_effects,
             bodies,
+            shake: _,
             followers,
             shouts,
             shown_cells: _,
@@ -598,6 +599,7 @@ impl Runtime {
         let character = character.clone();
         let controls = crate::player_controls::ControlsState {
             turn: None,
+            view: None,
             ..controls.clone()
         };
         let crafting = crafting.snapshot();
@@ -1270,6 +1272,7 @@ impl Runtime {
         st.breath_held = crate::breath::check(snap.breath).map_or(0.0, |()| snap.breath);
         st.script_effects = snap.script_effects.clone();
         st.bodies = snap.bodies.iter().map(|b| (b.actor, *b)).collect();
+        st.shake = None;
         st.character = snap.character.clone();
         // A save naming something else than a race has the record's.
         st.character.look = st.character.look.filter(|l| st.race_info(l.race).is_some());

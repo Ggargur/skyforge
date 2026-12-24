@@ -864,6 +864,28 @@ fn is_enabled(_: ColliderHandle, c: &Collider) -> bool {
     c.is_enabled()
 }
 
+/// Whether `body` has an active contact with a collider whose body (if it
+/// has one) and its speed (nothing, for none) pass `test`.
+fn touches(
+    physics: &PhysicsWorld,
+    body: &rapier3d::prelude::RigidBody,
+    mut test: impl FnMut(Option<RigidBodyHandle>, f32) -> bool,
+) -> bool {
+    body.colliders().iter().any(|&mine| {
+        let mut pairs = physics.narrow_phase.contact_pairs_with(mine);
+        pairs.any(|p| {
+            let other = if p.collider1 == mine {
+                p.collider2
+            } else {
+                p.collider1
+            };
+            let parent = physics.colliders.get(other).and_then(|c| c.parent());
+            let other = parent.and_then(|h| physics.bodies.get(h));
+            p.has_any_active_contact() && test(parent, other.map_or(0.0, |o| o.linvel().length()))
+        })
+    })
+}
+
 fn is_solid_world(_: ColliderHandle, c: &Collider) -> bool {
     c.is_enabled() && !is_actor(c)
 }
@@ -2040,6 +2062,12 @@ impl CollisionWorld {
             self.dirty.insert(id);
             if d.seen + 1 < self.steps {
                 d.woke = self.steps;
+                // Woken touching something on its way: its rest, kept while
+                // it slept, starts over, or it would be put straight back
+                // to sleep over what is leaving it.
+                if touches(&self.physics, b, |_, v| v >= SETTLE_REACH_SPEED) {
+                    d.stir();
+                }
             }
             d.seen = self.steps;
             if n >= self.after_step_bodies {
@@ -2138,7 +2166,11 @@ impl CollisionWorld {
                 }
             }
         }
+        let mut hanging = HashMap::new();
         for &h in settled.iter() {
+            if self.hangs(h, &mut hanging) {
+                continue;
+            }
             if let Some(b) = self.physics.bodies.get_mut(h) {
                 b.sleep();
             }
@@ -2163,7 +2195,14 @@ impl CollisionWorld {
             // is never frozen.
             active.retain(|a| a.2);
             active.sort_by(|a, b| b.0.total_cmp(&a.0));
-            for &(_, h, _) in active.iter().take(awake - self.max_active) {
+            for &(_, h, _) in active.iter() {
+                if awake <= self.max_active {
+                    break;
+                }
+                // One that would hang takes none of the places.
+                if self.hangs(h, &mut hanging) {
+                    continue;
+                }
                 if let Some(b) = self.physics.bodies.get_mut(h) {
                     b.sleep();
                     awake -= 1;
@@ -2172,6 +2211,51 @@ impl CollisionWorld {
         }
         self.active_now = awake;
         self.after_step_scratch = scratch;
+    }
+
+    /// Whether the body `h` would hang where it is, asleep: it has gravity
+    /// and no joint, and nothing without them (something fixed) holds it,
+    /// itself or through bodies slower than [`SETTLE_REACH_SPEED`]. `known`
+    /// has this step's answers: a heap is walked once, not for each body.
+    fn hangs(&self, h: RigidBodyHandle, known: &mut HashMap<RigidBodyHandle, bool>) -> bool {
+        if let Some(&hangs) = known.get(&h) {
+            return hangs;
+        }
+        known.insert(h, true);
+        let (mut group, mut next, mut held) = (vec![h], 0, false);
+        while let Some(b) = group.get(next).filter(|_| !held) {
+            next += 1;
+            held = self.physics.bodies.get(*b).is_none_or(|b| {
+                let d = u64::try_from(b.user_data).ok();
+                let d = d.and_then(|id| self.bodies.get(&id));
+                let falls = b.is_dynamic() && b.gravity_scale() != 0.0;
+                !falls
+                    || d.is_some_and(|d| d.jointed)
+                    || touches(&self.physics, b, |other, v| {
+                        let Some(o) = other.filter(|_| v < SETTLE_REACH_SPEED) else {
+                            return v < SETTLE_REACH_SPEED;
+                        };
+                        let hangs = *known.entry(o).or_insert_with(|| {
+                            group.push(o);
+                            true
+                        });
+                        !hangs
+                    })
+            });
+        }
+        if held {
+            // What `h` touches is not held through it if it is on its way.
+            let b = self.physics.bodies.get(h);
+            let slow = b.is_some_and(|b| b.linvel().length() < SETTLE_REACH_SPEED);
+            for o in group {
+                if slow || o == h {
+                    known.insert(o, false);
+                } else {
+                    known.remove(&o);
+                }
+            }
+        }
+        !held
     }
 
     /// Puts every body of the instance `key` back where it was placed,
@@ -3394,6 +3478,26 @@ mod tests {
     }
 
     #[test]
+    fn a_hanging_body_takes_no_place_among_those_the_cap_puts_to_sleep() {
+        let mut w = world();
+        floor(&mut w);
+        w.set_max_active(1);
+        w.set_focus(Vec3::ZERO);
+        // The farthest is in mid air, the two others lie on the floor, and
+        // all three count as slow for long enough for the cap.
+        for (k, x, z) in [(1u64, 900.0, 500.0), (2, 300.0, 17.8), (3, 0.0, 17.8)] {
+            w.add_reference(k, "meshes/clutter.nif", at(x, 0.0, z));
+        }
+        assert!(w.settle(Duration::from_secs(5)));
+        wake_all(&mut w);
+        for d in w.bodies.values_mut() {
+            d.still_steps = CAP_SLOW_STEPS;
+        }
+        w.step();
+        assert_eq!(w.stats().active_bodies, 1);
+    }
+
+    #[test]
     fn placed_bodies_start_fixed_at_their_placed_pose_until_touched() {
         let mut w = world();
         w.set_focus(Vec3::ZERO);
@@ -3717,6 +3821,59 @@ mod tests {
         steps(&mut w, 60);
         let x = w.take_pose_updates(1.0)[0].position.x;
         assert!((x - 35.0).abs() < 3.0, "{x}");
+    }
+
+    #[test]
+    fn a_body_whose_support_is_kicked_away_does_not_sleep_in_the_air() {
+        // Two cubes and three, the lowest kicked: fast, and so slowly that
+        // it is still under the others when it has nearly stopped. Then
+        // those left touch each other: one kicked from the middle, and the
+        // lowest taken away (no speed).
+        for (cubes, gone, speed) in [
+            (2, 1, 700.0),
+            (2, 1, 200.0),
+            (3, 1, 700.0),
+            (3, 1, 200.0),
+            (5, 3, 900.0),
+            (4, 1, 0.0),
+            (6, 1, 0.0),
+        ] {
+            let mut w = world();
+            floor(&mut w);
+            for k in 1..=cubes {
+                let z = 17.6 + 35.4 * (k - 1) as f32;
+                w.add_reference(k, "meshes/clutter.nif", at(0.0, 0.0, z));
+            }
+            assert!(w.settle(Duration::from_secs(5)));
+            wake_all(&mut w);
+            steps(&mut w, (SLOW_SETTLE_STEPS + 60) as usize);
+            assert!(w.take_pose_updates(1.0).iter().all(|u| u.asleep));
+            // As after a long rest: their counts stand.
+            for k in 2..=cubes {
+                let d = w.bodies.get_mut(&k).unwrap();
+                (d.still_steps, d.place_steps) = (SETTLE_STEPS, SLOW_SETTLE_STEPS);
+            }
+            if speed > 0.0 {
+                assert!(w.kick(gone, Vec3::new(speed, 0.0, 0.0)));
+            } else {
+                w.remove_references(&[gone]);
+            }
+            let mut last: HashMap<u64, Vec3> = HashMap::new();
+            for _ in 0..600 {
+                w.step();
+                last.extend(w.take_pose_updates(1.0).iter().map(|u| (u.key, u.position)));
+            }
+            // Each rests on the floor or over what is under it.
+            for k in gone + 1..=cubes {
+                let me = last[&k];
+                let over = |at: &Vec3| {
+                    me.z - at.z < 40.0 && (me.truncate() - at.truncate()).length() < 36.0
+                };
+                let mut lower = last.values().filter(|at| at.z < me.z);
+                let held = me.z < 25.0 || lower.any(over);
+                assert!(held, "{cubes} cubes at {speed}: {k} hangs at {last:?}");
+            }
+        }
     }
 
     #[test]
