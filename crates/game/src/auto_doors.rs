@@ -17,13 +17,14 @@
 //!
 //! TODO(unverified): no public source gives the area. It is a sphere of
 //! [`AREA_RADIUS`] times the reference's scale around the door, measured to
-//! the player's feet: the marker has spheres of radius 300 and 700 (its
-//! other shape is three axes of 128); in the masters 228 of the 296 doors
-//! whose partner leads back let the player out 600 to 750 units away,
-//! none but data slips under 275; and the Creation Kit's startup warnings
-//! (CK wiki "Creation Kit Startup Errors") call teleport markers 48 to 324
-//! units from an automatic door "too close". The base's `OBND`, 600 to
-//! each side, would hold most arrival spots.
+//! the player's feet. What it rests on: the marker has spheres of radius
+//! 300 and 700 (its other shape is three axes of 128); of the 296 doors of
+//! the three `AutoLoadDoor` bases whose partner leads back, 228 let the
+//! player out 600 to 750 units away and only three under 275 (0, 48 and
+//! 125, and one far below); and the Creation Kit's startup warnings (CK
+//! wiki "Creation Kit Startup Errors") call teleport markers 0 to 324 units
+//! from an automatic door "too close". The base's `OBND`, 600 to each side,
+//! reaches as far as the arrival spots themselves.
 
 use std::collections::{HashMap, HashSet};
 
