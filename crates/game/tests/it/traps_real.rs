@@ -303,12 +303,7 @@ fn the_plate_is_set_off_by_others_and_not_with_light_foot() {
         }
         rt.send_trigger(plate, true, Some(bandit));
         b.run(3.0);
-        let fired = b
-            .r
-            .session
-            .runtime()
-            .expect("scripts")
-            .object_state(wall);
+        let fired = b.r.session.runtime().expect("scripts").object_state(wall);
         assert_eq!(fired.is_some(), !perk, "perk {perk}: {fired:?}");
     }
     let mut b = Barrow::at(&data, PLATE - Vec3::X * 120.0, 0.0, 60);
