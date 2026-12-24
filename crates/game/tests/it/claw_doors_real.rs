@@ -208,3 +208,74 @@ fn every_claw_door_opens_to_its_combination() {
     assert!(played >= 17, "{played}");
     assert!(failed.is_empty(), "{failed:#?}");
 }
+
+/// Bleak Falls Barrow's door, saved and loaded while a ring turns and again
+/// after the claw is used: the ring ends its turn and the door goes down.
+#[test]
+#[ignore = "needs SKYRIM_DATA"]
+fn a_save_amid_the_claw_doors_animations_loses_nothing() {
+    let Some(data) = std::env::var_os("SKYRIM_DATA").map(PathBuf::from) else {
+        return;
+    };
+    let setup = load_cell(&data, None, None, "BleakFallsBarrow02").expect("the barrow");
+    let door = doors(&setup.world)
+        .into_iter()
+        .find(|d| d.keyhole.local_id() == 0x4_e2b9)
+        .expect("its door");
+    let runtime = || {
+        Runtime::new(
+            Arc::clone(&setup.world),
+            VfsScripts(Arc::clone(&setup.vfs)),
+            GameLog::new(None).expect("log"),
+        )
+    };
+    let host_of = |rt: Runtime| {
+        let mut host = ScriptHost::new(HostConfig::default());
+        host.set_runtime(rt);
+        host.cell_loaded(CellKey::Interior, setup.refs.clone());
+        host
+    };
+    let reload = |host: &mut ScriptHost| {
+        let save = host.runtime_mut().expect("runtime").snapshot();
+        let mut rt = runtime();
+        rt.restore(&save);
+        *host = host_of(rt);
+    };
+    let activate = |host: &mut ScriptHost, scene: &mut RecordingScene, id, seconds| {
+        let rt = host.runtime_mut().expect("runtime");
+        let player = rt.player();
+        rt.activate(id, Some(player));
+        run(host, scene, seconds);
+    };
+    let mut rt = runtime();
+    rt.start_new_game().expect("startup");
+    let mut host = host_of(rt);
+    let mut scene = RecordingScene::default();
+    run(&mut host, &mut scene, 2.0);
+    let rt = host.runtime_mut().expect("runtime");
+    let player = rt.player();
+    rt.add_item(player, door.claw.expect("a claw"), 1);
+
+    let shut = host.object_pose(door.base);
+    let (first, _) = door.rings[0];
+    activate(&mut host, &mut scene, first, 0.5);
+    reload(&mut host);
+    run(&mut host, &mut scene, 8.0);
+    // Its first turn: from its third position to its first.
+    let vm = host.runtime().expect("runtime").vm();
+    let state = vm.state_of(form_handle(first), "HallofStoriesDiskScript");
+    assert_eq!(state.as_deref(), Some("position01"));
+    for (i, &(ring, turns)) in door.rings.iter().enumerate() {
+        for _ in i32::from(i == 0)..turns {
+            activate(&mut host, &mut scene, ring, 7.0);
+        }
+    }
+    // Saved while the claw turns, before the script asks the rings.
+    activate(&mut host, &mut scene, door.keyhole, 1.5);
+    reload(&mut host);
+    run(&mut host, &mut scene, 30.0);
+    let vm = host.runtime().expect("runtime").vm();
+    let state = vm.state_of(form_handle(door.keyhole), "HallofStoriesKeyholeScript");
+    assert_eq!(state.as_deref(), Some("done"));
+    assert!(host.object_pose(door.base) != shut, "the door stayed");
+}
