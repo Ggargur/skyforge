@@ -581,6 +581,7 @@ impl Runtime {
             // Dealt within the frame; the game settings.
             trap_hits: _,
             shots: _,
+            object_magic: _,
             level_mults: _,
             followers,
             delayed: _,
@@ -1324,6 +1325,7 @@ impl Runtime {
         st.shake = None;
         st.trap_hits.clear();
         st.shots.clear();
+        st.object_magic = Default::default();
         st.character = snap.character.clone();
         // A save naming something else than a race has the record's.
         st.character.look = st.character.look.filter(|l| st.race_info(l.race).is_some());
