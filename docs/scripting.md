@@ -256,8 +256,11 @@ move are drawn moved, and their collision goes with them. Only a graph on
 its way somewhere is stepped, so one standing still costs nothing per frame;
 it rests after 10 s without change, and a `PlayAnimationAndWait` still
 waiting then returns false (TODO(unverified): what the original does).
-Their `UserControlled` clips, the frames they rest in, stand at their start
-time (TODO(unverified): `userControlledTimeFraction` is not read).
+Their `UserControlled` clips, the frames they rest in, stand at their
+`userControlledTimeFraction` of their length (the opened frame of a wall, a
+gate or a door has 1). Dragon perches with a graph are read as activators
+are: the wall of Helgen's tower is one, which opens when the dragon sits
+on it ([AI](ai.md#who-flies)).
 
 The state an object was left in (the state each machine of its graph is
 in) is kept per reference and saved (`sky_runtime::object_state`): after an

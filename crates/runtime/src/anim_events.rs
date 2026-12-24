@@ -187,13 +187,13 @@ impl AnimEvents {
     }
 
     /// Whether `sender` has a graph that knows `event`.
-    fn knows(&self, sender: GlobalFormId, event: &str) -> bool {
+    pub(crate) fn knows(&self, sender: GlobalFormId, event: &str) -> bool {
         self.graphs.get(&sender).is_some_and(|g| g.knows(event))
     }
 
     /// Sends `event` to the graph of `reference`; false (nothing sent)
     /// when it has no graph or its graph does not know the event.
-    fn send(&mut self, reference: GlobalFormId, event: &str) -> bool {
+    pub(crate) fn send(&mut self, reference: GlobalFormId, event: &str) -> bool {
         if !self.knows(reference, event) {
             return false;
         }

@@ -2860,6 +2860,17 @@ impl Runtime {
         }
     }
 
+    /// Whether the graph of `reference` is loaded and knows `event`.
+    pub fn graph_knows(&self, reference: GlobalFormId, event: &str) -> bool {
+        lock(&self.shared).anim.knows(reference, event)
+    }
+
+    /// The game sends `event` to the graph of `reference`, as a script's
+    /// request; nothing where the graph does not know it.
+    pub fn send_to_graph(&mut self, reference: GlobalFormId, event: &str) {
+        lock(&self.shared).anim.send(reference, event);
+    }
+
     /// Take the events scripts sent to graphs since the last take
     /// (`Debug.SendAnimationEvent`, `PlayAnimation`, `PlayIdle`), oldest
     /// first; at most [`crate::MAX_ANIMATION_REQUESTS`].

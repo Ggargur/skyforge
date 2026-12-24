@@ -209,7 +209,7 @@ impl Walk<'_, '_> {
             "hkbStateMachine" => self.state_machine(at),
             "hkbClipGenerator" => {
                 self.string("clip.animationName", at, 72);
-                self.plain(at, &[88, 92, 96, 100, 104, 114, 115]);
+                self.plain(at, &[88, 92, 96, 100, 104, 108, 114, 115]);
                 let triggers = self.object("clip.triggers", at, 80, |c| c == "hkbClipTriggerArray");
                 if let Some(t) = triggers {
                     let (start, n) = self.array("triggers.triggers", t, 16);
@@ -356,6 +356,7 @@ fn graph_numbers(g: &BehaviorGraph, n: &mut Numbers) {
                 n.float("clip.cropEnd", c.crop_end);
                 n.float("clip.startTime", c.start_time);
                 n.float("clip.enforcedDuration", c.enforced_duration);
+                n.float("clip.userControlledTimeFraction", c.time_fraction);
                 for t in &c.triggers {
                     event(t.event);
                     n.float("trigger.localTime", t.local_time);
@@ -555,6 +556,7 @@ fn values_are_the_files(n: &Numbers) {
         ("clip.playbackSpeed", -1.75, 10.0),
         // A rounding error under zero.
         ("clip.startTime", -1e-6, 3.0),
+        ("clip.userControlledTimeFraction", 0.0, 1.0),
         ("damping.kD", -0.2, 0.0),
         ("damping.kI", 0.0, 0.015),
         ("damping.kP", 0.006, 0.2),
