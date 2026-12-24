@@ -174,7 +174,9 @@ A faction with crime data (`FACT`) keeps a bounty on the player
   its open door is no trespass. A door the player picked counts as locked
   for the next entry only, and not once its lock changes again (its owner's
   `Lock(false)`, say). Trespass is not saved: after a load it starts again
-  only through a locked door.
+  only through a locked door. `Cell.SetPublic` stands in for the record's
+  public area flag (saved; a cell reset leaves it, TODO(unverified)), and a
+  player inside a cell made public stops trespassing.
 - **Lockpicking.** A witness sees the player pick a lock someone else owns
   (5 gold).
 - **Pickpocketing.** A pickpocket roll fails: the victim catches the
@@ -294,7 +296,7 @@ Natives: the actor's `AddPerk`, `RemovePerk`, `HasPerk`, `IsSneaking`,
 `GetCrimeGoldViolent`, `GetCrimeGoldNonViolent`, `ModCrimeGold`,
 `SetCrimeGold`, `SetCrimeGoldViolent`, `CanPayCrimeGold`,
 `PlayerPayCrimeGold`, `SendPlayerToJail`, `SendAssaultAlarm` and the
-`GetInfamy` functions. `IsArrested` and `IsArrestingTarget` return false.
+`GetInfamy` functions, and the cell's `SetPublic`. `IsArrested` and `IsArrestingTarget` return false.
 `SendPlayerToJail` takes its two arguments.
 
 Conditions: `HasPerk`, `IsSneaking`, `IsBlocking`, `GetDetected`, `IsGuard`
@@ -314,7 +316,8 @@ An actor's perks are saved with it, as the changes against the perks of its
 perks are read again on load, so a save made before perks were read from the
 records keeps them. Section `CRIM` holds the bounty
 with each faction, the crimes with their witnesses, the factions whose arrest
-the player resists, the actors it assaulted and the sentence being served.
+the player resists, the actors it assaulted, the sentence being served and
+the cells `SetPublic` changed.
 See [Saves](saves.md).
 
 ## Checked against real data

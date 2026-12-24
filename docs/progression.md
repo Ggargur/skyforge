@@ -420,7 +420,8 @@ from before load as they did.
 The player's level, its experience, the perk points and the kept levels
 are saved in the `PROG` section. Saves made before it load at level 1.
 When the player left each cell (the game hour and whether it was cleared)
-is saved in the `RSET` section; a save without it loads with no cell left,
+is saved in the `RSET` section, with the cells `Cell.Reset` flagged; a save
+without it loads with no cell left,
 so none resets until the player leaves it.
 
 ## Barter

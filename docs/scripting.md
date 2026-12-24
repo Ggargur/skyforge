@@ -59,7 +59,13 @@ Bound natives cover quests, stages, objectives, aliases, references, locks and
 open state, factions, actors, actor values and combat state, kill and
 resurrect, essential, protected and bleedout, misc stats (`QueryStat`,
 `IncrementStat`), map markers ([UI](ui.md#map-markers)), form and leveled lists, locations, linked refs, globals, sound and
-music, weather, `Debug`, and update registrations.
+music, weather, `Debug`, and update registrations. Among the answers
+(`sky_runtime`'s `natives_answers`): `Location.GetRefTypeAliveCount` (the
+location's own special references and the persistent ones whose editor
+location it is, alive and enabled), `Form.GetGoldValue` (-1 without a value,
+a placed reference's base), `Actor.ResetHealthAndLimbs` (the health damage
+goes; no limb damage is kept) and `Actor.GetDialogueTarget`
+([Dialogue](dialogue.md#faces-turning-scripted-lines)).
 
 `GetStage` and `GetCurrentStageID` answer the highest stage done, as the
 shipped `Quest.psc` says: a lower stage set later runs its fragment without
