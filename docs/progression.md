@@ -411,10 +411,11 @@ traps call `self.Reset()` in `OnReset` and go on (`TODO(unverified)` for
 the native; CK wiki "ResetReference" says the console command leaves
 script variables).
 
-`ObjectReference.Reset` has no save section of its own: the dead flag, the actor's
-place, the inventories and the scripts' variables are in the sections they
-are saved in, and when a cell resets follows from `RSET`, whose end lists
-the references still waiting for their `OnReset`. Saves from before load as they did.
+`ObjectReference.Reset` has no save section of its own: the dead flag, the
+actor's place, the inventories and the scripts' variables are in the
+sections they are saved in, and when a cell resets follows from `RSET`,
+which also lists the references still waiting for their `OnReset`. Saves
+from before load as they did.
 
 The player's level, its experience, the perk points and the kept levels
 are saved in the `PROG` section. Saves made before it load at level 1.

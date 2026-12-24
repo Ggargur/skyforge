@@ -201,7 +201,8 @@ in) is kept per reference and saved (`sky_runtime::object_state`): after an
 unload or a load it starts there, run on until it rests before it is first
 posed, so a turned pillar is not seen turning again. A cell reset takes it
 back, except for a reference flagged "No Respawn" or in an encounter zone
-that never resets (CK wiki "Cell Reset"; the flag's bit after xEdit). The
+that never resets (CK wiki "Cell Reset"; the flag's bit after xEdit;
+`Cell.Reset` passes over the cell's own zone). The
 reset starts the object's scripts over too
 ([Progression](progression.md#resets)). A
 `PlayAnimationAndWait` on an object at rest whose state ignores the event
