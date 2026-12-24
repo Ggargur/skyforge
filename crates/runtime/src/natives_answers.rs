@@ -65,6 +65,15 @@ fn reset_health_and_limbs(st: &mut State, c: &NativeCall<'_>) -> Res {
     Ok(Value::None)
 }
 
+/// `Actor.ClearExtraArrows()`: clears the arrows left stuck in an actor
+/// (CK wiki "ClearExtraArrows - Actor",
+/// <https://ck.uesp.net/wiki/ClearExtraArrows_-_Actor>). None stick here,
+/// so there is nothing to clear; a dragon's death calls it.
+fn clear_extra_arrows(_: &mut State, c: &NativeCall<'_>) -> Res {
+    this_form(c)?;
+    Ok(Value::None)
+}
+
 pub(crate) fn function(class: &str, name: &str) -> Option<Native> {
     Some(match (class, name) {
         ("Location", "GetRefTypeAliveCount") => ref_type_alive_count,
@@ -72,6 +81,7 @@ pub(crate) fn function(class: &str, name: &str) -> Option<Native> {
         ("Cell", "SetPublic") => set_public,
         ("Actor", "ResetHealthAndLimbs") => reset_health_and_limbs,
         ("Actor", "GetDialogueTarget") => crate::dialogue::get_dialogue_target,
+        ("Actor", "ClearExtraArrows") => clear_extra_arrows,
         _ => return crate::sound::function(class, name),
     })
 }

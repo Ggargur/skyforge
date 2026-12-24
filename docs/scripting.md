@@ -50,6 +50,20 @@ reference's own `XLCN` is its persist location (CK wiki "Reference"):
 "GetInCurrentLoc"). What it also decides, which temporary actors run while
 the player is in their location, is not built yet.
 
+**Template scripts.** An actor whose record has the `ACBS` template flag
+"Use Script" runs the scripts of its `TPLT` template, down the chain while the
+next record has the flag too, a leveled list picked for the reference as for
+its looks. Scripts of its own stay, their property values winning on a script
+both carry; the CK wiki's "Template Data" says they are ignored, which the
+data speaks against (`MQ304Alduin`'s death is in one). TODO(unverified). A
+list none of whose entries could bring a script is not picked for this, so a
+new game keeps no actor's level early. A cell reset's new pick brings the new
+scripts and drops the old. A save from before gets the missing ones when it is
+loaded, `OnInit` sent to those alone; a dragon it already holds dead gives no
+soul. This is how `MQ104Dragon` and `MQ106Dragon` burn and give their soul
+(`dragonActorSCRIPT`); the skin that burns away is a `PlaySubGraphAnimation`,
+which is not built (#448).
+
 **Conditions** are evaluated by `sky-conditions`. Functions it does not know
 pass, and are counted by name.
 

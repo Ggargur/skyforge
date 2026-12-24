@@ -482,6 +482,7 @@ pub mod story;
 mod summary;
 pub mod survival;
 pub mod teammates;
+mod template_scripts;
 pub mod tether;
 pub mod text_tags;
 mod time_skip;

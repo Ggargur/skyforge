@@ -26,8 +26,8 @@ use crate::scripts::{ScriptAttach, merge, own_scripts};
 use crate::state::{Command, Message, State};
 
 /// Record header flags of references.
-const FLAG_DELETED: u32 = 0x20;
-const FLAG_PERSISTENT: u32 = 0x400;
+pub(crate) const FLAG_DELETED: u32 = 0x20;
+pub(crate) const FLAG_PERSISTENT: u32 = 0x400;
 
 /// What [`Runtime::reference_loaded`] did.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -162,6 +162,8 @@ pub struct Runtime {
     pub(crate) deferred: Option<Deferred>,
     /// References known to have no scripts, so a reload skips the lookup.
     pub(crate) scriptless: HashSet<GlobalFormId>,
+    /// Whether a leveled actor list could bring scripts.
+    pub(crate) scripted_lists: HashMap<GlobalFormId, bool>,
     /// Load doors scripts activated for the player, oldest first.
     pub(crate) teleports: VecDeque<Teleport>,
 }
@@ -216,6 +218,7 @@ impl Runtime {
             stats: RuntimeStats::default(),
             deferred: None,
             scriptless: HashSet::new(),
+            scripted_lists: HashMap::new(),
             teleports: VecDeque::new(),
         }
     }
@@ -355,14 +358,7 @@ impl Runtime {
             }
         };
         let base_scripts = match base {
-            Some(b) => match self.base_scripts.get(&b) {
-                Some(s) => s.clone(),
-                None => {
-                    let s = own_scripts(&world, b).unwrap_or_default();
-                    self.base_scripts.insert(b, s.clone());
-                    s
-                }
-            },
+            Some(b) => self.base_object_scripts(id, b),
             None => Vec::new(),
         };
         merge(base_scripts, own)
@@ -695,7 +691,7 @@ impl Runtime {
         n
     }
 
-    fn fill_properties(&mut self, handle: Handle, scripts: &[ScriptAttach]) {
+    pub(crate) fn fill_properties(&mut self, handle: Handle, scripts: &[ScriptAttach]) {
         for s in scripts {
             for (prop, v) in &s.properties {
                 let value = lock(&self.shared).prop_value(v);

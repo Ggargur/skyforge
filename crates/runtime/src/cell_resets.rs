@@ -476,6 +476,10 @@ impl Runtime {
         let ids: Vec<(GlobalFormId, bool)> = {
             let mut st = lock(&self.shared);
             let ids = std::mem::take(&mut st.script_resets);
+            // A new leveled pick may bring scripts where there were none.
+            for id in &ids {
+                self.scriptless.remove(id);
+            }
             ids.into_iter()
                 .filter_map(|id| {
                     let own = self.attached.contains_key(&form_handle(id));
