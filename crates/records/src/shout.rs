@@ -538,18 +538,37 @@ impl<'a> RecordView<'a> for Efsh<'a> {
     }
 }
 
+/// `EXPL` `DATA` flags (xEdit `wbDefinitionsTES5`).
+pub mod expl_flags {
+    pub const KNOCK_DOWN_ALWAYS: u32 = 0x4;
+    pub const IGNORE_LOS: u32 = 0x10;
+}
+
 /// An explosion (`EXPL`): the model shown where a spell or projectile
-/// goes off, its light and reach.
+/// goes off, and what it does there (CK wiki, "Explosion").
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct Expl<'a> {
     pub form_id: u32,
     pub edid: Cow<'a, str>,
     pub model: Option<Cow<'a, str>>,
-    /// `DATA`: the `LIGH`, the impact data set (`IPDS`), the radius
-    /// (units) and the flags.
+    /// `EITM`: what it puts on those it reaches.
+    pub enchantment: FormRef,
+    /// `MNAM`: the `IMAD` seen within `is_radius`.
+    pub image_space: FormRef,
+    /// `DATA`, the layout of xEdit `wbDefinitionsTES5`: the `LIGH`, two
+    /// `SNDR`, the impact data set (`IPDS`), an object left behind, a
+    /// projectile chained on, force, damage, radius (units), the image
+    /// space radius, a vertical offset multiplier and the flags.
     pub light: FormRef,
+    pub sounds: [FormRef; 2],
     pub impact_data: FormRef,
+    pub placed: FormRef,
+    pub spawn: FormRef,
+    pub force: f32,
+    pub damage: f32,
     pub radius: f32,
+    pub is_radius: f32,
+    pub vertical_offset: f32,
     pub flags: u32,
     pub subrecords: Vec<Subrecord<'a>>,
     pub unknown: Vec<Unknown<'a>>,
@@ -563,22 +582,20 @@ impl<'a> RecordView<'a> for Expl<'a> {
             match sig {
                 b"EDID" => v.edid = text(d),
                 b"MODL" => v.model = Some(text(d)).filter(|m| !m.is_empty()),
+                b"EITM" => v.enchantment = Fields(Cursor::new(d)).form(),
+                b"MNAM" => v.image_space = Fields(Cursor::new(d)).form(),
                 b"DATA" => {
-                    // Light, two sounds, impact data set, placed object,
-                    // spawn projectile, force, damage, radius, ...,
-                    // flags at 44 (xEdit `wbDefinitionsTES5`).
                     let mut c = Fields(Cursor::new(d));
                     v.light = c.form();
-                    c.form();
-                    c.form();
+                    v.sounds = [c.form(), c.form()];
                     v.impact_data = c.form();
-                    c.form();
-                    c.form();
-                    c.f32();
-                    c.f32();
+                    v.placed = c.form();
+                    v.spawn = c.form();
+                    v.force = c.f32();
+                    v.damage = c.f32();
                     v.radius = c.f32();
-                    c.f32();
-                    c.f32();
+                    v.is_radius = c.f32();
+                    v.vertical_offset = c.f32();
                     v.flags = c.u32();
                 }
                 _ => return Ok(false),
