@@ -441,6 +441,7 @@ mod natives_crime;
 mod natives_items;
 mod natives_opening;
 mod natives_world;
+pub mod outfits;
 pub mod owners;
 pub mod perk_tree;
 pub mod perks;

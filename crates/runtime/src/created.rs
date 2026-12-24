@@ -265,6 +265,7 @@ impl State {
         self.speech.forget(id);
         self.controls.restrained.remove(&id);
         self.followers.dressed.remove(&id);
+        self.followers.outfits.remove(&id);
         crate::script_effects::leave_out(&mut self.script_effects, |&x| x == id);
         self.forget_body_reference(id);
         self.forget_level(id);
@@ -317,6 +318,7 @@ impl RuntimeSnapshot {
         self.speech.intimidated.retain(|a| !out(a));
         self.controls.restrained.retain(|a| !out(a));
         self.followers.dressed.retain(|a| !out(a));
+        self.followers.outfits.retain(|o| !out(&o.actor));
         crate::script_effects::leave_out(&mut self.script_effects, out);
         // A pile whose actor is not saved is taken away.
         let piles = crate::actor_bodies::leave_out(&mut self.bodies, out);

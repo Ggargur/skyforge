@@ -1156,6 +1156,7 @@ pub(crate) fn function(class: &str, name: &str) -> Option<Native> {
         ("Actor", "GetCurrentPackage") => get_current_package,
         ("Actor", "EvaluatePackage") => evaluate_package,
         ("Actor", "OpenInventory") => crate::followers::open_inventory,
+        ("Actor", "SetOutfit") => crate::outfits::set_outfit,
         ("Actor", "SetRelationshipRank") => crate::followers::set_relationship_rank,
         ("Actor", "SetPlayerTeammate") => crate::teammates::set_player_teammate,
         ("Actor", "IsPlayerTeammate") => crate::teammates::is_player_teammate,

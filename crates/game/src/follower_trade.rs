@@ -13,6 +13,8 @@
 //! - The menu is the container menu in its `bNPCMode` ("Give", no "Take
 //!   All"; [`sky_ui::item_menu`]). TODO(unverified): that the original
 //!   uses that mode for a teammate.
+//! - A script's outfit ([`sky_runtime::outfits`]) is its starting armor
+//!   from then on, and is worn before anything else it carries.
 //! - Traded once, it wears the best of what it carries: the armor, melee
 //!   weapon, bow and arrows the port picks for an NPC from its record
 //!   ([`sky_world::actors`], [`sky_world::actor_stats`]), asked of what it
@@ -41,6 +43,9 @@ pub enum Refusal {
 }
 
 fn outfit(world: &World<'_>, rt: &Runtime, actor: GlobalFormId) -> Vec<GlobalFormId> {
+    if let Some(pieces) = rt.outfit_pieces(actor) {
+        return pieces.into_iter().map(|(f, _)| f).collect();
+    }
     rt.base_of(actor)
         .map_or_else(Vec::new, |base| world.npc_outfit(base, actor))
 }
@@ -94,8 +99,13 @@ pub fn best_gear(world: &World<'_>, rt: &Runtime, actor: GlobalFormId, dual: boo
     let mut inv = rt.inventory(actor);
     // What its record gives that no one can carry, which an inventory
     // never holds, stays on it.
+    let pieces = rt.outfit_pieces(actor);
     if let Some(base) = rt.base_of(actor) {
-        for (f, n) in world.npc_items(base, actor) {
+        let record = match &pieces {
+            Some(p) => [world.npc_carried(base, actor), p.clone()].concat(),
+            None => world.npc_items(base, actor),
+        };
+        for (f, n) in record {
             if rt.item_info(f).is_some_and(|i| !i.playable) {
                 inv.items.entry(f).or_insert(n);
             }
@@ -117,7 +127,12 @@ pub fn best_gear(world: &World<'_>, rt: &Runtime, actor: GlobalFormId, dual: boo
             _ => None,
         })
         .collect();
-    armors.sort_by_key(|(_, a)| std::cmp::Reverse((a.rating, a.value)));
+    // A script's outfit is worn before anything better it carries, until
+    // the player trades with it again.
+    let first: Vec<_> = pieces
+        .filter(|_| !rt.is_dressed(actor))
+        .map_or_else(Vec::new, |p| p.into_iter().map(|(f, _)| f).collect());
+    armors.sort_by_key(|(f, a)| std::cmp::Reverse((first.contains(f), a.rating, a.value)));
     let mut slots = 0;
     inv.equipped.clear();
     for (form, a) in &armors {

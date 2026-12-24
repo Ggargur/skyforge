@@ -76,6 +76,7 @@ mod models_real;
 mod names;
 mod opening_real;
 mod opening_unbroken_real;
+mod outfits_real;
 mod ownership;
 mod ownership_real;
 mod physics;

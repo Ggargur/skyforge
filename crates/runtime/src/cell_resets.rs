@@ -428,6 +428,11 @@ impl State {
         for (form, count) in kept {
             self.give_quietly(holder, form, count, 0);
         }
+        // A script's outfit comes back with what comes back.
+        if self.outfit_pieces(holder).is_some() {
+            self.fill_inventory(holder);
+            self.wear_outfit(holder);
+        }
         self.inventories.revision = crate::inventory::next_revision();
     }
 
