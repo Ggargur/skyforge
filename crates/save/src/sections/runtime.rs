@@ -172,11 +172,16 @@ pub(crate) fn write_runtime(w: &mut Writer<'_>, s: &RuntimeSnapshot) {
             target,
             activator,
             default_only,
+            blocked,
         } => {
             w.u8(2);
             w.form(target);
             w.opt_form(activator);
             w.bool(default_only);
+            // Appended, and only when known.
+            if let Some(blocked) = blocked {
+                w.bool(blocked);
+            }
         }
         CommandSnapshot::StageSet { quest, stage } => {
             w.u8(3);
@@ -358,10 +363,12 @@ pub(crate) fn read_runtime(r: &mut Reader<'_>, vm: VmSnapshot) -> Result<Runtime
                 let target = r.form()?;
                 let activator = r.opt_form()?;
                 let default_only = r.bool()?;
+                let blocked = if r.at_end() { None } else { Some(r.bool()?) };
                 target.map(|target| CommandSnapshot::Activate {
                     target,
                     activator,
                     default_only,
+                    blocked,
                 })
             }
             3 => {

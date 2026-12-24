@@ -230,6 +230,9 @@ pub(crate) enum Command {
         target: GlobalFormId,
         activator: Option<GlobalFormId>,
         default_only: bool,
+        /// The target's `BlockActivation` when `Activate` was called;
+        /// `None` from a save that did not keep it.
+        blocked: Option<bool>,
     },
     /// A melee hit: `OnHit` to the target's scripts.
     Hit {
@@ -270,8 +273,10 @@ pub(crate) enum Command {
 pub(crate) struct State {
     /// Ranks, trades and dressing ([`crate::followers`]).
     pub(crate) followers: crate::followers::FollowersData,
-    /// What scripts did to bodies ([`crate::actor_bodies`]).
+    /// What scripts did to bodies and the camera shake under way
+    /// ([`crate::actor_bodies`]).
     pub(crate) bodies: std::collections::BTreeMap<GlobalFormId, crate::actor_bodies::Body>,
+    pub(crate) shake: Option<crate::actor_bodies::CameraShake>,
     /// What scripts play ([`crate::script_effects`]).
     pub(crate) script_effects: Vec<crate::script_effects::ScriptEffect>,
     /// The player's teammates ([`crate::teammates`]).
@@ -328,6 +333,8 @@ pub(crate) struct State {
     /// Behavior graphs, animation event registrations and requests
     /// (`anim_events.rs`).
     pub(crate) anim: crate::anim_events::AnimEvents,
+    /// Activate parents read so far ([`crate::activate_parents`]).
+    pub(crate) activate_parents: crate::activate_parents::Cells,
     /// Line of sight registrations and calls (`sight.rs`).
     pub(crate) sight: crate::sight::Sights,
     /// Dialogue: what was said, and the definitions read so far.
@@ -554,7 +561,9 @@ impl State {
             markers: Default::default(),
             player_marker: None,
             followers: Default::default(),
+            activate_parents: Default::default(),
             bodies: Default::default(),
+            shake: None,
             script_effects: Default::default(),
             teammates: Default::default(),
             player_swimming: false,

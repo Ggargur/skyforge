@@ -100,6 +100,7 @@ impl<A: AudioOut> Session<A> {
         if self.travel.is_waiting() || self.teleport.is_some() {
             return;
         }
+        self.take_forced_view();
         let first_person = !self.view.third_person;
         let Some(rt) = self.scripts.as_mut().and_then(|s| s.host.runtime_mut()) else {
             return;
@@ -127,6 +128,33 @@ impl<A: AudioOut> Session<A> {
             && first_person
         {
             self.camera.yaw = within(self.camera.yaw, seat, limit);
+        }
+    }
+}
+
+impl<A: AudioOut> Session<A> {
+    /// `Game.ForceFirstPerson` and `ForceThirdPerson`. No third person while
+    /// the view is someone else's: a ride, a killmove, the player down or
+    /// dead. TODO(unverified): what the original does then.
+    fn take_forced_view(&mut self) {
+        let Some(rt) = self.scripts.as_mut().and_then(|s| s.host.runtime_mut()) else {
+            return;
+        };
+        let Some(third) = rt.take_forced_view() else {
+            return;
+        };
+        let me = rt.player();
+        let killmove = self.ai.as_ref().is_some_and(|ai| {
+            let mut moves = ai.driver.combat.killmoves().iter();
+            moves.any(|k| k.attacker == me || k.victim == me)
+        });
+        let taken = rt.vehicle_of(me).is_some() || rt.is_bleeding_out(me) || rt.is_dead(me);
+        if third && (taken || killmove) {
+            return;
+        }
+        if self.view.third_person != third {
+            self.view.third_person = third;
+            self.log_view();
         }
     }
 }

@@ -166,15 +166,21 @@ A `bhkRigidBody` with dynamic motion becomes a simulated body.
 - Its pose feeds the render instance and the runtime's `GetPosition` and
   `GetAngle`.
 
-**Sleeping.** Bodies farther than 2048 units are created asleep. A body
-settles after 4 s near where it was, after 10 s of slow movement, or (not
-jointed) after 10 s within 0.3 m of one place, however much it turns or
-shakes, as long as it is slower than 1 m/s. Rapier sleeps touching bodies only together, so without that last rule
-one dagger rocking in a dropped heap kept the whole heap awake and creeping.
-With more than 128 awake, the slow ones farthest from the player are put to
-sleep, but a moving body is never frozen. The settling rules look at 1024
-awake bodies a step at most: a count, not a time, so that what comes to rest
-where does not depend on how busy the machine is.
+**Sleeping.** Bodies farther than 2048 units are created asleep. A body settles
+after 4 s near where it was, after 10 s of slow movement, or (not jointed)
+after 10 s within 0.3 m of one place, however much it turns or shakes, as long
+as it is slower than 1 m/s. Rapier sleeps touching bodies only together, so
+without that last rule one dagger rocking in a dropped heap kept the whole heap
+awake and creeping. With more than 128 awake, the slow ones farthest from the
+player are put to sleep, but a moving body is never frozen. The settling rules
+look at 1024 awake bodies a step at most: a count, not a time, so that what
+comes to rest where does not depend on how busy the machine is. Neither those
+rules nor the cap puts to sleep a body that would hang in the air: one with
+gravity and no joint that nothing fixed holds, by an active contact of its own
+or through others that touch (bodies that only hold each other fall together;
+one going 1 m/s or faster holds nothing). A body woken while it touches one
+that fast starts its rest counts over (what held it may be kicked from under
+it).
 
 **Waking.** Wake looks along the swept motion of the step, so a fast body
 wakes what it is about to hit. A reference taken out of the world (an item

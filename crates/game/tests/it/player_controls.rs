@@ -92,3 +92,38 @@ fn a_fade_darkens_the_frame_and_goes_on_with_the_game() {
     }
     assert_eq!(r.step(&Input::default()).fade, 0.0);
 }
+
+#[test]
+fn a_script_takes_the_view_and_the_switch_takes_it_back() {
+    let mut r = booted();
+    let behind = |r: &mut Headless, input: &Input| {
+        let camera = r.step(input).camera.position;
+        camera.distance(r.session.camera().position) > 50.0
+    };
+    assert!(!behind(&mut r, &Input::default()), "first person");
+    edit(&mut r, |c| c.view = Some(true));
+    assert!(behind(&mut r, &Input::default()));
+    // The player's own switch goes on as before.
+    r.step(&Input::press(KeyCode::KeyF));
+    r.step(&Input::release(KeyCode::KeyF));
+    assert!(!behind(&mut r, &Input::default()));
+    // Dead, the view is not the player's to move behind.
+    let rt = r.session.runtime_mut().expect("scripts");
+    let me = rt.player();
+    assert!(rt.kill(me, None));
+    edit(&mut r, |c| c.view = Some(true));
+    assert!(!behind(&mut r, &Input::default()));
+}
+
+#[test]
+fn a_shake_swings_the_picture_and_not_the_aim() {
+    let mut r = booted();
+    let yaw = r.step(&Input::default()).camera.yaw;
+    let rt = r.session.runtime_mut().expect("scripts");
+    rt.shake_camera(1.0, 2.0);
+    let swung: Vec<f32> = (0..10)
+        .map(|_| r.step(&Input::default()).camera.yaw)
+        .collect();
+    assert!(swung.iter().any(|y| (y - yaw).abs() > 0.005), "{swung:?}");
+    assert_eq!(r.session.camera().yaw, yaw, "what is aimed at");
+}

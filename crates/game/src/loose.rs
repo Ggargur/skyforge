@@ -107,6 +107,8 @@ fn bare(item: &LooseItem) -> CellRef {
         base: Some(item.base),
         teleport: None,
         door: false,
+        activator: false,
+        object: None,
         level: None,
     }
 }

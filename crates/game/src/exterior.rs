@@ -233,6 +233,7 @@ pub fn load_cell_full(
         let attach = crate::spell_art::ground_art_of(world, &mut art);
         let mut refs = adapt::cell_refs_with(&cell.scene, &extra, &attach);
         crate::names::set_pick_roles(world, &mut refs);
+        crate::objects::attach(&|p| world.read_asset(p), &mut refs);
         (Vec::new(), Vec::new(), refs)
     } else {
         let mut art = crate::spell_art::SpellArt::default();
@@ -303,7 +304,9 @@ pub fn open_worldspace_from(
     });
     let vfs = Arc::new(vfs.map_err(|_| anyhow!("vfs thread panicked"))??);
     // NPCs without a FaceGen head file get one built from head parts.
-    let world = world?.with_asset_probe(crate::load::asset_probe(&vfs));
+    let world = world?
+        .with_asset_probe(crate::load::asset_probe(&vfs))
+        .with_asset_reader(crate::load::asset_reader(&vfs));
     // Load doors look cells up from the frame loop: build the tables here.
     world.prepare_lookups();
     let ws = world

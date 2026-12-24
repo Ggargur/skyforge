@@ -54,6 +54,16 @@ pub enum DefaultAction {
     Harvest,
 }
 
+impl DefaultAction {
+    /// Whether the default processing ran: neither blocked nor refused by a
+    /// lock. It is what activates the activate children
+    /// ([`crate::activate_parents`]). TODO(unverified): that a lock holds
+    /// them back as `BlockActivation` does.
+    pub(crate) fn ran(&self) -> bool {
+        !matches!(self, DefaultAction::Blocked | DefaultAction::Locked { .. })
+    }
+}
+
 /// The facts of a reference [`decide`] needs.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(crate) struct Facts {

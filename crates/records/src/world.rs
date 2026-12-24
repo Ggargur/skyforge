@@ -488,6 +488,10 @@ pub struct Placed<'a> {
     pub persistent_location: Option<FormRef>,
     /// `XLRL`: location reference (4 bytes; absent from vanilla data).
     pub location_reference: Option<FormRef>,
+    /// `XAPR`: the activate parents, each with its delay in seconds.
+    pub activate_parents: Vec<(FormRef, f32)>,
+    /// `XAPD` bit 0: only its activate parents (and scripts) activate it.
+    pub parent_activate_only: bool,
     /// `XLKR`: linked references as (keyword, reference); the keyword is
     /// absent in the 4-byte form.
     pub linked_refs: Vec<(Option<FormRef>, FormRef)>,
@@ -630,6 +634,15 @@ fn decode_placed<'a>(body: &'a RecordBody<'_>, sig4: &[u8; 4]) -> Result<Placed<
                         (None, first)
                     })
                 })?);
+            }
+            b"XAPR" => {
+                check_size(d, &[8])?;
+                v.activate_parents
+                    .push(parse(d, |c| Ok((c.form()?, c.f32()?)))?);
+            }
+            b"XAPD" => {
+                check_size(d, &[1])?;
+                v.parent_activate_only = parse(d, |c| c.u8())? & 1 != 0;
             }
             b"XLRT" => v.location_ref_types = decode_form_array(d)?,
             b"XPRM" => {
