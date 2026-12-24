@@ -1111,6 +1111,7 @@ mod tests {
             gait: sky_physics::Gait::Walk,
             allow: Default::default(),
             tree: None,
+            ignore_combat: false,
         }
     }
 
