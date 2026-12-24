@@ -442,6 +442,8 @@ pub struct ProjectileInfo {
     pub light: Option<GlobalFormId>,
     /// The `EXPL` it sets off where it lands.
     pub explosion: Option<GlobalFormId>,
+    /// `DATA` flag: it bursts into that explosion.
+    pub explodes: bool,
 }
 
 /// An `HDPT`, reduced.
@@ -2060,6 +2062,7 @@ impl World<'_> {
                         cone_spread: d.cone_spread,
                         light: resolve(d.light),
                         explosion: resolve(d.explosion),
+                        explodes: d.flags & sky_records::ranged::PROJ_EXPLOSION != 0,
                     })
                 }
                 b"CSTY" => Form::CombatStyle(decode::<sky_records::Csty>(body)?.style()),

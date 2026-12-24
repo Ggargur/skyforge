@@ -1890,6 +1890,7 @@ impl Arrows {
             flown: 0.0,
             stuck: None,
             spell: Some(Arc::clone(item)),
+            trap: None,
         });
     }
 }

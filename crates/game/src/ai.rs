@@ -370,6 +370,7 @@ pub fn load_package(world: &World<'_>, id: GlobalFormId) -> Option<Package> {
         location,
         target,
         gait: Package::gait_of(own.flags, own.preferred_speed),
+        ignore_combat: own.flags & sky_ai::package::FLAG_IGNORE_COMBAT != 0,
         allow: main_choice.map(|c| c.allow).unwrap_or_default(),
         tree,
     })
@@ -1248,6 +1249,8 @@ pub struct AiDriver {
     /// Animation events raised since the last tick that scripts wait on
     /// (`None`: the player's), in order.
     anim_events: Vec<(Option<GlobalFormId>, String)>,
+    /// Those of the player's first person graph: they end its waits only.
+    view_events: Vec<(Option<GlobalFormId>, String)>,
     /// The camera, for what a script asks of the player's sight.
     eye: Option<Eye>,
     /// The actors that fly ([`crate::flight`]).
@@ -1330,6 +1333,7 @@ impl AiDriver {
             graphs_told: HashMap::new(),
             graph_events: HashMap::new(),
             anim_events: Vec::new(),
+            view_events: Vec::new(),
             eye: None,
             flights: crate::flight::Flights::default(),
             pelvis: None,
@@ -1646,6 +1650,9 @@ impl AiDriver {
         if let Some(v) = self.view_graph.as_mut() {
             v.update(frame, dt);
             v.take_root_motion();
+            for e in v.raised_events() {
+                queue_event(&mut self.view_events, 0, None, e);
+            }
         }
         let Some(g) = self.player.as_mut() else {
             return Offset::ZERO;
@@ -1724,6 +1731,11 @@ impl AiDriver {
             let r = who.unwrap_or(player);
             rt.animation_events(r, events[i..end].iter().map(|(_, e)| e.as_str()));
             i = end;
+        }
+        let view = std::mem::take(&mut self.view_events);
+        rt.second_graph_events(player, view.iter().map(|(_, e)| e.as_str()));
+        if self.view_graph.is_none() {
+            rt.end_event_waits(player);
         }
         for req in rt.take_animation_requests() {
             let sky_runtime::AnimationRequest::Event { reference, event } = req;
@@ -1870,6 +1882,7 @@ impl AiDriver {
         // A new runtime: it is told of the graphs again.
         self.graphs_told.clear();
         self.anim_events.clear();
+        self.view_events.clear();
         self.seat_events.clear();
         self.sitting.clear();
         // Who left the fight by being dropped here is the old game's: the
@@ -2962,6 +2975,7 @@ mod tests {
             gait: sky_physics::Gait::Walk,
             allow: Default::default(),
             tree: None,
+            ignore_combat: false,
         };
         let with_package = |r| ActorSpec {
             packages: vec![wait.clone()],

@@ -230,6 +230,87 @@ fn play_animation_and_wait_returns_when_the_graph_raises_the_event() {
     ));
 }
 
+/// A bear trap's script: it sends `Trigger01` and then waits for the graph
+/// to raise `Trans01`, and only then stops striking.
+#[test]
+fn wait_for_an_animation_event_sends_nothing_and_returns_when_it_is_raised() {
+    let (mut rt, _log) = booted();
+    rt.set_animation_graph(gid(BOSS), graph(&["Trigger01", "Trans01"]));
+    let wait = |rt: &mut Runtime, event: &str| {
+        let id = rt.vm_mut().call_method(
+            obj(BOSS, "Actor"),
+            "WaitForAnimationEvent",
+            vec![Value::from(event)],
+        );
+        rt.run_ops(1_000_000);
+        id
+    };
+    let result = |rt: &mut Runtime, id| {
+        rt.run_ops(1_000_000);
+        rt.vm_mut().take_result(id)
+    };
+    let id = wait(&mut rt, "Trans01");
+    assert!(result(&mut rt, id).is_none(), "still waiting");
+    assert!(rt.take_animation_requests().is_empty());
+    assert!(rt.wants_animation_events(gid(BOSS)));
+    rt.animation_events(gid(BOSS), ["TRANS01"]);
+    assert!(matches!(result(&mut rt, id), Some(Value::Bool(true))));
+    // The graph goes while it waits, the event is not one of it, or there
+    // is no graph: false.
+    let id = wait(&mut rt, "Trans01");
+    rt.set_animation_graph(gid(BOSS), None);
+    assert!(matches!(result(&mut rt, id), Some(Value::Bool(false))));
+    let id = wait(&mut rt, "Trans01");
+    assert!(matches!(result(&mut rt, id), Some(Value::Bool(false))));
+    rt.set_animation_graph(gid(BOSS), graph(&["Trans01"]));
+    let id = wait(&mut rt, "Done");
+    assert!(matches!(result(&mut rt, id), Some(Value::Bool(false))));
+    // A load ends it too.
+    let id = wait(&mut rt, "Trans01");
+    let snap = rt.snapshot();
+    assert_eq!(snap.anim_waiting.len(), 1);
+    rt.restore(&snap);
+    assert!(!rt.wants_animation_events(gid(BOSS)));
+    assert!(matches!(result(&mut rt, id), Some(Value::Bool(false))));
+}
+
+/// The player has a second graph, the first person's: its events end waits,
+/// and a registration still hears an event both raise once.
+#[test]
+fn a_second_graph_s_events_end_waits_and_no_registration_hears_them_twice() {
+    let (mut rt, log) = booted();
+    rt.set_animation_graph(gid(BOSS), graph(&["FootLeft", "FadeOut"]));
+    let heard = register(&mut rt, lever(), "FootLeft");
+    assert!(matches!(heard, Value::Bool(true)));
+    let call = |rt: &mut Runtime, name: &str, args: &[&str]| {
+        let args = args.iter().map(|a| Value::from(*a)).collect();
+        let id = rt.vm_mut().call_method(obj(BOSS, "Actor"), name, args);
+        rt.run_ops(1_000_000);
+        id
+    };
+    let result = |rt: &mut Runtime, id| {
+        rt.run_ops(1_000_000);
+        rt.vm_mut().take_result(id)
+    };
+    traces(&mut rt);
+    let fade = call(&mut rt, "WaitForAnimationEvent", &["FadeOut"]);
+    rt.animation_events(gid(BOSS), ["FootLeft"]);
+    rt.second_graph_events(gid(BOSS), ["FootLeft", "FADEOUT"]);
+    assert!(matches!(result(&mut rt, fade), Some(Value::Bool(true))));
+    let heard = traces(&mut rt);
+    assert_eq!(heard.len(), 1, "{heard:?} {}", log.text());
+
+    // Without that graph, `WaitForAnimationEvent` would hang on what it
+    // alone raises: false. `PlayAnimationAndWait` is left waiting.
+    let fade = call(&mut rt, "WaitForAnimationEvent", &["FadeOut"]);
+    let play = call(&mut rt, "PlayAnimationAndWait", &["FootLeft", "FadeOut"]);
+    rt.end_event_waits(gid(BOSS));
+    assert!(matches!(result(&mut rt, fade), Some(Value::Bool(false))));
+    assert!(result(&mut rt, play).is_none());
+    rt.second_graph_events(gid(BOSS), ["FadeOut"]);
+    assert!(matches!(result(&mut rt, play), Some(Value::Bool(true))));
+}
+
 #[test]
 fn a_load_ends_a_play_animation_and_wait_with_false() {
     let (mut rt, _log) = booted();

@@ -91,6 +91,9 @@ impl<'a> RecordView<'a> for Ammo<'a> {
     }
 }
 
+/// `PROJ` flag: it sets off its explosion (xEdit, `PROJ` `DATA` "Flags").
+/// One naming an `EXPL` without it does not.
+pub const PROJ_EXPLOSION: u16 = 0x02;
 /// `PROJ` type: a missile (spells).
 pub const PROJ_MISSILE: u16 = 0x01;
 /// `PROJ` type: an arrow or bolt.

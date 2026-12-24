@@ -279,6 +279,7 @@ pub(crate) struct State {
     pub(crate) shake: Option<crate::actor_bodies::CameraShake>,
     /// Trap hits to be dealt this frame ([`crate::traps`]); not saved.
     pub(crate) trap_hits: Vec<crate::traps::TrapHit>,
+    pub(crate) shots: Vec<crate::traps::ObjectShot>,
     /// `fLeveledActorMult*`, once read.
     pub(crate) level_mults: Option<[f32; 4]>,
     /// What scripts play ([`crate::script_effects`]).
@@ -586,6 +587,7 @@ impl State {
             bodies: Default::default(),
             shake: None,
             trap_hits: Vec::new(),
+            shots: Vec::new(),
             level_mults: None,
             script_effects: Default::default(),
             teammates: Default::default(),

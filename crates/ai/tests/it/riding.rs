@@ -60,6 +60,7 @@ fn travel(id: u32, ride: bool) -> Package {
             ..Allow::default()
         },
         tree: None,
+        ignore_combat: false,
     }
 }
 

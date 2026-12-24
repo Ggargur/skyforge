@@ -2911,6 +2911,21 @@ impl CollisionWorld {
         Some(to_game(toi))
     }
 
+    /// [`CollisionWorld::world_ray`] that passes through the instance
+    /// `key`: a dart leaves from inside its own port.
+    pub fn world_ray_past(&self, key: u64, origin: Vec3, dir: Vec3, max: f32) -> Option<f32> {
+        let dir = dir.try_normalize()?;
+        let ray = Ray::new(havok_point(origin), Vector::new(dir.x, dir.y, dir.z));
+        let others = |h: ColliderHandle, c: &Collider| {
+            is_solid_world(h, c) && c.user_data != u128::from(key)
+        };
+        let queries = self.physics.query_pipeline_with_filter(
+            QueryFilter::default().exclude_sensors().predicate(&others),
+        );
+        let (_, toi) = queries.cast_ray(&ray, to_havok(max), true)?;
+        Some(to_game(toi))
+    }
+
     /// [`CollisionWorld::world_ray`] for a camera: the simulated bodies
     /// (clutter: a bowl, a broom, a chair that can be pushed) do not stop
     /// it, only what never moves (the landscape, walls, fixed props).
@@ -4518,6 +4533,21 @@ mod tests {
         assert_eq!(w.world_ray(from, Vec3::Z, 1000.0), None);
         assert_eq!(w.world_ray(from, Vec3::ZERO, 1000.0), None);
         assert_eq!(w.world_ray(from, Vec3::NAN, 1000.0), None);
+    }
+
+    #[test]
+    fn a_ray_past_one_instance_is_stopped_by_the_others() {
+        let mut w = world();
+        floor(&mut w);
+        w.add_reference(3, "meshes/clutter.nif", at(0.0, 0.0, 300.0));
+        assert!(w.settle(Duration::from_secs(5)));
+        steps(&mut w, 1);
+        let from = Vec3::new(0.0, 0.0, 600.0);
+        let cube = w.world_ray(from, -Vec3::Z, 1000.0).expect("the cube");
+        let past = (w.world_ray_past(3, from, -Vec3::Z, 1000.0)).expect("the floor");
+        assert!((past - 600.0).abs() < 1.0, "{past}");
+        // Another's key leaves it standing in the way.
+        assert_eq!(w.world_ray_past(4, from, -Vec3::Z, 1000.0), Some(cube));
     }
 
     #[test]

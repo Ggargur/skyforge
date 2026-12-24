@@ -120,8 +120,8 @@ dropped and reported.
 - books: the books the player has read (section `BOOK`); a save without
   it has none read; see [Items](items.md#books);
 - scenes: the scenes playing, each with its phase, which phases began,
-  which actions are done and the seconds its timers have left (section
-  `SCNE`); a save without it plays none; see
+  which actions are done, the seconds its timers have left and the
+  completion fragment it waits for (section `SCNE`); a save without it plays none; see
   [Dialogue](dialogue.md#scenes);
 - what the journal shows of a quest's finished run after the quest was
   reset, and whether it was counted (section `QRUN`);
@@ -154,8 +154,9 @@ dropped and reported.
   without them lets the call return at once;
 - scripts waiting on a message box (`Message.Show`, section `ASKS`): a load
   asks again; a save without it has no script waiting on one;
-- scripts waiting in `PlayAnimationAndWait` (end of section `RUNT`): the
-  behavior graphs start over on a load, so each call returns false;
+- scripts waiting in `PlayAnimationAndWait` or `WaitForAnimationEvent` (end
+  of section `RUNT`): the behavior graphs start over on a load, so each call
+  returns false;
 - scripts waiting in `ObjectReference.Say` (end of section `RUNT`, after the
   animation ones): a load resumes each, the line is not played again.
 
