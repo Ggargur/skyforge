@@ -212,6 +212,11 @@ gate opened meanwhile. An event sent right after the graph raised one of
 its own waits an update, since a graph takes one change at a time: a trap
 told to swing back when it says it is done would otherwise stay out.
 
+`WaitForAnimationEvent` suspends the same way without sending anything
+(CK wiki "WaitForAnimationEvent - ObjectReference"). The traps' scripts
+tell by it when their part starts and stops striking; a graph that lacks
+the event returns false at once.
+
 **Trap hits.** Colliders on the trap layer (`SKYL_TRAP`, 14) that a moving
 graph carries are tried against the characters. A touch sends the trap
 `OnTrapHitStart` and `OnTrapHit`, then `OnTrapHit` while it lasts (every

@@ -812,6 +812,7 @@ pub fn library() -> Vec<Script> {
                 "PlayAnimationAndWait",
                 nat("Bool", &[("e", "String"), ("w", "String")]),
             )
+            .func("", "WaitForAnimationEvent", nat("Bool", &[("w", "String")]))
             .func("", "Lock", nat("None", &[b, ("c", "Bool")]))
             .func("", "IsLocked", nat("Bool", &[]))
             .func("", "SetLockLevel", nat("None", &[i]))
