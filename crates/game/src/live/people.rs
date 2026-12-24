@@ -35,7 +35,7 @@ use sky_physics::PlayerConfig;
 use sky_world::PersistentActor;
 use sky_world::World;
 
-use super::{Ask, Away, LiveAi, cell_at, space_now, spread_point, still};
+use super::{Away, LiveAi, cell_at, space_now, spread_point, still};
 use crate::ai::{CellAi, Place, RefCache, actor_packages, place_of, space_of_cell};
 use crate::scripts::{CellKey, ScriptHost};
 
@@ -331,9 +331,7 @@ impl LiveAi {
     pub(super) fn ask_people(&mut self, cell: GlobalFormId, was: Option<Arc<[GlobalFormId]>>) {
         *self.asked_people.entry(cell).or_default() += 1;
         let here = self.locations.clone();
-        let _ = self
-            .requests
-            .send(Ask::People(cell, Whereabouts { here, was }));
+        let _ = self.people_requests.send((cell, Whereabouts { here, was }));
     }
 
     /// `cell` is shown no longer: those only it listed, never told of to

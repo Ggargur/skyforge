@@ -369,8 +369,6 @@ pub type PeopleReader = Arc<dyn Fn(GlobalFormId, &Whereabouts) -> Option<People>
 /// What the worker is asked for.
 enum Ask {
     Cell(GlobalFormId),
-    /// The people sent into a cell from others ([`Census`]).
-    People(GlobalFormId, Whereabouts),
     Actor(GlobalFormId, GlobalFormId),
 }
 
@@ -470,6 +468,8 @@ pub struct LiveAi {
     pub driver: AiDriver,
     cfg: LiveConfig,
     requests: Sender<Ask>,
+    /// The people sent into a cell from others ([`Census`]), asked for.
+    people_requests: Sender<(GlobalFormId, Whereabouts)>,
     results: Receiver<Answer>,
     /// Actors asked for alone and not read yet.
     /// With the base asked for: an id of a game a load left behind may
@@ -892,15 +892,26 @@ impl LiveAi {
     ) -> std::io::Result<LiveAi> {
         let (requests, rx) = channel::<Ask>();
         let (tx, results) = channel();
+        // The people are read beside the cells: the first read waits for
+        // the census, and no cell may wait with it.
+        let (people_requests, people_rx) = channel::<(GlobalFormId, Whereabouts)>();
+        let people_tx = tx.clone();
+        std::thread::Builder::new()
+            .name("ai-people".to_owned())
+            .spawn(move || {
+                while let Ok((cell, at)) = people_rx.recv() {
+                    let read = people(cell, &at).map(Box::new);
+                    if people_tx.send(Answer::People(cell, read)).is_err() {
+                        break;
+                    }
+                }
+            })?;
         std::thread::Builder::new()
             .name("ai-cells".to_owned())
             .spawn(move || {
                 while let Ok(ask) = rx.recv() {
                     let answer = match ask {
                         Ask::Cell(cell) => Answer::Cell(cell, reader(cell).map(Box::new)),
-                        Ask::People(cell, at) => {
-                            Answer::People(cell, people(cell, &at).map(Box::new))
-                        }
                         Ask::Actor(id, base) => {
                             Answer::Actor(id, base, actors(id, base).map(Box::new))
                         }
@@ -914,6 +925,7 @@ impl LiveAi {
             driver: AiDriver::new(cfg.ai),
             cfg,
             requests,
+            people_requests,
             results,
             asked: HashMap::new(),
             unreadable: HashSet::new(),

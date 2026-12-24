@@ -51,10 +51,17 @@ impl World<'_> {
         let mut spans = Vec::new();
         let mut ids = HashSet::new();
         for groups in self.children.values() {
-            let of_kind: Vec<_> = groups.iter().filter(|g| g.kind == kind).copied().collect();
-            if let Ok((refs, s)) = self.gather_refs(&of_kind) {
-                ids.extend(refs);
-                spans.extend(s);
+            for g in groups.iter().filter(|g| g.kind == kind) {
+                let Ok(group) = self.group_at(g.loc) else {
+                    continue;
+                };
+                let end = g.loc.offset + group.header.group_size;
+                spans.push((g.loc.plugin, g.loc.offset, end));
+                // The actors only: the groups hold far more objects.
+                let actors = group.records().map_while(|r| r.ok());
+                for r in actors.filter(|r| r.signature().0 == *b"ACHR") {
+                    ids.extend(self.order.resolve(g.loc.plugin as usize, r.form_id()));
+                }
             }
         }
         spans.sort_unstable();

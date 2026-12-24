@@ -504,11 +504,16 @@ in when that cell is shown.
 
 A persistent reference stays in memory when its cell is not loaded (CK wiki,
 "Persistence", excerpt only); TODO(unverified): that the original runs the
-packages of those whose cell was never loaded, and of no others. A census
-reads the load order's persistent actors once, on a thread of its own, and
-lists for each cell those a package sends there from another one. A shown
-cell's list is read on the AI's worker, and each actor stands where its
-package of now has it.
+packages of those whose cell was never loaded, and of no others. A temporary
+actor whose reference names a persist location (`XLCN`) is persistent too
+while the player is in that location (CK wiki "Reference", Persist Location,
+<https://ck.uesp.net/wiki/Reference>); TODO(unverified): that the locations
+inside it (`LCTN` `PNAM`) count, as they do here. A census reads both kinds
+once, on a thread of its own, and lists for each cell those a package sends
+there from another one. A shown cell's list is read on a second worker, so
+that no cell waits for the census, and each actor stands where its package of
+now has it. The guard at Whiterun's outer gate (`000DC9E4`) is one of the
+temporary ones.
 
 | Case | What happens |
 |---|---|
@@ -519,6 +524,10 @@ package of now has it.
 | The last cell listing one it never told of goes | It is forgotten |
 | Seen before a load, at home in the save, its package now elsewhere | Put at its package's place, as when its own cell loads |
 | Seen before a load, elsewhere in the save | Where the save has it, until its package changes or it runs |
+| Temporary, and the player outside its persist location | Not read; when he comes in, the shown cells are asked about again |
+| He leaves it, and the runtime was never told of the actor | It is forgotten |
+| He leaves it, and the runtime was told | It stays where the runtime has it |
+| Temporary, and dead where it was placed | Left there |
 
 Not covered: an actor only a quest alias's package or a script sends there,
 and actors placed as corpses.
