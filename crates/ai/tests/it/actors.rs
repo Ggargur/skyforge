@@ -359,6 +359,11 @@ fn far_actors_tick_less_often_and_the_budget_defers() {
     ai.config.budget = std::time::Duration::ZERO;
     let (_, s) = ai.tick(frame(&nav), &mut host);
     assert_eq!(s.deferred, 8);
+    // Those whose turn it was stay owed: with the budget back they run,
+    // beside those whose turn it is, and are not left for their next.
+    ai.config.budget = std::time::Duration::from_secs(3600);
+    let (_, s) = ai.tick(frame(&nav), &mut host);
+    assert_eq!(s.far, 4, "two owed, two in turn: {s:?}");
 }
 
 #[test]

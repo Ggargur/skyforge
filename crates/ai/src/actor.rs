@@ -380,6 +380,9 @@ pub struct AiActor {
     evaluate_in: f32,
     /// Seconds accumulated for a far actor.
     pending: f32,
+    /// Its turn came with the frame's time spent: it runs as soon as
+    /// there is time.
+    owed: bool,
     /// Held by the game ([`Ai::hold`]): not ticked.
     held: bool,
     /// The horse of its reference ([`Ai::set_horse`]).
@@ -639,6 +642,8 @@ pub struct Ai {
     /// The falls that ended in the last tick ([`Ai::falls`]).
     falls: Vec<(GlobalFormId, f32)>,
     frame: u64,
+    /// The first actor the last frame had no time for.
+    resume: Option<usize>,
     /// Memories of a save for actors not added yet ([`Ai::restore`]),
     /// and those removed actors had not taken. Kept until the actor is
     /// added again, with no age limit (bounded by [`MAX_MEMORIES`]).
@@ -671,6 +676,7 @@ impl Ai {
             furniture: FurnitureSet::new(),
             falls: Vec::new(),
             frame: 0,
+            resume: None,
             memories: HashMap::new(),
         }
     }
@@ -789,6 +795,7 @@ impl Ai {
             // The first evaluation happens on the first tick.
             evaluate_in: -evaluate_in,
             pending: 0.0,
+            owed: false,
             held: false,
             horse: None,
             mounted: false,
@@ -1362,7 +1369,8 @@ impl Ai {
         }
         // Start where the last frame stopped, so a spent budget does not
         // always starve the same actors.
-        let first = (self.frame as usize).wrapping_mul(7) % n.max(1);
+        let turn = (self.frame as usize).wrapping_mul(7);
+        let first = self.resume.take().unwrap_or(turn) % n.max(1);
         for k in 0..n {
             let idx = (first + k) % n;
             let cfg = self.config;
@@ -1404,12 +1412,20 @@ impl Ai {
             }
             a.pending += f.dt;
             let near = a.feet().distance(f.player) <= cfg.full_radius;
-            let due =
-                near || (self.frame + idx as u64).is_multiple_of(u64::from(cfg.far_every.max(1)));
+            let due = near
+                || a.owed
+                || (self.frame + idx as u64).is_multiple_of(u64::from(cfg.far_every.max(1)));
             if !due || t0.elapsed() >= cfg.budget {
+                // One passed over would walk on the spot until a turn of
+                // its own came with time left.
+                if due {
+                    a.owed = true;
+                    self.resume.get_or_insert(idx);
+                }
                 stats.deferred += 1;
                 continue;
             }
+            a.owed = false;
             let dt = std::mem::take(&mut a.pending).min(1.0);
             if near {
                 stats.full += 1;
