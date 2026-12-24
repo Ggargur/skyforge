@@ -2911,13 +2911,18 @@ impl CollisionWorld {
         Some(to_game(toi))
     }
 
-    /// [`CollisionWorld::world_ray`] that passes through the instance
-    /// `key`: a dart leaves from inside its own port.
+    /// [`CollisionWorld::world_ray`] for what an object sends out from
+    /// `origin`: it passes through the instance `key` (a dart leaves from
+    /// inside its own port) and out of any solid shape `origin` is in (the
+    /// wall a flame statue is set into).
     pub fn world_ray_past(&self, key: u64, origin: Vec3, dir: Vec3, max: f32) -> Option<f32> {
         let dir = dir.try_normalize()?;
         let ray = Ray::new(havok_point(origin), Vector::new(dir.x, dir.y, dir.z));
+        let at = havok_point(origin);
         let others = |h: ColliderHandle, c: &Collider| {
-            is_solid_world(h, c) && c.user_data != u128::from(key)
+            is_solid_world(h, c)
+                && c.user_data != u128::from(key)
+                && !c.shape().contains_point(c.position(), at)
         };
         let queries = self.physics.query_pipeline_with_filter(
             QueryFilter::default().exclude_sensors().predicate(&others),
@@ -4548,6 +4553,12 @@ mod tests {
         assert!((past - 600.0).abs() < 1.0, "{past}");
         // Another's key leaves it standing in the way.
         assert_eq!(w.world_ray_past(4, from, -Vec3::Z, 1000.0), Some(cube));
+        // From inside it, as a flame statue set into a wall, it is passed.
+        let inside = from - Vec3::Z * (cube + 5.0);
+        let out = w.world_ray_past(4, inside, -Vec3::Z, 1000.0);
+        let floor = w.world_ray_past(3, inside, -Vec3::Z, 1000.0);
+        assert_eq!(out, floor);
+        assert!(w.world_ray(inside, -Vec3::Z, 1000.0) < floor);
     }
 
     #[test]

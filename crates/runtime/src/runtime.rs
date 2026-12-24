@@ -2699,6 +2699,12 @@ impl Runtime {
         instance
     }
 
+    /// Stops the sound `instance` of [`Runtime::play_sound`].
+    pub fn stop_sound(&mut self, instance: i32) {
+        let mut st = lock(&self.shared);
+        st.sounds.push(crate::SoundRequest::Stop { instance });
+    }
+
     /// What scripts asked of the sound system since the last take
     /// (`Sound.Play`, `MusicType.Add`, `SoundCategory.Mute`, ...).
     /// A `PlayAndWait` whose play was dropped at the request cap returns

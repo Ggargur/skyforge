@@ -13,6 +13,17 @@
 //!   the weapon and the ammo, and the weapon's enchantment (the darts'
 //!   poison). A shot that would do nothing (the dust traps and pressure
 //!   plates drop) is not queued. Not done: fire from an actor.
+//! - `Spell.Cast` and `RemoteCast` from an object (CK wiki, "Cast - Spell"
+//!   and "RemoteCast - Spell") queue an [`ObjectCast`]: the spell leaves
+//!   the object, at the target if one is given, else along its +Y axis as
+//!   a fired dart does. TODO(unverified): that this is the "default
+//!   direction" the pages speak of; it is how the placed flamethrowers
+//!   are turned. Nobody is blamed for a `Cast`; a `RemoteCast` blames its
+//!   actor. Nothing is cast unless the source and the target are loaded.
+//! - `InterruptCast` (CK wiki, "InterruptCast - ObjectReference") on an
+//!   object ends what it casts. TODO(unverified): that nothing else ends
+//!   the stream of an object, which pays no magicka (the trap scripts
+//!   call it). Not done: on an actor.
 //! - `CalculateEncounterLevel` (CK wiki, "CalculateEncounterLevel -
 //!   ObjectReference"): the level of the reference's encounter zone, else
 //!   the player's, times the difficulty asked for. TODO(unverified): that
@@ -35,6 +46,9 @@ const MAX_HITS: usize = 64;
 
 /// More than one frame's shots (four dart ports fire one each).
 const MAX_SHOTS: usize = 64;
+
+/// More than one frame's casts, or interrupts.
+const MAX_CASTS: usize = 64;
 
 /// Motion type of a part an animation moves (`ObjectReference.psc`,
 /// `Motion_Keyframed`).
@@ -66,6 +80,27 @@ pub struct ObjectShot {
     pub from: [f32; 3],
     /// Unit length.
     pub direction: [f32; 3],
+}
+
+/// What `Spell.Cast` or `RemoteCast` asks for of an object.
+#[derive(Debug, Clone, PartialEq)]
+pub struct ObjectCast {
+    pub source: GlobalFormId,
+    pub item: GlobalFormId,
+    pub blame: Option<GlobalFormId>,
+    pub target: Option<GlobalFormId>,
+    pub from: [f32; 3],
+    /// The source's forward axis, of unit length.
+    pub forward: [f32; 3],
+}
+
+/// What objects did about spells since the last take.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct ObjectMagic {
+    /// Objects whose casting was interrupted, to be ended before the
+    /// casts are sent.
+    pub interrupts: Vec<GlobalFormId>,
+    pub casts: Vec<ObjectCast>,
 }
 
 /// A step of a trap's contact with someone.
@@ -115,8 +150,6 @@ fn fire(st: &mut State, c: &NativeCall<'_>) -> Result<Value, String> {
     if let (Some(source), Some(ammo)) = (form_arg(c, 0), form_arg(c, 1))
         && st.shots.len() < MAX_SHOTS
         && !st.is_living_kind(source)
-        // Out of the loaded cells it has no place to fire from.
-        && st.has_3d(source)
         && let Some(shot) = st.shot(weapon, source, ammo)
     {
         st.shots.push(shot);
@@ -124,7 +157,66 @@ fn fire(st: &mut State, c: &NativeCall<'_>) -> Result<Value, String> {
     Ok(Value::None)
 }
 
+/// `InterruptCast()`.
+fn interrupt_cast(st: &mut State, c: &NativeCall<'_>) -> Result<Value, String> {
+    let source = this_form(c)?;
+    st.interrupt_object(source);
+    Ok(Value::None)
+}
+
+/// Where `id` is and its +Y axis, when it is loaded and they are finite.
+fn muzzle(st: &mut State, id: GlobalFormId) -> Option<([f32; 3], [f32; 3])> {
+    // Out of the loaded cells it has no place to send from.
+    if !st.has_3d(id) {
+        return None;
+    }
+    let (from, angle) = st.reference(id).map(|r| (r.position, r.angle))?;
+    let turn = sky_records::world::rotation_matrix(angle);
+    let forward = [turn[0][1], turn[1][1], turn[2][1]];
+    (from.iter().chain(&forward))
+        .all(|v| v.is_finite())
+        .then_some((from, forward))
+}
+
 impl State {
+    fn interrupt_object(&mut self, source: GlobalFormId) {
+        if self.is_living_kind(source) {
+            return;
+        }
+        // A cast of this frame that has not gone yet never does.
+        self.object_magic.casts.retain(|cast| cast.source != source);
+        let list = &mut self.object_magic.interrupts;
+        if list.len() < MAX_CASTS && !list.contains(&source) {
+            list.push(source);
+        }
+    }
+
+    /// `Cast` and `RemoteCast` from an object. A spell on oneself is not
+    /// for the game: the runtime applies it ([`State::script_cast`]).
+    pub(crate) fn object_cast(
+        &mut self,
+        item: GlobalFormId,
+        source: GlobalFormId,
+        blame: Option<GlobalFormId>,
+        target: Option<GlobalFormId>,
+    ) {
+        if target.is_some_and(|t| !self.has_3d(t)) {
+            return;
+        }
+        if let Some((from, forward)) = muzzle(self, source)
+            && self.object_magic.casts.len() < MAX_CASTS
+        {
+            self.object_magic.casts.push(ObjectCast {
+                source,
+                item,
+                blame,
+                target,
+                from,
+                forward,
+            });
+        }
+    }
+
     fn shot(
         &mut self,
         weapon: GlobalFormId,
@@ -151,25 +243,20 @@ impl State {
         if projectile.as_ref().is_some_and(|p| p.explodes) {
             return None;
         }
-        let (from, angle) = self.reference(source).map(|r| (r.position, r.angle))?;
-        let turn = sky_records::world::rotation_matrix(angle);
-        let direction = [turn[0][1], turn[1][1], turn[2][1]];
-        from.iter()
-            .chain(&direction)
-            .all(|v| v.is_finite())
-            .then_some(ObjectShot {
-                source,
-                weapon,
-                ammo: EquippedAmmo {
-                    form: ammo,
-                    info,
-                    projectile,
-                },
-                damage,
-                enchantment,
-                from,
-                direction,
-            })
+        let (from, direction) = muzzle(self, source)?;
+        Some(ObjectShot {
+            source,
+            weapon,
+            ammo: EquippedAmmo {
+                form: ammo,
+                info,
+                projectile,
+            },
+            damage,
+            enchantment,
+            from,
+            direction,
+        })
     }
 
     pub(crate) fn encounter_level(&mut self, reference: GlobalFormId, difficulty: i32) -> u16 {
@@ -201,8 +288,9 @@ impl State {
     }
 }
 
-pub(crate) const NATIVES: [(&str, &str); 3] = [
+pub(crate) const NATIVES: [(&str, &str); 4] = [
     ("ObjectReference", "CalculateEncounterLevel"),
+    ("ObjectReference", "InterruptCast"),
     ("ObjectReference", "ProcessTrapHit"),
     ("Weapon", "Fire"),
 ];
@@ -211,6 +299,7 @@ pub(crate) fn function(class: &str, name: &str) -> Option<Native> {
     Some(match (class, name) {
         ("ObjectReference", "CalculateEncounterLevel") => calculate_encounter_level,
         ("ObjectReference", "ProcessTrapHit") => process_trap_hit,
+        ("ObjectReference", "InterruptCast") => interrupt_cast,
         ("Weapon", "Fire") => fire,
         _ => return None,
     })
@@ -258,6 +347,40 @@ impl Runtime {
     /// What objects fired since the last call.
     pub fn take_shots(&mut self) -> Vec<ObjectShot> {
         std::mem::take(&mut lock(&self.shared).shots)
+    }
+
+    /// The casts and interrupts of objects since the last call.
+    pub fn take_object_magic(&mut self) -> ObjectMagic {
+        std::mem::take(&mut lock(&self.shared).object_magic)
+    }
+
+    /// What `spell.RemoteCast(source, blame, target)` does, or with no
+    /// blame `spell.Cast(source, target)` (for tools and tests).
+    pub fn cast_from(
+        &mut self,
+        spell: GlobalFormId,
+        source: GlobalFormId,
+        blame: Option<GlobalFormId>,
+        target: Option<GlobalFormId>,
+    ) {
+        let mut st = lock(&self.shared);
+        let caster = blame.or_else(|| st.is_living_kind(source).then_some(source));
+        st.script_cast(spell, source, caster, target);
+    }
+
+    /// `source.InterruptCast()` on an object (for tools and tests).
+    pub fn interrupt_cast(&mut self, source: GlobalFormId) {
+        lock(&self.shared).interrupt_object(source);
+    }
+
+    /// Whether `id` is loaded: enabled, in a shown cell.
+    pub fn has_3d(&mut self, id: GlobalFormId) -> bool {
+        lock(&self.shared).has_3d(id)
+    }
+
+    /// Whether `id` is the player or a placed actor.
+    pub fn is_living_kind(&mut self, id: GlobalFormId) -> bool {
+        lock(&self.shared).is_living_kind(id)
     }
 
     /// `CalculateEncounterLevel` (for tools and tests).
