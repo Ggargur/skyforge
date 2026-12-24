@@ -724,6 +724,7 @@ pub fn library() -> Vec<Script> {
         Script::new("ObjectReference")
             .extends("Form")
             .func("", "MoveToMyEditorLocation", nat("None", &[]))
+            .func("", "Reset", nat("None", &[("t", "ObjectReference")]))
             .func("", "GetDistance", nat("Float", &[("o", "ObjectReference")]))
             .func("", "GetWorldSpace", nat("WorldSpace", &[]))
             .func(

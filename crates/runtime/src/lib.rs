@@ -405,6 +405,7 @@ pub mod bleedout;
 pub mod books;
 pub mod breath;
 pub mod cell_resets;
+pub mod reset_natives;
 pub mod character;
 mod conditions;
 pub mod copies;
