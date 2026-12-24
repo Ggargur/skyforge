@@ -39,6 +39,7 @@ use crate::SaveGame;
 use crate::codec::{Reader, Writer};
 use crate::error::Result;
 
+mod activators;
 mod actor_values;
 mod ai;
 mod barter;
@@ -119,6 +120,8 @@ macro_rules! section {
 pub(crate) const OPTIONAL: &[SavedSection] = &[
     // Version 2 added the side a marker is entered from, 3 whether a
     // script's move keeps a rider off its horse.
+    // Delayed activations and what moving objects were left in.
+    section!(b"ACTV", 1, activators),
     section!(b"AIPR", 3, ai),
     section!(b"ASKS", 1, questions),
     // Version 2 added the actors held down and the protected bases.

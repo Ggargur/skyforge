@@ -1750,6 +1750,13 @@ impl Instance {
         }
     }
 
+    /// Has a graph not yet updated start in the states `machines`
+    /// ([`Instance::machine_states`]) names, at every depth, instead of
+    /// its project's. A machine or state the project lacks is ignored.
+    pub fn restore(&mut self, machines: &[(u64, i32)]) {
+        self.nested.extend(machines.iter().copied());
+    }
+
     /// The state each running state machine is in, by node.
     pub fn machine_states(&self) -> Vec<(u64, i32)> {
         let mut out: Vec<(u64, i32)> = self

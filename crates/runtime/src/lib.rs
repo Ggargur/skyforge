@@ -389,6 +389,7 @@
 //!   global variable; quest text display globals are not modelled.
 
 mod activate_parents;
+pub use activate_parents::{MAX_DELAYED, check_left};
 mod activation;
 pub mod actor_values;
 mod actors;
@@ -408,6 +409,7 @@ mod conditions;
 pub mod copies;
 pub mod crafting;
 mod created;
+pub mod object_state;
 pub use created::{Blast, LooseItem};
 pub mod actor_bodies;
 pub mod crime;

@@ -92,6 +92,22 @@ fn a_reset_levels_the_actors_anew_and_drops_what_came_of_the_old_level() {
 }
 
 #[test]
+fn a_reset_takes_back_what_objects_were_left_in() {
+    let w = world();
+    let mut rt = runtime_on(w.clone());
+    rt.cell_shown(lid(CAVE));
+    // Any reference of the cell; the pinned one's own zone never resets.
+    rt.keep_object_state(lid(CAVE_PLAIN), vec![(1, 2)]);
+    rt.keep_object_state(lid(CAVE_PINNED), vec![(1, 2)]);
+    rt.cell_hidden(lid(CAVE), &cave_refs());
+    pass(&mut rt, 101.0);
+    assert!(rt.object_state(lid(CAVE_PLAIN)).is_some(), "not seen again");
+    w.cell_assembled(lid(CAVE));
+    assert_eq!(rt.object_state(lid(CAVE_PLAIN)), None);
+    assert!(rt.object_state(lid(CAVE_PINNED)).is_some());
+}
+
+#[test]
 fn a_cell_with_hostile_actors_all_dead_is_cleared_and_waits_longer() {
     let w = world();
     let mut rt = runtime_on(w.clone());

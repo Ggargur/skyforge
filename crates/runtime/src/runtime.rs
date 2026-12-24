@@ -196,6 +196,11 @@ impl Runtime {
             crate::crime::CrimeData::new(crate::crime::CrimeGold::from_world(&state.world));
         let shared = Arc::new(Mutex::new(state));
         natives::register(&mut vm, &shared);
+        // Reads every placed reference: not on the frame of the first lever.
+        let world = Arc::clone(&lock(&shared).world);
+        std::thread::spawn(move || {
+            world.activate_children(GlobalFormId::NULL);
+        });
         // The player has no record to read a type from; a missing `Actor`
         // script only matters to casts, so the error is ignored.
         let player = lock(&shared).player;
@@ -517,14 +522,12 @@ impl Runtime {
     fn activate_children(&mut self, parent: GlobalFormId) {
         let mut seen = HashSet::from([parent]);
         let mut next = VecDeque::from([parent]);
+        let world = self.world();
         while let Some(by) = next.pop_front() {
-            let found = {
-                let mut st = lock(&self.shared);
-                let world = Arc::clone(&st.world);
-                crate::activate_parents::children(&mut st.activate_parents, &world, by)
-            };
-            for child in found {
-                if seen.insert(child)
+            for &(child, delay) in world.activate_children(by) {
+                if delay > 0.0 {
+                    lock(&self.shared).delay_activation(child, by, delay);
+                } else if seen.insert(child)
                     && !self.is_disabled(child)
                     && self.activate_one(child, Some(by), false, None).1.ran()
                 {
@@ -1066,6 +1069,13 @@ impl Runtime {
         let due = lock(&self.shared).due_updates();
         for (handle, script, event) in due {
             self.vm.send_event_to(handle, &script, event, vec![]);
+        }
+        let waited = lock(&self.shared).due_activations();
+        for d in waited {
+            let (child, by) = (d.child, Some(d.parent));
+            if !self.is_disabled(child) && self.activate_one(child, by, false, None).1.ran() {
+                self.activate_children(child);
+            }
         }
         let mut first = true;
         loop {
