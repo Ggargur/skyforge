@@ -384,9 +384,10 @@ wiki "Reset - ObjectReference",
 <https://ck.uesp.net/wiki/Reset_-_ObjectReference>): back to its editor
 place, or to the target when the reference is loaded; its inventory as
 new, whatever a container's Respawn flag; an actor alive again, with full
-values and no effects, its factions kept. A door or container gets its
-record's lock and open state back. The enable state stays. A reference
-made at play has no editor place and stays where it is.
+values and no effects but its abilities', its factions kept. A door or
+container gets its record's lock and open state back. The enable state
+stays. A reference made at play has no editor place and stays where it
+is.
 
 It does not start the reference's scripts over or send `OnReset`: shipped
 traps call `self.Reset()` in `OnReset` and go on (`TODO(unverified)` for

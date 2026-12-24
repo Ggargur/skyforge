@@ -1069,6 +1069,44 @@ fn abilities_show_to_scripts_at_once_and_come_back_with_a_resurrection() {
     assert!(has(&mut rt));
 }
 
+#[test]
+fn a_reset_ends_an_actors_effects_for_their_scripts_and_keeps_its_abilities() {
+    let (mut rt, log) = booted();
+    let (player, npc) = (rt.player(), gid(GUARD));
+    assert!(rt.add_spell(npc, mg(fx::FROST_ABILITY)));
+    rt.take_messages();
+    let attached = rt.attached_handles().len();
+    apply(&mut rt, fx::SCRIPTED, npc, player);
+    rt.run_ops(1_000_000);
+    assert_eq!(rt.actor_value(npc, "FrostResist"), Some(50.0));
+    assert_eq!(rt.attached_handles().len(), attached + 1);
+    let reset = |rt: &mut Runtime| {
+        call(rt, obj(npc, "Actor"), "Reset", vec![Value::None]);
+        rt.run_ops(1_000_000);
+    };
+    reset(&mut rt);
+    let mut said = String::new();
+    assert!(hear(&mut rt, &mut said).contains("effect finish"), "{said}");
+    assert!(!rt.has_magic_effect(npc, mg(fx::SCRIPT_EFFECT)));
+    assert_eq!(rt.actor_value(npc, "FrostResist"), Some(50.0));
+    // Its update, due after a second, does not come, and its object goes.
+    for _ in 0..60 {
+        rt.advance_time(Duration::from_secs(1), false, 0.0);
+        rt.tick_magic(1.0);
+        rt.run_ops(1_000_000);
+    }
+    let text = hear(&mut rt, &mut said);
+    assert!(!text.contains("effect update"), "{text}");
+    assert_eq!(rt.attached_handles().len(), attached);
+    // One brought back from the dead has its abilities too.
+    assert!(rt.kill(npc, Some(player)));
+    rt.tick_magic(0.1);
+    assert_eq!(rt.actor_value(npc, "FrostResist"), Some(0.0));
+    reset(&mut rt);
+    assert_eq!(rt.actor_value(npc, "FrostResist"), Some(50.0));
+    assert_eq!(errors(&log), 0, "{}", log.text());
+}
+
 // --------------------------------------------------- saves and updates
 
 /// A save made in the frame a scripted effect starts or ends has its

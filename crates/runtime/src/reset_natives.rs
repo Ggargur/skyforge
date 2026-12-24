@@ -8,9 +8,10 @@
 //! there instead; one that is not goes to its editor place.
 //!
 //! * An actor loses what it went through (values, effects, combat, a cut
-//!   head); its factions, spells and perks stay. One that starts dead is
-//!   dead again (TODO(unverified)). A dead teammate brought back is a
-//!   teammate no longer (TODO(unverified)).
+//!   head); its factions, spells and perks stay, and its abilities are put
+//!   on it again. One that starts dead is dead again (TODO(unverified)). A
+//!   dead teammate brought back is a teammate no longer
+//!   (TODO(unverified)).
 //! * A door or container takes its record's lock and open state back (CK
 //!   wiki "Cell Reset": "Doors reset their open state and lock setting"),
 //!   and the saved animation state is dropped.
@@ -114,6 +115,10 @@ impl State {
     fn reset_actor(&mut self, id: GlobalFormId, dead: bool, starts_dead: bool) {
         // A follower told to wait still waits.
         let waits = self.av_get(id, WAITING).filter(|&v| v != 0.0);
+        // Its effects end as any do, so that their scripts hear of it.
+        // Before the values go: an effect that ends makes them.
+        let abilities = self.magic.abilities.contains(&id);
+        self.dispel_where(id, |_| true);
         self.forget_body(id);
         self.set_dead(id, starts_dead);
         self.actors.values.remove(&id);
@@ -127,6 +132,11 @@ impl State {
             && self.is_teammate(id)
         {
             self.av_set_base(id, WAITING, v);
+        }
+        // The spells stay, so what its abilities (an alias's too) put on
+        // it comes back, as with `Resurrect`.
+        if abilities {
+            self.ensure_abilities(id);
         }
     }
 }
