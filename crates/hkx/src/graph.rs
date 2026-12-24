@@ -1042,6 +1042,12 @@ impl Project {
                 p.motions[anim as usize] = Some(m);
             }
             p.read_lengths(still, read);
+            // A project that moves nothing by root motion (the objects')
+            // does not have its clips listed: a clip ends, and its triggers
+            // fire, by its file's own length.
+            if p.motions.iter().all(Option::is_none) {
+                p.read_lengths((0..p.character.animations.len() as u32).collect(), read);
+            }
         }
         p.read_additive(read);
         Ok(p)
@@ -1501,6 +1507,8 @@ type NodeMap<V> = HashMap<u64, V, foldhash::fast::RandomState>;
 pub struct Instance {
     vars: Vec<f32>,
     slots: NodeMap<Slot>,
+    /// [`Instance::hold_user_controlled`].
+    held: bool,
     /// Events for the next update.
     pending: Vec<u16>,
     /// Events of this update.
@@ -1558,6 +1566,16 @@ impl Instance {
             vars: p.variables.iter().map(|v| v.initial).collect(),
             ..Instance::default()
         }
+    }
+
+    /// Has `UserControlled` clips stand at their start time, since nothing
+    /// here controls them: the frames objects rest in. Without this they
+    /// play round, as the actors' graphs still have it.
+    ///
+    /// TODO(unverified): the clip's `userControlledTimeFraction` is not
+    /// read.
+    pub fn hold_user_controlled(&mut self) {
+        self.held = true;
     }
 
     pub fn get(&self, var: u16) -> f32 {
@@ -1730,6 +1748,20 @@ impl Instance {
                 .is_some_and(|g| under(g, p.graphs.get(usize::from(g)).and_then(|g| g.root))),
             NodeKind::Clip(_) | NodeKind::Modifier(_) | NodeKind::Other => false,
         }
+    }
+
+    /// The state each running state machine is in, by node.
+    pub fn machine_states(&self) -> Vec<(u64, i32)> {
+        let mut out: Vec<(u64, i32)> = self
+            .slots
+            .iter()
+            .filter_map(|(k, s)| match s.rt {
+                Rt::Machine { current, .. } => Some((*k, current)),
+                _ => None,
+            })
+            .collect();
+        out.sort_unstable();
+        out
     }
 
     /// Names of the current states of the active state machines, root
@@ -2623,6 +2655,7 @@ impl Instance {
         if c.mode == ClipMode::SinglePlay && Self::replays(ctx) {
             self.slots.remove(&key(graph, id));
         }
+        let held = self.held && c.mode == ClipMode::UserControlled;
         let (slot, active) = self.slot(key(graph, id), Rt::Clip { time: start });
         let Rt::Clip { time: before } = slot.rt else {
             return;
@@ -2637,6 +2670,7 @@ impl Instance {
             None => before + ctx.dt * speed,
         };
         let time = match c.mode {
+            ClipMode::UserControlled if held => start,
             ClipMode::SinglePlay => raw.clamp(0.0, len),
             ClipMode::PingPong => {
                 let t = raw.rem_euclid(2.0 * len);

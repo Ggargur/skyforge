@@ -152,6 +152,18 @@ impl Scene {
         Some(graph.duration(seq))
     }
 
+    /// Moves the nodes of the object placed as `model` at `transform`:
+    /// each shape whose NIF block is listed is drawn moved by its matrix
+    /// (in model space). An empty list puts it back at rest.
+    pub fn set_posed(&mut self, model: &str, transform: &Mat4, poses: super::NodePoses) {
+        let key = sky_vfs::normalize_path(model);
+        for p in &mut self.instances {
+            if p.key == key && p.transform == *transform {
+                p.posed = (!poses.is_empty()).then(|| Arc::clone(&poses));
+            }
+        }
+    }
+
     /// Holds the moving instance `id` ([`Scene::set_moving`]) `seconds`
     /// into its model's sequence `name`, until told otherwise or
     /// removed. Set it again each frame to play it.
@@ -442,5 +454,25 @@ mod tests {
         assert_eq!(xs(&s), [1000.0, 1050.0], "coming back");
         s.set_animation_time(11.0);
         assert_eq!(xs(&s), [1000.0, 1000.0], "shut");
+    }
+
+    #[test]
+    fn a_posed_objects_listed_shapes_move_and_the_rest_do_not() {
+        let mut s = scene();
+        let at = Mat4::from_translation(Vec3::new(1000.0, 0.0, 0.0));
+        s.resident
+            .insert("meshes/gate.nif".into(), vec![leaf(0), leaf(7)]);
+        s.add_instances([crate::Instance::new("meshes/gate.nif", at)]);
+        let zs = |s: &Scene| -> Vec<f32> {
+            s.draw_items()
+                .iter()
+                .map(|d| d.transform.w_axis.z)
+                .collect()
+        };
+        let up = Mat4::from_translation(Vec3::Z * 200.0);
+        s.set_posed("Meshes\\Gate.nif", &at, Arc::new(vec![(7, up)]));
+        assert_eq!(zs(&s), [0.0, 200.0]);
+        s.set_posed("meshes/gate.nif", &at, Arc::default());
+        assert_eq!(zs(&s), [0.0, 0.0]);
     }
 }

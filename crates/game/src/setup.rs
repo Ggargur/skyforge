@@ -111,6 +111,7 @@ pub fn assemble_interior(
         &attach,
     );
     crate::names::set_pick_roles(world, &mut refs);
+    crate::objects::attach(&|p| world.read_asset(p), &mut refs);
     let water_plane = scene.water.filter(|_| water.interior_planes).and_then(|w| {
         let style = crate::water::style_of(world, w.water_type?)?;
         let pts = instances
@@ -173,7 +174,11 @@ pub fn load_cell_from(
     });
     let vfs = Arc::new(vfs.map_err(|_| anyhow::anyhow!("vfs thread panicked"))??);
     // NPCs without a FaceGen head file get one built from head parts.
-    let world = Arc::new(world?.with_asset_probe(crate::load::asset_probe(&vfs)));
+    let world = Arc::new(
+        world?
+            .with_asset_probe(crate::load::asset_probe(&vfs))
+            .with_asset_reader(crate::load::asset_reader(&vfs)),
+    );
     // Load doors look cells up from the frame loop: build the tables here.
     world.prepare_lookups();
     let id = world
