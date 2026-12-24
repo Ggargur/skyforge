@@ -267,9 +267,11 @@ its +Y axis, with the damage of the weapon and the ammo and the weapon's
 enchantment (the darts' poison). It flies as an arrow does, except that it
 passes through its own port; no one is blamed for what it hits, so there is
 no crime and nobody turns hostile. A shot with no damage and no enchantment
-(the dust that plates and traps drop) is not fired, unless its projectile
+is not fired, unless its projectile
 has the explosion flag (`PROJ` `DATA` 0x2: ballista bolts, catapult shots),
-whose [explosion](combat.md#explosions) then does the harm.
+whose [explosion](combat.md#explosions) then does the harm, if any: the
+dust that plates and traps drop flags `FXdustProjectileTiny`, `Sm` and `Med`,
+so it is fired too.
 
 **Traps that cast a spell.** `Spell.Cast` and `RemoteCast` with an object as
 the source (CK wiki "Cast - Spell", "RemoteCast - Spell": flame statues) send

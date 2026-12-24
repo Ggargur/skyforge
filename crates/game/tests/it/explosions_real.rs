@@ -4,10 +4,17 @@
 //! explosions_real:: -- --ignored --nocapture`.
 
 use glam::Vec3;
+use sky_game::adapt::EYE_HEIGHT;
+use sky_game::audio::fake::FakeAudio;
+use sky_game::boot::GameLog;
 use sky_game::combat::Difficulty;
+use sky_game::exterior::open_worldspace;
+use sky_game::session::{Input, Session, SessionConfig};
+use sky_game::sink::RecordingScene;
 use sky_loadorder::GlobalFormId;
 use sky_runtime::traps::Touch;
 
+use crate::common::Headless;
 use crate::live_real::data_dir;
 use crate::traps_real::Walker;
 
@@ -18,6 +25,11 @@ const BALLISTA: GlobalFormId = GlobalFormId(0x0006_da4b);
 const CATAPULT_WEAPON: GlobalFormId = GlobalFormId(0x0007_3fe5);
 const CATAPULT_AMMO: GlobalFormId = GlobalFormId(0x0007_3fe6);
 const BEFORE_BALLISTA: Vec3 = Vec3::new(2816.0, 2320.0, 270.0);
+/// "A Blade in the Dark" and the dragon its mound frees.
+const MQ106: GlobalFormId = GlobalFormId(0x0003_2926);
+const SAHLOKNIR: GlobalFormId = GlobalFormId(0x0003_2d9f);
+/// `MQ106DragonMoundREF`.
+const MOUND: GlobalFormId = GlobalFormId(0x000c_af88);
 /// The warehouse's flame pillar.
 const PILLAR_REF: GlobalFormId = GlobalFormId(0x0001_fb62);
 const PILLAR: Vec3 = Vec3::new(6272.0, 1152.0, 480.0);
@@ -139,4 +151,67 @@ fn the_openings_fake_explosions_and_a_wisps_death_give_and_take_nothing() {
     assert_eq!(w.health(), start);
     let rt = w.r.session.runtime().expect("scripts");
     assert_eq!(rt.actor_value(me, "Magicka"), Some(magicka));
+}
+
+/// "A Blade in the Dark" at Kynesgrove: `FXDragonMoundScript` frees the
+/// dragon and then places knock-down explosions of force at the mound,
+/// which its race, "Not Pushable", stands through.
+#[test]
+#[ignore = "needs SKYRIM_DATA"]
+fn the_kynesgrove_dragon_is_not_thrown_down_by_its_mounds_explosion() {
+    let Some(data) = data_dir() else {
+        return;
+    };
+    // Beside and over `MQ106DragonMoundREF` (`000CAF88`).
+    let mound = Vec3::new(146_095.0, 13_652.0, -8_669.0);
+    let feet = mound + Vec3::new(-1500.0, -400.0, 400.0);
+    let setup = open_worldspace(&data, None, None, "Tamriel", (35, 3)).expect("Tamriel");
+    let dir = tempfile::tempdir().expect("temp dir");
+    let mut config = SessionConfig::<FakeAudio>::default();
+    config.saves.dir = dir.path().to_path_buf();
+    config.saves.autosave = false;
+    config.scripts = Some(GameLog::new(None).expect("log"));
+    config.audio = Some(Box::new(|_| FakeAudio::default()));
+    config.ui.on = false;
+    config.lod = false;
+    config.start_pos = Some(feet + Vec3::Z * EYE_HEIGHT);
+    let mut r = Headless {
+        session: Session::exterior(setup, config),
+        scene: RecordingScene::default(),
+        dir,
+    };
+    r.until("the player to stand", 120, |s, _| {
+        s.runtime().is_some() && s.player_grounded() && !s.world_paused()
+    });
+    let rt = r.session.runtime_mut().expect("scripts");
+    let me = rt.player();
+    rt.set_actor_value(me, "Health", 100_000.0);
+    assert!(rt.start_quest(MQ106));
+    assert!(rt.set_stage(MQ106, 50));
+    // The stage's fragment tells the mound its dragon is home.
+    for _ in 0..300 {
+        r.step(&Input::default());
+    }
+    // The mound readies its dragon when its cell loads, which in play
+    // is after stage 50 was set away from here; here it has loaded
+    // already, so it is told so again.
+    let rt = r.session.runtime_mut().expect("scripts");
+    rt.send_event(MOUND, "OnCellLoad", Vec::new());
+    for _ in 0..300 {
+        r.step(&Input::default());
+    }
+    let rt = r.session.runtime_mut().expect("scripts");
+    assert!(rt.is_ghost(SAHLOKNIR), "the dragon waits in its mound");
+    assert!(rt.set_stage(MQ106, 100));
+    let mut down = None;
+    for frame in 0..900 {
+        r.step(&Input::default());
+        let rt = r.session.runtime().expect("scripts");
+        if rt.is_ragdolled(SAHLOKNIR) {
+            down.get_or_insert(frame);
+        }
+    }
+    let rt = r.session.runtime().expect("scripts");
+    assert!(!rt.is_ghost(SAHLOKNIR), "the dragon is out");
+    assert_eq!(down, None, "thrown down at that frame");
 }

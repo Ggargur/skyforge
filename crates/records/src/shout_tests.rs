@@ -249,6 +249,23 @@ fn an_explosion_reads_its_model_light_and_radius() {
     );
 }
 
+/// Records of form version 30 have no spawned projectile: 48 bytes, as
+/// `TrapPoisonGasExplosion01`.
+#[test]
+fn an_explosion_of_48_bytes_has_no_spawned_projectile() {
+    let mut d = vec![0u8; 20];
+    for x in [0.0f32, 0.0, 50.0, 60.0, 25.0] {
+        d.extend(x.to_le_bytes());
+    }
+    d.extend(0x141u32.to_le_bytes());
+    d.extend(2u32.to_le_bytes());
+    let b = body(&rec(b"EXPL", 0x1c, &[sub(b"DATA", &d)]));
+    let e = Expl::decode(b, false).unwrap();
+    assert_eq!((e.force, e.damage, e.radius), (0.0, 0.0, 50.0));
+    assert_eq!((e.is_radius, e.vertical_offset), (60.0, 25.0));
+    assert_eq!((e.flags, e.spawn), (0x141, FormRef(0)));
+}
+
 #[test]
 fn dual_cast_data_reads_what_it_replaces_and_what_inherits_the_scale() {
     // Frost Storm's (`FrostStormDualCastData`): only its projectile.

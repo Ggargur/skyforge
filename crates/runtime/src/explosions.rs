@@ -2,7 +2,7 @@
 //! "Explosion", <https://ck.uesp.net/wiki/Explosion>; the fields are
 //! xEdit's). Who sets one off and what reaches whom is the combat's.
 //! Not read: the placed object, the chained projectile and the vertical
-//! offset (TODO(unverified): its unit).
+//! offset (units, by the page).
 
 use std::sync::Arc;
 

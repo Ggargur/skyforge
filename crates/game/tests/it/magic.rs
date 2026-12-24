@@ -104,6 +104,59 @@ fn plugin() -> Vec<u8> {
             &[mx::effect(mx::FIRE_EFFECT, 30.0, 10, 0, &[])],
         ),
     ));
+    f.extend(group(
+        *b"MGEF",
+        0,
+        &mx::mgef(&mx::Effect {
+            id: BURST_EFFECT,
+            edid: "BurstFFAimed",
+            flags: 0x5,
+            actor_value: 24,
+            resist: -1,
+            skill: -1,
+            projectile: mx::BOLT_PROJECTILE,
+            explosion: BOOM,
+            casting: 1,
+            delivery: 2,
+            ..mx::Effect::default()
+        }),
+    ));
+    f.extend(group(
+        *b"SPEL",
+        0,
+        &mx::spel(
+            BURST,
+            "Burst",
+            mx::Spit {
+                casting: 1,
+                delivery: 2,
+                ..Default::default()
+            },
+            &[mx::effect(BURST_EFFECT, 5.0, 0, 0, &[])],
+        ),
+    ));
+    // Those of each of the first two hold the third's as friend or ally.
+    let faction = |form: u32, reaction: Option<u32>| {
+        let mut body = sub(b"EDID", &zstr("Side"));
+        if let Some(r) = reaction {
+            let mut x = id(THEIRS).0.to_le_bytes()[..4].to_vec();
+            x[3] = 1;
+            x.extend(0i32.to_le_bytes());
+            x.extend(r.to_le_bytes());
+            body.extend(sub(b"XNAM", &x));
+        }
+        record(b"FACT", 0, form, &body)
+    };
+    f.extend(group(
+        *b"FACT",
+        0,
+        &[
+            faction(THEIRS, None),
+            faction(ALLIES, Some(2)),
+            faction(FRIENDS, Some(3)),
+        ]
+        .concat(),
+    ));
     f.extend(sky_world::perk_fixture::dual_casting_group());
     f.extend(group(
         *b"EQUP",
@@ -138,6 +191,7 @@ fn plugin() -> Vec<u8> {
             expl(BOOM_DOWN, 1.0, 200.0, 500.0, 0x4, None),
             expl(BOOM_NAN, f32::NAN, f32::NAN, f32::NAN, 0x4, None),
             expl(BOOM_HUGE, 1.0, 1e30, 1e30, 0, None),
+            expl(BOOM_SHOVE, 0.0, 250.0, 1000.0, 0, None),
         ]
         .concat(),
     ));
@@ -151,6 +205,7 @@ const BOOM_FIRE: u32 = 0x1a03;
 const BOOM_DOWN: u32 = 0x1a04;
 const BOOM_NAN: u32 = 0x1a05;
 const BOOM_HUGE: u32 = 0x1a06;
+const BOOM_SHOVE: u32 = 0x1a07;
 
 fn expl(
     form: u32,
@@ -174,6 +229,13 @@ fn expl(
 }
 
 const BOTH_HANDS: u32 = 0x900;
+/// A firebolt-like effect that names [`BOOM`], and its spell.
+const BURST_EFFECT: u32 = 0x1b00;
+const BURST: u32 = 0x1b01;
+/// Factions: the caster's, and those holding it as ally and as friend.
+const THEIRS: u32 = 0x1b02;
+const ALLIES: u32 = 0x1b03;
+const FRIENDS: u32 = 0x1b04;
 const BLIZZARD: u32 = 0x1901;
 const POWER: u32 = 0x1902;
 
@@ -210,12 +272,22 @@ struct Arena {
 /// The innkeeper with `gear` at `at`, the player at the origin facing +x
 /// with 200 magicka.
 fn arena(gear: impl FnOnce(&World<'_>) -> Gear, at: Vec3) -> Arena {
-    let world = world_of(vec![
+    arena_with(Vec::new(), gear, at)
+}
+
+/// [`arena`] with the plugins `extra` loaded after its own.
+fn arena_with(
+    extra: Vec<(&str, Vec<u8>)>,
+    gear: impl FnOnce(&World<'_>) -> Gear,
+    at: Vec3,
+) -> Arena {
+    let mut files = vec![
         ("Doors.esm", doors_plugin()),
         ("Magic.esp", plugin()),
         ("Perks.esp", px::perk_plugin()),
-    ])
-    .expect("world");
+    ];
+    files.extend(extra);
+    let world = world_of(files).expect("world");
     let mut rt = Runtime::new(
         Arc::clone(&world),
         MemorySource::default(),
@@ -2754,4 +2826,170 @@ fn hostile_explosions_stay_finite_and_bounded() {
     // No more than 32 wait at once.
     close(a.av(npc, "Health"), 500.0 - 1.0 - 32.0);
     assert!(a.driver.ai.actor(npc).unwrap().feet().is_finite());
+}
+
+/// The innkeeper's race, with `DATA` flags `flags`.
+fn of_a_race(flags: u32) -> Arena {
+    let mut data = [0u8; 128];
+    data[32..36].copy_from_slice(&flags.to_le_bytes());
+    let race = 0x0100_0800u32;
+    let mut f = tes4(0, 0, &["Doors.esm"], None);
+    let body = [sub(b"EDID", &zstr("Beast")), sub(b"DATA", &data)].concat();
+    f.extend(group(*b"RACE", 0, &record(b"RACE", 0, race, &body)));
+    let body = [
+        sub(b"EDID", &zstr("Innkeeper")),
+        sub(b"RNAM", &race.to_le_bytes()),
+    ]
+    .concat();
+    let npc = record(b"NPC_", 0, fx::INNKEEPER_BASE, &body);
+    f.extend(group(*b"NPC_", 0, &npc));
+    arena_with(vec![("Race.esp", f)], bare, Vec3::new(100.0, 0.0, 0.0))
+}
+
+const NOT_PUSHABLE: u32 = 0x400;
+const NO_KNOCKDOWNS: u32 = 0x40_0000;
+
+#[test]
+fn a_race_not_pushed_or_never_knocked_down_stands_through_an_explosion() {
+    for (flags, thrown) in [(0, true), (NOT_PUSHABLE, false), (NO_KNOCKDOWNS, false)] {
+        let mut a = of_a_race(flags);
+        let npc = a.npc;
+        a.tick();
+        let before = a.driver.ai.actor(npc).expect("actor").feet();
+        goes_off(&mut a, BOOM_DOWN, Vec3::ZERO, false);
+        let down = a.driver.combat.take_knockdowns();
+        assert_eq!(down.len(), usize::from(thrown), "{flags:#x}");
+        a.run(0.5, |_, _| false);
+        let after = a.driver.ai.actor(npc).expect("actor").feet();
+        assert!(after.distance(before) < 1.0, "{flags:#x}: {before} {after}");
+    }
+}
+
+#[test]
+fn a_race_never_knocked_down_is_not_thrown_by_a_push_either() {
+    let mut a = of_a_race(NO_KNOCKDOWNS);
+    let player = a.rt.player();
+    a.tick();
+    a.rt.push_actor_away(player, a.npc, 15.0);
+    a.run(0.2, |_, _| false);
+    assert!(a.driver.combat.take_knockdowns().is_empty());
+}
+
+#[test]
+fn an_explosion_that_does_not_knock_down_leaves_those_standing_where_they_are() {
+    // At the actor's own feet, a step off them, and well beside it.
+    for x in [100.0, 101.0, 200.0] {
+        let mut a = arena(bare, Vec3::new(100.0, 0.0, 0.0));
+        let npc = a.npc;
+        a.tick();
+        let before = a.driver.ai.actor(npc).expect("actor").feet();
+        goes_off(&mut a, BOOM_SHOVE, Vec3::new(x, 0.0, 0.0), false);
+        assert!(a.driver.combat.take_player_knock().is_none(), "{x}");
+        a.run(1.0, |_, _| false);
+        let after = a.driver.ai.actor(npc).expect("actor").feet();
+        assert!(after.distance(before) < 1.0, "{x}: {before} {after}");
+    }
+}
+
+#[test]
+fn nobody_is_shoved_from_the_middle_of_an_explosion() {
+    let mut a = arena(bare, Vec3::new(100.0, 0.0, 0.0));
+    a.tick();
+    goes_off(&mut a, BOOM_DOWN, Vec3::new(99.0, 0.0, 0.0), false);
+    // The player stands well beside this one.
+    assert!(a.driver.combat.take_player_knock().is_some());
+    let thrown = a.driver.combat.take_knockdowns();
+    assert_eq!(thrown.len(), 1);
+    let v = thrown[0].velocity;
+    assert!(v.x == 0.0 && v.y == 0.0 && v.z > 0.0, "{v}");
+    goes_off(&mut a, BOOM_DOWN, Vec3::ZERO, false);
+    assert!(a.driver.combat.take_player_knock().is_none());
+}
+
+/// A square mesh of `bhkNiTriStripsShape` through the origin, one side of
+/// it wound each way: `across` picks a wall across x, else a ceiling.
+fn sheet(across: bool, at: f32, turned: bool) -> CollisionWorld {
+    use sky_physics::testutil::{NifWriter, rigid_body};
+    // `bhkNiTriStripsShape` geometry is in game units.
+    let h = 1000.0;
+    let mut corners = [(-h, -h), (h, -h), (-h, h), (h, h)];
+    if turned {
+        corners.swap(1, 2);
+    }
+    let verts = corners.map(|(u, v)| if across { [0.0, u, v] } else { [u, v, 0.0] });
+    let mut w = NifWriter::new();
+    w.node(&[], 1, [0.0; 3], 1.0);
+    w.collision_object(0, 2);
+    w.block("bhkRigidBody", rigid_body(3, 1, [0.0; 3], 0.0, 7));
+    w.tri_strips_shape(&[4], [1.0; 3]);
+    w.tri_strips_data(&verts);
+    let bytes = w.bytes();
+    let source: sky_physics::ModelSource = Arc::new(move |_: &str| Ok(bytes.clone()));
+    let mut world = CollisionWorld::new(source, 1, sky_physics::LayerMask::CHARACTER_DEFAULT);
+    let at = if across { Vec3::X * at } else { Vec3::Z * at };
+    world.add_reference(1, "meshes/sheet.nif", glam::Mat4::from_translation(at));
+    // Ground to stand on.
+    let level = vec![0.0f32; 33 * 33];
+    world.add_terrain(2, glam::Vec2::new(-2048.0, -2048.0), level, [false; 4]);
+    assert!(world.settle(std::time::Duration::from_secs(10)));
+    let (from, dir) = match across {
+        true => (Vec3::Z * 90.0, Vec3::X),
+        false => (Vec3::X * 7.0, Vec3::Z),
+    };
+    let hit = world.world_ray(from, dir, 2000.0).expect("the sheet");
+    assert!((hit - at.dot(dir)).abs() < 2.0, "{hit}");
+    world
+}
+
+#[test]
+fn a_spell_that_bursts_on_a_wall_reaches_those_beside_it() {
+    for turned in [false, true] {
+        for y in [60.0, -60.0, 120.0] {
+            let mut a = arena(bare, Vec3::new(320.0, y, 0.0));
+            a.collision = Some(sheet(true, 400.0, turned));
+            let npc = a.npc;
+            a.tick();
+            a.spell(HAND_RIGHT, BURST);
+            a.driver
+                .combat
+                .player_cast(&a.rt, HAND_RIGHT)
+                .expect("casts");
+            a.run(0.55, |_, _| false);
+            a.release(HAND_RIGHT).expect("cast");
+            a.run(1.0, |_, _| false);
+            let lost = 500.0 - a.av(npc, "Health");
+            assert!((lost - 40.0).abs() < 1.0, "{turned} {y}: {lost}");
+        }
+    }
+}
+
+#[test]
+fn an_explosion_close_under_a_ceiling_reaches_those_below() {
+    for turned in [false, true] {
+        for below in [0.5, 4.0, 10.0, 15.0, 30.0] {
+            let mut a = arena(bare, Vec3::new(100.0, 0.0, 0.0));
+            a.collision = Some(sheet(false, 300.0, turned));
+            a.tick();
+            let lost = goes_off(&mut a, BOOM_WIDE, Vec3::Z * (300.0 - below), false);
+            assert!((lost - 40.0).abs() < 1.0, "{turned} {below}: {lost}");
+        }
+    }
+}
+
+#[test]
+fn an_explosions_enchantment_starts_no_fight_among_friends_and_allies() {
+    for (side, fights) in [(Some(FRIENDS), false), (Some(ALLIES), false), (None, true)] {
+        let mut a = arena(bare, Vec3::new(100.0, 0.0, 0.0));
+        let (player, npc) = (a.rt.player(), a.npc);
+        if let Some(side) = side {
+            assert!(a.rt.add_to_faction(player, id(THEIRS)));
+            assert!(a.rt.add_to_faction(npc, id(side)));
+        }
+        a.tick();
+        goes_off(&mut a, BOOM_FIRE, Vec3::ZERO, true);
+        assert!(a.av(npc, "Health") < 500.0);
+        a.run(0.5, |_, _| false);
+        let target = a.rt.combat_target(npc);
+        assert_eq!(target == Some(player), fights, "{side:?}");
+    }
 }

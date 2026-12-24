@@ -361,13 +361,6 @@ impl Spells {
         // casts now ([`Combat::sync_dual`]).
     }
 
-    /// A push to give `actor` at the next think.
-    pub(super) fn knock(&mut self, actor: GlobalFormId, velocity: Vec3) {
-        if self.knocks.len() < MAX_PENDING {
-            self.knocks.push((actor, velocity));
-        }
-    }
-
     /// `actor` owes its graph `event`.
     pub(super) fn owe(&mut self, actor: GlobalFormId, event: &'static str) {
         if self.shout_events.len() < MAX_PENDING {
@@ -1371,8 +1364,8 @@ impl Combat {
 
     /// Throws `target` to the ground, pushed at `velocity` (the host
     /// makes it a ragdoll, [`Combat::take_knockdowns`]). False when it
-    /// cannot be: not running, down already (bleeding out), in a
-    /// killmove, or too many are waiting; it is then staggered as usual.
+    /// cannot be: of a race never knocked down, not running, down already
+    /// (bleeding out), in a killmove, or too many are waiting; it is then staggered as usual.
     pub(super) fn throw_down(
         &mut self,
         ai: &Ai,
@@ -1385,6 +1378,7 @@ impl Combat {
             || rt.is_dead(target)
             || rt.is_disabled(target)
             || rt.is_bleeding_out(target)
+            || !rt.actor_can_be_knocked_down(target)
             || self.spells.knockdowns.len() >= MAX_PENDING
             || ai.actor(target).is_none()
             || self
@@ -1648,7 +1642,12 @@ impl Combat {
             });
         }
         if d.seconds.is_none() {
-            self.spell_explosion(rt, d, at);
+            // Off what it met, as a shot's: its sight starts in the open.
+            let back = match direct {
+                None => d.dir.normalize_or_zero() * super::BACK_OFF,
+                Some(_) => Vec3::ZERO,
+            };
+            self.spell_explosion(rt, d, at - back);
         }
         let area = d.item.area();
         if area == 0 {
@@ -1701,12 +1700,13 @@ impl Combat {
         item: &Arc<MagicItem>,
         target: Option<GlobalFormId>,
         at: Vec3,
+        dir: Vec3,
     ) {
         let d = Delivery {
             caster,
             item,
             from: at,
-            dir: Vec3::X,
+            dir,
             aim: None,
             seconds: None,
         };
@@ -1760,6 +1760,23 @@ impl Combat {
         seconds: Option<f32>,
         splash: bool,
     ) -> Applied {
+        self.touch_in(rt, caster, target, item, seconds, splash, splash)
+    }
+
+    /// [`touch`](Self::touch), where `area` says an area caught `target`
+    /// (it starts no fight among friends) apart from `splash`, which
+    /// leaves out the effects that have none ([`Cast::splash`]).
+    #[allow(clippy::too_many_arguments)]
+    pub(super) fn touch_in(
+        &mut self,
+        rt: &mut Runtime,
+        caster: GlobalFormId,
+        target: GlobalFormId,
+        item: &MagicItem,
+        seconds: Option<f32>,
+        splash: bool,
+        area: bool,
+    ) -> Applied {
         let caster = match self.spells.objects.blames.get(&caster) {
             Some(&actor) if !rt.is_living_kind(caster) => actor,
             // An object's spell that nobody is blamed for: its effects,
@@ -1798,7 +1815,7 @@ impl Combat {
             HitOutcome::Damaged(rt.actor_value(target, "health").unwrap_or(0.0))
         });
         let dealt = (a.raw, a.damage);
-        self.after_hit(rt, caster, target, (enemy, begun), outcome, splash, dealt);
+        self.after_hit(rt, caster, target, (enemy, begun), outcome, area, dealt);
         a
     }
 
@@ -1812,7 +1829,7 @@ impl Combat {
         target: GlobalFormId,
         (enemy, begun): (bool, bool),
         outcome: HitOutcome,
-        splash: bool,
+        area: bool,
         (raw, damage): (f32, f32),
     ) {
         let player = rt.player();
@@ -1823,7 +1840,7 @@ impl Combat {
                 self.spells.player = [None, None];
             }
         } else if matches!(outcome, HitOutcome::Damaged(_)) {
-            self.provoke(rt, caster, target, splash);
+            self.provoke(rt, caster, target, area);
         }
         if caster == player && target != player && self.striking != Some(target) {
             self.player_crime(rt, target, (enemy, begun), outcome, true);

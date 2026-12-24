@@ -38,6 +38,10 @@ const ACBS_RESPAWN: u32 = 0x8;
 const ACBS_FEMALE: u32 = 0x1;
 /// `RACE` `DATA` flag: child (xEdit).
 const RACE_CHILD: u32 = 0x4;
+/// "Not Pushable" and "No Knockdowns" (CK wiki "Race"; the bits are
+/// xEdit's).
+const RACE_NOT_PUSHABLE: u32 = 0x400;
+const RACE_NO_KNOCKDOWNS: u32 = 0x40_0000;
 /// `RACE` `DATA` flags "Allow PC Dialogue" and "Allow Pickpocket"
 /// (xEdit's TES5 definitions).
 const RACE_ALLOW_PC_DIALOGUE: u32 = 0x0020_0000;
@@ -771,6 +775,21 @@ impl State {
             .flatten();
         self.actors.race_flags.insert(race, flags);
         flags
+    }
+
+    /// Whether anything may shove `actor`: its race lacks "Not Pushable",
+    /// which "prevents the player or other objects from shoving actors of
+    /// this race" (CK wiki "Race"). One whose race cannot be read may be.
+    pub(crate) fn actor_is_pushable(&mut self, actor: GlobalFormId) -> bool {
+        self.race_data_flags(actor)
+            .is_none_or(|f| f & RACE_NOT_PUSHABLE == 0)
+    }
+
+    /// Whether `actor` may be knocked down or made a ragdoll: its race
+    /// lacks "No Knockdowns" (CK wiki "Race").
+    pub(crate) fn actor_can_be_knocked_down(&mut self, actor: GlobalFormId) -> bool {
+        self.race_data_flags(actor)
+            .is_none_or(|f| f & RACE_NO_KNOCKDOWNS == 0)
     }
 
     /// Whether an actor's race has the child flag.

@@ -9,12 +9,21 @@
 //!   spells go by line of sight. TODO(unverified): the points looked at.
 //!   Other actors shield nobody here.
 //! - Its damage, its enchantment (through resistances, as any magic) and
-//!   its knock down flag; its force pushes.
+//!   its knock down flag. Without "Knock Down Living Actors" those not
+//!   killed "remain standing": only one it knocks down is moved, away at
+//!   its force, the player by a shove. Nobody is shoved from the middle
+//!   (within the own body's radius).
+//! - A race "Not Pushable" is neither shoved nor thrown, one with "No
+//!   Knockdowns" never thrown (CK wiki, "Race",
+//!   <https://ck.uesp.net/wiki/Race>). TODO(unverified): that "Not
+//!   Pushable" stops the knock down too, which the page does not say; a
+//!   dragon would else be thrown down by its own mound's explosion as it
+//!   rises at Kynesgrove.
 //!
 //! TODO(unverified), no page read settles them: damage is the same
 //! anywhere in the radius; armour takes its share of it and difficulty
 //! scales it, as of a weapon's; the force is the speed (units a second)
-//! it pushes actors at, up to [`MOST_PUSH`]; "Knock Down - By Formula"
+//! it throws actors at, up to [`MOST_PUSH`]; "Knock Down - By Formula"
 //! knocks nobody down (the formula is not published); a spell's explosion
 //! spares its caster, as the spell's area does, and a weapon's does not.
 //!
@@ -35,7 +44,7 @@ use sky_runtime::Explosion;
 use sky_runtime::Runtime;
 use sky_runtime::magic::{Cast, MagicItem};
 
-use super::{Combat, Phase};
+use super::Combat;
 use sky_ai::Ai;
 
 /// Explosions waiting at once: more are not set off.
@@ -44,6 +53,8 @@ const MAX_WAITING: usize = 32;
 const MOST_PUSH: f32 = 1000.0;
 /// How far above its point an explosion looks from, out of the floor.
 const LIFT: f32 = 16.0;
+/// A surface this near over the point is the one it lies on.
+const ON_SURFACE: f32 = 0.05;
 /// Shares of an actor's height looked at: seen at either, it is reached.
 const SEEN_AT: [f32; 2] = [0.5, 0.9];
 /// `dunCGfakeForceBall1024`, `256` and `512` of `Skyrim.esm`: what
@@ -99,7 +110,12 @@ fn sees(collision: Option<&CollisionWorld>, at: Vec3, feet: Vec3, height: f32) -
     let Some(world) = collision else {
         return true;
     };
-    let from = at + Vec3::Z * LIFT;
+    // Under what hangs over it: halfway there. The landscape never does.
+    let lift = match world.fixed_hit(at, Vec3::Z, LIFT) {
+        Some(h) if h.instance.is_some() && h.distance > ON_SURFACE => h.distance * 0.5,
+        _ => LIFT,
+    };
+    let from = at + Vec3::Z * lift;
     SEEN_AT.iter().any(|share| {
         let to = feet + Vec3::Z * height * share - from;
         let len = to.length();
@@ -155,7 +171,7 @@ impl Combat {
             {
                 rt.apply_modifier(imod);
             }
-            for (id, feet, _, height) in Self::bodies(ai, rt, player) {
+            for (id, feet, radius, height) in Self::bodies(ai, rt, player) {
                 // A NaN anywhere reaches nobody.
                 let near = e.radius > 0.0 && feet.distance(b.at) <= e.radius;
                 if !near || Some(id) == b.spare {
@@ -170,12 +186,13 @@ impl Combat {
                 if rt.is_ghost(id) || rt.magic_flags(id).ethereal {
                     continue;
                 }
-                self.blown(ai, rt, player, &e, &b, id, feet);
+                self.blown(ai, rt, player, &e, &b, id, (feet, radius));
             }
         }
     }
 
-    /// What the explosion `b` does to `id`, standing at `feet`.
+    /// What the explosion `b` does to `id`, a body `radius` wide
+    /// standing at `feet`.
     #[allow(clippy::too_many_arguments)]
     fn blown(
         &mut self,
@@ -185,7 +202,7 @@ impl Combat {
         e: &Explosion,
         b: &SetOff,
         id: GlobalFormId,
-        feet: Vec3,
+        (feet, radius): (Vec3, f32),
     ) {
         if e.damage > 0.0 {
             let by = b.blame.unwrap_or(GlobalFormId::NULL);
@@ -204,32 +221,22 @@ impl Combat {
         if let Some(item) = &e.enchantment {
             self.enchant(rt, b.blame, id, item);
         }
-        if rt.is_dead(id) {
-            return;
-        }
-        let away = (feet - b.at).truncate().normalize_or(Vec2::X);
         let speed = e.force.min(MOST_PUSH);
-        if speed <= 0.0 {
+        let knocks = e.flags & expl_flags::KNOCK_DOWN_ALWAYS != 0 && speed > 0.0;
+        if !knocks || rt.is_dead(id) || !rt.actor_is_pushable(id) {
             return;
         }
+        let off = (feet - b.at).truncate();
+        let away = match off.length() > radius {
+            true => off.normalize_or_zero(),
+            false => Vec2::ZERO,
+        };
         let push = (away * speed).extend(0.0);
-        if id == player.0 {
+        if id != player.0 {
+            self.throw_down(ai, rt, player, id, push + Vec3::Z * speed * 0.25);
+        } else if away != Vec2::ZERO && rt.actor_can_be_knocked_down(id) {
+            // The player is never thrown: a shove stands for it.
             *self.spells.player_knock.get_or_insert(Vec3::ZERO) += push;
-            return;
-        }
-        if e.flags & expl_flags::KNOCK_DOWN_ALWAYS != 0
-            && self.throw_down(ai, rt, player, id, push + Vec3::Z * speed * 0.25)
-        {
-            return;
-        }
-        let held = rt.magic_flags(id).paralyzed
-            || rt.is_ragdolled(id)
-            || self
-                .fighters
-                .get(&id)
-                .is_some_and(|f| matches!(f.phase, Phase::Down | Phase::Paired));
-        if !held {
-            self.spells.knock(id, push);
         }
     }
 
@@ -242,7 +249,9 @@ impl Combat {
     ) {
         match blame {
             Some(a) => {
-                self.touch_shown(rt, a, target, item, None, false);
+                // Its effects have no area of their own; the explosion is.
+                self.touch_in(rt, a, target, item, None, false, true);
+                self.show_hit(target, item, false);
             }
             None => {
                 rt.apply_magic(Cast {

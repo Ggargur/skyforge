@@ -590,7 +590,11 @@ impl<'a> RecordView<'a> for Expl<'a> {
                     v.sounds = [c.form(), c.form()];
                     v.impact_data = c.form();
                     v.placed = c.form();
-                    v.spawn = c.form();
+                    // Those of 48 bytes (form version 30) have none:
+                    // the numbers follow the placed object.
+                    if d.len() != 48 {
+                        v.spawn = c.form();
+                    }
                     v.force = c.f32();
                     v.damage = c.f32();
                     v.radius = c.f32();

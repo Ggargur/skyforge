@@ -3609,7 +3609,8 @@ impl Combat {
                     }
                     if let Some(item) = a.spell.clone() {
                         let at = from + seg * t;
-                        self.missile_lands(ai, rt, player, a.shooter, &item, Some(target), at);
+                        let (shooter, dir) = (a.shooter, a.direction());
+                        self.missile_lands(ai, rt, player, shooter, &item, Some(target), at, dir);
                         self.arrows.drop_id(a.id);
                         continue;
                     }
@@ -3644,7 +3645,8 @@ impl Combat {
                 (_, Some(w)) if a.spell.is_some() => {
                     // A spell does not stick: it bursts where it lands.
                     if let Some(item) = a.spell.clone() {
-                        self.missile_lands(ai, rt, player, a.shooter, &item, None, from + seg * w);
+                        let (at, dir) = (from + seg * w, a.direction());
+                        self.missile_lands(ai, rt, player, a.shooter, &item, None, at, dir);
                     }
                     self.arrows.drop_id(a.id);
                 }

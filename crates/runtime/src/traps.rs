@@ -11,9 +11,10 @@
 //!   [`ObjectShot`] that leaves along the object's forward axis (its +Y, as the
 //!   placed dart ports of Bleak Falls Barrow are turned) with the damage of
 //!   the weapon and the ammo, and the weapon's enchantment (the darts'
-//!   poison). A shot that would do nothing (the dust traps and pressure
-//!   plates drop) is not queued; one whose `PROJ` explodes (ballistae,
-//!   catapults) does its harm by that. Not done: fire from an actor.
+//!   poison). A shot that would do nothing is not queued, unless its
+//!   `PROJ` explodes: ballistae and catapults do their harm by that (the
+//!   dust traps and pressure plates drop is flagged so too, and does none).
+//!   Not done: fire from an actor.
 //! - `Spell.Cast` and `RemoteCast` from an object (CK wiki, "Cast - Spell"
 //!   and "RemoteCast - Spell") queue an [`ObjectCast`]: the spell leaves
 //!   the object, at the target if one is given, else along its +Y axis as
