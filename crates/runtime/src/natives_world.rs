@@ -14,7 +14,11 @@ use crate::state::{Command, Message, State};
 type Res = Result<Value, String>;
 
 /// The called form when it has Papyrus type `class`.
-pub(crate) fn this_typed(st: &mut State, c: &NativeCall<'_>, class: &str) -> Result<GlobalFormId, String> {
+pub(crate) fn this_typed(
+    st: &mut State,
+    c: &NativeCall<'_>,
+    class: &str,
+) -> Result<GlobalFormId, String> {
     let id = this_form(c)?;
     if st.form_type(id) == class {
         Ok(id)
@@ -33,7 +37,12 @@ fn this_actor(st: &mut State, c: &NativeCall<'_>) -> Result<GlobalFormId, String
 }
 
 /// A form argument that exists and has Papyrus type `class`.
-pub(crate) fn typed_arg(st: &mut State, c: &NativeCall<'_>, i: usize, class: &str) -> Option<GlobalFormId> {
+pub(crate) fn typed_arg(
+    st: &mut State,
+    c: &NativeCall<'_>,
+    i: usize,
+    class: &str,
+) -> Option<GlobalFormId> {
     form_arg(c, i).filter(|&f| st.form_type(f) == class)
 }
 

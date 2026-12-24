@@ -58,13 +58,12 @@ fn a_farmer_pays_for_the_wheat_by_its_value() {
     };
     let script = "FavorJobsGatherWheatScript";
     rt.attach_form(WHEAT_JOB);
-    let property = |rt: &Runtime, name: &str| match rt
-        .vm()
-        .get_variable(form_handle(WHEAT_JOB), script, name)
-    {
-        Some(Value::Object(o)) => GlobalFormId(o.handle.0),
-        other => panic!("{name}: {other:?}"),
-    };
+    let property =
+        |rt: &Runtime, name: &str| match rt.vm().get_variable(form_handle(WHEAT_JOB), script, name)
+        {
+            Some(Value::Object(o)) => GlobalFormId(o.handle.0),
+            other => panic!("{name}: {other:?}"),
+        };
     let wheat = property(&rt, "::Wheat_var");
     let value = world.item_info(wheat).expect("an item").value;
     let player = rt.player();
@@ -80,7 +79,10 @@ fn a_farmer_pays_for_the_wheat_by_its_value() {
     assert_eq!(paid, 3 * u32::try_from(value).expect("a value"));
     assert!(paid > 0);
     assert_eq!(rt.item_count(player, wheat), 0);
-    assert!(!log.text().contains("Unbound native function \"GetGoldValue\""));
+    assert!(
+        !log.text()
+            .contains("Unbound native function \"GetGoldValue\"")
+    );
 }
 
 #[test]
@@ -131,7 +133,10 @@ fn a_caravans_soldiers_are_counted_though_its_list_lacks_them() {
     let first = started.elapsed();
     let started = Instant::now();
     assert_eq!(count(&mut rt), n);
-    println!("{n} alive; the first count {first:?}, the next {:?}", started.elapsed());
+    println!(
+        "{n} alive; the first count {first:?}, the next {:?}",
+        started.elapsed()
+    );
     assert_eq!(n, 6, "the script would have ended the mission at 0");
 }
 
