@@ -51,6 +51,7 @@ mod natives_census;
 mod natives_state;
 mod natives_trials_real;
 mod opening_natives;
+mod outfits;
 mod ownership;
 mod perks;
 mod perks_real;

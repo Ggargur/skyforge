@@ -534,6 +534,12 @@ fn full_save() -> SaveGame {
         ranks: vec![(f(39), f(40), -2)],
         dressed: vec![f(39)],
         no_favor: vec![f(40)],
+        outfits: vec![sky_runtime::outfits::OutfitSnapshot {
+            actor: f(39),
+            outfit: Some(f(41)),
+            sleep: Some(f(42)),
+            pieces: vec![(f(43), 1)],
+        }],
     };
     // `BRTH`
     rt.breath = 17.5;

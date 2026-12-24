@@ -308,6 +308,13 @@ Natives:
 - `Actor`: `EquipItem`, `UnequipItem`, `IsEquipped`, `GetEquippedWeapon`,
   `GetEquippedArmorInSlot`, `GetEquippedShield`.
 
+`Actor.SetOutfit` changes an actor's default outfit: the old one's pieces
+leave the inventory, the new one's are given and worn, whenever the actor
+is loaded and on its body, and they are what a reset or a respawn gives
+back. The rest of what it carries stays. The sleep outfit is kept and shows
+nothing, and the player is left as it is
+([`outfits`](../crates/runtime/src/outfits.rs)).
+
 Events: `OnItemAdded` and `OnItemRemoved` to the container's scripts and its
 aliases' (through `AddInventoryEventFilter`), `OnContainerChanged` to the
 item's reference, `OnEquipped`/`OnUnequipped` to the item and

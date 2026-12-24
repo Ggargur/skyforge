@@ -424,6 +424,7 @@ pub mod fall;
 pub mod favor;
 pub mod favorites;
 pub mod followers;
+pub mod outfits;
 mod forms;
 mod handle;
 pub mod image_space;

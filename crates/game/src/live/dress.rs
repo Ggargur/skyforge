@@ -1,7 +1,8 @@
-//! What an actor a trade dressed wears and fights with
-//! ([`crate::follower_trade`]): put on it whenever the records' look is
-//! back (a cell or a save loaded), and taken off when a load forgets the
-//! trade. Without one this does nothing. A dead one is left as it is.
+//! What an actor a trade ([`crate::follower_trade`]) or a script's outfit
+//! ([`sky_runtime::outfits`]) dressed wears and fights with: put on it
+//! whenever the records' look is back (a cell or a save loaded), and taken
+//! off when a load forgets it. Without one this does nothing. A dead one a
+//! trade dressed is left as it is.
 
 use std::sync::Arc;
 
@@ -45,7 +46,11 @@ impl LiveAi {
     pub(super) fn dress_actors(&mut self, world: &World<'_>, host: Option<&mut ScriptHost>) {
         let Some(h) = host else { return };
         let Some(rt) = h.runtime() else { return };
-        let list = rt.dressed_actors();
+        // Those a trade or a script's outfit dressed, sorted.
+        let mut list = rt.dressed_actors();
+        list.extend(rt.outfitted_actors());
+        list.sort_unstable();
+        list.dedup();
         let gone: Vec<_> = self
             .dressed
             .keys()
@@ -69,7 +74,10 @@ impl LiveAi {
             let (Some(k), Some(base)) = (self.known.get(&id), rt.base_of(id)) else {
                 continue;
             };
-            if rt.is_dead(id) {
+            // A body keeps the clothes a script put on it; a trade's
+            // pick is left as it was.
+            let dead = rt.is_dead(id);
+            if dead && rt.outfit_pieces(id).is_none() {
                 continue;
             }
             let revision = rt.inventory_revision();
@@ -94,7 +102,10 @@ impl LiveAi {
             let Some(d) = self.dressed.get_mut(&id) else {
                 continue;
             };
-            if self.driver.ai.actor(id).is_some() && self.driver.combat.gear(id) != Some(&d.gear) {
+            if !dead
+                && self.driver.ai.actor(id).is_some()
+                && self.driver.combat.gear(id) != Some(&d.gear)
+            {
                 self.driver.combat.set_gear(id, d.gear.clone());
             }
             if let Some(recipe) = &mut d.recipe {
