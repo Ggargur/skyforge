@@ -50,6 +50,9 @@ pub const LVL_NOTHING: u32 = 0x823;
 pub const CHEST: u32 = 0x830;
 pub const NPC: u32 = 0x840;
 pub const OUTFIT: u32 = 0x841;
+/// Clothes (`ARMO`) no one has to begin with, and the outfit of them.
+pub const RAGS: u32 = 0x842;
+pub const RAGS_OUTFIT: u32 = 0x843;
 /// An explosion.
 pub const BOOM: u32 = 0x850;
 
@@ -182,22 +185,27 @@ pub fn items_plugin_with(chest_extra: &[Vec<u8>]) -> Vec<u8> {
     ));
     let mut bod2 = (1u32 << 2).to_le_bytes().to_vec();
     bod2.extend(1u32.to_le_bytes());
-    f.extend(group(
-        *b"ARMO",
+    let cuirass = rec(
+        b"ARMO",
         0,
-        &rec(
-            b"ARMO",
-            0,
-            CUIRASS,
-            "IronCuirass",
-            "Iron Armor",
-            &[
-                sub(b"BOD2", &bod2),
-                sub(b"DATA", &vw(125, 30.0)),
-                sub(b"DNAM", &2500i32.to_le_bytes()),
-            ],
-        ),
-    ));
+        CUIRASS,
+        "IronCuirass",
+        "Iron Armor",
+        &[
+            sub(b"BOD2", &bod2),
+            sub(b"DATA", &vw(125, 30.0)),
+            sub(b"DNAM", &2500i32.to_le_bytes()),
+        ],
+    );
+    let rags = rec(
+        b"ARMO",
+        0,
+        RAGS,
+        "Rags",
+        "Rags",
+        &[sub(b"BOD2", &bod2), sub(b"DATA", &vw(1, 1.0))],
+    );
+    f.extend(group(*b"ARMO", 0, &[cuirass, rags].concat()));
     let mut ammo = le(&[0, 0]);
     ammo.extend(8.0f32.to_le_bytes());
     ammo.extend(1u32.to_le_bytes());
@@ -355,16 +363,15 @@ pub fn items_plugin_with(chest_extra: &[Vec<u8>]) -> Vec<u8> {
             ],
         ),
     ));
-    f.extend(group(
-        *b"OTFT",
-        0,
-        &record(
-            b"OTFT",
-            0,
-            OUTFIT,
-            &[sub(b"EDID", &zstr("Outfit")), sub(b"INAM", &le(&[CUIRASS]))].concat(),
-        ),
-    ));
+    let outfit = |id, name, armor| {
+        let body = [sub(b"EDID", &zstr(name)), sub(b"INAM", &le(&[armor]))];
+        record(b"OTFT", 0, id, &body.concat())
+    };
+    let outfits = [
+        outfit(OUTFIT, "Outfit", CUIRASS),
+        outfit(RAGS_OUTFIT, "RagsOutfit", RAGS),
+    ];
+    f.extend(group(*b"OTFT", 0, &outfits.concat()));
     f.extend(group(
         *b"NPC_",
         0,

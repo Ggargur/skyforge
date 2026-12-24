@@ -40,6 +40,8 @@ const Q_ANY: u32 = 0x0100_0D36;
 const Q_GATED: u32 = 0x0100_0D37;
 const S_ONE: u32 = 0x0100_0E00;
 const ROOT: u32 = 0x0100_0F00;
+/// A package with no interrupt flag.
+const MUTE_PACKAGE: u32 = 0x0100_0C01;
 const SCRIPT_ROOT: u32 = 0x0100_0F01;
 /// The nodes of the test's tree start here.
 const N0: u32 = 0x0100_0F10;
@@ -327,6 +329,8 @@ fn story_plugin(tree: &[Vec<u8>]) -> Vec<u8> {
         }
     }
 
+    let mute = sub(b"PKDT", &[0, 0, 0, 0, 18, 0, 0, 0, 0, 0, 0, 0]);
+    f.extend(group(*b"PACK", 0, &record(b"PACK", 0, MUTE_PACKAGE, &mute)));
     let refs = [
         placed(b"ACHR", A, 0x400, NPC_A, [0.0; 3], None, None),
         placed(b"ACHR", B, 0x400, NPC_B, [60.0, 0.0, 0.0], None, None),
@@ -818,6 +822,7 @@ fn near(actor: u32, distance: f32, at: f32, mood: Mood) -> Nearby {
         sees_player: false,
         mood,
         at: [at, 0.0, 0.0],
+        overrides: Default::default(),
     }
 }
 
@@ -879,6 +884,20 @@ fn nobody_talks_when_the_actors_are_far_apart_fighting_or_alone() {
 }
 
 // --------------------------------------------------------------- saves
+
+#[test]
+fn a_package_without_random_conversations_keeps_its_actor_out_of_them() {
+    let mut rt = fresh(&quests_node(&[(Q_ANY, 0.0)]));
+    rt.package_changed(own(B), None, Some(own(MUTE_PACKAGE)));
+    let list = [
+        near(A, 100.0, 0.0, Mood::Calm),
+        near(B, 120.0, 60.0, Mood::Calm),
+    ];
+    for _ in 0..8 {
+        rt.ambient_update(1.0, &list);
+    }
+    assert!(!running(&rt, Q_ANY));
+}
 
 #[test]
 fn what_the_story_manager_remembers_is_saved_and_a_load_clears_the_session() {

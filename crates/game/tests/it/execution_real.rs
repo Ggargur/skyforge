@@ -203,7 +203,7 @@ fn the_player_goes_down_on_the_block(r: &mut Headless) {
 
 /// The opening with the ride skipped: the player off its cart and set
 /// where an unbroken run lines it up, at stage 70.
-fn lined_up(data: &Path) -> Headless {
+pub(crate) fn lined_up(data: &Path) -> Headless {
     let setup = open_worldspace(data, None, None, "Tamriel", (0, 0)).expect("Tamriel");
     let dir = tempfile::tempdir().expect("temp dir");
     let mut config = SessionConfig::<FakeAudio>::default();

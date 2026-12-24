@@ -457,23 +457,62 @@ impl World<'_> {
     /// What the default outfit of `reference` (of base `base`) holds, one
     /// of each, as [`World::npc_items`] rolls it.
     pub fn npc_outfit(&self, base: GlobalFormId, reference: GlobalFormId) -> Vec<GlobalFormId> {
+        self.record_outfit_items(base, reference)
+            .into_iter()
+            .map(|(f, _)| f)
+            .collect()
+    }
+
+    /// [`World::npc_outfit`] with how many of each.
+    pub fn record_outfit_items(
+        &self,
+        base: GlobalFormId,
+        reference: GlobalFormId,
+    ) -> Vec<(GlobalFormId, u32)> {
         let flags = sky_records::actors::template_flags::INVENTORY;
         let Ok((_, npc)) = template_source(self, base, flags, reference.0) else {
             return Vec::new();
         };
-        let Some(Form::Outfit(list)) = npc.outfit.and_then(|o| self.form(o)) else {
-            return Vec::new();
+        npc.outfit
+            .and_then(|o| self.outfit_items(o, reference))
+            .unwrap_or_default()
+    }
+
+    /// What the outfit `outfit` (`OTFT`) gives `reference`, its leveled
+    /// items rolled at the reference's level and seed. None: no outfit.
+    pub fn outfit_items(
+        &self,
+        outfit: GlobalFormId,
+        reference: GlobalFormId,
+    ) -> Option<Vec<(GlobalFormId, u32)>> {
+        let Some(Form::Outfit(list)) = self.form(outfit) else {
+            return None;
         };
         let entries: Vec<_> = list.into_iter().map(|i| (i, 1)).collect();
-        resolve_items(
+        Some(resolve_items(
             &|id| self.leveled_items(id),
             &entries,
             self.pick_level(reference.0),
             reference.0,
+        ))
+    }
+
+    /// [`World::npc_items`] without the outfit's: the `CNTO` alone.
+    pub fn npc_carried(
+        &self,
+        base: GlobalFormId,
+        reference: GlobalFormId,
+    ) -> Vec<(GlobalFormId, u32)> {
+        let flags = sky_records::actors::template_flags::INVENTORY;
+        let Ok((_, npc)) = template_source(self, base, flags, reference.0) else {
+            return Vec::new();
+        };
+        resolve_items(
+            &|id| self.leveled_items(id),
+            &npc.inventory,
+            self.pick_level(reference.0),
+            reference.0,
         )
-        .into_iter()
-        .map(|(f, _)| f)
-        .collect()
     }
 
     /// What an NPC with base `base` placed as `reference` carries: the

@@ -33,6 +33,38 @@ pub const PACKAGE_TYPE_PACKAGE: u8 = 18;
 /// `PKDT` type of a package template.
 pub const PACKAGE_TYPE_TEMPLATE: u8 = 19;
 
+/// `PKDT` interrupt flags: which behaviour of its own an actor may break
+/// off its package for (xEdit's `wbPKDTInterruptFlags` names the bits; CK
+/// wiki "Package Flags", <https://ck.uesp.net/wiki/Package_Flags>, says
+/// what each allows).
+pub mod interrupt {
+    pub const HELLOS_TO_PLAYER: u16 = 1 << 0;
+    pub const RANDOM_CONVERSATIONS: u16 = 1 << 1;
+    pub const OBSERVE_COMBAT: u16 = 1 << 2;
+    pub const GREET_CORPSE: u16 = 1 << 3;
+    pub const REACT_TO_PLAYER: u16 = 1 << 4;
+    pub const FRIENDLY_FIRE_COMMENTS: u16 = 1 << 5;
+    pub const AGGRO_RADIUS: u16 = 1 << 6;
+    pub const IDLE_CHATTER: u16 = 1 << 7;
+    pub const WORLD_INTERACTIONS: u16 = 1 << 9;
+}
+
+/// The interrupt flags a procedure sets and clears over its package's
+/// while it runs (`PFOR`, `PFO2`; CK wiki "Package Flags").
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct InterruptOverride {
+    pub set: u16,
+    pub clear: u16,
+}
+
+impl InterruptOverride {
+    /// The package's `base` flags with this over them. TODO(unverified):
+    /// a flag both set and cleared (no record of the masters) is cleared.
+    pub fn apply(self, base: u16) -> u16 {
+        (base | self.set) & !self.clear
+    }
+}
+
 /// `PKDT`: general package data.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct PackageData {
@@ -140,6 +172,8 @@ pub struct Branch<'a> {
     pub flags: Option<u32>,
     /// `PKC2`: the data inputs the procedure reads.
     pub inputs: Vec<u8>,
+    /// `PFOR`/`PFO2`: the interrupt flags it overrides.
+    pub interrupts: InterruptOverride,
 }
 
 /// One data input definition of a template.
@@ -234,6 +268,23 @@ fn decode_general(d: &[u8]) -> Result<PackageData, ErrorKind> {
             interrupt_flags: c.u16()?,
             unknown2: c.u16()?,
         })
+    })
+}
+
+/// `PFOR` (12 bytes) or `PFO2` (16): the general flags set and cleared,
+/// then the interrupt flags, and in `PFO2` a speed and padding.
+fn decode_override(d: &[u8], speed: bool) -> Result<InterruptOverride, ErrorKind> {
+    parse(d, |c| {
+        c.u32()?;
+        c.u32()?;
+        let o = InterruptOverride {
+            set: c.u16()?,
+            clear: c.u16()?,
+        };
+        if speed {
+            c.bytes(4)?;
+        }
+        Ok(o)
     })
 }
 
@@ -378,6 +429,8 @@ impl<'a> RecordView<'a> for Pack<'a> {
                         b"PNAM" => b.procedure = Some(text(d)),
                         b"FNAM" => b.flags = Some(parse(d, |c| c.u32())?),
                         b"PKC2" => b.inputs.push(parse(d, |c| c.u8())?),
+                        b"PFOR" => b.interrupts = decode_override(d, false)?,
+                        b"PFO2" => b.interrupts = decode_override(d, true)?,
                         _ => return Ok(false),
                     }
                 }

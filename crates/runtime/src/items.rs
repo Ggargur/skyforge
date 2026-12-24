@@ -41,6 +41,8 @@
 //! drops create a reference standing for the whole stack, with how many
 //! of them are stolen.
 
+use std::collections::BTreeMap;
+
 use sky_loadorder::GlobalFormId;
 use sky_records::RecordView;
 use sky_world::items::{LeveledItems, resolve_items};
@@ -174,7 +176,19 @@ impl State {
         salt: u64,
     ) -> Vec<(GlobalFormId, u32)> {
         if signature == *b"ACHR" {
-            let rolled = self.world.npc_items(base, holder);
+            // A script's outfit stands for the record's ([`crate::outfits`]).
+            let rolled = match self.outfit_pieces(holder) {
+                Some(pieces) => {
+                    let mut all: BTreeMap<_, _> =
+                        self.world.npc_carried(base, holder).into_iter().collect();
+                    for &(form, n) in pieces {
+                        let c: &mut u32 = all.entry(form).or_insert(0);
+                        *c = c.saturating_add(n);
+                    }
+                    all.into_iter().collect()
+                }
+                None => self.world.npc_items(base, holder),
+            };
             rolled
                 .into_iter()
                 .filter(|&(f, _)| self.item_info(f).is_some_and(|i| i.playable))

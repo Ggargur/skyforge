@@ -130,14 +130,15 @@ dropped and reported.
   started (section `STMG`); a save without it remembers nothing, so
   every quest may start again at once; see
   [Dialogue](dialogue.md#story-manager);
-- the relationship ranks scripts set and the followers a trade dressed
-  (section `FLWR`; a save without it has the records' ranks and nobody
-  dressed);
+- the relationship ranks and outfits scripts set and the followers a
+  trade dressed (section `FLWR`; a save without it has the records' ranks
+  and outfits and nobody dressed);
 - the effects scripts play, with the seconds they have played (section
   `SCFX`; a save without it plays none);
 - what scripts did to actors' bodies: alpha, critical stage and ash pile
   (section `BODY`; a save without it has every body whole); a camera shake
-  is not saved;
+  is not saved; nor is what objects are casting (streams of flame) or whom a
+  `RemoteCast` of one blames;
 - the line of sight registrations, each with what it last saw, and the
   waiting `HasLOS` calls (section `SGHT`; a save without it has none);
 - the seconds the player has held its breath (section `BRTH`; a save

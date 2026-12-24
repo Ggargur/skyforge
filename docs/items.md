@@ -308,6 +308,13 @@ Natives:
 - `Actor`: `EquipItem`, `UnequipItem`, `IsEquipped`, `GetEquippedWeapon`,
   `GetEquippedArmorInSlot`, `GetEquippedShield`.
 
+`Actor.SetOutfit` changes an actor's default outfit: the old one's pieces
+leave the inventory, the new one's are given and worn, whenever the actor
+is loaded and on its body, and they are what a reset or a respawn gives
+back. The rest of what it carries stays. The sleep outfit is kept and shows
+nothing, and the player is left as it is
+([`outfits`](../crates/runtime/src/outfits.rs)).
+
 Events: `OnItemAdded` and `OnItemRemoved` to the container's scripts and its
 aliases' (through `AddInventoryEventFilter`), `OnContainerChanged` to the
 item's reference, `OnEquipped`/`OnUnequipped` to the item and
@@ -399,7 +406,10 @@ invested in; UESP "Skyrim:Speech" reports any merchant, as a confirmed bug.
 
 **The Investor perk**'s dialogue moves 500 gold to the vendor itself and sets
 a global that makes its chest's lists add 500 at later restocks. The first
-counts because a vendor's gold includes what it carries (below).
+counts because a vendor's gold includes what it carries (below). A restock
+does not take it away, so until the vendor has paid it out it has both, 1000
+more than before, where UESP "Skyrim:Merchants" gives 500.
+TODO(unverified): what the original does.
 
 **The Master Trader perk** ("Every merchant in the world gains 1000 gold
 for bartering") sets a global (`PerkMasterTrader`) through its quest
@@ -508,8 +518,9 @@ skipped).
 
 - Barter follow-ups (#278): goods a vendor carries (UESP "Skyrim:Merchants":
   sold with the Merchant perk; hunters and peddlers trade without a filled
-  chest), and a message when the player cannot afford an item (no game
-  setting holds one; the trade just does not happen).
+  chest), and a message when the player cannot afford an item (UESP
+  "Skyrim:Merchants": "You don't have enough gold.", at the top left of the
+  screen; here the trade just does not happen).
   Skill experience and the player's level are in
   [Progression](progression.md).
 - Lockpicking and pickpocketing follow-ups (#150): the Skeleton Key's model,

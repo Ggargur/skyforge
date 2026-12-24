@@ -30,6 +30,11 @@ fn template() -> Vec<u8> {
     b.extend(sub(b"ANAM", &zstr("Procedure")));
     b.extend(sub(b"CITC", &u32s(&[0])));
     b.extend(sub(b"PNAM", &zstr("Sandbox")));
+    // While it sandboxes, no idle chatter.
+    b.extend(sub(
+        b"PFO2",
+        &[0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0x80, 0, 0, 0, 0, 0],
+    ));
     record(b"PACK", 0, 0x900, &b)
 }
 
@@ -281,6 +286,8 @@ fn a_package_takes_its_procedure_from_the_template_and_its_inputs_from_itself() 
     assert_eq!(l.radius, 100.0);
     assert_eq!(p.target, Some(Target::Reference(gid(0x911))));
     assert_eq!(p.gait, Gait::Run);
+    let over = p.allow.interrupts;
+    assert_eq!((over.set, over.clear), (0, 0x80));
     // The template alone: its own default input, any time.
     let t = load_package(&w, gid(0x900)).expect("template");
     assert_eq!(

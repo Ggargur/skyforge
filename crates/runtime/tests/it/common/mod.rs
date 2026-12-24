@@ -571,6 +571,7 @@ pub fn library() -> Vec<Script> {
     vec![
         Script::new("Form")
             .func("", "GetFormID", nat("Int", &[]))
+            .func("", "GetGoldValue", nat("Int", &[]))
             .func("", "HasKeyword", nat("Bool", &[("k", "Keyword")]))
             .func("", "RegisterForUpdate", nat("None", &[f]))
             .func("", "RegisterForSingleUpdate", nat("None", &[f]))
@@ -643,7 +644,12 @@ pub fn library() -> Vec<Script> {
             .func("", "GetKeywordData", nat("Float", &[("k", "Keyword")]))
             .func("", "IsChild", nat("Bool", &[("o", "Location")]))
             .func("", "SetCleared", nat("None", &[b]))
-            .func("", "IsCleared", nat("Bool", &[])),
+            .func("", "IsCleared", nat("Bool", &[]))
+            .func(
+                "",
+                "GetRefTypeAliveCount",
+                nat("Int", &[("t", "LocationRefType")]),
+            ),
         Script::new("Faction")
             .extends("Form")
             .func(
@@ -738,6 +744,7 @@ pub fn library() -> Vec<Script> {
             .extends("Form")
             .func("", "IsInterior", nat("Bool", &[]))
             .func("", "Reset", nat("None", &[]))
+            .func("", "SetPublic", nat("None", &[b]))
             .func("", "IsAttached", nat("Bool", &[])),
         Script::new("FormList")
             .extends("Form")
@@ -766,6 +773,7 @@ pub fn library() -> Vec<Script> {
             .func("", "GetOwningQuest", nat("Quest", &[])),
         Script::new("ObjectReference")
             .extends("Form")
+            .func("", "InterruptCast", nat("None", &[]))
             .func("", "MoveToMyEditorLocation", nat("None", &[]))
             .func("", "ProcessTrapHit", {
                 let f = ("f", "Float");
@@ -936,6 +944,9 @@ pub fn library() -> Vec<Script> {
             .func("", "GetEquippedShield", nat("Form", &[]))
             .func("", "ShowBarterMenu", nat("None", &[]))
             .func("", "OpenInventory", nat("None", &[b]))
+            .func("", "SetOutfit", nat("None", &[("o", "Outfit"), b]))
+            .func("", "GetDialogueTarget", nat("Actor", &[]))
+            .func("", "ResetHealthAndLimbs", nat("None", &[]))
             .func("", "SetRelationshipRank", nat("None", &[("a", "Actor"), i]))
             .func("", "SetPlayerTeammate", nat("None", &[b, b]))
             .func("", "SetDoingFavor", nat("None", &[b]))

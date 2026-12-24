@@ -192,6 +192,27 @@ skyforge-viewer --data "$SKYRIM_DATA" --cell EmbershardMine01 --difficulty novic
   --screenshot alert.png --screenshot-at 330 --max-frames 350
 ```
 
+### What the package allows
+
+An actor's current package (`PKDT` interrupt flags; xEdit names the bits) says what it may do on
+its own (CK wiki [Package Flags](https://ck.uesp.net/wiki/Package_Flags)). "Hellos to player"
+gates `HELO`, "Allow Idle Chatter" `IDLE`, "Random conversations" both actors of the `ADIA` story
+event, "Friendly fire comments" the `HIT_` line for a friend's blow (a friend
+by [relationship](https://ck.uesp.net/wiki/Relationship), else by faction, or a teammate the player
+strikes), and "World Interactions" the condition `GetAllowWorldInteractions`
+([page](https://ck.uesp.net/wiki/GetAllowWorldInteractions)). The override of the running
+procedure (`PFOR`, `PFO2`) wins over the package's flags; the masters override these bits in one
+template, `DLC2SleepBuild`. The other lines ask no flag.
+
+A flag that goes off stops the next line, not one being said. What was held back is not said
+when it comes on again: the player's arrival is over with, and an idle timer that ran out starts
+again. An actor with no package greets and chatters as before. Neither is settled by a page
+(`TODO(unverified)`).
+
+Measured on the five masters' 7447 packages: 4470 allow hellos and 3985 idle chatter; sandboxing
+(1109 of 1243), eating (424 of 431) and sleeping (351 of 365) mostly allow hellos, travelling
+less (1001 of 2488), and of the opening's 209 `MQ101` packages 66 and 3.
+
 ### Barks of events
 
 Lines said because something happened ([`barks.rs`](../crates/runtime/src/barks.rs)), through the

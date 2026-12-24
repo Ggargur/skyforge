@@ -213,6 +213,10 @@ pub struct Allow {
     /// The "Ride Horse if possible?" input: its actor does the package on
     /// its horse ([`crate::Ai::set_horse`]).
     pub ride: bool,
+    /// The interrupt flags the procedure overrides while it runs (the
+    /// AI does not read them: the host passes them to the runtime's
+    /// barks).
+    pub interrupts: sky_records::package::InterruptOverride,
 }
 
 impl Default for Allow {
@@ -225,6 +229,7 @@ impl Default for Allow {
             follow: None,
             static_path: false,
             ride: false,
+            interrupts: Default::default(),
         }
     }
 }

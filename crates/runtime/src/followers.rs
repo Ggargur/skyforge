@@ -42,6 +42,8 @@ pub struct FollowersSnapshot {
     pub dressed: Vec<GlobalFormId>,
     /// Teammates that take no orders, sorted.
     pub no_favor: Vec<GlobalFormId>,
+    /// The outfits scripts set ([`crate::outfits`]), by actor.
+    pub outfits: Vec<crate::outfits::OutfitSnapshot>,
 }
 
 impl FollowersSnapshot {
@@ -72,6 +74,7 @@ impl FollowersSnapshot {
         {
             return Err("too many or twice without favours".into());
         }
+        crate::outfits::check(&self.outfits)?;
         Ok(())
     }
 }
@@ -82,6 +85,8 @@ pub(crate) struct FollowersData {
     pub(crate) dressed: BTreeSet<GlobalFormId>,
     /// Teammates that take no orders (`abCanDoFavor` false).
     pub(crate) no_favor: BTreeSet<GlobalFormId>,
+    /// The outfits scripts set ([`crate::outfits`]).
+    pub(crate) outfits: BTreeMap<GlobalFormId, crate::outfits::Outfitted>,
     /// Not saved ([`crate::favor`]).
     pub(crate) favor: Option<crate::favor::Favor>,
     /// Not saved.
@@ -98,6 +103,7 @@ impl FollowersData {
             ranks: self.ranks.iter().map(|(&(a, b), &r)| (a, b, r)).collect(),
             dressed: self.dressed.iter().copied().collect(),
             no_favor: self.no_favor.iter().copied().collect(),
+            outfits: crate::outfits::snapshot(&self.outfits),
         }
     }
 
@@ -111,6 +117,7 @@ impl FollowersData {
         self.dressed = s.dressed.iter().copied().take(MAX_DRESSED).collect();
         let max = crate::teammates::MAX_TEAMMATES;
         self.no_favor = s.no_favor.iter().copied().take(max).collect();
+        self.outfits = crate::outfits::restore(&s.outfits);
         self.favor = None;
         self.requests.clear();
     }

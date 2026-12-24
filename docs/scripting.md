@@ -268,7 +268,25 @@ no crime and nobody turns hostile. A shot with no damage and no enchantment
 projectile has the explosion flag (`PROJ` `DATA` 0x2, the catapults' shots):
 explosions of projectiles are not done.
 
-Not done (issue #478): traps that cast a spell; `Weapon.Fire` from an actor;
+**Traps that cast a spell.** `Spell.Cast` and `RemoteCast` with an object as
+the source (CK wiki "Cast - Spell", "RemoteCast - Spell": flame statues) send
+the spell from the object, at the target if one is given, else along its +Y
+axis. It goes as an actor's spell does, so walls stop it (not the object's
+own collision, nor a solid it is set into) and resistances and wards count.
+A concentration spell streams until `InterruptCast` ("InterruptCast -
+ObjectReference"), until the object casts again or is no longer loaded, or a
+game is loaded; streams are not saved. A `Cast` blames nobody: no crime and
+nobody turns hostile. A `RemoteCast` blames the actor it names. Nothing is
+cast from or at what is not loaded.
+
+The `MagicTrap` soul gem traps still do not fire: their script arms them
+when the gem's base is one of the six filled gems of the list
+`trapSoulGems`, and the gems placed on them are `DummySoulGem`, which is not
+in it. How the original arms them is not known.
+
+Not done (issue #478): the soul gem traps; flame pillars, whose script
+places explosions, which hurt nobody here; `InterruptCast` on an actor;
+`Weapon.Fire` from an actor;
 the Dwemer ballistae and the crossbow traps have not been played; falling
 rocks and other traps that are loose bodies; the push of others than the
 player; blocking a trap or a dart; models whose graph plays the NIF's own
