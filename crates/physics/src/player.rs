@@ -13,6 +13,7 @@ use rapier3d::control::{CharacterAutostep, CharacterLength, KinematicCharacterCo
 use rapier3d::math::{Pose, Vector};
 use rapier3d::prelude::{ColliderHandle, SharedShape};
 
+use crate::fall::{Fall, deep_water};
 use crate::units::{game_point, havok_point, to_havok};
 use crate::world::{CollisionWorld, GRAVITY, PLAYER};
 
@@ -254,6 +255,7 @@ pub struct Player {
     /// Whether deep water makes it swim ([`Player::set_can_swim`]).
     can_swim: bool,
     swimming: bool,
+    fall: Fall,
 }
 
 /// How fast a pushed character's slide slows on the ground (game units
@@ -299,6 +301,7 @@ impl Player {
             shake: None,
             can_swim: false,
             swimming: false,
+            fall: Fall::default(),
         }
     }
 
@@ -409,6 +412,19 @@ impl Player {
         self.knock = Vec2::ZERO;
         self.shake = None;
         self.swimming = false;
+        self.fall = Fall::default();
+    }
+
+    /// Forgets the fall under way: it has fallen nothing before it next
+    /// stands (a load).
+    pub fn forget_fall(&mut self) {
+        self.fall = Fall::default();
+    }
+
+    /// The highest fall that ended since the last call (game units): see
+    /// the `fall` module.
+    pub fn take_fall(&mut self) -> Option<f32> {
+        self.fall.take()
     }
 
     /// As [`Player::teleport`], for feet that are on the ground there (a
@@ -416,6 +432,7 @@ impl Player {
     pub fn stand_at(&mut self, feet: Vec3) {
         self.teleport(feet);
         self.grounded = true;
+        self.fall.stand(feet.z, false);
     }
 
     /// Pushes the character with `velocity` (game units per second): it
@@ -515,7 +532,7 @@ impl Player {
         let float = self.cfg.height * SWIM_DEPTH;
         let depth = surface - self.feet.z;
         if !self.swimming {
-            depth >= float - 0.5
+            deep_water(world, self.feet, self.cfg.height)
         } else {
             // In the air above its float line (pushed up a slope's edge)
             // it swims on while still well in the water.
@@ -661,6 +678,13 @@ impl Player {
             world.move_actor(key, self.feet);
         }
         self.grounded = mv.grounded;
+        if self.grounded || self.swimming {
+            let broken = self.swimming || deep_water(world, self.feet, self.cfg.height);
+            self.fall.stand(self.feet.z, broken);
+        } else {
+            let asked = -crate::units::to_game(dz);
+            self.fall.air(from.z, to.z, asked);
+        }
         if self.grounded && self.vz < 0.0 {
             self.vz = 0.0;
         }
@@ -788,6 +812,119 @@ mod tests {
         run(&mut p, &mut w, swim(Vec2::X, 0.0), 1.0);
         assert!(!p.swimming() && p.grounded(), "{}", p.feet());
         assert!(p.feet().z < -58.0);
+    }
+
+    /// A character standing `from` over a floor at 0, let go for 5 s in
+    /// steps of `dt`: the fall it tells.
+    fn drop(w: &mut CollisionWorld, from: f32, dt: f32) -> Option<f32> {
+        let mut p = Player::new(PlayerConfig::default(), Vec3::ZERO);
+        p.stand_at(Vec3::Z * from);
+        for _ in 0..(5.0 / dt) as usize {
+            p.step(w, &MoveInput::default(), dt);
+        }
+        assert!(p.grounded() || p.swimming(), "{}", p.feet());
+        let fell = p.take_fall();
+        assert_eq!(p.take_fall(), None, "told once");
+        fell
+    }
+
+    #[test]
+    fn a_fall_is_as_high_as_it_was_whatever_the_step() {
+        let mut w = empty_world();
+        floor(&mut w, 0.0);
+        let mut w = settled(w);
+        // Wherever in its last step the ground comes.
+        for i in 0..80 {
+            let from = 700.0 + 3.3 * i as f32;
+            for hz in [4.0, 30.0, 144.0] {
+                let fell = drop(&mut w, from, 1.0 / hz).expect("a fall");
+                assert!((fell - from).abs() < 6.0, "{fell} of {from} at {hz}");
+            }
+        }
+        for hz in [30.0, 60.0, 144.0] {
+            let fell = drop(&mut w, 1000.0, 1.0 / hz).expect("a fall");
+            assert!((fell - 1000.0).abs() < 2.0, "{fell} at {hz}");
+            assert_eq!(drop(&mut w, 40.0, 1.0 / hz), None);
+        }
+    }
+
+    #[test]
+    fn deep_water_breaks_a_fall_and_shallow_does_not() {
+        for (surface, hurts) in [(40.0, true), (150.0, false), (600.0, false)] {
+            let mut w = empty_world();
+            floor(&mut w, 0.0);
+            w.set_water(1, Vec2::splat(-4000.0), Vec2::splat(4000.0), surface);
+            let mut w = settled(w);
+            // Walking on the bottom, as the other actors do, and swimming,
+            // as the player does.
+            assert_eq!(drop(&mut w, 1000.0, STEP).is_some(), hurts, "{surface}");
+            let mut p = Player::new(PlayerConfig::default(), Vec3::ZERO);
+            p.set_can_swim(true);
+            p.stand_at(Vec3::Z * 1000.0);
+            run(&mut p, &mut w, MoveInput::default(), 10.0);
+            assert_eq!(p.take_fall().is_some(), hurts, "swimmer, {surface}");
+        }
+    }
+
+    #[test]
+    fn a_jump_counts_from_its_top_and_one_put_in_the_air_counts_nothing() {
+        let mut w = empty_world();
+        floor(&mut w, 0.0);
+        let mut w = settled(w);
+        let mut p = Player::new(PlayerConfig::default(), Vec3::ZERO);
+        // New, or teleported: in mid air (a load, a door, a script).
+        for _ in 0..2 {
+            p.teleport(Vec3::Z * 2000.0);
+            run(&mut p, &mut w, MoveInput::default(), 5.0);
+            assert_eq!(p.take_fall(), None);
+        }
+        // Stood once, a jump is a fall from its top.
+        let jump = MoveInput {
+            jump: true,
+            ..Default::default()
+        };
+        p.step(&mut w, &jump, STEP);
+        run(&mut p, &mut w, MoveInput::default(), 2.0);
+        let fell = p.take_fall().expect("a jump's way down");
+        assert!((fell - 76.0).abs() < 4.0, "{fell}");
+        // A teleport drops the fall under way.
+        p.stand_at(Vec3::Z * 2000.0);
+        run(&mut p, &mut w, MoveInput::default(), 1.0);
+        p.teleport(Vec3::Z * 10.0);
+        run(&mut p, &mut w, MoveInput::default(), 1.0);
+        assert_eq!(p.take_fall(), None);
+    }
+
+    /// Stairs of 20 up in 22 along, run down at a sprint.
+    #[test]
+    fn running_down_steep_stairs_is_no_fall() {
+        for dt in [1.0 / 30.0, STEP, 1.0 / 144.0] {
+            let mut w = empty_world();
+            for i in 0..120 {
+                let top = -20.0 * i as f32;
+                let half = to_havok(11.0);
+                w.insert_shape(
+                    SharedShape::cuboid(half, to_havok(500.0), 0.5),
+                    Vec3::new(22.0 * i as f32, 0.0, top - crate::units::to_game(0.5)),
+                );
+            }
+            let mut w = settled(w);
+            let top = Vec3::new(0.0, 0.0, 10.0);
+            let mut p = Player::new(PlayerConfig::default(), top);
+            run(&mut p, &mut w, MoveInput::default(), 1.0);
+            p.take_fall();
+            let run_down = MoveInput {
+                wish: Vec2::X,
+                facing: Vec2::X,
+                gait: Gait::Sprint,
+                ..Default::default()
+            };
+            for _ in 0..(4.0 / dt) as usize {
+                p.step(&mut w, &run_down, dt);
+            }
+            assert!(p.feet().z < top.z - 1000.0, "{}", p.feet());
+            assert_eq!(p.take_fall(), None, "{dt}");
+        }
     }
 
     /// Walks in off a slope and out again, and climbs a ledge a little

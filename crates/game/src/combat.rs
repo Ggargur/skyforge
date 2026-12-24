@@ -535,6 +535,16 @@ impl Default for DifficultySettings {
     }
 }
 
+impl DifficultySettings {
+    /// On what a fall costs the player: less below Adept, never more
+    /// above it (UESP "Skyrim:Damage", "Difficulty").
+    /// TODO(unverified): that "less" is the multiplier of the hits it
+    /// takes, and that the others' falls are left as they are.
+    pub fn on_player_fall(&self, difficulty: Difficulty) -> f32 {
+        self.to_player[difficulty.index()].min(1.0)
+    }
+}
+
 /// Whether an actor that `can_shoot` and may have a melee weapon fights
 /// with its bow at `dist` from its foe: nothing in hand yet, the bow
 /// unless the foe is within [`MELEE_SWITCH`]; with the bow in hand, until

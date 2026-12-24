@@ -1584,6 +1584,21 @@ impl LiveAi {
         let Some(rt) = host.and_then(ScriptHost::runtime_mut) else {
             return;
         };
+        // Those that landed: the walking ones, then the thrown.
+        for &(id, height) in self.driver.ai.falls() {
+            rt.fall(id, height, 1.0);
+        }
+        for (key, height) in collision
+            .as_deref_mut()
+            .map(CollisionWorld::take_ragdoll_falls)
+            .unwrap_or_default()
+        {
+            let id = GlobalFormId(key);
+            let flies = self.known.get(&id);
+            if flies.is_none_or(|k| k.spec.modes.flight.is_none()) {
+                rt.fall(id, height, 1.0);
+            }
+        }
         for k in downs {
             // Down already: one more shove of its ragdoll.
             if !rt.is_ragdolled(k.actor) {

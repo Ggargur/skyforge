@@ -288,6 +288,8 @@ player's place do not belong together until the arrival.
 
 - An actor's trip between cells while away from the player: it re-routes
   from where the runtime places it.
+- A fall under way ([Falling](physics.md#falling)): after a load the
+  player and the others have fallen nothing until they stand.
 - A sound is played again from its start, not from where it was.
 - Sounds started without `PlayAndWait`, debug messages, and the requests
   the host had not taken yet in the frame of the save.

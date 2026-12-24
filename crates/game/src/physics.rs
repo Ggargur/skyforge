@@ -768,6 +768,17 @@ impl Rig {
         }
     }
 
+    /// The fall the walking player landed from since the last call (game
+    /// units).
+    pub fn take_fall(&mut self) -> Option<f32> {
+        self.player.take_fall()
+    }
+
+    /// Drops the player's fall under way: it is the game left behind's.
+    pub fn forget_fall(&mut self) {
+        self.player.forget_fall();
+    }
+
     /// Whether the player is waiting for collision after a spawn or a
     /// teleport.
     pub fn is_held(&self) -> bool {

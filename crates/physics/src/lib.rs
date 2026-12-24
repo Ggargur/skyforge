@@ -154,6 +154,7 @@
 
 pub mod build;
 pub mod collision;
+mod fall;
 pub mod layers;
 pub mod loader;
 pub mod player;
