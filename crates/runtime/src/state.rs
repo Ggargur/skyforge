@@ -333,8 +333,11 @@ pub(crate) struct State {
     /// Behavior graphs, animation event registrations and requests
     /// (`anim_events.rs`).
     pub(crate) anim: crate::anim_events::AnimEvents,
-    /// Activate parents read so far ([`crate::activate_parents`]).
-    pub(crate) activate_parents: crate::activate_parents::Cells,
+    /// Activations a delay holds back ([`crate::activate_parents`]).
+    pub(crate) delayed: Vec<crate::activate_parents::Delayed>,
+    /// What objects were left in ([`crate::object_state`]).
+    pub(crate) object_states:
+        std::collections::BTreeMap<GlobalFormId, crate::object_state::MachineStates>,
     /// Line of sight registrations and calls (`sight.rs`).
     pub(crate) sight: crate::sight::Sights,
     /// Dialogue: what was said, and the definitions read so far.
@@ -561,7 +564,8 @@ impl State {
             markers: Default::default(),
             player_marker: None,
             followers: Default::default(),
-            activate_parents: Default::default(),
+            delayed: Vec::new(),
+            object_states: Default::default(),
             bodies: Default::default(),
             shake: None,
             script_effects: Default::default(),

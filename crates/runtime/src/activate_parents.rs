@@ -16,66 +16,95 @@
 //! Activate Only" keeps the player and other direct activators off, but
 //! not scripts.
 //!
-//! Not done: a child with a delay is left alone (TODO, issue #478: the
-//! wait has to be saved), and so is one placed in another cell than its
-//! parent.
-
-use std::collections::HashMap;
-use std::sync::Arc;
+//! A child with a delay is activated that many seconds later, on the real
+//! clock that stands still in a menu; a parent activated again meanwhile
+//! sends it again (TODO(unverified): what the original does, and what
+//! becomes of one whose cell unloads meanwhile; here it is activated
+//! there). The wait is saved. A parent may stand in another cell than its
+//! child.
 
 use sky_loadorder::GlobalFormId;
 use sky_records::{RecordView, Refr};
 use sky_world::World;
 
-/// The children of each parent placed in one cell.
-type Children = HashMap<GlobalFormId, Vec<GlobalFormId>>;
-/// Read from the records as first asked for; nothing of a game is in it.
-pub(crate) type Cells = HashMap<GlobalFormId, Arc<Children>>;
+use crate::state::State;
 
-/// The parents `id` waits for (with their delays) and whether only they
-/// activate it.
-fn read(world: &World<'_>, id: GlobalFormId) -> Option<(Vec<(GlobalFormId, f32)>, bool)> {
+/// The most activations waiting at once; a further one is dropped.
+pub const MAX_DELAYED: usize = 1024;
+
+/// An activation a delay holds back.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(crate) struct Delayed {
+    pub child: GlobalFormId,
+    pub parent: GlobalFormId,
+    /// On the real clock.
+    pub due: f64,
+}
+
+/// Whether only its activate parents (and scripts) activate `id`: it has
+/// "Parent Activate Only" and a parent.
+pub(crate) fn parent_only(world: &World<'_>, id: GlobalFormId) -> bool {
     world
         .with_record(id, |info, body| {
             let r = Refr::decode(body, false).ok()?.0;
-            let order = world.load_order();
-            let parents = (r.activate_parents.iter())
-                .filter_map(|&(f, delay)| Some((f.resolve(order, info.plugin).ok()?, delay)))
-                .collect();
-            (info.signature.0 == *b"REFR").then_some((parents, r.parent_activate_only))
-        })?
-        .ok()?
+            let only = r.parent_activate_only && !r.activate_parents.is_empty();
+            (info.signature.0 == *b"REFR").then_some(only)
+        })
+        .and_then(Result::ok)
+        .flatten()
+        .unwrap_or(false)
 }
 
-/// Whether only its activate parents (and scripts) activate `id`. Not so
-/// while none of its parents is one followed here: it would have no way
-/// left to be activated.
-pub(crate) fn parent_only(world: &World<'_>, id: GlobalFormId) -> bool {
-    let cell = world.reference_cell(id);
-    read(world, id).is_some_and(|(parents, only)| {
-        only && (parents.iter()).any(|&(p, delay)| delay <= 0.0 && world.reference_cell(p) == cell)
-    })
-}
+impl State {
+    /// Activates `child` with `parent` in `seconds`.
+    pub(crate) fn delay_activation(
+        &mut self,
+        child: GlobalFormId,
+        parent: GlobalFormId,
+        seconds: f32,
+    ) {
+        if self.delayed.len() < MAX_DELAYED {
+            let due = self.clock_real + f64::from(seconds);
+            self.delayed.push(Delayed { child, parent, due });
+        }
+    }
 
-/// The references activating `parent` activates with no delay.
-pub(crate) fn children(
-    cells: &mut Cells,
-    world: &World<'_>,
-    parent: GlobalFormId,
-) -> Vec<GlobalFormId> {
-    let Some(cell) = world.reference_cell(parent) else {
-        return Vec::new();
-    };
-    let of = cells.entry(cell).or_insert_with(|| {
-        let mut map = Children::new();
-        for id in world.cell_refs(cell).unwrap_or_default() {
-            for (p, delay) in read(world, id).map(|r| r.0).unwrap_or_default() {
-                if delay <= 0.0 {
-                    map.entry(p).or_default().push(id);
-                }
+    /// The activations whose delay is over, the longest overdue first.
+    pub(crate) fn due_activations(&mut self) -> Vec<Delayed> {
+        let now = self.clock_real;
+        let mut due: Vec<Delayed> = Vec::new();
+        self.delayed.retain(|d| {
+            let over = d.due <= now;
+            if over {
+                due.push(*d);
+            }
+            !over
+        });
+        due.sort_by(|a, b| a.due.total_cmp(&b.due));
+        due
+    }
+
+    /// The waits as `(child, parent, seconds left)`, for a save.
+    pub(crate) fn delayed_snapshot(&self) -> Vec<(GlobalFormId, GlobalFormId, f32)> {
+        (self.delayed.iter())
+            .map(|d| (d.child, d.parent, (d.due - self.clock_real).max(0.0) as f32))
+            .collect()
+    }
+
+    /// Replaces the waits by a save's; `clock_real` is the save's by now.
+    pub(crate) fn restore_delayed(&mut self, saved: &[(GlobalFormId, GlobalFormId, f32)]) {
+        self.delayed.clear();
+        for &(child, parent, left) in saved {
+            if check_left(left).is_ok() {
+                self.delay_activation(child, parent, left);
             }
         }
-        Arc::new(map)
-    });
-    of.get(&parent).cloned().unwrap_or_default()
+    }
+}
+
+/// Refuses a time left to wait that is none.
+pub fn check_left(seconds: f32) -> Result<(), &'static str> {
+    (seconds.is_finite() && seconds >= 0.0)
+        .then_some(())
+        .ok_or("an activation waits a time that is none")
 }

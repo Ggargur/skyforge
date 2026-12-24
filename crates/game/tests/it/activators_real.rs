@@ -17,14 +17,14 @@ use std::time::{Duration, Instant};
 use glam::{Vec2, Vec3};
 use sky_game::adapt::model_matrix;
 use sky_game::boot::{GameLog, VfsScripts};
-use sky_game::objects::ObjectGraphs;
+use sky_game::objects::{ObjectGraphs, ObjectModel};
 use sky_game::physics::{PhysicsSink, Rig, collision_layers, movement, vfs_source};
 use sky_game::scripts::{CellKey, FrameInput, HostConfig, ScriptHost};
 use sky_game::setup::load_cell;
 use sky_game::sky::SkyClock;
 use sky_loadorder::GlobalFormId;
 use sky_physics::{CollisionWorld, Gait, MoveInput, PlayerConfig, STEP};
-use sky_render::{FlyCamera, Gpu, Offscreen, Renderer, Scene, ShadingSpace};
+use sky_render::{FlyCamera, Gpu, NodePoses, Offscreen, Renderer, Scene, ShadingSpace};
 use sky_runtime::Runtime;
 
 const SIZE: (u32, u32) = (960, 540);
@@ -86,6 +86,38 @@ impl Barrow {
     }
 }
 
+/// A gate started in the states it was opened into is posed open at once,
+/// and takes its events from there.
+fn left_open_stands_open(id: GlobalFormId, model: &Arc<ObjectModel>) {
+    let mut graphs = ObjectGraphs::default();
+    let shut = graphs.insert(id, Arc::clone(model), None);
+    assert!(graphs.send(id, "open"), "a shut gate takes `open`");
+    let (mut kept, mut open) = (Vec::new(), shut.clone());
+    for _ in 0..600 {
+        for s in graphs.step(1.0 / 30.0) {
+            kept = s.states.unwrap_or(kept);
+            open = s.pose.unwrap_or(open);
+        }
+    }
+    assert!(!kept.is_empty() && open != shut, "it opened");
+    graphs.remove(id);
+    let again = graphs.insert(id, Arc::clone(model), Some(&kept));
+    assert_eq!(graphs.active(), 0, "it stands");
+    assert!(same(&again, &open), "not where it was left");
+    assert!(graphs.send(id, "close"), "an open gate takes `close`");
+    // Shut and sent `close` again (`default2StateActivator`'s `OnLoad`):
+    // nothing takes it, so a wait on it would never end.
+    graphs.insert(id, Arc::clone(model), None);
+    assert!(!graphs.send(id, "close"));
+}
+
+fn same(a: &NodePoses, b: &NodePoses) -> bool {
+    a.len() == b.len()
+        && a.iter()
+            .zip(b.iter())
+            .all(|(a, b)| a.0 == b.0 && a.1.abs_diff_eq(b.1, 0.5))
+}
+
 #[test]
 #[ignore = "needs SKYRIM_DATA and a GPU"]
 fn a_lever_in_bleak_falls_barrow_opens_its_portcullis() {
@@ -107,10 +139,12 @@ fn a_lever_in_bleak_falls_barrow_opens_its_portcullis() {
     // A step that is no time at all does nothing (an endless one would not
     // come back).
     let mut graphs = ObjectGraphs::default();
-    graphs.insert(lever, found(lever).object.clone().expect("a graph"));
+    graphs.insert(lever, found(lever).object.clone().expect("a graph"), None);
     graphs.send(lever, "FullPull");
     assert_eq!(graphs.active(), 1, "the lever is on its way");
     assert!(graphs.step(f32::INFINITY).is_empty() && graphs.step(f32::NAN).is_empty());
+
+    left_open_stands_open(gate, &found(gate).object.clone().expect("a graph"));
 
     let gpu = pollster::block_on(Gpu::new(wgpu::Instance::default(), None)).expect("gpu");
     let mut renderer = Renderer::new(&gpu, Offscreen::FORMAT, ShadingSpace::Gamma);
@@ -243,6 +277,33 @@ fn a_lever_in_bleak_falls_barrow_opens_its_portcullis() {
     assert!(
         open > REACH + 80.0,
         "the open gate stops the player: {open}"
+    );
+
+    // Saved, and loaded over the running game: the lever and the gate
+    // stand as they were left from the first pose.
+    let rt = b.host.runtime_mut().expect("runtime");
+    let save = rt.snapshot();
+    let left = [lever, gate].map(|id| b.host.object_pose(id).expect("a graph"));
+    let mut loaded = Runtime::new(
+        Arc::clone(&setup.world),
+        VfsScripts(Arc::clone(&setup.vfs)),
+        GameLog::new(None).expect("log"),
+    );
+    loaded.restore(&save);
+    b.host.load_runtime(loaded, None, true);
+    let at = b.rig.player().feet();
+    let waiting = Instant::now();
+    while b.host.reshow_pending() > 0 {
+        assert!(waiting.elapsed() < Duration::from_secs(60), "never shown");
+        b.frame(at, &MoveInput::default());
+    }
+    for (id, left) in [lever, gate].into_iter().zip(left) {
+        let pose = b.host.object_pose(id).expect("a graph");
+        assert!(same(&pose, &left), "{id:?} is not as it was left");
+    }
+    assert!(
+        b.walk(sides[0], sides[1]) > REACH + 80.0,
+        "shut by the load"
     );
 
     // Pulled back: the lever's script had its animation's end, or it

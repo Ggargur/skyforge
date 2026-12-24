@@ -430,6 +430,8 @@ fn runtime_diff(a: &RuntimeSnapshot, b: &RuntimeSnapshot) -> Vec<String> {
         cleared,
         flying,
         sight,
+        delayed_activations,
+        object_states,
     } = a;
     let sky_papyrus::VmSnapshot {
         arrays,
@@ -493,6 +495,13 @@ fn runtime_diff(a: &RuntimeSnapshot, b: &RuntimeSnapshot) -> Vec<String> {
         &mut o,
     );
     list("evaluate", evaluate, &b.evaluate, &mut o);
+    list(
+        "delayed",
+        delayed_activations,
+        &b.delayed_activations,
+        &mut o,
+    );
+    list("object_states", object_states, &b.object_states, &mut o);
     one("favorites", favorites, &b.favorites, &mut o);
     list("form_lists", form_lists, &b.form_lists, &mut o);
     list("fragments", fragments, &b.fragments, &mut o);

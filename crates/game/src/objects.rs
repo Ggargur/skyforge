@@ -33,6 +33,12 @@ use sky_runtime::AnimationGraph;
 /// waits some graphs have in them.
 const REST_SECONDS: f32 = 10.0;
 
+/// A graph started in the states it was left in is run this far before it
+/// is first posed, so that it stands where it was: updates of
+/// [`SETTLE_STEP`] seconds, at most this many.
+const SETTLE_UPDATES: usize = 100;
+const SETTLE_STEP: f32 = 0.5;
+
 /// A model's behavior project and what poses its nodes.
 pub struct ObjectModel {
     project: Arc<Project>,
@@ -43,6 +49,8 @@ pub struct ObjectModel {
     clips: Vec<Option<AnimationContainer>>,
     /// NIF block → the skeleton node it hangs from.
     blocks: Vec<(u32, usize)>,
+    /// The machine states of a graph nothing was sent to.
+    start: Vec<(u64, i32)>,
 }
 
 impl std::fmt::Debug for ObjectModel {
@@ -91,7 +99,10 @@ impl ObjectModel {
                 blocks.push((v.index, n));
             }
         }
+        let mut first = Instance::new(&project);
+        first.update(&project, 0.0);
         Some(ObjectModel {
+            start: first.machine_states(),
             events: Arc::new(AnimationGraph::new(
                 project.events.iter().map(String::as_str),
             )),
@@ -173,6 +184,8 @@ struct Object {
     graph: Instance,
     clips: Vec<ClipSample>,
     states: Vec<(u64, i32)>,
+    /// The states last told of.
+    kept: Vec<(u64, i32)>,
     pose: NodePoses,
     /// Seconds nothing changed.
     still: f32,
@@ -210,6 +223,9 @@ pub struct Stepped {
     pub pose: Option<NodePoses>,
     /// The events the graph raised, in order.
     pub events: Vec<String>,
+    /// The machine states, when they are not those told of last; empty
+    /// for a graph back as its project starts.
+    pub states: Option<Vec<(u64, i32)>>,
     /// It came to rest: it raises nothing more until sent an event.
     pub rested: bool,
 }
@@ -224,10 +240,18 @@ pub struct ObjectGraphs {
 }
 
 impl ObjectGraphs {
-    /// Starts the graph of `id` in its start state. Returns its pose.
-    pub fn insert(&mut self, id: GlobalFormId, model: Arc<ObjectModel>) -> NodePoses {
+    /// Starts the graph of `id`: in its project's start state, or, where
+    /// it was left (`kept`, a [`Stepped::states`]), standing as it did
+    /// then. Returns its pose.
+    pub fn insert(
+        &mut self,
+        id: GlobalFormId,
+        model: Arc<ObjectModel>,
+        kept: Option<&[(u64, i32)]>,
+    ) -> NodePoses {
         let mut o = Object {
             graph: Instance::new(&model.project),
+            kept: kept.unwrap_or(&model.start).to_vec(),
             model,
             clips: Vec::new(),
             states: Vec::new(),
@@ -235,10 +259,29 @@ impl ObjectGraphs {
             still: 0.0,
         };
         o.graph.hold_user_controlled();
+        if let Some(kept) = kept {
+            o.graph.restore(kept);
+        }
         o.update(0.0);
+        // What was on its way when it was left arrives before it is seen.
+        let mut settling = kept.is_some();
+        for _ in 0..SETTLE_UPDATES {
+            if !settling {
+                break;
+            }
+            o.still = if o.update(SETTLE_STEP) {
+                0.0
+            } else {
+                o.still + SETTLE_STEP
+            };
+            settling = o.still < REST_SECONDS;
+        }
         o.pose = o.model.pose(&o.clips, &mut self.scratch);
         let pose = Arc::clone(&o.pose);
         self.active.remove(&id);
+        if settling {
+            self.active.insert(id);
+        }
         self.objects.insert(id, o);
         pose
     }
@@ -265,14 +308,24 @@ impl ObjectGraphs {
         self.objects.get(&id).map(|o| Arc::clone(&o.pose))
     }
 
-    /// Sends `event` to the graph of `id`.
-    pub fn send(&mut self, id: GlobalFormId, event: &str) {
-        if let Some(o) = self.objects.get_mut(&id)
-            && o.graph.send_named(&o.model.project, event)
-        {
+    /// Sends `event` to the graph of `id`. False when the graph has the
+    /// event but nothing in the state it is in takes it.
+    pub fn send(&mut self, id: GlobalFormId, event: &str) -> bool {
+        let Some(o) = self.objects.get_mut(&id) else {
+            return true;
+        };
+        let p = &o.model.project;
+        let ignored = p.event(event).is_some() && !o.graph.would_take(p, event);
+        if o.graph.send_named(p, event) {
             o.still = 0.0;
             self.active.insert(id);
         }
+        !ignored
+    }
+
+    /// Whether the graph of `id` is on its way.
+    pub fn is_active(&self, id: GlobalFormId) -> bool {
+        self.active.contains(&id)
     }
 
     /// How many graphs are on their way.
@@ -299,7 +352,16 @@ impl ObjectGraphs {
             let pose = o.model.pose(&o.clips, &mut self.scratch);
             let moved = pose != o.pose;
             o.pose = pose;
+            let states = (o.states != o.kept).then(|| {
+                o.kept.clone_from(&o.states);
+                if o.states == o.model.start {
+                    Vec::new()
+                } else {
+                    o.states.clone()
+                }
+            });
             out.push(Stepped {
+                states,
                 id,
                 pose: moved.then(|| Arc::clone(&o.pose)),
                 events: o.raised(),
