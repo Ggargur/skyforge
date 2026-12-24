@@ -16,10 +16,9 @@ const BASE: u32 = 0x820;
 /// In the location's `LCSR` list: alive, and disabled at the start.
 const LISTED: u32 = 0xA01;
 const DISABLED: u32 = 0xA02;
-/// Not in the list, but persistent with the ref type and editor location.
-const UNLISTED: u32 = 0xA03;
-/// The same ref type, another editor location.
-const ELSEWHERE: u32 = 0xA04;
+/// In the other location's list, though it persists with the first
+/// (`XLCN`), as people in a city's houses persist with the city.
+const ELSEWHERE: u32 = 0xA03;
 
 fn words(v: &[u32]) -> Vec<u8> {
     v.iter().flat_map(|x| x.to_le_bytes()).collect()
@@ -38,25 +37,25 @@ fn location_plugin() -> Vec<u8> {
         &record(b"LCRT", 0, TYPE, &sub(b"EDID", &zstr("Guard"))),
     ));
     let listed = sub(b"LCSR", &[special(LISTED), special(DISABLED)].concat());
+    let elsewhere = sub(b"LCSR", &special(ELSEWHERE));
     f.extend(group(
         *b"LCTN",
         0,
-        &[lctn(LOC, listed), lctn(OTHER, Vec::new())].concat(),
+        &[lctn(LOC, listed), lctn(OTHER, elsewhere)].concat(),
     ));
-    let actor = |id: u32, flags: u32, location: u32| {
+    let actor = |id: u32, flags: u32| {
         let body = [
             sub(b"NAME", &words(&[BASE])),
             sub(b"XLRT", &words(&[TYPE])),
-            sub(b"XLRL", &words(&[location])),
+            sub(b"XLCN", &words(&[LOC])),
             sub(b"DATA", &[0; 24]),
         ];
         record(b"ACHR", flags, id, &body.concat())
     };
     let refs = [
-        actor(LISTED, 0x400, LOC),
-        actor(DISABLED, 0xC00, LOC),
-        actor(UNLISTED, 0x400, LOC),
-        actor(ELSEWHERE, 0x400, OTHER),
+        actor(LISTED, 0x400),
+        actor(DISABLED, 0xC00),
+        actor(ELSEWHERE, 0x400),
     ]
     .concat();
     let cell = record(b"CELL", 0, 0x900, &sub(b"DATA", &[1, 0]));
@@ -100,12 +99,12 @@ fn a_locations_alive_references_of_a_type_are_counted() {
         let at = obj(id(location), "Location");
         int(call(rt, at, "GetRefTypeAliveCount", vec![t]))
     };
-    assert_eq!(count(&mut rt, LOC), 2, "listed and unlisted");
+    assert_eq!(count(&mut rt, LOC), 1, "neither disabled nor elsewhere");
     assert_eq!(count(&mut rt, OTHER), 1);
     rt.set_disabled(id(DISABLED), false);
-    assert_eq!(count(&mut rt, LOC), 3);
+    assert_eq!(count(&mut rt, LOC), 2);
     call(&mut rt, obj(id(LISTED), "Actor"), "Kill", vec![Value::None]);
-    assert_eq!(count(&mut rt, LOC), 2, "a dead one is not");
+    assert_eq!(count(&mut rt, LOC), 1, "a dead one is not");
 }
 
 #[test]

@@ -26,8 +26,9 @@ fn ref_type_alive_count(st: &mut State, c: &NativeCall<'_>) -> Res {
 
 /// `Form.GetGoldValue()`: "the value of this form in gold", -1 for a form
 /// without one; an enchanted item gives its base value (CK wiki
-/// "GetGoldValue - Form", <https://ck.uesp.net/wiki/GetGoldValue_-_Form>).
-/// A placed reference, which scripts ask too, answers for its base.
+/// "GetGoldValue - Form", <https://ck.uesp.net/wiki/GetGoldValue_-_Form>),
+/// one enchanted at play the value of what it was made from. A placed
+/// reference, which scripts ask too, answers for its base.
 fn gold_value(st: &mut State, c: &NativeCall<'_>) -> Res {
     let id = this_form(c)?;
     let value = gold_value_of(st, id);
@@ -36,6 +37,7 @@ fn gold_value(st: &mut State, c: &NativeCall<'_>) -> Res {
 
 fn gold_value_of(st: &mut State, id: GlobalFormId) -> i32 {
     let form = st.reference(id).and_then(|r| r.base).unwrap_or(id);
+    let form = st.base_item(form);
     st.item_info(form).map_or(-1, |i| i.value.max(0))
 }
 

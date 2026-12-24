@@ -5,7 +5,7 @@
 //! `SKYRIM_DATA="<Skyrim>/Data" cargo test -p sky-runtime --test it answers_real:: -- --ignored --nocapture`.
 use std::path::PathBuf;
 use std::sync::Arc;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use sky_loadorder::GlobalFormId;
 use sky_papyrus::{MemoryLog, ObjRef, Value};
@@ -105,22 +105,18 @@ fn jorgens_house_opens_to_the_player() {
 
 #[test]
 #[ignore]
-fn a_caravans_soldiers_are_counted_though_its_list_lacks_them() {
+fn a_caravans_soldiers_are_counted_at_the_camp_they_stand_in() {
     let Some((world, mut rt, _)) = game() else {
         return;
     };
-    let ref_type = world
-        .ids_with_signature(*b"LCRT")
-        .into_iter()
-        .find(|&id| edid(&world, id) == "CWMission07SoldierEnemy")
-        .expect("the ref type");
-    // The caravan's six soldiers: persistent, with the ref type, in no
-    // list, and disabled by their enable parent until the mission.
-    let location = GlobalFormId(0x0002_16A7);
-    rt.set_disabled(GlobalFormId(0x000D_DE8A), false);
-    let count = |rt: &mut Runtime| {
+    let count = |rt: &mut Runtime, location: u64, ref_type: &str| {
+        let ref_type = world
+            .ids_with_signature(*b"LCRT")
+            .into_iter()
+            .find(|&id| edid(&world, id) == ref_type)
+            .expect("the ref type");
         let t = Value::Object(ObjRef::new(form_handle(ref_type), "LocationRefType"));
-        let at = ObjRef::new(form_handle(location), "Location");
+        let at = ObjRef::new(form_handle(GlobalFormId(location)), "Location");
         let call = rt.vm_mut().call_method(at, "GetRefTypeAliveCount", vec![t]);
         rt.run_ops(10_000);
         match rt.vm_mut().take_result(call) {
@@ -128,16 +124,16 @@ fn a_caravans_soldiers_are_counted_though_its_list_lacks_them() {
             other => panic!("{other:?}"),
         }
     };
-    let started = Instant::now();
-    let n = count(&mut rt);
-    let first = started.elapsed();
-    let started = Instant::now();
-    assert_eq!(count(&mut rt), n);
-    println!(
-        "{n} alive; the first count {first:?}, the next {:?}",
-        started.elapsed()
-    );
-    assert_eq!(n, 6, "the script would have ended the mission at 0");
+    // `CWMission07ImperialCampLocation`: its six soldiers are disabled by
+    // their enable parent until the mission, and persist with `PersistAll`.
+    let camp = |rt: &mut Runtime| count(rt, 0x000D_DF6C, "CWMission07SoldierEnemy");
+    assert_eq!(camp(&mut rt), 0);
+    rt.set_disabled(GlobalFormId(0x000D_DE8A), false);
+    assert_eq!(camp(&mut rt), 6, "the mission would have ended at 0");
+    assert_eq!(count(&mut rt, 0x0002_16A7, "CWMission07SoldierEnemy"), 0);
+    // `WhiterunLocation`: the heads of its houses persist with it, and are
+    // in the lists of the houses' own locations.
+    assert_eq!(count(&mut rt, 0x0001_8A56, "Boss"), 0);
 }
 
 fn edid(world: &World<'_>, id: GlobalFormId) -> String {

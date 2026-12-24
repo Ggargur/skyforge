@@ -2278,11 +2278,12 @@ impl Runtime {
         lock(&self.shared).arresting()
     }
 
-    /// Whether the player is where it may not be.
+    /// Whether a script made `cell` public (`Cell.SetPublic`).
     pub fn made_public(&self, cell: GlobalFormId) -> bool {
         lock(&self.shared).made_public(cell)
     }
 
+    /// Whether the player is where it may not be.
     pub fn set_trespassing(&mut self, on: bool) {
         lock(&self.shared).set_trespassing(on)
     }
