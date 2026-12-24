@@ -4895,6 +4895,11 @@ impl Combat {
         stray: bool,
     ) -> &mut Fighter {
         let forgiven = rt.forgives(target, attacker);
+        // A summon never fights its caster.
+        let mine = self
+            .summoned
+            .iter()
+            .any(|s| s.creature == target && s.caster == attacker);
         let f = self.provoke_unless(attacker, target, stray || forgiven.is_some());
         let neutral = || {
             let aggression = rt.actor_value(target, "aggression").unwrap_or(0.0);
@@ -4902,7 +4907,7 @@ impl Combat {
                 && rt.regard(target, attacker) == REACTION_NEUTRAL
                 && !attacks_on_sight(aggression, REACTION_NEUTRAL)
         };
-        if forgiven == Some(false) || (forgiven.is_none() && !stray && neutral()) {
+        if forgiven == Some(false) || (forgiven.is_none() && !stray && !mine && neutral()) {
             f.target = Some(attacker);
         }
         f

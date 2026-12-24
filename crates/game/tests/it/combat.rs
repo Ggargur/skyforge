@@ -2443,3 +2443,17 @@ fn an_allys_count_stays_at_one_in_a_fight() {
     }
     assert_eq!(a.rt.with_queries(|q| q.friend_hits(npc)), 1);
 }
+
+/// A blow of the player on its own summon does not turn it from its foe.
+#[test]
+fn a_summon_keeps_its_foe_when_its_caster_strikes_it() {
+    let (mut a, other) = with_teammate();
+    let (npc, player) = (a.npc, a.rt.player());
+    a.rt.set_player_teammate(npc, false);
+    a.rt.set_actor_value(npc, "Health", 10_000.0);
+    a.driver.combat.summoned(npc, player, 600.0);
+    a.driver.combat.start(npc, other);
+    a.tick();
+    a.swing(false).expect("in reach");
+    assert_eq!(a.driver.combat.fighter(npc).unwrap().target, Some(other));
+}
