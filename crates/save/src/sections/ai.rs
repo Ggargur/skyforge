@@ -342,6 +342,17 @@ mod tests {
     use sky_loadorder::GlobalFormId;
 
     #[test]
+    fn an_activate_and_whether_it_was_done_round_trip() {
+        let mut p = Procedure::new(ProcedureKind::Activate);
+        p.tries = 1;
+        let mut strings = Strings::default();
+        let mut w = Writer::new(&mut strings);
+        procedure(&mut w, &p);
+        let back = read_procedure(&mut Reader::new(&w.buf, &[], &[]));
+        assert_eq!(back.expect("reads"), Some(p));
+    }
+
+    #[test]
     fn a_version_2_record_reads_with_no_script_s_move() {
         let mut strings = Strings::default();
         let mut w = Writer::new(&mut strings);

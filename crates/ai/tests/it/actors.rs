@@ -1263,6 +1263,15 @@ fn activating() -> (Ai, ActorSpec) {
     (ai, s)
 }
 
+/// `ai`'s actor as a load gives it back.
+fn activating_loaded(ai: &Ai) -> Ai {
+    let (mut fresh, mut s) = activating();
+    s.feet = ai.actors()[0].feet();
+    fresh.restore(ai.memories());
+    fresh.add(s);
+    fresh
+}
+
 fn activations(events: &[AiEvent]) -> usize {
     let activate = AiEvent::Activate {
         actor: gid(0x50),
@@ -1288,13 +1297,15 @@ fn an_activate_package_walks_to_its_target_and_activates_it_once_also_across_a_l
     assert!(at < end, "activated, then the package is over: {events:?}");
     assert!(ai.actors()[0].feet().distance(lever) < ACTIVATE_REACH);
 
-    let memories = ai.memories();
-    let (mut fresh, mut s2) = activating();
-    s2.feet = ai.actors()[0].feet();
-    fresh.restore(memories);
-    fresh.add(s2);
-    let events = tick_noon(&mut fresh, &nav, lever, 60 * 5);
+    let events = tick_noon(&mut activating_loaded(&ai), &nav, lever, 60 * 5);
     assert_eq!(activations(&events), 0, "not again after a load");
+    // Nor when he was moved away and is on his way back in the save.
+    ai.teleport(gid(0x50), Vec3::new(2400.0, 200.0, 0.0));
+    let events = tick_noon(&mut ai, &nav, lever, 30);
+    assert_eq!(ai.actors()[0].activity(), Some(Activity::Going));
+    assert_eq!(activations(&events), 0);
+    let events = tick_noon(&mut activating_loaded(&ai), &nav, lever, 60 * 30);
+    assert_eq!(activations(&events), 0, "not again after that load");
 }
 
 #[test]
@@ -1309,6 +1320,14 @@ fn what_cannot_be_reached_is_not_activated() {
         ai.add(s);
         let events = tick_noon(&mut ai, &nav, lever, 60 * 30);
         assert_eq!(activations(&events), 0, "{lever}");
+        // Saved while he stands for want of a way, he still activates it
+        // once there is one.
+        while ai.actors()[0].activity() == Some(Activity::Going) {
+            tick_noon(&mut ai, &nav, lever, 1);
+        }
+        let near = Vec3::new(2400.0, 200.0, 0.0);
+        let events = tick_noon(&mut activating_loaded(&ai), &nav, near, 60 * 30);
+        assert_eq!(activations(&events), 1, "{lever}, after a load");
     }
 }
 

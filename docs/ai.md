@@ -92,12 +92,15 @@ the space they are in has been read).
 | Wait and others | Go to the location and stand |
 | Escort, Flee, UseItemAt, Dialogue | Minimal |
 
-`Activate` (CK wiki "Activate (Procedure)"; 138 packages have it) walks the actor to
+`Activate` (CK wiki "Activate (Procedure)"; of the 138 packages with one in their tree
+the 58 whose main procedure it is, the others run a later one) walks the actor to
 the target's pivot and, within 180 units of it over the floor and in height,
 activates it with himself as the one who does it, by the way activation takes
 for anyone (`OnActivate`, activate children, a door swings), then
 `OnPackageEnd` goes out. Farther than that nothing is activated. A scene's
-package has its target alias bound for this procedure only. Not done: the
+package has its target alias bound for this procedure only. Whether he did it
+is saved (`AIPR`), so a load neither repeats nor drops it. Not done: a tree that
+activates several things in turn (`ActivateInSequence`: only the last is), the
 count input above 1, targets given as an object type, and
 sitting on furniture that is activated. TODO(unverified): the reach, that a
 disabled target is not activated.

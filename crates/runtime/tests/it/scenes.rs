@@ -38,7 +38,7 @@ const S_WAITS: u32 = 0x0100_0E05;
 const S_READY: u32 = 0x0100_0E06;
 const GET_VM_QUEST_VARIABLE: u16 = 629;
 /// A phase that ends once its first action is complete, its second still
-/// running.
+/// running, and one that asks for an action the scene does not have.
 const S_FIRST: u32 = 0x0100_0E07;
 const IS_SCENE_ACTION_COMPLETE: u16 = 550;
 /// Repeats until its quest's variable is set; its one phase ends at once.
@@ -425,12 +425,12 @@ fn scene_plugin() -> Vec<u8> {
         S_FIRST,
         Q_VARS,
         0,
-        &[(
-            vec![],
-            vec![ctda(EQ, 1.0, IS_SCENE_ACTION_COMPLETE, S_FIRST, 1)],
-        )],
+        &[1, 9].map(|n| {
+            let asks = ctda(EQ, 1.0, IS_SCENE_ACTION_COMPLETE, S_FIRST, n);
+            (vec![], vec![asks])
+        }),
         &[0],
-        &[timer(0, 1.0), timer(0, 100.0)],
+        &[timer(0, 1.0), timer(0, 100.0), timer(1, 1.0)],
         None,
         &[],
     );
@@ -673,7 +673,11 @@ fn a_phase_ends_on_an_action_being_complete_whatever_the_others_do() {
     rt.run_ops(1_000_000);
     assert!(rt.start_scene(own(S_FIRST), true));
     secs(&mut rt, 0.5);
-    assert!(rt.scene_playing(own(S_FIRST)));
+    assert_eq!(rt.scene_phase(own(S_FIRST)), Some(0));
+    secs(&mut rt, 1.0);
+    assert_eq!(rt.scene_phase(own(S_FIRST)), Some(1));
+    // It waits for its own action, then goes on, as the opening's tower
+    // scene has to (`000D0594`, phase 24).
     secs(&mut rt, 1.0);
     assert!(!rt.scene_playing(own(S_FIRST)));
 }

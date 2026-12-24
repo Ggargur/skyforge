@@ -314,7 +314,8 @@ pub struct Procedure {
     /// The marker it last held (a sandboxing actor moves on to another).
     pub last: Option<Seat>,
     /// Walks that failed in a row (to markers, along a patrol); it stops
-    /// trying after [`SEAT_TRIES`].
+    /// trying after [`SEAT_TRIES`]. Of an `Activate`: 1 once it
+    /// activated its target.
     pub tries: u8,
     /// A walk to a seat failed: look for one again after the wait.
     pub seek_again: bool,

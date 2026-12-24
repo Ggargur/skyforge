@@ -1468,6 +1468,9 @@ impl Ai {
                         actor: a.reference,
                         target,
                     });
+                    if let Some(p) = a.procedure.as_mut() {
+                        p.tries = 1;
+                    }
                 }
                 events.push(AiEvent::End {
                     actor: a.reference,
@@ -1750,10 +1753,13 @@ fn evaluate_package(
                 };
                 a.choice = Some(choice);
                 // One resumed from a save where it was done told it then.
-                // For an activation the phase alone says so: where the
-                // target is is not known before the first turn, and it
-                // must not be activated again.
-                a.finished = a.done_now() || a.activates() && a.finished_now() == Some(true);
+                // An activation says so itself ([`Procedure::tries`]): he
+                // also stands where he found no way, and one moved off
+                // his target does not activate it again.
+                a.finished = match &a.procedure {
+                    Some(p) if p.kind == ProcedureKind::Activate => p.tries > 0,
+                    _ => a.done_now(),
+                };
             }
         }
     }

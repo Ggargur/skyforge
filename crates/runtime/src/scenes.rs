@@ -75,9 +75,9 @@
 //!
 //! A playing scene is saved (section `SCNE`) with its phase, the actions
 //! that are done, the seconds its timers have left and the completion
-//! fragment it waits for; lines in flight and
-//! packages are not: after a load the actions of the phase that are not
-//! done begin again.
+//! fragment it waits for, and so are the scenes still to be asked whether
+//! they start; lines in flight and packages are not: after a load the
+//! actions of the phase that are not done begin again.
 
 use std::collections::{BTreeMap, HashMap};
 use std::sync::Arc;
@@ -636,8 +636,8 @@ pub(crate) struct Scenes {
     pub packages: BTreeMap<GlobalFormId, (GlobalFormId, usize, GlobalFormId)>,
     /// Scenes to start if their conditions pass once the scripts have
     /// run: repeating ones that ended, and those whose conditions read
-    /// script variables, asked where there was no VM. Not saved: the
-    /// update that notes one empties it.
+    /// script variables, asked where there was no VM. The next run of the
+    /// scripts empties it; a save made before keeps it.
     starting: Vec<GlobalFormId>,
     /// While a scene is stepped: it and its complete actions.
     stepping: Option<(GlobalFormId, Vec<u32>)>,
@@ -1028,17 +1028,23 @@ impl State {
 
     /// Whether the action numbered `action` of scene `id` is complete:
     /// it is done, or its actor reached what its package sends it to.
-    /// False for a scene that does not play (TODO(unverified)).
-    pub(crate) fn scene_action_complete(&mut self, id: GlobalFormId, action: u32) -> bool {
+    /// False for a scene that does not play (TODO(unverified)). None for a
+    /// number none of its actions has: three of the masters' phases ask
+    /// only for one (`000D0594` in the opening's tower, `000D45ED`,
+    /// `00080B7C`), and with "no" would never end. TODO(unverified): what
+    /// the original answers.
+    pub(crate) fn scene_action_complete(&mut self, id: GlobalFormId, action: u32) -> Option<bool> {
+        let def = self.scene_def(id)?;
+        if !def.actions.iter().any(|a| a.id == action) {
+            return None;
+        }
         if let Some((scene, complete)) = &self.scenes.stepping
             && *scene == id
         {
-            return complete.contains(&action);
+            return Some(complete.contains(&action));
         }
-        let Some(def) = self.scene_def(id) else {
-            return false;
-        };
-        (self.scenes.playing.get(&id)).is_some_and(|p| complete_actions(&def, p).contains(&action))
+        let p = self.scenes.playing.get(&id);
+        Some(p.is_some_and(|p| complete_actions(&def, p).contains(&action)))
     }
 
     /// The host says `actor` reached its scene package.
@@ -1247,7 +1253,7 @@ pub(crate) fn scene_is_action_complete(
         Some(Value::Int(n)) => *n,
         _ => return Ok(Value::Bool(false)),
     };
-    let done = u32::try_from(n).is_ok_and(|n| st.scene_action_complete(id, n));
+    let done = u32::try_from(n).is_ok_and(|n| st.scene_action_complete(id, n) == Some(true));
     Ok(Value::Bool(done))
 }
 
