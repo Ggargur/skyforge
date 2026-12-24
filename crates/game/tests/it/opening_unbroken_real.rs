@@ -385,7 +385,9 @@ fn ralof_is_followed_from_stage_160_into_the_tower() {
     let mut slow = seen;
     slow.stop(&mut r);
     slow.to(&mut r, 25);
-    dawdle(&mut r, &mut slow);
+    // No wait here: the scene inside goes on without the player and does
+    // stage 30 within seconds.
+    slow.stop(&mut r);
     save_as(&mut r, "inside");
     let seen = slow.clone();
     slow.to(&mut r, 30);

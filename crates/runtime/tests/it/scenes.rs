@@ -43,6 +43,8 @@ const S_FIRST: u32 = 0x0100_0E07;
 const IS_SCENE_ACTION_COMPLETE: u16 = 550;
 /// Repeats until its quest's variable is set; its one phase ends at once.
 const S_AGAIN: u32 = 0x0100_0E08;
+/// Begins with `Q_VARS` while `::go_var` is 0.
+const S_BEGINS: u32 = 0x0100_0E09;
 const T_A: u32 = 0x0100_1100;
 const T_B: u32 = 0x0100_1101;
 const T_HIT: u32 = 0x0100_1102;
@@ -442,13 +444,23 @@ fn scene_plugin() -> Vec<u8> {
         &[0],
         &[timer(0, 0.0)],
         Some(talk_fragments()),
+        &[go_not_set.clone()],
+    );
+    let begins = scene(
+        S_BEGINS,
+        Q_VARS,
+        1,
+        &[(vec![], vec![])],
+        &[0],
+        &[timer(0, 100.0)],
+        None,
         &[go_not_set],
     );
     f.extend(group(
         *b"SCEN",
         0,
         &[
-            talk, gated, later, staged, after, waits, ready, first, again,
+            talk, gated, later, staged, after, waits, ready, first, again, begins,
         ]
         .concat(),
     ));
@@ -704,6 +716,19 @@ fn a_repeating_scene_stopped_by_its_end_fragment_stays_stopped() {
     secs(&mut rt, 0.1);
     secs(&mut rt, 0.1);
     assert!(!rt.scene_playing(own(S_AGAIN)));
+}
+
+/// A scene that begins with a quest the host started is in a save taken
+/// before the scripts run.
+#[test]
+fn a_save_keeps_a_scene_still_waiting_to_start() {
+    let mut rt = fresh();
+    rt.start_quest(own(Q_VARS));
+    let snap = rt.snapshot();
+    assert_eq!(snap.scenes.starting, [own(S_BEGINS)]);
+    rt.restore(&snap);
+    rt.run_ops(1_000_000);
+    assert!(rt.scene_playing(own(S_BEGINS)));
 }
 
 #[test]

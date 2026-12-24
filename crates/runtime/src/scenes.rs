@@ -1077,6 +1077,9 @@ pub struct PlayingSnapshot {
 pub struct SceneSnapshot {
     /// The scenes playing, ascending by scene.
     pub playing: Vec<PlayingSnapshot>,
+    /// The scenes still to be asked whether they start, in the order
+    /// noted: a quest the host started since the scripts last ran.
+    pub starting: Vec<GlobalFormId>,
 }
 
 /// Whether `v` is strictly ascending and below [`MAX_ACTIONS`].
@@ -1105,6 +1108,10 @@ impl SceneSnapshot {
         if self.playing.windows(2).any(|w| w[0].scene >= w[1].scene) {
             return Err("a scene twice or out of order".into());
         }
+        let mut waiting = std::collections::BTreeSet::new();
+        if self.starting.len() > MAX_PLAYING || !self.starting.iter().all(|s| waiting.insert(s)) {
+            return Err("too many scenes waiting to start, or one twice".into());
+        }
         for p in &self.playing {
             if p.after.len() > MAX_HELD {
                 return Err(format!("{} fragments waited for", p.after.len()));
@@ -1132,6 +1139,7 @@ impl SceneSnapshot {
 impl Scenes {
     pub(crate) fn snapshot(&self) -> SceneSnapshot {
         SceneSnapshot {
+            starting: self.starting.clone(),
             playing: self
                 .playing
                 .iter()
@@ -1164,6 +1172,11 @@ impl State {
     /// a phase it still has, of a quest that runs.
     pub(crate) fn restore_scenes(&mut self, snap: &SceneSnapshot) {
         self.scenes.clear();
+        for &id in &snap.starting {
+            if self.scene_def(id).is_some() {
+                self.start_again(id);
+            }
+        }
         for s in snap.playing.iter().take(MAX_PLAYING) {
             let Some(def) = self.scene_def(s.scene) else {
                 continue;
@@ -1748,7 +1761,10 @@ mod tests {
             timers: vec![(1, 4.0)],
             after: Vec::new(),
         };
-        let snap = |p: PlayingSnapshot| SceneSnapshot { playing: vec![p] };
+        let snap = |p: PlayingSnapshot| SceneSnapshot {
+            playing: vec![p],
+            ..Default::default()
+        };
         assert!(snap(ok.clone()).check().is_ok());
         let bad = [
             PlayingSnapshot {
@@ -1788,10 +1804,12 @@ mod tests {
             assert!(snap(b.clone()).check().is_err(), "{b:?}");
         }
         let twice = SceneSnapshot {
+            starting: Vec::new(),
             playing: vec![ok.clone(), ok.clone()],
         };
         assert!(twice.check().is_err());
         let many = SceneSnapshot {
+            starting: Vec::new(),
             playing: (0..=MAX_PLAYING as u32)
                 .map(|i| PlayingSnapshot {
                     scene: gid(i + 1),

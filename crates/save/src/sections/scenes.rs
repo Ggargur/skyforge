@@ -8,7 +8,8 @@ use crate::error::{Error, Result};
 
 /// The `SCNE` section: each scene playing with its phase and what its
 /// actions did (the done ones, the timers' seconds left), and at the end of
-/// each the completion fragment it waits for.
+/// each the completion fragment it waits for. After them, the scenes still
+/// to be asked whether they start, where there are any.
 pub(super) fn write(w: &mut Writer<'_>, save: &SaveGame) {
     w.records(&save.runtime.scenes.playing, |w, p| {
         w.form(p.scene);
@@ -22,6 +23,9 @@ pub(super) fn write(w: &mut Writer<'_>, save: &SaveGame) {
         });
         w.list(&p.after, |w, &s| w.u64(s));
     });
+    if !save.runtime.scenes.starting.is_empty() {
+        w.list(&save.runtime.scenes.starting, |w, &s| w.form(s));
+    }
 }
 
 /// Reads `SCNE` into `save` (a save without it has no scene playing).
@@ -54,7 +58,13 @@ pub(super) fn read(r: &mut Reader<'_>, save: &mut SaveGame) -> Result<()> {
     // A plugin order that changed since the save puts the scenes of the
     // remapped forms out of order.
     playing.sort_by_key(|p| p.scene);
-    let scenes = SceneSnapshot { playing };
+    // Absent from a save of before it, and where nothing waits.
+    let starting = if r.at_end() {
+        Vec::new()
+    } else {
+        r.list(|r| r.form())?.into_iter().flatten().collect()
+    };
+    let scenes = SceneSnapshot { playing, starting };
     scenes.check().map_err(Error::Corrupt)?;
     save.runtime.scenes = scenes;
     Ok(())
