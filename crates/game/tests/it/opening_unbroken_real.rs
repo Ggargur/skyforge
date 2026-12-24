@@ -43,6 +43,9 @@ const INTO_THE_INN: [glam::Vec3; 6] = [
     glam::Vec3::new(17000.0, -83900.0, 9000.0),
     glam::Vec3::new(17200.0, -83950.0, 8800.0),
 ];
+/// Through the lower floor to the plane of stage 130's trigger, for one who
+/// falls short of the roof and is caught under it.
+const UNDER_THE_ROOF: glam::Vec3 = glam::Vec3::new(17230.0, -83320.0, 8520.0);
 /// Over an hour of play at fifteen frames a second: the run takes 60,000.
 const MAX_FRAMES: u32 = 120_000;
 
@@ -432,6 +435,8 @@ fn jump_to_the_inn(r: &mut Headless, follower: &mut Follower) -> bool {
     let me = r.session.runtime().expect("scripts").player();
     let mut next = 0;
     let mut frames = 0;
+    // Where it was, and frames left of going round what caught it.
+    let (mut was_at, mut round) = (position(r, me), 0u32);
     while !attack_done(r, 130) {
         assert!(frames < 1500, "not at the inn: {}", position(r, me));
         let here = position(r, me).truncate();
@@ -440,12 +445,22 @@ fn jump_to_the_inn(r: &mut Headless, follower: &mut Follower) -> bool {
         }
         // It lands on the roof, or through it on the upper floor.
         let under = position(r, me);
-        let to = if under.x > 16500.0 && under.z < 8950.0 {
+        round = round.saturating_sub(1);
+        if frames % 30 == 29 {
+            if next >= 2 && under.distance(was_at) < 30.0 {
+                round = 90;
+            }
+            was_at = under;
+        }
+        let to = if round > 0 {
+            UNDER_THE_ROOF
+        } else if under.x > 16500.0 && under.z < 8950.0 {
             UPSTAIRS
         } else {
             INTO_THE_INN[next]
         };
-        follower.head(r, to, next >= 2);
+        // No jump at first: it would hold it under the roof.
+        follower.head(r, to, next >= 2 && round < 45);
         frames += 1;
     }
     follower.stop(r);

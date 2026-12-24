@@ -22,7 +22,8 @@
 //! frame ([`Flights::drive`]):
 //!
 //! - an actor with a foe flies by its brain: [`sky_ai::dragon::Brain`],
-//!   one per fight, gives the order or lets it fight on foot;
+//!   one per fight, gives the order or lets it fight on foot; one whose
+//!   package ignores combat flies the package instead;
 //! - one without a foe whose package asks to orbit or hover flies that;
 //! - one whose package is a `Patrol` flies the chain when its first marker
 //!   is in the air ([`AIR_MARKER`]); where no ground is loaded to tell, one
@@ -39,8 +40,10 @@
 //! A flight lasts from [`Flights::fly`] until the flier is back on the
 //! ground with an order that does not fly (landing, or [`Order::Stay`]):
 //! then the actor is handed back to the AI, which puts its capsule where
-//! it stands. A flight ends early when its actor is gone from the AI (its
-//! cell unloaded, a script deleted it), or no longer flies under the AI.
+//! it stands. On a perch that opens ([`Patrols::opens`]) the flight goes on
+//! while its package sits there. A flight ends early when its actor is
+//! gone from the AI (its cell unloaded, a script deleted it), or no longer
+//! flies under the AI.
 //! A flier that dies or is thrown down in the air leaves the flight
 //! ([`Flights::forget`] gives the speed it flew at: the corpse falls
 //! with it, so the dragon crashes). The AI driver clears the flights when
@@ -142,8 +145,8 @@ struct Flight {
     /// it lands at that height, not on the ground under it, and stays.
     /// Not saved: [`Flights::drive`] sets it each frame.
     perch: Option<GlobalFormId>,
-    /// The perch was told to open. Not saved: told again after a load,
-    /// which an open one ignores.
+    /// The perch was told to open. Each new order forgets it. Not saved:
+    /// told again after a load, which an open one ignores.
     told: bool,
     /// The height it took off from: the ground, where none is known.
     floor: Option<f32>,
@@ -187,6 +190,8 @@ impl Flights {
                 f.source = source;
                 f.land_here = false;
                 f.grounding = false;
+                f.perch = None;
+                f.told = false;
             }
             return true;
         }
@@ -1403,6 +1408,23 @@ mod tests {
         });
         assert!(!fl.on_perch(id(0x50)));
         assert!(fl.step(DT, &mut ai, &mut HashMap::new(), None).is_empty());
+    }
+
+    /// Sent up by its package and down again in one flight, it tells the
+    /// perch at each landing.
+    #[test]
+    fn a_dragon_back_on_a_perch_tells_it_again() {
+        let (mut ai, mut fl) = wall_dragon();
+        let told = perch_on_a_wall(&mut fl, &mut ai, 150.0, true);
+        assert_eq!(told, vec![id(0x900)]);
+        fl.fly_as(&mut ai, id(0x50), circle(), Source::Package);
+        for _ in 0..600 {
+            assert!(fl.step(DT, &mut ai, &mut HashMap::new(), None).is_empty());
+        }
+        assert!(fl.flier(id(0x50)).unwrap().airborne());
+        let told = perch_on_a_wall(&mut fl, &mut ai, 150.0, true);
+        assert!(fl.on_perch(id(0x50)));
+        assert_eq!(told, vec![id(0x900)], "at its second landing");
     }
 
     #[test]
