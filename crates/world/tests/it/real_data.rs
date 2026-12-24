@@ -5,6 +5,7 @@ use std::collections::BTreeMap;
 use std::path::PathBuf;
 use std::time::Instant;
 
+use sky_records::RecordView;
 use sky_world::{SkipReason, World};
 
 const MASTERS: [&str; 5] = [
@@ -711,4 +712,36 @@ fn cells_and_weathers_carry_their_image_spaces() {
     let got = w.weather(id).expect("decodes").image_spaces;
     assert_eq!(got.map(|g| g.tint_amount), [0.42, 0.42, 0.45, 0.8]);
     assert_eq!(got[1].brightness, 1.135);
+}
+
+#[test]
+#[ignore]
+fn every_actor_with_an_activate_parent_is_its_child() {
+    let Some(dir) = std::env::var_os("SKYRIM_DATA").map(PathBuf::from) else {
+        eprintln!("SKYRIM_DATA not set; skipping");
+        return;
+    };
+    let world = World::open(&dir, &MASTERS).expect("world");
+    let t = Instant::now();
+    let _ = world.activate_children(sky_loadorder::GlobalFormId::NULL);
+    eprintln!("activate parents indexed in {:?}", t.elapsed());
+    let (mut actors, mut found) = (0, 0);
+    for id in world.ids_with_signature(*b"ACHR") {
+        let parents = world.with_record(id, |info, body| {
+            let r = sky_records::Achr::decode(body, false).ok()?.0;
+            Some(
+                (r.activate_parents.iter())
+                    .filter_map(|p| p.0.resolve(world.load_order(), info.plugin).ok())
+                    .collect::<Vec<_>>(),
+            )
+        });
+        let parents = parents.and_then(Result::ok).flatten().unwrap_or_default();
+        if parents.is_empty() {
+            continue;
+        }
+        actors += 1;
+        let child = |p: &_| world.activate_children(*p).iter().any(|c| c.0 == id);
+        found += u32::from(parents.iter().all(child));
+    }
+    assert_eq!((actors, found), (1372, 1372));
 }
