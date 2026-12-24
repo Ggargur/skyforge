@@ -217,4 +217,6 @@ fn a_stage_burns_on_until_the_next_and_a_save_keeps_it() {
     assert_eq!(back.destruction_stage(fuse), 2);
     assert!(back.is_disabled(fuse), "the stage disables");
     assert_eq!(traces(&mut back, "stage"), ["stage 1 2"]);
+    call(&mut back, object(REFS + 2), "ClearDestruction", vec![]);
+    assert!(!back.is_disabled(fuse), "enabled again");
 }

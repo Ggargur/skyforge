@@ -19,7 +19,7 @@
 //! again call `ClearDestruction` in `OnReset`.
 //!
 //! "Ignore External Dmg" is read as guarding the way into its stage:
-//! blows, arrows and explosions do nothing while the next stage has it.
+//! blows and arrows do nothing while the next stage has it.
 //! Damage of the object itself and of `DamageObject` passes: the only
 //! stage of an ore vein has the flag, and `MineOreScript` mines it with
 //! `DamageObject`. TODO(unverified): the wiki says "while at this stage".
@@ -303,10 +303,22 @@ impl State {
     }
 
     pub(crate) fn clear_wreck(&mut self, id: GlobalFormId) {
+        // What a stage disabled is enabled again.
+        let disabled = self.last_stage(id).is_some_and(|(def, i)| {
+            (def.data.stages[..=i].iter()).any(|s| s.flags & stage_flags::DISABLE != 0)
+        });
         if self.destruction.wrecks.remove(&id).is_some() {
             self.changed.insert(id);
         }
         self.destruction.burning.remove(&id);
+        if disabled
+            && let Some(r) = self.reference(id)
+            && r.enable_parent.is_none()
+            && r.disabled
+        {
+            r.disabled = false;
+            self.note_enable_flip(id);
+        }
     }
 }
 
