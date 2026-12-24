@@ -87,7 +87,10 @@ fn an_outfit_lasts_through_a_save_and_a_load_over_it_forgets_one() {
     assert_eq!(snap.followers.check(), Ok(()));
     let mut other = runtime();
     other.restore(&snap);
-    assert_eq!(other.outfit_pieces(iid(ROOM_NPC)), Some(vec![(iid(RAGS), 1)]));
+    assert_eq!(
+        other.outfit_pieces(iid(ROOM_NPC)),
+        Some(vec![(iid(RAGS), 1)])
+    );
     assert_eq!(has(&other, RAGS), (1, true));
     other.restore(&before);
     assert!(other.outfitted_actors().is_empty());
