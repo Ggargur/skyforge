@@ -584,6 +584,21 @@ impl<A: AudioOut> Session<A> {
         self.camera.position = at + Vec3::Z * EYE_HEIGHT;
         self.update_swimming();
         self.update_water(dt, ready);
+        self.update_fall();
+    }
+
+    /// The player's landing costs what its fall does
+    /// ([`sky_runtime::fall`]).
+    fn update_fall(&mut self) {
+        let Some(height) = self.rig.take_fall() else {
+            return;
+        };
+        if let Some(rt) = self.scripts.as_mut().and_then(|s| s.host.runtime_mut()) {
+            let me = rt.player();
+            if rt.fall(me, height).is_some() {
+                eprintln!("fall: the player landed from {height:.0} units");
+            }
+        }
     }
 
     /// Tells the rest of the game whether the player swims: a swimmer's
