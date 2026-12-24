@@ -2976,20 +2976,27 @@ fn an_explosion_close_under_a_ceiling_reaches_those_below() {
     }
 }
 
+/// The caster is another than the player, whose friends take its blows as
+/// friendly fire says, area or not.
 #[test]
 fn an_explosions_enchantment_starts_no_fight_among_friends_and_allies() {
     for (side, fights) in [(Some(FRIENDS), false), (Some(ALLIES), false), (None, true)] {
         let mut a = arena(bare, Vec3::new(100.0, 0.0, 0.0));
-        let (player, npc) = (a.rt.player(), a.npc);
+        let npc = a.npc;
+        let other = a.rt.place_at(fx::gid(fx::INNKEEPER_BASE), npc, 1);
+        let other = other.expect("placed");
         if let Some(side) = side {
-            assert!(a.rt.add_to_faction(player, id(THEIRS)));
+            assert!(a.rt.add_to_faction(other, id(THEIRS)));
             assert!(a.rt.add_to_faction(npc, id(side)));
         }
         a.tick();
-        goes_off(&mut a, BOOM_FIRE, Vec3::ZERO, true);
+        a.driver
+            .combat
+            .set_off(id(BOOM_FIRE), Vec3::ZERO, Some(other));
+        a.tick();
         assert!(a.av(npc, "Health") < 500.0);
         a.run(0.5, |_, _| false);
         let target = a.rt.combat_target(npc);
-        assert_eq!(target == Some(player), fights, "{side:?}");
+        assert_eq!(target == Some(other), fights, "{side:?}");
     }
 }
