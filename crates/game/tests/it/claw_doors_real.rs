@@ -1,7 +1,8 @@
 //! Every claw door of the masters (`HallofStoriesKeyholeScript`) on the
 //! game data: with the claw, its rings turned as often as their scripts
 //! ask and then the keyhole, all by call, its base goes down. The one with
-//! no claw is opened by its back activator. Never runs in CI:
+//! no claw is opened by its back activator. No cell reset shuts one again.
+//! Never runs in CI:
 //!
 //! ```text
 //! SKYRIM_DATA="<Skyrim>/Data" cargo test -p sky-game \
@@ -159,6 +160,24 @@ fn play(host: &mut ScriptHost, door: &Door) -> Vec<String> {
     wrong
 }
 
+/// The player leaves `cell` for 40 days and it is assembled again; which
+/// parts of the opened `door` lost the state they were left in. Its script
+/// is not reset (issue #478) and would not open it a second time.
+fn lost_to_a_reset(host: &mut ScriptHost, cell: GlobalFormId, door: &Door) -> Vec<String> {
+    let rt = host.runtime_mut().expect("runtime");
+    let parts = || [door.base, door.keyhole].into_iter();
+    let parts = || parts().chain(door.rings.iter().map(|r| r.0));
+    let left: Vec<_> = parts().map(|p| rt.object_state(p)).collect();
+    rt.cell_hidden(cell, &[]);
+    rt.advance_time(Duration::from_millis(16), false, 40.0 * 24.0);
+    rt.world().cell_assembled(cell);
+    parts()
+        .zip(left)
+        .filter(|(p, left)| left.is_none() || rt.object_state(*p) != *left)
+        .map(|(p, left)| format!("{p:?} was left in {left:?}, not kept"))
+        .collect()
+}
+
 #[test]
 #[ignore = "needs SKYRIM_DATA"]
 fn every_claw_door_opens_to_its_combination() {
@@ -185,6 +204,7 @@ fn every_claw_door_opens_to_its_combination() {
     let mut played = 0;
     for (cell, doors) in &cells {
         let setup = load_cell(&data, None, None, cell).expect("a cell");
+        let id = setup.world.interior_id(cell).expect("its id");
         // Each door in a new game: one opens others of its cell.
         for door in doors {
             let mut rt = Runtime::new(
@@ -193,10 +213,12 @@ fn every_claw_door_opens_to_its_combination() {
                 GameLog::new(None).expect("log"),
             );
             rt.start_new_game().expect("startup");
+            rt.cell_shown(id);
             let mut host = ScriptHost::new(HostConfig::default());
             host.set_runtime(rt);
             host.cell_loaded(CellKey::Interior, setup.refs.clone());
-            let wrong = play(&mut host, door);
+            let mut wrong = play(&mut host, door);
+            wrong.extend(lost_to_a_reset(&mut host, id, door));
             println!("{cell} {:?}: {wrong:?}", door.keyhole);
             played += 1;
             if !wrong.is_empty() {
