@@ -281,3 +281,41 @@ fn a_save_made_on_the_plate_counts_the_player_once() {
     let again = b.walk_to(PLATE.x - 40.0, 8.0);
     assert_eq!(again.len(), 1, "{again:?}");
 }
+
+/// The plate's script decides who sets it off; here it is told of each as
+/// the physics would. A bandit of the barrow does; with Light Foot neither
+/// a bandit nor the player does (`LightFootTriggerPercent` is 100).
+#[test]
+#[ignore = "needs SKYRIM_DATA"]
+fn the_plate_is_set_off_by_others_and_not_with_light_foot() {
+    let Some(data) = data_dir() else {
+        return;
+    };
+    // The plate, the wall it releases, a bandit and Light Foot.
+    let (plate, wall) = (GlobalFormId(0x0005_67f2), GlobalFormId(0x0005_4b15));
+    let (bandit, light_foot) = (GlobalFormId(0x0003_80bb), GlobalFormId(0x0005_820c));
+    for perk in [false, true] {
+        let mut b = Barrow::at(&data, PLATE - Vec3::X * 120.0, 0.0, 60);
+        b.run(1.0);
+        let rt = b.r.session.runtime_mut().expect("scripts");
+        if perk {
+            rt.add_perk(bandit, light_foot);
+        }
+        rt.send_trigger(plate, true, Some(bandit));
+        b.run(3.0);
+        let fired = b
+            .r
+            .session
+            .runtime()
+            .expect("scripts")
+            .object_state(wall);
+        assert_eq!(fired.is_some(), !perk, "perk {perk}: {fired:?}");
+    }
+    let mut b = Barrow::at(&data, PLATE - Vec3::X * 120.0, 0.0, 60);
+    let rt = b.r.session.runtime_mut().expect("scripts");
+    let me = rt.player();
+    rt.add_perk(me, light_foot);
+    let mut hits = b.walk(0.35);
+    hits.extend(b.run(5.0));
+    assert!(hits.is_empty(), "{hits:?}");
+}

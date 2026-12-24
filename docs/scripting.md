@@ -479,8 +479,17 @@ disabled or no longer run, and enters when its cell loads around it.
 `OnTriggerEnter`, `OnTriggerLeave` and `OnTrigger` (on entering, then twice a
 second: CK wiki "OnTrigger - ObjectReference") go to the trigger's scripts with that actor, and
 `GetTriggerObjectCount` counts who is inside. Who is inside is saved, so a
-load does not enter again. An entry that comes before the trigger's scripts
-are attached waits for them.
+load does not enter again (TODO(unverified): the original's). Whoever stands
+in a volume when the game starts or its cell loads enters it (CK wiki
+"OnTriggerEnter - ObjectReference": a volume's 3D loading may send it). The
+entry waits until the trigger's cell has loaded all its references, or a
+save's have been shown again: a plate told earlier would activate a trap
+that has no graph yet.
+
+The trap triggers' script (`TrapTriggerBase.psc`) decides who sets one off:
+the plate released in Bleak Falls Barrow takes any actor, and spares who
+has Light Foot (`LightFootTriggerPercent` is 100 in the game's data; UESP
+"Skyrim:Sneak").
 
 A trigger box of an activator whose interaction keyword is `PlayerKeyword`
 takes only the player (`Survival_HeatSourceTriggerScript.psc`: "Player
