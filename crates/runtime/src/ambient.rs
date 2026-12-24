@@ -543,7 +543,9 @@ mod tests {
     }
 
     fn run_may(o: &mut Own, n: &Nearby, dt: f32, room: bool, may: May) -> Option<[u8; 4]> {
-        tick(o, n, dt, &Timers::default(), room, may, &mut || u64::MAX / 2)
+        tick(o, n, dt, &Timers::default(), room, may, &mut || {
+            u64::MAX / 2
+        })
     }
 
     #[test]
@@ -573,7 +575,10 @@ mod tests {
             hello: false,
             idle: true,
         };
-        assert_eq!(run_may(&mut p, &n, 16.0, true, only_idle), Some(SUBTYPE_IDLE));
+        assert_eq!(
+            run_may(&mut p, &n, 16.0, true, only_idle),
+            Some(SUBTYPE_IDLE)
+        );
     }
 
     #[test]

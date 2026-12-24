@@ -8,9 +8,9 @@ use common::*;
 use sky_conditions::{Against, Cond, Param};
 use sky_esp::testutil::{group, record, sub, tes4, zstr};
 use sky_loadorder::GlobalFormId;
+use sky_papyrus::{MemoryLog, MemorySource};
 use sky_records::condition::{Operator, RunOn};
 use sky_records::package::{InterruptOverride, interrupt};
-use sky_papyrus::{MemoryLog, MemorySource};
 use sky_runtime::actor_values::{Hit, HitOutcome};
 use sky_runtime::ambient::{MAX_ACTORS, MAX_LINES, Mood, Nearby};
 use sky_runtime::crime::CrimeKind;
@@ -132,7 +132,12 @@ fn plugin_with_actors() -> Vec<u8> {
         .collect();
     let packages = [(ALL_FLAGS, 0x2FFu16), (NO_FLAGS, 0)]
         .map(|(id, flags)| {
-            let pkdt = [&[0, 0, 0, 0, 18, 0, 0, 0][..], &flags.to_le_bytes(), &[0, 0]].concat();
+            let pkdt = [
+                &[0, 0, 0, 0, 18, 0, 0, 0][..],
+                &flags.to_le_bytes(),
+                &[0, 0],
+            ]
+            .concat();
             record(b"PACK", 0, id, &sub(b"PKDT", &pkdt))
         })
         .concat();

@@ -74,14 +74,14 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use sky_loadorder::GlobalFormId;
-use sky_records::package::interrupt;
-use sky_records::social::{REACTION_ALLY, REACTION_FRIEND};
 use sky_records::dialogue::{
     SUBTYPE_ASSAULT, SUBTYPE_ASSAULT_NC, SUBTYPE_BLEEDOUT, SUBTYPE_BLOCK, SUBTYPE_DEATH,
     SUBTYPE_FLEE, SUBTYPE_HIT, SUBTYPE_MURDER, SUBTYPE_MURDER_NC, SUBTYPE_PICKPOCKET,
     SUBTYPE_PICKPOCKET_NC, SUBTYPE_POWER_ATTACK, SUBTYPE_STEAL, SUBTYPE_STEAL_NC, SUBTYPE_TRESPASS,
     SUBTYPE_TRESPASS_NC,
 };
+use sky_records::package::interrupt;
+use sky_records::social::{REACTION_ALLY, REACTION_FRIEND};
 
 use crate::actor_values::{Hit, HitOutcome};
 use crate::ambient::MAX_LINES;

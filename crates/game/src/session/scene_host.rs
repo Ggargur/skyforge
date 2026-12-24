@@ -124,7 +124,6 @@ impl<A: AudioOut> Session<A> {
                 overrides: ai
                     .driver
                     .ai
-
                     .actor(actor)
                     .and_then(|a| a.choice())
                     .map_or_else(Default::default, |c| c.allow.interrupts),

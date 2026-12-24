@@ -147,7 +147,10 @@ fn package_template_decodes_its_procedure_tree_and_inputs() {
         sub(b"PKC2", &[0]),
         sub(b"PKC2", &[1]),
         // Sets Hellos, clears Idle Chatter; a speed and padding follow.
-        sub(b"PFO2", &[0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0x80, 0, 1, 0, 0, 0]),
+        sub(
+            b"PFO2",
+            &[0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0x80, 0, 1, 0, 0, 0],
+        ),
         sub(b"UNAM", &[0]),
         sub(b"BNAM", b"Location\0"),
         sub(b"PNAM", &u32s(&[1])),
