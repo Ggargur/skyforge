@@ -21,9 +21,10 @@
 //! (the vanilla `MQ101` has one) ends after it closes.
 //! `ShowLimitedRaceMenu` (the face sculptor) is not done.
 //!
-//! TODO(unverified): that the original moves the values by the difference,
-//! that it sends `OnRaceSwitchComplete` to the player when the menu changes
-//! the race, and whether its scripts go on only after the menu closes.
+//! `OnRaceSwitchComplete` comes once an actor has switched races (CK wiki
+//! "OnRaceSwitchComplete - Actor"). TODO(unverified): that the original
+//! moves the values by the difference, that the menu's change sends the
+//! event too, and whether its scripts go on only after the menu closes.
 
 use sky_loadorder::GlobalFormId;
 use sky_records::actors::{HeadPartType, head_part_flags};

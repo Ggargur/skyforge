@@ -3,9 +3,11 @@
 //! graphs change and starts them in it again, so that it outlasts an
 //! unload and a save.
 //!
-//! A cell reset takes it back: "Traps reset to their initial states",
-//! "Doors reset their open state", and an object "flagged to NOT
-//! 'Respawn' does not reset" (Creation Kit wiki, "Cell Reset").
+//! A cell reset takes it back, since traps and doors start over as they
+//! were placed, except for a reference whose "Respawn" flag is off
+//! (Creation Kit wiki, "Cell Reset",
+//! <https://ck.uesp.net/wiki/Cell_Reset>). Scripts are not reset with it
+//! (issue #478), though the same page says they start over.
 
 use sky_loadorder::GlobalFormId;
 

@@ -91,7 +91,7 @@ fn whiterun_jails_the_player_sentences_it_by_its_bounty_and_lets_it_out() {
         assert!(worn.contains(&form), "{form:?} is worn");
         assert_eq!(rt.item_count(me, form), n);
     }
-    assert_eq!(rt.days_in_jail(), 0);
+    assert_eq!(rt.days_in_jail(), 4);
     let events = law.update(&mut rt, &mut combat, None, DT);
     let arrival = events
         .iter()
@@ -138,7 +138,7 @@ fn whiterun_jails_the_player_sentences_it_by_its_bounty_and_lets_it_out() {
     for &(form, _) in &clothes {
         assert_eq!(rt.item_count(me, form), 0, "the prisoner's clothes went");
     }
-    assert_eq!(rt.days_in_jail(), 4);
+    assert_eq!(rt.days_in_jail(), 0);
     assert_eq!(rt.crime_gold(faction).total(), 0);
     assert_eq!(
         rt.skill_xp("onehanded") == 0.0,

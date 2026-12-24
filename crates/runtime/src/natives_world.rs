@@ -302,8 +302,9 @@ fn set_faction_owner(st: &mut State, c: &NativeCall<'_>) -> Res {
 }
 
 /// `GetActorOwner()` and `GetFactionOwner()`: the reference's own owner
-/// when it is of that kind. TODO(unverified): the owner of its cell is
-/// not consulted.
+/// when it is of that kind. The cell's owner is not consulted: only an
+/// explicit owner is returned (CK wiki "GetActorOwner -
+/// ObjectReference").
 fn owner_value(st: &mut State, c: &NativeCall<'_>, faction: bool) -> Res {
     let id = this_ref(st, c)?;
     let owner = st.reference(id).and_then(|r| r.owner);
@@ -497,8 +498,9 @@ fn base_is_invulnerable(st: &mut State, c: &NativeCall<'_>) -> Res {
 /// `Actor.GetLeveledActorBase`: the reference's own base, the one whose
 /// invulnerable flag the reference reads. The engine makes no base of its
 /// own for a leveled actor, so the base answers race and sex as the
-/// reference it was last asked of (TODO(unverified): the original gives a
-/// form made for that actor, `Actor.psc`).
+/// reference it was last asked of. Not done: the original gives a
+/// temporary form made for that actor (CK wiki "GetLeveledActorBase -
+/// Actor").
 fn get_leveled_actor_base(st: &mut State, c: &NativeCall<'_>) -> Res {
     let id = this_actor(st, c)?;
     let base = st.npc_base(id);

@@ -122,7 +122,7 @@ R with an item, an enchantment and a soul gem picked:
 2. The **name box** opens on the card, with the base item's name selected, so
    typing replaces it. Enter makes the item with that name, Tab or Escape goes
    back to the picks. The name is cleaned (no control characters, no spaces
-   at the ends, 64 characters at most). Left as the base's own name it is saved
+   at the ends, 32 characters at most: UESP "Skyrim:Enchanting"). Left as the base's own name it is saved
    as empty, so it stays the base's. The name is saved with the made item
    (`CRFT`).
 
@@ -388,13 +388,13 @@ is left.
 - A recipe of which nothing is carried is not listed.
 - The game keeps each improved item apart in the inventory. Here a stack
   shows its best.
-- The black soul gem is identified by its editor id, not a `DATA` flag. A
-  creature's soul goes to a black gem only when no other fits.
-- The value of an enchanted item.
+- A creature's soul goes to a black gem (told by its record flag 0x20000)
+  only when no other fits.
+- What the enchantment adds to an enchanted item's value.
 - That the original has an enchanted item as the same object as its base, so
   that `IsEquipped` and `GetEquipped` of the base count it.
-- In the enchanting flow: the name box's default (the base item's name), the
-  name's limit (64 characters), the slider's range (the strongest effect's
+- In the enchanting flow: the name box's default (the base item's name),
+  the slider's range (the strongest effect's
   magnitude, from 1), the card's charge meter (`usedCharge`: the share of the
   gem's charge one hit costs), and that the craft button shows with a gem too
   small for the enchantment. The movie's `ConfirmMessage` frame has no one to

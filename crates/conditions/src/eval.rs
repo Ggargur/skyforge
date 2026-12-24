@@ -347,7 +347,7 @@ pub trait Queries {
     fn is_trespassing(&mut self, actor: GlobalFormId) -> bool {
         false
     }
-    /// `GetDaysInJail`: the days of the sentence the player served last
+    /// `GetDaysInJail`: the days of the sentence the player is serving
     /// (0 before any).
     fn days_in_jail(&mut self) -> f32 {
         0.0

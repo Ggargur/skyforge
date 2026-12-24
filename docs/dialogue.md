@@ -315,13 +315,14 @@ starter (`TODO(unverified)`: what the original does with them).
 
 Text in responses, prompts and topic names has tags replaced as it is shown
 ([`text_tags.rs`](../crates/runtime/src/text_tags.rs)): `<Alias=Name>` (the name of what fills the
-alias of the quest), `<Alias.ShortName=Name>`, `<Alias.Cap=Name>`, `<Alias.PronounObj=Name>` and
-the other pronoun forms, `<Global=Name>` (the value of the global), `<BribeCost>` (what the
+alias of the quest), `<Alias.ShortName=Name>`, the pronouns (`<Alias.Pronoun=Name>` he,
+`PronounObj` him, `PronounPos` his or hers, `PronounPosObj` his or her,
+`PronounRef` and `PronounInt` himself), each with `Cap` on its end for a capital
+(`<Alias.Cap=Name>` for the name; CK wiki "Text Replacement"), `<Global=Name>` (the value of the global), `<BribeCost>` (what the
 actor talked with wants) and `<CrimeGold>` (the bounty with its faction). Text between angle
 brackets that is not a tag (`<giggling>`, `1 < 2`) stays as written, and a text has at most 64
 tags of at most 96 characters. The real-data test lists every tag the masters use and fails on
-an unknown one. Not verified: the capitalisation of `Alias.Cap` and the pronoun forms (the
-masters use each once).
+an unknown one. Not done: the page's `Race` and `Relationship` tags and the `Global.` subtags.
 
 The menu's `$` texts (`$Exit` and the rest of the movie) are translated by the UI's translation
 tables, not here.

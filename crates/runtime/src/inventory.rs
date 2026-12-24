@@ -521,6 +521,19 @@ impl State {
         form: GlobalFormId,
         count: u32,
     ) -> u32 {
+        self.transfer_marked(from, to, form, count, true)
+    }
+
+    /// [`State::transfer`], the stolen ones arriving as anyone's own
+    /// unless `keep_stolen`.
+    pub(crate) fn transfer_marked(
+        &mut self,
+        from: GlobalFormId,
+        to: GlobalFormId,
+        form: GlobalFormId,
+        count: u32,
+        keep_stolen: bool,
+    ) -> u32 {
         // Only as many as `to` has room for.
         let room = {
             let all = &self.inventories;
@@ -550,7 +563,7 @@ impl State {
             Move {
                 other: Some(from),
                 item_ref: None,
-                stolen,
+                stolen: if keep_stolen { stolen } else { 0 },
             },
         );
         // Each copy keeps its improvement and charge.

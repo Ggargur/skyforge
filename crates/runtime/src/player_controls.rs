@@ -390,8 +390,9 @@ fn fade_out_game(st: &mut State, c: &NativeCall<'_>) -> Res {
     Ok(Value::None)
 }
 
-/// TODO(unverified): the AI does not hold a restrained NPC yet; only the
-/// player's restraint acts.
+/// Not done: a restrained actor does not move, but goes on thinking and
+/// talking (CK wiki "SetRestrained - Actor"); here the AI does not hold a
+/// restrained NPC, only the player's restraint acts.
 fn set_restrained(st: &mut State, c: &NativeCall<'_>) -> Res {
     let id = this_form(c)?;
     let set = &mut st.controls.restrained;

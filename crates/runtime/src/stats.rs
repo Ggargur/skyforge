@@ -21,8 +21,10 @@
 //! [`DAYS_PASSED`] is read off the clock.
 //!
 //! TODO(unverified): the order the keywords are tried in (a draugr is
-//! both `ActorTypeUndead` and `ActorTypeNPC`; here it is undead), and
-//! that kills by the player's followers or summons do not count.
+//! both `ActorTypeUndead` and `ActorTypeNPC`; here it is undead; UESP
+//! "Skyrim:Statistics" only says that creatures exclude the undead), and
+//! that kills by the player's followers or summons do not count (the same
+//! page counts theirs for the murders of non-hostile people).
 
 use sky_loadorder::GlobalFormId;
 use sky_records::RecordView;

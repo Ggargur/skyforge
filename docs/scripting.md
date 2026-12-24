@@ -80,7 +80,9 @@ the scripts sent it (the autosave setting applies). `Message.ShowAsHelpMessage` 
 HUD's tutorial hint until their input event is performed; the text's input
 tags become key names, not button art. Also: `MoveToMyEditorLocation`,
 `GetDistance`, `GetWorldSpace`, `Cell.IsInterior`, `FormList.Find` and
-`Game.UsingGamepad` (no gamepad is read).
+`Game.UsingGamepad` (no gamepad is read). `GetDistance` between two interiors
+or worldspaces is the largest float (the CK wiki's page says "a very large
+number").
 
 Magic: `Spell.Cast`, `RemoteCast` and `IsHostile`, `Scroll.Cast`, the actor's
 `AddSpell`, `RemoveSpell`, `HasSpell`, `DispelSpell`, `DispelAllSpells`,
@@ -197,7 +199,12 @@ in) is kept per reference and saved (`sky_runtime::object_state`): after an
 unload or a load it starts there, run on until it rests before it is first
 posed, so a turned pillar is not seen turning again. A cell reset takes it
 back, except for a reference flagged "No Respawn" or in an encounter zone
-that never resets (CK wiki "Cell Reset"; the flag's bit after xEdit). A
+that never resets (CK wiki "Cell Reset"; the flag's bit after xEdit). The
+reset does not reach scripts (issue #478): their states and variables stay
+and `OnReset` is not sent, so a puzzle solved before a reset can show its
+starting faces while its script still counts it solved. The claw doors of
+`HallofStoriesKeyholeScript` are safe from that: their parts are flagged "No
+Respawn", or (Reachwater Rock, Vahlok's Tomb) their zone never resets. A
 `PlayAnimationAndWait` on an object at rest whose state ignores the event
 returns false at once (TODO(unverified): what the original does): shut
 gates ignore the `close` that `default2StateActivator`'s `OnLoad` sends,
@@ -223,7 +230,10 @@ blocking a trap; models whose graph plays the NIF's own sequences do not
 move; models that move by themselves stand still until sent an event; the
 clips' sounds; an object that is disabled keeps its graph; an object created
 at run time, and one whose base is not an `ACTI` (furniture, traps of
-another kind), has none.
+another kind), has none. So the lever of
+Bleak Falls Barrow's pillar puzzle, a piece of furniture, does not move; a
+wrong answer there activates four `DartTrap`s, which fire nothing, as
+`Weapon.Fire` is not done.
 
 `ObjectReference.AddDependentAnimatedObjectReference` makes another actor
 play what `PlayIdle` then plays on this one, until
@@ -469,8 +479,8 @@ nothing on it.
 Trigger volumes report the player and every actor the AI runs: an actor is
 sensed with its capsule against the volumes near it, leaves them when it is
 disabled or no longer run, and enters when its cell loads around it.
-`OnTriggerEnter`, `OnTriggerLeave` and `OnTrigger` (on entering, then every
-second) go to the trigger's scripts with that actor, and
+`OnTriggerEnter`, `OnTriggerLeave` and `OnTrigger` (on entering, then twice a
+second: CK wiki "OnTrigger - ObjectReference") go to the trigger's scripts with that actor, and
 `GetTriggerObjectCount` counts who is inside. Who is inside is saved, so a
 load does not enter again. An entry that comes before the trigger's scripts
 are attached waits for them.
@@ -484,8 +494,8 @@ not list it in is in the world there, and after a load.
 A package's `VMAD` fragment runs on begin, end and change, with the actor,
 before `OnPackageStart`, `OnPackageEnd` and `OnPackageChange`.
 
-What counts inside a volume, the `OnTrigger` rate and the order of fragment
-and event are unverified.
+What counts inside a volume, the `OnTrigger` on entering and the order of
+fragment and event are unverified.
 
 ## Exit summary
 
