@@ -502,7 +502,8 @@ pub struct CellRef {
     pub teleport: Option<DoorLink>,
     /// The base object is a door: its collision follows its open state.
     pub door: bool,
-    /// The base object is an activator: its model may have a graph.
+    /// The base object is an activator or a dragon perch: its model may have
+    /// a graph.
     pub activator: bool,
     /// The graph of its model ([`crate::objects`]).
     pub object: Option<Arc<crate::objects::ObjectModel>>,

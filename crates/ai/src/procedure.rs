@@ -1022,7 +1022,10 @@ impl Procedure {
             return self.stand();
         }
         if i.status == MoveStatus::Failed && matches!(self.phase, Phase::Going { .. }) {
-            return self.stand();
+            return self.idle(i.rng, (1.0, 3.0));
+        }
+        if let Some(order) = self.retry(i) {
+            return order;
         }
         self.go(centre, Gait::Walk, tolerance, Then::Stand)
     }
@@ -1921,6 +1924,25 @@ mod tests {
             sim.tick(&mut p, Some(goal), 0.0, Some(near));
         }
         assert!(sim.at.distance(goal) <= MIN_TOLERANCE + 1.0);
+    }
+
+    /// A walk that failed (a step, a body in the way) is taken up again:
+    /// whoever waits for the escort to arrive would wait for ever.
+    #[test]
+    fn an_escort_that_failed_to_get_there_tries_again() {
+        let goal = Vec3::new(900.0, 0.0, 0.0);
+        let mut sim = Sim::new(Vec3::ZERO);
+        let mut p = Procedure::new(ProcedureKind::Escort);
+        let near = Some(Vec3::new(-50.0, 0.0, 0.0));
+        sim.tick(&mut p, Some(goal), 0.0, near);
+        sim.status = MoveStatus::Failed;
+        let o = sim.tick(&mut p, Some(goal), 0.0, near);
+        assert_eq!(o, Order::Stand);
+        sim.status = MoveStatus::Idle;
+        let again = (0..200)
+            .map(|_| sim.tick(&mut p, Some(goal), 0.0, near))
+            .any(|o| matches!(o, Order::Go { .. }));
+        assert!(again, "stood for ever: {:?}", p.phase);
     }
 
     #[test]

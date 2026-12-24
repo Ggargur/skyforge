@@ -1568,12 +1568,14 @@ impl Instance {
         }
     }
 
-    /// Has `UserControlled` clips stand at their start time, since nothing
-    /// here controls them: the frames objects rest in. Without this they
-    /// play round, as the actors' graphs still have it.
+    /// Has `UserControlled` clips stand at their
+    /// `userControlledTimeFraction` of their length, since nothing here
+    /// controls them: the frames objects rest in (an opened door's frame
+    /// has 1). Without this they play round, as the actors' graphs still
+    /// have it.
     ///
-    /// TODO(unverified): the clip's `userControlledTimeFraction` is not
-    /// read.
+    /// TODO(unverified): a variable bound to the fraction is not read; no
+    /// object's graph in the game's data binds one.
     pub fn hold_user_controlled(&mut self) {
         self.held = true;
     }
@@ -2628,7 +2630,12 @@ impl Instance {
             return;
         };
         let len = Self::clip_length(p, graph, id, node);
-        let start = c.start_time.clamp(0.0, len);
+        let held = self.held && c.mode == ClipMode::UserControlled;
+        let start = match held {
+            true if c.time_fraction.is_nan() => 0.0,
+            true => c.time_fraction.clamp(0.0, 1.0) * len,
+            false => c.start_time.clamp(0.0, len),
+        };
         if ctx.sync.is_some() && !ctx.follower {
             self.lead(p, graph, id, c);
         }
@@ -2662,7 +2669,6 @@ impl Instance {
         if c.mode == ClipMode::SinglePlay && Self::replays(ctx) {
             self.slots.remove(&key(graph, id));
         }
-        let held = self.held && c.mode == ClipMode::UserControlled;
         let (slot, active) = self.slot(key(graph, id), Rt::Clip { time: start });
         let Rt::Clip { time: before } = slot.rt else {
             return;

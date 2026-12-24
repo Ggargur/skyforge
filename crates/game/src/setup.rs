@@ -111,6 +111,7 @@ pub fn assemble_interior(
         &attach,
     );
     crate::names::set_pick_roles(world, &mut refs);
+    crate::objects::mark_perches(world, &mut refs);
     crate::objects::attach(&|p| world.read_asset(p), &mut refs);
     let water_plane = scene.water.filter(|_| water.interior_planes).and_then(|w| {
         let style = crate::water::style_of(world, w.water_type?)?;

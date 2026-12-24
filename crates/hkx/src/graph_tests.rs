@@ -64,6 +64,7 @@ fn clip(name: &str, animation: &str, mode: ClipMode, triggers: Vec<ClipTrigger>)
             crop_end: 0.0,
             start_time: 0.0,
             enforced_duration: 0.0,
+            time_fraction: 0.0,
             flags: 0,
             triggers,
         }),
@@ -2586,5 +2587,39 @@ fn a_machine_in_sync_with_the_sneak_starts_in_its_state() {
             "{name}: {:?}",
             a.active_states(&p)
         );
+    }
+}
+
+#[test]
+fn a_held_user_controlled_clip_stands_at_its_time_fraction() {
+    for (fraction, at) in [
+        (1.0, 4.0),
+        (0.25, 1.0),
+        (0.0, 0.0),
+        (9.0, 4.0),
+        (-1.0, 0.0),
+        (f32::NAN, 0.0),
+    ] {
+        let mut frame = clip(
+            "Held",
+            "Animations\\idle.hkx",
+            ClipMode::UserControlled,
+            Vec::new(),
+        );
+        let NodeKind::Clip(c) = &mut frame.kind else {
+            unreachable!()
+        };
+        c.time_fraction = fraction;
+        let mut g = graph();
+        g.root = Some(g.nodes.len() as u32);
+        g.nodes.push(frame);
+        let mut p = Project::new(character("male"), vec![("Behaviors\\Root.hkx".into(), g)]);
+        p.set_length(IDLE as usize, 4.0);
+        let mut a = Instance::new(&p);
+        a.hold_user_controlled();
+        for _ in 0..3 {
+            let clips = a.update(&p, 0.5);
+            assert_eq!(clips[0].time, at, "fraction {fraction}");
+        }
     }
 }

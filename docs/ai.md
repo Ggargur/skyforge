@@ -336,6 +336,11 @@ and plays `IdleExecutionerChop` on him, and his clip cuts off his head.
   actor stands until the stuck rule gives up; it used to step over the
   point and back, walking on the spot (issue #346). A path that ends within
   the goal's tolerance is walked on until the actor arrives.
+- A walker that stalls twice on one walk asks for a path through the middle
+  of each navmesh edge instead of the one pulled tight round the corners:
+  what stands at a corner can reach into the navmesh (the pillar of the
+  stairs in Helgen's tower held Ralof there). An escort whose walk fails all
+  the same waits a moment and tries again. Both are unverified.
 
 **Stairs.** The capsule's autostep fails on steep stairs at walking speed
 (the Bannered Mare's are 21 units high per 16 deep). When a walker is
@@ -410,6 +415,19 @@ brings a dragon in the air down where it is. A `Sit` (or an idle marker)
 lands it at the place the package names; on the ground the AI walks it to
 the marker. The graph's perch events (`FlyStopPerch`) are not used.
 
+A dragon perch is a `FURN` whose marker flags have "Is Perch" (xEdit). One
+whose model's behaviour graph knows `Open` (in `Skyrim.esm` the wall of
+Helgen's tower alone) is flown to straight from where the dragon is, held at
+its own height, and sent `Open` once the dragon sits there
+(TODO(unverified): the source of that event in the game). The wall's script
+takes it from there. The dragon stays on it until its package asks for
+something else, and a scene's package counts as arrived. Other perches are
+landed at as any place, on the ground under them.
+
+A package whose tree hovers and waits between shouts
+(`dunCGAlduinShoutFromHoverMultipleTargetsRepeatTemplate`) hovers; the
+shouts themselves are not done.
+
 A `Patrol` whose first marker is in the air (more than 500 units above the
 ground under it; TODO(unverified)) is flown marker by marker. One that
 starts on the ground is walked, and a flier in the air comes down for it.
@@ -424,7 +442,9 @@ goes back to the first visit (A, B, A, C never reaches C). The opening's
 `MQ101AlduinApproachPatrol` takes Alduin over Helgen this way. Not done: a
 patrol's end fragment from the air, and walking a repeatable chain back.
 
-**Fights.** An actor that flies and has a foe flies a fight
+**Fights.** A package with "Ignore Combat" (CK wiki "Package Flags") flies
+the dragon instead of its fight. Else an actor that flies and has a foe
+flies a fight
 (`sky_ai::dragon::Brain`), by its combat style's flight data (`CSFL`: hover
 chance, dive bomb chance, ground attack chance, hover time, ground attack
 time, perch attack chance and time, flying attack chance). It circles its

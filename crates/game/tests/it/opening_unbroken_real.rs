@@ -17,6 +17,8 @@ use winit::keyboard::KeyCode;
 
 use crate::common::Headless;
 
+/// On the inn's upper floor, past the trigger of stage 130.
+const UPSTAIRS: glam::Vec3 = glam::Vec3::new(17250.0, -84050.0, 8850.0);
 /// Aliases of `MQ101`.
 const ALDUIN: u32 = 30;
 const HEADSMAN: u32 = 47;
@@ -29,6 +31,21 @@ const CARPET: glam::Vec3 = glam::Vec3::new(14777.0, -82934.0, 8426.0);
 const GAME_HOUR: GlobalFormId = GlobalFormId(0x38);
 /// Where `MQ101AlduinPerch1` lands the dragon, on the tower.
 const PERCH: glam::Vec3 = glam::Vec3::new(16642.99, -81298.53, 9143.19);
+/// `dunCGTowerHole01REF`, the wall of the tower Alduin breaks.
+const WALL: glam::Vec3 = glam::Vec3::new(15105.0, -83262.0, 8842.0);
+/// From the stairs through the broken wall, over the inn's roof and down
+/// to its upper floor.
+const INTO_THE_INN: [glam::Vec3; 6] = [
+    glam::Vec3::new(14900.0, -83420.0, 9100.0),
+    glam::Vec3::new(15105.0, -83300.0, 9100.0),
+    glam::Vec3::new(15600.0, -83350.0, 8900.0),
+    glam::Vec3::new(16500.0, -83900.0, 9000.0),
+    glam::Vec3::new(17000.0, -83900.0, 9000.0),
+    glam::Vec3::new(17200.0, -83950.0, 8800.0),
+];
+/// Through the lower floor to the plane of stage 130's trigger, for one who
+/// falls short of the roof and is caught under it.
+const UNDER_THE_ROOF: glam::Vec3 = glam::Vec3::new(17230.0, -83320.0, 8520.0);
 /// Over an hour of play at fifteen frames a second: the run takes 60,000.
 const MAX_FRAMES: u32 = 120_000;
 
@@ -240,6 +257,12 @@ struct Follower {
     turns: f32,
     frames: u32,
     was_at: glam::Vec3,
+    /// Jumps made because it was caught, and frames left of backing off.
+    caught: u32,
+    back: u32,
+    /// Where Ralof was, and frames he has stood close by while it waited.
+    leader_was: glam::Vec3,
+    waited: u32,
 }
 
 impl Follower {
@@ -272,8 +295,22 @@ impl Follower {
         let me = r.session.runtime().expect("scripts").player();
         let here = position(r, me);
         self.watch(r);
+        if self.back > 0 {
+            self.back -= 1;
+            let mut input = Input::default();
+            if self.forward {
+                self.forward = false;
+                input.keys.push(Self::key(KeyCode::KeyW, false));
+            }
+            input.keys.push(Self::key(KeyCode::KeyS, self.back > 0));
+            step(r, &input);
+            return;
+        }
+        // The trail is at Ralof's feet, the player's position 120 above
+        // its own: a point a turn of the stairs below is not reached.
         while self.at + 1 < self.trail.len()
-            && self.trail[self.at].truncate().distance(here.truncate()) < 90.0
+            && self.trail[self.at].truncate().distance(here.truncate()) < 55.0
+            && (self.trail[self.at].z + 120.0 - here.z).abs() < 100.0
         {
             self.at += 1;
         }
@@ -283,6 +320,16 @@ impl Follower {
         let near = if inside { 30.0 } else { 90.0 };
         let go = r.session.player_controls().movement
             && (to.truncate().length() > near || (!inside && self.at + 1 < self.trail.len()));
+        // No actor walks through the player: one who stands in Ralof's way
+        // on the stairs or at the door steps back.
+        let leader = position(r, alias(r, RALOF));
+        let close = leader.distance(here - glam::Vec3::Z * 120.0) < 150.0;
+        let stands = !go && close && leader.distance(self.leader_was) < 5.0;
+        self.waited = if stands { self.waited + 1 } else { 0 };
+        self.leader_was = leader;
+        if self.waited > 450 {
+            (self.waited, self.back) = (0, 30);
+        }
         let mut input = Input::default();
         if go != self.forward {
             self.forward = go;
@@ -305,6 +352,18 @@ impl Follower {
         } else if self.frames % 30 == 29 {
             if go && here.distance(self.was_at) < 40.0 {
                 input.keys.push(Self::key(KeyCode::Space, true));
+                // Jumping did not do it: back a little way.
+                self.caught += 1;
+                if self.caught.is_multiple_of(3) {
+                    // A few steps back first: a straight line to the
+                    // next point can have the stair's pillar in it.
+                    let off = |p: &glam::Vec3| (*p + glam::Vec3::Z * 120.0).distance(here);
+                    let trail = self.trail.iter().take(self.at + 1).enumerate();
+                    let near = trail.min_by(|a, b| off(a.1).total_cmp(&off(b.1)));
+                    // A fall off the stairs leaves it far down the way.
+                    self.at = near.map_or(0, |(i, _)| i).min(self.at.saturating_sub(3));
+                    self.back = 8;
+                }
             }
             self.was_at = here;
         }
@@ -317,15 +376,97 @@ impl Follower {
         }
     }
 
+    /// Walks straight at `to`, jumping all the way when `jump`.
+    fn head(&mut self, r: &mut Headless, to: glam::Vec3, jump: bool) {
+        use std::f32::consts::{PI, TAU};
+        let me = r.session.runtime().expect("scripts").player();
+        let to = to - position(r, me);
+        let go = r.session.player_controls().movement && to.truncate().length() > 40.0;
+        let mut input = Input::default();
+        if go != self.forward {
+            self.forward = go;
+            input.keys.push(Self::key(KeyCode::KeyW, go));
+        }
+        if go {
+            let yaw = r.session.camera().yaw;
+            let off = (to.y.atan2(to.x) - yaw + PI).rem_euclid(TAU) - PI;
+            let dx = -off / self.turns.max(1e-6);
+            input.pointer.push(Pointer::Motion { dx, dy: 0.0 });
+        }
+        if jump {
+            let ground = r.session.player_grounded();
+            input.keys.push(Self::key(KeyCode::Space, ground));
+        }
+        step(r, &input);
+    }
+
     /// Follows until `MQ101DragonAttack` has done `stage`.
     fn to(&mut self, r: &mut Headless, stage: u16) {
         let mut frames = 0;
         while !attack_done(r, stage) {
-            assert!(frames < 6000, "no stage {stage} of the attack");
+            assert!(
+                frames < 6000,
+                "no stage {stage} of the attack: at {}, Ralof at {}",
+                position(r, r.session.runtime().expect("scripts").player()),
+                position(r, alias(r, RALOF))
+            );
             self.frame(r);
             frames += 1;
         }
     }
+}
+
+/// From the top of the stairs: Alduin breaks the wall and leaves it, and
+/// the player jumps through the hole to the inn and drops to its upper
+/// floor, past the triggers of stages 120 and 130. Whether he was seen at the wall: one who waited long
+/// finds it broken and him gone.
+fn jump_to_the_inn(r: &mut Headless, follower: &mut Follower) -> bool {
+    follower.stop(r);
+    let alduin = alias(r, ALDUIN);
+    let at_the_wall = |r: &Headless| position(r, alduin).distance(WALL) < 300.0;
+    let (mut came, mut frames) = (false, 0);
+    // Stage 103 is the wall's script, on the graph's `Begin`.
+    while !(attack_done(r, 103) && !at_the_wall(r)) {
+        came |= at_the_wall(r);
+        assert!(frames < 3000, "the wall stands, seen there: {came}");
+        step(r, &Input::default());
+        frames += 1;
+    }
+    let me = r.session.runtime().expect("scripts").player();
+    let mut next = 0;
+    let mut frames = 0;
+    // Where it was, and frames left of going round what caught it.
+    let (mut was_at, mut round) = (position(r, me), 0u32);
+    while !attack_done(r, 130) {
+        assert!(frames < 1500, "not at the inn: {}", position(r, me));
+        let here = position(r, me).truncate();
+        if here.distance(INTO_THE_INN[next].truncate()) < 120.0 && next + 1 < INTO_THE_INN.len() {
+            next += 1;
+        }
+        // It lands on the roof, or through it on the upper floor.
+        let under = position(r, me);
+        round = round.saturating_sub(1);
+        if frames % 30 == 29 {
+            if next >= 2 && under.distance(was_at) < 30.0 {
+                round = 90;
+            }
+            was_at = under;
+        }
+        let to = if round > 0 {
+            UNDER_THE_ROOF
+        } else if under.x > 16500.0 && under.z < 8950.0 {
+            UPSTAIRS
+        } else {
+            INTO_THE_INN[next]
+        };
+        // No jump at first: it would hold it under the roof.
+        follower.head(r, to, next >= 2 && round < 45);
+        frames += 1;
+    }
+    follower.stop(r);
+    assert!(position(r, me).x > WALL.x, "not through the wall");
+    assert!(!r.session.runtime().expect("scripts").is_dead(me));
+    came
 }
 
 /// Stands still for a minute.
@@ -351,10 +492,11 @@ fn load_in_the_tower(r: &mut Headless, name: &str, before: u16) {
 }
 
 /// Stage 25 of the attack shuts the tower's door behind the player, and 30
-/// comes from the scene inside once Ralof and Ulfric have spoken.
+/// comes from the scene inside once Ralof and Ulfric have spoken. From
+/// there the way goes up the stairs and through the wall Alduin breaks.
 #[test]
 #[ignore = "needs SKYRIM_DATA"]
-fn ralof_is_followed_from_stage_160_into_the_tower() {
+fn ralof_is_followed_from_stage_160_through_the_tower_to_the_inn() {
     let Some(mut r) = new_game() else {
         return;
     };
@@ -369,7 +511,9 @@ fn ralof_is_followed_from_stage_160_into_the_tower() {
     let me = r.session.runtime().expect("scripts").player();
     let alive = |r: &Headless| assert!(!r.session.runtime().expect("scripts").is_dead(me));
 
-    Follower::default().to(&mut r, 30);
+    let mut straight = Follower::default();
+    straight.to(&mut r, 40);
+    assert!(jump_to_the_inn(&mut r, &mut straight), "no Alduin");
     alive(&r);
 
     // Again, by one who waits at each stop and loads on the way. The way
@@ -385,15 +529,20 @@ fn ralof_is_followed_from_stage_160_into_the_tower() {
     let mut slow = seen;
     slow.stop(&mut r);
     slow.to(&mut r, 25);
-    // No wait here: the scene inside goes on without the player and does
-    // stage 30 within seconds.
-    slow.stop(&mut r);
+    // Saved first: stage 30 can come while it stands.
     save_as(&mut r, "inside");
     let seen = slow.clone();
+    dawdle(&mut r, &mut slow);
     slow.to(&mut r, 30);
     load_in_the_tower(&mut r, "inside", 30);
     let mut slow = seen;
     slow.stop(&mut r);
-    slow.to(&mut r, 30);
+    slow.to(&mut r, 40);
+    dawdle(&mut r, &mut slow);
+    save_as(&mut r, "at-the-wall");
+    jump_to_the_inn(&mut r, &mut slow);
+    // The wall that opened stands open after a load.
+    load_in_the_tower(&mut r, "at-the-wall", 120);
+    jump_to_the_inn(&mut r, &mut slow);
     alive(&r);
 }

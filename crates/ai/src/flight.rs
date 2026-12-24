@@ -213,8 +213,11 @@ pub enum Wish {
     Orbit { centre: Vec3, radius: f32 },
     /// Hang over `at`.
     Hover { at: Vec3 },
-    /// Come down at `at` (a perch, or what the package sits on).
-    Perch { at: Vec3 },
+    /// Come down at `at` (a perch, or what the package sits on: `on`).
+    Perch {
+        at: Vec3,
+        on: Option<sky_loadorder::GlobalFormId>,
+    },
     /// A `Patrol`: along the chain of linked references from `start`,
     /// by air where the chain is in the air.
     Patrol { start: sky_loadorder::GlobalFormId },

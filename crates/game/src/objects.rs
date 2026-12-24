@@ -21,6 +21,7 @@
 use std::collections::{BTreeSet, HashMap};
 use std::sync::{Arc, Mutex, OnceLock};
 
+use crate::furniture::FurnitureRecord;
 use glam::Mat4;
 use sky_hkx::AnimationContainer;
 use sky_hkx::graph::{ClipSample, Instance, Project};
@@ -161,6 +162,19 @@ impl ObjectModel {
                 })
                 .collect(),
         )
+    }
+}
+
+/// "Is Perch" among a `FURN`'s `MNAM` flags (xEdit's
+/// `wbDefinitionsTES5.pas`).
+const IS_PERCH: u32 = 0x0400_0000;
+
+/// Marks the dragon perches among `refs` for [`attach`]: Helgen's tower
+/// wall is one, with a graph.
+pub(crate) fn mark_perches(world: &sky_world::World<'_>, refs: &mut [crate::adapt::CellRef]) {
+    for r in refs.iter_mut().filter(|r| !r.activator) {
+        let perch = r.base.and_then(|b| FurnitureRecord::read(world, b));
+        r.activator = perch.is_some_and(|f| f.flags & IS_PERCH != 0);
     }
 }
 
