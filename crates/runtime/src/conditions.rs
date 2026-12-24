@@ -6,6 +6,7 @@ use std::sync::Arc;
 
 use sky_conditions::{Cond, Persuasion, Queries, Subjects};
 use sky_loadorder::GlobalFormId;
+use sky_records::package::interrupt;
 use sky_papyrus::{Value, Vm};
 use sky_records::quest::{
     ALIAS_ALLOW_DEAD, ALIAS_ALLOW_DESTROYED, ALIAS_ALLOW_DISABLED, ALIAS_ALLOW_RESERVED,
@@ -637,6 +638,20 @@ impl Queries for StateQueries<'_> {
     }
     fn is_in_favor_state(&mut self, actor: GlobalFormId) -> bool {
         self.st.is_doing_favor(actor)
+    }
+    // CK wiki "GetAllowWorldInteractions"
+    // (<https://ck.uesp.net/wiki/GetAllowWorldInteractions>). For an actor
+    // whose package is not known (it is not loaded) it stays unevaluated.
+    fn allows_world_interactions(&mut self, reference: GlobalFormId) -> Option<bool> {
+        if reference == self.st.player || self.st.npc_base(reference).is_none() {
+            // TODO(unverified): the player counts as an actor with none.
+            return (reference != self.st.player).then_some(true);
+        }
+        if self.st.is_doing_favor(reference) {
+            return Some(true);
+        }
+        let flags = self.st.interrupt_flags(reference)?;
+        Some(flags & interrupt::WORLD_INTERACTIONS != 0)
     }
     fn teammate_count(&mut self) -> usize {
         self.st.teammate_count()

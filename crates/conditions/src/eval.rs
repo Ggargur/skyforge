@@ -244,6 +244,11 @@ pub trait Queries {
         let _ = actor;
         false
     }
+    /// `GetAllowWorldInteractions`; None while it cannot be said.
+    fn allows_world_interactions(&mut self, reference: GlobalFormId) -> Option<bool> {
+        let _ = reference;
+        None
+    }
     /// `GetPlayerTeammateCount`.
     fn teammate_count(&mut self) -> usize {
         0
@@ -996,6 +1001,10 @@ fn function(
             None => 0.0,
         },
         453 => on_ref(q, &|q, s| b(q.is_player_teammate(s))),
+        503 => match on {
+            Some(s) => b(q.allows_world_interactions(s)?),
+            None => 0.0,
+        },
         635 => on_ref(q, &|q, s| b(q.is_in_favor_state(s))),
         454 => q.teammate_count() as f32,
         // No scenes or summons yet.

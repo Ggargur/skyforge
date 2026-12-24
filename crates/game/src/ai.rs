@@ -29,7 +29,7 @@ use sky_conditions::Cond;
 use sky_hkx::graph::Project;
 use sky_loadorder::GlobalFormId;
 use sky_physics::{CollisionWorld, PLAYER, PlayerConfig};
-use sky_records::package::PackageSchedule;
+use sky_records::package::{InterruptOverride, PackageSchedule};
 use sky_records::{FormRef, Navm, Pack, RecordView};
 use sky_render::{ActorRecipe, ClipMix};
 use sky_runtime::{DefaultAction, PackagePhase, Runtime};
@@ -85,6 +85,7 @@ struct RawBranch {
     /// The data inputs (`PKC2`) the procedure reads.
     inputs: Vec<u8>,
     conditions: Vec<Cond>,
+    interrupts: InterruptOverride,
 }
 
 /// What one `PACK` record contributes, owned.
@@ -149,6 +150,7 @@ fn read_raw(world: &World<'_>, id: GlobalFormId) -> Option<RawPackage> {
                         children: b.root.map_or(0, |r| r.0),
                         procedure: b.procedure.as_deref().map(str::to_owned),
                         inputs: b.inputs.clone(),
+                        interrupts: b.interrupts,
                         conditions: b
                             .conditions
                             .iter()
@@ -326,7 +328,10 @@ pub fn load_package(world: &World<'_>, id: GlobalFormId) -> Option<Package> {
                 procedure: ProcedureKind::named(name),
                 location,
                 target,
-                allow: allow_of(&b.inputs, &names, &chain_refs),
+                allow: sky_ai::procedure::Allow {
+                    interrupts: b.interrupts,
+                    ..allow_of(&b.inputs, &names, &chain_refs)
+                },
             }
         })
         .collect();

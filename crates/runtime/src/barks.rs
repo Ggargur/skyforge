@@ -17,6 +17,15 @@
 //! | bash | `BASH` | the one bashing | it starts a bash |
 //! | flee | `FLEE` | the one fleeing | it turns to run from the fight |
 //!
+//! A friend's blow (one the victim does not fight) draws `HIT_` only when
+//! the victim's package has "Friendly fire comments" (CK wiki "Package
+//! Flags", <https://ck.uesp.net/wiki/Package_Flags>; who is a friend is as
+//! "Friendly Fire", <https://ck.uesp.net/wiki/Friendly_Fire>, has it for
+//! the player). TODO(unverified): that the same holds between others, and
+//! for the player's teammates. The page's "Reaction to player actions"
+//! and "Greet corpse behavior" gate lines not done here (a weapon swung,
+//! a thing knocked over, `NoticeCorpse`).
+//!
 //! The lines go through the path of the ambient ones
 //! ([`crate::Runtime::take_say_requests`]): the first valid response of the
 //! subtype's topics, voiced where the speaker stands. The names of the
@@ -65,6 +74,8 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use sky_loadorder::GlobalFormId;
+use sky_records::package::interrupt;
+use sky_records::social::{REACTION_ALLY, REACTION_FRIEND};
 use sky_records::dialogue::{
     SUBTYPE_ASSAULT, SUBTYPE_ASSAULT_NC, SUBTYPE_BLEEDOUT, SUBTYPE_BLOCK, SUBTYPE_DEATH,
     SUBTYPE_FLEE, SUBTYPE_HIT, SUBTYPE_MURDER, SUBTYPE_MURDER_NC, SUBTYPE_PICKPOCKET,
@@ -259,9 +270,29 @@ impl State {
         {
             self.bark(a, SUBTYPE_POWER_ATTACK, false);
         }
-        if let Some(subtype) = victim_subtype(h.blocked, outcome) {
+        if let Some(subtype) = victim_subtype(h.blocked, outcome)
+            && !self.silent_friend(h, subtype)
+        {
             self.bark(h.target, subtype, outcome == HitOutcome::Killed);
         }
+    }
+
+    /// Whether `subtype` is the `HIT_` line for friendly fire its victim's
+    /// package forbids: a blow of a friend, an ally or (of the player) a
+    /// teammate that the victim does not fight.
+    fn silent_friend(&mut self, h: &Hit, subtype: [u8; 4]) -> bool {
+        let Some(attacker) = h.attacker.filter(|_| subtype == SUBTYPE_HIT) else {
+            return false;
+        };
+        if self.combat_target(h.target) == Some(attacker) {
+            return false;
+        }
+        let friend = (attacker == self.player && self.is_teammate(h.target))
+            || matches!(
+                self.actor_reaction(h.target, attacker),
+                REACTION_ALLY | REACTION_FRIEND
+            );
+        friend && !self.package_allows(h.target, interrupt::FRIENDLY_FIRE_COMMENTS)
     }
 
     /// Whether `actor` fights the player or would attack it on sight.

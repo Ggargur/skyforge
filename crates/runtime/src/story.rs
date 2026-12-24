@@ -75,6 +75,7 @@ use std::sync::Arc;
 
 use sky_conditions::Cond;
 use sky_loadorder::GlobalFormId;
+use sky_records::package::interrupt;
 use sky_records::story::{StoryNode, StoryNodeKind};
 
 use crate::ambient::{Mood, Nearby};
@@ -620,7 +621,10 @@ impl State {
                     && !self.scenes.packages.contains_key(&n.actor)
             })
             .collect();
-        free.retain(|n| self.is_dead(n.actor) != Some(true));
+        free.retain(|n| {
+            self.is_dead(n.actor) != Some(true)
+                && self.package_allows(n.actor, interrupt::RANDOM_CONVERSATIONS)
+        });
         if free.len() < 2 {
             return;
         }
