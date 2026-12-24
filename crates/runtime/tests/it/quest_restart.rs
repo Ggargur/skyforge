@@ -5,7 +5,6 @@ use sky_esp::testutil::{group, record, sub, tes4, zstr};
 use sky_loadorder::GlobalFormId;
 use sky_papyrus::testutil::Script;
 use sky_papyrus::{MemoryLog, MemorySource, ObjRef, Value};
-use sky_records::RecordView;
 use sky_records::quest::{
     LOG_COMPLETE_QUEST, QUEST_ALLOW_REPEATED_STAGES, QUEST_RUN_ONCE, STAGE_START_UP,
 };
@@ -192,13 +191,16 @@ fn a_start_that_cannot_fill_its_aliases_resets_nothing() {
     assert_eq!(rt.journal_quests().iter().filter(|e| e.0 == q).count(), 1);
 }
 
+/// Running, completed and the log of a journal row.
+type Row = (bool, bool, Vec<(u16, u16)>);
+
 /// The journal keeps the finished run beside the new one, until the new
 /// one is over; the stats count the quest once. A save between the runs
 /// keeps both.
 #[test]
 fn the_finished_run_stays_in_the_journal_and_is_counted_once() {
     let q = gid(JOB);
-    let rows = |rt: &Runtime| -> Vec<(bool, bool, Vec<(u16, u16)>)> {
+    let rows = |rt: &Runtime| -> Vec<Row> {
         let all = rt.journal_quests();
         all.into_iter()
             .filter(|e| e.0 == q)
