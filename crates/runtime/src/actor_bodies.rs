@@ -20,7 +20,7 @@
 //!   as the base is not resolved.
 //! - **Shake**: strength 0..1; no source is the player; a duration of 0 is
 //!   the game setting `fCameraShakeTime`. Skyrim.esm sets none of the
-//!   settings, so a plugin's `GMST` is taken, else the CK wiki's values
+//!   settings, so a positive `GMST` of a plugin is taken, else the CK wiki's values
 //!   ("Category:Settings"), read from a search excerpt. The falloff is
 //!   this module's own reading of two of their names, TODO(unverified):
 //!   full up to `fCameraShakeDistFadeStart`, then down in a line to
