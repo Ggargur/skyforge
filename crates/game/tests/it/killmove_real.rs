@@ -325,6 +325,7 @@ impl Duel {
             grounded: true,
             sprinting: false,
             sneaking: false,
+            swimming: false,
             drawn: self.drawn,
             pose: None,
         };
