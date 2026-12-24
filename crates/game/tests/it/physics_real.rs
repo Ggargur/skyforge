@@ -816,3 +816,73 @@ fn hanging_game_stays_on_its_hook() {
     }
     assert_eq!(w.stats().active_bodies, 0);
 }
+
+/// Lake Ilinalta and the river at Riverwood: the player put under water
+/// comes up and floats, and swimming level any of eight ways it gets back
+/// on its feet on a shore.
+#[test]
+#[ignore = "needs SKYRIM_DATA"]
+fn swims_in_the_lake_and_the_river_and_climbs_out() {
+    let Some(data) = data_dir() else { return };
+    let setup = sky_game::exterior::open_worldspace(&data, None, None, "Tamriel", (0, -14))
+        .expect("Tamriel");
+    let world = Arc::clone(&setup.world);
+    let spots = [
+        ("lake", Vec3::new(-15616.0, -59264.0, 0.0), 600.0),
+        ("river", Vec3::new(5376.0, -53888.0, -130.0), 30.0),
+    ];
+    for (name, at, surface) in spots {
+        let mut stuck = Vec::new();
+        for way in 0..8 {
+            let mut stream = ExteriorStream::new(
+                Arc::clone(&world),
+                setup.worldspace,
+                StreamConfig::default(),
+                THREADS,
+            );
+            let mut rig = rig(&world, Arc::clone(&setup.vfs), at);
+            let mut scene = RecordingScene::default();
+            let mut before = |rig: &mut Rig, feet: Vec3| {
+                stream.update(
+                    &mut PhysicsSink {
+                        scene: &mut scene,
+                        world: Some(&mut rig.world),
+                    },
+                    feet,
+                    STEP,
+                );
+                stream.ready_around(feet, 0)
+            };
+            walk(&mut rig, &[(0.0, STEP, Gait::Run, false)], &mut before);
+            for _ in 0..(40.0 / STEP) as usize {
+                let feet = rig.player().feet();
+                let ready = before(&mut rig, feet);
+                rig.frame(&MoveInput::default(), STEP, ready);
+            }
+            assert!(rig.swimming(), "{name}: {}", rig.player().feet());
+            let z = rig.player().feet().z;
+            assert!((z - (surface - 100.0)).abs() < 2.0, "{name}: {z}");
+            let heading = way as f32 * std::f32::consts::FRAC_PI_4;
+            let mut out = None;
+            for i in 0..(120.0 / STEP) as usize {
+                let feet = rig.player().feet();
+                let ready = before(&mut rig, feet);
+                let input = MoveInput {
+                    wish: Vec2::from_angle(heading),
+                    facing: Vec2::from_angle(heading),
+                    ..MoveInput::default()
+                };
+                rig.frame(&input, STEP, ready);
+                if !rig.swimming() && rig.player().grounded() {
+                    out = Some((i as f32 * STEP, rig.player().feet()));
+                    break;
+                }
+            }
+            eprintln!("{name} way {way}: out {out:?}, now {}", rig.player().feet());
+            if out.is_none() {
+                stuck.push(way);
+            }
+        }
+        assert!(stuck.len() < 2, "{name}: no way out going {stuck:?}");
+    }
+}
