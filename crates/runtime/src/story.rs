@@ -29,7 +29,8 @@
 //!   when it is random, until one consumes the event.
 //! - A quest node starts at most "num quests to run" of its quests (one
 //!   without that flag): in its order, or random. It skips a quest that
-//!   runs, one whose own conditions fail, one that was started less than
+//!   runs, one whose node conditions or own event conditions (`QUST`, after
+//!   `NEXT`) fail, one that was started less than
 //!   its "hours until reset" ago, and, with "do all before repeating", one
 //!   that has run in this round (once all have, the round starts over).
 //!   It starts nothing while "max concurrent" of its quests run.
@@ -548,7 +549,12 @@ impl State {
         {
             return false;
         }
-        if !self.story_passes(&q.conditions) {
+        let Some(def) = self.quest_def(q.quest) else {
+            return false;
+        };
+        // The node's conditions on the quest, then the quest's own on the
+        // event.
+        if !self.story_passes(&q.conditions) || !self.story_passes(&def.story_conditions) {
             return false;
         }
         let Some(event) = self.story.current.clone() else {

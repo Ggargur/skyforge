@@ -695,6 +695,7 @@ pub fn library() -> Vec<Script> {
         Script::new("Cell")
             .extends("Form")
             .func("", "IsInterior", nat("Bool", &[]))
+            .func("", "Reset", nat("None", &[]))
             .func("", "IsAttached", nat("Bool", &[])),
         Script::new("FormList")
             .extends("Form")

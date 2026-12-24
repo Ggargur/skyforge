@@ -895,12 +895,33 @@ pub struct ScriptHost {
     menu_mode: bool,
     /// What scripts changed in the last frame ([`ScriptHost::script_changes`]).
     script_changes: Vec<GlobalFormId>,
-    /// (trigger, occupant) entries waiting for the trigger's scripts.
-    entering: Vec<(GlobalFormId, GlobalFormId)>,
+    /// (trigger, occupant as the physics names it) entries waiting for the
+    /// trigger's scripts.
+    entering: Vec<(GlobalFormId, u64)>,
 }
 
-/// Most trigger entries waiting for their trigger to load.
+/// Most trigger entries waiting for their cell to load.
 const MAX_ENTERING: usize = 256;
+
+/// Whether `cell` still has references to load, or a save's to show again.
+/// A trigger that fires before what it activates has its graph activates
+/// nothing.
+fn loading(jobs: &VecDeque<Job>, cell: CellKey) -> bool {
+    jobs.iter().any(|j| match j {
+        Job::Load { cell: c, .. } | Job::Loaded { cell: c, .. } => *c == cell,
+        Job::Reshow { .. } => true,
+        _ => false,
+    })
+}
+
+/// The reference an occupant of a trigger volume stands for.
+fn occupant(rt: &Runtime, sensed: u64) -> GlobalFormId {
+    if sensed == PLAYER {
+        rt.player()
+    } else {
+        GlobalFormId(sensed)
+    }
+}
 
 impl ScriptHost {
     /// A host with no runtime yet: cells show by their static flags until
@@ -2261,53 +2282,74 @@ impl ScriptHost {
 
     /// Occupants entered or left trigger volumes: tells the runtime
     /// ([`Runtime::send_trigger`]) with the occupant, the player or an
-    /// actor. One who enters a volume whose reference has not loaded for
-    /// scripts yet is told when it has ([`ScriptHost::tick_triggers`]).
+    /// actor. One who enters a volume whose cell is still loading for
+    /// scripts, or before the game has started, is told when it has
+    /// ([`ScriptHost::tick_triggers`]), or as they leave.
     /// Returns how many handlers were queued.
     pub fn trigger_events(&mut self, events: &[TriggerEvent]) -> usize {
-        let Some(rt) = self.runtime.as_mut() else {
-            return 0;
-        };
         let mut n = 0;
         for e in events {
             let id = GlobalFormId(e.trigger);
-            let who = if e.occupant == PLAYER {
-                rt.player()
-            } else {
-                GlobalFormId(e.occupant)
-            };
+            let entry = (id, e.occupant);
             if !e.entered {
-                // Never told it entered: nothing to leave. A trigger
-                // unloaded with someone inside still gets the leave (a
-                // script counting occupants would never see them go).
-                match self.entering.iter().position(|&w| w == (id, who)) {
-                    Some(i) => drop(self.entering.remove(i)),
-                    None => n += rt.send_trigger(id, false, Some(who)),
+                let waited = self.entering.iter().position(|&w| w == entry);
+                if let Some(i) = waited {
+                    self.entering.remove(i);
                 }
-            } else if !self.table.entries.contains_key(&id) {
-            } else if rt.is_reference_loaded(id) {
-                n += rt.send_trigger(id, true, Some(who));
-            } else if self.entering.len() < MAX_ENTERING {
-                self.entering.push((id, who));
+                let Some(rt) = self.runtime.as_mut() else {
+                    continue;
+                };
+                let who = Some(occupant(rt, e.occupant));
+                // Gone before the rest of the cell was in: a loaded
+                // trigger still hears of who passed through.
+                if waited.is_some()
+                    && self.table.entries.contains_key(&id)
+                    && rt.is_reference_loaded(id)
+                {
+                    n += rt.send_trigger(id, true, who);
+                }
+                // The runtime drops the leave of one it does not hold as
+                // inside, and one whose entry waited may be: a save has
+                // them there. A trigger unloaded with someone inside still
+                // gets the leave (a script counting occupants would never
+                // see them go).
+                n += rt.send_trigger(id, false, who);
+                continue;
+            }
+            let Some(cell) = self.table.entries.get(&id).map(|e| e.cell) else {
+                continue;
+            };
+            let loading = loading(&self.jobs, cell);
+            match self.runtime.as_mut() {
+                Some(rt) if !loading && rt.is_reference_loaded(id) => {
+                    n += rt.send_trigger(id, true, Some(occupant(rt, e.occupant)));
+                }
+                // Its cell is still loading, or the game still starting:
+                // who is inside is not reported again.
+                _ if self.entering.len() < MAX_ENTERING => self.entering.push(entry),
+                _ => {}
             }
         }
         n
     }
 
     /// `dt` seconds of play: tells the entries that waited for their
-    /// trigger to load, and `OnTrigger` for whoever stays inside.
+    /// trigger's cell to load, and `OnTrigger` for whoever stays inside.
     pub fn tick_triggers(&mut self, dt: f32) -> usize {
         let Some(rt) = self.runtime.as_mut() else {
             return 0;
         };
         let mut n = 0;
-        let table = &self.table.entries;
+        let (table, jobs) = (&self.table.entries, &self.jobs);
         self.entering.retain(|&(id, who)| {
-            let loaded = rt.is_reference_loaded(id);
-            if loaded {
-                n += rt.send_trigger(id, true, Some(who));
+            let Some(e) = table.get(&id) else {
+                return false;
+            };
+            let ready = !loading(jobs, e.cell) && rt.is_reference_loaded(id);
+            if ready {
+                n += rt.send_trigger(id, true, Some(occupant(rt, who)));
             }
-            !loaded && table.contains_key(&id)
+            !ready
         });
         n + rt.tick_triggers(dt)
     }

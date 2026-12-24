@@ -242,14 +242,16 @@ impl State {
         *v = v.saturating_add(by);
     }
 
-    /// Completes `quest`, counting it the first time: only one with
+    /// Completes `quest`, counting it the first time it ever is (UESP
+    /// "Companions": a radiant quest done again "counts as 1"): only one with
     /// objectives (the Civil War has two dozen controller quests with
     /// none) and a type with a stat of its own ([`SIDE_QUESTS`] is left
     /// to the scripts). TODO(unverified): what the original counts as a
     /// quest.
     pub(crate) fn complete_quest(&mut self, quest: GlobalFormId) {
+        let counted = self.earlier_runs.get(&quest).is_some_and(|r| r.counted);
         let state = self.quest_state(quest);
-        if std::mem::replace(&mut state.completed, true) {
+        if std::mem::replace(&mut state.completed, true) || counted {
             return;
         }
         let kind = self

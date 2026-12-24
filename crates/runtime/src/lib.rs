@@ -67,8 +67,7 @@
 //! - `SetStage` on a stopped quest starts it first. A stage that does not
 //!   exist in the `QUST`, or one already done without the "allow repeated
 //!   stages" flag, is refused (returns false). The current stage is the
-//!   highest one set, counted afresh when a quest with that flag starts
-//!   again.
+//!   highest one set, counted afresh when the quest is reset.
 //! - Log entries: the first entry of a stage whose `CTDA` conditions
 //!   pass gives the complete/fail flags and the VMAD fragment with that
 //!   entry's index; no passing entry means no flags and no fragment. A
@@ -81,7 +80,9 @@
 //!   fragment script instance runs one stack at a time).
 //! - A shut-down stage stops the quest when its fragment ends.
 //! - Stopping a quest clears its aliases and keeps its stages and
-//!   objectives. A run-once quest cannot start again.
+//!   objectives until it starts again, which resets it (CK wiki "Quest
+//!   Data Tab"). A run-once quest cannot start again (TODO(unverified)).
+//!   The journal keeps a finished run of a reset quest.
 //! - Alias fills, in alias order: forced reference or location, unique
 //!   actor (the first `ACHR` in FormID order whose base is that actor; the
 //!   player base `00000007` gives the player), external alias (the other
@@ -382,8 +383,9 @@
 //!   running quest can become active (`SetActive(true)` returns false
 //!   otherwise) and stopping a quest clears it. `IsStopped` is simply
 //!   "not running", including a quest that never ran. `Reset` clears the
-//!   stage (to 0), stages done, objectives and the completed and failed
-//!   flags, and leaves the quest running, active and its aliases filled.
+//!   stage (to 0), stages done, log, objectives and the completed and
+//!   failed flags, and leaves the quest running, active and its aliases
+//!   filled; it does nothing to a stopped or a Run Once quest.
 //!   `CompleteAllObjectives`/`FailAllObjectives` mark every objective the
 //!   quest defines (`QOBJ`) or scripts touched, without displaying them.
 //!   `UpdateCurrentInstanceGlobal` returns whether its argument is a
@@ -498,7 +500,7 @@ pub use message::{Question, SavedQuestion, put_args};
 pub use natives::{IMPLEMENTED, PLAYER_EYE_HEIGHT};
 pub use natives_opening::SaveRequest;
 pub use player_marker::PlayerMarker;
-pub use quest::{ObjectiveState, QuestStatus};
+pub use quest::{EarlierRun, ObjectiveState, QuestStatus};
 pub use quest_targets::{MAX_QUEST_TARGETS, QuestTarget};
 pub use runtime::{
     Activated, EnableChanges, LoadedRef, MAX_QUEUED_TELEPORTS, PackagePhase, Placement, RefInfo,

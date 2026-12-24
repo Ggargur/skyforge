@@ -1615,7 +1615,8 @@ impl CollisionWorld {
             let h = self.physics.insert_collider(c, None);
             handles.push(h);
             keyed.push((*node, h));
-            if shapes.trap.contains(&k) {
+            // The list is in order.
+            if shapes.trap.binary_search(&k).is_ok() {
                 traps.push((h, pose));
             }
         }

@@ -107,6 +107,39 @@ impl Barrow {
         hits
     }
 
+    /// Walks back off what the player stands on, and waits for it to reset.
+    fn back_off(&mut self) {
+        self.r.step(&Input::press(KeyCode::KeyS));
+        let mut hits = self.run(1.5);
+        self.r.step(&Input::release(KeyCode::KeyS));
+        hits.extend(self.run(8.0));
+        assert!(hits.is_empty(), "off the plate: {hits:?}");
+    }
+
+    /// Quicksaves where the player stands.
+    fn save(&mut self) {
+        self.r.step(&Input::press(KeyCode::F5));
+        let path = self.r.save_path();
+        self.r.until("the save", 30, |_, _| path.exists());
+        self.r.step(&Input::release(KeyCode::F5));
+    }
+
+    /// Quickloads over the running game. The load is on a worker and the
+    /// world waits for it, so this waits for the saved health to be back.
+    fn load(&mut self) {
+        let rt = self.r.session.runtime_mut().expect("scripts");
+        let me = rt.player();
+        rt.set_actor_value(me, "Health", HEALTH * 2.0);
+        self.r.step(&Input::press(KeyCode::F9));
+        self.r.until("the load", 60, |s, _| {
+            let rt = s.runtime().expect("scripts");
+            rt.actor_value(rt.player(), "Health")
+                .is_some_and(|h| h <= HEALTH)
+        });
+        self.r.step(&Input::release(KeyCode::F9));
+        assert!(self.run(3.0).is_empty(), "a load sets nothing off");
+    }
+
     /// Walks forward for `seconds`.
     fn walk(&mut self, seconds: f32) -> Vec<f32> {
         self.r.step(&Input::press(KeyCode::KeyW));
@@ -136,12 +169,8 @@ fn the_spike_wall_strikes_who_steps_on_its_plate_once_each_time() {
             continue;
         }
         // Off the plate, and onto it again once the wall is back.
-        b.r.step(&Input::press(KeyCode::KeyS));
-        let mut again = b.run(1.5);
-        b.r.step(&Input::release(KeyCode::KeyS));
-        again.extend(b.run(8.0));
-        assert!(again.is_empty(), "off the plate: {again:?}");
-        again = b.walk_to(PLATE.x - 40.0, 8.0);
+        b.back_off();
+        let again = b.walk_to(PLATE.x - 40.0, 8.0);
         eprintln!("again: {again:?}");
         assert_eq!(again.len(), 1, "{again:?}");
     }
@@ -199,4 +228,89 @@ fn the_swinging_blades_strike_whoever_stands_in_them() {
     }
     let (least, most) = (counts.iter().min(), counts.iter().max());
     assert!(most.unwrap() - least.unwrap() <= 1, "{counts:?}");
+}
+
+#[test]
+#[ignore = "needs SKYRIM_DATA"]
+fn a_player_on_the_plate_when_the_game_starts_sets_it_off() {
+    let Some(data) = data_dir() else {
+        return;
+    };
+    let mut b = Barrow::at(&data, PLATE + Vec3::X * 10.0, 0.0, 60);
+    let hits = b.run(8.0);
+    assert_eq!(hits.len(), 1, "{hits:?}");
+    b.back_off();
+    let again = b.walk_to(PLATE.x - 40.0, 8.0);
+    assert_eq!(again.len(), 1, "{again:?}");
+}
+
+#[test]
+#[ignore = "needs SKYRIM_DATA"]
+fn the_plate_hears_a_step_after_a_load_over_a_running_game() {
+    let Some(data) = data_dir() else {
+        return;
+    };
+    // Saved off the plate, before and after the wall has struck.
+    let mut b = Barrow::at(&data, PLATE - Vec3::X * 120.0, 0.0, 60);
+    b.run(2.0);
+    b.save();
+    for _ in 0..2 {
+        let mut hits = b.walk(0.35);
+        hits.extend(b.run(8.0));
+        assert_eq!(hits.len(), 1, "{hits:?}");
+        // Over a game in which the player stands on the plate.
+        b.load();
+    }
+}
+
+#[test]
+#[ignore = "needs SKYRIM_DATA"]
+fn a_save_made_on_the_plate_counts_the_player_once() {
+    let Some(data) = data_dir() else {
+        return;
+    };
+    let mut b = Barrow::at(&data, PLATE - Vec3::X * 120.0, 0.0, 60);
+    let mut hits = b.walk(0.35);
+    hits.extend(b.run(8.0));
+    assert_eq!(hits.len(), 1, "{hits:?}");
+    b.save();
+    b.load();
+    // The plate stays down until the player leaves it, once: a count one
+    // too high would keep it down, and the wall would not strike again.
+    b.back_off();
+    let again = b.walk_to(PLATE.x - 40.0, 8.0);
+    assert_eq!(again.len(), 1, "{again:?}");
+}
+
+/// The plate's script decides who sets it off; here it is told of each as
+/// the physics would. A bandit of the barrow does; with Light Foot neither
+/// a bandit nor the player does (`LightFootTriggerPercent` is 100).
+#[test]
+#[ignore = "needs SKYRIM_DATA"]
+fn the_plate_is_set_off_by_others_and_not_with_light_foot() {
+    let Some(data) = data_dir() else {
+        return;
+    };
+    // The plate, the wall it releases, a bandit and Light Foot.
+    let (plate, wall) = (GlobalFormId(0x0005_67f2), GlobalFormId(0x0005_4b15));
+    let (bandit, light_foot) = (GlobalFormId(0x0003_80bb), GlobalFormId(0x0005_820c));
+    for perk in [false, true] {
+        let mut b = Barrow::at(&data, PLATE - Vec3::X * 120.0, 0.0, 60);
+        b.run(1.0);
+        let rt = b.r.session.runtime_mut().expect("scripts");
+        if perk {
+            rt.add_perk(bandit, light_foot);
+        }
+        rt.send_trigger(plate, true, Some(bandit));
+        b.run(3.0);
+        let fired = b.r.session.runtime().expect("scripts").object_state(wall);
+        assert_eq!(fired.is_some(), !perk, "perk {perk}: {fired:?}");
+    }
+    let mut b = Barrow::at(&data, PLATE - Vec3::X * 120.0, 0.0, 60);
+    let rt = b.r.session.runtime_mut().expect("scripts");
+    let me = rt.player();
+    rt.add_perk(me, light_foot);
+    let mut hits = b.walk(0.35);
+    hits.extend(b.run(5.0));
+    assert!(hits.is_empty(), "{hits:?}");
 }

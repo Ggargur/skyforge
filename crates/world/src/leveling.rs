@@ -97,9 +97,11 @@
 //! to reset it. TODO(unverified): the original's rule for where a
 //! persistent reference belongs for resets and zones.
 //!
-//! The kept levels and the cell timers are saved by the runtime
+//! `Cell.Reset` flags a cell ([`World::flag_cell_reset`]).
+//!
+//! The kept levels, the cell timers and the flags are saved by the runtime
 //! ([`Leveling::locks`], [`Leveling::restore`], [`Leveling::cells`],
-//! [`Leveling::restore_cells`]).
+//! [`Leveling::restore_cells`], [`Leveling::flagged_cells`]).
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::sync::Mutex;
@@ -109,7 +111,7 @@ use sky_esp::Subrecords;
 use sky_loadorder::GlobalFormId;
 use sky_records::FormRef;
 
-use crate::World;
+use crate::{CellSpace, World};
 
 /// `ECZN` flag: the zone matches a player below its minimum level.
 pub const ECZN_MATCH_PC_BELOW_MIN: u8 = 0x02;
@@ -261,6 +263,9 @@ pub struct Resets {
 struct Cells {
     shown: BTreeSet<GlobalFormId>,
     left: BTreeMap<GlobalFormId, CellLeft>,
+    /// Cells flagged by [`World::flag_cell_reset`], and whether the player
+    /// is in each (it waits until he has left).
+    flagged: BTreeMap<GlobalFormId, bool>,
     resets: Resets,
 }
 
@@ -393,6 +398,12 @@ impl Leveling {
         self.cell_lock().left.clone()
     }
 
+    /// The cells flagged for a reset and whether the player is in each,
+    /// for a save.
+    pub fn flagged_cells(&self) -> BTreeMap<GlobalFormId, bool> {
+        self.cell_lock().flagged.clone()
+    }
+
     /// The cells shown now (a save counts them as left at the save).
     pub fn shown_cells(&self) -> Vec<GlobalFormId> {
         self.cell_lock().shown.iter().copied().collect()
@@ -400,10 +411,15 @@ impl Leveling {
 
     /// Replaces the cell timers (a load or a new game); nothing is shown
     /// until the game shows its cells again, and no reset waits.
-    pub fn restore_cells(&self, left: BTreeMap<GlobalFormId, CellLeft>) {
+    pub fn restore_cells(
+        &self,
+        left: BTreeMap<GlobalFormId, CellLeft>,
+        flagged: BTreeMap<GlobalFormId, bool>,
+    ) {
         *self.cell_lock() = Cells {
             shown: BTreeSet::new(),
             left,
+            flagged,
             resets: Resets::default(),
         };
     }
@@ -648,9 +664,9 @@ impl World<'_> {
     }
 
     /// The game assembles `cell` (before the actors in it are made): when
-    /// the player has been away for the respawn time, it resets now (see
-    /// the module docs). A shown cell, or one the player never left,
-    /// does not.
+    /// it is flagged, or the player has been away for the respawn time, it
+    /// resets now (see the module docs). A shown cell does not, nor does
+    /// one the player never left unless it is flagged.
     pub fn cell_assembled(&self, cell: GlobalFormId) {
         let now = self.leveling.clock();
         let due = {
@@ -659,19 +675,39 @@ impl World<'_> {
                 return;
             }
             let wait = |c: CellLeft| self.leveling.settings().respawn_after(c.cleared);
+            // Not while the player is in it (a save made there).
+            let forced = cells.flagged.get(&cell) == Some(&false);
+            if forced {
+                cells.flagged.remove(&cell);
+            }
             match cells.left.get_mut(&cell) {
-                Some(left) if now - left.hours >= wait(*left) => {
+                Some(left) if forced || now - left.hours >= wait(*left) => {
                     // The timer starts over: assembling again at once
                     // (a staged space dropped and made anew) is no reset.
                     left.hours = now;
                     left.cleared = false;
-                    true
+                    Some(forced)
                 }
-                _ => false,
+                _ => forced.then_some(true),
             }
         };
-        if due {
-            self.reset_cell(cell);
+        if let Some(forced) = due {
+            self.reset_cell(cell, forced);
+        }
+    }
+
+    /// `Cell.Reset`: `cell` resets the next time the player enters it,
+    /// whether or not its zone ever does (CK wiki "Reset - Cell"). One he
+    /// is in waits until he has left. An exterior cell is not flagged (CK
+    /// wiki "Cell Reset").
+    pub fn flag_cell_reset(&self, cell: GlobalFormId) {
+        if !matches!(self.cell_space(cell), Some(CellSpace::Interior)) {
+            return;
+        }
+        let mut cells = self.leveling.cell_lock();
+        let inside = cells.shown.contains(&cell);
+        if cells.flagged.len() < MAX_LOCKS || cells.flagged.contains_key(&cell) {
+            cells.flagged.insert(cell, inside);
         }
     }
 
@@ -681,6 +717,9 @@ impl World<'_> {
         {
             let mut cells = self.leveling.cell_lock();
             cells.left.remove(&cell);
+            if let Some(inside) = cells.flagged.get_mut(&cell) {
+                *inside = true;
+            }
             if cells.shown.len() < MAX_LOCKS {
                 cells.shown.insert(cell);
             }
@@ -696,6 +735,9 @@ impl World<'_> {
         let now = self.leveling.clock();
         let mut cells = self.leveling.cell_lock();
         cells.shown.remove(&cell);
+        if let Some(inside) = cells.flagged.get_mut(&cell) {
+            *inside = false;
+        }
         if cells.left.len() < MAX_LOCKS || cells.left.contains_key(&cell) {
             cells.left.insert(
                 cell,
@@ -726,12 +768,20 @@ impl World<'_> {
 
     /// Drops the levels kept for the references of `cell` and its zone's
     /// lock, as the module docs say, and lists them.
-    fn reset_cell(&self, cell: GlobalFormId) {
+    /// A `forced` reset passes over the cell's own zone never resetting; a
+    /// reference of another such zone stays all the same.
+    fn reset_cell(&self, cell: GlobalFormId, forced: bool) {
         let zone = self.cell_zone(cell);
-        if zone.is_some_and(|z| self.zone_never_resets(z)) {
+        if !forced && zone.is_some_and(|z| self.zone_never_resets(z)) {
             return;
         }
-        let refs = self.cell_residents(cell);
+        // Only a reference's own `XEZN` differs from the cell's zone.
+        let stays = |r| {
+            let own = self.form_field(r, b"XEZN");
+            own.is_some_and(|z| !(forced && Some(z) == zone) && self.zone_never_resets(z))
+        };
+        let mut refs = self.cell_residents(cell);
+        refs.retain(|&r| !stays(r));
         let kept: Vec<GlobalFormId> = {
             let locks = self.leveling.lock();
             refs.iter()
@@ -742,11 +792,7 @@ impl World<'_> {
         let mut zones: BTreeSet<GlobalFormId> = zone.into_iter().collect();
         let mut dropped = Vec::new();
         for r in kept {
-            let own = self.reference_zone(r);
-            if own.is_some_and(|z| self.zone_never_resets(z)) {
-                continue;
-            }
-            zones.extend(own);
+            zones.extend(self.reference_zone(r));
             dropped.push(r);
         }
         // A zone another shown cell is in keeps its level.
@@ -1135,7 +1181,9 @@ mod tests {
         );
         assert_eq!(w.leveling().shown_cells(), [lid(CRYPT)]);
         let other = world();
-        other.leveling().restore_cells(left.clone());
+        other
+            .leveling()
+            .restore_cells(left.clone(), BTreeMap::new());
         assert_eq!(other.leveling().cells(), left);
         assert!(other.leveling().shown_cells().is_empty());
         assert_eq!(other.leveling().take_resets(), Resets::default());

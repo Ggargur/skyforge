@@ -23,7 +23,9 @@
 //!   `active`, `completed`, `type` (the `QUST`'s, which picks the art),
 //!   `description` and `objectives` (`text`, `formID`, `instance`,
 //!   `active`, `completed`, `failed`). The miscellaneous objectives are an
-//!   entry with `formID` 0.
+//!   entry with `formID` 0. A finished run listed beside the current one
+//!   has the `instance` 1: the list opens on the last entry with the saved
+//!   id and instance, which is to be the current run.
 //!
 //!   The movie sets the description's `verticalAutoSize` (Scaleform's: the
 //!   field grows with its text) and puts the objectives under the last
@@ -73,6 +75,8 @@
 //!
 //! Tab is the movie's back key (it leaves a sub-page first), Escape is sent
 //! as Tab, and J closes at once.
+
+use std::collections::HashSet;
 
 use crate::item_menu::{num, obj};
 use crate::menu::{Menu, UiCall, UiKey, UiMouse, Value};
@@ -388,14 +392,15 @@ impl JournalMenu {
     /// The answer to [`JournalEvent::Toggle`]: whether the quest is
     /// tracked now.
     pub fn set_active(&mut self, quest: u64, active: bool) {
+        // A quest done again is listed twice: the finished run's row is
+        // not the one tracked.
+        let twice = self.data.quests.iter().filter(|q| q.id == quest).count() > 1;
         for q in &mut self.data.quests {
-            if q.id == quest {
+            if q.id == quest && !(twice && q.completed) {
                 q.active = active;
-            }
-        }
-        for o in self.data.quests.iter_mut().flat_map(|q| &mut q.objectives) {
-            if o.quest == quest {
-                o.active = active;
+                for o in &mut q.objectives {
+                    o.active = active;
+                }
             }
         }
         for o in &mut self.data.misc {
@@ -478,11 +483,20 @@ impl JournalMenu {
             }
             obj(fields)
         };
+        let quests = &self.data.quests;
+        let current: HashSet<u64> = quests
+            .iter()
+            .filter(|q| !q.completed)
+            .map(|q| q.id)
+            .collect();
         let entry = |name: &str, id: u64, kind: u32, active, completed, text: &str, list| {
             obj(vec![
                 ("text", Value::String(name.to_string())),
                 ("formID", id_value(id)),
-                ("instance", num(0)),
+                (
+                    "instance",
+                    num(u8::from(completed && current.contains(&id))),
+                ),
                 ("active", Value::Bool(active)),
                 ("completed", Value::Bool(completed)),
                 ("type", num(kind)),
@@ -490,9 +504,7 @@ impl JournalMenu {
                 ("objectives", Value::List(list)),
             ])
         };
-        let mut out: Vec<Value> = self
-            .data
-            .quests
+        let mut out: Vec<Value> = quests
             .iter()
             .map(|q| {
                 entry(

@@ -107,6 +107,8 @@ pub struct ResetSnapshot {
     /// References a reset started over that were not loaded since: they
     /// get `OnReset` when they are.
     pub events: Vec<GlobalFormId>,
+    /// Cells `Cell.Reset` flagged, and whether the player was in each.
+    pub flagged: Vec<(GlobalFormId, bool)>,
 }
 
 impl ResetSnapshot {
@@ -135,6 +137,9 @@ impl ResetSnapshot {
         }
         if self.events.len() > MAX_RESET_EVENTS || self.events.windows(2).any(|w| w[0] >= w[1]) {
             return Err("references waiting for OnReset that no game keeps".into());
+        }
+        if self.flagged.len() > MAX_LOCKS || self.flagged.windows(2).any(|w| w[0].0 >= w[1].0) {
+            return Err("cells flagged for a reset that no game keeps".into());
         }
         Ok(())
     }
@@ -210,7 +215,12 @@ impl State {
             left.sort_by_key(|c| c.0);
         }
         let events = self.reset_events.iter().copied().collect();
-        ResetSnapshot { left, events }
+        let flagged = self.flagged_cells().into_iter().collect();
+        ResetSnapshot {
+            left,
+            events,
+            flagged,
+        }
     }
 
     /// Takes the timers of a save (what does not pass
@@ -224,7 +234,8 @@ impl State {
             .take(MAX_LOCKS)
             .map(|&(c, hours, cleared)| (c, CellLeft { hours, cleared }))
             .collect();
-        self.hold_cells_left(left);
+        let flagged = s.flagged.iter().take(MAX_LOCKS).copied().collect();
+        self.hold_cells(left, flagged);
         self.reset_events = s.events.iter().take(MAX_RESET_EVENTS).copied().collect();
     }
 
@@ -275,7 +286,6 @@ impl State {
             || self.is_held(id)
             || self.inventories.stacks.contains_key(&id)
             || !self.respawn_flagged(id)
-            || !self.world.reference_resets(id)
         {
             return false;
         }
@@ -306,6 +316,9 @@ impl State {
 
     /// Drops what was worked out from the old level of `id`.
     fn forget_derived(&mut self, id: GlobalFormId) {
+        // Its effects end as any do, so that their scripts hear of it;
+        // before the values go, as an effect that ends makes them.
+        self.dispel_where(id, |_| true);
         self.actors.states.remove(&id);
         self.actors.values.remove(&id);
         self.actors.looked_states.remove(&id);
@@ -327,7 +340,6 @@ impl State {
         };
         if id == self.player
             || !(actor_to_reset || self.holds_inventory(id))
-            || !self.world.reference_resets(id)
             || !self.respawn_flagged(id)
         {
             return;
@@ -393,10 +405,29 @@ impl State {
     /// Empties `holder`'s inventory; it is filled from its record again
     /// the next time anything asks what it holds.
     pub(crate) fn forget_inventory(&mut self, holder: GlobalFormId) {
+        // What a quest alias holds stays with it (CK wiki "Cell Reset").
+        let kept: Vec<(GlobalFormId, u32)> = self
+            .inventories
+            .held
+            .iter()
+            .filter(|&(r, &h)| h == holder && !self.alias_table.holding(*r).is_empty())
+            .map(|(&r, _)| r)
+            .collect::<Vec<_>>()
+            .into_iter()
+            .filter_map(|r| {
+                let form = self.reference(r)?.base?;
+                // Not what was taken out of it since.
+                let count = self.stack_size(r).min(self.item_count(holder, form));
+                (count > 0).then_some((form, count))
+            })
+            .collect();
         self.forget_item_state(holder);
         self.followers.dressed.remove(&holder);
         self.inventories.by_holder.remove(&holder);
         self.inventories.filled.remove(&holder);
+        for (form, count) in kept {
+            self.give_quietly(holder, form, count, 0);
+        }
         self.inventories.revision = crate::inventory::next_revision();
     }
 
@@ -545,6 +576,7 @@ mod tests {
                 (GlobalFormId(2), 1.0e6, true),
             ],
             events: vec![GlobalFormId(3), GlobalFormId(4)],
+            flagged: vec![(GlobalFormId(5), true), (GlobalFormId(6), false)],
         };
         assert_eq!(ok.check(), Ok(()));
         let twice = ResetSnapshot {
