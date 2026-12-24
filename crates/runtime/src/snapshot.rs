@@ -553,6 +553,8 @@ impl Runtime {
             script_effects,
             bodies,
             followers,
+            // Read from records, the same in every game.
+            activate_parents: _,
             shouts,
             shown_cells: _,
             sounds,

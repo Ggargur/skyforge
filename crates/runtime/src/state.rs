@@ -324,6 +324,8 @@ pub(crate) struct State {
     /// Behavior graphs, animation event registrations and requests
     /// (`anim_events.rs`).
     pub(crate) anim: crate::anim_events::AnimEvents,
+    /// Activate parents read so far ([`crate::activate_parents`]).
+    pub(crate) activate_parents: crate::activate_parents::Cells,
     /// Line of sight registrations and calls (`sight.rs`).
     pub(crate) sight: crate::sight::Sights,
     /// Dialogue: what was said, and the definitions read so far.
@@ -550,6 +552,7 @@ impl State {
             markers: Default::default(),
             player_marker: None,
             followers: Default::default(),
+            activate_parents: Default::default(),
             bodies: Default::default(),
             script_effects: Default::default(),
             teammates: Default::default(),

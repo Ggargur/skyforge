@@ -393,6 +393,7 @@ pub mod alchemy;
 mod alias_area;
 mod alias_packages;
 pub mod ambient;
+mod activate_parents;
 pub mod anim_events;
 pub mod barks;
 pub mod barter;

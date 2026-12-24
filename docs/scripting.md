@@ -163,9 +163,25 @@ scripts, so its events reach scripts (and a `PlayAnimationAndWait` on the
 player returns) one frame after the graph raised them. A load ends every
 `PlayAnimationAndWait` with false, since the graphs start over. Not done:
 `GetAnimationVariable*` and `SetAnimationVariable*`, `PlayGamebryoAnimation`,
-`PlaySubGraphAnimation`; registrations are not saved; only actors and the
-player have a graph, so `PlayAnimation` and `PlayAnimationAndWait` on an
-activator (a lever, a door, a trap) return false.
+`PlaySubGraphAnimation`; registrations are not saved.
+
+### Objects that move
+
+A loaded `ACTI` whose model names a behavior project
+(`BSBehaviorGraphExtraData`: levers, pull chains, portcullises, puzzle
+pillars) has a graph too, run by the same code as the actors'
+(`sky_game::objects`). Its events reach scripts, the nodes its animations
+move are drawn moved, and their collision goes with them. Only a graph on
+its way somewhere is stepped, so one standing still costs nothing per frame;
+it rests after 10 s without change, and a `PlayAnimationAndWait` still
+waiting then returns false (TODO(unverified): what the original does).
+
+Not done (issue #478): what state an object was left in is not kept across
+an unload, a save or a load, so it starts again as its project does; models
+whose graph plays the NIF's own sequences do not move; the clips' sounds;
+an object that is disabled keeps its graph; an object created at run time,
+and one whose base is not an `ACTI` (furniture, traps of another kind), has
+none.
 
 `ObjectReference.AddDependentAnimatedObjectReference` makes another actor
 play what `PlayIdle` then plays on this one, until
@@ -358,6 +374,13 @@ In order:
    - containers, actors and items are logged.
 2. `OnActivate` is sent.
 3. `OnOpen` or `OnClose` is sent.
+4. The references that have this one as their activate parent (`XAPR`) are
+   activated by it, and theirs in turn: how a lever opens its gate. One
+   with "Parent Activate Only" (`XAPD`) takes no direct activation, only its
+   parent's or a script's. After the Creation Kit wiki's "Reference" page,
+   Activate Parents tab (read as a web search's excerpt). A child with a
+   delay, or placed in another cell than its parent, is left alone
+   (issue #478).
 
 `BlockActivation` skips step 1.
 

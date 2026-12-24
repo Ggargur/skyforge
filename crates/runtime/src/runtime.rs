@@ -489,6 +489,40 @@ impl Runtime {
         n
     }
 
+    /// The default processing, `OnActivate` and `OnOpen`/`OnClose` of one
+    /// reference.
+    fn activate_one(
+        &mut self,
+        target: GlobalFormId,
+        activator: Option<GlobalFormId>,
+        default_only: bool,
+    ) -> (usize, DefaultAction) {
+        let action = self.default_processing(target, default_only);
+        let arg = self.activator_value(activator);
+        let handlers = if default_only {
+            0
+        } else {
+            self.send_event(target, "OnActivate", vec![arg.clone()])
+        };
+        self.open_close_events(target, action, arg);
+        (handlers, action)
+    }
+
+    /// Activates the references that have `parent` as their activate
+    /// parent ([`crate::activate_parents`]).
+    fn activate_children(&mut self, parent: GlobalFormId) {
+        let found = {
+            let mut st = lock(&self.shared);
+            let world = Arc::clone(&st.world);
+            crate::activate_parents::children(&mut st.activate_parents, &world, parent)
+        };
+        for (child, by) in found {
+            if !self.is_disabled(child) {
+                self.activate_one(child, Some(by), false);
+            }
+        }
+    }
+
     /// `activator` (the player for the activate key) activates `target`:
     /// the default processing runs (unless `BlockActivation` is on; see
     /// [`DefaultAction`]), then `OnActivate(activator)` goes to the
@@ -496,10 +530,15 @@ impl Runtime {
     /// swung. A teleport is returned, not applied: moving the player is
     /// the host's job.
     pub fn activate(&mut self, target: GlobalFormId, activator: Option<GlobalFormId>) -> Activated {
-        let action = self.default_processing(target, false);
-        let arg = self.activator_value(activator);
-        let handlers = self.send_event(target, "OnActivate", vec![arg.clone()]);
-        self.open_close_events(target, action, arg);
+        // "Parent Activate Only": not for who activates it directly.
+        if crate::activate_parents::parent_only(&self.world(), target) {
+            return Activated {
+                handlers: 0,
+                action: DefaultAction::None,
+            };
+        }
+        let (handlers, action) = self.activate_one(target, activator, false);
+        self.activate_children(target);
         Activated { handlers, action }
     }
 
@@ -730,12 +769,8 @@ impl Runtime {
                     activator,
                     default_only,
                 } => {
-                    let action = self.default_processing(target, default_only);
-                    let arg = self.activator_value(activator);
-                    if !default_only {
-                        self.send_event(target, "OnActivate", vec![arg.clone()]);
-                    }
-                    self.open_close_events(target, action, arg);
+                    let (_, action) = self.activate_one(target, activator, default_only);
+                    self.activate_children(target);
                     if let DefaultAction::Teleport(t) = action {
                         if activator.is_some_and(|a| a == self.player()) {
                             self.queue_teleport(t);
@@ -2682,6 +2717,26 @@ impl Runtime {
     /// first; at most [`crate::MAX_ANIMATION_REQUESTS`].
     pub fn take_animation_requests(&mut self) -> Vec<crate::AnimationRequest> {
         lock(&self.shared).anim.take()
+    }
+
+    /// [`Runtime::take_animation_requests`] for the references `mine`
+    /// names; the others stay queued.
+    pub fn take_animation_requests_where(
+        &mut self,
+        mine: impl Fn(GlobalFormId) -> bool,
+    ) -> Vec<crate::AnimationRequest> {
+        lock(&self.shared).anim.take_where(mine)
+    }
+
+    /// The graph of `reference` is at rest and raises nothing more: the
+    /// `PlayAnimationAndWait` calls still waiting on it return false, so
+    /// that no script hangs on an event the graph did not take.
+    ///
+    /// TODO(unverified): what the original does with such a wait.
+    pub fn end_animation_waits(&mut self, reference: GlobalFormId) {
+        for s in lock(&self.shared).anim.take_waits(reference) {
+            self.vm.resume(s, Value::Bool(false));
+        }
     }
 
     /// Take the `Debug` messages (traces, notifications, message boxes):
