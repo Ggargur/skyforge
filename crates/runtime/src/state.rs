@@ -134,8 +134,9 @@ pub(crate) struct RefState {
     /// a save. Cleared when it comes back to life.
     pub beheaded: bool,
     /// The location of the cell it was placed in (outdoors the grid cell
-    /// under it), else its worldspace's (CK wiki "GetEditorLocation -
-    /// ObjectReference"). Not its persist location (`XLCN`).
+    /// under it; CK wiki "GetEditorLocation - ObjectReference"), else its
+    /// worldspace's (CK wiki "World Spaces"). Not its persist location
+    /// (`XLCN`).
     pub editor_location: Option<GlobalFormId>,
     /// `XLCN`: the location it persists with, when it is one.
     pub persist_location: Option<GlobalFormId>,
@@ -244,9 +245,9 @@ pub(crate) enum Command {
     /// A script moved the player (`MoveTo`): the host makes the trip.
     /// Not saved: applied in the update that queued it.
     PlayerMoved(crate::activation::Teleport),
-    /// A stage was set: pick its log entry (conditions may read script
-    /// variables, so the runtime does it), apply the entry's flags and run
-    /// its fragment.
+    /// A stage was set: find its passing log entries (conditions may read
+    /// script variables, so the runtime does it), apply their flags and run
+    /// their fragments.
     StageSet { quest: GlobalFormId, stage: u16 },
     /// A magic effect was put on an actor: `OnMagicEffectApply` to its
     /// scripts.

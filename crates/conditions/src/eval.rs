@@ -697,7 +697,6 @@ fn reference(p: &Param, q: &mut dyn Queries) -> Option<GlobalFormId> {
     }
 }
 
-/// Whether `loc` is `target` or one of its descendants.
 /// `GetInCurrentLoc` and its alias form.
 fn currently_in(
     q: &mut dyn Queries,
@@ -709,6 +708,7 @@ fn currently_in(
     within(q, loc, target) || within(q, persist, target)
 }
 
+/// Whether `loc` is `target` or one of its descendants.
 fn within(q: &mut dyn Queries, loc: Option<GlobalFormId>, target: Option<GlobalFormId>) -> bool {
     let (Some(mut cur), Some(target)) = (loc, target) else {
         return false;

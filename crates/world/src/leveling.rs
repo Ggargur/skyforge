@@ -508,7 +508,8 @@ impl World<'_> {
     }
 
     /// The location someone in `cell` is in: the cell's, else, outdoors,
-    /// its worldspace's `XLCN`.
+    /// its worldspace's `XLCN`, which stands for all of it (CK wiki "World
+    /// Spaces", <https://ck.uesp.net/wiki/World_Spaces>).
     pub fn home_location(&self, cell: GlobalFormId) -> Option<GlobalFormId> {
         self.cell_location(cell)
             .or_else(|| match self.cell_space(cell)? {

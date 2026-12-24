@@ -68,17 +68,18 @@
 //!   exist in the `QUST`, or one already done without the "allow repeated
 //!   stages" flag, is refused (returns false). The current stage is the
 //!   highest one set, counted afresh when the quest is reset.
-//! - Log entries: the first entry of a stage whose `CTDA` conditions
-//!   pass gives the complete/fail flags and the VMAD fragment with that
-//!   entry's index; no passing entry means no flags and no fragment. A
-//!   stage without entries uses entry 0. The subject of log entry
-//!   conditions is the player. The entry is chosen when the stage's work
-//!   runs (between VM slices, and after the startup property fills), not
-//!   inside `SetStage`, so the flags apply then.
+//! - Log entries: every entry of a stage whose `CTDA` conditions pass
+//!   gives its complete/fail flags and runs the VMAD fragment with that
+//!   entry's index, in the record's order (CK wiki "Quest Stages Tab"); no
+//!   passing entry means no flags and no fragment. A stage without entries
+//!   uses entry 0. The subject of log entry conditions is the player. The
+//!   conditions are judged when the stage's work runs (between VM slices,
+//!   and after the startup property fills), not inside `SetStage`, so the
+//!   flags apply then.
 //! - `SetStage` returns at once; the fragment runs on its own stack
 //!   shortly after. Fragments on one quest still run in order (the
 //!   fragment script instance runs one stack at a time).
-//! - A shut-down stage stops the quest when its fragment ends.
+//! - A shut-down stage stops the quest when the last of its fragments ends.
 //! - Stopping a quest clears its aliases and keeps its stages and
 //!   objectives until it starts again, which resets it (CK wiki "Quest
 //!   Data Tab"). A run-once quest cannot start again (TODO(unverified)).
@@ -329,8 +330,9 @@
 //! - `SetDestroyed` and `ClearDestruction` only flip a flag
 //!   ([`RefInfo::destroyed`]).
 //! - `GetEditorLocation` is the location of the cell the reference was
-//!   placed in (outdoors the grid cell under it), else its worldspace's
-//!   (CK wiki "GetEditorLocation - ObjectReference"). `GetCurrentLocation`,
+//!   placed in (outdoors the grid cell under it; CK wiki
+//!   "GetEditorLocation - ObjectReference"), else the one its worldspace
+//!   has as a whole (CK wiki "World Spaces"). `GetCurrentLocation`,
 //!   `GetParentCell`, `GetInCell` and the other "where is it" questions
 //!   answer for the cell it is in now; one carried in an inventory is in
 //!   none. The persist location (`XLCN` of the reference) counts only

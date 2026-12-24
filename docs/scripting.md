@@ -44,11 +44,11 @@ into the log, so the last of them is the one shown.
 reference is in now: where `MoveTo` or the simulation put it, the player's as
 the host says; outdoors the grid cell under it; none for a reference carried
 in an inventory. The editor location is that of the cell it was placed in,
-else (outdoors) its worldspace's `XLCN`. The reference's own `XLCN` is its
-persist location (CK wiki "Reference"): `GetInCurrentLoc` counts it too
-while an alias is filled (CK wiki "GetInCurrentLoc"). What it also decides,
-which temporary actors run while the player is in their location, is not
-built yet.
+else (outdoors) its worldspace's `XLCN` (CK wiki "World Spaces"). The
+reference's own `XLCN` is its persist location (CK wiki "Reference"):
+`GetInCurrentLoc` counts it too while an alias is filled (CK wiki
+"GetInCurrentLoc"). What it also decides, which temporary actors run while
+the player is in their location, is not built yet.
 
 **Conditions** are evaluated by `sky-conditions`. Functions it does not know
 pass, and are counted by name.

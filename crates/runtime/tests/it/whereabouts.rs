@@ -253,7 +253,7 @@ fn an_alias_fill_also_takes_the_persist_location() {
 }
 
 #[test]
-fn hostile_positions_neither_panic_nor_move_him_anywhere() {
+fn hostile_positions_do_not_panic() {
     let (mut rt, _) = booted();
     for at in [f32::NAN, f32::INFINITY, -1e30] {
         assert!(rt.set_reference_placement(gid(MAN), [at, at, at], [0.0; 3]));

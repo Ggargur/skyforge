@@ -171,7 +171,7 @@ pub struct Runtime {
 pub(crate) struct Deferred {
     /// Handles whose properties to fill and that get `OnInit`, in order.
     inits: Vec<(Handle, Vec<ScriptAttach>)>,
-    /// Stages set, in order: their log entries are chosen and fragments
+    /// Stages set, in order: their log entries are judged and fragments
     /// run once every property is filled.
     stages: Vec<(GlobalFormId, u16)>,
 }
@@ -980,7 +980,7 @@ impl Runtime {
         }
     }
 
-    /// Take the results of finished fragments, stop quests whose
+    /// Take the results of finished fragments, stop quests whose last
     /// shut-down stage fragment ended and let the scenes that waited for
     /// one go on.
     fn reap_fragments(&mut self) {

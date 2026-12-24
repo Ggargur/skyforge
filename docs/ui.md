@@ -753,7 +753,7 @@ sub-page first).
   entry some quests start with does not list them), by type, completed ones
   after a divider, miscellaneous objectives in their own entry. The
   description is the latest log entry reached (of a stage's entries that
-  pass, the first with a text), the objectives are those displayed, with
+  pass, the last with a text), the objectives are those displayed, with
   their done and failed marks. The movie puts the objectives under the
   whole description, and long names shrink to their fields. Enter tracks
   or untracks a quest (saved). A quest done again is listed twice: its
