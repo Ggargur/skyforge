@@ -177,7 +177,8 @@ pub struct FrameInput {
     pub dt: Duration,
     /// Game time: the sky's clock, or the viewer's own in interiors.
     pub clock: SkyClock,
-    /// The camera, which stands in for the player.
+    /// Where the player's feet are: the position scripts and conditions
+    /// know him by.
     pub player: Vec3,
     /// Camera yaw (see [`crate::adapt`]).
     pub yaw: f32,

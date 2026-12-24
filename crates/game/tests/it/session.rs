@@ -64,6 +64,18 @@ fn a_session_boots_over_a_synthetic_cell_and_steps_without_a_window() {
     assert!(r.session.audio().is_some(), "the fake audio is open");
 }
 
+/// A script's and a condition's idea of where the player is: his feet, as
+/// an actor's position is its feet, not the camera at his eye.
+#[test]
+fn scripts_see_the_player_at_his_feet_not_at_the_camera() {
+    let mut r = boot();
+    r.until("the scripts to start", 60, |s, _| s.runtime().is_some());
+    let camera = r.step(&Input::default()).camera.position;
+    let rt = r.session.runtime().expect("scripts run");
+    let at = rt.position(rt.player()).expect("the player is a reference");
+    assert_eq!(at, (camera - glam::Vec3::Z * sky_game::adapt::EYE_HEIGHT).to_array());
+}
+
 #[test]
 fn keys_in_the_input_toggle_the_torch_light() {
     let mut r = boot();
