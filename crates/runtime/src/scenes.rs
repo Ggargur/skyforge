@@ -10,7 +10,9 @@
 //!
 //! A scene belongs to a quest and has phases, run in order. A phase begins
 //! when its start conditions pass (none: at once) and is skipped when they
-//! fail (the CK wiki's "Scenes Tab"). It ends when every
+//! fail (the CK wiki's "Scenes Tab"). The next one is not looked at until
+//! the completion fragment of a phase has finished running, however long it
+//! waits (the same page). It ends when every
 //! action that has to end in it is done and its completion conditions pass
 //! (TODO(unverified): the pages say the conditions let the phase end;
 //! reading them as "and" is the only way a phase waits for them). Actions
@@ -65,7 +67,8 @@
 //! # Saves
 //!
 //! A playing scene is saved (section `SCNE`) with its phase, the actions
-//! that are done and the seconds its timers have left; lines in flight and
+//! that are done, the seconds its timers have left and the completion
+//! fragment it waits for; lines in flight and
 //! packages are not: after a load the actions of the phase that are not
 //! done begin again.
 
@@ -97,6 +100,8 @@ pub const PACKAGE_WAIT: f32 = 60.0;
 /// Seconds a dialogue action waits for its line before it gives up (the
 /// host reports lines over; this is for one it lost).
 pub const SAY_WAIT: f32 = 120.0;
+/// Completion fragments of one phase a scene waits for, at most.
+pub const MAX_HELD: usize = 16;
 
 // ----------------------------------------------------------- definitions
 
@@ -314,6 +319,9 @@ pub(crate) struct Playing {
     pub phase: u32,
     begun: bool,
     pub acts: Vec<Act>,
+    /// The completion fragment of the phase before has not finished: its
+    /// stacks, none until the VM was given it.
+    after: Option<Vec<u64>>,
 }
 
 impl Playing {
@@ -323,6 +331,7 @@ impl Playing {
             phase: 0,
             begun: false,
             acts: vec![Act::Idle; def.actions.len()],
+            after: None,
         }
     }
 
@@ -344,6 +353,25 @@ impl Playing {
             }
         }
         p
+    }
+
+    /// The completion fragment waited for runs as `stack`.
+    pub fn held_by(&mut self, stack: u64) {
+        if let Some(v) = &mut self.after
+            && v.len() < MAX_HELD
+        {
+            v.push(stack);
+        }
+    }
+
+    /// Lets go of the completion fragments that are no more `running`.
+    pub fn release(&mut self, running: impl Fn(u64) -> bool) {
+        if let Some(v) = &mut self.after {
+            v.retain(|&s| running(s));
+            if v.is_empty() {
+                self.after = None;
+            }
+        }
     }
 
     /// The line of action `i` is over.
@@ -393,6 +421,9 @@ pub(crate) enum Effect {
     LetGo { action: usize },
     /// A fragment of the scene's scripts runs.
     Fragment(Fragment),
+    /// A phase's completion fragment runs: [`Playing::held_by`] is told
+    /// its stack.
+    Completion(Fragment),
     /// An event goes to the scene's scripts.
     Event(&'static str),
     /// The scene is over.
@@ -407,6 +438,11 @@ pub(crate) fn step(def: &SceneDef, p: &mut Playing, dt: f32, stage: &mut dyn Sta
         p.began = true;
         out.push(Effect::Event("OnBegin"));
         out.extend(def.begin.clone().map(Effect::Fragment));
+    }
+    if p.after.is_some() {
+        // What runs on from earlier phases keeps its time.
+        run_actions(p, dt);
+        return out;
     }
     let mut dt = dt;
     for _ in 0..=def.phases.len() {
@@ -439,9 +475,16 @@ pub(crate) fn step(def: &SceneDef, p: &mut Playing, dt: f32, stage: &mut dyn Sta
             return out;
         }
         end_actions(def, p, &mut out);
-        out.extend(ph.on_done.iter().cloned().map(Effect::Fragment));
+        out.extend(ph.on_done.iter().cloned().map(Effect::Completion));
         p.phase += 1;
         p.begun = false;
+        // The CK wiki's "Scenes Tab": the next phase does not begin until
+        // this script has finished running, so what it asks for is read
+        // only then.
+        if !ph.on_done.is_empty() && (p.phase as usize) < def.phases.len() {
+            p.after = Some(Vec::new());
+            return out;
+        }
     }
     out
 }
@@ -566,6 +609,8 @@ pub(crate) struct Scenes {
 pub(crate) enum SceneWork {
     /// The fragment, and the quest to stop when it ends.
     Fragment(GlobalFormId, Fragment, Option<GlobalFormId>),
+    /// A phase's completion fragment, which its scene waits for.
+    Completion(GlobalFormId, Fragment),
     Event(GlobalFormId, &'static str),
 }
 
@@ -802,6 +847,7 @@ impl State {
                         .retain(|_, (s, a, _)| !(*s == id && *a == action));
                 }
                 Effect::Fragment(f) => self.scenes.work.push(SceneWork::Fragment(id, f, None)),
+                Effect::Completion(f) => self.scenes.work.push(SceneWork::Completion(id, f)),
                 Effect::Event(name) => self.scenes.work.push(SceneWork::Event(id, name)),
                 Effect::Ended => {
                     self.scenes.playing.remove(&id);
@@ -843,6 +889,20 @@ impl State {
         }
     }
 
+    /// The completion fragment scene `id` waits for runs as `stack`.
+    pub(crate) fn scene_held_by(&mut self, id: GlobalFormId, stack: u64) {
+        if let Some(p) = self.scenes.playing.get_mut(&id) {
+            p.held_by(stack);
+        }
+    }
+
+    /// The scenes waiting for fragments that are no more `running` go on.
+    pub(crate) fn release_scenes(&mut self, running: impl Fn(u64) -> bool) {
+        for p in self.scenes.playing.values_mut() {
+            p.release(&running);
+        }
+    }
+
     /// The actors that were asked to run a scene package, and which.
     pub(crate) fn scene_package_list(&self) -> Vec<(GlobalFormId, GlobalFormId)> {
         self.scenes
@@ -873,12 +933,14 @@ pub struct PlayingSnapshot {
     pub began: bool,
     /// The phase it is at.
     pub phase: u32,
-    /// The phase began (else it waits for its start conditions).
+    /// The phase began.
     pub begun: bool,
     /// The actions that are done, by their place in the scene, ascending.
     pub done: Vec<u32>,
     /// The timers running: action and seconds left, ascending by action.
     pub timers: Vec<(u32, f32)>,
+    /// The stacks of the completion fragment the phase waits for.
+    pub after: Vec<u64>,
 }
 
 /// What a save keeps of scenes ([`crate::RuntimeSnapshot::scenes`]).
@@ -915,6 +977,9 @@ impl SceneSnapshot {
             return Err("a scene twice or out of order".into());
         }
         for p in &self.playing {
+            if p.after.len() > MAX_HELD {
+                return Err(format!("{} fragments waited for", p.after.len()));
+            }
             if p.phase as usize >= MAX_PHASES {
                 return Err(format!("phase {}", p.phase));
             }
@@ -958,6 +1023,7 @@ impl Scenes {
                             _ => None,
                         })
                         .collect(),
+                    after: p.after.clone().unwrap_or_default(),
                 })
                 .collect(),
         }
@@ -982,6 +1048,9 @@ impl State {
             let mut p = Playing::restored(&def, s.phase, &s.done, &s.timers);
             p.began = s.began;
             p.begun = s.begun;
+            // A fragment the VM does not have any more lets go of the
+            // scene at the next update.
+            p.after = (!s.after.is_empty()).then(|| s.after.clone());
             self.scenes.playing.insert(s.scene, p);
         }
     }
@@ -1456,7 +1525,7 @@ mod tests {
         let frags: Vec<_> = out
             .iter()
             .filter_map(|e| match e {
-                Effect::Fragment(f) => Some(f.0.as_str()),
+                Effect::Fragment(f) | Effect::Completion(f) => Some(f.0.as_str()),
                 _ => None,
             })
             .collect();
@@ -1507,6 +1576,7 @@ mod tests {
             begun: true,
             done: vec![0, 2],
             timers: vec![(1, 4.0)],
+            after: Vec::new(),
         };
         let snap = |p: PlayingSnapshot| SceneSnapshot { playing: vec![p] };
         assert!(snap(ok.clone()).check().is_ok());
