@@ -92,13 +92,13 @@ the space they are in has been read).
 | Wait and others | Go to the location and stand |
 | Escort, Flee, UseItemAt, Dialogue | Minimal |
 
-`Activate` (CK wiki "Activate (Procedure)"; 138 packages) walks the actor to
+`Activate` (CK wiki "Activate (Procedure)"; 138 packages have it) walks the actor to
 the target's pivot and, within 180 units of it over the floor and in height,
 activates it with himself as the one who does it, by the way activation takes
 for anyone (`OnActivate`, activate children, a door swings), then
 `OnPackageEnd` goes out. Farther than that nothing is activated. A scene's
 package has its target alias bound for this procedure only. Not done: the
-count input above 1 (35 packages), targets given as an object type (52), and
+count input above 1, targets given as an object type, and
 sitting on furniture that is activated. TODO(unverified): the reach, that a
 disabled target is not activated.
 
