@@ -152,7 +152,7 @@ impl State {
         from.iter()
             .chain(&direction)
             .all(|v| v.is_finite())
-            .then(|| ObjectShot {
+            .then_some(ObjectShot {
                 source,
                 weapon,
                 ammo: EquippedAmmo {
