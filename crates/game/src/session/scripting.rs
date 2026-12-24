@@ -9,6 +9,7 @@ use std::time::{Duration, Instant};
 use glam::Vec3;
 
 use sky_runtime::DefaultAction;
+use sky_world::door_open_sound;
 
 use super::favor;
 use super::furniture::SIT_WAIT;
@@ -16,7 +17,7 @@ use super::{ScriptState, Session};
 use crate::adapt::EYE_HEIGHT;
 use crate::audio::AudioOut;
 use crate::boot::spawn_boot;
-use crate::physics::PhysicsSink;
+use crate::physics::{Mode, PhysicsSink};
 use crate::pick::CollisionRays;
 use crate::scripts::FrameInput;
 use crate::sink::SceneSink;
@@ -238,6 +239,39 @@ impl<A: AudioOut> Session<A> {
                     }
                 }
                 None => eprintln!("activate: nothing in reach"),
+            }
+        }
+        // A load door the player walked into: activated, whether or not he
+        // may activate by hand.
+        let on_foot = self.rig.mode() == Mode::Walk
+            && self.ride_heading.is_none()
+            && self.furniture.seated.is_none();
+        if !on_foot {
+            self.auto_doors.forget();
+        } else if !paused
+            && !waiting
+            && !self.turn.is_dead()
+            && self.teleport.is_none()
+            && let feet = self.rig.player().feet()
+            && let Some(door) = self
+                .auto_doors
+                .step(&self.world, feet, sc.host.shown_doors())
+        {
+            let base = sc.host.base_of(door);
+            let action = sc.host.walk_into(door);
+            if let Some(action) = &action {
+                eprintln!("walked into {:08x}: {}", door.local_id(), describe(action));
+            }
+            match action {
+                Some(DefaultAction::Teleport(t)) => {
+                    let sound = base.and_then(|b| door_open_sound(&self.world, b));
+                    if let (Some(audio), Some(sound)) = (self.audio.as_mut(), sound) {
+                        audio.play_ui(sound);
+                    }
+                    self.teleport = Some((t, Instant::now()));
+                }
+                Some(DefaultAction::Locked { .. }) => self.lock_activation = Some(door),
+                _ => {}
             }
         }
         // A script activated a load door for the player.

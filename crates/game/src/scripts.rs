@@ -2360,6 +2360,24 @@ impl ScriptHost {
         self.runtime.as_mut()?.take_player_teleport()
     }
 
+    /// Shown references with a door link: id, base, model to world.
+    pub fn shown_doors(&self) -> impl Iterator<Item = (GlobalFormId, GlobalFormId, Mat4)> + '_ {
+        self.table.doors.iter().filter_map(|&id| {
+            let e = self.table.entries.get(&id)?;
+            Some((id, e.base?, e.moved.or(e.shown)?))
+        })
+    }
+
+    /// The player walked into the automatic door `door`
+    /// ([`crate::auto_doors`]): as an activation of it by the player.
+    pub fn walk_into(&mut self, door: GlobalFormId) -> Option<DefaultAction> {
+        let rt = self.runtime.as_mut()?;
+        let player = rt.player();
+        let action = rt.activate(door, Some(player)).action;
+        self.stats.activations += 1;
+        Some(action)
+    }
+
     /// Shown references with a door link: id, where the door stands, link.
     pub fn load_doors(&self) -> Vec<(GlobalFormId, Vec3, DoorLink)> {
         let mut v: Vec<_> = self

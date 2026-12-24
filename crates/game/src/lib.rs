@@ -5,6 +5,7 @@ pub mod ai;
 pub mod animation;
 pub mod archery;
 pub mod audio;
+pub mod auto_doors;
 pub mod books;
 pub mod boot;
 pub mod buttons;

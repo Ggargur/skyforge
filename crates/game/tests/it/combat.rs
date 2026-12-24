@@ -100,6 +100,18 @@ fn ammo(id: u32, edid: &str, bolt: bool, damage: f32) -> Vec<u8> {
 }
 
 const ARROW_SPEED: f32 = 3600.0;
+const BURSTING: u32 = 0x831;
+const BANG: u32 = 0x832;
+const BURSTING_BOLT: u32 = 0x833;
+
+fn bursting_bolt() -> Vec<u8> {
+    let mut data = BURSTING.to_le_bytes().to_vec();
+    data.extend(0u32.to_le_bytes());
+    data.extend(10.0f32.to_le_bytes());
+    data.extend(1u32.to_le_bytes());
+    let body = [sub(b"EDID", &zstr("BurstingBolt")), sub(b"DATA", &data)].concat();
+    record(b"AMMO", 0, BURSTING_BOLT, &body)
+}
 const ARROW_GRAVITY: f32 = 0.35;
 
 fn gear_plugin() -> Vec<u8> {
@@ -146,10 +158,27 @@ fn gear_plugin() -> Vec<u8> {
         &[
             ammo(ARROW, "IronArrow", false, 8.0),
             ammo(BOLT, "SteelBolt", true, 10.0),
+            bursting_bolt(),
         ]
         .concat(),
     ));
-    f.extend(group(*b"PROJ", 0, &proj));
+    // The same flying, bursting into 40 damage within 200 units.
+    let mut bursting = vec![0u8; 92];
+    bursting[0..2].copy_from_slice(&2u16.to_le_bytes());
+    bursting[2..4].copy_from_slice(&0x40u16.to_le_bytes());
+    bursting[8..12].copy_from_slice(&ARROW_SPEED.to_le_bytes());
+    bursting[12..16].copy_from_slice(&120_000f32.to_le_bytes());
+    bursting[36..40].copy_from_slice(&BANG.to_le_bytes());
+    let bursting = record(b"PROJ", 0, BURSTING, &sub(b"DATA", &bursting));
+    f.extend(group(*b"PROJ", 0, &[proj, bursting].concat()));
+    let mut bang = vec![0u8; 52];
+    bang[28..32].copy_from_slice(&40.0f32.to_le_bytes());
+    bang[32..36].copy_from_slice(&200.0f32.to_le_bytes());
+    f.extend(group(
+        *b"EXPL",
+        0,
+        &record(b"EXPL", 0, BANG, &sub(b"DATA", &bang)),
+    ));
     f.extend(group(
         *b"MISC",
         0,
@@ -1173,6 +1202,36 @@ fn leaving_the_space_drops_the_arrows() {
     a.driver.combat.drop_arrows();
     assert!(a.driver.combat.arrows().is_empty());
     assert_eq!(a.driver.combat.take_arrows_gone(), vec![id]);
+}
+
+/// A bolt whose `PROJ` explodes goes off where it lands: who it hits
+/// takes the explosion too, blamed on the shooter, and no bolt stays.
+#[test]
+fn a_bursting_bolt_goes_off_where_it_lands() {
+    let at = Vec3::new(1200.0, 0.0, 0.0);
+    let mut lost = Vec::new();
+    for bolt in [BOLT, BURSTING_BOLT] {
+        let mut a = arena(Gear::default(), at);
+        a.give(CROSSBOW, 1);
+        a.give(bolt, 1);
+        a.equip(CROSSBOW).expect("carried");
+        a.equip(bolt).expect("carried");
+        a.tick();
+        let npc = a.npc;
+        let before = a.rt.actor_value(npc, "Health").expect("health");
+        assert_eq!(a.driver.combat.player_draw(&a.rt), Ok(()));
+        a.run(5.0, |_, _| false);
+        let eye = Vec3::Z * 96.0;
+        let aim = (at + Vec3::Z * 96.0 - eye).normalize();
+        a.driver
+            .combat
+            .player_loose(&mut a.rt, eye, aim)
+            .expect("a shot");
+        a.run(1.0, |_, _| false);
+        assert!(a.driver.combat.arrows().is_empty());
+        lost.push(before - a.rt.actor_value(npc, "Health").expect("health"));
+    }
+    close(lost[1] - lost[0], 40.0);
 }
 
 /// A loaded game has none of the arrows, the block or the draw of the

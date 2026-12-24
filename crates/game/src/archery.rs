@@ -137,6 +137,8 @@ pub struct Arrow {
     pub spell: Option<std::sync::Arc<sky_runtime::magic::MagicItem>>,
     /// Fired by an object (`shooter`), not by someone.
     pub trap: Option<TrapShot>,
+    /// The `EXPL` it sets off where it lands (its `PROJ`'s).
+    pub burst: Option<GlobalFormId>,
 }
 
 /// What an object's shot carries to whom it hits.
@@ -303,6 +305,7 @@ mod tests {
             age: 0.0,
             flown: 0.0,
             stuck: None,
+            burst: None,
             spell: None,
             trap: None,
         }

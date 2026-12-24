@@ -2610,6 +2610,16 @@ impl Runtime {
         lock(&self.shared).actor_factions(id)
     }
 
+    /// Whether anything may shove `actor` (its race's "Not Pushable").
+    pub fn actor_is_pushable(&self, actor: GlobalFormId) -> bool {
+        lock(&self.shared).actor_is_pushable(actor)
+    }
+
+    /// Whether `actor` may be knocked down (its race's "No Knockdowns").
+    pub fn actor_can_be_knocked_down(&self, actor: GlobalFormId) -> bool {
+        lock(&self.shared).actor_can_be_knocked_down(actor)
+    }
+
     /// Whether an actor is essential (its base's flag as scripts last set
     /// it, or an alias's): it bleeds out rather than dies.
     pub fn is_essential(&self, actor: GlobalFormId) -> bool {

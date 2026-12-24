@@ -84,13 +84,15 @@ fn a_weapon_fired_by_an_object_leaves_along_it_with_both_damages() {
         // Disabled.
         [DART_GUN, LEVER, DART],
         [DART, BARE_LEVER, DART],
-        // It would burst where it lands, which is not done.
-        [DART_GUN, BARE_LEVER, FIREBALL],
         [DART_GUN, BARE_LEVER, DART_GUN],
     ] {
         fire(&mut rt, shot);
         assert!(rt.take_shots().is_empty(), "{shot:?}");
     }
+
+    // One that bursts where it lands does its harm by that.
+    fire(&mut rt, [DART_GUN, BARE_LEVER, FIREBALL]);
+    assert_eq!(rt.take_shots().len(), 1);
 
     // Nothing grows without end, and a loaded save has none waiting.
     for _ in 0..200 {

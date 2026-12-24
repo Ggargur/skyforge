@@ -220,12 +220,18 @@ fn an_explosion_reads_its_model_light_and_radius() {
     d[12..16].copy_from_slice(&0x77u32.to_le_bytes());
     d[32..36].copy_from_slice(&256.0f32.to_le_bytes());
     d[44..48].copy_from_slice(&2u32.to_le_bytes());
+    d[4..8].copy_from_slice(&0x88u32.to_le_bytes());
+    d[24..28].copy_from_slice(&60.0f32.to_le_bytes());
+    d[28..32].copy_from_slice(&80.0f32.to_le_bytes());
+    d[36..40].copy_from_slice(&1024.0f32.to_le_bytes());
     let b = body(&rec(
         b"EXPL",
         0x1c,
         &[
             sub(b"EDID", b"FireballExplosion\0"),
             sub(b"MODL", b"Magic\\FireballExplosion.nif\0"),
+            sub(b"EITM", &0x99u32.to_le_bytes()),
+            sub(b"MNAM", &0xaau32.to_le_bytes()),
             sub(b"DATA", &d),
         ],
     ));
@@ -235,6 +241,29 @@ fn an_explosion_reads_its_model_light_and_radius() {
     assert_eq!(e.impact_data, FormRef(0x77));
     assert_eq!(e.radius, 256.0);
     assert_eq!(e.flags, 2);
+    assert_eq!(e.sounds[0], FormRef(0x88));
+    assert_eq!((e.force, e.damage, e.is_radius), (60.0, 80.0, 1024.0));
+    assert_eq!(
+        (e.enchantment, e.image_space),
+        (FormRef(0x99), FormRef(0xaa))
+    );
+}
+
+/// Records of form version 30 have no spawned projectile: 48 bytes, as
+/// `TrapPoisonGasExplosion01`.
+#[test]
+fn an_explosion_of_48_bytes_has_no_spawned_projectile() {
+    let mut d = vec![0u8; 20];
+    for x in [0.0f32, 0.0, 50.0, 60.0, 25.0] {
+        d.extend(x.to_le_bytes());
+    }
+    d.extend(0x141u32.to_le_bytes());
+    d.extend(2u32.to_le_bytes());
+    let b = body(&rec(b"EXPL", 0x1c, &[sub(b"DATA", &d)]));
+    let e = Expl::decode(b, false).unwrap();
+    assert_eq!((e.force, e.damage, e.radius), (0.0, 0.0, 50.0));
+    assert_eq!((e.is_radius, e.vertical_offset), (60.0, 25.0));
+    assert_eq!((e.flags, e.spawn), (0x141, FormRef(0)));
 }
 
 #[test]
