@@ -8,8 +8,8 @@
 //! it; the object may then take the stage's model, be disabled or
 //! destroyed, set off its explosion and damage itself each second.
 //! `OnDestructionStageChanged` comes once for all a hit passed, and
-//! `ClearDestruction` undoes it all without one ("OnDestructionStageChanged
-//! - ObjectReference", "ClearDestruction - ObjectReference").
+//! `ClearDestruction` undoes it all without one ("OnDestructionStageChanged - ObjectReference",
+//! "ClearDestruction - ObjectReference").
 //! `GetCurrentDestructionStage` is -1 for an undamaged object (its page),
 //! and the event's old stage is then 0 (the tutorial's barricade). The
 //! scripts' stages are the "model damage stages". `DamageObject` does
