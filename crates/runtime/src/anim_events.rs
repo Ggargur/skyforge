@@ -37,14 +37,19 @@
 //!   the graph does: the graphs start over, so the awaited event may never
 //!   come (the save lists the waiting stacks; one from a save made before
 //!   they were listed stays suspended).
+//! * A loaded `ACTI` whose model names a behavior project has a graph too
+//!   (levers, gates, pillars: the host's `objects` module). It starts in
+//!   the project's start state: what state it was left in is not kept
+//!   across an unload or a load yet (issue #478), so only what a script's
+//!   `OnLoad` restores comes back.
 //!
 //! Unverified: `PlayIdle` does not check the idle's conditions;
 //! `PlayAnimation` and `SendAnimationEvent` report success when the graph
 //! knows the event, not when a state takes it; registrations are not
 //! kept in saves (the host loads the graphs again, and scripts register
 //! again on load, as the vanilla ones do in `OnLoad`); only actors and the
-//! player get a graph, so `PlayAnimation` and `PlayAnimationAndWait` on an
-//! activator (a lever, a door, a trap) return false at once.
+//! player and activators get a graph, so `PlayAnimation` on a door or a
+//! trap whose base is not an `ACTI` returns false at once.
 //!
 //! [`Runtime::set_animation_graph`]: crate::Runtime::set_animation_graph
 //! [`Runtime::animation_events`]: crate::Runtime::animation_events
@@ -145,6 +150,18 @@ impl AnimEvents {
         self.requests.drain(..).collect()
     }
 
+    pub(crate) fn take_where(
+        &mut self,
+        mine: impl Fn(GlobalFormId) -> bool,
+    ) -> Vec<AnimationRequest> {
+        let (out, rest): (VecDeque<_>, _) = self.requests.drain(..).partition(|r| {
+            let AnimationRequest::Event { reference, .. } = r;
+            mine(*reference)
+        });
+        self.requests = rest;
+        out.into()
+    }
+
     /// Whether `sender` has a graph that knows `event`.
     fn knows(&self, sender: GlobalFormId, event: &str) -> bool {
         self.graphs.get(&sender).is_some_and(|g| g.knows(event))
@@ -168,6 +185,19 @@ impl AnimEvents {
         let mut v: Vec<u64> = self.waiting.iter().map(|(w, _)| w.stack.0).collect();
         v.sort_unstable();
         v
+    }
+
+    /// Ends the waits on `sender`, returning their stacks.
+    pub(crate) fn take_waits(&mut self, sender: GlobalFormId) -> Vec<StackId> {
+        let mut stacks = Vec::new();
+        self.waiting.retain(|(w, _)| {
+            let keep = w.sender != sender;
+            if !keep {
+                stacks.push(w.stack);
+            }
+            keep
+        });
+        stacks
     }
 
     /// Drops the registrations of `owner` (an active effect that ended:

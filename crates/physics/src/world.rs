@@ -337,8 +337,13 @@ struct Entry {
     /// Game units.
     position: Vec3,
     state: EntryState,
-    /// Fixed colliders.
+    /// Fixed colliders (the ones that can move last).
     handles: Vec<ColliderHandle>,
+    /// The colliders that can move, each with the node block that carries it.
+    keyed: Vec<(u32, ColliderHandle)>,
+    /// How far each node block has moved from rest, in model units
+    /// ([`CollisionWorld::set_node_poses`]).
+    poses: Vec<(u32, Mat4)>,
     sensor: Option<ColliderHandle>,
     /// The simulated bodies (part `i` is drawn by `draw_id(key, i)`).
     bodies: Vec<RigidBodyHandle>,
@@ -1045,6 +1050,8 @@ impl CollisionWorld {
                 EntryState::Empty
             },
             handles: Vec::new(),
+            keyed: Vec::new(),
+            poses: Vec::new(),
             sensor: None,
             bodies: Vec::new(),
             body_colliders: Vec::new(),
@@ -1067,6 +1074,7 @@ impl CollisionWorld {
         for h in e.handles.drain(..) {
             self.physics.remove_collider(h);
         }
+        e.keyed.clear();
         let sensor = e.sensor.take();
         if let Some(h) = sensor {
             self.physics.remove_collider(h);
@@ -1291,6 +1299,43 @@ impl CollisionWorld {
         for h in handles {
             if let Some(c) = self.physics.colliders.get_mut(h) {
                 c.set_enabled(enabled);
+            }
+        }
+    }
+
+    /// Moves the colliders of the instance `key` as its nodes
+    /// have moved: per node block, a transform in model units (`poses`
+    /// lists the ones away from rest). Also for colliders still being
+    /// built. Unknown keys do nothing.
+    pub fn set_node_poses(&mut self, key: u64, poses: &[(u32, Mat4)]) {
+        let Some(&i) = self.by_key.get(&key) else {
+            return;
+        };
+        if let Some(e) = self.entries.get_mut(i) {
+            e.poses = poses.to_vec();
+        }
+        self.place_keyed(i);
+    }
+
+    fn place_keyed(&mut self, i: usize) {
+        let Some(e) = self.entries.get(i) else {
+            return;
+        };
+        for &(node, h) in &e.keyed {
+            let delta = e.poses.iter().find(|&&(n, _)| n == node);
+            // The shapes are built at the reference's scale already.
+            let pose = delta.map_or(e.pose, |&(_, d)| {
+                let (_, rotation, translation) = d.to_scale_rotation_translation();
+                let d = Mat4::from_rotation_translation(rotation, translation * e.scale);
+                if d.is_finite() {
+                    let unscaled = e.xf * Mat4::from_scale(Vec3::splat(1.0 / e.scale));
+                    pose_of(&(unscaled * d)).0
+                } else {
+                    e.pose
+                }
+            });
+            if let Some(c) = self.physics.colliders.get_mut(h) {
+                c.set_position(pose);
             }
         }
     }
@@ -1537,6 +1582,23 @@ impl CollisionWorld {
             .build();
             handles.push(self.physics.insert_collider(c, None));
         }
+        let mut keyed = Vec::new();
+        for (node, _, s) in &shapes.keyed {
+            let c = solid(
+                s.clone(),
+                shapes.surface.friction,
+                shapes.surface.restitution,
+            )
+            .position(pose)
+            .collision_groups(groups)
+            .active_hooks(hooks)
+            .enabled(enabled)
+            .user_data(u128::from(key))
+            .build();
+            let h = self.physics.insert_collider(c, None);
+            handles.push(h);
+            keyed.push((*node, h));
+        }
         let sensor = shapes.sensor.as_ref().map(|s| {
             let c = ColliderBuilder::new(s.clone())
                 .position(pose)
@@ -1550,9 +1612,11 @@ impl CollisionWorld {
         });
         if let Some(e) = self.entries.get_mut(i) {
             e.handles = handles;
+            e.keyed = keyed;
             e.sensor = sensor;
             e.state = EntryState::Inserted;
         }
+        self.place_keyed(i);
         let Some(model) = self.entries.get(i).map(|e| Arc::clone(&e.model)) else {
             return;
         };
@@ -2923,6 +2987,11 @@ impl CollisionWorld {
         let Some(ModelState::Ready(shapes)) = self.models.get(&e.mk) else {
             return None;
         };
+        // Past the fixed colliders come the ones that can move.
+        let moving = at.checked_sub(shapes.shapes().count());
+        if let Some(moving) = moving {
+            return shapes.keyed.get(moving).map(|k| k.1).filter(|&m| m != 0);
+        }
         // The fixed colliders are the mesh, then the primitives.
         let mesh = at == 0 && shapes.mesh.is_some();
         let list = if mesh {
@@ -3024,6 +3093,21 @@ mod tests {
         w.bytes()
     }
 
+    /// The box in a model that names a behavior graph.
+    fn gate_model() -> Vec<u8> {
+        let mut w = NifWriter::new();
+        w.node(&[], 1, [0.0; 3], 1.0);
+        w.collision_object(0, 2);
+        w.block("bhkRigidBody", rigid_body(3, 1, [0.0; 3], 0.0, 7));
+        w.box_shape([1.0, 1.0, 1.0], 0.0);
+        // No name and no file (string -1), and not a skeleton's.
+        w.block(
+            "BSBehaviorGraphExtraData",
+            [[0xFF; 4].as_slice(), &[0xFF; 4], &[0]].concat(),
+        );
+        w.bytes()
+    }
+
     /// `SKY_HAV_MAT_STONE` and `SKY_HAV_MAT_WOOD` (nif.xml).
     const STONE: u32 = 3_741_512_247;
     const WOOD: u32 = 500_811_281;
@@ -3101,6 +3185,7 @@ mod tests {
     pub(crate) fn world() -> CollisionWorld {
         let source: ModelSource = Arc::new(|p: &str| match p {
             "meshes/box.nif" => Ok(box_model()),
+            "meshes/gate.nif" => Ok(gate_model()),
             "meshes/trigger.nif" => Ok(trigger_model()),
             "meshes/clutter.nif" => Ok(clutter_model()),
             "meshes/drifter.nif" => Ok(drifter_model()),
@@ -3343,6 +3428,33 @@ mod tests {
         assert!(w.ground_below(probe, 1000.0).is_none(), "open again");
         // Unknown references are ignored.
         w.set_collision_enabled(404, false);
+    }
+
+    #[test]
+    fn an_animated_models_collision_follows_its_nodes() {
+        let mut w = world();
+        let probe = Vec3::new(0.0, 0.0, 500.0);
+        let node = 0;
+        let lifted = [(node, at(1000.0, 0.0, 0.0))];
+        // Moved while its shapes are still being built; the scale scales
+        // the way the node went.
+        let twice = Mat4::from_scale(Vec3::splat(2.0));
+        w.add_reference(9, "meshes/gate.nif", twice);
+        w.set_node_poses(9, &lifted);
+        assert!(w.settle(Duration::from_secs(5)));
+        w.physics.detect_collisions(&(), &());
+        assert!(w.ground_below(probe, 1000.0).is_none(), "moved away");
+        let there = probe + Vec3::X * 2000.0;
+        assert!(w.ground_below(there, 1000.0).is_some());
+        // Back at rest.
+        w.set_node_poses(9, &[]);
+        w.physics.detect_collisions(&(), &());
+        assert!(w.ground_below(probe, 1000.0).is_some());
+        // Nonsense leaves it where it is placed; unknown keys are ignored.
+        w.set_node_poses(9, &[(node, at(f32::NAN, 0.0, 0.0))]);
+        w.set_node_poses(404, &lifted);
+        w.physics.detect_collisions(&(), &());
+        assert!(w.ground_below(probe, 1000.0).is_some());
     }
 
     #[test]

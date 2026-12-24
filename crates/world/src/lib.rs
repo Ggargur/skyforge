@@ -85,7 +85,7 @@ pub use exterior::{
     normalize_texture_path,
 };
 pub use image_space::{Grading, ImageSpace};
-pub use index::{AssetProbe, ChildKind, RecordInfo, World, WorldStats};
+pub use index::{AssetProbe, AssetReader, ChildKind, RecordInfo, World, WorldStats};
 pub use markers::{MAX_MARKERS, MAX_RADIUS, MapMarker, MapMarkers};
 pub use persistent::PersistentActor;
 pub use scene::{

@@ -226,10 +226,14 @@ fn activate(st: &mut State, c: &NativeCall<'_>) -> Res {
     // when activation is blocked) and the object's scripts get no
     // `OnActivate`, so `Activate(x, true)` from inside `OnActivate` cannot
     // loop.
+    // `BlockActivation` acts at once and this is applied after the VM's
+    // slice: the block that counts is the one at the call.
+    let blocked = st.reference(target).map(|r| r.activation_blocked);
     st.commands.push_back(Command::Activate {
         target,
         activator,
         default_only: boolean(c, 1, false),
+        blocked,
     });
     Ok(Value::Bool(true))
 }

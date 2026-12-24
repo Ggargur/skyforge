@@ -2406,3 +2406,22 @@ fn script_effects_round_trip_and_bad_ones_are_refused() {
         ));
     }
 }
+
+/// A pending `Activate` keeps the block it was called under; one from a
+/// save made before that was kept (no byte for it) reads as unknown.
+#[test]
+fn a_pending_activate_keeps_its_block() {
+    use sky_runtime::CommandSnapshot;
+    let mut save = save_of(&mut quest_game());
+    save.runtime.commands = [Some(true), Some(false), None]
+        .map(|blocked| CommandSnapshot::Activate {
+            target: gid(LEVER),
+            activator: None,
+            default_only: true,
+            blocked,
+        })
+        .into();
+    let bytes = sky_save::write(&save, world().load_order());
+    let (back, _) = sky_save::read(&bytes, world().load_order()).expect("read");
+    assert_eq!(back.runtime.commands, save.runtime.commands);
+}

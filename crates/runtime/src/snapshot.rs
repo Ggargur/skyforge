@@ -153,6 +153,9 @@ pub enum CommandSnapshot {
         target: GlobalFormId,
         activator: Option<GlobalFormId>,
         default_only: bool,
+        /// The target's `BlockActivation` at the call; `None` in a save
+        /// from before it was kept.
+        blocked: Option<bool>,
     },
     StageSet {
         quest: GlobalFormId,
@@ -559,6 +562,8 @@ impl Runtime {
             bodies,
             shake: _,
             followers,
+            // Read from records, the same in every game.
+            activate_parents: _,
             shouts,
             shown_cells: _,
             sounds,
@@ -729,10 +734,12 @@ impl Runtime {
                     target,
                     activator,
                     default_only,
+                    blocked,
                 } => Some(CommandSnapshot::Activate {
                     target,
                     activator,
                     default_only,
+                    blocked,
                 }),
                 Command::StageSet { quest, stage } => {
                     Some(CommandSnapshot::StageSet { quest, stage })
@@ -1067,10 +1074,12 @@ impl Runtime {
                     target,
                     activator,
                     default_only,
+                    blocked,
                 } => Command::Activate {
                     target,
                     activator,
                     default_only,
+                    blocked,
                 },
                 CommandSnapshot::StageSet { quest, stage } => Command::StageSet { quest, stage },
             })

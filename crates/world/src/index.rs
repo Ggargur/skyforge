@@ -124,6 +124,8 @@ pub struct World<'a> {
     /// Whether an asset (a normalised path) exists in the mounted
     /// archives; set by [`World::with_asset_probe`].
     pub(crate) asset_probe: Option<AssetProbe>,
+    /// Reads an asset ([`World::with_asset_reader`]).
+    pub(crate) asset_reader: Option<AssetReader>,
     /// Game setting reads ([`crate::settings::float_settings`]).
     pub(crate) settings_reads: AtomicUsize,
     /// Topic (`DIAL`) to its `INFO` records, merged over the load order
@@ -138,6 +140,9 @@ pub struct World<'a> {
 
 /// Answers whether a game asset exists (see [`World::with_asset_probe`]).
 pub type AssetProbe = std::sync::Arc<dyn Fn(&str) -> bool + Send + Sync>;
+
+/// Reads a game asset (see [`World::with_asset_reader`]).
+pub type AssetReader = std::sync::Arc<dyn Fn(&str) -> Option<Vec<u8>> + Send + Sync>;
 
 /// The persistent cells of a worldspace (normally one, overridden by later
 /// plugins) and their references bucketed by grid cell, built on first use.
@@ -582,6 +587,7 @@ impl<'a> World<'a> {
             by_signature: std::sync::OnceLock::new(),
             lookups: crate::cells::Lookups::default(),
             asset_probe: None,
+            asset_reader: None,
             settings_reads: AtomicUsize::new(0),
             leveling: Default::default(),
         })
@@ -594,6 +600,17 @@ impl<'a> World<'a> {
     pub fn with_asset_probe(mut self, probe: AssetProbe) -> World<'a> {
         self.asset_probe = Some(probe);
         self
+    }
+
+    /// Gives whoever reads cells the mounted files of the game.
+    pub fn with_asset_reader(mut self, reader: AssetReader) -> World<'a> {
+        self.asset_reader = Some(reader);
+        self
+    }
+
+    /// The bytes of the asset at `path`; `None` without a reader.
+    pub fn read_asset(&self, path: &str) -> Option<Vec<u8>> {
+        self.asset_reader.as_ref().and_then(|r| r(path))
     }
 
     /// Counts of what the index holds.
