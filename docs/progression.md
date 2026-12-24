@@ -297,14 +297,31 @@ cell assembled when it is due resets then, before its actors are made:
   the player's level then (and their spells, factions, perks, actor
   values and effects are worked out again), except the references whose
   encounter zone has "never resets";
-- a cell whose zone never resets does not reset at all;
+- a cell whose zone never resets does not reset by itself;
 - the zone's locked level is dropped, unless another shown cell is in
   the zone, so the zone locks again at the player's level then.
   `TODO(unverified)`: the original resets a zone when all its cells have
   reset.
 
-A cell the player never left, or is in, does not reset. A cell shown
-when the game is saved counts as left at the save.
+A cell the player never left, or is in, does not reset by itself. A cell
+shown when the game is saved counts as left at the save.
+
+`Cell.Reset` (CK wiki "Reset - Cell",
+<https://ck.uesp.net/wiki/Reset_-_Cell>) flags a cell: it resets the next
+time it is assembled, whatever its timer, also in a zone that never
+resets (a reference of another such zone stays). A cell the player is in
+waits until he has left it; an exterior cell is not flagged (CK wiki
+"Cell Reset", <https://ck.uesp.net/wiki/Cell_Reset>). The flags, each
+with whether the player was in the cell, are at the end of `RSET`. The 21
+shipped calls are quests readying a dungeon as they are taken up.
+`TODO(unverified)`: "Cell Reset" says a scripted reset also cleans up what
+the player dropped in the cell, which is not done.
+
+What a quest alias holds in a container or on an actor stays through a
+reset, with `ObjectReference.Reset` too (CK wiki "Cell Reset"): four of
+those quests put a quest item in a chest and flag its cell, or flag it and
+then put the item in. Only the references an alias holds are spared, not
+what an alias gives through its own inventory.
 
 A persistent reference resets with the cell it stands in. Those in an
 interior's persistent group are part of that cell's references already.
@@ -314,8 +331,8 @@ loads them with it): that cell's reset takes them along, their zone is
 that cell's (or their own `XEZN`), and they count when deciding whether
 the cell is cleared. One that stands where no plugin defines a cell has no
 cell to reset it. `TODO(unverified)`: the original's rule for where a
-persistent reference belongs for resets and zones; no public source found
-(the Creation Kit wiki's "Cell Reset" page could not be read).
+persistent reference belongs for resets and zones; no public source
+found.
 
 What else comes back, for the references of the cell the runtime has
 seen (`sky_runtime::cell_resets`; the world lists the cell's references
@@ -392,12 +409,13 @@ is.
 It does not start the reference's scripts over or send `OnReset`: shipped
 traps call `self.Reset()` in `OnReset` and go on (`TODO(unverified)` for
 the native; CK wiki "ResetReference" says the console command leaves
-script variables). `Cell.Reset` is not implemented (#448).
+script variables).
 
-None of this has a save section of its own: the dead flag, the actor's
-place, the inventories and the scripts' variables are in the sections they
-are saved in, and when a cell resets follows from `RSET`, whose end lists
-the references still waiting for their `OnReset`. Saves from before load as they did.
+`ObjectReference.Reset` has no save section of its own: the dead flag, the
+actor's place, the inventories and the scripts' variables are in the
+sections they are saved in, and when a cell resets follows from `RSET`,
+which also lists the references still waiting for their `OnReset`. Saves
+from before load as they did.
 
 The player's level, its experience, the perk points and the kept levels
 are saved in the `PROG` section. Saves made before it load at level 1.
