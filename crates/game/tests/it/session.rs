@@ -717,3 +717,18 @@ fn a_save_made_swimming_loads_swimming() {
             && s.camera().position.distance(at) < 2.0
     });
 }
+
+/// A dead body does not swim.
+#[test]
+fn dying_in_the_water_ends_the_swim() {
+    let mut h = flooded(1000.0);
+    h.until("the swim", 20, |s, _| {
+        s.runtime().is_some_and(|rt| rt.is_player_swimming())
+    });
+    let rt = h.session.runtime_mut().expect("scripts");
+    let me = rt.player();
+    rt.set_actor_value(me, "Health", 0.0);
+    h.until("the death", 20, |s, _| {
+        s.is_dead() && !s.runtime().is_some_and(|rt| rt.is_player_swimming())
+    });
+}
