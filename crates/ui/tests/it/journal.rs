@@ -159,6 +159,45 @@ fn the_quests_page_lists_the_quests_and_tracks_the_one_chosen() {
     assert_eq!(m.take_events(), [JournalEvent::Closed(Some(0x20))]);
 }
 
+/// A quest done again is listed twice, under one id: the journal comes
+/// back to its current run, and tracking is for that one alone.
+#[test]
+#[ignore = "needs SKYRIM_DATA"]
+fn a_quest_done_again_opens_on_its_current_run() {
+    let run = |description: &str, completed: bool| JournalQuest {
+        id: 0x20,
+        name: "Job".into(),
+        completed,
+        description: description.into(),
+        objectives: vec![objective(0x20, description, completed)],
+        ..Default::default()
+    };
+    let d = JournalData {
+        quests: vec![run("Now.", false), run("Then.", true)],
+        selected: Some(0x20),
+        ..Default::default()
+    };
+    let mut m = open(JournalPage::Quests, d);
+    let shown = |m: &mut JournalMenu| text(m, &format!("{QUESTS}.questDescriptionText.text"));
+    assert_eq!(shown(&mut m), "Now.");
+    tap(&mut m, UiKey::Enter);
+    assert_eq!(m.take_events(), [JournalEvent::Toggle(0x20)]);
+    m.set_active(0x20, true);
+    settle(&mut m);
+    let [now, then] = &m.data().quests[..] else {
+        panic!("two rows");
+    };
+    assert!(now.active && now.objectives[0].active);
+    assert!(!then.active && !then.objectives[0].active);
+    // The finished run has its own texts and is not tracked.
+    tap(&mut m, UiKey::Down);
+    assert_eq!(shown(&mut m), "Then.");
+    tap(&mut m, UiKey::Enter);
+    assert_eq!(m.take_events(), []);
+    m.close();
+    assert_eq!(m.take_events(), [JournalEvent::Closed(Some(0x20))]);
+}
+
 #[test]
 #[ignore = "needs SKYRIM_DATA"]
 fn an_empty_journal_opens_and_tab_and_escape_close_it() {

@@ -758,7 +758,8 @@ sub-page first).
   whole description, and long names shrink to their fields. Enter tracks
   or untracks a quest (saved). A quest done again is listed twice: its
   finished run among the completed, until the new one is over
-  ([Scripting](scripting.md)). M shows the selected objective's target on
+  ([Scripting](scripting.md)); only the new one can be tracked, and the
+  journal comes back to it. M shows the selected objective's target on
   the [world map](#world-map).
 - **General stats**: the movie's six categories (general, quest, combat,
   magic, crafting, crime) and the lines the game gives them, each the
