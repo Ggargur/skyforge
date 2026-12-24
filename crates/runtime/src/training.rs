@@ -40,8 +40,8 @@
 //! plus 50 (UESP "Skyrim:Trainers": training from 20 to 50 costs
 //! 250 + 260 + ... + 540; Faendal at 15 asks 200). The gold leaves the
 //! player, and each training adds one to the misc stat "Training
-//! Sessions". `TODO(unverified)`: the 50 added is a constant here (no
-//! setting of the load order names it).
+//! Sessions". The 50 added is a constant here: no setting of the load
+//! order names it, and it is in the UESP page's formula.
 //!
 //! # Legendary skills
 //!
@@ -50,8 +50,8 @@
 //! are taken away and each one's perk point is given back, and the skill
 //! keeps a count of how many times that was done (the skills menu shows
 //! it). The experience towards the next level starts again and the player's
-//! own level is untouched. `TODO(unverified)`: the level it goes back to
-//! (UESP gives 15; the load order has no setting for it).
+//! own level is untouched. It goes back to 15 (UESP "Skyrim:Skills",
+//! Legendary Skills; the load order has no setting for it).
 
 use std::collections::VecDeque;
 

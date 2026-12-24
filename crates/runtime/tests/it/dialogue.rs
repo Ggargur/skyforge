@@ -941,6 +941,24 @@ fn alias_tags_name_what_fills_the_alias_of_the_quest() {
         expand(&mut rt, "Show <Alias.PronounObj=Keeper> this", q),
         "Show him this"
     );
+    // The pronouns of the CK wiki's "Text Replacement" page, and `Cap`
+    // on any of them.
+    let all = "<Alias.Pronoun=Keeper> <Alias.PronounPos=Keeper> \
+               <Alias.PronounPosObj=Keeper> <Alias.PronounRef=Keeper> \
+               <Alias.PronounInt=Keeper>";
+    assert_eq!(expand(&mut rt, all, q), "he his his himself himself");
+    assert_eq!(
+        expand(
+            &mut rt,
+            "<Alias.PronounCap=Keeper>, <Alias.ShortNameCap=Keeper>",
+            q
+        ),
+        "He, Keep"
+    );
+    assert_eq!(
+        expand(&mut rt, "<Alias.PronounSub=Keeper>", q),
+        "<Alias.PronounSub=Keeper>"
+    );
     // Only `Alias` and `Alias.` are alias tags.
     assert_eq!(expand(&mut rt, "<Aliases=Keeper>", q), "<Aliases=Keeper>");
     // An alias the quest does not have, and no quest at all.

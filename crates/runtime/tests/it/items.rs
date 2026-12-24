@@ -666,3 +666,22 @@ fn a_placed_explosion_goes_off_once_and_is_not_saved() {
     assert_eq!(rt.base_of(boom), None, "the oldest are gone");
     assert_eq!(rt.take_blasts().len(), 64);
 }
+
+/// CK wiki "RemoveAllItems - ObjectReference": what is moved keeps its
+/// ownership (here the stolen mark) only with `abKeepOwnership`.
+#[test]
+fn remove_all_items_drops_ownership_unless_told_to_keep_it() {
+    for (keep, stolen) in [(None, 0), (Some(false), 0), (Some(true), 1)] {
+        let (mut rt, _) = booted();
+        let (player, chest) = (rt.player(), iid(ROOM_CHEST));
+        rt.add_item(chest, iid(SWORD), 1);
+        rt.transfer_stolen(chest, player, iid(SWORD), 1);
+        assert_eq!(rt.inventory(player).stolen_count(iid(SWORD)), 1);
+        let mut args = vec![val(chest, "ObjectReference")];
+        args.extend(keep.map(Value::Bool));
+        call(&mut rt, obj(player, "Actor"), "RemoveAllItems", args);
+        let inv = rt.inventory(chest);
+        assert_eq!(inv.items.get(&iid(SWORD)), Some(&2), "{keep:?}");
+        assert_eq!(inv.stolen_count(iid(SWORD)), stolen, "{keep:?}");
+    }
+}

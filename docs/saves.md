@@ -83,11 +83,12 @@ dropped and reported.
 - crime: the player's bounty with each faction, the crimes and their
   witnesses, the arrests it resists and the sentence it serves, with what
   the guards put in the evidence chest for it, what of it was worn, the
-  jail clothes given and the days of the sentence served last (section
+  jail clothes given (section
   `CRIM`, the sentence appended at its end, then the gear and the days
   after it, with no version bump: a save from before the sentence serves
-  none, one from before the gear wears nothing again, takes no clothes off
-  and has served no days, and an older build skips what it does not know);
+  none, one from before the gear wears nothing again and takes no clothes
+  off; the days of the sentence served last that older saves end with are
+  read and not used, and an older build skips what it does not know);
 - barter: the game day each vendor chest was last filled (its restock
   counts from it) and the player's experience towards each skill's next
   level (section `BRTR`); a save without it keeps what each vendor chest

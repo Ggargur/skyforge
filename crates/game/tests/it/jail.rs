@@ -382,7 +382,8 @@ fn released_the_clothes_go_and_the_gear_is_worn_again() {
     let mut j = jail();
     let (armor, sword) = armed(&mut j);
     let me = j.rt.player();
-    assert_eq!(j.rt.days_in_jail(), 0);
+    // Two days for 150, while serving them.
+    assert_eq!(j.rt.days_in_jail(), 2);
     j.frame(None, false);
     j.frame(Some(j.cell), false);
     let events = j.frame(Some(j.cell), true);
@@ -396,12 +397,12 @@ fn released_the_clothes_go_and_the_gear_is_worn_again() {
     assert!(worn(&j, armor));
     assert_eq!(j.rt.item_count(me, sword), 1);
     assert_eq!(j.rt.hands_of(me), [None, Some(sword)]);
-    // Two days for 150: what GetDaysInJail says now.
-    assert_eq!(j.rt.days_in_jail(), 2);
+    // `GetDaysInJail` is 0 once out (CK wiki).
+    assert_eq!(j.rt.days_in_jail(), 0);
 }
 
 #[test]
-fn an_escape_keeps_the_clothes_on_and_the_days_unserved() {
+fn an_escape_keeps_the_clothes_on_and_leaves_the_jail() {
     let mut j = jail();
     let (armor, _) = armed(&mut j);
     let me = j.rt.player();
@@ -437,7 +438,7 @@ fn the_clothes_and_gear_survive_a_save_in_the_cell() {
     assert_eq!(loaded.rt.item_count(me, clothes()), 0);
     assert!(worn(&loaded, armor));
     assert_eq!(loaded.rt.hands_of(me), [None, Some(sword)]);
-    assert_eq!(loaded.rt.days_in_jail(), 2);
+    assert_eq!(loaded.rt.days_in_jail(), 0);
 }
 
 #[test]
@@ -456,7 +457,7 @@ fn serving_at_once_still_wears_the_gear_again() {
     assert!(worn(&j, armor));
     assert_eq!(j.rt.hands_of(me), [None, Some(sword)]);
     assert_eq!(j.rt.item_count(me, clothes()), 0);
-    assert_eq!(j.rt.days_in_jail(), 2);
+    assert_eq!(j.rt.days_in_jail(), 0);
 }
 
 #[test]
@@ -473,7 +474,7 @@ fn a_jail_that_leads_outdoors_or_nowhere_serves_the_sentence_at_once() {
         assert!(j.rt.sentence().is_none(), "{faction:?}");
         assert_eq!(j.rt.jail_destination(), None);
         assert_eq!(j.rt.crime_gold(faction).total(), 0);
-        assert_eq!(j.rt.days_in_jail(), 2);
+        assert_eq!(j.rt.days_in_jail(), 0);
         let events = j.frame(None, false);
         assert!(
             events

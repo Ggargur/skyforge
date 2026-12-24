@@ -37,8 +37,8 @@
 //! effects raise (the soup's, the warm races'; `Survival_GlobalFunctions`'
 //! `WarmthRatingAV` names it), and the magnitude of the plugin's
 //! `Survival_ResistColdTorchEffect` while its ability holds (a torch: 50,
-//! as UESP says). TODO(unverified): that the original adds both to what
-//! the function returns.
+//! as UESP says; UESP "Skyrim:Cold" counts both soup and torch into the
+//! warmth rating).
 
 use sky_loadorder::GlobalFormId;
 

@@ -2273,7 +2273,8 @@ impl Runtime {
         lock(&self.shared).find_faction(edid)
     }
 
-    /// The days of the sentence the player served last (`GetDaysInJail`).
+    /// The days of the sentence being served, 0 out of jail
+    /// (`GetDaysInJail`).
     pub fn days_in_jail(&self) -> u32 {
         lock(&self.shared).days_in_jail()
     }

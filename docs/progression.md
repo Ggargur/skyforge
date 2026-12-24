@@ -149,9 +149,8 @@ Yes or No each). On the second Yes the skill goes back to 15, every perk
 the player took in its tree is removed and each rank's perk point comes
 back, the skill's experience towards its next level starts again, and its
 legendary count goes up (at most 100). The player's level and experience
-are untouched. The count is saved (section `PROG`).
-`TODO(unverified)`: the level it goes back to (15): the game settings have
-no value for it.
+are untouched. The count is saved (section `PROG`). The 15 is UESP
+"Skyrim:Skills"'s: the game settings have no value for it.
 
 ## Trainers
 
@@ -180,8 +179,8 @@ The cost is `fTrainingMultCost` (10) times the skill's current level,
 plus 50, times 1 up to level 50, `iTrainingExpertCost` (3) above 50 and
 `iTrainingMasterCost` (5) above 75: 10, 30 or 50 times the level plus 50
 (UESP "Skyrim:Trainers": 20 to 50 costs 250 + 260 + ... + 540, Faendal at
-15 asks 200). `TODO(unverified)`: the 50 added is a constant here (no
-setting names it), that the cost follows the skill and not the trainer,
+15 asks 200). The 50 added is a constant here (no setting names it).
+`TODO(unverified)`: that the cost follows the skill and not the trainer,
 and the rank names (Apprentice to 25, Journeyman to 50, Expert to 75,
 Master above).
 Gold goes to no one: the trainer's own gold does not grow (#235).

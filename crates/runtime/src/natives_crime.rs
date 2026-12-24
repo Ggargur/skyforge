@@ -153,8 +153,8 @@ fn can_pay_crime_gold(st: &mut State, c: &NativeCall<'_>) -> Res {
 
 /// `PlayerPayCrimeGold(abRemoveStolenItems = true, abGoToJail = true)`.
 /// The player is not moved to the jail's marker.
-// TODO(unverified): `abGoToJail` is said to move a player who pays to the
-// outside of the jail; not done here.
+// Not done: `abGoToJail` moves a player who pays to where one released
+// from the jail stands (CK wiki "PlayerPayCrimeGold - Faction").
 fn player_pay_crime_gold(st: &mut State, c: &NativeCall<'_>) -> Res {
     let f = this_faction(st, c)?;
     st.pay_crime_gold(f);

@@ -8,8 +8,11 @@
 //! What each hand holds is the inventory's hands, or what the game
 //! equipped an NPC with ([`crate::inventory`]).
 //!
-//! TODO(unverified): `RemoveAllItems`' ownership and quest-item flags are
-//! ignored.
+//! `RemoveAllItems` moves stolen items as anyone's own unless
+//! `abKeepOwnership` (CK wiki "RemoveAllItems - ObjectReference"; an
+//! item's only ownership here is its stolen mark). Not done: the page has
+//! quest items stay unless `abRemoveQuestItems`; here they go with the
+//! rest (#484).
 
 use sky_loadorder::GlobalFormId;
 use sky_papyrus::{NativeCall, Value};
@@ -134,6 +137,7 @@ fn get_item_count(st: &mut State, c: &NativeCall<'_>) -> Res {
 fn remove_all_items(st: &mut State, c: &NativeCall<'_>) -> Res {
     let holder = this_ref(st, c)?;
     let to = form_arg(c, 0).filter(|&o| st.reference(o).is_some());
+    let keep_ownership = boolean(c, 1, false);
     st.fill_inventory(holder);
     if let Some(o) = to {
         st.fill_inventory(o);
@@ -141,7 +145,7 @@ fn remove_all_items(st: &mut State, c: &NativeCall<'_>) -> Res {
     let items: Vec<(GlobalFormId, u32)> = st.inventory(holder).items.into_iter().collect();
     for (f, n) in items {
         match to {
-            Some(o) => st.transfer(holder, o, f, n),
+            Some(o) => st.transfer_marked(holder, o, f, n, keep_ownership),
             None => st.take(holder, f, n, Move::default()).0,
         };
     }

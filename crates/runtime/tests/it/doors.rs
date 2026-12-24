@@ -761,3 +761,45 @@ fn the_player_as_target_gives_the_players_cell() {
     };
     assert_eq!(rt.parent_cell(placed), Some(cellar));
 }
+
+/// CK wiki "GetDistance - ObjectReference": across two interiors or
+/// worldspaces the number is very large.
+#[test]
+fn a_reference_in_another_space_is_very_far() {
+    let (mut rt, _) = runtime();
+    let inside = d(doors::INN_FRONT_DOOR);
+    let outside = d(doors::TOWN_INN_DOOR);
+    let mut far = |a: GlobalFormId, b: GlobalFormId| {
+        let obj = ObjRef::new(form_handle(a), "ObjectReference");
+        let other = Value::Object(ObjRef::new(form_handle(b), "ObjectReference"));
+        match common::call(&mut rt, obj, "GetDistance", vec![other]) {
+            Value::Float(d) => d,
+            v => panic!("{v:?}"),
+        }
+    };
+    assert_eq!(far(inside, outside), f32::MAX);
+    assert_eq!(far(outside, inside), f32::MAX);
+    assert_eq!(far(inside, inside), 0.0);
+}
+
+/// CK wiki "GetDaysInJail": the days of the sentence being served, 0 out
+/// of jail, and again once it is served or escaped.
+#[test]
+fn days_in_jail_are_counted_only_while_in_jail() {
+    for escape in [false, true] {
+        let (mut rt, faction, _) = arrested();
+        assert_eq!(rt.days_in_jail(), 0);
+        rt.send_player_to_jail(faction, true, true);
+        assert_eq!(rt.days_in_jail(), 3);
+        let snap = rt.snapshot();
+        let (mut loaded, _) = runtime();
+        loaded.restore(&snap);
+        assert_eq!(loaded.days_in_jail(), 3);
+        if escape {
+            assert!(rt.escape_jail());
+        } else {
+            assert!(rt.serve_sentence());
+        }
+        assert_eq!(rt.days_in_jail(), 0, "escaped: {escape}");
+    }
+}
