@@ -2920,9 +2920,7 @@ impl CollisionWorld {
             is_solid_world(h, c) && c.user_data != u128::from(key)
         };
         let queries = self.physics.query_pipeline_with_filter(
-            QueryFilter::default()
-                .exclude_sensors()
-                .predicate(&others),
+            QueryFilter::default().exclude_sensors().predicate(&others),
         );
         let (_, toi) = queries.cast_ray(&ray, to_havok(max), true)?;
         Some(to_game(toi))

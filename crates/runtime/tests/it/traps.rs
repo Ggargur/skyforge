@@ -65,10 +65,16 @@ fn a_weapon_fired_by_an_object_leaves_along_it_with_both_damages() {
     let shots = rt.take_shots();
     assert_eq!(shots.len(), 1, "{}", log.text());
     let s = &shots[0];
-    assert_eq!((s.source, s.weapon, s.ammo.form), (gid(BARE_LEVER), gid(DART_GUN), gid(DART)));
+    assert_eq!(
+        (s.source, s.weapon, s.ammo.form),
+        (gid(BARE_LEVER), gid(DART_GUN), gid(DART))
+    );
     assert_eq!(s.damage, 5.0);
     // Placed a quarter turn about Z: its +Y looks along +X.
-    assert!(s.direction[0] > 0.999 && s.direction[1].abs() < 1e-3, "{s:?}");
+    assert!(
+        s.direction[0] > 0.999 && s.direction[1].abs() < 1e-3,
+        "{s:?}"
+    );
 
     // What does nothing is not fired, nor what an actor fires (not done),
     // nor what is not a weapon or ammo.
