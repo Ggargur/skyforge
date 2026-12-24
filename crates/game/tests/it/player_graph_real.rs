@@ -1612,7 +1612,10 @@ fn the_player_s_graphs_swim_and_leave_the_water_walking() {
     let first = vfs_projects(v)("meshes/actors/character/_1stperson/firstperson.hkx")
         .expect("the first person project");
     let third = PlayerGraph::new(Arc::clone(&p));
-    for (view, mut g) in [("third", third), ("first", PlayerGraph::first_person(first))] {
+    for (view, mut g) in [
+        ("third", third),
+        ("first", PlayerGraph::first_person(first)),
+    ] {
         let mut f = PlayerFrame {
             grounded: true,
             yaw: std::f32::consts::FRAC_PI_2,
@@ -1626,7 +1629,11 @@ fn the_player_s_graphs_swim_and_leave_the_water_walking() {
         go(&mut g, &mut f, 0.0, 2.0);
         assert_eq!(playing(&g), ["swimidle.hkx"], "{view}: {:?}", g.states());
         go(&mut g, &mut f, 370.0, 2.0);
-        let want = if view == "third" { "swimforward" } else { "swimidle" };
+        let want = if view == "third" {
+            "swimforward"
+        } else {
+            "swimidle"
+        };
         assert!(any(&playing(&g), want), "{view}: {:?}", playing(&g));
         assert!(
             g.states().iter().any(|s| s == "SwimLocomotion"),

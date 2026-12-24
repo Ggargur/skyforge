@@ -580,11 +580,8 @@ impl Player {
         let wish = Vec2::new(to_havok(w.x), to_havok(w.y));
         // Only a character walking on the ground can be held in a shake:
         // falls, jumps and pushes change from step to step.
-        let walking = self.hold_shakes
-            && !input.jump
-            && !pushed
-            && w != Vec2::ZERO
-            && !self.swimming;
+        let walking =
+            self.hold_shakes && !input.jump && !pushed && w != Vec2::ZERO && !self.swimming;
         if !walking {
             self.drop_shake();
         }
@@ -627,9 +624,9 @@ impl Player {
             };
             let pos = self.centre_at(from);
             kcc.move_shape(dt, &queries, &*self.shape, &pos, desired, |c| {
-                    // Pointing from the obstacle toward the character.
-                    touched.push((c.handle, c.hit.normal1, c.hit.witness1));
-                })
+                // Pointing from the obstacle toward the character.
+                touched.push((c.handle, c.hit.normal1, c.hit.witness1));
+            })
         };
         let to = game_point(havok_point(from) + mv.translation);
         if walking {
