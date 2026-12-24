@@ -590,7 +590,10 @@ impl<A: AudioOut> Session<A> {
     /// The player's landing costs what its fall does
     /// ([`sky_runtime::fall`]).
     fn update_fall(&mut self) {
-        let Some(height) = self.rig.take_fall() else {
+        // On the way elsewhere (a load into another space fades out first)
+        // what is left behind costs nothing.
+        let fell = self.rig.take_fall();
+        let Some(height) = fell.filter(|_| !self.travel.is_waiting()) else {
             return;
         };
         if let Some(rt) = self.scripts.as_mut().and_then(|s| s.host.runtime_mut()) {

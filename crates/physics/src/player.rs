@@ -415,6 +415,12 @@ impl Player {
         self.fall = Fall::default();
     }
 
+    /// Forgets the fall under way: it has fallen nothing before it next
+    /// stands (a load).
+    pub fn forget_fall(&mut self) {
+        self.fall = Fall::default();
+    }
+
     /// The highest fall that ended since the last call (game units): see
     /// the `fall` module.
     pub fn take_fall(&mut self) -> Option<f32> {
