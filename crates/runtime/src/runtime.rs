@@ -390,6 +390,7 @@ impl Runtime {
             let mut st = lock(&self.shared);
             st.cell_load_due.insert(id);
             st.paused.remove(&form_handle(id));
+            st.breakable_loaded(id);
             // An actor loaded near the player is who it is from now on,
             // and its zone is entered (see [`sky_world::leveling`]).
             st.attach_leveling();
@@ -443,6 +444,7 @@ impl Runtime {
             return 0;
         }
         lock(&self.shared).cell_load_due.remove(&id);
+        lock(&self.shared).breakable_unloaded(id);
         let mut handlers = self.send_events(id, &["OnCellDetach"]);
         if lock(&self.shared).three_d.remove(&id) {
             handlers += self.send_events(id, &["OnUnload"]);
@@ -1136,7 +1138,10 @@ impl Runtime {
         loop {
             self.apply_commands();
             self.run_scene_work();
-            let mut queued = self.sync_flipped() + self.sync_effects() + self.sync_inventory();
+            let mut queued = self.sync_flipped()
+                + self.sync_effects()
+                + self.sync_inventory()
+                + self.sync_destruction();
             self.reap_fragments();
             if total.ops >= max_ops || deadline.is_some_and(|(t, b)| t.elapsed() >= b) {
                 break;
@@ -1153,7 +1158,10 @@ impl Runtime {
             total.stacks_finished += s.stacks_finished;
             // A native called by a stack costs no instructions, so look at
             // what it flipped before deciding the VM is idle.
-            queued += self.sync_flipped() + self.sync_effects() + self.sync_inventory();
+            queued += self.sync_flipped()
+                + self.sync_effects()
+                + self.sync_inventory()
+                + self.sync_destruction();
             if s.ops == 0 && queued == 0 && !self.has_commands() {
                 self.reap_fragments();
                 if !self.has_commands() {
@@ -1176,6 +1184,10 @@ impl Runtime {
     pub fn advance_time(&mut self, real: Duration, menu_mode: bool, game_hours: f64) {
         self.vm.advance_time(real, menu_mode, game_hours);
         lock(&self.shared).advance(real.as_secs_f64(), menu_mode, game_hours);
+        if !menu_mode {
+            lock(&self.shared).burn(real.as_secs_f32());
+            self.sync_destruction();
+        }
     }
 
     // ------------------------------------------------------------- queries

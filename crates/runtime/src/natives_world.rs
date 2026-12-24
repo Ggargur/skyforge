@@ -340,14 +340,6 @@ fn set_destroyed(st: &mut State, c: &NativeCall<'_>) -> Res {
     Ok(Value::None)
 }
 
-fn clear_destruction(st: &mut State, c: &NativeCall<'_>) -> Res {
-    let id = this_ref(st, c)?;
-    if let Some(r) = st.reference(id) {
-        r.destroyed = false;
-    }
-    Ok(Value::None)
-}
-
 // -------------------------------------------------------------- Faction
 
 fn faction_set(st: &mut State, c: &NativeCall<'_>, ally: bool) -> Res {
@@ -1183,7 +1175,6 @@ pub(crate) fn function(class: &str, name: &str) -> Option<Native> {
         ("ObjectReference", "GetActorOwner") => get_actor_owner,
         ("ObjectReference", "GetFactionOwner") => get_faction_owner,
         ("ObjectReference", "SetDestroyed") => set_destroyed,
-        ("ObjectReference", "ClearDestruction") => clear_destruction,
         ("Faction", "SetAlly") => set_ally,
         ("Faction", "SetEnemy") => set_enemy,
         ("Faction", "GetReaction") => get_reaction,

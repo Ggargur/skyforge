@@ -310,6 +310,9 @@ pub struct RuntimeSnapshot {
     pub delayed_activations: Vec<(GlobalFormId, GlobalFormId, f32)>,
     /// What objects were left in ([`crate::object_state`]), by id.
     pub object_states: Vec<(GlobalFormId, crate::object_state::MachineStates)>,
+    /// What is left of damaged references, and who is to blame for them.
+    pub wrecks: Vec<(GlobalFormId, crate::destruction::Wreck)>,
+    pub causes: Vec<(GlobalFormId, GlobalFormId)>,
     pub teleports: Vec<Teleport>,
     /// Parts in idles played together ([`crate::scene_idles`]).
     pub held_idles: Vec<crate::scene_idles::HeldIdle>,
@@ -585,6 +588,7 @@ impl Runtime {
             level_mults: _,
             followers,
             delayed: _,
+            destruction,
             object_states,
             shouts,
             filling: _,
@@ -985,6 +989,8 @@ impl Runtime {
             breath: *breath_held,
             delayed_activations,
             object_states: object_states.iter().map(|(&i, s)| (i, s.clone())).collect(),
+            wrecks: destruction.wrecks.iter().map(|(&i, &w)| (i, w)).collect(),
+            causes: destruction.causes.iter().map(|(&i, &a)| (i, a)).collect(),
             teleports,
             tethers,
             held_idles,
@@ -1195,6 +1201,7 @@ impl Runtime {
             weather.accelerated = false;
         }
         st.weather.state = weather;
+        st.restore_wrecks(&snap.wrecks, &snap.causes);
 
         // An actor's perks: those of its records (read again: a save
         // holds the changes only, and one from before perks came from the

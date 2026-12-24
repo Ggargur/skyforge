@@ -548,6 +548,13 @@ fn full_save() -> SaveGame {
     // `ACTV`
     rt.delayed_activations = vec![(f(1), f(2), 2.5)];
     rt.object_states = vec![(f(3), vec![(1 << 32 | 4, 2)])];
+    // `DSTR`
+    let wreck = sky_runtime::destruction::Wreck {
+        health: 9.9,
+        reached: 1,
+    };
+    rt.wrecks = vec![(f(3), wreck)];
+    rt.causes = vec![(f(3), f(39))];
     // `TEAM`
     rt.teammates = vec![f(39), f(40)];
     // `BODY`
@@ -657,6 +664,7 @@ const PINS: &[([u8; 4], u64, usize, u64)] = &[
     (*b"CRIM", 1, 81, 0x0c4f07421bc6929e),
     (*b"CTRL", 1, 59, 0x22051d88f5759658),
     (*b"DLOG", 1, 20, 0x0de3ff711fd34e5a),
+    (*b"DSTR", 1, 18, 0x906a436446ecb03e),
     (*b"FAVS", 1, 11, 0x20b5feeb858f3e13),
     (*b"FLWR", 1, 38, 0x2ed52774dec0a8a8),
     (*b"FLYR", 1, 45, 0xd299d9e21c355ed6),

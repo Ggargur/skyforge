@@ -12,6 +12,7 @@ pub mod armature;
 pub mod avif;
 pub mod condition;
 pub mod crafting;
+pub mod destructible;
 pub mod dialogue;
 pub mod error;
 pub mod field;

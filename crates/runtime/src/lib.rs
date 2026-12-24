@@ -327,8 +327,8 @@
 //!   `GetFactionOwner` return the reference's own owner (a faction owner
 //!   is not an actor owner and vice versa; the owner of its cell is not
 //!   returned, TODO(unverified)). Saved in `OWNR` ([`owners`]).
-//! - `SetDestroyed` and `ClearDestruction` only flip a flag
-//!   ([`RefInfo::destroyed`]).
+//! - `SetDestroyed` only flips a flag ([`RefInfo::destroyed`]); damage and
+//!   its stages are [`destruction`]'s.
 //! - `GetEditorLocation` is the location of the cell the reference was
 //!   placed in (outdoors the grid cell under it; CK wiki
 //!   "GetEditorLocation - ObjectReference"), else the one its worldspace
@@ -425,6 +425,7 @@ pub mod reset_natives;
 pub use created::{Blast, LooseItem};
 pub mod actor_bodies;
 pub mod crime;
+pub mod destruction;
 pub mod dialogue;
 pub mod enchanting;
 mod error;
