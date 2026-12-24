@@ -1091,8 +1091,8 @@ impl Ai {
     }
 
     /// The `Patrol` that `reference` runs was flown to its end by the game
-    /// ([`Ai::set_flying`]): it stands where it comes down, is not asked to
-    /// fly the chain again, and saves keep that with its procedure.
+    /// ([`Ai::set_flying`]) and it is down: it stands there, is not asked
+    /// to fly the chain again, and saves keep that with its procedure.
     pub fn end_patrol(&mut self, reference: GlobalFormId) {
         if let Some(a) = self.actors.iter_mut().find(|a| a.reference == reference)
             && let Some(p) = a.procedure.as_mut()
