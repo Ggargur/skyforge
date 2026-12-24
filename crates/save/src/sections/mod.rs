@@ -65,6 +65,7 @@ mod owners;
 mod player_marker;
 mod powers;
 mod progression;
+mod quest_runs;
 mod questions;
 mod ragdolls;
 mod resets;
@@ -158,6 +159,8 @@ pub(crate) const OPTIONAL: &[SavedSection] = &[
     section!(b"PMRK", 1, player_marker),
     section!(b"PROG", 1, progression),
     section!(b"PWRS", 1, powers),
+    // The last finished run of each quest reset since.
+    section!(b"QRUN", 1, quest_runs),
     section!(b"RGDL", 1, ragdolls),
     section!(b"RIDE", 1, rides),
     section!(b"RSET", 1, resets),

@@ -36,6 +36,8 @@ const Q_WRONG_KIND: u32 = 0x0100_0D34;
 const Q_NO_MEMBER: u32 = 0x0100_0D35;
 /// R1 anyone.
 const Q_ANY: u32 = 0x0100_0D36;
+/// Its own event conditions want R1 to be B.
+const Q_GATED: u32 = 0x0100_0D37;
 const S_ONE: u32 = 0x0100_0E00;
 const ROOT: u32 = 0x0100_0F00;
 const SCRIPT_ROOT: u32 = 0x0100_0F01;
@@ -288,6 +290,15 @@ fn story_plugin(tree: &[Vec<u8>]) -> Vec<u8> {
         "ChatAny",
         &[event_alias(0, "Speaker", &adia, Some(b"R1"), &[])],
     ));
+    // `GetEventData GetIsID R1 B`, after `NEXT`.
+    let r1_is_b = ctda(
+        0,
+        1.0,
+        576,
+        u32::from(u16::from_le_bytes(*b"R1")) << 16,
+        NPC_B,
+    );
+    quests.extend(quest(Q_GATED, "Gated", &[r1_is_b]));
     f.extend(group(*b"QUST", 0, &quests));
     f.extend(group(*b"SCEN", 0, &scene(S_ONE, Q_ONE)));
 
@@ -597,6 +608,26 @@ fn do_all_before_repeating_runs_each_quest_once_a_round() {
     assert_eq!(order[1], own(Q_ANY));
     assert_eq!(order[2], own(Q_ONE));
     assert_eq!(order[3], own(Q_ANY));
+}
+
+/// `ClearSkiesQuest` is such a one: it has no alias, and its node no
+/// condition, so only this keeps every script event from starting it.
+#[test]
+fn a_quests_own_event_conditions_are_asked_before_the_story_manager_starts_it() {
+    let tree = vec![smqn(
+        N0,
+        ROOT,
+        0,
+        &[],
+        0,
+        0,
+        0,
+        &[(Q_GATED, 0.0), (Q_ANY, 0.0)],
+    )];
+    let mut rt = fresh(&tree);
+    assert_eq!(rt.send_story_event(chat(A, B)), [own(Q_ANY)]);
+    rt.stop_quest(own(Q_ANY));
+    assert_eq!(rt.send_story_event(chat(B, A)), [own(Q_GATED)]);
 }
 
 #[test]

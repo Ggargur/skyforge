@@ -33,6 +33,7 @@ pub(crate) struct LevelHold {
     detached: bool,
     locks: LevelLocks,
     left: BTreeMap<GlobalFormId, CellLeft>,
+    flagged: BTreeMap<GlobalFormId, bool>,
 }
 
 impl State {
@@ -47,7 +48,7 @@ impl State {
         let lv = self.world.leveling();
         lv.set_player_level(self.progression.level);
         lv.restore(held.locks);
-        lv.restore_cells(held.left);
+        lv.restore_cells(held.left, held.flagged);
         lv.set_clock(self.clock_game);
     }
 
@@ -68,6 +69,7 @@ impl State {
             detached: true,
             locks: lv.locks(),
             left: lv.cells(),
+            flagged: lv.flagged_cells(),
         };
     }
 
@@ -89,6 +91,15 @@ impl State {
         }
     }
 
+    /// The cells flagged for a reset, for a save.
+    pub(crate) fn flagged_cells(&self) -> BTreeMap<GlobalFormId, bool> {
+        if self.level_hold.attached {
+            self.world.leveling().flagged_cells()
+        } else {
+            self.level_hold.flagged.clone()
+        }
+    }
+
     /// The cells shown now: none before this game attaches.
     pub(crate) fn cells_shown(&self) -> Vec<GlobalFormId> {
         if self.level_hold.attached {
@@ -106,16 +117,21 @@ impl State {
         }
     }
 
-    pub(crate) fn hold_cells_left(&mut self, left: BTreeMap<GlobalFormId, CellLeft>) {
+    pub(crate) fn hold_cells(
+        &mut self,
+        left: BTreeMap<GlobalFormId, CellLeft>,
+        flagged: BTreeMap<GlobalFormId, bool>,
+    ) {
         if self.level_hold.attached {
             let lv = self.world.leveling();
-            lv.restore_cells(left);
+            lv.restore_cells(left, flagged);
             // The cells' timers count on the clock the world holds: a
             // cell assembled before the next frame must not read a stale
             // one.
             lv.set_clock(self.clock_game);
         } else {
             self.level_hold.left = left;
+            self.level_hold.flagged = flagged;
         }
     }
 

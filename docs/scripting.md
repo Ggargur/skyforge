@@ -63,9 +63,30 @@ music, weather, `Debug`, and update registrations.
 
 `GetStage` and `GetCurrentStageID` answer the highest stage done, as the
 shipped `Quest.psc` says: a lower stage set later runs its fragment without
-moving the quest back. A stopped quest with "allow repeated stages" counts from
-0 again when it starts, or the second job of the Thieves Guild would begin at
-the stage the first one ended with (TODO(unverified): that the original does).
+moving the quest back.
+
+A quest without "Run Once" is reset when it starts again (CK wiki "Quest Data
+Tab"): stage, stages done, log, objectives, the completed and failed flags and
+its scripts' variables start over, and its aliases fill anew, so a stage's
+fragment runs again. The reset is at the start: a stopped quest still answers
+`GetStageDone` of its last run, and a start whose aliases cannot fill resets
+nothing. `Quest.Reset` does the same to a running quest and nothing to a
+stopped one ("Reset - Quest") or a Run Once one. No call to it was found in
+the game's scripts. A Run Once quest does not start a second time (TODO(unverified): the
+page does not say; world encounters and intro scenes of the story manager
+could play again).
+
+The journal keeps the last finished run of a reset quest, listed as completed
+beside the new run until that one is over, and the stats count a quest the
+first time it is completed (UESP "Companions": a radiant quest done twice
+"counts as 1"). TODO(unverified): what the original's journal shows.
+
+Before it starts a quest, the story manager asks the node's conditions on it
+and the quest's own "Story Manager Conditions" (xEdit's name for those after
+`NEXT`). `ClearSkiesQuest`, whose node has none, would otherwise take every
+script event, over and over. TODO(unverified): those that read a quest's
+script variable (`GetVMQuestVariable`) are left out: the story manager does
+not reach the VM.
 
 `Quest.Start()`, a `SetStage` that starts its quest and a
 `SendStoryEventAndWait` that starts one return once the quest's scripts and
@@ -201,7 +222,8 @@ in) is kept per reference and saved (`sky_runtime::object_state`): after an
 unload or a load it starts there, run on until it rests before it is first
 posed, so a turned pillar is not seen turning again. A cell reset takes it
 back, except for a reference flagged "No Respawn" or in an encounter zone
-that never resets (CK wiki "Cell Reset"; the flag's bit after xEdit). The
+that never resets (CK wiki "Cell Reset"; the flag's bit after xEdit;
+`Cell.Reset` passes over the cell's own zone). The
 reset starts the object's scripts over too
 ([Progression](progression.md#resets)). A
 `PlayAnimationAndWait` on an object at rest whose state ignores the event

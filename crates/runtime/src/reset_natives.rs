@@ -1,5 +1,5 @@
 //! `ObjectReference.Reset`, with the pieces of a cell's reset
-//! ([`crate::cell_resets`]). `Cell.Reset` is not bound yet (issue #448).
+//! ([`crate::cell_resets`]), and `Cell.Reset`.
 //!
 //! CK wiki "Reset - ObjectReference",
 //! <https://ck.uesp.net/wiki/Reset_-_ObjectReference>: back to its
@@ -33,7 +33,7 @@
 use sky_loadorder::GlobalFormId;
 use sky_papyrus::{NativeCall, Value};
 
-use crate::natives::{form_arg, this_ref};
+use crate::natives::{form_arg, this_form, this_ref};
 use crate::state::State;
 use crate::teammates::WAITING;
 
@@ -141,10 +141,29 @@ impl State {
     }
 }
 
-pub(crate) const NATIVES: &[(&str, &str)] = &[("ObjectReference", "Reset")];
+/// `Cell.Reset()`: flags the cell for a reset the next time the player
+/// enters it, also one of a zone that never resets; an exterior cell is
+/// not flagged (CK wiki "Reset - Cell",
+/// <https://ck.uesp.net/wiki/Reset_-_Cell>, and "Cell Reset"). The
+/// shipped callers flag a dungeon as their quest is taken up, to find its
+/// boss alive and its chests full. TODO(unverified): that the items the
+/// player dropped there are cleaned up too, which "Cell Reset" says, is
+/// not done.
+fn reset_cell(st: &mut State, c: &NativeCall<'_>) -> Res {
+    let cell = this_form(c)?;
+    st.attach_leveling();
+    // A game that gave the world back flags nothing.
+    if st.level_hold_attached() {
+        st.world.flag_cell_reset(cell);
+    }
+    Ok(Value::None)
+}
+
+pub(crate) const NATIVES: &[(&str, &str)] = &[("Cell", "Reset"), ("ObjectReference", "Reset")];
 
 pub(crate) fn function(class: &str, name: &str) -> Option<fn(&mut State, &NativeCall<'_>) -> Res> {
     Some(match (class, name) {
+        ("Cell", "Reset") => reset_cell,
         ("ObjectReference", "Reset") => reset_reference,
         _ => return None,
     })

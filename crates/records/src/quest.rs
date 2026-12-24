@@ -308,6 +308,8 @@ pub struct Qust<'a> {
     /// The quest's dialogue conditions: the header `CTDA`s before `NEXT`
     /// (the ones after it are the story manager's event conditions).
     pub dialogue_conditions: Vec<Condition<'a>>,
+    /// The `CTDA`s after `NEXT` ("Story Manager Conditions", xEdit).
+    pub story_conditions: Vec<Condition<'a>>,
     pub stages: Vec<QuestStage<'a>>,
     pub objectives: Vec<QuestObjective<'a>>,
     pub aliases: Vec<QuestAlias<'a>>,
@@ -389,6 +391,9 @@ impl<'a> RecordView<'a> for Qust<'a> {
                 (b"DNAM", Section::Header) => v.data = Some(quest_data(d)?),
                 (b"CTDA" | b"CIS1" | b"CIS2", Section::Header) if !after_next => {
                     return condition_field(&mut v.dialogue_conditions, sig, d);
+                }
+                (b"CTDA" | b"CIS1" | b"CIS2", Section::Header) => {
+                    return condition_field(&mut v.story_conditions, sig, d);
                 }
                 (b"NEXT", Section::Header) => {
                     after_next = true;

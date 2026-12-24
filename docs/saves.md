@@ -123,6 +123,8 @@ dropped and reported.
   which actions are done and the seconds its timers have left (section
   `SCNE`); a save without it plays none; see
   [Dialogue](dialogue.md#scenes);
+- what the journal shows of a quest's finished run after the quest was
+  reset, and whether it was counted (section `QRUN`);
 - the story manager's memory: when it started each quest, the quests
   each node ran in its round and the event of each running quest it
   started (section `STMG`); a save without it remembers nothing, so

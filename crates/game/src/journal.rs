@@ -217,7 +217,8 @@ pub fn quests(
         let on_map: HashSet<u16> = record
             .objectives
             .iter()
-            .filter(|(_, flags, _)| !flags.completed && !flags.failed)
+            // A finished run listed beside the current one has no targets.
+            .filter(|(_, flags, _)| state.running && !flags.completed && !flags.failed)
             .map(|&(index, ..)| index)
             .filter(|&index| !rt.objective_targets(id, index).is_empty())
             .collect();
