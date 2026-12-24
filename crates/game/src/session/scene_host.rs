@@ -14,6 +14,7 @@ use sky_ai::Activity;
 use sky_loadorder::GlobalFormId;
 use sky_runtime::Runtime;
 use sky_runtime::ambient::{MAX_ACTORS, Nearby};
+use sky_ai::ProcedureKind;
 use sky_world::World;
 
 use super::Session;
@@ -152,7 +153,14 @@ fn give_packages(
         driver.ai_of(actor, player).set_scene_package(actor, None);
     }
     for (actor, id) in diff.give {
-        if let Some(p) = crate::ai::load_package(world, id) {
+        if let Some(mut p) = crate::ai::load_package(world, id) {
+            // What an `Activate` acts on may be an alias of the scene's
+            // quest. TODO: the other procedures' aliases (#514).
+            if p.procedure == ProcedureKind::Activate
+                && let Some(quest) = rt.scene_package_quest(actor)
+            {
+                p.bind_aliases(&|a| rt.alias_ref(quest, u32::try_from(a).ok()?));
+            }
             driver
                 .ai_of(actor, player)
                 .set_scene_package(actor, Some(p));

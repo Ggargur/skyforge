@@ -1194,6 +1194,14 @@ impl crate::Runtime {
         crate::natives::lock(&self.shared).scene_package_list()
     }
 
+    /// The quest of the scene that gave `actor` its package: what the
+    /// package's aliases are of.
+    pub fn scene_package_quest(&self, actor: GlobalFormId) -> Option<GlobalFormId> {
+        let mut st = crate::natives::lock(&self.shared);
+        let scene = st.scenes.packages.get(&actor)?.0;
+        st.scene_def(scene)?.quest
+    }
+
     /// The host says `actor` reached its scene package (it is where the
     /// package sends it).
     pub fn scene_package_arrived(&mut self, actor: GlobalFormId) {

@@ -8,7 +8,7 @@ use glam::Vec3;
 use sky_ai::furniture::Seat;
 use sky_ai::navmesh::{Edge, NavMeshData, NavTri, NavWorld};
 use sky_ai::{
-    Activity, ActorSpec, Ai, AiConfig, AiEvent, AiHost, Frame, GameTime, Location, Package,
+    ACTIVATE_REACH, Activity, ActorSpec, Ai, AiConfig, AiEvent, AiHost, Frame, GameTime, Location, Package,
     PackageLocation, ProcedureKind, package::Target,
 };
 use sky_loadorder::GlobalFormId;
@@ -1248,6 +1248,67 @@ fn tick_noon(ai: &mut Ai, nav: &NavWorld, chair: Vec3, n: usize) -> Vec<AiEvent>
         events.extend(ev);
     }
     events
+}
+
+/// An actor whose package activates the reference `BAR`, at the origin of
+/// the floor, and one with that package.
+fn activating() -> (Ai, ActorSpec) {
+    let ai = Ai::new(AiConfig::default());
+    let mut s = spec(Vec3::new(200.0, 200.0, 0.0));
+    let mut package = travel_to(BAR).remove(0);
+    package.procedure = ProcedureKind::Activate;
+    package.location = None;
+    package.target = Some(Target::Reference(gid(BAR)));
+    s.packages = vec![package];
+    (ai, s)
+}
+
+fn activations(events: &[AiEvent]) -> usize {
+    let activate = AiEvent::Activate {
+        actor: gid(0x50),
+        target: gid(BAR),
+    };
+    events.iter().filter(|&&e| e == activate).count()
+}
+
+#[test]
+fn an_activate_package_walks_to_its_target_and_activates_it_once_also_across_a_load() {
+    let nav = floor_nav();
+    let lever = Vec3::new(1200.0, 200.0, 0.0);
+    let (mut ai, s) = activating();
+    ai.add(s.clone());
+    let events = tick_noon(&mut ai, &nav, lever, 60);
+    assert_eq!(activations(&events), 0, "not before he is there");
+    let events = tick_noon(&mut ai, &nav, lever, 60 * 30);
+    assert_eq!(activations(&events), 1);
+    let at = events
+        .iter()
+        .position(|e| matches!(e, AiEvent::Activate { .. }));
+    let end = events
+        .iter()
+        .position(|e| matches!(e, AiEvent::End { .. }));
+    assert!(at < end, "activated, then the package is over: {events:?}");
+    assert!(ai.actors()[0].feet().distance(lever) < ACTIVATE_REACH);
+
+    let memories = ai.memories();
+    let (mut fresh, mut s2) = activating();
+    s2.feet = ai.actors()[0].feet();
+    fresh.restore(memories);
+    fresh.add(s2);
+    let events = tick_noon(&mut fresh, &nav, lever, 60 * 5);
+    assert_eq!(activations(&events), 0, "not again after a load");
+}
+
+#[test]
+fn what_cannot_be_reached_is_not_activated() {
+    let nav = floor_nav();
+    // Well above the floor: the walk ends under it.
+    for lever in [Vec3::new(1200.0, 200.0, 900.0), Vec3::new(9000.0, 200.0, 0.0)] {
+        let (mut ai, s) = activating();
+        ai.add(s);
+        let events = tick_noon(&mut ai, &nav, lever, 60 * 30);
+        assert_eq!(activations(&events), 0, "{lever}");
+    }
 }
 
 #[test]

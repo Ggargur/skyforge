@@ -26,6 +26,7 @@ fn kind(w: &mut Writer<'_>, k: &ProcedureKind) {
         ProcedureKind::Wait => 11,
         ProcedureKind::Follow => 12,
         ProcedureKind::Other(_) => 13,
+        ProcedureKind::Activate => 14,
     };
     w.u8(tag);
     if let ProcedureKind::Other(name) = k {
@@ -49,6 +50,7 @@ fn read_kind(r: &mut Reader<'_>) -> Result<ProcedureKind> {
         11 => ProcedureKind::Wait,
         12 => ProcedureKind::Follow,
         13 => ProcedureKind::Other(r.string()?),
+        14 => ProcedureKind::Activate,
         k => return Err(Error::Corrupt(format!("procedure kind {k}"))),
     })
 }
