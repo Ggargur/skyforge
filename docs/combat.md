@@ -162,7 +162,7 @@ documented), and a power attack is the dual power attack.
 | NPC armor rating | `ceil(rating × (1 + 1.5 × skill/100))` a piece |
 | Player armor rating | `ceil(rating × (1 + 0.4 × skill/100))` a piece |
 | Armor reduction | 0.12% per point of rating plus 3% per piece, capped at 80% |
-| Weapon block | `30 + 0.2 × weapon damage × (1 + Block × 2/100)` percent |
+| Weapon block | `30 + 0.2 × base damage of the weapon that strikes × (1 + Block × 2/100)` percent: the blocking weapon does not count, and a blow with no weapon leaves 30 (UESP "Skyrim:Block", with tests on its talk page) |
 | Shield block | `45 + 0.2 × shield rating × (1 + Block × 2/100)` percent |
 | Block against a power attack | × 0.66 |
 | Block cap | 70% |

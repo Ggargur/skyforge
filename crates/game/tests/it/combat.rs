@@ -534,6 +534,15 @@ fn a_raised_shield_takes_its_share_from_the_front_only() {
     let share = 0.3252 * if b.power { 0.66 } else { 1.0 };
     assert!(b.blocked);
     close(b.damage, raw * (1.0 - share));
+    // The greatsword blocks the same share: the number that counts is the
+    // damage of the weapon that strikes (the attacker's sword, 7).
+    a.give(GREATSWORD, 1);
+    a.equip(GREATSWORD).expect("carried");
+    let blows = a.run(40.0, |_, b| !b.is_empty());
+    let b = blows.first().expect("a hit");
+    let share = 0.3252 * if b.power { 0.66 } else { 1.0 };
+    assert!(b.blocked);
+    close(b.damage, b.raw * (1.0 - share));
     // Facing away, the block is no use.
     a.driver.combat.player.yaw = std::f32::consts::PI;
     let blows = a.run(40.0, |_, b| !b.is_empty());

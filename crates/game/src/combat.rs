@@ -391,10 +391,11 @@ impl Default for BlockSettings {
 }
 
 /// Fraction a weapon block takes off a hit: `fBlockWeaponBase` plus
-/// `fBlockWeaponScaling` percent per point of the blocking weapon's
-/// `base` damage, raised by Block (`1 + skill × fBlockSkillMult / 100`),
-/// × `fBlockPowerAttackMult` against a power attack, at most `fBlockMax`.
-/// TODO(unverified): the scaling taken as percent per point.
+/// `fBlockWeaponScaling` percent per point of the `base` damage of the
+/// weapon that strikes (0 for one unarmed; the blocking weapon does not
+/// count), raised by the blocker's Block (`1 + skill × fBlockSkillMult /
+/// 100`), × `fBlockPowerAttackMult` against a power attack, at most
+/// `fBlockMax` (UESP "Skyrim:Block").
 pub fn weapon_block(s: &BlockSettings, base: f32, block_skill: f32, power: bool) -> f32 {
     let share = s.base + s.scaling * base * (1.0 + block_skill * s.skill_mult / 100.0) / 100.0;
     (share * if power { s.power_mult } else { 1.0 }).clamp(0.0, s.max.max(0.0))
@@ -403,8 +404,9 @@ pub fn weapon_block(s: &BlockSettings, base: f32, block_skill: f32, power: bool)
 /// Fraction a shield block takes off a hit: `fShieldBaseFactor` plus
 /// `fShieldScalingFactor` percent per point of the shield's base armor
 /// `rating`, raised by Block as a weapon block's is, ×
-/// `fBlockPowerAttackMult` against a power attack, at most `fBlockMax`.
-/// TODO(unverified): the skill term taken as [`weapon_block`]'s.
+/// `fBlockPowerAttackMult` against a power attack, at most `fBlockMax`
+/// (UESP "Skyrim:Block", which says 0.015 a point of Block where the data
+/// has `fBlockSkillMult` 2 and 85% where it has `fBlockMax` 0.7: #127).
 pub fn shield_block(s: &BlockSettings, rating: f32, block_skill: f32, power: bool) -> f32 {
     let share = s.shield_base
         + s.shield_scaling * rating.max(0.0) * (1.0 + block_skill * s.skill_mult / 100.0) / 100.0;
@@ -3718,18 +3720,17 @@ impl Combat {
 
     /// The share `target`'s block takes off a hit: its shield's when it
     /// can raise one, else its weapon's (fists: its unarmed damage).
-    fn block_share(&self, rt: &Runtime, target: GlobalFormId, power: bool) -> f32 {
+    fn block_share(&self, rt: &Runtime, s: &Strike) -> f32 {
+        let (target, power) = (s.target, s.power);
         let skill = rt.actor_value(target, BLOCK).unwrap_or(0.0);
         let gear = self.gear.get(&target);
         if let Some(shield) = gear.and_then(|g| g.raised_shield(self.shooting(target))) {
             let rating = shield.rating.max(0) as f32 / 100.0;
             return shield_block(&self.config.block, rating, skill, power);
         }
-        let blocker = match gear.and_then(|g| g.weapon.as_ref()) {
-            Some(w) => f32::from(w.info.damage),
-            None => rt.actor_value(target, "unarmeddamage").unwrap_or(0.0),
-        };
-        weapon_block(&self.config.block, blocker, skill, power)
+        let struck_with = self.gear.get(&s.attacker).and_then(|g| g.held(s.source));
+        let base = struck_with.map_or(0.0, |w| f32::from(w.info.damage));
+        weapon_block(&self.config.block, base, skill, power)
     }
 
     /// What `target` blocks with: its raised shield, else its weapon.
@@ -4425,7 +4426,7 @@ impl Combat {
         }
         let armor = self.armor_of(rt, s.target);
         let block = if s.blocking {
-            let share = self.block_share(rt, s.target, s.power);
+            let share = self.block_share(rt, &s);
             rt.perk_value(s.target, ep::MOD_PERCENT_BLOCKED, share, [None, None])
                 .clamp(0.0, self.config.block.max.max(share))
         } else {
