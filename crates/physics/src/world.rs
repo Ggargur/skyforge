@@ -255,19 +255,6 @@ pub const SETTLE_TURN: f32 = 0.3;
 /// tighter rules, and its whole heap stayed awake with it (rapier sleeps
 /// touching bodies only together). TODO(unverified): a bound of this port.
 pub const SETTLE_REACH: f32 = 0.3;
-/// A contact holds a body up when its normal, into the body, rises more
-/// than this. TODO(unverified): a bound of this port.
-const HOLDS_FROM_BELOW: f32 = 0.1;
-/// What holds a body from below ([`CollisionWorld::support`]).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Support {
-    /// Something fixed, or a body no faster than [`SETTLE_REACH_SPEED`]; or
-    /// the body needs none (jointed, or without gravity).
-    Stays,
-    /// Only bodies faster than that.
-    Going,
-    Nothing,
-}
 /// A body faster than this (Havok units per second) is not put to sleep by
 /// [`SETTLE_REACH`]: it was struck or falls, and is going somewhere.
 /// TODO(unverified): a bound of this port.
@@ -872,6 +859,28 @@ impl PhysicsHooks for Hooks {
 
 fn is_enabled(_: ColliderHandle, c: &Collider) -> bool {
     c.is_enabled()
+}
+
+/// Whether `body` has an active contact with a collider whose body's speed
+/// (nothing, for one without) passes `speed`.
+fn touches(
+    physics: &PhysicsWorld,
+    body: &rapier3d::prelude::RigidBody,
+    speed: impl Fn(f32) -> bool,
+) -> bool {
+    body.colliders().iter().any(|&mine| {
+        let mut pairs = physics.narrow_phase.contact_pairs_with(mine);
+        pairs.any(|p| {
+            let other = if p.collider1 == mine {
+                p.collider2
+            } else {
+                p.collider1
+            };
+            let parent = physics.colliders.get(other).and_then(|c| c.parent());
+            let other = parent.and_then(|h| physics.bodies.get(h));
+            p.has_any_active_contact() && speed(other.map_or(0.0, |o| o.linvel().length()))
+        })
+    })
 }
 
 fn is_solid_world(_: ColliderHandle, c: &Collider) -> bool {
@@ -2049,6 +2058,12 @@ impl CollisionWorld {
             self.dirty.insert(id);
             if d.seen + 1 < self.steps {
                 d.woke = self.steps;
+                // Woken touching something on its way: its rest, kept while
+                // it slept, starts over, or it would be put straight back
+                // to sleep over what is leaving it.
+                if touches(&self.physics, b, |v| v >= SETTLE_REACH_SPEED) {
+                    d.stir();
+                }
             }
             d.seen = self.steps;
             if n >= self.after_step_bodies {
@@ -2148,15 +2163,11 @@ impl CollisionWorld {
             }
         }
         for &h in settled.iter() {
-            match self.support(h) {
-                Support::Stays => {
-                    if let Some(b) = self.physics.bodies.get_mut(h) {
-                        b.sleep();
-                    }
-                }
-                // What it rests on is leaving: its rest starts over.
-                Support::Going => self.stir(h),
-                Support::Nothing => {}
+            if self.hangs(h) {
+                continue;
+            }
+            if let Some(b) = self.physics.bodies.get_mut(h) {
+                b.sleep();
             }
         }
         for &(id, h, at) in fallen.iter() {
@@ -2180,7 +2191,7 @@ impl CollisionWorld {
             active.retain(|a| a.2);
             active.sort_by(|a, b| b.0.total_cmp(&a.0));
             for &(_, h, _) in active.iter().take(awake - self.max_active) {
-                if self.support(h) != Support::Stays {
+                if self.hangs(h) {
                     continue;
                 }
                 if let Some(b) = self.physics.bodies.get_mut(h) {
@@ -2193,47 +2204,20 @@ impl CollisionWorld {
         self.after_step_scratch = scratch;
     }
 
-    /// What holds the body `h` from below: asleep with nothing that stays
-    /// under it, it would hang where it is. A body woken by contact keeps
-    /// its rest counts, and what held it may be on its way out.
-    fn support(&self, h: RigidBodyHandle) -> Support {
+    /// Whether the body `h` would hang where it is, asleep: it has gravity
+    /// and no joint, and touches nothing that stays (something fixed, or a
+    /// body no faster than [`SETTLE_REACH_SPEED`]).
+    fn hangs(&self, h: RigidBodyHandle) -> bool {
         let Some(b) = self.physics.bodies.get(h) else {
-            return Support::Stays;
+            return false;
         };
         let jointed = u64::try_from(b.user_data)
             .ok()
             .and_then(|id| self.bodies.get(&id))
             .is_some_and(|d| d.jointed);
-        if jointed || b.gravity_scale() == 0.0 {
-            return Support::Stays;
-        }
-        let speed = |c: ColliderHandle| {
-            let parent = self.physics.colliders.get(c).and_then(|c| c.parent());
-            let other = parent.and_then(|p| self.physics.bodies.get(p));
-            other.map_or(0.0, |o| o.linvel().length())
-        };
-        let mut found = Support::Nothing;
-        for &mine in b.colliders() {
-            for p in self.physics.narrow_phase.contact_pairs_with(mine) {
-                // A manifold's normal goes from the first to the second.
-                let (other, up) = if p.collider1 == mine {
-                    (p.collider2, -1.0)
-                } else {
-                    (p.collider1, 1.0)
-                };
-                let below = p.manifolds().iter().any(|m| {
-                    !m.data.solver_contacts.is_empty() && m.data.normal.z * up > HOLDS_FROM_BELOW
-                });
-                if !below {
-                    continue;
-                }
-                if speed(other) < SETTLE_REACH_SPEED {
-                    return Support::Stays;
-                }
-                found = Support::Going;
-            }
-        }
-        found
+        !jointed
+            && b.gravity_scale() != 0.0
+            && !touches(&self.physics, b, |v| v < SETTLE_REACH_SPEED)
     }
 
     /// Puts every body of the instance `key` back where it was placed,
