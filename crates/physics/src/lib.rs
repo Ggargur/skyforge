@@ -179,5 +179,6 @@ pub use units::HAVOK_SCALE;
 pub use world::{
     ANONYMOUS, BodyState, CartRig, CartWheel, CollisionWorld, FixedHit, FixedStep, GroundHit,
     HEAD_NODE, HitSurface, PLAYER, PlacedBone, PoseUpdate, Promoted, RagdollBodyState,
-    RagdollState, STEP, TriggerEvent, WorldStats, capsule_of_bound, head_key, placed_pose,
+    RagdollState, STEP, TrapContact, TriggerEvent, WorldStats, capsule_of_bound, head_key,
+    placed_pose,
 };

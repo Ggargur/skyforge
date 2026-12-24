@@ -206,16 +206,31 @@ reset starts the object's scripts over too
 returns false at once (TODO(unverified): what the original does): shut
 gates ignore the `close` that `default2StateActivator`'s `OnLoad` sends,
 and its late `EnableLinkChain` would otherwise close the collision of a
-gate opened meanwhile.
+gate opened meanwhile. An event sent right after the graph raised one of
+its own waits an update, since a graph takes one change at a time: a trap
+told to swing back when it says it is done would otherwise stay out.
 
-Not done (issue #478): models whose graph plays the NIF's own sequences do
-not move; models that move by themselves stand still until sent an event;
-the clips' sounds; an object that is disabled keeps its graph; an object
-created at run time, and one whose base is not an `ACTI` (furniture, traps
-of another kind), has none. So the lever of Bleak Falls Barrow's pillar
-puzzle, a piece of furniture, does not move; a wrong answer there activates
-four `DartTrap`s, which fire nothing, as `Weapon.Fire` and
-`CalculateEncounterLevel` are not done.
+**Trap hits.** Colliders on the trap layer (`SKYL_TRAP`, 14) that a moving
+graph carries are tried against the characters. A touch sends the trap
+`OnTrapHitStart` and `OnTrapHit`, then `OnTrapHit` while it lasts (every
+0.5 s of game time, whatever the frame rate) and `OnTrapHitStop` when the
+two have been apart for 0.25 s (TODO(unverified): both times). What its
+script orders with `ProcessTrapHit` is dealt by the combat: damage less
+armour, times the difficulty for the player, with stagger, and for the
+player alone a shove (`sky_game::combat`, `traps.rs`).
+`CalculateEncounterLevel` gives the leveled damage its level. Contacts are
+not saved: after a load, a moving trap still against someone strikes again.
+
+Not done (issue #478): traps that fire a weapon or spell; falling rocks
+and other traps that are loose bodies; the push of others than the player;
+blocking a trap; models whose graph plays the NIF's own sequences do not
+move; models that move by themselves stand still until sent an event; the
+clips' sounds; an object that is disabled keeps its graph; an object created
+at run time, and one whose base is not an `ACTI` (furniture, traps of
+another kind), has none. So the lever of
+Bleak Falls Barrow's pillar puzzle, a piece of furniture, does not move; a
+wrong answer there activates four `DartTrap`s, which fire nothing, as
+`Weapon.Fire` is not done.
 
 `ObjectReference.AddDependentAnimatedObjectReference` makes another actor
 play what `PlayIdle` then plays on this one, until

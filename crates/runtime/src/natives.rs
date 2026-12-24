@@ -1132,6 +1132,7 @@ fn function(class: &str, name: &str) -> Option<Native> {
                 .or_else(|| crate::image_space::function(class, name))
                 .or_else(|| crate::script_effects::function(class, name))
                 .or_else(|| crate::actor_bodies::function(class, name))
+                .or_else(|| crate::traps::function(class, name))
                 .or_else(|| crate::natives_opening::function(class, name))
                 .or_else(|| crate::natives_basics::function(class, name));
         }
@@ -1186,6 +1187,7 @@ pub(crate) fn register(vm: &mut Vm, shared: &Shared) {
         .chain(&crate::image_space::NATIVES)
         .chain(&crate::script_effects::NATIVES)
         .chain(&crate::actor_bodies::NATIVES)
+        .chain(&crate::traps::NATIVES)
         .chain(&crate::natives_basics::NATIVES);
     for &(class, name) in IMPLEMENTED.iter().chain(others) {
         if let Some(f) = function(class, name) {

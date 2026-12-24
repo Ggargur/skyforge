@@ -2136,3 +2136,63 @@ fn line_of_sight_is_answered_by_the_actors_and_the_camera() {
     a.driver.remove_actor(npc);
     assert_eq!(looked(&mut a, player, npc), None);
 }
+
+/// A spike wall's hit (`staggerAmount` 0.7) on the arena NPC.
+fn trap_strikes(a: &mut Arena, damage: f32) -> Option<HitOutcome> {
+    let hit = sky_runtime::traps::TrapHit {
+        target: a.npc,
+        trap: gear_id(SWORD),
+        damage,
+        pushback: 45.0,
+        velocity: [100.0, 0.0, 0.0],
+        stagger: 0.7,
+    };
+    a.driver.combat.trap_hit(&mut a.rt, &hit)
+}
+
+/// A trap staggers who it hurts, and not one it kills or puts down: the
+/// bleedout would give way to the stagger.
+#[test]
+fn a_trap_staggers_the_hurt_and_not_those_it_fells() {
+    for felled in [HitOutcome::BleedingOut, HitOutcome::Killed] {
+        let mut a = arena(Gear::default(), Vec3::new(100.0, 0.0, 0.0));
+        let (npc, player) = (a.npc, a.rt.player());
+        a.rt.set_essential(npc, felled == HitOutcome::BleedingOut);
+        a.driver.combat.start(npc, player);
+        let phase = |a: &Arena| a.driver.combat.fighter(npc).expect("fighter").phase;
+        a.tick();
+        a.run(10.0, |a, _| {
+            !matches!(phase(a), Phase::Calm | Phase::Drawing)
+        });
+        let hurt = trap_strikes(&mut a, 10.0);
+        assert!(matches!(hurt, Some(HitOutcome::Damaged(_))), "{hurt:?}");
+        assert_eq!(phase(&a), Phase::Staggered);
+        a.run(10.0, |a, _| phase(a) != Phase::Staggered);
+        assert_ne!(phase(&a), Phase::Staggered);
+        assert_eq!(trap_strikes(&mut a, 1e6), Some(felled));
+        assert_ne!(phase(&a), Phase::Staggered);
+    }
+}
+
+/// A trap that hurts the killer in a killmove does not break the pair.
+#[test]
+fn a_trap_does_not_break_a_killmove() {
+    let mut a = arena(
+        Gear {
+            weapon: Some(weapon(&world(), SWORD)),
+            ..Gear::default()
+        },
+        Vec3::new(100.0, 0.0, 0.0),
+    );
+    let player = a.rt.player();
+    a.driver.set_idles(Arc::new(killmove_tree()));
+    let health = a.av(player, "Health");
+    a.rt.damage_actor_value(player, "Health", health - 1.0);
+    a.driver.combat.start(a.npc, player);
+    a.run(30.0, |a, _| !a.driver.combat.killmoves().is_empty());
+    a.run(0.3, |_, _| false);
+    let hurt = trap_strikes(&mut a, 10.0);
+    assert!(matches!(hurt, Some(HitOutcome::Damaged(_))), "{hurt:?}");
+    a.tick();
+    assert_eq!(a.driver.combat.killmoves().len(), 1);
+}
