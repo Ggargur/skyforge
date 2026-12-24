@@ -19,6 +19,9 @@ const FAR: u32 = 0x905;
 /// Actors: a child of the lever, and one the lever alone activates.
 const SLEEPER: u32 = 0x906;
 const HIDDEN: u32 = 0x907;
+/// A trigger volume, and an actor it alone activates.
+const VOLUME: u32 = 0x908;
+const MANNEQUIN: u32 = 0x909;
 
 /// A cell of doors: the lever's gate (parents only) opens the one beyond
 /// it, which in turn is a parent of the lever (a loop), and a slow one
@@ -59,8 +62,14 @@ fn booted() -> Runtime {
     f.extend(group(*b"CELL", 0, &group(0i32.to_le_bytes(), 2, &subblock)));
     let npc = record(b"NPC_", 0, 0x801, &sub(b"ACBS", &[0; 24]));
     f.extend(group(*b"NPC_", 0, &npc));
-    let actor = |id: u32, only: bool| {
-        let parent = [LEVER.to_le_bytes(), 0f32.to_le_bytes()].concat();
+    f.extend(group(*b"ACTI", 0, &record(b"ACTI", 0, 0x802, &[])));
+    let mut volume = sub(b"NAME", &0x802u32.to_le_bytes());
+    let mut xprm = [64f32; 7].map(f32::to_le_bytes).concat();
+    xprm.extend(1u32.to_le_bytes());
+    volume.extend(sub(b"XPRM", &xprm));
+    volume.extend(sub(b"DATA", &[0; 24]));
+    let actor = |id: u32, parent: u32, only: bool| {
+        let parent = [parent.to_le_bytes(), 0f32.to_le_bytes()].concat();
         let mut b = sub(b"VMAD", &vmad(&[("Sleeper", vec![])]));
         b.extend(sub(b"NAME", &0x801u32.to_le_bytes()));
         b.extend(sub(b"XAPR", &parent));
@@ -70,7 +79,13 @@ fn booted() -> Runtime {
         b.extend(sub(b"DATA", &[0; 24]));
         record(b"ACHR", 0x400, id, &b)
     };
-    let sleepers = [actor(SLEEPER, false), actor(HIDDEN, true)].concat();
+    let sleepers = [
+        actor(SLEEPER, LEVER, false),
+        actor(HIDDEN, LEVER, true),
+        record(b"REFR", 0x400, VOLUME, &volume),
+        actor(MANNEQUIN, VOLUME, true),
+    ]
+    .concat();
     let room = 0x920u32.to_le_bytes();
     let mut contents = record(b"CELL", 0, 0x920, &sub(b"EDID", &zstr("Crypt")));
     contents.extend(group(room, 6, &group(room, 8, &sleepers)));
@@ -122,6 +137,20 @@ fn a_parent_activates_actors_and_a_living_hidden_one_nobody_else_does() {
     rt.run_ops(100_000);
     let body = rt.activate(gid(HIDDEN), Some(player));
     assert_eq!(body.action, DefaultAction::Container);
+}
+
+#[test]
+fn an_actor_answers_for_the_trigger_volume_that_alone_activates_it() {
+    let mut rt = booted();
+    rt.reference_loaded(gid(MANNEQUIN));
+    let player = rt.player();
+    // The crosshair does not see the volume.
+    rt.activate(gid(MANNEQUIN), Some(player));
+    rt.run_ops(100_000);
+    assert_eq!(woken(&rt, MANNEQUIN), 1);
+    rt.activate(gid(VOLUME), Some(player));
+    rt.run_ops(100_000);
+    assert_eq!(woken(&rt, MANNEQUIN), 2);
 }
 
 fn open(rt: &mut Runtime, id: u32) -> bool {

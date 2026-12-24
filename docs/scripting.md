@@ -56,13 +56,13 @@ next record has the flag too, a leveled list picked for the reference as for
 its looks. Scripts of its own stay, their property values winning on a script
 both carry; the CK wiki's "Template Data" says they are ignored, which the
 data speaks against (`MQ304Alduin`'s death is in one). TODO(unverified). A
-list none of whose entries could bring a script is not picked for this, so a
-new game keeps no actor's level early. A cell reset's new pick brings the new
-scripts and drops the old. A save from before gets the missing ones when it is
-loaded, `OnInit` sent to those alone; a dragon it already holds dead gives no
-soul. This is how `MQ104Dragon` and `MQ106Dragon` burn and give their soul
-(`dragonActorSCRIPT`); the skin that burns away is a `PlaySubGraphAnimation`,
-which is not built (#448).
+list none of whose entries could bring a script (every one of the masters') is
+not picked for this. A cell reset's new pick brings the new scripts and drops
+the old. A save from before gets the missing ones when it is loaded, `OnInit`
+sent to those alone; a dragon it already holds dead gives no soul. This is how
+`MQ104Dragon` and `MQ106Dragon` burn and give their soul (`dragonActorSCRIPT`);
+the skin that burns away is a `PlaySubGraphAnimation`, which is not built
+(#448).
 
 **Conditions** are evaluated by `sky-conditions`. Functions it does not know
 pass, and are counted by name.
@@ -535,7 +535,9 @@ In order:
    opens its gate. A child passes on to its own only when its step 1 ran.
    One with "Parent Activate Only" (`XAPD`) takes no direct activation,
    only its parent's or a script's (a dead actor is still searched,
-   TODO(unverified)). Actors are children like any reference: how a trigger
+   TODO(unverified)). A mannequin, whose parent is a trigger volume around it,
+   does take one: the crosshair here passes through such volumes, so it
+   answers for its own. Actors are children like any reference: how a trigger
    wakes an ambush, whose `OnActivate` then runs. After the Creation Kit wiki's
    "Reference" page, Activate Parents tab (which also says containers
    appear unable to be activated this way; not reproduced). A parent may

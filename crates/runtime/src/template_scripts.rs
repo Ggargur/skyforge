@@ -38,7 +38,7 @@ impl Runtime {
     }
 
     /// Whether any entry of the leveled list `id` could bring a script: a
-    /// pick is only made then, as making one keeps the reference's level.
+    /// pick is only made then (no list of the masters has one).
     fn list_has_scripts(&mut self, id: GlobalFormId) -> bool {
         if let Some(&known) = self.scripted_lists.get(&id) {
             return known;

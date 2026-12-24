@@ -29,7 +29,9 @@
 //! itself (nobody is spoken to or looted: those are the host's answer to
 //! the player's own key); its scripts hear `OnActivate`
 //! (`masterAmbushScript`). A living actor with "Parent Activate Only" is not
-//! activated directly; its body is searched as any (TODO(unverified)).
+//! activated directly, unless its parent is a trigger volume, which the
+//! crosshair does not see ([`sky_world::World::parent_activate_only`]); its
+//! body is searched as any (TODO(unverified)).
 
 use sky_loadorder::GlobalFormId;
 
