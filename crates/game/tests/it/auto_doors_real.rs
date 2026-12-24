@@ -15,6 +15,7 @@ use sky_game::audio::fake::FakeAudio;
 use sky_game::auto_doors::{AREA_RADIUS, AutoDoors};
 use sky_game::boot::GameLog;
 use sky_game::exterior::open_worldspace;
+use sky_game::keys::KeyAction;
 use sky_game::session::new_game::OPENING_QUEST;
 use sky_game::session::{Input, Session, SessionConfig};
 use sky_game::setup::load_cell;
@@ -98,6 +99,7 @@ fn new_game(data: &Path) -> Headless {
     rt.edit_controls(|c| {
         c.disabled = 0;
         c.ai_driven = false;
+        c.chargen = 0;
     });
     let player = rt.player();
     rt.leave_vehicle(player);
@@ -193,6 +195,56 @@ fn the_keep_is_walked_into_with_activation_off() {
         some_steps_before(&mut r, &world, door);
         walk_through(&mut r, &world, door);
     }
+}
+
+/// Put into an area, or a save loaded in it, the player stays until he
+/// leaves it and walks in again.
+#[test]
+#[ignore = "needs SKYRIM_DATA"]
+fn one_put_at_a_door_or_loaded_there_stays() {
+    let Some(data) = data_dir() else {
+        return;
+    };
+    let mut r = new_game(&data);
+    let world = std::sync::Arc::clone(r.session.world());
+    let door = GlobalFormId(u64::from(CAVE_OUT));
+    let (at, other, _) = record(&world, door);
+    let (_, _, spot) = record(&world, other);
+    let near = (at.truncate() + (spot - at).truncate().normalize() * 150.0).extend(at.z + 40.0);
+    r.session.take_trip(Teleport {
+        door: GlobalFormId::NULL,
+        destination: world.reference_cell(door).expect("cell"),
+        position: near.into(),
+        rotation: [0.0; 3],
+    });
+    let here = space_of(&world, door);
+    r.until("the trip to the door", 60, |s, _| {
+        s.space() == here && s.player_grounded() && !s.world_paused()
+    });
+    let stays = |r: &mut Headless, what: &str| {
+        // Slowly: a load's worker takes a while.
+        for _ in 0..300 {
+            r.step(&Input::default());
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        assert_eq!(r.session.space(), here, "{what}");
+        assert!(feet(&r.session).distance(at) < AREA_RADIUS, "{what}");
+    };
+    stays(&mut r, "put there");
+    let save = r.save_path();
+    r.step(&Input::action(KeyAction::QuickSave));
+    r.until("the save", 60, |_, _| save.exists());
+    r.step(&Input::action(KeyAction::QuickLoad));
+    stays(&mut r, "loaded there");
+    // Out of it, with the back to the door, and in again.
+    let out = feet(&r.session) - at;
+    r.session.look(out.y.atan2(out.x), 0.0);
+    r.step(&Input::press(KeyCode::KeyW));
+    r.until("him to leave", 30, |s, _| {
+        feet(s).distance(at) > AREA_RADIUS + 100.0
+    });
+    r.step(&Input::release(KeyCode::KeyW));
+    walk_through(&mut r, &world, CAVE_OUT);
 }
 
 /// Out of the keep's cave, out of Bleak Falls Barrow's back and into a

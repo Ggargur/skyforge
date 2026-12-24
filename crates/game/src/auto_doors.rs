@@ -38,6 +38,8 @@ pub const AREA_RADIUS: f32 = 300.0;
 #[derive(Debug, Default)]
 pub struct AutoDoors {
     outside: HashSet<GlobalFormId>,
+    /// The frame before's set, its room used again.
+    spare: HashSet<GlobalFormId>,
     /// Whether each door base looked at is automatic (the records do not
     /// change).
     bases: HashMap<GlobalFormId, bool>,
@@ -59,7 +61,7 @@ impl AutoDoors {
         doors: impl Iterator<Item = (GlobalFormId, GlobalFormId, Mat4)>,
     ) -> Option<GlobalFormId> {
         let mut entered: Option<(GlobalFormId, f32)> = None;
-        let mut outside = HashSet::new();
+        self.spare.clear();
         for (door, base, at) in doors {
             let automatic = *self
                 .bases
@@ -79,10 +81,10 @@ impl AutoDoors {
                     entered = Some((door, distance));
                 }
             } else {
-                outside.insert(door);
+                self.spare.insert(door);
             }
         }
-        self.outside = outside;
+        std::mem::swap(&mut self.outside, &mut self.spare);
         entered.map(|(door, _)| door)
     }
 }
