@@ -98,7 +98,7 @@
 
 use sky_render::ActorRecipe;
 use sky_runtime::Approach;
-use std::collections::{HashMap, HashSet, VecDeque};
+use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -606,7 +606,8 @@ impl Table {
             return;
         }
         let events = Arc::clone(&model.events);
-        self.objects.insert(id, model);
+        self.objects
+            .insert(id, model, rt.object_state(id).as_deref());
         rt.set_animation_graph(id, Some(events));
         // A wait on the graph this one replaces would never end.
         rt.end_animation_waits(id);
@@ -622,11 +623,26 @@ impl Table {
             }
         }
         let objects = &self.objects;
+        // The objects at rest that ignore all they were sent.
+        let mut deaf = BTreeMap::new();
         for r in rt.take_animation_requests_where(|r| objects.contains(r)) {
             let sky_runtime::AnimationRequest::Event { reference, event } = r;
-            self.objects.send(reference, &event);
+            let resting = !self.objects.is_active(reference);
+            let ignored = !self.objects.send(reference, &event);
+            *deaf.entry(reference).or_insert(resting) &= ignored;
+        }
+        // A wait on one would end only when it was given up on
+        // (`default2StateActivator`'s `OnLoad` closes a shut gate, which
+        // some gates' graphs ignore).
+        for (id, ignored) in deaf {
+            if ignored {
+                rt.end_animation_waits(id);
+            }
         }
         for s in self.objects.step(dt) {
+            if let Some(states) = s.states {
+                rt.keep_object_state(s.id, states);
+            }
             if s.pose.is_some() {
                 self.posed.push(s.id);
             }
@@ -1143,6 +1159,12 @@ impl ScriptHost {
     /// The objects with a graph, and how many of them are on their way.
     pub fn object_counts(&self) -> (usize, usize) {
         (self.table.objects.len(), self.table.objects.active())
+    }
+
+    /// The pose the object `id` is drawn and collides in; `None` while it
+    /// has no graph.
+    pub fn object_pose(&self, id: GlobalFormId) -> Option<sky_render::NodePoses> {
+        self.table.objects.pose(id)
     }
 
     /// References a load still has to show again

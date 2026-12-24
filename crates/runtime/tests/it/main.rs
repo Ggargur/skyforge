@@ -28,6 +28,8 @@ mod crafting_real;
 mod dialogue;
 mod dialogue_real;
 mod doors;
+mod fall;
+mod fall_real;
 mod image_space;
 mod inventory;
 mod items;

@@ -193,9 +193,10 @@ fn an_actor_in_a_trigger_is_counted_and_a_save_keeps_it_inside() {
     rt.send_trigger(trigger, true, horse);
     assert_eq!(traces(&mut rt), ["OnTriggerEnter", "OnTrigger"]);
     assert_eq!(rt.snapshot().triggers.inside, [(trigger, gid(HORSE))]);
-    // `OnTrigger` again while it stays, not sooner than its time.
-    assert_eq!(rt.tick_triggers(0.5), 0);
-    rt.tick_triggers(0.5);
+    // `OnTrigger` again while it stays, about twice a second (CK wiki
+    // "OnTrigger - ObjectReference").
+    assert_eq!(rt.tick_triggers(0.25), 0);
+    rt.tick_triggers(0.25);
     assert_eq!(traces(&mut rt), ["OnTrigger"]);
 
     let snap = rt.snapshot();

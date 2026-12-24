@@ -44,7 +44,7 @@ use std::sync::Arc;
 use sky_loadorder::GlobalFormId;
 use sky_runtime::Runtime;
 use sky_runtime::crafting::{ALCHEMY, CreatedEffect, ENCHANTING, Recipe, SMITHING};
-use sky_runtime::enchanting::{EnchantBlock, MAX_NAME_CHARS, clean_name, slider_power};
+use sky_runtime::enchanting::{EnchantBlock, MAX_NAME_CHARS, given_name, slider_power};
 use sky_runtime::smithing::TemperBlock;
 use sky_ui::crafting_menu::{ALL_PARTITIONS, CardExtra};
 use sky_ui::{
@@ -1009,11 +1009,10 @@ impl CraftingSession {
         };
         // The base's own name stays the base's (an empty name), so that it
         // follows the item rather than copying its text.
-        let typed = clean_name(typed);
-        let name = if typed == cx.name(item) { "" } else { &typed };
+        let name = given_name(typed, &cx.name(item));
         match cx
             .rt
-            .enchant(item, &self.enchantments, gem, self.power, name)
+            .enchant(item, &self.enchantments, gem, self.power, &name)
         {
             Ok(_) => {
                 self.item = None;

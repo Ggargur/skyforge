@@ -481,12 +481,40 @@ fn a_weapon_is_enchanted_through_the_slider_and_the_name() {
 #[test]
 #[ignore]
 fn apparel_goes_to_the_name_box_and_an_unchanged_name_stays_the_bases() {
+    apparel_keeps_the_bases_name(
+        "EnchArmorDwarvenBootsCarry02",
+        "ArmorDwarvenBoots",
+        "Dwarven Boots",
+    );
+}
+
+/// The same for a base whose own name is longer than the player may type
+/// (Creation Club armor; nothing to see without it).
+#[test]
+#[ignore]
+fn a_base_name_past_the_limit_is_not_copied_cut() {
+    apparel_keeps_the_bases_name(
+        "EnchArmorDwarvenCuirassHealth03",
+        "ccBGSSSE041_ArmorNetchLeatherCuirassBoiled_Shadow",
+        "Shadowed Boiled Netch Leather Armor",
+    );
+}
+
+fn apparel_keeps_the_bases_name(teacher: &str, item: &str, full: &str) {
     let Some(mut f) = fixture() else { return };
     let me = f.rt.player();
-    // Enchanted boots teach an apparel enchantment.
-    let known = f.give(*b"ARMO", "EnchArmorDwarvenBootsCarry02", 1);
+    let armor = f.world.ids_with_signature(*b"ARMO");
+    if !armor
+        .iter()
+        .any(|&id| f.world.edid_of(id).as_deref() == Some(item))
+    {
+        eprintln!("no {item} in this load order");
+        return;
+    }
+    // Enchanted apparel teaches an enchantment.
+    let known = f.give(*b"ARMO", teacher, 1);
     f.rt.disenchant(known).expect("disenchant");
-    let cuirass = f.give(*b"ARMO", "ArmorDwarvenBoots", 1);
+    let cuirass = f.give(*b"ARMO", item, 1);
     f.give(*b"SLGM", "SoulGemGrandFilled", 1);
     let mut s = CraftingSession::new(Bench::Enchanting, Vec::new());
     let view = s.view(&mut f.cx());
@@ -499,7 +527,7 @@ fn apparel_goes_to_the_name_box_and_an_unchanged_name_stays_the_bases() {
     let Some(Ask::Name { text, .. }) = s.take_ask() else {
         panic!("no slider for apparel: the name box");
     };
-    assert_eq!(text, "Dwarven Boots");
+    assert_eq!(text, full);
     s.handle(CraftingEvent::Named { name: Some(text) }, &mut f.cx());
     let made = f.rt.created_items();
     assert_eq!(made.len(), 1);

@@ -46,8 +46,9 @@
 //! over the effects. A gem whose charge does not pay one hit
 //! cannot be used. The gem is used up, or a reusable one (Azura's Star)
 //! empties. Experience: 1 per item.
-//! TODO(unverified): the value of an enchanted item, here the base's
-//! plus the effects' costs.
+//! An enchanted item's value is the base's plus the enchantment's (UESP
+//! "Skyrim:Enchanting"). TODO(unverified): the enchantment's, here the
+//! effects' costs.
 //!
 //! # Recharging
 //!
@@ -94,9 +95,8 @@ pub const KW_DISALLOW_ENCHANTING: u32 = 0x000C_27BD;
 pub const SOUL_MULT: [f32; 5] = [1.0 / 12.0, 1.0 / 6.0, 1.0 / 3.0, 2.0 / 3.0, 1.0];
 
 /// The most characters of the name the player gives an enchanted item.
-/// TODO(unverified): vanilla's limit; the name box of the movie takes
-/// what the game sets as `maxChars`.
-pub const MAX_NAME_CHARS: usize = 64;
+/// UESP "Skyrim:Enchanting": 32 on PC. A longer name in a save is cut.
+pub const MAX_NAME_CHARS: usize = 32;
 
 /// The name the player typed, as it is kept: no control characters
 /// (a new line would break the card and the lists), spaces trimmed at
@@ -104,7 +104,21 @@ pub const MAX_NAME_CHARS: usize = 64;
 /// base item's name.
 pub fn clean_name(name: &str) -> String {
     let kept: String = name.chars().filter(|c| !c.is_control()).collect();
-    kept.trim().chars().take(MAX_NAME_CHARS).collect()
+    let cut: String = kept.trim().chars().take(MAX_NAME_CHARS).collect();
+    // The cut may leave a space at the end.
+    cut.trim_end().to_owned()
+}
+
+/// What to keep of the name the player `typed` for an item made from one
+/// called `base`: nothing when it is the base's own, whole or as the
+/// name's limit cuts it.
+pub fn given_name(typed: &str, base: &str) -> String {
+    let typed = clean_name(typed);
+    if typed == clean_name(base) {
+        String::new()
+    } else {
+        typed
+    }
 }
 
 /// The skill multiplier of enchantment magnitudes.

@@ -58,6 +58,7 @@ pub mod magic_fixture;
 #[cfg(any(test, feature = "testutil"))]
 pub mod marker_fixture;
 mod markers;
+mod parents;
 #[cfg(any(test, feature = "testutil"))]
 pub mod perk_fixture;
 mod persistent;

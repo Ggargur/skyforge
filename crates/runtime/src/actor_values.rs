@@ -50,6 +50,7 @@ use std::collections::{BTreeMap, HashMap};
 use sky_loadorder::GlobalFormId;
 use sky_world::actor_stats::{BaseStats, FIRST_SKILL_AV};
 
+use crate::fall::FallRule;
 use crate::state::{Command, State};
 
 /// Names of the actor values by index (the CK's actor value list, as
@@ -134,6 +135,11 @@ pub struct AvSettings {
     pub breath_base: f32,
     pub breath_mult: f32,
     pub breath_damage: f32,
+    /// `fJumpFallHeightMin`, `Mult` and `Exponent`, the player's
+    /// ([`crate::fall`]).
+    pub fall: FallRule,
+    /// The same ending in `NPC`: everybody else's.
+    pub fall_npc: FallRule,
 }
 
 impl Default for AvSettings {
@@ -150,6 +156,16 @@ impl Default for AvSettings {
             breath_base: 10.0,
             breath_mult: 0.2,
             breath_damage: 0.08,
+            fall: FallRule {
+                min: 600.0,
+                mult: 0.1,
+                exponent: 1.45,
+            },
+            fall_npc: FallRule {
+                min: 450.0,
+                mult: 0.1,
+                exponent: 1.65,
+            },
         }
     }
 }
@@ -171,6 +187,12 @@ impl AvSettings {
                 "fActorSwimBreathBase",
                 "fActorSwimBreathMult",
                 "fActorSwimBreathDamage",
+                "fJumpFallHeightMin",
+                "fJumpFallHeightMult",
+                "fJumpFallHeightExponent",
+                "fJumpFallHeightMinNPC",
+                "fJumpFallHeightMultNPC",
+                "fJumpFallHeightExponentNPC",
             ],
         );
         let or = |i: usize, x: f32| v[i].filter(|v| v.is_finite() && *v >= 0.0).unwrap_or(x);
@@ -186,6 +208,16 @@ impl AvSettings {
             breath_base: or(8, d.breath_base),
             breath_mult: or(9, d.breath_mult),
             breath_damage: or(10, d.breath_damage),
+            fall: FallRule {
+                min: or(11, d.fall.min),
+                mult: or(12, d.fall.mult),
+                exponent: or(13, d.fall.exponent),
+            },
+            fall_npc: FallRule {
+                min: or(14, d.fall_npc.min),
+                mult: or(15, d.fall_npc.mult),
+                exponent: or(16, d.fall_npc.exponent),
+            },
         }
     }
 

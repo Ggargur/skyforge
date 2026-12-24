@@ -39,9 +39,10 @@
 //!   they were listed stays suspended).
 //! * A loaded `ACTI` whose model names a behavior project has a graph too
 //!   (levers, gates, pillars: the host's `objects` module). It starts in
-//!   the project's start state: what state it was left in is not kept
-//!   across an unload or a load yet (issue #478), so only what a script's
-//!   `OnLoad` restores comes back.
+//!   the project's start state, or in the state it was left in
+//!   ([`crate::object_state`]). A `PlayAnimationAndWait` on one at rest
+//!   whose state ignores the event returns false at once
+//!   (TODO(unverified): what the original does).
 //!
 //! Registrations are kept in saves. TODO(unverified): that the game
 //! keeps them; the opening's quest registers once, for the dragon's

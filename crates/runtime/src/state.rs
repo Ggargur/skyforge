@@ -337,6 +337,11 @@ pub(crate) struct State {
     pub(crate) hour_set: Option<f32>,
     /// Activate parents read so far ([`crate::activate_parents`]).
     pub(crate) activate_parents: crate::activate_parents::Cells,
+    /// Activations a delay holds back ([`crate::activate_parents`]).
+    pub(crate) delayed: Vec<crate::activate_parents::Delayed>,
+    /// What objects were left in ([`crate::object_state`]).
+    pub(crate) object_states:
+        std::collections::BTreeMap<GlobalFormId, crate::object_state::MachineStates>,
     /// Line of sight registrations and calls (`sight.rs`).
     pub(crate) sight: crate::sight::Sights,
     /// Dialogue: what was said, and the definitions read so far.
@@ -564,7 +569,8 @@ impl State {
             markers: Default::default(),
             player_marker: None,
             followers: Default::default(),
-            activate_parents: Default::default(),
+            delayed: Vec::new(),
+            object_states: Default::default(),
             bodies: Default::default(),
             shake: None,
             script_effects: Default::default(),
@@ -752,8 +758,9 @@ impl State {
 
     /// Stops a quest and clears its aliases. Stages done are kept.
     // TODO(unverified): the stages done and the completed flag also stay
-    // when the quest is started again, so a stage done does not set again;
-    // no public source was reached that says `Start` clears them.
+    // when the quest is started again, so a stage done does not set again.
+    // The CK wiki's "Quest Data Tab" reads otherwise: Run Once "prevents
+    // the Quest from being reset when it starts" (#486).
     pub fn stop_quest(&mut self, id: GlobalFormId) {
         let q = self.quest_state(id);
         q.running = false;

@@ -636,6 +636,8 @@ pub struct Ai {
     actors: Vec<AiActor>,
     /// The furniture and idle markers of the loaded cells.
     pub furniture: FurnitureSet,
+    /// The falls that ended in the last tick ([`Ai::falls`]).
+    falls: Vec<(GlobalFormId, f32)>,
     frame: u64,
     /// Memories of a save for actors not added yet ([`Ai::restore`]),
     /// and those removed actors had not taken. Kept until the actor is
@@ -667,6 +669,7 @@ impl Ai {
             config,
             actors: Vec::new(),
             furniture: FurnitureSet::new(),
+            falls: Vec::new(),
             frame: 0,
             memories: HashMap::new(),
         }
@@ -1305,6 +1308,11 @@ impl Ai {
         }
     }
 
+    /// Who landed in the last tick, and from how high (game units).
+    pub fn falls(&self) -> &[(GlobalFormId, f32)] {
+        &self.falls
+    }
+
     /// One frame. See the module docs.
     pub fn tick(&mut self, mut f: Frame<'_>, host: &mut dyn AiHost) -> (Vec<AiEvent>, TickStats) {
         let t0 = Instant::now();
@@ -1419,6 +1427,16 @@ impl Ai {
                     actor: a.reference,
                     package,
                 });
+            }
+        }
+        self.falls.clear();
+        for a in &mut self.actors {
+            // A race that flies falls from nothing.
+            if let Body::Physics(p) = &mut a.body
+                && let Some(height) = p.take_fall()
+                && a.modes.flight.is_none()
+            {
+                self.falls.push((a.reference, height));
             }
         }
         stats.time = t0.elapsed();

@@ -624,8 +624,9 @@ impl Queries for StateQueries<'_> {
     fn offers_services_now(&mut self, actor: GlobalFormId) -> Option<bool> {
         self.st.offers_services_now(actor)
     }
-    // TODO(unverified): the Creation Kit wiki page could not be read; an
-    // actor the player attacked first is the one crime model has.
+    // The CK wiki's "IsActorAVictim" is true of the current crime victim,
+    // one actor at a time. TODO(unverified): when a victim stops being the
+    // current one; every actor the player attacked first counts here.
     fn is_victim(&mut self, actor: GlobalFormId) -> Option<bool> {
         // The victim of the crime whose lines are chosen counts too (a
         // pickpocketed or robbed one was not assaulted).

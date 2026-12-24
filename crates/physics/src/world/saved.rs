@@ -312,6 +312,11 @@ impl CollisionWorld {
     /// ([`CollisionWorld::take_restored_heads`]).
     pub fn restore_ragdolls(&mut self, states: Vec<RagdollState>) {
         self.restored_ragdolls.clear();
+        // No fall under way goes over into the loaded game.
+        self.ragdoll_falls.clear();
+        for r in self.ragdolls.values_mut() {
+            r.tumble = None;
+        }
         // What the game left behind was to be told of belongs to it.
         self.restored_heads.clear();
         self.dropped_heads.clear();

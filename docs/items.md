@@ -344,9 +344,9 @@ for an actor in a vendor faction that is open: the game hour is within the
 midnight; equal hours mean all day), and the actor is where the faction's
 `PLVD` says: in the cell it names, or within the `VENV` radius of the
 reference it names. Other location kinds are not checked, and a dead actor
-serves no one. Not verified against a public source (the Creation Kit wiki
-page could not be read): the open end, equal hours as all day, and the
-package playing no part.
+serves no one. Not done (#487): the CK wiki's "GetOffersServicesNow" asks
+whether the actor's current package offers services. Not verified against a
+public source: the open end, and equal hours as all day.
 
 **Prices** (UESP "Skyrim:Speech"). With the player's Speech `s` (capped at
 100) the factor is `fBarterMax − (fBarterMax − fBarterMin) × s / 100`
@@ -510,8 +510,10 @@ skipped).
 - A faction owner that keeps no bounty gives the crime to a witness's crime
   faction, not the location's.
 - `PlaceAtMe` places one reference standing for a stack of items.
-- `RemoveAllItems` ignores ownership and quest items; the left hand's
-  `GetEquippedWeapon` is always None.
+- `RemoveAllItems` moves stolen items as anyone's own unless
+  `abKeepOwnership` (CK wiki "RemoveAllItems - ObjectReference"). It moves
+  quest items too, whatever `abRemoveQuestItems` says.
+- The left hand's `GetEquippedWeapon` is always None.
 - The container menu's categories: the container's side as one category
   named after it.
 - Books: a note is told by its model; a tome read where it lies or in a

@@ -66,8 +66,9 @@
 //!   ([`MagicEvent::WardBroken`]). Weapon enchantments and poisons go
 //!   around it (UESP "Skyrim:Ward": a novice ward stops about five
 //!   seconds of Flames, and breaks at 0).
-//!   TODO(unverified): a ward here takes spells from every direction;
-//!   UESP describes wards as frontal, and the arc is not documented.
+//!   Not done (#485): wards block only from the front, "around 90
+//!   degrees" (UESP "Skyrim:Ward"); here they take spells from every
+//!   direction.
 //! - **Stagger**: [`MagicEvent::Stagger`] with its magnitude and caster.
 //! - **Script** and every other archetype: nothing here but the
 //!   scripts.
@@ -639,6 +640,8 @@ pub struct ActiveEffect {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct MagicFlags {
     pub paralyzed: bool,
+    /// Become Ethereal's effect is on it.
+    pub ethereal: bool,
     pub calmed: bool,
     /// Demoralized: it flees.
     pub afraid: bool,
@@ -1790,6 +1793,7 @@ impl State {
             let def = defs.get(&e.effect).and_then(|d| d.as_ref());
             match def.map(|d| d.archetype) {
                 Some(archetype::PARALYSIS) => f.paralyzed = true,
+                Some(archetype::ETHEREALIZE) => f.ethereal = true,
                 Some(archetype::CALM) => f.calmed = true,
                 Some(archetype::DEMORALIZE | archetype::TURN_UNDEAD) => f.afraid = true,
                 Some(archetype::FRENZY) => f.frenzied = true,

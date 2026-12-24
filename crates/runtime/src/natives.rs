@@ -1060,8 +1060,9 @@ fn function(class: &str, name: &str) -> Option<Native> {
         }
         ("Form" | "Alias" | "ActiveMagicEffect", "UnregisterForUpdateGameTime") => game_update_stop,
         ("ObjectReference", "Enable" | "EnableNoWait") => enable,
-        // TODO(unverified): `Delete` (CK wiki: disables, then removes the
-        // reference once nothing holds it) only disables here.
+        // Not done: `Delete` removes a reference made in game once no
+        // script, alias or registration holds it (CK wiki "Delete -
+        // ObjectReference"); here it only disables.
         ("ObjectReference", "Disable" | "DisableNoWait") => disable,
         ("ObjectReference", "Delete") => delete,
         ("ObjectReference", "IsDisabled") => is_disabled,

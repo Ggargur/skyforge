@@ -1202,18 +1202,24 @@ impl State {
                     base.and_then(|b| names(b, form))
                         .or_else(|| names(form, form))
                 };
-                match alias.strip_prefix("alias.") {
-                    None => Some(named(self, names)?.full),
-                    Some("shortname") => {
+                let sub = alias.strip_prefix("alias.").unwrap_or_default();
+                // `Cap` ends any subtag, and alone capitalises the name.
+                let (sub, cap) = match sub.strip_suffix("cap") {
+                    Some(s) => (s, true),
+                    None => (sub, false),
+                };
+                let text = match sub {
+                    "" => named(self, names)?.full,
+                    "shortname" => {
                         let n = named(self, names)?;
-                        Some(n.short.unwrap_or(n.full))
+                        n.short.unwrap_or(n.full)
                     }
-                    Some("cap") => Some(capitalise(&named(self, names)?.full)),
-                    Some(p) => {
-                        let female = self.actor_is_female(form);
-                        Some(Pronoun::of_tag(p)?.word(female).to_owned())
+                    p => {
+                        let pronoun = Pronoun::of_tag(p)?;
+                        pronoun.word(self.actor_is_female(form)).to_owned()
                     }
-                }
+                };
+                Some(if cap { capitalise(&text) } else { text })
             }
             _ => None,
         }
@@ -1425,7 +1431,7 @@ impl crate::Runtime {
     /// `<BribeCost>` by what that actor wants to be bribed
     /// (`Actor.GetBribeAmount`), and the alias tags (`<Alias=Name>`,
     /// `<Alias.ShortName=Name>`, `<Alias.Cap=Name>`,
-    /// `<Alias.PronounObj=Name>`) by the name or the pronoun of what fills
+    /// `<Alias.PronounObj=Name>` and the other pronouns) by the name or the pronoun of what fills
     /// alias `Name` of `quest` (`names` gives a form's full and short
     /// name: the host reads them from its string tables). A tag that has
     /// nothing to stand for (an unknown global, an alias nothing fills,

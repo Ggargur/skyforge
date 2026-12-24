@@ -207,7 +207,7 @@ have it resist.
 - **Pay.** The gold leaves the player and the bounty is cleared. The stolen
   goods go to the faction's stolen goods container, unless the script passes
   `abRemoveStolenItems = false`. The player is not moved outside the jail
-  (`abGoToJail`; TODO(unverified)).
+  (`abGoToJail`, not done).
 - **Jail.** The bounty is put aside and the player goes to jail. The
   faction's jail marker (`JAIL`) is the prison marker outside; like a load
   door, it is linked (`XTEL`) to the prison marker in the jail cell, and the
@@ -250,9 +250,9 @@ masters do not set, so the engine's values stand).
   in some skills (levels already gained stay: 3 skills for a day, all 18 after
   seven), and the player is put at the faction's jail marker, outside. The
   stolen goods stay where they are.
-- **GetDaysInJail.** The condition gives the days of the sentence served
-  last: 0 until one is, whether slept away or served at once; an escape
-  leaves it.
+- **GetDaysInJail.** The condition gives the days of the sentence being
+  served, and 0 out of jail, again once it is served or escaped (CK wiki
+  "GetDaysInJail").
 - **Escaping.** Out of the cell for a second by any other way (a picked door,
   a script) is an escape: the bounty is owed again with the escape gold (100,
   `iCrimeGoldEscape`) on top, announced as "100 bounty added to Whiterun". Its
@@ -263,9 +263,8 @@ masters do not set, so the engine's values stand).
   a marker without a link.
 - **Saves.** The sentence (the bounty put aside, the days, the cell, the
   marker, the chest and what is in it for the player, what of it was worn
-  and what each hand held, the jail clothes given) and the days served last
-  are saved at the end of `CRIM`; a save without them serves none, wears
-  nothing again and has served no days. A load also drops a release or a
+  and what each hand held, the jail clothes given) is saved at the
+  end of `CRIM`; a save without it serves none and wears nothing again. A load also drops a release or a
   door the game was about to go through that were decided before it. A load
   in the cell goes on serving it; one outside the cell has escaped.
 
@@ -274,9 +273,8 @@ least a day, how many skills lose their progress and which (the share of the
 longest sentence, a pick seeded by the day), that all but the gold goes to the
 evidence chest, that the escape gold is added when the cell is left, and
 that a jail not linked into a cell is served at once. Also not verified: that
-the jail clothes are taken off at the release (and stay on in an escape),
-that they are given only when the guards took the rest, and what
-`GetDaysInJail` counts exactly (here the days of the sentence served last).
+the jail clothes are taken off at the release (and stay on in an escape), and
+that they are given only when the guards took the rest.
 Not done: the guards opening the cell door (the release is by the marker).
 
 ## Scripts and conditions
@@ -371,9 +369,6 @@ Not verified against a public source:
 - that the victim of a blow detects its attacker, and that an assault nobody
   saw is reported once someone detects the player (not kept in saves);
 - that membership of `IsGuardFaction` makes a guard;
-- the engine's default crime gold values;
-- that livestock costs what a person does (player reports give 5 or 45 gold
-  for a chicken);
 - that one who joins a fight to help the player's victim counts as attacked
   first by the player;
 - that the arrest starts with the `PFGT` topic, and that `GetAlarmed` holds

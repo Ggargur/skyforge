@@ -80,7 +80,9 @@ the scripts sent it (the autosave setting applies). `Message.ShowAsHelpMessage` 
 HUD's tutorial hint until their input event is performed; the text's input
 tags become key names, not button art. Also: `MoveToMyEditorLocation`,
 `GetDistance`, `GetWorldSpace`, `Cell.IsInterior`, `FormList.Find` and
-`Game.UsingGamepad` (no gamepad is read).
+`Game.UsingGamepad` (no gamepad is read). `GetDistance` between two interiors
+or worldspaces is the largest float (the CK wiki's page says "a very large
+number").
 
 Magic: `Spell.Cast`, `RemoteCast` and `IsHostile`, `Scroll.Cast`, the actor's
 `AddSpell`, `RemoveSpell`, `HasSpell`, `DispelSpell`, `DispelAllSpells`,
@@ -194,14 +196,23 @@ waiting then returns false (TODO(unverified): what the original does).
 Their `UserControlled` clips, the frames they rest in, stand at their start
 time (TODO(unverified): `userControlledTimeFraction` is not read).
 
-Not done (issue #478): what state an object was left in is not kept across
-an unload, a save or a load, so it starts again as its project does unless
-a script restores it (`default2StateActivator`'s `OnLoad` plays its opened
-animation, so the Bleak Falls portcullis stands open again); models
-whose graph plays the NIF's own sequences do not move; the clips' sounds;
-an object that is disabled keeps its graph; an object created at run time,
-and one whose base is not an `ACTI` (furniture, traps of another kind), has
-none.
+The state an object was left in (the state each machine of its graph is
+in) is kept per reference and saved (`sky_runtime::object_state`): after an
+unload or a load it starts there, run on until it rests before it is first
+posed, so a turned pillar is not seen turning again. A cell reset takes it
+back, except for a reference flagged "No Respawn" or in an encounter zone
+that never resets (CK wiki "Cell Reset"; the flag's bit after xEdit). A
+`PlayAnimationAndWait` on an object at rest whose state ignores the event
+returns false at once (TODO(unverified): what the original does): shut
+gates ignore the `close` that `default2StateActivator`'s `OnLoad` sends,
+and its late `EnableLinkChain` would otherwise close the collision of a
+gate opened meanwhile.
+
+Not done (issue #478): models whose graph plays the NIF's own sequences do
+not move; models that move by themselves stand still until sent an event;
+the clips' sounds; an object that is disabled keeps its graph; an object
+created at run time, and one whose base is not an `ACTI` (furniture, traps
+of another kind), has none.
 
 `ObjectReference.AddDependentAnimatedObjectReference` makes another actor
 play what `PlayIdle` then plays on this one, until
@@ -402,9 +413,13 @@ In order:
    opens its gate. A child passes on to its own only when its step 1 ran.
    One with "Parent Activate Only" (`XAPD`) takes no direct activation,
    only its parent's or a script's. After the Creation Kit wiki's
-   "Reference" page, Activate Parents tab (read as a web search's excerpt).
-   A child with a delay, or placed in another cell than its parent, is left
-   alone (issue #478).
+   "Reference" page, Activate Parents tab (which also says containers
+   appear unable to be activated this way; not reproduced). A parent may
+   stand in another cell than its child. A child with a delay is activated
+   that many seconds later, on the real clock that stops in menus; the wait
+   is saved. Each activation of the parent sends it again, and one whose
+   cell unloaded meanwhile is activated all the same (TODO(unverified),
+   both).
 
 Step 4 is part of the default processing: a blocked reference activates no
 child, and its `Activate(x, true)` does. The game's script sources
@@ -446,8 +461,8 @@ nothing on it.
 Trigger volumes report the player and every actor the AI runs: an actor is
 sensed with its capsule against the volumes near it, leaves them when it is
 disabled or no longer run, and enters when its cell loads around it.
-`OnTriggerEnter`, `OnTriggerLeave` and `OnTrigger` (on entering, then every
-second) go to the trigger's scripts with that actor, and
+`OnTriggerEnter`, `OnTriggerLeave` and `OnTrigger` (on entering, then twice a
+second: CK wiki "OnTrigger - ObjectReference") go to the trigger's scripts with that actor, and
 `GetTriggerObjectCount` counts who is inside. Who is inside is saved, so a
 load does not enter again. An entry that comes before the trigger's scripts
 are attached waits for them.
@@ -461,8 +476,8 @@ not list it in is in the world there, and after a load.
 A package's `VMAD` fragment runs on begin, end and change, with the actor,
 before `OnPackageStart`, `OnPackageEnd` and `OnPackageChange`.
 
-What counts inside a volume, the `OnTrigger` rate and the order of fragment
-and event are unverified.
+What counts inside a volume, the `OnTrigger` on entering and the order of
+fragment and event are unverified.
 
 ## Exit summary
 
