@@ -149,8 +149,12 @@ fn the_player_goes_down_on_the_block(r: &mut Headless) {
 
     // Lying there, the AI still driving.
     save(r);
-    let lying = r.dir.path().join("lying");
-    std::fs::copy(r.save_path(), &lying).expect("kept");
+    // Death on the block lets go of it. Here, before the dragon's part:
+    // later its shouts throw the player about and others talk to it.
+    r.session.runtime_mut().expect("scripts").kill(me, None);
+    wait(r, "the dead off it", |r| {
+        r.session.player_on_furniture().is_none() && !r.session.player_controls().ai_driven
+    });
     load_and_lie_down(r);
     wait(r, "chop", |r| plays(r, me, "executioneechop"));
     wait(r, "stage 140", |r| done(&r.session, 140));
@@ -195,15 +199,6 @@ fn the_player_goes_down_on_the_block(r: &mut Headless) {
     }
     assert!(done(&r.session, 160) && r.session.player_on_furniture().is_none());
     assert!(r.session.player_controls().movement);
-
-    // Death on the block lets go of it. From the save lying there: by now
-    // the dragon's shouts may have thrown the player well away.
-    std::fs::copy(&lying, r.save_path()).expect("copied");
-    load_and_lie_down(r);
-    r.session.runtime_mut().expect("scripts").kill(me, None);
-    wait(r, "the dead off it", |r| {
-        r.session.player_on_furniture().is_none() && !r.session.player_controls().ai_driven
-    });
 }
 
 /// The opening with the ride skipped: the player off its cart and set
