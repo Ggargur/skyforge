@@ -477,7 +477,7 @@ fn a_reference_can_remove_the_script_its_base_carries() {
 }
 
 #[test]
-fn the_first_log_entry_whose_conditions_pass_gives_flags_and_fragment() {
+fn only_the_log_entries_whose_conditions_pass_give_flags_and_fragments() {
     let (mut rt, log) = booted();
     traces(&mut rt);
     assert!(rt.set_stage(gid(LATER_QUEST), 5));
