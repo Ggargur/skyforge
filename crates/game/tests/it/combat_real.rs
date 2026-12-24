@@ -633,8 +633,9 @@ const UNARMED_BY_A_STAGGER: [(u32, &str); 7] = [
     (0x023565, "FalmerRace"),
     // LvlDwarvenSphereAmbush, Alftand.
     (0x0927a2, "DwarvenSphereRace"),
-    // MS04EncDwarvenCenturionVision, Avanchnzel.
-    (0x0c3cb8, "DwarvenCenturionRace"),
+    // LvlDwarvenCenturionAmbush, Mzinchaleft. (MS04's vision centurion runs a
+    // package that ignores combat.)
+    (0x0a2d05, "DwarvenCenturionRace"),
     // dunPOIAggroTroll1024.
     (0x03e972, "TrollRace"),
     // LvlSprigganAmbush, Shroud Hearth.
@@ -654,10 +655,6 @@ fn creatures_keep_swinging_after_a_stagger() {
         let (foe, bandit) = (f.guard.reference, f.bandit.reference);
         let of = f.rt.actor_race(foe).expect("race");
         assert_eq!(edid(&f.setup.world, of), race);
-        // The centurion is MS04's vision, a ghost by its record: blows
-        // would go through it.
-        f.rt.set_ghost(foe, false);
-        f.rt.set_invulnerable(foe, false);
         hardy(&mut f, foe);
         hardy(&mut f, bandit);
         f.driver.combat.start(foe, bandit);
