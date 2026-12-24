@@ -827,6 +827,14 @@ mod tests {
         let mut w = empty_world();
         floor(&mut w, 0.0);
         let mut w = settled(w);
+        // Wherever in its last step the ground comes.
+        for i in 0..80 {
+            let from = 700.0 + 3.3 * i as f32;
+            for hz in [4.0, 30.0, 144.0] {
+                let fell = drop(&mut w, from, 1.0 / hz).expect("a fall");
+                assert!((fell - from).abs() < 6.0, "{fell} of {from} at {hz}");
+            }
+        }
         for hz in [30.0, 60.0, 144.0] {
             let fell = drop(&mut w, 1000.0, 1.0 / hz).expect("a fall");
             assert!((fell - 1000.0).abs() < 2.0, "{fell} at {hz}");
@@ -841,8 +849,14 @@ mod tests {
             floor(&mut w, 0.0);
             w.set_water(1, Vec2::splat(-4000.0), Vec2::splat(4000.0), surface);
             let mut w = settled(w);
-            // Walking on the bottom, as the other actors do.
+            // Walking on the bottom, as the other actors do, and swimming,
+            // as the player does.
             assert_eq!(drop(&mut w, 1000.0, STEP).is_some(), hurts, "{surface}");
+            let mut p = Player::new(PlayerConfig::default(), Vec3::ZERO);
+            p.set_can_swim(true);
+            p.stand_at(Vec3::Z * 1000.0);
+            run(&mut p, &mut w, MoveInput::default(), 10.0);
+            assert_eq!(p.take_fall().is_some(), hurts, "swimmer, {surface}");
         }
     }
 

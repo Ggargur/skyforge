@@ -49,7 +49,7 @@ pub(super) struct Ragdoll {
     /// path).
     names: Option<Arc<[String]>>,
     /// Its fall, once pushed.
-    tumble: Option<Tumble>,
+    pub(super) tumble: Option<Tumble>,
 }
 
 /// A skeleton's ragdoll, read once: its collision (or a capsule chain
@@ -1075,6 +1075,19 @@ mod tests {
                 assert_eq!(falls, []);
             }
         }
+    }
+
+    #[test]
+    fn a_load_ends_the_falls_under_way() {
+        let mut w = world();
+        floor(&mut w);
+        let at = Mat4::from_translation(Vec3::new(0.0, 0.0, 1000.0));
+        w.add_ragdoll(7, &chain(), at, &|_| None, Vec3::ZERO);
+        w.push_ragdoll(7, Vec3::new(0.0, 30.0, 0.0));
+        steps(&mut w, 30);
+        w.restore_ragdolls(Vec::new());
+        steps(&mut w, 900);
+        assert_eq!(w.take_ragdoll_falls(), []);
     }
 
     #[test]

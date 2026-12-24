@@ -110,3 +110,30 @@ impl Tumble {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_step_held_up_starts_the_fall_anew() {
+        let mut fall = Fall::default();
+        fall.stand(1000.0, false);
+        // Going down with a lift: far less than gravity asks.
+        for i in 0..100 {
+            fall.air(1000.0 - 8.0 * i as f32, 992.0 - 8.0 * i as f32, 20.0);
+        }
+        fall.stand(200.0, false);
+        assert_eq!(fall.take(), None);
+        // Gravity had its way.
+        fall.air(1000.0, 980.0, 20.0);
+        fall.stand(200.0, false);
+        assert_eq!(fall.take(), Some(800.0));
+        // Broken, or from no number.
+        fall.air(1000.0, 980.0, 20.0);
+        fall.stand(200.0, true);
+        fall.air(f32::NAN, f32::NAN, 20.0);
+        fall.stand(0.0, false);
+        assert_eq!(fall.take(), None);
+    }
+}
