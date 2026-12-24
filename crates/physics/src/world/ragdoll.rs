@@ -32,6 +32,8 @@ use rapier3d::prelude::{ActiveHooks, ImpulseJointHandle, Ray, RigidBodyBuilder, 
 use super::{CollisionWorld, body_mass, draw_id, game_point, havok_point, joint, quat_of, solid};
 use crate::build::{Role, model_shapes};
 use crate::collision::{Frame, Joint, JointKind, ModelCollision, Motion, Part, Piece};
+use crate::fall::{Tumble, deep_water};
+use crate::player::PlayerConfig;
 use crate::units::{HAVOK_SCALE, to_game, to_havok};
 
 /// The bodies of one ragdoll.
@@ -46,6 +48,8 @@ pub(super) struct Ragdoll {
     /// The names of the bodies' bones, in `bodies`' order (when made by
     /// path).
     names: Option<Arc<[String]>>,
+    /// Its fall, once pushed.
+    tumble: Option<Tumble>,
 }
 
 /// A skeleton's ragdoll, read once: its collision (or a capsule chain
@@ -319,6 +323,7 @@ impl CollisionWorld {
                     scale,
                     rig: None,
                     names: None,
+                    tumble: None,
                 },
             );
             // A save's pose for it: it lies as it fell (the save's
@@ -357,6 +362,7 @@ impl CollisionWorld {
         // Made again (drawn again: beheaded) while it falls: it goes on
         // moving as it was.
         let moving = self.ragdoll_velocity(key).unwrap_or(Vec3::ZERO);
+        let tumble = self.ragdolls.get(&key).and_then(|r| r.tumble);
         self.remove_ragdoll(key);
         let inv = xf.inverse();
         // The rest-to-now map of each node, in model space.
@@ -375,6 +381,10 @@ impl CollisionWorld {
                 .collect();
             r.names = Some(names.into());
             r.rig = Some(rig);
+            r.tumble = tumble;
+        }
+        if push != Vec3::ZERO {
+            self.arm_tumble(key);
         }
         n
     }
@@ -553,6 +563,68 @@ impl CollisionWorld {
                 b.set_linvel(v + havok_point(velocity), true);
             }
         }
+        self.arm_tumble(key);
+    }
+
+    /// The height of `r`'s lowest body and how fast its first goes up
+    /// (game units).
+    fn low_and_rising(&self, r: &Ragdoll) -> Option<(Vec3, f32)> {
+        let first = self.physics.bodies.get(r.bodies.first()?.1)?;
+        let vz = game_point(first.linvel()).z;
+        let low = r
+            .bodies
+            .iter()
+            .filter_map(|&(_, h)| self.physics.bodies.get(h))
+            .map(|b| game_point(b.translation()).z)
+            .fold(f32::INFINITY, f32::min);
+        let at = game_point(first.translation()).truncate().extend(low);
+        (at.is_finite() && vz.is_finite()).then_some((at, vz))
+    }
+
+    /// Measures `key`'s fall from where it is, unless it is measured.
+    fn arm_tumble(&mut self, key: u64) {
+        let Some((at, _)) = self.ragdolls.get(&key).and_then(|r| self.low_and_rising(r)) else {
+            return;
+        };
+        if let Some(r) = self.ragdolls.get_mut(&key) {
+            r.tumble.get_or_insert(Tumble::from(at.z));
+        }
+    }
+
+    /// After a step: the pushed ragdolls' falls ([`crate::fall`]).
+    pub(super) fn step_falls(&mut self) {
+        let mut moved = Vec::new();
+        for (&key, r) in &self.ragdolls {
+            let Some(mut tumble) = r.tumble else {
+                continue;
+            };
+            let Some((at, vz)) = self.low_and_rising(r) else {
+                continue;
+            };
+            let fell = tumble.step(at.z, vz).map(|height| (height, at));
+            // At rest it is measured no more, until pushed again.
+            let tumble = (!self.ragdoll_asleep(key)).then_some(tumble);
+            moved.push((key, tumble, fell));
+        }
+        // By key, whatever order the map gave.
+        moved.sort_unstable_by_key(|m| m.0);
+        for (key, tumble, fell) in moved {
+            if let Some(r) = self.ragdolls.get_mut(&key) {
+                r.tumble = tumble;
+            }
+            if let Some((height, at)) = fell
+                && !deep_water(self, at, PlayerConfig::default().height)
+                && self.ragdoll_falls.len() < MAX_PENDING_PUSHES
+            {
+                self.ragdoll_falls.push((key, height));
+            }
+        }
+    }
+
+    /// The falls of pushed ragdolls that ended since the last call, by
+    /// key: the height in game units.
+    pub fn take_ragdoll_falls(&mut self) -> Vec<(u64, f32)> {
+        std::mem::take(&mut self.ragdoll_falls)
     }
 
     /// Makes the head severed from the actor `key` a body of its own (a
@@ -738,6 +810,7 @@ impl CollisionWorld {
 
     /// Takes `key`'s ragdoll out of the world.
     pub fn remove_ragdoll(&mut self, key: u64) {
+        self.ragdoll_falls.retain(|f| f.0 != key);
         let Some(r) = self.ragdolls.remove(&key) else {
             return;
         };
@@ -966,6 +1039,42 @@ mod tests {
         assert!(w.ragdoll_asleep(7));
         w.remove_ragdoll(7);
         assert!(w.ragdoll(7).is_none());
+    }
+
+    #[test]
+    fn a_pushed_ragdoll_tells_its_fall_and_one_made_in_the_air_none() {
+        for (push, water, fell) in [
+            (true, None, true),
+            (false, None, false),
+            (true, Some(400.0), false),
+        ] {
+            let mut w = world();
+            floor(&mut w);
+            if let Some(s) = water {
+                w.set_water(1, glam::Vec2::splat(-4000.0), glam::Vec2::splat(4000.0), s);
+            }
+            let at = Mat4::from_translation(Vec3::new(0.0, 0.0, 1000.0));
+            w.add_ragdoll(7, &chain(), at, &|_| None, Vec3::ZERO);
+            if push {
+                w.push_ragdoll(7, Vec3::new(0.0, 30.0, 0.0));
+            }
+            steps(&mut w, 900);
+            let falls = w.take_ragdoll_falls();
+            assert!(w.ragdoll_asleep(7));
+            if fell {
+                assert_eq!(falls.len(), 1, "{falls:?}");
+                assert!(
+                    falls[0].0 == 7 && (falls[0].1 - 1000.0).abs() < 60.0,
+                    "{falls:?}"
+                );
+                // At rest, one more push and no fall of the old height.
+                w.push_ragdoll(7, Vec3::new(0.0, 0.0, 100.0));
+                steps(&mut w, 300);
+                assert_eq!(w.take_ragdoll_falls(), []);
+            } else {
+                assert_eq!(falls, []);
+            }
+        }
     }
 
     #[test]

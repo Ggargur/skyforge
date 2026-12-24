@@ -664,6 +664,9 @@ pub struct CollisionWorld {
     /// Pushes for ragdolls yet to be made ([`CollisionWorld::push_ragdoll`])
     /// and the step each was last given at.
     pending_pushes: HashMap<u64, (Vec3, u64)>,
+    /// Ragdolls' falls ended and not yet taken
+    /// ([`CollisionWorld::take_ragdoll_falls`]).
+    ragdoll_falls: Vec<(u64, f32)>,
     /// Actors whose severed head a save made again
     /// ([`CollisionWorld::take_restored_heads`]).
     restored_heads: Vec<u64>,
@@ -926,6 +929,7 @@ impl CollisionWorld {
             restored_ragdolls: HashMap::new(),
             skeletons: HashMap::new(),
             pending_pushes: HashMap::new(),
+            ragdoll_falls: Vec::new(),
             restored_heads: Vec::new(),
             dropped_heads: Vec::new(),
         }
@@ -1793,6 +1797,7 @@ impl CollisionWorld {
         self.physics.step_with_events(&Hooks, &());
         self.break_joints();
         self.after_step();
+        self.step_falls();
         let took = t.elapsed();
         self.steps += 1;
         self.expire_restored();
