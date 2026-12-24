@@ -22,9 +22,10 @@ use sky_game::setup::load_cell;
 use sky_game::sink::RecordingScene;
 use sky_game::travel::SpaceKey;
 use sky_loadorder::GlobalFormId;
+use sky_papyrus::{ObjRef, Value};
 use sky_records::{RecordView, Refr};
-use sky_runtime::Teleport;
 use sky_runtime::player_controls::ACTIVATE;
+use sky_runtime::{Teleport, form_handle};
 use sky_world::{CellSpace, DOOR_AUTOMATIC, World, door_flags};
 use winit::keyboard::KeyCode;
 
@@ -175,7 +176,7 @@ fn walk_through(r: &mut Headless, world: &World<'_>, door: u32) {
 }
 
 /// Into the keep by both ways, activation switched off as the opening
-/// leaves it (`MQ101` 10 to 240), out by the door inside and in again.
+/// leaves it (`MQ101` 10 to 240), then put outside and in again with it on.
 #[test]
 #[ignore = "needs SKYRIM_DATA"]
 fn the_keep_is_walked_into_with_activation_off() {
@@ -191,7 +192,6 @@ fn the_keep_is_walked_into_with_activation_off() {
         walk_through(&mut r, &world, door);
         let rt = r.session.runtime_mut().expect("scripts");
         rt.edit_controls(|c| c.disabled = 0);
-        // Out again, and back in on foot.
         some_steps_before(&mut r, &world, door);
         walk_through(&mut r, &world, door);
     }
@@ -265,9 +265,40 @@ fn caves_are_walked_through_both_ways() {
     }
 }
 
-/// Every automatic load door of the masters: the player put where its
-/// partner lets out does not set it off, and its navmesh door link
-/// (`XNDP`), where NPCs use it, is printed with its distance.
+/// One tied to a vehicle, here with no cart animation to sit by, is carried
+/// into an area without setting it off.
+#[test]
+#[ignore = "needs SKYRIM_DATA"]
+fn one_carried_into_an_area_stays() {
+    /// The keep's visible door, 166 units from the automatic one.
+    const SEAT: GlobalFormId = GlobalFormId(0x0009_1A00);
+    let Some(data) = data_dir() else {
+        return;
+    };
+    let mut r = new_game(&data);
+    let world = std::sync::Arc::clone(r.session.world());
+    some_steps_before(&mut r, &world, KEEP_IN_B);
+    let rt = r.session.runtime_mut().expect("scripts");
+    let object = |id| ObjRef::new(form_handle(id), "Actor");
+    let (me, seat) = (object(rt.player()), Value::Object(object(SEAT)));
+    rt.vm_mut().call_method(me, "SetVehicle", vec![seat]);
+    let at = record(&world, GlobalFormId(u64::from(KEEP_IN_B))).0;
+    r.until("him to be carried", 30, |s, _| {
+        feet(s).distance(at) < AREA_RADIUS
+    });
+    // Long enough for a trip to arrive.
+    let here = r.session.space();
+    for _ in 0..600 {
+        r.step(&Input::default());
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
+    assert_eq!(r.session.space(), here, "sent through");
+    assert!(feet(&r.session).distance(at) < AREA_RADIUS);
+}
+
+/// Every automatic load door: the player let out by its partner does not
+/// set it off, also when the ground there is a little nearer to the door's
+/// height than the record's spot.
 #[test]
 #[ignore = "needs SKYRIM_DATA"]
 fn no_automatic_door_sends_an_arrival_straight_back() {
@@ -298,12 +329,19 @@ fn no_automatic_door_sends_an_arrival_straight_back() {
         if back != door {
             continue;
         }
+        let scale = world
+            .with_record(door, |_, b| Refr::decode(b, false).expect("REFR").0.scale)
+            .expect("record")
+            .expect("decodes")
+            .unwrap_or(1.0);
+        let placed = Mat4::from_translation(at) * Mat4::from_scale(Vec3::splat(scale));
         let mut doors = AutoDoors::default();
-        let shown = || std::iter::once((door, base, Mat4::from_translation(at)));
-        for _ in 0..2 {
-            assert_eq!(doors.step(&world, spot, shown()), None, "{door:?}");
+        let settled = spot.with_z(spot.z + (at.z - spot.z).clamp(-64.0, 64.0));
+        for feet in [spot, settled] {
+            let shown = std::iter::once((door, base, placed));
+            assert_eq!(doors.step(&world, feet, shown), None, "{door:?}");
         }
-        if spot.distance(at) <= AREA_RADIUS {
+        if spot.distance(at) <= AREA_RADIUS * scale {
             inside.push((door.0, spot.distance(at).round()));
         }
     }

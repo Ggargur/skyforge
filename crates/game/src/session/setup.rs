@@ -288,7 +288,6 @@ impl<A: AudioOut> Session<A> {
         Some(f(&mut self.items, &mut cx, self.ui.as_mut()))
     }
 
-    /// Starts a conversation with this actor reference. `false`: the
     /// Takes the player on trip `t` this frame, as a door would.
     pub fn take_trip(&mut self, t: sky_runtime::Teleport) {
         self.teleport = Some((t, std::time::Instant::now()));
@@ -300,6 +299,7 @@ impl<A: AudioOut> Session<A> {
         self.camera.pitch = pitch;
     }
 
+    /// Starts a conversation with this actor reference. `false`: the
     /// names, the dialogue menu, the scripts or the actor are not up yet.
     pub fn talk_to(&mut self, speaker: GlobalFormId) -> bool {
         let ready = self.names.is_some()

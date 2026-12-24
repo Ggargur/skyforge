@@ -68,9 +68,9 @@ frame.
 
 A `DOOR` with the Automatic flag (`FNAM` 0x02) is an area: entering it on
 foot activates the door, as the activate key would (`OnActivate`,
-`BlockActivation`, a lock, the trip, the base's open sound), also with
-activation switched off. The way into Helgen's keep, out of its cave and out
-of Bleak Falls Barrow are such doors.
+`BlockActivation`, a lock, the trip), also with activation switched off, and
+plays the base's open sound. The way into Helgen's keep, out of its cave and
+out of Bleak Falls Barrow are such doors.
 
 A door goes off only for a player who was outside it the frame before. One
 who arrives in it, loads a save in it or has it enabled or loaded around him

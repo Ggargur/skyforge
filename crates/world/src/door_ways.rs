@@ -26,7 +26,7 @@ use crate::{CellSpace, World};
 pub const DOOR_AUTOMATIC: u8 = 0x02;
 /// Its name is not on the maps ("Door does not appear on map").
 pub const DOOR_HIDDEN: u8 = 0x04;
-/// Quest targets avoid it "if there is any viable alternative".
+/// Quest targets avoid it, and NPCs "if there is any viable alternative".
 pub const DOOR_MINIMAL_USE: u8 = 0x08;
 
 /// The flags of the `DOOR` record `base`; 0 for another record.

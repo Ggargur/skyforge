@@ -239,7 +239,7 @@ impl<A: AudioOut> Session<A> {
         // A load door the player walked into: activated, whether or not he
         // may activate by hand.
         let on_foot = self.rig.mode() == Mode::Walk
-            && self.ride_eye.is_none()
+            && self.ride_heading.is_none()
             && self.furniture.seated.is_none();
         if !on_foot {
             self.auto_doors.forget();
