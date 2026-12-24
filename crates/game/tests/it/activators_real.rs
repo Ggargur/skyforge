@@ -102,6 +102,13 @@ fn left_open_stands_open(id: GlobalFormId, model: &Arc<ObjectModel>) {
     }
     assert!(!kept.is_empty() && open != shut, "it opened");
     graphs.remove(id);
+    // States the project lacks are no states.
+    let odd = graphs.insert(
+        id,
+        Arc::clone(model),
+        Some(&[(u64::MAX, i32::MIN), (0, 999)]),
+    );
+    assert!(same(&odd, &shut));
     let again = graphs.insert(id, Arc::clone(model), Some(&kept));
     assert_eq!(graphs.active(), 0, "it stands");
     assert!(same(&again, &open), "not where it was left");

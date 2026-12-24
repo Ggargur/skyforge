@@ -10,7 +10,9 @@
 //! somewhere are stepped: one that stands still costs nothing per frame.
 //! A graph is first stepped when sent an event, so a model that moves by
 //! itself (the Eye of Magnus, cave worms) stands still when loaded (issue
-//! #478).
+//! #478). One started in the state it was left in
+//! ([`sky_runtime::object_state`]) is run on until it rests before it is
+//! first posed.
 //!
 //! Models whose graph plays the NIF's own sequences instead (word walls,
 //! dwemer astrolabes) get their graph, and their events reach scripts;

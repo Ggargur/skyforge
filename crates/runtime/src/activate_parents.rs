@@ -10,11 +10,12 @@
 //! `Activate(self, true)` when the gate is to move; `Tripwire` unblocks,
 //! activates and blocks again.
 //!
-//! After the Creation Kit wiki's "Reference" page, Activate Parents tab (read
-//! as an excerpt of a web search): activating any parent activates the
-//! child, the parent being the activator; a delay is in seconds; "Parent
-//! Activate Only" keeps the player and other direct activators off, but
-//! not scripts.
+//! After the Creation Kit wiki's "Reference" page, Activate Parents tab
+//! (<https://ck.uesp.net/wiki/Reference>): activating any parent activates
+//! the child, the parent being the activator; a delay is in seconds;
+//! "Parent Activate Only" keeps direct activation off, but not scripts.
+//! The page also says containers appear unable to be activated through a
+//! parent; that is not reproduced here.
 //!
 //! A child with a delay is activated that many seconds later, on the real
 //! clock that stands still in a menu; a parent activated again meanwhile
