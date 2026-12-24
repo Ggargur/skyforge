@@ -30,8 +30,12 @@ jobs:
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@stable
+      # One version, not "stable": a new release brings new lints, and they
+      # would fail pull requests that have nothing to do with them. Raise it in
+      # a pull request of its own, with what the new clippy asks for.
+      - uses: dtolnay/rust-toolchain@master
         with:
+          toolchain: 1.100.1
           components: clippy, rustfmt
       - uses: Swatinem/rust-cache@v2
         with:
