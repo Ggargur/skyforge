@@ -335,8 +335,6 @@ pub(crate) struct State {
     pub(crate) anim: crate::anim_events::AnimEvents,
     /// The hour a script set `GameHour` to, until the host takes it.
     pub(crate) hour_set: Option<f32>,
-    /// Activate parents read so far ([`crate::activate_parents`]).
-    pub(crate) activate_parents: crate::activate_parents::Cells,
     /// Activations a delay holds back ([`crate::activate_parents`]).
     pub(crate) delayed: Vec<crate::activate_parents::Delayed>,
     /// What objects were left in ([`crate::object_state`]).
