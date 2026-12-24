@@ -640,3 +640,29 @@ fn a_weapon_put_in_the_left_hand_leaves_the_block_to_come_down() {
     a.turn_only(vec![Act::Unblock]);
     assert!(!a.driver.combat.player_drop().0, "the block stayed up");
 }
+
+/// A swimmer's weapons go away, and the keys that would draw them, fight
+/// or sneak do nothing until it is on land again.
+#[test]
+fn a_swimmer_neither_fights_nor_sneaks() {
+    let mut a = armed();
+    a.turn.set_swimming(true);
+    assert!(!a.turn.drawn());
+    let o = a.turn_only(vec![
+        Act::Ready,
+        Act::Attack,
+        Act::Sneak,
+        Act::Button {
+            left: false,
+            down: true,
+        },
+        Act::Torch,
+    ]);
+    assert!(!a.turn.drawn() && !o.sneaking);
+    assert!(a.driver.combat.player_swinging().is_none());
+    assert_eq!(o.viewer_acts, vec![Act::Torch]);
+    a.turn.set_swimming(false);
+    assert!(!a.turn.drawn(), "they stay away");
+    a.turn_only(vec![Act::Ready]);
+    assert!(a.turn.drawn());
+}

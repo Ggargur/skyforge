@@ -299,6 +299,8 @@ pub struct RuntimeSnapshot {
     pub sight: crate::sight::SightSnapshot,
     /// The player's teammates, sorted.
     pub teammates: Vec<GlobalFormId>,
+    /// Seconds the player has held its breath ([`crate::breath`]).
+    pub breath: f32,
     pub teleports: Vec<Teleport>,
     /// Parts in idles played together ([`crate::scene_idles`]).
     pub held_idles: Vec<crate::scene_idles::HeldIdle>,
@@ -463,6 +465,9 @@ impl Runtime {
             actors,
             // Temporary references: not saved.
             blasts: _,
+            // The game says it every frame.
+            player_swimming: _,
+            breath_held,
             // Rebuilt from `aliases` on restore.
             alias_index: _,
             // Rebuilt from the aliases.
@@ -945,6 +950,7 @@ impl Runtime {
             script_effects,
             bodies,
             teammates,
+            breath: *breath_held,
             teleports,
             tethers,
             held_idles,
@@ -1267,6 +1273,7 @@ impl Runtime {
         st.player_marker = snap.player_marker;
         st.followers.restore(&snap.followers);
         st.restore_teammates(&snap.teammates);
+        st.breath_held = crate::breath::check(snap.breath).map_or(0.0, |()| snap.breath);
         st.script_effects = snap.script_effects.clone();
         st.bodies = snap.bodies.iter().map(|b| (b.actor, *b)).collect();
         st.character = snap.character.clone();

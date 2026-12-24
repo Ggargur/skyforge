@@ -59,6 +59,8 @@ pub struct PlayerTurn {
     stealth_shown: Option<bool>,
     /// The player's weapons are out (R, or an attack).
     drawn: bool,
+    /// The player swims ([`PlayerTurn::set_swimming`]).
+    swimming: bool,
     /// The attack buttons held.
     buttons: Buttons,
     /// `fInitialPowerAttackDelay`, set by the host.
@@ -79,6 +81,15 @@ impl PlayerTurn {
     /// The weapons go away (sitting down on furniture).
     pub fn sheathe(&mut self) {
         self.drawn = false;
+    }
+
+    /// The game says whether the player swims. A swimmer's weapons go
+    /// away and stay away until drawn again (TODO(unverified): no public
+    /// source says whether the original draws them again on land); what
+    /// is equipped stays.
+    pub fn set_swimming(&mut self, on: bool) {
+        self.swimming = on;
+        self.drawn &= !on;
     }
 
     /// A save is about to load: its death is over, and no reload is
@@ -349,6 +360,9 @@ pub fn player_turn(acts: Vec<Act>, f: &mut CombatFrame<'_, '_>) -> PlayerTurnOut
         if drawing {
             f.driver.player_act(PlayerAct::BowCancel);
         }
+    }
+    if f.turn.swimming {
+        swim_hands(f, &mut acts);
     }
     for act in acts {
         match act {
@@ -797,6 +811,50 @@ fn do_act(f: &mut CombatFrame<'_, '_>, act: Act, eye: &mut Vec3, out: &mut Playe
             out.viewer_acts.push(act)
         }
     }
+}
+
+/// What a swimmer cannot do: fight, cast, shout or sneak, and what it
+/// held up ends.
+fn swim_hands(f: &mut CombatFrame<'_, '_>, acts: &mut Vec<Act>) {
+    acts.retain(|&a| allowed_swimming(a));
+    f.turn.buttons.clear();
+    let (blocking, drawing) = f.driver.combat.player_drop();
+    if blocking {
+        f.driver.player_act(PlayerAct::Block(false));
+    }
+    if drawing {
+        f.driver.player_act(PlayerAct::BowCancel);
+    }
+    for (hand, right) in [(HAND_RIGHT, true), (HAND_LEFT, false)] {
+        if f.driver.combat.player_casting(hand).is_some() {
+            f.driver.player_act(PlayerAct::Cast { right, on: false });
+        }
+    }
+    f.driver.combat.drop_player_casts();
+}
+
+fn allowed_swimming(act: Act) -> bool {
+    !matches!(
+        act,
+        Act::Attack
+            | Act::Power
+            | Act::Left
+            | Act::Dual
+            | Act::DualPower
+            | Act::Block
+            | Act::Draw
+            | Act::Loose
+            | Act::Cast
+            | Act::CastLeft
+            | Act::Release
+            | Act::ReleaseLeft
+            | Act::Sneak
+            | Act::Ready
+            | Act::Shout
+            | Act::ShoutRelease
+            | Act::Jump
+            | Act::Button { down: true, .. }
+    )
 }
 
 /// [`Act::Meet`]: the player a few steps from the nearest living armed

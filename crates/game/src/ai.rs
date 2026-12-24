@@ -476,6 +476,29 @@ fn queue_event(
     }
 }
 
+/// The swim idle's triggers are a bare `SoundPlay` in the animation data;
+/// its animation's annotations name the sound, `FSTSwimTread`.
+pub fn heard_as(event: &str, swimming: bool) -> &str {
+    if swimming && event.eq_ignore_ascii_case("SoundPlay") {
+        "SoundPlay.FSTSwimTread"
+    } else {
+        event
+    }
+}
+
+/// The sound a swim clip's annotation names, in `Skyrim.esm`: the
+/// stroke's and the treading's (`SNDR` `FSTSwimSwim`, `FSTSwimTread`).
+pub fn swim_sound(event: &str) -> Option<GlobalFormId> {
+    let id = if event.eq_ignore_ascii_case("SoundPlay.FSTSwimSwim") {
+        0x0004_E97C
+    } else if event.eq_ignore_ascii_case("SoundPlay.FSTSwimTread") {
+        0x0004_E97F
+    } else {
+        return None;
+    };
+    Some(GlobalFormId::new(0, id))
+}
+
 /// Whether a graph event is a footstep (the tags of the `FSTP` records).
 pub fn is_foot_event(name: &str) -> bool {
     name.len() > 4 && name.as_bytes()[..4].eq_ignore_ascii_case(b"foot")
@@ -1628,7 +1651,9 @@ impl AiDriver {
         let told = self.anim_events.len();
         for e in g.raised_events() {
             queue_event(&mut self.anim_events, told, None, e);
-            if !is_foot_event(e) {
+            let e = heard_as(e, frame.swimming);
+            // The swimmer's strokes go the same way ([`swim_sound`]).
+            if !is_foot_event(e) && swim_sound(e).is_none() {
                 continue;
             }
             let again = self.footsteps[first..].iter().any(|s| s.event == e);

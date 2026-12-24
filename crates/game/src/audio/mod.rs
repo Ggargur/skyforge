@@ -154,7 +154,12 @@ pub enum Ground {
     Havok(u32),
     /// The landscape: the material of the texture showing most there.
     Land,
+    /// Shallow water: the footstep sets' own entry for it.
+    Water,
 }
+
+/// `MATT` `MaterialWater` of `Skyrim.esm`.
+const MATERIAL_WATER: GlobalFormId = GlobalFormId(0x0001_2F40);
 
 /// Exterior cells whose ground materials are kept at most.
 const MAX_LAND_CELLS: usize = 32;
@@ -601,6 +606,11 @@ impl<O: AudioOut> GameAudio<O> {
     /// Plays a foot event: the actor's footstep set's sound for the event
     /// and gait, at its feet.
     fn footstep(&mut self, step: &Footstep) {
+        if let Some(id) = crate::ai::swim_sound(&step.event) {
+            self.play_at(id, step.feet);
+            self.stats.footsteps_heard += 1;
+            return;
+        }
         let sounds = match self.feet.get(&step.actor) {
             Some(Some(s)) => Arc::clone(s),
             Some(None) => return,
@@ -649,6 +659,7 @@ impl<O: AudioOut> GameAudio<O> {
         match step.ground {
             Ground::Unknown => None,
             Ground::Havok(id) => self.bank.materials()?.by_havok.get(&id).copied(),
+            Ground::Water => Some(MATERIAL_WATER),
             Ground::Land => {
                 let ws = self.worldspace?;
                 let (gx, gy) = (

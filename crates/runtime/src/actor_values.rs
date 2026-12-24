@@ -130,6 +130,10 @@ pub struct AvSettings {
     pub essential_regain: f32,
     /// `fEssentialNonCombatHealRateBonus`.
     pub essential_bonus: f32,
+    /// `fActorSwimBreathBase`, `Mult` and `Damage` ([`crate::breath`]).
+    pub breath_base: f32,
+    pub breath_mult: f32,
+    pub breath_damage: f32,
 }
 
 impl Default for AvSettings {
@@ -143,6 +147,9 @@ impl Default for AvSettings {
             bleedout_min: 5.0,
             essential_regain: 0.3,
             essential_bonus: 5.0,
+            breath_base: 10.0,
+            breath_mult: 0.2,
+            breath_damage: 0.08,
         }
     }
 }
@@ -161,6 +168,9 @@ impl AvSettings {
                 "fBleedoutMin",
                 "fEssentialHealthPercentReGain",
                 "fEssentialNonCombatHealRateBonus",
+                "fActorSwimBreathBase",
+                "fActorSwimBreathMult",
+                "fActorSwimBreathDamage",
             ],
         );
         let or = |i: usize, x: f32| v[i].filter(|v| v.is_finite() && *v >= 0.0).unwrap_or(x);
@@ -173,6 +183,9 @@ impl AvSettings {
             bleedout_min: or(5, d.bleedout_min),
             essential_regain: or(6, d.essential_regain),
             essential_bonus: or(7, d.essential_bonus),
+            breath_base: or(8, d.breath_base),
+            breath_mult: or(9, d.breath_mult),
+            breath_damage: or(10, d.breath_damage),
         }
     }
 

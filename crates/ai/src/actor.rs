@@ -2049,6 +2049,7 @@ fn walk(a: &mut AiActor, order: Order, allow: Allow, t: &mut Tick<'_, '_>) {
                     facing,
                     gait: want_gait,
                     jump: false,
+                    ..MoveInput::default()
                 };
                 p.set_speed_scale(speed / base_speed.max(1.0));
                 let steps = ((dt / STEP).ceil() as usize).clamp(1, 4);

@@ -276,6 +276,10 @@ pub(crate) struct State {
     pub(crate) script_effects: Vec<crate::script_effects::ScriptEffect>,
     /// The player's teammates ([`crate::teammates`]).
     pub teammates: std::collections::BTreeSet<GlobalFormId>,
+    /// The player is swimming: told by the game every frame, so not saved.
+    pub(crate) player_swimming: bool,
+    /// Seconds the player has held its breath ([`crate::breath`]).
+    pub(crate) breath_held: f32,
     pub world: Arc<World<'static>>,
     pub(crate) defs: HashMap<GlobalFormId, Option<Arc<QuestDef>>>,
     pub quests: HashMap<GlobalFormId, QuestState>,
@@ -556,6 +560,8 @@ impl State {
             bodies: Default::default(),
             script_effects: Default::default(),
             teammates: Default::default(),
+            player_swimming: false,
+            breath_held: 0.0,
             triggers: Default::default(),
             progression: Default::default(),
             training: Default::default(),

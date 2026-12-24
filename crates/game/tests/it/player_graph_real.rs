@@ -1601,3 +1601,104 @@ fn a_sneaking_body_never_shows_a_standing_pose() {
     }
     assert!(wrong.is_empty(), "{wrong:#?}");
 }
+
+/// Deep water takes both graphs into their swimming state, from standing
+/// and from a fall; the clips follow the way it swims; out of the water it
+/// walks again.
+#[test]
+#[ignore = "needs SKYRIM_DATA"]
+fn the_player_s_graphs_swim_and_leave_the_water_walking() {
+    let Some((p, v)) = male() else { return };
+    let first = vfs_projects(v)("meshes/actors/character/_1stperson/firstperson.hkx")
+        .expect("the first person project");
+    let third = PlayerGraph::new(Arc::clone(&p));
+    for (view, mut g) in [
+        ("third", third),
+        ("first", PlayerGraph::first_person(first)),
+    ] {
+        let mut f = PlayerFrame {
+            grounded: true,
+            yaw: std::f32::consts::FRAC_PI_2,
+            ..PlayerFrame::default()
+        };
+        go(&mut g, &mut f, 370.0, 1.0);
+        // Falling in.
+        f.grounded = false;
+        go(&mut g, &mut f, 100.0, 1.0);
+        (f.grounded, f.swimming) = (true, true);
+        let treading = go(&mut g, &mut f, 0.0, 6.0);
+        assert_eq!(playing(&g), ["swimidle.hkx"], "{view}: {:?}", g.states());
+        let strokes = go(&mut g, &mut f, 370.0, 6.0);
+        // The clips name the sounds; the third person's graph is heard.
+        if view == "third" {
+            for (what, raised) in [("Tread", treading), ("Swim", strokes)] {
+                let event = format!("SoundPlay.FSTSwim{what}");
+                assert!(
+                    raised
+                        .iter()
+                        .any(|e| sky_game::ai::heard_as(e, true).eq_ignore_ascii_case(&event)),
+                    "{event}: {raised:?}"
+                );
+            }
+        }
+        let want = if view == "third" {
+            "swimforward"
+        } else {
+            "swimidle"
+        };
+        assert!(any(&playing(&g), want), "{view}: {:?}", playing(&g));
+        assert!(
+            g.states().iter().any(|s| s == "SwimLocomotion"),
+            "{view}: {:?}",
+            g.states()
+        );
+        f.swimming = false;
+        go(&mut g, &mut f, 370.0, 2.0);
+        assert!(!any(&playing(&g), "swim"), "{view}: {:?}", playing(&g));
+        assert!(any(&playing(&g), "run"), "{view}: {:?}", playing(&g));
+    }
+}
+
+/// However long the jump into the water was, both graphs swim: the event
+/// that comes on the frame the jump's state gives way to the fall's is
+/// lost, and the player swam and then walked in the falling pose.
+#[test]
+#[ignore = "needs SKYRIM_DATA"]
+fn a_jump_into_the_water_swims_whenever_it_ends() {
+    let Some((p, v)) = male() else { return };
+    let first = vfs_projects(v)("meshes/actors/character/_1stperson/firstperson.hkx")
+        .expect("the first person project");
+    let mut wrong = Vec::new();
+    for (view, start) in [
+        ("third", PlayerGraph::new(p)),
+        ("first", PlayerGraph::first_person(first)),
+    ] {
+        for speed in [0.0, 300.0] {
+            // A long swim, and one of a single frame.
+            for (frames, swim) in (1..30u8).flat_map(|n| [(n, 2.0), (n, DT)]) {
+                let mut g = start.clone();
+                let mut f = PlayerFrame {
+                    grounded: true,
+                    yaw: std::f32::consts::FRAC_PI_2,
+                    ..PlayerFrame::default()
+                };
+                go(&mut g, &mut f, speed, 2.0);
+                g.act(PlayerAct::Jump);
+                f.grounded = false;
+                go(&mut g, &mut f, speed, (f32::from(frames) + 0.5) * DT);
+                (f.grounded, f.swimming) = (true, true);
+                go(&mut g, &mut f, speed, swim);
+                let swam = swim < 1.0 || any(&playing(&g), "swim");
+                f.swimming = false;
+                go(&mut g, &mut f, speed, 2.0);
+                let left = playing(&g);
+                if !swam || any(&left, "swim") || any(&left, "jump") {
+                    wrong.push(format!(
+                        "{view} at {speed}, {frames} frames, {swim}: {left:?}"
+                    ));
+                }
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "{wrong:#?}");
+}

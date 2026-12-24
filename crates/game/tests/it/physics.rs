@@ -58,6 +58,10 @@ fn plugin() -> Vec<u8> {
         0x0003_4D9C,
         [0.0, 0.0, 0.0, 0.0, 550.0, 560.0, 260.0, 270.0],
     ));
+    m.extend(movt(
+        0x0003_6D42,
+        [30.0, 31.0, 32.0, 33.0, 34.0, 35.0, 36.0, 37.0],
+    ));
     f.extend(group(*b"MOVT", 0, &m));
     f.extend(group(
         *b"GMST",
@@ -127,7 +131,20 @@ fn reads_speeds_and_jump_height() {
                 left: 20.0,
                 right: 21.0
             },
-            jump_height: 80.0
+            jump_height: 80.0,
+            // The swimming type's.
+            swim_walk: Speeds {
+                forward: 34.0,
+                back: 36.0,
+                left: 30.0,
+                right: 32.0
+            },
+            swim_run: Speeds {
+                forward: 35.0,
+                back: 37.0,
+                left: 31.0,
+                right: 33.0
+            },
         }
     );
 }
@@ -241,6 +258,10 @@ fn a_creature_race_takes_its_own_default_movement_type() {
         "Slug_Default_MT",
         (30.0, 30.0),
         (30.0, 30.0),
+    ));
+    m.extend(movt(
+        0x0003_6D42,
+        [30.0, 31.0, 32.0, 33.0, 34.0, 35.0, 36.0, 37.0],
     ));
     f.extend(group(*b"MOVT", 0, &m));
     let mut r = race(0x200, "WolfRace");
@@ -382,6 +403,10 @@ fn creature_world() -> std::sync::Arc<sky_world::World<'static>> {
         (43.0, 150.0),
     ));
     m.extend(named_movt(0x115, "Cow_Swim_MT", (65.0, 525.0), (0.0, 0.0)));
+    m.extend(movt(
+        0x0003_6D42,
+        [30.0, 31.0, 32.0, 33.0, 34.0, 35.0, 36.0, 37.0],
+    ));
     f.extend(group(*b"MOVT", 0, &m));
     let mut r = race(0x201, "GiantRace");
     // Outside the editor-ID prefix rule: the type's stem is a word of the

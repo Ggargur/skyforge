@@ -8,10 +8,16 @@ use crate::common;
 use std::time::{Duration, Instant};
 
 use common::{DT, boot, boot_from, boot_in};
+use std::sync::Arc;
+
+use sky_game::audio::fake::FakeAudio;
+use sky_game::boot::GameLog;
 use sky_game::controls::ControlSettings;
-use sky_game::session::Input;
-use sky_game::session::Pointer;
+use sky_game::player::Act;
+use sky_game::session::{Input, Pointer, Session, SessionConfig};
+use sky_game::setup::{CellSetup, assemble_interior};
 use sky_game::travel::SpaceKey;
+use sky_game::water::WaterOptions;
 use sky_loadorder::GlobalFormId;
 use sky_runtime::SaveRequest;
 use sky_runtime::magic::Cast;
@@ -637,4 +643,126 @@ fn a_rest_stops_when_the_players_health_is_gone() {
     r.session.rest(false, 24).expect("may wait");
     let hours = (r.session.game_days() - before) * 24.0;
     assert!(hours < 1.5, "{hours} hours");
+}
+
+/// The inn with water `height` above the player's feet (the fixture has
+/// no floor).
+fn flooded(height: f32) -> common::Headless {
+    let world = fx::doors_world().expect("door fixture");
+    let dir = tempfile::tempdir().expect("temp dir");
+    let vfs = Arc::new(sky_vfs::Vfs::builder().build().expect("empty vfs"));
+    let interior = assemble_interior(&world, fx::gid(fx::INN), WaterOptions::default());
+    let mut setup = CellSetup::from_interior(world, vfs, interior.expect("cell"), Duration::ZERO);
+    let feet = setup.spawn.position.z - sky_game::adapt::EYE_HEIGHT;
+    setup.water = Some(sky_game::water::interior_plane(
+        feet + height,
+        Arc::new(sky_render::WaterStyle::default()),
+        None,
+    ));
+    let mut config = SessionConfig::<FakeAudio>::default();
+    config.saves.dir = dir.path().to_path_buf();
+    config.saves.autosave = false;
+    config.scripts = Some(GameLog::new(None).expect("log"));
+    config.audio = Some(Box::new(|_| FakeAudio::default()));
+    config.ui.on = false;
+    config.lod = false;
+    config.threads = 1;
+    common::Headless {
+        session: Session::interior(setup, config),
+        scene: Default::default(),
+        dir,
+    }
+}
+
+/// Deep water floats the player with its eye above the surface, and
+/// `IsSwimming` and the sneak follow; flying out of it ends both.
+#[test]
+fn a_session_in_deep_water_swims() {
+    let mut h = flooded(1000.0);
+    let start = h.step(&Input::default());
+    let surface = start.camera.position.z - sky_game::adapt::EYE_HEIGHT + 1000.0;
+    h.until("the swim", 20, |s, _| {
+        s.runtime().is_some_and(|rt| rt.is_player_swimming())
+    });
+    for _ in 0..(20.0 / DT) as usize {
+        h.step(&Input::default());
+    }
+    let view = h.step(&Input::act(Act::Sneak));
+    let eye = view.camera.position.z - surface;
+    assert!((eye - 20.0).abs() < 2.0, "{eye}");
+    let rt = h.session.runtime().expect("scripts");
+    assert!(!rt.is_sneaking(rt.player()));
+    h.step(&key(KeyCode::F1));
+    assert!(!h.session.runtime().expect("scripts").is_player_swimming());
+}
+
+/// Saved while swimming: the load puts the player back afloat, and nothing
+/// of the swim has to be in the save.
+#[test]
+fn a_save_made_swimming_loads_swimming() {
+    let mut h = flooded(1000.0);
+    h.until("the swim", 20, |s, _| {
+        s.runtime().is_some_and(|rt| rt.is_player_swimming())
+    });
+    for _ in 0..(20.0 / DT) as usize {
+        h.step(&Input::default());
+    }
+    let at = h.step(&key(KeyCode::F5)).camera.position;
+    let path = h.save_path();
+    h.until("the save to be written", 30, |_, _| path.exists());
+    h.step(&key(KeyCode::F1));
+    h.step(&key(KeyCode::F9));
+    h.until("the save to load", 60, |s, _| {
+        s.runtime().is_some_and(|rt| rt.is_player_swimming())
+            && s.camera().position.distance(at) < 2.0
+    });
+}
+
+/// A dead body does not swim.
+#[test]
+fn dying_in_the_water_ends_the_swim() {
+    let mut h = flooded(1000.0);
+    h.until("the swim", 20, |s, _| {
+        s.runtime().is_some_and(|rt| rt.is_player_swimming())
+    });
+    let rt = h.session.runtime_mut().expect("scripts");
+    let me = rt.player();
+    rt.set_actor_value(me, "Health", 0.0);
+    h.until("the death", 20, |s, _| {
+        s.is_dead() && !s.runtime().is_some_and(|rt| rt.is_player_swimming())
+    });
+}
+
+/// Under deep water the breath runs out, a save keeps what is left of it,
+/// and the player drowns before it comes up.
+#[test]
+fn a_session_under_water_drowns() {
+    let mut h = flooded(3000.0);
+    h.until("the swim", 20, |s, _| {
+        s.runtime().is_some_and(|rt| rt.is_player_swimming())
+    });
+    let held = |h: &common::Headless| h.session.runtime().expect("scripts").breath_held();
+    for _ in 0..(5.0 / DT) as usize {
+        h.step(&Input::default());
+    }
+    let saved = held(&h);
+    assert!(saved > 4.0, "{saved}");
+    h.step(&key(KeyCode::F5));
+    let path = h.save_path();
+    h.until("the save to be written", 30, |_, _| path.exists());
+    // Three seconds more are held; the load brings the saved ones back.
+    for _ in 0..(3.0 / DT) as usize {
+        h.step(&Input::default());
+    }
+    h.step(&key(KeyCode::F9));
+    h.until("the save to load", 60, |s, _| {
+        s.runtime()
+            .is_some_and(|rt| (rt.breath_held() - saved).abs() < 1.0)
+    });
+    let after = held(&h);
+    for _ in 0..(1.0 / DT) as usize {
+        h.step(&Input::default());
+    }
+    assert!(held(&h) > after + 0.5, "{after} {}", held(&h));
+    h.until("the drowning", 60, |s, _| s.is_dead());
 }

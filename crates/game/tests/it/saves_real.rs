@@ -416,6 +416,7 @@ fn runtime_diff(a: &RuntimeSnapshot, b: &RuntimeSnapshot) -> Vec<String> {
         story,
         followers,
         teammates,
+        breath,
         teleports,
         tethers,
         held_idles,
@@ -553,6 +554,9 @@ fn runtime_diff(a: &RuntimeSnapshot, b: &RuntimeSnapshot) -> Vec<String> {
         o.push("followers".into());
     }
     list("teammates", teammates, &b.teammates, &mut o);
+    if breath.to_bits() != b.breath.to_bits() {
+        o.push("breath".into());
+    }
     list("script_effects", script_effects, &b.script_effects, &mut o);
     list("bodies", bodies, &b.bodies, &mut o);
     list("teleports", teleports, &b.teleports, &mut o);

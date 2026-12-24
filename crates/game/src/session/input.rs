@@ -519,6 +519,8 @@ impl<A: AudioOut> Session<A> {
         if self.rig.mode() == Mode::Fly {
             self.camera.update(&self.input, dt);
             self.rig.frame(&sky_physics::MoveInput::default(), dt, true);
+            self.update_swimming();
+            self.leave_water();
             return;
         }
         let feet = self.rig.player().feet();
@@ -541,6 +543,9 @@ impl<A: AudioOut> Session<A> {
         if self.walk_toggle != self.binds.holds(Event::Run) && !self.input.fast {
             input.gait = sky_physics::Gait::Walk;
         }
+        input.pitch = self.camera.pitch;
+        // A swimmer does not jump.
+        jump &= !self.rig.swimming();
         // On furniture the jump key only gets up.
         if jump
             && self.rig.player().grounded()
@@ -573,8 +578,28 @@ impl<A: AudioOut> Session<A> {
             }
             self.camera.yaw = yaw;
         }
+        self.rig
+            .set_can_swim(!self.turn.is_dead() && !self.furniture.busy());
         let at = self.rig.frame(&input, dt, ready);
         self.camera.position = at + Vec3::Z * EYE_HEIGHT;
+        self.update_swimming();
+        self.update_water(dt, ready);
+    }
+
+    /// Tells the rest of the game whether the player swims: a swimmer's
+    /// hands are free and it does not sneak.
+    fn update_swimming(&mut self) {
+        let swimming = self.rig.swimming();
+        self.turn.set_swimming(swimming);
+        if let Some(rt) = self.scripts.as_mut().and_then(|s| s.host.runtime_mut()) {
+            rt.set_player_swimming(swimming);
+        }
+        if swimming && self.sneaking {
+            self.sneaking = false;
+            if let Some(ai) = self.ai.as_mut() {
+                ai.driver.combat.player.sneaking = false;
+            }
+        }
     }
 
     /// Switches between walking and flying.
