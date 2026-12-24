@@ -66,8 +66,8 @@ pub mod perk_fixture;
 mod persistent;
 mod placed_lists;
 mod scene;
-mod shared;
 pub mod settings;
+mod shared;
 pub mod sky;
 #[cfg(any(test, feature = "testutil"))]
 pub mod testutil;
