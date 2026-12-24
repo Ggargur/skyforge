@@ -2843,8 +2843,8 @@ fn kept_by_the_town(hour: f64) -> Game {
     let mut g = Game::build_in(world, hour, records(), true, 60.0);
     let people: PeopleReader = Arc::new(|cell: GlobalFormId, at: &Whereabouts| {
         let town = gid(fx::TOWN_LOCATION);
-        let comes = at.here.contains(&town)
-            && !at.was.as_ref().is_some_and(|was| was.contains(&town));
+        let comes =
+            at.here.contains(&town) && !at.was.as_ref().is_some_and(|was| was.contains(&town));
         (cell == gid(fx::TOWN_CELL) && comes).then(|| People {
             read: people_of(cell),
             persisting: vec![(gid(ACTOR), town)],

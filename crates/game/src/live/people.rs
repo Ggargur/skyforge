@@ -32,8 +32,8 @@ use glam::Vec3;
 use sky_ai::{ActorSpec, GameTime};
 use sky_loadorder::GlobalFormId;
 use sky_physics::PlayerConfig;
-use sky_world::World;
 use sky_world::PersistentActor;
+use sky_world::World;
 
 use super::{Ask, Away, LiveAi, cell_at, space_now, spread_point, still};
 use crate::ai::{CellAi, Place, RefCache, actor_packages, place_of, space_of_cell};
@@ -300,7 +300,10 @@ impl LiveAi {
             return;
         }
         self.player_at = cell;
-        let here: Arc<[GlobalFormId]> = cell.map(|c| world.location_chain(c)).unwrap_or_default().into();
+        let here: Arc<[GlobalFormId]> = cell
+            .map(|c| world.location_chain(c))
+            .unwrap_or_default()
+            .into();
         if here == self.locations {
             return;
         }

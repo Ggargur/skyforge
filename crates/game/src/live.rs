@@ -364,8 +364,7 @@ pub type ActorReader = Arc<dyn Fn(GlobalFormId, GlobalFormId) -> Option<CellActo
 
 /// Reads the people sent into a cell from others, for a player where
 /// [`Whereabouts`] says (on the worker).
-pub type PeopleReader =
-    Arc<dyn Fn(GlobalFormId, &Whereabouts) -> Option<People> + Send + Sync>;
+pub type PeopleReader = Arc<dyn Fn(GlobalFormId, &Whereabouts) -> Option<People> + Send + Sync>;
 
 /// What the worker is asked for.
 enum Ask {

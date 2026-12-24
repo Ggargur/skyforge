@@ -146,7 +146,11 @@ fn at_the_gate(r: &mut Headless, locked: bool) {
 #[ignore = "needs a GPU and SKYRIM_DATA"]
 fn the_guard_stands_at_the_gate_and_his_lines_open_it() {
     let Some(mut r) = on_the_road() else { return };
-    let city = r.session.world().worldspace_id("WhiterunWorld").expect("city");
+    let city = r
+        .session
+        .world()
+        .worldspace_id("WhiterunWorld")
+        .expect("city");
     walk(&mut r, POST, 250.0);
     at_the_gate(&mut r, true);
     // Saved and loaded at the gate: he is there again.
@@ -172,7 +176,10 @@ fn the_guard_stands_at_the_gate_and_his_lines_open_it() {
     r.step(&Input::press(KeyCode::Enter));
     wait(&mut r, &Input::release(KeyCode::Enter), 30);
     r.until("the gate unlocked", 60, |s, _| {
-        s.runtime_mut().expect("runtime").lock_level_of(GATE).is_none()
+        s.runtime_mut()
+            .expect("runtime")
+            .lock_level_of(GATE)
+            .is_none()
     });
     for _ in 0..20 {
         if !r.session.menu_open() {

@@ -60,37 +60,36 @@ impl World<'_> {
         spans.sort_unstable();
         let mut ids: Vec<GlobalFormId> = ids.into_iter().collect();
         ids.sort_unstable();
-        ids.into_iter()
-            .filter_map(move |id| {
-                // The winner: one a later plugin moved to the other kind
-                // of group is of that kind.
-                let loc = *self.records.get(&id)?;
-                if !in_spans(&spans, loc) {
-                    return None;
-                }
-                let rec = self.record_at(loc).ok()?;
-                if rec.signature().0 != *b"ACHR" || rec.flags() & FLAG_DELETED != 0 {
-                    return None;
-                }
-                let starts_dead = rec.flags() & FLAG_STARTS_DEAD != 0;
-                let body = sky_records::RecordBody::new(&rec).ok()?;
-                let placed = crate::scene::decode_placed(&body).ok()?;
-                let base = placed.base.filter(|b| !b.is_null())?;
-                let at = placed.placement?;
-                let resolve = |f: u32| self.order.resolve(loc.plugin as usize, f).ok();
-                let location = placed
-                    .persistent_location
-                    .filter(|l| !l.is_null())
-                    .and_then(|l| resolve(l.raw()));
-                let actor = PersistentActor {
-                    reference: id,
-                    base: resolve(base.raw())?,
-                    position: at.position,
-                    heading: at.rotation[2],
-                    starts_dead,
-                };
-                Some((actor, location))
-            })
+        ids.into_iter().filter_map(move |id| {
+            // The winner: one a later plugin moved to the other kind
+            // of group is of that kind.
+            let loc = *self.records.get(&id)?;
+            if !in_spans(&spans, loc) {
+                return None;
+            }
+            let rec = self.record_at(loc).ok()?;
+            if rec.signature().0 != *b"ACHR" || rec.flags() & FLAG_DELETED != 0 {
+                return None;
+            }
+            let starts_dead = rec.flags() & FLAG_STARTS_DEAD != 0;
+            let body = sky_records::RecordBody::new(&rec).ok()?;
+            let placed = crate::scene::decode_placed(&body).ok()?;
+            let base = placed.base.filter(|b| !b.is_null())?;
+            let at = placed.placement?;
+            let resolve = |f: u32| self.order.resolve(loc.plugin as usize, f).ok();
+            let location = placed
+                .persistent_location
+                .filter(|l| !l.is_null())
+                .and_then(|l| resolve(l.raw()));
+            let actor = PersistentActor {
+                reference: id,
+                base: resolve(base.raw())?,
+                position: at.position,
+                heading: at.rotation[2],
+                starts_dead,
+            };
+            Some((actor, location))
+        })
     }
 }
 
