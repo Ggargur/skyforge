@@ -74,6 +74,7 @@ fn packages() -> Vec<Package> {
             gait: Gait::Walk,
             allow: Default::default(),
             tree: None,
+            ignore_combat: false,
         },
         Package {
             id: gid(0x1002),
@@ -89,6 +90,7 @@ fn packages() -> Vec<Package> {
             gait: Gait::Walk,
             allow: Default::default(),
             tree: None,
+            ignore_combat: false,
         },
     ]
 }
@@ -2330,6 +2332,7 @@ fn follow_player() -> Package {
         gait: Gait::Walk,
         allow: Default::default(),
         tree: None,
+        ignore_combat: false,
     }
 }
 

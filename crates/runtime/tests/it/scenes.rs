@@ -1,6 +1,7 @@
 //! Scenes over a synthetic plugin: started with their quest or by script,
-//! two actors talking, timers, a phase that waits on a condition,
-//! fragments and events, a save in the middle of one.
+//! two actors talking, timers, a phase skipped on its start conditions,
+//! a phase held back by the completion fragment before it, fragments and
+//! events, a save in the middle of one.
 use crate::common;
 
 use std::time::Duration;
@@ -27,6 +28,9 @@ const S_LATER: u32 = 0x0100_0E02;
 /// Flagged "Show All Text" only; its first speaker talks to the second
 /// and faces it.
 const S_STAGED: u32 = 0x0100_0E03;
+/// Phase 0 has a completion fragment, phase 1 asks for stage 20, phase 2
+/// says a line.
+const S_AFTER: u32 = 0x0100_0E04;
 const T_A: u32 = 0x0100_1100;
 const T_B: u32 = 0x0100_1101;
 const T_HIT: u32 = 0x0100_1102;
@@ -168,6 +172,42 @@ fn timer(phase: u32, seconds: f32) -> Act {
     }
 }
 
+/// The `VMAD` of a scene with a begin and an end fragment and a fragment
+/// at the start of phase 1.
+fn talk_fragments() -> Vec<u8> {
+    let mut d = scene_vmad(3);
+    for f in ["Fragment_0", "Fragment_1"] {
+        d.push(0);
+        d.extend(w("SF_Scene"));
+        d.extend(w(f));
+    }
+    d.extend(1u16.to_le_bytes());
+    d.extend([1, 1, 0, 0, 0, 0]);
+    d.extend(w("SF_Scene"));
+    d.extend(w("Fragment_2"));
+    d
+}
+
+/// The `VMAD` of a scene with a fragment at the completion of phase 0.
+fn completion_fragment() -> Vec<u8> {
+    let mut d = scene_vmad(0);
+    d.extend(1u16.to_le_bytes());
+    d.extend([2, 0, 0, 0, 0, 0]);
+    d.extend(w("SF_Scene"));
+    d.extend(w("Fragment_3"));
+    d
+}
+
+/// The start of a scene's `VMAD`, up to its fragment list; `flags` says
+/// whether the begin (1) and end (2) fragments follow.
+fn scene_vmad(flags: u8) -> Vec<u8> {
+    let mut d = vmad(&[("SF_Scene", vec![])]);
+    d.push(2);
+    d.push(flags);
+    d.extend(w("SF_Scene"));
+    d
+}
+
 /// A scene of `phases` (each with its start and completion conditions).
 /// The start and completion conditions of a phase.
 type Phase = (Vec<Vec<u8>>, Vec<Vec<u8>>);
@@ -180,25 +220,11 @@ fn scene(
     phases: &[Phase],
     actors: &[u32],
     actions: &[Act],
-    vmad_fragments: bool,
+    fragments: Option<Vec<u8>>,
     conditions: &[Vec<u8>],
 ) -> Vec<u8> {
     let mut b = sub(b"EDID", &zstr("TestScene"));
-    if vmad_fragments {
-        let mut d = vmad(&[("SF_Scene", vec![])]);
-        d.push(2);
-        d.push(3);
-        d.extend(w("SF_Scene"));
-        for f in ["Fragment_0", "Fragment_1"] {
-            d.push(0);
-            d.extend(w("SF_Scene"));
-            d.extend(w(f));
-        }
-        // One phase fragment: the start of phase 1.
-        d.extend(1u16.to_le_bytes());
-        d.extend([1, 1, 0, 0, 0, 0]);
-        d.extend(w("SF_Scene"));
-        d.extend(w("Fragment_2"));
+    if let Some(d) = fragments {
         b.extend(sub(b"VMAD", &d));
     }
     b.extend(sub(b"FNAM", &u32b(flags)));
@@ -293,11 +319,11 @@ fn scene_plugin() -> Vec<u8> {
         &[(vec![], vec![]), (vec![], vec![]), (vec![], vec![])],
         &[0, 1],
         &[say(0, 0, T_A), timer(1, 3.0), say(1, 2, T_B)],
-        true,
+        Some(talk_fragments()),
         &[],
     );
-    // A phase that waits on a stage of the gate quest; the scene itself
-    // starts only when told to and only if stage 10 was done.
+    // A phase asked for only once a stage of the gate quest is done; the scene
+    // itself starts only when told to and only if stage 10 was done.
     let gated = scene(
         S_GATED,
         Q_GATE,
@@ -308,7 +334,7 @@ fn scene_plugin() -> Vec<u8> {
         ],
         &[0],
         &[timer(0, 0.0)],
-        false,
+        None,
         &[ctda(EQ, 1.0, GET_STAGE_DONE, Q_GATE, 10)],
     );
     // Starts only by script.
@@ -319,7 +345,7 @@ fn scene_plugin() -> Vec<u8> {
         &[(vec![], vec![])],
         &[0],
         &[timer(0, 100.0)],
-        false,
+        None,
         &[],
     );
     // Flag 4 is "Show All Text", not a start flag: the quest starting
@@ -331,10 +357,28 @@ fn scene_plugin() -> Vec<u8> {
         &[(vec![], vec![]), (vec![], vec![])],
         &[0, 1],
         &[say_to(0, 0, T_A, 1, true), say(1, 1, T_B)],
-        false,
+        None,
         &[],
     );
-    f.extend(group(*b"SCEN", 0, &[talk, gated, later, staged].concat()));
+    let after = scene(
+        S_AFTER,
+        Q_SCENES,
+        0,
+        &[
+            (vec![], vec![]),
+            (vec![ctda(EQ, 1.0, GET_STAGE_DONE, Q_SCENES, 20)], vec![]),
+            (vec![], vec![]),
+        ],
+        &[0],
+        &[timer(0, 0.0), timer(1, 5.0), say(0, 2, T_A)],
+        Some(completion_fragment()),
+        &[],
+    );
+    f.extend(group(
+        *b"SCEN",
+        0,
+        &[talk, gated, later, staged, after].concat(),
+    ));
 
     let refs = [
         placed(b"ACHR", A, 0x400, NPC_A, [0.0; 3], None, None),
@@ -355,6 +399,12 @@ fn fresh() -> Runtime {
 
 /// [`fresh`] with `end` as the code of the scene's end fragment.
 fn fresh_with(end: &str) -> Runtime {
+    fresh_fragments(end, Some(&trace("phase 0 over")))
+}
+
+/// [`fresh_with`], with `over` as the code of the completion fragment of
+/// [`S_AFTER`]'s phase 0 (None: the script has no such function).
+fn fresh_fragments(end: &str, over: Option<&str>) -> Runtime {
     let world = world_of(vec![("Test.esm", plugin()), ("Scene.esp", scene_plugin())]);
     let mut src = MemorySource::default();
     let sf = Script::new("SF_Scene")
@@ -364,12 +414,21 @@ fn fresh_with(end: &str) -> Runtime {
         .func("", "Fragment_2", event(&trace("phase 1 starts")))
         .func("", "OnBegin", event(&trace("OnBegin event")))
         .func("", "OnEnd", event(&trace("OnEnd event")));
+    let sf = match over {
+        Some(code) => sf.func(
+            "",
+            "Fragment_3",
+            event(code).locals(&[("::NoneVar", "None"), ("q", "Quest"), ("r", "Bool")]),
+        ),
+        None => sf,
+    };
     let scene_class = Script::new("Scene")
         .extends("Form")
         .func("", "Start", Func::new("None").native())
         .func("", "ForceStart", Func::new("None").native())
         .func("", "Stop", Func::new("None").native())
         .func("", "IsPlaying", Func::new("Bool").native())
+        .func("", "GetOwningQuest", Func::new("Quest").native())
         .func(
             "",
             "IsActionComplete",
@@ -494,18 +553,13 @@ fn start_looks_at_the_scene_conditions_and_force_start_does_not() {
 }
 
 #[test]
-fn a_phase_waits_for_its_start_conditions() {
+fn a_phase_whose_start_conditions_fail_is_skipped() {
     let mut rt = fresh();
     rt.start_quest(own(Q_GATE));
     rt.run_ops(1_000_000);
+    // Phase 1 asks for stage 20, which is not done: it is passed by, and
+    // the scene is over.
     assert!(rt.start_scene(own(S_GATED), true));
-    secs(&mut rt, 0.1);
-    // Phase 0 (a timer of nothing) is done; phase 1 waits for stage 20.
-    assert_eq!(rt.scene_phase(own(S_GATED)), Some(1));
-    secs(&mut rt, 20.0);
-    assert!(rt.scene_playing(own(S_GATED)));
-    assert!(rt.set_stage(own(Q_GATE), 20));
-    rt.run_ops(1_000_000);
     secs(&mut rt, 0.1);
     assert!(!rt.scene_playing(own(S_GATED)));
 }
@@ -736,4 +790,97 @@ fn a_bark_does_not_cut_off_the_line_of_a_scene() {
     let barks = rt.take_say_requests();
     assert_eq!(barks.len(), 1);
     assert_eq!(said(&barks[0]), "Ow!");
+}
+
+const SET_STAGE: &str = "CallMethod GetOwningQuest self q\nCallMethod SetStage q r 20";
+const WAIT: &str = "CallStatic Utility Wait ::NoneVar 3.0";
+
+/// [`S_AFTER`] playing, with `over` as its phase 0 completion fragment.
+fn after(over: &str) -> Runtime {
+    let mut rt = fresh_fragments(&trace("scene end"), Some(over));
+    rt.start_quest(own(Q_SCENES));
+    rt.run_ops(1_000_000);
+    assert!(rt.stop_scene(own(S_TALK)));
+    assert!(rt.start_scene(own(S_AFTER), false));
+    secs(&mut rt, 0.1);
+    rt
+}
+
+/// Phase 1 of [`S_AFTER`] runs its five seconds, then phase 2 says its line.
+fn plays_on(rt: &mut Runtime) {
+    secs(rt, 0.1);
+    assert!(rt.scene_playing(own(S_AFTER)));
+    assert_eq!(rt.scene_phase(own(S_AFTER)), Some(1));
+    assert!(rt.take_say_requests().is_empty());
+    secs(rt, 5.0);
+    secs(rt, 0.1);
+    assert_eq!(rt.take_say_requests().len(), 1);
+}
+
+#[test]
+fn a_phase_asks_for_what_the_completion_fragment_before_it_set() {
+    let mut rt = after(SET_STAGE);
+    plays_on(&mut rt);
+}
+
+#[test]
+fn a_phase_waits_for_a_completion_fragment_that_waits() {
+    let mut rt = after(&format!("{WAIT}\n{SET_STAGE}"));
+    for _ in 0..10 {
+        secs(&mut rt, 0.1);
+        assert_eq!(rt.scene_phase(own(S_AFTER)), Some(1));
+    }
+    secs(&mut rt, 3.0);
+    plays_on(&mut rt);
+}
+
+#[test]
+fn a_load_in_the_wait_of_a_completion_fragment_still_waits() {
+    let code = format!("{WAIT}\n{SET_STAGE}");
+    let mut rt = after(&code);
+    secs(&mut rt, 1.0);
+    let snap = rt.snapshot();
+    assert!(snap.scenes.check().is_ok());
+    // Loaded over the session itself, and into another.
+    let mut copy = fresh_fragments(&trace("scene end"), Some(&code));
+    copy.restore(&snap);
+    for rt in [&mut rt, &mut copy] {
+        rt.restore(&snap);
+        assert_eq!(rt.snapshot().scenes, snap.scenes);
+        secs(rt, 1.0);
+        assert!(rt.scene_playing(own(S_AFTER)));
+        assert!(!rt.quest(own(Q_SCENES)).unwrap().stages_done.contains(&20));
+        secs(rt, 3.0);
+        plays_on(rt);
+    }
+}
+
+#[test]
+fn a_completion_fragment_that_stops_the_scene_leaves_no_later_line() {
+    for code in [
+        "CallMethod Stop self ::NoneVar".to_owned(),
+        format!("{WAIT}\nCallMethod Stop self ::NoneVar"),
+    ] {
+        let mut rt = after(&code);
+        for _ in 0..3 {
+            secs(&mut rt, 2.0);
+        }
+        assert!(!rt.scene_playing(own(S_AFTER)));
+        assert!(rt.take_say_requests().is_empty(), "{code}");
+    }
+}
+
+/// A fragment that cannot run does not hold the scene.
+#[test]
+fn a_missing_completion_fragment_does_not_hold_the_scene() {
+    let mut rt = fresh_fragments(&trace("scene end"), None);
+    rt.start_quest(own(Q_SCENES));
+    rt.run_ops(1_000_000);
+    assert!(rt.stop_scene(own(S_TALK)));
+    assert!(rt.start_scene(own(S_AFTER), false));
+    secs(&mut rt, 0.1);
+    secs(&mut rt, 0.1);
+    // Phase 1 is skipped (nothing set stage 20), phase 2 says its line.
+    assert_eq!(rt.scene_phase(own(S_AFTER)), Some(2));
+    assert_eq!(rt.take_say_requests().len(), 1);
 }

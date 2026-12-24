@@ -150,6 +150,7 @@ fn innkeeper() -> Vec<Package> {
             gait: Gait::Walk,
             allow: Default::default(),
             tree: None,
+            ignore_combat: false,
         },
         Package {
             id: gid(0x201),
@@ -165,6 +166,7 @@ fn innkeeper() -> Vec<Package> {
             gait: Gait::Walk,
             allow: Default::default(),
             tree: None,
+            ignore_combat: false,
         },
     ]
 }
@@ -392,6 +394,7 @@ fn a_navmesh_only_actor_walks_around_a_wall_without_stalling_on_its_corners() {
         gait: Gait::Walk,
         allow: Default::default(),
         tree: None,
+        ignore_combat: false,
     }];
     ai.add(s);
     // The bar is behind the wall; a game hour is plenty at time scale 20.
@@ -462,6 +465,7 @@ fn a_search_for_an_unreachable_goal_over_45k_triangles_is_spread_over_frames() {
         gait: Gait::Walk,
         allow: Default::default(),
         tree: None,
+        ignore_combat: false,
     }];
     ai.add(s);
     let mut host = Host {
@@ -554,6 +558,7 @@ fn a_place_in_another_space_is_reached_through_the_way_the_host_gives() {
             gait: Gait::Walk,
             allow: Default::default(),
             tree: None,
+            ignore_combat: false,
         },
     );
     // The bed package first: at 23:00 the actor heads for the door.
@@ -624,6 +629,7 @@ fn a_detour_s_arrival_is_not_the_procedure_s() {
         gait: Gait::Walk,
         allow: Default::default(),
         tree: None,
+        ignore_combat: false,
     }];
     ai.add(s);
     let mut host = Host {
@@ -810,6 +816,7 @@ fn a_held_actor_stands_still_until_let_go() {
         gait: Gait::Walk,
         allow: Default::default(),
         tree: None,
+        ignore_combat: false,
     }];
     ai.add(s);
     let mut host = Host {
@@ -887,6 +894,7 @@ fn an_actor_talking_with_the_player_stands_turns_and_then_goes_on() {
         gait: Gait::Walk,
         allow: Default::default(),
         tree: None,
+        ignore_combat: false,
     }];
     ai.add(s);
     let mut host = Host {
@@ -958,6 +966,7 @@ fn travel_to(place: u32) -> Vec<Package> {
         gait: Gait::Walk,
         allow: Default::default(),
         tree: None,
+        ignore_combat: false,
     }]
 }
 
@@ -1209,6 +1218,7 @@ fn chair_ai() -> (Ai, ActorSpec, Vec3) {
             gait: Gait::Walk,
             allow: Default::default(),
             tree: None,
+            ignore_combat: false,
         },
         innkeeper().remove(1),
     ];
@@ -2031,6 +2041,7 @@ fn dragon_packages() -> Vec<Package> {
             gait: Gait::Walk,
             allow: Default::default(),
             tree: None,
+            ignore_combat: false,
         };
     vec![
         pack(

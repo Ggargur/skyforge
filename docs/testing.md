@@ -97,6 +97,12 @@ test that makes its device with `Gpu::headless()`, set
 with a `RecordingScene` and the audio fake: input keys, a quicksave and
 quickload, the player's death and the reload.
 
+The audio fake (`sky_game::audio::fake`) ends no voice on its own. A test
+that waits for spoken lines takes `FakeAudio::timed`: each line then lasts
+its voice file's length, counted in the frames' time, and a line with no
+readable file lasts by its text. Without it a voiced line ends only when the
+60 s give-up runs out.
+
 `crates/game/tests/it/scripted.rs` drives that session with a scripted input
 built from flag values (`sky_game::scripted::Script`): the same frame
 numbers as the `--quicksave-at`, `--act`, `--give` and `--door-at` flags, by

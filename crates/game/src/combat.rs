@@ -2535,7 +2535,13 @@ impl Combat {
                 );
                 continue;
             }
-            let Some(target) = fighter.target else {
+            // A package that ignores combat moves it instead of the fight:
+            // it keeps its foe and does what the peaceful do.
+            let ignores = ai
+                .actor(id)
+                .and_then(|a| a.package())
+                .is_some_and(|p| p.ignore_combat);
+            let Some(target) = fighter.target.filter(|_| !ignores) else {
                 // Peace: a block, draw, stagger or flight ends; the weapon
                 // goes back after a while.
                 let aiming = fighter.phase == Phase::Aiming;

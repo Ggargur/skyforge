@@ -1576,6 +1576,7 @@ fn playing_scenes_round_trip() {
         begun: false,
         done: vec![0, 1],
         timers: vec![(3, 1.5)],
+        after: vec![11, u64::MAX],
     };
     save.runtime.scenes = SceneSnapshot {
         playing: vec![playing(a.min(b)), playing(a.max(b))],
@@ -1650,6 +1651,7 @@ fn playing_scenes_of_reordered_plugins_load_sorted() {
         begun: true,
         done: Vec::new(),
         timers: Vec::new(),
+        after: Vec::new(),
     };
     let mut save = SaveGame::default();
     save.runtime.scenes = SceneSnapshot {

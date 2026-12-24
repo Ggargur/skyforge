@@ -57,6 +57,8 @@ use crate::time::{GameTime, schedule_allows};
 
 /// `PKDT` flag: the preferred speed applies (xEdit "Preferred Speed").
 pub const FLAG_PREFERRED_SPEED: u32 = 0x2000;
+/// "Ignore Combat" (xEdit's `wbPackageFlags`, bit 20).
+pub const FLAG_IGNORE_COMBAT: u32 = 0x0010_0000;
 
 /// What a package makes its actor do.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -305,6 +307,10 @@ pub struct Package {
     /// location and target are then chosen when the package starts
     /// ([`Package::resolve`]).
     pub tree: Option<Arc<ProcTree>>,
+    /// The "Ignore Combat" flag (CK wiki "Package Flags"): whoever runs it
+    /// neither fights nor flees, though it still counts as in combat.
+    /// A procedure's override of the flags (`PFOR`) is not read.
+    pub ignore_combat: bool,
 }
 
 /// The procedure a package runs with what it reads.
@@ -715,6 +721,7 @@ mod tests {
             gait: Gait::Walk,
             allow: Allow::default(),
             tree: None,
+            ignore_combat: false,
         }
     }
 

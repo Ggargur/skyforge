@@ -48,6 +48,9 @@ pub trait AudioOut {
     }
     /// The reverb sends go to; `None` fades it out.
     fn set_reverb(&mut self, reverb: Option<ReverbParams>);
+    /// `seconds` of a frame pass, before [`AudioOut::update`]: for an
+    /// output with no device to pace it. The engine paces itself.
+    fn advance(&mut self, _seconds: f32) {}
     /// Voices that ended since the last call.
     fn update(&mut self) -> Vec<Event>;
 }
@@ -487,6 +490,7 @@ impl<O: AudioOut> GameAudio<O> {
         for (key, volume, paused) in self.bank.take_category_changes() {
             self.out.set_category(key, volume, paused);
         }
+        self.out.advance(f.dt);
         for e in self.out.update() {
             let (id, played) = match e {
                 Event::Finished(id) => (id, true),

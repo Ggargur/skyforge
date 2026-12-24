@@ -365,6 +365,7 @@ pub fn load_package(world: &World<'_>, id: GlobalFormId) -> Option<Package> {
         location,
         target,
         gait: Package::gait_of(own.flags, own.preferred_speed),
+        ignore_combat: own.flags & sky_ai::package::FLAG_IGNORE_COMBAT != 0,
         allow: main_choice.map(|c| c.allow).unwrap_or_default(),
         tree,
     })
@@ -2969,6 +2970,7 @@ mod tests {
             gait: sky_physics::Gait::Walk,
             allow: Default::default(),
             tree: None,
+            ignore_combat: false,
         };
         let with_package = |r| ActorSpec {
             packages: vec![wait.clone()],
