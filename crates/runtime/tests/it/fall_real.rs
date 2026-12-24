@@ -20,7 +20,7 @@ const MASTERS: [&str; 5] = [
 
 #[test]
 #[ignore = "needs SKYRIM_DATA"]
-fn the_settings_cushioned_and_becoming_ethereal() {
+fn the_settings_cushioned_ethereal_and_paralysed() {
     let Some(dir) = std::env::var_os("SKYRIM_DATA").map(PathBuf::from) else {
         return;
     };
@@ -54,14 +54,21 @@ fn the_settings_cushioned_and_becoming_ethereal() {
     }
     let cushioned = lost(&mut rt);
     assert!((cushioned - plain / 2.0).abs() < 0.1, "{cushioned} {plain}");
-    let item = rt.find_magic_item("VoiceBecomeEthereal1").expect("shout");
-    rt.apply_magic(Cast {
-        item: &item,
-        target: player,
-        caster: Some(player),
-        seconds: None,
-        splash: false,
-    });
+    let apply = |rt: &mut Runtime, name: &str| {
+        let item = rt.find_magic_item(name).expect(name);
+        rt.apply_magic(Cast {
+            item: &item,
+            target: player,
+            caster: Some(player),
+            seconds: None,
+            splash: false,
+        });
+    };
+    apply(&mut rt, "VoiceBecomeEthereal1");
     assert!(rt.magic_flags(player).ethereal);
+    assert_eq!(rt.fall(player, 5000.0), None);
+    rt.tick_magic(1000.0);
+    apply(&mut rt, "Paralyze");
+    assert!(rt.magic_flags(player).paralyzed);
     assert_eq!(rt.fall(player, 5000.0), None);
 }
