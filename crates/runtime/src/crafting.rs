@@ -48,7 +48,7 @@ use std::sync::Arc;
 use sky_conditions::{Cond, Crafting};
 use sky_loadorder::GlobalFormId;
 use sky_records::RecordView;
-use sky_records::items::{Ingr, Slgm, SLGM_HOLDS_NPC};
+use sky_records::items::{Ingr, SLGM_HOLDS_NPC, Slgm};
 use sky_world::items::{ItemInfo, ItemType};
 
 use crate::copies::ItemCopy;

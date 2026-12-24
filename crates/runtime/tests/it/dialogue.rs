@@ -948,7 +948,11 @@ fn alias_tags_name_what_fills_the_alias_of_the_quest() {
                <Alias.PronounInt=Keeper>";
     assert_eq!(expand(&mut rt, all, q), "he his his himself himself");
     assert_eq!(
-        expand(&mut rt, "<Alias.PronounCap=Keeper>, <Alias.ShortNameCap=Keeper>", q),
+        expand(
+            &mut rt,
+            "<Alias.PronounCap=Keeper>, <Alias.ShortNameCap=Keeper>",
+            q
+        ),
         "He, Keep"
     );
     assert_eq!(

@@ -9,6 +9,7 @@ use common::{call, runtime_over, world_of};
 use sky_esp::testutil::{group, record, sub, tes4, zstr};
 use sky_loadorder::GlobalFormId;
 use sky_papyrus::{ObjRef, Value};
+use sky_records::items::SLGM_HOLDS_NPC;
 use sky_records::perk::entry_point as ep;
 use sky_runtime::Runtime;
 use sky_runtime::crafting::CraftingEvent;
@@ -18,7 +19,6 @@ use sky_runtime::magic::{HAND_LEFT, HAND_RIGHT};
 use sky_runtime::smithing::TemperBlock;
 use sky_world::items::ItemType;
 use sky_world::perk_fixture as px;
-use sky_records::items::SLGM_HOLDS_NPC;
 
 // Keywords (no KYWD records needed).
 const KW_FORGE: u32 = 0x900;
