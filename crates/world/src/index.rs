@@ -140,7 +140,7 @@ pub struct Index<'a> {
     pub(crate) unique_references: std::sync::OnceLock<HashMap<GlobalFormId, GlobalFormId>>,
 }
 
-/// A load order to query: a shared [`Index`], and what one session writes
+/// A load order to query: a shared `Index`, and what one session writes
 /// or hangs on it. Build once, query many times.
 pub struct World<'a> {
     pub(crate) index: Arc<Index<'a>>,
