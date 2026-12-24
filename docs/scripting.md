@@ -200,8 +200,9 @@ back, except for a reference flagged "No Respawn" or in an encounter zone
 that never resets (CK wiki "Cell Reset"; the flag's bit after xEdit). The
 reset does not reach scripts (issue #478): their states and variables stay
 and `OnReset` is not sent, so a puzzle solved before a reset can show its
-starting faces while its script still counts it solved. The claw doors are
-not touched, their references being flagged "No Respawn". A
+starting faces while its script still counts it solved. The claw doors of
+Bleak Falls Barrow and most others have keyholes and rings flagged "No
+Respawn"; those of Reachwater Rock and Vahlok's Tomb do not. A
 `PlayAnimationAndWait` on an object at rest whose state ignores the event
 returns false at once (TODO(unverified): what the original does): shut
 gates ignore the `close` that `default2StateActivator`'s `OnLoad` sends,
