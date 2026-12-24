@@ -114,6 +114,20 @@ mod tests {
     }
 
     #[test]
+    fn threads_asking_at_once_get_one_index() {
+        let dir = tempfile::tempdir().expect("temp dir");
+        let files = [write(dir.path(), "A.esm", 1)];
+        for _ in 0..20 {
+            let all: Vec<World<'static>> = std::thread::scope(|s| {
+                let asking: Vec<_> = (0..8).map(|_| s.spawn(|| open(&files))).collect();
+                asking.into_iter().filter_map(|t| t.join().ok()).collect()
+            });
+            assert_eq!(all.len(), 8);
+            assert!(all.iter().all(|w| Arc::ptr_eq(&w.index, &all[0].index)));
+        }
+    }
+
+    #[test]
     fn another_order_size_time_or_file_is_another_index() {
         let dir = tempfile::tempdir().expect("temp dir");
         let files = [write(dir.path(), "A.esm", 1), write(dir.path(), "B.esm", 1)];
