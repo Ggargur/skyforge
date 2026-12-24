@@ -258,6 +258,16 @@ pub const SETTLE_REACH: f32 = 0.3;
 /// A contact holds a body up when its normal, into the body, rises more
 /// than this. TODO(unverified): a bound of this port.
 const HOLDS_FROM_BELOW: f32 = 0.1;
+/// What holds a body from below ([`CollisionWorld::support`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Support {
+    /// Something fixed, or a body no faster than [`SETTLE_REACH_SPEED`]; or
+    /// the body needs none (jointed, or without gravity).
+    Stays,
+    /// Only bodies faster than that.
+    Going,
+    Nothing,
+}
 /// A body faster than this (Havok units per second) is not put to sleep by
 /// [`SETTLE_REACH`]: it was struck or falls, and is going somewhere.
 /// TODO(unverified): a bound of this port.
@@ -2138,11 +2148,15 @@ impl CollisionWorld {
             }
         }
         for &h in settled.iter() {
-            if self.hangs(h) {
-                continue;
-            }
-            if let Some(b) = self.physics.bodies.get_mut(h) {
-                b.sleep();
+            match self.support(h) {
+                Support::Stays => {
+                    if let Some(b) = self.physics.bodies.get_mut(h) {
+                        b.sleep();
+                    }
+                }
+                // What it rests on is leaving: its rest starts over.
+                Support::Going => self.stir(h),
+                Support::Nothing => {}
             }
         }
         for &(id, h, at) in fallen.iter() {
@@ -2166,7 +2180,7 @@ impl CollisionWorld {
             active.retain(|a| a.2);
             active.sort_by(|a, b| b.0.total_cmp(&a.0));
             for &(_, h, _) in active.iter().take(awake - self.max_active) {
-                if self.hangs(h) {
+                if self.support(h) != Support::Stays {
                     continue;
                 }
                 if let Some(b) = self.physics.bodies.get_mut(h) {
@@ -2179,30 +2193,28 @@ impl CollisionWorld {
         self.after_step_scratch = scratch;
     }
 
-    /// Whether the body `h` falls if left to it: it has gravity and no
-    /// joint, and nothing that stays holds it from below (something fixed,
-    /// or a body slower than [`SETTLE_LINEAR`]). Asleep, it would hang
-    /// where it is: it keeps its rest counts when it is woken, and what
-    /// held it may be on its way out.
-    fn hangs(&self, h: RigidBodyHandle) -> bool {
+    /// What holds the body `h` from below: asleep with nothing that stays
+    /// under it, it would hang where it is. A body woken by contact keeps
+    /// its rest counts, and what held it may be on its way out.
+    fn support(&self, h: RigidBodyHandle) -> Support {
         let Some(b) = self.physics.bodies.get(h) else {
-            return false;
+            return Support::Stays;
         };
         let jointed = u64::try_from(b.user_data)
             .ok()
             .and_then(|id| self.bodies.get(&id))
             .is_some_and(|d| d.jointed);
         if jointed || b.gravity_scale() == 0.0 {
-            return false;
+            return Support::Stays;
         }
-        let stays = |c: ColliderHandle| {
+        let speed = |c: ColliderHandle| {
             let parent = self.physics.colliders.get(c).and_then(|c| c.parent());
             let other = parent.and_then(|p| self.physics.bodies.get(p));
-            other.is_none_or(|o| o.linvel().length() < SETTLE_LINEAR)
+            other.map_or(0.0, |o| o.linvel().length())
         };
-        !b.colliders().iter().any(|&mine| {
-            let mut pairs = self.physics.narrow_phase.contact_pairs_with(mine);
-            pairs.any(|p| {
+        let mut found = Support::Nothing;
+        for &mine in b.colliders() {
+            for p in self.physics.narrow_phase.contact_pairs_with(mine) {
                 // A manifold's normal goes from the first to the second.
                 let (other, up) = if p.collider1 == mine {
                     (p.collider2, -1.0)
@@ -2212,9 +2224,16 @@ impl CollisionWorld {
                 let below = p.manifolds().iter().any(|m| {
                     !m.data.solver_contacts.is_empty() && m.data.normal.z * up > HOLDS_FROM_BELOW
                 });
-                below && stays(other)
-            })
-        })
+                if !below {
+                    continue;
+                }
+                if speed(other) < SETTLE_REACH_SPEED {
+                    return Support::Stays;
+                }
+                found = Support::Going;
+            }
+        }
+        found
     }
 
     /// Puts every body of the instance `key` back where it was placed,
