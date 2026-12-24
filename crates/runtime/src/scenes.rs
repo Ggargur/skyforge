@@ -67,7 +67,9 @@
 //! script's `Start` of a scene whose own conditions read one is answered
 //! after that call, when the VM is to hand.
 //! A scene ends when its last phase does, on `Scene.Stop`, and when its
-//! quest stops. "Stop quest on end" stops the quest then.
+//! quest stops. "Stop quest on end" stops the quest then. One flagged
+//! "Repeat Conditions While True" that ran to its end starts again if its
+//! conditions hold.
 //!
 //! # Saves
 //!
@@ -155,6 +157,8 @@ pub(crate) struct SceneDef {
     pub quest: Option<GlobalFormId>,
     pub begins_on_quest_start: bool,
     pub stops_quest_on_end: bool,
+    /// "Repeat Conditions While True".
+    pub repeats: bool,
     /// "Show All Text": the subtitles show at any distance.
     pub show_all_text: bool,
     pub conditions: Vec<Cond>,
@@ -268,6 +272,7 @@ impl SceneDef {
                 quest: s.quest.and_then(res),
                 begins_on_quest_start: s.begins_on_quest_start(),
                 stops_quest_on_end: s.stops_quest_on_end(),
+                repeats: s.repeats(),
                 show_all_text: s.shows_all_text(),
                 conditions: conds(&s.conditions),
                 phases,
@@ -625,8 +630,10 @@ pub(crate) struct Scenes {
     /// The package each actor in a scene runs, and the scene and action
     /// that gave it.
     pub packages: BTreeMap<GlobalFormId, (GlobalFormId, usize, GlobalFormId)>,
-    /// Scenes asked to start whose conditions read script variables: the
-    /// asker had no VM, so [`State::start_waiting_scenes`] answers.
+    /// Scenes to start if their conditions pass once the scripts have
+    /// run: repeating ones that ended, and those whose conditions read
+    /// script variables, asked where there was no VM. Not saved: the
+    /// update that notes one empties it.
     starting: Vec<GlobalFormId>,
     /// While a scene is stepped: it and its complete actions.
     stepping: Option<(GlobalFormId, Vec<u32>)>,
@@ -793,12 +800,17 @@ impl State {
                 .scene_def(id)
                 .is_some_and(|d| d.conditions.iter().any(reads))
         {
-            if self.scenes.starting.len() < MAX_PLAYING && !self.scenes.starting.contains(&id) {
-                self.scenes.starting.push(id);
-            }
+            self.start_again(id);
             return false;
         }
         self.play_scene(id, force, None)
+    }
+
+    /// Notes `id` for [`State::start_waiting_scenes`].
+    fn start_again(&mut self, id: GlobalFormId) {
+        if self.scenes.starting.len() < MAX_PLAYING && !self.scenes.starting.contains(&id) {
+            self.scenes.starting.push(id);
+        }
     }
 
     /// Starts those noted by [`State::start_scene`] whose conditions pass.
@@ -936,6 +948,12 @@ impl State {
                 Effect::Ended => {
                     self.scenes.playing.remove(&id);
                     self.drop_scene_lines(id);
+                    // It starts over if its conditions hold, after the
+                    // scripts have run: not within this step, so a scene
+                    // that ends at once takes a turn an update.
+                    if def.repeats {
+                        self.start_again(id);
+                    }
                     if def.stops_quest_on_end
                         && let Some(q) = def.quest
                     {

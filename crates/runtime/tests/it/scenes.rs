@@ -41,6 +41,8 @@ const GET_VM_QUEST_VARIABLE: u16 = 629;
 /// running.
 const S_FIRST: u32 = 0x0100_0E07;
 const IS_SCENE_ACTION_COMPLETE: u16 = 550;
+/// Repeats until its quest's variable is set; its one phase ends at once.
+const S_AGAIN: u32 = 0x0100_0E08;
 const T_A: u32 = 0x0100_1100;
 const T_B: u32 = 0x0100_1101;
 const T_HIT: u32 = 0x0100_1102;
@@ -430,10 +432,22 @@ fn scene_plugin() -> Vec<u8> {
         None,
         &[],
     );
+    let mut go_not_set = ctda(EQ, 0.0, GET_VM_QUEST_VARIABLE, Q_VARS, 0);
+    go_not_set.extend(sub(b"CIS2", &zstr("::go_var")));
+    let again = scene(
+        S_AGAIN,
+        Q_VARS,
+        8,
+        &[(vec![], vec![])],
+        &[0],
+        &[timer(0, 0.0)],
+        None,
+        &[go_not_set],
+    );
     f.extend(group(
         *b"SCEN",
         0,
-        &[talk, gated, later, staged, after, waits, ready, first].concat(),
+        &[talk, gated, later, staged, after, waits, ready, first, again].concat(),
     ));
 
     let refs = [
@@ -644,6 +658,33 @@ fn a_phase_ends_on_an_action_being_complete_whatever_the_others_do() {
     assert!(rt.scene_playing(own(S_FIRST)));
     secs(&mut rt, 1.0);
     assert!(!rt.scene_playing(own(S_FIRST)));
+}
+
+#[test]
+fn a_repeating_scene_starts_again_while_its_conditions_hold() {
+    let mut rt = fresh();
+    rt.start_quest(own(Q_VARS));
+    rt.run_ops(1_000_000);
+    assert!(rt.start_scene(own(S_AGAIN), false));
+    // Each pass is over at once: one a step, saved in between like any.
+    for _ in 0..3 {
+        secs(&mut rt, 0.1);
+        assert!(rt.scene_playing(own(S_AGAIN)));
+    }
+    let snap = rt.snapshot();
+    rt.restore(&snap);
+    assert!(rt.scene_playing(own(S_AGAIN)));
+    set_go(&mut rt);
+    secs(&mut rt, 0.1);
+    assert!(!rt.scene_playing(own(S_AGAIN)));
+    // Stopped is not ended: it stays stopped.
+    let mut rt = fresh();
+    rt.start_quest(own(Q_VARS));
+    rt.run_ops(1_000_000);
+    rt.start_scene(own(S_AGAIN), false);
+    rt.stop_scene(own(S_AGAIN));
+    secs(&mut rt, 0.1);
+    assert!(!rt.scene_playing(own(S_AGAIN)));
 }
 
 #[test]

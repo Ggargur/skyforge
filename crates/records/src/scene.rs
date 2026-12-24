@@ -32,8 +32,8 @@ pub const SCENE_STOP_QUEST_ON_END: u32 = 0x2;
 /// "Show All Text"; the earlier reading of this bit as a start flag was
 /// wrong: 670 of the masters' scenes carry it and nothing else).
 pub const SCENE_SHOW_ALL_TEXT: u32 = 0x4;
-/// Scene flag: the scene's conditions are checked while it runs and it
-/// ends when they stop passing.
+/// Scene flag: "Repeat Conditions While True". CK wiki "Scenes Tab": when
+/// the scene ends its conditions are asked, and if true it starts again.
 pub const SCENE_REPEAT_CONDITIONS: u32 = 0x8;
 
 /// Action flag (`FNAM` of an action, xEdit's TES5 definitions): the
@@ -125,6 +125,9 @@ impl Scen<'_> {
     }
     pub fn stops_quest_on_end(&self) -> bool {
         self.flags & SCENE_STOP_QUEST_ON_END != 0
+    }
+    pub fn repeats(&self) -> bool {
+        self.flags & SCENE_REPEAT_CONDITIONS != 0
     }
     pub fn shows_all_text(&self) -> bool {
         self.flags & SCENE_SHOW_ALL_TEXT != 0
