@@ -2679,6 +2679,9 @@ fn a_runner_stepped_a_second_at_a_time_stops_at_its_goal() {
             );
         }
         let at = ai.actors()[0].feet();
-        assert!(at.truncate().distance(end.truncate()) <= 64.0, "{physics}: {at}");
+        assert!(
+            at.truncate().distance(end.truncate()) <= 64.0,
+            "{physics}: {at}"
+        );
     }
 }
