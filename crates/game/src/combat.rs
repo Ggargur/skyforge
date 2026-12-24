@@ -3518,7 +3518,11 @@ impl Combat {
         let list = std::mem::take(&mut self.arrows.list);
         let mut keep = Vec::with_capacity(list.len());
         let player_alive = !rt.is_dead(player.0);
-        let things = objects::Things::of(rt);
+        // Not asked for arrows that only stick in the wall.
+        let things = match list.iter().any(|a| a.stuck.is_none()) {
+            true => objects::Things::of(rt),
+            false => Default::default(),
+        };
         for mut a in list {
             if let Some(stuck) = &mut a.stuck {
                 *stuck += dt;
@@ -3579,7 +3583,7 @@ impl Combat {
             // A thing that breaks, met before anyone and before the
             // wall (its own collision lies within its bounds).
             if a.spell.is_none()
-                && let Some((t, thing)) = things.crossed(from, to)
+                && let Some((t, thing, guarded)) = things.crossed(from, to)
                 && best.is_none_or(|(b, _)| t <= b)
                 && wall.is_none_or(|w| t <= w)
             {
@@ -3590,9 +3594,11 @@ impl Combat {
                     ..Default::default()
                 };
                 rt.hit_object(thing, hit);
-                self.burst(&a, from + seg * t);
-                self.arrows.drop_id(a.id);
-                continue;
+                if !guarded {
+                    self.burst(&a, from + seg * t);
+                    self.arrows.drop_id(a.id);
+                    continue;
+                }
             }
             match (best, wall) {
                 (Some((t, target)), wall) if wall.is_none_or(|w| t <= w) => {

@@ -16,6 +16,8 @@ use crate::traps_real::Walker;
 /// How far before a web the player starts.
 const BACK: f32 = 110.0;
 const IRON_SWORD: GlobalFormId = GlobalFormId(0x0001_2eb7);
+const LONG_BOW: GlobalFormId = GlobalFormId(0x0003_b562);
+const IRON_ARROW: GlobalFormId = GlobalFormId(0x0001_397d);
 /// "Bleak Falls Barrow", where Arvel's web sets stages 15 and 35.
 const MS13: GlobalFormId = GlobalFormId(0x0003_9645);
 /// The web that holds Arvel, and Arvel.
@@ -161,4 +163,66 @@ fn cutting_arvels_web_frees_him_and_the_quest_goes_on() {
     eprintln!("{blows} blows, MS13 {stage:?}, Arvel {freed:?}");
     assert_eq!(freed, Some(5.0), "the script frees him");
     assert!(stage.is_some_and(|s| s >= 35), "{stage:?}");
+}
+
+/// A load over the running game puts the whole web back, and the broken
+/// one, each with its collision.
+#[test]
+#[ignore = "needs SKYRIM_DATA"]
+fn a_load_puts_the_web_back_as_it_was_saved() {
+    let Some(mut b) = before("BleakFallsBarrow01", 0x000a_a83f, 1.0, 0.0) else {
+        return;
+    };
+    b.w.save();
+    b.cut();
+    b.w.load();
+    assert_eq!(b.stage(), -1);
+    b.w.walk(2.0);
+    assert!(
+        b.past() < 0.0,
+        "the whole web lets the player by: {}",
+        b.past()
+    );
+    // Cut again and saved over.
+    b.cut();
+    b.w.save();
+    b.w.run(2.0);
+    b.w.load();
+    assert_eq!(b.stage(), 2);
+    b.w.walk(2.0);
+    assert!(
+        b.past() > 45.0,
+        "the broken web stops the player: {}",
+        b.past()
+    );
+}
+
+#[test]
+#[ignore = "needs SKYRIM_DATA"]
+fn arrows_cut_a_web() {
+    let Some(mut b) = before("BleakFallsBarrow01", 0x000a_a83f, 1.0, 0.0) else {
+        return;
+    };
+    let rt = b.w.r.session.runtime_mut().expect("scripts");
+    let me = rt.player();
+    rt.remove_item(me, IRON_SWORD, 1);
+    rt.add_item(me, LONG_BOW, 1);
+    rt.add_item(me, IRON_ARROW, 10);
+    assert!(rt.set_equipped(me, LONG_BOW, true));
+    assert!(rt.set_equipped(me, IRON_ARROW, true));
+    b.w.walk_back(0.5);
+    b.w.run(2.0);
+    let mut shots = 0;
+    while b.stage() != 2 && shots < 6 {
+        shots += 1;
+        b.w.r.step(&Input::act(Act::Draw));
+        b.w.run(2.0);
+        b.w.r.step(&Input::act(Act::Loose));
+        b.w.run(2.0);
+        let rt = b.w.r.session.runtime().expect("scripts");
+        let left = rt.item_count(rt.player(), IRON_ARROW);
+        let arrows = b.w.r.session.ai().expect("ai").driver.combat.arrows();
+        eprintln!("arrow {shots}: stage {} left {left} {:?}", b.stage(), arrows.iter().map(|a| (a.position, a.stuck)).collect::<Vec<_>>());
+    }
+    assert_eq!((b.stage(), shots), (2, 2), "stage and arrows");
 }

@@ -88,6 +88,8 @@ pub struct Breakable {
     pub position: [f32; 3],
     pub angle: [f32; 3],
     pub scale: f32,
+    /// Whether it takes no damage from outside as it stands.
+    pub guarded: bool,
 }
 
 /// A blow, arrow or spell on an object.
@@ -127,7 +129,9 @@ impl State {
     }
 
     pub(crate) fn breakable_loaded(&mut self, id: GlobalFormId) {
-        if self.breaks(id).is_some() {
+        // Actors with destruction data are fought, not broken.
+        let thing = self.reference(id).is_some_and(|r| r.signature == *b"REFR");
+        if thing && self.breaks(id).is_some() {
             let scale = self.placed_scale(id);
             self.destruction.loaded.insert(id, scale);
         }
@@ -323,7 +327,8 @@ impl Runtime {
                 }
                 let def = st.breaks(id)?;
                 let passed = st.destruction.wrecks.get(&id).map_or(0, |w| w.reached);
-                if usize::from(passed) >= def.data.stages.len() {
+                let next = def.data.stages.get(usize::from(passed))?;
+                if def.data.health <= 0 {
                     return None;
                 }
                 let r = st.reference(id)?;
@@ -333,6 +338,7 @@ impl Runtime {
                     position: r.position,
                     angle: r.angle,
                     scale,
+                    guarded: next.flags & stage_flags::IGNORE_EXTERNAL != 0,
                 })
             })
             .collect()

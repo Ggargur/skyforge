@@ -1211,6 +1211,8 @@ impl ScriptHost {
         }
         if e.visual() {
             self.table.set_body(id, rt);
+            // One whole again has its graph back.
+            self.table.start_object(id, rt);
             self.table.apply(id, rt.is_shown(id), rt.placement(id));
         }
     }
@@ -2087,6 +2089,7 @@ impl ScriptHost {
                 let visible = rt.is_shown(id);
                 let placement = rt.placement(id);
                 self.table.set_body(id, rt);
+                self.table.start_object(id, rt);
                 if self.table.apply(id, visible, placement) {
                     self.stats.script_changes += 1;
                 }

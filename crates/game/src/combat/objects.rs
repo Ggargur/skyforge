@@ -6,8 +6,10 @@
 //!
 //! A thing is met by its object bounds. Only the loaded things that can
 //! still be damaged are looked at, so clutter costs a swing nothing.
-//! TODO(unverified): the original tests the collision; which of an actor
-//! and a thing a swing meets when both are in reach (the nearer here).
+//! TODO(unverified): the original tests the collision. With an actor in
+//! reach, a swing meets a thing only where it stands between the two. An
+//! arrow that enters a thing whose next stage ignores outside damage hits
+//! it (`OnHit`) and flies on.
 //! Not done: spells and explosions on things, blows of anyone else.
 
 use glam::{Mat4, Vec3};
@@ -24,6 +26,7 @@ const CHEST: f32 = 90.0;
 
 struct Thing {
     id: GlobalFormId,
+    guarded: bool,
     to_world: Mat4,
     min: Vec3,
     max: Vec3,
@@ -62,6 +65,7 @@ impl Thing {
     }
 }
 
+#[derive(Default)]
 pub(super) struct Things(Vec<Thing>);
 
 impl Things {
@@ -76,6 +80,7 @@ impl Things {
             let (x, y) = (corner(b.bounds.min), corner(b.bounds.max));
             to_world.is_finite().then_some(Thing {
                 id: b.id,
+                guarded: b.guarded,
                 to_world,
                 min: x.min(y),
                 max: x.max(y),
@@ -84,16 +89,30 @@ impl Things {
         Things(things.collect())
     }
 
-    /// The first thing on the way from `from` to `to`, and how far along.
-    pub(super) fn crossed(&self, from: Vec3, to: Vec3) -> Option<(f32, GlobalFormId)> {
+    /// The first thing on the way from `from` to `to`, how far along, and
+    /// whether it is guarded. One that is guarded counts only as it is
+    /// entered, so that what flies through meets it once.
+    pub(super) fn crossed(&self, from: Vec3, to: Vec3) -> Option<(f32, GlobalFormId, bool)> {
         (self.0.iter())
-            .filter_map(|t| Some((t.crossed(from, to)?, t.id)))
+            .filter_map(|t| {
+                let at = t.crossed(from, to).filter(|&s| !t.guarded || s > 0.0)?;
+                Some((at, t.id, t.guarded))
+            })
             .min_by(|a, b| a.0.total_cmp(&b.0))
     }
 
-    /// The nearest thing a swing from `feet` facing `yaw` meets, and how
-    /// far it is.
-    pub(super) fn in_reach(&self, feet: Vec3, yaw: f32, reach: f32) -> Option<(GlobalFormId, f32)> {
+    /// The thing between the chest of one at `feet` and that of another at
+    /// `foe`.
+    pub(super) fn between(&self, feet: Vec3, foe: Vec3) -> Option<GlobalFormId> {
+        let up = Vec3::Z * CHEST;
+        (self.0.iter())
+            .filter_map(|t| Some((t.crossed(feet + up, foe + up)?, t.id)))
+            .min_by(|a, b| a.0.total_cmp(&b.0))
+            .map(|t| t.1)
+    }
+
+    /// The nearest thing a swing from `feet` facing `yaw` meets.
+    pub(super) fn in_reach(&self, feet: Vec3, yaw: f32, reach: f32) -> Option<GlobalFormId> {
         let chest = feet + Vec3::Z * CHEST;
         let ahead = chest + Vec3::new(yaw.cos(), yaw.sin(), 0.0) * reach;
         (self.0.iter())
@@ -106,6 +125,7 @@ impl Things {
                 Some((t.id, dist))
             })
             .min_by(|a, b| a.1.total_cmp(&b.1))
+            .map(|t| t.0)
     }
 }
 
@@ -138,5 +158,49 @@ impl Combat {
             };
             rt.hit_object(id, hit);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn thing(at: Vec3, min: [f32; 3], max: [f32; 3], guarded: bool) -> Things {
+        Things(vec![Thing {
+            id: GlobalFormId(1),
+            guarded,
+            to_world: Mat4::from_translation(at),
+            min: min.into(),
+            max: max.into(),
+        }])
+    }
+
+    #[test]
+    fn a_thing_takes_an_actors_swing_only_between_the_two() {
+        // A puddle on the floor: in reach, but below both chests.
+        let pool = thing(Vec3::ZERO, [-90.0, -90.0, 0.0], [90.0, 90.0, 14.0], true);
+        let (me, foe) = (Vec3::ZERO, Vec3::new(100.0, 0.0, 0.0));
+        assert_eq!(pool.between(me, foe), None);
+        assert!(pool.in_reach(me, 0.0, 140.0).is_some());
+        // A web across the way, and behind one's back.
+        let web = thing(
+            Vec3::new(60.0, 0.0, 0.0),
+            [-5.0, -150.0, 0.0],
+            [5.0, 150.0, 300.0],
+            false,
+        );
+        assert_eq!(web.between(me, foe), Some(GlobalFormId(1)));
+        assert_eq!(web.in_reach(me, 0.0, 140.0), Some(GlobalFormId(1)));
+        assert_eq!(web.in_reach(me, std::f32::consts::PI, 140.0), None);
+        assert_eq!(web.in_reach(me, 0.0, 40.0), None);
+    }
+
+    #[test]
+    fn what_is_guarded_is_met_once_by_what_flies_through() {
+        let pool = thing(Vec3::ZERO, [-10.0; 3], [10.0; 3], true);
+        let (out, inside, on) = (Vec3::X * -20.0, Vec3::ZERO, Vec3::X * 20.0);
+        assert!(pool.crossed(out, inside).is_some());
+        assert!(pool.crossed(inside, on).is_none());
+        assert!(pool.crossed(out, Vec3::splat(f32::NAN)).is_none());
     }
 }

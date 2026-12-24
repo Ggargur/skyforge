@@ -301,12 +301,14 @@ impl Combat {
             self.swing_reach(rt, player, swing)
         };
         let target = Self::player_target(ai, rt, feet, yaw, reach);
-        // The swing meets whichever is nearer.
-        let actor = target.and_then(|t| ai.actor(t));
-        let actor_at = actor.map(|a| a.feet().distance(feet) - a.capsule().radius);
-        if let Some((thing, at)) = objects::Things::of(rt).in_reach(feet, yaw, reach)
-            && actor_at.is_none_or(|a| at < a)
-        {
+        // A thing takes the swing where no actor is in reach, or where it
+        // stands between.
+        let things = objects::Things::of(rt);
+        let thing = match target.and_then(|t| ai.actor(t)) {
+            Some(a) => things.between(feet, a.feet()),
+            None => things.in_reach(feet, yaw, reach),
+        };
+        if let Some(thing) = thing {
             self.strike_thing(rt, thing, (swing, power, bash));
             return None;
         }
