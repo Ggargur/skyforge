@@ -3,7 +3,9 @@
 //!
 //! [`World::build`] indexes every record once (in parallel, one task per
 //! plugin): FormID to winning record, interior cells by EditorID, and cell to
-//! child groups. [`World::interior`] then assembles a [`CellScene`]: lighting,
+//! child groups. What is read from the plugins alone is shared by every
+//! world opened over the same files while one of them is held; the levels
+//! and the asset reader are each world's own. [`World::interior`] then assembles a [`CellScene`]: lighting,
 //! placed instances with normalised model paths and transforms, and lights.
 //!
 //! Exteriors: the index also walks `WRLD` → world children (persistent cell,
@@ -64,6 +66,7 @@ pub mod perk_fixture;
 mod persistent;
 mod placed_lists;
 mod scene;
+mod shared;
 pub mod settings;
 pub mod sky;
 #[cfg(any(test, feature = "testutil"))]

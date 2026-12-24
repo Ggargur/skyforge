@@ -56,7 +56,7 @@ the renderer. `sky-game` is the only place they meet.
 
 | Crate | Role |
 |---|---|
-| `sky-world` | Whole-load-order record index (parallel, override-aware); interior and exterior cell assembly; NPC appearance and base stats |
+| `sky-world` | Whole-load-order record index (parallel, override-aware), shared by the worlds opened over the same files while one holds it; interior and exterior cell assembly; NPC appearance and base stats |
 | `sky-conditions` | `CTDA` condition evaluator over a query trait (OR binds tighter than AND) |
 | `sky-papyrus` | Papyrus VM: lazy script linking, all 36 opcodes, states, events, natives, latent waits, a green-thread scheduler with a per-frame budget, snapshots |
 | `sky-runtime` | Game state over the record index (references, quests, aliases, globals, factions, actors, actor values), script attachment, new-game startup, the Papyrus natives |

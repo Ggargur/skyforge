@@ -11,6 +11,7 @@ use sky_loadorder::{GlobalFormId, LoadOrder, PluginInfo};
 use sky_records::RecordBody;
 
 use crate::error::{Error, Result};
+use crate::shared;
 
 /// Fast non-cryptographic hasher for already well-distributed integer keys.
 #[derive(Default)]
@@ -520,9 +521,8 @@ fn walk_cells(
     Ok(())
 }
 
-impl<'a> World<'a> {
-    /// Indexes `plugins`, which must be parallel to `order.plugins()`.
-    pub fn build(order: LoadOrder, plugins: Vec<Plugin<'a>>) -> Result<Self> {
+impl<'a> Index<'a> {
+    fn build(order: LoadOrder, plugins: Vec<Plugin<'a>>) -> Result<Self> {
         if plugins.len() != order.len() {
             return Err(Error::PluginCountMismatch {
                 plugins: plugins.len(),
@@ -596,7 +596,7 @@ impl<'a> World<'a> {
                 });
             }
         }
-        Ok(World::over(Arc::new(Index {
+        Ok(Index {
             order,
             plugins,
             records,
@@ -613,7 +613,14 @@ impl<'a> World<'a> {
             persistent_references: Default::default(),
             unique_references: Default::default(),
             lookups: crate::cells::Lookups::default(),
-        })))
+        })
+    }
+}
+
+impl<'a> World<'a> {
+    /// Indexes `plugins`, which must be parallel to `order.plugins()`.
+    pub fn build(order: LoadOrder, plugins: Vec<Plugin<'a>>) -> Result<Self> {
+        Ok(World::over(Arc::new(Index::build(order, plugins)?)))
     }
 
     /// A world over `index`, with nothing written yet.
@@ -873,7 +880,9 @@ impl<'a> World<'a> {
 impl World<'static> {
     /// Opens `names` from `data_dir` (memory-mapped, in parallel) and builds
     /// the index. `names` give the preferred load order; masters sort first
-    /// as in the original game.
+    /// as in the original game. While a world over the same files is held
+    /// (same names, paths, sizes and times, in the same order), the new one
+    /// shares its index.
     pub fn open(data_dir: impl AsRef<Path>, names: &[&str]) -> Result<Self> {
         let dir = data_dir.as_ref();
         let files: Vec<(&str, PathBuf)> = names.iter().map(|n| (*n, dir.join(n))).collect();
@@ -886,6 +895,16 @@ impl World<'static> {
     pub fn open_files<N: AsRef<str> + Sync, P: AsRef<Path> + Sync>(
         files: &[(N, P)],
     ) -> Result<Self> {
+        let index = match shared::key(files) {
+            Some(key) => shared::index_of(key, || Index::open_files(files))?,
+            None => Arc::new(Index::open_files(files)?),
+        };
+        Ok(World::over(index))
+    }
+}
+
+impl Index<'static> {
+    fn open_files<N: AsRef<str> + Sync, P: AsRef<Path> + Sync>(files: &[(N, P)]) -> Result<Self> {
         let opened = par_map(files.len(), |i| Plugin::open(files[i].1.as_ref()));
         let mut infos = Vec::with_capacity(files.len());
         let mut by_name = HashMap::new();
@@ -904,7 +923,7 @@ impl World<'static> {
             .iter()
             .filter_map(|p| by_name.remove(&p.name.to_ascii_lowercase()))
             .collect();
-        World::build(order, plugins)
+        Index::build(order, plugins)
     }
 }
 
