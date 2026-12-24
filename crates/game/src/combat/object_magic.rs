@@ -122,7 +122,7 @@ impl Combat {
                 }
                 continue;
             }
-            // Moved, it streams from where it is now.
+            // Moved, it streams from where it is now. TODO(unverified).
             if let Some(at) = rt.position(s.source).map(Vec3::from)
                 && at.is_finite()
             {
