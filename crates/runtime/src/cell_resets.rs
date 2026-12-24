@@ -576,6 +576,7 @@ mod tests {
                 (GlobalFormId(2), 1.0e6, true),
             ],
             events: vec![GlobalFormId(3), GlobalFormId(4)],
+            flagged: vec![(GlobalFormId(5), true), (GlobalFormId(6), false)],
         };
         assert_eq!(ok.check(), Ok(()));
         let twice = ResetSnapshot {
