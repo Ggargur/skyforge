@@ -711,6 +711,48 @@ impl World<'_> {
         scene
     }
 
+    /// The model key and scale of the primitive volume (a trigger box)
+    /// `reference` is by its record; None for any other reference.
+    pub fn primitive_of(&self, reference: GlobalFormId) -> Option<(String, f32)> {
+        let base = self
+            .with_record(reference, |info, body| {
+                let placed = decode_placed(body).ok()?;
+                placed.primitive?;
+                let base = placed.base.filter(|b| !b.is_null())?;
+                let plugin = info.plugin;
+                self.order.resolve(plugin, base.raw()).ok()
+            })?
+            .ok()??;
+        let kind = self.with_record(base, |info, _| info.signature)?.ok()?;
+        self.with_record(reference, |_, body| {
+            let placed = decode_placed(body).ok()?;
+            let model = primitive_model(&placed, kind)?;
+            Some((model, placed.scale.unwrap_or(1.0)))
+        })?
+        .ok()?
+    }
+
+    /// Whether `reference` is a trigger box only the player enters: a
+    /// primitive whose activator's interaction keyword (`KNAM`) is
+    /// `PlayerKeyword` (`Skyrim.esm`, `0x99306`). The game's
+    /// `Survival_HeatSourceTriggerScript.psc` says so of its own: "Player
+    /// filtered by Interaction Keyword on Activator".
+    // TODO(unverified): that the original does so for every such box. Those
+    // of the masters are named or scripted for the player.
+    pub fn player_only_trigger(&self, reference: GlobalFormId, base: GlobalFormId) -> bool {
+        let wanted = GlobalFormId::new(0, PLAYER_KEYWORD);
+        let keyword = self.with_record(base, |info, body| {
+            let raw = sky_esp::Subrecords::new(body.data())
+                .filter_map(std::result::Result::ok)
+                .find(|s| s.signature.0 == *b"KNAM")
+                .and_then(|s| s.data.try_into().ok())?;
+            let plugin = info.plugin;
+            self.order.resolve(plugin, u32::from_le_bytes(raw)).ok()
+        });
+        keyword.and_then(Result::ok).flatten() == Some(wanted)
+            && self.primitive_of(reference).is_some()
+    }
+
     /// Places an `ACHR`: its appearance is assembled from the records
     /// (see [`crate::actors`]).
     fn place_actor(
@@ -883,6 +925,9 @@ pub(crate) fn in_spans(spans: &[(u32, u32, u32)], loc: Loc) -> bool {
 
 /// `L_TRIGGER` (its `COLL` `BNAM`).
 const TRIGGER_LAYER: u32 = 12;
+
+/// `PlayerKeyword`.
+const PLAYER_KEYWORD: u32 = 0x9_9306;
 
 /// The model key prefix of a primitive instance ([`Instance::is_primitive`]).
 pub const PRIMITIVE_PREFIX: &str = "primitive:";

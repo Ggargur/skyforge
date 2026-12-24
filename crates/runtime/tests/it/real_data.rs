@@ -520,3 +520,83 @@ fn survival_mode_runs_penalises_and_switches_off() {
     play(&mut rt, 3, 0.0);
     assert!(!has(&rt));
 }
+
+/// "Find matching reference in loaded area": the closest guard of
+/// `MS11WuunferthArrest` (a Windhelm quest; any guard by voice) among
+/// Whiterun's, and Survival Mode's fires in the Bannered Mare. Prints what each fill costs with the whole cell loaded.
+#[test]
+#[ignore]
+fn loaded_area_aliases_find_guards_and_fires() {
+    const ESL: &str = "ccqdrsse001-survivalmode.esl";
+    let Some(dir) = std::env::var_os("SKYRIM_DATA").map(PathBuf::from) else {
+        eprintln!("SKYRIM_DATA not set; skipping");
+        return;
+    };
+    if !dir.join(ESL).exists() {
+        eprintln!("{ESL} absent; skipping");
+        return;
+    }
+    let plugins: Vec<&str> = MASTERS.into_iter().chain([ESL]).collect();
+    let world = Arc::new(World::open(&dir, &plugins).expect("world"));
+    let archives = ["Skyrim - Misc.bsa", "ccqdrsse001-survivalmode.bsa"];
+    let vfs = Vfs::builder()
+        .archives(archives.iter().map(|n| dir.join(n)))
+        .build()
+        .expect("vfs");
+    let mut rt = Runtime::new(world.clone(), VfsScripts(vfs), MemoryLog::default());
+    rt.start_new_game().expect("startup");
+    let arrest = GlobalFormId::new(0, 0xD2CAF);
+    let locator = GlobalFormId::new(MASTERS.len() as u32, 0x855);
+    let city = world.worldspace_id("WhiterunWorld").expect("Whiterun");
+    let outside: Vec<_> = world
+        .exterior_grids(city)
+        .filter_map(|(x, y)| world.exterior_id(city, x, y))
+        .collect();
+    let mare = vec![world.interior_id("WhiterunBanneredMare").expect("the Mare")];
+    let skyrim = GlobalFormId::new(0, 0x3C);
+    let wild: Vec<_> = (4..=8)
+        .flat_map(|x| (-5..=-1).map(move |y| (x, y)))
+        .filter_map(|(x, y)| world.exterior_id(skyrim, x, y))
+        .collect();
+    for (name, cells) in [
+        ("Whiterun", outside),
+        ("the Bannered Mare", mare),
+        ("wild", wild),
+    ] {
+        let refs: Vec<_> = cells
+            .iter()
+            .flat_map(|&c| world.cell_refs(c).expect("refs"))
+            .collect();
+        for &r in &refs {
+            rt.reference_loaded(r);
+        }
+        // The player stands where the first of them does.
+        rt.set_player_cell(Some(cells[0]));
+        for (quest, aliases) in [(arrest, 3), (locator, 8)] {
+            let mut worst = Duration::ZERO;
+            for _ in 0..3 {
+                rt.stop_quest(quest);
+                let start = std::time::Instant::now();
+                rt.start_quest(quest);
+                worst = worst.max(start.elapsed());
+            }
+            let found: Vec<_> = (0..=aliases)
+                .filter_map(|a| rt.alias_ref(quest, a))
+                .map(|r| (r, rt.base_of(r)))
+                .collect();
+            println!(
+                "{name}: {} references, {quest:?} {worst:?}: {found:?}",
+                refs.len()
+            );
+            if quest == locator && name == "the Bannered Mare" {
+                assert!(!found.is_empty(), "no fire in the Mare");
+            }
+            if quest == arrest && name == "Whiterun" {
+                assert!(rt.alias_ref(quest, 2).is_some(), "no guard");
+            }
+        }
+        for &r in &refs {
+            rt.reference_unloaded(r);
+        }
+    }
+}
