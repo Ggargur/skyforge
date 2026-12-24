@@ -61,7 +61,7 @@ fn plugin() -> Vec<u8> {
     f.extend(group(*b"MISC", 0, &record(b"MISC", 0, THING, &[])));
 
     // Stage items, in order: each traces its letter when true.
-    let letters = ["A", "B", "C", "D", "E", "F", "G"];
+    let letters = ["A", "B", "C", "D", "E", "F", "G", "H"];
     let vmad = quest_vmad(
         &[("QF_Where", vec![])],
         "QF_Where",
@@ -83,7 +83,17 @@ fn plugin() -> Vec<u8> {
         on(310, WORLD),
         on(32, CUP),
         on(359, WORLD_LOC),
+        on(359, PERSIST_LOC),
     ];
+    // Filled by whoever is in the location he persists with.
+    let persists = [
+        sub(b"ALST", &u32s(0)),
+        sub(b"ALID", &zstr("Persists")),
+        sub(b"FNAM", &u32s(0)),
+        ctda(0, 1.0, 359, PERSIST_LOC, 0),
+        sub(b"ALED", &[]),
+    ]
+    .concat();
     let mut quest = [
         sub(b"EDID", &zstr("Where")),
         sub(b"VMAD", &vmad),
@@ -95,6 +105,7 @@ fn plugin() -> Vec<u8> {
         quest.extend(sub(b"QSDT", &[0]));
         quest.extend(c);
     }
+    quest.extend(persists);
     f.extend(group(*b"QUST", 0, &record(b"QUST", 0, QUEST, &quest)));
 
     let at = |sig, id, base, x: f32, extra: Vec<u8>| {
@@ -126,7 +137,7 @@ fn plugin() -> Vec<u8> {
 
 fn booted() -> (Runtime, MemoryLog) {
     let mut script = Script::new("QF_Where").extends("Quest");
-    for l in ["A", "B", "C", "D", "E", "F", "G"] {
+    for l in ["A", "B", "C", "D", "E", "F", "G", "H"] {
         script = script.func("", l, event(&trace(l)));
     }
     let mut src = MemorySource::default();
@@ -213,4 +224,18 @@ fn the_editor_location_is_that_of_the_cell_placed_in() {
     // Moving him leaves it where it was.
     assert!(rt.set_reference_location(gid(MAN), [0.0; 3], [0.0; 3], gid(HOUSE)));
     assert_eq!(editor(&mut rt, MAN), Some(FARM_LOC));
+}
+
+#[test]
+fn an_alias_fill_also_takes_the_persist_location() {
+    // CK wiki "GetInCurrentLoc": filling an alias, the location a
+    // reference persists with counts beside the one it is in.
+    let (mut rt, _) = booted();
+    assert_eq!(rt.alias_ref(gid(QUEST), 0), Some(gid(MAN)));
+    // Asked outside a fill, only where he is counts.
+    assert!(!asked(&mut rt).contains('H'));
+    assert_eq!(
+        location_of(&mut rt, MAN, "GetCurrentLocation"),
+        Some(FARM_LOC)
+    );
 }

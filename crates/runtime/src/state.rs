@@ -137,6 +137,8 @@ pub(crate) struct RefState {
     /// under it), else its worldspace's (CK wiki "GetEditorLocation -
     /// ObjectReference"). Not its persist location (`XLCN`).
     pub editor_location: Option<GlobalFormId>,
+    /// `XLCN`: the location it persists with, when it is one.
+    pub persist_location: Option<GlobalFormId>,
     /// `XLRT`: location ref types.
     pub ref_types: Vec<GlobalFormId>,
     /// `XLKR`: linked references as (keyword, reference).
@@ -176,6 +178,7 @@ impl RefState {
             dead: false,
             beheaded: false,
             editor_location: None,
+            persist_location: None,
             ref_types: Vec::new(),
             linked: Vec::new(),
             owner: None,
@@ -391,6 +394,8 @@ pub(crate) struct State {
     /// ([`crate::Runtime::reference_cell_loaded`]). Not saved: a load of a
     /// save attaches every reference anew.
     pub(crate) cell_load_due: HashSet<GlobalFormId>,
+    /// An alias is being filled (its match conditions are asked).
+    pub(crate) filling: bool,
     /// The cells the host shows now. Not saved: the host shows them anew.
     pub(crate) shown_cells: HashSet<GlobalFormId>,
     /// Trigger boxes scripts have moved ([`crate::created`]), so that a
@@ -543,6 +548,7 @@ impl State {
             enable_flipped: HashSet::new(),
             loaded_refs: HashSet::new(),
             cell_load_due: HashSet::new(),
+            filling: false,
             shown_cells: HashSet::new(),
             temporary: HashSet::new(),
             moved_boxes: BTreeSet::new(),
@@ -1053,6 +1059,7 @@ impl State {
                 dead: info.signature.0 == *b"ACHR" && info.flags & FLAG_STARTS_DEAD != 0,
                 beheaded: false,
                 editor_location: None,
+                persist_location: location(p.persistent_location),
                 ref_types: p
                     .location_ref_types
                     .iter()
@@ -1085,6 +1092,9 @@ impl State {
                     .reference_cell(id)
                     .map(|c| self.grid_cell(c, r.position));
                 r.editor_location = home.and_then(|c| self.location_of_cell(c));
+                r.persist_location = r
+                    .persist_location
+                    .filter(|&l| self.form_type(l) == "Location");
                 Some(Some(r))
             }
             Some(Ok(None)) => Some(None),
@@ -1113,6 +1123,7 @@ impl State {
                 dead: false,
                 beheaded: false,
                 editor_location: None,
+                persist_location: None,
                 ref_types: Vec::new(),
                 linked: Vec::new(),
                     owner: None,

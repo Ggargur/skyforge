@@ -333,9 +333,10 @@
 //!   (CK wiki "GetEditorLocation - ObjectReference"). `GetCurrentLocation`,
 //!   `GetParentCell`, `GetInCell` and the other "where is it" questions
 //!   answer for the cell it is in now; one carried in an inventory is in
-//!   none. The persist location (`XLCN` of the reference) is not read: it
-//!   says which temporary actors run while the player is in their
-//!   location, which is not built yet.
+//!   none. The persist location (`XLCN` of the reference) counts only
+//!   beside the current one while an alias is filled (CK wiki
+//!   "GetInCurrentLoc"). Its other use, which temporary actors run while
+//!   the player is in their location, is not built yet.
 //! - `Activate(activator, defaultProcessingOnly)` returns true. Unless
 //!   `defaultProcessingOnly` is set it sends `OnActivate(activator)` to
 //!   the target's scripts, also when activation is blocked or the

@@ -142,6 +142,12 @@ pub trait Queries {
     fn editor_location(&mut self, reference: GlobalFormId) -> Option<GlobalFormId> {
         None
     }
+    /// The location a reference persists with, while it counts beside the
+    /// current one: when an alias is filled (CK wiki "GetInCurrentLoc").
+    fn filling_persist_location(&mut self, reference: GlobalFormId) -> Option<GlobalFormId> {
+        let _ = reference;
+        None
+    }
     fn parent_location(&mut self, location: GlobalFormId) -> Option<GlobalFormId> {
         None
     }
@@ -687,6 +693,17 @@ fn reference(p: &Param, q: &mut dyn Queries) -> Option<GlobalFormId> {
 }
 
 /// Whether `loc` is `target` or one of its descendants.
+/// `GetInCurrentLoc` and its alias form.
+fn currently_in(
+    q: &mut dyn Queries,
+    on: Option<GlobalFormId>,
+    target: Option<GlobalFormId>,
+) -> bool {
+    let loc = on.and_then(|s| q.current_location(s));
+    let persist = on.and_then(|s| q.filling_persist_location(s));
+    within(q, loc, target) || within(q, persist, target)
+}
+
 fn within(q: &mut dyn Queries, loc: Option<GlobalFormId>, target: Option<GlobalFormId>) -> bool {
     let (Some(mut cur), Some(target)) = (loc, target) else {
         return false;
@@ -1019,10 +1036,7 @@ fn function(
             let r = reference(p1, q);
             b(r.is_some() && on == r)
         }
-        359 => {
-            let loc = on.and_then(|s| q.current_location(s));
-            b(within(q, loc, form(p1)))
-        }
+        359 => b(currently_in(q, on, form(p1))),
         // GetEventData: parameter 1 is the event function in its low
         // 16 bits and the member in the next two bytes; parameter 2 the
         // form the function needs. The order of the functions is read
@@ -1054,9 +1068,8 @@ fn function(
             }
         }
         360 => {
-            let loc = on.and_then(|s| q.current_location(s));
             let target = q.alias_location(number(p1));
-            b(within(q, loc, target))
+            b(currently_in(q, on, target))
         }
         365 => on_ref(q, &|q, s| b(q.is_child(s))),
         543 => b(form(p1).is_some_and(|quest| q.quest_completed(quest))),

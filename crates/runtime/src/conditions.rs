@@ -417,6 +417,12 @@ impl Queries for StateQueries<'_> {
     fn editor_location(&mut self, reference: GlobalFormId) -> Option<GlobalFormId> {
         self.st.reference(reference)?.editor_location
     }
+    fn filling_persist_location(&mut self, reference: GlobalFormId) -> Option<GlobalFormId> {
+        if !self.st.filling {
+            return None;
+        }
+        self.st.reference(reference)?.persist_location
+    }
     fn parent_location(&mut self, location: GlobalFormId) -> Option<GlobalFormId> {
         self.st.parent_location(location)
     }
@@ -1228,7 +1234,10 @@ impl State {
             if refs && !self.eligible(a.flags, c, &taken, &reserved) {
                 continue;
             }
-            if !self.evaluate(quest, &a.conditions, Some(c), None) {
+            self.filling = true;
+            let passes = self.evaluate(quest, &a.conditions, Some(c), None);
+            self.filling = false;
+            if !passes {
                 continue;
             }
             if !closest {

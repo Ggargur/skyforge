@@ -587,6 +587,7 @@ impl Runtime {
             delayed: _,
             object_states,
             shouts,
+            filling: _,
             shown_cells: _,
             sounds,
             questions,
