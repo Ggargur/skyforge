@@ -17,7 +17,9 @@ use sky_game::adapt::{CellRef, Draw, actor_key};
 use sky_game::ai::{CellActor, CellAi, Place};
 use sky_game::boot::GameLog;
 use sky_game::exterior::load_cell_with_refs;
-use sky_game::live::{CellReader, LiveAi, LiveConfig, LiveFrame, ways_toward};
+use sky_game::live::{
+    CellReader, LiveAi, LiveConfig, LiveFrame, People, PeopleReader, Whereabouts, ways_toward,
+};
 use sky_game::scripts::{CellKey, FrameInput, HostConfig, ScriptHost};
 use sky_game::setup::assemble_interior;
 use sky_game::sink::RecordingScene;
@@ -2705,19 +2707,27 @@ fn time_passing_at_once_moves_the_horse_with_its_rider() {
     assert_eq!(g.at(HORSE), Some(rider));
 }
 
+/// The innkeeper, read for `cell` as one sent there.
+fn people_of(cell: GlobalFormId) -> CellAi {
+    CellAi {
+        cell,
+        navmeshes: Vec::new(),
+        actors: vec![innkeeper()],
+        disabled: Vec::new(),
+        doors: Vec::new(),
+        furniture: Vec::new(),
+        inner_doors: Vec::new(),
+    }
+}
+
 /// The innkeeper as one of a place never visited: sent into the town's
 /// cell by her sleep package, her own cell (the inn) not yet read.
 fn never_visited(hour: f64) -> Game {
     let mut g = Game::new(hour);
-    let people: CellReader = Arc::new(|cell: GlobalFormId| {
-        (cell == gid(fx::TOWN_CELL)).then(|| CellAi {
-            cell,
-            navmeshes: Vec::new(),
-            actors: vec![innkeeper()],
-            disabled: Vec::new(),
-            doors: Vec::new(),
-            furniture: Vec::new(),
-            inner_doors: Vec::new(),
+    let people: PeopleReader = Arc::new(|cell: GlobalFormId, _: &Whereabouts| {
+        (cell == gid(fx::TOWN_CELL)).then(|| People {
+            read: people_of(cell),
+            persisting: Vec::new(),
         })
     });
     let cfg = LiveConfig::default();
@@ -2824,4 +2834,82 @@ fn a_lone_actor_asked_for_is_pending() {
     g.go_to_town();
     g.until(|g| g.ai.pending() == 0);
     assert_eq!(g.ai.known(), 1, "read");
+}
+
+/// The innkeeper as one who persists with the town: read for the town's
+/// cell only while the player is in it.
+fn kept_by_the_town(hour: f64) -> Game {
+    let world = fx::located_doors_world().expect("fixture");
+    let mut g = Game::build_in(world, hour, records(), true, 60.0);
+    let people: PeopleReader = Arc::new(|cell: GlobalFormId, at: &Whereabouts| {
+        let town = gid(fx::TOWN_LOCATION);
+        let comes = at.here.contains(&town)
+            && !at.was.as_ref().is_some_and(|was| was.contains(&town));
+        (cell == gid(fx::TOWN_CELL) && comes).then(|| People {
+            read: people_of(cell),
+            persisting: vec![(gid(ACTOR), town)],
+        })
+    });
+    let cfg = LiveConfig::default();
+    g.ai = LiveAi::with_readers(cfg, records(), Arc::new(|_, _| None), people).expect("worker");
+    g.ai.attach(&mut g.host);
+    g.go_to_town();
+    g
+}
+
+/// Outside the town's cell, which stays shown.
+const AWAY_FROM_TOWN: Vec3 = Vec3::new(20_000.0, 8900.0, 0.0);
+
+fn settle(g: &mut Game) {
+    g.until(|g| g.ai.pending() == 0);
+    for _ in 0..5 {
+        g.frame();
+    }
+}
+
+#[test]
+fn one_who_persists_with_a_location_is_there_while_the_player_is() {
+    let mut g = kept_by_the_town(10.0);
+    g.player = AWAY_FROM_TOWN;
+    settle(&mut g);
+    assert_eq!((g.ai.unseen(), g.ai.known()), (0, 0), "not there yet");
+    for _ in 0..2 {
+        g.player = IN_TOWN;
+        g.until(|g| g.ai.is_unseen(gid(ACTOR)));
+        g.player = AWAY_FROM_TOWN;
+        settle(&mut g);
+        assert_eq!((g.ai.unseen(), g.ai.known()), (0, 0), "forgotten");
+        assert!(g.ai.offstage(gid(ACTOR)).is_none());
+    }
+    // A load asks anew.
+    g.player = IN_TOWN;
+    g.until(|g| g.ai.is_unseen(gid(ACTOR)));
+    g.ai.loaded(Vec::new());
+    assert_eq!((g.ai.unseen(), g.ai.known()), (0, 0));
+    g.until(|g| g.ai.is_unseen(gid(ACTOR)));
+}
+
+#[test]
+fn one_the_runtime_was_told_of_stays_when_the_player_leaves() {
+    let mut g = kept_by_the_town(23.0);
+    g.until(|g| g.running() && g.shown());
+    assert_eq!(g.position(), Some(BED));
+    g.player = AWAY_FROM_TOWN;
+    settle(&mut g);
+    assert!(g.running() && g.shown());
+    assert!(g.position().is_some_and(|at| at.distance(BED) < 64.0));
+}
+
+#[test]
+fn one_dead_where_he_was_placed_is_not_taken_to_his_post() {
+    let mut g = kept_by_the_town(10.0);
+    g.player = AWAY_FROM_TOWN;
+    settle(&mut g);
+    let at = g.position();
+    g.script("Kill", vec![Value::None]);
+    g.player = IN_TOWN;
+    settle(&mut g);
+    assert_eq!((g.ai.unseen(), g.ai.known()), (0, 0));
+    assert_eq!(g.position(), at);
+    assert!(!g.running() && !g.shown());
 }

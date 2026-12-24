@@ -164,8 +164,27 @@ fn interior_owned(id: u32, edid: &str, full: &str, owner: Option<u32>, refs: &[u
     v
 }
 
+/// The town's location, part of [`HOLD_LOCATION`], in
+/// [`located_doors_world`].
+pub const TOWN_LOCATION: u32 = 0x920;
+pub const HOLD_LOCATION: u32 = 0x921;
+/// Inn, in [`located_doors_world`]: a temporary actor who persists with
+/// [`TOWN_LOCATION`].
+pub const INN_PATRON: u32 = 0xA07;
+
 /// `Doors.esm`'s bytes.
 pub fn doors_plugin() -> Vec<u8> {
+    plugin(false)
+}
+
+/// [`doors_world`], its town cell in [`TOWN_LOCATION`] and
+/// [`INN_PATRON`] in the inn.
+pub fn located_doors_world() -> Result<Arc<World<'static>>> {
+    world_of(vec![("Doors.esm", plugin(true))])
+}
+
+/// [`doors_plugin`], with the locations when `located`.
+fn plugin(located: bool) -> Vec<u8> {
     let mut f = tes4(1, 0, &[], None);
     f.extend(group(
         *b"STAT",
@@ -221,6 +240,27 @@ pub fn doors_plugin() -> Vec<u8> {
         &base(b"NPC_", INNKEEPER_BASE, "Innkeeper", Some("Hulda"), None),
     ));
 
+    let patron = placed(
+        b"ACHR",
+        INN_PATRON,
+        0,
+        INNKEEPER_BASE,
+        [60.0, 60.0, 0.0],
+        &[sub(b"XLCN", &TOWN_LOCATION.to_le_bytes())],
+    );
+    if located {
+        let town = [
+            sub(b"EDID", &zstr("Town")),
+            sub(b"PNAM", &HOLD_LOCATION.to_le_bytes()),
+        ]
+        .concat();
+        let locations = [
+            record(b"LCTN", 0, TOWN_LOCATION, &town),
+            record(b"LCTN", 0, HOLD_LOCATION, &sub(b"EDID", &zstr("Hold"))),
+        ];
+        f.extend(group(*b"LCTN", 0, &locations.concat()));
+    }
+
     let inn_refs = [
         placed(
             b"REFR",
@@ -263,6 +303,7 @@ pub fn doors_plugin() -> Vec<u8> {
             &[],
         ),
         placed(b"REFR", INN_BOTTLE, 0, BOTTLE_BASE, [60.0, 0.0, 40.0], &[]),
+        if located { patron } else { Vec::new() },
     ]
     .concat();
     let cellar_refs = placed(
@@ -335,7 +376,11 @@ pub fn doors_plugin() -> Vec<u8> {
     let mut xclc = TOWN_GRID.0.to_le_bytes().to_vec();
     xclc.extend(TOWN_GRID.1.to_le_bytes());
     xclc.extend(0u32.to_le_bytes());
-    let mut cell = record(b"CELL", 0, TOWN_CELL, &sub(b"XCLC", &xclc));
+    let mut town = sub(b"XCLC", &xclc);
+    if located {
+        town.extend(sub(b"XLCN", &TOWN_LOCATION.to_le_bytes()));
+    }
+    let mut cell = record(b"CELL", 0, TOWN_CELL, &town);
     let label = TOWN_CELL.to_le_bytes();
     cell.extend(group(
         label,

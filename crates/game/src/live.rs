@@ -52,7 +52,8 @@
 //!
 //! A persistent actor of a cell never read, which a package of its own
 //! sends into a shown cell, is read with that cell and stands where its
-//! package has it (`live/people.rs`, [`Census`]).
+//! package has it; so is a temporary one whose persist location the
+//! player is in (`live/people.rs`, [`Census`]).
 //!
 //! # Places in another space
 //!
@@ -113,8 +114,9 @@
 //!   lead to, [`LiveConfig::explore_budget`] spaces per read), up to
 //!   [`crate::routes::MAX_HOPS`] doors deep.
 //! - Actors of cells never loaded are known only when a package of theirs
-//!   sends them into a shown cell ([`Census`]): not one a quest alias's
-//!   package or a script sends there.
+//!   sends them into a shown cell ([`Census`]), and are persistent or
+//!   persist with the player's location: not one a quest alias's package
+//!   or a script sends there.
 //! - An actor going home to a cell of the shown space that is not shown
 //!   stays hidden until that cell loads.
 //! - A load door counts as reached within [`LiveConfig::door_reach`].
@@ -128,7 +130,7 @@ mod followers;
 mod people;
 
 pub use followers::CATCH_UP;
-pub use people::Census;
+pub use people::{Census, People, Whereabouts};
 
 use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 use std::ops::Bound;
@@ -360,18 +362,23 @@ pub type CellReader = Arc<dyn Fn(GlobalFormId) -> Option<CellAi> + Send + Sync>;
 /// reference and base (on the worker; [`CellAi::read_actor`]).
 pub type ActorReader = Arc<dyn Fn(GlobalFormId, GlobalFormId) -> Option<CellActor> + Send + Sync>;
 
+/// Reads the people sent into a cell from others, for a player where
+/// [`Whereabouts`] says (on the worker).
+pub type PeopleReader =
+    Arc<dyn Fn(GlobalFormId, &Whereabouts) -> Option<People> + Send + Sync>;
+
 /// What the worker is asked for.
 enum Ask {
     Cell(GlobalFormId),
     /// The people sent into a cell from others ([`Census`]).
-    People(GlobalFormId),
+    People(GlobalFormId, Whereabouts),
     Actor(GlobalFormId, GlobalFormId),
 }
 
 /// What it answers.
 enum Answer {
     Cell(GlobalFormId, Option<Box<CellAi>>),
-    People(GlobalFormId, Option<Box<CellAi>>),
+    People(GlobalFormId, Option<Box<People>>),
     Actor(GlobalFormId, GlobalFormId, Option<Box<CellActor>>),
 }
 
@@ -493,10 +500,18 @@ pub struct LiveAi {
     /// The people each shown cell's census read listed, the cells whose
     /// read is awaited, and the reads not applied yet.
     people: HashMap<GlobalFormId, Vec<GlobalFormId>>,
-    asked_people: HashSet<GlobalFormId>,
-    held_people: Vec<(GlobalFormId, CellAi)>,
+    /// Reads of a cell's people asked for and not answered.
+    asked_people: HashMap<GlobalFormId, u32>,
+    held_people: Vec<(GlobalFormId, People)>,
     /// Away actors the runtime was not told of ([`people`]).
     unseen: HashSet<GlobalFormId>,
+    /// The persist location of each temporary actor read as one of a
+    /// cell's people ([`people`]).
+    persisting: HashMap<GlobalFormId, GlobalFormId>,
+    /// The cell the player stands in, and his location with those it is
+    /// part of.
+    player_at: Option<GlobalFormId>,
+    locations: Arc<[GlobalFormId]>,
     /// Where each running actor was last written to the runtime, and
     /// the grid cell then (in a worldspace).
     written: HashMap<GlobalFormId, Written>,
@@ -811,17 +826,17 @@ impl LiveAi {
         };
         let (people_world, people_assets) = (Arc::clone(&world), assets.clone());
         let people_doors = explore_doors.clone();
-        let people: CellReader = Arc::new(move |cell| {
+        let people: PeopleReader = Arc::new(move |cell, at| {
             std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
                 let census = census.get_or_init(|| Census::read(&people_world));
-                let mut c = people::read_people(&people_world, census, cell, capsule)?;
+                let mut p = people::read_people(&people_world, census, cell, at, capsule)?;
                 if let Some(assets) = &people_assets {
-                    for a in &mut c.actors {
+                    for a in &mut p.read.actors {
                         assets.fill_actor(a);
                     }
                 }
-                people_doors(&people_world, &mut c);
-                Some(c)
+                people_doors(&people_world, &mut p.read);
+                Some(p)
             }))
             .ok()
             .flatten()
@@ -864,17 +879,17 @@ impl LiveAi {
         reader: CellReader,
         actors: ActorReader,
     ) -> std::io::Result<LiveAi> {
-        LiveAi::with_readers(cfg, reader, actors, Arc::new(|_| None))
+        LiveAi::with_readers(cfg, reader, actors, Arc::new(|_, _| None))
     }
 
     /// [`LiveAi::with_actor_reader`], reading the people sent into each
-    /// shown cell from elsewhere with `people`: a [`CellAi`] of actors,
-    /// each with its record's cell.
+    /// shown cell from elsewhere with `people`: [`People`], each actor
+    /// with its record's cell.
     pub fn with_readers(
         cfg: LiveConfig,
         reader: CellReader,
         actors: ActorReader,
-        people: CellReader,
+        people: PeopleReader,
     ) -> std::io::Result<LiveAi> {
         let (requests, rx) = channel::<Ask>();
         let (tx, results) = channel();
@@ -884,7 +899,9 @@ impl LiveAi {
                 while let Ok(ask) = rx.recv() {
                     let answer = match ask {
                         Ask::Cell(cell) => Answer::Cell(cell, reader(cell).map(Box::new)),
-                        Ask::People(cell) => Answer::People(cell, people(cell).map(Box::new)),
+                        Ask::People(cell, at) => {
+                            Answer::People(cell, people(cell, &at).map(Box::new))
+                        }
                         Ask::Actor(id, base) => {
                             Answer::Actor(id, base, actors(id, base).map(Box::new))
                         }
@@ -912,9 +929,12 @@ impl LiveAi {
             away: BTreeMap::new(),
             visiting: HashSet::new(),
             people: HashMap::new(),
-            asked_people: HashSet::new(),
+            asked_people: HashMap::new(),
             held_people: Vec::new(),
             unseen: HashSet::new(),
+            persisting: HashMap::new(),
+            player_at: None,
+            locations: Arc::default(),
             written: HashMap::new(),
             here: None,
             ways: Ways::default(),
@@ -1231,6 +1251,9 @@ impl LiveAi {
         self.asked_people.clear();
         self.held_people.clear();
         self.unseen.clear();
+        self.persisting.clear();
+        self.player_at = None;
+        self.locations = Arc::default();
         self.ways_for = None;
         self.toward_for = None;
         self.cursor = None;
@@ -1282,7 +1305,8 @@ impl LiveAi {
     /// Cells, their people and lone actors asked for and not applied yet.
     pub fn pending(&self) -> usize {
         let cells = self.pending.len() + self.held.len();
-        let people = self.asked_people.len() + self.held_people.len();
+        let asked: u32 = self.asked_people.values().sum();
+        let people = asked as usize + self.held_people.len();
         cells + people + self.asked.len() + self.arrived.len()
     }
 
@@ -1373,6 +1397,7 @@ impl LiveAi {
             self.here = here;
             self.dirty = true;
         }
+        self.follow_location(world, player, cells);
         if self.sync_cells(cells) {
             self.dirty = true;
         }
@@ -1775,6 +1800,7 @@ impl LiveAi {
     /// Drops what was read about an actor.
     fn forget_known(&mut self, actor: GlobalFormId) {
         self.known.remove(&actor);
+        self.persisting.remove(&actor);
         self.driver.set_alias_packages(actor, Vec::new());
     }
 
@@ -1798,8 +1824,7 @@ impl LiveAi {
                 // The worker lives as long as the receiver; a send can
                 // only fail once it died, and then nothing loads.
                 let _ = self.requests.send(Ask::Cell(cell));
-                self.asked_people.insert(cell);
-                let _ = self.requests.send(Ask::People(cell));
+                self.ask_people(cell, None);
             }
         }
         changed
@@ -1876,13 +1901,18 @@ impl LiveAi {
                 Answer::People(cell, read) => {
                     // (One asked before a load and answered after is the
                     // same record data.)
-                    if self.asked_people.remove(&cell)
-                        && self.active.contains_key(&cell)
-                        && let Some(c) = read
-                    {
-                        self.held_people.push((cell, *c));
-                    } else if let Some(c) = read {
-                        self.keep_doors(c.doors);
+                    if let Some(n) = self.asked_people.get_mut(&cell) {
+                        *n -= 1;
+                        if *n == 0 {
+                            self.asked_people.remove(&cell);
+                        }
+                    }
+                    if let Some(p) = read {
+                        if self.active.contains_key(&cell) {
+                            self.held_people.push((cell, *p));
+                        } else {
+                            self.keep_doors(p.read.doors);
+                        }
                     }
                     continue;
                 }
