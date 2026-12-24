@@ -8,6 +8,9 @@
 //! events scripts send (`PlayAnimation`) and gives back the events the
 //! graph raised and how far its nodes moved. Only graphs on the way
 //! somewhere are stepped: one that stands still costs nothing per frame.
+//! A graph is first stepped when sent an event, so a model that moves by
+//! itself (the Eye of Magnus, cave worms) stands still when loaded (issue
+//! #478).
 //!
 //! Models whose graph plays the NIF's own sequences instead (word walls,
 //! dwemer astrolabes) get their graph, and their events reach scripts;

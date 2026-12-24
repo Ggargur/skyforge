@@ -2,6 +2,14 @@
 //! the references that name it as their parent, which is how a lever
 //! opens its gate.
 //!
+//! Activating them is part of the parent's default processing: a blocked
+//! or locked parent activates none, and `Activate(x, true)` activates them
+//! through a block. So say the game's script sources (`Scripts.zip`):
+//! `ActivateAgainAfterDelay`, `dunDustmansCairnLever` and
+//! `DLC2defaultSlottedItemActivatorScript` block their activation and call
+//! `Activate(self, true)` when the gate is to move; `Tripwire` unblocks,
+//! activates and blocks again.
+//!
 //! After the Creation Kit wiki's "Reference" page, Activate Parents tab (read
 //! as an excerpt of a web search): activating any parent activates the
 //! child, the parent being the activator; a delay is in seconds; "Parent
@@ -12,7 +20,7 @@
 //! wait has to be saved), and so is one placed in another cell than its
 //! parent.
 
-use std::collections::{HashMap, HashSet, VecDeque};
+use std::collections::HashMap;
 use std::sync::Arc;
 
 use sky_loadorder::GlobalFormId;
@@ -49,16 +57,14 @@ pub(crate) fn parent_only(world: &World<'_>, id: GlobalFormId) -> bool {
     })
 }
 
-/// What activating `parent` activates with no delay, and their own
-/// children in turn: each once, as (child, its parent), nearest first.
+/// The references activating `parent` activates with no delay.
 pub(crate) fn children(
     cells: &mut Cells,
     world: &World<'_>,
     parent: GlobalFormId,
-) -> Vec<(GlobalFormId, GlobalFormId)> {
-    let mut out = Vec::new();
+) -> Vec<GlobalFormId> {
     let Some(cell) = world.reference_cell(parent) else {
-        return out;
+        return Vec::new();
     };
     let of = cells.entry(cell).or_insert_with(|| {
         let mut map = Children::new();
@@ -71,15 +77,5 @@ pub(crate) fn children(
         }
         Arc::new(map)
     });
-    let mut seen = HashSet::from([parent]);
-    let mut next = VecDeque::from([parent]);
-    while let Some(p) = next.pop_front() {
-        for &child in of.get(&p).into_iter().flatten() {
-            if seen.insert(child) {
-                out.push((child, p));
-                next.push_back(child);
-            }
-        }
-    }
-    out
+    of.get(&parent).cloned().unwrap_or_default()
 }

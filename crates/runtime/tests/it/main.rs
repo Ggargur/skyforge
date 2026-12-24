@@ -3,6 +3,7 @@
 //! line here. One file's tests: `cargo test -p sky-runtime --test it <file>::`.
 
 mod activate_parents;
+mod activate_parents_real;
 mod actor_bodies;
 mod actor_traits;
 mod alias_area;

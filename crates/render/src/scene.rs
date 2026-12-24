@@ -60,9 +60,6 @@ use sky_hkx::graph::{ClipSample, MAX_CLIPS};
 mod alpha;
 #[path = "scene_body.rs"]
 mod body;
-/// Per NIF block of a shape, how far it has moved in model space.
-pub type NodePoses = Arc<Vec<(u32, Mat4)>>;
-
 #[path = "scene_doors.rs"]
 mod doors;
 #[path = "scene_effects.rs"]
@@ -82,6 +79,9 @@ pub use effects::{
 };
 pub use grass::GRASS_UPLOADS_PER_UPDATE;
 pub use lod::LOD_UPLOADS_PER_UPDATE;
+
+/// Per NIF block of a shape, how far it has moved in model space.
+pub type NodePoses = Arc<Vec<(u32, Mat4)>>;
 
 /// Animated actors farther than this from the camera (game units, about
 /// one exterior cell) are not re-posed; they keep their last pose. A

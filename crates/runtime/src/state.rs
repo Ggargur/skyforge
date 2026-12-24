@@ -230,6 +230,9 @@ pub(crate) enum Command {
         target: GlobalFormId,
         activator: Option<GlobalFormId>,
         default_only: bool,
+        /// The target's `BlockActivation` when `Activate` was called;
+        /// `None` from a save that did not keep it.
+        blocked: Option<bool>,
     },
     /// A melee hit: `OnHit` to the target's scripts.
     Hit {

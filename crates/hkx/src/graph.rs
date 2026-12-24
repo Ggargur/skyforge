@@ -1750,8 +1750,6 @@ impl Instance {
         }
     }
 
-    /// Names of the current states of the active state machines, root
-    /// first (for tests and debugging).
     /// The state each running state machine is in, by node.
     pub fn machine_states(&self) -> Vec<(u64, i32)> {
         let mut out: Vec<(u64, i32)> = self
@@ -1766,6 +1764,8 @@ impl Instance {
         out
     }
 
+    /// Names of the current states of the active state machines, root
+    /// first (for tests and debugging).
     pub fn active_states(&self, p: &Project) -> Vec<String> {
         let mut out: Vec<(u64, String)> = self
             .slots

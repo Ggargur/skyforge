@@ -179,7 +179,9 @@ Their `UserControlled` clips, the frames they rest in, stand at their start
 time (TODO(unverified): `userControlledTimeFraction` is not read).
 
 Not done (issue #478): what state an object was left in is not kept across
-an unload, a save or a load, so it starts again as its project does; models
+an unload, a save or a load, so it starts again as its project does unless
+a script restores it (`default2StateActivator`'s `OnLoad` plays its opened
+animation, so the Bleak Falls portcullis stands open again); models
 whose graph plays the NIF's own sequences do not move; the clips' sounds;
 an object that is disabled keeps its graph; an object created at run time,
 and one whose base is not an `ACTI` (furniture, traps of another kind), has
@@ -376,16 +378,26 @@ In order:
    - containers, actors and items are logged.
 2. `OnActivate` is sent.
 3. `OnOpen` or `OnClose` is sent.
-4. The references that have this one as their activate parent (`XAPR`) are
-   activated by it, and theirs in turn: how a lever opens its gate. One
-   with "Parent Activate Only" (`XAPD`) takes no direct activation, only its
-   parent's or a script's. `Activate(x, true)` activates no child
-   (TODO(unverified)). After the Creation Kit wiki's "Reference" page,
-   Activate Parents tab (read as a web search's excerpt). A child with a
-   delay, or placed in another cell than its parent, is left alone
-   (issue #478).
+4. When step 1 ran, the references that have this one as their activate
+   parent (`XAPR`) are activated by it, and theirs in turn: how a lever
+   opens its gate. A child passes on to its own only when its step 1 ran.
+   One with "Parent Activate Only" (`XAPD`) takes no direct activation,
+   only its parent's or a script's. After the Creation Kit wiki's
+   "Reference" page, Activate Parents tab (read as a web search's excerpt).
+   A child with a delay, or placed in another cell than its parent, is left
+   alone (issue #478).
 
-`BlockActivation` skips step 1.
+Step 4 is part of the default processing: a blocked reference activates no
+child, and its `Activate(x, true)` does. The game's script sources
+(`Scripts.zip`) show it: `ActivateAgainAfterDelay`,
+`dunDustmansCairnLever` and `DLC2defaultSlottedItemActivatorScript` block
+their activation and call `Activate(self, true)` when the gate is to move;
+`Tripwire` unblocks, activates and blocks again. A locked reference refuses
+step 1, so its children wait until it has been opened (TODO(unverified)).
+
+`BlockActivation` skips steps 1 and 4. It counts as it was when
+`Activate` was called: the call is applied after the scripts' slice, by when
+the script may have blocked again.
 
 ### Living actors
 

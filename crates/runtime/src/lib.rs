@@ -348,6 +348,8 @@
 //!   ones are searched), items, books, furniture and flora report the
 //!   menu or action the original would start. Activators have no default
 //!   processing.
+//!   When it ran (neither blocked nor locked), the reference's activate
+//!   children are activated too (`activate_parents`).
 //! - Alias event forwarding: an event sent to a form with
 //!   [`Runtime::send_event`] (`OnActivate` is the only one the runtime
 //!   sends today) goes to the form's own scripts and then to the scripts

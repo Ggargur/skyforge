@@ -488,11 +488,11 @@ pub struct Placed<'a> {
     pub persistent_location: Option<FormRef>,
     /// `XLRL`: location reference (4 bytes; absent from vanilla data).
     pub location_reference: Option<FormRef>,
-    /// `XLKR`: linked references as (keyword, reference); the keyword is
     /// `XAPR`: the activate parents, each with its delay in seconds.
     pub activate_parents: Vec<(FormRef, f32)>,
     /// `XAPD` bit 0: only its activate parents (and scripts) activate it.
     pub parent_activate_only: bool,
+    /// `XLKR`: linked references as (keyword, reference); the keyword is
     /// absent in the 4-byte form.
     pub linked_refs: Vec<(Option<FormRef>, FormRef)>,
     /// `XHOR`: the horse a placed actor rides when its package asks (xEdit

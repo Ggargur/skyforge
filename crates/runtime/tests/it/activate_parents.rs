@@ -3,6 +3,7 @@ use crate::common;
 
 use common::*;
 use sky_esp::testutil::{group, record, sub, tes4, zstr};
+use sky_papyrus::{ObjRef, Value};
 use sky_runtime::Runtime;
 
 const DOOR: u32 = 0x800;
@@ -75,4 +76,82 @@ fn a_script_activates_a_parents_only_reference() {
     call(&mut rt, gate, "Activate", vec![sky_papyrus::Value::None]);
     rt.run_ops(1_000_000);
     assert!(open(&mut rt, GATE) && open(&mut rt, BEYOND));
+}
+
+fn gid(l: u32) -> sky_loadorder::GlobalFormId {
+    sky_loadorder::GlobalFormId::new(0, l)
+}
+
+fn reference(id: u32) -> ObjRef {
+    ObjRef::new(sky_runtime::form_handle(gid(id)), "ObjectReference")
+}
+
+fn block(rt: &mut Runtime, id: u32, on: bool) {
+    call(rt, reference(id), "BlockActivation", vec![Value::Bool(on)]);
+}
+
+#[test]
+fn a_blocked_parent_keeps_its_child_until_its_script_activates_it() {
+    let mut rt = booted();
+    let player = rt.player();
+    block(&mut rt, LEVER, true);
+    rt.activate(gid(LEVER), Some(player));
+    assert!(!open(&mut rt, GATE), "the block holds the child too");
+    // `Activate(self, true)`: the default processing, block or not.
+    call(
+        &mut rt,
+        reference(LEVER),
+        "Activate",
+        vec![Value::None, Value::Bool(true)],
+    );
+    assert!(open(&mut rt, GATE) && open(&mut rt, BEYOND));
+}
+
+#[test]
+fn a_script_that_unblocks_activates_and_blocks_again_activates_the_child_once() {
+    let mut rt = booted();
+    block(&mut rt, LEVER, true);
+    // All three in one slice, as a `tripwire` script runs them.
+    let vm = rt.vm_mut();
+    vm.call_method(
+        reference(LEVER),
+        "BlockActivation",
+        vec![Value::Bool(false)],
+    );
+    vm.call_method(reference(LEVER), "Activate", vec![Value::None]);
+    vm.call_method(reference(LEVER), "BlockActivation", vec![Value::Bool(true)]);
+    rt.run_ops(1_000_000);
+    assert!(open(&mut rt, LEVER) && open(&mut rt, GATE));
+}
+
+#[test]
+fn a_block_set_after_the_call_does_not_hold_it_back() {
+    let mut rt = booted();
+    let vm = rt.vm_mut();
+    vm.call_method(reference(LEVER), "Activate", vec![Value::None]);
+    vm.call_method(reference(LEVER), "BlockActivation", vec![Value::Bool(true)]);
+    rt.run_ops(1_000_000);
+    assert!(open(&mut rt, LEVER) && open(&mut rt, GATE));
+}
+
+#[test]
+fn a_blocked_link_passes_nothing_on() {
+    let mut rt = booted();
+    let player = rt.player();
+    block(&mut rt, GATE, true);
+    rt.activate(gid(LEVER), Some(player));
+    assert!(open(&mut rt, LEVER));
+    assert!(!open(&mut rt, GATE) && !open(&mut rt, BEYOND));
+}
+
+#[test]
+fn a_locked_parent_activates_its_child_once_it_has_opened() {
+    let mut rt = booted();
+    let player = rt.player();
+    call(&mut rt, reference(LEVER), "Lock", vec![Value::Bool(true)]);
+    rt.activate(gid(LEVER), Some(player));
+    assert!(!open(&mut rt, GATE), "a refused try");
+    call(&mut rt, reference(LEVER), "Lock", vec![Value::Bool(false)]);
+    rt.activate(gid(LEVER), Some(player));
+    assert!(open(&mut rt, GATE), "once, so the gate does not end shut");
 }

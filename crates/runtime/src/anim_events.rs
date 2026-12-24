@@ -40,7 +40,8 @@
 //! * A loaded `ACTI` whose model names a behavior project has a graph too
 //!   (levers, gates, pillars: the host's `objects` module). It starts in
 //!   the project's start state: what state it was left in is not kept
-//!   across an unload or a load yet (issue #478).
+//!   across an unload or a load yet (issue #478), so only what a script's
+//!   `OnLoad` restores comes back.
 //!
 //! Unverified: `PlayIdle` does not check the idle's conditions;
 //! `PlayAnimation` and `SendAnimationEvent` report success when the graph

@@ -490,14 +490,16 @@ impl Runtime {
     }
 
     /// The default processing, `OnActivate` and `OnOpen`/`OnClose` of one
-    /// reference.
+    /// reference. `blocked` is its `BlockActivation` as it was when a
+    /// script called `Activate`; `None` takes it as it stands.
     fn activate_one(
         &mut self,
         target: GlobalFormId,
         activator: Option<GlobalFormId>,
         default_only: bool,
+        blocked: Option<bool>,
     ) -> (usize, DefaultAction) {
-        let action = self.default_processing(target, default_only);
+        let action = self.default_processing(target, default_only, blocked);
         let arg = self.activator_value(activator);
         let handlers = if default_only {
             0
@@ -509,16 +511,25 @@ impl Runtime {
     }
 
     /// Activates the references that have `parent` as their activate
-    /// parent ([`crate::activate_parents`]).
+    /// parent ([`crate::activate_parents`]), and theirs in turn, each once.
+    /// Part of the default processing: the caller's ran, and a child passes
+    /// on to its own only when its does.
     fn activate_children(&mut self, parent: GlobalFormId) {
-        let found = {
-            let mut st = lock(&self.shared);
-            let world = Arc::clone(&st.world);
-            crate::activate_parents::children(&mut st.activate_parents, &world, parent)
-        };
-        for (child, by) in found {
-            if !self.is_disabled(child) {
-                self.activate_one(child, Some(by), false);
+        let mut seen = HashSet::from([parent]);
+        let mut next = VecDeque::from([parent]);
+        while let Some(by) = next.pop_front() {
+            let found = {
+                let mut st = lock(&self.shared);
+                let world = Arc::clone(&st.world);
+                crate::activate_parents::children(&mut st.activate_parents, &world, by)
+            };
+            for child in found {
+                if seen.insert(child)
+                    && !self.is_disabled(child)
+                    && self.activate_one(child, Some(by), false, None).1.ran()
+                {
+                    next.push_back(child);
+                }
             }
         }
     }
@@ -527,7 +538,8 @@ impl Runtime {
     /// the default processing runs (unless `BlockActivation` is on; see
     /// [`DefaultAction`]), then `OnActivate(activator)` goes to the
     /// target's scripts and aliases, then `OnOpen`/`OnClose` when a door
-    /// swung. A teleport is returned, not applied: moving the player is
+    /// swung. When the default processing ran, the target's activate
+    /// children are activated too. A teleport is returned, not applied: moving the player is
     /// the host's job.
     pub fn activate(&mut self, target: GlobalFormId, activator: Option<GlobalFormId>) -> Activated {
         // "Parent Activate Only": not for who activates it directly.
@@ -537,8 +549,10 @@ impl Runtime {
                 action: DefaultAction::None,
             };
         }
-        let (handlers, action) = self.activate_one(target, activator, false);
-        self.activate_children(target);
+        let (handlers, action) = self.activate_one(target, activator, false, None);
+        if action.ran() {
+            self.activate_children(target);
+        }
         Activated { handlers, action }
     }
 
@@ -562,7 +576,12 @@ impl Runtime {
     }
 
     /// Decides and applies the default processing of activating `target`.
-    fn default_processing(&mut self, target: GlobalFormId, ignore_block: bool) -> DefaultAction {
+    fn default_processing(
+        &mut self,
+        target: GlobalFormId,
+        ignore_block: bool,
+        blocked: Option<bool>,
+    ) -> DefaultAction {
         let mut st = lock(&self.shared);
         let Some(r) = st.reference(target) else {
             return DefaultAction::None;
@@ -570,7 +589,7 @@ impl Runtime {
         let (sig, base) = (r.signature, r.base);
         let mut facts = Facts {
             kind: "Form",
-            blocked: r.activation_blocked,
+            blocked: blocked.unwrap_or(r.activation_blocked),
             locked: r.locked,
             lock_level: r.lock_level,
             open_state: r.open_state,
@@ -768,13 +787,10 @@ impl Runtime {
                     target,
                     activator,
                     default_only,
+                    blocked,
                 } => {
-                    let (_, action) = self.activate_one(target, activator, default_only);
-                    // TODO(unverified): that the default processing
-                    // alone activates no child. A script that blocks its
-                    // activation and calls `Activate(x, true)` from
-                    // `OnActivate` would otherwise move its gate twice.
-                    if !default_only {
+                    let (_, action) = self.activate_one(target, activator, default_only, blocked);
+                    if action.ran() {
                         self.activate_children(target);
                     }
                     if let DefaultAction::Teleport(t) = action {
