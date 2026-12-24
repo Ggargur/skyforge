@@ -38,6 +38,8 @@ impl<A: AudioOut> Session<A> {
         let autosave = self.saves.flow.arrived();
         let journey = self.journey.take();
         self.forget_furniture();
+        // The doors around where he lands count as entered.
+        self.auto_doors.forget();
         // A swing under way does not reach through the door.
         if let Some(ai) = self.ai.as_mut() {
             ai.driver.combat.player_end_swing();
