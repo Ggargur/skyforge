@@ -29,11 +29,13 @@ opt-level = 1
 # of every test binary.
 debug = "line-tables-only"
 
-# The engine below the game is optimised fully too. The tests that play the game
-# spend their time in it, and the generic code of a dependency is compiled into
-# the crate that uses it: rapier's character step into sky-physics. sky-runtime
-# and sky-save are left out: most changes touch them, and would wait longer for
-# their build.
+# Most of the engine below the game is optimised fully too: the tests that play
+# the game spend much of their time there, above all in sky-world, sky-esp and
+# sky-records and in the standard library's generic code, which is compiled into
+# the crate that uses it. Left out are sky-runtime and sky-save, because most
+# changes touch one of them and would wait longer for the build, and sky-audio,
+# sky-dds, sky-render, sky-tri and sky-ui, where those tests spend next to no
+# time.
 [profile.dev.package]
 sky-ai = { opt-level = 3 }
 sky-bsa = { opt-level = 3 }
