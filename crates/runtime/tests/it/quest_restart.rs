@@ -8,7 +8,8 @@ use sky_papyrus::{MemoryLog, MemorySource, ObjRef, Value};
 use sky_records::quest::{
     LOG_COMPLETE_QUEST, QUEST_ALLOW_REPEATED_STAGES, QUEST_RUN_ONCE, STAGE_START_UP,
 };
-use sky_runtime::{Runtime, form_handle};
+use sky_runtime::quest::MAX_LOG;
+use sky_runtime::{EarlierRun, Runtime, form_handle};
 
 use crate::common::*;
 use crate::natives_census::{ARCHIVES, Archives, MASTERS};
@@ -329,4 +330,17 @@ fn a_companions_radiant_quest_runs_twice() {
     assert_eq!(rows(&rt), [(true, false), (false, true)]);
     finish(&mut rt);
     assert_eq!(counted(&mut rt), 1, "a radiant quest counts once");
+}
+
+#[test]
+fn a_saves_earlier_runs_are_checked() {
+    let run = EarlierRun::default();
+    let at = |id| (gid(id), run.clone());
+    assert!(EarlierRun::check(&[at(JOB), at(ONCE)]).is_ok());
+    assert!(EarlierRun::check(&[at(JOB), at(JOB)]).is_err(), "twice");
+    let long = EarlierRun {
+        log: vec![(10, 0); MAX_LOG + 1],
+        ..EarlierRun::default()
+    };
+    assert!(EarlierRun::check(&[(gid(JOB), long)]).is_err());
 }
