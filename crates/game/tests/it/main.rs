@@ -30,6 +30,7 @@ mod crafting_real;
 mod created_real;
 mod creatures_real;
 mod death_real;
+mod destruction_real;
 mod door_swing_real;
 mod doors;
 mod doors_real;

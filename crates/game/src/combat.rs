@@ -136,6 +136,7 @@ use sky_physics::CollisionWorld;
 use sky_physics::Gait;
 use sky_runtime::Runtime;
 use sky_runtime::actor_values::{Hit, HitOutcome, NAMES};
+use sky_runtime::destruction::ObjectHit;
 use sky_runtime::magic::{Cast, MagicItem};
 pub use sky_runtime::regard::attacks_on_sight;
 use sky_runtime::traps::{ObjectShot, TrapHit};
@@ -154,6 +155,7 @@ pub mod detection;
 pub mod killmove;
 mod magic;
 mod object_magic;
+mod objects;
 pub mod player_turn;
 pub mod shout;
 pub mod style;
@@ -3516,6 +3518,7 @@ impl Combat {
         let list = std::mem::take(&mut self.arrows.list);
         let mut keep = Vec::with_capacity(list.len());
         let player_alive = !rt.is_dead(player.0);
+        let things = objects::Things::of(rt);
         for mut a in list {
             if let Some(stuck) = &mut a.stuck {
                 *stuck += dt;
@@ -3572,6 +3575,24 @@ impl Combat {
             }
             if a.shooter != player.0 && player_alive {
                 consider(player.0, player.1, PLAYER_RADIUS, PLAYER_HEIGHT);
+            }
+            // A thing that breaks, met before anyone and before the
+            // wall (its own collision lies within its bounds).
+            if a.spell.is_none()
+                && let Some((t, thing)) = things.crossed(from, to)
+                && best.is_none_or(|(b, _)| t <= b)
+                && wall.is_none_or(|w| t <= w)
+            {
+                let hit = ObjectHit {
+                    attacker: a.trap.is_none().then_some(a.shooter),
+                    source: a.weapon,
+                    damage: a.raw,
+                    ..Default::default()
+                };
+                rt.hit_object(thing, hit);
+                self.burst(&a, from + seg * t);
+                self.arrows.drop_id(a.id);
+                continue;
             }
             match (best, wall) {
                 (Some((t, target)), wall) if wall.is_none_or(|w| t <= w) => {

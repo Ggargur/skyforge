@@ -333,6 +333,11 @@ impl Runtime {
         let class = lock(&self.shared).form_type(id);
         let scripts = self.form_scripts(id);
         if scripts.is_empty() {
+            // An actor with no script of its own is still an `Actor`: one
+            // held as an `ObjectReference` casts back (Arvel in his web).
+            if class == "Actor" {
+                let _ = self.vm.set_native_type(form_handle(id), class);
+            }
             self.scriptless.insert(id);
             return 0;
         }

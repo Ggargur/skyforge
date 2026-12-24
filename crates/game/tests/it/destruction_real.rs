@@ -1,0 +1,164 @@
+//! The webs that close the way through Bleak Falls Barrow and Ustengrav,
+//! broken with an iron sword's blows. `SKYRIM_DATA=... cargo test -p
+//! sky-game --test it destruction_real:: -- --ignored --nocapture`.
+
+use glam::{Vec2, Vec3};
+use sky_game::adapt::model_matrix;
+use sky_game::combat::Difficulty;
+use sky_game::player::Act;
+use sky_game::session::Input;
+use sky_loadorder::GlobalFormId;
+use sky_world::Transform;
+
+use crate::live_real::data_dir;
+use crate::traps_real::Walker;
+
+/// How far before a web the player starts.
+const BACK: f32 = 110.0;
+const IRON_SWORD: GlobalFormId = GlobalFormId(0x0001_2eb7);
+/// "Bleak Falls Barrow", where Arvel's web sets stages 15 and 35.
+const MS13: GlobalFormId = GlobalFormId(0x0003_9645);
+/// The web that holds Arvel, and Arvel.
+const ARVEL_WEB: u32 = 0x0001_fc43;
+const ARVEL: GlobalFormId = GlobalFormId(0x0003_9655);
+
+/// The player before the reference `web`, its sword drawn, facing it.
+struct Before {
+    w: Walker,
+    web: GlobalFormId,
+    /// The middle of the web on the ground plane, and the way through.
+    middle: Vec3,
+    way: Vec2,
+}
+
+/// Stands the player [`BACK`] units before the middle of `web`, on the
+/// side `side` (±1) of its thin axis and `aside` units to the side.
+fn before(cell: &str, web: u32, side: f32, aside: f32) -> Option<Before> {
+    let data = data_dir()?;
+    let web = GlobalFormId(u64::from(web));
+    let setup = sky_game::setup::load_cell(&data, None, None, cell).expect("the cell");
+    let draw = setup.refs.iter().find(|r| r.id == web);
+    let draw = draw.and_then(|r| r.draw.clone()).expect("the web placed");
+    let t: Transform = draw.transform;
+    // The model is wide along X and thin along Y, from -13 to 48.
+    let xf = model_matrix(&t);
+    let middle = xf.transform_point3(Vec3::new(20.0, 17.0, 0.0));
+    let across = xf.transform_vector3(Vec3::Y).truncate().normalize() * side;
+    let way = -across;
+    let start = (middle.truncate() + across * BACK + across.perp() * aside).extend(middle.z + 40.0);
+    // The session takes its look in degrees.
+    let yaw = way.y.atan2(way.x).to_degrees();
+    let mut w = Walker::cell(&data, cell, start, yaw, 60, Difficulty::Adept);
+    let rt = w.r.session.runtime_mut().expect("scripts");
+    let me = rt.player();
+    rt.add_item(me, IRON_SWORD, 1);
+    assert!(rt.set_equipped(me, IRON_SWORD, true));
+    w.run(1.0);
+    w.r.step(&Input::act(Act::Attack));
+    w.run(2.0);
+    let b = Before {
+        w,
+        web,
+        middle,
+        way,
+    };
+    Some(b)
+}
+
+impl Before {
+    fn stage(&self) -> i32 {
+        let rt = self.w.r.session.runtime().expect("scripts");
+        rt.destruction_stage(self.web)
+    }
+
+    /// How far past the web the player is.
+    fn past(&self) -> f32 {
+        let at = self.w.r.session.camera().position - self.middle;
+        at.truncate().dot(self.way)
+    }
+
+    /// Swings until the web is broken; returns the swings it took.
+    fn cut(&mut self) -> usize {
+        for blow in 1..=8 {
+            self.w.r.step(&Input::act(Act::Attack));
+            self.w.run(1.5);
+            eprintln!("blow {blow}: stage {}", self.stage());
+            if self.stage() == 2 {
+                self.w.run(1.0);
+                return blow;
+            }
+        }
+        panic!("the web stands after eight blows");
+    }
+}
+
+/// Walking into the web stops the player; cut, it does not.
+fn cut_through(cell: &str, web: u32, side: f32) {
+    let Some(mut b) = before(cell, web, side, 0.0) else {
+        return;
+    };
+    b.w.walk(2.0);
+    let stopped = b.past();
+    assert!(stopped < 0.0, "the whole web lets the player by: {stopped}");
+    let blows = b.cut();
+    b.w.walk(2.0);
+    let past = b.past();
+    eprintln!("{web:08X}: {blows} blows, stopped at {stopped:.0}, then {past:.0}");
+    // A sword's 7 and the skill: the first stage is capped at 9.9 of 10.
+    assert!((2..=3).contains(&blows), "{blows}");
+    // Beyond the web and the player's own width.
+    assert!(past > 45.0, "the cut web stops the player: {past}");
+}
+
+#[test]
+#[ignore = "needs SKYRIM_DATA"]
+fn the_first_web_of_the_barrows_passage_is_cut() {
+    cut_through("BleakFallsBarrow01", 0x0008_00d5, 1.0);
+}
+
+#[test]
+#[ignore = "needs SKYRIM_DATA"]
+fn the_web_before_the_spiders_room_is_cut() {
+    cut_through("BleakFallsBarrow01", 0x000a_a83f, 1.0);
+}
+
+#[test]
+#[ignore = "needs SKYRIM_DATA"]
+fn the_webs_of_ustengrav_are_cut() {
+    let Some(mut b) = before("Ustengrav02", 0x0003_8457, -1.0, 40.0) else {
+        return;
+    };
+    b.w.walk(2.0);
+    assert!(b.past() < 0.0, "the webs let the player by: {}", b.past());
+    let first = b.cut();
+    b.w.walk(2.0);
+    let between = b.past();
+    // The second web hangs behind the first. Its broken model keeps a
+    // fixed piece at each end: straight on, the player can catch on one,
+    // so the walk here keeps 40 units aside.
+    b.web = GlobalFormId(0x0003_8458);
+    let second = b.cut();
+    b.w.walk(2.0);
+    let past = b.past();
+    eprintln!("Ustengrav: {first} + {second} blows, at {between:.0}, then {past:.0}");
+    assert!(
+        past > 250.0,
+        "the cut webs stop the player: {between} {past}"
+    );
+}
+
+#[test]
+#[ignore = "needs SKYRIM_DATA"]
+fn cutting_arvels_web_frees_him_and_the_quest_goes_on() {
+    let Some(mut b) = before("BleakFallsBarrow01", ARVEL_WEB, 1.0, 0.0) else {
+        return;
+    };
+    let blows = b.cut();
+    b.w.run(5.0);
+    let rt = b.w.r.session.runtime().expect("scripts");
+    let stage = rt.quest(MS13).map(|q| q.stage);
+    let freed = rt.actor_value(ARVEL, "Variable03");
+    eprintln!("{blows} blows, MS13 {stage:?}, Arvel {freed:?}");
+    assert_eq!(freed, Some(5.0), "the script frees him");
+    assert!(stage.is_some_and(|s| s >= 35), "{stage:?}");
+}

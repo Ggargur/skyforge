@@ -367,20 +367,6 @@ impl Runtime {
         self.sync_destruction();
     }
 
-    /// `OnMagicEffectApply` to the object's scripts.
-    pub fn effect_on_object(
-        &mut self,
-        id: GlobalFormId,
-        caster: Option<GlobalFormId>,
-        effect: GlobalFormId,
-    ) {
-        let args = vec![
-            self.activator_value(caster),
-            self.activator_value(Some(effect)),
-        ];
-        self.send_event(id, "OnMagicEffectApply", args);
-    }
-
     /// Sends the stage changes to the objects' scripts.
     pub(crate) fn sync_destruction(&mut self) -> usize {
         let changed = std::mem::take(&mut lock(&self.shared).destruction.changed);
