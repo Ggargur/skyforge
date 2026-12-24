@@ -540,7 +540,10 @@ impl<A: AudioOut> Session<A> {
         let walking = rig.mode() == Mode::Walk;
         // Getting up, the exit clip moves it: it does not walk.
         let held = self.furniture.busy() || ai.driver.ride_pose(me).is_some();
+        let swimming = rig.swimming() && !held;
         let speed = match self.player_body.last_feet.replace(feet) {
+            // A dive moves the swimmer too.
+            Some(l) if dt > 0.0 && swimming => (feet - l).length() / dt,
             Some(l) if dt > 0.0 && walking && !held => (feet - l).truncate().length() / dt,
             _ => 0.0,
         };
@@ -558,8 +561,9 @@ impl<A: AudioOut> Session<A> {
             speed,
             // Held on furniture the capsule does not rest on anything:
             // it is no fall.
-            grounded: rig.player().grounded() || !walking || held || creating,
-            sprinting: self.input.fast,
+            grounded: rig.player().grounded() || !walking || held || creating || swimming,
+            sprinting: self.input.fast && !swimming,
+            swimming,
             sneaking: self.sneaking,
             drawn: self.turn.drawn().then(|| hands(gear, ranged, spells)),
             pose: self.furniture.seated.map(|s| s.pose),

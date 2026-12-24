@@ -1186,7 +1186,11 @@ impl<A: AudioOut> Session<A> {
             }
             .add_instances(first.instances);
             if let Some(p) = first.water_plane {
-                scene.add_water(u64::MAX, p);
+                PhysicsSink {
+                    scene: &mut *scene,
+                    world: Some(&mut self.rig.world),
+                }
+                .add_water(crate::travel::INTERIOR_WATER_KEY, p);
             }
             crate::water::set_mesh_water(scene, first.mesh_water, &first.water_types);
         }

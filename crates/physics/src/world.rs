@@ -604,6 +604,9 @@ pub struct TriggerEvent {
 
 /// See the module docs.
 pub struct CollisionWorld {
+    /// The water planes shown, by their scene key: the south-west and
+    /// north-east corners and the surface's height.
+    water: HashMap<u64, (Vec2, Vec2, f32)>,
     physics: PhysicsWorld,
     loader: Loader,
     models: HashMap<ModelKey, ModelState>,
@@ -890,6 +893,7 @@ impl CollisionWorld {
         physics.gravity = Vector::new(0.0, 0.0, -GRAVITY);
         physics.integration_parameters.dt = STEP;
         CollisionWorld {
+            water: HashMap::new(),
             physics,
             loader: Loader::new(Arc::clone(&source), threads, layers),
             source,
@@ -2714,6 +2718,35 @@ impl CollisionWorld {
         }
         self.refresh_aabb(handle);
         true
+    }
+
+    /// The water plane `key` (the one the renderer draws under that
+    /// key) from `min` to `max` at `height`. One that is not finite is
+    /// none.
+    pub fn set_water(&mut self, key: u64, min: Vec2, max: Vec2, height: f32) {
+        if min.is_finite() && max.is_finite() && height.is_finite() {
+            self.water.insert(key, (min, max, height));
+        } else {
+            self.water.remove(&key);
+        }
+    }
+
+    pub fn remove_water(&mut self, key: u64) {
+        self.water.remove(&key);
+    }
+
+    /// The height of the water's surface at `at` (x, y), if a water
+    /// plane covers it: the one rule for where water is, as the eye
+    /// under it has ([`CollisionWorld::set_water`]). A few dozen planes
+    /// at most are loaded.
+    pub fn water_surface(&self, at: Vec3) -> Option<f32> {
+        self.water
+            .values()
+            .filter(|(min, max, _)| {
+                at.x >= min.x && at.x <= max.x && at.y >= min.y && at.y <= max.y
+            })
+            .map(|w| w.2)
+            .reduce(f32::max)
     }
 
     /// Takes out the capsule of `key` (the actor left, died, or the player

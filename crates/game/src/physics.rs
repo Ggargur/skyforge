@@ -55,6 +55,8 @@ pub const INSERT_BUDGET: Duration = Duration::from_millis(1);
 /// `NPC_Default_MT` and `NPC_Sprinting_MT` in `Skyrim.esm`.
 const DEFAULT_MT: u32 = 0x0003_580D;
 const SPRINTING_MT: u32 = 0x0003_4D9C;
+/// `NPC_Swimming_MT`. The playable races name no `SWMV` of their own.
+const SWIMMING_MT: u32 = 0x0003_6D42;
 /// `L_CHARCONTROLLER`'s layer index (`COLL` `BNAM`).
 const CHAR_CONTROLLER: u32 = 30;
 /// `COLL` `GNAM` flag: the layer is a trigger volume.
@@ -239,6 +241,10 @@ pub fn movement(world: &World<'_>) -> Movement {
     }
     if let Some((_, sprint)) = movement_type(world, SPRINTING_MT, Some((m.walk, m.run))) {
         m.sprint = sprint;
+    }
+    if let Some((walk, run)) = movement_type(world, SWIMMING_MT, None) {
+        m.swim_walk = walk;
+        m.swim_run = run;
     }
     if let Some(j) = game_setting_f32(world, "fJumpHeightMin") {
         m.jump_height = j;
@@ -568,10 +574,17 @@ impl SceneSink for PhysicsSink<'_> {
     }
 
     fn add_water(&mut self, key: u64, plane: WaterPlane) {
+        // Where the player swims is where the water is drawn.
+        if let Some(w) = self.world.as_deref_mut() {
+            w.set_water(key, plane.min, plane.max, plane.height);
+        }
         self.scene.add_water(key, plane);
     }
 
     fn remove_water(&mut self, key: u64) {
+        if let Some(w) = self.world.as_deref_mut() {
+            w.remove_water(key);
+        }
         self.scene.remove_water(key);
     }
 
@@ -704,9 +717,11 @@ impl Rig {
     pub fn new(world: CollisionWorld, cfg: PlayerConfig, feet: Vec3) -> Rig {
         let mut world = world;
         world.set_actor(PLAYER, feet, cfg.radius, cfg.height);
+        let mut player = Player::new(cfg, feet).with_capsule(PLAYER);
+        player.set_can_swim(true);
         Rig {
             world,
-            player: Player::new(cfg, feet).with_capsule(PLAYER),
+            player,
             clock: FixedStep::default(),
             mode: Mode::Walk,
             held_since: Some(Instant::now()),
@@ -732,6 +747,17 @@ impl Rig {
 
     pub fn player(&self) -> &Player {
         &self.player
+    }
+
+    /// Whether the walking player swims.
+    pub fn swimming(&self) -> bool {
+        self.mode == Mode::Walk && self.player.swimming()
+    }
+
+    /// Whether deep water makes the player swim: not a dead one's body,
+    /// nor one on furniture.
+    pub fn set_can_swim(&mut self, on: bool) {
+        self.player.set_can_swim(on);
     }
 
     /// Pushes the walking player with `velocity` (game units per second;
@@ -1027,6 +1053,7 @@ pub fn move_input(keys: &sky_render::MoveInput, yaw: f32, jump: bool) -> MoveInp
         facing: forward,
         gait: if keys.fast { Gait::Sprint } else { Gait::Run },
         jump,
+        pitch: 0.0,
     }
 }
 
