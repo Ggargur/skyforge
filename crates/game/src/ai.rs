@@ -2241,12 +2241,12 @@ impl AiDriver {
             .collect();
         let patrols = Patrols {
             route: &|start| patrol_route(rt, start),
-            // Where no ground is loaded nothing is known to be in the air.
             high: &|p| {
-                collision.is_some_and(|w| {
-                    w.ground_below(p, AIR_MARKER).is_none()
-                        && w.ground_below(p, GROUND_REACH).is_some()
-                })
+                let w = collision?;
+                if w.ground_below(p, AIR_MARKER).is_some() {
+                    return Some(false);
+                }
+                w.ground_below(p, GROUND_REACH).map(|_| true)
             },
         };
         self.flights.drive(

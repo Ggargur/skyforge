@@ -1090,6 +1090,24 @@ impl Ai {
         self.actor(reference).is_some_and(|a| a.flying)
     }
 
+    /// The `Patrol` that `reference` runs was flown to its end by the game
+    /// ([`Ai::set_flying`]): it stands where it comes down, is not asked to
+    /// fly the chain again, and saves keep that with its procedure.
+    pub fn end_patrol(&mut self, reference: GlobalFormId) {
+        if let Some(a) = self.actors.iter_mut().find(|a| a.reference == reference)
+            && let Some(p) = a.procedure.as_mut()
+            && p.kind == ProcedureKind::Patrol
+        {
+            p.phase = Phase::Standing;
+            p.patrol = Some(crate::procedure::Patrol {
+                trail: Vec::new(),
+                back: false,
+            });
+            p.tries = 0;
+            a.wish = None;
+        }
+    }
+
     /// Puts a flying actor (see [`Ai::set_flying`]) at `feet` facing
     /// `yaw`, radians counter-clockwise from +x. Does nothing for one that
     /// is not flying.
@@ -1588,7 +1606,9 @@ fn wish_of(a: &AiActor) -> Option<Wish> {
             Some(Wish::Hover { at: centre })
         }
         ProcedureKind::Sit | ProcedureKind::UseIdleMarker => Some(Wish::Perch { at: centre }),
-        ProcedureKind::Patrol => a.place_ref.map(|start| Wish::Patrol { start }),
+        ProcedureKind::Patrol if !a.procedure.as_ref()?.patrol_over() => {
+            a.place_ref.map(|start| Wish::Patrol { start })
+        }
         _ => None,
     }
 }

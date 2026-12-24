@@ -518,7 +518,7 @@ fn global_set(st: &mut State, c: &NativeCall<'_>) -> Result<Value, String> {
         if id == GlobalFormId::new(st.player.plugin_index(), crate::conditions::GAME_HOUR)
             && value.is_finite()
         {
-            st.hour_set = Some(value.rem_euclid(24.0));
+            st.hour_set = Some(sky_world::sky::wrap_hour(value));
         }
         Ok(Value::None)
     } else {

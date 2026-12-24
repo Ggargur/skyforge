@@ -834,8 +834,11 @@ pub struct Fighter {
     /// the last one counted.
     friend_hits: u32,
     since_friend_hit: f32,
-    /// The player has struck it: its friends may take its side. Not
-    /// saved; the helpers' targets are.
+    /// The player has struck it: its friends may take its side, until
+    /// it is told to stop fighting or puts its weapon away. Not saved:
+    /// after a load nobody new joins for it unless the runtime's saved
+    /// assault record says so (the targets of those already helping are
+    /// saved).
     struck_by_player: bool,
     /// Seconds without a target.
     calm: f32,
@@ -2084,6 +2087,7 @@ impl Combat {
                 None => {
                     if let Some(f) = self.fighters.get_mut(&actor) {
                         f.target = None;
+                        f.struck_by_player = false;
                     }
                 }
             }
@@ -2551,6 +2555,7 @@ impl Combat {
                 }
                 if fighter.drawn && fighter.calm > CALM_TIME && fighter.phase == Phase::Ready {
                     fighter.enter(Phase::Sheathing);
+                    fighter.struck_by_player = false;
                     if let Some(a) = anim {
                         crate::player_graph::hold_weapon(a, None);
                         // A creature has no weapon to put away: out of

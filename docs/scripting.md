@@ -328,8 +328,8 @@ next frame, enable parents and lights included.
 **Clock.** The game clock is the sky's (`--hour`, `--time-scale`) and feeds
 `GameHour`, `GameDaysPassed` and `TimeScale`. A script's
 `GameHour.SetValue` moves the clock (the opening's first stage sets 7 in
-the morning), and the days passed by as much, the short way round. The
-camera is the player.
+the morning): the days passed keep their day and take the new hour, also
+an earlier one (TODO(unverified)). The camera is the player.
 
 **Messages.** `Debug.Notification`, `Debug.MessageBox` and `Message.Show`
 go to the [menus](ui.md), or to the log with `--no-ui`, where a
