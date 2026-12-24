@@ -87,3 +87,5 @@ mod traps;
 mod triggers;
 mod vehicle;
 mod weather;
+mod whereabouts;
+mod whereabouts_real;

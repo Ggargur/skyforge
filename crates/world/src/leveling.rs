@@ -507,6 +507,16 @@ impl World<'_> {
         self.form_field(cell, b"XLCN")
     }
 
+    /// The location someone in `cell` is in: the cell's, else, outdoors,
+    /// its worldspace's `XLCN`.
+    pub fn home_location(&self, cell: GlobalFormId) -> Option<GlobalFormId> {
+        self.cell_location(cell)
+            .or_else(|| match self.cell_space(cell)? {
+                CellSpace::Exterior { world, .. } => self.form_field(world, b"XLCN"),
+                CellSpace::Interior => None,
+            })
+    }
+
     /// The encounter zone of `cell`: its own `XEZN`, else its location's
     /// or the nearest parent location's (see the module docs).
     pub fn cell_zone(&self, cell: GlobalFormId) -> Option<GlobalFormId> {

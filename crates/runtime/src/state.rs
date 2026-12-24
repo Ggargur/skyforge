@@ -133,14 +133,14 @@ pub(crate) struct RefState {
     /// beheaded from then on, in whatever cell it is shown again, and in
     /// a save. Cleared when it comes back to life.
     pub beheaded: bool,
-    /// `XLCN` else `XLRL`, each only when it is a location.
+    /// The location of the cell it was placed in (outdoors the grid cell
+    /// under it), else its worldspace's (CK wiki "GetEditorLocation -
+    /// ObjectReference"). Not its persist location (`XLCN`).
     pub editor_location: Option<GlobalFormId>,
     /// `XLRT`: location ref types.
     pub ref_types: Vec<GlobalFormId>,
     /// `XLKR`: linked references as (keyword, reference).
     pub linked: Vec<(Option<GlobalFormId>, GlobalFormId)>,
-    /// `XLCN` and `XLRL` while loading.
-    pub location_candidates: Option<(Option<GlobalFormId>, Option<GlobalFormId>)>,
     /// `XOWN`: who owns it (an `NPC_` or a `FACT`), from the record.
     pub owner: Option<GlobalFormId>,
     /// `XRNK`: the rank in the owning faction that may take it.
@@ -153,15 +153,6 @@ pub(crate) struct RefState {
 }
 
 impl RefState {
-    /// Fields that the record does not give, with the location candidates
-    /// kept for filtering.
-    fn candidates(xlcn: Option<GlobalFormId>, xlrl: Option<GlobalFormId>) -> RefState {
-        RefState {
-            location_candidates: Some((xlcn, xlrl)),
-            ..RefState::created([0; 4], None)
-        }
-    }
-
     /// A reference with default state: enabled, at the origin, unlocked.
     pub(crate) fn created(signature: [u8; 4], base: Option<GlobalFormId>) -> RefState {
         RefState {
@@ -187,7 +178,6 @@ impl RefState {
             editor_location: None,
             ref_types: Vec::new(),
             linked: Vec::new(),
-            location_candidates: None,
             owner: None,
             owner_rank: None,
             owner_set: false,
@@ -970,17 +960,17 @@ impl State {
         moved.or_else(|| self.world.reference_cell(id))
     }
 
-    /// The cell a reference stands in: [`State::parent_cell`], but the grid
-    /// cell of its position when that is a worldspace's persistent cell
-    /// (which holds the whole world and is never shown itself).
+    /// The cell a reference is in now, for whoever asks where someone is:
+    /// [`State::parent_cell`], but outdoors the grid cell under its
+    /// position (where it walked or was taken, and for one of a
+    /// worldspace's persistent cell, which holds the whole world and is
+    /// never shown itself). One carried in an inventory is in no cell.
     pub(crate) fn standing_cell(&mut self, id: GlobalFormId) -> Option<GlobalFormId> {
-        let cell = self.parent_cell(id)?;
-        let at = self.reference(id)?.position;
-        if let Some(CellSpace::Exterior { world, grid: None }) = self.world.cell_space(cell) {
-            let (x, y) = sky_world::grid_of(at[0], at[1]);
-            return Some(self.world.exterior_id(world, x, y).unwrap_or(cell));
+        if self.inventories.held.contains_key(&id) {
+            return None;
         }
-        Some(cell)
+        let at = self.reference(id)?.position;
+        self.standing_in(id, at)
     }
 
     /// See [`crate::Runtime::moved_actor`].
@@ -1084,22 +1074,17 @@ impl State {
                 lock_leveled: p
                     .lock
                     .is_some_and(|l| l.flags & sky_records::world::LOCK_LEVELED != 0),
-                // Candidates, filtered to locations below.
-                ..RefState::candidates(
-                    location(p.persistent_location),
-                    location(p.location_reference),
-                )
+                ..RefState::created(info.signature.0, None)
             })
         });
         let loaded = match loaded {
             Some(Ok(Some(mut r))) => {
                 r.open_state = self.initial_open_state(r.base);
-                // Each must be a `LCTN` (`XLRL` may name a location ref
-                // type): filter both before choosing.
-                let (xlcn, xlrl) = r.location_candidates.take().unwrap_or_default();
-                let mut is_loc =
-                    |l: &Option<GlobalFormId>| l.filter(|&l| self.form_type(l) == "Location");
-                r.editor_location = is_loc(&xlcn).or_else(|| is_loc(&xlrl));
+                let home = self
+                    .world
+                    .reference_cell(id)
+                    .map(|c| self.grid_cell(c, r.position));
+                r.editor_location = home.and_then(|c| self.location_of_cell(c));
                 Some(Some(r))
             }
             Some(Ok(None)) => Some(None),
@@ -1130,8 +1115,7 @@ impl State {
                 editor_location: None,
                 ref_types: Vec::new(),
                 linked: Vec::new(),
-                location_candidates: None,
-                owner: None,
+                    owner: None,
                 owner_rank: None,
                 owner_set: false,
                 item_count: None,

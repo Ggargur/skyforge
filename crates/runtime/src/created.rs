@@ -192,13 +192,19 @@ impl State {
 
     /// The cell `id`, standing at `at`, is in: outdoors, the grid cell
     /// under it.
-    fn standing_in(&mut self, id: GlobalFormId, at: [f32; 3]) -> Option<GlobalFormId> {
+    pub(crate) fn standing_in(&mut self, id: GlobalFormId, at: [f32; 3]) -> Option<GlobalFormId> {
         let cell = self.parent_cell(id)?;
+        Some(self.grid_cell(cell, at))
+    }
+
+    /// `cell`, but in a worldspace the grid cell under `at`, when a plugin
+    /// defines that one.
+    pub(crate) fn grid_cell(&self, cell: GlobalFormId, at: [f32; 3]) -> GlobalFormId {
         let Some(CellSpace::Exterior { world, .. }) = self.world.cell_space(cell) else {
-            return Some(cell);
+            return cell;
         };
         let (x, y) = sky_world::grid_of(at[0], at[1]);
-        Some(self.world.exterior_id(world, x, y).unwrap_or(cell))
+        self.world.exterior_id(world, x, y).unwrap_or(cell)
     }
 
     /// Notes the explosion just placed at `id`: temporary, and only the

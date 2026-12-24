@@ -39,6 +39,15 @@ fragment 0. The conditions are all judged before the first fragment runs
 after the last of its fragments. Every passing entry with a journal text goes
 into the log, so the last of them is the one shown.
 
+**Where someone is.** `GetInCell`, `GetInSameCell`, `GetInWorldspace`,
+`IsInInterior`, `GetParentCell` and the current location answer for the cell a
+reference is in now: where `MoveTo` or the simulation put it, the player's as
+the host says; outdoors the grid cell under it; none for a reference carried
+in an inventory. The editor location is that of the cell it was placed in,
+else (outdoors) its worldspace's `XLCN`. The reference's own `XLCN` is its
+persist location (CK wiki "Reference"), which is not used yet: it decides
+which temporary actors run while the player is in their location.
+
 **Conditions** are evaluated by `sky-conditions`. Functions it does not know
 pass, and are counted by name.
 

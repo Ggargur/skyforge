@@ -667,7 +667,7 @@ impl Runtime {
             persistent: _,
             all_locations: _,
             locations: _,
-            cells: _,
+            cell_locations: _,
             regions: _,
             created,
         } = lookups;

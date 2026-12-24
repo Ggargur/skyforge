@@ -399,29 +399,15 @@ fn locks_open_state_destruction_and_editor_location() {
     call(&mut rt, r(LOCKED_DOOR), "ClearDestruction", vec![]);
     assert!(!rt.reference_info(gid(LOCKED_DOOR)).expect("info").destroyed);
 
-    // The editor location is the persistent location, else the location
-    // reference; nothing else is consulted.
+    // The editor location is that of the cell it was placed in.
     let loc = |rt: &mut Runtime, l| match call(rt, r(l), "GetEditorLocation", vec![]) {
         Value::Object(o) => Some((o.handle, o.class.to_string())),
         Value::None => None,
         other => panic!("{other:?}"),
     };
     assert_eq!(
-        loc(&mut rt, LOCKED_DOOR),
+        loc(&mut rt, STATIC_REF),
         Some((form_handle(gid(LCTN)), "Location".into()))
-    );
-    assert_eq!(
-        loc(&mut rt, LOC_REF),
-        Some((form_handle(gid(LCTN)), "Location".into()))
-    );
-    assert_eq!(loc(&mut rt, STATIC_REF), None);
-    // An XLRL that is not a location (a faction here) is not returned.
-    assert_eq!(loc(&mut rt, BAD_LOC_REF), None);
-    assert_eq!(
-        rt.reference_info(gid(BAD_LOC_REF))
-            .expect("info")
-            .editor_location,
-        None
     );
     assert_eq!(errors(&log), 0, "{}", log.text());
 }

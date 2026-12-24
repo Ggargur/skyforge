@@ -131,12 +131,5 @@ fn location_natives_and_linked_refs() {
     ));
     assert!(matches!(is_child(&mut rt, HOLD, city), Value::Bool(false)));
     assert!(matches!(is_child(&mut rt, HOLD, hold), Value::Bool(false)));
-    // An XLCN that names a ref type is skipped for the XLRL location.
-    assert_eq!(
-        rt.reference_info(gid(BAD_LOC))
-            .expect("ref")
-            .editor_location,
-        Some(gid(CITY))
-    );
     assert_eq!(summarize_log(&log.entries()).errors, 0, "{}", log.text());
 }
