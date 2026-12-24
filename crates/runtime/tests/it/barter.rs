@@ -392,7 +392,10 @@ fn a_not_in_list_vendor_sells_what_is_not_on_its_list() {
     rt.stock_vendor(&v).expect("a chest");
     assert!(rt.for_sale(&v).is_empty(), "swords and potions are listed");
     rt.add_item(bid(FENCE_CHEST), bid(GEM), 2);
-    assert_eq!(rt.for_sale(&v).into_iter().collect::<Vec<_>>(), [(bid(GEM), 2)]);
+    assert_eq!(
+        rt.for_sale(&v).into_iter().collect::<Vec<_>>(),
+        [(bid(GEM), 2)]
+    );
 }
 
 /// UESP "Skyrim:Merchants": "their personal pocket change is added to the
@@ -409,13 +412,25 @@ fn the_vendors_own_gold_is_part_of_its_purse() {
     let p = rt.barter_prices(&v);
     let each = p.sell_price(100);
     let got = rt.sell_to(&v, p, bid(SWORD), 2);
-    assert_eq!(got, Trade::Done { count: 2, gold: 2 * each });
+    assert_eq!(
+        got,
+        Trade::Done {
+            count: 2,
+            gold: 2 * each
+        }
+    );
     assert_eq!(rt.item_count(bid(MERCHANT_REF), bid(GOLD)), 0);
     assert_eq!(rt.vendor_gold(&v), 540 - 2 * each);
     assert_eq!(rt.item_count(me, bid(GOLD)), 2 * each);
     // And never more than both hold.
     let got = rt.sell_to(&v, p, bid(SWORD), 18);
-    assert_eq!(got, Trade::Done { count: 18, gold: 540 - 2 * each });
+    assert_eq!(
+        got,
+        Trade::Done {
+            count: 18,
+            gold: 540 - 2 * each
+        }
+    );
     assert_eq!(rt.vendor_gold(&v), 0);
 }
 
