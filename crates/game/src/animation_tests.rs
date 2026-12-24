@@ -59,6 +59,7 @@ fn clip(animation: &str, mode: ClipMode, triggers: Vec<ClipTrigger>) -> Node {
             crop_end: 0.0,
             start_time: 0.0,
             enforced_duration: 0.0,
+            time_fraction: 0.0,
             flags: 0,
             triggers,
         }),

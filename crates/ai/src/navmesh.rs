@@ -259,6 +259,7 @@ pub struct PathSearch {
     /// The triangles found by a finished search, waiting to be pulled.
     found: Option<Vec<TriRef>>,
     generation: u64,
+    middle: bool,
 }
 
 impl PathSearch {
@@ -270,6 +271,13 @@ impl PathSearch {
     /// Work done so far: triangles expanded plus triangles string-pulled.
     pub fn work(&self) -> usize {
         self.expanded + self.pulled
+    }
+
+    /// Makes the path go through the middle of each edge crossed rather
+    /// than pull it tight round the corners: for a walker that got stuck
+    /// on what stands at a corner beyond the navmesh.
+    pub fn keep_to_the_middle(&mut self) {
+        self.middle = true;
     }
 
     /// The located goal point.
@@ -629,6 +637,7 @@ impl NavWorld {
             pulled: 0,
             found: None,
             generation: self.generation,
+            middle: false,
         })
     }
 
@@ -647,7 +656,11 @@ impl NavWorld {
     ) -> Option<Result<Path, PathError>> {
         if s.generation != self.generation {
             match self.begin_path(s.from, s.to) {
-                Ok(fresh) => *s = fresh,
+                Ok(fresh) => {
+                    let middle = s.middle;
+                    *s = fresh;
+                    s.middle = middle;
+                }
                 Err(e) => return Some(Err(e)),
             }
         }
@@ -668,7 +681,7 @@ impl NavWorld {
             }
         };
         s.pulled = tris.len();
-        Some(self.pull(s.from, s.to, &tris, s.expanded))
+        Some(self.pull(s.from, s.to, &tris, s.expanded, s.middle))
     }
 
     /// The path through the triangles `tris` found by a search.
@@ -678,6 +691,7 @@ impl NavWorld {
         to: Vec3,
         tris: &[TriRef],
         expanded: usize,
+        middle: bool,
     ) -> Result<Path, PathError> {
         let mut portals = Vec::with_capacity(tris.len() + 1);
         portals.push((from, from));
@@ -708,8 +722,14 @@ impl NavWorld {
             }
         }
         portals.push((to, to));
-        let mut points = funnel(&portals);
-        self.clear_corners(&mut points);
+        let points = if middle {
+            let mids = portals[1..].iter().map(|&(l, r)| l.midpoint(r));
+            mids.collect()
+        } else {
+            let mut points = funnel(&portals);
+            self.clear_corners(&mut points);
+            points
+        };
         Ok(Path {
             points,
             triangles: tris.len(),

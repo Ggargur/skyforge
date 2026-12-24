@@ -301,6 +301,7 @@ pub fn write_behavior(g: &BehaviorGraph) -> Vec<u8> {
                 w.set_f32(at + 96, c.start_time);
                 w.set_f32(at + 100, c.playback_speed);
                 w.set_f32(at + 104, c.enforced_duration);
+                w.set_f32(at + 108, c.time_fraction);
                 let mode = match c.mode {
                     ClipMode::SinglePlay => 0,
                     ClipMode::Looping => 1,

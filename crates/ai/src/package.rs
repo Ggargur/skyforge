@@ -182,7 +182,9 @@ pub enum TreeBranch<'a> {
 /// a `Wait` whose parent is a `Simultaneous` branch with another child
 /// procedure that is neither a `Wait` nor door or dialogue handling (the
 /// sit template's `Simultaneous[Sit, Wait]`). A `Wait` that is a step of
-/// a `Sequence` is not a timer.
+/// a `Sequence` is not a timer, unless a `Hover` is a step of it too: a
+/// dragon waits there in the air (Alduin's repeated shout from hover, the
+/// only vanilla tree this is about).
 pub fn timers(tree: &[TreeBranch<'_>]) -> Vec<bool> {
     // (branch, children left) of the open composites.
     let mut open: Vec<(usize, u32)> = Vec::new();
@@ -218,14 +220,15 @@ pub fn timers(tree: &[TreeBranch<'_>]) -> Vec<bool> {
     procs
         .iter()
         .map(|&(i, name)| {
+            let beside = |fits: &dyn Fn(&str) -> bool| {
+                procs
+                    .iter()
+                    .any(|&(j, other)| j != i && parent[j] == parent[i] && fits(other))
+            };
             name.eq_ignore_ascii_case("Wait")
-                && simultaneous(parent[i])
-                && procs.iter().any(|&(j, other)| {
-                    j != i
-                        && parent[j] == parent[i]
-                        && !other.eq_ignore_ascii_case("Wait")
-                        && !is_auxiliary(other)
-                })
+                && (beside(&|o| o.eq_ignore_ascii_case("Hover"))
+                    || simultaneous(parent[i])
+                        && beside(&|o| !o.eq_ignore_ascii_case("Wait") && !is_auxiliary(o)))
         })
         .collect()
 }
@@ -803,6 +806,18 @@ mod tests {
             Procedure("Sit"),
             Procedure("Wait"),
         ];
+        let hover = [
+            TreeBranch::Composite {
+                kind: "Sequence",
+                children: 3,
+            },
+            TreeBranch::Procedure("Hover"),
+            TreeBranch::Procedure("Shout"),
+            TreeBranch::Procedure("Wait"),
+        ];
+        let t = timers(&hover);
+        let names = ["Hover", "Shout", "Wait"];
+        assert_eq!(main_procedure(&names, &t), Some(0));
         let t = timers(&sit);
         assert_eq!(t, [false, false, true]);
         assert_eq!(main_procedure(&["Sit", "Sit", "Wait"], &t), Some(1));
