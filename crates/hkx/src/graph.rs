@@ -2632,8 +2632,8 @@ impl Instance {
         let len = Self::clip_length(p, graph, id, node);
         let held = self.held && c.mode == ClipMode::UserControlled;
         let start = match held {
-            // (`max` also turns NaN into 0.)
-            true => c.time_fraction.max(0.0).min(1.0) * len,
+            true if c.time_fraction.is_nan() => 0.0,
+            true => c.time_fraction.clamp(0.0, 1.0) * len,
             false => c.start_time.clamp(0.0, len),
         };
         if ctx.sync.is_some() && !ctx.follower {
