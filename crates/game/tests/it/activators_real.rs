@@ -191,8 +191,26 @@ fn a_lever_in_bleak_falls_barrow_opens_its_portcullis() {
     println!("shut: walked {shut:.0} of {:.0} ({way:?})", 2.0 * REACH);
     assert!(shut < REACH, "the shut gate lets the player through: {shut}");
 
+    // Nothing is stepped for what stands still (a dust fall scripts set
+    // off now and then may be on its way).
+    let near = b.rig.player().feet();
+    for _ in 0..(12.0 / STEP) as usize {
+        b.frame(near, &MoveInput::default());
+    }
+    let (loaded, active) = b.host.object_counts();
+    println!("{loaded} objects with a graph, {active} on their way");
+    assert!(loaded > 20 && active <= 2, "{active} of {loaded}");
+
     let rt = b.host.runtime_mut().expect("runtime");
     let player = rt.player();
+    // The gate is its lever's alone ("Parent Activate Only" or not, the
+    // player's hand on it does not move it).
+    rt.activate(gate, Some(player));
+    for _ in 0..(4.0 / STEP) as usize {
+        b.frame(near, &MoveInput::default());
+    }
+    assert!(b.walk(sides[0], sides[1]) < REACH, "the gate moved by itself");
+    let rt = b.host.runtime_mut().expect("runtime");
     rt.activate(lever, Some(player));
     let at = b.rig.player().feet();
     let mut worst = Duration::ZERO;

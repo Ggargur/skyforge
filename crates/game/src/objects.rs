@@ -10,8 +10,8 @@
 //! somewhere are stepped: one that stands still costs nothing per frame.
 //!
 //! Models whose graph plays the NIF's own sequences instead (word walls,
-//! dwemer astrolabes) get their graph, and their events reach scripts,
-//! but nothing of theirs moves: their nodes have no bone to follow.
+//! dwemer astrolabes) get their graph, and their events reach scripts;
+//! the sequences are not played.
 
 use std::collections::{BTreeSet, HashMap};
 use std::sync::{Arc, Mutex, OnceLock};
@@ -149,6 +149,8 @@ pub(crate) fn attach(read: &dyn Fn(&str) -> Option<Vec<u8>>, refs: &mut [crate::
         };
         let known = models.lock().unwrap_or_else(|e| e.into_inner()).get(&path).cloned();
         r.object = known.unwrap_or_else(|| {
+            // Not remembered while there is nothing to read it with.
+            read(&path)?;
             let m = ObjectModel::read(&path, read).map(Arc::new);
             models
                 .lock()
@@ -225,6 +227,7 @@ impl ObjectGraphs {
             pose: NodePoses::default(),
             still: 0.0,
         };
+        o.graph.hold_user_controlled();
         o.update(0.0);
         o.pose = o.model.pose(&o.clips, &mut self.scratch);
         let pose = Arc::clone(&o.pose);
@@ -238,8 +241,12 @@ impl ObjectGraphs {
         self.objects.remove(&id).is_some()
     }
 
-    pub fn ids(&self) -> Vec<GlobalFormId> {
-        self.objects.keys().copied().collect()
+    pub fn len(&self) -> usize {
+        self.objects.len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.objects.is_empty()
     }
 
     pub fn contains(&self, id: GlobalFormId) -> bool {

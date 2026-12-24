@@ -175,6 +175,8 @@ move are drawn moved, and their collision goes with them. Only a graph on
 its way somewhere is stepped, so one standing still costs nothing per frame;
 it rests after 10 s without change, and a `PlayAnimationAndWait` still
 waiting then returns false (TODO(unverified): what the original does).
+Their `UserControlled` clips, the frames they rest in, stand at their start
+time (TODO(unverified): `userControlledTimeFraction` is not read).
 
 Not done (issue #478): what state an object was left in is not kept across
 an unload, a save or a load, so it starts again as its project does; models
@@ -377,7 +379,8 @@ In order:
 4. The references that have this one as their activate parent (`XAPR`) are
    activated by it, and theirs in turn: how a lever opens its gate. One
    with "Parent Activate Only" (`XAPD`) takes no direct activation, only its
-   parent's or a script's. After the Creation Kit wiki's "Reference" page,
+   parent's or a script's. `Activate(x, true)` activates no child
+   (TODO(unverified)). After the Creation Kit wiki's "Reference" page,
    Activate Parents tab (read as a web search's excerpt). A child with a
    delay, or placed in another cell than its parent, is left alone
    (issue #478).

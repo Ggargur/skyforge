@@ -608,6 +608,8 @@ impl Table {
         let events = Arc::clone(&model.events);
         self.objects.insert(id, model);
         rt.set_animation_graph(id, Some(events));
+        // A wait on the graph this one replaces would never end.
+        rt.end_animation_waits(id);
         self.posed.push(id);
     }
 
@@ -1136,6 +1138,11 @@ impl ScriptHost {
             self.table.set_body(id, rt);
             self.table.apply(id, rt.is_shown(id), rt.placement(id));
         }
+    }
+
+    /// The objects with a graph, and how many of them are on their way.
+    pub fn object_counts(&self) -> (usize, usize) {
+        (self.table.objects.len(), self.table.objects.active())
     }
 
     /// References a load still has to show again

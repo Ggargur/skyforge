@@ -443,13 +443,6 @@ pub fn model_shapes(
                 triggers.push(part);
                 continue;
             }
-            // Which nodes the graph moves is not known here, and a moved
-            // part is not always marked keyframed (portcullises).
-            Role::Static if model.animated => {
-                let material = part.materials.first().copied().unwrap_or(0);
-                keyed.extend(keyed_shapes(part, scale).map(|s| (part.node, material, s)));
-                continue;
-            }
             Role::Static => {
                 character_only &= LayerMask::CHARACTER_ONLY.contains(part.layer);
                 fixed = (
@@ -457,6 +450,13 @@ pub fn model_shapes(
                     fixed.1 + part.body.restitution,
                     fixed.2 + 1,
                 );
+                // Which nodes a graph moves is not known here, and a moved
+                // part is not always marked keyframed (portcullises).
+                if model.animated {
+                    let material = part.materials.first().copied().unwrap_or(0);
+                    keyed.extend(keyed_shapes(part, scale).map(|s| (part.node, material, s)));
+                    continue;
+                }
             }
         }
         for (k, piece) in part.pieces.iter().enumerate() {

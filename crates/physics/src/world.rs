@@ -1564,6 +1564,8 @@ impl CollisionWorld {
                 shapes.surface.restitution,
             )
             .position(pose)
+            .collision_groups(groups)
+            .active_hooks(hooks)
             .enabled(enabled)
             .user_data(u128::from(key))
             .build();

@@ -770,7 +770,13 @@ impl Runtime {
                     default_only,
                 } => {
                     let (_, action) = self.activate_one(target, activator, default_only);
-                    self.activate_children(target);
+                    // TODO(unverified): that the default processing
+                    // alone activates no child. A script that blocks its
+                    // activation and calls `Activate(x, true)` from
+                    // `OnActivate` would otherwise move its gate twice.
+                    if !default_only {
+                        self.activate_children(target);
+                    }
                     if let DefaultAction::Teleport(t) = action {
                         if activator.is_some_and(|a| a == self.player()) {
                             self.queue_teleport(t);

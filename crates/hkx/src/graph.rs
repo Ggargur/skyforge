@@ -1507,6 +1507,8 @@ type NodeMap<V> = HashMap<u64, V, foldhash::fast::RandomState>;
 pub struct Instance {
     vars: Vec<f32>,
     slots: NodeMap<Slot>,
+    /// [`Instance::hold_user_controlled`].
+    held: bool,
     /// Events for the next update.
     pending: Vec<u16>,
     /// Events of this update.
@@ -1564,6 +1566,16 @@ impl Instance {
             vars: p.variables.iter().map(|v| v.initial).collect(),
             ..Instance::default()
         }
+    }
+
+    /// Has `UserControlled` clips stand at their start time, since nothing
+    /// here controls them: the frames objects rest in. Without this they
+    /// play round, as the actors' graphs still have it.
+    ///
+    /// TODO(unverified): the clip's `userControlledTimeFraction` is not
+    /// read.
+    pub fn hold_user_controlled(&mut self) {
+        self.held = true;
     }
 
     pub fn get(&self, var: u16) -> f32 {
@@ -2643,6 +2655,7 @@ impl Instance {
         if c.mode == ClipMode::SinglePlay && Self::replays(ctx) {
             self.slots.remove(&key(graph, id));
         }
+        let held = self.held && c.mode == ClipMode::UserControlled;
         let (slot, active) = self.slot(key(graph, id), Rt::Clip { time: start });
         let Rt::Clip { time: before } = slot.rt else {
             return;
@@ -2657,6 +2670,7 @@ impl Instance {
             None => before + ctx.dt * speed,
         };
         let time = match c.mode {
+            ClipMode::UserControlled if held => start,
             ClipMode::SinglePlay => raw.clamp(0.0, len),
             ClipMode::PingPong => {
                 let t = raw.rem_euclid(2.0 * len);

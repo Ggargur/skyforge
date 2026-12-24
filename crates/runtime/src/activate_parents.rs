@@ -39,9 +39,15 @@ fn read(world: &World<'_>, id: GlobalFormId) -> Option<(Vec<(GlobalFormId, f32)>
         .ok()?
 }
 
-/// Whether only its activate parents (and scripts) activate `id`.
+/// Whether only its activate parents (and scripts) activate `id`. Not so
+/// while none of its parents is one followed here: it would have no way
+/// left to be activated.
 pub(crate) fn parent_only(world: &World<'_>, id: GlobalFormId) -> bool {
-    read(world, id).is_some_and(|(parents, only)| only && !parents.is_empty())
+    let cell = world.reference_cell(id);
+    read(world, id).is_some_and(|(parents, only)| {
+        only && (parents.iter())
+            .any(|&(p, delay)| delay <= 0.0 && world.reference_cell(p) == cell)
+    })
 }
 
 /// What activating `parent` activates with no delay, and their own
