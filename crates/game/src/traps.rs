@@ -6,7 +6,7 @@
 //!
 //! TODO(unverified): the CK wiki ("OnTrapHit - ObjectReference") says the
 //! event is sent "every so often" while the contact lasts, without saying
-//! how often; [`EVERY`] and [`APART`] are this game's own.
+//! how often; `EVERY` and `APART` are this game's own.
 
 use std::collections::BTreeMap;
 
