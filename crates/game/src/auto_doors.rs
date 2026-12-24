@@ -111,9 +111,9 @@ mod tests {
     /// One frame with the feet at `x`, past a door at the origin.
     fn at(d: &mut AutoDoors, x: f32, shown: &[(u32, u32, f32)]) -> Option<GlobalFormId> {
         let world = doors_world().expect("fixture");
-        let shown = shown.iter().map(|&(door, base, scale)| {
-            (g(door), g(base), Mat4::from_scale(Vec3::splat(scale)))
-        });
+        let shown = shown
+            .iter()
+            .map(|&(door, base, scale)| (g(door), g(base), Mat4::from_scale(Vec3::splat(scale))));
         d.step(&world, Vec3::new(x, 0.0, 0.0), shown)
     }
 

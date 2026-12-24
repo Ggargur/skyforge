@@ -274,7 +274,9 @@ fn no_automatic_door_sends_an_arrival_straight_back() {
     let Some(data) = data_dir() else {
         return;
     };
-    let world = load_cell(&data, None, None, "HelgenKeep01").expect("keep").world;
+    let world = load_cell(&data, None, None, "HelgenKeep01")
+        .expect("keep")
+        .world;
     let (mut all, mut inside) = (0, Vec::new());
     for door in world.ids_with_signature(*b"REFR") {
         let base = world.with_record(door, |info, body| {
