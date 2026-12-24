@@ -66,9 +66,10 @@
 //!   ([`MagicEvent::WardBroken`]). Weapon enchantments and poisons go
 //!   around it (UESP "Skyrim:Ward": a novice ward stops about five
 //!   seconds of Flames, and breaks at 0).
-//!   Not done (#485): wards block only from the front, "around 90
-//!   degrees" (UESP "Skyrim:Ward"); here they take spells from every
-//!   direction.
+//!   A ward takes only what comes from the front, "around 90 degrees"
+//!   (UESP "Skyrim:Ward"). TODO(unverified): that the 90 is the whole
+//!   arc and not the half on each side; the direction is where the caster
+//!   stands, not the path of a projectile or the middle of a blast.
 //! - **Stagger**: [`MagicEvent::Stagger`] with its magnitude and caster.
 //! - **Script** and every other archetype: nothing here but the
 //!   scripts.
@@ -147,6 +148,8 @@ pub const FEET: f32 = 64.0 / 3.0;
 /// TODO(unverified): about a second from observation; the masters'
 /// `fMagicWardPower*` settings are not documented.
 pub const ACCUMULATE_TIME: f32 = 1.0;
+/// Half the arc in front of the holder a ward covers (radians).
+const WARD_HALF_ANGLE: f32 = std::f32::consts::FRAC_PI_4;
 /// The actor value wards build up.
 pub const WARD_POWER: &str = "wardpower";
 
@@ -2251,6 +2254,7 @@ impl State {
                     && def.actor_value == Some(HEALTH)
                     && c.item.warded()
                     && c.caster != Some(c.target)
+                    && self.ward_faces(c.target, c.caster)
                 {
                     self.through_ward(c.target, amount)
                 } else {
@@ -2339,6 +2343,24 @@ impl State {
                 now + (more - built).max(0.0)
             }
         }
+    }
+
+    /// Whether `from` stands within `target`'s ward's arc. With no
+    /// direction to tell (nobody to blame, the same spot, no number) the
+    /// ward counts as facing it.
+    fn ward_faces(&mut self, target: GlobalFormId, from: Option<GlobalFormId>) -> bool {
+        let Some(from) = from.and_then(|f| self.reference(f).map(|r| r.position)) else {
+            return true;
+        };
+        let Some((at, heading)) = self.reference(target).map(|r| (r.position, r.angle[2])) else {
+            return true;
+        };
+        let (dx, dy) = (from[0] - at[0], from[1] - at[1]);
+        let far = dx.hypot(dy);
+        // A heading of 0 looks along +Y, and turns towards +X.
+        let (sin, cos) = heading.sin_cos();
+        let ahead = (dx * sin + dy * cos) / far;
+        far <= 1.0 || ahead.is_nan() || ahead >= WARD_HALF_ANGLE.cos()
     }
 
     /// What of `amount` of a spell's damage gets through `target`'s ward:

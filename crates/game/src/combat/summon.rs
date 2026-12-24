@@ -14,15 +14,14 @@
 //! - It goes when its time is up, when its caster dies, or
 //!   `fSummonedCreatureFadeOutSeconds` (1.5) after it dies
 //!   ([`Combat::take_dismissed`]: the host takes it out of the world).
-//! - A caster has one summon at a time (UESP "Skyrim:Conjuration"), or
-//!   what its perks make of that: two with Twin Souls (the "Mod
+//! - A caster has one summon at a time, of any spell (UESP
+//!   "Skyrim:Conjuration": "one summoned creature or reanimated zombie"),
+//!   or what its perks make of that: two with Twin Souls (the "Mod
 //!   Commanded Actor Limit" entry point, `limit`). A new one
 //!   beyond the limit sends the oldest away.
 //!
 //! TODO(unverified): the follow distances are the game settings'
-//! names; how the original picks the creature's foe is not documented;
-//! that Twin Souls' limit counts creatures of any spell (it is checked
-//! per caster, not per spell).
+//! names; how the original picks the creature's foe is not documented.
 
 use super::*;
 

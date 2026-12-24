@@ -1,7 +1,7 @@
 //! Detection and sneaking: whether one actor notices another, the
 //! stealth meter, and what a sneak attack multiplies.
 //!
-//! The Creation Kit wiki's detection category describes the rule as a
+//! The Creation Kit wiki's "Category:Detection" describes the rule as a
 //! sum that detects above zero: `fSneakBaseValue`, the detector's
 //! perception against the target's Sneak (`fSneakSkillMult` a point; the
 //! target's counts only while it sneaks), and what the target shows and
@@ -17,19 +17,24 @@
 //! - heard, when it moves: `fSneakEquippedWeightBase +
 //!   fSneakEquippedWeightMult × the weight it wears`, times
 //!   `fSneakRunningMult` running and `fSneakSoundsMult`, and times
-//!   `fSneakSoundLosMult` without a line of sight.
+//!   `fSneakSoundLosMult` without a line of sight. Sneaking or not makes
+//!   no difference to it.
 //!
-//! TODO(unverified): the wiki gives the terms, not the exact sum; the
-//! combination here, the defaults of the settings the masters do not
-//! set (`fSneakDistanceAttenuationExponent` 2, `fDetectionViewCone` 190,
-//! `fSneakEquippedWeightBase` 3, `fSneakEquippedWeightMult` 0.1,
-//! `fSneakLightMoveMult` 0.01, `fSneakLightRunMult` 0.2), the noise of
-//! one who does not sneak ([`UPRIGHT_NOISE`]), the rule that one who
-//! does not sneak is noticed whenever it is seen or within
-//! [`POINT_BLANK`], and the light level
-//! the host gives ([`DEFAULT_LIGHT`]; the original measures the light on
-//! the actor) are this build's reading. Sounds of actions (a swing, a
-//! bow loosed, a spell: `fSneakActionMult`) are not heard.
+//! The masters do not set `fSneakDistanceAttenuationExponent` (2),
+//! `fDetectionViewCone` (190), `fSneakEquippedWeightBase` (12),
+//! `fSneakEquippedWeightMult` (0.5), `fSneakLightMoveMult` (0.01) and
+//! `fSneakLightRunMult` (0.2): the defaults are those of the CK wiki's
+//! "Category:Settings" (the two weights also UESP "Skyrim:Sneak").
+//!
+//! Not done: the sum of both pages has the detector's skill a second
+//! time, fading with distance like what is seen and heard; here it is
+//! there once (#493). Sounds of actions (a swing, a bow loosed, a spell:
+//! `fSneakActionMult`) are not heard.
+//!
+//! TODO(unverified): the rule that one who does not sneak is noticed
+//! whenever it is seen or within [`POINT_BLANK`], and the light level the
+//! host gives ([`DEFAULT_LIGHT`]; the original measures the light on the
+//! actor), are this build's reading.
 //!
 //! Sneak attacks: a hit by a sneaking player on someone who has not
 //! detected it is multiplied (UESP "Sneak": one-handed 3, two-handed 2,
@@ -54,9 +59,6 @@ pub const DEFAULT_LIGHT: f32 = 50.0;
 /// `fSneakBaseValue` + half its perception (below zero for most), where
 /// the original has an upright player at melee range noticed.
 pub const POINT_BLANK: f32 = 150.0;
-
-/// What one who walks upright sounds like on top of what it wears.
-pub const UPRIGHT_NOISE: f32 = 10.0;
 
 /// Units a second above which an actor is moving, and running.
 pub const MOVING_SPEED: f32 = 8.0;
@@ -123,8 +125,8 @@ impl Default for DetectionSettings {
             sounds_mult: 1.0,
             sound_los_mult: 0.3,
             running_mult: 2.0,
-            weight_base: 3.0,
-            weight_mult: 0.1,
+            weight_base: 12.0,
+            weight_mult: 0.5,
             alert_mod: 0.0,
             perception: (0.0, 100.0),
             view_cone: 190f32.to_radians(),
@@ -290,11 +292,9 @@ pub fn detection_level(set: &DetectionSettings, t: &Sneaker, s: &Sight) -> f32 {
     let mut level = rest_level(set, t, s);
     if seen {
         let mut light = (set.light_mod + t.light.max(0.0)) * set.light_mult;
-        if t.running {
-            light *= 1.0 + set.light_run_mult;
-        } else if t.moving {
-            light *= 1.0 + set.light_move_mult;
-        }
+        let moving = if t.moving { set.light_move_mult } else { 0.0 };
+        let running = if t.running { set.light_run_mult } else { 0.0 };
+        light *= 1.0 + moving + running;
         if s.exterior {
             light *= set.light_exterior_mult;
         }
@@ -302,9 +302,6 @@ pub fn detection_level(set: &DetectionSettings, t: &Sneaker, s: &Sight) -> f32 {
     }
     if t.moving {
         let mut noise = set.weight_base + set.weight_mult * t.weight.max(0.0);
-        if !t.sneaking {
-            noise += UPRIGHT_NOISE;
-        }
         if t.running {
             noise *= set.running_mult;
         }
@@ -332,8 +329,9 @@ pub fn rest_level(set: &DetectionSettings, t: &Sneaker, s: &Sight) -> f32 {
 
 /// The share of the way from the rest level to detection that light,
 /// noise and sight have to cover for one to have noticed something.
-/// TODO(unverified): the original's alert state is not documented; half
-/// of the way is this build's reading.
+/// TODO(unverified): the CK wiki "Category:Detection" puts the alert
+/// state at a detection above 0 that its stealth points still absorb;
+/// there are no stealth points here, and half of the way stands in.
 pub const ALERT_SHARE: f32 = 0.5;
 
 /// Whether what `t` shows and sounds like lifts the detector's `level`
@@ -524,6 +522,43 @@ mod tests {
         let level = detection_level(&set, &run, &near);
         assert!(noticing(&set, &run, &near, level), "{level}");
         assert!(!noticing(&set, &run, &near, f32::NEG_INFINITY));
+    }
+
+    #[test]
+    fn footsteps_are_the_settings_weight_terms_sneaking_or_not() {
+        let set = DetectionSettings::default();
+        let behind = Sight {
+            in_cone: false,
+            ..sight(500.0)
+        };
+        for sneaking in [true, false] {
+            let walk = Sneaker {
+                sneaking,
+                moving: true,
+                weight: 20.0,
+                skill: 15.0,
+                ..Sneaker::default()
+            };
+            // -15 + (15 - stealth) x 0.5 + (12 + 0.5 x 20) x 0.64.
+            let skill = if sneaking { 0.0 } else { 7.5 };
+            let level = detection_level(&set, &walk, &behind);
+            assert!(
+                (level - (-15.0 + skill + 22.0 * 0.64)).abs() < 1e-3,
+                "{sneaking} {level}"
+            );
+        }
+        // Running adds its light on top of moving's.
+        let run = Sneaker {
+            moving: true,
+            running: true,
+            ..sneaker()
+        };
+        let level = detection_level(&set, &run, &sight(500.0));
+        let light = 65.0 * 0.33 * (1.0 + 0.01 + 0.2);
+        assert!(
+            (level - (-15.0 + (light + 24.0) * 0.64)).abs() < 1e-3,
+            "{level}"
+        );
     }
 
     #[test]

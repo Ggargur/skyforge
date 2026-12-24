@@ -118,11 +118,19 @@ above zero:
   `fSneakSkillMult`. The player's skill counts only while it sneaks;
 - **seen**, with a line of sight inside the view cone: the light on the
   player, more when it moves or runs, less outdoors;
-- **heard**, when the player moves: the weight of the armor it wears, more
-  when it runs, less without a line of sight.
+- **heard**, when the player moves: `fSneakEquippedWeightBase` (12) plus
+  `fSneakEquippedWeightMult` (0.5) times the weight of the armor it wears,
+  more when it runs, less without a line of sight, sneaking or not.
 
 Both fade with distance up to `fSneakMaxDistance`. A player who does not
 sneak is detected whenever it is seen.
+
+The terms, and the defaults of the settings the masters do not set, are those
+of the CK wiki's [Detection](https://ck.uesp.net/wiki/Category:Detection) and
+Settings categories and of
+[UESP, Sneak](https://en.uesp.net/wiki/Skyrim:Sneak). Their sum also has the
+detector's skill a second time, fading with distance; that term is not done
+(#493).
 
 The line of sight is a ray against the collision world from the actor's eyes
 to the player's. At most 8 rays are cast a frame; an actor that got none
@@ -361,8 +369,6 @@ The first two run in a synthetic world. The others need `SKYRIM_DATA`.
 
 Not verified against a public source:
 
-- how the detection terms are combined, and the defaults of the settings the
-  masters do not set;
 - the light on the player;
 - that a player who does not sneak is detected whenever it is seen, and
   within 150 units whichever way the detector faces;
