@@ -260,4 +260,15 @@ fn a_trigger_box_a_script_moved_is_sensed_where_it_stands() {
         steps(&mut r, 60);
         assert_eq!(inside(&mut r), !leaving);
     }
+
+    // Put back in its own cell, which is not loaded, it leaves this one.
+    let rt = r.session.runtime_mut().expect("runtime");
+    assert!(rt.is_reference_loaded(trigger));
+    let this = sky_papyrus::ObjRef::new(sky_runtime::form_handle(trigger), "ObjectReference");
+    rt.vm_mut()
+        .call_method(this, "MoveToMyEditorLocation", vec![]);
+    steps(&mut r, 30);
+    assert!(!inside(&mut r));
+    let rt = r.session.runtime().expect("runtime");
+    assert!(!rt.is_reference_loaded(trigger), "still in the Mare");
 }

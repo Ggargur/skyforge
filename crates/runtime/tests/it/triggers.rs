@@ -240,4 +240,8 @@ fn a_save_keeps_a_moved_trigger_box_loose_where_it_stands() {
     let loose: Vec<_> = loaded.loose_items().iter().map(|i| i.id).collect();
     assert_eq!(loose, [trigger]);
     assert!(loaded.loose_item(volume).is_none());
+    // Put back where its record has it, it is in its own cell: the host
+    // takes it out of the one it was moved to by this.
+    assert!(loaded.set_reference_placement(trigger, [0.0; 3], [0.0; 3]));
+    assert_eq!(loaded.loose_item(trigger).map(|l| l.cell), Some(gid(0x900)));
 }

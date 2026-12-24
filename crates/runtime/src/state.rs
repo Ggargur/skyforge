@@ -381,7 +381,8 @@ pub(crate) struct State {
     pub(crate) shown_cells: HashSet<GlobalFormId>,
     /// Trigger boxes scripts have moved ([`crate::created`]), so that a
     /// cell's load need not look through every reference for them. Not
-    /// saved: a load notes them again from the references it restores.
+    /// saved: a load notes them again from the references it restores. One
+    /// put back stays: it is then loose in its own cell, which lists it.
     pub(crate) moved_boxes: BTreeSet<GlobalFormId>,
     /// References made at play that saves leave out ([`crate::created`]).
     pub(crate) temporary: HashSet<GlobalFormId>,

@@ -177,8 +177,9 @@ impl State {
         // are not read for it.
         // A trigger box a script moved (`MoveTo`, as Survival Mode's to a
         // fire) is in the world where it stands now: nothing else shows it
-        // in a cell its records do not list it in.
-        let trigger = self.moved_boxes.contains(&id) && self.displaced(id);
+        // in a cell its records do not list it in. One put back where its
+        // record has it too: the cell it was taken to lets it go by this.
+        let trigger = self.moved_boxes.contains(&id);
         if !(made || stacked || trigger) || self.is_held(id) || self.temporary.contains(&id) {
             return None;
         }
