@@ -32,7 +32,9 @@
 //!
 //! The tick stops starting new actors once [`AiConfig::budget`] is spent;
 //! the rest keep their time for the next frame, so the frame never waits
-//! on the AI.
+//! on the AI. One that waited is stepped with that time (a second at most),
+//! and no further than the corner it walks to: a run would carry it past
+//! its goal, back and past it again, for as long as the load lasts.
 //!
 //! # Capsules
 //!
@@ -1885,6 +1887,7 @@ fn walk(a: &mut AiActor, order: Order, allow: Allow, t: &mut Tick<'_, '_>) {
     } = t;
     let (dt, near) = (*dt, *near);
     let feet = a.feet();
+    let mut ahead = f32::INFINITY;
     let mut wish = Vec2::ZERO;
     let mut want_gait = sky_physics::Gait::Walk;
     match order {
@@ -1963,6 +1966,7 @@ fn walk(a: &mut AiActor, order: Order, allow: Allow, t: &mut Tick<'_, '_>) {
                 }
                 match steer {
                     Steer::Go { direction, gait } => {
+                        ahead = m.ahead(feet);
                         // Standing at its path's end, it is not pushed about.
                         wish = if crowd.is_empty() || direction == Vec2::ZERO {
                             direction
@@ -2030,7 +2034,12 @@ fn walk(a: &mut AiActor, order: Order, allow: Allow, t: &mut Tick<'_, '_>) {
             let gait = gait_speed.max(0.0);
             p.clamp(gait * PACE_SLACK.0, gait * PACE_SLACK.1)
         });
-    let speed = pace.unwrap_or(gait_speed);
+    // Not past what it heads for: an actor stepped a second at a time
+    // would run past its goal, back and past it again.
+    let mut speed = pace.unwrap_or(gait_speed);
+    if dt > 0.0 {
+        speed = speed.min(ahead / dt);
+    }
     match (&mut a.body, use_physics) {
         (Body::Physics(p), true) => {
             if let Some(w) = f.collision.as_deref_mut() {
