@@ -1395,6 +1395,14 @@ mod tests {
         let told = perch_on_a_wall(&mut fl, &mut ai, 2.0, true);
         assert_eq!(told, vec![id(0x900)]);
         assert!((ai.actor(id(0x50)).unwrap().feet().z - 800.0).abs() < 10.0);
+
+        // One that may not fly any more lets go of the perch.
+        let style = |_| CombatStyleFlight::default();
+        fl.drive(DT, &mut ai, &HashMap::new(), &style, &no_patrols(), &|_| {
+            false
+        });
+        assert!(!fl.on_perch(id(0x50)));
+        assert!(fl.step(DT, &mut ai, &mut HashMap::new(), None).is_empty());
     }
 
     #[test]
