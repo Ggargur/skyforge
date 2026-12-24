@@ -48,7 +48,7 @@ use std::sync::Arc;
 use sky_conditions::{Cond, Crafting};
 use sky_loadorder::GlobalFormId;
 use sky_records::RecordView;
-use sky_records::items::{Ingr, Slgm};
+use sky_records::items::{Ingr, Slgm, SLGM_HOLDS_NPC};
 use sky_world::items::{ItemInfo, ItemType};
 
 use crate::copies::ItemCopy;
@@ -742,9 +742,7 @@ impl State {
                     soul: g.soul.unwrap_or(0).min(5),
                     capacity,
                     linked: g.linked.and_then(res),
-                    // TODO(unverified): the black soul gem is told by its
-                    // `DATA` flag in the game; here by its edid.
-                    black: g.edid.to_ascii_lowercase().contains("black"),
+                    black: info.flags & SLGM_HOLDS_NPC != 0,
                     reusable: keywords.contains(&reusable),
                 })
             })

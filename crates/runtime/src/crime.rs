@@ -54,10 +54,11 @@
 //! given prison clothes; the Creation Kit wiki's faction page: "Jail
 //! Outfit" is what the faction's prisoners wear). The clothes go, and the
 //! armor and weapons worn before are worn again, when the sentence ends
-//! ([`Sentence::worn`]); the days served last are what `GetDaysInJail`
-//! answers. TODO(unverified): that the clothes are given only when the
-//! rest is taken, that they are taken off at the release and stay on in an
-//! escape, and what `GetDaysInJail` counts exactly.
+//! ([`Sentence::worn`]). `GetDaysInJail` answers the days of the sentence
+//! being served, and 0 out of jail, again after it is served or escaped
+//! (CK wiki "GetDaysInJail"). TODO(unverified): that the clothes are
+//! given only when the rest is taken, and that they are taken off at the
+//! release and stay on in an escape.
 //!
 //! # Guards
 //!
@@ -480,7 +481,8 @@ impl Sentence {
 pub struct CrimeSnapshot {
     /// The sentence being served.
     pub sentence: Option<Sentence>,
-    /// The days of the sentence last served (`GetDaysInJail`).
+    /// Unused, written as 0: saves made before `GetDaysInJail` followed
+    /// the sentence have the days of the one served last here.
     pub days_in_jail: u32,
     /// Bounty by faction, sorted: violent, non-violent.
     pub bounties: Vec<(GlobalFormId, u32, u32)>,
@@ -515,8 +517,6 @@ pub(crate) struct CrimeData {
     murders: Vec<GlobalFormId>,
     /// The sentence the player serves.
     pub(crate) sentence: Option<Sentence>,
-    /// The days of the sentence last served, for `GetDaysInJail`.
-    pub(crate) days_in_jail: u32,
     /// The interior the jail's marker leads to while the player has not
     /// arrived there yet (not saved: a loaded game finds the cell by
     /// where the player is).
@@ -565,7 +565,6 @@ impl CrimeData {
             resisting,
             assaulted,
             sentence,
-            days_in_jail,
             // The jail's interior: a loaded game finds the cell by where
             // the player is.
             jail_destination: _,
@@ -592,7 +591,7 @@ impl CrimeData {
         };
         CrimeSnapshot {
             sentence: sentence.clone(),
-            days_in_jail: *days_in_jail,
+            days_in_jail: 0,
             bounties: rows(bounties),
             infamy: rows(infamy),
             crimes: crimes.clone(),
@@ -615,7 +614,6 @@ impl State {
         c.events.clear();
         c.murders.clear();
         c.sentence = None;
-        c.days_in_jail = snap.days_in_jail.min(MAX_JAIL_DAYS);
         c.jail_destination = None;
         c.sneaking.clear();
         c.blocking.clear();
@@ -1387,7 +1385,6 @@ impl State {
     /// progress lost, the player let out at the jail marker.
     fn end_sentence(&mut self, s: Sentence) {
         self.return_items(&s);
-        self.crime.days_in_jail = s.days;
         let lost = jail_skill_loss(
             s.days,
             self.crime.settings.jail_max_days,
@@ -1667,10 +1664,10 @@ impl State {
         self.crime.arresting
     }
 
-    /// The days of the sentence the player served last, `GetDaysInJail`
-    /// (0 before any).
+    /// `GetDaysInJail`: the days of the sentence being served, 0 out of
+    /// jail (CK wiki "GetDaysInJail").
     pub fn days_in_jail(&self) -> u32 {
-        self.crime.days_in_jail
+        self.crime.sentence.as_ref().map_or(0, |s| s.days)
     }
 
     /// The game says whether the player is where it may not be.

@@ -18,6 +18,7 @@ use sky_runtime::magic::{HAND_LEFT, HAND_RIGHT};
 use sky_runtime::smithing::TemperBlock;
 use sky_world::items::ItemType;
 use sky_world::perk_fixture as px;
+use sky_records::items::SLGM_HOLDS_NPC;
 
 // Keywords (no KYWD records needed).
 const KW_FORGE: u32 = 0x900;
@@ -70,6 +71,8 @@ const PETTY_FILLED: u32 = 0x871;
 const GRAND_FILLED: u32 = 0x872;
 const STAR: u32 = 0x873;
 const STAR_EMPTY: u32 = 0x874;
+const DARK_GEM: u32 = 0x875;
+const PAINTED_GEM: u32 = 0x876;
 
 const CHEST: u32 = 0x8F0;
 
@@ -210,6 +213,13 @@ fn slgm(id: u32, edid: &str, soul: u8, capacity: u8, linked: Option<u32>, kw: &[
         rest.push(sub(b"NAM0", &l.to_le_bytes()));
     }
     named(b"SLGM", id, edid, &rest)
+}
+
+/// An empty grand gem with `flags` on its record.
+fn flagged_slgm(id: u32, edid: &str, flags: u32) -> Vec<u8> {
+    let mut r = slgm(id, edid, 0, 5, None, &[]);
+    r[8..12].copy_from_slice(&flags.to_le_bytes());
+    r
 }
 
 fn cobj(
@@ -423,6 +433,9 @@ fn plugin() -> Vec<u8> {
                 &[KW_REUSABLE],
             ),
             slgm(STAR_EMPTY, "AzurasStar", 0, 5, Some(STAR), &[KW_REUSABLE]),
+            // Told apart by the record's flag, not the name.
+            flagged_slgm(DARK_GEM, "DarkVessel", SLGM_HOLDS_NPC),
+            flagged_slgm(PAINTED_GEM, "SoulGemBlackPaint", 0),
         ]
         .concat(),
     ));
@@ -1060,6 +1073,7 @@ fn the_name_the_player_gives_is_cleaned_and_saved() {
     assert_eq!(clean_name("\n\u{7}"), "");
     assert_eq!(clean_name("Lâmina de Fogo"), "Lâmina de Fogo");
     let long = "x".repeat(MAX_NAME_CHARS + 30);
+    assert_eq!(MAX_NAME_CHARS, 32, "UESP \"Skyrim:Enchanting\"");
     assert_eq!(clean_name(&long).chars().count(), MAX_NAME_CHARS);
     // Four-byte characters at the limit stay within what a save takes.
     let wide = "𝔸".repeat(MAX_NAME_CHARS + 30);
@@ -1457,4 +1471,13 @@ fn an_enchanted_item_answers_as_what_it_was_made_from() {
     assert!(!rt.inventory(me).equipped.contains(&cuirass));
     let is = call(&mut rt, player(), "IsEquipped", vec![form(CUIRASS)]);
     assert!(matches!(is, Value::Bool(false)), "{is:?}");
+}
+
+/// UESP "Mod File Format/SLGM": record flag 0x20000 is what lets a gem
+/// hold the soul of a person.
+#[test]
+fn a_black_soul_gem_is_told_by_its_record_flag() {
+    let rt = runtime();
+    assert!(rt.soul_gem(g(DARK_GEM)).expect("a gem").black);
+    assert!(!rt.soul_gem(g(PAINTED_GEM)).expect("a gem").black);
 }

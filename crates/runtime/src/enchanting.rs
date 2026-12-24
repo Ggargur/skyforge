@@ -94,9 +94,8 @@ pub const KW_DISALLOW_ENCHANTING: u32 = 0x000C_27BD;
 pub const SOUL_MULT: [f32; 5] = [1.0 / 12.0, 1.0 / 6.0, 1.0 / 3.0, 2.0 / 3.0, 1.0];
 
 /// The most characters of the name the player gives an enchanted item.
-/// TODO(unverified): vanilla's limit; the name box of the movie takes
-/// what the game sets as `maxChars`.
-pub const MAX_NAME_CHARS: usize = 64;
+/// UESP "Skyrim:Enchanting": 32 on PC. A longer name in a save is cut.
+pub const MAX_NAME_CHARS: usize = 32;
 
 /// The name the player typed, as it is kept: no control characters
 /// (a new line would break the card and the lists), spaces trimmed at

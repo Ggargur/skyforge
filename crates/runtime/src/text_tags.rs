@@ -5,7 +5,8 @@
 //! prompt and topic text of the five masters): `<Global=...>` (127),
 //! `<Alias=...>` (80), `<Alias.ShortName=...>` (99), `<BribeCost>` (55),
 //! `<CrimeGold>` (6), `<Alias.Cap=...>` and `<Alias.PronounObj=...>` (one
-//! each). Tag names are not case sensitive (`<bribecost>`,
+//! each). The page lists more pronouns than the masters use, and `Cap` on
+//! the end of any alias subtag. Tag names are not case sensitive (`<bribecost>`,
 //! `<Alias.Shortname=...>` are in the data). The sources are the CK wiki's
 //! "Text Replacement" page for the alias and global tags and the data
 //! itself for the rest; what the page does not say is marked
@@ -71,26 +72,31 @@ pub fn expand(text: &str, replace: &mut dyn FnMut(&Tag<'_>) -> Option<String>) -
     out
 }
 
-/// A pronoun form of an actor: `<Alias.PronounObj=...>` and its two
-/// siblings. TODO(unverified): only `PronounObj` is in the masters; the
-/// other two are named by analogy (`Sub`, `Pos`).
+/// A pronoun form of an actor: `<Alias.PronounObj=...>` and its siblings
+/// (CK wiki "Text Replacement").
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Pronoun {
     /// he, she, it.
     Subject,
     /// him, her, it.
     Object,
-    /// his, her, its.
+    /// his, hers, its.
     Possessive,
+    /// his, her, its.
+    PossessiveObject,
+    /// himself, herself, itself: reflexive and intensive.
+    SelfForm,
 }
 
 impl Pronoun {
     /// The form named by the tag's name after `alias.`, if it is one.
     pub fn of_tag(part: &str) -> Option<Pronoun> {
         Some(match part {
-            "pronounsub" => Pronoun::Subject,
+            "pronoun" => Pronoun::Subject,
             "pronounobj" => Pronoun::Object,
             "pronounpos" => Pronoun::Possessive,
+            "pronounposobj" => Pronoun::PossessiveObject,
+            "pronounref" | "pronounint" => Pronoun::SelfForm,
             _ => return None,
         })
     }
@@ -102,17 +108,20 @@ impl Pronoun {
             (Pronoun::Subject, Some(false)) => "he",
             (Pronoun::Subject, Some(true)) => "she",
             (Pronoun::Object, Some(false)) => "him",
-            (Pronoun::Object, Some(true)) | (Pronoun::Possessive, Some(true)) => "her",
-            (Pronoun::Possessive, Some(false)) => "his",
+            (Pronoun::Object | Pronoun::PossessiveObject, Some(true)) => "her",
+            (Pronoun::Possessive, Some(true)) => "hers",
+            (Pronoun::Possessive | Pronoun::PossessiveObject, Some(false)) => "his",
+            (Pronoun::SelfForm, Some(false)) => "himself",
+            (Pronoun::SelfForm, Some(true)) => "herself",
             (Pronoun::Subject | Pronoun::Object, None) => "it",
-            (Pronoun::Possessive, None) => "its",
+            (Pronoun::Possessive | Pronoun::PossessiveObject, None) => "its",
+            (Pronoun::SelfForm, None) => "itself",
         }
     }
 }
 
-/// `s` with its first letter in capitals (`<Alias.Cap=...>`).
-/// TODO(unverified): that is what `Cap` stands for; the masters only use
-/// it at the start of a sentence.
+/// `s` with its first letter in capitals (`<Alias.Cap=...>`, or `Cap` on
+/// the end of another subtag: CK wiki "Text Replacement").
 pub fn capitalise(s: &str) -> String {
     let mut c = s.chars();
     match c.next() {
@@ -179,6 +188,9 @@ mod tests {
         assert_eq!(Object.word(None), "it");
         assert_eq!(Subject.word(Some(true)), "she");
         assert_eq!(Possessive.word(None), "its");
+        assert_eq!(Possessive.word(Some(true)), "hers");
+        assert_eq!(PossessiveObject.word(Some(true)), "her");
+        assert_eq!(SelfForm.word(None), "itself");
         assert_eq!(Pronoun::of_tag("pronounobj"), Some(Object));
         assert_eq!(Pronoun::of_tag("cap"), None);
     }

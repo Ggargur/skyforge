@@ -713,6 +713,10 @@ impl<'a> RecordView<'a> for Keym<'a> {
     }
 }
 
+/// `SLGM` record header flag: the gem holds the soul of a person (xEdit
+/// "Can Hold NPC Soul", UESP "Mod File Format/SLGM").
+pub const SLGM_HOLDS_NPC: u32 = 0x2_0000;
+
 /// `SLGM`: a soul gem.
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct Slgm<'a> {

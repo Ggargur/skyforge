@@ -9,6 +9,7 @@
 //! and the game's scripts' use of them say.
 //! TODO(unverified): their CK wiki pages were not read.
 
+use sky_loadorder::GlobalFormId;
 use sky_papyrus::{NativeCall, Value};
 use sky_world::CellSpace;
 
@@ -111,8 +112,9 @@ fn move_to_my_editor_location(st: &mut State, c: &NativeCall<'_>) -> Res {
     Ok(Value::None)
 }
 
-/// TODO(unverified): the game's answer for two references in different
-/// spaces; the plain distance of their coordinates is given.
+/// CK wiki "GetDistance - ObjectReference": "a very large number" for two
+/// references that are not in one interior or one worldspace.
+/// TODO(unverified): which number; the largest float is given.
 fn get_distance(st: &mut State, c: &NativeCall<'_>) -> Res {
     let id = this_ref(st, c)?;
     let other = form_arg(c, 0).ok_or("GetDistance needs a reference")?;
@@ -121,8 +123,23 @@ fn get_distance(st: &mut State, c: &NativeCall<'_>) -> Res {
     let (Some(a), Some(b)) = (at, to) else {
         return Err(format!("{other:?} is not a reference"));
     };
+    // One with no cell known is measured by its coordinates alone.
+    if let (Some(a), Some(b)) = (space_of(st, id), space_of(st, other))
+        && a != b
+    {
+        return Ok(Value::Float(f32::MAX));
+    }
     let square: f32 = (0..3).map(|i| (a[i] - b[i]) * (a[i] - b[i])).sum();
     Ok(Value::Float(square.sqrt()))
+}
+
+/// The interior cell a reference is in, or its worldspace.
+fn space_of(st: &mut State, id: GlobalFormId) -> Option<GlobalFormId> {
+    let cell = st.parent_cell(id)?;
+    match st.world.cell_space(cell)? {
+        CellSpace::Exterior { world, .. } => Some(world),
+        CellSpace::Interior => Some(cell),
+    }
 }
 
 fn get_world_space(st: &mut State, c: &NativeCall<'_>) -> Res {

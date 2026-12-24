@@ -5,8 +5,10 @@
 //!
 //! Saved, so that whoever is inside when a save loads does not enter again.
 //!
-//! TODO(unverified): that `OnTrigger` goes out on entering and then every
-//! [`TRIGGER_REPEAT`] seconds while inside.
+//! `OnTrigger` goes out about twice a second while inside
+//! ([`TRIGGER_REPEAT`]; CK wiki "OnTrigger - ObjectReference", the
+//! `fTriggerEventDelayMS` INI setting's default of 500).
+//! TODO(unverified): that the first goes out on entering.
 
 use std::collections::BTreeSet;
 
@@ -20,7 +22,7 @@ use crate::state::State;
 /// Most (trigger, occupant) pairs kept.
 pub const MAX_OCCUPANCIES: usize = 4096;
 /// Seconds between `OnTrigger`s for whoever stays inside.
-pub const TRIGGER_REPEAT: f32 = 1.0;
+pub const TRIGGER_REPEAT: f32 = 0.5;
 
 #[derive(Debug, Default)]
 pub(crate) struct TriggerData {
