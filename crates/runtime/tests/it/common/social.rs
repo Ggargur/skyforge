@@ -266,13 +266,7 @@ pub fn plugin() -> Vec<u8> {
         placed(b"ACHR", SCALER, p, SCALER_NPC, &[]),
         placed(b"ACHR", PAL, p, PAL_NPC, &[]),
         placed(b"ACHR", HERO, p, HERO_NPC, &[]),
-        placed(
-            b"REFR",
-            LOCKED_DOOR,
-            p,
-            DOOR_BASE,
-            &[xloc(50)],
-        ),
+        placed(b"REFR", LOCKED_DOOR, p, DOOR_BASE, &[xloc(50)]),
         placed(b"REFR", PLAIN_DOOR, p, DOOR_BASE, &[]),
         placed(b"REFR", STATIC_REF, p, STAT_BASE, &[]),
         placed(b"REFR", WATCHED, p, WATCH_BASE, &[]),
@@ -290,13 +284,7 @@ pub fn plugin() -> Vec<u8> {
             )],
         ),
         placed(b"REFR", CHEST, p, CONT_BASE, &[]),
-        placed(
-            b"REFR",
-            LOC_REF,
-            p,
-            STAT_BASE,
-            &[],
-        ),
+        placed(b"REFR", LOC_REF, p, STAT_BASE, &[]),
         placed(b"REFR", LEVEL0_DOOR, p, DOOR_BASE, &[xloc(0)]),
     ]
     .concat();

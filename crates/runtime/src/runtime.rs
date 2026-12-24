@@ -896,7 +896,11 @@ impl Runtime {
             let current = st.quest_state(quest).stages_done.contains(&stage);
             let passing = st.passing_log_entries(quest, stage, Some(&self.vm));
             if current {
-                let entries = || passing.iter().filter_map(|&i| Some((i, sd.log_entries.get(i)?)));
+                let entries = || {
+                    passing
+                        .iter()
+                        .filter_map(|&i| Some((i, sd.log_entries.get(i)?)))
+                };
                 st.quest_state(quest).failed |= entries().any(|(_, e)| e.fails_quest());
                 if entries().any(|(_, e)| e.completes_quest()) {
                     st.complete_quest(quest);

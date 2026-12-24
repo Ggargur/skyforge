@@ -47,7 +47,10 @@ fn location(id: u32) -> Vec<u8> {
 }
 
 fn grid(x: i32, y: i32) -> Vec<u8> {
-    sub(b"XCLC", &[x.to_le_bytes(), y.to_le_bytes(), [0; 4]].concat())
+    sub(
+        b"XCLC",
+        &[x.to_le_bytes(), y.to_le_bytes(), [0; 4]].concat(),
+    )
 }
 
 fn plugin() -> Vec<u8> {
@@ -123,7 +126,11 @@ fn plugin() -> Vec<u8> {
     let field = cell(FIELD, 0, &[grid(1, 0)], &stone, 8);
     let blocks = group([0; 4], 4, &group([0; 4], 5, &[farm, field].concat()));
     let mut world = record(b"WRLD", 0, WORLD, &location(WORLD_LOC));
-    world.extend(group(WORLD.to_le_bytes(), 1, &[persistent, blocks].concat()));
+    world.extend(group(
+        WORLD.to_le_bytes(),
+        1,
+        &[persistent, blocks].concat(),
+    ));
     f.extend(group(*b"WRLD", 0, &world));
 
     let cup = at(b"REFR", CUP, THING, 0.0, Vec::new());
@@ -206,7 +213,12 @@ fn a_reference_in_an_inventory_is_in_no_cell() {
     let cup = ObjRef::new(form_handle(gid(CUP)), "ObjectReference");
     let args = vec![Value::Object(cup), Value::Int(1), false.into()];
     call(&mut rt, man, "AddItem", args);
-    assert_eq!(location_of(&mut rt, CUP, "GetParentCell"), None, "{}", log.text());
+    assert_eq!(
+        location_of(&mut rt, CUP, "GetParentCell"),
+        None,
+        "{}",
+        log.text()
+    );
     assert_eq!(location_of(&mut rt, CUP, "GetCurrentLocation"), None);
 }
 

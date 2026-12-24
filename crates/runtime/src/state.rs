@@ -1126,7 +1126,7 @@ impl State {
                 persist_location: None,
                 ref_types: Vec::new(),
                 linked: Vec::new(),
-                    owner: None,
+                owner: None,
                 owner_rank: None,
                 owner_set: false,
                 item_count: None,
