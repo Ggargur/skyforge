@@ -441,7 +441,7 @@ fn scene_plugin() -> Vec<u8> {
         &[(vec![], vec![])],
         &[0],
         &[timer(0, 0.0)],
-        None,
+        Some(talk_fragments()),
         &[go_not_set],
     );
     f.extend(group(
@@ -683,6 +683,19 @@ fn a_repeating_scene_starts_again_while_its_conditions_hold() {
     rt.run_ops(1_000_000);
     rt.start_scene(own(S_AGAIN), false);
     rt.stop_scene(own(S_AGAIN));
+    secs(&mut rt, 0.1);
+    assert!(!rt.scene_playing(own(S_AGAIN)));
+}
+
+/// The end fragment of a repeating scene that stops its own scene ends
+/// the repeating.
+#[test]
+fn a_repeating_scene_stopped_by_its_end_fragment_stays_stopped() {
+    let mut rt = fresh_with("CallMethod Stop self ::NoneVar");
+    rt.start_quest(own(Q_VARS));
+    rt.run_ops(1_000_000);
+    assert!(rt.start_scene(own(S_AGAIN), false));
+    secs(&mut rt, 0.1);
     secs(&mut rt, 0.1);
     assert!(!rt.scene_playing(own(S_AGAIN)));
 }

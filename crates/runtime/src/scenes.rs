@@ -845,6 +845,9 @@ impl State {
 
     /// `Scene.Stop`: the scene ends. False when it was not playing.
     pub fn stop_scene(&mut self, id: GlobalFormId, quiet: bool) -> bool {
+        // Nor does one waiting to start: an end fragment that stops its
+        // own scene ends the repeating.
+        self.scenes.starting.retain(|s| *s != id);
         let Some(mut p) = self.scenes.playing.remove(&id) else {
             return false;
         };
