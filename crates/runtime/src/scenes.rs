@@ -780,7 +780,14 @@ impl State {
 
     /// The lines said for scene `id` are no more waited for.
     fn drop_scene_lines(&mut self, id: GlobalFormId) {
-        self.scenes.lines.retain(|_, (s, _)| *s != id);
+        let dialogue = &mut self.dialogue;
+        self.scenes.lines.retain(|&request, (s, _)| {
+            let keep = *s != id;
+            if !keep {
+                dialogue.drop_say_target(request);
+            }
+            keep
+        });
     }
 
     /// Lets every playing scene go on by `dt` seconds.

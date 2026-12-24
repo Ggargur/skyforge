@@ -289,6 +289,7 @@ fn full_save() -> SaveGame {
             outfit: vec![(f(35), 1)],
         }),
         days_in_jail: 3,
+        publics: vec![(f(31), true)],
     };
     // `CTRL`
     rt.controls = sky_runtime::player_controls::ControlsState {

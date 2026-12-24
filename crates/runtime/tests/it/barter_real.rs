@@ -124,6 +124,7 @@ fn trading_with_belethor() {
     eprintln!("barter topic {}", edid(&world, topic));
     rt.take_barter_requests();
     rt.dialogue_line_ended(&DialogueLine {
+        to: None,
         info,
         topic,
         speaker: belethor,
@@ -491,6 +492,7 @@ fn the_fence_and_investor_perks() {
         .find(|&t| world.topic_infos(t).contains(&info))
         .expect("the invest line's topic");
     rt.dialogue_line_ended(&DialogueLine {
+        to: None,
         info,
         topic,
         speaker: belethor,

@@ -7,15 +7,15 @@ use crate::common;
 
 use std::sync::Arc;
 
-use common::{game_scripts, library, vmad, world_of};
+use common::{call, game_scripts, library, vmad, world_of};
 use sky_esp::testutil::{group, record, sub, tes4, zstr};
 use sky_loadorder::GlobalFormId;
 use sky_papyrus::testutil::{Func, Script};
-use sky_papyrus::{MemoryLog, MemorySource};
+use sky_papyrus::{MemoryLog, MemorySource, ObjRef, Value};
 use sky_records::perk::entry_point as ep;
 use sky_runtime::lockpicking::{LockAttempt, LockLevel, LockpickGame, PickStep};
 use sky_runtime::pickpocket::{PickpocketTry, Pickpocketed};
-use sky_runtime::{Message, Runtime, RuntimeSnapshot};
+use sky_runtime::{Message, Runtime, RuntimeSnapshot, form_handle};
 use sky_world::World;
 use sky_world::item_fixture::*;
 use sky_world::perk_fixture as px;
@@ -425,6 +425,25 @@ fn a_picked_door_is_a_trespass_until_its_owner_unlocks_it() {
     rt.set_locked(door, false);
     assert!(rt.lock_was_picked(door));
     assert!(!rt.trespass_in(room, Some(door)));
+}
+
+#[test]
+fn set_public_opens_and_closes_an_owned_room_and_is_saved() {
+    let mut rt = owned_room();
+    let (room, door) = (iid(ROOM), iid(ROOM_CHEST));
+    assert!(rt.private_cell(room));
+    let set = |rt: &mut Runtime, on: bool| {
+        let cell = ObjRef::new(form_handle(room), "Cell");
+        call(rt, cell, "SetPublic", vec![Value::Bool(on)]);
+    };
+    set(&mut rt, true);
+    assert!(!rt.private_cell(room) && rt.made_public(room));
+    assert!(!rt.trespass_in(room, Some(door)));
+    let save = rt.snapshot();
+    set(&mut rt, false);
+    assert!(rt.private_cell(room) && !rt.made_public(room));
+    rt.restore(&save);
+    assert!(!rt.private_cell(room), "the save's");
 }
 
 #[test]

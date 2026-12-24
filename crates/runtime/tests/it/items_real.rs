@@ -267,6 +267,7 @@ fn renting_a_room_from_hulda_takes_the_rent() {
     let mut paid = None;
     for &info in world.topic_infos(topic) {
         let line = DialogueLine {
+            to: None,
             info,
             topic,
             speaker: hulda,

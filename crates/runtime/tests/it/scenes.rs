@@ -752,6 +752,44 @@ fn a_scene_line_says_who_it_is_for_whether_to_face_and_whether_to_show_the_text(
 }
 
 #[test]
+fn a_scene_line_is_the_speakers_dialogue_while_it_is_said() {
+    let mut rt = fresh();
+    assert!(rt.start_quest(own(Q_SCENES)));
+    rt.run_ops(1_000_000);
+    assert!(rt.stop_scene(own(S_TALK)));
+    let target = |rt: &mut Runtime, actor: u32| {
+        let actor = ObjRef::new(form_handle(own(actor)), "Actor");
+        match common::call(rt, actor, "GetDialogueTarget", Vec::new()) {
+            Value::Object(o) => Some(o.handle),
+            _ => None,
+        }
+    };
+    let b = Some(form_handle(own(B)));
+    let say = |rt: &mut Runtime| {
+        assert!(rt.start_scene(own(S_STAGED), false));
+        secs(rt, 0.1);
+        rt.take_say_requests().remove(0)
+    };
+    let line = say(&mut rt);
+    assert_eq!(line.lines[0].to, Some(own(B)));
+    assert_eq!(target(&mut rt, A), b);
+    assert_eq!(target(&mut rt, B), None, "only the speaker");
+    rt.say_finished(line.id);
+    assert_eq!(target(&mut rt, A), None);
+    // Stopped in the middle of the line.
+    assert!(rt.stop_scene(own(S_STAGED)));
+    say(&mut rt);
+    assert_eq!(target(&mut rt, A), b);
+    assert!(rt.stop_scene(own(S_STAGED)));
+    assert_eq!(target(&mut rt, A), None);
+    // A load drops it.
+    say(&mut rt);
+    let save = rt.snapshot();
+    rt.restore(&save);
+    assert_eq!(target(&mut rt, A), None);
+}
+
+#[test]
 fn a_script_say_has_no_staging() {
     let mut rt = fresh();
     assert!(rt.start_quest(own(Q_SCENES)));

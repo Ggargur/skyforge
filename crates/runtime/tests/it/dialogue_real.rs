@@ -359,6 +359,7 @@ fn a_vanilla_end_fragment_sets_its_quests_stage() {
     };
     let before = stage(&mut g);
     let line = DialogueLine {
+        to: None,
         info,
         topic,
         speaker: g.actor("Hulda"),

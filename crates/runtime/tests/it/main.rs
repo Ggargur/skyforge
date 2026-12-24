@@ -11,6 +11,8 @@ mod alias_events;
 mod alias_packages;
 mod alias_spells;
 mod ambient;
+mod answers;
+mod answers_real;
 mod animation_events;
 mod approach;
 mod barter;

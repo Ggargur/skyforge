@@ -990,6 +990,12 @@ impl Runtime {
                 lock(&self.shared).stop_quest(q);
             }
         }
+        lock(&self.shared).dialogue.fragment_targets.retain(|f| {
+            matches!(
+                self.vm.stack_status(f.0),
+                Some(StackStatus::Running | StackStatus::Suspended | StackStatus::Waiting)
+            )
+        });
         lock(&self.shared).release_scenes(|id| {
             matches!(
                 self.vm.stack_status(StackId(id)),
@@ -2273,6 +2279,10 @@ impl Runtime {
     }
 
     /// Whether the player is where it may not be.
+    pub fn made_public(&self, cell: GlobalFormId) -> bool {
+        lock(&self.shared).made_public(cell)
+    }
+
     pub fn set_trespassing(&mut self, on: bool) {
         lock(&self.shared).set_trespassing(on)
     }

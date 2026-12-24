@@ -665,6 +665,7 @@ impl Runtime {
         let crate::conditions::Lookups {
             persistent: _,
             all_locations: _,
+            typed: _,
             locations: _,
             cells: _,
             regions: _,

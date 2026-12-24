@@ -1,7 +1,7 @@
 //! Conditions over the game state: the runtime's answers to condition
 //! queries, the choice of a stage's log entry and the alias fill types.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet};
 use std::sync::Arc;
 
 use sky_conditions::{Cond, Persuasion, Queries, Subjects};
@@ -105,6 +105,9 @@ fn merge_versions<T: Copy + PartialEq>(
 pub(crate) struct Lookups {
     /// Persistent, non-deleted `REFR`/`ACHR`, in FormID order.
     pub(crate) persistent: Option<Arc<Vec<GlobalFormId>>>,
+    /// Persistent references with an `XLRT`, by ref type, each with its
+    /// editor location; both are the record's and never change.
+    pub(crate) typed: Option<Arc<TypedRefs>>,
     /// Every `LCTN`, in FormID order.
     pub(crate) all_locations: Option<Arc<Vec<GlobalFormId>>>,
     pub(crate) locations: HashMap<GlobalFormId, Arc<LocationLists>>,
@@ -114,6 +117,9 @@ pub(crate) struct Lookups {
     /// References created so far.
     pub(crate) created: u32,
 }
+
+/// Reference and editor location, by ref type.
+pub(crate) type TypedRefs = HashMap<GlobalFormId, Vec<(GlobalFormId, GlobalFormId)>>;
 
 /// The condition functions that read a speaker's own fixed traits: `GetIsSex`
 /// (70), `GetIsID` (72) and `GetIsVoiceType` (426). A script can change a
@@ -749,6 +755,57 @@ impl State {
         });
         self.lookups.locations.insert(location, info.clone());
         Some(info)
+    }
+
+    /// The persistent references of each ref type that have an editor
+    /// location. Read once, without keeping their state.
+    fn typed_refs(&mut self) -> Arc<TypedRefs> {
+        if let Some(t) = &self.lookups.typed {
+            return t.clone();
+        }
+        let mut typed = TypedRefs::new();
+        for &r in self.persistent_refs().iter() {
+            let Some(state) = self.load_ref(r) else {
+                continue;
+            };
+            let Some(location) = state.editor_location else {
+                continue;
+            };
+            for t in state.ref_types {
+                typed.entry(t).or_default().push((r, location));
+            }
+        }
+        let typed = Arc::new(typed);
+        self.lookups.typed = Some(typed.clone());
+        typed
+    }
+
+    /// `GetRefTypeAliveCount`: the references of `ref_type` in the
+    /// location's `LCSR` list, and the persistent ones whose editor
+    /// location it is (the list lacks some: every
+    /// `CWMission07SoldierEnemy`), that are enabled and not dead.
+    pub(crate) fn ref_type_alive(
+        &mut self,
+        location: GlobalFormId,
+        ref_type: GlobalFormId,
+    ) -> usize {
+        let mut refs: BTreeSet<GlobalFormId> = self
+            .location_info(location)
+            .map(|l| {
+                let of_type = l.special.iter().filter(|(t, _)| *t == ref_type);
+                of_type.map(|&(_, r)| r).collect()
+            })
+            .unwrap_or_default();
+        if let Some(typed) = self.typed_refs().get(&ref_type) {
+            refs.extend(typed.iter().filter(|r| r.1 == location).map(|r| r.0));
+        }
+        let mut alive = 0;
+        for r in refs {
+            if self.reference(r).is_some_and(|r| !r.dead) && !self.is_disabled(r) {
+                alive += 1;
+            }
+        }
+        alive
     }
 
     /// The merged lists of a location; None when `location` is not a

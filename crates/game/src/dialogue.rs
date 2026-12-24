@@ -355,6 +355,7 @@ mod tests {
 
     fn line(info: u32, goodbye: bool) -> DialogueLine {
         DialogueLine {
+            to: None,
             info: gid(info),
             topic: gid(0x100),
             speaker: gid(0x14),
