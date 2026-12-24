@@ -2913,3 +2913,25 @@ fn one_dead_where_he_was_placed_is_not_taken_to_his_post() {
     assert_eq!(g.position(), at);
     assert!(!g.running() && !g.shown());
 }
+
+#[test]
+fn crossing_the_edge_of_his_location_leaves_one_of_him() {
+    let mut g = kept_by_the_town(10.0);
+    for i in 0..400 {
+        g.player = if i % 2 == 0 { IN_TOWN } else { AWAY_FROM_TOWN };
+        g.frame();
+    }
+    g.player = IN_TOWN;
+    g.until(|g| g.ai.is_unseen(gid(ACTOR)));
+    settle(&mut g);
+    assert_eq!((g.ai.unseen(), g.ai.known(), g.ai.pending()), (1, 1, 0));
+    g.player = Vec3::new(f32::NAN, f32::INFINITY, 1e30);
+    g.frame();
+    g.player = IN_TOWN;
+    settle(&mut g);
+    assert_eq!(g.ai.known(), 1);
+    g.go_to_inn();
+    g.until(|g| g.running());
+    settle(&mut g);
+    assert_eq!((g.ai.unseen(), g.ai.known()), (0, 1));
+}
