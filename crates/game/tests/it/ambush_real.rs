@@ -3,6 +3,7 @@
 //! `SKYRIM_DATA=... cargo test -p sky-game --test it ambush_real:: -- --ignored --nocapture`.
 use glam::Vec3;
 use sky_game::combat::Difficulty;
+use sky_game::player::Act;
 use sky_game::session::Input;
 use sky_loadorder::GlobalFormId;
 use winit::keyboard::KeyCode;
@@ -14,7 +15,7 @@ use crate::traps_real::Walker;
 const DRAUGR: [GlobalFormId; 2] = [GlobalFormId(0x0003_83EC), GlobalFormId(0x0003_83F7)];
 
 /// Stands the player in the trigger's box, before the alcoves.
-fn walker() -> Option<Walker> {
+fn walker(yaw: f32) -> Option<Walker> {
     let data = data_dir()?;
     let start = Vec3::new(6650.0, -8620.0, -2560.0);
     let cell = "BleakFallsBarrow01";
@@ -22,7 +23,7 @@ fn walker() -> Option<Walker> {
         &data,
         cell,
         start,
-        90.0,
+        yaw,
         30,
         Difficulty::Adept,
     ))
@@ -42,7 +43,7 @@ fn state(b: &Walker, id: GlobalFormId) -> (bool, bool, bool) {
 #[test]
 #[ignore]
 fn the_draugr_wake_leave_their_alcoves_and_attack_also_after_a_load() {
-    let Some(mut b) = walker() else { return };
+    let Some(mut b) = walker(90.0) else { return };
     // The trigger woke the first and its delay of the second is running.
     b.run(3.0);
     assert!(state(&b, DRAUGR[0]).0);
@@ -68,7 +69,7 @@ fn the_draugr_wake_leave_their_alcoves_and_attack_also_after_a_load() {
 #[test]
 #[ignore]
 fn a_sneaking_player_is_not_found_by_all_of_them() {
-    let Some(mut b) = walker() else { return };
+    let Some(mut b) = walker(90.0) else { return };
     b.r.step(&Input::press(KeyCode::ControlLeft));
     b.r.step(&Input::release(KeyCode::ControlLeft));
     b.run(10.0);
@@ -76,4 +77,23 @@ fn a_sneaking_player_is_not_found_by_all_of_them() {
     // has not found it and keeps its alcove.
     assert_eq!(state(&b, DRAUGR[0]), (true, false, false));
     assert!(state(&b, DRAUGR[1]).0);
+}
+
+#[test]
+#[ignore]
+fn one_struck_before_its_delay_is_over_wakes_at_once() {
+    // Facing the second, whose activation comes 4 seconds in.
+    let Some(mut b) = walker(66.0) else { return };
+    // The first click raises the fists.
+    for _ in 0..3 {
+        b.r.step(&Input::act(Act::Attack));
+        b.run(1.0);
+    }
+    let health = b.r.session.runtime().expect("scripts").actor_value(DRAUGR[1], "Health");
+    eprintln!("draugr health {health:?}");
+    let (_, over, fights) = state(&b, DRAUGR[1]);
+    assert!(over && fights, "{over} {fights}");
+    // The activation that follows changes nothing.
+    b.run(8.0);
+    assert_eq!(state(&b, DRAUGR[1]), (true, true, true));
 }
