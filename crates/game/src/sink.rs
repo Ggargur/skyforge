@@ -10,7 +10,7 @@ use std::sync::Arc;
 
 use glam::{Mat4, Vec3};
 use sky_render::terrain::TerrainMesh;
-use sky_render::{
+use sky_render::{NodePoses, 
     Aabb, BonePose, ClipMix, FaceExpression, GrassMesh, HeadLook, Instance, Model, PickMesh,
     PrecipitationFrame, Renderer, Scene, SkyFrame, TextureUpload, WaterPlane, WaterStyle,
 };
@@ -249,6 +249,12 @@ pub trait SceneSink {
     /// follows its open state). Nothing by default.
     fn set_collision_enabled(&mut self, _key: u64, _enabled: bool) {}
 
+    /// Moves the nodes of the object `model` at `transform`, reference
+    /// `key`, as its behavior graph has them: what is drawn
+    /// (`Scene::set_posed`) and what collides
+    /// (`CollisionWorld::set_node_poses`). Nothing by default.
+    fn set_posed(&mut self, _key: u64, _model: &str, _transform: &Mat4, _poses: NodePoses) {}
+
     /// Tells the placed door `model` at `transform` it is `open` (or
     /// shut): with `swing` its model plays the sequence there, else it
     /// stands at the end of it. Returns how many seconds the swing lasts;
@@ -469,6 +475,10 @@ impl SceneSink for Scene {
 
     fn add_instances(&mut self, instances: Vec<Instance>) {
         Scene::add_instances(self, instances);
+    }
+
+    fn set_posed(&mut self, _key: u64, model: &str, transform: &Mat4, poses: NodePoses) {
+        Scene::set_posed(self, model, transform, poses);
     }
 
     fn set_door(&mut self, model: &str, transform: &Mat4, open: bool, swing: bool) -> Option<f32> {
@@ -774,6 +784,8 @@ pub struct RecordingScene {
     /// Actors holding a weapon, and which
     /// ([`SceneSink::set_actor_weapon_drawn`]).
     pub weapons_drawn: HashMap<String, u8>,
+    /// The pose each reference was last told ([`SceneSink::set_posed`]).
+    pub posed: HashMap<u64, NodePoses>,
     /// Every [`SceneSink::set_door`]: model, transform, open and swing.
     pub doors: Vec<(String, Mat4, bool, bool)>,
     /// How long a door swings, as the scene would answer.
@@ -1041,6 +1053,10 @@ impl SceneSink for RecordingScene {
 
     fn set_collision_enabled(&mut self, key: u64, enabled: bool) {
         self.collision.insert(key, enabled);
+    }
+
+    fn set_posed(&mut self, key: u64, _model: &str, _transform: &Mat4, poses: NodePoses) {
+        self.posed.insert(key, poses);
     }
 
     fn set_door(&mut self, model: &str, transform: &Mat4, open: bool, swing: bool) -> Option<f32> {

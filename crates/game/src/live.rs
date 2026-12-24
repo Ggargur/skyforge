@@ -2428,6 +2428,8 @@ impl LiveAi {
                 base: h.runtime().and_then(|rt| rt.base_of(id)),
                 teleport: None,
                 door: false,
+                activator: false,
+                object: None,
                 level: None,
             };
             let mut spec = k.spec.clone();
@@ -2646,6 +2648,8 @@ impl LiveAi {
             base: Some(creature),
             teleport: None,
             door: false,
+            activator: false,
+            object: None,
             level: None,
         };
         if !h.visit(key, r) {

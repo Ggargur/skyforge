@@ -110,6 +110,7 @@ use sky_render::{Instance, PointLight};
 use sky_runtime::{CREATED_PLUGIN, DefaultAction, Placement, Runtime, Teleport};
 use sky_world::{CellSpace, DoorLink, Transform, World};
 
+use crate::objects::{ObjectGraphs, ObjectModel};
 use crate::adapt::{CellRef, Draw, angle_of, is_actor_draw, model_matrix};
 use crate::names::Names;
 use crate::pick::{self, CollisionRays, NoCollision, PickRole};
@@ -274,6 +275,8 @@ struct Entry {
     teleport: Option<DoorLink>,
     /// The base object is a door: its collision follows its open state.
     door: bool,
+    /// The graph of its model.
+    object: Option<Arc<ObjectModel>>,
     /// The runtime has seen the reference load (and decided its state).
     processed: bool,
     /// The instance in the scene, as it was added (a simulated body
@@ -353,6 +356,7 @@ impl Entry {
             base: r.base,
             teleport: r.teleport,
             door: r.door,
+            object: r.object,
             processed: false,
             shown: None,
             moved: None,
@@ -407,6 +411,12 @@ struct Table {
     held: HashMap<GlobalFormId, Duration>,
     /// Bumped when the shown load doors change.
     doors_version: u64,
+    /// The graphs of the loaded objects ([`crate::objects`]).
+    objects: ObjectGraphs,
+    /// Objects whose nodes the scene and the world have yet to be told.
+    posed: Vec<GlobalFormId>,
+    /// Objects that left: their graph goes from the runtime.
+    gone_objects: Vec<GlobalFormId>,
 }
 
 /// Takes an instance out, gone for good or to be drawn anew: one the
@@ -580,6 +590,64 @@ impl Table {
         self.set_decapitated(id, rt.is_beheaded(id));
     }
 
+    fn drop_object(&mut self, id: GlobalFormId) {
+        if self.objects.remove(id) {
+            self.gone_objects.push(id);
+        }
+    }
+
+    /// Starts the graph of `id`, if it has a model with one and none
+    /// runs.
+    fn start_object(&mut self, id: GlobalFormId, rt: &mut Runtime) {
+        let Some(model) = self.entries.get(&id).and_then(|e| e.object.clone()) else {
+            return;
+        };
+        if self.objects.contains(id) {
+            return;
+        }
+        let events = Arc::clone(&model.events);
+        self.objects.insert(id, model);
+        rt.set_animation_graph(id, Some(events));
+        self.posed.push(id);
+    }
+
+    /// Sends the graphs what scripts asked, advances the ones on their way
+    /// by `dt` seconds, and tells scripts what they raised.
+    fn step_objects(&mut self, rt: &mut Runtime, dt: f32) {
+        for id in std::mem::take(&mut self.gone_objects) {
+            if !self.objects.contains(id) {
+                rt.set_animation_graph(id, None);
+            }
+        }
+        let objects = &self.objects;
+        for r in rt.take_animation_requests_where(|r| objects.contains(r)) {
+            let sky_runtime::AnimationRequest::Event { reference, event } = r;
+            self.objects.send(reference, &event);
+        }
+        for s in self.objects.step(dt) {
+            if s.pose.is_some() {
+                self.posed.push(s.id);
+            }
+            rt.animation_events(s.id, s.events.iter().map(String::as_str));
+            if s.rested {
+                rt.end_animation_waits(s.id);
+            }
+        }
+    }
+
+    /// Hands the scene (and with it the collision) the nodes that moved.
+    fn tell_posed(&mut self, scene: &mut dyn SceneSink) {
+        for id in std::mem::take(&mut self.posed) {
+            if let Some(e) = self.entries.get(&id)
+                && let Some(d) = &e.draw
+                && let Some(at) = &e.shown
+                && let Some(pose) = self.objects.pose(id)
+            {
+                scene.set_posed(id.0, &d.model, at, pose);
+            }
+        }
+    }
+
     /// Forgets the cell's references, queueing the removal of what is
     /// shown. Returns the references the cell owned.
     fn remove_cell(&mut self, cell: CellKey) -> Vec<GlobalFormId> {
@@ -592,6 +660,7 @@ impl Table {
                 continue;
             };
             self.take_body(id, &e);
+            self.drop_object(id);
             self.lights_dirty |= e.lit.is_some();
             self.doors.remove(&id);
             self.open_doors.remove(&id);
@@ -664,9 +733,13 @@ impl Table {
         if !remove.is_empty() {
             scene.remove_references(&remove);
         }
-        // Doors added open have no collision, and stand open.
+        // Doors added open have no collision, and stand open; objects
+        // added are posed.
         for (k, _) in &add {
             let id = GlobalFormId(*k);
+            if self.objects.contains(id) {
+                self.posed.push(id);
+            }
             if self.open_doors.contains(&id) {
                 self.door_calls.push(DoorCall {
                     id,
@@ -684,6 +757,7 @@ impl Table {
         for call in std::mem::take(&mut self.door_calls) {
             self.tell_door(scene, call);
         }
+        self.tell_posed(scene);
     }
 
     /// Gives a door's model its state and its collision its due: gone
@@ -955,12 +1029,20 @@ impl ScriptHost {
             closing: _,
             doors: _,
             doors_version: _,
+            // The old game's graphs: started again as each is reshown, and
+            // the new runtime was told of none.
+            objects,
+            posed,
+            gone_objects,
             // Actors waiting for the AI to place them.
             hold_actors,
             held,
             cell_ids,
             away,
         } = table;
+        *objects = ObjectGraphs::default();
+        posed.clear();
+        gone_objects.clear();
         // Who left their cell is the save's to say (the AI marks them as it
         // reads the cells again). Until it has, those who are to be held
         // back are: one away in both games would show at home meanwhile.
@@ -1016,9 +1098,10 @@ impl ScriptHost {
 
     /// Shows `id` as the runtime has it (see [`ScriptHost::load_runtime`]).
     fn reshow(&mut self, id: GlobalFormId) {
-        let Some(rt) = self.runtime.as_ref() else {
+        let Some(rt) = self.runtime.as_mut() else {
             return;
         };
+        self.table.start_object(id, rt);
         let Some(e) = self.table.entries.get_mut(&id) else {
             return;
         };
@@ -1233,6 +1316,11 @@ impl ScriptHost {
                     self.table.apply(id, visible, rt.placement(id));
                 }
             }
+            if let Some(rt) = self.runtime.as_mut() {
+                for &id in &ids {
+                    self.table.start_object(id, rt);
+                }
+            }
             self.jobs.push_back(Job::Load { cell, next: 0 });
         } else {
             // No runtime yet: show by the static flag, reconcile later.
@@ -1253,6 +1341,7 @@ impl ScriptHost {
             return;
         };
         self.table.take_body(id, &e);
+        self.table.drop_object(id);
         self.table.lights_dirty |= e.lit.is_some();
         self.table.doors.remove(&id);
         self.table.open_doors.remove(&id);
@@ -1653,6 +1742,9 @@ impl ScriptHost {
         if self.is_running() {
             self.age_held(world_dt);
         }
+        if let Some(rt) = self.runtime.as_mut() {
+            self.table.step_objects(rt, world_dt.as_secs_f32());
+        }
         self.table.flush(scene);
         self.table.step_doors(scene, world_dt.as_secs_f32());
         report.jobs_pending = self.jobs.len();
@@ -1784,6 +1876,8 @@ impl ScriptHost {
         let Some(rt) = self.runtime.as_mut() else {
             return;
         };
+        // Before its events: `OnLoad` may play an animation.
+        self.table.start_object(id, rt);
         let r = rt.reference_loaded(id);
         self.stats.refs_loaded += 1;
         self.stats.scripts_attached += r.newly_attached;
@@ -2230,6 +2324,8 @@ mod tests {
             base: None,
             teleport: None,
             door: false,
+            activator: false,
+            object: None,
             level: None,
         }
     }

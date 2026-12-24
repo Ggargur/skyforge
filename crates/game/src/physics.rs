@@ -34,7 +34,7 @@ use sky_physics::{
     Player, PlayerConfig, PoseUpdate, STEP, Speeds, TriggerEvent, WorldStats,
 };
 use sky_render::terrain::{QUAD_GRID, TerrainMesh, quadrant_origin};
-use sky_render::{Aabb, BonePose, Instance, WaterPlane};
+use sky_render::{NodePoses, Aabb, BonePose, Instance, WaterPlane};
 use sky_vfs::Vfs;
 use sky_world::World;
 
@@ -491,6 +491,13 @@ impl SceneSink for PhysicsSink<'_> {
         if let Some(w) = self.world.as_deref_mut() {
             w.release(key);
         }
+    }
+
+    fn set_posed(&mut self, key: u64, model: &str, transform: &Mat4, poses: NodePoses) {
+        if let Some(w) = self.world.as_deref_mut() {
+            w.set_node_poses(key, &poses);
+        }
+        self.scene.set_posed(key, model, transform, poses);
     }
 
     fn set_moving(&mut self, key: u64, model: &str, transform: Mat4) {

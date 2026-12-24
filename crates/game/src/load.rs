@@ -159,6 +159,12 @@ impl Sources {
     }
 }
 
+/// The asset reader of a world (see `sky_world::World::with_asset_reader`).
+pub fn asset_reader(vfs: &std::sync::Arc<Vfs>) -> sky_world::AssetReader {
+    let vfs = std::sync::Arc::clone(vfs);
+    std::sync::Arc::new(move |path: &str| vfs.read(path).ok().map(|b| b.to_vec()))
+}
+
 /// The asset probe of a world (see `sky_world::World::with_asset_probe`):
 /// whether a normalised path exists in the mounted files.
 pub fn asset_probe(vfs: &std::sync::Arc<Vfs>) -> sky_world::AssetProbe {

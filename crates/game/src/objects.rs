@@ -1,0 +1,297 @@
+//! Objects that move by a behavior graph: levers, pull chains, gates,
+//! puzzle pillars.
+//!
+//! Their models name a behavior project (`BSBehaviorGraphExtraData`)
+//! with a Havok skeleton and animations, the kind actors have
+//! ([`sky_hkx::graph`]). [`attach`] reads it on the thread that reads a
+//! cell; [`ObjectGraphs`] runs one graph per loaded reference, takes the
+//! events scripts send (`PlayAnimation`) and gives back the events the
+//! graph raised and how far its nodes moved. Only graphs on the way
+//! somewhere are stepped: one that stands still costs nothing per frame.
+//!
+//! Models whose graph plays the NIF's own sequences instead (word walls,
+//! dwemer astrolabes) get their graph, and their events reach scripts,
+//! but nothing of theirs moves: their nodes have no bone to follow.
+
+use std::collections::{BTreeSet, HashMap};
+use std::sync::{Arc, Mutex, OnceLock};
+
+use glam::Mat4;
+use sky_hkx::AnimationContainer;
+use sky_hkx::graph::{ClipSample, Instance, Project};
+use sky_loadorder::GlobalFormId;
+use sky_nif::{ExtraValue, Nif};
+use sky_render::NodePoses;
+use sky_render::anim::{Layer, PoseScratch, Rig};
+use sky_render::skin::Skeleton;
+use sky_runtime::AnimationGraph;
+
+/// A graph that has not changed for this long is at rest: longer than the
+/// waits some graphs have in them.
+const REST_SECONDS: f32 = 10.0;
+
+/// A model's behavior project and what poses its nodes.
+pub struct ObjectModel {
+    project: Arc<Project>,
+    /// What scripts may send and wait for.
+    pub events: Arc<AnimationGraph>,
+    skeleton: Skeleton,
+    rig: Option<Rig>,
+    clips: Vec<Option<AnimationContainer>>,
+    /// NIF block → the skeleton node it hangs from.
+    blocks: Vec<(u32, usize)>,
+}
+
+impl std::fmt::Debug for ObjectModel {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("ObjectModel").finish_non_exhaustive()
+    }
+}
+
+impl PartialEq for ObjectModel {
+    fn eq(&self, other: &Self) -> bool {
+        std::ptr::eq(self, other)
+    }
+}
+
+impl ObjectModel {
+    /// Reads `model` and the project it names; `None` for a model without
+    /// one, or one that does not load.
+    pub fn read(model: &str, read: &dyn Fn(&str) -> Option<Vec<u8>>) -> Option<ObjectModel> {
+        let nif = Nif::parse(&read(model)?).ok()?;
+        let file = nif.blocks().iter().find_map(|b| match b {
+            sky_nif::Block::ExtraData(e) => match &e.value {
+                ExtraValue::BehaviorGraph { file, .. } => file.as_deref(),
+                _ => None,
+            },
+            _ => None,
+        })?;
+        let project = Project::load_shared(&format!("meshes/{file}"), read).ok()?;
+        let container = |path: String| AnimationContainer::parse(&read(&path)?).ok();
+        let clips: Vec<_> = (0..project.character.animations.len() as u32)
+            .map(|i| project.animation_path(i).and_then(container))
+            .collect();
+        let skeleton = Skeleton::from_nif(&nif);
+        let rig = container(project.rig_path())
+            .zip(clips.iter().flatten().next())
+            .and_then(|(s, idle)| Rig::new(&skeleton, Arc::new(s), Arc::new(idle.clone()), model));
+        let mut blocks = Vec::new();
+        let mut at: HashMap<u32, usize> = HashMap::new();
+        for v in nif.walk() {
+            let own = nif
+                .get::<sky_nif::NiNode>(v.index)
+                .and_then(|n| n.av.name())
+                .and_then(|n| skeleton.index.get(&n.to_ascii_lowercase()).copied());
+            let node = own.or_else(|| v.parent.and_then(|p| at.get(&p).copied()));
+            if let Some(n) = node {
+                at.insert(v.index, n);
+                blocks.push((v.index, n));
+            }
+        }
+        Some(ObjectModel {
+            events: Arc::new(AnimationGraph::new(
+                project.events.iter().map(String::as_str),
+            )),
+            project,
+            skeleton,
+            rig,
+            clips,
+            blocks,
+        })
+    }
+
+    /// The nodes posed by `clips`.
+    fn pose(&self, clips: &[ClipSample], scratch: &mut PoseScratch) -> NodePoses {
+        let Some(rig) = &self.rig else {
+            return NodePoses::default();
+        };
+        let layers: Vec<Layer<'_>> = clips
+            .iter()
+            .filter_map(|c| {
+                Some(Layer {
+                    clip: self.clips.get(c.animation as usize)?.as_ref()?,
+                    time: c.time,
+                    weight: c.weight,
+                    raw_weight: c.raw_weight,
+                    bones: c.mask.map(|m| self.project.bone_weights(m)),
+                })
+            })
+            .collect();
+        let (mut rest, mut posed) = (Vec::new(), Vec::new());
+        self.skeleton.world(&[], &mut rest);
+        rig.blend(&self.skeleton, &layers, scratch, &mut posed);
+        let delta: Vec<Mat4> = posed
+            .iter()
+            .zip(&rest)
+            .map(|(p, r)| *p * r.inverse())
+            .collect();
+        Arc::new(
+            self.blocks
+                .iter()
+                .filter_map(|&(block, n)| {
+                    let d = *delta.get(n)?;
+                    (d.is_finite() && !d.abs_diff_eq(Mat4::IDENTITY, 1e-4)).then_some((block, d))
+                })
+                .collect(),
+        )
+    }
+}
+
+/// Reads the graphs of the references a cell read marked as activators
+/// (off the frame thread); a model is read once.
+pub(crate) fn attach(read: &dyn Fn(&str) -> Option<Vec<u8>>, refs: &mut [crate::adapt::CellRef]) {
+    type Read = HashMap<String, Option<Arc<ObjectModel>>>;
+    static MODELS: OnceLock<Mutex<Read>> = OnceLock::new();
+    let models = MODELS.get_or_init(Default::default);
+    for r in refs.iter_mut().filter(|r| r.activator) {
+        let Some(path) = r.draw.as_ref().map(|d| sky_vfs::normalize_path(&d.model)) else {
+            continue;
+        };
+        let known = models.lock().unwrap_or_else(|e| e.into_inner()).get(&path).cloned();
+        r.object = known.unwrap_or_else(|| {
+            let m = ObjectModel::read(&path, read).map(Arc::new);
+            models
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .insert(path, m.clone());
+            m
+        });
+    }
+}
+
+struct Object {
+    model: Arc<ObjectModel>,
+    graph: Instance,
+    clips: Vec<ClipSample>,
+    states: Vec<(u64, i32)>,
+    pose: NodePoses,
+    /// Seconds nothing changed.
+    still: f32,
+}
+
+impl Object {
+    /// One update: whether the graph may have more to do.
+    fn update(&mut self, dt: f32) -> bool {
+        let p = &self.model.project;
+        let clips = self.graph.update(p, dt);
+        let same = clips == self.clips.as_slice();
+        self.clips.clear();
+        self.clips.extend_from_slice(clips);
+        let states = self.graph.machine_states();
+        let moved = !same || states != self.states || self.graph.fading();
+        self.states = states;
+        moved || !self.graph.raised().is_empty()
+    }
+
+    fn raised(&self) -> Vec<String> {
+        let names = &self.model.project.events;
+        self.graph
+            .raised()
+            .iter()
+            .filter_map(|&e| names.get(usize::from(e)).cloned())
+            .collect()
+    }
+}
+
+/// What a step did to one object.
+#[derive(Debug)]
+pub struct Stepped {
+    pub id: GlobalFormId,
+    /// The nodes, when they are not where they were.
+    pub pose: Option<NodePoses>,
+    /// The events the graph raised, in order.
+    pub events: Vec<String>,
+    /// It came to rest: it raises nothing more until sent an event.
+    pub rested: bool,
+}
+
+/// The graphs of the loaded objects.
+#[derive(Default)]
+pub struct ObjectGraphs {
+    objects: HashMap<GlobalFormId, Object>,
+    /// The ones to step, in a fixed order.
+    active: BTreeSet<GlobalFormId>,
+    scratch: PoseScratch,
+}
+
+impl ObjectGraphs {
+    /// Starts the graph of `id` in its start state. Returns its pose.
+    pub fn insert(&mut self, id: GlobalFormId, model: Arc<ObjectModel>) -> NodePoses {
+        let mut o = Object {
+            graph: Instance::new(&model.project),
+            model,
+            clips: Vec::new(),
+            states: Vec::new(),
+            pose: NodePoses::default(),
+            still: 0.0,
+        };
+        o.update(0.0);
+        o.pose = o.model.pose(&o.clips, &mut self.scratch);
+        let pose = Arc::clone(&o.pose);
+        self.active.remove(&id);
+        self.objects.insert(id, o);
+        pose
+    }
+
+    pub fn remove(&mut self, id: GlobalFormId) -> bool {
+        self.active.remove(&id);
+        self.objects.remove(&id).is_some()
+    }
+
+    pub fn ids(&self) -> Vec<GlobalFormId> {
+        self.objects.keys().copied().collect()
+    }
+
+    pub fn contains(&self, id: GlobalFormId) -> bool {
+        self.objects.contains_key(&id)
+    }
+
+    /// The pose `id` is drawn and collides in.
+    pub fn pose(&self, id: GlobalFormId) -> Option<NodePoses> {
+        self.objects.get(&id).map(|o| Arc::clone(&o.pose))
+    }
+
+    /// Sends `event` to the graph of `id`.
+    pub fn send(&mut self, id: GlobalFormId, event: &str) {
+        if let Some(o) = self.objects.get_mut(&id)
+            && o.graph.send_named(&o.model.project, event)
+        {
+            o.still = 0.0;
+            self.active.insert(id);
+        }
+    }
+
+    /// How many graphs are on their way.
+    pub fn active(&self) -> usize {
+        self.active.len()
+    }
+
+    /// Advances the graphs on their way by `dt` seconds.
+    pub fn step(&mut self, dt: f32) -> Vec<Stepped> {
+        let mut out = Vec::new();
+        if dt <= 0.0 || self.active.is_empty() {
+            return out;
+        }
+        for id in self.active.clone() {
+            let Some(o) = self.objects.get_mut(&id) else {
+                self.active.remove(&id);
+                continue;
+            };
+            o.still = if o.update(dt) { 0.0 } else { o.still + dt };
+            let rested = o.still >= REST_SECONDS;
+            if rested {
+                self.active.remove(&id);
+            }
+            let pose = o.model.pose(&o.clips, &mut self.scratch);
+            let moved = pose != o.pose;
+            o.pose = pose;
+            out.push(Stepped {
+                id,
+                pose: moved.then(|| Arc::clone(&o.pose)),
+                events: o.raised(),
+                rested,
+            });
+        }
+        out
+    }
+}
