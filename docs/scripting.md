@@ -71,10 +71,10 @@ its scripts' variables start over, and its aliases fill anew, so a stage's
 fragment runs again. The reset is at the start: a stopped quest still answers
 `GetStageDone` of its last run, and a start whose aliases cannot fill resets
 nothing. `Quest.Reset` does the same to a running quest and nothing to a
-stopped one ("Reset - Quest") or a Run Once one. The vanilla scripts never
-call it. A Run Once quest does not start a second time (TODO(unverified): the
+stopped one ("Reset - Quest") or a Run Once one. No call to it was found in
+the game's scripts. A Run Once quest does not start a second time (TODO(unverified): the
 page does not say; world encounters and intro scenes of the story manager
-would play again).
+could play again).
 
 The journal keeps the last finished run of a reset quest, listed as completed
 beside the new run until that one is over, and the stats count a quest the
