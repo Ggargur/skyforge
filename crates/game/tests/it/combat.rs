@@ -170,6 +170,11 @@ struct Arena {
 
 /// The innkeeper with `gear` at `at`, the player at the origin facing +x.
 fn arena(gear: Gear, at: Vec3) -> Arena {
+    arena_running(gear, at, Vec::new())
+}
+
+/// [`arena`] with the other running `packages`.
+fn arena_running(gear: Gear, at: Vec3, packages: Vec<sky_ai::Package>) -> Arena {
     let world = world_of(vec![
         ("Doors.esm", doors_plugin()),
         ("Gear.esp", gear_plugin()),
@@ -186,7 +191,7 @@ fn arena(gear: Gear, at: Vec3) -> Arena {
     driver.add_actor(
         ActorSpec {
             reference: npc,
-            packages: Vec::new(),
+            packages,
             feet: at,
             // Facing the player.
             yaw: std::f32::consts::PI,
@@ -408,6 +413,47 @@ fn the_player_fights_with_what_it_equips() {
     assert!(a.driver.combat.gear(player).expect("gear").weapon.is_none());
     // The hit target fights back.
     assert_eq!(a.rt.combat_target(a.npc), Some(player));
+}
+
+/// CK wiki "Package Flags", "Ignore Combat": no fighting, though the
+/// actor is still in combat.
+#[test]
+fn a_package_that_ignores_combat_keeps_the_foe_and_does_not_fight_it() {
+    for ignore_combat in [true, false] {
+        let wait = sky_ai::Package {
+            id: fx::gid(0x999),
+            edid: "Wait".to_owned(),
+            procedure: sky_ai::ProcedureKind::Other(String::new()),
+            schedule: sky_records::package::PackageSchedule {
+                month: -1,
+                day_of_week: -1,
+                date: 0,
+                hour: -1,
+                minute: -1,
+                unused: [0; 3],
+                duration: 0,
+            },
+            conditions: Vec::new(),
+            location: None,
+            target: None,
+            gait: sky_physics::Gait::Walk,
+            allow: Default::default(),
+            tree: None,
+            ignore_combat,
+        };
+        let sword = weapon(&world(), SWORD);
+        let gear = Gear {
+            weapon: Some(sword),
+            ..Gear::default()
+        };
+        let mut a = arena_running(gear, Vec3::new(100.0, 0.0, 0.0), vec![wait]);
+        let player = a.rt.player();
+        a.tick();
+        a.driver.combat.start(a.npc, player);
+        let blows = a.run(30.0, |_, b| !b.is_empty());
+        assert_eq!(blows.is_empty(), ignore_combat);
+        assert_eq!(a.rt.combat_target(a.npc), Some(player));
+    }
 }
 
 #[test]

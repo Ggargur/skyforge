@@ -1674,7 +1674,7 @@ fn hostile_speech_marks_are_refused() {
 /// actions out of order and timers that are not seconds are refused.
 #[test]
 fn hostile_scenes_are_refused() {
-    use sky_runtime::scenes::{MAX_ACTIONS, MAX_PHASES, PlayingSnapshot, SceneSnapshot};
+    use sky_runtime::scenes::{MAX_ACTIONS, MAX_HELD, MAX_PHASES, PlayingSnapshot, SceneSnapshot};
     let order = world();
     let with = |s: SceneSnapshot| {
         let mut save = SaveGame::default();
@@ -1689,11 +1689,19 @@ fn hostile_scenes_are_refused() {
         begun: true,
         done: vec![0, 4],
         timers: vec![(2, 3.0)],
+        after: Vec::new(),
     };
     let one = |p: PlayingSnapshot| SceneSnapshot { playing: vec![p] };
     let back = with(one(fine.clone())).expect("fine").0.runtime;
     assert_eq!(back.scenes, one(fine.clone()));
     let bad = [
+        (
+            "too many fragments waited for",
+            PlayingSnapshot {
+                after: vec![1; MAX_HELD + 1],
+                ..fine.clone()
+            },
+        ),
         (
             "a phase past the limit",
             PlayingSnapshot {

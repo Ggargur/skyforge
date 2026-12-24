@@ -210,7 +210,7 @@ fn lined_up(data: &Path) -> Headless {
     config.saves.dir = dir.path().to_path_buf();
     config.saves.autosave = false;
     config.scripts = Some(GameLog::new(None).expect("log"));
-    config.audio = Some(Box::new(|_| FakeAudio::default()));
+    config.audio = Some(Box::new(FakeAudio::timed));
     config.ui.on = false;
     config.lod = false;
     let mut r = Headless {

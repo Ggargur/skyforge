@@ -84,6 +84,7 @@ fn travel() -> Package {
         gait: Gait::Walk,
         allow: Allow::default(),
         tree: None,
+        ignore_combat: false,
     }
 }
 

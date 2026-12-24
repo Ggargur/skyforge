@@ -738,6 +738,14 @@ impl Runtime {
                     self.stats.fragments_run += 1;
                     self.fragments.push((id, stop));
                 }
+                SceneWork::Completion(scene, (script, function)) => {
+                    self.attach_form(scene);
+                    let obj = ObjRef::new(form_handle(scene), &script);
+                    let id = self.vm.call_method(obj, &function, vec![]);
+                    self.stats.fragments_run += 1;
+                    self.fragments.push((id, None));
+                    lock(&self.shared).scene_held_by(scene, id.0);
+                }
             }
         }
     }
@@ -961,8 +969,9 @@ impl Runtime {
         }
     }
 
-    /// Take the results of finished fragments and stop quests whose
-    /// shut-down stage fragment ended.
+    /// Take the results of finished fragments, stop quests whose
+    /// shut-down stage fragment ended and let the scenes that waited for
+    /// one go on.
     fn reap_fragments(&mut self) {
         let mut done = Vec::new();
         self.fragments.retain(|&(id, stop)| {
@@ -981,6 +990,12 @@ impl Runtime {
                 lock(&self.shared).stop_quest(q);
             }
         }
+        lock(&self.shared).release_scenes(|id| {
+            matches!(
+                self.vm.stack_status(StackId(id)),
+                Some(StackStatus::Running | StackStatus::Suspended | StackStatus::Waiting)
+            )
+        });
     }
 
     fn has_commands(&self) -> bool {
