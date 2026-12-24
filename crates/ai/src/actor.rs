@@ -1477,8 +1477,7 @@ struct PathBudget {
 fn run_search(
     search: &mut Option<PathSearch>,
     nav: &NavWorld,
-    feet: Vec3,
-    goal: Vec3,
+    (feet, goal, stuck): (Vec3, Vec3, bool),
     cfg: &AiConfig,
     budget: &mut PathBudget,
     stats: &mut TickStats,
@@ -1492,7 +1491,12 @@ fn run_search(
         }
         budget.searches -= 1;
         match nav.begin_path(feet, goal) {
-            Ok(s) => *search = Some(s),
+            Ok(mut s) => {
+                if stuck {
+                    s.keep_to_the_middle();
+                }
+                *search = Some(s);
+            }
             Err(e) => return Some(Err(e)),
         }
     }
@@ -1971,7 +1975,8 @@ fn walk(a: &mut AiActor, order: Order, allow: Allow, t: &mut Tick<'_, '_>) {
                 }
                 if steer == Steer::Repath {
                     let t = Instant::now();
-                    let r = run_search(&mut a.search, f.nav, feet, m.goal, cfg, budget, stats);
+                    let ends = (feet, m.goal, m.stuck_twice());
+                    let r = run_search(&mut a.search, f.nav, ends, cfg, budget, stats);
                     stats.path_time += t.elapsed();
                     if let Some(r) = r {
                         stats.paths += 1;

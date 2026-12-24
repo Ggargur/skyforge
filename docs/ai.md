@@ -325,6 +325,11 @@ and plays `IdleExecutionerChop` on him, and his clip cuts off his head.
   actor stands until the stuck rule gives up; it used to step over the
   point and back, walking on the spot (issue #346). A path that ends within
   the goal's tolerance is walked on until the actor arrives.
+- A walker that stalls twice on one walk asks for a path through the middle
+  of each navmesh edge instead of the one pulled tight round the corners:
+  what stands at a corner can reach into the navmesh (the pillar of the
+  stairs in Helgen's tower held Ralof there). An escort whose walk fails all
+  the same waits a moment and tries again. Both are unverified.
 
 **Stairs.** The capsule's autostep fails on steep stairs at walking speed
 (the Bannered Mare's are 21 units high per 16 deep). When a walker is

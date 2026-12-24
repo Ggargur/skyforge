@@ -101,6 +101,11 @@ impl Mover {
         self.arrived
     }
 
+    /// Whether the new path after a stall did not help either.
+    pub fn stuck_twice(&self) -> bool {
+        self.stuck && self.repaths >= 2
+    }
+
     /// Whether the actor is stalled: the stuck rule fired and no
     /// [`STUCK_TIME`] window of progress has passed since (it may then
     /// squeeze past other actors).
