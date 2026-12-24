@@ -65,6 +65,33 @@ The diagnostic of how far a grounded player has been below the ground
 thing lying about is not the ground, and the capsule walks a few units into
 some of it (a patch of leeks in Whiterun).
 
+## Swimming
+
+The player swims where the water over its feet is deeper than 100/128 of
+its height, floating with its feet that deep (the eye 20 units above the
+surface). Water is the cell's water plane, the same one that is drawn and
+that the eye goes under: `PhysicsSink` hands each plane to the collision
+world as it is shown and takes it out as it goes, and
+`CollisionWorld::water_surface` is the one rule. A cell without water has
+none, however low it lies. Placed water meshes and water activators
+(streams, waterfalls, pools made of them) are no planes and are walked
+through.
+
+- Speeds: `NPC_Swimming_MT` (walk and run; no sprint). No playable race
+  names a swimming type of its own.
+- At the surface the view can look around freely; looking down more than
+  0.35 rad and moving dives. Under water the swimmer goes where it looks,
+  and left alone it comes up.
+- No jump, sneak, weapons, spells or shouts. Weapons go away and stay away
+  until drawn again; what is equipped stays.
+- It stands again where its feet find ground near the float line, and
+  climbs a ledge up to 24 units above the surface by pushing into it.
+- A fall into water ends in it, slowed by the water.
+- `IsSwimming` is true for the player while it swims. The graph is sent
+  `SwimStart` / `SwimStop` ([`player_graph`](../crates/game/src/player_graph.rs)).
+- Nothing is saved: the first step after a load finds the water again.
+- Nobody else swims: actors still walk on the bottom (issue #477).
+
 ## Clutter
 
 A `bhkRigidBody` with dynamic motion becomes a simulated body.
@@ -168,6 +195,10 @@ These are listed in the crate docs:
 - inertia from the shape around the authored centre of mass;
 - whether the original sends a trigger leave when the trigger unloads;
 - the joint mapping details (#95).
+
+The swim depth, the dive angle, the speed of coming up (60 units/s), how
+the water slows a fall, the climb of 24 units and what becomes of drawn
+weapons are all unverified: no public source was found.
 
 ## Numbers
 
