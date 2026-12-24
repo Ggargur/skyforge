@@ -55,9 +55,10 @@
 //! `GetLockLevel`) is in their band: Novice Locks ×2 up to Master Locks
 //! ×3.
 //!
-//! TODO(unverified): the 0.82 and the 30° of the sweet spot are UESP's
-//! fit, not game settings; so are the break times. How fast the lock
-//! turns ([`LOCK_TURN_SPEED`]) and springs back is a guess.
+//! The 0.82 and the 30° of the sweet spot are a fit of players, not game
+//! settings, and the break times are theirs too (UESP
+//! "Skyrim:Lockpicking"). TODO(unverified): how fast the lock turns
+//! ([`LOCK_TURN_SPEED`]) and springs back.
 //!
 //! # Experience and crime
 //!
@@ -72,8 +73,8 @@
 //! faction, as theft is reported ([`crate::items`]). "Mod Lockpicking
 //! Crime Chance" is the chance (percent, from 100) it counts; Quick
 //! Hands sets it to 0.
-//! TODO(unverified): that lockpicking costs the trespass gold (UESP
-//! lists 5 for both; `CRVA` has no lockpicking field).
+//! Lockpicking costs the trespass gold: `CRVA` has no lockpicking field,
+//! and UESP "Skyrim:Crime" and "Skyrim:Lockpicking" give 5 for it.
 //!
 //! On success "Mod Lockpicking Key Reward Chance" is the chance (percent,
 //! from 0; Wax Key sets 100) to get the lock's key, when it has one the

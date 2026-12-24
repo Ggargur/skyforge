@@ -69,11 +69,10 @@
 //! editor's own guards share. That faction (by editor id) is what
 //! [`Runtime::is_guard`](crate::Runtime::is_guard) checks.
 //!
-//! TODO(unverified): the default crime gold values (40 assault, 1000
-//! murder, 5 trespass, 25 pickpocket, 100 escape, half an item's value
-//! for theft) are the engine's defaults as UESP lists them; the masters
-//! set only `iCrimeGoldWerewolf`. Which witnesses report (here: whoever
-//! the game names) is not modelled.
+//! The default crime gold values (40 assault, 1000 murder, 5 trespass,
+//! 25 pickpocket, 100 escape, half an item's value for theft) are UESP
+//! "Skyrim:Crime"'s; the masters set only `iCrimeGoldWerewolf`. Which
+//! witnesses report (here: whoever the game names) is not modelled.
 //!
 //! TODO(unverified): the sentence is rounded up and is at least a day;
 //! how many skills lose their progress for each day (here the share of
@@ -1000,8 +999,9 @@ impl State {
     /// factions (`XOWN`: livestock, pets). Wild animals are nobody's
     /// (UESP "Skyrim:Crime": murder is the killing of a non-hostile
     /// person or domestic animal).
-    /// TODO(unverified): that livestock costs what a person does (1000,
-    /// 1040 with the assault); player reports give 5 or 45 for a chicken.
+    /// Livestock costs what a person does (UESP "Skyrim:Crime": murder of
+    /// an NPC or domestic animal, 1000); player reports give 5 or 45 for
+    /// a chicken.
     pub fn harm_is_crime(&mut self, victim: GlobalFormId) -> bool {
         !self.is_creature(victim)
             || self.actor_crime_faction(victim).is_some()

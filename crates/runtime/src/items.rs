@@ -357,9 +357,9 @@ impl State {
         // Whose it is, before the drop's mark goes.
         let owner = judged.and_then(|who| self.stolen_from(r, who));
         let (_, stolen_before) = self.inventories.stacks.remove(&r).unwrap_or((count, 0));
-        // TODO(unverified): gold is marked stolen like anything else, so
-        // jail and paying take it with the stolen goods; the original may
-        // not mark gold.
+        // Gold is marked stolen like anything else, so jail and paying
+        // take it with the stolen goods (UESP "Skyrim:Crime", Stolen
+        // Gold).
         let stolen = if owner.is_some() {
             count
         } else {

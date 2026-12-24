@@ -17,10 +17,10 @@
 //! the vendor's gold. What the vendor buys: items with a keyword in the
 //! faction's `VEND` form list (with `VENV`'s "not in list", items with
 //! none of them); stolen items only when it buys stolen goods (the
-//! fences). Gold itself is not traded. TODO(unverified): what the
-//! vendor sells is the whole chest, whatever the list says, and an
-//! actor in several vendor factions trades through the first that has
-//! a chest.
+//! fences). Gold itself is not traded. Not done (#487): the chest's
+//! items not on the list are not for sale (CK wiki "Faction"); here the
+//! whole chest is. TODO(unverified): an actor in several vendor factions
+//! trades through the first that has a chest.
 //!
 //! # Services
 //!
@@ -31,10 +31,11 @@
 //! xEdit) and the actor is where its `PLVD` vendor location says
 //! (in a cell, or within the `VENV` radius of a reference; the other
 //! location kinds are not checked). A dead actor offers nothing.
-//! TODO(unverified): the Creation Kit wiki page of the function could
-//! not be read; that the hours' end is exclusive, that equal hours mean
-//! all day (vanilla's Bannered Mare faction has 0 and 0 and no cell) and
-//! that the current package plays no part are readings of the data.
+//! Not done (#487): the CK wiki's "GetOffersServicesNow" asks whether the
+//! actor's current package offers services; no package is read here.
+//! TODO(unverified): that the hours' end is exclusive and that equal
+//! hours mean all day (vanilla's Bannered Mare faction has 0 and 0 and no
+//! cell) are readings of the data.
 //!
 //! # Prices
 //!

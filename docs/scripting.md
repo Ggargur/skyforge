@@ -80,7 +80,9 @@ the scripts sent it (the autosave setting applies). `Message.ShowAsHelpMessage` 
 HUD's tutorial hint until their input event is performed; the text's input
 tags become key names, not button art. Also: `MoveToMyEditorLocation`,
 `GetDistance`, `GetWorldSpace`, `Cell.IsInterior`, `FormList.Find` and
-`Game.UsingGamepad` (no gamepad is read).
+`Game.UsingGamepad` (no gamepad is read). `GetDistance` between two interiors
+or worldspaces is the largest float (the CK wiki's page says "a very large
+number").
 
 Magic: `Spell.Cast`, `RemoteCast` and `IsHostile`, `Scroll.Cast`, the actor's
 `AddSpell`, `RemoveSpell`, `HasSpell`, `DispelSpell`, `DispelAllSpells`,
@@ -403,8 +405,8 @@ nothing on it.
 Trigger volumes report the player and every actor the AI runs: an actor is
 sensed with its capsule against the volumes near it, leaves them when it is
 disabled or no longer run, and enters when its cell loads around it.
-`OnTriggerEnter`, `OnTriggerLeave` and `OnTrigger` (on entering, then every
-second) go to the trigger's scripts with that actor, and
+`OnTriggerEnter`, `OnTriggerLeave` and `OnTrigger` (on entering, then twice a
+second: CK wiki "OnTrigger - ObjectReference") go to the trigger's scripts with that actor, and
 `GetTriggerObjectCount` counts who is inside. Who is inside is saved, so a
 load does not enter again. An entry that comes before the trigger's scripts
 are attached waits for them.
@@ -418,8 +420,8 @@ not list it in is in the world there, and after a load.
 A package's `VMAD` fragment runs on begin, end and change, with the actor,
 before `OnPackageStart`, `OnPackageEnd` and `OnPackageChange`.
 
-What counts inside a volume, the `OnTrigger` rate and the order of fragment
-and event are unverified.
+What counts inside a volume, the `OnTrigger` on entering and the order of
+fragment and event are unverified.
 
 ## Exit summary
 

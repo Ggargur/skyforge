@@ -46,8 +46,9 @@
 //! over the effects. A gem whose charge does not pay one hit
 //! cannot be used. The gem is used up, or a reusable one (Azura's Star)
 //! empties. Experience: 1 per item.
-//! TODO(unverified): the value of an enchanted item, here the base's
-//! plus the effects' costs.
+//! An enchanted item's value is the base's plus the enchantment's (UESP
+//! "Skyrim:Enchanting"). TODO(unverified): the enchantment's, here the
+//! effects' costs.
 //!
 //! # Recharging
 //!

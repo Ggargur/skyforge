@@ -510,8 +510,10 @@ skipped).
 - A faction owner that keeps no bounty gives the crime to a witness's crime
   faction, not the location's.
 - `PlaceAtMe` places one reference standing for a stack of items.
-- `RemoveAllItems` ignores ownership and quest items; the left hand's
-  `GetEquippedWeapon` is always None.
+- `RemoveAllItems` moves stolen items as anyone's own unless
+  `abKeepOwnership` (CK wiki "RemoveAllItems - ObjectReference"). It moves
+  quest items too, whatever `abRemoveQuestItems` says.
+- The left hand's `GetEquippedWeapon` is always None.
 - The container menu's categories: the container's side as one category
   named after it.
 - Books: a note is told by its model; a tome read where it lies or in a

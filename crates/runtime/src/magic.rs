@@ -66,8 +66,9 @@
 //!   ([`MagicEvent::WardBroken`]). Weapon enchantments and poisons go
 //!   around it (UESP "Skyrim:Ward": a novice ward stops about five
 //!   seconds of Flames, and breaks at 0).
-//!   TODO(unverified): a ward here takes spells from every direction;
-//!   UESP describes wards as frontal, and the arc is not documented.
+//!   Not done (#485): wards block only from the front, "around 90
+//!   degrees" (UESP "Skyrim:Ward"); here they take spells from every
+//!   direction.
 //! - **Stagger**: [`MagicEvent::Stagger`] with its magnitude and caster.
 //! - **Script** and every other archetype: nothing here but the
 //!   scripts.
