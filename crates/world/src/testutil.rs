@@ -446,6 +446,15 @@ pub fn doors_world() -> Result<Arc<World<'static>>> {
 /// Door `0x{cell}{n}` is door `n` of that cell (cells 1 to 4). Door 0x32
 /// leads to 0x11, which leads elsewhere.
 pub fn ways_world() -> Result<Arc<World<'static>>> {
+    ways_world_with(&[])
+}
+
+/// The Minimal Use door base of [`ways_world_with`].
+pub const MINIMAL_DOOR_BASE: u32 = 0x700;
+
+/// [`ways_world`] with the doors in `minimal` placed from a Minimal Use
+/// base.
+pub fn ways_world_with(minimal: &[u32]) -> Result<Arc<World<'static>>> {
     let doors: [&[(u32, u32)]; 4] = [
         &[(0x11, 0x21), (0x12, 0x41)],
         &[(0x21, 0x11), (0x22, 0x31), (0x23, 0x42)],
@@ -460,13 +469,22 @@ pub fn ways_world() -> Result<Arc<World<'static>>> {
                 .flat_map(|&(id, to)| {
                     let link = xtel(to, ([0.0; 3], [0.0; 3]), 0, None);
                     let link = sub(b"XTEL", &link);
-                    placed(b"REFR", id, 0, LOAD_DOOR_BASE, [0.0; 3], &[link])
+                    let base = if minimal.contains(&id) {
+                        MINIMAL_DOOR_BASE
+                    } else {
+                        LOAD_DOOR_BASE
+                    };
+                    placed(b"REFR", id, 0, base, [0.0; 3], &[link])
                 })
                 .collect();
             interior(cell, "Room", "Room", &refs)
         })
         .collect();
     let mut f = tes4(1, 0, &[], None);
+    // Minimal Use and Automatic.
+    let fnam = sub(b"FNAM", &[0x0a]);
+    let door = record(b"DOOR", 0, MINIMAL_DOOR_BASE, &fnam);
+    f.extend(group(*b"DOOR", 0, &door));
     let subblock = group(0i32.to_le_bytes(), 3, &cells);
     f.extend(group(*b"CELL", 0, &group(0i32.to_le_bytes(), 2, &subblock)));
     world_of(vec![("Ways.esm", f)])

@@ -540,3 +540,26 @@ fn a_search_begun_before_the_world_changed_starts_over() {
     };
     assert_eq!(p.points, vec![to]);
 }
+
+/// A blocked walker's search keeps to the middle of the triangles it
+/// crosses instead of hugging the corners.
+#[test]
+fn a_path_kept_to_the_middle_stays_off_the_corners() {
+    // An L-shaped corridor one cell wide.
+    let blocked = [(0, 1), (1, 1), (0, 2), (1, 2)];
+    let w = world(vec![grid(1, Vec3::ZERO, 3, 3, 100.0, &blocked)]);
+    let (from, to) = (Vec3::new(10.0, 50.0, 0.0), Vec3::new(250.0, 290.0, 0.0));
+    let tight = w.find_path(from, to, PathLimits::default()).unwrap();
+    let mut search = w.begin_path(from, to).unwrap();
+    search.keep_to_the_middle();
+    let middle = w
+        .continue_path(&mut search, PathLimits::default(), usize::MAX)
+        .expect("finished")
+        .unwrap();
+    let inner = Vec3::new(200.0, 100.0, 0.0);
+    let nearest = |p: &[Vec3]| p.iter().map(|q| q.distance(inner)).fold(f32::MAX, f32::min);
+    assert!(nearest(&tight.points) < 40.0, "{:?}", tight.points);
+    assert!(nearest(&middle.points) > 49.0, "{:?}", middle.points);
+    assert_eq!(middle.points.last(), tight.points.last());
+    assert_on_mesh(&w, from, &middle.points);
+}

@@ -22,7 +22,8 @@
 //! frame ([`Flights::drive`]):
 //!
 //! - an actor with a foe flies by its brain: [`sky_ai::dragon::Brain`],
-//!   one per fight, gives the order or lets it fight on foot;
+//!   one per fight, gives the order or lets it fight on foot; one whose
+//!   package ignores combat flies the package instead;
 //! - one without a foe whose package asks to orbit or hover flies that;
 //! - one whose package is a `Patrol` flies the chain when its first marker
 //!   is in the air ([`AIR_MARKER`]); where no ground is loaded to tell, one
@@ -39,8 +40,10 @@
 //! A flight lasts from [`Flights::fly`] until the flier is back on the
 //! ground with an order that does not fly (landing, or [`Order::Stay`]):
 //! then the actor is handed back to the AI, which puts its capsule where
-//! it stands. A flight ends early when its actor is gone from the AI (its
-//! cell unloaded, a script deleted it), or no longer flies under the AI.
+//! it stands. On a perch that opens ([`Patrols::opens`]) the flight goes on
+//! while its package sits there. A flight ends early when its actor is
+//! gone from the AI (its cell unloaded, a script deleted it), or no longer
+//! flies under the AI.
 //! A flier that dies or is thrown down in the air leaves the flight
 //! ([`Flights::forget`] gives the speed it flew at: the corpse falls
 //! with it, so the dragon crashes). The AI driver clears the flights when
@@ -102,6 +105,9 @@ pub struct Patrols<'a> {
     /// Whether a point is in the air ([`AIR_MARKER`]); None where no
     /// ground is loaded, and so nothing is known.
     pub high: &'a dyn Fn(Vec3) -> Option<bool>,
+    /// Whether a `Sit` on this furniture holds the dragon at its height
+    /// and opens it: a perch with a graph that knows `Open`.
+    pub opens: &'a dyn Fn(GlobalFormId) -> bool,
 }
 
 /// Whether the flier has got to `goal`: within a turn radius, or past it
@@ -135,6 +141,13 @@ struct Flight {
     /// Its landing is the end of its patrol: the AI is told when it is
     /// down. Not saved: [`Flights::drive`] sets it each frame.
     ends_patrol: bool,
+    /// The furniture it perches on, one that opens ([`Patrols::opens`]):
+    /// it lands at that height, not on the ground under it, and stays.
+    /// Not saved: [`Flights::drive`] sets it each frame.
+    perch: Option<GlobalFormId>,
+    /// The perch was told to open. Each new order forgets it. Not saved:
+    /// told again after a load, which an open one ignores.
+    told: bool,
     /// The height it took off from: the ground, where none is known.
     floor: Option<f32>,
     owed: Owed,
@@ -177,6 +190,8 @@ impl Flights {
                 f.source = source;
                 f.land_here = false;
                 f.grounding = false;
+                f.perch = None;
+                f.told = false;
             }
             return true;
         }
@@ -198,6 +213,8 @@ impl Flights {
                 land_here: false,
                 grounding: false,
                 ends_patrol: false,
+                perch: None,
+                told: false,
                 floor,
                 owed: Owed::default(),
             },
@@ -351,7 +368,10 @@ impl Flights {
         let flier = Flier::resume(a.feet(), speeds, m.state);
         // One that stood on the ground with nothing to fly to has no
         // flight to take up.
-        if flier.phase() == Phase::Grounded && !wants_air(&m.order) {
+        // (One perched has a `Land` order of its package's: kept until
+        // the drive says whether it still perches.)
+        let perched = m.source == Source::Package && matches!(m.order, Order::Land { .. });
+        if flier.phase() == Phase::Grounded && !wants_air(&m.order) && !perched {
             return;
         }
         let airborne = flier.airborne();
@@ -369,6 +389,8 @@ impl Flights {
                 land_here: false,
                 grounding: false,
                 ends_patrol: false,
+                perch: None,
+                told: false,
                 floor: None,
             },
         );
@@ -397,6 +419,7 @@ impl Flights {
             }
             if let Some(f) = self.flights.get_mut(&r) {
                 f.ends_patrol = false;
+                f.perch = None;
             }
             let Some(a) = ai.actor(r) else {
                 continue;
@@ -411,7 +434,10 @@ impl Flights {
                 self.force_down(ai, r, airborne);
                 continue;
             }
-            if let Some(&foe) = foes.get(&r) {
+            // A package that ignores combat flies it instead of the fight,
+            // as it walks an actor on foot.
+            let ignores = a.package().is_some_and(|p| p.ignore_combat);
+            if let Some(&foe) = foes.get(&r).filter(|_| !ignores) {
                 let view = View {
                     me: feet,
                     airborne,
@@ -448,13 +474,28 @@ impl Flights {
                     };
                     self.fly_as(ai, r, order, Source::Package);
                 }
-                Some(Wish::Perch { at }) if airborne => {
-                    // The heading is the one it comes in with, kept.
+                Some(Wish::Perch { at, on }) if airborne || self.perched(r, at) => {
+                    // The heading is the one it comes in with, kept. To
+                    // a perch that opens it comes straight from where it
+                    // is: a line laid any other way it can circle beside
+                    // for ever. Laid anew only from far off.
+                    let on = on.filter(|&o| (patrols.opens)(o));
                     let there = |o: &Order| matches!(o, Order::Land { at: a, .. } if *a == at);
-                    if !self.flights.get(&r).is_some_and(|f| there(&f.order)) {
-                        let heading = ai.actor(r).map_or(0.0, |a| a.yaw());
+                    let straight = self.flights.get(&r).and_then(|f| {
+                        let to = (at - f.flier.pos()).truncate();
+                        let far = to.length() > f.flier.turn_radius();
+                        let coming = f.flier.phase() == Phase::Flying;
+                        (on.is_some() && coming && far).then(|| to.y.atan2(to.x))
+                    });
+                    if straight.is_some() || !self.flights.get(&r).is_some_and(|f| there(&f.order))
+                    {
+                        let yaw = ai.actor(r).map_or(0.0, |a| a.yaw());
+                        let heading = straight.unwrap_or(yaw);
                         let order = Order::Land { at, heading };
                         self.fly_as(ai, r, order, Source::Package);
+                    }
+                    if let Some(f) = self.flights.get_mut(&r) {
+                        f.perch = on;
                     }
                 }
                 Some(Wish::Patrol { start }) => {
@@ -466,6 +507,22 @@ impl Flights {
                 Some(Wish::Perch { .. }) | None => self.come_down(ai, r, airborne),
             }
         }
+    }
+
+    /// Whether `reference` stands where its package's perch order put it.
+    fn perched(&self, reference: GlobalFormId, at: Vec3) -> bool {
+        self.flights.get(&reference).is_some_and(|f| {
+            f.flier.phase() == Phase::Grounded
+                && matches!(f.order, Order::Land { at: a, .. } if a == at)
+        })
+    }
+
+    /// Whether `reference` sits on a perch it flew to: there a scene's
+    /// package has arrived, though the AI does not walk it.
+    pub fn on_perch(&self, reference: GlobalFormId) -> bool {
+        self.flights
+            .get(&reference)
+            .is_some_and(|f| f.perch.is_some() && f.flier.phase() == Phase::Grounded)
     }
 
     /// Flies the chain from `start`, marker by marker: false when the
@@ -596,7 +653,8 @@ impl Flights {
         ai: &mut Ai,
         animators: &mut HashMap<GlobalFormId, Animator>,
         mut collision: Option<&mut CollisionWorld>,
-    ) {
+    ) -> Vec<GlobalFormId> {
+        let mut opened = Vec::new();
         self.flights.retain(|&r, flight| {
             if !ai.is_flying(r) {
                 // Gone from the AI, or handed back by someone else.
@@ -608,7 +666,15 @@ impl Flights {
             let mut animator = animators.get_mut(&r);
             let pose: Option<GraphPose> = animator.as_deref().and_then(Animator::flight_pose);
             let probe = flight.flier.pos().z + PROBE_LIFT;
+            // A perch is its own ground: a wall's is over the ground.
+            let perch = flight.perch.and(match flight.order {
+                Order::Land { at, .. } => Some(at),
+                _ => None,
+            });
             let ground = |p: glam::Vec2| {
+                if let Some(at) = perch {
+                    return Some(at.z);
+                }
                 collision
                     .as_deref()
                     .and_then(|w| w.ground_below(Vec3::new(p.x, p.y, probe), probe + GROUND_REACH))
@@ -655,7 +721,14 @@ impl Flights {
             if let Some(w) = collision.as_deref_mut() {
                 w.move_actor(r.0, f.pos());
             }
-            let down = f.phase() == Phase::Grounded && !wants_air(&flight.order);
+            if let Some(on) = flight.perch
+                && f.phase() == Phase::Grounded
+                && !std::mem::replace(&mut flight.told, true)
+            {
+                opened.push(on);
+            }
+            let down =
+                f.phase() == Phase::Grounded && !wants_air(&flight.order) && flight.perch.is_none();
             if let Some(a) = &mut animator {
                 // A grounded flier is on foot again, taking off or not.
                 a.set_flight((f.phase() != Phase::Grounded).then_some(FlightFeed {
@@ -673,6 +746,7 @@ impl Flights {
             }
             !down
         });
+        opened
     }
 }
 
@@ -789,6 +863,7 @@ mod tests {
         Patrols {
             route: &|_| Route::default(),
             high: &|_| Some(false),
+            opens: &|_| false,
         }
     }
 
@@ -1194,6 +1269,25 @@ mod tests {
         assert!(ai.actor(id(0x50)).unwrap().feet().z.abs() < 5.0);
     }
 
+    /// Alduin's perch on Helgen's tower ignores combat: the archers he
+    /// fights do not take him off it.
+    #[test]
+    fn a_package_that_ignores_combat_flies_the_dragon_instead_of_its_fight() {
+        let mut ai = Ai::new(sky_ai::AiConfig::default());
+        let mut orbit = package(0x300, sky_ai::ProcedureKind::Other("Orbit".into()), -1, 0);
+        orbit.ignore_combat = true;
+        ai.add(spec(0x50, Vec3::ZERO, vec![orbit], true));
+        let mut fl = Flights::default();
+        fl.added(&mut ai, id(0x50));
+        at_hour(&mut fl, &mut ai, 8.0, 5.0);
+        let foes = [(id(0x50), Vec3::new(500.0, 0.0, 0.0))]
+            .into_iter()
+            .collect();
+        let style = style(1.0, 0.0, 0.0);
+        fl.drive(DT, &mut ai, &foes, &|_| style, &no_patrols(), &|_| true);
+        assert_eq!(fl.source(id(0x50)), Some(Source::Package));
+    }
+
     #[test]
     fn a_perch_package_lands_a_dragon_in_the_air_at_the_perch() {
         let (mut ai, mut fl) = orbiting_dragon();
@@ -1210,6 +1304,137 @@ mod tests {
         );
     }
 
+    struct WallHost;
+
+    impl sky_ai::AiHost for WallHost {
+        fn conditions_pass(&mut self, _: GlobalFormId, _: &sky_ai::Package) -> bool {
+            true
+        }
+        fn position_of(&mut self, _: GlobalFormId) -> Option<Vec3> {
+            Some(Vec3::new(3000.0, 0.0, 800.0))
+        }
+        fn linked_reference(
+            &mut self,
+            _: GlobalFormId,
+            _: Option<GlobalFormId>,
+        ) -> Option<GlobalFormId> {
+            None
+        }
+    }
+
+    /// Ticks a `Sit` on the wall at (3000, 0, 800), over ground at 0,
+    /// which `opens` says whether it opens; the walls told to open.
+    fn perch_on_a_wall(
+        fl: &mut Flights,
+        ai: &mut Ai,
+        seconds: f32,
+        opens: bool,
+    ) -> Vec<GlobalFormId> {
+        let nav = sky_ai::NavWorld::new();
+        let ready = |_: Vec3| true;
+        let mut animators = HashMap::new();
+        let time = sky_ai::GameTime::from_days_since_start(0.0);
+        let patrols = Patrols {
+            route: &|_| Route::default(),
+            high: &|_| Some(false),
+            opens: &|_| opens,
+        };
+        let mut told = Vec::new();
+        for _ in 0..(seconds / DT) as usize {
+            ai.tick(
+                sky_ai::Frame {
+                    dt: DT,
+                    time,
+                    nav: &nav,
+                    collision: None,
+                    player: Vec3::ZERO,
+                    ground_ready: &ready,
+                },
+                &mut WallHost,
+            );
+            fl.drive(
+                DT,
+                ai,
+                &HashMap::new(),
+                &|_| CombatStyleFlight::default(),
+                &patrols,
+                &|_| true,
+            );
+            told.extend(fl.step(DT, ai, &mut animators, None));
+        }
+        told
+    }
+
+    /// A dragon in the air whose package sits on the wall.
+    fn wall_dragon() -> (Ai, Flights) {
+        let mut ai = Ai::new(sky_ai::AiConfig::default());
+        let sit = package(0x302, sky_ai::ProcedureKind::Sit, -1, 0);
+        ai.add(spec(0x50, Vec3::ZERO, vec![sit], true));
+        let mut fl = Flights::default();
+        fl.added(&mut ai, id(0x50));
+        assert!(fl.fly(&mut ai, id(0x50), circle()));
+        for _ in 0..200 {
+            fl.step(DT, &mut ai, &mut HashMap::new(), None);
+        }
+        // Its packages take it over again.
+        fl.flights.get_mut(&id(0x50)).unwrap().source = Source::Package;
+        (ai, fl)
+    }
+
+    #[test]
+    fn a_dragon_perches_on_a_wall_that_opens_and_stays_there() {
+        let (mut ai, mut fl) = wall_dragon();
+        let told = perch_on_a_wall(&mut fl, &mut ai, 150.0, true);
+        assert_eq!(told, vec![id(0x900)], "told once");
+        assert!(ai.is_flying(id(0x50)), "held on the perch");
+        assert!(fl.on_perch(id(0x50)));
+        let at = ai.actor(id(0x50)).unwrap().feet();
+        assert!((at.z - 800.0).abs() < 10.0, "{at:?}");
+
+        // Saved there and loaded: still on the perch, and told again.
+        let kept = fl.memories();
+        let mut fl = Flights::default();
+        fl.restore(kept);
+        ai.set_flying(id(0x50), false);
+        fl.added(&mut ai, id(0x50));
+        let told = perch_on_a_wall(&mut fl, &mut ai, 2.0, true);
+        assert_eq!(told, vec![id(0x900)]);
+        assert!((ai.actor(id(0x50)).unwrap().feet().z - 800.0).abs() < 10.0);
+
+        // One that may not fly any more lets go of the perch.
+        let style = |_| CombatStyleFlight::default();
+        fl.drive(DT, &mut ai, &HashMap::new(), &style, &no_patrols(), &|_| {
+            false
+        });
+        assert!(!fl.on_perch(id(0x50)));
+        assert!(fl.step(DT, &mut ai, &mut HashMap::new(), None).is_empty());
+    }
+
+    /// Sent up by its package and down again in one flight, it tells the
+    /// perch at each landing.
+    #[test]
+    fn a_dragon_back_on_a_perch_tells_it_again() {
+        let (mut ai, mut fl) = wall_dragon();
+        let told = perch_on_a_wall(&mut fl, &mut ai, 150.0, true);
+        assert_eq!(told, vec![id(0x900)]);
+        fl.fly_as(&mut ai, id(0x50), circle(), Source::Package);
+        for _ in 0..600 {
+            assert!(fl.step(DT, &mut ai, &mut HashMap::new(), None).is_empty());
+        }
+        assert!(fl.flier(id(0x50)).unwrap().airborne());
+        let told = perch_on_a_wall(&mut fl, &mut ai, 150.0, true);
+        assert!(fl.on_perch(id(0x50)));
+        assert_eq!(told, vec![id(0x900)], "at its second landing");
+    }
+
+    #[test]
+    fn a_perch_that_does_not_open_leaves_the_dragon_on_the_ground_as_before() {
+        let (mut ai, mut fl) = wall_dragon();
+        assert!(perch_on_a_wall(&mut fl, &mut ai, 150.0, false).is_empty());
+        assert!(fl.is_empty());
+        assert!(!ai.is_flying(id(0x50)));
+    }
+
     /// A dragon with a patrol package over `route`, run for `seconds`.
     fn patrol(fl: &mut Flights, ai: &mut Ai, route: &Route, high: bool, seconds: f32) -> Vec<Vec3> {
         let nav = sky_ai::NavWorld::new();
@@ -1220,6 +1445,7 @@ mod tests {
         let patrols = Patrols {
             route: &|_| route.clone(),
             high: &|_| Some(high),
+            opens: &|_| false,
         };
         let mut path = Vec::new();
         for _ in 0..(seconds / DT) as usize {
@@ -1340,6 +1566,7 @@ mod tests {
         let patrols = Patrols {
             route: &|_| route.clone(),
             high: &|p| Some(p.z > AIR_MARKER),
+            opens: &|_| false,
         };
         for _ in 0..(seconds / DT) as usize {
             let (events, _) = ai.tick(
