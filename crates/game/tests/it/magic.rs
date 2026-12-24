@@ -413,12 +413,20 @@ impl Arena {
 
     /// Lets go of `hand`'s spell from chest height along +x.
     fn release(&mut self, hand: usize) -> Result<sky_game::combat::CastReport, NoCast> {
+        self.release_along(hand, Vec3::X)
+    }
+
+    fn release_along(
+        &mut self,
+        hand: usize,
+        dir: Vec3,
+    ) -> Result<sky_game::combat::CastReport, NoCast> {
         self.driver.player_cast_release(
             &mut self.rt,
             None,
             self.player,
             self.player + Vec3::Z * 90.0,
-            Vec3::X,
+            dir,
             hand,
         )
     }
@@ -2964,14 +2972,39 @@ fn a_spell_that_bursts_on_a_wall_reaches_those_beside_it() {
 }
 
 #[test]
-fn an_explosion_close_under_a_ceiling_reaches_those_below() {
+fn a_spell_that_bursts_on_a_ceiling_reaches_those_below() {
     for turned in [false, true] {
-        for below in [0.5, 4.0, 10.0, 15.0, 30.0] {
+        // It goes off 4 and less than 3 units under it.
+        for dir in [Vec3::Z, Vec3::new(1.0, 0.0, 1.0)] {
             let mut a = arena(bare, Vec3::new(100.0, 0.0, 0.0));
-            a.collision = Some(sheet(false, 300.0, turned));
+            a.collision = Some(sheet(false, 160.0, turned));
+            let npc = a.npc;
             a.tick();
-            let lost = goes_off(&mut a, BOOM_WIDE, Vec3::Z * (300.0 - below), false);
-            assert!((lost - 40.0).abs() < 1.0, "{turned} {below}: {lost}");
+            a.spell(HAND_RIGHT, BURST);
+            a.driver
+                .combat
+                .player_cast(&a.rt, HAND_RIGHT)
+                .expect("casts");
+            a.run(0.55, |_, _| false);
+            a.release_along(HAND_RIGHT, dir.normalize()).expect("cast");
+            a.run(1.0, |_, _| false);
+            let lost = 500.0 - a.av(npc, "Health");
+            assert!((lost - 40.0).abs() < 1.0, "{turned} {dir}: {lost}");
+        }
+    }
+}
+
+/// A script's explosion is at a thing's own place, and those of the game's
+/// data often lie some units under the mesh of the floor they stand on.
+#[test]
+fn an_explosion_placed_a_little_under_the_floor_reaches_those_on_it() {
+    for turned in [false, true] {
+        for under in [0.5, 4.0, 10.0, 15.0] {
+            let mut a = arena(bare, Vec3::new(100.0, 0.0, 40.0));
+            a.collision = Some(sheet(false, 40.0, turned));
+            a.tick();
+            let lost = goes_off(&mut a, BOOM_WIDE, Vec3::Z * (40.0 - under), false);
+            assert!((lost - 40.0).abs() < 1.0, "{turned} {under}: {lost}");
         }
     }
 }

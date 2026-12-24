@@ -71,6 +71,10 @@ pub(super) struct SetOff {
     pub at: Vec3,
     pub blame: Option<GlobalFormId>,
     pub spare: Option<GlobalFormId>,
+    /// Whether it came there through the open air, as what an actor casts
+    /// or shoots. Else it is at a thing's own place (a script's, an
+    /// object's), often a little under the floor's mesh.
+    pub flown: bool,
     /// Whether the host is to draw it (a spell's is drawn with the spell,
     /// a script's where the script's explosions are).
     pub draw: bool,
@@ -105,14 +109,20 @@ impl Blasts {
 }
 
 /// Whether someone `height` tall standing at `feet` is in sight of an
-/// explosion at `at`.
-fn sees(collision: Option<&CollisionWorld>, at: Vec3, feet: Vec3, height: f32) -> bool {
+/// explosion at `at`, `flown` there or not ([`SetOff::flown`]).
+fn sees(
+    collision: Option<&CollisionWorld>,
+    (at, flown): (Vec3, bool),
+    feet: Vec3,
+    height: f32,
+) -> bool {
     let Some(world) = collision else {
         return true;
     };
-    // Under what hangs over it: halfway there. The landscape never does.
+    // Under what hangs over one that flew: halfway there. The landscape
+    // never does. What is over the others is the floor they lie in.
     let lift = match world.fixed_hit(at, Vec3::Z, LIFT) {
-        Some(h) if h.instance.is_some() && h.distance > ON_SURFACE => h.distance * 0.5,
+        Some(h) if flown && h.instance.is_some() && h.distance > ON_SURFACE => h.distance * 0.5,
         _ => LIFT,
     };
     let from = at + Vec3::Z * lift;
@@ -133,6 +143,7 @@ impl Combat {
             at,
             blame,
             spare: None,
+            flown: false,
             draw: false,
         });
     }
@@ -179,7 +190,7 @@ impl Combat {
                 }
                 let scale = scales.get(&id).copied().unwrap_or(1.0);
                 if e.flags & expl_flags::IGNORE_LOS == 0
-                    && !sees(collision, b.at, feet, height * scale)
+                    && !sees(collision, (b.at, b.flown), feet, height * scale)
                 {
                     continue;
                 }

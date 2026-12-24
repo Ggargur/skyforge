@@ -843,8 +843,8 @@ spell's explosion spares the caster, a weapon's does not. The opening's three
 TODO(unverified), in `sky_game::combat`, `blast.rs`: damage does not fall
 off with distance; armour and difficulty scale it; the force is taken as a
 speed; "Knock Down - By Formula" knocks nobody down; the points looked at
-for line of sight (from 16 units over the explosion, or half way to what
-hangs nearer over it).
+for line of sight (from 16 units over the explosion; for what an actor cast
+or shot, half way to what hangs nearer over it).
 
 Not done (issue #478): the push of loose things and corpses, the object an
 explosion leaves (catapults' fire, oil), chains, the vertical offset.

@@ -1685,6 +1685,7 @@ impl Combat {
             at,
             blame,
             spare: Some(d.caster),
+            flown: rt.is_living_kind(d.caster),
             draw: false,
         });
     }

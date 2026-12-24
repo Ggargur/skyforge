@@ -3520,6 +3520,7 @@ impl Combat {
             at,
             blame: a.trap.is_none().then_some(a.shooter),
             spare: None,
+            flown: a.trap.is_none(),
             draw: true,
         });
     }
