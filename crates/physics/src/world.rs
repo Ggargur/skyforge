@@ -4536,6 +4536,21 @@ mod tests {
     }
 
     #[test]
+    fn a_ray_past_one_instance_is_stopped_by_the_others() {
+        let mut w = world();
+        floor(&mut w);
+        w.add_reference(3, "meshes/clutter.nif", at(0.0, 0.0, 300.0));
+        assert!(w.settle(Duration::from_secs(5)));
+        steps(&mut w, 1);
+        let from = Vec3::new(0.0, 0.0, 600.0);
+        let cube = w.world_ray(from, -Vec3::Z, 1000.0).expect("the cube");
+        let past = (w.world_ray_past(3, from, -Vec3::Z, 1000.0)).expect("the floor");
+        assert!((past - 600.0).abs() < 1.0, "{past}");
+        // Another's key leaves it standing in the way.
+        assert_eq!(w.world_ray_past(4, from, -Vec3::Z, 1000.0), Some(cube));
+    }
+
+    #[test]
     fn a_camera_ray_passes_clutter_but_not_what_never_moves() {
         let mut w = world();
         floor(&mut w);

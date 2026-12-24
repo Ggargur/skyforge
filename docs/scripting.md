@@ -196,9 +196,14 @@ arrive in the order the graph raised them, and a registration is dropped
 (with `OnAnimationEventUnregistered`) when the actor's graph goes, or
 when the active effect that made it ends. The events scripts send go to
 the graph the next AI tick. The player's graph runs after the frame's
-scripts, so its events reach scripts (and a `PlayAnimationAndWait` on the
-player returns) one frame after the graph raised them. A load ends every
-`PlayAnimationAndWait` with false, since the graphs start over. Not done:
+scripts, so its events reach scripts (and a wait on the player returns)
+one frame after the graph raised them. The first person graph's events end
+the player's waits too (the first boat ride to Solstheim waits for one that
+it alone raises), and `OnAnimationEvent` hears the third person's only;
+without a first person graph `WaitForAnimationEvent` on the player returns
+false (TODO(unverified): which graph the original listens to). A load ends
+every `PlayAnimationAndWait` and `WaitForAnimationEvent` with false, since
+the graphs start over. Not done:
 `GetAnimationVariable*` and `SetAnimationVariable*`, `PlayGamebryoAnimation`,
 `PlaySubGraphAnimation`. Registrations are kept in saves (the `ANRG`
 section; TODO(unverified) that the game keeps them), so that the opening's
@@ -256,7 +261,9 @@ its +Y axis, with the damage of the weapon and the ammo and the weapon's
 enchantment (the darts' poison). It flies as an arrow does, except that it
 passes through its own port; no one is blamed for what it hits, so there is
 no crime and nobody turns hostile. A shot with no damage and no enchantment
-(the dust that plates and traps drop) is not fired.
+(the dust that plates and traps drop) is not fired. Nor is one whose
+projectile has the explosion flag (`PROJ` `DATA` 0x2, the catapults' shots):
+explosions of projectiles are not done.
 
 Not done (issue #478): traps that cast a spell; `Weapon.Fire` from an actor;
 the Dwemer ballistae and the crossbow traps have not been played; falling

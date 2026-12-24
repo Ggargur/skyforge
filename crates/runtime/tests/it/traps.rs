@@ -84,6 +84,8 @@ fn a_weapon_fired_by_an_object_leaves_along_it_with_both_damages() {
         // Disabled.
         [DART_GUN, LEVER, DART],
         [DART, BARE_LEVER, DART],
+        // It would burst where it lands, which is not done.
+        [DART_GUN, BARE_LEVER, FIREBALL],
         [DART_GUN, BARE_LEVER, DART_GUN],
     ] {
         fire(&mut rt, shot);

@@ -36,6 +36,10 @@ pub const DART_GUN: u32 = 0x806;
 pub const DUST_GUN: u32 = 0x807;
 pub const DART: u32 = 0x808;
 pub const DUST: u32 = 0x809;
+/// An ammo whose projectile has the explosion flag, as the catapults'.
+pub const FIREBALL: u32 = 0x80a;
+const FIREBALL_PROJ: u32 = 0x80b;
+const DART_PROJ: u32 = 0x80c;
 pub const TEST_CELL: u32 = 0x900;
 
 const PERSISTENT: u32 = 0x400;
@@ -269,14 +273,34 @@ pub fn plugin() -> Vec<u8> {
         let data = [&[0u8; 8][..], &damage.to_le_bytes()].concat();
         record(b"WEAP", 0, id, &sub(b"DATA", &data))
     };
-    let ammo = |id: u32, damage: f32| {
-        let data = [&[0u8; 8][..], &damage.to_le_bytes(), &[0u8; 4]].concat();
+    let ammo = |id: u32, projectile: u32, damage: f32| {
+        let data = [
+            &u32s(projectile)[..],
+            &[0u8; 4],
+            &damage.to_le_bytes(),
+            &[0u8; 4],
+        ]
+        .concat();
         record(b"AMMO", 0, id, &sub(b"DATA", &data))
     };
     let guns = [weapon(DART_GUN, 3), weapon(DUST_GUN, 0)].concat();
     f.extend(group(*b"WEAP", 0, &guns));
-    let darts = [ammo(DART, 2.0), ammo(DUST, 0.0)].concat();
+    let darts = [
+        ammo(DART, DART_PROJ, 2.0),
+        ammo(DUST, 0, 0.0),
+        ammo(FIREBALL, FIREBALL_PROJ, 2.0),
+    ]
+    .concat();
     f.extend(group(*b"AMMO", 0, &darts));
+    // The dart's names an explosion too, but has no flag for it.
+    let projectile = |id: u32, flags: u16| {
+        let mut data = vec![0u8; 92];
+        data[..2].copy_from_slice(&flags.to_le_bytes());
+        data[36..40].copy_from_slice(&u32s(MARKER_BASE));
+        record(b"PROJ", 0, id, &sub(b"DATA", &data))
+    };
+    let projectiles = [projectile(DART_PROJ, 0x208), projectile(FIREBALL_PROJ, 0x2)].concat();
+    f.extend(group(*b"PROJ", 0, &projectiles));
 
     // Quests.
     let start = [

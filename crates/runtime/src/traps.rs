@@ -146,6 +146,11 @@ impl State {
         if damage <= 0.0 && enchantment.is_none() {
             return None;
         }
+        // Explosions of projectiles are not done: a fireball of a
+        // catapult would stick in the ground like an arrow.
+        if projectile.as_ref().is_some_and(|p| p.explodes) {
+            return None;
+        }
         let (from, angle) = self.reference(source).map(|r| (r.position, r.angle))?;
         let turn = sky_records::world::rotation_matrix(angle);
         let direction = [turn[0][1], turn[1][1], turn[2][1]];

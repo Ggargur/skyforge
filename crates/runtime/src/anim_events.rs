@@ -37,6 +37,12 @@
 //!   animates the player after the AI), so scripts get the player's
 //!   events, and a `PlayAnimationAndWait` on the player returns, one frame
 //!   after the graph raised them.
+//! * The player has a second graph, the first person's. Its events end
+//!   waits on the player too (`BoatRideFadeOut` of the first boat ride is
+//!   raised by that graph alone), and `OnAnimationEvent` hears the third
+//!   person's only, so that nothing arrives twice. Without that graph a
+//!   `WaitForAnimationEvent` on the player returns false. TODO(unverified):
+//!   which graph the original listens to.
 //! * A load ends every wait of either with false, as an unload of
 //!   the graph does: the graphs start over, so the awaited event may never
 //!   come (the save lists the waiting stacks; one from a save made before
@@ -134,6 +140,8 @@ impl Registration {
 struct Waiter {
     stack: StackId,
     sender: GlobalFormId,
+    /// `WaitForAnimationEvent`, which sent nothing to the graph.
+    listens: bool,
 }
 
 /// The animation side of the shared state.
@@ -223,9 +231,18 @@ impl AnimEvents {
 
     /// Ends the waits on `sender`, returning their stacks.
     pub(crate) fn take_waits(&mut self, sender: GlobalFormId) -> Vec<StackId> {
+        self.take_waits_where(|w| w.sender == sender)
+    }
+
+    /// Ends the `WaitForAnimationEvent` calls on `sender` alone.
+    pub(crate) fn take_event_waits(&mut self, sender: GlobalFormId) -> Vec<StackId> {
+        self.take_waits_where(|w| w.sender == sender && w.listens)
+    }
+
+    fn take_waits_where(&mut self, gone: impl Fn(&Waiter) -> bool) -> Vec<StackId> {
         let mut stacks = Vec::new();
         self.waiting.retain(|(w, _)| {
-            let keep = w.sender != sender;
+            let keep = !gone(w);
             if !keep {
                 stacks.push(w.stack);
             }
@@ -300,15 +317,20 @@ impl AnimEvents {
                     out.push((r.owner, r.script.clone(), e.to_owned()));
                 }
             }
-            self.waiting.retain(|(w, ev)| {
-                let done = w.sender == sender && *ev == lower;
-                if done {
-                    woken.push(w.stack);
-                }
-                !done
-            });
+            self.wake(sender, &lower, &mut woken);
         }
         (out, woken)
+    }
+
+    /// Ends the waits on `sender` for `event` (lowercase), into `woken`.
+    pub(crate) fn wake(&mut self, sender: GlobalFormId, event: &str, woken: &mut Vec<StackId>) {
+        self.waiting.retain(|(w, ev)| {
+            let done = w.sender == sender && ev == event;
+            if done {
+                woken.push(w.stack);
+            }
+            !done
+        });
     }
 }
 
@@ -412,11 +434,18 @@ pub(crate) fn function(class: &str, name: &str) -> Option<Native> {
 }
 
 /// Holds the stack of `c` until `sender`'s graph raises `event`.
-fn wait_for(st: &mut State, c: &NativeCall<'_>, sender: GlobalFormId, event: &str) -> NativeResult {
+fn wait_for(
+    st: &mut State,
+    c: &NativeCall<'_>,
+    sender: GlobalFormId,
+    event: &str,
+    listens: bool,
+) -> NativeResult {
     st.anim.waiting.push((
         Waiter {
             stack: c.stack,
             sender,
+            listens,
         },
         event.to_ascii_lowercase(),
     ));
@@ -437,7 +466,7 @@ pub(crate) fn register_latent(vm: &mut Vm, shared: &Shared) {
         if !st.anim.knows(me, &wait) || !st.anim.send(me, &string(c, 0)) {
             return NativeResult::Return(Value::Bool(false));
         }
-        wait_for(&mut st, c, me, &wait)
+        wait_for(&mut st, c, me, &wait, false)
     });
     let s = Arc::clone(shared);
     vm.register_native("ObjectReference", "WaitForAnimationEvent", move |c| {
@@ -451,7 +480,7 @@ pub(crate) fn register_latent(vm: &mut Vm, shared: &Shared) {
         if !st.anim.knows(me, &wait) {
             return NativeResult::Return(Value::Bool(false));
         }
-        wait_for(&mut st, c, me, &wait)
+        wait_for(&mut st, c, me, &wait, true)
     });
 }
 
@@ -509,6 +538,7 @@ mod tests {
             Waiter {
                 stack: StackId(7),
                 sender: gid(1),
+                listens: true,
             },
             "a".into(),
         ));
