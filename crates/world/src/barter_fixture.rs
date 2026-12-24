@@ -76,6 +76,10 @@ pub const BONUS_GOLD: u32 = 0x991;
 pub const BONUS_CHEST: u32 = 0x992;
 pub const BONUS_REF_A: u32 = 0xA30;
 pub const BONUS_REF_B: u32 = 0xA31;
+/// A package whose flags say it offers services (`PKDT` 0x1), and one
+/// whose do not.
+pub const SERVICES_PACKAGE: u32 = 0x9A0;
+pub const PLAIN_PACKAGE: u32 = 0x9A1;
 /// The game hour global's id in the player's plugin, 0 to 24.
 pub const GAME_HOUR: u32 = 0x38;
 pub const ROOM: u32 = 0xB00;
@@ -522,6 +526,20 @@ pub fn barter_plugin() -> Vec<u8> {
                     &[(1, ctda(false, 1.0, GET_IN_FACTION, OTHER_FACTION))],
                 )],
             ),
+        ]
+        .concat(),
+    ));
+    let package = |id: u32, edid: &str, flags: u32| {
+        let mut d = flags.to_le_bytes().to_vec();
+        d.extend([18, 0, 0, 0, 0, 0, 0, 0]);
+        rec(b"PACK", id, edid, &[sub(b"PKDT", &d)])
+    };
+    f.extend(group(
+        *b"PACK",
+        0,
+        &[
+            package(SERVICES_PACKAGE, "Services", 1),
+            package(PLAIN_PACKAGE, "Plain", 0),
         ]
         .concat(),
     ));
