@@ -8,7 +8,8 @@ use std::time::Duration;
 
 use common::{game_scripts, library};
 use sky_papyrus::{MemoryLog, MemorySource, ObjRef};
-use sky_runtime::barter::{BYPASS_KEYWORDS, SPEECH, Trade, Vendor};
+use sky_runtime::PackagePhase;
+use sky_runtime::barter::{BYPASS_KEYWORDS, BYPASS_STOLEN, SPEECH, Trade, Vendor};
 use sky_runtime::{Runtime, form_handle};
 use sky_world::World;
 use sky_world::barter_fixture::*;
@@ -358,4 +359,95 @@ fn a_restocked_sword_is_plain() {
     rt.advance_time(Duration::ZERO, false, 49.0);
     rt.stock_vendor(&m);
     assert!(rt.tempered(bid(MERCHANT_CHEST), bid(SWORD)).is_empty());
+}
+
+/// CK wiki "Faction": "a vendor will not sell items in this container
+/// unless they also match the vendor's buy/sell list".
+#[test]
+fn only_what_the_list_allows_is_for_sale_unless_the_merchant_perk() {
+    let mut rt = runtime();
+    let me = rt.player();
+    let v = merchant(&mut rt);
+    rt.add_item(bid(MERCHANT_CHEST), bid(GEM), 1);
+    rt.add_item(me, bid(GOLD), 10_000);
+    let p = rt.barter_prices(&v);
+    let wares = rt.for_sale(&v);
+    let listed: Vec<_> = wares.keys().copied().collect();
+    assert_eq!(listed, [bid(SWORD), bid(POTION)]);
+    assert_eq!(rt.buy_from(&v, p, bid(GEM), 1), Trade::Refused);
+    assert_eq!(rt.item_count(bid(MERCHANT_CHEST), bid(GEM)), 1);
+    assert_eq!(rt.item_count(me, bid(GOLD)), 10_000);
+    // UESP "Skyrim:Merchants": the Merchant perk makes the rest for sale.
+    rt.set_actor_value(me, BYPASS_KEYWORDS, 1.0);
+    assert_eq!(rt.for_sale(&v).get(&bid(GEM)), Some(&1));
+    assert!(!rt.for_sale(&v).contains_key(&bid(GOLD)), "never the gold");
+    let got = rt.buy_from(&v, p, bid(GEM), 1);
+    assert!(matches!(got, Trade::Done { count: 1, .. }), "{got:?}");
+}
+
+#[test]
+fn a_not_in_list_vendor_sells_what_is_not_on_its_list() {
+    let mut rt = runtime();
+    let v = rt.vendor_of(bid(FENCE_REF)).expect("a fence");
+    rt.stock_vendor(&v).expect("a chest");
+    assert!(rt.for_sale(&v).is_empty(), "swords and potions are listed");
+    rt.add_item(bid(FENCE_CHEST), bid(GEM), 2);
+    assert_eq!(rt.for_sale(&v).into_iter().collect::<Vec<_>>(), [(bid(GEM), 2)]);
+}
+
+/// UESP "Skyrim:Merchants": "their personal pocket change is added to the
+/// merchant-specific gold"; the Investor perk's 500 go there too.
+#[test]
+fn the_vendors_own_gold_is_part_of_its_purse() {
+    let mut rt = runtime();
+    let me = rt.player();
+    let v = merchant(&mut rt);
+    rt.add_item(bid(MERCHANT_REF), bid(GOLD), 40);
+    assert_eq!(rt.vendor_gold(&v), 540);
+    // Selling takes the pocket's first, the chest's for the rest.
+    rt.add_item(me, bid(SWORD), 20);
+    let p = rt.barter_prices(&v);
+    let each = p.sell_price(100);
+    let got = rt.sell_to(&v, p, bid(SWORD), 2);
+    assert_eq!(got, Trade::Done { count: 2, gold: 2 * each });
+    assert_eq!(rt.item_count(bid(MERCHANT_REF), bid(GOLD)), 0);
+    assert_eq!(rt.vendor_gold(&v), 540 - 2 * each);
+    assert_eq!(rt.item_count(me, bid(GOLD)), 2 * each);
+    // And never more than both hold.
+    let got = rt.sell_to(&v, p, bid(SWORD), 18);
+    assert_eq!(got, Trade::Done { count: 18, gold: 540 - 2 * each });
+    assert_eq!(rt.vendor_gold(&v), 0);
+}
+
+/// The Fence perk's ability sets the actor value on the player.
+#[test]
+fn the_fence_perks_value_sells_stolen_goods_to_any_vendor() {
+    let mut rt = runtime();
+    let me = rt.player();
+    let v = merchant(&mut rt);
+    assert!(!rt.vendor_buys(&v, bid(SWORD), true));
+    rt.set_actor_value(me, BYPASS_STOLEN, 1.0);
+    assert!(rt.vendor_buys(&v, bid(SWORD), true));
+    // The list still counts: that is the Merchant perk's to lift.
+    assert!(!rt.vendor_buys(&v, bid(GEM), true));
+}
+
+/// CK wiki "GetOffersServicesNow": the current package offers services.
+#[test]
+fn a_package_that_offers_services_does_for_an_actor_of_no_vendor_faction() {
+    let mut rt = runtime();
+    let who = bid(PLAIN_ACTOR_REF);
+    assert_eq!(rt.offers_services_now(who), Some(false));
+    rt.package_event(who, PackagePhase::Begin, bid(PLAIN_PACKAGE));
+    assert_eq!(rt.offers_services_now(who), Some(false));
+    rt.package_event(who, PackagePhase::Change, bid(PLAIN_PACKAGE));
+    rt.package_event(who, PackagePhase::Begin, bid(SERVICES_PACKAGE));
+    assert_eq!(rt.offers_services_now(who), Some(true));
+    // It is in the save with the current package.
+    let save = rt.snapshot();
+    let mut again = runtime();
+    again.restore(&save);
+    assert_eq!(again.offers_services_now(who), Some(true));
+    rt.package_event(who, PackagePhase::Change, bid(SERVICES_PACKAGE));
+    assert_eq!(rt.offers_services_now(who), Some(false));
 }
