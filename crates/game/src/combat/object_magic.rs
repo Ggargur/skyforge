@@ -139,12 +139,12 @@ impl Combat {
             return;
         };
         let from = Vec3::from(c.from);
-        let at = c.target.and_then(|t| {
-            match Self::spot_of(ai, scales, player, t) {
+        let at = c
+            .target
+            .and_then(|t| match Self::spot_of(ai, scales, player, t) {
                 Some(s) => Some(s.feet + Vec3::Z * s.height * HEAD),
                 None => rt.position(t).map(Vec3::from),
-            }
-        });
+            });
         let dir = at
             .and_then(|a| (a - from).try_normalize())
             .unwrap_or(Vec3::from(c.forward));

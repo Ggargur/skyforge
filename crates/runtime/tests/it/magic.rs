@@ -714,14 +714,12 @@ fn the_spell_natives_cast_dispel_and_equip() {
     );
     assert_eq!(
         rt.take_cast_requests(),
-        vec![
-            CastRequest {
-                item: mg(fx::FIREBOLT),
-                source: npc,
-                caster: Some(npc),
-                target: Some(player),
-            },
-        ]
+        vec![CastRequest {
+            item: mg(fx::FIREBOLT),
+            source: npc,
+            caster: Some(npc),
+            target: Some(player),
+        },]
     );
     // An object's goes its own way.
     let casts = rt.take_object_magic().casts;

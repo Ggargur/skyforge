@@ -1555,11 +1555,9 @@ impl Combat {
                         Some(s) if s.chest().distance(d.from) <= range => (Some(t), s.chest()),
                         _ => (None, d.from),
                     },
-                    None => {
-                        Self::first_along(
-                            ai, rt, player, collision, d.from, d.dir, range, d.caster, object,
-                        )
-                    }
+                    None => Self::first_along(
+                        ai, rt, player, collision, d.from, d.dir, range, d.caster, object,
+                    ),
                 };
                 if hit.is_some() {
                     self.land(ai, rt, player, &d, hit, at);

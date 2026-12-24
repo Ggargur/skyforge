@@ -3529,10 +3529,12 @@ impl Combat {
             let len = seg.length();
             let wall = collision
                 // Not stopped by the object it left, nor what that is in.
-                .and_then(|c| match a.trap.is_some() || !rt.is_living_kind(a.shooter) {
-                    true => c.world_ray_past(a.shooter.0, from, seg, len),
-                    false => c.world_ray(from, seg, len),
-                })
+                .and_then(
+                    |c| match a.trap.is_some() || !rt.is_living_kind(a.shooter) {
+                        true => c.world_ray_past(a.shooter.0, from, seg, len),
+                        false => c.world_ray(from, seg, len),
+                    },
+                )
                 .map(|d| (d / len.max(1e-6)).clamp(0.0, 1.0));
             let mut best: Option<(f32, GlobalFormId)> = None;
             let mut consider = |id: GlobalFormId, feet: Vec3, radius: f32, height: f32| {
