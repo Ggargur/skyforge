@@ -420,7 +420,7 @@ impl Player {
 
     /// Pushes the character with `velocity` (game units per second): it
     /// is thrown up by the upward part and slides along the ground with
-    /// the rest, slowing by [`KNOCK_FRICTION`] while it touches the
+    /// the rest, slowing by [`KNOCK_FRICTION`] while it swims or touches the
     /// ground, on top of where it walks.
     pub fn knock(&mut self, velocity: Vec3) {
         if !velocity.is_finite() {
@@ -546,6 +546,9 @@ impl Player {
             forward * self.wish_velocity(input).length() * pitch.sin()
         };
         self.vz *= (-WATER_DRAG * dt).exp();
+        if self.vz.abs() < to_havok(1.0) {
+            self.vz = 0.0;
+        }
         let mut dz = up * dt + crate::units::to_game(self.vz) * dt;
         if dz > 0.0 {
             dz = dz.min((float - self.feet.z).max(0.0));
@@ -565,7 +568,7 @@ impl Player {
         let swim = self.swimming.then(|| self.swim_step(world, input, dt));
         let w = self.wish_velocity(input) * swim.map_or(1.0, |s| s.1) + self.knock;
         let pushed = self.knock != Vec2::ZERO;
-        if self.grounded && self.knock != Vec2::ZERO {
+        if (self.grounded || self.swimming) && self.knock != Vec2::ZERO {
             let speed = self.knock.length();
             let slower = (speed - KNOCK_FRICTION * dt).max(0.0);
             self.knock = if slower > 0.0 {
@@ -858,6 +861,42 @@ mod tests {
         w.set_water(1, Vec2::splat(-9000.0), Vec2::splat(9000.0), 1.0e30);
         run(&mut p, &mut w, swim(Vec2::X, f32::NAN), 1.0);
         assert!(p.feet().is_finite(), "{}", p.feet());
+    }
+
+    #[test]
+    fn a_push_dies_out_in_the_water_too() {
+        let (mut w, mut p) = pool(-600.0, 0.0, Vec3::new(0.0, 0.0, -100.0));
+        run(&mut p, &mut w, MoveInput::default(), 0.5);
+        p.knock(Vec3::new(600.0, 0.0, 200.0));
+        run(&mut p, &mut w, MoveInput::default(), 3.0);
+        assert!(!p.knocked(), "{}", p.feet());
+        assert!(p.feet().x < 600.0 && (p.feet().z + 100.0).abs() < 1.0);
+    }
+
+    /// Walls a swimmer cannot get up: a little too high, and a steep face.
+    #[test]
+    fn a_swimmer_does_not_creep_up_what_is_too_high_or_too_steep() {
+        for tilt in [90.0f32, 70.0] {
+            let (mut w, mut p) = pool(-600.0, 0.0, Vec3::new(0.0, 0.0, -100.0));
+            let (s, c) = tilt.to_radians().sin_cos();
+            // A slab whose face crosses the surface at x = 100.
+            let points: Vec<Vector> = [-800.0f32, 800.0]
+                .iter()
+                .flat_map(|&up| {
+                    [0.0f32, 100.0].iter().flat_map(move |&deep| {
+                        [-500.0f32, 500.0].iter().map(move |&y| {
+                            let at = Vec3::new(100.0 + up * c + deep * s, y, up * s - deep * c);
+                            havok_point(at)
+                        })
+                    })
+                })
+                .collect();
+            let slab = SharedShape::convex_hull(&points).expect("slab");
+            w.insert_shape(slab, Vec3::ZERO);
+            let mut w = settled(w);
+            run(&mut p, &mut w, swim(Vec2::X, 0.0), 5.0);
+            assert!(p.swimming() && p.feet().z < -90.0, "{tilt}: {}", p.feet());
+        }
     }
 
     #[test]

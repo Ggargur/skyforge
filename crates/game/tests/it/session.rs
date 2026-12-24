@@ -695,3 +695,25 @@ fn a_session_in_deep_water_swims() {
     h.step(&key(KeyCode::F1));
     assert!(!h.session.runtime().expect("scripts").is_player_swimming());
 }
+
+/// Saved while swimming: the load puts the player back afloat, and nothing
+/// of the swim has to be in the save.
+#[test]
+fn a_save_made_swimming_loads_swimming() {
+    let mut h = flooded(1000.0);
+    h.until("the swim", 20, |s, _| {
+        s.runtime().is_some_and(|rt| rt.is_player_swimming())
+    });
+    for _ in 0..(20.0 / DT) as usize {
+        h.step(&Input::default());
+    }
+    let at = h.step(&key(KeyCode::F5)).camera.position;
+    let path = h.save_path();
+    h.until("the save to be written", 30, |_, _| path.exists());
+    h.step(&key(KeyCode::F1));
+    h.step(&key(KeyCode::F9));
+    h.until("the save to load", 60, |s, _| {
+        s.runtime().is_some_and(|rt| rt.is_player_swimming())
+            && s.camera().position.distance(at) < 2.0
+    });
+}
