@@ -1043,6 +1043,12 @@ impl Project {
             }
             p.read_lengths(still, read);
         }
+        // A project that moves nothing by root motion (the objects') does
+        // not have its clips listed: a clip ends, and its triggers fire,
+        // by its file's own length.
+        if p.motions.iter().all(Option::is_none) {
+            p.read_lengths((0..p.character.animations.len() as u32).collect(), read);
+        }
         p.read_additive(read);
         Ok(p)
     }
@@ -1734,6 +1740,20 @@ impl Instance {
 
     /// Names of the current states of the active state machines, root
     /// first (for tests and debugging).
+    /// The state each running state machine is in, by node.
+    pub fn machine_states(&self) -> Vec<(u64, i32)> {
+        let mut out: Vec<(u64, i32)> = self
+            .slots
+            .iter()
+            .filter_map(|(k, s)| match s.rt {
+                Rt::Machine { current, .. } => Some((*k, current)),
+                _ => None,
+            })
+            .collect();
+        out.sort_unstable();
+        out
+    }
+
     pub fn active_states(&self, p: &Project) -> Vec<String> {
         let mut out: Vec<(u64, String)> = self
             .slots

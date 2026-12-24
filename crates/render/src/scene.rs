@@ -60,6 +60,9 @@ use sky_hkx::graph::{ClipSample, MAX_CLIPS};
 mod alpha;
 #[path = "scene_body.rs"]
 mod body;
+/// Per NIF block of a shape, how far it has moved in model space.
+pub type NodePoses = Arc<Vec<(u32, Mat4)>>;
+
 #[path = "scene_doors.rs"]
 mod doors;
 #[path = "scene_effects.rs"]
@@ -578,6 +581,8 @@ struct Placed {
     uid: u64,
     /// A door told its state ([`Scene::set_door`]).
     door: Option<doors::Door>,
+    /// Nodes its behavior graph moved ([`Scene::set_posed`]).
+    posed: Option<NodePoses>,
 }
 
 /// Placed instances plus the streaming state of their assets.
@@ -979,6 +984,7 @@ impl Scene {
                 attach,
                 uid,
                 door: None,
+                posed: None,
             });
             self.fx.placed.dirty = true;
         }
@@ -2382,14 +2388,15 @@ impl Scene {
                     p.variant.as_deref(),
                     p.water,
                     p.door.as_ref(),
+                    p.posed.as_deref(),
                     None,
                 )
             })
             .chain(self.moving.iter().map(|(id, (k, xf))| {
                 let held = self.moving_sequences.get(id);
-                (k, xf, None, None, None, None, held)
+                (k, xf, None, None, None, None, None, held)
             }));
-        for (key, xf, source, variant, water, door, held) in placed {
+        for (key, xf, source, variant, water, door, posed, held) in placed {
             // An instance with alternate textures waits for its variant:
             // its model's own textures are not what it shows.
             let shapes = match variant {
@@ -2414,9 +2421,13 @@ impl Scene {
                 if s.effect && !effects {
                     continue;
                 }
-                let local = match &swing {
-                    Some(p) => p.shape(s.block, s.local),
-                    None => s.local,
+                let local = match (&swing, posed) {
+                    (Some(p), _) => p.shape(s.block, s.local),
+                    (None, Some(p)) => p
+                        .iter()
+                        .find(|&&(block, _)| block == s.block)
+                        .map_or(s.local, |&(_, delta)| delta * s.local),
+                    (None, None) => s.local,
                 };
                 out.push(DrawItem {
                     mesh: s.mesh,

@@ -176,6 +176,9 @@ pub struct Joint {
 /// Everything collidable in one model.
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct ModelCollision {
+    /// The model names a behavior graph: its keyframed parts are placed
+    /// by node, so that they can follow it.
+    pub animated: bool,
     pub parts: Vec<Part>,
     /// Constraints between the model's bodies.
     pub joints: Vec<Joint>,
@@ -276,6 +279,10 @@ pub fn primitive_collision(key: &str) -> Option<ModelCollision> {
 /// resolve (dangling references, unknown shapes) are skipped; a model
 /// without Havok blocks gives an empty [`ModelCollision`].
 pub fn model_collision(nif: &Nif) -> ModelCollision {
+    let animated = nif.blocks().iter().any(|b| {
+        matches!(b, Block::ExtraData(e)
+            if matches!(e.value, sky_nif::ExtraValue::BehaviorGraph { .. }))
+    });
     let skinned = nif
         .blocks()
         .iter()
@@ -366,6 +373,7 @@ pub fn model_collision(nif: &Nif) -> ModelCollision {
         .flatten()
         .collect();
     ModelCollision {
+        animated,
         cart: crate::world::CartRig::read(nif, &parts),
         parts,
         joints,
