@@ -117,6 +117,8 @@ impl C {
 #[derive(Default)]
 struct Mock {
     friend_hits: std::collections::HashMap<GlobalFormId, u32>,
+    /// Those with their 3D, where the host knows.
+    loaded: Option<HashSet<GlobalFormId>>,
     team: HashSet<GlobalFormId>,
     globals: HashMap<GlobalFormId, f32>,
     hour: Option<f32>,
@@ -209,6 +211,9 @@ struct Mock {
 }
 
 impl Queries for Mock {
+    fn has_3d(&mut self, reference: GlobalFormId) -> Option<bool> {
+        self.loaded.as_ref().map(|l| l.contains(&reference))
+    }
     fn is_player_teammate(&mut self, actor: GlobalFormId) -> bool {
         self.team.contains(&actor)
     }
@@ -1018,6 +1023,24 @@ fn strict_evaluation_fails_unknown_functions() {
     assert_eq!(e.unknown_functions().get("GetWantBlocking"), Some(&1));
     e.set_strict(false);
     assert!(e.evaluate(&conds, Subjects::default(), &mut m));
+}
+
+/// `HasLoaded3D` of the reference asked, unknown where the host cannot
+/// tell.
+#[test]
+fn has_loaded_3d_asks_the_host() {
+    let mut m = Mock::default();
+    let loaded = [c(555, EQ, 1.0)];
+    let gone = [c(555, EQ, 0.0)];
+    m.loaded = Some([g(ACTOR)].into());
+    assert!(eval(&mut m, Some(ACTOR), &loaded));
+    assert!(!eval(&mut m, Some(ACTOR), &gone));
+    assert!(eval(&mut m, Some(QUEST), &gone));
+    let mut strict = Evaluator::new();
+    strict.set_strict(true);
+    m.loaded = None;
+    let conds = [c(555, EQ, 1.0).build()];
+    assert!(!strict.evaluate(&conds, Subjects::subject(Some(g(ACTOR))), &mut m));
 }
 
 /// What the lockpicking and pickpocketing perks ask: `GetLockLevel` of

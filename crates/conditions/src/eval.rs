@@ -52,6 +52,10 @@ pub trait Queries {
     fn scene_action_complete(&mut self, scene: GlobalFormId, action: i32) -> Option<bool> {
         None
     }
+    /// Whether the reference has its 3D (`HasLoaded3D`).
+    fn has_3d(&mut self, reference: GlobalFormId) -> Option<bool> {
+        None
+    }
     fn quest_running(&mut self, quest: GlobalFormId) -> bool {
         false
     }
@@ -564,7 +568,7 @@ pub const IMPLEMENTED: &[u16] = &[
     1, 5, 14, 18, 32, 35, 45, 46, 47, 48, 49, 50, 56, 58, 59, 61, 62, 65, 67, 69, 70, 71, 72, 73,
     74, 75, 77, 80, 84, 101, 109, 116, 125, 130, 131, 132, 136, 145, 149, 152, 159, 161, 182, 214,
     249, 255, 263, 264, 266, 277, 286, 288, 289, 300, 310, 313, 314, 354, 359, 360, 365, 372, 375,
-    376, 402, 403, 426, 430, 448, 453, 454, 459, 497, 499, 500, 501, 543, 550, 560, 561, 562, 563,
+    376, 402, 403, 426, 430, 448, 453, 454, 459, 497, 499, 500, 501, 543, 550, 555, 560, 561, 562, 563,
     565, 566, 567, 569, 574, 579, 580, 584, 590, 597, 605, 606, 610, 613, 614, 627, 629, 630, 631, 638,
     640, 641, 654, 655, 659, 660, 674, 675, 678, 682, 693, 696, 697, 700, 701, 703, 707, 713, 720,
     721, 722, 724,
@@ -843,6 +847,7 @@ fn function(
         58 => form(p1).map_or(0.0, |quest| q.quest_stage(quest) as f32),
         59 => b(form(p1).is_some_and(|quest| q.quest_stage_done(quest, number(p2)))),
         550 => b(q.scene_action_complete(form(p1)?, number(p2))?),
+        555 => b(q.has_3d(on?)?),
         67 => b(match (on, form(p1)) {
             (Some(s), Some(cell)) => q.in_cell(s, cell),
             _ => false,

@@ -305,6 +305,9 @@ impl Queries for StateQueries<'_> {
     fn is_locked(&mut self, reference: GlobalFormId) -> Option<bool> {
         Some(self.st.reference(reference)?.locked)
     }
+    fn has_3d(&mut self, reference: GlobalFormId) -> Option<bool> {
+        Some(self.st.has_3d(reference))
+    }
     fn scene_action_complete(&mut self, scene: GlobalFormId, action: i32) -> Option<bool> {
         let action = u32::try_from(action).ok();
         Some(action.is_some_and(|a| self.st.scene_action_complete(scene, a)))
