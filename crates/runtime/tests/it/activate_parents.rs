@@ -5,8 +5,9 @@ use std::time::Duration;
 
 use common::*;
 use sky_esp::testutil::{group, record, sub, tes4, zstr};
-use sky_papyrus::{ObjRef, Value};
-use sky_runtime::Runtime;
+use sky_papyrus::testutil::{Func, Script};
+use sky_papyrus::{MemoryLog, MemorySource, ObjRef, Value};
+use sky_runtime::{DefaultAction, Runtime, form_handle};
 
 const DOOR: u32 = 0x800;
 const LEVER: u32 = 0x901;
@@ -15,6 +16,12 @@ const BEYOND: u32 = 0x903;
 const SLOW: u32 = 0x904;
 /// A child of the lever in another cell.
 const FAR: u32 = 0x905;
+/// Actors: a child of the lever, and one the lever alone activates.
+const SLEEPER: u32 = 0x906;
+const HIDDEN: u32 = 0x907;
+/// A trigger volume, and an actor it alone activates.
+const VOLUME: u32 = 0x908;
+const MANNEQUIN: u32 = 0x909;
 
 /// A cell of doors: the lever's gate (parents only) opens the one beyond
 /// it, which in turn is a parent of the lever (a loop), and a slow one
@@ -53,7 +60,97 @@ fn booted() -> Runtime {
     contents.extend(group(far, 6, &group(far, 8, &there)));
     let subblock = group(0i32.to_le_bytes(), 3, &contents);
     f.extend(group(*b"CELL", 0, &group(0i32.to_le_bytes(), 2, &subblock)));
-    runtime_over(world_of(vec![("Gates.esm", f)])).0
+    let npc = record(b"NPC_", 0, 0x801, &sub(b"ACBS", &[0; 24]));
+    f.extend(group(*b"NPC_", 0, &npc));
+    f.extend(group(*b"ACTI", 0, &record(b"ACTI", 0, 0x802, &[])));
+    let mut volume = sub(b"NAME", &0x802u32.to_le_bytes());
+    let mut xprm = [64f32; 7].map(f32::to_le_bytes).concat();
+    xprm.extend(1u32.to_le_bytes());
+    volume.extend(sub(b"XPRM", &xprm));
+    volume.extend(sub(b"DATA", &[0; 24]));
+    let actor = |id: u32, parent: u32, only: bool| {
+        let parent = [parent.to_le_bytes(), 0f32.to_le_bytes()].concat();
+        let mut b = sub(b"VMAD", &vmad(&[("Sleeper", vec![])]));
+        b.extend(sub(b"NAME", &0x801u32.to_le_bytes()));
+        b.extend(sub(b"XAPR", &parent));
+        if only {
+            b.extend(sub(b"XAPD", &[1]));
+        }
+        b.extend(sub(b"DATA", &[0; 24]));
+        record(b"ACHR", 0x400, id, &b)
+    };
+    let sleepers = [
+        actor(SLEEPER, LEVER, false),
+        actor(HIDDEN, LEVER, true),
+        record(b"REFR", 0x400, VOLUME, &volume),
+        actor(MANNEQUIN, VOLUME, true),
+    ]
+    .concat();
+    let room = 0x920u32.to_le_bytes();
+    let mut contents = record(b"CELL", 0, 0x920, &sub(b"EDID", &zstr("Crypt")));
+    contents.extend(group(room, 6, &group(room, 8, &sleepers)));
+    let subblock = group(0i32.to_le_bytes(), 3, &contents);
+    f.extend(group(*b"CELL", 0, &group(0i32.to_le_bytes(), 2, &subblock)));
+    let world = world_of(vec![("Gates.esm", f)]);
+    let mut src = MemorySource::default();
+    let sleeper = Script::new("Sleeper")
+        .extends("Actor")
+        .var("woken", "Int", "0")
+        .func("", "OnActivate", activated());
+    for s in library().iter().chain([&sleeper]) {
+        src.insert(s.name(), s.build());
+    }
+    Runtime::new(world, src, MemoryLog::default())
+}
+
+fn activated() -> Func {
+    Func::new("None")
+        .params(&[("who", "ObjectReference")])
+        .code("IAdd woken woken 1")
+}
+
+fn woken(rt: &Runtime, id: u32) -> i32 {
+    match rt
+        .vm()
+        .get_variable(form_handle(gid(id)), "Sleeper", "woken")
+    {
+        Some(Value::Int(n)) => n,
+        other => panic!("{id:X}: {other:?}"),
+    }
+}
+
+#[test]
+fn a_parent_activates_actors_and_a_living_hidden_one_nobody_else_does() {
+    let mut rt = booted();
+    for id in [SLEEPER, HIDDEN] {
+        rt.reference_loaded(gid(id));
+    }
+    let player = rt.player();
+    // Not by hand while it lives; its parent reaches it.
+    let direct = rt.activate(gid(HIDDEN), Some(player));
+    assert_eq!((direct.handlers, direct.action), (0, DefaultAction::None));
+    rt.activate(gid(LEVER), Some(player));
+    rt.run_ops(100_000);
+    assert_eq!((woken(&rt, SLEEPER), woken(&rt, HIDDEN)), (1, 1));
+    // Its body is searched.
+    assert!(rt.kill_outright(gid(HIDDEN), Some(player)));
+    rt.run_ops(100_000);
+    let body = rt.activate(gid(HIDDEN), Some(player));
+    assert_eq!(body.action, DefaultAction::Container);
+}
+
+#[test]
+fn an_actor_answers_for_the_trigger_volume_that_alone_activates_it() {
+    let mut rt = booted();
+    rt.reference_loaded(gid(MANNEQUIN));
+    let player = rt.player();
+    // The crosshair does not see the volume.
+    rt.activate(gid(MANNEQUIN), Some(player));
+    rt.run_ops(100_000);
+    assert_eq!(woken(&rt, MANNEQUIN), 1);
+    rt.activate(gid(VOLUME), Some(player));
+    rt.run_ops(100_000);
+    assert_eq!(woken(&rt, MANNEQUIN), 2);
 }
 
 fn open(rt: &mut Runtime, id: u32) -> bool {

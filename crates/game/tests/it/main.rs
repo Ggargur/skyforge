@@ -8,6 +8,7 @@ mod additive_real;
 mod ai;
 mod ai_real;
 mod alternate_textures_real;
+mod ambush_real;
 mod animation_real;
 mod audio_real;
 mod auto_doors_real;
