@@ -1,5 +1,5 @@
 //! Conditions over the game state: the runtime's answers to condition
-//! queries, the choice of a stage's log entry and the alias fill types.
+//! queries, a stage's passing log entries and the alias fill types.
 
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
@@ -109,7 +109,9 @@ pub(crate) struct Lookups {
     /// Every `LCTN`, in FormID order.
     pub(crate) all_locations: Option<Arc<Vec<GlobalFormId>>>,
     pub(crate) locations: HashMap<GlobalFormId, Arc<LocationLists>>,
-    pub(crate) cells: HashMap<GlobalFormId, Arc<HashSet<GlobalFormId>>>,
+    /// The location of each cell asked about: a cell record may be
+    /// compressed, and scenes and packages ask often.
+    pub(crate) cell_locations: HashMap<GlobalFormId, Option<GlobalFormId>>,
     /// The regions of the last cell asked about.
     pub(crate) regions: Option<(GlobalFormId, Arc<Vec<GlobalFormId>>)>,
     /// References created so far.
@@ -407,13 +409,19 @@ impl Queries for StateQueries<'_> {
             .is_some_and(|l| l.special.iter().any(|(t, _)| *t == ref_type))
     }
     fn in_cell(&mut self, reference: GlobalFormId, cell: GlobalFormId) -> bool {
-        self.st.cell_refs(cell).contains(&reference)
+        self.st.standing_cell(reference) == Some(cell)
     }
     fn current_location(&mut self, reference: GlobalFormId) -> Option<GlobalFormId> {
         self.st.current_location(reference)
     }
     fn editor_location(&mut self, reference: GlobalFormId) -> Option<GlobalFormId> {
         self.st.reference(reference)?.editor_location
+    }
+    fn filling_persist_location(&mut self, reference: GlobalFormId) -> Option<GlobalFormId> {
+        if !self.st.filling {
+            return None;
+        }
+        self.st.reference(reference)?.persist_location
     }
     fn parent_location(&mut self, location: GlobalFormId) -> Option<GlobalFormId> {
         self.st.parent_location(location)
@@ -555,7 +563,7 @@ impl Queries for StateQueries<'_> {
         self.st.av_base(actor, name)
     }
     fn is_in_interior(&mut self, reference: GlobalFormId) -> bool {
-        self.st.parent_cell(reference).is_some_and(|c| {
+        self.st.standing_cell(reference).is_some_and(|c| {
             matches!(
                 self.st.world.cell_space(c),
                 Some(sky_world::CellSpace::Interior)
@@ -563,10 +571,10 @@ impl Queries for StateQueries<'_> {
         })
     }
     fn parent_cell(&mut self, reference: GlobalFormId) -> Option<GlobalFormId> {
-        self.st.parent_cell(reference)
+        self.st.standing_cell(reference)
     }
     fn worldspace(&mut self, reference: GlobalFormId) -> Option<GlobalFormId> {
-        let cell = self.st.parent_cell(reference)?;
+        let cell = self.st.standing_cell(reference)?;
         match self.st.world.cell_space(cell)? {
             sky_world::CellSpace::Exterior { world, .. } => Some(world),
             sky_world::CellSpace::Interior => None,
@@ -817,14 +825,30 @@ impl State {
         false
     }
 
-    /// Where a reference is: the player, the location of the cell the host
-    /// says it is in; others, their editor location, as nothing moves them
-    /// between locations yet.
+    /// Where a reference is now: the location of the cell it is in
+    /// ([`State::standing_cell`]; for the player, of the cell the host
+    /// says it is in). TODO(unverified): none for a carried reference.
     pub fn current_location(&mut self, reference: GlobalFormId) -> Option<GlobalFormId> {
-        if reference == self.player {
-            return self.world.cell_location(self.player_cell?);
+        let cell = if reference == self.player {
+            self.player_cell?
+        } else {
+            self.standing_cell(reference)?
+        };
+        self.location_of_cell(cell)
+    }
+
+    /// [`sky_world::World::home_location`], when it is a `LCTN`,
+    /// remembered.
+    pub(crate) fn location_of_cell(&mut self, cell: GlobalFormId) -> Option<GlobalFormId> {
+        if let Some(&l) = self.lookups.cell_locations.get(&cell) {
+            return l;
         }
-        self.reference(reference)?.editor_location
+        let location = self
+            .world
+            .home_location(cell)
+            .filter(|&l| self.form_type(l) == "Location");
+        self.lookups.cell_locations.insert(cell, location);
+        location
     }
 
     /// The linked reference with `keyword` (None: the one without a
@@ -839,22 +863,6 @@ impl State {
             .iter()
             .find(|(k, _)| *k == keyword)
             .map(|(_, r)| *r)
-    }
-
-    fn cell_refs(&mut self, cell: GlobalFormId) -> Arc<HashSet<GlobalFormId>> {
-        if let Some(c) = self.lookups.cells.get(&cell) {
-            return c.clone();
-        }
-        let set: HashSet<_> = match self.world.cell_refs(cell) {
-            Ok(v) => v.into_iter().collect(),
-            Err(e) => {
-                self.data_errors.push(format!("{cell:?}: {e}"));
-                HashSet::new()
-            }
-        };
-        let set = Arc::new(set);
-        self.lookups.cells.insert(cell, set.clone());
-        set
     }
 
     /// The regions `cell` is in; one cell's are remembered (the player's,
@@ -1016,21 +1024,24 @@ impl State {
         failed
     }
 
-    /// The log entry of `stage` to use: the first whose conditions pass,
-    /// run on the player.
-    pub fn choose_log_entry(
+    /// The log entries of `stage` whose conditions pass, run on the
+    /// player, in the record's order.
+    pub(crate) fn passing_log_entries(
         &mut self,
         quest: GlobalFormId,
         stage: u16,
         vm: Option<&Vm>,
-    ) -> Option<usize> {
-        let def = self.quest_def(quest)?;
-        let stage = def.stage(stage)?;
+    ) -> Vec<usize> {
+        let Some(def) = self.quest_def(quest) else {
+            return Vec::new();
+        };
+        let Some(stage) = def.stage(stage) else {
+            return Vec::new();
+        };
         let player = self.player;
-        stage
-            .log_entries
-            .iter()
-            .position(|e| self.evaluate(quest, &e.conditions, Some(player), vm))
+        (0..stage.log_entries.len())
+            .filter(|&i| self.evaluate(quest, &stage.log_entries[i].conditions, Some(player), vm))
+            .collect()
     }
 
     // ------------------------------------------------------------ fills
@@ -1226,7 +1237,10 @@ impl State {
             if refs && !self.eligible(a.flags, c, &taken, &reserved) {
                 continue;
             }
-            if !self.evaluate(quest, &a.conditions, Some(c), None) {
+            self.filling = true;
+            let passes = self.evaluate(quest, &a.conditions, Some(c), None);
+            self.filling = false;
+            if !passes {
                 continue;
             }
             if !closest {

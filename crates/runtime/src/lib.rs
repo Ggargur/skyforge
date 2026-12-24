@@ -29,7 +29,7 @@
 //!   reactions; form lists and leveled list additions; location keyword
 //!   data). Records are read lazily on first use (`NPC_` `SNAM`, `SPLO`
 //!   and `ACBS`, `FACT` `XNAM`, `RELA`, `FLST` `LNAM`, `REFR` `XLOC`,
-//!   `XLCN` and `XLRL`); nothing is copied up front.
+//!   `CELL` and `WRLD` `XLCN`); nothing is copied up front.
 //! - Natives cannot reach the VM, so a native that needs it (a stage
 //!   fragment, the scripts of a started quest) queues a command; the
 //!   runtime applies commands between VM slices of [`SLICE_OPS`] instructions.
@@ -68,17 +68,18 @@
 //!   exist in the `QUST`, or one already done without the "allow repeated
 //!   stages" flag, is refused (returns false). The current stage is the
 //!   highest one set, counted afresh when the quest is reset.
-//! - Log entries: the first entry of a stage whose `CTDA` conditions
-//!   pass gives the complete/fail flags and the VMAD fragment with that
-//!   entry's index; no passing entry means no flags and no fragment. A
-//!   stage without entries uses entry 0. The subject of log entry
-//!   conditions is the player. The entry is chosen when the stage's work
-//!   runs (between VM slices, and after the startup property fills), not
-//!   inside `SetStage`, so the flags apply then.
+//! - Log entries: every entry of a stage whose `CTDA` conditions pass
+//!   gives its complete/fail flags and runs the VMAD fragment with that
+//!   entry's index, in the record's order (CK wiki "Quest Stages Tab"); no
+//!   passing entry means no flags and no fragment. A stage without entries
+//!   uses entry 0. The subject of log entry conditions is the player. The
+//!   conditions are judged when the stage's work runs (between VM slices,
+//!   and after the startup property fills), not inside `SetStage`, so the
+//!   flags apply then.
 //! - `SetStage` returns at once; the fragment runs on its own stack
 //!   shortly after. Fragments on one quest still run in order (the
 //!   fragment script instance runs one stack at a time).
-//! - A shut-down stage stops the quest when its fragment ends.
+//! - A shut-down stage stops the quest when the last of its fragments ends.
 //! - Stopping a quest clears its aliases and keeps its stages and
 //!   objectives until it starts again, which resets it (CK wiki "Quest
 //!   Data Tab"). A run-once quest cannot start again (TODO(unverified)).
@@ -92,7 +93,7 @@
 //!   `LCSR` special references with the ref type, then persistent
 //!   references with that type in `XLRT` whose editor location is the
 //!   location or one of its descendants), reference alias location (the
-//!   reference's editor location, walked up `PNAM` to the first one with
+//!   reference's current location, walked up `PNAM` to the first one with
 //!   the keyword), linked-ref child of another alias, and find matching.
 //!   Fill from event takes the member (`R1`, `L1`, ...) of the story
 //!   manager event being processed ([`story`]) and fails without one or
@@ -125,8 +126,9 @@
 //!   and are counted ([`Runtime::unknown_condition_functions`]).
 //!   `GetVMQuestVariable` reads 0 when the variable cannot be read (the
 //!   quest's script is not attached yet). A reference's current location
-//!   is its editor location (`GetCurrentLocation` too); `Location.IsChild`
-//!   is a strict descendant test. `GetIsChild` is the race `DATA` flag `0x4`,
+//!   is that of the cell it is in now (`GetCurrentLocation` too, and the
+//!   reference alias location fill); `Location.IsChild` is a strict
+//!   descendant test. `GetIsChild` is the race `DATA` flag `0x4`,
 //!   `GetIsSex` the `ACBS` female flag.
 //! - A reference with an enable parent follows the parent (inverted for
 //!   "opposite" children) and ignores `Enable`/`Disable` on itself.
@@ -327,10 +329,16 @@
 //!   returned, TODO(unverified)). Saved in `OWNR` ([`owners`]).
 //! - `SetDestroyed` and `ClearDestruction` only flip a flag
 //!   ([`RefInfo::destroyed`]).
-//! - `GetEditorLocation` is the reference's `XLCN` (persistent location),
-//!   else `XLRL`, each only when it is a `LCTN` (either may name a
-//!   location ref type; such a value is skipped); the location of its cell is not consulted, so a
-//!   reference without either gives `None`.
+//! - `GetEditorLocation` is the location of the cell the reference was
+//!   placed in (outdoors the grid cell under it; CK wiki
+//!   "GetEditorLocation - ObjectReference"), else the one its worldspace
+//!   has as a whole (CK wiki "World Spaces"). `GetCurrentLocation`,
+//!   `GetParentCell`, `GetInCell` and the other "where is it" questions
+//!   answer for the cell it is in now; one carried in an inventory is in
+//!   none. The persist location (`XLCN` of the reference) counts only
+//!   beside the current one while an alias is filled (CK wiki
+//!   "GetInCurrentLoc"). Its other use, which temporary actors run while
+//!   the player is in their location, is not built yet.
 //! - `Activate(activator, defaultProcessingOnly)` returns true. Unless
 //!   `defaultProcessingOnly` is set it sends `OnActivate(activator)` to
 //!   the target's scripts, also when activation is blocked or the

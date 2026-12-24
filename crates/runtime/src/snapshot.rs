@@ -587,6 +587,7 @@ impl Runtime {
             delayed: _,
             object_states,
             shouts,
+            filling: _,
             shown_cells: _,
             sounds,
             questions,
@@ -667,7 +668,7 @@ impl Runtime {
             persistent: _,
             all_locations: _,
             locations: _,
-            cells: _,
+            cell_locations: _,
             regions: _,
             created,
         } = lookups;
