@@ -40,9 +40,19 @@ impl Combat {
         if hit.stagger > 0.0 {
             if player {
                 self.player_end_swing();
-            } else if let Some(f) = self.fighters.get_mut(&target)
-                && !matches!(f.phase, Phase::Fleeing | Phase::Drawing | Phase::Down)
+            } else if matches!(outcome, HitOutcome::Damaged(_))
+                && let Some(f) = self.fighters.get_mut(&target)
+                && !matches!(
+                    f.phase,
+                    Phase::Paired
+                        | Phase::Paralyzed
+                        | Phase::Down
+                        | Phase::Fleeing
+                        | Phase::Drawing
+                )
             {
+                // As with a blow: not the dead, one going down, or one
+                // held by a killmove or paralysis.
                 self.spells.cancel(target);
                 f.stagger_by(hit.stagger);
             }
