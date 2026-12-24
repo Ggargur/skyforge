@@ -50,6 +50,7 @@ use std::sync::Arc;
 
 use sky_conditions::Crafting;
 use sky_loadorder::GlobalFormId;
+use sky_papyrus::Vm;
 use sky_records::perk::entry_point as ep;
 use sky_world::items::ItemType;
 
@@ -127,14 +128,18 @@ impl State {
 
     /// The recipes the menu lists at the bench with `keywords` (see the
     /// module docs).
-    pub fn smithing_recipes(&mut self, keywords: &[GlobalFormId]) -> Vec<Arc<Recipe>> {
+    pub fn smithing_recipes(
+        &mut self,
+        keywords: &[GlobalFormId],
+        vm: &Vm,
+    ) -> Vec<Arc<Recipe>> {
         let p = self.player;
         self.bench_recipes(keywords)
             .into_iter()
             .filter(|r| {
                 (r.components.is_empty()
                     || r.components.iter().any(|c| self.item_count(p, c.0) > 0))
-                    && self.evaluate(GlobalFormId::NULL, &r.conditions, Some(p), None)
+                    && self.evaluate(GlobalFormId::NULL, &r.conditions, Some(p), Some(vm))
             })
             .collect()
     }
@@ -150,10 +155,10 @@ impl State {
 
     /// Makes `recipe` (its conditions pass, the player has the
     /// components); returns how many were made.
-    pub fn craft(&mut self, recipe: &Recipe) -> u32 {
+    pub fn craft(&mut self, recipe: &Recipe, vm: &Vm) -> u32 {
         let p = self.player;
         if !self.has_components(recipe)
-            || !self.evaluate(GlobalFormId::NULL, &recipe.conditions, Some(p), None)
+            || !self.evaluate(GlobalFormId::NULL, &recipe.conditions, Some(p), Some(vm))
         {
             return 0;
         }
@@ -259,12 +264,13 @@ impl State {
         &mut self,
         keywords: &[GlobalFormId],
         item: GlobalFormId,
+        vm: &Vm,
     ) -> Result<u16, TemperBlock> {
         let p = self.player;
         let Some(recipe) = self.temper_recipe(keywords, item) else {
             return Err(TemperBlock::NoRecipe);
         };
-        if !self.evaluate(GlobalFormId::NULL, &recipe.conditions, Some(p), None) {
+        if !self.evaluate(GlobalFormId::NULL, &recipe.conditions, Some(p), Some(vm)) {
             return Err(TemperBlock::NoRecipe);
         }
         if self.item_enchantment(item).is_some() {
@@ -296,8 +302,13 @@ impl State {
 
     /// Improves one of the player's `item` (see [`State::can_temper`]);
     /// returns the level it reached.
-    pub fn temper(&mut self, keywords: &[GlobalFormId], item: GlobalFormId) -> Option<u16> {
-        let q = self.can_temper(keywords, item).ok()?;
+    pub fn temper(
+        &mut self,
+        keywords: &[GlobalFormId],
+        item: GlobalFormId,
+        vm: &Vm,
+    ) -> Option<u16> {
+        let q = self.can_temper(keywords, item, vm).ok()?;
         let recipe = self.temper_recipe(keywords, item)?;
         let p = self.player;
         for &(f, n) in &recipe.components {
@@ -320,14 +331,14 @@ impl crate::Runtime {
     }
     /// `State::smithing_recipes`.
     pub fn smithing_recipes(&self, keywords: &[GlobalFormId]) -> Vec<Arc<Recipe>> {
-        lock(&self.shared).smithing_recipes(keywords)
+        lock(&self.shared).smithing_recipes(keywords, &self.vm)
     }
     pub fn has_components(&self, recipe: &Recipe) -> bool {
         lock(&self.shared).has_components(recipe)
     }
     /// `State::craft`.
     pub fn craft(&mut self, recipe: &Recipe) -> u32 {
-        lock(&self.shared).craft(recipe)
+        lock(&self.shared).craft(recipe, &self.vm)
     }
     pub fn temper_quality(&self, item: GlobalFormId) -> u16 {
         lock(&self.shared).temper_quality(item)
@@ -351,11 +362,11 @@ impl crate::Runtime {
         keywords: &[GlobalFormId],
         item: GlobalFormId,
     ) -> Result<u16, TemperBlock> {
-        lock(&self.shared).can_temper(keywords, item)
+        lock(&self.shared).can_temper(keywords, item, &self.vm)
     }
     /// `State::temper`.
     pub fn temper(&mut self, keywords: &[GlobalFormId], item: GlobalFormId) -> Option<u16> {
-        lock(&self.shared).temper(keywords, item)
+        lock(&self.shared).temper(keywords, item, &self.vm)
     }
 }
 

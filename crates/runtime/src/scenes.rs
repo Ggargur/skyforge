@@ -61,6 +61,9 @@
 //! TODO(unverified) what starts those in the original (#240, #257).
 //! A scene already playing is not started
 //! again.
+//! Conditions of a scene and its phases read the scripts' variables. A
+//! script's `Start` of a scene whose own conditions read one is answered
+//! after that call, when the VM is to hand.
 //! A scene ends when its last phase does, on `Scene.Stop`, and when its
 //! quest stops. "Stop quest on end" stops the quest then.
 //!
@@ -77,7 +80,7 @@ use std::sync::Arc;
 
 use sky_conditions::Cond;
 use sky_loadorder::GlobalFormId;
-use sky_papyrus::{NativeCall, Value};
+use sky_papyrus::{NativeCall, Value, Vm};
 use sky_records::scene::{ACTION_DIALOGUE, ACTION_PACKAGE, ACTION_TIMER};
 use sky_records::vmad::Fragments;
 use sky_records::{RecordView, Scen};
@@ -600,6 +603,9 @@ pub(crate) struct Scenes {
     /// The package each actor in a scene runs, and the scene and action
     /// that gave it.
     pub packages: BTreeMap<GlobalFormId, (GlobalFormId, usize, GlobalFormId)>,
+    /// Scenes asked to start whose conditions read script variables: the
+    /// asker had no VM, so [`State::start_waiting_scenes`] answers.
+    starting: Vec<GlobalFormId>,
     /// Fragments and events waiting for the VM.
     pub work: Vec<SceneWork>,
 }
@@ -620,6 +626,7 @@ impl Scenes {
         self.playing.clear();
         self.lines.clear();
         self.packages.clear();
+        self.starting.clear();
         self.work.clear();
     }
 }
@@ -627,6 +634,8 @@ impl Scenes {
 struct Here<'a> {
     st: &'a mut State,
     quest: GlobalFormId,
+    /// For conditions on script variables.
+    vm: &'a Vm,
 }
 
 impl Here<'_> {
@@ -640,7 +649,8 @@ impl Here<'_> {
 
 impl Stage for Here<'_> {
     fn passes(&mut self, conditions: &[Cond]) -> bool {
-        self.st.evaluate(self.quest, conditions, None, None)
+        self.st
+            .evaluate(self.quest, conditions, None, Some(self.vm))
     }
 
     fn actor(&mut self, alias: i32) -> Option<GlobalFormId> {
@@ -736,10 +746,36 @@ impl State {
     }
 
     /// `Scene.Start` (`force`: `ForceStart`, which does not look at the
-    /// scene's conditions). False when it does not play: it is not a
-    /// scene, its quest is not running, it plays already, too many play,
-    /// or its conditions fail.
+    /// scene's conditions) where there is no VM to hand: from a native, or
+    /// as a quest starts. A scene whose conditions read script variables
+    /// (5 of the masters') is noted and answered by
+    /// [`State::start_waiting_scenes`].
     pub fn start_scene(&mut self, id: GlobalFormId, force: bool) -> bool {
+        let reads = |c: &Cond| matches!(c.function, 629 | 630);
+        if !force
+            && self
+                .scene_def(id)
+                .is_some_and(|d| d.conditions.iter().any(reads))
+        {
+            if self.scenes.starting.len() < MAX_PLAYING && !self.scenes.starting.contains(&id) {
+                self.scenes.starting.push(id);
+            }
+            return false;
+        }
+        self.play_scene(id, force, None)
+    }
+
+    /// Starts those noted by [`State::start_scene`] whose conditions pass.
+    pub(crate) fn start_waiting_scenes(&mut self, vm: &Vm) {
+        for id in std::mem::take(&mut self.scenes.starting) {
+            self.play_scene(id, false, Some(vm));
+        }
+    }
+
+    /// Plays scene `id`. False when it does not play: it is not a scene,
+    /// its quest is not running, it plays already, too many play, or
+    /// (not `force`d) its conditions fail.
+    pub(crate) fn play_scene(&mut self, id: GlobalFormId, force: bool, vm: Option<&Vm>) -> bool {
         let Some(def) = self.scene_def(id) else {
             return false;
         };
@@ -752,7 +788,7 @@ impl State {
         {
             return false;
         }
-        if !force && !self.evaluate(quest, &def.conditions, None, None) {
+        if !force && !self.evaluate(quest, &def.conditions, None, vm) {
             return false;
         }
         self.scenes.playing.insert(id, Playing::new(&def));
@@ -791,7 +827,7 @@ impl State {
     }
 
     /// Lets every playing scene go on by `dt` seconds.
-    pub(crate) fn update_scenes(&mut self, dt: f32) {
+    pub(crate) fn update_scenes(&mut self, dt: f32, vm: &Vm) {
         if self.scenes.playing.is_empty() {
             return;
         }
@@ -810,7 +846,7 @@ impl State {
             let Some(mut p) = self.scenes.playing.remove(&id) else {
                 continue;
             };
-            let out = step(&def, &mut p, dt, &mut Here { st: self, quest });
+            let out = step(&def, &mut p, dt, &mut Here { st: self, quest, vm });
             self.scenes.playing.insert(id, p);
             self.apply_scene_effects(id, &def, out);
         }
@@ -1124,9 +1160,9 @@ pub(crate) fn scene_is_action_complete(
 
 impl crate::Runtime {
     /// Starts scene `scene` (`force`: without looking at its conditions).
-    /// False when it does not play (see `State::start_scene`).
+    /// False when it does not play (see `State::play_scene`).
     pub fn start_scene(&mut self, scene: GlobalFormId, force: bool) -> bool {
-        crate::natives::lock(&self.shared).start_scene(scene, force)
+        crate::natives::lock(&self.shared).play_scene(scene, force, Some(&self.vm))
     }
 
     /// Stops scene `scene`; false when it was not playing.

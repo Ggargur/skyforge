@@ -254,7 +254,9 @@ conditions, and actions inside them: an actor says a topic, an actor runs a pack
 runs. A scene starts with its quest when its flags say so, or with `Scene.Start` and
 `ForceStart` (which skips the scene's conditions), and stops with `Scene.Stop`, with its quest,
 or when its last phase ends (stopping its quest too if its flags say so, once the end fragment
-has run). A phase whose start
+has run). The conditions read the scripts' variables (`GetVMQuestVariable`,
+`GetVMScriptVariable`: 80 scenes' phases wait on them, 5 scenes' own conditions). A script's
+`Start` of one of those 5 is answered after that call, when the VM is to hand. A phase whose start
 conditions fail is skipped, and they are read only once the completion fragment of the phase
 before has finished, also across a save. A phase ends when
 every action that ends in it is done and its completion conditions pass; a dialogue action is

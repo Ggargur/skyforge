@@ -89,7 +89,7 @@ impl Runtime {
                 };
                 if reference == player
                     || st.is_disabled(reference)
-                    || !st.evaluate_for(quest, &t.conditions, who, None)
+                    || !st.evaluate_for(quest, &t.conditions, who, Some(&self.vm))
                 {
                     continue;
                 }

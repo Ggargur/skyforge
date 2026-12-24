@@ -31,6 +31,12 @@ const S_STAGED: u32 = 0x0100_0E03;
 /// Phase 0 has a completion fragment, phase 1 asks for stage 20, phase 2
 /// says a line.
 const S_AFTER: u32 = 0x0100_0E04;
+/// A quest with a script variable, a scene whose phase waits for it and
+/// one that starts only when it is set.
+const Q_VARS: u32 = 0x0100_0D22;
+const S_WAITS: u32 = 0x0100_0E05;
+const S_READY: u32 = 0x0100_0E06;
+const GET_VM_QUEST_VARIABLE: u16 = 629;
 const T_A: u32 = 0x0100_1100;
 const T_B: u32 = 0x0100_1101;
 const T_HIT: u32 = 0x0100_1102;
@@ -275,6 +281,13 @@ fn scene(
     record(b"SCEN", 0, id, &b)
 }
 
+/// `GetVMQuestVariable(Q_VARS, ::go_var) == 1`.
+fn go_is_set() -> Vec<u8> {
+    let mut c = ctda(EQ, 1.0, GET_VM_QUEST_VARIABLE, Q_VARS, 0);
+    c.extend(sub(b"CIS2", &zstr("::go_var")));
+    c
+}
+
 fn scene_plugin() -> Vec<u8> {
     let mut f = tes4(0, 0, &["Test.esm"], None);
     f.extend(group(
@@ -303,6 +316,12 @@ fn scene_plugin() -> Vec<u8> {
         ],
     );
     quests.extend(quest(Q_GATE, "GateQuest", &[alias(0, "First", b"ALFR", A)]));
+    let mut vars = sub(b"EDID", &zstr("VarQuest"));
+    vars.extend(sub(b"VMAD", &vmad(&[("VarScript", vec![])])));
+    vars.extend(sub(b"DNAM", &dnam(0)));
+    vars.extend(sub(b"NEXT", &[]));
+    vars.extend(alias(0, "First", b"ALFR", A));
+    quests.extend(record(b"QUST", 0, Q_VARS, &vars));
     f.extend(group(*b"QUST", 0, &quests));
 
     let mut topics = topic(T_A, "SceneTopicA", Q_SCENES, I_A, "Did you see that?");
@@ -374,10 +393,30 @@ fn scene_plugin() -> Vec<u8> {
         Some(completion_fragment()),
         &[],
     );
+    let waits = scene(
+        S_WAITS,
+        Q_VARS,
+        0,
+        &[(vec![], vec![go_is_set()])],
+        &[0],
+        &[timer(0, 0.0)],
+        None,
+        &[],
+    );
+    let ready = scene(
+        S_READY,
+        Q_VARS,
+        0,
+        &[(vec![], vec![])],
+        &[0],
+        &[timer(0, 100.0)],
+        None,
+        &[go_is_set()],
+    );
     f.extend(group(
         *b"SCEN",
         0,
-        &[talk, gated, later, staged, after].concat(),
+        &[talk, gated, later, staged, after, waits, ready].concat(),
     ));
 
     let refs = [
@@ -434,10 +473,15 @@ fn fresh_fragments(end: &str, over: Option<&str>) -> Runtime {
             "IsActionComplete",
             Func::new("Bool").params(&[("i", "Int")]).native(),
         );
+    let go = event("Assign ::go_var 1");
+    let vars = Script::new("VarScript")
+        .extends("Quest")
+        .var("::go_var", "Int", "0")
+        .func("", "Go", go);
     for s in library()
         .iter()
         .chain(game_scripts().iter())
-        .chain([&sf, &scene_class])
+        .chain([&sf, &scene_class, &vars])
     {
         src.insert(s.name(), s.build());
     }
@@ -550,6 +594,44 @@ fn start_looks_at_the_scene_conditions_and_force_start_does_not() {
     assert!(rt.stop_scene(own(S_GATED)));
     assert!(!rt.stop_scene(own(S_GATED)));
     assert!(rt.start_scene(own(S_GATED), true));
+}
+
+fn set_go(rt: &mut Runtime) {
+    rt.vm_mut()
+        .call_method(ObjRef::new(form_handle(own(Q_VARS)), "VarScript"), "Go", vec![]);
+    rt.run_ops(1_000_000);
+}
+
+#[test]
+fn a_phase_waits_for_a_script_variable() {
+    let mut rt = fresh();
+    rt.start_quest(own(Q_VARS));
+    rt.run_ops(1_000_000);
+    assert!(rt.start_scene(own(S_WAITS), false));
+    for _ in 0..3 {
+        secs(&mut rt, 1.0);
+        assert!(rt.scene_playing(own(S_WAITS)));
+    }
+    set_go(&mut rt);
+    secs(&mut rt, 0.1);
+    assert!(!rt.scene_playing(own(S_WAITS)));
+}
+
+#[test]
+fn a_scene_conditioned_on_a_variable_starts_when_it_is_set_by_host_or_script() {
+    let mut rt = fresh();
+    rt.start_quest(own(Q_VARS));
+    rt.run_ops(1_000_000);
+    assert!(!rt.start_scene(own(S_READY), false));
+    call(&mut rt, S_READY, "Start", vec![]);
+    assert!(!rt.scene_playing(own(S_READY)));
+    set_go(&mut rt);
+    assert!(!rt.scene_playing(own(S_READY)), "an old refusal is not kept");
+    assert!(rt.start_scene(own(S_READY), false));
+    rt.stop_scene(own(S_READY));
+    // A script cannot be answered inside its own call: it starts after.
+    call(&mut rt, S_READY, "Start", vec![]);
+    assert!(rt.scene_playing(own(S_READY)));
 }
 
 #[test]
