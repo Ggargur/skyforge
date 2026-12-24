@@ -28,7 +28,7 @@
 //!
 //! Not done: the sum of both pages has the detector's skill a second
 //! time, fading with distance like what is seen and heard; here it is
-//! there once (#484). Sounds of actions (a swing, a bow loosed, a spell:
+//! there once (#493). Sounds of actions (a swing, a bow loosed, a spell:
 //! `fSneakActionMult`) are not heard.
 //!
 //! TODO(unverified): the rule that one who does not sneak is noticed

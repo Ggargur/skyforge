@@ -554,6 +554,24 @@ fn a_raised_shield_takes_its_share_from_the_front_only() {
 }
 
 #[test]
+fn a_weapon_blocks_fists_by_its_base_share_alone() {
+    let mut a = arena(Gear::default(), Vec3::new(100.0, 0.0, 0.0));
+    let player = a.rt.player();
+    a.rt.set_actor_value(player, "Health", 10_000.0);
+    a.rt.set_actor_value(a.npc, "UnarmedDamage", 50.0);
+    a.give(GREATSWORD, 1);
+    a.equip(GREATSWORD).expect("carried");
+    assert!(a.driver.combat.player_block(&a.rt, true));
+    a.driver.combat.start(a.npc, player);
+    let blows = a.run(40.0, |_, b| !b.is_empty());
+    let b = blows.first().expect("a hit");
+    assert!(b.blocked && b.source.is_none(), "{b:?}");
+    // 30%: neither the greatsword nor the fists' damage adds to it.
+    let share = 0.3 * if b.power { 0.66 } else { 1.0 };
+    close(b.damage, b.raw * (1.0 - share));
+}
+
+#[test]
 fn a_bash_costs_stamina_staggers_and_hurts_a_little() {
     let mut a = arena(Gear::default(), Vec3::new(100.0, 0.0, 0.0));
     let player = a.rt.player();

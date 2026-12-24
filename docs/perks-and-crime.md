@@ -130,7 +130,7 @@ of the CK wiki's [Detection](https://ck.uesp.net/wiki/Category:Detection) and
 Settings categories and of
 [UESP, Sneak](https://en.uesp.net/wiki/Skyrim:Sneak). Their sum also has the
 detector's skill a second time, fading with distance; that term is not done
-(#484).
+(#493).
 
 The line of sight is a ray against the collision world from the actor's eyes
 to the player's. At most 8 rays are cast a frame; an actor that got none

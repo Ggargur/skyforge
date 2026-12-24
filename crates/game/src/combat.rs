@@ -13,8 +13,8 @@
 //!   `rating × 0.12% + 3%` per non-clothing piece, capped at 80%. A shield
 //!   is a piece.
 //! - Blocking with a weapon takes off `fBlockWeaponBase` plus
-//!   `fBlockWeaponScaling` percent per point of the blocking weapon's base
-//!   damage × `(1 + Block × fBlockSkillMult / 100)`, ×
+//!   `fBlockWeaponScaling` percent per point of the base damage of the
+//!   weapon that strikes × `(1 + Block × fBlockSkillMult / 100)`, ×
 //!   `fBlockPowerAttackMult` against a power attack, at most `fBlockMax`
 //!   (vanilla: 30% + 0.2%, ×2.0, ×0.66, 70%; [`BlockSettings`]).
 //! - Blocking with a shield does the same from `fShieldBaseFactor` and
@@ -363,8 +363,8 @@ pub fn worn_reduction_with(armor: &[WornArmor], light: f32, heavy: f32, factor: 
 pub struct BlockSettings {
     /// `fBlockWeaponBase`: the share any block takes off.
     pub base: f32,
-    /// `fBlockWeaponScaling`: percent more per point of the blocking
-    /// weapon's damage.
+    /// `fBlockWeaponScaling`: percent more per point of the base damage
+    /// of the weapon that strikes.
     pub scaling: f32,
     /// `fBlockSkillMult`: how much Block raises that.
     pub skill_mult: f32,
@@ -838,10 +838,8 @@ pub struct Fighter {
     pause: f32,
     /// Seconds to the next look for enemies.
     look_in: f32,
-    /// A teammate's count of the player's blows, and the seconds since
-    /// the last one counted.
-    /// Seconds since each of the last counted blows of the player, as
-    /// many as turn a teammate on it.
+    /// A teammate's: the seconds since each of the last counted blows of
+    /// the player, as many as turn it on the player.
     friend_hits: [f32; ALLY_HITS_ALLOWED as usize + 1],
     /// Seconds without a target.
     calm: f32,
@@ -3724,8 +3722,9 @@ impl Combat {
         (bash_damage(base, skill, range), weapon.map(|w| w.form))
     }
 
-    /// The share `target`'s block takes off a hit: its shield's when it
-    /// can raise one, else its weapon's (fists: its unarmed damage).
+    /// The share the target's block takes off the hit `s`: its shield's
+    /// when it can raise one, else a weapon block's, by the weapon that
+    /// strikes (none: `fBlockWeaponBase` alone).
     fn block_share(&self, rt: &Runtime, s: &Strike) -> f32 {
         let (target, power) = (s.target, s.power);
         let skill = rt.actor_value(target, BLOCK).unwrap_or(0.0);

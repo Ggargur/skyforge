@@ -176,9 +176,9 @@ The numbers are the game settings (`fArmorRatingMax`, `fArmorRatingPCMax`,
 a load order that changes them changes the result. The bash range is 5% to
 25% for NPCs and 10% to 25% for the player.
 
-The shield block's Block term is a guess: it is taken as the weapon block's
-(`fBlockSkillMult`, 0.02 a point). Tests reported on UESP's Block talk page
-suggest 0.015 a point and a cap of 85% instead of `fBlockMax` (#127).
+Block raises a shield block as it does a weapon block (UESP "Skyrim:Block").
+How much is open: the data has 0.02 a point (`fBlockSkillMult`) and a cap of
+70% (`fBlockMax`), which are used here; that page has 0.015 and 85% (#127).
 
 A swing lasts as long as its clip does, for the player as for the NPCs. It
 lands on the behavior graph's `HitFrame`, on the target within the weapon's
