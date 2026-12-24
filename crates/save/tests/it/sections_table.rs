@@ -506,6 +506,8 @@ fn full_save() -> SaveGame {
         dressed: vec![f(39)],
         no_favor: vec![f(40)],
     };
+    // `BRTH`
+    rt.breath = 17.5;
     // `TEAM`
     rt.teammates = vec![f(39), f(40)];
     // `BODY`
@@ -605,6 +607,7 @@ const PINS: &[([u8; 4], u64, usize, u64)] = &[
     (*b"AVAL", 2, 44, 0x764c80677b3063da),
     (*b"BODY", 1, 18, 0x89e3d92cfc06cb8f),
     (*b"BOOK", 1, 9, 0x2042d2b38acca176),
+    (*b"BRTH", 1, 4, 0x4b496d7f9c396b16),
     (*b"BRTR", 1, 20, 0x84566352bd906ca5),
     (*b"CART", 1, 46, 0x9c491746214c9cda),
     (*b"CHAR", 1, 32, 0xf9c5930ce15273ad),
@@ -978,5 +981,24 @@ fn every_section_of_a_newer_version_is_refused() {
             matches!(&r, Err(sky_save::Error::SectionTooNew { section, .. }) if *section == name),
             "{name}: {r:?}"
         );
+    }
+}
+
+/// The breath comes back, and one no player holds is refused.
+#[test]
+fn a_hostile_breath_is_refused() {
+    let with = |held: f32| {
+        let mut save = full_save();
+        save.runtime.breath = held;
+        read(&sky_save::write_without(
+            &save,
+            &PLUGINS,
+            &all_but(*b"BRTH"),
+        ))
+    };
+    assert_eq!(with(17.5).expect("read").0.runtime.breath, 17.5);
+    assert_eq!(with(0.0).expect("read").0.runtime.breath, 0.0);
+    for held in [f32::NAN, f32::INFINITY, -1.0, 1e30] {
+        assert!(with(held).is_err(), "{held}");
     }
 }
