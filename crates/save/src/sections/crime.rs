@@ -57,6 +57,11 @@ pub(super) fn write(w: &mut Writer<'_>, save: &SaveGame) {
         w.form(form);
         w.u32(n);
     });
+    // Appended: the cells `Cell.SetPublic` changed.
+    w.records(&c.publics, |w, &(cell, public)| {
+        w.form(cell);
+        w.bool(public);
+    });
 }
 
 /// Reads `CRIM` into `s` (a save without it has no bounty). A row of a
@@ -71,7 +76,7 @@ pub(super) fn read(r: &mut Reader<'_>, save: &mut SaveGame) -> Result<()> {
     let s = &mut save.runtime;
     use sky_runtime::crime::{
         CrimeRecord, CrimeSnapshot, MAX_BOUNTIES, MAX_BOUNTY, MAX_CRIMES, MAX_DETECTIONS,
-        MAX_JAIL_DAYS, MAX_OUTFIT, MAX_TAKEN, MAX_WITNESSES,
+        MAX_JAIL_DAYS, MAX_OUTFIT, MAX_PUBLIC_CELLS, MAX_TAKEN, MAX_WITNESSES,
     };
     let gold = |x: u32| {
         if x <= MAX_BOUNTY {
@@ -172,6 +177,21 @@ pub(super) fn read(r: &mut Reader<'_>, save: &mut SaveGame) -> Result<()> {
                 .map_err(|e| Error::Corrupt(format!("a sentence: {e}")))?;
         }
     }
+    let mut publics = Vec::new();
+    if !r.at_end() {
+        publics = r.records_some(|r| {
+            let cell = r.form()?;
+            let public = r.bool()?;
+            Ok(cell.map(|c| (c, public)))
+        })?;
+        if publics.len() > MAX_PUBLIC_CELLS {
+            return Err(Error::Corrupt(format!("{} public cells", publics.len())));
+        }
+        publics.sort_unstable_by_key(|c| c.0);
+        if publics.windows(2).any(|w| w[0].0 == w[1].0) {
+            return Err(Error::Corrupt("a cell made public twice".into()));
+        }
+    }
     s.crime = CrimeSnapshot {
         sentence,
         days_in_jail,
@@ -180,6 +200,7 @@ pub(super) fn read(r: &mut Reader<'_>, save: &mut SaveGame) -> Result<()> {
         crimes,
         resisting,
         assaulted,
+        publics,
     };
     Ok(())
 }

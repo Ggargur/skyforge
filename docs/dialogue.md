@@ -71,6 +71,12 @@ Choices not confirmed by a public source (`TODO(unverified)` in the code): the t
 the head limits and the signs of the lip file's head angles, and how the emotion value
 scales the morph.
 
+`Actor.GetDialogueTarget` is the player for the actor in the conversation,
+and a scene line's target for its speaker, while the line is said and its
+fragments run (a goodbye's end fragment runs after the conversation closed).
+It is None on the player (CK wiki "GetDialogueTarget - Actor"). Who an
+actor's own lines (hellos, idle chatter) are said to is not kept.
+
 ## Service topics
 
 A vendor's barter line, a trainer's, a smith's: each is a topic whose response is behind

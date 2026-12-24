@@ -325,6 +325,11 @@ impl Law {
                 }
             }
         }
+        // A script opened the place to the public meanwhile.
+        if self.trespassing && cell.is_some_and(|c| rt.made_public(c)) {
+            self.trespassing = false;
+            rt.set_trespassing(false);
+        }
         if self.trespassing && !self.reported {
             match combat.witness_faction(rt) {
                 Some(f) => {

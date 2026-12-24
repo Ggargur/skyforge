@@ -761,6 +761,15 @@ fn trespass_needs_a_locked_door_into_a_private_room() {
     assert!(!law.trespassing() && !a.rt.is_trespassing(a.rt.player()));
     run_law(&mut a, &mut law, Some(cellar), DT, false);
     assert!(!law.trespassing() && !a.rt.is_trespassing(a.rt.player()));
+    // In again, and the room is made public meanwhile (what
+    // `Cell.SetPublic` leaves): over as well.
+    assert_eq!(enter(&mut a, &mut law, Some(locked), cellar), (true, true));
+    let mut opened = a.rt.snapshot();
+    opened.crime.publics = vec![(cellar, true)];
+    a.rt.restore(&opened);
+    a.rt.set_trespassing(true);
+    run_law(&mut a, &mut law, Some(cellar), DT, false);
+    assert!(!law.trespassing() && !a.rt.is_trespassing(a.rt.player()));
 }
 
 #[test]

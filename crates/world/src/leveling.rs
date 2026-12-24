@@ -74,7 +74,8 @@
 //! that is assembled when it is due resets then, before the actors in it
 //! are made: the levels kept for its references are dropped (they level
 //! anew), except those whose encounter zone has "never resets"; a cell
-//! whose zone never resets does not reset at all. The zone's own locked
+//! whose zone never resets does not reset on its own (one `Cell.Reset`
+//! flagged does). The zone's own locked
 //! level is dropped too, unless another shown cell is in the zone, so
 //! the zone locks again at the player's level then. The references
 //! levelled anew are listed for the runtime ([`Leveling::take_resets`]),
