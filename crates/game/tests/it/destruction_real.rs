@@ -221,8 +221,7 @@ fn arrows_cut_a_web() {
         b.w.run(2.0);
         let rt = b.w.r.session.runtime().expect("scripts");
         let left = rt.item_count(rt.player(), IRON_ARROW);
-        let arrows = b.w.r.session.ai().expect("ai").driver.combat.arrows();
-        eprintln!("arrow {shots}: stage {} left {left} {:?}", b.stage(), arrows.iter().map(|a| (a.position, a.stuck)).collect::<Vec<_>>());
+        eprintln!("arrow {shots}: stage {} left {left}", b.stage());
     }
     assert_eq!((b.stage(), shots), (2, 2), "stage and arrows");
 }
