@@ -395,6 +395,7 @@ impl<A: AudioOut> Session<A> {
         self.hit_effects.clear();
         self.water.forget();
         self.rig.forget_fall();
+        self.trap_contacts.clear();
         self.screen_blood.blood.clear();
         // So do its message boxes: one left up would hold the loaded
         // world still.
