@@ -404,6 +404,11 @@ pub(crate) struct State {
     pub(crate) blasts: crate::created::Blasts,
     /// Objects whose cell unloaded: their update registrations wait.
     pub(crate) paused: HashSet<Handle>,
+    /// References a cell reset took back, whose scripts the runtime has yet
+    /// to start over ([`crate::cell_resets`]); empty between frames.
+    pub(crate) script_resets: Vec<GlobalFormId>,
+    /// Those that wait for their `OnReset` (saved in `RSET`).
+    pub(crate) reset_events: BTreeSet<GlobalFormId>,
     /// Loaded references that are enabled, so have a 3D (`OnLoad` was sent).
     pub(crate) three_d: HashSet<GlobalFormId>,
     /// References flipped by Enable/Disable that the runtime has not yet
@@ -541,6 +546,8 @@ impl State {
             moved_boxes: BTreeSet::new(),
             blasts: Default::default(),
             paused: HashSet::new(),
+            script_resets: Vec::new(),
+            reset_events: BTreeSet::new(),
             three_d: HashSet::new(),
             flipped: Vec::new(),
             inventories: Default::default(),

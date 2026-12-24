@@ -121,6 +121,14 @@ impl Sights {
         }
     }
 
+    /// Drops the registrations made by `owners`.
+    pub(crate) fn forget_owners(
+        &mut self,
+        owners: &std::collections::HashSet<sky_papyrus::Handle>,
+    ) {
+        self.registrations.retain(|r| !owners.contains(&r.owner));
+    }
+
     /// Takes a save's registrations; the queries go with their stacks.
     pub(crate) fn restore(&mut self, s: &SightSnapshot) {
         self.queries.clear();

@@ -894,34 +894,47 @@ fn hostile_resets_are_refused() {
     };
     let fine = ResetSnapshot {
         left: vec![(gid(LEVER), 2.5, true), (gid(0x900), 0.0, false)],
+        events: vec![gid(LEVER), gid(0x900)],
     };
     // Read back in cell order.
     let mut sorted = fine.clone();
     sorted.left.sort_by_key(|c| c.0);
+    sorted.events.sort_unstable();
     assert_eq!(with(fine).expect("fine").0.runtime.resets, sorted);
     for (what, bad) in [
         (
             "an hour that is not a number",
             ResetSnapshot {
                 left: vec![(gid(LEVER), f64::NAN, false)],
+                ..Default::default()
             },
         ),
         (
             "an infinite hour",
             ResetSnapshot {
                 left: vec![(gid(LEVER), f64::INFINITY, false)],
+                ..Default::default()
             },
         ),
         (
             "a negative hour",
             ResetSnapshot {
                 left: vec![(gid(LEVER), -1.0, false)],
+                ..Default::default()
             },
         ),
         (
             "a cell twice",
             ResetSnapshot {
                 left: vec![(gid(LEVER), 1.0, false), (gid(LEVER), 2.0, true)],
+                ..Default::default()
+            },
+        ),
+        (
+            "a reference waiting twice",
+            ResetSnapshot {
+                events: vec![gid(LEVER), gid(LEVER)],
+                ..Default::default()
             },
         ),
     ] {
@@ -932,6 +945,7 @@ fn hostile_resets_are_refused() {
         left: (0..=MAX_LOCKS as u32)
             .map(|i| (gid(0x1000 + i), 1.0, false))
             .collect(),
+        ..Default::default()
     };
     assert!(many.check().is_err());
     assert!(matches!(with(many), Err(Error::Corrupt(_))), "the decoder");

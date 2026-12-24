@@ -1016,3 +1016,77 @@ fn a_property_of_an_engine_type_needs_no_attached_script() {
     let _ = vm.take_result(id);
     assert!(log.text().contains("Held"), "{}", log.text());
 }
+
+#[test]
+fn ending_an_objects_old_run_ends_its_waits_and_events_and_returns_its_callers_none() {
+    let utility = Script::new("Utility").func(
+        "",
+        "Wait",
+        Func::new("None")
+            .params(&[("s", "Float")])
+            .native()
+            .global(),
+    );
+    let wait = "CallStatic Utility Wait ::NoneVar 5.0";
+    let slow = Script::new("Slow")
+        .var("done", "Bool", "false")
+        .func(
+            "",
+            "OnGo",
+            Func::new("None")
+                .locals(&[("::NoneVar", "None")])
+                .code(&format!("{wait}\nAssign done true")),
+        )
+        .func(
+            "",
+            "Ask",
+            Func::new("Int")
+                .locals(&[("::NoneVar", "None")])
+                .code(&format!("{wait}\nAssign done true\nReturn 7")),
+        );
+    let caller = Script::new("Caller")
+        .var("got", "Int", "-1")
+        .var("after", "Bool", "false")
+        .func(
+            "",
+            "OnAsk",
+            Func::new("None")
+                .params(&[("other", "Slow")])
+                .locals(&[("r", "Int")])
+                .code("CallMethod Ask other r\nAssign got r\nAssign after true"),
+        );
+    let (mut vm, _log) = vm_with(&[utility, slow, caller]);
+    let (a, b) = (Handle(1), Handle(2));
+    let slow_ref = vm.attach(a, "Slow").expect("slow");
+    vm.attach(b, "Caller").expect("caller");
+    vm.send_event(b, "OnAsk", vec![Value::Object(slow_ref)]);
+    vm.run_ops(1000);
+    // One waiting in the object's own event, one queued and not started.
+    vm.send_event(a, "OnGo", vec![]);
+    assert_eq!(vm.end_runs(&[a].into_iter().collect()), 2);
+    assert!(vm.reset(a, "Slow"));
+    vm.advance_time(Duration::from_secs(60), false, 0.0);
+    vm.run_ops(1000);
+    // Nothing of the old run of `a` ran on; the caller went on with none.
+    assert!(matches!(
+        vm.get_variable(a, "Slow", "done"),
+        Some(Value::Bool(false))
+    ));
+    assert!(matches!(
+        vm.get_variable(b, "Caller", "after"),
+        Some(Value::Bool(true))
+    ));
+    assert!(!matches!(
+        vm.get_variable(b, "Caller", "got"),
+        Some(Value::Int(7))
+    ));
+    // The object takes new events.
+    vm.send_event(a, "OnGo", vec![]);
+    vm.run_ops(1000);
+    vm.advance_time(Duration::from_secs(6), false, 0.0);
+    vm.run_ops(1000);
+    assert!(matches!(
+        vm.get_variable(a, "Slow", "done"),
+        Some(Value::Bool(true))
+    ));
+}

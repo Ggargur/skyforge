@@ -63,6 +63,7 @@ mod respawn_real;
 mod runtime;
 mod scenes;
 mod script_effects;
+mod script_resets;
 mod services;
 mod shouts;
 mod snapshot;

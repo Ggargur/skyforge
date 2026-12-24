@@ -56,29 +56,43 @@
 //! `dunHalldirBossBattle2` hides its boss once, at a quest stage, and his
 //! base data, a leveled draugr's, has the Respawn flag.
 //!
+//! Scripts start over too (CK wiki "Cell Reset": "Scripts reset to their
+//! initial state, clear all of their variables, and re-initialize"; see
+//! `docs/progression.md` for which references and why): variables and
+//! properties as the plugin gives them, the old run's waits, latent calls
+//! and queued events ended, registrations gone, `OnInit` queued, and
+//! `OnReset` after the reference's next `OnCellAttach` (CK wiki "OnReset -
+//! ObjectReference").
+//!
 //! A follower away from home stays the player's teammate, and one told to
 //! wait still waits; a dead one that respawns is a teammate no longer
 //! ([`crate::teammates`]).
 //!
-//! Nothing here is saved on its own: the actors and containers are the
-//! saved state they are changed in (`RUNT`, `INVT`), and the timer that
-//! decides when a cell resets is [`ResetSnapshot`].
+//! The actors and containers are the saved state they are changed in
+//! (`RUNT`, `INVT`), the scripts in the VM's; the timer that decides when a
+//! cell resets and the references still to be told `OnReset` are
+//! [`ResetSnapshot`].
 //!
 //! The host asks the runtime to follow a reset as it shows the cell
 //! ([`Runtime::cell_shown`]) and as the AI reads who is alive in it
 //! ([`Runtime::follow_cell_resets`]), so a revived actor is never first
 //! seen dead.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, HashSet};
 
 use sky_loadorder::GlobalFormId;
+use sky_papyrus::Handle;
 use sky_records::social::{REACTION_ALLY, REACTION_ENEMY, REACTION_FRIEND, REACTION_NEUTRAL};
 use sky_world::leveling::{CellLeft, MAX_LOCKS};
 
+use crate::handle::form_handle;
 use crate::natives::lock;
 use crate::runtime::Runtime;
 use crate::state::State;
 use crate::teammates::WAITING;
+
+/// The most references kept that wait for their `OnReset`.
+pub const MAX_RESET_EVENTS: usize = 1 << 16;
 
 /// Saved cell timers ([`crate::RuntimeSnapshot::resets`]).
 #[derive(Debug, Clone, PartialEq, Default)]
@@ -86,6 +100,9 @@ pub struct ResetSnapshot {
     /// The cells the player left: the game hour and whether the cell
     /// was cleared, by cell.
     pub left: Vec<(GlobalFormId, f64, bool)>,
+    /// References a reset started over that were not loaded since: they
+    /// get `OnReset` when they are.
+    pub events: Vec<GlobalFormId>,
 }
 
 impl ResetSnapshot {
@@ -111,6 +128,9 @@ impl ResetSnapshot {
         }
         if self.left.windows(2).any(|w| w[0].0 >= w[1].0) {
             return Err("a cell left twice".into());
+        }
+        if self.events.len() > MAX_RESET_EVENTS || self.events.windows(2).any(|w| w[0] >= w[1]) {
+            return Err("references waiting for OnReset that no game keeps".into());
         }
         Ok(())
     }
@@ -185,7 +205,8 @@ impl State {
             left.truncate(MAX_LOCKS);
             left.sort_by_key(|c| c.0);
         }
-        ResetSnapshot { left }
+        let events = self.reset_events.iter().copied().collect();
+        ResetSnapshot { left, events }
     }
 
     /// Takes the timers of a save (what does not pass
@@ -200,6 +221,7 @@ impl State {
             .map(|&(c, hours, cleared)| (c, CellLeft { hours, cleared }))
             .collect();
         self.hold_cells_left(left);
+        self.reset_events = s.events.iter().take(MAX_RESET_EVENTS).copied().collect();
     }
 
     /// Drops what was worked out from the old level of the references
@@ -225,6 +247,8 @@ impl State {
         if resets.contents.is_empty() {
             return;
         }
+        // The runtime, which has the VM, starts their scripts over.
+        self.script_resets.extend_from_slice(&resets.contents);
         self.reset_object_states(&resets.contents);
         let releveled: BTreeSet<GlobalFormId> = resets.references.into_iter().collect();
         if !self.script_effects.is_empty() {
@@ -235,6 +259,42 @@ impl State {
         for id in resets.contents {
             self.reset_reference(id, releveled.contains(&id));
         }
+    }
+
+    /// Whether a reset of its cell starts the scripts of `id` over, and
+    /// sends it `OnReset` (see the module docs).
+    fn scripts_start_over(&mut self, id: GlobalFormId) -> bool {
+        // What was taken or dropped is where the player put it; what is
+        // loaded is not in the cell that reset (that one is not shown yet).
+        if id == self.player
+            || self.loaded_refs.contains(&id)
+            || self.is_held(id)
+            || self.inventories.stacks.contains_key(&id)
+            || !self.respawn_flagged(id)
+            || !self.world.reference_resets(id)
+        {
+            return false;
+        }
+        match self.reference(id).map(|s| (s.signature, s.cell)) {
+            // An actor that stays as it is keeps what its scripts know of it.
+            Some((signature, cell)) if signature == *b"ACHR" => {
+                !self.is_teammate(id) && !self.moved_from_record(id, cell) && self.respawns(id)
+            }
+            Some(_) => true,
+            None => false,
+        }
+    }
+
+    /// Ends the update, animation event, line of sight and other
+    /// registrations the scripts of `handles` made.
+    fn forget_registrations(&mut self, handles: &HashSet<Handle>) {
+        self.timers.retain(|t| !handles.contains(&t.handle));
+        self.forms.registrations.retain(|r| !handles.contains(&r.0));
+        self.forms
+            .inventory_filters
+            .retain(|k, _| !handles.contains(&k.0));
+        self.anim.forget_owners(handles);
+        self.sight.forget_owners(handles);
     }
 
     /// Drops what was worked out from the old level of `id`.
@@ -371,6 +431,47 @@ impl State {
 }
 
 impl Runtime {
+    /// Starts over the scripts of what a cell reset brought back: what
+    /// their old run was doing ends, their variables and properties are
+    /// as the plugin gives them, `OnInit` is queued, their registrations
+    /// are gone, and `OnReset` waits for the reference's next
+    /// `OnCellAttach`.
+    pub(crate) fn reset_scripts(&mut self) {
+        let ids: Vec<(GlobalFormId, bool)> = {
+            let mut st = lock(&self.shared);
+            let ids = std::mem::take(&mut st.script_resets);
+            ids.into_iter()
+                .filter_map(|id| {
+                    let own = self.attached.contains_key(&form_handle(id));
+                    // With no script of its own, only an alias hears of it.
+                    ((own || !st.aliases_holding(id).is_empty()) && st.scripts_start_over(id))
+                        .then_some((id, own))
+                })
+                .collect()
+        };
+        if ids.is_empty() {
+            return;
+        }
+        let handles: HashSet<Handle> = ids
+            .iter()
+            .filter(|i| i.1)
+            .map(|i| form_handle(i.0))
+            .collect();
+        self.vm.end_runs(&handles);
+        lock(&self.shared).forget_registrations(&handles);
+        for (id, own) in ids {
+            if own {
+                let class = lock(&self.shared).form_type(id);
+                let scripts = self.form_scripts(id);
+                self.attach_scripts(form_handle(id), Some(class), &scripts, true);
+            }
+            let mut st = lock(&self.shared);
+            if st.reset_events.len() < MAX_RESET_EVENTS {
+                st.reset_events.insert(id);
+            }
+        }
+    }
+
     /// Follows the cell resets the world has queued (what comes back, see
     /// the module docs) now rather than at the next frame: the host calls
     /// it before it reads who is alive in a cell it just assembled.
@@ -430,15 +531,23 @@ mod tests {
                 (GlobalFormId(1), 0.0, false),
                 (GlobalFormId(2), 1.0e6, true),
             ],
+            events: vec![GlobalFormId(3), GlobalFormId(4)],
         };
         assert_eq!(ok.check(), Ok(()));
         let twice = ResetSnapshot {
             left: vec![(GlobalFormId(1), 0.0, false), (GlobalFormId(1), 1.0, true)],
+            ..Default::default()
         };
         assert!(twice.check().is_err());
+        let waits_twice = ResetSnapshot {
+            events: vec![GlobalFormId(3), GlobalFormId(3)],
+            ..Default::default()
+        };
+        assert!(waits_twice.check().is_err());
         for hours in [f64::NAN, f64::INFINITY, -0.5] {
             let bad = ResetSnapshot {
                 left: vec![(GlobalFormId(1), hours, false)],
+                ..Default::default()
             };
             assert!(bad.check().is_err(), "{hours}");
         }

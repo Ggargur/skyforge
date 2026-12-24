@@ -3,7 +3,7 @@
 use crate::link::{Class, ClassId, CompiledFn, FnId, Interner, LinkError, Linker, lower};
 use crate::log::{LogEntry, Severity, VmLog};
 use crate::value::{Handle, ObjRef, PStr, Value};
-use std::collections::{BTreeMap, HashMap, VecDeque};
+use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
@@ -490,6 +490,59 @@ impl Vm {
         };
         self.begin(i);
         true
+    }
+
+    /// Ends what runs inside the scripts of `objects`, before
+    /// [`Vm::reset`]: events queued for them are dropped, a stack that began
+    /// in one of them goes, and one that called into them returns from that
+    /// call with None. Returns how many stacks ended or returned.
+    pub fn end_runs(&mut self, objects: &HashSet<Handle>) -> usize {
+        let old: HashSet<InstId> = objects
+            .iter()
+            .filter_map(|h| self.objects.get(h))
+            .flat_map(|e| e.instances.iter().copied())
+            .collect();
+        if old.is_empty() {
+            return 0;
+        }
+        let inside = |i: Option<InstId>| i.is_some_and(|i| old.contains(&i));
+        let hit: Vec<(StackId, usize)> = self
+            .stacks
+            .values()
+            .filter_map(|st| {
+                let from = match &st.start {
+                    Some((target, _)) => inside(target.inst).then_some(0),
+                    None => st.frames.iter().position(|f| inside(f.inst)),
+                };
+                from.map(|from| (st.id, from))
+            })
+            .collect();
+        for &(id, from) in &hit {
+            let Some(mut st) = self.stacks.remove(&id) else {
+                continue;
+            };
+            self.release(&mut st);
+            if from == 0 {
+                continue;
+            }
+            let dest = st.frames.drain(from..).next().map(|f| f.dest);
+            st.pending = None;
+            st.wake = None;
+            if let Some(dest) = dest {
+                self.write_dest(&mut st, dest, Value::None);
+            }
+            if st.status != StackStatus::Running {
+                st.status = StackStatus::Running;
+                self.queue.push_back(id);
+            }
+            self.stacks.insert(id, st);
+        }
+        // No entry of what ended is left to be saved.
+        let stacks = &self.stacks;
+        self.sleepers
+            .retain(|i| stacks.get(i).is_some_and(|s| s.wake.is_some()));
+        self.queue.retain(|i| stacks.contains_key(i));
+        hit.len()
     }
 
     /// Give instance `id` its initial variables and state.

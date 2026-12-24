@@ -328,11 +328,22 @@ impl Runtime {
         if self.attached.contains_key(&form_handle(id)) || self.scriptless.contains(&id) {
             return 0;
         }
-        let (world, class, base) = {
+        let class = lock(&self.shared).form_type(id);
+        let scripts = self.form_scripts(id);
+        if scripts.is_empty() {
+            self.scriptless.insert(id);
+            return 0;
+        }
+        self.attach_scripts(form_handle(id), Some(class), &scripts, false)
+    }
+
+    /// The scripts the records give the form or reference `id`: its base
+    /// object's, then its own.
+    pub(crate) fn form_scripts(&mut self, id: GlobalFormId) -> Vec<ScriptAttach> {
+        let (world, base) = {
             let mut st = lock(&self.shared);
-            let class = st.form_type(id);
             let base = st.reference(id).and_then(|r| r.base);
-            (st.world.clone(), class, base)
+            (st.world.clone(), base)
         };
         let own = match own_scripts(&world, id) {
             Ok(s) => s,
@@ -352,12 +363,7 @@ impl Runtime {
             },
             None => Vec::new(),
         };
-        let scripts = merge(base_scripts, own);
-        if scripts.is_empty() {
-            self.scriptless.insert(id);
-            return 0;
-        }
-        self.attach_scripts(form_handle(id), Some(class), &scripts, false)
+        merge(base_scripts, own)
     }
 
     // ------------------------------------------------------- cell events
@@ -369,6 +375,7 @@ impl Runtime {
     /// that waited while it was unloaded resume. Does nothing for a
     /// deleted reference or one that is already loaded.
     pub fn reference_loaded(&mut self, id: GlobalFormId) -> LoadedRef {
+        self.reset_scripts();
         let world = lock(&self.shared).world.clone();
         let deleted = world
             .with_record(id, |info, _| info.flags & FLAG_DELETED != 0)
@@ -390,6 +397,10 @@ impl Runtime {
         }
         let newly_attached = self.attach_form(id);
         let mut handlers = self.send_events(id, &["OnCellAttach"]);
+        // After `OnCellAttach` (CK wiki "OnReset - ObjectReference").
+        if lock(&self.shared).reset_events.remove(&id) {
+            handlers += self.send_events(id, &["OnReset"]);
+        }
         handlers += self.sync_3d(id);
         LoadedRef {
             newly_attached,
@@ -631,7 +642,7 @@ impl Runtime {
     /// `OnInit`. With `reset`, what this runtime attached before is reset in
     /// place when it is in `scripts` (a script may be running in it, having
     /// started its own quest) and detached otherwise.
-    fn attach_scripts(
+    pub(crate) fn attach_scripts(
         &mut self,
         handle: Handle,
         class: Option<&str>,
@@ -1066,6 +1077,8 @@ impl Runtime {
 
     fn run(&mut self, max_ops: u64, deadline: Option<(Instant, Duration)>) -> UpdateStats {
         let mut total = UpdateStats::default();
+        // Before anything of an old run goes on.
+        self.reset_scripts();
         let due = lock(&self.shared).due_updates();
         for (handle, script, event) in due {
             self.vm.send_event_to(handle, &script, event, vec![]);

@@ -101,7 +101,8 @@ dropped and reported.
   a save without it loads at level 1 with nothing kept; see
   [Progression](progression.md);
 - cell resets: the game hour each cell the player left was left at and
-  whether it was cleared (section `RSET`); a save without it loads with
+  whether it was cleared, and the references a reset started over that
+  still wait for `OnReset` (section `RSET`); a save without it loads with
   no cell left, so none resets until the player leaves it; see
   [Progression](progression.md#resets);
 - crafting: the effects known of each ingredient, the enchantments known,
