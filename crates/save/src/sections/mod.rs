@@ -45,6 +45,7 @@ mod barter;
 mod bodies;
 mod body_looks;
 mod books;
+mod breath;
 mod character;
 mod common;
 mod controls;
@@ -125,6 +126,8 @@ pub(crate) const OPTIONAL: &[SavedSection] = &[
     // What scripts did to actors' bodies: alpha, stage, ash pile.
     section!(b"BODY", 1, body_looks),
     section!(b"BOOK", 1, books),
+    // Seconds the player has held its breath.
+    section!(b"BRTH", 1, breath),
     section!(b"BRTR", 1, barter),
     section!(b"CART", 1, tethers),
     // Character creation: race, sex and name.

@@ -61,6 +61,7 @@ mod talk;
 pub use talk::TALK_RANGE;
 mod travelling;
 pub(crate) mod ui;
+mod water;
 mod world_map;
 
 use std::collections::{HashMap, VecDeque};
@@ -527,6 +528,7 @@ pub struct Session<A: AudioOut> {
     held_notices: crate::crime::HeldNotices,
     /// The impacts blows resolve to, read on first use.
     impacts: Option<crate::impacts::Impacts>,
+    water: water::Water,
     /// The sprays and blood the blows left.
     hit_effects: crate::hit_effects::HitEffects,
     /// The blood on the player's screen.
@@ -947,6 +949,7 @@ impl<A: AudioOut> Session<A> {
             held_notices: Default::default(),
             impacts: None,
             hit_effects: Default::default(),
+            water: Default::default(),
             screen_blood: Default::default(),
             player_body: PlayerBodyView::default(),
             names: None,
@@ -1246,6 +1249,7 @@ impl<A: AudioOut> Session<A> {
         self.update_help(world_dt);
         self.update_player_controls(world_dt);
         self.update_player_body(dt, paused, scene);
+        self.draw_splash(world_dt, scene);
         if self.turn.is_dead() {
             // The dead neither talk nor start to; the scripts waiting for
             // a line go on.

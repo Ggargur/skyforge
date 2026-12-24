@@ -846,6 +846,12 @@ impl Rig {
             push_sample(&mut self.step_times, s.elapsed());
         }
         push_sample(&mut self.frame_times, t.elapsed());
+        self.drawn_feet()
+    }
+
+    /// The feet as last drawn, between the last two steps: these move with
+    /// the frames, where the player's own feet move a whole step at a time.
+    pub fn drawn_feet(&self) -> Vec3 {
         self.player.feet_at(self.clock.alpha())
     }
 

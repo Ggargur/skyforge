@@ -732,3 +732,37 @@ fn dying_in_the_water_ends_the_swim() {
         s.is_dead() && !s.runtime().is_some_and(|rt| rt.is_player_swimming())
     });
 }
+
+/// Under deep water the breath runs out, a save keeps what is left of it,
+/// and the player drowns before it comes up.
+#[test]
+fn a_session_under_water_drowns() {
+    let mut h = flooded(3000.0);
+    h.until("the swim", 20, |s, _| {
+        s.runtime().is_some_and(|rt| rt.is_player_swimming())
+    });
+    let held = |h: &common::Headless| h.session.runtime().expect("scripts").breath_held();
+    for _ in 0..(5.0 / DT) as usize {
+        h.step(&Input::default());
+    }
+    let saved = held(&h);
+    assert!(saved > 4.0, "{saved}");
+    h.step(&key(KeyCode::F5));
+    let path = h.save_path();
+    h.until("the save to be written", 30, |_, _| path.exists());
+    // Three seconds more are held; the load brings the saved ones back.
+    for _ in 0..(3.0 / DT) as usize {
+        h.step(&Input::default());
+    }
+    h.step(&key(KeyCode::F9));
+    h.until("the save to load", 60, |s, _| {
+        s.runtime()
+            .is_some_and(|rt| (rt.breath_held() - saved).abs() < 1.0)
+    });
+    let after = held(&h);
+    for _ in 0..(1.0 / DT) as usize {
+        h.step(&Input::default());
+    }
+    assert!(held(&h) > after + 0.5, "{after} {}", held(&h));
+    h.until("the drowning", 60, |s, _| s.is_dead());
+}

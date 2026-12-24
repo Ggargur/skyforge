@@ -504,8 +504,13 @@ impl PlayerGraph {
             swimming: f.swimming,
             drawn: f.drawn,
         };
-        let landed = !now.swimming && (never_left || (self.stance.airborne && !now.airborne));
-        if never_left && !self.stance.airborne {
+        // A swim over before the graph took `SwimStart` (its one frame a
+        // jump's, which lost the event): the graph is still in the air and
+        // hears the landing instead.
+        let dropped = !now.swimming && !now.airborne && self.swim_unsent == Some("SwimStart");
+        let landed =
+            dropped || (!now.swimming && (never_left || (self.stance.airborne && !now.airborne)));
+        if (never_left && !self.stance.airborne) || dropped {
             self.apply(Cmd::Event(land_event(&now)));
         }
         // Off the ground (the landing is picked by these, this update).

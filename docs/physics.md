@@ -91,8 +91,33 @@ no planes and are walked through.
 - `IsSwimming` is true for the player while it swims. The graph is sent
   `SwimStart` / `SwimStop` ([`player_graph`](../crates/game/src/player_graph.rs)),
   again until a state takes it.
-- Nothing is saved: the first step after a load finds the water again.
+- Nothing of the swim is saved: the first step after a load finds the
+  water again.
 - Nobody else swims: actors still walk on the bottom (issue #477).
+
+### Breath and drowning
+
+With the head under water (the surface over the eye, 120 units up in both
+views) the player holds its breath ([`breath`](../crates/runtime/src/breath.rs)):
+22 seconds, then it loses 8% of its full health a second until it dies,
+the ordinary way, or gets its head out, which gives the whole breath back
+at once. Water breathing, from the actor value or any effect on it, holds
+for as long as it does. Menus, a conversation, loading, the free camera
+and a killmove use none up. What is left is saved. There is no meter:
+`hudmenu.swf` names none. TODO(unverified): the 22 seconds (see the module
+for what is sourced), the damage, the refill and the drowning voice.
+
+### What is heard and seen
+
+- Strokes and treading: the swim clips' `SoundPlay.FSTSwimSwim` and, for
+  the idle's bare `SoundPlay`, its animation's `FSTSwimTread`.
+- Wading: a step with the feet in water no deeper than one swims from is
+  the footstep set's sound for `MaterialWater`.
+- Falling in faster than 200 units/s: the arrow's splash
+  (`PHYWaterSplashImpact`: the sound, and `waterSplash.nif` played as an
+  effect mesh, drops and ripple quads) at the surface. TODO(unverified).
+- Nothing for leaving, going under or coming up, and no ripples while
+  swimming: the data names none that was found.
 
 ## Clutter
 

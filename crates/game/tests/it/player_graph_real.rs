@@ -1626,9 +1626,21 @@ fn the_player_s_graphs_swim_and_leave_the_water_walking() {
         f.grounded = false;
         go(&mut g, &mut f, 100.0, 1.0);
         (f.grounded, f.swimming) = (true, true);
-        go(&mut g, &mut f, 0.0, 2.0);
+        let treading = go(&mut g, &mut f, 0.0, 6.0);
         assert_eq!(playing(&g), ["swimidle.hkx"], "{view}: {:?}", g.states());
-        go(&mut g, &mut f, 370.0, 2.0);
+        let strokes = go(&mut g, &mut f, 370.0, 6.0);
+        // The clips name the sounds; the third person's graph is heard.
+        if view == "third" {
+            for (what, raised) in [("Tread", treading), ("Swim", strokes)] {
+                let event = format!("SoundPlay.FSTSwim{what}");
+                assert!(
+                    raised
+                        .iter()
+                        .any(|e| sky_game::ai::heard_as(e, true).eq_ignore_ascii_case(&event)),
+                    "{event}: {raised:?}"
+                );
+            }
+        }
         let want = if view == "third" {
             "swimforward"
         } else {
@@ -1662,7 +1674,8 @@ fn a_jump_into_the_water_swims_whenever_it_ends() {
         ("first", PlayerGraph::first_person(first)),
     ] {
         for speed in [0.0, 300.0] {
-            for frames in 1..30u8 {
+            // A long swim, and one of a single frame.
+            for (frames, swim) in (1..30u8).flat_map(|n| [(n, 2.0), (n, DT)]) {
                 let mut g = start.clone();
                 let mut f = PlayerFrame {
                     grounded: true,
@@ -1674,13 +1687,15 @@ fn a_jump_into_the_water_swims_whenever_it_ends() {
                 f.grounded = false;
                 go(&mut g, &mut f, speed, (f32::from(frames) + 0.5) * DT);
                 (f.grounded, f.swimming) = (true, true);
-                go(&mut g, &mut f, speed, 2.0);
-                let swam = any(&playing(&g), "swim");
+                go(&mut g, &mut f, speed, swim);
+                let swam = swim < 1.0 || any(&playing(&g), "swim");
                 f.swimming = false;
                 go(&mut g, &mut f, speed, 2.0);
                 let left = playing(&g);
                 if !swam || any(&left, "swim") || any(&left, "jump") {
-                    wrong.push(format!("{view} at {speed}, {frames} frames: {left:?}"));
+                    wrong.push(format!(
+                        "{view} at {speed}, {frames} frames, {swim}: {left:?}"
+                    ));
                 }
             }
         }
