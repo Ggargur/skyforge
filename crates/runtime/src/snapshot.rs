@@ -461,6 +461,8 @@ impl Runtime {
             actors,
             // Temporary references: not saved.
             blasts: _,
+            // The game says it every frame.
+            player_swimming: _,
             // Rebuilt from `aliases` on restore.
             alias_index: _,
             // Rebuilt from the aliases.

@@ -36,6 +36,11 @@
 //! a block): the states of an attack, a draw, a cast or a block end in
 //! standing ones, which would leave the player gliding in its idle.
 //!
+//! Swimming: `SwimStart` / `SwimStop` with `bInSwimState` 1 / 0 (the
+//! root behavior's `Swim_State`; its locomotion goes by `moveStart`,
+//! `Direction` and `SpeedSampled` as on land). A fall that ends in water
+//! has no landing.
+//!
 //! `i1stPerson` is 0 in the third-person graph. The first person view
 //! model plays the first person project (`_1stperson/firstperson.hkx`)
 //! through a second graph ([`PlayerGraph::first_person`], with
@@ -113,6 +118,7 @@ pub struct PlayerFrame {
     pub grounded: bool,
     pub sprinting: bool,
     pub sneaking: bool,
+    pub swimming: bool,
     /// The weapons out; `None`: put away.
     pub drawn: Option<Hands>,
     /// The furniture pose it holds.
@@ -165,6 +171,7 @@ pub struct Stance {
     pub jumped: bool,
     pub sprinting: bool,
     pub sneaking: bool,
+    pub swimming: bool,
     pub drawn: Option<Hands>,
 }
 
@@ -172,6 +179,16 @@ pub struct Stance {
 /// the order they are sent (variables before the event that reads them).
 pub fn changes(was: &Stance, now: &Stance) -> Vec<Cmd> {
     let mut out = Vec::new();
+    let swim = (now.swimming != was.swimming).then(|| {
+        [
+            Cmd::Var("bInSwimState", f32::from(u8::from(now.swimming))),
+            Cmd::Event(if now.swimming {
+                "SwimStart"
+            } else {
+                "SwimStop"
+            }),
+        ]
+    });
     if now.sneaking != was.sneaking {
         out.push(Cmd::Var("iIsInSneak", f32::from(u8::from(now.sneaking))));
         out.push(Cmd::Event(if now.sneaking {
@@ -197,10 +214,11 @@ pub fn changes(was: &Stance, now: &Stance) -> Vec<Cmd> {
         }
         _ => {}
     }
+    out.extend(swim.into_iter().flatten());
     if now.airborne && !was.airborne && !now.jumped {
         out.push(Cmd::Event("JumpFall"));
     }
-    if was.airborne && !now.airborne {
+    if was.airborne && !now.airborne && !now.swimming {
         out.push(Cmd::Event(land_event(now)));
     }
     out
@@ -455,6 +473,10 @@ impl PlayerGraph {
                 }
             }
         }
+        // Water ends a jump or a fall with no landing.
+        if f.swimming {
+            (self.jump, self.landing, never_left) = (None, None, false);
+        }
         let jumped = self.jump.is_some_and(|j| j.left);
         let airborne = jumped || self.air > AIRBORNE_LAND;
         let moved = self
@@ -475,9 +497,10 @@ impl PlayerGraph {
             jumped,
             sprinting: f.sprinting,
             sneaking: f.sneaking,
+            swimming: f.swimming,
             drawn: f.drawn,
         };
-        let landed = never_left || (self.stance.airborne && !now.airborne);
+        let landed = !now.swimming && (never_left || (self.stance.airborne && !now.airborne));
         if never_left && !self.stance.airborne {
             self.apply(Cmd::Event(land_event(&now)));
         }
@@ -714,6 +737,27 @@ mod tests {
     use super::*;
 
     const SWORD: Hands = Hands { right: 1, left: 0 };
+
+    #[test]
+    fn swimming_is_told_and_a_fall_into_water_does_not_land() {
+        let falling = Stance {
+            airborne: true,
+            ..Stance::default()
+        };
+        let swimming = Stance {
+            swimming: true,
+            ..Stance::default()
+        };
+        assert_eq!(
+            changes(&falling, &swimming),
+            [Cmd::Var("bInSwimState", 1.0), Cmd::Event("SwimStart")]
+        );
+        assert!(changes(&swimming, &swimming).is_empty());
+        assert_eq!(
+            changes(&swimming, &Stance::default()),
+            [Cmd::Var("bInSwimState", 0.0), Cmd::Event("SwimStop")]
+        );
+    }
 
     #[test]
     fn sneaking_and_sprinting_are_told_on_change_only() {

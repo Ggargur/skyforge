@@ -2052,6 +2052,11 @@ impl Runtime {
         lock(&self.shared).set_sneaking(actor, on)
     }
 
+    /// The game says whether the player swims (`IsSwimming`).
+    pub fn set_player_swimming(&mut self, on: bool) {
+        lock(&self.shared).player_swimming = on;
+    }
+
     /// The game says whether `actor` sleeps (`State::set_sleeping`).
     pub fn set_sleeping(&mut self, actor: GlobalFormId, on: bool) {
         lock(&self.shared).set_sleeping(actor, on)

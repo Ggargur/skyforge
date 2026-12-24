@@ -441,8 +441,8 @@ impl Queries for StateQueries<'_> {
         Some(cell.is_some_and(|c| self.st.regions_of(c).contains(&region)))
     }
     fn is_swimming(&mut self, actor: GlobalFormId) -> Option<bool> {
-        // TODO(unverified): the player here does not swim yet.
-        (actor == self.st.player).then_some(false)
+        // Nobody else swims yet.
+        (actor == self.st.player).then_some(self.st.player_swimming)
     }
     fn is_over_encumbered(&mut self, actor: GlobalFormId) -> Option<bool> {
         Some(self.st.is_over_encumbered(actor))
