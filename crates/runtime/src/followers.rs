@@ -158,6 +158,11 @@ impl Runtime {
         lock(&self.shared).relationship_rank(a, b).unwrap_or(0)
     }
 
+    /// `SetRelationshipRank` of `a` with `b`, 4 lover to -4 archnemesis.
+    pub fn set_relationship_rank(&mut self, a: GlobalFormId, b: GlobalFormId, rank: i32) {
+        lock(&self.shared).set_relationship_rank(a, b, rank);
+    }
+
     /// Has `actor` wear the best of what it carries from now on.
     pub fn set_dressed(&mut self, actor: GlobalFormId) {
         let mut st = lock(&self.shared);

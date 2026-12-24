@@ -141,6 +141,8 @@ pub(crate) struct ActorData {
     pub combat: crate::actor_values::CombatData,
     /// Game settings the actor values follow, read by `Runtime::new`.
     pub settings: crate::actor_values::AvSettings,
+    /// The player's recent blows on its friends ([`crate::regard`]).
+    pub(crate) friend_hits: crate::regard::FriendHits,
 }
 
 impl State {
@@ -373,37 +375,21 @@ impl State {
     }
 
     /// How `a` regards `b` by their factions, those of their quest aliases
-    /// included. Factions aliases gave both that hold each other as ally or
-    /// friend come first, and so does one faction an alias gave one of
-    /// them that the other holds too and that is its own ally or friend: a
-    /// quest's truce (`MQ101TemporaryFriendsFaction` over the civil war's
-    /// sides, which the opening's archers hold from their base records;
-    /// TODO(unverified), read off the data's intent). Else enemy when a faction of `a`
-    /// holds a faction of `b` as an enemy, else ally or friend when one
-    /// holds it so, else neutral; also friend when they share a faction
-    /// that is not its own enemy (`C00JorrvaskrFightingFaction` is).
+    /// included. A quest's truce comes first ([`State::truce`]). Else
+    /// enemy when a faction of `a` holds a faction of `b` as an enemy,
+    /// else ally or friend when one holds it so, else neutral; also friend
+    /// when they share a faction that is not its own enemy
+    /// (`C00JorrvaskrFightingFaction` is). Relationships come before this
+    /// ([`State::regard`]).
     /// TODO(unverified): how the original weighs mixed reactions.
     pub fn actor_reaction(&mut self, a: GlobalFormId, b: GlobalFormId) -> u32 {
-        let (given_a, given_b) = (self.alias_factions(a), self.alias_factions(b));
-        for &x in &given_a {
-            for &y in &given_b {
-                if let Some(r @ (REACTION_ALLY | REACTION_FRIEND)) = self.faction_reaction(x, y) {
-                    return r;
-                }
-            }
+        if let Some(r) = self.truce(a, b) {
+            return r;
         }
         let mut fa: Vec<GlobalFormId> = self.actor_factions(a).iter().map(|f| f.0).collect();
         let mut fb: Vec<GlobalFormId> = self.actor_factions(b).iter().map(|f| f.0).collect();
-        // The same truce, one of the two in it on its own.
-        for (given, theirs) in [(&given_a, &fb), (&given_b, &fa)] {
-            for &x in given.iter().filter(|x| theirs.contains(x)) {
-                if let Some(r @ (REACTION_ALLY | REACTION_FRIEND)) = self.faction_reaction(x, x) {
-                    return r;
-                }
-            }
-        }
-        fa.extend(given_a);
-        fb.extend(given_b);
+        fa.extend(self.alias_factions(a));
+        fb.extend(self.alias_factions(b));
         let mut best = REACTION_NEUTRAL;
         for &x in &fa {
             for &y in &fb {
@@ -420,6 +406,37 @@ impl State {
             }
         }
         best
+    }
+
+    /// The truce quest aliases make between `a` and `b`, if any: factions
+    /// aliases gave both that hold each other as ally or friend, or one an
+    /// alias gave one of them that the other holds too and that is its own
+    /// ally or friend (`MQ101TemporaryFriendsFaction` over the civil war's
+    /// sides, which the opening's archers hold from their base records).
+    /// TODO(unverified): read off the data's intent.
+    pub(crate) fn truce(&mut self, a: GlobalFormId, b: GlobalFormId) -> Option<u32> {
+        let (given_a, given_b) = (self.alias_factions(a), self.alias_factions(b));
+        if given_a.is_empty() && given_b.is_empty() {
+            return None;
+        }
+        for &x in &given_a {
+            for &y in &given_b {
+                if let Some(r @ (REACTION_ALLY | REACTION_FRIEND)) = self.faction_reaction(x, y) {
+                    return Some(r);
+                }
+            }
+        }
+        // The same truce, one of the two in it on its own.
+        for (given, other) in [(&given_a, b), (&given_b, a)] {
+            let theirs: Vec<GlobalFormId> =
+                self.actor_factions(other).iter().map(|f| f.0).collect();
+            for &x in given.iter().filter(|x| theirs.contains(x)) {
+                if let Some(r @ (REACTION_ALLY | REACTION_FRIEND)) = self.faction_reaction(x, x) {
+                    return Some(r);
+                }
+            }
+        }
+        None
     }
 
     /// The actor's rank in `faction`; -1 when it is not a member. An
@@ -1042,10 +1059,19 @@ impl State {
 
     // ---------------------------------------------------- relationships
 
-    /// `GetRelationshipRank` from `RELA`, in either direction: 4 lover,
-    /// 3 ally, 2 confidant, 1 friend, 0 acquaintance (also when no record
-    /// relates them), -1 rival, -2 foe, -3 enemy, -4 archnemesis.
+    /// `GetRelationshipRank`: [`State::relationship`], 0 (acquaintance)
+    /// also when nothing relates them. None when either is not an actor.
     pub fn relationship_rank(&mut self, a: GlobalFormId, b: GlobalFormId) -> Option<i32> {
+        self.npc_base(a)?;
+        self.npc_base(b)?;
+        Some(self.relationship(a, b).unwrap_or(0))
+    }
+
+    /// The relationship of the two actors, a script's rank or a `RELA` in
+    /// either direction: 4 lover, 3 ally, 2 confidant, 1 friend, 0
+    /// acquaintance, -1 rival, -2 foe, -3 enemy, -4 archnemesis. None when
+    /// there is none.
+    pub fn relationship(&mut self, a: GlobalFormId, b: GlobalFormId) -> Option<i32> {
         let (ba, bb) = (self.npc_base(a)?, self.npc_base(b)?);
         if let Some(rank) = self.followers.rank(ba, bb) {
             return Some(rank);
@@ -1053,7 +1079,7 @@ impl State {
         self.ensure_relationships();
         let map = self.actors.relationships.as_ref()?;
         let code = map.get(&(ba, bb)).or_else(|| map.get(&(bb, ba)));
-        Some(code.map_or(0, |&c| (4 - i32::from(c)).clamp(-4, 4)))
+        code.map(|&c| (4 - i32::from(c)).clamp(-4, 4))
     }
 
     /// Reads every `RELA` once (about 100 ms over the vanilla masters);

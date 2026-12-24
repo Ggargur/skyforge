@@ -188,6 +188,8 @@ impl Runtime {
         let mut state = State::new(world);
         // Read once here: never in a frame.
         state.actors.settings = crate::actor_values::AvSettings::from_world(&state.world);
+        state.actors.friend_hits.settings =
+            crate::regard::FriendHitSettings::from_world(&state.world);
         state.magic =
             crate::magic::MagicData::new(crate::magic::MagicSettings::from_world(&state.world));
         state.shouts =

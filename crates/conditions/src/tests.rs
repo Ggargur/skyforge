@@ -116,6 +116,7 @@ impl C {
 
 #[derive(Default)]
 struct Mock {
+    friend_hits: std::collections::HashMap<GlobalFormId, u32>,
     team: HashSet<GlobalFormId>,
     globals: HashMap<GlobalFormId, f32>,
     hour: Option<f32>,
@@ -210,6 +211,9 @@ struct Mock {
 impl Queries for Mock {
     fn is_player_teammate(&mut self, actor: GlobalFormId) -> bool {
         self.team.contains(&actor)
+    }
+    fn friend_hits(&mut self, actor: GlobalFormId) -> u32 {
+        self.friend_hits.get(&actor).copied().unwrap_or(0)
     }
     fn teammate_count(&mut self) -> usize {
         self.team.len()
@@ -639,6 +643,15 @@ fn teammates_are_the_hosts() {
     assert!(eval(&mut m, s, &[c(453, EQ, 0.0), c(454, EQ, 0.0)]));
     m.team.insert(g(ACTOR));
     assert!(eval(&mut m, s, &[c(453, EQ, 1.0), c(454, EQ, 1.0)]));
+}
+
+#[test]
+fn get_friend_hit_counts_the_subjects_blows() {
+    let mut m = Mock::default();
+    let s = Some(ACTOR);
+    assert!(eval(&mut m, s, &[c(288, EQ, 0.0)]));
+    m.friend_hits.insert(g(ACTOR), 2);
+    assert!(eval(&mut m, s, &[c(288, EQ, 2.0)]));
 }
 
 #[test]
