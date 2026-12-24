@@ -11,6 +11,7 @@ mod alternate_textures_real;
 mod ambush_real;
 mod animation_real;
 mod audio_real;
+mod auto_doors_real;
 mod blood;
 mod boat_ride_real;
 mod books_real;

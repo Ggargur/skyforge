@@ -4,11 +4,12 @@
 //! ([`sky_runtime::Runtime::player_marker`]).
 //!
 //! A target in the player's space is pointed at where its reference is now.
-//! One in another space: the door on the way there through the fewest load
-//! doors ([`World::door_ways`]), the nearest when several do; none where no
-//! doors lead. Unless the target ignores locks, the way through the fewest
-//! locked doors is taken first, however long. The movie keeps a quest
-//! marker that is off the compass at its edge.
+//! One in another space: the door on the way there through the fewest
+//! Minimal Use doors, then the fewest load doors ([`World::door_ways`]), the
+//! nearest when several do; none where no doors lead. Unless the target
+//! ignores locks, the way through the fewest locked doors is taken first,
+//! however long. The movie keeps a quest marker that is off the compass at
+//! its edge.
 //! Ways are searched on a worker, once for each pair of spaces until the
 //! player's changes: a lock picked meanwhile is seen after that.
 //!
