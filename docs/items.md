@@ -344,9 +344,9 @@ for an actor in a vendor faction that is open: the game hour is within the
 midnight; equal hours mean all day), and the actor is where the faction's
 `PLVD` says: in the cell it names, or within the `VENV` radius of the
 reference it names. Other location kinds are not checked, and a dead actor
-serves no one. Not verified against a public source (the Creation Kit wiki
-page could not be read): the open end, equal hours as all day, and the
-package playing no part.
+serves no one. Not done (#487): the CK wiki's "GetOffersServicesNow" asks
+whether the actor's current package offers services. Not verified against a
+public source: the open end, and equal hours as all day.
 
 **Prices** (UESP "Skyrim:Speech"). With the player's Speech `s` (capped at
 100) the factor is `fBarterMax − (fBarterMax − fBarterMin) × s / 100`

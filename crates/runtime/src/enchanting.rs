@@ -104,7 +104,21 @@ pub const MAX_NAME_CHARS: usize = 32;
 /// base item's name.
 pub fn clean_name(name: &str) -> String {
     let kept: String = name.chars().filter(|c| !c.is_control()).collect();
-    kept.trim().chars().take(MAX_NAME_CHARS).collect()
+    let cut: String = kept.trim().chars().take(MAX_NAME_CHARS).collect();
+    // The cut may leave a space at the end.
+    cut.trim_end().to_owned()
+}
+
+/// What to keep of the name the player `typed` for an item made from one
+/// called `base`: nothing when it is the base's own, whole or as the
+/// name's limit cuts it.
+pub fn given_name(typed: &str, base: &str) -> String {
+    let typed = clean_name(typed);
+    if typed == clean_name(base) {
+        String::new()
+    } else {
+        typed
+    }
 }
 
 /// The skill multiplier of enchantment magnitudes.

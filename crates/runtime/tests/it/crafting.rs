@@ -1103,6 +1103,24 @@ fn the_name_the_player_gives_is_cleaned_and_saved() {
     assert_eq!(other.created_item(plain).unwrap().name, "");
 }
 
+/// The base's own name stays the base's, also one longer than the player
+/// may type.
+#[test]
+fn a_name_left_as_the_bases_is_not_kept_as_the_players() {
+    use sky_runtime::enchanting::{MAX_NAME_CHARS, clean_name, given_name};
+    let long = "Shadowed Boiled Netch Leather Armor";
+    assert!(long.len() > MAX_NAME_CHARS);
+    assert_eq!(given_name("Iron Sword", "Iron Sword"), "");
+    assert_eq!(given_name(long, long), "");
+    assert_eq!(given_name(&long[..MAX_NAME_CHARS], long), "");
+    assert_eq!(given_name("Night Coat", long), "Night Coat");
+    // A cut that ends at a space is trimmed, so a load changes nothing.
+    let spaced = format!("{} tail", "x".repeat(MAX_NAME_CHARS - 1));
+    let kept = clean_name(&spaced);
+    assert_eq!(kept, "x".repeat(MAX_NAME_CHARS - 1));
+    assert_eq!(given_name(&kept, &spaced), "");
+}
+
 /// A save written by hand (or by another build) may hold a name no menu
 /// would let the player type: it comes back cleaned.
 #[test]
