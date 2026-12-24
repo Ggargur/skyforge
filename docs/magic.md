@@ -301,6 +301,19 @@ the effect. Difficulty scales spell damage like weapon damage.
 
 ## Shouts
 
+A word wall (`WordWallTriggerScript` and its `DLC1`, `DLC2` and Dark
+Brotherhood variants) teaches the word its shout's global names while the
+player, inside its trigger and near enough, has line of sight to the word's
+marker ([Scripting](scripting.md)). The dragon soul is spent in the magic
+menu. All 55 walls of the masters that stand in a place the player reaches
+taught their word when the player was put on a spot before them, in a run
+over the game's data with scripts on (the one in the `DLC2KolbjornBarrow01`
+cell behind its enable parent, loaded after that was enabled). The cell
+`LabyrinthianMaze` holds a second copy of the maze's wall with its markers
+behind the collision; no load door leads there. Not done: the glyphs'
+animations (`PlayAnimation` on an activator returns false) and any message
+on screen (no source for one was found).
+
 `SHOU` has up to three words (`SNAM`): the word of power (`WOOP`), the spell
 shouting up to it casts and the seconds the voice then needs. The player uses
 a word once it has learned it (`TeachWord`) and unlocked it (`UnlockWord`),

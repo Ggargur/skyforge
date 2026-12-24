@@ -1743,6 +1743,11 @@ impl Runtime {
         lock(&self.shared).shouts.settings
     }
 
+    /// `IsAllowedToFly` (`SetAllowFlying`, Dragonrend).
+    pub fn allowed_to_fly(&self, actor: GlobalFormId) -> bool {
+        lock(&self.shared).allowed_to_fly(actor)
+    }
+
     /// `Game.TeachWord`.
     pub fn teach_word(&mut self, word: GlobalFormId) -> bool {
         lock(&self.shared).teach_word(word)

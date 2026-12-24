@@ -143,6 +143,10 @@ a cell not loaded, a call returns false and a registration hears nothing.
 The registrations are saved; a load ends a waiting `HasLOS` with false.
 See `sky_runtime::sight` for what is unverified.
 
+A property of an engine type that is functions (`GlobalVariable.Value`,
+`ObjectReference.X`) is read and written on an object with no script
+attached; an auto property needs one.
+
 Animation events: `RegisterForAnimationEvent` and
 `UnregisterForAnimationEvent` (on a form, an alias or an active effect),
 `OnAnimationEvent` and `OnAnimationEventUnregistered`,

@@ -954,3 +954,65 @@ fn a_child_reads_and_writes_the_variable_behind_a_parents_auto_property() {
     assert!(matches!(vm.take_result(seen), Some(Value::Int(5))));
     assert!(matches!(vm.take_result(peek), Some(Value::None)));
 }
+
+/// `GlobalVariable.Value`, which every word wall reads: a property of an
+/// engine type, on an object no script is attached to.
+#[test]
+fn a_property_of_an_engine_type_needs_no_attached_script() {
+    let global = Script::new("Global")
+        .var("held", "Int", "3")
+        .func("", "GetIt", Func::new("Int").code("Return 41"))
+        .prop(
+            "Value",
+            "Int",
+            Some(
+                Func::new("Int")
+                    .locals(&[("r", "Int")])
+                    .code("CallMethod GetIt self r\nReturn r"),
+            ),
+            Some(
+                Func::new("None")
+                    .params(&[("v", "Int")])
+                    .code("Return none"),
+            ),
+        )
+        .auto_prop("Held", "Int", "held");
+    let child = Script::new("User").func(
+        "",
+        "Run",
+        Func::new("Int")
+            .params(&[("g", "Global")])
+            .locals(&[("a", "Int")])
+            .code("PropGet Value g a\nIAdd a a 1\nPropSet Value g a\nReturn a")
+            .global(),
+    );
+    let stored = Script::new("Stored").func(
+        "",
+        "Run",
+        Func::new("Int")
+            .params(&[("g", "Global")])
+            .locals(&[("a", "Int")])
+            .code("PropGet Held g a\nReturn a")
+            .global(),
+    );
+    let (mut vm, log) = vm_with(&[global, child, stored]);
+    vm.set_native_type(Handle(9), "Global").expect("type");
+    let g = Value::Object(ObjRef::new(Handle(9), "Global"));
+    let id = vm
+        .call_static("User", "Run", vec![g.clone()])
+        .expect("call");
+    vm.run_ops(10_000);
+    assert_eq!(
+        vm.take_result(id).map(|v| v.to_int()),
+        Some(42),
+        "{}",
+        log.text()
+    );
+    assert_eq!(log.entries().len(), 0, "{}", log.text());
+    // An auto property has its value in a script's own variables: with
+    // none attached there is nothing to read.
+    let id = vm.call_static("Stored", "Run", vec![g]).expect("call");
+    vm.run_ops(10_000);
+    let _ = vm.take_result(id);
+    assert!(log.text().contains("Held"), "{}", log.text());
+}
