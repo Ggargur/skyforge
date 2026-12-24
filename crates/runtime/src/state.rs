@@ -339,6 +339,8 @@ pub(crate) struct State {
     /// Behavior graphs, animation event registrations and requests
     /// (`anim_events.rs`).
     pub(crate) anim: crate::anim_events::AnimEvents,
+    /// The hour a script set `GameHour` to, until the host takes it.
+    pub(crate) hour_set: Option<f32>,
     /// Activations a delay holds back ([`crate::activate_parents`]).
     pub(crate) delayed: Vec<crate::activate_parents::Delayed>,
     /// What objects were left in ([`crate::object_state`]).
@@ -533,6 +535,7 @@ impl State {
             face_type_counts: None,
             race_menu: false,
             save_requests: Default::default(),
+            hour_set: None,
             legacy_prefixes: None,
             keywords: HashMap::new(),
             timers: Vec::new(),

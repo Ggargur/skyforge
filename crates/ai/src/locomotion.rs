@@ -150,6 +150,13 @@ impl Mover {
         });
     }
 
+    /// How far off, in plan view, the corner [`Mover::steer`] heads for
+    /// is from `at`.
+    pub fn ahead(&self, at: Vec3) -> f32 {
+        let corner = self.path.as_ref().and_then(|p| p.points.get(self.next));
+        corner.map_or(f32::INFINITY, |c| c.truncate().distance(at.truncate()))
+    }
+
     /// No path could be found: counts as a failed try.
     pub fn path_failed(&mut self) {
         self.repaths += 1;

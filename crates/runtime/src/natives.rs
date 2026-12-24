@@ -511,7 +511,15 @@ fn global_get(st: &mut State, c: &NativeCall<'_>) -> Result<Value, String> {
 
 fn global_set(st: &mut State, c: &NativeCall<'_>) -> Result<Value, String> {
     let id = this_form(c)?;
-    if st.set_global(id, float(c, 0, 0.0)) {
+    let value = float(c, 0, 0.0);
+    if st.set_global(id, value) {
+        // The host's clock writes `GameHour` each frame: a script's hour
+        // has to reach the clock.
+        if id == GlobalFormId::new(st.player.plugin_index(), crate::conditions::GAME_HOUR)
+            && value.is_finite()
+        {
+            st.hour_set = Some(sky_world::sky::wrap_hour(value));
+        }
         Ok(Value::None)
     } else {
         Err(format!("{id:?} is not a global variable"))
@@ -1134,6 +1142,7 @@ fn function(class: &str, name: &str) -> Option<Native> {
                 .or_else(|| crate::actor_bodies::function(class, name))
                 .or_else(|| crate::traps::function(class, name))
                 .or_else(|| crate::natives_opening::function(class, name))
+                .or_else(|| crate::reset_natives::function(class, name))
                 .or_else(|| crate::natives_basics::function(class, name));
         }
     })
@@ -1184,6 +1193,7 @@ pub(crate) fn register(vm: &mut Vm, shared: &Shared) {
     let others = crate::player_controls::NATIVES
         .iter()
         .chain(crate::natives_opening::NATIVES)
+        .chain(crate::reset_natives::NATIVES)
         .chain(&crate::image_space::NATIVES)
         .chain(&crate::script_effects::NATIVES)
         .chain(&crate::actor_bodies::NATIVES)

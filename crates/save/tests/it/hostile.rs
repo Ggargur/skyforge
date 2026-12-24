@@ -1879,3 +1879,44 @@ fn held_idles_round_trip_and_hostile_ones_are_refused() {
         assert!(matches!(r, Err(Error::Corrupt(_))), "{r:?}");
     }
 }
+
+/// `ANRG`: the scripts' animation events come back, and a list the game
+/// could not have written is refused.
+#[test]
+fn animation_registrations_round_trip_and_hostile_ones_are_refused() {
+    use sky_runtime::AnimationRegistration;
+    use sky_runtime::anim_events::MAX_ANIMATION_REGISTRATIONS;
+    let order = world();
+    let one = |event: &str| AnimationRegistration {
+        owner: sky_runtime::form_handle(gid(LEVER)),
+        script: "LeverScript".into(),
+        sender: gid(BOSS),
+        event: event.into(),
+    };
+    let with = |anim_registrations: Vec<AnimationRegistration>| {
+        let mut save = SaveGame::default();
+        save.runtime.anim_registrations = anim_registrations;
+        let bytes = sky_save::write(&save, order.load_order());
+        sky_save::read(&bytes, order.load_order())
+    };
+    let fine = vec![one("FlightLanding"), one("TowerLandImpact")];
+    assert_eq!(
+        with(fine.clone())
+            .expect("fine")
+            .0
+            .runtime
+            .anim_registrations,
+        fine
+    );
+    // A name too long to read is not written.
+    let long = "x".repeat(600);
+    let back = with(vec![one(&long)]).expect("skipped").0.runtime;
+    assert!(back.anim_registrations.is_empty());
+    let many = (0..=MAX_ANIMATION_REGISTRATIONS)
+        .map(|i| one(&format!("e{i}")))
+        .collect();
+    for hostile in [vec![one("a"), one("A")], many] {
+        let r = with(hostile);
+        assert!(matches!(r, Err(Error::Corrupt(_))), "{r:?}");
+    }
+}

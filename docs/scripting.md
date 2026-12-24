@@ -200,7 +200,9 @@ scripts, so its events reach scripts (and a `PlayAnimationAndWait` on the
 player returns) one frame after the graph raised them. A load ends every
 `PlayAnimationAndWait` with false, since the graphs start over. Not done:
 `GetAnimationVariable*` and `SetAnimationVariable*`, `PlayGamebryoAnimation`,
-`PlaySubGraphAnimation`; registrations are not saved.
+`PlaySubGraphAnimation`. Registrations are kept in saves (the `ANRG`
+section; TODO(unverified) that the game keeps them), so that the opening's
+quest still hears the dragon's landing after a load.
 
 ### Objects that move
 
@@ -365,7 +367,10 @@ place if it is another one.
 next frame, enable parents and lights included.
 
 **Clock.** The game clock is the sky's (`--hour`, `--time-scale`) and feeds
-`GameHour`, `GameDaysPassed` and `TimeScale`. The camera is the player.
+`GameHour`, `GameDaysPassed` and `TimeScale`. A script's
+`GameHour.SetValue` moves the clock (the opening's first stage sets 7 in
+the morning): the days passed keep their day and take the new hour, also
+an earlier one (TODO(unverified)). The camera is the player.
 
 **Messages.** `Debug.Notification`, `Debug.MessageBox` and `Message.Show`
 go to the [menus](ui.md), or to the log with `--no-ui`, where a

@@ -60,6 +60,8 @@ mod progression_real;
 mod quest_restart;
 mod ragdoll;
 mod real_data;
+mod reset_natives;
+mod reset_natives_real;
 mod respawn_real;
 mod runtime;
 mod scenes;

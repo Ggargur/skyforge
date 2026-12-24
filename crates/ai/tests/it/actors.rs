@@ -2646,3 +2646,42 @@ fn a_new_package_for_the_same_seat_leaves_the_actor_on_it() {
     assert_eq!(ai.furniture.user(seat), None);
     assert_eq!(ai.furniture.seat_of(gid(0x50)), None);
 }
+
+/// Under load an actor is stepped less often, a second or so at a time. A
+/// run does not carry it past its goal and back for ever.
+#[test]
+fn a_runner_stepped_a_second_at_a_time_stops_at_its_goal() {
+    for physics in [false, true] {
+        let nav = floor_nav();
+        let mut world = physics_floor();
+        let end = Vec3::new(1900.0, 1050.0, 0.0);
+        let mut ai = Ai::new(AiConfig::default());
+        let mut s = spec(Vec3::new(1000.0, 1050.0, 0.0));
+        s.packages = travel_to(BAR);
+        s.packages[0].gait = Gait::Run;
+        world.set_actor(s.reference.0, s.feet, 22.0, 128.0);
+        ai.add(s);
+        let mut host = Host {
+            refs: HashMap::from([(gid(BAR), end)]),
+        };
+        let ready = |_: Vec3| true;
+        for _ in 0..30 {
+            ai.tick(
+                Frame {
+                    dt: 1.0,
+                    time: GameTime::from_days_since_start(0.5),
+                    nav: &nav,
+                    collision: physics.then_some(&mut world),
+                    player: end,
+                    ground_ready: &ready,
+                },
+                &mut host,
+            );
+        }
+        let at = ai.actors()[0].feet();
+        assert!(
+            at.truncate().distance(end.truncate()) <= 64.0,
+            "{physics}: {at}"
+        );
+    }
+}

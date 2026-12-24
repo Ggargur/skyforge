@@ -1,7 +1,7 @@
 //! The first execution in Helgen's square on the real data: from the
 //! line-up, `MQ101Scene4`, the alias packages, the block's script and the
-//! block's clips take the opening on to stage 95 with nothing set by hand
-//! after the line. A save made while the axe is up loads and goes on.
+//! block's clips take the opening on to stage 160 with nothing set by hand
+//! after the line. Saves made on the way load and go on.
 
 use std::path::Path;
 
@@ -47,11 +47,16 @@ fn run_to(r: &mut Headless, stage: u16) {
     let mut frames = 0;
     while !done(&r.session, stage) {
         let rt = r.session.runtime().expect("scripts");
-        assert!(
-            frames < MAX_FRAMES,
-            "no stage {stage}: the scene is at {:?}",
-            rt.scene_phase(EXECUTION_SCENE)
-        );
+        if frames >= MAX_FRAMES {
+            let lokir = alias(r, LOKIR);
+            panic!(
+                "no stage {stage}: the scene is at {:?}; Lokir dead {} at {:?} plays {:?}",
+                rt.scene_phase(EXECUTION_SCENE),
+                rt.is_dead(lokir),
+                rt.position(lokir),
+                r.session.playing(lokir)
+            );
+        }
         step(r);
         frames += 1;
     }
@@ -111,6 +116,10 @@ fn at(r: &Headless) -> glam::Vec3 {
     rt.position(rt.player()).expect("placed").into()
 }
 
+fn at_of(r: &Headless, id: GlobalFormId) -> Option<[f32; 3]> {
+    r.session.runtime().and_then(|rt| rt.position(id))
+}
+
 /// Frames until `what`.
 fn wait(r: &mut Headless, name: &str, what: impl Fn(&Headless) -> bool) {
     let mut frames = 0;
@@ -123,9 +132,8 @@ fn wait(r: &mut Headless, name: &str, what: impl Fn(&Headless) -> bool) {
 
 /// From stage 95, no stage set by hand: the player's package has it take
 /// the block, its clips and the block's script set 98, the scene 100.
-/// Alduin then stays where he was enabled (#288); after a load he flies,
-/// the next scene sets 120 to 150 and the events of the player's own
-/// clips 145 and 160.
+/// Alduin flies over (#288), the next scene sets 120 to 150 and the events
+/// of the player's own clips 145 and 160.
 fn the_player_goes_down_on_the_block(r: &mut Headless) {
     wait(r, "player on the block", on_block);
     let me = r.session.runtime().expect("scripts").player();
@@ -141,6 +149,12 @@ fn the_player_goes_down_on_the_block(r: &mut Headless) {
 
     // Lying there, the AI still driving.
     save(r);
+    // Death on the block lets go of it. Here, before the dragon's part:
+    // later its shouts throw the player about and others talk to it.
+    r.session.runtime_mut().expect("scripts").kill(me, None);
+    wait(r, "the dead off it", |r| {
+        r.session.player_on_furniture().is_none() && !r.session.player_controls().ai_driven
+    });
     load_and_lie_down(r);
     wait(r, "chop", |r| plays(r, me, "executioneechop"));
     wait(r, "stage 140", |r| done(&r.session, 140));
@@ -167,7 +181,8 @@ fn the_player_goes_down_on_the_block(r: &mut Headless) {
     }
     let c = r.session.player_controls();
     assert!(c.movement && c.looking && !c.ai_driven, "{c:?}");
-    assert!(r.session.player_grounded());
+    // A shout of the dragon's may have him in the air just now.
+    wait(r, "player on the ground", |r| r.session.player_grounded());
     let up = at(r);
     r.step(&Input::press(KeyCode::KeyS));
     for _ in 0..30 {
@@ -184,15 +199,6 @@ fn the_player_goes_down_on_the_block(r: &mut Headless) {
     }
     assert!(done(&r.session, 160) && r.session.player_on_furniture().is_none());
     assert!(r.session.player_controls().movement);
-
-    // Death on the block lets go of it.
-    let rt = r.session.runtime_mut().expect("scripts");
-    rt.edit_controls(|c| c.ai_driven = true);
-    wait(r, "player on the block", on_block);
-    r.session.runtime_mut().expect("scripts").kill(me, None);
-    wait(r, "the dead off it", |r| {
-        r.session.player_on_furniture().is_none() && !r.session.player_controls().ai_driven
-    });
 }
 
 /// The opening with the ride skipped: the player off its cart and set
@@ -295,7 +301,11 @@ fn the_first_prisoner_is_beheaded_and_the_scene_goes_on() {
         && plays(&r, headsman, "executionerchop")
         && plays(&r, captain, "executionguardchop"))
     {
-        assert!(frames < MAX_FRAMES, "no chop");
+        assert!(
+            frames < MAX_FRAMES,
+            "no chop: {:?}",
+            [prisoner, headsman, captain].map(|a| (r.session.playing(a), at_of(&r, a)))
+        );
         step(&mut r);
         frames += 1;
     }

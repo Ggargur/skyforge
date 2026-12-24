@@ -42,6 +42,7 @@ use crate::error::Result;
 mod activators;
 mod actor_values;
 mod ai;
+mod anim_registrations;
 mod barter;
 mod bodies;
 mod body_looks;
@@ -124,6 +125,7 @@ pub(crate) const OPTIONAL: &[SavedSection] = &[
     // Version 2 added the side a marker is entered from, 3 whether a
     // script's move keeps a rider off its horse.
     section!(b"AIPR", 3, ai),
+    section!(b"ANRG", 1, anim_registrations),
     section!(b"ASKS", 1, questions),
     // Version 2 added the actors held down and the protected bases.
     section!(b"AVAL", 2, actor_values),

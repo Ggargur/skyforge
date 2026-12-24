@@ -413,6 +413,7 @@ pub mod copies;
 pub mod crafting;
 mod created;
 pub mod object_state;
+pub mod reset_natives;
 pub use created::{Blast, LooseItem};
 pub mod actor_bodies;
 pub mod crime;
@@ -480,7 +481,9 @@ mod weather;
 pub use activation::{DefaultAction, Teleport};
 pub use actors::{Approach, MAX_ENTRIES};
 pub use alias_packages::AliasPackage;
-pub use anim_events::{AnimationGraph, AnimationRequest, MAX_ANIMATION_REQUESTS};
+pub use anim_events::{
+    AnimationGraph, AnimationRegistration, AnimationRequest, MAX_ANIMATION_REQUESTS,
+};
 pub use conditions::{CREATED_PLUGIN, LocationEnablePoint, LocationLists, UniqueActor};
 pub use copies::ItemCopy;
 pub use dialogue::{

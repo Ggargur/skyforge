@@ -374,9 +374,11 @@ impl State {
 
     /// How `a` regards `b` by their factions, those of their quest aliases
     /// included. Factions aliases gave both that hold each other as ally or
-    /// friend come first: a quest's truce (`MQ101TemporaryFriendsFaction`
-    /// over the civil war's sides; TODO(unverified), read off the data's
-    /// intent). Else enemy when a faction of `a`
+    /// friend come first, and so does one faction an alias gave one of
+    /// them that the other holds too and that is its own ally or friend: a
+    /// quest's truce (`MQ101TemporaryFriendsFaction` over the civil war's
+    /// sides, which the opening's archers hold from their base records;
+    /// TODO(unverified), read off the data's intent). Else enemy when a faction of `a`
     /// holds a faction of `b` as an enemy, else ally or friend when one
     /// holds it so, else neutral; also friend when they share a faction
     /// that is not its own enemy (`C00JorrvaskrFightingFaction` is).
@@ -392,6 +394,14 @@ impl State {
         }
         let mut fa: Vec<GlobalFormId> = self.actor_factions(a).iter().map(|f| f.0).collect();
         let mut fb: Vec<GlobalFormId> = self.actor_factions(b).iter().map(|f| f.0).collect();
+        // The same truce, one of the two in it on its own.
+        for (given, theirs) in [(&given_a, &fb), (&given_b, &fa)] {
+            for &x in given.iter().filter(|x| theirs.contains(x)) {
+                if let Some(r @ (REACTION_ALLY | REACTION_FRIEND)) = self.faction_reaction(x, x) {
+                    return r;
+                }
+            }
+        }
         fa.extend(given_a);
         fb.extend(given_b);
         let mut best = REACTION_NEUTRAL;
