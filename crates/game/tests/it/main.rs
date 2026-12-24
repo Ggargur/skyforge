@@ -47,6 +47,7 @@ mod footsteps_real;
 mod furniture_motion_real;
 mod grass_real;
 mod holes_real;
+mod interrupt_flags_real;
 mod interaction_real;
 mod jail;
 mod jail_real;
