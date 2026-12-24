@@ -10,9 +10,9 @@ use std::sync::Arc;
 
 use glam::{Mat4, Vec3};
 use sky_render::terrain::TerrainMesh;
-use sky_render::{NodePoses, 
-    Aabb, BonePose, ClipMix, FaceExpression, GrassMesh, HeadLook, Instance, Model, PickMesh,
-    PrecipitationFrame, Renderer, Scene, SkyFrame, TextureUpload, WaterPlane, WaterStyle,
+use sky_render::{
+    Aabb, BonePose, ClipMix, FaceExpression, GrassMesh, HeadLook, Instance, Model, NodePoses,
+    PickMesh, PrecipitationFrame, Renderer, Scene, SkyFrame, TextureUpload, WaterPlane, WaterStyle,
 };
 
 use sky_render::lod::{Grid, LodMesh};

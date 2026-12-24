@@ -386,6 +386,7 @@
 //!   `UpdateCurrentInstanceGlobal` returns whether its argument is a
 //!   global variable; quest text display globals are not modelled.
 
+mod activate_parents;
 mod activation;
 pub mod actor_values;
 mod actors;
@@ -393,7 +394,6 @@ pub mod alchemy;
 mod alias_area;
 mod alias_packages;
 pub mod ambient;
-mod activate_parents;
 pub mod anim_events;
 pub mod barks;
 pub mod barter;

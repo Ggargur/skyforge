@@ -34,7 +34,7 @@ use sky_physics::{
     Player, PlayerConfig, PoseUpdate, STEP, Speeds, TriggerEvent, WorldStats,
 };
 use sky_render::terrain::{QUAD_GRID, TerrainMesh, quadrant_origin};
-use sky_render::{NodePoses, Aabb, BonePose, Instance, WaterPlane};
+use sky_render::{Aabb, BonePose, Instance, NodePoses, WaterPlane};
 use sky_vfs::Vfs;
 use sky_world::World;
 

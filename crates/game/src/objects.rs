@@ -147,7 +147,11 @@ pub(crate) fn attach(read: &dyn Fn(&str) -> Option<Vec<u8>>, refs: &mut [crate::
         let Some(path) = r.draw.as_ref().map(|d| sky_vfs::normalize_path(&d.model)) else {
             continue;
         };
-        let known = models.lock().unwrap_or_else(|e| e.into_inner()).get(&path).cloned();
+        let known = models
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .get(&path)
+            .cloned();
         r.object = known.unwrap_or_else(|| {
             // Not remembered while there is nothing to read it with.
             read(&path)?;

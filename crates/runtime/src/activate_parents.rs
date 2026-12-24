@@ -45,8 +45,7 @@ fn read(world: &World<'_>, id: GlobalFormId) -> Option<(Vec<(GlobalFormId, f32)>
 pub(crate) fn parent_only(world: &World<'_>, id: GlobalFormId) -> bool {
     let cell = world.reference_cell(id);
     read(world, id).is_some_and(|(parents, only)| {
-        only && (parents.iter())
-            .any(|&(p, delay)| delay <= 0.0 && world.reference_cell(p) == cell)
+        only && (parents.iter()).any(|&(p, delay)| delay <= 0.0 && world.reference_cell(p) == cell)
     })
 }
 

@@ -92,7 +92,11 @@ fn a_lever_in_bleak_falls_barrow_opens_its_portcullis() {
         return;
     };
     let setup = load_cell(&data, None, None, "BleakFallsBarrow01").expect("the barrow");
-    let esm = setup.world.load_order().index_of("Skyrim.esm").expect("esm");
+    let esm = setup
+        .world
+        .load_order()
+        .index_of("Skyrim.esm")
+        .expect("esm");
     let id = |local| GlobalFormId::new(u32::try_from(esm).expect("index"), local);
     let (lever, gate) = (id(LEVER), id(GATE));
     let found = |want| setup.refs.iter().find(|r| r.id == want).expect("placed");
@@ -189,7 +193,10 @@ fn a_lever_in_bleak_falls_barrow_opens_its_portcullis() {
     let shut = b.walk(sides[0], sides[1]);
     shot(&mut b.scene, "shut");
     println!("shut: walked {shut:.0} of {:.0} ({way:?})", 2.0 * REACH);
-    assert!(shut < REACH, "the shut gate lets the player through: {shut}");
+    assert!(
+        shut < REACH,
+        "the shut gate lets the player through: {shut}"
+    );
 
     // Nothing is stepped for what stands still (a dust fall scripts set
     // off now and then may be on its way).
@@ -209,7 +216,10 @@ fn a_lever_in_bleak_falls_barrow_opens_its_portcullis() {
     for _ in 0..(4.0 / STEP) as usize {
         b.frame(near, &MoveInput::default());
     }
-    assert!(b.walk(sides[0], sides[1]) < REACH, "the gate moved by itself");
+    assert!(
+        b.walk(sides[0], sides[1]) < REACH,
+        "the gate moved by itself"
+    );
     let rt = b.host.runtime_mut().expect("runtime");
     rt.activate(lever, Some(player));
     let at = b.rig.player().feet();
@@ -222,7 +232,10 @@ fn a_lever_in_bleak_falls_barrow_opens_its_portcullis() {
     let open = b.walk(sides[0], sides[1]);
     shot(&mut b.scene, "open");
     println!("open: walked {open:.0}; worst frame while it opened {worst:?}");
-    assert!(open > REACH + 80.0, "the open gate stops the player: {open}");
+    assert!(
+        open > REACH + 80.0,
+        "the open gate stops the player: {open}"
+    );
 
     // Pulled back: the lever's script had its animation's end, or it
     // would still be busy, and the gate comes down again.
