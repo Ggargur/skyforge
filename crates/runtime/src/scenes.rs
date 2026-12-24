@@ -402,13 +402,14 @@ impl Playing {
     }
 }
 
-/// What the scene needs of the game to go on.
+/// What the scene needs of the game to go on. `complete` numbers its
+/// actions that are complete, for the conditions that ask.
 pub(crate) trait Stage {
-    /// Whether `conditions` pass.
-    fn passes(&mut self, conditions: &[Cond]) -> bool;
+    /// Whether `conditions` pass, one that cannot be answered counting as
+    /// passing.
+    fn passes(&mut self, conditions: &[Cond], complete: &[u32]) -> bool;
     /// Whether a phase's completion `conditions` are known to pass, one
-    /// that cannot be answered counting as not: `complete` numbers the
-    /// scene's actions that are.
+    /// that cannot be answered counting as not.
     fn met(&mut self, conditions: &[Cond], complete: &[u32]) -> bool;
     /// The actor that fills `alias` of the scene's quest, if it is there
     /// to act.
@@ -473,7 +474,7 @@ pub(crate) fn step(def: &SceneDef, p: &mut Playing, dt: f32, stage: &mut dyn Sta
             // fail is skipped. TODO(unverified): that neither of its
             // fragments runs, and that an action reaching past it begins
             // in the next phase.
-            if !stage.passes(&ph.start) {
+            if !stage.passes(&ph.start, &complete_actions(def, p)) {
                 end_actions(def, p, &mut out);
                 p.phase += 1;
                 continue;
@@ -494,7 +495,7 @@ pub(crate) fn step(def: &SceneDef, p: &mut Playing, dt: f32, stage: &mut dyn Sta
         let held = (0..def.actions.len()).any(|i| ends_here(i) && !p.acts[i].lets_end());
         let complete = complete_actions(def, p);
         let met = !ph.done.is_empty() && stage.met(&ph.done, &complete);
-        if !met && (held || !stage.passes(&ph.done)) {
+        if !met && (held || !stage.passes(&ph.done, &complete)) {
             return out;
         }
         end_actions(def, p, &mut out);
@@ -682,22 +683,28 @@ impl Here<'_> {
         let slot = self.st.alias_slot(self.quest, alias)?;
         self.st.aliases[slot].filled
     }
+
+    /// `conditions`, with `complete` as the scene's complete actions.
+    fn ask(&mut self, conditions: &[Cond], complete: &[u32], strict: bool) -> bool {
+        self.st.scenes.stepping = Some((self.scene, complete.to_vec()));
+        let (quest, who, vm) = (self.quest, Subjects::default(), Some(self.vm));
+        let yes = if strict {
+            self.st.evaluate_strict(quest, conditions, who, vm)
+        } else {
+            self.st.evaluate_for(quest, conditions, who, vm)
+        };
+        self.st.scenes.stepping = None;
+        yes
+    }
 }
 
 impl Stage for Here<'_> {
-    fn passes(&mut self, conditions: &[Cond]) -> bool {
-        self.st
-            .evaluate(self.quest, conditions, None, Some(self.vm))
+    fn passes(&mut self, conditions: &[Cond], complete: &[u32]) -> bool {
+        self.ask(conditions, complete, false)
     }
 
     fn met(&mut self, conditions: &[Cond], complete: &[u32]) -> bool {
-        self.st.scenes.stepping = Some((self.scene, complete.to_vec()));
-        let who = Subjects::default();
-        let met = self
-            .st
-            .evaluate_strict(self.quest, conditions, who, Some(self.vm));
-        self.st.scenes.stepping = None;
-        met
+        self.ask(conditions, complete, true)
     }
 
     fn actor(&mut self, alias: i32) -> Option<GlobalFormId> {
@@ -1385,7 +1392,7 @@ mod tests {
     }
 
     impl Stage for Fake {
-        fn passes(&mut self, c: &[Cond]) -> bool {
+        fn passes(&mut self, c: &[Cond], _: &[u32]) -> bool {
             c.is_empty() || self.gates_open
         }
         fn met(&mut self, _: &[Cond], _: &[u32]) -> bool {

@@ -99,11 +99,12 @@ activates it with himself as the one who does it, by the way activation takes
 for anyone (`OnActivate`, activate children, a door swings), then
 `OnPackageEnd` goes out. Farther than that nothing is activated. A scene's
 package has its target alias bound for this procedure only. Whether he did it
-is saved (`AIPR`), so a load neither repeats nor drops it. Not done: a tree that
-activates several things in turn (`ActivateInSequence`: only the last is), the
-count input above 1, targets given as an object type, and
-sitting on furniture that is activated. TODO(unverified): the reach, that a
-disabled target is not activated.
+is saved (`AIPR`), so a load neither repeats nor drops it. Not done: the same for
+a scene's package (it comes back only after he has looked at his own packages, so
+he activates again), a tree that activates several things in turn
+(`ActivateInSequence`: only the last is), the count input above 1, targets given
+as an object type, and sitting on furniture that is activated. TODO(unverified):
+the reach, that a disabled target is not activated.
 
 A patrol whose "Static Pathing?" input is set (the template
 `PatrolStaticPathing`; 30 packages of `Skyrim.esm`, the opening's cart horses
