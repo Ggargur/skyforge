@@ -911,6 +911,7 @@ pub const IMPLEMENTED: &[(&str, &str)] = &[
     ("Actor", "SetAllowFlying"),
     ("Actor", "SetAllowFlyingEx"),
     ("Actor", "IsAllowedToFly"),
+    ("Actor", "CanFlyHere"),
     ("Actor", "SetRace"),
     ("Actor", "AllowPCDialogue"),
     ("Location", "SetCleared"),

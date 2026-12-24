@@ -4,6 +4,7 @@
 
 mod actor_bodies;
 mod actor_traits;
+mod alias_area;
 mod alias_events;
 mod alias_packages;
 mod alias_spells;

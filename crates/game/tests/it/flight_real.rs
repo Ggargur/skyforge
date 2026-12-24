@@ -432,3 +432,116 @@ fn a_dragon_fights_takes_off_attacks_from_the_air_lands_and_dies() {
     assert!(v.truncate().length() > 800.0, "{v:?}");
     assert!(driver.ai.actor(id).is_none(), "the dead are not run");
 }
+
+/// Dragonrend on the dragon of `aaaMarkers` in the air: it comes down
+/// straight ahead, fights on foot, and is up again once the shout's
+/// effect ends.
+#[test]
+#[ignore = "needs SKYRIM_DATA"]
+fn dragonrend_brings_a_dragon_down_until_it_ends() {
+    use sky_ai::GameTime;
+    use sky_game::ai::{AiDriver, AiFrame, CellAi};
+    use sky_game::boot::{GameLog, boot};
+    use sky_papyrus::{ObjRef, Value};
+    use sky_runtime::form_handle;
+
+    let Some(dir) = data() else { return };
+    let setup = sky_game::setup::load_cell(&dir, None, None, "aaaMarkers").expect("load");
+    let world = Arc::clone(&setup.world);
+    let log = GameLog::new(None).expect("log");
+    let mut rt = boot(Arc::clone(&world), Arc::clone(&setup.vfs), log)
+        .expect("script startup")
+        .runtime;
+    let cell = setup.interior.cell;
+    let scene = world.interior_cell(cell).expect("cell");
+    let id = GlobalFormId::new(0, 0x10fe97);
+    let placed = scene.actors.iter().find(|a| a.reference == id);
+    let placed = placed.expect("the dragon of aaaMarkers").clone();
+    let mut c = CellAi::read(
+        &world,
+        cell,
+        std::slice::from_ref(&placed),
+        setup.physics.player(),
+    );
+    sky_game::live::AiAssets::from_vfs(Arc::clone(&setup.vfs)).fill(&world, &scene, &mut c);
+    let start = Vec3::from(placed.transform.position);
+    let mut driver = AiDriver::new(AiConfig::default());
+    driver.combat.config = sky_game::combat::CombatConfig::from_world(&world);
+    driver.add_cell(c);
+
+    let player = rt.player();
+    rt.vm_mut().call_method(
+        ObjRef::new(form_handle(player), "Actor"),
+        "ModActorValue",
+        vec![Value::from("Health"), Value::Float(1.0e6)],
+    );
+    rt.run_ops(100_000);
+    let foe = start + Vec3::new(2500.0, 0.0, 0.0);
+    driver.combat.start(id, player);
+    let rend = world
+        .ids_with_signature(*b"SPEL")
+        .into_iter()
+        .find(|&s| world.edid_of(s).is_some_and(|e| e == "VoiceDragonrend1"))
+        .expect("the first word's spell");
+
+    const DT: f32 = 1.0 / 60.0;
+    let ready = |_: Vec3| true;
+    let (mut t, mut cast, mut down, mut over, mut up) = (0.0f32, None, None, None, None);
+    while t < 400.0 && up.is_none() {
+        rt.run_ops(10_000);
+        driver.tick(AiFrame {
+            world: &world,
+            runtime: Some(&mut rt),
+            collision: None,
+            player: foe,
+            dt: DT,
+            time: GameTime::from_days_since_start(0.5 + f64::from(t) / 86_400.0),
+            ground_ready: &ready,
+            ways: None,
+        });
+        t += DT;
+        let flier = driver.flights().flier(id);
+        let high = flier.is_some_and(|f| f.pos().z > start.z + 800.0);
+        match (cast, down, over) {
+            (None, ..) if high && flier.is_some_and(|f| f.phase() == Phase::Flying) => {
+                // What the shout's projectile does when it hits.
+                let item = rt.magic_item(rend).expect("the spell");
+                rt.apply_magic(sky_runtime::magic::Cast {
+                    item: &item,
+                    target: id,
+                    caster: Some(player),
+                    seconds: None,
+                    splash: false,
+                });
+                rt.run_ops(10_000);
+                assert!(!rt.allowed_to_fly(id), "the effect is on it");
+                cast = Some((t, flier.unwrap().pos()));
+            }
+            (Some((at, from)), None, _) => {
+                if flier.is_none() && !driver.ai.is_flying(id) {
+                    let feet = driver.ai.actor(id).unwrap().feet();
+                    println!(
+                        "down {:.1} s after the shout, {:.0} units off",
+                        t - at,
+                        feet.truncate().distance(from.truncate())
+                    );
+                    assert!(!rt.allowed_to_fly(id), "it landed before the end");
+                    down = Some(t);
+                }
+            }
+            (Some((at, _)), Some(_), None) => {
+                assert!(flier.is_none(), "up while it may not");
+                if rt.allowed_to_fly(id) {
+                    println!("the shout ended after {:.1} s", t - at);
+                    over = Some(t);
+                }
+            }
+            (_, _, Some(end)) if high => {
+                println!("up again {:.1} s later", t - end);
+                up = Some(t);
+            }
+            _ => {}
+        }
+    }
+    assert!(cast.is_some() && down.is_some() && over.is_some() && up.is_some());
+}

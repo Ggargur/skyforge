@@ -115,7 +115,8 @@ impl Runtime {
 }
 
 /// Something lying in the world that no cell's records list where it is:
-/// an item dropped, or anything but an actor made at play ([`Runtime::loose_item`]).
+/// an item dropped, anything but an actor made at play, or a trigger box a
+/// script moved ([`Runtime::loose_item`]).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct LooseItem {
     pub id: GlobalFormId,
@@ -140,8 +141,11 @@ impl Runtime {
             .refs
             .keys()
             .filter(|id| id.plugin_index() == CREATED_PLUGIN);
-        let mut ids: Vec<GlobalFormId> =
-            made.chain(st.inventories.stacks.keys()).copied().collect();
+        let mut ids: Vec<GlobalFormId> = made
+            .chain(st.inventories.stacks.keys())
+            .chain(&st.moved_boxes)
+            .copied()
+            .collect();
         ids.sort_unstable();
         ids.dedup();
         ids.into_iter().filter_map(|id| st.loose_item(id)).collect()
@@ -149,12 +153,34 @@ impl Runtime {
 }
 
 impl State {
+    /// Whether `r`, a placed object, stands elsewhere than its record says.
+    fn displaced(&self, id: GlobalFormId) -> bool {
+        let now = self.refs.get(&id).and_then(Option::as_deref);
+        now.zip(self.ref_baseline.get(&id))
+            .is_some_and(|(r, was)| r.signature == *b"REFR" && r.position != was.position)
+    }
+
+    /// Notes `id` as a moved trigger box when it is one.
+    pub(crate) fn note_box(&mut self, id: GlobalFormId) {
+        if !self.moved_boxes.contains(&id)
+            && self.displaced(id)
+            && self.world.primitive_of(id).is_some()
+        {
+            self.moved_boxes.insert(id);
+        }
+    }
+
     fn loose_item(&mut self, id: GlobalFormId) -> Option<LooseItem> {
         let made = id.plugin_index() == CREATED_PLUGIN;
         let stacked = self.inventories.stacks.contains_key(&id);
         // Asked of every reference of a loading cell: the records' own
         // are not read for it.
-        if !(made || stacked) || self.is_held(id) || self.temporary.contains(&id) {
+        // A trigger box a script moved (`MoveTo`, as Survival Mode's to a
+        // fire) is in the world where it stands now: nothing else shows it
+        // in a cell its records do not list it in. One put back where its
+        // record has it too: the cell it was taken to lets it go by this.
+        let trigger = self.moved_boxes.contains(&id);
+        if !(made || stacked || trigger) || self.is_held(id) || self.temporary.contains(&id) {
             return None;
         }
         let r = self.reference(id)?;

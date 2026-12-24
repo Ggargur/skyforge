@@ -59,6 +59,22 @@ pub(crate) fn cell_ref(rt: &Runtime, item: &LooseItem) -> CellRef {
         rotation: p.angle,
         scale: 1.0,
     });
+    // A trigger box a script moved: its volume is the reference's own.
+    if let Some((model, scale)) = world.primitive_of(item.id) {
+        let draw = transform.map(|t| Draw {
+            model,
+            transform: sky_world::Transform { scale, ..t },
+            actor: None,
+            emittance: None,
+            alternate: None,
+            water: None,
+        });
+        return CellRef {
+            draw,
+            pick: PickRole::Ignore,
+            ..bare(item)
+        };
+    }
     if world.item_info(record).is_none() {
         return object_ref(rt, item, transform);
     }

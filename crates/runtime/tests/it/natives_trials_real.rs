@@ -321,6 +321,28 @@ fn alduin_is_hurt_under_dragonrend_only() {
     assert!(!g.hurts(alduin), "unharmed again after it");
 }
 
+/// Durnehviir is held on the ground when he is summoned, and flies once the
+/// wait is over: his quest asks `CanFlyHere` (Alduin outdoors stands in).
+#[test]
+#[ignore]
+fn a_summoned_dragon_may_fly_after_the_wait() {
+    let Some(dir) = data() else { return };
+    let natives = [("Actor", "CanFlyHere")];
+    both(&dir, &natives, |g| {
+        let quest = g.quest("DLC1VQDragon").0;
+        g.start(quest);
+        let dragon = GlobalFormId::new(0, 0x04424B);
+        let script = || ObjRef::new(form_handle(quest), "DLC1VQDragonScript");
+        let on = Value::Object(ObjRef::new(form_handle(dragon), "Actor"));
+        let vm = g.rt.vm_mut();
+        vm.call_method(script(), "InitializeSummon", vec![on]);
+        g.seconds(1);
+        assert!(!g.rt.allowed_to_fly(dragon), "held on the ground");
+        g.call(quest, "DLC1VQDragonScript", "EndSummonWait");
+        g.rt.allowed_to_fly(dragon)
+    });
+}
+
 /// Turning into a Vampire Lord shields the player for the change of race
 /// only, and this engine has no change of race yet.
 #[test]

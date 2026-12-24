@@ -926,6 +926,7 @@ pub fn library() -> Vec<Script> {
             .func("", "SetGhost", nat("None", &[b]))
             .func("", "SetAllowFlying", nat("None", &[b]))
             .func("", "IsAllowedToFly", nat("Bool", &[]))
+            .func("", "CanFlyHere", nat("Bool", &[]))
             .func("", "AllowPCDialogue", nat("None", &[b]))
             .func("", "IsInCombat", nat("Bool", &[]))
             .func("", "IsCommandedActor", nat("Bool", &[]))

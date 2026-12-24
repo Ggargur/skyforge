@@ -1401,6 +1401,11 @@ fn flight_a_script_forbade_stays_forbidden_after_a_load() {
         rt.vm_mut().take_result(id).expect("finished").truthy()
     };
     assert!(allowed(&mut rt));
+    let vm = rt.vm_mut();
+    let here = vm.call_method(obj(npc, "Actor"), "CanFlyHere", vec![]);
+    rt.run_ops(10_000);
+    let here = rt.vm_mut().take_result(here).expect("finished");
+    assert!(!here.truthy(), "in an interior");
     native(&mut rt, npc, "Actor", "SetAllowFlying", false);
     let (mut copy, _) = booted();
     copy.restore(&rt.snapshot());

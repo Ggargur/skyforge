@@ -2208,7 +2208,9 @@ impl AiDriver {
             })
             .collect();
         self.flights
-            .drive(dt, &mut self.ai, &foes, &|r| combat.flight_style(r));
+            .drive(dt, &mut self.ai, &foes, &|r| combat.flight_style(r), &|r| {
+                rt.allowed_to_fly(r)
+            });
     }
 
     /// Tells the AI which actors sneak, for the movement type: only those

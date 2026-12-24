@@ -69,7 +69,9 @@ impl Runtime {
     /// with `who` as the argument. One already inside does not enter again
     /// (it was there in the save just loaded), and one not held as inside
     /// (never told it entered, or past [`MAX_OCCUPANCIES`]) does not
-    /// leave. Returns how many handlers were queued.
+    /// leave, nor does anyone but the player enter a box that is the
+    /// player's alone ([`sky_world::World::player_only_trigger`]). Returns
+    /// how many handlers were queued.
     pub fn send_trigger(
         &mut self,
         trigger: GlobalFormId,
@@ -78,6 +80,12 @@ impl Runtime {
     ) -> usize {
         if let Some(who) = who {
             let mut st = lock(&self.shared);
+            if entered && who != st.player {
+                let base = st.reference(trigger).and_then(|r| r.base);
+                if base.is_some_and(|b| st.world.player_only_trigger(trigger, b)) {
+                    return 0;
+                }
+            }
             let inside = &mut st.triggers.inside;
             let pair = (trigger, who);
             let changed = if !entered {
