@@ -1120,10 +1120,14 @@ impl State {
                 let candidates = match a.kind {
                     AliasKind::Location => self.all_locations().to_vec(),
                     AliasKind::Reference => {
-                        let mut c = vec![self.player];
-                        if a.flags & ALIAS_MATCHING_IN_LOADED_AREA == 0 {
+                        let mut c = if a.flags & ALIAS_MATCHING_IN_LOADED_AREA != 0 {
+                            let closest = a.flags & ALIAS_MATCHING_CLOSEST != 0;
+                            self.loaded_candidates(&a.conditions, closest)
+                        } else {
+                            let mut c = vec![self.player];
                             c.extend(self.persistent_refs().iter().copied());
-                        }
+                            c
+                        };
                         if let Some(n) = near_alias {
                             let near = self.alias_filled(quest, n)?;
                             c.retain(|&r| {
@@ -1170,7 +1174,11 @@ impl State {
         } else {
             Default::default()
         };
-        let closest = refs && a.flags & ALIAS_MATCHING_CLOSEST != 0;
+        // The loaded area's candidates come nearest first: the first that
+        // passes is the closest, and no more are tested.
+        let sorted = matches!(a.fill, AliasFill::FindMatching { .. })
+            && a.flags & ALIAS_MATCHING_IN_LOADED_AREA != 0;
+        let closest = refs && !sorted && a.flags & ALIAS_MATCHING_CLOSEST != 0;
         let origin = self.reference(self.player).map(|r| r.position);
         let mut best: Option<(f32, GlobalFormId)> = None;
         for &c in candidates {

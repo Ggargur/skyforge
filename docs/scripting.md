@@ -23,6 +23,14 @@ with its conditions, location alias reference, external, created reference,
 and so on. A quest whose non-optional alias cannot be filled refuses to
 start. Over the vanilla masters no quest is refused.
 
+A find matching reference alias "in loaded area" is offered the references
+the host has loaded (193 aliases of 46 quests in the five masters, 17 of 3 in
+Survival Mode), nearest the player first when it asks for the closest. A
+match condition the alias cannot do without (`IsInList`, `GetIsID`,
+`GetInFaction`, `GetIsRace`, `GetIsVoiceType`) narrows them before any is
+tested (`sky_runtime`'s `alias_area`), so a quest that starts every few
+seconds costs about a millisecond in Whiterun.
+
 **Stages** run the fragment of their first log entry whose conditions pass.
 
 **Conditions** are evaluated by `sky-conditions`. Functions it does not know
@@ -134,6 +142,10 @@ asked for pairs yet it returns false at once. While one of the two is in
 a cell not loaded, a call returns false and a registration hears nothing.
 The registrations are saved; a load ends a waiting `HasLOS` with false.
 See `sky_runtime::sight` for what is unverified.
+
+A property of an engine type that is functions (`GlobalVariable.Value`,
+`ObjectReference.X`) is read and written on an object with no script
+attached; an auto property needs one.
 
 Animation events: `RegisterForAnimationEvent` and
 `UnregisterForAnimationEvent` (on a form, an alias or an active effect),
@@ -310,12 +322,14 @@ row, a save.
 
 Not yet ([#464](https://github.com/Ggargur/skyforge/issues/464)): the warmth
 in the inventory; levelling up only asleep; swimming, so the freezing water;
-`IsMoving` (the standing detector takes the player to stand);
-`Game.FindClosestReferenceOfAnyTypeInList`, which the fast travel check asks
-for an Apocrypha Black Book near the player. Fire and other heat sources do
-not warm: the mode's `Survival_HeatSourceLocatorQuest` fills its aliases by
-"find matching in loaded area", for which the engine offers no loaded
-reference but the player. Raw meat against cooked works (a probe: raw beef
+`IsMoving` (the standing detector takes the player to stand, so walking past
+a fire warms too); `Game.FindClosestReferenceOfAnyTypeInList`, which the fast
+travel check asks for an Apocrypha Black Book near the player.
+
+Fires warm: `Survival_HeatSourceLocatorQuest` fills `HeatSource1` to `8` with
+the nearest of the loaded area, each alias's script moves a trigger sphere (580
+units) to its own, and entering one is what the mode takes as being near heat.
+Raw meat against cooked works (a probe: raw beef
 took 18 of the hunger need, cooked 380).
 
 ## Activation
@@ -380,6 +394,12 @@ second) go to the trigger's scripts with that actor, and
 `GetTriggerObjectCount` counts who is inside. Who is inside is saved, so a
 load does not enter again. An entry that comes before the trigger's scripts
 are attached waits for them.
+
+A trigger box of an activator whose interaction keyword is `PlayerKeyword`
+takes only the player (`Survival_HeatSourceTriggerScript.psc`: "Player
+filtered by Interaction Keyword on Activator"; unverified for the boxes of
+the masters). A trigger box a script moves to a loaded cell its records do
+not list it in is in the world there, and after a load.
 
 A package's `VMAD` fragment runs on begin, end and change, with the actor,
 before `OnPackageStart`, `OnPackageEnd` and `OnPackageChange`.

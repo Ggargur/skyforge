@@ -390,6 +390,7 @@ mod activation;
 pub mod actor_values;
 mod actors;
 pub mod alchemy;
+mod alias_area;
 mod alias_packages;
 pub mod ambient;
 pub mod anim_events;

@@ -804,8 +804,8 @@ fn cells_read_their_markers_spaces_regions_and_music() {
     let markers: Vec<_> = room.emitters.iter().map(|e| e.reference).collect();
     assert_eq!(
         markers,
-        vec![gid(FIRE_REF), gid(FAR_FIRE_REF)],
-        "not disabled ones"
+        vec![gid(FIRE_REF), gid(FAR_FIRE_REF), gid(DISABLED_FIRE_REF)],
+        "a disabled one too: a script may enable it"
     );
     assert_eq!(room.emitters[0].position, Vec3::new(1000.0, 0.0, 0.0));
     assert_eq!(room.ambient, Some(gid(ROOM_LOOP)));
@@ -922,6 +922,35 @@ fn markers_loop_near_the_listener_and_stop_away() {
     a.update(frame(Vec3::ZERO, &cells, Some(gid(ROOM))));
     a.update(frame(Vec3::ZERO, &cells, Some(gid(ROOM))));
     assert!(a.out.voice("sound/fx/amb/fire_lp.wav").is_none());
+}
+
+/// A word wall's script enables its chant and disables it once the word
+/// is learned.
+#[test]
+fn markers_follow_what_scripts_enable_and_disable() {
+    let mut a = audio();
+    let cells = [gid(ROOM)];
+    settle(&mut a, Vec3::ZERO, &cells, gid(ROOM));
+    let log = sky_papyrus::MemoryLog::default();
+    let mut rt = Runtime::new(world(), sky_papyrus::MemorySource::default(), log);
+    let at = |a: &mut GameAudio<Fake>, rt: &mut Runtime| {
+        let mut f = frame(Vec3::ZERO, &cells, Some(gid(ROOM)));
+        f.runtime = Some(rt);
+        a.update(f);
+        a.ambience.markers_playing()
+    };
+    // The near one and the initially disabled one share the place's sound.
+    assert_eq!(at(&mut a, &mut rt), 1);
+    let fire = a.out.voice("sound/fx/amb/fire_lp.wav").expect("fire loop");
+    rt.set_disabled(gid(FIRE_REF), true);
+    assert_eq!(at(&mut a, &mut rt), 0);
+    assert!(a.out.stopped.contains(&fire));
+    rt.set_disabled(gid(DISABLED_FIRE_REF), false);
+    assert_eq!(at(&mut a, &mut rt), 1);
+    // One stopped this way plays again, not taken for a loop that died.
+    rt.set_disabled(gid(FIRE_REF), false);
+    rt.set_disabled(gid(DISABLED_FIRE_REF), true);
+    assert_eq!(at(&mut a, &mut rt), 1);
 }
 
 #[test]

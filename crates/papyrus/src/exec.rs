@@ -1,7 +1,7 @@
 //! Instruction execution.
 
-use crate::link::{BinOp, Ins, Operand, UnOp, lower};
-use crate::value::{ArrayRef, MAX_ARRAY_LEN, MAX_STRING_LEN, PStr, PType, Value};
+use crate::link::{BinOp, ClassId, Ins, Operand, UnOp, lower};
+use crate::value::{ArrayRef, MAX_ARRAY_LEN, MAX_STRING_LEN, ObjRef, PStr, PType, Value};
 use crate::vm::{Dest, Flow, Frame, Stack, Target, Vm};
 
 /// A property found on an instance: chain depth of the declaring class,
@@ -470,9 +470,12 @@ impl Vm {
     /// Property definition by walking the instance's class chain; returns
     /// the chain index of the declaring class too.
     pub(crate) fn find_prop(&self, inst: usize, name: &str) -> Option<FoundProp> {
+        self.find_in_chain(&self.instances[inst].chain, name)
+    }
+
+    fn find_in_chain(&self, chain: &[ClassId], name: &str) -> Option<FoundProp> {
         let key = lower(name);
-        let i = &self.instances[inst];
-        i.chain.iter().enumerate().find_map(|(depth, &c)| {
+        chain.iter().enumerate().find_map(|(depth, &c)| {
             self.classes[c]
                 .props
                 .get(&key)
@@ -480,8 +483,48 @@ impl Vm {
         })
     }
 
+    /// The full property `name` of an object no attached script stands
+    /// for, from its engine type (`GlobalVariable.Value`): the object, and
+    /// the getter and setter to run on it. An auto property needs a
+    /// script's variables, so it is not one of these.
+    fn native_prop(
+        &mut self,
+        st: &Stack,
+        obj: &Operand,
+        name: &str,
+    ) -> Option<(ObjRef, Option<usize>, Option<usize>)> {
+        let Value::Object(o) = self.read(st.frames.last()?, obj) else {
+            return None;
+        };
+        let class = self.class_id(&o.class).ok()?;
+        let chain = self.chain(class);
+        match self.find_in_chain(&chain, name)? {
+            (_, None, get, set) => Some((o, get, set)),
+            _ => None,
+        }
+    }
+
+    fn call_property(
+        &mut self,
+        st: &mut Stack,
+        func: usize,
+        this: ObjRef,
+        args: Vec<Value>,
+        dest: Dest,
+    ) -> Flow {
+        let target = Target {
+            func,
+            inst: None,
+            this: Some(this),
+        };
+        self.invoke(st, target, args, dest)
+    }
+
     fn prop_get(&mut self, st: &mut Stack, name: &PStr, obj: &Operand, dest: &Operand) -> Flow {
         let Some(inst) = self.prop_target(st, obj) else {
+            if let Some((this, Some(get), _)) = self.native_prop(st, obj, name) {
+                return self.call_property(st, get, this, vec![], Dest::Operand(dest.clone()));
+            }
             let msg =
                 format!("Cannot access property {name} on a None object, aborting property get");
             return self.call_failed(st, msg, dest);
@@ -522,6 +565,9 @@ impl Vm {
 
     fn prop_set(&mut self, st: &mut Stack, name: &PStr, obj: &Operand, v: Value) -> Flow {
         let Some(inst) = self.prop_target(st, obj) else {
+            if let Some((this, _, Some(set))) = self.native_prop(st, obj, name) {
+                return self.call_property(st, set, this, vec![v], Dest::Discard);
+            }
             let msg =
                 format!("Cannot access property {name} on a None object, aborting property set");
             self.error(Some(st), msg);

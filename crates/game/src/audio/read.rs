@@ -28,6 +28,8 @@ pub struct Emitter {
     pub reference: GlobalFormId,
     pub sound: GlobalFormId,
     pub position: Vec3,
+    /// Disabled in its record: silent until a script enables it.
+    pub off: bool,
 }
 
 /// The volume of a placed acoustic space.
@@ -237,16 +239,17 @@ pub fn read_cell_sounds(world: &World<'_>, cell: GlobalFormId) -> CellSounds {
     }
     for reference in world.cell_refs(cell).unwrap_or_default() {
         let placed = with(world, reference, b"REFR", |b, l, r, flags| {
-            if flags & (DELETED | INITIALLY_DISABLED) != 0 {
+            if flags & DELETED != 0 {
                 return None;
             }
             let p = Refr::decode(b, l).ok()?.0;
             let base = p.base.and_then(r)?;
             let at = p.placement?;
             let xprm = p.primitive.as_ref().and_then(primitive);
-            Some((base, at, p.scale.unwrap_or(1.0), xprm))
+            let off = flags & INITIALLY_DISABLED != 0;
+            Some((base, at, p.scale.unwrap_or(1.0), xprm, off))
         });
-        let Some((base, at, scale, xprm)) = placed else {
+        let Some((base, at, scale, xprm, off)) = placed else {
             continue;
         };
         let position = Vec3::from_array(at.position);
@@ -255,8 +258,9 @@ pub fn read_cell_sounds(world: &World<'_>, cell: GlobalFormId) -> CellSounds {
                 reference,
                 sound: base,
                 position,
+                off,
             }),
-            Some(s) if &s == b"ASPC" => {
+            Some(s) if &s == b"ASPC" && !off => {
                 let Some(volume) = xprm else { continue };
                 let volume = match volume {
                     Volume::Box { half, .. } => Volume::Box {
