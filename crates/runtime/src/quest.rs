@@ -121,7 +121,7 @@ pub struct StageDef {
 }
 
 /// A stage fragment: `script.fragment()` runs when `stage` is set and
-/// `log_entry` is the entry chosen.
+/// the conditions of its `log_entry` pass.
 #[derive(Debug, Clone, PartialEq)]
 pub struct StageFragmentDef {
     pub stage: u16,

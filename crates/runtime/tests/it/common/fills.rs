@@ -24,7 +24,6 @@ pub const MARKER_BASE: u32 = 0x870;
 pub const GUARD_A: u32 = 0xA01;
 pub const GUARD_B: u32 = 0xA02;
 pub const BOSS_MARKER: u32 = 0xA03;
-pub const BAD_LOC: u32 = 0xA04;
 pub const LINKER: u32 = 0xA05;
 pub const CAMP: u32 = 0xA06;
 
@@ -321,18 +320,6 @@ pub fn plugin() -> Vec<u8> {
             0.0,
             &[sub(b"XLRT", &u32s(&[REF_TYPE]))],
         ),
-        // XLCN names a ref type, so the XLRL location is the editor one.
-        placed(
-            b"REFR",
-            BAD_LOC,
-            p,
-            MARKER_BASE,
-            0.0,
-            &[
-                sub(b"XLCN", &u32s(&[REF_TYPE])),
-                sub(b"XLRL", &u32s(&[CITY])),
-            ],
-        ),
         placed(
             b"REFR",
             LINKER,
@@ -358,7 +345,8 @@ pub fn plugin() -> Vec<u8> {
     ]
     .concat();
     let label = 0x900u32.to_le_bytes();
-    let mut contents = record(b"CELL", 0, 0x900, &edid("FillCell"));
+    let cell = [edid("FillCell"), sub(b"XLCN", &u32s(&[CITY]))].concat();
+    let mut contents = record(b"CELL", 0, 0x900, &cell);
     contents.extend(group(label, 6, &group(label, 8, &refs)));
     let subblock = group(0i32.to_le_bytes(), 3, &contents);
     f.extend(group(*b"CELL", 0, &group(0i32.to_le_bytes(), 2, &subblock)));

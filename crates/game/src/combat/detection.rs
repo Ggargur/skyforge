@@ -359,8 +359,8 @@ pub struct Stance {
 }
 
 /// The mood of an actor that stands as `s`; `would_fight` says whether it
-/// would fight the player on sight (its factions and aggression, and
-/// nothing holding it back), asked only when it matters.
+/// would fight the player on sight (its aggression and how it regards it,
+/// and nothing holding it back), asked only when it matters.
 ///
 /// - fighting the player: combat; not having sensed it for a while: lost;
 /// - fighting someone else: calm (as far as the player goes);

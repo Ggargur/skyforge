@@ -171,7 +171,7 @@ pub struct Runtime {
 pub(crate) struct Deferred {
     /// Handles whose properties to fill and that get `OnInit`, in order.
     inits: Vec<(Handle, Vec<ScriptAttach>)>,
-    /// Stages set, in order: their log entries are chosen and fragments
+    /// Stages set, in order: their log entries are judged and fragments
     /// run once every property is filled.
     stages: Vec<(GlobalFormId, u16)>,
 }
@@ -188,6 +188,8 @@ impl Runtime {
         let mut state = State::new(world);
         // Read once here: never in a frame.
         state.actors.settings = crate::actor_values::AvSettings::from_world(&state.world);
+        state.actors.friend_hits.settings =
+            crate::regard::FriendHitSettings::from_world(&state.world);
         state.magic =
             crate::magic::MagicData::new(crate::magic::MagicSettings::from_world(&state.world));
         state.shouts =
@@ -870,12 +872,17 @@ impl Runtime {
         n
     }
 
-    /// A stage was set: the first log entry whose conditions pass gives
-    /// the complete/fail flags and the fragment that runs. A stage without
-    /// log entries runs the fragment of entry 0. The journal's log may
-    /// keep a later entry (the one with the text).
+    /// A stage was set: every log entry (the Creation Kit's "stage item")
+    /// whose conditions pass runs its fragment and gives its complete and
+    /// fail flags, in the record's order (CK wiki "Quest Stages Tab"). A
+    /// stage without entries runs the fragment of entry 0.
+    ///
+    /// All conditions are judged before the first fragment runs.
+    /// TODO(unverified): the page does not say; no stage of the masters was
+    /// found where an earlier item's fragment changes what a later item's
+    /// conditions read.
     fn stage_set(&mut self, quest: GlobalFormId, stage: u16) {
-        let (fragment, stop) = {
+        let (fragments, stop) = {
             let mut st = lock(&self.shared);
             let Some(def) = st.quest_def(quest) else {
                 return;
@@ -885,56 +892,60 @@ impl Runtime {
             };
             let stop = sd.flags & STAGE_SHUT_DOWN != 0;
             // Set in a run that was reset before the stage's work came up:
-            // the fragment runs, the new run takes no flags or log.
+            // the fragments run, the new run takes no flags or log.
             let current = st.quest_state(quest).stages_done.contains(&stage);
-            let entry = if sd.log_entries.is_empty() {
-                Some(0)
-            } else {
-                st.choose_log_entry(quest, stage, Some(&self.vm))
-            };
-            if let Some(e) = entry.and_then(|i| sd.log_entries.get(i))
-                && current
-            {
-                st.quest_state(quest).failed |= e.fails_quest();
-                if e.completes_quest() {
+            let passing = st.passing_log_entries(quest, stage, Some(&self.vm));
+            if current {
+                let entries = || {
+                    passing
+                        .iter()
+                        .filter_map(|&i| Some((i, sd.log_entries.get(i)?)))
+                };
+                st.quest_state(quest).failed |= entries().any(|(_, e)| e.fails_quest());
+                if entries().any(|(_, e)| e.completes_quest()) {
                     st.complete_quest(quest);
                 }
-            }
-            // The journal's log takes the entry chosen if it has a text,
-            // else the first passing one after it that has: some stages
-            // open with a bare entry and keep the texts in conditional
-            // ones ("Before the Storm").
-            let logged = entry.filter(|&i| i < sd.log_entries.len()).map(|i| {
-                if sd.log_entries[i].has_text {
-                    return i;
+                // The journal shows the most recent entry: every passing
+                // one with a text goes into the log, the last of them
+                // latest. A stage whose passing entries have none keeps
+                // the first, so that the log is not empty.
+                let texts = entries().any(|(_, e)| e.has_text);
+                for (i, _) in entries()
+                    .filter(|(_, e)| e.has_text || !texts)
+                    .take(if texts { usize::MAX } else { 1 })
+                {
+                    if let Ok(i) = u16::try_from(i) {
+                        st.quest_state(quest).log_entry(stage, i);
+                    }
                 }
-                let player = st.player;
-                (i + 1..sd.log_entries.len())
-                    .find(|&j| {
-                        let e = &sd.log_entries[j];
-                        e.has_text
-                            && st.evaluate(quest, &e.conditions, Some(player), Some(&self.vm))
-                    })
-                    .unwrap_or(i)
-            });
-            if let Some(i) = logged
-                && current
-                && let Ok(i) = u16::try_from(i)
-            {
-                st.quest_state(quest).log_entry(stage, i);
             }
-            let fragment = entry.and_then(|i| {
-                def.fragments
-                    .iter()
-                    .find(|f| f.stage == stage && usize::try_from(f.log_entry) == Ok(i))
-                    .map(|f| (f.script.clone(), f.fragment.clone()))
-            });
-            (fragment, stop)
+            let runs = |i: usize| {
+                if sd.log_entries.is_empty() {
+                    i == 0
+                } else {
+                    passing.binary_search(&i).is_ok()
+                }
+            };
+            let mut fragments: Vec<_> = def
+                .fragments
+                .iter()
+                .filter(|f| f.stage == stage)
+                .filter_map(|f| Some((usize::try_from(f.log_entry).ok()?, f)))
+                .filter(|&(i, _)| runs(i))
+                .collect();
+            fragments.sort_by_key(|&(i, _)| i);
+            fragments.dedup_by_key(|&mut (i, _)| i);
+            let fragments: Vec<_> = fragments
+                .iter()
+                .map(|(_, f)| (f.script.clone(), f.fragment.clone()))
+                .collect();
+            (fragments, stop)
         };
-        match fragment {
-            Some((script, f)) => self.run_fragment(quest, &script, &f, stop),
-            None if stop => lock(&self.shared).stop_quest(quest),
-            None => {}
+        if fragments.is_empty() && stop {
+            lock(&self.shared).stop_quest(quest);
+        }
+        for (script, f) in fragments {
+            self.run_fragment(quest, &script, &f, stop);
         }
     }
 
@@ -969,7 +980,7 @@ impl Runtime {
         }
     }
 
-    /// Take the results of finished fragments, stop quests whose
+    /// Take the results of finished fragments, stop quests whose last
     /// shut-down stage fragment ended and let the scenes that waited for
     /// one go on.
     fn reap_fragments(&mut self) {
@@ -986,7 +997,11 @@ impl Runtime {
         });
         for (id, stop) in done {
             self.vm.take_result(id);
-            if let Some(q) = stop {
+            // A shut-down stage stops its quest after the last of its
+            // fragments.
+            if let Some(q) = stop
+                && !self.fragments.iter().any(|&(_, s)| s == Some(q))
+            {
                 lock(&self.shared).stop_quest(q);
             }
         }

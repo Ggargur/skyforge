@@ -587,6 +587,7 @@ impl Runtime {
             delayed: _,
             object_states,
             shouts,
+            filling: _,
             shown_cells: _,
             sounds,
             questions,
@@ -667,7 +668,7 @@ impl Runtime {
             persistent: _,
             all_locations: _,
             locations: _,
-            cells: _,
+            cell_locations: _,
             regions: _,
             created,
         } = lookups;
@@ -699,6 +700,8 @@ impl Runtime {
             combat,
             // Read from the load order again.
             settings: _,
+            // Lives seconds: not saved.
+            friend_hits: _,
             traits: _,
             // Caches of looks, never saved.
             looked_states: _,
@@ -1312,6 +1315,10 @@ impl Runtime {
         st.markers.restore(&snap.markers);
         st.player_marker = snap.player_marker;
         st.followers.restore(&snap.followers);
+        // Blows of the game left behind.
+        st.actors.friend_hits.clear();
+        // Read here as a new game does, not in a fight's frame.
+        st.ensure_relationships();
         st.restore_teammates(&snap.teammates);
         st.breath_held = crate::breath::check(snap.breath).map_or(0.0, |()| snap.breath);
         st.script_effects = snap.script_effects.clone();

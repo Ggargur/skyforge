@@ -142,6 +142,12 @@ pub trait Queries {
     fn editor_location(&mut self, reference: GlobalFormId) -> Option<GlobalFormId> {
         None
     }
+    /// The location a reference persists with, while it counts beside the
+    /// current one: when an alias is filled (CK wiki "GetInCurrentLoc").
+    fn filling_persist_location(&mut self, reference: GlobalFormId) -> Option<GlobalFormId> {
+        let _ = reference;
+        None
+    }
     fn parent_location(&mut self, location: GlobalFormId) -> Option<GlobalFormId> {
         None
     }
@@ -219,6 +225,11 @@ pub trait Queries {
     /// `GetRelationshipRank`: 4 lover to -4 archnemesis, 0 acquaintance.
     fn relationship_rank(&mut self, a: GlobalFormId, b: GlobalFormId) -> i32 {
         let _ = (a, b);
+        0
+    }
+    /// `GetFriendHit`: the friendly blows the player has dealt `actor`.
+    fn friend_hits(&mut self, actor: GlobalFormId) -> u32 {
+        let _ = actor;
         0
     }
     fn voice_type(&mut self, actor: GlobalFormId) -> Option<GlobalFormId> {
@@ -547,11 +558,11 @@ impl Subjects {
 pub const IMPLEMENTED: &[u16] = &[
     1, 5, 14, 18, 32, 35, 45, 46, 47, 48, 49, 50, 56, 58, 59, 61, 62, 65, 67, 69, 70, 71, 72, 73,
     74, 75, 77, 80, 84, 101, 109, 116, 125, 130, 131, 132, 136, 145, 149, 152, 159, 161, 182, 214,
-    249, 255, 263, 264, 266, 277, 286, 289, 300, 310, 313, 314, 354, 359, 360, 365, 372, 375, 376,
-    402, 403, 426, 430, 448, 453, 454, 459, 497, 499, 500, 501, 543, 560, 561, 562, 563, 565, 566,
-    567, 569, 574, 579, 580, 584, 590, 597, 605, 606, 610, 613, 614, 627, 629, 630, 631, 638, 640,
-    641, 654, 655, 659, 660, 674, 675, 678, 682, 693, 696, 697, 700, 701, 703, 707, 713, 720, 721,
-    722, 724,
+    249, 255, 263, 264, 266, 277, 286, 288, 289, 300, 310, 313, 314, 354, 359, 360, 365, 372, 375,
+    376, 402, 403, 426, 430, 448, 453, 454, 459, 497, 499, 500, 501, 543, 560, 561, 562, 563, 565,
+    566, 567, 569, 574, 579, 580, 584, 590, 597, 605, 606, 610, 613, 614, 627, 629, 630, 631, 638,
+    640, 641, 654, 655, 659, 660, 674, 675, 678, 682, 693, 696, 697, 700, 701, 703, 707, 713, 720,
+    721, 722, 724,
 ];
 
 /// Evaluates condition lists and counts the functions it does not know.
@@ -684,6 +695,17 @@ fn reference(p: &Param, q: &mut dyn Queries) -> Option<GlobalFormId> {
         Param::Alias(a) => q.alias_ref(*a),
         _ => form(p),
     }
+}
+
+/// `GetInCurrentLoc` and its alias form.
+fn currently_in(
+    q: &mut dyn Queries,
+    on: Option<GlobalFormId>,
+    target: Option<GlobalFormId>,
+) -> bool {
+    let loc = on.and_then(|s| q.current_location(s));
+    let persist = on.and_then(|s| q.filling_persist_location(s));
+    within(q, loc, target) || within(q, persist, target)
 }
 
 /// Whether `loc` is `target` or one of its descendants.
@@ -988,6 +1010,8 @@ fn function(
             }
             _ => false,
         }),
+        // The masters' conditions name no one: the blows are the player's.
+        288 => on_ref(q, &|q, s| q.friend_hits(s) as f32),
         403 => match (on, reference(p1, q)) {
             (Some(s), Some(r)) => q.relationship_rank(s, r) as f32,
             _ => 0.0,
@@ -1019,10 +1043,7 @@ fn function(
             let r = reference(p1, q);
             b(r.is_some() && on == r)
         }
-        359 => {
-            let loc = on.and_then(|s| q.current_location(s));
-            b(within(q, loc, form(p1)))
-        }
+        359 => b(currently_in(q, on, form(p1))),
         // GetEventData: parameter 1 is the event function in its low
         // 16 bits and the member in the next two bytes; parameter 2 the
         // form the function needs. The order of the functions is read
@@ -1054,9 +1075,8 @@ fn function(
             }
         }
         360 => {
-            let loc = on.and_then(|s| q.current_location(s));
             let target = q.alias_location(number(p1));
-            b(within(q, loc, target))
+            b(currently_in(q, on, target))
         }
         365 => on_ref(q, &|q, s| b(q.is_child(s))),
         543 => b(form(p1).is_some_and(|quest| q.quest_completed(quest))),
