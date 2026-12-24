@@ -1359,6 +1359,12 @@ mod tests {
         }));
         assert_eq!(p.acts[0], Act::Done);
         assert_eq!(p.acts[1], Act::Done);
+        // Every phase passed by: the scene is over in the step that began it.
+        for ph in &mut def.phases {
+            ph.start = gate();
+        }
+        let out = run(&def, &mut Playing::new(&def), 0.0, &mut f);
+        assert_eq!(out.last(), Some(&Effect::Ended));
     }
 
     #[test]
