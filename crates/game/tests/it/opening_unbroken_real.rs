@@ -1,7 +1,8 @@
 //! The opening from a new game to stage 160 on the real data, with no load
 //! and no stage set: the ride, the line, the first execution, the block,
 //! Alduin's flight and landing and the player up again. Then the same run
-//! is taken up from saves made on the way.
+//! is taken up from saves made on the way. A second test goes on from 160
+//! as a player does, after Ralof into the tower.
 
 use std::path::Path;
 
@@ -9,7 +10,7 @@ use sky_game::audio::fake::FakeAudio;
 use sky_game::boot::GameLog;
 use sky_game::exterior::open_worldspace;
 use sky_game::session::new_game::OPENING_QUEST;
-use sky_game::session::{Input, Session, SessionConfig};
+use sky_game::session::{Input, Key, Pointer, Session, SessionConfig};
 use sky_game::sink::{NoRender, RecordingScene, SceneSink};
 use sky_loadorder::GlobalFormId;
 use winit::keyboard::KeyCode;
@@ -20,6 +21,10 @@ use crate::common::Headless;
 const ALDUIN: u32 = 30;
 const HEADSMAN: u32 = 47;
 const RALOF: u32 = 12;
+/// `MQ101DragonAttack`.
+const ATTACK: GlobalFormId = GlobalFormId(0x000D_0593);
+/// Inside the tower's door, where the trigger of stage 25 is.
+const CARPET: glam::Vec3 = glam::Vec3::new(14777.0, -82934.0, 8426.0);
 /// `GameHour` in `Skyrim.esm`.
 const GAME_HOUR: GlobalFormId = GlobalFormId(0x38);
 /// Where `MQ101AlduinPerch1` lands the dragon, on the tower.
@@ -140,12 +145,11 @@ fn the_dragon_lands_and_the_headsman_hears_it(r: &mut Headless) {
     }
 }
 
-#[test]
-#[ignore = "needs SKYRIM_DATA"]
-fn a_new_game_reaches_stage_160_with_no_load_and_from_saves_on_the_way() {
+/// A session from a new game, with no window and no menus.
+fn new_game() -> Option<Headless> {
     let Ok(data) = std::env::var("SKYRIM_DATA") else {
         eprintln!("SKYRIM_DATA not set; skipping");
-        return;
+        return None;
     };
     let setup = open_worldspace(Path::new(&data), None, None, "Tamriel", (0, 0)).expect("Tamriel");
     let dir = tempfile::tempdir().expect("temp dir");
@@ -162,6 +166,15 @@ fn a_new_game_reaches_stage_160_with_no_load_and_from_saves_on_the_way() {
         dir,
     };
     r.session.start_opening_when_ready();
+    Some(r)
+}
+
+#[test]
+#[ignore = "needs SKYRIM_DATA"]
+fn a_new_game_reaches_stage_160_with_no_load_and_from_saves_on_the_way() {
+    let Some(mut r) = new_game() else {
+        return;
+    };
 
     // Stage 0's script sets the morning: it holds against the clock.
     run_to(&mut r, 12);
@@ -209,4 +222,176 @@ fn a_new_game_reaches_stage_160_with_no_load_and_from_saves_on_the_way() {
     load(&mut r, "walking", 99);
     the_dragon_lands_and_the_headsman_hears_it(&mut r);
     up(&mut r);
+}
+
+fn attack_done(r: &Headless, stage: u16) -> bool {
+    let quest = r.session.runtime().and_then(|rt| rt.quest(ATTACK));
+    quest.is_some_and(|q| q.stages_done.contains(&stage))
+}
+
+/// The player at its keys: it goes the way Ralof went, watching him also
+/// while it stands, and turns by the mouse.
+#[derive(Default, Clone)]
+struct Follower {
+    trail: Vec<glam::Vec3>,
+    at: usize,
+    forward: bool,
+    /// Radians a mouse count turns, once seen.
+    turns: f32,
+    frames: u32,
+    was_at: glam::Vec3,
+}
+
+impl Follower {
+    fn key(code: KeyCode, pressed: bool) -> Key {
+        Key {
+            code,
+            pressed,
+            repeat: false,
+            text: None,
+        }
+    }
+
+    /// Lets go of the keys.
+    fn stop(&mut self, r: &mut Headless) {
+        let mut input = Input::default();
+        input.keys.push(Self::key(KeyCode::KeyW, false));
+        self.forward = false;
+        step(r, &input);
+    }
+
+    fn watch(&mut self, r: &Headless) {
+        let leader = position(r, alias(r, RALOF));
+        if self.trail.last().is_none_or(|p| p.distance(leader) > 50.0) {
+            self.trail.push(leader);
+        }
+    }
+
+    fn frame(&mut self, r: &mut Headless) {
+        use std::f32::consts::{PI, TAU};
+        let me = r.session.runtime().expect("scripts").player();
+        let here = position(r, me);
+        self.watch(r);
+        while self.at + 1 < self.trail.len()
+            && self.trail[self.at].truncate().distance(here.truncate()) < 90.0
+        {
+            self.at += 1;
+        }
+        // Ralof stops short of the trigger inside the door.
+        let inside = attack_done(r, 22) && !attack_done(r, 25);
+        let to = if inside { CARPET } else { self.trail[self.at] } - here;
+        let near = if inside { 30.0 } else { 90.0 };
+        let go = r.session.player_controls().movement
+            && (to.truncate().length() > near || (!inside && self.at + 1 < self.trail.len()));
+        let mut input = Input::default();
+        if go != self.forward {
+            self.forward = go;
+            input.keys.push(Self::key(KeyCode::KeyW, go));
+        }
+        let yaw = r.session.camera().yaw;
+        if go {
+            let off = (to.y.atan2(to.x) - yaw + PI).rem_euclid(TAU) - PI;
+            let dx = if self.turns > 0.0 {
+                -off / self.turns
+            } else {
+                10.0
+            };
+            input.pointer.push(Pointer::Motion { dx, dy: 0.0 });
+        }
+        // Caught on something: a jump.
+        self.frames += 1;
+        if self.frames.is_multiple_of(30) {
+            input.keys.push(Self::key(KeyCode::Space, false));
+        } else if self.frames % 30 == 29 {
+            if go && here.distance(self.was_at) < 40.0 {
+                input.keys.push(Self::key(KeyCode::Space, true));
+            }
+            self.was_at = here;
+        }
+        step(r, &input);
+        if go && self.turns == 0.0 {
+            let turned = (yaw - r.session.camera().yaw) / 10.0;
+            if turned.abs() > 1e-6 {
+                self.turns = turned.abs();
+            }
+        }
+    }
+
+    /// Follows until `MQ101DragonAttack` has done `stage`.
+    fn to(&mut self, r: &mut Headless, stage: u16) {
+        let mut frames = 0;
+        while !attack_done(r, stage) {
+            assert!(frames < 6000, "no stage {stage} of the attack");
+            self.frame(r);
+            frames += 1;
+        }
+    }
+}
+
+/// Stands still for a minute.
+fn dawdle(r: &mut Headless, follower: &mut Follower) {
+    follower.stop(r);
+    for _ in 0..900 {
+        step(r, &Input::default());
+        follower.watch(r);
+    }
+}
+
+/// Loads `name` over the running game: stage `before` of the attack is
+/// undone by it.
+fn load_in_the_tower(r: &mut Headless, name: &str, before: u16) {
+    std::fs::copy(r.dir.path().join(name), r.save_path()).expect("copied");
+    step(r, &Input::press(KeyCode::F9));
+    let mut frames = 0;
+    while attack_done(r, before) || r.session.world_paused() {
+        assert!(frames < 6000, "{name} did not load");
+        step(r, &Input::default());
+        frames += 1;
+    }
+}
+
+/// Stage 25 of the attack shuts the tower's door behind the player, and 30
+/// comes from the scene inside once Ralof and Ulfric have spoken.
+#[test]
+#[ignore = "needs SKYRIM_DATA"]
+fn ralof_is_followed_from_stage_160_into_the_tower() {
+    let Some(mut r) = new_game() else {
+        return;
+    };
+    run_to(&mut r, 160);
+    let mut frames = 0;
+    while r.session.player_on_furniture().is_some() || !r.session.player_controls().movement {
+        assert!(frames < 3000, "not up");
+        step(&mut r, &Input::default());
+        frames += 1;
+    }
+    save_as(&mut r, "up");
+    let me = r.session.runtime().expect("scripts").player();
+    let alive = |r: &Headless| assert!(!r.session.runtime().expect("scripts").is_dead(me));
+
+    Follower::default().to(&mut r, 30);
+    alive(&r);
+
+    // Again, by one who waits at each stop and loads on the way. The way
+    // seen up to a save is remembered through its load.
+    load_in_the_tower(&mut r, "up", 22);
+    let mut slow = Follower::default();
+    dawdle(&mut r, &mut slow);
+    slow.to(&mut r, 22);
+    let seen = slow.clone();
+    save_as(&mut r, "at-the-door");
+    slow.to(&mut r, 25);
+    load_in_the_tower(&mut r, "at-the-door", 25);
+    let mut slow = seen;
+    slow.stop(&mut r);
+    slow.to(&mut r, 25);
+    dawdle(&mut r, &mut slow);
+    save_as(&mut r, "inside");
+    let seen = slow.clone();
+    slow.to(&mut r, 30);
+    load_in_the_tower(&mut r, "inside", 30);
+    let mut slow = seen;
+    slow.stop(&mut r);
+    slow.to(&mut r, 30);
+    alive(&r);
 }

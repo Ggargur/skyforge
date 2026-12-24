@@ -163,10 +163,11 @@ such a seat holds the player after the scripts handed it back (the opening,
 stages 140 to 160), saving is refused: neither the pose nor the animation
 events the scripts wait for are saved. A load before that walks the player
 there again. On the block the chain is: stage 95, the block's script (98),
-the scene (100). Alduin, enabled then, does not take off (#288). After a
-load of a save made lying there he does, and the chain runs on by itself:
-the next scene sets 120 to 150, the player's clips 145 and 160, and it
-stands up beside the block.
+the scene (100). Alduin, enabled then, flies in and lands on the tower, the
+next scene sets 120 to 150, the player's clips 145 and 160, and it stands up
+beside the block. From there Ralof can be followed into the tower (stage 30
+of `MQ101DragonAttack`): scene phases whose start conditions fail are
+skipped, and his travel packages ignore the dragon.
 
 TODO(unverified): that the walk's package counts as ended when the player
 takes the furniture, that the original saves in the window above, and the

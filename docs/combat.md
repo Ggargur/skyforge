@@ -329,7 +329,10 @@ here; what the engine does with one is not known.
 5. **After.** The weapon is sheathed.
 
 While an actor fights, a combat order (approach, face or flee) replaces its
-package procedure.
+package procedure. A package flagged "Ignore Combat" (CK wiki "Package
+Flags") is the exception: its actor keeps its foe and counts as in combat,
+but goes on with the package, neither fighting nor fleeing. Overrides of
+the flags inside a procedure tree are not read.
 
 The animations are the behavior graph's own: `blockStart`/`blockStop` and
 `bashStart` with a shield in the left hand, `bowAttackStart` and
